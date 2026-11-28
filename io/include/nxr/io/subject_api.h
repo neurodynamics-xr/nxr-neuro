@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "nxr/io/database.h"
+#include "nxr/io/measures.h"
 #include "nxr/io/selection_reads.h"
 #include "nxr/io/selection_store.h"
 #include "nxr/io/statistic.h"
@@ -26,6 +27,9 @@ std::string manifold_coordinate_system_name(SubjectWriter& sub, const std::strin
 std::optional<Row> find_field(SubjectWriter& sub, const FieldQuery& q);
 /** the names of the subject's complete surfaces (with geometry), by name */
 std::vector<std::string> surface_names(SubjectWriter& sub);
+// A measure's declaration in the subject, and how it merges (the declaration, else the registry): measures.h `declared_measure` and `measure_merge` on the subject's rows.
+std::optional<Json> declared_measure(SubjectWriter& sub, const std::string& name);
+MergeRule measure_merge(SubjectWriter& sub, const std::string& name);
 std::vector<Row> statistics_of(SubjectWriter& sub, const std::optional<std::string>& of_field_id = std::nullopt, const std::optional<std::string>& measure = std::nullopt);
 std::optional<OriginRecord> origin_of(SubjectWriter& sub, const std::string& table, const std::string& id);
 void set_origin(DatasetWriter& ds, const std::string& table, const std::string& id, const OriginRecord& origin);
