@@ -54,6 +54,11 @@ def test_a_batch_writes_once_and_reads_what_it_wrote(member):
             with pytest.raises(nn.AlreadyExists):                             # a refused command rolls back alone; the batch goes on
                 statistic(d, "s0", np.zeros(12))
             statistic(d, "after_refusal", np.ones(12))
+            # a pipeline run in the batch works in the batch's writer (a writer of its own would wait on the batch's transaction)
+            nn.add.line(dataset=d, subject="S1", name="freq", n=64, spacing=0.5, origin=0.0, unit="Hz", dimension="frequency")
+            nn.run("select_kernels", dataset=d, subject="S1", line="freq", quantity="frequency", profile="box", chart="log2", width=0.25, width_rule="absolute",
+                   gain=1.0, centres=[4.0, 8.0], name="batch kernels")
+            assert nn.list.selections(dataset=d, subject="S1", name="batch kernels")["rows"]
     after = entry_hash(ds, "S1")
     assert after != before and after == package_hash(ds, "S1"), "one refresh at the end: the entry holds the package's new hash"
     names = {r["name"] for r in nn.list.statistics(dataset=d, subject="S1")["rows"]}
