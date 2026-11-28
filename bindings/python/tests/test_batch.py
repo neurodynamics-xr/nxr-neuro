@@ -1,5 +1,5 @@
 """A batch of writes (`with nn.open(D, mode="write") as d, d.batch():`): many writes in one transaction, the package's record, content hash and catalogue entry refreshed
-once at the end; reads in the batch see its writes; an exception rolls its rows back. Synthetic data only: a dataset made here, an icosahedron."""
+once at the end; reads in the batch see its writes; an exception rolls its rows back. Also: a NaN scalar measurement writes no row (#307). Synthetic data only: a dataset made here, an icosahedron."""
 
 import numpy as np
 import pytest
@@ -82,3 +82,13 @@ def test_a_batch_needs_a_write_handle(member):
     with nn.open(str(member)) as h, pytest.raises(nn.Error, match="write handle"):
         with h.batch():
             pass
+
+
+def test_a_nan_scalar_measurement_writes_no_row(member):
+    d = str(member)
+    nn.add.field(dataset=d, subject="S1", name="fx", manifold="cortex", values=np.arange(12.0))
+    nn.add.selection(dataset=d, subject="S1", name="halves", manifold="cortex", type="partition", members=np.array([0] * 6 + [1] * 6, np.int32))
+    r = nn.add.measurements(dataset=d, subject="S1", selection="halves", field="fx", measure={"total": np.array([15.0, np.nan])}, declare=[{"name": "total", "merge": "sum"}])
+    assert r["rows"] == 1
+    rows = nn.query.measurements(dataset=d, subject="S1", selection="halves", measure="total", where="io")["result"]["rows"]
+    assert [(row["code"], row["value"]) for row in rows] == [(0, 15.0)]
