@@ -454,23 +454,15 @@ TileSums tile_sums(const Spectra& s, const Eigen::RowVectorXd& gains, const Time
   }
   return out;
 }
-ng::Array cells_measurement(const std::vector<std::vector<Eigen::MatrixXd>>& values, const std::vector<std::string>& measures, const TimeGrid& g, const Json& groups, const char* rowsAre,
-                            const Json& producer) {
-  const std::int64_t G = static_cast<std::int64_t>(values.size()), K = static_cast<std::int64_t>(measures.size()), N = g.tiles;
-  const std::int64_t rows = G > 0 && K > 0 ? values[0][0].rows() : 0, members = N * G;
-  ng::Array a;
+CellsOut cells_out(std::int64_t rows, std::int64_t G, const std::vector<std::string>& measures, const TimeGrid& g, const Json& groups, const char* rowsAre, const Json& producer) {
+  const std::int64_t K = static_cast<std::int64_t>(measures.size()), N = g.tiles, members = N * G;
+  CellsOut c;
+  c.rows = rows; c.members = members; c.tiles = N; c.K = K;
+  ng::Array& a = c.array;
   a.rows = rows * members; a.cols = K;
   // ONLY THE SPAN'S TILES (issue #295): the array is [rows x span tiles x groups x measures], never the whole grid's (memory and the store follow the span, not the recording);
-  // on the whole line the span's tiles are the grid's, so the array is the product's members as before
-  a.data.assign(static_cast<std::size_t>(rows * members * K), 0.0);
-  for (std::int64_t q = 0; q < G; ++q)
-    for (std::int64_t k = 0; k < K; ++k) {
-      const Eigen::MatrixXd& v = values[static_cast<std::size_t>(q)][static_cast<std::size_t>(k)];
-      if (v.rows() != rows || v.cols() != g.tiles) ng::refuse("time cells: a member's sums do not fit the span's tiles of the grid");
-      for (std::int64_t r = 0; r < rows; ++r)
-        for (std::int64_t j = 0; j < g.tiles; ++j)                           // stored float32: the run reads what the store holds
-          a.data[static_cast<std::size_t>((r * members + j + N * q) * K + k)] = static_cast<double>(static_cast<float>(v(r, j)));
-    }
+  // on the whole line the span's tiles are the grid's, so the array is the product's members as before. Held in float32 (`single`): what the store holds, and half the memory
+  a.single.assign(static_cast<std::size_t>(rows * members * K), 0.0f);
   Json ms = Json::array();
   for (const auto& m : measures) ms.push_back(Json{{"measure", m}});
   a.meta["producer"] = producer;
@@ -484,7 +476,15 @@ ng::Array cells_measurement(const std::vector<std::vector<Eigen::MatrixXd>>& val
   // a span holds a part of the product's members: its first factor (the grid's tiles) in [first, first + count), every member of the others; the store records it with the rows
   if (!g.whole()) a.meta["describe"]["held_members"] = Json{{"factor", 0}, {"first", g.first}, {"count", g.tiles}, {"radix", g.count}, {"groups", G}};
   declare_flow_measures(a.meta["describe"]["measures"]);
-  return a;
+  return c;
+}
+ng::Array cells_measurement(const std::vector<std::vector<Eigen::MatrixXd>>& values, const std::vector<std::string>& measures, const TimeGrid& g, const Json& groups, const char* rowsAre,
+                            const Json& producer) {
+  const std::int64_t G = static_cast<std::int64_t>(values.size()), K = static_cast<std::int64_t>(measures.size());
+  CellsOut c = cells_out(G > 0 && K > 0 ? values[0][0].rows() : 0, G, measures, g, groups, rowsAre, producer);
+  for (std::int64_t q = 0; q < G; ++q)
+    for (std::int64_t k = 0; k < K; ++k) c.put(q, k, values[static_cast<std::size_t>(q)][static_cast<std::size_t>(k)]);
+  return std::move(c.array);
 }
 StoredCells stored_cells(const ng::Array& cells, const char* who) {
   const Json d = cells.meta.value("describe", Json::object());

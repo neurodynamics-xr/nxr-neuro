@@ -80,6 +80,22 @@ TileSums tile_sums(const Spectra& s, const Eigen::RowVectorXd& gains, const Time
  *  in [first, first + count) of its `radix` codes, `groups` the other factors' members), which the store records with the rows, so a reader of the product's members puts them in place */
 nxr::graph::Array cells_measurement(const std::vector<std::vector<Eigen::MatrixXd>>& values, const std::vector<std::string>& measures, const TimeGrid& g, const nxr::graph::Json& groups,
                                     const char* rowsAre, const nxr::graph::Json& producer);
+/** the same measurement made before its values, filled group by group (`put`): the array is allocated once in float32 (`single`, as stored) and each group's sums are written
+ *  into their own places as soon as they are made, so no group's double sums are kept past their writing. `put` of distinct (group, measure) writes distinct values: safe from
+ *  several threads at once. cells_measurement is `cells_out` and a `put` of every group's measures. */
+struct CellsOut {
+  nxr::graph::Array array;
+  std::int64_t rows = 0, members = 0, tiles = 0, K = 0;
+  template <class M>
+  void put(std::int64_t group, std::int64_t measure, const Eigen::MatrixBase<M>& v) {
+    if (v.rows() != rows || v.cols() != tiles) nxr::graph::refuse("time cells: a member's sums do not fit the span's tiles of the grid");
+    float* out = array.single.data();
+    for (std::int64_t r = 0; r < rows; ++r)
+      for (std::int64_t j = 0; j < tiles; ++j) out[static_cast<std::size_t>((r * members + j + tiles * group) * K + measure)] = static_cast<float>(v(r, j));
+  }
+};
+CellsOut cells_out(std::int64_t rows, std::int64_t groupCount, const std::vector<std::string>& measures, const TimeGrid& g, const nxr::graph::Json& groups, const char* rowsAre,
+                   const nxr::graph::Json& producer);
 /** a cells measurement read back (made in the run or as stored): the grid, its groups and their measures; `rolled` one group's measure summed over each whole cell of the
  *  group's own level ([cells x rows]: cell c the tiles c 2^(k_a - k) .. (c + 1) 2^(k_a - k) - 1, by nxr::measurement::coarser_groups; a cell past the line's end, or not wholly
  *  inside the span measured, left out) */

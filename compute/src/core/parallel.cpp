@@ -85,6 +85,16 @@ int resolveThreads(int requested) {
 #endif
 }
 
+int processThreads() {
+  const char* env = std::getenv("OMP_NUM_THREADS");
+  if (env && *env) {
+    char* end = nullptr;
+    const long v = std::strtol(env, &end, 10);
+    if (end != env && v >= 1) return resolveThreads(static_cast<int>(std::min<long>(v, 4096)));
+  }
+  return resolveThreads(0);
+}
+
 int slots(int threads) { return threads <= 1 ? 1 : threads + 1; }
 
 void orderedPieces(std::int64_t n, int threads, const std::function<void(std::int64_t, int)>& produce, const std::function<void(std::int64_t, int)>& consume) {
