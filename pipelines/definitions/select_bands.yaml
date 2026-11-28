@@ -27,11 +27,12 @@ parameters:
   surface: {default: null, meaning: "rules wavelength, parts, levels: the surface (its subject owns the spatial band set)", unit: "-"}
   bands: {default: null, meaning: "the bands as quantities, each half open [lo, hi): Hz (chart linear or log10) for rule frequency, 1/m2 or mm for rule eigenvalue; optionally named {name, band}; required for the rules frequency, eigenvalue (no default band set), e.g. --bands '[\"8-12 Hz\"]'", unit: Hz, chart: linear}
   scales: {default: null, meaning: "rules wavelength and parts: the named scales (hemisphere, lobe, region, gyrus) or quantities (wavelength 40 mm, parts 16)", unit: mm, chart: wavelength}
+  names: {default: null, meaning: "one name per band, in the order of the bands; none: each band named by its quantity as written", unit: "-"}
   name: {default: "{rule} bands", meaning: "the band set's name", unit: "-"}
 
 steps:
   before:
-    - {node: select.bands, in: {grid: grid}, with: {rule: $rule, bands: $bands}, out: bank}
+    - {node: select.bands, in: {grid: grid}, with: {rule: $rule, bands: $bands, names: $names}, out: bank}
 
 outputs:
   bank: {kind: selection, type: spans, name: $name, on: "default.{line}"}

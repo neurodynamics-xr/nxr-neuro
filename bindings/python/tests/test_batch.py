@@ -1,5 +1,6 @@
 """A batch of writes (`with nn.open(D, mode="write") as d, d.batch():`): many writes in one transaction, the package's record, content hash and catalogue entry refreshed
-once at the end; reads in the batch see its writes; an exception rolls its rows back. Also: a NaN scalar measurement writes no row (#307). Synthetic data only: a dataset made here, an icosahedron."""
+once at the end; reads in the batch see its writes; an exception rolls its rows back. Also: a NaN scalar measurement writes no row (#307); a band-profile kernel set through
+the `select_kernels` definition and named bands through `select_bands` (#308). Synthetic data only: a dataset made here, an icosahedron."""
 
 import numpy as np
 import pytest
@@ -92,3 +93,14 @@ def test_a_nan_scalar_measurement_writes_no_row(member):
     assert r["rows"] == 1
     rows = nn.query.measurements(dataset=d, subject="S1", selection="halves", measure="total", where="io")["result"]["rows"]
     assert [(row["code"], row["value"]) for row in rows] == [(0, 15.0)]
+
+
+def test_a_band_profile_kernel_set_and_named_bands_through_their_definitions(member):
+    d = str(member)
+    nn.add.line(dataset=d, subject="S1", name="freq", n=64, spacing=0.5, origin=0.0, unit="Hz", dimension="frequency")
+    r = nn.run("select_kernels", dataset=d, subject="S1", line="freq", quantity="frequency", profile="meyer_band", chart="log2", gain=1.0, half_width=0.25,
+               bands=[[4.0, 8.0], [8.0, 16.0]], names=["theta", "alpha"], name="meyer kernels")
+    assert any(s["name"] == "meyer kernels" for s in r["stored"])
+    r = nn.run("select_bands", dataset=d, subject="S1", rule="frequency", bands=["4-8 Hz", "8-13 Hz"], names=["theta", "alpha"], name="named bands")
+    sel = nn.read.selection(dataset=d, subject="S1", name="named bands")
+    assert "theta" in str(sel) and "alpha" in str(sel)
