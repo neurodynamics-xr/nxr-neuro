@@ -192,6 +192,10 @@ if(NXR_NEURO_BUILD_TESTS)
     target_compile_definitions(test_read_add PRIVATE NXR_TEST_CLI="$<TARGET_FILE:nxr-neuro>")
   endif()
   add_test(NAME test_read_add COMMAND test_read_add)
+  add_executable(test_renumber_read test/test_renumber_read.cpp)   # issue #309: a renumbered package read back through `read selection`: member numbers, labels, codes, the names
+  target_link_libraries(test_renumber_read PRIVATE nxr_pipelines)
+  target_include_directories(test_renumber_read PRIVATE ${CMAKE_SOURCE_DIR}/io/test)
+  add_test(NAME test_renumber_read COMMAND test_renumber_read)
   add_executable(test_add_transition test/test_add_transition.cpp)   # `add operator` as a transition between two coordinate systems: stored, read back, listed, refused, deleted
   target_link_libraries(test_add_transition PRIVATE nxr_pipelines)
   target_include_directories(test_add_transition PRIVATE ${CMAKE_SOURCE_DIR}/io/test)

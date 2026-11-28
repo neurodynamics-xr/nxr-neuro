@@ -1163,6 +1163,15 @@ Stored read(const fs::path& dataset, const std::string& subject, const std::stri
       out.meta["type"] = n->type ? Json(*n->type) : Json();
       out.meta["manifold"] = manifold_name(n->manifold_id);
       if (n->dictionary_id) out.meta["dictionary"] = dictionary_json(ts.dictionary_entries(*n->dictionary_id));
+      // A SET PER ELEMENT: `values` are the elements' MEMBER NUMBERS (dense, a member's identity), not codes; each member's label (a code of the dictionary) is the
+      // array beside it (`P.labels`, absent when member i is labelled i). Both are handed over, so a reader decodes an element as dictionary[codes[e]] without
+      // assuming member i is labelled i (a renumbered vocabulary, issue #309, keeps the member numbers and changes the labels).
+      const bool grid = n->params.is_object() && n->params.contains("grid");
+      if (n->type == std::optional<std::string>("set") && n->array_path && !grid && rq.region.empty()) {
+        const auto members = ts.element_members(n->id);
+        out.arrays.push_back(int64s("labels", members.member_codes));
+        out.arrays.push_back(int64s("codes", members.element_labels()));
+      }
     }
     if (!rq.region.empty()) out.meta["regions"] = w.regions;
     return out;
