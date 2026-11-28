@@ -15,6 +15,7 @@ COMMANDS is the table this module is made from; `tests/test_commands.py` checks 
 from __future__ import annotations
 
 import builtins
+import contextlib
 import inspect
 import json
 import keyword
@@ -49,7 +50,7 @@ COMMANDS: list[tuple[str, str, str, str]] = [
     ("create", "recording", "", "acquisition amplitude channels duration frequency+ name noise package* seed sfreq synthetic!"),
     ("create", "package", "", "home_dataset* kind name* package*"),
     ("create", "index", "", "dataset* force!"),
-    ("register", "package", "", "dataset* package+ registered_by* replace! scan!"),
+    ("register", "package", "", "dataset* package+ registered_by* renumber_vocabulary! replace! scan!"),
     ("list", "members", "", "dataset*"),
     ("copy", "nodes", "", "dataset* dry_run! from* manifold*+ subject*"),
     ("verify", "package", "", "package*"),
@@ -85,9 +86,9 @@ COMMANDS: list[tuple[str, str, str, str]] = [
     ("read", "field", "", "all! budget dataset* from name* onto out projection_only! projectors region rows shape_only! subject* to"),
     ("read", "statistic", "", "budget dataset* name* out region subject*"),
     ("read", "operator", "", "budget dataset* name* onto out region subject*"),
-    ("read", "selection", "", "budget dataset* field measure name* out region rows_on subject*"),
+    ("read", "selection", "", "budget dataset* field measure name* of_statistic out region rows_on subject*"),
     ("read", "manifold", "", "budget dataset* family name* out region subject*"),
-    ("query", "measurements", "", "band dataset* factor field limit max_value measure* min_value order selection* spatial_scale subject* subjects tile where"),
+    ("query", "measurements", "", "band dataset* factor field limit max_value measure* min_value of_statistic order rows_on selection* spatial_scale subject* subjects tile where"),
     ("compile", "", "definition", "dataset inputs set+ signatures subject"),
     # add <class>
     ("add", "field", "", "append! begin! by by_operator cell commit! contribution+ dataset* derived_from description dtype kind manifold name producer region replace! shape subject time unit value_type values write"),
@@ -315,7 +316,7 @@ def make(verb: str, noun: str, positional: str, options_text: str, bound: dict[s
         progress = ba.arguments.pop("progress")
         for k, v in ba.arguments.items():
             given[names.get(k, k)] = v
-        return call(verb, noun, given, progress, None if handle_of is None else handle_of())
+        return call(verb, noun, given, progress, handle_of() if handle_of is not None else _batch_handle(given.get("dataset")))
 
     words = f"{verb} {noun}".strip()
     command.__signature__ = sig
@@ -409,11 +410,23 @@ def run(pipeline: str, dataset=None, subject: str | None = None, *, from_: float
         raise TypeError("nxr_neuro.run needs the subject: run(pipeline, dataset=..., subject=..., from_=..., to=... | all=True)")
     text = _core._run(os.fspath(dataset), subject or "", os.fspath(pipeline), json.dumps(parameters, default=_plain), None if from_ is None else float(from_),
                       None if to is None else float(to), bool(all), bool(replace), bool(dry_run), preset or "", [str(s) for s in (subjects or [])],
-                      None if progress is None else (lambda line: progress(json.loads(line))), _handle)
+                      None if progress is None else (lambda line: progress(json.loads(line))), _handle if _handle is not None else _batch_handle(dataset))
     return Result(json.loads(text))
 
 
 # ---- the handle ----
+
+_batches: dict[str, "Dataset"] = {}   # the datasets with a batch open in this process (canonical path -> its handle)
+
+
+def _batch_handle(dataset):
+    """the handle of the batch open on `dataset` in this process, if any: a module-level call (`nn.add.statistic(dataset=D, ...)`) inside `with d.batch():` goes through it,
+    so it writes into the batch and reads what the batch wrote"""
+    if not _batches or dataset is None:
+        return None
+    d = _batches.get(os.path.realpath(os.fspath(dataset)))
+    return d._handle if d is not None and not d.closed else None
+
 
 class _Bound:
     """A verb's functions with the dataset bound."""
@@ -456,12 +469,35 @@ class Dataset:
     def _through(self):
         return self._handle
 
+    @contextlib.contextmanager
+    def batch(self):
+        """A BATCH of writes (a write handle only): inside `with d.batch():` every write through the handle (and every module-level call on this dataset, `nn.add.*(dataset=...)`,
+        `nn.read.*`) works in its subject's ONE writer, kept open, in ONE transaction; on leaving the block it is committed once, and each package's record, content hash and
+        catalogue entry are refreshed once. Reads in the block see what it wrote; another process sees nothing until it ends. An exception rolls the batch's rows back (arrays
+        already written are left as keys no row names, replaced by a later write of the same path)."""
+        key = os.path.realpath(self.dataset)
+        if key in _batches:
+            raise InvalidArgumentError(f"a batch is already open on {self.dataset} in this process")
+        self._handle.begin_batch()
+        _batches[key] = self
+        try:
+            yield self
+        except BaseException:
+            _batches.pop(key, None)
+            self._handle.abort_batch()
+            raise
+        _batches.pop(key, None)
+        self._handle.end_batch()
+
     @property
     def closed(self) -> bool:
         return self._handle.closed
 
     def close(self) -> None:
-        """Close the open databases and release the writer lock (a read handle: nothing to release); the handle's calls are refused afterwards."""
+        """Close the open databases and release the writer lock (a read handle: nothing to release); the handle's calls are refused afterwards. A batch still open is
+        committed first."""
+        if _batches.get(os.path.realpath(self.dataset)) is self:
+            del _batches[os.path.realpath(self.dataset)]
         self._handle.close()
 
     def __enter__(self):

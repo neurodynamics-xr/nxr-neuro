@@ -147,6 +147,8 @@ R"TBL(--extra-surface	FILE	An extra surface file to import with the condition (r
 --field	NAME	Name of a stored field to read (measure query: restrict the query to this field; phasegradient: the phase 1-form to build, only gradient exists).	measure query: none; phasegradient: gradient	-
 --factor@query measurements	NAME	For a product selection: the factor the roll-up runs along, by its name; with none, the only grid factor.	the only grid factor	-
 --field@query measurements	NAME	The stored field the measurement was made of, by name or id.	the only field measured	-
+--of-statistic@query measurements	NAME	The statistic the measurement is of (by name or id), for a measurement OF a statistic rather than of a field. Not with --field.	the only statistic measured, when the measure is stored of no field	-
+--rows-on@query measurements	NAME	An array a member: the manifold the measurement's rows lie on (a hemisphere, an eigen line), when the measure is stored on several.	the one manifold it is stored on	-
 --fields	PATTERN	Regular expression matched against the whole name of each stored field to measure (export: the first capture group names the condition)	none (required)	-
 --fields@export measurements	REGEX	Regular expression over Field names selecting the Fields to export; its first capture group names the condition (e.g. the band)	required	-
 --file	FILE	A Brainstorm anatomy file (tess_*.mat) to convert; repeat or give several.	none (required)	-
@@ -454,6 +456,7 @@ R"TBL(--transform	auto|eigen|chebyshev|exact	How the spatial band is applied: au
 --scan@register package		Register every *.nxr.zarr package directly inside the dataset folder; an alternative to --package.	off	-
 --registered-by@register package	WHO	Who registers: recorded with each catalogue entry.	required	-
 --replace@register package		Another subject id under a name the catalogue holds replaces it; the old package is moved aside, never deleted.	off	-
+--renumber-vocabulary@register package		A package whose shared vocabulary (an app- or dataset-scope dictionary, such as the channel types) gives a name another code than the dataset's is renumbered by name to the dataset's codes, every stored code rewritten and the renumbering recorded in the package, instead of refused.	off	-
 --where@query measurements	io|compute	Where the query runs: io (the SQL query, for value filters, order, limit and group queries) or compute (in memory, from the finest ingredients and the grid's closed form). A value filter, order or limit runs in io and refuses compute.	compute (io when a value filter, order or limit is given)	-
 --where@list subjects	FILTER	List the subjects whose participant variables satisfy this filter (version 1 of the filter language); the dataset must be a catalogue with a participants table.	none (all subjects are listed)	-
 --subjects@query measurements	A,B,...	Across these subjects (the same members in each): the ingredients are summed code for code before the roll-up.	the one subject	-
@@ -769,7 +772,7 @@ R"TBL(@ register package
 old: package register
 alias: no
 summary: Register subject packages in a dataset's catalogue (idempotent; each package is checked, none is moved or read).
-opts: --dataset* --package+ --registered-by* --replace --scan
+opts: --dataset* --package+ --registered-by* --renumber-vocabulary --replace --scan
 )TBL",
 R"TBL(@ list members
 old: package status
@@ -1124,7 +1127,7 @@ R"TBL(@ query measurements
 old: measure query
 alias: refused
 summary: Query stored measurements over a selection's members at any spatial and temporal scale, stated as quantities (rolled up at read).
-opts: --band --dataset* --factor --field --limit --max-value --measure* --min-value --order --selection* --spatial-scale --subject* --subjects --tile --where
+opts: --band --dataset* --factor --field --limit --max-value --measure* --min-value --of-statistic --order --rows-on --selection* --spatial-scale --subject* --subjects --tile --where
 )TBL",
 R"TBL(@ export measurements
 old: measure export
@@ -1173,6 +1176,7 @@ R"TBL(--name@read selection	NAME	The stored selection to read, by name or id.	re
 --rows-on@read selection	NAME	With --measure: the manifold the measurement's rows lie on (a hemisphere, an eigen line), when the measure is stored on several (two hemispheres' arrays of one measure).	none (the one manifold it is stored on)	-
 --measure@read selection	NAME	Read the selection's measurement table of this measure (code, value, weight, members a member) instead of its array or spans.	none (its array or spans)	-
 --field@read selection	NAME	With --measure: the field the measurement is of, when several are measured over the selection.	the only field measured	-
+--of-statistic@read selection	NAME	With --measure: the statistic the measurement is of (by name or id), for a measurement OF a statistic rather than of a field (connectome_flow's, of the chunk spectra). Not with --field.	the only statistic measured, when the measure is stored of no field	-
 )TBL",
 R"TBL(--name@read manifold	NAME	The stored manifold to read, by name or id.	required	-
 --out@read manifold	FILE.npy	Write its arrays as .npy files: one array to FILE itself; several (positions and cells_<rank>) as <stem>.<array>.npy.	none (the result only, as JSON)	-
@@ -1279,7 +1283,7 @@ R"TBL(@ read selection
 old: __read selection
 summary: Read a stored selection by name: its per-element array, or its spans and dictionary, or its measurement table of a measure.
 example: nxr-neuro read selection --dataset /data/study --subject sub-01 --name rest_bad_segments --out bad.npy
-opts: --budget --dataset* --field --measure --name* --out --region --rows-on --subject*
+opts: --budget --dataset* --field --measure --name* --of-statistic --out --region --rows-on --subject*
 )TBL",
 R"TBL(@ read manifold
 old: __read manifold

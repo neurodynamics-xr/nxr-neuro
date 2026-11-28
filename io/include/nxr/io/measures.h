@@ -72,7 +72,8 @@ bool ensure_measurement_producer(Database& db);
 bool ensure_measurement_rows_manifold(Database& db);
 // What a measurement of a selection IS and how it was made, for a read: {declaration (the subject's, else the registry's entry, else null), declared (true when the
 // subject declares it), producers: [the distinct producer records of its rows]} (`read selection --measure` gives them beside the values)
-Json measurement_provenance(const Database& db, const std::string& selection_id, const std::optional<std::string>& of_field_id, const std::string& measure);
+Json measurement_provenance(const Database& db, const std::string& selection_id, const std::optional<std::string>& of_field_id, const std::string& measure,
+                           const std::optional<std::string>& of_statistic_id = std::nullopt);   // of a statistic: only its rows' producers
 // {"<measure>": "sum" | "max" | "min" | "mean" | "none" | "derived", ...} for every registered measure: the table compute reads.
 Json measure_merge_table();
 
@@ -83,7 +84,7 @@ double measure_formula(const std::string& name, const std::map<std::string, doub
 std::string ensure_measure_dictionary(Database& db, const std::optional<std::string>& by);
 
 // WRITE rows: each {selection_id, code?, of_field_id?, measure, value?, weight?, within_selection_id?, within_code?, unit?, computed_utc?, computed_by?,
-// array_path?, component?}. A derived measure is refused; the dictionary is ensured; a selection's OWN rows (code null) stamp its modified_utc. Returns the count.
+// array_path?, component?}. A derived measure is refused; a row whose value is NaN (a member not measured) is not written; the dictionary is ensured; a selection's OWN rows (code null) stamp its modified_utc. Returns the rows written.
 std::int64_t write_measurements(Database& db, const Json& rows, const std::optional<std::string>& by);
 // READ: the roll-up (`code >> shift`, reduced; a derived measure from its ingredients rolled up first), thresholded, ordered: [{code, value, weight, members}].
 // q: {selectionId, measure, ofFieldId?, shift?, reduction?, minValue?, maxValue?, limit?, order?, withinSelectionId?, withinCode?}.

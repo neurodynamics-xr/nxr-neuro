@@ -4,6 +4,7 @@
 #include <set>
 
 #include "nxr/io/hash.h"
+#include "nxr/io/shared_vocabulary.h"
 #include "nxr/io/writer_lock.h"
 
 namespace fs = std::filesystem;
@@ -25,25 +26,6 @@ Json built_from(const std::vector<CatalogueEntry>& members) {
   Json j = Json::object();
   for (const auto& m : members) j[m.subject_id] = m.content_hash;
   return j;
-}
-
-std::string entries_digest(const Database& db, const std::string& schema, const std::string& dictionary_id) {
-  const auto cols = db.all("SELECT name FROM pragma_table_info('dictionary_entry') WHERE name <> 'dictionary_id' ORDER BY cid");
-  std::string list;
-  for (const auto& c : cols) list += (list.empty() ? "" : ", ") + std::string("\"") + text(c, "name") + "\"";
-  Json all = Json::array();
-  for (const auto& e : db.all("SELECT " + list + " FROM " + schema + ".dictionary_entry WHERE dictionary_id = ? ORDER BY code", {dictionary_id})) {
-    Json a = Json::array();
-    for (const auto& c : cols) {
-      const Value& v = e.at(text(c, "name"));
-      if (std::holds_alternative<std::monostate>(v)) a.push_back(nullptr);
-      else if (auto* n = std::get_if<std::int64_t>(&v)) a.push_back(*n);
-      else if (auto* x = std::get_if<double>(&v)) a.push_back(*x);
-      else a.push_back(std::get<std::string>(v));
-    }
-    all.push_back(a);
-  }
-  return sha256_hex(jdump(all));
 }
 
 }  // namespace
@@ -111,17 +93,27 @@ IndexReport build_index(const fs::path& folder_in, bool force) {
         for (const auto& f : db.all("SELECT \"from\" AS col, \"table\" AS parent FROM pragma_foreign_key_list(?)", {t}))
           if (text(f, "parent") == "dictionary") dictionary_refs[t].push_back(text(f, "col"));
       }
+      std::string entry_cols, entry_sel;   // a dictionary entry's columns, its dictionary's id given
+      for (const auto& c : db.all("SELECT name FROM pragma_table_info('dictionary_entry') ORDER BY cid")) {
+        const std::string n = text(c, "name");
+        entry_cols += (entry_cols.empty() ? "" : ", ") + std::string("\"") + n + "\"";
+        entry_sel += (entry_sel.empty() ? "" : ", ") + (n == "dictionary_id" ? std::string("?") : "e.\"" + n + "\"");
+      }
       for (std::size_t i = 0; i < members.size(); ++i) {
         db.execute("ATTACH DATABASE ? AS pk", {paths[i].string() + "/" + kPackageDatabaseFile});
         try {
           db.tx([&] {
             db.execute("DELETE FROM dict_remap");
-            // the shared vocabulary: matched by (scope, name), the first copy kept, a different copy a conflict
+            // the shared vocabulary: matched by (scope, name), the first copy kept and the entries a later copy adds joined to it (shared_vocabulary.h); a copy that
+            // disagrees (a code naming another entry, a name under another code) is a conflict: its codes would change meaning
             for (const auto& d : db.all("SELECT * FROM pk.dictionary WHERE scope IN ('app', 'dataset', 'user') ORDER BY name")) {
               const auto kept = db.one("SELECT id FROM main.dictionary WHERE scope = ? AND name = ?", {text(d, "scope"), text(d, "name")});
               if (kept) {
-                if (entries_digest(db, "main", text(*kept, "id")) != entries_digest(db, "pk", text(d, "id")))
-                  problems.conflicts.push_back("'" + text(d, "name") + "' (" + text(d, "scope") + " scope) in " + paths[i].string() + " has entries that differ from the copy already in the index");
+                if (const auto why = vocabulary_disagreement(vocabulary_copy(db, "main", text(*kept, "id")), vocabulary_copy(db, "pk", text(d, "id"))))
+                  problems.conflicts.push_back("'" + text(d, "name") + "' (" + text(d, "scope") + " scope) in " + paths[i].string() + " has entries that differ from the copy already in the index: " + *why);
+                else
+                  db.execute("INSERT INTO main.dictionary_entry (" + entry_cols + ") SELECT " + entry_sel + " FROM pk.dictionary_entry e WHERE e.dictionary_id = ? "
+                             "AND e.code NOT IN (SELECT code FROM main.dictionary_entry WHERE dictionary_id = ?)", {text(*kept, "id"), text(d, "id"), text(*kept, "id")});
                 db.execute("INSERT INTO dict_remap (old, new) VALUES (?, ?)", {text(d, "id"), text(*kept, "id")});
               } else {
                 Row r = d;

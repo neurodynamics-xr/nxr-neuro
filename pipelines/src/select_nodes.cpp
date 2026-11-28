@@ -829,7 +829,7 @@ KernelsPrepared kernels_of(const Json& p) {
   std::vector<std::pair<double, double>> bands;
   if (band) {
     need(p.contains("bands") && p["bands"].is_array() && !p["bands"].empty(), std::string(who) + ": a band profile names its bands: [[lo, hi], ...] in Hz");
-    need(!(p.contains("centres") && p["centres"].is_array() && !p["centres"].empty()) && !p.contains("grid_from"), std::string(who) + ": a band profile takes bands, not centres or a grid");
+    need(!(p.contains("centres") && p["centres"].is_array() && !p["centres"].empty()) && !(p.contains("grid_from") && !p["grid_from"].is_null()), std::string(who) + ": a band profile takes bands, not centres or a grid");
     for (const auto& b : p["bands"]) {
       need(b.is_array() && b.size() == 2 && b[0].is_number() && b[1].is_number() && b[0].get<double>() >= 0 && b[1].get<double>() > b[0].get<double>(),
            std::string(who) + ": a band is [lo, hi] with 0 <= lo < hi");

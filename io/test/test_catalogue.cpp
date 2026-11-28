@@ -319,7 +319,7 @@ int main() {
       FieldSpec f; f.name = "cohort map"; f.path = "source/cohort_map"; f.kind = "map"; f.manifold_id = mid; f.data = view(v, {4});
       t.field(f);
       t.complete();
-      CHECK(a.finish() == "updated");
+      CHECK(a.finish() == "unchanged");   // the template's writer brought the entry up to date when it closed (the entry follows its package): registering again changes nothing
     }
     CHECK(SubjectPackage::open(ds / "T.nxr.zarr").db().one("SELECT 1 FROM field WHERE name = 'cohort map'").has_value());
     CHECK(Catalogue::open(ds).find("T")->content_hash != t_before);

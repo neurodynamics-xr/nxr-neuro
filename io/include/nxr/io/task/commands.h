@@ -431,8 +431,9 @@ struct RegisterPackageRequest {
   std::string dataset, registered_by;
   std::vector<std::string> package;        // the packages, or `scan`
   bool scan = false, replace = false;
+  bool renumber_vocabulary = false;        // a package whose shared vocabulary disagrees with the dataset's is renumbered by name (recorded in it), not refused
 };
-/** {results: [{package, name, outcome, reason}]}; the command line exits 1 when one is refused */
+/** {results: [{package, name, outcome, reason, renumbered}]}; the command line exits 1 when one is refused */
 CommandResult register_package(const RegisterPackageRequest& request);
 
 struct ListMembersRequest { std::string dataset; };

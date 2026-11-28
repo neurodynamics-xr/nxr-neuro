@@ -603,6 +603,7 @@ inline task::CommandResult command(const std::string& verb, const std::string& n
     q.package = o.list("package");
     q.scan = o.flag("scan");
     q.replace = o.flag("replace");
+    q.renumber_vocabulary = o.flag("renumber_vocabulary");
     call([&] { return task::register_package(q); });
   } else if (c == "list members") {
     task::ListMembersRequest q{o.str("dataset")};
@@ -745,6 +746,7 @@ inline task::CommandResult command(const std::string& verb, const std::string& n
     face::ReadNodeRequest q = node();
     q.measure = o.maybe("measure");
     q.field = o.maybe("field");
+    q.of_statistic = o.maybe("of_statistic");
     q.rows_on = o.maybe("rows_on");
     call([&] { return face::read_selection(q); });
   } else if (c == "read manifold") {
@@ -779,6 +781,8 @@ inline task::CommandResult command(const std::string& verb, const std::string& n
     q.spatial_scale = o.maybe("spatial_scale");
     q.tile = o.maybe("tile");
     q.factor = o.maybe("factor");
+    q.of_statistic = o.maybe("of_statistic");
+    q.rows_on = o.maybe("rows_on");
     q.where = o.maybe("where");
     q.subjects = o.maybe_commas("subjects");
     q.min_value = o.number("min_value");

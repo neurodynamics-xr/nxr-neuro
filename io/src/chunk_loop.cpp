@@ -139,9 +139,10 @@ ChunkSource::ChunkSource(const Store& store, std::string array, std::int64_t wid
     n_samples_ = linked_->n_samples;
   } else {
     const ArrayReader ar = ArrayReader::open(*store_, array_);
-    if (ar.shape().size() != 2) throw Error(code::invalid_argument, "a recording is [channels x samples]: " + array_);
+    if (ar.shape().size() != 2 && ar.shape().size() != 3) throw Error(code::invalid_argument, "a recording is [channels x samples] (a field with components [rows x samples x components]): " + array_);
     n_channels_ = ar.shape()[0];
     n_samples_ = ar.shape()[1];
+    if (ar.shape().size() == 3) components_ = ar.shape()[2];
   }
   if (rows_.empty()) for (std::int64_t c = 0; c < n_channels_; ++c) rows_.push_back(static_cast<std::int32_t>(c));
   for (std::int32_t c : rows_) if (c < 0 || c >= n_channels_) throw Error(code::invalid_argument, "a channel index is outside the recording's channels");
@@ -155,7 +156,9 @@ template <class S> void widen(const std::uint8_t* src, std::int64_t row, std::in
 
 void ChunkSource::read(std::int64_t k, Chunk& out) const {
   const auto [first, last] = chunk_span(k, n_samples_, width_);              // the WHOLE chunk (the Studio's residency: never a part)
-  const std::int64_t n = last - first, R = reading_ == Reading::shape ? 0 : rows();      // a shape-only source reads no sample: the chunk's place and its good samples only
+  if (components_ > 1 && !components_read_)
+    throw Error(code::invalid_argument, "a recording is [channels x samples]: " + array_ + " holds " + std::to_string(components_) + " components a sample (read it with read field)");
+  const std::int64_t n = last - first, R = reading_ == Reading::shape ? 0 : rows(), m = n * components_;   // m: the values of a row (its samples x components)      // a shape-only source reads no sample: the chunk's place and its good samples only
   std::vector<std::uint8_t> raw;
   DType dtype = DType::Float32;
   if (reading_ == Reading::shape) {
@@ -165,19 +168,19 @@ void ChunkSource::read(std::int64_t k, Chunk& out) const {
     linked_->read(first, n, reinterpret_cast<float*>(raw.data()));
   } else {
     const ArrayReader ar = ArrayReader::open(*store_, array_);
-    raw = ar.read({0, first}, {n_channels_, last});    // [channels x n], row after row
+    raw = components_ > 1 ? ar.read({0, first, 0}, {n_channels_, last, components_}) : ar.read({0, first}, {n_channels_, last});    // [channels x n (x components)], row after row
     dtype = ar.dtype();
   }
   out.k = k;
   out.first = first;
   out.n = n;
-  out.data.resize(static_cast<std::size_t>(R * n));
+  out.data.resize(static_cast<std::size_t>(R * m));
   auto decode = [&](std::int64_t row, double* dst) {
     switch (dtype) {
-      case DType::Float32: widen<float>(raw.data(), row, n, dst); break;
-      case DType::Float64: widen<double>(raw.data(), row, n, dst); break;
-      case DType::Int16: widen<std::int16_t>(raw.data(), row, n, dst); break;
-      case DType::Int32: widen<std::int32_t>(raw.data(), row, n, dst); break;
+      case DType::Float32: widen<float>(raw.data(), row, m, dst); break;
+      case DType::Float64: widen<double>(raw.data(), row, m, dst); break;
+      case DType::Int16: widen<std::int16_t>(raw.data(), row, m, dst); break;
+      case DType::Int32: widen<std::int32_t>(raw.data(), row, m, dst); break;
       default: throw Error(code::unsupported, std::string("a recording of type ") + dtype_to_string(dtype) + " is not read here");
     }
   };
@@ -206,7 +209,7 @@ void ChunkSource::read(std::int64_t k, Chunk& out) const {
       }
     }
   } else {
-    for (std::int64_t i = 0; i < R; ++i) decode(rows_[static_cast<std::size_t>(i)], out.data.data() + static_cast<std::size_t>(i * n));
+    for (std::int64_t i = 0; i < R; ++i) decode(rows_[static_cast<std::size_t>(i)], out.data.data() + static_cast<std::size_t>(i * m));
   }
   out.good.clear();
   if (bad_) {
@@ -226,6 +229,7 @@ void ChunkSource::read(std::int64_t k, Chunk& out) const {
 std::int64_t ChunkSource::reads() const { return reads_->load(); }
 
 void ChunkSource::project(std::shared_ptr<const LoadProjection> p, Json record) {
+  if (p && components_ > 1) throw Error(code::invalid_argument, "projectors act on a recording's channels; " + array_ + " holds " + std::to_string(components_) + " components a sample");
   if (p && (p->n != n_channels_ || p->matrix.size() != static_cast<std::size_t>(n_channels_ * n_channels_)))
     throw Error(code::invalid_argument, "the projectors act on " + std::to_string(p->n) + " channels, the recording has " + std::to_string(n_channels_));
   projection_ = std::move(p);
@@ -309,13 +313,13 @@ namespace {
 std::mutex defaults_mutex;
 ChunkLoopOptions& defaults_ref() { static ChunkLoopOptions d; return d; }
 
-// the part [a, b) of a whole chunk, in place
-void cut(Chunk& c, std::int64_t a, std::int64_t b, std::int64_t rows) {
+// the part [a, b) of a whole chunk, in place (a row is its samples x `components` values: a field with a value type's components, read by read field)
+void cut(Chunk& c, std::int64_t a, std::int64_t b, std::int64_t rows, std::int64_t components) {
   if (a == c.first && b == c.first + c.n) return;
-  const std::int64_t n = b - a, off = a - c.first;
-  std::vector<double> d(static_cast<std::size_t>(rows * n));
+  const std::int64_t n = b - a, off = a - c.first, m = components;
+  std::vector<double> d(static_cast<std::size_t>(rows * n * m));
   for (std::int64_t i = 0; i < rows; ++i)
-    std::copy_n(c.data.begin() + static_cast<std::ptrdiff_t>(i * c.n + off), n, d.begin() + static_cast<std::ptrdiff_t>(i * n));
+    std::copy_n(c.data.begin() + static_cast<std::ptrdiff_t>((i * c.n + off) * m), n * m, d.begin() + static_cast<std::ptrdiff_t>(i * n * m));
   c.data = std::move(d);
   if (!c.good.empty()) c.good = std::vector<std::uint8_t>(c.good.begin() + off, c.good.begin() + off + n);
   c.first = a;
@@ -375,7 +379,7 @@ ChunkRun chunk_loop(const ChunkSource& src, const Span& span, const std::functio
     }
     Chunk c = next.get();
     if (k < k1) next = std::async(ahead, read, k + 1);              // chunk k + 1 is read while chunk k is folded
-    cut(c, std::max(c.first, r0), std::min(c.first + c.n, r1), src.reads_samples() ? src.rows() : 0);
+    cut(c, std::max(c.first, r0), std::min(c.first + c.n, r1), src.reads_samples() ? src.rows() : 0, src.components());
     try {
       visit(c);
     } catch (...) {

@@ -10,6 +10,7 @@
 #include "nxr/io/selection_store.h"
 #include "nxr/io/bundle.h"
 #include "nxr/io/participants.h"
+#include "nxr/io/shared_vocabulary.h"
 #include "nxr/io/statistic.h"
 #include "nxr/io/writer_lock.h"
 
@@ -173,20 +174,20 @@ Catalogue create_catalogue(const fs::path& folder_in, const CreateCatalogueOptio
 
 namespace {
 
-struct Vocab { std::string scope, name, sha256; };
-
 struct Candidate {
   fs::path path;
   std::size_t result = 0;
   PackageRecord rec;
   Row subject, counts;
-  std::vector<Vocab> vocab;
+  std::vector<VocabularyCopy> vocab;
 };
 
-std::vector<Vocab> vocabulary_of(const Database& db) {
-  std::vector<Vocab> out;
-  for (const auto& d : selection::shared_lookups(db)) out.push_back({d.scope, d.name, sha256_hex(jdump(d.entries))});
-  return out;
+using VocabKey = std::pair<std::string, std::string>;   // (scope, name)
+// what the catalogue's `vocabulary` table keeps of the dataset's copy: a digest of its entries
+std::string vocabulary_digest(const VocabularyCopy& v) {
+  Json a = Json::array();
+  for (const auto& e : v.entries) a.push_back(Json{{"code", e.code}, {"name", e.name}, {"ordinal", e.ordinal ? Json(*e.ordinal) : Json(nullptr)}, {"rest", e.rest}});
+  return sha256_hex(jdump(a));
 }
 
 // A package read for registration, or the reason it cannot be.
@@ -209,7 +210,7 @@ std::optional<std::string> examine(const fs::path& path, Candidate& c) {
       return path.string() + ": its rows and digests no longer hash to its record (changed outside a writer): open and close it with a writer";
     c.subject = p.subject_row();
     c.counts = *p.db().one("SELECT n_acquisitions, n_recordings, n_surfaces, n_fields, n_operators FROM subject_status WHERE id = ?", {c.rec.subject_id});
-    c.vocab = vocabulary_of(p.db());
+    c.vocab = shared_vocabulary(p.db());
   } catch (const Error& e) {
     return path.string() + ": " + e.what();
   }
@@ -275,10 +276,48 @@ std::vector<RegisterResult> register_packages(const fs::path& folder_in, const s
     }
   }
 
+  // THE DATASET'S SHARED VOCABULARY: the union of its members' copies (which agree with each other), by key; the candidates replace their own entries
+  std::map<VocabKey, VocabularyCopy> dataset_vocab;
+  {
+    std::set<std::string> cand_ids;
+    for (const auto& c : cands) cand_ids.insert(c.rec.subject_id);
+    for (const auto& e : cat.entries()) {
+      if (e.status == "replaced" || e.status == "missing" || cand_ids.count(e.subject_id)) continue;
+      const fs::path pp = cat.package_path(e);
+      if (!fs::is_regular_file(pp / kPackageDatabaseFile)) continue;
+      for (const auto& v : shared_vocabulary(SubjectPackage::open(pp).db())) {
+        auto it = dataset_vocab.find({v.scope, v.name});
+        if (it == dataset_vocab.end()) dataset_vocab.emplace(VocabKey{v.scope, v.name}, v);
+        else vocabulary_union(it->second, v);
+      }
+    }
+  }
+  const std::string dataset_name = text(cat.dataset_row(), "name");
+
   for (auto& c : cands) {
     RegisterResult& res = results[c.result];
     if (res.outcome == "refused") continue;
     try {
+      // the shared vocabulary: a copy that disagrees with the dataset's (a code naming another entry, a name under another code) is refused, or, when the
+      // caller asks, renumbered by name to the dataset's codes in the package itself (every stored code rewritten, the renumbering recorded there)
+      std::vector<VocabularyRenumbering> renumber;
+      for (const auto& v : c.vocab) {
+        const auto it = dataset_vocab.find({v.scope, v.name});
+        if (it == dataset_vocab.end()) continue;
+        if (const auto why = vocabulary_disagreement(it->second, v)) {
+          if (!opt.renumber_vocabulary)
+            throw value_error(c.path.string() + ": its '" + v.name + "' vocabulary (" + v.scope + " scope) differs from the dataset's (" + *why +
+                              "); two copies of one vocabulary are never merged silently: register it with --renumber-vocabulary to renumber its codes to the dataset's by name (recorded in the package)");
+          renumber.push_back(renumbering_by_name(it->second, v));
+        }
+      }
+      if (!renumber.empty()) {
+        res.renumbered = renumber_vocabulary(c.path, renumber, opt.registered_by, Json{{"dataset", dataset_name}, {"dataset_id", dataset_id}, {"by", "register package"}});
+        if (const auto why = examine(c.path, c)) throw value_error(*why);
+        for (const auto& v : c.vocab)
+          if (const auto it = dataset_vocab.find({v.scope, v.name}); it != dataset_vocab.end())
+            if (const auto still = vocabulary_disagreement(it->second, v)) throw value_error(c.path.string() + ": renumbered, its '" + v.name + "' vocabulary still differs: " + *still);
+      }
       std::string outcome;
       db.tx([&] {
         const std::string rel = stored_path(folder, c.path);
@@ -327,18 +366,23 @@ std::vector<RegisterResult> register_packages(const fs::path& folder_in, const s
           else { db.insert("subject", srow); db.insert("subject_entry", ent); }
           outcome = clash.empty() ? "registered" : "replaced";
         }
-        // the shared vocabulary: copies under one key must agree
+        // the shared vocabulary: the dataset's copy (the union of its members') grows by the entries this copy adds
         for (const auto& v : c.vocab) {
-          if (const auto have = db.one("SELECT sha256, first_subject_id FROM vocabulary WHERE scope = ? AND name = ?", {v.scope, v.name})) {
-            if (text(*have, "sha256") != v.sha256)
-              throw value_error(c.path.string() + ": its '" + v.name + "' vocabulary (" + v.scope + " scope) differs from the dataset's (first registered by subject " + text(*have, "first_subject_id") + "); two copies of one vocabulary are never merged silently");
-          } else {
-            db.insert("vocabulary", {{"scope", v.scope}, {"name", v.name}, {"sha256", v.sha256}, {"first_subject_id", c.rec.subject_id}});
-          }
+          VocabularyCopy u = dataset_vocab.count({v.scope, v.name}) ? dataset_vocab.at({v.scope, v.name}) : VocabularyCopy{v.scope, v.name, {}};
+          vocabulary_union(u, v);
+          if (db.one("SELECT 1 FROM vocabulary WHERE scope = ? AND name = ?", {v.scope, v.name}))
+            db.execute("UPDATE vocabulary SET sha256 = ? WHERE scope = ? AND name = ?", {vocabulary_digest(u), v.scope, v.name});
+          else
+            db.insert("vocabulary", {{"scope", v.scope}, {"name", v.name}, {"sha256", vocabulary_digest(u)}, {"first_subject_id", c.rec.subject_id}});
         }
         db.execute("DELETE FROM sync_job");
       });
       res.outcome = outcome;
+      for (const auto& v : c.vocab) {
+        auto it = dataset_vocab.find({v.scope, v.name});
+        if (it == dataset_vocab.end()) dataset_vocab.emplace(VocabKey{v.scope, v.name}, v);
+        else vocabulary_union(it->second, v);
+      }
     } catch (const Error& e) {
       res.outcome = "refused";
       res.reason = e.what();
@@ -485,6 +529,31 @@ SubjectPackage open_dataset_template(const fs::path& folder) {
 
 bool is_catalogue_dataset(const std::filesystem::path& dataset_folder) { return std::filesystem::is_regular_file(dataset_folder / kCatalogueFile); }
 
+namespace {
+// THE ENTRY FOLLOWS ITS PACKAGE. A writer opened through the catalogue (a command naming --dataset and --subject, a group analysis's template) brings the member's entry up to
+// date when it closes: the content hash its package's record now holds (recomputed by the package's own hook just before, from its key digests and rows), its versions and its
+// counts. Only an entry still `registered` and only when the hash moved: a writer that wrote nothing leaves the catalogue as it was. The catalogue's own writer lock is not taken (a
+// write into one member never waits on another's): the one-row update is its own SQLite transaction. A package written by its own path (`--package`) is not followed: its entry is
+// `stale` until it is registered again, as before.
+void follow_in_catalogue(DatasetWriter& w, const std::filesystem::path& catalogue_folder, const std::string& subject_id) {
+  if (w.db().read_only()) return;
+  w.also_before_close([folder = catalogue_folder, subject_id](DatasetWriter& d) {
+    if (d.db().read_only()) return;
+    const PackageRecord rec = read_package_record(d.db());
+    if (rec.content_hash.empty() || rec.subject_id != subject_id) return;
+    const auto n = d.db().one("SELECT n_acquisitions, n_recordings, n_surfaces, n_fields, n_operators FROM subject_status WHERE id = ?", {rec.subject_id});
+    if (!n) return;
+    Database cat = Database::open(folder / kCatalogueFile);
+    cat.tx([&] {
+      cat.execute("UPDATE subject_entry SET content_hash = ?, schema_version = ?, store_format = ?, n_acquisitions = ?, n_recordings = ?, n_surfaces = ?, n_fields = ?, n_operators = ? "
+                  "WHERE subject_id = ? AND status = 'registered' AND content_hash <> ?",
+                  {rec.content_hash, V(rec.schema_version), V(rec.store_format), n->at("n_acquisitions"), n->at("n_recordings"), n->at("n_surfaces"), n->at("n_fields"), n->at("n_operators"),
+                   rec.subject_id, rec.content_hash});
+    });
+  });
+}
+}  // namespace
+
 DatasetWriter open_subject_package(const std::filesystem::path& dataset_folder, const std::string& subject, const OpenOptions& opt) {
   namespace fs = std::filesystem;
   const Catalogue cat = Catalogue::open(dataset_folder);
@@ -493,7 +562,9 @@ DatasetWriter open_subject_package(const std::filesystem::path& dataset_folder, 
   if (entry->status != "registered") throw Error(code::invalid_argument, subject + ": the catalogue lists it as `" + entry->status + "`; register its package again");
   const fs::path folder = cat.package_path(*entry);
   if (!fs::is_regular_file(folder / kPackageDatabaseFile)) throw Error(code::not_found, subject + ": its package " + folder.string() + " is missing");
-  return open_package_writer(folder, opt);   // a subject is self-contained (format 56): nothing is routed to a template
+  DatasetWriter w = open_package_writer(folder, opt);   // a subject is self-contained (format 56): nothing is routed to a template
+  follow_in_catalogue(w, cat.folder(), entry->subject_id);
+  return w;
 }
 
 namespace {
@@ -536,6 +607,7 @@ GroupAnalysis GroupAnalysis::open(const std::filesystem::path& dataset_folder, c
   m.template_name = t.name;
   m.template_folder = cat.package_path(t);
   m.writer = std::make_unique<DatasetWriter>(open_package_writer(m.template_folder));
+  follow_in_catalogue(*m.writer, cat.folder(), t.subject_id);
   return a;
 }
 
