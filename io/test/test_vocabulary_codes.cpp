@@ -1,4 +1,5 @@
-// Issue #309, on synthetic packages: an app-scope vocabulary (the channel types) whose codes follow the order each import met the names. Packages that met the
+// Issue #309, on synthetic packages. Packages made before 0.5.2 hold an app-scope vocabulary (the channel types) whose codes follow the order each import met the names
+// (made here with `legacy`). Packages that met the
 // types in different orders, and one with fewer types, all register into one catalogue (renumbered by name when asked, recorded in the package); reads give
 // the right names before and after; the index holds one vocabulary; a copy that disagrees is refused without the option, and one whose names carry other
 // attributes is refused with it.
@@ -22,8 +23,9 @@ namespace {
 bool has(const std::string& s, const std::string& part) { return s.find(part) != std::string::npos; }
 
 // A package whose four points are labelled with channel types (the app-scope `type` vocabulary), its levels in the order given: what an import makes.
+// `legacy`: the package an import made before the codes were canonical (0.5.1 and earlier): its `type` codes in the order the import met the names.
 fs::path make_package(const Catalogue& cat, const std::string& name, const std::vector<std::string>& levels, const std::vector<std::int64_t>& codes,
-                      const std::vector<std::optional<nxr::bst::Rgb>>& colors = {}) {
+                      const std::vector<std::optional<nxr::bst::Rgb>>& colors = {}, bool legacy = true) {
   const fs::path at = cat.folder() / (name + kPackageSuffix);
   DatasetWriter w = create_package(at, name, cat.package_options());
   SubjectWriter sub = SubjectWriter::open(w, name);
@@ -34,6 +36,22 @@ fs::path make_package(const Catalogue& cat, const std::string& name, const std::
   GeometrySpec g; g.form = "stored"; g.cs_key = "scs"; g.positions_path = "sensors/channels/vertices";
   m.geometry = g;
   m.populate = [&](Store&, const std::string&) { sub.write_array("sensors/channels/vertices", view(v, {4, 3})); };
+  if (legacy) {
+    DictionarySpec d;
+    d.name = "type";
+    d.scope = "app";
+    std::vector<DictionaryEntry> es;
+    for (std::size_t k = 0; k < levels.size(); ++k) {
+      DictionaryEntry e;
+      e.code = static_cast<std::int64_t>(k);
+      e.name = levels[k];
+      e.ordinal = static_cast<std::int64_t>(k);
+      if (k < colors.size() && colors[k]) e.color = *colors[k];
+      es.push_back(e);
+    }
+    d.entries = es;
+    sub.dictionary(d);
+  }
   nxr::bst::LabellingOptions lo;
   lo.manifold_id = sub.manifold(m);
   lo.dictionary = "type";
@@ -148,6 +166,32 @@ int main() {
   CHECK_EQ(res[0].outcome, std::string("refused"));
   CHECK(has(res[0].reason, "'EEG' has other attributes"));
   CHECK_EQ(hash_of(Q), q_before);
+
+  // THE ROOT CAUSE: an import gives an app-scope family canonical codes, whatever order it meets the names in, so new packages agree with each other and
+  // register with nothing renumbered
+  {
+    Catalogue fresh = create_catalogue(root / "fresh", CreateCatalogueOptions{.name = "fresh"});
+    const fs::path A = make_package(fresh, "A", {"MEG", "EEG", "HLU"}, {0, 1, 2, 0}, {}, false);
+    const fs::path B = make_package(fresh, "B", {"HLU", "ADC", "Weird type", "MEG"}, {3, 1, 0, 2}, {}, false);
+    const fs::path C = make_package(fresh, "C", {"Weird type", "EEG"}, {0, 1, 1, 0}, {}, false);
+    std::map<std::string, std::int64_t> codes;
+    for (const auto& pk : {A, B, C})
+      for (const auto& v : shared_vocabulary(SubjectPackage::open(pk).db()))
+        if (v.name == "type")
+          for (const auto& e : v.entries) {
+            const auto [it, fresh_name] = codes.emplace(e.name, e.code);
+            CHECK_EQ(it->second, e.code);   // one name, one code, in every package
+            CHECK_EQ(e.ordinal.value_or(-1), e.code);
+            (void)fresh_name;
+          }
+    CHECK_EQ(codes.size(), std::size_t(5));
+    CHECK_EQ(codes["MEG"], std::int64_t(0));   // the fixed table's names: their place in it
+    CHECK_EQ(codes["EEG"], std::int64_t(4));
+    CHECK(codes["Weird type"] >= 1024);        // a name the table lacks: a rule of the name alone
+    const auto r = register_packages(fresh.folder(), {A, B, C}, reg);   // no renumbering asked, none needed
+    for (const auto& x : r) { CHECK_EQ(x.outcome, std::string("registered")); CHECK(x.renumbered.empty()); }
+    CHECK(types_of(B) == (std::vector<std::string>{"MEG", "ADC", "HLU", "Weird type"}));
+  }
 
   fs::remove_all(root);
   return nxrtest::finish("vocabulary_codes");
