@@ -207,9 +207,10 @@ const std::map<std::string, std::map<std::string, Color>>& family_colors() {
   return m;
 }
 
-// THE CANONICAL CODE of a name in an app-scope dictionary made without its entries (a montage family: the channel types, units, coil types, quality, hemisphere,
-// lobe; issue #309): the same in every package, whatever order an import meets the names in, so the packages of a dataset agree and registration renumbers
-// nothing. A family's known names have the codes of the fixed table below (their place in it; never reorder it, only append); any other name has the code
+// THE CANONICAL CODE of a name in a MONTAGE FAMILY (an app-scope dictionary made without its entries whose name is a family of the table below: the channel types,
+// units, coil types, quality, hemisphere, lobe; issue #309): the same in every package, whatever order an import meets the names in, so the packages of a dataset
+// agree and registration renumbers nothing. Any other dictionary made from names (a surface's atlas levels, where code 0 is `unassigned` by convention) keeps
+// the codes of the names' order. A family's known names have the codes of the fixed table below (their place in it; never reorder it, only append); any other name has the code
 // kHashedFirst + FNV-1a-32(name) mod kHashedRange, a rule of the name alone. A code already taken in the package (an older package's order, or two names hashing
 // alike) falls back to the next free code, which registration's agreement check catches.
 constexpr std::int64_t kHashedFirst = 1024, kHashedRange = 1 << 20;
@@ -220,9 +221,12 @@ const std::map<std::string, std::vector<std::string>>& canonical_names() {
       {"quality", {"good", "bad"}},
       {"hemisphere", {"L", "R", "Z", "-"}},
       {"lobe", {"F", "C", "P", "O", "T", "-"}},
+      {"unit", {}},
+      {"coil type", {}},
   };
   return m;
 }
+bool is_montage_family(const std::string& family) { return canonical_names().count(family) > 0; }
 std::int64_t canonical_code(const std::string& family, const std::string& name) {
   const auto& t = canonical_names();
   if (const auto it = t.find(family); it != t.end())
@@ -770,8 +774,8 @@ DictionaryResult SubjectWriter::dictionary(const DictionarySpec& spec) {
     if (spec.scope == "app") if (auto it = fams.find(spec.name); it != fams.end()) fam = &it->second;
     for (std::size_t k = 0; k < spec.names.size(); ++k) {
       DictionaryEntry e;
-      // an app-scope family's codes (and display order) are canonical, never the order the names were met in; another scope's follow the names given
-      e.code = spec.scope == "app" ? canonical_code(spec.name, spec.names[k]) : static_cast<std::int64_t>(k);
+      // a montage family's codes (and display order) are canonical, never the order the names were met in; another scope's follow the names given
+      e.code = spec.scope == "app" && is_montage_family(spec.name) ? canonical_code(spec.name, spec.names[k]) : static_cast<std::int64_t>(k);
       e.name = spec.names[k];
       e.ordinal = e.code;
       std::optional<Color> c = k < spec.colors.size() ? spec.colors[k] : std::nullopt;
@@ -806,7 +810,7 @@ DictionaryResult SubjectWriter::dictionary(const DictionarySpec& spec) {
       if (taken.count(code)) { code = nxt; ++nxt; }
       nxt = std::max(nxt, code + 1);
       Row row = {{"dictionary_id", did}, {"code", code}, {"name", e.name}};
-      if (e.ordinal) row["ordinal"] = (have || (spec.scope == "app" && !spec.entries) ? code : *e.ordinal);   // a canonical code's order is its code
+      if (e.ordinal) row["ordinal"] = (have || (spec.scope == "app" && !spec.entries && is_montage_family(spec.name)) ? code : *e.ordinal);   // a canonical code's order is its code
       if (e.color) row["color_json"] = jdump(Json::array({(*e.color)[0], (*e.color)[1], (*e.color)[2]}));
       else if (!spec.entries) row["color_json"] = std::monostate{};
       merge(row, e.cols);
