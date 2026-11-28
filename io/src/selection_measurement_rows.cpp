@@ -107,8 +107,12 @@ std::int64_t write_measurements(Database& db, const Json& rows, const std::optio
   const std::string t = now_utc(true);
   std::vector<std::string> own;
   for (const auto& r : rows) if (!r.contains("code") || r["code"].is_null()) { const std::string s = r.value("selection_id", std::string()); if (std::find(own.begin(), own.end(), s) == own.end()) own.push_back(s); }
+  std::int64_t written = 0;
   db.tx([&] {
     for (const auto& m : rows) {
+      // a NaN value is "this member was not measured": no row (SQLite would store it as NULL, which the value/array CHECK refuses); the members measured are written
+      if (m.contains("value") && m["value"].is_number_float() && std::isnan(m["value"].get<double>()) && (!m.contains("array_path") || m["array_path"].is_null())) continue;
+      ++written;
       const Json cu = m.contains("computed_utc") && !m["computed_utc"].is_null() ? m["computed_utc"] : Json(t);
       const Json cb = by ? Json(*by) : opt(m, "computed_by");
       if (with_producer)
@@ -134,7 +138,7 @@ std::int64_t write_measurements(Database& db, const Json& rows, const std::optio
     }
     for (const auto& id : own) db.execute("UPDATE selection SET modified_utc = ? WHERE id = ?", {Value(t), Value(id)});
   });
-  return static_cast<std::int64_t>(rows.size());
+  return written;
 }
 
 Json measurement_provenance(const Database& db, const std::string& selection_id, const std::optional<std::string>& of_field_id, const std::string& measure,

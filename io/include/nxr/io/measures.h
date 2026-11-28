@@ -84,7 +84,7 @@ double measure_formula(const std::string& name, const std::map<std::string, doub
 std::string ensure_measure_dictionary(Database& db, const std::optional<std::string>& by);
 
 // WRITE rows: each {selection_id, code?, of_field_id?, measure, value?, weight?, within_selection_id?, within_code?, unit?, computed_utc?, computed_by?,
-// array_path?, component?}. A derived measure is refused; the dictionary is ensured; a selection's OWN rows (code null) stamp its modified_utc. Returns the count.
+// array_path?, component?}. A derived measure is refused; a row whose value is NaN (a member not measured) is not written; the dictionary is ensured; a selection's OWN rows (code null) stamp its modified_utc. Returns the rows written.
 std::int64_t write_measurements(Database& db, const Json& rows, const std::optional<std::string>& by);
 // READ: the roll-up (`code >> shift`, reduced; a derived measure from its ingredients rolled up first), thresholded, ordered: [{code, value, weight, members}].
 // q: {selectionId, measure, ofFieldId?, shift?, reduction?, minValue?, maxValue?, limit?, order?, withinSelectionId?, withinCode?}.

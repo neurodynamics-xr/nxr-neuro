@@ -86,7 +86,8 @@ template <class F>
 // `created_by`: the author the rows name (`--by`, else the program); the unit's tool is the program the producer record names
 CommandResult in_unit(const std::string& dataset, const std::string& subject, const std::string& created_by, const Json& producer,
                       const Progress& progress, F&& body) {
-  DatasetWriter ds = open_dataset(dataset, subject, OpenOptions{}, progress);
+  Lease lease = open_writing(dataset, subject, progress);   // a handle's batch: its writer of the subject, kept open; otherwise the command's own
+  DatasetWriter& ds = *lease;
   OpenSubjectOptions oo;
   oo.created_by = created_by;
   SubjectWriter sub = SubjectWriter::open(ds, subject, oo);

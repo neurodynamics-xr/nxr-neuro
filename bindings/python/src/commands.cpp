@@ -72,7 +72,11 @@ void bind_commands(nb::module_& m) {
           "A dataset opened once: its read-only databases kept open between calls; write=True takes the writer lock now and holds it until close().")
       .def_prop_ro("closed", [](const PyHandle& h) { return h.handle->closed(); })
       .def_prop_ro("file", [](const PyHandle& h) { return h.handle->lock_file(); })
-      .def("close", [](PyHandle& h) { h.handle->close(); });
+      .def("close", [](PyHandle& h) { h.handle->close(); })
+      .def("begin_batch", [](PyHandle& h) { h.handle->begin_batch(); }, "From now on the handle's write commands share one writer a subject and one transaction (task::Handle::begin_batch).")
+      .def("end_batch", [](PyHandle& h) { nb::gil_scoped_release release; h.handle->end_batch(); }, "Commit the batch once and close its writers once (the package record, content hash and catalogue entry).")
+      .def("abort_batch", [](PyHandle& h) { h.handle->abort_batch(); }, "Roll the batch's rows back and close its writers.")
+      .def_prop_ro("batching", [](const PyHandle& h) { return h.handle->batching(); });
 }
 
 }  // namespace nxrpy
