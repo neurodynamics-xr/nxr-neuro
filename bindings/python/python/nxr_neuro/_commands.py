@@ -50,7 +50,7 @@ COMMANDS: list[tuple[str, str, str, str]] = [
     ("create", "recording", "", "acquisition amplitude channels duration frequency+ name noise package* seed sfreq synthetic!"),
     ("create", "package", "", "home_dataset* kind name* package*"),
     ("create", "index", "", "dataset* force!"),
-    ("register", "package", "", "dataset* package+ registered_by* replace! scan!"),
+    ("register", "package", "", "dataset* package+ registered_by* renumber_vocabulary! replace! scan!"),
     ("list", "members", "", "dataset*"),
     ("copy", "nodes", "", "dataset* dry_run! from* manifold*+ subject*"),
     ("verify", "package", "", "package*"),

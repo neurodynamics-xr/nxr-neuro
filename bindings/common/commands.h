@@ -603,6 +603,7 @@ inline task::CommandResult command(const std::string& verb, const std::string& n
     q.package = o.list("package");
     q.scan = o.flag("scan");
     q.replace = o.flag("replace");
+    q.renumber_vocabulary = o.flag("renumber_vocabulary");
     call([&] { return task::register_package(q); });
   } else if (c == "list members") {
     task::ListMembersRequest q{o.str("dataset")};

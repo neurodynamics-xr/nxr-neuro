@@ -62,10 +62,12 @@ inline DatasetWriter create_member_package(const Catalogue& cat, const std::stri
   po.built_by = built_by;
   return create_package(member_package_path(cat, name), name, po);
 }
-// the member's package registered in the catalogue; a refusal is the command's error, naming the reason
+// the member's package registered in the catalogue; a refusal is the command's error, naming the reason. The package was made by this command: a shared vocabulary
+// whose codes follow the order its import met the names (the channel types) is renumbered by name to the dataset's (recorded in the package), never refused for that
 inline void register_member(const std::string& dataset, const fs::path& package, const std::string& name, const std::string& registered_by) {
   RegisterOptions ro;
   ro.registered_by = registered_by;
+  ro.renumber_vocabulary = true;
   const auto res = register_packages(dataset, {package}, ro);
   if (res.empty() || res[0].outcome == "refused") throw Error(code::invalid_argument, name + ": " + (res.empty() ? std::string("not registered") : res[0].reason));
 }

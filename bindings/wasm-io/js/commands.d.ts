@@ -79,6 +79,7 @@ export interface RegisterPackageOptions {
   dataset: string | number;
   package?: string[] | string;
   registered_by: string | number;
+  renumber_vocabulary?: boolean;
   replace?: boolean;
   scan?: boolean;
   /** receives each progress line the command prints, as an object */
@@ -639,7 +640,9 @@ export interface QueryMeasurementsOptions {
   max_value?: string | number;
   measure: string | number;
   min_value?: string | number;
+  of_statistic?: string | number;
   order?: string | number;
+  rows_on?: string | number;
   selection: string | number;
   spatial_scale?: string | number;
   subject: string | number;

@@ -461,8 +461,13 @@ CommandResult register_package(const RegisterPackageRequest& rq) {
   RegisterOptions ro;
   ro.registered_by = rq.registered_by;
   ro.replace = rq.replace;
+  ro.renumber_vocabulary = rq.renumber_vocabulary;
   Json out = Json::array();
-  for (const auto& p : register_packages(rq.dataset, pk, ro)) out.push_back(Json{{"package", p.package.string()}, {"name", p.name}, {"outcome", p.outcome}, {"reason", p.reason}});
+  for (const auto& p : register_packages(rq.dataset, pk, ro)) {
+    Json j{{"package", p.package.string()}, {"name", p.name}, {"outcome", p.outcome}, {"reason", p.reason}};
+    if (!p.renumbered.empty()) j["renumbered"] = p.renumbered;
+    out.push_back(j);
+  }
   CommandResult r;
   r.result = Json{{"results", out}};
   return r;
