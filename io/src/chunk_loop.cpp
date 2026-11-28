@@ -313,13 +313,13 @@ namespace {
 std::mutex defaults_mutex;
 ChunkLoopOptions& defaults_ref() { static ChunkLoopOptions d; return d; }
 
-// the part [a, b) of a whole chunk, in place
-void cut(Chunk& c, std::int64_t a, std::int64_t b, std::int64_t rows) {
+// the part [a, b) of a whole chunk, in place (a row is its samples x `components` values: a field with a value type's components, read by read field)
+void cut(Chunk& c, std::int64_t a, std::int64_t b, std::int64_t rows, std::int64_t components) {
   if (a == c.first && b == c.first + c.n) return;
-  const std::int64_t n = b - a, off = a - c.first;
-  std::vector<double> d(static_cast<std::size_t>(rows * n));
+  const std::int64_t n = b - a, off = a - c.first, m = components;
+  std::vector<double> d(static_cast<std::size_t>(rows * n * m));
   for (std::int64_t i = 0; i < rows; ++i)
-    std::copy_n(c.data.begin() + static_cast<std::ptrdiff_t>(i * c.n + off), n, d.begin() + static_cast<std::ptrdiff_t>(i * n));
+    std::copy_n(c.data.begin() + static_cast<std::ptrdiff_t>((i * c.n + off) * m), n * m, d.begin() + static_cast<std::ptrdiff_t>(i * n * m));
   c.data = std::move(d);
   if (!c.good.empty()) c.good = std::vector<std::uint8_t>(c.good.begin() + off, c.good.begin() + off + n);
   c.first = a;
@@ -379,7 +379,7 @@ ChunkRun chunk_loop(const ChunkSource& src, const Span& span, const std::functio
     }
     Chunk c = next.get();
     if (k < k1) next = std::async(ahead, read, k + 1);              // chunk k + 1 is read while chunk k is folded
-    cut(c, std::max(c.first, r0), std::min(c.first + c.n, r1), src.reads_samples() ? src.rows() : 0);
+    cut(c, std::max(c.first, r0), std::min(c.first + c.n, r1), src.reads_samples() ? src.rows() : 0, src.components());
     try {
       visit(c);
     } catch (...) {
