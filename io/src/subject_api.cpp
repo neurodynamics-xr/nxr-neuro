@@ -10,6 +10,9 @@ std::optional<Row> manifold_with_geometry(SubjectWriter& sub, const std::string&
 std::string manifold_coordinate_system(SubjectWriter& sub, const std::string& manifold_id) { return manifold_coordinate_system(sub.db(), manifold_id); }
 std::string manifold_coordinate_system_name(SubjectWriter& sub, const std::string& manifold_id) { return manifold_coordinate_system_name(sub.db(), manifold_id); }
 std::optional<Row> find_field(SubjectWriter& sub, const FieldQuery& q) { return find_field(sub.db(), sub.id(), q); }
+std::optional<Json> declared_measure(SubjectWriter& sub, const std::string& name) { return declared_measure(sub.db(), name); }
+MergeRule measure_merge(SubjectWriter& sub, const std::string& name) { return measure_merge(sub.db(), name); }
+
 std::vector<std::string> surface_names(SubjectWriter& sub) {
   std::vector<std::string> out;
   for (const Row& r : sub.db().all("SELECT m.name AS name FROM manifold m JOIN geometry g ON g.id = m.geometry_id WHERE m.subject_id = ? AND m.status = 'complete' AND m.type = 'surface' AND (m.producer_json IS NULL OR json_extract(m.producer_json, '$.intrinsic_of') IS NULL) ORDER BY m.name", {V(sub.id())}))

@@ -456,6 +456,7 @@ R"TBL(--transform	auto|eigen|chebyshev|exact	How the spatial band is applied: au
 --scan@register package		Register every *.nxr.zarr package directly inside the dataset folder; an alternative to --package.	off	-
 --registered-by@register package	WHO	Who registers: recorded with each catalogue entry.	required	-
 --replace@register package		Another subject id under a name the catalogue holds replaces it; the old package is moved aside, never deleted.	off	-
+--renumber-vocabulary@register package		A package whose shared vocabulary (an app- or dataset-scope dictionary, such as the channel types) gives a name another code than the dataset's is renumbered by name to the dataset's codes, every stored code rewritten and the renumbering recorded in the package, instead of refused.	off	-
 --where@query measurements	io|compute	Where the query runs: io (the SQL query, for value filters, order, limit and group queries) or compute (in memory, from the finest ingredients and the grid's closed form). A value filter, order or limit runs in io and refuses compute.	compute (io when a value filter, order or limit is given)	-
 --where@list subjects	FILTER	List the subjects whose participant variables satisfy this filter (version 1 of the filter language); the dataset must be a catalogue with a participants table.	none (all subjects are listed)	-
 --subjects@query measurements	A,B,...	Across these subjects (the same members in each): the ingredients are summed code for code before the roll-up.	the one subject	-
@@ -771,7 +772,7 @@ R"TBL(@ register package
 old: package register
 alias: no
 summary: Register subject packages in a dataset's catalogue (idempotent; each package is checked, none is moved or read).
-opts: --dataset* --package+ --registered-by* --replace --scan
+opts: --dataset* --package+ --registered-by* --renumber-vocabulary --replace --scan
 )TBL",
 R"TBL(@ list members
 old: package status

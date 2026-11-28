@@ -485,14 +485,14 @@ Json measurement_query(const fs::path& dataset, const std::string& subject, cons
       std::string merge = "stored", weighting;
       Json level_json = Json::object();
       if (q.to || per.size() > 1) {
-        const MergeRule rule = measure_merge(sub.db(), q.measure);           // the declaration, else the registry; neither: refused, naming the declaration it needs
+        const MergeRule rule = measure_merge(sub, q.measure);           // the declaration, else the registry; neither: refused, naming the declaration it needs
         if (rule == MergeRule::none || rule == MergeRule::derived)
           refuse("measurement query: '" + q.measure + "' is declared `" + merge_rule_name(rule) + "`: its value is a member's own, read at the stored level only, never rolled up");
         merge = merge_rule_name(rule);
         // a weighted mean's weight: the measure the declaration (or the registry) names, read under the same key; none named: every member weighs one (as io's SQL query's absent weight)
         std::optional<std::string> wname;
         if (rule == MergeRule::mean) {
-          if (const auto d = declared_measure(sub.db(), q.measure); d && d->contains("weight") && (*d)["weight"].is_string() && !(*d)["weight"].get<std::string>().empty()) wname = (*d)["weight"].get<std::string>();
+          if (const auto d = declared_measure(sub, q.measure); d && d->contains("weight") && (*d)["weight"].is_string() && !(*d)["weight"].get<std::string>().empty()) wname = (*d)["weight"].get<std::string>();
           else if (const auto r = measure_spec(q.measure); r && r->contains("weight") && (*r)["weight"].is_string() && !(*r)["weight"].get<std::string>().empty()) wname = (*r)["weight"].get<std::string>();
         }
         weighting = rule != MergeRule::mean ? "" : wname ? *wname : "uniform";

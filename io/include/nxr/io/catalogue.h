@@ -93,16 +93,20 @@ Catalogue create_catalogue_from(const std::filesystem::path& folder, const Row& 
 struct RegisterOptions {
   bool replace = false;                               // another subject id under a name the catalogue holds replaces it (the old package is moved aside)
   std::string registered_by;                          // the program or person recorded with each entry: required
+  bool renumber_vocabulary = false;                   // a package whose shared vocabulary disagrees with the dataset's is renumbered by name to the dataset's codes
+                                                      // (shared_vocabulary.h: every stored code rewritten, recorded in the package), not refused
 };
 struct RegisterResult {
   std::filesystem::path package;
   std::string name;                                   // the subject's, when the package could be read
   std::string outcome;                                // registered · unchanged · updated · replaced · refused
   std::string reason;                                 // for a refusal: what failed, naming the package and the other party
+  Json renumbered = Json::array();                    // the vocabularies renumbered by name in the package before it was registered: [{scope, name, codes: [{name, from, to}]}]
 };
 // Register the packages, each in its own short transaction under the dataset's writer lock. Every check of section 6 runs: the versions are known, the package is
 // complete (no pending node, no writer lock, a record whose hash is the package's), its ids clash with no other member's (and no other candidate's in the same
-// call), its shared vocabulary agrees by key with the dataset's. A refusal names the package and registers nothing for it.
+// call), its shared vocabulary agrees by key with the dataset's (no code naming another entry, no name under another code: shared_vocabulary.h), or is renumbered
+// by name to it when `renumber_vocabulary` is set. A refusal names the package and registers nothing for it.
 std::vector<RegisterResult> register_packages(const std::filesystem::path& folder, const std::vector<std::filesystem::path>& packages, const RegisterOptions& opt);
 // The packages (`*.nxr.zarr` holding a subject.sqlite) directly inside the folder, sorted: what `--scan` registers.
 std::vector<std::filesystem::path> scan_packages(const std::filesystem::path& folder);
