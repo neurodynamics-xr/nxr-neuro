@@ -96,7 +96,8 @@ Json run(const fs::path& dataset, const std::string& subject, const RunRequest& 
   if (!rq.parameters.is_object()) refuse("the parameters are a set of names and values");
   const auto t0 = std::chrono::steady_clock::now();
   const Progress say = progress ? progress : Progress([](const Json&) {});
-  DatasetWriter ds = open_for(dataset, subject, true);
+  task::Lease lease = task::open_writing(dataset.string(), subject);   // a handle's batch: its writer of the subject (a second writer would wait on the batch's transaction)
+  DatasetWriter& ds = *lease;
   OpenSubjectOptions oo;
   oo.created_by = stamp();
   SubjectWriter sub = SubjectWriter::open(ds, subject, oo);
