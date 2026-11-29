@@ -420,8 +420,9 @@ struct CreatePackageRequest { std::string package, name, home_dataset; std::stri
 /** {package, subject_id, content_hash} (the command line prints the first two, then the content hash, as two result lines) */
 CommandResult create_package(const CreatePackageRequest& request);
 
-struct VerifyPackageRequest { std::string package; };
-/** {ok, content_hash, problems}; the command line exits 1 when not ok */
+struct VerifyPackageRequest { std::string package; bool rehash = false; };
+/** {ok, content_hash, problems}; the command line exits 1 when not ok. `rehash`: first write the record from the package as it is (a package changed outside a writer: a
+ *  writer that writes nothing does not hash it again) */
 CommandResult verify_package(const VerifyPackageRequest& request);
 
 struct ShowPackageRequest { std::string package; };

@@ -13,6 +13,7 @@
 #include "nxr/io/bundle.h"
 #include "nxr/io/hash.h"
 #include "nxr/io/subject_package.h"
+#include "nxr/io/task/commands.h"
 
 using namespace nxr::io;
 namespace fs = std::filesystem;
@@ -152,6 +153,23 @@ int main() {
   // a writer that changes nothing leaves the hash; one that writes changes it
   {
     { DatasetWriter w = open_package_writer(pkg); }
+    CHECK_EQ(SubjectPackage::open(pkg).record().content_hash, hash1);
+    // ... and does not hash it again: a close that wrote nothing costs nothing. Shown by a change made outside any writer: an empty writer's close leaves it detected
+    // (a close that rehashed would have taken it into the record); the explicit rehash takes it in
+    {
+      Database raw = Database::open(pkg / kPackageDatabaseFile);
+      const std::int64_t jobs = integer(*raw.one("SELECT coalesce(max(rowid), 0) AS n FROM sync_job"), "n");
+      raw.execute("UPDATE field SET kind = 'changed outside' WHERE name LIKE 'small%'");
+      raw.execute("DELETE FROM sync_job WHERE rowid > ?", {jobs});   // the trigger's job too: a writer that drained it would write, and rightly hash again
+    }
+    { DatasetWriter w = open_package_writer(pkg); }
+    CHECK(!SubjectPackage::open(pkg).verify().ok);
+    CHECK(task::verify_package({pkg.string(), true}).result["ok"].get<bool>());
+    {
+      Database raw = Database::open(pkg / kPackageDatabaseFile);
+      raw.execute("UPDATE field SET kind = 'map' WHERE kind = 'changed outside'");
+    }
+    CHECK(task::verify_package({pkg.string(), true}).result["ok"].get<bool>());
     CHECK_EQ(SubjectPackage::open(pkg).record().content_hash, hash1);
     {
       DatasetWriter w = open_package_writer(pkg);

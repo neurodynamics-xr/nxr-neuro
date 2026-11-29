@@ -207,7 +207,7 @@ std::optional<std::string> examine(const fs::path& path, Candidate& c) {
     }
     if (c.rec.content_hash.empty()) return path.string() + ": no content hash: a writer has never closed this package";
     if (p.content_hash() != c.rec.content_hash)
-      return path.string() + ": its rows and digests no longer hash to its record (changed outside a writer): open and close it with a writer";
+      return path.string() + ": its rows and digests no longer hash to its record (changed outside a writer): nxr-neuro package verify --package " + path.string() + " --rehash";
     c.subject = p.subject_row();
     c.counts = *p.db().one("SELECT n_acquisitions, n_recordings, n_surfaces, n_fields, n_operators FROM subject_status WHERE id = ?", {c.rec.subject_id});
     c.vocab = shared_vocabulary(p.db());

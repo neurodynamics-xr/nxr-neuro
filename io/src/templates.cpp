@@ -193,7 +193,7 @@ ReleaseReport release_package(const fs::path& package_in, const ReleaseOptions& 
     if (rec.release.is_object()) throw refuse(package.string() + ": already released as " + rec.release.value("name", "") + "@" + rec.release.value("version", ""));
     std::error_code ec;
     if (fs::exists(package / kWriterLockFile, ec)) throw refuse(package.string() + ": a writer holds it");
-    if (rec.content_hash.empty() || p.content_hash() != rec.content_hash) throw refuse(package.string() + ": its rows and digests do not hash to its record: open and close it with a writer first");
+    if (rec.content_hash.empty() || p.content_hash() != rec.content_hash) throw refuse(package.string() + ": its rows and digests do not hash to its record: nxr-neuro package verify --package <it> --rehash; or open and close it with a writer first");
     const auto missing = items_without_origin(p.db());
     if (!missing.empty()) {
       std::string list;

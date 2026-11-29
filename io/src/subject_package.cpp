@@ -12,6 +12,8 @@
 #include "nxr/io/small_file_store.h"
 #include "nxr/io/statistic.h"
 
+#include <sqlite3.h>
+
 namespace fs = std::filesystem;
 
 namespace nxr::io {
@@ -468,9 +470,15 @@ std::string package_content_hash(const Database& db) {
   return h.hex();
 }
 
+namespace {
+const char* const kHashedSchemaKey = "package_hashed_schema_version";   // the schema cookie the record's hash was made under (meta is not content)
+std::int64_t schema_cookie(const Database& db) { return integer(*db.one("PRAGMA schema_version"), "schema_version"); }
+}  // namespace
+
 bool refresh_package_record(Database& db) {
   PackageRecord rec = read_package_record(db);
   const std::string now_hash = package_content_hash(db);
+  db.execute("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", {std::string(kHashedSchemaKey), std::to_string(schema_cookie(db))});
   if (rec.content_hash == now_hash) return false;
   rec.content_hash = now_hash;
   rec.hashed_utc = now_utc();
@@ -561,9 +569,15 @@ VerifyReport SubjectPackage::verify() const {
 // ══ a package, written ═══════════════════════════════════════════════════════════════════════════════════════════
 
 namespace {
+// A writer that wrote nothing leaves the record as it is: no row changed on its connection (sqlite3_total_changes counts every insert, update and delete, the small files' and
+// the key digests' included, as they share the connection) and the schema is the one the record was hashed under (an additive migration at open changes it).
 void before_close(DatasetWriter& w) {
-  if (w.db().read_only()) return;
-  refresh_package_record(w.db());
+  Database& db = w.db();
+  if (db.read_only()) return;
+  const bool wrote = sqlite3_total_changes64(static_cast<sqlite3*>(db.handle())) > 0;
+  const auto hashed = db.one("SELECT value FROM meta WHERE key = ?", {std::string(kHashedSchemaKey)});
+  if (!wrote && hashed && text(*hashed, "value") == std::to_string(schema_cookie(db)) && !read_package_record(db).content_hash.empty()) return;
+  refresh_package_record(db);
 }
 }  // namespace
 

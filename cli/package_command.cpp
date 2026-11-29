@@ -3,7 +3,7 @@
 // dataset_index,migrate,templates}.h: it parses and prints; every choice of data is named on the command line.
 //
 //   package create  --package P --name S --home-dataset N [--kind subject|template]
-//   package verify  --package P
+//   package verify  --package P [--rehash]
 //   package show    --package P
 //   package register --dataset D (--package P ... | --scan) --registered-by WHO [--replace] [--renumber-vocabulary]
 //   package status  --dataset D
@@ -43,8 +43,8 @@ int package_main(const std::vector<std::string>& argv) {
     emit(Json{{"stage", "result"}, {"package", r.result["package"]}, {"subject_id", r.result["subject_id"]}});   // two result lines, as it always printed
     emit(Json{{"stage", "result"}, {"content_hash", r.result["content_hash"]}});
   } else if (action == "verify") {
-    const Args a = parse(prog, rest, {"--package"}, {}, {"--package"});
-    const task::CommandResult r = task::verify_package({a.get("--package")});
+    const Args a = parse(prog, rest, {"--package"}, {"--rehash"}, {"--package"});
+    const task::CommandResult r = task::verify_package({a.get("--package"), a.flag.count("--rehash") > 0});
     emit_result(r.result);
     return r.result["ok"].get<bool>() ? 0 : 1;
   } else if (action == "copy-nodes") {
