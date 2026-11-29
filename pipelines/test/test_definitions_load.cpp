@@ -31,7 +31,7 @@ int main() {
     params["columns"] = "sensor_coordinates";
     const np::Definition d = np::expand(d0, params);
     const bool reads = d.inputs.contains("spectra") && d.inputs["spectra"].contains("statistic");
-    const bool streams = !d.do_.empty() || d.over.has_value();
+    const bool streams = !d.do_.empty();                                     // over the recording (its span) is not streaming it
     bool after_reads = false;
     for (const auto& u : d.after) if (u.step == "signal.cortical_flow" && u.ins.contains("spectra") && u.ins["spectra"] == "spectra") after_reads = true;
     if (!reads || streams || d.outputs.contains("spectra") || !after_reads) {
