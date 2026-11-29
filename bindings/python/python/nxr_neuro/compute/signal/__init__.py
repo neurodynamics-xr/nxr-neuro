@@ -6,12 +6,12 @@ from .forms import (coexactStream, exactPotential, flat, intrinsicComplex, modes
 from .filtering import bandpass, bandstop, decimate, decimationHalo, highpass, lowpass, notch
 from .graph import GraphBank, graphBank, gwt, igwt
 from .joint import JointCoefficients, ijwt, jwt
-from .spectral import WelchResult, psd, xpsd
+from .spectral import WelchResult, bandSignal, psd, xpsd
 from .wavelets import TimeBank, bandAnalytic, bandEnvelope, iwt, kernelGains, timeBank, wt
 
 __all__ = [
     "coexactStream", "exactPotential", "flat", "intrinsicComplex", "modesOf", "phaseCurrent", "phaseGradient", "projectOneForm", "projectTwoForm", "sharp", "splitPhase",
     "synthesizeOneForm", "synthesizeTwoForm", "vertexEnergy", "vertexGradient",
-    "GraphBank", "JointCoefficients", "TimeBank", "WelchResult", "bandAnalytic", "bandEnvelope", "kernelGains", "bandpass", "bandstop", "decimate", "decimationHalo", "graphBank", "gwt", "highpass", "igwt",
+    "GraphBank", "JointCoefficients", "TimeBank", "WelchResult", "bandAnalytic", "bandSignal", "bandEnvelope", "kernelGains", "bandpass", "bandstop", "decimate", "decimationHalo", "graphBank", "gwt", "highpass", "igwt",
     "ijwt", "iwt", "jwt", "lowpass", "notch", "psd", "timeBank", "wt", "xpsd",
 ]

@@ -39,6 +39,30 @@ int main() {
   auto randn = [&](Eigen::Index r, Eigen::Index c) { Eigen::MatrixXd m(r, c); for (Eigen::Index i = 0; i < r; ++i) for (Eigen::Index j = 0; j < c; ++j) m(i, j) = nd(rng); return m; };
   auto crandn = [&](Eigen::Index r, Eigen::Index c) { return Eigen::MatrixXcd(randn(r, c).cast<cd>() + cd(0, 1) * randn(r, c).cast<cd>()); };
 
+  // ── bandSignal: the frequency-domain filter applied on read (the stored bins x the gain, one inverse, the chunk's own samples) ──
+  {
+    const int N = 64, overlap = 16, own = 32, rows = 3;
+    const Eigen::MatrixXd x = randn(rows, N);
+    const Eigen::MatrixXcd X = ns::rfft(x, 1).transpose();              // [bins x rows], every bin (N/2 + 1)
+    const Eigen::VectorXd ones = Eigen::VectorXd::Ones(N / 2 + 1);
+    const Eigen::MatrixXcd back = ns::bandSignal(X, 0, ones, N, overlap, own, false);
+    EXPECT((back.real() - x.block(0, overlap, rows, own)).cwiseAbs().maxCoeff() < 1e-12, "a gain of one everywhere gives the chunk's own samples back");
+    EXPECT(back.imag().cwiseAbs().maxCoeff() == 0.0, "the filtered signal is real");
+    // a cosine on bin 5: its analytic signal is exp(i 2 pi 5 t / N), the bins kept [3, 8) only, gain one there
+    Eigen::MatrixXd c(1, N);
+    for (int t = 0; t < N; ++t) c(0, t) = std::cos(2 * M_PI * 5 * t / N);
+    const Eigen::MatrixXcd C = ns::rfft(c, 1).transpose().middleRows(3, 5);
+    const Eigen::MatrixXcd z = ns::bandSignal(C, 3, Eigen::VectorXd::Ones(5), N, overlap, own, true);
+    double err = 0;
+    for (int t = 0; t < own; ++t) err = std::max(err, std::abs(z(0, t) - std::polar(1.0, 2 * M_PI * 5 * (t + overlap) / N)));
+    EXPECT(err < 1e-12, "the analytic signal of a cosine is its complex exponential, from the stored bins of its band alone");
+    const Eigen::MatrixXcd zero = ns::bandSignal(C, 3, Eigen::VectorXd::Zero(5), N, overlap, own, true);
+    EXPECT(zero.cwiseAbs().maxCoeff() == 0.0, "a gain of zero gives nothing");
+    bool refused = false;
+    try { (void)ns::bandSignal(C, 3, Eigen::VectorXd::Ones(4), N, overlap, own, true); } catch (const std::invalid_argument&) { refused = true; }
+    EXPECT(refused, "a gain not one a stored bin is refused");
+  }
+
   // ── padReflect, rfftBinsIn (a chunk's transform with its overlap, as signal.rfft makes it) ──
   {
     const int channels = 4, K = 3, own = 16, overlap = 8, N = 32;

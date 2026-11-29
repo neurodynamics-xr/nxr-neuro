@@ -150,4 +150,23 @@ Eigen::MatrixXd irfft(const Eigen::MatrixXcd& X, std::size_t n, int axis, Norm n
 Eigen::MatrixXcd fft(const Eigen::MatrixXcd& x, int axis, Norm norm) { checkAxis(axis, "fft"); return c2cMatrix(x, axis, true, norm); }
 Eigen::MatrixXcd ifft(const Eigen::MatrixXcd& X, int axis, Norm norm) { checkAxis(axis, "ifft"); return c2cMatrix(X, axis, false, norm); }
 
+Eigen::MatrixXcd bandSignal(const Eigen::MatrixXcd& X, std::int64_t firstBin, const Eigen::VectorXd& gain, std::int64_t transform, std::int64_t overlap, std::int64_t samples,
+                            bool analytic) {
+  const std::int64_t B = X.rows(), R = X.cols(), nyquist = transform / 2;
+  if (gain.size() != B) throw std::invalid_argument("bandSignal: the gain has " + std::to_string(gain.size()) + " values, the stored bins are " + std::to_string(B));
+  if (firstBin < 0 || firstBin + B > nyquist + 1) throw std::invalid_argument("bandSignal: bins " + std::to_string(firstBin) + " to " + std::to_string(firstBin + B) + " pass the Nyquist bin " + std::to_string(nyquist));
+  if (overlap < 0 || samples < 0 || overlap + samples > transform) throw std::invalid_argument("bandSignal: the chunk's samples after its overlap pass the transform");
+  Eigen::MatrixXcd full = Eigen::MatrixXcd::Zero(transform, R);   // one-sided: DC and Nyquist once, every other bin twice (the analytic signal)
+  for (std::int64_t b = 0; b < B; ++b) {
+    const std::int64_t k = firstBin + b;
+    if (gain(b) == 0.0) continue;
+    const double w = (k == 0 || (transform % 2 == 0 && k == nyquist)) ? 1.0 : 2.0;
+    full.row(k) = X.row(b) * (w * gain(b));
+  }
+  const Eigen::MatrixXcd z = ifft(full, 0);                              // [transform x rows], numpy's 1/n
+  Eigen::MatrixXcd out = z.block(overlap, 0, samples, R).transpose();    // [rows x samples]
+  if (!analytic) out = out.real().cast<std::complex<double>>();
+  return out;
+}
+
 }  // namespace nxr::signal
