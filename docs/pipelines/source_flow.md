@@ -19,7 +19,8 @@ nxr-neuro run source_flow --dataset D --subject S --recording REC --spectra REC_
 
 | input | what it is | required |
 |---|---|---|
-| `recording` | field recording, each true, where {"name": "$recording"} | yes |
+| `recording` | field recording, each true, where {"name": "$recording"}, read shape | yes |
+| `channel_spectra` | statistic any, where {"name": "${recording}_rfft"}, made_by {"pipeline": "rfft", "with": {"recording": "$recording", "overlap_samples": "$overlap_samples", "transform_samples": "$transform_samples", "frequency_span": "$frequency_span"}, "span": "run"}, when !$spectra (the recording's chunk FFT on its channels (`nxr-neuro run rfft`): found, or made first over this run's span when it is not stored for it) | yes |
 | `kernel` | operator inverse kernel, from recording.manifold.0, match by_name, where {"name": "$kernel"} (a free-orientation minimum-norm kernel (`nxr-neuro run inverse` first); one on another channel set of the subject (the rest's, for the empty room) is matched to the recording's channels by name) | yes |
 | `left` | operator eigenvectors, where {"name": "${left}_eigenvectors"}, when {"cortex": "per_hemisphere"} (the left hemisphere's Hodge-Dirac solve (`nxr-neuro run eigenmodes --surface <left hemisphere>`)) | yes |
 | `right` | operator eigenvectors, where {"name": "${right}_eigenvectors"}, when {"cortex": "per_hemisphere"} (the right hemisphere's Hodge-Dirac solve) | yes |
@@ -85,9 +86,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | before | [`signal.mode_analysis`](../nodes.md) | package=glued, kernel=kernel | modes=exact_and_constant, normalisation=unit_mass | glued_cortex |
 | before | [`signal.source_mode_operator`](../nodes.md) | cortex_operator=glued_cortex, kernel=kernel, package=glued, sensor_operator=sensor_operator, sensor_package=sensor_package | columns=sensor_coordinates | glued_operator, glued_kernel_columns, serving |
 | before | [`signal.source_mode_operator`](../nodes.md) | cortex_operator=glued_cortex, kernel=kernel, package=glued | columns=channels | glued_operator, glued_kernel_columns, serving |
-| chunks over `recording` | [`signal.linear_map`](../nodes.md) | x=recording, operator=serving |  | coordinates |
-| chunks over `recording` | [`signal.rfft`](../nodes.md) | x=coordinates | overlap_samples=$overlap_samples, transform_samples=$transform_samples, frequency_span=$frequency_span | spectrum |
-| chunks over `recording` | [`signal.chunk_spectra`](../nodes.md) | spectrum=spectrum, operator=serving |  | spectra |
+| after | [`signal.apply_to_spectra`](../nodes.md) | spectra=channel_spectra, operator=serving |  | spectra |
 | after | [`signal.cortical_flow`](../nodes.md) | spectra=spectra, package=left, operator=left_operator, kernel_columns=left_kernel_columns, frequency=atoms, scale=bands | frequency_weighting=kernels, frequency_normalisation=$frequency_normalisation, support_floor=$support_floor | left_whole_vertices, left_whole_edges, left_whole_modes, left_pair_vertices, left_pair_edges, left_pair_modes |
 | after | [`signal.cortical_time_cells`](../nodes.md) | spectra=spectra, package=left, operator=left_operator, kernel_columns=left_kernel_columns, frequency=atoms, scale=bands, grid=time_grid, whole_product=time_atoms, product=time_atom_bands | frequency_normalisation=$frequency_normalisation, support_floor=$support_floor, cell_width=$cell_width | left_whole_edge_cells, left_whole_vertex_cells, left_edge_cells, left_vertex_cells |
 | after | [`stats.sign_flip_consistency`](../nodes.md) | whole_edge_cells=left_whole_edge_cells, whole_vertex_cells=left_whole_vertex_cells, edge_cells=left_edge_cells, vertex_cells=left_vertex_cells | elements=$flip_elements, patterns=$patterns, seed=$seed, cells_per_flip=$cells_per_flip | left_consistency, left_consistency_summary, left_whole_consistency, left_whole_consistency_summary |
@@ -155,6 +154,9 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 ```text
 THE SOURCE MAPPING OF THE SENSOR-SPACE FLOW (spec docs/specs/2026-11-24-source-flow.md): the flow of the cortical current estimate per atom of the joint frequency x cortical eigenvalue
+THE CHUNK FFT IS STORED ONCE (the pipeline `rfft`, on the recording's channels, `{recording}_rfft`): this run reads it, made first over the run's span when it is not
+stored for it (`made_by ... span: run`: a stored one for this span is a cache hit, nothing computed), and signal.apply_to_spectra reads it in the serving operator's rows bin
+by bin (equal to the operator before the transform). The recording is read for its shape only. The chunk spectra below are made from it, never by transforming again.
 level. The source step is an existing minimum-norm kernel PROJECTED ONTO THE CORTEX'S EIGENMODES, nothing else: no inverse is derived here, no prior over modes is added; the kernel is
 the caller's named input.
 

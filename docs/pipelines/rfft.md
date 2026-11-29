@@ -29,7 +29,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | `overlap_samples` | `--overlap-samples` | `16384` | samples |  | the overlap on each side of a chunk: half a chunk (the chunk 2^15 samples), so each transform is 2^16 samples of data and every sample is taken in twice |
 | `transform_samples` | `--transform-samples` | `65536` | samples |  | each chunk's one transform: the chunk and its two overlaps (a part chunk at the recording's end reflected to the same length: one frequency line) |
 | `frequency_span` | `--frequency-span` | `[0, 60]` | Hz |  | [lo, hi) the bins kept of each chunk's transform (the physiological bands) |
-| `name` | `--name` | `{recording}_chunk_spectra` | - |  | the stored statistic's name |
+| `name` | `--name` | `{recording}_rfft` | - |  | the stored statistic's name |
 
 ## The chain of nodes
 
@@ -61,7 +61,7 @@ which equals applying it before the transform (a constant matrix commutes with t
 Every value below is a stated choice of this definition. The defaults are the flow pipelines' (`sensor_flow`, `source_flow`): half a chunk of overlap on each side of a
 2^15-sample chunk, one 2^16-sample transform, the bins of [0, 60) Hz.
 
-Stored: the statistic `{name}` (measure fourier_coefficient, method chunk_spectra; complex [chunks x bins x channels], float32, unscaled: numpy rfft norm backward, in the
+Stored: the statistic `{name}` (default `{recording}_rfft`) (measure fourier_coefficient, method chunk_spectra; complex [chunks x bins x channels], float32, unscaled: numpy rfft norm backward, in the
 recording's unit x samples), its frequency line `{recording}_freq_overlapped` (the full one-sided line of `transform_samples` at the recording's rate, keyed by time line, n
 and rate), the transform's parameters in its producer.
 

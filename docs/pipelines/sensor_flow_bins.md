@@ -17,8 +17,9 @@ nxr-neuro run sensor_flow_bins --dataset D --subject S --recording REC --all --p
 
 | input | what it is | required |
 |---|---|---|
-| `recording` | field recording, each true, where {"name": "$recording"} | yes |
-| `package` | operator eigenvectors, where {"name": "${package}_eigenvectors"} (the sensor surface's Hodge-Dirac solve (`nxr-neuro run eigenmodes --surface SURFACE` first)) | yes |
+| `recording` | field recording, each true, where {"name": "$recording"}, read shape | yes |
+| `channel_spectra` | statistic any, where {"name": "${recording}_rfft"}, made_by {"pipeline": "rfft", "with": {"recording": "$recording", "overlap_samples": "$overlap_samples", "transform_samples": "$transform_samples", "frequency_span": "$frequency_span"}, "span": "run"} (the recording's chunk FFT on its channels (`nxr-neuro run rfft`): found, or made first over this run's span when it is not stored for it) | yes |
+| `package` | operator eigenvectors, where {"name": "${package}_eigenvectors"}, made_by {"pipeline": "eigenmodes", "with": {"surface": "$surface", "modes": "$package_modes"}} (the sensor surface's Hodge-Dirac solve: found, or made first by `eigenmodes --surface $surface` when none is stored) | yes |
 | `channel_map` | field any, where {"name": "$channel_map"} (the sensor surface's vertex-to-channel map (`nxr-neuro run sensor_surface` first)) | yes |
 | `groups` | selection any, where {"name": "$groups"}, required false (sharp groups of bins: a kernel set of boxes on the frequency line (`nxr-neuro run select_kernels --profile box --chart linear`)) | no |
 | `pairs` | selection any, where {"name": "$pairs"}, required false (with frequency_weighting kernels and bands: the product groups x bands x bands (`nxr-neuro run select_kernel_product --factors 3`), the band pairs' members) | no |
@@ -33,6 +34,8 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | `recording` | `--recording` | `none` | - |  | the recording's name, or none: every recording of the subject, one run each |
 | `package` | `--package` | none | - |  | the Hodge-Dirac solve's stem |
 | `channel_map` | `--channel-map` | none | - |  | the sensor surface's vertex-to-channel map's name |
+| `surface` | `--surface` | none | - |  | the sensor surface the solve is made on when none is stored (`nxr-neuro run eigenmodes --surface`): its solve is hodgeDirac__<surface>, so package is that stem |
+| `package_modes` | `--package-modes` | `3000` | modes |  | the modes eigenmodes keeps when the solve is made here (eigenmodes' own default; on a sensor surface of a few hundred vertices it is every mode: the complete solve) |
 | `groups` | `--groups` | none | - |  | sharp groups of bins by name (with frequency_weighting kernels) |
 | `pairs` | `--pairs` | none | - |  | with frequency_weighting kernels and bands named: the product groups x bands x bands by name (the band pairs are measured over its members) |
 | `bands` | `--bands` | none | - |  | the eigenvalue bands by name: every band pair is read and stored too; null: the whole field only (no band-pair outputs) |
@@ -47,9 +50,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | phase | node | in | with | out |
 |---|---|---|---|---|
 | before | [`signal.mode_analysis`](../nodes.md) | package=package, channel_map=channel_map | modes=exact_and_constant, normalisation=unit_mass | operator |
-| chunks over `recording` | [`signal.linear_map`](../nodes.md) | x=recording, operator=operator |  | coordinates |
-| chunks over `recording` | [`signal.rfft`](../nodes.md) | x=coordinates | overlap_samples=$overlap_samples, transform_samples=$transform_samples, frequency_span=$frequency_span | spectrum |
-| chunks over `recording` | [`signal.chunk_spectra`](../nodes.md) | spectrum=spectrum, operator=operator |  | spectra |
+| after | [`signal.apply_to_spectra`](../nodes.md) | spectra=channel_spectra, operator=operator |  | spectra |
 | after | [`signal.spectral_flow`](../nodes.md) | spectra=spectra, package=package, scale=bands | frequency_weighting=every_bin | whole_vertices, whole_edges, whole_modes, pair_vertices, pair_edges, pair_modes |
 | after | [`signal.spectral_flow`](../nodes.md) | spectra=spectra, package=package, frequency=groups, scale=bands | frequency_weighting=kernels, frequency_normalisation=none | group_vertices, group_edges, group_modes, group_pair_vertices, group_pair_edges, group_pair_modes |
 
@@ -77,6 +78,9 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 ```text
 THE WHOLE-RECORDING SENSOR-SPACE FLOW, NO WAVELETS (spec docs/specs/2026-11-24-sensor-flow.md, "A second pipeline from the same nodes"): the flow of the field on the sensor surface per
+THE CHUNK FFT IS STORED ONCE (the pipeline `rfft`, on the recording's channels, `{recording}_rfft`): this run reads it, made first over the run's span when it is not
+stored for it (`made_by ... span: run`: a stored one for this span is a cache hit, nothing computed), and signal.apply_to_spectra reads it in the serving operator's rows bin
+by bin (equal to the operator before the transform). The recording is read for its shape only. The chunk spectra below are made from it, never by transforming again.
 frequency bin of the whole recording (the net quadrature), from the same serving and readout nodes as `sensor_flow`.
 
 THE GRAPH. before: --[signal.mode_analysis, exact_and_constant, unit_mass]--> the serving operator. chunks: --[signal.linear_map]--> --[signal.rfft, with its overlap]--> --[signal.chunk_spectra]--> the cross-spectrum

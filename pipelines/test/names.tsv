@@ -111,6 +111,7 @@ node	signal.mode_cross_spectra	-	composite
 node	signal.linear_map	-	composite
 node	signal.psd	nxr::signal::psd	ok
 node	signal.rfft	nxr::signal::rfft	ok
+node	signal.apply_to_spectra	-	composite
 node	signal.source_planes	-	composite
 node	signal.speed_spectrum	-	composite
 node	signal.xpsd	nxr::signal::xpsd	ok

@@ -158,6 +158,13 @@ int main() {
   try { CHECK(!nxrtest::run_definition(ds, sub, "source_flow", run).empty()); } catch (const std::exception& x) { why = x.what(); }
   std::printf("  source_flow, reading the recording: %s\n", why.empty() ? "stored" : why.substr(0, 300).c_str());
   CHECK(why.empty());
+  {   // the chunk FFT was made first (made_by rfft, over the run's span), once, on the recording's channels; a second run over the same span makes nothing
+    const StoredStatistic cs = read_statistic(sub, "rest_rfft", false);
+    CHECK(cs.shape.size() == 4 && cs.shape[0] == 8 && cs.shape[2] == M);
+    std::vector<Json> rerun;
+    try { rerun = nxrtest::run_definition(ds, sub, "source_flow", run, true); } catch (const std::exception& x) { std::printf("  rerun: %s\n", x.what()); }
+    CHECK(!rerun.empty() && !rerun.front().contains("made_first_inputs"));
+  }
   {   // the chunk spectra: a statistic whose three axes name what they run along
     const StoredStatistic st = read_statistic(sub, "sf_chunk_spectra");
     CHECK(st.axes.size() == 3);

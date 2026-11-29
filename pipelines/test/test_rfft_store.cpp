@@ -1,6 +1,6 @@
 // `run rfft` STORES each chunk's FFT with its overlap, on the recording's channels, end to end on a tiny synthetic subject (6 channels, 2048 samples at 256 Hz in chunks of
 // 256; never a real dataset):
-//   1. the statistic `rest_chunk_spectra` is stored with three axes (the chunks on the time line, the bins on the transform's frequency line, the coordinates on the channels,
+//   1. the statistic `rest_rfft` is stored with three axes (the chunks on the time line, the bins on the transform's frequency line, the coordinates on the channels,
 //      every channel in order), and each chunk's values equal numpy's: the chunk with its overlap (reflected where the recording ends) through one rfft, the bins of the span;
 //   2. a second run with the same parameters is a cache hit: nothing is computed again;
 //   3. refused: an overlap with no transform length.
@@ -79,7 +79,7 @@ int main() {
   std::printf("  rfft, reading the recording: %s\n", why.empty() ? "stored" : why.substr(0, 300).c_str());
   CHECK(why.empty() && !first.empty());
   if (!why.empty()) return nxrtest::finish("test_rfft_store");
-  const StoredStatistic st = read_statistic(sub, "rest_chunk_spectra");
+  const StoredStatistic st = read_statistic(sub, "rest_rfft");
   const std::int64_t chunks = T / chunk, bins = 120;                     // [0, 60) Hz at 256 / 512 = 0.5 Hz a bin
   CHECK(st.shape.size() == 4 && st.shape[0] == chunks && st.shape[1] == bins && st.shape[2] == M && st.shape[3] == 2);
   CHECK(st.axes.size() == 3);

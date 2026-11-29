@@ -1,4 +1,7 @@
 # THE WHOLE-RECORDING SOURCE FLOW, NO WAVELETS (spec docs/specs/2026-11-24-source-flow.md): the flow of the cortical current estimate per frequency bin of the whole recording (the net
+# THE CHUNK FFT IS STORED ONCE (the pipeline `rfft`, on the recording's channels, `{recording}_rfft`): this run reads it, made first over the run's span when it is not
+# stored for it (`made_by ... span: run`: a stored one for this span is a cache hit, nothing computed), and signal.apply_to_spectra reads it in the serving operator's rows bin
+# by bin (equal to the operator before the transform). The recording is read for its shape only. The chunk spectra below are made from it, never by transforming again.
 # quadrature), from the same nodes as `source_flow`: a minimum-norm kernel projected onto the cortex's eigenmodes (options A and B, per hemisphere or glued), the sensor chain's serving,
 # and signal.cortical_flow with frequency_weighting every_bin (C_k = the sum over the chunks of each chunk's spectrum times its conjugate) or a SHARP set of bins (grouped).
 # With --bands, every pair of the cortical bands too. No atoms, no time cells.
@@ -13,7 +16,8 @@ description: the whole-recording flow of the cortical current per frequency bin 
 scope: subject
 
 inputs:
-  recording:      {field: recording, each: true, where: {name: $recording}}
+  recording:      {field: recording, each: true, where: {name: $recording}, read: shape}
+  channel_spectra: {statistic: any, where: {name: "${recording}_rfft"}, made_by: {pipeline: rfft, with: {recording: $recording, overlap_samples: $overlap_samples, transform_samples: $transform_samples, frequency_span: $frequency_span}, span: run}, hint: "the recording's chunk FFT on its channels (`nxr-neuro run rfft`): found, or made first over this run's span when it is not stored for it"}
   kernel:         {operator: inverse kernel, from: recording.manifold.0, where: {name: $kernel}, hint: "a free-orientation minimum-norm kernel (`nxr-neuro run inverse` first)"}
   left:           {operator: eigenvectors, where: {name: "${left}_eigenvectors"}, when: {cortex: per_hemisphere}, hint: "the left hemisphere's Hodge-Dirac solve"}
   right:          {operator: eigenvectors, where: {name: "${right}_eigenvectors"}, when: {cortex: per_hemisphere}, hint: "the right hemisphere's Hodge-Dirac solve"}
@@ -56,13 +60,8 @@ steps:
     - {node: signal.mode_analysis, in: {package: glued, kernel: kernel}, with: {modes: exact_and_constant, normalisation: unit_mass}, out: glued_cortex, when: {cortex: glued}}
     - {node: signal.source_mode_operator, in: {cortex_operator: glued_cortex, kernel: kernel, package: glued, sensor_operator: sensor_operator, sensor_package: sensor_package}, with: {columns: sensor_coordinates}, out: [glued_operator, glued_kernel_columns, serving], when: {cortex: glued, columns: sensor_coordinates}}
     - {node: signal.source_mode_operator, in: {cortex_operator: glued_cortex, kernel: kernel, package: glued}, with: {columns: channels}, out: [glued_operator, glued_kernel_columns, serving], when: {cortex: glued, columns: channels}}
-  chunks:
-    over: recording
-    do:
-      - {node: signal.linear_map, in: {x: recording, operator: serving}, out: coordinates}
-      - {node: signal.rfft, in: {x: coordinates}, with: {overlap_samples: $overlap_samples, transform_samples: $transform_samples, frequency_span: $frequency_span}, out: spectrum}
-      - {node: signal.chunk_spectra, in: {spectrum: spectrum, operator: serving}, out: spectra}
   after:
+    - {node: signal.apply_to_spectra, in: {spectra: channel_spectra, operator: serving}, out: spectra}
     - {node: signal.cortical_flow, in: {spectra: spectra, package: left, operator: left_operator, kernel_columns: left_kernel_columns}, with: {frequency_weighting: every_bin}, out: [left_whole_vertices, left_whole_edges, left_whole_modes, left_pair_vertices, left_pair_edges, left_pair_modes], when: {cortex: per_hemisphere, grouped: false, banded: false}}
     - {node: signal.cortical_flow, in: {spectra: spectra, package: left, operator: left_operator, kernel_columns: left_kernel_columns, scale: bands}, with: {frequency_weighting: every_bin}, out: [left_whole_vertices, left_whole_edges, left_whole_modes, left_pair_vertices, left_pair_edges, left_pair_modes], when: {cortex: per_hemisphere, grouped: false, banded: true}}
     - {node: signal.cortical_flow, in: {spectra: spectra, package: left, operator: left_operator, kernel_columns: left_kernel_columns, frequency: groups}, with: {frequency_weighting: kernels, frequency_normalisation: none}, out: [left_group_vertices, left_group_edges, left_group_modes, left_group_pair_vertices, left_group_pair_edges, left_group_pair_modes], when: {cortex: per_hemisphere, grouped: true, banded: false}}

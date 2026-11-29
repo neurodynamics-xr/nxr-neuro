@@ -165,6 +165,110 @@ ng::NodeSpec chunk_spectra() {
   return n;
 }
 
+
+// ── signal.apply_to_spectra ──────────────────────────────────────────────────────────────────────────────────────
+// stored channel spectra (the pipeline `rfft`: each chunk's FFT on the recording's channels) read in an operator's rows, bin by bin: y = O x for every chunk and bin, which equals
+// the operator applied before the transform (a constant matrix commutes with the Fourier transform). The coefficients are transformed, never an outer product (compose first).
+const char* const kApply = "signal.apply_to_spectra";
+struct ApplyPrepared { ng::Array spectra, op; };
+
+ng::NodeSpec apply_to_spectra() {
+  ng::NodeSpec n;
+  n.name = kApply;
+  n.kind = ng::Kind::array;
+  n.inputs = {{"spectra", "the chunk spectra on the recording's channels, every row in its order (the pipeline rfft: [chunks x bins x channels], complex)", false},
+              {"operator", "the serving operator from the recording's channels (signal.mode_analysis, signal.source_mode_operator): its rows the coordinates, meta channels its columns", false}};
+  n.outputs = {{"spectra", "[chunks x bins x rows] complex: the same chunk spectra in the operator's rows, laid out as signal.chunk_spectra lays them out", false}};
+  n.parameters = {};
+  n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::follows_input,
+                             "a linear map of each chunk's coefficients, bin by bin, in double; the stored spectra's float32 kept, as signal.chunk_spectra holds them");
+  n.linear_map = true;
+  n.matches = "the operator applied to the stored rfft coefficients: O X[chunk, bin, channels]; equal to signal.linear_map before signal.rfft";
+  n.description = "stored channel spectra read in an operator's rows (a sensor surface's field coordinates, a kernel's), chunk by chunk and bin by bin";
+  n.plan = [](const ng::Types& in, const Json&) {
+    if (!in.count("spectra")) ng::refuse(std::string(kApply) + ": spectra is not given");
+    if (!in.count("operator")) ng::refuse(std::string(kApply) + ": operator is not given");
+    ng::Planned out;
+    out.out["spectra"] = constant_of("statistic");
+    return out;
+  };
+  n.prepare = [](const ng::Types&, const ng::Arrays& c, const Json&, ng::Shared&) {
+    ApplyPrepared a;
+    a.spectra = constant_input(c, "spectra", kApply);
+    a.op = constant_input(c, "operator", kApply);
+    return std::any(std::move(a));
+  };
+  n.run = [](const std::any& prepared, const ng::Arrays&) {
+    const ApplyPrepared& a = std::any_cast<const ApplyPrepared&>(prepared);
+    const ng::Array& S = a.spectra;
+    const Json& d = S.meta.contains("shape") ? S.meta : S.meta.value("describe", Json::object());
+    const Json producer = S.meta.contains("producer") ? S.meta["producer"] : d.value("producer", Json::object());
+    if (!d.contains("shape") || d["shape"].size() != 4 || d["shape"][3] != 2) ng::refuse(std::string(kApply) + ": spectra are not [chunks x bins x channels x 2] (the pipeline rfft)");
+    if (producer.contains("modes") && producer["modes"].is_array() && !producer["modes"].empty())
+      ng::refuse(std::string(kApply) + ": the spectra are already in an operator's coordinates (their producer names modes), not on the recording's channels");
+    const std::int64_t T = d["shape"][0], B = d["shape"][1], R = d["shape"][2];
+    const std::vector<double> ov = a.op.values();
+    const Eigen::MatrixXd O = Eigen::Map<const RowMajor>(ov.data(), a.op.rows, a.op.cols);
+    const std::vector<std::int32_t> channels = a.op.meta.value("channels", std::vector<std::int32_t>());
+    if (static_cast<std::int64_t>(channels.size()) != O.cols()) ng::refuse(std::string(kApply) + ": the operator's channels (" + std::to_string(channels.size()) + ") are not its columns (" + std::to_string(O.cols()) + ")");
+    for (const std::int32_t ch : channels)
+      if (ch < 0 || ch >= R) ng::refuse(std::string(kApply) + ": channel " + std::to_string(ch) + " of the operator is not in the spectra (they hold " + std::to_string(R) + " channels)");
+    const Eigen::Index K = O.rows(), C = O.cols();
+    ng::Array out;
+    out.rows = T; out.cols = B * K * 2;
+    out.single.resize(static_cast<std::size_t>(T * B * K * 2));
+    Eigen::MatrixXcd X(C, B);
+    for (std::int64_t t = 0; t < T; ++t) {
+      for (Eigen::Index c = 0; c < C; ++c)
+        for (std::int64_t k = 0; k < B; ++k) {
+          const std::size_t i = static_cast<std::size_t>(((t * B + k) * R + channels[static_cast<std::size_t>(c)]) * 2);
+          X(c, k) = cd(S.at(i), S.at(i + 1));
+        }
+      const Eigen::MatrixXcd Y = O.cast<cd>() * X;                           // [K x B]
+      for (std::int64_t k = 0; k < B; ++k)
+        for (Eigen::Index r = 0; r < K; ++r) {
+          const std::size_t o = static_cast<std::size_t>(((t * B + k) * K + r) * 2);
+          out.single[o] = static_cast<float>(Y(r, k).real()); out.single[o + 1] = static_cast<float>(Y(r, k).imag());
+        }
+    }
+    Json op_meta = a.op.meta;
+    op_meta.erase("channels");
+    // the transform's own record only (how the coefficients were made): the stored FFT's run, its pipeline and its cache key are ITS provenance, never this output's
+    Json pr = Json::object();
+    for (const char* k : {"sfreq", "transform_samples", "overlap_samples", "first_bin", "bins", "frequency_resolution_hz", "components", "chunks"}) if (producer.contains(k)) pr[k] = producer[k];
+    pr["modes"] = op_meta.value("modes", Json::array()); pr["mu"] = op_meta.value("mu", Json::array());
+    pr["normalisation"] = op_meta.value("rows", Json::object()).value("normalisation", Json());
+    pr["served_from"] = Json{{"spectra", S.meta.value("name", std::string())}, {"operator", op_meta.value("name", std::string())}};
+    out.meta["shape"] = Json::array({T, B, K, 2});
+    out.meta["producer"] = pr;
+    // described as signal.chunk_spectra describes its own: the chunks, the bins on the transform's frequency line, the coordinates
+    for (const char* k : {"sfreq", "transform_samples", "first_bin"}) if (!pr.contains(k)) ng::refuse(std::string(kApply) + ": the spectra do not record " + k);
+    const double sfreq = pr["sfreq"].get<double>(), df = sfreq / pr["transform_samples"].get<double>();
+    const std::int64_t first = pr["first_bin"].get<std::int64_t>();
+    Json bin_members = Json::array();
+    for (std::int64_t k = 0; k < B; ++k) bin_members.push_back(first + k);
+    Json chunks = pr.value("chunks", Json::array());
+    for (auto& c : chunks)
+      if (c.is_object() && !c.contains("span")) c["span"] = Json::array({c.value("first", 0.0) / sfreq, (c.value("first", 0.0) + c.value("samples", 0.0)) / sfreq});
+    out.meta["describe"] = Json{{"measure", "fourier_coefficient"}, {"method", "chunk_spectra"}, {"label", "chunk_spectra"}, {"precision", "float32"}, {"value_type", "complex"},
+                                {"shape", out.meta["shape"]}, {"unit", "(operator output) x samples"},
+                                {"axes", Json::array({Json{{"name", "chunk"}, {"size", T}, {"values", chunks}},
+                                                      Json{{"name", "frequency"}, {"size", B}, {"members", bin_members}, {"line", Json{{"spacing", df}, {"origin", static_cast<double>(first) * df}, {"unit", "Hz"}, {"dimension", "frequency"},
+                                                                                                                {"fft", Json{{"n", pr["transform_samples"]}, {"fs", sfreq}}}}}},
+                                                      Json{{"name", "coordinate"}, {"size", K}, {"members", op_meta.contains("coordinate_members") ? op_meta["coordinate_members"] : op_meta.value("modes", Json::array())}}})},
+                                {"options", Json{{"overlap_samples", pr.value("overlap_samples", Json())}, {"transform_samples", pr["transform_samples"]}, {"operator", op_meta},
+                                                 {"transform", "the stored chunk FFT on the channels (the pipeline rfft), read in the operator's rows bin by bin"}}},
+                                {"producer", pr},
+                                {"description", "each chunk's spectrum in the operator's coordinates, from the stored chunk FFT: [chunks x bins x coordinates] (complex)"}};
+    return ng::Arrays{{"spectra", std::move(out)}};
+  };
+  n.record = [](const std::any& prepared) {
+    const ApplyPrepared& a = std::any_cast<const ApplyPrepared&>(prepared);
+    return Json{{"spectra", a.spectra.meta.value("name", std::string())}, {"operator", a.op.meta.value("name", std::string())}};
+  };
+  return n;
+}
+
 }  // namespace
 
 // ── what the readers of the chunk spectra share (declared in chunk_spectra_readers.h: the source-flow nodes read them too) ────────────────────────────
@@ -862,7 +966,7 @@ ng::NodeSpec aperiodic_fit() {
 
 void register_sensor_flow_nodes() {
   ng::Registry& r = ng::registry();
-  for (ng::NodeSpec n : {chunk_spectra(), spectral_flow(), atom_time_cells(), sign_flip_consistency(), sensor_power(), aperiodic_fit()})
+  for (ng::NodeSpec n : {chunk_spectra(), apply_to_spectra(), spectral_flow(), atom_time_cells(), sign_flip_consistency(), sensor_power(), aperiodic_fit()})
     if (!r.find(n.name)) r.add(std::move(n));
 }
 

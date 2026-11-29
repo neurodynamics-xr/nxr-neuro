@@ -17,8 +17,9 @@ nxr-neuro run sensor_flow --dataset D --subject S --recording REC --all --packag
 
 | input | what it is | required |
 |---|---|---|
-| `recording` | field recording, each true, where {"name": "$recording"} | yes |
-| `package` | operator eigenvectors, where {"name": "${package}_eigenvectors"} (the sensor surface's Hodge-Dirac solve (`nxr-neuro run eigenmodes --surface SURFACE` first)) | yes |
+| `recording` | field recording, each true, where {"name": "$recording"}, read shape | yes |
+| `channel_spectra` | statistic any, where {"name": "${recording}_rfft"}, made_by {"pipeline": "rfft", "with": {"recording": "$recording", "overlap_samples": "$overlap_samples", "transform_samples": "$transform_samples", "frequency_span": "$frequency_span"}, "span": "run"} (the recording's chunk FFT on its channels (`nxr-neuro run rfft`): found, or made first over this run's span when it is not stored for it) | yes |
+| `package` | operator eigenvectors, where {"name": "${package}_eigenvectors"}, made_by {"pipeline": "eigenmodes", "with": {"surface": "$surface", "modes": "$package_modes"}} (the sensor surface's Hodge-Dirac solve: found, or made first by `eigenmodes --surface $surface` when none is stored) | yes |
 | `channel_map` | field any, where {"name": "$channel_map"} (the sensor surface's vertex-to-channel map (`nxr-neuro run sensor_surface` first)) | yes |
 | `atoms` | selection any, where {"name": "$atoms"} (the frequency atoms, a kernel set (`nxr-neuro run select_kernels --profile gaussian --chart linear --width-rule proportional` first)) | yes |
 | `bands` | selection any, where {"name": "$bands"} (the eigenvalue bands, a kernel set on the solve's eigenvalue line (`nxr-neuro run select_kernels --profile cos2_partition` first)) | yes |
@@ -36,6 +37,8 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | `recording` | `--recording` | `none` | - |  | the recording's name, or none: every recording of the subject, one run each |
 | `package` | `--package` | none | - |  | the Hodge-Dirac solve's stem (its eigenvectors are <package>_eigenvectors) |
 | `channel_map` | `--channel-map` | none | - |  | the sensor surface's vertex-to-channel map's name |
+| `surface` | `--surface` | none | - |  | the sensor surface the solve is made on when none is stored (`nxr-neuro run eigenmodes --surface`): its solve is hodgeDirac__<surface>, so package is that stem |
+| `package_modes` | `--package-modes` | `3000` | modes |  | the modes eigenmodes keeps when the solve is made here (eigenmodes' own default; on a sensor surface of a few hundred vertices it is every mode: the complete solve) |
 | `atoms` | `--atoms` | none | - |  | the frequency atoms' kernel set by name |
 | `bands` | `--bands` | none | - |  | the eigenvalue bands' kernel set by name |
 | `pairs` | `--pairs` | none | - |  | the product atoms x bands x bands by name: the band pairs are measured over its members |
@@ -64,9 +67,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | phase | node | in | with | out |
 |---|---|---|---|---|
 | before | [`signal.mode_analysis`](../nodes.md) | package=package, channel_map=channel_map | modes=exact_and_constant, normalisation=unit_mass | operator |
-| chunks over `recording` | [`signal.linear_map`](../nodes.md) | x=recording, operator=operator |  | coordinates |
-| chunks over `recording` | [`signal.rfft`](../nodes.md) | x=coordinates | overlap_samples=$overlap_samples, transform_samples=$transform_samples, frequency_span=$frequency_span | spectrum |
-| chunks over `recording` | [`signal.chunk_spectra`](../nodes.md) | spectrum=spectrum, operator=operator |  | spectra |
+| after | [`signal.apply_to_spectra`](../nodes.md) | spectra=channel_spectra, operator=operator |  | spectra |
 | after | [`signal.spectral_flow`](../nodes.md) | spectra=spectra, package=package, frequency=atoms, scale=bands | frequency_weighting=kernels, frequency_normalisation=$frequency_normalisation, support_floor=$support_floor | whole_vertices, whole_edges, whole_modes, pair_vertices, pair_edges, pair_modes |
 | after | [`signal.atom_time_cells`](../nodes.md) | spectra=spectra, package=package, frequency=atoms, scale=bands, grid=time_grid, product=time_atom_bands | frequency_normalisation=$frequency_normalisation, support_floor=$support_floor, cell_width=$cell_width | edge_cells, vertex_cells |
 | after | [`stats.sign_flip_consistency`](../nodes.md) | edge_cells=edge_cells, vertex_cells=vertex_cells | elements=$flip_elements, patterns=$patterns, seed=$seed, cells_per_flip=$cells_per_flip | consistency, consistency_summary, whole_consistency, whole_consistency_summary |
@@ -99,6 +100,9 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 ```text
 THE SENSOR-SPACE FLOW ANALYSIS (spec docs/specs/2026-11-24-sensor-flow.md): the flow of the magnetic field on the sensor surface, per atom of the joint frequency x eigenvalue level.
+THE CHUNK FFT IS STORED ONCE (the pipeline `rfft`, on the recording's channels, `{recording}_rfft`): this run reads it, made first over the run's span when it is not
+stored for it (`made_by ... span: run`: a stored one for this span is a cache hit, nothing computed), and signal.apply_to_spectra reads it in the serving operator's rows bin
+by bin (equal to the operator before the transform). The recording is read for its shape only. The chunk spectra below are made from it, never by transforming again.
 
 THE GRAPH. before: the sensor surface's Hodge-Dirac eigenvectors + its vertex-to-channel map --[signal.mode_analysis, modes exact_and_constant, unit_mass]--> the serving operator (the field's
 coordinates: the constant and the exact modes), bound once.
