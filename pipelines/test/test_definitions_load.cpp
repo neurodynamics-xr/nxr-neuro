@@ -40,11 +40,12 @@ int main() {
     }
     params["spectra"] = nullptr;
     const np::Definition r = np::expand(d0, params);
-    // without --spectra: the recording's stored chunk FFT is read (found, or made first by `rfft` over the run's span), never streamed here; the run stores its own spectra
+    // without --spectra: the recording's stored chunk FFT is read (made once by `rfft` over the whole recording, full resolution), its region (the run's chunks, the bins of
+    // frequency_span) read, never streamed here; the run stores its own spectra
     const bool fft_input = r.inputs.contains("channel_spectra") && r.inputs["channel_spectra"].contains("made_by") && r.inputs["channel_spectra"]["made_by"].value("pipeline", std::string()) == "rfft" &&
-                           r.inputs["channel_spectra"]["made_by"].value("span", std::string()) == "run";
+                           r.inputs["channel_spectra"]["made_by"].value("span", std::string()) == "recording" && r.inputs["channel_spectra"].contains("region");
     if (!r.do_.empty() || !r.outputs.contains("spectra") || r.inputs.contains("spectra") || !fft_input) {
-      std::printf("  source_flow without --spectra: streams %d, stores spectra %d, reads the stored FFT made by rfft over the run's span %d\n", r.do_.empty() ? 0 : 1, r.outputs.contains("spectra") ? 1 : 0, fft_input ? 1 : 0);
+      std::printf("  source_flow without --spectra: streams %d, stores spectra %d, reads its region of the stored FFT %d\n", r.do_.empty() ? 0 : 1, r.outputs.contains("spectra") ? 1 : 0, fft_input ? 1 : 0);
       ++failures;
     }
     // the mode operators are stored (storage plan G9): option B's, per hemisphere, from the channels to each hemisphere's eigen line, derived from the kernel

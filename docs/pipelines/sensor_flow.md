@@ -18,7 +18,7 @@ nxr-neuro run sensor_flow --dataset D --subject S --recording REC --all --packag
 | input | what it is | required |
 |---|---|---|
 | `recording` | field recording, each true, where {"name": "$recording"}, read shape | yes |
-| `channel_spectra` | statistic any, where {"name": "${recording}_rfft"}, made_by {"pipeline": "rfft", "with": {"recording": "$recording", "overlap_samples": "$overlap_samples", "transform_samples": "$transform_samples", "frequency_span": "$frequency_span"}, "span": "run"} (the recording's chunk FFT on its channels (`nxr-neuro run rfft`): found, or made first over this run's span when it is not stored for it) | yes |
+| `channel_spectra` | statistic any, where {"name": "${recording}_rfft"}, made_by {"pipeline": "rfft", "with": {"recording": "$recording", "overlap_samples": "$overlap_samples", "transform_samples": "$transform_samples"}, "span": "recording"}, region {"chunks": "run", "frequency_span": "$frequency_span"} (the recording's chunk FFT on its channels (`nxr-neuro run rfft`): found, or made first over this run's span when it is not stored for it) | yes |
 | `package` | operator eigenvectors, where {"name": "${package}_eigenvectors"}, made_by {"pipeline": "eigenmodes", "with": {"surface": "$surface", "modes": "$package_modes"}} (the sensor surface's Hodge-Dirac solve: found, or made first by `eigenmodes --surface $surface` when none is stored) | yes |
 | `channel_map` | field any, where {"name": "$channel_map"} (the sensor surface's vertex-to-channel map (`nxr-neuro run sensor_surface` first)) | yes |
 | `atoms` | selection any, where {"name": "$atoms"} (the frequency atoms, a kernel set (`nxr-neuro run select_kernels --profile gaussian --chart linear --width-rule proportional` first)) | yes |
@@ -101,7 +101,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 ```text
 THE SENSOR-SPACE FLOW ANALYSIS (spec docs/specs/2026-11-24-sensor-flow.md): the flow of the magnetic field on the sensor surface, per atom of the joint frequency x eigenvalue level.
 THE CHUNK FFT IS STORED ONCE (the pipeline `rfft`, on the recording's channels, `{recording}_rfft`): this run reads it, made first over the run's span when it is not
-stored for it (`made_by ... span: run`: a stored one for this span is a cache hit, nothing computed), and signal.apply_to_spectra reads it in the serving operator's rows bin
+stored for it (`made_by ... span: recording`: the recording's stored chunk FFT, full resolution, made once; this run reads its region: its chunks and the bins of frequency_span), and signal.apply_to_spectra reads it in the serving operator's rows bin
 by bin (equal to the operator before the transform). The recording is read for its shape only. The chunk spectra below are made from it, never by transforming again.
 
 THE GRAPH. before: the sensor surface's Hodge-Dirac eigenvectors + its vertex-to-channel map --[signal.mode_analysis, modes exact_and_constant, unit_mass]--> the serving operator (the field's

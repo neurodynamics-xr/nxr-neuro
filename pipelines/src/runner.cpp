@@ -22,6 +22,7 @@
 #include <sstream>
 
 #include "nxr/io/array_reader.h"
+#include "nxr/signal/fourier.h"
 #include "nxr/io/chunk_loop.h"
 #include "nxr/io/hash.h"
 #include "nxr/io/subject_api.h"
@@ -1369,7 +1370,49 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
         // (the nodes that read them index `data`: a general move to `single` waits for the audit of those readers)
         const bool stored_single = nxr::io::opt_text(row, "measure").value_or("") == "fourier_coefficient" && !nxr::io::is_null(row, "path") &&
                                    nxr::io::ArrayReader::open(sub.store(), text(row, "path")).dtype() == nxr::io::DType::Float32;
-        if (stored_single) a.single = bound.array_float(text(row, "path"), &shape);
+        // A REGION of a stored chunk FFT (the input's `region: {chunks: run, frequency_span: [lo, hi) Hz}`): only the run's chunks and the bins a reader needs are read, never the
+        // whole full-resolution FFT (2026-11-29: the stored FFT is full resolution; a reader reads the bins it needs). The producer handed is the region's (first bin, bins, chunks).
+        Json region_producer;
+        const Json* region = d.inputs.contains(name) && d.inputs.at(name).is_object() && d.inputs.at(name).contains("region") ? &d.inputs.at(name)["region"] : nullptr;
+        if (region && stored_single) {
+          const Json pr = Json::parse(nxr::io::opt_text(row, "producer_json").value_or("{}"), nullptr, false);
+          const nxr::io::ArrayReader ar = nxr::io::ArrayReader::open(sub.store(), text(row, "path"));
+          const std::vector<std::int64_t> full = ar.shape();
+          if (full.size() != 4 || full[3] != 2 || !pr.is_object() || !pr.contains("chunks") || !pr.contains("first_bin") || !pr.contains("sfreq") || !pr.contains("transform_samples"))
+            throw nxr::io::Error(nxr::io::code::invalid_argument, d.name + ": input " + name + ": a region is read of a stored chunk FFT ([chunks x bins x channels x 2] with its chunks and bins recorded)");
+          std::int64_t c0 = 0, c1 = full[0];
+          if (region->value("chunks", std::string()) == "run") {
+            if (!span) throw nxr::io::Error(nxr::io::code::invalid_argument, d.name + ": input " + name + ": region chunks `run` needs a run over a span");
+            c0 = -1; c1 = -1;
+            for (std::size_t k = 0; k < pr["chunks"].size(); ++k) {
+              const std::int64_t f = pr["chunks"][k].value("first", std::int64_t(0));
+              if (f >= span->s0 && f < span->s1) { if (c0 < 0) c0 = static_cast<std::int64_t>(k); c1 = static_cast<std::int64_t>(k) + 1; }
+            }
+            if (c0 < 0) throw nxr::io::Error(nxr::io::code::no_such_row, d.name + ": input " + name + ": the stored chunk FFT holds no chunk of the run's span");
+          }
+          const std::int64_t first = pr["first_bin"].get<std::int64_t>(), N = pr["transform_samples"].get<std::int64_t>();
+          const double fs = pr["sfreq"].get<double>();
+          std::int64_t k0 = 0, k1 = full[1];
+          Json fspan = region->value("frequency_span", Json());
+          if (fspan.is_string() && fspan.get<std::string>().rfind("$", 0) == 0) fspan = P.parameters.value(fspan.get<std::string>().substr(1), Json());
+          if (fspan.is_array() && fspan.size() == 2) {
+            const auto [a0, a1] = nxr::signal::rfftBinsIn(fspan[0].get<double>(), fspan[1].get<double>(), fs, N);
+            if (a0 < first || a1 > first + full[1])
+              throw nxr::io::Error(nxr::io::code::invalid_argument, d.name + ": input " + name + ": the stored chunk FFT holds bins " + std::to_string(first) + " to " + std::to_string(first + full[1]) +
+                                   ", not the " + fspan.dump() + " Hz asked (store it at full resolution: the pipeline rfft's default)");
+            k0 = a0 - first; k1 = a1 - first;
+          }
+          const std::vector<std::uint8_t> bytes = ar.read({c0, k0, 0, 0}, {c1, k1, full[2], 2});
+          a.single.resize(bytes.size() / sizeof(float));
+          std::memcpy(a.single.data(), bytes.data(), bytes.size());
+          shape = {c1 - c0, k1 - k0, full[2], 2};
+          region_producer = pr;
+          region_producer["first_bin"] = first + k0; region_producer["bins"] = k1 - k0;
+          Json ch = Json::array();
+          for (std::int64_t k = c0; k < c1; ++k) ch.push_back(pr["chunks"][static_cast<std::size_t>(k)]);
+          region_producer["chunks"] = ch;
+          region_producer["region"] = Json{{"chunks", Json::array({c0, c1})}, {"bins", Json::array({first + k0, first + k1})}, {"of", Json::array({full[0], full[1]})}};
+        } else if (stored_single) a.single = bound.array_float(text(row, "path"), &shape);
         else a.data = bound.array_double(text(row, "path"), &shape);
         a.rows = shape.empty() ? 0 : shape[0];
         a.cols = a.rows > 0 ? static_cast<std::int64_t>(a.size()) / a.rows : 0;
@@ -1381,7 +1424,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
         a.meta["axes"] = axes;
         Json chax;                                                         // the first channel axis over a pick (after a band axis, when there is one)
         if (axes.is_array()) for (const auto& ax : axes) if (ax.contains("selection_id") && ax.value("name", std::string()) == "channel") { chax = ax; break; }
-        a.meta["producer"] = Json::parse(nxr::io::opt_text(row, "producer_json").value_or("{}"), nullptr, false);
+        a.meta["producer"] = region_producer.is_null() ? Json::parse(nxr::io::opt_text(row, "producer_json").value_or("{}"), nullptr, false) : region_producer;
         a.meta["measure"] = nxr::io::opt_text(row, "measure").value_or("");
         a.meta["of_field_id"] = nxr::io::opt_text(row, "of_field_id").value_or("");
         if (!chax.is_null())
@@ -1914,9 +1957,9 @@ std::vector<Json> run(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, c
       one[port] = spec;
       bool found = true;
       try { found = !nxr::io::finder::resolve(sub.db(), sub.id(), one, params).empty(); } catch (const nxr::io::Error&) { found = false; }
-      // `span: run` (an input made from the recording over a span, the stored chunk FFT): the input's pipeline is run over THIS run's span every time, so its own cache
-      // decides: stored for this span, a hit (nothing computed); stored for another span, made for this one and replaced; none stored, made
-      const bool over_span = spec["made_by"].value("span", std::string()) == "run";
+      // `span: recording` (the stored chunk FFT): the input's pipeline is run over the WHOLE recording every time, so its own cache decides: stored, a hit (nothing computed);
+      // stored with other parameters, made again and replaced; none stored, made. A reader takes its region (`region`: the run's chunks, the bins it needs)
+      const bool over_span = spec["made_by"].value("span", std::string()) == "recording";
       if (found && !over_span) continue;
       const std::string pipeline = spec["made_by"]["pipeline"].get<std::string>();
       const Json with = spec["made_by"].contains("with") ? with_value(spec["made_by"]["with"], params) : Json::object();
@@ -1925,7 +1968,7 @@ std::vector<Json> run(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, c
       const Definition md = load(pipeline);
       RunOptions mo;
       mo.requested_by = opt.requested_by;
-      if (over_span) { mo.chunks = opt.chunks; mo.start = opt.start; mo.stop = opt.stop; mo.replace = true; mo.projectors = opt.projectors; }
+      if (over_span) { mo.chunks = std::string("all"); mo.replace = true; mo.projectors = opt.projectors; }
       const std::vector<Json> reps = run(ds, sub, md, with, mo, false, progress);
       bool hit = !reps.empty();
       for (const auto& r : reps) hit = hit && r.value("hit", false);

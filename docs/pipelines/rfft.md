@@ -28,7 +28,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | `recording` | `--recording` | `none` | - |  | the recording's name, or none: every recording of the subject, one run each |
 | `overlap_samples` | `--overlap-samples` | `16384` | samples |  | the overlap on each side of a chunk: half a chunk (the chunk 2^15 samples), so each transform is 2^16 samples of data and every sample is taken in twice |
 | `transform_samples` | `--transform-samples` | `65536` | samples |  | each chunk's one transform: the chunk and its two overlaps (a part chunk at the recording's end reflected to the same length: one frequency line) |
-| `frequency_span` | `--frequency-span` | `[0, 60]` | Hz |  | [lo, hi) the bins kept of each chunk's transform (the physiological bands) |
+| `frequency_span` | `--frequency-span` | none | Hz |  | [lo, hi) the bins kept of each chunk's transform; null: every bin, 0 to Nyquist (the stored FFT is FULL RESOLUTION unless stated otherwise: a reader reads the bins it needs) |
 | `name` | `--name` | `{recording}_rfft` | - |  | the stored statistic's name |
 
 ## The chain of nodes
