@@ -28,7 +28,7 @@ const Shipped kShipped[] = {
 
 const std::vector<std::string> kHeader = {"pipeline", "version", "description", "scope", "draw", "kind", "plans", "one_of"}, kSections = {"inputs", "parameters", "presets", "steps", "outputs"};
 const std::vector<std::string> kInputClasses = {"field", "operator", "selection", "measurement", "statistic", "manifold"};
-const std::set<std::string> kInputKeys = {"each", "where", "from", "to", "manifold", "is", "required", "description", "hint", "read", "per_subject", "of", "over", "within", "made_by", "match", "projectors"}, kStepKeys = {"step", "node", "in", "with", "out", "description"},
+const std::set<std::string> kInputKeys = {"each", "where", "from", "to", "manifold", "is", "required", "description", "hint", "read", "per_subject", "of", "over", "within", "made_by", "match", "projectors", "region"}, kStepKeys = {"step", "node", "in", "with", "out", "description"},
                             kOutputKeys = {"kind", "unit", "description", "types",   // types: a span set's event type (outputs of kind spans)
                                            // DECLARED OUTPUTS (docs/specs/2026-11-17-definition-outputs.md, section 3): where and of what; what the values are, the node says
                                            "name", "kind_name", "type", "on", "of", "axes", "partition", "operator_kind", "from", "to", "over", "alt", "cs", "derived_from", "factors",
@@ -453,12 +453,18 @@ Definition parse(const Json& written, const std::string& source, const std::stri
     if (spec.contains("match") && !(spec["match"] == "by_name" && spec.contains("operator") && spec.contains("from")))
       err(w, "match: by_name (an operator input with from: a channel set; its columns are matched to that set's channels by name)");
     // `made_by: {pipeline: NAME, with: {...}}`: when nothing matches, the runner runs that shipped definition first, as its OWN run (its own provenance and cache key), says so, and finds again
+    // `region: {chunks: run, frequency_span: [lo, hi) | $parameter}` (a stored chunk FFT): the reader takes the run's chunks and the bins it needs, never the whole full-resolution FFT
+    if (spec.contains("region")) {
+      if (!spec["region"].is_object() || (spec["region"].contains("chunks") && spec["region"]["chunks"] != "run"))
+        err(w, "region: {chunks: run, frequency_span: [lo, hi) Hz or $parameter}: the run's chunks and the bins a reader needs of a stored chunk FFT");
+      else params_used(spec["region"], w, params);
+    }
     if (spec.contains("made_by")) {
       const Json& mb = spec["made_by"];
       if (!mb.is_object() || !mb.contains("pipeline") || !mb["pipeline"].is_string() || (mb.contains("with") && !mb["with"].is_object()))
         err(w, "made_by: {pipeline: NAME, with: {parameter: value | $parameter}} (the definition the runner runs first when nothing matches)");
       if (mb.contains("with")) params_used(mb["with"], w, params);
-      if (mb.contains("span") && mb["span"] != "run") err(w, "made_by: span is `run` (the input's pipeline run over this run's span, its own cache deciding) or absent");
+      if (mb.contains("span") && mb["span"] != "recording") err(w, "made_by: span is `recording` (the input's pipeline run over the whole recording, its own cache deciding: the stored chunk FFT) or absent");
     }
     // `projectors: none | active` (a recording input): what the chunk service applies to its samples, STATED by the definition (none: the samples as recorded). A projector
     // is a choice of its own, never hidden in a step: a definition that wants one states it here (or applies it as a step); without it, the run's own choice (--projectors)
@@ -491,7 +497,7 @@ Definition parse(const Json& written, const std::string& source, const std::stri
     // span (in its cache key and provenance, the chunk service's request), though nothing is streamed
     // (only a definition with an input made over the run's span, `made_by ... span: run`: the others keep reading no span)
     bool over_span = false;
-    for (const auto& [k, v] : inputs.items()) { (void)k; if (v.is_object() && v.contains("made_by") && v["made_by"].is_object() && v["made_by"].value("span", std::string()) == "run") over_span = true; }
+    for (const auto& [k, v] : inputs.items()) { (void)k; if (v.is_object() && v.contains("made_by") && v["made_by"].is_object() && v["made_by"].value("span", std::string()) == "recording") over_span = true; }
     for (const auto& [k, v] : inputs.items())
       if (over_span && v.is_object() && v.value("each", false) && v.contains("field") && v.value("read", std::string()) == "shape") { d.over = k; break; }
   }

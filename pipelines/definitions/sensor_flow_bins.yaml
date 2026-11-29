@@ -1,6 +1,6 @@
 # THE WHOLE-RECORDING SENSOR-SPACE FLOW, NO WAVELETS (spec docs/specs/2026-11-24-sensor-flow.md, "A second pipeline from the same nodes"): the flow of the field on the sensor surface per
 # THE CHUNK FFT IS STORED ONCE (the pipeline `rfft`, on the recording's channels, `{recording}_rfft`): this run reads it, made first over the run's span when it is not
-# stored for it (`made_by ... span: run`: a stored one for this span is a cache hit, nothing computed), and signal.apply_to_spectra reads it in the serving operator's rows bin
+# stored for it (`made_by ... span: recording`: the recording's stored chunk FFT, full resolution, made once; this run reads its region: its chunks and the bins of frequency_span), and signal.apply_to_spectra reads it in the serving operator's rows bin
 # by bin (equal to the operator before the transform). The recording is read for its shape only. The chunk spectra below are made from it, never by transforming again.
 # frequency bin of the whole recording (the net quadrature), from the same serving and readout nodes as `sensor_flow`.
 #
@@ -21,7 +21,7 @@ scope: subject
 
 inputs:
   recording:   {field: recording, each: true, where: {name: $recording}, read: shape}
-  channel_spectra: {statistic: any, where: {name: "${recording}_rfft"}, made_by: {pipeline: rfft, with: {recording: $recording, overlap_samples: $overlap_samples, transform_samples: $transform_samples, frequency_span: $frequency_span}, span: run}, hint: "the recording's chunk FFT on its channels (`nxr-neuro run rfft`): found, or made first over this run's span when it is not stored for it"}
+  channel_spectra: {statistic: any, where: {name: "${recording}_rfft"}, made_by: {pipeline: rfft, with: {recording: $recording, overlap_samples: $overlap_samples, transform_samples: $transform_samples}, span: recording}, region: {chunks: run, frequency_span: $frequency_span}, hint: "the recording's chunk FFT on its channels (`nxr-neuro run rfft`): found, or made first over this run's span when it is not stored for it"}
   package:     {operator: eigenvectors, where: {name: "${package}_eigenvectors"}, made_by: {pipeline: eigenmodes, with: {surface: $surface, modes: $package_modes}}, hint: "the sensor surface's Hodge-Dirac solve: found, or made first by `eigenmodes --surface $surface` when none is stored"}
   channel_map: {field: any, where: {name: $channel_map}, hint: "the sensor surface's vertex-to-channel map (`nxr-neuro run sensor_surface` first)"}
   groups:      {selection: any, where: {name: $groups}, required: false, hint: "sharp groups of bins: a kernel set of boxes on the frequency line (`nxr-neuro run select_kernels --profile box --chart linear`)"}

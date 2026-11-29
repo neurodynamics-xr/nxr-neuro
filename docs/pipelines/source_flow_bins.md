@@ -18,7 +18,7 @@ nxr-neuro run source_flow_bins --dataset D --subject S --recording REC --all --k
 | input | what it is | required |
 |---|---|---|
 | `recording` | field recording, each true, where {"name": "$recording"}, read shape | yes |
-| `channel_spectra` | statistic any, where {"name": "${recording}_rfft"}, made_by {"pipeline": "rfft", "with": {"recording": "$recording", "overlap_samples": "$overlap_samples", "transform_samples": "$transform_samples", "frequency_span": "$frequency_span"}, "span": "run"} (the recording's chunk FFT on its channels (`nxr-neuro run rfft`): found, or made first over this run's span when it is not stored for it) | yes |
+| `channel_spectra` | statistic any, where {"name": "${recording}_rfft"}, made_by {"pipeline": "rfft", "with": {"recording": "$recording", "overlap_samples": "$overlap_samples", "transform_samples": "$transform_samples"}, "span": "recording"}, region {"chunks": "run", "frequency_span": "$frequency_span"} (the recording's chunk FFT on its channels (`nxr-neuro run rfft`): found, or made first over this run's span when it is not stored for it) | yes |
 | `kernel` | operator inverse kernel, from recording.manifold.0, where {"name": "$kernel"} (a free-orientation minimum-norm kernel (`nxr-neuro run inverse` first)) | yes |
 | `left` | operator eigenvectors, where {"name": "${left}_eigenvectors"}, when {"cortex": "per_hemisphere"} (the left hemisphere's Hodge-Dirac solve) | yes |
 | `right` | operator eigenvectors, where {"name": "${right}_eigenvectors"}, when {"cortex": "per_hemisphere"} (the right hemisphere's Hodge-Dirac solve) | yes |
@@ -131,7 +131,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 ```text
 THE WHOLE-RECORDING SOURCE FLOW, NO WAVELETS (spec docs/specs/2026-11-24-source-flow.md): the flow of the cortical current estimate per frequency bin of the whole recording (the net
 THE CHUNK FFT IS STORED ONCE (the pipeline `rfft`, on the recording's channels, `{recording}_rfft`): this run reads it, made first over the run's span when it is not
-stored for it (`made_by ... span: run`: a stored one for this span is a cache hit, nothing computed), and signal.apply_to_spectra reads it in the serving operator's rows bin
+stored for it (`made_by ... span: recording`: the recording's stored chunk FFT, full resolution, made once; this run reads its region: its chunks and the bins of frequency_span), and signal.apply_to_spectra reads it in the serving operator's rows bin
 by bin (equal to the operator before the transform). The recording is read for its shape only. The chunk spectra below are made from it, never by transforming again.
 quadrature), from the same nodes as `source_flow`: a minimum-norm kernel projected onto the cortex's eigenmodes (options A and B, per hemisphere or glued), the sensor chain's serving,
 and signal.cortical_flow with frequency_weighting every_bin (C_k = the sum over the chunks of each chunk's spectrum times its conjugate) or a SHARP set of bins (grouped).
