@@ -70,6 +70,9 @@ bool ensure_measurement_producer(Database& db);
 // THE MANIFOLD A MEASUREMENT'S ROWS LIE ON (`selection_measurement.rows_manifold_id`, issue #264): the column added in place and the store's key made again with it (additive; user_version
 // unchanged); true when added. Two measurements of one field over one selection with the same measure on two manifolds (the two hemispheres) are then two rows of the key.
 bool ensure_measurement_rows_manifold(Database& db);
+// VALUES ARE ARRAYS (2026-11-29): a measurement over a selection's members is ONE array a measure, of a field or of the members themselves; the CHECK that asked an
+// array to be of a field or a statistic is relaxed in place (every row stays valid; user_version unchanged). True when it changed the table.
+bool ensure_member_arrays(Database& db);
 // What a measurement of a selection IS and how it was made, for a read: {declaration (the subject's, else the registry's entry, else null), declared (true when the
 // subject declares it), producers: [the distinct producer records of its rows]} (`read selection --measure` gives them beside the values)
 Json measurement_provenance(const Database& db, const std::string& selection_id, const std::optional<std::string>& of_field_id, const std::string& measure,

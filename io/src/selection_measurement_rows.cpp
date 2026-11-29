@@ -254,7 +254,8 @@ MeasurementValues measurement_values(SubjectWriter& sub, const std::string& sele
                                      const std::optional<std::string>& rows_manifold_id) {
   if (measure_is_derived(measure)) throw Error(code::invalid_argument, "measurements: '" + measure + "' is derived at read, never stored; summarize its ingredients");
   const Database& db = sub.db();
-  std::string w = "selection_id = ? AND measure = ? AND within_selection_id IS NULL";
+  // a pair array (a value a pair of the selection's own members, rows the within members: save_member_values) is read as the selection's own array
+  std::string w = "selection_id = ? AND measure = ? AND (within_selection_id IS NULL OR (within_selection_id = selection_id AND within_code IS NULL AND array_path IS NOT NULL))";
   std::vector<Value> a = {Value(selection_id), Value(measure)};
   const bool stat_cols = has_column(db, "selection_measurement", "of_statistic_id");
   if (of_statistic_id) {

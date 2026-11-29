@@ -250,6 +250,7 @@ int main() {
     mr.measure = "mean";
     mr.field = "w";
     CHECK(array_named(face::read_selection(mr), "value").bytes == raw(std::vector<double>{1.5, -2.0}));
+    CHECK(face::read_selection(mr).result.value("array_backed", false));   // one value a member is ONE array a measure, never a row a value (2026-11-29)
     CHECK(has(thrown([&] { task::add_measurements(m); }), "already_exists"));
     m.replace = true;
     task::add_measurements(m);
