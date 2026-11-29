@@ -1240,7 +1240,7 @@ the sensor surface's vertex-to-channel map: the operator that serves a recording
 flow definitions read it; the flow itself is `flow_readout.h` (`pairFlow`, `timeCellPairFlow`, `flowSplit`). (The tile chain `run spectral_coefficients` /
 `run flowmap` was retired: its tiles had no overlap and its maps synthesised every cell's field; the flow definitions replace it.)
 
-## The sensor-space flow analysis (`run sensor_flow`; the nodes `signal.overlapped_spectrum`, `signal.chunk_spectra`, `signal.spectral_flow`, `signal.atom_time_cells`, `stats.sign_flip_consistency`, `signal.sensor_power`, `stats.aperiodic_fit`; compute `nxr/signal/spectral_flow.h`, `nxr/signal/aperiodic.h`, `nxr/stats/sign_flip.h`; spec `docs/specs/2026-11-24-sensor-flow.md`)
+## The sensor-space flow analysis (`run sensor_flow`; the nodes `signal.linear_map`, `signal.rfft`, `signal.chunk_spectra`, `signal.spectral_flow`, `signal.atom_time_cells`, `stats.sign_flip_consistency`, `signal.sensor_power`, `stats.aperiodic_fit`; compute `nxr/signal/spectral_flow.h`, `nxr/signal/aperiodic.h`, `nxr/stats/sign_flip.h`; spec `docs/specs/2026-11-24-sensor-flow.md`)
 
 **How the flow results are stored (all flow pipelines).** A flow result per member of the frequency atoms is a MEASUREMENT over them (a value over a selection's
 members is a measurement): the whole field's power, phase currents, potential, stream and flow coefficients over the atoms; the band pairs over the product atoms x bands
@@ -1278,9 +1278,9 @@ nodes' `measure_suffix` is no longer used by the shipped definitions, and result
 
 Why: the cross-spectrum of the MEG channels holds their lags but no spatial meaning; read on the sensor surface with its Hodge-Dirac eigenmodes the lags become a
 phase current on a surface, split into travel (exact) and rotation (coexact). Graph: `signal.mode_analysis` (`modes exact_and_constant`: the constant and the exact
-modes, the field's coordinates) composed with the channel map once; per chunk, `signal.overlapped_spectrum` reads the chunk with `--overlap-samples` on each side from
-its neighbours (reflected about the recording's first or last sample where it ends, numpy `reflect`), applies the operator and transforms once (`--transform-samples`,
-no window, no taper, no zero padding), keeping the bins of `--frequency-span`; `signal.chunk_spectra` stores them [chunks x bins x coordinates] (the cross-spectrum in
+modes, the field's coordinates) composed with the channel map once; per chunk, `signal.linear_map` applies the operator to the chunk and the
+`--overlap-samples` it takes in on each side from its neighbours, and `signal.rfft` transforms it once (`--transform-samples`, no window, no taper, no zero padding;
+reflected about the recording's first or last sample where it ends, numpy `reflect`), keeping the bins of `--frequency-span`; `signal.chunk_spectra` stores them [chunks x bins x coordinates] (the cross-spectrum in
 its exact factored form: a bin's cross-spectrum is the sum over the chunks of each spectrum times its conjugate; with an overlap of half a chunk each sample is counted
 twice). After the loop, `signal.spectral_flow` weights the cross-spectrum by each frequency member (the atoms, a kernel set: Gaussians made by `select_kernels --profile
 gaussian --chart linear --width-rule proportional`, normalised by the square root of their squared gains' sum, `--frequency-normalisation`; or `every_bin`), forming

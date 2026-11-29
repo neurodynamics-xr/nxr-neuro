@@ -24,6 +24,7 @@
 #include "nxr/pipelines/sensor_flow_steps.h"
 #include "nxr/pipelines/source_flow_steps.h"
 #include "nxr/pipelines/spectral_steps.h"
+#include "nxr/signal/fourier.h"
 #include "nxr/signal/intrinsic_forms.h"
 #include "nxr/signal/spectral_flow.h"
 
@@ -209,7 +210,9 @@ int main() {
     Json chunks = Json::array();
     for (std::int64_t k = 0; k < 3; ++k) {
       const std::int64_t leftSide = std::min(overlap, k * chunk), rightSide = std::min(overlap, total - (k + 1) * chunk);
-      const Eigen::MatrixXcd X = nxr::signal::overlappedSpectrum(op, byColumn.middleCols(k * chunk - leftSide, leftSide + chunk + rightSide), leftSide, rightSide, overlap, transform, 0, bins);
+      // the chunk with its overlap through the serving operator, reflected where the recording ends, one rfft (as signal.linear_map and signal.rfft serve it)
+      const Eigen::MatrixXd present = op * byColumn.middleCols(k * chunk - leftSide, leftSide + chunk + rightSide);
+      const Eigen::MatrixXcd X = nxr::signal::rfft(nxr::signal::padReflect(present, overlap - leftSide, transform - overlap - chunk - rightSide), 1).leftCols(bins);
       for (std::int64_t b = 0; b < bins; ++b) for (Eigen::Index r = 0; r < X.rows(); ++r) { a.single.push_back(static_cast<float>(X(r, b).real())); a.single.push_back(static_cast<float>(X(r, b).imag())); }
       chunks.push_back(Json{{"first", k * chunk}, {"samples", chunk}});
     }

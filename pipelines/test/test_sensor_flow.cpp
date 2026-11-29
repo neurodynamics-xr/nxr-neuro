@@ -1,6 +1,6 @@
 // The sensor-flow nodes (pipelines/src/sensor_flow_steps.cpp) through the graph's dispatch point, on a synthetic sphere whose Hodge-Dirac modes are solved here (never a real dataset):
 //   a recording of three chunks made from a TRAVELLING wave on the sphere (phase growing from pole to pole) at one frequency, each vertex a channel;
-//   signal.overlapped_spectrum + signal.chunk_spectra: each chunk's spectrum equals overlappedSpectrum on the chunk and its overlap (the first reflected on its left, the last on its
+//   signal.linear_map + signal.rfft (with its overlap) + signal.chunk_spectra: each chunk's spectrum equals the operator, padReflect and rfft on the chunk and its overlap (the first reflected on its left, the last on its
 //     right), and the result does not depend on how the run is cut: the chunk spectra are the same whatever the block order of the neighbours;
 //   signal.spectral_flow: one Gaussian atom at the wave's frequency, two cos² bands: the whole field's flow is mostly exact (travel); the band pairs sum to the whole; the flow
 //     coefficients add back to the phase current; every_bin gives one member per bin and the members' power sums to the atoms' unnormalised power where the gain is 1;
@@ -22,6 +22,8 @@
 #include "nxr/pipelines/select_nodes.h"
 #include "nxr/pipelines/sensor_flow_steps.h"
 #include "nxr/pipelines/spectral_steps.h"
+#include "nxr/pipelines/welch_steps.h"
+#include "nxr/signal/fourier.h"
 #include "nxr/signal/intrinsic_forms.h"
 #include "nxr/signal/mode_spectrum.h"
 #include "nxr/signal/spectral_flow.h"
@@ -43,11 +45,19 @@ ng::Arrays run_array(const ng::NodeSpec& node, const ng::Arrays& c, const Json& 
 }
 }  // namespace
 
+// the chunk's transform with its overlap, as the retired overlappedSpectrum made it: the operator, the samples present (at most `overlap` a side), reflected where they end, one rfft
+static Eigen::MatrixXcd overlappedReference(const Eigen::MatrixXd& op, const Eigen::MatrixXd& block, std::int64_t left, std::int64_t right, std::int64_t overlap, std::int64_t transform, std::int64_t bins) {
+  const std::int64_t own = block.cols() - left - right, takeLeft = std::min(left, overlap), takeRight = std::min(right, transform - overlap - own);
+  const Eigen::MatrixXd present = (op * block).middleCols(left - takeLeft, takeLeft + own + takeRight);
+  return nxr::signal::rfft(nxr::signal::padReflect(present, overlap - takeLeft, transform - overlap - own - takeRight), 1).leftCols(bins);
+}
+
 int main() {
   nxr::pipelines::graph::register_sensor_flow_nodes();
   nxr::pipelines::graph::register_select_nodes();
   nxr::pipelines::graph::register_spectral_nodes();
-  for (const char* name : {"signal.overlapped_spectrum", "signal.chunk_spectra", "signal.spectral_flow", "signal.atom_time_cells", "stats.sign_flip_consistency", "signal.sensor_power", "stats.aperiodic_fit"})
+  nxr::pipelines::graph::register_welch_nodes();
+  for (const char* name : {"signal.linear_map", "signal.rfft", "signal.chunk_spectra", "signal.spectral_flow", "signal.atom_time_cells", "stats.sign_flip_consistency", "signal.sensor_power", "stats.aperiodic_fit"})
     CHECK(ng::registry().at(name).traits.declared());
 
   // ── the sphere, its modes, as a package is handed over ──
@@ -104,13 +114,17 @@ int main() {
   const Json sp = Json{{"overlap_samples", overlap}, {"transform_samples", transform}, {"frequency_span", Json::array({0.0, 40.0})}};
   ng::Types stypes;
   ng::PortType xt; xt.sfreq = fs; xt.axis = ng::Axis::samples; stypes["x"] = xt; stypes["operator"] = pk;
-  const ng::NodeSpec& serve = ng::registry().at("signal.overlapped_spectrum");
+  const ng::NodeSpec& serve = ng::registry().at("signal.linear_map");
+  const ng::NodeSpec& transformNode = ng::registry().at("signal.rfft");
   const ng::Arrays operatorInput{{"operator", O}};
-  ng::NodeCall sprep = ng::NodeCall::prepare(stypes, operatorInput, sp, shared);
+  ng::NodeCall sprep = ng::NodeCall::prepare(stypes, operatorInput, Json::object(), shared);
   ng::dispatch(serve, sprep);
+  ng::Types ttypes; ttypes["x"] = xt;
+  ng::NodeCall tprep = ng::NodeCall::prepare(ttypes, ng::Arrays{}, sp, shared);
+  ng::dispatch(transformNode, tprep);
   const ng::NodeSpec& gather = ng::registry().at("signal.chunk_spectra");
   ng::Types gtypes;
-  ng::PortType st; st.sfreq = fs; for (const auto& [k, v] : sp.items()) st.facts[k] = v; gtypes["spectrum"] = st;   // the spectrum carries how it was made (overlapped_spectrum's plan)
+  ng::PortType st; st.sfreq = fs; for (const auto& [k, v] : sp.items()) st.facts[k] = v; gtypes["spectrum"] = st;   // the spectrum carries how it was made (signal.rfft's plan)
   gtypes["operator"] = pk;
   ng::NodeCall gprep = ng::NodeCall::prepare(gtypes, operatorInput, sp, shared);
   ng::dispatch(gather, gprep);
@@ -131,12 +145,15 @@ int main() {
     good.assign(static_cast<std::size_t>(chunk), 1);
     ng::Place at; at.first = k * chunk; at.n = chunk; at.good = &good;
     const ng::Blocks serveBlocks{{"x", b}};
-    ng::NodeCall sc = ng::NodeCall::chunk(sprep.made, serveBlocks, 0, at);
+    ng::NodeCall sc = ng::NodeCall::chunk(sprep.made, serveBlocks, overlap, at);
     ng::dispatch(serve, sc);
-    const ng::Block& out = sc.made_blocks.at("spectrum");
+    const ng::Blocks transformBlocks{{"x", sc.made_blocks.at("z")}};
+    ng::NodeCall tc = ng::NodeCall::chunk(tprep.made, transformBlocks, 0, at);
+    ng::dispatch(transformNode, tc);
+    const ng::Block& out = tc.made_blocks.at("spectrum");
     Eigen::MatrixXd block(nV, b.width);
     for (int v = 0; v < nV; ++v) for (std::int64_t t = 0; t < b.width; ++t) block(v, t) = b.re[static_cast<std::size_t>(v * b.width + t)];
-    const Eigen::MatrixXcd want = nxr::signal::overlappedSpectrum(op, block, left, right, overlap, transform, 0, out.width);
+    const Eigen::MatrixXcd want = overlappedReference(op, block, left, right, overlap, transform, out.width);
     for (Eigen::Index rr = 0; rr < want.rows(); ++rr) for (Eigen::Index kk = 0; kk < want.cols(); ++kk)
       serveError = std::max(serveError, std::abs(want(rr, kk) - std::complex<double>(out.re[static_cast<std::size_t>(rr * out.width + kk)], out.im[static_cast<std::size_t>(rr * out.width + kk)])) / (std::abs(want(rr, kk)) + 1.0));
     served.emplace_back(out, at);
@@ -216,10 +233,11 @@ int main() {
     Json wide = cp; wide["cell_width"] = 256.0;
     const ng::Arrays one = run_array(ng::registry().at("signal.atom_time_cells"), wholeInputs, wide);
     double worst = 0, scale = 0;
+    const std::vector<double> tcvValues = tcv.values(), oneValues = one.at("vertex_cells").values();   // the cells are held in float32 (83522266): read through values()
     for (std::int64_t v = 0; v < nV; ++v) {
       double sum = 0;
-      for (std::int64_t n = 0; n < 96; ++n) sum += tcv.data[static_cast<std::size_t>(((v * 576) + n + 96 * 1) * 4 + 3)];
-      const double w = one.at("vertex_cells").data[static_cast<std::size_t>(((v * 6) + 1) * 4 + 3)];
+      for (std::int64_t n = 0; n < 96; ++n) sum += tcvValues[static_cast<std::size_t>(((v * 576) + n + 96 * 1) * 4 + 3)];
+      const double w = oneValues[static_cast<std::size_t>(((v * 6) + 1) * 4 + 3)];
       worst = std::max(worst, std::abs(sum - w)); scale = std::max(scale, std::abs(w));
     }
     std::printf("  tiles rolled up to the whole run: power_sum %.2e of %.3g\n", worst, scale);
@@ -253,12 +271,13 @@ int main() {
     CHECK(tce.meta.at("producer").at("grid").at("span").at("whole_line") == true);
     double worst = 0, scale = 0;
     bool insideFinite = true;
-    auto compare = [&](const ng::Array& part, const ng::Array& whole, std::int64_t rows, std::int64_t K) {   // the span's tile j is the grid's tile 32 + j
+    auto compare = [&](const ng::Array& partArray, const ng::Array& wholeArray, std::int64_t rows, std::int64_t K) {   // the span's tile j is the grid's tile 32 + j
+      const std::vector<double> part = partArray.values(), whole = wholeArray.values();   // float32 cells (83522266)
       for (std::int64_t r = 0; r < rows; ++r)
         for (std::int64_t q = 0; q < 6; ++q)
           for (std::int64_t j = 0; j < 32; ++j)
             for (std::int64_t k = 0; k < K; ++k) {
-              const double v = part.data[static_cast<std::size_t>(((r * 192) + j + 32 * q) * K + k)], w = whole.data[static_cast<std::size_t>(((r * 576) + 32 + j + 96 * q) * K + k)];
+              const double v = part[static_cast<std::size_t>(((r * 192) + j + 32 * q) * K + k)], w = whole[static_cast<std::size_t>(((r * 576) + 32 + j + 96 * q) * K + k)];
               insideFinite = insideFinite && std::isfinite(v);
               worst = std::max(worst, std::abs(v - w)); scale = std::max(scale, std::abs(w));
             }
@@ -325,6 +344,7 @@ int main() {
   CHECK(refused([&] { run_array(ng::registry().at("signal.spectral_flow"), inputs, Json{{"frequency_weighting", "kernels"}}); }));          // no normalisation named
   CHECK(refused([&] { run_array(ng::registry().at("signal.atom_time_cells"), ng::Arrays{{"spectra", spectra}, {"package", H}, {"frequency", kernel_set(bands)}, {"scale", kernel_set(bands)}, {"grid", time_grid(3)}, {"product", product_of(3)}}, cp); }));   // not Gaussian atoms
   const Json overlapOnly = Json{{"overlap_samples", overlap}};
-  CHECK(refused([&] { ng::NodeCall p2 = ng::NodeCall::prepare(stypes, operatorInput, overlapOnly, shared); ng::dispatch(serve, p2); }));
+  CHECK(refused([&] { ng::NodeCall p2 = ng::NodeCall::prepare(ttypes, ng::Arrays{}, overlapOnly, shared); ng::dispatch(transformNode, p2); }));   // an overlap needs the transform's length
+  CHECK(refused([&] { transformNode.plan(ttypes, overlapOnly); }));
   return nxrtest::finish("test_sensor_flow");
 }

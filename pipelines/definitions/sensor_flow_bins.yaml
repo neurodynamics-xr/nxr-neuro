@@ -1,7 +1,7 @@
 # THE WHOLE-RECORDING SENSOR-SPACE FLOW, NO WAVELETS (spec docs/specs/2026-11-24-sensor-flow.md, "A second pipeline from the same nodes"): the flow of the field on the sensor surface per
 # frequency bin of the whole recording (the net quadrature), from the same serving and readout nodes as `sensor_flow`.
 #
-# THE GRAPH. before: --[signal.mode_analysis, exact_and_constant, unit_mass]--> the serving operator. chunks: --[signal.overlapped_spectrum]--> --[signal.chunk_spectra]--> the cross-spectrum
+# THE GRAPH. before: --[signal.mode_analysis, exact_and_constant, unit_mass]--> the serving operator. chunks: --[signal.linear_map]--> --[signal.rfft, with its overlap]--> --[signal.chunk_spectra]--> the cross-spectrum
 # in its factored form. after: --[signal.spectral_flow, frequency_weighting every_bin]--> per bin (C_k = the sum over the chunks of each chunk's spectrum times its conjugate) the whole field's
 # power, phase current per edge and per vertex, Hodge-Dirac flow coefficients, potential and stream; with --bands, every band pair's too. No atoms, no time cells.
 # Bins grouped: name a SHARP kernel set (select_kernels --profile box --chart linear) as --groups and set --frequency_weighting kernels;
@@ -43,7 +43,8 @@ steps:
   chunks:
     over: recording
     do:
-      - {node: signal.overlapped_spectrum, in: {x: recording, operator: operator}, with: {overlap_samples: $overlap_samples, transform_samples: $transform_samples, frequency_span: $frequency_span}, out: spectrum}
+      - {node: signal.linear_map, in: {x: recording, operator: operator}, out: coordinates}
+      - {node: signal.rfft, in: {x: coordinates}, with: {overlap_samples: $overlap_samples, transform_samples: $transform_samples, frequency_span: $frequency_span}, out: spectrum}
       - {node: signal.chunk_spectra, in: {spectrum: spectrum, operator: operator}, out: spectra}
   after:
     - {node: signal.spectral_flow, in: {spectra: spectra, package: package, scale: bands}, with: {frequency_weighting: every_bin}, out: [whole_vertices, whole_edges, whole_modes, pair_vertices, pair_edges, pair_modes], when: {frequency_weighting: every_bin}}

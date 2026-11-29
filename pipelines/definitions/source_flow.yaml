@@ -6,7 +6,7 @@
 # cortex's mode coordinates, each Cartesian component (no orientation assumed; a hemisphere's rows or the glued cortex's kept rows SELECTED, the bridge zero) --[signal.source_mode_operator]-->
 # option A (columns sensor_coordinates: composed with the sensor surface's field coordinates' synthesis, acting on the served chunk spectra) or option B (columns channels: acting on the
 # channels), with the kernel's rows in the same columns and the serving operator of the spectra.
-# chunks: as `sensor_flow`: each chunk with an overlap of half a chunk on each side --[signal.overlapped_spectrum]--> --[signal.chunk_spectra]--> the cross-spectrum in its factored form
+# chunks: as `sensor_flow`: each chunk with an overlap of half a chunk on each side --[signal.linear_map]--> --[signal.rfft, with its overlap]--> --[signal.chunk_spectra]--> the cross-spectrum in its factored form
 # (in sensor field coordinates for option A, in channels for option B).
 # after: --[signal.cortical_flow: the atoms x the cortical cos² bands (the last the complement: the kernel minus every other band) and their pairs]--> power, phase current per edge and per
 # vertex, Hodge-Dirac flow coefficients on the cortex's stored edge rows, potential and stream, and the remainder beyond the kept modes (split by sparse Poisson solves); per hemisphere
@@ -100,7 +100,8 @@ steps:
     over: recording
     when: "!$spectra"
     do:
-      - {node: signal.overlapped_spectrum, in: {x: recording, operator: serving}, with: {overlap_samples: $overlap_samples, transform_samples: $transform_samples, frequency_span: $frequency_span}, out: spectrum}
+      - {node: signal.linear_map, in: {x: recording, operator: serving}, out: coordinates}
+      - {node: signal.rfft, in: {x: coordinates}, with: {overlap_samples: $overlap_samples, transform_samples: $transform_samples, frequency_span: $frequency_span}, out: spectrum}
       - {node: signal.chunk_spectra, in: {spectrum: spectrum, operator: serving}, out: spectra}
   after:
     - {node: signal.cortical_flow, in: {spectra: spectra, package: left, operator: left_operator, kernel_columns: left_kernel_columns, frequency: atoms, scale: bands}, with: {frequency_weighting: kernels, frequency_normalisation: $frequency_normalisation, support_floor: $support_floor}, out: [left_whole_vertices, left_whole_edges, left_whole_modes, left_pair_vertices, left_pair_edges, left_pair_modes], when: {cortex: per_hemisphere}}

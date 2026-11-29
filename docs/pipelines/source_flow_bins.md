@@ -67,7 +67,8 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | before | [`signal.mode_analysis`](../nodes.md) | package=glued, kernel=kernel | modes=exact_and_constant, normalisation=unit_mass | glued_cortex |
 | before | [`signal.source_mode_operator`](../nodes.md) | cortex_operator=glued_cortex, kernel=kernel, package=glued, sensor_operator=sensor_operator, sensor_package=sensor_package | columns=sensor_coordinates | glued_operator, glued_kernel_columns, serving |
 | before | [`signal.source_mode_operator`](../nodes.md) | cortex_operator=glued_cortex, kernel=kernel, package=glued | columns=channels | glued_operator, glued_kernel_columns, serving |
-| chunks over `recording` | [`signal.overlapped_spectrum`](../nodes.md) | x=recording, operator=serving | overlap_samples=$overlap_samples, transform_samples=$transform_samples, frequency_span=$frequency_span | spectrum |
+| chunks over `recording` | [`signal.linear_map`](../nodes.md) | x=recording, operator=serving |  | coordinates |
+| chunks over `recording` | [`signal.rfft`](../nodes.md) | x=coordinates | overlap_samples=$overlap_samples, transform_samples=$transform_samples, frequency_span=$frequency_span | spectrum |
 | chunks over `recording` | [`signal.chunk_spectra`](../nodes.md) | spectrum=spectrum, operator=serving |  | spectra |
 | after | [`signal.cortical_flow`](../nodes.md) | spectra=spectra, package=left, operator=left_operator, kernel_columns=left_kernel_columns | frequency_weighting=every_bin | left_whole_vertices, left_whole_edges, left_whole_modes, left_pair_vertices, left_pair_edges, left_pair_modes |
 | after | [`signal.cortical_flow`](../nodes.md) | spectra=spectra, package=left, operator=left_operator, kernel_columns=left_kernel_columns, scale=bands | frequency_weighting=every_bin | left_whole_vertices, left_whole_edges, left_whole_modes, left_pair_vertices, left_pair_edges, left_pair_modes |
@@ -88,7 +89,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | output | stored as |
 |---|---|
-| `spectra` | kind statistic, name {name}_chunk_spectra, of recording |
+| `spectra` | kind statistic, name {name}_chunk_spectra, of recording, axes [{"name": "chunk", "on": "recording.time"}, {"name": "frequency", "line": "{recording}_freq_overlapped", "of_time": "recording.time"}, {"name": "coordinate", "on": "sensor_package.from\|recording.manifold.0"}] |
 | `left_whole_vertices` | kind statistic, name {name}_left_flow_vertices, of recording, when {"cortex": "per_hemisphere", "grouped": false} |
 | `left_group_vertices` | kind measurement, rows left.to, over groups, of recording, when {"cortex": "per_hemisphere", "grouped": true} |
 | `left_whole_edges` | kind statistic, name {name}_left_flow_edges, of recording, when {"cortex": "per_hemisphere", "grouped": false} |

@@ -64,7 +64,8 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | phase | node | in | with | out |
 |---|---|---|---|---|
 | before | [`signal.mode_analysis`](../nodes.md) | package=package, channel_map=channel_map | modes=exact_and_constant, normalisation=unit_mass | operator |
-| chunks over `recording` | [`signal.overlapped_spectrum`](../nodes.md) | x=recording, operator=operator | overlap_samples=$overlap_samples, transform_samples=$transform_samples, frequency_span=$frequency_span | spectrum |
+| chunks over `recording` | [`signal.linear_map`](../nodes.md) | x=recording, operator=operator |  | coordinates |
+| chunks over `recording` | [`signal.rfft`](../nodes.md) | x=coordinates | overlap_samples=$overlap_samples, transform_samples=$transform_samples, frequency_span=$frequency_span | spectrum |
 | chunks over `recording` | [`signal.chunk_spectra`](../nodes.md) | spectrum=spectrum, operator=operator |  | spectra |
 | after | [`signal.spectral_flow`](../nodes.md) | spectra=spectra, package=package, frequency=atoms, scale=bands | frequency_weighting=kernels, frequency_normalisation=$frequency_normalisation, support_floor=$support_floor | whole_vertices, whole_edges, whole_modes, pair_vertices, pair_edges, pair_modes |
 | after | [`signal.atom_time_cells`](../nodes.md) | spectra=spectra, package=package, frequency=atoms, scale=bands, grid=time_grid, product=time_atom_bands | frequency_normalisation=$frequency_normalisation, support_floor=$support_floor, cell_width=$cell_width | edge_cells, vertex_cells |
@@ -101,7 +102,7 @@ THE SENSOR-SPACE FLOW ANALYSIS (spec docs/specs/2026-11-24-sensor-flow.md): the 
 
 THE GRAPH. before: the sensor surface's Hodge-Dirac eigenvectors + its vertex-to-channel map --[signal.mode_analysis, modes exact_and_constant, unit_mass]--> the serving operator (the field's
 coordinates: the constant and the exact modes), bound once.
-chunks: recording, each chunk with an overlap of half a chunk on each side (reflected at the recording's ends) --[signal.overlapped_spectrum: one transform of 2^16 samples, no window, no
+chunks: recording, each chunk with an overlap of half a chunk on each side (reflected at the recording's ends) --[signal.linear_map: the serving operator; signal.rfft: one transform of 2^16 samples, no window, no
 taper, no zero padding, the bins of [0, 60) Hz]--> the chunk's spectrum --[signal.chunk_spectra]--> the cross-spectrum in its factored form, stored.
 after: --[signal.spectral_flow: the atoms (Gaussians normalised by the sum of their squared gains) x the cos² eigenvalue bands and their pairs]--> power, phase current per edge and
 per vertex, Hodge-Dirac flow coefficients, potential and stream; --[signal.atom_time_cells]--> the same summed over each tile of the STORED time grid (measurements over grid x atoms x bands); --[stats.sign_flip_consistency]--> R1 per edge on those cells rolled up to each atom's own window;

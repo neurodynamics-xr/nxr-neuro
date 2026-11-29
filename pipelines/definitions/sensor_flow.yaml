@@ -2,7 +2,7 @@
 #
 # THE GRAPH. before: the sensor surface's Hodge-Dirac eigenvectors + its vertex-to-channel map --[signal.mode_analysis, modes exact_and_constant, unit_mass]--> the serving operator (the field's
 # coordinates: the constant and the exact modes), bound once.
-# chunks: recording, each chunk with an overlap of half a chunk on each side (reflected at the recording's ends) --[signal.overlapped_spectrum: one transform of 2^16 samples, no window, no
+# chunks: recording, each chunk with an overlap of half a chunk on each side (reflected at the recording's ends) --[signal.linear_map: the serving operator; signal.rfft: one transform of 2^16 samples, no window, no
 # taper, no zero padding, the bins of [0, 60) Hz]--> the chunk's spectrum --[signal.chunk_spectra]--> the cross-spectrum in its factored form, stored.
 # after: --[signal.spectral_flow: the atoms (Gaussians normalised by the sum of their squared gains) x the cos² eigenvalue bands and their pairs]--> power, phase current per edge and
 # per vertex, Hodge-Dirac flow coefficients, potential and stream; --[signal.atom_time_cells]--> the same summed over each tile of the STORED time grid (measurements over grid x atoms x bands); --[stats.sign_flip_consistency]--> R1 per edge on those cells rolled up to each atom's own window;
@@ -68,7 +68,8 @@ steps:
   chunks:
     over: recording
     do:
-      - {node: signal.overlapped_spectrum, in: {x: recording, operator: operator}, with: {overlap_samples: $overlap_samples, transform_samples: $transform_samples, frequency_span: $frequency_span}, out: spectrum}
+      - {node: signal.linear_map, in: {x: recording, operator: operator}, out: coordinates}
+      - {node: signal.rfft, in: {x: coordinates}, with: {overlap_samples: $overlap_samples, transform_samples: $transform_samples, frequency_span: $frequency_span}, out: spectrum}
       - {node: signal.chunk_spectra, in: {spectrum: spectrum, operator: operator}, out: spectra}
   after:
     - {node: signal.spectral_flow, in: {spectra: spectra, package: package, frequency: atoms, scale: bands}, with: {frequency_weighting: kernels, frequency_normalisation: $frequency_normalisation, support_floor: $support_floor}, out: [whole_vertices, whole_edges, whole_modes, pair_vertices, pair_edges, pair_modes]}

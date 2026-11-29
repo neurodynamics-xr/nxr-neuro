@@ -1,7 +1,7 @@
 // nxr-pipelines — THE FLOW OF A WEIGHTED CROSS-SPECTRUM ON A SURFACE'S FIELD COORDINATES as graph nodes (spec docs/specs/2026-11-24-sensor-flow.md; definitions `sensor_flow`).
 //
-// THE GRAPH. before: eigenvectors + channel map --[signal.mode_analysis, modes exact_and_constant]--> the serving operator [K x channels], bound once.
-// chunks: recording (each chunk with `overlap_samples` on each side from its neighbours, reflected at the recording's ends) --[signal.overlapped_spectrum]--> the chunk's spectrum [K x B]
+// THE GRAPH. before: eigenvectors + channel map --[signal.mode_analysis, modes exact_and_constant]--> the serving operator [K x channels], bound once; chunks: --[signal.linear_map]--> its rows
+// chunks: recording (each chunk with `overlap_samples` on each side from its neighbours, reflected at the recording's ends) --[signal.rfft with its overlap]--> the chunk's spectrum [K x B]
 //         once a block --[signal.chunk_spectra]--> [chunks x B x K]: the cross-spectrum in its exact factored form (one value per member of the chunk grid; nothing summed).
 // after:  chunk spectra + eigenvectors + a frequency weighting (a kernel set: the atoms; or every bin) + eigenvalue bands --[signal.spectral_flow]--> per frequency member the whole field's
 //         and every band pair's power, phase currents, flow coefficients, potential and stream;
@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <stdexcept>
 #include <functional>
 #include <cmath>
 #include <complex>
@@ -28,6 +29,7 @@
 #include "nxr/measurement/roll_up.h"
 #include "nxr/signal/aperiodic.h"
 #include "nxr/signal/flow_readout.h"
+#include "nxr/signal/fourier.h"
 #include "nxr/signal/intrinsic_forms.h"
 #include "nxr/signal/spectral_flow.h"
 #include "nxr/stats/sign_flip.h"
@@ -61,20 +63,6 @@ std::string text_param(const Json& p, const char* key, const char* who) {
   if (!p.contains(key) || !p[key].is_string()) ng::refuse(std::string(who) + ": " + key + " has no default: name it");
   return p[key].get<std::string>();
 }
-std::pair<double, double> span_param(const Json& p, const char* who) {
-  if (!p.contains("frequency_span") || !p["frequency_span"].is_array() || p["frequency_span"].size() != 2) ng::refuse(std::string(who) + ": frequency_span [lo, hi) has no default: name it");
-  const double lo = p["frequency_span"][0].get<double>(), hi = p["frequency_span"][1].get<double>();
-  if (!(lo >= 0) || !(hi > lo)) ng::refuse(std::string(who) + ": frequency_span is [lo, hi) with 0 <= lo < hi");
-  return {lo, hi};
-}
-// the bins [first, first + count) of a transform of n samples at fs that lie in [lo, hi)
-std::pair<std::int64_t, std::int64_t> bins_of(double lo, double hi, double fs, std::int64_t n, const char* who) {
-  const double df = fs / static_cast<double>(n);
-  const std::int64_t first = static_cast<std::int64_t>(std::ceil(lo / df - 1e-9));
-  const std::int64_t end = std::min<std::int64_t>(n / 2 + 1, static_cast<std::int64_t>(std::ceil(hi / df - 1e-9)));
-  if (end - first < 1) ng::refuse(std::string(who) + ": the frequency span holds no bin (spacing " + std::to_string(df) + " Hz)");
-  return {first, end - first};
-}
 const ng::Array& constant_input(const ng::Arrays& c, const char* port, const char* who) {
   const auto it = c.find(port);
   if (it == c.end() || it->second.meta.value("placeholder", false)) ng::refuse(std::string(who) + ": " + port + " was not handed over");
@@ -88,90 +76,10 @@ Json indexed_axis(const char* name, std::int64_t size, const Json& values = Json
   return Json{{"name", name}, {"size", size}, {"values", v}};
 }
 
-// ── signal.overlapped_spectrum ──────────────────────────────────────────────────────────────────────────────────
-const char* const kServe = "signal.overlapped_spectrum";
-struct ServePrepared { Eigen::MatrixXd op; std::vector<std::int32_t> channels; std::int64_t overlap = 0, transform = 0, first = 0, bins = 0; };
-
-ng::NodeSpec overlapped_spectrum() {
-  ng::NodeSpec n;
-  n.name = kServe;
-  n.kind = ng::Kind::chunk;
-  n.inputs = {{"x", "the recording: channels x samples, each block a chunk with its overlap on each side (streamed)", false},
-              {"operator", "the serving operator from the recording's channels (signal.mode_analysis: the field coordinates' analysis rows composed with the channel map)", false}};
-  n.outputs = {{"spectrum", "the chunk's spectrum in the operator's rows: [rows x bins] complex at the bins of the frequency span of a transform of transform_samples, once a block", false}};
-  n.parameters = {
-      {"overlap_samples", Json(), "the samples the chunk's transform takes in on its left from the neighbouring chunk (and on its right, up to transform_samples); reflected where the recording ends (no default; the flow analysis: half a chunk, 16384)", "samples", {}, false},
-      {"transform_samples", Json(), "the length of each chunk's one transform: the chunk, its overlaps and, for a part chunk at the recording's end, the reflection (no default; the flow analysis: 65536)", "samples", {}, false},
-      {"frequency_span", Json(), "[lo, hi): the bins kept of the transform's frequency line (no default; the flow analysis: [0, 60])", "Hz", {}, false}};
-  n.traits = ng::node_traits(ng::TimeBehaviour::windowed, ng::Precision::float64, ng::OutputPrecision::follows_input,
-                             "a change of basis of one chunk with its overlap: the operator on the samples, then one transform in double; float32 out for float32 input",
-                             "overlap_samples on each side of the chunk, taken from the neighbouring chunks and reflected about the recording's first or last sample where it ends");
-  n.linear_map = true;
-  n.matches = "numpy: rfft of P x over the chunk and its overlaps, np.pad mode reflect at the recording's ends, no window (the flow analysis's serving step); compute nxr::signal::overlappedSpectrum";
-  n.description = "each chunk's spectrum in a surface's field coordinates: the chunk with its overlap read through the serving operator and transformed once (no window, no taper, no zero padding), the bins of a span kept";
-  n.plan = [](const ng::Types& in, const Json& p) {
-    const auto it = in.find("x");
-    if (it == in.end() || !it->second.streamed() || it->second.axis != ng::Axis::samples) ng::refuse(std::string(kServe) + ": x is a recording's samples (a streamed field)");
-    const ng::PortType& x = it->second;
-    if (x.value != ng::ValueType::real) ng::refuse(std::string(kServe) + ": x is real");
-    if (!x.sfreq || !(*x.sfreq > 0)) ng::refuse(std::string(kServe) + ": x has no sampling rate");
-    if (!in.count("operator")) ng::refuse(std::string(kServe) + ": operator is not given");
-    const std::int64_t overlap = integer_param(p, "overlap_samples", kServe), transform = integer_param(p, "transform_samples", kServe);
-    if (overlap < 0 || transform <= 2 * overlap) ng::refuse(std::string(kServe) + ": 0 <= overlap_samples and 2 x overlap_samples < transform_samples");
-    const auto [lo, hi] = span_param(p, kServe);
-    bins_of(lo, hi, *x.sfreq, transform, kServe);
-    ng::Planned out;
-    ng::PortType s;
-    s.cls = ng::PortClass::field; s.value = ng::ValueType::complex; s.axis = ng::Axis::none; s.unit = x.unit; s.sfreq = x.sfreq;
-    const ng::ManifoldRef rows = ng::manifold_id("coordinates", "operator");
-    s.domain.factors = {rows, ng::made_line("frequency", "signal.overlapped_spectrum.spectrum", "Hz", 0.0, x.sfreq, x.domain.factors.empty() ? ng::ManifoldRef() : x.domain.factors.back())};
-    s.domain.cells = "0,1";
-    s.facts["overlap_samples"] = overlap; s.facts["transform_samples"] = transform;   // the spectrum carries how it was made: signal.chunk_spectra reads them, never asked twice
-    s.facts["frequency_span"] = Json::array({lo, hi});
-    out.out["spectrum"] = s;
-    out.halo = overlap;
-    return out;
-  };
-  n.prepare = [](const ng::Types& in, const ng::Arrays& c, const Json& p, ng::Shared&) {
-    ServePrepared pr;
-    const ng::Array& O = constant_input(c, "operator", kServe);
-    const std::vector<double> ov = O.values();
-    pr.op = Eigen::Map<const RowMajor>(ov.data(), O.rows, O.cols);
-    pr.channels = O.meta.value("channels", std::vector<std::int32_t>());
-    if (static_cast<std::int64_t>(pr.channels.size()) != O.cols) ng::refuse(std::string(kServe) + ": the operator's channels do not fit its columns");
-    pr.overlap = p["overlap_samples"].get<std::int64_t>();
-    pr.transform = p["transform_samples"].get<std::int64_t>();
-    const auto [lo, hi] = span_param(p, kServe);
-    std::tie(pr.first, pr.bins) = bins_of(lo, hi, *in.at("x").sfreq, pr.transform, kServe);
-    return std::any(std::move(pr));
-  };
-  n.chunk = [](const std::any& prepared, const ng::Blocks& in, std::int64_t, const ng::Place&) {
-    const ServePrepared& pr = std::any_cast<const ServePrepared&>(prepared);
-    const ng::Block& b = in.at("x");
-    Eigen::MatrixXd samples(static_cast<Eigen::Index>(pr.channels.size()), b.width);
-    for (std::size_t i = 0; i < pr.channels.size(); ++i) {
-      const std::int32_t ch = pr.channels[i];
-      if (ch < 0 || ch >= b.rows) ng::refuse(std::string(kServe) + ": a channel of the operator is outside the recording's channels");
-      for (std::int64_t t = 0; t < b.width; ++t) samples(static_cast<Eigen::Index>(i), t) = b.re[static_cast<std::size_t>(ch * b.width + t)];
-    }
-    const Eigen::MatrixXcd X = nxr::signal::overlappedSpectrum(pr.op, samples, b.left, b.right, pr.overlap, pr.transform, pr.first, pr.bins);
-    ng::Block o;
-    o.rows = X.rows(); o.width = X.cols(); o.line_samples = pr.transform;
-    o.re.resize(static_cast<std::size_t>(o.rows * o.width)); o.im.resize(o.re.size());
-    for (Eigen::Index r = 0; r < X.rows(); ++r)
-      for (Eigen::Index k = 0; k < X.cols(); ++k) { o.re[static_cast<std::size_t>(r * X.cols() + k)] = static_cast<float>(X(r, k).real()); o.im[static_cast<std::size_t>(r * X.cols() + k)] = static_cast<float>(X(r, k).imag()); }
-    return ng::Blocks{{"spectrum", std::move(o)}};
-  };
-  n.record = [](const std::any& prepared) {
-    const ServePrepared& pr = std::any_cast<const ServePrepared&>(prepared);
-    return Json{{"overlap_samples", pr.overlap}, {"transform_samples", pr.transform}, {"first_bin", pr.first}, {"bins", pr.bins},
-                {"transform", "one-sided, unscaled, no window, no taper, no zero padding; reflected (numpy reflect) at the recording's ends"}};
-  };
-  return n;
-}
-
 // ── signal.chunk_spectra ─────────────────────────────────────────────────────────────────────────────────────────
 const char* const kGather = "signal.chunk_spectra";
+// the coordinate axis of spectra served through no operator: every row of the recording (its channels), in order
+Json every_row(std::int64_t rows) { Json m = Json::array(); for (std::int64_t r = 0; r < rows; ++r) m.push_back(r); return m; }
 struct GatherPrepared { Json op_meta; std::int64_t overlap = 0, transform = 0, first = 0, bins = 0; double sfreq = 0; };
 struct GatherState { std::vector<float> values; std::vector<std::int64_t> firsts, owns; std::int64_t rows = -1; };
 
@@ -179,27 +87,27 @@ ng::NodeSpec chunk_spectra() {
   ng::NodeSpec n;
   n.name = kGather;
   n.kind = ng::Kind::accumulate;
-  n.inputs = {{"spectrum", "each chunk's spectrum (signal.overlapped_spectrum), once a block", false},
-              {"operator", "the serving operator the spectra were read through (its rows: the coordinates and their eigenvalues)", false}};
+  n.inputs = {{"spectrum", "each chunk's spectrum with its overlap (signal.rfft with overlap_samples, transform_samples and frequency_span), once a block", false},
+              {"operator", "the serving operator the spectra were read through (its rows: the coordinates and their eigenvalues); not given: the spectra are of the recording's channels as they are", true}};
   n.outputs = {{"spectra", "[chunks x bins x rows] complex: each chunk's spectrum, one value per member of the chunk grid (the cross-spectrum in its exact factored form)", false}};
-  n.parameters = {};   // the overlap, the transform's length and the span are the spectrum's own (its port's facts, from signal.overlapped_spectrum): stated once
+  n.parameters = {};   // the overlap, the transform's length and the span are the spectrum's own (its port's facts, from signal.rfft): stated once
   n.traits = ng::node_traits(ng::TimeBehaviour::stateful, ng::Precision::float32, ng::OutputPrecision::follows_input,
                              "each block's spectrum kept in time order (a measurement over the chunk partition: one value a member, nothing summed)");
   n.matches = "the flow analysis's served chunk spectra (each chunk's rfft in the field coordinates, stored); no reduction";
   n.description = "the chunk spectra of a run gathered into one statistic: the cross-spectrum per bin is the sum over its chunks of each spectrum times its conjugate";
   n.plan = [](const ng::Types& in, const Json&) {
     const auto it = in.find("spectrum");
-    if (it == in.end() || !it->second.per_block()) ng::refuse(std::string(kGather) + ": spectrum is a value made once per block (signal.overlapped_spectrum)");
-    if (!in.count("operator")) ng::refuse(std::string(kGather) + ": operator is not given");
+    if (it == in.end() || !it->second.per_block()) ng::refuse(std::string(kGather) + ": spectrum is a value made once per block (signal.rfft)");
     for (const char* k : {"overlap_samples", "transform_samples", "frequency_span"})
-      if (!it->second.facts.contains(k)) ng::refuse(std::string(kGather) + ": spectrum does not say its " + k + " (made by signal.overlapped_spectrum)");
+      if (!it->second.facts.contains(k)) ng::refuse(std::string(kGather) + ": spectrum does not say its " + k + " (made by signal.rfft with overlap_samples, transform_samples and frequency_span)");
     ng::Planned out;
     out.out["spectra"] = constant_of("statistic");
     return out;
   };
   n.prepare = [](const ng::Types& in, const ng::Arrays& c, const Json&, ng::Shared&) {
     GatherPrepared pr;
-    pr.op_meta = constant_input(c, "operator", kGather).meta;
+    if (in.count("operator")) pr.op_meta = constant_input(c, "operator", kGather).meta;
+    else pr.op_meta = Json{{"name", "channels"}, {"rows", Json{{"order", "the recording's channels, every row in its order"}, {"normalisation", "as_stored"}}}};
     pr.op_meta.erase("channels");
     const auto it = in.find("spectrum");
     if (it == in.end() || !it->second.sfreq) ng::refuse(std::string(kGather) + ": spectrum has no sampling rate");
@@ -207,7 +115,7 @@ ng::NodeSpec chunk_spectra() {
     pr.overlap = made.at("overlap_samples").get<std::int64_t>(); pr.transform = made.at("transform_samples").get<std::int64_t>();
     pr.sfreq = *it->second.sfreq;
     const double lo = made.at("frequency_span")[0].get<double>(), hi = made.at("frequency_span")[1].get<double>();
-    std::tie(pr.first, pr.bins) = bins_of(lo, hi, pr.sfreq, pr.transform, kGather);
+    try { std::tie(pr.first, pr.bins) = nxr::signal::rfftBinsIn(lo, hi, pr.sfreq, pr.transform); } catch (const std::invalid_argument& e) { ng::refuse(std::string(kGather) + ": " + e.what()); }
     return std::any(std::move(pr));
   };
   n.start = [](const std::any&) { return std::any(GatherState{}); };
@@ -247,7 +155,7 @@ ng::NodeSpec chunk_spectra() {
                               {"axes", Json::array({Json{{"name", "chunk"}, {"size", T}, {"values", chunks}},
                                                     Json{{"name", "frequency"}, {"size", pr.bins}, {"members", bin_members}, {"line", Json{{"spacing", df}, {"origin", static_cast<double>(pr.first) * df}, {"unit", "Hz"}, {"dimension", "frequency"},
                                                                                                              {"fft", Json{{"n", pr.transform}, {"fs", pr.sfreq}}}}}},
-                                                    Json{{"name", "coordinate"}, {"size", R}, {"members", pr.op_meta.contains("coordinate_members") ? pr.op_meta["coordinate_members"] : pr.op_meta.value("modes", Json::array())}}})},
+                                                    Json{{"name", "coordinate"}, {"size", R}, {"members", pr.op_meta.contains("coordinate_members") ? pr.op_meta["coordinate_members"] : pr.op_meta.contains("modes") ? pr.op_meta["modes"] : every_row(R)}}})},
                               {"options", Json{{"overlap_samples", pr.overlap}, {"transform_samples", pr.transform}, {"operator", pr.op_meta},
                                                {"transform", "one-sided, unscaled, no window, no taper, no zero padding; reflected at the recording's ends"}}},
                               {"producer", producer},
@@ -954,7 +862,7 @@ ng::NodeSpec aperiodic_fit() {
 
 void register_sensor_flow_nodes() {
   ng::Registry& r = ng::registry();
-  for (ng::NodeSpec n : {overlapped_spectrum(), chunk_spectra(), spectral_flow(), atom_time_cells(), sign_flip_consistency(), sensor_power(), aperiodic_fit()})
+  for (ng::NodeSpec n : {chunk_spectra(), spectral_flow(), atom_time_cells(), sign_flip_consistency(), sensor_power(), aperiodic_fit()})
     if (!r.find(n.name)) r.add(std::move(n));
 }
 

@@ -11,6 +11,7 @@ Examples:
 
 ```
 nxr-neuro run source_flow --dataset D --subject S --recording REC --all --kernel KERNEL --cortex per_hemisphere --left LEFT --right RIGHT --columns channels --atoms ATOMS --bands BANDS
+nxr-neuro run source_flow --dataset D --subject S --recording EMPTYROOM --kernel REST_KERNEL --columns channels --name EMPTYROOM_REST_KERNEL ...
 nxr-neuro run source_flow --dataset D --subject S --recording REC --spectra REC_HELMET_chunk_spectra --columns sensor_coordinates --sensor-package HELMET --channel-map MAP ...
 ```
 
@@ -19,7 +20,7 @@ nxr-neuro run source_flow --dataset D --subject S --recording REC --spectra REC_
 | input | what it is | required |
 |---|---|---|
 | `recording` | field recording, each true, where {"name": "$recording"} | yes |
-| `kernel` | operator inverse kernel, from recording.manifold.0, where {"name": "$kernel"} (a free-orientation minimum-norm kernel (`nxr-neuro run inverse` first)) | yes |
+| `kernel` | operator inverse kernel, from recording.manifold.0, match by_name, where {"name": "$kernel"} (a free-orientation minimum-norm kernel (`nxr-neuro run inverse` first); one on another channel set of the subject (the rest's, for the empty room) is matched to the recording's channels by name) | yes |
 | `left` | operator eigenvectors, where {"name": "${left}_eigenvectors"}, when {"cortex": "per_hemisphere"} (the left hemisphere's Hodge-Dirac solve (`nxr-neuro run eigenmodes --surface <left hemisphere>`)) | yes |
 | `right` | operator eigenvectors, where {"name": "${right}_eigenvectors"}, when {"cortex": "per_hemisphere"} (the right hemisphere's Hodge-Dirac solve) | yes |
 | `glued` | operator eigenvectors, where {"name": "${glued}_eigenvectors"}, when {"cortex": "glued"} (the glued cortex's Hodge-Dirac solve (`nxr-neuro run glue`, then `eigenmodes`)) | yes |
@@ -84,7 +85,8 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | before | [`signal.mode_analysis`](../nodes.md) | package=glued, kernel=kernel | modes=exact_and_constant, normalisation=unit_mass | glued_cortex |
 | before | [`signal.source_mode_operator`](../nodes.md) | cortex_operator=glued_cortex, kernel=kernel, package=glued, sensor_operator=sensor_operator, sensor_package=sensor_package | columns=sensor_coordinates | glued_operator, glued_kernel_columns, serving |
 | before | [`signal.source_mode_operator`](../nodes.md) | cortex_operator=glued_cortex, kernel=kernel, package=glued | columns=channels | glued_operator, glued_kernel_columns, serving |
-| chunks over `recording` | [`signal.overlapped_spectrum`](../nodes.md) | x=recording, operator=serving | overlap_samples=$overlap_samples, transform_samples=$transform_samples, frequency_span=$frequency_span | spectrum |
+| chunks over `recording` | [`signal.linear_map`](../nodes.md) | x=recording, operator=serving |  | coordinates |
+| chunks over `recording` | [`signal.rfft`](../nodes.md) | x=coordinates | overlap_samples=$overlap_samples, transform_samples=$transform_samples, frequency_span=$frequency_span | spectrum |
 | chunks over `recording` | [`signal.chunk_spectra`](../nodes.md) | spectrum=spectrum, operator=serving |  | spectra |
 | after | [`signal.cortical_flow`](../nodes.md) | spectra=spectra, package=left, operator=left_operator, kernel_columns=left_kernel_columns, frequency=atoms, scale=bands | frequency_weighting=kernels, frequency_normalisation=$frequency_normalisation, support_floor=$support_floor | left_whole_vertices, left_whole_edges, left_whole_modes, left_pair_vertices, left_pair_edges, left_pair_modes |
 | after | [`signal.cortical_time_cells`](../nodes.md) | spectra=spectra, package=left, operator=left_operator, kernel_columns=left_kernel_columns, frequency=atoms, scale=bands, grid=time_grid, whole_product=time_atoms, product=time_atom_bands | frequency_normalisation=$frequency_normalisation, support_floor=$support_floor, cell_width=$cell_width | left_whole_edge_cells, left_whole_vertex_cells, left_edge_cells, left_vertex_cells |
@@ -105,7 +107,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | `left_operator` | kind operator, operator_kind mode_analysis, name {kernel}__in__{left}, from recording.manifold.0, to left.from, derived_from kernel, when {"cortex": "per_hemisphere", "columns": "channels"} |
 | `right_operator` | kind operator, operator_kind mode_analysis, name {kernel}__in__{right}, from recording.manifold.0, to right.from, derived_from kernel, when {"cortex": "per_hemisphere", "columns": "channels"} |
 | `glued_operator` | kind operator, operator_kind mode_analysis, name {kernel}__in__{glued}, from recording.manifold.0, to glued.from, derived_from kernel, when {"cortex": "glued", "columns": "channels"} |
-| `spectra` | kind statistic, name {name}_chunk_spectra, of recording, when !$spectra |
+| `spectra` | kind statistic, name {name}_chunk_spectra, of recording, axes [{"name": "chunk", "on": "recording.time"}, {"name": "frequency", "line": "{recording}_freq_overlapped", "of_time": "recording.time"}, {"name": "coordinate", "on": "sensor_package.from\|recording.manifold.0"}], when !$spectra |
 | `left_whole_vertices` | kind measurement, rows left.to, over atoms, of recording, when {"cortex": "per_hemisphere"} |
 | `left_whole_edges` | kind measurement, rows left.to, over atoms, of recording, when {"cortex": "per_hemisphere"} |
 | `left_whole_modes` | kind measurement, rows left.from, over atoms, of recording, when {"cortex": "per_hemisphere"} |
@@ -160,7 +162,7 @@ THE GRAPH. before: the cortex's Hodge-Dirac eigenvectors (per hemisphere, or the
 cortex's mode coordinates, each Cartesian component (no orientation assumed; a hemisphere's rows or the glued cortex's kept rows SELECTED, the bridge zero) --[signal.source_mode_operator]-->
 option A (columns sensor_coordinates: composed with the sensor surface's field coordinates' synthesis, acting on the served chunk spectra) or option B (columns channels: acting on the
 channels), with the kernel's rows in the same columns and the serving operator of the spectra.
-chunks: as `sensor_flow`: each chunk with an overlap of half a chunk on each side --[signal.overlapped_spectrum]--> --[signal.chunk_spectra]--> the cross-spectrum in its factored form
+chunks: as `sensor_flow`: each chunk with an overlap of half a chunk on each side --[signal.linear_map]--> --[signal.rfft, with its overlap]--> --[signal.chunk_spectra]--> the cross-spectrum in its factored form
 (in sensor field coordinates for option A, in channels for option B).
 after: --[signal.cortical_flow: the atoms x the cortical cos² bands (the last the complement: the kernel minus every other band) and their pairs]--> power, phase current per edge and per
 vertex, Hodge-Dirac flow coefficients on the cortex's stored edge rows, potential and stream, and the remainder beyond the kept modes (split by sparse Poisson solves); per hemisphere
@@ -176,6 +178,13 @@ per hemisphere: no flow across the midline; glued: no medial-wall sources; the a
 THE STORED CHUNK SPECTRA: with --spectra NAME the run reads the chunk spectra stored before instead of the recording, as connectome_flow does: the sensor flow's
 (`<recording>_<sensor package>_chunk_spectra`, in the sensor surface's field coordinates: option A, --columns sensor_coordinates with the same --sensor-package) or an earlier
 source flow's own (option B, in channels). Nothing is read from the recording and no spectrum is stored again; the measurements stay of the recording.
+
+ANOTHER CHANNEL SET: a recording on another channel set than the kernel's (the empty room, stored as its own session's channels) reads the kernel's columns' channels
+BY NAME, as `run inverse --noise-cov` matches a covariance: each column's channel is found in the recording's set (same name, same type), so the run reads them in the kernel's column
+order; a kernel channel the recording does not hold is refused, naming it; the recording's other channels are not read. The mapping is in the outputs' provenance (`channels_by_name`)
+and both channel sets are in the cache key. This gives the empty room a cortex spectrum through the rest's kernel:
+
+  nxr-neuro run source_flow --dataset D --subject S --recording EMPTYROOM --kernel REST_KERNEL --columns channels --name EMPTYROOM_REST_KERNEL ...
 
   nxr-neuro run source_flow --dataset D --subject S --recording REC --spectra REC_HELMET_chunk_spectra --columns sensor_coordinates --sensor-package HELMET --channel-map MAP ...
 ```
