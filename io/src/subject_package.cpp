@@ -737,10 +737,18 @@ DatasetWriter open_package_writer(const fs::path& folder_in, const OpenOptions& 
           SubjectWriter sub = SubjectWriter::open(w, text(*s, "name"));
           moved_rows = selection::member_rows_to_arrays(sub);
         }
+        // an axis's ordinal values (0 .. size-1) are left out of a statistic's row: an old package's are dropped
+        bool stripped = false;
+        for (const auto& r : w.db().all("SELECT id, axes_json FROM statistic WHERE length(axes_json) > 1000")) {
+          const Json a = Json::parse(text(r, "axes_json"), nullptr, false);
+          if (a.is_discarded()) continue;
+          const std::string now = without_ordinal_values(a).dump();
+          if (now != a.dump()) { w.db().execute("UPDATE statistic SET axes_json = ? WHERE id = ?", {V(now), r.at("id")}); stripped = true; }
+        }
         // finished sync jobs are never read: an old package's are deleted (a failed one keeps its error)
         const bool had_done = w.db().one("SELECT 1 AS x FROM sync_job WHERE done_utc IS NOT NULL AND error IS NULL LIMIT 1").has_value();
         if (had_done) w.db().execute("DELETE FROM sync_job WHERE done_utc IS NOT NULL AND error IS NULL");
-        if (moved_files || moved_rows > 0 || had_done) w.db().execute("VACUUM");
+        if (moved_files || moved_rows > 0 || had_done || stripped) w.db().execute("VACUUM");
       }
     } catch (...) {
       try { w.close(); } catch (...) {}

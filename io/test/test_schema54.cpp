@@ -65,10 +65,10 @@ int main() {
     });
     Database& db = sub.db();
     CHECK_EQ(integer(*db.one("PRAGMA user_version"), "user_version"), 56);
-    // the model's CHECK: an array of a field, or of a statistic; never of neither, never with a code
+    // the model's CHECK: an array of a field, of a statistic, or of the members' own values (2026-11-29: values are arrays); never with a code
     CHECK(inserts(db, sel, fid, std::nullopt, std::nullopt, "a_field"));
     CHECK(inserts(db, sel, std::nullopt, sid, std::nullopt, "a_statistic"));
-    CHECK(!inserts(db, sel, std::nullopt, std::nullopt, std::nullopt, "of_nothing"));
+    CHECK(inserts(db, sel, std::nullopt, std::nullopt, std::nullopt, "the_members_own"));
     CHECK(!inserts(db, sel, std::nullopt, sid, std::int64_t(0), "with_a_code"));
     file = ds.folder() / "dataset.sqlite";
     ds.close();
@@ -103,7 +103,7 @@ int main() {
     CHECK_EQ(text(*d.one("PRAGMA quick_check"), "quick_check"), std::string("ok"));
     CHECK_EQ(integer(*d.one("SELECT count(*) AS n FROM selection_measurement WHERE measure = 'a_field'"), "n"), 1);
     CHECK(inserts(d, sel, std::nullopt, sid, std::nullopt, "a_statistic"));
-    CHECK(!inserts(d, sel, std::nullopt, std::nullopt, std::nullopt, "of_nothing"));
+    CHECK(inserts(d, sel, std::nullopt, std::nullopt, std::nullopt, "the_members_own_after"));   // migrated to the rule of now (values are arrays)
     CHECK(!inserts(d, sel, std::nullopt, sid, std::int64_t(0), "with_a_code"));
     CHECK(text(*d.one("SELECT attributes FROM subject_attributes LIMIT 1"), "attributes").find("\"schema_version\":56") != std::string::npos);
   }

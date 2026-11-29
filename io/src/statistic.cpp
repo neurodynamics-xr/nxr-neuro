@@ -234,4 +234,17 @@ std::vector<double> read_map_slice(SubjectWriter& sub, const MapSlice& slice) {
   return v;
 }
 
+Json without_ordinal_values(const Json& axes) {
+  if (!axes.is_array()) return axes;
+  Json out = axes;
+  for (auto& a : out) {
+    if (!a.is_object() || !a.contains("values") || !a["values"].is_array()) continue;
+    const Json& v = a["values"];
+    bool ordinal = !v.empty() && (!a.contains("size") || a["size"] == Json(v.size()));
+    for (std::size_t k = 0; ordinal && k < v.size(); ++k) ordinal = v[k].is_number_integer() && v[k].get<std::int64_t>() == static_cast<std::int64_t>(k);
+    if (ordinal) { a["size"] = v.size(); a.erase("values"); }
+  }
+  return out;
+}
+
 }  // namespace nxr::io
