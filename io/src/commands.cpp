@@ -440,6 +440,7 @@ CommandResult create_package(const CreatePackageRequest& rq) {
 }
 
 CommandResult verify_package(const VerifyPackageRequest& rq) {
+  if (rq.rehash) { DatasetWriter w = open_package_writer(rq.package); refresh_package_record(w.db()); }
   const VerifyReport v = SubjectPackage::open(rq.package).verify();
   Json problems = Json::array();
   for (const auto& p : v.problems) problems.push_back(p);
