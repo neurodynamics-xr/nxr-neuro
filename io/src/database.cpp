@@ -274,14 +274,15 @@ void migrate_53_to_54(Database& d) {
   ensure_statistics(d);   // the new CHECK reads of_statistic_id: a database made before the statistics has the column added first (in place, user_version unchanged)
   static const std::string kBefore = "CHECK (array_path IS NULL OR (code IS NULL AND of_field_id IS NOT NULL))", kAfter = "CHECK (array_path IS NULL OR (code IS NULL AND (of_field_id IS NOT NULL OR of_statistic_id IS NOT NULL)))";
   const auto tbl = d.one("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'selection_measurement'");
-  if (!tbl || (text(*tbl, "sql").find(kBefore) == std::string::npos && text(*tbl, "sql").find(kAfter) == std::string::npos))
+  static const std::string kMembers = "CHECK (array_path IS NULL OR code IS NULL)";   // the rule since 2026-11-29 (values are arrays; ensure_member_arrays): already past 54's
+  if (!tbl || (text(*tbl, "sql").find(kBefore) == std::string::npos && text(*tbl, "sql").find(kAfter) == std::string::npos && text(*tbl, "sql").find(kMembers) == std::string::npos))
     throw Error(code::schema_version, "table selection_measurement: its array CHECK is not the schema 53's; the database cannot be migrated to 54 in place");
   const std::string subject_view = cut("CREATE VIEW subject_attributes AS", ";\n") + ";\n";
   const std::string dataset_view = cut("CREATE VIEW dataset_attributes AS", ";\n") + ";\n";
-  if (text(*tbl, "sql").find(kAfter) == std::string::npos) {
+  if (text(*tbl, "sql").find(kAfter) == std::string::npos && text(*tbl, "sql").find(kMembers) == std::string::npos) {
     const std::int64_t sv = integer(*d.one("PRAGMA schema_version"), "schema_version");
     d.with_writable_schema([&] {
-      d.execute("UPDATE sqlite_master SET sql = replace(sql, ?, ?) WHERE type = 'table' AND name = 'selection_measurement'", {V(kBefore), V(kAfter)});
+      d.execute("UPDATE sqlite_master SET sql = replace(sql, ?, ?) WHERE type = 'table' AND name = 'selection_measurement'", {V(kBefore), V(kMembers)});   // straight to the rule of now
       d.execute("PRAGMA schema_version = " + std::to_string(sv + 1));
     });
   }

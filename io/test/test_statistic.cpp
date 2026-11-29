@@ -184,5 +184,12 @@ int main() {
     CHECK_EQ(text(r.row, "method"), std::string("welch"));
     CHECK(text(r.row, "axes_json").find("MEG0112") != std::string::npos && text(r.row, "axes_json").find("\"frequency\"") != std::string::npos);
   }
+  // an axis's ordinal values are left out of the row (its size says them); coordinates and labels are kept (2026-11-29)
+  {
+    const Json kept = without_ordinal_values(Json::array({Json{{"name", "cell"}, {"size", 4}, {"values", {0, 1, 2, 3}}}, Json{{"name", "band"}, {"values", {"alpha", "beta"}}},
+                                                          Json{{"name", "hz"}, {"values", {0.5, 1.5}}}, Json{{"name", "shifted"}, {"values", {1, 2, 3}}}}));
+    CHECK(!kept[0].contains("values") && kept[0]["size"] == 4);
+    CHECK(kept[1]["values"].size() == 2 && kept[2]["values"].size() == 2 && kept[3]["values"].size() == 3);
+  }
   return nxrtest::finish("test_statistic");
 }

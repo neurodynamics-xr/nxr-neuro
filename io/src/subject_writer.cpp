@@ -677,7 +677,7 @@ std::string SubjectWriter::statistic(StatisticSpec spec) {
     Row r = {{"id", sid}, {"subject_id", id_}, {"name", spec.name}, {"path", path}, {"measure", spec.measure}, {"method", spec.method},
              {"value_type", spec.value_type}, {"n_components", V(static_cast<std::int64_t>(n_components_of(spec.value_type)))},
              {"of_field_id", vopt(spec.of_field_id)}, {"of_statistic_id", vopt(spec.of_statistic_id)}, {"partition_selection_id", vopt(spec.partition_selection_id)},
-             {"span_json", js(spec.span)}, {"axes_json", spec.axes.dump()}, {"components_json", js(spec.components)}, {"scaling_json", js(spec.scaling)},
+             {"span_json", js(spec.span)}, {"axes_json", without_ordinal_values(spec.axes).dump()}, {"components_json", js(spec.components)}, {"scaling_json", js(spec.scaling)},
              {"options_json", js(spec.options)}, {"producer_json", js(spec.producer)}, {"unit", vopt(spec.unit)}, {"description", vopt(spec.description)},
              {"label", vopt(spec.label)}};
     if (spec.n_members) r["n_members"] = *spec.n_members;
