@@ -7,6 +7,9 @@
 #include "check.h"
 #include "nxr/io/database.h"
 #include "nxr/io/measures.h"
+#include "nxr/io/selection_measurement.h"
+
+#include <cmath>
 #include "nxr/io/subject_package.h"
 #include "nxr/io/task/dataset.h"
 #include "nxr/io/task/task.h"
@@ -84,6 +87,24 @@ int main() {
       set.name = "tiles"; set.type = "set"; set.manifold_id = mid; set.no_elements = true;
       setid = sub.selection(set);
     });
+    // VALUES ARE ARRAYS (2026-11-29): one value a member, and a value a pair of members, are each ONE array row (never a row a value), read back as they were given
+    sub.compose([&] {
+      nxr::io::selection::save_member_values(sub, setid, "size", {{0, 1.5, std::nullopt}, {2, 3.5, std::nullopt}}, std::string("mm"), "test");
+      nxr::io::selection::save_member_values(sub, setid, "links", {{0, 7.0, 1}, {1, 9.0, 0}}, std::nullopt, "test", setid);
+    });
+    const auto rows = sub.db().all("SELECT measure, code, array_path FROM selection_measurement WHERE selection_id = ? ORDER BY measure", {V(setid)});
+    CHECK_EQ(rows.size(), std::size_t(2));
+    for (const auto& r : rows) CHECK(is_null(r, "code") && !is_null(r, "array_path"));
+    const MeasurementValues size = measurement_values(sub, setid, std::nullopt, std::nullopt, std::nullopt, "size");
+    CHECK(size.rows == 1 && size.members == 3 && size.values[0] == 1.5 && std::isnan(size.values[1]) && size.values[2] == 3.5 && size.unit == std::optional<std::string>("mm"));
+    // rows written one a value before the rule move to ONE array a measure, the same values
+    sub.db().execute("INSERT INTO selection_measurement (selection_id, code, measure, value) VALUES (?, 0, 'old', 4.0), (?, 1, 'old', 5.0)", {V(setid), V(setid)});
+    CHECK_EQ(nxr::io::selection::member_rows_to_arrays(sub), std::int64_t(2));
+    const MeasurementValues old = measurement_values(sub, setid, std::nullopt, std::nullopt, std::nullopt, "old");
+    CHECK(old.rows == 1 && old.members == 2 && old.values[0] == 4.0 && old.values[1] == 5.0);
+    CHECK_EQ(integer(*sub.db().one("SELECT count(*) AS n FROM selection_measurement WHERE selection_id = ? AND code IS NOT NULL", {V(setid)}), "n"), std::int64_t(0));
+    const MeasurementValues links = measurement_values(sub, setid, std::nullopt, std::nullopt, std::nullopt, "links");
+    CHECK(links.rows == 2 && links.members == 2 && links.values[1 * 2 + 0] == 7.0 && links.values[0 * 2 + 1] == 9.0 && std::isnan(links.values[0]));
   }
   const Database& db = ds.db();
   const task::Dataset d = task::Dataset::of(ds);

@@ -59,6 +59,12 @@ Every array and every node's `zarr.json` is a zarr KEY (`source/m/vertices/zarr.
 
 **Every value of the Zarr tree, a chunk, a shard or a `zarr.json`, is a file. The databases (`subject.sqlite`, `dataset.sqlite`, the catalogue) hold rows only: metadata, for search and discovery.** A store written before this rule (format 52's `small_files` table, or format 53's inside `subject.sqlite`) is still read, and a writable open of a package moves every such row to its file (written, read back and compared byte for byte, then the row deleted) and compacts the database (`SmallFileStore::rows_to_files`, `kSmallFileThreshold = 0`). Nothing writes a row of `small_files`: `dataset compact` moves no key into a table (`small_keys_moved` is 0). The few-files concern of format 52 is met by Zarr's own sharding of large arrays, never by putting bytes in a database.
 
+**Values are arrays, never a row a value.** A measurement over a selection's members is ONE array a measure: one value a member `[1 x members x 1]`, a value a pair of
+the selection's own members `[members x members x 1]` (`within_selection_id` the selection, `within_code` null), an array a member `[rows x members x components]` as before;
+the row names the array (`code` null). The schema's CHECK allows an array of the members' own values (no field, no statistic), relaxed in place where needed
+(`ensure_member_arrays`); `save_member_values` and `add measurements` write arrays only; a writable open of a package moves rows written one a value before the rule into
+arrays (`member_rows_to_arrays`). `read selection --measure` gives one value a member as `value`, whichever way it was stored.
+
 ## Format 52 (historical: superseded by the rule above): a subject's small keys in one SQLite file (`io/include/nxr/io/small_file_store.h`; spec `docs/specs/2026-11-14-dataset-wide-runs.md` section 1, phase B;, 2026-11-15: "fix it already")
 
 A cluster file system pays a metadata round trip per file and per folder, and a subject of the fixture was 7 440 files in 8 242 folders for 3.8 GB (2 984 `zarr.json` and 6 226 files under 1 MB holding 442 MB). **Format 52** keeps the same zarr keys and the same bytes and changes only where the small ones live:

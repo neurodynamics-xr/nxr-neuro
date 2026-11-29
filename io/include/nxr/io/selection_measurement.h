@@ -28,6 +28,9 @@ void save_measurement_array(SubjectWriter& sub, const std::string& selection_id,
 struct MemberValue { std::int64_t code = 0; double value = 0; std::optional<std::int64_t> within_code; };
 std::int64_t save_member_values(SubjectWriter& sub, const std::string& selection_id, const std::string& measure, const std::vector<MemberValue>& values,
                                 const std::optional<std::string>& unit, const std::string& computed_by, const std::optional<std::string>& within_selection_id = std::nullopt);
+/** a subject's measurement rows written one a value before the rule (the members' own values and pairs, of no field or statistic) moved to ONE array a measure
+ *  (save_member_values), the rows deleted, in one transaction; the number of rows moved. A writable open of a package runs it. */
+std::int64_t member_rows_to_arrays(SubjectWriter& sub);
 /** the batch write of the measure registry (rows as JSON: {selectionId, code?, ofFieldId?, measure, value?, ...}); refuses a derived measure; returns the count (measures.h) */
 std::int64_t save_measurements(Database& db, const Json& rows, const std::optional<std::string>& by = std::nullopt);
 

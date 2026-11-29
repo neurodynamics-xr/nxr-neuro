@@ -1043,6 +1043,7 @@ Stored read(const fs::path& dataset, const std::string& subject, const std::stri
         std::vector<double> code_v;
         for (std::int64_t m = 0; m < mv->members; ++m) code_v.push_back(static_cast<double>(m));
         out.arrays = {doubles("code", code_v), std::move(values)};
+        if (mv->rows == 1) out.arrays.push_back(doubles("value", std::vector<double>(mv->values.begin(), mv->values.end())));   // one value a member: the `value` a row-stored one reads as
         out.meta = Json{{"class", "measurements"}, {"name", name}, {"selection", sel->id}, {"measure", *measure}, {"array_backed", true}, {"members", mv->members},
                         {"values_a_member", mv->rows}, {"unit", mv->unit ? Json(*mv->unit) : Json()}};
         if (stat_id) out.meta["of_statistic"] = stat_name ? Json(*stat_name) : Json(*stat_id);   // the key it was read by

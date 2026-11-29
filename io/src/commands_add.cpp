@@ -533,6 +533,18 @@ CommandResult add_measurements(const AddMeasurementsRequest& rq, const Progress&
         u.remove_measurements(sel->id, field ? std::optional<std::string>(field->id) : std::nullopt, measure, std::nullopt, rows_on);
         replaced.push_back(measure);
       }
+      if (v.shape.size() == 1) {   // ONE VALUE A MEMBER: one array [1 x members x 1] a measure, never a row a value (2026-11-29); of the field when one is named
+        Values laid = as_f64(v);
+        laid.shape = {1, n_members, 1};
+        MeasurementOut mo;
+        mo.selection_id = sel->id;
+        if (field) mo.of_field_id = field->id;
+        mo.path = field ? field->path.value_or(safe_name(field->name)) + "_" + safe_name(sel->name) : "measurements/" + safe_name(sel->name);
+        mo.measures.push_back(MeasurementOut::Measure{measure, rq.unit.value_or(""), std::move(laid), Json()});
+        mo.producer = maker;
+        array_rows += u.measurements(mo);
+        continue;
+      }
       if (v.shape.size() >= 2) {   // AN ARRAY A MEMBER: stored as the pipelines store it, [rows x members x components] (Unit::measurements), one row naming the array
         if (!field) throw Refused("--measure " + measure + ": an array a member is a measurement OF a field (the recording or map it was computed from, as a pipeline's measurements are of their recording): give --field");
         const Values d = as_f64(v);

@@ -845,6 +845,7 @@ std::int64_t Unit::measurements(const MeasurementOut& m) {
     row_producer["held_members"] = m.held_members;
   }
   ensure_measurement_producer(*impl_->db);
+  if (m.of_field_id.empty() && !m.of_statistic_id) ensure_member_arrays(*impl_->db);   // the members' own measure as an array (2026-11-29)
   std::string rows_part;                            // the manifold the rows lie on: a folder of the arrays' path, so two manifolds' arrays of one measure stay apart (issue #264)
   if (m.rows_manifold_id) {
     ensure_measurement_rows_manifold(*impl_->db);

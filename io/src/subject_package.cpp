@@ -1,4 +1,5 @@
 #include "nxr/io/selection_store.h"
+#include "nxr/io/selection_measurement.h"
 #include "nxr/io/subject_package.h"
 
 #include <algorithm>
@@ -729,7 +730,14 @@ DatasetWriter open_package_writer(const fs::path& folder_in, const OpenOptions& 
       {
         FolderStore files(folder);
         SmallFileStore rows(files, w.db());
-        if (rows.rows_to_files() > 0) w.db().execute("VACUUM");
+        const bool moved_files = rows.rows_to_files() > 0;
+        // VALUES ARE ARRAYS: measurement rows written one a value before the rule become one array a measure
+        std::int64_t moved_rows = 0;
+        if (const auto s = w.db().one("SELECT name FROM subject LIMIT 1")) {
+          SubjectWriter sub = SubjectWriter::open(w, text(*s, "name"));
+          moved_rows = selection::member_rows_to_arrays(sub);
+        }
+        if (moved_files || moved_rows > 0) w.db().execute("VACUUM");
       }
     } catch (...) {
       try { w.close(); } catch (...) {}
