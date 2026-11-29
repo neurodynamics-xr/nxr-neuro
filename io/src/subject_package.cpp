@@ -737,7 +737,10 @@ DatasetWriter open_package_writer(const fs::path& folder_in, const OpenOptions& 
           SubjectWriter sub = SubjectWriter::open(w, text(*s, "name"));
           moved_rows = selection::member_rows_to_arrays(sub);
         }
-        if (moved_files || moved_rows > 0) w.db().execute("VACUUM");
+        // finished sync jobs are never read: an old package's are deleted (a failed one keeps its error)
+        const bool had_done = w.db().one("SELECT 1 AS x FROM sync_job WHERE done_utc IS NOT NULL AND error IS NULL LIMIT 1").has_value();
+        if (had_done) w.db().execute("DELETE FROM sync_job WHERE done_utc IS NOT NULL AND error IS NULL");
+        if (moved_files || moved_rows > 0 || had_done) w.db().execute("VACUUM");
       }
     } catch (...) {
       try { w.close(); } catch (...) {}
