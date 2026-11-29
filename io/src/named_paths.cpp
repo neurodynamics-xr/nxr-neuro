@@ -83,6 +83,8 @@ std::vector<std::pair<std::string, std::string>> named_paths(const Database& db,
   return out;
 }
 
+std::string fold_path(const std::string& p) { return fold(p); }
+
 bool overlaps(const std::string& a, const std::string& b) {
   const std::string x = fold(a), y = fold(b);
   return x == y || starts_with(x, y + "/") || starts_with(y, x + "/");

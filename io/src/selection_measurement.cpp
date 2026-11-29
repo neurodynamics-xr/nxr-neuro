@@ -94,8 +94,11 @@ std::vector<std::string> measurement_array_paths_of_field(const Database& db, co
 
 std::vector<std::pair<std::string, std::string>> measurement_array_paths_of_subject(const Database& db, const std::string& subject_id) {
   std::vector<std::pair<std::string, std::string>> out;
-  for (const Row& r : db.all("SELECT m.selection_id AS id, m.array_path AS p FROM selection_measurement m JOIN selection s ON s.id = m.selection_id WHERE s.subject_id = ?", {V(subject_id)}))
-    if (!is_null(r, "p")) out.emplace_back(text(r, "id"), text(r, "p"));
+  // only the rows that name an array (a few hundred of a subject's 10^5 measurements): filtered in SQL, never materialised and dropped
+  // (a package's index selection_measurement_array_path holds exactly them)
+  for (const Row& r : db.all("SELECT m.selection_id AS id, m.array_path AS p FROM selection_measurement m WHERE m.array_path IS NOT NULL "
+                             "AND EXISTS (SELECT 1 FROM selection s WHERE s.id = m.selection_id AND s.subject_id = ?)", {V(subject_id)}))
+    out.emplace_back(text(r, "id"), text(r, "p"));
   return out;
 }
 
