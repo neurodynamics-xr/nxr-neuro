@@ -435,7 +435,7 @@ CommandResult create_package(const CreatePackageRequest& rq) {
   CommandResult r;
   r.result = Json{{"package", rq.package}, {"subject_id", Dataset::of(w).package_subject_id()}};
   w.close();
-  r.result["content_hash"] = SubjectPackage::open(rq.package).record().content_hash;
+  r.result["content_hash"] = SubjectPackage::open(rq.package).content_hash();   // a new package is small: hashed on the spot
   return r;
 }
 
@@ -451,7 +451,8 @@ CommandResult verify_package(const VerifyPackageRequest& rq) {
 
 CommandResult show_package(const ShowPackageRequest& rq) {
   CommandResult r;
-  r.result = Json{{"record", SubjectPackage::open(rq.package).record().to_json()}};
+  const PackageRecord rec = SubjectPackage::open(rq.package).record();
+  r.result = Json{{"record", rec.to_json()}, {"state", rec.state()}};   // the state: what the catalogue compares (no hashing)
   return r;
 }
 

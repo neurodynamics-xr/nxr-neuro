@@ -132,7 +132,7 @@ int main() {
     w.close();
   }
   CHECK(!sphere_stem.empty() && !helmet_stem.empty());
-  const std::string hash_a = SubjectPackage::open(A).record().content_hash;
+  const std::string hash_a = SubjectPackage::open(A).content_hash();
 
   // B: the same subject imported again, nothing solved
   make_subject(B, "new", 1.0, true);

@@ -205,8 +205,7 @@ std::optional<std::string> examine(const fs::path& path, Candidate& c) {
       if (const auto r = p.db().one(std::string("SELECT name, status FROM ") + t + " WHERE status <> 'complete' LIMIT 1"))
         return path.string() + ": incomplete: " + t + " '" + text(*r, "name") + "' is " + text(*r, "status") + " (open it with a writer to recover)";
     }
-    if (c.rec.content_hash.empty()) return path.string() + ": no content hash: a writer has never closed this package";
-    if (p.content_hash() != c.rec.content_hash)
+    if (c.rec.hash_current() && p.content_hash() != c.rec.content_hash)
       return path.string() + ": its rows and digests no longer hash to its record (changed outside a writer): nxr-neuro package verify --package " + path.string() + " --rehash";
     c.subject = p.subject_row();
     c.counts = *p.db().one("SELECT n_acquisitions, n_recordings, n_surfaces, n_fields, n_operators FROM subject_status WHERE id = ?", {c.rec.subject_id});
@@ -328,7 +327,7 @@ std::vector<RegisterResult> register_packages(const fs::path& folder_in, const s
         srow["template_id"] = std::monostate{};
         srow["status"] = std::string("complete");
         const std::string now = now_utc();
-        Row ent = {{"subject_id", c.rec.subject_id}, {"schema_version", V(c.rec.schema_version)}, {"store_format", V(c.rec.store_format)}, {"content_hash", c.rec.content_hash},
+        Row ent = {{"subject_id", c.rec.subject_id}, {"schema_version", V(c.rec.schema_version)}, {"store_format", V(c.rec.store_format)}, {"content_hash", c.rec.state()},
                    {"registered_utc", now}, {"registered_by", opt.registered_by}, {"status", std::string("registered")},
                    {"n_acquisitions", c.counts.at("n_acquisitions")}, {"n_recordings", c.counts.at("n_recordings")}, {"n_surfaces", c.counts.at("n_surfaces")},
                    {"n_fields", c.counts.at("n_fields")}, {"n_operators", c.counts.at("n_operators")}};
@@ -338,7 +337,7 @@ std::vector<RegisterResult> register_packages(const fs::path& folder_in, const s
           std::error_code ec;
           if (old.path != rel && fs::is_directory(old_path, ec) && fs::is_regular_file(old_path / kPackageDatabaseFile, ec) && !fs::equivalent(old_path, c.path, ec))
             throw value_error(c.path.string() + ": subject " + old.name + " (" + old.subject_id + ") is already registered at " + old_path.string() + "; a copy elsewhere has the same id");
-          if (old.content_hash == c.rec.content_hash && old.path == rel && old.status == "registered" && old.name == c.rec.name) { outcome = "unchanged"; return; }
+          if (old.content_hash == c.rec.state() && old.path == rel && old.status == "registered" && old.name == c.rec.name) { outcome = "unchanged"; return; }
           db.upsert("subject", srow);
           db.upsert("subject_entry", ent);
           outcome = "updated";
@@ -414,7 +413,7 @@ std::vector<CatalogueEntry> refresh_member_status(const fs::path& folder_in) {
     std::string now = "registered";
     if (!fs::is_regular_file(p / kPackageDatabaseFile)) now = "missing";
     else {
-      try { if (SubjectPackage::open(p).record().content_hash != e.content_hash) now = "stale"; } catch (const Error&) { now = "stale"; }
+      try { if (SubjectPackage::open(p).record().state() != e.content_hash) now = "stale"; } catch (const Error&) { now = "stale"; }
     }
     if (now != e.status) { changes.push_back({e.subject_id, now}); e.status = now; }
   }
@@ -475,7 +474,7 @@ SelectedSubjects select_subjects(const fs::path& folder, const SubjectSelection&
     const fs::path p = cat.package_path(m);
     if (!fs::is_regular_file(p / kPackageDatabaseFile)) throw value_error("select subjects: " + m.name + ": its package is missing at " + p.string());
     std::string have;
-    try { have = SubjectPackage::open(p).record().content_hash; } catch (const Error& e) { throw value_error("select subjects: " + m.name + ": " + e.what()); }
+    try { have = SubjectPackage::open(p).record().state(); } catch (const Error& e) { throw value_error("select subjects: " + m.name + ": " + e.what()); }
     if (have != m.content_hash) throw value_error("select subjects: " + m.name + " is stale: its package has changed since it was registered (register it again)");
   }
   return out;
@@ -492,7 +491,7 @@ std::vector<GroupMemberStatus> cohort_member_status(const fs::path& folder, cons
     GroupMemberStatus st;
     st.subject_id = m.value("subject_id", ""); st.name = m.value("name", ""); st.recorded_hash = m.value("content_hash", "");
     if (const auto now = cat.find(st.subject_id); now && now->status != "replaced" && fs::is_regular_file(cat.package_path(*now) / kPackageDatabaseFile))
-      st.current_hash = SubjectPackage::open(cat.package_path(*now)).record().content_hash;   // the package as it is now (a compute does not register it again)
+      st.current_hash = SubjectPackage::open(cat.package_path(*now)).record().state();   // the package as it is now (a compute does not register it again)
     st.current = !st.current_hash.empty() && st.current_hash == st.recorded_hash;
     out.push_back(st);
   }
@@ -540,15 +539,15 @@ void follow_in_catalogue(DatasetWriter& w, const std::filesystem::path& catalogu
   w.also_before_close([folder = catalogue_folder, subject_id](DatasetWriter& d) {
     if (d.db().read_only()) return;
     const PackageRecord rec = read_package_record(d.db());
-    if (rec.content_hash.empty() || rec.subject_id != subject_id) return;
+    if (rec.subject_id != subject_id) return;
     const auto n = d.db().one("SELECT n_acquisitions, n_recordings, n_surfaces, n_fields, n_operators FROM subject_status WHERE id = ?", {rec.subject_id});
     if (!n) return;
     Database cat = Database::open(folder / kCatalogueFile);
     cat.tx([&] {
       cat.execute("UPDATE subject_entry SET content_hash = ?, schema_version = ?, store_format = ?, n_acquisitions = ?, n_recordings = ?, n_surfaces = ?, n_fields = ?, n_operators = ? "
                   "WHERE subject_id = ? AND status = 'registered' AND content_hash <> ?",
-                  {rec.content_hash, V(rec.schema_version), V(rec.store_format), n->at("n_acquisitions"), n->at("n_recordings"), n->at("n_surfaces"), n->at("n_fields"), n->at("n_operators"),
-                   rec.subject_id, rec.content_hash});
+                  {rec.state(), V(rec.schema_version), V(rec.store_format), n->at("n_acquisitions"), n->at("n_recordings"), n->at("n_surfaces"), n->at("n_fields"), n->at("n_operators"),
+                   rec.subject_id, rec.state()});
     });
   });
 }

@@ -68,7 +68,7 @@ fs::path make_template(const fs::path& at, const std::string& name, bool origins
   return at;
 }
 
-std::string hash_of(const fs::path& p) { return SubjectPackage::open(p).record().content_hash; }
+std::string hash_of(const fs::path& p) { return SubjectPackage::open(p).content_hash(); }
 }  // namespace
 
 int main() {
