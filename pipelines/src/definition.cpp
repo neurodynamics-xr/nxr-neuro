@@ -28,7 +28,7 @@ const Shipped kShipped[] = {
 
 const std::vector<std::string> kHeader = {"pipeline", "version", "description", "scope", "draw", "kind", "plans", "one_of"}, kSections = {"inputs", "parameters", "presets", "steps", "outputs"};
 const std::vector<std::string> kInputClasses = {"field", "operator", "selection", "measurement", "statistic", "manifold"};
-const std::set<std::string> kInputKeys = {"each", "where", "from", "to", "manifold", "is", "required", "description", "hint", "read", "per_subject", "of", "over", "within", "made_by", "match"}, kStepKeys = {"step", "node", "in", "with", "out", "description"},
+const std::set<std::string> kInputKeys = {"each", "where", "from", "to", "manifold", "is", "required", "description", "hint", "read", "per_subject", "of", "over", "within", "made_by", "match", "projectors"}, kStepKeys = {"step", "node", "in", "with", "out", "description"},
                             kOutputKeys = {"kind", "unit", "description", "types",   // types: a span set's event type (outputs of kind spans)
                                            // DECLARED OUTPUTS (docs/specs/2026-11-17-definition-outputs.md, section 3): where and of what; what the values are, the node says
                                            "name", "kind_name", "type", "on", "of", "axes", "partition", "operator_kind", "from", "to", "over", "alt", "cs", "derived_from", "factors",
@@ -460,6 +460,10 @@ Definition parse(const Json& written, const std::string& source, const std::stri
       if (mb.contains("with")) params_used(mb["with"], w, params);
       if (mb.contains("span") && mb["span"] != "run") err(w, "made_by: span is `run` (the input's pipeline run over this run's span, its own cache deciding) or absent");
     }
+    // `projectors: none | active` (a recording input): what the chunk service applies to its samples, STATED by the definition (none: the samples as recorded). A projector
+    // is a choice of its own, never hidden in a step: a definition that wants one states it here (or applies it as a step); without it, the run's own choice (--projectors)
+    if (spec.contains("projectors") && !(spec.contains("field") && (spec["projectors"] == "none" || spec["projectors"] == "active")))
+      err(w, "projectors: none (the samples as recorded) or active (the recording's active projectors applied on load); a recording input only");
     // `read: shape` (spec docs/specs/2026-11-17-surrogates.md, section 6): a streamed recording whose SHAPE only the run reads (its channels, rate, span, chunk grid), never a sample
     if (spec.contains("read") && !(spec["read"] == "samples" || (spec["read"] == "shape" && spec.contains("field"))))
       err(w, "read: samples (the default) or shape (a recording's shape only: no sample is read; a field only)");

@@ -17,7 +17,7 @@ nxr-neuro run rfft --dataset D --subject S --recording REC --chunks 0
 
 | input | what it is | required |
 |---|---|---|
-| `recording` | field recording, each true, where {"name": "$recording"} | yes |
+| `recording` | field recording, each true, where {"name": "$recording"}, projectors none | yes |
 
 ## Parameters
 
@@ -57,6 +57,9 @@ THE GRAPH. chunks: recording, each chunk with `overlap_samples` on each side fro
 reflect) --[signal.rfft: one transform of `transform_samples`, no window, no taper, no zero padding, the bins of `frequency_span`]--> the chunk's spectrum [channels x bins]
 --[signal.chunk_spectra]--> [chunks x bins x channels], stored. No operator: a reader applies its own (a sensor surface's modes, a kernel) to the coefficients, bin by bin,
 which equals applying it before the transform (a constant matrix commutes with the Fourier transform).
+
+THE SAMPLES AS RECORDED (`projectors: none`): this is an FFT and nothing else. No projector (an SSP, an ICA) is applied: a projector is a choice of its own, and a reader that
+wants one applies it as its own step (a projector is a linear map of the channels, so applied to the stored coefficients bin by bin it equals applying it before the transform).
 
 Every value below is a stated choice of this definition. The defaults are the flow pipelines' (`sensor_flow`, `source_flow`): half a chunk of overlap on each side of a
 2^15-sample chunk, one 2^16-sample transform, the bins of [0, 60) Hz.
