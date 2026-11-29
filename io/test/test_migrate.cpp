@@ -200,7 +200,6 @@ int main() {
       CHECK(a == b);
     }
     CHECK(!fs::exists(cat.package_path(e) / kSmallFilesFile));
-    CHECK(fs::exists(cat.package_path(e) / "small_files.sqlite.format52"));
     CHECK(p.db().all("PRAGMA foreign_key_check").empty());
     const std::int64_t anchors = integer(*p.db().one("SELECT count(*) AS n FROM anchor_row"), "n");
     if (e.name == "S1" || e.name == "S2") {

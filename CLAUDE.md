@@ -20,6 +20,15 @@ code does something:
 3. Write a new one only when nothing fits, and say so: the commit (or the brief) names the searches run and why what they found does not fit.
 A commit that adds a compute function, a node or a node option without that line is sent back.
 
+## Storage: arrays are files, the database is rows; nothing but array I/O costs (ARCHITECTURE.md; never broken)
+
+- **Array bytes are never stored in SQLite.** Every chunk, shard and `zarr.json` is a file of the Zarr tree; `subject.sqlite`, `dataset.sqlite` and the
+  catalogue hold rows only (metadata for search and discovery). Few files on a cluster come from Zarr sharding, never from a table of blobs.
+- **Nothing but reading and writing arrays (and the computation) may cost time.** Opening, closing, planning, a cache lookup, replacing an output and
+  recovery read only the rows they need, through an index: no scan of a whole table, no pass over every row of a subject, no all-against-all
+  comparison, no hash of the whole package at a close (the content hash is made on request only). A per-element result is an array, not a row a value.
+  A change that adds a cost which grows with the size of a subject is a defect.
+
 ## No problem left silent
 
 Every problem found while working (a bug, a wrong refusal, a duplication, a page that says what the code does not do, a breach of these rules) is

@@ -725,6 +725,12 @@ DatasetWriter open_package_writer(const fs::path& folder_in, const OpenOptions& 
     try {
       recover(w.db(), w.node_store());
       drain(w.db(), w.node_store());
+      // ARRAY BYTES OUT OF SQLITE: a package written before the rule has its rows moved to their files once, and the database compacted
+      {
+        FolderStore files(folder);
+        SmallFileStore rows(files, w.db());
+        if (rows.rows_to_files() > 0) w.db().execute("VACUUM");
+      }
     } catch (...) {
       try { w.close(); } catch (...) {}
       throw;
