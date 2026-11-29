@@ -15,6 +15,7 @@
 #include <Eigen/Dense>
 
 #include "check.h"
+#include "nxr/bst/projectors.h"
 #include "nxr/io/statistic.h"
 #include "nxr/io/subject_api.h"
 #include "nxr/io/task/task.h"
@@ -67,6 +68,11 @@ int main() {
     rec.name = "rest"; rec.path = nxr::io::task::Subject::of(sub).node_path(prod, "rest"); rec.kind = "recording"; rec.manifold_id = prod;
     rec.data = view(xf, {M, T}); rec.array.chunks = Shape{M, chunk}; rec.array.compress = false; rec.cols.set("unit", "T");
     sub.field(std::move(rec));
+    // AN ACTIVE SSP PROJECTOR on the channels (status 1): the FFT must not apply it (a projector is its own choice, never hidden in an FFT)
+    nxr::bst::ProjectorEntry e;
+    e.order = 1; e.comment = "ssp 1"; e.method = "SSP"; e.kind = "ssp"; e.status = 1; e.m = static_cast<std::size_t>(M); e.k = 1; e.mask = {true};
+    for (std::int64_t i = 0; i < M; ++i) e.components.push_back(1.0 / std::sqrt(static_cast<double>(M)));   // the common mode across the channels
+    nxr::bst::export_projectors(sub, {e}, "sensors", cid, "");
   });
   const nxr::io::testing::Probe probe(sub);
   auto id_of = [&](const char* cls, const std::string& name) { const auto r = probe.rows(cls, {{"name", V(name)}}); return r.empty() ? std::string() : text(r.front(), "id"); };
@@ -105,8 +111,24 @@ int main() {
           largest = std::max(largest, std::abs(want(r, b)));
         }
     }
-  std::printf("  each chunk against numpy's transform: largest difference %.3g of the largest value %.3g\n", worst, largest);
+  std::printf("  each chunk against numpy's transform of the samples AS RECORDED: largest difference %.3g of the largest value %.3g\n", worst, largest);
   CHECK(largest > 0 && worst <= 1e-5 * largest);
+  {   // the projector was there and would have changed the numbers: the projected samples' transform differs from what is stored
+    const Eigen::VectorXd u = Eigen::VectorXd::Constant(M, 1.0 / std::sqrt(static_cast<double>(M)));
+    const Eigen::MatrixXd P = Eigen::MatrixXd::Identity(M, M) - u * u.transpose();
+    const Eigen::MatrixXd present = P * x.middleCols(chunk - overlap, overlap + chunk + overlap);
+    const Eigen::MatrixXcd projected = nxr::signal::rfft(present, 1).leftCols(bins);
+    double apart = 0;
+    for (std::int64_t b = 0; b < bins; ++b) for (std::int64_t r = 0; r < M; ++r) {
+      const std::size_t at = static_cast<std::size_t>(((1 * bins + b) * M + r) * 2);
+      apart = std::max(apart, std::abs(projected(r, b) - std::complex<double>(st.values[at], st.values[at + 1])));
+    }
+    std::printf("  the projected samples' transform differs from what is stored by %.3g (the projector was not applied)\n", apart);
+    CHECK(apart > 1e-2 * largest);
+    const Json applied = st.producer.value("run", Json()).value("projectors", Json());
+    std::printf("  its run's projectors record: %s\n", applied.dump().substr(0, 200).c_str());
+    CHECK(!applied.is_object() || applied.value("applied", Json::array()).empty());
+  }
 
   // ── 2. the same parameters again: a cache hit, nothing computed ──
   const std::vector<Json> again = nxrtest::run_definition(ds, sub, "rfft", run);

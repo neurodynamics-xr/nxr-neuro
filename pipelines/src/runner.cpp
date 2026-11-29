@@ -1080,8 +1080,11 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
       bad = spans;
     }
     // `read: shape` (a surrogate's draw): the chunk service hands the recording's shape and good samples, never a sample (spec 2026-11-17-surrogates.md, section 6)
-    if (d.inputs.at(*d.over).value("read", std::string("samples")) == "shape") source.emplace(nxr::pipelines::shape_source_of(sub, *over.row, over.rate, over.origin, bad));
-    else source.emplace(nxr::pipelines::source_of(sub, *over.row, over.rate, over.origin, {}, bad, opt.projectors));
+    // the projectors applied on load: the definition's statement on its recording input when it makes one (`projectors: none` the samples as recorded), else the run's choice
+    const Json& overSpec = d.inputs.at(*d.over);
+    const nxr::io::Projectors load = overSpec.contains("projectors") ? (overSpec["projectors"] == "none" ? nxr::io::Projectors::none : nxr::io::Projectors::active) : opt.projectors;
+    if (overSpec.value("read", std::string("samples")) == "shape") source.emplace(nxr::pipelines::shape_source_of(sub, *over.row, over.rate, over.origin, bad));
+    else source.emplace(nxr::pipelines::source_of(sub, *over.row, over.rate, over.origin, {}, bad, load));
   }
   // THE CACHE KEY: the definition, its parameters, the inputs, the span (a rerun with all four the same is a hit)
   nxr::pipelines::CacheKey key;
