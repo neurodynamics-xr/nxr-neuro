@@ -1,6 +1,9 @@
 // nxr-io — the statistic node (statistic.h).
 #include "nxr/io/statistic.h"
 
+#include <algorithm>
+#include <cmath>
+
 #include <cstring>
 
 #include "nxr/io/array_reader.h"
@@ -242,8 +245,24 @@ Json without_ordinal_values(const Json& axes) {
     const Json& v = a["values"];
     bool ordinal = !v.empty() && (!a.contains("size") || a["size"] == Json(v.size()));
     for (std::size_t k = 0; ordinal && k < v.size(); ++k) ordinal = v[k].is_number_integer() && v[k].get<std::int64_t>() == static_cast<std::int64_t>(k);
-    if (ordinal) { a["size"] = v.size(); a.erase("values"); }
+    if (ordinal) { a["size"] = v.size(); a.erase("values"); continue; }
+    // evenly spaced coordinates (a frequency line's bins): origin + spacing k, kept as those two numbers
+    bool even = v.size() >= 3 && std::all_of(v.begin(), v.end(), [](const Json& x) { return x.is_number(); });
+    if (!even) continue;
+    const double o = v[0].get<double>(), sp = v[1].get<double>() - o;
+    double scale = std::max(std::abs(o), std::abs(v.back().get<double>()));
+    for (std::size_t k = 0; even && k < v.size(); ++k) even = std::abs(v[k].get<double>() - (o + sp * static_cast<double>(k))) <= 1e-9 * std::max(scale, 1e-300);
+    if (even && sp != 0) { a["size"] = v.size(); a["origin"] = o; a["spacing"] = sp; a.erase("values"); }
   }
+  return out;
+}
+
+std::vector<double> axis_coordinates(const Json& axis) {
+  std::vector<double> out;
+  if (axis.contains("values") && axis["values"].is_array()) { for (const auto& x : axis["values"]) out.push_back(x.is_number() ? x.get<double>() : std::nan("")); return out; }
+  const std::int64_t n = axis.value("size", std::int64_t(0));
+  const double o = axis.value("origin", 0.0), sp = axis.value("spacing", 1.0);
+  for (std::int64_t k = 0; k < n; ++k) out.push_back(o + sp * static_cast<double>(k));
   return out;
 }
 
