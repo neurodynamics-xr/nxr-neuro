@@ -161,6 +161,9 @@ int main() {
   {   // the chunk FFT was made first (made_by rfft, over the run's span), once, on the recording's channels; a second run over the same span makes nothing
     const StoredStatistic cs = read_statistic(sub, "rest_rfft", false);
     CHECK(cs.shape.size() == 4 && cs.shape[0] == 8 && cs.shape[2] == M);
+    // the run is still over the recording's span, though it streams nothing: the span is in its cache key (a span run and the whole run are two results)
+    const Json flowSpan = read_statistic(sub, "sf_chunk_spectra", false).producer.value("cache", Json()).value("input", Json()).value("span", Json());
+    CHECK(flowSpan.is_object() && flowSpan.value("start_sample", std::int64_t(-1)) == 0 && flowSpan.value("stop_sample", std::int64_t(-1)) == T);
     std::vector<Json> rerun;
     try { rerun = nxrtest::run_definition(ds, sub, "source_flow", run, true); } catch (const std::exception& x) { std::printf("  rerun: %s\n", x.what()); }
     CHECK(!rerun.empty() && !rerun.front().contains("made_first_inputs"));

@@ -482,6 +482,14 @@ Definition parse(const Json& written, const std::string& source, const std::stri
     if (!over.is_string() || !inputs.contains(over.get<std::string>()) || !inputs[over.get<std::string>()].contains("field"))
       err(where, "steps.chunks.over " + over.dump() + ": an input field (the recording the loop walks)");
     d.over = over.get<std::string>();
+  } else {
+    // NO CHUNK LOOP, a recording read for its SHAPE only (the anchor, `each: true`, `read: shape`: the flows on the stored chunk FFT): the run is still over that recording's
+    // span (in its cache key and provenance, the chunk service's request), though nothing is streamed
+    // (only a definition with an input made over the run's span, `made_by ... span: run`: the others keep reading no span)
+    bool over_span = false;
+    for (const auto& [k, v] : inputs.items()) { (void)k; if (v.is_object() && v.contains("made_by") && v["made_by"].is_object() && v["made_by"].value("span", std::string()) == "run") over_span = true; }
+    for (const auto& [k, v] : inputs.items())
+      if (over_span && v.is_object() && v.value("each", false) && v.contains("field") && v.value("read", std::string()) == "shape") { d.over = k; break; }
   }
 
   std::set<std::string> known(defined.begin(), defined.end());
@@ -539,7 +547,7 @@ Definition parse(const Json& written, const std::string& source, const std::stri
   bool writes_recording = false;                                           // a recording output (a filter's) leaves the loop block by block, written as it runs
   if (doc.contains("outputs") && doc["outputs"].is_object())
     for (const auto& [o, spec] : doc["outputs"].items()) { (void)o; if (spec.is_object() && spec.value("kind", std::string()) == "recording") writes_recording = true; }
-  if (d.over && !accumulates && !writes_recording && d.kind != "chain") err(where, "steps.chunks: nothing leaves the loop without an accumulate step or a recording output");
+  if (!chunks.is_null() && d.over && !accumulates && !writes_recording && d.kind != "chain") err(where, "steps.chunks: nothing leaves the loop without an accumulate step or a recording output");
 
   const Json outputs = doc.contains("outputs") && !doc["outputs"].is_null() ? doc["outputs"] : Json::object();
   if (!outputs.is_object()) err(where, "outputs: a mapping of name → what is stored");
