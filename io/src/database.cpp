@@ -854,9 +854,10 @@ bool owns(const std::optional<std::string>& dataset_path, const std::string& pat
 }
 
 // ── the drain ──────────────────────────────────────────────────────────────────────────────────────
+// A job done is deleted (only jobs not done are ever read); a failed one stays, with its error (2026-11-29: no bookkeeping that grows with the work)
 static void finish(const Database& db, std::int64_t id, const std::optional<std::string>& error) {
-  db.execute("UPDATE sync_job SET done_utc = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), error = ? WHERE id = ?",
-             {error ? Value(*error) : Value(std::monostate{}), Value(id)});
+  if (!error) { db.execute("DELETE FROM sync_job WHERE id = ?", {Value(id)}); return; }
+  db.execute("UPDATE sync_job SET done_utc = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), error = ? WHERE id = ?", {Value(*error), Value(id)});
 }
 
 static void write_zarr_json(Store& store, const std::string& key, const std::string& attributes) {
