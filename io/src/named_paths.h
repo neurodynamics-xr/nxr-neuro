@@ -14,6 +14,8 @@ namespace nxr::io {
 // every store path a row of the subject names -> the first row naming it ("<table> <id>"), in the order found.
 std::vector<std::pair<std::string, std::string>> named_paths(const Database& db, const std::string& subject_id);
 bool overlaps(const std::string& a, const std::string& b);
+// a path as overlaps() compares it (ASCII case-folded)
+std::string fold_path(const std::string& p);
 std::optional<std::pair<std::string, std::string>> named_overlapping(const std::vector<std::pair<std::string, std::string>>& named,
                                                                      const std::string& path);
 // whether a deleted node's location (`<dataset>/<subject>/<path>`) is named, or overlapped, by a row that remains.

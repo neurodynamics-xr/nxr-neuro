@@ -24,7 +24,16 @@ namespace {
 const char* const kPackageTables =
     "CREATE TABLE IF NOT EXISTS anchor_row (table_name TEXT NOT NULL, row_id TEXT NOT NULL, from_subject_id TEXT NOT NULL, PRIMARY KEY (table_name, row_id)) STRICT;\n"
     "CREATE TABLE IF NOT EXISTS origin (table_name TEXT NOT NULL, row_id TEXT NOT NULL, source TEXT NOT NULL, licence TEXT NOT NULL, attribution TEXT NOT NULL,"
-    " redistributable INTEGER NOT NULL CHECK (redistributable IN (0, 1)), PRIMARY KEY (table_name, row_id)) STRICT;\n";
+    " redistributable INTEGER NOT NULL CHECK (redistributable IN (0, 1)), PRIMARY KEY (table_name, row_id)) STRICT;\n"
+    // the few measurements that name an array, found without reading the 10^5 that hold a value (what a node's delete asks: which arrays its rows name)
+    "CREATE INDEX IF NOT EXISTS selection_measurement_array_path ON selection_measurement (array_path, selection_id) WHERE array_path IS NOT NULL;\n"
+    // recovery at every open asks for the rows not complete: these hold only them (normally none), so it reads no table
+    "CREATE INDEX IF NOT EXISTS statistic_incomplete ON statistic (status) WHERE status <> 'complete';\n"
+    "CREATE INDEX IF NOT EXISTS manifold_incomplete ON manifold (status) WHERE status <> 'complete';\n"
+    "CREATE INDEX IF NOT EXISTS selection_incomplete ON selection (status) WHERE status <> 'complete';\n"
+    "CREATE INDEX IF NOT EXISTS field_incomplete ON field (status) WHERE status <> 'complete';\n"
+    "CREATE INDEX IF NOT EXISTS operator_incomplete ON operator (status) WHERE status <> 'complete';\n"
+    "CREATE INDEX IF NOT EXISTS subject_incomplete ON subject (status) WHERE status <> 'complete';\n";
 
 constexpr const char* kRecordKey = "package_json";
 constexpr std::uint64_t kReadSlab = 8ULL << 20;   // a key is hashed in slabs of this many bytes, never held whole

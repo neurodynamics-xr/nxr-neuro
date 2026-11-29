@@ -4,6 +4,7 @@
 #include "nxr/io/catalogue.h"
 
 #include <algorithm>
+#include <set>
 #include <cmath>
 #include <fstream>
 #include <map>
@@ -441,8 +442,11 @@ void remove_node(Database& db, Store& datastore, const std::string& table, const
       });
     } catch (const RollbackOnly&) {}
     PrefixStore store(datastore, store_path_of(db, sid));
+    // a path still named exactly is kept by a set lookup; only the few the delete un-named are tested for an overlap with what remains (never all against all)
+    std::set<std::string> still;
+    for (const auto& q : after) still.insert(fold_path(q.first));
     for (const auto& [p, by] : before) {
-      if (named_overlapping(after, p)) continue;
+      if (still.count(fold_path(p)) || named_overlapping(after, p)) continue;
       (void)by;
       remove_store_path(store, p);
     }
