@@ -726,8 +726,9 @@ DatasetWriter open_package_writer(const fs::path& folder_in, const OpenOptions& 
     try {
       recover(w.db(), w.node_store());
       drain(w.db(), w.node_store());
-      // ARRAY BYTES OUT OF SQLITE: a package written before the rule has its rows moved to their files once, and the database compacted
-      {
+      // ARRAY BYTES OUT OF SQLITE, VALUES AS ARRAYS, NO DEAD BOOKKEEPING: a package written before these rules is brought to them ONCE (meta
+      // `package_rules_2026_11_29`); every later open skips it and reads nothing for it
+      if (!w.db().one("SELECT 1 AS x FROM meta WHERE key = 'package_rules_2026_11_29'")) {
         FolderStore files(folder);
         SmallFileStore rows(files, w.db());
         const bool moved_files = rows.rows_to_files() > 0;
@@ -749,6 +750,7 @@ DatasetWriter open_package_writer(const fs::path& folder_in, const OpenOptions& 
         const std::string done = "done_utc IS NOT NULL AND (error IS NULL OR error = 'row gone before sync')";   // the second was never a failure: the row went first
         const bool had_done = w.db().one("SELECT 1 AS x FROM sync_job WHERE " + done + " LIMIT 1").has_value();
         if (had_done) w.db().execute("DELETE FROM sync_job WHERE " + done);
+        w.db().execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('package_rules_2026_11_29', ?)", {V(now_utc())});
         if (moved_files || moved_rows > 0 || had_done || stripped) w.db().execute("VACUUM");
       }
     } catch (...) {
