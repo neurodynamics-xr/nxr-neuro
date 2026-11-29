@@ -895,7 +895,7 @@ Drained drain(const Database& db_const, Store& store) {
     const auto txt = attributes_text(db, text(job, "table_name"), text(job, "row_id"));
     if (!txt) {
       out.skipped.push_back(text(job, "row_id"));
-      return finish(db, jid, "row gone before sync");
+      return finish(db, jid, std::nullopt);   // the row went before its job ran: nothing to do, so done (not a failure)
     }
     const Json attrs = Json::parse(*txt);
     const auto path = attrs.contains("path") && attrs["path"].is_string() ? attrs["path"].get<std::string>() : std::string();

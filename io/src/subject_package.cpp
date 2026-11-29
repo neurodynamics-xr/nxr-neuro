@@ -746,8 +746,9 @@ DatasetWriter open_package_writer(const fs::path& folder_in, const OpenOptions& 
           if (now != a.dump()) { w.db().execute("UPDATE statistic SET axes_json = ? WHERE id = ?", {V(now), r.at("id")}); stripped = true; }
         }
         // finished sync jobs are never read: an old package's are deleted (a failed one keeps its error)
-        const bool had_done = w.db().one("SELECT 1 AS x FROM sync_job WHERE done_utc IS NOT NULL AND error IS NULL LIMIT 1").has_value();
-        if (had_done) w.db().execute("DELETE FROM sync_job WHERE done_utc IS NOT NULL AND error IS NULL");
+        const std::string done = "done_utc IS NOT NULL AND (error IS NULL OR error = 'row gone before sync')";   // the second was never a failure: the row went first
+        const bool had_done = w.db().one("SELECT 1 AS x FROM sync_job WHERE " + done + " LIMIT 1").has_value();
+        if (had_done) w.db().execute("DELETE FROM sync_job WHERE " + done);
         if (moved_files || moved_rows > 0 || had_done || stripped) w.db().execute("VACUUM");
       }
     } catch (...) {
