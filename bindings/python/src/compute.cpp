@@ -12,6 +12,7 @@
 #include <string>
 
 #include "arrays.h"
+#include "nxr/signal/fourier.h"
 #include "nxr/geometry/transport.h"
 #include "nxr/geometry/parametrization.h"
 #include "nxr/signal/surface_calculus.h"
@@ -242,6 +243,23 @@ void def_both(nb::module_& m, const char* name, F1 f64, F2 f32, Extra&&... extra
 
 }  // namespace
 
+// THE BAND SIGNAL OF A STORED CHUNK FFT (nxr::signal::bandSignal): the stored bins [bins x rows] as their real and imaginary parts, the gain [bins]; the band's samples
+// [rows x samples] back as real and imaginary parts
+nb::tuple band_signal(const Array2<double>& re, const Array2<double>& im, std::int64_t first_bin, const Array1<double>& gain, std::int64_t transform, std::int64_t overlap,
+                      std::int64_t samples, bool analytic) {
+  const Eigen::MatrixXd R = to_matrix<double>(re), I = to_matrix<double>(im);
+  if (R.rows() != I.rows() || R.cols() != I.cols()) throw std::invalid_argument("band_signal: the real and imaginary parts differ in shape");
+  Eigen::MatrixXcd X(R.rows(), R.cols());
+  X.real() = R; X.imag() = I;
+  const Eigen::VectorXd g = Eigen::Map<const Eigen::VectorXd>(gain.data(), static_cast<Eigen::Index>(gain.shape(0)));
+  Eigen::MatrixXcd z;
+  {
+    nb::gil_scoped_release release;
+    z = nxr::signal::bandSignal(X, first_bin, g, transform, overlap, samples, analytic);
+  }
+  return nb::make_tuple(give<double>(Eigen::MatrixXd(z.real())), give<double>(Eigen::MatrixXd(z.imag())));
+}
+
 void bind_compute(nb::module_& m) {
   using nb::arg;
   def_both(m, "signal_psd", &welch_psd<double>, &welch_psd<float>, arg("x"), arg("sfreq"), arg("segment_samples"), arg("overlap"), arg("window"),
@@ -253,6 +271,7 @@ void bind_compute(nb::module_& m) {
            arg("remove_mean"), arg("notch_bandwidth").none(), arg("bandstop_order"));
   def_both(m, "signal_decimate", &decimate_rows<double>, &decimate_rows<float>, arg("x"), arg("q"), arg("left"), arg("width"), arg("offset"), arg("order"));
   m.def("signal_decimationHalo", &nxr::signal::decimationHalo, arg("q"), arg("order"));
+  m.def("signal_bandSignal", &band_signal, arg("re"), arg("im"), arg("first_bin"), arg("gain"), arg("transform"), arg("overlap"), arg("samples"), arg("analytic"));
   def_both(m, "stats_pca", &pca_fit<double>, &pca_fit<float>, arg("x"), arg("scale"));
   def_both(m, "stats_reconstruct", &pca_reconstruct<double>, &pca_reconstruct<float>, arg("scores"), arg("components"), arg("mean"), arg("scale"), arg("k"));
   m.def("operators_eigen", &manifold_eigenmodes, arg("vertices"), arg("faces"), arg("k"), arg("sigma").none(), arg("normalize"), arg("remove_dc"),
