@@ -458,6 +458,7 @@ Definition parse(const Json& written, const std::string& source, const std::stri
       if (!mb.is_object() || !mb.contains("pipeline") || !mb["pipeline"].is_string() || (mb.contains("with") && !mb["with"].is_object()))
         err(w, "made_by: {pipeline: NAME, with: {parameter: value | $parameter}} (the definition the runner runs first when nothing matches)");
       if (mb.contains("with")) params_used(mb["with"], w, params);
+      if (mb.contains("span") && mb["span"] != "run") err(w, "made_by: span is `run` (the input's pipeline run over this run's span, its own cache deciding) or absent");
     }
     // `read: shape` (spec docs/specs/2026-11-17-surrogates.md, section 6): a streamed recording whose SHAPE only the run reads (its channels, rate, span, chunk grid), never a sample
     if (spec.contains("read") && !(spec["read"] == "samples" || (spec["read"] == "shape" && spec.contains("field"))))

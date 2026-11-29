@@ -3,7 +3,7 @@
 
 namespace nxr::pipelines::graph {
 
-/** registers signal.overlapped_spectrum, signal.chunk_spectra, signal.spectral_flow, signal.atom_time_cells, stats.sign_flip_consistency, signal.sensor_power and stats.aperiodic_fit
+/** registers signal.chunk_spectra, signal.spectral_flow, signal.atom_time_cells, stats.sign_flip_consistency, signal.sensor_power and stats.aperiodic_fit
  *  when they are not there yet; called by `register_partition_nodes` with the other grouped nodes */
 void register_sensor_flow_nodes();
 

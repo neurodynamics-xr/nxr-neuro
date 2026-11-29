@@ -47,6 +47,7 @@ Every pipeline `nxr-neuro run <name>` knows, one page each: what it measures, it
 | [`psd`](psd.md) | the Welch power spectral density of a recording's channels, the bad segments left out |
 | [`quadrature`](quadrature.md) | the quadrature spectrum of the sources per band (the quadrature fraction, the energy per source, the strongest quadrature pairs) |
 | [`region_pca`](region_pca.md) | each region's signal as the first principal component of its sources over a span (a linear map of the channels), signed as the reference signs it |
+| [`rfft`](rfft.md) | each chunk's Fourier transform with its overlap, on the recording's channels, stored once (the spectrum and, in factored form, the cross-spectrum every flow pipeline reads) |
 | [`roll_up`](roll_up.md) | a measurement rolled up through its grid's hierarchy, or across the subjects of a group, merged by each measure's rule |
 | [`rotary_psd`](rotary_psd.md) | the two-sided Welch power spectral density of a recording's rotary pair through a stored rotation plane |
 | [`run_repeat`](run_repeat.md) | the dot product and cosine of two runs' crossing directions per tile of one level |

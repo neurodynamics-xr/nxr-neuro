@@ -5,7 +5,7 @@
 //         Cartesian component, no orientation assumed) --[signal.source_mode_operator]--> option A (columns: the sensor surface's field coordinates, composed with their synthesis
 //         back to the channels) or option B (columns: the channels), the kernel's rows selected onto the cortex in the same columns (for the complement band), and the serving
 //         operator of the chunk spectra in those columns (option A: the sensor surface's; option B: the identity on the kernel's channels).
-// chunks: the sensor chain's signal.overlapped_spectrum and signal.chunk_spectra, unchanged.
+// chunks: the sensor chain's signal.linear_map, signal.rfft (with its overlap) and signal.chunk_spectra, unchanged.
 // after:  chunk spectra + cortex eigenvectors + the operator + the frequency weighting + the cortical eigenvalue bands --[signal.cortical_flow]--> per frequency member the whole
 //         field's and every band pair's power, phase current per edge and per vertex, flow coefficients on the cortex's stored edge rows, potential and stream, and the remainder of
 //         the flow beyond the kept modes split by sparse Poisson solves; --[signal.cortical_time_cells]--> the same sums per time cell; the sensor chain's
@@ -126,7 +126,7 @@ ng::NodeSpec source_mode_operator() {
               {"sensor_package", "option A: the sensor surface's Hodge-Dirac package (its vertex mass: the coordinates' synthesis back to the channels)", true}};
   n.outputs = {{"operator", "the cortex mode operator [3 K_c x columns]: option A (columns the sensor field coordinates) = the cortex operator times the coordinates' synthesis back to the channels; option B (columns the channels) = the cortex operator", false},
                {"kernel_columns", "the kernel's rows selected onto the cortex package's vertices, in the same columns [3 V x columns] (vertex-major): the readout of the whole field and of the complement band", false},
-               {"serving", "the operator from the recording's channels to the columns, for signal.overlapped_spectrum: option A the sensor serving operator, option B the identity on the kernel's channels", false}};
+               {"serving", "the operator from the recording's channels to the columns, for signal.linear_map before signal.rfft: option A the sensor serving operator, option B the identity on the kernel's channels", false}};
   n.parameters = {{"columns", Json(), "sensor_coordinates (option A: the operator acts on the served sensor field coordinates) | channels (option B: it acts on the channels) (no default)", "-",
                    {"sensor_coordinates", "channels"}, false}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64, "made in double, once a run, from the operators handed over (a change of coordinates, composed once)");

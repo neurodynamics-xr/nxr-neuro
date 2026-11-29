@@ -17,7 +17,8 @@ nxr-neuro run source_flow_bins --dataset D --subject S --recording REC --all --k
 
 | input | what it is | required |
 |---|---|---|
-| `recording` | field recording, each true, where {"name": "$recording"} | yes |
+| `recording` | field recording, each true, where {"name": "$recording"}, read shape | yes |
+| `channel_spectra` | statistic any, where {"name": "${recording}_rfft"}, made_by {"pipeline": "rfft", "with": {"recording": "$recording", "overlap_samples": "$overlap_samples", "transform_samples": "$transform_samples", "frequency_span": "$frequency_span"}, "span": "run"} (the recording's chunk FFT on its channels (`nxr-neuro run rfft`): found, or made first over this run's span when it is not stored for it) | yes |
 | `kernel` | operator inverse kernel, from recording.manifold.0, where {"name": "$kernel"} (a free-orientation minimum-norm kernel (`nxr-neuro run inverse` first)) | yes |
 | `left` | operator eigenvectors, where {"name": "${left}_eigenvectors"}, when {"cortex": "per_hemisphere"} (the left hemisphere's Hodge-Dirac solve) | yes |
 | `right` | operator eigenvectors, where {"name": "${right}_eigenvectors"}, when {"cortex": "per_hemisphere"} (the right hemisphere's Hodge-Dirac solve) | yes |
@@ -67,8 +68,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | before | [`signal.mode_analysis`](../nodes.md) | package=glued, kernel=kernel | modes=exact_and_constant, normalisation=unit_mass | glued_cortex |
 | before | [`signal.source_mode_operator`](../nodes.md) | cortex_operator=glued_cortex, kernel=kernel, package=glued, sensor_operator=sensor_operator, sensor_package=sensor_package | columns=sensor_coordinates | glued_operator, glued_kernel_columns, serving |
 | before | [`signal.source_mode_operator`](../nodes.md) | cortex_operator=glued_cortex, kernel=kernel, package=glued | columns=channels | glued_operator, glued_kernel_columns, serving |
-| chunks over `recording` | [`signal.overlapped_spectrum`](../nodes.md) | x=recording, operator=serving | overlap_samples=$overlap_samples, transform_samples=$transform_samples, frequency_span=$frequency_span | spectrum |
-| chunks over `recording` | [`signal.chunk_spectra`](../nodes.md) | spectrum=spectrum, operator=serving |  | spectra |
+| after | [`signal.apply_to_spectra`](../nodes.md) | spectra=channel_spectra, operator=serving |  | spectra |
 | after | [`signal.cortical_flow`](../nodes.md) | spectra=spectra, package=left, operator=left_operator, kernel_columns=left_kernel_columns | frequency_weighting=every_bin | left_whole_vertices, left_whole_edges, left_whole_modes, left_pair_vertices, left_pair_edges, left_pair_modes |
 | after | [`signal.cortical_flow`](../nodes.md) | spectra=spectra, package=left, operator=left_operator, kernel_columns=left_kernel_columns, scale=bands | frequency_weighting=every_bin | left_whole_vertices, left_whole_edges, left_whole_modes, left_pair_vertices, left_pair_edges, left_pair_modes |
 | after | [`signal.cortical_flow`](../nodes.md) | spectra=spectra, package=left, operator=left_operator, kernel_columns=left_kernel_columns, frequency=groups | frequency_weighting=kernels, frequency_normalisation=none | left_group_vertices, left_group_edges, left_group_modes, left_group_pair_vertices, left_group_pair_edges, left_group_pair_modes |
@@ -88,7 +88,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | output | stored as |
 |---|---|
-| `spectra` | kind statistic, name {name}_chunk_spectra, of recording |
+| `spectra` | kind statistic, name {name}_chunk_spectra, of recording, axes [{"name": "chunk", "on": "recording.time"}, {"name": "frequency", "line": "{recording}_freq_overlapped", "of_time": "recording.time"}, {"name": "coordinate", "on": "sensor_package.from\|recording.manifold.0"}] |
 | `left_whole_vertices` | kind statistic, name {name}_left_flow_vertices, of recording, when {"cortex": "per_hemisphere", "grouped": false} |
 | `left_group_vertices` | kind measurement, rows left.to, over groups, of recording, when {"cortex": "per_hemisphere", "grouped": true} |
 | `left_whole_edges` | kind statistic, name {name}_left_flow_edges, of recording, when {"cortex": "per_hemisphere", "grouped": false} |
@@ -130,6 +130,9 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 ```text
 THE WHOLE-RECORDING SOURCE FLOW, NO WAVELETS (spec docs/specs/2026-11-24-source-flow.md): the flow of the cortical current estimate per frequency bin of the whole recording (the net
+THE CHUNK FFT IS STORED ONCE (the pipeline `rfft`, on the recording's channels, `{recording}_rfft`): this run reads it, made first over the run's span when it is not
+stored for it (`made_by ... span: run`: a stored one for this span is a cache hit, nothing computed), and signal.apply_to_spectra reads it in the serving operator's rows bin
+by bin (equal to the operator before the transform). The recording is read for its shape only. The chunk spectra below are made from it, never by transforming again.
 quadrature), from the same nodes as `source_flow`: a minimum-norm kernel projected onto the cortex's eigenmodes (options A and B, per hemisphere or glued), the sensor chain's serving,
 and signal.cortical_flow with frequency_weighting every_bin (C_k = the sum over the chunks of each chunk's spectrum times its conjugate) or a SHARP set of bins (grouped).
 With --bands, every pair of the cortical bands too. No atoms, no time cells.

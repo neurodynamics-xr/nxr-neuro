@@ -31,13 +31,14 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | `surface` | `--surface` | none | - |  | rules wavelength, parts, levels: the surface (its subject owns the spatial band set) |
 | `bands` | `--bands` | none | Hz |  | the bands as quantities, each half open [lo, hi): Hz (chart linear or log10) for rule frequency, 1/m2 or mm for rule eigenvalue; optionally named {name, band}; required for the rules frequency, eigenvalue (no default band set), e.g. --bands '["8-12 Hz"]' |
 | `scales` | `--scales` | none | mm |  | rules wavelength and parts: the named scales (hemisphere, lobe, region, gyrus) or quantities (wavelength 40 mm, parts 16) |
+| `names` | `--names` | none | - |  | one name per band, in the order of the bands; none: each band named by its quantity as written |
 | `name` | `--name` | `{rule} bands` | - |  | the band set's name |
 
 ## The chain of nodes
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`select.bands`](../nodes.md) | grid=grid | rule=$rule, bands=$bands | bank |
+| before | [`select.bands`](../nodes.md) | grid=grid | rule=$rule, bands=$bands, names=$names | bank |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 

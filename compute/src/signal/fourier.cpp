@@ -4,6 +4,8 @@
 #include "../deps/pocketfft/pocketfft_hdronly.h"
 #include <cmath>
 #include <stdexcept>
+#include <string>
+#include <algorithm>
 
 namespace nxr::signal {
 namespace {
@@ -102,6 +104,30 @@ Eigen::MatrixXcd c2cMatrix(const Eigen::MatrixXcd& x, int axis, bool forward, No
     return y;
 }
 }  // namespace
+
+std::pair<std::int64_t, std::int64_t> rfftBinsIn(double lo, double hi, double fs, std::int64_t n) {
+  if (!(lo >= 0) || !(hi > lo) || !(fs > 0) || n < 1) throw std::invalid_argument("rfftBinsIn: a span [lo, hi) with 0 <= lo < hi, a positive rate and length");
+  const double df = fs / static_cast<double>(n);
+  const std::int64_t first = static_cast<std::int64_t>(std::ceil(lo / df - 1e-9));
+  const std::int64_t end = std::min<std::int64_t>(n / 2 + 1, static_cast<std::int64_t>(std::ceil(hi / df - 1e-9)));
+  if (end - first < 1) throw std::invalid_argument("rfftBinsIn: the frequency span holds no bin (spacing " + std::to_string(df) + " Hz)");
+  return {first, end - first};
+}
+
+Eigen::MatrixXd padReflect(const Eigen::MatrixXd& x, std::int64_t before, std::int64_t after) {
+  if (before < 0 || after < 0) throw std::invalid_argument("padReflect: a side is negative");
+  const std::int64_t n = x.cols();
+  if (before == 0 && after == 0) return x;
+  if (n < 2) throw std::invalid_argument("padReflect: a reflection needs at least two samples, the row holds " + std::to_string(n));
+  const std::int64_t period = 2 * (n - 1);
+  Eigen::MatrixXd out(x.rows(), before + n + after);
+  for (std::int64_t j = 0; j < out.cols(); ++j) {
+    std::int64_t m = (j - before) % period;
+    if (m < 0) m += period;
+    out.col(j) = x.col(m < n ? m : period - m);
+  }
+  return out;
+}
 
 Eigen::MatrixXcd rfft(const Eigen::MatrixXd& x, int axis, Norm norm) {
     checkAxis(axis, "rfft");

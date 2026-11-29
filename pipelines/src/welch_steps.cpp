@@ -15,6 +15,8 @@
 #include <complex>
 #include <optional>
 #include <set>
+#include <stdexcept>
+#include <tuple>
 
 #include <Eigen/Dense>
 
@@ -323,7 +325,13 @@ std::string operator_kind(const ng::PortType& op) {
     return op.facts["value"]["row"].value("kind", std::string());
   return op.quantity;
 }
-bool is_pair(const ng::PortType& op) { const std::string k = operator_kind(op); return k.empty() || k == "rotation plane"; }
+// a rotation plane: a STORED operator of that kind, or a stored one with no kind (the planes rotary_psd stores); an operator made in the graph (signal.mode_analysis's serving
+// operator) carries no stored row and is a plain linear map unless its type says it is a plane
+bool is_pair(const ng::PortType& op) {
+  const bool stored = op.facts.contains("value") && op.facts["value"].is_object() && op.facts["value"].contains("row") && op.facts["value"]["row"].is_object();
+  const std::string k = operator_kind(op);
+  return k == "rotation plane" || (stored && k.empty());
+}
 
 ng::NodeSpec linear_map() {
   ng::NodeSpec n;
@@ -1220,26 +1228,55 @@ ng::NodeSpec welch_mode_cross_spectra() {
 
 // ── fft.spectrum and measure.band_amplitude ──────────────────────────────────────────────────────────────────────
 
+struct RfftPrepared { std::int64_t overlap = 0, transform = 0, first = 0, bins = -1; };   // transform 0: the block's own samples; bins -1: every bin
+
 ng::NodeSpec fft_spectrum() {
   ng::NodeSpec n;
   n.name = "signal.rfft";
   n.kind = ng::Kind::chunk;
   n.inputs = {{"x", "the recording: channels x samples (streamed, one chunk at a time)", false}};
   n.outputs = {{"spectrum", "the one-sided Fourier transform of every channel of the block, complex channels x bins, made once per block (axis block)", false}};
+  n.parameters = {
+      {"overlap_samples", Json(0), "the samples of the neighbouring chunks the transform takes in on the chunk's left (and on its right, up to transform_samples); where the "
+                                   "recording ends, the samples are reflected about the outermost one (numpy pad reflect). 0: the block's own samples alone", "samples", {}, false},
+      {"transform_samples", Json(), "the length of each chunk's one transform: the chunk, its overlaps and, for a part chunk at the recording's end, the reflection; "
+                                    "null: the block's own samples (overlap_samples 0)", "samples", {}, true},
+      {"frequency_span", Json(), "[lo, hi): the bins of the transform kept; null: every bin", "Hz", {}, true}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::follows_input,
-                             "a change of basis of one block: nothing is carried from block to block; the transform runs in double, the value is handed on in float32");
-  n.matches = "numpy.fft.rfft along time (norm backward: unscaled); compute nxr::signal::rfft";
-  n.description = "the one-sided FFT of every channel of the block as given: no window, no taper, no detrend, no scaling (X[k] = sum_j x[j] exp(-2 pi i j k / n), n = the block's samples); "
-                  "its frequency line is bin k at k x sfreq / n Hz (spacing sfreq / n, origin 0, unit Hz), bins n/2 + 1";
-  n.plan = [](const ng::Types& in, const Json&) {
+                             "a change of basis of one block (with its overlap): nothing is carried from block to block; the transform runs in double, the value is handed on in float32");
+  n.matches = "numpy.fft.rfft along time (norm backward: unscaled), of the chunk with its overlap np.pad mode reflect at the recording's ends; compute nxr::signal::rfft, padReflect, rfftBinsIn";
+  n.description = "the one-sided FFT of every channel of the block, with no window, no taper, no detrend, no scaling (X[k] = sum_j x[j] exp(-2 pi i j k / n)): of its own samples, "
+                  "or (overlap_samples, transform_samples) of the chunk with its overlap, reflected where the recording ends; its frequency line is bin k at k x sfreq / n Hz "
+                  "(n the transform's samples), bins n/2 + 1, or those of frequency_span";
+  n.plan = [](const ng::Types& in, const Json& p) {
     const ng::PortType& x = streamed_real(in, "x", "signal.rfft");
     if (x.value != ng::ValueType::real) ng::refuse("signal.rfft: x is real");
+    const std::int64_t overlap = p.contains("overlap_samples") && p["overlap_samples"].is_number_integer() ? p["overlap_samples"].get<std::int64_t>() : 0;
+    const bool sized = p.contains("transform_samples") && !p["transform_samples"].is_null();
+    const bool spanned = p.contains("frequency_span") && !p["frequency_span"].is_null();
+    if (overlap < 0) ng::refuse("signal.rfft: overlap_samples is 0 or more");
+    if (overlap > 0 && !sized) ng::refuse("signal.rfft: overlap_samples needs transform_samples (the length of the transform of the chunk and its overlaps)");
+    if (spanned && !sized) ng::refuse("signal.rfft: frequency_span needs transform_samples (the bins are those of a transform of a stated length)");
     ng::Planned out;
     ng::PortType s;
     s.cls = ng::PortClass::field; s.value = ng::ValueType::complex; s.axis = ng::Axis::none;
     s.rows = x.rows; s.unit = x.unit; s.sfreq = x.sfreq;
+    if (sized) {
+      if (!p["transform_samples"].is_number_integer()) ng::refuse("signal.rfft: transform_samples is an integer");
+      const std::int64_t transform = p["transform_samples"].get<std::int64_t>();
+      if (transform <= 2 * overlap) ng::refuse("signal.rfft: 2 x overlap_samples < transform_samples");
+      Json span = Json::array({0.0, *x.sfreq});                                   // every bin
+      if (spanned) {
+        if (!p["frequency_span"].is_array() || p["frequency_span"].size() != 2) ng::refuse("signal.rfft: frequency_span is [lo, hi)");
+        span = p["frequency_span"];
+        try { nxr::signal::rfftBinsIn(span[0].get<double>(), span[1].get<double>(), *x.sfreq, transform); } catch (const std::invalid_argument& e) { ng::refuse(std::string("signal.rfft: ") + e.what()); }
+      }
+      // the spectrum carries how it was made: signal.chunk_spectra reads these, never asked twice
+      s.facts["overlap_samples"] = overlap; s.facts["transform_samples"] = transform; s.facts["frequency_span"] = span;
+      out.halo = overlap;
+    }
     // a change of basis is an operator the node defines, and the value it makes lies on the product of the channels and the line that operator makes (spec type-system,
-    // 3.1 and 5 apply; the Studio's product manifold, D37): the one-sided frequency line of the block, bin k at k x sfreq / n Hz (origin 0, n = the block's samples,
+    // 3.1 and 5 apply; the Studio's product manifold, D37): the one-sided frequency line of the transform, bin k at k x sfreq / n Hz (origin 0, n = the transform's samples,
     // carried on the block). Its key is "<use>.<output>"; the plan does not know the use, so the node's name and its output stand for it until the checker keys it.
     const ng::ManifoldRef channels = x.domain.factors.size() > 1 ? x.domain.factors.front() : ng::manifold_id("channels", "recording");
     s.domain.factors = {channels, ng::made_line("frequency", "signal.rfft.spectrum", "Hz", 0.0, x.sfreq, x.domain.factors.empty() ? ng::ManifoldRef() : x.domain.factors.back())};
@@ -1247,17 +1284,53 @@ ng::NodeSpec fft_spectrum() {
     out.out["spectrum"] = s;
     return out;
   };
-  n.chunk = [](const std::any&, const ng::Blocks& in, std::int64_t, const ng::Place&) {
+  n.prepare = [](const ng::Types& in, const ng::Arrays&, const Json& p, ng::Shared&) {
+    RfftPrepared pr;
+    const bool sized = p.contains("transform_samples") && !p["transform_samples"].is_null();
+    if (!sized && p.contains("overlap_samples") && p["overlap_samples"].is_number_integer() && p["overlap_samples"].get<std::int64_t>() != 0)
+      ng::refuse("signal.rfft: overlap_samples needs transform_samples (the length of the transform of the chunk and its overlaps)");
+    if (sized) {
+      pr.overlap = p.value("overlap_samples", std::int64_t(0));
+      pr.transform = p["transform_samples"].get<std::int64_t>();
+      const double fs = *in.at("x").sfreq;
+      const Json span = p.contains("frequency_span") && !p["frequency_span"].is_null() ? p["frequency_span"] : Json::array({0.0, fs});
+      std::tie(pr.first, pr.bins) = nxr::signal::rfftBinsIn(span[0].get<double>(), span[1].get<double>(), fs, pr.transform);
+    }
+    return std::any(pr);
+  };
+  n.chunk = [](const std::any& prepared, const ng::Blocks& in, std::int64_t, const ng::Place&) {
+    const RfftPrepared& pr = std::any_cast<const RfftPrepared&>(prepared);
     const ng::Block& b = in.at("x");
-    const Eigen::MatrixXd x = own_real(b);                                   // channels x n
-    const Eigen::MatrixXcd X = nxr::signal::rfft(x.transpose()).transpose();   // channels x bins
+    Eigen::MatrixXd x;                                                       // channels x the transform's samples
+    if (pr.transform == 0) {
+      x = own_real(b);
+    } else {
+      // the chunk with its overlap: what the neighbouring chunks give (io hands it over with the block), the rest reflected where the recording ends
+      const std::int64_t own = b.own();
+      if (pr.transform < pr.overlap + own) ng::refuse("signal.rfft: the transform (" + std::to_string(pr.transform) + " samples) does not hold the overlap and the chunk (" + std::to_string(own) + ")");
+      const std::int64_t takeLeft = std::min(b.left, pr.overlap), takeRight = std::min(b.right, pr.transform - pr.overlap - own);
+      const std::int64_t first = b.left - takeLeft, width = takeLeft + own + takeRight;
+      Eigen::MatrixXd present(b.rows, width);
+      for (std::int64_t r = 0; r < b.rows; ++r)
+        for (std::int64_t t = 0; t < width; ++t) present(r, t) = b.re[static_cast<std::size_t>(r * b.width + first + t)];
+      try { x = nxr::signal::padReflect(present, pr.overlap - takeLeft, pr.transform - pr.overlap - own - takeRight); }
+      catch (const std::invalid_argument& e) { ng::refuse(std::string("signal.rfft: ") + e.what()); }
+    }
+    Eigen::MatrixXcd X = nxr::signal::rfft(x, 1);                             // channels x bins
+    if (pr.bins >= 0) X = X.middleCols(pr.first, pr.bins).eval();
     ng::Block o;
     o.rows = X.rows(); o.width = X.cols(); o.left = 0; o.right = 0;
-    o.line_samples = x.cols();                                                // the block's samples: the frequency line's spacing is rate / n, whether n is odd or even
+    o.line_samples = x.cols();                                                // the transform's samples: the frequency line's spacing is rate / n, whether n is odd or even
     o.re.resize(static_cast<std::size_t>(o.rows * o.width)); o.im.resize(o.re.size());
     for (Eigen::Index i = 0; i < X.rows(); ++i)
       for (Eigen::Index k = 0; k < X.cols(); ++k) { o.re[static_cast<std::size_t>(i * X.cols() + k)] = static_cast<float>(X(i, k).real()); o.im[static_cast<std::size_t>(i * X.cols() + k)] = static_cast<float>(X(i, k).imag()); }
     return ng::Blocks{{"spectrum", std::move(o)}};
+  };
+  n.record = [](const std::any& prepared) {
+    const RfftPrepared& pr = std::any_cast<const RfftPrepared&>(prepared);
+    if (pr.transform == 0) return Json{{"transform", "one-sided, unscaled, no window, no taper, no detrend: of the block's own samples"}};
+    return Json{{"overlap_samples", pr.overlap}, {"transform_samples", pr.transform}, {"first_bin", pr.first}, {"bins", pr.bins},
+                {"transform", "one-sided, unscaled, no window, no taper, no zero padding; reflected (numpy reflect) at the recording's ends"}};
   };
   return n;
 }

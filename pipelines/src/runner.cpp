@@ -1203,6 +1203,9 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
       for (const auto& [cls, path] : places) {
         const auto row = nxr::pipelines::find_cached(sub.db(), sub.id(), task::to_string(cls), key, path);
         if (!row && ospec.value("optional", false) && !sub.find(task::to_string(cls), path)) continue;   // an optional output this very run did not make (nothing stored there): not a miss
+        // a MANIFOLD an output lies on (the transform's frequency line, keyed by its time line, length and rate) is shared: whichever run made it (the stored chunk FFT's `rfft`),
+        // it is found, never a miss of this run
+        if (!row && cls == task::Cls::manifold && sub.find(task::to_string(cls), path)) continue;
         if (!row) { hit = false; break; }
         if (cls != task::Cls::selection) { one["id"] = text(*row, "id"); one["path"] = path; }
       }
@@ -1903,15 +1906,23 @@ std::vector<Json> run(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, c
       one[port] = spec;
       bool found = true;
       try { found = !nxr::io::finder::resolve(sub.db(), sub.id(), one, params).empty(); } catch (const nxr::io::Error&) { found = false; }
-      if (found) continue;
+      // `span: run` (an input made from the recording over a span, the stored chunk FFT): the input's pipeline is run over THIS run's span every time, so its own cache
+      // decides: stored for this span, a hit (nothing computed); stored for another span, made for this one and replaced; none stored, made
+      const bool over_span = spec["made_by"].value("span", std::string()) == "run";
+      if (found && !over_span) continue;
       const std::string pipeline = spec["made_by"]["pipeline"].get<std::string>();
       const Json with = spec["made_by"].contains("with") ? with_value(spec["made_by"]["with"], params) : Json::object();
-      const std::string why = "the pipeline " + d.name + " reads its input `" + port + "` and none is stored";
-      if (progress) progress(Json{{"stage", "make"}, {"made", pipeline}, {"input", port}, {"with", with}, {"why", why}});
+      const std::string why = found ? "the pipeline " + d.name + " reads its input `" + port + "` over the run's span: stored for it, a hit; else made for it"
+                                    : "the pipeline " + d.name + " reads its input `" + port + "` and none is stored";
       const Definition md = load(pipeline);
       RunOptions mo;
       mo.requested_by = opt.requested_by;
+      if (over_span) { mo.chunks = opt.chunks; mo.start = opt.start; mo.stop = opt.stop; mo.replace = true; mo.projectors = opt.projectors; }
       const std::vector<Json> reps = run(ds, sub, md, with, mo, false, progress);
+      bool hit = !reps.empty();
+      for (const auto& r : reps) hit = hit && r.value("hit", false);
+      if (hit) continue;                                                     // stored for this span: nothing was made, nothing to report
+      if (progress) progress(Json{{"stage", "make"}, {"made", pipeline}, {"input", port}, {"with", with}, {"why", why}});
       made_first_inputs.push_back(Json{{"input", port}, {"pipeline", pipeline}, {"with", with}, {"why", why}, {"runs", static_cast<std::int64_t>(reps.size())}});
     }
   const auto plans = plan_runs(d, sub.db(), sub.id(), set, opt.preset, [&sub](const std::string& recording) { return nxr::pipelines::channel_facts(sub, recording); });     // every run planned before any is executed
