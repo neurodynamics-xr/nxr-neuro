@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cctype>
 #include <functional>
+#include <memory>
 #include <map>
 #include <set>
 
@@ -307,7 +308,8 @@ std::string package_prefix(const Database& db) {
 
 Json PackageRecord::to_json() const {
   return Json{{"subject_id", subject_id}, {"name", name}, {"kind", kind}, {"schema_version", schema_version}, {"store_format", store_format},
-              {"template_reference", template_reference}, {"release", release}, {"description", description}, {"content_hash", content_hash}, {"hashed_utc", hashed_utc}};
+              {"template_reference", template_reference}, {"release", release}, {"description", description}, {"content_hash", content_hash}, {"hashed_utc", hashed_utc},
+              {"generation", generation}, {"hashed_generation", hashed_generation}};
 }
 PackageRecord PackageRecord::from_json(const Json& j) {
   PackageRecord r;
@@ -319,6 +321,7 @@ PackageRecord PackageRecord::from_json(const Json& j) {
   r.release = j.contains("release") ? j["release"] : Json(nullptr);
   r.description = j.contains("description") ? j["description"] : Json(nullptr);
   r.content_hash = str("content_hash"); r.hashed_utc = str("hashed_utc");
+  r.generation = j.value("generation", std::int64_t(0)); r.hashed_generation = j.value("hashed_generation", std::int64_t(0));   // a record from before both: 0, its hash current
   return r;
 }
 
@@ -471,19 +474,19 @@ std::string package_content_hash(const Database& db) {
 }
 
 namespace {
-const char* const kHashedSchemaKey = "package_hashed_schema_version";   // the schema cookie the record's hash was made under (meta is not content)
+const char* const kClosedSchemaKey = "package_schema_version_at_close";   // the schema cookie at the last close (meta is not content): an additive migration is a change
 std::int64_t schema_cookie(const Database& db) { return integer(*db.one("PRAGMA schema_version"), "schema_version"); }
 }  // namespace
 
 bool refresh_package_record(Database& db) {
   PackageRecord rec = read_package_record(db);
   const std::string now_hash = package_content_hash(db);
-  db.execute("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", {std::string(kHashedSchemaKey), std::to_string(schema_cookie(db))});
-  if (rec.content_hash == now_hash) return false;
+  const bool changed = rec.content_hash != now_hash;
   rec.content_hash = now_hash;
   rec.hashed_utc = now_utc();
+  rec.hashed_generation = rec.generation;
   write_package_record(db, rec);
-  return true;
+  return changed;
 }
 
 std::vector<std::string> list_all_keys(const Store& store, const std::string& prefix) {
@@ -561,7 +564,7 @@ VerifyReport SubjectPackage::verify() const {
   Database& db = *impl_->db;
   const std::string recorded_hash = record().content_hash;
   rep.content_hash = package_content_hash(db);
-  if (!recorded_hash.empty() && rep.content_hash != recorded_hash) rep.problems.push_back("the rows and digests hash to " + rep.content_hash + ", the record says " + recorded_hash);
+  if (record().hash_current() && rep.content_hash != recorded_hash) rep.problems.push_back("the rows and digests hash to " + rep.content_hash + ", the record says " + recorded_hash);
   rep.ok = rep.problems.empty();
   return rep;
 }
@@ -569,15 +572,33 @@ VerifyReport SubjectPackage::verify() const {
 // ══ a package, written ═══════════════════════════════════════════════════════════════════════════════════════════
 
 namespace {
-// A writer that wrote nothing leaves the record as it is: no row changed on its connection (sqlite3_total_changes counts every insert, update and delete, the small files' and
-// the key digests' included, as they share the connection) and the schema is the one the record was hashed under (an additive migration at open changes it).
-void before_close(DatasetWriter& w) {
-  Database& db = w.db();
-  if (db.read_only()) return;
-  const bool wrote = sqlite3_total_changes64(static_cast<sqlite3*>(db.handle())) > 0;
-  const auto hashed = db.one("SELECT value FROM meta WHERE key = ?", {std::string(kHashedSchemaKey)});
-  if (!wrote && hashed && text(*hashed, "value") == std::to_string(schema_cookie(db)) && !read_package_record(db).content_hash.empty()) return;
-  refresh_package_record(db);
+// A WRITER'S CLOSE NEVER HASHES. It bumps the record's change count (`generation`, what the catalogue compares: PackageRecord::state) when the writer changed CONTENT: a row of
+// a table the content hash covers, or a key digest (the arrays' bytes), seen by SQLite's update hook on the writer's connection (every table here has a rowid; the
+// hook misses only the truncate optimisation, which no content table can take: their sync triggers disable it). Bookkeeping (jobs, sync jobs, meta, small files' own
+// table) is not content. An additive migration (the schema cookie of the last close changed) counts as a change. The content hash is computed only on request.
+bool counts_as_content(const char* table) {
+  const std::string t = table ? table : "";
+  return t == "key_digest" || (is_content_table(t) && t != "job" && t != "datastore");
+}
+void on_row_change(void* changed, int, const char*, const char* table, sqlite3_int64) { if (counts_as_content(table)) *static_cast<bool*>(changed) = true; }
+
+std::function<void(DatasetWriter&)> close_hook(const Database& opened) {
+  if (opened.read_only()) return [](DatasetWriter&) {};
+  auto changed = std::make_shared<bool>(false);
+  sqlite3_update_hook(static_cast<sqlite3*>(opened.handle()), &on_row_change, changed.get());
+  return [changed](DatasetWriter& w) {
+    Database& db = w.db();
+    sqlite3_update_hook(static_cast<sqlite3*>(db.handle()), nullptr, nullptr);
+    const std::string cookie = std::to_string(schema_cookie(db));
+    const auto seen = db.one("SELECT value FROM meta WHERE key = ?", {std::string(kClosedSchemaKey)});
+    const bool migrated = seen && text(*seen, "value") != cookie;
+    if (*changed || migrated) {
+      PackageRecord rec = read_package_record(db);
+      ++rec.generation;
+      write_package_record(db, rec);
+    }
+    if (!seen || migrated) db.execute("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", {std::string(kClosedSchemaKey), cookie});
+  };
 }
 }  // namespace
 
@@ -621,8 +642,9 @@ DatasetWriter create_package(const fs::path& folder_in, const std::string& subje
   }
   Row dsrow = *db->read("dataset", text(home, "id"));
   const std::string prefix = opt.home_dataset + "/" + opt.subject.folder.value_or(subject_name + kPackageSuffix);
+  auto on_close = close_hook(*db);   // before the database is moved into the writer
   DatasetWriter w = DatasetWriter::over_package(std::move(*db), folder, std::move(dsrow), std::move(lock),
-                                                [&](Database& d) { return make_package_store(folder, d, prefix); }, before_close);
+                                                [&](Database& d) { return make_package_store(folder, d, prefix); }, std::move(on_close));
   try {
     SubjectOptions so = opt.subject;
     SubjectWriter sub = SubjectWriter::create(w, subject_name, so);
@@ -687,8 +709,9 @@ DatasetWriter open_package_writer(const fs::path& folder_in, const OpenOptions& 
     held.release();
     throw;
   }
+  auto on_close = close_hook(*db);   // before the database is moved into the writer
   DatasetWriter w = DatasetWriter::over_package(std::move(*db), folder, std::move(home), std::move(held),
-                                                [&](Database& d) { return make_package_store(folder, d, prefix); }, before_close);
+                                                [&](Database& d) { return make_package_store(folder, d, prefix); }, std::move(on_close));
   if (do_recover) {
     try {
       recover(w.db(), w.node_store());

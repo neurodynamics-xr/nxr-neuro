@@ -57,7 +57,7 @@ IndexReport build_index(const fs::path& folder_in, bool force) {
     const fs::path p = cat.package_path(m);
     if (!fs::is_regular_file(p / kPackageDatabaseFile)) throw refuse("index: " + m.name + ": its package is missing at " + p.string());
     // an unknown version refuses the whole build, naming the package (SubjectPackage::open does)
-    const std::string have = SubjectPackage::open(p).record().content_hash;
+    const std::string have = SubjectPackage::open(p).record().state();
     if (have != m.content_hash) throw refuse("index: " + m.name + " is stale: its package has changed since it was registered (register it again)");
     paths.push_back(p);
   }

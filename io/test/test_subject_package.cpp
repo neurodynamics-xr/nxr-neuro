@@ -115,9 +115,9 @@ int main() {
     CHECK_EQ(rec.subject_id, subject_id);
     CHECK_EQ(rec.store_format, 53);
     CHECK_EQ(rec.kind, std::string("subject"));
-    CHECK_EQ(rec.content_hash.size(), std::size_t(64));
-    hash1 = rec.content_hash;
-    CHECK_EQ(p.content_hash(), hash1);
+    CHECK(rec.content_hash.empty() && rec.generation >= 1 && !rec.hash_current());   // a writer's close never hashes: the content hash is made on request
+    hash1 = p.content_hash();
+    CHECK_EQ(hash1.size(), std::size_t(64));
     // every key has its size and SHA-256; the keys are readable alone, a large chunk is a file and a zarr.json a row
     const VerifyReport v = p.verify();
     CHECK(v.ok);
@@ -150,10 +150,13 @@ int main() {
     CHECK(!from_package["fields"].empty());
   }
 
-  // a writer that changes nothing leaves the hash; one that writes changes it
+  // a writer that changes nothing leaves the record (its state); one that writes changes it; the content hash is made on request (verify --rehash)
   {
+    CHECK(task::verify_package({pkg.string(), true}).result["ok"].get<bool>());
+    CHECK(SubjectPackage::open(pkg).record().hash_current() && SubjectPackage::open(pkg).record().content_hash == hash1);
+    const std::string state0 = SubjectPackage::open(pkg).record().state();
     { DatasetWriter w = open_package_writer(pkg); }
-    CHECK_EQ(SubjectPackage::open(pkg).record().content_hash, hash1);
+    CHECK_EQ(SubjectPackage::open(pkg).record().state(), state0);
     // ... and does not hash it again: a close that wrote nothing costs nothing. Shown by a change made outside any writer: an empty writer's close leaves it detected
     // (a close that rehashed would have taken it into the record); the explicit rehash takes it in
     {
@@ -171,6 +174,7 @@ int main() {
     }
     CHECK(task::verify_package({pkg.string(), true}).result["ok"].get<bool>());
     CHECK_EQ(SubjectPackage::open(pkg).record().content_hash, hash1);
+    const std::string state1 = SubjectPackage::open(pkg).record().state();
     {
       DatasetWriter w = open_package_writer(pkg);
       SubjectWriter sub = SubjectWriter::open(w, "S1");
@@ -182,7 +186,8 @@ int main() {
       sub.field(f);
       sub.complete();
     }
-    const std::string hash2 = SubjectPackage::open(pkg).record().content_hash;
+    CHECK(SubjectPackage::open(pkg).record().state() != state1);                 // a write changes the state, without hashing
+    const std::string hash2 = SubjectPackage::open(pkg).content_hash();
     CHECK(hash2 != hash1);
     CHECK(SubjectPackage::open(pkg).verify().ok);
     // removing it brings the keys back, and the rows, to what they were except the time of writing: the hash is a state, not a count

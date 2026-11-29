@@ -189,8 +189,8 @@ Json split_dataset(const fs::path& folder_in, const SplitOptions& opt) {
       // finished earlier up to some stage: it must still be this subject's package, whole
       SubjectPackage p = SubjectPackage::open(sdir);
       const PackageRecord rec = p.record();
-      if (rec.subject_id != sid || p.content_hash() != rec.content_hash) throw refuse("split: " + name + ": a package is here that is not this subject's as it was migrated; move it aside and run again");
-      out.outcome = entry && entry->content_hash == rec.content_hash && !fs::exists(old_small) ? "already" : "migrated";
+      if (rec.subject_id != sid || (rec.hash_current() && p.content_hash() != rec.content_hash)) throw refuse("split: " + name + ": a package is here that is not this subject's as it was migrated; move it aside and run again");
+      out.outcome = entry && entry->content_hash == rec.state() && !fs::exists(old_small) ? "already" : "migrated";
     } else {
       built = true;
       out.outcome = "migrated";

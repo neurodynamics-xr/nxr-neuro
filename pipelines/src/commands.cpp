@@ -87,7 +87,7 @@ CommandResult create_registration(const CreateRegistrationRequest& rq, const Pro
   CommandResult r;
   r.result = res.info;
   r.result["package"] = res.package.string();
-  r.result["content_hash"] = SubjectPackage::open(res.package).record().content_hash;
+  r.result["content_hash"] = SubjectPackage::open(res.package).content_hash();   // hashed on request: what it holds
   return r;
 }
 

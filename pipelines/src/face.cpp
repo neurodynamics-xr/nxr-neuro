@@ -223,8 +223,8 @@ Json run_group(const fs::path& dataset, const GroupRunRequest& rq, const Progres
       if (e->kind != "subject") refuse(name + " is a " + e->kind + ", not a subject: a cohort holds subjects only");
       writers.push_back(std::make_unique<DatasetWriter>(open_for(dataset, name, false)));
       subjects.push_back(std::make_unique<SubjectWriter>(SubjectWriter::open(*writers.back(), name)));
-      // the member as the run reads it: its package's own content hash (a compute does not register a package again, so the catalogue's may lag)
-      members.push_back(g::GroupMember{name, writers.back().get(), subjects.back().get(), e->subject_id, nxr::io::SubjectPackage::open(cat.package_path(*e)).record().content_hash});
+      // the member as the run reads it: its package's own state (PackageRecord::state: a compute does not register a package again, so the catalogue's may lag)
+      members.push_back(g::GroupMember{name, writers.back().get(), subjects.back().get(), e->subject_id, nxr::io::SubjectPackage::open(cat.package_path(*e)).record().state()});
     }
   } else {
     writers.push_back(std::make_unique<DatasetWriter>(open_for(dataset, rq.subjects.front(), true)));
