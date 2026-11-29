@@ -55,6 +55,15 @@ composable.
 The detailed rules are below: the dependency table, **the architecture policy** (what each layer may decide), **pipelines as chains of passes over
 blocks**, the chunk service, and the PR checklist. Design a new pipeline as its graph first (nodes, ports, inputs, outputs), and only then write code.
 
+## Storage: arrays are files, the database is rows; nothing but array I/O costs (never broken)
+
+- **Array bytes are never stored in SQLite.** Every chunk, shard and `zarr.json` is a file of the Zarr tree; `subject.sqlite`, `dataset.sqlite` and the
+  catalogue hold rows only (metadata for search and discovery). Few files on a cluster come from Zarr sharding, never from a table of blobs.
+- **Nothing but reading and writing arrays (and the computation) may cost time.** Opening, closing, planning, a cache lookup, replacing an output and
+  recovery read only the rows they need, through an index: no scan of a whole table, no pass over every row of a subject, no all-against-all
+  comparison, no hash of the whole package at a close (the content hash is made on request only). A per-element result is an array, not a row a value.
+  A change that adds a cost which grows with the size of a subject is a defect.
+
 ## Compose first; never transform an outer product (never broken)
 
 How every computation is ordered, in compute nodes, pipelines and any executor of the same graphs alike:

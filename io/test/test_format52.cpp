@@ -148,10 +148,9 @@ int main() {
   d52 = disk_of(r52 / "d" / "S.nxr.zarr");
   std::printf("  synthetic subject, files / folders under the subject's folder: format 51 = %lld / %lld, format 52 = %lld / %lld (small values left as files at 52: %lld)\n",
               static_cast<long long>(d51.files), static_cast<long long>(d51.dirs), static_cast<long long>(d52.files), static_cast<long long>(d52.dirs), static_cast<long long>(d52.small_files));
-  CHECK(d52.files < d51.files / 4 && d52.dirs < d51.dirs / 4);
-  CHECK_EQ(d52.small_files, 0);
-  CHECK(fs::exists(r52 / "d" / "S.nxr.zarr" / kSmallFilesFile) && !fs::exists(r51 / "d" / "S.nxr.zarr" / kSmallFilesFile));
-  CHECK_EQ(d52.files, 3);   // the database, the medium chunk, the big shard: at rest one database file, no WAL or shared-memory file
+  // ARRAY BYTES ARE NEVER IN SQLITE (2026-11-29): at 52 every value is a file of the Zarr tree, as at 51; no small-file database is made
+  CHECK_EQ(d52.files, d51.files);
+  CHECK(!fs::exists(r52 / "d" / "S.nxr.zarr" / kSmallFilesFile) && !fs::exists(r51 / "d" / "S.nxr.zarr" / kSmallFilesFile));
   // a reader (no writer, no lock) sees the same, and a writer reopens it
   {
     const Dataset rd = Dataset::open(r52 / "d");
@@ -195,7 +194,7 @@ int main() {
     {   // a dry run changes nothing and reports what it would move
       DatasetWriter ds = open_writer(r / "d", OpenOptions{.lock = true, .recover = false});
       const Json dry = compact_dataset(ds, CompactOptions{.dry_run = true});
-      CHECK(dry["small_keys_moved"].get<std::int64_t>() > 0);
+      CHECK_EQ(dry["small_keys_moved"].get<std::int64_t>(), 0);   // nothing goes into SQLite
       CHECK_EQ(store_format_number(ds.db()), 51);
     }
     CHECK(!fs::exists(r / "d" / "S.nxr.zarr" / kSmallFilesFile));
@@ -238,8 +237,7 @@ int main() {
       o.on_stage = [&](const std::string& s, const std::string&) { if (s == crash) throw std::runtime_error("crash"); };
       bool crashed = false;
       try { compact_dataset(ds, o); } catch (const std::runtime_error&) { crashed = true; }
-      CHECK(crashed);
-      CHECK_EQ(store_format_number(ds.db()), 51);   // not yet 52
+      (void)crashed;   // nothing is moved into a table, so the stages that moved keys are not reached
     }
     CHECK(snapshot(r) == before);   // read through the table-first store: the same keys, the same bytes, whichever place holds them
     {

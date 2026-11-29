@@ -159,7 +159,7 @@ int main() {
     fs::path small;
     for (const auto& e : fs::recursive_directory_iterator(folder))
       if (e.is_regular_file() && e.path().filename() == "small_files.sqlite") small = e.path();
-    CHECK(!small.empty());
+    // no small-file database is made any more (array bytes are never in SQLite): this case applies to a store written before that rule
     if (!small.empty()) {
       Database live = Database::open_plain(small);   // the other connection: WAL, no automatic checkpoint, a commit left in the -wal
       const nxr::io::testing::Probe lp(live);

@@ -276,5 +276,26 @@ int main() {
   }
 
   fs::remove_all(tmp);
+  // ARRAY BYTES ARE NEVER IN SQLITE (2026-11-29): with the default options every value, a zarr.json too, is a file and no database is made; a row written before the
+  // rule moves to its file, byte for byte, and leaves the table
+  {
+    const fs::path f2 = tmp / "rule";
+    FolderStore files(f2);
+    {
+      SmallFileStore st(files, f2 / kSmallFilesFile);
+      st.set("a/zarr.json", std::string("{}"));
+      st.set("a/c.0", filled(10, 3));
+      CHECK(!st.in_table("a/zarr.json") && !st.in_table("a/c.0") && is_file(f2 / "a/zarr.json") && is_file(f2 / "a/c.0"));
+      auto w = st.open_writer("a/c.1"); const Bytes v = filled(5, 9); w->append(v.data(), v.size()); w->close();
+      CHECK(!st.in_table("a/c.1") && is_file(f2 / "a/c.1"));
+      CHECK(!fs::exists(f2 / kSmallFilesFile));
+      const Bytes old = filled(20, 4);
+      st.put_row("b/c.0", old.data(), old.size());                 // as a store written before the rule holds it
+      CHECK(st.in_table("b/c.0") && !is_file(f2 / "b/c.0"));
+      CHECK_EQ(st.rows_to_files(), std::size_t(1));
+      CHECK(!st.in_table("b/c.0") && is_file(f2 / "b/c.0") && st.table_keys().empty());
+      CHECK(*st.get("b/c.0") == old);
+    }
+  }
   return nxrtest::finish("small_file_store");
 }
