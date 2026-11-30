@@ -2027,9 +2027,17 @@ std::vector<Json> run(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, c
       };
       add(port);
       bool found = true;
+      std::vector<Json> found_made;                                           // what each found one was made with (its producer's resolved parameters)
       try {
         const auto got = nxr::io::finder::resolve(sub.db(), sub.id(), one, params);
         found = !got.empty() && std::all_of(got.begin(), got.end(), [&](const auto& m) { return m.count(port) && m.at(port).row; });
+        for (const auto& m : got)
+          if (m.count(port) && m.at(port).row) {
+            const auto& row = *m.at(port).row;
+            const std::string col = row.count("producer_json") ? "producer_json" : "params_json";
+            const Json pj = row.count(col) && !nxr::io::is_null(row, col) ? Json::parse(text(row, col), nullptr, false) : Json();
+            found_made.push_back(pj.is_object() && pj.contains("cache") ? pj["cache"].value("params", Json::object()).value("parameters", Json()) : Json());
+          }
       } catch (const nxr::io::Error&) { found = false; }
       // `span: recording` (the stored chunk FFT): the input's pipeline is run over the WHOLE recording every time, so its own cache decides: stored, a hit (nothing computed);
       // stored with other parameters, made again and replaced; none stored, made. A reader takes its region (`region`: the run's chunks, the bins it needs)
@@ -2102,6 +2110,20 @@ std::vector<Json> run(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, c
         withs.push_back(std::move(w1));
       }
       for (const Json& with : withs) {
+      // PRECOMPUTED ONCE (the stored chunk FFT, `span: recording`): a stored one made with exactly the parameters this run would make it with SERVES: read as it is, its
+      // pipeline not run at all (never re-made over runs or chunk loops); missing, or made otherwise (another overlap, transform or frequency span), it is made once
+      if (over_span && found) {
+        Json want;
+        try { want = parameters_of(load(spec["made_by"]["pipeline"].get<std::string>()), with, std::string()); } catch (const std::exception&) { want = Json(); }
+        bool serves = false;
+        for (const Json& made : found_made) {
+          if (!made.is_object() || !want.is_object()) continue;
+          bool same = true;
+          for (const auto& [k, v] : want.items()) if (k != "name" && (!made.contains(k) || made[k] != v)) { same = false; break; }
+          if (same) { serves = true; break; }
+        }
+        if (serves) continue;
+      }
       const std::string why = found ? "the pipeline " + d.name + " reads its input `" + port + "` over the run's span: stored for it, a hit; else made for it"
                                     : "the pipeline " + d.name + " reads its input `" + port + "` and none is stored";
       const Definition md = load(pipeline);
