@@ -442,6 +442,40 @@ export interface ImportNumpyOptions {
   /** receives each progress line the command prints, as an object */
   progress?: (line: Record<string, unknown>) => void;
 }
+export interface ImportRegionalTableOptions {
+  all_subjects?: boolean;
+  attribution?: string | number;
+  dataset: string | number;
+  from: string | number;
+  licence?: string | number;
+  member?: string | number;
+  parcellation: string | number;
+  query?: string | number;
+  region_column: string | number;
+  replace?: boolean;
+  separator?: string | number;
+  source_root?: string | number;
+  subject?: string | number;
+  subject_column: string | number;
+  value: string[] | string;
+  where?: string[] | string;
+  /** receives each progress line the command prints, as an object */
+  progress?: (line: Record<string, unknown>) => void;
+}
+export interface ImportMegqcOptions {
+  attribution?: string | number;
+  dataset: string | number;
+  from: string | number;
+  licence?: string | number;
+  recording: string | number;
+  replace?: boolean;
+  session?: string | number;
+  source_root?: string | number;
+  subject: string | number;
+  unit?: string[] | string;
+  /** receives each progress line the command prints, as an object */
+  progress?: (line: Record<string, unknown>) => void;
+}
 export interface ImportGiftiOptions {
   anonymize?: boolean;
   attribution?: string | number;
@@ -1161,6 +1195,8 @@ export interface Verbs {
     nifti: (options: ImportNiftiOptions) => Promise<Result>;
     freesurfer: (options: ImportFreesurferOptions) => Promise<Result>;
     numpy: (options: ImportNumpyOptions) => Promise<Result>;
+    regional_table: (options: ImportRegionalTableOptions) => Promise<Result>;
+    megqc: (options: ImportMegqcOptions) => Promise<Result>;
     gifti: (options: ImportGiftiOptions) => Promise<Result>;
     cifti: (options: ImportCiftiOptions) => Promise<Result>;
     transform: (options: ImportTransformOptions) => Promise<Result>;

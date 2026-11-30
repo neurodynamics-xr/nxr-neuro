@@ -16,6 +16,11 @@
 //
 //   nxr-neuro import numpy --dataset D --subject S --from FILE --manifold M (--name N | --key KEY[=NAME] ...) [--unit U --kind K] [--value-type T] [--cell C] [--replace]
 //
+// nxr-neuro import regional-table / megqc: a table of regional values, or a meg-qc archive's session metrics, as measurements.
+//
+//   nxr-neuro import regional-table --dataset D --from FILE --parcellation P --subject-column C --region-column C (--subject S | --all-subjects) --value COLUMN:UNIT[:MEASURE] ... [--where COLUMN=VALUE ...] [--separator C | --query SQL | --member PATTERN] [--replace]
+//   nxr-neuro import megqc --dataset D --subject S --from FILE --recording R [--session N] --unit METRIC=UNIT ... [--replace]
+//
 // nxr-neuro import nifti: a NIfTI volume into a subject package (nxr/convert/nifti_import.h).
 //
 //   nxr-neuro import nifti --from FILE --package PATH [--name N] [--parcellation NAME [--label-names FILE]] [--unit U] [--licence T --attribution T] [--anonymize]
@@ -142,6 +147,49 @@ int numpy_command(const std::vector<std::string>& rest) {
   return 0;
 }
 
+// import regional-table: a table of regional values as measurements on a parcellation
+int regional_table_command(const std::vector<std::string>& rest) {
+  const Args a = parse("nxr-neuro import regional-table", rest,
+                       {"--dataset", "--from", "--parcellation", "--subject-column", "--region-column", "--subject", "--separator", "--query", "--member", "--source-root", "--licence", "--attribution"},
+                       {"--all-subjects", "--replace"}, {"--dataset", "--from", "--parcellation", "--subject-column", "--region-column", "--value"}, 0, {"--value", "--where"});
+  task::ImportRegionalTableRequest rq;
+  rq.dataset = a.get("--dataset");
+  rq.from = a.get("--from");
+  rq.parcellation = a.get("--parcellation");
+  rq.subject_column = a.get("--subject-column");
+  rq.region_column = a.get("--region-column");
+  rq.subject = a.maybe("--subject");
+  rq.all_subjects = a.flag.count("--all-subjects") > 0;
+  rq.value = values_of(a, "--value");
+  rq.where = values_of(a, "--where");
+  rq.separator = a.maybe("--separator");
+  rq.query = a.maybe("--query");
+  rq.member = a.maybe("--member");
+  rq.origin = origin_of(a);
+  rq.replace = a.flag.count("--replace") > 0;
+  rq.created_by = stamp();
+  emit_result(task::import_regional_table(rq, progress()).result);
+  return 0;
+}
+
+// import megqc: a meg-qc archive's session metrics as measurements of a recording as a whole
+int megqc_command(const std::vector<std::string>& rest) {
+  const Args a = parse("nxr-neuro import megqc", rest, {"--dataset", "--subject", "--from", "--recording", "--session", "--source-root", "--licence", "--attribution"},
+                       {"--replace"}, {"--dataset", "--subject", "--from", "--recording"}, 0, {"--unit"});
+  task::ImportMegqcRequest rq;
+  rq.dataset = a.get("--dataset");
+  rq.subject = a.get("--subject");
+  rq.from = a.get("--from");
+  rq.recording = a.get("--recording");
+  rq.session = a.maybe("--session");
+  rq.unit = values_of(a, "--unit");
+  rq.origin = origin_of(a);
+  rq.replace = a.flag.count("--replace") > 0;
+  rq.created_by = stamp();
+  emit_result(task::import_megqc(rq, progress()).result);
+  return 0;
+}
+
 // import gifti: a surface, maps or labels from a GIFTI file
 int gifti_command(const std::vector<std::string>& rest) {
   const Args a = parse("nxr-neuro import gifti", rest, {"--from", "--package", "--name", "--kind", "--surface", "--parcellation", "--field-kind", "--unit", "--source-root", "--licence", "--attribution"},
@@ -243,7 +291,9 @@ int import_main(const std::vector<std::string>& argv) {
   if (what == "freesurfer") return freesurfer_command(rest);
   if (what == "gifti") return gifti_command(rest);
   if (what == "numpy") return numpy_command(rest);
+  if (what == "regional-table") return regional_table_command(rest);
+  if (what == "megqc") return megqc_command(rest);
   if (what == "cifti") return cifti_command(rest);
   if (what == "synthetic") return synthetic_command(rest);
-  throw Usage("nxr-neuro import: error: argument what: invalid choice: '" + what + "' (choose from 'recording', 'bids', 'fif', 'transform', 'nifti', 'freesurfer', 'gifti', 'numpy', 'cifti', 'synthetic')");
+  throw Usage("nxr-neuro import: error: argument what: invalid choice: '" + what + "' (choose from 'recording', 'bids', 'fif', 'transform', 'nifti', 'freesurfer', 'gifti', 'numpy', 'regional-table', 'megqc', 'cifti', 'synthetic')");
 }

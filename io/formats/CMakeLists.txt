@@ -8,6 +8,8 @@ add_library(nxr_io_formats
   src/gifti.cpp
   src/cifti.cpp
   src/tsv.cpp
+  src/csv.cpp
+  src/tar.cpp
   src/bids.cpp
   src/edf.cpp
   src/brainvision.cpp

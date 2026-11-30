@@ -52,6 +52,8 @@ export const COMMANDS = [
   ["import", "nifti", "", "anonymize! attribution field_kind from* kind label_names licence name package* parcellation source_root unit"],
   ["import", "freesurfer", "", "annotations+ anonymize! attribution field_kind from* licence name orig overlays+ package* source_root surfaces+"],
   ["import", "numpy", "", "attribution cell dataset* description from* key+ kind licence manifold* name replace! source_root subject* unit value_type"],
+  ["import", "regional-table", "", "all_subjects! attribution dataset* from* licence member parcellation* query region_column* replace! separator source_root subject subject_column* value*+ where+"],
+  ["import", "megqc", "", "attribution dataset* from* licence recording* replace! session source_root subject* unit+"],
   ["import", "gifti", "", "anonymize! attribution field_kind from* kind licence name package* parcellation source_root surface unit"],
   ["import", "cifti", "", "anonymize! attribution field_kind from* left licence name package* parcellation right source_root unit"],
   ["import", "transform", "", "channels from* name package*"],

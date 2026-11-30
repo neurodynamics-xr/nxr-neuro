@@ -664,6 +664,36 @@ struct ImportNumpyRequest {
 };
 CommandResult import_numpy(const ImportNumpyRequest& request, const Progress& progress = {});
 
+/** `import regional-table`: one value a region and subject from a table made outside (a CSV or TSV file, a SQLite file's --query, or a tar archive's --member tables), stored
+ *  as MEASUREMENTS on a parcellation (a Selection whose members are the regions, matched by name: an unknown name is refused, listed). Each --value COLUMN:UNIT[:MEASURE] is one
+ *  measure (merge none); --where COLUMN=VALUE keeps the rows it holds. One subject (--subject) or every subject the table names that the dataset holds (--all-subjects). */
+struct ImportRegionalTableRequest {
+  std::string dataset, from, parcellation, subject_column, region_column;
+  std::optional<std::string> subject;            // one subject's rows; or all_subjects
+  bool all_subjects = false;
+  std::vector<std::string> value;                // COLUMN:UNIT[:MEASURE], repeatable (required)
+  std::vector<std::string> where;                // COLUMN=VALUE, repeatable
+  std::optional<std::string> separator;          // a CSV's one-character separator (default: by the file's name: .tsv tab, else comma)
+  std::optional<std::string> query;              // a SQLite file: the query whose rows are the table
+  std::optional<std::string> member;             // a tar archive: the members' name pattern (* and ?)
+  FileOrigin origin;
+  bool replace = false;
+  std::string created_by;
+};
+CommandResult import_regional_table(const ImportRegionalTableRequest& request, const Progress& progress = {});
+
+/** `import megqc`: a meg-qc archive's session metrics (its *_megqc.json member) as MEASUREMENTS of a recording as a whole: each numeric metric `megqc_<metric>` (merge none,
+ *  --unit METRIC=UNIT) on the recording's span `<recording>_span` (one span over its time line, made once). */
+struct ImportMegqcRequest {
+  std::string dataset, subject, from, recording;
+  std::optional<std::string> session;            // required when the file holds more than one
+  std::vector<std::string> unit;                 // METRIC=UNIT, repeatable
+  FileOrigin origin;
+  bool replace = false;
+  std::string created_by;
+};
+CommandResult import_megqc(const ImportMegqcRequest& request, const Progress& progress = {});
+
 // ---- export (stored results as the field's standard files; the files are the command's purpose: the result names them) ----
 
 /** what an export records of the command that made it (its provenance): the program's version, the command as given, its options */
