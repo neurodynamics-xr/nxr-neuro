@@ -566,26 +566,13 @@ void insert_row(Database& db, const Row& row, std::optional<std::int64_t> n_elem
     if (n_members) db.execute("UPDATE selection SET n_elements = ?, n_members = ? WHERE id = ?", {V(*n_elements), V(*n_members), V(sid)});
     else db.execute("UPDATE selection SET n_elements = ? WHERE id = ?", {V(*n_elements), V(sid)});
   }
-  if (spans) {
-    std::int64_t k = 0;
-    for (const auto& s : *spans)
-      db.execute("INSERT INTO selection_span (selection_id, ordinal, start, stop, code) VALUES (?, ?, ?, ?, ?)", {V(sid), V(k++), V(s.start), V(s.stop), vopt(s.code)});
-    db.execute("UPDATE selection SET n_members = ? WHERE id = ?", {V(static_cast<std::int64_t>(spans->size())), V(sid)});
-  }
+  if (spans) db.execute("UPDATE selection SET n_members = ? WHERE id = ?", {V(static_cast<std::int64_t>(spans->size())), V(sid)});   // the members are an array (write_spans), no rows
   for (const auto& e : extents) db.insert("selection_extent", {{"selection_id", sid}, {"axis", V(e.axis)}, {"start", e.start}, {"stop", e.stop}});
   for (const auto& m : own_measurements) {
     Row mr = {{"selection_id", sid}};
     for (const auto& [k, v] : m) mr[k] = v;
     db.insert("selection_measurement", mr);
   }
-}
-
-void replace_spans(Database& db, const std::string& selection_id, const std::vector<SpanSpec>& spans) {
-  db.execute("DELETE FROM selection_span WHERE selection_id = ?", {V(selection_id)});
-  for (std::size_t k = 0; k < spans.size(); ++k)
-    db.execute("INSERT INTO selection_span (selection_id, ordinal, start, stop, code) VALUES (?, ?, ?, ?, ?)",
-               {V(selection_id), V(static_cast<std::int64_t>(k)), V(spans[k].start), V(spans[k].stop), vopt(spans[k].code)});
-  db.execute("UPDATE selection SET n_members = ? WHERE id = ?", {V(static_cast<std::int64_t>(spans.size())), V(selection_id)});
 }
 
 void replace_extents(Database& db, const std::string& selection_id, const std::vector<ExtentSpec>& extents) {
@@ -826,7 +813,7 @@ Description describe(const Database& db, const Store& store, const records::Sele
       if (p.is_object() && p.contains("window_samples") && p["window_samples"].is_number()) d.level = constantq::levelOfWidth(p["window_samples"].get<std::int64_t>());
       if (p.is_object() && p.contains("resolves_hz") && p["resolves_hz"].is_object()) { d.band = std::make_pair(p["resolves_hz"].value("lo", 0.0), p["resolves_hz"].value("hi", 0.0)); d.band_unit = "Hz"; }
     } else {
-      for (const auto& s : records::Selections(db).spans(row.id)) {
+      for (const auto& s : e.spans()) {
         Description m;
         m.type = Type::span;
         m.code = s.code;
@@ -1005,7 +992,68 @@ std::optional<Saved> find_with_param(const Database& db, const std::string& subj
   return std::nullopt;
 }
 
-std::vector<records::SelectionSpanRow> spans_of(const Database& db, std::string_view selection_id) { return records::Selections(db).spans(selection_id); }
+// A SPANS SET'S MEMBERS (2026-11-29: arrays are files, the database is rows): ONE array [k x 3] float64 (start, stop, code; NaN: no code) at params_json.spans_path, or, in a
+// store written before, one selection_span row a member (read as they are). Without the store an array-form set is refused, never read as empty
+std::optional<std::string> spans_path_of(const Database& db, std::string_view selection_id) {
+  const auto r = db.one("SELECT json_extract(params_json, '$.spans_path') AS p FROM selection WHERE id = ?", {V(std::string(selection_id))});
+  if (!r || is_null(*r, "p")) return std::nullopt;
+  return text(*r, "p");
+}
+std::vector<records::SelectionSpanRow> spans_of(const Database& db, const Store& store, std::string_view selection_id) {
+  const auto path = spans_path_of(db, selection_id);
+  if (!path) return records::Selections(db).spans(selection_id);
+  const ArrayReader a = ArrayReader::open(store, *path);
+  const auto shape = a.shape();
+  if (shape.size() != 2 || shape[1] != 3 || a.dtype() != DType::Float64) throw Error(code::invalid_argument, "selection " + std::string(selection_id) + ": its spans array " + *path + " is not [k x 3] float64");
+  const auto raw = a.read();
+  std::vector<double> v(raw.size() / sizeof(double));
+  std::memcpy(v.data(), raw.data(), raw.size());
+  std::vector<records::SelectionSpanRow> out;
+  for (std::int64_t k = 0; k < shape[0]; ++k) {
+    records::SelectionSpanRow r;
+    r.selection_id = std::string(selection_id); r.ordinal = k; r.start = v[static_cast<std::size_t>(3 * k)]; r.stop = v[static_cast<std::size_t>(3 * k + 1)];
+    const double c = v[static_cast<std::size_t>(3 * k + 2)];
+    if (!std::isnan(c)) r.code = static_cast<std::int64_t>(c);
+    out.push_back(std::move(r));
+  }
+  return out;
+}
+std::vector<records::SelectionSpanRow> spans_of(const Database& db, std::string_view selection_id) {
+  if (spans_path_of(db, selection_id)) throw Error(code::invalid_argument, "selection " + std::string(selection_id) + ": its spans are an array of the store: read them with the store");
+  return records::Selections(db).spans(selection_id);
+}
+// every spans set of the subject still stored as rows (a store written before the rule) written as its array; how many sets were moved
+std::int64_t span_rows_to_arrays(SubjectWriter& sub) {
+  Database& db = sub.db();
+  std::vector<std::string> ids;
+  for (const Row& r : db.all("SELECT DISTINCT p.selection_id AS id FROM selection_span p JOIN selection s ON s.id = p.selection_id WHERE s.subject_id = ?", {V(sub.id())})) ids.push_back(text(r, "id"));
+  sub.update([&] {
+    for (const auto& id : ids) {
+      std::vector<SpanSpec> sp;
+      for (const auto& x : records::Selections(db).spans(id)) sp.push_back(SpanSpec{x.start, x.stop, x.code});
+      write_spans(sub, id, sp);
+    }
+  });
+  return static_cast<std::int64_t>(ids.size());
+}
+// the spans written as ONE array [k x 3] at `selections/<id>/spans`, its path in params_json.spans_path, n_members k; the old rows (if any) deleted. None: no array
+void write_spans(SubjectWriter& sub, const std::string& selection_id, const std::vector<SpanSpec>& spans) {
+  Database& db = sub.db();
+  const std::string path = "selections/" + selection_id + "/spans";
+  db.execute("DELETE FROM selection_span WHERE selection_id = ?", {V(selection_id)});
+  const auto row = db.one("SELECT params_json FROM selection WHERE id = ?", {V(selection_id)});
+  Json p = row && !is_null(*row, "params_json") ? Json::parse(text(*row, "params_json"), nullptr, false) : Json::object();
+  if (!p.is_object()) p = Json::object();
+  if (spans.empty()) p.erase("spans_path");
+  else {
+    std::vector<double> v;
+    v.reserve(spans.size() * 3);
+    for (const auto& sp : spans) { v.push_back(sp.start); v.push_back(sp.stop); v.push_back(sp.code ? static_cast<double>(*sp.code) : std::nan("")); }
+    sub.write_array(path, view(v, {static_cast<std::int64_t>(spans.size()), 3}));
+    p["spans_path"] = path;
+  }
+  db.execute("UPDATE selection SET params_json = ?, n_members = ? WHERE id = ?", {V(jdump(p)), V(static_cast<std::int64_t>(spans.size())), V(selection_id)});
+}
 
 TimeLine time_line(const Database& db, const std::string& manifold_id) {
   const auto m = db.read("manifold", manifold_id);
@@ -1061,7 +1109,7 @@ void update(SubjectWriter& sub, const std::string& id, const Description& d) {
         if (!every(d.members, is_span_member)) refuse("selection " + row->name + ": a spans set's members are spans");
         std::vector<SpanSpec> rows;
         for (const Description& m : d.members) rows.push_back(SpanSpec{m.extents[0].start, m.extents[0].stop, m.code});
-        replace_spans(db, id, rows);
+        write_spans(sub, id, rows);
       }
     } else if (!d.radices.empty()) {   // a product: its radices (the factors stay; a radix is at least its factor's member count), n_members the product of the radices
       const auto factors = db.all("SELECT factor_selection_id FROM selection_factor WHERE selection_id = ? ORDER BY ordinal", {V(id)});
@@ -1194,7 +1242,7 @@ std::vector<std::pair<std::string, std::string>> named_paths_of(const Database& 
 
 std::vector<std::pair<std::string, std::string>> params_naming_arrays(const Database& db, const std::string& subject_id) {
   std::vector<std::pair<std::string, std::string>> out;
-  for (const Row& r : db.all("SELECT id, params_json AS j FROM selection WHERE subject_id = ? AND (params_json LIKE '%\"weights\"%' OR params_json LIKE '%\"atlas\"%')", {V(subject_id)}))
+  for (const Row& r : db.all("SELECT id, params_json AS j FROM selection WHERE subject_id = ? AND (params_json LIKE '%\"weights\"%' OR params_json LIKE '%\"atlas\"%' OR params_json LIKE '%\"spans_path\"%')", {V(subject_id)}))
     out.emplace_back(text(r, "id"), text(r, "j"));
   return out;
 }

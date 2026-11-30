@@ -721,7 +721,7 @@ void copy_spans(SubjectWriter& sub, const std::string& from, const std::string& 
   if (o.colors.size() != types.size()) o.colors.clear();
   if (types.empty()) types.push_back("event");
   std::vector<TimeSpan> spans;
-  for (const auto& r : nxr::io::selection::spans_of(db, sel->id)) {
+  for (const auto& r : nxr::io::selection::spans_of(db, sub.store(), sel->id)) {
     const auto it = index.find(r.code.value_or(0));
     spans.push_back({r.start, r.stop, it == index.end() ? 0 : it->second});
   }

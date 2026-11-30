@@ -1,5 +1,6 @@
 // nxr-io — reads of the selection module as stored rows (selection_reads.h). The one place the pipelines' and the command line's selection questions are SQL.
 #include "nxr/io/selection_reads.h"
+#include "nxr/io/selection_store.h"
 
 #include <algorithm>
 
@@ -63,9 +64,9 @@ std::optional<Row> default_atlas_ladder_row(const Database& db, const std::strin
   return db.one("SELECT * FROM selection WHERE subject_id = ? AND type = 'ladder' AND json_extract(params_json, '$.atlas.default') = 1", {V(subject_id)});
 }
 
-std::vector<std::pair<double, double>> span_bounds(const Database& db, const std::string& selection_id) {
+std::vector<std::pair<double, double>> span_bounds(const Database& db, const Store& store, const std::string& selection_id) {
   std::vector<std::pair<double, double>> out;
-  for (const Row& r : db.all("SELECT start, stop FROM selection_span WHERE selection_id = ? ORDER BY ordinal", {V(selection_id)})) out.emplace_back(std::stod(text(r, "start")), std::stod(text(r, "stop")));
+  for (const auto& r : spans_of(db, store, selection_id)) out.emplace_back(r.start, r.stop);
   return out;
 }
 

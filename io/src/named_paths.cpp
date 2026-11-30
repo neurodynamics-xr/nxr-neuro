@@ -68,6 +68,7 @@ std::vector<std::pair<std::string, std::string>> named_paths(const Database& db,
     if (!j.is_object()) continue;
     std::vector<Json> v;
     v.push_back(j.contains("weights") ? j["weights"] : Json());
+    v.push_back(j.contains("spans_path") ? j["spans_path"] : Json());      // a spans set's members: ONE array [k x 3] (start, stop, code)
     if (j.contains("atlas") && j["atlas"].is_object()) {
       v.push_back(j["atlas"].contains("node") ? j["atlas"]["node"] : Json());
       v.push_back(j["atlas"].contains("areas") ? j["atlas"]["areas"] : Json());

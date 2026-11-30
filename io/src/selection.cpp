@@ -9,6 +9,7 @@
 #include "nxr/io/database.h"
 #include "nxr/io/errors.h"
 #include "nxr/io/records/records.h"
+#include "nxr/io/selection_store.h"
 #include "nxr/io/types.h"
 
 namespace nxr::io::selection {
@@ -24,6 +25,7 @@ Selection Selection::read(const Database& db, const Store& store, std::string_vi
 }
 
 std::vector<records::SelectionRow> Selection::members() const { return records::Selections(*db_).members(row_.id); }
+std::vector<records::SelectionSpanRow> Selection::spans() const { return spans_of(*db_, *store_, row_.id); }
 std::vector<records::SelectionExtentRow> Selection::extents() const { return records::Selections(*db_).extents(row_.id); }
 std::vector<records::SelectionMeasurementRow> Selection::measurements(bool own) const { return records::Selections(*db_).measurements(row_.id, own); }
 
@@ -63,7 +65,7 @@ double Selection::end() const {
 
 std::int64_t Selection::count() const {
   if (const auto t = tiling()) return t->count;
-  if (row_.type == "spans") return static_cast<std::int64_t>(records::Selections(*db_).spans(row_.id).size());
+  if (row_.type == "spans") return static_cast<std::int64_t>(spans().size());
   return static_cast<std::int64_t>(members().size());
 }
 
@@ -75,9 +77,9 @@ Span Selection::at(std::int64_t k) const {
     const double start = t->origin + static_cast<double>(k) * t->hop;
     return Span{k, start, std::min(start + t->width, end()), k};
   }
-  const auto r = db_->one("SELECT * FROM selection_span WHERE selection_id = ? AND ordinal = ?", {V(row_.id), V(k)});
-  if (!r) refuse("selection " + row_.name + ": no member " + std::to_string(k) + " (it has " + std::to_string(count()) + ")");
-  const auto s = records::SelectionSpanRow::from_row(*r);
+  const auto all = spans();
+  if (k < 0 || k >= static_cast<std::int64_t>(all.size())) refuse("selection " + row_.name + ": no member " + std::to_string(k) + " (it has " + std::to_string(all.size()) + ")");
+  const auto& s = all[static_cast<std::size_t>(k)];
   return Span{s.ordinal, s.start, s.stop, s.code};
 }
 
@@ -90,7 +92,7 @@ std::optional<std::int64_t> Selection::index_at(double value) const {
     const double start = t->origin + static_cast<double>(k) * t->hop;
     return value < std::min(start + t->width, end()) ? std::optional<std::int64_t>(k) : std::nullopt;
   }
-  for (const auto& p : records::Selections(*db_).spans(row_.id)) if (value >= p.start && value < p.stop) return p.ordinal;
+  for (const auto& p : spans()) if (value >= p.start && value < p.stop) return p.ordinal;
   return std::nullopt;
 }
 

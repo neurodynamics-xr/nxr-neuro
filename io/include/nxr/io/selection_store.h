@@ -159,7 +159,11 @@ std::optional<records::SelectionRow> find_on_manifold(const Database& db, const 
 /** the complete selection of stored type `stored_type` on the manifold whose params_json holds the key `param_key` (a ladder holding `voices`), with its members */
 std::optional<Saved> find_with_param(const Database& db, const std::string& subject_id, const std::string& manifold_id, const std::string& stored_type, const std::string& param_key);
 /** a spans selection's member rows, by ordinal */
-std::vector<records::SelectionSpanRow> spans_of(const Database& db, std::string_view selection_id);
+std::vector<records::SelectionSpanRow> spans_of(const Database& db, const Store& store, std::string_view selection_id);   // both forms (the array, the old rows)
+std::vector<records::SelectionSpanRow> spans_of(const Database& db, std::string_view selection_id);                       // the old rows only: refused for an array-form set
+std::optional<std::string> spans_path_of(const Database& db, std::string_view selection_id);                              // where a set's spans array is (params_json.spans_path)
+void write_spans(SubjectWriter& sub, const std::string& selection_id, const std::vector<SpanSpec>& spans);                 // ONE array [k x 3]; n_members follows
+std::int64_t span_rows_to_arrays(SubjectWriter& sub);                                                                     // an old store's span rows made arrays (how many sets)
 
 /** a closed-form time line as stored: what a tiling is read against (its sample rate is 1 / spacing) */
 struct TimeLine {
@@ -268,7 +272,6 @@ std::vector<std::pair<std::string, std::string>> dictionary_keys(const Database&
 /** a selection row, its counts (`n_elements`, and `n_members` when given) and its detail rows in one go; the composition (pending/complete, arrays) is the writer's */
 void insert_row(Database& db, const Row& row, std::optional<std::int64_t> n_elements, std::optional<std::int64_t> n_members, const std::optional<std::vector<SpanSpec>>& spans,
                 const std::vector<ExtentSpec>& extents, const std::vector<Cols>& own_measurements);
-void replace_spans(Database& db, const std::string& selection_id, const std::vector<SpanSpec>& spans);       // n_members follows
 void replace_extents(Database& db, const std::string& selection_id, const std::vector<ExtentSpec>& extents);
 
 }  // namespace nxr::io::selection

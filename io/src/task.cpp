@@ -2,6 +2,7 @@
 #include "nxr/io/task/task.h"
 
 #include <algorithm>
+#include <filesystem>
 
 #include "nxr/io/array_reader.h"
 #include "nxr/io/database.h"
@@ -119,6 +120,18 @@ std::vector<Node> list_nodes(const rec::Records& rc, const std::string& subject_
 struct Subject::Impl {
   Database* db = nullptr;            // writable when made from a writer
   SubjectWriter* writer = nullptr;
+  mutable std::shared_ptr<FolderStore> files;   // a subject opened for reading: its store's files, found from where the database is (spans arrays are plain files)
+  // the subject's store: the writer's, else its folder found from the database file (a package's database is inside it; a one-database dataset's beside the subjects' folders)
+  const Store* reading_store() const {
+    if (writer) return &writer->store();
+    if (!files && !db->path().empty()) {
+      const std::filesystem::path root = db->path().parent_path();
+      std::filesystem::path folder = root;
+      if (const auto r = db->one("SELECT path FROM subject WHERE id = ?", {V(id)}); r && !is_null(*r, "path") && std::filesystem::is_directory(root / text(*r, "path"))) folder = root / text(*r, "path");
+      files = std::make_shared<FolderStore>(folder);
+    }
+    return files.get();
+  }
   std::string id;
   rec::Records records() const { return rec::Records::of(*db); }
 };
@@ -337,7 +350,8 @@ std::vector<KeyDigest> Subject::key_digests(const std::string& prefix) const {
 
 std::vector<Span> Subject::spans(const Node& sel) const {
   std::vector<Span> out;
-  for (const auto& r : impl_->records().selections().spans(sel.id)) out.push_back({r.ordinal, r.start, r.stop, r.code});
+  const Store* st = impl_->reading_store();
+  for (const auto& r : st ? selection::spans_of(*impl_->db, *st, sel.id) : selection::spans_of(*impl_->db, sel.id)) out.push_back({r.ordinal, r.start, r.stop, r.code});
   // a TILING (a closed-form spans selection) stores no span rows, only its rule (origin, width, hop, count): its spans are the rule's members, the last one cut at the line's end
   // (a subject opened without its store, over a database alone, gives none, as before)
   if (out.empty() && impl_->writer && sel.type == std::optional<std::string>("spans") && sel.params.is_object() && sel.params.contains("tiling")) {

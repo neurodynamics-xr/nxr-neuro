@@ -3,6 +3,8 @@
 
 #include <filesystem>
 
+#include "nxr/io/selection_store.h"
+#include "nxr/io/store.h"
 #include "check.h"
 #include "nxr/io/array_writer.h"
 #include "nxr/io/records/records.h"
@@ -142,9 +144,10 @@ int main() {
     CHECK_EQ(mem[0].id, member0);
     CHECK_EQ(rec.selections().member(setid, 1)->id, member1);
     CHECK(!rec.selections().member(setid, 5));
-    const auto sp = rec.selections().spans(member1);
+    const nxr::io::FolderStore files(root / "S.nxr.zarr");                       // the package's store (its folder)
+    const auto sp = nxr::io::selection::spans_of(db, files, member1);    // a spans set's members: ONE array of the store, no rows (2026-11-29)
     const auto sql_spans = db.all("SELECT * FROM selection_span WHERE selection_id = ? ORDER BY ordinal", {V(member1)});
-    CHECK_EQ(sp.size(), sql_spans.size());
+    CHECK(sql_spans.empty() && rec.selections().spans(member1).empty());
     CHECK_EQ(sp.size(), static_cast<std::size_t>(2));
     CHECK(sp[1].code && *sp[1].code == 7);
     CHECK_EQ(sp[1].start, 4.0);
