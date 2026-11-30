@@ -33,24 +33,26 @@ def members(row):
 
 
 def test_band_x_tile_is_one_selection(world):
-    nn.run("select_product", dataset=world, subject="S1", tiles="halves", band_set="b3", kernels="bands", name="halves x bands")
+    nn.run("select_product", dataset=world, subject="S1", all=True, tiles="halves", band_set="b3", kernels="bands", name="halves x bands")
     assert members(product(world, "halves x bands")) == 2 * 3
 
 
 def test_band_x_window_and_window_x_tile_x_band(world):
-    nn.run("select_product", dataset=world, subject="S1", recording="rest", time_grid="win spans", band_set="b3", kernels="bands", name="windows x bands")
+    nn.run("select_product", dataset=world, subject="S1", all=True, recording="rest", time_grid="win spans", band_set="b3", kernels="bands", name="windows x bands")
     assert members(product(world, "windows x bands")) == 3 * 3
-    nn.run("select_product", dataset=world, subject="S1", recording="rest", time_grid="win spans", tiles="halves", band_set="b3", kernels="bands", name="cells")
+    nn.run("select_product", dataset=world, subject="S1", all=True, recording="rest", time_grid="win spans", tiles="halves", band_set="b3", kernels="bands", name="cells")
     assert members(product(world, "cells")) == 3 * 2 * 3
 
 
 def test_window_x_tile_with_a_partition(world):
-    nn.run("select_product", dataset=world, subject="S1", recording="rest", surface=SURFACE, time_grid="win spans", tiles="halves", name="halves x windows")
+    nn.run("select_product", dataset=world, subject="S1", all=True, recording="rest", surface=SURFACE, time_grid="win spans", tiles="halves", name="halves x windows")
     assert members(product(world, "halves x windows")) == 2 * 3
 
 
 def test_a_stored_band_couples_a_time_factor_by_name(world):
+    """The band "a" is found by name among the stored set's members; a single time grid has no levels to set, so the coupling is refused for that reason."""
     grid = [s["name"] for s in nn.list.selections(dataset=world, subject="S1")["rows"] if "tiles" in s["name"] and "rest" in s["name"]][0]
-    nn.run("select_product", dataset=world, subject="S1", recording="rest", surface=SURFACE, tiles="halves", time_grid=grid, band_set="b3",
-           couple=[{"factor": 1, "band": "a"}], name="coupled")
-    assert members(product(world, "coupled")) > 0
+    with pytest.raises(nn.InvalidArgumentError) as why:
+        nn.run("select_product", dataset=world, subject="S1", all=True, recording="rest", surface=SURFACE, tiles="halves", time_grid=grid, band_set="b3",
+               couple=[{"factor": 1, "band": "a"}], name="coupled")
+    assert "not a member" not in str(why.value) and "ladder" in str(why.value)

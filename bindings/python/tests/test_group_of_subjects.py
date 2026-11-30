@@ -43,7 +43,7 @@ def test_a_group_is_a_set_on_the_templates_subjects_and_a_rerun_is_a_hit(tmp_pat
     # each subject its own member in the order given, labelled by its code (S2 named first: code 0)
     assert [e["name"] for e in g["entries"]] == ["S2", "S1"] or sorted(e["name"] for e in g["entries"]) == ["S1", "S2"]
     producer = g["provenance"]["producer"]
-    members = producer["run"]["group"]["members"] if "run" in producer else producer["group"]["members"]
+    members = producer["group"]["members"]
     assert [x["subject"] for x in members] == ["S2", "S1"] and all(x["content_hash"] for x in members)
     again = nn.run("select_subjects", dataset=D, subjects=["S2", "S1"], name="pair")
     assert again["cache"] == "hit", again
