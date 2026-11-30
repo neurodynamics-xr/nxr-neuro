@@ -225,7 +225,8 @@ int main() {
   const g::Definition dm = g::load("measure");
   // the preset's measurement of one recording: its band on the cortex (the chain's own parameters in `chain_parameters`) over the recording's product of coupled tiles
   auto cells_run = [&](const std::string& recording, const Json& chain, const g::RunOptions& o) {
-    Json cp = Json{{"recording", recording}, {"band", "8-16 Hz"}, {"spatial_scale", "parts 16"}, {"transform", "exact"}, {"spatial_shape", "meyer"}, {"method", "MNE"}};
+    Json cp = Json{{"recording", recording}, {"band", "8-16 Hz"}, {"spatial_scale", "parts 16"}, {"transform", "exact"}, {"spatial_shape", "meyer"}, {"method", "MNE"},
+                   {"domain", "time"}};   // the direct reference below is the band's TIME-DOMAIN taps (gainTaps): the stored-FFT route (the default) is held equal to the time domain in test_rfft_store
     for (const auto& [k, v] : chain.items()) cp[k] = v;
     return g::run(ds, sub, dm, Json{{"recording", recording}, {"band", "8-16 Hz"}, {"spatial_scale", "parts 16"}, {"chain_parameters", cp}}, o);
   };

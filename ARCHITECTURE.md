@@ -73,6 +73,10 @@ blocks**, the chunk service, and the PR checklist. Design a new pipeline as its 
   default) stores the design's zero-phase gain on the stored FFT's bins (`signal.filter_gain`, the statistic `<name>_gain`) and writes no recording; a reader
   applies it on read (the bins times the gain, one inverse: `bandSignal`). The design must reach no further than the FFT's overlap (refused otherwise).
   Time writes the filtered recording, as before.
+- **A band's analytic signal reads the stored FFT too.** `band_analytic` (and the chains composing it: `cortical_band`, `band_outer`, the `measure` presets) takes
+  `domain: frequency | time`. Frequency (the default) reads the recording's stored chunk FFT for the run's chunks and the bins of `frequency_span`, applies the
+  projectors the run chose to its bins (handed with it to a node that declares `applies_projectors`), and inverts each band's gain (`signal.analytic_stored`): no
+  sample is read and no transform computed. A band whose gain is still there at the edge of the bins read is refused. Time transforms each block with its halo.
 
 ## Compose first; never transform an outer product (never broken)
 

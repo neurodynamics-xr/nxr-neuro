@@ -798,6 +798,23 @@ std::optional<std::string> channel_manifold_of(nxr::io::SubjectWriter& sub, cons
   return std::nullopt;
 }
 
+// the channel manifold of a STORED CHUNK FFT (measure fourier_coefficient, its third axis the channels as a manifold) that a node applying projectors reads (NodeSpec.applies_projectors):
+// the projectors the caller chose are handed with it and key the result; nothing for a stored FFT whose readers apply none (the flows read it in an operator's rows)
+std::optional<std::string> projected_spectra_manifold(const Plan& P, const std::string& name, const Row& row) {
+  if (nxr::io::opt_text(row, "measure").value_or("") != "fourier_coefficient") return std::nullopt;
+  bool applies = false;
+  for (const Planned& p : P.steps) {
+    if (!p.step) continue;
+    const nxr::graph::NodeSpec* spec = nxr::graph::registry().find(p.step->name);
+    if (!spec || !spec->applies_projectors) continue;
+    for (const auto& [port, t] : p.ins) if (t == name) applies = true;
+  }
+  if (!applies) return std::nullopt;
+  const Json axes = Json::parse(nxr::io::opt_text(row, "axes_json").value_or("[]"), nullptr, false);
+  if (!axes.is_array() || axes.size() != 3 || !axes[2].contains("manifold_id")) return std::nullopt;
+  return axes[2]["manifold_id"].get<std::string>();
+}
+
 // THE PROJECTORS HANDED WITH A STATISTIC OVER CHANNELS (`meta.projectors`, for a node that applies them as its reference does: the inverse kernel), as the CALLER chose them (RunOptions.projectors):
 // active: every projector Operator of the channels, with its stored status (the node's reference rule picks by status); none: none; named: exactly those, their status set to active (the caller chose
 // them, whatever their stored status). The choice of data is made here, in the preparation; the node applies what it is handed. An unknown name is refused, naming the valid ones.
@@ -1126,6 +1143,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
     for (const auto& [k, v] : P.found) {
       if (v.cls != "statistic" || !v.row || (group && group->ids.count(k))) continue;
       auto mid = channel_manifold_of(sub, *v.row);
+      if (!mid) mid = projected_spectra_manifold(P, k, *v.row);
       if (!mid || mid->empty()) continue;
       if (const auto to = channels_matched_to(sub, P, k)) { matched[k] = Json{{"channels", *mid}, {"matched_to", *to}, {"by", "name"}}; mid = to; }
       if (nxr::bst::stored_projectors(sub.db(), sub.store(), *mid).empty()) continue;
@@ -1318,6 +1336,11 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
       if (v.cls == "selection" && nxr::io::is_null(row, "array_path")) {     // a closed-form selection (a tiling, a ladder's level): its record only
         nxr::graph::Array a;
         a.meta["name"] = text(row, "name"); a.meta["id"] = text(row, "id"); a.meta["type"] = text(row, "type");
+        if (text(row, "type") == "spans") {                                // a spans set (a band set on the Frequency line): its members' [start, stop) in order
+          Json sp = Json::array();
+          for (const auto& m : bound.spans(text(row, "id"))) sp.push_back(Json::array({m.first, m.second}));
+          a.meta["spans"] = sp;
+        }
         if (!nxr::io::is_null(row, "n_members")) a.meta["n_members"] = nxr::io::integer(row, "n_members");
         a.meta["member_of_id"] = nxr::io::opt_text(row, "member_of_id").value_or("");
         a.meta["params"] = Json::parse(nxr::io::opt_text(row, "params_json").value_or("{}"), nullptr, false);
@@ -1431,6 +1454,23 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
         a.meta["producer"] = region_producer.is_null() ? Json::parse(nxr::io::opt_text(row, "producer_json").value_or("{}"), nullptr, false) : region_producer;
         a.meta["measure"] = nxr::io::opt_text(row, "measure").value_or("");
         a.meta["of_field_id"] = nxr::io::opt_text(row, "of_field_id").value_or("");
+        // A STORED CHUNK FFT on the channels (its coordinate axis the channel manifold): the projectors the caller chose are handed with it, as with a statistic over a pick of channels,
+        // for a node that applies them to its bins (a projector is a linear map of the channels: on the coefficients, bin by bin, it equals applying it before the transform)
+        if (const auto pm = chax.is_null() ? projected_spectra_manifold(P, name, row) : std::nullopt) {
+          const std::string mid = *pm;
+          if (!nxr::bst::stored_projectors(sub.db(), sub.store(), mid).empty()) {
+            const std::vector<nxr::bst::StoredProjector> handed = handed_projectors(sub, mid, opt.projectors);
+            a.meta["projectors_choice"] = handed_record(handed, opt.projectors);
+            Json projs = Json::array();
+            for (const auto& q : handed) {
+              Json j{{"name", q.name}, {"kind", q.kind}, {"method", q.method}, {"order", q.order}, {"status", q.status}, {"m", q.m}};
+              if (!q.vectors.empty()) j["vectors"] = q.vectors;
+              if (!q.matrix.empty()) j["matrix"] = q.matrix;
+              projs.push_back(std::move(j));
+            }
+            if (!projs.empty()) a.meta["projectors"] = projs;
+          }
+        }
         if (!chax.is_null())
           if (const auto sel = sub.db().read("selection", chax["selection_id"].get<std::string>()); sel && !nxr::io::is_null(*sel, "array_path")) {
             const std::vector<std::int32_t> ch = bound.array_int32(text(*sel, "array_path"));
@@ -1966,7 +2006,23 @@ std::vector<Json> run(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, c
       const bool over_span = spec["made_by"].value("span", std::string()) == "recording";
       if (found && !over_span) continue;
       const std::string pipeline = spec["made_by"]["pipeline"].get<std::string>();
-      const Json with = spec["made_by"].contains("with") ? with_value(spec["made_by"]["with"], params) : Json::object();
+      const Json with_named = spec["made_by"].contains("with") ? with_value(spec["made_by"]["with"], params) : Json::object();
+      // a value `{X}` names input X of this run (a composed chain's recording: the consumer's input): the pipeline is run once per thing X matches, with its name
+      std::vector<Json> withs{with_named};
+      for (const auto& [wk, wv] : with_named.items()) {
+        if (!wv.is_string()) continue;
+        const std::string t = wv.get<std::string>();
+        if (t.size() < 3 || t.front() != '{' || t.back() != '}' || !run_inputs.contains(t.substr(1, t.size() - 2))) continue;
+        const std::string ref = t.substr(1, t.size() - 2);
+        Json only = Json::object();
+        only[ref] = run_inputs[ref];
+        std::vector<Json> next;
+        std::vector<std::string> names;
+        try { for (const auto& m : nxr::io::finder::resolve(sub.db(), sub.id(), only, params)) if (m.count(ref) && m.at(ref).row) names.push_back(text(*m.at(ref).row, "name")); } catch (const nxr::io::Error&) {}
+        for (const Json& w0 : withs) for (const auto& nm : names) { Json w1 = w0; w1[wk] = nm; next.push_back(std::move(w1)); }
+        withs = std::move(next);
+      }
+      for (const Json& with : withs) {
       const std::string why = found ? "the pipeline " + d.name + " reads its input `" + port + "` over the run's span: stored for it, a hit; else made for it"
                                     : "the pipeline " + d.name + " reads its input `" + port + "` and none is stored";
       const Definition md = load(pipeline);
@@ -1979,6 +2035,7 @@ std::vector<Json> run(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, c
       if (hit) continue;                                                     // stored for this span: nothing was made, nothing to report
       if (progress) progress(Json{{"stage", "make"}, {"made", pipeline}, {"input", port}, {"with", with}, {"why", why}});
       made_first_inputs.push_back(Json{{"input", port}, {"pipeline", pipeline}, {"with", with}, {"why", why}, {"runs", static_cast<std::int64_t>(reps.size())}});
+      }
     }
   const auto plans = plan_runs(d, sub.db(), sub.id(), set, opt.preset, [&sub](const std::string& recording) { return nxr::pipelines::channel_facts(sub, recording); });     // every run planned before any is executed
   std::vector<Json> out;

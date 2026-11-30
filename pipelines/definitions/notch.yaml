@@ -14,7 +14,7 @@ scope: subject
 inputs:
   recording: {field: recording, each: true, where: {name: $recording}}
   mean:      {measurement: mean, of: recording, where: {name: $mean_over}, required: false, when: {domain: time}, hint: "the record's channel means: `nxr-neuro run measure --set channel_span_mean --all` first"}
-  spectra:   {statistic: any, where: {name: "${recording}_rfft"}, made_by: {pipeline: rfft, with: {recording: $recording, overlap_samples: $overlap_samples, transform_samples: $transform_samples}, span: recording}, read: shape, when: {domain: frequency}, hint: "the recording's stored chunk FFT (`nxr-neuro run rfft`; made first when missing): its frequency line only"}
+  spectra:   {statistic: any, where: {name: "{recording}_rfft"}, made_by: {pipeline: rfft, with: {recording: $recording, overlap_samples: $overlap_samples, transform_samples: $transform_samples}, span: recording}, read: shape, when: {domain: frequency}, hint: "the recording's stored chunk FFT (`nxr-neuro run rfft`; made first when missing): its frequency line only"}
 
 parameters:
   domain: {default: frequency, meaning: "frequency: the filter's gain on the stored chunk FFT's bins, stored and applied on read (no recording written) | time: the filter applied to the samples, written as a new recording", unit: "-", choices: [frequency, time]}
