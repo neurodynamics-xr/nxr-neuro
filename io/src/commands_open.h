@@ -30,6 +30,17 @@ inline TemplateSearch search_of(const std::vector<std::string>& templates) {
   return s;
 }
 
+// the recorded source of a file: relative to the root the caller names (default: the file's folder), never an absolute path
+inline std::string source_of(const std::string& file, const std::optional<std::string>& source_root, const fs::path& default_root) {
+  const fs::path root = source_root ? fs::path(*source_root) : default_root;
+  return fs::relative(fs::absolute(file), fs::absolute(root.empty() ? fs::path(".") : root)).generic_string();
+}
+
+// a file an importer reads: refused (not_found) when there is none
+inline void require_file(const std::string& file) {
+  if (!fs::exists(file)) throw Error(code::not_found, "no such file: " + file);
+}
+
 // THE DATASET A COMMAND WORKS ON: a catalogue's subject package (found through the catalogue), or a one-database dataset (store formats 50-52), as every command opens it.
 inline DatasetWriter open_dataset(const std::string& folder, const std::optional<std::string>& subject, const OpenOptions& o,
                            const Progress& progress) {

@@ -997,6 +997,23 @@ inline task::CommandResult command(const std::string& verb, const std::string& n
     q.registered_by = o.maybe("registered_by");
     q.created_by = created_by;
     call([&] { return task::import_bids(q, progress); });
+  } else if (c == "import numpy") {
+    task::ImportNumpyRequest q;
+    q.dataset = o.str("dataset");
+    q.subject = o.str("subject");
+    q.from = o.str("from");
+    q.manifold = o.str("manifold");
+    q.name = o.maybe("name");
+    q.key = o.list("key");
+    q.unit = o.maybe("unit");
+    q.kind = o.maybe("kind");
+    if (const auto v = o.maybe("value_type")) q.value_type = *v;
+    q.cell = o.maybe("cell");
+    q.description = o.maybe("description");
+    q.origin = origin();
+    q.replace = o.flag("replace");
+    q.created_by = created_by;
+    call([&] { return task::import_numpy(q, progress); });
   } else if (c == "import participants" || c == "export participants") {
     task::ParticipantsRequest q{o.str("dataset"), o.str("tsv"), o.maybe("sidecar")};
     call([&] { return verb == "import" ? task::import_participants(q) : task::export_participants(q); });

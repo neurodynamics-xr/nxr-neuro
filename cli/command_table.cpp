@@ -631,6 +631,18 @@ R"TBL(--transform	auto|eigen|chebyshev|exact	How the spatial band is applied: au
 --licence@import freesurfer	TEXT	The licence recorded in the origin of every item the import makes.	unknown	-
 --attribution@import freesurfer	TEXT	Who is to be credited, recorded in the origin of every item the import makes.	unknown	-
 --anonymize@import freesurfer		Drop the "created by" line and the volume file name the surfaces record.	off (kept as the files have them)	-
+--from@import numpy	FILE	The NumPy file to import: a .npy array, or an .npz archive whose members are named by --key. An object (pickled) array is never read.	required	-
+--manifold@import numpy	NAME	The manifold of the subject the arrays lie on, by name or id: an array's first axis is its vertices (or its edges or faces, by --cell); a shape that does not fit is refused, naming both.	required	-
+--name@import numpy	NAME	The name a .npy array is stored under (an .npz's members are named by --key).	required for a .npy	-
+--key@import numpy	KEY[=NAME]	A member of the .npz archive to import, stored as NAME (default: its key); repeatable. The user names which members are imported.	required for an .npz	-
+--unit@import numpy	TEXT	The unit of an array of numbers (1 for a number with no unit). A boolean array is a selection and has none.	required for an array of numbers	-
+--kind@import numpy	TEXT	What an array of numbers is (the field's kind: a map, a mask's weights, a reference map, ...).	required for an array of numbers	-
+--value-type@import numpy	TYPE	The value at each element of a field: scalar, integer, complex (re, im), vector2, vector3, matrix3, quaternion or hermitian3; its components trail the element axis.	scalar	-
+--cell@import numpy	0|1|2	The cells of the manifold the values sit on: 0 its vertices, 1 its edges, 2 its faces.	0	-
+--description@import numpy	TEXT	A sentence on what the arrays are, kept with each node and in its producer record.	none	-
+--source-root@import numpy	DIR	The folder the file's recorded path is relative to (an absolute path is never recorded).	the file's own folder	-
+--licence@import numpy	TEXT	The licence recorded in the origin of every item the import makes (a subject package).	unknown	-
+--attribution@import numpy	TEXT	Who is to be credited, recorded in the origin of every item the import makes (a subject package).	unknown	-
 --from@import gifti	FILE	The GIFTI file (.surf.gii, .func.gii, .shape.gii, .label.gii) to import.	required	-
 --package@import gifti	PATH	The subject package the file is imported into.	required	-
 --name@import gifti	NAME	The base name of what is written.	the file's name without .surf.gii / .gii	-
@@ -1021,6 +1033,13 @@ old: __import freesurfer
 alias: no
 summary: Import a FreeSurfer subject into a subject package: surfaces in freesurfer-tkr (metres) with the transition to scanner RAS from c_ras, named annotations as labelling Selections, overlays as Fields.
 opts: --annotations+ --anonymize --attribution --field-kind --from* --licence --name --orig --overlays+ --package* --source-root --surfaces+
+)TBL",
+R"TBL(@ import numpy
+old: __import numpy
+alias: no
+summary: Import a NumPy array (.npy, or named members of an .npz) onto a manifold of a subject or the template: an array of numbers as a Field (its unit and kind stated), a boolean array as a Selection (the set of the elements that are true).
+example: nxr-neuro import numpy --dataset /data/study --subject sub-01 --from thickness.npy --manifold cortex --name thickness --unit mm --kind thickness
+opts: --attribution --cell --dataset* --description --from* --key+ --kind --licence --manifold* --name --replace --source-root --subject* --unit --value-type
 )TBL",
 R"TBL(@ import gifti
 old: __import gifti

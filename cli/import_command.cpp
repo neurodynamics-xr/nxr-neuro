@@ -12,6 +12,10 @@
 //   nxr-neuro import freesurfer --from SUBJECT_DIR --package PATH [--name N] [--surfaces white pial ...] [--annotations aparc ...] [--overlays thickness ...] [--orig FILE.mgz] [--anonymize]
 //   nxr-neuro import gifti --from FILE --package PATH [--name N] [--surface S] [--parcellation NAME] [--unit U] [--anonymize]
 //
+// nxr-neuro import numpy: a NumPy array (.npy, or named members of an .npz) onto a manifold of a subject: numbers as a Field, a boolean array as a set Selection.
+//
+//   nxr-neuro import numpy --dataset D --subject S --from FILE --manifold M (--name N | --key KEY[=NAME] ...) [--unit U --kind K] [--value-type T] [--cell C] [--replace]
+//
 // nxr-neuro import nifti: a NIfTI volume into a subject package (nxr/convert/nifti_import.h).
 //
 //   nxr-neuro import nifti --from FILE --package PATH [--name N] [--parcellation NAME [--label-names FILE]] [--unit U] [--licence T --attribution T] [--anonymize]
@@ -111,6 +115,30 @@ int freesurfer_command(const std::vector<std::string>& rest) {
   rq.overlays = maybe_values(a, "--overlays");
   rq.origin = origin_of(a);
   emit_result(task::import_freesurfer(rq, progress()).result);
+  return 0;
+}
+
+// import numpy: a .npy array, or named members of an .npz, onto a manifold of a subject (a field, or a boolean array as a set selection)
+int numpy_command(const std::vector<std::string>& rest) {
+  const Args a = parse("nxr-neuro import numpy", rest,
+                       {"--dataset", "--subject", "--from", "--manifold", "--name", "--unit", "--kind", "--value-type", "--cell", "--description", "--source-root", "--licence", "--attribution"},
+                       {"--replace"}, {"--dataset", "--subject", "--from", "--manifold"}, 0, {"--key"});
+  task::ImportNumpyRequest rq;
+  rq.dataset = a.get("--dataset");
+  rq.subject = a.get("--subject");
+  rq.from = a.get("--from");
+  rq.manifold = a.get("--manifold");
+  rq.name = a.maybe("--name");
+  rq.key = values_of(a, "--key");
+  rq.unit = a.maybe("--unit");
+  rq.kind = a.maybe("--kind");
+  if (const auto v = a.maybe("--value-type")) rq.value_type = *v;
+  rq.cell = a.maybe("--cell");
+  rq.description = a.maybe("--description");
+  rq.origin = origin_of(a);
+  rq.replace = a.flag.count("--replace") > 0;
+  rq.created_by = stamp();
+  emit_result(task::import_numpy(rq, progress()).result);
   return 0;
 }
 
@@ -214,7 +242,8 @@ int import_main(const std::vector<std::string>& argv) {
   if (what == "nifti") return nifti_command(rest);
   if (what == "freesurfer") return freesurfer_command(rest);
   if (what == "gifti") return gifti_command(rest);
+  if (what == "numpy") return numpy_command(rest);
   if (what == "cifti") return cifti_command(rest);
   if (what == "synthetic") return synthetic_command(rest);
-  throw Usage("nxr-neuro import: error: argument what: invalid choice: '" + what + "' (choose from 'recording', 'bids', 'fif', 'transform', 'nifti', 'freesurfer', 'gifti', 'cifti', 'synthetic')");
+  throw Usage("nxr-neuro import: error: argument what: invalid choice: '" + what + "' (choose from 'recording', 'bids', 'fif', 'transform', 'nifti', 'freesurfer', 'gifti', 'numpy', 'cifti', 'synthetic')");
 }

@@ -41,53 +41,76 @@ void convert(const unsigned char* src, std::size_t n, T* out) {
   }
 }
 
+// the header's dictionary (after the magic, the version and the length): the dtype string, the shape and the item size; what io does not read is refused
+void parse_header(const std::string& h, const fs::path& path, std::string& descr_out, std::vector<std::int64_t>& shape_out, std::size_t& itemsize_out) {
+  std::string descr = dict_value(h, "descr", path);
+  if (descr.size() < 2 || (descr.front() != '\'' && descr.front() != '"')) bad(path, "a structured dtype is not supported (" + descr + ")");
+  descr_out = descr.substr(1, descr.size() - 2);
+  if (descr_out.size() >= 2 && descr_out[1] == 'O') bad(path, "an object array (a pickle) is never read: save the values as numbers or booleans");
+  if (dict_value(h, "fortran_order", path) != "False") bad(path, "a Fortran-order array is not supported");
+  const std::string shape = dict_value(h, "shape", path);
+  static const std::regex num("[0-9]+");
+  for (auto it = std::sregex_iterator(shape.begin(), shape.end(), num); it != std::sregex_iterator(); ++it) shape_out.push_back(std::stoll(it->str()));
+  if (descr_out.size() < 3) bad(path, "dtype '" + descr_out + "' is not supported");
+  const char order = descr_out[0], kind = descr_out[1];
+  itemsize_out = static_cast<std::size_t>(std::stoul(descr_out.substr(2)));
+  if (itemsize_out > 1 && order != '<' && order != '=') bad(path, "a big-endian array is not supported (" + descr_out + ")");
+  if (!((kind == 'f' && (itemsize_out == 4 || itemsize_out == 8)) || ((kind == 'i' || kind == 'u') && (itemsize_out == 1 || itemsize_out == 2 || itemsize_out == 4 || itemsize_out == 8)) ||
+        (kind == 'b' && itemsize_out == 1)))
+    bad(path, "dtype '" + descr_out + "' is not supported");
+}
+
+// the magic and the version's header length: (bytes before the header, header length)
+std::pair<std::uint64_t, std::uint32_t> preamble(const unsigned char* b, std::size_t n, const fs::path& path) {
+  if (n < 10 || std::memcmp(b, "\x93NUMPY", 6) != 0) bad(path, "not a .npy file");
+  const int major = b[6];
+  if (major == 1) return {10, static_cast<std::uint32_t>(b[8] | (b[9] << 8))};
+  if (major == 2 || major == 3) {
+    if (n < 12) bad(path, "a truncated .npy header");
+    return {12, static_cast<std::uint32_t>(b[8] | (b[9] << 8) | (b[10] << 16) | (static_cast<std::uint32_t>(b[11]) << 24))};
+  }
+  bad(path, ".npy format version " + std::to_string(major) + " is not supported");
+}
+
 }  // namespace
 
 NpyFile NpyFile::open(const fs::path& path) {
   std::ifstream f(path, std::ios::binary);
   if (!f) throw Error(code::not_found, path.string() + ": no such file");
-  char magic[8];
-  if (!f.read(magic, 8) || std::memcmp(magic, "\x93NUMPY", 6) != 0) bad(path, "not a .npy file");
-  const int major = static_cast<unsigned char>(magic[6]);
-  std::uint32_t hlen = 0;
-  std::uint64_t pre = 0;
-  if (major == 1) {
-    unsigned char b[2];
-    f.read(reinterpret_cast<char*>(b), 2);
-    hlen = static_cast<std::uint32_t>(b[0] | (b[1] << 8));
-    pre = 10;
-  } else if (major == 2 || major == 3) {
-    unsigned char b[4];
-    f.read(reinterpret_cast<char*>(b), 4);
-    hlen = static_cast<std::uint32_t>(b[0] | (b[1] << 8) | (b[2] << 16) | (static_cast<std::uint32_t>(b[3]) << 24));
-    pre = 12;
-  } else {
-    bad(path, ".npy format version " + std::to_string(major) + " is not supported");
-  }
+  unsigned char pre_bytes[12] = {};
+  f.read(reinterpret_cast<char*>(pre_bytes), 12);
+  const auto [pre, hlen] = preamble(pre_bytes, static_cast<std::size_t>(f.gcount()), path);
+  f.clear();
+  f.seekg(static_cast<std::streamoff>(pre));
   std::string h(hlen, '\0');
   if (!f.read(h.data(), hlen)) bad(path, "a truncated .npy header");
 
   NpyFile n;
   n.path_ = path;
   n.data_offset_ = pre + hlen;
-  std::string descr = dict_value(h, "descr", path);
-  if (descr.size() < 2 || (descr.front() != '\'' && descr.front() != '"')) bad(path, "a structured dtype is not supported (" + descr + ")");
-  n.descr_ = descr.substr(1, descr.size() - 2);
-  if (dict_value(h, "fortran_order", path) != "False") bad(path, "a Fortran-order array is not supported");
-  const std::string shape = dict_value(h, "shape", path);
-  static const std::regex num("[0-9]+");
-  for (auto it = std::sregex_iterator(shape.begin(), shape.end(), num); it != std::sregex_iterator(); ++it) n.shape_.push_back(std::stoll(it->str()));
-  if (n.descr_.size() < 3) bad(path, "dtype '" + n.descr_ + "' is not supported");
-  const char order = n.descr_[0], kind = n.descr_[1];
-  n.itemsize_ = static_cast<std::size_t>(std::stoul(n.descr_.substr(2)));
-  if (n.itemsize_ > 1 && order != '<' && order != '=') bad(path, "a big-endian array is not supported (" + n.descr_ + ")");
-  if (!((kind == 'f' && (n.itemsize_ == 4 || n.itemsize_ == 8)) || ((kind == 'i' || kind == 'u') && (n.itemsize_ == 1 || n.itemsize_ == 2 || n.itemsize_ == 4 || n.itemsize_ == 8)) ||
-        (kind == 'b' && n.itemsize_ == 1)))
-    bad(path, "dtype '" + n.descr_ + "' is not supported");
+  parse_header(h, path, n.descr_, n.shape_, n.itemsize_);
   std::error_code ec;
   const auto bytes = fs::file_size(path, ec);
   if (ec || bytes < n.data_offset_ + static_cast<std::uint64_t>(n.size()) * n.itemsize_) bad(path, "the file is shorter than its header says");
   return n;
+}
+
+NpyBytes parse_npy(const std::vector<std::uint8_t>& file, const std::string& label) {
+  const fs::path path(label);
+  const auto [pre, hlen] = preamble(file.data(), file.size(), path);
+  if (file.size() < pre + hlen) bad(path, "a truncated .npy header");
+  const std::string h(reinterpret_cast<const char*>(file.data()) + pre, hlen);
+  NpyBytes out;
+  std::string descr;
+  std::size_t itemsize = 0;
+  parse_header(h, path, descr, out.shape, itemsize);
+  out.dtype = npy_dtype_name(descr);
+  std::uint64_t n = 1;
+  for (const auto d : out.shape) n *= static_cast<std::uint64_t>(d);
+  const std::uint64_t at = pre + hlen;
+  if (file.size() < at + n * itemsize) bad(path, "the array is shorter than its header says");
+  out.bytes.assign(file.begin() + static_cast<std::ptrdiff_t>(at), file.begin() + static_cast<std::ptrdiff_t>(at + n * itemsize));
+  return out;
 }
 
 std::int64_t NpyFile::size() const {

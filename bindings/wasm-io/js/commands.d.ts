@@ -423,6 +423,25 @@ export interface ImportFreesurferOptions {
   /** receives each progress line the command prints, as an object */
   progress?: (line: Record<string, unknown>) => void;
 }
+export interface ImportNumpyOptions {
+  attribution?: string | number;
+  cell?: string | number;
+  dataset: string | number;
+  description?: string | number;
+  from: string | number;
+  key?: string[] | string;
+  kind?: string | number;
+  licence?: string | number;
+  manifold: string | number;
+  name?: string | number;
+  replace?: boolean;
+  source_root?: string | number;
+  subject: string | number;
+  unit?: string | number;
+  value_type?: string | number;
+  /** receives each progress line the command prints, as an object */
+  progress?: (line: Record<string, unknown>) => void;
+}
 export interface ImportGiftiOptions {
   anonymize?: boolean;
   attribution?: string | number;
@@ -1141,6 +1160,7 @@ export interface Verbs {
     fif: (options: ImportFifOptions) => Promise<Result>;
     nifti: (options: ImportNiftiOptions) => Promise<Result>;
     freesurfer: (options: ImportFreesurferOptions) => Promise<Result>;
+    numpy: (options: ImportNumpyOptions) => Promise<Result>;
     gifti: (options: ImportGiftiOptions) => Promise<Result>;
     cifti: (options: ImportCiftiOptions) => Promise<Result>;
     transform: (options: ImportTransformOptions) => Promise<Result>;
