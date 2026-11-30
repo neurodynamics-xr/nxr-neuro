@@ -17,7 +17,7 @@ nxr-neuro run cortical_band --dataset <folder> --subject sub-01 --recording rest
 
 | input | what it is | required |
 |---|---|---|
-| `recording` | field recording, each true, where {"name": "$recording"} | yes |
+| `recording` | field recording, each true, where {"name": "$recording"}, project true | yes |
 | `kernel` | operator inverse kernel, from recording.manifold.0, where {"name": "$kernel", "params.inverse.measure": "$method"} | yes |
 | `z` | field analytic signal, chain band_analytic, chain_parameters {"recording": "{recording}", "band": "$band", "bands": "$bands", "shape": "$shape", "halo": "$halo", "domain": "$domain", "overlap_samples": "$overlap_samples", "transform_samples": "$transform_samples", "frequency_span": "$frequency_span"} (composed in: the recording's analytic signal in the band set (one transform a block shared by all bands)) | yes |
 | `grid` | selection ladder, manifold kernel.to, when $spatial_scale (the surface's grid, whose level the spatial scale is (`nxr-neuro run select_dyadic_surface` first); absent when there is no spatial scale) | yes |

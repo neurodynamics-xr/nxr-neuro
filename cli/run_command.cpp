@@ -10,8 +10,8 @@
 //   --set        a parameter overridden, NAME=VALUE with VALUE read as YAML (8, [15, 29], dSPM); repeatable (what `--<parameter> VALUE` is turned into).
 //                `--set NAME` alone chooses one of the definition's presets (named parameter sets): defaults < the preset < the caller's own values
 //   --chunks / --start --stop   the span read (io's chunk service: one chunk by default)
-//   --projectors active|none|NAME[,NAME...]   the channels' projectors: the recording's active ones applied to every block loaded (active, the default), the samples as recorded
-//                (none), or exactly the projectors named, whatever their stored status; the same choice selects the projectors handed to a node that applies them (the inverse kernel)
+//   --projectors active|none|NAME[,NAME...]   the channels' projectors a pipeline's projector step applies (the samples are always read as recorded): the active ones (the default),
+//                none, or exactly the projectors named, whatever their stored status; the same choice selects the projectors handed to a node that applies them (the inverse kernel)
 //   --replace    another job's outputs of the same names are moved aside (never deleted) and replaced; without it they are refused. A rerun with the same
 //                definition, parameters, inputs and span is a cache hit (nothing computed).
 //   --dry-run    the plan: inputs found, every arrow checked, every output's place known; nothing read beyond the rows, nothing written

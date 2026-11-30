@@ -170,14 +170,15 @@ ng::NodeSpec chunk_spectra() {
 // stored channel spectra (the pipeline `rfft`: each chunk's FFT on the recording's channels) read in an operator's rows, bin by bin: y = O x for every chunk and bin, which equals
 // the operator applied before the transform (a constant matrix commutes with the Fourier transform). The coefficients are transformed, never an outer product (compose first).
 const char* const kApply = "signal.apply_to_spectra";
-struct ApplyPrepared { ng::Array spectra, op; };
+struct ApplyPrepared { ng::Array spectra, op; Json projector; };
 
 ng::NodeSpec apply_to_spectra() {
   ng::NodeSpec n;
   n.name = kApply;
   n.kind = ng::Kind::array;
   n.inputs = {{"spectra", "the chunk spectra on the recording's channels, every row in its order (the pipeline rfft: [chunks x bins x channels], complex)", false},
-              {"operator", "the serving operator from the recording's channels (signal.mode_analysis, signal.source_mode_operator): its rows the coordinates, meta channels its columns", false}};
+              {"operator", "the serving operator from the recording's channels (signal.mode_analysis, signal.source_mode_operator): its rows the coordinates, meta channels its columns", false},
+              {"projector", "the projector P (signal.projector), composed into the operator first (O P: one map, applied once); absent: the coefficients as stored", true}};
   n.outputs = {{"spectra", "[chunks x bins x rows] complex: the same chunk spectra in the operator's rows, laid out as signal.chunk_spectra lays them out", false}};
   n.parameters = {};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::follows_input,
@@ -196,6 +197,31 @@ ng::NodeSpec apply_to_spectra() {
     ApplyPrepared a;
     a.spectra = constant_input(c, "spectra", kApply);
     a.op = constant_input(c, "operator", kApply);
+    // COMPOSE FIRST: the projector the pipeline made folded into the operator, O' = O P[channels, :] over every channel of the spectra (one map, applied once)
+    if (const auto pj = c.find("projector"); pj != c.end() && !pj->second.meta.value("placeholder", false)) {
+      a.projector = Json{{"applied", pj->second.meta.value("applied", Json::array())}, {"choice", pj->second.meta.value("choice", Json())}};
+      if (!pj->second.meta.value("identity", false)) {
+        const ng::Array& P = pj->second;
+        const std::vector<double> ov = a.op.values();
+        const Eigen::MatrixXd O = Eigen::Map<const RowMajor>(ov.data(), a.op.rows, a.op.cols);
+        const Eigen::MatrixXd Pm = Eigen::Map<const RowMajor>(P.data.data(), P.rows, P.cols);
+        const std::vector<std::int32_t> ch = a.op.meta.value("channels", std::vector<std::int32_t>());
+        Eigen::MatrixXd rowsP(static_cast<Eigen::Index>(ch.size()), P.cols);
+        for (std::size_t i = 0; i < ch.size(); ++i) {
+          if (ch[i] < 0 || ch[i] >= P.rows) ng::refuse(std::string(kApply) + ": channel " + std::to_string(ch[i]) + " of the operator is outside the projector's " + std::to_string(P.rows));
+          rowsP.row(static_cast<Eigen::Index>(i)) = Pm.row(ch[i]);
+        }
+        const Eigen::MatrixXd OP = O * rowsP;                                // [K x all channels]
+        ng::Array m = a.op;
+        m.rows = OP.rows(); m.cols = OP.cols();
+        m.data.assign(static_cast<std::size_t>(OP.size()), 0.0); m.single.clear();
+        for (Eigen::Index r = 0; r < OP.rows(); ++r) for (Eigen::Index q = 0; q < OP.cols(); ++q) m.data[static_cast<std::size_t>(r * OP.cols() + q)] = OP(r, q);
+        std::vector<std::int32_t> all(static_cast<std::size_t>(P.cols));
+        for (std::int64_t q = 0; q < P.cols; ++q) all[static_cast<std::size_t>(q)] = static_cast<std::int32_t>(q);
+        m.meta["channels"] = all;
+        a.op = std::move(m);
+      }
+    }
     return std::any(std::move(a));
   };
   n.run = [](const std::any& prepared, const ng::Arrays&) {
@@ -239,6 +265,7 @@ ng::NodeSpec apply_to_spectra() {
     pr["modes"] = op_meta.value("modes", Json::array()); pr["mu"] = op_meta.value("mu", Json::array());
     pr["normalisation"] = op_meta.value("rows", Json::object()).value("normalisation", Json());
     pr["served_from"] = Json{{"spectra", S.meta.value("name", std::string())}, {"operator", op_meta.value("name", std::string())}};
+    if (!a.projector.is_null()) pr["projectors"] = a.projector;               // what was composed into the operator (the pipeline's projector step)
     out.meta["shape"] = Json::array({T, B, K, 2});
     out.meta["producer"] = pr;
     // described as signal.chunk_spectra describes its own: the chunks, the bins on the transform's frequency line, the coordinates

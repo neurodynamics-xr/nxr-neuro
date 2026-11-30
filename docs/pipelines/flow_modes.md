@@ -18,7 +18,7 @@ nxr-neuro run flow_modes     --dataset <folder> --subject sub-01 --recording res
 
 | input | what it is | required |
 |---|---|---|
-| `recording` | field recording, each true, where {"name": "$recording"} | yes |
+| `recording` | field recording, each true, where {"name": "$recording"}, project true | yes |
 | `kernel` | operator inverse kernel, from recording.manifold.0, where {"name": "$kernel"} | yes |
 | `grid` | selection any, manifold recording.time, where {"name": "$grid"} (the frame grid of the member's band (`nxr-neuro run select_time_grid --rule frames --band 8-12Hz` first)) | yes |
 | `surface` | manifold surface, is kernel.to | yes |

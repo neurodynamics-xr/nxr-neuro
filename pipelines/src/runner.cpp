@@ -798,21 +798,16 @@ std::optional<std::string> channel_manifold_of(nxr::io::SubjectWriter& sub, cons
   return std::nullopt;
 }
 
-// the channel manifold of a STORED CHUNK FFT (measure fourier_coefficient, its third axis the channels as a manifold) that a node applying projectors reads (NodeSpec.applies_projectors):
-// the projectors the caller chose are handed with it and key the result; nothing for a stored FFT whose readers apply none (the flows read it in an operator's rows)
-std::optional<std::string> projected_spectra_manifold(const Plan& P, const std::string& name, const Row& row) {
-  if (nxr::io::opt_text(row, "measure").value_or("") != "fourier_coefficient") return std::nullopt;
-  bool applies = false;
+// a CHANNELS MANIFOLD read by a node that applies the projectors the caller chose (NodeSpec.applies_projectors: signal.projector): the stored projectors are handed with it, as the
+// run's --projectors selects them, and key the result
+bool read_by_projector_node(const Plan& P, const std::string& name) {
   for (const Planned& p : P.steps) {
     if (!p.step) continue;
     const nxr::graph::NodeSpec* spec = nxr::graph::registry().find(p.step->name);
     if (!spec || !spec->applies_projectors) continue;
-    for (const auto& [port, t] : p.ins) if (t == name) applies = true;
+    for (const auto& [port, t] : p.ins) if (t == name) return true;
   }
-  if (!applies) return std::nullopt;
-  const Json axes = Json::parse(nxr::io::opt_text(row, "axes_json").value_or("[]"), nullptr, false);
-  if (!axes.is_array() || axes.size() != 3 || !axes[2].contains("manifold_id")) return std::nullopt;
-  return axes[2]["manifold_id"].get<std::string>();
+  return false;
 }
 
 // THE PROJECTORS HANDED WITH A STATISTIC OVER CHANNELS (`meta.projectors`, for a node that applies them as its reference does: the inverse kernel), as the CALLER chose them (RunOptions.projectors):
@@ -1098,11 +1093,11 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
       bad = spans;
     }
     // `read: shape` (a surrogate's draw): the chunk service hands the recording's shape and good samples, never a sample (spec 2026-11-17-surrogates.md, section 6)
-    // the projectors applied on load: the definition's statement on its recording input when it makes one (`projectors: none` the samples as recorded), else the run's choice
+    // THE SAMPLES AS RECORDED: the runner applies nothing to them. A projector (an SSP, an ICA) is a step of the pipeline's (`project: true` on its recording input:
+    // signal.projector, then signal.project), never hidden in loading
     const Json& overSpec = d.inputs.at(*d.over);
-    const nxr::io::Projectors load = overSpec.contains("projectors") ? (overSpec["projectors"] == "none" ? nxr::io::Projectors::none : nxr::io::Projectors::active) : opt.projectors;
     if (overSpec.value("read", std::string("samples")) == "shape") source.emplace(nxr::pipelines::shape_source_of(sub, *over.row, over.rate, over.origin, bad));
-    else source.emplace(nxr::pipelines::source_of(sub, *over.row, over.rate, over.origin, {}, bad, load));
+    else source.emplace(nxr::pipelines::source_of(sub, *over.row, over.rate, over.origin, {}, bad, nxr::io::Projectors::none));
   }
   // THE CACHE KEY: the definition, its parameters, the inputs, the span (a rerun with all four the same is a hit)
   nxr::pipelines::CacheKey key;
@@ -1143,7 +1138,6 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
     for (const auto& [k, v] : P.found) {
       if (v.cls != "statistic" || !v.row || (group && group->ids.count(k))) continue;
       auto mid = channel_manifold_of(sub, *v.row);
-      if (!mid) mid = projected_spectra_manifold(P, k, *v.row);
       if (!mid || mid->empty()) continue;
       if (const auto to = channels_matched_to(sub, P, k)) { matched[k] = Json{{"channels", *mid}, {"matched_to", *to}, {"by", "name"}}; mid = to; }
       if (nxr::bst::stored_projectors(sub.db(), sub.store(), *mid).empty()) continue;
@@ -1152,10 +1146,24 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
     // an operator matched by name to the recording's channel set (operator_matched_to, `match: by_name`): both sets in the key (the mapping is a function of the two)
     for (const auto& [k, v] : P.found)
       if (const auto to = operator_matched_to(P, k)) matched[k] = Json{{"channels", text(*v.row, "from_manifold_id")}, {"matched_to", *to}, {"by", "name"}};
+    for (const auto& [k, v] : P.found)                                    // a channels manifold read by the projector step: the projectors the run chose from it
+      if (v.cls == "manifold" && v.row && read_by_projector_node(P, k) && !nxr::bst::stored_projectors(sub.db(), sub.store(), text(*v.row, "id")).empty())
+        handed[k] = handed_record(handed_projectors(sub, text(*v.row, "id"), opt.projectors), opt.projectors);
     if (!handed.empty()) key.input["channel_projectors"] = handed;
     if (!matched.empty()) key.input["channels_by_name"] = matched;
   }
-  const Json projection_json = source ? source->projection_record() : Json();   // the projectors the load applied (null: the recording has no active projector)
+  // THE PROJECTORS APPLIED: the pipeline's projector step's (signal.projector: the run's choice composed by Brainstorm's rule), never the load's (the samples are read as recorded)
+  Json projection_json = Json();
+  for (const Planned& p : P.steps)
+    if (p.step && p.step->name == "signal.projector" && p.ins.count("channels") && P.found.count(p.ins.at("channels")) && P.found.at(p.ins.at("channels")).row) {
+      const std::string mid = text(*P.found.at(p.ins.at("channels")).row, "id");
+      const std::vector<nxr::bst::StoredProjector> handed = handed_projectors(sub, mid, opt.projectors);
+      if (handed.empty() && nxr::bst::stored_projectors(sub.db(), sub.store(), mid).empty()) break;
+      std::vector<std::string> used;
+      (void)nxr::bst::joint_projector(handed, nxr::bst::ProjectorRule{}, &used);
+      projection_json = Json{{"option", nxr::io::to_string(opt.projectors)}, {"applied", used}, {"by", "signal.projector"}};
+      break;
+    }
   if (!projection_json.is_null()) key.input["projectors"] = projection_json;
   key.compute = NXR_COMPUTE_VERSION;
   Json stored = Json::array();
@@ -1454,23 +1462,6 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
         a.meta["producer"] = region_producer.is_null() ? Json::parse(nxr::io::opt_text(row, "producer_json").value_or("{}"), nullptr, false) : region_producer;
         a.meta["measure"] = nxr::io::opt_text(row, "measure").value_or("");
         a.meta["of_field_id"] = nxr::io::opt_text(row, "of_field_id").value_or("");
-        // A STORED CHUNK FFT on the channels (its coordinate axis the channel manifold): the projectors the caller chose are handed with it, as with a statistic over a pick of channels,
-        // for a node that applies them to its bins (a projector is a linear map of the channels: on the coefficients, bin by bin, it equals applying it before the transform)
-        if (const auto pm = chax.is_null() ? projected_spectra_manifold(P, name, row) : std::nullopt) {
-          const std::string mid = *pm;
-          if (!nxr::bst::stored_projectors(sub.db(), sub.store(), mid).empty()) {
-            const std::vector<nxr::bst::StoredProjector> handed = handed_projectors(sub, mid, opt.projectors);
-            a.meta["projectors_choice"] = handed_record(handed, opt.projectors);
-            Json projs = Json::array();
-            for (const auto& q : handed) {
-              Json j{{"name", q.name}, {"kind", q.kind}, {"method", q.method}, {"order", q.order}, {"status", q.status}, {"m", q.m}};
-              if (!q.vectors.empty()) j["vectors"] = q.vectors;
-              if (!q.matrix.empty()) j["matrix"] = q.matrix;
-              projs.push_back(std::move(j));
-            }
-            if (!projs.empty()) a.meta["projectors"] = projs;
-          }
-        }
         if (!chax.is_null())
           if (const auto sel = sub.db().read("selection", chax["selection_id"].get<std::string>()); sel && !nxr::io::is_null(*sel, "array_path")) {
             const std::vector<std::int32_t> ch = bound.array_int32(text(*sel, "array_path"));
@@ -1546,6 +1537,18 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
         a.meta["name"] = g.name; a.meta["id"] = g.id; a.meta["cs_id"] = g.cs_id; a.meta["types"] = g.types;
         if (g.orientation) a.meta["orientation"] = *g.orientation;
         if (g.coils) a.meta["coils"] = Json{{"positions", g.coil_positions}, {"orientation", g.coil_orientation}, {"indptr", g.indptr}, {"indices", g.indices}, {"weights", g.weights}};
+        if (n.spec->applies_projectors) {                                  // the projector step: the projectors the run chose (--projectors), handed as data; the node composes them
+          const std::vector<nxr::bst::StoredProjector> handed = handed_projectors(sub, text(row, "id"), opt.projectors);
+          a.meta["projectors_choice"] = handed_record(handed, opt.projectors);
+          Json projs = Json::array();
+          for (const auto& q : handed) {
+            Json j{{"name", q.name}, {"kind", q.kind}, {"method", q.method}, {"order", q.order}, {"status", q.status}, {"m", q.m}};
+            if (!q.vectors.empty()) j["vectors"] = q.vectors;
+            if (!q.matrix.empty()) j["matrix"] = q.matrix;
+            projs.push_back(std::move(j));
+          }
+          a.meta["projectors"] = projs;
+        }
         constants[name] = std::move(a);
       } else if (v.cls == "manifold" && text(row, "type") == "graph") {     // a GRAPH (the fibre network): its vertices [n x 3], its edges (its stored rank-1 cells, [E x 2]) and components in meta
         const auto m = nxr::io::manifold_with_geometry(sub.db(), text(row, "id"));

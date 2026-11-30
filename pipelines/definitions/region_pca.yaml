@@ -22,7 +22,7 @@ description: each region's signal as the first principal component of its source
 scope: subject
 
 inputs:
-  recording:  {field: recording, each: true, where: {name: $recording}}
+  recording:  {field: recording, each: true, where: {name: $recording}, project: true}
   kernel:     {operator: inverse kernel, from: recording.manifold.0, where: {name: $kernel}}
   covariance: {statistic: any, where: {measure: covariance, name: $covariance}}
   sources:    {manifold: surface, is: kernel.to}

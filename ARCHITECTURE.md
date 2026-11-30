@@ -75,8 +75,17 @@ blocks**, the chunk service, and the PR checklist. Design a new pipeline as its 
   Time writes the filtered recording, as before.
 - **A band's analytic signal reads the stored FFT too.** `band_analytic` (and the chains composing it: `cortical_band`, `band_outer`, the `measure` presets) takes
   `domain: frequency | time`. Frequency (the default) reads the recording's stored chunk FFT for the run's chunks and the bins of `frequency_span`, applies the
-  projectors the run chose to its bins (handed with it to a node that declares `applies_projectors`), and inverts each band's gain (`signal.analytic_stored`): no
+  projector of its `signal.projector` step to its bins, and inverts each band's gain (`signal.analytic_stored`): no
   sample is read and no transform computed. A band whose gain is still there at the edge of the bins read is refused. Time transforms each block with its halo.
+
+## Projectors are a step of the pipeline (decided structure)
+
+- **The runner reads the samples as recorded.** It applies no projector (SSP, ICA) on load; an FFT, a filter or any other node does only what it is named for.
+- **A pipeline that projects says so.** `project: true` on its recording input writes out two steps: `signal.projector` composes the projectors the run chose
+  (`--projectors active | none | NAME,...`, default active, Brainstorm's rule: the status-1 SSP vectors stacked and re-orthogonalised) into one operator P
+  [channels x channels], and `signal.project` applies it at the head of the chunk loop (y = P x). A reader of the stored FFT applies P to the bins instead
+  (`signal.analytic_stored`'s `projector`) or composes it into its operator first (`signal.apply_to_spectra`: O P). What was applied is in the run's provenance
+  (`run.projectors`) and its cache key.
 
 ## Compose first; never transform an outer product (never broken)
 

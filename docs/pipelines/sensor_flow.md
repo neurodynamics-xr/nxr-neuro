@@ -18,6 +18,7 @@ nxr-neuro run sensor_flow --dataset D --subject S --recording REC --all --packag
 | input | what it is | required |
 |---|---|---|
 | `recording` | field recording, each true, where {"name": "$recording"}, read shape | yes |
+| `recording_channels` | manifold any, is recording.manifold.0 (the recording's channels: their stored projectors (the projector step reads them)) | yes |
 | `channel_spectra` | statistic any, where {"name": "${recording}_rfft"}, made_by {"pipeline": "rfft", "with": {"recording": "$recording", "overlap_samples": "$overlap_samples", "transform_samples": "$transform_samples"}, "span": "recording"}, region {"chunks": "run", "frequency_span": "$frequency_span"} (the recording's chunk FFT on its channels (`nxr-neuro run rfft`): found, or made first over this run's span when it is not stored for it) | yes |
 | `package` | operator eigenvectors, where {"name": "${package}_eigenvectors"}, made_by {"pipeline": "eigenmodes", "with": {"surface": "$surface", "modes": "$package_modes"}} (the sensor surface's Hodge-Dirac solve: found, or made first by `eigenmodes --surface $surface` when none is stored) | yes |
 | `channel_map` | field any, where {"name": "$channel_map"} (the sensor surface's vertex-to-channel map (`nxr-neuro run sensor_surface` first)) | yes |
@@ -66,8 +67,9 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
+| before | [`signal.projector`](../nodes.md) | channels=recording_channels |  | projector |
 | before | [`signal.mode_analysis`](../nodes.md) | package=package, channel_map=channel_map | modes=exact_and_constant, normalisation=unit_mass | operator |
-| after | [`signal.apply_to_spectra`](../nodes.md) | spectra=channel_spectra, operator=operator |  | spectra |
+| after | [`signal.apply_to_spectra`](../nodes.md) | spectra=channel_spectra, operator=operator, projector=projector |  | spectra |
 | after | [`signal.spectral_flow`](../nodes.md) | spectra=spectra, package=package, frequency=atoms, scale=bands | frequency_weighting=kernels, frequency_normalisation=$frequency_normalisation, support_floor=$support_floor | whole_vertices, whole_edges, whole_modes, pair_vertices, pair_edges, pair_modes |
 | after | [`signal.atom_time_cells`](../nodes.md) | spectra=spectra, package=package, frequency=atoms, scale=bands, grid=time_grid, product=time_atom_bands | frequency_normalisation=$frequency_normalisation, support_floor=$support_floor, cell_width=$cell_width | edge_cells, vertex_cells |
 | after | [`stats.sign_flip_consistency`](../nodes.md) | edge_cells=edge_cells, vertex_cells=vertex_cells | elements=$flip_elements, patterns=$patterns, seed=$seed, cells_per_flip=$cells_per_flip | consistency, consistency_summary, whole_consistency, whole_consistency_summary |
