@@ -418,6 +418,16 @@ ng::NodeSpec select_bands() {
 // eigenvalue band sets the dyadic spatial level by Weyl's law), computed in closed form here and recorded in the factor, never stored as a selection of its own.
 ng::Json factor_descriptor(const ng::Array& f, const std::string& who) {
   const Json prm = f.meta.contains("describe") && f.meta["describe"].is_object() && f.meta["describe"].contains("params") ? f.meta["describe"]["params"] : f.meta.value("params", Json::object());   // made in this run (describe) or stored (params)
+  // a BAND SET (select_bands: spans on the Frequency or Eigenvalue line) or a SPANS selection on a line (windows, events): its members as they are, in code order (irregular: no level to roll up along)
+  const bool spans_set = f.meta.value("type", std::string()) == "spans" || (prm.is_object() && prm.contains("grid") && prm["grid"].value("kind", std::string()) == "bands");
+  const bool other_grid = prm.is_object() && ((prm.contains("grid") && prm["grid"].value("kind", std::string()) != "bands") || prm.contains("tiling"));   // a time grid is a closed-form spans set: its own branch
+  if (spans_set && !other_grid) {
+    std::int64_t size = f.meta.value("n_members", std::int64_t(0));
+    if (f.meta.contains("describe") && f.meta["describe"].contains("spans")) size = static_cast<std::int64_t>(f.meta["describe"]["spans"].size());
+    else if (f.meta.contains("spans") && f.meta["spans"].is_array()) size = std::max<std::int64_t>(size, static_cast<std::int64_t>(f.meta["spans"].size()));
+    const bool bands = prm.is_object() && prm.contains("grid") && prm["grid"].value("kind", std::string()) == "bands";
+    return Json{{"kind", bands ? "bands" : "spans"}, {"size", size}, {"family", "irregular"}};
+  }
   if (prm.is_object() && prm.contains("grid")) {
     Json g = prm["grid"];
     if (g.value("kind", std::string()) == "dyadic") {                         // a whole surface ladder: its surface (the name less " tiles"), piece area and pieces: a coupled level is resolved from them (Weyl's law, closed form)
@@ -443,8 +453,10 @@ ng::Json factor_descriptor(const ng::Array& f, const std::string& who) {
   }
   if (f.meta.value("n_members", std::int64_t(0)) > 0 && prm.value("kind", std::string()) == "elements") return Json{{"kind", "elements"}, {"size", f.meta["n_members"]}};
   // a stored PARTITION (an irregular set: regions, lobes, an atlas): its members as they are (D100's atlas x windows), no level to roll up along
-  if (f.meta.value("type", std::string()) == "set" && f.meta.value("n_members", std::int64_t(0)) > 0) return Json{{"kind", "set"}, {"size", f.meta["n_members"]}, {"family", "irregular"}};
-  refuse(who + ": the factor " + f.meta.value("name", std::string("?")) + " records no grid (params.grid), surface level or elements grid");
+  const std::string type = f.meta.value("type", std::string());
+  if ((type == "set" || type == "partition") && f.meta.value("n_members", std::int64_t(0)) > 0) return Json{{"kind", "set"}, {"size", f.meta["n_members"]}, {"family", "irregular"}};
+  if ((type == "set" || type == "partition") && f.meta.contains("member_codes") && !f.meta["member_codes"].empty()) return Json{{"kind", "set"}, {"size", f.meta["member_codes"].size()}, {"family", "irregular"}};
+  refuse(who + ": the factor " + f.meta.value("name", std::string("?")) + " records no grid (params.grid), surface level, elements grid, band set, spans or set");
 }
 
 struct ProductPrepared { std::vector<Json> factors; std::string layout; int bits = 0; std::vector<std::int64_t> radices; std::vector<std::int64_t> counts; Json coupled = Json::array(); };
@@ -453,7 +465,7 @@ ng::NodeSpec select_product() {
   ng::NodeSpec n;
   n.name = "select.product";
   n.kind = ng::Kind::array;
-  n.inputs = {{"first", "the first factor (it varies fastest): a grid level, a band set, an elements grid or an irregular set", false},
+  n.inputs = {{"first", "the first factor (it varies fastest): a grid level, a band set, spans on a line, a kernel set, an elements grid or a set (a partition)", false},
               {"second", "the second factor", false},
               {"third", "a third factor (optional)", true},
               {"fourth", "a fourth factor (optional)", true},
@@ -487,7 +499,17 @@ ng::NodeSpec select_product() {
     // a wavelength, an eigenvalue or an area) for a surface factor. The resolvers are select's: time_level_of_band, space_level_of_band, level_of_quantity.
     if (p["couple"].is_array()) {
       const bool have_set = c.count("bands") && !c.at("bands").meta.value("placeholder", false);
-      const Json set = have_set ? c.at("bands").meta.value("describe", Json::object()) : Json::object();
+      Json set = have_set ? c.at("bands").meta.value("describe", Json::object()) : Json::object();
+      if (have_set && !set.contains("lookup")) {                                        // a STORED band set: its members' lookup from its spans, their names and its unit (the runner hands them)
+        const ng::Array& bs = c.at("bands");
+        const Json prm = bs.meta.value("params", Json::object());
+        const std::string unit = prm.is_object() && prm.contains("grid") ? prm["grid"].value("unit", std::string("Hz")) : std::string("Hz");
+        const Json spans = bs.meta.value("spans", Json::array()), names = bs.meta.value("member_names", Json::array());
+        Json lookup = Json::array();
+        for (std::size_t k = 0; k < spans.size(); ++k)
+          lookup.push_back(Json{{"code", static_cast<std::int64_t>(k)}, {"name", k < names.size() ? names[k] : Json(std::to_string(k))}, {"lo", spans[k][0]}, {"hi", spans[k][1]}, {"unit", unit}});
+        set["lookup"] = lookup;
+      }
       for (const auto& cp : p["couple"]) {
         const std::size_t fi = cp.value("factor", std::size_t(0));
         need(fi < pp.factors.size(), "select.product: couple names factor " + std::to_string(fi) + " of " + std::to_string(pp.factors.size()));
@@ -511,7 +533,8 @@ ng::NodeSpec select_product() {
         double lo = 0, hi = 0;
         std::string unit_of_band = "Hz";
         const Json* band = nullptr;
-        for (const auto& m : set.value("lookup", Json::array())) if (cp["band"] == m["name"] || (cp["band"].is_number() && cp["band"] == m["code"])) band = &m;
+        const Json lookup = set.value("lookup", Json::array());                       // held here: the band found points into it (a pointer into the temporary was left dangling)
+        for (const auto& m : lookup) if (cp["band"] == m["name"] || (cp["band"].is_number() && cp["band"] == m["code"])) band = &m;
         if (band) { lo = (*band)["lo"].get<double>(); hi = (*band)["hi"].get<double>(); unit_of_band = (*band)["unit"].get<std::string>(); }
         else {
           need(cp["band"].is_string() && !have_set, "select.product: the band " + cp["band"].dump() + " is not a member of the set");
@@ -537,7 +560,7 @@ ng::NodeSpec select_product() {
       std::int64_t m = 0;
       if (f["kind"] == "time") m = f["count"].get<std::int64_t>();
       else if (f["kind"] == "dyadic") m = f["tiles"].get<std::int64_t>();
-      else if (f["kind"] == "elements" || f["kind"] == "kernels" || f["kind"] == "set") m = f["size"].get<std::int64_t>();   // a kernel set: its members (a frequency or scale filterbank)
+      else if (f["kind"] == "elements" || f["kind"] == "kernels" || f["kind"] == "set" || f["kind"] == "bands" || f["kind"] == "spans") m = f["size"].get<std::int64_t>();   // a kernel set, a band set, spans, a set: their members
       else if (f["kind"] == "span" || f["kind"] == "whole") m = 1;
       need(m > 0, "select.product: the factor " + f.value("name", std::string("?")) + " has no members");
       pp.counts.push_back(m);

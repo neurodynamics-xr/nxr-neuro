@@ -1372,6 +1372,12 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
           Json sp = Json::array();
           for (const auto& m : bound.spans(text(row, "id"))) sp.push_back(Json::array({m.first, m.second}));
           a.meta["spans"] = sp;
+          if (const auto dictionary = nxr::io::opt_text(row, "dictionary_id"); dictionary && !dictionary->empty()) {   // each member's name (a band set's: delta, theta, ...), member k the code k
+            const std::map<std::int64_t, std::string> names = nxr::io::selection::lookup_names(sub.db(), *dictionary);
+            Json member_names = Json::array();
+            for (std::size_t k = 0; k < sp.size(); ++k) { const auto it = names.find(static_cast<std::int64_t>(k)); member_names.push_back(it == names.end() ? std::to_string(k) : it->second); }
+            a.meta["member_names"] = member_names;
+          }
         }
         if (!nxr::io::is_null(row, "n_members")) a.meta["n_members"] = nxr::io::integer(row, "n_members");
         a.meta["member_of_id"] = nxr::io::opt_text(row, "member_of_id").value_or("");

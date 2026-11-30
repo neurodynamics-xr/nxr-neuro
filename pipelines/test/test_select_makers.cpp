@@ -134,6 +134,21 @@ int main() {
       CHECK(!f[1].contains("level") && f[1]["members"] == 32);                            // the band's tiles: 4096 samples in tiles of 128 (4 cycles of 12 Hz at 250 Hz, a power of two)
       CHECK(pr->params["radices"] == Json::array({8, 32}) && pr->params["factors_snapped"][0]["snapped"]["parts_per_hemisphere"] == 4);
     }
+    // A BAND SET AS A FACTOR (`kernels: bands`, #331): band x tile and band x window are ONE selection each, the band set last; a stored band couples a time factor BY NAME
+    nxrtest::run_definition(ds, sub, "select_bands", Json{{"rule", "frequency"}, {"bands", Json::array({"2-4 Hz", "5-7 Hz", "8-12 Hz"})}, {"names", Json::array({"d", "t", "a"})}, {"name", "b3"}});
+    nxrtest::run_definition(ds, sub, "select_product", Json{{"tiles", "cortex tiles L2"}, {"band_set", "b3"}, {"kernels", "bands"}, {"name", "tiles x bands"}});
+    const auto tb = ts.find({.cls = tk::Cls::selection, .name = "tiles x bands"});
+    CHECK(tb.has_value() && tb->n_members.value_or(0) == 8 * 3);
+    nxrtest::run_definition(ds, sub, "select_product", Json{{"recording", "rest"}, {"time_grid", "rest time grid windows 2 s step 2 s"}, {"band_set", "b3"}, {"kernels", "bands"}, {"name", "windows x bands"}});
+    const auto wb = ts.find({.cls = tk::Cls::selection, .name = "windows x bands"});
+    CHECK(wb.has_value() && wb->n_members.value_or(0) == 8 * 3);
+    // a stored band couples a factor BY NAME (its members' names are handed with the stored set): the band "a" is found; a single time grid has no levels to set, which io refuses with that reason
+    std::string why;
+    try {
+      nxrtest::run_definition(ds, sub, "select_product", Json{{"recording", "rest"}, {"surface", "cortex"}, {"tiles", "cortex tiles L2"}, {"time_grid", "rest time grid band 8-16 Hz"}, {"band_set", "b3"},
+                                                                 {"couple", Json::array({Json{{"factor", 1}, {"band", "a"}}})}, {"name", "coupled"}});
+    } catch (const std::exception& e) { why = e.what(); }
+    CHECK(why.find("not a member") == std::string::npos && why.find("ladder") != std::string::npos);
   }
 
   // rule transfer: the group tree carried onto the subject is stored as `<surface> tiles transfer`, BESIDE the subject's own `cortex tiles` (both were `<surface> tiles`, so the older grid blocked the other)
