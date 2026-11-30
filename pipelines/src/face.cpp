@@ -196,13 +196,51 @@ Json import_subject(const ImportSubjectRequest& rq, const Progress& progress) {
   return result;
 }
 
-Json run_group(const fs::path& dataset, const GroupRunRequest& rq, const Progress& progress) {
-  if (rq.subjects.empty()) refuse("a group run states its subjects (a list of names): there is no default group");
+Json run_group(const fs::path& dataset, const GroupRunRequest& request, const Progress& progress) {
+  GroupRunRequest rq = request;
+  if (rq.subjects.empty() && !rq.where) refuse("a group run states its subjects (a list of names, a stored group's name, or a filter `where`): there is no default group");
+  if (!rq.subjects.empty() && rq.where) refuse("a group run's subjects are a list (or a stored group) or a filter `where`, not both");
   if (!rq.parameters.is_object()) refuse("the parameters are a set of names and values");
   const auto t0 = std::chrono::steady_clock::now();
   const Progress say = progress ? progress : Progress([](const Json&) {});
   const g::Definition d = g::load(rq.pipeline);
   if (d.scope != "group") refuse(d.name + " is not a group definition (scope " + d.scope + "): `run` takes it on one subject");
+  // HOW THE MEMBERS ARE CHOSEN: a filter resolves to its list now (stored as that list; a later run of the filter is a new group), one name that is no subject but a group stored in the
+  // template is its members in order; otherwise the list as given
+  Json chosen = Json{{"how", "subjects"}};
+  if (rq.where) {
+    if (!is_catalogue_dataset(dataset)) refuse("a filter (where) chooses among a catalogue's subjects; " + dataset.string() + " is a one-database dataset");
+    SubjectSelection sel;
+    sel.where = rq.where;
+    const SelectedSubjects picked = select_subjects(dataset, sel);
+    if (picked.members.empty()) refuse("the filter " + *rq.where + " chooses no subject");
+    for (const auto& m : picked.members) rq.subjects.push_back(m.name);
+    chosen = Json{{"how", "where"}, {"where", picked.filter_text}, {"filter_language_version", picked.filter_language_version}};
+  } else if (rq.subjects.size() == 1) {
+    const std::string one = rq.subjects.front();
+    bool is_subject = false;
+    std::string tpl_name;
+    if (is_catalogue_dataset(dataset)) {
+      const Catalogue cat = Catalogue::open(dataset);
+      is_subject = cat.find(one).has_value();
+      tpl_name = nxr::io::dataset_template(dataset).name;
+    }
+    if (!is_subject) {
+      task::Lease lease = task::open_reader(dataset.string(), is_catalogue_dataset(dataset) ? std::optional<std::string>(tpl_name) : std::nullopt);
+      DatasetWriter& ds = *lease;
+      if (tpl_name.empty()) { const auto tpl = ds.template_(); if (tpl) tpl_name = text(*tpl, "name"); }
+      if (!tpl_name.empty()) {
+        SubjectWriter tsub = SubjectWriter::open(ds, tpl_name);
+        if (const auto members = task::Subject::of(tsub).group_members(one)) {
+          rq.subjects = *members;
+          chosen = Json{{"how", "group"}, {"group", one}};
+        }
+      }
+    }
+  }
+  if (rq.parameters.contains("where") && !d.parameters.contains("where")) rq.parameters.erase("where");
+  if (rq.where && d.parameters.contains("where")) rq.parameters["where"] = *rq.where;
+  if (d.parameters.contains("subjects")) rq.parameters["subjects"] = rq.subjects;
   OpenSubjectOptions oo;
   oo.created_by = stamp();
   // the members are opened to be read, the dataset's template to be written (format 56: the template holds the cohort); a catalogue dataset: each member's package and
@@ -244,7 +282,7 @@ Json run_group(const fs::path& dataset, const GroupRunRequest& rq, const Progres
   o.preset = rq.preset;
   Json runs = Json::array(), stored = Json::array();
   bool all_hit = true;
-  for (const Json& r : g::run_group(*group_ds, group_sub, members, d, rq.parameters, o, rq.dry_run, say)) {
+  for (const Json& r : g::run_group(*group_ds, group_sub, members, d, rq.parameters, o, rq.dry_run, say, chosen)) {
     const bool hit = r.value("hit", false);
     all_hit = all_hit && hit;
     runs.push_back(Json{{"cache", rq.dry_run ? "planned" : hit ? "hit" : "computed"}, {"info", r}});
@@ -1123,6 +1161,7 @@ Stored read(const fs::path& dataset, const std::string& subject, const std::stri
       out.arrays.push_back(std::move(a));
     }
     out.meta = Json{{"class", "statistic"}, {"name", st->name}, {"id", st->id}, {"measure", st->row.value("measure", "")}, {"method", st->row.value("method", "")}, {"unit", st->unit ? Json(*st->unit) : Json()},
+                    {"value_type", st->row.contains("value_type") && st->row["value_type"].is_string() ? st->row["value_type"] : Json("scalar")},   // complex: the values' last axis is [re, im]
                     {"axes", s.axes}, {"components", s.components}, {"span", s.span}, {"options", s.options}, {"producer", s.producer}, {"scaling", s.scaling}};
     if (!rq.region.empty()) out.meta["regions"] = w.regions;
     return out;

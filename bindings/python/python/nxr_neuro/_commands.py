@@ -221,8 +221,11 @@ def _memory(option: str, name: str, value):
     if isinstance(value, (str, os.PathLike)):
         return os.fspath(value)
     a = np.asarray(value)
+    if a.dtype.kind == "c":                        # complex values: stored as their [re, im] pairs, a last axis of 2 in the matching real precision (the value type `complex`)
+        a = np.ascontiguousarray(a, dtype=np.complex64 if a.dtype == np.complex64 else np.complex128)
+        a = a.view(np.float32 if a.dtype == np.complex64 else np.float64).reshape(a.shape + (2,))
     if a.dtype.kind not in "biuf":
-        raise TypeError(f"{option}: an array of {a.dtype} is not taken (float32, float64, integers, bool)")
+        raise TypeError(f"{option}: an array of {a.dtype} is not taken (float32, float64, complex64, complex128, integers, bool)")
     if a.dtype.byteorder == ">":
         a = a.astype(a.dtype.newbyteorder("<"))
     a = np.ascontiguousarray(a)
@@ -248,6 +251,11 @@ def _arrays(raw) -> dict[str, np.ndarray]:
 def call(verb: str, noun: str, options: dict[str, Any], progress: Callable[[dict], None] | None = None, handle=None) -> Result:
     """One command with its options (keyed by the command line's names, underscores for dashes): its Result."""
     array_options = ARRAY_OPTIONS.get((verb, noun), set())
+    values = options.get("values")
+    if (verb, noun) in (("add", "statistic"), ("add", "field")) and values is not None and not isinstance(values, (str, os.PathLike)) and np.asarray(values).dtype.kind == "c":
+        if options.get("value_type") not in (None, "complex"):
+            raise InvalidArgumentError(f"values: complex values are of the value type complex, not {options['value_type']!r}")
+        options = dict(options, value_type="complex")
     given = {}
     in_memory = []
     for k, v in options.items():
@@ -279,7 +287,12 @@ def call(verb: str, noun: str, options: dict[str, Any], progress: Callable[[dict
             v = [f"{name}={json.dumps(_plain(x) if isinstance(x, (np.generic, np.ndarray)) else x)}" for name, x in v.items()]
         given[k] = v
     text, raw = _core._command(verb, noun, json.dumps(given, default=_plain), None if progress is None else (lambda line: progress(json.loads(line))), in_memory or None, handle)
-    return Result(json.loads(text), _arrays(raw))
+    result, arrays = json.loads(text), _arrays(raw)
+    if isinstance(result, dict) and result.get("value_type") == "complex" and "values" in arrays:   # a complex statistic read back as complex (its stored [re, im] pairs)
+        v = arrays["values"]
+        if v.ndim and v.shape[-1] == 2 and v.dtype.kind == "f":
+            arrays["values"] = np.ascontiguousarray(v).view(np.complex64 if v.dtype == np.float32 else np.complex128)[..., 0]
+    return Result(result, arrays)
 
 
 def _call_form(verb: str, noun: str, positional: str, options: list[Option]) -> str:
@@ -387,14 +400,14 @@ def verbs() -> dict[str, _Verb]:
 # ---- run ----
 
 def run(pipeline: str, dataset=None, subject: str | None = None, *, from_: float | None = None, to: float | None = None, all: bool = False, replace: bool = False,
-        dry_run: bool = False, preset: str | None = None, subjects: list[str] | None = None, progress: Callable[[dict], None] | None = None,
+        dry_run: bool = False, preset: str | None = None, subjects: list[str] | str | None = None, progress: Callable[[dict], None] | None = None,
         _handle=None, **parameters) -> Result:
     """`nxr-neuro run PIPELINE --dataset D --subject S (--from S --to S | --all) [--<parameter> VALUE ...]`: a pipeline on a subject.
 
     The time range is REQUIRED and the caller's: `from_` and `to` in seconds on the recording's clock (both), or `all=True` (the whole recording, still read one chunk at a
     time); none is refused. The pipeline's parameters are keyword arguments (`nxr_neuro.list.pipelines()` lists each one's meaning, default and unit); `preset` names one of
     its parameter sets (the command line's `--set NAME`). `replace=True` moves another job's outputs of the same names aside (never deleted); `dry_run=True` plans only. A group
-    definition runs over `subjects` (names, in order); its results go into the dataset's template (format 56: the template holds the cohort). `progress` receives each progress line as a dict. `projectors` (the command line's
+    definition runs over `subjects` (names, in order; or one stored group's name), or over the subjects a filter `where` chooses; its results go into the dataset's template (format 56: the template holds the cohort). `progress` receives each progress line as a dict. `projectors` (the command line's
     --projectors) is "active" (the default), "none", or the projectors' names (a list or comma-separated text: exactly those applied, whatever their stored status).
 
     Returns the result: {pipeline, subject, cache ("hit" | "computed"), stored: [{output, name, id, path}], runs, seconds}. Read what was stored with `nxr_neuro.read.<class>`.
@@ -405,7 +418,9 @@ def run(pipeline: str, dataset=None, subject: str | None = None, *, from_: float
                                        f"give {new}= instead of {old}=")
     if dataset is None:
         raise TypeError("nxr_neuro.run needs the dataset: run(pipeline, dataset=..., subject=..., from_=..., to=... | all=True)")
-    group = subjects is not None
+    if isinstance(subjects, (str, os.PathLike)):          # one name: a group stored in the template (or one subject)
+        subjects = [os.fspath(subjects)]
+    group = subjects is not None or (subject is None and isinstance(parameters.get("where"), str))
     if not group and subject is None:
         raise TypeError("nxr_neuro.run needs the subject: run(pipeline, dataset=..., subject=..., from_=..., to=... | all=True)")
     text = _core._run(os.fspath(dataset), subject or "", os.fspath(pipeline), json.dumps(parameters, default=_plain), None if from_ is None else float(from_),

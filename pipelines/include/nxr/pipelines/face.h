@@ -44,7 +44,8 @@ struct RunRequest {
 struct GroupRunRequest {
   std::string pipeline;
   Json parameters = Json::object();
-  std::vector<std::string> subjects;       // the members, by name, in the order of the stack
+  std::vector<std::string> subjects;       // the members, by name, in the order of the stack; or ONE name: a group stored in the template (a set on its `subjects` manifold), its members in order
+  std::optional<std::string> where;        // or a filter on the participants table (a catalogue dataset): the members it resolves to, in the catalogue's order (the filter recorded in the provenance)
   bool replace = false;
   std::string preset;
   bool dry_run = false;

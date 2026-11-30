@@ -4,29 +4,32 @@
 #
 #   rule frequency   a list of bands in Hz (or log10 Hz), named; no default band set: `--bands` is required
 #   rule eigenvalue  spans in the eigenvalue chart (1/m2) or the wavelength chart (mm)
-#   rule wavelength  named scales by wavelength (the named scales of `scales.h`: hemisphere, lobe, region, gyrus)
-#   rule parts       named scales by parts per hemisphere
-#   rule levels      a dyadic grid's levels, each level's Weyl band (needs the grid; was `spatial_bands`)
+#   rule wavelength  spans by wavelength in mm (`--bands '["20-40 mm"]'`), each the eigenvalue span it holds
+#   rule parts       a dyadic grid's levels by parts per hemisphere (`--bands '["parts 16"]'`), each level's Weyl band (needs the grid)
+#   rule levels      every level of a dyadic grid, each level's Weyl band (needs the grid; was `spatial_bands`)
+#
+# The grid of the rules parts and levels is the surface's grid by name (`--grid`, default `<surface> tiles`; a subject carried onto a group tree holds `<surface> group tiles`).
 #
 # The band's span is half open [lo, hi); the code is the band's position in the list, the lookup carries {name, lo, hi, unit, chart}. A transform's bins are NOT a line made here: the Frequency line is the dataset's own
 # (nxr `convert.frequency`, 0.5 Hz steps to 500 Hz), and a transform's output carries its made line as a factor.
 #
 #   nxr-neuro run select_bands --dataset <folder> --subject sub-01 --rule frequency [--bands '["1-2 Hz","2-4 Hz","4-8 Hz"]']
 #   nxr-neuro run select_bands --dataset <folder> --subject sub-01 --rule levels --surface cortex
+#   nxr-neuro run select_bands --dataset <folder> --subject sub-01 --rule parts --surface cortex --grid "cortex group tiles" --bands '["parts 4", "parts 16"]'
 pipeline: select_bands
 version: 1
 description: a band set as spans on the dataset's Frequency or Eigenvalue line, each band a quantity in a chart of the line
 scope: subject
 
 inputs:
-  surface: {manifold: surface, where: {name: $surface}, required: false, hint: "rule levels: the surface whose grid's levels are the bands"}
-  grid:    {selection: ladder, manifold: surface.manifold.0, where: {name: "{surface} tiles"}, required: false, hint: "rule levels: the surface's tiles (`nxr-neuro run select_dyadic_surface` first)"}
+  surface: {manifold: surface, where: {name: $surface}, required: false, hint: "rules parts and levels: the surface whose grid's levels are the bands"}
+  grid:    {selection: ladder, manifold: surface.manifold.0, where: {name: $grid}, required: false, hint: "rules parts and levels: the surface's dyadic grid by name (`nxr-neuro run select_dyadic_surface` first)"}
 
 parameters:
   rule: {default: frequency, meaning: "frequency | eigenvalue | wavelength | parts | levels", unit: "-", choices: [frequency, eigenvalue, wavelength, parts, levels]}
-  surface: {default: null, meaning: "rules wavelength, parts, levels: the surface (its subject owns the spatial band set)", unit: "-"}
-  bands: {default: null, meaning: "the bands as quantities, each half open [lo, hi): Hz (chart linear or log10) for rule frequency, 1/m2 or mm for rule eigenvalue; optionally named {name, band}; required for the rules frequency, eigenvalue (no default band set), e.g. --bands '[\"8-12 Hz\"]'", unit: Hz, chart: linear}
-  scales: {default: null, meaning: "rules wavelength and parts: the named scales (hemisphere, lobe, region, gyrus) or quantities (wavelength 40 mm, parts 16)", unit: mm, chart: wavelength}
+  surface: {default: null, meaning: "rules parts, levels: the surface whose dyadic grid gives the levels", unit: "-"}
+  grid: {default: "{surface} tiles", meaning: "rules parts, levels: the surface's dyadic grid by name (a subject carried onto a group tree holds `{surface} group tiles`)", unit: "-"}
+  bands: {default: null, meaning: "the bands as quantities, each half open [lo, hi): Hz (chart linear or log10) for rule frequency, 1/m2 for rule eigenvalue, mm for rule wavelength, \"parts N\" for rule parts; no default band set (rule levels takes none), e.g. --bands '[\"8-12 Hz\"]'", unit: Hz, chart: linear}
   names: {default: null, meaning: "one name per band, in the order of the bands; none: each band named by its quantity as written", unit: "-"}
   name: {default: "{rule} bands", meaning: "the band set's name", unit: "-"}
 

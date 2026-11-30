@@ -27,7 +27,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 |---|---|---|---|---|---|
 | `measure` | `--measure` | none | - |  | the measure rolled up |
 | `over` | `--over` | none | - |  | the grid the measurement is over, by name in each subject (the same over the group tree's codes); null: the one that holds the measure |
-| `subjects` | `--subjects` | none | - |  | the group's subjects, by name, in order; no default |
+| `subjects` | `--subjects` | none | - |  | the group's subjects, by name, in order, or a stored group by name (`select_subjects`); no default |
 | `name` | `--name` | `{over} {measure} group` | - |  | the rolled measurement's name in the default subject |
 
 ## The chain of nodes
@@ -54,8 +54,8 @@ too, with a parity test between the two.
 The same measurement in EACH member subject (`per_subject`) over the group tree's codes (`select_dyadic_surface` rule transfer), merged code for code by each measure's rule at the measurement's own
 level, and stored in the dataset's template over the same level of ITS OWN group tree on the surface of the same name (`select_dyadic_surface` rule group; for another grid, the template's selection
 of the same name; none, or another member count, refused). A mean
-merges through its weight measure (the registry's `weight`, e.g. area), which each member must hold over the same selection and field. The group is stated by the caller (`--subjects A,B,C`): no
-default. In a catalogue dataset the inputs are read from each member's package and the output written into the dataset's template (format 56: the template holds the cohort). Provenance lists
+merges through its weight measure (the registry's `weight`, e.g. area), which each member must hold over the same selection and field. The group is stated by the caller (`--subjects A,B,C`, or
+a stored group by name: `--subjects NAME`, a set on the template's subjects manifold made by `select_subjects`): no default. In a catalogue dataset the inputs are read from each member's package and the output written into the dataset's template (format 56: the template holds the cohort). Provenance lists
 each member's measurement and content hash; a member changed since makes the result again. A coarser level of the group result (a tile size, the whole) is read through the measurement query's
 roll-up, never stored. Replaces `pyramid reduce`.
 

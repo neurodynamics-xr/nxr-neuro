@@ -57,6 +57,7 @@ Every pipeline `nxr-neuro run <name>` knows, one page each: what it measures, it
 | [`select_kernel_product`](select_kernel_product.md) | the product of two or three stored kernel sets, mixed radix with the first factor fastest (the members a flow measurement is over) |
 | [`select_kernels`](select_kernels.md) | a kernel set on a stored line (a frequency line or a mode axis) - one selection whose members are kernels (anchor, profile, chart, gain) |
 | [`select_product`](select_product.md) | the product of grids and band sets on a product manifold (a box, a grid of cells, or the joint partition), with levels coupled to bands in closed form |
+| [`select_subjects`](select_subjects.md) | a group of subjects as one set on the template's subjects manifold, each subject its own member in the order given |
 | [`select_time_grid`](select_time_grid.md) | the dyadic time grid of a recording's line, one rule family (tiles, band, frames, constant-Q, segments, windows, chunks), with the frame density and the origin as options |
 | [`sensor_bispectrum`](sensor_bispectrum.md) | the bispectrum of the stored chunk spectra in eigenmode coordinates, weighted by the flow's frequency atoms - phase-amplitude coupling and harmonics, with the bicoherence's sums |
 | [`sensor_coils`](sensor_coils.md) | the coil shapes of the picked channels as a surface manifold (Brainstorm's coil display), with the vertex-to-channel and vertex-to-shape maps |

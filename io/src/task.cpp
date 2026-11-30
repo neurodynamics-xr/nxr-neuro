@@ -141,6 +141,42 @@ selection::ElementMembers Subject::element_members(const std::string& selection_
   return selection::read_element_members(*impl_->db, impl_->writer->store(), selection_id);
 }
 
+// the template's SUBJECTS manifold: its fixed place (the layout rule's `subject` folder) and the dictionary that names its elements
+namespace {
+const char* const kSubjectsPath = "subject/subjects";
+std::string names_dictionary_of(const Database& db, const std::string& manifold_id) {
+  const auto m = db.one("SELECT producer_json FROM manifold WHERE id = ?", {V(manifold_id)});
+  if (!m) throw Error(code::no_such_row, "manifold " + manifold_id + ": no such row");
+  const Json p = Json::parse(opt_text(*m, "producer_json").value_or("{}"), nullptr, false);
+  return p.is_object() && p.contains("names") && p["names"].is_string() ? p["names"].get<std::string>() : std::string();
+}
+}  // namespace
+
+std::vector<std::string> Subject::element_names(const std::string& manifold_id) const {
+  const std::string dictionary = names_dictionary_of(*impl_->db, manifold_id);
+  if (dictionary.empty()) throw Error(code::invalid_argument, "manifold " + manifold_id + ": it names no dictionary of its elements");
+  const auto m = impl_->db->one("SELECT n_vertices FROM manifold WHERE id = ?", {V(manifold_id)});
+  std::vector<std::string> out(static_cast<std::size_t>(integer(*m, "n_vertices")));
+  for (const selection::Entry& e : selection::load_lookup(*impl_->db, dictionary))
+    if (e.code >= 0 && e.code < static_cast<std::int64_t>(out.size())) out[static_cast<std::size_t>(e.code)] = e.name;
+  return out;
+}
+
+std::optional<std::vector<std::string>> Subject::group_members(const std::string& name) const {
+  const auto axis = impl_->db->one("SELECT id FROM manifold WHERE subject_id = ? AND path = ?", {V(impl_->id), V(std::string(kSubjectsPath))});
+  if (!axis) return std::nullopt;
+  const auto sel = impl_->db->one("SELECT id FROM selection WHERE subject_id = ? AND manifold_id = ? AND name = ? AND status = 'complete'", {V(impl_->id), V(text(*axis, "id")), V(name)});
+  if (!sel) return std::nullopt;
+  const selection::ElementMembers em = element_members(text(*sel, "id"));
+  const std::vector<std::string> names = element_names(text(*axis, "id"));
+  std::vector<std::string> out;
+  for (const std::int64_t code : em.member_codes) {             // a member's label is the subject's code on the axis
+    if (code < 0 || code >= static_cast<std::int64_t>(names.size())) throw Error(code::invalid_argument, "group " + name + ": a member's code " + std::to_string(code) + " is not on the subjects manifold");
+    out.push_back(names[static_cast<std::size_t>(code)]);
+  }
+  return out;
+}
+
 Json Subject::grid_levels(const std::string& selection_id) const {
   Json out = Json::array();
   auto node = by_id(Cls::selection, selection_id);
@@ -1178,8 +1214,9 @@ std::string Unit::line(const LineOut& l) {
   ms.path = folder_for("line", "", l.folder) + "/" + name;
   ms.type = "line";
   ms.n_vertices = l.n;
-  ms.topology = {"lattice", 1, 1, std::nullopt, {}};
-  const auto lc = lattice_counts({l.n});
+  ms.topology = l.periodic ? TopologySpec{"circle", 1, 1, std::nullopt, {}} : TopologySpec{"lattice", 1, 1, std::nullopt, {}};
+  auto lc = lattice_counts({l.n});
+  if (l.periodic) lc.n_edges = l.n;                                       // a cycle: n points, n edges (the last joins the first)
   if (l.acquisition_id) ms.cols.set("acquisition_id", *l.acquisition_id); else ms.cols.null("acquisition_id");
   if (lc.n_edges) ms.cols.set("n_edges", *lc.n_edges); else ms.cols.null("n_edges");
   if (lc.n_faces) ms.cols.set("n_faces", *lc.n_faces); else ms.cols.null("n_faces");
@@ -1475,6 +1512,55 @@ std::string Unit::dictionary(const DictionaryOut& d) {
   std::int64_t k = 0;
   for (const auto& e : d.entries) db.insert("dictionary_entry", entry_row(id, e, k++));
   return id;
+}
+
+Unit::SubjectCodes Unit::subjects(const std::vector<std::pair<std::string, std::string>>& members) {
+  need_open(open_);
+  SubjectWriter& sub = *impl_->writer;
+  Database& db = *impl_->db;
+  SubjectCodes out;
+  std::int64_t n = 0;
+  if (const auto r = db.one("SELECT id, n_vertices FROM manifold WHERE subject_id = ? AND path = ?", {V(impl_->id), V(std::string(kSubjectsPath))})) {
+    out.manifold_id = text(*r, "id");
+    n = integer(*r, "n_vertices");
+    out.dictionary_id = names_dictionary_of(db, out.manifold_id);
+    if (out.dictionary_id.empty()) throw Error(code::invalid_argument, sub.name() + ": its subjects manifold names no dictionary of its subjects");
+  } else {
+    DictionaryOut d;
+    d.name = "subjects_names";
+    d.description = "the subjects the template names: entry k is the subject of code k on its subjects manifold, in the order first named (appended, never renumbered)";
+    out.dictionary_id = dictionary(d);
+    ManifoldSpec ms;
+    ms.name = "subjects";
+    ms.path = std::string(kSubjectsPath);
+    ms.type = "points";
+    ms.n_vertices = 0;
+    ms.topology = {"none", 0, 1, std::nullopt, {}};                       // points: no cells above rank 0, no geometry, no coordinate system
+    ms.cols.set("comment", "the subjects the template names, one element a subject (no geometry); a group of subjects is a set on it");
+    ms.cols.json("producer_json", Json{{"names", out.dictionary_id}, {"made_by", by_.tool}});
+    out.manifold_id = sub.manifold(std::move(ms));
+  }
+  // each member's code: its entry by name (the dictionary's own rows, by its key), else appended at the end
+  std::vector<DictionaryOut::Entry> added;
+  for (const auto& [name, id] : members) {
+    if (name.empty()) throw Error(code::invalid_argument, "a subject of a group is named");
+    const auto e = db.one("SELECT code FROM dictionary_entry WHERE dictionary_id = ? AND name = ?", {V(out.dictionary_id), V(name)});
+    if (e) { out.codes.push_back(integer(*e, "code")); continue; }
+    bool again = false;
+    for (std::size_t k = 0; k < added.size(); ++k) if (added[k].name == name) { out.codes.push_back(n + static_cast<std::int64_t>(k)); again = true; }
+    if (again) continue;
+    DictionaryOut::Entry x;
+    x.code = n + static_cast<std::int64_t>(added.size());
+    x.name = name;
+    if (!id.empty()) x.params = Json{{"subject_id", id}};
+    out.codes.push_back(x.code);
+    added.push_back(std::move(x));
+  }
+  for (const auto& x : added) db.insert("dictionary_entry", entry_row(out.dictionary_id, x, x.code));
+  if (!added.empty())
+    db.execute("UPDATE manifold SET n_vertices = ?, modified_utc = ?, modified_by = ? WHERE id = ?", {V(n + static_cast<std::int64_t>(added.size())), V(now_utc(false)), V(by_.tool), V(out.manifold_id)});
+  out.appended = static_cast<std::int64_t>(added.size());
+  return out;
 }
 
 void Unit::edit_manifold(const std::string& manifold_id, const std::optional<bool>& primary, const std::optional<std::string>& label, const std::optional<std::string>& description) {

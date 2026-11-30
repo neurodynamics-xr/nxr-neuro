@@ -519,7 +519,7 @@ Definition parse(const Json& written, const std::string& source, const std::stri
   std::vector<std::string> anchors;
   for (const auto& [k, v] : inputs.items()) if (v.value("each", false)) anchors.push_back(k);
   if (anchors.size() > 1) err(where, "inputs: one input runs the pipeline per match (each: true), not " + join(anchors));
-  if (d.scope == "group" && d.per_subject.empty()) err(where, "scope group: at least one input is `per_subject: true` (found in each member subject)");
+  // scope group: the members are the run's; an input `per_subject: true` is found in each member. A group definition with none reads only the members' names (`select_subjects`).
   d.inputs = inputs;
 
   const Json steps = doc.contains("steps") && !doc["steps"].is_null() ? doc["steps"] : Json::object();

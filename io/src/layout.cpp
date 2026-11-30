@@ -29,7 +29,8 @@ std::string role_of(const Database& db, const Row& m) {
   if (name == "clock" || unit == "s") return "time";
   if (starts(name, "eigenvalue")) return "eigen";
   if (unit == "Hz" || starts(name, "hz") || starts(name, "frequency")) return "spectral";
-  return "";
+  if (name == "phase") return "phase";                                    // a phase line: radians, periodic (a cycle)
+  return name.empty() ? "" : "parameter";                                 // any other line: a parameter's values (histogram bins, deciles, planted values), in its own unit
 }
 
 [[noreturn]] void nofolder(const std::string& name, const std::string& type) {
@@ -60,8 +61,10 @@ std::string folder_of(const Database& db, const std::string& manifold_id) {
     if (role == "time") return "time";
     if (role == "spectral") return "frequency";
     if (role == "eigen") return "eigenvalue";
-    throw Error(code::invalid_argument, "line '" + text(*m, "name") + "': neither a time, a frequency nor a spectrum line — no folder in nxr.subject@6.0");
+    if (role == "phase" || role == "parameter") return "line";
+    throw Error(code::invalid_argument, "line '" + text(*m, "name") + "': neither a time, a frequency, a spectrum, a phase nor a parameter line — no folder in nxr.subject@6.0");
   }
+  if (t == "points" && is_null(*m, "geometry_id") && text(*m, "name") == "subjects") return "subject";   // the template's subjects (points with no geometry, one a subject): a group lies beside it
   if (t == "points") return !is_null(*m, "operator") && !text(*m, "operator").empty() ? "eigenvalue" : "sensor";
   if (t == "curve") return "fibre";
   if (t == "graph") return "fibre";                                       // a graph: the fibre network on a surface's tiles, beside the bundles it is made from
@@ -77,7 +80,8 @@ std::string folder_for(const std::string& type, const std::string& name, const s
     if (role == "time") return "time";
     if (role == "spectral") return "frequency";
     if (role == "eigen") return "eigenvalue";
-    throw Error(code::invalid_argument, "line '" + name + "': give its role (time · spectral · eigen)");
+    if (role == "phase" || role == "parameter" || role == "line") return "line";
+    throw Error(code::invalid_argument, "line '" + name + "': give its role (time · spectral · eigen · phase · parameter)");
   }
   if (type == "points") return op && !op->empty() ? "eigenvalue" : "sensor";
   if (type == "curve") return "fibre";

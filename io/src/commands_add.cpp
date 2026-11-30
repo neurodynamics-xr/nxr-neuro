@@ -189,16 +189,43 @@ std::string field_shape_message(const FieldShape& p, const AddFieldRequest& rq, 
 }
 
 // a statistic's values: one axis a --axes entry, then the value type's components; each axis the size of the manifold it runs along
+// (no axis: ONE value of the value type, e.g. a recording's threshold: shape [] for a scalar, [2] for a complex value)
 void check_statistic_rank(const AddStatisticRequest& rq, const std::vector<std::int64_t>& shape, const std::string& what) {
-  if (rq.axes.empty()) throw Refused("name each axis of the values and the manifold it runs along: --axes NAME:MANIFOLD ...");
   const std::vector<std::int64_t> elem = element_shape(rq.value_type);
+  if (rq.axes.empty() && shape.size() != elem.size())
+    throw Refused(what + " is " + shape_text(shape) + ": with no --axes a statistic is ONE " + rq.value_type + " value (" + shape_text(elem) + "); name each axis of the values and what it runs along: --axes NAME:MANIFOLD (or NAME:selection=PICK) ...");
   if (shape.size() != rq.axes.size() + elem.size())
     throw Refused(what + " is " + shape_text(shape) + ": " + std::to_string(rq.axes.size()) + " axes and a " + rq.value_type + " value make " + std::to_string(rq.axes.size() + elem.size()) + " dimensions");
 }
-void check_statistic_axis(const Node& m, const std::string& axis, std::int64_t size, const std::string& what) {
-  const std::string name = axis.substr(0, axis.find(':'));
-  if (m.n_vertices && *m.n_vertices != size)
-    throw Refused(what + " has " + std::to_string(size) + " along axis '" + name + "'; '" + m.name + "' has " + std::to_string(*m.n_vertices) + " elements");
+// an axis along a stored PICK (a selection of type indices: sites, a channel subset), spelled NAME:selection=<name>: its size the picked elements, the axis recording the selection and its
+// manifold. Values over the MEMBERS of a set, a partition, spans or a band set are a measurement over that selection (`add measurements --selection NAME`), never a statistic's axis.
+struct AxisAlong { std::string name, manifold_id; std::optional<std::string> selection_id; std::int64_t size = -1; };
+AxisAlong statistic_axis(const Subject& ts, const std::string& a) {
+  const auto colon = a.find(':');
+  if (colon == std::string::npos || colon == 0 || colon + 1 == a.size()) throw Refused("--axes " + a + ": an axis is NAME:MANIFOLD or NAME:selection=PICK");
+  AxisAlong out;
+  out.name = a.substr(0, colon);
+  const std::string what = a.substr(colon + 1);
+  if (what.rfind("selection=", 0) == 0) {
+    const std::string sel = what.substr(10);
+    const auto s = ts.by_id_or_name(Cls::selection, sel);
+    if (!s) throw Error(code::no_such_row, "the subject holds no selection named '" + sel + "' (--axes " + a + ")");
+    if (s->type != std::optional<std::string>("indices"))
+      throw Refused("--axes " + a + ": '" + sel + "' is a " + s->type.value_or("selection") + ": values over a selection's members are a measurement over it (add measurements --selection " + sel +
+                    "), not a statistic's axis; an axis lies along a manifold or a pick (a selection of type indices)");
+    out.selection_id = s->id;
+    out.manifold_id = s->manifold_id.value_or("");
+    if (s->n_elements) out.size = *s->n_elements;
+    return out;
+  }
+  const Node m = require_manifold(ts, what, "--axes " + a);
+  out.manifold_id = m.id;
+  if (m.n_vertices) out.size = *m.n_vertices;
+  return out;
+}
+void check_statistic_axis(const AxisAlong& ax, std::int64_t size, const std::string& what) {
+  if (ax.size >= 0 && ax.size != size)
+    throw Refused(what + " has " + std::to_string(size) + " along axis '" + ax.name + "'; what it runs along has " + std::to_string(ax.size) + (ax.selection_id ? " picked elements" : " elements"));
 }
 
 // the options the one-shot form of add field | statistic requires (the write in pieces takes fewer: its begin names them once)
@@ -397,10 +424,8 @@ Json statistic_declaration(const std::string& text) {
 CommandResult add_statistic(const AddStatisticRequest& rq, const Progress& progress) {
   if (rq.piece.active()) return pieces::statistic(rq, progress);
   need_options({{"--subject", rq.subject}, {"--name", rq.name}, {"--measure", rq.measure}, {"--method", rq.method}}, rq.values, "add statistic");
-  if (rq.axes.empty()) throw Refused("the following arguments are required: --axes");
   const Values v = values_of(rq.values, "--values");
   need_real(v, "--values", rq.values);
-  if (rq.axes.empty()) throw Refused("name each axis of the values and the manifold it runs along: --axes NAME:MANIFOLD ...");
   check_statistic_rank(rq, v.shape, "--values " + file_name(rq.values));
   Json inputs = Json{{"values", file_name(rq.values)}};
   Json maker = maker_producer(rq.producer);
@@ -420,12 +445,12 @@ CommandResult add_statistic(const AddStatisticRequest& rq, const Progress& progr
     st.description = rq.description;
     st.axes = Json::array();
     for (std::size_t i = 0; i < rq.axes.size(); ++i) {
-      const std::string& a = rq.axes[i];
-      const auto colon = a.find(':');
-      if (colon == std::string::npos || colon == 0 || colon + 1 == a.size()) throw Refused("--axes " + a + ": an axis is NAME:MANIFOLD");
-      const Node m = require_manifold(ts, a.substr(colon + 1), "--axes " + a);
-      check_statistic_axis(m, a, v.shape[i], "--values " + file_name(rq.values));
-      st.axes.push_back(Json{{"name", a.substr(0, colon)}, {"size", v.shape[i]}, {"manifold_id", m.id}});
+      const AxisAlong ax = statistic_axis(ts, rq.axes[i]);
+      check_statistic_axis(ax, v.shape[i], "--values " + file_name(rq.values));
+      Json one = Json{{"name", ax.name}, {"size", v.shape[i]}};
+      if (ax.selection_id) one["selection_id"] = *ax.selection_id;   // along a pick: the picked elements, in its order (the pick names its manifold)
+      else one["manifold_id"] = ax.manifold_id;
+      st.axes.push_back(std::move(one));
     }
     if (rq.of_field) {
       const auto f = ts.by_id_or_name(Cls::field, *rq.of_field);
@@ -754,8 +779,8 @@ CommandResult add_line(const AddLineRequest& rq, const Progress& progress) {
   Json inputs = Json::object();
   if (rq.coordinates) {   // a line whose points are not evenly spaced: its coordinates, and a code a point
     if (rq.n || rq.spacing || rq.origin) throw Refused("--coordinates gives every point: leave out --n, --spacing and --origin");
-    if (rq.dimension != "eigenvalue" && rq.dimension.rfind("eigenvalue:", 0) != 0)
-      throw Refused("--coordinates stores a line whose points are not evenly spaced under the dimension it runs along: --dimension eigenvalue (an operator's spectrum), the one the layout places (a time or frequency line is evenly spaced: --n and --spacing)");
+    if (rq.dimension == "time" || rq.dimension == "frequency" || rq.dimension == "phase")
+      throw Refused("--coordinates stores a line whose points are not evenly spaced (an operator's spectrum: --dimension eigenvalue; a parameter's values: --dimension NAME); a " + rq.dimension + " line is evenly spaced: --n and --spacing");
     coordinates = values_of(*rq.coordinates, "--coordinates");
     need_real(coordinates, "--coordinates", *rq.coordinates);
     if (coordinates.shape.size() != 1 || coordinates.shape[0] < 1) throw Refused("--coordinates " + file_name(*rq.coordinates) + " is " + shape_text(coordinates.shape) + ": one coordinate a point [n]");
@@ -775,6 +800,12 @@ CommandResult add_line(const AddLineRequest& rq, const Progress& progress) {
     if (*rq.n < 1) throw Refused("--n: a line has at least one point");
     if (!(*rq.spacing > 0) || !std::isfinite(*rq.spacing)) throw Refused("--spacing: a positive number (the line's step, in --unit)");
     if (rq.dimension == "time" && rq.unit != "s") throw Refused("a time line is in seconds (--unit s), the clock every recording is read on");
+    if (rq.dimension == "phase") {                                         // a PHASE line: radians over one cycle [0, 2 pi), periodic (its last point joins the first)
+      if (rq.unit != "rad") throw Refused("a phase line is in radians (--unit rad)");
+      const double origin = rq.origin.value_or(0), span = static_cast<double>(*rq.n) * *rq.spacing;
+      if (origin < 0 || origin >= 2 * M_PI || std::abs(span - 2 * M_PI) > 1e-9 * 2 * M_PI)
+        throw Refused("a phase line covers one cycle [0, 2 pi): --n times --spacing is 2 pi (" + std::to_string(span) + " given) and --origin lies in [0, 2 pi)");
+    }
   }
   return in_unit(rq.dataset, rq.subject, author_of(rq), producer_of("add line", rq.created_by, inputs, std::nullopt), progress, [&](const Subject& ts, Unit& u) {
     LineOut l;
@@ -784,9 +815,10 @@ CommandResult add_line(const AddLineRequest& rq, const Progress& progress) {
     l.origin = rq.origin.value_or(0);
     l.unit = rq.unit;
     l.dimension = rq.dimension;
-    if (rq.coordinates) { l.coordinates = coordinates.f64; l.kinds = kinds.i32; l.n = static_cast<std::int64_t>(l.coordinates.size()); l.folder = "eigen"; l.cs_key = rq.dimension; }
+    const bool eigen = rq.dimension == "eigenvalue" || rq.dimension.rfind("eigenvalue:", 0) == 0;
+    if (rq.coordinates) { l.coordinates = coordinates.f64; l.kinds = kinds.i32; l.n = static_cast<std::int64_t>(l.coordinates.size()); l.folder = eigen ? "eigen" : "line"; l.cs_key = rq.dimension; }
     else if (rq.dimension == "time") { l.folder = "time"; l.cs_key = "clock"; }
-    else if (rq.dimension != "frequency") { l.folder = "line"; l.cs_key = rq.dimension; }
+    else if (rq.dimension != "frequency") { l.folder = rq.dimension == "phase" ? "phase" : "line"; l.cs_key = rq.dimension; l.periodic = rq.dimension == "phase"; }
     std::string moved;
     if (const auto have = ts.by_id_or_name(Cls::manifold, rq.name)) {
       if (!rq.replace) throw Error(code::already_exists, "the subject already holds a manifold named '" + rq.name + "': pass --replace to move it aside");
@@ -853,12 +885,7 @@ void plan_statistic(const AddStatisticRequest& rq, const std::vector<std::int64_
   Lease lease = open_reader(rq.dataset, rq.subject, progress);
   SubjectWriter sub = SubjectWriter::open(*lease, rq.subject);
   const Subject ts = Subject::of(sub);
-  for (std::size_t i = 0; i < rq.axes.size(); ++i) {
-    const std::string& a = rq.axes[i];
-    const auto colon = a.find(':');
-    if (colon == std::string::npos || colon == 0 || colon + 1 == a.size()) throw Refused("--axes " + a + ": an axis is NAME:MANIFOLD");
-    check_statistic_axis(require_manifold(ts, a.substr(colon + 1), "--axes " + a), a, shape[i], "--shape " + shape_text(shape));
-  }
+  for (std::size_t i = 0; i < rq.axes.size(); ++i) check_statistic_axis(statistic_axis(ts, rq.axes[i]), shape[i], "--shape " + shape_text(shape));
   if (ts.by_id_or_name(Cls::statistic, rq.name) && !rq.replace) throw Error(code::already_exists, "the subject already holds a statistic named '" + rq.name + "': pass --replace to move it aside");
   if (rq.of_field && !ts.by_id_or_name(Cls::field, *rq.of_field)) throw Error(code::no_such_row, "the subject holds no field named '" + *rq.of_field + "' (--of-field)");
   if (rq.partition && !ts.by_id_or_name(Cls::selection, *rq.partition)) throw Error(code::no_such_row, "the subject holds no selection named '" + *rq.partition + "' (--partition)");

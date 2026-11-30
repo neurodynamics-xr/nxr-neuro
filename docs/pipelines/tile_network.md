@@ -41,7 +41,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`meeg.fiber_ends`](../nodes.md) | fibers=fibers | points_per_fiber=$points_per_fiber | end_points |
+| before | [`meeg.fiber_ends`](../nodes.md) | fibers=fibers | points_per_fiber=$points_per_fiber, precision=float64 | end_points |
 | before | [`meeg.nearest_vertex`](../nodes.md) | points=end_points, positions=surface |  | end_vertex, end_distance |
 | before | [`meeg.end_gate`](../nodes.md) | end_distance=end_distance | max_end_distance_mm=$max_end_distance | keep |
 | before | [`meeg.fiber_lengths`](../nodes.md) | fibers=fibers | points_per_fiber=$points_per_fiber | lengths |

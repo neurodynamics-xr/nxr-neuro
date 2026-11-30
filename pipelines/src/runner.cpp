@@ -1148,7 +1148,9 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
     }
   }
   key.input = Json{{"inputs", ids}, {"span", span_json}};
-  if (group) {                                                              // a member changed since (re-run, re-imported) has another content hash: the group result is made again, never reused stale
+  // a member changed since (re-run, re-imported) has another content hash: a group result made from the members' data is made again, never reused stale. A run that reads none of the
+  // members' data (a group of subjects: their names only) is of their names: its key holds no member state, and the hashes are in its provenance
+  if (group && !group->ids.empty()) {
     Json states = Json::object();
     for (std::size_t i = 0; i < group->subjects.size(); ++i) if (i < group->content_hashes.size() && !group->content_hashes[i].empty()) states[group->subjects[i]] = group->content_hashes[i];
     if (!states.empty()) key.input["member_states"] = states;
@@ -1370,6 +1372,12 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
           Json sp = Json::array();
           for (const auto& m : bound.spans(text(row, "id"))) sp.push_back(Json::array({m.first, m.second}));
           a.meta["spans"] = sp;
+          if (const auto dictionary = nxr::io::opt_text(row, "dictionary_id"); dictionary && !dictionary->empty()) {   // each member's name (a band set's: delta, theta, ...), member k the code k
+            const std::map<std::int64_t, std::string> names = nxr::io::selection::lookup_names(sub.db(), *dictionary);
+            Json member_names = Json::array();
+            for (std::size_t k = 0; k < sp.size(); ++k) { const auto it = names.find(static_cast<std::int64_t>(k)); member_names.push_back(it == names.end() ? std::to_string(k) : it->second); }
+            a.meta["member_names"] = member_names;
+          }
         }
         if (!nxr::io::is_null(row, "n_members")) a.meta["n_members"] = nxr::io::integer(row, "n_members");
         a.meta["member_of_id"] = nxr::io::opt_text(row, "member_of_id").value_or("");
@@ -1541,6 +1549,12 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
         a.rows = static_cast<std::int64_t>(a.data.size() / 3); a.cols = 3;
         a.meta["name"] = bundle; a.meta["id"] = text(row, "id"); a.meta["points_per_fiber"] = nP; a.meta["stored_precision"] = stored;
         a.meta["precision"] = stored;                                      // the nodes compute in the points' own precision and refuse a mix (no widening: the values are held as double only to carry them)
+        constants[name] = std::move(a);
+      } else if (v.cls == "manifold" && text(row, "type") == "points" && nxr::io::is_null(row, "geometry_id") && !n.spec->applies_projectors) {   // points with no geometry (the template's subjects): their names
+        nxr::graph::Array a;
+        a.rows = nxr::io::integer(row, "n_vertices"); a.cols = 0;
+        a.meta["name"] = text(row, "name"); a.meta["id"] = text(row, "id");
+        a.meta["names"] = nxr::io::task::Subject::of(sub).element_names(text(row, "id"));
         constants[name] = std::move(a);
       } else if (v.cls == "manifold" && text(row, "type") == "points" && n.spec->applies_projectors) {   // the projector step: the channels' count and the projectors the run
         // chose (--projectors), handed as data; no sensor geometry (the node composes projectors, it reads no position, and a channels manifold may have none)
@@ -1794,6 +1808,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
                           {"content_hash", i < group->content_hashes.size() ? group->content_hashes[i] : std::string()}, {"inputs", in}});
     }
     producer["group"] = Json{{"subjects", group->subjects}, {"inputs", members}, {"members", each}};
+    if (!group->chosen.is_null()) producer["group"]["chosen"] = group->chosen;   // how the members were chosen: a list, a filter (its text and language version), or a stored group
   }
   for (const auto& [k, a] : constants)                                       // an operator matched to the recording's channels by name: the mapping, in the provenance
     if (a.meta.contains("channels_matched") && P.found.count(k) && P.found.at(k).cls == "operator") producer["channels_by_name"][k] = a.meta["channels_matched"];
@@ -2317,12 +2332,19 @@ GroupInputs stack_members(const std::vector<GroupMember>& members, const std::ve
 }  // namespace
 
 std::vector<Json> run_group(nxr::io::DatasetWriter& group_ds, nxr::io::SubjectWriter& group_sub, const std::vector<GroupMember>& members, const Definition& d, const Json& set, const RunOptions& opt, bool dry_run,
-                            const std::function<void(const Json&)>& progress) {
+                            const std::function<void(const Json&)>& progress, const Json& chosen) {
   if (d.outputs.empty()) refuse("run " + d.name + ": the definition stores nothing (its steps end in sink nodes): compile it instead; run has nothing to store");
   if (d.scope != "group") refuse(d.name + ": a group run takes a definition of scope group (this one is scope " + d.scope + ")");
   if (members.empty()) refuse(d.name + ": a group run states its subjects (--subjects A,B,C, or a stored group selection by name): there is no default");
   for (const auto& m : members) if (!m.sub || !m.ds) refuse(d.name + ": member '" + m.name + "' is not open");
   const Json base = parameters_of(d, set, opt.preset);
+  if (!dry_run) {                                                           // the template names its subjects: the members on its `subjects` manifold, appended when new (codes never change)
+    std::vector<std::pair<std::string, std::string>> named;
+    for (const auto& m : members) named.emplace_back(m.name, m.subject_id);
+    nxr::io::task::Unit u = nxr::io::task::Subject::of(group_sub).unit(nxr::io::task::By{opt.requested_by.empty() ? std::string("nxr-neuro") : opt.requested_by, {}});
+    (void)u.subjects(named);
+    u.commit();
+  }
   std::vector<Json> out;
   for (const Json& each : plan_parameter_sets(d, base)) {
     const Json params = resolve_origins(d, each, group_sub.db(), group_sub.id());
@@ -2410,7 +2432,8 @@ std::vector<Json> run_group(nxr::io::DatasetWriter& group_ds, nxr::io::SubjectWr
         out.push_back(std::move(r));
         continue;
       }
-      const GroupInputs g = stack_members(members, found, e.per_subject, params, d.name);
+      GroupInputs g = stack_members(members, found, e.per_subject, params, d.name);
+      g.chosen = chosen;
       for (const auto& [k, tv] : over_template) {                           // the template's selection holds the members' codes: as many members
         if (nxr::io::is_null(*tv.row, "n_members")) continue;
         const std::int64_t held = nxr::io::integer(*tv.row, "n_members"), stacked = g.stacked.at(k).meta.value("members", std::int64_t(-1));
