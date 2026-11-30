@@ -888,7 +888,8 @@ StepSpec roll_up_node() {
     const Json& p = std::any_cast<const Json&>(st);
     const Array& g = ins.at("x");
     nm::Request req;
-    for (const auto& m : g.meta.value("measures", Json::array())) req.measures.push_back(m.value("measure", std::string()));
+    for (const auto& m : g.meta.value("measures", Json::array()))          // a measure by name (a group run's members, runner.cpp) or a record {measure, ...}
+      req.measures.push_back(m.is_string() ? m.get<std::string>() : m.value("measure", std::string()));
     if (p["measures"].is_array()) {                                          // the measures wanted: each must be one of x's
       std::vector<std::string> want;
       for (const auto& m : p["measures"]) {
