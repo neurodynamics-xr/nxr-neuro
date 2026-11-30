@@ -37,10 +37,12 @@ double quantileLinear(std::vector<double> v, double q) {          // numpy.perce
   const std::size_t hi = std::min(lo + 1, v.size() - 1);
   return v[lo] + (at - static_cast<double>(lo)) * (v[hi] - v[lo]);
 }
-double median(std::vector<double> v) {
-  std::sort(v.begin(), v.end());
+double median(std::vector<double> v) {   // the middle by selection (linear), not a full sort: the same value
   const std::size_t n = v.size();
-  return n % 2 ? v[n / 2] : 0.5 * (v[n / 2 - 1] + v[n / 2]);
+  std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(n / 2), v.end());
+  const double hi = v[n / 2];
+  if (n % 2) return hi;
+  return 0.5 * (*std::max_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(n / 2)) + hi);
 }
 }  // namespace
 
@@ -92,7 +94,19 @@ std::uint32_t NumpyGenerator::nextUint32() {
 
 double NumpyGenerator::random() { return static_cast<double>(nextRaw() >> 11) * (1.0 / 9007199254740992.0); }
 
+std::vector<std::int8_t> drawSigns(NumpyGenerator& generator, std::int64_t patterns, std::int64_t cells, std::int64_t cellsPerFlip) {
+  if (patterns < 1 || cellsPerFlip < 1 || cells < 1) bad("drawSigns: at least one pattern, one cell and one cell per flip");
+  const std::int64_t groups = (cells + cellsPerFlip - 1) / cellsPerFlip;
+  std::vector<std::int8_t> s(static_cast<std::size_t>(patterns * groups));
+  for (auto& x : s) x = generator.random() < 0.5 ? -1 : 1;
+  return s;
+}
 SignFlipConsistency signFlipConsistency(const Eigen::MatrixXd& values, int components, std::int64_t patterns, NumpyGenerator& generator, std::int64_t cellsPerFlip) {
+  if (values.rows() < 1) bad("signFlipConsistency: no cell");
+  if (patterns < 1 || cellsPerFlip < 1) bad("signFlipConsistency: at least one pattern and one cell per flip");
+  return signFlipConsistency(values, components, patterns, drawSigns(generator, patterns, values.rows(), cellsPerFlip), cellsPerFlip);
+}
+SignFlipConsistency signFlipConsistency(const Eigen::MatrixXd& values, int components, std::int64_t patterns, const std::vector<std::int8_t>& drawn, std::int64_t cellsPerFlip) {
   const Eigen::Index cells = values.rows();
   if (cells < 1) bad("signFlipConsistency: no cell");
   if (components < 1 || values.cols() % components != 0) bad("signFlipConsistency: the columns are not elements x components");
@@ -112,6 +126,7 @@ SignFlipConsistency signFlipConsistency(const Eigen::MatrixXd& values, int compo
   SignFlipConsistency out;
   out.cells = cells; out.patterns = patterns;
   out.groups = (cells + cellsPerFlip - 1) / cellsPerFlip;
+  if (static_cast<std::int64_t>(drawn.size()) != patterns * out.groups) bad("signFlipConsistency: the signs drawn are not patterns x groups");
   out.consistency = resultant(unit.colwise().sum());
   // the groups' sums, so a pattern is one product over the groups
   Eigen::MatrixXd groupSums = Eigen::MatrixXd::Zero(out.groups, unit.cols());
@@ -119,20 +134,35 @@ SignFlipConsistency signFlipConsistency(const Eigen::MatrixXd& values, int compo
   Eigen::VectorXd exceed = Eigen::VectorXd::Zero(elements);
   std::vector<double> maxima, medians;
   maxima.reserve(static_cast<std::size_t>(patterns)); medians.reserve(static_cast<std::size_t>(patterns));
-  Eigen::RowVectorXd signs(out.groups);
-  for (std::int64_t k = 0; k < patterns; ++k) {
-    for (Eigen::Index g = 0; g < out.groups; ++g) signs(g) = generator.random() < 0.5 ? -1.0 : 1.0;
-    const Eigen::VectorXd r = resultant(signs * groupSums);
-    for (Eigen::Index e = 0; e < elements; ++e) if (r(e) >= out.consistency(e)) exceed(e) += 1;
-    maxima.push_back(r.maxCoeff());
-    medians.push_back(median(std::vector<double>(r.data(), r.data() + r.size())));
+  // THE PATTERNS IN BLOCKS: a block's signs drawn in the generator's order (pattern by pattern, group by group, as one at a time drew them), then ONE product
+  // signs [block x groups] x groupSums [groups x columns] for the whole block, never a vector-matrix product a pattern
+  const std::int64_t block = std::min<std::int64_t>(patterns, 256);
+  Eigen::MatrixXd signs(block, out.groups);
+  std::vector<double> r(static_cast<std::size_t>(elements));
+  for (std::int64_t k0 = 0; k0 < patterns; k0 += block) {
+    const std::int64_t nk = std::min(block, patterns - k0);
+    for (std::int64_t k = 0; k < nk; ++k)
+      for (Eigen::Index g = 0; g < out.groups; ++g) signs(k, g) = drawn[static_cast<std::size_t>((k0 + k) * out.groups + g)];
+    const Eigen::MatrixXd sums = signs.topRows(nk) * groupSums;                // [patterns of the block x columns]
+    for (std::int64_t k = 0; k < nk; ++k) {
+      double top = -1;
+      for (Eigen::Index e = 0; e < elements; ++e) {
+        const double v = sums.row(k).segment(e * components, components).norm() / static_cast<double>(cells);
+        r[static_cast<std::size_t>(e)] = v;
+        if (v >= out.consistency(e)) exceed(e) += 1;
+        top = std::max(top, v);
+      }
+      maxima.push_back(top);
+      medians.push_back(median(r));
+    }
   }
   const double denominator = static_cast<double>(patterns + 1);
   out.p = (exceed.array() + 1.0) / denominator;
   out.familywiseP.resize(elements);
+  std::vector<double> sortedMaxima = maxima;                                   // the family-wise count by a search of the sorted maxima, not a pass over all of them an element
+  std::sort(sortedMaxima.begin(), sortedMaxima.end());
   for (Eigen::Index e = 0; e < elements; ++e) {
-    double n = 0;
-    for (const double m : maxima) if (m >= out.consistency(e)) n += 1;
+    const double n = static_cast<double>(sortedMaxima.end() - std::lower_bound(sortedMaxima.begin(), sortedMaxima.end(), out.consistency(e)));   // maxima >= the element's
     out.familywiseP(e) = (n + 1.0) / denominator;
   }
   out.threshold = quantileLinear(maxima, 0.95);
