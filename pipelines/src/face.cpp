@@ -396,13 +396,13 @@ Json measurement_query(const fs::path& dataset, const std::string& subject, cons
   c.where = "compute";
   Json r;
   try { r = measurement_query_once(dataset, subject, c); } catch (const Error& e) { if (e.code() != code::no_such_row) throw; return out; }
-  if (!r.contains("rows") && r.contains("values") && r["values"]["shape"].size() == 2 && r["values"]["shape"][0] == 1) {
+  if (!(r.contains("rows") && r["rows"].is_array()) && r.contains("values") && r["values"]["shape"].size() == 2 && r["values"]["shape"][0] == 1) {   // (compute's `rows` is a count)
     Json rows = Json::array();
     const Json& data = r["values"]["data"];
     for (std::size_t k = 0; k < data.size(); ++k) rows.push_back(Json{{"code", static_cast<std::int64_t>(k)}, {"value", data[k]}});
     r["rows"] = rows;
   }
-  if (r.contains("rows")) {                                                // io's form: a member without a finite value has no row (as a NaN wrote none)
+  if (r.contains("rows") && r["rows"].is_array()) {                       // io's form: a member without a finite value has no row (as a NaN wrote none)
     Json kept = Json::array();
     for (const auto& row : r["rows"]) if (row.contains("value") && row["value"].is_number() && std::isfinite(row["value"].get<double>())) kept.push_back(row);
     r["rows"] = kept;
