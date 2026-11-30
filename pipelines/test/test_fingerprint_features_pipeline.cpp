@@ -198,7 +198,7 @@ void run_subject(DatasetWriter& ds, const std::string& name) {
   const char* stems[2] = {"fp_A", "fp_B"};
   for (const Band& b : kBands) {
     for (const char* r : {"rest", "emptyroom"})
-      g::run(ds, sub, g::load("bandpass"), Json{{"recording", r}, {"lower", b.lo}, {"upper", b.hi}, {"design", "brainstorm_2018"}, {"remove_mean", false}, {"name", std::string(r) + "_" + b.name}}, span(std::nullopt, std::nullopt));
+      g::run(ds, sub, g::load("bandpass"), Json{{"domain", "time"}, {"recording", r}, {"lower", b.lo}, {"upper", b.hi}, {"design", "brainstorm_2018"}, {"remove_mean", false}, {"name", std::string(r) + "_" + b.name}}, span(std::nullopt, std::nullopt));
     g::run(ds, sub, g::load("noisecov"), Json{{"recording", "rest_" + b.name}, {"divisor", "samples_minus_one"}, {"name", "rest_" + b.name + "_data_cov"}}, span(std::nullopt, std::nullopt));
     g::run(ds, sub, g::load("noisecov"), Json{{"recording", "emptyroom_" + b.name}, {"divisor", "samples_minus_one"}, {"name", "emptyroom_" + b.name + "_noise_cov"}}, span(std::nullopt, std::nullopt));
     g::run(ds, sub, g::load("lcmv"), Json{{"data_cov", "rest_" + b.name + "_data_cov"}, {"noise_cov", "emptyroom_" + b.name + "_noise_cov"}, {"name", "lcmv_" + b.name}}, span(std::nullopt, std::nullopt));

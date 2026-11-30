@@ -25,7 +25,7 @@ inline FilterComputeResult filter_compute(nxr::io::DatasetWriter& ds, nxr::io::S
   using nxr::signal::filters::Kind;
   const Kind k = o.filter.kind;
   const std::string def = k == Kind::Lowpass ? "lowpass" : k == Kind::Highpass ? "highpass" : k == Kind::Bandpass ? "bandpass" : k == Kind::Bandstop ? "bandstop" : "notch";
-  nxr::io::Json set = nxr::io::Json{{"recording", o.recording}};
+  nxr::io::Json set = nxr::io::Json{{"recording", o.recording}, {"domain", "time"}};   // the filter applied to the samples, written as a recording
   if (!o.name.empty()) set["name"] = o.name;
   if (k == Kind::Lowpass || k == Kind::Bandpass || k == Kind::Bandstop) set["upper"] = o.filter.upperEdge;
   if (k == Kind::Highpass || k == Kind::Bandpass || k == Kind::Bandstop) set["lower"] = o.filter.lowerEdge;

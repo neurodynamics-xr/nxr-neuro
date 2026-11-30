@@ -200,7 +200,7 @@ int main() {
 #ifdef NXR_TEST_CLI
   {
     const std::string cli = NXR_TEST_CLI, d = (root / "demo").string(), log = (root / "cli.log").string();
-    const std::string common = " --dataset " + d + " --subject S1 --recording rest --all";
+    const std::string common = " --dataset " + d + " --subject S1 --recording rest --all --domain time";   // the filter applied to the samples, written as a recording
     // the channel means a FIR filter removes were measured by the runs above (the preset channel_span_mean), as the definition's hint says
     CHECK_EQ(std::system((cli + " run highpass" + common + " --lower 5 > " + log + " 2>&1").c_str()), 0);
     CHECK_EQ(std::system((cli + " run highpass" + common + " --lower 5 >> " + log).c_str()), 0);   // a hit

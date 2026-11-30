@@ -9,6 +9,8 @@
 //   meeg.region_pca_basis  array       kernel (fixed) + the span's covariance + partition + source surface  ->  basis (each region's component and peak source as channel weights)
 //   meeg.region_pca        accumulate  x + basis  ->  map (regions x channels), channels: each component signed by the span's extremes (the offsets in its provenance)
 #include "nxr/pipelines/meeg_steps.h"
+
+#include <tuple>
 #include "nxr/pipelines/select_nodes.h"
 #include "nxr/selection/selection.h"
 
@@ -1214,6 +1216,75 @@ ng::NodeSpec filter_apply() {
 }
 
 
+// ── signal.filter_gain ──────────────────────────────────────────────────────────────────────────────────────────
+// A FILTER IN THE FREQUENCY DOMAIN, STORED AS ITS GAIN (2026-11-29: filters default to the frequency domain; the gain stored, applied on read): the zero-phase gain of the
+// design signal.filter applies in time (the same options, the same design), evaluated on the bins of a stored chunk FFT (the pipeline rfft): FIR, the delay-compensated
+// response H(f) (real); IIR forward-backward, |H(f)|^2. A reader multiplies the stored bins by it and inverts (bandSignal). Nothing of the FFT's values is read: only its
+// producer (rate, transform, first bin) and shape (the input is `read: shape`).
+// The chunk's transform is circular over its own samples and its overlap on each side, so the design's look-behind and look-ahead must fit inside the overlap: refused otherwise.
+ng::NodeSpec filter_gain() {
+  ng::NodeSpec n;
+  n.name = "signal.filter_gain";
+  n.kind = ng::Kind::array;
+  n.inputs = {{"spectra", "a stored chunk FFT (the pipeline rfft), its shape and producer only (`read: shape`)", false}};
+  n.outputs = {{"gain", "the filter's zero-phase gain on the stored FFT's bins [bins] (real)", false}};
+  n.parameters = filter_parameters();
+  n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64, "the design's response evaluated in double, once a run");
+  n.matches = "the frequency response of signal.filter's design (compute nxr::signal::filters::Design::response), on the rfft's frequency line";
+  n.description = "a zero-phase filter (lowpass, highpass, bandpass, bandstop, notch) as its gain on the bins of the stored chunk FFT, applied on read";
+  n.plan = [](const ng::Types& in, const Json&) {
+    if (!in.count("spectra")) ng::refuse("signal.filter_gain: spectra is not given");
+    ng::Planned out;
+    ng::PortType t;
+    t.cls = ng::PortClass::constant;
+    t.facts["cls"] = "statistic";
+    out.out["gain"] = t;
+    return out;
+  };
+  n.prepare = [](const ng::Types&, const ng::Arrays& c, const Json& p, ng::Shared&) {
+    const auto it = c.find("spectra");
+    if (it == c.end() || it->second.meta.value("placeholder", false)) ng::refuse("signal.filter_gain: spectra was not handed over");
+    const Json& m = it->second.meta;
+    const Json pr = m.value("producer", Json::object());
+    const std::vector<std::int64_t> shape = m.value("shape", std::vector<std::int64_t>());
+    for (const char* k : {"sfreq", "transform_samples", "first_bin", "overlap_samples"})
+      if (!pr.contains(k)) ng::refuse(std::string("signal.filter_gain: the stored chunk FFT does not record ") + k + " (the pipeline rfft)");
+    if (shape.size() != 4 || shape[3] != 2) ng::refuse("signal.filter_gain: spectra are not [chunks x bins x channels x 2] (the pipeline rfft)");
+    const double fs = pr["sfreq"].get<double>();
+    nxr::signal::filters::Design d;
+    try { d = nxr::signal::filters::design(filter_options(p, fs)); } catch (const std::invalid_argument& e) { ng::refuse(std::string("signal.filter_gain: ") + e.what()); }
+    const std::int64_t overlap = pr["overlap_samples"].get<std::int64_t>(), reach = static_cast<std::int64_t>(std::max(d.lookBehind, d.lookAhead));
+    if (reach > overlap)
+      ng::refuse("signal.filter_gain: the design reaches " + std::to_string(reach) + " samples on each side, more than the stored FFT's overlap of " + std::to_string(overlap) +
+                 " (its circular transform would wrap into the chunk's own samples): store the FFT with a larger overlap, or use domain: time");
+    return std::any(std::make_tuple(d, pr, shape[1], m.value("name", std::string())));
+  };
+  n.run = [](const std::any& prepared, const ng::Arrays&) {
+    const auto& [d, pr, B, served] = std::any_cast<const std::tuple<nxr::signal::filters::Design, Json, std::int64_t, std::string>&>(prepared);
+    const double fs = pr["sfreq"].get<double>(), N = pr["transform_samples"].get<double>(), df = fs / N;
+    const std::int64_t first = pr["first_bin"].get<std::int64_t>();
+    ng::Array g;
+    g.rows = B; g.cols = 1;
+    g.data.resize(static_cast<std::size_t>(B));
+    Json members = Json::array();
+    for (std::int64_t k = 0; k < B; ++k) { g.data[static_cast<std::size_t>(k)] = d.response(static_cast<double>(first + k) * df, fs).real(); members.push_back(first + k); }
+    Json producer = Json{{"sfreq", fs}, {"transform_samples", pr["transform_samples"]}, {"overlap_samples", pr["overlap_samples"]}, {"first_bin", first}, {"bins", B},
+                         {"method", d.method == nxr::signal::filters::Method::Fir ? "fir" : "iir"}, {"look_behind", d.lookBehind}, {"look_ahead", d.lookAhead},
+                         {"gain", d.method == nxr::signal::filters::Method::Fir ? "the FIR's delay-compensated response H(f) (zero phase)" : "the forward-backward IIR's |H(f)|^2 (zero phase)"},
+                         {"served_from", Json{{"spectra", served}}}};
+    g.meta["shape"] = Json::array({B});
+    g.meta["producer"] = producer;
+    g.meta["describe"] = Json{{"measure", "filter_gain"}, {"method", "filter_gain"}, {"label", "filter_gain"}, {"precision", "float64"}, {"value_type", "scalar"}, {"shape", g.meta["shape"]}, {"unit", "-"},
+                              {"axes", Json::array({Json{{"name", "frequency"}, {"size", B}, {"members", members},
+                                                         {"line", Json{{"spacing", df}, {"origin", static_cast<double>(first) * df}, {"unit", "Hz"}, {"dimension", "frequency"}, {"fft", Json{{"n", pr["transform_samples"]}, {"fs", fs}}}}}}})},
+                              {"producer", producer},
+                              {"description", "a zero-phase filter's gain on the stored chunk FFT's bins: multiply the bins and invert to filter (applied on read)"}};
+    return ng::Arrays{{"gain", std::move(g)}};
+  };
+  return n;
+}
+
+
 // ── hodge.weights ───────────────────────────────────────────────────────────────────────────────────────────────
 // THE FUSED HODGE-DIRAC WEIGHTS B [2K x channels] (nxr.inverse.fused fused_weights; nxr-compute hodgeWeights): a free kernel carried onto the package's glued surface, then each
 // mode's coefficients a (normal-current, rows 0..K) and b (flow: an exact mode's divergence potential, a coexact mode's stream function, rows K..2K) as linear maps of the
@@ -2005,7 +2076,7 @@ ng::NodeSpec region_pca() {
 
 void register_meeg_nodes() {
   ng::Registry& r = ng::registry();
-  for (ng::NodeSpec n : {noise_covariance(), minimum_norm(), spherical_head_model(), analytic_bands(), phase_gradient(), filter_apply(), hodge_weights(), speed_spectrum(),
+  for (ng::NodeSpec n : {noise_covariance(), minimum_norm(), spherical_head_model(), analytic_bands(), phase_gradient(), filter_apply(), filter_gain(), hodge_weights(), speed_spectrum(),
                          lcmv(), region_pca_basis(), region_pca()})
     if (!r.find(n.name)) r.add(std::move(n));
   register_quadrature_nodes();

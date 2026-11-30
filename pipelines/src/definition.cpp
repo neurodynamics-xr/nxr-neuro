@@ -471,8 +471,9 @@ Definition parse(const Json& written, const std::string& source, const std::stri
     if (spec.contains("projectors") && !(spec.contains("field") && (spec["projectors"] == "none" || spec["projectors"] == "active")))
       err(w, "projectors: none (the samples as recorded) or active (the recording's active projectors applied on load); a recording input only");
     // `read: shape` (spec docs/specs/2026-11-17-surrogates.md, section 6): a streamed recording whose SHAPE only the run reads (its channels, rate, span, chunk grid), never a sample
-    if (spec.contains("read") && !(spec["read"] == "samples" || (spec["read"] == "shape" && spec.contains("field"))))
-      err(w, "read: samples (the default) or shape (a recording's shape only: no sample is read; a field only)");
+    // a statistic `read: shape`: its row, shape and producer handed over, none of its values read (a filter's gain made on the stored chunk FFT's frequency line)
+    if (spec.contains("read") && !(spec["read"] == "samples" || (spec["read"] == "shape" && (spec.contains("field") || spec.contains("statistic")))))
+      err(w, "read: samples (the default) or shape (a recording's or a statistic's shape only: no value is read; a field or a statistic)");
     defined.push_back(k);
   }
   std::vector<std::string> anchors;
