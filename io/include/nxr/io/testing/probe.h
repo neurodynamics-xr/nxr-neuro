@@ -34,6 +34,8 @@ class Probe {
   bool read_only() const;
   // Run `sql` against the database to corrupt it on purpose (a test of what a reader or a check does with a damaged database).
   void tamper(const std::string& sql) const;
+  // Rewrite a node's provenance record (producer_json; a selection's params_json) on purpose: a result as another build would have stored it.
+  void set_producer(const std::string& table, const std::string& id, const std::string& producer_json) const;
 
  private:
   const Database* db_;

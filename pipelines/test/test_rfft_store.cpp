@@ -148,7 +148,7 @@ int main() {
       Json pr = Json::parse(text(row.front(), "producer_json"));
       CHECK(pr.contains("cache") && !pr["cache"].contains("compute") && pr.contains("made_with") && pr["made_with"].contains("nxr_compute"));
       pr["cache"]["compute"] = "0.0.1+deadbeef";                            // as another commit would have keyed it
-      sub.db().execute("UPDATE statistic SET producer_json = ? WHERE id = ?", {V(pr.dump()), V(text(row.front(), "id"))});
+      probe.set_producer("statistic", text(row.front(), "id"), pr.dump());
       const std::vector<Json> other = nxrtest::run_definition(ds, sub, "rfft", run);
       std::printf("  a result stored by another commit: %s\n", !other.empty() && other.front().value("hit", false) ? "reused" : "made again");
       CHECK(!other.empty() && other.front().value("hit", false));

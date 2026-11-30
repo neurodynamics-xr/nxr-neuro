@@ -43,6 +43,10 @@ std::vector<std::string> Probe::integrity() const {
 }
 
 void Probe::tamper(const std::string& sql) const { db_->exec_script(sql); }
+void Probe::set_producer(const std::string& table, const std::string& id, const std::string& producer_json) const {
+  const std::string col = table == "selection" ? "params_json" : "producer_json";
+  const_cast<Database*>(db_)->execute("UPDATE \"" + table + "\" SET " + col + " = ? WHERE id = ?", {V(producer_json), V(id)});
+}
 
 bool Probe::read_only() const { return db_->read_only(); }
 

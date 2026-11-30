@@ -107,7 +107,8 @@ int main() {
     std::vector<std::tuple<double, double, int>> out;
     const auto rows = probe.rows("selection", {{"id", V(stored["id"].get<std::string>())}});
     const Json params = Json::parse(text(rows.front(), "params_json"));
-    const auto sp = nxr::io::selection::spans_of(sub.db(), sub.store(), stored["id"].get<std::string>());   // the set's members: one array (either form read)
+    const auto ts = nxr::io::task::Subject::of(sub);
+    const auto sp = ts.spans(*ts.by_id(nxr::io::task::Cls::selection, stored["id"].get<std::string>()));   // the set's members (one array, either form read)
     for (std::size_t k = 0; k < sp.size(); ++k)
       out.emplace_back(sp[k].start, sp[k].stop, params.contains("channels") && params["channels"].contains(std::to_string(k)) ? params["channels"][std::to_string(k)][0].get<int>() : -1);
     return std::make_pair(out, params);
