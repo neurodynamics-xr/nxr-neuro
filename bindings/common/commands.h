@@ -598,7 +598,7 @@ inline task::CommandResult command(const std::string& verb, const std::string& n
     task::CreatePackageRequest q{o.str("package"), o.str("name"), o.str("home_dataset"), o.maybe("kind").value_or("subject"), created_by};
     call([&] { return task::create_package(q); });
   } else if (c == "verify package") {
-    task::VerifyPackageRequest q{o.str("package")};
+    task::VerifyPackageRequest q{o.str("package"), o.flag("rehash")};
     call([&] { return task::verify_package(q); });
   } else if (c == "show package") {
     task::ShowPackageRequest q{o.str("package")};
