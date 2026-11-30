@@ -2,6 +2,7 @@
 #include "nxr/convert/recording.h"
 
 #include <algorithm>
+#include <chrono>
 #include <map>
 #include <cmath>
 #include <cstring>
@@ -272,10 +273,16 @@ Json format_record(const std::string& format, const nxr::formats::RecordingReade
   return rec;
 }
 
+// the file's last-write time in nanoseconds since the clock's epoch: with its size, what an open checks (the SHA-256 is read only by `verify`)
+static std::int64_t file_mtime_ns(const std::string& path) {
+  return static_cast<std::int64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(fs::last_write_time(path).time_since_epoch()).count());
+}
+
 Json link_record(const std::string& format, const std::string& file, const std::string& sha256) {
   if (fs::is_directory(file)) refuse("--in-place links one file; '" + file + "' is a folder (copy it instead)");
   const fs::path abs = fs::weakly_canonical(fs::absolute(file));
-  return Json{{"schema", "nxr-link/1"}, {"format", format}, {"path", abs.string()}, {"size_bytes", file_size(abs.string())}, {"sha256", sha256.empty() ? file_sha256(abs.string()) : sha256}};
+  return Json{{"schema", "nxr-link/1"}, {"format", format}, {"path", abs.string()}, {"size_bytes", file_size(abs.string())},
+              {"mtime_ns", file_mtime_ns(abs.string())}, {"sha256", sha256.empty() ? file_sha256(abs.string()) : sha256}};
 }
 
 Json link_of(const Json& producer) {
@@ -291,8 +298,14 @@ std::shared_ptr<const nxr::io::LinkedBlocks> open_linked(const Json& link) {
   if (!fs::exists(path)) throw nxr::io::Error(code::not_found, "the linked recording's file is gone: " + path);
   if (link.contains("size_bytes") && file_size(path) != link["size_bytes"].get<std::uint64_t>())
     throw nxr::io::Error(code::hash_mismatch, "the linked recording's file changed (its size differs from the recorded one): " + path);
-  if (file_sha256(path) != link["sha256"].get<std::string>())
+  // opening reads no byte of the file to check it: its size and last-write time are compared with the recorded ones. A link recorded before the
+  // last-write time was kept falls back to the SHA-256 (once per open of such an old link; re-importing it records the time).
+  if (link.contains("mtime_ns")) {
+    if (file_mtime_ns(path) != link["mtime_ns"].get<std::int64_t>())
+      throw nxr::io::Error(code::hash_mismatch, "the linked recording's file changed (its last-write time differs from the recorded one): " + path);
+  } else if (file_sha256(path) != link["sha256"].get<std::string>()) {
     throw nxr::io::Error(code::hash_mismatch, "the linked recording's file changed (its SHA-256 differs from the recorded one): " + path);
+  }
   std::shared_ptr<nxr::formats::RecordingReader> reader = open_recording(link["format"].get<std::string>(), path);
   auto blocks = std::make_shared<nxr::io::LinkedBlocks>();
   const std::size_t n_chan = reader->header().channels.size();

@@ -1,5 +1,6 @@
 // `import recording --in-place` (nxr/convert/recording.h): a recording linked to its file, read by the chunk service from the original, gives the same results as a copied
 // one; the package records the file's path and SHA-256 and the chunk service refuses a file that changed. Synthetic files only (the readers' goldens).
+#include <chrono>
 #include <unistd.h>
 
 #include <filesystem>
@@ -74,6 +75,7 @@ int main() {
     CHECK(link.is_object());
     CHECK_EQ(link["format"].get<std::string>(), std::string("edf"));
     CHECK_EQ(link["sha256"].get<std::string>().size(), static_cast<std::size_t>(64));
+    CHECK(link.contains("mtime_ns") && link.contains("size_bytes"));   // what an open checks: no byte of the file is read for it
     CHECK(cv::link_of(nxr::io::task::Subject::of(c).require({.cls = nxr::io::task::Cls::field, .name = "rec"}, "rec").producer).is_null());
   }
 
@@ -84,11 +86,16 @@ int main() {
   CHECK(a.rows() == b.rows() && a.cols() == b.cols());
   CHECK((a - b).cwiseAbs().maxCoeff() == 0.0);
 
-  // a file that changed is refused (the same size, other bytes), by the chunk service
+  // a file that changed is refused (the same size, other bytes), by the chunk service: its last-write time moved. The time is set one second
+  // on explicitly, since a file system may keep times coarser than the gap between the import and this write.
   {
-    std::fstream f(file, std::ios::in | std::ios::out | std::ios::binary);
-    f.seekp(-2, std::ios::end);
-    f.put('\x7f');
+    const auto before = fs::last_write_time(file);
+    {
+      std::fstream f(file, std::ios::in | std::ios::out | std::ios::binary);
+      f.seekp(-2, std::ios::end);
+      f.put('\x7f');
+    }
+    fs::last_write_time(file, before + std::chrono::seconds(1));
   }
   CHECK_EQ(code_of([&] { psd_of(root / "link.nxr.zarr", "again"); }), std::string(code::hash_mismatch));
   CHECK(code_of([&] { psd_of(root / "copy.nxr.zarr", "again"); }).empty());   // the copy does not need the file

@@ -114,15 +114,14 @@ int main() {
   CHECK_EQ(res[0].outcome, std::string("updated"));
   CHECK_EQ(Catalogue::open(ds).find("S1")->n_fields, std::int64_t(2));
   CHECK_EQ(Catalogue::open(ds).entries().size(), std::size_t(3));
-  // a package changed outside a writer no longer hashes to its record (once hashed: the hash is made on request)
+  // a package changed outside a writer is found by `package verify` (the hash is made on request), never by registering: registering reads the rows
+  // it needs and hashes nothing of the package
   CHECK(task::verify_package({(ds / "S3.nxr.zarr").string(), true}).result["ok"].get<bool>());
   {
     Database d = Database::open(ds / "S3.nxr.zarr" / kPackageDatabaseFile);
     d.execute("UPDATE field SET comment = 'edited outside a writer'");
   }
-  res = register_packages(ds, {ds / "S3.nxr.zarr"}, reg);
-  CHECK_EQ(res[0].outcome, std::string("refused"));
-  CHECK(has(res[0].reason, "no longer hash"));
+  CHECK(!task::verify_package({(ds / "S3.nxr.zarr").string(), false}).result["ok"].get<bool>());
   CHECK(task::verify_package({(ds / "S3.nxr.zarr").string(), true}).result["ok"].get<bool>());   // the rehash: the record follows the rows
   CHECK_EQ(register_packages(ds, {ds / "S3.nxr.zarr"}, reg)[0].outcome, std::string("updated"));
 

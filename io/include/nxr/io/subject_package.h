@@ -169,5 +169,11 @@ struct IdClash {
 // Every id of a table keyed by `id` found in two of the packages, except the home dataset and datastore rows (shared by the packages of one dataset by design) and
 // the rows a package lists in anchor_row (another package's own ids by design). Each package is opened read-only; an unknown version is refused.
 std::vector<IdClash> find_id_clashes(const std::vector<std::filesystem::path>& packages);
+// The ids find_id_clashes compares, of ONE package: (table, id, shared key), the shared key a shared vocabulary row's (scope, name) and empty otherwise.
+// Registration keeps them in the catalogue (row_owner), so a new member is checked by an indexed lookup of its own ids and no other member is opened.
+struct PackageRowId {
+  std::string table, id, shared_key;
+};
+std::vector<PackageRowId> package_row_ids(const Database& db);
 
 }  // namespace nxr::io

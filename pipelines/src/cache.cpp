@@ -55,7 +55,7 @@ std::optional<Row> find_cached(const nxr::io::Database& db, const std::string& s
   const Json want = key.json();
   // a Selection has no producer_json: its producer records how it was made in params_json (the Studio's searchAtlas: params_json.search), the key under "cache"
   const std::string col = nxr::io::producer_column(table);
-  for (const Row& r : nxr::io::producer_rows(db, subject_id, table, path)) {
+  for (const Row& r : nxr::io::producer_rows(db, subject_id, table, path, key.pipeline)) {   // only this pipeline's rows are parsed
     Json p = Json::parse(nxr::io::text(r, col), nullptr, false);
     if (!p.is_object() || !p.contains("cache") || !p["cache"].is_object()) continue;
     Json have = p["cache"];
