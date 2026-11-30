@@ -1,6 +1,6 @@
 // Format 52 (the small-file store at the dataset level): a synthetic dataset written at 52 reads back the same keys and bytes as the same data at 51, with a
-// subject's files and folders cut to its large shards plus one database; `dataset compact` moves a 51 dataset to 52 with every key verified, and a crash anywhere
-// in the move is finished by the next run; a node that fails or is removed leaves no key behind in either place. Synthetic data only.
+// subject's files and folders cut to its large shards plus one database; `dataset compact` moves a 51 dataset to 52 with every key verified; a node that
+// fails or is removed leaves no key behind in either place. Synthetic data only. (Since every value is a file, compact moves no key: there is no crash stage to test.)
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -224,33 +224,6 @@ int main() {
       CHECK_EQ(again["compacted"].get<int>(), 0);
     }
     CHECK(snapshot(r) == before);
-  }
-
-  // 4. a crash in the move: after the first batch is in the table (the files still there), and after the files are removed; the next run finishes
-  for (const char* crash : {"small_files_written", "small_files_removed"}) {
-    const fs::path r = root / (std::string("crash_") + crash);
-    build(r, 51);
-    const auto before = snapshot(r);
-    {
-      DatasetWriter ds = open_writer(r / "d", OpenOptions{.lock = true, .recover = false});
-      CompactOptions o;
-      o.on_stage = [&](const std::string& s, const std::string&) { if (s == crash) throw std::runtime_error("crash"); };
-      bool crashed = false;
-      try { compact_dataset(ds, o); } catch (const std::runtime_error&) { crashed = true; }
-      (void)crashed;   // nothing is moved into a table, so the stages that moved keys are not reached
-    }
-    CHECK(snapshot(r) == before);   // read through the table-first store: the same keys, the same bytes, whichever place holds them
-    {
-      DatasetWriter ds = open_writer(r / "d", OpenOptions{.lock = true, .recover = false});
-      const Json fin = compact_dataset(ds);
-      CHECK(fin["store_format_set"].get<bool>());
-      CHECK_EQ(store_format_number(ds.db()), 52);
-    }
-    CHECK(snapshot(r) == before);
-    const Disk da = disk_of(r / "d" / "S.nxr.zarr");
-    CHECK_EQ(da.files, d52.files);
-    CHECK_EQ(da.dirs, d52.dirs);
-    CHECK_EQ(da.small_files, 0);
   }
 
   if (!std::getenv("NXR_KEEP_TEST_FILES")) fs::remove_all(root);
