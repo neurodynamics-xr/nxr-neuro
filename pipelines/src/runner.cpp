@@ -1148,6 +1148,11 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
     }
   }
   key.input = Json{{"inputs", ids}, {"span", span_json}};
+  if (group) {                                                              // a member changed since (re-run, re-imported) has another content hash: the group result is made again, never reused stale
+    Json states = Json::object();
+    for (std::size_t i = 0; i < group->subjects.size(); ++i) if (i < group->content_hashes.size() && !group->content_hashes[i].empty()) states[group->subjects[i]] = group->content_hashes[i];
+    if (!states.empty()) key.input["member_states"] = states;
+  }
   {
     // the projectors handed with a statistic over channels (handed_projectors): the choice and the stored statuses are data a node uses, so they are in the key (a status edited is a new result)
     // a statistic matched by name to an operator's channel set (channels_matched_to): its own set and the one it is matched to are in the key, and the projectors handed are the latter's
