@@ -222,13 +222,13 @@ def _memory(option: str, name: str, value):
         return os.fspath(value)
     a = np.asarray(value)
     if a.dtype.kind == "c":                        # complex values: stored as their [re, im] pairs, a last axis of 2 in the matching real precision (the value type `complex`)
-        a = np.ascontiguousarray(a, dtype=np.complex64 if a.dtype == np.complex64 else np.complex128)
+        a = np.asarray(a, dtype=np.complex64 if a.dtype == np.complex64 else np.complex128, order="C")
         a = a.view(np.float32 if a.dtype == np.complex64 else np.float64).reshape(a.shape + (2,))
     if a.dtype.kind not in "biuf":
         raise TypeError(f"{option}: an array of {a.dtype} is not taken (float32, float64, complex64, complex128, integers, bool)")
     if a.dtype.byteorder == ">":
         a = a.astype(a.dtype.newbyteorder("<"))
-    a = np.ascontiguousarray(a)
+    a = np.asarray(a, order="C")                   # not ascontiguousarray: it makes a 0-d value [1]
     return (option, f"{name}.npy", a.dtype.name, tuple(int(d) for d in a.shape), a.tobytes())
 
 
