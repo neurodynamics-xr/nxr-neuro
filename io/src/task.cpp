@@ -426,6 +426,10 @@ std::optional<Node> Subject::cached(Cls cls, const Json& key, const std::optiona
     sql += " AND path = ?";
     args.push_back(V(*path));
   }
+  if (key.is_object() && key.contains("pipeline") && key["pipeline"].is_string()) {   // only that pipeline's rows are parsed here (SQLite's JSON reader filters)
+    sql += " AND (CASE WHEN json_valid(" + col + ") THEN json_extract(" + col + ", '$.cache.pipeline') END) = ?";
+    args.push_back(V(key["pipeline"].get<std::string>()));
+  }
   for (const Row& r : impl_->db->all(sql, args)) {
     const Json p = Json::parse(text(r, col), nullptr, false);
     if (!(p.is_object() && p.contains("cache") && p["cache"] == key)) continue;

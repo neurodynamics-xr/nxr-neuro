@@ -644,6 +644,9 @@ DatasetWriter create_package(const fs::path& folder_in, const std::string& subje
       // the hint only: where the package was made (its own folder, so two packages never share a url); nothing reads it to find data
       db->insert("datastore", {{"id", datastore_id}, {"url", folder.string()}, {"driver", "file"}, {"name", folder.filename().string()}});
       db->insert("dataset", home);
+      // a package made now is written by today's rules: the one-time steps for packages written before them (open_package_writer) are never run on it
+      for (const char* step : {"package_rules_2026_11_29", "spans_as_arrays_2026_11_29"})
+        db->execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", {V(step), V(now)});
     });
     ensure_band_dictionary(*db);   // the shared vocabulary a subject's rows name is copied into its package (section 2)
   } catch (...) {
@@ -936,32 +939,38 @@ bool allow_subject_kind(Database& db, const std::string& kind) {
 
 // ══ ids ══════════════════════════════════════════════════════════════════════════════════════════════════════════
 
+std::vector<PackageRowId> package_row_ids(const Database& db) {
+  std::vector<PackageRowId> out;
+  std::set<std::pair<std::string, std::string>> anchors;
+  for (const auto& a : db.all("SELECT table_name, row_id FROM anchor_row")) anchors.insert({text(a, "table_name"), text(a, "row_id")});
+  for (const auto& table : content_tables(db)) {
+    if (table == "dataset" || table == "datastore" || table == "anchor_row") continue;
+    const auto info = db.all("SELECT name, pk FROM pragma_table_info(?)", {table});
+    bool by_id = false;
+    int pk_count = 0;
+    for (const auto& c : info) { if (integer(c, "pk") > 0) ++pk_count; if (text(c, "name") == "id" && integer(c, "pk") == 1) by_id = true; }
+    if (!by_id || pk_count != 1) continue;
+    std::vector<std::pair<std::string, std::string>> keys;   // (id, shared key)
+    if (table == "dictionary") keys = selection::dictionary_keys(db);
+    else for (const auto& r : db.all("SELECT id FROM \"" + table + "\"")) keys.emplace_back(text(r, "id"), "");
+    for (auto& [id, shared] : keys)
+      if (!anchors.count({table, id})) out.push_back({table, std::move(id), std::move(shared)});
+  }
+  return out;
+}
+
 std::vector<IdClash> find_id_clashes(const std::vector<fs::path>& packages) {
   std::vector<IdClash> out;
   struct Owner { std::size_t package; std::string shared_key; };   // shared_key: for a shared vocabulary row, its (scope, name)
   std::map<std::pair<std::string, std::string>, Owner> owner;      // (table, id) -> the package that holds it first
   for (std::size_t i = 0; i < packages.size(); ++i) {
     SubjectPackage p = SubjectPackage::open(packages[i]);
-    const Database& db = p.db();
-    std::set<std::pair<std::string, std::string>> anchors;
-    for (const auto& a : db.all("SELECT table_name, row_id FROM anchor_row")) anchors.insert({text(a, "table_name"), text(a, "row_id")});
-    for (const auto& table : content_tables(db)) {
-      if (table == "dataset" || table == "datastore" || table == "anchor_row") continue;
-      const auto info = db.all("SELECT name, pk FROM pragma_table_info(?)", {table});
-      bool by_id = false;
-      int pk_count = 0;
-      for (const auto& c : info) { if (integer(c, "pk") > 0) ++pk_count; if (text(c, "name") == "id" && integer(c, "pk") == 1) by_id = true; }
-      if (!by_id || pk_count != 1) continue;
-      const bool vocabulary = table == "dictionary";
-      std::vector<std::pair<std::string, std::string>> keys;   // (id, shared key)
-      if (vocabulary) keys = selection::dictionary_keys(db);
-      else for (const auto& r : db.all("SELECT id FROM \"" + table + "\"")) keys.emplace_back(text(r, "id"), "");
-      for (const auto& [id, shared] : keys) {
-        if (anchors.count({table, id})) continue;
-        const auto [it, fresh] = owner.insert({{table, id}, Owner{i, shared}});
-        // a shared vocabulary row copied unchanged into several packages (a split dataset's) is one row under one key
-        if (!fresh && it->second.package != i && !(vocabulary && !shared.empty() && it->second.shared_key == shared)) out.push_back({table, id, packages[it->second.package], packages[i]});
-      }
+    for (const auto& r : package_row_ids(p.db())) {
+      const bool vocabulary = r.table == "dictionary";
+      const auto [it, fresh] = owner.insert({{r.table, r.id}, Owner{i, r.shared_key}});
+      // a shared vocabulary row copied unchanged into several packages (a split dataset's) is one row under one key
+      if (!fresh && it->second.package != i && !(vocabulary && !r.shared_key.empty() && it->second.shared_key == r.shared_key))
+        out.push_back({r.table, r.id, packages[it->second.package], packages[i]});
     }
   }
   return out;

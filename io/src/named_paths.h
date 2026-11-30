@@ -13,6 +13,15 @@ namespace nxr::io {
 
 // every store path a row of the subject names -> the first row naming it ("<table> <id>"), in the order found.
 std::vector<std::pair<std::string, std::string>> named_paths(const Database& db, const std::string& subject_id);
+// every (path, row) naming of the subject, EVERY row that names a path (not only the first): what a delete checks row by row
+struct Naming {
+  std::string path;              // as named_paths gives it (slashes trimmed)
+  std::string table, id, raw;    // the naming row ("selection measurement of" names a measurement row by its selection id and raw array path)
+};
+std::vector<Naming> namings(const Database& db, const std::string& subject_id);
+// whether a naming's row still names its path: ONE indexed lookup (the row by id; a geometry's or topology's while a manifold stands on it;
+// a measurement row by its selection and array path)
+bool still_names(const Database& db, const Naming& n);
 bool overlaps(const std::string& a, const std::string& b);
 // a path as overlaps() compares it (ASCII case-folded)
 std::string fold_path(const std::string& p);

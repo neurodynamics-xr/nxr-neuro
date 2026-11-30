@@ -500,7 +500,6 @@ CommandResult add_measurements(const AddMeasurementsRequest& rq, const Progress&
   return in_unit(rq.dataset, rq.subject, author_of(rq), producer_of("add measurements", rq.created_by, inputs, std::nullopt), progress, [&](const Subject& ts, Unit& u) {
     Json declared = Json::array();
     for (const auto& d : declarations) declared.push_back(u.declare_measure(d));   // in the unit: refused declarations store nothing
-    const Json row_producer = u.producer("", maker);
     std::optional<std::string> rows_on;   // the manifold an array's rows lie on (issue #264)
     if (rq.rows_on) rows_on = require_manifold(ts, *rq.rows_on, "--rows-on").id;
     const auto sel = ts.by_id_or_name(Cls::selection, rq.selection);
@@ -517,7 +516,6 @@ CommandResult add_measurements(const AddMeasurementsRequest& rq, const Progress&
     } catch (const Error&) {}
     if (codes.empty() && sel->n_members) for (std::int64_t k = 0; k < *sel->n_members; ++k) codes.push_back(k);
     if (codes.empty()) throw Refused("'" + sel->name + "' has no members to measure (a set, partition, pick or spans has)");
-    Json rows = Json::array();
     Json replaced = Json::array();
     std::int64_t array_rows = 0;
     for (const auto& [measure, file] : given) {
@@ -566,16 +564,8 @@ CommandResult add_measurements(const AddMeasurementsRequest& rq, const Progress&
         array_rows += u.measurements(mo);
         continue;
       }
-      const Values d = as_f64(v);                       // a measurement row's value is a float64
-      for (std::size_t k = 0; k < codes.size(); ++k) {
-        Json row = Json{{"selection_id", sel->id}, {"code", codes[k]}, {"measure", measure}, {"value", d.f64[k]}};
-        if (field) row["of_field_id"] = field->id;
-        if (rq.unit) row["unit"] = *rq.unit;
-        if (row_producer.is_object() && !row_producer.empty()) row["producer_json"] = row_producer;
-        rows.push_back(std::move(row));
-      }
     }
-    const std::int64_t written = u.write_measurements(rows) + array_rows;
+    const std::int64_t written = array_rows;   // every value is an array (one row a measure names it): no row a value
     Json out = Json{{"class", "measurements"}, {"selection", sel->name}, {"field", field ? Json(field->name) : Json()}, {"measures", static_cast<std::int64_t>(given.size())}, {"rows", written}};
     if (!replaced.empty()) out["replaced"] = replaced;
     if (!declared.empty()) out["declared"] = declared;

@@ -76,6 +76,8 @@ std::optional<Row> dataset_row(const Database& db);
 /** the column that holds a node's producer record: a selection's is `params_json` (its producer is in `params_json.search`), the other nodes' is `producer_json` */
 std::string producer_column(const std::string& table);
 /** the complete rows of a node table (manifold, selection, field, operator, statistic) of the subject that hold a producer record, optionally at a path; nothing for a table the database lacks */
-std::vector<Row> producer_rows(const Database& db, const std::string& subject_id, const std::string& table, const std::optional<std::string>& path);
+// `cache_pipeline`: only the rows whose producer record's cache key names that pipeline (filtered by SQLite's JSON reader, so the caller parses only those)
+std::vector<Row> producer_rows(const Database& db, const std::string& subject_id, const std::string& table, const std::optional<std::string>& path,
+                               const std::optional<std::string>& cache_pipeline = std::nullopt);
 
 }  // namespace nxr::io

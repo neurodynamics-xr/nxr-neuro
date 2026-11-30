@@ -146,7 +146,8 @@ ResolvedTemplate resolve_template(const TemplateRef& ref, const TemplateSearch& 
         continue;
       }
       if (rec.content_hash != ref.content_hash) { report += "\n  " + cand.string() + ": content hash " + rec.content_hash + ", the reference names " + ref.content_hash; continue; }
-      if (p.content_hash() != rec.content_hash) { report += "\n  " + cand.string() + ": its rows no longer hash to its record"; continue; }
+      // a released package is never written again: a write since its release shows in its record (one row), never by hashing the whole package here
+      if (!rec.hash_current()) { report += "\n  " + cand.string() + ": written since its release (`verify package --rehash` to check it)"; continue; }
       return {absolute_of(cand), rec};
     } catch (const Error& e) {
       report += "\n  " + cand.string() + ": " + e.what();

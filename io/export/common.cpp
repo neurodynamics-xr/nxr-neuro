@@ -100,7 +100,7 @@ Json provenance(const nxr::io::SubjectPackage& package, const task::Subject& sub
   p["options"] = ctx.options;
   p["span"] = span;
   const nxr::io::PackageRecord rec = package.record();
-  p["package"] = Json{{"name", rec.name}, {"content_hash", package.content_hash()}};
+  p["package"] = Json{{"name", rec.name}, {"content_hash", rec.state()}};   // the record's state (one row): an export never hashes the whole package
   Json ins = Json::array();
   for (const auto& n : inputs) {
     Json i = Json{{"class", task::to_string(n.cls)}, {"name", n.name}, {"id", n.id}, {"kind", n.kind ? Json(*n.kind) : Json()}, {"unit", n.unit ? Json(*n.unit) : Json()},

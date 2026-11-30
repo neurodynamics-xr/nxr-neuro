@@ -180,15 +180,49 @@ struct Candidate {
   PackageRecord rec;
   Row subject, counts;
   std::vector<VocabularyCopy> vocab;
+  std::vector<PackageRowId> ids;                          // its row ids, checked against the catalogue's row_owner
 };
+
+// WHAT REGISTRATION KEEPS so that no other member is opened to register one: the owner of every member's row id (an indexed lookup per id of the
+// candidate), and the dataset's copy of each shared vocabulary (the union of the members' copies), as JSON. Made in an older catalogue on the first
+// registration that needs them, by reading its members once (`meta` key row_owner_filled).
+const char* const kRegistrationTables =
+    "CREATE TABLE IF NOT EXISTS row_owner (\n"
+    "  table_name TEXT NOT NULL, row_id TEXT NOT NULL, subject_id TEXT NOT NULL, shared_key TEXT NOT NULL DEFAULT '',\n"
+    "  PRIMARY KEY (table_name, row_id, subject_id)\n"
+    ") STRICT;\n"
+    "CREATE INDEX IF NOT EXISTS row_owner_subject ON row_owner (subject_id);\n"
+    "CREATE TABLE IF NOT EXISTS vocabulary_entries (\n"
+    "  scope TEXT NOT NULL, name TEXT NOT NULL, entries_json TEXT NOT NULL,\n"
+    "  PRIMARY KEY (scope, name)\n"
+    ") STRICT;\n";
+
+Json entries_json(const VocabularyCopy& v) {
+  Json a = Json::array();
+  for (const auto& e : v.entries) a.push_back(Json{{"code", e.code}, {"name", e.name}, {"ordinal", e.ordinal ? Json(*e.ordinal) : Json(nullptr)}, {"rest", e.rest}});
+  return a;
+}
+VocabularyCopy copy_of(const std::string& scope, const std::string& name, const std::string& entries) {
+  VocabularyCopy v{scope, name, {}};
+  for (const auto& e : Json::parse(entries)) {
+    VocabularyEntry x;
+    x.code = e["code"].get<std::int64_t>();
+    x.name = e["name"].get<std::string>();
+    if (!e["ordinal"].is_null()) x.ordinal = e["ordinal"].get<std::int64_t>();
+    x.rest = e["rest"];
+    v.entries.push_back(std::move(x));
+  }
+  return v;
+}
+void own_rows(Database& db, const std::string& subject_id, const std::vector<PackageRowId>& ids) {
+  db.execute("DELETE FROM row_owner WHERE subject_id = ?", {subject_id});
+  for (const auto& r : ids)
+    db.execute("INSERT OR IGNORE INTO row_owner (table_name, row_id, subject_id, shared_key) VALUES (?, ?, ?, ?)", {r.table, r.id, subject_id, r.shared_key});
+}
 
 using VocabKey = std::pair<std::string, std::string>;   // (scope, name)
 // what the catalogue's `vocabulary` table keeps of the dataset's copy: a digest of its entries
-std::string vocabulary_digest(const VocabularyCopy& v) {
-  Json a = Json::array();
-  for (const auto& e : v.entries) a.push_back(Json{{"code", e.code}, {"name", e.name}, {"ordinal", e.ordinal ? Json(*e.ordinal) : Json(nullptr)}, {"rest", e.rest}});
-  return sha256_hex(jdump(a));
-}
+std::string vocabulary_digest(const VocabularyCopy& v) { return sha256_hex(jdump(entries_json(v))); }
 
 // A package read for registration, or the reason it cannot be.
 std::optional<std::string> examine(const fs::path& path, Candidate& c) {
@@ -205,11 +239,11 @@ std::optional<std::string> examine(const fs::path& path, Candidate& c) {
       if (const auto r = p.db().one(std::string("SELECT name, status FROM ") + t + " WHERE status <> 'complete' LIMIT 1"))
         return path.string() + ": incomplete: " + t + " '" + text(*r, "name") + "' is " + text(*r, "status") + " (open it with a writer to recover)";
     }
-    if (c.rec.hash_current() && p.content_hash() != c.rec.content_hash)
-      return path.string() + ": its rows and digests no longer hash to its record (changed outside a writer): nxr-neuro package verify --package " + path.string() + " --rehash";
+    // no content hash here: registering reads the rows it needs, never the whole package (a package changed outside a writer is found by `package verify --rehash`)
     c.subject = p.subject_row();
     c.counts = *p.db().one("SELECT n_acquisitions, n_recordings, n_surfaces, n_fields, n_operators FROM subject_status WHERE id = ?", {c.rec.subject_id});
     c.vocab = shared_vocabulary(p.db());
+    c.ids = package_row_ids(p.db());
   } catch (const Error& e) {
     return path.string() + ": " + e.what();
   }
@@ -249,48 +283,64 @@ std::vector<RegisterResult> register_packages(const fs::path& folder_in, const s
   Database db = Database::open(folder / kCatalogueFile);
   const std::string dataset_id = text(*db.one("SELECT id FROM dataset LIMIT 1"), "id");
 
-  // ids: the candidates against the members they do not replace, and against each other (one pass over all of them)
-  {
-    std::set<std::string> cand_ids;
-    for (const auto& c : cands) cand_ids.insert(c.rec.subject_id);
-    std::vector<fs::path> all;
-    for (const auto& e : cat.entries()) {
-      if (e.status == "replaced" || e.status == "missing" || cand_ids.count(e.subject_id)) continue;
-      const fs::path pp = cat.package_path(e);
-      if (fs::is_regular_file(pp / kPackageDatabaseFile)) all.push_back(pp);
-    }
-    const std::size_t n_members = all.size();
-    for (const auto& c : cands) all.push_back(c.path);
-    std::map<std::string, std::size_t> index_of;
-    for (std::size_t i = 0; i < all.size(); ++i) index_of[all[i].string()] = i;
-    for (const auto& clash : find_id_clashes(all)) {
-      const std::size_t a = index_of[clash.first.string()], b = index_of[clash.second.string()];
-      const std::size_t loser = std::max(a, b);   // the later one: a candidate, never a member
-      if (loser < n_members) continue;
-      Candidate& c = cands[loser - n_members];
-      auto& res = results[c.result];
-      if (res.outcome == "refused") continue;
-      res.outcome = "refused";
-      res.reason = c.path.string() + ": the " + clash.table + " id " + clash.id + " is also in " + (a == loser ? clash.second : clash.first).string();
-    }
+  std::set<std::string> cand_ids;
+  for (const auto& c : cands) cand_ids.insert(c.rec.subject_id);
+  // the catalogue's registration tables; an older catalogue's are filled once from its members (the only time registering opens other members)
+  db.exec_script(kRegistrationTables);
+  if (!db.one("SELECT 1 FROM meta WHERE key = 'row_owner_filled'")) {
+    std::map<VocabKey, VocabularyCopy> union_of;
+    db.tx([&] {
+      for (const auto& e : cat.entries()) {
+        if (e.status == "replaced" || e.status == "missing") continue;
+        const fs::path pp = cat.package_path(e);
+        if (!fs::is_regular_file(pp / kPackageDatabaseFile)) continue;
+        SubjectPackage member = SubjectPackage::open(pp);
+        own_rows(db, e.subject_id, package_row_ids(member.db()));
+        for (const auto& v : shared_vocabulary(member.db())) {
+          auto it = union_of.find({v.scope, v.name});
+          if (it == union_of.end()) union_of.emplace(VocabKey{v.scope, v.name}, v);
+          else vocabulary_union(it->second, v);
+        }
+      }
+      for (const auto& [k, v] : union_of)
+        db.execute("INSERT OR REPLACE INTO vocabulary_entries (scope, name, entries_json) VALUES (?, ?, ?)", {k.first, k.second, jdump(entries_json(v))});
+      db.execute("INSERT INTO meta (key, value) VALUES ('row_owner_filled', ?)", {now_utc()});
+    });
   }
 
-  // THE DATASET'S SHARED VOCABULARY: the union of its members' copies (which agree with each other), by key; the candidates replace their own entries
-  std::map<VocabKey, VocabularyCopy> dataset_vocab;
+  // ids: each candidate's own ids looked up in row_owner (members it does not replace), and the candidates against each other
   {
-    std::set<std::string> cand_ids;
-    for (const auto& c : cands) cand_ids.insert(c.rec.subject_id);
-    for (const auto& e : cat.entries()) {
-      if (e.status == "replaced" || e.status == "missing" || cand_ids.count(e.subject_id)) continue;
-      const fs::path pp = cat.package_path(e);
-      if (!fs::is_regular_file(pp / kPackageDatabaseFile)) continue;
-      for (const auto& v : shared_vocabulary(SubjectPackage::open(pp).db())) {
-        auto it = dataset_vocab.find({v.scope, v.name});
-        if (it == dataset_vocab.end()) dataset_vocab.emplace(VocabKey{v.scope, v.name}, v);
-        else vocabulary_union(it->second, v);
+    std::map<std::pair<std::string, std::string>, std::pair<std::size_t, std::string>> among;   // (table, id) -> (candidate, shared key), the first one
+    for (std::size_t i = 0; i < cands.size(); ++i) {
+      Candidate& c = cands[i];
+      auto& res = results[c.result];
+      for (const auto& r : c.ids) {
+        if (res.outcome == "refused") break;
+        const bool vocabulary = r.table == "dictionary";
+        const auto shared_same = [&](const std::string& other) { return vocabulary && !r.shared_key.empty() && other == r.shared_key; };
+        for (const auto& o : db.all("SELECT o.subject_id, o.shared_key FROM row_owner o JOIN subject_entry e ON e.subject_id = o.subject_id "
+                                    "WHERE o.table_name = ? AND o.row_id = ? AND e.status NOT IN ('replaced', 'missing')", {r.table, r.id})) {
+          const std::string owner = text(o, "subject_id");
+          if (cand_ids.count(owner) || shared_same(text(o, "shared_key"))) continue;
+          const auto member = cat.find(owner);
+          res.outcome = "refused";
+          res.reason = c.path.string() + ": the " + r.table + " id " + r.id + " is also in " + (member ? cat.package_path(*member).string() : owner);
+          break;
+        }
+        if (res.outcome == "refused") break;
+        const auto [it, fresh] = among.insert({{r.table, r.id}, {i, r.shared_key}});
+        if (!fresh && it->second.first != i && !shared_same(it->second.second)) {
+          res.outcome = "refused";
+          res.reason = c.path.string() + ": the " + r.table + " id " + r.id + " is also in " + cands[it->second.first].path.string();
+        }
       }
     }
   }
+
+  // THE DATASET'S SHARED VOCABULARY: the union of its members' copies, kept in the catalogue (vocabulary_entries); the candidates replace their own entries
+  std::map<VocabKey, VocabularyCopy> dataset_vocab;
+  for (const auto& r : db.all("SELECT scope, name, entries_json FROM vocabulary_entries"))
+    dataset_vocab.emplace(VocabKey{text(r, "scope"), text(r, "name")}, copy_of(text(r, "scope"), text(r, "name"), text(r, "entries_json")));
   const std::string dataset_name = text(cat.dataset_row(), "name");
 
   for (auto& c : cands) {
@@ -369,11 +419,13 @@ std::vector<RegisterResult> register_packages(const fs::path& folder_in, const s
         for (const auto& v : c.vocab) {
           VocabularyCopy u = dataset_vocab.count({v.scope, v.name}) ? dataset_vocab.at({v.scope, v.name}) : VocabularyCopy{v.scope, v.name, {}};
           vocabulary_union(u, v);
+          db.execute("INSERT OR REPLACE INTO vocabulary_entries (scope, name, entries_json) VALUES (?, ?, ?)", {v.scope, v.name, jdump(entries_json(u))});
           if (db.one("SELECT 1 FROM vocabulary WHERE scope = ? AND name = ?", {v.scope, v.name}))
             db.execute("UPDATE vocabulary SET sha256 = ? WHERE scope = ? AND name = ?", {vocabulary_digest(u), v.scope, v.name});
           else
             db.insert("vocabulary", {{"scope", v.scope}, {"name", v.name}, {"sha256", vocabulary_digest(u)}, {"first_subject_id", c.rec.subject_id}});
         }
+        own_rows(db, c.rec.subject_id, c.ids);   // the ids this member owns, for the next registration's lookup
         db.execute("DELETE FROM sync_job");
       });
       res.outcome = outcome;

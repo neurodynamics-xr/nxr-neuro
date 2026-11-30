@@ -334,12 +334,9 @@ Json copy_nodes(const fs::path& source, SubjectWriter& target, const CopyNodesOp
   if (fs::equivalent(source, target.dataset().root(), ec)) refuse("the source and the target are the same package");
   const SubjectPackage src = SubjectPackage::open(source);
   PackageRecord rec = src.record();
-  // CHECKED: the source's content hash, computed now (content identity: what the copy's provenance names); a recorded current hash must agree with it; at this schema
-  // version, of a subject of the target's name
-  const std::string source_hash = src.content_hash();
-  if (rec.hash_current() && source_hash != rec.content_hash)
-    refuse(source.filename().string() + ": its rows or digests changed since its content hash was recorded (`verify package --package " + source.filename().string() + "`)");
-  rec.content_hash = source_hash;
+  // the source's identity, what the copy's provenance names: its record's state (the recorded content hash and the writes since), read from one row, never
+  // a hash of the whole package (that is `verify package --rehash`); at this schema version, of a subject of the target's name
+  rec.content_hash = rec.state();
   if (rec.schema_version != schema_version())
     refuse(source.filename().string() + " is at schema " + std::to_string(rec.schema_version) + ", this program at " + std::to_string(schema_version()) + ": migrate it first");
   if (rec.name != target.name()) refuse(source.filename().string() + " is the package of " + rec.name + ", the target's subject is " + target.name() + ": a copy stays within one subject");

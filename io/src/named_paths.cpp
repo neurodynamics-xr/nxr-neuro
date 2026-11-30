@@ -23,12 +23,28 @@ bool starts_with(const std::string& s, const std::string& p) { return s.size() >
 std::vector<std::pair<std::string, std::string>> named_paths(const Database& db, const std::string& subject_id) {
   std::vector<std::pair<std::string, std::string>> out;
   std::set<std::string> have;
+  for (const auto& n : namings(db, subject_id))
+    if (have.insert(n.path).second) out.push_back({n.path, n.table + " " + n.id});
+  return out;
+}
+
+bool still_names(const Database& db, const Naming& n) {
+  if (n.table == "geometry") return db.one("SELECT 1 FROM geometry g JOIN manifold m ON m.geometry_id = g.id WHERE g.id = ? LIMIT 1", {n.id}).has_value();
+  if (n.table == "topology") return db.one("SELECT 1 FROM topology t JOIN manifold m ON m.topology_id = t.id WHERE t.id = ? LIMIT 1", {n.id}).has_value();
+  if (n.table == "selection measurement of")
+    return db.one("SELECT 1 FROM selection_measurement WHERE selection_id = ? AND array_path = ? LIMIT 1", {n.id, n.raw}).has_value();
+  return db.one("SELECT 1 FROM \"" + n.table + "\" WHERE id = ?", {n.id}).has_value();   // field, operator, manifold, selection: the row (its path columns never change)
+}
+
+std::vector<Naming> namings(const Database& db, const std::string& subject_id) {
+  std::vector<Naming> out;
   auto add = [&](const Row& r, const std::string& col, const std::string& table) {
     if (is_null(r, col)) return;
-    std::string q = text(r, col);
+    const std::string raw = text(r, col);
+    std::string q = raw;
     while (!q.empty() && q.front() == '/') q.erase(q.begin());
     while (!q.empty() && q.back() == '/') q.pop_back();
-    if (!q.empty() && have.insert(q).second) out.push_back({q, table + " " + text(r, "id")});
+    if (!q.empty()) out.push_back({q, table, text(r, "id"), raw});
   };
   struct Col { const char* table; const char* sql; };
   const Col columns[] = {
@@ -135,13 +151,17 @@ bool remove_store_node(Store& store, const std::string& rel) {
 }
 
 std::vector<std::string> deleting_rows(const Database& db, Store& store, const std::string& subject_id, const std::function<void()>& del) {
-  const auto before = named_paths(db, subject_id);
+  // one walk of the namings; after the delete each naming row is looked up by its id (as remove_node does), never a second walk
+  const std::vector<Naming> before = namings(db, subject_id);
   del();
-  const auto after = named_paths(db, subject_id);
+  std::vector<std::pair<std::string, std::string>> remaining;
+  std::set<std::string> still, freed_seen;
+  for (const auto& n : before)
+    if (still_names(db, n) && still.insert(fold_path(n.path)).second) remaining.push_back({n.path, n.table + " " + n.id});
   std::vector<std::string> removed;
-  for (const auto& [p, by] : before) {
-    if (named_overlapping(after, p)) continue;
-    try { if (remove_store_node(store, p)) removed.push_back(p); } catch (const Error&) {}
+  for (const auto& n : before) {
+    if (still.count(fold_path(n.path)) || !freed_seen.insert(fold_path(n.path)).second || named_overlapping(remaining, n.path)) continue;
+    try { if (remove_store_node(store, n.path)) removed.push_back(n.path); } catch (const Error&) {}
   }
   return removed;
 }
