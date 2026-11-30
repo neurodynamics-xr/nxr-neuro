@@ -195,6 +195,10 @@ struct AddSurfaceRequest {
   std::optional<std::string> name;
   double scale = 1.0;
   bool primary = false, no_primary = false;
+  // 2026-11-29 (a source space as MNE's inverse indexes it): the coordinate system its positions are in (default scs), and its two hemispheres as COMPONENTS:
+  // the first `left_vertices` vertices the left, the rest the right, stored as the template importer stores them (`<name>_1`, `<name>_2`)
+  std::optional<std::string> coordinate_system;
+  std::optional<std::int64_t> left_vertices;
  
   std::optional<std::string> by;         // the author recorded as the node's created_by (`--by`); default: the program (`created_by`), which the producer record always names
   std::string created_by;
@@ -326,6 +330,11 @@ struct AddOperatorRequest {
   // `layout analytic`: an operator stored by its method (`method`, its `params` as JSON text) and no matrix; `from_selection`: the selection of the from manifold it reads, by name or id
   std::optional<std::string> layout, method, params, from_selection;
   std::optional<std::string> from_coordinate_system, to_coordinate_system;   // a transition's two systems, `SPACE:NAME` (both or neither)
+  // what an inverse kernel, a forward model, a noise covariance or a whitener needs (as `import inverse` stores them, 2026-11-29): `to_selection` the members
+  // of the to manifold its rows are (channels -> channels: both ends a pick); `from_value_type` / `to_value_type` scalar | vector3 (a free kernel's rows are
+  // x y z a source: [3 V x channels]); `acquisition` the acquisition it belongs to (by label, made when new); `inverts` the operator it is the regularized
+  // inverse of (a kernel of its forward model)
+  std::optional<std::string> to_selection, from_value_type, to_value_type, acquisition, inverts;
   std::optional<std::string> producer;     // JSON text: what the maker says of how it was made, added to the producer record
   bool replace = false;
  

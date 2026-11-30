@@ -351,6 +351,16 @@ CommandResult add_surface(const AddSurfaceRequest& rq, const Progress& progress)
   so.name = name;
   so.source = arrays ? rq.vertices->label() + ", " + rq.faces->label() : fs::path(rq.file).filename().string();
   so.primary = !rq.no_primary;
+  if (rq.coordinate_system) so.cs_key = *rq.coordinate_system;
+  if (rq.left_vertices) {
+    const std::int64_t n = static_cast<std::int64_t>(mesh.vertices.size() / 3), nl = *rq.left_vertices;
+    if (nl <= 0 || nl >= n) throw Refused("--left-vertices " + std::to_string(nl) + ": the left hemisphere's vertices, first, of the " + std::to_string(n) + " (the rest the right)");
+    for (std::size_t f = 0; f + 2 < mesh.faces.size(); f += 3) {   // no face joins the two
+      const bool l0 = mesh.faces[f] < nl, l1 = mesh.faces[f + 1] < nl, l2 = mesh.faces[f + 2] < nl;
+      if (l0 != l1 || l1 != l2) throw Refused("--left-vertices " + std::to_string(nl) + ": face " + std::to_string(f / 3) + " joins the two hemispheres");
+    }
+    so.hemispheres = {{"left", 0, nl}, {"right", nl, n - nl}};
+  }
   SurfaceInfo info;
   sub.compose([&] { info = nxr::io::add_surface(sub, so, mesh.vertices, mesh.faces); });
   CommandResult r;

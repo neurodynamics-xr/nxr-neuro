@@ -624,9 +624,13 @@ CommandResult add_operator(const AddOperatorRequest& rq, const Progress& progres
   if (analytic) {
     if (!rq.method || rq.method->empty()) throw Refused("--layout analytic takes --method NAME: how the operator is evaluated");
     if (rq.values || rq.data || rq.indices || rq.indptr) throw Refused("an analytic operator is stored by its method and holds no matrix: leave out --values, --data, --indices and --indptr");
-  } else if (rq.method || rq.params) {
-    throw Refused("--method and --params belong to --layout analytic");
+  } else if (rq.method) {
+    throw Refused("--method belongs to --layout analytic (--params may describe any operator: an inverse kernel's {\"inverse\": {...}})");
   }
+  if (transition && (rq.to_selection || rq.from_value_type || rq.to_value_type || rq.inverts))
+    throw Refused("a transition between coordinate systems is one affine: leave out --to-selection, --from-value-type, --to-value-type and --inverts");
+  for (const auto* vt : {&rq.from_value_type, &rq.to_value_type})
+    if (*vt && **vt != "scalar" && **vt != "vector3") throw Refused("--from-value-type / --to-value-type: scalar or vector3, not " + **vt);
   const bool sparse = !analytic && (rq.data || rq.indices || rq.indptr);
   if (!analytic) {
     if (sparse == rq.values.has_value()) throw Refused("give --values FILE.npy (dense) or --data, --indices and --indptr (sparse, CSR): one of the two (or --layout analytic with --method)");
@@ -648,7 +652,22 @@ CommandResult add_operator(const AddOperatorRequest& rq, const Progress& progres
     std::optional<Node> to_node;
     if (!rq.to_manifold.empty()) to_node = require_manifold(ts, rq.to_manifold, "--to-manifold");
     const Node& to = to_node ? *to_node : from;   // read only where a manifold map is checked against its manifolds' sizes (not a transition)
-    const std::int64_t rows = transition ? 3 : to.n_vertices.value_or(-1), cols = transition ? 4 : from.n_vertices.value_or(-1);
+    // the sizes of its two ends: a selection's members when the end is a pick (a kernel's channels), else the manifold's vertices; three a member for vector3
+    using End = std::pair<std::optional<std::string>, std::int64_t>;
+    auto end_of = [&](const std::optional<std::string>& selection, const Node& on, const char* flag) -> End {
+      if (!selection) return {std::nullopt, on.n_vertices.value_or(-1)};
+      const auto sel = ts.by_id_or_name(Cls::selection, *selection);
+      if (!sel) throw Error(code::no_such_row, std::string("the subject holds no selection named '") + *selection + "' (" + flag + ")");
+      if (sel->manifold_id != std::optional<std::string>(on.id)) throw Refused(std::string(flag) + " " + *selection + " does not lie on '" + on.name + "'");
+      // a pick (indices: a kernel's channels) is its elements, in order (n_elements); a set its members (n_members)
+      const std::int64_t n = sel->type == std::optional<std::string>("indices") ? sel->n_elements.value_or(0) : sel->n_members.value_or(0);
+      if (!n) throw Refused(std::string(flag) + " " + *selection + ": a selection with no members");
+      return {sel->id, n};
+    };
+    const End fe = transition ? End{std::nullopt, 4} : end_of(rq.from_selection, from, "--from-selection");
+    const End te = transition ? End{std::nullopt, 3} : end_of(rq.to_selection, to, "--to-selection");
+    const std::int64_t rows = transition ? 3 : te.second * (rq.to_value_type == std::optional<std::string>("vector3") ? 3 : 1);
+    const std::int64_t cols = transition ? 4 : fe.second * (rq.from_value_type == std::optional<std::string>("vector3") ? 3 : 1);
     OperatorOut o;
     o.name = rq.name;
     o.output = rq.name;
@@ -668,11 +687,18 @@ CommandResult add_operator(const AddOperatorRequest& rq, const Progress& progres
       if (!o.producer.is_object()) o.producer = Json::object();
       o.producer["convention"] = convention;
     }
-    if (rq.from_selection) {
-      const auto sel = ts.by_id_or_name(Cls::selection, *rq.from_selection);
-      if (!sel) throw Error(code::no_such_row, "the subject holds no selection named '" + *rq.from_selection + "' (--from-selection)");
-      if (sel->manifold_id != std::optional<std::string>(from.id)) throw Refused("--from-selection " + *rq.from_selection + " does not lie on '" + from.name + "' (the --from-manifold)");
-      o.from_selection_id = sel->id;
+    o.from_selection_id = fe.first;
+    o.to_selection_id = te.first;
+    if (rq.from_value_type) o.from_value_type = *rq.from_value_type;
+    if (rq.to_value_type) o.to_value_type = *rq.to_value_type;
+    if (rq.acquisition) o.acquisition = *rq.acquisition;
+    if (rq.inverts) {   // a kernel of its forward model (the pair D106): the forward maps the kernel's ends swapped
+      const auto g = ts.by_id_or_name(Cls::operator_, *rq.inverts);
+      if (!g) throw Error(code::no_such_row, "the subject holds no operator named '" + *rq.inverts + "' (--inverts)");
+      if (g->from_manifold_id != std::optional<std::string>(o.to_manifold_id) || g->to_manifold_id != std::optional<std::string>(o.from_manifold_id))
+        throw Refused("--inverts " + *rq.inverts + ": it does not map '" + to.name + "' to '" + from.name + "' (an inverse maps the forward's ends swapped)");
+      o.inverts_id = g->id;
+      o.inverse_kind = "regularized";
     }
     if (analytic) {
       o.analytic = OperatorOut::Analytic{*rq.method, rows, cols};

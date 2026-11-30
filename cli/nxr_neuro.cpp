@@ -175,7 +175,7 @@ int surface_main(const std::vector<std::string>& argv) {
   const std::string prog = "nxr-neuro surface add";
   // a mesh FILE, or the surface from arrays (--vertices and --faces, .npy): then no positional argument
   const bool arrays = std::find(rest.begin(), rest.end(), "--vertices") != rest.end() || std::find(rest.begin(), rest.end(), "--faces") != rest.end();
-  const Args a = parse(prog, rest, {"--dataset", "--subject", "--name", "--scale", "--vertices", "--faces", "--by"}, {"--primary", "--no-primary"}, {"--dataset", "--subject"}, arrays ? 0 : 1);
+  const Args a = parse(prog, rest, {"--dataset", "--subject", "--name", "--scale", "--vertices", "--faces", "--by", "--coordinate-system", "--left-vertices"}, {"--primary", "--no-primary"}, {"--dataset", "--subject"}, arrays ? 0 : 1);
   task::AddSurfaceRequest rq;
   rq.scale = a.maybe("--scale") ? std::stod(*a.maybe("--scale")) : 1.0;
   rq.dataset = a.get("--dataset");
@@ -186,6 +186,8 @@ int surface_main(const std::vector<std::string>& argv) {
   rq.name = a.maybe("--name");
   rq.primary = a.flag.count("--primary") > 0;
   rq.no_primary = a.flag.count("--no-primary") > 0;
+  rq.coordinate_system = a.maybe("--coordinate-system");
+  if (const auto x = a.maybe("--left-vertices")) rq.left_vertices = std::stoll(*x);
   rq.created_by = stamp();
   rq.by = a.maybe("--by");
   emit_result(call(prog, [&] { return task::add_surface(rq, progress()); }).result);

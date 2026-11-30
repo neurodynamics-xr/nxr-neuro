@@ -345,6 +345,8 @@ R"TBL(--recipe	NAME	Name of the recipe (the recorded set of choices) the measure
 --scale-filters	N	Number of members of the per-scale graph filterbank (method perscale); 0 derives it from the voices	0	members
 --scale-voices	N	Per-scale flow method: voices per octave of the graph filter bank.	3	voices/octave
 --scale@add surface	X	Factor multiplied into every vertex coordinate of the mesh file to bring it to metres.	1	-
+--coordinate-system@add surface	KEY	The coordinate system the positions are in (scs, mri, ...).	scs	-
+--left-vertices@add surface	N	The surface is two hemispheres: the first N vertices the left, the rest the right (no face joining them), stored as its components <name>_1 and <name>_2, as the template importer stores them.	none	-
 --scaling	density|spectrum|chain	How the spectrum is scaled: power per Hz, power per bin, or the chain scaling (measure export: stored|density|power|amplitude|amplitude-density|db|db-density, applied to the stored values).	density (measure export: stored)	-
 --scaling@export measurements	NAME	Scaling applied to the values at read: stored, density, power, amplitude, amplitude-density, db or db-density (needs the Field's recorded spectral scaling)	stored	-
 --seed	N	crossspectrum read: the channel index to read against every channel (alternative to --pair); surrogate_lagfree_pairs: seed of the random draws	surrogate_lagfree_pairs: 0; crossspectrum read: none	-
@@ -917,7 +919,7 @@ alias: refused
 summary: Add a surface to a subject: a mesh file (OBJ, PLY or STL), or its vertices and faces as .npy files.
 pos: FILE?
 example: nxr-neuro add surface bunny.obj --dataset /data/study --subject sub-01
-opts: --by --dataset* --faces --name --no-primary --primary --scale --subject* --vertices
+opts: --by --coordinate-system --dataset* --faces --left-vertices --name --no-primary --primary --scale --subject* --vertices
 )TBL",
 R"TBL(@ list recordings
 old: __list recordings
@@ -1319,7 +1321,7 @@ R"TBL(@ add operator
 old: __add operator
 summary: Store a linear operator between two manifolds, or a transition between two coordinate systems, computed elsewhere, dense or sparse (CSR), from .npy files, as one unit.
 example: nxr-neuro add operator --dataset /data/study --subject sub-01 --name smoother --from-manifold cortex --to-manifold cortex --data d.npy --indices i.npy --indptr p.npy
-opts: --by --data --dataset* --description --from-coordinate-system --from-manifold* --from-selection --indices --indptr --kind --layout --method --name* --params --producer --replace --subject* --to-coordinate-system --to-manifold --values
+opts: --acquisition --by --data --dataset* --description --from-coordinate-system --from-manifold* --from-selection --from-value-type --indices --indptr --inverts --kind --layout --method --name* --params --producer --replace --subject* --to-coordinate-system --to-manifold --to-selection --to-value-type --values
 )TBL",
 R"TBL(@ add points
 old: __add points
@@ -1492,8 +1494,13 @@ R"TBL(--begin@add field		Write the field in pieces, step 1: take its shape (--sh
 --producer@add selection	JSON	What the maker says of how the selection was made, a JSON object kept in its producer record (not under the keys the command records itself: command, program, inputs, output, cache).	none	-
 --layout@add operator	dense|csr|analytic	How the operator is stored: dense or csr from the arrays given, or analytic: by its method, with no matrix.	from the arrays given	-
 --method@add operator	NAME	With --layout analytic: how the operator is evaluated (its method's name).	none	-
---params@add operator	JSON	With --layout analytic: the method's parameters, a JSON object.	none	-
+--params@add operator	JSON	The operator's parameters, a JSON object: an analytic operator's method parameters, or what any operator is (an inverse kernel's {"inverse": {"measure": "MNE", ...}}, as import inverse stores it).	none	-
 --from-selection@add operator	NAME	The selection of the --from-manifold the operator reads, by name or id.	none	-
+--to-selection@add operator	NAME	The selection of the --to-manifold the operator's rows are, by name or id (a noise covariance or whitener: channels to channels, both ends the kernel's pick).	none	-
+--from-value-type@add operator	scalar|vector3	What a column of the operator is: vector3 takes three columns a member (x y z), as a free-orientation forward model's sources.	scalar	-
+--to-value-type@add operator	scalar|vector3	What a row of the operator is: vector3 takes three rows a member (x y z), as a free-orientation inverse kernel's sources [3 V x channels].	scalar	-
+--acquisition@add operator	NAME	The acquisition (session) the operator belongs to, by label; made when the subject has none of that label.	none	-
+--inverts@add operator	NAME	The operator this one is the regularized inverse of (an inverse kernel of its forward model): it must map this operator's ends swapped.	none	-
 --from-coordinate-system@add operator	SPACE:NAME	A transition: the coordinate system the --values affine maps from, as SPACE:NAME (head:scs); the subject must hold it. Given with --to-coordinate-system; stores kind transition, as the MRI importer does.	none	-
 --to-coordinate-system@add operator	SPACE:NAME	A transition: the coordinate system the --values affine maps to, as SPACE:NAME (head:ncs); the subject must hold it. Given with --from-coordinate-system.	none	-
 --producer@add operator	JSON	What the maker says of how the operator was made, a JSON object kept in its producer record (not under the keys the command records itself: command, program, inputs, output, cache).	none	-

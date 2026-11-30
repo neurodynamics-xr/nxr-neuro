@@ -378,6 +378,8 @@ inline task::CommandResult command(const std::string& verb, const std::string& n
     q.scale = o.number("scale").value_or(1.0);
     q.primary = o.flag("primary");
     q.no_primary = o.flag("no_primary");
+    q.coordinate_system = o.maybe("coordinate_system");
+    if (const auto v = o.number("left_vertices")) q.left_vertices = static_cast<std::int64_t>(*v);
     q.by = o.maybe("by");
     q.created_by = created_by;
     call([&] { return task::add_surface(q, progress); });
@@ -484,6 +486,11 @@ inline task::CommandResult command(const std::string& verb, const std::string& n
     q.from_coordinate_system = o.maybe("from_coordinate_system");
     q.to_coordinate_system = o.maybe("to_coordinate_system");
     q.producer = o.maybe("producer");
+    q.to_selection = o.maybe("to_selection");
+    q.from_value_type = o.maybe("from_value_type");
+    q.to_value_type = o.maybe("to_value_type");
+    q.acquisition = o.maybe("acquisition");
+    q.inverts = o.maybe("inverts");
     q.replace = o.flag("replace");
     q.by = o.maybe("by");
     q.created_by = created_by;
