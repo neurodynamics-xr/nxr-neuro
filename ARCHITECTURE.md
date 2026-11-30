@@ -86,8 +86,9 @@ blocks**, the chunk service, and the PR checklist. Design a new pipeline as its 
 
 ## Inputs made first (decided structure)
 
-- **An input a pipeline needs and finds missing is made first, by its own pipeline, as its own run** (`made_by: {pipeline, with}`). `span: recording` runs it over the whole
-  recording EVERY run and lets its own cache decide (the stored chunk FFT); `span: whole` makes it over the whole recording only when none is stored and never replaces it (a
+- **An input a pipeline needs and finds missing is made first, by its own pipeline, as its own run** (`made_by: {pipeline, with}`). `span: recording` (the stored chunk FFT) is
+  PRECOMPUTED ONCE: a stored one made with exactly the parameters this run would make it with is read as it is and its pipeline is not run at all (never re-made over
+  runs or chunk loops); missing, or made otherwise (another overlap, transform or frequency span), it is made once over the whole recording, replacing the other; `span: whole` makes it over the whole recording only when none is stored and never replaces it (a
   maker that needs a span: a time grid). A value of `with` may name an input of the run (`"{recording} atoms q12"`) or a parameter (`${surface}`); a related input resolves with
   the inputs it names. `sensor_flow` makes its whole chain this way from one command (the sensor surface on the channels picked, its solve, the atoms and bands, their
   products, the time grid and cells, the FFT), every value stated as a parameter.
