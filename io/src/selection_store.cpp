@@ -1357,6 +1357,20 @@ std::vector<SharedLookup> shared_lookups(const Database& db) {
   return out;
 }
 
+void copy_dictionaries(const Database& from, Database& to, const std::vector<std::string>& ids, const std::string& subject_id) {
+  for (const std::string& id : ids) {
+    if (id.empty() || to.read("dictionary", id)) continue;
+    auto d = from.read("dictionary", id);
+    if (!d) throw Error(code::no_such_row, "dictionary " + id + ": not in the source database");
+    const std::string scope = text(*d, "scope");
+    if (scope == "subject" || (scope == "dataset" && !to.read("dataset", text(*d, "dataset_id")))) {
+      (*d)["scope"] = Value(std::string("subject")); (*d)["dataset_id"] = Value(); (*d)["subject_id"] = Value(subject_id);
+    }
+    to.insert("dictionary", *d);
+    for (const Row& e : from.all("SELECT * FROM dictionary_entry WHERE dictionary_id = ?", {Value(id)})) to.insert("dictionary_entry", e);
+  }
+}
+
 std::vector<std::pair<std::string, std::string>> dictionary_keys(const Database& db) {
   std::vector<std::pair<std::string, std::string>> out;
   for (const Row& r : db.all("SELECT id, scope || '/' || name AS shared FROM dictionary WHERE scope IN ('app', 'dataset', 'user') UNION ALL SELECT id, NULL FROM dictionary WHERE scope = 'subject'"))

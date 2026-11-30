@@ -87,15 +87,7 @@ GroupTemplate read_group_template(DatasetWriter& ds, SubjectWriter& sub, const s
   if (template_package) {
     std::vector<std::string> ids{g.ladder_dictionary_id};
     ids.insert(ids.end(), g.level_dictionary_ids.begin(), g.level_dictionary_ids.end());
-    for (const std::string& id : ids) {
-      if (id.empty() || sub.db().read("dictionary", id)) continue;
-      auto d = tsub.db().read("dictionary", id);
-      if (!d) invalid(g.subject + ": its group ladder names a dictionary it does not hold (" + id + ")");
-      if (text(*d, "scope") == "subject") (*d)["subject_id"] = Value(sub.id());
-      if (text(*d, "scope") == "dataset" && !sub.db().read("dataset", text(*d, "dataset_id"))) { (*d)["scope"] = Value(std::string("subject")); (*d)["dataset_id"] = Value(); (*d)["subject_id"] = Value(sub.id()); }
-      sub.db().insert("dictionary", *d);
-      for (const Row& e : tsub.db().all("SELECT * FROM dictionary_entry WHERE dictionary_id = ?", {Value(id)})) sub.db().insert("dictionary_entry", e);
-    }
+    nxr::io::selection::copy_dictionaries(tsub.db(), sub.db(), ids, sub.id());
   }
   return g;
 }
