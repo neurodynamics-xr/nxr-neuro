@@ -63,6 +63,10 @@ blocks**, the chunk service, and the PR checklist. Design a new pipeline as its 
   recovery read only the rows they need, through an index: no scan of a whole table, no pass over every row of a subject, no all-against-all
   comparison, no hash of the whole package at a close (the content hash is made on request only). A per-element result is an array, not a row a value.
   A change that adds a cost which grows with the size of a subject is a defect.
+- **A spans set's members are ONE array** `[k x 3]` float64 (start, stop, code; NaN no code) of the store, named by the selection's `params_json.spans_path`;
+  no `selection_span` row is written. A store written before keeps its rows until its first writable open, which makes them arrays once; every reader
+  (`selection::spans_of(db, store, id)`, the task layer's `spans`) takes both forms. A bundle carries the rows of the old form only: a reader of an array-form
+  set reads its array.
 
 ## The stored chunk FFT; filters in the frequency domain (decided structure)
 

@@ -753,6 +753,17 @@ DatasetWriter open_package_writer(const fs::path& folder_in, const OpenOptions& 
         w.db().execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('package_rules_2026_11_29', ?)", {V(now_utc())});
         if (moved_files || moved_rows > 0 || had_done || stripped) w.db().execute("VACUUM");
       }
+      // A SPANS SET'S MEMBERS ARE ONE ARRAY (2026-11-29): a package written before keeps one selection_span row a member; its sets become arrays ONCE (meta `spans_as_arrays_2026_11_29`)
+      if (!w.db().one("SELECT 1 AS x FROM meta WHERE key = 'spans_as_arrays_2026_11_29'")) {
+        std::int64_t moved = 0;
+        if (w.db().one("SELECT 1 AS x FROM selection_span LIMIT 1"))
+          if (const auto s = w.db().one("SELECT name FROM subject LIMIT 1")) {
+            SubjectWriter sub = SubjectWriter::open(w, text(*s, "name"));
+            moved = selection::span_rows_to_arrays(sub);
+          }
+        w.db().execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('spans_as_arrays_2026_11_29', ?)", {V(now_utc())});
+        if (moved > 0) w.db().execute("VACUUM");
+      }
     } catch (...) {
       try { w.close(); } catch (...) {}
       throw;

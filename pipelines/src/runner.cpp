@@ -321,8 +321,8 @@ using nxr::io::V;
 std::string ospec_kind(const Json& spec) { return spec.value("kind", std::string()); }
 
 // an exclude input's spans [start, stop) in seconds (a recording's bad segments)
-std::vector<std::pair<double, double>> spans_of(const nxr::io::Database& db, const nxr::io::Row& selection) {
-  return nxr::io::selection::span_bounds(db, text(selection, "id"));
+std::vector<std::pair<double, double>> spans_of(nxr::io::SubjectWriter& sub, const nxr::io::Row& selection) {
+  return nxr::io::selection::span_bounds(sub.db(), sub.store(), text(selection, "id"));
 }
 // the components a value holds an element (its rows a vertex)
 std::int64_t components(const Value& v) { return v.value_type == "scalar" ? 1 : v.value_type == "quaternion" ? 4 : 3; }
@@ -1084,7 +1084,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
         if (!p->ins.count(port) || !P.values.count(p->ins.at(port))) continue;
         const Value& ex = P.values.at(p->ins.at(port));
         ids += (ids.empty() ? "" : "+") + text(*ex.row, "id");
-        for (const auto& sp : spans_of(sub.db(), *ex.row)) spans.push_back(sp);
+        for (const auto& sp : spans_of(sub, *ex.row)) spans.push_back(sp);
       }
       if (ids.empty()) continue;
       if (exclude_id && *exclude_id != ids) refuse("steps: two accumulate steps exclude different spans; one exclusion a run is built");

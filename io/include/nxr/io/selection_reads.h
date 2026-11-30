@@ -10,6 +10,8 @@
 
 #include "nxr/io/database.h"
 
+namespace nxr::io { class Store; }
+
 namespace nxr::io::selection {
 
 // ── selections ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -37,7 +39,7 @@ std::optional<Row> tree_level_row(const Database& db, const std::string& subject
 /** the default atlas ladder's row of a subject (params `atlas.default` = 1), or nothing */
 std::optional<Row> default_atlas_ladder_row(const Database& db, const std::string& subject_id);
 /** the span bounds [start, stop) of a spans selection, in seconds, by ordinal */
-std::vector<std::pair<double, double>> span_bounds(const Database& db, const std::string& selection_id);
+std::vector<std::pair<double, double>> span_bounds(const Database& db, const Store& store, const std::string& selection_id);   // a spans set's [start, stop), either form
 
 // ── lookups (a selection's dictionary) ───────────────────────────────────────────────────────────────────────────
 /** code -> name of a dictionary's entries */

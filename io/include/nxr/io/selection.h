@@ -65,6 +65,7 @@ class Selection {
   // ── a spans set: its members by ordinal, in closed form or by rows (one type, D87)
   std::optional<Tiling> tiling() const;
   double end() const;                                                  // where the line ends (the closed form's `end`, else the manifold's axis)
+  std::vector<records::SelectionSpanRow> spans() const;               // a spans set's members, either form (the array, the old rows)
   std::int64_t count() const;                                          // a spans set's members, or a set's
   Span at(std::int64_t k) const;                                       // Error(invalid_argument) for another type or no member k
   std::optional<std::int64_t> index_at(double value) const;            // the member with start <= value < stop

@@ -744,6 +744,7 @@ std::string SubjectWriter::selection(SelectionSpec spec) {
       if (!spec.picked) n_members = distinct_count(*el);
     }
     nxr::io::selection::insert_row(*db_, r, n_elements, n_members, spec.spans, spec.extents, spec.measurements);
+    if (spec.spans) nxr::io::selection::write_spans(*this, sid, *spec.spans);   // a spans set's members: ONE array, no rows
   };
   const bool has_array = spec.path && (meta || spec.populate);
   return node("selection", sid, rows, has_array ? array_populate("selection", sid, meta, spec.data, spec.populate, spec.dense) : Populate());
@@ -752,7 +753,7 @@ std::string SubjectWriter::selection(SelectionSpec spec) {
 void SubjectWriter::update(const std::function<void()>& body) {
   if (immediate_) update_node(*db_, ds_->node_store(), body); else db_->tx(body);
 }
-void SubjectWriter::set_spans(const std::string& selection_id, const std::vector<SpanSpec>& spans) { update([&] { nxr::io::selection::replace_spans(*db_, selection_id, spans); }); }
+void SubjectWriter::set_spans(const std::string& selection_id, const std::vector<SpanSpec>& spans) { update([&] { nxr::io::selection::write_spans(*this, selection_id, spans); }); }
 void SubjectWriter::set_extents(const std::string& selection_id, const std::vector<ExtentSpec>& extents) { update([&] { nxr::io::selection::replace_extents(*db_, selection_id, extents); }); }
 void SubjectWriter::set_own_measurements(const std::string& selection_id, const std::vector<Cols>& rows) { nxr::io::selection::update_own_measurements(*this, selection_id, rows); }
 void SubjectWriter::measurement(const std::string& selection_id, const Cols& row) { nxr::io::selection::save_measurement(*this, selection_id, row); }

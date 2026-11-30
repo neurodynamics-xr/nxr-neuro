@@ -322,7 +322,7 @@ const char* scaling_name(nxr::signal::spectral::Scaling s) {
 std::optional<std::vector<std::pair<double, double>>> bad_spans(SubjectWriter& sub, const RecordingInput& rec) {
   const auto sel = nxr::io::selection::named_row(sub.db(), sub.id(), rec.name + "_bad_segments", "spans");
   if (!sel) return std::nullopt;
-  return nxr::io::selection::span_bounds(sub.db(), text(*sel, "id"));
+  return nxr::io::selection::span_bounds(sub.db(), sub.store(), text(*sel, "id"));
 }
 
 

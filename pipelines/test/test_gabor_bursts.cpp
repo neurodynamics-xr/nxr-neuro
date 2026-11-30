@@ -13,6 +13,7 @@
 #include <random>
 #include <tuple>
 
+#include "nxr/io/selection_store.h"
 #include "check.h"
 #include "nxr/io.h"
 #include "nxr/io/measures.h"
@@ -106,9 +107,9 @@ int main() {
     std::vector<std::tuple<double, double, int>> out;
     const auto rows = probe.rows("selection", {{"id", V(stored["id"].get<std::string>())}});
     const Json params = Json::parse(text(rows.front(), "params_json"));
-    const auto sp = probe.rows("selection_span", {{"selection_id", V(stored["id"].get<std::string>())}}, "ordinal");
+    const auto sp = nxr::io::selection::spans_of(sub.db(), sub.store(), stored["id"].get<std::string>());   // the set's members: one array (either form read)
     for (std::size_t k = 0; k < sp.size(); ++k)
-      out.emplace_back(std::stod(text(sp[k], "start")), std::stod(text(sp[k], "stop")), params.contains("channels") && params["channels"].contains(std::to_string(k)) ? params["channels"][std::to_string(k)][0].get<int>() : -1);
+      out.emplace_back(sp[k].start, sp[k].stop, params.contains("channels") && params["channels"].contains(std::to_string(k)) ? params["channels"][std::to_string(k)][0].get<int>() : -1);
     return std::make_pair(out, params);
   };
   auto bursts_of = [&](const Json& r, const std::string& rec) {

@@ -52,7 +52,7 @@ std::string spatial_bands_selection(SubjectWriter& sub, const std::string& surfa
   if (levels.empty()) throw Error(code::invalid_argument, "spatial bands: a surface with no ladder levels has none");
   const std::string name = spatial_bands_name(surface);
   if (const auto have = selection::find_by_name(sub.db(), sub.id(), name, std::string("spans"))) {
-    const auto rows = selection::spans_of(sub.db(), have->id);
+    const auto rows = selection::spans_of(sub.db(), sub.store(), have->id);
     bool same = rows.size() == levels.size();
     for (std::size_t k = 0; same && k < rows.size(); ++k)
       same = std::abs(rows[k].start - levels[k].lo) <= 1e-9 * (1 + levels[k].lo) && std::abs(rows[k].stop - levels[k].hi) <= 1e-9 * (1 + levels[k].hi) && rows[k].code.value_or(-1) == levels[k].level;

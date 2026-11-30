@@ -130,7 +130,8 @@ Json renumber_vocabulary(const fs::path& package, const std::vector<VocabularyRe
 
   // the plan, every refusal before anything is written
   struct Labels { std::string selection_id, path; std::vector<std::int64_t> labels; };
-  struct Plan { const VocabularyRenumbering* r; std::string dictionary_id; std::map<std::int64_t, std::int64_t> to; std::vector<Labels> labels; std::vector<std::string> selections; };
+  struct Plan { const VocabularyRenumbering* r; std::string dictionary_id; std::map<std::int64_t, std::int64_t> to; std::vector<Labels> labels; std::vector<std::string> selections;
+                std::vector<std::pair<std::string, std::vector<SpanSpec>>> span_arrays; };   // an array-form spans set's members, their codes renumbered (rewritten whole)
   std::vector<Plan> plans;
   std::vector<std::pair<std::string, std::string>> other_refs;   // the columns of other tables that name a dictionary
   for (const auto& t : db.all("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")) {
@@ -170,6 +171,11 @@ Json renumber_vocabulary(const fs::path& package, const std::vector<VocabularyRe
         throw refuse(package.string() + ": " + where + " reads the '" + r.name + "' vocabulary as a grid's levels or a tiling's ordinals: its codes cannot be renumbered");
       if (!is_null(s, "code")) mapped(integer(s, "code"), where);
       for (const auto& x : db.all("SELECT code FROM selection_span WHERE selection_id = ? AND code IS NOT NULL", {V(id)})) mapped(integer(x, "code"), where + " (its spans)");
+      if (selection::spans_path_of(db, id)) {                                 // the spans as ONE array: read, codes mapped, written again whole
+        std::vector<SpanSpec> sp;
+        for (const auto& x : selection::spans_of(db, sub.store(), id)) sp.push_back(SpanSpec{x.start, x.stop, x.code ? std::optional<std::int64_t>(mapped(*x.code, where + " (its spans)")) : std::nullopt});
+        p.span_arrays.emplace_back(id, std::move(sp));
+      }
       for (const auto& x : db.all("SELECT code FROM selection_element WHERE selection_id = ? AND code IS NOT NULL", {V(id)})) mapped(integer(x, "code"), where + " (its elements)");
       if (type == "set" && !is_null(s, "array_path")) {
         Labels l;
@@ -202,6 +208,7 @@ Json renumber_vocabulary(const fs::path& package, const std::vector<VocabularyRe
         db.execute("UPDATE selection_span SET code = " + expr + " WHERE selection_id = ? AND code IS NOT NULL", a);
         db.execute("UPDATE selection_element SET code = " + expr + " WHERE selection_id = ? AND code IS NOT NULL", a);
       }
+      for (const auto& [sid, sp] : p.span_arrays) selection::write_spans(sub, sid, sp);
       for (const Labels& l : p.labels) {
         bool identity = true;
         for (std::size_t i = 0; i < l.labels.size(); ++i) if (l.labels[i] != static_cast<std::int64_t>(i)) identity = false;
