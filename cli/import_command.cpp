@@ -172,6 +172,28 @@ int regional_table_command(const std::vector<std::string>& rest) {
   return 0;
 }
 
+// import subject-table: a table of one row a subject into the template: the subjects as a group, values as measurements over it, categories as partitions
+int subject_table_command(const std::vector<std::string>& rest) {
+  const Args a = parse("nxr-neuro import subject-table", rest,
+                       {"--dataset", "--from", "--group", "--subject-column", "--separator", "--query", "--member", "--source-root", "--licence", "--attribution"},
+                       {"--replace"}, {"--dataset", "--from", "--group", "--subject-column"}, 0, {"--value", "--partition"});
+  task::ImportSubjectTableRequest rq;
+  rq.dataset = a.get("--dataset");
+  rq.from = a.get("--from");
+  rq.group = a.get("--group");
+  rq.subject_column = a.get("--subject-column");
+  rq.value = values_of(a, "--value");
+  rq.partition = values_of(a, "--partition");
+  rq.separator = a.maybe("--separator");
+  rq.query = a.maybe("--query");
+  rq.member = a.maybe("--member");
+  rq.origin = origin_of(a);
+  rq.replace = a.flag.count("--replace") > 0;
+  rq.created_by = stamp();
+  emit_result(task::import_subject_table(rq, progress()).result);
+  return 0;
+}
+
 // import megqc: a meg-qc archive's session metrics as measurements of a recording as a whole
 int megqc_command(const std::vector<std::string>& rest) {
   const Args a = parse("nxr-neuro import megqc", rest, {"--dataset", "--subject", "--from", "--recording", "--session", "--source-root", "--licence", "--attribution"},
@@ -292,8 +314,9 @@ int import_main(const std::vector<std::string>& argv) {
   if (what == "gifti") return gifti_command(rest);
   if (what == "numpy") return numpy_command(rest);
   if (what == "regional-table") return regional_table_command(rest);
+  if (what == "subject-table") return subject_table_command(rest);
   if (what == "megqc") return megqc_command(rest);
   if (what == "cifti") return cifti_command(rest);
   if (what == "synthetic") return synthetic_command(rest);
-  throw Usage("nxr-neuro import: error: argument what: invalid choice: '" + what + "' (choose from 'recording', 'bids', 'fif', 'transform', 'nifti', 'freesurfer', 'gifti', 'numpy', 'regional-table', 'megqc', 'cifti', 'synthetic')");
+  throw Usage("nxr-neuro import: error: argument what: invalid choice: '" + what + "' (choose from 'recording', 'bids', 'fif', 'transform', 'nifti', 'freesurfer', 'gifti', 'numpy', 'regional-table', 'subject-table', 'megqc', 'cifti', 'synthetic')");
 }

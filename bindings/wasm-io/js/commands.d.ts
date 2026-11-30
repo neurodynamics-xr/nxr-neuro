@@ -462,6 +462,23 @@ export interface ImportRegionalTableOptions {
   /** receives each progress line the command prints, as an object */
   progress?: (line: Record<string, unknown>) => void;
 }
+export interface ImportSubjectTableOptions {
+  attribution?: string | number;
+  dataset: string | number;
+  from: string | number;
+  group: string | number;
+  licence?: string | number;
+  member?: string | number;
+  partition?: string[] | string;
+  query?: string | number;
+  replace?: boolean;
+  separator?: string | number;
+  source_root?: string | number;
+  subject_column: string | number;
+  value?: string[] | string;
+  /** receives each progress line the command prints, as an object */
+  progress?: (line: Record<string, unknown>) => void;
+}
 export interface ImportMegqcOptions {
   attribution?: string | number;
   dataset: string | number;
@@ -1196,6 +1213,7 @@ export interface Verbs {
     freesurfer: (options: ImportFreesurferOptions) => Promise<Result>;
     numpy: (options: ImportNumpyOptions) => Promise<Result>;
     regional_table: (options: ImportRegionalTableOptions) => Promise<Result>;
+    subject_table: (options: ImportSubjectTableOptions) => Promise<Result>;
     megqc: (options: ImportMegqcOptions) => Promise<Result>;
     gifti: (options: ImportGiftiOptions) => Promise<Result>;
     cifti: (options: ImportCiftiOptions) => Promise<Result>;

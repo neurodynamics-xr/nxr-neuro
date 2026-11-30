@@ -682,6 +682,23 @@ struct ImportRegionalTableRequest {
 };
 CommandResult import_regional_table(const ImportRegionalTableRequest& request, const Progress& progress = {});
 
+/** `import subject-table`: a table made outside with ONE ROW A SUBJECT (participants, phenotypes, an index a subject: a CSV or TSV file, a SQLite file's --query, or a tar
+ *  archive's --member tables) into the dataset's TEMPLATE: the subjects named are appended to its `subjects` manifold and stored as the group --group (a set: each subject its
+ *  own member, in the table's order); each --value COLUMN:UNIT[:MEASURE] is a measure over the group (one value a subject, merge none); each --partition COLUMN (a category) a
+ *  partition of the subjects named `<group> <column>`, a member a value (its dictionary). A subject the dataset does not hold is reported (`not_in_dataset`), not stored. */
+struct ImportSubjectTableRequest {
+  std::string dataset, from, group, subject_column;
+  std::vector<std::string> value;                // COLUMN:UNIT[:MEASURE], repeatable
+  std::vector<std::string> partition;            // COLUMN, repeatable
+  std::optional<std::string> separator;          // a CSV's separator (default: by the file's name: .tsv tab, else comma)
+  std::optional<std::string> query;              // a SQLite file: the query whose rows are the table
+  std::optional<std::string> member;             // a tar archive: the members' name pattern (* and ?)
+  FileOrigin origin;
+  bool replace = false;
+  std::string created_by;
+};
+CommandResult import_subject_table(const ImportSubjectTableRequest& request, const Progress& progress = {});
+
 /** `import megqc`: a meg-qc archive's session metrics (its *_megqc.json member) as MEASUREMENTS of a recording as a whole: each numeric metric `megqc_<metric>` (merge none,
  *  --unit METRIC=UNIT) on the recording's span `<recording>_span` (one span over its time line, made once). */
 struct ImportMegqcRequest {

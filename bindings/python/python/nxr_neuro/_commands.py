@@ -128,6 +128,7 @@ COMMANDS: list[tuple[str, str, str, str]] = [
     ("import", "gifti", "", "anonymize! attribution field_kind from* kind licence name package* parcellation source_root surface unit"),
     ("import", "numpy", "", "attribution cell dataset* description from* key+ kind licence manifold* name replace! source_root subject* unit value_type"),
     ("import", "regional-table", "", "all_subjects! attribution dataset* from* licence member parcellation* query region_column* replace! separator source_root subject subject_column* value+* where+"),
+    ("import", "subject-table", "", "attribution dataset* from* group* licence member partition+ query replace! separator source_root subject_column* value+"),
     ("import", "megqc", "", "attribution dataset* from* licence recording* replace! session source_root subject* unit+"),
     ("import", "cifti", "", "anonymize! attribution field_kind from* left licence name package* parcellation right source_root unit"),
     ("import", "transform", "", "channels from* name package*"),
