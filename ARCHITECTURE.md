@@ -64,6 +64,16 @@ blocks**, the chunk service, and the PR checklist. Design a new pipeline as its 
   comparison, no hash of the whole package at a close (the content hash is made on request only). A per-element result is an array, not a row a value.
   A change that adds a cost which grows with the size of a subject is a defect.
 
+## The stored chunk FFT; filters in the frequency domain (decided structure)
+
+- **A recording's FFT is stored, at full resolution, and read.** The pipeline `rfft` stores each chunk's transform with its overlap, every bin from 0 to
+  Nyquist, for the whole recording; a pipeline that needs the spectrum reads the chunks and bins it needs (`region:`), and one that finds none stored runs
+  `rfft` first (`made_by … span: recording`). No pipeline computes a private FFT of the same samples.
+- **A filter defaults to the frequency domain.** `bandpass`, `bandstop`, `highpass`, `lowpass` and `notch` take `domain: frequency | time`. Frequency (the
+  default) stores the design's zero-phase gain on the stored FFT's bins (`signal.filter_gain`, the statistic `<name>_gain`) and writes no recording; a reader
+  applies it on read (the bins times the gain, one inverse: `bandSignal`). The design must reach no further than the FFT's overlap (refused otherwise).
+  Time writes the filtered recording, as before.
+
 ## Compose first; never transform an outer product (never broken)
 
 How every computation is ordered, in compute nodes, pipelines and any executor of the same graphs alike:

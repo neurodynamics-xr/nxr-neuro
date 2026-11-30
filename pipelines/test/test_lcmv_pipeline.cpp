@@ -264,7 +264,7 @@ int main() {
     // ── a BAND-LIMITED data covariance by composition: bandpass (8-12 Hz) -> noisecov on its output -> lcmv (mne, normal orientation) ──
     g::RunOptions all;
     all.chunks = "all";
-    g::run(ds, sub, g::load("bandpass"), Json{{"recording", "rest"}, {"lower", 8.0}, {"upper", 12.0}, {"remove_mean", false}, {"name", "rest_alpha"}}, all);
+    g::run(ds, sub, g::load("bandpass"), Json{{"domain", "time"}, {"recording", "rest"}, {"lower", 8.0}, {"upper", 12.0}, {"remove_mean", false}, {"name", "rest_alpha"}}, all);
     g::run(ds, sub, g::load("noisecov"), Json{{"recording", "rest_alpha"}, {"name", "rest_alpha_cov"}}, all);
     const MatrixXd Ca = stored_statistic(sub, "rest_alpha_cov");
     CHECK(Ca.rows() == M && Ca.trace() < 0.5 * cd.covariance.trace());   // the band keeps a fraction of the broadband channel noise

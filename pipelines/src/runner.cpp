@@ -1374,7 +1374,10 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
         // whole full-resolution FFT (2026-11-29: the stored FFT is full resolution; a reader reads the bins it needs). The producer handed is the region's (first bin, bins, chunks).
         Json region_producer;
         const Json* region = d.inputs.contains(name) && d.inputs.at(name).is_object() && d.inputs.at(name).contains("region") ? &d.inputs.at(name)["region"] : nullptr;
-        if (region && stored_single) {
+        const bool shape_only = d.inputs.contains(name) && d.inputs.at(name).is_object() && d.inputs.at(name).value("read", std::string("samples")) == "shape";
+        if (shape_only) {                                                  // `read: shape`: the row, its shape and producer; no value read
+          if (!nxr::io::is_null(row, "path")) shape = nxr::io::ArrayReader::open(sub.store(), text(row, "path")).shape();
+        } else if (region && stored_single) {
           const Json pr = Json::parse(nxr::io::opt_text(row, "producer_json").value_or("{}"), nullptr, false);
           const nxr::io::ArrayReader ar = nxr::io::ArrayReader::open(sub.store(), text(row, "path"));
           const std::vector<std::int64_t> full = ar.shape();
@@ -1416,6 +1419,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
         else a.data = bound.array_double(text(row, "path"), &shape);
         a.rows = shape.empty() ? 0 : shape[0];
         a.cols = a.rows > 0 ? static_cast<std::int64_t>(a.size()) / a.rows : 0;
+        if (shape_only) a.rows = a.cols = 0;
         a.meta["name"] = text(row, "name"); a.meta["id"] = text(row, "id"); a.meta["shape"] = shape;
         a.meta["value_type"] = nxr::io::opt_text(row, "value_type").value_or("scalar");
         if (const auto u = nxr::io::opt_text(row, "unit"); u && !u->empty()) a.meta["unit"] = *u;

@@ -3,7 +3,10 @@
 //   1. the statistic `rest_rfft` is stored with three axes (the chunks on the time line, the bins on the transform's frequency line, the coordinates on the channels,
 //      every channel in order), and each chunk's values equal numpy's: the chunk with its overlap (reflected where the recording ends) through one rfft, the bins of the span;
 //   2. a second run with the same parameters is a cache hit: nothing is computed again;
-//   3. refused: an overlap with no transform length.
+//   3. refused: an overlap with no transform length;
+//   4. a FILTER IN THE FREQUENCY DOMAIN (the filter definitions' default, `domain: frequency`): `run lowpass` stores the design's zero-phase gain on the stored FFT's bins
+//      (`rest_lowpass_gain`, on the FFT's own frequency line), writes no recording, and the stored bins times the gain, inverted (bandSignal), equal the time-domain filter
+//      away from the recording's ends; a design that reaches past the FFT's overlap is refused.
 #include <unistd.h>
 
 #include <cmath>
@@ -20,6 +23,7 @@
 #include "nxr/io/subject_api.h"
 #include "nxr/io/task/task.h"
 #include "nxr/io/testing/probe.h"
+#include "nxr/signal/filters.h"
 #include "nxr/signal/fourier.h"
 #include "run_definition.h"
 
@@ -138,5 +142,44 @@ int main() {
   bool refused = false;
   try { nxrtest::run_definition(ds, sub, "rfft", Json{{"recording", "rest"}, {"overlap_samples", overlap}, {"transform_samples", nullptr}, {"name", "other"}}); } catch (const std::exception&) { refused = true; }
   CHECK(refused);
+
+  // ── 4. a filter in the frequency domain: its gain on the stored FFT's bins, applied on read ──
+  {
+    std::string gwhy;
+    try { nxrtest::run_definition(ds, sub, "lowpass", Json{{"recording", "rest"}, {"overlap_samples", overlap}, {"transform_samples", transform}, {"upper", 40.0}, {"transition", 10.0}, {"remove_mean", false}}); } catch (const std::exception& e) { gwhy = e.what(); }
+    std::printf("  lowpass in the frequency domain: %s\n", gwhy.empty() ? "its gain stored" : gwhy.substr(0, 300).c_str());
+    CHECK(gwhy.empty());
+    CHECK(probe.rows("field", {{"name", V(std::string("rest_lowpass"))}}).empty());          // no recording written
+    if (gwhy.empty()) {
+      // the stored FFT above kept [0, 60) Hz; the filter's made_by stores it at full resolution (the rfft's default: every bin, 0 to Nyquist), and the gain is on all its bins
+      const StoredStatistic g = read_statistic(sub, "rest_lowpass_gain");
+      const StoredStatistic full = read_statistic(sub, "rest_rfft");
+      const std::int64_t all_bins = transform / 2 + 1;
+      CHECK(full.shape.size() == 4 && full.shape[1] == all_bins);
+      CHECK(g.shape.size() == 1 && g.shape[0] == all_bins);
+      CHECK(g.axes.size() == 1 && st.axes.size() == 3 && full.axes.size() == 3 && g.axes[0].value("manifold_id", std::string()) == full.axes[1].value("manifold_id", std::string("?")));   // the FFT's own frequency line
+      nxr::signal::filters::FilterOptions o = nxr::signal::filters::brainstormFilterOptions(sfreq);
+      o.kind = nxr::signal::filters::Kind::Lowpass; o.upperEdge = 40.0; o.transitionBandwidth = 10.0; o.removeMean = false;
+      const nxr::signal::filters::Design d = nxr::signal::filters::design(o);
+      double gw = 0;
+      Eigen::VectorXd gain(all_bins);
+      for (std::int64_t b = 0; b < all_bins; ++b) { gain(b) = g.values[static_cast<std::size_t>(b)]; gw = std::max(gw, std::abs(gain(b) - d.response(b * sfreq / transform, sfreq).real())); }
+      std::printf("  the stored gain against the design's response: largest difference %.3g; at 10 Hz %.4f, at 55 Hz %.2g\n", gw, gain(20), gain(110));
+      CHECK(gw <= 1e-12 && std::abs(gain(20) - 1.0) < 1e-2 && std::abs(gain(110)) < 1e-2);
+      // applied on read, chunk 3 (away from the ends): the time-domain filter's samples
+      const std::int64_t k = 3;
+      Eigen::MatrixXcd X(all_bins, M);
+      for (std::int64_t b = 0; b < all_bins; ++b) for (std::int64_t r = 0; r < M; ++r) { const std::size_t at = static_cast<std::size_t>(((k * all_bins + b) * M + r) * 2); X(b, r) = {full.values[at], full.values[at + 1]}; }
+      const Eigen::MatrixXcd z = nxr::signal::bandSignal(X, 0, gain, transform, overlap, chunk, false);
+      const Eigen::MatrixXd want = nxr::signal::filters::lowpass(x, 40.0, o).middleCols(k * chunk, chunk);
+      const double apart = (z.real() - want).cwiseAbs().maxCoeff(), size = want.cwiseAbs().maxCoeff();
+      std::printf("  bins x gain inverted against the time-domain filter (chunk %lld): largest difference %.3g of %.3g\n", static_cast<long long>(k), apart, size);
+      CHECK(z.rows() == M && z.cols() == chunk && apart <= 1e-4 * size);
+    }
+    bool far = false;
+    try { nxrtest::run_definition(ds, sub, "highpass", Json{{"recording", "rest"}, {"overlap_samples", overlap}, {"transform_samples", transform}, {"lower", 4.0}, {"remove_mean", false}}); } catch (const std::exception& e) { far = std::string(e.what()).find("overlap") != std::string::npos; std::printf("  (%s)\n", std::string(e.what()).substr(0, 300).c_str()); }
+    std::printf("  a design reaching past the overlap: %s\n", far ? "refused" : "NOT refused");
+    CHECK(far);
+  }
   return nxrtest::finish("test_rfft_store");
 }
