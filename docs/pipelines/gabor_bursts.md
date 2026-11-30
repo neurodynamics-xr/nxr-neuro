@@ -17,7 +17,7 @@ nxr-neuro run gabor_bursts --dataset <folder> --subject sub-01 --band "8-35 Hz" 
 
 | input | what it is | required |
 |---|---|---|
-| `recording` | field recording, each true, where {"name": "$recording"} | yes |
+| `recording` | field recording, each true, where {"name": "$recording"}, project true | yes |
 | `bad` | selection spans, manifold recording.time, where {"name": "{recording}_bad_segments"}, required false | no |
 
 ## Parameters

@@ -16,7 +16,7 @@ description: the bursts of a band on the recording's time axis, from the band's 
 scope: subject
 
 inputs:
-  recording: {field: recording, each: true, where: {name: $recording}}
+  recording: {field: recording, each: true, where: {name: $recording}, project: true}
   grid:      {selection: any, manifold: recording.time, where: {name: "{recording} time grid band ${band}"}, hint: "the band's time grid (`nxr-neuro run select_time_grid --rule band --band 8-16Hz` first)"}
   bad:       {selection: spans, manifold: recording.time, where: {name: "{recording}_bad_segments"}, required: false}
 

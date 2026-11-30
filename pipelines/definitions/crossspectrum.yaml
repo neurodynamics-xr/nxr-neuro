@@ -12,7 +12,7 @@ description: the sensor cross-spectral density per band (Welch), on a kernel's c
 scope: subject
 
 inputs:
-  recording:   {field: recording, each: true, where: {name: $recording}}
+  recording:   {field: recording, each: true, where: {name: $recording}, project: true}
   channels_of: {operator: any, from: recording.manifold.0, where: {name: $channels_of}, required: false}
   bad:         {selection: spans, manifold: recording.time, where: {name: "{recording}_bad_segments"}, required: false}
 

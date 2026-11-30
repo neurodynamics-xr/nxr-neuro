@@ -12,7 +12,7 @@ description: the power of a recording's sources at every Welch bin of a band, th
 scope: subject
 
 inputs:
-  recording: {field: recording, each: true, where: {name: $recording}}
+  recording: {field: recording, each: true, where: {name: $recording}, project: true}
   kernel:    {operator: inverse kernel, from: recording.manifold.0, where: {name: $kernel}}
   bad:       {selection: spans, manifold: recording.time, where: {name: "{recording}_bad_segments"}, required: false}
 

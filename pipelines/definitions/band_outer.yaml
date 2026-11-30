@@ -12,7 +12,7 @@ description: the pointwise outer product z z^H of a recording's band analytic si
 scope: subject
 
 inputs:
-  recording: {field: recording, each: true, where: {name: $recording}}
+  recording: {field: recording, each: true, where: {name: $recording}, project: true}
   z:         {field: analytic signal, chain: band_analytic, chain_parameters: {recording: "{recording}", band: $band, bands: $bands, channels: $channels, shape: $shape, halo: $halo, domain: $domain, overlap_samples: $overlap_samples, transform_samples: $transform_samples, frequency_span: $frequency_span}, hint: "composed in: the band's analytic signal"}
 
 parameters:

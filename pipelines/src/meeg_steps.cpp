@@ -1287,11 +1287,120 @@ ng::NodeSpec filter_gain() {
 }
 
 
+// ── signal.projector · signal.project ───────────────────────────────────────────────────────────────────────────
+// PROJECTORS ARE A STEP OF THE PIPELINE (2026-11-29: "A pipeline applies the ssp. Why would a runner care about projectors?"): the runner reads the samples as recorded; a
+// pipeline that projects says so (`project: true` on its recording input) and these two steps do it. signal.projector composes the projectors the run chose (--projectors:
+// active, the default, as Brainstorm's in_fread and MNE-Python read; none; or named ones), handed with the channels, by a stated rule (Brainstorm's BuildProjector: the statuses
+// used, the SSP vectors stacked and re-orthogonalised, singular values below 1 % dropped; ICA or a matrix-only projector applied as its matrix, in the file's order) into ONE
+// operator P [channels x channels]. signal.project applies it to every block, y = P x, the recording's type unchanged. A stored chunk FFT is projected the same way, bin by bin,
+// by its reader (signal.analytic_stored's `projector`).
+struct ProjectorMade { Eigen::MatrixXd P; std::vector<std::string> applied; Json choice; std::int64_t n = 0; };
+ng::NodeSpec projector() {
+  ng::NodeSpec n;
+  n.name = "signal.projector";
+  n.kind = ng::Kind::array;
+  n.applies_projectors = true;
+  n.inputs = {{"channels", "the recording's channels, with the projectors the run chose (handed by the runner: --projectors)", false}};
+  n.outputs = {{"projector", "P [channels x channels]: the chosen projectors composed (the identity when none applies); meta channels, applied", false}};
+  n.parameters = {{"statuses", Json::array({1}), "the statuses composed (Brainstorm: 1 when data are read, 1 and 2 for an inverse)", "-", {}, false},
+                  {"renormalise", Json(false), "each SSP vector cut to the channels rescaled to unit norm first (MNE-Python); Brainstorm uses them as stored", "-", {}, false},
+                  {"zero_tiny", Json(true), "entries of the orthonormal basis below 1e-15 set to zero (Brainstorm BuildProjector); MNE-Python keeps them", "-", {}, false}};
+  n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64, "composed in double, once a run");
+  n.linear_map = true;
+  n.matches = "Brainstorm in_fread's projection (process_ssp's BuildProjector); MNE-Python apply_proj; io nxr::bst::joint_projector";
+  n.description = "the projectors the run chose, composed into one operator [channels x channels] (a step of the pipeline: the runner reads the samples as recorded)";
+  n.plan = [](const ng::Types& in, const Json&) {
+    if (!in.count("channels")) ng::refuse("signal.projector: channels is not given");
+    ng::Planned out;
+    ng::PortType t;
+    t.cls = ng::PortClass::operator_;
+    t.facts["cls"] = "operator";
+    out.out["projector"] = t;
+    return out;
+  };
+  n.prepare = [](const ng::Types&, const ng::Arrays& c, const Json& p, ng::Shared&) {
+    const auto it = c.find("channels");
+    if (it == c.end() || it->second.meta.value("placeholder", false)) ng::refuse("signal.projector: the channels were not handed over");
+    ProjectorMade m;
+    m.n = it->second.rows;
+    m.choice = it->second.meta.value("projectors_choice", Json());
+    nxr::bst::ProjectorRule rule;
+    rule.statuses = p.value("statuses", std::vector<int>{1});
+    rule.renormalise = p.value("renormalise", false);
+    rule.zero_tiny = p.value("zero_tiny", true);
+    const std::vector<double> P = nxr::bst::joint_projector(projectors_of(it->second.meta), rule, &m.applied);
+    if (!P.empty()) m.P = dense(P, static_cast<std::size_t>(m.n));          // nothing applies: no matrix (the identity is said, never allocated)
+    return std::any(std::move(m));
+  };
+  n.run = [](const std::any& prepared, const ng::Arrays&) {
+    const ProjectorMade& m = std::any_cast<const ProjectorMade&>(prepared);
+    ng::Array a;
+    const std::int64_t k = m.P.size() ? m.n : 0;
+    a.rows = k; a.cols = k;
+    a.data.resize(static_cast<std::size_t>(k * k));
+    for (std::int64_t i = 0; i < k; ++i) for (std::int64_t j = 0; j < k; ++j) a.data[static_cast<std::size_t>(i * k + j)] = m.P(i, j);
+    std::vector<std::int32_t> ch(static_cast<std::size_t>(k));
+    for (std::int64_t i = 0; i < k; ++i) ch[static_cast<std::size_t>(i)] = static_cast<std::int32_t>(i);
+    a.meta["channels"] = ch;
+    a.meta["applied"] = m.applied;
+    a.meta["choice"] = m.choice;
+    a.meta["identity"] = m.P.size() == 0;
+    return ng::Arrays{{"projector", std::move(a)}};
+  };
+  n.record = [](const std::any& prepared) { const ProjectorMade& m = std::any_cast<const ProjectorMade&>(prepared); return Json{{"applied", m.applied}, {"choice", m.choice}}; };
+  return n;
+}
+struct ProjectPrepared { Eigen::MatrixXd P; bool identity = true; };
+ng::NodeSpec project() {
+  ng::NodeSpec n;
+  n.name = "signal.project";
+  n.kind = ng::Kind::chunk;
+  n.inputs = {{"x", "the recording: channels x samples (streamed), as recorded", false}, {"projector", "the projector P (signal.projector)", false}};
+  n.outputs = {{"y", "P x: the recording projected, its type unchanged", false}};
+  n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::follows_input, "each sample mapped on its own, in double; the output follows the input");
+  n.linear_map = true;
+  n.matches = "Brainstorm in_fread (F = Projector * F); MNE-Python apply_proj";
+  n.description = "the recording's samples projected by the composed projector P (y = P x), every block";
+  n.plan = [](const ng::Types& in, const Json&) {
+    const ng::PortType& x = streamed(in, "x", "signal.project");
+    if (x.value != ng::ValueType::real) ng::refuse("signal.project: x is the real recording");
+    if (!in.count("projector") || in.at("projector").cls != ng::PortClass::operator_) ng::refuse("signal.project: projector is an operator (signal.projector)");
+    ng::Planned out;
+    ng::PortType y = x;
+    if (y.facts.contains("value") && y.facts["value"].is_object()) { y.facts["value"]["row"] = nullptr; if (y.facts["value"].contains("facts") && y.facts["value"]["facts"].is_object()) y.facts["value"]["facts"]["projected"] = true; }
+    out.out["y"] = y;
+    return out;
+  };
+  n.prepare = [](const ng::Types&, const ng::Arrays& c, const Json&, ng::Shared&) {
+    const auto it = c.find("projector");
+    if (it == c.end() || it->second.meta.value("placeholder", false)) ng::refuse("signal.project: the projector was not handed over");
+    ProjectPrepared p;
+    p.identity = it->second.meta.value("identity", false);
+    p.P = Eigen::Map<const Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>>(it->second.data.data(), it->second.rows, it->second.cols);
+    return std::any(std::move(p));
+  };
+  n.chunk = [](const std::any& prepared, const ng::Blocks& in, std::int64_t keep, const ng::Place&) {
+    const ProjectPrepared& p = std::any_cast<const ProjectPrepared&>(prepared);
+    const ng::Block& b = in.at("x");
+    const std::int64_t kl = std::min(keep, b.left), kr = std::min(keep, b.right), w = b.own() + kl + kr, c0 = b.left - kl;
+    ng::Block y{b.rows, w, kl, kr, std::vector<float>(static_cast<std::size_t>(b.rows * w)), {}};
+    const Eigen::Map<const RowMajorF> all(b.re.data(), b.rows, b.width);
+    if (p.identity) { for (std::int64_t r = 0; r < b.rows; ++r) for (std::int64_t t = 0; t < w; ++t) y.re[static_cast<std::size_t>(r * w + t)] = all(r, c0 + t); return ng::Blocks{{"y", std::move(y)}}; }
+    if (p.P.rows() != b.rows) ng::refuse("signal.project: the projector is over " + std::to_string(p.P.rows()) + " channels, the recording has " + std::to_string(b.rows));
+    const Eigen::MatrixXd Y = p.P * all.middleCols(c0, w).cast<double>();
+    for (std::int64_t r = 0; r < b.rows; ++r) for (std::int64_t t = 0; t < w; ++t) y.re[static_cast<std::size_t>(r * w + t)] = static_cast<float>(Y(r, t));
+    return ng::Blocks{{"y", std::move(y)}};
+  };
+  return n;
+}
+
+
 // ── signal.analytic_stored ──────────────────────────────────────────────────────────────────────────────────────
 // THE ANALYTIC SIGNAL OF A BAND (or a band set) FROM THE STORED CHUNK FFT (2026-11-29: the FFT is always stored; a filter is its gain, applied on read): the block's chunk is
 // read from the stored FFT (the pipeline rfft, the run's chunks and the bins of its frequency span), the projectors the run chose applied to its bins (a projector is a linear
 // map of the channels: on the coefficients, bin by bin, it equals applying it before the transform), the channels kept, each band's gain (signal.analytic's: Morlet or Meyer for
 // one band, Morlet or power_partition for a set; DC and Nyquist dropped as bandAnalytic drops them) and one inverse of the stored transform a band (bandSignal, one-sided x2).
+// The projector (signal.projector, the pipeline's step) is applied to the bins first.
 // No sample of the recording is read (`read: shape`) and no transform is computed: the context each side of the chunk is the FFT's overlap (circular over the transform).
 // a band given as a quantity ("8-16 Hz", as the definitions pass it) or as [lo, hi] Hz
 std::optional<std::pair<double, double>> band_hz(const Json& band, const char* who) {
@@ -1318,11 +1427,11 @@ ng::NodeSpec analytic_stored() {
   ng::NodeSpec n;
   n.name = "signal.analytic_stored";
   n.kind = ng::Kind::chunk;
-  n.applies_projectors = true;
   n.inputs = {{"x", "the recording, its shape only (`read: shape`): the blocks' places", false},
               {"spectra", "the recording's stored chunk FFT (the pipeline rfft), the run's chunks and the bins of a span (`region: {chunks: run, frequency_span}`)", false},
               {"bands", "a band SET (spans on the Frequency line, `select_bands`); absent: one band (`band`)", true},
-              {"channels_of", "an operator or a stored cross-spectrum whose channels are the ones kept, in order; absent: every channel", true}};
+              {"channels_of", "an operator or a stored cross-spectrum whose channels are the ones kept, in order; absent: every channel", true},
+              {"projector", "the projector P (signal.projector) applied to the stored bins, bin by bin; absent: the coefficients as stored", true}};
   n.outputs = {{"z", "the analytic signal on the channels kept: one band [channels x samples], a set band-major [bands x channels] rows; complex", false}};
   n.parameters = {{"band", Json(), "ONE band [lo, hi] Hz; null with a band set", "Hz", {}, true},
                   {"shape", Json("morlet"), "the band's gain: morlet (a Gaussian, FWHM the band) | meyer (one band: Meyer edges, half_width octaves) | power_partition (a set: band powers add to broadband)", "-", {"morlet", "meyer", "power_partition"}, false},
@@ -1400,9 +1509,11 @@ ng::NodeSpec analytic_stored() {
         ng::refuse("signal.analytic_stored: band [" + std::to_string(bank[static_cast<std::size_t>(m)].first) + ", " + std::to_string(bank[static_cast<std::size_t>(m)].second) + ") Hz still has " +
                    std::to_string(edge / peak) + " of its peak gain at the edge of the bins read (" + std::to_string(freqs(0)) + " to " + std::to_string(freqs(a.B - 1)) + " Hz): read a wider frequency_span");
     }
-    // the projectors the run chose, handed with the spectra (status 1 applied, Brainstorm's rule as the load applies it)
-    const std::vector<double> P = nxr::bst::joint_projector(projectors_of(S.meta), nxr::bst::ProjectorRule{});
-    if (!P.empty()) a.projection = dense(P, static_cast<std::size_t>(a.R));
+    // the projector the pipeline made (signal.projector), applied to the stored bins
+    if (const auto pj = c.find("projector"); pj != c.end() && !pj->second.meta.value("placeholder", false) && !pj->second.meta.value("identity", false)) {
+      if (pj->second.rows != a.R) ng::refuse("signal.analytic_stored: the projector is over " + std::to_string(pj->second.rows) + " channels, the stored FFT holds " + std::to_string(a.R));
+      a.projection = Eigen::Map<const Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>>(pj->second.data.data(), pj->second.rows, pj->second.cols);
+    }
     if (const auto ch = c.find("channels_of"); ch != c.end() && !ch->second.meta.value("placeholder", false)) a.channels = ch->second.meta.value("channels", std::vector<std::int32_t>());
     if (a.channels.empty()) for (std::int64_t r = 0; r < a.R; ++r) a.channels.push_back(static_cast<std::int32_t>(r));
     for (const std::int32_t ch : a.channels) if (ch < 0 || ch >= a.R) ng::refuse("signal.analytic_stored: channel " + std::to_string(ch) + " is not in the stored chunk FFT (" + std::to_string(a.R) + " channels)");
@@ -2236,7 +2347,7 @@ ng::NodeSpec region_pca() {
 
 void register_meeg_nodes() {
   ng::Registry& r = ng::registry();
-  for (ng::NodeSpec n : {noise_covariance(), minimum_norm(), spherical_head_model(), analytic_bands(), phase_gradient(), filter_apply(), filter_gain(), analytic_stored(), hodge_weights(), speed_spectrum(),
+  for (ng::NodeSpec n : {noise_covariance(), minimum_norm(), spherical_head_model(), analytic_bands(), phase_gradient(), filter_apply(), filter_gain(), analytic_stored(), projector(), project(), hodge_weights(), speed_spectrum(),
                          lcmv(), region_pca_basis(), region_pca()})
     if (!r.find(n.name)) r.add(std::move(n));
   register_quadrature_nodes();

@@ -28,7 +28,7 @@ const Shipped kShipped[] = {
 
 const std::vector<std::string> kHeader = {"pipeline", "version", "description", "scope", "draw", "kind", "plans", "one_of"}, kSections = {"inputs", "parameters", "presets", "steps", "outputs"};
 const std::vector<std::string> kInputClasses = {"field", "operator", "selection", "measurement", "statistic", "manifold"};
-const std::set<std::string> kInputKeys = {"each", "where", "from", "to", "manifold", "is", "required", "description", "hint", "read", "per_subject", "of", "over", "within", "made_by", "match", "projectors", "region"}, kStepKeys = {"step", "node", "in", "with", "out", "description"},
+const std::set<std::string> kInputKeys = {"each", "where", "from", "to", "manifold", "is", "required", "description", "hint", "read", "per_subject", "of", "over", "within", "made_by", "match", "region", "project"}, kStepKeys = {"step", "node", "in", "with", "out", "description"},
                             kOutputKeys = {"kind", "unit", "description", "types",   // types: a span set's event type (outputs of kind spans)
                                            // DECLARED OUTPUTS (docs/specs/2026-11-17-definition-outputs.md, section 3): where and of what; what the values are, the node says
                                            "name", "kind_name", "type", "on", "of", "axes", "partition", "operator_kind", "from", "to", "over", "alt", "cs", "derived_from", "factors",
@@ -140,7 +140,7 @@ bool needs_expansion(const Json& doc) {
   if (doc.contains("steps") && has_key_deep(doc["steps"], "when")) return true;
   if (doc.contains("outputs") && has_key_deep(doc["outputs"], "when")) return true;
   if (doc.contains("inputs") && doc["inputs"].is_object())
-    for (const auto& [k, v] : doc["inputs"].items()) { (void)k; if (v.is_object() && (v.contains("chain") || v.contains("make") || v.contains("when") || (v.contains("read") && v["read"].is_object()))) return true; }
+    for (const auto& [k, v] : doc["inputs"].items()) { (void)k; if (v.is_object() && (v.contains("chain") || v.contains("make") || v.contains("when") || (v.contains("read") && v["read"].is_object()) || v.contains("project"))) return true; }
   return false;
 }
 // a value with its `$name`s replaced by the run's parameters (a name not declared is refused by the caller)
@@ -324,6 +324,35 @@ Json expand_doc(const Json& doc, const Json& params, const std::string& where, J
     if (d["steps"].contains("chunks") && d["steps"]["chunks"].is_object() && d["steps"]["chunks"].contains("do"))
       d["steps"]["chunks"]["do"] = expand_steps(d["steps"]["chunks"]["do"], params, {}, where + ": steps.chunks.do");
   }
+  // `project: true` on a recording input (the pipeline projects its samples): written out as its steps. `before`: signal.projector on the recording's channels (the projectors the
+  // run chose, --projectors) makes `<input>_projector`; at the head of the chunk loop signal.project makes `<input>_projected`, which every later chunk step reads in its place.
+  // A composed field (a `chain:`) and a shape-only read have no samples to project: refused
+  if (d.contains("inputs") && d["inputs"].is_object()) {
+    const Json declared_inputs = d["inputs"];                              // a copy: the loop adds inputs to d
+    for (const auto& [k, sp] : declared_inputs.items()) {
+      if (!sp.is_object() || !sp.contains("project")) continue;
+      const bool on = sp["project"].is_boolean() && sp["project"].get<bool>();
+      d["inputs"][k].erase("project");
+      if (!on) continue;
+      if (sp.value("read", std::string("samples")) == "shape") err(where + ": inputs." + k, "project: a recording read for its shape only has no samples to project");
+      bool read_here = false;                                               // only where a chunk step of this definition reads the samples (a composed chain projects in its own steps)
+      if (d.contains("steps") && d["steps"].is_object() && d["steps"].contains("chunks") && d["steps"]["chunks"].contains("do"))
+        for (const auto& st : d["steps"]["chunks"]["do"])
+          if (st.is_object() && st.contains("in") && st["in"].is_object()) for (const auto& [port, t] : st["in"].items()) { (void)port; if (t.is_string() && t.get<std::string>() == k) read_here = true; }
+      if (!read_here) continue;
+      const std::string channels = k + "_channels", projector = k + "_projector", projected = k + "_projected";
+      d["inputs"][channels] = Json{{"manifold", "any"}, {"is", k + ".manifold.0"}, {"hint", "the recording's channels: their stored projectors (the projector step reads them)"}};
+      if (!d.contains("steps") || !d["steps"].is_object() || !d["steps"].contains("chunks") || !d["steps"]["chunks"].contains("do")) err(where + ": inputs." + k, "project: the pipeline has no chunk loop to project in");
+      Json& before = d["steps"]["before"];
+      if (!before.is_array()) before = Json::array();
+      before.insert(before.begin(), Json{{"node", "signal.projector"}, {"in", Json{{"channels", channels}}}, {"out", projector}});
+      Json& loop = d["steps"]["chunks"]["do"];
+      for (auto& st : loop)
+        if (st.is_object() && st.contains("in") && st["in"].is_object())
+          for (auto& [port, t] : st["in"].items()) { (void)port; if (t.is_string() && t.get<std::string>() == k) t = projected; }
+      loop.insert(loop.begin(), Json{{"node", "signal.project"}, {"in", Json{{"x", k}, {"projector", projector}}}, {"out", projected}});
+    }
+  }
   return d;
 }
 }  // namespace
@@ -477,11 +506,10 @@ Definition parse(const Json& written, const std::string& source, const std::stri
       if (mb.contains("with")) params_used(mb["with"], w, params);
       if (mb.contains("span") && mb["span"] != "recording") err(w, "made_by: span is `recording` (the input's pipeline run over the whole recording, its own cache deciding: the stored chunk FFT) or absent");
     }
-    // `projectors: none | active` (a recording input): what the chunk service applies to its samples, STATED by the definition (none: the samples as recorded). A projector
-    // is a choice of its own, never hidden in a step: a definition that wants one states it here (or applies it as a step); without it, the run's own choice (--projectors)
-    if (spec.contains("projectors") && !(spec.contains("field") && (spec["projectors"] == "none" || spec["projectors"] == "active")))
-      err(w, "projectors: none (the samples as recorded) or active (the recording's active projectors applied on load); a recording input only");
-    // `read: shape` (spec docs/specs/2026-11-17-surrogates.md, section 6): a streamed recording whose SHAPE only the run reads (its channels, rate, span, chunk grid), never a sample
+    // `project: true` (a recording input): the pipeline projects its samples, as its own steps (signal.projector: the projectors the run chose, --projectors; signal.project at the
+    // head of the chunk loop). Without it the samples are read as recorded
+    if (spec.contains("project") && !(spec.contains("field") && spec["project"].is_boolean()))
+      err(w, "project: true (the pipeline applies the projectors the run chose, as its own steps) or false; a recording input only");
     // a statistic `read: shape`: its row, shape and producer handed over, none of its values read (a filter's gain made on the stored chunk FFT's frequency line)
     if (spec.contains("read") && !(spec["read"] == "samples" || (spec["read"] == "shape" && (spec.contains("field") || spec.contains("statistic")))))
       err(w, "read: samples (the default) or shape (a recording's or a statistic's shape only: no value is read; a field or a statistic)");

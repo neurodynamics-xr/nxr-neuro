@@ -17,6 +17,7 @@ scope: subject
 
 inputs:
   recording:      {field: recording, each: true, where: {name: $recording}, read: shape}
+  recording_channels: {manifold: any, is: recording.manifold.0, hint: "the recording's channels: their stored projectors (the projector step reads them)"}
   channel_spectra: {statistic: any, where: {name: "${recording}_rfft"}, made_by: {pipeline: rfft, with: {recording: $recording, overlap_samples: $overlap_samples, transform_samples: $transform_samples}, span: recording}, region: {chunks: run, frequency_span: $frequency_span}, hint: "the recording's chunk FFT on its channels (`nxr-neuro run rfft`): found, or made first over this run's span when it is not stored for it"}
   kernel:         {operator: inverse kernel, from: recording.manifold.0, where: {name: $kernel}, hint: "a free-orientation minimum-norm kernel (`nxr-neuro run inverse` first)"}
   left:           {operator: eigenvectors, where: {name: "${left}_eigenvectors"}, when: {cortex: per_hemisphere}, hint: "the left hemisphere's Hodge-Dirac solve"}
@@ -50,6 +51,7 @@ parameters:
 
 steps:
   before:
+    - {node: signal.projector, in: {channels: recording_channels}, out: projector}   # the projectors the run chose (--projectors), composed into the serving operator
     - {node: signal.mode_analysis, in: {package: sensor_package, channel_map: channel_map}, with: {modes: exact_and_constant, normalisation: unit_mass}, out: sensor_operator, when: {columns: sensor_coordinates}}
     - {node: signal.mode_analysis, in: {package: left, kernel: kernel}, with: {modes: exact_and_constant, normalisation: unit_mass}, out: left_cortex, when: {cortex: per_hemisphere}}
     - {node: signal.source_mode_operator, in: {cortex_operator: left_cortex, kernel: kernel, package: left, sensor_operator: sensor_operator, sensor_package: sensor_package}, with: {columns: sensor_coordinates}, out: [left_operator, left_kernel_columns, serving], when: {cortex: per_hemisphere, columns: sensor_coordinates}}
@@ -61,7 +63,7 @@ steps:
     - {node: signal.source_mode_operator, in: {cortex_operator: glued_cortex, kernel: kernel, package: glued, sensor_operator: sensor_operator, sensor_package: sensor_package}, with: {columns: sensor_coordinates}, out: [glued_operator, glued_kernel_columns, serving], when: {cortex: glued, columns: sensor_coordinates}}
     - {node: signal.source_mode_operator, in: {cortex_operator: glued_cortex, kernel: kernel, package: glued}, with: {columns: channels}, out: [glued_operator, glued_kernel_columns, serving], when: {cortex: glued, columns: channels}}
   after:
-    - {node: signal.apply_to_spectra, in: {spectra: channel_spectra, operator: serving}, out: spectra}
+    - {node: signal.apply_to_spectra, in: {spectra: channel_spectra, operator: serving, projector: projector}, out: spectra}
     - {node: signal.cortical_flow, in: {spectra: spectra, package: left, operator: left_operator, kernel_columns: left_kernel_columns}, with: {frequency_weighting: every_bin}, out: [left_whole_vertices, left_whole_edges, left_whole_modes, left_pair_vertices, left_pair_edges, left_pair_modes], when: {cortex: per_hemisphere, grouped: false, banded: false}}
     - {node: signal.cortical_flow, in: {spectra: spectra, package: left, operator: left_operator, kernel_columns: left_kernel_columns, scale: bands}, with: {frequency_weighting: every_bin}, out: [left_whole_vertices, left_whole_edges, left_whole_modes, left_pair_vertices, left_pair_edges, left_pair_modes], when: {cortex: per_hemisphere, grouped: false, banded: true}}
     - {node: signal.cortical_flow, in: {spectra: spectra, package: left, operator: left_operator, kernel_columns: left_kernel_columns, frequency: groups}, with: {frequency_weighting: kernels, frequency_normalisation: none}, out: [left_group_vertices, left_group_edges, left_group_modes, left_group_pair_vertices, left_group_pair_edges, left_group_pair_modes], when: {cortex: per_hemisphere, grouped: true, banded: false}}

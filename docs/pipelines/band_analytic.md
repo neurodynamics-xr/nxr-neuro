@@ -18,6 +18,7 @@ nxr-neuro run band_analytic --dataset <folder> --subject sub-01 --recording rest
 | input | what it is | required |
 |---|---|---|
 | `recording` | field recording, each true, where {"name": "$recording"}, read {"shape": {"domain": "frequency"}} | yes |
+| `recording_channels` | manifold any, is recording.manifold.0 (the recording's channels: their stored projectors (the projector step reads them)) | yes |
 | `spectra` | statistic any, where {"name": "{recording}_rfft"}, made_by {"pipeline": "rfft", "with": {"recording": "$recording", "overlap_samples": "$overlap_samples", "transform_samples": "$transform_samples"}, "span": "recording"}, region {"chunks": "run", "frequency_span": "$frequency_span"}, when {"domain": "frequency"} (the recording's stored chunk FFT (`nxr-neuro run rfft`; made first when missing)) | yes |
 | `bands` | selection spans, where {"name": "$bands"}, when $bands (the band set (`nxr-neuro run select_bands` first); absent when ONE band is given as `band`) | yes |
 | `channels_of` | statistic welch, where {"name": "$channels"}, required false (the channels kept: those of this stored cross-spectrum (a surrogate's band power); none: every channel) | no |
@@ -43,10 +44,12 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| chunks over `recording` | [`signal.analytic_stored`](../nodes.md) | x=recording, spectra=spectra, bands=bands, channels_of=channels_of | shape=$shape | z |
-| chunks over `recording` | [`signal.analytic_stored`](../nodes.md) | x=recording, spectra=spectra, channels_of=channels_of | band=$band, shape=$shape | z |
-| chunks over `recording` | [`signal.analytic`](../nodes.md) | x=recording, bands=bands, channels_of=channels_of | shape=$shape, halo_seconds=$halo | z |
-| chunks over `recording` | [`signal.analytic`](../nodes.md) | x=recording, channels_of=channels_of | band=$band, shape=$shape, halo_seconds=$halo | z |
+| before | [`signal.projector`](../nodes.md) | channels=recording_channels |  | projector |
+| chunks over `recording` | [`signal.analytic_stored`](../nodes.md) | x=recording, spectra=spectra, bands=bands, channels_of=channels_of, projector=projector | shape=$shape | z |
+| chunks over `recording` | [`signal.analytic_stored`](../nodes.md) | x=recording, spectra=spectra, channels_of=channels_of, projector=projector | band=$band, shape=$shape | z |
+| chunks over `recording` | [`signal.project`](../nodes.md) | x=recording, projector=projector |  | projected |
+| chunks over `recording` | [`signal.analytic`](../nodes.md) | x=projected, bands=bands, channels_of=channels_of | shape=$shape, halo_seconds=$halo | z |
+| chunks over `recording` | [`signal.analytic`](../nodes.md) | x=projected, channels_of=channels_of | band=$band, shape=$shape, halo_seconds=$halo | z |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 

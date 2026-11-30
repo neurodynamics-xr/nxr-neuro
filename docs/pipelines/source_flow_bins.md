@@ -18,6 +18,7 @@ nxr-neuro run source_flow_bins --dataset D --subject S --recording REC --all --k
 | input | what it is | required |
 |---|---|---|
 | `recording` | field recording, each true, where {"name": "$recording"}, read shape | yes |
+| `recording_channels` | manifold any, is recording.manifold.0 (the recording's channels: their stored projectors (the projector step reads them)) | yes |
 | `channel_spectra` | statistic any, where {"name": "${recording}_rfft"}, made_by {"pipeline": "rfft", "with": {"recording": "$recording", "overlap_samples": "$overlap_samples", "transform_samples": "$transform_samples"}, "span": "recording"}, region {"chunks": "run", "frequency_span": "$frequency_span"} (the recording's chunk FFT on its channels (`nxr-neuro run rfft`): found, or made first over this run's span when it is not stored for it) | yes |
 | `kernel` | operator inverse kernel, from recording.manifold.0, where {"name": "$kernel"} (a free-orientation minimum-norm kernel (`nxr-neuro run inverse` first)) | yes |
 | `left` | operator eigenvectors, where {"name": "${left}_eigenvectors"}, when {"cortex": "per_hemisphere"} (the left hemisphere's Hodge-Dirac solve) | yes |
@@ -58,6 +59,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
+| before | [`signal.projector`](../nodes.md) | channels=recording_channels |  | projector |
 | before | [`signal.mode_analysis`](../nodes.md) | package=sensor_package, channel_map=channel_map | modes=exact_and_constant, normalisation=unit_mass | sensor_operator |
 | before | [`signal.mode_analysis`](../nodes.md) | package=left, kernel=kernel | modes=exact_and_constant, normalisation=unit_mass | left_cortex |
 | before | [`signal.source_mode_operator`](../nodes.md) | cortex_operator=left_cortex, kernel=kernel, package=left, sensor_operator=sensor_operator, sensor_package=sensor_package | columns=sensor_coordinates | left_operator, left_kernel_columns, serving |
@@ -68,7 +70,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | before | [`signal.mode_analysis`](../nodes.md) | package=glued, kernel=kernel | modes=exact_and_constant, normalisation=unit_mass | glued_cortex |
 | before | [`signal.source_mode_operator`](../nodes.md) | cortex_operator=glued_cortex, kernel=kernel, package=glued, sensor_operator=sensor_operator, sensor_package=sensor_package | columns=sensor_coordinates | glued_operator, glued_kernel_columns, serving |
 | before | [`signal.source_mode_operator`](../nodes.md) | cortex_operator=glued_cortex, kernel=kernel, package=glued | columns=channels | glued_operator, glued_kernel_columns, serving |
-| after | [`signal.apply_to_spectra`](../nodes.md) | spectra=channel_spectra, operator=serving |  | spectra |
+| after | [`signal.apply_to_spectra`](../nodes.md) | spectra=channel_spectra, operator=serving, projector=projector |  | spectra |
 | after | [`signal.cortical_flow`](../nodes.md) | spectra=spectra, package=left, operator=left_operator, kernel_columns=left_kernel_columns | frequency_weighting=every_bin | left_whole_vertices, left_whole_edges, left_whole_modes, left_pair_vertices, left_pair_edges, left_pair_modes |
 | after | [`signal.cortical_flow`](../nodes.md) | spectra=spectra, package=left, operator=left_operator, kernel_columns=left_kernel_columns, scale=bands | frequency_weighting=every_bin | left_whole_vertices, left_whole_edges, left_whole_modes, left_pair_vertices, left_pair_edges, left_pair_modes |
 | after | [`signal.cortical_flow`](../nodes.md) | spectra=spectra, package=left, operator=left_operator, kernel_columns=left_kernel_columns, frequency=groups | frequency_weighting=kernels, frequency_normalisation=none | left_group_vertices, left_group_edges, left_group_modes, left_group_pair_vertices, left_group_pair_edges, left_group_pair_modes |

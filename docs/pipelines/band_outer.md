@@ -17,7 +17,7 @@ nxr-neuro run measure --dataset <folder> --subject sub-01 --set analytic_cross_s
 
 | input | what it is | required |
 |---|---|---|
-| `recording` | field recording, each true, where {"name": "$recording"} | yes |
+| `recording` | field recording, each true, where {"name": "$recording"}, project true | yes |
 | `z` | field analytic signal, chain band_analytic, chain_parameters {"recording": "{recording}", "band": "$band", "bands": "$bands", "channels": "$channels", "shape": "$shape", "halo": "$halo", "domain": "$domain", "overlap_samples": "$overlap_samples", "transform_samples": "$transform_samples", "frequency_span": "$frequency_span"} (composed in: the band's analytic signal) | yes |
 
 ## Parameters
