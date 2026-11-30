@@ -6,6 +6,7 @@
 #include "nxr/io/errors.h"
 #include "nxr/io/selection_measurement.h"
 #include "nxr/io/selection_store.h"
+#include "nxr/io/statistic.h"
 #include "nxr/io/writer.h"
 #include <set>
 
@@ -102,6 +103,50 @@ std::vector<Naming> namings(const Database& db, const std::string& subject_id) {
 
 std::string fold_path(const std::string& p) { return fold(p); }
 
+bool has_path_refs(const Database& db) {
+  return has_table(db, "path_ref") && db.one("SELECT 1 AS x FROM meta WHERE key = 'path_refs_2026_11_30'").has_value();
+}
+
+std::optional<std::string> ref_overlapping(const Database& db, const std::string& subject_id, const std::string& path) {
+  std::string folded = path;
+  while (!folded.empty() && folded.front() == '/') folded.erase(folded.begin());
+  while (!folded.empty() && folded.back() == '/') folded.pop_back();
+  folded = fold(folded);
+  if (folded.empty()) return std::nullopt;
+  const auto naming = [](const Row& r) { return text(r, "table_name") + " " + text(r, "row_id"); };
+  // the path itself, or a folder holding it
+  for (std::string at = folded;;) {
+    if (const auto r = db.one("SELECT table_name, row_id FROM path_ref WHERE subject_id = ? AND folded = ? LIMIT 1", {subject_id, at})) return naming(*r);
+    const auto cut = at.rfind('/');
+    if (cut == std::string::npos) break;
+    at = at.substr(0, cut);
+  }
+  // something inside it: the folded paths after "<path>/" and before "<path>0" ('0' follows '/')
+  if (const auto r = db.one("SELECT table_name, row_id FROM path_ref WHERE subject_id = ? AND folded > ? AND folded < ? LIMIT 1", {subject_id, folded + "/", folded + "0"}))
+    return naming(*r);
+  return std::nullopt;
+}
+
+std::vector<std::string> freed_paths(const Database& db, const std::string& subject_id, const std::function<void()>& del) {
+  db.execute("CREATE TEMP TABLE IF NOT EXISTS path_ref_freed (subject_id TEXT, path TEXT)");
+  db.execute("DELETE FROM temp.path_ref_freed");
+  db.execute("CREATE TEMP TRIGGER IF NOT EXISTS path_ref_freed_ad AFTER DELETE ON main.path_ref BEGIN INSERT INTO path_ref_freed (subject_id, path) VALUES (OLD.subject_id, OLD.path); END");
+  std::vector<std::string> out;
+  try {
+    del();
+    std::set<std::string> seen;
+    for (const auto& r : db.all("SELECT DISTINCT path FROM temp.path_ref_freed WHERE subject_id = ?", {subject_id})) {
+      const std::string p = text(r, "path");
+      if (seen.insert(fold(p)).second && !ref_overlapping(db, subject_id, p)) out.push_back(p);
+    }
+  } catch (...) {
+    db.execute("DROP TRIGGER IF EXISTS temp.path_ref_freed_ad");
+    throw;
+  }
+  db.execute("DROP TRIGGER IF EXISTS temp.path_ref_freed_ad");
+  return out;
+}
+
 bool overlaps(const std::string& a, const std::string& b) {
   const std::string x = fold(a), y = fold(b);
   return x == y || starts_with(x, y + "/") || starts_with(y, x + "/");
@@ -117,7 +162,9 @@ bool named_by_remaining(const Database& db, const std::optional<std::string>& da
   if (!dataset) return false;
   for (const auto& s : db.all("SELECT id, path FROM subject")) {
     const std::string prefix = *dataset + "/" + text(s, "path") + "/";
-    if (starts_with(location, prefix)) return named_overlapping(named_paths(db, text(s, "id")), location.substr(prefix.size())).has_value();
+    if (!starts_with(location, prefix)) continue;
+    if (has_path_refs(db)) return ref_overlapping(db, text(s, "id"), location.substr(prefix.size())).has_value();
+    return named_overlapping(named_paths(db, text(s, "id")), location.substr(prefix.size())).has_value();
   }
   return false;
 }
@@ -151,6 +198,12 @@ bool remove_store_node(Store& store, const std::string& rel) {
 }
 
 std::vector<std::string> deleting_rows(const Database& db, Store& store, const std::string& subject_id, const std::function<void()>& del) {
+  if (has_path_refs(db)) {
+    std::vector<std::string> removed;
+    for (const auto& p : freed_paths(db, subject_id, del))
+      try { if (remove_store_node(store, p)) removed.push_back(p); } catch (const Error&) {}
+    return removed;
+  }
   // one walk of the namings; after the delete each naming row is looked up by its id (as remove_node does), never a second walk
   const std::vector<Naming> before = namings(db, subject_id);
   del();
@@ -167,6 +220,7 @@ std::vector<std::string> deleting_rows(const Database& db, Store& store, const s
 }
 
 std::optional<std::string> named_by(const Database& db, const std::string& subject_id, const std::string& rel) {
+  if (has_path_refs(db)) return ref_overlapping(db, subject_id, rel);
   if (const auto q = named_overlapping(named_paths(db, subject_id), rel)) return q->second;
   return std::nullopt;
 }

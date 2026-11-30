@@ -76,7 +76,8 @@ bool has(const std::vector<std::string>& v, const std::string& x) { return std::
 
 // Tables that are not a subject's rows: the database's own, the outbox, the package's bookkeeping, and the participants (their own file).
 bool bookkeeping(const std::string& t) {
-  return t == "meta" || t == "sync_job" || t == "small_files" || t == "key_digest" || t == "anchor_row" || t == "variable_dictionary" || t == "subject_variable" || t.rfind("sqlite_", 0) == 0;
+  return t == "meta" || t == "sync_job" || t == "small_files" || t == "key_digest" || t == "path_ref" || t == "anchor_row" || t == "variable_dictionary" || t == "subject_variable" ||
+         t.rfind("sqlite_", 0) == 0;   // path_ref: derived, kept by triggers
 }
 
 // The rows a subject OWNS, as a condition over the original's table (`?` is the subject's id). Ported from nxr's shared-dataset fragment: the owner tables carry the
