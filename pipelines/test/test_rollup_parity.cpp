@@ -18,6 +18,9 @@
 #include "nxr/io/task/task.h"
 #include "nxr/measurement/measures.h"
 #include "nxr/measurement/roll_up.h"
+#include "nxr/pipelines/bound.h"
+#include "nxr/pipelines/dispatch.h"
+#include "nxr/pipelines/registry.h"
 
 using namespace nxr::io;
 namespace nm = nxr::measurement;
@@ -161,6 +164,49 @@ int main() {
     CHECK(sql.size() == 8 && mem.cols() == 8);
     for (std::size_t i = 0; i < sql.size() && static_cast<Eigen::Index>(i) < mem.cols(); ++i) { CHECK(near(sql[i]["value"].get<double>(), mem(0, static_cast<Eigen::Index>(i)))); ++compared; }
   }
+  // THE GROUP RUN's NODE (`measurement.roll_up` over the stack the runner makes: [subjects x measures x rows x members], each measure's rule as io holds it, a mean's weight measure stacked after it):
+  // the same values as io's SQL across subjects, code for code, for every rule; a measure merged `none` is refused
+  namespace pg = nxr::pipelines::graph;
+  pg::Bound bound(sub1, &ds);
+  const pg::StepSpec& node = pg::step("measurement.roll_up");
+  auto run_node = [&](const pg::Array& x) {
+    pg::ExecContext ctx{bound, [](const Json&) {}, {}};
+    const pg::Values planned;
+    pg::NodeCall prep = pg::NodeCall::prepare(planned, node.parameters, ctx);
+    pg::dispatch(node, prep);
+    const pg::Arrays ins{{"x", x}};                                         // held: the call keeps a pointer to its inputs
+    pg::NodeCall call = pg::NodeCall::run(prep.made_state, ins, ctx);
+    pg::dispatch(node, call);
+    return call.made_arrays.at("values");
+  };
+  auto stack = [&](const std::string& m, const std::string& merge, const std::string& weight) {
+    pg::Array x;
+    x.rows = 2;
+    const std::vector<const std::vector<double>*> per = weight.empty() ? std::vector<const std::vector<double>*>{&a, &b} : std::vector<const std::vector<double>*>{&a, &wa, &b, &wb};
+    for (const auto* v : per) x.data.insert(x.data.end(), v->begin(), v->end());
+    Json names = Json::array({m});
+    if (!weight.empty()) names.push_back(weight);
+    x.cols = static_cast<std::int64_t>(names.size()) * 8;
+    Json rule = Json{{"merge", merge}};
+    if (!weight.empty()) rule["weight"] = weight;
+    x.meta = Json{{"stack", "subjects"}, {"subjects", Json::array({"S1", "S2"})}, {"measures", names}, {"rolled", Json::array({m})}, {"merges", Json{{m, rule}}}, {"rows", 1}, {"members", 8}};
+    return x;
+  };
+  int node_compared = 0;
+  for (const std::string& m : measures) {
+    query::Query q;
+    q.measure = m; q.filter.selections = {"tiles"}; q.roll.across_subjects = true;
+    const Json sql = db.query_members(q);
+    const MergeRule rule = measure_merge(m);
+    const std::string weight = rule == MergeRule::mean ? measure_spec(m)->value("weight", std::string()) : std::string();
+    const pg::Array y = run_node(stack(m, merge_rule_name(rule), weight));
+    CHECK(y.rows == 1 && y.cols == 8 && sql.size() == 8);
+    for (std::size_t i = 0; i < sql.size() && static_cast<std::int64_t>(i) < y.cols; ++i) { CHECK(near(sql[i]["value"].get<double>(), y.at(i))); ++node_compared; }
+  }
+  CHECK(refused([&] { run_node(stack("median", "none", "")); }));
+  CHECK(refused([&] { run_node(stack("sum", "derived", "")); }));
+  std::printf("  the group run's node and io's SQL agree on %d values across subjects\n", node_compared);
+  CHECK(node_compared == static_cast<int>(measures.size()) * 8);
   // a median (merge none) is refused by both, when members would be merged
   {
     query::Query q;
