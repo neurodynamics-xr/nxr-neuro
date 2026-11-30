@@ -140,7 +140,7 @@ bool needs_expansion(const Json& doc) {
   if (doc.contains("steps") && has_key_deep(doc["steps"], "when")) return true;
   if (doc.contains("outputs") && has_key_deep(doc["outputs"], "when")) return true;
   if (doc.contains("inputs") && doc["inputs"].is_object())
-    for (const auto& [k, v] : doc["inputs"].items()) { (void)k; if (v.is_object() && (v.contains("chain") || v.contains("make") || v.contains("when"))) return true; }
+    for (const auto& [k, v] : doc["inputs"].items()) { (void)k; if (v.is_object() && (v.contains("chain") || v.contains("make") || v.contains("when") || (v.contains("read") && v["read"].is_object()))) return true; }
   return false;
 }
 // a value with its `$name`s replaced by the run's parameters (a name not declared is refused by the caller)
@@ -156,6 +156,10 @@ Json with_params(const Json& v, const Json& params) {
 }
 bool holds(const Json& when, const Json& params, const std::string& where) {
   if (when.is_null()) return true;
+  if (when.is_array() && !when.empty() && std::all_of(when.begin(), when.end(), [](const Json& c) { return c.is_object() || (c.is_string() && !c.get<std::string>().empty() && (c.get<std::string>()[0] == '$' || c.get<std::string>()[0] == '!')); })) {
+    for (const auto& c : when) if (!holds(c, params, where)) return false;   // a list of conditions: every one holds
+    return true;
+  }
   if (when.is_string()) {
     std::string s = when.get<std::string>();
     const bool neg = !s.empty() && s[0] == '!';
@@ -292,6 +296,13 @@ Json expand_entries(const Json& entries, const Json& params, const std::string& 
 Json expand_doc(const Json& doc, const Json& params, const std::string& where, Json* compositions = nullptr) {
   Json d = doc;
   if (d.contains("inputs")) d["inputs"] = expand_entries(d["inputs"], params, where + ": inputs");
+  if (d.contains("inputs") && d["inputs"].is_object())                    // `read: {shape: <condition>}`: an input read for its shape only when the condition holds (a definition whose steps switch on a parameter), else its samples
+    for (auto it = d["inputs"].begin(); it != d["inputs"].end(); ++it)
+      if (it.value().is_object() && it.value().contains("read") && it.value()["read"].is_object()) {
+        std::string mode = "samples";
+        for (const auto& [m, cond] : it.value()["read"].items()) if (holds(cond, params, where + ": inputs." + it.key() + ".read")) { mode = m; break; }
+        it.value()["read"] = mode;
+      }
   if (d.contains("inputs") && d["inputs"].is_object())                    // `chain:` and `make:` are composed by `expand` (on the parsed definition): taken out of the flat text, with their resolved values
     for (auto it = d["inputs"].begin(); it != d["inputs"].end(); ++it) {
       Json& v = it.value();
@@ -633,6 +644,25 @@ void compose_chain(Definition& e, const std::string& input, const Json& chain_na
   inputs.erase(input);
   bool chain_each = false;
   std::string chain_anchor;                                                  // the chain's own recording (its `each` input): what a measurement of the chain's field is OF
+  // `{input}` of the CHAIN's own inputs renamed to the consumer's, in every string of a value (before with_params: what it fills in is in the consumer's names already)
+  std::function<Json(const Json&)> rename_tags = [&](const Json& v) -> Json {
+    if (v.is_string()) {
+      std::string t = v.get<std::string>();
+      for (const auto& [ck, cv] : CE.inputs.items()) {
+        (void)cv;
+        const std::string tag = "{" + ck + "}", into = "{" + to.at(ck) + "}";
+        if (tag == into) continue;
+        for (std::size_t at = 0; (at = t.find(tag, at)) != std::string::npos;) {
+          if (at > 0 && t[at - 1] == '$') { at += tag.size(); continue; }   // `${name}`: a parameter, not an input
+          t.replace(at, tag.size(), into); at += into.size();
+        }
+      }
+      return t;
+    }
+    if (v.is_array()) { Json a = Json::array(); for (const auto& x : v) a.push_back(rename_tags(x)); return a; }
+    if (v.is_object()) { Json o = Json::object(); for (const auto& [kk, x] : v.items()) o[kk] = rename_tags(x); return o; }
+    return v;
+  };
   for (const auto& [k, spec] : CE.inputs.items()) {
     Json sp = spec;
     if (k == chain_each_input) { chain_anchor = consumer_each; chain_each = true; continue; }
@@ -646,10 +676,12 @@ void compose_chain(Definition& e, const std::string& input, const Json& chain_na
           const Json& pv = cp[wv.get<std::string>().substr(1)];
           if (pv.is_null() || (pv.is_string() && pv.get<std::string>() == "none")) { if (!sp.value("required", true)) w[wk] = nullptr; continue; }   // an optional input named by it is absent (the finder: a null filter of an optional input)
         }
-        w[wk] = with_params(wv, cp);
+        const Json tagged = rename_tags(wv);
+        w[wk] = with_params(tagged, cp);
       }
       sp["where"] = w;
     }
+    for (const char* key : {"made_by", "region"}) if (sp.contains(key)) sp[key] = with_params(rename_tags(sp[key]), cp);   // the chain's `$name`s in what makes an input first and the region read of it: the chain's own parameters
     if (sp.value("each", false)) { chain_each = true; if (!each) sp.erase("each"); }
     if (inputs.contains(prefix + k)) err(w, "the chain's input " + prefix + k + " collides with an input of this definition");
     inputs[prefix + k] = sp;

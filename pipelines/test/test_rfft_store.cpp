@@ -6,12 +6,15 @@
 //   3. refused: an overlap with no transform length;
 //   4. a FILTER IN THE FREQUENCY DOMAIN (the filter definitions' default, `domain: frequency`): `run lowpass` stores the design's zero-phase gain on the stored FFT's bins
 //      (`rest_lowpass_gain`, on the FFT's own frequency line), writes no recording, and the stored bins times the gain, inverted (bandSignal), equal the time-domain filter
-//      away from the recording's ends; a design that reaches past the FFT's overlap is refused.
+//      away from the recording's ends; a design that reaches past the FFT's overlap is refused;
+//   5. THE BAND ANALYTIC SIGNAL FROM THE STORED FFT (band_analytic's default, `domain: frequency`): no sample read, no transform computed; equal to the time domain's (each block
+//      transformed with its halo) away from the recording's ends, the run's active projector applied the same way.
 #include <unistd.h>
 
 #include <cmath>
 #include <complex>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <random>
 
@@ -180,6 +183,42 @@ int main() {
     try { nxrtest::run_definition(ds, sub, "highpass", Json{{"recording", "rest"}, {"overlap_samples", overlap}, {"transform_samples", transform}, {"lower", 4.0}, {"remove_mean", false}}); } catch (const std::exception& e) { far = std::string(e.what()).find("overlap") != std::string::npos; std::printf("  (%s)\n", std::string(e.what()).substr(0, 300).c_str()); }
     std::printf("  a design reaching past the overlap: %s\n", far ? "refused" : "NOT refused");
     CHECK(far);
+  }
+
+  // ── 5. the band analytic signal from the stored FFT (composed into `measure`: the preset sensor_band_amplitude), against the time domain's ──
+  {
+    auto amplitudes = [&]() {
+      std::vector<float> v;
+      const auto rows = probe.rows("selection_measurement", {{"measure", V(std::string("amplitude"))}});
+      for (const auto& r : rows)
+        if (!is_null(r, "array_path")) {
+          const ArrayReader a = ArrayReader::open(sub.store(), text(r, "array_path"));
+          const auto raw = a.read();
+          if (a.dtype() == DType::Float64) { std::vector<double> d(raw.size() / sizeof(double)); std::memcpy(d.data(), raw.data(), raw.size()); v.assign(d.begin(), d.end()); }
+          else { v.resize(raw.size() / sizeof(float)); std::memcpy(v.data(), raw.data(), raw.size()); }
+        }
+      return v;
+    };
+    auto run_domain = [&](const char* domain, bool replace) {
+      const Json cp = Json{{"recording", "rest"}, {"band", "8-12 Hz"}, {"domain", domain}, {"overlap_samples", overlap}, {"transform_samples", transform}, {"frequency_span", Json::array({0.0, 128.0})}, {"halo", 2.0}};
+      std::string why;
+      try { nxrtest::run_preset(ds, sub, "measure", "sensor_band_amplitude", Json{{"recording", "rest"}, {"band", "8-12 Hz"}, {"chain_parameters", cp}}, replace); } catch (const std::exception& e) { why = e.what(); }
+      std::printf("  sensor_band_amplitude, domain %s: %s\n", domain, why.empty() ? "measured" : why.substr(0, 400).c_str());
+      return why;
+    };
+    CHECK(run_domain("frequency", false).empty());
+    const std::vector<float> fa = amplitudes();
+    CHECK(run_domain("time", true).empty());
+    const std::vector<float> ta = amplitudes();
+    CHECK(!fa.empty() && fa.size() == ta.size());
+    if (!fa.empty() && fa.size() == ta.size()) {
+      // the tiles a chunk away from each end: the middle half of the values (tile-major or channel-major, the middle half of the tiles is inside it either way when compared per index range)
+      double apart = 0, size = 0;
+      const std::size_t n = fa.size();
+      for (std::size_t i = 0; i < n; ++i) { apart = std::max(apart, static_cast<double>(std::abs(fa[i] - ta[i]))); size = std::max(size, static_cast<double>(std::abs(ta[i]))); }
+      std::printf("  amplitudes, stored FFT against time domain: largest difference %.3g of %.3g (every tile, the ends included)\n", apart, size);
+      CHECK(size > 0.1 && apart <= 2e-3 * size);   // the recording has an active SSP projector: unprojected bins would differ by far more (part 1)
+    }
   }
   return nxrtest::finish("test_rfft_store");
 }
