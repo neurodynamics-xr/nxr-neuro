@@ -1214,8 +1214,9 @@ std::string Unit::line(const LineOut& l) {
   ms.path = folder_for("line", "", l.folder) + "/" + name;
   ms.type = "line";
   ms.n_vertices = l.n;
-  ms.topology = {"lattice", 1, 1, std::nullopt, {}};
-  const auto lc = lattice_counts({l.n});
+  ms.topology = l.periodic ? TopologySpec{"circle", 1, 1, std::nullopt, {}} : TopologySpec{"lattice", 1, 1, std::nullopt, {}};
+  auto lc = lattice_counts({l.n});
+  if (l.periodic) lc.n_edges = l.n;                                       // a cycle: n points, n edges (the last joins the first)
   if (l.acquisition_id) ms.cols.set("acquisition_id", *l.acquisition_id); else ms.cols.null("acquisition_id");
   if (lc.n_edges) ms.cols.set("n_edges", *lc.n_edges); else ms.cols.null("n_edges");
   if (lc.n_faces) ms.cols.set("n_faces", *lc.n_faces); else ms.cols.null("n_faces");

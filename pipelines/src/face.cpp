@@ -1161,6 +1161,7 @@ Stored read(const fs::path& dataset, const std::string& subject, const std::stri
       out.arrays.push_back(std::move(a));
     }
     out.meta = Json{{"class", "statistic"}, {"name", st->name}, {"id", st->id}, {"measure", st->row.value("measure", "")}, {"method", st->row.value("method", "")}, {"unit", st->unit ? Json(*st->unit) : Json()},
+                    {"value_type", st->row.contains("value_type") && st->row["value_type"].is_string() ? st->row["value_type"] : Json("scalar")},   // complex: the values' last axis is [re, im]
                     {"axes", s.axes}, {"components", s.components}, {"span", s.span}, {"options", s.options}, {"producer", s.producer}, {"scaling", s.scaling}};
     if (!rq.region.empty()) out.meta["regions"] = w.regions;
     return out;

@@ -221,8 +221,11 @@ def _memory(option: str, name: str, value):
     if isinstance(value, (str, os.PathLike)):
         return os.fspath(value)
     a = np.asarray(value)
+    if a.dtype.kind == "c":                        # complex values: stored as their [re, im] pairs, a last axis of 2 in the matching real precision (the value type `complex`)
+        a = np.ascontiguousarray(a, dtype=np.complex64 if a.dtype == np.complex64 else np.complex128)
+        a = a.view(np.float32 if a.dtype == np.complex64 else np.float64).reshape(a.shape + (2,))
     if a.dtype.kind not in "biuf":
-        raise TypeError(f"{option}: an array of {a.dtype} is not taken (float32, float64, integers, bool)")
+        raise TypeError(f"{option}: an array of {a.dtype} is not taken (float32, float64, complex64, complex128, integers, bool)")
     if a.dtype.byteorder == ">":
         a = a.astype(a.dtype.newbyteorder("<"))
     a = np.ascontiguousarray(a)
@@ -248,6 +251,11 @@ def _arrays(raw) -> dict[str, np.ndarray]:
 def call(verb: str, noun: str, options: dict[str, Any], progress: Callable[[dict], None] | None = None, handle=None) -> Result:
     """One command with its options (keyed by the command line's names, underscores for dashes): its Result."""
     array_options = ARRAY_OPTIONS.get((verb, noun), set())
+    values = options.get("values")
+    if (verb, noun) in (("add", "statistic"), ("add", "field")) and values is not None and not isinstance(values, (str, os.PathLike)) and np.asarray(values).dtype.kind == "c":
+        if options.get("value_type") not in (None, "complex"):
+            raise InvalidArgumentError(f"values: complex values are of the value type complex, not {options['value_type']!r}")
+        options = dict(options, value_type="complex")
     given = {}
     in_memory = []
     for k, v in options.items():
@@ -279,7 +287,12 @@ def call(verb: str, noun: str, options: dict[str, Any], progress: Callable[[dict
             v = [f"{name}={json.dumps(_plain(x) if isinstance(x, (np.generic, np.ndarray)) else x)}" for name, x in v.items()]
         given[k] = v
     text, raw = _core._command(verb, noun, json.dumps(given, default=_plain), None if progress is None else (lambda line: progress(json.loads(line))), in_memory or None, handle)
-    return Result(json.loads(text), _arrays(raw))
+    result, arrays = json.loads(text), _arrays(raw)
+    if isinstance(result, dict) and result.get("value_type") == "complex" and "values" in arrays:   # a complex statistic read back as complex (its stored [re, im] pairs)
+        v = arrays["values"]
+        if v.ndim and v.shape[-1] == 2 and v.dtype.kind == "f":
+            arrays["values"] = np.ascontiguousarray(v).view(np.complex64 if v.dtype == np.float32 else np.complex128)[..., 0]
+    return Result(result, arrays)
 
 
 def _call_form(verb: str, noun: str, positional: str, options: list[Option]) -> str:

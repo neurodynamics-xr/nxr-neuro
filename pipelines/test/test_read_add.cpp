@@ -1,6 +1,7 @@
 // `read <class>` and `add <class>` (docs/specs/2026-11-19-io-service.md, section 4): each read verb's result and its .npy files; each add verb stores, and the read that
 // follows gives the same arrays back (byte for byte where the stored dtype is the input's); the refusals (no time range, a length that does not fit, an unknown manifold, a name
 // used without --replace); a reader leaves every file of the dataset as it was. Synthetic data only (face::synthetic_dataset).
+#include <cmath>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -301,6 +302,58 @@ int main() {
     const task::CommandResult back = face::read_statistic(rq("psd"));
     CHECK_EQ(back.arrays.at(0).dtype, std::string("float32"));
     CHECK(back.arrays.at(0).bytes == raw(v));
+  }
+  {
+    // ONE value (no axis): a scalar of shape []; a complex statistic (value type complex, its [re, im] pairs) read back with its value type; an axis along a PICK; a set's members refused
+    task::AddStatisticRequest one;
+    base(one, "threshold");
+    one.measure = "power"; one.method = "mean";
+    one.values = npy(root / "in" / "one.npy", "float64", {}, std::vector<double>{3.5}).string();
+    task::add_statistic(one);
+    const task::CommandResult b1 = face::read_statistic(rq("threshold"));
+    CHECK(b1.arrays.at(0).shape.empty() && b1.result["axes"].empty());
+    task::AddStatisticRequest bad = one;
+    bad.name = "two";
+    bad.values = npy(root / "in" / "two.npy", "float64", {2}, std::vector<double>{1, 2}).string();
+    CHECK(has(thrown([&] { task::add_statistic(bad); }), "ONE scalar value"));
+    task::AddStatisticRequest cx;
+    base(cx, "cross");
+    cx.measure = "power"; cx.method = "mean"; cx.value_type = "complex";
+    cx.axes = {"channel:sensors"};
+    cx.values = npy(root / "in" / "cx.npy", "float32", {3, 2}, std::vector<float>{1, 2, 3, 4, 5, 6}).string();
+    task::add_statistic(cx);
+    CHECK_EQ(face::read_statistic(rq("cross")).result["value_type"].get<std::string>(), std::string("complex"));
+    task::AddSelectionRequest pk;
+    base(pk, "sites");
+    pk.manifold = "sensors"; pk.type = "indices";
+    pk.indices = npy(root / "in" / "sites.npy", "int32", {2}, std::vector<std::int32_t>{2, 0}).string();
+    task::add_selection(pk);
+    task::AddStatisticRequest along;
+    base(along, "at sites");
+    along.measure = "power"; along.method = "mean";
+    along.axes = {"site:selection=sites"};
+    along.values = npy(root / "in" / "along.npy", "float64", {2}, std::vector<double>{7, 8}).string();
+    task::add_statistic(along);
+    const task::CommandResult b2 = face::read_statistic(rq("at sites"));
+    CHECK(b2.result["axes"][0].contains("selection_id"));
+    along.name = "at parts";
+    along.axes = {"part:selection=parts"};
+    CHECK(has(thrown([&] { task::add_statistic(along); }), "add measurements --selection parts"));
+  }
+  {
+    // a PHASE line (radians, one cycle, a cycle's topology) and a PARAMETER line (bins), both in the `line` folder
+    task::AddLineRequest ph;
+    base(ph, "phase");
+    ph.n = 8; ph.spacing = 2 * M_PI / 8; ph.unit = "rad"; ph.dimension = "phase";
+    const task::CommandResult made = task::add_line(ph);
+    CHECK_EQ(made.result["path"].get<std::string>(), std::string("line/phase"));
+    task::AddLineRequest half = ph;
+    half.name = "half"; half.spacing = M_PI / 8;
+    CHECK(has(thrown([&] { task::add_line(half); }), "one cycle"));
+    task::AddLineRequest bins;
+    base(bins, "deciles");
+    bins.n = 10; bins.spacing = 0.1; bins.origin = 0.05; bins.unit = "1"; bins.dimension = "decile";
+    CHECK_EQ(task::add_line(bins).result["path"].get<std::string>(), std::string("line/deciles"));
   }
   {
     task::AddOperatorRequest o;

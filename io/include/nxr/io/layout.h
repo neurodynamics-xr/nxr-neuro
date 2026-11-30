@@ -1,6 +1,7 @@
 // nxr-io — THE LAYOUT: where a node lives in a subject's store (`nxr.subject@6.0`, register D157). A FIELD'S FOLDER IS THE MANIFOLD IT IS DEFINED ON.
 //
 //     sensor · time · frequency · eigenvalue · source · mri · fibre     a manifold's folder
+//     line                                                              any other line: a phase (radians, a cycle), a parameter's values (bins, deciles, planted values)
 //     subject                                                           the template's `subjects` (points with no geometry, one element a subject) and the groups on it
 //     a product                                                         its factors' folders joined by `-`, in axis order (sensor-time, source-source)
 //
@@ -15,7 +16,7 @@ namespace nxr::io {
 
 // the folder of a manifold (and of the fields and selections on it), from its row
 std::string folder_of(const Database& db, const std::string& manifold_id);
-// a line's role (SPEC §6, derived from its coordinate system): "time" · "spectral" · "eigen" · "" (none, or not a line)
+// a line's role (SPEC §6, derived from its coordinate system): "time" · "spectral" · "eigen" · "phase" · "parameter" (any other) · "" (not a line)
 std::string line_role(const Database& db, const std::string& manifold_id);
 // the store path of a node named `name` that lives with manifold `manifold_id`
 std::string node_path(const Database& db, const std::string& manifold_id, const std::string& name);

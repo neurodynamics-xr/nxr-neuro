@@ -638,7 +638,7 @@ std::string SubjectWriter::statistic(StatisticSpec spec) {
   (void)names;
   check_statistic_declaration(*db_, spec.measure, spec.method, spec.producer.is_object() && spec.producer.contains("declared") ? spec.producer["declared"] : Json(), who);
   if (!spec.of_field_id && !spec.of_statistic_id && !spec.detached) throw value_error(who + ": a statistic is OF a field or of a statistic (of_field_id · of_statistic_id)");
-  if (!spec.axes.is_array() || spec.axes.empty()) throw value_error(who + ": axes is a list of {name, size, …}, one per dimension of the values");
+  if (!spec.axes.is_array()) throw value_error(who + ": axes is a list of {name, size, …}, one per dimension of the values (none: one value)");
   if (spec.data.dtype != DType::Float32 && spec.data.dtype != DType::Float64) throw value_error(who + ": the values are float32 or float64");
   // each value's shape (as a field's), trailing the axes
   std::vector<std::int64_t> elem;

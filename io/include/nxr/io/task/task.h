@@ -287,6 +287,7 @@ struct LineOut {
   // n, spacing and origin are not used then.
   std::vector<double> coordinates;
   std::vector<std::int32_t> kinds;
+  bool periodic = false;                           // a CYCLE (a phase over [0, 2 pi)): the last point joins the first (topology circle, n edges)
 };
 
 // a surface: vertices [n x 3] (in its coordinate system) and triangles [m x 3] from a node's arrays; found by name and reused when its arrays are the same
