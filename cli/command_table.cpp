@@ -631,6 +631,44 @@ R"TBL(--transform	auto|eigen|chebyshev|exact	How the spatial band is applied: au
 --licence@import freesurfer	TEXT	The licence recorded in the origin of every item the import makes.	unknown	-
 --attribution@import freesurfer	TEXT	Who is to be credited, recorded in the origin of every item the import makes.	unknown	-
 --anonymize@import freesurfer		Drop the "created by" line and the volume file name the surfaces record.	off (kept as the files have them)	-
+--from@import numpy	FILE	The NumPy file to import: a .npy array, or an .npz archive whose members are named by --key. An object (pickled) array is never read.	required	-
+--manifold@import numpy	NAME	The manifold of the subject the arrays lie on, by name or id: an array's first axis is its vertices (or its edges or faces, by --cell); a shape that does not fit is refused, naming both.	required	-
+--name@import numpy	NAME	The name a .npy array is stored under (an .npz's members are named by --key).	required for a .npy	-
+--key@import numpy	KEY[=NAME]	A member of the .npz archive to import, stored as NAME (default: its key); repeatable. The user names which members are imported.	required for an .npz	-
+--unit@import numpy	TEXT	The unit of an array of numbers (1 for a number with no unit). A boolean array is a selection and has none.	required for an array of numbers	-
+--kind@import numpy	TEXT	What an array of numbers is (the field's kind: a map, a mask's weights, a reference map, ...).	required for an array of numbers	-
+--value-type@import numpy	TYPE	The value at each element of a field: scalar, integer, complex (re, im), vector2, vector3, matrix3, quaternion or hermitian3; its components trail the element axis.	scalar	-
+--cell@import numpy	0|1|2	The cells of the manifold the values sit on: 0 its vertices, 1 its edges, 2 its faces.	0	-
+--description@import numpy	TEXT	A sentence on what the arrays are, kept with each node and in its producer record.	none	-
+--source-root@import numpy	DIR	The folder the file's recorded path is relative to (an absolute path is never recorded).	the file's own folder	-
+--licence@import numpy	TEXT	The licence recorded in the origin of every item the import makes (a subject package).	unknown	-
+--attribution@import numpy	TEXT	Who is to be credited, recorded in the origin of every item the import makes (a subject package).	unknown	-
+--dataset@import regional-table	PATH	The dataset the measurements are stored in.	required	-
+--from@import regional-table	FILE	The table to import: a CSV or TSV file, a SQLite file (with --query), or a tar archive (with --member).	required	-
+--parcellation@import regional-table	NAME	The parcellation (a Selection) whose members are the regions; the table's region names are matched to them, an unknown name refused and listed.	required	-
+--subject-column@import regional-table	COLUMN	The table's column that names the subject of each row.	required	-
+--region-column@import regional-table	COLUMN	The table's column that names the region of each row.	required	-
+--subject@import regional-table	NAME	Import only this subject's rows.	required unless --all-subjects	-
+--all-subjects@import regional-table		Import every subject the table names that the dataset holds.	off	-
+--value@import regional-table	COLUMN:UNIT[:MEASURE]	A column of values, its unit and the measure's name (default: the column's); repeatable, at least one.	required	-
+--where@import regional-table	COLUMN=VALUE	Keep only the rows whose COLUMN holds VALUE; repeatable.	none (all rows)	-
+--separator@import regional-table	CHAR	The one-character separator of a CSV.	by the file's name: .tsv a tab, else a comma	-
+--query@import regional-table	SQL	For a SQLite file: the query whose rows are the table.	required for a SQLite file	-
+--member@import regional-table	PATTERN	For a tar archive: the name pattern (* and ?) of the member that is the table.	required for a tar archive	-
+--source-root@import regional-table	DIR	The folder the file's recorded path is relative to (an absolute path is never recorded).	the file's own folder	-
+--licence@import regional-table	TEXT	The licence recorded in the origin of what the import makes.	unknown	-
+--attribution@import regional-table	TEXT	Who is to be credited, recorded in the origin of what the import makes.	unknown	-
+--replace@import regional-table		Replace measurements already stored under the same names.	off	-
+--dataset@import megqc	PATH	The dataset the measurements are stored in.	required	-
+--subject@import megqc	NAME	The subject whose recording was measured.	required	-
+--from@import megqc	FILE	The meg-qc archive; its *_megqc.json member holds the session metrics.	required	-
+--recording@import megqc	NAME	The recording the metrics describe, as a whole (stored on its span, made once).	required	-
+--session@import megqc	NAME	The session whose metrics are imported.	required when the file holds more than one	-
+--unit@import megqc	METRIC=UNIT	The unit of a metric (1 for a number with no unit); repeatable.	required for every numeric metric	-
+--source-root@import megqc	DIR	The folder the file's recorded path is relative to (an absolute path is never recorded).	the file's own folder	-
+--licence@import megqc	TEXT	The licence recorded in the origin of what the import makes.	unknown	-
+--attribution@import megqc	TEXT	Who is to be credited, recorded in the origin of what the import makes.	unknown	-
+--replace@import megqc		Replace measurements already stored under the same names.	off	-
 --from@import gifti	FILE	The GIFTI file (.surf.gii, .func.gii, .shape.gii, .label.gii) to import.	required	-
 --package@import gifti	PATH	The subject package the file is imported into.	required	-
 --name@import gifti	NAME	The base name of what is written.	the file's name without .surf.gii / .gii	-
@@ -1021,6 +1059,27 @@ old: __import freesurfer
 alias: no
 summary: Import a FreeSurfer subject into a subject package: surfaces in freesurfer-tkr (metres) with the transition to scanner RAS from c_ras, named annotations as labelling Selections, overlays as Fields.
 opts: --annotations+ --anonymize --attribution --field-kind --from* --licence --name --orig --overlays+ --package* --source-root --surfaces+
+)TBL",
+R"TBL(@ import numpy
+old: __import numpy
+alias: no
+summary: Import a NumPy array (.npy, or named members of an .npz) onto a manifold of a subject or the template: an array of numbers as a Field (its unit and kind stated), a boolean array as a Selection (the set of the elements that are true).
+example: nxr-neuro import numpy --dataset /data/study --subject sub-01 --from thickness.npy --manifold cortex --name thickness --unit mm --kind thickness
+opts: --attribution --cell --dataset* --description --from* --key+ --kind --licence --manifold* --name --replace --source-root --subject* --unit --value-type
+)TBL",
+R"TBL(@ import regional-table
+old: __import regional-table
+alias: no
+summary: Import a table of regional values (CSV, TSV, SQLite query or tar member) as measurements on a parcellation: one measure per --value column, regions matched by name.
+example: nxr-neuro import regional-table --dataset /data/study --from regional.csv --parcellation aparc --subject-column subject --region-column region --subject sub-01 --value thickness:mm
+opts: --all-subjects --attribution --dataset* --from* --licence --member --parcellation* --query --region-column* --replace --separator --source-root --subject --subject-column* --value+* --where+
+)TBL",
+R"TBL(@ import megqc
+old: __import megqc
+alias: no
+summary: Import a meg-qc archive's session metrics as measurements of a recording as a whole, each numeric metric on the recording's span.
+example: nxr-neuro import megqc --dataset /data/study --subject sub-01 --from sub-01_megqc.tar --recording rest --unit mean_psd=T
+opts: --attribution --dataset* --from* --licence --recording* --replace --session --source-root --subject* --unit+
 )TBL",
 R"TBL(@ import gifti
 old: __import gifti

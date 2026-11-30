@@ -95,6 +95,8 @@ test_export_gifti	golden
 test_export_tsv	unit
 test_extent	unit
 test_group_tree_package	integration
+test_import_megqc	unit
+test_import_regional_table	unit
 test_levels	unit
 test_face	integration
 test_face_gradient	unit
@@ -162,6 +164,7 @@ test_import_cifti	unit
 test_import_fif_objects	unit
 test_import_in_place	integration
 test_import_nifti	golden
+test_import_numpy	unit
 test_import_recording	golden
 test_import_surfaces	unit
 test_integrals	golden

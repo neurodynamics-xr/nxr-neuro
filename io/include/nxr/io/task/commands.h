@@ -642,8 +642,57 @@ CommandResult copy_nodes(const CopyNodesRequest& request, const Progress& progre
 
 /** `import participants` · `export participants`: the participant variables of a catalogue dataset from or to a TSV (and its JSON sidecar) */
 struct ParticipantsRequest { std::string dataset, tsv; std::optional<std::string> sidecar; };
+
 CommandResult import_participants(const ParticipantsRequest& request);
 CommandResult export_participants(const ParticipantsRequest& request);
+
+// ---- arrays and tables made outside (io/src/commands_import_data.cpp): what each IS in the four classes, stored through the `add` commands' writers ----
+
+/** `import numpy`: a NumPy file (.npy, or named members of an .npz) on a manifold of a subject or the template. An array of numbers is a FIELD (its unit and its kind given: a
+ *  data choice is never defaulted), a boolean array a SELECTION (a set whose one member is the elements that are true). The array's shape must fit the manifold (refused naming
+ *  both, as `add field` refuses); an object (pickled) array is never read. The file's name and SHA-256 are in each node's producer and, in a subject package, its origin. */
+struct ImportNumpyRequest {
+  std::string dataset, subject, from, manifold;
+  std::optional<std::string> name;               // a .npy: the name it is stored under (required)
+  std::vector<std::string> key;                  // an .npz: the members to import, KEY or KEY=NAME (stored as NAME), repeatable (required: the user names which)
+  std::optional<std::string> unit, kind;         // a field's unit and what its values are (both required for an array of numbers)
+  std::string value_type = "scalar";             // as add field's: the components trail the element axis
+  std::optional<std::string> cell, description;  // cell: "0" vertices (default), "1" edges, "2" faces
+  FileOrigin origin;
+  bool replace = false;
+  std::string created_by;
+};
+CommandResult import_numpy(const ImportNumpyRequest& request, const Progress& progress = {});
+
+/** `import regional-table`: one value a region and subject from a table made outside (a CSV or TSV file, a SQLite file's --query, or a tar archive's --member tables), stored
+ *  as MEASUREMENTS on a parcellation (a Selection whose members are the regions, matched by name: an unknown name is refused, listed). Each --value COLUMN:UNIT[:MEASURE] is one
+ *  measure (merge none); --where COLUMN=VALUE keeps the rows it holds. One subject (--subject) or every subject the table names that the dataset holds (--all-subjects). */
+struct ImportRegionalTableRequest {
+  std::string dataset, from, parcellation, subject_column, region_column;
+  std::optional<std::string> subject;            // one subject's rows; or all_subjects
+  bool all_subjects = false;
+  std::vector<std::string> value;                // COLUMN:UNIT[:MEASURE], repeatable (required)
+  std::vector<std::string> where;                // COLUMN=VALUE, repeatable
+  std::optional<std::string> separator;          // a CSV's one-character separator (default: by the file's name: .tsv tab, else comma)
+  std::optional<std::string> query;              // a SQLite file: the query whose rows are the table
+  std::optional<std::string> member;             // a tar archive: the members' name pattern (* and ?)
+  FileOrigin origin;
+  bool replace = false;
+  std::string created_by;
+};
+CommandResult import_regional_table(const ImportRegionalTableRequest& request, const Progress& progress = {});
+
+/** `import megqc`: a meg-qc archive's session metrics (its *_megqc.json member) as MEASUREMENTS of a recording as a whole: each numeric metric `megqc_<metric>` (merge none,
+ *  --unit METRIC=UNIT) on the recording's span `<recording>_span` (one span over its time line, made once). */
+struct ImportMegqcRequest {
+  std::string dataset, subject, from, recording;
+  std::optional<std::string> session;            // required when the file holds more than one
+  std::vector<std::string> unit;                 // METRIC=UNIT, repeatable
+  FileOrigin origin;
+  bool replace = false;
+  std::string created_by;
+};
+CommandResult import_megqc(const ImportMegqcRequest& request, const Progress& progress = {});
 
 // ---- export (stored results as the field's standard files; the files are the command's purpose: the result names them) ----
 

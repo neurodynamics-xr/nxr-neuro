@@ -72,12 +72,6 @@ const char* const kProgram = "nxr-neuro";
 template <class T>
 Json oj(const std::optional<T>& v) { return v ? Json(*v) : Json(); }
 
-// the recorded source of a file: relative to the root the caller names (default: the file's folder), never an absolute path
-std::string source_of(const std::string& file, const std::optional<std::string>& source_root, const fs::path& default_root) {
-  const fs::path root = source_root ? fs::path(*source_root) : default_root;
-  return fs::relative(fs::absolute(file), fs::absolute(root.empty() ? fs::path(".") : root)).generic_string();
-}
-
 // the progress handed to an importer: the caller's, or one that says nothing (the importers call it unconditionally)
 Progress said(const Progress& progress) { return progress ? progress : Progress([](const Json&) {}); }
 
@@ -123,10 +117,6 @@ bool listed_in_catalogue(const std::string& dataset, const std::string& name) { 
 // where the job row of an import of the template or the group goes: a catalogue's member of that name (its package), or the one-database dataset itself
 std::optional<std::string> member_of(const std::string& dataset, const char* name) {
   return is_catalogue_dataset(dataset) ? std::optional<std::string>(name) : std::nullopt;
-}
-
-void require_file(const std::string& file) {
-  if (!fs::exists(file)) throw Error(code::not_found, "no such file: " + file);
 }
 
 }  // namespace

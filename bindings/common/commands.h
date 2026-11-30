@@ -997,6 +997,53 @@ inline task::CommandResult command(const std::string& verb, const std::string& n
     q.registered_by = o.maybe("registered_by");
     q.created_by = created_by;
     call([&] { return task::import_bids(q, progress); });
+  } else if (c == "import numpy") {
+    task::ImportNumpyRequest q;
+    q.dataset = o.str("dataset");
+    q.subject = o.str("subject");
+    q.from = o.str("from");
+    q.manifold = o.str("manifold");
+    q.name = o.maybe("name");
+    q.key = o.list("key");
+    q.unit = o.maybe("unit");
+    q.kind = o.maybe("kind");
+    if (const auto v = o.maybe("value_type")) q.value_type = *v;
+    q.cell = o.maybe("cell");
+    q.description = o.maybe("description");
+    q.origin = origin();
+    q.replace = o.flag("replace");
+    q.created_by = created_by;
+    call([&] { return task::import_numpy(q, progress); });
+  } else if (c == "import regional-table") {
+    task::ImportRegionalTableRequest q;
+    q.dataset = o.str("dataset");
+    q.from = o.str("from");
+    q.parcellation = o.str("parcellation");
+    q.subject_column = o.str("subject_column");
+    q.region_column = o.str("region_column");
+    q.subject = o.maybe("subject");
+    q.all_subjects = o.flag("all_subjects");
+    q.value = o.list("value");
+    q.where = o.list("where");
+    q.separator = o.maybe("separator");
+    q.query = o.maybe("query");
+    q.member = o.maybe("member");
+    q.origin = origin();
+    q.replace = o.flag("replace");
+    q.created_by = created_by;
+    call([&] { return task::import_regional_table(q, progress); });
+  } else if (c == "import megqc") {
+    task::ImportMegqcRequest q;
+    q.dataset = o.str("dataset");
+    q.subject = o.str("subject");
+    q.from = o.str("from");
+    q.recording = o.str("recording");
+    q.session = o.maybe("session");
+    q.unit = o.list("unit");
+    q.origin = origin();
+    q.replace = o.flag("replace");
+    q.created_by = created_by;
+    call([&] { return task::import_megqc(q, progress); });
   } else if (c == "import participants" || c == "export participants") {
     task::ParticipantsRequest q{o.str("dataset"), o.str("tsv"), o.maybe("sidecar")};
     call([&] { return verb == "import" ? task::import_participants(q) : task::export_participants(q); });
