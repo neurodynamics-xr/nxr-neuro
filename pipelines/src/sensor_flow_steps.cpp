@@ -800,21 +800,39 @@ ng::NodeSpec atom_time_cells() {
     const double width = pr.p["cell_width"].get<double>();
     std::vector<int> own(static_cast<std::size_t>(A));
     for (Eigen::Index a = 0; a < A; ++a) own[static_cast<std::size_t>(a)] = own_level(width, pr.standardDeviations[static_cast<std::size_t>(a)], g, kCells);
-    std::vector<std::vector<Eigen::MatrixXd>> edges, vertices;
+    // THE GROUPS (band-major: group q A + a) and the two stored arrays, float32, made FIRST: each atom's sums are written into them as soon as they are made (never
+    // every atom's sums held in double first: over a whole recording those are gigabytes)
     Json groups = Json::array();
+    for (Eigen::Index q = 0; q < Q; ++q)
+      for (Eigen::Index a = 0; a < A; ++a) {
+        const int k = own[static_cast<std::size_t>(a)];
+        groups.push_back(Json{{"atom", a}, {"band", q}, {"own_level", k}, {"own_samples", std::int64_t(1) << k}, {"own_seconds", static_cast<double>(std::int64_t(1) << k) / s.sfreq}});
+      }
+    const Json producer = Json{{"grid", g.record()}, {"cell_width", width}, {"own_window", "a box of cell_width time standard deviations of the atom, snapped to the nearest dyadic level"}};
+    const std::int64_t E = static_cast<std::int64_t>(cx.edges.size() / 2), G = A * Q;
+    CellsOut edgeOut = cells_out(E, G, {"phase_current"}, g, groups, "the edges of the intrinsic complex", producer);
+    CellsOut vertexOut = cells_out(S, G, {"vertex_phase_current_x", "vertex_phase_current_y", "vertex_phase_current_z", "power_sum"}, g, groups, "the vertices of the surface", producer);
     // COMPOSE FIRST: every band's readout Psi diag(h_q) made once; each atom's spectrum transformed back once and read by all of them (tile_sums_bands)
     std::vector<Eigen::MatrixXd> bandReadouts;
     for (Eigen::Index q = 0; q < Q; ++q) bandReadouts.push_back(Psi * pr.scale.row(q).transpose().asDiagonal());
-    // the atoms are independent: on THREE threads (each holds its chunk's mode signals, about 280 MB at most, so three stay under 1 GB)
-    std::vector<std::vector<TileSums>> byAtom(static_cast<std::size_t>(A));    // [atom][band]
+    // the atoms are independent: on THREE threads (each holds its chunk's mode signals, about 280 MB at most); each writes its own groups (disjoint parts of the arrays)
     {
       std::atomic<Eigen::Index> next{0};
       std::exception_ptr failed;
       std::mutex failing;
       auto work = [&] {
         for (Eigen::Index a; (a = next++) < A;) {
-          try { byAtom[static_cast<std::size_t>(a)] = tile_sums_bands(s, pr.frequency.row(a), g, bandReadouts, 1, cx.edges, &sharpWeights); }
-          catch (...) { std::lock_guard<std::mutex> l(failing); if (!failed) failed = std::current_exception(); }
+          try {
+            std::vector<TileSums> bands = tile_sums_bands(s, pr.frequency.row(a), g, bandReadouts, 1, cx.edges, &sharpWeights);
+            for (Eigen::Index q = 0; q < Q; ++q) {
+              TileSums& t = bands[static_cast<std::size_t>(q)];
+              const std::int64_t group = q * A + a;
+              edgeOut.put(group, 0, t.pairImaginary);
+              for (int c = 0; c < 3; ++c) vertexOut.put(group, c, t.vertexCurrent(Eigen::seqN(c, S, 3), Eigen::all));
+              vertexOut.put(group, 3, t.power);
+              t = TileSums{};                                                  // freed as it is written
+            }
+          } catch (...) { std::lock_guard<std::mutex> l(failing); if (!failed) failed = std::current_exception(); }
         }
       };
       std::vector<std::thread> pool;
@@ -822,20 +840,7 @@ ng::NodeSpec atom_time_cells() {
       for (auto& t : pool) t.join();
       if (failed) std::rethrow_exception(failed);
     }
-    for (Eigen::Index q = 0; q < Q; ++q) {
-      for (Eigen::Index a = 0; a < A; ++a) {
-        TileSums t = std::move(byAtom[static_cast<std::size_t>(a)][static_cast<std::size_t>(q)]);
-        Eigen::MatrixXd x(S, g.tiles), y(S, g.tiles), z(S, g.tiles);
-        for (Eigen::Index v = 0; v < S; ++v) { x.row(v) = t.vertexCurrent.row(3 * v); y.row(v) = t.vertexCurrent.row(3 * v + 1); z.row(v) = t.vertexCurrent.row(3 * v + 2); }
-        edges.push_back({std::move(t.pairImaginary)});
-        vertices.push_back({std::move(x), std::move(y), std::move(z), std::move(t.power)});
-        const int k = own[static_cast<std::size_t>(a)];
-        groups.push_back(Json{{"atom", a}, {"band", q}, {"own_level", k}, {"own_samples", std::int64_t(1) << k}, {"own_seconds", static_cast<double>(std::int64_t(1) << k) / s.sfreq}});
-      }
-    }
-    const Json producer = Json{{"grid", g.record()}, {"cell_width", width}, {"own_window", "a box of cell_width time standard deviations of the atom, snapped to the nearest dyadic level"}};
-    return ng::Arrays{{"edge_cells", cells_measurement(edges, {"phase_current"}, g, groups, "the edges of the intrinsic complex", producer)},
-                      {"vertex_cells", cells_measurement(vertices, {"vertex_phase_current_x", "vertex_phase_current_y", "vertex_phase_current_z", "power_sum"}, g, groups, "the vertices of the surface", producer)}};
+    return ng::Arrays{{"edge_cells", std::move(edgeOut.array)}, {"vertex_cells", std::move(vertexOut.array)}};
   };
   return n;
 }

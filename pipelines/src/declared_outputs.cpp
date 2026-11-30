@@ -935,6 +935,7 @@ Json store_declared(task::Unit& unit, nxr::io::SubjectWriter& sub, const Plan& P
           if (measures[c].contains(k) && measures[c][k].is_string()) x.declaration[k] = measures[c][k];
       }
       x.values.shape = vshape;
+      if (f32) x.values.f32.reserve(static_cast<std::size_t>(crow * (complex_values ? 2 : 1))); else x.values.f64.reserve(static_cast<std::size_t>(crow * (complex_values ? 2 : 1)));   // one allocation, no growth
       for (std::int64_t r = 0; r < crow; ++r)
         for (std::int64_t part = 0; part < (complex_values ? 2 : 1); ++part) {
           const double v = a.at(static_cast<std::size_t>(r * ccol) + (complex_values ? 2 * c + part : c));

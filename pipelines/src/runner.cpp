@@ -1735,7 +1735,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
     // OVER A RECORDING WITH NO CHUNK LOOP (a recording read for its shape: the flows on the stored chunk FFT): nothing streamed, the span recorded all the same
     facts = Json{{"span", span_json}, {"projectors", projection_json}, {"chunks_read", Json::array()}, {"samples_read", 0}};
   }
-  const nxr::graph::Arrays data = ex->finish();
+  nxr::graph::Arrays data = ex->finish();                                  // not const: a declared measurement's values are released once stored (they are copied into the unit)
   // what each step's preparation resolved (a degree chosen from a tolerance …): reported by the step (`record`), generic, into the provenance below
   Json prepared = Json::object();
   {
@@ -1839,7 +1839,11 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
       if (spec.value("kind", std::string()) == "recording") continue;     // written as the loop ran
       if (const auto why = not_stored_matched(P, spec)) { stored.push_back(Json{{"output", o}, {"stored", false}, {"why", *why}}); continue; }
       if (is_declared(P, o) && made_none(o)) { stored.push_back(Json{{"output", o}, {"stored", false}, {"why", "its node made none (an optional output)"}}); continue; }
-      if (is_declared(P, o)) { if (ospec_kind(spec) != "manifold") stored.push_back(store_declared(unit, sub, P, o, data.at(o), span_json, made, opt.replace, replaced)); continue; }
+      if (is_declared(P, o)) {
+        if (ospec_kind(spec) != "manifold") stored.push_back(store_declared(unit, sub, P, o, data.at(o), span_json, made, opt.replace, replaced));
+        if (ospec_kind(spec) == "measurement") { Array& held = data.at(o); std::vector<float>().swap(held.single); std::vector<double>().swap(held.data); }   // its values now the unit's copy: the run's released (a flow's time cells are gigabytes over a recording)
+        continue;
+      }
       if (v.cls == "measurement" && v.facts.value("measure", std::string()) == "tile_crossings") { stored.push_back(store_crossings(sub, unit, P, o, v, data.at(o), made_by(key), opt.replace, replaced)); continue; }
       if (v.cls == "measurement") {
         if (packed.count(o)) continue;                                      // stored with the first of its group
