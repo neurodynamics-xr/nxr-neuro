@@ -481,6 +481,7 @@ R"TBL(--transform	auto|eigen|chebyshev|exact	How the spatial band is applied: au
 --registered-by@migrate template-links	WHO	Who runs the migration: recorded with each catalogue entry when the packages are registered again.	required unless --dry-run	-
 --dry-run@split dataset		Report the subjects and the format without changing anything (not even bringing the dataset to format 52).	off	-
 --package@verify package	PATH	The folder of the subject package to verify.	required	-
+--rehash@verify package		Also write the package's record anew from its rows and digests (after a change made outside a writer).	off	-
 --package@show package	PATH	The folder of the subject package to show.	required	-
 --package@release template	PATH	The folder of the template or registration package to release; it is left as it was.	required	-
 --name@release template	NAME	Name the template is released under.	required	-
@@ -849,7 +850,7 @@ R"TBL(@ verify package
 old: package verify
 alias: no
 summary: Recompute every key's digest and the content hash of a subject package and report any difference.
-opts: --package*
+opts: --package* --rehash
 )TBL",
 R"TBL(@ show package
 old: package show

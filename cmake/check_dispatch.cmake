@@ -10,7 +10,7 @@ file(GLOB_RECURSE files
 set(bad "")
 set(checked 0)
 foreach(f ${files})
-  if(f MATCHES "/deps/" OR f MATCHES "/pipelines/src/dispatch\\.cpp$" OR f MATCHES "/pipelines/graph/src/dispatch\\.cpp$" OR f MATCHES "/pipelines/test/test_node_traits\\.cpp$")
+  if(f MATCHES "/_?deps/" OR f MATCHES "/build[^/]*/" OR f MATCHES "/pipelines/src/dispatch\\.cpp$" OR f MATCHES "/pipelines/graph/src/dispatch\\.cpp$" OR f MATCHES "/pipelines/test/test_node_traits\\.cpp$")
     continue()
   endif()
   math(EXPR checked "${checked} + 1")
