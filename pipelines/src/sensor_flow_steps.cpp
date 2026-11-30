@@ -10,6 +10,12 @@
 // Every node is a function of arrays: no file, no subject, no loop over a recording (the chunk service streams; the stored chunk spectra are an array handed over).
 #include "nxr/pipelines/sensor_flow_steps.h"
 
+#include <exception>
+#include <thread>
+#include <mutex>
+#include <atomic>
+#include <chrono>
+#include <cstdio>
 #include <algorithm>
 #include <limits>
 #include <stdexcept>
@@ -493,6 +499,37 @@ TileSums tile_sums(const Spectra& s, const Eigen::RowVectorXd& gains, const Time
   }
   return out;
 }
+// THE SAME FOR ALL THE BANDS OF ONE ATOM: each chunk's atom-weighted spectrum transformed back ONCE, every band's readout applied to it over its own modes
+// (timeCellPairFlows); one TileSums a readout, in order
+std::vector<TileSums> tile_sums_bands(const Spectra& s, const Eigen::RowVectorXd& gains, const TimeGrid& g, const std::vector<Eigen::MatrixXd>& readouts, int components,
+                                      const std::vector<std::int32_t>& pairs, const Eigen::SparseMatrix<double>* sharp) {
+  const Eigen::Index V = readouts.at(0).rows() / components, P = static_cast<Eigen::Index>(pairs.size() / 2);
+  std::vector<TileSums> out(readouts.size());
+  for (auto& o : out) {
+    o.power = Eigen::MatrixXd::Zero(V, g.tiles); o.pairImaginary = Eigen::MatrixXd::Zero(P, g.tiles);   // no pairReal: nothing reads it
+    if (sharp) o.vertexCurrent = Eigen::MatrixXd::Zero(3 * V, g.tiles);
+    o.samples.assign(static_cast<std::size_t>(g.tiles), 0);
+  }
+  for (std::int64_t t = 0; t < s.chunks; ++t) {
+    Eigen::MatrixXcd X(s.rows, s.bins);
+    for (std::int64_t k = 0; k < s.bins; ++k) for (std::int64_t r = 0; r < s.rows; ++r) X(r, k) = gains(k) * s.at(t, k, r);
+    const auto parts = nxr::signal::timeCellPairFlows(X, s.first, s.transform, s.overlap, s.owns[static_cast<std::size_t>(t)], s.firsts[static_cast<std::size_t>(t)], g.width,
+                                                      readouts, components, pairs, sharp);
+    for (std::size_t b = 0; b < parts.size(); ++b) {
+      const auto& part = parts[b];
+      TileSums& o = out[b];
+      for (Eigen::Index j = 0; j < part.power.cols(); ++j) {                // a tile cut by the chunk's edge: its parts added (each sample once)
+        const std::int64_t tile = part.firstCell + j - g.first;
+        if (tile < 0 || tile >= g.tiles) ng::refuse("time cells: a chunk's samples lie outside the span's tiles of the time grid");
+        o.power.col(tile) += part.power.col(j);
+        o.pairImaginary.col(tile) += part.pairImaginary.col(j);
+        if (sharp) o.vertexCurrent.col(tile) += part.vertexCurrent.col(j);
+        o.samples[static_cast<std::size_t>(tile)] += part.samples[static_cast<std::size_t>(j)];
+      }
+    }
+  }
+  return out;
+}
 CellsOut cells_out(std::int64_t rows, std::int64_t G, const std::vector<std::string>& measures, const TimeGrid& g, const Json& groups, const char* rowsAre, const Json& producer) {
   const std::int64_t K = static_cast<std::int64_t>(measures.size()), N = g.tiles, members = N * G;
   CellsOut c;
@@ -765,10 +802,29 @@ ng::NodeSpec atom_time_cells() {
     for (Eigen::Index a = 0; a < A; ++a) own[static_cast<std::size_t>(a)] = own_level(width, pr.standardDeviations[static_cast<std::size_t>(a)], g, kCells);
     std::vector<std::vector<Eigen::MatrixXd>> edges, vertices;
     Json groups = Json::array();
+    // COMPOSE FIRST: every band's readout Psi diag(h_q) made once; each atom's spectrum transformed back once and read by all of them (tile_sums_bands)
+    std::vector<Eigen::MatrixXd> bandReadouts;
+    for (Eigen::Index q = 0; q < Q; ++q) bandReadouts.push_back(Psi * pr.scale.row(q).transpose().asDiagonal());
+    // the atoms are independent: on THREE threads (each holds its chunk's mode signals, about 280 MB at most, so three stay under 1 GB)
+    std::vector<std::vector<TileSums>> byAtom(static_cast<std::size_t>(A));    // [atom][band]
+    {
+      std::atomic<Eigen::Index> next{0};
+      std::exception_ptr failed;
+      std::mutex failing;
+      auto work = [&] {
+        for (Eigen::Index a; (a = next++) < A;) {
+          try { byAtom[static_cast<std::size_t>(a)] = tile_sums_bands(s, pr.frequency.row(a), g, bandReadouts, 1, cx.edges, &sharpWeights); }
+          catch (...) { std::lock_guard<std::mutex> l(failing); if (!failed) failed = std::current_exception(); }
+        }
+      };
+      std::vector<std::thread> pool;
+      for (int k = 0; k < std::min<Eigen::Index>(3, A); ++k) pool.emplace_back(work);
+      for (auto& t : pool) t.join();
+      if (failed) std::rethrow_exception(failed);
+    }
     for (Eigen::Index q = 0; q < Q; ++q) {
-      const Eigen::MatrixXd bandReadout = Psi * pr.scale.row(q).transpose().asDiagonal();     // Psi diag(h_q), once per band
       for (Eigen::Index a = 0; a < A; ++a) {
-        TileSums t = tile_sums(s, pr.frequency.row(a), g, bandReadout, 1, cx.edges, &sharpWeights);
+        TileSums t = std::move(byAtom[static_cast<std::size_t>(a)][static_cast<std::size_t>(q)]);
         Eigen::MatrixXd x(S, g.tiles), y(S, g.tiles), z(S, g.tiles);
         for (Eigen::Index v = 0; v < S; ++v) { x.row(v) = t.vertexCurrent.row(3 * v); y.row(v) = t.vertexCurrent.row(3 * v + 1); z.row(v) = t.vertexCurrent.row(3 * v + 2); }
         edges.push_back({std::move(t.pairImaginary)});
@@ -832,6 +888,8 @@ ng::NodeSpec sign_flip_consistency() {
     nxr::stats::NumpyGenerator generator(static_cast<std::uint64_t>(p["seed"].get<std::int64_t>()));
     std::int64_t elements = -1;
     std::vector<nxr::stats::SignFlipConsistency> tests;
+    std::vector<Eigen::MatrixXd> inputs;                                     // each group's cells, and its signs (drawn in order), for the tests on threads
+    std::vector<std::vector<std::int8_t>> signs;
     Json members = Json::array();
     for (const ng::Array& cells : cellSets) {
       const StoredCells sc = stored_cells(cells, kFlip);
@@ -851,9 +909,27 @@ ng::NodeSpec sign_flip_consistency() {
         for (std::int64_t r = 0; r < count; ++r)
           for (std::int64_t e = 0; e < elements; ++e)
             for (int k = 0; k < components; ++k) values(r, e * components + k) = parts[static_cast<std::size_t>(k)](r, e);
-        tests.push_back(nxr::stats::signFlipConsistency(values, components, p["patterns"].get<std::int64_t>(), generator, p["cells_per_flip"].get<std::int64_t>()));
+        // the signs drawn NOW, in the groups' order (the generator's sequence is the test's), the tests run below on threads
+        signs.push_back(nxr::stats::drawSigns(generator, p["patterns"].get<std::int64_t>(), count, p["cells_per_flip"].get<std::int64_t>()));
+        inputs.push_back(std::move(values));
         members.push_back(Json{{"atom", g["atom"]}, {"band", g["band"]}, {"own_level", g.value("own_level", sc.level)}, {"cells", count}});
       }
+    }
+    tests.resize(inputs.size());
+    {
+      std::atomic<std::size_t> next{0};
+      std::exception_ptr failed;
+      std::mutex failing;
+      auto work = [&] {
+        for (std::size_t m; (m = next++) < inputs.size();) {
+          try { tests[m] = nxr::stats::signFlipConsistency(inputs[m], components, p["patterns"].get<std::int64_t>(), signs[m], p["cells_per_flip"].get<std::int64_t>()); }
+          catch (...) { std::lock_guard<std::mutex> l(failing); if (!failed) failed = std::current_exception(); }
+        }
+      };
+      std::vector<std::thread> pool;
+      for (unsigned k = 0; k < std::max(1u, std::min(8u, std::thread::hardware_concurrency())); ++k) pool.emplace_back(work);
+      for (auto& t : pool) t.join();
+      if (failed) std::rethrow_exception(failed);
     }
     // MEASUREMENTS over the members, rows x members x measures, value (r members + m) measures + k: the band groups (band >= 0: atom x band, the atom fastest, the
     // groups' order) and the whole field's groups (band -1: the atoms), each its own pair of outputs (absent when the cells have none)

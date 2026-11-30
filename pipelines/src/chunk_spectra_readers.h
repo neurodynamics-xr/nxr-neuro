@@ -74,6 +74,9 @@ void check_cells_product(const nxr::graph::Array& product, const TimeGrid& g, co
 struct TileSums { Eigen::MatrixXd power, pairReal, pairImaginary, vertexCurrent; std::vector<std::int64_t> samples; };
 TileSums tile_sums(const Spectra& s, const Eigen::RowVectorXd& gains, const TimeGrid& g, const Eigen::MatrixXd& readout, int components, const std::vector<std::int32_t>& pairs,
                    const Eigen::SparseMatrix<double>* sharp);
+// every band readout of ONE atom from one inverse transform a chunk (timeCellPairFlows): one TileSums a readout, in order
+std::vector<TileSums> tile_sums_bands(const Spectra& s, const Eigen::RowVectorXd& gains, const TimeGrid& g, const std::vector<Eigen::MatrixXd>& readouts, int components,
+                                      const std::vector<std::int32_t>& pairs, const Eigen::SparseMatrix<double>* sharp);
 /** a cells MEASUREMENT over the product (rows x members x measures): `values[g][k]` the group's [rows x the span's tiles] of measure k (stored float32); `groups` [{atom, band,
  *  own_level, ...}] in the product's member order; declared by flow_measures.h. It HOLDS ONLY THE SPAN'S MEMBERS (issue #295): members = j + span tiles x group, j the span's tile
  *  g.first + j; on the whole line that is every member of the product (tile + tiles x group). A span's array says so in `describe.held_members` (the product's first factor held

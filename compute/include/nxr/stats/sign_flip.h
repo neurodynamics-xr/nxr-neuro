@@ -13,6 +13,7 @@
 //                           (Σ_e U_s,e · U_s+1,e / elements, the mean over s): the check of whether single cells are exchangeable
 #include <Eigen/Dense>
 #include <cstdint>
+#include <vector>
 
 namespace nxr::stats {
 
@@ -42,5 +43,10 @@ struct SignFlipConsistency {
 };
 /** Throws std::invalid_argument on no cell, components < 1 or not dividing the columns, patterns < 1 or cellsPerFlip < 1. */
 SignFlipConsistency signFlipConsistency(const Eigen::MatrixXd& values, int components, std::int64_t patterns, NumpyGenerator& generator, std::int64_t cellsPerFlip = 1);
+/** the signs a test of `cells` cells draws (ceil(cells / cellsPerFlip) groups a pattern, pattern by pattern), in the generator's order, as -1 / +1 [patterns x groups] row-major:
+ *  drawn first so several tests can then run at once (the draws, hence the results, are those of signFlipConsistency with the generator) */
+std::vector<std::int8_t> drawSigns(NumpyGenerator& generator, std::int64_t patterns, std::int64_t cells, std::int64_t cellsPerFlip = 1);
+/** the test with its signs drawn already (drawSigns): equal to signFlipConsistency with the generator */
+SignFlipConsistency signFlipConsistency(const Eigen::MatrixXd& values, int components, std::int64_t patterns, const std::vector<std::int8_t>& signs, std::int64_t cellsPerFlip = 1);
 
 }  // namespace nxr::stats

@@ -5,6 +5,7 @@
 #include <complex>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include "nxr/signal/fourier.h"
 
@@ -24,6 +25,23 @@ RowMajorComplex inverseOwnSamples(const Eigen::MatrixXcd& rows, const std::vecto
   c2c(buffer.data(), buffer.data(), {static_cast<std::size_t>(rows.rows()), static_cast<std::size_t>(transformSamples)}, 1, false);
   const Eigen::Map<const RowMajorComplex> inTime(buffer.data(), rows.rows(), transformSamples);
   return inTime.middleCols(ownFirst, ownSamples);
+}
+// the same, in BLOCKS OF ROWS (at most 32 transforms held), straight into the own samples' real and imaginary parts [rows x ownSamples] each
+void inverseOwnSamplesSplit(const Eigen::MatrixXcd& rows, const std::vector<Eigen::Index>& bins, std::int64_t firstBin, std::int64_t transformSamples, std::int64_t ownFirst,
+                            std::int64_t ownSamples, Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>& re,
+                            Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>& im) {
+  const Eigen::Index R = rows.rows(), step = 32;
+  re.resize(R, ownSamples); im.resize(R, ownSamples);
+  std::vector<ComplexValue> buffer(static_cast<std::size_t>(std::min(R, step) * transformSamples));
+  for (Eigen::Index r0 = 0; r0 < R; r0 += step) {
+    const Eigen::Index n = std::min(step, R - r0);
+    std::fill(buffer.begin(), buffer.begin() + static_cast<std::ptrdiff_t>(n * transformSamples), ComplexValue(0, 0));
+    for (Eigen::Index r = 0; r < n; ++r)
+      for (std::size_t q = 0; q < bins.size(); ++q) buffer[static_cast<std::size_t>(r * transformSamples + firstBin + bins[q])] = rows(r0 + r, static_cast<Eigen::Index>(q));
+    c2c(buffer.data(), buffer.data(), {static_cast<std::size_t>(n), static_cast<std::size_t>(transformSamples)}, 1, false);
+    for (Eigen::Index r = 0; r < n; ++r)
+      for (std::int64_t t = 0; t < ownSamples; ++t) { const ComplexValue v = buffer[static_cast<std::size_t>(r * transformSamples + ownFirst + t)]; re(r0 + r, t) = v.real(); im(r0 + r, t) = v.imag(); }
+  }
 }
 }  // namespace
 
@@ -82,6 +100,76 @@ TimeCellPairFlow timeCellPairFlow(const Eigen::MatrixXcd& X, std::int64_t firstB
     }
   }
   if (sharpWeights) out.vertexCurrent = *sharpWeights * out.pairImaginary;                   // Σ_e sharp(v, e) Σ_t Im(conj(z_v) (z_tip - z_tail)): the edge sum at both ends
+  return out;
+}
+
+std::vector<TimeCellPairFlow> timeCellPairFlows(const Eigen::MatrixXcd& X, std::int64_t firstBin, std::int64_t N, std::int64_t ownFirst, std::int64_t ownSamples,
+                                                std::int64_t lineFirst, std::int64_t cellSamples, const std::vector<Eigen::MatrixXd>& readouts, int components,
+                                                const std::vector<std::int32_t>& pairs, const Eigen::SparseMatrix<double>* sharpWeights) {
+  using RowMajorReal = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
+  const Eigen::Index columns = X.rows(), binCount = X.cols(), pairCount = static_cast<Eigen::Index>(pairs.size() / 2);
+  if (readouts.empty()) bad("timeCellPairFlows: at least one readout");
+  if (pairs.size() % 2 != 0) bad("timeCellPairFlows: the pairs are (tail, tip)");
+  if (firstBin < 0 || firstBin + binCount > N) bad("timeCellPairFlows: the bins fall outside the transform");
+  if (ownFirst < 0 || ownSamples < 1 || ownFirst + ownSamples > N) bad("timeCellPairFlows: the chunk's own samples fall outside the transform");
+  if (cellSamples < 1 || lineFirst < 0) bad("timeCellPairFlows: a cell holds at least one sample; the line starts at sample 0");
+  const Eigen::Index vertices = readouts[0].rows() / components;
+  for (const auto& r : readouts)
+    if (components < 1 || r.rows() % components != 0 || r.cols() != columns || r.rows() / components != vertices) bad("timeCellPairFlows: each readout [components V x columns] on the spectrum's rows, one V");
+  if (sharpWeights && (sharpWeights->rows() != 3 * vertices || sharpWeights->cols() != pairCount)) bad("timeCellPairFlows: the sharp weights are [3V x P] (the pairs are the complex's edges)");
+  for (const auto v : pairs) if (v < 0 || v >= vertices) bad("timeCellPairFlows: a pair's vertex is outside the readout's vertices");
+  const std::int64_t firstCell = lineFirst / cellSamples, cells = (lineFirst + ownSamples - 1) / cellSamples - firstCell + 1;
+  std::vector<std::int64_t> cellStart(static_cast<std::size_t>(cells)), cellLength(static_cast<std::size_t>(cells));
+  for (std::int64_t c = 0; c < cells; ++c) {
+    const std::int64_t lo = std::max(lineFirst, (firstCell + c) * cellSamples), hi = std::min(lineFirst + ownSamples, (firstCell + c + 1) * cellSamples);
+    cellLength[static_cast<std::size_t>(c)] = hi - lo; cellStart[static_cast<std::size_t>(c)] = lo - lineFirst;
+  }
+  std::vector<TimeCellPairFlow> out(readouts.size());
+  for (auto& o : out) {
+    o.firstCell = firstCell;
+    o.power = Eigen::MatrixXd::Zero(vertices, cells); o.pairImaginary = Eigen::MatrixXd::Zero(pairCount, cells);   // the pairs' imaginary part only (the phase current): pairReal is left empty
+    o.samples = cellLength;
+  }
+  std::vector<Eigen::Index> bins;
+  for (Eigen::Index k = 0; k < binCount; ++k) if (X.col(k).squaredNorm() > 0) bins.push_back(k);
+  if (!bins.empty()) {
+    // ONE inverse transform of the columns, shared by every readout (it depends on the atom only), split into its real and imaginary parts
+    Eigen::MatrixXcd reached(columns, static_cast<Eigen::Index>(bins.size()));
+    for (std::size_t q = 0; q < bins.size(); ++q) reached.col(static_cast<Eigen::Index>(q)) = X.col(bins[q]);
+    RowMajorReal yr, yi;
+    inverseOwnSamplesSplit(reached, bins, firstBin, N, ownFirst, ownSamples, yr, yi);   // in blocks of rows: never the whole transform held
+    // the cells in BLOCKS (about 4096 samples): a block's vertex signals only are held, never the whole chunk's
+    const std::int64_t perBlock = std::max<std::int64_t>(1, 4096 / cellSamples);
+    for (std::size_t b = 0; b < readouts.size(); ++b) {
+      // the readout's own columns (a band's modes): the rest are zero, never multiplied
+      std::vector<Eigen::Index> live;
+      for (Eigen::Index c = 0; c < columns; ++c) if (readouts[b].col(c).cwiseAbs().maxCoeff() > 0) live.push_back(c);
+      if (live.empty()) continue;
+      const Eigen::Index L = static_cast<Eigen::Index>(live.size());
+      TimeCellPairFlow& o = out[b];
+      for (int component = 0; component < components; ++component) {
+        Eigen::MatrixXd R(vertices, L);
+        for (Eigen::Index j = 0; j < L; ++j) R.col(j) = readouts[b].block(component * vertices, live[static_cast<std::size_t>(j)], vertices, 1);
+        for (std::int64_t c0 = 0; c0 < cells; c0 += perBlock) {
+          const std::int64_t c1 = std::min(cells, c0 + perBlock);
+          const Eigen::Index s0 = cellStart[static_cast<std::size_t>(c0)], s1 = cellStart[static_cast<std::size_t>(c1 - 1)] + cellLength[static_cast<std::size_t>(c1 - 1)];
+          RowMajorReal yrL(L, s1 - s0), yiL(L, s1 - s0);
+          for (Eigen::Index j = 0; j < L; ++j) { yrL.row(j) = yr.row(live[static_cast<std::size_t>(j)]).segment(s0, s1 - s0); yiL.row(j) = yi.row(live[static_cast<std::size_t>(j)]).segment(s0, s1 - s0); }
+          const RowMajorReal zr = R * yrL, zi = R * yiL;                       // real x real: the readout is real
+          for (std::int64_t c = c0; c < c1; ++c) {
+            const Eigen::Index t0 = cellStart[static_cast<std::size_t>(c)] - s0, n = cellLength[static_cast<std::size_t>(c)];
+            for (Eigen::Index v = 0; v < vertices; ++v) o.power(v, c) += zr.row(v).segment(t0, n).squaredNorm() + zi.row(v).segment(t0, n).squaredNorm();
+            for (Eigen::Index e = 0; e < pairCount; ++e) {                    // Σ_t conj(z_tail) z_tip
+              const Eigen::Index a = pairs[static_cast<std::size_t>(2 * e)], d = pairs[static_cast<std::size_t>(2 * e + 1)];
+              const auto ar = zr.row(a).segment(t0, n), ai = zi.row(a).segment(t0, n), br = zr.row(d).segment(t0, n), bi = zi.row(d).segment(t0, n);
+              o.pairImaginary(e, c) += ar.dot(bi) - ai.dot(br);
+            }
+          }
+        }
+      }
+    }
+  }
+  if (sharpWeights) for (auto& o : out) o.vertexCurrent = *sharpWeights * o.pairImaginary;
   return out;
 }
 

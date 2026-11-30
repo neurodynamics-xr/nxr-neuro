@@ -243,6 +243,24 @@ int main() {
                                    direct(0, sourceReadout, 3, complex.edges, true));
       EXPECT(worst < 1e-10, "timeCellPairFlow, three components = its definition (gap " << worst << ")");
     }
+    // SEVERAL READOUTS OF ONE SPECTRUM (an atom and its bands): one transform shared, each readout over its own non-zero columns, real x real; each = timeCellPairFlow
+    {
+      const Eigen::MatrixXd readout = synthesis * bandGain.asDiagonal();
+      Eigen::MatrixXd band1 = readout, band2 = readout;
+      for (Eigen::Index c = 0; c < band1.cols(); ++c) (c % 2 ? band1 : band2).col(c).setZero();   // two readouts on disjoint columns (a band's modes), as a cos2 partition's
+      const std::vector<Eigen::MatrixXd> readouts{readout, band1, band2};
+      const auto many = ns::timeCellPairFlows(spectrum, firstBin, transformSamples, ownFirst, ownSamples, 0, cellSamples, readouts, 1, complex.edges, &sharpWeights);
+      // pairReal is left empty by the shared version (nothing reads it): compared as the reference's, the rest compared as they are
+      auto withReal = [&](ns::TimeCellPairFlow f, std::size_t b) { EXPECT(f.pairReal.size() == 0, "timeCellPairFlows leaves pairReal empty"); f.pairReal = ns::timeCellPairFlow(spectrum, firstBin, transformSamples, ownFirst, ownSamples, 0, cellSamples, readouts[b], 1, complex.edges, &sharpWeights).pairReal; return f; };
+      auto withReal3 = [&](ns::TimeCellPairFlow f) { f.pairReal = ns::timeCellPairFlow(spectrum, firstBin, transformSamples, ownFirst, ownSamples, 7, cellSamples, sourceReadout, 3, complex.edges, &sharpWeights).pairReal; return f; };
+      double worst = 0;
+      for (std::size_t b = 0; b < readouts.size(); ++b)
+        worst = std::max(worst, cellGap(withReal(many[b], b), ns::timeCellPairFlow(spectrum, firstBin, transformSamples, ownFirst, ownSamples, 0, cellSamples, readouts[b], 1, complex.edges, &sharpWeights)));
+      EXPECT(many.size() == 3 && worst < 1e-10, "timeCellPairFlows, one transform for every readout = timeCellPairFlow each (gap " << worst << ")");
+      const auto many3 = ns::timeCellPairFlows(spectrum, firstBin, transformSamples, ownFirst, ownSamples, 7, cellSamples, {sourceReadout}, 3, complex.edges, &sharpWeights);
+      const double w3 = cellGap(withReal3(many3[0]), ns::timeCellPairFlow(spectrum, firstBin, transformSamples, ownFirst, ownSamples, 7, cellSamples, sourceReadout, 3, complex.edges, &sharpWeights));
+      EXPECT(w3 < 1e-10, "timeCellPairFlows, three components, cut cells = timeCellPairFlow (gap " << w3 << ")");
+    }
     // tiles: every pair i < j, no sharp, the cells anchored at the line with cut cells at both ends (lineFirst 5)
     {
       const Eigen::Index tiles = 5;
