@@ -479,7 +479,14 @@ static Json measurement_query_once(const fs::path& dataset, const std::string& s
   {
     bool has_ingredients = !(q.of_statistic || q.rows_on);
     if (has_ingredients) {
-      try { (void)measurement_ingredients_of(sub, sel->id, field_id.empty() ? std::nullopt : std::optional<std::string>(field_id), q.measure); }
+      try {
+        const Json fine = measurement_ingredients_of(sub, sel->id, field_id.empty() ? std::nullopt : std::optional<std::string>(field_id), q.measure);
+        // a stored measure whose own ingredient the selection does not hold (a group's merged values: a mean stored beside a count) is read as stored, not derived from what is there
+        if (const auto* spec = nxr::measurement::Registry::standard().find(q.measure); spec && spec->derived_from.empty() && !spec->ingredient.empty()) {
+          const std::string key = spec->ingredient == "sum_square" ? "sum_sq" : spec->ingredient;
+          if (!fine["ingredients"].contains(key)) has_ingredients = false;
+        }
+      }
       catch (const Error& e) { if (e.code() != code::no_such_row) throw; has_ingredients = false; }
     }
     if (!has_ingredients) {
