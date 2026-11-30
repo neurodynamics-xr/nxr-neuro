@@ -164,6 +164,7 @@ export interface CopyNodesOptions {
 }
 export interface VerifyPackageOptions {
   package: string | number;
+  rehash?: boolean;
   /** receives each progress line the command prints, as an object */
   progress?: (line: Record<string, unknown>) => void;
 }
@@ -262,8 +263,10 @@ export interface AddSurfaceOptions {
   /** the positional argument (`nxr-neuro add surface FILE`) */
   file?: string;
   by?: string | number;
+  coordinate_system?: string | number;
   dataset: string | number;
   faces?: ArrayInput | string;
+  left_vertices?: string | number;
   name?: string | number;
   no_primary?: boolean;
   primary?: boolean;
@@ -841,6 +844,7 @@ export interface AddMeasurementsOptions {
   progress?: (line: Record<string, unknown>) => void;
 }
 export interface AddOperatorOptions {
+  acquisition?: string | number;
   by?: string | number;
   data?: ArrayInput | string;
   dataset: string | number;
@@ -848,8 +852,10 @@ export interface AddOperatorOptions {
   from_coordinate_system?: string | number;
   from_manifold: string | number;
   from_selection?: string | number;
+  from_value_type?: string | number;
   indices?: ArrayInput | string;
   indptr?: ArrayInput | string;
+  inverts?: string | number;
   kind?: string | number;
   layout?: string | number;
   method?: string | number;
@@ -860,6 +866,8 @@ export interface AddOperatorOptions {
   subject: string | number;
   to_coordinate_system?: string | number;
   to_manifold?: string | number;
+  to_selection?: string | number;
+  to_value_type?: string | number;
   values?: ArrayInput | string;
   /** receives each progress line the command prints, as an object */
   progress?: (line: Record<string, unknown>) => void;

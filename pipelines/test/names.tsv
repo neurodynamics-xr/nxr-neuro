@@ -1,6 +1,10 @@
 # One name per thing across the layers: see pipelines/test/test_names_across_layers.cpp for the columns and the statuses.
 # kind	entry	function	status
 node	signal.analytic	-	composite
+node	signal.analytic_stored	-	composite
+node	signal.filter_gain	-	composite
+node	signal.project	-	composite
+node	signal.projector	-	composite
 node	meeg.apply_kernel	-	composite
 node	select.at_level	-	composite
 node	signal.band_filter	-	composite

@@ -328,7 +328,7 @@ int main() {
     bad.method = "x";
     bad.layout.reset();
     bad.values = npy(root / "in" / "m2.npy", "float64", {3, 3}, std::vector<double>(9, 1.0));
-    CHECK(has(thrown([&] { task::add_operator(bad); }), "belong to --layout analytic"));
+    CHECK(has(thrown([&] { task::add_operator(bad); }), "belongs to --layout analytic"));
     bad.values.reset();
     bad.method.reset();
     bad.params.reset();

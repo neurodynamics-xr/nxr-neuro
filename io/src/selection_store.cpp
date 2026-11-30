@@ -16,9 +16,11 @@
 #include "nxr/io/constant_q.h"
 #include "nxr/io/errors.h"
 #include "nxr/io/json_text.h"
+#include "nxr/io/layout.h"
 #include "nxr/io/records/records.h"
 #include "nxr/io/selection.h"
 #include "nxr/io/statistic.h"
+#include "nxr/io/surface.h"
 
 namespace nxr::io::selection {
 
@@ -1036,12 +1038,14 @@ std::int64_t span_rows_to_arrays(SubjectWriter& sub) {
   });
   return static_cast<std::int64_t>(ids.size());
 }
-// the spans written as ONE array [k x 3] at `selections/<id>/spans`, its path in params_json.spans_path, n_members k; the old rows (if any) deleted. None: no array
+// the spans written as ONE array [k x 3] named by what it is, `<the manifold's folder>/<selection name>_spans` (node_path, as every array: never by a row id,
+// which differs between two runs of the same chain), its path in params_json.spans_path, n_members k; the old rows (if any) deleted. None: no array
 void write_spans(SubjectWriter& sub, const std::string& selection_id, const std::vector<SpanSpec>& spans) {
   Database& db = sub.db();
-  const std::string path = "selections/" + selection_id + "/spans";
+  const auto row = db.one("SELECT params_json, manifold_id, name FROM selection WHERE id = ?", {V(selection_id)});
+  if (!row) throw Error(code::no_such_row, "selection " + selection_id + " has no row");
+  const std::string path = nxr::io::node_path(db, text(*row, "manifold_id"), nxr::io::sanitize_node_name(text(*row, "name")) + "_spans");
   db.execute("DELETE FROM selection_span WHERE selection_id = ?", {V(selection_id)});
-  const auto row = db.one("SELECT params_json FROM selection WHERE id = ?", {V(selection_id)});
   Json p = row && !is_null(*row, "params_json") ? Json::parse(text(*row, "params_json"), nullptr, false) : Json::object();
   if (!p.is_object()) p = Json::object();
   if (spans.empty()) p.erase("spans_path");

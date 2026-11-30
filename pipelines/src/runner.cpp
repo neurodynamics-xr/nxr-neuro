@@ -115,6 +115,10 @@ std::string Plan::text(const nxr::io::Database& db) const {
   return L.str();
 }
 
+namespace {
+std::optional<std::string> not_stored_matched(const Plan& P, const Json& spec);   // (below): why an output is not this run's to store
+}  // namespace
+
 Plan plan(const Definition& d, const Values& found, const Json& params, const nxr::io::Database& db, const std::string& subject_id, const ChannelFacts& channels) {
   Plan P{d, params, found, found, {}, {}, {}};
   if (d.over && P.values.count(*d.over)) {
@@ -160,6 +164,7 @@ Plan plan(const Definition& d, const Values& found, const Json& params, const nx
     const Value& v = P.values.at(o);
     // THREE KINDS OF OUTPUT: a Field (materialized), a measurement over a time partition (reduced: selection_measurement rows), a span set (a spans Selection)
     const std::string kind = spec.value("kind", std::string());
+    if (not_stored_matched(P, spec)) continue;                              // not this run's to store (an optional output over an input it has none of, a matched operator)
     if (is_declared(P, o)) { check_declared(P, o); continue; }            // a declared output (declared_outputs.h): its kind, links and node checked here, its values at the store
     if (kind == "recording") {                                             // a streamed value written as a new recording, block by block, as the loop runs (a filter's output)
       if (!v.chunked || !d.over) refuse("outputs." + o + ": a recording output is a value inside the chunk loop (what a chunk node makes of the recording)");
@@ -947,6 +952,12 @@ std::optional<std::string> operator_matched_to(const Plan& P, const std::string&
 // A DECLARED OPERATOR DERIVED FROM AN OPERATOR MATCHED BY NAME (source_flow's mode operator of the rest's kernel, run on the empty room): not stored by this run. It is the kernel's,
 // in the cortex's modes, the same for every recording; it belongs to the kernel's own channel set and is stored by a run on that set (the rest's). Its note says so.
 std::optional<std::string> not_stored_matched(const Plan& P, const Json& spec) {
+  // an OPTIONAL output measured over an optional input this run has none of (cellquadrature's per-burst outputs without bursts): not this run's output, never named
+  if (spec.value("optional", false) && spec.contains("over") && spec["over"].is_string()) {
+    const std::string over = spec["over"].get<std::string>();
+    if (P.definition.inputs.contains(over) && !(P.found.count(over) && P.found.at(over).row))
+      return "an optional output over " + over + ", which this run has none of";
+  }
   if (spec.value("kind", std::string()) != "operator" || !spec.contains("derived_from") || !spec["derived_from"].is_string()) return std::nullopt;
   const std::string in = spec["derived_from"].get<std::string>();
   if (!operator_matched_to(P, in)) return std::nullopt;

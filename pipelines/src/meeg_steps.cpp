@@ -1357,7 +1357,7 @@ ng::NodeSpec project() {
   n.kind = ng::Kind::chunk;
   n.inputs = {{"x", "the recording: channels x samples (streamed), as recorded", false}, {"projector", "the projector P (signal.projector)", false}};
   n.outputs = {{"y", "P x: the recording projected, its type unchanged", false}};
-  n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::follows_input, "each sample mapped on its own, in double; the output follows the input");
+  n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::follows_input, "each sample mapped on its own, in double; the output follows the input (float32 input is stored float32)");
   n.linear_map = true;
   n.matches = "Brainstorm in_fread (F = Projector * F); MNE-Python apply_proj";
   n.description = "the recording's samples projected by the composed projector P (y = P x), every block";

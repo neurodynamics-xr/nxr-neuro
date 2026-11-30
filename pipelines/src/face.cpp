@@ -384,7 +384,35 @@ MeasurementValues measure_itself(SubjectWriter& sub, const task::Subject& ts, co
 }
 }  // namespace
 
+static Json measurement_query_once(const fs::path& dataset, const std::string& subject, const MeasurementQuery& q);
+
+// io's SQL query reads a value a row; since values are arrays (2026-11-29: arrays are files, the database is rows) a measure stored as an array holds no such rows,
+// so an unfiltered io query that finds none is answered by the array read (compute's), given back in io's form: a row (code, value) a member, or a rolled-up tile
 Json measurement_query(const fs::path& dataset, const std::string& subject, const MeasurementQuery& q) {
+  Json out = measurement_query_once(dataset, subject, q);
+  const bool filtered = q.min_value || q.max_value || q.limit > 0 || !q.order.empty();
+  if (q.where != "io" || filtered || !out.contains("rows") || !out["rows"].empty()) return out;
+  MeasurementQuery c = q;
+  c.where = "compute";
+  Json r;
+  try { r = measurement_query_once(dataset, subject, c); } catch (const Error& e) { if (e.code() != code::no_such_row) throw; return out; }
+  if (!r.contains("rows") && r.contains("values") && r["values"]["shape"].size() == 2 && r["values"]["shape"][0] == 1) {
+    Json rows = Json::array();
+    const Json& data = r["values"]["data"];
+    for (std::size_t k = 0; k < data.size(); ++k) rows.push_back(Json{{"code", static_cast<std::int64_t>(k)}, {"value", data[k]}});
+    r["rows"] = rows;
+  }
+  if (r.contains("rows")) {                                                // io's form: a member without a finite value has no row (as a NaN wrote none)
+    Json kept = Json::array();
+    for (const auto& row : r["rows"]) if (row.contains("value") && row["value"].is_number() && std::isfinite(row["value"].get<double>())) kept.push_back(row);
+    r["rows"] = kept;
+  }
+  r["where"] = "io";
+  r["read"] = "the measure's array (no value rows: values are arrays)";
+  return r;
+}
+
+static Json measurement_query_once(const fs::path& dataset, const std::string& subject, const MeasurementQuery& q) {
   if (q.where != "io" && q.where != "compute") refuse("measurement query: where is io (the SQL query) or compute (in memory)");
   if (q.selection.empty() || q.measure.empty()) refuse("measurement query: name the selection and the measure");
   task::Lease lease = task::open_reader(dataset.string(), subject);

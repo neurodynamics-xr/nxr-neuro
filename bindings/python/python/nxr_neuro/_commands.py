@@ -53,7 +53,7 @@ COMMANDS: list[tuple[str, str, str, str]] = [
     ("register", "package", "", "dataset* package+ registered_by* renumber_vocabulary! replace! scan!"),
     ("list", "members", "", "dataset*"),
     ("copy", "nodes", "", "dataset* dry_run! from* manifold*+ subject*"),
-    ("verify", "package", "", "package*"),
+    ("verify", "package", "", "package* rehash!"),
     ("show", "package", "", "package*"),
     ("release", "template", "", "into* name* package* released_by* template_version*"),
     ("release", "redistributable", "", "into* package* released_by*"),
