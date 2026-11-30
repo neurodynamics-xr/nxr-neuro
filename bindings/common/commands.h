@@ -1083,11 +1083,13 @@ inline Json run(const Json& args, const task::Progress& progress, task::Handle* 
   std::vector<std::string> subjects;
   if (args.contains("subjects") && args["subjects"].is_array()) for (const auto& x : args["subjects"]) subjects.push_back(x.get<std::string>());
   const std::string dataset = text("dataset"), subject = text("subject");
-  if (!subjects.empty()) {   // a group run: the members are the caller's; the results go into the dataset's template
+  const bool by_filter = subject.empty() && parameters.contains("where") && parameters["where"].is_string();
+  if (!subjects.empty() || by_filter) {   // a group run: the members are the caller's (a list, a stored group, or a filter); the results go into the dataset's template
     face::GroupRunRequest rq;
     rq.pipeline = text("pipeline");
     rq.parameters = parameters;
     rq.subjects = subjects;
+    if (by_filter) rq.where = parameters["where"].get<std::string>();
     rq.replace = flag("replace");
     rq.preset = text("preset");
     rq.dry_run = flag("dry_run");

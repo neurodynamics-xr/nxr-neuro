@@ -914,9 +914,77 @@ ng::NodeSpec select_kernels() {
   return n;
 }
 
+// ── select.subjects (native) ─────────────────────────────────────────────────────────────────────────────────────
+// A GROUP OF SUBJECTS: a set on the template's `subjects` manifold (points, one element a subject, no geometry), each named subject its own member in the order given, the member's
+// label the subject's code on the manifold (stable: subjects are appended, never renumbered). The manifold is handed with its element names; the members are the run's (the caller's
+// list, or a filter's resolved list). Nothing else is read.
+struct SubjectsPrepared { std::vector<std::int32_t> member_of; std::vector<std::int64_t> codes; std::vector<std::string> names; std::int64_t size = 0; };
+
+SubjectsPrepared subjects_of(const ng::Arrays* constants, const Json& p) {
+  need(p["members"].is_array() && !p["members"].empty(), "select.subjects: members is the group's subjects by name, in order (no default)");
+  SubjectsPrepared s;
+  for (const auto& m : p["members"]) {
+    need(m.is_string() && !m.get<std::string>().empty(), "select.subjects: a member is a subject's name, not " + m.dump());
+    const std::string name = m.get<std::string>();
+    need(std::find(s.names.begin(), s.names.end(), name) == s.names.end(), "select.subjects: " + name + " is named twice (a subject is one member)");
+    s.names.push_back(name);
+  }
+  if (!constants) return s;
+  need(constants->count("subjects") && !constants->at("subjects").meta.value("placeholder", false), "select.subjects: the subjects manifold was not handed over");
+  const ng::Array& axis = constants->at("subjects");
+  const Json elements = axis.meta.value("names", Json::array());
+  s.size = static_cast<std::int64_t>(elements.size());
+  s.member_of.assign(static_cast<std::size_t>(s.size), -1);
+  for (std::size_t k = 0; k < s.names.size(); ++k) {
+    std::int64_t code = -1;
+    for (std::size_t e = 0; e < elements.size(); ++e) if (elements[e] == s.names[k]) { code = static_cast<std::int64_t>(e); break; }
+    need(code >= 0, "select.subjects: " + s.names[k] + " is not on the subjects manifold " + axis.meta.value("name", std::string()) + " (the run appends the members first)");
+    s.member_of[static_cast<std::size_t>(code)] = static_cast<std::int32_t>(k);
+    s.codes.push_back(code);
+  }
+  return s;
+}
+
+ng::NodeSpec select_subjects() {
+  ng::NodeSpec n;
+  n.name = "select.subjects";
+  n.kind = ng::Kind::array;
+  n.inputs = {{"subjects", "the template's subjects manifold (points, one element a subject): its element names", false}};
+  n.outputs = {{"group", "the group: a set on the subjects manifold, each subject its own member in the order given, labelled by its code and named by its name", false}};
+  n.parameters = {{"members", Json(), "the group's subjects by name, in order (no default)", "-", {}, false}};
+  n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64, "a selection made from names: no data flows");
+  n.matches = "the selection system's set (compute nxr::selection::set_of_members): a group of subjects as an atlas is a set of vertices";
+  n.description = "a group of subjects as ONE set on the template's subjects manifold: each named subject its own member (in the order given), its label the subject's code there";
+  n.plan = [](const ng::Types&, const Json& p) {
+    const SubjectsPrepared s = subjects_of(nullptr, p);
+    ng::Planned out;
+    ng::PortType t = constant_port("selection");
+    t.facts["set"] = Json{{"type", "set"}, {"members", s.names}, {"family", "irregular"}};
+    out.out["group"] = t;
+    return out;
+  };
+  n.prepare = [](const ng::Types&, const ng::Arrays& c, const Json& p, ng::Shared&) { return std::any(subjects_of(&c, p)); };
+  n.run = [](const std::any& prepared, const ng::Arrays&) {
+    const SubjectsPrepared& s = std::any_cast<const SubjectsPrepared&>(prepared);
+    ng::Array a;
+    a.rows = s.size; a.cols = 1;
+    for (const std::int32_t m : s.member_of) a.data.push_back(m);
+    Json lookup = Json::array(), members = Json::array();
+    for (std::size_t k = 0; k < s.names.size(); ++k) {
+      lookup.push_back(Json{{"code", s.codes[k]}, {"name", s.names[k]}});
+      members.push_back(Json{{"name", s.names[k]}, {"code", s.codes[k]}});
+    }
+    a.meta["describe"] = Json{{"member_numbers", true}, {"member_codes", s.codes}, {"lookup", lookup}, {"family", "irregular"}, {"n_members", static_cast<std::int64_t>(s.names.size())},
+                              {"params", Json{{"group", Json{{"members", members}}}}},
+                              {"description", "a group of " + std::to_string(s.names.size()) + " subjects on the template's subjects manifold"}};
+    return ng::Arrays{{"group", std::move(a)}};
+  };
+  return n;
+}
+
 void register_select_nodes() {
   ng::Registry& r = ng::registry();
-  for (ng::NodeSpec n : {select_bands(), select_product(), select_kernels()})
+  for (ng::NodeSpec n : {select_bands(), select_product(), select_kernels(), select_subjects()})
     if (!r.find(n.name)) r.add(std::move(n));
 }
 

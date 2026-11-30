@@ -92,6 +92,7 @@ One name each, used the same way in the code, its docs and its outputs.
 | word | means |
 |---|---|
 | **channel** | One recorded signal: a row of a recording (MEG, reference, EOG, ECG, stimulus). Data. |
+| **subjects** | The template's manifold of its subjects: points, one element a subject (no geometry, no coordinate system), named by a dictionary; subjects are appended, never renumbered. A **group** of subjects is a set on it (each subject its own member). |
 | **sensor** | A physical detector with a position and an orientation (an MEG gradiometer or magnetometer, an EEG electrode). Geometry. A sensor surface's vertices are sensors; a selection says which channel records each. |
 
 ## Retired words and what they become

@@ -82,6 +82,7 @@ node	select.events.regions	-	composite
 node	select.events.spans	-	composite
 node	select.events.tracks	-	composite
 node	select.product	-	composite
+node	select.subjects	-	composite
 node	select.run_span	-	composite
 node	select.time_grid	-	composite
 node	signal.analytic_bands	-	composite

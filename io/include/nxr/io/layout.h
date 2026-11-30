@@ -1,6 +1,7 @@
 // nxr-io — THE LAYOUT: where a node lives in a subject's store (`nxr.subject@6.0`, register D157). A FIELD'S FOLDER IS THE MANIFOLD IT IS DEFINED ON.
 //
 //     sensor · time · frequency · eigenvalue · source · mri · fibre     a manifold's folder
+//     subject                                                           the template's `subjects` (points with no geometry, one element a subject) and the groups on it
 //     a product                                                         its factors' folders joined by `-`, in axis order (sensor-time, source-source)
 //
 // Only the manifold's row decides (its type, its role, its operator, its factors), never a path. nxr.io.layout.

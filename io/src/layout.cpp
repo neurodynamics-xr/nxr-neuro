@@ -62,6 +62,7 @@ std::string folder_of(const Database& db, const std::string& manifold_id) {
     if (role == "eigen") return "eigenvalue";
     throw Error(code::invalid_argument, "line '" + text(*m, "name") + "': neither a time, a frequency nor a spectrum line — no folder in nxr.subject@6.0");
   }
+  if (t == "points" && is_null(*m, "geometry_id") && text(*m, "name") == "subjects") return "subject";   // the template's subjects (points with no geometry, one a subject): a group lies beside it
   if (t == "points") return !is_null(*m, "operator") && !text(*m, "operator").empty() ? "eigenvalue" : "sensor";
   if (t == "curve") return "fibre";
   if (t == "graph") return "fibre";                                       // a graph: the fibre network on a surface's tiles, beside the bundles it is made from

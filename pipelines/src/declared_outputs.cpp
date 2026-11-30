@@ -1088,7 +1088,14 @@ Json store_declared(task::Unit& unit, nxr::io::SubjectWriter& sub, const Plan& P
       } else
         for (std::size_t k = 0; k < s.entries.size(); ++k) names.push_back(nxr::selection::Entry{static_cast<std::int64_t>(k), s.entries[k], std::nullopt});
       try {
-        if (!d.contains("lookup") && !s.entries.empty()) {
+        if (d.value("member_numbers", false)) {
+          // MEMBER NUMBERS given (a group of subjects: each named subject its own member, in the caller's order), each member's label in `member_codes` and named through the lookup
+          std::vector<std::int64_t> codes;
+          for (const auto& c : d.at("member_codes")) codes.push_back(c.get<std::int64_t>());
+          const nxr::selection::Selection set = nxr::selection::set_of_members(labels, codes, names);
+          s.member_of = set.member_of;
+          s.member_codes = set.member_codes;
+        } else if (!d.contains("lookup") && !s.entries.empty()) {
           // a labelling with its own DICTIONARY (entry k names code k): one member per entry, the member number the code itself, so the stored elements hold the codes the dictionary names
           // (an entry no element carries is an empty member: the kinds' `harmonic` on a closed surface)
           std::vector<std::int64_t> codes;
