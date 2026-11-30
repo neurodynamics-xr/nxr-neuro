@@ -339,9 +339,19 @@ BandsPrepared bands_of(const ng::Types& in, const ng::Arrays* constants, const J
     b.grid = true;
     if (!constants) return b;                                          // the plan (types only): the grid's record is read at the run, its levels are the members then
     need(constants->count("grid") && !constants->at("grid").meta.value("placeholder", false), who + ": the grid was not handed over");
-    const Json gp = constants->at("grid").meta.value("params", Json::object());
-    need(gp.is_object() && gp.contains("depth") && gp.contains("area_m2") && gp.contains("pieces"), who + ": the grid records no depth, area or pieces");
-    const double A = gp["area_m2"].get<double>() / std::max(1, gp["pieces"].get<int>());
+    const ng::Array& ga = constants->at("grid");
+    Json gp = ga.meta.value("params", Json::object());
+    if (!gp.is_object()) gp = Json::object();
+    double A = 0;
+    if (gp.contains("depth") && gp.contains("area_m2") && gp.contains("pieces")) A = gp["area_m2"].get<double>() / std::max(1, gp["pieces"].get<int>());
+    else if (ga.meta.contains("depth") && ga.meta.contains("levels")) {
+      // a grid that records its levels' Weyl bands but not its area (the group tree carried onto a subject): the piece area from a level's lower edge, 4 pi 2^(l-1) / A (spec 3.3)
+      gp["depth"] = ga.meta["depth"];
+      const Json& lv = ga.meta["levels"];
+      for (std::size_t l = 1; l < lv.size() && A <= 0; ++l)
+        if (lv[l].contains("lambda_min") && lv[l]["lambda_min"].get<double>() > 0) A = 4.0 * M_PI * std::ldexp(1.0, static_cast<int>(l) - 1) / lv[l]["lambda_min"].get<double>();
+    }
+    need(gp.contains("depth") && A > 0, who + ": the grid records no depth and piece area (its own) nor its levels' bands (a carried grid)");
     need(A > 0, who + ": the grid's pieces have no area");
     b.piece = Json{{"area_m2", A}, {"depth", gp["depth"]}};
     std::vector<int> levels;

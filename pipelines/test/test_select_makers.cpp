@@ -164,6 +164,17 @@ int main() {
   CHECK(carried.has_value() && carried->id != id0 && carried->n_members.value_or(0) == 4);   // the template's levels 0..3
   nxr::pipelines::run_shipped(ds, sub, "select_dyadic_surface", Json{{"surface", "cortex"}, {"rule", "transfer"}}, false);   // a rerun: a cache hit
   CHECK(ts.find({.cls = tk::Cls::selection, .name = "cortex tiles transfer", .type = "ladder"})->id == carried->id);
+  // `select_bands --rule levels | parts` on a NAMED grid (the parameter `grid`): the subject's own grid named; a carried group tree records neither its piece area nor its levels' bands: refused, saying so
+  nxrtest::run_definition(ds, sub, "select_bands", Json{{"rule", "levels"}, {"surface", "cortex"}, {"grid", "cortex tiles"}, {"name", "own levels"}});
+  const auto lv = ts.find({.cls = tk::Cls::selection, .name = "own levels", .type = "spans"});
+  CHECK(lv.has_value() && lv->n_members.value_or(0) == 4);
+  nxrtest::run_definition(ds, sub, "select_bands", Json{{"rule", "parts"}, {"surface", "cortex"}, {"grid", "cortex tiles"}, {"bands", Json::array({"parts 2", "parts 8"})}, {"name", "own parts"}});
+  const auto pt = ts.find({.cls = tk::Cls::selection, .name = "own parts", .type = "spans"});
+  CHECK(pt.has_value() && pt->n_members.value_or(0) == 2);
+  std::string carried_why;
+  try { nxrtest::run_definition(ds, sub, "select_bands", Json{{"rule", "levels"}, {"surface", "cortex"}, {"grid", "cortex tiles transfer"}, {"name", "carried levels"}}); }
+  catch (const std::exception& e) { carried_why = e.what(); }
+  CHECK(carried_why.find("piece area") != std::string::npos);
 
   // rule frequency needs no surface (the optional `grid` input relates to the absent `surface`: it is absent too), and a dataset whose template holds no Frequency line gets the line in the subject
   {
