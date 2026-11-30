@@ -20,14 +20,14 @@ nxr-neuro run sensor_flow --dataset D --subject S --recording REC --all --packag
 | `recording` | field recording, each true, where {"name": "$recording"}, read shape | yes |
 | `recording_channels` | manifold any, is recording.manifold.0 (the recording's channels: their stored projectors (the projector step reads them)) | yes |
 | `channel_spectra` | statistic any, where {"name": "${recording}_rfft"}, made_by {"pipeline": "rfft", "with": {"recording": "$recording", "overlap_samples": "$overlap_samples", "transform_samples": "$transform_samples"}, "span": "recording"}, region {"chunks": "run", "frequency_span": "$frequency_span"} (the recording's chunk FFT on its channels (`nxr-neuro run rfft`): found, or made first over this run's span when it is not stored for it) | yes |
-| `package` | operator eigenvectors, where {"name": "${package}_eigenvectors"}, made_by {"pipeline": "eigenmodes", "with": {"surface": "$surface", "modes": "$package_modes"}} (the sensor surface's Hodge-Dirac solve: found, or made first by `eigenmodes --surface $surface` when none is stored) | yes |
-| `channel_map` | field any, where {"name": "$channel_map"} (the sensor surface's vertex-to-channel map (`nxr-neuro run sensor_surface` first)) | yes |
-| `atoms` | selection any, where {"name": "$atoms"} (the frequency atoms, a kernel set (`nxr-neuro run select_kernels --profile gaussian --chart linear --width-rule proportional` first)) | yes |
-| `bands` | selection any, where {"name": "$bands"} (the eigenvalue bands, a kernel set on the solve's eigenvalue line (`nxr-neuro run select_kernels --profile cos2_partition` first)) | yes |
-| `pairs` | selection any, where {"name": "$pairs"} (the band pairs' members: atoms x bands x bands (`nxr-neuro run select_kernel_product --factors 3 --first ATOMS --second BANDS --third BANDS` first)) | yes |
-| `atom_bands` | selection any, where {"name": "$atom_bands"} (the sign-flip test's members: atoms x bands (`nxr-neuro run select_kernel_product --factors 2 --first ATOMS --second BANDS` first)) | yes |
-| `time_grid` | selection any, manifold recording.time, where {"name": "$time_grid"}, when {"time_cells": true} (the recording's stored time grid, whose tiles are the time cells (`nxr-neuro run select_time_grid --rule tiles --duration D` first: D no longer than the finest atom's own window)) | yes |
-| `time_atom_bands` | selection any, where {"name": "$time_atom_bands"}, when {"time_cells": true} (the product the time cells are measured over: the time grid x the atoms x the bands (`nxr-neuro run select_product --time-grid GRID --atoms ATOMS --scales BANDS` first)) | yes |
+| `channel_map` | field any, where {"name": "$channel_map"}, made_by {"pipeline": "sensor_surface", "with": {"channels": "{recording_channels}", "pick": "$pick", "name": "$surface"}} (the sensor surface's vertex-to-channel map: found, or made first by `sensor_surface` on the channels picked (--pick)) | yes |
+| `package` | operator eigenvectors, where {"name": "${package}_eigenvectors"}, made_by {"pipeline": "eigenmodes", "with": {"surface": "$surface", "modes": "$package_modes", "star1_floor": "$package_star1_floor"}} (the sensor surface's Hodge-Dirac solve: found, or made first by `eigenmodes --surface $surface`) | yes |
+| `atoms` | selection any, where {"name": "$atoms"}, made_by {"pipeline": "select_kernels", "with": {"line": "{recording}_time_freq_L16", "quantity": "frequency", "profile": "gaussian", "chart": "linear", "width": "$atoms_width", "width_rule": "proportional", "gain": 2, "centres": "$atoms_centres", "name": "$atoms"}} (the frequency atoms, a kernel set: found, or made first by `select_kernels` on the stored FFT's frequency line) | yes |
+| `bands` | selection any, where {"name": "$bands"}, made_by {"pipeline": "select_kernels", "with": {"line": "$package", "quantity": "wavelength", "profile": "cos2_partition", "chart": "log2", "centres": "$bands_centres", "name": "$bands"}} (the eigenvalue bands, a kernel set on the solve's eigenvalue line: found, or made first by `select_kernels`) | yes |
+| `pairs` | selection any, where {"name": "$pairs"}, made_by {"pipeline": "select_kernel_product", "with": {"factors": 3, "first": "$atoms", "second": "$bands", "third": "$bands", "name": "$pairs"}} (the band pairs' members: atoms x bands x bands, found or made first) | yes |
+| `atom_bands` | selection any, where {"name": "$atom_bands"}, made_by {"pipeline": "select_kernel_product", "with": {"factors": 2, "first": "$atoms", "second": "$bands", "name": "$atom_bands"}} (the sign-flip test's members: atoms x bands, found or made first) | yes |
+| `time_grid` | selection any, manifold recording.time, where {"name": "$time_grid"}, when {"time_cells": true}, made_by {"pipeline": "select_time_grid", "with": {"recording": "{recording}", "rule": "tiles", "duration": "$time_cell_duration", "name": "$time_grid"}, "span": "whole"} (the recording's time grid, whose tiles are the time cells: found, or made first by `select_time_grid --rule tiles`) | yes |
+| `time_atom_bands` | selection any, where {"name": "$time_atom_bands"}, when {"time_cells": true}, made_by {"pipeline": "select_product", "with": {"recording": "{recording}", "time_grid": "$time_grid", "kernels": "atoms_scales", "atoms": "$atoms", "scales": "$bands", "name": "$time_atom_bands"}, "span": "whole"} (the time grid x the atoms x the bands, found or made first) | yes |
 
 ## Parameters
 
@@ -36,22 +36,28 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | parameter | option | default | unit | choices | meaning |
 |---|---|---|---|---|---|
 | `recording` | `--recording` | `none` | - |  | the recording's name, or none: every recording of the subject, one run each |
-| `package` | `--package` | none | - |  | the Hodge-Dirac solve's stem (its eigenvectors are <package>_eigenvectors) |
-| `channel_map` | `--channel-map` | none | - |  | the sensor surface's vertex-to-channel map's name |
+| `package` | `--package` | `hodgeDirac__${surface}` | - |  | the Hodge-Dirac solve's stem (its eigenvectors are <package>_eigenvectors); default: the solve of `surface` |
+| `channel_map` | `--channel-map` | `${surface}_map` | - |  | the sensor surface's vertex-to-channel map's name; default: the map of `surface` |
 | `surface` | `--surface` | none | - |  | the sensor surface the solve is made on when none is stored (`nxr-neuro run eigenmodes --surface`): its solve is hodgeDirac__<surface>, so package is that stem |
+| `pick` | `--pick` | none | - |  | the channels the sensor surface is made on: an indices selection of the recording's channels by name (only when the surface is made here) |
+| `package_star1_floor` | `--package-star1-floor` | `1e-06` | - |  | the solve's floor on the edge cotan weights when it is made here (a sensor helmet's boundary triangles can be obtuse; the stored sensor solves used 1e-6) |
+| `atoms_centres` | `--atoms-centres` | `[4, 4.59479341998814, 5.278031643091577, 6.062866266041592, 6.964404506368993, 8, 9.189586839976279, 10.556063286183154, 12.125732532083186, 13.928809012737986, 16, 18.37917367995256, 21.112126572366307, 24.25146506416637, 27.85761802547597, 32, 36.75834735990512]` | Hz |  | the frequency atoms' centres when they are made here (nxr's flow analysis: 4 an octave, 4 to 37 Hz) |
+| `atoms_width` | `--atoms-width` | `0.19622` | - |  | the frequency atoms' width when they are made here, proportional to the centre (nxr's flow analysis) |
+| `bands_centres` | `--bands-centres` | `[0.4, 0.283, 0.2, 0.141, 0.1, 0.071]` | m |  | the eigenvalue bands' centre wavelengths when they are made here (six half-octaves) |
+| `time_cell_duration` | `--time-cell-duration` | `0.10666666666666667 s` | s |  | with time_cells: the tiles of the time grid made here (one level of the dyadic tiling) |
 | `package_modes` | `--package-modes` | `3000` | modes |  | the modes eigenmodes keeps when the solve is made here (eigenmodes' own default; on a sensor surface of a few hundred vertices it is every mode: the complete solve) |
-| `atoms` | `--atoms` | none | - |  | the frequency atoms' kernel set by name |
-| `bands` | `--bands` | none | - |  | the eigenvalue bands' kernel set by name |
-| `pairs` | `--pairs` | none | - |  | the product atoms x bands x bands by name: the band pairs are measured over its members |
-| `atom_bands` | `--atom-bands` | none | - |  | the product atoms x bands by name: the sign-flip test is measured over its members |
+| `atoms` | `--atoms` | `{recording} atoms q12` | - |  | the frequency atoms' kernel set by name (made first with atoms_centres and atoms_width when not stored) |
+| `bands` | `--bands` | `${surface} bands 6` | - |  | the eigenvalue bands' kernel set by name (made first with bands_centres when not stored) |
+| `pairs` | `--pairs` | `{recording} atoms q12 x ${surface} bands 6 pairs` | - |  | the product atoms x bands x bands by name (made first when not stored): the band pairs are measured over its members |
+| `atom_bands` | `--atom-bands` | `{recording} atoms q12 x ${surface} bands 6` | - |  | the product atoms x bands by name (made first when not stored): the sign-flip test is measured over its members |
 | `overlap_samples` | `--overlap-samples` | `16384` | samples |  | the overlap on each side of a chunk: half a chunk (the chunk 2^15 samples), so each transform is 2^16 samples of data and every sample is taken in twice |
 | `transform_samples` | `--transform-samples` | `65536` | samples |  | each chunk's one transform: the chunk and its two overlaps (a part chunk at the recording's end reflected to the same length: one frequency line) |
 | `frequency_span` | `--frequency-span` | `[0, 60]` | Hz |  | [lo, hi) the bins kept of each chunk's transform (the physiological bands) |
 | `frequency_normalisation` | `--frequency-normalisation` | `sum_of_squared_gains` | - | sum_of_squared_gains, none | the atoms divided at each bin by the square root of their squared gains' sum (they add back to the whole span) \| none (nxr's flow analysis's gains as they are) |
 | `support_floor` | `--support-floor` | `0.001` | - |  | a bin whose atoms' squared gains sum to less than this fraction of their largest sum lies outside the atoms (gain 0) |
 | `time_cells` | `--time-cells` | true | - |  | also sum each atom and band over the stored time grid's tiles and test them (sign flip); false: the whole-run flow only, no time grid needed |
-| `time_grid` | `--time-grid` | none | - |  | with time_cells: the stored time grid of the recording by name (one level of its dyadic tiling): the time cells are its tiles, stored as measurements over time_atom_bands; a run on a time range (--from/--to, a span of whole chunks) measures the grid's tiles inside it, the same codes, the others NaN |
-| `time_atom_bands` | `--time-atom-bands` | none | - |  | with time_cells: the product time grid x atoms x bands by name: the time cells are measured over its members |
+| `time_grid` | `--time-grid` | `{recording} time grid tiles` | - |  | with time_cells: the recording's time grid by name (made first with time_cell_duration when not stored) |
+| `time_atom_bands` | `--time-atom-bands` | `{recording} time cells q12 x ${surface} bands 6` | - |  | with time_cells: the product time grid x atoms x bands by name (made first when not stored) |
 | `cell_width` | `--cell-width` | `2.0` | - |  | each atom's own window for the sign-flip test (a box): this many of the atom's time standard deviations (1 / (2 pi sigma_f)), snapped to the nearest dyadic level of the grid's tiling (not finer than the grid) |
 | `flip_elements` | `--flip-elements` | `edges` | - | edges, vertices | the sign-flip test's elements: edges (the edge phase current) \| vertices (the vertex phase current, three components) |
 | `patterns` | `--patterns` | `2000` | - |  | the sign-flip test's random patterns (nxr's flow analysis's maps: 2000) |

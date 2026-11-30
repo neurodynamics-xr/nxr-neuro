@@ -504,7 +504,8 @@ Definition parse(const Json& written, const std::string& source, const std::stri
       if (!mb.is_object() || !mb.contains("pipeline") || !mb["pipeline"].is_string() || (mb.contains("with") && !mb["with"].is_object()))
         err(w, "made_by: {pipeline: NAME, with: {parameter: value | $parameter}} (the definition the runner runs first when nothing matches)");
       if (mb.contains("with")) params_used(mb["with"], w, params);
-      if (mb.contains("span") && mb["span"] != "recording") err(w, "made_by: span is `recording` (the input's pipeline run over the whole recording, its own cache deciding: the stored chunk FFT) or absent");
+      if (mb.contains("span") && mb["span"] != "recording" && mb["span"] != "whole")
+        err(w, "made_by: span is `recording` (the input's pipeline run over the whole recording EVERY run, its own cache deciding and replacing: the stored chunk FFT), `whole` (made over the whole recording only when none is stored, never replaced: a maker that needs a span) or absent");
     }
     // `project: true` (a recording input): the pipeline projects its samples, as its own steps (signal.projector: the projectors the run chose, --projectors; signal.project at the
     // head of the chunk loop). Without it the samples are read as recorded

@@ -84,6 +84,15 @@ blocks**, the chunk service, and the PR checklist. Design a new pipeline as its 
   projector of its `signal.projector` step to its bins, and inverts each band's gain (`signal.analytic_stored`): no
   sample is read and no transform computed. A band whose gain is still there at the edge of the bins read is refused. Time transforms each block with its halo.
 
+## Inputs made first (decided structure)
+
+- **An input a pipeline needs and finds missing is made first, by its own pipeline, as its own run** (`made_by: {pipeline, with}`). `span: recording` runs it over the whole
+  recording EVERY run and lets its own cache decide (the stored chunk FFT); `span: whole` makes it over the whole recording only when none is stored and never replaces it (a
+  maker that needs a span: a time grid). A value of `with` may name an input of the run (`"{recording} atoms q12"`) or a parameter (`${surface}`); a related input resolves with
+  the inputs it names. `sensor_flow` makes its whole chain this way from one command (the sensor surface on the channels picked, its solve, the atoms and bands, their
+  products, the time grid and cells, the FFT), every value stated as a parameter.
+- **A name never says `null`**: a name template that names an input the run has none of, or a parameter left null, is refused (give the name).
+
 ## Projectors are a step of the pipeline (decided structure)
 
 - **The runner reads the samples as recorded.** It applies no projector (SSP, ICA) on load; an FFT, a filter or any other node does only what it is named for.
