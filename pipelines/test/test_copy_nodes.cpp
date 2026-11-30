@@ -132,7 +132,7 @@ int main() {
     w.close();
   }
   CHECK(!sphere_stem.empty() && !helmet_stem.empty());
-  const std::string hash_a = SubjectPackage::open(A).content_hash();
+  const std::string hash_a = SubjectPackage::open(A).record().state();   // what a copy's provenance names: the source's record state (one row), never a hash of the whole package
 
   // B: the same subject imported again, nothing solved
   make_subject(B, "new", 1.0, true);
