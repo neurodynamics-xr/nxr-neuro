@@ -34,7 +34,97 @@ const char* const kPackageTables =
     "CREATE INDEX IF NOT EXISTS selection_incomplete ON selection (status) WHERE status <> 'complete';\n"
     "CREATE INDEX IF NOT EXISTS field_incomplete ON field (status) WHERE status <> 'complete';\n"
     "CREATE INDEX IF NOT EXISTS operator_incomplete ON operator (status) WHERE status <> 'complete';\n"
-    "CREATE INDEX IF NOT EXISTS subject_incomplete ON subject (status) WHERE status <> 'complete';\n";
+    "CREATE INDEX IF NOT EXISTS subject_incomplete ON subject (status) WHERE status <> 'complete';\n"
+    // the output cache's lookup (producer_rows, Subject::cached): a node of the subject by its cache key's pipeline, the expression written as they write it
+    "CREATE INDEX IF NOT EXISTS field_cache_pipeline ON field (subject_id, (CASE WHEN json_valid(producer_json) THEN json_extract(producer_json, '$.cache.pipeline') END)) WHERE status = 'complete';\n"
+    "CREATE INDEX IF NOT EXISTS operator_cache_pipeline ON operator (subject_id, (CASE WHEN json_valid(producer_json) THEN json_extract(producer_json, '$.cache.pipeline') END)) WHERE status = 'complete';\n"
+    "CREATE INDEX IF NOT EXISTS manifold_cache_pipeline ON manifold (subject_id, (CASE WHEN json_valid(producer_json) THEN json_extract(producer_json, '$.cache.pipeline') END)) WHERE status = 'complete';\n"
+    "CREATE INDEX IF NOT EXISTS statistic_cache_pipeline ON statistic (subject_id, (CASE WHEN json_valid(producer_json) THEN json_extract(producer_json, '$.cache.pipeline') END)) WHERE status = 'complete';\n"
+    "CREATE INDEX IF NOT EXISTS selection_cache_pipeline ON selection (subject_id, (CASE WHEN json_valid(params_json) THEN json_extract(params_json, '$.cache.pipeline') END)) WHERE status = 'complete';\n";
+
+// WHICH STORE PATHS THE ROWS NAME, KEPT AS ROWS (path_ref): one row per (naming row, path), kept by triggers on every table whose rows name a
+// path, so no writer has to know about it, and a delete asks "is this path still named" by an indexed lookup instead of walking the subject
+// (named_paths.cpp). The namings are named_paths' exactly: a field's, operator's and manifold's path; a manifold's spectrum kinds; the geometry
+// positions and topology cells a manifold stands on (named by the manifold, so they stop being named when no manifold stands on them); a
+// selection's path, array path, a set's member labels and the arrays its parameters name; a measurement row's array. `folded` is the path as
+// overlaps() compares it (slashes trimmed, ASCII lower case: SQLite's lower() folds ASCII only).
+std::string json_text(const std::string& column, const std::string& at) {   // a string at a JSON path, never an error on a value that is not JSON
+  return "CASE WHEN json_valid(" + column + ") THEN CASE WHEN json_type(" + column + ", '" + at + "') = 'text' THEN json_extract(" + column + ", '" + at + "') END END";
+}
+// the namings of the manifolds whose id is in `ids` (a SELECT of ids), as rows to insert
+std::string manifold_refs(const std::string& ids) {
+  return "INSERT INTO path_ref (subject_id, folded, path, table_name, row_id) SELECT subject_id, lower(p), p, 'manifold', id FROM ("
+         "SELECT m.subject_id, m.id, trim(m.path, '/') AS p FROM manifold m WHERE m.id IN (" + ids + ") "
+         "UNION ALL SELECT m.subject_id, m.id, trim(" + json_text("m.producer_json", "$.spectrum.kinds") + ", '/') FROM manifold m WHERE m.id IN (" + ids + ") "
+         "UNION ALL SELECT m.subject_id, m.id, trim(g.positions_path, '/') FROM manifold m JOIN geometry g ON g.id = m.geometry_id WHERE m.id IN (" + ids + ") "
+         "UNION ALL SELECT m.subject_id, m.id, trim(c.path, '/') FROM manifold m JOIN topology_cell c ON c.topology_id = m.topology_id WHERE m.id IN (" + ids + ")"
+         ") WHERE p IS NOT NULL AND p <> '';";
+}
+std::string plain_refs(const std::string& table, const std::string& ids) {   // field, operator: the path
+  return "INSERT INTO path_ref (subject_id, folded, path, table_name, row_id) SELECT subject_id, lower(trim(path, '/')), trim(path, '/'), '" + table + "', id FROM " + table +
+         " WHERE id IN (" + ids + ") AND path IS NOT NULL AND trim(path, '/') <> '';";
+}
+std::string selection_refs(const std::string& ids) {
+  return "INSERT INTO path_ref (subject_id, folded, path, table_name, row_id) SELECT subject_id, lower(p), p, 'selection', id FROM ("
+         "SELECT subject_id, id, trim(path, '/') AS p FROM selection WHERE id IN (" + ids + ") "
+         "UNION ALL SELECT subject_id, id, trim(array_path, '/') FROM selection WHERE id IN (" + ids + ") "
+         "UNION ALL SELECT subject_id, id, trim(array_path || '.labels', '/') FROM selection WHERE id IN (" + ids + ") AND type = 'set' AND array_path IS NOT NULL "
+         "UNION ALL SELECT subject_id, id, trim(" + json_text("params_json", "$.weights") + ", '/') FROM selection WHERE id IN (" + ids + ") "
+         "UNION ALL SELECT subject_id, id, trim(" + json_text("params_json", "$.spans_path") + ", '/') FROM selection WHERE id IN (" + ids + ") "
+         "UNION ALL SELECT subject_id, id, trim(" + json_text("params_json", "$.atlas.node") + ", '/') FROM selection WHERE id IN (" + ids + ") "
+         "UNION ALL SELECT subject_id, id, trim(" + json_text("params_json", "$.atlas.areas") + ", '/') FROM selection WHERE id IN (" + ids + ")"
+         ") WHERE p IS NOT NULL AND p <> '';";
+}
+std::string measurement_refs(const std::string& rowids) {   // a measurement row is named by its rowid (the table has no id)
+  return "INSERT INTO path_ref (subject_id, folded, path, table_name, row_id) SELECT s.subject_id, lower(trim(m.array_path, '/')), trim(m.array_path, '/'), "
+         "'selection_measurement', CAST(m.rowid AS TEXT) FROM selection_measurement m JOIN selection s ON s.id = m.selection_id WHERE m.rowid IN (" + rowids + ") "
+         "AND m.array_path IS NOT NULL AND trim(m.array_path, '/') <> '';";
+}
+std::string forget(const std::string& table, const std::string& key) { return "DELETE FROM path_ref WHERE table_name = '" + table + "' AND row_id = " + key + ";"; }
+std::string forget_manifolds(const std::string& ids) { return "DELETE FROM path_ref WHERE table_name = 'manifold' AND row_id IN (" + ids + ");"; }
+
+std::string path_ref_sql() {
+  std::string s =
+      "CREATE TABLE IF NOT EXISTS path_ref (subject_id TEXT NOT NULL, folded TEXT NOT NULL, path TEXT NOT NULL, table_name TEXT NOT NULL, row_id TEXT NOT NULL) STRICT;\n"
+      "CREATE INDEX IF NOT EXISTS path_ref_folded ON path_ref (subject_id, folded);\n"
+      "CREATE INDEX IF NOT EXISTS path_ref_row ON path_ref (table_name, row_id);\n";
+  const auto trig = [&](const std::string& name, const std::string& when, const std::string& body) {
+    s += "CREATE TRIGGER IF NOT EXISTS path_ref_" + name + " " + when + " BEGIN " + body + " END;\n";
+  };
+  for (const std::string t : {"field", "operator"}) {
+    trig(t + "_ai", "AFTER INSERT ON " + t, plain_refs(t, "NEW.id"));
+    trig(t + "_au", "AFTER UPDATE ON " + t, forget(t, "OLD.id") + plain_refs(t, "NEW.id"));
+    trig(t + "_ad", "AFTER DELETE ON " + t, forget(t, "OLD.id"));
+  }
+  trig("manifold_ai", "AFTER INSERT ON manifold", manifold_refs("NEW.id"));
+  trig("manifold_au", "AFTER UPDATE ON manifold", forget("manifold", "OLD.id") + manifold_refs("NEW.id"));
+  trig("manifold_ad", "AFTER DELETE ON manifold", forget("manifold", "OLD.id"));
+  // what a manifold stands on, changed after it: the namings of the manifolds standing on it again
+  const std::string on_topology_new = "SELECT id FROM manifold WHERE topology_id = NEW.topology_id", on_topology_old = "SELECT id FROM manifold WHERE topology_id = OLD.topology_id";
+  trig("topology_cell_ai", "AFTER INSERT ON topology_cell", forget_manifolds(on_topology_new) + manifold_refs(on_topology_new));
+  trig("topology_cell_au", "AFTER UPDATE ON topology_cell", forget_manifolds(on_topology_old) + manifold_refs(on_topology_old) + forget_manifolds(on_topology_new) + manifold_refs(on_topology_new));
+  trig("topology_cell_ad", "AFTER DELETE ON topology_cell", forget_manifolds(on_topology_old) + manifold_refs(on_topology_old));
+  const std::string on_geometry = "SELECT id FROM manifold WHERE geometry_id = NEW.id";
+  trig("geometry_au", "AFTER UPDATE OF positions_path ON geometry", forget_manifolds(on_geometry) + manifold_refs(on_geometry));
+  trig("selection_ai", "AFTER INSERT ON selection", selection_refs("NEW.id"));
+  trig("selection_au", "AFTER UPDATE ON selection", forget("selection", "OLD.id") + selection_refs("NEW.id"));
+  trig("selection_ad", "AFTER DELETE ON selection", forget("selection", "OLD.id"));
+  trig("selection_measurement_ai", "AFTER INSERT ON selection_measurement WHEN NEW.array_path IS NOT NULL", measurement_refs("NEW.rowid"));
+  trig("selection_measurement_au", "AFTER UPDATE ON selection_measurement WHEN OLD.array_path IS NOT NULL OR NEW.array_path IS NOT NULL",
+       forget("selection_measurement", "CAST(OLD.rowid AS TEXT)") + measurement_refs("NEW.rowid"));
+  trig("selection_measurement_ad", "AFTER DELETE ON selection_measurement WHEN OLD.array_path IS NOT NULL", forget("selection_measurement", "CAST(OLD.rowid AS TEXT)"));
+  return s;
+}
+
+// The namings of every row, made once in a package written before path_ref (meta `path_refs_2026_11_30`); a package made now is stamped at creation
+void fill_path_refs(Database& db) {
+  db.tx([&] {
+    db.execute("DELETE FROM path_ref");
+    db.exec_script(plain_refs("field", "SELECT id FROM field") + plain_refs("operator", "SELECT id FROM operator") + manifold_refs("SELECT id FROM manifold") +
+                   selection_refs("SELECT id FROM selection") + measurement_refs("SELECT rowid FROM selection_measurement WHERE array_path IS NOT NULL"));
+    db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('path_refs_2026_11_30', ?)", {V(now_utc())});
+  });
+}
 
 constexpr const char* kRecordKey = "package_json";
 constexpr std::uint64_t kReadSlab = 8ULL << 20;   // a key is hashed in slabs of this many bytes, never held whole
@@ -43,7 +133,7 @@ Error value_error(const std::string& m) { return Error(code::invalid_argument, m
 
 // The tables whose rows are not the package's content: its own bookkeeping, and the outbox.
 bool is_content_table(const std::string& t) {
-  return t != "meta" && t != "sync_job" && t != "small_files" && t != "key_digest" && t.rfind("sqlite_", 0) != 0;
+  return t != "meta" && t != "sync_job" && t != "small_files" && t != "key_digest" && t != "path_ref" && t.rfind("sqlite_", 0) != 0;   // path_ref: derived, kept by triggers
 }
 
 std::vector<std::string> content_tables(const Database& db) {
@@ -345,7 +435,7 @@ void write_package_record(Database& db, const PackageRecord& record) {
   db.execute("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", {std::string(kRecordKey), jdump(record.to_json())});
 }
 
-void create_package_tables(Database& db) { db.exec_script(kPackageTables); }
+void create_package_tables(Database& db) { db.exec_script(std::string(kPackageTables) + path_ref_sql()); }
 
 namespace {
 // THE CONTENT HASH covers content only. A row is hashed by what it says and by what it points at, never by its id and never by when or by whom it was written:
@@ -633,7 +723,7 @@ DatasetWriter create_package(const fs::path& folder_in, const std::string& subje
   try {
     db.emplace(Database::open(folder / kPackageDatabaseFile, true, opt.built_by.value_or("nxr-io")));
     db->execute("UPDATE meta SET value = ? WHERE key = 'store_format'", {std::string(kStoreFormat53)});
-    db->exec_script(kPackageTables);
+    db->exec_script(std::string(kPackageTables) + path_ref_sql());
     if (opt.subject.kind == "registration") allow_subject_kind(*db, "registration");
     const std::string now = now_utc();
     const std::string datastore_id = opt.datastore_id.value_or(uuid7());
@@ -645,7 +735,7 @@ DatasetWriter create_package(const fs::path& folder_in, const std::string& subje
       db->insert("datastore", {{"id", datastore_id}, {"url", folder.string()}, {"driver", "file"}, {"name", folder.filename().string()}});
       db->insert("dataset", home);
       // a package made now is written by today's rules: the one-time steps for packages written before them (open_package_writer) are never run on it
-      for (const char* step : {"package_rules_2026_11_29", "spans_as_arrays_2026_11_29"})
+      for (const char* step : {"package_rules_2026_11_29", "spans_as_arrays_2026_11_29", "path_refs_2026_11_30"})
         db->execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", {V(step), V(now)});
     });
     ensure_band_dictionary(*db);   // the shared vocabulary a subject's rows name is copied into its package (section 2)
@@ -704,7 +794,7 @@ DatasetWriter open_package_writer(const fs::path& folder_in, const OpenOptions& 
     // a released package is frozen to a writer; a reader reads it
     if (!read_only && read_package_record(*db).release.is_object())
       throw Error(code::not_writable, folder.string() + ": a released package is frozen: a change is a new version (a new package)");
-    if (!read_only) db->exec_script(kPackageTables);   // a package made before a table of the package format existed gets it (a reader reads it as it is: origin_of answers none)
+    if (!read_only) db->exec_script(std::string(kPackageTables) + path_ref_sql());   // a package made before a table of the package format existed gets it (a reader reads it as it is: origin_of answers none)
   } catch (...) {
     db.reset();
     held.release();
@@ -767,6 +857,8 @@ DatasetWriter open_package_writer(const fs::path& folder_in, const OpenOptions& 
         w.db().execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('spans_as_arrays_2026_11_29', ?)", {V(now_utc())});
         if (moved > 0) w.db().execute("VACUUM");
       }
+      // THE PATHS THE ROWS NAME AS ROWS (path_ref, kept by triggers from now on): a package written before gets them once
+      if (!w.db().one("SELECT 1 AS x FROM meta WHERE key = 'path_refs_2026_11_30'")) fill_path_refs(w.db());
     } catch (...) {
       try { w.close(); } catch (...) {}
       throw;
@@ -831,7 +923,8 @@ std::string column_list(const std::vector<std::string>& cols) {
   return s;
 }
 bool is_bookkeeping(const std::string& t) {
-  return t == "meta" || t == "sync_job" || t == "small_files" || t == "key_digest" || t == "anchor_row" || t == "origin" || t == "variable_dictionary" || t == "subject_variable" || t.rfind("sqlite_", 0) == 0;
+  return t == "meta" || t == "sync_job" || t == "small_files" || t == "key_digest" || t == "path_ref" || t == "anchor_row" || t == "origin" || t == "variable_dictionary" || t == "subject_variable" ||
+         t.rfind("sqlite_", 0) == 0;
 }
 std::vector<std::string> tables_in(const Database& db, const std::string& schema) {
   std::vector<std::string> out;
