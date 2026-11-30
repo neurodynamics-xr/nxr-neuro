@@ -97,6 +97,7 @@ test_extent	unit
 test_group_tree_package	integration
 test_import_megqc	unit
 test_import_regional_table	unit
+test_import_subject_table	unit
 test_levels	unit
 test_face	integration
 test_face_gradient	unit

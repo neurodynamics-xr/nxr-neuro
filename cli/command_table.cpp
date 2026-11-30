@@ -659,6 +659,19 @@ R"TBL(--transform	auto|eigen|chebyshev|exact	How the spatial band is applied: au
 --licence@import regional-table	TEXT	The licence recorded in the origin of what the import makes.	unknown	-
 --attribution@import regional-table	TEXT	Who is to be credited, recorded in the origin of what the import makes.	unknown	-
 --replace@import regional-table		Replace measurements already stored under the same names.	off	-
+--dataset@import subject-table	PATH	The dataset (a catalogue dataset) whose template the subjects and their values are stored in.	required	-
+--from@import subject-table	FILE	The table to import, one row a subject: a CSV or TSV file, a SQLite file (with --query), or a tar archive (with --member).	required	-
+--group@import subject-table	NAME	The group the table's subjects are stored as: a set on the template's subjects manifold, each subject its own member in the table's order.	required	-
+--subject-column@import subject-table	COLUMN	The table's column that names the subject of each row; a subject the dataset does not hold is reported, not stored.	required	-
+--value@import subject-table	COLUMN:UNIT[:MEASURE]	A column of numbers, its unit and the measure's name (default: the column's): one value a subject of the group (merge none); repeatable.	none	-
+--partition@import subject-table	COLUMN	A column of categories (a group label, an inclusion flag): a partition of the subjects named '<group> <column>', a member a value; repeatable.	none	-
+--separator@import subject-table	CHAR	The one-character separator of a CSV.	by the file's name: .tsv a tab, else a comma	-
+--query@import subject-table	SQL	For a SQLite file: the query whose rows are the table.	required for a SQLite file	-
+--member@import subject-table	PATTERN	For a tar archive: the name pattern (* and ?) of the member that is the table.	required for a tar archive	-
+--source-root@import subject-table	DIR	The folder the file's recorded path is relative to (an absolute path is never recorded).	the file's own folder	-
+--licence@import subject-table	TEXT	The licence recorded in the origin of what the import makes.	unknown	-
+--attribution@import subject-table	TEXT	Who is to be credited, recorded in the origin of what the import makes.	unknown	-
+--replace@import subject-table		Replace measurements already stored under the same names.	off	-
 --dataset@import megqc	PATH	The dataset the measurements are stored in.	required	-
 --subject@import megqc	NAME	The subject whose recording was measured.	required	-
 --from@import megqc	FILE	The meg-qc archive; its *_megqc.json member holds the session metrics.	required	-
@@ -1073,6 +1086,13 @@ alias: no
 summary: Import a table of regional values (CSV, TSV, SQLite query or tar member) as measurements on a parcellation: one measure per --value column, regions matched by name.
 example: nxr-neuro import regional-table --dataset /data/study --from regional.csv --parcellation aparc --subject-column subject --region-column region --subject sub-01 --value thickness:mm
 opts: --all-subjects --attribution --dataset* --from* --licence --member --parcellation* --query --region-column* --replace --separator --source-root --subject --subject-column* --value+* --where+
+)TBL",
+R"TBL(@ import subject-table
+old: __import subject-table
+alias: no
+summary: Import a table of one row a subject (CSV, TSV, SQLite query or tar member) into the template: the subjects as a group, each --value column a measure over it, each --partition column a partition of the subjects.
+example: nxr-neuro import subject-table --dataset /data/study --from participants.tsv --group cohort --subject-column participant_id --value age:year --partition sex
+opts: --attribution --dataset* --from* --group* --licence --member --partition+ --query --replace --separator --source-root --subject-column* --value+
 )TBL",
 R"TBL(@ import megqc
 old: __import megqc

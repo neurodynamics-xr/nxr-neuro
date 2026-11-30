@@ -281,35 +281,22 @@ Regions regions_of(const std::string& dataset, const std::string& subject, const
 
 }  // namespace
 
-static CommandResult import_regional_table_work(const ImportRegionalTableRequest& rq, const Progress& progress);
-CommandResult import_regional_table(const ImportRegionalTableRequest& rq, const Progress& progress) {
-  // the job is recorded once per subject, inside the work (the subjects of an --all-subjects run are known only once the table is read)
-  return import_regional_table_work(rq, progress);
-}
-
-static CommandResult import_regional_table_work(const ImportRegionalTableRequest& rq, const Progress& progress) {
-  if (rq.dataset.empty() || rq.from.empty() || rq.parcellation.empty() || rq.subject_column.empty() || rq.region_column.empty())
-    throw Refused("the following arguments are required: --dataset, --from, --parcellation, --subject-column, --region-column");
-  if (rq.value.empty()) throw Refused("--value COLUMN:UNIT[:MEASURE]: name each value column, its unit and the measure it is stored as");
-  if ((rq.subject ? 1 : 0) + (rq.all_subjects ? 1 : 0) != 1) throw Refused("give one of --subject NAME (one subject's rows) and --all-subjects (every subject the table names that the dataset holds)");
-  if (rq.query && rq.member) throw Refused("--query reads a SQLite file and --member a tar archive's members: give the one the file takes");
-  require_file(rq.from);
-  const std::vector<std::uint8_t> bytes = file_bytes(rq.from);
-  const ReadFile file = read_file_record(rq.from, rq.origin, bytes);
+// THE TABLE of an import (regional-table, subject-table): a CSV or TSV file, a SQLite file's query, or a tar archive's members (one table: every member has the same columns);
+// `read_as` records how it was read
+static nxr::formats::tsv::Table read_outside_table(const std::string& from, const ReadFile& file, const std::vector<std::uint8_t>& bytes, const std::optional<std::string>& separator,
+                                                  const std::optional<std::string>& query, const std::optional<std::string>& member, Json& read_as) {
   const std::vector<unsigned char> ubytes(bytes.begin(), bytes.end());
-
-  // THE TABLE: a CSV or TSV file, a SQLite file's query, or a tar archive's members (one table: every member has the same columns)
   nxr::formats::tsv::Table t;
-  Json read_as;
+  // THE TABLE: a CSV or TSV file, a SQLite file's query, or a tar archive's members (one table: every member has the same columns)
   const bool sqlite = bytes.size() >= 16 && std::memcmp(bytes.data(), "SQLite format 3\0", 16) == 0;
   const bool gz = bytes.size() >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b;
   const bool ustar = bytes.size() >= 262 && std::memcmp(bytes.data() + 257, "ustar", 5) == 0;
   if (sqlite) {
-    if (!rq.query) throw Refused(file.name + " is a SQLite file: give --query SQL (the rows it returns are the table)");
-    const Database db = Database::open_plain(rq.from, false, true);   // read only: the query can change nothing
+    if (!query) throw Refused(file.name + " is a SQLite file: give --query SQL (the rows it returns are the table)");
+    const Database db = Database::open_plain(from, false, true);   // read only: the query can change nothing
     std::vector<Row> rows;
     try {
-      rows = db.all(*rq.query);
+      rows = db.all(*query);
     } catch (const Error& e) {
       throw Refused("--query: " + std::string(e.what()));
     }
@@ -326,47 +313,52 @@ static CommandResult import_regional_table_work(const ImportRegionalTableRequest
       }
       t.rows.push_back(std::move(cells));
     }
-    read_as = Json{{"format", "sqlite"}, {"query", *rq.query}};
+    read_as = Json{{"format", "sqlite"}, {"query", *query}};
   } else if (gz || ustar) {
-    if (!rq.member) throw Refused(file.name + " is a tar archive: give --member PATTERN (the CSV or TSV members to read; * and ? match)");
+    if (!member) throw Refused(file.name + " is a tar archive: give --member PATTERN (the CSV or TSV members to read; * and ? match)");
     const nxr::formats::tar::Archive ar = nxr::formats::tar::Archive::from_bytes(ubytes);
     std::vector<std::string> read, all;
     for (const auto& m : ar.members()) {
       all.push_back(m.name);
       const std::string base = fs::path(m.name).filename().string();
-      if (!matches(*rq.member, m.name) && !matches(*rq.member, base)) continue;
-      nxr::formats::tsv::Table part = table_of(ar.read(m), separator_of(m.name, rq.separator));
+      if (!matches(*member, m.name) && !matches(*member, base)) continue;
+      nxr::formats::tsv::Table part = table_of(ar.read(m), separator_of(m.name, separator));
       if (read.empty()) t.columns = part.columns;
       else if (part.columns != t.columns) throw Refused(file.name + ": the member " + m.name + " has other columns than " + read.front() + " (one table: the same columns in every member)");
       for (auto& r : part.rows) t.rows.push_back(std::move(r));
       read.push_back(m.name);
     }
-    if (read.empty()) throw Refused(file.name + ": no member matches --member " + *rq.member + " (it holds " + listed(all) + ")");
+    if (read.empty()) throw Refused(file.name + ": no member matches --member " + *member + " (it holds " + listed(all) + ")");
     read_as = Json{{"format", "tar"}, {"members", read}};
   } else {
-    if (rq.query) throw Refused("--query reads a SQLite file; " + file.name + " is not one");
-    if (rq.member) throw Refused("--member reads a tar archive's members; " + file.name + " is not one");
-    t = table_of(ubytes, separator_of(file.name, rq.separator));
-    read_as = Json{{"format", t.columns.empty() ? "csv" : (separator_of(file.name, rq.separator) == '\t' ? "tsv" : "csv")}};
+    if (query) throw Refused("--query reads a SQLite file; " + file.name + " is not one");
+    if (member) throw Refused("--member reads a tar archive's members; " + file.name + " is not one");
+    t = table_of(ubytes, separator_of(file.name, separator));
+    read_as = Json{{"format", t.columns.empty() ? "csv" : (separator_of(file.name, separator) == '\t' ? "tsv" : "csv")}};
   }
 
-  // THE COLUMNS named, each in the table
-  auto column = [&](const std::string& name, const char* option) {
-    const int c = t.column(name);
-    if (c < 0) throw Refused(std::string(option) + " " + name + ": the table has no such column (it has " + listed(t.columns) + ")");
-    return static_cast<std::size_t>(c);
-  };
-  const std::size_t subject_col = column(rq.subject_column, "--subject-column"), region_col = column(rq.region_column, "--region-column");
-  struct Measure {
-    std::string column, unit, name;
-    std::size_t at = 0;
-  };
-  std::vector<Measure> measures;
-  for (const std::string& v : rq.value) {
+  return t;
+}
+
+static CommandResult import_regional_table_work(const ImportRegionalTableRequest& rq, const Progress& progress);
+CommandResult import_regional_table(const ImportRegionalTableRequest& rq, const Progress& progress) {
+  // the job is recorded once per subject, inside the work (the subjects of an --all-subjects run are known only once the table is read)
+  return import_regional_table_work(rq, progress);
+}
+
+// each --value COLUMN:UNIT[:MEASURE] of a table import: the column (its place in the table), the unit stated and the measure's name (default: the column's), no name twice
+struct TableMeasure {
+  std::string column, unit, name;
+  std::size_t at = 0;
+};
+template <class Column>
+static std::vector<TableMeasure> table_measures(const std::vector<std::string>& values, const Column& column) {
+  std::vector<TableMeasure> measures;
+  for (const std::string& v : values) {
     const auto a = v.find(':');
     if (a == std::string::npos || a == 0 || a + 1 == v.size()) throw Refused("--value " + v + ": COLUMN:UNIT[:MEASURE] (the unit is stated: 1 for a number with no unit)");
     const auto b = v.find(':', a + 1);
-    Measure m;
+    TableMeasure m;
     m.column = v.substr(0, a);
     m.unit = v.substr(a + 1, b == std::string::npos ? std::string::npos : b - a - 1);
     m.name = b == std::string::npos ? m.column : v.substr(b + 1);
@@ -375,6 +367,30 @@ static CommandResult import_regional_table_work(const ImportRegionalTableRequest
     for (const auto& o : measures) if (o.name == m.name) throw Refused("--value: the measure '" + m.name + "' is named twice");
     measures.push_back(m);
   }
+  return measures;
+}
+
+static CommandResult import_regional_table_work(const ImportRegionalTableRequest& rq, const Progress& progress) {
+  if (rq.dataset.empty() || rq.from.empty() || rq.parcellation.empty() || rq.subject_column.empty() || rq.region_column.empty())
+    throw Refused("the following arguments are required: --dataset, --from, --parcellation, --subject-column, --region-column");
+  if (rq.value.empty()) throw Refused("--value COLUMN:UNIT[:MEASURE]: name each value column, its unit and the measure it is stored as");
+  if ((rq.subject ? 1 : 0) + (rq.all_subjects ? 1 : 0) != 1) throw Refused("give one of --subject NAME (one subject's rows) and --all-subjects (every subject the table names that the dataset holds)");
+  if (rq.query && rq.member) throw Refused("--query reads a SQLite file and --member a tar archive's members: give the one the file takes");
+  require_file(rq.from);
+  const std::vector<std::uint8_t> bytes = file_bytes(rq.from);
+  const ReadFile file = read_file_record(rq.from, rq.origin, bytes);
+
+  Json read_as;
+  const nxr::formats::tsv::Table t = read_outside_table(rq.from, file, bytes, rq.separator, rq.query, rq.member, read_as);
+
+  // THE COLUMNS named, each in the table
+  auto column = [&](const std::string& name, const char* option) {
+    const int c = t.column(name);
+    if (c < 0) throw Refused(std::string(option) + " " + name + ": the table has no such column (it has " + listed(t.columns) + ")");
+    return static_cast<std::size_t>(c);
+  };
+  const std::size_t subject_col = column(rq.subject_column, "--subject-column"), region_col = column(rq.region_column, "--region-column");
+  const std::vector<TableMeasure> measures = table_measures(rq.value, column);
   std::vector<std::pair<std::size_t, std::string>> where;
   for (const std::string& w : rq.where) {
     const auto eq = w.find('=');
@@ -462,6 +478,166 @@ static CommandResult import_regional_table_work(const ImportRegionalTableRequest
   if (!not_in_dataset.empty()) out.result["not_in_dataset"] = not_in_dataset;
   return out;
 }
+// ---- import subject-table ----
+
+namespace {
+// a stored selection of the template's subjects manifold, kept when it holds the same elements (member numbers and labels); another one of that name is refused
+bool same_selection_stored(const Subject& ts, const std::string& name, const std::string& manifold_id, const std::vector<std::int32_t>& member_of,
+                           const std::vector<std::int64_t>& member_codes) {
+  const auto have = ts.by_id_or_name(Cls::selection, name);
+  if (!have) return false;
+  if (have->manifold_id == std::optional<std::string>(manifold_id)) {
+    const selection::ElementMembers em = ts.element_members(have->id);
+    std::vector<std::int32_t> stored = em.member_of;
+    stored.resize(member_of.size(), -1);                       // subjects appended since: in no member
+    if (stored == member_of && em.member_codes == member_codes) return true;
+  }
+  throw Refused("the template already holds a selection named '" + name + "' that is not this one (other subjects or other members): name another");
+}
+}  // namespace
+
+static CommandResult import_subject_table_work(const ImportSubjectTableRequest& rq, const Progress& progress);
+CommandResult import_subject_table(const ImportSubjectTableRequest& rq, const Progress& progress) {
+  return import_subject_table_work(rq, progress);
+}
+
+static CommandResult import_subject_table_work(const ImportSubjectTableRequest& rq, const Progress& progress) {
+  if (rq.dataset.empty() || rq.from.empty() || rq.group.empty() || rq.subject_column.empty())
+    throw Refused("the following arguments are required: --dataset, --from, --group, --subject-column");
+  if (rq.value.empty() && rq.partition.empty()) throw Refused("name what the table gives: --value COLUMN:UNIT[:MEASURE] (a number a subject) or --partition COLUMN (a category a subject)");
+  if (rq.query && rq.member) throw Refused("--query reads a SQLite file and --member a tar archive's members: give the one the file takes");
+  if (!is_catalogue_dataset(rq.dataset)) throw Refused(rq.dataset + ": a table of subjects is imported into the dataset's template: a catalogue dataset (made by `create dataset --dataset PATH`)");
+  require_file(rq.from);
+  const std::vector<std::uint8_t> bytes = file_bytes(rq.from);
+  const ReadFile file = read_file_record(rq.from, rq.origin, bytes);
+  Json read_as;
+  const nxr::formats::tsv::Table t = read_outside_table(rq.from, file, bytes, rq.separator, rq.query, rq.member, read_as);
+  auto column = [&](const std::string& name, const char* option) {
+    const int c = t.column(name);
+    if (c < 0) throw Refused(std::string(option) + " " + name + ": the table has no such column (it has " + listed(t.columns) + ")");
+    return static_cast<std::size_t>(c);
+  };
+  const std::size_t subject_col = column(rq.subject_column, "--subject-column");
+  const std::vector<TableMeasure> measures = table_measures(rq.value, column);
+  std::vector<std::pair<std::string, std::size_t>> partitions;
+  for (const std::string& p : rq.partition) {
+    for (const auto& [o, at] : partitions) if (o == p) throw Refused("--partition: the column '" + p + "' is named twice");
+    partitions.emplace_back(p, column(p, "--partition"));
+  }
+
+  // THE SUBJECTS: one row a subject, in the table's order; a subject the catalogue does not hold is reported, not stored
+  const std::string template_name = dataset_template(rq.dataset).name;
+  std::map<std::string, std::string> held;   // name -> subject id (the catalogue's subjects, never a template)
+  {
+    ListSubjectsRequest ls;
+    ls.dataset = rq.dataset;
+    const CommandResult listing = list_subjects(ls, progress);
+    for (const auto& e : listing.result["subjects"])
+      if (e.value("kind", std::string("subject")) == "subject") held[e["name"].get<std::string>()] = e.value("subject_id", std::string());
+  }
+  std::vector<std::string> subjects, not_in_dataset;
+  std::vector<std::size_t> row_of;
+  std::set<std::string> seen;
+  for (std::size_t i = 0; i < t.rows.size(); ++i) {
+    const std::string& s = t.rows[i][subject_col];
+    if (s.empty()) throw Refused(file.name + ": row " + std::to_string(i + 1) + " names no subject (column '" + rq.subject_column + "')");
+    if (!seen.insert(s).second) throw Refused(file.name + ": the subject '" + s + "' has two rows (a subject table has one row a subject)");
+    if (!held.count(s)) { not_in_dataset.push_back(s); continue; }
+    subjects.push_back(s);
+    row_of.push_back(i);
+  }
+  if (subjects.empty()) throw Refused(file.name + ": the table names no subject the dataset holds (it names " + listed(not_in_dataset) + ")");
+  const std::size_t k = subjects.size();
+
+  Json facts = read_as;
+  facts["subject_column"] = rq.subject_column;
+  return recorded("import:subject-table", JobTarget{rq.dataset, "", template_name},
+                  Json{{"from", file.name}, {"group", rq.group}, {"value", rq.value}, {"partition", rq.partition}, {"replace", rq.replace}}, rq.created_by, [&] {
+    Json made_partitions = Json::array();
+    {
+      // THE TEMPLATE NAMES THE SUBJECTS (appended to its subjects manifold, codes never change), THE GROUP (a set: each subject its own member, in the table's order, labelled by
+      // its code) and each PARTITION (a member a value of the column, in the order first met; the subjects not in the table in none)
+      Lease lease = open_writing(rq.dataset, template_name, progress);
+      SubjectWriter sub = SubjectWriter::open(*lease, template_name, OpenSubjectOptions{});
+      const Subject ts = Subject::of(sub);
+      Unit::SubjectCodes codes;
+      {
+        Unit u = ts.unit(By{rq.created_by.empty() ? std::string("nxr-neuro") : rq.created_by, Json::object()});
+        std::vector<std::pair<std::string, std::string>> named;
+        for (const auto& s : subjects) named.emplace_back(s, held.at(s));
+        codes = u.subjects(named);
+        u.commit();
+      }
+      const std::size_t n = ts.element_names(codes.manifold_id).size();
+      std::vector<std::int32_t> group_of(n, -1);
+      for (std::size_t j = 0; j < k; ++j) group_of[static_cast<std::size_t>(codes.codes[j])] = static_cast<std::int32_t>(j);
+      Unit u = ts.unit(By{rq.created_by.empty() ? std::string("nxr-neuro") : rq.created_by, Json::object()});
+      bool any = false;
+      if (!same_selection_stored(ts, rq.group, codes.manifold_id, group_of, codes.codes)) {
+        SelectionOut g;
+        g.name = rq.group; g.type = "set"; g.manifold_id = codes.manifold_id;
+        g.member_of = group_of; g.member_codes = codes.codes;
+        g.description = "a group of subjects from the table " + file.name + ": each subject its own member, in the table's order, labelled by its code on the subjects manifold";
+        g.producer = file.producer("table", facts);
+        u.selection(g);
+        any = true;
+      }
+      for (const auto& [col, at] : partitions) {
+        std::vector<std::string> values;
+        std::vector<std::int32_t> member_of(n, -1);
+        for (std::size_t j = 0; j < k; ++j) {
+          const std::string& v = t.rows[row_of[j]][at];
+          if (v.empty() || v == "n/a" || v == "NA") continue;    // missing: in no member
+          auto it = std::find(values.begin(), values.end(), v);
+          if (it == values.end()) { values.push_back(v); it = values.end() - 1; }
+          member_of[static_cast<std::size_t>(codes.codes[j])] = static_cast<std::int32_t>(it - values.begin());
+        }
+        std::vector<std::int64_t> labels;
+        for (std::size_t m = 0; m < values.size(); ++m) labels.push_back(static_cast<std::int64_t>(m));
+        const std::string name = rq.group + " " + col;
+        if (!same_selection_stored(ts, name, codes.manifold_id, member_of, labels)) {
+          SelectionOut p;
+          p.name = name; p.type = "partition"; p.manifold_id = codes.manifold_id;
+          p.member_of = member_of; p.member_codes = labels; p.entries = values;
+          p.description = "the subjects of the group '" + rq.group + "' by the column '" + col + "' of the table " + file.name + ": a member a value (its dictionary)";
+          Json pf = facts;
+          pf["column"] = col;
+          p.producer = file.producer("table", pf);
+          u.selection(p);
+          any = true;
+        }
+        made_partitions.push_back(Json{{"name", name}, {"column", col}, {"values", values}});
+      }
+      if (any) u.commit();
+    }
+    // EACH --value: one value a subject of the group, in member order (merge none), in its stated unit
+    Json stored = Json();
+    if (!measures.empty()) {
+      AddMeasurementsRequest am;
+      am.dataset = rq.dataset;
+      am.subject = template_name;
+      am.selection = rq.group;
+      for (const TableMeasure& m : measures) {
+        std::vector<double> values(k);
+        for (std::size_t j = 0; j < k; ++j) values[j] = cell_number(t.rows[row_of[j]][m.at], m.column, row_of[j], file.name);
+        std::vector<std::uint8_t> raw(k * sizeof(double));
+        std::memcpy(raw.data(), values.data(), raw.size());
+        am.measure_arrays.emplace_back(m.name, ArrayInput::memory(file.name + ":" + m.column, "float64", {static_cast<std::int64_t>(k)}, raw));
+        am.declare.push_back(Json{{"name", m.name}, {"merge", "none"}, {"unit", m.unit}}.dump());
+      }
+      am.producer = file.producer("table", facts).dump();
+      am.replace = rq.replace;
+      am.created_by = rq.created_by;
+      stored = add_measurements(am, progress).result;
+    }
+    CommandResult out;
+    out.result = Json{{"from", file.name}, {"sha256", file.sha256}, {"read", read_as}, {"template", template_name}, {"group", rq.group}, {"subjects", subjects},
+                      {"partitions", made_partitions}, {"measurements", stored}};
+    if (!not_in_dataset.empty()) out.result["not_in_dataset"] = not_in_dataset;
+    return out;
+  });
+}
+
 // ---- import megqc ----
 
 namespace {

@@ -1032,6 +1032,21 @@ inline task::CommandResult command(const std::string& verb, const std::string& n
     q.replace = o.flag("replace");
     q.created_by = created_by;
     call([&] { return task::import_regional_table(q, progress); });
+  } else if (c == "import subject-table") {
+    task::ImportSubjectTableRequest q;
+    q.dataset = o.str("dataset");
+    q.from = o.str("from");
+    q.group = o.str("group");
+    q.subject_column = o.str("subject_column");
+    q.value = o.list("value");
+    q.partition = o.list("partition");
+    q.separator = o.maybe("separator");
+    q.query = o.maybe("query");
+    q.member = o.maybe("member");
+    q.origin = origin();
+    q.replace = o.flag("replace");
+    q.created_by = created_by;
+    call([&] { return task::import_subject_table(q, progress); });
   } else if (c == "import megqc") {
     task::ImportMegqcRequest q;
     q.dataset = o.str("dataset");
