@@ -5,7 +5,7 @@
 
 the Hodge-Dirac flow weights of the apparent motion of one filter-bank member's source map, per step at the frames of a frame grid.
 
-Version 1, scope `subject`. Run it with `nxr-neuro run flow_modes --dataset <folder> --subject <id> ...`; `nxr-neuro run flow_modes --help` prints the same options.
+Version 2, scope `subject`. Run it with `nxr-neuro run flow_modes --dataset <folder> --subject <id> ...`; `nxr-neuro run flow_modes --help` prints the same options.
 
 Examples:
 
@@ -18,7 +18,9 @@ nxr-neuro run flow_modes     --dataset <folder> --subject sub-01 --recording res
 
 | input | what it is | required |
 |---|---|---|
-| `recording` | field recording, each true, where {"name": "$recording"}, project true | yes |
+| `recording` | field recording, each true, where {"name": "$recording"}, read shape | yes |
+| `recording_channels` | manifold any, is recording.manifold.0 (the recording's channels: their stored projectors (the projector step reads them)) | yes |
+| `spectra` | statistic any, where {"name": "{recording}_rfft"}, made_by {"pipeline": "rfft", "with": {"recording": "$recording", "overlap_samples": "$overlap_samples", "transform_samples": "$transform_samples"}, "span": "recording"}, region {"chunks": "run", "frequency_span": "$frequency_span"} (the recording's stored chunk FFT (`nxr-neuro run rfft`; made first when missing)) | yes |
 | `kernel` | operator inverse kernel, from recording.manifold.0, where {"name": "$kernel"} | yes |
 | `grid` | selection any, manifold recording.time, where {"name": "$grid"} (the frame grid of the member's band (`nxr-neuro run select_time_grid --rule frames --band 8-12Hz` first)) | yes |
 | `surface` | manifold surface, is kernel.to | yes |
@@ -46,7 +48,10 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | `gamma` | `--gamma` | `3.0` | - |  | Morse: gamma |
 | `time_bandwidth` | `--time-bandwidth` | `60.0` | - |  | Morse: the time-bandwidth product |
 | `resolution` | `--resolution` | `0.5` | Hz |  | the frequency resolution of the grid the filter bank is designed on |
-| `tolerance` | `--tolerance` | `1e-06` | - |  | the member's impulse response the halo leaves out, relative to its L1 norm (a chunk's frames are the whole record's to that tail) |
+| `tolerance` | `--tolerance` | `1e-06` | - |  | the member's impulse response that may lie beyond the stored FFT's overlap, relative to its L1 norm (a chunk's frames are the whole record's to that tail; a longer reach is refused) |
+| `overlap_samples` | `--overlap-samples` | `16384` | samples |  | the stored chunk FFT's overlap on each side of a chunk (the pipeline rfft's): the context of the member at a chunk's frames |
+| `transform_samples` | `--transform-samples` | `65536` | samples |  | the stored chunk FFT's one transform a chunk (the pipeline rfft's) |
+| `frequency_span` | `--frequency-span` | `[0, 60]` | Hz |  | [lo, hi) the bins read of the stored FFT (a member whose gain runs past them is refused: read wider) |
 | `package` | `--package` | `hodgeDirac` | - |  | the Hodge-Dirac package's stem |
 | `input` | `--input` | `amplitude` | - | amplitude, signed | amplitude = \|J\| \| signed = the real part (fixed-orientation kernels only) |
 | `amplitude_over` | `--amplitude-over` | none | - |  | the selection the unit amplitude (the measurement of preset flow_max_amplitude) was measured over, by name; null: the one that holds it |
@@ -63,7 +68,8 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| chunks over `recording` | [`signal.member_analytic`](../nodes.md) | x=recording, channels_of=kernel, tiling=grid | family=$family, gain=$gain, freq=$freq, centres=$centres, cycles=$cycles, voices=$voices, anchor=$anchor, limits=$limits, half_width=$half_width, gamma=$gamma, time_bandwidth=$time_bandwidth, resolution=$resolution, tolerance=$tolerance | z |
+| before | [`signal.projector`](../nodes.md) | channels=recording_channels |  | projector |
+| chunks over `recording` | [`signal.member_analytic_stored`](../nodes.md) | x=recording, spectra=spectra, channels_of=kernel, tiling=grid, projector=projector | family=$family, gain=$gain, freq=$freq, centres=$centres, cycles=$cycles, voices=$voices, anchor=$anchor, limits=$limits, half_width=$half_width, gamma=$gamma, time_bandwidth=$time_bandwidth, resolution=$resolution, tolerance=$tolerance | z |
 | chunks over `recording` | [`signal.flow_activation`](../nodes.md) | z=z, kernel=kernel | input=$input | a |
 | chunks over `recording` | [`signal.flow_velocity`](../nodes.md) | a=a, surface=surface, scale=scale | method=$method, regulariser=$regulariser, datafit=$datafit, alpha=$alpha, flow_tolerance=$flow_tolerance, max_iterations=$max_iterations, preconditioner=$preconditioner | v |
 | chunks over `recording` | [`signal.flow_hodge_modes`](../nodes.md) | v=v, package=package |  | b |
@@ -81,17 +87,23 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 ## Notes from the definition
 
 ```text
-THE APPARENT MOTION OF A SOURCE MAP, in the Hodge-Dirac modes of the cortex (a field of flow weights per step): one filter-bank member's full-rate analytic signal of the recording read at the frames of a frame grid, the kernel applied to its
+THE APPARENT MOTION OF A SOURCE MAP, in the Hodge-Dirac modes of the cortex (a field of flow weights per step): one filter-bank member's analytic signal of the recording read at the frames of a frame grid, the kernel applied to its
 complex coefficients (the linear map before the non-linear step) and the amplitude |J| per source, the Horn-Schunck optical flow between consecutive frames on the cortical manifold, and the velocity
 carried to the package's glued surface and read in its modes (an exact mode: divergence potential, sources and sinks; a coexact mode: stream function, rotation). The amplitude scale is the stored
 measurement stored by `run measure --set flow_max_amplitude` (the window's maximum, read by name); run both over the same span.
 
-THE GRAPH. recording --[signal.member_analytic, retiming at the grid's frames, halo = the member's impulse response to `tolerance`]--> z --[signal.flow_activation]--> a --[signal.flow_velocity, stateful]--> v --[signal.flow_hodge_modes]--> b --[signal.flow_series]--> the
-weights [K x steps] on (eigen axis x the made time line). The divergence, curl and speed of a leaf and a frame are measurements over the grid (cortex x time): they are NOT part of this definition
-(the grids are being redesigned as plain selections; the measurement follows them).
+THE RECORDING IS READ AS ITS STORED FFT (the FFT is always stored; a filter-bank member is a gain on its bins, applied on read): the pipeline rfft's chunk FFT (made first over the whole recording when it is
+not stored with this overlap and transform), the run's chunks and the bins of `frequency_span`. No sample is read and no transform computed. The member's bins of each chunk are taken once, the projectors
+the run chose (signal.projector) and the kernel's channels composed into one map applied to them, and the member is evaluated exactly at the frames (signal.member_analytic_stored). The context each side of
+a frame is the stored FFT's OVERLAP: a member whose reach to `tolerance` is longer, or whose gain runs past the bins read, is refused.
+
+THE GRAPH. stored chunk FFT --[signal.member_analytic_stored, retiming at the grid's frames, the overlap holds the member's reach]--> z --[signal.flow_activation]--> a --[signal.flow_velocity, stateful]--> v
+--[signal.flow_hodge_modes]--> b --[signal.flow_series]--> the weights [K x steps] on (eigen axis x the made time line). The divergence, curl and speed of a leaf and a frame are measurements over the grid
+(cortex x time): they are NOT part of this definition (the grids are being redesigned as plain selections; the measurement follows them).
 
 What it cannot resolve: kinematic, not physical (where activity is created or destroyed the residual appears as divergence); aperture-limited (alpha sets how much of v is data: vary it and report the
-range); per frame, not per second; the recording's bad segments are not excluded (choose a window free of them); the member's taps at a recording's ends are zero padded. The frames are a time selection made first: `nxr-neuro run select_time_grid --rule frames --band 8-12Hz ...`.
+range); per frame, not per second; the recording's bad segments are not excluded (choose a window free of them); at a recording's ends the stored FFT's overlap is the recording reflected. The frames are
+a time selection made first: `nxr-neuro run select_time_grid --rule frames --band 8-12Hz ...`.
 
   nxr-neuro run measure --set flow_max_amplitude --dataset <folder> --subject sub-01 --recording rest --kernel KERNEL --family morlet --gain 2 --freq "10 Hz" --all
   nxr-neuro run flow_modes     --dataset <folder> --subject sub-01 --recording rest --kernel KERNEL --family morlet --gain 2 --freq 10 --all

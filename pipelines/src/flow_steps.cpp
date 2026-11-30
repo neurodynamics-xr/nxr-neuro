@@ -1,6 +1,7 @@
 // nxr-pipelines — THE APPARENT MOTION OF A SOURCE MAP AS NODES (the chain of the hand-wired `opticalflow` verb; spec docs/specs/2026-11-17-flow-verbs.md, section 2).
 //
 //   recording --signal.member_analytic--> z [channels x frames, complex]       RETIMING: one filter-bank member's full-rate analytic signal at the frame grid's frames, the halo declared (the member's impulse response to a tolerance)
+//   (or) stored chunk FFT --signal.member_analytic_stored--> z                    the same RETIMING read from the recording's stored chunk FFT: the member's bins, evaluated at the frames; the context is the FFT's overlap (flow_modes)
 //             --flow.activation----------> a [N x frames]                       pointwise: J = K z (the linear map before the non-linear step, D106), then |J|
 //             --flow.max_amplitude-------> the window's maximum |a|              accumulate: stored by its own definition (`flow_amplitude`), read BY NAME by the flow run
 //             --flow.velocity------------> v [3N x frames]                       stateful: Horn-Schunck between consecutive frames; the previous map is its state; the unit amplitude is the stored maximum
@@ -267,6 +268,175 @@ ng::NodeSpec member_analytic() {
   n.record = [](const std::any& prepared) {
     const MemberPrepared& m = std::any_cast<const MemberPrepared&>(prepared);
     return Json{{"member", m.member}, {"centre_hz", m.centre}, {"frame_hop_samples", m.grid.hop}, {"frame_origin_samples", m.grid.origin}, {"halo_samples", m.halo}};
+  };
+  return n;
+}
+
+// ── signal.member_analytic_stored ────────────────────────────────────────────────────────────────────────────────────
+// THE SAME RETIMING READ FROM THE STORED CHUNK FFT (the FFT is always stored; a filter-bank member is a gain on its bins, applied on read): no sample of the recording is read
+// (`read: shape`) and no transform is computed. At prepare, each stored chunk's bins of the member (memberBins on the stored transform's grid) are taken, the projector the run chose
+// (signal.projector) and the kernel's channels composed into one map of the channels [kept x stored] and applied to those bins only: [member bins x kept] a chunk. Per block, the
+// member is evaluated at the frames inside the block (wtFromBins: frames x member bins x kept channels). The context each side of a frame is the stored FFT's OVERLAP: refused when the
+// member's reach to `tolerance` (timefilterbank::haloOf) is longer, and when its gain reaches past the bins read. Where the recording ends the overlap is the recording reflected.
+struct MemberStoredPrepared {
+  tb::TimeFilterbank bank;
+  FrameGrid grid;
+  int member = 0;
+  double centre = 0;
+  std::int64_t transform = 0, overlap = 0, reach = 0, first_bin = 0, bins = 0;
+  std::vector<std::int64_t> first, samples;          // each stored chunk's first sample and its own samples
+  std::vector<Eigen::MatrixXcd> member_bins;         // per stored chunk: the member's bins on the kept channels, [bins x kept], projected
+};
+
+ng::NodeSpec member_analytic_stored() {
+  static const char* who = "signal.member_analytic_stored";
+  ng::NodeSpec n;
+  n.name = who;
+  n.kind = ng::Kind::chunk;
+  n.inputs = {{"x", "the recording, its shape only (`read: shape`): the blocks' places", false},
+              {"spectra", "the recording's stored chunk FFT (the pipeline rfft), the run's chunks and the bins of a span (`region: {chunks: run, frequency_span}`)", false},
+              {"channels_of", "an operator whose channels (its from_selection) are the ones kept, in its order (the inverse kernel)", false},
+              {"tiling", "the frame grid: a time selection made by `select.time_grid` rule frames (the frames are the caller's, not the transform's)", false},
+              {"projector", "the projector P (signal.projector) applied to the stored bins; absent: the coefficients as stored", true}};
+  n.outputs = {{"z", "the member's analytic signal at the frames, on the kept channels: channels rows, complex, axis frames", false}};
+  n.parameters = {{"family", Json(), "the filter bank: itersine | meyer | morlet | morse | amor | bump (no default)", "-", {"itersine", "meyer", "morlet", "morse", "amor", "bump"}, false},
+                  {"gain", Json(), "the peak in-band response of each member (no default; 2 makes |c| the physical amplitude of a real recording)", "-", {}, false},
+                  {"freq", Json(), "the frequency whose nearest member is analysed", "Hz", {}, false},
+                  {"centres", Json::array(), "Morlet, Morse, Amor, Bump: the members' centres; for Morlet, empty means the single member at freq", "Hz", {}, false},
+                  {"cycles", Json(6.0), "Morlet: the width is centre / cycles", "cycles", {}, false},
+                  {"voices", Json(4), "Itersine: members per octave", "voices/octave", {}, false},
+                  {"anchor", Json(1.0), "Itersine: the anchor frequency", "Hz", {}, false},
+                  {"limits", Json(), "Itersine, Meyer: the bank's frequency limits [lo, hi]", "Hz", {}, true},
+                  {"half_width", Json(1.0 / 3.0), "Meyer: the transition half-width", "octaves", {}, false},
+                  {"gamma", Json(3.0), "Morse: gamma", "-", {}, false},
+                  {"time_bandwidth", Json(60.0), "Morse: the time-bandwidth product", "-", {}, false},
+                  {"resolution", Json(0.5), "the frequency resolution of the grid the bank is designed on", "Hz", {}, false},
+                  {"tolerance", Json(1e-6), "the member's impulse response that may lie beyond the stored FFT's overlap, relative to its L1 norm (timefilterbank::haloOf): a longer reach is refused", "-", {}, false}};
+  n.traits = ng::node_traits(ng::TimeBehaviour::windowed, ng::Precision::float64, ng::OutputPrecision::follows_input,
+                             "the member's bins of the stored float32 coefficients evaluated in double at the frames' instants (nxr::signal::wtFromBins); the frames handed on in float32",
+                             "none from the input: the stored FFT's overlap is the context (refused when the member's reach to `tolerance` is longer); at the recording's ends the overlap is the recording reflected");
+  n.matches = "signal.member_analytic (Rheome @timefilterbank wt evaluated at the frames' instants) on the stored transform; compute nxr::signal::wtFromBins, memberBins";
+  n.description = "one filter-bank member's analytic signal of the recording's channels at the frames of a frame grid, read from the stored chunk FFT (no sample read, no transform computed), a retiming node";
+  n.plan = [](const ng::Types& in, const Json& p) {
+    const ng::PortType& x = need_port(in, "x", who);
+    if (!x.sfreq || !(*x.sfreq > 0)) ng::refuse(std::string(who) + ": x is a recording (its shape: a rate)");
+    if (!in.count("spectra")) ng::refuse(std::string(who) + ": spectra (the stored chunk FFT) is not given");
+    if (!in.count("channels_of")) ng::refuse(std::string(who) + ": channels_of (the kernel) names the channels kept");
+    const ng::PortType& t = need_port(in, "tiling", who);
+    if (t.cls != ng::PortClass::selection) ng::refuse(std::string(who) + ": tiling must be the frame grid (`select.time_grid` rule frames)");
+    const BankChoice c = choose_bank(p, *x.sfreq, 0, who);
+    std::optional<FrameGrid> g;
+    if (t.facts.contains("value") && t.facts["value"].contains("row") && t.facts["value"]["row"].is_object() && t.facts["value"]["row"].contains("params_json") && t.facts["value"]["row"]["params_json"].is_string())
+      g = grid_of(Json::parse(t.facts["value"]["row"]["params_json"].get<std::string>(), nullptr, false));
+    if (g && std::fabs(g->rate - *x.sfreq) > 1e-9 * *x.sfreq) ng::refuse(std::string(who) + ": the frame grid was made for " + std::to_string(g->rate) + " samples a second, x has " + std::to_string(*x.sfreq));
+    (void)tolerance_of(p, who);
+    ng::Planned out;
+    ng::PortType z = x;
+    z.value = ng::ValueType::complex;
+    z.rows = 0;
+    z.axis = ng::Axis::frames;
+    z.sfreq = g ? *x.sfreq / g->hop : *x.sfreq;
+    z.facts.erase("channels");
+    z.facts["centre_hz"] = c.centre; z.facts["rate_hz"] = *z.sfreq;
+    z.facts["frame_origin_s"] = g ? static_cast<double>(g->origin) / *x.sfreq : 0.0;
+    if (z.facts.contains("value") && z.facts["value"].is_object()) {      // the runner's description of the value: complex, with values (no longer the recording's shape only), made here
+      Json& v = z.facts["value"];
+      v["complex"] = true;
+      v["row"] = nullptr;
+      if (v.contains("facts") && v["facts"].is_object()) { v["facts"].erase("read"); v["facts"]["made_by"] = who; }
+    }
+    out.out["z"] = z;
+    out.halo = 0;
+    return out;
+  };
+  n.prepare = [](const ng::Types& in, const ng::Arrays& constants, const Json& p, ng::Shared&) {
+    const double fs = *in.at("x").sfreq;
+    const ng::Array& S = constant(constants, "spectra", who);
+    const Json pr = S.meta.value("producer", Json::object());
+    const std::vector<std::int64_t> shape = S.meta.value("shape", std::vector<std::int64_t>());
+    if (shape.size() != 4 || shape[3] != 2 || S.single.empty()) ng::refuse(std::string(who) + ": spectra are not a stored chunk FFT [chunks x bins x channels x 2] read in float32 (the pipeline rfft)");
+    for (const char* k : {"sfreq", "transform_samples", "overlap_samples", "first_bin", "chunks"}) if (!pr.contains(k)) ng::refuse(std::string(who) + ": the stored chunk FFT does not record " + k);
+    const std::int64_t C = shape[0], B = shape[1], R = shape[2];
+    if (std::fabs(pr["sfreq"].get<double>() - fs) > 1e-9 * fs) ng::refuse(std::string(who) + ": the stored chunk FFT is at " + std::to_string(pr["sfreq"].get<double>()) + " samples a second, x at " + std::to_string(fs));
+    const std::vector<std::int32_t> chans = constant(constants, "channels_of", who).meta.value("channels", std::vector<std::int32_t>());
+    if (chans.empty()) ng::refuse(std::string(who) + ": the kernel names no channel");
+    for (const std::int32_t ch : chans) if (ch < 0 || ch >= R) ng::refuse(std::string(who) + ": channel " + std::to_string(ch) + " of the kernel is not in the stored chunk FFT (" + std::to_string(R) + " channels)");
+    const ng::Array& tile = constant(constants, "tiling", who);
+    Json params = tile.meta.value("params", Json::object());
+    if (!grid_of(params) && tile.meta.contains("describe")) params = tile.meta["describe"].value("params", Json::object());   // a grid made earlier in the same run
+    const std::optional<FrameGrid> g = grid_of(params);
+    if (!g) ng::refuse(std::string(who) + ": the frame grid records no time grid (`select.time_grid` rule frames)");
+    if (std::fabs(g->rate - fs) > 1e-9 * fs) ng::refuse(std::string(who) + ": the frame grid was made for " + std::to_string(g->rate) + " samples a second, x has " + std::to_string(fs));
+    const BankChoice c = choose_bank(p, fs, static_cast<int>(chans.size()), who);
+    MemberStoredPrepared m;
+    m.bank = c.bank; m.grid = *g; m.member = c.member; m.centre = c.centre;
+    m.transform = pr["transform_samples"].get<std::int64_t>(); m.overlap = pr["overlap_samples"].get<std::int64_t>(); m.first_bin = pr["first_bin"].get<std::int64_t>();
+    for (const auto& ch : pr["chunks"]) { m.first.push_back(ch.value("first", std::int64_t(0))); m.samples.push_back(ch.value("samples", std::int64_t(0))); }
+    if (static_cast<std::int64_t>(m.first.size()) != C) ng::refuse(std::string(who) + ": the stored chunk FFT's chunks do not match its values");
+    // the member's reach must lie inside the overlap: the frames of a chunk are then the whole record's to `tolerance`
+    m.reach = static_cast<std::int64_t>(tb::haloOf(c.bank, c.member, tolerance_of(p, who)));
+    if (m.reach > m.overlap)
+      ng::refuse(std::string(who) + ": the member at " + std::to_string(c.centre) + " Hz reaches " + std::to_string(m.reach) + " samples to a tolerance of " + std::to_string(tolerance_of(p, who)) +
+                 ", more than the stored FFT's overlap of " + std::to_string(m.overlap) + " samples: store the FFT with a longer overlap (rfft overlap_samples)");
+    // the member's bins on the stored transform's grid must all be among the bins read
+    const auto [lo, hi] = nxr::signal::memberBins(c.bank, c.member, m.transform);
+    if (hi < lo) ng::refuse(std::string(who) + ": the member at " + std::to_string(c.centre) + " Hz has no bin on the stored transform's line");
+    const double df = fs / static_cast<double>(m.transform);
+    if (lo < m.first_bin || hi >= m.first_bin + B)
+      ng::refuse(std::string(who) + ": the member at " + std::to_string(c.centre) + " Hz has a gain from " + std::to_string(static_cast<double>(lo) * df) + " to " + std::to_string(static_cast<double>(hi) * df) +
+                 " Hz, the bins read run from " + std::to_string(static_cast<double>(m.first_bin) * df) + " to " + std::to_string(static_cast<double>(m.first_bin + B - 1) * df) + " Hz: read a wider frequency_span");
+    m.first_bin = lo; m.bins = hi - lo + 1;
+    // the kernel's channels and the projector composed into ONE map of the channels [kept x stored], applied to the member's bins only (compose first)
+    const std::int64_t M = static_cast<std::int64_t>(chans.size());
+    Eigen::MatrixXd keep = Eigen::MatrixXd::Zero(M, R);
+    const auto pj = constants.find("projector");
+    if (pj != constants.end() && !pj->second.meta.value("placeholder", false) && !pj->second.meta.value("identity", false)) {
+      if (pj->second.rows != R || pj->second.cols != R) ng::refuse(std::string(who) + ": the projector is over " + std::to_string(pj->second.rows) + " channels, the stored FFT holds " + std::to_string(R));
+      const std::vector<double> values = pj->second.values();
+      const Eigen::Map<const MatRM> P(values.data(), pj->second.rows, pj->second.cols);
+      for (std::int64_t i = 0; i < M; ++i) keep.row(i) = P.row(chans[static_cast<std::size_t>(i)]);
+    } else {
+      for (std::int64_t i = 0; i < M; ++i) keep(i, chans[static_cast<std::size_t>(i)]) = 1.0;
+    }
+    const std::int64_t q0 = lo - pr["first_bin"].get<std::int64_t>();
+    m.member_bins.reserve(static_cast<std::size_t>(C));
+    for (std::int64_t k = 0; k < C; ++k) {
+      Eigen::MatrixXcd X(m.bins, R);
+      for (std::int64_t q = 0; q < m.bins; ++q)
+        for (std::int64_t r = 0; r < R; ++r) {
+          const std::size_t i = static_cast<std::size_t>(((k * B + q0 + q) * R + r) * 2);
+          X(q, r) = {S.single[i], S.single[i + 1]};
+        }
+      m.member_bins.push_back(X * keep.transpose());                   // [bins x kept]
+    }
+    return std::any(std::move(m));
+  };
+  n.chunk = [](const std::any& prepared, const ng::Blocks& in, std::int64_t, const ng::Place& at) {
+    const MemberStoredPrepared& m = std::any_cast<const MemberStoredPrepared&>(prepared);
+    const ng::Block& b = in.at("x");
+    const std::int64_t own = b.own(), s0 = at.first;
+    std::int64_t k = -1;
+    for (std::int64_t i = 0; i < static_cast<std::int64_t>(m.first.size()); ++i) if (s0 >= m.first[static_cast<std::size_t>(i)] && s0 < m.first[static_cast<std::size_t>(i)] + m.samples[static_cast<std::size_t>(i)]) k = i;
+    if (k < 0) ng::refuse(std::string(who) + ": the block at sample " + std::to_string(s0) + " is in no chunk of the stored FFT read");
+    const std::int64_t chunk_first = m.first[static_cast<std::size_t>(k)];
+    if (s0 - chunk_first + own > m.samples[static_cast<std::size_t>(k)]) ng::refuse(std::string(who) + ": the block at sample " + std::to_string(s0) + " runs past its stored chunk (the run's blocks must lie inside the FFT's chunks)");
+    const auto [j0, j1] = m.grid.span(at.first, at.n);
+    Eigen::VectorXd pos(j1 - j0);
+    for (std::int64_t j = j0; j < j1; ++j) pos(j - j0) = m.grid.position(j) - static_cast<double>(chunk_first - m.overlap);   // from the stored transform's first sample
+    const Eigen::MatrixXcd Z = nxr::signal::wtFromBins(m.bank, m.member, m.member_bins[static_cast<std::size_t>(k)], m.first_bin, m.transform, pos);   // [kept x frames]
+    return ng::Blocks{{"z", block_of(Z)}};
+  };
+  n.frame_place = [](const std::any& prepared, const ng::Place& at) {
+    const MemberStoredPrepared& m = std::any_cast<const MemberStoredPrepared&>(prepared);
+    const auto [j0, j1] = m.grid.span(at.first, at.n);
+    ng::FramePlace f;
+    f.first = j0; f.n = j1 - j0;
+    return f;
+  };
+  n.record = [](const std::any& prepared) {
+    const MemberStoredPrepared& m = std::any_cast<const MemberStoredPrepared&>(prepared);
+    return Json{{"member", m.member}, {"centre_hz", m.centre}, {"frame_hop_samples", m.grid.hop}, {"frame_origin_samples", m.grid.origin}, {"reach_samples", m.reach},
+                {"overlap_samples", m.overlap}, {"transform_samples", m.transform}, {"member_bins", Json::array({m.first_bin, m.first_bin + m.bins})}};
   };
   return n;
 }
@@ -592,7 +762,7 @@ ng::NodeSpec series() {
 
 void register_flow_nodes() {
   ng::Registry& r = ng::registry();
-  for (ng::NodeSpec n : {member_analytic(), activation(), max_amplitude(), velocity(), hodge_modes(), series()})
+  for (ng::NodeSpec n : {member_analytic(), member_analytic_stored(), activation(), max_amplitude(), velocity(), hodge_modes(), series()})
     if (!r.find(n.name)) r.add(std::move(n));
 }
 

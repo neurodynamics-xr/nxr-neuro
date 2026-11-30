@@ -111,6 +111,7 @@ node	signal.flow_max_amplitude	-	composite
 node	signal.flow_series	-	composite
 node	signal.flow_velocity	-	composite
 node	signal.member_analytic	-	composite
+node	signal.member_analytic_stored	-	composite
 node	signal.mode_cross_spectra	-	composite
 node	signal.linear_map	-	composite
 node	signal.psd	nxr::signal::psd	ok

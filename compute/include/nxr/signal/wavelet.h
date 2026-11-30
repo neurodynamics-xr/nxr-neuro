@@ -15,6 +15,7 @@
 #include "nxr/signal/graphfilterbank.h"
 #include "nxr/signal/timefilterbank.h"
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace nxr::signal::timefilterbank {
@@ -68,6 +69,17 @@ BlockTransform wtBlock(const timefilterbank::TimeFilterbank& bank, const Eigen::
  *  `at` [J] the instants; returns the member's analytic signal a(t_j) = (1/N) sum_b X_b g(f_b) e^{2 pi i b t_j / N} exactly (a sum over the member's bins, no interpolation), [channels x J], on the window's own grid N =
  *  next_fast_len(width) (the gain at f_b = b fs / N: the continuous design, masked to the member's support). The window is taken periodic on N: the caller's halo keeps the ends out of the instants. */
 Eigen::MatrixXcd wt(const timefilterbank::TimeFilterbank& bank, int member, const Eigen::MatrixXd& x, const Eigen::VectorXd& at);
+
+/** The bins [first, last] (inclusive) of a one-sided `transform`-sample grid at the bank's rate where ONE member of an Analytic bank has a gain: the continuous design masked to the member's support,
+ *  above 1e-16 of its peak (the bins wt and wtFromBins sum over). first > last: the member has none there. */
+std::pair<std::int64_t, std::int64_t> memberBins(const timefilterbank::TimeFilterbank& bank, int member, std::int64_t transform);
+
+/** wt of ONE member of an Analytic bank EVALUATED AT GIVEN INSTANTS FROM A STORED CHUNK'S BINS (the frequency-domain filter applied on read: the recording's stored chunk FFT, the pipeline rfft):
+ *  X [bins x rows] the bins of a one-sided, unscaled `transform`-sample transform, bin `firstBin` first; `at` [J] instants in samples from the transform's first sample (not whole numbers). Returns
+ *  [rows x J], a(t_j) = (1/transform) sum_b X_b g(f_b) e^{2 pi i b t_j / transform} over the member's bins (memberBins), f_b = b fs / transform: the same sum as wt, on the stored transform's grid instead of
+ *  a window's, so on a chunk whose transform holds the member's reach (timefilterbank::haloOf) on each side of the instants the two agree to that reach's tolerance. Cost: J x rows x the member's bins.
+ *  Throws std::invalid_argument when the member's bins are not all among the bins given (the gain would be cut), or the bins are not of the transform. */
+Eigen::MatrixXcd wtFromBins(const timefilterbank::TimeFilterbank& bank, int member, const Eigen::MatrixXcd& X, std::int64_t firstBin, std::int64_t transform, const Eigen::VectorXd& at);
 
 /** wt of ONE member of an Analytic bank at EVERY D-th SAMPLE of the bank's grid (sample m·D, m = 0 .. nfft/D − 1), from the record's spectrum `spectrum` (timefilterbank::spectrum: [bins x C]): exactly the full-rate
  *  coefficients there (not a filter: a band-limited complex signal is read at instants), computed on the member's own bins only by an inverse FFT of nfft/D points (the reference detector's channel_atoms):

@@ -1,7 +1,11 @@
 // nxr::signal wt(bank, member, window, instants): the member's analytic signal read at given instants (a frame Selection's, not whole samples), exactly. Synthetic data only.
 //   a tone on a bin of the window's grid: |a(t)| = (G/2) A and the phase 2 pi f t + phi at fractional t, to rounding;
 //   whole-sample instants equal the full-rate wt of the same window (the bank designed on the window's grid);
+//   wtFromBins on a stored chunk's bins (a chunk with an overlap of the member's reach on each side, only the bins around the member kept) equals wt on the whole record at the chunk's instants;
+//   wtFromBins refuses bins that cut the member's gain.
 #include "nxr/signal/wavelet.h"
+#include "nxr/signal/fourier.h"
+#include <cmath>
 #include "mesh_helpers.h"
 #include <random>
 using namespace nxr::signal; namespace tb = nxr::signal::timefilterbank;
@@ -30,6 +34,29 @@ int main() {
         const MatrixXcd b = wt(bank, 0, z, ints);
         double e = 0; for (int j = 0; j < ints.size(); ++j) e = std::max(e, std::abs(b(0, j) - W[0]((int)ints(j), 0)));
         EXPECT(e < 1e-11, "whole-sample instants equal the full-rate wt of the window " + std::to_string(e));
+    }
+    // a STORED CHUNK's bins: the chunk [s, s + own) with an overlap of the member's reach on each side, transformed once (one-sided, unscaled), only the member's bins kept
+    {
+        tb::Design dm(tb::Family::Morlet, 2.0, tb::Sides::Analytic); dm.centres = {10.0}; dm.cycles = 6.0;
+        const tb::TimeFilterbank morlet = tb::timeBank(dm, next_fast_len(static_cast<std::size_t>(std::ceil(fs / 0.5)), true), fs);
+        const std::int64_t reach = static_cast<std::int64_t>(tb::haloOf(morlet, 0, 1e-6)), own = 1024, s = 4096, overlap = reach + 8, T = own + 2 * overlap, L = 8192;
+        std::mt19937 g(11); std::normal_distribution<double> N;
+        MatrixXd rec(2, L); for (int c = 0; c < 2; ++c) for (int i = 0; i < L; ++i) rec(c, i) = N(g) + std::cos(2 * kPi * (9.7 + c) * i / fs);
+        const MatrixXcd spectrum = nxr::signal::rfft(MatrixXd(rec.middleCols(s - overlap, T).transpose()));     // [T/2 + 1 x 2]
+        const std::pair<std::int64_t, std::int64_t> bins = memberBins(morlet, 0, T);
+        const std::int64_t lo = bins.first, hi = bins.second;
+        EXPECT(lo > 0 && hi > lo && hi < T / 2, "the member's bins lie inside the transform's line");
+        const std::int64_t first = std::max<std::int64_t>(0, lo - 3), count = std::min<std::int64_t>(T / 2 + 1, hi + 4) - first;
+        const MatrixXcd stored = spectrum.middleRows(first, count);
+        VectorXd within(6), whole(6);
+        within << 0.0, 0.25, 300.5, 511.125, 900.75, 1023.9;
+        for (int j = 0; j < 6; ++j) { whole(j) = static_cast<double>(s) + within(j); within(j) += static_cast<double>(overlap); }
+        const MatrixXcd a = wtFromBins(morlet, 0, stored, first, T, within), ref = wt(morlet, 0, rec, whole);
+        const double peak = ref.cwiseAbs().maxCoeff(), e = (a - ref).cwiseAbs().maxCoeff();
+        std::cout << "  stored chunk (overlap " << overlap << ", transform " << T << ", " << count << " bins) vs wt on the whole record: " << e << " (peak " << peak << ")\n";
+        EXPECT(e < 1e-5 * peak, "a stored chunk's bins give the whole record's member at the chunk's instants " + std::to_string(e / peak));
+        EXPECT([&] { try { wtFromBins(morlet, 0, MatrixXcd(spectrum.middleRows(lo + 1, hi - lo + 3)), lo + 1, T, within); } catch (const std::invalid_argument&) { return true; } return false; }(),
+               "bins that cut the member's gain are refused");
     }
     EXPECT([&] { try { wt(bank, 7, x, at); } catch (const std::invalid_argument&) { return true; } return false; }(), "a member outside the bank is refused");
     std::cout << (g_failures ? "FAILED" : "all passed") << " (" << g_failures << " failures)\n";
