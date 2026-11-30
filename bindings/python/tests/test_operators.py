@@ -174,6 +174,13 @@ def test_forms_on_the_modes(sphere):
     sp = S.splitPhase(ic, md, w[:, 0])
     np.testing.assert_allclose(S.coexactStream(ic, md, c[:, 0]), sp["stream"], atol=1e-12)
     assert sp["propagation"].shape == (len(v), 3) and "shareTiming" not in sp and "inconsistency" not in sp
+    # many 1-forms at once: column j is splitPhase of column j
+    many = S.splitPhases(ic, md, w)
+    for j in range(w.shape[1]):
+        one = S.splitPhase(ic, md, w[:, j])
+        for k in ("coef", "exact", "coexact", "potential", "stream"):
+            np.testing.assert_allclose(many[k][:, j], one[k], rtol=1e-12, atol=1e-14)
+        np.testing.assert_allclose(many["propagation"][:, :, j], one["propagation"], rtol=1e-12, atol=1e-14)
     # the energies are pointwise: the vertices' values sum to the *1 energy (a share is a ratio of such sums, derived at read)
     star1 = np.asarray(ic["star1"])
     ev = S.vertexEnergy(ic, np.stack([w[:, 0], sp["exact"]], axis=1))

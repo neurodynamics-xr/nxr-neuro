@@ -367,6 +367,23 @@ nb::dict split_phase(const nb::dict& complex, const nb::dict& modes, const Eigen
   return out;
 }
 
+// splitPhase over many 1-forms [nE x m] at once: the complex, the modes and the sharp operator converted and built ONCE (splitPhase converts them each call)
+nb::dict split_phases(const nb::dict& complex, const nb::dict& modes, const Eigen::MatrixXd& w) {
+  const nxr::signal::Modes m = modes_in(modes);
+  const nxr::signal::IntrinsicComplex c = intrinsic_complex_in(complex);
+  nxr::signal::PhaseSplits p;
+  {
+    nb::gil_scoped_release release;
+    if (w.rows() != c.nE) throw std::invalid_argument("splitPhases: the 1-forms have " + std::to_string(w.rows()) + " rows; the intrinsic complex has " + std::to_string(c.nE) + " edges");
+    p = nxr::signal::splitPhases(c, m, w, nxr::signal::sharpOperator(c));
+  }
+  nb::dict out;
+  out["coef"] = p.coefficients; out["exact"] = p.exact; out["coexact"] = p.coexact;
+  out["potential"] = p.potential; out["stream"] = p.stream;
+  out["propagation"] = p.propagation;   // [3V x m], x y z a vertex
+  return out;
+}
+
 }  // namespace
 
 void bind_operators(nb::module_& m) {
@@ -394,6 +411,7 @@ void bind_operators(nb::module_& m) {
   m.def("signal_phaseGradient", &phase_gradient_vertices, arg("j"), arg("p"));
   m.def("signal_vertexGradient", &vertex_gradient, arg("positions"), arg("faces"));
   m.def("signal_splitPhase", &split_phase, arg("complex"), arg("modes"), arg("w"));
+  m.def("signal_splitPhases", &split_phases, arg("complex"), arg("modes"), arg("w"));
   m.def("signal_vertexEnergy", &vertex_energy, arg("complex"), arg("w"));
 }
 

@@ -197,6 +197,14 @@ def splitPhase(complex: dict, modes: dict, w) -> dict:
     return out
 
 
+def splitPhases(complex: dict, modes: dict, w) -> dict:
+    """splitPhase of many 1-forms at once: w [nE, m] (one column a 1-form) -> ``coef`` [K, m], ``exact``, ``coexact`` [nE, m], ``potential``, ``stream`` [nV, m],
+    ``propagation`` [nV, 3, m]; column j is splitPhase(complex, modes, w[:, j]). The complex, the modes and the sharp operator are converted and built once."""
+    out = _core.signal_splitPhases(_ic(complex), modes, np.asarray(w, dtype=np.float64).reshape(np.shape(w)[0], -1))
+    p = np.asarray(out["propagation"]); out["propagation"] = p.reshape(-1, 3, p.shape[1])
+    return out
+
+
 def vertexEnergy(complex: dict, w) -> np.ndarray:
     """The *1 energy of a 1-form at the vertices: each edge's *1_e w_e^2 shared equally between its two ends, so the energy over any set of vertices (a
     tile, the whole complex) is the SUM of their values. w [nE] or [nE, m] -> [nV] or [nV, m]."""
