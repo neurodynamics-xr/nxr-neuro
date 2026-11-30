@@ -85,7 +85,9 @@ int main() {
 
   {
     DatasetWriter ds = create_dataset(root, "demo");
-    SubjectWriter sub = SubjectWriter::create(ds, "S1");
+    for (const std::string subject : {"S1", "S2"}) {                       // S2: the same, its channels with no stored positions (the projector step needs none)
+    const bool positions = subject == "S1";
+    SubjectWriter sub = SubjectWriter::create(ds, subject);
     sub.compose([&] {
       add_surface(sub, {.name = "cortex"}, V, F);
       const std::string surface_id = text(*sub.by_name("manifold", "cortex"), "id");
@@ -97,8 +99,10 @@ int main() {
       m.topology = {"none", 0, 1, std::nullopt, {}};
       GeometrySpec g;
       g.form = "stored"; g.cs_key = "scs"; g.positions_path = "sensor/sensors";
-      m.geometry = g;
-      m.populate = [&](nxr::io::Store&, const std::string&) { sub.write_array("sensor/sensors", view(pos, {M, 3}), {}, std::nullopt, "manifold", cid); };
+      if (positions) {
+        m.geometry = g;
+        m.populate = [&](nxr::io::Store&, const std::string&) { sub.write_array("sensor/sensors", view(pos, {M, 3}), {}, std::nullopt, "manifold", cid); };
+      }
       sub.manifold(std::move(m));
       nxr::bst::label_set(sub, "sensor/sensors_labels", {{"type", std::vector<std::int64_t>(M, 0), {"MEG MAG"}, {}}, {"quality", std::vector<std::int64_t>(M, 0), {"good", "bad"}, {}}}, cid,
                           "the montage families", std::nullopt, [](const std::string& fam) { return std::make_pair(fam, std::string("app")); });
@@ -141,8 +145,10 @@ int main() {
         e.components.assign(u[static_cast<std::size_t>(k)].data(), u[static_cast<std::size_t>(k)].data() + M); e.mask = {true};
         es.push_back(e);
       }
-      names = nxr::bst::export_projectors(sub, es, "sensors", cid, "");
+      const auto made = nxr::bst::export_projectors(sub, es, "sensors", cid, "");
+      if (positions) names = made;
     });
+    }
     ds.close();
   }
   CHECK_EQ(names.size(), std::size_t(3));
@@ -331,6 +337,17 @@ int main() {
     dry.dry_run = true;
     const Json d = face::run(D, "S1", dry);
     CHECK(!d["runs"].empty() && d["runs"][0]["cache"] == "planned");
+  }
+  {   // a pipeline's projector step on channels with no stored positions: it reads the channels' count and their projectors only
+    face::RunRequest rq;
+    rq.pipeline = "psd";
+    rq.parameters = Json{{"recording", "rest"}, {"segment_seconds", 2.0}, {"projectors", "active"}};
+    rq.from = 0.0; rq.to = 20.0;
+    std::string why;
+    Json r;
+    try { r = face::run(D, "S2", rq); } catch (const std::exception& e) { why = e.what(); }
+    if (!why.empty()) std::fprintf(stderr, "S2: %s\n", why.c_str());
+    CHECK(why.empty() && r["cache"] == "computed");
   }
 
   fs::remove_all(root);
