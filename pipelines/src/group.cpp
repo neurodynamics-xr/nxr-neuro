@@ -83,11 +83,13 @@ GroupTemplate read_group_template(DatasetWriter& ds, SubjectWriter& sub, const s
   for (const Row& r : tlevels) g.level_dictionary_ids.push_back(text(r, "dictionary_id"));
   // A SUBJECT PACKAGE HOLDS ITS OWN ROWS: the transferred grid names the template's ladder and level dictionaries, so they are copied into the subject's database
   // (same ids: a level means the same in every subject; a dictionary scoped to the template subject becomes this subject's, the grid being this subject's); a
-  // dictionary the subject already holds is kept. Without this the grid's rows name dictionaries its database does not hold (FOREIGN KEY constraint failed)
+  // dictionary the subject already holds is kept. Without this the grid's rows name dictionaries its database does not hold (FOREIGN KEY constraint failed).
+  // The copies are named as the transferred grid's levels are (`<surface> group tiles`, `<surface> group tiles L<k>`): the subject's own grid holds dictionaries
+  // `<surface> tiles` and `<surface> tiles L<k>`, and a dictionary's name is unique in the subject (the two grids coexist, made in either order)
   if (template_package) {
-    std::vector<std::string> ids{g.ladder_dictionary_id};
-    ids.insert(ids.end(), g.level_dictionary_ids.begin(), g.level_dictionary_ids.end());
-    nxr::io::selection::copy_dictionaries(tsub.db(), sub.db(), ids, sub.id());
+    std::vector<std::string> ids{g.ladder_dictionary_id}, names{sname + " group tiles"};
+    for (std::size_t l = 0; l < g.level_dictionary_ids.size(); ++l) { ids.push_back(g.level_dictionary_ids[l]); names.push_back(sname + " group tiles L" + std::to_string(l)); }
+    nxr::io::selection::copy_dictionaries(tsub.db(), sub.db(), ids, sub.id(), names);
   }
   return g;
 }
