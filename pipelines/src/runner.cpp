@@ -2253,24 +2253,62 @@ GroupInputs stack_members(const std::vector<GroupMember>& members, const std::ve
     std::int64_t R = -1, M = -1;
     Json measures = Json::array();
     const Json measure_list = keyed ? Json::array({found.front().at(k).facts.value("measure", std::string())}) : params["measures"];
+    // EACH MEASURE'S MERGE RULE, as io holds it (the member's declaration, else the registry: measures.h `measure_merge`, the one rule io's SQL roll-up applies), carried to the node as data;
+    // the members must agree. A weighted mean's weight measure (the declaration's, else the registry's `weight`) is stacked after the measures, so the node merges by the same weights
+    Json merges = Json::object();
+    std::vector<std::string> stacked;
+    for (const auto& mj : measure_list) stacked.push_back(mj.get<std::string>());
+    for (const auto& mj : measure_list) {
+      const std::string measure = mj.get<std::string>();
+      Json rule;
+      for (std::size_t i = 0; i < members.size(); ++i) {
+        Json r;
+        try {
+          const nxr::io::MergeRule mr = nxr::io::measure_merge(*members[i].sub, measure);
+          r = Json{{"merge", nxr::io::merge_rule_name(mr)}};
+          if (mr == nxr::io::MergeRule::mean) {
+            std::string w;
+            if (const auto d = nxr::io::declared_measure(*members[i].sub, measure); d && d->contains("weight") && (*d)["weight"].is_string()) w = (*d)["weight"].get<std::string>();
+            else if (const auto s = nxr::io::measure_spec(measure); s && s->contains("weight") && (*s)["weight"].is_string()) w = (*s)["weight"].get<std::string>();
+            r["weight"] = w.empty() ? Json() : Json(w);
+          }
+        } catch (const nxr::io::Error& e) { r = Json{{"merge", nullptr}, {"why", e.what()}}; }   // no rule: the node refuses to merge it, with this reason
+        if (i == 0) rule = r;
+        else if (r != rule) refuse(members[i].name + ": its '" + measure + "' merges as " + r.dump() + ", " + members.front().name + "'s as " + rule.dump() + " (a group's members merge one measure by one rule)");
+      }
+      merges[measure] = rule;
+      if (rule.contains("weight") && rule["weight"].is_string() && std::find(stacked.begin(), stacked.end(), rule["weight"].get<std::string>()) == stacked.end()) stacked.push_back(rule["weight"].get<std::string>());
+    }
     for (std::size_t i = 0; i < members.size(); ++i) {
       const Bound b(*members[i].sub, members[i].ds);
       const Value& fk = found[i].at(k);
       const std::optional<std::string> of = keyed ? (fk.facts.contains("of_field_id") ? std::optional<std::string>(fk.facts["of_field_id"].get<std::string>()) : std::nullopt)
                                                   : (field_input.empty() ? std::nullopt : std::optional<std::string>(text(*found[i].at(field_input).row, "id")));
-      for (const auto& mj : measure_list) {
-        const std::string measure = mj.get<std::string>();
-        const nxr::io::MeasurementValues mv = b.measurement_values(text(*found[i].at(k).row, "id"), of, std::nullopt, measure);
+      for (std::size_t j = 0; j < stacked.size(); ++j) {
+        const std::string& measure = stacked[j];
+        const bool weight_only = j >= measure_list.size();
+        nxr::io::MeasurementValues mv;
+        try { mv = b.measurement_values(text(*found[i].at(k).row, "id"), of, std::nullopt, measure); }
+        catch (const nxr::io::Error& e) {
+          if (!weight_only || e.code() != nxr::io::code::no_such_row) throw;
+          refuse(members[i].name + ": a measure of the group is a mean weighted by '" + measure + "', which it does not hold over " + text(*found[i].at(k).row, "name") + " (measure it with the same field first)");
+        }
         if (R < 0) { R = mv.rows; M = mv.members; }
+        if (weight_only && mv.rows == 1 && R > 1 && mv.members == M) {         // one weight a member, shared by every row
+          for (std::int64_t r = 0; r < R; ++r) a.data.insert(a.data.end(), mv.values.begin(), mv.values.end());
+          if (i == 0) measures.push_back(measure);
+          continue;
+        }
         if (mv.rows != R || mv.members != M)
           refuse(members[i].name + ": its '" + measure + "' has " + std::to_string(mv.rows) + " rows x " + std::to_string(mv.members) + " members, the first subject's " + std::to_string(R) + " x " + std::to_string(M) + " (a group lies on one tree's codes)");
         a.data.insert(a.data.end(), mv.values.begin(), mv.values.end());
         if (i == 0) measures.push_back(measure);
       }
     }
-    a.cols = static_cast<std::int64_t>(measure_list.size()) * R * M;
+    a.cols = static_cast<std::int64_t>(stacked.size()) * R * M;
     a.meta["subjects"] = g.subjects; a.meta["measures"] = measures; a.meta["rows"] = R; a.meta["members"] = M;
-    a.meta["shape"] = Json::array({static_cast<std::int64_t>(members.size()), static_cast<std::int64_t>(measure_list.size()), R, M});
+    a.meta["rolled"] = measure_list; a.meta["merges"] = merges;               // the measures asked (the others stacked are weights) and each one's rule
+    a.meta["shape"] = Json::array({static_cast<std::int64_t>(members.size()), static_cast<std::int64_t>(stacked.size()), R, M});
     a.meta["name"] = text(*found.front().at(k).row, "name"); a.meta["stack"] = "subjects";
     g.stacked[k] = std::move(a);
   }
@@ -2312,13 +2350,54 @@ std::vector<Json> run_group(nxr::io::DatasetWriter& group_ds, nxr::io::SubjectWr
         if (grid_recorded(*found[i].at(k).row) != g0)
           refuse(members[i].name + ": its " + k + " lies on another grid (" + grid_recorded(*found[i].at(k).row).dump() + ") than " + members.front().name + "'s (" + g0.dump() + "); a group's inputs lie on the group tree's codes (transfer them to it first)");
     }
+    // A MEASUREMENT OF THE MEMBERS is over the group tree's codes in each; the group's result is over the TEMPLATE's selection of the same name (the same codes), which the template holds
+    // (its group tree, made there first): the plan's value is the template's selection, so what the run stores lies over it. None in the template: refused, naming it.
+    std::map<std::string, Value> over_template;
+    for (const auto& k : e.per_subject) {
+      const Value& v0 = found.front().at(k);
+      if (v0.cls != "measurement") continue;
+      const std::string member_over = v0.facts["over"].value("selection", std::string());
+      const nxr::io::task::Subject tpl = nxr::io::task::Subject::of(group_sub);
+      // a level of the GROUP TREE carried onto the member (`select_dyadic_surface` rule transfer: params tree group, level k) is the same level of the template's own group tree on its surface of
+      // the same name; any other selection is the template's of the same name
+      std::optional<nxr::io::task::Node> node;
+      const Json mp = Json::parse(nxr::io::opt_text(*v0.row, "params_json").value_or("{}"), nullptr, false);
+      std::string what = "no selection named '" + member_over + "'";
+      if (mp.is_object() && mp.value("tree", std::string()) == "group" && mp.contains("level") && mp["level"].is_number_integer() && !v0.manifolds.empty() && v0.manifold_facts.contains(v0.manifolds[0])) {
+        const std::string surface = v0.manifold_facts[v0.manifolds[0]].value("name", std::string());
+        nxr::io::task::Want sw{.cls = nxr::io::task::Cls::manifold};
+        sw.name = surface;
+        if (const auto m = tpl.find(sw)) {
+          nxr::io::task::Want lw{.cls = nxr::io::task::Cls::selection};
+          lw.manifold_id = m->id;
+          lw.params = {{"tree", Json("group")}, {"level", mp["level"]}};
+          const auto levels = tpl.find_all(lw);
+          if (levels.size() == 1) node = levels.front();
+          else if (levels.size() > 1) refuse(d.name + ": the template (" + group_sub.name() + ") holds " + std::to_string(levels.size()) + " group trees' level " + mp["level"].dump() + " on " + surface + ": one group tree a surface");
+        }
+        what = "no group tree on its surface '" + surface + "' with level " + mp["level"].dump() + " (the members' '" + member_over + "')";
+      } else {
+        node = tpl.by_id_or_name(nxr::io::task::Cls::selection, member_over);
+      }
+      const auto row = node ? group_sub.db().read("selection", node->id) : std::nullopt;
+      if (!row) refuse(d.name + ": the template (" + group_sub.name() + ") holds " + what + ": a group's result lies over the template's own selection of the members' codes (make its group tree there first)");
+      const std::string over_name = node->name;
+      const Value tv = nxr::io::finder::value_of(group_sub.db(), "selection", *row);
+      Value v = v0;
+      v.row = tv.row;
+      v.manifolds = tv.manifolds;
+      v.manifold_facts = tv.manifold_facts;
+      v.facts["over"] = Json{{"selection", over_name}, {"selection_id", node->id}};
+      for (const char* f : {"of_field_id", "of_statistic_id", "of_index"}) v.facts.erase(f);   // what each member's measurement is of lies in the member, never in the template
+      over_template[k] = std::move(v);
+    }
     std::vector<Values> shared_matches;
     if (shared.empty()) shared_matches.push_back(Values{});
     else shared_matches = nxr::io::finder::resolve(group_sub.db(), group_sub.id(), shared, params);
     for (const Values& sh : shared_matches) {
       Values all = sh;
       for (const auto& k : e.per_subject) {
-        Value v = found.front().at(k);
+        Value v = over_template.count(k) ? over_template.at(k) : found.front().at(k);
         v.facts["stack"] = Json(std::vector<std::string>());
         for (const auto& m : members) v.facts["stack"].push_back(m.name);
         all[k] = v;
@@ -2332,6 +2411,13 @@ std::vector<Json> run_group(nxr::io::DatasetWriter& group_ds, nxr::io::SubjectWr
         continue;
       }
       const GroupInputs g = stack_members(members, found, e.per_subject, params, d.name);
+      for (const auto& [k, tv] : over_template) {                           // the template's selection holds the members' codes: as many members
+        if (nxr::io::is_null(*tv.row, "n_members")) continue;
+        const std::int64_t held = nxr::io::integer(*tv.row, "n_members"), stacked = g.stacked.at(k).meta.value("members", std::int64_t(-1));
+        if (held != stacked)
+          refuse(d.name + ": the template's '" + tv.facts["over"].value("selection", std::string()) + "' has " + std::to_string(held) + " members, the members' measurement " + std::to_string(stacked) +
+                 " (a group lies on the template's codes: the members' grids are its transfer)");
+      }
       JobCapture job(group_sub, d, P, opt, progress);
       try {
         out.push_back(execute(group_ds, group_sub, P, opt, progress, &g));

@@ -848,9 +848,92 @@ StepSpec reduce_statistic_node() {
   return s;
 }
 
+// ── roll_up across a group's subjects ──────────────────────────────────────────────────────────────────────────────
+// THE MEMBERS' VALUES as the runner stacks them for a group run (runner.cpp `stack_members`): [subjects x measures x rows x members], meta {subjects, measures (by name: the measures rolled,
+// then the weights a mean needs), rolled, merges: {measure: {merge, weight}} (io's rule: the member's declaration, else the registry), rows, members}. Each measure rolled is merged code for code across
+// the subjects by its rule with compute's `roll_values` (sum adds, max and min merge, a mean through its weight measure's values; none, or no rule, refused): the arithmetic io's SQL roll-up across
+// subjects applies too (test_rollup_parity). The values come back [rows x members x measures], as `reduce` gives them.
+Arrays across_subjects(const Array& g, const Json& p) {
+  const std::int64_t S = g.rows, R = g.meta.value("rows", std::int64_t(0)), M = g.meta.value("members", std::int64_t(0));
+  const Json names = g.meta.value("measures", Json::array());
+  const std::int64_t N = static_cast<std::int64_t>(names.size());
+  need(S >= 1 && R >= 1 && M >= 1 && N >= 1 && g.cols == N * R * M && static_cast<std::int64_t>(g.size()) == S * N * R * M,
+       "roll_up: the group's stack is not [subjects x measures x rows x members] (" + std::to_string(S) + " x " + std::to_string(N) + " x " + std::to_string(R) + " x " + std::to_string(M) + ")");
+  auto index_of = [&](const std::string& m) {
+    for (std::int64_t j = 0; j < N; ++j) if (names[static_cast<std::size_t>(j)].get<std::string>() == m) return j;
+    return std::int64_t(-1);
+  };
+  std::vector<std::string> rolled;
+  for (const auto& m : g.meta.value("rolled", names)) rolled.push_back(m.get<std::string>());
+  if (p["measures"].is_array() && !p["measures"].empty()) {                 // the measures wanted: each one of the stack's
+    std::vector<std::string> want;
+    for (const auto& m : p["measures"]) {
+      need(std::find(rolled.begin(), rolled.end(), m.get<std::string>()) != rolled.end(), "roll_up: measure " + m.dump() + " is not one of the group's measures");
+      want.push_back(m.get<std::string>());
+    }
+    rolled = want;
+  }
+  // a stacked measure's values [rows x (subjects x members)]: subject s's member j in column s M + j
+  auto values_of_measure = [&](std::int64_t j) {
+    Eigen::MatrixXd v(R, S * M);
+    for (std::int64_t s = 0; s < S; ++s)
+      for (std::int64_t r = 0; r < R; ++r)
+        for (std::int64_t m = 0; m < M; ++m) v(r, s * M + m) = g.at(static_cast<std::size_t>(((s * N + j) * R + r) * M + m));
+    return v;
+  };
+  ns::Elements groups;                                                       // member m of the group: member m of every subject
+  groups.size = S * M;
+  groups.offsets.assign(1, 0);
+  for (std::int64_t m = 0; m < M; ++m) {
+    for (std::int64_t s = 0; s < S; ++s) groups.elements.push_back(s * M + m);
+    groups.offsets.push_back(static_cast<std::int64_t>(groups.elements.size()));
+  }
+  const std::int64_t C = static_cast<std::int64_t>(rolled.size());
+  Array y{R, M, std::vector<double>(static_cast<std::size_t>(R * M * C), kNaN)};
+  y.comps = C;
+  Json comps = Json::array(), merged = Json::object();
+  for (std::int64_t c = 0; c < C; ++c) {
+    const std::string& m = rolled[static_cast<std::size_t>(c)];
+    const std::int64_t j = index_of(m);
+    need(j >= 0, "roll_up: the group's stack holds no values of '" + m + "'");
+    // the rule: io's, carried by the runner (a subject's declaration, else the registry); else compute's standard registry (the same table)
+    nm::MeasureSpec spec;
+    spec.name = m;
+    const Json rule = g.meta.contains("merges") && g.meta["merges"].contains(m) ? g.meta["merges"][m] : Json();
+    if (rule.is_object()) {
+      need(rule.value("merge", Json()).is_string(), "roll_up: '" + m + "' has no merge rule to merge the members by" + (rule.contains("why") ? std::string(" (") + rule["why"].get<std::string>() + ")" : std::string()));
+      try { spec.merge = nm::merge_from(rule["merge"].get<std::string>()); }
+      catch (const std::invalid_argument&) { refuse("roll_up: '" + m + "' is `" + rule["merge"].get<std::string>() + "`: its value is a member's own (derived at read, or never merged), so the members are not merged"); }
+      if (rule.contains("weight") && rule["weight"].is_string()) spec.weight = rule["weight"].get<std::string>();
+    } else {
+      spec = nm::Registry::standard().at(m);
+    }
+    need(spec.merge != nm::Merge::none, "roll_up: '" + m + "' merges `none` (a member's own value, as a median): the members are never merged");
+    const Eigen::MatrixXd values = values_of_measure(j);
+    Eigen::MatrixXd weights = Eigen::MatrixXd::Ones(R, S * M);               // a mean with no weight measure: each member weighs one (as io's query)
+    if (spec.merge == nm::Merge::mean && !spec.weight.empty()) {
+      const std::int64_t w = index_of(spec.weight);
+      need(w >= 0, "roll_up: '" + m + "' is a mean weighted by '" + spec.weight + "', which the group's stack does not hold");
+      weights = values_of_measure(w);
+    }
+    Eigen::MatrixXd out;
+    try { out = nm::roll_values(nm::Registry(std::vector<nm::MeasureSpec>{spec}), m, values, &weights, groups); }
+    catch (const std::invalid_argument& e) { refuse(std::string("roll_up: ") + e.what()); }
+    for (std::int64_t r = 0; r < R; ++r)
+      for (std::int64_t k = 0; k < M; ++k) y.data[static_cast<std::size_t>((r * M + k) * C + c)] = out(r, k);
+    comps.push_back(Json{{"measure", m}, {"components", 1}});
+    merged[m] = spec.merge == nm::Merge::mean && !spec.weight.empty() ? Json{{"merge", "mean"}, {"weight", spec.weight}} : Json{{"merge", nm::merge_name(spec.merge)}};
+  }
+  y.meta = Json{{"members", M}, {"measures", comps}, {"merged_across", g.meta.value("subjects", Json::array())}, {"merged_by", merged}};
+  y.meta["describe"] = describe_measures(comps, R, M, C);
+  y.meta["describe"]["attributes"] = Json{{"merged_across", g.meta.value("subjects", Json::array())}, {"merged_by", merged}};
+  Array gi = y;                                                              // no ingredients: the members' stored values merged by their rules
+  return Arrays{{"values", std::move(y)}, {"ingredients", std::move(gi)}};
+}
+
 // ── roll_up ──────────────────────────────────────────────────────────────────────────────────────────────────────
-// The ingredients through a GRID's closed-form hierarchy: the coarser level as a QUANTITY (a duration, a tile size, `whole`), resolved in closed form (spec 3.3); or across subjects
-// (the same members in several subjects, summed code for code: `across`). The checker refuses an irregular selection (rule 18: the family mark and the move, never a parameter name).
+// The ingredients through a GRID's closed-form hierarchy: the coarser level as a QUANTITY (a duration, a tile size, `whole`), resolved in closed form (spec 3.3); or across a group's subjects
+// (the members' stored values merged code for code by each measure's rule: `across_subjects` above). The checker refuses an irregular selection (rule 18: the family mark and the move, never a parameter name).
 StepSpec roll_up_node() {
   StepSpec s;
   s.name = "measurement.roll_up";
@@ -864,11 +947,22 @@ StepSpec roll_up_node() {
       "a measurement's ingredients carried up a GRID's closed-form hierarchy to a coarser level (`to`: a duration such as `2 s`, a tile size such as `40 mm`, `pieces`, or `whole`: one member; "
       "for a product, `factor` names the factor rolled): sums add, maxima merge, means by sum and count, ratios derived at read (the merge rule of each measure is data in the measures "
       "registry). Refused over an irregular selection (no levels). `merge: max` (a product's surface factor, one measure) takes instead the largest of the members' VALUES (the largest tile mean per time member: "
-      "the series of the largest tile's mean, what the rise-fall fit reads; MEMORY: the product's cells, S x samples when the time factor is the sample).";
+      "the series of the largest tile's mean, what the rise-fall fit reads; MEMORY: the product's cells, S x samples when the time factor is the sample). "
+      "ACROSS A GROUP's subjects (a group run: the runner stacks each member's measurement over the same codes, with each measure's merge rule): each measure is merged code for code across the "
+      "subjects by its rule (compute's roll_values: sums add, maxima and minima merge, a mean through its weight measure; a measure merged `none` is refused), at the measurement's own level (`to` is not given).";
   s.traits = node_traits(TimeBehaviour::pointwise, Precision::float64, OutputPrecision::float64, "runs once on the ingredients: double");
   s.plan = [](const Values& ins, const Json& p, const PlanContext&) {
     const Value& x = ins.at("x");
     need(x.cls == "measurement", "roll_up: x must be a measurement (`reduce`)");
+    if (x.facts.contains("stack")) {                                         // A GROUP: the members' measurements stacked by the runner, merged code for code at their own level
+      need(p["to"].is_null(), "roll_up: a group's members are merged code for code at their measurement's own level (the template's selection of the same codes): `to` is not given; "
+                              "a coarser level of the group result is read through the measurement query's roll-up");
+      need(p["merge"].is_null(), "roll_up: a group's members merge by each measure's own rule (merge is not given)");
+      Value y = made(x);
+      y.facts["merged_across"] = x.facts["stack"];
+      if (p["measures"].is_array() && !p["measures"].empty()) { y.facts["measures"] = p["measures"]; y.facts["measure"] = p["measures"][0]; }
+      return Values{{"values", y}, {"ingredients", y}};
+    }
     need(p["merge"].is_null() || (p["merge"] == "max" && p["measures"].is_array() && p["measures"].size() == 1), "roll_up: merge is null (each measure's own rule) or `max` of ONE measure's member values (`measures: [name]`)");
     need(p["to"].is_string() || p["to"].is_number(), "roll_up: `to` is the coarser level as a quantity (e.g. \"2 s\", \"40 mm\", \"pieces\", \"whole\"); a bare level index is only `index:N`");
     if (p["to"].is_string()) {
@@ -887,6 +981,7 @@ StepSpec roll_up_node() {
   s.run = [](const std::any& st, const Arrays& ins, ExecContext& ctx) {
     const Json& p = std::any_cast<const Json&>(st);
     const Array& g = ins.at("x");
+    if (g.meta.value("stack", std::string()) == "subjects") return across_subjects(g, p);
     nm::Request req;
     for (const auto& m : g.meta.value("measures", Json::array()))          // a measure by name (a group run's members, runner.cpp) or a record {measure, ...}
       req.measures.push_back(m.is_string() ? m.get<std::string>() : m.value("measure", std::string()));

@@ -3,14 +3,14 @@
 
 # `roll_up`
 
-a measurement rolled up through its grid's hierarchy, or across the subjects of a group, merged by each measure's rule.
+a measurement of a group's subjects over the same codes, merged across the subjects by each measure's rule into the template.
 
 Version 1, scope `group`. Run it with `nxr-neuro run roll_up --dataset <folder> --subject <id> ...`; `nxr-neuro run roll_up --help` prints the same options.
 
 Examples:
 
 ```
-nxr-neuro run roll_up --dataset <folder> --subjects A,B,C --over "rest cortex_band_pyramid" --measure power --rolled-to "whole"
+nxr-neuro run roll_up --dataset <folder> --subjects A,B,C --over "cortex group tiles L6" --measure sum
 ```
 
 ## Inputs
@@ -27,15 +27,14 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 |---|---|---|---|---|---|
 | `measure` | `--measure` | none | - |  | the measure rolled up |
 | `over` | `--over` | none | - |  | the grid the measurement is over, by name in each subject (the same over the group tree's codes); null: the one that holds the measure |
-| `subjects` | `--subjects` | none | - |  | the group's subjects, by name (or a stored group selection by name); no default |
-| `rolled_to` | `--rolled-to` | `whole` | mm |  | the coarser level as a quantity: a tile diameter (mm), a duration (s), pieces (one member per connected piece) or whole (one member); for the group, the level the subjects are summed at is the measurement's own |
+| `subjects` | `--subjects` | none | - |  | the group's subjects, by name, in order; no default |
 | `name` | `--name` | `{over} {measure} group` | - |  | the rolled measurement's name in the default subject |
 
 ## The chain of nodes
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| after | [`measurement.roll_up`](../nodes.md) | x=x | to=$rolled_to | y, y_ingredients |
+| after | [`measurement.roll_up`](../nodes.md) | x=x |  | y, y_ingredients |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 
@@ -48,15 +47,18 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 ## Notes from the definition
 
 ```text
-A ROLL-UP through a grid's closed-form hierarchy, or ACROSS A GROUP's subjects (the node `roll_up`; one implementation, `nxr::measurement::roll_up` / `across`). The merge rule of every measure is DATA in the measures
-registry (sum, max, min, mean via sum and count, ratios derived at read), applied by io's query in SQL and by compute in memory, with a parity test between the two.
+A ROLL-UP ACROSS A GROUP's subjects (the node `measurement.roll_up`; one implementation of each merge rule, compute's `nxr::measurement::roll_values`). The merge rule of every measure is DATA: the
+member's declaration, else the measures registry (sum, max, min, a mean through its weight measure, ratios derived at read; none: never merged), the rule io's query applies in SQL across subjects
+too, with a parity test between the two.
 
-SUBJECT scope: a measurement over a GRID at level a rolled to a coarser level b (the target stated as a quantity: a tile diameter, a duration, `pieces`, `whole`). Refused over an irregular selection (the checker keys on
-the selection's family mark).
-GROUP scope (`scope: group`): the same measurement in EACH member subject (`per_subject`) over the group tree's codes (`select_dyadic_surface` rule transfer), summed code for code and merged by measure, stored in the
-group's default subject (the template). The group is stated by the caller (`--subjects A,B,C` or a stored group selection by name): no default. In a catalogue dataset the inputs are read from each member's package and the
-output written into the dataset's template (format 56: the template holds the cohort). Provenance lists each subject's measurement id and cache key. Replaces `pyramid reduce`.
+The same measurement in EACH member subject (`per_subject`) over the group tree's codes (`select_dyadic_surface` rule transfer), merged code for code by each measure's rule at the measurement's own
+level, and stored in the dataset's template over the same level of ITS OWN group tree on the surface of the same name (`select_dyadic_surface` rule group; for another grid, the template's selection
+of the same name; none, or another member count, refused). A mean
+merges through its weight measure (the registry's `weight`, e.g. area), which each member must hold over the same selection and field. The group is stated by the caller (`--subjects A,B,C`): no
+default. In a catalogue dataset the inputs are read from each member's package and the output written into the dataset's template (format 56: the template holds the cohort). Provenance lists
+each member's measurement and content hash; a member changed since makes the result again. A coarser level of the group result (a tile size, the whole) is read through the measurement query's
+roll-up, never stored. Replaces `pyramid reduce`.
 
-  nxr-neuro run roll_up --dataset <folder> --subjects A,B,C --over "rest cortex_band_pyramid" --measure power --rolled-to "whole"
+  nxr-neuro run roll_up --dataset <folder> --subjects A,B,C --over "cortex group tiles L6" --measure sum
 ```
 
