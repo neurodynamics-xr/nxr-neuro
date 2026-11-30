@@ -1526,6 +1526,22 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
         a.meta["name"] = bundle; a.meta["id"] = text(row, "id"); a.meta["points_per_fiber"] = nP; a.meta["stored_precision"] = stored;
         a.meta["precision"] = stored;                                      // the nodes compute in the points' own precision and refuse a mix (no widening: the values are held as double only to carry them)
         constants[name] = std::move(a);
+      } else if (v.cls == "manifold" && text(row, "type") == "points" && n.spec->applies_projectors) {   // the projector step: the channels' count and the projectors the run
+        // chose (--projectors), handed as data; no sensor geometry (the node composes projectors, it reads no position, and a channels manifold may have none)
+        nxr::graph::Array a;
+        a.rows = nxr::io::is_null(row, "n_vertices") ? 0 : nxr::io::integer(row, "n_vertices"); a.cols = 0;
+        a.meta["name"] = text(row, "name"); a.meta["id"] = text(row, "id");
+        const std::vector<nxr::bst::StoredProjector> handed = handed_projectors(sub, text(row, "id"), opt.projectors);
+        a.meta["projectors_choice"] = handed_record(handed, opt.projectors);
+        Json projs = Json::array();
+        for (const auto& q : handed) {
+          Json j{{"name", q.name}, {"kind", q.kind}, {"method", q.method}, {"order", q.order}, {"status", q.status}, {"m", q.m}};
+          if (!q.vectors.empty()) j["vectors"] = q.vectors;
+          if (!q.matrix.empty()) j["matrix"] = q.matrix;
+          projs.push_back(std::move(j));
+        }
+        a.meta["projectors"] = projs;
+        constants[name] = std::move(a);
       } else if (v.cls == "manifold" && text(row, "type") == "points" && nxr::pipelines::channel_types_of(sub, text(row, "id")).empty()) {   // points with no channel types (a template's landmarks): positions and names
         const nxr::pipelines::NamedPoints g = nxr::pipelines::named_points(sub, text(row, "id"));
         nxr::graph::Array a;
@@ -1543,18 +1559,6 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
         a.meta["name"] = g.name; a.meta["id"] = g.id; a.meta["cs_id"] = g.cs_id; a.meta["types"] = g.types;
         if (g.orientation) a.meta["orientation"] = *g.orientation;
         if (g.coils) a.meta["coils"] = Json{{"positions", g.coil_positions}, {"orientation", g.coil_orientation}, {"indptr", g.indptr}, {"indices", g.indices}, {"weights", g.weights}};
-        if (n.spec->applies_projectors) {                                  // the projector step: the projectors the run chose (--projectors), handed as data; the node composes them
-          const std::vector<nxr::bst::StoredProjector> handed = handed_projectors(sub, text(row, "id"), opt.projectors);
-          a.meta["projectors_choice"] = handed_record(handed, opt.projectors);
-          Json projs = Json::array();
-          for (const auto& q : handed) {
-            Json j{{"name", q.name}, {"kind", q.kind}, {"method", q.method}, {"order", q.order}, {"status", q.status}, {"m", q.m}};
-            if (!q.vectors.empty()) j["vectors"] = q.vectors;
-            if (!q.matrix.empty()) j["matrix"] = q.matrix;
-            projs.push_back(std::move(j));
-          }
-          a.meta["projectors"] = projs;
-        }
         constants[name] = std::move(a);
       } else if (v.cls == "manifold" && text(row, "type") == "graph") {     // a GRAPH (the fibre network): its vertices [n x 3], its edges (its stored rank-1 cells, [E x 2]) and components in meta
         const auto m = nxr::io::manifold_with_geometry(sub.db(), text(row, "id"));
