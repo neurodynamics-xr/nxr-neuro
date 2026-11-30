@@ -1357,8 +1357,10 @@ std::vector<SharedLookup> shared_lookups(const Database& db) {
   return out;
 }
 
-void copy_dictionaries(const Database& from, Database& to, const std::vector<std::string>& ids, const std::string& subject_id) {
-  for (const std::string& id : ids) {
+void copy_dictionaries(const Database& from, Database& to, const std::vector<std::string>& ids, const std::string& subject_id, const std::vector<std::string>& names) {
+  if (!names.empty() && names.size() != ids.size()) throw Error(code::invalid_argument, "copy_dictionaries: " + std::to_string(names.size()) + " names for " + std::to_string(ids.size()) + " dictionaries");
+  for (std::size_t i = 0; i < ids.size(); ++i) {
+    const std::string& id = ids[i];
     if (id.empty() || to.read("dictionary", id)) continue;
     auto d = from.read("dictionary", id);
     if (!d) throw Error(code::no_such_row, "dictionary " + id + ": not in the source database");
@@ -1366,6 +1368,7 @@ void copy_dictionaries(const Database& from, Database& to, const std::vector<std
     if (scope == "subject" || (scope == "dataset" && !to.read("dataset", text(*d, "dataset_id")))) {
       (*d)["scope"] = Value(std::string("subject")); (*d)["dataset_id"] = Value(); (*d)["subject_id"] = Value(subject_id);
     }
+    if (!names.empty() && !names[i].empty()) (*d)["name"] = Value(names[i]);
     to.insert("dictionary", *d);
     for (const Row& e : from.all("SELECT * FROM dictionary_entry WHERE dictionary_id = ?", {Value(id)})) to.insert("dictionary_entry", e);
   }

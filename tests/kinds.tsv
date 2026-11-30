@@ -94,6 +94,7 @@ test_export_fif	golden
 test_export_gifti	golden
 test_export_tsv	unit
 test_extent	unit
+test_group_tree_package	integration
 test_levels	unit
 test_face	integration
 test_face_gradient	unit

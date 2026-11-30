@@ -268,8 +268,9 @@ std::vector<SharedLookup> shared_lookups(const Database& db);
 /** every dictionary's (id, shared key): `scope/name` for a shared one (app, dataset, user), empty for a subject's own */
 std::vector<std::pair<std::string, std::string>> dictionary_keys(const Database& db);
 /** COPY DICTIONARIES between two subjects' databases (a subject package holds its own rows): each id in `ids` the target lacks, its row and its entries, the
- *  same id; one scoped to a subject, or to a dataset the target does not hold, becomes `subject_id`'s. A dictionary the target holds is kept */
-void copy_dictionaries(const Database& from, Database& to, const std::vector<std::string>& ids, const std::string& subject_id);
+ *  same id; one scoped to a subject, or to a dataset the target does not hold, becomes `subject_id`'s. A dictionary the target holds is kept. `names` (empty, or
+ *  one a dictionary): the copy's name in the target, so a copy does not take the name of a dictionary the target has of its own (a name is unique in its scope) */
+void copy_dictionaries(const Database& from, Database& to, const std::vector<std::string>& ids, const std::string& subject_id, const std::vector<std::string>& names = {});
 
 // ── the rows (the writer's composition calls these; they take the database, never decide) ────────────────────────
 /** a selection row, its counts (`n_elements`, and `n_members` when given) and its detail rows in one go; the composition (pending/complete, arrays) is the writer's */
