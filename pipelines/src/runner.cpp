@@ -2006,30 +2006,96 @@ std::vector<Json> run(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, c
     for (const auto& [port, spec] : run_inputs.items()) {
       if (!spec.is_object() || !spec.contains("made_by")) continue;
       const Json& params = made_params;
+      // found with the inputs it names (its relations, the `{X}` in its name): an input named after another (`{recording} atoms q12`) resolves as in the run
       Json one = Json::object();
-      one[port] = spec;
+      std::set<std::string> seen;
+      std::function<void(const std::string&)> add = [&](const std::string& r) {
+        if (!seen.insert(r).second || !run_inputs.contains(r)) return;        // marked first: an input naming itself, or two naming each other, end here
+        const Json& sp = run_inputs[r];
+        if (sp.is_object()) {
+          for (const char* k : {"is", "from", "to", "manifold", "of", "over", "within"})
+            if (sp.contains(k) && sp[k].is_string()) { const std::string v = sp[k].get<std::string>(); add(v.substr(0, v.find('.'))); }
+          std::string names = sp.contains("where") ? sp["where"].dump() : std::string();
+          for (const auto& [pk, pv] : params.items()) if (pv.is_string() && names.find("$" + pk) != std::string::npos) names += pv.get<std::string>();   // a parameter's value may name inputs too
+          for (std::size_t a = 0; (a = names.find('{', a)) != std::string::npos; ++a) { const auto e = names.find('}', a); if (e == std::string::npos) break; if (a == 0 || names[a - 1] != '$') add(names.substr(a + 1, e - a - 1)); }
+        }
+        one[r] = sp;
+      };
+      add(port);
       bool found = true;
-      try { found = !nxr::io::finder::resolve(sub.db(), sub.id(), one, params).empty(); } catch (const nxr::io::Error&) { found = false; }
+      try {
+        const auto got = nxr::io::finder::resolve(sub.db(), sub.id(), one, params);
+        found = !got.empty() && std::all_of(got.begin(), got.end(), [&](const auto& m) { return m.count(port) && m.at(port).row; });
+      } catch (const nxr::io::Error&) { found = false; }
       // `span: recording` (the stored chunk FFT): the input's pipeline is run over the WHOLE recording every time, so its own cache decides: stored, a hit (nothing computed);
       // stored with other parameters, made again and replaced; none stored, made. A reader takes its region (`region`: the run's chunks, the bins it needs)
       const bool over_span = spec["made_by"].value("span", std::string()) == "recording";
+      const bool whole_when_missing = spec["made_by"].value("span", std::string()) == "whole";   // made over the whole recording, only when none is stored, never replaced
       if (found && !over_span) continue;
       const std::string pipeline = spec["made_by"]["pipeline"].get<std::string>();
       const Json with_named = spec["made_by"].contains("with") ? with_value(spec["made_by"]["with"], params) : Json::object();
-      // a value `{X}` names input X of this run (a composed chain's recording: the consumer's input): the pipeline is run once per thing X matches, with its name
+      // a value naming input X of this run (`{X}`, alone or inside a name: "{recording} atoms q12"; a composed chain's recording: the consumer's input) has X's name put in, the
+      // pipeline run once per thing X matches; `${p}` inside a value is the parameter p's value
       std::vector<Json> withs{with_named};
-      for (const auto& [wk, wv] : with_named.items()) {
-        if (!wv.is_string()) continue;
-        const std::string t = wv.get<std::string>();
-        if (t.size() < 3 || t.front() != '{' || t.back() != '}' || !run_inputs.contains(t.substr(1, t.size() - 2))) continue;
-        const std::string ref = t.substr(1, t.size() - 2);
+      std::map<std::string, std::vector<std::string>> names_of;               // each input named, resolved once
+      auto names = [&](const std::string& ref) -> const std::vector<std::string>& {
+        auto it = names_of.find(ref);
+        if (it != names_of.end()) return it->second;
+        std::vector<std::string> got;
+        // the input with the inputs its relations name (`is: recording.manifold.0`, `from: kernel.to`), so a related input resolves as in the run
         Json only = Json::object();
-        only[ref] = run_inputs[ref];
-        std::vector<Json> next;
-        std::vector<std::string> names;
-        try { for (const auto& m : nxr::io::finder::resolve(sub.db(), sub.id(), only, params)) if (m.count(ref) && m.at(ref).row) names.push_back(text(*m.at(ref).row, "name")); } catch (const nxr::io::Error&) {}
-        for (const Json& w0 : withs) for (const auto& nm : names) { Json w1 = w0; w1[wk] = nm; next.push_back(std::move(w1)); }
-        withs = std::move(next);
+        std::set<std::string> visited;
+        std::function<void(const std::string&)> with_deps = [&](const std::string& r) {
+          if (!visited.insert(r).second || !run_inputs.contains(r)) return;
+          const Json& sp = run_inputs[r];
+          for (const char* k : {"is", "from", "to", "manifold"})
+            if (sp.is_object() && sp.contains(k) && sp[k].is_string()) { const std::string v = sp[k].get<std::string>(); const auto dot = v.find('.'); if (dot != std::string::npos) with_deps(v.substr(0, dot)); }
+          only[r] = sp;
+        };
+        with_deps(ref);
+        std::string why;
+        try { for (const auto& m : nxr::io::finder::resolve(sub.db(), sub.id(), only, params)) if (m.count(ref) && m.at(ref).row) got.push_back(text(*m.at(ref).row, "name")); } catch (const nxr::io::Error& e) { why = e.what(); }
+        if (got.empty() && progress) progress(Json{{"stage", "message"}, {"message", "made_by: the input " + ref + " a made-first value names matches nothing" + (why.empty() ? std::string() : ": " + why)}});
+        return names_of.emplace(ref, std::move(got)).first->second;
+      };
+      Json with_params = with_named;                                          // ${p} inside a value: the parameter's value
+      std::vector<std::string> refs;                                         // {X} inside a value: an input of this run
+      for (auto& [wk, wv] : with_params.items()) {
+        (void)wk;
+        if (!wv.is_string()) continue;
+        std::string t = wv.get<std::string>();
+        for (std::size_t a; (a = t.find("${")) != std::string::npos;) {
+          const std::size_t e = t.find('}', a);
+          if (e == std::string::npos) break;
+          const Json pv = params.value(t.substr(a + 2, e - a - 2), Json());
+          t.replace(a, e - a + 1, pv.is_string() ? pv.get<std::string>() : pv.dump());
+        }
+        wv = t;
+        for (std::size_t a = 0; (a = t.find('{', a)) != std::string::npos; ++a) {
+          const std::size_t e = t.find('}', a);
+          if (e == std::string::npos) break;
+          const std::string ref = t.substr(a + 1, e - a - 1);
+          if (run_inputs.contains(ref) && std::find(refs.begin(), refs.end(), ref) == refs.end()) refs.push_back(ref);
+        }
+      }
+      // ONE CHOICE OF EACH INPUT NAMED a run (every value naming it gets the same name), every combination of the inputs' matches
+      std::vector<std::map<std::string, std::string>> choices{{}};
+      for (const auto& ref : refs) {
+        std::vector<std::map<std::string, std::string>> more;
+        for (const auto& c : choices) for (const auto& nm : names(ref)) { auto d = c; d[ref] = nm; more.push_back(std::move(d)); }
+        choices = std::move(more);
+      }
+      withs.clear();
+      for (const auto& c : choices) {
+        Json w1 = with_params;
+        for (auto& [wk, wv] : w1.items()) {
+          (void)wk;
+          if (!wv.is_string()) continue;
+          std::string g = wv.get<std::string>();
+          for (const auto& [ref, nm] : c) for (std::size_t p0; (p0 = g.find("{" + ref + "}")) != std::string::npos;) g.replace(p0, ref.size() + 2, nm);
+          wv = g;
+        }
+        withs.push_back(std::move(w1));
       }
       for (const Json& with : withs) {
       const std::string why = found ? "the pipeline " + d.name + " reads its input `" + port + "` over the run's span: stored for it, a hit; else made for it"
@@ -2038,6 +2104,7 @@ std::vector<Json> run(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, c
       RunOptions mo;
       mo.requested_by = opt.requested_by;
       if (over_span) { mo.chunks = std::string("all"); mo.replace = true; mo.projectors = opt.projectors; }
+      if (whole_when_missing) mo.chunks = std::string("all");
       const std::vector<Json> reps = run(ds, sub, md, with, mo, false, progress);
       bool hit = !reps.empty();
       for (const auto& r : reps) hit = hit && r.value("hit", false);

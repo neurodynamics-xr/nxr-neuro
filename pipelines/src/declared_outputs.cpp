@@ -94,6 +94,9 @@ std::string fill_once(const Plan& P, const std::string& t) {
       if (e != std::string::npos) {
         const std::string k = t.substr(i + 1, e - i - 1);
         if (P.found.count(k) && P.found.at(k).row) { o += text(*P.found.at(k).row, "name"); i = e + 1; continue; }
+        // a name that names an input this run has none of (an input its `when` leaves out), or a parameter left null, is refused: never a name with "null" in it
+        if (P.definition.inputs.contains(k) || (P.parameters.contains(k) && P.parameters[k].is_null()))
+          throw nxr::io::Error(nxr::io::code::invalid_argument, "the name '" + t + "' names {" + k + "}, which this run has none of: give the name (--name)");
         if (P.parameters.contains(k)) { const Json& v = P.parameters[k]; o += v.is_string() ? v.get<std::string>() : v.dump(); i = e + 1; continue; }
       }
     }
