@@ -140,6 +140,20 @@ int main() {
   // ── 2. the same parameters again: a cache hit, nothing computed ──
   const std::vector<Json> again = nxrtest::run_definition(ds, sub, "rfft", run);
   CHECK(!again.empty() && again.front().value("hit", false));
+  {   // THE CODE'S VERSION NEVER DECIDES REUSE (the PI, 2026-11-30: "The FFT is valid regardless of commit"): it is recorded beside the key, and a result stored by
+      // another commit (its key written with that version, as before the rule) is reused all the same
+    const auto row = probe.rows("statistic", {{"name", V(std::string("rest_rfft"))}});
+    CHECK(!row.empty());
+    if (!row.empty()) {
+      Json pr = Json::parse(text(row.front(), "producer_json"));
+      CHECK(pr.contains("cache") && !pr["cache"].contains("compute") && pr.contains("made_with") && pr["made_with"].contains("nxr_compute"));
+      pr["cache"]["compute"] = "0.0.1+deadbeef";                            // as another commit would have keyed it
+      sub.db().execute("UPDATE statistic SET producer_json = ? WHERE id = ?", {V(pr.dump()), V(text(row.front(), "id"))});
+      const std::vector<Json> other = nxrtest::run_definition(ds, sub, "rfft", run);
+      std::printf("  a result stored by another commit: %s\n", !other.empty() && other.front().value("hit", false) ? "reused" : "made again");
+      CHECK(!other.empty() && other.front().value("hit", false));
+    }
+  }
 
   // ── 3. refused: an overlap with no transform length ──
   bool refused = false;

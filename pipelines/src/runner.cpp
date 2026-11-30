@@ -338,6 +338,12 @@ std::string statistic_out_path(const Plan& P, const std::string& o) {
 std::string made_by(const nxr::pipelines::CacheKey& key) {
   return "pipeline " + key.pipeline + " \xc2\xb7 cache " + nxr::io::sha256_hex(key.json().dump()).substr(0, 16) + " \xc2\xb7 nxr-neuro " + NXR_NEURO_VERSION;
 }
+// the same recipe as a measurement's rows record it: the pipeline and its key's hash; the release written after them is recorded, never compared
+bool same_recipe(const std::string& stored, const std::string& want) {
+  const std::string mark = " \xc2\xb7 nxr-neuro ";
+  const auto cut = [&](const std::string& s) { const auto i = s.find(mark); return i == std::string::npos ? s : s.substr(0, i); };
+  return cut(stored) == cut(want);
+}
 // the measures a measurement output stores: one row a component. A vector measure (the phase current) is stored as three, `<measure>_x`, `_y`, `_z` (the model's key holds one row a measure name and
 // member, so the components differ by name, as the registry's phase_current_x / _y / _z); a scalar one under its own name
 std::vector<std::string> measure_rows(const std::string& measure) {
@@ -1215,7 +1221,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
         if (by.empty())                                                   // a node may have measured over a member of the found selection (a level's tile set of a grid: describe.over_member)
           for (const nxr::io::Row& mr : nxr::io::selection::member_rows(sub.db(), sel, false)) { by = computed_by_over(text(mr, "id")); if (!by.empty()) break; }
         if (by.empty() && ospec.value("optional", false)) { stored.push_back(Json{{"output", o}, {"kind", "measurement"}, {"over", sel}, {"stored", false}, {"why", "an optional output this run did not make"}}); continue; }
-        if (by.size() != 1 || by[0] != made_by(key)) { hit = false; break; }
+        if (by.size() != 1 || !same_recipe(by[0], made_by(key))) { hit = false; break; }
         stored.push_back(Json{{"output", o}, {"kind", "measurement"}, {"over", sel}});
         continue;
       }
@@ -1246,7 +1252,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
     if (v.cls == "measurement") {
       if (no_events(sub, P, v)) { stored.push_back(Json{{"output", o}, {"measurement", v.facts["measure"]}, {"events", 0}}); continue; }
       const auto by = measured_by(sub.db(), over_selection(sub, P, v), v, measured_id);
-      if (by.size() != 1 || by[0] != made_by(key)) { hit = false; break; }
+      if (by.size() != 1 || !same_recipe(by[0], made_by(key))) { hit = false; break; }
       stored.push_back(Json{{"output", o}, {"measurement", v.facts["measure"]}, {"over", v.facts["over"]["selection"]}});
       continue;
     }

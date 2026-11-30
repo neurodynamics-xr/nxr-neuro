@@ -35,8 +35,8 @@ struct CacheKey {
   std::string pipeline;
   Json params = Json::object();
   Json input = Json::object();
-  std::string compute;                       // nxr-compute's version (NXR_COMPUTE_VERSION: package version + commit)
-  Json json() const;                         // {"pipeline","params","input","compute"}; `params` never holds a `preset` (dropped here: the key is the resolved parameters, a preset only a name for them)
+  std::string compute;                       // nxr-compute's version (NXR_COMPUTE_VERSION: package version + commit): RECORDED beside the key (stamp), never part of it
+  Json json() const;                         // {"pipeline","params","input"} (the code's version is not: a result is valid whatever commit made it); `params` never holds a `preset` (dropped here: the key is the resolved parameters, a preset only a name for them)
   bool operator==(const CacheKey& o) const { return json() == o.json(); }
 };
 

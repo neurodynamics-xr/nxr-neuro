@@ -28,6 +28,13 @@ using nxr::io::V;
 namespace nt = nxr::stats;
 
 namespace {
+// the recipes an input's rows record, the release written after each left out (recorded, never part of a key)
+std::vector<std::string> recipes_of(const std::vector<std::string>& by) {
+  std::vector<std::string> out;
+  const std::string mark = " \xc2\xb7 nxr-neuro ";
+  for (const auto& b : by) { const auto k = b.find(mark); out.push_back(k == std::string::npos ? b : b.substr(0, k)); }
+  return out;
+}
 [[noreturn]] void invalid(const std::string& m) { throw Error(nxr::io::code::invalid_argument, m); }
 [[noreturn]] void missing(const std::string& m) { throw Error(nxr::io::code::no_such_row, m); }
 const double kNaN = std::numeric_limits<double>::quiet_NaN();
@@ -161,7 +168,7 @@ SurrogateCompareResult surrogate_lagfree_vortex_compare(nxr::io::DatasetWriter& 
   key.pipeline = who;
   key.params = Json{{"stage", opt.stage_name ? Json(*opt.stage_name) : Json(opt.stage)}, {"batch", opt.batch}, {"min_draws", opt.min_draws}, {"max_draws", opt.max_draws}, {"h", opt.h}, {"min_crossings", opt.min_crossings}, {"set", opt.set},
                     {"generator", generator_of(ddraw)}};
-  key.input = Json{{"recordings", [&] { Json a = Json::array(); for (const Run& r : runs) a.push_back(Json{{"id", r.field_id}, {"computed_by", r.computed_by}}); return a; }()}, {"over", sel_id}};
+  key.input = Json{{"recordings", [&] { Json a = Json::array(); for (const Run& r : runs) a.push_back(Json{{"id", r.field_id}, {"computed_by", recipes_of(r.computed_by)}}); return a; }()}, {"over", sel_id}};
   key.compute = NXR_COMPUTE_VERSION;
   const std::string p_cons0 = "statistics/" + nxr::io::safe_name(nm(runs[0].name, "consistency_p"));
   SurrogateCompareResult res;
