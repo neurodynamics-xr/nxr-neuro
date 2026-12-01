@@ -147,6 +147,7 @@ struct StatisticOut {
   std::optional<std::string> unit, description, label, acquisition;
   Json producer;
   Values data;
+  std::optional<bool> compress;                    // the array's codec: none = io's policy (blosc over 4 MiB); false = raw (values that do not compress: Fourier coefficients)
 };
 // an Operator from one manifold to another
 struct OperatorOut {

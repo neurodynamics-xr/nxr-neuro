@@ -1353,6 +1353,7 @@ Json store_declared(task::Unit& unit, nxr::io::SubjectWriter& sub, const Plan& P
   st.value_type = d.value("value_type", std::string("scalar"));
   if (d.contains("shape")) shape = ints(d["shape"]);                       // a value with components (complex, hermitian3, quaternion): the axes, then the components
   st.data = values_taken(a, shape, single_of(d), o);
+  if (d.contains("compress") && d["compress"].is_boolean()) st.compress = d["compress"].get<bool>();   // the node says its values do not compress
   const std::string path = unit.path_of(st);
   clear(task::Cls::statistic, path);
   report["id"] = unit.statistic(st); report["path"] = path;

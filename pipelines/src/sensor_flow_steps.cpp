@@ -168,7 +168,9 @@ ng::NodeSpec chunk_spectra() {
                                {"normalisation", pr.op_meta.value("rows", Json::object()).value("normalisation", Json())}, {"components", 1}, {"chunks", chunks}};
     a.meta["shape"] = Json::array({T, pr.bins, R, 2});
     a.meta["producer"] = producer;
-    a.meta["describe"] = Json{{"measure", "fourier_coefficient"}, {"method", "chunk_spectra"}, {"label", "chunk_spectra"}, {"precision", "float32"}, {"value_type", "complex"},
+    // STORED RAW (2026-11-30): Fourier coefficients are noise-like float32; blosc-zstd saved 17 % of a night's 22 GB for ~3 min of single-threaded encoding,
+    // and every read paid the decoding
+    a.meta["describe"] = Json{{"measure", "fourier_coefficient"}, {"method", "chunk_spectra"}, {"label", "chunk_spectra"}, {"precision", "float32"}, {"value_type", "complex"}, {"compress", false},
                               {"shape", Json::array({T, pr.bins, R, 2})}, {"unit", "(operator output) x samples"},
                               {"axes", Json::array({Json{{"name", "chunk"}, {"size", T}, {"values", chunks}},
                                                     Json{{"name", "frequency"}, {"size", pr.bins}, {"members", bin_members}, {"line", Json{{"spacing", df}, {"origin", static_cast<double>(pr.first) * df}, {"unit", "Hz"}, {"dimension", "frequency"},
