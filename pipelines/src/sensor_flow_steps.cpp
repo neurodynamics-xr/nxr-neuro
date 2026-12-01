@@ -180,7 +180,9 @@ ng::NodeSpec chunk_spectra() {
                                                {"transform", "one-sided, unscaled, no window, no taper, no zero padding; reflected at the recording's ends"}}},
                               {"producer", producer},
                               {"description", "each chunk's spectrum in the field coordinates, the cross-spectrum in its exact factored form: [chunks x bins x coordinates] (complex)"}};
-    return ng::Arrays{{"spectra", std::move(a)}};
+    ng::Arrays out;                                                                       // emplace, not ng::Arrays{{...}}: an initializer list COPIES its
+    out.emplace("spectra", std::move(a));                                                 // elements (a whole night's 22 GB held twice at the finish)
+    return out;
   };
   return n;
 }
