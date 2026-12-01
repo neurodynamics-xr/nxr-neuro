@@ -817,6 +817,7 @@ std::string Unit::statistic(const StatisticOut& s) {
   st.n_members = s.n_members; st.members_skipped = s.members_skipped; st.dof = s.dof; st.detached = s.detached;
   st.unit = s.unit; st.description = s.description; st.label = s.label; st.acquisition = s.acquisition;
   st.data = view_of(s.data, "statistic " + s.name);
+  if (s.compress) st.array.compress = *s.compress;
   st.producer = producer_of(by_, s.output, s.producer);
   return impl_->writer->statistic(std::move(st));
 }

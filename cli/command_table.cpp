@@ -1578,6 +1578,7 @@ R"TBL(--begin@add field		Write the field in pieces, step 1: take its shape (--sh
 --from-selection@add operator	NAME	The selection of the --from-manifold the operator reads, by name or id.	none	-
 --to-selection@add operator	NAME	The selection of the --to-manifold the operator's rows are, by name or id (a noise covariance or whitener: channels to channels, both ends the kernel's pick).	none	-
 --from-value-type@add operator	scalar|vector3	What a column of the operator is: vector3 takes three columns a member (x y z), as a free-orientation forward model's sources.	scalar	-
+--to-cell@add operator	RANKS	The cells of the to manifold the rows are, ranks joined by + in increasing order: 0+1+2 takes its vertices, then its edges, then its faces (a mixed form a column, as eigenmodes stores a Hodge-Dirac solve).	0 (its vertices)	-
 --to-value-type@add operator	scalar|vector3	What a row of the operator is: vector3 takes three rows a member (x y z), as a free-orientation inverse kernel's sources [3 V x channels].	scalar	-
 --acquisition@add operator	NAME	The acquisition (session) the operator belongs to, by label; made when the subject has none of that label.	none	-
 --inverts@add operator	NAME	The operator this one is the regularized inverse of (an inverse kernel of its forward model): it must map this operator's ends swapped.	none	-

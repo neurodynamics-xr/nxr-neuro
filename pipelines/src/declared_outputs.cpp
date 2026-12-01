@@ -217,6 +217,19 @@ task::Values values_of(const ng::Array& a, const std::vector<std::int64_t>& shap
   else v.f64 = a.data;
   return v;
 }
+// values_of for an output the run is done with once it is stored: a node's single-precision values MOVED into the unit's values, not copied (a whole night's
+// chunk FFT is 22 GB: a copy doubled the run's peak memory); `a` keeps its description, its values are released
+task::Values values_taken(ng::Array& a, const std::vector<std::int64_t>& shape, bool single, const std::string& o) {
+  if (!(single && a.is_single())) return values_of(a, shape, single, o);
+  std::int64_t n = 1;
+  for (const auto d : shape) n *= d;
+  if (n != static_cast<std::int64_t>(a.size())) bad(o, std::to_string(a.size()) + " values for the shape the node describes (" + std::to_string(n) + ")");
+  task::Values v;
+  v.shape = shape;
+  v.f32 = std::move(a.single);
+  std::vector<float>().swap(a.single);
+  return v;
+}
 // the node's values as integers when it says so (describe.dtype: i32 | u8): an index, a count, a form degree stored as such
 task::Values stored_values_of(const ng::Array& a, const std::vector<std::int64_t>& shape, bool single, const Json& d, const std::string& o) {
   const std::string dtype = d.value("dtype", std::string());
@@ -638,7 +651,7 @@ Json maker_key(const Plan& P, const std::string& output) {
   return Json{{"maker", output}};
 }
 
-Json store_declared(task::Unit& unit, nxr::io::SubjectWriter& sub, const Plan& P, const std::string& o, const ng::Array& a, const Json& span, MadeIds& made, bool replace, bool& replaced) {
+Json store_declared(task::Unit& unit, nxr::io::SubjectWriter& sub, const Plan& P, const std::string& o, ng::Array& a, const Json& span, MadeIds& made, bool replace, bool& replaced) {
   const Json& spec = P.definition.outputs[o];
   const std::string k = kind_of(spec), name = declared_name(P, o);
   static const Json none = Json::object();
@@ -1339,7 +1352,8 @@ Json store_declared(task::Unit& unit, nxr::io::SubjectWriter& sub, const Plan& P
   if (!span.is_null()) st.span = span;
   st.value_type = d.value("value_type", std::string("scalar"));
   if (d.contains("shape")) shape = ints(d["shape"]);                       // a value with components (complex, hermitian3, quaternion): the axes, then the components
-  st.data = values_of(a, shape, single_of(d), o);
+  st.data = values_taken(a, shape, single_of(d), o);
+  if (d.contains("compress") && d["compress"].is_boolean()) st.compress = d["compress"].get<bool>();   // the node says its values do not compress
   const std::string path = unit.path_of(st);
   clear(task::Cls::statistic, path);
   report["id"] = unit.statistic(st); report["path"] = path;
