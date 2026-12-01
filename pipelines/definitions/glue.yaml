@@ -9,8 +9,11 @@
 # Stored, as an atlas is (Selections, no index field):
 #   {name}                  the glued surface: every vertex of the original off the medial wall, in ascending order, then the bridge's
 #   {name}_hemispheres      ONE labelling of the glued surface: the input labelling's entries (names, codes, colours) and one more, `bridge`; every glued vertex a member of one
-# The cut removes EXACTLY the medial wall (its vertices and the faces touching them, nothing more), so the correspondence glued -> original needs nothing stored: the labelling's non-bridge vertices,
-# in order, are the original's vertices off the wall, in order. A wall whose exact cut cannot be bridged (several pieces, several rim loops, cortex enclosed by it) is refused with the reason.
+# The cut removes EXACTLY the medial wall (its vertices and the faces touching them) and no vertex off it, so the correspondence glued -> original needs nothing stored: the labelling's non-bridge
+# vertices, in order, are the original's vertices off the wall, in order. A wall in several pieces (a stray label of a vertex or two) leaves several rim walks: they are joined into ONE hole by
+# corridors of cortex faces (the fewest kept faces from the longest walk to the nearest other, ties in face order; the faces removed, their vertices kept on the rim), and the count of corridor
+# faces per hemisphere is recorded (the producer's `gluing.corridor_faces`). A cut that is one walk already is unchanged. Cortex enclosed by the wall (no path of cortex faces joins the walks)
+# or a cortex vertex left on no kept face and off the rim is refused with the reason.
 # Transfers: original -> glued (values copied; the bridge by sourcesOf interpolation; the medial wall has no counterpart) and glued -> original (exact; the bridge dropped like the medial wall); atlases are
 # carried by `transfer`. `eigenmodes` and `apply_kernel` take this surface BY NAME. A glue stored in an earlier form (a map field and a bridge selection, or a `{name}_kept` selection) is converted in place by `nxr-neuro migrate glue`, which
 # refuses a glue that removed more than the medial wall (re-run glue).

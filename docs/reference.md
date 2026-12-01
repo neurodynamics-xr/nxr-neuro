@@ -2488,10 +2488,12 @@ retired name is refused with the name of what replaces it (`nxr-neuro run tiles`
 - **The glued cortex is made by its own definition** (2026-11-17; its result as selections, 2026-11-23): `run glue --surface cortex_pial [--hemispheres Structures] [--left "Cortex L"] [--right "Cortex R"]`
   READS the hemispheres from the caller's labelling of the original (Brainstorm's `Structures` by default; a left or right member that is not one connected piece, cortex outside its own `unassigned`,
   or a face in both is refused) and stores the glued surface as a manifold and ONE labelling of it `<glued>_hemispheres` (the input's entries, names, codes and colours, and `bridge`). The cut
-  removes EXACTLY the medial wall (its vertices and the faces touching them, nothing more): the glued vertices are the original's vertices off the wall, ascending, then the bridge's, so the
+  removes EXACTLY the medial wall (its vertices and the faces touching them) and no vertex off it: the glued vertices are the original's vertices off the wall, ascending, then the bridge's, so the
   correspondence is derived from the labelling and the original's wall, with no index field and no kept-vertex selection. The rim the exact cut leaves is stitched as it is, a vertex it passes
-  twice included (a pinch: a cortex vertex whose faces all touched the wall is kept, reached along its one edge); a wall of several pieces, a rim of several loops (cortex enclosed by the wall) or a
-  cortex vertex enclosed by it is refused with the reason, naming the hemisphere: the glue never removes cortex nor keeps wall. A glue stored before (the field `<glued>_map` and the selection
+  twice included (a pinch: a cortex vertex whose faces all touched the wall is kept, reached along its one edge). A wall of several pieces (a stray label) leaves several rim walks: they are joined
+  into ONE hole by corridors of cortex faces (2026-11-30: the fewest kept faces from the longest walk to the nearest other, ties in face order; the faces removed, no vertex: their vertices stay on the
+  rim), recorded per hemisphere in the producer's `gluing.corridor_faces`; a cut that is one walk already is unchanged, bit for bit. Cortex enclosed by the wall (no path of cortex faces joins the
+  walks) or a cortex vertex left on no kept face and off the rim is refused with the reason, naming the hemisphere: the glue never removes a cortex vertex nor keeps wall. A glue stored before (the field `<glued>_map` and the selection
   `<glued>_bridge`, or the selection `<glued>_kept`) is refused by the readers, naming `nxr-neuro migrate glue`, which converts it in place (the map checked against the glue's rule, the
   labelling against the original surface) and refuses one whose kept vertices are not exactly those off the medial wall (an earlier glue widened its cut: re-run glue). The imported two-hemisphere mesh stays the manifold of record (atlases, kernels, exports,
   figures); the glued surface is the default computational manifold for spatiotemporal patterns, results are restricted back to the original hemispheres, and orientations are
@@ -2816,8 +2818,8 @@ nxr-neuro solves the Hodge–Dirac modes **exactly as nxr and Rheome do** (`nxr.
 - the package: ψ/√2 (exact), W·χ/√2 (coexact; W = the ⋆2-weighted mean of χ over the faces round the vertex), stored as float32.
 
 **A cortex is glued by anatomy first**, as nxr's `solve` and the Studio glue one. A surface of two closed pieces
-(the hemispheres, read from the caller's hemisphere labelling) has each MEDIAL WALL (the vertices its stored Desikan-Killiany atlas codes `unassigned`) cut out exactly (nothing more), and a BRIDGE of new vertices grown between the two rims
-(nxr-compute's `glueMesh`, a line port of the Studio's `glue.ts`, bit-exact with its golden where the exact cut is one simple loop; the reference widens a cut that is not, nxr refuses or stitches it as it is). The solve runs on the glued surface, and the package is stored as nxr stores one:
+(the hemispheres, read from the caller's hemisphere labelling) has each MEDIAL WALL (the vertices its stored Desikan-Killiany atlas codes `unassigned`) cut out exactly (no vertex off the wall removed; a wall in several pieces joined into one hole by a corridor of cortex faces), and a BRIDGE of new vertices grown between the two rims
+(nxr-compute's `glueMesh`, a line port of the Studio's `glue.ts`, bit-exact with its golden where the exact cut is one simple loop; the reference widens a cut that is not, nxr stitches it as it is, joins a wall's pieces by corridors, or refuses it). The solve runs on the glued surface, and the package is stored as nxr stores one:
 
 - `source/<surface>_glued`: the glued surface; vertex i < n_kept is the i-th vertex off the medial wall (ascending), the rest the bridge. It is checked to be a SPHERE (closed: every edge on
   exactly two faces; consistently oriented; connected; V - E + F = 2) and refused otherwise, naming the property that failed; its face and edge counts are stored;

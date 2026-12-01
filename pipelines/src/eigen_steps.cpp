@@ -365,7 +365,7 @@ StepSpec hodge_dirac_step() {
 
 // ── geometry.glue ────────────────────────────────────────────────────────────────────────────────────────────────
 // THE GLUED CORTEX, made by its own definition (`glue`): the two hemispheres' medial walls (the Desikan-Killiany atlas' `unassigned`) cut out EXACTLY (the wall's vertices and the faces touching
-// them, nothing more) and a BRIDGE grown between the rims (the Studio's glue.ts glueMesh, nxr-compute glue.h; bit-exact where the exact cut is one simple loop). The hemispheres are READ, never found: the caller names the original's HEMISPHERE LABELLING (an atlas: Brainstorm's `Structures`, `Cortex L` /
+// them; a wall in several pieces also a corridor of cortex faces joining its rims into one hole, no vertex off the wall removed) and a BRIDGE grown between the rims (the Studio's glue.ts glueMesh, nxr-compute glue.h; bit-exact where the exact cut is one simple loop). The hemispheres are READ, never found: the caller names the original's HEMISPHERE LABELLING (an atlas: Brainstorm's `Structures`, `Cortex L` /
 // `Cortex R` / `unassigned`) and which of its entries are the left and the right; a labelling whose left or right member is not one connected piece, that leaves cortex outside its own `unassigned`
 // unlabelled, or that puts one face in both hemispheres is refused with the reason. Makes the glued surface (every vertex off the wall in ascending original index, then the bridge's) and ONE
 // LABELLING of it (the input's entries, names, codes and colours, and one more: `bridge`): the correspondence glued -> original is its non-bridge vertices in order <-> the original's vertices off the wall.
@@ -379,7 +379,7 @@ StepSpec surface_glue_step() {
   s.outputs = {"glued", "labels"};
   s.parameters = Json{{"left", "Cortex L"}, {"right", "Cortex R"}};
   s.matches = "the Studio's glue.ts glueMesh (nxr-compute glue.h; nxr geom.glue)";
-  s.description = "a cortex of two hemispheres glued by anatomy into ONE closed surface: each medial wall cut out exactly (nothing more), a bridge of new vertices grown between the two rims. The hemispheres are the caller's "
+  s.description = "a cortex of two hemispheres glued by anatomy into ONE closed surface: each medial wall cut out exactly (no vertex off the wall removed; a wall in several pieces joined into one hole by a corridor of cortex faces), a bridge of new vertices grown between the two rims. The hemispheres are the caller's "
                   "labelling of the original (left and right named); makes the glued surface and its hemispheres labelling (the input's entries and `bridge`); refused when the "
                   "labelling and the surface disagree";
   s.traits = node_traits(TimeBehaviour::pointwise, Precision::float64, OutputPrecision::float64, "runs once on the surface: positions as the Studio receives them (float32 widened), double");
@@ -426,7 +426,9 @@ StepSpec surface_glue_step() {
     if (ctx.say) ctx.say(Json{{"stage", "glued"}, {"surface", S.name}, {"nV", Vg}, {"nF", static_cast<std::int64_t>(G.faces.size() / 3)}, {"mesh", mesh_key(G.faces)}, {"bridge", bridge}});
     const Json glue_record = Json{{"by", "anatomy: exactly the Desikan-Killiany medial wall cut, a bridge grown"}, {"bridge", bridge}, {"nV", Vg}, {"positions", "float32, as the Studio receives them"},
                                   {"reference", "the Studio's glue.ts glueMesh (nxr-compute glue.h), the cut never widened beyond the wall"},
-                                  {"hemispheres", Json{{"labelling", H.name}, {"left", st.left}, {"right", st.right}}}};
+                                  {"hemispheres", Json{{"labelling", H.name}, {"left", st.left}, {"right", st.right}}},
+                                  // a medial wall in several pieces: its rims joined into one hole by corridors of cortex faces (the faces removed, their vertices kept); per hemisphere, 0 when none
+                                  {"corridor_faces", Json::array({G.corridorFaces[0], G.corridorFaces[1]})}};
     // the glued labelling: each kept vertex its input label, the bridge one more entry (a code after the input's)
     std::int64_t bcode = 0;
     Json lookup = Json::array();
