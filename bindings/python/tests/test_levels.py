@@ -122,3 +122,15 @@ def test_time_line_and_product(helmet):
     assert o["d0"].shape == (S.edges.shape[0] * T.cells + S.cells * (T.cells - 1), P.cells)
     with pytest.raises(ValueError, match="dispersion"):
         sel.productLevel(S, T, {"kind": "dispersion", "speed": 3.0})
+
+
+def test_time_level_of_band():
+    """the level a band sets (`time_level_of_band`): 4 cycles of the centre sqrt(lo hi), the first 2^k samples at least that, held at most max_level"""
+    assert sel.timeLevelOfBand(10.0, 10.0, 1000.0) == 9              # 400 samples -> 512
+    assert sel.timeLevelOfBand(8.0, 12.5, 1000.0) == 9               # centre 10 Hz
+    assert sel.timeLevelOfBand(10.0, 10.0, 1000.0, max_level=6) == 6
+    assert sel.timeLevelOfBand(10.0, 10.0, 1000.0, cycles=2.0) == 8  # 200 -> 256
+    assert sel.timeLevelOfBand(100.0, 100.0, 100.0, cycles=1.0) == 0  # one sample
+    for bad in ((0.0, 1.0, 100.0), (2.0, 1.0, 100.0), (1.0, 2.0, 0.0)):
+        with pytest.raises(ValueError, match="time_level_of_band"):
+            sel.timeLevelOfBand(*bad)
