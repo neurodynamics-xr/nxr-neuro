@@ -13,7 +13,8 @@
 // These two steps are the RULES of the maker `select.dyadic_surface` (select_nodes.cpp: rule subject / group / transfer), no longer registered under their own names. The finest tile is a
 // QUANTITY (`finest`: a tile diameter, area, wavelength or parts per hemisphere), resolved to the depth through the grid's MEASURED level diameters (spec 3.3), never a bare depth. The
 // Levi-Civita connection between neighbouring tiles is not part of the grid: it is a measurement over the product of a level with itself (`reduce`, measure levi_civita).
-//   group_tile_grid  setup   surface          -> tiles    nxr::select::groupTreeFor: each vertex takes the code of the nearest vertex of the default subject's cortex, piece by piece
+//   group_tile_grid  setup   surface          -> tiles    nxr::select::groupTreeFor: each vertex takes the code of the nearest vertex of the default subject's cortex (its surface
+//                                                         `template_surface`, default the subject's surface name), piece by piece
 //
 // The Studio's design is kept with its names (backend/src/db/surface-ladder.ts, studio/src/engine/ladder.ts: `surfaceLadder`, the levels, `tileAreas`, `tileCentres`, Weyl's law).
 // What they cannot resolve: a tile is as equal in area as the cut across its geodesic diameter allows (the level's area spread is recorded in the Studio, not here); the Levi-Civita connection between
@@ -251,7 +252,7 @@ StepSpec tile_grid_step() {
 }
 
 // ── group_tile_grid ─────────────────────────────────────────────────────────────────────────────────────────────
-struct GroupGridState { std::string surface; };
+struct GroupGridState { std::string surface, template_surface; };   // template_surface: the template's surface by name (empty: the subject's surface name)
 
 StepSpec group_tile_grid_step() {
   StepSpec s;
@@ -259,11 +260,11 @@ StepSpec group_tile_grid_step() {
   s.kind = "setup";
   s.inputs = {"surface"};
   s.outputs = {"tiles"};
-  s.parameters = Json::object();
+  s.parameters = Json{{"template_surface", nullptr}};
   s.matches = "nxr geom.trees Template.tree_for (D127/D128): the subject's vertices on the group tree through the registered sphere";
   s.description =
-      "A subject's vertices on the dataset's GROUP tree: each vertex takes the code of the nearest vertex of the default subject's primary cortex on the registered sphere (`<surface>_sphere` of both), "
-      "hemisphere (piece) by piece, in the default subject's group ladder: the leaves of the group tree at depth D are the SAME tiles in every subject, and what is measured on them adds cell for cell "
+      "A subject's vertices on the dataset's GROUP tree: each vertex takes the code of the nearest vertex of the default subject's primary cortex on the registered sphere (`<surface>_sphere` of the subject, `<template_surface>_sphere` of the "
+      "template; template_surface: the template's surface by name, null: the subject's surface name), hemisphere (piece) by piece, in the default subject's group ladder: the leaves of the group tree at depth D are the SAME tiles in every subject, and what is measured on them adds cell for cell "
       "across subjects. The grid keeps the template's codes (a tile no vertex reaches is an empty member) and its level dictionaries; level l is the finest code >> (finest - l).";
   s.traits = node_traits(TimeBehaviour::pointwise, Precision::float64, OutputPrecision::float64, "runs once on the surface and the registered spheres: double");
   s.plan = [](const Values& ins, const Json&, const PlanContext&) {
@@ -274,20 +275,24 @@ StepSpec group_tile_grid_step() {
     v.facts["names"] = Json{{"tiles", "tiles transfer"}};                    // its own name, `<surface> tiles transfer`: the subject's own grid `<surface> tiles` and the transferred one coexist
     return Values{{"tiles", v}};
   };
-  s.prepare = [](const Values& ins, const Json&, ExecContext& ctx) {
+  s.prepare = [](const Values& ins, const Json& p, ExecContext& ctx) {
     need(ctx.bound.subject_kind() != "template", "the default subject's group tree is its own ladder (`run tiles`, made by `dataset create`)");
     GroupGridState st;
     st.surface = nxr::io::text(*ins.at("surface").row, "name");
+    if (p.contains("template_surface") && !p["template_surface"].is_null()) {
+      need(p["template_surface"].is_string() && !p["template_surface"].get<std::string>().empty(), "select.dyadic_surface: template_surface names the template's surface (a name), not " + p["template_surface"].dump());
+      st.template_surface = p["template_surface"].get<std::string>();
+    }
     return std::any(std::move(st));
   };
   s.run = [](const std::any& state, const Arrays&, ExecContext& ctx) {
     const GroupGridState& st = std::any_cast<const GroupGridState&>(state);
     const SurfaceInput S = ctx.bound.surface(st.surface, true);
     const int nV = static_cast<int>(S.n_vertices()), nF = static_cast<int>(S.n_faces());
-    const GroupTemplate T = ctx.bound.group_template(st.surface);
+    const GroupTemplate T = ctx.bound.group_template(st.surface, st.template_surface);
     std::string unit = ctx.bound.coordinate_unit(S.id);
     if (unit.empty()) unit = "m";
-    if (ctx.say) ctx.say(Json{{"stage", "group tiles"}, {"surface", st.surface}, {"template", T.subject}, {"finest", T.finest}});
+    if (ctx.say) ctx.say(Json{{"stage", "group tiles"}, {"surface", st.surface}, {"template", T.subject}, {"template_surface", T.surface}, {"finest", T.finest}});
     // the template's grid (its codes at its finest level) carried through the registered spheres: compute's `transfer`, which also gives the sphere match's median and maximum chord
     const nxr::selection::Selection from = nxr::selection::dyadic_grid(T.codes, T.finest, T.slots);
     nxr::select::Surface surf;
@@ -313,14 +318,14 @@ StepSpec group_tile_grid_step() {
       const std::int64_t nodes = static_cast<std::int64_t>(T.slots) << l;
       const std::vector<double> w = tile_areas(node, static_cast<int>(nodes), area);
       levels.push_back(Json{{"name", st.surface + " group tiles L" + std::to_string(l)}, {"tiles", nodes}, {"dictionary_id", T.level_dictionary_ids.at(static_cast<std::size_t>(l))},
-                            {"params", Json{{"tree", "group"}, {"level", l}, {"tiles", nodes}, {"finest", finest}}},
+                            {"params", Json{{"tree", "group"}, {"level", l}, {"tiles", nodes}, {"finest", finest}, {"template_surface", T.surface}}},   // the template's surface: roll_up reads it (group_template_surface)
                             {"description", "level " + std::to_string(l) + " of the GROUP tree: the default subject's tile of the nearest vertex on the registered sphere, tile code h 2^" + std::to_string(l) + " + t"},
                             {"arrays", Json::array({array_f64("w", {nodes}, w)})}});
       per_level.push_back(node);
     }
     Json describe = Json{{"description", "this subject's vertices on the dataset's GROUP tree (the default subject's tiles, through the registered sphere); member L<k> codes h 2^k + t"}, {"unit", "m"},
                          {"dictionary_id", T.ladder_dictionary_id},
-                         {"params", Json{{"tree", "group"}, {"template", T.subject}, {"finest", finest}, {"sphere_match_median", med}, {"sphere_match_max", mx},
+                         {"params", Json{{"tree", "group"}, {"template", T.subject}, {"template_surface", T.surface}, {"finest", finest}, {"sphere_match_median", med}, {"sphere_match_max", mx},
                                          {"grid", Json{{"kind", "dyadic"}, {"depth", finest}, {"slots", T.slots}, {"pieces", pieces}, {"finest", finest}}}}},   // the hierarchy is a rule (closed form), never parent arrays
                          {"levels", levels}};
     Arrays out;

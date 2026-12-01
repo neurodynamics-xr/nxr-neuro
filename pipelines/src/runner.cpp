@@ -7,6 +7,7 @@
 #include "nxr/pipelines/runner.h"
 
 #include "nxr/bst/projectors.h"
+#include "nxr/pipelines/group_template.h"
 #include "nxr/pipelines/input.h"
 #include "nxr/bst/session.h"
 
@@ -2380,13 +2381,13 @@ std::vector<Json> run_group(nxr::io::DatasetWriter& group_ds, nxr::io::SubjectWr
       if (v0.cls != "measurement") continue;
       const std::string member_over = v0.facts["over"].value("selection", std::string());
       const nxr::io::task::Subject tpl = nxr::io::task::Subject::of(group_sub);
-      // a level of the GROUP TREE carried onto the member (`select_dyadic_surface` rule transfer: params tree group, level k) is the same level of the template's own group tree on its surface of
-      // the same name; any other selection is the template's of the same name
+      // a level of the GROUP TREE carried onto the member (`select_dyadic_surface` rule transfer: params tree group, level k) is the same level of the template's own group tree on the template's
+      // surface the transfer was carried from (its recorded `template_surface`; a grid stored before it: the member's surface name); any other selection is the template's of the same name
       std::optional<nxr::io::task::Node> node;
       const Json mp = Json::parse(nxr::io::opt_text(*v0.row, "params_json").value_or("{}"), nullptr, false);
       std::string what = "no selection named '" + member_over + "'";
       if (mp.is_object() && mp.value("tree", std::string()) == "group" && mp.contains("level") && mp["level"].is_number_integer() && !v0.manifolds.empty() && v0.manifold_facts.contains(v0.manifolds[0])) {
-        const std::string surface = v0.manifold_facts[v0.manifolds[0]].value("name", std::string());
+        const std::string surface = group_template_surface(mp, v0.manifold_facts[v0.manifolds[0]].value("name", std::string()));
         nxr::io::task::Want sw{.cls = nxr::io::task::Cls::manifold};
         sw.name = surface;
         if (const auto m = tpl.find(sw)) {

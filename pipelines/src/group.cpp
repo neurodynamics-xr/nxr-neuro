@@ -38,7 +38,12 @@ std::optional<SurfaceInput> sphere_of(SubjectWriter& sub, const std::string& sur
 }  // namespace
 
 // the default subject's group tree as the subject `sub` is carried onto it (the node `select.dyadic_surface` rule transfer reads it through the runner: Bound::group_template)
-GroupTemplate read_group_template(DatasetWriter& ds, SubjectWriter& sub, const std::string& sname) {
+std::string group_template_surface(const Json& grid_params, const std::string& surface_name) {
+  const std::string named = grid_params.is_object() && grid_params.contains("template_surface") && grid_params["template_surface"].is_string() ? grid_params["template_surface"].get<std::string>() : std::string();
+  return named.empty() ? surface_name : named;
+}
+
+GroupTemplate read_group_template(DatasetWriter& ds, SubjectWriter& sub, const std::string& sname, const std::string& template_surface) {
   // format 56: a subject package carries nothing of the template; the dataset's template is opened READ ONLY through the catalogue (the package's folder lies in the dataset's)
   std::unique_ptr<DatasetWriter> template_package;
   DatasetWriter* tds = &ds;
@@ -53,10 +58,17 @@ GroupTemplate read_group_template(DatasetWriter& ds, SubjectWriter& sub, const s
   const SurfaceInput S = read_surface(sub, sname, true);
   const int nV = static_cast<int>(S.n_vertices());
   SubjectWriter tsub = SubjectWriter::open(*tds, text(*tpl, "name"));
-  // the template's surface of the SAME name as the subject's (the caller's --surface): a template holds several surfaces (at least the surface and its registered sphere), so none is picked for the caller
+  // the template's surface the caller names (--template-surface), else the one of the SAME name as the subject's (--surface): a template holds several surfaces (at least the surface and its
+  // registered sphere), so none is picked for the caller. A subject's cortex and the template's may be named differently (`cortex_pial_low` and `cortex_pial`)
+  const std::string tname = template_surface.empty() ? sname : template_surface;
   std::optional<SurfaceInput> Tfound;
-  try { Tfound = read_surface(tsub, sname, true); }
-  catch (const Error& e) { if (e.code() == code::no_such_row) missing(text(*tpl, "name") + ": no surface '" + sname + "' (the group tree is carried from the template's surface of the same name)"); throw; }
+  try { Tfound = read_surface(tsub, tname, true); }
+  catch (const Error& e) {
+    if (e.code() == code::no_such_row)
+      missing(text(*tpl, "name") + ": no surface '" + tname + "' (the group tree is carried from the template's surface " +
+              (template_surface.empty() ? "of the same name as the subject's; name another with template_surface" : std::string("named by template_surface")) + ")");
+    throw;
+  }
   const SurfaceInput T = std::move(*Tfound);
   const auto tsphere = sphere_of(tsub, T.name), ssphere = sphere_of(sub, sname);
   if (!tsphere) missing(text(*tpl, "name") + ": no registered sphere (" + T.name + "_sphere)");

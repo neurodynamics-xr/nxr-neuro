@@ -13,6 +13,7 @@ Examples:
 nxr-neuro run select_dyadic_surface --dataset <folder> --subject sub-01 --surface cortex --rule subject --finest "20 mm"
 nxr-neuro run select_dyadic_surface --dataset <folder> --subject @default_subject --surface cortex_pial --rule group --finest "10 mm"
 nxr-neuro run select_dyadic_surface --dataset <folder> --subject sub-01 --surface cortex --rule transfer
+nxr-neuro run select_dyadic_surface --dataset <folder> --subject sub-01 --surface cortex_pial_low --rule transfer --template-surface cortex_pial
 ```
 
 ## Inputs
@@ -32,13 +33,14 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | `finest` | `--finest` | none | mm |  | the finest tile as a quantity: a tile diameter (20 mm), a tile area (area 400 mm2), a wavelength (wavelength 40 mm) or parts per hemisphere (parts 256); the depth is resolved from it; null: the finest every piece reaches; rule transfer takes the template's |
 | `resolution` | `--resolution` | `fsaverage5` | - |  | rule group: the template's resolution, recorded in the atlas definitions |
 | `atlas_finest` | `--atlas-finest` | none | mm |  | rule group: the finest tile of the dataset's atlases as a quantity (the grid must reach it); null: the grid's finest |
+| `template_surface` | `--template-surface` | none | - |  | rule transfer: the template's surface the group tree is carried from, by name (its `<name>_sphere` and `<name> tiles`); null: the template's surface of the subject's surface name; other rules take none |
 | `frame_rate` | `--frame-rate` | `36 frames/cycle` | frames/cycle |  | rule group: the default frame density recorded in the atlas definitions (frames per cycle of the band's centre; the origin of frames is a parameter of `select_time_grid`) |
 
 ## The chain of nodes
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`select.dyadic_surface`](../nodes.md) | surface=surface | rule=$rule, finest=$finest, resolution=$resolution, atlas_finest=$atlas_finest, frame_rate=$frame_rate | grid |
+| before | [`select.dyadic_surface`](../nodes.md) | surface=surface | rule=$rule, finest=$finest, resolution=$resolution, atlas_finest=$atlas_finest, frame_rate=$frame_rate, template_surface=$template_surface | grid |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 
@@ -59,7 +61,9 @@ is resolved from it, and the run records the stated quantity, its chart, the res
   rule subject   the surface's own tiles (tree subject)
   rule group     the default subject's tiles as the dataset's GROUP TREE, with the atlas definitions (the atlas leaf, the resolution, the default bands, the default trajectory scales)
   rule transfer  the subject's vertices on the group tree through the registered spheres, keeping the template's codes (a tile no vertex reaches is an empty member), stored as `<surface> tiles transfer`
-                 beside the subject's own `<surface> tiles`
+                 beside the subject's own `<surface> tiles`. The template's surface is `template_surface` (its sphere `<template_surface>_sphere`, its group tree `<template_surface> tiles`), by
+                 default the subject's surface name: a subject's cortex and the template's may be named differently (`cortex_pial_low` and `cortex_pial`). The grid records it (`template_surface`),
+                 and `roll_up` finds the template's group tree on that surface
 
 Per level the stored attributes are {area_m2, diameter_mm, weyl_band_per_m2}. The Levi-Civita connection between neighbouring tiles is NOT part of the grid: it is a measurement over the product of a level with itself,
 made by `measure` with the measure `levi_civita` over `select_product`.
@@ -69,5 +73,6 @@ What it cannot resolve: a tile is as equal in area as the cut across the geodesi
   nxr-neuro run select_dyadic_surface --dataset <folder> --subject sub-01 --surface cortex --rule subject --finest "20 mm"
   nxr-neuro run select_dyadic_surface --dataset <folder> --subject @default_subject --surface cortex_pial --rule group --finest "10 mm"
   nxr-neuro run select_dyadic_surface --dataset <folder> --subject sub-01 --surface cortex --rule transfer
+  nxr-neuro run select_dyadic_surface --dataset <folder> --subject sub-01 --surface cortex_pial_low --rule transfer --template-surface cortex_pial
 ```
 

@@ -30,7 +30,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 |---|---|---|---|---|---|
 | `rule` | `--rule` | `frequency` | - | frequency, eigenvalue, wavelength, parts, levels | frequency \| eigenvalue \| wavelength \| parts \| levels |
 | `surface` | `--surface` | none | - |  | rules parts, levels: the surface whose dyadic grid gives the levels |
-| `grid` | `--grid` | `{surface} tiles` | - |  | rules parts, levels: the surface's dyadic grid by name (a subject carried onto a group tree holds `{surface} group tiles`) |
+| `grid` | `--grid` | none | - |  | rules parts, levels: the surface's dyadic grid by name, required for those rules (`{surface} tiles`; a subject carried onto a group tree holds `{surface} group tiles`); other rules take none |
 | `bands` | `--bands` | none | Hz |  | the bands as quantities, each half open [lo, hi): Hz (chart linear or log10) for rule frequency, 1/m2 for rule eigenvalue, mm for rule wavelength, "parts N" for rule parts; no default band set (rule levels takes none), e.g. --bands '["8-12 Hz"]' |
 | `names` | `--names` | none | - |  | one name per band, in the order of the bands; none: each band named by its quantity as written |
 | `name` | `--name` | `{rule} bands` | - |  | the band set's name |
@@ -62,7 +62,7 @@ through its `bands` edge, never re-making it from parameters.
   rule parts       a dyadic grid's levels by parts per hemisphere (`--bands '["parts 16"]'`), each level's Weyl band (needs the grid)
   rule levels      every level of a dyadic grid, each level's Weyl band (needs the grid; was `spatial_bands`)
 
-The grid of the rules parts and levels is the surface's grid by name (`--grid`, default `<surface> tiles`; a subject carried onto a group tree holds `<surface> group tiles`).
+The grid of the rules parts and levels is the surface's grid by name (`--grid`, required for those rules: `<surface> tiles`; a subject carried onto a group tree holds `<surface> group tiles`).
 
 The band's span is half open [lo, hi); the code is the band's position in the list, the lookup carries {name, lo, hi, unit, chart}. A transform's bins are NOT a line made here: the Frequency line is the dataset's own
 (nxr `convert.frequency`, 0.5 Hz steps to 500 Hz), and a transform's output carries its made line as a factor.

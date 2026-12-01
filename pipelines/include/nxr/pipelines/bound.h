@@ -99,7 +99,7 @@ class Bound {
   std::string coordinate_system_key(const std::string& manifold_id) const;        // the NAME of a manifold's coordinate system ("scs"; empty when it records none): a surface made from it lies in the same one
   std::vector<std::uint8_t> medial_wall(const SurfaceInput& surface) const;
   nxr::io::Json medial_wall_record(const SurfaceInput& surface) const;          // the medial wall's selection on it (input.h medial_wall_record): {labelling, member, id, entry, code}      // a surface's medial wall [nV] (1 on it) from its stored Desikan-Killiany atlas; refused by name without one
-  GroupTemplate group_template(const std::string& surface_name) const;           // the default subject's group ladder, sphere and surface, with this subject's registered sphere (group.h)
+  GroupTemplate group_template(const std::string& surface_name, const std::string& template_surface) const;   // the default subject's group ladder, sphere and surface `template_surface`, with this subject's registered sphere of `surface_name` (group.h)
   internal::GluedDomain glued_domain(const SurfaceInput& surface) const;
   StoredCrossSpectrum cross_spectrum(const std::string& name) const;
   CrossSpectrumWindows cross_spectrum_windows(const std::string& name) const;       // an analytic series on time tiles, by its band's name (as stored)
