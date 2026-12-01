@@ -8,7 +8,7 @@
 #   rule parts       a dyadic grid's levels by parts per hemisphere (`--bands '["parts 16"]'`), each level's Weyl band (needs the grid)
 #   rule levels      every level of a dyadic grid, each level's Weyl band (needs the grid; was `spatial_bands`)
 #
-# The grid of the rules parts and levels is the surface's grid by name (`--grid`, default `<surface> tiles`; a subject carried onto a group tree holds `<surface> group tiles`).
+# The grid of the rules parts and levels is the surface's grid by name (`--grid`, required for those rules: `<surface> tiles`; a subject carried onto a group tree holds `<surface> group tiles`).
 #
 # The band's span is half open [lo, hi); the code is the band's position in the list, the lookup carries {name, lo, hi, unit, chart}. A transform's bins are NOT a line made here: the Frequency line is the dataset's own
 # (nxr `convert.frequency`, 0.5 Hz steps to 500 Hz), and a transform's output carries its made line as a factor.
@@ -28,7 +28,7 @@ inputs:
 parameters:
   rule: {default: frequency, meaning: "frequency | eigenvalue | wavelength | parts | levels", unit: "-", choices: [frequency, eigenvalue, wavelength, parts, levels]}
   surface: {default: null, meaning: "rules parts, levels: the surface whose dyadic grid gives the levels", unit: "-"}
-  grid: {default: "{surface} tiles", meaning: "rules parts, levels: the surface's dyadic grid by name (a subject carried onto a group tree holds `{surface} group tiles`)", unit: "-"}
+  grid: {default: null, meaning: "rules parts, levels: the surface's dyadic grid by name, required for those rules (`{surface} tiles`; a subject carried onto a group tree holds `{surface} group tiles`); other rules take none", unit: "-"}
   bands: {default: null, meaning: "the bands as quantities, each half open [lo, hi): Hz (chart linear or log10) for rule frequency, 1/m2 for rule eigenvalue, mm for rule wavelength, \"parts N\" for rule parts; no default band set (rule levels takes none), e.g. --bands '[\"8-12 Hz\"]'", unit: Hz, chart: linear}
   names: {default: null, meaning: "one name per band, in the order of the bands; none: each band named by its quantity as written", unit: "-"}
   name: {default: "{rule} bands", meaning: "the band set's name", unit: "-"}
