@@ -681,7 +681,20 @@ CommandResult add_operator(const AddOperatorRequest& rq, const Progress& progres
     };
     const End fe = transition ? End{std::nullopt, 4} : end_of(rq.from_selection, from, "--from-selection");
     const End te = transition ? End{std::nullopt, 3} : end_of(rq.to_selection, to, "--to-selection");
-    const std::int64_t rows = transition ? 3 : te.second * (rq.to_value_type == std::optional<std::string>("vector3") ? 3 : 1);
+    std::int64_t rows = transition ? 3 : te.second * (rq.to_value_type == std::optional<std::string>("vector3") ? 3 : 1);
+    if (rq.to_cell && *rq.to_cell != "0") {      // rows on the to manifold's cells of several ranks, in rank order (a mixed form a column: 0-forms, 1-forms, 2-forms)
+      if (transition || rq.to_selection || rq.to_value_type) throw Refused("--to-cell " + *rq.to_cell + ": rows on a manifold's cells; leave out --to-selection and --to-value-type");
+      rows = 0;
+      std::string prev;
+      for (std::size_t a = 0; a <= rq.to_cell->size();) {
+        const std::size_t b = std::min(rq.to_cell->find('+', a), rq.to_cell->size());
+        const std::string c = rq.to_cell->substr(a, b - a);
+        if (!prev.empty() && c <= prev) throw Refused("--to-cell " + *rq.to_cell + ": ranks in increasing order, joined by + (0+1+2)");
+        const std::int64_t n = cell_count(to, c);
+        if (n < 0) throw Refused("--to-cell " + *rq.to_cell + ": '" + to.name + "' states no count of its rank-" + c + " cells");
+        rows += n; prev = c; a = b + 1;
+      }
+    }
     const std::int64_t cols = transition ? 4 : fe.second * (rq.from_value_type == std::optional<std::string>("vector3") ? 3 : 1);
     OperatorOut o;
     o.name = rq.name;
@@ -707,6 +720,7 @@ CommandResult add_operator(const AddOperatorRequest& rq, const Progress& progres
     if (rq.from_value_type) o.from_value_type = *rq.from_value_type;
     if (rq.to_value_type) o.to_value_type = *rq.to_value_type;
     if (rq.acquisition) o.acquisition = *rq.acquisition;
+    if (rq.to_cell && *rq.to_cell != "0") o.to_cell = *rq.to_cell;
     if (rq.inverts) {   // a kernel of its forward model (the pair D106): the forward maps the kernel's ends swapped
       const auto g = ts.by_id_or_name(Cls::operator_, *rq.inverts);
       if (!g) throw Error(code::no_such_row, "the subject holds no operator named '" + *rq.inverts + "' (--inverts)");

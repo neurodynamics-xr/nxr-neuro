@@ -95,7 +95,7 @@ COMMANDS: list[tuple[str, str, str, str]] = [
     ("add", "selection", "", "by dataset* description entries indices manifold* members name* of_field producer replace! spans subject* type* weights"),
     ("add", "statistic", "", "append! axes+ begin! by commit! dataset* declare description dtype measure method name of_field partition producer region replace! shape subject unit value_type values write"),
     ("add", "measurements", "", "append! begin! by commit! dataset* declare+ dtype field measure+ producer region replace! rows_on selection shape subject unit values write"),
-    ("add", "operator", "", "acquisition by data dataset* description from_coordinate_system from_manifold* from_selection from_value_type indices indptr inverts kind layout method name* params producer replace! subject* to_coordinate_system to_manifold to_selection to_value_type values"),
+    ("add", "operator", "", "acquisition by data dataset* description from_coordinate_system from_manifold* from_selection from_value_type indices indptr inverts kind layout method name* params producer replace! subject* to_cell to_coordinate_system to_manifold to_selection to_value_type values"),
     ("add", "points", "", "by coordinate_system dataset* description name* positions* replace! subject*"),
     ("add", "fibres", "", "by comment dataset* name* origin points* points_per_fibre producer source subject*"),
     ("add", "line", "", "by coordinates dataset* dimension kinds n name* origin replace! spacing subject* unit*"),

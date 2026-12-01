@@ -335,6 +335,9 @@ struct AddOperatorRequest {
   // x y z a source: [3 V x channels]); `acquisition` the acquisition it belongs to (by label, made when new); `inverts` the operator it is the regularized
   // inverse of (a kernel of its forward model)
   std::optional<std::string> to_selection, from_value_type, to_value_type, acquisition, inverts;
+  // `to_cell`: the CELLS of the to manifold its rows are, ranks joined by + in rank order ("0+1+2": vertices, then edges, then faces; an eigensolve's mixed forms,
+  // as `eigenmodes` stores them); default "0" (its vertices)
+  std::optional<std::string> to_cell;
   std::optional<std::string> producer;     // JSON text: what the maker says of how it was made, added to the producer record
   bool replace = false;
  

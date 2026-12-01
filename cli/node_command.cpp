@@ -326,6 +326,7 @@ int add_node_main(const std::vector<std::string>& argv) {
     rq.to_value_type = a.maybe("--to-value-type");
     rq.acquisition = a.maybe("--acquisition");
     rq.inverts = a.maybe("--inverts");
+    rq.to_cell = a.maybe("--to-cell");
     r = call(prog, [&] { return task::add_operator(rq, progress()); });
   } else if (what == "points") {
     const Args a = parse(prog, rest, {"--by", "--dataset", "--subject", "--name", "--positions", "--coordinate-system", "--description"}, {"--replace"}, {"--dataset", "--subject", "--name", "--positions"});

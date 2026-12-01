@@ -491,6 +491,7 @@ inline task::CommandResult command(const std::string& verb, const std::string& n
     q.to_value_type = o.maybe("to_value_type");
     q.acquisition = o.maybe("acquisition");
     q.inverts = o.maybe("inverts");
+    q.to_cell = o.maybe("to_cell");
     q.replace = o.flag("replace");
     q.by = o.maybe("by");
     q.created_by = created_by;

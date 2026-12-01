@@ -130,10 +130,22 @@ ng::NodeSpec chunk_spectra() {
     GatherState& s = std::any_cast<GatherState&>(state);
     const ng::Block& b = in.at("spectrum");
     if (b.width != pr.bins || !b.complex()) ng::refuse(std::string(kGather) + ": a block's spectrum holds " + std::to_string(b.width) + " bins, not " + std::to_string(pr.bins));
-    if (s.rows < 0) s.rows = b.rows;
+    if (s.rows < 0) {
+      s.rows = b.rows;
+      // THE WHOLE RUN'S VALUES RESERVED ONCE (2026-11-30): the blocks of the span (its samples over the first block's), each bins x rows x 2 floats. Grown by push_back,
+      // a whole night's 22 GB took up to twice its size in capacity and three times while it moved (a 95 GB peak for 22 GB stored)
+      if (at.end != std::numeric_limits<std::int64_t>::max() && at.n > 0 && at.end > at.origin) {
+        const std::int64_t blocks = (at.end - at.origin + at.n - 1) / at.n;
+        s.values.reserve(static_cast<std::size_t>(blocks * pr.bins * b.rows * 2));
+        s.firsts.reserve(static_cast<std::size_t>(blocks)); s.owns.reserve(static_cast<std::size_t>(blocks));
+      }
+    }
     if (b.rows != s.rows) ng::refuse(std::string(kGather) + ": the blocks' spectra have different rows");
-    for (std::int64_t k = 0; k < b.width; ++k)                                            // bin-major then row
-      for (std::int64_t r = 0; r < b.rows; ++r) { s.values.push_back(b.re[static_cast<std::size_t>(r * b.width + k)]); s.values.push_back(b.im[static_cast<std::size_t>(r * b.width + k)]); }
+    const std::size_t at0 = s.values.size();                                               // bin-major then row, (re, im) a value
+    s.values.resize(at0 + static_cast<std::size_t>(b.width * b.rows * 2));
+    float* out = s.values.data() + at0;
+    for (std::int64_t k = 0; k < b.width; ++k)
+      for (std::int64_t r = 0; r < b.rows; ++r, out += 2) { out[0] = b.re[static_cast<std::size_t>(r * b.width + k)]; out[1] = b.im[static_cast<std::size_t>(r * b.width + k)]; }
     s.firsts.push_back(at.first); s.owns.push_back(at.n);
     return std::make_pair(ng::Blocks{}, std::move(state));
   };
