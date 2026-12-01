@@ -2,12 +2,15 @@
 // cap and a stray wall vertex; equal and unequal meshes) — the faces, the kept vertices and the bridge's positions identical, the bridge's statistics, and
 // a Field carried onto the glued surface as the Studio carries it (a bridge vertex: the inverse-distance blend of its 3 nearest cut wall vertices, in
 // float32 as the Studio accumulates). The reference keeps the stray wall vertex as cortex (it cuts only the largest wall piece); nxr's glue removes exactly
-// the wall, so the parity is checked with the stray vertex off the wall (the cap alone: its exact cut is one simple loop, where both agree), and the golden's
-// own wall (two pieces) is refused. Then the exact cut: every vertex off the wall kept, every wall vertex removed; a cortex vertex whose faces all touch the
-// wall (a pinch in the rim: the spike u -> v -> u) kept and stitched; a wall enclosing cortex refused; and the refusals (no wall, not two pieces).
+// the wall, so the parity is checked with the stray vertex off the wall (the cap alone: its exact cut is one simple loop, where both agree, and no corridor is
+// made: bit for bit), and the golden's own wall (two pieces) is glued with a corridor joining the stray vertex's rim to the cap's: every vertex off the wall
+// kept, the stray vertex not. Then the exact cut: every vertex off the wall kept, every wall vertex removed; a cortex vertex whose faces all touch the wall (a
+// pinch in the rim: the spike u -> v -> u) kept and stitched; a wall in two pieces of several vertices each joined into one hole; a wall enclosing cortex
+// refused; and the refusals (no wall, not two pieces).
 #include "nxr/geometry/surface_maps.h"
 #include "golden_io.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <stdexcept>
 static const std::string kDir = NXR_TEST_GOLDEN_DIR;
@@ -35,12 +38,24 @@ int main() {
     const auto wantK = flat<std::int32_t>(g.mat("out_keep"));
     const Eigen::MatrixXd br = g.mat("bridge");
     const auto carried = flat<double>(g.mat("carried"));
-    // the golden's wall is the cap and a stray vertex the reference kept: refused here (two pieces); the parity runs on the cap alone
-    std::string twoPieces;
-    try { nxr::geometry::glue::glueMesh(P, F, goldenWall); } catch (const std::runtime_error& e) { twoPieces = e.what(); }
-    EXPECT(twoPieces.find("2 pieces") != std::string::npos, "case " << c << ": a wall of two pieces refused, naming them (" << twoPieces << ")");
+    // the golden's wall is the cap and a stray vertex the reference kept: glued here, a corridor of cortex faces joining the stray vertex's rim to the cap's, every
+    // vertex off the wall kept and the stray vertex not; the parity runs on the cap alone
     std::vector<std::uint8_t> W = goldenWall;
     for (std::int32_t k : wantK) if (k >= 0 && W[static_cast<size_t>(k)]) W[static_cast<size_t>(k)] = 0;
+    {
+      std::string why;
+      nxr::geometry::glue::Glued two;
+      try { two = nxr::geometry::glue::glueMesh(P, F, goldenWall); } catch (const std::runtime_error& e) { why = e.what(); }
+      EXPECT(why.empty(), "case " << c << ": the golden's wall of two pieces (the cap and a stray vertex) glued (" << why << ")");
+      std::vector<std::int32_t> offWall; for (size_t v = 0; v < goldenWall.size(); ++v) if (!goldenWall[v]) offWall.push_back(static_cast<std::int32_t>(v));
+      std::vector<std::int32_t> kept; for (std::int32_t k : two.keep) if (k >= 0) kept.push_back(k);
+      std::size_t strays = 0; bool strayKept = false;
+      for (size_t v = 0; v < goldenWall.size(); ++v) if (goldenWall[v] && !W[v]) { ++strays; strayKept = strayKept || std::find(kept.begin(), kept.end(), static_cast<std::int32_t>(v)) != kept.end(); }
+      EXPECT(why.empty() && kept == offWall, "case " << c << ": two pieces: every vertex off the wall kept, ascending, and nothing else");
+      EXPECT(strays > 0 && !strayKept, "case " << c << ": the stray wall vertex is not kept");
+      EXPECT(why.empty() && two.corridorFaces[0] + two.corridorFaces[1] > 0, "case " << c << ": a corridor of cortex faces recorded");
+      std::cout << "  case " << c << ": the golden's wall (" << strays << " stray wall vertices, one a hemisphere): glued, corridors of " << two.corridorFaces[0] << " + " << two.corridorFaces[1] << " faces\n";
+    }
     const nxr::geometry::glue::Glued out = nxr::geometry::glue::glueMesh(P, F, W);
     EXPECT(out.faces == wantF, "case " << c << ": faces differ (" << out.faces.size() / 3 << " vs " << wantF.size() / 3 << ")");
     EXPECT(out.keep == wantK, "case " << c << ": kept vertices differ");
@@ -50,6 +65,7 @@ int main() {
     double dp = out.positions.size() == wantP.size() ? 0 : 1e9;
     if (dp == 0) for (size_t i = 0; i < wantP.size(); ++i) dp = std::max(dp, std::abs(out.positions[i] - wantP[i]));
     EXPECT(dp == 0, "case " << c << ": positions differ by " << dp);
+    EXPECT(out.corridorFaces[0] == 0 && out.corridorFaces[1] == 0, "case " << c << ": a cut of one walk makes no corridor");
     EXPECT(out.bridge.vertices == static_cast<std::int64_t>(br(0, 0)) && out.bridge.rings == static_cast<std::int64_t>(br(0, 1)), "case " << c << ": bridge size");
     EXPECT(std::abs(out.bridge.area - br(0, 2)) < 1e-15 * br(0, 2) && std::abs(out.bridge.longestEdge - br(0, 3)) < 1e-15 * br(0, 3), "case " << c << ": bridge area / longest edge");
     // the sources: f(v) = v + 1 carried as the Studio's gather does (float32: a weight 1 is copied; otherwise each term accumulated in float32)
@@ -121,7 +137,44 @@ int main() {
     }
     std::cout << "  a cortex vertex enclosed by the wall: " << lone.substr(0, 240) << "\n  an island of cortex in the wall: " << island.substr(0, 240) << "\n";
     EXPECT(lone.find("1 cortex vertices enclosed by the wall") != std::string::npos, "a cortex vertex enclosed by the wall: refused, naming it");
-    EXPECT(island.find("2 rim loops") != std::string::npos, "an island of cortex in the wall: refused, naming the rim loops");
+    EXPECT(island.find("cortex enclosed by the wall: 2 rim walks") != std::string::npos, "an island of cortex in the wall: refused, naming the rim walks");
+    // a wall in TWO PIECES of several vertices each: the cap, and in each hemisphere a second patch (a cortex vertex far from the cap and its neighbours) -> one hole a hemisphere, a sphere
+    std::vector<std::uint8_t> twoPieces = lastW;
+    std::vector<std::uint8_t> nearWall(n, 0);
+    for (std::size_t v = 0; v < n; ++v) if (lastW[v]) for (std::int32_t x : neighbours[v]) nearWall[static_cast<size_t>(x)] = 1;
+    std::vector<int> pieceOf(n, -1);                                                 // the golden's two hemispheres (two ellipsoids, unequal in the last case): connected pieces
+    int pieces = 0;
+    for (std::size_t s0 = 0; s0 < n; ++s0) {
+      if (pieceOf[s0] >= 0) continue;
+      std::vector<std::size_t> stack{s0}; pieceOf[s0] = pieces;
+      while (!stack.empty()) { const std::size_t v = stack.back(); stack.pop_back(); for (std::int32_t x : neighbours[v]) if (pieceOf[static_cast<size_t>(x)] < 0) { pieceOf[static_cast<size_t>(x)] = pieces; stack.push_back(static_cast<size_t>(x)); } }
+      ++pieces;
+    }
+    std::size_t patches = 0;
+    for (int half = 0; half < pieces; ++half) {                                      // in each, the cortex vertex farthest from its cap (and off the cap's neighbours) and its neighbours
+      double far = -1; std::size_t pick = n;
+      std::array<double, 3> c{0, 0, 0}; std::size_t m = 0;
+      for (std::size_t v = 0; v < n; ++v) if (pieceOf[v] == half && lastW[v]) { for (int k = 0; k < 3; ++k) c[static_cast<size_t>(k)] += lastP[3 * v + static_cast<size_t>(k)]; ++m; }
+      for (auto& x : c) x /= static_cast<double>(std::max<std::size_t>(m, 1));
+      for (std::size_t v = 0; v < n; ++v) {
+        if (pieceOf[v] != half || lastW[v] || nearWall[v]) continue;
+        const double d = std::hypot(lastP[3 * v] - c[0], lastP[3 * v + 1] - c[1], lastP[3 * v + 2] - c[2]);
+        if (d > far) { far = d; pick = v; }
+      }
+      if (pick == n) continue;
+      twoPieces[pick] = 1; for (std::int32_t x : neighbours[pick]) twoPieces[static_cast<size_t>(x)] = 1;
+      ++patches;
+    }
+    std::string why;
+    nxr::geometry::glue::Glued two;
+    try { two = nxr::geometry::glue::glueMesh(lastP, lastF, twoPieces); } catch (const std::runtime_error& e) { why = e.what(); }
+    std::vector<std::int32_t> offWall; for (size_t u = 0; u < n; ++u) if (!twoPieces[u]) offWall.push_back(static_cast<std::int32_t>(u));
+    std::vector<std::int32_t> kept; for (std::int32_t k : two.keep) if (k >= 0) kept.push_back(k);
+    std::cout << "  a wall in two pieces (" << patches << " second patches): " << (why.empty() ? "glued, corridors of " + std::to_string(two.corridorFaces[0]) + " + " + std::to_string(two.corridorFaces[1]) + " faces" : why.substr(0, 240)) << "\n";
+    EXPECT(patches == 2 && why.empty(), "a wall in two pieces in each hemisphere: glued (" << why << ")");
+    EXPECT(kept == offWall, "a wall in two pieces: the kept vertices are exactly those off the wall, ascending");
+    EXPECT(why.empty() && two.corridorFaces[0] > 0 && two.corridorFaces[1] > 0, "a wall in two pieces: a corridor in each hemisphere");
+    EXPECT(why.empty() && static_cast<std::int64_t>(two.keep.size()) - two.edges + static_cast<std::int64_t>(two.faces.size() / 3) == 2, "a wall in two pieces: the glued surface is a sphere (V - E + F = 2)");
   }
   std::cout << "=== refusals ===\n";
   auto throws = [](auto&& f) { try { f(); } catch (const std::runtime_error&) { return true; } return false; };

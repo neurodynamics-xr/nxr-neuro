@@ -1038,7 +1038,10 @@ void add_select_nodes(std::vector<StepSpec>& r) {
         "connection between neighbouring tiles is a measurement over the product of a level with itself, not part of the grid.",
         [](const Json& p, const std::string& which) {
           Json q = p;
-          if (which == "subject" || which == "group") q["tree"] = which;
+          if (which == "subject" || which == "group") {
+            need(!q.contains("template_surface") || q["template_surface"].is_null(), "select.dyadic_surface: template_surface names the template's surface the rule transfer reads; rule " + which + " takes none");
+            q["tree"] = which;
+          }
           return q;
         }));
   }
