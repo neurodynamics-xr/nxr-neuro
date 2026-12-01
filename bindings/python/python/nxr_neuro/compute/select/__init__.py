@@ -2,6 +2,6 @@
 
 from .events import Bursts, Spans, crossings, detectBursts, keepSpans, mad, median, mergeSpans
 from .risefall import Fit, Stages, risefall, stagesOf
-from .levels import Level, ProductLevel, dyadicLevel, kVertexLevel, levelComplex, lineLevel, productLevel, subjectTree, vertexLevel
+from .levels import Level, ProductLevel, dyadicLevel, kVertexLevel, levelComplex, lineLevel, productLevel, subjectTree, timeLevelOfBand, vertexLevel
 
-__all__ = ["Bursts", "Fit", "Level", "ProductLevel", "dyadicLevel", "kVertexLevel", "levelComplex", "lineLevel", "productLevel", "subjectTree", "vertexLevel", "Spans", "Stages", "crossings", "detectBursts", "keepSpans", "mad", "median", "mergeSpans", "risefall", "stagesOf"]
+__all__ = ["Bursts", "Fit", "Level", "ProductLevel", "dyadicLevel", "kVertexLevel", "levelComplex", "lineLevel", "productLevel", "subjectTree", "timeLevelOfBand", "vertexLevel", "Spans", "Stages", "crossings", "detectBursts", "keepSpans", "mad", "median", "mergeSpans", "risefall", "stagesOf"]
