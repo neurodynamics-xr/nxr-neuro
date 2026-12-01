@@ -206,6 +206,7 @@ test_member_analytic_stored	integration
 test_phase_split	integration
 test_mesh_bundles	unit
 test_migrate	unit
+test_migrate_frame	unit
 test_migrate_measurement	unit
 test_monogenic	unit
 test_montage	golden
