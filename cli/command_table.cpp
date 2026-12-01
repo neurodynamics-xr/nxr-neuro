@@ -473,6 +473,13 @@ R"TBL(--transform	auto|eigen|chebyshev|exact	How the spatial band is applied: au
 --hemispheres@migrate glue	NAME	The original cortex's hemisphere labelling, by name: carried onto the glued cortex.	Structures (Brainstorm's scout atlas)	-
 --left@migrate glue	NAME	The hemisphere labelling's entry that is the left hemisphere.	Cortex L (Brainstorm's)	-
 --right@migrate glue	NAME	The hemisphere labelling's entry that is the right hemisphere.	Cortex R (Brainstorm's)	-
+--package@migrate frame	PATH	The folder of a subject package to turn in place (a template bundle outside any dataset); instead of --dataset and --subject.	none	-
+--rotation@migrate frame	MATRIX	The rotation, nine numbers row-major (p' = R p), or ras-to-scs (FreeSurfer surface RAS to SCS: x = y_ras, y = -x_ras, z = z_ras). Orthogonal with determinant +1, else refused.	required	-
+--to@migrate frame	KEY	The coordinate system the turned geometries are put in (a key of coordinate_system).	scs	-
+--system@migrate frame	NAME	A coordinate system (by name) every geometry of which turns: its positions and the vector values on its manifolds; repeat the option for several.	none	-
+--manifold@migrate frame	NAME	A manifold to turn whatever system it claims (positions stored under a wrong name: a template's fibres); repeat the option for several.	none	-
+--description@migrate frame	TEXT	What the turn is, in words; recorded in every turned item's producer (frame_turn).	none	-
+--dry-run@migrate frame		Report the positions, manifolds, fields and statistics that would turn, without changing anything.	off	-
 --name@migrate eigensolve	STEM	The stem of the stored eigensolve to convert (hodgeDirac, hodgeDirac__<surface>).	every stored eigensolve of the subject	-
 --dry-run@migrate selections		Report, per subject, the selections that would be converted to the member form, without changing anything.	off	-
 --dry-run@migrate measurements		Report, per subject, the statistics that would become measurements, the products and tilings that would be rewritten, and the conflicts, without changing anything.	off	-
@@ -876,6 +883,13 @@ alias: no
 summary: Convert a subject's stored Hodge-Dirac eigensolve of the earlier form (three operators _eigenvectors, _forms1, _forms2; a kind field; stored d0, d1 and stars) in place to the four classes: one eigenvectors operator to the intrinsic triangulation's cells 0+1+2, the kinds a labelling, d0, d1 and the stars analytic. No solve; idempotent; an unknown form refused; the replaced items moved aside.
 opts: --dataset* --subject* --name
 example: nxr-neuro migrate eigensolve --dataset D --subject sub-01 --name hodgeDirac__cortex_pial_glued
+)TBL",
+R"TBL(@ migrate frame
+old: package migrate-frame
+alias: no
+summary: Turn a subject's positions into another frame in place by a fixed rotation: the positions of the named systems' geometries and of the named manifolds (each array once), and every vector3, matrix3 (rows) and hermitian3 value on them; scalars, operators (eigensolves), selections and the registered sphere unchanged; nothing resampled or solved. The geometries are put in --to; every turned item records the turn in its producer (frame_turn). Idempotent. Back the package up first.
+opts: --dataset --subject --package --rotation* --to --system+ --manifold+ --description --dry-run
+example: nxr-neuro migrate frame --package @default_subject.nxr.zarr --rotation ras-to-scs --system fsaverage --to scs
 )TBL",
 R"TBL(@ migrate glue
 old: package migrate-glue
