@@ -880,6 +880,12 @@ selections that read it. The old `--node NAME` form (a store path, or a name) is
 if that author saved it: its `created_by`, as `add <class> --by` records it (a node added without `--by` has the program as its author). A node another author saved is refused (`invalid_argument`),
 naming its author, and nothing is deleted, so a client deletes only what it saved. Without `--by` any node is deleted, as before; `--by` without `--node` is refused.
 
+**`delete subject --node measurement:SELECTION:MEASURE`** (2026-12-01) removes one measure of a selection: its `selection_measurement` rows (every row of that measure on the
+selection, narrowed by `--of-field F` or `--of-statistic S` and `--rows-on M`) and the arrays only they name (`deleting_rows`, D164: a path a remaining row names stays). The
+selection, its members and its other measures stay. It is refused when another measurement row, not deleted, names one of their arrays (it reads it), and with `--by`
+when a row was computed by another author. The result names the rows deleted and the arrays removed (`rows`, `arrays_removed`). Python: `nn.delete.subject(node=
+"measurement:...", of_field=, of_statistic=, rows_on=)`. Why: a selection named by live results (a time product) can hold measures nothing reads; they go without it.
+
 **Jobs.** `run` and `import <what>` leave a row in the dataset's `job` table (a package's, for a file importer), written after the work in its own short unit: `kind` (`run:psd`, `import:recording`),
 `params_json` (the pipeline and its parameters as given; the import's options), `inputs_json` (the nodes a run read), `result_json` (what it stored), `requested_by` (the program), `started_utc`,
 `finished_utc`, `status` (`done`, or `failed` with the `error` message), and the subject. A run whose result was a cache hit did no work and leaves no row; a dry run and a plan refused before any

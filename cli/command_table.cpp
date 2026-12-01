@@ -269,7 +269,7 @@ R"TBL(--min-area	M2	Smallest patch kept.	none	m^2
 R"TBL(--no-small-files		Stop at the sharded layout; do not also move each subject's small files into its small-files database.	off	-
 --no-small-files@compact dataset		Stop at the sharded layout; do not also move each subject's small keys into its small-files database.	off (small files are moved)	-
 --node	PATH	Delete only this stored node of the subject, by store path, instead of the whole subject.	none (whole subject)	-
---node@delete subject	CLASS:NAME	Delete only this node of the subject instead of the whole subject, named by its class (manifold, field, selection, operator, statistic or dictionary) and its name, since names repeat across classes. What the node owns goes with it (a manifold's geometry and topology, a field's arrays, a selection's weights array, the operator a deleted field was made by when nothing else uses it); a node other nodes depend on is refused, naming them. A bare name or a store path is accepted when it names one node only.	none (the whole subject is deleted)	-
+--node@delete subject	CLASS:NAME	Delete only this node of the subject instead of the whole subject, named by its class (manifold, field, selection, operator, statistic or dictionary) and its name, since names repeat across classes. Or measurement:SELECTION:MEASURE: the selection's rows of that one measure (narrowed by --of-field, --of-statistic, --rows-on) and the arrays only they name; the selection and its other measures stay; refused when another measurement row names one of those arrays. What the node owns goes with it (a manifold's geometry and topology, a field's arrays, a selection's weights array, the operator a deleted field was made by when nothing else uses it); a node other nodes depend on is refused, naming them. A bare name or a store path is accepted when it names one node only.	none (the whole subject is deleted)	-
 --noise-cov	NAME	Name of a stored noise covariance to use (alternative to --recording)	none	-
 --normalisation	none|relative	Normalisation of the band power maps: none, or relative (each map divided by the source's total power over all bins up to Nyquist).	none	-
 --of	NAME	The stored field, or band of a map statistic, that was measured	none (required)	-
@@ -962,8 +962,8 @@ opts: --dataset* --subject*
 R"TBL(@ delete subject
 old: subject delete
 alias: refused
-summary: Delete a subject, or one of its nodes (--node CLASS:NAME), from a dataset.
-opts: --by --dataset* --node --subject*
+summary: Delete a subject, or one of its nodes (--node CLASS:NAME, or measurement:SELECTION:MEASURE), from a dataset.
+opts: --by --dataset* --node --of-field --of-statistic --rows-on --subject*
 )TBL",
 R"TBL(@ add surface
 old: surface add
@@ -1255,6 +1255,9 @@ R"TBL(--name@read operator	NAME	The stored operator to read, by name or id.	requ
 )TBL",
 R"TBL(--name@read selection	NAME	The stored selection to read, by name or id.	required	-
 --out@read selection	FILE.npy	Write its arrays as .npy files: one array to FILE itself; several (spans' start, stop and code; a measurement table's code, value, weight and members) as <stem>.<array>.npy.	none (the result only, as JSON)	-
+--of-field@delete subject	NAME	With --node measurement:SELECTION:MEASURE: only the rows of that measure measured of this field (by name or id). Not with --of-statistic.	none (the rows of every field and statistic)	-
+--of-statistic@delete subject	NAME	With --node measurement:SELECTION:MEASURE: only the rows of that measure measured of this statistic (by name or id). Not with --of-field.	none (the rows of every field and statistic)	-
+--rows-on@delete subject	NAME	With --node measurement:SELECTION:MEASURE: only the rows whose array lies on this manifold (by name or id).	none (on every manifold)	-
 --rows-on@read selection	NAME	With --measure: the manifold the measurement's rows lie on (a hemisphere, an eigen line), when the measure is stored on several (two hemispheres' arrays of one measure).	none (the one manifold it is stored on)	-
 --measure@read selection	NAME	Read the selection's measurement table of this measure (code, value, weight, members a member) instead of its array or spans.	none (its array or spans)	-
 --field@read selection	NAME	With --measure: the field the measurement is of, when several are measured over the selection.	the only field measured	-

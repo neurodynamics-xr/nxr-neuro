@@ -157,12 +157,15 @@ int subject_main(const std::vector<std::string>& argv) {
     emit_result(call(prog, [&] { return task::create_subject(rq, progress()); }).result);
     return 0;
   }
-  const Args a = parse(prog, rest, {"--dataset", "--subject", "--node", "--by"}, {}, {"--dataset", "--subject"});
+  const Args a = parse(prog, rest, {"--dataset", "--subject", "--node", "--by", "--of-field", "--of-statistic", "--rows-on"}, {}, {"--dataset", "--subject"});
   task::DeleteSubjectRequest rq;
   rq.dataset = a.get("--dataset");
   rq.subject = a.get("--subject");
   rq.node = a.maybe("--node");
   rq.by = a.maybe("--by");
+  rq.of_field = a.maybe("--of-field");
+  rq.of_statistic = a.maybe("--of-statistic");
+  rq.rows_on = a.maybe("--rows-on");
   rq.created_by = stamp();
   emit_result(call(prog, [&] { return task::delete_subject(rq); }).result);
   return 0;

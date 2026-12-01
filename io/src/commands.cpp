@@ -303,9 +303,10 @@ CommandResult show_subject(const ShowSubjectRequest& rq, const Progress& progres
 CommandResult delete_subject(const DeleteSubjectRequest& rq) {
   if (rq.node) {   // one node, named CLASS:NAME (commands_delete.cpp); a catalogue's package opens through the catalogue
     DatasetWriter ds = is_catalogue_dataset(rq.dataset) ? open_dataset(rq.dataset, rq.subject, OpenOptions{}, {}) : open_one_database(rq.dataset, "delete subject");
-    return delete_node(ds, rq.subject, *rq.node, rq.created_by, rq.by);
+    return delete_node(ds, rq.subject, *rq.node, rq.created_by, rq.by, MeasurementWhich{rq.of_field, rq.of_statistic, rq.rows_on});
   }
   if (rq.by) throw Refused("--by goes with --node: it names the author of the node to delete");
+  if (rq.of_field || rq.of_statistic || rq.rows_on) throw Refused("--of-field, --of-statistic and --rows-on go with --node measurement:SELECTION:MEASURE");
   DatasetWriter ds = open_one_database(rq.dataset, "delete subject");
   OpenSubjectOptions oo;
   oo.created_by = rq.created_by;
