@@ -126,20 +126,7 @@ int package_main(const std::vector<std::string>& argv) {
     t.description = a.maybe("--description").value_or("");
     t.by = stamp();
     t.dry_run = a.flag.count("--dry-run") > 0;
-    const auto say = [](const Json& j) { emit(j); };
-    if (const auto pkg = a.maybe("--package")) {
-      if (a.maybe("--dataset")) throw Usage(prog + ": error: name --package or --dataset, not both");
-      DatasetWriter w = open_package_writer(*pkg);
-      const auto row = w.db().one("SELECT name FROM subject");
-      if (!row) throw Usage(prog + ": error: " + *pkg + " holds no subject");
-      SubjectWriter sub = SubjectWriter::open(w, text(*row, "name"));
-      emit_result(call(prog, [&] { return migrate_frame(sub, t, say); }));
-    } else {
-      if (!a.maybe("--dataset") || !a.maybe("--subject")) throw Usage(prog + ": error: name --package, or --dataset and --subject");
-      DatasetWriter ds = open_dataset(a);
-      SubjectWriter sub = SubjectWriter::open(ds, a.get("--subject"));
-      emit_result(call(prog, [&] { return migrate_frame(sub, t, say); }));
-    }
+    emit_result(call(prog, [&] { return migrate_frame_at(a.maybe("--package"), a.maybe("--dataset"), a.maybe("--subject"), t, [](const Json& j) { emit(j); }); }));
   } else if (action == "migrate-eigensolve") {
 #ifdef NXR_NEURO_WITH_PIPELINES
     // THE HODGE-DIRAC EIGENSOLVE in the four classes (pipelines/eigen_migrate.h): a stored solve of the earlier form converted in place, no solve, idempotent

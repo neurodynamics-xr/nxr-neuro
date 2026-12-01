@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "nxr/io/json_text.h"
+#include "nxr/io/migrate_frame.h"
 #include "nxr/io/task/commands.h"
 #include "nxr/io/task/handle.h"
 #include "nxr/io/yaml.h"
@@ -842,6 +843,17 @@ inline task::CommandResult command(const std::string& verb, const std::string& n
   } else if (c == "import templates") {
     task::ImportTemplatesRequest q{o.str("templates_dir"), o.str("dataset"), o.maybe("subject"), o.maybe("trk"), o.maybe("surface"), created_by};
     call([&] { return task::import_templates(q); });
+  } else if (c == "migrate frame") {
+    nxr::io::FrameTurn t;
+    t.rotation = nxr::io::parse_rotation(o.str("rotation"));
+    t.to = o.maybe("to").value_or("scs");
+    t.systems = o.list("system");
+    t.manifolds = o.list("manifold");
+    t.description = o.maybe("description").value_or("");
+    t.dry_run = o.flag("dry_run");
+    t.by = created_by;
+    const auto package = o.maybe("package"), dataset = o.maybe("dataset"), subject = o.maybe("subject");
+    call([&] { task::CommandResult x; x.result = nxr::io::migrate_frame_at(package, dataset, subject, t); return x; });
   } else if (c == "copy nodes") {
     task::CopyNodesRequest q;
     q.dataset = o.str("dataset");

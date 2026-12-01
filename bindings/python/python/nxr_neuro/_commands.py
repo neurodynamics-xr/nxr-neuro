@@ -42,6 +42,7 @@ COMMANDS: list[tuple[str, str, str, str]] = [
     ("split", "dataset", "", "dataset* dry_run! registered_by*"),
     ("join", "dataset", "", "dataset*"),
     ("migrate", "eigensolve", "", "dataset* name subject*"),
+    ("migrate", "frame", "", "dataset description dry_run! manifold+ package rotation* subject system+ to"),
     ("migrate", "glue", "", "dataset* hemispheres left name right subject*"),
     ("migrate", "measurements", "", "dataset* dry_run! remove_statistics!"),
     ("migrate", "selections", "", "dataset* dry_run!"),

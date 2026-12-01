@@ -18,6 +18,7 @@
 #pragma once
 #include <array>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -44,5 +45,9 @@ std::array<double, 9> parse_rotation(const std::string& text);
 
 // Turn the subject's positions and vector values (above). -> {positions, manifolds, fields, statistics, skipped, dry_run}
 Json migrate_frame(SubjectWriter& sub, const FrameTurn& turn, const std::function<void(const Json&)>& say = {});
+// The same on a package alone (`package`: a template bundle outside any dataset) or on a dataset's subject (`dataset`, `subject`: a catalogue's member, or a
+// one-database dataset's subject), opened as the writer; the one entry of the command line and of the faces.
+Json migrate_frame_at(const std::optional<std::string>& package, const std::optional<std::string>& dataset, const std::optional<std::string>& subject,
+                      const FrameTurn& turn, const std::function<void(const Json&)>& say = {});
 
 }  // namespace nxr::io

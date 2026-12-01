@@ -9,7 +9,9 @@
 
 #include "nxr/io/array_reader.h"
 #include "nxr/io/array_writer.h"
+#include "nxr/io/catalogue.h"
 #include "nxr/io/errors.h"
+#include "nxr/io/subject_package.h"
 
 namespace nxr::io {
 
@@ -259,6 +261,22 @@ Json migrate_frame(SubjectWriter& sub, const FrameTurn& turn, const std::functio
   });
   report["status"] = "turned";
   return report;
+}
+
+Json migrate_frame_at(const std::optional<std::string>& package, const std::optional<std::string>& dataset, const std::optional<std::string>& subject,
+                      const FrameTurn& turn, const std::function<void(const Json&)>& say) {
+  if (package && dataset) refuse("name a package or a dataset, not both");
+  if (package) {
+    DatasetWriter w = open_package_writer(*package);
+    const auto row = w.db().one("SELECT name FROM subject");
+    if (!row) refuse(*package + " holds no subject");
+    SubjectWriter sub = SubjectWriter::open(w, text(*row, "name"));
+    return migrate_frame(sub, turn, say);
+  }
+  if (!dataset || !subject) refuse("name a package, or a dataset and a subject");
+  DatasetWriter w = is_catalogue_dataset(*dataset) ? open_subject_package(*dataset, *subject) : open_writer(*dataset);
+  SubjectWriter sub = SubjectWriter::open(w, *subject);
+  return migrate_frame(sub, turn, say);
 }
 
 }  // namespace nxr::io
