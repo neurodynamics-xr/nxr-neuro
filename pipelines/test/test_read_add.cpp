@@ -287,6 +287,25 @@ int main() {
     CHECK(has(thrown([&] { task::add_measurements(am); }), "already_exists"));
     am.measure = {"bad=" + npy(root / "in" / "bad.npy", "float64", {3, 2}, std::vector<double>{1, 2, 3, 4, 5, 6}).string()};
     CHECK(has(thrown([&] { task::add_measurements(am); }), "the values of 'parts' are [2]"));
+    // DELETE ONE MEASURE (`delete subject --node measurement:SELECTION:MEASURE`): its rows and the arrays only they name; the selection and its other measures stay
+    {
+      auto del = [&](const std::string& node, std::optional<std::string> of_field = std::nullopt) {
+        task::DeleteSubjectRequest q; q.dataset = D; q.subject = "S1"; q.node = node; q.of_field = of_field; q.created_by = by; return task::delete_subject(q); };
+      CHECK(has(thrown([&] { del("measurement:parts:nope"); }), "holds no rows of the measure 'nope'"));
+      CHECK(has(thrown([&] { del("measurement:nosuch:map"); }), "holds no selection named 'nosuch'"));
+      CHECK(has(thrown([&] { del("measurement:parts:map", std::string("nosuchfield")); }), "holds no field"));
+      CHECK(has(thrown([&] { del("selection:parts", std::string("w")); }), "go with --node measurement:"));
+      const task::CommandResult gone = del("measurement:parts:map", std::string("w"));
+      CHECK(gone.result["rows"] == 1 && gone.result["class"] == "measurement");
+      CHECK(!gone.result["arrays_removed"].empty());
+      face::ReadNodeRequest mm = rq("parts"); mm.measure = "map"; mm.field = "w";
+      CHECK(!thrown([&] { face::read_selection(mm); }).empty());                       // the measure is gone
+      face::ReadNodeRequest kept = rq("parts"); kept.measure = "mean"; kept.field = "w";
+      CHECK(array_named(face::read_selection(kept), "value").bytes == raw(std::vector<double>{1.5, -2.0}));   // the other measure stays, and reads
+      CHECK(thrown([&] { face::read_selection(rq("parts")); }).empty());               // the selection stays
+      am.measure = {"map=" + (root / "in" / "map.npy").string()};
+      CHECK(thrown([&] { task::add_measurements(am); }).empty());                     // stored again under the same key: nothing of it was left behind
+    }
   }
   {
     task::AddStatisticRequest st;

@@ -1,4 +1,4 @@
-// `delete subject --node CLASS:NAME` (nxr/io/task/commands.h; docs/specs/2026-11-20-data-layer-queries.md, 3.7): one node of a subject removed with what it owns, refused while other nodes depend on it.
+// `delete subject --node CLASS:NAME` and `--node measurement:SELECTION:MEASURE` (nxr/io/task/commands.h; docs/specs/2026-11-20-data-layer-queries.md, 3.7): one node of a subject removed with what it owns, refused while other nodes depend on it.
 //
 // A node is named by its class and its name (names repeat across classes). What it OWNS goes with it: a manifold's geometry and topology, a field's arrays, a selection's members and weights array,
 // the measurements made of a field, an operator's by-products (its eigenvalues); the arrays go through io's own removal (writer.h `remove_node`: the paths only this row named). What DEPENDS on it
@@ -11,6 +11,8 @@
 #include "nxr/io/errors.h"
 #include "nxr/io/task/dataset.h"
 #include "nxr/io/task/handle.h"
+#include "nxr/io/database.h"
+#include "nxr/io/store.h"
 #include "nxr/io/writer.h"
 
 namespace nxr::io::task {
@@ -103,12 +105,75 @@ Cls cls_of(const std::string& cls) {
   return Cls::statistic;
 }
 
+// `measurement:SELECTION:MEASURE`: the selection's rows of one measure (narrowed by the field or statistic they are of and the manifold their rows lie on) and the
+// arrays only they name (deleting_rows, D164: a path another remaining row names stays). The selection and its other measures stay. Refused when another
+// measurement row (not deleted) names one of their arrays: that row reads it (a component of a shared array). Nothing else reads a measurement row by key.
+CommandResult delete_measurement(DatasetWriter& ds, SubjectWriter& sub, const std::string& spec, const MeasurementWhich& which, const std::optional<std::string>& by_author) {
+  const auto cut = spec.rfind(':');
+  if (cut == std::string::npos || cut == 0 || cut + 1 == spec.size())
+    throw Error(code::invalid_argument, "measurement:" + spec + ": name it measurement:SELECTION:MEASURE");
+  if (which.of_field && which.of_statistic) throw Error(code::invalid_argument, "--of-field and --of-statistic: a measurement is of a field or of a statistic, not both");
+  const std::string sel_name = spec.substr(0, cut), measure = spec.substr(cut + 1);
+  Database& db = sub.db();
+  const auto sel = sub.by_name("selection", sel_name);
+  if (!sel) throw Error(code::no_such_row, "measurement:" + spec + ": subject " + sub.name() + " holds no selection named '" + sel_name + "'");
+  auto id_of = [&](const std::string& cls, const std::string& n, const char* opt) {
+    if (const auto r = sub.by_name(cls, n)) return text(*r, "id");
+    if (const auto r = db.one("SELECT id FROM " + cls + " WHERE id = ? AND subject_id = ?", {V(n), V(sub.id())})) return text(*r, "id");
+    throw Error(code::no_such_row, std::string(opt) + " " + n + ": subject " + sub.name() + " holds no " + cls + " of that name or id");
+  };
+  std::string where = " FROM selection_measurement WHERE selection_id = ? AND measure = ?";
+  std::vector<Value> args = {V(text(*sel, "id")), V(measure)};
+  if (which.of_field) { where += " AND of_field_id = ?"; args.push_back(V(id_of("field", *which.of_field, "--of-field"))); }
+  if (which.of_statistic) { where += " AND of_statistic_id = ?"; args.push_back(V(id_of("statistic", *which.of_statistic, "--of-statistic"))); }
+  if (which.rows_on) { where += " AND rows_manifold_id = ?"; args.push_back(V(id_of("manifold", *which.rows_on, "--rows-on"))); }
+  const auto rows = db.all("SELECT rowid AS rid, array_path, computed_by" + where, args);
+  if (rows.empty())
+    throw Error(code::no_such_row, "measurement:" + spec + ": selection '" + sel_name + "' holds no rows of the measure '" + measure + "'" +
+                                       (which.of_field || which.of_statistic || which.rows_on ? " as narrowed (--of-field, --of-statistic, --rows-on)" : ""));
+  if (by_author)
+    for (const Row& r : rows) {
+      const std::string author = is_null(r, "computed_by") ? std::string() : text(r, "computed_by");
+      if (author != *by_author)
+        throw Error(code::invalid_argument, "measurement:" + spec + " was computed by " + (author.empty() ? std::string("no recorded author") : "'" + author + "'") + ", not '" + *by_author +
+                                                "': --by deletes only what that author saved (nothing was deleted)");
+    }
+  // what reads them: another (remaining) row naming one of their arrays
+  std::set<std::string> rids, paths;
+  for (const Row& r : rows) {
+    rids.insert(std::to_string(std::get<std::int64_t>(r.at("rid"))));
+    if (!is_null(r, "array_path")) paths.insert(text(r, "array_path"));
+  }
+  std::vector<std::string> readers;
+  for (const auto& p : paths)
+    for (const Row& o : db.all("SELECT m.rowid AS rid, s.name AS sel, m.measure AS measure FROM selection_measurement m JOIN selection s ON s.id = m.selection_id WHERE m.array_path = ?", {V(p)}))
+      if (!rids.count(std::to_string(std::get<std::int64_t>(o.at("rid"))))) readers.push_back("measurement " + text(o, "sel") + ":" + text(o, "measure"));
+  if (!readers.empty())
+    throw Error(code::invalid_argument, "measurement:" + spec + " is read by " + list_of(readers) + " (they name its array): delete those first (nothing was deleted)");
+  PrefixStore store(ds.node_store(), store_path_of(db, sub.id()));
+  std::int64_t n = 0;
+  const std::vector<std::string> removed = deleting_rows(db, store, sub.id(), [&] {
+    db.tx([&] {
+      db.execute("DELETE" + where, args);
+      n = std::get<std::int64_t>(db.one("SELECT changes() AS n")->at("n"));
+    });
+  });
+  nxr::io::drain(db, ds.node_store());   // the node store: a subject package has no datastore (Dataset::drain reads the dataset's)
+  CommandResult r;
+  r.result = Json{{"removed", spec}, {"class", "measurement"}, {"table", "selection_measurement"}, {"by", "class"}, {"rows", n}, {"arrays_removed", removed}};
+  return r;
+}
+
 }  // namespace
 
-CommandResult delete_node(DatasetWriter& ds, const std::string& subject, const std::string& node, const std::string& created_by, const std::optional<std::string>& by_author) {
+CommandResult delete_node(DatasetWriter& ds, const std::string& subject, const std::string& node, const std::string& created_by, const std::optional<std::string>& by_author,
+                          const MeasurementWhich& which) {
   OpenSubjectOptions oo;
   oo.created_by = created_by;
   SubjectWriter sub = SubjectWriter::open(ds, subject, oo);
+  if (node.rfind("measurement:", 0) == 0) return delete_measurement(ds, sub, node.substr(std::string("measurement:").size()), which, by_author);
+  if (which.of_field || which.of_statistic || which.rows_on)
+    throw Error(code::invalid_argument, "--of-field, --of-statistic and --rows-on go with --node measurement:SELECTION:MEASURE");
   const Dataset td = Dataset::of(ds);
   Database& db = sub.db();
   std::optional<Target> t;

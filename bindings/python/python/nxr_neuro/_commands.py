@@ -64,7 +64,7 @@ COMMANDS: list[tuple[str, str, str, str]] = [
     ("create", "subject", "", "dataset* kind name*"),
     ("list", "subjects", "", "dataset* subjects where"),
     ("show", "subject", "", "dataset* subject*"),
-    ("delete", "subject", "", "by dataset* node subject*"),
+    ("delete", "subject", "", "by dataset* node of_field of_statistic rows_on subject*"),
     ("add", "surface", "file?", "by coordinate_system dataset* faces left_vertices name no_primary! primary! scale subject* vertices"),
     ("list", "recordings", "", "dataset* subject*"),
     ("list", "kernels", "", "dataset* subject*"),

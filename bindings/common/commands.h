@@ -365,6 +365,9 @@ inline task::CommandResult command(const std::string& verb, const std::string& n
     q.subject = o.str("subject");
     q.node = o.maybe("node");
     q.by = o.maybe("by");
+    q.of_field = o.maybe("of_field");
+    q.of_statistic = o.maybe("of_statistic");
+    q.rows_on = o.maybe("rows_on");
     q.created_by = created_by;
     call([&] { return task::delete_subject(q); });
   } else if (c == "add surface") {
