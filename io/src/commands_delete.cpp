@@ -158,7 +158,7 @@ CommandResult delete_measurement(DatasetWriter& ds, SubjectWriter& sub, const st
       n = std::get<std::int64_t>(db.one("SELECT changes() AS n")->at("n"));
     });
   });
-  Dataset::of(ds).drain();
+  nxr::io::drain(db, ds.node_store());   // the node store: a subject package has no datastore (Dataset::drain reads the dataset's)
   CommandResult r;
   r.result = Json{{"removed", spec}, {"class", "measurement"}, {"table", "selection_measurement"}, {"by", "class"}, {"rows", n}, {"arrays_removed", removed}};
   return r;
