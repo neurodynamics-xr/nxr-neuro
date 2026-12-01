@@ -269,7 +269,7 @@ Arrays Execution::finish() {
     if (checked_.values.at(name).streamed()) continue;
     const auto a = data_.find(name);
     if (a == data_.end()) refuse("output '" + name + "' was not made");
-    out[name] = a->second;
+    out[name] = std::move(a->second);                                   // MOVED, not copied: the run is finished (a whole night's chunk FFT is 22 GB; a copy doubled the peak)
   }
   return out;
 }
