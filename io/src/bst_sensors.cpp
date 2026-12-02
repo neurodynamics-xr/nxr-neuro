@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <set>
 
 #include "nxr/bst/entities.h"
 #include "nxr/io/layout.h"
@@ -116,11 +117,38 @@ std::vector<float> f32(const std::vector<double>& v) { return std::vector<float>
 std::vector<std::string> channel_units_for_types(const std::vector<std::string>& types, const std::map<std::string, std::string>& override_) {
   std::map<std::string, std::string> table = {{"MEG", "T"}, {"MEG REF", "T"}, {"MEG MAG", "T"}, {"MEG GRAD", "T"}, {"EEG", "V"}, {"SEEG", "V"},
                                               {"ECOG", "V"}, {"EOG", "V"}, {"ECG", "V"}, {"EMG", "V"}};
-  for (const auto& [k, v] : override_) table[k] = v;
+  for (const auto& [k, v] : override_) table[upper(strip(k))] = v;   // looked up as the types are, whatever the case it is given in
   std::vector<std::string> out;
   for (const auto& t : types) {
     const auto it = table.find(upper(strip(t)));
     out.push_back(it == table.end() ? "" : it->second);
+  }
+  return out;
+}
+
+TypeUnits type_units(const std::vector<std::string>& types, const std::vector<std::string>& units, const std::set<std::string>& mixed_ok, const std::set<std::string>& unknown) {
+  if (types.size() != units.size()) throw nxr::io::Error(code::invalid_argument, "type_units: " + std::to_string(types.size()) + " types, " + std::to_string(units.size()) + " units");
+  std::vector<std::string> order;
+  std::map<std::string, std::vector<std::string>> stated;
+  for (std::size_t i = 0; i < types.size(); ++i) {
+    if (!stated.count(types[i])) order.push_back(types[i]);
+    auto& u = stated[types[i]];
+    if (!units[i].empty() && std::find(u.begin(), u.end(), units[i]) == u.end()) u.push_back(units[i]);
+  }
+  TypeUnits out;
+  for (const auto& t : order) {
+    const auto& u = stated[t];
+    if (u.empty()) continue;   // no channel of the type states a unit: the default table's
+    if (u.size() == 1 && !unknown.count(u[0])) { out.units[t] = u[0]; continue; }
+    if (u.size() > 1 && !mixed_ok.count(t)) {
+      std::string l;
+      for (const auto& x : u) l += (l.empty() ? "" : ", ") + x;
+      throw nxr::io::Error(code::invalid_argument, "channels of type " + t + " have different units (" + l + ")");
+    }
+    out.units[t] = "";
+    out.without_unit.push_back(nxr::io::Json{{"type", t}, {"units", u},
+        {"reason", u.size() == 1 ? "unknown unit: the type's channels state only an unknown unit, so the type is stored with no single unit and each channel keeps its own (channel_units)"
+                                 : "different or unknown units: the type is in mixed_unit_types, so it is stored with no single unit and each channel keeps its own (channel_units)"}});
   }
   return out;
 }

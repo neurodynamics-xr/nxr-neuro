@@ -100,7 +100,7 @@ Json replace_condition_recording(SubjectWriter& sub, const std::string& conditio
   if (!sfile.is_struct()) value_error(plan.raw_data_file->string() + " is not a raw link (F is a matrix)");
   const fs::path bst = resolve_raw_binary(*plan.raw_data_file, sfile, progress);
   const Json r = replace_raw_timeseries(sub, recording_node_name(*plan.raw_data_file), sfile, condition, bst, channels_fingerprint(plan.channel_file, raw_flags(raw_mat, chan)), progress,
-                                        opt.resample, *opt.replace_recording);
+                                        opt.resample, *opt.replace_recording, chan.count("Channel") ? &chan.at("Channel") : nullptr, opt.raw_link);
   return Json{{"subject", sub.name()}, {"acquisition", condition}, {"replaced", r}};
 }
 
@@ -174,6 +174,14 @@ Json convert_condition(SubjectWriter& sub, const fs::path& bst_root, const std::
     so.name = chan_name;
     so.acquisition = acquisition;
     so.source_sha1 = chan_fp;
+    // a raw link to a file (EDF, FIF, ...): each type's unit is the file's channels' (type_units); a BST-BIN link keeps the types' default units
+    if (plan.raw_data_file) {
+      if (!raw_mat) raw_mat = read_all_variables(*plan.raw_data_file);
+      const auto itF = raw_mat->find("F");
+      if (itF != raw_mat->end() && itF->second.is_struct() && !raw_link_reader_format(str_field(itF->second.field("format"))).empty())
+        so.units = raw_link_units(itF->second, resolve_raw_binary(*plan.raw_data_file, itF->second, progress), chan.count("Channel") ? &chan.at("Channel") : nullptr,
+                                  opt.raw_link).units;
+    }
     const SensorInfo si = export_sensors(sub, chan, flags, so);
     ch_names = si.names;
     channels_id = si.id;
@@ -205,7 +213,8 @@ Json convert_condition(SubjectWriter& sub, const fs::path& bst_root, const std::
     if (auto it = raw_mat->find("Comment"); it != raw_mat->end()) comment = &it->second;
     const fs::path bst = resolve_raw_binary(*plan.raw_data_file, sfile, progress);
     const Json ri = export_raw_timeseries(sub, recording_node_name(*plan.raw_data_file), sfile, cf, acquisition, channels_id, comment, bst, ch_names, progress, opt.resample,
-                                          [&] { Projection p = projection; p.record = recording_record(entries, chan, chan_name, ctf_grade(&sfile)); return p; }());
+                                          [&] { Projection p = projection; p.record = recording_record(entries, chan, chan_name, ctf_grade(&sfile)); return p; }(),
+                                          chan.count("Channel") ? &chan.at("Channel") : nullptr, opt.raw_link);
     Json line = Json{{"stage", "timeseries-raw"}};
     for (auto it = ri.begin(); it != ri.end(); ++it) if (it.key() != "id" && it.key() != "time_id") line[it.key()] = it.value();
     emit(line);
