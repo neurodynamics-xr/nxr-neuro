@@ -107,7 +107,10 @@ nxr::bst::Value headpoints_value(const std::vector<SensorPlacement::DigitisedPoi
 }
 
 // the channel file as the sensor writer reads it: Channel(Name, Type, Loc, Orient)
-std::map<std::string, nxr::bst::Value> channel_mat(const nxr::formats::RecordingHeader& h, const SensorPlacement& place, std::map<std::string, std::string>& units) {
+// `units`: each type's one unit. A type in `mixed_ok` whose channels have different units gets none; it is listed in `without_unit` with the units its
+// channels have (in the order met). Every other type with different units is refused.
+std::map<std::string, nxr::bst::Value> channel_mat(const nxr::formats::RecordingHeader& h, const SensorPlacement& place, std::map<std::string, std::string>& units,
+                                                   const std::set<std::string>& mixed_ok, std::map<std::string, std::vector<std::string>>& without_unit) {
   nxr::bst::Value ch;
   ch.cls = nxr::bst::Class::Struct;
   ch.dims = {1, h.channels.size()};
@@ -117,9 +120,19 @@ std::map<std::string, nxr::bst::Value> channel_mat(const nxr::formats::Recording
     const std::size_t i = ci++;
     const std::string type = bst_type(c);
     if (!c.unit.empty()) {
-      const auto it = units.find(type);
-      if (it != units.end() && it->second != c.unit) refuse("channels of type " + type + " have different units (" + it->second + ", " + c.unit + ")");
-      units[type] = c.unit;
+      const auto gone = without_unit.find(type);
+      if (gone != without_unit.end()) {
+        if (std::find(gone->second.begin(), gone->second.end(), c.unit) == gone->second.end()) gone->second.push_back(c.unit);
+      } else {
+        const auto it = units.find(type);
+        if (it != units.end() && it->second != c.unit) {
+          if (!mixed_ok.count(type)) refuse("channels of type " + type + " have different units (" + it->second + ", " + c.unit + ")");
+          without_unit[type] = {it->second, c.unit};
+          units.erase(it);
+        } else {
+          units[type] = c.unit;
+        }
+      }
     }
     ch.elems.push_back(text_value(c.name));
     ch.elems.push_back(text_value(type));
@@ -377,9 +390,17 @@ Json import_recording(nxr::io::DatasetWriter& w, nxr::io::SubjectWriter& sub, co
   Json out;
   sub.compose([&] {
     std::map<std::string, std::string> units_by_type;
+    std::map<std::string, std::vector<std::string>> without_unit;
     const SensorPlacement place = place_sensors(reader, opt.name + "_channels", opt.acquisition, &h);
     make_frames(sub, place);
-    auto mat = channel_mat(h, place, units_by_type);
+    auto mat = channel_mat(h, place, units_by_type, opt.mixed_unit_types, without_unit);
+    if (!without_unit.empty()) {
+      // no silent change: the types left without a single unit, the units their channels have, and why (each channel's own unit is in `channel_units`)
+      Json t = Json::array();
+      for (const auto& [type, us] : without_unit)
+        t.push_back(Json{{"type", type}, {"units", us}, {"reason", "the type's channels have different or unknown units; the type is in mixed_unit_types, so it is stored with no single unit and each channel keeps its own (channel_units)"}});
+      producer["types_without_unit"] = t;
+    }
     if (!place.digitisation.empty() && !place.headpoints_cs_key.empty()) mat["HeadPoints"] = headpoints_value(place.digitisation);
     std::vector<std::int64_t> flags;
     bool any_bad = false;

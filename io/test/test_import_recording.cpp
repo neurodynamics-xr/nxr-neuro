@@ -138,6 +138,39 @@ int main() {
     CHECK(refused);
   }
 
+  // channel types with different or unknown units: Misc (mixed_unit_types' default) is accepted with no single unit, each channel's unit kept and the
+  // type named in the producer's types_without_unit; any other type (EEG) is still refused
+  {
+    auto import_with = [&](const fs::path& pkg, const std::string& kind) {
+      CreatePackageOptions po;
+      po.home_dataset = "demo";
+      DatasetWriter w = create_package(pkg, "S", po);
+      SubjectWriter sub = SubjectWriter::open(w, "S");
+      auto reader = cv::open_recording("edf", data + "edf_plain.edf");
+      auto h = std::make_shared<nxr::formats::RecordingHeader>(reader->header());
+      h->channels[0].kind = kind; h->channels[0].unit = "V";
+      h->channels[1].kind = kind; h->channels[1].unit = "?";
+      cv::RecordingImport opt;
+      opt.name = "rec"; opt.format = "edf"; opt.source = "edf_plain.edf"; opt.source_file = data + "edf_plain.edf";
+      opt.header = h;
+      return cv::import_recording(w, sub, *reader, opt);
+    };
+    import_with(root / "misc_units.nxr.zarr", "misc");
+    SubjectPackage p = SubjectPackage::open(root / "misc_units.nxr.zarr");
+    const auto rec = task::Subject::of(p).require({.cls = task::Cls::field, .name = "rec"}, "rec");
+    CHECK(rec.producer.contains("types_without_unit"));
+    CHECK_EQ(rec.producer["types_without_unit"].size(), static_cast<std::size_t>(1));
+    CHECK_EQ(rec.producer["types_without_unit"][0]["type"].get<std::string>(), std::string("Misc"));
+    CHECK(rec.producer["types_without_unit"][0]["units"] == Json::array({"V", "?"}));
+    CHECK(!rec.producer["types_without_unit"][0]["reason"].get<std::string>().empty());
+    CHECK_EQ(rec.producer["channel_units"][0]["unit"].get<std::string>(), std::string("V"));    // each channel's own unit stays
+    CHECK_EQ(rec.producer["channel_units"][1]["unit"].get<std::string>(), std::string("?"));
+    CHECK(p.verify().ok);
+    CHECK_EQ(code_of([&] { import_with(root / "eeg_units.nxr.zarr", "eeg"); }), std::string(code::invalid_argument));
+    // a recording without mixed units records no types_without_unit
+    CHECK(!import_into(root / "plain_units.nxr.zarr", "edf_plain.edf", false).contains("types_without_unit"));
+  }
+
   // identifying header fields: kept as the file has them, dropped with --anonymize
   {
     const Json kept = import_into(root / "k.nxr.zarr", "edf_plain.edf", false);
