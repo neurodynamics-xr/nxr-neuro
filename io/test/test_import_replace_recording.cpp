@@ -2,6 +2,9 @@
 // place, the recording's row, id, events, channel flags and every other node kept, the old samples moved aside, the replacement recorded in its provenance; the stored results
 // computed from it are listed. Refused with nothing written: other channels, another shape, no note, an acquisition not imported. Synthetic: a protocol of one condition with a raw
 // link of four EEG channels whose length is not a whole number of epochs (Brainstorm's layout, issue #276), written with matio.
+// A RAW LINK TO AN EDF FILE (format EEG-EDF): the samples read from the EDF by the reader `import recording` uses, the channels, types, flags and events the
+// protocol's; the protocol's EDF-typed annotation channel stored as zeros and recorded; a type whose channels state only "?" without a unit; refusals (another rate,
+// a protocol channel the file lacks, an unknown format); --replace-recording of an EDF link.
 #include <unistd.h>
 
 #include <cmath>
@@ -10,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <set>
 
 extern "C" {
 #include "matio.h"
@@ -115,6 +119,70 @@ void write_channels(const fs::path& dir, const std::vector<std::string>& names) 
   }
   write(m, ch);
   write(m, chars("Comment", "EEG"));
+  Mat_Close(m);
+}
+// a channel file of the channels `names` with Brainstorm types `types`
+void write_typed_channels(const fs::path& dir, const std::vector<std::string>& names, const std::vector<std::string>& types) {
+  mat_t* m = Mat_CreateVer((dir / "channel.mat").string().c_str(), nullptr, MAT_FT_MAT5);
+  const char* fields[] = {"Name", "Type", "Loc", "Orient", "Weight", "Comment"};
+  size_t d[2] = {1, names.size()};
+  matvar_t* ch = Mat_VarCreateStruct("Channel", 2, d, fields, 6);
+  for (size_t i = 0; i < names.size(); ++i) {
+    Mat_VarSetStructFieldByName(ch, "Name", i, chars(nullptr, names[i]));
+    Mat_VarSetStructFieldByName(ch, "Type", i, chars(nullptr, types[i]));
+    Mat_VarSetStructFieldByName(ch, "Loc", i, types[i] == "EEG" ? numeric(nullptr, {0.01 * double(i), 0.02, 0.08}, 3, 1) : empty(nullptr));
+    Mat_VarSetStructFieldByName(ch, "Orient", i, empty(nullptr));
+    Mat_VarSetStructFieldByName(ch, "Weight", i, empty(nullptr));
+    Mat_VarSetStructFieldByName(ch, "Comment", i, chars(nullptr, ""));
+  }
+  write(m, ch);
+  write(m, chars("Comment", "EEG"));
+  Mat_Close(m);
+}
+// an EDF file: one-second records at `rate`, the signals `labels` in units `units`, digital = physical (gain 1), signal c's sample t = (c + 1) * 100 + t % 1000
+void write_edf(const fs::path& p, const std::vector<std::string>& labels, const std::vector<std::string>& units, int rate, int records) {
+  auto field = [](std::string v, std::size_t w) { v.resize(w, ' '); return v; };
+  const std::size_t ns = labels.size();
+  std::string h = field("0", 8) + field("X X X X", 80) + field("Startdate 01-JAN-2020 X X X", 80) + field("01.01.20", 8) + field("00.00.00", 8) +
+                  field(std::to_string(256 * (ns + 1)), 8) + field("", 44) + field(std::to_string(records), 8) + field("1", 8) + field(std::to_string(ns), 4);
+  auto each = [&](const std::function<std::string(std::size_t)>& f, std::size_t w) { for (std::size_t c = 0; c < ns; ++c) h += field(f(c), w); };
+  each([&](std::size_t c) { return labels[c]; }, 16);
+  each([](std::size_t) { return ""; }, 80);
+  each([&](std::size_t c) { return units[c]; }, 8);
+  each([](std::size_t) { return "-32768"; }, 8);
+  each([](std::size_t) { return "32767"; }, 8);
+  each([](std::size_t) { return "-32768"; }, 8);
+  each([](std::size_t) { return "32767"; }, 8);
+  each([](std::size_t) { return ""; }, 80);
+  each([&](std::size_t) { return std::to_string(rate); }, 8);
+  each([](std::size_t) { return ""; }, 32);
+  std::ofstream f(p, std::ios::binary);
+  f << h;
+  for (int r = 0; r < records; ++r)
+    for (std::size_t c = 0; c < ns; ++c)
+      for (int t = 0; t < rate; ++t) {
+        const std::int16_t v = static_cast<std::int16_t>((c + 1) * 100 + (r * rate + t) % 1000);
+        f.write(reinterpret_cast<const char*>(&v), 2);
+      }
+}
+// a raw link of Brainstorm format `format` to the file `file`: rate `sfreq`, `nsamples` samples, the flags `flags`, two events
+void write_file_link(const fs::path& dir, const fs::path& file, const std::string& format, double sfreq, std::int64_t nsamples, const std::vector<double>& flags) {
+  mat_t* m = Mat_CreateVer((dir / "data_0raw_rest.mat").string().c_str(), nullptr, MAT_FT_MAT5);
+  matvar_t* prop = record(nullptr, {{"sfreq", numeric(nullptr, {sfreq}, 1, 1)}, {"times", numeric(nullptr, {0.0, double(nsamples - 1) / sfreq}, 1, 2)}});
+  const char* ef[] = {"label", "color", "epochs", "times", "channels"};
+  size_t two[2] = {1, 2};
+  matvar_t* events = Mat_VarCreateStruct(nullptr, 2, two, ef, 5);
+  const std::vector<std::pair<std::string, std::vector<double>>> ev = {{"stage/N2", {0.5, 1.0, 1.5}}, {"artifact", {2.0}}};
+  for (size_t i = 0; i < ev.size(); ++i) {
+    Mat_VarSetStructFieldByName(events, "label", i, chars(nullptr, ev[i].first));
+    Mat_VarSetStructFieldByName(events, "color", i, numeric(nullptr, {1, 0, 0}, 1, 3));
+    Mat_VarSetStructFieldByName(events, "epochs", i, numeric(nullptr, std::vector<double>(ev[i].second.size(), 1.0), 1, ev[i].second.size()));
+    Mat_VarSetStructFieldByName(events, "times", i, numeric(nullptr, ev[i].second, 1, ev[i].second.size()));
+    Mat_VarSetStructFieldByName(events, "channels", i, empty(nullptr));
+  }
+  write(m, record("F", {{"filename", chars(nullptr, file.string())}, {"format", chars(nullptr, format)}, {"device", chars(nullptr, "EDF")}, {"prop", prop}, {"events", events}}));
+  write(m, numeric("ChannelFlag", flags, flags.size(), 1));
+  write(m, chars("Comment", "Link to raw file"));
   Mat_Close(m);
 }
 float sample(std::int64_t c, std::int64_t t, float scale) { return scale * static_cast<float>((c + 1) * 1000 + t); }
@@ -285,5 +353,85 @@ int main() {
   task::ImportConditionRequest note_only = ic;
   note_only.note = "x";
   CHECK(has(thrown([&] { task::import_condition(note_only); }), "--note is kept only with --replace-recording"));
+
+  // A RAW LINK TO AN EDF FILE: samples from the EDF (its reader, SI units), channels, types, flags and events from the protocol
+  {
+    const fs::path raw3 = P / "data" / "S02" / "@rawrest";
+    write_tess(P / "anat" / "S02" / "tess_cortex_pial_low.mat");
+    fs::create_directories(raw3);
+    fs::create_directories(P / "data" / "S02" / "rest");
+    const fs::path edf = raw3.parent_path() / "rest.edf";
+    const int rate = 100, records = 3;
+    const std::int64_t n3 = rate * records;
+    write_edf(edf, {"Fz", "Cz", "ChEMG1", "ChEMG2"}, {"uV", "uV", "?", "?"}, rate, records);
+    // the protocol lists the EDF annotation channel too (type EDF), which the reader gives no samples for
+    write_typed_channels(raw3, {"Fz", "Cz", "ChEMG1", "ChEMG2", "Annotations"}, {"EEG", "EEG", "EMG", "EMG", "EDF"});
+    write_file_link(raw3, edf, "EEG-EDF", rate, n3, {1, -1, 1, 1, 1});
+    task::ImportConditionRequest e = ic;
+    e.subject = "S02";
+    task::import_condition(e);
+    const fs::path pkg2 = root / "study" / "S02.nxr.zarr";
+    DatasetWriter w = open_package_writer(pkg2);
+    SubjectWriter sub = SubjectWriter::open(w, "S02");
+    const auto f = sub.db().one("SELECT * FROM field WHERE name = 'rest' AND kind = 'recording'");
+    CHECK(f.has_value());
+    const auto bytes = ArrayReader::open(sub.store(), text(*f, "path")).read();
+    std::vector<float> x(bytes.size() / 4);
+    std::memcpy(x.data(), bytes.data(), bytes.size());
+    CHECK_EQ(x.size(), std::size_t(5 * n3));
+    bool ok = true;
+    for (std::int64_t t = 0; t < n3; ++t) {
+      for (int c = 0; c < 2; ++c) ok = ok && std::abs(x[c * n3 + t] - 1e-6f * float((c + 1) * 100 + t % 1000)) < 1e-9f;   // uV -> V
+      for (int c = 2; c < 4; ++c) ok = ok && x[c * n3 + t] == float((c + 1) * 100 + t % 1000);                            // "?": as the file holds them
+      ok = ok && x[4 * n3 + t] == 0.0f;                                                                                       // the annotation channel: zeros
+    }
+    CHECK(ok);
+    const Json pr = Json::parse(opt_text(*f, "producer_json").value_or("{}"));
+    CHECK_EQ(pr["format"].get<std::string>(), std::string("EEG-EDF"));
+    CHECK_EQ(pr["reader"].get<std::string>(), std::string("edf"));
+    CHECK(pr["channels_without_samples"]["channels"].size() == 1 && pr["channels_without_samples"]["channels"][0]["channel"] == "Annotations");
+    CHECK(pr["types_without_unit"].size() == 1 && pr["types_without_unit"][0]["type"] == "EMG" && pr["types_without_unit"][0]["units"] == Json::array({"?"}));
+    CHECK(pr["types_without_unit"][0]["reason"].get<std::string>().rfind("unknown unit", 0) == 0);
+    CHECK_EQ(pr["channel_units"][0]["file_unit"].get<std::string>(), std::string("uV"));
+    CHECK_EQ(pr["channel_units"][2]["unit"].get<std::string>(), std::string("?"));
+    CHECK_EQ(integer(*sub.db().one("SELECT count(*) AS n FROM selection WHERE of_field_id = ?", {text(*f, "id")}), "n") > 0, true);   // the link's events
+    // the channels: the protocol's types; the unit family: V for EEG, none for EMG (unknown) and the annotation channel
+    const auto ch = sub.db().one("SELECT id FROM manifold WHERE type = 'points' AND n_vertices = 5");
+    CHECK(ch.has_value());
+    std::set<std::string> types, units;
+    for (const auto& r : sub.db().all("SELECT s.name AS fam, de.name AS level FROM selection s JOIN dictionary_entry de ON de.dictionary_id = s.dictionary_id WHERE s.manifold_id = ? AND s.name IN ('type', 'unit')",
+                                      {text(*ch, "id")}))
+      (text(r, "fam") == "type" ? types : units).insert(text(r, "level"));
+    CHECK(types == std::set<std::string>({"EEG", "EMG", "EDF"}));
+    CHECK(units == std::set<std::string>({"V", ""}));
+  }
+  {   // --replace-recording reads the EDF again: the same samples, unchanged
+    task::ImportConditionRequest er = ic;
+    er.subject = "S02";
+    er.replace_recording = true;
+    er.note = "the EDF read again";
+    const Json r = task::import_condition(er).result;
+    CHECK(!r["replaced"]["changed"].get<bool>());
+    CHECK(r["replaced"]["layout"].is_null());
+  }
+  {   // refused: another rate, a protocol channel (not an annotation type) the file lacks, an unknown format
+    const fs::path raw4 = P / "data" / "S03" / "@rawrest";
+    write_tess(P / "anat" / "S03" / "tess_cortex_pial_low.mat");
+    fs::create_directories(raw4);
+    fs::create_directories(P / "data" / "S03" / "rest");
+    const fs::path edf = raw4.parent_path() / "rest.edf";
+    write_edf(edf, {"Fz", "Cz"}, {"uV", "uV"}, 100, 2);
+    task::ImportConditionRequest e = ic;
+    e.subject = "S03";
+    write_typed_channels(raw4, {"Fz", "Cz"}, {"EEG", "EEG"});
+    write_file_link(raw4, edf, "EEG-EDF", 200, 400, {1, 1});
+    CHECK(has(thrown([&] { task::import_condition(e); }), "Hz, the link at"));
+    write_file_link(raw4, edf, "EEG-EDF", 100, 200, {1, 1, 1});
+    write_typed_channels(raw4, {"Fz", "Cz", "Pz"}, {"EEG", "EEG", "EEG"});
+    CHECK(has(thrown([&] { task::import_condition(e); }), "are not in"));
+    write_typed_channels(raw4, {"Fz", "Cz"}, {"EEG", "EEG"});
+    write_file_link(raw4, edf, "EEG-NOSUCH", 100, 200, {1, 1});
+    CHECK(has(thrown([&] { task::import_condition(e); }), "is not supported"));
+  }
   return nxrtest::finish("test_import_replace_recording");
 }

@@ -8,12 +8,14 @@
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
 #include "nxr/bst/mat.h"
 #include "nxr/bst/maps.h"
 #include "nxr/bst/naming.h"
+#include "nxr/bst/sensors.h"
 #include "nxr/bst/subject.h"
 #include "nxr/io/writer.h"
 
@@ -78,9 +80,23 @@ using BlockWriter = std::function<void(std::int64_t s0, const std::vector<float>
 std::int64_t recording_block_samples();
 Json add_derived_recording(nxr::io::SubjectWriter& sub, const std::string& source, const std::string& name, const std::string& comment, const std::string& source_tag, const Json& producer,
                            const std::function<void(const BlockWriter&)>& fill, const Emit& progress);
+// A RAW LINK TO A FILE (its format not BST-BIN, e.g. EEG-EDF): the samples are read by the reader `import recording` uses (nxr::convert::open_recording) from the
+// file the link names; everything else (the channels, their types, positions and flags, the events, the projectors) is the protocol's. The protocol's channels
+// (`channel`, the channel file's `Channel`) are matched to the file's by name, exactly; a protocol channel the file gives no samples for is refused, unless its type
+// is in `unsampled_types` (the EDF/BDF annotation channel Brainstorm lists): it is stored as zeros and named in the producer (`channels_without_samples`). The
+// file's rate and sample count must be the link's. Each channel's unit is the file's (`channel_units` in the producer), and each type's one unit `type_units`'.
+struct RawLinkOptions {
+  std::set<std::string> mixed_unit_types = {"Misc"};     // types whose channels may state different units (type_units)
+  std::set<std::string> unsampled_types = {"EDF", "BDF"}; // protocol channel types the file's reader may give no samples for: stored as zeros, recorded
+};
+// The reader format (`nxr::convert::open_recording`) of a raw link's Brainstorm format: "" for BST-BIN (Brainstorm's own binary, read by BstReader); an unknown format is refused.
+std::string raw_link_reader_format(const std::string& bst_format);
+// The one unit of each channel type of a raw link to a file, from the file's channels (type_units); empty units for BST-BIN (the types' default units).
+TypeUnits raw_link_units(const Value& sfile, const std::filesystem::path& path, const Value* channel, const RawLinkOptions& opt = {});
 Json export_raw_timeseries(nxr::io::SubjectWriter& sub, const std::string& name, const Value& sfile, const Value* channel_flag, const std::string& acquisition,
                            const std::string& channels_id, const Value* comment, const std::filesystem::path& bst_path, const std::vector<std::string>& channel_names,
-                           const Emit& progress, std::optional<double> resample, const Projection& projection = {});
+                           const Emit& progress, std::optional<double> resample, const Projection& projection = {}, const Value* channel = nullptr,
+                           const RawLinkOptions& link = {});
 // REPLACE THE SAMPLES of a raw recording already imported, in place (`import condition --replace-recording`): the raw link read again as the import reads it (the BST-BIN
 // reader, `resample`), its samples and envelope rewritten while the recording's row, id, links, events, channel flags, projectors and every other node stay. Refused, with
 // nothing written: no such recording of the acquisition, other channels (count, and the channel file and flags' sha1 `channels_fingerprint` when the channels recorded one),
@@ -91,7 +107,8 @@ struct ReplaceRecording {
   std::string note, by;
 };
 Json replace_raw_timeseries(nxr::io::SubjectWriter& sub, const std::string& name, const Value& sfile, const std::string& acquisition, const std::filesystem::path& bst_path,
-                            const std::string& channels_fingerprint, const Emit& progress, std::optional<double> resample, const ReplaceRecording& why);
+                            const std::string& channels_fingerprint, const Emit& progress, std::optional<double> resample, const ReplaceRecording& why,
+                            const Value* channel = nullptr, const RawLinkOptions& link = {});
 Json export_timeseries(nxr::io::SubjectWriter& sub, const std::string& name, const std::filesystem::path& data_file, const std::string& acquisition,
                        const std::string& channels_id, const std::vector<std::string>& channel_names, std::optional<double> resample, const Projection& projection = {});
 
@@ -118,6 +135,7 @@ struct ConvertOptions {
   bool write_gain = true, all_surfaces = false;
   std::optional<double> resample;
   std::optional<ReplaceRecording> replace_recording;   // replace the samples of the condition's raw recording, already imported, in place (nothing else is imported)
+  RawLinkOptions raw_link;                             // a raw link to a file (EDF, FIF, ...): the units and the channels its reader gives no samples for
 };
 // The writers a map over time and a confounds matrix need (nxr.convert.timeseries `_recording` with `_write_blocks`, and `_time_line`): MapHooks over this file's recording writer.
 const MapHooks& recording_map_hooks();
