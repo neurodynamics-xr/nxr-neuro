@@ -57,7 +57,7 @@ std::vector<I> labels(std::size_t n, const std::vector<I>& F, const std::vector<
 // (the glue neither removes a cortex vertex nor keeps wall): cortex enclosed by the wall (no path of cortex faces joins the walks: an island of cortex),
 // a cortex vertex left on no kept face and off the rim. A cut that is one walk already is unchanged (no corridor: the faces as before, bit for bit).
 struct Disk { std::vector<I> faces, loop; std::size_t repeated = 0, corridor = 0; };   // corridor: the cortex faces the corridors removed
-Disk cutExactly(const std::vector<I>& F, const std::vector<std::uint8_t>& piece, const std::vector<std::uint8_t>& wall, int which) {
+Disk cutExactly(const std::vector<I>& F, const std::vector<std::uint8_t>& piece, const std::vector<std::uint8_t>& wall, int which, std::vector<I>* strandedOut = nullptr) {
   const std::size_t n = piece.size(), nf = F.size() / 3;
   std::vector<std::uint8_t> wallHere(n, 0);
   std::size_t wallCount = 0;
@@ -180,6 +180,10 @@ Disk cutExactly(const std::vector<I>& F, const std::vector<std::uint8_t>& piece,
   d.repeated = visits - onRim.size();
   std::size_t enclosed = 0;                                                   // cortex vertices on no kept face and off the rim: enclosed by the wall
   for (std::size_t i = 0; i < n; ++i) if (piece[i] && !wallHere[i] && !onKeptFace[i] && !onRim.count(static_cast<I>(i))) ++enclosed;
+  if (strandedOut && walks.size() == 1 && enclosed != 0) {                   // `islands: absorb` asks: the cortex vertices the cut leaves on no face (a corridor took their faces)
+    for (std::size_t i = 0; i < n; ++i) if (piece[i] && !wallHere[i] && !onKeptFace[i] && !onRim.count(static_cast<I>(i))) strandedOut->push_back(static_cast<I>(i));
+    return d;
+  }
   if (walks.size() != 1 || enclosed != 0)
     fail(hemisphere + ": the exact cut of its medial wall (" + std::to_string(wallCount) + " vertices in " + std::to_string(wallPieces) + " piece" + (wallPieces == 1 ? "" : "s") + ") leaves " +
          std::to_string(walks.size()) + " rim loop" + (walks.size() == 1 ? "" : "s") + " with " + std::to_string(d.repeated) + " pinch vertex visit" + (d.repeated == 1 ? "" : "s") +
@@ -385,6 +389,20 @@ std::vector<std::uint8_t> absorbEnclosedCortex(const std::vector<I>& F, const st
       if (cortex[i] && piece[i] == roots[static_cast<size_t>(q)] && size[comp[i]] > most) { most = size[comp[i]]; keepRoot = comp[i]; }
     for (std::size_t i = 0; i < n; ++i)
       if (cortex[i] && piece[i] == roots[static_cast<size_t>(q)] && comp[i] != keepRoot) { out[i] = 1; absorbed[static_cast<size_t>(q)].push_back(static_cast<I>(i)); }
+  }
+  // ... and a cortex vertex the exact cut itself leaves on no face (a corridor joining the wall's pieces took all its faces) joins the wall too, the cut
+  // made again until it leaves none: as the Studio's glueMesh fills its islands until the hole is one disk. Any other refusal of the cut stands.
+  for (int q = 0; q < 2; ++q) {
+    std::vector<std::uint8_t> hem(n, 0);
+    for (std::size_t i = 0; i < n; ++i) hem[i] = piece[i] == roots[static_cast<size_t>(q)] ? 1 : 0;
+    for (int pass = 0; pass < 100; ++pass) {
+      std::vector<I> stranded;
+      cutExactly(F, hem, out, q, &stranded);
+      if (stranded.empty()) break;
+      for (I v : stranded) { out[static_cast<size_t>(v)] = 1; absorbed[static_cast<size_t>(q)].push_back(v); }
+      if (pass == 99) fail("glue: hemisphere " + std::to_string(q) + ": the cut still strands cortex after 100 passes");
+    }
+    std::sort(absorbed[static_cast<size_t>(q)].begin(), absorbed[static_cast<size_t>(q)].end());
   }
   return out;
 }
