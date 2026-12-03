@@ -369,7 +369,7 @@ StepSpec hodge_dirac_step() {
 // `Cortex R` / `unassigned`) and which of its entries are the left and the right; a labelling whose left or right member is not one connected piece, that leaves cortex outside its own `unassigned`
 // unlabelled, or that puts one face in both hemispheres is refused with the reason. Makes the glued surface (every vertex off the wall in ascending original index, then the bridge's) and ONE
 // LABELLING of it (the input's entries, names, codes and colours, and one more: `bridge`): the correspondence glued -> original is its non-bridge vertices in order <-> the original's vertices off the wall.
-struct GlueState { std::string surface, hemispheres; std::string left, right; };
+struct GlueState { std::string surface, hemispheres; std::string left, right; std::string islands = "absorb"; };
 
 StepSpec surface_glue_step() {
   StepSpec s;
@@ -377,7 +377,7 @@ StepSpec surface_glue_step() {
   s.kind = "setup";
   s.inputs = {"surface", "hemispheres"};
   s.outputs = {"glued", "labels"};
-  s.parameters = Json{{"left", "Cortex L"}, {"right", "Cortex R"}};
+  s.parameters = Json{{"left", "Cortex L"}, {"right", "Cortex R"}, {"islands", "absorb"}};
   s.matches = "the Studio's glue.ts glueMesh (nxr-compute glue.h; nxr geom.glue)";
   s.description = "a cortex of two hemispheres glued by anatomy into ONE closed surface: each medial wall cut out exactly (no vertex off the wall removed; a wall in several pieces joined into one hole by a corridor of cortex faces), a bridge of new vertices grown between the two rims. The hemispheres are the caller's "
                   "labelling of the original (left and right named); makes the glued surface and its hemispheres labelling (the input's entries and `bridge`); refused when the "
@@ -398,11 +398,14 @@ StepSpec surface_glue_step() {
     return out;
   };
   s.prepare = [](const Values& ins, const Json& p, ExecContext&) {
-    return std::any(GlueState{nxr::io::text(*ins.at("surface").row, "name"), nxr::io::text(*ins.at("hemispheres").row, "id"), p.value("left", std::string("Cortex L")), p.value("right", std::string("Cortex R"))});
+    const std::string islands = p.value("islands", std::string("absorb"));
+    need(islands == "absorb" || islands == "refuse", "geometry.glue: islands is absorb (cortex enclosed by the medial wall joins the wall, recorded) or refuse");
+    return std::any(GlueState{nxr::io::text(*ins.at("surface").row, "name"), nxr::io::text(*ins.at("hemispheres").row, "id"), p.value("left", std::string("Cortex L")), p.value("right", std::string("Cortex R")), islands});
   };
-  s.resolve = [](const Values& ins, const Json&, const Bound& bound) {
+  s.resolve = [](const Values& ins, const Json& p, const Bound& bound) {
     const SurfaceInput S = bound.surface(nxr::io::text(*ins.at("surface").row, "name"));
-    return Json{{"mesh", mesh_key(S.faces)}, {"positions", positions_key(S.vertices)}, {"medial_wall", wall_key(bound.medial_wall(S))}, {"glue", "anatomy"}};
+    return Json{{"mesh", mesh_key(S.faces)}, {"positions", positions_key(S.vertices)}, {"medial_wall", wall_key(bound.medial_wall(S))}, {"glue", "anatomy"},
+                {"islands", p.value("islands", std::string("absorb"))}};
   };
   s.run = [](const std::any& state, const Arrays&, ExecContext& ctx) {
     const GlueState& st = std::any_cast<const GlueState&>(state);
@@ -412,7 +415,9 @@ StepSpec surface_glue_step() {
     need(static_cast<std::int64_t>(H.labels.size()) == V, H.name + " labels " + std::to_string(H.labels.size()) + " vertices, " + S.name + " has " + std::to_string(V) + ": not a labelling of it");
     const std::string disagree = hemispheres_disagree(S.faces, H, st.left, st.right);   // each one connected piece, every vertex outside its own `unassigned` in one, no face in both
     need(disagree.empty(), disagree + " (" + S.name + ")");
-    const std::vector<std::uint8_t> wall = ctx.bound.medial_wall(S);
+    std::array<std::vector<std::int32_t>, 2> absorbed;
+    const std::vector<std::uint8_t> wall = st.islands == "absorb"   // cortex the medial wall encloses joins it (atlas noise at the wall; recorded below)
+        ? nxr::geometry::glue::absorbEnclosedCortex(S.faces, ctx.bound.medial_wall(S), static_cast<std::size_t>(V), absorbed) : ctx.bound.medial_wall(S);
     const nxr::geometry::glue::Glued G = nxr::geometry::glue::glueMesh(S.vertices, S.faces, wall);
     const std::int64_t Vg = static_cast<std::int64_t>(G.keep.size());
     std::vector<std::int32_t> kept;
@@ -428,7 +433,9 @@ StepSpec surface_glue_step() {
                                   {"reference", "the Studio's glue.ts glueMesh (nxr-compute glue.h), the cut never widened beyond the wall"},
                                   {"hemispheres", Json{{"labelling", H.name}, {"left", st.left}, {"right", st.right}}},
                                   // a medial wall in several pieces: its rims joined into one hole by corridors of cortex faces (the faces removed, their vertices kept); per hemisphere, 0 when none
-                                  {"corridor_faces", Json::array({G.corridorFaces[0], G.corridorFaces[1]})}};
+                                  {"corridor_faces", Json::array({G.corridorFaces[0], G.corridorFaces[1]})},
+                                  // `islands`: absorb (default) | refuse; the cortex vertices the medial wall enclosed, added to it before the cut, per hemisphere
+                                  {"islands", st.islands}, {"enclosed_cortex_absorbed", Json::array({Json(absorbed[0]), Json(absorbed[1])})}};
     // the glued labelling: each kept vertex its input label, the bridge one more entry (a code after the input's)
     std::int64_t bcode = 0;
     Json lookup = Json::array();
