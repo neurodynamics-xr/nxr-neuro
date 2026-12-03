@@ -596,12 +596,10 @@ the stored precision: a float32 node is read as float32) and the result says whe
 `<stem>.data.npy`, `<stem>.indices.npy`, `<stem>.indptr.npy`, scipy.sparse.csr_matrix's arrays; a manifold: `positions` and `cells_<rank>`; spans: `start`, `stop`, `code`).
 A sparse operator is written as three .npy files rather than one .npz: the command line has one array format (.npy, read and written by io itself; a .npz is a zip archive
 io has no reader for), and the three arrays are exactly what `add operator --data --indices --indptr` takes back.
-- **A part, and the read's budget.** `--region START:STOP,...` reads [START, STOP) along each leading axis of each array the read gives (a manifold's `positions` and `cells_<rank>`, a
+- **A part of a node.** `--region START:STOP,...` reads [START, STOP) along each leading axis of each array the read gives (a manifold's `positions` and `cells_<rank>`, a
   selection's spans, a statistic's values; a STOP past an array's extent is cut to it, and the result's `regions` {array: [[start, stop], ...]} say what each array read); the form is
-  `add field --append`'s. A time-resolved field is read by `--rows` and `--from/--to` instead, and a sparse operator or field whole. `--budget BYTES` (default 1e9, 1 GB) is the most a
-  read may hold: before any array is read (or made), the bytes of every array the read would give are added up and a read above the budget is refused, naming its size, each array's
-  shape and dtype, and the `--region` (or, for a time-resolved field, the time range) that fits. A large curve of fibres, read whole, is refused this way at once instead of failing
-  to allocate.
+  `add field --append`'s. A time-resolved field is read by `--rows` and `--from/--to` instead, and a sparse operator or field whole. A read has no size limit: it reads
+  what is asked, whole or the part asked.
 - `read field`: a **time-resolved field** (a recording, a source series) needs its time range, `--from S --to S` (seconds or m:ss) or `--all`, and is read through the chunk
   service one chunk at a time; `--rows I,J` picks rows in order, `--projectors active|none|NAME[,NAME...]` (a recording's active projectors applied, the samples as stored, or exactly the projectors named, whatever their stored status; an unknown name is refused, listing the valid ones; the record `projection` lists `chosen` and `applied`), `--shape-only` the
   description alone. A field with no time line is read whole. The result names the field's `manifold` (and `manifold_id`) and `cell` ("0" vertices, "1" edges, "2" faces).
@@ -1826,20 +1824,20 @@ cycles, amplitude A = 2|W| / (π^(1/4) √σ) and phase, in physical units, and 
 - **Stored:** `gabor_bursts.candidates.<recording>` (spans, type `atom`: every candidate, its frame) and `atoms` over them (`atom_time`, `atom_frequency`, `atom_width`, `atom_fwhm`, `atom_cycles`,
   `atom_amplitude`, `atom_phase`, `atom_coefficient`, `atom_width_peak`, `atom_r2`, [channels × candidates], NaN off a candidate's channel); `bursts` (spans, type `burst`, [onset, offset) on the channel)
   and `burst_values` over them (the atom's measures, `onset`, `offset`); `windows` (spans, type `window`, no channel; each window's bursts in its params). The measures are in the registry (codes 1067–1078).
-- **Memory, stated and checked.** One block of `signal.gabor` holds channels × (the padded block × 8 + its spectrum × 16) bytes, then one width at a time: one atom's decimated coefficients and the
-  width's |W| on the block's frames (atoms of the width × channels × the block's frames × 4). Before any data flows the node computes this for the largest chunk (2^15 samples and the halo) and refuses a
-  block over `budget` (1 GB by default), saying the size and the remedy (fewer channels, a narrower band, a smaller σ_max, a shorter chunk). Worked: 270 channels at 1200 Hz, the default grid
+- **Memory, stated.** One block of `signal.gabor` holds channels × (the padded block × 8 + its spectrum × 16) bytes, then one width at a time: one atom's decimated coefficients and the
+  width's |W| on the block's frames (atoms of the width × channels × the block's frames × 4).
+  Worked: 270 channels at 1200 Hz, the default grid
   (8–35 Hz, 1218 atoms a channel): 0.50 GB a block (13–30 Hz, 804 atoms: 0.49 GB); every width at the recording's rate it would be about 108 GB. The run also holds each width's |W| over the span:
   Σ over widths of atoms × channels × (rate / decimation) × 4 bytes a second: 30.7 MB per second of recording at 270 channels and 1200 Hz on the default grid (21.7 MB on 13–30 Hz), so a 5-minute span
-  holds about 9.2 GB; `collect` holds the span's samples twice besides. That rate times the span asked, plus the block, is checked against `budget` on the first block, before anything is held, and
-  refused with both figures, the longest span that fits and the remedies (a shorter span, fewer channels, a narrower band, a smaller σ_max, a larger `budget`). A level computed without holding the
+  holds about 9.2 GB; `collect` holds the span's samples twice besides. There is no size limit: the run holds what the span asks.
+  A level computed without holding the
   series is not built (#189).
 - **Tested** (`test_gabor`, `test_gabor_golden`, `test_gabor_bursts`, synthetic): the decimated transform equals the full rate at every D-th sample (1e-12); against the reference detector (`golden/gabor_golden.txt`, its generator `gen_gabor_golden.py`; the reference's folder in
   `NXR_GABOR_REFERENCE`): the grid (6e-14), the fit of each of its candidates (f, σ, amplitude, phase, |W| to 5e-13), its burst test, its merge (the same atoms, in order) and its tangent edges (1e-9 s); the grid; unit energy; |W| = (A/2) π^(1/4) √σ for a matched burst (A recovered to 1e-6) and the inner product equal to the bank's
   transform; a planted burst's f, σ, A and φ recovered from the nearest grid atom; two bursts at one frequency told apart by σ; the width test; R²; the local maxima, the suppression, the tangent edges
   of a Gaussian (t0 ∓ 2σ), the groups by overlap. In the pipeline: five planted bursts on three channels recovered once each within their resolution; every burst passes the gates; a burst narrower than
   the ladder is a candidate and no burst; a stricter R² keeps fewer; half-maximum edges t0 ∓ 1.1775 σ; the same bursts to the last bit with chunks of 3000 samples; each width at its own rate gives the bursts every width at the
-  recording's rate gives, within their resolution; a block over the budget refused at the plan with its size, a run whose series over the span is over it refused with the longest span that fits; the windows by time-frequency overlap and by time.
+  recording's rate gives, within their resolution; the windows by time-frequency overlap and by time.
 - **What it cannot resolve:** an atom's time and frequency are known to its own resolution (σ and 1/(2πσ)): two bursts closer than that are one atom, and a burst's time is its frame's instant, within σ/6 (the
   fit refines frequency and width, not time). A burst that is not Gaussian in its envelope is matched by the nearest width; R² says how much of the band's signal one atom explains there. A burst
   outside the widths (narrower than σ_min, wider than σ_max) fails the width test. The levels are each atom's own over the run's span, so a recording full of bursts raises them. Per channel only:

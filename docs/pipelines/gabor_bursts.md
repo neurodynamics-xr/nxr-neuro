@@ -34,7 +34,6 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | `min_f_sigma` | `--min-f-sigma` | `0.5` | - |  | the smallest f x sigma of an atom (0.5: about 1.2 cycles at half maximum; the Gaussian kept off DC) |
 | `tolerance` | `--tolerance` | `1e-06` | fraction |  | the share of the widest atom's response (L1) left outside the halo: the halo the chunks are read with |
 | `decimation` | `--decimation` | `own` | - | own, none | own: each width at its own rate (every D-th sample, D the largest power of two keeping 3 samples a sigma; the reference detector's) \| none: every width at the recording's rate (for checks: memory as the full block) |
-| `budget` | `--budget` | `1000000000` | bytes |  | the bytes one block of signal.gabor may hold; a larger one is refused before any data flows, with the remedy |
 | `k` | `--k` | `4.0` | robust SD |  | robust SDs above each atom's median \|W\| over time for a candidate (the reference detector's 4) |
 | `edge` | `--edge` | `0.5` | s |  | candidates within max(edge, 3 sigma) of the run's ends are left out (the reference detector's 0.5 s) |
 | `steps` | `--steps` | `2` | rounds |  | the fit's rounds of the parabola in frequency and in log width (the reference detector's 2) |
@@ -54,7 +53,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| chunks over `recording` | [`signal.gabor`](../nodes.md) | x=recording, exclude=bad | band=$band, sigma_min=$sigma_min, sigma_max=$sigma_max, per_octave=$per_octave, min_f_sigma=$min_f_sigma, tolerance=$tolerance, decimation=$decimation, budget=$budget, bad_segments=$bad_segments | magnitude |
+| chunks over `recording` | [`signal.gabor`](../nodes.md) | x=recording, exclude=bad | band=$band, sigma_min=$sigma_min, sigma_max=$sigma_max, per_octave=$per_octave, min_f_sigma=$min_f_sigma, tolerance=$tolerance, decimation=$decimation, bad_segments=$bad_segments | magnitude |
 | chunks over `recording` | [`measurement.collect`](../nodes.md) | x=recording |  | series |
 | chunks over `recording` | [`signal.band_filter`](../nodes.md) | x=recording | band=$band, shape=$r2_shape, ladder_min=$ladder_min, ladder_max=$ladder_max, voices=$ladder_voices | band_signal |
 | chunks over `recording` | [`measurement.collect`](../nodes.md) | x=band_signal |  | band_series |
@@ -89,7 +88,7 @@ THE GABOR BURSTS of a recording: bursts in time, per channel, matched by unit-en
   amplitude, phase, |W|, the width test, R² against the band's signal) -- keep_where (a peak along width, at least min_cycles, f in the band) -- select.events.suppress (strongest first, within each
   atom's time and frequency resolution, across the widths) -- keep_where (R² >= min_r2) -- edges (tangent on the envelope | half_max) --> THE BURSTS, per channel, with their measures -- union --> THE GLOBAL WINDOWS.
 Stored: the candidates and their atoms' measures, the bursts and their measures (with onset and offset), the global windows (each window's bursts recorded in its params).
-MEMORY: one block holds channels x (the padded block x 8 + its spectrum x 16 bytes) and one width's |W| on the block's frames; it is checked against `budget` before any data flows (refused with the remedy).
+MEMORY: one block holds channels x (the padded block x 8 + its spectrum x 16 bytes) and one width's |W| on the block's frames.
 The run holds each width's |W| over the span (about 31 MB a second of recording at 270 channels on the default grid, float32) and the span's samples twice (`collect`).
 
   nxr-neuro run gabor_bursts --dataset <folder> --subject sub-01 --band "8-35 Hz" --from 0 --to 60

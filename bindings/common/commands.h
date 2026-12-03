@@ -269,7 +269,6 @@ inline task::CommandResult command(const std::string& verb, const std::string& n
     q.name = o.str("name");
     q.out = o.maybe("out");
     if (const auto r = o.region()) q.region = *r;
-    if (const auto b = o.number("budget")) q.budget = *b;
     return q;
   };
 

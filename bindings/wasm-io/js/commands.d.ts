@@ -754,7 +754,6 @@ export interface CompileOptions {
 }
 export interface ReadFieldOptions {
   all?: boolean;
-  budget?: string | number;
   dataset: string | number;
   from?: string | number;
   name: string | number;
@@ -771,7 +770,6 @@ export interface ReadFieldOptions {
   progress?: (line: Record<string, unknown>) => void;
 }
 export interface ReadStatisticOptions {
-  budget?: string | number;
   dataset: string | number;
   name: string | number;
   out?: string | number;
@@ -781,7 +779,6 @@ export interface ReadStatisticOptions {
   progress?: (line: Record<string, unknown>) => void;
 }
 export interface ReadOperatorOptions {
-  budget?: string | number;
   dataset: string | number;
   name: string | number;
   onto?: string | number;
@@ -792,7 +789,6 @@ export interface ReadOperatorOptions {
   progress?: (line: Record<string, unknown>) => void;
 }
 export interface ReadSelectionOptions {
-  budget?: string | number;
   dataset: string | number;
   field?: string | number;
   measure?: string | number;
@@ -806,7 +802,6 @@ export interface ReadSelectionOptions {
   progress?: (line: Record<string, unknown>) => void;
 }
 export interface ReadManifoldOptions {
-  budget?: string | number;
   dataset: string | number;
   family?: string | number;
   name: string | number;

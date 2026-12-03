@@ -49,7 +49,7 @@ std::pair<double, double> band_of(const Json& j, const std::string& who) {
 
 // THE ATOMS a request names (the Gabor grid, compute's gaborGrid), checked
 struct GaborRequest {
-  double fmin = 0, fmax = 0, sigma_min = 0, sigma_max = 0, min_f_sigma = 0, tolerance = 1e-6, budget = 1e9;
+  double fmin = 0, fmax = 0, sigma_min = 0, sigma_max = 0, min_f_sigma = 0, tolerance = 1e-6;
   int per_octave = 0;
   std::string decimation = "own";
   tb::GaborGrid grid;
@@ -58,12 +58,11 @@ GaborRequest gabor_request(const Json& p, const std::string& who) {
   GaborRequest r;
   need(!p["band"].is_null(), who + ": band is required (the frequencies searched, e.g. \"8-35 Hz\")");
   std::tie(r.fmin, r.fmax) = band_of(p["band"], who);
-  for (const char* k : {"sigma_min", "sigma_max", "min_f_sigma", "tolerance", "budget"}) need(p[k].is_number(), std::string(who) + ": " + k + " is a number");
+  for (const char* k : {"sigma_min", "sigma_max", "min_f_sigma", "tolerance"}) need(p[k].is_number(), std::string(who) + ": " + k + " is a number");
   need(p["per_octave"].is_number_integer() && p["per_octave"].get<int>() >= 1, who + ": per_octave is a whole number of widths an octave, at least 1");
   r.sigma_min = p["sigma_min"].get<double>(); r.sigma_max = p["sigma_max"].get<double>(); r.min_f_sigma = p["min_f_sigma"].get<double>(); r.per_octave = p["per_octave"].get<int>();
-  r.tolerance = p["tolerance"].get<double>(); r.budget = p["budget"].get<double>();
+  r.tolerance = p["tolerance"].get<double>();
   need(r.tolerance > 0 && r.tolerance < 1, who + ": tolerance is in (0, 1) (the share of an atom's response left outside the halo)");
-  need(r.budget > 0, who + ": budget is the bytes one block may hold, above 0");
   need(p["decimation"] == "own" || p["decimation"] == "none", who + ": decimation " + p["decimation"].dump() + ": own (each width at its own rate, the default) or none (every width at the recording's rate: for checks)");
   r.decimation = p["decimation"].get<std::string>();
   try { r.grid = tb::gaborGrid(r.sigma_min, r.sigma_max, r.per_octave, r.fmin, r.fmax, r.min_f_sigma); } catch (const std::invalid_argument& e) { refuse(who + ": " + e.what()); }
@@ -108,11 +107,11 @@ struct GaborWidth {
 struct GaborState {
   std::vector<GaborWidth> widths;
   std::int64_t atoms = 0, halo = 0, Dmax = 1;
-  double fs = 0, origin = 0, budget = 1e9;
+  double fs = 0, origin = 0;
 };
 GaborState gabor_state(const GaborRequest& q, double fs, double origin) {
   GaborState st;
-  st.fs = fs; st.origin = origin; st.budget = q.budget;
+  st.fs = fs; st.origin = origin;
   st.atoms = static_cast<std::int64_t>(q.grid.atoms.size());
   for (std::size_t a = 0; a < q.grid.atoms.size(); ++a) {
     if (a == 0 || q.grid.widthOf[a] != q.grid.widthOf[a - 1]) {
@@ -133,38 +132,6 @@ GaborState gabor_state(const GaborRequest& q, double fs, double origin) {
 // THE GRID A BLOCK IS TRANSFORMED ON: `width` samples, aligned on the coarsest decimation and zero-padded to twice (no wrap), a multiple of every width's decimation
 std::size_t block_grid(const GaborState& st, std::int64_t width) {
   return static_cast<std::size_t>(st.Dmax) * nxr::signal::next_fast_len(static_cast<std::size_t>((2 * (width + st.Dmax) + st.Dmax - 1) / st.Dmax), true);
-}
-// THE BYTES ONE BLOCK HOLDS (stated so a run is sized before it allocates): the padded block and its spectrum, then, one width at a time, one atom's decimated coefficients and the width's |W| on the block's own frames
-double block_bytes(const GaborState& st, std::int64_t channels, std::int64_t width, std::int64_t own) {
-  const double C = static_cast<double>(channels), N = static_cast<double>(block_grid(st, width));
-  double per_width = 0;
-  for (const auto& w : st.widths) per_width = std::max(per_width, C * (N / static_cast<double>(w.D)) * 16 * 2 + static_cast<double>(w.atoms) * C * std::ceil(static_cast<double>(own) / static_cast<double>(w.D)) * 4);
-  return C * N * 8 + C * (N / 2 + 1) * 16 + per_width;
-}
-std::string gigabytes(double b) { char t[32]; std::snprintf(t, sizeof t, "%.3g GB", b / 1e9); return t; }
-void size_check(const GaborState& st, std::int64_t channels, std::int64_t own, const std::string& who) {
-  const double b = block_bytes(st, channels, own + 2 * st.halo, own);
-  need(b <= st.budget, who + ": one block would hold " + gigabytes(b) + " (" + std::to_string(channels) + " channels, a block of " + std::to_string(own) + " samples and a halo of " + std::to_string(st.halo) +
-                           " each side), over the budget of " + gigabytes(st.budget) + ": run fewer channels, a narrower band (fewer atoms a width), a smaller sigma_max (a shorter halo), or a shorter chunk; or raise `budget`");
-}
-// THE SERIES THE RUN HOLDS, bytes a second of span: Σ over widths of atoms x channels x (the rate / the width's decimation) x 4 (float32): each width's |W| over the span, kept for its level
-double series_bytes_per_second(const GaborState& st, std::int64_t channels) {
-  double b = 0;
-  for (const auto& w : st.widths) b += static_cast<double>(w.atoms) * static_cast<double>(channels) * st.fs / static_cast<double>(w.D) * 4;
-  return b;
-}
-// THE RUN'S SIZE CHECK, on the span the caller asked (known before the first block is folded, nothing accumulated yet): the block (the largest chunk's) and the series over the span, against the budget
-void span_check(const GaborState& st, std::int64_t channels, std::int64_t span_samples, const std::string& who) {
-  const double block = block_bytes(st, channels, (std::int64_t(1) << 15) + 2 * st.halo, std::int64_t(1) << 15), per_s = series_bytes_per_second(st, channels);
-  const double span_s = static_cast<double>(span_samples) / st.fs, total = block + per_s * span_s;
-  if (total <= st.budget) return;
-  char t[64];
-  std::snprintf(t, sizeof t, "%.1f s", std::max(0.0, (st.budget - block) / per_s));
-  char u[64];
-  std::snprintf(u, sizeof u, "%.1f s", span_s);
-  refuse(who + ": the run would hold " + gigabytes(total) + ": one block " + gigabytes(block) + " and each width's |W| over the span, " + gigabytes(per_s) + " a second (" + std::to_string(channels) +
-         " channels) x " + u + "; over the budget of " + gigabytes(st.budget) + ". The longest span that fits is " + t +
-         ": run a shorter span (--from/--to), fewer channels, a narrower band (fewer atoms a width), a smaller sigma_max, or raise `budget`");
 }
 struct GaborAcc {
   std::vector<std::vector<std::vector<float>>> rows;   // per width, per row (atom x channels + channel): |W| at the width's frames, in order
@@ -242,17 +209,15 @@ void add_gabor_steps(std::vector<StepSpec>& r) {
     StepSpec s;
     s.name = "signal.gabor"; s.kind = "accumulate";
     s.inputs = {"x", "exclude"}; s.optional = {"exclude"}; s.outputs = {"y"};
-    s.parameters = Json{{"band", nullptr}, {"sigma_min", 0.025}, {"sigma_max", 0.64}, {"per_octave", 4}, {"min_f_sigma", 0.5}, {"tolerance", 1e-6}, {"decimation", "own"}, {"budget", 1e9}, {"bad_segments", "exclude"}};
+    s.parameters = Json{{"band", nullptr}, {"sigma_min", 0.025}, {"sigma_max", 0.64}, {"per_octave", 4}, {"min_f_sigma", 0.5}, {"tolerance", 1e-6}, {"decimation", "own"}, {"bad_segments", "exclude"}};
     s.matches = "the reference detector's channel_atoms (unit-energy atoms of free width; its grid; each width on its own band, at its own rate); compute nxr::signal::timefilterbank (Family::Gabor, gaborGrid; spectrum), nxr::signal::wtDecimated";
     s.description = "|W| = |∫ x ψ*| of a real field on … × time on every Gabor atom of the grid (unit-energy atoms ψ = (πσ²)^(−1/4) e^(−t²/2σ²) e^(i2πft): widths sigma_min · 2^(k/per_octave) up to sigma_max, at each width the "
                     "frequencies of `band` widened by one σ_f = 1/(2πσ), in steps of σ_f/2, f·σ at least min_f_sigma), EACH WIDTH AT ITS OWN RATE (decimation own: every D-th sample, D the largest power of two keeping at least 3 samples a σ; "
                     "none: every sample, for checks): computed one width at a time from one spectrum of the block, on the width's own bins (exactly the full-rate values at its frames), and kept as a series on the width's frames "
                     "(a line tiled from the recording's samples). Rows atom-major (row = atom x channels + channel), one group of rows a width over its own frames. A frame belongs to the chunk holding its sample; the block "
                     "carries the halo the widest atom needs (its response down to `tolerance` of its L1 norm), so the series does not depend on the chunk size. Frames on a bad sample are NaN. The magnitude is taken here, as the "
-                    "series leaves the loop (holding it complex would double it; nothing after reads its phase: the fit reads the samples). MEMORY of one block, checked against `budget` (bytes) before any data flows and "
-                    "refused with the remedy: channels x (the padded block x 8 + its spectrum x 16) + the largest width's atoms x channels x the block's frames x 4. THE RUN holds each width's |W| over the span: "
-                    "Σ over widths of atoms x channels x (rate / decimation) x 4 bytes a second; that times the span asked, plus the block, is checked against `budget` on the first block (before anything is held) and refused "
-                    "with both figures, the longest span that fits and the remedies.";
+                    "series leaves the loop (holding it complex would double it; nothing after reads its phase: the fit reads the samples). MEMORY of one block: channels x (the padded block x 8 + its spectrum x 16) + the largest width's atoms x channels x the block's frames x 4. THE RUN holds each width's |W| over the span: "
+                    "Σ over widths of atoms x channels x (rate / decimation) x 4 bytes a second, times the span asked, plus the block (no limit: the run holds what it needs).";
     s.traits = node_traits(TimeBehaviour::windowed, Precision::float64, OutputPrecision::follows_input, "the block is transformed in double; |W| is kept in float32 (follows the float32 blocks)",
                            "the widest atom's reach: timefilterbank::haloOf of the Gabor member of sigma_max down to `tolerance`, samples on each side");
     s.plan = [](const Values& ins, const Json& p, const PlanContext&) {
@@ -265,9 +230,6 @@ void add_gabor_steps(std::vector<StepSpec>& r) {
       double top = 0;
       for (const auto& a : q.grid.atoms) top = std::max(top, a.second + 1 / (2 * kPi * a.first));
       need(top < x.rate / 2, "signal.gabor: the atoms reach " + std::to_string(top) + " Hz, past Nyquist (" + std::to_string(x.rate / 2) + " Hz)");
-      // THE SIZE CHECK, before any data flows: a chunk is at most 2^15 samples, with the halo each side
-      if (!x.manifolds.empty() && x.manifold_facts.contains(x.manifolds[0]) && x.manifold_facts[x.manifolds[0]].contains("n"))
-        size_check(gabor_state(q, x.rate, x.origin), x.manifold_facts[x.manifolds[0]]["n"].get<std::int64_t>(), std::int64_t(1) << 15, "signal.gabor");
       Value y = made(x);
       y.cls = "measurement";
       y.chunked = false;
@@ -284,7 +246,7 @@ void add_gabor_steps(std::vector<StepSpec>& r) {
       const GaborState& st = std::any_cast<const GaborState&>(st_);
       Json w = Json::array();
       for (const auto& g : st.widths) w.push_back(Json{{"sigma", g.sigma}, {"decimation", g.D}, {"atoms", g.atoms}});
-      return Json{{"halo_samples", st.halo}, {"atoms", st.atoms}, {"widths", w}, {"budget", st.budget}};
+      return Json{{"halo_samples", st.halo}, {"atoms", st.atoms}, {"widths", w}};
     };
     s.start = [](const std::any& st_) {
       const GaborState& st = std::any_cast<const GaborState&>(st_);
@@ -299,8 +261,6 @@ void add_gabor_steps(std::vector<StepSpec>& r) {
       const Block& b = ins.at("x");
       const std::int64_t C = b.rows;
       need(b.width >= 2, "signal.gabor: a block holds at least 2 samples");
-      size_check(st, C, at.n, "signal.gabor");
-      if (acc.channels < 0 && at.end != std::numeric_limits<std::int64_t>::max()) span_check(st, C, at.end - at.origin, "signal.gabor");   // the first block: nothing held yet
       if (acc.channels < 0) { acc.channels = C; for (std::size_t k = 0; k < st.widths.size(); ++k) acc.rows[k].assign(static_cast<std::size_t>(st.widths[k].atoms * C), {}); }
       // the block on the line: column 0 is sample s0; padded on the left to a0 (a multiple of every width's decimation), so a width's frames fall on its decimated grid
       const std::int64_t s0 = at.first - b.left, a0 = (s0 >= 0 ? s0 / st.Dmax : (s0 - st.Dmax + 1) / st.Dmax) * st.Dmax, pad = s0 - a0;
