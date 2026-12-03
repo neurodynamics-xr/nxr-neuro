@@ -138,6 +138,19 @@ export interface MigrateEigensolveOptions {
   /** receives each progress line the command prints, as an object */
   progress?: (line: Record<string, unknown>) => void;
 }
+export interface MigrateFrameOptions {
+  dataset?: string | number;
+  description?: string | number;
+  dry_run?: boolean;
+  manifold?: string[] | string;
+  package?: string | number;
+  rotation: string | number;
+  subject?: string | number;
+  system?: string[] | string;
+  to?: string | number;
+  /** receives each progress line the command prints, as an object */
+  progress?: (line: Record<string, unknown>) => void;
+}
 export interface MigrateGlueOptions {
   dataset: string | number;
   hemispheres?: string | number;
@@ -255,6 +268,9 @@ export interface DeleteSubjectOptions {
   by?: string | number;
   dataset: string | number;
   node?: string | number;
+  of_field?: string | number;
+  of_statistic?: string | number;
+  rows_on?: string | number;
   subject: string | number;
   /** receives each progress line the command prints, as an object */
   progress?: (line: Record<string, unknown>) => void;
@@ -929,6 +945,7 @@ export interface AddOperatorOptions {
   producer?: Record<string, unknown> | unknown[] | string;
   replace?: boolean;
   subject: string | number;
+  to_cell?: string | number;
   to_coordinate_system?: string | number;
   to_manifold?: string | number;
   to_selection?: string | number;
@@ -1238,6 +1255,7 @@ export interface Verbs {
     template_links: (options: MigrateTemplateLinksOptions) => Promise<Result>;
     measurements: (options: MigrateMeasurementsOptions) => Promise<Result>;
     eigensolve: (options: MigrateEigensolveOptions) => Promise<Result>;
+    frame: (options: MigrateFrameOptions) => Promise<Result>;
     glue: (options: MigrateGlueOptions) => Promise<Result>;
   };
   join: {
