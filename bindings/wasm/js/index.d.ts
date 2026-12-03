@@ -314,6 +314,105 @@ export interface EigenOptions {
   progressLen?: number
 }
 
+/* ---------------------------------------------------------------------- */
+/*     The selection system and the levels of one manifold (`select.*`)    */
+/* ---------------------------------------------------------------------- */
+// The same functions, names and refusals as the Python module (nxr_neuro.compute.select). A selection and a level are plain objects (data, as the surface is): read their
+// fields, pass them to the functions, do not edit them. A refusal of the library is thrown as an Error carrying its message (`code` 'REFUSED').
+
+export type SelectionType = 'point' | 'span' | 'distance' | 'indices' | 'set'
+export type SelectionFamily = 'irregular' | 'grid'
+/** a span's bounds on one axis (on a product manifold an axis is a factor, by ordinal) */
+export interface SelectionExtent { axis: number; start: number; stop: number }
+/** an irregular member by centre and extent on one axis */
+export interface SelectionAbout { axis: number; center: number; extent: number }
+/** what a set's label means; a label is a whole number */
+export interface LookupEntry { code: number; name: string; color: [number, number, number] | null }
+export interface SelectionTiling { origin: number; width: number; hop: number; count: number }
+export interface SelectionProfile { family: string; params: Record<string, number>; chart: string; gain: number }
+export interface SelectionGrid {
+  kind: 'elements' | 'dyadic' | 'time'
+  size: number; depth: number; slots: number; finest: number
+  matchMedian: number | null; matchMax: number | null
+  origin: number; rate: number
+}
+/** A set of cells of one manifold (picking only). Whole numbers wider than 32 bits are Float64Array (exact to 2^53). */
+export interface Selection {
+  type: SelectionType
+  family: SelectionFamily
+  code: number | null
+  unit: string
+  center: number | null
+  radius: number
+  extents: SelectionExtent[]
+  profile: SelectionProfile | null
+  indices: Int32Array
+  members: Selection[]
+  memberOf: Int32Array
+  memberCodes: Float64Array
+  tiling: SelectionTiling | null
+  factors: Selection[]
+  radices: number[]
+  grid: SelectionGrid | null
+  level: number
+  diameter: number | null
+  tileArea: number | null
+  band: [number, number] | null
+  bandUnit: string
+  lookup: LookupEntry[]
+}
+/** a line of `count` points `spacing` apart from `origin`, in `unit` (a time line: spacing = 1 / sampling rate, unit "s") */
+export interface SelectionLine { unit: string; count: number; origin: number; spacing: number }
+/** member k is [origin + k hop, origin + k hop + width) clipped to the line */
+export interface RuleForm { kind: 'rule'; origin: number; width: number; hop: number; count: number; size: number }
+/** per member, sorted disjoint [start, stop) index intervals on a line of `size` points; member m's are offsets[m] .. offsets[m + 1] */
+export interface IntervalsForm { kind: 'intervals'; size: number; offsets: Float64Array; start: Float64Array; stop: Float64Array }
+/** per member, its sorted elements on a manifold of `size` elements; member m's are elements[offsets[m] .. offsets[m + 1]] */
+export interface ElementsForm { kind: 'elements'; size: number; offsets: Float64Array; elements: Float64Array }
+/** the member number of each element (-1: in none) and the member count */
+export interface MemberOfForm { kind: 'memberOf'; memberOf: Int32Array; members: number }
+export type SelectionForm = RuleForm | IntervalsForm | ElementsForm | MemberOfForm
+/** a product (or a box) resolved: each factor's form, member count, and the radices of the mixed-radix code (first factor fastest) */
+export interface ProductForm { factors: SelectionForm[]; counts: number[]; radices: number[] }
+/** where a factor lies and the form wanted, on a `line` or (no line) on `size` elements; `form` defaults to 'intervals' */
+export interface SelectionSpace { form?: 'rule' | 'intervals' | 'elements' | 'memberOf'; line?: SelectionLine; size?: number }
+
+/** a level of one manifold as data: the cell complex of a grid's level (surface: from the fine complex and the grid's codes; a time line: closed form) */
+export interface Level {
+  ladder: 'vertices' | 'dyadic' | 'time'
+  level: number; depth: number; slots: number
+  codes: Int32Array
+  samples: number; rate: number
+  cells: number
+  cellOf: Int32Array
+  /** [2 E] row-major (tail, tip) */
+  edges: Int32Array
+  d0: SparseMatrixCOO
+  star0: Float64Array
+  star1: Float64Array
+  crossing: SparseMatrixCOO
+  /** [3 F] row-major */
+  faces: Int32Array
+  junctions: Float64Array
+  d1: SparseMatrixCOO
+  valid: boolean
+  why: string
+  heTwin: Int32Array
+  heEdge: Int32Array
+  /** each cell's neighbours and the edge to each, CSR: cell c's are adjacencyCells[adjacencyOffsets[c] .. adjacencyOffsets[c + 1]] */
+  adjacencyOffsets: Float64Array
+  adjacencyCells: Float64Array
+  adjacencyEdges: Float64Array
+  negativeConductances: number
+  fineEuler: number
+  euler: number
+}
+export interface LevelCoupling { kind: 'separable' | 'dispersion'; speed?: number; sense?: number }
+export interface ProductLevel { space: Level; time: Level; coupling: LevelCoupling; cells: number }
+/** a cell's address on one ladder */
+export interface LevelAddress { level: number; code: number }
+export type ReductionRule = 'sum' | 'mean' | 'max' | 'min'
+
 /**
  * The module: the library's functions by their toolbox name, `<toolbox>.<function>` (`geometry.heat` calls `nxr::geometry::heat`). They take arrays and return
  * arrays; nothing is kept between calls. An old name (`createContext`, `solve`, `heat`, ...) is refused with an error naming the new one.
@@ -373,6 +472,147 @@ export interface NxrCompute {
   'synthesis.heatDiffusion'(M: SparseMatrixCOO, eig: EigenResult, u0: Float64Array, timesteps: Floats, alpha?: number): TimeSeriesField
   'synthesis.dampedWave'(eig: EigenResult, modeIndices: Ints, amplitudes: Floats, dampings: Floats, phases: Floats, timesteps: Floats): TimeSeriesField
   'synthesis.randomDecomposed1Form'(surface: Surface, alphaStrength: number, betaStrength: number, gammaStrength: number, seed?: number): Float64Array
+
+  // ── the selection system and the levels of one manifold ──
+  // making (a lookup is a list of { code, name, color })
+  /** one element */
+  'select.point'(center: number, code?: number | null): Selection
+  /** bounds [start, stop) per axis: extents are [axis, start, stop] (or { axis, start, stop }); on a product manifold one extent per factor is a box; an instant is start == stop */
+  'select.span'(extents: Array<[number, number, number] | SelectionExtent>, unit?: string, code?: number | null): Selection
+  /** an irregular member by [axis, centre, extent]: the span [centre - extent / 2, centre + extent / 2) */
+  'select.spanAbout'(about: Array<[number, number, number] | SelectionAbout>, unit?: string, code?: number | null): Selection
+  /** a span's description by centre and extent (the inverse of spanAbout) */
+  'select.aboutOf'(span: Selection): SelectionAbout[]
+  /** a centre element and a radius >= 0 under the manifold's metric (resolve it with resolveDistances) */
+  'select.distance'(center: number, radius: number, unit: string, code?: number | null): Selection
+  /** an explicit list of elements (sorted, each once) */
+  'select.indices'(elements: Ints, code?: number | null): Selection
+  /** a set whose members are the given selections, labelled through `lookup` */
+  'select.setOf'(members: Selection[], lookup?: LookupEntry[] | null): Selection
+  /** a set of spans on a line (events, bursts, bad segments), in time order, irregular; `codes` are the members' labels (a negative code: none) */
+  'select.setOfSpans'(start: Floats, stop: Floats, unit: string, codes?: Floats | null, lookup?: LookupEntry[] | null): Selection
+  /** `count` spans of `width` on a line, a new one every `hop` from `origin`: a grid when hop >= width */
+  'select.tiled'(origin: number, width: number, hop: number, count: number, unit: string): Selection
+  /** the grid of a manifold of `size` elements: every element its own member */
+  'select.elementsGrid'(size: number): Selection
+  /** an irregular set per element by member number (-1: none), each member's label in `memberCodes` (none: member i is labelled i) */
+  'select.setOfMembers'(memberOf: Ints, memberCodes?: Floats | null, lookup?: LookupEntry[] | null): Selection
+  /** an irregular set per element from a label per element (-1: none): one member for each distinct label, numbered in ascending label order */
+  'select.fromLabels'(elementLabels: Ints, lookup?: LookupEntry[] | null): Selection
+  /** a dyadic grid from the tile code of every element at level `depth` (h 2^depth + t; -1: none) and its levels' descriptions */
+  'select.dyadicGrid'(codes: Ints, depth: number, slots: number, levels?: Selection[]): Selection
+  /** the product of two or more sets, each on its own manifold, coded mixed radix with the first factor fastest */
+  'select.product'(factors: Selection[]): Selection
+  /** the joint partition: a product whose first factor's radix is the next power of two, so a code is (rest << bits) | frame */
+  'select.joint'(factors: Selection[]): Selection
+  /** a grid with levels: the level labelled `k` as a grid of its own */
+  'select.level'(grid: Selection, k: number): Selection
+
+  // reading
+  /** how many members a set has (empty ones included); 1 for a selection that is not a set */
+  'select.count'(selection: Selection): number
+  'select.isGrid'(selection: Selection): boolean
+  /** why `selection` cannot be a factor of a product, or null */
+  'select.factorRefusal'(selection: Selection): string | null
+  /** why a level roll-up is refused (only a grid rolls up), or null; for a product `factor` names the factor rolled (-1: the whole product) */
+  'select.rollupRefusal'(selection: Selection, factor?: number): string | null
+  /** the code of the member that holds product member `code` once factor `factor` is rolled up by `shift` */
+  'select.coarserCode'(product: Selection, code: number, factor: number, shift: number): number
+  /** the product's radices with factor `factor` rolled up by `shift` */
+  'select.rolledRadices'(product: Selection, factor: number, shift: number): number[]
+  'select.hasLevels'(selection: Selection): boolean
+  /** the ordinal of the level labelled `k` of a grid with levels */
+  'select.levelOrdinal'(grid: Selection, k: number): number
+  /** the code of one member per factor, first factor fastest: c0 + n0 (c1 + n1 (..)); -1 when any factor's member is -1 */
+  'select.productCode'(radices: ArrayLike<number>, codes: ArrayLike<number>): number
+  /** the member of each factor that a product code names (the inverse of productCode) */
+  'select.productCodes'(radices: ArrayLike<number>, code: number): number[]
+  /** a product's member k: the factors' labels (null for a grid's member) */
+  'select.factorLabels'(product: Selection, k: number): Array<number | null>
+  /** member k of a set given by members or a rule */
+  'select.member'(selection: Selection, k: number): Selection
+  /** a set of spans on a line: the members holding `value` */
+  'select.membersAt'(selection: Selection, value: number): number[]
+  /** a set per element: the member number of `element` (-1: none); a dyadic grid at level ordinal `level` (-1: its own depth) */
+  'select.memberAt'(selection: Selection, element: number, level?: number): number
+  /** an irregular set per element: the label of the member holding `element`, or null */
+  'select.labelAt'(selection: Selection, element: number): number | null
+  'select.memberLabel'(selection: Selection, member: number): number | null
+  'select.membersWithLabel'(selection: Selection, label: number): number[]
+  /** one member of a set per element as an `indices` selection carrying its label */
+  'select.memberIndices'(selection: Selection, member: number): Selection
+  /** are the members of a set disjoint (no element in two)? */
+  'select.disjoint'(selection: Selection): boolean
+
+  // resolving
+  /** the closed form of a tiling whose origin, width and hop are whole points of `line` */
+  'select.resolveRule'(selection: Selection, line: SelectionLine): RuleForm
+  /** per member, its [start, stop) point intervals on `line` */
+  'select.resolveIntervals'(selection: Selection, line: SelectionLine): IntervalsForm
+  /** per member, its sorted elements on a manifold of `size` elements */
+  'select.resolveElements'(selection: Selection, size: number): ElementsForm
+  /** the member number of each element (-1: none): `on` is a line (the points of a line) or a number (the elements of a manifold); members that share an element are refused */
+  'select.resolveMemberOf'(selection: Selection, on: SelectionLine | number): MemberOfForm
+  /** a product of grids resolved, each factor in its space's form (one space per factor, in order) */
+  'select.resolveProduct'(product: Selection, spaces: SelectionSpace[]): ProductForm
+  /** a box (a span with one extent per axis) on the lines of a product manifold: one interval per axis */
+  'select.resolveBox'(span: Selection, axes: SelectionLine[]): ProductForm
+  /** distance selections resolved to the vertices they hold (geodesic distance by the heat method) on the surface (vertices [n x 3], faces [m x 3] row-major) */
+  'select.resolveDistances'(distances: Selection[], vertices: Floats, faces: Ints): Selection[]
+
+  // combining (the complement is differenceOf the whole manifold and the selection)
+  'select.unionOf'(a: Selection, b: Selection): Selection
+  'select.intersectionOf'(a: Selection, b: Selection): Selection
+  'select.differenceOf'(a: Selection, b: Selection): Selection
+
+  // the independence of an atom
+  /** how many independent values an atom's gains give: the sum of (g / max |g|)^2 over every entry */
+  'select.independentCount'(gains: Floats): number
+  /** the finest level of a grid of `depth` levels whose cells are still independent: round(log2 of the independent count), clipped to [0, depth] */
+  'select.independentLevel'(gains: Floats, depth: number): number
+
+  // the levels of one manifold (d0, d1: the sparse matrices of operators.assembleDECOperators; d1 may be left out)
+  /** the level of a surface's own vertices */
+  'select.kVertexLevel': number
+  /** the quotient of a fine complex by a vertex partition (`cellOf` [V], -1: none) into `cells` cells */
+  'select.levelComplex'(d0: SparseMatrixCOO, star0: Floats, star1: Floats, cellOf: Ints, cells: number, d1?: SparseMatrixCOO | null): Level
+  /** the fine complex as a level; with a dyadic grid's `codes` its vertices' parents are the grid's finest tiles */
+  'select.vertexLevel'(d0: SparseMatrixCOO, star0: Floats, star1: Floats, d1?: SparseMatrixCOO | null, codes?: Ints | null, depth?: number, slots?: number): Level
+  /** level `level` (0 .. depth) of the dyadic grid whose codes at `depth` are `codes` */
+  'select.dyadicLevel'(d0: SparseMatrixCOO, star0: Floats, star1: Floats, codes: Ints, depth: number, slots: number, level: number, d1?: SparseMatrixCOO | null): Level
+  /** level k of a time line of `samples` samples at `rate` Hz: tiles of 2^k samples from the first (closed form) */
+  'select.lineLevel'(samples: number, rate: number, k: number): Level
+  /** the product of a surface level and a time level, separable */
+  'select.productLevel'(space: Level, time: Level, coupling?: LevelCoupling | null): ProductLevel
+  /** the time level k (tiles of 2^k samples) a band sets */
+  'select.timeLevelOfBand'(lowHz: number, highHz: number, sampleRate: number, cycles?: number, maxLevel?: number | null): number
+  /** the dyadic grid of a mesh: codes (h 2^depth + t per vertex), depth, finest, slots, diameter per level */
+  'select.subjectTree'(vertices: Floats, faces: Ints, depth?: number): { codes: Int32Array; depth: number; finest: number; slots: number; diameter: Float64Array }
+  'select.neighbours'(level: Level, cell: number): number[]
+  'select.incidentEdges'(level: Level, cell: number): number[]
+  'select.outgoing'(level: Level, cell: number): number[]
+  'select.twin'(level: Level, halfedge: number): number
+  'select.next'(level: Level, halfedge: number): number
+  'select.tail'(level: Level, halfedge: number): number
+  'select.tip'(level: Level, halfedge: number): number
+  /** the cell one level coarser holding `cell`, or null at the coarsest */
+  'select.parent'(level: Level, cell: number): LevelAddress | null
+  /** the cells one level finer that `cell` holds */
+  'select.children'(level: Level, cell: number): { level: number; codes: number[] }
+  /** a cell's area (a surface) or duration (a line) */
+  'select.area'(level: Level, cell: number): number
+  'select.crossingEdge'(level: Level, edge: number): number
+  'select.laplacian'(level: Level): SparseMatrixCOO
+  /** each cell of `from` its cell in `to` (a coarser level of the same grid or line) */
+  'select.cellMap'(from: Level, to: Level): Float64Array
+  'select.reductionOperator'(from: Level, to: Level, rule: 'sum' | 'mean'): SparseMatrixCOO
+  'select.expansionOperator'(coarse: Level, fine: Level, rule: 'sum' | 'mean'): SparseMatrixCOO
+  /** values row-major [rows x from.cells] reduced to `to` by `rule`: row-major [rows x to.cells] */
+  'select.reduce'(from: Level, to: Level, rule: ReductionRule, values: Floats): Float64Array
+  'select.jointCode'(product: ProductLevel, space: number, time: number): number
+  'select.jointAddress'(product: ProductLevel, code: number): { space: LevelAddress | null; time: LevelAddress | null }
+  'select.productNeighbours'(product: ProductLevel, code: number): number[]
+  'select.productOperators'(product: ProductLevel): { d0: SparseMatrixCOO; star0: Float64Array; star1: Float64Array }
 
   /** Six-group nested namespace `nxr.manifold.*` over the surface data (made once). */
   createManifoldContext(

@@ -41,6 +41,117 @@ function refused(name) {
   }
 }
 
+// A refusal of the library (a C++ exception: a selection or a level the rules refuse) as an Error carrying the library's message; the module's own errors pass through.
+function refusal(mod, thrown) {
+  if (thrown instanceof Error || typeof mod.getExceptionMessage !== 'function') return thrown
+  const [type, message] = mod.getExceptionMessage(thrown)
+  const err = new Error(message || type)
+  err.code = 'REFUSED'
+  err.type = type
+  return err
+}
+
+// `select.<function>`: the selection system and the levels of one manifold (nxr::selection, nxr::select), the same functions and names as the Python module
+// (nxr_neuro.compute.select). A selection and a level are plain objects (data, as the surface is); every rule is the library's: this only coerces arrays, fills
+// the defaults a call may leave out, and turns a refusal into an Error.
+function selectFunctions(mod) {
+  const call = (name, ...args) => {
+    try { return mod[name](...args) } catch (thrown) { throw refusal(mod, thrown) }
+  }
+  const nil = (x) => (x === undefined ? null : x)
+  const optional = (x, as) => (x === undefined || x === null ? null : as(x))
+  return {
+    // ── making ──
+    'select.point': (center, code = null) => call('select.point', center, nil(code)),
+    'select.span': (extents, unit = '', code = null) => call('select.span', extents, unit, nil(code)),
+    'select.spanAbout': (about, unit = '', code = null) => call('select.spanAbout', about, unit, nil(code)),
+    'select.aboutOf': (span) => call('select.aboutOf', span),
+    'select.distance': (center, radius, unit, code = null) => call('select.distance', center, radius, unit, nil(code)),
+    'select.indices': (elements, code = null) => call('select.indices', asI32(elements), nil(code)),
+    'select.setOf': (members, lookup = null) => call('select.setOf', members, nil(lookup)),
+    'select.setOfSpans': (start, stop, unit, codes = null, lookup = null) => call('select.setOfSpans', asF64(start), asF64(stop), unit, optional(codes, asF64), nil(lookup)),
+    'select.tiled': (origin, width, hop, count, unit) => call('select.tiled', origin, width, hop, count, unit),
+    'select.elementsGrid': (size) => call('select.elementsGrid', size),
+    'select.setOfMembers': (memberOf, memberCodes = null, lookup = null) => call('select.setOfMembers', asI32(memberOf), optional(memberCodes, asF64), nil(lookup)),
+    'select.fromLabels': (elementLabels, lookup = null) => call('select.fromLabels', asI32(elementLabels), nil(lookup)),
+    'select.dyadicGrid': (codes, depth, slots, levels = []) => call('select.dyadicGrid', asI32(codes), depth, slots, levels),
+    'select.product': (factors) => call('select.product', factors),
+    'select.joint': (factors) => call('select.joint', factors),
+    'select.level': (grid, k) => call('select.level', grid, k),
+
+    // ── reading ──
+    'select.count': (selection) => call('select.count', selection),
+    'select.isGrid': (selection) => call('select.isGrid', selection),
+    'select.factorRefusal': (selection) => call('select.factorRefusal', selection),
+    'select.rollupRefusal': (selection, factor = -1) => call('select.rollupRefusal', selection, factor),
+    'select.coarserCode': (product, code, factor, shift) => call('select.coarserCode', product, code, factor, shift),
+    'select.rolledRadices': (product, factor, shift) => call('select.rolledRadices', product, factor, shift),
+    'select.hasLevels': (selection) => call('select.hasLevels', selection),
+    'select.levelOrdinal': (grid, k) => call('select.levelOrdinal', grid, k),
+    'select.productCode': (radices, codes) => call('select.productCode', Array.from(radices), Array.from(codes)),
+    'select.productCodes': (radices, code) => call('select.productCodes', Array.from(radices), code),
+    'select.factorLabels': (product, k) => call('select.factorLabels', product, k),
+    'select.member': (selection, k) => call('select.member', selection, k),
+    'select.membersAt': (selection, value) => call('select.membersAt', selection, value),
+    'select.memberAt': (selection, element, level = -1) => call('select.memberAt', selection, element, level),
+    'select.labelAt': (selection, element) => call('select.labelAt', selection, element),
+    'select.memberLabel': (selection, member) => call('select.memberLabel', selection, member),
+    'select.membersWithLabel': (selection, label) => call('select.membersWithLabel', selection, label),
+    'select.memberIndices': (selection, member) => call('select.memberIndices', selection, member),
+    'select.disjoint': (selection) => call('select.disjoint', selection),
+
+    // ── resolving: each form an object tagged by `kind` ──
+    'select.resolveRule': (selection, line) => call('select.resolveRule', selection, line),
+    'select.resolveIntervals': (selection, line) => call('select.resolveIntervals', selection, line),
+    'select.resolveElements': (selection, size) => call('select.resolveElements', selection, size),
+    // `on`: a line ({ unit, count, origin, spacing }: the points of a line) or a number (the elements of a manifold)
+    'select.resolveMemberOf': (selection, on) => (typeof on === 'number' ? call('select.resolveMemberOfElements', selection, on) : call('select.resolveMemberOfLine', selection, on)),
+    'select.resolveProduct': (product, spaces) => call('select.resolveProduct', product, spaces),
+    'select.resolveBox': (span, axes) => call('select.resolveBox', span, axes),
+    'select.resolveDistances': (distances, vertices, faces) => call('select.resolveDistances', distances, asF64(vertices), asI32(faces)),
+
+    // ── combining ──
+    'select.unionOf': (a, b) => call('select.unionOf', a, b),
+    'select.intersectionOf': (a, b) => call('select.intersectionOf', a, b),
+    'select.differenceOf': (a, b) => call('select.differenceOf', a, b),
+
+    // ── the independence of an atom ──
+    'select.independentCount': (gains) => call('select.independentCount', asF64(gains)),
+    'select.independentLevel': (gains, depth) => call('select.independentLevel', asF64(gains), depth),
+
+    // ── the levels of one manifold (d0, d1: the sparse matrices of `operators.assembleDECOperators`; d1 may be left out) ──
+    'select.kVertexLevel': mod['select.kVertexLevel'],
+    'select.levelComplex': (d0, star0, star1, cellOf, cells, d1 = null) => call('select.levelComplex', d0, nil(d1), asF64(star0), asF64(star1), asI32(cellOf), cells),
+    'select.vertexLevel': (d0, star0, star1, d1 = null, codes = null, depth = 0, slots = 0) => call('select.vertexLevel', d0, nil(d1), asF64(star0), asF64(star1), optional(codes, asI32), depth, slots),
+    'select.dyadicLevel': (d0, star0, star1, codes, depth, slots, level, d1 = null) => call('select.dyadicLevel', d0, nil(d1), asF64(star0), asF64(star1), asI32(codes), depth, slots, level),
+    'select.lineLevel': (samples, rate, k) => call('select.lineLevel', samples, rate, k),
+    'select.productLevel': (space, time, coupling = null) => call('select.productLevel', space, time, nil(coupling)),
+    'select.timeLevelOfBand': (lowHz, highHz, sampleRate, cycles = 4, maxLevel = null) => call('select.timeLevelOfBand', lowHz, highHz, sampleRate, cycles, nil(maxLevel)),
+    'select.subjectTree': (vertices, faces, depth = -1) => call('select.subjectTree', asF64(vertices), asI32(faces), depth),
+    'select.neighbours': (level, cell) => call('select.neighbours', level, cell),
+    'select.incidentEdges': (level, cell) => call('select.incidentEdges', level, cell),
+    'select.outgoing': (level, cell) => call('select.outgoing', level, cell),
+    'select.twin': (level, halfedge) => call('select.twin', level, halfedge),
+    'select.next': (level, halfedge) => call('select.next', level, halfedge),
+    'select.tail': (level, halfedge) => call('select.tail', level, halfedge),
+    'select.tip': (level, halfedge) => call('select.tip', level, halfedge),
+    'select.parent': (level, cell) => call('select.parent', level, cell),
+    'select.children': (level, cell) => call('select.children', level, cell),
+    'select.area': (level, cell) => call('select.area', level, cell),
+    'select.crossingEdge': (level, edge) => call('select.crossingEdge', level, edge),
+    'select.laplacian': (level) => call('select.laplacian', level),
+    'select.cellMap': (from, to) => call('select.cellMap', from, to),
+    'select.reductionOperator': (from, to, rule) => call('select.reductionOperator', from, to, rule),
+    'select.expansionOperator': (coarse, fine, rule) => call('select.expansionOperator', coarse, fine, rule),
+    // values: row-major [rows x from.cells]; the result: row-major [rows x to.cells]
+    'select.reduce': (from, to, rule, values) => call('select.reduce', from, to, rule, asF64(values)),
+    'select.jointCode': (product, space, time) => call('select.jointCode', product, space, time),
+    'select.jointAddress': (product, code) => call('select.jointAddress', product, code),
+    'select.productNeighbours': (product, code) => call('select.productNeighbours', product, code),
+    'select.productOperators': (product) => call('select.productOperators', product),
+  }
+}
+
 /** Builds the public surface from the raw Embind module. */
 export function wrap(mod) {
   const api = {
@@ -154,6 +265,9 @@ export function wrap(mod) {
       mod['synthesis.dampedWave'](eig, asI32(modeIndices), asF64(amplitudes), asF64(dampings), asF64(phases), asF64(timesteps)),
     'synthesis.randomDecomposed1Form': (surface, alphaStrength, betaStrength, gammaStrength, seed = 42) =>
       mod['synthesis.randomDecomposed1Form'](surface, alphaStrength, betaStrength, gammaStrength, seed),
+
+    // ── the selection system and the levels of one manifold ──
+    ...selectFunctions(mod),
 
     /**
      * Create a ManifoldContext for the given mesh — the surface data (made once) under the six-group `nxr.manifold.*` namespace. The context is a plain JS
