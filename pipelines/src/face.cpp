@@ -1077,6 +1077,7 @@ Stored read(const fs::path& dataset, const std::string& subject, const std::stri
       }
     }
     const Json rows = ts.read_measurements(q);
+    if (rows.empty()) throw Error(code::no_such_row, "the selection '" + name + "' holds no measure '" + *measure + "'" + (rq.of_field ? " of the field '" + *rq.of_field + "'" : std::string()));
     std::vector<double> code_v, value, weight, members;
     for (const Json& r : rows) {
       code_v.push_back(r.value("code", 0.0));

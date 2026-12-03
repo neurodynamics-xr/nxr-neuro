@@ -103,7 +103,7 @@ TimeGridState make_time_grid(const Values& ins, const Json& p, const Bound& boun
   };
   auto band_level = [&](double lo, double hi) {
     const int maxk = static_cast<int>(std::floor(std::log2(static_cast<double>(std::max<std::int64_t>(1, s.size)))));
-    try { return nxr::select::time_level_of_band(lo, hi, s.rate, p["cycles"].is_number() ? p["cycles"].get<double>() : nxr::select::kJointCycles, maxk); }
+    try { return nxr::select::timeLevelOfBand(lo, hi, s.rate, p["cycles"].is_number() ? p["cycles"].get<double>() : nxr::select::kJointCycles, maxk); }
     catch (const std::invalid_argument& e) { refuse(who + ": " + e.what()); }
   };
   if (s.rule == "tiles") {
@@ -506,7 +506,7 @@ ng::NodeSpec select_product() {
       pp.factors.push_back(std::move(d));
     }
     // COUPLED levels, in closed form. A factor's level is set by a BAND of the `bands` set (by name), or by a QUANTITY stated here: `band` (a frequency band, "8-16 Hz") for a time factor, `scale` (parts per hemisphere,
-    // a wavelength, an eigenvalue or an area) for a surface factor. The resolvers are select's: time_level_of_band, space_level_of_band, level_of_quantity.
+    // a wavelength, an eigenvalue or an area) for a surface factor. The resolvers are select's: timeLevelOfBand, space_level_of_band, level_of_quantity.
     if (p["couple"].is_array()) {
       const bool have_set = c.count("bands") && !c.at("bands").meta.value("placeholder", false);
       Json set = have_set ? c.at("bands").meta.value("describe", Json::object()) : Json::object();
@@ -552,7 +552,7 @@ ng::NodeSpec select_product() {
         }
         if (f["kind"] == "time") {
           need(unit_of_band == "Hz", "select.product: a time factor's level is set by a frequency band; " + cp["band"].dump() + " is in " + unit_of_band);
-          const int k = nxr::select::time_level_of_band(lo, hi, f["rate"].get<double>(), nxr::select::kJointCycles, static_cast<int>(std::floor(std::log2(static_cast<double>(f["size"].get<std::int64_t>())))));
+          const int k = nxr::select::timeLevelOfBand(lo, hi, f["rate"].get<double>(), nxr::select::kJointCycles, static_cast<int>(std::floor(std::log2(static_cast<double>(f["size"].get<std::int64_t>())))));
           f["level"] = k;
           f["width"] = f["hop"] = std::int64_t(1) << k;
           f["count"] = (f["size"].get<std::int64_t>() - f.value("origin", std::int64_t(0)) + f["hop"].get<std::int64_t>() - 1) / f["hop"].get<std::int64_t>();

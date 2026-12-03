@@ -20,8 +20,8 @@ int natural_level(double support) {
   return static_cast<int>(std::ceil(std::log2(support) - kTolerance));
 }
 
-int time_level_of_band(double lo_hz, double hi_hz, double sfreq, double cycles, std::optional<int> max_level) {
-  if (!(lo_hz > 0) || !(hi_hz >= lo_hz) || !(sfreq > 0) || !(cycles > 0)) throw std::invalid_argument("time_level_of_band: a band 0 < lo <= hi (Hz), sfreq > 0 and cycles > 0");
+int timeLevelOfBand(double lo_hz, double hi_hz, double sfreq, double cycles, std::optional<int> max_level) {
+  if (!(lo_hz > 0) || !(hi_hz >= lo_hz) || !(sfreq > 0) || !(cycles > 0)) throw std::invalid_argument("timeLevelOfBand: a band 0 < lo <= hi (Hz), sfreq > 0 and cycles > 0");
   const double centre = std::sqrt(lo_hz * hi_hz);
   const int k = natural_level(std::ceil(cycles * sfreq / centre));       // the Studio's `need`: samples holding `cycles` cycles of the centre
   return max_level ? std::min(k, std::max(0, *max_level)) : k;
@@ -86,7 +86,7 @@ LevelOf level_of_parts(double parts, int depth) {
 
 Support support_of(double lo_hz, double hi_hz, double tc, double sfreq, int log2n, std::optional<int> level, bool clamp) {
   if (log2n < 0 || log2n > 62 || !std::isfinite(tc)) throw std::invalid_argument("support_of: a line of 2^log2n samples (0..62) and a finite centre time");
-  const int fit = time_level_of_band(lo_hz, hi_hz, sfreq, kJointCycles, log2n);
+  const int fit = timeLevelOfBand(lo_hz, hi_hz, sfreq, kJointCycles, log2n);
   // the Studio counts levels by tiles of the line; here k is the tile's power of two: "never finer than the fit" is k >= fit, "down to FINEST" is k >= kFinestTileLog2
   const int want = level.value_or(fit);
   const int lowest = clamp ? fit : std::min(fit, kFinestTileLog2);

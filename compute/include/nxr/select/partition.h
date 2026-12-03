@@ -63,7 +63,7 @@ struct Transfer {
  *  constant is hard-wired here). Every member is [origin + i hop, origin + i hop + width) on the line's samples; the kinds differ only in how width and hop are resolved from the stated
  *  quantity:
  *    tiles      duration_s            2^k samples, k = `level_of_duration` (Rheome's natural_level); hop = width
- *    band       band_hz               k = `time_level_of_band` (the Studio's fitLevelOf: 4 cycles of the band's centre); hop = width
+ *    band       band_hz               k = `timeLevelOfBand` (the Studio's fitLevelOf: 4 cycles of the band's centre); hop = width
  *    frames     band_hz + frames_per_tile (a power of two) OR frames_per_cycle   the band's tile of 2^k samples cut into `frames_per_tile` frames (width 2^(k - log2(frames_per_tile)) samples,
  *                                      nested in the band's level), OR frames of 1 / (centre x frames_per_cycle) seconds (not whole samples in general); hop = width
  *    segments   duration_s + overlap + segment_rule   width as Welch's presets resolve it (`tile`, `round`, `even`: welch::segmentFor); hop = width - floor(width x overlap); members overlap

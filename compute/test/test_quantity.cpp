@@ -126,7 +126,7 @@ static void time_rules() {
   EXPECT(g.level == 9 && g.width_samples == 512 && g.hop_samples == 512 && sel::count(g.grid) == 196 && g.grid.level == 9, "tiles of at least 0.5 s: 2^9 samples, 196 tiles, one level of the dyadic time grid");
   t.kind = nxr::select::TimeRule::Kind::band; t.band_hz = std::make_pair(8.0, 12.0);
   g = nxr::select::time_rule_resolved(line, t);
-  EXPECT(g.level == nxr::select::time_level_of_band(8, 12, fs), "a band's tile holds 4 cycles of its centre");
+  EXPECT(g.level == nxr::select::timeLevelOfBand(8, 12, fs), "a band's tile holds 4 cycles of its centre");
   t.kind = nxr::select::TimeRule::Kind::chunks;
   EXPECT(nxr::select::time_rule_resolved(line, t).level == 15, "the chunk grid is level 15");
   nxr::select::TimeRule s;

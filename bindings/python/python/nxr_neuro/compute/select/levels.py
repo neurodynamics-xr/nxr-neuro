@@ -52,7 +52,7 @@ def productLevel(space: Level, time: Level, coupling: dict | None = None) -> Pro
 
 def timeLevelOfBand(lo_hz: float, hi_hz: float, sfreq: float, cycles: float = 4.0, max_level: int | None = None) -> int:
     """The time level k (tiles of 2^k samples) a band sets: the Studio's `fitLevelOf`, the first k whose tile holds ceil(cycles sfreq / centre) samples, centre = sqrt(lo hi),
-    at most `max_level` (`nxr::select::time_level_of_band`). ValueError for a band that is not 0 < lo <= hi, sfreq <= 0 or cycles <= 0."""
+    at most `max_level` (`nxr::select::timeLevelOfBand`). ValueError for a band that is not 0 < lo <= hi, sfreq <= 0 or cycles <= 0."""
     return _core.select_timeLevelOfBand(float(lo_hz), float(hi_hz), float(sfreq), float(cycles), None if max_level is None else int(max_level))
 
 

@@ -230,6 +230,7 @@ python	select_vertexLevel	nxr::select::vertexLevel	ok
 python	select_dyadicLevel	nxr::select::dyadicLevel	ok
 python	select_lineLevel	nxr::select::lineLevel	ok
 python	select_productLevel	nxr::select::productLevel	ok
+python	select_timeLevelOfBand	nxr::select::timeLevelOfBand	ok
 python	select_subjectTree	nxr::select::subjectTree	ok
 python	operators_eigen	nxr::operators::eigen	ok
 python	geometry_surfaceArrays	nxr::geometry::surfaceArrays	ok

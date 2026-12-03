@@ -178,7 +178,7 @@ EMSCRIPTEN_BINDINGS(nxr_compute_wasm_levels) {
   function("select.lineLevel", +[](double samples, double rate, int k) { return level_out(sel::lineLevel(whole(samples), rate, k)); });
   function("select.productLevel", +[](val space, val time, val coupling) { return product_level_out(sel::productLevel(level_in(space), level_in(time), coupling_in(coupling))); });
   function("select.timeLevelOfBand", +[](double lowHz, double highHz, double sampleRate, double cycles, val maxLevel) {
-    return sel::time_level_of_band(lowHz, highHz, sampleRate, cycles, isMissing(maxLevel) ? std::nullopt : std::optional<int>(maxLevel.as<int>()));
+    return sel::timeLevelOfBand(lowHz, highHz, sampleRate, cycles, isMissing(maxLevel) ? std::nullopt : std::optional<int>(maxLevel.as<int>()));
   });
   function("select.subjectTree", +[](val vertices, val faces, int depth) {
     const std::vector<double> xyz = doublesIn(vertices);

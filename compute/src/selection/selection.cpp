@@ -219,7 +219,7 @@ std::optional<std::string> factor_refusal(const Selection& s) {
     return std::string("a ") + type_name(s.type) + " is one selection, not a set: a box on the product manifold is a span with one extent per factor, and a single band "
            "or range restricts the input (`at`) rather than being a factor";
   if (!s.factors.empty()) return std::nullopt;
-  if (has_levels(s)) return std::string("a grid with levels: name one level (level(set, k)), or take the level a band sets (grid.h: time_level_of_band, space_level_of_band)");
+  if (has_levels(s)) return std::string("a grid with levels: name one level (level(set, k)), or take the level a band sets (grid.h: timeLevelOfBand, space_level_of_band)");
   return std::nullopt;                                                 // Studio D100: any set, a grid or an irregular measurement layout (an atlas x time windows)
 }
 

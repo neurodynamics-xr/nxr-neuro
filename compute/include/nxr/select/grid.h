@@ -9,7 +9,7 @@
 //             power of two, as everywhere in nxr-neuro.
 //   space     an eigenvalue band's dyadic level by Weyl's law: level l (2^l tiles a piece of area A) pairs with the band [4 pi 2^(l-1) / A, 4 pi 2^l / A) it adds
 //             (the Studio's engine/ladder.ts); a band's level is the one whose Weyl band holds its CENTRE (as the time rule does).
-// Then: product({time_grid(line, time_level_of_band(..)), level(tiles, space_level_of_band(..))}) is the band's grid on time x cortex.
+// Then: product({time_grid(line, timeLevelOfBand(..)), level(tiles, space_level_of_band(..))}) is the band's grid on time x cortex.
 //
 // ADDRESSES (on request only: an irregular family is not indexed by a grid; the grid it was detected over is its provenance). An irregular member's address on a
 // grid is (the level its EXTENT sets, the cell holding its CENTRE).
@@ -34,7 +34,7 @@ int natural_level(double support_samples);
 constexpr double kJointCycles = 4;
 /** the Studio's `fitLevelOf` as a level k of tiles of 2^k samples: natural_level(ceil(cycles fs / centre)), centre = sqrt(lo_hz hi_hz) (the band's centre),
  *  held at most `max_level` (a line of 2^max_level samples: the whole line is one tile). std::invalid_argument for a band that is not 0 < lo <= hi, fs <= 0. */
-int time_level_of_band(double lo_hz, double hi_hz, double sfreq, double cycles = kJointCycles, std::optional<int> max_level = std::nullopt);
+int timeLevelOfBand(double lo_hz, double hi_hz, double sfreq, double cycles = kJointCycles, std::optional<int> max_level = std::nullopt);
 /** the dyadic level whose Weyl band [4 pi 2^(l-1) / A, 4 pi 2^l / A) holds eigenvalue `lambda`, on a connected piece of area `piece_area` (lambda in 1/unit^2,
  *  the area in unit^2): max(0, ceil(log2(A lambda / 4 pi))) */
 int weyl_level(double lambda, double piece_area);
@@ -43,7 +43,7 @@ int space_level_of_band(double lambda_lo, double lambda_hi, double piece_area, i
 
 // ── LEVELS RESOLVED FROM QUANTITIES (spec docs/specs/2026-11-17-consolidation.md, section 3.3) ──────────────────────────────────────────────────────────────────────
 // A parameter is stated as a quantity (a duration, a tile diameter, an area, a wavelength, parts per piece); its level is resolved in closed form and the run records the stated
-// quantity, the level and the SNAPPED quantity (what the level actually is). The cores above (`natural_level`, `time_level_of_band`, `weyl_level`, `cortical_level_of_extent`) stay.
+// quantity, the level and the SNAPPED quantity (what the level actually is). The cores above (`natural_level`, `timeLevelOfBand`, `weyl_level`, `cortical_level_of_extent`) stay.
 /** a resolved level and what that level is, in `unit` (std::invalid_argument, with the reason, for a quantity no level can hold) */
 struct LevelOf {
   int level = 0;

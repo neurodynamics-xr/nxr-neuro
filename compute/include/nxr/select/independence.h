@@ -8,7 +8,7 @@
 // The level is a dyadic level in the sense of the levels of one manifold (docs/vocabulary.md): level k has 2^k cells of the coarsest cell's piece, so the N independent
 // values fill 2^k cells. Statistics (tests, nulls, counts) run over independent cells; display and navigation may go finer.
 //
-// RELATION TO WHAT EXISTS. `time_level_of_band` (grid.h) is the level whose tile holds `cycles` cycles of a band's centre (the Studio's `fitLevelOf`): a rule of
+// RELATION TO WHAT EXISTS. `timeLevelOfBand` (grid.h) is the level whose tile holds `cycles` cycles of a band's centre (the Studio's `fitLevelOf`): a rule of
 // a band's centre and width, not of the gains' shape, and `timefilterbank::independentEstimates` is B T with B = (integral g^2)^2 / integral g^4 over a
 // frequency grid and a record's length: a statistic of lags, in Hz and seconds. This count is the shape-only sum of squared gains, over any axis, the rule the
 // design states for an atom; for a box of gain 1 all three agree on the count.
