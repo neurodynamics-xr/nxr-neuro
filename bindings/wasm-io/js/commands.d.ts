@@ -138,6 +138,19 @@ export interface MigrateEigensolveOptions {
   /** receives each progress line the command prints, as an object */
   progress?: (line: Record<string, unknown>) => void;
 }
+export interface MigrateFrameOptions {
+  dataset?: string | number;
+  description?: string | number;
+  dry_run?: boolean;
+  manifold?: string[] | string;
+  package?: string | number;
+  rotation: string | number;
+  subject?: string | number;
+  system?: string[] | string;
+  to?: string | number;
+  /** receives each progress line the command prints, as an object */
+  progress?: (line: Record<string, unknown>) => void;
+}
 export interface MigrateGlueOptions {
   dataset: string | number;
   hemispheres?: string | number;
@@ -164,6 +177,7 @@ export interface CopyNodesOptions {
 }
 export interface VerifyPackageOptions {
   package: string | number;
+  rehash?: boolean;
   /** receives each progress line the command prints, as an object */
   progress?: (line: Record<string, unknown>) => void;
 }
@@ -254,6 +268,9 @@ export interface DeleteSubjectOptions {
   by?: string | number;
   dataset: string | number;
   node?: string | number;
+  of_field?: string | number;
+  of_statistic?: string | number;
+  rows_on?: string | number;
   subject: string | number;
   /** receives each progress line the command prints, as an object */
   progress?: (line: Record<string, unknown>) => void;
@@ -262,8 +279,10 @@ export interface AddSurfaceOptions {
   /** the positional argument (`nxr-neuro add surface FILE`) */
   file?: string;
   by?: string | number;
+  coordinate_system?: string | number;
   dataset: string | number;
   faces?: ArrayInput | string;
+  left_vertices?: string | number;
   name?: string | number;
   no_primary?: boolean;
   primary?: boolean;
@@ -417,6 +436,76 @@ export interface ImportFreesurferOptions {
   package: string | number;
   source_root?: string | number;
   surfaces?: string[] | string;
+  /** receives each progress line the command prints, as an object */
+  progress?: (line: Record<string, unknown>) => void;
+}
+export interface ImportNumpyOptions {
+  attribution?: string | number;
+  cell?: string | number;
+  dataset: string | number;
+  description?: string | number;
+  from: string | number;
+  key?: string[] | string;
+  kind?: string | number;
+  licence?: string | number;
+  manifold: string | number;
+  name?: string | number;
+  replace?: boolean;
+  source_root?: string | number;
+  subject: string | number;
+  unit?: string | number;
+  value_type?: string | number;
+  /** receives each progress line the command prints, as an object */
+  progress?: (line: Record<string, unknown>) => void;
+}
+export interface ImportRegionalTableOptions {
+  all_subjects?: boolean;
+  attribution?: string | number;
+  dataset: string | number;
+  from: string | number;
+  licence?: string | number;
+  member?: string | number;
+  parcellation: string | number;
+  query?: string | number;
+  region_column: string | number;
+  replace?: boolean;
+  separator?: string | number;
+  source_root?: string | number;
+  subject?: string | number;
+  subject_column: string | number;
+  value: string[] | string;
+  where?: string[] | string;
+  /** receives each progress line the command prints, as an object */
+  progress?: (line: Record<string, unknown>) => void;
+}
+export interface ImportSubjectTableOptions {
+  attribution?: string | number;
+  dataset: string | number;
+  from: string | number;
+  group: string | number;
+  licence?: string | number;
+  member?: string | number;
+  partition?: string[] | string;
+  query?: string | number;
+  replace?: boolean;
+  separator?: string | number;
+  source_root?: string | number;
+  subject_column: string | number;
+  value?: string[] | string;
+  /** receives each progress line the command prints, as an object */
+  progress?: (line: Record<string, unknown>) => void;
+}
+export interface ImportMegqcOptions {
+  attribution?: string | number;
+  dataset: string | number;
+  from: string | number;
+  licence?: string | number;
+  recording: string | number;
+  replace?: boolean;
+  session?: string | number;
+  source_root?: string | number;
+  subject: string | number;
+  unit?: string[] | string;
   /** receives each progress line the command prints, as an object */
   progress?: (line: Record<string, unknown>) => void;
 }
@@ -681,7 +770,6 @@ export interface CompileOptions {
 }
 export interface ReadFieldOptions {
   all?: boolean;
-  budget?: string | number;
   dataset: string | number;
   from?: string | number;
   name: string | number;
@@ -698,7 +786,6 @@ export interface ReadFieldOptions {
   progress?: (line: Record<string, unknown>) => void;
 }
 export interface ReadStatisticOptions {
-  budget?: string | number;
   dataset: string | number;
   name: string | number;
   out?: string | number;
@@ -708,7 +795,6 @@ export interface ReadStatisticOptions {
   progress?: (line: Record<string, unknown>) => void;
 }
 export interface ReadOperatorOptions {
-  budget?: string | number;
   dataset: string | number;
   name: string | number;
   onto?: string | number;
@@ -719,7 +805,6 @@ export interface ReadOperatorOptions {
   progress?: (line: Record<string, unknown>) => void;
 }
 export interface ReadSelectionOptions {
-  budget?: string | number;
   dataset: string | number;
   field?: string | number;
   measure?: string | number;
@@ -733,7 +818,6 @@ export interface ReadSelectionOptions {
   progress?: (line: Record<string, unknown>) => void;
 }
 export interface ReadManifoldOptions {
-  budget?: string | number;
   dataset: string | number;
   family?: string | number;
   name: string | number;
@@ -841,6 +925,7 @@ export interface AddMeasurementsOptions {
   progress?: (line: Record<string, unknown>) => void;
 }
 export interface AddOperatorOptions {
+  acquisition?: string | number;
   by?: string | number;
   data?: ArrayInput | string;
   dataset: string | number;
@@ -848,8 +933,10 @@ export interface AddOperatorOptions {
   from_coordinate_system?: string | number;
   from_manifold: string | number;
   from_selection?: string | number;
+  from_value_type?: string | number;
   indices?: ArrayInput | string;
   indptr?: ArrayInput | string;
+  inverts?: string | number;
   kind?: string | number;
   layout?: string | number;
   method?: string | number;
@@ -858,8 +945,11 @@ export interface AddOperatorOptions {
   producer?: Record<string, unknown> | unknown[] | string;
   replace?: boolean;
   subject: string | number;
+  to_cell?: string | number;
   to_coordinate_system?: string | number;
   to_manifold?: string | number;
+  to_selection?: string | number;
+  to_value_type?: string | number;
   values?: ArrayInput | string;
   /** receives each progress line the command prints, as an object */
   progress?: (line: Record<string, unknown>) => void;
@@ -1133,6 +1223,10 @@ export interface Verbs {
     fif: (options: ImportFifOptions) => Promise<Result>;
     nifti: (options: ImportNiftiOptions) => Promise<Result>;
     freesurfer: (options: ImportFreesurferOptions) => Promise<Result>;
+    numpy: (options: ImportNumpyOptions) => Promise<Result>;
+    regional_table: (options: ImportRegionalTableOptions) => Promise<Result>;
+    subject_table: (options: ImportSubjectTableOptions) => Promise<Result>;
+    megqc: (options: ImportMegqcOptions) => Promise<Result>;
     gifti: (options: ImportGiftiOptions) => Promise<Result>;
     cifti: (options: ImportCiftiOptions) => Promise<Result>;
     transform: (options: ImportTransformOptions) => Promise<Result>;
@@ -1161,6 +1255,7 @@ export interface Verbs {
     template_links: (options: MigrateTemplateLinksOptions) => Promise<Result>;
     measurements: (options: MigrateMeasurementsOptions) => Promise<Result>;
     eigensolve: (options: MigrateEigensolveOptions) => Promise<Result>;
+    frame: (options: MigrateFrameOptions) => Promise<Result>;
     glue: (options: MigrateGlueOptions) => Promise<Result>;
   };
   join: {

@@ -20,7 +20,7 @@ nxr-neuro run spatial_events   --dataset <folder> --subject sub-01 --bursts '<bu
 
 | input | what it is | required |
 |---|---|---|
-| `recording` | field recording, each true, where {"name": "$recording"} | yes |
+| `recording` | field recording, each true, where {"name": "$recording"}, project true | yes |
 | `kernel` | operator inverse kernel, from recording.manifold.0, where {"name": "$kernel", "params.inverse.measure": "$method"} | yes |
 | `tiles` | selection ladder, manifold kernel.to (the surface's grid (`nxr-neuro run select_dyadic_surface` first)) | yes |
 | `glued` | manifold surface, where {"name": "$glued_surface"} (the glued cortex (`nxr-neuro run glue` first): the computational manifold for spatiotemporal patterns) | yes |

@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "nxr/io/json_text.h"
+#include "nxr/io/migrate_frame.h"
 #include "nxr/io/task/commands.h"
 #include "nxr/io/task/handle.h"
 #include "nxr/io/yaml.h"
@@ -268,7 +269,6 @@ inline task::CommandResult command(const std::string& verb, const std::string& n
     q.name = o.str("name");
     q.out = o.maybe("out");
     if (const auto r = o.region()) q.region = *r;
-    if (const auto b = o.number("budget")) q.budget = *b;
     return q;
   };
 
@@ -365,6 +365,9 @@ inline task::CommandResult command(const std::string& verb, const std::string& n
     q.subject = o.str("subject");
     q.node = o.maybe("node");
     q.by = o.maybe("by");
+    q.of_field = o.maybe("of_field");
+    q.of_statistic = o.maybe("of_statistic");
+    q.rows_on = o.maybe("rows_on");
     q.created_by = created_by;
     call([&] { return task::delete_subject(q); });
   } else if (c == "add surface") {
@@ -378,6 +381,8 @@ inline task::CommandResult command(const std::string& verb, const std::string& n
     q.scale = o.number("scale").value_or(1.0);
     q.primary = o.flag("primary");
     q.no_primary = o.flag("no_primary");
+    q.coordinate_system = o.maybe("coordinate_system");
+    if (const auto v = o.number("left_vertices")) q.left_vertices = static_cast<std::int64_t>(*v);
     q.by = o.maybe("by");
     q.created_by = created_by;
     call([&] { return task::add_surface(q, progress); });
@@ -484,6 +489,12 @@ inline task::CommandResult command(const std::string& verb, const std::string& n
     q.from_coordinate_system = o.maybe("from_coordinate_system");
     q.to_coordinate_system = o.maybe("to_coordinate_system");
     q.producer = o.maybe("producer");
+    q.to_selection = o.maybe("to_selection");
+    q.from_value_type = o.maybe("from_value_type");
+    q.to_value_type = o.maybe("to_value_type");
+    q.acquisition = o.maybe("acquisition");
+    q.inverts = o.maybe("inverts");
+    q.to_cell = o.maybe("to_cell");
     q.replace = o.flag("replace");
     q.by = o.maybe("by");
     q.created_by = created_by;
@@ -591,7 +602,7 @@ inline task::CommandResult command(const std::string& verb, const std::string& n
     task::CreatePackageRequest q{o.str("package"), o.str("name"), o.str("home_dataset"), o.maybe("kind").value_or("subject"), created_by};
     call([&] { return task::create_package(q); });
   } else if (c == "verify package") {
-    task::VerifyPackageRequest q{o.str("package")};
+    task::VerifyPackageRequest q{o.str("package"), o.flag("rehash")};
     call([&] { return task::verify_package(q); });
   } else if (c == "show package") {
     task::ShowPackageRequest q{o.str("package")};
@@ -831,6 +842,17 @@ inline task::CommandResult command(const std::string& verb, const std::string& n
   } else if (c == "import templates") {
     task::ImportTemplatesRequest q{o.str("templates_dir"), o.str("dataset"), o.maybe("subject"), o.maybe("trk"), o.maybe("surface"), created_by};
     call([&] { return task::import_templates(q); });
+  } else if (c == "migrate frame") {
+    nxr::io::FrameTurn t;
+    t.rotation = nxr::io::parse_rotation(o.str("rotation"));
+    t.to = o.maybe("to").value_or("scs");
+    t.systems = o.list("system");
+    t.manifolds = o.list("manifold");
+    t.description = o.maybe("description").value_or("");
+    t.dry_run = o.flag("dry_run");
+    t.by = created_by;
+    const auto package = o.maybe("package"), dataset = o.maybe("dataset"), subject = o.maybe("subject");
+    call([&] { task::CommandResult x; x.result = nxr::io::migrate_frame_at(package, dataset, subject, t); return x; });
   } else if (c == "copy nodes") {
     task::CopyNodesRequest q;
     q.dataset = o.str("dataset");
@@ -990,6 +1012,68 @@ inline task::CommandResult command(const std::string& verb, const std::string& n
     q.registered_by = o.maybe("registered_by");
     q.created_by = created_by;
     call([&] { return task::import_bids(q, progress); });
+  } else if (c == "import numpy") {
+    task::ImportNumpyRequest q;
+    q.dataset = o.str("dataset");
+    q.subject = o.str("subject");
+    q.from = o.str("from");
+    q.manifold = o.str("manifold");
+    q.name = o.maybe("name");
+    q.key = o.list("key");
+    q.unit = o.maybe("unit");
+    q.kind = o.maybe("kind");
+    if (const auto v = o.maybe("value_type")) q.value_type = *v;
+    q.cell = o.maybe("cell");
+    q.description = o.maybe("description");
+    q.origin = origin();
+    q.replace = o.flag("replace");
+    q.created_by = created_by;
+    call([&] { return task::import_numpy(q, progress); });
+  } else if (c == "import regional-table") {
+    task::ImportRegionalTableRequest q;
+    q.dataset = o.str("dataset");
+    q.from = o.str("from");
+    q.parcellation = o.str("parcellation");
+    q.subject_column = o.str("subject_column");
+    q.region_column = o.str("region_column");
+    q.subject = o.maybe("subject");
+    q.all_subjects = o.flag("all_subjects");
+    q.value = o.list("value");
+    q.where = o.list("where");
+    q.separator = o.maybe("separator");
+    q.query = o.maybe("query");
+    q.member = o.maybe("member");
+    q.origin = origin();
+    q.replace = o.flag("replace");
+    q.created_by = created_by;
+    call([&] { return task::import_regional_table(q, progress); });
+  } else if (c == "import subject-table") {
+    task::ImportSubjectTableRequest q;
+    q.dataset = o.str("dataset");
+    q.from = o.str("from");
+    q.group = o.str("group");
+    q.subject_column = o.str("subject_column");
+    q.value = o.list("value");
+    q.partition = o.list("partition");
+    q.separator = o.maybe("separator");
+    q.query = o.maybe("query");
+    q.member = o.maybe("member");
+    q.origin = origin();
+    q.replace = o.flag("replace");
+    q.created_by = created_by;
+    call([&] { return task::import_subject_table(q, progress); });
+  } else if (c == "import megqc") {
+    task::ImportMegqcRequest q;
+    q.dataset = o.str("dataset");
+    q.subject = o.str("subject");
+    q.from = o.str("from");
+    q.recording = o.str("recording");
+    q.session = o.maybe("session");
+    q.unit = o.list("unit");
+    q.origin = origin();
+    q.replace = o.flag("replace");
+    q.created_by = created_by;
+    call([&] { return task::import_megqc(q, progress); });
   } else if (c == "import participants" || c == "export participants") {
     task::ParticipantsRequest q{o.str("dataset"), o.str("tsv"), o.maybe("sidecar")};
     call([&] { return verb == "import" ? task::import_participants(q) : task::export_participants(q); });
@@ -1076,11 +1160,13 @@ inline Json run(const Json& args, const task::Progress& progress, task::Handle* 
   std::vector<std::string> subjects;
   if (args.contains("subjects") && args["subjects"].is_array()) for (const auto& x : args["subjects"]) subjects.push_back(x.get<std::string>());
   const std::string dataset = text("dataset"), subject = text("subject");
-  if (!subjects.empty()) {   // a group run: the members are the caller's; the results go into the dataset's template
+  const bool by_filter = subject.empty() && parameters.contains("where") && parameters["where"].is_string();
+  if (!subjects.empty() || by_filter) {   // a group run: the members are the caller's (a list, a stored group, or a filter); the results go into the dataset's template
     face::GroupRunRequest rq;
     rq.pipeline = text("pipeline");
     rq.parameters = parameters;
     rq.subjects = subjects;
+    if (by_filter) rq.where = parameters["where"].get<std::string>();
     rq.replace = flag("replace");
     rq.preset = text("preset");
     rq.dry_run = flag("dry_run");

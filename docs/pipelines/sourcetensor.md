@@ -17,7 +17,7 @@ nxr-neuro run sourcetensor --dataset <folder> --subject sub-01 --recording rest 
 
 | input | what it is | required |
 |---|---|---|
-| `recording` | field recording, each true, where {"name": "$recording"} | yes |
+| `recording` | field recording, each true, where {"name": "$recording"}, project true | yes |
 | `kernel` | operator inverse kernel, from recording.manifold.0, where {"name": "$kernel"} | yes |
 | `surface` | manifold surface, is kernel.to | yes |
 | `frames` | field canonical frames, manifold kernel.to (the canonical frames of the kernel's surface (`nxr-neuro run frames` first)) | yes |

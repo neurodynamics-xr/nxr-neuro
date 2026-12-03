@@ -47,7 +47,7 @@ TimeGrid time_rule_resolved(const Line& line, const TimeRule& r) {
     }
     case TimeRule::Kind::band: {
       if (!r.band_hz) throw std::invalid_argument("time_rule: kind band needs band_hz");
-      out.level = time_level_of_band(r.band_hz->first, r.band_hz->second, fs, r.cycles);
+      out.level = timeLevelOfBand(r.band_hz->first, r.band_hz->second, fs, r.cycles);
       width = hop = pow2(out.level);
       break;
     }
@@ -58,7 +58,7 @@ TimeGrid time_rule_resolved(const Line& line, const TimeRule& r) {
         throw std::invalid_argument("time_rule: kind frames needs exactly one of frames_per_tile (a power of two) and frames_per_cycle");
       if (r.frames_per_tile) {
         const int s = log2_exact(*r.frames_per_tile, "frames_per_tile");
-        const int k = time_level_of_band(r.band_hz->first, r.band_hz->second, fs, r.cycles);
+        const int k = timeLevelOfBand(r.band_hz->first, r.band_hz->second, fs, r.cycles);
         if (s > k) throw std::invalid_argument("time_rule: " + std::to_string(*r.frames_per_tile) + " frames per tile would be finer than a sample (the band's tile is 2^" + std::to_string(k) + " samples)");
         out.level = k - s;
         width = hop = pow2(out.level);

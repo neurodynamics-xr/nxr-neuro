@@ -189,16 +189,43 @@ std::string field_shape_message(const FieldShape& p, const AddFieldRequest& rq, 
 }
 
 // a statistic's values: one axis a --axes entry, then the value type's components; each axis the size of the manifold it runs along
+// (no axis: ONE value of the value type, e.g. a recording's threshold: shape [] for a scalar, [2] for a complex value)
 void check_statistic_rank(const AddStatisticRequest& rq, const std::vector<std::int64_t>& shape, const std::string& what) {
-  if (rq.axes.empty()) throw Refused("name each axis of the values and the manifold it runs along: --axes NAME:MANIFOLD ...");
   const std::vector<std::int64_t> elem = element_shape(rq.value_type);
+  if (rq.axes.empty() && shape.size() != elem.size())
+    throw Refused(what + " is " + shape_text(shape) + ": with no --axes a statistic is ONE " + rq.value_type + " value (" + shape_text(elem) + "); name each axis of the values and what it runs along: --axes NAME:MANIFOLD (or NAME:selection=PICK) ...");
   if (shape.size() != rq.axes.size() + elem.size())
     throw Refused(what + " is " + shape_text(shape) + ": " + std::to_string(rq.axes.size()) + " axes and a " + rq.value_type + " value make " + std::to_string(rq.axes.size() + elem.size()) + " dimensions");
 }
-void check_statistic_axis(const Node& m, const std::string& axis, std::int64_t size, const std::string& what) {
-  const std::string name = axis.substr(0, axis.find(':'));
-  if (m.n_vertices && *m.n_vertices != size)
-    throw Refused(what + " has " + std::to_string(size) + " along axis '" + name + "'; '" + m.name + "' has " + std::to_string(*m.n_vertices) + " elements");
+// an axis along a stored PICK (a selection of type indices: sites, a channel subset), spelled NAME:selection=<name>: its size the picked elements, the axis recording the selection and its
+// manifold. Values over the MEMBERS of a set, a partition, spans or a band set are a measurement over that selection (`add measurements --selection NAME`), never a statistic's axis.
+struct AxisAlong { std::string name, manifold_id; std::optional<std::string> selection_id; std::int64_t size = -1; };
+AxisAlong statistic_axis(const Subject& ts, const std::string& a) {
+  const auto colon = a.find(':');
+  if (colon == std::string::npos || colon == 0 || colon + 1 == a.size()) throw Refused("--axes " + a + ": an axis is NAME:MANIFOLD or NAME:selection=PICK");
+  AxisAlong out;
+  out.name = a.substr(0, colon);
+  const std::string what = a.substr(colon + 1);
+  if (what.rfind("selection=", 0) == 0) {
+    const std::string sel = what.substr(10);
+    const auto s = ts.by_id_or_name(Cls::selection, sel);
+    if (!s) throw Error(code::no_such_row, "the subject holds no selection named '" + sel + "' (--axes " + a + ")");
+    if (s->type != std::optional<std::string>("indices"))
+      throw Refused("--axes " + a + ": '" + sel + "' is a " + s->type.value_or("selection") + ": values over a selection's members are a measurement over it (add measurements --selection " + sel +
+                    "), not a statistic's axis; an axis lies along a manifold or a pick (a selection of type indices)");
+    out.selection_id = s->id;
+    out.manifold_id = s->manifold_id.value_or("");
+    if (s->n_elements) out.size = *s->n_elements;
+    return out;
+  }
+  const Node m = require_manifold(ts, what, "--axes " + a);
+  out.manifold_id = m.id;
+  if (m.n_vertices) out.size = *m.n_vertices;
+  return out;
+}
+void check_statistic_axis(const AxisAlong& ax, std::int64_t size, const std::string& what) {
+  if (ax.size >= 0 && ax.size != size)
+    throw Refused(what + " has " + std::to_string(size) + " along axis '" + ax.name + "'; what it runs along has " + std::to_string(ax.size) + (ax.selection_id ? " picked elements" : " elements"));
 }
 
 // the options the one-shot form of add field | statistic requires (the write in pieces takes fewer: its begin names them once)
@@ -397,10 +424,8 @@ Json statistic_declaration(const std::string& text) {
 CommandResult add_statistic(const AddStatisticRequest& rq, const Progress& progress) {
   if (rq.piece.active()) return pieces::statistic(rq, progress);
   need_options({{"--subject", rq.subject}, {"--name", rq.name}, {"--measure", rq.measure}, {"--method", rq.method}}, rq.values, "add statistic");
-  if (rq.axes.empty()) throw Refused("the following arguments are required: --axes");
   const Values v = values_of(rq.values, "--values");
   need_real(v, "--values", rq.values);
-  if (rq.axes.empty()) throw Refused("name each axis of the values and the manifold it runs along: --axes NAME:MANIFOLD ...");
   check_statistic_rank(rq, v.shape, "--values " + file_name(rq.values));
   Json inputs = Json{{"values", file_name(rq.values)}};
   Json maker = maker_producer(rq.producer);
@@ -420,12 +445,12 @@ CommandResult add_statistic(const AddStatisticRequest& rq, const Progress& progr
     st.description = rq.description;
     st.axes = Json::array();
     for (std::size_t i = 0; i < rq.axes.size(); ++i) {
-      const std::string& a = rq.axes[i];
-      const auto colon = a.find(':');
-      if (colon == std::string::npos || colon == 0 || colon + 1 == a.size()) throw Refused("--axes " + a + ": an axis is NAME:MANIFOLD");
-      const Node m = require_manifold(ts, a.substr(colon + 1), "--axes " + a);
-      check_statistic_axis(m, a, v.shape[i], "--values " + file_name(rq.values));
-      st.axes.push_back(Json{{"name", a.substr(0, colon)}, {"size", v.shape[i]}, {"manifold_id", m.id}});
+      const AxisAlong ax = statistic_axis(ts, rq.axes[i]);
+      check_statistic_axis(ax, v.shape[i], "--values " + file_name(rq.values));
+      Json one = Json{{"name", ax.name}, {"size", v.shape[i]}};
+      if (ax.selection_id) one["selection_id"] = *ax.selection_id;   // along a pick: the picked elements, in its order (the pick names its manifold)
+      else one["manifold_id"] = ax.manifold_id;
+      st.axes.push_back(std::move(one));
     }
     if (rq.of_field) {
       const auto f = ts.by_id_or_name(Cls::field, *rq.of_field);
@@ -500,7 +525,6 @@ CommandResult add_measurements(const AddMeasurementsRequest& rq, const Progress&
   return in_unit(rq.dataset, rq.subject, author_of(rq), producer_of("add measurements", rq.created_by, inputs, std::nullopt), progress, [&](const Subject& ts, Unit& u) {
     Json declared = Json::array();
     for (const auto& d : declarations) declared.push_back(u.declare_measure(d));   // in the unit: refused declarations store nothing
-    const Json row_producer = u.producer("", maker);
     std::optional<std::string> rows_on;   // the manifold an array's rows lie on (issue #264)
     if (rq.rows_on) rows_on = require_manifold(ts, *rq.rows_on, "--rows-on").id;
     const auto sel = ts.by_id_or_name(Cls::selection, rq.selection);
@@ -517,7 +541,6 @@ CommandResult add_measurements(const AddMeasurementsRequest& rq, const Progress&
     } catch (const Error&) {}
     if (codes.empty() && sel->n_members) for (std::int64_t k = 0; k < *sel->n_members; ++k) codes.push_back(k);
     if (codes.empty()) throw Refused("'" + sel->name + "' has no members to measure (a set, partition, pick or spans has)");
-    Json rows = Json::array();
     Json replaced = Json::array();
     std::int64_t array_rows = 0;
     for (const auto& [measure, file] : given) {
@@ -532,6 +555,18 @@ CommandResult add_measurements(const AddMeasurementsRequest& rq, const Progress&
         if (!rq.replace) throw Error(code::already_exists, "'" + sel->name + "' already holds the measure '" + measure + "'" + (field ? " of " + field->name : std::string()) + (rows_on ? " on " + *rq.rows_on : std::string()) + ": pass --replace");
         u.remove_measurements(sel->id, field ? std::optional<std::string>(field->id) : std::nullopt, measure, std::nullopt, rows_on);
         replaced.push_back(measure);
+      }
+      if (v.shape.size() == 1) {   // ONE VALUE A MEMBER: one array [1 x members x 1] a measure, never a row a value (2026-11-29); of the field when one is named
+        Values laid = as_f64(v);
+        laid.shape = {1, n_members, 1};
+        MeasurementOut mo;
+        mo.selection_id = sel->id;
+        if (field) mo.of_field_id = field->id;
+        mo.path = field ? field->path.value_or(safe_name(field->name)) + "_" + safe_name(sel->name) : "measurements/" + safe_name(sel->name);
+        mo.measures.push_back(MeasurementOut::Measure{measure, rq.unit.value_or(""), std::move(laid), Json()});
+        mo.producer = maker;
+        array_rows += u.measurements(mo);
+        continue;
       }
       if (v.shape.size() >= 2) {   // AN ARRAY A MEMBER: stored as the pipelines store it, [rows x members x components] (Unit::measurements), one row naming the array
         if (!field) throw Refused("--measure " + measure + ": an array a member is a measurement OF a field (the recording or map it was computed from, as a pipeline's measurements are of their recording): give --field");
@@ -554,16 +589,8 @@ CommandResult add_measurements(const AddMeasurementsRequest& rq, const Progress&
         array_rows += u.measurements(mo);
         continue;
       }
-      const Values d = as_f64(v);                       // a measurement row's value is a float64
-      for (std::size_t k = 0; k < codes.size(); ++k) {
-        Json row = Json{{"selection_id", sel->id}, {"code", codes[k]}, {"measure", measure}, {"value", d.f64[k]}};
-        if (field) row["of_field_id"] = field->id;
-        if (rq.unit) row["unit"] = *rq.unit;
-        if (row_producer.is_object() && !row_producer.empty()) row["producer_json"] = row_producer;
-        rows.push_back(std::move(row));
-      }
     }
-    const std::int64_t written = u.write_measurements(rows) + array_rows;
+    const std::int64_t written = array_rows;   // every value is an array (one row a measure names it): no row a value
     Json out = Json{{"class", "measurements"}, {"selection", sel->name}, {"field", field ? Json(field->name) : Json()}, {"measures", static_cast<std::int64_t>(given.size())}, {"rows", written}};
     if (!replaced.empty()) out["replaced"] = replaced;
     if (!declared.empty()) out["declared"] = declared;
@@ -612,9 +639,13 @@ CommandResult add_operator(const AddOperatorRequest& rq, const Progress& progres
   if (analytic) {
     if (!rq.method || rq.method->empty()) throw Refused("--layout analytic takes --method NAME: how the operator is evaluated");
     if (rq.values || rq.data || rq.indices || rq.indptr) throw Refused("an analytic operator is stored by its method and holds no matrix: leave out --values, --data, --indices and --indptr");
-  } else if (rq.method || rq.params) {
-    throw Refused("--method and --params belong to --layout analytic");
+  } else if (rq.method) {
+    throw Refused("--method belongs to --layout analytic (--params may describe any operator: an inverse kernel's {\"inverse\": {...}})");
   }
+  if (transition && (rq.to_selection || rq.from_value_type || rq.to_value_type || rq.inverts))
+    throw Refused("a transition between coordinate systems is one affine: leave out --to-selection, --from-value-type, --to-value-type and --inverts");
+  for (const auto* vt : {&rq.from_value_type, &rq.to_value_type})
+    if (*vt && **vt != "scalar" && **vt != "vector3") throw Refused("--from-value-type / --to-value-type: scalar or vector3, not " + **vt);
   const bool sparse = !analytic && (rq.data || rq.indices || rq.indptr);
   if (!analytic) {
     if (sparse == rq.values.has_value()) throw Refused("give --values FILE.npy (dense) or --data, --indices and --indptr (sparse, CSR): one of the two (or --layout analytic with --method)");
@@ -636,7 +667,35 @@ CommandResult add_operator(const AddOperatorRequest& rq, const Progress& progres
     std::optional<Node> to_node;
     if (!rq.to_manifold.empty()) to_node = require_manifold(ts, rq.to_manifold, "--to-manifold");
     const Node& to = to_node ? *to_node : from;   // read only where a manifold map is checked against its manifolds' sizes (not a transition)
-    const std::int64_t rows = transition ? 3 : to.n_vertices.value_or(-1), cols = transition ? 4 : from.n_vertices.value_or(-1);
+    // the sizes of its two ends: a selection's members when the end is a pick (a kernel's channels), else the manifold's vertices; three a member for vector3
+    using End = std::pair<std::optional<std::string>, std::int64_t>;
+    auto end_of = [&](const std::optional<std::string>& selection, const Node& on, const char* flag) -> End {
+      if (!selection) return {std::nullopt, on.n_vertices.value_or(-1)};
+      const auto sel = ts.by_id_or_name(Cls::selection, *selection);
+      if (!sel) throw Error(code::no_such_row, std::string("the subject holds no selection named '") + *selection + "' (" + flag + ")");
+      if (sel->manifold_id != std::optional<std::string>(on.id)) throw Refused(std::string(flag) + " " + *selection + " does not lie on '" + on.name + "'");
+      // a pick (indices: a kernel's channels) is its elements, in order (n_elements); a set its members (n_members)
+      const std::int64_t n = sel->type == std::optional<std::string>("indices") ? sel->n_elements.value_or(0) : sel->n_members.value_or(0);
+      if (!n) throw Refused(std::string(flag) + " " + *selection + ": a selection with no members");
+      return {sel->id, n};
+    };
+    const End fe = transition ? End{std::nullopt, 4} : end_of(rq.from_selection, from, "--from-selection");
+    const End te = transition ? End{std::nullopt, 3} : end_of(rq.to_selection, to, "--to-selection");
+    std::int64_t rows = transition ? 3 : te.second * (rq.to_value_type == std::optional<std::string>("vector3") ? 3 : 1);
+    if (rq.to_cell && *rq.to_cell != "0") {      // rows on the to manifold's cells of several ranks, in rank order (a mixed form a column: 0-forms, 1-forms, 2-forms)
+      if (transition || rq.to_selection || rq.to_value_type) throw Refused("--to-cell " + *rq.to_cell + ": rows on a manifold's cells; leave out --to-selection and --to-value-type");
+      rows = 0;
+      std::string prev;
+      for (std::size_t a = 0; a <= rq.to_cell->size();) {
+        const std::size_t b = std::min(rq.to_cell->find('+', a), rq.to_cell->size());
+        const std::string c = rq.to_cell->substr(a, b - a);
+        if (!prev.empty() && c <= prev) throw Refused("--to-cell " + *rq.to_cell + ": ranks in increasing order, joined by + (0+1+2)");
+        const std::int64_t n = cell_count(to, c);
+        if (n < 0) throw Refused("--to-cell " + *rq.to_cell + ": '" + to.name + "' states no count of its rank-" + c + " cells");
+        rows += n; prev = c; a = b + 1;
+      }
+    }
+    const std::int64_t cols = transition ? 4 : fe.second * (rq.from_value_type == std::optional<std::string>("vector3") ? 3 : 1);
     OperatorOut o;
     o.name = rq.name;
     o.output = rq.name;
@@ -656,11 +715,19 @@ CommandResult add_operator(const AddOperatorRequest& rq, const Progress& progres
       if (!o.producer.is_object()) o.producer = Json::object();
       o.producer["convention"] = convention;
     }
-    if (rq.from_selection) {
-      const auto sel = ts.by_id_or_name(Cls::selection, *rq.from_selection);
-      if (!sel) throw Error(code::no_such_row, "the subject holds no selection named '" + *rq.from_selection + "' (--from-selection)");
-      if (sel->manifold_id != std::optional<std::string>(from.id)) throw Refused("--from-selection " + *rq.from_selection + " does not lie on '" + from.name + "' (the --from-manifold)");
-      o.from_selection_id = sel->id;
+    o.from_selection_id = fe.first;
+    o.to_selection_id = te.first;
+    if (rq.from_value_type) o.from_value_type = *rq.from_value_type;
+    if (rq.to_value_type) o.to_value_type = *rq.to_value_type;
+    if (rq.acquisition) o.acquisition = *rq.acquisition;
+    if (rq.to_cell && *rq.to_cell != "0") o.to_cell = *rq.to_cell;
+    if (rq.inverts) {   // a kernel of its forward model (the pair D106): the forward maps the kernel's ends swapped
+      const auto g = ts.by_id_or_name(Cls::operator_, *rq.inverts);
+      if (!g) throw Error(code::no_such_row, "the subject holds no operator named '" + *rq.inverts + "' (--inverts)");
+      if (g->from_manifold_id != std::optional<std::string>(o.to_manifold_id) || g->to_manifold_id != std::optional<std::string>(o.from_manifold_id))
+        throw Refused("--inverts " + *rq.inverts + ": it does not map '" + to.name + "' to '" + from.name + "' (an inverse maps the forward's ends swapped)");
+      o.inverts_id = g->id;
+      o.inverse_kind = "regularized";
     }
     if (analytic) {
       o.analytic = OperatorOut::Analytic{*rq.method, rows, cols};
@@ -726,8 +793,8 @@ CommandResult add_line(const AddLineRequest& rq, const Progress& progress) {
   Json inputs = Json::object();
   if (rq.coordinates) {   // a line whose points are not evenly spaced: its coordinates, and a code a point
     if (rq.n || rq.spacing || rq.origin) throw Refused("--coordinates gives every point: leave out --n, --spacing and --origin");
-    if (rq.dimension != "eigenvalue" && rq.dimension.rfind("eigenvalue:", 0) != 0)
-      throw Refused("--coordinates stores a line whose points are not evenly spaced under the dimension it runs along: --dimension eigenvalue (an operator's spectrum), the one the layout places (a time or frequency line is evenly spaced: --n and --spacing)");
+    if (rq.dimension == "time" || rq.dimension == "frequency" || rq.dimension == "phase")
+      throw Refused("--coordinates stores a line whose points are not evenly spaced (an operator's spectrum: --dimension eigenvalue; a parameter's values: --dimension NAME); a " + rq.dimension + " line is evenly spaced: --n and --spacing");
     coordinates = values_of(*rq.coordinates, "--coordinates");
     need_real(coordinates, "--coordinates", *rq.coordinates);
     if (coordinates.shape.size() != 1 || coordinates.shape[0] < 1) throw Refused("--coordinates " + file_name(*rq.coordinates) + " is " + shape_text(coordinates.shape) + ": one coordinate a point [n]");
@@ -747,6 +814,12 @@ CommandResult add_line(const AddLineRequest& rq, const Progress& progress) {
     if (*rq.n < 1) throw Refused("--n: a line has at least one point");
     if (!(*rq.spacing > 0) || !std::isfinite(*rq.spacing)) throw Refused("--spacing: a positive number (the line's step, in --unit)");
     if (rq.dimension == "time" && rq.unit != "s") throw Refused("a time line is in seconds (--unit s), the clock every recording is read on");
+    if (rq.dimension == "phase") {                                         // a PHASE line: radians over one cycle [0, 2 pi), periodic (its last point joins the first)
+      if (rq.unit != "rad") throw Refused("a phase line is in radians (--unit rad)");
+      const double origin = rq.origin.value_or(0), span = static_cast<double>(*rq.n) * *rq.spacing;
+      if (origin < 0 || origin >= 2 * M_PI || std::abs(span - 2 * M_PI) > 1e-9 * 2 * M_PI)
+        throw Refused("a phase line covers one cycle [0, 2 pi): --n times --spacing is 2 pi (" + std::to_string(span) + " given) and --origin lies in [0, 2 pi)");
+    }
   }
   return in_unit(rq.dataset, rq.subject, author_of(rq), producer_of("add line", rq.created_by, inputs, std::nullopt), progress, [&](const Subject& ts, Unit& u) {
     LineOut l;
@@ -756,9 +829,10 @@ CommandResult add_line(const AddLineRequest& rq, const Progress& progress) {
     l.origin = rq.origin.value_or(0);
     l.unit = rq.unit;
     l.dimension = rq.dimension;
-    if (rq.coordinates) { l.coordinates = coordinates.f64; l.kinds = kinds.i32; l.n = static_cast<std::int64_t>(l.coordinates.size()); l.folder = "eigen"; l.cs_key = rq.dimension; }
+    const bool eigen = rq.dimension == "eigenvalue" || rq.dimension.rfind("eigenvalue:", 0) == 0;
+    if (rq.coordinates) { l.coordinates = coordinates.f64; l.kinds = kinds.i32; l.n = static_cast<std::int64_t>(l.coordinates.size()); l.folder = eigen ? "eigen" : "line"; l.cs_key = rq.dimension; }
     else if (rq.dimension == "time") { l.folder = "time"; l.cs_key = "clock"; }
-    else if (rq.dimension != "frequency") { l.folder = "line"; l.cs_key = rq.dimension; }
+    else if (rq.dimension != "frequency") { l.folder = rq.dimension == "phase" ? "phase" : "line"; l.cs_key = rq.dimension; l.periodic = rq.dimension == "phase"; }
     std::string moved;
     if (const auto have = ts.by_id_or_name(Cls::manifold, rq.name)) {
       if (!rq.replace) throw Error(code::already_exists, "the subject already holds a manifold named '" + rq.name + "': pass --replace to move it aside");
@@ -825,12 +899,7 @@ void plan_statistic(const AddStatisticRequest& rq, const std::vector<std::int64_
   Lease lease = open_reader(rq.dataset, rq.subject, progress);
   SubjectWriter sub = SubjectWriter::open(*lease, rq.subject);
   const Subject ts = Subject::of(sub);
-  for (std::size_t i = 0; i < rq.axes.size(); ++i) {
-    const std::string& a = rq.axes[i];
-    const auto colon = a.find(':');
-    if (colon == std::string::npos || colon == 0 || colon + 1 == a.size()) throw Refused("--axes " + a + ": an axis is NAME:MANIFOLD");
-    check_statistic_axis(require_manifold(ts, a.substr(colon + 1), "--axes " + a), a, shape[i], "--shape " + shape_text(shape));
-  }
+  for (std::size_t i = 0; i < rq.axes.size(); ++i) check_statistic_axis(statistic_axis(ts, rq.axes[i]), shape[i], "--shape " + shape_text(shape));
   if (ts.by_id_or_name(Cls::statistic, rq.name) && !rq.replace) throw Error(code::already_exists, "the subject already holds a statistic named '" + rq.name + "': pass --replace to move it aside");
   if (rq.of_field && !ts.by_id_or_name(Cls::field, *rq.of_field)) throw Error(code::no_such_row, "the subject holds no field named '" + *rq.of_field + "' (--of-field)");
   if (rq.partition && !ts.by_id_or_name(Cls::selection, *rq.partition)) throw Error(code::no_such_row, "the subject holds no selection named '" + *rq.partition + "' (--partition)");

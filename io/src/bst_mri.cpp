@@ -214,10 +214,12 @@ std::string mri_name(const fs::path& file, const std::string& comment) {
   return !stem.empty() ? nxr::io::sanitize_node_name(stem) : "MRI";
 }
 
-std::array<double, 3> to_scs(const std::array<double, 3>& voxel, const std::map<std::string, std::vector<double>>& scs, const std::array<double, 3>& voxsize) {
+// Brainstorm's SCS.NAS / LPA / RPA / Origin are MRI coordinates in millimetres (voxel x voxsize already), as SCS.R / T take them:
+// no second scaling by the voxel size (it moved the points by (1 - voxsize) x T on a non-1-mm image: OMEGA's 0.9 mm T1s refused).
+std::array<double, 3> to_scs(const std::array<double, 3>& mm, const std::map<std::string, std::vector<double>>& scs, const std::array<double, 3>& /*voxsize*/) {
   const auto& R = scs.at("R");
   const auto& T = scs.at("T");
-  std::array<double, 3> v{voxel[0] * voxsize[0], voxel[1] * voxsize[1], voxel[2] * voxsize[2]}, out{};
+  std::array<double, 3> v{mm[0], mm[1], mm[2]}, out{};
   for (int r = 0; r < 3; ++r) out[r] = (R[r * 3] * v[0] + R[r * 3 + 1] * v[1] + R[r * 3 + 2] * v[2]) + T[r];
   return out;
 }

@@ -1,7 +1,7 @@
 // nxr-pipelines — THE FLOW OF A WEIGHTED CROSS-SPECTRUM ON A SURFACE'S FIELD COORDINATES as graph nodes (spec docs/specs/2026-11-24-sensor-flow.md; definitions `sensor_flow`).
 //
-// THE GRAPH. before: eigenvectors + channel map --[signal.mode_analysis, modes exact_and_constant]--> the serving operator [K x channels], bound once.
-// chunks: recording (each chunk with `overlap_samples` on each side from its neighbours, reflected at the recording's ends) --[signal.overlapped_spectrum]--> the chunk's spectrum [K x B]
+// THE GRAPH. before: eigenvectors + channel map --[signal.mode_analysis, modes exact_and_constant]--> the serving operator [K x channels], bound once; chunks: --[signal.linear_map]--> its rows
+// chunks: recording (each chunk with `overlap_samples` on each side from its neighbours, reflected at the recording's ends) --[signal.rfft with its overlap]--> the chunk's spectrum [K x B]
 //         once a block --[signal.chunk_spectra]--> [chunks x B x K]: the cross-spectrum in its exact factored form (one value per member of the chunk grid; nothing summed).
 // after:  chunk spectra + eigenvectors + a frequency weighting (a kernel set: the atoms; or every bin) + eigenvalue bands --[signal.spectral_flow]--> per frequency member the whole field's
 //         and every band pair's power, phase currents, flow coefficients, potential and stream;
@@ -10,8 +10,15 @@
 // Every node is a function of arrays: no file, no subject, no loop over a recording (the chunk service streams; the stored chunk spectra are an array handed over).
 #include "nxr/pipelines/sensor_flow_steps.h"
 
+#include <exception>
+#include <thread>
+#include <mutex>
+#include <atomic>
+#include <chrono>
+#include <cstdio>
 #include <algorithm>
 #include <limits>
+#include <stdexcept>
 #include <functional>
 #include <cmath>
 #include <complex>
@@ -28,6 +35,7 @@
 #include "nxr/measurement/roll_up.h"
 #include "nxr/signal/aperiodic.h"
 #include "nxr/signal/flow_readout.h"
+#include "nxr/signal/fourier.h"
 #include "nxr/signal/intrinsic_forms.h"
 #include "nxr/signal/spectral_flow.h"
 #include "nxr/stats/sign_flip.h"
@@ -61,20 +69,6 @@ std::string text_param(const Json& p, const char* key, const char* who) {
   if (!p.contains(key) || !p[key].is_string()) ng::refuse(std::string(who) + ": " + key + " has no default: name it");
   return p[key].get<std::string>();
 }
-std::pair<double, double> span_param(const Json& p, const char* who) {
-  if (!p.contains("frequency_span") || !p["frequency_span"].is_array() || p["frequency_span"].size() != 2) ng::refuse(std::string(who) + ": frequency_span [lo, hi) has no default: name it");
-  const double lo = p["frequency_span"][0].get<double>(), hi = p["frequency_span"][1].get<double>();
-  if (!(lo >= 0) || !(hi > lo)) ng::refuse(std::string(who) + ": frequency_span is [lo, hi) with 0 <= lo < hi");
-  return {lo, hi};
-}
-// the bins [first, first + count) of a transform of n samples at fs that lie in [lo, hi)
-std::pair<std::int64_t, std::int64_t> bins_of(double lo, double hi, double fs, std::int64_t n, const char* who) {
-  const double df = fs / static_cast<double>(n);
-  const std::int64_t first = static_cast<std::int64_t>(std::ceil(lo / df - 1e-9));
-  const std::int64_t end = std::min<std::int64_t>(n / 2 + 1, static_cast<std::int64_t>(std::ceil(hi / df - 1e-9)));
-  if (end - first < 1) ng::refuse(std::string(who) + ": the frequency span holds no bin (spacing " + std::to_string(df) + " Hz)");
-  return {first, end - first};
-}
 const ng::Array& constant_input(const ng::Arrays& c, const char* port, const char* who) {
   const auto it = c.find(port);
   if (it == c.end() || it->second.meta.value("placeholder", false)) ng::refuse(std::string(who) + ": " + port + " was not handed over");
@@ -88,90 +82,10 @@ Json indexed_axis(const char* name, std::int64_t size, const Json& values = Json
   return Json{{"name", name}, {"size", size}, {"values", v}};
 }
 
-// ── signal.overlapped_spectrum ──────────────────────────────────────────────────────────────────────────────────
-const char* const kServe = "signal.overlapped_spectrum";
-struct ServePrepared { Eigen::MatrixXd op; std::vector<std::int32_t> channels; std::int64_t overlap = 0, transform = 0, first = 0, bins = 0; };
-
-ng::NodeSpec overlapped_spectrum() {
-  ng::NodeSpec n;
-  n.name = kServe;
-  n.kind = ng::Kind::chunk;
-  n.inputs = {{"x", "the recording: channels x samples, each block a chunk with its overlap on each side (streamed)", false},
-              {"operator", "the serving operator from the recording's channels (signal.mode_analysis: the field coordinates' analysis rows composed with the channel map)", false}};
-  n.outputs = {{"spectrum", "the chunk's spectrum in the operator's rows: [rows x bins] complex at the bins of the frequency span of a transform of transform_samples, once a block", false}};
-  n.parameters = {
-      {"overlap_samples", Json(), "the samples the chunk's transform takes in on its left from the neighbouring chunk (and on its right, up to transform_samples); reflected where the recording ends (no default; the flow analysis: half a chunk, 16384)", "samples", {}, false},
-      {"transform_samples", Json(), "the length of each chunk's one transform: the chunk, its overlaps and, for a part chunk at the recording's end, the reflection (no default; the flow analysis: 65536)", "samples", {}, false},
-      {"frequency_span", Json(), "[lo, hi): the bins kept of the transform's frequency line (no default; the flow analysis: [0, 60])", "Hz", {}, false}};
-  n.traits = ng::node_traits(ng::TimeBehaviour::windowed, ng::Precision::float64, ng::OutputPrecision::follows_input,
-                             "a change of basis of one chunk with its overlap: the operator on the samples, then one transform in double; float32 out for float32 input",
-                             "overlap_samples on each side of the chunk, taken from the neighbouring chunks and reflected about the recording's first or last sample where it ends");
-  n.linear_map = true;
-  n.matches = "numpy: rfft of P x over the chunk and its overlaps, np.pad mode reflect at the recording's ends, no window (the flow analysis's serving step); compute nxr::signal::overlappedSpectrum";
-  n.description = "each chunk's spectrum in a surface's field coordinates: the chunk with its overlap read through the serving operator and transformed once (no window, no taper, no zero padding), the bins of a span kept";
-  n.plan = [](const ng::Types& in, const Json& p) {
-    const auto it = in.find("x");
-    if (it == in.end() || !it->second.streamed() || it->second.axis != ng::Axis::samples) ng::refuse(std::string(kServe) + ": x is a recording's samples (a streamed field)");
-    const ng::PortType& x = it->second;
-    if (x.value != ng::ValueType::real) ng::refuse(std::string(kServe) + ": x is real");
-    if (!x.sfreq || !(*x.sfreq > 0)) ng::refuse(std::string(kServe) + ": x has no sampling rate");
-    if (!in.count("operator")) ng::refuse(std::string(kServe) + ": operator is not given");
-    const std::int64_t overlap = integer_param(p, "overlap_samples", kServe), transform = integer_param(p, "transform_samples", kServe);
-    if (overlap < 0 || transform <= 2 * overlap) ng::refuse(std::string(kServe) + ": 0 <= overlap_samples and 2 x overlap_samples < transform_samples");
-    const auto [lo, hi] = span_param(p, kServe);
-    bins_of(lo, hi, *x.sfreq, transform, kServe);
-    ng::Planned out;
-    ng::PortType s;
-    s.cls = ng::PortClass::field; s.value = ng::ValueType::complex; s.axis = ng::Axis::none; s.unit = x.unit; s.sfreq = x.sfreq;
-    const ng::ManifoldRef rows = ng::manifold_id("coordinates", "operator");
-    s.domain.factors = {rows, ng::made_line("frequency", "signal.overlapped_spectrum.spectrum", "Hz", 0.0, x.sfreq, x.domain.factors.empty() ? ng::ManifoldRef() : x.domain.factors.back())};
-    s.domain.cells = "0,1";
-    s.facts["overlap_samples"] = overlap; s.facts["transform_samples"] = transform;   // the spectrum carries how it was made: signal.chunk_spectra reads them, never asked twice
-    s.facts["frequency_span"] = Json::array({lo, hi});
-    out.out["spectrum"] = s;
-    out.halo = overlap;
-    return out;
-  };
-  n.prepare = [](const ng::Types& in, const ng::Arrays& c, const Json& p, ng::Shared&) {
-    ServePrepared pr;
-    const ng::Array& O = constant_input(c, "operator", kServe);
-    const std::vector<double> ov = O.values();
-    pr.op = Eigen::Map<const RowMajor>(ov.data(), O.rows, O.cols);
-    pr.channels = O.meta.value("channels", std::vector<std::int32_t>());
-    if (static_cast<std::int64_t>(pr.channels.size()) != O.cols) ng::refuse(std::string(kServe) + ": the operator's channels do not fit its columns");
-    pr.overlap = p["overlap_samples"].get<std::int64_t>();
-    pr.transform = p["transform_samples"].get<std::int64_t>();
-    const auto [lo, hi] = span_param(p, kServe);
-    std::tie(pr.first, pr.bins) = bins_of(lo, hi, *in.at("x").sfreq, pr.transform, kServe);
-    return std::any(std::move(pr));
-  };
-  n.chunk = [](const std::any& prepared, const ng::Blocks& in, std::int64_t, const ng::Place&) {
-    const ServePrepared& pr = std::any_cast<const ServePrepared&>(prepared);
-    const ng::Block& b = in.at("x");
-    Eigen::MatrixXd samples(static_cast<Eigen::Index>(pr.channels.size()), b.width);
-    for (std::size_t i = 0; i < pr.channels.size(); ++i) {
-      const std::int32_t ch = pr.channels[i];
-      if (ch < 0 || ch >= b.rows) ng::refuse(std::string(kServe) + ": a channel of the operator is outside the recording's channels");
-      for (std::int64_t t = 0; t < b.width; ++t) samples(static_cast<Eigen::Index>(i), t) = b.re[static_cast<std::size_t>(ch * b.width + t)];
-    }
-    const Eigen::MatrixXcd X = nxr::signal::overlappedSpectrum(pr.op, samples, b.left, b.right, pr.overlap, pr.transform, pr.first, pr.bins);
-    ng::Block o;
-    o.rows = X.rows(); o.width = X.cols(); o.line_samples = pr.transform;
-    o.re.resize(static_cast<std::size_t>(o.rows * o.width)); o.im.resize(o.re.size());
-    for (Eigen::Index r = 0; r < X.rows(); ++r)
-      for (Eigen::Index k = 0; k < X.cols(); ++k) { o.re[static_cast<std::size_t>(r * X.cols() + k)] = static_cast<float>(X(r, k).real()); o.im[static_cast<std::size_t>(r * X.cols() + k)] = static_cast<float>(X(r, k).imag()); }
-    return ng::Blocks{{"spectrum", std::move(o)}};
-  };
-  n.record = [](const std::any& prepared) {
-    const ServePrepared& pr = std::any_cast<const ServePrepared&>(prepared);
-    return Json{{"overlap_samples", pr.overlap}, {"transform_samples", pr.transform}, {"first_bin", pr.first}, {"bins", pr.bins},
-                {"transform", "one-sided, unscaled, no window, no taper, no zero padding; reflected (numpy reflect) at the recording's ends"}};
-  };
-  return n;
-}
-
 // ── signal.chunk_spectra ─────────────────────────────────────────────────────────────────────────────────────────
 const char* const kGather = "signal.chunk_spectra";
+// the coordinate axis of spectra served through no operator: every row of the recording (its channels), in order
+Json every_row(std::int64_t rows) { Json m = Json::array(); for (std::int64_t r = 0; r < rows; ++r) m.push_back(r); return m; }
 struct GatherPrepared { Json op_meta; std::int64_t overlap = 0, transform = 0, first = 0, bins = 0; double sfreq = 0; };
 struct GatherState { std::vector<float> values; std::vector<std::int64_t> firsts, owns; std::int64_t rows = -1; };
 
@@ -179,27 +93,27 @@ ng::NodeSpec chunk_spectra() {
   ng::NodeSpec n;
   n.name = kGather;
   n.kind = ng::Kind::accumulate;
-  n.inputs = {{"spectrum", "each chunk's spectrum (signal.overlapped_spectrum), once a block", false},
-              {"operator", "the serving operator the spectra were read through (its rows: the coordinates and their eigenvalues)", false}};
+  n.inputs = {{"spectrum", "each chunk's spectrum with its overlap (signal.rfft with overlap_samples, transform_samples and frequency_span), once a block", false},
+              {"operator", "the serving operator the spectra were read through (its rows: the coordinates and their eigenvalues); not given: the spectra are of the recording's channels as they are", true}};
   n.outputs = {{"spectra", "[chunks x bins x rows] complex: each chunk's spectrum, one value per member of the chunk grid (the cross-spectrum in its exact factored form)", false}};
-  n.parameters = {};   // the overlap, the transform's length and the span are the spectrum's own (its port's facts, from signal.overlapped_spectrum): stated once
+  n.parameters = {};   // the overlap, the transform's length and the span are the spectrum's own (its port's facts, from signal.rfft): stated once
   n.traits = ng::node_traits(ng::TimeBehaviour::stateful, ng::Precision::float32, ng::OutputPrecision::follows_input,
                              "each block's spectrum kept in time order (a measurement over the chunk partition: one value a member, nothing summed)");
   n.matches = "the flow analysis's served chunk spectra (each chunk's rfft in the field coordinates, stored); no reduction";
   n.description = "the chunk spectra of a run gathered into one statistic: the cross-spectrum per bin is the sum over its chunks of each spectrum times its conjugate";
   n.plan = [](const ng::Types& in, const Json&) {
     const auto it = in.find("spectrum");
-    if (it == in.end() || !it->second.per_block()) ng::refuse(std::string(kGather) + ": spectrum is a value made once per block (signal.overlapped_spectrum)");
-    if (!in.count("operator")) ng::refuse(std::string(kGather) + ": operator is not given");
+    if (it == in.end() || !it->second.per_block()) ng::refuse(std::string(kGather) + ": spectrum is a value made once per block (signal.rfft)");
     for (const char* k : {"overlap_samples", "transform_samples", "frequency_span"})
-      if (!it->second.facts.contains(k)) ng::refuse(std::string(kGather) + ": spectrum does not say its " + k + " (made by signal.overlapped_spectrum)");
+      if (!it->second.facts.contains(k)) ng::refuse(std::string(kGather) + ": spectrum does not say its " + k + " (made by signal.rfft with overlap_samples, transform_samples and frequency_span)");
     ng::Planned out;
     out.out["spectra"] = constant_of("statistic");
     return out;
   };
   n.prepare = [](const ng::Types& in, const ng::Arrays& c, const Json&, ng::Shared&) {
     GatherPrepared pr;
-    pr.op_meta = constant_input(c, "operator", kGather).meta;
+    if (in.count("operator")) pr.op_meta = constant_input(c, "operator", kGather).meta;
+    else pr.op_meta = Json{{"name", "channels"}, {"rows", Json{{"order", "the recording's channels, every row in its order"}, {"normalisation", "as_stored"}}}};
     pr.op_meta.erase("channels");
     const auto it = in.find("spectrum");
     if (it == in.end() || !it->second.sfreq) ng::refuse(std::string(kGather) + ": spectrum has no sampling rate");
@@ -207,7 +121,7 @@ ng::NodeSpec chunk_spectra() {
     pr.overlap = made.at("overlap_samples").get<std::int64_t>(); pr.transform = made.at("transform_samples").get<std::int64_t>();
     pr.sfreq = *it->second.sfreq;
     const double lo = made.at("frequency_span")[0].get<double>(), hi = made.at("frequency_span")[1].get<double>();
-    std::tie(pr.first, pr.bins) = bins_of(lo, hi, pr.sfreq, pr.transform, kGather);
+    try { std::tie(pr.first, pr.bins) = nxr::signal::rfftBinsIn(lo, hi, pr.sfreq, pr.transform); } catch (const std::invalid_argument& e) { ng::refuse(std::string(kGather) + ": " + e.what()); }
     return std::any(std::move(pr));
   };
   n.start = [](const std::any&) { return std::any(GatherState{}); };
@@ -216,10 +130,22 @@ ng::NodeSpec chunk_spectra() {
     GatherState& s = std::any_cast<GatherState&>(state);
     const ng::Block& b = in.at("spectrum");
     if (b.width != pr.bins || !b.complex()) ng::refuse(std::string(kGather) + ": a block's spectrum holds " + std::to_string(b.width) + " bins, not " + std::to_string(pr.bins));
-    if (s.rows < 0) s.rows = b.rows;
+    if (s.rows < 0) {
+      s.rows = b.rows;
+      // THE WHOLE RUN'S VALUES RESERVED ONCE (2026-11-30): the blocks of the span (its samples over the first block's), each bins x rows x 2 floats. Grown by push_back,
+      // a whole night's 22 GB took up to twice its size in capacity and three times while it moved (a 95 GB peak for 22 GB stored)
+      if (at.end != std::numeric_limits<std::int64_t>::max() && at.n > 0 && at.end > at.origin) {
+        const std::int64_t blocks = (at.end - at.origin + at.n - 1) / at.n;
+        s.values.reserve(static_cast<std::size_t>(blocks * pr.bins * b.rows * 2));
+        s.firsts.reserve(static_cast<std::size_t>(blocks)); s.owns.reserve(static_cast<std::size_t>(blocks));
+      }
+    }
     if (b.rows != s.rows) ng::refuse(std::string(kGather) + ": the blocks' spectra have different rows");
-    for (std::int64_t k = 0; k < b.width; ++k)                                            // bin-major then row
-      for (std::int64_t r = 0; r < b.rows; ++r) { s.values.push_back(b.re[static_cast<std::size_t>(r * b.width + k)]); s.values.push_back(b.im[static_cast<std::size_t>(r * b.width + k)]); }
+    const std::size_t at0 = s.values.size();                                               // bin-major then row, (re, im) a value
+    s.values.resize(at0 + static_cast<std::size_t>(b.width * b.rows * 2));
+    float* out = s.values.data() + at0;
+    for (std::int64_t k = 0; k < b.width; ++k)
+      for (std::int64_t r = 0; r < b.rows; ++r, out += 2) { out[0] = b.re[static_cast<std::size_t>(r * b.width + k)]; out[1] = b.im[static_cast<std::size_t>(r * b.width + k)]; }
     s.firsts.push_back(at.first); s.owns.push_back(at.n);
     return std::make_pair(ng::Blocks{}, std::move(state));
   };
@@ -242,17 +168,152 @@ ng::NodeSpec chunk_spectra() {
                                {"normalisation", pr.op_meta.value("rows", Json::object()).value("normalisation", Json())}, {"components", 1}, {"chunks", chunks}};
     a.meta["shape"] = Json::array({T, pr.bins, R, 2});
     a.meta["producer"] = producer;
-    a.meta["describe"] = Json{{"measure", "fourier_coefficient"}, {"method", "chunk_spectra"}, {"label", "chunk_spectra"}, {"precision", "float32"}, {"value_type", "complex"},
+    // STORED RAW (2026-11-30): Fourier coefficients are noise-like float32; blosc-zstd saved 17 % of a night's 22 GB for ~3 min of single-threaded encoding,
+    // and every read paid the decoding
+    a.meta["describe"] = Json{{"measure", "fourier_coefficient"}, {"method", "chunk_spectra"}, {"label", "chunk_spectra"}, {"precision", "float32"}, {"value_type", "complex"}, {"compress", false},
                               {"shape", Json::array({T, pr.bins, R, 2})}, {"unit", "(operator output) x samples"},
                               {"axes", Json::array({Json{{"name", "chunk"}, {"size", T}, {"values", chunks}},
                                                     Json{{"name", "frequency"}, {"size", pr.bins}, {"members", bin_members}, {"line", Json{{"spacing", df}, {"origin", static_cast<double>(pr.first) * df}, {"unit", "Hz"}, {"dimension", "frequency"},
                                                                                                              {"fft", Json{{"n", pr.transform}, {"fs", pr.sfreq}}}}}},
-                                                    Json{{"name", "coordinate"}, {"size", R}, {"members", pr.op_meta.contains("coordinate_members") ? pr.op_meta["coordinate_members"] : pr.op_meta.value("modes", Json::array())}}})},
+                                                    Json{{"name", "coordinate"}, {"size", R}, {"members", pr.op_meta.contains("coordinate_members") ? pr.op_meta["coordinate_members"] : pr.op_meta.contains("modes") ? pr.op_meta["modes"] : every_row(R)}}})},
                               {"options", Json{{"overlap_samples", pr.overlap}, {"transform_samples", pr.transform}, {"operator", pr.op_meta},
                                                {"transform", "one-sided, unscaled, no window, no taper, no zero padding; reflected at the recording's ends"}}},
                               {"producer", producer},
                               {"description", "each chunk's spectrum in the field coordinates, the cross-spectrum in its exact factored form: [chunks x bins x coordinates] (complex)"}};
-    return ng::Arrays{{"spectra", std::move(a)}};
+    ng::Arrays out;                                                                       // emplace, not ng::Arrays{{...}}: an initializer list COPIES its
+    out.emplace("spectra", std::move(a));                                                 // elements (a whole night's 22 GB held twice at the finish)
+    return out;
+  };
+  return n;
+}
+
+
+// ── signal.apply_to_spectra ──────────────────────────────────────────────────────────────────────────────────────
+// stored channel spectra (the pipeline `rfft`: each chunk's FFT on the recording's channels) read in an operator's rows, bin by bin: y = O x for every chunk and bin, which equals
+// the operator applied before the transform (a constant matrix commutes with the Fourier transform). The coefficients are transformed, never an outer product (compose first).
+const char* const kApply = "signal.apply_to_spectra";
+struct ApplyPrepared { ng::Array spectra, op; Json projector; };
+
+ng::NodeSpec apply_to_spectra() {
+  ng::NodeSpec n;
+  n.name = kApply;
+  n.kind = ng::Kind::array;
+  n.inputs = {{"spectra", "the chunk spectra on the recording's channels, every row in its order (the pipeline rfft: [chunks x bins x channels], complex)", false},
+              {"operator", "the serving operator from the recording's channels (signal.mode_analysis, signal.source_mode_operator): its rows the coordinates, meta channels its columns", false},
+              {"projector", "the projector P (signal.projector), composed into the operator first (O P: one map, applied once); absent: the coefficients as stored", true}};
+  n.outputs = {{"spectra", "[chunks x bins x rows] complex: the same chunk spectra in the operator's rows, laid out as signal.chunk_spectra lays them out", false}};
+  n.parameters = {};
+  n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::follows_input,
+                             "a linear map of each chunk's coefficients, bin by bin, in double; the stored spectra's float32 kept, as signal.chunk_spectra holds them");
+  n.linear_map = true;
+  n.matches = "the operator applied to the stored rfft coefficients: O X[chunk, bin, channels]; equal to signal.linear_map before signal.rfft";
+  n.description = "stored channel spectra read in an operator's rows (a sensor surface's field coordinates, a kernel's), chunk by chunk and bin by bin";
+  n.plan = [](const ng::Types& in, const Json&) {
+    if (!in.count("spectra")) ng::refuse(std::string(kApply) + ": spectra is not given");
+    if (!in.count("operator")) ng::refuse(std::string(kApply) + ": operator is not given");
+    ng::Planned out;
+    out.out["spectra"] = constant_of("statistic");
+    return out;
+  };
+  n.prepare = [](const ng::Types&, const ng::Arrays& c, const Json&, ng::Shared&) {
+    ApplyPrepared a;
+    a.spectra = constant_input(c, "spectra", kApply);
+    a.op = constant_input(c, "operator", kApply);
+    // COMPOSE FIRST: the projector the pipeline made folded into the operator, O' = O P[channels, :] over every channel of the spectra (one map, applied once)
+    if (const auto pj = c.find("projector"); pj != c.end() && !pj->second.meta.value("placeholder", false)) {
+      a.projector = Json{{"applied", pj->second.meta.value("applied", Json::array())}, {"choice", pj->second.meta.value("choice", Json())}};
+      if (!pj->second.meta.value("identity", false)) {
+        const ng::Array& P = pj->second;
+        const std::vector<double> ov = a.op.values();
+        const Eigen::MatrixXd O = Eigen::Map<const RowMajor>(ov.data(), a.op.rows, a.op.cols);
+        const Eigen::MatrixXd Pm = Eigen::Map<const RowMajor>(P.data.data(), P.rows, P.cols);
+        const std::vector<std::int32_t> ch = a.op.meta.value("channels", std::vector<std::int32_t>());
+        Eigen::MatrixXd rowsP(static_cast<Eigen::Index>(ch.size()), P.cols);
+        for (std::size_t i = 0; i < ch.size(); ++i) {
+          if (ch[i] < 0 || ch[i] >= P.rows) ng::refuse(std::string(kApply) + ": channel " + std::to_string(ch[i]) + " of the operator is outside the projector's " + std::to_string(P.rows));
+          rowsP.row(static_cast<Eigen::Index>(i)) = Pm.row(ch[i]);
+        }
+        const Eigen::MatrixXd OP = O * rowsP;                                // [K x all channels]
+        ng::Array m = a.op;
+        m.rows = OP.rows(); m.cols = OP.cols();
+        m.data.assign(static_cast<std::size_t>(OP.size()), 0.0); m.single.clear();
+        for (Eigen::Index r = 0; r < OP.rows(); ++r) for (Eigen::Index q = 0; q < OP.cols(); ++q) m.data[static_cast<std::size_t>(r * OP.cols() + q)] = OP(r, q);
+        std::vector<std::int32_t> all(static_cast<std::size_t>(P.cols));
+        for (std::int64_t q = 0; q < P.cols; ++q) all[static_cast<std::size_t>(q)] = static_cast<std::int32_t>(q);
+        m.meta["channels"] = all;
+        a.op = std::move(m);
+      }
+    }
+    return std::any(std::move(a));
+  };
+  n.run = [](const std::any& prepared, const ng::Arrays&) {
+    const ApplyPrepared& a = std::any_cast<const ApplyPrepared&>(prepared);
+    const ng::Array& S = a.spectra;
+    const Json& d = S.meta.contains("shape") ? S.meta : S.meta.value("describe", Json::object());
+    const Json producer = S.meta.contains("producer") ? S.meta["producer"] : d.value("producer", Json::object());
+    if (!d.contains("shape") || d["shape"].size() != 4 || d["shape"][3] != 2) ng::refuse(std::string(kApply) + ": spectra are not [chunks x bins x channels x 2] (the pipeline rfft)");
+    if (producer.contains("modes") && producer["modes"].is_array() && !producer["modes"].empty())
+      ng::refuse(std::string(kApply) + ": the spectra are already in an operator's coordinates (their producer names modes), not on the recording's channels");
+    const std::int64_t T = d["shape"][0], B = d["shape"][1], R = d["shape"][2];
+    const std::vector<double> ov = a.op.values();
+    const Eigen::MatrixXd O = Eigen::Map<const RowMajor>(ov.data(), a.op.rows, a.op.cols);
+    const std::vector<std::int32_t> channels = a.op.meta.value("channels", std::vector<std::int32_t>());
+    if (static_cast<std::int64_t>(channels.size()) != O.cols()) ng::refuse(std::string(kApply) + ": the operator's channels (" + std::to_string(channels.size()) + ") are not its columns (" + std::to_string(O.cols()) + ")");
+    for (const std::int32_t ch : channels)
+      if (ch < 0 || ch >= R) ng::refuse(std::string(kApply) + ": channel " + std::to_string(ch) + " of the operator is not in the spectra (they hold " + std::to_string(R) + " channels)");
+    const Eigen::Index K = O.rows(), C = O.cols();
+    ng::Array out;
+    out.rows = T; out.cols = B * K * 2;
+    out.single.resize(static_cast<std::size_t>(T * B * K * 2));
+    Eigen::MatrixXcd X(C, B);
+    for (std::int64_t t = 0; t < T; ++t) {
+      for (Eigen::Index c = 0; c < C; ++c)
+        for (std::int64_t k = 0; k < B; ++k) {
+          const std::size_t i = static_cast<std::size_t>(((t * B + k) * R + channels[static_cast<std::size_t>(c)]) * 2);
+          X(c, k) = cd(S.at(i), S.at(i + 1));
+        }
+      const Eigen::MatrixXcd Y = O.cast<cd>() * X;                           // [K x B]
+      for (std::int64_t k = 0; k < B; ++k)
+        for (Eigen::Index r = 0; r < K; ++r) {
+          const std::size_t o = static_cast<std::size_t>(((t * B + k) * K + r) * 2);
+          out.single[o] = static_cast<float>(Y(r, k).real()); out.single[o + 1] = static_cast<float>(Y(r, k).imag());
+        }
+    }
+    Json op_meta = a.op.meta;
+    op_meta.erase("channels");
+    // the transform's own record only (how the coefficients were made): the stored FFT's run, its pipeline and its cache key are ITS provenance, never this output's
+    Json pr = Json::object();
+    for (const char* k : {"sfreq", "transform_samples", "overlap_samples", "first_bin", "bins", "frequency_resolution_hz", "components", "chunks"}) if (producer.contains(k)) pr[k] = producer[k];
+    pr["modes"] = op_meta.value("modes", Json::array()); pr["mu"] = op_meta.value("mu", Json::array());
+    pr["normalisation"] = op_meta.value("rows", Json::object()).value("normalisation", Json());
+    pr["served_from"] = Json{{"spectra", S.meta.value("name", std::string())}, {"operator", op_meta.value("name", std::string())}};
+    if (!a.projector.is_null()) pr["projectors"] = a.projector;               // what was composed into the operator (the pipeline's projector step)
+    out.meta["shape"] = Json::array({T, B, K, 2});
+    out.meta["producer"] = pr;
+    // described as signal.chunk_spectra describes its own: the chunks, the bins on the transform's frequency line, the coordinates
+    for (const char* k : {"sfreq", "transform_samples", "first_bin"}) if (!pr.contains(k)) ng::refuse(std::string(kApply) + ": the spectra do not record " + k);
+    const double sfreq = pr["sfreq"].get<double>(), df = sfreq / pr["transform_samples"].get<double>();
+    const std::int64_t first = pr["first_bin"].get<std::int64_t>();
+    Json bin_members = Json::array();
+    for (std::int64_t k = 0; k < B; ++k) bin_members.push_back(first + k);
+    Json chunks = pr.value("chunks", Json::array());
+    for (auto& c : chunks)
+      if (c.is_object() && !c.contains("span")) c["span"] = Json::array({c.value("first", 0.0) / sfreq, (c.value("first", 0.0) + c.value("samples", 0.0)) / sfreq});
+    out.meta["describe"] = Json{{"measure", "fourier_coefficient"}, {"method", "chunk_spectra"}, {"label", "chunk_spectra"}, {"precision", "float32"}, {"value_type", "complex"},
+                                {"shape", out.meta["shape"]}, {"unit", "(operator output) x samples"},
+                                {"axes", Json::array({Json{{"name", "chunk"}, {"size", T}, {"values", chunks}},
+                                                      Json{{"name", "frequency"}, {"size", B}, {"members", bin_members}, {"line", Json{{"spacing", df}, {"origin", static_cast<double>(first) * df}, {"unit", "Hz"}, {"dimension", "frequency"},
+                                                                                                                {"fft", Json{{"n", pr["transform_samples"]}, {"fs", sfreq}}}}}},
+                                                      Json{{"name", "coordinate"}, {"size", K}, {"members", op_meta.contains("coordinate_members") ? op_meta["coordinate_members"] : op_meta.value("modes", Json::array())}}})},
+                                {"options", Json{{"overlap_samples", pr.value("overlap_samples", Json())}, {"transform_samples", pr["transform_samples"]}, {"operator", op_meta},
+                                                 {"transform", "the stored chunk FFT on the channels (the pipeline rfft), read in the operator's rows bin by bin"}}},
+                                {"producer", pr},
+                                {"description", "each chunk's spectrum in the operator's coordinates, from the stored chunk FFT: [chunks x bins x coordinates] (complex)"}};
+    return ng::Arrays{{"spectra", std::move(out)}};
+  };
+  n.record = [](const std::any& prepared) {
+    const ApplyPrepared& a = std::any_cast<const ApplyPrepared&>(prepared);
+    return Json{{"spectra", a.spectra.meta.value("name", std::string())}, {"operator", a.op.meta.value("name", std::string())}};
   };
   return n;
 }
@@ -454,23 +515,46 @@ TileSums tile_sums(const Spectra& s, const Eigen::RowVectorXd& gains, const Time
   }
   return out;
 }
-ng::Array cells_measurement(const std::vector<std::vector<Eigen::MatrixXd>>& values, const std::vector<std::string>& measures, const TimeGrid& g, const Json& groups, const char* rowsAre,
-                            const Json& producer) {
-  const std::int64_t G = static_cast<std::int64_t>(values.size()), K = static_cast<std::int64_t>(measures.size()), N = g.tiles;
-  const std::int64_t rows = G > 0 && K > 0 ? values[0][0].rows() : 0, members = N * G;
-  ng::Array a;
+// THE SAME FOR ALL THE BANDS OF ONE ATOM: each chunk's atom-weighted spectrum transformed back ONCE, every band's readout applied to it over its own modes
+// (timeCellPairFlows); one TileSums a readout, in order
+std::vector<TileSums> tile_sums_bands(const Spectra& s, const Eigen::RowVectorXd& gains, const TimeGrid& g, const std::vector<Eigen::MatrixXd>& readouts, int components,
+                                      const std::vector<std::int32_t>& pairs, const Eigen::SparseMatrix<double>* sharp) {
+  const Eigen::Index V = readouts.at(0).rows() / components, P = static_cast<Eigen::Index>(pairs.size() / 2);
+  std::vector<TileSums> out(readouts.size());
+  for (auto& o : out) {
+    o.power = Eigen::MatrixXd::Zero(V, g.tiles); o.pairImaginary = Eigen::MatrixXd::Zero(P, g.tiles);   // no pairReal: nothing reads it
+    if (sharp) o.vertexCurrent = Eigen::MatrixXd::Zero(3 * V, g.tiles);
+    o.samples.assign(static_cast<std::size_t>(g.tiles), 0);
+  }
+  for (std::int64_t t = 0; t < s.chunks; ++t) {
+    Eigen::MatrixXcd X(s.rows, s.bins);
+    for (std::int64_t k = 0; k < s.bins; ++k) for (std::int64_t r = 0; r < s.rows; ++r) X(r, k) = gains(k) * s.at(t, k, r);
+    const auto parts = nxr::signal::timeCellPairFlows(X, s.first, s.transform, s.overlap, s.owns[static_cast<std::size_t>(t)], s.firsts[static_cast<std::size_t>(t)], g.width,
+                                                      readouts, components, pairs, sharp);
+    for (std::size_t b = 0; b < parts.size(); ++b) {
+      const auto& part = parts[b];
+      TileSums& o = out[b];
+      for (Eigen::Index j = 0; j < part.power.cols(); ++j) {                // a tile cut by the chunk's edge: its parts added (each sample once)
+        const std::int64_t tile = part.firstCell + j - g.first;
+        if (tile < 0 || tile >= g.tiles) ng::refuse("time cells: a chunk's samples lie outside the span's tiles of the time grid");
+        o.power.col(tile) += part.power.col(j);
+        o.pairImaginary.col(tile) += part.pairImaginary.col(j);
+        if (sharp) o.vertexCurrent.col(tile) += part.vertexCurrent.col(j);
+        o.samples[static_cast<std::size_t>(tile)] += part.samples[static_cast<std::size_t>(j)];
+      }
+    }
+  }
+  return out;
+}
+CellsOut cells_out(std::int64_t rows, std::int64_t G, const std::vector<std::string>& measures, const TimeGrid& g, const Json& groups, const char* rowsAre, const Json& producer) {
+  const std::int64_t K = static_cast<std::int64_t>(measures.size()), N = g.tiles, members = N * G;
+  CellsOut c;
+  c.rows = rows; c.members = members; c.tiles = N; c.K = K;
+  ng::Array& a = c.array;
   a.rows = rows * members; a.cols = K;
   // ONLY THE SPAN'S TILES (issue #295): the array is [rows x span tiles x groups x measures], never the whole grid's (memory and the store follow the span, not the recording);
-  // on the whole line the span's tiles are the grid's, so the array is the product's members as before
-  a.data.assign(static_cast<std::size_t>(rows * members * K), 0.0);
-  for (std::int64_t q = 0; q < G; ++q)
-    for (std::int64_t k = 0; k < K; ++k) {
-      const Eigen::MatrixXd& v = values[static_cast<std::size_t>(q)][static_cast<std::size_t>(k)];
-      if (v.rows() != rows || v.cols() != g.tiles) ng::refuse("time cells: a member's sums do not fit the span's tiles of the grid");
-      for (std::int64_t r = 0; r < rows; ++r)
-        for (std::int64_t j = 0; j < g.tiles; ++j)                           // stored float32: the run reads what the store holds
-          a.data[static_cast<std::size_t>((r * members + j + N * q) * K + k)] = static_cast<double>(static_cast<float>(v(r, j)));
-    }
+  // on the whole line the span's tiles are the grid's, so the array is the product's members as before. Held in float32 (`single`): what the store holds, and half the memory
+  a.single.assign(static_cast<std::size_t>(rows * members * K), 0.0f);
   Json ms = Json::array();
   for (const auto& m : measures) ms.push_back(Json{{"measure", m}});
   a.meta["producer"] = producer;
@@ -484,7 +568,15 @@ ng::Array cells_measurement(const std::vector<std::vector<Eigen::MatrixXd>>& val
   // a span holds a part of the product's members: its first factor (the grid's tiles) in [first, first + count), every member of the others; the store records it with the rows
   if (!g.whole()) a.meta["describe"]["held_members"] = Json{{"factor", 0}, {"first", g.first}, {"count", g.tiles}, {"radix", g.count}, {"groups", G}};
   declare_flow_measures(a.meta["describe"]["measures"]);
-  return a;
+  return c;
+}
+ng::Array cells_measurement(const std::vector<std::vector<Eigen::MatrixXd>>& values, const std::vector<std::string>& measures, const TimeGrid& g, const Json& groups, const char* rowsAre,
+                            const Json& producer) {
+  const std::int64_t G = static_cast<std::int64_t>(values.size()), K = static_cast<std::int64_t>(measures.size());
+  CellsOut c = cells_out(G > 0 && K > 0 ? values[0][0].rows() : 0, G, measures, g, groups, rowsAre, producer);
+  for (std::int64_t q = 0; q < G; ++q)
+    for (std::int64_t k = 0; k < K; ++k) c.put(q, k, values[static_cast<std::size_t>(q)][static_cast<std::size_t>(k)]);
+  return std::move(c.array);
 }
 StoredCells stored_cells(const ng::Array& cells, const char* who) {
   const Json d = cells.meta.value("describe", Json::object());
@@ -724,23 +816,47 @@ ng::NodeSpec atom_time_cells() {
     const double width = pr.p["cell_width"].get<double>();
     std::vector<int> own(static_cast<std::size_t>(A));
     for (Eigen::Index a = 0; a < A; ++a) own[static_cast<std::size_t>(a)] = own_level(width, pr.standardDeviations[static_cast<std::size_t>(a)], g, kCells);
-    std::vector<std::vector<Eigen::MatrixXd>> edges, vertices;
+    // THE GROUPS (band-major: group q A + a) and the two stored arrays, float32, made FIRST: each atom's sums are written into them as soon as they are made (never
+    // every atom's sums held in double first: over a whole recording those are gigabytes)
     Json groups = Json::array();
-    for (Eigen::Index q = 0; q < Q; ++q) {
-      const Eigen::MatrixXd bandReadout = Psi * pr.scale.row(q).transpose().asDiagonal();     // Psi diag(h_q), once per band
+    for (Eigen::Index q = 0; q < Q; ++q)
       for (Eigen::Index a = 0; a < A; ++a) {
-        TileSums t = tile_sums(s, pr.frequency.row(a), g, bandReadout, 1, cx.edges, &sharpWeights);
-        Eigen::MatrixXd x(S, g.tiles), y(S, g.tiles), z(S, g.tiles);
-        for (Eigen::Index v = 0; v < S; ++v) { x.row(v) = t.vertexCurrent.row(3 * v); y.row(v) = t.vertexCurrent.row(3 * v + 1); z.row(v) = t.vertexCurrent.row(3 * v + 2); }
-        edges.push_back({std::move(t.pairImaginary)});
-        vertices.push_back({std::move(x), std::move(y), std::move(z), std::move(t.power)});
         const int k = own[static_cast<std::size_t>(a)];
         groups.push_back(Json{{"atom", a}, {"band", q}, {"own_level", k}, {"own_samples", std::int64_t(1) << k}, {"own_seconds", static_cast<double>(std::int64_t(1) << k) / s.sfreq}});
       }
-    }
     const Json producer = Json{{"grid", g.record()}, {"cell_width", width}, {"own_window", "a box of cell_width time standard deviations of the atom, snapped to the nearest dyadic level"}};
-    return ng::Arrays{{"edge_cells", cells_measurement(edges, {"phase_current"}, g, groups, "the edges of the intrinsic complex", producer)},
-                      {"vertex_cells", cells_measurement(vertices, {"vertex_phase_current_x", "vertex_phase_current_y", "vertex_phase_current_z", "power_sum"}, g, groups, "the vertices of the surface", producer)}};
+    const std::int64_t E = static_cast<std::int64_t>(cx.edges.size() / 2), G = A * Q;
+    CellsOut edgeOut = cells_out(E, G, {"phase_current"}, g, groups, "the edges of the intrinsic complex", producer);
+    CellsOut vertexOut = cells_out(S, G, {"vertex_phase_current_x", "vertex_phase_current_y", "vertex_phase_current_z", "power_sum"}, g, groups, "the vertices of the surface", producer);
+    // COMPOSE FIRST: every band's readout Psi diag(h_q) made once; each atom's spectrum transformed back once and read by all of them (tile_sums_bands)
+    std::vector<Eigen::MatrixXd> bandReadouts;
+    for (Eigen::Index q = 0; q < Q; ++q) bandReadouts.push_back(Psi * pr.scale.row(q).transpose().asDiagonal());
+    // the atoms are independent: on THREE threads (each holds its chunk's mode signals, about 280 MB at most); each writes its own groups (disjoint parts of the arrays)
+    {
+      std::atomic<Eigen::Index> next{0};
+      std::exception_ptr failed;
+      std::mutex failing;
+      auto work = [&] {
+        for (Eigen::Index a; (a = next++) < A;) {
+          try {
+            std::vector<TileSums> bands = tile_sums_bands(s, pr.frequency.row(a), g, bandReadouts, 1, cx.edges, &sharpWeights);
+            for (Eigen::Index q = 0; q < Q; ++q) {
+              TileSums& t = bands[static_cast<std::size_t>(q)];
+              const std::int64_t group = q * A + a;
+              edgeOut.put(group, 0, t.pairImaginary);
+              for (int c = 0; c < 3; ++c) vertexOut.put(group, c, t.vertexCurrent(Eigen::seqN(c, S, 3), Eigen::all));
+              vertexOut.put(group, 3, t.power);
+              t = TileSums{};                                                  // freed as it is written
+            }
+          } catch (...) { std::lock_guard<std::mutex> l(failing); if (!failed) failed = std::current_exception(); }
+        }
+      };
+      std::vector<std::thread> pool;
+      for (int k = 0; k < std::min<Eigen::Index>(3, A); ++k) pool.emplace_back(work);
+      for (auto& t : pool) t.join();
+      if (failed) std::rethrow_exception(failed);
+    }
+    return ng::Arrays{{"edge_cells", std::move(edgeOut.array)}, {"vertex_cells", std::move(vertexOut.array)}};
   };
   return n;
 }
@@ -793,6 +909,8 @@ ng::NodeSpec sign_flip_consistency() {
     nxr::stats::NumpyGenerator generator(static_cast<std::uint64_t>(p["seed"].get<std::int64_t>()));
     std::int64_t elements = -1;
     std::vector<nxr::stats::SignFlipConsistency> tests;
+    std::vector<Eigen::MatrixXd> inputs;                                     // each group's cells, and its signs (drawn in order), for the tests on threads
+    std::vector<std::vector<std::int8_t>> signs;
     Json members = Json::array();
     for (const ng::Array& cells : cellSets) {
       const StoredCells sc = stored_cells(cells, kFlip);
@@ -812,9 +930,27 @@ ng::NodeSpec sign_flip_consistency() {
         for (std::int64_t r = 0; r < count; ++r)
           for (std::int64_t e = 0; e < elements; ++e)
             for (int k = 0; k < components; ++k) values(r, e * components + k) = parts[static_cast<std::size_t>(k)](r, e);
-        tests.push_back(nxr::stats::signFlipConsistency(values, components, p["patterns"].get<std::int64_t>(), generator, p["cells_per_flip"].get<std::int64_t>()));
+        // the signs drawn NOW, in the groups' order (the generator's sequence is the test's), the tests run below on threads
+        signs.push_back(nxr::stats::drawSigns(generator, p["patterns"].get<std::int64_t>(), count, p["cells_per_flip"].get<std::int64_t>()));
+        inputs.push_back(std::move(values));
         members.push_back(Json{{"atom", g["atom"]}, {"band", g["band"]}, {"own_level", g.value("own_level", sc.level)}, {"cells", count}});
       }
+    }
+    tests.resize(inputs.size());
+    {
+      std::atomic<std::size_t> next{0};
+      std::exception_ptr failed;
+      std::mutex failing;
+      auto work = [&] {
+        for (std::size_t m; (m = next++) < inputs.size();) {
+          try { tests[m] = nxr::stats::signFlipConsistency(inputs[m], components, p["patterns"].get<std::int64_t>(), signs[m], p["cells_per_flip"].get<std::int64_t>()); }
+          catch (...) { std::lock_guard<std::mutex> l(failing); if (!failed) failed = std::current_exception(); }
+        }
+      };
+      std::vector<std::thread> pool;
+      for (unsigned k = 0; k < std::max(1u, std::min(8u, std::thread::hardware_concurrency())); ++k) pool.emplace_back(work);
+      for (auto& t : pool) t.join();
+      if (failed) std::rethrow_exception(failed);
     }
     // MEASUREMENTS over the members, rows x members x measures, value (r members + m) measures + k: the band groups (band >= 0: atom x band, the atom fastest, the
     // groups' order) and the whole field's groups (band -1: the atoms), each its own pair of outputs (absent when the cells have none)
@@ -954,7 +1090,7 @@ ng::NodeSpec aperiodic_fit() {
 
 void register_sensor_flow_nodes() {
   ng::Registry& r = ng::registry();
-  for (ng::NodeSpec n : {overlapped_spectrum(), chunk_spectra(), spectral_flow(), atom_time_cells(), sign_flip_consistency(), sensor_power(), aperiodic_fit()})
+  for (ng::NodeSpec n : {chunk_spectra(), apply_to_spectra(), spectral_flow(), atom_time_cells(), sign_flip_consistency(), sensor_power(), aperiodic_fit()})
     if (!r.find(n.name)) r.add(std::move(n));
 }
 

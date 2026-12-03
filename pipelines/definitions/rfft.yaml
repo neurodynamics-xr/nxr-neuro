@@ -1,0 +1,48 @@
+# THE CHUNK FFT OF A RECORDING, STORED: each chunk's one-sided Fourier transform with its overlap, on the recording's channels as they are, computed once and kept in the
+# subject so every pipeline that needs the spectrum or the cross-spectrum reads it instead of transforming again (the cross-spectrum in its exact factored form: a bin's
+# cross-spectrum is the sum over the chunks of each spectrum times its conjugate).
+#
+# THE GRAPH. chunks: recording, each chunk with `overlap_samples` on each side from its neighbours (reflected about the recording's first or last sample where it ends, numpy
+# reflect) --[signal.rfft: one transform of `transform_samples`, no window, no taper, no zero padding, the bins of `frequency_span`]--> the chunk's spectrum [channels x bins]
+# --[signal.chunk_spectra]--> [chunks x bins x channels], stored. No operator: a reader applies its own (a sensor surface's modes, a kernel) to the coefficients, bin by bin,
+# which equals applying it before the transform (a constant matrix commutes with the Fourier transform).
+#
+# THE SAMPLES AS RECORDED: this is an FFT and nothing else. No projector (an SSP, an ICA) is applied: a projector is a choice of its own, and a reader that
+# wants one applies it as its own step (a projector is a linear map of the channels, so applied to the stored coefficients bin by bin it equals applying it before the transform).
+#
+# Every value below is a stated choice of this definition. The defaults are the flow pipelines' (`sensor_flow`, `source_flow`): half a chunk of overlap on each side of a
+# 2^15-sample chunk, one 2^16-sample transform, the bins of [0, 60) Hz.
+#
+# Stored: the statistic `{name}` (default `{recording}_rfft`) (measure fourier_coefficient, method chunk_spectra; complex [chunks x bins x channels], float32, unscaled: numpy rfft norm backward, in the
+# recording's unit x samples), its frequency line `{recording}_freq_overlapped` (the full one-sided line of `transform_samples` at the recording's rate, keyed by time line, n
+# and rate), the transform's parameters in its producer.
+#
+# What it cannot resolve: nothing is averaged, so it is exact; the frequency resolution is the rate over `transform_samples`; bins above the span are not kept.
+#
+# THE SPAN: the run reads the span the caller names (--chunks K | A-B | all, or --start/--stop); a one-chunk canary: --chunks 0.
+#
+#   nxr-neuro run rfft --dataset D --subject S --recording REC --chunks 0
+pipeline: rfft
+version: 1
+description: each chunk's Fourier transform with its overlap, on the recording's channels, stored once (the spectrum and, in factored form, the cross-spectrum every flow pipeline reads)
+scope: subject
+
+inputs:
+  recording: {field: recording, each: true, where: {name: $recording}}   # the samples as recorded (the runner applies nothing): an FFT and nothing else
+
+parameters:
+  recording: {default: none, meaning: "the recording's name, or none: every recording of the subject, one run each", unit: "-"}
+  overlap_samples: {default: 16384, meaning: "the overlap on each side of a chunk: half a chunk (the chunk 2^15 samples), so each transform is 2^16 samples of data and every sample is taken in twice", unit: samples}
+  transform_samples: {default: 65536, meaning: "each chunk's one transform: the chunk and its two overlaps (a part chunk at the recording's end reflected to the same length: one frequency line)", unit: samples}
+  frequency_span: {default: null, meaning: "[lo, hi) the bins kept of each chunk's transform; null: every bin, 0 to Nyquist (the stored FFT is FULL RESOLUTION unless stated otherwise: a reader reads the bins it needs)", unit: Hz}
+  name: {default: "{recording}_rfft", meaning: "the stored statistic's name", unit: "-"}
+
+steps:
+  chunks:
+    over: recording
+    do:
+      - {node: signal.rfft, in: {x: recording}, with: {overlap_samples: $overlap_samples, transform_samples: $transform_samples, frequency_span: $frequency_span}, out: spectrum}
+      - {node: signal.chunk_spectra, in: {spectrum: spectrum}, out: spectra}
+
+outputs:
+  spectra: {kind: statistic, name: "{name}", of: recording, axes: [{name: chunk, on: recording.time}, {name: frequency, line: "{recording}_freq_overlapped", of_time: recording.time}, {name: coordinate, on: recording.manifold.0}]}

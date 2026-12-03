@@ -210,6 +210,22 @@ bool ensure_measurement_rows_manifold(Database& db) {
   return true;
 }
 
+bool ensure_member_arrays(Database& db) {
+  static const std::string kBefore = "CHECK (array_path IS NULL OR (code IS NULL AND (of_field_id IS NOT NULL OR of_statistic_id IS NOT NULL)))";
+  static const std::string kAfter = "CHECK (array_path IS NULL OR code IS NULL)";
+  const auto t = db.one("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'selection_measurement'");
+  if (!t || text(*t, "sql").find(kBefore) == std::string::npos) return false;
+  const std::int64_t sv = integer(*db.one("PRAGMA schema_version"), "schema_version");
+  db.with_writable_schema([&] {
+    db.execute("UPDATE sqlite_master SET sql = replace(sql, ?, ?) WHERE type = 'table' AND name = 'selection_measurement'", {Value(kBefore), Value(kAfter)});
+    db.execute("PRAGMA schema_version = " + std::to_string(sv + 1));
+  });
+  db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", {Value(std::string("checks:selection_measurement.member_arrays")), Value(now_utc() + " relaxed in place: an array is per member, of a field, a statistic or the members")});
+  const auto ok = db.one("PRAGMA quick_check");
+  if (!ok || text(*ok, "quick_check") != "ok") throw Error(code::schema_version, "selection_measurement: the database failed its check after its CHECK was relaxed");
+  return true;
+}
+
 std::optional<Json> declared_measure(const Database& db, const std::string& name) {
   if (!table_exists(db, "measure_declaration")) return std::nullopt;
   const auto r = db.one("SELECT * FROM measure_declaration WHERE name = ?", {Value(name)});

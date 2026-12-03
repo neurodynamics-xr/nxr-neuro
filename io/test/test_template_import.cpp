@@ -319,9 +319,24 @@ int main() {
     SubjectPackage p = SubjectPackage::open(rq.package);
     CHECK(info["scalp"]["n_vertices"] == 6 && p.db().all("SELECT 1 FROM manifold WHERE name = 'head'").size() == 1 && p.db().all("SELECT 1 FROM manifold WHERE name = 'head_landmarks' AND n_vertices = 3").size() == 1);
     CHECK(items_without_origin(p.db()).empty());
-    // every position (the cortex, the scalp, the landmarks) is in FreeSurfer's surface RAS, which has a unit: metres
-    CHECK(p.db().all("SELECT 1 FROM coordinate_system WHERE name = 'freesurfer-tkr' AND unit = 'm'").size() == 1);
-    CHECK(p.db().all("SELECT 1 FROM coordinate_system WHERE name = 'fsaverage'").empty());
+    // every position (the cortex, the scalp, the landmarks) is in SCS, metres (FreeSurfer's surface RAS turned: x = y_ras, y = -x_ras, z = z_ras)
+    CHECK(p.db().all("SELECT 1 FROM coordinate_system WHERE name = 'scs' AND unit = 'm'").size() == 1);
+    CHECK(p.db().all("SELECT 1 FROM coordinate_system WHERE name IN ('fsaverage', 'freesurfer-tkr')").empty());
+    CHECK(p.db().all("SELECT 1 FROM manifold m JOIN geometry g ON g.id = m.geometry_id JOIN coordinate_system c ON c.id = g.coordinate_system_id "
+                     "WHERE m.type = 'surface' AND m.name NOT LIKE '%_sphere' AND c.name <> 'scs'").empty());
+    {
+      // the landmarks turned: the nasion (RAS y = 0.08) anterior at x = 0.08, the LPA (RAS x = -0.07) left at y = +0.07
+      auto f32 = [](const std::vector<std::uint8_t>& raw) { std::vector<double> v(raw.size() / 4); for (std::size_t i = 0; i < v.size(); ++i) { float x; std::memcpy(&x, raw.data() + 4 * i, 4); v[i] = x; } return v; };
+      auto f64 = [](const std::vector<std::uint8_t>& raw) { std::vector<double> v(raw.size() / 8); std::memcpy(v.data(), raw.data(), raw.size()); return v; };
+      auto path = [&](const char* name) { return text(*p.db().one(std::string("SELECT g.positions_path AS x FROM manifold m JOIN geometry g ON g.id = m.geometry_id WHERE m.name = '") + name + "'"), "x"); };
+      const auto L = f32(ArrayReader::open(p.store(), path("head_landmarks")).read());
+      CHECK(std::fabs(L[0] - 0.08) < 1e-6 && std::fabs(L[1]) < 1e-6 && std::fabs(L[4] - 0.07) < 1e-6 && std::fabs(L[7] + 0.07) < 1e-6);
+      // the left hemisphere (lh, RAS x < 0) lies at +y
+      const auto V = f64(ArrayReader::open(p.store(), path("cortex_pial")).read());
+      double ly = 0, ry = 0;
+      for (std::size_t i = 0; i < 6; ++i) { ly += V[3 * i + 1]; ry += V[3 * (i + 6) + 1]; }
+      CHECK(ly > 0 && ry < 0);
+    }
     const auto o = origin_of(p.db(), "manifold", text(*p.db().one("SELECT id FROM manifold WHERE name = 'head'"), "id"));
     CHECK(o && has(o->source, "outer_skin.surf") && has(o->licence, "FreeSurfer"));
     // a fiducials file in another frame is refused

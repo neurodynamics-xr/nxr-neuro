@@ -12,14 +12,15 @@ Examples:
 ```
 nxr-neuro run select_bands --dataset <folder> --subject sub-01 --rule frequency [--bands '["1-2 Hz","2-4 Hz","4-8 Hz"]']
 nxr-neuro run select_bands --dataset <folder> --subject sub-01 --rule levels --surface cortex
+nxr-neuro run select_bands --dataset <folder> --subject sub-01 --rule parts --surface cortex --grid "cortex group tiles" --bands '["parts 4", "parts 16"]'
 ```
 
 ## Inputs
 
 | input | what it is | required |
 |---|---|---|
-| `surface` | manifold surface, where {"name": "$surface"}, required false (rule levels: the surface whose grid's levels are the bands) | no |
-| `grid` | selection ladder, manifold surface.manifold.0, where {"name": "{surface} tiles"}, required false (rule levels: the surface's tiles (`nxr-neuro run select_dyadic_surface` first)) | no |
+| `surface` | manifold surface, where {"name": "$surface"}, required false (rules parts and levels: the surface whose grid's levels are the bands) | no |
+| `grid` | selection ladder, manifold surface.manifold.0, where {"name": "$grid"}, required false (rules parts and levels: the surface's dyadic grid by name (`nxr-neuro run select_dyadic_surface` first)) | no |
 
 ## Parameters
 
@@ -28,16 +29,17 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | parameter | option | default | unit | choices | meaning |
 |---|---|---|---|---|---|
 | `rule` | `--rule` | `frequency` | - | frequency, eigenvalue, wavelength, parts, levels | frequency \| eigenvalue \| wavelength \| parts \| levels |
-| `surface` | `--surface` | none | - |  | rules wavelength, parts, levels: the surface (its subject owns the spatial band set) |
-| `bands` | `--bands` | none | Hz |  | the bands as quantities, each half open [lo, hi): Hz (chart linear or log10) for rule frequency, 1/m2 or mm for rule eigenvalue; optionally named {name, band}; required for the rules frequency, eigenvalue (no default band set), e.g. --bands '["8-12 Hz"]' |
-| `scales` | `--scales` | none | mm |  | rules wavelength and parts: the named scales (hemisphere, lobe, region, gyrus) or quantities (wavelength 40 mm, parts 16) |
+| `surface` | `--surface` | none | - |  | rules parts, levels: the surface whose dyadic grid gives the levels |
+| `grid` | `--grid` | none | - |  | rules parts, levels: the surface's dyadic grid by name, required for those rules (`{surface} tiles`; a subject carried onto a group tree holds `{surface} group tiles`); other rules take none |
+| `bands` | `--bands` | none | Hz |  | the bands as quantities, each half open [lo, hi): Hz (chart linear or log10) for rule frequency, 1/m2 for rule eigenvalue, mm for rule wavelength, "parts N" for rule parts; no default band set (rule levels takes none), e.g. --bands '["8-12 Hz"]' |
+| `names` | `--names` | none | - |  | one name per band, in the order of the bands; none: each band named by its quantity as written |
 | `name` | `--name` | `{rule} bands` | - |  | the band set's name |
 
 ## The chain of nodes
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`select.bands`](../nodes.md) | grid=grid | rule=$rule, bands=$bands | bank |
+| before | [`select.bands`](../nodes.md) | grid=grid | rule=$rule, bands=$bands, names=$names | bank |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 
@@ -56,14 +58,17 @@ through its `bands` edge, never re-making it from parameters.
 
   rule frequency   a list of bands in Hz (or log10 Hz), named; no default band set: `--bands` is required
   rule eigenvalue  spans in the eigenvalue chart (1/m2) or the wavelength chart (mm)
-  rule wavelength  named scales by wavelength (the named scales of `scales.h`: hemisphere, lobe, region, gyrus)
-  rule parts       named scales by parts per hemisphere
-  rule levels      a dyadic grid's levels, each level's Weyl band (needs the grid; was `spatial_bands`)
+  rule wavelength  spans by wavelength in mm (`--bands '["20-40 mm"]'`), each the eigenvalue span it holds
+  rule parts       a dyadic grid's levels by parts per hemisphere (`--bands '["parts 16"]'`), each level's Weyl band (needs the grid)
+  rule levels      every level of a dyadic grid, each level's Weyl band (needs the grid; was `spatial_bands`)
+
+The grid of the rules parts and levels is the surface's grid by name (`--grid`, required for those rules: `<surface> tiles`; a subject carried onto a group tree holds `<surface> group tiles`).
 
 The band's span is half open [lo, hi); the code is the band's position in the list, the lookup carries {name, lo, hi, unit, chart}. A transform's bins are NOT a line made here: the Frequency line is the dataset's own
 (nxr `convert.frequency`, 0.5 Hz steps to 500 Hz), and a transform's output carries its made line as a factor.
 
   nxr-neuro run select_bands --dataset <folder> --subject sub-01 --rule frequency [--bands '["1-2 Hz","2-4 Hz","4-8 Hz"]']
   nxr-neuro run select_bands --dataset <folder> --subject sub-01 --rule levels --surface cortex
+  nxr-neuro run select_bands --dataset <folder> --subject sub-01 --rule parts --surface cortex --grid "cortex group tiles" --bands '["parts 4", "parts 16"]'
 ```
 

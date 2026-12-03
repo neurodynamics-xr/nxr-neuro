@@ -70,6 +70,13 @@ TimeCellPairFlow timeCellPairFlow(const Eigen::MatrixXcd& weightedSpectrum, std:
                                   std::int64_t lineFirst, std::int64_t cellSamples, const Eigen::MatrixXd& readout, int components, const std::vector<std::int32_t>& pairs,
                                   const Eigen::SparseMatrix<double>* sharpWeights);
 
+/** THE SAME FOR SEVERAL READOUTS OF ONE WEIGHTED SPECTRUM (an atom and its bands): one inverse transform of the spectrum's columns, shared by every readout; each
+ *  readout applied over its own non-zero columns only (a band's modes), as real x real products on the real and imaginary parts. One result a readout, in order:
+ *  equal to timeCellPairFlow with that readout (to rounding), except that pairReal is left EMPTY (the phase current is the imaginary part; nothing reads the real). */
+std::vector<TimeCellPairFlow> timeCellPairFlows(const Eigen::MatrixXcd& weightedSpectrum, std::int64_t firstBin, std::int64_t transformSamples, std::int64_t ownFirst,
+                                                std::int64_t ownSamples, std::int64_t lineFirst, std::int64_t cellSamples, const std::vector<Eigen::MatrixXd>& readouts,
+                                                int components, const std::vector<std::int32_t>& pairs, const Eigen::SparseMatrix<double>* sharpWeights);
+
 /** `carried` the cell carried so far (empty at the start: power with no columns), updated; `part` one chunk's timeCellPairFlow, the chunks in line order.
  *  Returns the whole cells now complete, contiguous from their firstCell (none: no columns). */
 TimeCellPairFlow takeWholeCells(TimeCellPairFlow& carried, const TimeCellPairFlow& part, std::int64_t cellSamples);

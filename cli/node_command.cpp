@@ -4,7 +4,7 @@
 //   nxr-neuro read statistic | operator --dataset D --subject S --name N [--out FILE.npy]
 //   nxr-neuro read selection --dataset D --subject S --name N [--measure M [--field F]] [--out FILE.npy]
 //   nxr-neuro read manifold --dataset D --subject S --name N [--family NAME] [--out FILE.npy]
-//   (every read <class> but a time-resolved field also takes --region START:STOP,... (each array's part, per leading axis); every one --budget BYTES (default 1e9): a larger read is refused)
+//   (every read <class> but a time-resolved field also takes --region START:STOP,... (each array's part, per leading axis))
 //   nxr-neuro add field --dataset D --subject S --name N --manifold M --values FILE.npy [--time LINE] [--value-type T] [--kind K] [--unit U] [--cell 0|1|2] [--derived-from F] [--description TEXT] [--replace]
 //   nxr-neuro add selection --dataset D --subject S --name N --manifold M --type partition|set|indices|spans (--members | --indices | --spans FILE.npy) [--entries A,B] [--description TEXT] [--replace]
 //   nxr-neuro add statistic --dataset D --subject S --name N --measure M --method X --values FILE.npy --axes NAME:MANIFOLD ... [--value-type T] [--of-field F] [--partition P] [--unit U] [--description TEXT] [--replace]
@@ -154,7 +154,7 @@ int read_node_main(const std::vector<std::string>& argv) {
   const std::string what = argv[0];
   const std::vector<std::string> rest(argv.begin() + 1, argv.end());
   const std::string prog = "nxr-neuro read " + what;
-  std::set<std::string> valued = {"--dataset", "--subject", "--name", "--out", "--region", "--budget"}, flags;
+  std::set<std::string> valued = {"--dataset", "--subject", "--name", "--out", "--region"}, flags;
   if (what == "field") { valued.insert({"--from", "--to", "--rows", "--projectors", "--onto"}); flags = {"--all", "--shape-only", "--projection-only"}; }
   else if (what == "operator") valued.insert("--onto");
   else if (what == "selection") valued.insert({"--measure", "--field", "--of-statistic", "--rows-on"});
@@ -184,7 +184,6 @@ int read_node_main(const std::vector<std::string>& argv) {
   rq.onto = a.maybe("--onto");
   rq.out = a.maybe("--out");
   if (const auto v = a.maybe("--region")) rq.region = region_of(prog, *v);
-  if (const auto v = a.maybe("--budget")) rq.budget = number_of(prog, "--budget", *v);
   const auto r = call(prog, [&] {
     if (what == "field") return face::read_field(rq);
     if (what == "statistic") return face::read_statistic(rq);
@@ -301,7 +300,7 @@ int add_node_main(const std::vector<std::string>& argv) {
     if (rq.measure.empty() && rq.measure_arrays.empty() && !rq.piece.active()) throw Usage(prog + ": error: the following arguments are required: --measure");
     r = call(prog, [&] { return task::add_measurements(rq, progress()); });
   } else if (what == "operator") {
-    const Args a = parse(prog, rest, {"--by", "--dataset", "--subject", "--name", "--kind", "--from-manifold", "--to-manifold", "--values", "--data", "--indices", "--indptr", "--description", "--layout", "--method", "--params", "--from-selection", "--from-coordinate-system", "--to-coordinate-system", "--producer"}, {"--replace"},
+    const Args a = parse(prog, rest, {"--by", "--dataset", "--subject", "--name", "--kind", "--from-manifold", "--to-manifold", "--values", "--data", "--indices", "--indptr", "--description", "--layout", "--method", "--params", "--from-selection", "--from-coordinate-system", "--to-coordinate-system", "--producer", "--to-selection", "--from-value-type", "--to-cell", "--to-value-type", "--acquisition", "--inverts"}, {"--replace"},
                          {"--dataset", "--subject", "--name", "--from-manifold"});
     task::AddOperatorRequest rq;
     common(a, rq);
@@ -321,6 +320,12 @@ int add_node_main(const std::vector<std::string>& argv) {
     rq.from_coordinate_system = a.maybe("--from-coordinate-system");
     rq.to_coordinate_system = a.maybe("--to-coordinate-system");
     rq.producer = a.maybe("--producer");
+    rq.to_selection = a.maybe("--to-selection");
+    rq.from_value_type = a.maybe("--from-value-type");
+    rq.to_value_type = a.maybe("--to-value-type");
+    rq.acquisition = a.maybe("--acquisition");
+    rq.inverts = a.maybe("--inverts");
+    rq.to_cell = a.maybe("--to-cell");
     r = call(prog, [&] { return task::add_operator(rq, progress()); });
   } else if (what == "points") {
     const Args a = parse(prog, rest, {"--by", "--dataset", "--subject", "--name", "--positions", "--coordinate-system", "--description"}, {"--replace"}, {"--dataset", "--subject", "--name", "--positions"});

@@ -10,6 +10,8 @@ during the consolidation; until a part is converted it may still use a retired w
 | **manifold** | A space as a chain complex: its cells of every rank, and the boundary map between consecutive ranks. A surface, a volume, a line (time, frequency, eigenvalues), a set of points (channels), or a **product** of these (channels x time). |
 | **cell** | One element of a manifold: a vertex, an edge, a face or a tetrahedron. |
 | **rank** | A cell's dimension: 0, 1, 2, 3. On a product, one rank per factor. A **dual cell** stands for a cell of the complementary rank (a vertex's Voronoi area). |
+| **phase line** | A line of phase in radians over one cycle [0, 2π): a cycle (its last point joins the first). |
+| **parameter line** | A line whose coordinate is a parameter's value in its unit (histogram bins, deciles, planted values): the axis of a statistic over that parameter. |
 | **vertex, edge, face** | The cells of rank 0, 1 and 2. On a line, a vertex is a sample (a time sample, a frequency bin, an eigenmode) and an edge the interval between two consecutive ones. |
 | **index** | A cell's address: its number among the cells of its rank, at its level. |
 | **level** | A resolution of a manifold, itself a manifold. **Level 0** is the manifold as sampled or meshed, its finest discretization. A coarser level comes with its **reduction** operator from the finer level and its **expansion** operator back. |
@@ -92,6 +94,7 @@ One name each, used the same way in the code, its docs and its outputs.
 | word | means |
 |---|---|
 | **channel** | One recorded signal: a row of a recording (MEG, reference, EOG, ECG, stimulus). Data. |
+| **subjects** | The template's manifold of its subjects: points, one element a subject (no geometry, no coordinate system), named by a dictionary; subjects are appended, never renumbered. A **group** of subjects is a set on it (each subject its own member). |
 | **sensor** | A physical detector with a position and an orientation (an MEG gradiometer or magnetometer, an EEG electrode). Geometry. A sensor surface's vertices are sensors; a selection says which channel records each. |
 
 ## Retired words and what they become

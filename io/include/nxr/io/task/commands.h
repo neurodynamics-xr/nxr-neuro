@@ -143,19 +143,26 @@ CommandResult show_subject(const ShowSubjectRequest& request, const Progress& pr
 
 struct DeleteSubjectRequest {
   std::string dataset, subject;
-  /** one node instead of the subject: `CLASS:NAME` (class: manifold | field | selection | operator | statistic | dictionary), since names repeat across classes; a store path, or a bare name held by one
+  /** one node instead of the subject: `CLASS:NAME` (class: manifold | field | selection | operator | statistic | dictionary), since names repeat across classes, or
+   *  `measurement:SELECTION:MEASURE`: a selection's rows of one measure and the arrays only they name (the selection and its other measures stay); a store path, or a bare name held by one
    *  class only, is accepted too (a name several classes hold is refused, naming the CLASS:NAME forms). What the node owns goes with it (a manifold's geometry and topology, a field's arrays and measurements,
    *  a selection's members and weights array, and the operator a deleted field was made by when nothing else uses it); a node other nodes depend on is refused, naming them. */
   std::optional<std::string> node;
   /** with `node` only: the author the node must have been saved by (its `created_by`, as `add <class> --by` records it); a node another author saved is refused, naming its author, so a
    *  client deletes only what it saved. Absent: any node is deleted. */
   std::optional<std::string> by;
- 
+  /** with `node` = `measurement:SELECTION:MEASURE` only: which of the selection's rows of that measure (the field or the statistic they are of, the manifold
+   *  their rows lie on); absent: every row of the measure on the selection */
+  std::optional<std::string> of_field, of_statistic, rows_on;
+
   std::string created_by;
 };
 CommandResult delete_subject(const DeleteSubjectRequest& request);
+/** which rows a `measurement:SELECTION:MEASURE` delete takes (DeleteSubjectRequest::of_field, of_statistic, rows_on) */
+struct MeasurementWhich { std::optional<std::string> of_field, of_statistic, rows_on; };
 /** `delete subject --node`'s work on an opened dataset (commands_delete.cpp); `by`: the author the node must have (DeleteSubjectRequest::by) */
-CommandResult delete_node(DatasetWriter& ds, const std::string& subject, const std::string& node, const std::string& created_by, const std::optional<std::string>& by = std::nullopt);
+CommandResult delete_node(DatasetWriter& ds, const std::string& subject, const std::string& node, const std::string& created_by, const std::optional<std::string>& by = std::nullopt,
+                          const MeasurementWhich& which = {});
 
 /** `read subject` (docs/specs/2026-11-20-data-layer-queries.md, 3.1): every node's DESCRIPTION, no arrays, as nxr-neuro's typed model: {schema: "nxr-neuro-subject@1", subject: {id, name, kind, template},
  *  manifolds, fields, selections, operators, statistics, dictionaries, spaces, acquisitions: [description...]} (only the `classes` asked for), each node named and nested, never a table row (docs/reference.md,
@@ -195,6 +202,10 @@ struct AddSurfaceRequest {
   std::optional<std::string> name;
   double scale = 1.0;
   bool primary = false, no_primary = false;
+  // 2026-11-29 (a source space as MNE's inverse indexes it): the coordinate system its positions are in (default scs), and its two hemispheres as COMPONENTS:
+  // the first `left_vertices` vertices the left, the rest the right, stored as the template importer stores them (`<name>_1`, `<name>_2`)
+  std::optional<std::string> coordinate_system;
+  std::optional<std::int64_t> left_vertices;
  
   std::optional<std::string> by;         // the author recorded as the node's created_by (`--by`); default: the program (`created_by`), which the producer record always names
   std::string created_by;
@@ -326,6 +337,14 @@ struct AddOperatorRequest {
   // `layout analytic`: an operator stored by its method (`method`, its `params` as JSON text) and no matrix; `from_selection`: the selection of the from manifold it reads, by name or id
   std::optional<std::string> layout, method, params, from_selection;
   std::optional<std::string> from_coordinate_system, to_coordinate_system;   // a transition's two systems, `SPACE:NAME` (both or neither)
+  // what an inverse kernel, a forward model, a noise covariance or a whitener needs (as `import inverse` stores them, 2026-11-29): `to_selection` the members
+  // of the to manifold its rows are (channels -> channels: both ends a pick); `from_value_type` / `to_value_type` scalar | vector3 (a free kernel's rows are
+  // x y z a source: [3 V x channels]); `acquisition` the acquisition it belongs to (by label, made when new); `inverts` the operator it is the regularized
+  // inverse of (a kernel of its forward model)
+  std::optional<std::string> to_selection, from_value_type, to_value_type, acquisition, inverts;
+  // `to_cell`: the CELLS of the to manifold its rows are, ranks joined by + in rank order ("0+1+2": vertices, then edges, then faces; an eigensolve's mixed forms,
+  // as `eigenmodes` stores them); default "0" (its vertices)
+  std::optional<std::string> to_cell;
   std::optional<std::string> producer;     // JSON text: what the maker says of how it was made, added to the producer record
   bool replace = false;
  
@@ -420,8 +439,9 @@ struct CreatePackageRequest { std::string package, name, home_dataset; std::stri
 /** {package, subject_id, content_hash} (the command line prints the first two, then the content hash, as two result lines) */
 CommandResult create_package(const CreatePackageRequest& request);
 
-struct VerifyPackageRequest { std::string package; };
-/** {ok, content_hash, problems}; the command line exits 1 when not ok */
+struct VerifyPackageRequest { std::string package; bool rehash = false; };
+/** {ok, content_hash, problems}; the command line exits 1 when not ok. `rehash`: first write the record from the package as it is (a package changed outside a writer: a
+ *  writer that writes nothing does not hash it again) */
 CommandResult verify_package(const VerifyPackageRequest& request);
 
 struct ShowPackageRequest { std::string package; };
@@ -632,8 +652,74 @@ CommandResult copy_nodes(const CopyNodesRequest& request, const Progress& progre
 
 /** `import participants` · `export participants`: the participant variables of a catalogue dataset from or to a TSV (and its JSON sidecar) */
 struct ParticipantsRequest { std::string dataset, tsv; std::optional<std::string> sidecar; };
+
 CommandResult import_participants(const ParticipantsRequest& request);
 CommandResult export_participants(const ParticipantsRequest& request);
+
+// ---- arrays and tables made outside (io/src/commands_import_data.cpp): what each IS in the four classes, stored through the `add` commands' writers ----
+
+/** `import numpy`: a NumPy file (.npy, or named members of an .npz) on a manifold of a subject or the template. An array of numbers is a FIELD (its unit and its kind given: a
+ *  data choice is never defaulted), a boolean array a SELECTION (a set whose one member is the elements that are true). The array's shape must fit the manifold (refused naming
+ *  both, as `add field` refuses); an object (pickled) array is never read. The file's name and SHA-256 are in each node's producer and, in a subject package, its origin. */
+struct ImportNumpyRequest {
+  std::string dataset, subject, from, manifold;
+  std::optional<std::string> name;               // a .npy: the name it is stored under (required)
+  std::vector<std::string> key;                  // an .npz: the members to import, KEY or KEY=NAME (stored as NAME), repeatable (required: the user names which)
+  std::optional<std::string> unit, kind;         // a field's unit and what its values are (both required for an array of numbers)
+  std::string value_type = "scalar";             // as add field's: the components trail the element axis
+  std::optional<std::string> cell, description;  // cell: "0" vertices (default), "1" edges, "2" faces
+  FileOrigin origin;
+  bool replace = false;
+  std::string created_by;
+};
+CommandResult import_numpy(const ImportNumpyRequest& request, const Progress& progress = {});
+
+/** `import regional-table`: one value a region and subject from a table made outside (a CSV or TSV file, a SQLite file's --query, or a tar archive's --member tables), stored
+ *  as MEASUREMENTS on a parcellation (a Selection whose members are the regions, matched by name: an unknown name is refused, listed). Each --value COLUMN:UNIT[:MEASURE] is one
+ *  measure (merge none); --where COLUMN=VALUE keeps the rows it holds. One subject (--subject) or every subject the table names that the dataset holds (--all-subjects). */
+struct ImportRegionalTableRequest {
+  std::string dataset, from, parcellation, subject_column, region_column;
+  std::optional<std::string> subject;            // one subject's rows; or all_subjects
+  bool all_subjects = false;
+  std::vector<std::string> value;                // COLUMN:UNIT[:MEASURE], repeatable (required)
+  std::vector<std::string> where;                // COLUMN=VALUE, repeatable
+  std::optional<std::string> separator;          // a CSV's one-character separator (default: by the file's name: .tsv tab, else comma)
+  std::optional<std::string> query;              // a SQLite file: the query whose rows are the table
+  std::optional<std::string> member;             // a tar archive: the members' name pattern (* and ?)
+  FileOrigin origin;
+  bool replace = false;
+  std::string created_by;
+};
+CommandResult import_regional_table(const ImportRegionalTableRequest& request, const Progress& progress = {});
+
+/** `import subject-table`: a table made outside with ONE ROW A SUBJECT (participants, phenotypes, an index a subject: a CSV or TSV file, a SQLite file's --query, or a tar
+ *  archive's --member tables) into the dataset's TEMPLATE: the subjects named are appended to its `subjects` manifold and stored as the group --group (a set: each subject its
+ *  own member, in the table's order); each --value COLUMN:UNIT[:MEASURE] is a measure over the group (one value a subject, merge none); each --partition COLUMN (a category) a
+ *  partition of the subjects named `<group> <column>`, a member a value (its dictionary). A subject the dataset does not hold is reported (`not_in_dataset`), not stored. */
+struct ImportSubjectTableRequest {
+  std::string dataset, from, group, subject_column;
+  std::vector<std::string> value;                // COLUMN:UNIT[:MEASURE], repeatable
+  std::vector<std::string> partition;            // COLUMN, repeatable
+  std::optional<std::string> separator;          // a CSV's separator (default: by the file's name: .tsv tab, else comma)
+  std::optional<std::string> query;              // a SQLite file: the query whose rows are the table
+  std::optional<std::string> member;             // a tar archive: the members' name pattern (* and ?)
+  FileOrigin origin;
+  bool replace = false;
+  std::string created_by;
+};
+CommandResult import_subject_table(const ImportSubjectTableRequest& request, const Progress& progress = {});
+
+/** `import megqc`: a meg-qc archive's session metrics (its *_megqc.json member) as MEASUREMENTS of a recording as a whole: each numeric metric `megqc_<metric>` (merge none,
+ *  --unit METRIC=UNIT) on the recording's span `<recording>_span` (one span over its time line, made once). */
+struct ImportMegqcRequest {
+  std::string dataset, subject, from, recording;
+  std::optional<std::string> session;            // required when the file holds more than one
+  std::vector<std::string> unit;                 // METRIC=UNIT, repeatable
+  FileOrigin origin;
+  bool replace = false;
+  std::string created_by;
+};
+CommandResult import_megqc(const ImportMegqcRequest& request, const Progress& progress = {});
 
 // ---- export (stored results as the field's standard files; the files are the command's purpose: the result names them) ----
 

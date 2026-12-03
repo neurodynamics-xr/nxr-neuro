@@ -171,7 +171,7 @@ int main() {
     DatasetWriter ds = open_subject_package(root / "new", "S1");
     CHECK(ds.is_package());
     SubjectWriter sub = SubjectWriter::open(ds, "S1");
-    hash_before = read_package_record(ds.db()).content_hash;
+    hash_before = read_package_record(ds.db()).state();
     run_chains(ds, sub);
     const auto after = keys_of(sub);
     // every key the one-database run wrote is in the package, with the same bytes; the package holds nothing else
@@ -190,7 +190,7 @@ int main() {
   {
     const SubjectPackage p = SubjectPackage::open(root / "new" / "S1.nxr.zarr");
     CHECK(p.verify().ok);
-    CHECK(p.record().content_hash != hash_before);                       // what the chains wrote is in the package, and its hash says so
+    CHECK(p.record().state() != hash_before);                            // what the chains wrote is in the package, and its state says so
   }
   {
     // a second run is a cache hit, in the package as in the old form

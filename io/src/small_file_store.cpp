@@ -237,6 +237,27 @@ void SmallFileStore::put_row(const std::string& key, const std::uint8_t* data, s
   s.text(1, key).blob(2, data, n).run();
 }
 
+std::size_t SmallFileStore::rows_to_files() {
+  std::lock_guard<std::recursive_mutex> g(mu_);
+  if (opt_.read_only) return 0;
+  const std::vector<std::string> keys = table_keys();
+  if (keys.empty()) return 0;
+  batch([&] {
+    Db* d = db(false);
+    for (const auto& k : keys) {
+      Stmt s(d->h, "SELECT value FROM small_files WHERE key = ?1");
+      if (!s.text(1, k).row()) continue;
+      const Bytes v = s.bytes(0);
+      files_->set(k, v.data(), v.size());
+      const auto back = files_->get(k);
+      if (!back || *back != v) throw Error(code::hash_mismatch, k + ": the file written from its row does not read back the same bytes");
+      Stmt del(d->h, "DELETE FROM small_files WHERE key = ?1");
+      del.text(1, k).run();
+    }
+  });
+  return keys.size();
+}
+
 void SmallFileStore::batch(const std::function<void()>& body) {
   std::lock_guard<std::recursive_mutex> g(mu_);
   Db* d = db(true);

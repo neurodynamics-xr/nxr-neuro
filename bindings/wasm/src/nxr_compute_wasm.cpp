@@ -43,6 +43,8 @@
 #include "nxr/operators/registry/operator_registry.h"
 #include "nxr/operators/registry/field_registry.h"
 
+#include "values.h"
+
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -53,6 +55,13 @@
 #include <vector>
 
 using emscripten::val;
+using nxrwasm::doublesOut;
+using nxrwasm::idsOut;
+using nxrwasm::invalidInput;
+using nxrwasm::isMissing;
+using nxrwasm::sparseToVal;
+using nxrwasm::toJsArrayCopy;
+using nxrwasm::valToSparse;
 
 namespace {
 
@@ -60,12 +69,6 @@ namespace {
 //
 // Pattern: build a heap view via typed_memory_view, then .slice() so
 // JS owns the copy. The C++ source can safely go out of scope after.
-
-template <typename T>
-val toJsArrayCopy(const T* data, std::size_t n) {
-    val view = val(emscripten::typed_memory_view(n, data));
-    return view.call<val>("slice");
-}
 
 val eigenVectorToVal(const Eigen::VectorXd& v) {
     return toJsArrayCopy(v.data(), static_cast<std::size_t>(v.size()));
@@ -92,29 +95,6 @@ val eigenMatrixFloat32ToVal(const Eigen::MatrixXf& m) {
         rowMajor = m;
     return toJsArrayCopy(rowMajor.data(),
         static_cast<std::size_t>(rowMajor.rows()) * rowMajor.cols());
-}
-
-val sparseToVal(const Eigen::SparseMatrix<double>& M) {
-    int nnz = static_cast<int>(M.nonZeros());
-    std::vector<int32_t> rows(nnz), cols(nnz);
-    std::vector<double>  vals(nnz);
-    int k = 0;
-    for (int outer = 0; outer < M.outerSize(); outer++) {
-        for (Eigen::SparseMatrix<double>::InnerIterator it(M, outer); it; ++it) {
-            rows[k] = static_cast<int32_t>(it.row());
-            cols[k] = static_cast<int32_t>(it.col());
-            vals[k] = it.value();
-            k++;
-        }
-    }
-    val obj = val::object();
-    obj.set("row",  toJsArrayCopy(rows.data(), nnz));
-    obj.set("col",  toJsArrayCopy(cols.data(), nnz));
-    obj.set("data", toJsArrayCopy(vals.data(), nnz));
-    obj.set("rows", static_cast<int>(M.rows()));
-    obj.set("cols", static_cast<int>(M.cols()));
-    obj.set("nnz",  nnz);
-    return obj;
 }
 
 // Complex sparse → COO with parallel real/imag arrays.
@@ -213,10 +193,6 @@ auto guarded(Fn&& fn) -> decltype(fn()) {
     }
 }
 
-[[noreturn]] void invalidInput(const std::string& msg) {
-    throw nxr::core::Error(nxr::core::ErrorCode::InvalidInput, msg);
-}
-
 const char* massKindName(geom::MassKind k) {
     switch (k) {
         case geom::MassKind::InputMixedVoronoi: return "input-mixed-voronoi";
@@ -231,13 +207,6 @@ geom::MassKind parseMassKind(const std::string& s) {
     if (s == "barycentric")         return geom::MassKind::Barycentric;
     if (s == "galerkin")            return geom::MassKind::Galerkin;
     invalidInput("the surface's mass is '" + s + "': use input-mixed-voronoi, barycentric or galerkin");
-}
-
-val doublesOut(const std::vector<double>& v) { return toJsArrayCopy(v.data(), v.size()); }
-
-val idsOut(const std::vector<int64_t>& v) {
-    std::vector<double> d(v.begin(), v.end());
-    return toJsArrayCopy(d.data(), d.size());
 }
 
 val surfaceField(const val& o, const char* name) {
@@ -354,27 +323,6 @@ geom::SurfaceArrays valToSurface(const val& o) {
     return out;
 }
 
-// A COO object {row, col, data, rows, cols} (as `sparseToVal` returns) → Eigen sparse
-Eigen::SparseMatrix<double> valToSparse(const val& coo, const char* name) {
-    if (!coo.hasOwnProperty("row") || !coo.hasOwnProperty("col") || !coo.hasOwnProperty("data") || !coo.hasOwnProperty("rows") || !coo.hasOwnProperty("cols"))
-        invalidInput(std::string(name) + ": expected {row, col, data, rows, cols}");
-    const int rows = coo["rows"].as<int>(), cols = coo["cols"].as<int>();
-    const auto r = emscripten::convertJSArrayToNumberVector<int32_t>(coo["row"]);
-    const auto c = emscripten::convertJSArrayToNumberVector<int32_t>(coo["col"]);
-    const auto d = emscripten::convertJSArrayToNumberVector<double>(coo["data"]);
-    if (r.size() != c.size() || r.size() != d.size()) invalidInput(std::string(name) + ": row/col/data length mismatch");
-    std::vector<Eigen::Triplet<double>> trip;
-    trip.reserve(r.size());
-    for (std::size_t i = 0; i < r.size(); ++i) {
-        if (r[i] < 0 || r[i] >= rows || c[i] < 0 || c[i] >= cols) invalidInput(std::string(name) + ": index out of bounds");
-        trip.emplace_back(r[i], c[i], d[i]);
-    }
-    Eigen::SparseMatrix<double> M(rows, cols);
-    M.setFromTriplets(trip.begin(), trip.end());
-    M.makeCompressed();
-    return M;
-}
-
 // JS row-major flat [rows*cols] → MatrixXd
 Eigen::MatrixXd valToMatrix(const val& arr, Eigen::Index rows, Eigen::Index cols, const char* what) {
     const std::vector<double> v = emscripten::convertJSArrayToNumberVector<double>(arr);
@@ -453,8 +401,6 @@ EigenResult valToEigenResult(const val& s) {
     r.nConverged = K;
     return r;
 }
-
-bool isMissing(const val& v) { return v.isUndefined() || v.isNull(); }
 
 } // namespace
 

@@ -12,10 +12,14 @@ description: the pointwise outer product z z^H of a recording's band analytic si
 scope: subject
 
 inputs:
-  recording: {field: recording, each: true, where: {name: $recording}}
-  z:         {field: analytic signal, chain: band_analytic, chain_parameters: {recording: "{recording}", band: $band, bands: $bands, channels: $channels, shape: $shape, halo: $halo}, hint: "composed in: the band's analytic signal"}
+  recording: {field: recording, each: true, where: {name: $recording}, project: true}
+  z:         {field: analytic signal, chain: band_analytic, chain_parameters: {recording: "{recording}", band: $band, bands: $bands, channels: $channels, shape: $shape, halo: $halo, domain: $domain, overlap_samples: $overlap_samples, transform_samples: $transform_samples, frequency_span: $frequency_span}, hint: "composed in: the band's analytic signal"}
 
 parameters:
+  domain: {default: frequency, meaning: "the band's analytic signal: frequency (each band's gain on the recording's STORED chunk FFT, inverted; no sample read) | time (each block transformed with `halo` of context): band_analytic's", unit: "-", choices: [frequency, time]}
+  overlap_samples: {default: 16384, meaning: "domain frequency: the stored chunk FFT's overlap on each side of a chunk (the pipeline rfft's)", unit: samples}
+  transform_samples: {default: 65536, meaning: "domain frequency: the stored chunk FFT's one transform a chunk (the pipeline rfft's)", unit: samples}
+  frequency_span: {default: [0, 60], meaning: "domain frequency: [lo, hi) the bins read of the stored FFT", unit: Hz}
   recording: {default: none, meaning: "the recording's name, or none: every recording of the subject, one run each", unit: "-"}
   bands: {default: null, meaning: "the band SET by name (a member per band). Exactly one of band, bands", unit: "-"}
   band: {default: null, meaning: "ONE band as a quantity (\"8-12 Hz\"). Exactly one of band, bands", unit: Hz, chart: linear}

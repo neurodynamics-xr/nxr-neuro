@@ -17,7 +17,7 @@ nxr-neuro run fingerprint_band --dataset <folder> --subject sub-01 --recording r
 
 | input | what it is | required |
 |---|---|---|
-| `recording` | field recording, each true, where {"name": "$recording"} | yes |
+| `recording` | field recording, each true, where {"name": "$recording"}, project true | yes |
 | `map` | operator region map, from recording.manifold.0, where {"name": "$map"} | yes |
 | `bad` | selection spans, manifold recording.time, where {"name": "{recording}_bad_segments"}, required false | no |
 

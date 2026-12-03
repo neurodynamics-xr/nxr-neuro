@@ -6,6 +6,7 @@
 #include <fstream>
 
 #include "check.h"
+#include "nxr/io/task/commands.h"
 #include "nxr/io/array_writer.h"
 #include "nxr/io/catalogue.h"
 #include "nxr/io/dataset_index.h"
@@ -91,7 +92,7 @@ int main() {
   CHECK_EQ(e1.kind, std::string("subject"));
   CHECK_EQ(e1.path, std::string("S1.nxr.zarr"));
   CHECK_EQ(e1.store_format, 53);
-  CHECK_EQ(e1.content_hash, SubjectPackage::open(ds / "S1.nxr.zarr").record().content_hash);
+  CHECK_EQ(e1.content_hash, SubjectPackage::open(ds / "S1.nxr.zarr").record().state());
   CHECK_EQ(e1.n_surfaces, std::int64_t(1));
   CHECK_EQ(e1.n_fields, std::int64_t(1));
   CHECK_EQ(c1.find(e1.subject_id)->name, std::string("S1"));
@@ -113,15 +114,15 @@ int main() {
   CHECK_EQ(res[0].outcome, std::string("updated"));
   CHECK_EQ(Catalogue::open(ds).find("S1")->n_fields, std::int64_t(2));
   CHECK_EQ(Catalogue::open(ds).entries().size(), std::size_t(3));
-  // a package changed outside a writer no longer hashes to its record
+  // a package changed outside a writer is found by `package verify` (the hash is made on request), never by registering: registering reads the rows
+  // it needs and hashes nothing of the package
+  CHECK(task::verify_package({(ds / "S3.nxr.zarr").string(), true}).result["ok"].get<bool>());
   {
     Database d = Database::open(ds / "S3.nxr.zarr" / kPackageDatabaseFile);
     d.execute("UPDATE field SET comment = 'edited outside a writer'");
   }
-  res = register_packages(ds, {ds / "S3.nxr.zarr"}, reg);
-  CHECK_EQ(res[0].outcome, std::string("refused"));
-  CHECK(has(res[0].reason, "no longer hash"));
-  { DatasetWriter w = open_package_writer(ds / "S3.nxr.zarr"); }          // open and close: the record follows the rows
+  CHECK(!task::verify_package({(ds / "S3.nxr.zarr").string(), false}).result["ok"].get<bool>());
+  CHECK(task::verify_package({(ds / "S3.nxr.zarr").string(), true}).result["ok"].get<bool>());   // the rehash: the record follows the rows
   CHECK_EQ(register_packages(ds, {ds / "S3.nxr.zarr"}, reg)[0].outcome, std::string("updated"));
 
   // another id under a name the catalogue holds is refused, unless replaced on purpose; the old package is moved aside, never deleted

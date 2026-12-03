@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -41,7 +42,18 @@ struct SensorInfo {
 SensorInfo export_sensors(nxr::io::SubjectWriter& sub, const std::map<std::string, Value>& channel_mat, const std::vector<std::int64_t>& channel_flag,
                           const SensorOptions& opt);
 
-// The unit of each channel type (`channel_units_for_types`).
+// The unit of each channel type (`channel_units_for_types`): the default table, a type's entry in `override_` (any case; "" = no unit) replacing it.
 std::vector<std::string> channel_units_for_types(const std::vector<std::string>& types, const std::map<std::string, std::string>& override_ = {});
+
+// THE ONE UNIT OF EACH CHANNEL TYPE, from the channels' own units (`types[i]`, `units[i]`, a channel's unit "" when the file states none, which says nothing):
+// a type whose channels state one known unit gets it; a type whose channels state only an unknown unit (one of `unknown`, EDF's "?") gets NO unit, and so does a
+// type in `mixed_ok` whose channels state different units. Each type left without a unit is in `without_unit` ({type, units, reason}); its entry in `units` is ""
+// (the override `SensorOptions::units` takes, so no default unit is put in its place). Any other type whose channels state different units is refused.
+struct TypeUnits {
+  std::map<std::string, std::string> units;
+  nxr::io::Json without_unit = nxr::io::Json::array();
+};
+TypeUnits type_units(const std::vector<std::string>& types, const std::vector<std::string>& units, const std::set<std::string>& mixed_ok = {"Misc"},
+                     const std::set<std::string>& unknown = {"?"});
 
 }  // namespace nxr::bst

@@ -2,6 +2,7 @@
 #include "nxr/convert/recording.h"
 
 #include <algorithm>
+#include <chrono>
 #include <map>
 #include <cmath>
 #include <cstring>
@@ -106,7 +107,15 @@ nxr::bst::Value headpoints_value(const std::vector<SensorPlacement::DigitisedPoi
 }
 
 // the channel file as the sensor writer reads it: Channel(Name, Type, Loc, Orient)
-std::map<std::string, nxr::bst::Value> channel_mat(const nxr::formats::RecordingHeader& h, const SensorPlacement& place, std::map<std::string, std::string>& units) {
+// `units`: each type's one unit (nxr::bst::type_units over the channels' units: an unknown unit, or different units of a type in `mixed_ok`, leave the type without one,
+// listed in `without_unit`; different units of any other type are refused).
+std::map<std::string, nxr::bst::Value> channel_mat(const nxr::formats::RecordingHeader& h, const SensorPlacement& place, std::map<std::string, std::string>& units,
+                                                   const std::set<std::string>& mixed_ok, Json& without_unit) {
+  std::vector<std::string> types, cu;
+  for (const auto& c : h.channels) { types.push_back(bst_type(c)); cu.push_back(c.unit); }
+  nxr::bst::TypeUnits tu = nxr::bst::type_units(types, cu, mixed_ok);
+  units = std::move(tu.units);
+  without_unit = std::move(tu.without_unit);
   nxr::bst::Value ch;
   ch.cls = nxr::bst::Class::Struct;
   ch.dims = {1, h.channels.size()};
@@ -114,12 +123,7 @@ std::map<std::string, nxr::bst::Value> channel_mat(const nxr::formats::Recording
   std::size_t ci = 0;
   for (const auto& c : h.channels) {
     const std::size_t i = ci++;
-    const std::string type = bst_type(c);
-    if (!c.unit.empty()) {
-      const auto it = units.find(type);
-      if (it != units.end() && it->second != c.unit) refuse("channels of type " + type + " have different units (" + it->second + ", " + c.unit + ")");
-      units[type] = c.unit;
-    }
+    const std::string& type = types[i];
     ch.elems.push_back(text_value(c.name));
     ch.elems.push_back(text_value(type));
     // positions and orientations as `place_sensors` placed them: in one named coordinate system, in metres
@@ -272,10 +276,16 @@ Json format_record(const std::string& format, const nxr::formats::RecordingReade
   return rec;
 }
 
+// the file's last-write time in nanoseconds since the clock's epoch: with its size, what an open checks (the SHA-256 is read only by `verify`)
+static std::int64_t file_mtime_ns(const std::string& path) {
+  return static_cast<std::int64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(fs::last_write_time(path).time_since_epoch()).count());
+}
+
 Json link_record(const std::string& format, const std::string& file, const std::string& sha256) {
   if (fs::is_directory(file)) refuse("--in-place links one file; '" + file + "' is a folder (copy it instead)");
   const fs::path abs = fs::weakly_canonical(fs::absolute(file));
-  return Json{{"schema", "nxr-link/1"}, {"format", format}, {"path", abs.string()}, {"size_bytes", file_size(abs.string())}, {"sha256", sha256.empty() ? file_sha256(abs.string()) : sha256}};
+  return Json{{"schema", "nxr-link/1"}, {"format", format}, {"path", abs.string()}, {"size_bytes", file_size(abs.string())},
+              {"mtime_ns", file_mtime_ns(abs.string())}, {"sha256", sha256.empty() ? file_sha256(abs.string()) : sha256}};
 }
 
 Json link_of(const Json& producer) {
@@ -291,8 +301,14 @@ std::shared_ptr<const nxr::io::LinkedBlocks> open_linked(const Json& link) {
   if (!fs::exists(path)) throw nxr::io::Error(code::not_found, "the linked recording's file is gone: " + path);
   if (link.contains("size_bytes") && file_size(path) != link["size_bytes"].get<std::uint64_t>())
     throw nxr::io::Error(code::hash_mismatch, "the linked recording's file changed (its size differs from the recorded one): " + path);
-  if (file_sha256(path) != link["sha256"].get<std::string>())
+  // opening reads no byte of the file to check it: its size and last-write time are compared with the recorded ones. A link recorded before the
+  // last-write time was kept falls back to the SHA-256 (once per open of such an old link; re-importing it records the time).
+  if (link.contains("mtime_ns")) {
+    if (file_mtime_ns(path) != link["mtime_ns"].get<std::int64_t>())
+      throw nxr::io::Error(code::hash_mismatch, "the linked recording's file changed (its last-write time differs from the recorded one): " + path);
+  } else if (file_sha256(path) != link["sha256"].get<std::string>()) {
     throw nxr::io::Error(code::hash_mismatch, "the linked recording's file changed (its SHA-256 differs from the recorded one): " + path);
+  }
   std::shared_ptr<nxr::formats::RecordingReader> reader = open_recording(link["format"].get<std::string>(), path);
   auto blocks = std::make_shared<nxr::io::LinkedBlocks>();
   const std::size_t n_chan = reader->header().channels.size();
@@ -364,9 +380,11 @@ Json import_recording(nxr::io::DatasetWriter& w, nxr::io::SubjectWriter& sub, co
   Json out;
   sub.compose([&] {
     std::map<std::string, std::string> units_by_type;
+    Json without_unit = Json::array();
     const SensorPlacement place = place_sensors(reader, opt.name + "_channels", opt.acquisition, &h);
     make_frames(sub, place);
-    auto mat = channel_mat(h, place, units_by_type);
+    auto mat = channel_mat(h, place, units_by_type, opt.mixed_unit_types, without_unit);
+    if (!without_unit.empty()) producer["types_without_unit"] = without_unit;   // no silent change: the types left without a single unit, their units and why
     if (!place.digitisation.empty() && !place.headpoints_cs_key.empty()) mat["HeadPoints"] = headpoints_value(place.digitisation);
     std::vector<std::int64_t> flags;
     bool any_bad = false;

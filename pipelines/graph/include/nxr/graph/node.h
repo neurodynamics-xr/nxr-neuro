@@ -101,6 +101,9 @@ struct NodeSpec {
   /** the node reads a Hodge-Dirac package's FULL forms: the runner, which binds a package input (an operator of kind eigenvectors) as its basis, also reads the package's 2-form parts
    *  (`<stem>_forms2`) and the options its intrinsic complex was built with into the same constant (meta `forms2`, `forms2_shape`, `complex`). Preparation only: no port, no type. */
   bool reads_package_forms = false;
+  /** the node applies the channels' projectors the CALLER chose to a stored chunk FFT it reads (the runner hands them with it, `meta.projectors`, and keys the result on them): a projector
+   *  is a linear map of the channels, so on the coefficients, bin by bin, it equals applying it before the transform. Preparation only: no port, no type. */
+  bool applies_projectors = false;
   std::string matches, description;       // the reference it is held equal to; one sentence
 
   /** PLAN: the arrows, on types only. `in` holds the types of the inputs that are present; `params` every parameter resolved. Refuses with refuse("...") naming the port and the reason. */

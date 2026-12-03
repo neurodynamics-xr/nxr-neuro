@@ -286,11 +286,24 @@ Json export_fibers(SubjectWriter& sub, const fs::path& fibers_file, const std::s
       }
       if (nxr::io::selection::has_measurement(sub.db(), selection_id, [&] { nxr::io::selection::MeasurementFilter f; f.measure = std::string("streamlines"); f.of_field_none = true; return f; }()))
         value_error(pname + ": the " + fam + " atlas already holds Brainstorm's streamline counts of another fibres file");
-      std::vector<RegionValue> rows;
-      for (const auto& [rc, v] : C) rows.push_back(RegionValue{rc.first, v, rc.second});
-      region_measurements(sub, selection_id, rows, "streamlines", std::string("streamlines"));
+      // A fibre end in NO region (the `unassigned` level, code_of[0]: no member of the atlas) is kept as Brainstorm's tally keeps it, but not as a fake
+      // member: the pairs of two regions are `streamlines` [region x region]; a region's streamlines whose other end is in no region are
+      // `streamlines_unassigned` [region]; those with both ends in no region are counted in the result (2026-11-29: the import refused a subject over them)
+      const std::int64_t none = code_of[0];
+      std::vector<RegionValue> rows, half;
+      std::map<std::int64_t, double> to_none;
+      double one_none = 0, both_none = 0;
+      for (const auto& [rc, v] : C) {
+        if (rc.first != none && rc.second != none) rows.push_back(RegionValue{rc.first, v, rc.second});
+        else if (rc.first != none) { to_none[rc.first] += v; one_none += v; }   // (r, none); its mirror (none, r) holds the same count: not added again
+        else if (rc.second == none) both_none += v;
+      }
+      for (const auto& [r, v] : to_none) half.push_back(RegionValue{r, v, std::nullopt});
+      if (!rows.empty()) region_measurements(sub, selection_id, rows, "streamlines", std::string("streamlines"));
+      if (!half.empty()) region_measurements(sub, selection_id, half, "streamlines_unassigned", std::string("streamlines"));
       connectomes.push_back(fam);
-      if (progress) progress(Json{{"stage", "connectome"}, {"atlas", fam}, {"regions", n_levels - 1}, {"assigned", assigned}});
+      if (progress) progress(Json{{"stage", "connectome"}, {"atlas", fam}, {"regions", n_levels - 1}, {"assigned", assigned},
+                                  {"one_end_unassigned", static_cast<std::int64_t>(one_none)}, {"both_ends_unassigned", static_cast<std::int64_t>(both_none)}});
     }
   }
   return Json{{"name", name}, {"id", fid}, {"n_fibers", n_f}, {"n_points", n_p}, {"connectome", cname}, {"connectomes", connectomes}};

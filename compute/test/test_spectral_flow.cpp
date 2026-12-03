@@ -1,6 +1,6 @@
 // nxr::signal spectral_flow on synthetic data (generated signals, random coordinates, an icosphere's edges):
-//   overlappedSpectrum: the operator applied before the transform equals after it; the left side reflected at a recording's start equals the transform of the
-//     explicitly reflected samples (numpy `reflect`); a chunk with its whole overlap present is the plain transform of those samples;
+//   padReflect (numpy.pad mode reflect) against explicitly reflected samples: a side, both sides, a side longer than the row (reflected again); rfftBinsIn: the bins
+//     of a span; the operator applied before the transform equals after it (a chunk's transform with its overlap: signal.rfft);
 //   normaliseBySumOfSquaredGains (on Gaussian atoms): the squared gains sum to one on the support; cosineSquaredPartition: the gains sum to one at every point;
 //   pairFlow on the field coordinates: the pairs of an amplitude partition sum to the whole field's values; the whole field's values equal the direct sums over the draws
 //     of the cross-spectrum (power |z|², phaseCurrent(z), Im(conj(z) sharp(d0 z))). (The time cells: test_flow_readout.)
@@ -39,31 +39,52 @@ int main() {
   auto randn = [&](Eigen::Index r, Eigen::Index c) { Eigen::MatrixXd m(r, c); for (Eigen::Index i = 0; i < r; ++i) for (Eigen::Index j = 0; j < c; ++j) m(i, j) = nd(rng); return m; };
   auto crandn = [&](Eigen::Index r, Eigen::Index c) { return Eigen::MatrixXcd(randn(r, c).cast<cd>() + cd(0, 1) * randn(r, c).cast<cd>()); };
 
-  // ── overlappedSpectrum ──
+  // ── bandSignal: the frequency-domain filter applied on read (the stored bins x the gain, one inverse, the chunk's own samples) ──
+  {
+    const int N = 64, overlap = 16, own = 32, rows = 3;
+    const Eigen::MatrixXd x = randn(rows, N);
+    const Eigen::MatrixXcd X = ns::rfft(x, 1).transpose();              // [bins x rows], every bin (N/2 + 1)
+    const Eigen::VectorXd ones = Eigen::VectorXd::Ones(N / 2 + 1);
+    const Eigen::MatrixXcd back = ns::bandSignal(X, 0, ones, N, overlap, own, false);
+    EXPECT((back.real() - x.block(0, overlap, rows, own)).cwiseAbs().maxCoeff() < 1e-12, "a gain of one everywhere gives the chunk's own samples back");
+    EXPECT(back.imag().cwiseAbs().maxCoeff() == 0.0, "the filtered signal is real");
+    // a cosine on bin 5: its analytic signal is exp(i 2 pi 5 t / N), the bins kept [3, 8) only, gain one there
+    Eigen::MatrixXd c(1, N);
+    for (int t = 0; t < N; ++t) c(0, t) = std::cos(2 * M_PI * 5 * t / N);
+    const Eigen::MatrixXcd C = ns::rfft(c, 1).transpose().middleRows(3, 5);
+    const Eigen::MatrixXcd z = ns::bandSignal(C, 3, Eigen::VectorXd::Ones(5), N, overlap, own, true);
+    double err = 0;
+    for (int t = 0; t < own; ++t) err = std::max(err, std::abs(z(0, t) - std::polar(1.0, 2 * M_PI * 5 * (t + overlap) / N)));
+    EXPECT(err < 1e-12, "the analytic signal of a cosine is its complex exponential, from the stored bins of its band alone");
+    const Eigen::MatrixXcd zero = ns::bandSignal(C, 3, Eigen::VectorXd::Zero(5), N, overlap, own, true);
+    EXPECT(zero.cwiseAbs().maxCoeff() == 0.0, "a gain of zero gives nothing");
+    bool refused = false;
+    try { (void)ns::bandSignal(C, 3, Eigen::VectorXd::Ones(4), N, overlap, own, true); } catch (const std::invalid_argument&) { refused = true; }
+    EXPECT(refused, "a gain not one a stored bin is refused");
+  }
+
+  // ── padReflect, rfftBinsIn (a chunk's transform with its overlap, as signal.rfft makes it) ──
   {
     const int channels = 4, K = 3, own = 16, overlap = 8, N = 32;
     const Eigen::MatrixXd op = randn(K, channels);
-    // an interior chunk: the whole overlap present on both sides
+    // an interior chunk: nothing to pad; the operator before the transform = after it
     const Eigen::MatrixXd x = randn(channels, overlap + own + overlap);
-    const Eigen::MatrixXcd A = ns::overlappedSpectrum(op, x, overlap, overlap, overlap, N, 0, N / 2 + 1);
-    const Eigen::MatrixXcd direct = op.cast<cd>() * ns::rfft(x, 1);
-    EXPECT((A - direct).cwiseAbs().maxCoeff() < 1e-10, "interior chunk: the plain transform of the chunk and its overlap; the operator before the transform = after it");
-    // the recording's start: no sample on the left, reflected
+    EXPECT((ns::padReflect(x, 0, 0) - x).cwiseAbs().maxCoeff() == 0.0, "nothing padded: the samples as they are");
+    EXPECT((ns::rfft(op * x, 1) - op.cast<cd>() * ns::rfft(x, 1)).cwiseAbs().maxCoeff() < 1e-10, "the operator before the transform = after it");
+    // the recording's start: reflected on the left
     const Eigen::MatrixXd y = randn(channels, own + overlap);
     Eigen::MatrixXd reflected(channels, N);
     for (int j = 0; j < overlap; ++j) reflected.col(j) = y.col(overlap - j);
     reflected.rightCols(own + overlap) = y;
-    const Eigen::MatrixXcd B = ns::overlappedSpectrum(op, y, 0, overlap, overlap, N, 2, 5);
-    EXPECT((B - (op.cast<cd>() * ns::rfft(reflected, 1)).middleCols(2, 5)).cwiseAbs().maxCoeff() < 1e-10, "the recording's start reflected (numpy reflect), bins kept");
-    // the recording's end, a part chunk: the right side reflected to the same transform length
+    EXPECT((ns::padReflect(y, overlap, 0) - reflected).cwiseAbs().maxCoeff() == 0.0, "the left side reflected (numpy reflect: the edge sample not repeated)");
+    // the recording's end, a part chunk: reflected on the right to one transform length
     const int part = 10;
     const Eigen::MatrixXd w = randn(channels, overlap + part);
     Eigen::MatrixXd endReflected(channels, N);
     endReflected.leftCols(overlap + part) = w;
     for (int j = 0; j < N - overlap - part; ++j) endReflected.col(overlap + part + j) = w.col(overlap + part - 2 - j);
-    const Eigen::MatrixXcd D = ns::overlappedSpectrum(op, w, overlap, 0, overlap, N, 0, N / 2 + 1);
-    EXPECT((D - op.cast<cd>() * ns::rfft(endReflected, 1)).cwiseAbs().maxCoeff() < 1e-10, "a part chunk at the recording's end: reflected on the right to one transform length");
-    // a SHORT last chunk: the right side needs more reflection than the samples hold; reflected again (numpy pads `reflect` repeatedly): grown pass by pass here
+    EXPECT((ns::padReflect(w, 0, N - overlap - part) - endReflected).cwiseAbs().maxCoeff() == 0.0, "the right side reflected");
+    // a SHORT row: the side needs more reflection than the samples hold; reflected again (numpy pads `reflect` repeatedly): grown pass by pass here
     const int shortPart = 3;
     const Eigen::MatrixXd u = randn(channels, overlap + shortPart);
     std::vector<Eigen::VectorXd> grown;
@@ -74,11 +95,14 @@ int main() {
     }
     Eigen::MatrixXd shortReflected(channels, N);
     for (int j = 0; j < N; ++j) shortReflected.col(j) = grown[static_cast<std::size_t>(j)];
-    const Eigen::MatrixXcd S = ns::overlappedSpectrum(op, u, overlap, 0, overlap, N, 0, N / 2 + 1);
-    EXPECT((S - op.cast<cd>() * ns::rfft(shortReflected, 1)).cwiseAbs().maxCoeff() < 1e-10, "a short last chunk: reflected again where the samples are too few (numpy reflect)");
+    EXPECT((ns::padReflect(u, 0, N - overlap - shortPart) - shortReflected).cwiseAbs().maxCoeff() == 0.0, "a short row: reflected again where the samples are too few (numpy reflect)");
     bool refused = false;
-    try { ns::overlappedSpectrum(op, randn(channels, 1), 0, 0, overlap, N, 0, 3); } catch (const std::invalid_argument&) { refused = true; }
+    try { ns::padReflect(randn(channels, 1), 0, 3); } catch (const std::invalid_argument&) { refused = true; }
     EXPECT(refused, "refused: one sample cannot be reflected");
+    const auto [first, count] = ns::rfftBinsIn(0.0, 60.0, 300.0, 65536);
+    EXPECT(first == 0 && count == 13108, "rfftBinsIn: [0, 60) Hz of 2^16 samples at 300 Hz is bins 0 .. 13107");
+    const auto [f2, c2] = ns::rfftBinsIn(1.0, 2.0, 32.0, 32);
+    EXPECT(f2 == 1 && c2 == 1, "rfftBinsIn: [1, 2) Hz at 1 Hz spacing is bin 1");
   }
 
   // ── the atoms and the partitions ──

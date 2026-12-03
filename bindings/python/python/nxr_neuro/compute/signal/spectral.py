@@ -125,3 +125,30 @@ def xpsd(
             x, float(sfreq), int(segment_samples), float(overlap), window, bool(periodic), detrend, scaling, b, bool(mean), bool(quadrature), good
         )
     )
+
+
+def bandSignal(X, first_bin: int, gain, transform: int, overlap: int, samples: int, analytic: bool = True) -> np.ndarray:
+    """THE BAND SIGNAL OF A STORED CHUNK FFT: the frequency-domain filter applied on read (the filter is its gain; nxr-neuro's stored FFT is read, never re-transformed).
+
+    Parameters
+    ----------
+    X : complex array [bins x rows]
+        The chunk's stored bins (the pipeline rfft's `<recording>_rfft`, one chunk), bin `first_bin` first.
+    first_bin : int
+        The first stored bin's index in the transform.
+    gain : array [bins]
+        The filter's zero-phase gain on those bins (0 outside the band).
+    transform, overlap, samples : int
+        The transform's length, the overlap taken on the chunk's left, the chunk's own samples.
+    analytic : bool
+        True: the complex analytic signal (one-sided: DC and Nyquist once, every other bin twice; |z| the envelope, Re z the filtered signal). False: the
+        filtered signal (real).
+
+    Returns
+    -------
+    complex array [rows x samples] (real when analytic is False)
+    """
+    X = np.asarray(X)
+    re, im = _core.signal_bandSignal(np.ascontiguousarray(X.real, float), np.ascontiguousarray(X.imag, float), int(first_bin), np.ascontiguousarray(np.asarray(gain, float).ravel()),
+                                     int(transform), int(overlap), int(samples), bool(analytic))
+    return re + 1j * im if analytic else re

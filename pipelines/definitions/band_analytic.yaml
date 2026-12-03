@@ -8,6 +8,11 @@
 #
 # ONE BAND or a band SET (exactly one of `band`, `bands`; the definition refuses both and neither): `band` is a quantity (the band's edges in Hz), `bands` the name of a stored set (a band SET stays a selection).
 #
+# THE DOMAIN (`domain`, default frequency: the FFT is always stored, a filter is its gain applied on read): frequency reads the recording's STORED chunk FFT (the pipeline rfft, made
+# first over the whole recording when it is not stored; the run's chunks and the bins of `frequency_span`), applies the projectors the run chose to its bins, and inverts each band's
+# gain (signal.analytic_stored): no sample is read and no transform computed; the context each side of a chunk is the FFT's overlap. time transforms each block of the recording
+# itself, with `halo` of context (signal.analytic), as before.
+#
 # What it cannot resolve: the filter is circular over the block, so the first and last `halo` of a recording carry its edge effect; a Morlet band overlaps its neighbours, so band powers do not add to broadband
 # (the Meyer shape does).
 #
@@ -20,24 +25,35 @@ scope: subject
 one_of: [band, bands]
 
 inputs:
-  recording: {field: recording, each: true, where: {name: $recording}}
+  recording: {field: recording, each: true, where: {name: $recording}, read: {shape: {domain: frequency}}}
+  recording_channels: {manifold: any, is: recording.manifold.0, hint: "the recording's channels: their stored projectors (the projector step reads them)"}
+  spectra:   {statistic: any, where: {name: "{recording}_rfft"}, made_by: {pipeline: rfft, with: {recording: $recording, overlap_samples: $overlap_samples, transform_samples: $transform_samples}, span: recording}, region: {chunks: run, frequency_span: $frequency_span}, when: {domain: frequency}, hint: "the recording's stored chunk FFT (`nxr-neuro run rfft`; made first when missing)"}
   bands:     {selection: spans, where: {name: $bands}, when: $bands, hint: "the band set (`nxr-neuro run select_bands` first); absent when ONE band is given as `band`"}
   channels_of: {statistic: welch, where: {name: $channels}, required: false, hint: "the channels kept: those of this stored cross-spectrum (a surrogate's band power); none: every channel"}
 
 parameters:
+  domain: {default: frequency, meaning: "frequency: each band's gain on the recording's STORED chunk FFT, inverted (no sample read, no transform computed) | time: each block of the recording transformed with `halo` of context", unit: "-", choices: [frequency, time]}
+  overlap_samples: {default: 16384, meaning: "domain frequency: the stored chunk FFT's overlap on each side of a chunk (the pipeline rfft's)", unit: samples}
+  transform_samples: {default: 65536, meaning: "domain frequency: the stored chunk FFT's one transform a chunk (the pipeline rfft's)", unit: samples}
+  frequency_span: {default: [0, 60], meaning: "domain frequency: [lo, hi) the bins read of the stored FFT (a band whose gain is still there at their edge is refused: read wider)", unit: Hz}
   recording: {default: none, meaning: "the recording's name, or none: every recording of the subject, one run each", unit: "-"}
   channels: {default: null, meaning: "a stored cross-spectrum's name: the analytic signal is made on ITS channels only; null: every channel of the recording", unit: "-"}
   bands: {default: null, meaning: "the band SET by name (spans on the Frequency line, in Hz): the field has a member per band. Exactly one of band, bands", unit: "-"}
   band: {default: null, meaning: "ONE band as a quantity (\"8-16 Hz\"): the field has no band member. Exactly one of band, bands", unit: Hz, chart: linear}
   shape: {default: morlet, meaning: "the band filter: morlet (a Gaussian centred on the band, FWHM its width) | power_partition (nxr's bank: band powers add to broadband)", unit: "-", choices: [morlet, power_partition]}
-  halo: {default: 8.0, meaning: "the context read on each side of a chunk for the filter (its circular edge effect lies inside it)", unit: s, chart: clock}
+  halo: {default: 8.0, meaning: "domain time: the context read on each side of a chunk for the filter (its circular edge effect lies inside it)", unit: s, chart: clock}
 
 steps:
+  before:
+    - {node: signal.projector, in: {channels: recording_channels}, out: projector}   # the projectors the run chose (--projectors), a step of this pipeline
   chunks:
     over: recording
     do:
-      - {node: signal.analytic, in: {x: recording, bands: bands, channels_of: channels_of}, with: {shape: $shape, halo_seconds: $halo}, out: z, when: $bands}
-      - {node: signal.analytic, in: {x: recording, channels_of: channels_of}, with: {band: $band, shape: $shape, halo_seconds: $halo}, out: z, when: $band}
+      - {node: signal.analytic_stored, in: {x: recording, spectra: spectra, bands: bands, channels_of: channels_of, projector: projector}, with: {shape: $shape}, out: z, when: [{domain: frequency}, $bands]}
+      - {node: signal.analytic_stored, in: {x: recording, spectra: spectra, channels_of: channels_of, projector: projector}, with: {band: $band, shape: $shape}, out: z, when: [{domain: frequency}, $band]}
+      - {node: signal.project, in: {x: recording, projector: projector}, out: projected, when: {domain: time}}
+      - {node: signal.analytic, in: {x: projected, bands: bands, channels_of: channels_of}, with: {shape: $shape, halo_seconds: $halo}, out: z, when: [{domain: time}, $bands]}
+      - {node: signal.analytic, in: {x: projected, channels_of: channels_of}, with: {band: $band, shape: $shape, halo_seconds: $halo}, out: z, when: [{domain: time}, $band]}
 
 outputs:
   z: {kind: field, kind_name: analytic signal, name: "{recording}_analytic", on: recording.manifold.0, derived_from: recording}

@@ -28,7 +28,7 @@ const Shipped kShipped[] = {
 
 const std::vector<std::string> kHeader = {"pipeline", "version", "description", "scope", "draw", "kind", "plans", "one_of"}, kSections = {"inputs", "parameters", "presets", "steps", "outputs"};
 const std::vector<std::string> kInputClasses = {"field", "operator", "selection", "measurement", "statistic", "manifold"};
-const std::set<std::string> kInputKeys = {"each", "where", "from", "to", "manifold", "is", "required", "description", "hint", "read", "per_subject", "of", "over", "within", "made_by", "match"}, kStepKeys = {"step", "node", "in", "with", "out", "description"},
+const std::set<std::string> kInputKeys = {"each", "where", "from", "to", "manifold", "is", "required", "description", "hint", "read", "per_subject", "of", "over", "within", "made_by", "match", "region", "project"}, kStepKeys = {"step", "node", "in", "with", "out", "description"},
                             kOutputKeys = {"kind", "unit", "description", "types",   // types: a span set's event type (outputs of kind spans)
                                            // DECLARED OUTPUTS (docs/specs/2026-11-17-definition-outputs.md, section 3): where and of what; what the values are, the node says
                                            "name", "kind_name", "type", "on", "of", "axes", "partition", "operator_kind", "from", "to", "over", "alt", "cs", "derived_from", "factors",
@@ -140,7 +140,7 @@ bool needs_expansion(const Json& doc) {
   if (doc.contains("steps") && has_key_deep(doc["steps"], "when")) return true;
   if (doc.contains("outputs") && has_key_deep(doc["outputs"], "when")) return true;
   if (doc.contains("inputs") && doc["inputs"].is_object())
-    for (const auto& [k, v] : doc["inputs"].items()) { (void)k; if (v.is_object() && (v.contains("chain") || v.contains("make") || v.contains("when"))) return true; }
+    for (const auto& [k, v] : doc["inputs"].items()) { (void)k; if (v.is_object() && (v.contains("chain") || v.contains("make") || v.contains("when") || (v.contains("read") && v["read"].is_object()) || v.contains("project"))) return true; }
   return false;
 }
 // a value with its `$name`s replaced by the run's parameters (a name not declared is refused by the caller)
@@ -156,6 +156,10 @@ Json with_params(const Json& v, const Json& params) {
 }
 bool holds(const Json& when, const Json& params, const std::string& where) {
   if (when.is_null()) return true;
+  if (when.is_array() && !when.empty() && std::all_of(when.begin(), when.end(), [](const Json& c) { return c.is_object() || (c.is_string() && !c.get<std::string>().empty() && (c.get<std::string>()[0] == '$' || c.get<std::string>()[0] == '!')); })) {
+    for (const auto& c : when) if (!holds(c, params, where)) return false;   // a list of conditions: every one holds
+    return true;
+  }
   if (when.is_string()) {
     std::string s = when.get<std::string>();
     const bool neg = !s.empty() && s[0] == '!';
@@ -292,6 +296,13 @@ Json expand_entries(const Json& entries, const Json& params, const std::string& 
 Json expand_doc(const Json& doc, const Json& params, const std::string& where, Json* compositions = nullptr) {
   Json d = doc;
   if (d.contains("inputs")) d["inputs"] = expand_entries(d["inputs"], params, where + ": inputs");
+  if (d.contains("inputs") && d["inputs"].is_object())                    // `read: {shape: <condition>}`: an input read for its shape only when the condition holds (a definition whose steps switch on a parameter), else its samples
+    for (auto it = d["inputs"].begin(); it != d["inputs"].end(); ++it)
+      if (it.value().is_object() && it.value().contains("read") && it.value()["read"].is_object()) {
+        std::string mode = "samples";
+        for (const auto& [m, cond] : it.value()["read"].items()) if (holds(cond, params, where + ": inputs." + it.key() + ".read")) { mode = m; break; }
+        it.value()["read"] = mode;
+      }
   if (d.contains("inputs") && d["inputs"].is_object())                    // `chain:` and `make:` are composed by `expand` (on the parsed definition): taken out of the flat text, with their resolved values
     for (auto it = d["inputs"].begin(); it != d["inputs"].end(); ++it) {
       Json& v = it.value();
@@ -312,6 +323,35 @@ Json expand_doc(const Json& doc, const Json& params, const std::string& where, J
     }
     if (d["steps"].contains("chunks") && d["steps"]["chunks"].is_object() && d["steps"]["chunks"].contains("do"))
       d["steps"]["chunks"]["do"] = expand_steps(d["steps"]["chunks"]["do"], params, {}, where + ": steps.chunks.do");
+  }
+  // `project: true` on a recording input (the pipeline projects its samples): written out as its steps. `before`: signal.projector on the recording's channels (the projectors the
+  // run chose, --projectors) makes `<input>_projector`; at the head of the chunk loop signal.project makes `<input>_projected`, which every later chunk step reads in its place.
+  // A composed field (a `chain:`) and a shape-only read have no samples to project: refused
+  if (d.contains("inputs") && d["inputs"].is_object()) {
+    const Json declared_inputs = d["inputs"];                              // a copy: the loop adds inputs to d
+    for (const auto& [k, sp] : declared_inputs.items()) {
+      if (!sp.is_object() || !sp.contains("project")) continue;
+      const bool on = sp["project"].is_boolean() && sp["project"].get<bool>();
+      d["inputs"][k].erase("project");
+      if (!on) continue;
+      if (sp.value("read", std::string("samples")) == "shape") err(where + ": inputs." + k, "project: a recording read for its shape only has no samples to project");
+      bool read_here = false;                                               // only where a chunk step of this definition reads the samples (a composed chain projects in its own steps)
+      if (d.contains("steps") && d["steps"].is_object() && d["steps"].contains("chunks") && d["steps"]["chunks"].contains("do"))
+        for (const auto& st : d["steps"]["chunks"]["do"])
+          if (st.is_object() && st.contains("in") && st["in"].is_object()) for (const auto& [port, t] : st["in"].items()) { (void)port; if (t.is_string() && t.get<std::string>() == k) read_here = true; }
+      if (!read_here) continue;
+      const std::string channels = k + "_channels", projector = k + "_projector", projected = k + "_projected";
+      d["inputs"][channels] = Json{{"manifold", "any"}, {"is", k + ".manifold.0"}, {"hint", "the recording's channels: their stored projectors (the projector step reads them)"}};
+      if (!d.contains("steps") || !d["steps"].is_object() || !d["steps"].contains("chunks") || !d["steps"]["chunks"].contains("do")) err(where + ": inputs." + k, "project: the pipeline has no chunk loop to project in");
+      Json& before = d["steps"]["before"];
+      if (!before.is_array()) before = Json::array();
+      before.insert(before.begin(), Json{{"node", "signal.projector"}, {"in", Json{{"channels", channels}}}, {"out", projector}});
+      Json& loop = d["steps"]["chunks"]["do"];
+      for (auto& st : loop)
+        if (st.is_object() && st.contains("in") && st["in"].is_object())
+          for (auto& [port, t] : st["in"].items()) { (void)port; if (t.is_string() && t.get<std::string>() == k) t = projected; }
+      loop.insert(loop.begin(), Json{{"node", "signal.project"}, {"in", Json{{"x", k}, {"projector", projector}}}, {"out", projected}});
+    }
   }
   return d;
 }
@@ -453,21 +493,33 @@ Definition parse(const Json& written, const std::string& source, const std::stri
     if (spec.contains("match") && !(spec["match"] == "by_name" && spec.contains("operator") && spec.contains("from")))
       err(w, "match: by_name (an operator input with from: a channel set; its columns are matched to that set's channels by name)");
     // `made_by: {pipeline: NAME, with: {...}}`: when nothing matches, the runner runs that shipped definition first, as its OWN run (its own provenance and cache key), says so, and finds again
+    // `region: {chunks: run, frequency_span: [lo, hi) | $parameter}` (a stored chunk FFT): the reader takes the run's chunks and the bins it needs, never the whole full-resolution FFT
+    if (spec.contains("region")) {
+      if (!spec["region"].is_object() || (spec["region"].contains("chunks") && spec["region"]["chunks"] != "run"))
+        err(w, "region: {chunks: run, frequency_span: [lo, hi) Hz or $parameter}: the run's chunks and the bins a reader needs of a stored chunk FFT");
+      else params_used(spec["region"], w, params);
+    }
     if (spec.contains("made_by")) {
       const Json& mb = spec["made_by"];
       if (!mb.is_object() || !mb.contains("pipeline") || !mb["pipeline"].is_string() || (mb.contains("with") && !mb["with"].is_object()))
         err(w, "made_by: {pipeline: NAME, with: {parameter: value | $parameter}} (the definition the runner runs first when nothing matches)");
       if (mb.contains("with")) params_used(mb["with"], w, params);
+      if (mb.contains("span") && mb["span"] != "recording" && mb["span"] != "whole")
+        err(w, "made_by: span is `recording` (the input's pipeline run over the whole recording EVERY run, its own cache deciding and replacing: the stored chunk FFT), `whole` (made over the whole recording only when none is stored, never replaced: a maker that needs a span) or absent");
     }
-    // `read: shape` (spec docs/specs/2026-11-17-surrogates.md, section 6): a streamed recording whose SHAPE only the run reads (its channels, rate, span, chunk grid), never a sample
-    if (spec.contains("read") && !(spec["read"] == "samples" || (spec["read"] == "shape" && spec.contains("field"))))
-      err(w, "read: samples (the default) or shape (a recording's shape only: no sample is read; a field only)");
+    // `project: true` (a recording input): the pipeline projects its samples, as its own steps (signal.projector: the projectors the run chose, --projectors; signal.project at the
+    // head of the chunk loop). Without it the samples are read as recorded
+    if (spec.contains("project") && !(spec.contains("field") && spec["project"].is_boolean()))
+      err(w, "project: true (the pipeline applies the projectors the run chose, as its own steps) or false; a recording input only");
+    // a statistic `read: shape`: its row, shape and producer handed over, none of its values read (a filter's gain made on the stored chunk FFT's frequency line)
+    if (spec.contains("read") && !(spec["read"] == "samples" || (spec["read"] == "shape" && (spec.contains("field") || spec.contains("statistic")))))
+      err(w, "read: samples (the default) or shape (a recording's or a statistic's shape only: no value is read; a field or a statistic)");
     defined.push_back(k);
   }
   std::vector<std::string> anchors;
   for (const auto& [k, v] : inputs.items()) if (v.value("each", false)) anchors.push_back(k);
   if (anchors.size() > 1) err(where, "inputs: one input runs the pipeline per match (each: true), not " + join(anchors));
-  if (d.scope == "group" && d.per_subject.empty()) err(where, "scope group: at least one input is `per_subject: true` (found in each member subject)");
+  // scope group: the members are the run's; an input `per_subject: true` is found in each member. A group definition with none reads only the members' names (`select_subjects`).
   d.inputs = inputs;
 
   const Json steps = doc.contains("steps") && !doc["steps"].is_null() ? doc["steps"] : Json::object();
@@ -481,6 +533,14 @@ Definition parse(const Json& written, const std::string& source, const std::stri
     if (!over.is_string() || !inputs.contains(over.get<std::string>()) || !inputs[over.get<std::string>()].contains("field"))
       err(where, "steps.chunks.over " + over.dump() + ": an input field (the recording the loop walks)");
     d.over = over.get<std::string>();
+  } else {
+    // NO CHUNK LOOP, a recording read for its SHAPE only (the anchor, `each: true`, `read: shape`: the flows on the stored chunk FFT): the run is still over that recording's
+    // span (in its cache key and provenance, the chunk service's request), though nothing is streamed
+    // (only a definition with an input made over the run's span, `made_by ... span: run`: the others keep reading no span)
+    bool over_span = false;
+    for (const auto& [k, v] : inputs.items()) { (void)k; if (v.is_object() && v.contains("made_by") && v["made_by"].is_object() && v["made_by"].value("span", std::string()) == "recording") over_span = true; }
+    for (const auto& [k, v] : inputs.items())
+      if (over_span && v.is_object() && v.value("each", false) && v.contains("field") && v.value("read", std::string()) == "shape") { d.over = k; break; }
   }
 
   std::set<std::string> known(defined.begin(), defined.end());
@@ -538,7 +598,7 @@ Definition parse(const Json& written, const std::string& source, const std::stri
   bool writes_recording = false;                                           // a recording output (a filter's) leaves the loop block by block, written as it runs
   if (doc.contains("outputs") && doc["outputs"].is_object())
     for (const auto& [o, spec] : doc["outputs"].items()) { (void)o; if (spec.is_object() && spec.value("kind", std::string()) == "recording") writes_recording = true; }
-  if (d.over && !accumulates && !writes_recording && d.kind != "chain") err(where, "steps.chunks: nothing leaves the loop without an accumulate step or a recording output");
+  if (!chunks.is_null() && d.over && !accumulates && !writes_recording && d.kind != "chain") err(where, "steps.chunks: nothing leaves the loop without an accumulate step or a recording output");
 
   const Json outputs = doc.contains("outputs") && !doc["outputs"].is_null() ? doc["outputs"] : Json::object();
   if (!outputs.is_object()) err(where, "outputs: a mapping of name → what is stored");
@@ -613,6 +673,25 @@ void compose_chain(Definition& e, const std::string& input, const Json& chain_na
   inputs.erase(input);
   bool chain_each = false;
   std::string chain_anchor;                                                  // the chain's own recording (its `each` input): what a measurement of the chain's field is OF
+  // `{input}` of the CHAIN's own inputs renamed to the consumer's, in every string of a value (before with_params: what it fills in is in the consumer's names already)
+  std::function<Json(const Json&)> rename_tags = [&](const Json& v) -> Json {
+    if (v.is_string()) {
+      std::string t = v.get<std::string>();
+      for (const auto& [ck, cv] : CE.inputs.items()) {
+        (void)cv;
+        const std::string tag = "{" + ck + "}", into = "{" + to.at(ck) + "}";
+        if (tag == into) continue;
+        for (std::size_t at = 0; (at = t.find(tag, at)) != std::string::npos;) {
+          if (at > 0 && t[at - 1] == '$') { at += tag.size(); continue; }   // `${name}`: a parameter, not an input
+          t.replace(at, tag.size(), into); at += into.size();
+        }
+      }
+      return t;
+    }
+    if (v.is_array()) { Json a = Json::array(); for (const auto& x : v) a.push_back(rename_tags(x)); return a; }
+    if (v.is_object()) { Json o = Json::object(); for (const auto& [kk, x] : v.items()) o[kk] = rename_tags(x); return o; }
+    return v;
+  };
   for (const auto& [k, spec] : CE.inputs.items()) {
     Json sp = spec;
     if (k == chain_each_input) { chain_anchor = consumer_each; chain_each = true; continue; }
@@ -626,10 +705,12 @@ void compose_chain(Definition& e, const std::string& input, const Json& chain_na
           const Json& pv = cp[wv.get<std::string>().substr(1)];
           if (pv.is_null() || (pv.is_string() && pv.get<std::string>() == "none")) { if (!sp.value("required", true)) w[wk] = nullptr; continue; }   // an optional input named by it is absent (the finder: a null filter of an optional input)
         }
-        w[wk] = with_params(wv, cp);
+        const Json tagged = rename_tags(wv);
+        w[wk] = with_params(tagged, cp);
       }
       sp["where"] = w;
     }
+    for (const char* key : {"made_by", "region"}) if (sp.contains(key)) sp[key] = with_params(rename_tags(sp[key]), cp);   // the chain's `$name`s in what makes an input first and the region read of it: the chain's own parameters
     if (sp.value("each", false)) { chain_each = true; if (!each) sp.erase("each"); }
     if (inputs.contains(prefix + k)) err(w, "the chain's input " + prefix + k + " collides with an input of this definition");
     inputs[prefix + k] = sp;

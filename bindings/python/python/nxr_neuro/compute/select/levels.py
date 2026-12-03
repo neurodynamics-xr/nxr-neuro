@@ -3,7 +3,7 @@
 A level is a level of a stored grid, never a manifold of its own: it is computed from the fine complex (the operator mesh's DEC, `operators.assembleDECOperators`,
 and the vertices' areas) and the grid's codes (`subjectTree`, or a stored grid's), and it is navigable as a cell complex: `Level.neighbours`, `twin`, `next`, `parent`,
 `children`, `area`, `star`, `d0`, `d1`, `crossing`, `laplacian`, and between levels `reductionOperator`, `expansionOperator`, `reduce` (by merge rule). A time line's
-levels are closed form (`lineLevel`). `productLevel(space, time)` is the separable product, addressed ((surface, l, code), (time, k, code)).
+levels are closed form (`lineLevel`); the level a band sets is `timeLevelOfBand`. `productLevel(space, time)` is the separable product, addressed ((surface, l, code), (time, k, code)).
 """
 
 from __future__ import annotations
@@ -48,6 +48,12 @@ def lineLevel(samples: int, rate: float, k: int) -> Level:
 def productLevel(space: Level, time: Level, coupling: dict | None = None) -> ProductLevel:
     """The product of a surface level and a time level, separable. `coupling={"kind": "dispersion", "speed": c}` is the typed slot of a later step (refused now)."""
     return _core.select_productLevel(space, time, coupling)
+
+
+def timeLevelOfBand(lo_hz: float, hi_hz: float, sfreq: float, cycles: float = 4.0, max_level: int | None = None) -> int:
+    """The time level k (tiles of 2^k samples) a band sets: the Studio's `fitLevelOf`, the first k whose tile holds ceil(cycles sfreq / centre) samples, centre = sqrt(lo hi),
+    at most `max_level` (`nxr::select::timeLevelOfBand`). ValueError for a band that is not 0 < lo <= hi, sfreq <= 0 or cycles <= 0."""
+    return _core.select_timeLevelOfBand(float(lo_hz), float(hi_hz), float(sfreq), float(cycles), None if max_level is None else int(max_level))
 
 
 def subjectTree(vertices, faces, depth: int = -1) -> dict:

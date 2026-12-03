@@ -196,13 +196,51 @@ Json import_subject(const ImportSubjectRequest& rq, const Progress& progress) {
   return result;
 }
 
-Json run_group(const fs::path& dataset, const GroupRunRequest& rq, const Progress& progress) {
-  if (rq.subjects.empty()) refuse("a group run states its subjects (a list of names): there is no default group");
+Json run_group(const fs::path& dataset, const GroupRunRequest& request, const Progress& progress) {
+  GroupRunRequest rq = request;
+  if (rq.subjects.empty() && !rq.where) refuse("a group run states its subjects (a list of names, a stored group's name, or a filter `where`): there is no default group");
+  if (!rq.subjects.empty() && rq.where) refuse("a group run's subjects are a list (or a stored group) or a filter `where`, not both");
   if (!rq.parameters.is_object()) refuse("the parameters are a set of names and values");
   const auto t0 = std::chrono::steady_clock::now();
   const Progress say = progress ? progress : Progress([](const Json&) {});
   const g::Definition d = g::load(rq.pipeline);
   if (d.scope != "group") refuse(d.name + " is not a group definition (scope " + d.scope + "): `run` takes it on one subject");
+  // HOW THE MEMBERS ARE CHOSEN: a filter resolves to its list now (stored as that list; a later run of the filter is a new group), one name that is no subject but a group stored in the
+  // template is its members in order; otherwise the list as given
+  Json chosen = Json{{"how", "subjects"}};
+  if (rq.where) {
+    if (!is_catalogue_dataset(dataset)) refuse("a filter (where) chooses among a catalogue's subjects; " + dataset.string() + " is a one-database dataset");
+    SubjectSelection sel;
+    sel.where = rq.where;
+    const SelectedSubjects picked = select_subjects(dataset, sel);
+    if (picked.members.empty()) refuse("the filter " + *rq.where + " chooses no subject");
+    for (const auto& m : picked.members) rq.subjects.push_back(m.name);
+    chosen = Json{{"how", "where"}, {"where", picked.filter_text}, {"filter_language_version", picked.filter_language_version}};
+  } else if (rq.subjects.size() == 1) {
+    const std::string one = rq.subjects.front();
+    bool is_subject = false;
+    std::string tpl_name;
+    if (is_catalogue_dataset(dataset)) {
+      const Catalogue cat = Catalogue::open(dataset);
+      is_subject = cat.find(one).has_value();
+      tpl_name = nxr::io::dataset_template(dataset).name;
+    }
+    if (!is_subject) {
+      task::Lease lease = task::open_reader(dataset.string(), is_catalogue_dataset(dataset) ? std::optional<std::string>(tpl_name) : std::nullopt);
+      DatasetWriter& ds = *lease;
+      if (tpl_name.empty()) { const auto tpl = ds.template_(); if (tpl) tpl_name = text(*tpl, "name"); }
+      if (!tpl_name.empty()) {
+        SubjectWriter tsub = SubjectWriter::open(ds, tpl_name);
+        if (const auto members = task::Subject::of(tsub).group_members(one)) {
+          rq.subjects = *members;
+          chosen = Json{{"how", "group"}, {"group", one}};
+        }
+      }
+    }
+  }
+  if (rq.parameters.contains("where") && !d.parameters.contains("where")) rq.parameters.erase("where");
+  if (rq.where && d.parameters.contains("where")) rq.parameters["where"] = *rq.where;
+  if (d.parameters.contains("subjects")) rq.parameters["subjects"] = rq.subjects;
   OpenSubjectOptions oo;
   oo.created_by = stamp();
   // the members are opened to be read, the dataset's template to be written (format 56: the template holds the cohort); a catalogue dataset: each member's package and
@@ -223,8 +261,8 @@ Json run_group(const fs::path& dataset, const GroupRunRequest& rq, const Progres
       if (e->kind != "subject") refuse(name + " is a " + e->kind + ", not a subject: a cohort holds subjects only");
       writers.push_back(std::make_unique<DatasetWriter>(open_for(dataset, name, false)));
       subjects.push_back(std::make_unique<SubjectWriter>(SubjectWriter::open(*writers.back(), name)));
-      // the member as the run reads it: its package's own content hash (a compute does not register a package again, so the catalogue's may lag)
-      members.push_back(g::GroupMember{name, writers.back().get(), subjects.back().get(), e->subject_id, nxr::io::SubjectPackage::open(cat.package_path(*e)).record().content_hash});
+      // the member as the run reads it: its package's own state (PackageRecord::state: a compute does not register a package again, so the catalogue's may lag)
+      members.push_back(g::GroupMember{name, writers.back().get(), subjects.back().get(), e->subject_id, nxr::io::SubjectPackage::open(cat.package_path(*e)).record().state()});
     }
   } else {
     writers.push_back(std::make_unique<DatasetWriter>(open_for(dataset, rq.subjects.front(), true)));
@@ -244,7 +282,7 @@ Json run_group(const fs::path& dataset, const GroupRunRequest& rq, const Progres
   o.preset = rq.preset;
   Json runs = Json::array(), stored = Json::array();
   bool all_hit = true;
-  for (const Json& r : g::run_group(*group_ds, group_sub, members, d, rq.parameters, o, rq.dry_run, say)) {
+  for (const Json& r : g::run_group(*group_ds, group_sub, members, d, rq.parameters, o, rq.dry_run, say, chosen)) {
     const bool hit = r.value("hit", false);
     all_hit = all_hit && hit;
     runs.push_back(Json{{"cache", rq.dry_run ? "planned" : hit ? "hit" : "computed"}, {"info", r}});
@@ -384,7 +422,35 @@ MeasurementValues measure_itself(SubjectWriter& sub, const task::Subject& ts, co
 }
 }  // namespace
 
+static Json measurement_query_once(const fs::path& dataset, const std::string& subject, const MeasurementQuery& q);
+
+// io's SQL query reads a value a row; since values are arrays (2026-11-29: arrays are files, the database is rows) a measure stored as an array holds no such rows,
+// so an unfiltered io query that finds none is answered by the array read (compute's), given back in io's form: a row (code, value) a member, or a rolled-up tile
 Json measurement_query(const fs::path& dataset, const std::string& subject, const MeasurementQuery& q) {
+  Json out = measurement_query_once(dataset, subject, q);
+  const bool filtered = q.min_value || q.max_value || q.limit > 0 || !q.order.empty();
+  if (q.where != "io" || filtered || !out.contains("rows") || !out["rows"].empty()) return out;
+  MeasurementQuery c = q;
+  c.where = "compute";
+  Json r;
+  try { r = measurement_query_once(dataset, subject, c); } catch (const Error& e) { if (e.code() != code::no_such_row) throw; return out; }
+  if (!(r.contains("rows") && r["rows"].is_array()) && r.contains("values") && r["values"]["shape"].size() == 2 && r["values"]["shape"][0] == 1) {   // (compute's `rows` is a count)
+    Json rows = Json::array();
+    const Json& data = r["values"]["data"];
+    for (std::size_t k = 0; k < data.size(); ++k) rows.push_back(Json{{"code", static_cast<std::int64_t>(k)}, {"value", data[k]}});
+    r["rows"] = rows;
+  }
+  if (r.contains("rows") && r["rows"].is_array()) {                       // io's form: a member without a finite value has no row (as a NaN wrote none)
+    Json kept = Json::array();
+    for (const auto& row : r["rows"]) if (row.contains("value") && row["value"].is_number() && std::isfinite(row["value"].get<double>())) kept.push_back(row);
+    r["rows"] = kept;
+  }
+  r["where"] = "io";
+  r["read"] = "the measure's array (no value rows: values are arrays)";
+  return r;
+}
+
+static Json measurement_query_once(const fs::path& dataset, const std::string& subject, const MeasurementQuery& q) {
   if (q.where != "io" && q.where != "compute") refuse("measurement query: where is io (the SQL query) or compute (in memory)");
   if (q.selection.empty() || q.measure.empty()) refuse("measurement query: name the selection and the measure");
   task::Lease lease = task::open_reader(dataset.string(), subject);
@@ -451,7 +517,14 @@ Json measurement_query(const fs::path& dataset, const std::string& subject, cons
   {
     bool has_ingredients = !(q.of_statistic || q.rows_on);
     if (has_ingredients) {
-      try { (void)measurement_ingredients_of(sub, sel->id, field_id.empty() ? std::nullopt : std::optional<std::string>(field_id), q.measure); }
+      try {
+        const Json fine = measurement_ingredients_of(sub, sel->id, field_id.empty() ? std::nullopt : std::optional<std::string>(field_id), q.measure);
+        // a stored measure whose own ingredient the selection does not hold (a group's merged values: a mean stored beside a count) is read as stored, not derived from what is there
+        if (const auto* spec = nxr::measurement::Registry::standard().find(q.measure); spec && spec->derived_from.empty() && !spec->ingredient.empty()) {
+          const std::string key = spec->ingredient == "sum_square" ? "sum_sq" : spec->ingredient;
+          if (!fine["ingredients"].contains(key)) has_ingredients = false;
+        }
+      }
       catch (const Error& e) { if (e.code() != code::no_such_row) throw; has_ingredients = false; }
     }
     if (!has_ingredients) {
@@ -654,24 +727,15 @@ void collect_keys(const Store& store, const std::string& key, const std::string&
   for (const auto& k : store.list(key).prefixes) collect_keys(store, join_key(key, k), name.empty() ? k : name + "/" + k, out);
 }
 
-std::string size_text(double bytes) {
-  char t[64];
-  if (bytes >= 1e9) std::snprintf(t, sizeof t, "%.0f bytes (%.2f GB)", bytes, bytes / 1e9);
-  else if (bytes >= 1e6) std::snprintf(t, sizeof t, "%.0f bytes (%.1f MB)", bytes, bytes / 1e6);
-  else std::snprintf(t, sizeof t, "%.0f bytes", bytes);
-  return t;
-}
 std::string dims_text(const std::vector<std::int64_t>& shape) {
   std::string t;
   for (const auto d : shape) t += (t.empty() ? "" : " x ") + std::to_string(d);
   return "[" + t + "]";
 }
 
-// THE PART OF A NODE A READ GIVES, AND ITS BUDGET: `region` is [start, stop) per leading axis of each array (a stop past an array's extent is cut to it); before any array is read, the
-// bytes of every array the read gives are added up, and a read above `budget` is refused, naming its size and the region that would fit. `regions` records what each array read.
+// THE PART OF A NODE A READ GIVES: `region` is [start, stop) per leading axis of each array (a stop past an array's extent is cut to it). `regions` records what each array read.
 struct Window {
   std::vector<std::array<std::int64_t, 2>> region;
-  double budget = 1e9;
   std::string node;
   Json regions = Json::object();
 
@@ -697,44 +761,20 @@ struct Window {
     for (std::size_t d = 0; d < lo.size(); ++d) r.push_back(Json::array({lo[d], hi[d]}));
     regions[name] = r;
   }
-  // refused when `bytes` (the read's arrays, `what` each) is above the budget; `row_bytes`: the bytes of one index of the first axis of the largest array (for the region suggested)
-  void need(double bytes, const std::string& what, double row_bytes, bool regions_apply = true) const {
-    if (bytes <= budget) return;
-    std::string msg = "'" + node + "' as asked is " + size_text(bytes) + " (" + what + "), above the read's budget of " + size_text(budget) + ": nothing was read; ";
-    if (regions_apply && row_bytes > 0) {
-      const auto fit = static_cast<std::int64_t>(std::floor(budget / row_bytes));
-      msg += "read a part with --region START:STOP (along the first axis, e.g. --region 0:" + std::to_string(std::max<std::int64_t>(fit, 1)) + "), or raise --budget";
-    } else {
-      msg += "raise --budget";
-    }
-    throw task::Refused(msg);
-  }
 };
 
-// The arrays at `keys`, each read over the window's region, after their total size is checked against its budget (nothing is read when it is above)
+// The arrays at `keys`, each read over the window's region
 void read_keys(const Store& store, const std::vector<std::pair<std::string, std::string>>& keys, Window& w, std::vector<StoredArray>& out) {
   struct Part { const ArrayReader* a; std::string name; std::vector<std::int64_t> lo, hi; };
   std::vector<ArrayReader> readers;
   readers.reserve(keys.size());
   for (const auto& k : keys) readers.push_back(ArrayReader::open(store, k.first));
   std::vector<Part> parts;
-  double total = 0, row = 0, largest = -1;
-  std::string what;
   for (std::size_t i = 0; i < keys.size(); ++i) {
     const ArrayReader& a = readers[i];
     auto [lo, hi] = w.part(keys[i].second, a.shape());
-    double n = static_cast<double>(a.itemsize());
-    for (std::size_t d = 0; d < lo.size(); ++d) n *= static_cast<double>(hi[d] - lo[d]);
-    total += n;
-    what += (what.empty() ? "" : ", ") + (keys[i].second.empty() ? std::string("values") : keys[i].second) + " " + dims_text(a.shape()) + " " + dtype_to_string(a.dtype());
-    if (n > largest) {
-      largest = n;
-      row = static_cast<double>(a.itemsize());
-      for (std::size_t d = 1; d < a.shape().size(); ++d) row *= static_cast<double>(a.shape()[d]);
-    }
     parts.push_back(Part{&a, keys[i].second, lo, hi});
   }
-  w.need(total, what, row);
   for (const Part& p : parts) {
     StoredArray s;
     s.name = p.name;
@@ -748,10 +788,8 @@ void read_keys(const Store& store, const std::vector<std::pair<std::string, std:
   }
 }
 
-// An array the read made (a selection's spans, a labelling's codes, a measurement table): the window's region of it along its one axis, then the budget
+// An array the read made (a selection's spans, a labelling's codes, a measurement table): the window's region of it along its one axis
 void window_made(std::vector<StoredArray>& arrays, Window& w) {
-  double total = 0;
-  std::string what;
   for (auto& a : arrays) {
     auto [lo, hi] = w.part(a.name, a.shape);
     if (!w.region.empty() && a.shape.size() == 1) {
@@ -763,10 +801,7 @@ void window_made(std::vector<StoredArray>& arrays, Window& w) {
     } else if (!w.region.empty()) {
       throw task::Refused("--region: '" + w.node + "' " + a.name + " is " + dims_text(a.shape) + ", read whole");
     }
-    total += static_cast<double>(a.bytes.size());
-    what += (what.empty() ? "" : ", ") + a.name + " " + dims_text(a.shape) + " " + a.dtype;
   }
-  w.need(total, what, 0, false);
 }
 
 StoredArray doubles(const std::string& name, const std::vector<double>& v) {
@@ -798,10 +833,8 @@ Json dictionary_json(const std::vector<task::DictionaryLevel>& levels) {
 Window window_of(const ReadRequest& rq, const std::string& node) {
   Window w;
   w.region = rq.region;
-  w.budget = rq.budget;
   w.node = node;
   w.check_region();
-  if (!(w.budget > 0)) throw task::Refused("--budget is the bytes a read may hold, above 0");
   return w;
 }
 
@@ -851,16 +884,6 @@ Stored read_series(SubjectWriter& sub, const task::Subject& ts, const task::Node
     return out;
   }
   const bool single = dtype == "float32";
-  {   // the budget, before the array is made: the samples asked of the rows asked
-    const double bytes = static_cast<double>(rows) * static_cast<double>(width) * static_cast<double>(comps) * (single ? 4.0 : 8.0);
-    if (bytes > rq.budget) {
-      const double per_second = static_cast<double>(rows) * static_cast<double>(comps) * (single ? 4.0 : 8.0) * v.rate;
-      char fit[64];
-      std::snprintf(fit, sizeof fit, "%.3g", per_second > 0 ? rq.budget / per_second : 0.0);
-      throw task::Refused("'" + n.name + "' as asked is " + size_text(bytes) + " (" + std::to_string(rows) + " rows x " + std::to_string(width) + " samples, " + dtype + "), above the read's budget of " +
-                          size_text(rq.budget) + ": nothing was read; read a shorter time range (at most " + fit + " s of these rows), fewer --rows, or raise --budget");
-    }
-  }
   StoredArray a;
   a.name = "values";
   a.dtype = dtype;
@@ -1043,6 +1066,7 @@ Stored read(const fs::path& dataset, const std::string& subject, const std::stri
         std::vector<double> code_v;
         for (std::int64_t m = 0; m < mv->members; ++m) code_v.push_back(static_cast<double>(m));
         out.arrays = {doubles("code", code_v), std::move(values)};
+        if (mv->rows == 1) out.arrays.push_back(doubles("value", std::vector<double>(mv->values.begin(), mv->values.end())));   // one value a member: the `value` a row-stored one reads as
         out.meta = Json{{"class", "measurements"}, {"name", name}, {"selection", sel->id}, {"measure", *measure}, {"array_backed", true}, {"members", mv->members},
                         {"values_a_member", mv->rows}, {"unit", mv->unit ? Json(*mv->unit) : Json()}};
         if (stat_id) out.meta["of_statistic"] = stat_name ? Json(*stat_name) : Json(*stat_id);   // the key it was read by
@@ -1087,6 +1111,7 @@ Stored read(const fs::path& dataset, const std::string& subject, const std::stri
       out.arrays.push_back(std::move(a));
     }
     out.meta = Json{{"class", "statistic"}, {"name", st->name}, {"id", st->id}, {"measure", st->row.value("measure", "")}, {"method", st->row.value("method", "")}, {"unit", st->unit ? Json(*st->unit) : Json()},
+                    {"value_type", st->row.contains("value_type") && st->row["value_type"].is_string() ? st->row["value_type"] : Json("scalar")},   // complex: the values' last axis is [re, im]
                     {"axes", s.axes}, {"components", s.components}, {"span", s.span}, {"options", s.options}, {"producer", s.producer}, {"scaling", s.scaling}};
     if (!rq.region.empty()) out.meta["regions"] = w.regions;
     return out;
@@ -1163,6 +1188,15 @@ Stored read(const fs::path& dataset, const std::string& subject, const std::stri
       out.meta["type"] = n->type ? Json(*n->type) : Json();
       out.meta["manifold"] = manifold_name(n->manifold_id);
       if (n->dictionary_id) out.meta["dictionary"] = dictionary_json(ts.dictionary_entries(*n->dictionary_id));
+      // A SET PER ELEMENT: `values` are the elements' MEMBER NUMBERS (dense, a member's identity), not codes; each member's label (a code of the dictionary) is the
+      // array beside it (`P.labels`, absent when member i is labelled i). Both are handed over, so a reader decodes an element as dictionary[codes[e]] without
+      // assuming member i is labelled i (a renumbered vocabulary, issue #309, keeps the member numbers and changes the labels).
+      const bool grid = n->params.is_object() && n->params.contains("grid");
+      if (n->type == std::optional<std::string>("set") && n->array_path && !grid && rq.region.empty()) {
+        const auto members = ts.element_members(n->id);
+        out.arrays.push_back(int64s("labels", members.member_codes));
+        out.arrays.push_back(int64s("codes", members.element_labels()));
+      }
     }
     if (!rq.region.empty()) out.meta["regions"] = w.regions;
     return out;
@@ -1186,7 +1220,6 @@ CommandResult read_class(const std::string& cls, const ReadNodeRequest& r) {
   ReadRequest rq;
   rq.cls = cls;
   rq.region = r.region;
-  rq.budget = r.budget;
   const bool series = r.from || r.to || r.all || !r.rows.empty() || r.projectors != "active" || r.shape_only || r.projection_only;
   if (cls == "field") {
     rq.from = r.from;

@@ -237,7 +237,8 @@ Blocks Execution::block(const Blocks& in, const Place& at) {
       Blocks sub = cut(set, o, w, Axis::samples);
       std::vector<std::uint8_t> g;
       if (at.good && !at.good->empty()) g.assign(at.good->begin() + o, at.good->begin() + o + w);
-      const Place place{at.first + o, w, &g};
+      Place place{at.first + o, w, &g};
+      place.origin = at.origin; place.end = at.end;                     // the span's ends travel with the sub-block (an accumulate node sizes its whole run by them)
       for (std::size_t li = whole; li < c.loop.size(); ++li) run_step(li, sub, place);
       harvest(sub, true);
     }
@@ -268,7 +269,7 @@ Arrays Execution::finish() {
     if (checked_.values.at(name).streamed()) continue;
     const auto a = data_.find(name);
     if (a == data_.end()) refuse("output '" + name + "' was not made");
-    out[name] = a->second;
+    out[name] = std::move(a->second);                                   // MOVED, not copied: the run is finished (a whole night's chunk FFT is 22 GB; a copy doubled the peak)
   }
   return out;
 }

@@ -49,8 +49,14 @@ struct PackageRecord {
   Json release;                // a released template or registration: {name, edition, version, released_by, released_utc, program, ...}; null while it is being made. A released package is FROZEN: no writer opens it
   Json description;            // a registration package: {method, warnings} (what it is and what it cannot resolve); null otherwise
   Json template_reference;     // a REGISTRATION package only: {from, to}, the two templates it links; null for a subject and a template (format 56: a subject names no template)
-  std::string content_hash;    // empty until a writer has closed the package
+  std::string content_hash;    // the content hash as of `hashed_generation` (empty: never hashed); computed only on request (verify --rehash, release, copy), never at a close
   std::string hashed_utc;      // when it was computed
+  std::int64_t generation = 0;         // bumped by every writer's close that wrote: the package's change count
+  std::int64_t hashed_generation = 0;  // the generation `content_hash` was computed at
+  // the content hash describes the package as it is now (no writer has written since it was computed)
+  bool hash_current() const { return !content_hash.empty() && hashed_generation == generation; }
+  // THE PACKAGE'S STATE, what the catalogue compares to tell whether a package changed: its content hash while current, else that hash and the change count. Cheap: no hashing
+  std::string state() const { return hash_current() ? content_hash : (content_hash.empty() ? std::string("unhashed") : content_hash) + "+" + std::to_string(generation - hashed_generation) + "@" + std::to_string(generation); }
   Json to_json() const;
   static PackageRecord from_json(const Json& j);
 };
@@ -148,7 +154,7 @@ void create_package_tables(Database& db);
 std::string package_content_hash(const Database& db);
 PackageRecord read_package_record(const Database& db);
 void write_package_record(Database& db, const PackageRecord& record);
-// Recompute the record's hash and write it when the package's state differs from the recorded one; true when it wrote.
+// Recompute the record's hash (as of its generation) and write it; true when the hash changed. The cost of the full hash: only on request.
 bool refresh_package_record(Database& db);
 // Replace key_digest by the digests of the keys the store holds now (a package built by something that did not digest as it wrote: the migration).
 void rebuild_key_digests(Database& db, const Store& keys);
@@ -163,5 +169,11 @@ struct IdClash {
 // Every id of a table keyed by `id` found in two of the packages, except the home dataset and datastore rows (shared by the packages of one dataset by design) and
 // the rows a package lists in anchor_row (another package's own ids by design). Each package is opened read-only; an unknown version is refused.
 std::vector<IdClash> find_id_clashes(const std::vector<std::filesystem::path>& packages);
+// The ids find_id_clashes compares, of ONE package: (table, id, shared key), the shared key a shared vocabulary row's (scope, name) and empty otherwise.
+// Registration keeps them in the catalogue (row_owner), so a new member is checked by an indexed lookup of its own ids and no other member is opened.
+struct PackageRowId {
+  std::string table, id, shared_key;
+};
+std::vector<PackageRowId> package_row_ids(const Database& db);
 
 }  // namespace nxr::io

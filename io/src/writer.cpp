@@ -4,6 +4,7 @@
 #include "nxr/io/catalogue.h"
 
 #include <algorithm>
+#include <set>
 #include <cmath>
 #include <fstream>
 #include <map>
@@ -326,6 +327,10 @@ DatasetWriter open_writer(const fs::path& folder_in, const OpenOptions& opt) {
   }
   if (do_recover) {
     try {
+      // recovery asks for the rows not complete: these partial indexes hold only them (normally none), so it reads no table (a subject package has them already)
+      for (const char* table : kStatusTables)
+        if (has_table(*db, table))
+          db->execute(std::string("CREATE INDEX IF NOT EXISTS ") + table + "_incomplete ON " + table + " (status) WHERE status <> 'complete'");
       DatastoreStore store(root);
       store.set_small_files(text(*ds, "path"), store_format_number(*db) >= 52);
       recover(*db, store);
@@ -431,20 +436,39 @@ void remove_node(Database& db, Store& datastore, const std::string& table, const
     // decided by deleting inside a transaction that is rolled back (the cascade says which rows go), so the bytes go BEFORE the row.
     // A node with no path of its own (a source estimate, a joint Selection) frees the arrays its rows name (measurement rows' array_path).
     const std::string sid = text(*row, "subject_id");
-    const auto before = named_paths(db, sid);
-    std::vector<std::pair<std::string, std::string>> after;
-    try {
-      db.tx([&] {
-        delete_row(db, table, id);
-        after = named_paths(db, sid);
-        throw RollbackOnly{};
-      });
-    } catch (const RollbackOnly&) {}
-    PrefixStore store(datastore, store_path_of(db, sid));
-    for (const auto& [p, by] : before) {
-      if (named_overlapping(after, p)) continue;
-      (void)by;
-      remove_store_path(store, p);
+    if (has_path_refs(db)) {
+      // a subject package: the paths the delete frees are the namings it removes (path_ref) that nothing remaining overlaps, all by indexed lookups;
+      // decided inside a transaction that is rolled back, so the bytes go BEFORE the row
+      std::vector<std::string> freed;
+      try {
+        db.tx([&] {
+          freed = freed_paths(db, sid, [&] { delete_row(db, table, id); });
+          throw RollbackOnly{};
+        });
+      } catch (const RollbackOnly&) {}
+      PrefixStore store(datastore, store_path_of(db, sid));
+      for (const auto& p : freed) remove_store_path(store, p);
+    } else {
+      // ONE walk of the subject's namings; after the delete (rolled back) each naming row is looked up by its id (one indexed lookup each), never a
+      // second walk of the subject. A path is freed when no naming row of it remains and no remaining naming overlaps it (the few freed ones only).
+      const std::vector<Naming> before = namings(db, sid);
+      std::vector<bool> stays(before.size(), false);
+      try {
+        db.tx([&] {
+          delete_row(db, table, id);
+          for (std::size_t i = 0; i < before.size(); ++i) stays[i] = still_names(db, before[i]);
+          throw RollbackOnly{};
+        });
+      } catch (const RollbackOnly&) {}
+      PrefixStore store(datastore, store_path_of(db, sid));
+      std::vector<std::pair<std::string, std::string>> remaining;
+      std::set<std::string> still, freed_seen;
+      for (std::size_t i = 0; i < before.size(); ++i)
+        if (stays[i] && still.insert(fold_path(before[i].path)).second) remaining.push_back({before[i].path, before[i].table + " " + before[i].id});
+      for (const auto& n : before) {
+        if (still.count(fold_path(n.path)) || !freed_seen.insert(fold_path(n.path)).second || named_overlapping(remaining, n.path)) continue;
+        remove_store_path(store, n.path);
+      }
     }
   }
   db.tx([&] {

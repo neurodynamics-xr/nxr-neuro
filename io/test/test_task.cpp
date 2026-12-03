@@ -5,6 +5,7 @@
 
 #include "check.h"
 #include "nxr/io/array_writer.h"
+#include "nxr/io/layout.h"
 #include "nxr/io/task/task.h"
 #include "nxr/io/subject_package.h"
 #include "nxr/io/testing/probe.h"
@@ -295,6 +296,34 @@ int main() {
   CHECK(s.fields_on_axis(mid, 1).empty());
   CHECK(!s.map_slice("a"));
   CHECK_EQ(code_of([&] { s.commit([] {}); }), std::string(code::not_writable));   // a package opened for reading cannot commit
+  // THE TEMPLATE'S SUBJECTS: a points manifold with no geometry in the `subject` folder, its names dictionary; new subjects APPENDED (codes never change), a name again its own code
+  {
+    DatasetWriter w = create_package(root / "T.nxr.zarr", "T", opt);
+    SubjectWriter sub = SubjectWriter::open(w, "T");
+    const Subject t = Subject::of(sub);
+    Unit::SubjectCodes first, second;
+    {
+      Unit u = t.unit(By{"unit test", Json::object()});
+      first = u.subjects({{"S2", "id-2"}, {"S1", "id-1"}});
+      u.commit();
+    }
+    CHECK_EQ(first.codes, std::vector<std::int64_t>({0, 1}));
+    CHECK_EQ(first.appended, static_cast<std::int64_t>(2));
+    {
+      Unit u = t.unit(By{"unit test", Json::object()});
+      second = u.subjects({{"S3", "id-3"}, {"S2", "id-2"}, {"S3", "id-3"}});
+      u.commit();
+    }
+    CHECK_EQ(second.manifold_id, first.manifold_id);
+    CHECK_EQ(second.codes, std::vector<std::int64_t>({2, 0, 2}));            // S3 appended once, at the end; S2 keeps its code
+    CHECK_EQ(second.appended, static_cast<std::int64_t>(1));
+    const auto m = t.by_id(Cls::manifold, first.manifold_id);
+    CHECK(m && m->n_vertices && *m->n_vertices == 3);
+    CHECK(m && m->path && *m->path == "subject/subjects");
+    CHECK_EQ(t.element_names(first.manifold_id), std::vector<std::string>({"S2", "S1", "S3"}));
+    CHECK_EQ(folder_of(sub.db(), first.manifold_id), std::string("subject"));
+    CHECK(!t.group_members("nobody"));
+  }
   fs::remove_all(root);
   return nxrtest::finish("task");
 }

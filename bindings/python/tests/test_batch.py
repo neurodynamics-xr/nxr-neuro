@@ -21,7 +21,7 @@ def entry_hash(ds, name):
 
 
 def package_hash(ds, name):
-    return nn.show.package(package=str(ds / f"{name}.nxr.zarr"))["record"]["content_hash"]
+    return nn.show.package(package=str(ds / f"{name}.nxr.zarr"))["state"]
 
 
 @pytest.fixture

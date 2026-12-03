@@ -5,7 +5,7 @@
 //         Cartesian component, no orientation assumed) --[signal.source_mode_operator]--> option A (columns: the sensor surface's field coordinates, composed with their synthesis
 //         back to the channels) or option B (columns: the channels), the kernel's rows selected onto the cortex in the same columns (for the complement band), and the serving
 //         operator of the chunk spectra in those columns (option A: the sensor surface's; option B: the identity on the kernel's channels).
-// chunks: the sensor chain's signal.overlapped_spectrum and signal.chunk_spectra, unchanged.
+// chunks: the sensor chain's signal.linear_map, signal.rfft (with its overlap) and signal.chunk_spectra, unchanged.
 // after:  chunk spectra + cortex eigenvectors + the operator + the frequency weighting + the cortical eigenvalue bands --[signal.cortical_flow]--> per frequency member the whole
 //         field's and every band pair's power, phase current per edge and per vertex, flow coefficients on the cortex's stored edge rows, potential and stream, and the remainder of
 //         the flow beyond the kept modes split by sparse Poisson solves; --[signal.cortical_time_cells]--> the same sums per time cell; the sensor chain's
@@ -24,6 +24,7 @@
 #include <Eigen/Eigenvalues>
 
 #include "chunk_spectra_readers.h"
+#include "nxr/core/parallel.h"
 #include "nxr/graph/node.h"
 #include "flow_measures.h"
 #include "nxr/pipelines/form_steps.h"
@@ -125,7 +126,7 @@ ng::NodeSpec source_mode_operator() {
               {"sensor_package", "option A: the sensor surface's Hodge-Dirac package (its vertex mass: the coordinates' synthesis back to the channels)", true}};
   n.outputs = {{"operator", "the cortex mode operator [3 K_c x columns]: option A (columns the sensor field coordinates) = the cortex operator times the coordinates' synthesis back to the channels; option B (columns the channels) = the cortex operator", false},
                {"kernel_columns", "the kernel's rows selected onto the cortex package's vertices, in the same columns [3 V x columns] (vertex-major): the readout of the whole field and of the complement band", false},
-               {"serving", "the operator from the recording's channels to the columns, for signal.overlapped_spectrum: option A the sensor serving operator, option B the identity on the kernel's channels", false}};
+               {"serving", "the operator from the recording's channels to the columns, for signal.linear_map before signal.rfft: option A the sensor serving operator, option B the identity on the kernel's channels", false}};
   n.parameters = {{"columns", Json(), "sensor_coordinates (option A: the operator acts on the served sensor field coordinates) | channels (option B: it acts on the channels) (no default)", "-",
                    {"sensor_coordinates", "channels"}, false}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64, "made in double, once a run, from the operators handed over (a change of coordinates, composed once)");
@@ -361,8 +362,8 @@ ng::NodeSpec cortical_flow() {
     ng::Array pv = measured(V, A * pairs, kVertexMeasureCount), pe = measured(E, A * pairs, 1), pm = measured(M + 2, A * pairs, 1);
     double remainderEnergy = 0, flowEnergy = 0;
     // the readings of one frequency member's columns (whole field: one column; pairs: Q² columns), stored at their cells
-    auto store = [&](ng::Array& vertices, ng::Array& edges, ng::Array& modes, Eigen::Index cells, const std::vector<Eigen::Index>& cellOf, const nxr::signal::PairFlow& f) {
-      const nxr::signal::FlowSplit split = nxr::signal::flowSplit(cx, m, f.pairImaginary, &splitter);        // the stored edge rows, then the remainder beyond the kept modes
+    auto store = [&](ng::Array& vertices, ng::Array& edges, ng::Array& modes, Eigen::Index cells, const std::vector<Eigen::Index>& cellOf, const nxr::signal::PairFlow& f,
+                     const nxr::signal::FlowSplit& split) {
       for (Eigen::Index j = 0; j < f.pairImaginary.cols(); ++j) {
         const Eigen::Index cell = cellOf[static_cast<std::size_t>(j)];
         flowEnergy += split.flowEnergy(j); remainderEnergy += split.remainderEnergy(j);
@@ -379,17 +380,36 @@ ng::NodeSpec cortical_flow() {
       }
     };
     const std::vector<Eigen::MatrixXd> whole(pr.readouts.begin(), pr.readouts.begin() + 1), bands(pr.readouts.begin() + 1, pr.readouts.end());
+    // THE FREQUENCY MEMBERS ARE INDEPENDENT: each member's readings (the heavy part: the readouts and the split's solves) are made on a worker (nxr::core: the process's threads),
+    // and stored on this thread in the members' order, so the energies are summed in the serial order and the result is bit-identical for any thread count
+    struct Member { Eigen::Index columns = 0, rows = 0; bool made = false; nxr::signal::PairFlow whole, pairs; nxr::signal::FlowSplit wholeSplit, pairsSplit; };
+    const int threads = nxr::core::processThreads();
+    std::vector<Member> slot(static_cast<std::size_t>(nxr::core::slots(threads)));
     Json members = Json::array();
-    for (Eigen::Index a = 0; a < A; ++a) {
+    nxr::core::orderedPieces(A, threads, [&](std::int64_t a, int sl) {
+      Member& mb = slot[static_cast<std::size_t>(sl)];
+      mb = Member();
       const Eigen::MatrixXcd Y = readers::weighted_columns(s, pr.frequency.row(a));
-      members.push_back(Json{{"member", a}, {"columns", Y.cols()}, {"order", 2 * Y.cols() < Y.rows() ? "factored" : "dense"}});
-      if (Y.cols() == 0) continue;
-      store(wv, we, wm, A, {a}, nxr::signal::pairFlow(Y, whole, 3, cx.edges, &sharpWeights));
-      if (Q == 0) continue;
-      std::vector<Eigen::Index> cells;
-      for (Eigen::Index pq = 0; pq < pairs; ++pq) cells.push_back(a + A * pq);
-      store(pv, pe, pm, A * pairs, cells, nxr::signal::pairFlow(Y, bands, 3, cx.edges, &sharpWeights));
-    }
+      mb.columns = Y.cols(); mb.rows = Y.rows();
+      if (Y.cols() == 0) return;
+      mb.made = true;
+      mb.whole = nxr::signal::pairFlow(Y, whole, 3, cx.edges, &sharpWeights);
+      mb.wholeSplit = nxr::signal::flowSplit(cx, m, mb.whole.pairImaginary, &splitter);    // the stored edge rows, then the remainder beyond the kept modes
+      if (Q == 0) return;
+      mb.pairs = nxr::signal::pairFlow(Y, bands, 3, cx.edges, &sharpWeights);
+      mb.pairsSplit = nxr::signal::flowSplit(cx, m, mb.pairs.pairImaginary, &splitter);
+    }, [&](std::int64_t a, int sl) {
+      Member& mb = slot[static_cast<std::size_t>(sl)];
+      members.push_back(Json{{"member", a}, {"columns", mb.columns}, {"order", 2 * mb.columns < mb.rows ? "factored" : "dense"}});
+      if (!mb.made) return;
+      store(wv, we, wm, A, {static_cast<Eigen::Index>(a)}, mb.whole, mb.wholeSplit);
+      if (Q > 0) {
+        std::vector<Eigen::Index> cells;
+        for (Eigen::Index pq = 0; pq < pairs; ++pq) cells.push_back(a + A * pq);
+        store(pv, pe, pm, A * pairs, cells, mb.pairs, mb.pairsSplit);
+      }
+      mb = Member();                                                       // the member's readings freed once stored
+    });
     Json vertexMeasures = Json::array();
     for (const char* name : kVertexMeasures) vertexMeasures.push_back(Json{{"measure", name}});
     Json modeMeasures = Json::array({Json{{"measure", "flow_coefficient"}}});
@@ -495,27 +515,43 @@ ng::NodeSpec cortical_time_cells() {
     const double width = pr.p["cell_width"].get<double>();
     std::vector<int> own(static_cast<std::size_t>(A));
     for (Eigen::Index a = 0; a < A; ++a) own[static_cast<std::size_t>(a)] = readers::own_level(width, pr.standardDeviations[static_cast<std::size_t>(a)], g, kCells);
-    std::vector<std::vector<Eigen::MatrixXd>> wholeEdges, wholeVertices, edges, vertices;
+    // the groups in their stored order: the whole field's per atom, then the bands' per band and atom (the atom fastest)
     Json wholeGroups = Json::array(), groups = Json::array();
     for (Eigen::Index r = 0; r < R; ++r)
       for (Eigen::Index a = 0; a < A; ++a) {
-        readers::TileSums t = readers::tile_sums(s, pr.frequency.row(a), g, pr.readouts[static_cast<std::size_t>(r)], 3, cx.edges, &sharpWeights);
-        Eigen::MatrixXd x(V, g.tiles), y(V, g.tiles), z(V, g.tiles);
-        for (Eigen::Index v = 0; v < V; ++v) { x.row(v) = t.vertexCurrent.row(3 * v); y.row(v) = t.vertexCurrent.row(3 * v + 1); z.row(v) = t.vertexCurrent.row(3 * v + 2); }
         const int k = own[static_cast<std::size_t>(a)];
-        const Json group = Json{{"atom", a}, {"band", r - 1}, {"own_level", k}, {"own_samples", std::int64_t(1) << k}, {"own_seconds", static_cast<double>(std::int64_t(1) << k) / s.sfreq}};
-        (r == 0 ? wholeEdges : edges).push_back({std::move(t.pairImaginary)});
-        (r == 0 ? wholeVertices : vertices).push_back({std::move(x), std::move(y), std::move(z), std::move(t.power)});
-        (r == 0 ? wholeGroups : groups).push_back(group);
+        (r == 0 ? wholeGroups : groups).push_back(Json{{"atom", a}, {"band", r - 1}, {"own_level", k}, {"own_samples", std::int64_t(1) << k}, {"own_seconds", static_cast<double>(std::int64_t(1) << k) / s.sfreq}});
       }
     const Json producer = Json{{"grid", g.record()}, {"cell_width", width}, {"own_window", "a box of cell_width time standard deviations of the atom, snapped to the nearest dyadic level"}};
     const std::vector<std::string> vertexMeasures = {"vertex_phase_current_x", "vertex_phase_current_y", "vertex_phase_current_z", "power_sum"};
-    ng::Arrays out;
-    out["whole_edge_cells"] = readers::cells_measurement(wholeEdges, {"phase_current"}, g, wholeGroups, "the edges of the intrinsic complex", producer);
-    out["whole_vertex_cells"] = readers::cells_measurement(wholeVertices, vertexMeasures, g, wholeGroups, "the vertices of the cortex", producer);
+    // the outputs made first, in float32 as stored; each (readout, atom) writes its own group's places as soon as its sums are made, so no group's double sums outlive it
+    readers::CellsOut wholeEdgeCells = readers::cells_out(cx.nE, A, {"phase_current"}, g, wholeGroups, "the edges of the intrinsic complex", producer);
+    readers::CellsOut wholeVertexCells = readers::cells_out(V, A, vertexMeasures, g, wholeGroups, "the vertices of the cortex", producer);
+    readers::CellsOut edgeCells, vertexCells;
     if (Q > 0) {
-      out["edge_cells"] = readers::cells_measurement(edges, {"phase_current"}, g, groups, "the edges of the intrinsic complex", producer);
-      out["vertex_cells"] = readers::cells_measurement(vertices, vertexMeasures, g, groups, "the vertices of the cortex", producer);
+      edgeCells = readers::cells_out(cx.nE, A * Q, {"phase_current"}, g, groups, "the edges of the intrinsic complex", producer);
+      vertexCells = readers::cells_out(V, A * Q, vertexMeasures, g, groups, "the vertices of the cortex", producer);
+    }
+    // THE (readout, atom) PAIRS ARE INDEPENDENT: each on a worker (nxr::core: the process's threads, OMP_NUM_THREADS or the allocation), each computed exactly as the serial loop
+    // computes it and written to its own places, so the result is bit-identical for any thread count. At most one pair's double sums are held per worker
+    using Strided = Eigen::Map<const Eigen::MatrixXd, 0, Eigen::Stride<Eigen::Dynamic, Eigen::Dynamic>>;
+    nxr::core::orderedPieces(R * A, nxr::core::processThreads(), [&](std::int64_t i, int) {
+      const Eigen::Index r = i / A, a = i % A;
+      const readers::TileSums t = readers::tile_sums(s, pr.frequency.row(a), g, pr.readouts[static_cast<std::size_t>(r)], 3, cx.edges, &sharpWeights);
+      readers::CellsOut& ec = r == 0 ? wholeEdgeCells : edgeCells;
+      readers::CellsOut& vc = r == 0 ? wholeVertexCells : vertexCells;
+      const std::int64_t q = r == 0 ? a : (r - 1) * A + a;
+      ec.put(q, 0, t.pairImaginary);
+      for (int comp = 0; comp < 3; ++comp)                                // the rows 3 v + comp of the vertex current: component comp of each vertex
+        vc.put(q, comp, Strided(t.vertexCurrent.data() + comp, V, t.vertexCurrent.cols(), Eigen::Stride<Eigen::Dynamic, Eigen::Dynamic>(t.vertexCurrent.rows(), 3)));
+      vc.put(q, 3, t.power);
+    }, [](std::int64_t, int) {});
+    ng::Arrays out;
+    out["whole_edge_cells"] = std::move(wholeEdgeCells.array);
+    out["whole_vertex_cells"] = std::move(wholeVertexCells.array);
+    if (Q > 0) {
+      out["edge_cells"] = std::move(edgeCells.array);
+      out["vertex_cells"] = std::move(vertexCells.array);
     } else {
       ng::Array absent; absent.meta["absent"] = true;
       out["edge_cells"] = absent; out["vertex_cells"] = absent;

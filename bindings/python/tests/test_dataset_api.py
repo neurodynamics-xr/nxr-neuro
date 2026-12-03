@@ -155,7 +155,7 @@ def test_read_each_class(demo):
 
 
 def test_studio_gaps_through_the_face(demo, tmp_path):
-    """The options the Studio asked for, through Python: the author (`by`), the producer record in `read subject`, a region and a budget of `read <class>`, `list datasets`
+    """The options the Studio asked for, through Python: the author (`by`), the producer record in `read subject`, a region of `read <class>` (no limit on a read's size), `list datasets`
     of either form and of an empty folder (synthetic data only)."""
     nn.add.field(dataset=demo, subject="S1", name="w", manifold="sensors", values=np.arange(CHANNELS, dtype=np.float64), producer={"studio": {"layer": "L"}}, by="a person")
     w = next(f for f in nn.read.subject(dataset=demo, subject="S1", classes="fields")["fields"] if f["name"] == "w")
@@ -164,8 +164,7 @@ def test_studio_gaps_through_the_face(demo, tmp_path):
     assert nn.read.operator(dataset=demo, subject="S1", name="mix")["producer"]["studio"] == {"k": 1}
     part = nn.read.manifold(dataset=demo, subject="S1", name="sensors", region=["1:3"])
     assert part.arrays["positions"].shape == (2, 3) and part["regions"]["positions"] == [[1, 3], [0, 3]]
-    with pytest.raises(nn.InvalidArgumentError, match="budget"):
-        nn.read.field(dataset=demo, subject="S1", name="rest", all=True, budget=100)
+    assert nn.read.field(dataset=demo, subject="S1", name="rest", all=True).arrays["values"].size > 0   # a whole read, never refused for its size
     empty = tmp_path / "empty"
     empty.mkdir()
     assert nn.list.datasets(datastore=empty)["datasets"] == []

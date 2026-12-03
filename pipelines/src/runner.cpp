@@ -7,6 +7,7 @@
 #include "nxr/pipelines/runner.h"
 
 #include "nxr/bst/projectors.h"
+#include "nxr/pipelines/group_template.h"
 #include "nxr/pipelines/input.h"
 #include "nxr/bst/session.h"
 
@@ -22,6 +23,7 @@
 #include <sstream>
 
 #include "nxr/io/array_reader.h"
+#include "nxr/signal/fourier.h"
 #include "nxr/io/chunk_loop.h"
 #include "nxr/io/hash.h"
 #include "nxr/io/subject_api.h"
@@ -114,6 +116,10 @@ std::string Plan::text(const nxr::io::Database& db) const {
   return L.str();
 }
 
+namespace {
+std::optional<std::string> not_stored_matched(const Plan& P, const Json& spec);   // (below): why an output is not this run's to store
+}  // namespace
+
 Plan plan(const Definition& d, const Values& found, const Json& params, const nxr::io::Database& db, const std::string& subject_id, const ChannelFacts& channels) {
   Plan P{d, params, found, found, {}, {}, {}};
   if (d.over && P.values.count(*d.over)) {
@@ -159,6 +165,7 @@ Plan plan(const Definition& d, const Values& found, const Json& params, const nx
     const Value& v = P.values.at(o);
     // THREE KINDS OF OUTPUT: a Field (materialized), a measurement over a time partition (reduced: selection_measurement rows), a span set (a spans Selection)
     const std::string kind = spec.value("kind", std::string());
+    if (not_stored_matched(P, spec)) continue;                              // not this run's to store (an optional output over an input it has none of, a matched operator)
     if (is_declared(P, o)) { check_declared(P, o); continue; }            // a declared output (declared_outputs.h): its kind, links and node checked here, its values at the store
     if (kind == "recording") {                                             // a streamed value written as a new recording, block by block, as the loop runs (a filter's output)
       if (!v.chunked || !d.over) refuse("outputs." + o + ": a recording output is a value inside the chunk loop (what a chunk node makes of the recording)");
@@ -320,8 +327,8 @@ using nxr::io::V;
 std::string ospec_kind(const Json& spec) { return spec.value("kind", std::string()); }
 
 // an exclude input's spans [start, stop) in seconds (a recording's bad segments)
-std::vector<std::pair<double, double>> spans_of(const nxr::io::Database& db, const nxr::io::Row& selection) {
-  return nxr::io::selection::span_bounds(db, text(selection, "id"));
+std::vector<std::pair<double, double>> spans_of(nxr::io::SubjectWriter& sub, const nxr::io::Row& selection) {
+  return nxr::io::selection::span_bounds(sub.db(), sub.store(), text(selection, "id"));
 }
 // the components a value holds an element (its rows a vertex)
 std::int64_t components(const Value& v) { return v.value_type == "scalar" ? 1 : v.value_type == "quaternion" ? 4 : 3; }
@@ -336,6 +343,12 @@ std::string statistic_out_path(const Plan& P, const std::string& o) {
 // how a measurement output was made, as its rows say it (`computed_by`, the recipe policy of `measure compute`): the pipeline and its cache key's hash
 std::string made_by(const nxr::pipelines::CacheKey& key) {
   return "pipeline " + key.pipeline + " \xc2\xb7 cache " + nxr::io::sha256_hex(key.json().dump()).substr(0, 16) + " \xc2\xb7 nxr-neuro " + NXR_NEURO_VERSION;
+}
+// the same recipe as a measurement's rows record it: the pipeline and its key's hash; the release written after them is recorded, never compared
+bool same_recipe(const std::string& stored, const std::string& want) {
+  const std::string mark = " \xc2\xb7 nxr-neuro ";
+  const auto cut = [&](const std::string& s) { const auto i = s.find(mark); return i == std::string::npos ? s : s.substr(0, i); };
+  return cut(stored) == cut(want);
 }
 // the measures a measurement output stores: one row a component. A vector measure (the phase current) is stored as three, `<measure>_x`, `_y`, `_z` (the model's key holds one row a measure name and
 // member, so the components differ by name, as the registry's phase_current_x / _y / _z); a scalar one under its own name
@@ -797,6 +810,18 @@ std::optional<std::string> channel_manifold_of(nxr::io::SubjectWriter& sub, cons
   return std::nullopt;
 }
 
+// a CHANNELS MANIFOLD read by a node that applies the projectors the caller chose (NodeSpec.applies_projectors: signal.projector): the stored projectors are handed with it, as the
+// run's --projectors selects them, and key the result
+bool read_by_projector_node(const Plan& P, const std::string& name) {
+  for (const Planned& p : P.steps) {
+    if (!p.step) continue;
+    const nxr::graph::NodeSpec* spec = nxr::graph::registry().find(p.step->name);
+    if (!spec || !spec->applies_projectors) continue;
+    for (const auto& [port, t] : p.ins) if (t == name) return true;
+  }
+  return false;
+}
+
 // THE PROJECTORS HANDED WITH A STATISTIC OVER CHANNELS (`meta.projectors`, for a node that applies them as its reference does: the inverse kernel), as the CALLER chose them (RunOptions.projectors):
 // active: every projector Operator of the channels, with its stored status (the node's reference rule picks by status); none: none; named: exactly those, their status set to active (the caller chose
 // them, whatever their stored status). The choice of data is made here, in the preparation; the node applies what it is handed. An unknown name is refused, naming the valid ones.
@@ -928,6 +953,12 @@ std::optional<std::string> operator_matched_to(const Plan& P, const std::string&
 // A DECLARED OPERATOR DERIVED FROM AN OPERATOR MATCHED BY NAME (source_flow's mode operator of the rest's kernel, run on the empty room): not stored by this run. It is the kernel's,
 // in the cortex's modes, the same for every recording; it belongs to the kernel's own channel set and is stored by a run on that set (the rest's). Its note says so.
 std::optional<std::string> not_stored_matched(const Plan& P, const Json& spec) {
+  // an OPTIONAL output measured over an optional input this run has none of (cellquadrature's per-burst outputs without bursts): not this run's output, never named
+  if (spec.value("optional", false) && spec.contains("over") && spec["over"].is_string()) {
+    const std::string over = spec["over"].get<std::string>();
+    if (P.definition.inputs.contains(over) && !(P.found.count(over) && P.found.at(over).row))
+      return "an optional output over " + over + ", which this run has none of";
+  }
   if (spec.value("kind", std::string()) != "operator" || !spec.contains("derived_from") || !spec["derived_from"].is_string()) return std::nullopt;
   const std::string in = spec["derived_from"].get<std::string>();
   if (!operator_matched_to(P, in)) return std::nullopt;
@@ -1071,7 +1102,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
         if (!p->ins.count(port) || !P.values.count(p->ins.at(port))) continue;
         const Value& ex = P.values.at(p->ins.at(port));
         ids += (ids.empty() ? "" : "+") + text(*ex.row, "id");
-        for (const auto& sp : spans_of(sub.db(), *ex.row)) spans.push_back(sp);
+        for (const auto& sp : spans_of(sub, *ex.row)) spans.push_back(sp);
       }
       if (ids.empty()) continue;
       if (exclude_id && *exclude_id != ids) refuse("steps: two accumulate steps exclude different spans; one exclusion a run is built");
@@ -1080,8 +1111,11 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
       bad = spans;
     }
     // `read: shape` (a surrogate's draw): the chunk service hands the recording's shape and good samples, never a sample (spec 2026-11-17-surrogates.md, section 6)
-    if (d.inputs.at(*d.over).value("read", std::string("samples")) == "shape") source.emplace(nxr::pipelines::shape_source_of(sub, *over.row, over.rate, over.origin, bad));
-    else source.emplace(nxr::pipelines::source_of(sub, *over.row, over.rate, over.origin, {}, bad, opt.projectors));
+    // THE SAMPLES AS RECORDED: the runner applies nothing to them. A projector (an SSP, an ICA) is a step of the pipeline's (`project: true` on its recording input:
+    // signal.projector, then signal.project), never hidden in loading
+    const Json& overSpec = d.inputs.at(*d.over);
+    if (overSpec.value("read", std::string("samples")) == "shape") source.emplace(nxr::pipelines::shape_source_of(sub, *over.row, over.rate, over.origin, bad));
+    else source.emplace(nxr::pipelines::source_of(sub, *over.row, over.rate, over.origin, {}, bad, nxr::io::Projectors::none));
   }
   // THE CACHE KEY: the definition, its parameters, the inputs, the span (a rerun with all four the same is a hit)
   nxr::pipelines::CacheKey key;
@@ -1115,6 +1149,13 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
     }
   }
   key.input = Json{{"inputs", ids}, {"span", span_json}};
+  // a member changed since (re-run, re-imported) has another content hash: a group result made from the members' data is made again, never reused stale. A run that reads none of the
+  // members' data (a group of subjects: their names only) is of their names: its key holds no member state, and the hashes are in its provenance
+  if (group && !group->ids.empty()) {
+    Json states = Json::object();
+    for (std::size_t i = 0; i < group->subjects.size(); ++i) if (i < group->content_hashes.size() && !group->content_hashes[i].empty()) states[group->subjects[i]] = group->content_hashes[i];
+    if (!states.empty()) key.input["member_states"] = states;
+  }
   {
     // the projectors handed with a statistic over channels (handed_projectors): the choice and the stored statuses are data a node uses, so they are in the key (a status edited is a new result)
     // a statistic matched by name to an operator's channel set (channels_matched_to): its own set and the one it is matched to are in the key, and the projectors handed are the latter's
@@ -1130,10 +1171,24 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
     // an operator matched by name to the recording's channel set (operator_matched_to, `match: by_name`): both sets in the key (the mapping is a function of the two)
     for (const auto& [k, v] : P.found)
       if (const auto to = operator_matched_to(P, k)) matched[k] = Json{{"channels", text(*v.row, "from_manifold_id")}, {"matched_to", *to}, {"by", "name"}};
+    for (const auto& [k, v] : P.found)                                    // a channels manifold read by the projector step: the projectors the run chose from it
+      if (v.cls == "manifold" && v.row && read_by_projector_node(P, k) && !nxr::bst::stored_projectors(sub.db(), sub.store(), text(*v.row, "id")).empty())
+        handed[k] = handed_record(handed_projectors(sub, text(*v.row, "id"), opt.projectors), opt.projectors);
     if (!handed.empty()) key.input["channel_projectors"] = handed;
     if (!matched.empty()) key.input["channels_by_name"] = matched;
   }
-  const Json projection_json = source ? source->projection_record() : Json();   // the projectors the load applied (null: the recording has no active projector)
+  // THE PROJECTORS APPLIED: the pipeline's projector step's (signal.projector: the run's choice composed by Brainstorm's rule), never the load's (the samples are read as recorded)
+  Json projection_json = Json();
+  for (const Planned& p : P.steps)
+    if (p.step && p.step->name == "signal.projector" && p.ins.count("channels") && P.found.count(p.ins.at("channels")) && P.found.at(p.ins.at("channels")).row) {
+      const std::string mid = text(*P.found.at(p.ins.at("channels")).row, "id");
+      const std::vector<nxr::bst::StoredProjector> handed = handed_projectors(sub, mid, opt.projectors);
+      if (handed.empty() && nxr::bst::stored_projectors(sub.db(), sub.store(), mid).empty()) break;
+      std::vector<std::string> used;
+      (void)nxr::bst::joint_projector(handed, nxr::bst::ProjectorRule{}, &used);
+      projection_json = Json{{"option", nxr::io::to_string(opt.projectors)}, {"applied", used}, {"by", "signal.projector"}};
+      break;
+    }
   if (!projection_json.is_null()) key.input["projectors"] = projection_json;
   key.compute = NXR_COMPUTE_VERSION;
   Json stored = Json::array();
@@ -1185,7 +1240,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
         if (by.empty())                                                   // a node may have measured over a member of the found selection (a level's tile set of a grid: describe.over_member)
           for (const nxr::io::Row& mr : nxr::io::selection::member_rows(sub.db(), sel, false)) { by = computed_by_over(text(mr, "id")); if (!by.empty()) break; }
         if (by.empty() && ospec.value("optional", false)) { stored.push_back(Json{{"output", o}, {"kind", "measurement"}, {"over", sel}, {"stored", false}, {"why", "an optional output this run did not make"}}); continue; }
-        if (by.size() != 1 || by[0] != made_by(key)) { hit = false; break; }
+        if (by.size() != 1 || !same_recipe(by[0], made_by(key))) { hit = false; break; }
         stored.push_back(Json{{"output", o}, {"kind", "measurement"}, {"over", sel}});
         continue;
       }
@@ -1203,6 +1258,9 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
       for (const auto& [cls, path] : places) {
         const auto row = nxr::pipelines::find_cached(sub.db(), sub.id(), task::to_string(cls), key, path);
         if (!row && ospec.value("optional", false) && !sub.find(task::to_string(cls), path)) continue;   // an optional output this very run did not make (nothing stored there): not a miss
+        // a MANIFOLD an output lies on (the transform's frequency line, keyed by its time line, length and rate) is shared: whichever run made it (the stored chunk FFT's `rfft`),
+        // it is found, never a miss of this run
+        if (!row && cls == task::Cls::manifold && sub.find(task::to_string(cls), path)) continue;
         if (!row) { hit = false; break; }
         if (cls != task::Cls::selection) { one["id"] = text(*row, "id"); one["path"] = path; }
       }
@@ -1213,7 +1271,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
     if (v.cls == "measurement") {
       if (no_events(sub, P, v)) { stored.push_back(Json{{"output", o}, {"measurement", v.facts["measure"]}, {"events", 0}}); continue; }
       const auto by = measured_by(sub.db(), over_selection(sub, P, v), v, measured_id);
-      if (by.size() != 1 || by[0] != made_by(key)) { hit = false; break; }
+      if (by.size() != 1 || !same_recipe(by[0], made_by(key))) { hit = false; break; }
       stored.push_back(Json{{"output", o}, {"measurement", v.facts["measure"]}, {"over", v.facts["over"]["selection"]}});
       continue;
     }
@@ -1311,6 +1369,17 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
       if (v.cls == "selection" && nxr::io::is_null(row, "array_path")) {     // a closed-form selection (a tiling, a ladder's level): its record only
         nxr::graph::Array a;
         a.meta["name"] = text(row, "name"); a.meta["id"] = text(row, "id"); a.meta["type"] = text(row, "type");
+        if (text(row, "type") == "spans") {                                // a spans set (a band set on the Frequency line): its members' [start, stop) in order
+          Json sp = Json::array();
+          for (const auto& m : bound.spans(text(row, "id"))) sp.push_back(Json::array({m.first, m.second}));
+          a.meta["spans"] = sp;
+          if (const auto dictionary = nxr::io::opt_text(row, "dictionary_id"); dictionary && !dictionary->empty()) {   // each member's name (a band set's: delta, theta, ...), member k the code k
+            const std::map<std::int64_t, std::string> names = nxr::io::selection::lookup_names(sub.db(), *dictionary);
+            Json member_names = Json::array();
+            for (std::size_t k = 0; k < sp.size(); ++k) { const auto it = names.find(static_cast<std::int64_t>(k)); member_names.push_back(it == names.end() ? std::to_string(k) : it->second); }
+            a.meta["member_names"] = member_names;
+          }
+        }
         if (!nxr::io::is_null(row, "n_members")) a.meta["n_members"] = nxr::io::integer(row, "n_members");
         a.meta["member_of_id"] = nxr::io::opt_text(row, "member_of_id").value_or("");
         a.meta["params"] = Json::parse(nxr::io::opt_text(row, "params_json").value_or("{}"), nullptr, false);
@@ -1363,10 +1432,56 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
         // (the nodes that read them index `data`: a general move to `single` waits for the audit of those readers)
         const bool stored_single = nxr::io::opt_text(row, "measure").value_or("") == "fourier_coefficient" && !nxr::io::is_null(row, "path") &&
                                    nxr::io::ArrayReader::open(sub.store(), text(row, "path")).dtype() == nxr::io::DType::Float32;
-        if (stored_single) a.single = bound.array_float(text(row, "path"), &shape);
+        // A REGION of a stored chunk FFT (the input's `region: {chunks: run, frequency_span: [lo, hi) Hz}`): only the run's chunks and the bins a reader needs are read, never the
+        // whole full-resolution FFT (2026-11-29: the stored FFT is full resolution; a reader reads the bins it needs). The producer handed is the region's (first bin, bins, chunks).
+        Json region_producer;
+        const Json* region = d.inputs.contains(name) && d.inputs.at(name).is_object() && d.inputs.at(name).contains("region") ? &d.inputs.at(name)["region"] : nullptr;
+        const bool shape_only = d.inputs.contains(name) && d.inputs.at(name).is_object() && d.inputs.at(name).value("read", std::string("samples")) == "shape";
+        if (shape_only) {                                                  // `read: shape`: the row, its shape and producer; no value read
+          if (!nxr::io::is_null(row, "path")) shape = nxr::io::ArrayReader::open(sub.store(), text(row, "path")).shape();
+        } else if (region && stored_single) {
+          const Json pr = Json::parse(nxr::io::opt_text(row, "producer_json").value_or("{}"), nullptr, false);
+          const nxr::io::ArrayReader ar = nxr::io::ArrayReader::open(sub.store(), text(row, "path"));
+          const std::vector<std::int64_t> full = ar.shape();
+          if (full.size() != 4 || full[3] != 2 || !pr.is_object() || !pr.contains("chunks") || !pr.contains("first_bin") || !pr.contains("sfreq") || !pr.contains("transform_samples"))
+            throw nxr::io::Error(nxr::io::code::invalid_argument, d.name + ": input " + name + ": a region is read of a stored chunk FFT ([chunks x bins x channels x 2] with its chunks and bins recorded)");
+          std::int64_t c0 = 0, c1 = full[0];
+          if (region->value("chunks", std::string()) == "run") {
+            if (!span) throw nxr::io::Error(nxr::io::code::invalid_argument, d.name + ": input " + name + ": region chunks `run` needs a run over a span");
+            c0 = -1; c1 = -1;
+            for (std::size_t k = 0; k < pr["chunks"].size(); ++k) {
+              const std::int64_t f = pr["chunks"][k].value("first", std::int64_t(0));
+              if (f >= span->s0 && f < span->s1) { if (c0 < 0) c0 = static_cast<std::int64_t>(k); c1 = static_cast<std::int64_t>(k) + 1; }
+            }
+            if (c0 < 0) throw nxr::io::Error(nxr::io::code::no_such_row, d.name + ": input " + name + ": the stored chunk FFT holds no chunk of the run's span");
+          }
+          const std::int64_t first = pr["first_bin"].get<std::int64_t>(), N = pr["transform_samples"].get<std::int64_t>();
+          const double fs = pr["sfreq"].get<double>();
+          std::int64_t k0 = 0, k1 = full[1];
+          Json fspan = region->value("frequency_span", Json());
+          if (fspan.is_string() && fspan.get<std::string>().rfind("$", 0) == 0) fspan = P.parameters.value(fspan.get<std::string>().substr(1), Json());
+          if (fspan.is_array() && fspan.size() == 2) {
+            const auto [a0, a1] = nxr::signal::rfftBinsIn(fspan[0].get<double>(), fspan[1].get<double>(), fs, N);
+            if (a0 < first || a1 > first + full[1])
+              throw nxr::io::Error(nxr::io::code::invalid_argument, d.name + ": input " + name + ": the stored chunk FFT holds bins " + std::to_string(first) + " to " + std::to_string(first + full[1]) +
+                                   ", not the " + fspan.dump() + " Hz asked (store it at full resolution: the pipeline rfft's default)");
+            k0 = a0 - first; k1 = a1 - first;
+          }
+          const std::vector<std::uint8_t> bytes = ar.read({c0, k0, 0, 0}, {c1, k1, full[2], 2});
+          a.single.resize(bytes.size() / sizeof(float));
+          std::memcpy(a.single.data(), bytes.data(), bytes.size());
+          shape = {c1 - c0, k1 - k0, full[2], 2};
+          region_producer = pr;
+          region_producer["first_bin"] = first + k0; region_producer["bins"] = k1 - k0;
+          Json ch = Json::array();
+          for (std::int64_t k = c0; k < c1; ++k) ch.push_back(pr["chunks"][static_cast<std::size_t>(k)]);
+          region_producer["chunks"] = ch;
+          region_producer["region"] = Json{{"chunks", Json::array({c0, c1})}, {"bins", Json::array({first + k0, first + k1})}, {"of", Json::array({full[0], full[1]})}};
+        } else if (stored_single) a.single = bound.array_float(text(row, "path"), &shape);
         else a.data = bound.array_double(text(row, "path"), &shape);
         a.rows = shape.empty() ? 0 : shape[0];
         a.cols = a.rows > 0 ? static_cast<std::int64_t>(a.size()) / a.rows : 0;
+        if (shape_only) a.rows = a.cols = 0;
         a.meta["name"] = text(row, "name"); a.meta["id"] = text(row, "id"); a.meta["shape"] = shape;
         a.meta["value_type"] = nxr::io::opt_text(row, "value_type").value_or("scalar");
         if (const auto u = nxr::io::opt_text(row, "unit"); u && !u->empty()) a.meta["unit"] = *u;
@@ -1375,7 +1490,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
         a.meta["axes"] = axes;
         Json chax;                                                         // the first channel axis over a pick (after a band axis, when there is one)
         if (axes.is_array()) for (const auto& ax : axes) if (ax.contains("selection_id") && ax.value("name", std::string()) == "channel") { chax = ax; break; }
-        a.meta["producer"] = Json::parse(nxr::io::opt_text(row, "producer_json").value_or("{}"), nullptr, false);
+        a.meta["producer"] = region_producer.is_null() ? Json::parse(nxr::io::opt_text(row, "producer_json").value_or("{}"), nullptr, false) : region_producer;
         a.meta["measure"] = nxr::io::opt_text(row, "measure").value_or("");
         a.meta["of_field_id"] = nxr::io::opt_text(row, "of_field_id").value_or("");
         if (!chax.is_null())
@@ -1436,6 +1551,28 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
         a.meta["name"] = bundle; a.meta["id"] = text(row, "id"); a.meta["points_per_fiber"] = nP; a.meta["stored_precision"] = stored;
         a.meta["precision"] = stored;                                      // the nodes compute in the points' own precision and refuse a mix (no widening: the values are held as double only to carry them)
         constants[name] = std::move(a);
+      } else if (v.cls == "manifold" && text(row, "type") == "points" && nxr::io::is_null(row, "geometry_id") && !n.spec->applies_projectors) {   // points with no geometry (the template's subjects): their names
+        nxr::graph::Array a;
+        a.rows = nxr::io::integer(row, "n_vertices"); a.cols = 0;
+        a.meta["name"] = text(row, "name"); a.meta["id"] = text(row, "id");
+        a.meta["names"] = nxr::io::task::Subject::of(sub).element_names(text(row, "id"));
+        constants[name] = std::move(a);
+      } else if (v.cls == "manifold" && text(row, "type") == "points" && n.spec->applies_projectors) {   // the projector step: the channels' count and the projectors the run
+        // chose (--projectors), handed as data; no sensor geometry (the node composes projectors, it reads no position, and a channels manifold may have none)
+        nxr::graph::Array a;
+        a.rows = nxr::io::is_null(row, "n_vertices") ? 0 : nxr::io::integer(row, "n_vertices"); a.cols = 0;
+        a.meta["name"] = text(row, "name"); a.meta["id"] = text(row, "id");
+        const std::vector<nxr::bst::StoredProjector> handed = handed_projectors(sub, text(row, "id"), opt.projectors);
+        a.meta["projectors_choice"] = handed_record(handed, opt.projectors);
+        Json projs = Json::array();
+        for (const auto& q : handed) {
+          Json j{{"name", q.name}, {"kind", q.kind}, {"method", q.method}, {"order", q.order}, {"status", q.status}, {"m", q.m}};
+          if (!q.vectors.empty()) j["vectors"] = q.vectors;
+          if (!q.matrix.empty()) j["matrix"] = q.matrix;
+          projs.push_back(std::move(j));
+        }
+        a.meta["projectors"] = projs;
+        constants[name] = std::move(a);
       } else if (v.cls == "manifold" && text(row, "type") == "points" && nxr::pipelines::channel_types_of(sub, text(row, "id")).empty()) {   // points with no channel types (a template's landmarks): positions and names
         const nxr::pipelines::NamedPoints g = nxr::pipelines::named_points(sub, text(row, "id"));
         nxr::graph::Array a;
@@ -1484,6 +1621,8 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
     for (const auto& [port, name] : n.in)                                   // A HODGE-DIRAC PACKAGE (its eigenvectors' operator): its basis, mass and meshes, read by pipelines
       if (constants.count(name) && P.values.count(name) && P.values.at(name).cls == "operator" && P.found.count(name) && P.found.at(name).row &&
           nxr::io::opt_text(*P.found.at(name).row, "kind") == std::optional<std::string>("eigenvectors") && !graph_modes(sub, *P.found.at(name).row)) {
+        // read once a run (#232): a package an earlier node already read is reused, unless this node needs the forms and they were not read yet
+        if (const auto& done = constants.at(name).meta; done.value("hodge", false) && (!n.spec->reads_package_forms || done.contains("forms2"))) continue;
         const nxr::pipelines::HodgePackageData h = nxr::pipelines::hodge_package_data(sub, text(*P.found.at(name).row, "name"), std::nullopt);
         nxr::graph::Array a;
         a.rows = h.basis.P.rows(); a.cols = h.basis.P.cols();
@@ -1627,8 +1766,11 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
       recording_report = Json{{"output", *rec_out}, {"kind", "recording"}, {"name", rname}, {"samples", written}};
     }
     facts = Json{{"span", span_json}, {"projectors", projection_json}, {"halo", H}, {"blocks", blocks_n}, {"block_samples", opt.block_samples}, {"block_frames", opt.block_frames}, {"chunks_read", cr.visited}, {"samples_read", cr.samples}, {"bad_samples", cr.bad_samples}};
+  } else if (span) {
+    // OVER A RECORDING WITH NO CHUNK LOOP (a recording read for its shape: the flows on the stored chunk FFT): nothing streamed, the span recorded all the same
+    facts = Json{{"span", span_json}, {"projectors", projection_json}, {"chunks_read", Json::array()}, {"samples_read", 0}};
   }
-  const nxr::graph::Arrays data = ex->finish();
+  nxr::graph::Arrays data = ex->finish();                                  // not const: a declared measurement's values are released once stored (they are copied into the unit)
   // what each step's preparation resolved (a degree chosen from a tolerance …): reported by the step (`record`), generic, into the provenance below
   Json prepared = Json::object();
   {
@@ -1667,6 +1809,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
                           {"content_hash", i < group->content_hashes.size() ? group->content_hashes[i] : std::string()}, {"inputs", in}});
     }
     producer["group"] = Json{{"subjects", group->subjects}, {"inputs", members}, {"members", each}};
+    if (!group->chosen.is_null()) producer["group"]["chosen"] = group->chosen;   // how the members were chosen: a list, a filter (its text and language version), or a stored group
   }
   for (const auto& [k, a] : constants)                                       // an operator matched to the recording's channels by name: the mapping, in the provenance
     if (a.meta.contains("channels_matched") && P.found.count(k) && P.found.at(k).cls == "operator") producer["channels_by_name"][k] = a.meta["channels_matched"];
@@ -1732,7 +1875,11 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
       if (spec.value("kind", std::string()) == "recording") continue;     // written as the loop ran
       if (const auto why = not_stored_matched(P, spec)) { stored.push_back(Json{{"output", o}, {"stored", false}, {"why", *why}}); continue; }
       if (is_declared(P, o) && made_none(o)) { stored.push_back(Json{{"output", o}, {"stored", false}, {"why", "its node made none (an optional output)"}}); continue; }
-      if (is_declared(P, o)) { if (ospec_kind(spec) != "manifold") stored.push_back(store_declared(unit, sub, P, o, data.at(o), span_json, made, opt.replace, replaced)); continue; }
+      if (is_declared(P, o)) {
+        if (ospec_kind(spec) != "manifold") stored.push_back(store_declared(unit, sub, P, o, data.at(o), span_json, made, opt.replace, replaced));
+        if (ospec_kind(spec) == "measurement") { Array& held = data.at(o); std::vector<float>().swap(held.single); std::vector<double>().swap(held.data); }   // its values now the unit's copy: the run's released (a flow's time cells are gigabytes over a recording)
+        continue;
+      }
       if (v.cls == "measurement" && v.facts.value("measure", std::string()) == "tile_crossings") { stored.push_back(store_crossings(sub, unit, P, o, v, data.at(o), made_by(key), opt.replace, replaced)); continue; }
       if (v.cls == "measurement") {
         if (packed.count(o)) continue;                                      // stored with the first of its group
@@ -1899,20 +2046,134 @@ std::vector<Json> run(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, c
     for (const auto& [port, spec] : run_inputs.items()) {
       if (!spec.is_object() || !spec.contains("made_by")) continue;
       const Json& params = made_params;
+      // found with the inputs it names (its relations, the `{X}` in its name): an input named after another (`{recording} atoms q12`) resolves as in the run
       Json one = Json::object();
-      one[port] = spec;
+      std::set<std::string> seen;
+      std::function<void(const std::string&)> add = [&](const std::string& r) {
+        if (!seen.insert(r).second || !run_inputs.contains(r)) return;        // marked first: an input naming itself, or two naming each other, end here
+        const Json& sp = run_inputs[r];
+        if (sp.is_object()) {
+          for (const char* k : {"is", "from", "to", "manifold", "of", "over", "within"})
+            if (sp.contains(k) && sp[k].is_string()) { const std::string v = sp[k].get<std::string>(); add(v.substr(0, v.find('.'))); }
+          std::string names = sp.contains("where") ? sp["where"].dump() : std::string();
+          for (const auto& [pk, pv] : params.items()) if (pv.is_string() && names.find("$" + pk) != std::string::npos) names += pv.get<std::string>();   // a parameter's value may name inputs too
+          for (std::size_t a = 0; (a = names.find('{', a)) != std::string::npos; ++a) { const auto e = names.find('}', a); if (e == std::string::npos) break; if (a == 0 || names[a - 1] != '$') add(names.substr(a + 1, e - a - 1)); }
+        }
+        one[r] = sp;
+      };
+      add(port);
       bool found = true;
-      try { found = !nxr::io::finder::resolve(sub.db(), sub.id(), one, params).empty(); } catch (const nxr::io::Error&) { found = false; }
-      if (found) continue;
+      std::vector<Json> found_made;                                           // what each found one was made with (its producer's resolved parameters)
+      try {
+        const auto got = nxr::io::finder::resolve(sub.db(), sub.id(), one, params);
+        found = !got.empty() && std::all_of(got.begin(), got.end(), [&](const auto& m) { return m.count(port) && m.at(port).row; });
+        for (const auto& m : got)
+          if (m.count(port) && m.at(port).row) {
+            const auto& row = *m.at(port).row;
+            const std::string col = row.count("producer_json") ? "producer_json" : "params_json";
+            const Json pj = row.count(col) && !nxr::io::is_null(row, col) ? Json::parse(text(row, col), nullptr, false) : Json();
+            found_made.push_back(pj.is_object() && pj.contains("cache") ? pj["cache"].value("params", Json::object()).value("parameters", Json()) : Json());
+          }
+      } catch (const nxr::io::Error&) { found = false; }
+      // `span: recording` (the stored chunk FFT): the input's pipeline is run over the WHOLE recording every time, so its own cache decides: stored, a hit (nothing computed);
+      // stored with other parameters, made again and replaced; none stored, made. A reader takes its region (`region`: the run's chunks, the bins it needs)
+      const bool over_span = spec["made_by"].value("span", std::string()) == "recording";
+      const bool whole_when_missing = spec["made_by"].value("span", std::string()) == "whole";   // made over the whole recording, only when none is stored, never replaced
+      if (found && !over_span) continue;
       const std::string pipeline = spec["made_by"]["pipeline"].get<std::string>();
-      const Json with = spec["made_by"].contains("with") ? with_value(spec["made_by"]["with"], params) : Json::object();
-      const std::string why = "the pipeline " + d.name + " reads its input `" + port + "` and none is stored";
-      if (progress) progress(Json{{"stage", "make"}, {"made", pipeline}, {"input", port}, {"with", with}, {"why", why}});
+      const Json with_named = spec["made_by"].contains("with") ? with_value(spec["made_by"]["with"], params) : Json::object();
+      // a value naming input X of this run (`{X}`, alone or inside a name: "{recording} atoms q12"; a composed chain's recording: the consumer's input) has X's name put in, the
+      // pipeline run once per thing X matches; `${p}` inside a value is the parameter p's value
+      std::vector<Json> withs{with_named};
+      std::map<std::string, std::vector<std::string>> names_of;               // each input named, resolved once
+      auto names = [&](const std::string& ref) -> const std::vector<std::string>& {
+        auto it = names_of.find(ref);
+        if (it != names_of.end()) return it->second;
+        std::vector<std::string> got;
+        // the input with the inputs its relations name (`is: recording.manifold.0`, `from: kernel.to`), so a related input resolves as in the run
+        Json only = Json::object();
+        std::set<std::string> visited;
+        std::function<void(const std::string&)> with_deps = [&](const std::string& r) {
+          if (!visited.insert(r).second || !run_inputs.contains(r)) return;
+          const Json& sp = run_inputs[r];
+          for (const char* k : {"is", "from", "to", "manifold"})
+            if (sp.is_object() && sp.contains(k) && sp[k].is_string()) { const std::string v = sp[k].get<std::string>(); const auto dot = v.find('.'); if (dot != std::string::npos) with_deps(v.substr(0, dot)); }
+          only[r] = sp;
+        };
+        with_deps(ref);
+        std::string why;
+        try { for (const auto& m : nxr::io::finder::resolve(sub.db(), sub.id(), only, params)) if (m.count(ref) && m.at(ref).row) got.push_back(text(*m.at(ref).row, "name")); } catch (const nxr::io::Error& e) { why = e.what(); }
+        if (got.empty() && progress) progress(Json{{"stage", "message"}, {"message", "made_by: the input " + ref + " a made-first value names matches nothing" + (why.empty() ? std::string() : ": " + why)}});
+        return names_of.emplace(ref, std::move(got)).first->second;
+      };
+      Json with_params = with_named;                                          // ${p} inside a value: the parameter's value
+      std::vector<std::string> refs;                                         // {X} inside a value: an input of this run
+      for (auto& [wk, wv] : with_params.items()) {
+        (void)wk;
+        if (!wv.is_string()) continue;
+        std::string t = wv.get<std::string>();
+        for (std::size_t a; (a = t.find("${")) != std::string::npos;) {
+          const std::size_t e = t.find('}', a);
+          if (e == std::string::npos) break;
+          const Json pv = params.value(t.substr(a + 2, e - a - 2), Json());
+          t.replace(a, e - a + 1, pv.is_string() ? pv.get<std::string>() : pv.dump());
+        }
+        wv = t;
+        for (std::size_t a = 0; (a = t.find('{', a)) != std::string::npos; ++a) {
+          const std::size_t e = t.find('}', a);
+          if (e == std::string::npos) break;
+          const std::string ref = t.substr(a + 1, e - a - 1);
+          if (run_inputs.contains(ref) && std::find(refs.begin(), refs.end(), ref) == refs.end()) refs.push_back(ref);
+        }
+      }
+      // ONE CHOICE OF EACH INPUT NAMED a run (every value naming it gets the same name), every combination of the inputs' matches
+      std::vector<std::map<std::string, std::string>> choices{{}};
+      for (const auto& ref : refs) {
+        std::vector<std::map<std::string, std::string>> more;
+        for (const auto& c : choices) for (const auto& nm : names(ref)) { auto d = c; d[ref] = nm; more.push_back(std::move(d)); }
+        choices = std::move(more);
+      }
+      withs.clear();
+      for (const auto& c : choices) {
+        Json w1 = with_params;
+        for (auto& [wk, wv] : w1.items()) {
+          (void)wk;
+          if (!wv.is_string()) continue;
+          std::string g = wv.get<std::string>();
+          for (const auto& [ref, nm] : c) for (std::size_t p0; (p0 = g.find("{" + ref + "}")) != std::string::npos;) g.replace(p0, ref.size() + 2, nm);
+          wv = g;
+        }
+        withs.push_back(std::move(w1));
+      }
+      for (const Json& with : withs) {
+      // PRECOMPUTED ONCE (the stored chunk FFT, `span: recording`): a stored one made with exactly the parameters this run would make it with SERVES: read as it is, its
+      // pipeline not run at all (never re-made over runs or chunk loops); missing, or made otherwise (another overlap, transform or frequency span), it is made once
+      if (over_span && found) {
+        Json want;
+        try { want = parameters_of(load(spec["made_by"]["pipeline"].get<std::string>()), with, std::string()); } catch (const std::exception&) { want = Json(); }
+        bool serves = false;
+        for (const Json& made : found_made) {
+          if (!made.is_object() || !want.is_object()) continue;
+          bool same = true;
+          for (const auto& [k, v] : want.items()) if (k != "name" && (!made.contains(k) || made[k] != v)) { same = false; break; }
+          if (same) { serves = true; break; }
+        }
+        if (serves) continue;
+      }
+      const std::string why = found ? "the pipeline " + d.name + " reads its input `" + port + "` over the run's span: stored for it, a hit; else made for it"
+                                    : "the pipeline " + d.name + " reads its input `" + port + "` and none is stored";
       const Definition md = load(pipeline);
       RunOptions mo;
       mo.requested_by = opt.requested_by;
+      if (over_span) { mo.chunks = std::string("all"); mo.replace = true; mo.projectors = opt.projectors; }
+      if (whole_when_missing) mo.chunks = std::string("all");
       const std::vector<Json> reps = run(ds, sub, md, with, mo, false, progress);
+      bool hit = !reps.empty();
+      for (const auto& r : reps) hit = hit && r.value("hit", false);
+      if (hit) continue;                                                     // stored for this span: nothing was made, nothing to report
+      if (progress) progress(Json{{"stage", "make"}, {"made", pipeline}, {"input", port}, {"with", with}, {"why", why}});
       made_first_inputs.push_back(Json{{"input", port}, {"pipeline", pipeline}, {"with", with}, {"why", why}, {"runs", static_cast<std::int64_t>(reps.size())}});
+      }
     }
   const auto plans = plan_runs(d, sub.db(), sub.id(), set, opt.preset, [&sub](const std::string& recording) { return nxr::pipelines::channel_facts(sub, recording); });     // every run planned before any is executed
   std::vector<Json> out;
@@ -2008,24 +2269,62 @@ GroupInputs stack_members(const std::vector<GroupMember>& members, const std::ve
     std::int64_t R = -1, M = -1;
     Json measures = Json::array();
     const Json measure_list = keyed ? Json::array({found.front().at(k).facts.value("measure", std::string())}) : params["measures"];
+    // EACH MEASURE'S MERGE RULE, as io holds it (the member's declaration, else the registry: measures.h `measure_merge`, the one rule io's SQL roll-up applies), carried to the node as data;
+    // the members must agree. A weighted mean's weight measure (the declaration's, else the registry's `weight`) is stacked after the measures, so the node merges by the same weights
+    Json merges = Json::object();
+    std::vector<std::string> stacked;
+    for (const auto& mj : measure_list) stacked.push_back(mj.get<std::string>());
+    for (const auto& mj : measure_list) {
+      const std::string measure = mj.get<std::string>();
+      Json rule;
+      for (std::size_t i = 0; i < members.size(); ++i) {
+        Json r;
+        try {
+          const nxr::io::MergeRule mr = nxr::io::measure_merge(*members[i].sub, measure);
+          r = Json{{"merge", nxr::io::merge_rule_name(mr)}};
+          if (mr == nxr::io::MergeRule::mean) {
+            std::string w;
+            if (const auto d = nxr::io::declared_measure(*members[i].sub, measure); d && d->contains("weight") && (*d)["weight"].is_string()) w = (*d)["weight"].get<std::string>();
+            else if (const auto s = nxr::io::measure_spec(measure); s && s->contains("weight") && (*s)["weight"].is_string()) w = (*s)["weight"].get<std::string>();
+            r["weight"] = w.empty() ? Json() : Json(w);
+          }
+        } catch (const nxr::io::Error& e) { r = Json{{"merge", nullptr}, {"why", e.what()}}; }   // no rule: the node refuses to merge it, with this reason
+        if (i == 0) rule = r;
+        else if (r != rule) refuse(members[i].name + ": its '" + measure + "' merges as " + r.dump() + ", " + members.front().name + "'s as " + rule.dump() + " (a group's members merge one measure by one rule)");
+      }
+      merges[measure] = rule;
+      if (rule.contains("weight") && rule["weight"].is_string() && std::find(stacked.begin(), stacked.end(), rule["weight"].get<std::string>()) == stacked.end()) stacked.push_back(rule["weight"].get<std::string>());
+    }
     for (std::size_t i = 0; i < members.size(); ++i) {
       const Bound b(*members[i].sub, members[i].ds);
       const Value& fk = found[i].at(k);
       const std::optional<std::string> of = keyed ? (fk.facts.contains("of_field_id") ? std::optional<std::string>(fk.facts["of_field_id"].get<std::string>()) : std::nullopt)
                                                   : (field_input.empty() ? std::nullopt : std::optional<std::string>(text(*found[i].at(field_input).row, "id")));
-      for (const auto& mj : measure_list) {
-        const std::string measure = mj.get<std::string>();
-        const nxr::io::MeasurementValues mv = b.measurement_values(text(*found[i].at(k).row, "id"), of, std::nullopt, measure);
+      for (std::size_t j = 0; j < stacked.size(); ++j) {
+        const std::string& measure = stacked[j];
+        const bool weight_only = j >= measure_list.size();
+        nxr::io::MeasurementValues mv;
+        try { mv = b.measurement_values(text(*found[i].at(k).row, "id"), of, std::nullopt, measure); }
+        catch (const nxr::io::Error& e) {
+          if (!weight_only || e.code() != nxr::io::code::no_such_row) throw;
+          refuse(members[i].name + ": a measure of the group is a mean weighted by '" + measure + "', which it does not hold over " + text(*found[i].at(k).row, "name") + " (measure it with the same field first)");
+        }
         if (R < 0) { R = mv.rows; M = mv.members; }
+        if (weight_only && mv.rows == 1 && R > 1 && mv.members == M) {         // one weight a member, shared by every row
+          for (std::int64_t r = 0; r < R; ++r) a.data.insert(a.data.end(), mv.values.begin(), mv.values.end());
+          if (i == 0) measures.push_back(measure);
+          continue;
+        }
         if (mv.rows != R || mv.members != M)
           refuse(members[i].name + ": its '" + measure + "' has " + std::to_string(mv.rows) + " rows x " + std::to_string(mv.members) + " members, the first subject's " + std::to_string(R) + " x " + std::to_string(M) + " (a group lies on one tree's codes)");
         a.data.insert(a.data.end(), mv.values.begin(), mv.values.end());
         if (i == 0) measures.push_back(measure);
       }
     }
-    a.cols = static_cast<std::int64_t>(measure_list.size()) * R * M;
+    a.cols = static_cast<std::int64_t>(stacked.size()) * R * M;
     a.meta["subjects"] = g.subjects; a.meta["measures"] = measures; a.meta["rows"] = R; a.meta["members"] = M;
-    a.meta["shape"] = Json::array({static_cast<std::int64_t>(members.size()), static_cast<std::int64_t>(measure_list.size()), R, M});
+    a.meta["rolled"] = measure_list; a.meta["merges"] = merges;               // the measures asked (the others stacked are weights) and each one's rule
+    a.meta["shape"] = Json::array({static_cast<std::int64_t>(members.size()), static_cast<std::int64_t>(stacked.size()), R, M});
     a.meta["name"] = text(*found.front().at(k).row, "name"); a.meta["stack"] = "subjects";
     g.stacked[k] = std::move(a);
   }
@@ -2034,12 +2333,19 @@ GroupInputs stack_members(const std::vector<GroupMember>& members, const std::ve
 }  // namespace
 
 std::vector<Json> run_group(nxr::io::DatasetWriter& group_ds, nxr::io::SubjectWriter& group_sub, const std::vector<GroupMember>& members, const Definition& d, const Json& set, const RunOptions& opt, bool dry_run,
-                            const std::function<void(const Json&)>& progress) {
+                            const std::function<void(const Json&)>& progress, const Json& chosen) {
   if (d.outputs.empty()) refuse("run " + d.name + ": the definition stores nothing (its steps end in sink nodes): compile it instead; run has nothing to store");
   if (d.scope != "group") refuse(d.name + ": a group run takes a definition of scope group (this one is scope " + d.scope + ")");
   if (members.empty()) refuse(d.name + ": a group run states its subjects (--subjects A,B,C, or a stored group selection by name): there is no default");
   for (const auto& m : members) if (!m.sub || !m.ds) refuse(d.name + ": member '" + m.name + "' is not open");
   const Json base = parameters_of(d, set, opt.preset);
+  if (!dry_run) {                                                           // the template names its subjects: the members on its `subjects` manifold, appended when new (codes never change)
+    std::vector<std::pair<std::string, std::string>> named;
+    for (const auto& m : members) named.emplace_back(m.name, m.subject_id);
+    nxr::io::task::Unit u = nxr::io::task::Subject::of(group_sub).unit(nxr::io::task::By{opt.requested_by.empty() ? std::string("nxr-neuro") : opt.requested_by, {}});
+    (void)u.subjects(named);
+    u.commit();
+  }
   std::vector<Json> out;
   for (const Json& each : plan_parameter_sets(d, base)) {
     const Json params = resolve_origins(d, each, group_sub.db(), group_sub.id());
@@ -2067,13 +2373,54 @@ std::vector<Json> run_group(nxr::io::DatasetWriter& group_ds, nxr::io::SubjectWr
         if (grid_recorded(*found[i].at(k).row) != g0)
           refuse(members[i].name + ": its " + k + " lies on another grid (" + grid_recorded(*found[i].at(k).row).dump() + ") than " + members.front().name + "'s (" + g0.dump() + "); a group's inputs lie on the group tree's codes (transfer them to it first)");
     }
+    // A MEASUREMENT OF THE MEMBERS is over the group tree's codes in each; the group's result is over the TEMPLATE's selection of the same name (the same codes), which the template holds
+    // (its group tree, made there first): the plan's value is the template's selection, so what the run stores lies over it. None in the template: refused, naming it.
+    std::map<std::string, Value> over_template;
+    for (const auto& k : e.per_subject) {
+      const Value& v0 = found.front().at(k);
+      if (v0.cls != "measurement") continue;
+      const std::string member_over = v0.facts["over"].value("selection", std::string());
+      const nxr::io::task::Subject tpl = nxr::io::task::Subject::of(group_sub);
+      // a level of the GROUP TREE carried onto the member (`select_dyadic_surface` rule transfer: params tree group, level k) is the same level of the template's own group tree on the template's
+      // surface the transfer was carried from (its recorded `template_surface`; a grid stored before it: the member's surface name); any other selection is the template's of the same name
+      std::optional<nxr::io::task::Node> node;
+      const Json mp = Json::parse(nxr::io::opt_text(*v0.row, "params_json").value_or("{}"), nullptr, false);
+      std::string what = "no selection named '" + member_over + "'";
+      if (mp.is_object() && mp.value("tree", std::string()) == "group" && mp.contains("level") && mp["level"].is_number_integer() && !v0.manifolds.empty() && v0.manifold_facts.contains(v0.manifolds[0])) {
+        const std::string surface = group_template_surface(mp, v0.manifold_facts[v0.manifolds[0]].value("name", std::string()));
+        nxr::io::task::Want sw{.cls = nxr::io::task::Cls::manifold};
+        sw.name = surface;
+        if (const auto m = tpl.find(sw)) {
+          nxr::io::task::Want lw{.cls = nxr::io::task::Cls::selection};
+          lw.manifold_id = m->id;
+          lw.params = {{"tree", Json("group")}, {"level", mp["level"]}};
+          const auto levels = tpl.find_all(lw);
+          if (levels.size() == 1) node = levels.front();
+          else if (levels.size() > 1) refuse(d.name + ": the template (" + group_sub.name() + ") holds " + std::to_string(levels.size()) + " group trees' level " + mp["level"].dump() + " on " + surface + ": one group tree a surface");
+        }
+        what = "no group tree on its surface '" + surface + "' with level " + mp["level"].dump() + " (the members' '" + member_over + "')";
+      } else {
+        node = tpl.by_id_or_name(nxr::io::task::Cls::selection, member_over);
+      }
+      const auto row = node ? group_sub.db().read("selection", node->id) : std::nullopt;
+      if (!row) refuse(d.name + ": the template (" + group_sub.name() + ") holds " + what + ": a group's result lies over the template's own selection of the members' codes (make its group tree there first)");
+      const std::string over_name = node->name;
+      const Value tv = nxr::io::finder::value_of(group_sub.db(), "selection", *row);
+      Value v = v0;
+      v.row = tv.row;
+      v.manifolds = tv.manifolds;
+      v.manifold_facts = tv.manifold_facts;
+      v.facts["over"] = Json{{"selection", over_name}, {"selection_id", node->id}};
+      for (const char* f : {"of_field_id", "of_statistic_id", "of_index"}) v.facts.erase(f);   // what each member's measurement is of lies in the member, never in the template
+      over_template[k] = std::move(v);
+    }
     std::vector<Values> shared_matches;
     if (shared.empty()) shared_matches.push_back(Values{});
     else shared_matches = nxr::io::finder::resolve(group_sub.db(), group_sub.id(), shared, params);
     for (const Values& sh : shared_matches) {
       Values all = sh;
       for (const auto& k : e.per_subject) {
-        Value v = found.front().at(k);
+        Value v = over_template.count(k) ? over_template.at(k) : found.front().at(k);
         v.facts["stack"] = Json(std::vector<std::string>());
         for (const auto& m : members) v.facts["stack"].push_back(m.name);
         all[k] = v;
@@ -2086,7 +2433,15 @@ std::vector<Json> run_group(nxr::io::DatasetWriter& group_ds, nxr::io::SubjectWr
         out.push_back(std::move(r));
         continue;
       }
-      const GroupInputs g = stack_members(members, found, e.per_subject, params, d.name);
+      GroupInputs g = stack_members(members, found, e.per_subject, params, d.name);
+      g.chosen = chosen;
+      for (const auto& [k, tv] : over_template) {                           // the template's selection holds the members' codes: as many members
+        if (nxr::io::is_null(*tv.row, "n_members")) continue;
+        const std::int64_t held = nxr::io::integer(*tv.row, "n_members"), stacked = g.stacked.at(k).meta.value("members", std::int64_t(-1));
+        if (held != stacked)
+          refuse(d.name + ": the template's '" + tv.facts["over"].value("selection", std::string()) + "' has " + std::to_string(held) + " members, the members' measurement " + std::to_string(stacked) +
+                 " (a group lies on the template's codes: the members' grids are its transfer)");
+      }
       JobCapture job(group_sub, d, P, opt, progress);
       try {
         out.push_back(execute(group_ds, group_sub, P, opt, progress, &g));

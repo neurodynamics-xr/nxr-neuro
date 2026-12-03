@@ -303,9 +303,10 @@ CommandResult show_subject(const ShowSubjectRequest& rq, const Progress& progres
 CommandResult delete_subject(const DeleteSubjectRequest& rq) {
   if (rq.node) {   // one node, named CLASS:NAME (commands_delete.cpp); a catalogue's package opens through the catalogue
     DatasetWriter ds = is_catalogue_dataset(rq.dataset) ? open_dataset(rq.dataset, rq.subject, OpenOptions{}, {}) : open_one_database(rq.dataset, "delete subject");
-    return delete_node(ds, rq.subject, *rq.node, rq.created_by, rq.by);
+    return delete_node(ds, rq.subject, *rq.node, rq.created_by, rq.by, MeasurementWhich{rq.of_field, rq.of_statistic, rq.rows_on});
   }
   if (rq.by) throw Refused("--by goes with --node: it names the author of the node to delete");
+  if (rq.of_field || rq.of_statistic || rq.rows_on) throw Refused("--of-field, --of-statistic and --rows-on go with --node measurement:SELECTION:MEASURE");
   DatasetWriter ds = open_one_database(rq.dataset, "delete subject");
   OpenSubjectOptions oo;
   oo.created_by = rq.created_by;
@@ -351,6 +352,16 @@ CommandResult add_surface(const AddSurfaceRequest& rq, const Progress& progress)
   so.name = name;
   so.source = arrays ? rq.vertices->label() + ", " + rq.faces->label() : fs::path(rq.file).filename().string();
   so.primary = !rq.no_primary;
+  if (rq.coordinate_system) so.cs_key = *rq.coordinate_system;
+  if (rq.left_vertices) {
+    const std::int64_t n = static_cast<std::int64_t>(mesh.vertices.size() / 3), nl = *rq.left_vertices;
+    if (nl <= 0 || nl >= n) throw Refused("--left-vertices " + std::to_string(nl) + ": the left hemisphere's vertices, first, of the " + std::to_string(n) + " (the rest the right)");
+    for (std::size_t f = 0; f + 2 < mesh.faces.size(); f += 3) {   // no face joins the two
+      const bool l0 = mesh.faces[f] < nl, l1 = mesh.faces[f + 1] < nl, l2 = mesh.faces[f + 2] < nl;
+      if (l0 != l1 || l1 != l2) throw Refused("--left-vertices " + std::to_string(nl) + ": face " + std::to_string(f / 3) + " joins the two hemispheres");
+    }
+    so.hemispheres = {{"left", 0, nl}, {"right", nl, n - nl}};
+  }
   SurfaceInfo info;
   sub.compose([&] { info = nxr::io::add_surface(sub, so, mesh.vertices, mesh.faces); });
   CommandResult r;
@@ -435,11 +446,12 @@ CommandResult create_package(const CreatePackageRequest& rq) {
   CommandResult r;
   r.result = Json{{"package", rq.package}, {"subject_id", Dataset::of(w).package_subject_id()}};
   w.close();
-  r.result["content_hash"] = SubjectPackage::open(rq.package).record().content_hash;
+  r.result["content_hash"] = SubjectPackage::open(rq.package).content_hash();   // a new package is small: hashed on the spot
   return r;
 }
 
 CommandResult verify_package(const VerifyPackageRequest& rq) {
+  if (rq.rehash) { DatasetWriter w = open_package_writer(rq.package); refresh_package_record(w.db()); }
   const VerifyReport v = SubjectPackage::open(rq.package).verify();
   Json problems = Json::array();
   for (const auto& p : v.problems) problems.push_back(p);
@@ -450,7 +462,8 @@ CommandResult verify_package(const VerifyPackageRequest& rq) {
 
 CommandResult show_package(const ShowPackageRequest& rq) {
   CommandResult r;
-  r.result = Json{{"record", SubjectPackage::open(rq.package).record().to_json()}};
+  const PackageRecord rec = SubjectPackage::open(rq.package).record();
+  r.result = Json{{"record", rec.to_json()}, {"state", rec.state()}};   // the state: what the catalogue compares (no hashing)
   return r;
 }
 

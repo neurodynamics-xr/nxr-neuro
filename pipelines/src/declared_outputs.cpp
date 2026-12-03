@@ -94,6 +94,9 @@ std::string fill_once(const Plan& P, const std::string& t) {
       if (e != std::string::npos) {
         const std::string k = t.substr(i + 1, e - i - 1);
         if (P.found.count(k) && P.found.at(k).row) { o += text(*P.found.at(k).row, "name"); i = e + 1; continue; }
+        // a name that names an input this run has none of (an input its `when` leaves out), or a parameter left null, is refused: never a name with "null" in it
+        if (P.definition.inputs.contains(k) || (P.parameters.contains(k) && P.parameters[k].is_null()))
+          throw nxr::io::Error(nxr::io::code::invalid_argument, "the name '" + t + "' names {" + k + "}, which this run has none of: give the name (--name)");
         if (P.parameters.contains(k)) { const Json& v = P.parameters[k]; o += v.is_string() ? v.get<std::string>() : v.dump(); i = e + 1; continue; }
       }
     }
@@ -212,6 +215,19 @@ task::Values values_of(const ng::Array& a, const std::vector<std::int64_t>& shap
     if (single) v.f32 = a.single; else v.f64.assign(a.single.begin(), a.single.end());
   } else if (single) v.f32.assign(a.data.begin(), a.data.end());
   else v.f64 = a.data;
+  return v;
+}
+// values_of for an output the run is done with once it is stored: a node's single-precision values MOVED into the unit's values, not copied (a whole night's
+// chunk FFT is 22 GB: a copy doubled the run's peak memory); `a` keeps its description, its values are released
+task::Values values_taken(ng::Array& a, const std::vector<std::int64_t>& shape, bool single, const std::string& o) {
+  if (!(single && a.is_single())) return values_of(a, shape, single, o);
+  std::int64_t n = 1;
+  for (const auto d : shape) n *= d;
+  if (n != static_cast<std::int64_t>(a.size())) bad(o, std::to_string(a.size()) + " values for the shape the node describes (" + std::to_string(n) + ")");
+  task::Values v;
+  v.shape = shape;
+  v.f32 = std::move(a.single);
+  std::vector<float>().swap(a.single);
   return v;
 }
 // the node's values as integers when it says so (describe.dtype: i32 | u8): an index, a count, a form degree stored as such
@@ -635,7 +651,7 @@ Json maker_key(const Plan& P, const std::string& output) {
   return Json{{"maker", output}};
 }
 
-Json store_declared(task::Unit& unit, nxr::io::SubjectWriter& sub, const Plan& P, const std::string& o, const ng::Array& a, const Json& span, MadeIds& made, bool replace, bool& replaced) {
+Json store_declared(task::Unit& unit, nxr::io::SubjectWriter& sub, const Plan& P, const std::string& o, ng::Array& a, const Json& span, MadeIds& made, bool replace, bool& replaced) {
   const Json& spec = P.definition.outputs[o];
   const std::string k = kind_of(spec), name = declared_name(P, o);
   static const Json none = Json::object();
@@ -932,6 +948,7 @@ Json store_declared(task::Unit& unit, nxr::io::SubjectWriter& sub, const Plan& P
           if (measures[c].contains(k) && measures[c][k].is_string()) x.declaration[k] = measures[c][k];
       }
       x.values.shape = vshape;
+      if (f32) x.values.f32.reserve(static_cast<std::size_t>(crow * (complex_values ? 2 : 1))); else x.values.f64.reserve(static_cast<std::size_t>(crow * (complex_values ? 2 : 1)));   // one allocation, no growth
       for (std::int64_t r = 0; r < crow; ++r)
         for (std::int64_t part = 0; part < (complex_values ? 2 : 1); ++part) {
           const double v = a.at(static_cast<std::size_t>(r * ccol) + (complex_values ? 2 * c + part : c));
@@ -1084,7 +1101,14 @@ Json store_declared(task::Unit& unit, nxr::io::SubjectWriter& sub, const Plan& P
       } else
         for (std::size_t k = 0; k < s.entries.size(); ++k) names.push_back(nxr::selection::Entry{static_cast<std::int64_t>(k), s.entries[k], std::nullopt});
       try {
-        if (!d.contains("lookup") && !s.entries.empty()) {
+        if (d.value("member_numbers", false)) {
+          // MEMBER NUMBERS given (a group of subjects: each named subject its own member, in the caller's order), each member's label in `member_codes` and named through the lookup
+          std::vector<std::int64_t> codes;
+          for (const auto& c : d.at("member_codes")) codes.push_back(c.get<std::int64_t>());
+          const nxr::selection::Selection set = nxr::selection::set_of_members(labels, codes, names);
+          s.member_of = set.member_of;
+          s.member_codes = set.member_codes;
+        } else if (!d.contains("lookup") && !s.entries.empty()) {
           // a labelling with its own DICTIONARY (entry k names code k): one member per entry, the member number the code itself, so the stored elements hold the codes the dictionary names
           // (an entry no element carries is an empty member: the kinds' `harmonic` on a closed surface)
           std::vector<std::int64_t> codes;
@@ -1328,7 +1352,8 @@ Json store_declared(task::Unit& unit, nxr::io::SubjectWriter& sub, const Plan& P
   if (!span.is_null()) st.span = span;
   st.value_type = d.value("value_type", std::string("scalar"));
   if (d.contains("shape")) shape = ints(d["shape"]);                       // a value with components (complex, hermitian3, quaternion): the axes, then the components
-  st.data = values_of(a, shape, single_of(d), o);
+  st.data = values_taken(a, shape, single_of(d), o);
+  if (d.contains("compress") && d["compress"].is_boolean()) st.compress = d["compress"].get<bool>();   // the node says its values do not compress
   const std::string path = unit.path_of(st);
   clear(task::Cls::statistic, path);
   report["id"] = unit.statistic(st); report["path"] = path;

@@ -1,6 +1,10 @@
 # One name per thing across the layers: see pipelines/test/test_names_across_layers.cpp for the columns and the statuses.
 # kind	entry	function	status
 node	signal.analytic	-	composite
+node	signal.analytic_stored	-	composite
+node	signal.filter_gain	-	composite
+node	signal.project	-	composite
+node	signal.projector	-	composite
 node	meeg.apply_kernel	-	composite
 node	select.at_level	-	composite
 node	signal.band_filter	-	composite
@@ -78,6 +82,7 @@ node	select.events.regions	-	composite
 node	select.events.spans	-	composite
 node	select.events.tracks	-	composite
 node	select.product	-	composite
+node	select.subjects	-	composite
 node	select.run_span	-	composite
 node	select.time_grid	-	composite
 node	signal.analytic_bands	-	composite
@@ -86,7 +91,6 @@ node	signal.flow_activation	-	composite
 node	signal.flow_hodge_modes	-	composite
 node	signal.phase_split	-	composite
 node	signal.mode_analysis	-	composite
-node	signal.overlapped_spectrum	-	composite
 node	signal.chunk_spectra	-	composite
 node	signal.spectral_flow	-	composite
 node	signal.atom_time_cells	-	composite
@@ -108,10 +112,12 @@ node	signal.flow_max_amplitude	-	composite
 node	signal.flow_series	-	composite
 node	signal.flow_velocity	-	composite
 node	signal.member_analytic	-	composite
+node	signal.member_analytic_stored	-	composite
 node	signal.mode_cross_spectra	-	composite
 node	signal.linear_map	-	composite
 node	signal.psd	nxr::signal::psd	ok
 node	signal.rfft	nxr::signal::rfft	ok
+node	signal.apply_to_spectra	-	composite
 node	signal.source_planes	-	composite
 node	signal.speed_spectrum	-	composite
 node	signal.xpsd	nxr::signal::xpsd	ok
@@ -224,6 +230,7 @@ python	select_vertexLevel	nxr::select::vertexLevel	ok
 python	select_dyadicLevel	nxr::select::dyadicLevel	ok
 python	select_lineLevel	nxr::select::lineLevel	ok
 python	select_productLevel	nxr::select::productLevel	ok
+python	select_timeLevelOfBand	nxr::select::timeLevelOfBand	ok
 python	select_subjectTree	nxr::select::subjectTree	ok
 python	operators_eigen	nxr::operators::eigen	ok
 python	geometry_surfaceArrays	nxr::geometry::surfaceArrays	ok
@@ -242,6 +249,7 @@ python	operators_hodgeLadders	nxr::operators::hodgeLadders	ok
 python	operators_poisson	nxr::operators::poisson	ok
 python	signal_intrinsicComplex	nxr::signal::intrinsicComplex	ok
 python	signal_sharp	nxr::signal::sharp	ok
+python	signal_bandSignal	nxr::signal::bandSignal	ok
 python	signal_flat	nxr::signal::flat	ok
 python	signal_modesOf	nxr::signal::modesOf	ok
 python	signal_projectOneForm	nxr::signal::projectOneForm	ok

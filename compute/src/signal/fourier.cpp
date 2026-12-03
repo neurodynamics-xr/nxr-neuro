@@ -4,6 +4,8 @@
 #include "../deps/pocketfft/pocketfft_hdronly.h"
 #include <cmath>
 #include <stdexcept>
+#include <string>
+#include <algorithm>
 
 namespace nxr::signal {
 namespace {
@@ -103,6 +105,30 @@ Eigen::MatrixXcd c2cMatrix(const Eigen::MatrixXcd& x, int axis, bool forward, No
 }
 }  // namespace
 
+std::pair<std::int64_t, std::int64_t> rfftBinsIn(double lo, double hi, double fs, std::int64_t n) {
+  if (!(lo >= 0) || !(hi > lo) || !(fs > 0) || n < 1) throw std::invalid_argument("rfftBinsIn: a span [lo, hi) with 0 <= lo < hi, a positive rate and length");
+  const double df = fs / static_cast<double>(n);
+  const std::int64_t first = static_cast<std::int64_t>(std::ceil(lo / df - 1e-9));
+  const std::int64_t end = std::min<std::int64_t>(n / 2 + 1, static_cast<std::int64_t>(std::ceil(hi / df - 1e-9)));
+  if (end - first < 1) throw std::invalid_argument("rfftBinsIn: the frequency span holds no bin (spacing " + std::to_string(df) + " Hz)");
+  return {first, end - first};
+}
+
+Eigen::MatrixXd padReflect(const Eigen::MatrixXd& x, std::int64_t before, std::int64_t after) {
+  if (before < 0 || after < 0) throw std::invalid_argument("padReflect: a side is negative");
+  const std::int64_t n = x.cols();
+  if (before == 0 && after == 0) return x;
+  if (n < 2) throw std::invalid_argument("padReflect: a reflection needs at least two samples, the row holds " + std::to_string(n));
+  const std::int64_t period = 2 * (n - 1);
+  Eigen::MatrixXd out(x.rows(), before + n + after);
+  for (std::int64_t j = 0; j < out.cols(); ++j) {
+    std::int64_t m = (j - before) % period;
+    if (m < 0) m += period;
+    out.col(j) = x.col(m < n ? m : period - m);
+  }
+  return out;
+}
+
 Eigen::MatrixXcd rfft(const Eigen::MatrixXd& x, int axis, Norm norm) {
     checkAxis(axis, "rfft");
     if (axis == 1) return rfft(Eigen::MatrixXd(x.transpose()), 0, norm).transpose();
@@ -123,5 +149,24 @@ Eigen::MatrixXd irfft(const Eigen::MatrixXcd& X, std::size_t n, int axis, Norm n
 
 Eigen::MatrixXcd fft(const Eigen::MatrixXcd& x, int axis, Norm norm) { checkAxis(axis, "fft"); return c2cMatrix(x, axis, true, norm); }
 Eigen::MatrixXcd ifft(const Eigen::MatrixXcd& X, int axis, Norm norm) { checkAxis(axis, "ifft"); return c2cMatrix(X, axis, false, norm); }
+
+Eigen::MatrixXcd bandSignal(const Eigen::MatrixXcd& X, std::int64_t firstBin, const Eigen::VectorXd& gain, std::int64_t transform, std::int64_t overlap, std::int64_t samples,
+                            bool analytic) {
+  const std::int64_t B = X.rows(), R = X.cols(), nyquist = transform / 2;
+  if (gain.size() != B) throw std::invalid_argument("bandSignal: the gain has " + std::to_string(gain.size()) + " values, the stored bins are " + std::to_string(B));
+  if (firstBin < 0 || firstBin + B > nyquist + 1) throw std::invalid_argument("bandSignal: bins " + std::to_string(firstBin) + " to " + std::to_string(firstBin + B) + " pass the Nyquist bin " + std::to_string(nyquist));
+  if (overlap < 0 || samples < 0 || overlap + samples > transform) throw std::invalid_argument("bandSignal: the chunk's samples after its overlap pass the transform");
+  Eigen::MatrixXcd full = Eigen::MatrixXcd::Zero(transform, R);   // one-sided: DC and Nyquist once, every other bin twice (the analytic signal)
+  for (std::int64_t b = 0; b < B; ++b) {
+    const std::int64_t k = firstBin + b;
+    if (gain(b) == 0.0) continue;
+    const double w = (k == 0 || (transform % 2 == 0 && k == nyquist)) ? 1.0 : 2.0;
+    full.row(k) = X.row(b) * (w * gain(b));
+  }
+  const Eigen::MatrixXcd z = ifft(full, 0);                              // [transform x rows], numpy's 1/n
+  Eigen::MatrixXcd out = z.block(overlap, 0, samples, R).transpose();    // [rows x samples]
+  if (!analytic) out = out.real().cast<std::complex<double>>();
+  return out;
+}
 
 }  // namespace nxr::signal

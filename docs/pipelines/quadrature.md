@@ -17,7 +17,7 @@ nxr-neuro run quadrature --dataset <folder> --subject sub-01 --recording rest --
 
 | input | what it is | required |
 |---|---|---|
-| `recording` | field recording, each true, where {"name": "$recording"} | yes |
+| `recording` | field recording, each true, where {"name": "$recording"}, project true | yes |
 | `kernel` | operator inverse kernel, from recording.manifold.0, where {"name": "$kernel"} | yes |
 | `bad` | selection spans, manifold recording.time, where {"name": "{recording}_bad_segments"}, required false | no |
 

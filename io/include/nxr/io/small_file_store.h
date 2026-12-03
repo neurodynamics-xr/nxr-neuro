@@ -30,7 +30,9 @@
 namespace nxr::io {
 
 constexpr const char* kSmallFilesFile = "small_files.sqlite";                  // in the subject's folder; its -wal / -shm / -journal files come and go with it
-constexpr std::uint64_t kSmallFileThreshold = 1024ULL * 1024ULL;               // a value under this many bytes is a row, at or over it a file
+// ARRAY BYTES ARE NEVER STORED IN SQLITE (PI, 2026-11-29: "Stop storing array data in SQL"): every value, a chunk, a shard or a zarr.json, is a FILE of the Zarr
+// tree; the database holds rows only. The table survives only to be READ (stores written before this rule) and emptied (rows_to_files, at a writable open).
+constexpr std::uint64_t kSmallFileThreshold = 0;                                 // no value is under it: every value is a file
 
 struct SmallFileOptions {
   std::uint64_t threshold = kSmallFileThreshold;
@@ -58,6 +60,8 @@ class SmallFileStore : public Store {
   void put_row(const std::string& key, const std::uint8_t* data, std::size_t n);
   // Run `body` in one transaction (the mover's batch); a throw rolls it back. Nested calls join the outer one.
   void batch(const std::function<void()>& body);
+  // Move every row of the table to its file (written, read back and compared byte for byte, then the row deleted), in one transaction; the number moved.
+  std::size_t rows_to_files();
   // Close the connection (the WAL checkpointed and its files removed); it opens again on the next call.
   void close();
 

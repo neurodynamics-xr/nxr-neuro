@@ -18,7 +18,7 @@ set_target_properties(nxr_io_wasm PROPERTIES OUTPUT_NAME nxr_io SUFFIX ".mjs")
 if(TARGET nxr_pipelines)   # compute, meeg and the pipelines: `run`, `compile`, the reads that compute (read crossspectrum, query measurements)
   target_link_libraries(nxr_io_wasm PRIVATE nxr_pipelines)
   # the GEOMETRY COMPUTE on a mesh in memory (the toolbox functions `<toolbox>.<function>` on the surface as data: operators, eigenmodes, frames, geodesics, ...) - the compute binding's Embind, in the same module
-  target_sources(nxr_io_wasm PRIVATE ${PROJECT_SOURCE_DIR}/bindings/wasm/src/nxr_compute_wasm.cpp)
+  target_sources(nxr_io_wasm PRIVATE ${PROJECT_SOURCE_DIR}/bindings/wasm/src/nxr_compute_wasm.cpp ${PROJECT_SOURCE_DIR}/bindings/wasm/src/selection.cpp ${PROJECT_SOURCE_DIR}/bindings/wasm/src/levels.cpp)
 endif()
 target_link_options(nxr_io_wasm PRIVATE -lembind -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createNxrIo -sNODERAWFS=1 -sENVIRONMENT=node -sALLOW_MEMORY_GROWTH=1 -sEMBIND_STD_STRING_IS_UTF8=1
   # the geometry compute's needs (bindings/wasm): an 8 MB stack (Eigen's SimplicialLLT on a ~14k-vertex Laplacian overflows the default 64 KB), the heap views

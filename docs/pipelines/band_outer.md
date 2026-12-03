@@ -17,8 +17,8 @@ nxr-neuro run measure --dataset <folder> --subject sub-01 --set analytic_cross_s
 
 | input | what it is | required |
 |---|---|---|
-| `recording` | field recording, each true, where {"name": "$recording"} | yes |
-| `z` | field analytic signal, chain band_analytic, chain_parameters {"recording": "{recording}", "band": "$band", "bands": "$bands", "channels": "$channels", "shape": "$shape", "halo": "$halo"} (composed in: the band's analytic signal) | yes |
+| `recording` | field recording, each true, where {"name": "$recording"}, project true | yes |
+| `z` | field analytic signal, chain band_analytic, chain_parameters {"recording": "{recording}", "band": "$band", "bands": "$bands", "channels": "$channels", "shape": "$shape", "halo": "$halo", "domain": "$domain", "overlap_samples": "$overlap_samples", "transform_samples": "$transform_samples", "frequency_span": "$frequency_span"} (composed in: the band's analytic signal) | yes |
 
 ## Parameters
 
@@ -26,6 +26,10 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | parameter | option | default | unit | choices | meaning |
 |---|---|---|---|---|---|
+| `domain` | `--domain` | `frequency` | - | frequency, time | the band's analytic signal: frequency (each band's gain on the recording's STORED chunk FFT, inverted; no sample read) \| time (each block transformed with `halo` of context): band_analytic's |
+| `overlap_samples` | `--overlap-samples` | `16384` | samples |  | domain frequency: the stored chunk FFT's overlap on each side of a chunk (the pipeline rfft's) |
+| `transform_samples` | `--transform-samples` | `65536` | samples |  | domain frequency: the stored chunk FFT's one transform a chunk (the pipeline rfft's) |
+| `frequency_span` | `--frequency-span` | `[0, 60]` | Hz |  | domain frequency: [lo, hi) the bins read of the stored FFT |
 | `recording` | `--recording` | `none` | - |  | the recording's name, or none: every recording of the subject, one run each |
 | `bands` | `--bands` | none | - |  | the band SET by name (a member per band). Exactly one of band, bands |
 | `band` | `--band` | none | Hz |  | ONE band as a quantity ("8-12 Hz"). Exactly one of band, bands |

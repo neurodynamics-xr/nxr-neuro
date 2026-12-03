@@ -68,4 +68,10 @@ std::vector<MapSlice> map_slices(const Database& db, const std::string& subject_
 /** a slice's values [n x n_components] (float64), each value's components in the field's order (hermitian3: 3 x 3 x re, im) */
 std::vector<double> read_map_slice(SubjectWriter& sub, const MapSlice& slice);
 
+// An axis's "values" that are its ordinals 0 .. size-1 are left out (the size says them), and evenly spaced coordinates are kept as `origin` and `spacing`
+// (2026-11-29: no list of numbers that grows with the data in a row); labels and uneven coordinates stay.
+Json without_ordinal_values(const Json& axes);
+// An axis's coordinates: its values, else origin + spacing k for its size (ordinals when neither is given).
+std::vector<double> axis_coordinates(const Json& axis);
+
 }  // namespace nxr::io

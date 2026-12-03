@@ -14,10 +14,21 @@ namespace {
 
 [[noreturn]] void bad(const std::string& m) { throw std::invalid_argument("nxr::meeg: " + m); }
 
-double rankUnit(double largest, RankTolerance t) {
-  if (largest <= 0) return 0;
-  if (t == RankTolerance::SinglePrecision) return ulp32(largest);
-  return std::ldexp(1.0, static_cast<int>(std::floor(std::log2(largest))) - 52);
+// the rank of a covariance block from its eigenvalues ev (descending), n = the block's size. SinglePrecision is Brainstorm's rule
+// (bst_inverse_linear_2018, truncate_and_regularize_covariance): on the SINGULAR VALUES s = sqrt(ev), s_k > n x eps(single(s_1)), as the
+// beamformer does. On the eigenvalues themselves the cut is the square of that and too tight: a block with one dominant component (sub-0040's
+// empty room: 7e-21 against 2e-27) kept rank 1 where Brainstorm keeps 268. DoublePrecision: ev_k > n x ulp(ev_1) of the double.
+Eigen::Index rankOf(const Eigen::VectorXd& ev, Eigen::Index n, RankTolerance t) {
+  if (ev.size() == 0 || !(ev(0) > 0)) return 0;
+  Eigen::Index r = 0;
+  if (t == RankTolerance::SinglePrecision) {
+    const double tol = static_cast<double>(n) * ulp32(std::sqrt(ev(0)));
+    while (r < n && ev(r) > 0 && std::sqrt(ev(r)) > tol) ++r;
+    return r;
+  }
+  const double unit = std::ldexp(1.0, static_cast<int>(std::floor(std::log2(ev(0)))) - 52);
+  while (r < n && ev(r) > static_cast<double>(n) * unit && ev(r) > 0) ++r;
+  return r;
 }
 
 // the channel indices of each type, in order of first appearance
@@ -105,9 +116,7 @@ Whitener whitener(const Eigen::MatrixXd& C, const std::vector<std::string>& type
           Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> es(Ct);
           const Eigen::VectorXd ev = es.eigenvalues().reverse();
           const Eigen::MatrixXd U = es.eigenvectors().rowwise().reverse();
-          const double unit = rankUnit(ev(0), opt.rankTolerance);
-          Eigen::Index r = 0;
-          while (r < n && ev(r) > static_cast<double>(n) * unit && ev(r) > 0) ++r;
+          const Eigen::Index r = rankOf(ev, n, opt.rankTolerance);
           const double rho = opt.ridgeFraction * Ct.trace() / static_cast<double>(opt.ridgeOverRank ? std::max<Eigen::Index>(r, 1) : n);
           const Eigen::MatrixXd Ur = U.leftCols(r);
           const Eigen::MatrixXd add = rho * Ur * Ur.transpose();
@@ -118,9 +127,7 @@ Whitener whitener(const Eigen::MatrixXd& C, const std::vector<std::string>& type
       Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> es(Cs);
       const Eigen::VectorXd ev = es.eigenvalues().reverse();
       const Eigen::MatrixXd U = es.eigenvectors().rowwise().reverse();
-      const double unit = rankUnit(ev(0), opt.rankTolerance);
-      Eigen::Index r = 0;
-      while (r < m && ev(r) > static_cast<double>(m) * unit && ev(r) > 0) ++r;
+      const Eigen::Index r = rankOf(ev, m, opt.rankTolerance);
       if (r < m) out.notes.push_back(gname + " channels have rank " + std::to_string(r) + " of " + std::to_string(m));
       out.rank += static_cast<int>(r);
       Eigen::VectorXd f(r);
@@ -152,9 +159,7 @@ Whitener whitener(const Eigen::MatrixXd& C, const std::vector<std::string>& type
     Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> es(Ct);
     const Eigen::VectorXd ev = es.eigenvalues().reverse();                 // descending
     const Eigen::MatrixXd U = es.eigenvectors().rowwise().reverse();
-    const double unit = rankUnit(ev(0), opt.rankTolerance);
-    Eigen::Index r = 0;
-    while (r < n && ev(r) > static_cast<double>(n) * unit && ev(r) > 0) ++r;
+    const Eigen::Index r = rankOf(ev, n, opt.rankTolerance);
     if (r < n) out.notes.push_back("channel block of " + std::to_string(n) + " has rank " + std::to_string(r));
     out.rank += static_cast<int>(r);
     const Eigen::MatrixXd Ur = U.leftCols(r);

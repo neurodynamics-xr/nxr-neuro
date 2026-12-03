@@ -94,6 +94,10 @@ test_export_fif	golden
 test_export_gifti	golden
 test_export_tsv	unit
 test_extent	unit
+test_group_tree_package	integration
+test_import_megqc	unit
+test_import_regional_table	unit
+test_import_subject_table	unit
 test_levels	unit
 test_face	integration
 test_face_gradient	unit
@@ -161,6 +165,7 @@ test_import_cifti	unit
 test_import_fif_objects	unit
 test_import_in_place	integration
 test_import_nifti	golden
+test_import_numpy	unit
 test_import_recording	golden
 test_import_surfaces	unit
 test_integrals	golden
@@ -197,9 +202,11 @@ test_meeg_pipelines	integration
 test_projector_choice	integration
 test_channels_by_name	integration
 test_member_analytic	integration
+test_member_analytic_stored	integration
 test_phase_split	integration
 test_mesh_bundles	unit
 test_migrate	unit
+test_migrate_frame	unit
 test_migrate_measurement	unit
 test_monogenic	unit
 test_montage	golden
@@ -243,6 +250,7 @@ test_quantity	unit
 test_query_measure	unit
 test_read_existing	unit
 test_read_add	integration
+test_renumber_read	unit
 test_add_transition	integration
 test_read_subject	integration
 test_add_options	integration
@@ -263,6 +271,8 @@ test_runner_execute	integration
 test_runner_outputs	integration
 test_runner_plan	integration
 test_scale	unit
+test_selection_combine	unit
+test_independence	unit
 test_scale_selection	integration
 test_scale_step	integration	slow
 test_scalespace	unit
@@ -338,4 +348,5 @@ test_connectome_flow	integration
 test_graph_network	integration
 test_source_flow_nodes	integration
 test_source_flow_store	integration
+test_rfft_store	integration
 test_migrate_eigensolve	integration

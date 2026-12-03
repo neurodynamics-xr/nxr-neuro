@@ -55,6 +55,54 @@ composable.
 The detailed rules are below: the dependency table, **the architecture policy** (what each layer may decide), **pipelines as chains of passes over
 blocks**, the chunk service, and the PR checklist. Design a new pipeline as its graph first (nodes, ports, inputs, outputs), and only then write code.
 
+## Storage: arrays are files, the database is rows; nothing but array I/O costs (never broken)
+
+- **Array bytes are never stored in SQLite.** Every chunk, shard and `zarr.json` is a file of the Zarr tree; `subject.sqlite`, `dataset.sqlite` and the
+  catalogue hold rows only (metadata for search and discovery). Few files on a cluster come from Zarr sharding, never from a table of blobs.
+- **Nothing but reading and writing arrays (and the computation) may cost time.** Opening, closing, planning, a cache lookup, replacing an output and
+  recovery read only the rows they need, through an index: no scan of a whole table, no pass over every row of a subject, no all-against-all
+  comparison, no hash of the whole package at a close (the content hash is made on request only). A per-element result is an array, not a row a value.
+  A change that adds a cost which grows with the size of a subject is a defect.
+- **A stored result is reused by what it is, never by the code that made it.** The cache key is the pipeline, its resolved parameters and its inputs; the
+  code's version (release and commit) is recorded beside it in the provenance (`made_with`) and never compared. A result stored by another commit is reused.
+- **A spans set's members are ONE array** `[k x 3]` float64 (start, stop, code; NaN no code) of the store, named by the selection's `params_json.spans_path`;
+  no `selection_span` row is written. A store written before keeps its rows until its first writable open, which makes them arrays once; every reader
+  (`selection::spans_of(db, store, id)`, the task layer's `spans`) takes both forms. A bundle carries the rows of the old form only: a reader of an array-form
+  set reads its array.
+
+## The stored chunk FFT; filters in the frequency domain (decided structure)
+
+- **A recording's FFT is stored, at full resolution, and read.** The pipeline `rfft` stores each chunk's transform with its overlap, every bin from 0 to
+  Nyquist, for the whole recording; a pipeline that needs the spectrum reads the chunks and bins it needs (`region:`), and one that finds none stored runs
+  `rfft` first (`made_by … span: recording`). No pipeline computes a private FFT of the same samples.
+- **A filter defaults to the frequency domain.** `bandpass`, `bandstop`, `highpass`, `lowpass` and `notch` take `domain: frequency | time`. Frequency (the
+  default) stores the design's zero-phase gain on the stored FFT's bins (`signal.filter_gain`, the statistic `<name>_gain`) and writes no recording; a reader
+  applies it on read (the bins times the gain, one inverse: `bandSignal`). The design must reach no further than the FFT's overlap (refused otherwise).
+  Time writes the filtered recording, as before.
+- **A band's analytic signal reads the stored FFT too.** `band_analytic` (and the chains composing it: `cortical_band`, `band_outer`, the `measure` presets) takes
+  `domain: frequency | time`. Frequency (the default) reads the recording's stored chunk FFT for the run's chunks and the bins of `frequency_span`, applies the
+  projector of its `signal.projector` step to its bins, and inverts each band's gain (`signal.analytic_stored`): no
+  sample is read and no transform computed. A band whose gain is still there at the edge of the bins read is refused. Time transforms each block with its halo.
+
+## Inputs made first (decided structure)
+
+- **An input a pipeline needs and finds missing is made first, by its own pipeline, as its own run** (`made_by: {pipeline, with}`). `span: recording` (the stored chunk FFT) is
+  PRECOMPUTED ONCE: a stored one made with exactly the parameters this run would make it with is read as it is and its pipeline is not run at all (never re-made over
+  runs or chunk loops); missing, or made otherwise (another overlap, transform or frequency span), it is made once over the whole recording, replacing the other; `span: whole` makes it over the whole recording only when none is stored and never replaces it (a
+  maker that needs a span: a time grid). A value of `with` may name an input of the run (`"{recording} atoms q12"`) or a parameter (`${surface}`); a related input resolves with
+  the inputs it names. `sensor_flow` makes its whole chain this way from one command (the sensor surface on the channels picked, its solve, the atoms and bands, their
+  products, the time grid and cells, the FFT), every value stated as a parameter.
+- **A name never says `null`**: a name template that names an input the run has none of, or a parameter left null, is refused (give the name).
+
+## Projectors are a step of the pipeline (decided structure)
+
+- **The runner reads the samples as recorded.** It applies no projector (SSP, ICA) on load; an FFT, a filter or any other node does only what it is named for.
+- **A pipeline that projects says so.** `project: true` on its recording input writes out two steps: `signal.projector` composes the projectors the run chose
+  (`--projectors active | none | NAME,...`, default active, Brainstorm's rule: the status-1 SSP vectors stacked and re-orthogonalised) into one operator P
+  [channels x channels], and `signal.project` applies it at the head of the chunk loop (y = P x). A reader of the stored FFT applies P to the bins instead
+  (`signal.analytic_stored`'s `projector`) or composes it into its operator first (`signal.apply_to_spectra`: O P). What was applied is in the run's provenance
+  (`run.projectors`) and its cache key.
+
 ## Compose first; never transform an outer product (never broken)
 
 How every computation is ordered, in compute nodes, pipelines and any executor of the same graphs alike:

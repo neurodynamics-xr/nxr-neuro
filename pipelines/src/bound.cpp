@@ -150,9 +150,9 @@ std::string Bound::coordinate_system_key(const std::string& manifold_id) const {
 }
 std::vector<std::uint8_t> Bound::medial_wall(const SurfaceInput& surface) const { return nxr::pipelines::medial_wall(writer(), surface); }
 nxr::io::Json Bound::medial_wall_record(const SurfaceInput& surface) const { return nxr::pipelines::medial_wall_record(writer(), surface.id, surface.name); }
-GroupTemplate Bound::group_template(const std::string& surface_name) const {
+GroupTemplate Bound::group_template(const std::string& surface_name, const std::string& template_surface) const {
   if (!ds_) throw io::Error(io::code::invalid_argument, "the group tree is carried from the dataset's default subject: the binding holds no dataset");
-  return read_group_template(*ds_, writer(), surface_name);
+  return read_group_template(*ds_, writer(), surface_name, template_surface);
 }
 internal::GluedDomain Bound::glued_domain(const SurfaceInput& s) const { return internal::glued_domain(writer(), s); }
 StoredCrossSpectrum Bound::cross_spectrum(const std::string& name) const { return crossspectrum_read(writer(), name); }

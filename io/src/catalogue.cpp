@@ -180,15 +180,49 @@ struct Candidate {
   PackageRecord rec;
   Row subject, counts;
   std::vector<VocabularyCopy> vocab;
+  std::vector<PackageRowId> ids;                          // its row ids, checked against the catalogue's row_owner
 };
+
+// WHAT REGISTRATION KEEPS so that no other member is opened to register one: the owner of every member's row id (an indexed lookup per id of the
+// candidate), and the dataset's copy of each shared vocabulary (the union of the members' copies), as JSON. Made in an older catalogue on the first
+// registration that needs them, by reading its members once (`meta` key row_owner_filled).
+const char* const kRegistrationTables =
+    "CREATE TABLE IF NOT EXISTS row_owner (\n"
+    "  table_name TEXT NOT NULL, row_id TEXT NOT NULL, subject_id TEXT NOT NULL, shared_key TEXT NOT NULL DEFAULT '',\n"
+    "  PRIMARY KEY (table_name, row_id, subject_id)\n"
+    ") STRICT;\n"
+    "CREATE INDEX IF NOT EXISTS row_owner_subject ON row_owner (subject_id);\n"
+    "CREATE TABLE IF NOT EXISTS vocabulary_entries (\n"
+    "  scope TEXT NOT NULL, name TEXT NOT NULL, entries_json TEXT NOT NULL,\n"
+    "  PRIMARY KEY (scope, name)\n"
+    ") STRICT;\n";
+
+Json entries_json(const VocabularyCopy& v) {
+  Json a = Json::array();
+  for (const auto& e : v.entries) a.push_back(Json{{"code", e.code}, {"name", e.name}, {"ordinal", e.ordinal ? Json(*e.ordinal) : Json(nullptr)}, {"rest", e.rest}});
+  return a;
+}
+VocabularyCopy copy_of(const std::string& scope, const std::string& name, const std::string& entries) {
+  VocabularyCopy v{scope, name, {}};
+  for (const auto& e : Json::parse(entries)) {
+    VocabularyEntry x;
+    x.code = e["code"].get<std::int64_t>();
+    x.name = e["name"].get<std::string>();
+    if (!e["ordinal"].is_null()) x.ordinal = e["ordinal"].get<std::int64_t>();
+    x.rest = e["rest"];
+    v.entries.push_back(std::move(x));
+  }
+  return v;
+}
+void own_rows(Database& db, const std::string& subject_id, const std::vector<PackageRowId>& ids) {
+  db.execute("DELETE FROM row_owner WHERE subject_id = ?", {subject_id});
+  for (const auto& r : ids)
+    db.execute("INSERT OR IGNORE INTO row_owner (table_name, row_id, subject_id, shared_key) VALUES (?, ?, ?, ?)", {r.table, r.id, subject_id, r.shared_key});
+}
 
 using VocabKey = std::pair<std::string, std::string>;   // (scope, name)
 // what the catalogue's `vocabulary` table keeps of the dataset's copy: a digest of its entries
-std::string vocabulary_digest(const VocabularyCopy& v) {
-  Json a = Json::array();
-  for (const auto& e : v.entries) a.push_back(Json{{"code", e.code}, {"name", e.name}, {"ordinal", e.ordinal ? Json(*e.ordinal) : Json(nullptr)}, {"rest", e.rest}});
-  return sha256_hex(jdump(a));
-}
+std::string vocabulary_digest(const VocabularyCopy& v) { return sha256_hex(jdump(entries_json(v))); }
 
 // A package read for registration, or the reason it cannot be.
 std::optional<std::string> examine(const fs::path& path, Candidate& c) {
@@ -205,12 +239,11 @@ std::optional<std::string> examine(const fs::path& path, Candidate& c) {
       if (const auto r = p.db().one(std::string("SELECT name, status FROM ") + t + " WHERE status <> 'complete' LIMIT 1"))
         return path.string() + ": incomplete: " + t + " '" + text(*r, "name") + "' is " + text(*r, "status") + " (open it with a writer to recover)";
     }
-    if (c.rec.content_hash.empty()) return path.string() + ": no content hash: a writer has never closed this package";
-    if (p.content_hash() != c.rec.content_hash)
-      return path.string() + ": its rows and digests no longer hash to its record (changed outside a writer): open and close it with a writer";
+    // no content hash here: registering reads the rows it needs, never the whole package (a package changed outside a writer is found by `package verify --rehash`)
     c.subject = p.subject_row();
     c.counts = *p.db().one("SELECT n_acquisitions, n_recordings, n_surfaces, n_fields, n_operators FROM subject_status WHERE id = ?", {c.rec.subject_id});
     c.vocab = shared_vocabulary(p.db());
+    c.ids = package_row_ids(p.db());
   } catch (const Error& e) {
     return path.string() + ": " + e.what();
   }
@@ -250,48 +283,64 @@ std::vector<RegisterResult> register_packages(const fs::path& folder_in, const s
   Database db = Database::open(folder / kCatalogueFile);
   const std::string dataset_id = text(*db.one("SELECT id FROM dataset LIMIT 1"), "id");
 
-  // ids: the candidates against the members they do not replace, and against each other (one pass over all of them)
-  {
-    std::set<std::string> cand_ids;
-    for (const auto& c : cands) cand_ids.insert(c.rec.subject_id);
-    std::vector<fs::path> all;
-    for (const auto& e : cat.entries()) {
-      if (e.status == "replaced" || e.status == "missing" || cand_ids.count(e.subject_id)) continue;
-      const fs::path pp = cat.package_path(e);
-      if (fs::is_regular_file(pp / kPackageDatabaseFile)) all.push_back(pp);
-    }
-    const std::size_t n_members = all.size();
-    for (const auto& c : cands) all.push_back(c.path);
-    std::map<std::string, std::size_t> index_of;
-    for (std::size_t i = 0; i < all.size(); ++i) index_of[all[i].string()] = i;
-    for (const auto& clash : find_id_clashes(all)) {
-      const std::size_t a = index_of[clash.first.string()], b = index_of[clash.second.string()];
-      const std::size_t loser = std::max(a, b);   // the later one: a candidate, never a member
-      if (loser < n_members) continue;
-      Candidate& c = cands[loser - n_members];
-      auto& res = results[c.result];
-      if (res.outcome == "refused") continue;
-      res.outcome = "refused";
-      res.reason = c.path.string() + ": the " + clash.table + " id " + clash.id + " is also in " + (a == loser ? clash.second : clash.first).string();
-    }
+  std::set<std::string> cand_ids;
+  for (const auto& c : cands) cand_ids.insert(c.rec.subject_id);
+  // the catalogue's registration tables; an older catalogue's are filled once from its members (the only time registering opens other members)
+  db.exec_script(kRegistrationTables);
+  if (!db.one("SELECT 1 FROM meta WHERE key = 'row_owner_filled'")) {
+    std::map<VocabKey, VocabularyCopy> union_of;
+    db.tx([&] {
+      for (const auto& e : cat.entries()) {
+        if (e.status == "replaced" || e.status == "missing") continue;
+        const fs::path pp = cat.package_path(e);
+        if (!fs::is_regular_file(pp / kPackageDatabaseFile)) continue;
+        SubjectPackage member = SubjectPackage::open(pp);
+        own_rows(db, e.subject_id, package_row_ids(member.db()));
+        for (const auto& v : shared_vocabulary(member.db())) {
+          auto it = union_of.find({v.scope, v.name});
+          if (it == union_of.end()) union_of.emplace(VocabKey{v.scope, v.name}, v);
+          else vocabulary_union(it->second, v);
+        }
+      }
+      for (const auto& [k, v] : union_of)
+        db.execute("INSERT OR REPLACE INTO vocabulary_entries (scope, name, entries_json) VALUES (?, ?, ?)", {k.first, k.second, jdump(entries_json(v))});
+      db.execute("INSERT INTO meta (key, value) VALUES ('row_owner_filled', ?)", {now_utc()});
+    });
   }
 
-  // THE DATASET'S SHARED VOCABULARY: the union of its members' copies (which agree with each other), by key; the candidates replace their own entries
-  std::map<VocabKey, VocabularyCopy> dataset_vocab;
+  // ids: each candidate's own ids looked up in row_owner (members it does not replace), and the candidates against each other
   {
-    std::set<std::string> cand_ids;
-    for (const auto& c : cands) cand_ids.insert(c.rec.subject_id);
-    for (const auto& e : cat.entries()) {
-      if (e.status == "replaced" || e.status == "missing" || cand_ids.count(e.subject_id)) continue;
-      const fs::path pp = cat.package_path(e);
-      if (!fs::is_regular_file(pp / kPackageDatabaseFile)) continue;
-      for (const auto& v : shared_vocabulary(SubjectPackage::open(pp).db())) {
-        auto it = dataset_vocab.find({v.scope, v.name});
-        if (it == dataset_vocab.end()) dataset_vocab.emplace(VocabKey{v.scope, v.name}, v);
-        else vocabulary_union(it->second, v);
+    std::map<std::pair<std::string, std::string>, std::pair<std::size_t, std::string>> among;   // (table, id) -> (candidate, shared key), the first one
+    for (std::size_t i = 0; i < cands.size(); ++i) {
+      Candidate& c = cands[i];
+      auto& res = results[c.result];
+      for (const auto& r : c.ids) {
+        if (res.outcome == "refused") break;
+        const bool vocabulary = r.table == "dictionary";
+        const auto shared_same = [&](const std::string& other) { return vocabulary && !r.shared_key.empty() && other == r.shared_key; };
+        for (const auto& o : db.all("SELECT o.subject_id, o.shared_key FROM row_owner o JOIN subject_entry e ON e.subject_id = o.subject_id "
+                                    "WHERE o.table_name = ? AND o.row_id = ? AND e.status NOT IN ('replaced', 'missing')", {r.table, r.id})) {
+          const std::string owner = text(o, "subject_id");
+          if (cand_ids.count(owner) || shared_same(text(o, "shared_key"))) continue;
+          const auto member = cat.find(owner);
+          res.outcome = "refused";
+          res.reason = c.path.string() + ": the " + r.table + " id " + r.id + " is also in " + (member ? cat.package_path(*member).string() : owner);
+          break;
+        }
+        if (res.outcome == "refused") break;
+        const auto [it, fresh] = among.insert({{r.table, r.id}, {i, r.shared_key}});
+        if (!fresh && it->second.first != i && !shared_same(it->second.second)) {
+          res.outcome = "refused";
+          res.reason = c.path.string() + ": the " + r.table + " id " + r.id + " is also in " + cands[it->second.first].path.string();
+        }
       }
     }
   }
+
+  // THE DATASET'S SHARED VOCABULARY: the union of its members' copies, kept in the catalogue (vocabulary_entries); the candidates replace their own entries
+  std::map<VocabKey, VocabularyCopy> dataset_vocab;
+  for (const auto& r : db.all("SELECT scope, name, entries_json FROM vocabulary_entries"))
+    dataset_vocab.emplace(VocabKey{text(r, "scope"), text(r, "name")}, copy_of(text(r, "scope"), text(r, "name"), text(r, "entries_json")));
   const std::string dataset_name = text(cat.dataset_row(), "name");
 
   for (auto& c : cands) {
@@ -328,7 +377,7 @@ std::vector<RegisterResult> register_packages(const fs::path& folder_in, const s
         srow["template_id"] = std::monostate{};
         srow["status"] = std::string("complete");
         const std::string now = now_utc();
-        Row ent = {{"subject_id", c.rec.subject_id}, {"schema_version", V(c.rec.schema_version)}, {"store_format", V(c.rec.store_format)}, {"content_hash", c.rec.content_hash},
+        Row ent = {{"subject_id", c.rec.subject_id}, {"schema_version", V(c.rec.schema_version)}, {"store_format", V(c.rec.store_format)}, {"content_hash", c.rec.state()},
                    {"registered_utc", now}, {"registered_by", opt.registered_by}, {"status", std::string("registered")},
                    {"n_acquisitions", c.counts.at("n_acquisitions")}, {"n_recordings", c.counts.at("n_recordings")}, {"n_surfaces", c.counts.at("n_surfaces")},
                    {"n_fields", c.counts.at("n_fields")}, {"n_operators", c.counts.at("n_operators")}};
@@ -338,7 +387,7 @@ std::vector<RegisterResult> register_packages(const fs::path& folder_in, const s
           std::error_code ec;
           if (old.path != rel && fs::is_directory(old_path, ec) && fs::is_regular_file(old_path / kPackageDatabaseFile, ec) && !fs::equivalent(old_path, c.path, ec))
             throw value_error(c.path.string() + ": subject " + old.name + " (" + old.subject_id + ") is already registered at " + old_path.string() + "; a copy elsewhere has the same id");
-          if (old.content_hash == c.rec.content_hash && old.path == rel && old.status == "registered" && old.name == c.rec.name) { outcome = "unchanged"; return; }
+          if (old.content_hash == c.rec.state() && old.path == rel && old.status == "registered" && old.name == c.rec.name) { outcome = "unchanged"; return; }
           db.upsert("subject", srow);
           db.upsert("subject_entry", ent);
           outcome = "updated";
@@ -370,11 +419,13 @@ std::vector<RegisterResult> register_packages(const fs::path& folder_in, const s
         for (const auto& v : c.vocab) {
           VocabularyCopy u = dataset_vocab.count({v.scope, v.name}) ? dataset_vocab.at({v.scope, v.name}) : VocabularyCopy{v.scope, v.name, {}};
           vocabulary_union(u, v);
+          db.execute("INSERT OR REPLACE INTO vocabulary_entries (scope, name, entries_json) VALUES (?, ?, ?)", {v.scope, v.name, jdump(entries_json(u))});
           if (db.one("SELECT 1 FROM vocabulary WHERE scope = ? AND name = ?", {v.scope, v.name}))
             db.execute("UPDATE vocabulary SET sha256 = ? WHERE scope = ? AND name = ?", {vocabulary_digest(u), v.scope, v.name});
           else
             db.insert("vocabulary", {{"scope", v.scope}, {"name", v.name}, {"sha256", vocabulary_digest(u)}, {"first_subject_id", c.rec.subject_id}});
         }
+        own_rows(db, c.rec.subject_id, c.ids);   // the ids this member owns, for the next registration's lookup
         db.execute("DELETE FROM sync_job");
       });
       res.outcome = outcome;
@@ -414,7 +465,7 @@ std::vector<CatalogueEntry> refresh_member_status(const fs::path& folder_in) {
     std::string now = "registered";
     if (!fs::is_regular_file(p / kPackageDatabaseFile)) now = "missing";
     else {
-      try { if (SubjectPackage::open(p).record().content_hash != e.content_hash) now = "stale"; } catch (const Error&) { now = "stale"; }
+      try { if (SubjectPackage::open(p).record().state() != e.content_hash) now = "stale"; } catch (const Error&) { now = "stale"; }
     }
     if (now != e.status) { changes.push_back({e.subject_id, now}); e.status = now; }
   }
@@ -475,7 +526,7 @@ SelectedSubjects select_subjects(const fs::path& folder, const SubjectSelection&
     const fs::path p = cat.package_path(m);
     if (!fs::is_regular_file(p / kPackageDatabaseFile)) throw value_error("select subjects: " + m.name + ": its package is missing at " + p.string());
     std::string have;
-    try { have = SubjectPackage::open(p).record().content_hash; } catch (const Error& e) { throw value_error("select subjects: " + m.name + ": " + e.what()); }
+    try { have = SubjectPackage::open(p).record().state(); } catch (const Error& e) { throw value_error("select subjects: " + m.name + ": " + e.what()); }
     if (have != m.content_hash) throw value_error("select subjects: " + m.name + " is stale: its package has changed since it was registered (register it again)");
   }
   return out;
@@ -492,7 +543,7 @@ std::vector<GroupMemberStatus> cohort_member_status(const fs::path& folder, cons
     GroupMemberStatus st;
     st.subject_id = m.value("subject_id", ""); st.name = m.value("name", ""); st.recorded_hash = m.value("content_hash", "");
     if (const auto now = cat.find(st.subject_id); now && now->status != "replaced" && fs::is_regular_file(cat.package_path(*now) / kPackageDatabaseFile))
-      st.current_hash = SubjectPackage::open(cat.package_path(*now)).record().content_hash;   // the package as it is now (a compute does not register it again)
+      st.current_hash = SubjectPackage::open(cat.package_path(*now)).record().state();   // the package as it is now (a compute does not register it again)
     st.current = !st.current_hash.empty() && st.current_hash == st.recorded_hash;
     out.push_back(st);
   }
@@ -540,15 +591,15 @@ void follow_in_catalogue(DatasetWriter& w, const std::filesystem::path& catalogu
   w.also_before_close([folder = catalogue_folder, subject_id](DatasetWriter& d) {
     if (d.db().read_only()) return;
     const PackageRecord rec = read_package_record(d.db());
-    if (rec.content_hash.empty() || rec.subject_id != subject_id) return;
+    if (rec.subject_id != subject_id) return;
     const auto n = d.db().one("SELECT n_acquisitions, n_recordings, n_surfaces, n_fields, n_operators FROM subject_status WHERE id = ?", {rec.subject_id});
     if (!n) return;
     Database cat = Database::open(folder / kCatalogueFile);
     cat.tx([&] {
       cat.execute("UPDATE subject_entry SET content_hash = ?, schema_version = ?, store_format = ?, n_acquisitions = ?, n_recordings = ?, n_surfaces = ?, n_fields = ?, n_operators = ? "
                   "WHERE subject_id = ? AND status = 'registered' AND content_hash <> ?",
-                  {rec.content_hash, V(rec.schema_version), V(rec.store_format), n->at("n_acquisitions"), n->at("n_recordings"), n->at("n_surfaces"), n->at("n_fields"), n->at("n_operators"),
-                   rec.subject_id, rec.content_hash});
+                  {rec.state(), V(rec.schema_version), V(rec.store_format), n->at("n_acquisitions"), n->at("n_recordings"), n->at("n_surfaces"), n->at("n_fields"), n->at("n_operators"),
+                   rec.subject_id, rec.state()});
     });
   });
 }

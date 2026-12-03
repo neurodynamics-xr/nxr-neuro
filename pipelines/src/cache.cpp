@@ -13,11 +13,11 @@ Json CacheKey::json() const {
   j["params"] = params;
   if (j["params"].is_object()) j["params"].erase("preset");   // a preset is only a named parameter set (consolidation spec 4.2): its name is provenance, never part of the key; equal parameters are one cached result
   j["input"] = input;
-  j["compute"] = compute;
-  return j;
+  return j;   // the code's version (`compute`: release + commit) is NOT part of the key: a result is valid whatever commit made it; it is recorded beside the key (stamp)
 }
 
-Json stamp(const CacheKey& key) { return Json{{"cache", key.json()}}; }
+// the key, and BESIDE it the code that made the result (recorded, never compared: the PI, 2026-11-30: "nothing should condition its use based on the commit")
+Json stamp(const CacheKey& key) { return Json{{"cache", key.json()}, {"made_with", Json{{"nxr_compute", key.compute}}}}; }
 
 namespace {
 // nlohmann's ordered_json compares objects key by key irrespective of order; normalise anyway by comparing sorted dumps of the parts.
@@ -55,9 +55,12 @@ std::optional<Row> find_cached(const nxr::io::Database& db, const std::string& s
   const Json want = key.json();
   // a Selection has no producer_json: its producer records how it was made in params_json (the Studio's searchAtlas: params_json.search), the key under "cache"
   const std::string col = nxr::io::producer_column(table);
-  for (const Row& r : nxr::io::producer_rows(db, subject_id, table, path)) {
+  for (const Row& r : nxr::io::producer_rows(db, subject_id, table, path, key.pipeline)) {   // only this pipeline's rows are parsed
     Json p = Json::parse(nxr::io::text(r, col), nullptr, false);
-    if (p.is_object() && p.contains("cache") && same(p["cache"], want)) return r;
+    if (!p.is_object() || !p.contains("cache") || !p["cache"].is_object()) continue;
+    Json have = p["cache"];
+    have.erase("compute");                                                  // a result stored before the rule carries the code's version in its key: never compared
+    if (same(have, want)) return r;
   }
   return std::nullopt;
 }

@@ -17,9 +17,9 @@ nxr-neuro run cortical_band --dataset <folder> --subject sub-01 --recording rest
 
 | input | what it is | required |
 |---|---|---|
-| `recording` | field recording, each true, where {"name": "$recording"} | yes |
+| `recording` | field recording, each true, where {"name": "$recording"}, project true | yes |
 | `kernel` | operator inverse kernel, from recording.manifold.0, where {"name": "$kernel", "params.inverse.measure": "$method"} | yes |
-| `z` | field analytic signal, chain band_analytic, chain_parameters {"recording": "{recording}", "band": "$band", "bands": "$bands", "shape": "$shape", "halo": "$halo"} (composed in: the recording's analytic signal in the band set (one transform a block shared by all bands)) | yes |
+| `z` | field analytic signal, chain band_analytic, chain_parameters {"recording": "{recording}", "band": "$band", "bands": "$bands", "shape": "$shape", "halo": "$halo", "domain": "$domain", "overlap_samples": "$overlap_samples", "transform_samples": "$transform_samples", "frequency_span": "$frequency_span"} (composed in: the recording's analytic signal in the band set (one transform a block shared by all bands)) | yes |
 | `grid` | selection ladder, manifold kernel.to, when $spatial_scale (the surface's grid, whose level the spatial scale is (`nxr-neuro run select_dyadic_surface` first); absent when there is no spatial scale) | yes |
 | `glued` | manifold surface, where {"name": "$glued_surface"}, required false (the glued cortex made by `nxr-neuro run glue`, by name: the field is made on it and restored to the original hemispheres for storage) | no |
 | `canonical` | field canonical frames, manifold kernel.to, required false (a free-orientation kernel's tensor is read in the canonical frames (`nxr-neuro run surface_frames` first)) | no |
@@ -30,6 +30,10 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | parameter | option | default | unit | choices | meaning |
 |---|---|---|---|---|---|
+| `domain` | `--domain` | `frequency` | - | frequency, time | the band's analytic signal: frequency (each band's gain on the recording's STORED chunk FFT, inverted; no sample read) \| time (each block transformed with `halo` of context): band_analytic's |
+| `overlap_samples` | `--overlap-samples` | `16384` | samples |  | domain frequency: the stored chunk FFT's overlap on each side of a chunk (the pipeline rfft's) |
+| `transform_samples` | `--transform-samples` | `65536` | samples |  | domain frequency: the stored chunk FFT's one transform a chunk (the pipeline rfft's) |
+| `frequency_span` | `--frequency-span` | `[0, 60]` | Hz |  | domain frequency: [lo, hi) the bins read of the stored FFT |
 | `recording` | `--recording` | `none` | - |  | the recording's name, or none: every recording of the subject, one run each |
 | `kernel` | `--kernel` | `none` | - |  | the inverse kernel's name, or none: found by `method` |
 | `method` | `--method` | `MNE` | - |  | the kernel's inverse method (its params.inverse.measure) |

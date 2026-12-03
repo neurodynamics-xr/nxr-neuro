@@ -74,12 +74,31 @@ void check_cells_product(const nxr::graph::Array& product, const TimeGrid& g, co
 struct TileSums { Eigen::MatrixXd power, pairReal, pairImaginary, vertexCurrent; std::vector<std::int64_t> samples; };
 TileSums tile_sums(const Spectra& s, const Eigen::RowVectorXd& gains, const TimeGrid& g, const Eigen::MatrixXd& readout, int components, const std::vector<std::int32_t>& pairs,
                    const Eigen::SparseMatrix<double>* sharp);
+// every band readout of ONE atom from one inverse transform a chunk (timeCellPairFlows): one TileSums a readout, in order
+std::vector<TileSums> tile_sums_bands(const Spectra& s, const Eigen::RowVectorXd& gains, const TimeGrid& g, const std::vector<Eigen::MatrixXd>& readouts, int components,
+                                      const std::vector<std::int32_t>& pairs, const Eigen::SparseMatrix<double>* sharp);
 /** a cells MEASUREMENT over the product (rows x members x measures): `values[g][k]` the group's [rows x the span's tiles] of measure k (stored float32); `groups` [{atom, band,
  *  own_level, ...}] in the product's member order; declared by flow_measures.h. It HOLDS ONLY THE SPAN'S MEMBERS (issue #295): members = j + span tiles x group, j the span's tile
  *  g.first + j; on the whole line that is every member of the product (tile + tiles x group). A span's array says so in `describe.held_members` (the product's first factor held
  *  in [first, first + count) of its `radix` codes, `groups` the other factors' members), which the store records with the rows, so a reader of the product's members puts them in place */
 nxr::graph::Array cells_measurement(const std::vector<std::vector<Eigen::MatrixXd>>& values, const std::vector<std::string>& measures, const TimeGrid& g, const nxr::graph::Json& groups,
                                     const char* rowsAre, const nxr::graph::Json& producer);
+/** the same measurement made before its values, filled group by group (`put`): the array is allocated once in float32 (`single`, as stored) and each group's sums are written
+ *  into their own places as soon as they are made, so no group's double sums are kept past their writing. `put` of distinct (group, measure) writes distinct values: safe from
+ *  several threads at once. cells_measurement is `cells_out` and a `put` of every group's measures. */
+struct CellsOut {
+  nxr::graph::Array array;
+  std::int64_t rows = 0, members = 0, tiles = 0, K = 0;
+  template <class M>
+  void put(std::int64_t group, std::int64_t measure, const Eigen::MatrixBase<M>& v) {
+    if (v.rows() != rows || v.cols() != tiles) nxr::graph::refuse("time cells: a member's sums do not fit the span's tiles of the grid");
+    float* out = array.single.data();
+    for (std::int64_t r = 0; r < rows; ++r)
+      for (std::int64_t j = 0; j < tiles; ++j) out[static_cast<std::size_t>((r * members + j + tiles * group) * K + measure)] = static_cast<float>(v(r, j));
+  }
+};
+CellsOut cells_out(std::int64_t rows, std::int64_t groupCount, const std::vector<std::string>& measures, const TimeGrid& g, const nxr::graph::Json& groups, const char* rowsAre,
+                   const nxr::graph::Json& producer);
 /** a cells measurement read back (made in the run or as stored): the grid, its groups and their measures; `rolled` one group's measure summed over each whole cell of the
  *  group's own level ([cells x rows]: cell c the tiles c 2^(k_a - k) .. (c + 1) 2^(k_a - k) - 1, by nxr::measurement::coarser_groups; a cell past the line's end, or not wholly
  *  inside the span measured, left out) */

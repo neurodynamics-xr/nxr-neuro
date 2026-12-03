@@ -5,6 +5,11 @@
 #include "nxr/io/measures.h"
 #include "nxr/io/statistic.h"
 #include "nxr/io/records/records.h"
+#include "nxr/io/bundle.h"
+#include "nxr/io/layout.h"
+
+#include <algorithm>
+#include <limits>
 
 namespace nxr::io::selection {
 
@@ -23,18 +28,63 @@ void save_measurement_array(SubjectWriter& sub, const std::string& selection_id,
   save_measurement(sub, selection_id, c);
 }
 
+// VALUES ARE ARRAYS (2026-11-29): the members' values are ONE array a measure, never a row a value. One value a member: [1 x members x 1] (a member not given is NaN);
+// a value a pair of members (a region's value within a region: `within_selection_id`): [within's members x members x 1], its rows the within selection's members. The row
+// names the array (code null; for pairs within_selection_id set, within_code null). Returns the values written.
 std::int64_t save_member_values(SubjectWriter& sub, const std::string& selection_id, const std::string& measure, const std::vector<MemberValue>& values,
                                 const std::optional<std::string>& unit, const std::string& computed_by, const std::optional<std::string>& within_selection_id) {
-  const std::string stamp = now_utc();
-  sub.db().tx([&] {
-    for (const MemberValue& r : values) {
-      Row row = {{"selection_id", selection_id}, {"code", V(r.code)}, {"of_field_id", V(nullptr)}, {"measure", measure}, {"value", r.value}, {"unit", V(unit)},
-                 {"within_selection_id", r.within_code && within_selection_id ? V(*within_selection_id) : V(nullptr)},
-                 {"within_code", r.within_code ? V(*r.within_code) : V(nullptr)}, {"computed_utc", stamp}, {"computed_by", computed_by}};
-      sub.db().insert("selection_measurement", row);
-    }
-  });
+  if (values.empty()) return 0;
+  ensure_member_arrays(sub.db());
+  const auto members_of = [&](const std::string& id) {
+    const auto r = sub.db().one("SELECT name, n_members FROM selection WHERE id = ?", {V(id)});
+    if (!r) throw Error(code::no_such_row, "measurements: no selection " + id);
+    return std::make_pair(text(*r, "name"), is_null(*r, "n_members") ? std::int64_t(0) : integer(*r, "n_members"));
+  };
+  const auto [name, declared] = members_of(selection_id);
+  std::int64_t members = declared, rows = 1;
+  const bool pairs = within_selection_id && std::any_of(values.begin(), values.end(), [](const MemberValue& v) { return v.within_code.has_value(); });
+  if (pairs) rows = members_of(*within_selection_id).second;
+  for (const MemberValue& v : values) {
+    members = std::max(members, v.code + 1);
+    if (pairs && v.within_code) rows = std::max(rows, *v.within_code + 1);
+  }
+  std::vector<double> laid(static_cast<std::size_t>(rows * members), std::numeric_limits<double>::quiet_NaN());
+  for (const MemberValue& v : values) {
+    if (pairs && !v.within_code) throw Error(code::invalid_argument, "measurements: '" + measure + "' gives pairs and a value with no pair");
+    laid[static_cast<std::size_t>((pairs ? *v.within_code : 0) * members + v.code)] = v.value;
+  }
+  const std::string path = "measurements/" + safe_name(name) + "/" + safe_name(measure) + (pairs ? "_pairs" : "");
+  Cols c;
+  c.set("measure", measure).set("component", std::int64_t(0)).set("computed_by", computed_by).set("computed_utc", now_utc());
+  if (unit) c.set("unit", *unit);
+  if (pairs) c.set("within_selection_id", *within_selection_id);
+  sub.db().tx([&] { save_measurement_array(sub, selection_id, path, view(laid, {rows, members, 1}), c); });
   return static_cast<std::int64_t>(values.size());
+}
+
+std::int64_t member_rows_to_arrays(SubjectWriter& sub) {
+  Database& db = sub.db();
+  const std::string own = "array_path IS NULL AND code IS NOT NULL AND of_field_id IS NULL" + std::string(has_column(db, "selection_measurement", "of_statistic_id") ? " AND of_statistic_id IS NULL" : "");
+  const auto groups = db.all("SELECT selection_id, measure, within_selection_id, min(unit) AS unit, min(computed_by) AS by FROM selection_measurement WHERE " + own +
+                             " GROUP BY selection_id, measure, coalesce(within_selection_id, '')");
+  std::int64_t moved = 0;
+  for (const Row& g : groups) {
+    const std::string sid = text(g, "selection_id"), measure = text(g, "measure");
+    const std::optional<std::string> within = opt_text(g, "within_selection_id");
+    const std::string match = " AND selection_id = ? AND measure = ? AND " + std::string(within ? "within_selection_id = ?" : "within_selection_id IS NULL");
+    std::vector<Value> a = {V(sid), V(measure)};
+    if (within) a.push_back(V(*within));
+    std::vector<MemberValue> values;
+    for (const Row& r : db.all("SELECT code, value, within_code FROM selection_measurement WHERE " + own + match, a))
+      values.push_back({integer(r, "code"), is_null(r, "value") ? std::numeric_limits<double>::quiet_NaN() : row_json(r)["value"].get<double>(),
+                        is_null(r, "within_code") ? std::nullopt : std::optional<std::int64_t>(integer(r, "within_code"))});
+    db.tx([&] {
+      db.execute("DELETE FROM selection_measurement WHERE " + own + match, a);
+      save_member_values(sub, sid, measure, values, opt_text(g, "unit"), opt_text(g, "by").value_or("nxr-io"), within);
+    });
+    moved += static_cast<std::int64_t>(values.size());
+  }
+  return moved;
 }
 
 std::int64_t save_measurements(Database& db, const Json& rows, const std::optional<std::string>& by) { return write_measurements(db, rows, by); }
@@ -94,8 +144,11 @@ std::vector<std::string> measurement_array_paths_of_field(const Database& db, co
 
 std::vector<std::pair<std::string, std::string>> measurement_array_paths_of_subject(const Database& db, const std::string& subject_id) {
   std::vector<std::pair<std::string, std::string>> out;
-  for (const Row& r : db.all("SELECT m.selection_id AS id, m.array_path AS p FROM selection_measurement m JOIN selection s ON s.id = m.selection_id WHERE s.subject_id = ?", {V(subject_id)}))
-    if (!is_null(r, "p")) out.emplace_back(text(r, "id"), text(r, "p"));
+  // only the rows that name an array (a few hundred of a subject's 10^5 measurements): filtered in SQL, never materialised and dropped
+  // (a package's index selection_measurement_array_path holds exactly them)
+  for (const Row& r : db.all("SELECT m.selection_id AS id, m.array_path AS p FROM selection_measurement m WHERE m.array_path IS NOT NULL "
+                             "AND EXISTS (SELECT 1 FROM selection s WHERE s.id = m.selection_id AND s.subject_id = ?)", {V(subject_id)}))
+    out.emplace_back(text(r, "id"), text(r, "p"));
   return out;
 }
 

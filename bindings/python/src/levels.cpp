@@ -14,6 +14,7 @@
 
 #include "arrays.h"
 #include "nxr/select/dyadic.h"
+#include "nxr/select/grid.h"
 #include "nxr/select/levels.h"
 
 namespace nxrpy {
@@ -139,6 +140,8 @@ void bind_levels(nb::module_& m) {
   m.def("select_dyadicLevel", &dyadic_level, arg("d0"), arg("d1").none(), arg("star0"), arg("star1"), arg("codes"), arg("depth"), arg("slots"), arg("level"));
   m.def("select_lineLevel", &sel::lineLevel, arg("samples"), arg("rate"), arg("k"));
   m.def("select_productLevel", &product_level, arg("space"), arg("time"), arg("coupling").none());
+  m.def("select_timeLevelOfBand", [](double lo, double hi, double sfreq, double cycles, std::optional<int> max_level) { return sel::timeLevelOfBand(lo, hi, sfreq, cycles, max_level); },
+        arg("lo_hz"), arg("hi_hz"), arg("sfreq"), arg("cycles"), arg("max_level").none());
   m.def("select_subjectTree", &subject_tree, arg("vertices"), arg("faces"), arg("depth"));
 }
 

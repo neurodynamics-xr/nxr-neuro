@@ -147,6 +147,7 @@ struct StatisticOut {
   std::optional<std::string> unit, description, label, acquisition;
   Json producer;
   Values data;
+  std::optional<bool> compress;                    // the array's codec: none = io's policy (blosc over 4 MiB); false = raw (values that do not compress: Fourier coefficients)
 };
 // an Operator from one manifold to another
 struct OperatorOut {
@@ -287,6 +288,7 @@ struct LineOut {
   // n, spacing and origin are not used then.
   std::vector<double> coordinates;
   std::vector<std::int32_t> kinds;
+  bool periodic = false;                           // a CYCLE (a phase over [0, 2 pi)): the last point joins the first (topology circle, n edges)
 };
 
 // a surface: vertices [n x 3] (in its coordinate system) and triangles [m x 3] from a node's arrays; found by name and reused when its arrays are the same
@@ -416,6 +418,10 @@ class Subject {
   std::vector<KeyDigest> key_digests(const std::string& prefix) const;
   // the spans of a spans selection, in member order: its stored rows, or a tiling's members by its rule (start, stop, code = the member number; a writer's subject)
   std::vector<Span> spans(const Node& selection) const;
+  // THE ELEMENTS' NAMES of a manifold with no geometry (the template's `subjects`): its names dictionary (the manifold's `producer_json.names`), name k the element of code k
+  std::vector<std::string> element_names(const std::string& manifold_id) const;
+  // A GROUP OF SUBJECTS stored in this subject (the template): the subjects of the set `name` on the `subjects` manifold, in member order (none: no such group)
+  std::optional<std::vector<std::string>> group_members(const std::string& name) const;
   // a stored set per element as it is read: each element's member number, each member's label and the lookup (a writer's subject only; Error otherwise)
   selection::ElementMembers element_members(const std::string& selection_id) const;
   // the measurement QUERY (measurement_query.h: filters, roll-ups through a grid's hierarchy, to the whole, across subjects; each measure merged by its registry rule, in SQL): the rows, one a member
@@ -536,6 +542,12 @@ class Unit {
   std::string points(const PointsOut&);            // found by path and kept when it holds the same coordinates; another one's is replaced by `replace` first
   std::string cell_complex(const ComplexOut&);     // found by path and kept when it holds the same cells; another one's is replaced by `replace` first
   std::string graph(const GraphOut&);              // found by path and kept when it holds the same vertices and edges; another one's is replaced by `replace` first
+  // THE TEMPLATE'S SUBJECTS (format 56: the template names its subjects): one `points` manifold `subjects` at `subject/subjects`, one element a subject, no geometry and no
+  // coordinate system, its names dictionary `subjects_names` (code k: the subject's name, its id in the entry's params). Made when missing; each subject of `members` (name, id) it
+  // lacks is APPENDED at the end (the element count grown, one entry added): no code ever changes, so the groups stored on it stay valid. Returns the manifold, its dictionary and
+  // each member's code, in the order given.
+  struct SubjectCodes { std::string manifold_id, dictionary_id; std::vector<std::int64_t> codes; std::int64_t appended = 0; };
+  SubjectCodes subjects(const std::vector<std::pair<std::string, std::string>>& members);
   std::string dictionary(const DictionaryOut&);    // refused (already_exists) when a dictionary of that name and scope exists
   // EDITS of what is stored (each inside the unit, a node's description only, never its arrays): a manifold's label, description and primary flag (making a surface primary clears the one before it,
   // in the same unit); a dictionary's entry or its whole entry list

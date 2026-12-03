@@ -7,7 +7,9 @@
 // the mode operator itself and option A equals option B when the sensor basis is complete (nothing left out; the cortical flow identical), with a truncated basis what option A
 // leaves out is stated; signal.cortical_flow: the travelling source maps to an exact (travelling) flow with a small remainder, the band pairs add back to the whole field and the
 // complement band holds the kernel's content outside the kept modes; signal.cortical_time_cells (on a stored time grid, measurements over grid x atoms [x bands]) + stats.sign_flip_consistency: the travelling wave is consistent over the cells.
+#include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <complex>
 #include <cstdio>
 #include <random>
@@ -22,6 +24,7 @@
 #include "nxr/pipelines/sensor_flow_steps.h"
 #include "nxr/pipelines/source_flow_steps.h"
 #include "nxr/pipelines/spectral_steps.h"
+#include "nxr/signal/fourier.h"
 #include "nxr/signal/intrinsic_forms.h"
 #include "nxr/signal/spectral_flow.h"
 
@@ -207,7 +210,9 @@ int main() {
     Json chunks = Json::array();
     for (std::int64_t k = 0; k < 3; ++k) {
       const std::int64_t leftSide = std::min(overlap, k * chunk), rightSide = std::min(overlap, total - (k + 1) * chunk);
-      const Eigen::MatrixXcd X = nxr::signal::overlappedSpectrum(op, byColumn.middleCols(k * chunk - leftSide, leftSide + chunk + rightSide), leftSide, rightSide, overlap, transform, 0, bins);
+      // the chunk with its overlap through the serving operator, reflected where the recording ends, one rfft (as signal.linear_map and signal.rfft serve it)
+      const Eigen::MatrixXd present = op * byColumn.middleCols(k * chunk - leftSide, leftSide + chunk + rightSide);
+      const Eigen::MatrixXcd X = nxr::signal::rfft(nxr::signal::padReflect(present, overlap - leftSide, transform - overlap - chunk - rightSide), 1).leftCols(bins);
       for (std::int64_t b = 0; b < bins; ++b) for (Eigen::Index r = 0; r < X.rows(); ++r) { a.single.push_back(static_cast<float>(X(r, b).real())); a.single.push_back(static_cast<float>(X(r, b).imag())); }
       chunks.push_back(Json{{"first", k * chunk}, {"samples", chunk}});
     }
@@ -231,6 +236,16 @@ int main() {
                                                          {"frequency", kernel_set(atoms)}, {"scale", kernel_set(bands)}}, fp);
   };
   const ng::Arrays flowB = flow_of(optionB, spectraB), flowA = flow_of(optionA, spectraA);
+  // the frequency members on 1 and on 2 threads (OMP_NUM_THREADS): bit-identical, the members' order and the energies' sums unchanged
+  {
+    setenv("OMP_NUM_THREADS", "1", 1);
+    const ng::Arrays one = flow_of(optionB, spectraB);
+    setenv("OMP_NUM_THREADS", "2", 1);
+    const ng::Arrays two = flow_of(optionB, spectraB);
+    unsetenv("OMP_NUM_THREADS");
+    for (const char* o : {"whole_vertices", "whole_edges", "whole_modes", "pair_vertices", "pair_edges", "pair_modes"})
+      CHECK(one.at(o).single == two.at(o).single && one.at(o).meta == two.at(o).meta && one.at(o).single == flowB.at(o).single);
+  }
   // option A = option B with a complete sensor basis
   double worst = 0;
   for (const char* o : {"whole_edges", "whole_vertices", "pair_edges"}) worst = std::max(worst, relative(flowA.at(o).single, flowB.at(o).single));
@@ -284,10 +299,26 @@ int main() {
       g.meta["params"] = Json{{"product", Json{{"layout", "product"}, {"radices", radices}, {"factors", factors}}}};
       return g;
     };
-    const ng::Arrays cells = run_array("signal.cortical_time_cells", ng::Arrays{{"spectra", spectraB}, {"package", left.package}, {"operator", optionB.at("operator")}, {"kernel_columns", optionB.at("kernel_columns")},
-                                                                            {"frequency", kernel_set(atoms)}, {"scale", kernel_set(bands)}, {"grid", grid},
-                                                                            {"whole_product", product_of(Json::array({total / 8, 3}))}, {"product", product_of(Json::array({total / 8, 3, 3}))}},
-                                       Json{{"frequency_weighting", "kernels"}, {"frequency_normalisation", "sum_of_squared_gains"}, {"support_floor", 1e-3}, {"cell_width", 2.0}});
+    auto time_cells = [&] {
+      return run_array("signal.cortical_time_cells", ng::Arrays{{"spectra", spectraB}, {"package", left.package}, {"operator", optionB.at("operator")}, {"kernel_columns", optionB.at("kernel_columns")},
+                                                                {"frequency", kernel_set(atoms)}, {"scale", kernel_set(bands)}, {"grid", grid},
+                                                                {"whole_product", product_of(Json::array({total / 8, 3}))}, {"product", product_of(Json::array({total / 8, 3, 3}))}},
+                       Json{{"frequency_weighting", "kernels"}, {"frequency_normalisation", "sum_of_squared_gains"}, {"support_floor", 1e-3}, {"cell_width", 2.0}});
+    };
+    // the (readout, atom) pairs on 1 and on 2 threads (OMP_NUM_THREADS): bit-identical, the groups in the same order; the values held in float32 as stored
+    auto timed = [&](const char* threads, double& seconds) {
+      setenv("OMP_NUM_THREADS", threads, 1);
+      const auto t0 = std::chrono::steady_clock::now();
+      ng::Arrays made = time_cells();
+      seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+      unsetenv("OMP_NUM_THREADS");
+      return made;
+    };
+    double oneSeconds = 0, twoSeconds = 0;
+    const ng::Arrays cells = timed("1", oneSeconds), cellsTwo = timed("2", twoSeconds);
+    std::printf("  time cells: 1 thread %.3f s, 2 threads %.3f s\n", oneSeconds, twoSeconds);
+    for (const char* o : {"whole_edge_cells", "whole_vertex_cells", "edge_cells", "vertex_cells"})
+      CHECK(cells.at(o).is_single() && cells.at(o).single == cellsTwo.at(o).single && cells.at(o).meta == cellsTwo.at(o).meta);
     // the whole field's cells over grid x atoms, the bands' over grid x atoms x bands; each atom's own window recorded
     CHECK(cells.at("whole_edge_cells").rows == left.complex.nE * (total / 8) * 3 && cells.at("edge_cells").rows == left.complex.nE * (total / 8) * 9);
     CHECK(cells.at("whole_vertex_cells").cols == 4 && cells.at("whole_edge_cells").meta["describe"]["attributes"]["groups"][1]["own_level"] == 4);

@@ -145,12 +145,16 @@ int main() {
       for (const auto& [name, t] : k.values) CHECK(c["values"][name] == ng::to_json(t));   // every value's type, as the runner checks it
     }
   }
-  CHECK(c["nodes"].size() == 1 && c["nodes"][0]["node"] == "signal.psd" && c["nodes"][0]["section"] == "chunks");
-  CHECK(c["nodes"][0]["parameters"]["segment_seconds"] == 4.0);                       // resolved: the definition's default
+  // the projectors are the pipeline's own steps (`project: true`): signal.projector before the loop, signal.project at its head, then signal.psd on the projected samples
+  auto node_at = [&](const char* name) { for (std::size_t i = 0; i < c["nodes"].size(); ++i) if (c["nodes"][i]["node"] == name) return static_cast<int>(i); return -1; };
+  const int pj = node_at("signal.projector"), pr = node_at("signal.project"), ps = node_at("signal.psd");
+  CHECK(c["nodes"].size() == 3 && pj >= 0 && pr >= 0 && ps >= 0);
+  CHECK(ps >= 0 && c["nodes"][ps]["section"] == "chunks" && pr >= 0 && c["nodes"][pr]["section"] == "chunks" && pj >= 0 && c["nodes"][pj]["section"] == "before");
+  CHECK(ps >= 0 && c["nodes"][ps]["parameters"]["segment_seconds"] == 4.0);           // resolved: the definition's default
   CHECK(c["values"]["recording"]["streamed"] == true && c["values"]["recording"]["sfreq"] == 100.0);
   bool recording_to_x = false;
-  for (const auto& e : c["edges"]) recording_to_x = recording_to_x || (e["from"].value("input", "") == "recording" && e["to"]["port"] == "x" && e["to"]["node"] == 0);
-  CHECK(recording_to_x);
+  for (const auto& e : c["edges"]) recording_to_x = recording_to_x || (e["from"].value("input", "") == "recording" && e["to"]["port"] == "x" && e["to"]["node"] == pr);
+  CHECK(recording_to_x);                                                               // the recording as recorded goes into the projection, and only there
   CHECK(c["outputs"][0]["name"] == "psd");
   CHECK(r["plans"][0]["streams"].size() == 1 && r["plans"][0]["streams"][0]["input"] == "recording");
   bool bad_bound = false;
@@ -229,7 +233,7 @@ outputs:
   face::CompileRequest psd_given = given;
   psd_given.definition = "psd";
   psd_given.signatures = Json();
-  CHECK(has(refusal([&] { face::compile(psd_given); }), "signal.psd: the node has no signature"));   // a node typed by its plan alone needs the records
+  { const std::string why = refusal([&] { face::compile(psd_given); }); std::printf("  psd without records: %s\n", why.substr(0, 200).c_str()); CHECK(has(why, "recording_channels of psd have no type")); }   // the projector step's input (the channels) is typed by the records only   // a node typed by its plan alone needs the records
 
   // 5. the command prints the same compiled graph
 #ifdef NXR_TEST_CLI

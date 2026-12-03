@@ -15,6 +15,7 @@
 #include <random>
 #include <set>
 
+#include "nxr/io/selection_store.h"
 #include "check.h"
 #include "store_at.h"
 #include "nxr/bst/entities.h"
@@ -181,11 +182,11 @@ int main() {
   const auto entries = probe.rows("dictionary_entry", {{"dictionary_id", V(text(*sel, "dictionary_id"))}});
   CHECK(!entries.empty() && text(entries.front(), "name") == "burst");
   const Json sp = Json::parse(text(*sel, "params_json"));
-  const auto found = probe.rows("selection_span", {{"selection_id", V(text(*sel, "id"))}}, "ordinal");
+  const auto found = nxr::io::selection::spans_of(sub.db(), sub.store(), text(*sel, "id"));   // the set's members: one array
   CHECK_EQ(found.size(), planted.size());
   const double w = W / sfreq;
   for (std::size_t k = 0; k < found.size() && k < planted.size(); ++k) {
-    const double a = std::stod(text(found[k], "start")), b = std::stod(text(found[k], "stop"));
+    const double a = found[k].start, b = found[k].stop;
     const int ch = sp["channels"][std::to_string(k)][0].get<int>();
     bool matched = false;
     // the span holds the planted burst, and each edge lies in the tile holding the true edge or the next one out (the band's response carries an edge
@@ -203,7 +204,7 @@ int main() {
     const auto h = nxr::signal::gainTaps(gain, sfreq, false), q = nxr::signal::gainTaps(gain, sfreq, true);
     const auto re = nxr::signal::convolveRows(xf.data(), M, T, h, 0, T, false), im = nxr::signal::convolveRows(xf.data(), M, T, q, 0, T, true);
     auto env = [&](int c, std::int64_t k) { const double a = re[static_cast<std::size_t>(c * T + k)], b = im[static_cast<std::size_t>(c * T + k)]; return static_cast<double>(static_cast<float>(std::sqrt(a * a + b * b))); };
-    const auto evs = probe.rows("selection_span", {{"selection_id", V(bs["id"].get<std::string>())}}, "ordinal");
+    const auto evs = nxr::io::selection::spans_of(sub.db(), sub.store(), bs["id"].get<std::string>());
     const Json params = tsub.require_id(tk::Cls::selection, bs["id"].get<std::string>()).params;
     const std::int64_t E = static_cast<std::int64_t>(evs.size());
     CHECK_EQ(E, std::int64_t(3));
@@ -218,7 +219,7 @@ int main() {
     std::vector<std::vector<double>> dur_by(M), amp_by(M), peak_by(M), gap_by(M);
     double worst = 0;
     for (std::int64_t k = 0; k < E; ++k) {
-      const std::int64_t f = std::llround(std::stod(text(evs[static_cast<std::size_t>(k)], "start")) / wt), e = std::llround(std::stod(text(evs[static_cast<std::size_t>(k)], "stop")) / wt);
+      const std::int64_t f = std::llround(evs[static_cast<std::size_t>(k)].start / wt), e = std::llround(evs[static_cast<std::size_t>(k)].stop / wt);
       const int c = params["channels"][std::to_string(k)][0].get<int>();
       double sa = 0, pk = 0;
       for (std::int64_t t = f * TW; t < e * TW; ++t) { sa += env(c, t); pk = std::max(pk, env(c, t)); }
@@ -242,7 +243,7 @@ int main() {
     {
       std::int64_t first0 = -1, second0 = -1;
       for (std::int64_t k = 0; k < E; ++k) if (ch[static_cast<std::size_t>(k)] == 0) (first0 < 0 ? first0 : second0) = k;
-      const double s1 = std::stod(text(evs[static_cast<std::size_t>(second0)], "start")), e0 = std::stod(text(evs[static_cast<std::size_t>(first0)], "stop"));
+      const double s1 = evs[static_cast<std::size_t>(second0)].start, e0 = evs[static_cast<std::size_t>(first0)].stop;
       CHECK(std::abs(I.values[static_cast<std::size_t>(0 * E + first0)] - (s1 - e0)) < 1e-4 && std::isnan(I.values[static_cast<std::size_t>(0 * E + second0)]));
       for (std::int64_t k = 0; k < E; ++k) if (ch[static_cast<std::size_t>(k)] == 1) CHECK(std::isnan(I.values[static_cast<std::size_t>(1 * E + k)]));
       gap_by[0].push_back(s1 - e0);

@@ -44,7 +44,8 @@ struct RunRequest {
 struct GroupRunRequest {
   std::string pipeline;
   Json parameters = Json::object();
-  std::vector<std::string> subjects;       // the members, by name, in the order of the stack
+  std::vector<std::string> subjects;       // the members, by name, in the order of the stack; or ONE name: a group stored in the template (a set on its `subjects` manifold), its members in order
+  std::optional<std::string> where;        // or a filter on the participants table (a catalogue dataset): the members it resolves to, in the catalogue's order (the filter recorded in the provenance)
   bool replace = false;
   std::string preset;
   bool dry_run = false;
@@ -127,7 +128,6 @@ struct ReadRequest {
   // A PART of a node with no time line: [start, stop) per leading axis of EACH array the read gives (empty: whole); a stop past an array's extent is cut to it, and the result's `regions`
   // say what each array read. A time-resolved field is read by rows and a time range instead, a sparse operator or field whole.
   std::vector<std::array<std::int64_t, 2>> region;
-  double budget = 1e9;                     // bytes: a read whose arrays would hold more is refused before any is read, naming the size (default 1 GB)
   // CARRIED ONTO A GLUED CORTEX (an operator, or a field, whose rows are the vertices of a two-hemisphere surface): its rows SELECTED onto the glued cortex `onto` (by name or id) by the glue's rule
   // (input.h glue_relation): each glued vertex the rows of its original vertex, a bridge vertex's rows zero. Vertex-major rows (k consecutive rows a vertex: a free orientation's 3). Not with region or rows.
   std::optional<std::string> onto;
@@ -172,7 +172,6 @@ struct ReadNodeRequest {
   std::optional<std::string> out;          // the .npy file (or stem) the arrays are written to
  
   std::vector<std::array<std::int64_t, 2>> region;   // [start, stop) per leading axis of each array (`--region`; not with a time-resolved field: its rows and time range)
-  double budget = 1e9;                     // bytes (`--budget`): a larger read is refused before anything is read, naming its size and suggesting `--region`
   std::optional<std::string> onto;         // operator, field: its rows carried onto this glued cortex (ReadRequest::onto)
 };
 CommandResult read_field(const ReadNodeRequest& request);

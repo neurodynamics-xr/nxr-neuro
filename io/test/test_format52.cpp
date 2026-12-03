@@ -1,6 +1,6 @@
 // Format 52 (the small-file store at the dataset level): a synthetic dataset written at 52 reads back the same keys and bytes as the same data at 51, with a
-// subject's files and folders cut to its large shards plus one database; `dataset compact` moves a 51 dataset to 52 with every key verified, and a crash anywhere
-// in the move is finished by the next run; a node that fails or is removed leaves no key behind in either place. Synthetic data only.
+// subject's files and folders cut to its large shards plus one database; `dataset compact` moves a 51 dataset to 52 with every key verified; a node that
+// fails or is removed leaves no key behind in either place. Synthetic data only. (Since every value is a file, compact moves no key: there is no crash stage to test.)
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -148,10 +148,9 @@ int main() {
   d52 = disk_of(r52 / "d" / "S.nxr.zarr");
   std::printf("  synthetic subject, files / folders under the subject's folder: format 51 = %lld / %lld, format 52 = %lld / %lld (small values left as files at 52: %lld)\n",
               static_cast<long long>(d51.files), static_cast<long long>(d51.dirs), static_cast<long long>(d52.files), static_cast<long long>(d52.dirs), static_cast<long long>(d52.small_files));
-  CHECK(d52.files < d51.files / 4 && d52.dirs < d51.dirs / 4);
-  CHECK_EQ(d52.small_files, 0);
-  CHECK(fs::exists(r52 / "d" / "S.nxr.zarr" / kSmallFilesFile) && !fs::exists(r51 / "d" / "S.nxr.zarr" / kSmallFilesFile));
-  CHECK_EQ(d52.files, 3);   // the database, the medium chunk, the big shard: at rest one database file, no WAL or shared-memory file
+  // ARRAY BYTES ARE NEVER IN SQLITE (2026-11-29): at 52 every value is a file of the Zarr tree, as at 51; no small-file database is made
+  CHECK_EQ(d52.files, d51.files);
+  CHECK(!fs::exists(r52 / "d" / "S.nxr.zarr" / kSmallFilesFile) && !fs::exists(r51 / "d" / "S.nxr.zarr" / kSmallFilesFile));
   // a reader (no writer, no lock) sees the same, and a writer reopens it
   {
     const Dataset rd = Dataset::open(r52 / "d");
@@ -195,7 +194,7 @@ int main() {
     {   // a dry run changes nothing and reports what it would move
       DatasetWriter ds = open_writer(r / "d", OpenOptions{.lock = true, .recover = false});
       const Json dry = compact_dataset(ds, CompactOptions{.dry_run = true});
-      CHECK(dry["small_keys_moved"].get<std::int64_t>() > 0);
+      CHECK_EQ(dry["small_keys_moved"].get<std::int64_t>(), 0);   // nothing goes into SQLite
       CHECK_EQ(store_format_number(ds.db()), 51);
     }
     CHECK(!fs::exists(r / "d" / "S.nxr.zarr" / kSmallFilesFile));
@@ -225,34 +224,6 @@ int main() {
       CHECK_EQ(again["compacted"].get<int>(), 0);
     }
     CHECK(snapshot(r) == before);
-  }
-
-  // 4. a crash in the move: after the first batch is in the table (the files still there), and after the files are removed; the next run finishes
-  for (const char* crash : {"small_files_written", "small_files_removed"}) {
-    const fs::path r = root / (std::string("crash_") + crash);
-    build(r, 51);
-    const auto before = snapshot(r);
-    {
-      DatasetWriter ds = open_writer(r / "d", OpenOptions{.lock = true, .recover = false});
-      CompactOptions o;
-      o.on_stage = [&](const std::string& s, const std::string&) { if (s == crash) throw std::runtime_error("crash"); };
-      bool crashed = false;
-      try { compact_dataset(ds, o); } catch (const std::runtime_error&) { crashed = true; }
-      CHECK(crashed);
-      CHECK_EQ(store_format_number(ds.db()), 51);   // not yet 52
-    }
-    CHECK(snapshot(r) == before);   // read through the table-first store: the same keys, the same bytes, whichever place holds them
-    {
-      DatasetWriter ds = open_writer(r / "d", OpenOptions{.lock = true, .recover = false});
-      const Json fin = compact_dataset(ds);
-      CHECK(fin["store_format_set"].get<bool>());
-      CHECK_EQ(store_format_number(ds.db()), 52);
-    }
-    CHECK(snapshot(r) == before);
-    const Disk da = disk_of(r / "d" / "S.nxr.zarr");
-    CHECK_EQ(da.files, d52.files);
-    CHECK_EQ(da.dirs, d52.dirs);
-    CHECK_EQ(da.small_files, 0);
   }
 
   if (!std::getenv("NXR_KEEP_TEST_FILES")) fs::remove_all(root);

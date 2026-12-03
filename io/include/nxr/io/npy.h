@@ -37,6 +37,15 @@ class NpyFile {
   std::uint64_t data_offset_ = 0;
 };
 
+/** a .npy file's array held in memory (a member of an .npz archive): its dtype as the store names it, its shape and its values' bytes (little-endian, C order). What NpyFile
+ *  refuses is refused here too (Fortran order, big-endian, a structured dtype, and an object array: a pickle is never read); `label` names the array in a message. */
+struct NpyBytes {
+  std::string dtype;
+  std::vector<std::int64_t> shape;
+  std::vector<std::uint8_t> bytes;
+};
+NpyBytes parse_npy(const std::vector<std::uint8_t>& file, const std::string& label);
+
 /** the store's name of a .npy dtype ("<f4" -> "float32", "|u1" -> "uint8", "|b1" -> "bool"); an Error for one io does not read */
 std::string npy_dtype_name(const std::string& descr);
 /** a .npy file (version 1.0, C order, little-endian) of `shape` holding `bytes`: the values of `dtype` as the store names it (float32, float64, int8 to int64,

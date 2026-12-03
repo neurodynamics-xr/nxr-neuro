@@ -182,15 +182,17 @@ the work was done, whatever the change.
   - **CI runs at milestones only.** Work lands on the integration branch `develop` with scoped local tests and runs no CI there; `main` is updated
     from `develop` by one pull request at a milestone, and that pull request runs CI on Linux and macOS, with the bindings' workflows when their binding
     changed. Branches merged into `develop` open no pull request and wait on no CI.
-  - **Milestone pull requests and pushes to main (Linux and macOS)** run the same scoped selection, slow tests left out (a push to main repeats its pull
-    request's selection, which already passed, and fills the compiler cache the next milestone starts from). A changed test source (`*/test/<name>.cpp`) selects only that test; a changed library source selects that
+  - **A milestone pull request's first run (Linux and macOS)** runs the scoped selection of the whole pull request, slow tests left out. A changed test source (`*/test/<name>.cpp`) selects only that test; a changed library source selects that
     library's tests (every kind) plus the **integration** tests of the libraries that depend on it (not their unit or golden tests); the guards
     (`^layering_`, kind `guard`) always run. Libraries (labels): `compute`, `meeg`, `io_formats`, `io`, `pipelines_graph`, `pipelines`, `cli`.
-    A shared file (top-level CMake, `cmake/`, the CI workflow) selects everything; a change to `tools/` selects the guards only (except `tools/gen_record_rows.py`,
-    which runs the io tests). Only the selected tests' executables are built (plus `nxr-neuro` for tests that call it); `all` is built only for a scope of all.
+    A shared build file (top-level `CMakeLists.txt`, `.gitmodules`, `cmake/`) selects everything; a change to `tools/` or to the workflows selects the guards only (except
+    `tools/gen_record_rows.py`, which runs the io tests). Only the selected tests' executables are built (plus `nxr-neuro` for tests that call it); `all` is built only for a scope of all.
     Documentation-only pull requests run nothing.
-  - **The full suite** (every test, slow ones included, Linux and macOS) runs **only nightly**, on version tags and on demand, and the nightly run first checks
-    whether main changed since the last successful nightly run and does nothing if not.
+  - **Every later run of the same pull request** (a fix pushed to `develop`) runs only what changed since the head the previous finished run tested, plus the
+    tests that run left unpassed (failed, or not run because the build failed; each job keeps them as its artefact `ci-pending-<system>`, read by
+    `.github/ci/previous-run.sh`). A fix never reruns what already passed. A push to `main` runs nothing: the merge commit is the pull request's, already tested.
+  - **The full suite** (every test, slow ones included, Linux and macOS) runs **only nightly**, on version tags and on demand; the nightly run does nothing when
+    a full run already passed on main's commit.
   - **The bindings** (`matlab.yml`, `wheels.yml`, `wasm.yml`) run only in a milestone pull request that changes their binding (and on tags and on demand), build only the binding
     target and the libraries it links, and have no nightly run.
   - A test that takes minutes is `slow` in `tests/kinds.tsv`.

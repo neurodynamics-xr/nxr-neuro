@@ -170,6 +170,19 @@ std::vector<std::int32_t> read_label_vertices(const fs::path& p) {
   return out;
 }
 
+// FreeSurfer's surface RAS (x right, y anterior, z superior) turned into SCS, the frame of every surface in nxr (x anterior, y left, z up): x_scs = y_ras,
+// y_scs = -x_ras, z_scs = z_ras. A rotation of the positions (the frame changes, nothing is resampled); the registered sphere is not a position in the
+// head and stays FreeSurfer's spherical space. The PI, 2026-12-01: the template is in the subjects' frame, always.
+const char* const kRasToScs = "SCS (x anterior, y left, z up): FreeSurfer surface RAS turned, x = y_ras, y = -x_ras, z = z_ras, metres";
+
+void ras_to_scs(double* p, std::size_t n_points) {
+  for (std::size_t i = 0; i < n_points; ++i) {
+    const double x = p[3 * i];
+    p[3 * i] = p[3 * i + 1];
+    p[3 * i + 1] = -x;
+  }
+}
+
 Json import_freesurfer(SubjectWriter& sub, const FreeSurferSource& src, SourceChecker& sc) {
   if (src.surfaces.empty()) refuse("fsaverage: name at least one surface");
   Json surfaces = Json::array();
@@ -181,13 +194,14 @@ Json import_freesurfer(SubjectWriter& sub, const FreeSurferSource& src, SourceCh
     Both b = read_both(sc, surf);
     const std::vector<std::int64_t> moved = nxr::io::separate_coincident(b.pos, b.faces);
     for (double& x : b.pos) x /= 1000.0;   // mm -> m
+    ras_to_scs(b.pos.data(), b.pos.size() / 3);
     const std::int64_t n = static_cast<std::int64_t>(b.pos.size() / 3);
     nxr::io::SurfaceOptions o;
     o.name = "cortex_" + surf;
     o.primary = k == 0;
     o.source = src.label + " " + surf;
-    o.cs_key = "freesurfer-tkr";   // FreeSurfer's surface RAS in metres (G13): a system with a unit, as the scalp and the montage are in
-    o.producer = Json{{"source", src.label + " " + surf}, {"units", "m"}, {"coincident_vertices_moved", moved}};
+    o.cs_key = "scs";   // SCS in metres, as every subject's surfaces (ras_to_scs)
+    o.producer = Json{{"source", src.label + " " + surf}, {"units", "m"}, {"frame", kRasToScs}, {"coincident_vertices_moved", moved}};
     o.hemispheres = {{"left", 0, b.n_lh}, {"right", b.n_lh, n - b.n_lh}};
     if (o.primary) {
       if (static_cast<std::int64_t>(sphere.pos.size() / 3) != n) refuse(src.label + ": sphere.reg and " + surf + " differ in vertex count");
@@ -564,15 +578,17 @@ Json build_template(const BuildRequest& rq) {
           // MNE-Python's fsaverage scalp (`bem/outer_skin.surf`, FreeSurfer surface format, mm) and its fiducials: for placement only, not a boundary-element model
           nxr::io::Mesh sk = nxr::io::read_freesurfer_surface(sc.file("bem/outer_skin.surf"));
           for (double& x : sk.vertices) x /= 1000.0;
+          ras_to_scs(sk.vertices.data(), sk.vertices.size() / 3);
           nxr::io::SurfaceOptions o;
           o.name = "head";
           o.primary = false;
           o.source = "fsaverage bem/outer_skin.surf";
-          o.cs_key = "freesurfer-tkr";
-          o.producer = Json{{"source", "fsaverage bem/outer_skin.surf"}, {"units", "m"}, {"use", "scalp for placing the standard electrode montages; not a boundary-element model"}};
+          o.cs_key = "scs";
+          o.producer = Json{{"source", "fsaverage bem/outer_skin.surf"}, {"units", "m"}, {"frame", kRasToScs}, {"use", "scalp for placing the standard electrode montages; not a boundary-element model"}};
           const auto si = nxr::io::add_surface(sub, o, sk.vertices, sk.faces);
-          const HeadLandmarks lm = landmarks_from_fif(sc.file("bem/fsaverage-fiducials.fif"));
-          write_head_landmarks(sub, "freesurfer-tkr", lm, Json{{"source", "fsaverage bem/fsaverage-fiducials.fif"}, {"frame", "FreeSurfer surface RAS (FIF frame 5), metres"}, {"points", "NAS, LPA, RPA"}});
+          HeadLandmarks lm = landmarks_from_fif(sc.file("bem/fsaverage-fiducials.fif"));
+          for (auto* q : {&lm.nasion, &lm.lpa, &lm.rpa}) ras_to_scs(q->data(), 1);
+          write_head_landmarks(sub, "scs", lm, Json{{"source", "fsaverage bem/fsaverage-fiducials.fif (FIF frame 5, FreeSurfer surface RAS)"}, {"frame", kRasToScs}, {"points", "NAS, LPA, RPA"}});
           info["scalp"] = Json{{"name", si.name}, {"n_vertices", si.n_vertices}, {"n_faces", si.n_faces}, {"landmarks", "head_landmarks"}};
         }
       } else {

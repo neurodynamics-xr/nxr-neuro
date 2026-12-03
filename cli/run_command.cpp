@@ -10,8 +10,8 @@
 //   --set        a parameter overridden, NAME=VALUE with VALUE read as YAML (8, [15, 29], dSPM); repeatable (what `--<parameter> VALUE` is turned into).
 //                `--set NAME` alone chooses one of the definition's presets (named parameter sets): defaults < the preset < the caller's own values
 //   --chunks / --start --stop   the span read (io's chunk service: one chunk by default)
-//   --projectors active|none|NAME[,NAME...]   the channels' projectors: the recording's active ones applied to every block loaded (active, the default), the samples as recorded
-//                (none), or exactly the projectors named, whatever their stored status; the same choice selects the projectors handed to a node that applies them (the inverse kernel)
+//   --projectors active|none|NAME[,NAME...]   the channels' projectors a pipeline's projector step applies (the samples are always read as recorded): the active ones (the default),
+//                none, or exactly the projectors named, whatever their stored status; the same choice selects the projectors handed to a node that applies them (the inverse kernel)
 //   --replace    another job's outputs of the same names are moved aside (never deleted) and replaced; without it they are refused. A rerun with the same
 //                definition, parameters, inputs and span is a cache hit (nothing computed).
 //   --dry-run    the plan: inputs found, every arrow checked, every output's place known; nothing read beyond the rows, nothing written
@@ -66,7 +66,7 @@ int run_main(const std::vector<std::string>& rest) {
     }
   const g::Definition d = g::load(a.pos[0]);
   if (d.scope == "group") {
-    // A GROUP definition: its members are the parameter `subjects` (a list, or names joined by commas; no default), its results go into the dataset's template (format 56:
+    // A GROUP definition: its members are the parameter `subjects` (a list, names joined by commas, or one stored group's name) or a filter `where`; no default. Its results go into the dataset's template (format 56:
     // the template holds the cohort): one call to the library's group run (face.h), as the bindings make it.
     if (a.maybe("--subject")) usage(prog, d.name + " is a group definition: name its members with --subjects A,B,C, not --subject");
     nxr::pipelines::face::GroupRunRequest rq;
@@ -74,8 +74,9 @@ int run_main(const std::vector<std::string>& rest) {
     const Json subjects = set.value("subjects", Json());
     if (subjects.is_string()) { std::stringstream ss(subjects.get<std::string>()); std::string n; while (std::getline(ss, n, ',')) if (!n.empty()) rq.subjects.push_back(n); }
     else if (subjects.is_array()) for (const auto& n : subjects) rq.subjects.push_back(n.is_string() ? n.get<std::string>() : n.dump());
-    if (rq.subjects.empty()) usage(prog, d.name + " is a group definition: name its members with --subjects A,B,C (there is no default group)");
-    set["subjects"] = rq.subjects;
+    if (set.contains("where") && set["where"].is_string()) rq.where = set["where"].get<std::string>();   // a filter on the participants table: the members it resolves to
+    if (rq.subjects.empty() && !rq.where) usage(prog, d.name + " is a group definition: name its members with --subjects A,B,C, a stored group with --subjects NAME, or a filter with --where (there is no default group)");
+    if (!rq.subjects.empty()) set["subjects"] = rq.subjects;
     rq.parameters = set;
     rq.replace = a.flag.count("--replace") > 0;
     rq.preset = preset;

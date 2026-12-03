@@ -10,12 +10,14 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <set>
 
 #include "np.h"
 #include "nxr/bst/entities.h"
 #include "nxr/bst/pyrepr.h"
 #include "nxr/bst/projectors.h"
 #include "nxr/bst/session.h"
+#include "nxr/convert/recording.h"
 #include "nxr/io/array_reader.h"
 #include "nxr/io/hash.h"
 #include "nxr/io/statistic.h"
@@ -332,22 +334,111 @@ void BstReader::read(std::int64_t s0, std::int64_t n, std::int64_t c0, std::int6
 // ── the recordings ──
 
 namespace {
-// A RAW LINK'S SAMPLES as the import reads them (one place for the import and the replacement of a recording's samples): the BST-BIN reader, the counts and rate after any
-// resample, the provenance the recording keeps, and the writer of its blocks. Held by pointer: `write` reads the reader and the resampled samples in place.
+// A RAW LINK'S SAMPLES as the import reads them (one place for the import and the replacement of a recording's samples): the BST-BIN reader, or the reader of the
+// linked file's format (FileLink), the counts and rate after any resample, the provenance the recording keeps, and the writer of its blocks. Held by pointer: `write`
+// reads the reader and the resampled samples in place.
+struct FileLink {
+  std::unique_ptr<nxr::formats::RecordingReader> reader;
+  std::vector<std::int64_t> row;            // the file's channel of each protocol channel, -1 for one it gives no samples for (stored as zeros)
+  std::int64_t lo = 0, hi = 0;              // the file's channels any protocol channel reads, [lo, hi)
+  std::vector<std::string> types, units;    // each protocol channel's type (the protocol's) and unit (the file's; "" unsampled)
+  Json record = Json::object();             // what the producer keeps: the file, its reader, the channel units, the unsampled channels
+};
 struct RawSamples {
   std::optional<BstReader> reader;
+  std::optional<FileLink> file;
+  std::function<void(std::int64_t, std::int64_t, std::int64_t, std::int64_t, std::vector<float>&)> read;   // samples [s0, s0+n) of protocol channels [c0, c1), row after row
   std::int64_t n_chan = 0, n_t = 0;
   double sfreq = 0, sfreq_file = 0, t0 = 0;
   Json producer;
   std::vector<float> resampled;
   Write write;
 };
-std::unique_ptr<RawSamples> raw_samples(const Value& sfile, const fs::path& bst_path, const std::string& name, const Emit& progress, std::optional<double> resample,
-                                        const Projection& projection) {
+
+// THE LINKED FILE: opened by the reader `import recording` uses, its channels matched to the protocol's by name, exactly (nothing guessed or cleaned)
+FileLink open_file_link(const std::string& fmt, const std::string& reader_fmt, const fs::path& path, const Value* channel, const RawLinkOptions& opt) {
+  if (!channel || !channel->is_struct() || channel->numel() == 0) value_error("raw link format '" + fmt + "': the channel file's Channel is needed to match the file's channels");
+  FileLink fl;
+  // CTF: Brainstorm links the .meg4 inside the .ds folder, which is what the reader opens
+  const fs::path open_path = reader_fmt == "ctf" && path.extension() == ".meg4" ? path.parent_path() : path;
+  fl.reader = nxr::convert::open_recording(reader_fmt, open_path.string());
+  const auto& h = fl.reader->header();
+  std::map<std::string, std::int64_t> by_name;
+  std::set<std::string> twice;
+  for (std::size_t j = 0; j < h.channels.size(); ++j) if (!by_name.emplace(h.channels[j].name, static_cast<std::int64_t>(j)).second) twice.insert(h.channels[j].name);
+  Json unsampled = Json::array(), units = Json::array();
+  std::vector<std::string> missing;
+  std::set<std::int64_t> used;
+  fl.lo = static_cast<std::int64_t>(h.channels.size());
+  for (std::size_t i = 0; i < channel->numel(); ++i) {
+    const Value* nv = channel->field("Name", i);
+    const Value* tv = channel->field("Type", i);
+    const std::string name = nv && nv->is_char() ? nv->string() : "", type = tv && tv->is_char() ? tv->string() : "";
+    if (twice.count(name)) value_error("raw link format '" + fmt + "': the file " + py_path(path.string()) + " names channel " + str_repr(name) + " more than once: it cannot be matched by name");
+    const auto it = by_name.find(name);
+    fl.types.push_back(type);
+    if (it == by_name.end()) {
+      if (!opt.unsampled_types.count(type)) { missing.push_back(name); fl.row.push_back(-1); fl.units.emplace_back(); continue; }
+      fl.row.push_back(-1);
+      fl.units.emplace_back();
+      unsampled.push_back(Json{{"channel", name}, {"type", type}});
+      units.push_back(Json{{"name", name}, {"file_unit", ""}, {"unit", ""}, {"scale_to_si", nullptr}});
+      continue;
+    }
+    const auto& c = h.channels[static_cast<std::size_t>(it->second)];
+    fl.row.push_back(it->second);
+    used.insert(it->second);
+    fl.lo = std::min(fl.lo, it->second);
+    fl.hi = std::max(fl.hi, it->second + 1);
+    fl.units.push_back(c.unit);
+    units.push_back(Json{{"name", name}, {"file_unit", c.file_unit}, {"unit", c.unit}, {"scale_to_si", c.scale_to_si}});
+  }
+  if (!missing.empty()) {
+    std::string l;
+    for (std::size_t k = 0; k < missing.size() && k < 10; ++k) l += (k ? ", " : "") + str_repr(missing[k]);
+    value_error("raw link format '" + fmt + "': " + i2s(static_cast<std::int64_t>(missing.size())) + " channel(s) of the channel file are not in " + py_path(path.string()) + " (" + l +
+                (missing.size() > 10 ? ", ..." : "") + "); only channels of the types in unsampled_types may be missing");
+  }
+  if (fl.hi <= fl.lo) { fl.lo = 0; fl.hi = 0; }
+  Json extra = Json::array();
+  for (std::size_t j = 0; j < h.channels.size(); ++j) if (!used.count(static_cast<std::int64_t>(j))) extra.push_back(h.channels[j].name);
+  fl.record = Json{{"linked_file", py_path(path.string())}, {"reader", reader_fmt}, {"channel_match", "the channel file's Name = the file's channel name, exactly"},
+                   {"channel_units", units}};
+  if (!unsampled.empty()) fl.record["channels_without_samples"] = Json{{"channels", unsampled}, {"stored_as", "zeros"},
+                                                                        {"reason", "the file's reader gives no samples for them (their type is in unsampled_types: an annotation channel)"}};
+  if (!extra.empty()) fl.record["file_channels_not_in_protocol"] = extra;
+  return fl;
+}
+
+}  // namespace
+
+std::string raw_link_reader_format(const std::string& bst_format) {
+  // Brainstorm's format names (in_fopen.m) -> the readers of `import recording`
+  static const std::map<std::string, std::string> table = {{"BST-BIN", ""}, {"EEG-EDF", "edf"}, {"EEG-BDF", "bdf"}, {"FIF", "fif"}, {"CTF", "ctf"},
+                                                           {"CTF-CONTINUOUS", "ctf"}, {"EEG-BRAINAMP", "brainvision"}, {"EEG-EEGLAB", "eeglab"}, {"KIT", "kit"}};
+  const auto it = table.find(bst_format);
+  if (it == table.end()) {
+    std::string l;
+    for (const auto& [k, v] : table) l += (l.empty() ? "" : ", ") + k;
+    value_error("raw link format '" + bst_format + "' is not supported: the formats read are " + l);
+  }
+  return it->second;
+}
+
+TypeUnits raw_link_units(const Value& sfile, const fs::path& path, const Value* channel, const RawLinkOptions& opt) {
   const std::string fmt = str_of(sfile.field("format")).empty() ? "unknown" : str_of(sfile.field("format"));
-  if (fmt != "BST-BIN")
-    value_error("raw link format '" + fmt + "' is not supported \xe2\x80\x94 only a Brainstorm-preprocessed continuous (BST-BIN) imports byte-faithfully. "
-                "Run the recording through a Brainstorm process first, which writes one.");
+  const std::string rf = raw_link_reader_format(fmt);
+  if (rf.empty()) return {};
+  const FileLink fl = open_file_link(fmt, rf, path, channel, opt);
+  return type_units(fl.types, fl.units, opt.mixed_unit_types);
+}
+
+namespace {
+
+std::unique_ptr<RawSamples> raw_samples(const Value& sfile, const fs::path& bst_path, const std::string& name, const Emit& progress, std::optional<double> resample,
+                                        const Projection& projection, const Value* channel, const RawLinkOptions& link) {
+  const std::string fmt = str_of(sfile.field("format")).empty() ? "unknown" : str_of(sfile.field("format"));
+  const std::string reader_fmt = raw_link_reader_format(fmt);
   const Value* prop = sfile.field("prop");
   const Value* cur = prop ? prop->field("currCtfComp") : nullptr;
   const Value* dest = prop ? prop->field("destCtfComp") : nullptr;
@@ -357,10 +448,6 @@ std::unique_ptr<RawSamples> raw_samples(const Value& sfile, const fs::path& bst_
     value_error("raw link's CTF compensation is not at destination order (curr=" + show(cur) + ", dest=" + show(dest) + ") \xe2\x80\x94 apply compensation in Brainstorm first.");
   }
   auto rs = std::make_unique<RawSamples>();
-  rs->reader.emplace(sfile, bst_path);
-  BstReader& reader = *rs->reader;
-  rs->n_chan = reader.n_channels();
-  rs->n_t = reader.n_samples();
   const Value* sf = prop ? prop->field("sfreq") : nullptr;
   const Value* tv = prop ? prop->field("times") : nullptr;
   if (!sf) throw nxr::io::Error(code::no_such_row, "sfreq");
@@ -368,7 +455,40 @@ std::unique_ptr<RawSamples> raw_samples(const Value& sfile, const fs::path& bst_
   rs->sfreq = rs->sfreq_file = sf->scalar();
   rs->t0 = tv->doubles().at(0);
   rs->producer = Json{{"format", fmt}, {"device", str_of(sfile.field("device"))}};
-  if (!bst_path.empty()) rs->producer["bst_file"] = py_path(bst_path.string());
+  if (reader_fmt.empty()) {
+    rs->reader.emplace(sfile, bst_path);
+    rs->n_chan = rs->reader->n_channels();
+    rs->n_t = rs->reader->n_samples();
+    if (!bst_path.empty()) rs->producer["bst_file"] = py_path(bst_path.string());
+    rs->read = [r = &*rs->reader](std::int64_t s0, std::int64_t n, std::int64_t c0, std::int64_t c1, std::vector<float>& out) { r->read(s0, n, c0, c1, out); };
+  } else {
+    rs->file.emplace(open_file_link(fmt, reader_fmt, bst_path, channel, link));
+    FileLink& fl = *rs->file;
+    const auto& h = fl.reader->header();
+    rs->n_chan = static_cast<std::int64_t>(fl.row.size());
+    rs->n_t = static_cast<std::int64_t>(h.n_samples);
+    // the link's rate and length are the file's (the link says what the protocol reads; a file that differs is not the one linked)
+    const std::vector<double> times = tv->doubles();
+    const std::int64_t n_link = times.size() >= 2 ? static_cast<std::int64_t>(std::llround((times[1] - times[0]) * rs->sfreq)) + 1 : rs->n_t;
+    if (std::abs(h.sampling_rate - rs->sfreq) > 1e-9 * std::max(1.0, rs->sfreq))
+      value_error("raw link to " + py_path(bst_path.string()) + ": the file is at " + float_repr(h.sampling_rate) + " Hz, the link at " + float_repr(rs->sfreq) + " Hz: refused");
+    if (n_link != rs->n_t)
+      value_error("raw link to " + py_path(bst_path.string()) + ": the file holds " + i2s(rs->n_t) + " samples, the link's times " + i2s(n_link) + ": refused");
+    for (auto it = fl.record.begin(); it != fl.record.end(); ++it) rs->producer[it.key()] = it.value();
+    const TypeUnits tu = type_units(fl.types, fl.units, link.mixed_unit_types);
+    if (!tu.without_unit.empty()) rs->producer["types_without_unit"] = tu.without_unit;
+    // one read of the file's channels [lo, hi) a block, scattered to the protocol's rows (a file whose channels interleave, as EDF's records, is read once a block)
+    rs->read = [&fl](std::int64_t s0, std::int64_t n, std::int64_t c0, std::int64_t c1, std::vector<float>& out) {
+      out.assign(static_cast<std::size_t>((c1 - c0) * n), 0.0f);
+      std::int64_t lo = fl.hi, hi = fl.lo;
+      for (std::int64_t c = c0; c < c1; ++c) if (fl.row[c] >= 0) { lo = std::min(lo, fl.row[c]); hi = std::max(hi, fl.row[c] + 1); }
+      if (hi <= lo) return;
+      std::vector<float> tmp(static_cast<std::size_t>((hi - lo) * n));
+      fl.reader->read(static_cast<std::uint64_t>(s0), static_cast<std::uint64_t>(n), static_cast<std::size_t>(lo), static_cast<std::size_t>(hi), tmp.data());
+      for (std::int64_t c = c0; c < c1; ++c)
+        if (fl.row[c] >= 0) std::copy(tmp.begin() + (fl.row[c] - lo) * n, tmp.begin() + (fl.row[c] - lo + 1) * n, out.begin() + (c - c0) * n);
+    };
+  }
   for (auto it = projection.record.begin(); it != projection.record.end(); ++it) rs->producer[it.key()] = it.value();
   const std::int64_t n_chan = rs->n_chan;
   if (resample && *resample != rs->sfreq) {
@@ -376,7 +496,7 @@ std::unique_ptr<RawSamples> raw_samples(const Value& sfile, const fs::path& bst_
     const std::int64_t n_t = rs->n_t;
     rs->resampled = resample_rows([&](std::int64_t c0, std::int64_t c1) {
       std::vector<float> b;
-      reader.read(0, n_t, c0, c1, b);
+      rs->read(0, n_t, c0, c1, b);
       return std::vector<double>(b.begin(), b.end());
     }, n_chan, n_t, rs->sfreq, *resample, n_new);
     rs->producer["resample"] = Json{{"from", rs->sfreq}, {"to", *resample}, {"method", "resample_poly"}};
@@ -392,11 +512,11 @@ std::unique_ptr<RawSamples> raw_samples(const Value& sfile, const fs::path& bst_
       }
     };
   } else {
-    rs->write = [&reader, name, n_t = rs->n_t, n_chan, progress](EnvelopeTee& tee) {
+    rs->write = [read = &rs->read, name, n_t = rs->n_t, n_chan, progress](EnvelopeTee& tee) {
       std::vector<float> blk;
       for (std::int64_t s0 = 0; s0 < n_t; s0 += kBlock) {
         const std::int64_t n = std::min(kBlock, n_t - s0);
-        reader.read(s0, n, 0, n_chan, blk);
+        (*read)(s0, n, 0, n_chan, blk);
         tee.write(s0, blk, n);
         if (progress) progress(Json{{"stage", "raw-stream"}, {"name", name}, {"written", s0 + n}, {"of", n_t}});
       }
@@ -407,6 +527,7 @@ std::unique_ptr<RawSamples> raw_samples(const Value& sfile, const fs::path& bst_
 
 // what a file cut short lost, for the result and the progress (none when the file holds every declared sample)
 Json truncation(const RawSamples& rs, const fs::path& bst_path) {
+  if (!rs.reader) return Json();   // a linked file of another format: its reader refuses a file cut short
   const BstReader& reader = *rs.reader;
   if (!reader.truncated()) return Json();
   const double lost = static_cast<double>(reader.declared_samples() - reader.n_samples()) / rs.sfreq_file;
@@ -432,8 +553,8 @@ Json chunks_digest(const nxr::io::Database& db, const std::string& array_path) {
 
 Json export_raw_timeseries(SubjectWriter& sub, const std::string& name, const Value& sfile, const Value* channel_flag, const std::string& acquisition,
                            const std::string& channels_id, const Value* comment, const fs::path& bst_path, const std::vector<std::string>& channel_names,
-                           const Emit& progress, std::optional<double> resample, const Projection& projection) {
-  const std::unique_ptr<RawSamples> rs = raw_samples(sfile, bst_path, name, progress, resample, projection);
+                           const Emit& progress, std::optional<double> resample, const Projection& projection, const Value* channel, const RawLinkOptions& link) {
+  const std::unique_ptr<RawSamples> rs = raw_samples(sfile, bst_path, name, progress, resample, projection, channel, link);
   Recording r;
   r.name = name;
   r.n_chan = rs->n_chan;
@@ -464,7 +585,8 @@ Json export_raw_timeseries(SubjectWriter& sub, const std::string& name, const Va
 }
 
 Json replace_raw_timeseries(SubjectWriter& sub, const std::string& name, const Value& sfile, const std::string& acquisition, const fs::path& bst_path,
-                            const std::string& channels_fingerprint, const Emit& progress, std::optional<double> resample, const ReplaceRecording& why) {
+                            const std::string& channels_fingerprint, const Emit& progress, std::optional<double> resample, const ReplaceRecording& why,
+                            const Value* channel, const RawLinkOptions& link) {
   using nxr::io::text;
   auto& db = sub.db();
   if (why.note.empty()) value_error("replacing the samples of " + name + " needs a note saying why (--note): it is kept in the recording's provenance");
@@ -486,7 +608,7 @@ Json replace_raw_timeseries(SubjectWriter& sub, const std::string& name, const V
                                {text(factors[1], "manifold_id")});
   if (!channels || !time_dim) value_error(name + ": its channels or its time line is not among the subject's rows");
 
-  const std::unique_ptr<RawSamples> rs = raw_samples(sfile, bst_path, name, progress, resample, Projection{});
+  const std::unique_ptr<RawSamples> rs = raw_samples(sfile, bst_path, name, progress, resample, Projection{}, channel, link);
   // REFUSED: other channels, another length or another rate (nothing is written)
   const std::int64_t stored_channels = nxr::io::integer(*channels, "n_vertices");
   const Json cp = Json::parse(nxr::io::opt_text(*channels, "producer_json").value_or("{}"), nullptr, false);
@@ -543,8 +665,9 @@ Json replace_raw_timeseries(SubjectWriter& sub, const std::string& name, const V
   const Json after = chunks_digest(db, rec);
   // THE ROW LAST: what replaced what, when and why, appended to the recording's provenance; its id, its links, its events and everything that names it stay
   Json entry = Json{{"utc", utc}, {"by", why.by}, {"note", why.note}, {"command", "import condition --replace-recording"},
-                    {"source", Json{{"file", py_path(bst_path.string())}, {"layout", rs->reader->layout()}, {"declared_samples", rs->reader->declared_samples()},
-                                    {"read_samples", rs->reader->n_samples()}}},
+                    {"source", rs->reader ? Json{{"file", py_path(bst_path.string())}, {"layout", rs->reader->layout()}, {"declared_samples", rs->reader->declared_samples()},
+                                                 {"read_samples", rs->reader->n_samples()}}
+                                          : Json{{"file", py_path(bst_path.string())}, {"reader", rs->producer["reader"]}, {"read_samples", rs->n_t}}},
                     {"channels_checked", channels_checked},
                     {"from", Json{{"samples", before}, {"moved_aside", aside + "/" + rec}}}, {"to", Json{{"samples", after}}}};
   if (rs->producer.contains("resample")) entry["resample"] = rs->producer["resample"];
@@ -561,7 +684,7 @@ Json replace_raw_timeseries(SubjectWriter& sub, const std::string& name, const V
     for (const auto& r : db.all(std::string("SELECT name, path FROM ") + t + " WHERE subject_id = ? AND id <> ? AND producer_json LIKE ?", {sub.id(), rid, "%" + rid + "%"}))
       derived.push_back(Json{{"class", t}, {"name", text(r, "name")}, {"path", nxr::io::opt_text(r, "path").value_or("")}});
   }
-  Json out = Json{{"name", name}, {"id", rid}, {"path", rec}, {"n_channels", rs->n_chan}, {"n_samples", rs->n_t}, {"sfreq", rs->sfreq}, {"layout", rs->reader->layout()},
+  Json out = Json{{"name", name}, {"id", rid}, {"path", rec}, {"n_channels", rs->n_chan}, {"n_samples", rs->n_t}, {"sfreq", rs->sfreq}, {"layout", rs->reader ? Json(rs->reader->layout()) : Json(nullptr)},
                   {"from", entry["from"]}, {"to", entry["to"]}, {"changed", before.is_null() || before != after}, {"derived", derived}};
   if (!derived.empty())
     out["message"] = i2s(static_cast<std::int64_t>(derived.size())) + " stored result(s) were computed from the samples replaced: run them again with --replace";
@@ -721,7 +844,7 @@ void copy_spans(SubjectWriter& sub, const std::string& from, const std::string& 
   if (o.colors.size() != types.size()) o.colors.clear();
   if (types.empty()) types.push_back("event");
   std::vector<TimeSpan> spans;
-  for (const auto& r : nxr::io::selection::spans_of(db, sel->id)) {
+  for (const auto& r : nxr::io::selection::spans_of(db, sub.store(), sel->id)) {
     const auto it = index.find(r.code.value_or(0));
     spans.push_back({r.start, r.stop, it == index.end() ? 0 : it->second});
   }

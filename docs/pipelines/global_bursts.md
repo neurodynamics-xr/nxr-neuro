@@ -19,7 +19,7 @@ nxr-neuro run global_bursts --dataset <folder> --subject sub-01 --spatial-scale 
 
 | input | what it is | required |
 |---|---|---|
-| `recording` | field recording, each true, where {"name": "$recording"} | yes |
+| `recording` | field recording, each true, where {"name": "$recording"}, project true | yes |
 | `bursts_field` | field source estimate, chain cortical_band, chain_parameters {"recording": "{recording}", "kernel": "$kernel", "method": "$method", "band": "$band", "shape": "$shape", "spatial_scale": "$spatial_scale", "spatial_shape": "$spatial_shape", "transform": "$transform", "envelope": "$envelope", "modes": "$modes", "order": "$order", "tolerance": "$tolerance"} (composed in: the band on the cortex (the chain `cortical_band`)) | yes |
 | `product` | selection any, where {"name": "$product"} (the product of the spatial tiles at the spatial scale and the time tiles of the band (`nxr-neuro run select_product` first)) | yes |
 | `sample_product` | selection any, where {"name": "$sample_product"} (the product of the spatial tiles and the line's one-sample time grid (`nxr-neuro run select_product` with the grid made by `select_time_grid --rule tiles --duration <one sample>`)) | yes |

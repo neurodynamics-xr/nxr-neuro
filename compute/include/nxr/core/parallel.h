@@ -19,6 +19,9 @@ Allocation allocation();
 Allocation allocationFrom(const char* slurm_cpus_per_task, int affinity_cpus, double cgroup_cpus);
 /** A requested thread count: 0 = allocation().cpus; a positive request is capped at the allocation when one limits the process; negative or 1 = 1 (serial). WebAssembly has no threads: always 1. */
 int resolveThreads(int requested);
+/** The threads a process's maths runs on when nothing asks for a count: OMP_NUM_THREADS when set to a positive number (the usual knob of a cluster job; capped at the allocation
+ *  when one limits the process), else the allocation (resolveThreads(0)). */
+int processThreads();
 
 /** Pieces 0 .. n-1 in order: `produce(i, slot)` runs on up to `threads` workers (slot = the buffer piece i writes into, 0 <= slot < slots(threads)); `consume(i, slot)` runs on the calling thread, once each, in the
  *  order i = 0, 1, 2, ... after produce(i, slot) is done (and before produce of piece i + slots(threads) may start on that slot). threads <= 1: a plain loop (slot 0). An exception in either is rethrown here. */

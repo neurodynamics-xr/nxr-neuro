@@ -76,7 +76,8 @@ bool has(const std::vector<std::string>& v, const std::string& x) { return std::
 
 // Tables that are not a subject's rows: the database's own, the outbox, the package's bookkeeping, and the participants (their own file).
 bool bookkeeping(const std::string& t) {
-  return t == "meta" || t == "sync_job" || t == "small_files" || t == "key_digest" || t == "anchor_row" || t == "variable_dictionary" || t == "subject_variable" || t.rfind("sqlite_", 0) == 0;
+  return t == "meta" || t == "sync_job" || t == "small_files" || t == "key_digest" || t == "path_ref" || t == "anchor_row" || t == "variable_dictionary" || t == "subject_variable" ||
+         t.rfind("sqlite_", 0) == 0;   // path_ref: derived, kept by triggers
 }
 
 // The rows a subject OWNS, as a condition over the original's table (`?` is the subject's id). Ported from nxr's shared-dataset fragment: the owner tables carry the
@@ -189,8 +190,8 @@ Json split_dataset(const fs::path& folder_in, const SplitOptions& opt) {
       // finished earlier up to some stage: it must still be this subject's package, whole
       SubjectPackage p = SubjectPackage::open(sdir);
       const PackageRecord rec = p.record();
-      if (rec.subject_id != sid || p.content_hash() != rec.content_hash) throw refuse("split: " + name + ": a package is here that is not this subject's as it was migrated; move it aside and run again");
-      out.outcome = entry && entry->content_hash == rec.content_hash && !fs::exists(old_small) ? "already" : "migrated";
+      if (rec.subject_id != sid) throw refuse("split: " + name + ": a package is here that is not this subject's as it was migrated; move it aside and run again");
+      out.outcome = entry && entry->content_hash == rec.state() && !fs::exists(old_small) ? "already" : "migrated";
     } else {
       built = true;
       out.outcome = "migrated";

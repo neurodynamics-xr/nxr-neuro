@@ -654,7 +654,7 @@ CREATE TABLE selection_measurement (
   rows_manifold_id TEXT REFERENCES manifold (id) ON DELETE CASCADE,
   CHECK ((within_code IS NULL) >= (within_selection_id IS NULL)),   -- a code needs a selection to read it
   CHECK ((value IS NULL) = (array_path IS NOT NULL)),              -- a value here, or an array of them
-  CHECK (array_path IS NULL OR (code IS NULL AND (of_field_id IS NOT NULL OR of_statistic_id IS NOT NULL)))   -- an array is per member, of a field or (schema 54) of a statistic
+  CHECK (array_path IS NULL OR code IS NULL)   -- an array is per member: the members' own measure, or of a field or (schema 54) of a statistic (2026-11-29: values are arrays, never a row a value)
 ) STRICT;
 CREATE UNIQUE INDEX selection_measurement_key ON selection_measurement (selection_id, coalesce(code, -1), coalesce(of_field_id, ''), coalesce(of_statistic_id, ''), coalesce(of_index, -1), coalesce(within_selection_id, ''), coalesce(within_code, -1), measure, coalesce(rows_manifold_id, ''));
 CREATE INDEX selection_measurement_statistic ON selection_measurement (of_statistic_id, of_index, measure);

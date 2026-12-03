@@ -31,7 +31,7 @@ int main() {
     params["columns"] = "sensor_coordinates";
     const np::Definition d = np::expand(d0, params);
     const bool reads = d.inputs.contains("spectra") && d.inputs["spectra"].contains("statistic");
-    const bool streams = !d.do_.empty() || d.over.has_value();
+    const bool streams = !d.do_.empty();                                     // over the recording (its span) is not streaming it
     bool after_reads = false;
     for (const auto& u : d.after) if (u.step == "signal.cortical_flow" && u.ins.contains("spectra") && u.ins["spectra"] == "spectra") after_reads = true;
     if (!reads || streams || d.outputs.contains("spectra") || !after_reads) {
@@ -40,7 +40,14 @@ int main() {
     }
     params["spectra"] = nullptr;
     const np::Definition r = np::expand(d0, params);
-    if (r.do_.empty() || !r.outputs.contains("spectra") || r.inputs.contains("spectra")) { std::printf("  source_flow without --spectra: the recording is no longer streamed\n"); ++failures; }
+    // without --spectra: the recording's stored chunk FFT is read (made once by `rfft` over the whole recording, full resolution), its region (the run's chunks, the bins of
+    // frequency_span) read, never streamed here; the run stores its own spectra
+    const bool fft_input = r.inputs.contains("channel_spectra") && r.inputs["channel_spectra"].contains("made_by") && r.inputs["channel_spectra"]["made_by"].value("pipeline", std::string()) == "rfft" &&
+                           r.inputs["channel_spectra"]["made_by"].value("span", std::string()) == "recording" && r.inputs["channel_spectra"].contains("region");
+    if (!r.do_.empty() || !r.outputs.contains("spectra") || r.inputs.contains("spectra") || !fft_input) {
+      std::printf("  source_flow without --spectra: streams %d, stores spectra %d, reads its region of the stored FFT %d\n", r.do_.empty() ? 0 : 1, r.outputs.contains("spectra") ? 1 : 0, fft_input ? 1 : 0);
+      ++failures;
+    }
     // the mode operators are stored (storage plan G9): option B's, per hemisphere, from the channels to each hemisphere's eigen line, derived from the kernel
     params["columns"] = "channels";
     const np::Definition b = np::expand(d0, params);

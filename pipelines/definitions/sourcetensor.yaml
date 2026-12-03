@@ -10,7 +10,7 @@ description: the band cross-spectral tensor of the current at every source, its 
 scope: subject
 
 inputs:
-  recording: {field: recording, each: true, where: {name: $recording}}
+  recording: {field: recording, each: true, where: {name: $recording}, project: true}
   kernel:    {operator: inverse kernel, from: recording.manifold.0, where: {name: $kernel}}
   surface:   {manifold: surface, is: kernel.to}
   frames:    {field: canonical frames, manifold: kernel.to, hint: "the canonical frames of the kernel's surface (`nxr-neuro run frames` first)"}

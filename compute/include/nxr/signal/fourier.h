@@ -13,6 +13,8 @@
 // [n x m] matrix (one signal per column) is the row-major array of shape {m, n} and its columns are transformed along axis 1.
 // The matrix helpers below do this for you. Pure: no file I/O, no threads (pocketfft is built single-threaded, so it
 // is safe inside a binding's worker and under WebAssembly).
+#include <cstdint>
+#include <utility>
 #include <Eigen/Dense>
 #include <complex>
 #include <cstddef>
@@ -45,6 +47,24 @@ Eigen::VectorXd fftshift(const Eigen::VectorXd& x);
 
 /** numpy.fft.rfftfreq(n, d): 0, 1, ..., n/2, divided by n*d. */
 Eigen::VectorXd rfftfreq(std::size_t n, double d = 1.0);
+
+/** The bins [first, first + count) of a real transform of n samples at rate fs whose frequencies lie in [lo, hi) Hz (0 <= lo < hi). Throws
+ *  std::invalid_argument when the span holds no bin. */
+std::pair<std::int64_t, std::int64_t> rfftBinsIn(double lo, double hi, double fs, std::int64_t n);
+
+/** THE BAND SIGNAL OF A STORED CHUNK FFT: the frequency-domain filter applied on read (2026-11-29: the filter is its gain, applied to the stored FFT). `X` the chunk's
+ *  stored bins [bins x rows], bin `firstBin` first, of a `transform`-sample transform taken with `overlap` samples of context on the chunk's left; `gain` [bins] the
+ *  filter's zero-phase gain on those bins (a bin outside the stored ones is 0). The bins times the gain are placed in the transform, one inverse transform, and the
+ *  chunk's own `samples` kept (after `overlap`). Analytic: the one-sided spectrum (DC and Nyquist once, every other bin twice), the complex analytic signal [rows x
+ *  samples] (|z| the band's envelope, Re z the filtered signal); else Re z, the filtered signal (as a real inverse). Throws std::invalid_argument on sizes that do not
+ *  fit (gain not one a bin, bins past Nyquist, overlap + samples past the transform). */
+Eigen::MatrixXcd bandSignal(const Eigen::MatrixXcd& X, std::int64_t firstBin, const Eigen::VectorXd& gain, std::int64_t transform, std::int64_t overlap, std::int64_t samples,
+                            bool analytic = true);
+
+/** numpy.pad(x, ((0, 0), (before, after)), mode='reflect') along the columns: each row extended by its samples reflected about its first and last sample (the
+ *  edge sample not repeated); a side longer than the row is reflected again, as numpy pads repeatedly (the even extension of period 2 (columns - 1)). Throws
+ *  std::invalid_argument when a side is padded and x has fewer than two columns, or a side is negative. */
+Eigen::MatrixXd padReflect(const Eigen::MatrixXd& x, std::int64_t before, std::int64_t after);
 
 /** The smallest length >= n whose prime factors are all small, so the transform is fast (scipy.fft.next_fast_len):
  *  real = true allows {2,3,5}, false allows {2,3,5,7,11}. */

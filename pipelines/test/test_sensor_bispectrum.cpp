@@ -1,5 +1,5 @@
 // The bispectrum and flow-across-frequencies nodes (pipelines/src/bispectrum_steps.cpp) through the graph's dispatch point, on a synthetic sphere whose Hodge-Dirac modes are solved
-// here (never a real dataset). Each recording is served by signal.overlapped_spectrum and gathered by signal.chunk_spectra, as the sensor flow pipeline does:
+// here (never a real dataset). Each recording is served by signal.linear_map and signal.rfft (with its overlap) and gathered by signal.chunk_spectra, as the sensor flow pipeline does:
 //   signal.bispectrum on a rising sawtooth at 8 Hz whose amplitude varies smoothly over the sphere: the harmonics triple of the 8 Hz atom has a biphase near +90 degrees (slow
 //     rise, fast decay) on the constant coordinate and at every vertex of the surface; the triples listed are the readings asked; with two bands, one member per triple and band;
 //   signal.flow_across_frequencies on waves travelling at 8 and 16 Hz: with the same wavelength their flows agree (edge cosine near 1) and the speed slope is near 1; with the same
@@ -21,6 +21,7 @@
 #include "nxr/pipelines/bispectrum_steps.h"
 #include "nxr/pipelines/sensor_flow_steps.h"
 #include "nxr/pipelines/spectral_steps.h"
+#include "nxr/pipelines/welch_steps.h"
 #include "nxr/signal/intrinsic_forms.h"
 #include "nxr/signal/mode_spectrum.h"
 
@@ -52,6 +53,7 @@ double median(std::vector<double> v) { std::sort(v.begin(), v.end()); return v[v
 int main() {
   nxr::pipelines::graph::register_sensor_flow_nodes();
   nxr::pipelines::graph::register_spectral_nodes();
+  nxr::pipelines::graph::register_welch_nodes();
   nxr::pipelines::graph::register_bispectrum_nodes();
   for (const char* name : {"signal.bispectrum", "signal.flow_across_frequencies"}) CHECK(ng::registry().at(name).traits.declared());
 
@@ -102,13 +104,17 @@ int main() {
   auto serve = [&](const std::function<double(int, double)>& make) {
     ng::Types stypes, gtypes;
     ng::PortType xt; xt.sfreq = fs; xt.axis = ng::Axis::samples; stypes["x"] = xt; stypes["operator"] = pk;
-    ng::PortType st; st.sfreq = fs; for (const auto& [k, v] : sp.items()) st.facts[k] = v; gtypes["spectrum"] = st;   // the spectrum carries how it was made (overlapped_spectrum's plan)
+    ng::PortType st; st.sfreq = fs; for (const auto& [k, v] : sp.items()) st.facts[k] = v; gtypes["spectrum"] = st;   // the spectrum carries how it was made (signal.rfft's plan)
     gtypes["operator"] = pk;
-    const ng::NodeSpec& s = ng::registry().at("signal.overlapped_spectrum");
+    const ng::NodeSpec& s = ng::registry().at("signal.linear_map");
+    const ng::NodeSpec& t = ng::registry().at("signal.rfft");
+    ng::Types ttypes; ttypes["x"] = xt;
     const ng::NodeSpec& g = ng::registry().at("signal.chunk_spectra");
     const ng::Arrays operatorInput{{"operator", O}};
-    ng::NodeCall sprep = ng::NodeCall::prepare(stypes, operatorInput, sp, shared);
+    ng::NodeCall sprep = ng::NodeCall::prepare(stypes, operatorInput, Json::object(), shared);
     ng::dispatch(s, sprep);
+    ng::NodeCall tprep = ng::NodeCall::prepare(ttypes, ng::Arrays{}, sp, shared);
+    ng::dispatch(t, tprep);
     ng::NodeCall gprep = ng::NodeCall::prepare(gtypes, operatorInput, sp, shared);
     ng::dispatch(g, gprep);
     ng::NodeCall gs = ng::NodeCall::start(gprep.made);
@@ -122,9 +128,12 @@ int main() {
       std::vector<std::uint8_t> good(static_cast<std::size_t>(chunk), 1);
       ng::Place at; at.first = k * chunk; at.n = chunk; at.good = &good;
       const ng::Blocks serveBlocks{{"x", b}};
-      ng::NodeCall sc = ng::NodeCall::chunk(sprep.made, serveBlocks, 0, at);
+      ng::NodeCall sc = ng::NodeCall::chunk(sprep.made, serveBlocks, overlap, at);
       ng::dispatch(s, sc);
-      const ng::Blocks gatherBlocks{{"spectrum", sc.made_blocks.at("spectrum")}};
+      const ng::Blocks transformBlocks{{"x", sc.made_blocks.at("z")}};
+      ng::NodeCall tc = ng::NodeCall::chunk(tprep.made, transformBlocks, 0, at);
+      ng::dispatch(t, tc);
+      const ng::Blocks gatherBlocks{{"spectrum", tc.made_blocks.at("spectrum")}};
       ng::NodeCall gst = ng::NodeCall::step(gprep.made, std::move(state), gatherBlocks, 0, at);
       ng::dispatch(g, gst);
       state = std::move(gst.made_state);

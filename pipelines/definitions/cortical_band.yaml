@@ -20,14 +20,18 @@ scope: subject
 one_of: [band, bands]
 
 inputs:
-  recording: {field: recording, each: true, where: {name: $recording}}
+  recording: {field: recording, each: true, where: {name: $recording}, project: true}
   kernel:    {operator: inverse kernel, from: recording.manifold.0, where: {name: $kernel, params.inverse.measure: $method}}
-  z:         {field: analytic signal, chain: band_analytic, chain_parameters: {recording: "{recording}", band: $band, bands: $bands, shape: $shape, halo: $halo}, hint: "composed in: the recording's analytic signal in the band set (one transform a block shared by all bands)"}
+  z:         {field: analytic signal, chain: band_analytic, chain_parameters: {recording: "{recording}", band: $band, bands: $bands, shape: $shape, halo: $halo, domain: $domain, overlap_samples: $overlap_samples, transform_samples: $transform_samples, frequency_span: $frequency_span}, hint: "composed in: the recording's analytic signal in the band set (one transform a block shared by all bands)"}
   grid:      {selection: ladder, manifold: kernel.to, when: $spatial_scale, hint: "the surface's grid, whose level the spatial scale is (`nxr-neuro run select_dyadic_surface` first); absent when there is no spatial scale"}
   glued:     {manifold: surface, where: {name: $glued_surface}, required: false, hint: "the glued cortex made by `nxr-neuro run glue`, by name: the field is made on it and restored to the original hemispheres for storage"}
   canonical: {field: canonical frames, manifold: kernel.to, required: false, hint: "a free-orientation kernel's tensor is read in the canonical frames (`nxr-neuro run surface_frames` first)"}
 
 parameters:
+  domain: {default: frequency, meaning: "the band's analytic signal: frequency (each band's gain on the recording's STORED chunk FFT, inverted; no sample read) | time (each block transformed with `halo` of context): band_analytic's", unit: "-", choices: [frequency, time]}
+  overlap_samples: {default: 16384, meaning: "domain frequency: the stored chunk FFT's overlap on each side of a chunk (the pipeline rfft's)", unit: samples}
+  transform_samples: {default: 65536, meaning: "domain frequency: the stored chunk FFT's one transform a chunk (the pipeline rfft's)", unit: samples}
+  frequency_span: {default: [0, 60], meaning: "domain frequency: [lo, hi) the bins read of the stored FFT", unit: Hz}
   recording: {default: none, meaning: "the recording's name, or none: every recording of the subject, one run each", unit: "-"}
   kernel: {default: none, meaning: "the inverse kernel's name, or none: found by `method`", unit: "-"}
   method: {default: MNE, meaning: "the kernel's inverse method (its params.inverse.measure)", unit: "-"}

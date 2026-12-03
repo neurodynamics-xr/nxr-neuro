@@ -1,4 +1,4 @@
-// nxr-pipelines — the optical flow's nodes (timebank.member_analytic, flow.activation, flow.max_amplitude, flow.velocity, flow.hodge_modes, flow.series) registered in
+// nxr-pipelines — the optical flow's nodes (signal.member_analytic, signal.member_analytic_stored, flow.activation, flow.max_amplitude, flow.velocity, flow.hodge_modes, flow.series) registered in
 // nxr::graph::registry(); idempotent. See src/flow_steps.cpp and docs/specs/2026-11-17-flow-verbs.md.
 #pragma once
 

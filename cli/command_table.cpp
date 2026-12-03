@@ -269,7 +269,7 @@ R"TBL(--min-area	M2	Smallest patch kept.	none	m^2
 R"TBL(--no-small-files		Stop at the sharded layout; do not also move each subject's small files into its small-files database.	off	-
 --no-small-files@compact dataset		Stop at the sharded layout; do not also move each subject's small keys into its small-files database.	off (small files are moved)	-
 --node	PATH	Delete only this stored node of the subject, by store path, instead of the whole subject.	none (whole subject)	-
---node@delete subject	CLASS:NAME	Delete only this node of the subject instead of the whole subject, named by its class (manifold, field, selection, operator, statistic or dictionary) and its name, since names repeat across classes. What the node owns goes with it (a manifold's geometry and topology, a field's arrays, a selection's weights array, the operator a deleted field was made by when nothing else uses it); a node other nodes depend on is refused, naming them. A bare name or a store path is accepted when it names one node only.	none (the whole subject is deleted)	-
+--node@delete subject	CLASS:NAME	Delete only this node of the subject instead of the whole subject, named by its class (manifold, field, selection, operator, statistic or dictionary) and its name, since names repeat across classes. Or measurement:SELECTION:MEASURE: the selection's rows of that one measure (narrowed by --of-field, --of-statistic, --rows-on) and the arrays only they name; the selection and its other measures stay; refused when another measurement row names one of those arrays. What the node owns goes with it (a manifold's geometry and topology, a field's arrays, a selection's weights array, the operator a deleted field was made by when nothing else uses it); a node other nodes depend on is refused, naming them. A bare name or a store path is accepted when it names one node only.	none (the whole subject is deleted)	-
 --noise-cov	NAME	Name of a stored noise covariance to use (alternative to --recording)	none	-
 --normalisation	none|relative	Normalisation of the band power maps: none, or relative (each map divided by the source's total power over all bins up to Nyquist).	none	-
 --of	NAME	The stored field, or band of a map statistic, that was measured	none (required)	-
@@ -296,8 +296,8 @@ R"TBL(--no-small-files		Stop at the sharded layout; do not also move each subjec
 --prefer@import scan	protocol.mat|walk	Which reader to use for the protocol: its protocol.mat file or a walk of the folders.	automatic (protocol.mat when present)	-
 --primary		Mark the added mesh as the subject's primary surface	on	-
 --primary@add surface		Mark the added surface as the subject's primary surface (the one other commands use when no --surface is named).	on	-
---projectors	active|none|NAME,...	The recording's projectors (SSP, ICA) when it is read: active applies its active projectors to every block loaded, as Brainstorm and MNE-Python do on reading; none reads the samples as recorded; NAME,... applies exactly the projectors named (their operator names on the channels), whatever their stored status, and refuses a name that is not one of them. Recorded in the provenance and the cache key.	active	-
---projectors@run	active|none|NAME,...	The channels' projectors: active applies the recording's active projectors to every block loaded, none reads the samples as recorded, NAME,... applies exactly the projectors named, whatever their stored status (an unknown name is refused, listing the valid ones). The same choice selects the projectors a node applies as its reference does (run inverse: active hands them all to its conventions' rule, none none, NAME,... only those). Recorded in the run's provenance and cache key.	active	-
+--projectors	active|none|NAME,...	The recording's projectors (SSP, ICA) a pipeline's projector step applies (a pipeline that projects says so: its signal.projector and signal.project steps; the runner itself reads the samples as recorded): active composes its active projectors, as Brainstorm and MNE-Python do on reading; none applies none; NAME,... exactly the projectors named (their operator names on the channels), whatever their stored status, and refuses a name that is not one of them. Recorded in the provenance and the cache key.	active	-
+--projectors@run	active|none|NAME,...	The channels' projectors, for the steps that apply them (the samples are always read as recorded): a pipeline's projector step (signal.projector, then signal.project on the samples or the projector composed into the operator read of a stored FFT) composes the active ones (active), none, or exactly the projectors named, whatever their stored status (an unknown name is refused, listing the valid ones). The same choice selects the projectors a node applies as its reference does (run inverse). Recorded in the run's provenance and cache key.	active	-
 --provenance	FILE	A JSON file of provenance to store with the imported maps.	none	-
 --provenance@import map	FILE	A JSON file of provenance to store with each imported map.	none	-
 --psd	NAME	The recording's stored Welch spectrum, whose shape gives the band's effective bandwidth.	none (required)	-
@@ -323,11 +323,6 @@ R"TBL(--recipe	NAME	Name of the recipe (the recorded set of choices) the measure
 --region@read operator	START:STOP,...	A part of the operator: [START, STOP) along each leading axis of each array the read gives (a STOP past an array's extent is cut to it; the result's regions say what each array read). A sparse operator is read whole.	the whole operator	-
 --region@read selection	START:STOP,...	A part of the selection: [START, STOP) along each leading axis of each array the read gives (a STOP past an array's extent is cut to it; the result's regions say what each array read).	the whole selection	-
 --region@read manifold	START:STOP,...	A part of the manifold: [START, STOP) along each leading axis of each array the read gives (a STOP past an array's extent is cut to it; the result's regions say what each array read).	the whole manifold	-
---budget@read field	BYTES	The most bytes a read may hold: a read whose arrays would hold more is refused before any is read, naming its size and the --region (or, for a time-resolved field, the time range) that fits.	1e9 (1 GB)	bytes
---budget@read statistic	BYTES	The most bytes a read may hold: a read whose arrays would hold more is refused before any is read, naming its size and the --region (or, for a time-resolved field, the time range) that fits.	1e9 (1 GB)	bytes
---budget@read operator	BYTES	The most bytes a read may hold: a read whose arrays would hold more is refused before any is read, naming its size and the --region (or, for a time-resolved field, the time range) that fits.	1e9 (1 GB)	bytes
---budget@read selection	BYTES	The most bytes a read may hold: a read whose arrays would hold more is refused before any is read, naming its size and the --region (or, for a time-resolved field, the time range) that fits.	1e9 (1 GB)	bytes
---budget@read manifold	BYTES	The most bytes a read may hold: a read whose arrays would hold more is refused before any is read, naming its size and the --region (or, for a time-resolved field, the time range) that fits.	1e9 (1 GB)	bytes
 --regularisation	ridge|diagonal|none	Regularisation of the noise covariance when whitening	ridge	-
 --regulariser	connection|ambient	Smoothness term of the flow: connection (connection Laplacian on the signpost gauge) or ambient (Dirichlet energy of the ambient 3-vector field, Lefevre and Baillet).	connection	-
 --replace		Replace an existing result of the same name instead of refusing; the old one is moved aside, not deleted.	off	-
@@ -345,6 +340,8 @@ R"TBL(--recipe	NAME	Name of the recipe (the recorded set of choices) the measure
 --scale-filters	N	Number of members of the per-scale graph filterbank (method perscale); 0 derives it from the voices	0	members
 --scale-voices	N	Per-scale flow method: voices per octave of the graph filter bank.	3	voices/octave
 --scale@add surface	X	Factor multiplied into every vertex coordinate of the mesh file to bring it to metres.	1	-
+--coordinate-system@add surface	KEY	The coordinate system the positions are in (scs, mri, ...).	scs	-
+--left-vertices@add surface	N	The surface is two hemispheres: the first N vertices the left, the rest the right (no face joining them), stored as its components <name>_1 and <name>_2, as the template importer stores them.	none	-
 --scaling	density|spectrum|chain	How the spectrum is scaled: power per Hz, power per bin, or the chain scaling (measure export: stored|density|power|amplitude|amplitude-density|db|db-density, applied to the stored values).	density (measure export: stored)	-
 --scaling@export measurements	NAME	Scaling applied to the values at read: stored, density, power, amplitude, amplitude-density, db or db-density (needs the Field's recorded spectral scaling)	stored	-
 --seed	N	crossspectrum read: the channel index to read against every channel (alternative to --pair); surrogate_lagfree_pairs: seed of the random draws	surrogate_lagfree_pairs: 0; crossspectrum read: none	-
@@ -471,6 +468,13 @@ R"TBL(--transform	auto|eigen|chebyshev|exact	How the spatial band is applied: au
 --hemispheres@migrate glue	NAME	The original cortex's hemisphere labelling, by name: carried onto the glued cortex.	Structures (Brainstorm's scout atlas)	-
 --left@migrate glue	NAME	The hemisphere labelling's entry that is the left hemisphere.	Cortex L (Brainstorm's)	-
 --right@migrate glue	NAME	The hemisphere labelling's entry that is the right hemisphere.	Cortex R (Brainstorm's)	-
+--package@migrate frame	PATH	The folder of a subject package to turn in place (a template bundle outside any dataset); instead of --dataset and --subject.	none	-
+--rotation@migrate frame	MATRIX	The rotation, nine numbers row-major (p' = R p), or ras-to-scs (FreeSurfer surface RAS to SCS: x = y_ras, y = -x_ras, z = z_ras). Orthogonal with determinant +1, else refused.	required	-
+--to@migrate frame	KEY	The coordinate system the turned geometries are put in (a key of coordinate_system).	scs	-
+--system@migrate frame	NAME	A coordinate system (by name) every geometry of which turns: its positions and the vector values on its manifolds; repeat the option for several.	none	-
+--manifold@migrate frame	NAME	A manifold to turn whatever system it claims (positions stored under a wrong name: a template's fibres); repeat the option for several.	none	-
+--description@migrate frame	TEXT	What the turn is, in words; recorded in every turned item's producer (frame_turn).	none	-
+--dry-run@migrate frame		Report the positions, manifolds, fields and statistics that would turn, without changing anything.	off	-
 --name@migrate eigensolve	STEM	The stem of the stored eigensolve to convert (hodgeDirac, hodgeDirac__<surface>).	every stored eigensolve of the subject	-
 --dry-run@migrate selections		Report, per subject, the selections that would be converted to the member form, without changing anything.	off	-
 --dry-run@migrate measurements		Report, per subject, the statistics that would become measurements, the products and tilings that would be rewritten, and the conflicts, without changing anything.	off	-
@@ -479,6 +483,7 @@ R"TBL(--transform	auto|eigen|chebyshev|exact	How the spatial band is applied: au
 --registered-by@migrate template-links	WHO	Who runs the migration: recorded with each catalogue entry when the packages are registered again.	required unless --dry-run	-
 --dry-run@split dataset		Report the subjects and the format without changing anything (not even bringing the dataset to format 52).	off	-
 --package@verify package	PATH	The folder of the subject package to verify.	required	-
+--rehash@verify package		Also write the package's record anew from its rows and digests (after a change made outside a writer).	off	-
 --package@show package	PATH	The folder of the subject package to show.	required	-
 --package@release template	PATH	The folder of the template or registration package to release; it is left as it was.	required	-
 --name@release template	NAME	Name the template is released under.	required	-
@@ -628,6 +633,57 @@ R"TBL(--transform	auto|eigen|chebyshev|exact	How the spatial band is applied: au
 --licence@import freesurfer	TEXT	The licence recorded in the origin of every item the import makes.	unknown	-
 --attribution@import freesurfer	TEXT	Who is to be credited, recorded in the origin of every item the import makes.	unknown	-
 --anonymize@import freesurfer		Drop the "created by" line and the volume file name the surfaces record.	off (kept as the files have them)	-
+--from@import numpy	FILE	The NumPy file to import: a .npy array, or an .npz archive whose members are named by --key. An object (pickled) array is never read.	required	-
+--manifold@import numpy	NAME	The manifold of the subject the arrays lie on, by name or id: an array's first axis is its vertices (or its edges or faces, by --cell); a shape that does not fit is refused, naming both.	required	-
+--name@import numpy	NAME	The name a .npy array is stored under (an .npz's members are named by --key).	required for a .npy	-
+--key@import numpy	KEY[=NAME]	A member of the .npz archive to import, stored as NAME (default: its key); repeatable. The user names which members are imported.	required for an .npz	-
+--unit@import numpy	TEXT	The unit of an array of numbers (1 for a number with no unit). A boolean array is a selection and has none.	required for an array of numbers	-
+--kind@import numpy	TEXT	What an array of numbers is (the field's kind: a map, a mask's weights, a reference map, ...).	required for an array of numbers	-
+--value-type@import numpy	TYPE	The value at each element of a field: scalar, integer, complex (re, im), vector2, vector3, matrix3, quaternion or hermitian3; its components trail the element axis.	scalar	-
+--cell@import numpy	0|1|2	The cells of the manifold the values sit on: 0 its vertices, 1 its edges, 2 its faces.	0	-
+--description@import numpy	TEXT	A sentence on what the arrays are, kept with each node and in its producer record.	none	-
+--source-root@import numpy	DIR	The folder the file's recorded path is relative to (an absolute path is never recorded).	the file's own folder	-
+--licence@import numpy	TEXT	The licence recorded in the origin of every item the import makes (a subject package).	unknown	-
+--attribution@import numpy	TEXT	Who is to be credited, recorded in the origin of every item the import makes (a subject package).	unknown	-
+--dataset@import regional-table	PATH	The dataset the measurements are stored in.	required	-
+--from@import regional-table	FILE	The table to import: a CSV or TSV file, a SQLite file (with --query), or a tar archive (with --member).	required	-
+--parcellation@import regional-table	NAME	The parcellation (a Selection) whose members are the regions; the table's region names are matched to them, an unknown name refused and listed.	required	-
+--subject-column@import regional-table	COLUMN	The table's column that names the subject of each row.	required	-
+--region-column@import regional-table	COLUMN	The table's column that names the region of each row.	required	-
+--subject@import regional-table	NAME	Import only this subject's rows.	required unless --all-subjects	-
+--all-subjects@import regional-table		Import every subject the table names that the dataset holds.	off	-
+--value@import regional-table	COLUMN:UNIT[:MEASURE]	A column of values, its unit and the measure's name (default: the column's); repeatable, at least one.	required	-
+--where@import regional-table	COLUMN=VALUE	Keep only the rows whose COLUMN holds VALUE; repeatable.	none (all rows)	-
+--separator@import regional-table	CHAR	The one-character separator of a CSV.	by the file's name: .tsv a tab, else a comma	-
+--query@import regional-table	SQL	For a SQLite file: the query whose rows are the table.	required for a SQLite file	-
+--member@import regional-table	PATTERN	For a tar archive: the name pattern (* and ?) of the member that is the table.	required for a tar archive	-
+--source-root@import regional-table	DIR	The folder the file's recorded path is relative to (an absolute path is never recorded).	the file's own folder	-
+--licence@import regional-table	TEXT	The licence recorded in the origin of what the import makes.	unknown	-
+--attribution@import regional-table	TEXT	Who is to be credited, recorded in the origin of what the import makes.	unknown	-
+--replace@import regional-table		Replace measurements already stored under the same names.	off	-
+--dataset@import subject-table	PATH	The dataset (a catalogue dataset) whose template the subjects and their values are stored in.	required	-
+--from@import subject-table	FILE	The table to import, one row a subject: a CSV or TSV file, a SQLite file (with --query), or a tar archive (with --member).	required	-
+--group@import subject-table	NAME	The group the table's subjects are stored as: a set on the template's subjects manifold, each subject its own member in the table's order.	required	-
+--subject-column@import subject-table	COLUMN	The table's column that names the subject of each row; a subject the dataset does not hold is reported, not stored.	required	-
+--value@import subject-table	COLUMN:UNIT[:MEASURE]	A column of numbers, its unit and the measure's name (default: the column's): one value a subject of the group (merge none); repeatable.	none	-
+--partition@import subject-table	COLUMN	A column of categories (a group label, an inclusion flag): a partition of the subjects named '<group> <column>', a member a value; repeatable.	none	-
+--separator@import subject-table	CHAR	The one-character separator of a CSV.	by the file's name: .tsv a tab, else a comma	-
+--query@import subject-table	SQL	For a SQLite file: the query whose rows are the table.	required for a SQLite file	-
+--member@import subject-table	PATTERN	For a tar archive: the name pattern (* and ?) of the member that is the table.	required for a tar archive	-
+--source-root@import subject-table	DIR	The folder the file's recorded path is relative to (an absolute path is never recorded).	the file's own folder	-
+--licence@import subject-table	TEXT	The licence recorded in the origin of what the import makes.	unknown	-
+--attribution@import subject-table	TEXT	Who is to be credited, recorded in the origin of what the import makes.	unknown	-
+--replace@import subject-table		Replace measurements already stored under the same names.	off	-
+--dataset@import megqc	PATH	The dataset the measurements are stored in.	required	-
+--subject@import megqc	NAME	The subject whose recording was measured.	required	-
+--from@import megqc	FILE	The meg-qc archive; its *_megqc.json member holds the session metrics.	required	-
+--recording@import megqc	NAME	The recording the metrics describe, as a whole (stored on its span, made once).	required	-
+--session@import megqc	NAME	The session whose metrics are imported.	required when the file holds more than one	-
+--unit@import megqc	METRIC=UNIT	The unit of a metric (1 for a number with no unit); repeatable.	required for every numeric metric	-
+--source-root@import megqc	DIR	The folder the file's recorded path is relative to (an absolute path is never recorded).	the file's own folder	-
+--licence@import megqc	TEXT	The licence recorded in the origin of what the import makes.	unknown	-
+--attribution@import megqc	TEXT	Who is to be credited, recorded in the origin of what the import makes.	unknown	-
+--replace@import megqc		Replace measurements already stored under the same names.	off	-
 --from@import gifti	FILE	The GIFTI file (.surf.gii, .func.gii, .shape.gii, .label.gii) to import.	required	-
 --package@import gifti	PATH	The subject package the file is imported into.	required	-
 --name@import gifti	NAME	The base name of what is written.	the file's name without .surf.gii / .gii	-
@@ -823,6 +879,13 @@ summary: Convert a subject's stored Hodge-Dirac eigensolve of the earlier form (
 opts: --dataset* --subject* --name
 example: nxr-neuro migrate eigensolve --dataset D --subject sub-01 --name hodgeDirac__cortex_pial_glued
 )TBL",
+R"TBL(@ migrate frame
+old: package migrate-frame
+alias: no
+summary: Turn a subject's positions into another frame in place by a fixed rotation: the positions of the named systems' geometries and of the named manifolds (each array once), and every vector3, matrix3 (rows) and hermitian3 value on them; scalars, operators (eigensolves), selections and the registered sphere unchanged; nothing resampled or solved. The geometries are put in --to; every turned item records the turn in its producer (frame_turn). Idempotent. Back the package up first.
+opts: --dataset --subject --package --rotation* --to --system+ --manifold+ --description --dry-run
+example: nxr-neuro migrate frame --package @default_subject.nxr.zarr --rotation ras-to-scs --system fsaverage --to scs
+)TBL",
 R"TBL(@ migrate glue
 old: package migrate-glue
 alias: no
@@ -847,7 +910,7 @@ R"TBL(@ verify package
 old: package verify
 alias: no
 summary: Recompute every key's digest and the content hash of a subject package and report any difference.
-opts: --package*
+opts: --package* --rehash
 )TBL",
 R"TBL(@ show package
 old: package show
@@ -908,8 +971,8 @@ opts: --dataset* --subject*
 R"TBL(@ delete subject
 old: subject delete
 alias: refused
-summary: Delete a subject, or one of its nodes (--node CLASS:NAME), from a dataset.
-opts: --by --dataset* --node --subject*
+summary: Delete a subject, or one of its nodes (--node CLASS:NAME, or measurement:SELECTION:MEASURE), from a dataset.
+opts: --by --dataset* --node --of-field --of-statistic --rows-on --subject*
 )TBL",
 R"TBL(@ add surface
 old: surface add
@@ -917,7 +980,7 @@ alias: refused
 summary: Add a surface to a subject: a mesh file (OBJ, PLY or STL), or its vertices and faces as .npy files.
 pos: FILE?
 example: nxr-neuro add surface bunny.obj --dataset /data/study --subject sub-01
-opts: --by --dataset* --faces --name --no-primary --primary --scale --subject* --vertices
+opts: --by --coordinate-system --dataset* --faces --left-vertices --name --no-primary --primary --scale --subject* --vertices
 )TBL",
 R"TBL(@ list recordings
 old: __list recordings
@@ -1018,6 +1081,34 @@ old: __import freesurfer
 alias: no
 summary: Import a FreeSurfer subject into a subject package: surfaces in freesurfer-tkr (metres) with the transition to scanner RAS from c_ras, named annotations as labelling Selections, overlays as Fields.
 opts: --annotations+ --anonymize --attribution --field-kind --from* --licence --name --orig --overlays+ --package* --source-root --surfaces+
+)TBL",
+R"TBL(@ import numpy
+old: __import numpy
+alias: no
+summary: Import a NumPy array (.npy, or named members of an .npz) onto a manifold of a subject or the template: an array of numbers as a Field (its unit and kind stated), a boolean array as a Selection (the set of the elements that are true).
+example: nxr-neuro import numpy --dataset /data/study --subject sub-01 --from thickness.npy --manifold cortex --name thickness --unit mm --kind thickness
+opts: --attribution --cell --dataset* --description --from* --key+ --kind --licence --manifold* --name --replace --source-root --subject* --unit --value-type
+)TBL",
+R"TBL(@ import regional-table
+old: __import regional-table
+alias: no
+summary: Import a table of regional values (CSV, TSV, SQLite query or tar member) as measurements on a parcellation: one measure per --value column, regions matched by name.
+example: nxr-neuro import regional-table --dataset /data/study --from regional.csv --parcellation aparc --subject-column subject --region-column region --subject sub-01 --value thickness:mm
+opts: --all-subjects --attribution --dataset* --from* --licence --member --parcellation* --query --region-column* --replace --separator --source-root --subject --subject-column* --value+* --where+
+)TBL",
+R"TBL(@ import subject-table
+old: __import subject-table
+alias: no
+summary: Import a table of one row a subject (CSV, TSV, SQLite query or tar member) into the template: the subjects as a group, each --value column a measure over it, each --partition column a partition of the subjects.
+example: nxr-neuro import subject-table --dataset /data/study --from participants.tsv --group cohort --subject-column participant_id --value age:year --partition sex
+opts: --attribution --dataset* --from* --group* --licence --member --partition+ --query --replace --separator --source-root --subject-column* --value+
+)TBL",
+R"TBL(@ import megqc
+old: __import megqc
+alias: no
+summary: Import a meg-qc archive's session metrics as measurements of a recording as a whole, each numeric metric on the recording's span.
+example: nxr-neuro import megqc --dataset /data/study --subject sub-01 --from sub-01_megqc.tar --recording rest --unit mean_psd=T
+opts: --attribution --dataset* --from* --licence --recording* --replace --session --source-root --subject* --unit+
 )TBL",
 R"TBL(@ import gifti
 old: __import gifti
@@ -1173,6 +1264,9 @@ R"TBL(--name@read operator	NAME	The stored operator to read, by name or id.	requ
 )TBL",
 R"TBL(--name@read selection	NAME	The stored selection to read, by name or id.	required	-
 --out@read selection	FILE.npy	Write its arrays as .npy files: one array to FILE itself; several (spans' start, stop and code; a measurement table's code, value, weight and members) as <stem>.<array>.npy.	none (the result only, as JSON)	-
+--of-field@delete subject	NAME	With --node measurement:SELECTION:MEASURE: only the rows of that measure measured of this field (by name or id). Not with --of-statistic.	none (the rows of every field and statistic)	-
+--of-statistic@delete subject	NAME	With --node measurement:SELECTION:MEASURE: only the rows of that measure measured of this statistic (by name or id). Not with --of-field.	none (the rows of every field and statistic)	-
+--rows-on@delete subject	NAME	With --node measurement:SELECTION:MEASURE: only the rows whose array lies on this manifold (by name or id).	none (on every manifold)	-
 --rows-on@read selection	NAME	With --measure: the manifold the measurement's rows lie on (a hemisphere, an eigen line), when the measure is stored on several (two hemispheres' arrays of one measure).	none (the one manifold it is stored on)	-
 --measure@read selection	NAME	Read the selection's measurement table of this measure (code, value, weight, members a member) instead of its array or spans.	none (its array or spans)	-
 --field@read selection	NAME	With --measure: the field the measurement is of, when several are measured over the selection.	the only field measured	-
@@ -1265,31 +1359,31 @@ R"TBL(@ read field
 old: __read field
 summary: Read a stored field by name: its values (a time-resolved field over a stated time range, read one chunk at a time), its manifold and cells, as JSON or .npy.
 example: nxr-neuro read field --dataset /data/study --subject sub-01 --name rest --from 0 --to 10 --out rest.npy
-opts: --all --budget --dataset* --from --name* --onto --out --projection-only --projectors --region --rows --shape-only --subject* --to
+opts: --all --dataset* --from --name* --onto --out --projection-only --projectors --region --rows --shape-only --subject* --to
 )TBL",
 R"TBL(@ read statistic
 old: __read statistic
 summary: Read a stored statistic by name: its values on its axes, in the stored precision, as JSON or .npy.
 example: nxr-neuro read statistic --dataset /data/study --subject sub-01 --name rest_psd --out psd.npy
-opts: --budget --dataset* --name* --out --region --subject*
+opts: --dataset* --name* --out --region --subject*
 )TBL",
 R"TBL(@ read operator
 old: __read operator
 summary: Read a stored operator by name: dense values, or a sparse operator's data, indices and indptr, as JSON or .npy files; with --onto, its rows carried onto a glued cortex.
 example: nxr-neuro read operator --dataset /data/study --subject sub-01 --name kernel --out kernel.npy
-opts: --budget --dataset* --name* --onto --out --region --subject*
+opts: --dataset* --name* --onto --out --region --subject*
 )TBL",
 R"TBL(@ read selection
 old: __read selection
 summary: Read a stored selection by name: its per-element array, or its spans and dictionary, or its measurement table of a measure.
 example: nxr-neuro read selection --dataset /data/study --subject sub-01 --name rest_bad_segments --out bad.npy
-opts: --budget --dataset* --field --measure --name* --of-statistic --out --region --rows-on --subject*
+opts: --dataset* --field --measure --name* --of-statistic --out --region --rows-on --subject*
 )TBL",
 R"TBL(@ read manifold
 old: __read manifold
 summary: Read a stored manifold by name: its positions and cells, axes, element names and coordinate system, or one labelling of it.
 example: nxr-neuro read manifold --dataset /data/study --subject sub-01 --name cortex --out cortex.npy
-opts: --budget --dataset* --family --name* --out --region --subject*
+opts: --dataset* --family --name* --out --region --subject*
 )TBL",
 R"TBL(@ add field
 old: __add field
@@ -1319,7 +1413,7 @@ R"TBL(@ add operator
 old: __add operator
 summary: Store a linear operator between two manifolds, or a transition between two coordinate systems, computed elsewhere, dense or sparse (CSR), from .npy files, as one unit.
 example: nxr-neuro add operator --dataset /data/study --subject sub-01 --name smoother --from-manifold cortex --to-manifold cortex --data d.npy --indices i.npy --indptr p.npy
-opts: --by --data --dataset* --description --from-coordinate-system --from-manifold* --from-selection --indices --indptr --kind --layout --method --name* --params --producer --replace --subject* --to-coordinate-system --to-manifold --values
+opts: --acquisition --by --data --dataset* --description --from-coordinate-system --from-manifold* --from-selection --from-value-type --indices --indptr --inverts --kind --layout --method --name* --params --producer --replace --subject* --to-cell --to-coordinate-system --to-manifold --to-selection --to-value-type --values
 )TBL",
 R"TBL(@ add points
 old: __add points
@@ -1492,8 +1586,14 @@ R"TBL(--begin@add field		Write the field in pieces, step 1: take its shape (--sh
 --producer@add selection	JSON	What the maker says of how the selection was made, a JSON object kept in its producer record (not under the keys the command records itself: command, program, inputs, output, cache).	none	-
 --layout@add operator	dense|csr|analytic	How the operator is stored: dense or csr from the arrays given, or analytic: by its method, with no matrix.	from the arrays given	-
 --method@add operator	NAME	With --layout analytic: how the operator is evaluated (its method's name).	none	-
---params@add operator	JSON	With --layout analytic: the method's parameters, a JSON object.	none	-
+--params@add operator	JSON	The operator's parameters, a JSON object: an analytic operator's method parameters, or what any operator is (an inverse kernel's {"inverse": {"measure": "MNE", ...}}, as import inverse stores it).	none	-
 --from-selection@add operator	NAME	The selection of the --from-manifold the operator reads, by name or id.	none	-
+--to-selection@add operator	NAME	The selection of the --to-manifold the operator's rows are, by name or id (a noise covariance or whitener: channels to channels, both ends the kernel's pick).	none	-
+--from-value-type@add operator	scalar|vector3	What a column of the operator is: vector3 takes three columns a member (x y z), as a free-orientation forward model's sources.	scalar	-
+--to-cell@add operator	RANKS	The cells of the to manifold the rows are, ranks joined by + in increasing order: 0+1+2 takes its vertices, then its edges, then its faces (a mixed form a column, as eigenmodes stores a Hodge-Dirac solve).	0 (its vertices)	-
+--to-value-type@add operator	scalar|vector3	What a row of the operator is: vector3 takes three rows a member (x y z), as a free-orientation inverse kernel's sources [3 V x channels].	scalar	-
+--acquisition@add operator	NAME	The acquisition (session) the operator belongs to, by label; made when the subject has none of that label.	none	-
+--inverts@add operator	NAME	The operator this one is the regularized inverse of (an inverse kernel of its forward model): it must map this operator's ends swapped.	none	-
 --from-coordinate-system@add operator	SPACE:NAME	A transition: the coordinate system the --values affine maps from, as SPACE:NAME (head:scs); the subject must hold it. Given with --to-coordinate-system; stores kind transition, as the MRI importer does.	none	-
 --to-coordinate-system@add operator	SPACE:NAME	A transition: the coordinate system the --values affine maps to, as SPACE:NAME (head:ncs); the subject must hold it. Given with --from-coordinate-system.	none	-
 --producer@add operator	JSON	What the maker says of how the operator was made, a JSON object kept in its producer record (not under the keys the command records itself: command, program, inputs, output, cache).	none	-

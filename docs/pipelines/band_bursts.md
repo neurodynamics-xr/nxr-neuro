@@ -19,7 +19,7 @@ nxr-neuro run band_bursts --dataset <folder> --subject sub-01 --band "4-8 Hz" --
 
 | input | what it is | required |
 |---|---|---|
-| `recording` | field recording, each true, where {"name": "$recording"} | yes |
+| `recording` | field recording, each true, where {"name": "$recording"}, project true | yes |
 | `grid` | selection any, manifold recording.time, where {"name": "{recording} time grid band ${band}"} (the band's time grid (`nxr-neuro run select_time_grid --rule band --band 8-16Hz` first)) | yes |
 | `bad` | selection spans, manifold recording.time, where {"name": "{recording}_bad_segments"}, required false | no |
 

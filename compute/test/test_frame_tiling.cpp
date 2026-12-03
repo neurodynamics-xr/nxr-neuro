@@ -40,7 +40,7 @@ int main() {
   nested.band_hz = std::make_pair(8.0, 12.0);
   nested.frames_per_tile = 8;
   const nxr::select::TimeGrid nd = nxr::select::time_rule_resolved(line, nested);
-  const int fit = nxr::select::time_level_of_band(8.0, 12.0, fs);
+  const int fit = nxr::select::timeLevelOfBand(8.0, 12.0, fs);
   EXPECT(nd.level == fit - 3 && nd.width_samples == (std::int64_t(1) << (fit - 3)), "8 frames a tile: level " << fit << " - 3, got " << nd.level);
   auto refused = [&](auto f) { try { f(); } catch (const std::invalid_argument&) { return true; } return false; };
   nxr::select::TimeRule both = rule; both.frames_per_tile = 4;

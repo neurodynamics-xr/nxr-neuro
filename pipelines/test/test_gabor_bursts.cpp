@@ -2,8 +2,8 @@
 // A e^(−(t−t0)²/2s²) cos(2πf(t−t0) + φ) of known (t0, f, s, A, φ); a narrower grid than the default (10-30 Hz, σ 50-400 ms, 2 widths an octave) so the test stays small.
 // Checks: each planted burst recovered once, on its channel, within its resolution (t0 within σ/3, f within σ_f/4, σ within 5 %, A within 5 %, φ within 0.2 rad); every burst passes the gates
 // (a peak along width, at least 2 cycles, R² at least 0.7) and a burst narrower than the ladder is a candidate but no burst; a stricter R² keeps fewer; tangent edges against half-maximum edges;
-// the same bursts to the last bit with another chunk width; each width at its own rate gives the bursts the full rate gives, within their resolution; a block over the budget refused with its size and
-// the remedy; the global windows by time-frequency overlap (and by time alone).
+// the same bursts to the last bit with another chunk width; each width at its own rate gives the bursts the full rate gives, within their resolution;
+// the global windows by time-frequency overlap (and by time alone).
 #include <unistd.h>
 
 #include <cmath>
@@ -13,6 +13,7 @@
 #include <random>
 #include <tuple>
 
+#include "nxr/io/selection_store.h"
 #include "check.h"
 #include "nxr/io.h"
 #include "nxr/io/measures.h"
@@ -106,9 +107,10 @@ int main() {
     std::vector<std::tuple<double, double, int>> out;
     const auto rows = probe.rows("selection", {{"id", V(stored["id"].get<std::string>())}});
     const Json params = Json::parse(text(rows.front(), "params_json"));
-    const auto sp = probe.rows("selection_span", {{"selection_id", V(stored["id"].get<std::string>())}}, "ordinal");
+    const auto ts = nxr::io::task::Subject::of(sub);
+    const auto sp = ts.spans(*ts.by_id(nxr::io::task::Cls::selection, stored["id"].get<std::string>()));   // the set's members (one array, either form read)
     for (std::size_t k = 0; k < sp.size(); ++k)
-      out.emplace_back(std::stod(text(sp[k], "start")), std::stod(text(sp[k], "stop")), params.contains("channels") && params["channels"].contains(std::to_string(k)) ? params["channels"][std::to_string(k)][0].get<int>() : -1);
+      out.emplace_back(sp[k].start, sp[k].stop, params.contains("channels") && params["channels"].contains(std::to_string(k)) ? params["channels"][std::to_string(k)][0].get<int>() : -1);
     return std::make_pair(out, params);
   };
   auto bursts_of = [&](const Json& r, const std::string& rec) {
@@ -215,25 +217,10 @@ int main() {
     std::printf("  full rate: %zu bursts; %d of the planted matched within resolution\n", F.size(), matched);
     CHECK_EQ(matched, static_cast<int>(planted.size()));
   }
-  // 6. THE SIZE CHECK: a block over the budget is refused before any data flows, with its size and the remedy
+  // 6. NO SIZE LIMIT: a run over the whole recording is never refused for its size
   {
-    std::string why;
-    try { run(Json{{"recording", "rest"}, {"budget", 1.0e5}}, true); } catch (const Error& e) { why = e.what(); }
-    std::printf("  refused: %s\n", why.substr(0, 200).c_str());
-    CHECK(why.find("over the budget") != std::string::npos && why.find("GB") != std::string::npos && why.find("fewer channels") != std::string::npos && why.find("a block of 32768 samples") != std::string::npos);   // at the plan: the largest chunk
-  }
-  // 7. THE RUN'S SIZE: the block fits the budget, the series over 40 s does not: refused with both figures and the longest span that fits; a span that fits runs
-  {
-    std::string why;
-    try { run(Json{{"recording", "rest"}, {"budget", 8.0e6}}, true); } catch (const Error& e) { why = e.what(); }
-    std::printf("  refused: %s\n", why.substr(0, 400).c_str());
-    CHECK(why.find("one block") != std::string::npos && why.find("a second") != std::string::npos && why.find("longest span that fits is") != std::string::npos && why.find("shorter span") != std::string::npos);
-    g::RunOptions o;
-    o.start = 0; o.stop = 8; o.replace = true;
-    Json set = Json{{"recording", "rest"}, {"budget", 8.0e6}};
-    for (auto& [k, v] : small.items()) set[k] = v;
     bool ran = true;
-    try { g::run(ds, sub, d, set, o); } catch (const Error& e) { ran = false; std::printf("  8 s refused: %s\n", e.what()); }
+    try { run(Json{{"recording", "rest"}}, true); } catch (const Error& e) { ran = false; std::printf("  refused: %s\n", e.what()); }
     CHECK(ran);
   }
   // refusals: an unknown edges rule, a band past Nyquist

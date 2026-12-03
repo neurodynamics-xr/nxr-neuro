@@ -1,4 +1,7 @@
 # THE SOURCE MAPPING OF THE SENSOR-SPACE FLOW (spec docs/specs/2026-11-24-source-flow.md): the flow of the cortical current estimate per atom of the joint frequency x cortical eigenvalue
+# THE CHUNK FFT IS STORED ONCE (the pipeline `rfft`, on the recording's channels, `{recording}_rfft`): this run reads it, made first over the run's span when it is not
+# stored for it (`made_by ... span: recording`: the recording's stored chunk FFT, full resolution, made once; this run reads its region: its chunks and the bins of frequency_span), and signal.apply_to_spectra reads it in the serving operator's rows bin
+# by bin (equal to the operator before the transform). The recording is read for its shape only. The chunk spectra below are made from it, never by transforming again.
 # level. The source step is an existing minimum-norm kernel PROJECTED ONTO THE CORTEX'S EIGENMODES, nothing else: no inverse is derived here, no prior over modes is added; the kernel is
 # the caller's named input.
 #
@@ -6,7 +9,7 @@
 # cortex's mode coordinates, each Cartesian component (no orientation assumed; a hemisphere's rows or the glued cortex's kept rows SELECTED, the bridge zero) --[signal.source_mode_operator]-->
 # option A (columns sensor_coordinates: composed with the sensor surface's field coordinates' synthesis, acting on the served chunk spectra) or option B (columns channels: acting on the
 # channels), with the kernel's rows in the same columns and the serving operator of the spectra.
-# chunks: as `sensor_flow`: each chunk with an overlap of half a chunk on each side --[signal.overlapped_spectrum]--> --[signal.chunk_spectra]--> the cross-spectrum in its factored form
+# chunks: as `sensor_flow`: each chunk with an overlap of half a chunk on each side --[signal.linear_map]--> --[signal.rfft, with its overlap]--> --[signal.chunk_spectra]--> the cross-spectrum in its factored form
 # (in sensor field coordinates for option A, in channels for option B).
 # after: --[signal.cortical_flow: the atoms x the cortical cos² bands (the last the complement: the kernel minus every other band) and their pairs]--> power, phase current per edge and per
 # vertex, Hodge-Dirac flow coefficients on the cortex's stored edge rows, potential and stream, and the remainder beyond the kept modes (split by sparse Poisson solves); per hemisphere
@@ -37,7 +40,9 @@ description: the flow of the cortical current per atom of the joint frequency x 
 scope: subject
 
 inputs:
-  recording:      {field: recording, each: true, where: {name: $recording}}
+  recording:      {field: recording, each: true, where: {name: $recording}, read: shape}
+  recording_channels: {manifold: any, is: recording.manifold.0, hint: "the recording's channels: their stored projectors (the projector step reads them)"}
+  channel_spectra: {statistic: any, where: {name: "${recording}_rfft"}, made_by: {pipeline: rfft, with: {recording: $recording, overlap_samples: $overlap_samples, transform_samples: $transform_samples}, span: recording}, region: {chunks: run, frequency_span: $frequency_span}, when: "!$spectra", hint: "the recording's chunk FFT on its channels (`nxr-neuro run rfft`): found, or made first over this run's span when it is not stored for it"}
   kernel:         {operator: inverse kernel, from: recording.manifold.0, match: by_name, where: {name: $kernel}, hint: "a free-orientation minimum-norm kernel (`nxr-neuro run inverse` first); one on another channel set of the subject (the rest's, for the empty room) is matched to the recording's channels by name"}
   left:           {operator: eigenvectors, where: {name: "${left}_eigenvectors"}, when: {cortex: per_hemisphere}, hint: "the left hemisphere's Hodge-Dirac solve (`nxr-neuro run eigenmodes --surface <left hemisphere>`)"}
   right:          {operator: eigenvectors, where: {name: "${right}_eigenvectors"}, when: {cortex: per_hemisphere}, hint: "the right hemisphere's Hodge-Dirac solve"}
@@ -86,6 +91,7 @@ parameters:
 
 steps:
   before:
+    - {node: signal.projector, in: {channels: recording_channels}, out: projector}   # the projectors the run chose (--projectors), composed into the serving operator
     - {node: signal.mode_analysis, in: {package: sensor_package, channel_map: channel_map}, with: {modes: exact_and_constant, normalisation: unit_mass}, out: sensor_operator, when: {columns: sensor_coordinates}}
     - {node: signal.mode_analysis, in: {package: left, kernel: kernel}, with: {modes: exact_and_constant, normalisation: unit_mass}, out: left_cortex, when: {cortex: per_hemisphere}}
     - {node: signal.source_mode_operator, in: {cortex_operator: left_cortex, kernel: kernel, package: left, sensor_operator: sensor_operator, sensor_package: sensor_package}, with: {columns: sensor_coordinates}, out: [left_operator, left_kernel_columns, serving], when: {cortex: per_hemisphere, columns: sensor_coordinates}}
@@ -96,13 +102,8 @@ steps:
     - {node: signal.mode_analysis, in: {package: glued, kernel: kernel}, with: {modes: exact_and_constant, normalisation: unit_mass}, out: glued_cortex, when: {cortex: glued}}
     - {node: signal.source_mode_operator, in: {cortex_operator: glued_cortex, kernel: kernel, package: glued, sensor_operator: sensor_operator, sensor_package: sensor_package}, with: {columns: sensor_coordinates}, out: [glued_operator, glued_kernel_columns, serving], when: {cortex: glued, columns: sensor_coordinates}}
     - {node: signal.source_mode_operator, in: {cortex_operator: glued_cortex, kernel: kernel, package: glued}, with: {columns: channels}, out: [glued_operator, glued_kernel_columns, serving], when: {cortex: glued, columns: channels}}
-  chunks:
-    over: recording
-    when: "!$spectra"
-    do:
-      - {node: signal.overlapped_spectrum, in: {x: recording, operator: serving}, with: {overlap_samples: $overlap_samples, transform_samples: $transform_samples, frequency_span: $frequency_span}, out: spectrum}
-      - {node: signal.chunk_spectra, in: {spectrum: spectrum, operator: serving}, out: spectra}
   after:
+    - {node: signal.apply_to_spectra, in: {spectra: channel_spectra, operator: serving, projector: projector}, out: spectra, when: "!$spectra"}
     - {node: signal.cortical_flow, in: {spectra: spectra, package: left, operator: left_operator, kernel_columns: left_kernel_columns, frequency: atoms, scale: bands}, with: {frequency_weighting: kernels, frequency_normalisation: $frequency_normalisation, support_floor: $support_floor}, out: [left_whole_vertices, left_whole_edges, left_whole_modes, left_pair_vertices, left_pair_edges, left_pair_modes], when: {cortex: per_hemisphere}}
     - {node: signal.cortical_time_cells, in: {spectra: spectra, package: left, operator: left_operator, kernel_columns: left_kernel_columns, frequency: atoms, scale: bands, grid: time_grid, whole_product: time_atoms, product: time_atom_bands}, with: {frequency_normalisation: $frequency_normalisation, support_floor: $support_floor, cell_width: $cell_width}, out: [left_whole_edge_cells, left_whole_vertex_cells, left_edge_cells, left_vertex_cells], when: {cortex: per_hemisphere, time_cells: true}}
     - {node: stats.sign_flip_consistency, in: {whole_edge_cells: left_whole_edge_cells, whole_vertex_cells: left_whole_vertex_cells, edge_cells: left_edge_cells, vertex_cells: left_vertex_cells}, with: {elements: $flip_elements, patterns: $patterns, seed: $seed, cells_per_flip: $cells_per_flip}, out: [left_consistency, left_consistency_summary, left_whole_consistency, left_whole_consistency_summary], when: {cortex: per_hemisphere, time_cells: true}}

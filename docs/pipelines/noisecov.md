@@ -17,7 +17,7 @@ nxr-neuro run noisecov --dataset <folder> --subject sub-01 --recording emptyroom
 
 | input | what it is | required |
 |---|---|---|
-| `recording` | field recording, each true, where {"name": "$recording"} | yes |
+| `recording` | field recording, each true, where {"name": "$recording"}, project true | yes |
 
 ## Parameters
 

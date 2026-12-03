@@ -2,7 +2,7 @@
 # an irregular set), the code mixed radix FIRST factor fastest (`product_code`); `layout: joint` is the atlas layout, code (tile << bits) | frame, arrays [band x tile x frame]. A box is a multi-axis span.
 #
 # COUPLING (rule 5). A factor may be a grid whose level a band SETS: `{grid: <surface grid>, level_of: band}` (the Weyl level of the band's centre, `space_level_of_band`) or `{grid: <time grid>, level_of: band}` (the
-# time level of the band, `time_level_of_band`). With a band set the product is made per band member, each band its own levels; coupled levels are resolved in closed form at plan time and recorded in the product's
+# time level of the band, `timeLevelOfBand`). With a band set the product is made per band member, each band its own levels; coupled levels are resolved in closed form at plan time and recorded in the product's
 # factors (schema 53 `selection_factor.level`), never as selections of their own. Roll-ups run only along GRID factors.
 #
 # Every factor's level is a QUANTITY (a tile diameter, a wavelength, a duration, a band), never an index.
@@ -12,6 +12,11 @@
 # A FLOW'S TIME CELLS (G7): the stored time grid with kernel sets, the grid first (fastest): `--kernels atoms` (grid x atoms) or `--kernels atoms_scales` (grid x atoms x bands); the flows
 # (sensor_flow, source_flow, connectome_flow) measure their time cells over it, and a coarser level of the grid is a roll-up at read:
 #   nxr-neuro run select_product --dataset <folder> --subject sub-01 --recording rest --time-grid "rest time grid tiles 0.05 s" --kernels atoms_scales --atoms "rest atoms" --scales "sensor bands" --name "rest cells"
+# A BAND SET, SPANS AND SETS AS FACTORS (`--kernels bands`): the band set (`--band-set`, made by `select_bands`) is a factor, the LAST (slowest), with the time grid or spans on the recording's
+# line (`--time-grid`: a dyadic grid, or a spans selection of windows or events) first and fastest and/or a selection on the surface (`--tiles`: a level of its grid, or a partition) next:
+# band x tile, band x window, window x tile x band are each ONE selection, coded mixed radix. With `--kernels none`, `--tiles` puts a stored surface selection in place of the whole grid
+# (window x tile). A band set, spans and a partition are irregular factors: a roll-up runs along the grid factors only.
+#   nxr-neuro run select_product --dataset <folder> --subject sub-01 --recording rest --time-grid "rest windows" --tiles "cortex tiles L3" --band-set "gr bands" --kernels bands --name "rest cells"
 pipeline: select_product
 version: 1
 description: the product of grids and band sets on a product manifold (a box, a grid of cells, or the joint partition), with levels coupled to bands in closed form
@@ -22,25 +27,31 @@ inputs:
   surface:   {manifold: surface, where: {name: $surface}, required: false, when: {kernels: none}}
   space:     {selection: ladder, manifold: surface.manifold.0, required: false, when: {kernels: none}, hint: "the surface's whole grid (`nxr-neuro run select_dyadic_surface` first): its level is coupled by `couple`"}
   time:      {selection: any, manifold: recording.time, where: {name: $time_grid}, required: false, hint: "the line's time grid by name (`time_grid`; `nxr-neuro run select_time_grid --rule band --band 8-16Hz` first: a band's tiles are a time grid of their own, found by the rule's name)"}
-  bands:     {selection: spans, where: {name: $band_set}, required: false, when: {kernels: none}, hint: "a stored band set whose members couple the levels (`nxr-neuro run select_bands` first)"}
+  bands:     {selection: spans, where: {name: $band_set}, required: false, hint: "a stored band set: its members couple the levels (kernels none), or it is a factor (kernels bands) (`nxr-neuro run select_bands` first)"}
+  tiles:     {selection: any, where: {name: $tiles}, required: false, when: "$tiles", hint: "a stored selection on the surface by name, a factor: a level of its grid (`<surface> tiles L3`) or a partition"}
   atoms:     {selection: any, where: {name: $atoms}, required: false, hint: "kernels atoms or atoms_scales: the frequency atoms, a kernel set (`nxr-neuro run select_kernels` first)"}
   scales:    {selection: any, where: {name: $scales}, required: false, hint: "kernels atoms_scales: the eigenvalue bands, a kernel set (`nxr-neuro run select_kernels` first)"}
 
 parameters:
   recording: {default: none, meaning: "the recording's name, or none: every recording of the subject, one run each", unit: "-"}
   surface: {default: null, meaning: "the surface by name", unit: "-"}
-  band_set: {default: null, meaning: "a stored band set whose members couple the levels: one product per member, in one pass", unit: "-"}
+  band_set: {default: null, meaning: "a stored band set: with kernels none its members couple the levels (`couple`), with kernels bands it is the last factor", unit: "-"}
+  tiles: {default: null, meaning: "a stored selection on the surface by name (a level of its grid, a partition), a factor in place of the surface's whole grid; null: the whole grid (kernels none), none (kernels bands)", unit: "-"}
   layout: {default: product, meaning: "product = mixed radix, first factor fastest | joint = the atlas layout (tile << bits) | frame, arrays [band x tile x frame]", unit: "-", choices: [product, joint]}
   time_grid: {default: null, meaning: "the time grid of the line by name, e.g. the band 8-16 Hz grid of the recording (made by `select_time_grid --rule band`)", unit: "-"}
   couple: {default: null, meaning: "factors whose level is coupled in closed form: a list of {factor: index, band: name of a member of `band_set`, or a frequency band quantity \"8-16 Hz\"} for a time factor (its tile holds the band's cycles), {factor: index, scale: a quantity} for a surface factor (parts per hemisphere, a wavelength, an eigenvalue, an area), or {factor: index, band: name} with an eigenvalue band set", unit: "-"}
-  kernels: {default: none, meaning: "the product's form: none (a surface grid x a time grid, the default) | atoms (the time grid x the atoms: a flow's time cells) | atoms_scales (the time grid x the atoms x the scales: a flow's time cells per band); the time grid is the first factor, fastest", unit: "-", choices: [none, atoms, atoms_scales]}
+  kernels: {default: none, meaning: "the product's form: none (a surface grid, or `tiles`, x a time grid, the default) | atoms (the time grid x the atoms: a flow's time cells) | atoms_scales (the time grid x the atoms x the scales: a flow's time cells per band) | bands (the time grid and/or `tiles` x the band set, the band set last); the time grid is the first factor, fastest", unit: "-", choices: [none, atoms, atoms_scales, bands]}
   atoms: {default: null, meaning: "kernels atoms or atoms_scales: the frequency atoms' kernel set by name", unit: "-"}
   scales: {default: null, meaning: "kernels atoms_scales: the eigenvalue bands' kernel set by name", unit: "-"}
   name: {default: "{recording} {surface} product", meaning: "the product's name", unit: "-"}
 
 steps:
   before:
-    - {node: select.product, in: {first: space, second: time, bands: bands}, with: {layout: $layout, couple: $couple}, out: [product_space, product], when: {kernels: none}}
+    - {node: select.product, in: {first: space, second: time, bands: bands}, with: {layout: $layout, couple: $couple}, out: [product_space, product], when: [{kernels: none}, "!$tiles"]}
+    - {node: select.product, in: {first: tiles, second: time, bands: bands}, with: {layout: $layout, couple: $couple}, out: [tiles_time_space, tiles_time], when: [{kernels: none}, "$tiles"]}
+    - {node: select.product, in: {first: time, second: tiles, third: bands}, with: {layout: product}, out: [time_tiles_bands_space, time_tiles_bands], when: [{kernels: bands}, "$time_grid", "$tiles"]}
+    - {node: select.product, in: {first: time, second: bands}, with: {layout: product}, out: [time_bands_space, time_bands], when: [{kernels: bands}, "$time_grid", "!$tiles"]}
+    - {node: select.product, in: {first: tiles, second: bands}, with: {layout: product}, out: [tiles_bands_space, tiles_bands], when: [{kernels: bands}, "!$time_grid", "$tiles"]}
     - {node: select.product, in: {first: time, second: atoms}, with: {layout: product}, out: [time_atoms_space, time_atoms], when: {kernels: atoms}}
     - {node: select.product, in: {first: time, second: atoms, third: scales}, with: {layout: product}, out: [time_atoms_scales_space, time_atoms_scales], when: {kernels: atoms_scales}}
 
@@ -49,14 +60,23 @@ outputs:
     kind: manifold
     type: product
     factors: [surface.manifold.0, recording.time]
-    when: {kernels: none}
+    when: [{kernels: none}, "!$tiles"]
   product:
     kind: selection
     type: product
     name: $name
     on: product_space
     factors: [space, time]
-    when: {kernels: none}
+    when: [{kernels: none}, "!$tiles"]
+  tiles_time_space:        {kind: manifold, type: product, factors: [tiles.manifold.0, recording.time], when: [{kernels: none}, "$tiles"]}
+  tiles_time:              {kind: selection, type: product, name: $name, on: tiles_time_space, factors: [tiles, time], when: [{kernels: none}, "$tiles"]}
+  # BAND SETS, SPANS AND SETS AS FACTORS (kernels bands): the band set last
+  time_tiles_bands_space:  {kind: manifold, type: product, factors: [recording.time, tiles.manifold.0, bands.manifold.0], when: [{kernels: bands}, "$time_grid", "$tiles"]}
+  time_tiles_bands:        {kind: selection, type: product, name: $name, on: time_tiles_bands_space, factors: [time, tiles, bands], when: [{kernels: bands}, "$time_grid", "$tiles"]}
+  time_bands_space:        {kind: manifold, type: product, factors: [recording.time, bands.manifold.0], when: [{kernels: bands}, "$time_grid", "!$tiles"]}
+  time_bands:              {kind: selection, type: product, name: $name, on: time_bands_space, factors: [time, bands], when: [{kernels: bands}, "$time_grid", "!$tiles"]}
+  tiles_bands_space:       {kind: manifold, type: product, factors: [tiles.manifold.0, bands.manifold.0], when: [{kernels: bands}, "!$time_grid", "$tiles"]}
+  tiles_bands:             {kind: selection, type: product, name: $name, on: tiles_bands_space, factors: [tiles, bands], when: [{kernels: bands}, "!$time_grid", "$tiles"]}
   # A FLOW'S TIME CELLS (G7, spec docs/specs/2026-11-26-graph-manifold-and-time-cells.md): the stored time grid (one level of the dyadic tiling) x the atoms [x the scales], the grid fastest
   time_atoms_space:        {kind: manifold, type: product, factors: [recording.time, atoms.manifold.0], when: {kernels: atoms}}
   time_atoms:              {kind: selection, type: product, name: $name, on: time_atoms_space, factors: [time, atoms], when: {kernels: atoms}}

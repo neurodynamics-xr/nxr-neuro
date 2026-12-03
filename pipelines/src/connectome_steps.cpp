@@ -120,24 +120,29 @@ void add_connectome_steps(std::vector<StepSpec>& r) {
   };
   // ── fiber_ends ──
   {
-    StepSpec s = simple("meeg.fiber_ends", {"fibers"}, {}, {"end_points"}, Json{{"points_per_fiber", nullptr}}, "nxr::meeg::fiberEnds; the Studio's connectome.ts ends",
+    StepSpec s = simple("meeg.fiber_ends", {"fibers"}, {}, {"end_points"}, Json{{"points_per_fiber", nullptr}, {"precision", "stored"}}, "nxr::meeg::fiberEnds; the Studio's connectome.ts ends",
                         "The first and the last point of each fiber: fibers [nF·nP x 3] (fiber-major, SCS metres) → end_points [2nF x 3] (row f: the first end; row nF + f: the last). Parameter points_per_fiber (nP, "
-                        "points, no default; >= 2).", "indexing only");
+                        "points, no default; >= 2); precision (stored: the bundle's; float64 | float32: the ends in that precision, an EXPLICIT conversion of 2nF points, so a "
+                        "float32 bundle's ends meet a float64 surface in nearest_vertex).", "indexing only");
     s.plan = plan_arrays("meeg.fiber_ends", {"fibers"}, {"end_points"});
     s.prepare = [](const Values&, const Json& p, ExecContext&) {
       // 0 or none: the bundle's own count, read from the stored fibers (their meta) when the node runs
       const Json& n = p["points_per_fiber"];
       need(n.is_null() || (n.is_number_integer() && (n.get<int>() == 0 || n.get<int>() >= 2)), "fiber_ends: points_per_fiber is the points of each fiber, a whole number >= 2 (0 or none: read from the bundle)");
-      return std::any(n.is_null() ? std::int64_t(0) : n.get<std::int64_t>());
+      const std::string prec = p.contains("precision") && p["precision"].is_string() ? p["precision"].get<std::string>() : std::string("stored");
+      need(prec == "stored" || prec == "float64" || prec == "float32", "fiber_ends: precision is stored, float64 or float32, not " + prec);
+      return std::any(std::make_pair(n.is_null() ? std::int64_t(0) : n.get<std::int64_t>(), prec));
     };
     s.run = [](const std::any& st, const Arrays& ins, ExecContext&) {
       const Array& f = ins.at("fibers");
-      std::int64_t nP = std::any_cast<std::int64_t>(st);
+      const auto [nP0, prec] = std::any_cast<std::pair<std::int64_t, std::string>>(st);
+      std::int64_t nP = nP0;
       if (nP == 0) nP = f.meta.is_object() ? f.meta.value("points_per_fiber", std::int64_t(0)) : 0;
       need(nP >= 2, "fiber_ends: the points of each fiber are not known (name points_per_fiber: the bundle's array records none)");
       need(f.cols == 3 && f.rows % nP == 0, "fiber_ends: fibers are [nF·" + std::to_string(nP) + " x 3]");
       Arrays out;
-      if (is_f32(f)) out["end_points"] = dense<float>(meeg::fiberEnds<float>(values<float>(f), nP), 2 * f.rows / nP, 3, true);
+      const bool f32 = prec == "stored" ? is_f32(f) : prec == "float32";             // the ends' precision: the bundle's, or the one asked (an explicit conversion)
+      if (f32) out["end_points"] = dense<float>(meeg::fiberEnds<float>(values<float>(f), nP), 2 * f.rows / nP, 3, true);
       else out["end_points"] = dense<double>(meeg::fiberEnds<double>(values<double>(f), nP), 2 * f.rows / nP, 3, false);
       return out;
     };

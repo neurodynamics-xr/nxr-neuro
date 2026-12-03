@@ -9,8 +9,8 @@ Every pipeline `nxr-neuro run <name>` knows, one page each: what it measures, it
 | [`band_analytic`](band_analytic.md) | the analytic signal of a recording in a band set at its sensors, one transform a block shared by all bands |
 | [`band_bursts`](band_bursts.md) | the bursts of a band on the recording's time axis, from the band's amplitude per tile of its time grid level |
 | [`band_outer`](band_outer.md) | the pointwise outer product z z^H of a recording's band analytic signal at the sensors |
-| [`bandpass`](bandpass.md) | a zero-phase band-pass filter, written as a new recording |
-| [`bandstop`](bandstop.md) | a zero-phase band-stop filter (IIR by default), written as a new recording |
+| [`bandpass`](bandpass.md) | a zero-phase band-pass filter: its gain on the stored chunk FFT (domain frequency, the default) or a new recording (domain time) |
+| [`bandstop`](bandstop.md) | a zero-phase band-stop filter (IIR by default): its gain on the stored chunk FFT (domain frequency, the default) or a new recording (domain time) |
 | [`cellquadrature`](cellquadrature.md) | the quadrature ingredients per spatial tile (and tile pair), per time tile and per burst, from an analytic cross-spectrum |
 | [`connectome`](connectome.md) | the fiber counts between the regions of a partition of the end surface (a measurement over the partition), from a fiber bundle's ends |
 | [`connectome_flow`](connectome_flow.md) | the flow through the fibre network - the tiles' cross-spectrum per atom from the stored chunk spectra, its time cells and sign-flip test, the network's divergence, graph potential and flow coefficients on its stored Hodge-Dirac modes |
@@ -27,18 +27,18 @@ Every pipeline `nxr-neuro run <name>` knows, one page each: what it measures, it
 | [`global_bursts`](global_bursts.md) | the global bursts of a band from the cortex (the largest \|z\| over the spatial tiles per time tile) and the extents of each burst on the cells |
 | [`glue`](glue.md) | the two hemispheres of a cortex glued by a bridge after exactly their medial walls are cut, a derived manifold stored with its hemispheres labelling (left, right, bridge) |
 | [`headmodel`](headmodel.md) | the gain of a spherical head model (MEG by Sarvas, three-shell EEG) on a source surface |
-| [`highpass`](highpass.md) | a zero-phase high-pass filter, written as a new recording |
+| [`highpass`](highpass.md) | a zero-phase high-pass filter: its gain on the stored chunk FFT (domain frequency, the default) or a new recording (domain time) |
 | [`hodgepower`](hodgepower.md) | the band power of the Hodge-Dirac mode weights (normal-current and flow parts) of a recording's sources |
 | [`intrinsic`](intrinsic.md) | the intrinsic Delaunay triangulation of a stored surface (its own cells on the surface's positions), with d0, d1 and the Hodge stars as analytic operators |
 | [`inverse`](inverse.md) | the free-orientation minimum-norm kernel of a head model and a noise covariance |
 | [`lcmv`](lcmv.md) | the LCMV beamformer of a head model, a data covariance and a noise covariance (Brainstorm 2016 or MNE-Python make_lcmv conventions) |
 | [`level_complex`](level_complex.md) | the navigation operators of one level of a surface's dyadic grid (d0, the Galerkin star1, the crossing map, d1 of the junctions), stored on the surface and keyed by the grid and the level |
-| [`lowpass`](lowpass.md) | a zero-phase low-pass filter, written as a new recording |
+| [`lowpass`](lowpass.md) | a zero-phase low-pass filter: its gain on the stored chunk FFT (domain frequency, the default) or a new recording (domain time) |
 | [`measure`](measure.md) | a field (stored, or a field chain composed in) reduced over the members of a selection (stored, or made by a maker), by registry measures, into one measurement |
 | [`member_activation`](member_activation.md) | one filter-bank member's source activation on the cortex, at the frames of a frame grid (the optical flow's input) |
 | [`montage`](montage.md) | the standard 10-05 electrode montage on a template's scalp, with its names and its 10-20 / 10-10 / 10-05 system partition |
 | [`noisecov`](noisecov.md) | the noise covariance of a recording's good imaging channels over a span |
-| [`notch`](notch.md) | a zero-phase notch filter (line noise and its harmonics; IIR by default), written as a new recording |
+| [`notch`](notch.md) | a zero-phase notch filter (line noise and its harmonics; IIR by default): its gain on the stored chunk FFT (domain frequency, the default) or a new recording (domain time) |
 | [`patches`](patches.md) | the patches of a scalar map at one spatial scale of the surface's grid, with their measurements and summaries |
 | [`pca`](pca.md) | the principal components across the members of a stored statistic (members x features), their scores, explained variance and centring |
 | [`phasegradient`](phasegradient.md) | a band's phase gradient from its cross-spectrum through a free kernel, as the additive ingredients of the surface's leaves |
@@ -47,7 +47,8 @@ Every pipeline `nxr-neuro run <name>` knows, one page each: what it measures, it
 | [`psd`](psd.md) | the Welch power spectral density of a recording's channels, the bad segments left out |
 | [`quadrature`](quadrature.md) | the quadrature spectrum of the sources per band (the quadrature fraction, the energy per source, the strongest quadrature pairs) |
 | [`region_pca`](region_pca.md) | each region's signal as the first principal component of its sources over a span (a linear map of the channels), signed as the reference signs it |
-| [`roll_up`](roll_up.md) | a measurement rolled up through its grid's hierarchy, or across the subjects of a group, merged by each measure's rule |
+| [`rfft`](rfft.md) | each chunk's Fourier transform with its overlap, on the recording's channels, stored once (the spectrum and, in factored form, the cross-spectrum every flow pipeline reads) |
+| [`roll_up`](roll_up.md) | a measurement of a group's subjects over the same codes, merged across the subjects by each measure's rule into the template |
 | [`rotary_psd`](rotary_psd.md) | the two-sided Welch power spectral density of a recording's rotary pair through a stored rotation plane |
 | [`run_repeat`](run_repeat.md) | the dot product and cosine of two runs' crossing directions per tile of one level |
 | [`scaleselection`](scaleselection.md) | each event's own size and rhythm, the best spatial and temporal level of the stored pairs by standardised response |
@@ -56,6 +57,7 @@ Every pipeline `nxr-neuro run <name>` knows, one page each: what it measures, it
 | [`select_kernel_product`](select_kernel_product.md) | the product of two or three stored kernel sets, mixed radix with the first factor fastest (the members a flow measurement is over) |
 | [`select_kernels`](select_kernels.md) | a kernel set on a stored line (a frequency line or a mode axis) - one selection whose members are kernels (anchor, profile, chart, gain) |
 | [`select_product`](select_product.md) | the product of grids and band sets on a product manifold (a box, a grid of cells, or the joint partition), with levels coupled to bands in closed form |
+| [`select_subjects`](select_subjects.md) | a group of subjects as one set on the template's subjects manifold, each subject its own member in the order given |
 | [`select_time_grid`](select_time_grid.md) | the dyadic time grid of a recording's line, one rule family (tiles, band, frames, constant-Q, segments, windows, chunks), with the frame density and the origin as options |
 | [`sensor_bispectrum`](sensor_bispectrum.md) | the bispectrum of the stored chunk spectra in eigenmode coordinates, weighted by the flow's frequency atoms - phase-amplitude coupling and harmonics, with the bicoherence's sums |
 | [`sensor_coils`](sensor_coils.md) | the coil shapes of the picked channels as a surface manifold (Brainstorm's coil display), with the vertex-to-channel and vertex-to-shape maps |

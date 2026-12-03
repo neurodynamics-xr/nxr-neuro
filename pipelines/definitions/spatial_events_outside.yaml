@@ -11,7 +11,7 @@ description: the patch statistics of a band's power above its baseline on the fr
 scope: subject
 
 inputs:
-  recording: {field: recording, each: true, where: {name: $recording}}
+  recording: {field: recording, each: true, where: {name: $recording}, project: true}
   kernel:    {operator: inverse kernel, from: recording.manifold.0, where: {name: $kernel, params.inverse.measure: $method}}
   tiles:     {selection: ladder, manifold: kernel.to, hint: "the surface's grid (`nxr-neuro run select_dyadic_surface` first)"}
   glued:     {manifold: surface, where: {name: $glued_surface}, hint: "the glued cortex (`nxr-neuro run glue` first): the computational manifold for spatiotemporal patterns"}

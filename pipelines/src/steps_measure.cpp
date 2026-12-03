@@ -98,7 +98,7 @@ StepSpec scale_selection_step() {
     auto st = std::make_shared<ScaleState>();
     st->recording = ins.at("recording");
     st->p = p;
-    // the levels are RESOLVED from the quantities (compute's level_of_*, time_level_of_band): the space levels on the surface's tile ladder, the time levels from the bands' centres on the recording's rate
+    // the levels are RESOLVED from the quantities (compute's level_of_*, timeLevelOfBand): the space levels on the surface's tile ladder, the time levels from the bands' centres on the recording's rate
     std::vector<int> sl, tl;
     {
       const SurfaceInput S0 = ctx.bound.surface(p["surface"].is_string() ? std::optional<std::string>(p["surface"].get<std::string>()) : std::nullopt, true);
@@ -106,7 +106,7 @@ StepSpec scale_selection_step() {
       for (const auto& q : p["bands"]) {
         const nxr::quantity::Quantity bq = nxr::quantity::parse(q.get<std::string>());
         need(bq.unit == "Hz", "scaleselection: band " + q.dump() + " is in Hz");
-        tl.push_back(nxr::select::time_level_of_band(bq.lo, bq.hi, st->recording.rate, nxr::select::kJointCycles));
+        tl.push_back(nxr::select::timeLevelOfBand(bq.lo, bq.hi, st->recording.rate, nxr::select::kJointCycles));
       }
     }
     st->in = ctx.bound.scale_inputs(text(*st->recording.row, "id"), text(*st->recording.row, "name"), sl, tl, p["source"].get<std::string>(),

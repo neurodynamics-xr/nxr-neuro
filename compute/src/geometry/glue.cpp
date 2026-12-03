@@ -1,5 +1,6 @@
 // nxr::geometry::glue — the Studio's glue.ts (glueMesh, sourcesOf), line for line: Map/Set insertion orders, strict-versus-tie comparisons, Math.round and
-// Math.hypot (ladder::jsHypot) as JavaScript evaluates them; except the cut, which removes exactly the medial wall (the reference widens it to one simple loop).
+// Math.hypot (ladder::jsHypot) as JavaScript evaluates them; except the cut, which removes exactly the medial wall (the reference widens it to one simple loop), and a wall in several
+// pieces, whose rims are joined into one by corridors of cortex faces (their vertices kept).
 #include "nxr/geometry/surface_maps.h"
 
 #include <algorithm>
@@ -42,17 +43,22 @@ std::vector<I> labels(std::size_t n, const std::vector<I>& F, const std::vector<
   return out;
 }
 
-// The EXACT cut of one hemisphere's medial wall: every wall vertex and every face touching one removed, nothing else. The hole's rim is walked as the
-// boundary of what is kept: each removed face with exactly one wall vertex gives its other edge as a rim half-edge (in the kept side's winding, as the
-// kept faces' unmatched half-edges run), and from a rim half-edge u -> v the next one is found by turning around v through the removed faces to the first
-// vertex off the wall. Every rim half-edge has one successor and one predecessor, so the rim is a set of closed walks. A vertex may appear more than once in
-// a walk (a PINCH): a cortex vertex whose faces all touch the wall is reached along its one edge to the rest of the cortex and left along the same edge
-// (a spike u -> v -> u), and two lobes of the hole may meet at one vertex. Both are valid closed curves for a band of triangles (stitch keeps the band
-// manifold at them). Refused, never repaired (the glue neither removes cortex nor keeps wall): a wall of several pieces, a rim of several walks (a wall
-// piece with cortex enclosed by it, or several holes), a cortex vertex enclosed by the wall with no edge to the rest.
-struct Disk { std::vector<I> faces, loop; std::size_t repeated = 0; };
-Disk cutExactly(const std::vector<I>& F, const std::vector<std::uint8_t>& piece, const std::vector<std::uint8_t>& wall, int which) {
-  const std::size_t n = piece.size();
+// The EXACT cut of one hemisphere's medial wall: every wall vertex and every face touching one removed, and no vertex off the wall. The hole's rim is walked as
+// the boundary of what is kept: each removed face's edges with both ends off the wall (and not CLOSED, below) give rim half-edges (in the kept side's winding, as
+// the kept faces' unmatched half-edges run), and from a rim half-edge u -> v the next one is found by turning around v through the removed faces to the first
+// vertex x off the wall whose edge {v, x} is not closed. Every rim half-edge has one successor and one predecessor, so the rim is a set of closed walks. A vertex
+// may appear more than once in a walk (a PINCH): a cortex vertex whose faces all touch the wall is reached along its one edge to the rest of the cortex and left
+// along the same edge (a spike u -> v -> u), and two lobes of the hole may meet at one vertex. Both are valid closed curves for a band of triangles (stitch keeps
+// the band manifold at them).
+// ONE HOLE: a wall of several pieces (a stray label of one or two vertices) leaves several rim walks. While there is more than one, the longest walk (the first
+// of the longest) is joined to the nearest other by a CORRIDOR of cortex faces: the fewest kept faces through shared edges (a breadth-first search, ascending
+// face order for ties) from the faces on the longest walk to the first face on another; its faces are removed (their vertices are kept: they stay on the rim)
+// and each of its edges whose other face is removed is closed (no longer rim). Each corridor must join exactly two walks into one. Refused, never repaired
+// (the glue neither removes a cortex vertex nor keeps wall): cortex enclosed by the wall (no path of cortex faces joins the walks: an island of cortex),
+// a cortex vertex left on no kept face and off the rim. A cut that is one walk already is unchanged (no corridor: the faces as before, bit for bit).
+struct Disk { std::vector<I> faces, loop; std::size_t repeated = 0, corridor = 0; };   // corridor: the cortex faces the corridors removed
+Disk cutExactly(const std::vector<I>& F, const std::vector<std::uint8_t>& piece, const std::vector<std::uint8_t>& wall, int which, std::vector<I>* strandedOut = nullptr) {
+  const std::size_t n = piece.size(), nf = F.size() / 3;
   std::vector<std::uint8_t> wallHere(n, 0);
   std::size_t wallCount = 0;
   for (std::size_t i = 0; i < n; ++i) if (piece[i] && wall[i]) { wallHere[i] = 1; ++wallCount; }
@@ -61,22 +67,20 @@ Disk cutExactly(const std::vector<I>& F, const std::vector<std::uint8_t>& piece,
   std::size_t wallPieces = 0;
   { const std::vector<I> lab = labels(n, F, &wallHere); std::unordered_set<I> roots; for (std::size_t i = 0; i < n; ++i) if (lab[i] >= 0) roots.insert(lab[i]); wallPieces = roots.size(); }
   auto key = [&](I a, I b) { return static_cast<L>(a) * static_cast<L>(n) + b; };
+  auto edgeKey = [&](I a, I b) { return key(std::min(a, b), std::max(a, b)); };
   std::unordered_map<L, std::size_t> faceOfHalfEdge;                          // a half-edge of this hemisphere -> its face's first index in F
-  Disk d;
-  std::vector<std::pair<I, I>> rimHalfEdges;                                  // in the faces' order: the walks start from the first one still unwalked
-  std::vector<std::uint8_t> onKeptFace(n, 0);
+  std::vector<std::size_t> here;                                              // this hemisphere's faces (first index in F), ascending
+  std::vector<std::uint8_t> removed(nf, 0);                                   // a face cut out: it has a wall corner, or a corridor took it
   for (std::size_t f = 0; f < F.size(); f += 3) {
     if (!piece[static_cast<size_t>(F[f])]) continue;
+    here.push_back(f);
     int wallCorners = 0;
     for (int k = 0; k < 3; ++k) { faceOfHalfEdge[key(F[f + static_cast<size_t>(k)], F[f + static_cast<size_t>((k + 1) % 3)])] = f; wallCorners += wallHere[static_cast<size_t>(F[f + static_cast<size_t>(k)])]; }
-    if (wallCorners == 0) { for (int k = 0; k < 3; ++k) { d.faces.push_back(F[f + static_cast<size_t>(k)]); onKeptFace[static_cast<size_t>(F[f + static_cast<size_t>(k)])] = 1; } continue; }
-    if (wallCorners != 1) continue;
-    for (int k = 0; k < 3; ++k) {
-      const I a = F[f + static_cast<size_t>(k)], b = F[f + static_cast<size_t>((k + 1) % 3)];
-      if (!wallHere[static_cast<size_t>(a)] && !wallHere[static_cast<size_t>(b)]) rimHalfEdges.emplace_back(b, a);
-    }
+    removed[f / 3] = wallCorners != 0;
   }
-  // the next rim half-edge after u -> v: turn around v from the removed face holding v -> u, through faces whose far corner is on the wall
+  std::unordered_set<L> closed;                                               // edges between two removed faces that a corridor made (no longer rim); empty without one
+  auto rimEdge = [&](I a, I b) { return !wallHere[static_cast<size_t>(a)] && !wallHere[static_cast<size_t>(b)] && !closed.count(edgeKey(a, b)); };
+  // the next rim half-edge after u -> v: turn around v from the removed face holding v -> u, through removed faces, to the first edge {v, x} on the rim
   auto thirdCorner = [&](I from, I to) -> I {
     const auto it = faceOfHalfEdge.find(key(from, to));
     if (it == faceOfHalfEdge.end()) fail(hemisphere + ": the surface is not closed at the medial wall's rim (half-edge " + std::to_string(from) + " -> " + std::to_string(to) + " has no face)");
@@ -85,33 +89,105 @@ Disk cutExactly(const std::vector<I>& F, const std::vector<std::uint8_t>& piece,
     fail(hemisphere + ": a face lookup went wrong");
   };
   auto successor = [&](I u, I v) -> std::pair<I, I> {
-    I c = thirdCorner(v, u);
+    I x = thirdCorner(v, u);                                                  // without a corridor this first corner is on the wall (the face's one wall corner)
     for (std::size_t turn = 0; turn <= n; ++turn) {
-      const I x = thirdCorner(v, c);
-      if (!wallHere[static_cast<size_t>(x)]) return {v, x};
-      c = x;
+      if (rimEdge(v, x)) return {v, x};
+      x = thirdCorner(v, x);
     }
     fail(hemisphere + ": turning around vertex " + std::to_string(v) + " at the medial wall's rim never left the wall");
   };
-  std::unordered_set<L> walked;
-  std::vector<std::vector<I>> walks;
-  for (const auto& start : rimHalfEdges) {
-    if (walked.count(key(start.first, start.second))) continue;
-    std::vector<I> walk;
-    std::pair<I, I> e = start;
-    while (walked.insert(key(e.first, e.second)).second) { walk.push_back(e.first); e = successor(e.first, e.second); }
-    if (e != start) fail(hemisphere + ": the medial wall's rim does not close");
-    walks.push_back(std::move(walk));
+  // the rim's closed walks (each a vertex list: its half-edges are consecutive vertices, cyclically), started in the faces' order from the first rim half-edge still unwalked
+  auto walkRim = [&]() {
+    std::vector<std::pair<I, I>> rimHalfEdges;
+    for (const std::size_t f : here) {
+      if (!removed[f / 3]) continue;
+      for (int k = 0; k < 3; ++k) {
+        const I a = F[f + static_cast<size_t>(k)], b = F[f + static_cast<size_t>((k + 1) % 3)];
+        if (rimEdge(a, b)) rimHalfEdges.emplace_back(b, a);
+      }
+    }
+    std::unordered_set<L> walked;
+    std::vector<std::vector<I>> walks;
+    for (const auto& start : rimHalfEdges) {
+      if (walked.count(key(start.first, start.second))) continue;
+      std::vector<I> walk;
+      std::pair<I, I> e = start;
+      while (walked.insert(key(e.first, e.second)).second) { walk.push_back(e.first); e = successor(e.first, e.second); }
+      if (e != start) fail(hemisphere + ": the medial wall's rim does not close");
+      walks.push_back(std::move(walk));
+    }
+    return walks;
+  };
+  Disk d;
+  std::vector<std::vector<I>> walks = walkRim();
+  while (walks.size() > 1) {
+    std::size_t longest = 0;
+    for (std::size_t w = 1; w < walks.size(); ++w) if (walks[w].size() > walks[longest].size()) longest = w;
+    // the kept faces on each walk (the face holding each of its half-edges): on the longest, or on another
+    std::vector<std::uint8_t> onLongest(nf, 0), onOther(nf, 0);
+    for (std::size_t w = 0; w < walks.size(); ++w) {
+      const std::vector<I>& walk = walks[w];
+      for (std::size_t j = 0; j < walk.size(); ++j) {
+        const auto it = faceOfHalfEdge.find(key(walk[j], walk[(j + 1) % walk.size()]));
+        if (it == faceOfHalfEdge.end() || removed[it->second / 3]) continue;
+        (w == longest ? onLongest : onOther)[it->second / 3] = 1;
+      }
+    }
+    // the corridor: the fewest kept faces through shared edges from a face on the longest walk to the first face on another (ascending face order for ties)
+    constexpr long unseen = -2, root = -1;
+    std::vector<long> previous(nf, unseen);
+    std::vector<std::size_t> queue;
+    for (const std::size_t f : here) if (onLongest[f / 3]) { previous[f / 3] = root; queue.push_back(f); }
+    long goal = -1;
+    for (std::size_t head = 0; head < queue.size(); ++head) {
+      const std::size_t f = queue[head];
+      if (onOther[f / 3]) { goal = static_cast<long>(f); break; }
+      for (int k = 0; k < 3; ++k) {
+        const auto it = faceOfHalfEdge.find(key(F[f + static_cast<size_t>((k + 1) % 3)], F[f + static_cast<size_t>(k)]));
+        if (it == faceOfHalfEdge.end() || removed[it->second / 3] || previous[it->second / 3] != unseen) continue;
+        previous[it->second / 3] = static_cast<long>(f);
+        queue.push_back(it->second);
+      }
+    }
+    if (goal < 0)
+      fail(hemisphere + ": cortex enclosed by the wall: " + std::to_string(walks.size()) + " rim walks of its medial wall (" + std::to_string(wallCount) + " vertices in " + std::to_string(wallPieces) +
+           " piece" + (wallPieces == 1 ? "" : "s") + "), and no path of cortex faces joins the longest to another; the bridge needs ONE hole per hemisphere, and the glue never removes cortex nor keeps wall: "
+           "refused (the medial wall of the atlas is to be checked)");
+    std::vector<std::size_t> path;
+    for (long f = goal; f != root; f = previous[static_cast<std::size_t>(f) / 3]) path.push_back(static_cast<std::size_t>(f));
+    for (const std::size_t f : path) removed[f / 3] = 1;
+    for (const std::size_t f : path)                                          // an edge of the corridor whose other face is removed: closed
+      for (int k = 0; k < 3; ++k) {
+        const I a = F[f + static_cast<size_t>(k)], b = F[f + static_cast<size_t>((k + 1) % 3)];
+        const auto it = faceOfHalfEdge.find(key(b, a));
+        if (it != faceOfHalfEdge.end() && removed[it->second / 3]) closed.insert(edgeKey(a, b));
+      }
+    d.corridor += path.size();
+    std::vector<std::vector<I>> joined = walkRim();
+    if (joined.size() + 1 != walks.size())
+      fail(hemisphere + ": a corridor of " + std::to_string(path.size()) + " cortex faces left " + std::to_string(joined.size()) + " rim walks of " + std::to_string(walks.size()) +
+           " (it must join two into one): refused (the medial wall of the atlas is to be checked)");
+    walks = std::move(joined);
+  }
+  std::vector<std::uint8_t> onKeptFace(n, 0);
+  for (const std::size_t f : here) {
+    if (removed[f / 3]) continue;
+    for (int k = 0; k < 3; ++k) { d.faces.push_back(F[f + static_cast<size_t>(k)]); onKeptFace[static_cast<size_t>(F[f + static_cast<size_t>(k)])] = 1; }
   }
   std::unordered_set<I> onRim;
   std::size_t visits = 0;
   for (const auto& w : walks) for (I v : w) { onRim.insert(v); ++visits; }
   d.repeated = visits - onRim.size();
-  std::size_t enclosed = 0;                                                   // cortex vertices with no kept face and no edge to the rim: enclosed by the wall
+  std::size_t enclosed = 0;                                                   // cortex vertices on no kept face and off the rim: enclosed by the wall
   for (std::size_t i = 0; i < n; ++i) if (piece[i] && !wallHere[i] && !onKeptFace[i] && !onRim.count(static_cast<I>(i))) ++enclosed;
-  if (wallPieces != 1 || walks.size() != 1 || enclosed != 0)
+  if (strandedOut && walks.size() == 1 && enclosed != 0) {                   // `islands: absorb` asks: the cortex vertices the cut leaves on no face (a corridor took their faces)
+    for (std::size_t i = 0; i < n; ++i) if (piece[i] && !wallHere[i] && !onKeptFace[i] && !onRim.count(static_cast<I>(i))) strandedOut->push_back(static_cast<I>(i));
+    return d;
+  }
+  if (walks.size() != 1 || enclosed != 0)
     fail(hemisphere + ": the exact cut of its medial wall (" + std::to_string(wallCount) + " vertices in " + std::to_string(wallPieces) + " piece" + (wallPieces == 1 ? "" : "s") + ") leaves " +
          std::to_string(walks.size()) + " rim loop" + (walks.size() == 1 ? "" : "s") + " with " + std::to_string(d.repeated) + " pinch vertex visit" + (d.repeated == 1 ? "" : "s") +
+         (d.corridor ? " after a corridor of " + std::to_string(d.corridor) + " cortex faces" : std::string()) +
          (enclosed ? " and " + std::to_string(enclosed) + " cortex vertices enclosed by the wall" : std::string()) +
          "; the bridge needs ONE hole per hemisphere, and the glue never removes cortex nor keeps wall: refused (the medial wall of the atlas is to be checked)");
   d.loop = std::move(walks[0]);
@@ -291,6 +367,46 @@ std::string notSphere(const std::vector<I>& F, std::size_t n) {
 }
 }  // namespace
 
+// CORTEX ENCLOSED BY THE WALL (`islands: absorb`): a cortex vertex, or a patch of them, that no edge between two cortex vertices joins to its hemisphere's
+// largest such piece is surrounded by the medial wall (atlas label noise at the wall); it joins the wall, so the exact cut below has one hole per hemisphere.
+// A pinch (a cortex vertex reached along ONE cortex edge) is joined by that edge and stays cortex, as before. Returns the wall with them; `absorbed` lists
+// them per hemisphere (the surface's two pieces in order), ascending. A wall needing none is returned unchanged.
+std::vector<std::uint8_t> absorbEnclosedCortex(const std::vector<I>& F, const std::vector<std::uint8_t>& wall, std::size_t n, std::array<std::vector<I>, 2>& absorbed) {
+  if (wall.size() != n) fail("glue: the medial-wall mask has " + std::to_string(wall.size()) + " entries for " + std::to_string(n) + " vertices");
+  const std::vector<I> piece = labels(n, F, nullptr);                          // the two hemispheres
+  std::vector<I> roots; { std::unordered_set<I> seen; for (I l : piece) if (seen.insert(l).second) roots.push_back(l); }
+  if (roots.size() != 2) fail("glue: the surface has " + std::to_string(roots.size()) + " pieces, not two");
+  std::vector<std::uint8_t> cortex(n, 0);
+  for (std::size_t i = 0; i < n; ++i) cortex[i] = wall[i] ? 0 : 1;
+  const std::vector<I> comp = labels(n, F, &cortex);                           // cortex joined along cortex-cortex edges (labels walks a face's edges among `on`)
+  std::vector<std::uint8_t> out = wall;
+  for (int q = 0; q < 2; ++q) {
+    absorbed[static_cast<size_t>(q)].clear();
+    std::unordered_map<I, std::size_t> size;
+    for (std::size_t i = 0; i < n; ++i) if (cortex[i] && piece[i] == roots[static_cast<size_t>(q)]) ++size[comp[i]];
+    I keepRoot = -1; std::size_t most = 0;
+    for (std::size_t i = 0; i < n; ++i)                                         // the largest (a tie: the first seen, by vertex)
+      if (cortex[i] && piece[i] == roots[static_cast<size_t>(q)] && size[comp[i]] > most) { most = size[comp[i]]; keepRoot = comp[i]; }
+    for (std::size_t i = 0; i < n; ++i)
+      if (cortex[i] && piece[i] == roots[static_cast<size_t>(q)] && comp[i] != keepRoot) { out[i] = 1; absorbed[static_cast<size_t>(q)].push_back(static_cast<I>(i)); }
+  }
+  // ... and a cortex vertex the exact cut itself leaves on no face (a corridor joining the wall's pieces took all its faces) joins the wall too, the cut
+  // made again until it leaves none: as the Studio's glueMesh fills its islands until the hole is one disk. Any other refusal of the cut stands.
+  for (int q = 0; q < 2; ++q) {
+    std::vector<std::uint8_t> hem(n, 0);
+    for (std::size_t i = 0; i < n; ++i) hem[i] = piece[i] == roots[static_cast<size_t>(q)] ? 1 : 0;
+    for (int pass = 0; pass < 100; ++pass) {
+      std::vector<I> stranded;
+      cutExactly(F, hem, out, q, &stranded);
+      if (stranded.empty()) break;
+      for (I v : stranded) { out[static_cast<size_t>(v)] = 1; absorbed[static_cast<size_t>(q)].push_back(v); }
+      if (pass == 99) fail("glue: hemisphere " + std::to_string(q) + ": the cut still strands cortex after 100 passes");
+    }
+    std::sort(absorbed[static_cast<size_t>(q)].begin(), absorbed[static_cast<size_t>(q)].end());
+  }
+  return out;
+}
+
 Glued glueMesh(const std::vector<double>& P, const std::vector<I>& F, const std::vector<std::uint8_t>& wall) {
   const std::size_t n = P.size() / 3;
   const std::vector<I> lab = labels(n, F, nullptr);
@@ -372,6 +488,7 @@ Glued glueMesh(const std::vector<double>& P, const std::vector<I>& F, const std:
     longest = std::max({longest, dist(p, q), dist(q, r), dist(r, p)});
   }
   g.bridge = Bridge{static_cast<L>(R * N), static_cast<L>(R), area, longest};
+  for (int q = 0; q < 2; ++q) g.corridorFaces[static_cast<size_t>(q)] = static_cast<L>(disks[static_cast<size_t>(q)].corridor);
   return g;
 }
 

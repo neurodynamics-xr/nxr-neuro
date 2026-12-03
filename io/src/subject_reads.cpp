@@ -135,11 +135,17 @@ std::optional<Row> dataset_row(const Database& db) { return db.one("SELECT id, n
 
 std::string producer_column(const std::string& table) { return table == "selection" ? "params_json" : "producer_json"; }
 
-std::vector<Row> producer_rows(const Database& db, const std::string& subject_id, const std::string& table, const std::optional<std::string>& path) {
+std::vector<Row> producer_rows(const Database& db, const std::string& subject_id, const std::string& table, const std::optional<std::string>& path,
+                               const std::optional<std::string>& cache_pipeline) {
   if (table == "statistic" && !has_table(db, "statistic")) return {};   // a dataset made before the statistic table has none
   std::string sql = "SELECT * FROM " + table + " WHERE subject_id = ? AND status = 'complete' AND " + producer_column(table) + " IS NOT NULL";
   std::vector<Value> a{V(subject_id)};
   if (path) { sql += " AND path = ?"; a.push_back(V(*path)); }
+  if (cache_pipeline) {
+    const std::string col = producer_column(table);   // CASE: json_extract never sees a record that is not JSON (SQLite does not order AND's operands)
+    sql += " AND (CASE WHEN json_valid(" + col + ") THEN json_extract(" + col + ", '$.cache.pipeline') END) = ?";
+    a.push_back(V(*cache_pipeline));
+  }
   return db.all(sql, a);
 }
 

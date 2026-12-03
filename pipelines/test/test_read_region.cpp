@@ -1,5 +1,5 @@
-// `read <class> --region` and `--budget` (data-layer queries spec, 2: one node, a region at a time): a part of each array the read gives, [start, stop) per leading axis, a stop past an
-// array's extent cut to it; a read above its budget refused before anything is read, naming its size and the region that fits; a time-resolved field read by its rows and time range,
+// `read <class> --region` (data-layer queries spec, 2: one node, a region at a time): a part of each array the read gives, [start, stop) per leading axis, a stop past an
+// array's extent cut to it; a time-resolved field read by its rows and time range,
 // never by a region. And `read selection` of a tiling: its spans as start, stop and code, made from its rule. Synthetic data only.
 #include <unistd.h>
 
@@ -104,7 +104,7 @@ int main() {
   }
   auto rq = [&](const std::string& name) { face::ReadNodeRequest r; r.dataset = D; r.subject = "S1"; r.name = name; return r; };
 
-  {   // a manifold: its positions, a part of them, and its budget
+  {   // a manifold: its positions, a part of them, the whole
     const auto whole = face::read_manifold(rq("cloud"));
     CHECK(array(whole, "positions") && array(whole, "positions")->shape == (std::vector<std::int64_t>{N, 3}));
     auto r = rq("cloud");
@@ -124,16 +124,8 @@ int main() {
     CHECK(has(thrown([&] { face::read_manifold(r); }), "START <= STOP"));
     r.region = {{0, 1}, {0, 1}, {0, 1}};
     CHECK(has(thrown([&] { face::read_manifold(r); }), "names 3 axes"));
-    auto b = rq("cloud");
-    b.budget = 1000;   // the whole cloud is 24000 bytes
-    const std::string refused = thrown([&] { face::read_manifold(b); });
-    CHECK(has(refused, "refused: 'cloud' as asked is 24000 bytes"));
-    CHECK(has(refused, "positions [1000 x 3] float64"));
-    CHECK(has(refused, "--region 0:41"));   // 1000 bytes hold 41 rows of 24 bytes
-    b.region = {{0, 41}};
-    CHECK(array(face::read_manifold(b), "positions") != nullptr);
-    b.budget = 0;
-    CHECK(has(thrown([&] { face::read_manifold(b); }), "--budget"));
+    const auto everything = face::read_manifold(rq("cloud"));   // no limit on a read's size: the whole cloud
+    CHECK(array(everything, "positions") && array(everything, "positions")->shape == (std::vector<std::int64_t>{N, 3}));
   }
   {   // a statistic in its stored precision, and a part of it
     auto r = rq("psd");
@@ -145,11 +137,8 @@ int main() {
     const auto whole_read = face::read_statistic(rq("psd"));
     const auto* whole = array(whole_read, "values");
     CHECK(whole && whole->dtype == "float32" && whole->shape == (std::vector<std::int64_t>{3, 4}));
-    auto b = rq("psd");
-    b.budget = 10;
-    CHECK(has(thrown([&] { face::read_statistic(b); }), "above the read's budget"));
   }
-  {   // a field with no time line; a time-resolved field takes rows and a time range, never a region, and its budget names the time range that fits
+  {   // a field with no time line; a time-resolved field takes rows and a time range, never a region
     auto r = rq("w");
     r.region = {{1, 2}};
     const auto got = face::read_field(r);
@@ -160,10 +149,8 @@ int main() {
     s.region = {{0, 1}};
     CHECK(has(thrown([&] { face::read_field(s); }), "not --region"));
     s.region.clear();
-    s.budget = 1000;   // 3 rows x 4000 samples of float32
-    const std::string refused = thrown([&] { face::read_field(s); });
-    CHECK(has(refused, "48000 bytes"));
-    CHECK(has(refused, "shorter time range"));
+    const auto all = face::read_field(s);   // 3 rows x 4000 samples, whole
+    CHECK(array(all, "values") && array(all, "values")->shape == (std::vector<std::int64_t>{3, 4000}));
   }
   {   // a tiling: its spans made from its rule, and a part of them
     const auto r = face::read_selection(rq("segments"));
@@ -182,9 +169,6 @@ int main() {
     const auto part = face::read_selection(p);
     CHECK(array(part, "start") && values<double>(*array(part, "start")) == (std::vector<double>{2, 3, 4}));
     CHECK(part.result["regions"]["stop"] == Json::parse("[[2, 5]]"));
-    auto b = rq("segments");
-    b.budget = 16;
-    CHECK(has(thrown([&] { face::read_selection(b); }), "above the read's budget"));
   }
   return nxrtest::finish("test_read_region");
 }

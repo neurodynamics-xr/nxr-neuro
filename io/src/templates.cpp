@@ -146,7 +146,8 @@ ResolvedTemplate resolve_template(const TemplateRef& ref, const TemplateSearch& 
         continue;
       }
       if (rec.content_hash != ref.content_hash) { report += "\n  " + cand.string() + ": content hash " + rec.content_hash + ", the reference names " + ref.content_hash; continue; }
-      if (p.content_hash() != rec.content_hash) { report += "\n  " + cand.string() + ": its rows no longer hash to its record"; continue; }
+      // a released package is never written again: a write since its release shows in its record (one row), never by hashing the whole package here
+      if (!rec.hash_current()) { report += "\n  " + cand.string() + ": written since its release (`verify package --rehash` to check it)"; continue; }
       return {absolute_of(cand), rec};
     } catch (const Error& e) {
       report += "\n  " + cand.string() + ": " + e.what();
@@ -193,7 +194,9 @@ ReleaseReport release_package(const fs::path& package_in, const ReleaseOptions& 
     if (rec.release.is_object()) throw refuse(package.string() + ": already released as " + rec.release.value("name", "") + "@" + rec.release.value("version", ""));
     std::error_code ec;
     if (fs::exists(package / kWriterLockFile, ec)) throw refuse(package.string() + ": a writer holds it");
-    if (rec.content_hash.empty() || p.content_hash() != rec.content_hash) throw refuse(package.string() + ": its rows and digests do not hash to its record: open and close it with a writer first");
+    const std::string now_hash = p.content_hash();   // a release names its content: hashed now
+    if (rec.hash_current() && now_hash != rec.content_hash) throw refuse(package.string() + ": its rows and digests do not hash to its record: nxr-neuro package verify --package <it> --rehash; or open and close it with a writer first");
+    rec.content_hash = now_hash; rec.hashed_generation = rec.generation;
     const auto missing = items_without_origin(p.db());
     if (!missing.empty()) {
       std::string list;
@@ -216,6 +219,7 @@ ReleaseReport release_package(const fs::path& package_in, const ReleaseOptions& 
   try {
     set_record(tmp, [&](PackageRecord& r) {
       r.release = Json{{"name", opt.name}, {"edition", "full"}, {"version", opt.version}, {"released_by", opt.released_by}, {"released_utc", now_utc()}, {"program", "nxr-io"}};
+      r.content_hash = rec.content_hash; r.hashed_generation = r.generation; r.hashed_utc = now_utc();   // a released package carries its current content hash
     });
     SubjectPackage copy = SubjectPackage::open(tmp);
     const VerifyReport v = copy.verify();
@@ -283,6 +287,7 @@ ReleaseReport release_redistributable(const fs::path& full_in, const fs::path& i
     });
     const VerifyReport v = SubjectPackage::open(tmp).verify();
     if (!v.ok) throw Error(code::hash_mismatch, tmp.string() + ": the redistributable edition does not verify");
+    set_record(tmp, [&](PackageRecord& r) { r.content_hash = v.content_hash; r.hashed_generation = r.generation; r.hashed_utc = now_utc(); });   // its current content hash
   } catch (...) {
     fs::remove_all(tmp, ec);
     throw;

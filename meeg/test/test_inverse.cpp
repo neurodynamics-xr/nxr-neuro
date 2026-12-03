@@ -144,5 +144,19 @@ int main() {
     CHECK_EQ(kp.W.rows(), 17);
     CHECK(maxrel(kp.K, k.K) < 1e-8);
   }
+  // ── one dominant component (OMEGA sub-0040's empty room: 7e-21 against 2e-27, a range of 3.5e6) ──
+  // Brainstorm's rank rule is on the singular values sqrt(ev): s_k > n eps(single(s_1)) keeps every component here; the same rule applied to the
+  // eigenvalues kept only the dominant one (a rank-1 whitener, a kernel 17x too small)
+  {
+    std::mt19937 g(7);
+    const int n = 30;
+    const Eigen::HouseholderQR<MatrixXd> qr(randn(n, n, g));
+    const MatrixXd Q = qr.householderQ();
+    VectorXd ev = VectorXd::Constant(n, 2e-27);
+    ev(0) = 7e-21;
+    const MatrixXd C = Q * ev.asDiagonal() * Q.transpose();
+    const Whitener w = whitener(C, std::vector<std::string>(n, "MEG"), {});
+    CHECK_EQ(w.rank, n);
+  }
   return nxrtest::finish("test_inverse");
 }

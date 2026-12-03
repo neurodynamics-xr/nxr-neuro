@@ -322,7 +322,7 @@ const char* scaling_name(nxr::signal::spectral::Scaling s) {
 std::optional<std::vector<std::pair<double, double>>> bad_spans(SubjectWriter& sub, const RecordingInput& rec) {
   const auto sel = nxr::io::selection::named_row(sub.db(), sub.id(), rec.name + "_bad_segments", "spans");
   if (!sel) return std::nullopt;
-  return nxr::io::selection::span_bounds(sub.db(), text(*sel, "id"));
+  return nxr::io::selection::span_bounds(sub.db(), sub.store(), text(*sel, "id"));
 }
 
 
@@ -538,7 +538,8 @@ std::optional<nxr::io::StoredStatistic> bins_slice(SubjectWriter& sub, const std
             for (int c = 0; c < 2; ++c) v[static_cast<std::size_t>(((i * M + j) * n + k) * 2 + c)] = st.values[static_cast<std::size_t>((((first + k) * M + i) * M + j) * 2 + c)];
       (void)F;
       Json hz = Json::array();
-      for (std::int64_t k = 0; k < n; ++k) hz.push_back(axes[0]["values"][static_cast<std::size_t>(first + k)]);
+      const std::vector<double> coords = nxr::io::axis_coordinates(axes[0]);
+      for (std::int64_t k = 0; k < n; ++k) hz.push_back(coords[static_cast<std::size_t>(first + k)]);
       st.values = std::move(v);
       st.shape = {M, M, n, 2};
       st.axes = Json::array({axes[1], axes[2], Json{{"name", "frequency"}, {"size", n}, {"unit", "Hz"}, {"values", hz}}});
@@ -557,12 +558,13 @@ StoredCrossSpectrumBins crossspectrum_bins_read(SubjectWriter& sub, const std::s
   const auto sel = sub.db().read("selection", st.axes[0].value("selection_id", std::string()));
   if (!sel || is_null(*sel, "array_path")) invalid(name + ": its channels (the channel axis's Selection) are not stored");
   const std::vector<std::int32_t> have = read_all<std::int32_t>(sub.store(), text(*sel, "array_path"));
-  const std::int64_t M = static_cast<std::int64_t>(have.size()), F = static_cast<std::int64_t>(st.axes[2]["values"].size());
+  const std::vector<double> frequencies = nxr::io::axis_coordinates(st.axes[2]);
+  const std::int64_t M = static_cast<std::int64_t>(have.size()), F = static_cast<std::int64_t>(frequencies.size());
   if (st.shape != std::vector<std::int64_t>{M, M, F, 2}) invalid(name + ": its array is not [channels x channels x frequency x 2]");
   StoredCrossSpectrumBins out;
   out.producer = st.producer;
   out.unit = opt_text(st.row, "unit").value_or("");
-  for (const auto& v : st.axes[2]["values"]) out.frequencies.push_back(v.get<double>());
+  out.frequencies = frequencies;
   std::vector<std::int64_t> at;
   if (channels) {
     std::map<std::int32_t, std::int64_t> where;

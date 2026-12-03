@@ -42,6 +42,7 @@ COMMANDS: list[tuple[str, str, str, str]] = [
     ("split", "dataset", "", "dataset* dry_run! registered_by*"),
     ("join", "dataset", "", "dataset*"),
     ("migrate", "eigensolve", "", "dataset* name subject*"),
+    ("migrate", "frame", "", "dataset description dry_run! manifold+ package rotation* subject system+ to"),
     ("migrate", "glue", "", "dataset* hemispheres left name right subject*"),
     ("migrate", "measurements", "", "dataset* dry_run! remove_statistics!"),
     ("migrate", "selections", "", "dataset* dry_run!"),
@@ -53,7 +54,7 @@ COMMANDS: list[tuple[str, str, str, str]] = [
     ("register", "package", "", "dataset* package+ registered_by* renumber_vocabulary! replace! scan!"),
     ("list", "members", "", "dataset*"),
     ("copy", "nodes", "", "dataset* dry_run! from* manifold*+ subject*"),
-    ("verify", "package", "", "package*"),
+    ("verify", "package", "", "package* rehash!"),
     ("show", "package", "", "package*"),
     ("release", "template", "", "into* name* package* released_by* template_version*"),
     ("release", "redistributable", "", "into* package* released_by*"),
@@ -64,8 +65,8 @@ COMMANDS: list[tuple[str, str, str, str]] = [
     ("create", "subject", "", "dataset* kind name*"),
     ("list", "subjects", "", "dataset* subjects where"),
     ("show", "subject", "", "dataset* subject*"),
-    ("delete", "subject", "", "by dataset* node subject*"),
-    ("add", "surface", "file?", "by dataset* faces name no_primary! primary! scale subject* vertices"),
+    ("delete", "subject", "", "by dataset* node of_field of_statistic rows_on subject*"),
+    ("add", "surface", "file?", "by coordinate_system dataset* faces left_vertices name no_primary! primary! scale subject* vertices"),
     ("list", "recordings", "", "dataset* subject*"),
     ("list", "kernels", "", "dataset* subject*"),
     ("list", "results", "", "dataset* subject*"),
@@ -83,11 +84,11 @@ COMMANDS: list[tuple[str, str, str, str]] = [
     # reading and querying
     ("read", "dataset", "folder", "array+ out region"),
     ("read", "crossspectrum", "", "dataset* name* pair reading seed subject* weights"),
-    ("read", "field", "", "all! budget dataset* from name* onto out projection_only! projectors region rows shape_only! subject* to"),
-    ("read", "statistic", "", "budget dataset* name* out region subject*"),
-    ("read", "operator", "", "budget dataset* name* onto out region subject*"),
-    ("read", "selection", "", "budget dataset* field measure name* of_statistic out region rows_on subject*"),
-    ("read", "manifold", "", "budget dataset* family name* out region subject*"),
+    ("read", "field", "", "all! dataset* from name* onto out projection_only! projectors region rows shape_only! subject* to"),
+    ("read", "statistic", "", "dataset* name* out region subject*"),
+    ("read", "operator", "", "dataset* name* onto out region subject*"),
+    ("read", "selection", "", "dataset* field measure name* of_statistic out region rows_on subject*"),
+    ("read", "manifold", "", "dataset* family name* out region subject*"),
     ("query", "measurements", "", "band dataset* factor field limit max_value measure* min_value of_statistic order rows_on selection* spatial_scale subject* subjects tile where"),
     ("compile", "", "definition", "dataset inputs set+ signatures subject"),
     # add <class>
@@ -95,7 +96,7 @@ COMMANDS: list[tuple[str, str, str, str]] = [
     ("add", "selection", "", "by dataset* description entries indices manifold* members name* of_field producer replace! spans subject* type* weights"),
     ("add", "statistic", "", "append! axes+ begin! by commit! dataset* declare description dtype measure method name of_field partition producer region replace! shape subject unit value_type values write"),
     ("add", "measurements", "", "append! begin! by commit! dataset* declare+ dtype field measure+ producer region replace! rows_on selection shape subject unit values write"),
-    ("add", "operator", "", "by data dataset* description from_coordinate_system from_manifold* from_selection indices indptr kind layout method name* params producer replace! subject* to_coordinate_system to_manifold values"),
+    ("add", "operator", "", "acquisition by data dataset* description from_coordinate_system from_manifold* from_selection from_value_type indices indptr inverts kind layout method name* params producer replace! subject* to_cell to_coordinate_system to_manifold to_selection to_value_type values"),
     ("add", "points", "", "by coordinate_system dataset* description name* positions* replace! subject*"),
     ("add", "fibres", "", "by comment dataset* name* origin points* points_per_fibre producer source subject*"),
     ("add", "line", "", "by coordinates dataset* dimension kinds n name* origin replace! spacing subject* unit*"),
@@ -126,6 +127,10 @@ COMMANDS: list[tuple[str, str, str, str]] = [
     ("import", "nifti", "", "anonymize! attribution field_kind from* kind label_names licence name package* parcellation source_root unit"),
     ("import", "freesurfer", "", "annotations+ anonymize! attribution field_kind from* licence name orig overlays+ package* source_root surfaces+"),
     ("import", "gifti", "", "anonymize! attribution field_kind from* kind licence name package* parcellation source_root surface unit"),
+    ("import", "numpy", "", "attribution cell dataset* description from* key+ kind licence manifold* name replace! source_root subject* unit value_type"),
+    ("import", "regional-table", "", "all_subjects! attribution dataset* from* licence member parcellation* query region_column* replace! separator source_root subject subject_column* value+* where+"),
+    ("import", "subject-table", "", "attribution dataset* from* group* licence member partition+ query replace! separator source_root subject_column* value+"),
+    ("import", "megqc", "", "attribution dataset* from* licence recording* replace! session source_root subject* unit+"),
     ("import", "cifti", "", "anonymize! attribution field_kind from* left licence name package* parcellation right source_root unit"),
     ("import", "transform", "", "channels from* name package*"),
     ("import", "recording", "", "acquisition anonymize! attribution format from* in_place! licence montage name package* source_root"),
@@ -221,11 +226,14 @@ def _memory(option: str, name: str, value):
     if isinstance(value, (str, os.PathLike)):
         return os.fspath(value)
     a = np.asarray(value)
+    if a.dtype.kind == "c":                        # complex values: stored as their [re, im] pairs, a last axis of 2 in the matching real precision (the value type `complex`)
+        a = np.asarray(a, dtype=np.complex64 if a.dtype == np.complex64 else np.complex128, order="C")
+        a = a.view(np.float32 if a.dtype == np.complex64 else np.float64).reshape(a.shape + (2,))
     if a.dtype.kind not in "biuf":
-        raise TypeError(f"{option}: an array of {a.dtype} is not taken (float32, float64, integers, bool)")
+        raise TypeError(f"{option}: an array of {a.dtype} is not taken (float32, float64, complex64, complex128, integers, bool)")
     if a.dtype.byteorder == ">":
         a = a.astype(a.dtype.newbyteorder("<"))
-    a = np.ascontiguousarray(a)
+    a = np.asarray(a, order="C")                   # not ascontiguousarray: it makes a 0-d value [1]
     return (option, f"{name}.npy", a.dtype.name, tuple(int(d) for d in a.shape), a.tobytes())
 
 
@@ -248,6 +256,11 @@ def _arrays(raw) -> dict[str, np.ndarray]:
 def call(verb: str, noun: str, options: dict[str, Any], progress: Callable[[dict], None] | None = None, handle=None) -> Result:
     """One command with its options (keyed by the command line's names, underscores for dashes): its Result."""
     array_options = ARRAY_OPTIONS.get((verb, noun), set())
+    values = options.get("values")
+    if (verb, noun) in (("add", "statistic"), ("add", "field")) and values is not None and not isinstance(values, (str, os.PathLike)) and np.asarray(values).dtype.kind == "c":
+        if options.get("value_type") not in (None, "complex"):
+            raise InvalidArgumentError(f"values: complex values are of the value type complex, not {options['value_type']!r}")
+        options = dict(options, value_type="complex")
     given = {}
     in_memory = []
     for k, v in options.items():
@@ -279,7 +292,12 @@ def call(verb: str, noun: str, options: dict[str, Any], progress: Callable[[dict
             v = [f"{name}={json.dumps(_plain(x) if isinstance(x, (np.generic, np.ndarray)) else x)}" for name, x in v.items()]
         given[k] = v
     text, raw = _core._command(verb, noun, json.dumps(given, default=_plain), None if progress is None else (lambda line: progress(json.loads(line))), in_memory or None, handle)
-    return Result(json.loads(text), _arrays(raw))
+    result, arrays = json.loads(text), _arrays(raw)
+    if isinstance(result, dict) and result.get("value_type") == "complex" and "values" in arrays:   # a complex statistic read back as complex (its stored [re, im] pairs)
+        v = arrays["values"]
+        if v.ndim and v.shape[-1] == 2 and v.dtype.kind == "f":
+            arrays["values"] = np.ascontiguousarray(v).view(np.complex64 if v.dtype == np.float32 else np.complex128)[..., 0]
+    return Result(result, arrays)
 
 
 def _call_form(verb: str, noun: str, positional: str, options: list[Option]) -> str:
@@ -387,14 +405,14 @@ def verbs() -> dict[str, _Verb]:
 # ---- run ----
 
 def run(pipeline: str, dataset=None, subject: str | None = None, *, from_: float | None = None, to: float | None = None, all: bool = False, replace: bool = False,
-        dry_run: bool = False, preset: str | None = None, subjects: list[str] | None = None, progress: Callable[[dict], None] | None = None,
+        dry_run: bool = False, preset: str | None = None, subjects: list[str] | str | None = None, progress: Callable[[dict], None] | None = None,
         _handle=None, **parameters) -> Result:
     """`nxr-neuro run PIPELINE --dataset D --subject S (--from S --to S | --all) [--<parameter> VALUE ...]`: a pipeline on a subject.
 
     The time range is REQUIRED and the caller's: `from_` and `to` in seconds on the recording's clock (both), or `all=True` (the whole recording, still read one chunk at a
     time); none is refused. The pipeline's parameters are keyword arguments (`nxr_neuro.list.pipelines()` lists each one's meaning, default and unit); `preset` names one of
     its parameter sets (the command line's `--set NAME`). `replace=True` moves another job's outputs of the same names aside (never deleted); `dry_run=True` plans only. A group
-    definition runs over `subjects` (names, in order); its results go into the dataset's template (format 56: the template holds the cohort). `progress` receives each progress line as a dict. `projectors` (the command line's
+    definition runs over `subjects` (names, in order; or one stored group's name), or over the subjects a filter `where` chooses; its results go into the dataset's template (format 56: the template holds the cohort). `progress` receives each progress line as a dict. `projectors` (the command line's
     --projectors) is "active" (the default), "none", or the projectors' names (a list or comma-separated text: exactly those applied, whatever their stored status).
 
     Returns the result: {pipeline, subject, cache ("hit" | "computed"), stored: [{output, name, id, path}], runs, seconds}. Read what was stored with `nxr_neuro.read.<class>`.
@@ -405,7 +423,9 @@ def run(pipeline: str, dataset=None, subject: str | None = None, *, from_: float
                                        f"give {new}= instead of {old}=")
     if dataset is None:
         raise TypeError("nxr_neuro.run needs the dataset: run(pipeline, dataset=..., subject=..., from_=..., to=... | all=True)")
-    group = subjects is not None
+    if isinstance(subjects, (str, os.PathLike)):          # one name: a group stored in the template (or one subject)
+        subjects = [os.fspath(subjects)]
+    group = subjects is not None or (subject is None and isinstance(parameters.get("where"), str))
     if not group and subject is None:
         raise TypeError("nxr_neuro.run needs the subject: run(pipeline, dataset=..., subject=..., from_=..., to=... | all=True)")
     text = _core._run(os.fspath(dataset), subject or "", os.fspath(pipeline), json.dumps(parameters, default=_plain), None if from_ is None else float(from_),

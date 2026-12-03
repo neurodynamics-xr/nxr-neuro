@@ -1,19 +1,25 @@
-# A ZERO-PHASE LOW-PASS FILTER OF A RECORDING, WRITTEN AS A NEW RECORDING: each block filtered with the halo the design needs (look-behind, look-ahead), the record's ends padded as
+# A ZERO-PHASE LOW-PASS FILTER OF A RECORDING: BY DEFAULT IN THE FREQUENCY DOMAIN, ITS GAIN STORED ON THE STORED CHUNK FFT'S BINS AND APPLIED ON READ (`domain: frequency`); OR WRITTEN AS A NEW RECORDING (`domain: time`): each block filtered with the halo the design needs (look-behind, look-ahead), the record's ends padded as
 # the option set says (Brainstorm's process_bandpass / process_notch: kaiserord + fir1, or a filtfilt IIR). The whole recording is filtered (--all): a filter makes a recording.
 # A FIR filter that removes the record's mean reads the channel means (`nxr-neuro run measure --set channel_span_mean --all` first), or remove_mean false. The new recording carries over the
 # source's channel flags, events, bad segments and projectors.
+# domain: frequency (the default): no sample is filtered; the statistic `{name}_gain` [bins] is the design's zero-phase gain on the recording's stored chunk FFT (the pipeline rfft,
+# made first over the whole recording when it is not stored), read as bins x gain then inverted (bandSignal). The design must reach no further than the FFT's overlap.
 #
 #   nxr-neuro run lowpass --dataset <folder> --subject sub-01 --recording rest --all --upper 40
 pipeline: lowpass
 version: 1
-description: a zero-phase low-pass filter, written as a new recording
+description: "a zero-phase low-pass filter: its gain on the stored chunk FFT (domain frequency, the default) or a new recording (domain time)"
 scope: subject
 
 inputs:
   recording: {field: recording, each: true, where: {name: $recording}}
-  mean:      {measurement: mean, of: recording, where: {name: $mean_over}, required: false, hint: "the record's channel means: `nxr-neuro run measure --set channel_span_mean --all` first"}
+  mean:      {measurement: mean, of: recording, where: {name: $mean_over}, required: false, when: {domain: time}, hint: "the record's channel means: `nxr-neuro run measure --set channel_span_mean --all` first"}
+  spectra:   {statistic: any, where: {name: "{recording}_rfft"}, made_by: {pipeline: rfft, with: {recording: $recording, overlap_samples: $overlap_samples, transform_samples: $transform_samples}, span: recording}, read: shape, when: {domain: frequency}, hint: "the recording's stored chunk FFT (`nxr-neuro run rfft`; made first when missing): its frequency line only"}
 
 parameters:
+  domain: {default: frequency, meaning: "frequency: the filter's gain on the stored chunk FFT's bins, stored and applied on read (no recording written) | time: the filter applied to the samples, written as a new recording", unit: "-", choices: [frequency, time]}
+  overlap_samples: {default: 16384, meaning: "domain frequency: the stored chunk FFT's overlap on each side of a chunk (the pipeline rfft's; the flow pipelines' half a chunk)", unit: samples}
+  transform_samples: {default: 65536, meaning: "domain frequency: the stored chunk FFT's one transform a chunk (the pipeline rfft's)", unit: samples}
   recording: {default: none, meaning: "the recording's name, or none: every recording of the subject, one run each", unit: "-"}
   mean_over: {default: null, meaning: "the selection the channel means were measured over, by name; null: the one that holds them", unit: "-"}
   name: {default: "{recording}_lowpass", meaning: "the new recording's name", unit: "-"}
@@ -30,13 +36,18 @@ parameters:
   tolerance: {default: null, meaning: "IIR: the decayed tail the look-behind and look-ahead may leave out; null: 1e-15", unit: "-"}
 
 steps:
+  before:
+    - {node: signal.filter_gain, in: {spectra: spectra}, with: {kind: lowpass, upper: $upper, method: $method, ripple: $ripple, transition: $transition, design: $design, edge: $edge, transient_samples: $transient_samples, remove_mean: $remove_mean, notch_bandwidth: $notch_bandwidth, bandstop_order: $bandstop_order, tolerance: $tolerance}, out: gain, when: {domain: frequency}}
   chunks:
+    when: {domain: time}
     over: recording
     do:
       - {node: signal.filter, in: {x: recording, mean: mean}, with: {kind: lowpass, upper: $upper, method: $method, ripple: $ripple, transition: $transition, design: $design, edge: $edge, transient_samples: $transient_samples, remove_mean: $remove_mean, notch_bandwidth: $notch_bandwidth, bandstop_order: $bandstop_order, tolerance: $tolerance}, out: y}
 
 outputs:
+  gain: {kind: statistic, name: "{name}_gain", of: recording, axes: [{name: frequency, line: "{recording}_freq_overlapped", of_time: recording.time}], when: {domain: frequency}}
   y:
+    when: {domain: time}
     kind: recording
     name: $name
     description: "a zero-phase low-pass filter"

@@ -22,8 +22,14 @@ struct GroupTemplate {
   std::vector<std::string> level_dictionary_ids; // ... and each level's (the tiles' names), reused by the subject's group tree
 };
 
-/** the default subject's group tree as the subject `sub` (a regular subject of `ds`) is carried onto it through the registered spheres `<surface>_sphere`; refuses (no_such_row,
- *  invalid_argument) when the dataset has no default subject, either sphere is missing, or the template's ladder is not a group tree */
-GroupTemplate read_group_template(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const std::string& surface_name);
+/** the default subject's group tree as the subject `sub` (a regular subject of `ds`) is carried onto it through the registered spheres: the subject's `<surface_name>_sphere` and the
+ *  template's `<template_surface>_sphere`, the template's surface `template_surface` and its ladder `<template_surface> tiles` (empty `template_surface`: the template's surface of the
+ *  subject's name, `surface_name`; a subject's cortex and the template's may be named differently, e.g. `cortex_pial_low` and `cortex_pial`); refuses (no_such_row, invalid_argument) when
+ *  the dataset has no default subject, either surface or sphere is missing, or the template's ladder is not a group tree */
+GroupTemplate read_group_template(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const std::string& surface_name, const std::string& template_surface = {});
+
+/** the template's surface a stored transferred grid (or one of its levels) was carried from: its params' `template_surface`, or `surface_name` (the member's surface) for a grid stored
+ *  before the parameter (it was the same name then). The one rule the transfer records and `roll_up` reads. */
+std::string group_template_surface(const nxr::io::Json& grid_params, const std::string& surface_name);
 
 }  // namespace nxr::pipelines

@@ -3,7 +3,7 @@
 
 # `highpass`
 
-a zero-phase high-pass filter, written as a new recording.
+a zero-phase high-pass filter: its gain on the stored chunk FFT (domain frequency, the default) or a new recording (domain time).
 
 Version 1, scope `subject`. Run it with `nxr-neuro run highpass --dataset <folder> --subject <id> ...`; `nxr-neuro run highpass --help` prints the same options.
 
@@ -18,7 +18,8 @@ nxr-neuro run highpass --dataset <folder> --subject sub-01 --recording rest --al
 | input | what it is | required |
 |---|---|---|
 | `recording` | field recording, each true, where {"name": "$recording"} | yes |
-| `mean` | measurement mean, of recording, where {"name": "$mean_over"}, required false (the record's channel means: `nxr-neuro run measure --set channel_span_mean --all` first) | no |
+| `mean` | measurement mean, of recording, where {"name": "$mean_over"}, required false, when {"domain": "time"} (the record's channel means: `nxr-neuro run measure --set channel_span_mean --all` first) | no |
+| `spectra` | statistic any, where {"name": "{recording}_rfft"}, made_by {"pipeline": "rfft", "with": {"recording": "$recording", "overlap_samples": "$overlap_samples", "transform_samples": "$transform_samples"}, "span": "recording"}, read shape, when {"domain": "frequency"} (the recording's stored chunk FFT (`nxr-neuro run rfft`; made first when missing): its frequency line only) | yes |
 
 ## Parameters
 
@@ -26,6 +27,9 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | parameter | option | default | unit | choices | meaning |
 |---|---|---|---|---|---|
+| `domain` | `--domain` | `frequency` | - | frequency, time | frequency: the filter's gain on the stored chunk FFT's bins, stored and applied on read (no recording written) \| time: the filter applied to the samples, written as a new recording |
+| `overlap_samples` | `--overlap-samples` | `16384` | samples |  | domain frequency: the stored chunk FFT's overlap on each side of a chunk (the pipeline rfft's; the flow pipelines' half a chunk) |
+| `transform_samples` | `--transform-samples` | `65536` | samples |  | domain frequency: the stored chunk FFT's one transform a chunk (the pipeline rfft's) |
 | `recording` | `--recording` | `none` | - |  | the recording's name, or none: every recording of the subject, one run each |
 | `mean_over` | `--mean-over` | none | - |  | the selection the channel means were measured over, by name; null: the one that holds them |
 | `name` | `--name` | `{recording}_highpass` | - |  | the new recording's name |
@@ -45,6 +49,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
+| before | [`signal.filter_gain`](../nodes.md) | spectra=spectra | kind=highpass, lower=$lower, method=$method, ripple=$ripple, transition=$transition, design=$design, edge=$edge, transient_samples=$transient_samples, remove_mean=$remove_mean, notch_bandwidth=$notch_bandwidth, bandstop_order=$bandstop_order, tolerance=$tolerance | gain |
 | chunks over `recording` | [`signal.filter`](../nodes.md) | x=recording, mean=mean | kind=highpass, lower=$lower, method=$method, ripple=$ripple, transition=$transition, design=$design, edge=$edge, transient_samples=$transient_samples, remove_mean=$remove_mean, notch_bandwidth=$notch_bandwidth, bandstop_order=$bandstop_order, tolerance=$tolerance | y |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
@@ -53,15 +58,18 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | output | stored as |
 |---|---|
-| `y` | kind recording, name $name, description a zero-phase high-pass filter |
+| `gain` | kind statistic, name {name}_gain, of recording, axes [{"name": "frequency", "line": "{recording}_freq_overlapped", "of_time": "recording.time"}], when {"domain": "frequency"} |
+| `y` | when {"domain": "time"}, kind recording, name $name, description a zero-phase high-pass filter |
 
 ## Notes from the definition
 
 ```text
-A ZERO-PHASE HIGH-PASS FILTER OF A RECORDING, WRITTEN AS A NEW RECORDING: each block filtered with the halo the design needs (look-behind, look-ahead), the record's ends padded as
+A ZERO-PHASE HIGH-PASS FILTER OF A RECORDING: BY DEFAULT IN THE FREQUENCY DOMAIN, ITS GAIN STORED ON THE STORED CHUNK FFT'S BINS AND APPLIED ON READ (`domain: frequency`); OR WRITTEN AS A NEW RECORDING (`domain: time`): each block filtered with the halo the design needs (look-behind, look-ahead), the record's ends padded as
 the option set says (Brainstorm's process_bandpass / process_notch: kaiserord + fir1, or a filtfilt IIR). The whole recording is filtered (--all): a filter makes a recording.
 A FIR filter that removes the record's mean reads the channel means (`nxr-neuro run measure --set channel_span_mean --all` first), or remove_mean false. The new recording carries over the
 source's channel flags, events, bad segments and projectors.
+domain: frequency (the default): no sample is filtered; the statistic `{name}_gain` [bins] is the design's zero-phase gain on the recording's stored chunk FFT (the pipeline rfft,
+made first over the whole recording when it is not stored), read as bins x gain then inverted (bandSignal). The design must reach no further than the FFT's overlap.
 
   nxr-neuro run highpass --dataset <folder> --subject sub-01 --recording rest --all --lower 1
 ```

@@ -3,17 +3,19 @@ name: ci
 # Build and test nxr-neuro, building only what is tested (tools/ci_select.py picks the tests; tools/tests.py targets gives their build targets).
 # CI runs at MILESTONES only: development lands on `develop` with scoped local tests and no CI; `main` is updated from `develop` by one pull
 # request, and that pull request is where CI runs (Linux and macOS; the bindings' workflows likewise, when their binding changed).
-# - Pull requests into main (Linux and macOS) and pushes to main (Linux and macOS): the SAME scoped selection, slow tests left out (a push to main
-#   repeats its pull request's selection, which already passed, and fills the compiler cache the next milestone starts from). A changed test source selects only that test; a changed library source selects that library's
-#   tests plus the integration tests of the libraries that depend on it; the guards always run; a shared file (top-level CMake, cmake/, this
-#   workflow) selects everything. Only the selected tests' executables (and `nxr-neuro` for tests that call it) are built, never `all`, except
-#   for a scope of "all". Documentation-only pull requests do not run.
+# - The milestone pull request's FIRST run: the scoped selection of the whole pull request, slow tests left out. A changed test source selects only that
+#   test; a changed library source selects that library's tests plus the integration tests of the libraries that depend on it; the guards always
+#   run; a shared build file (top-level CMakeLists.txt, .gitmodules, cmake/) selects everything. Only the selected tests' executables (and `nxr-neuro`
+#   for tests that call it) are built. Documentation-only pull requests do not run.
+# - Every LATER run of the same pull request (a fix pushed to develop): only what changed since the head the previous completed run tested, plus the
+#   tests that run left unpassed (failed, or never run because the build failed). Each job keeps that list as an artefact (ci-pending-<os>). What already
+#   passed is never run again; a cancelled run leaves no list, and the next run starts from the last run that finished.
+# - No run on a push to main: the merge is the pull request's merge commit, already tested; the nightly run fills the compiler cache from main.
 # - Every night, on version tags and on demand: the full build and suite, slow tests included, on Linux and macOS (macos-15, deployment target
-#   13.3). The nightly run first checks whether main changed since the last successful nightly run, and skips everything if not.
+#   13.3). The nightly run does nothing when a full run (nightly, tag or on demand) already passed on main's commit.
 # Compiled objects are cached with ccache (keyed by branch, falling back to main), the bundled dependencies (HDF5, matio, c-blosc, geometry-central) included.
 on:
   push:
-    branches: [main]
     tags: ["v*"]
   pull_request:
     branches: [main]       # milestone pull requests only (develop -> main); work merged into develop runs no CI
@@ -28,37 +30,36 @@ on:
 
 concurrency:
   group: ci-${{ github.ref }}
-  # a newer push cancels an older run only on pull requests: every run on main finishes (it fills the cache)
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CCACHE_DIR: ${{ github.workspace }}/.ccache
   CCACHE_MAXSIZE: 2G
   CCACHE_COMPRESS: "true"
-  # scoped (selected by changed paths, no slow tests): pull requests and pushes to main branches; full (all tests, slow included): nightly, tags, on demand
-  SELECT_ARGS: ${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch')) && format('--base {0} --head {1} --exclude-slow', github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before, github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha) || '--all' }}
+  # scoped (selected by changed paths, no slow tests): pull requests; full (all tests, slow included): nightly, tags, on demand
+  SELECT_ARGS: ${{ github.event_name == 'pull_request' && format('--base {0} --head {1} --exclude-slow', github.event.pull_request.base.sha, github.event.pull_request.head.sha) || '--all' }}
+  PR_NUMBER: ${{ github.event.pull_request.number }}
+  PR_HEAD: ${{ github.event.pull_request.head.sha }}
+  PR_BRANCH: ${{ github.head_ref }}
+  GH_TOKEN: ${{ github.token }}
 
 permissions:
   contents: read
+  actions: read            # the previous run's list of unpassed tests (an artefact of this workflow)
 
 jobs:
   gate:
-    # the nightly run does nothing when main is what the last successful nightly run tested
+    # the nightly run does nothing when a full run (nightly, tag or on demand) already passed on main's commit
     runs-on: ubuntu-24.04
-    permissions:
-      actions: read
-      contents: read
     outputs:
       run: ${{ steps.g.outputs.run }}
     steps:
       - id: g
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           run=true
           if [ "${{ github.event_name }}" = schedule ]; then
-            last=$(gh run list --repo "${{ github.repository }}" --workflow ci.yml --event schedule --branch main --status success --limit 1 --json headSha --jq '.[0].headSha')
-            if [ "$last" = "${{ github.sha }}" ]; then run=false; echo "main is unchanged since the last successful nightly run ($last): nothing to do"; fi
+            done=$(gh run list --repo "${{ github.repository }}" --workflow ci.yml --commit "${{ github.sha }}" --status success --limit 20 --json event --jq '[.[] | select(.event != "pull_request")] | length')
+            if [ "${done:-0}" -gt 0 ]; then run=false; echo "a full run already passed on ${{ github.sha }}: nothing to do"; fi
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
 
@@ -90,8 +91,11 @@ jobs:
           key: deps-linux-${{ hashFiles('**/CMakeLists.txt', 'cmake/**') }}
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+      - name: The previous finished run of this pull request (its head and its unpassed tests)
+        if: github.event_name == 'pull_request'
+        run: bash .github/ci/previous-run.sh linux >> "$GITHUB_ENV"
       - name: Select the tests and their build targets
-        run: python3 tools/ci_select.py $SELECT_ARGS | tee -a "$GITHUB_ENV"
+        run: mkdir -p ci-pending && python3 tools/ci_select.py $SELECT_ARGS ${SINCE_ARGS:-} --write-selection ci-pending/names | tee -a "$GITHUB_ENV"
       - name: Build only the selected tests' targets
         run: |
           if [ "$BUILD_TARGETS" = all ]; then cmake --build build;
@@ -100,7 +104,23 @@ jobs:
       - name: Compiler cache statistics
         run: ccache --show-stats --verbose | head -20
       - name: Test
+        id: test
         run: ctest --test-dir build --output-on-failure -j 4 ${CTEST_NAMES:+-R "$CTEST_NAMES"}
+      - name: Record the tests still to pass (all of the selection when the build failed)
+        if: github.event_name == 'pull_request' && (success() || failure()) && hashFiles('ci-pending/names') != ''
+        run: |
+          case "${{ steps.test.outcome }}" in
+            success) : > ci-pending/names ;;
+            failure) if [ -f build/Testing/Temporary/LastTestsFailed.log ]; then cut -d: -f2- build/Testing/Temporary/LastTestsFailed.log > ci-pending/names; fi ;;
+          esac
+          echo "$PR_NUMBER $PR_HEAD" > ci-pending/run
+          echo "still to pass: $(wc -l < ci-pending/names | tr -d ' ')"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request' && (success() || failure()) && hashFiles('ci-pending/names') != ''
+        with:
+          name: ci-pending-linux
+          path: ci-pending/
+          retention-days: 30
 
   macos:
     needs: gate
@@ -115,8 +135,6 @@ jobs:
           fetch-depth: 0
       - name: Build tools and system libraries
         run: brew install ninja ccache zstd pkg-config
-      - name: System SQLite version (for the record; the build uses the pinned amalgamation)
-        run: /usr/bin/sqlite3 --version
       - name: Compiler cache
         uses: actions/cache@v4
         with:
@@ -132,12 +150,31 @@ jobs:
           key: deps-macos-${{ hashFiles('**/CMakeLists.txt', 'cmake/**') }}
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+      - name: The previous finished run of this pull request (its head and its unpassed tests)
+        if: github.event_name == 'pull_request'
+        run: bash .github/ci/previous-run.sh macos >> "$GITHUB_ENV"
       - name: Select the tests and their build targets
-        run: python3 tools/ci_select.py $SELECT_ARGS | tee -a "$GITHUB_ENV"
+        run: mkdir -p ci-pending && python3 tools/ci_select.py $SELECT_ARGS ${SINCE_ARGS:-} --write-selection ci-pending/names | tee -a "$GITHUB_ENV"
       - name: Build only the selected tests' targets
         run: |
           if [ "$BUILD_TARGETS" = all ]; then cmake --build build;
           elif [ -n "$BUILD_TARGETS" ]; then cmake --build build --target $BUILD_TARGETS;
           else echo "no target to build (script tests only)"; fi
       - name: Test
+        id: test
         run: ctest --test-dir build --output-on-failure -j 3 ${CTEST_NAMES:+-R "$CTEST_NAMES"}
+      - name: Record the tests still to pass (all of the selection when the build failed)
+        if: github.event_name == 'pull_request' && (success() || failure()) && hashFiles('ci-pending/names') != ''
+        run: |
+          case "${{ steps.test.outcome }}" in
+            success) : > ci-pending/names ;;
+            failure) if [ -f build/Testing/Temporary/LastTestsFailed.log ]; then cut -d: -f2- build/Testing/Temporary/LastTestsFailed.log > ci-pending/names; fi ;;
+          esac
+          echo "$PR_NUMBER $PR_HEAD" > ci-pending/run
+          echo "still to pass: $(wc -l < ci-pending/names | tr -d ' ')"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request' && (success() || failure()) && hashFiles('ci-pending/names') != ''
+        with:
+          name: ci-pending-macos
+          path: ci-pending/
+          retention-days: 30

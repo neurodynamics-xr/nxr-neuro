@@ -133,45 +133,74 @@ MatrixXcd iwtComplex(const tb::TimeFilterbank& b, const tb::Coefficients& W, std
     return tb::inverseComplex(b, combine(b, W, mode), n);
 }
 
-MatrixXcd wt(const tb::TimeFilterbank& b, int member, const MatrixXd& x, const VectorXd& at) {
-    requireSides(b, tb::Sides::Analytic, "wt");
-    if (member < 0 || member >= b.size()) throw std::invalid_argument("wt: no member " + std::to_string(member));
-    const i64 C = x.rows(), width = x.cols();
-    const std::size_t N = next_fast_len(static_cast<std::size_t>(width), true);
-    MatrixXd xp = MatrixXd::Zero(static_cast<Eigen::Index>(N), C);
-    xp.topRows(width) = x.transpose();
-    const MatrixXcd X = rfft(xp);                                                 // [N/2 + 1 x C]
-    // the member's bins on the window's grid, and the gains there (zero outside the member's support on the bank's grid)
+// ONE member's gains on the bins of a `transform`-sample grid at the bank's rate: the continuous design masked to the member's support (its interval in Hz on the bank's grid),
+// trimmed to the bins where the gain is above 1e-16 of its peak (a Meyer band's nominal support runs to Nyquist). lo > hi: the member has no bin there.
+struct MemberGain { i64 lo = 0, hi = -1; VectorXd g; };
+static MemberGain memberGain(const tb::TimeFilterbank& b, int member, i64 transform, const char* who) {
+    requireSides(b, tb::Sides::Analytic, who);
+    if (member < 0 || member >= b.size()) throw std::invalid_argument(std::string(who) + ": no member " + std::to_string(member));
+    if (transform < 2) throw std::invalid_argument(std::string(who) + ": the transform has " + std::to_string(transform) + " samples");
+    const i64 N = transform;
     const double df = b.fs / static_cast<double>(N), nf = static_cast<double>(N) / static_cast<double>(b.nfft);
     i64 lo = static_cast<i64>(std::ceil(static_cast<double>(b.support[static_cast<std::size_t>(member)].first) * nf - 1e-9));
     i64 hi = static_cast<i64>(std::floor(static_cast<double>(b.support[static_cast<std::size_t>(member)].second) * nf + 1e-9));
-    hi = std::min<i64>(hi, static_cast<i64>(N / 2)); if (hi < lo) lo = hi = std::min<i64>(lo, static_cast<i64>(N / 2));
-    VectorXd f = VectorXd::LinSpaced(static_cast<Eigen::Index>(hi - lo + 1), static_cast<double>(lo), static_cast<double>(hi)) * df;
-    VectorXd g = tb::gains(b, f).col(member);
-    // the bins where the gain is zero to rounding (below 1e-16 of its peak) add nothing: skip them (a Meyer band's nominal support runs to Nyquist)
+    hi = std::min<i64>(hi, N / 2); if (hi < lo) lo = hi = std::min<i64>(lo, N / 2);
+    const VectorXd f = VectorXd::LinSpaced(static_cast<Eigen::Index>(hi - lo + 1), static_cast<double>(lo), static_cast<double>(hi)) * df;
+    const VectorXd g = tb::gains(b, f).col(member);
     const double gcut = 1e-16 * g.cwiseAbs().maxCoeff();
     i64 k0 = 0, k1 = hi - lo; while (k0 <= k1 && std::abs(g(k0)) <= gcut) ++k0; while (k1 >= k0 && std::abs(g(k1)) <= gcut) --k1;
-    if (k1 < k0) return MatrixXcd::Zero(C, at.size());
-    g = VectorXd(g.segment(k0, k1 - k0 + 1)); lo += k0; hi = lo + (k1 - k0);
+    MemberGain m;
+    if (k1 < k0) return m;
+    m.lo = lo + k0; m.hi = lo + k1; m.g = g.segment(k0, k1 - k0 + 1);
+    return m;
+}
+
+// a(t_j) = (1/N) sum_b X_b g_b e^{2 pi i b t_j / N} over the member's bins; X [bins x C] holds bin `firstBin` first and every bin of the member
+static MatrixXcd evaluateMember(const MemberGain& m, const MatrixXcd& X, i64 firstBin, i64 N, const VectorXd& at) {
+    const i64 C = X.cols();
+    if (m.hi < m.lo) return MatrixXcd::Zero(C, at.size());
+    const i64 lo = m.lo, nb = m.hi - m.lo + 1;
     MatrixXcd out(C, at.size());
-    const i64 nb = hi - lo + 1;
     std::vector<cd> gp(static_cast<std::size_t>(nb));                                  // g_b e^{2 pi i b t / N} for the member's bins, per instant
     for (Eigen::Index j = 0; j < at.size(); ++j) {
         const double w = 2 * kPi * at(j) / static_cast<double>(N);
         cd ph = std::polar(1.0, w * static_cast<double>(lo)); const cd step = std::polar(1.0, w);
         for (i64 k = 0; k < nb; ++k) {
             if (k % 64 == 0) ph = std::polar(1.0, w * static_cast<double>(lo + k));        // re-seeded: the recurrence's error stays at rounding
-            gp[static_cast<std::size_t>(k)] = g(k) * ph;
+            gp[static_cast<std::size_t>(k)] = m.g(k) * ph;
             ph *= step;
         }
         for (i64 c = 0; c < C; ++c) {
-            const cd* col = X.data() + static_cast<std::size_t>(c) * static_cast<std::size_t>(X.rows()) + static_cast<std::size_t>(lo);
+            const cd* col = X.data() + static_cast<std::size_t>(c) * static_cast<std::size_t>(X.rows()) + static_cast<std::size_t>(lo - firstBin);
             double re = 0, im = 0;
             for (i64 k = 0; k < nb; ++k) { const double a = col[k].real(), b2 = col[k].imag(), pr = gp[static_cast<std::size_t>(k)].real(), pi = gp[static_cast<std::size_t>(k)].imag(); re += a * pr - b2 * pi; im += a * pi + b2 * pr; }
             out(c, j) = cd(re, im) / static_cast<double>(N);
         }
     }
     return out;
+}
+
+MatrixXcd wt(const tb::TimeFilterbank& b, int member, const MatrixXd& x, const VectorXd& at) {
+    const i64 C = x.rows(), width = x.cols();
+    const std::size_t N = next_fast_len(static_cast<std::size_t>(width), true);
+    const MemberGain m = memberGain(b, member, static_cast<i64>(N), "wt");
+    MatrixXd xp = MatrixXd::Zero(static_cast<Eigen::Index>(N), C);
+    xp.topRows(width) = x.transpose();
+    return evaluateMember(m, rfft(xp), 0, static_cast<i64>(N), at);                  // the window's whole one-sided spectrum [N/2 + 1 x C]
+}
+
+std::pair<std::int64_t, std::int64_t> memberBins(const tb::TimeFilterbank& b, int member, std::int64_t transform) {
+    const MemberGain m = memberGain(b, member, transform, "memberBins");
+    return {m.lo, m.hi};
+}
+
+MatrixXcd wtFromBins(const tb::TimeFilterbank& b, int member, const MatrixXcd& X, std::int64_t firstBin, std::int64_t transform, const VectorXd& at) {
+    const MemberGain m = memberGain(b, member, transform, "wtFromBins");
+    if (firstBin < 0 || firstBin + X.rows() - 1 > transform / 2) throw std::invalid_argument("wtFromBins: the bins [" + std::to_string(firstBin) + ", " + std::to_string(firstBin + X.rows()) + ") are not bins of a one-sided transform of " + std::to_string(transform) + " samples");
+    if (m.hi >= m.lo && (m.lo < firstBin || m.hi >= firstBin + X.rows()))
+        throw std::invalid_argument("wtFromBins: the member's gain reaches the bins [" + std::to_string(m.lo) + ", " + std::to_string(m.hi + 1) + ") of the " + std::to_string(transform) + "-sample transform, the bins given are [" +
+                                    std::to_string(firstBin) + ", " + std::to_string(firstBin + X.rows()) + ")");
+    return evaluateMember(m, X, firstBin, transform, at);
 }
 
 BlockTransform wtBlock(const tb::TimeFilterbank& bank, const Eigen::MatrixXd& block, std::size_t left, std::size_t own) {

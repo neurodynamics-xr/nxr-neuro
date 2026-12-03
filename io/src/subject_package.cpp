@@ -1,9 +1,11 @@
 #include "nxr/io/selection_store.h"
+#include "nxr/io/selection_measurement.h"
 #include "nxr/io/subject_package.h"
 
 #include <algorithm>
 #include <cctype>
 #include <functional>
+#include <memory>
 #include <map>
 #include <set>
 
@@ -11,6 +13,8 @@
 #include "nxr/io/hash.h"
 #include "nxr/io/small_file_store.h"
 #include "nxr/io/statistic.h"
+
+#include <sqlite3.h>
 
 namespace fs = std::filesystem;
 
@@ -21,7 +25,106 @@ namespace {
 const char* const kPackageTables =
     "CREATE TABLE IF NOT EXISTS anchor_row (table_name TEXT NOT NULL, row_id TEXT NOT NULL, from_subject_id TEXT NOT NULL, PRIMARY KEY (table_name, row_id)) STRICT;\n"
     "CREATE TABLE IF NOT EXISTS origin (table_name TEXT NOT NULL, row_id TEXT NOT NULL, source TEXT NOT NULL, licence TEXT NOT NULL, attribution TEXT NOT NULL,"
-    " redistributable INTEGER NOT NULL CHECK (redistributable IN (0, 1)), PRIMARY KEY (table_name, row_id)) STRICT;\n";
+    " redistributable INTEGER NOT NULL CHECK (redistributable IN (0, 1)), PRIMARY KEY (table_name, row_id)) STRICT;\n"
+    // the few measurements that name an array, found without reading the 10^5 that hold a value (what a node's delete asks: which arrays its rows name)
+    "CREATE INDEX IF NOT EXISTS selection_measurement_array_path ON selection_measurement (array_path, selection_id) WHERE array_path IS NOT NULL;\n"
+    // recovery at every open asks for the rows not complete: these hold only them (normally none), so it reads no table
+    "CREATE INDEX IF NOT EXISTS statistic_incomplete ON statistic (status) WHERE status <> 'complete';\n"
+    "CREATE INDEX IF NOT EXISTS manifold_incomplete ON manifold (status) WHERE status <> 'complete';\n"
+    "CREATE INDEX IF NOT EXISTS selection_incomplete ON selection (status) WHERE status <> 'complete';\n"
+    "CREATE INDEX IF NOT EXISTS field_incomplete ON field (status) WHERE status <> 'complete';\n"
+    "CREATE INDEX IF NOT EXISTS operator_incomplete ON operator (status) WHERE status <> 'complete';\n"
+    "CREATE INDEX IF NOT EXISTS subject_incomplete ON subject (status) WHERE status <> 'complete';\n"
+    // the output cache's lookup (producer_rows, Subject::cached): a node of the subject by its cache key's pipeline, the expression written as they write it
+    "CREATE INDEX IF NOT EXISTS field_cache_pipeline ON field (subject_id, (CASE WHEN json_valid(producer_json) THEN json_extract(producer_json, '$.cache.pipeline') END)) WHERE status = 'complete';\n"
+    "CREATE INDEX IF NOT EXISTS operator_cache_pipeline ON operator (subject_id, (CASE WHEN json_valid(producer_json) THEN json_extract(producer_json, '$.cache.pipeline') END)) WHERE status = 'complete';\n"
+    "CREATE INDEX IF NOT EXISTS manifold_cache_pipeline ON manifold (subject_id, (CASE WHEN json_valid(producer_json) THEN json_extract(producer_json, '$.cache.pipeline') END)) WHERE status = 'complete';\n"
+    "CREATE INDEX IF NOT EXISTS statistic_cache_pipeline ON statistic (subject_id, (CASE WHEN json_valid(producer_json) THEN json_extract(producer_json, '$.cache.pipeline') END)) WHERE status = 'complete';\n"
+    "CREATE INDEX IF NOT EXISTS selection_cache_pipeline ON selection (subject_id, (CASE WHEN json_valid(params_json) THEN json_extract(params_json, '$.cache.pipeline') END)) WHERE status = 'complete';\n";
+
+// WHICH STORE PATHS THE ROWS NAME, KEPT AS ROWS (path_ref): one row per (naming row, path), kept by triggers on every table whose rows name a
+// path, so no writer has to know about it, and a delete asks "is this path still named" by an indexed lookup instead of walking the subject
+// (named_paths.cpp). The namings are named_paths' exactly: a field's, operator's and manifold's path; a manifold's spectrum kinds; the geometry
+// positions and topology cells a manifold stands on (named by the manifold, so they stop being named when no manifold stands on them); a
+// selection's path, array path, a set's member labels and the arrays its parameters name; a measurement row's array. `folded` is the path as
+// overlaps() compares it (slashes trimmed, ASCII lower case: SQLite's lower() folds ASCII only).
+std::string json_text(const std::string& column, const std::string& at) {   // a string at a JSON path, never an error on a value that is not JSON
+  return "CASE WHEN json_valid(" + column + ") THEN CASE WHEN json_type(" + column + ", '" + at + "') = 'text' THEN json_extract(" + column + ", '" + at + "') END END";
+}
+// the namings of the manifolds whose id is in `ids` (a SELECT of ids), as rows to insert
+std::string manifold_refs(const std::string& ids) {
+  return "INSERT INTO path_ref (subject_id, folded, path, table_name, row_id) SELECT subject_id, lower(p), p, 'manifold', id FROM ("
+         "SELECT m.subject_id, m.id, trim(m.path, '/') AS p FROM manifold m WHERE m.id IN (" + ids + ") "
+         "UNION ALL SELECT m.subject_id, m.id, trim(" + json_text("m.producer_json", "$.spectrum.kinds") + ", '/') FROM manifold m WHERE m.id IN (" + ids + ") "
+         "UNION ALL SELECT m.subject_id, m.id, trim(g.positions_path, '/') FROM manifold m JOIN geometry g ON g.id = m.geometry_id WHERE m.id IN (" + ids + ") "
+         "UNION ALL SELECT m.subject_id, m.id, trim(c.path, '/') FROM manifold m JOIN topology_cell c ON c.topology_id = m.topology_id WHERE m.id IN (" + ids + ")"
+         ") WHERE p IS NOT NULL AND p <> '';";
+}
+std::string plain_refs(const std::string& table, const std::string& ids) {   // field, operator: the path
+  return "INSERT INTO path_ref (subject_id, folded, path, table_name, row_id) SELECT subject_id, lower(trim(path, '/')), trim(path, '/'), '" + table + "', id FROM " + table +
+         " WHERE id IN (" + ids + ") AND path IS NOT NULL AND trim(path, '/') <> '';";
+}
+std::string selection_refs(const std::string& ids) {
+  return "INSERT INTO path_ref (subject_id, folded, path, table_name, row_id) SELECT subject_id, lower(p), p, 'selection', id FROM ("
+         "SELECT subject_id, id, trim(path, '/') AS p FROM selection WHERE id IN (" + ids + ") "
+         "UNION ALL SELECT subject_id, id, trim(array_path, '/') FROM selection WHERE id IN (" + ids + ") "
+         "UNION ALL SELECT subject_id, id, trim(array_path || '.labels', '/') FROM selection WHERE id IN (" + ids + ") AND type = 'set' AND array_path IS NOT NULL "
+         "UNION ALL SELECT subject_id, id, trim(" + json_text("params_json", "$.weights") + ", '/') FROM selection WHERE id IN (" + ids + ") "
+         "UNION ALL SELECT subject_id, id, trim(" + json_text("params_json", "$.spans_path") + ", '/') FROM selection WHERE id IN (" + ids + ") "
+         "UNION ALL SELECT subject_id, id, trim(" + json_text("params_json", "$.atlas.node") + ", '/') FROM selection WHERE id IN (" + ids + ") "
+         "UNION ALL SELECT subject_id, id, trim(" + json_text("params_json", "$.atlas.areas") + ", '/') FROM selection WHERE id IN (" + ids + ")"
+         ") WHERE p IS NOT NULL AND p <> '';";
+}
+std::string measurement_refs(const std::string& rowids) {   // a measurement row is named by its rowid (the table has no id)
+  return "INSERT INTO path_ref (subject_id, folded, path, table_name, row_id) SELECT s.subject_id, lower(trim(m.array_path, '/')), trim(m.array_path, '/'), "
+         "'selection_measurement', CAST(m.rowid AS TEXT) FROM selection_measurement m JOIN selection s ON s.id = m.selection_id WHERE m.rowid IN (" + rowids + ") "
+         "AND m.array_path IS NOT NULL AND trim(m.array_path, '/') <> '';";
+}
+std::string forget(const std::string& table, const std::string& key) { return "DELETE FROM path_ref WHERE table_name = '" + table + "' AND row_id = " + key + ";"; }
+std::string forget_manifolds(const std::string& ids) { return "DELETE FROM path_ref WHERE table_name = 'manifold' AND row_id IN (" + ids + ");"; }
+
+std::string path_ref_sql() {
+  std::string s =
+      "CREATE TABLE IF NOT EXISTS path_ref (subject_id TEXT NOT NULL, folded TEXT NOT NULL, path TEXT NOT NULL, table_name TEXT NOT NULL, row_id TEXT NOT NULL) STRICT;\n"
+      "CREATE INDEX IF NOT EXISTS path_ref_folded ON path_ref (subject_id, folded);\n"
+      "CREATE INDEX IF NOT EXISTS path_ref_row ON path_ref (table_name, row_id);\n";
+  const auto trig = [&](const std::string& name, const std::string& when, const std::string& body) {
+    s += "CREATE TRIGGER IF NOT EXISTS path_ref_" + name + " " + when + " BEGIN " + body + " END;\n";
+  };
+  for (const std::string t : {"field", "operator"}) {
+    trig(t + "_ai", "AFTER INSERT ON " + t, plain_refs(t, "NEW.id"));
+    trig(t + "_au", "AFTER UPDATE ON " + t, forget(t, "OLD.id") + plain_refs(t, "NEW.id"));
+    trig(t + "_ad", "AFTER DELETE ON " + t, forget(t, "OLD.id"));
+  }
+  trig("manifold_ai", "AFTER INSERT ON manifold", manifold_refs("NEW.id"));
+  trig("manifold_au", "AFTER UPDATE ON manifold", forget("manifold", "OLD.id") + manifold_refs("NEW.id"));
+  trig("manifold_ad", "AFTER DELETE ON manifold", forget("manifold", "OLD.id"));
+  // what a manifold stands on, changed after it: the namings of the manifolds standing on it again
+  const std::string on_topology_new = "SELECT id FROM manifold WHERE topology_id = NEW.topology_id", on_topology_old = "SELECT id FROM manifold WHERE topology_id = OLD.topology_id";
+  trig("topology_cell_ai", "AFTER INSERT ON topology_cell", forget_manifolds(on_topology_new) + manifold_refs(on_topology_new));
+  trig("topology_cell_au", "AFTER UPDATE ON topology_cell", forget_manifolds(on_topology_old) + manifold_refs(on_topology_old) + forget_manifolds(on_topology_new) + manifold_refs(on_topology_new));
+  trig("topology_cell_ad", "AFTER DELETE ON topology_cell", forget_manifolds(on_topology_old) + manifold_refs(on_topology_old));
+  const std::string on_geometry = "SELECT id FROM manifold WHERE geometry_id = NEW.id";
+  trig("geometry_au", "AFTER UPDATE OF positions_path ON geometry", forget_manifolds(on_geometry) + manifold_refs(on_geometry));
+  trig("selection_ai", "AFTER INSERT ON selection", selection_refs("NEW.id"));
+  trig("selection_au", "AFTER UPDATE ON selection", forget("selection", "OLD.id") + selection_refs("NEW.id"));
+  trig("selection_ad", "AFTER DELETE ON selection", forget("selection", "OLD.id"));
+  trig("selection_measurement_ai", "AFTER INSERT ON selection_measurement WHEN NEW.array_path IS NOT NULL", measurement_refs("NEW.rowid"));
+  trig("selection_measurement_au", "AFTER UPDATE ON selection_measurement WHEN OLD.array_path IS NOT NULL OR NEW.array_path IS NOT NULL",
+       forget("selection_measurement", "CAST(OLD.rowid AS TEXT)") + measurement_refs("NEW.rowid"));
+  trig("selection_measurement_ad", "AFTER DELETE ON selection_measurement WHEN OLD.array_path IS NOT NULL", forget("selection_measurement", "CAST(OLD.rowid AS TEXT)"));
+  return s;
+}
+
+// The namings of every row, made once in a package written before path_ref (meta `path_refs_2026_11_30`); a package made now is stamped at creation
+void fill_path_refs(Database& db) {
+  db.tx([&] {
+    db.execute("DELETE FROM path_ref");
+    db.exec_script(plain_refs("field", "SELECT id FROM field") + plain_refs("operator", "SELECT id FROM operator") + manifold_refs("SELECT id FROM manifold") +
+                   selection_refs("SELECT id FROM selection") + measurement_refs("SELECT rowid FROM selection_measurement WHERE array_path IS NOT NULL"));
+    db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('path_refs_2026_11_30', ?)", {V(now_utc())});
+  });
+}
 
 constexpr const char* kRecordKey = "package_json";
 constexpr std::uint64_t kReadSlab = 8ULL << 20;   // a key is hashed in slabs of this many bytes, never held whole
@@ -30,7 +133,7 @@ Error value_error(const std::string& m) { return Error(code::invalid_argument, m
 
 // The tables whose rows are not the package's content: its own bookkeeping, and the outbox.
 bool is_content_table(const std::string& t) {
-  return t != "meta" && t != "sync_job" && t != "small_files" && t != "key_digest" && t.rfind("sqlite_", 0) != 0;
+  return t != "meta" && t != "sync_job" && t != "small_files" && t != "key_digest" && t != "path_ref" && t.rfind("sqlite_", 0) != 0;   // path_ref: derived, kept by triggers
 }
 
 std::vector<std::string> content_tables(const Database& db) {
@@ -305,7 +408,8 @@ std::string package_prefix(const Database& db) {
 
 Json PackageRecord::to_json() const {
   return Json{{"subject_id", subject_id}, {"name", name}, {"kind", kind}, {"schema_version", schema_version}, {"store_format", store_format},
-              {"template_reference", template_reference}, {"release", release}, {"description", description}, {"content_hash", content_hash}, {"hashed_utc", hashed_utc}};
+              {"template_reference", template_reference}, {"release", release}, {"description", description}, {"content_hash", content_hash}, {"hashed_utc", hashed_utc},
+              {"generation", generation}, {"hashed_generation", hashed_generation}};
 }
 PackageRecord PackageRecord::from_json(const Json& j) {
   PackageRecord r;
@@ -317,6 +421,7 @@ PackageRecord PackageRecord::from_json(const Json& j) {
   r.release = j.contains("release") ? j["release"] : Json(nullptr);
   r.description = j.contains("description") ? j["description"] : Json(nullptr);
   r.content_hash = str("content_hash"); r.hashed_utc = str("hashed_utc");
+  r.generation = j.value("generation", std::int64_t(0)); r.hashed_generation = j.value("hashed_generation", std::int64_t(0));   // a record from before both: 0, its hash current
   return r;
 }
 
@@ -330,7 +435,7 @@ void write_package_record(Database& db, const PackageRecord& record) {
   db.execute("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", {std::string(kRecordKey), jdump(record.to_json())});
 }
 
-void create_package_tables(Database& db) { db.exec_script(kPackageTables); }
+void create_package_tables(Database& db) { db.exec_script(std::string(kPackageTables) + path_ref_sql()); }
 
 namespace {
 // THE CONTENT HASH covers content only. A row is hashed by what it says and by what it points at, never by its id and never by when or by whom it was written:
@@ -468,14 +573,20 @@ std::string package_content_hash(const Database& db) {
   return h.hex();
 }
 
+namespace {
+const char* const kClosedSchemaKey = "package_schema_version_at_close";   // the schema cookie at the last close (meta is not content): an additive migration is a change
+std::int64_t schema_cookie(const Database& db) { return integer(*db.one("PRAGMA schema_version"), "schema_version"); }
+}  // namespace
+
 bool refresh_package_record(Database& db) {
   PackageRecord rec = read_package_record(db);
   const std::string now_hash = package_content_hash(db);
-  if (rec.content_hash == now_hash) return false;
+  const bool changed = rec.content_hash != now_hash;
   rec.content_hash = now_hash;
   rec.hashed_utc = now_utc();
+  rec.hashed_generation = rec.generation;
   write_package_record(db, rec);
-  return true;
+  return changed;
 }
 
 std::vector<std::string> list_all_keys(const Store& store, const std::string& prefix) {
@@ -553,7 +664,7 @@ VerifyReport SubjectPackage::verify() const {
   Database& db = *impl_->db;
   const std::string recorded_hash = record().content_hash;
   rep.content_hash = package_content_hash(db);
-  if (!recorded_hash.empty() && rep.content_hash != recorded_hash) rep.problems.push_back("the rows and digests hash to " + rep.content_hash + ", the record says " + recorded_hash);
+  if (record().hash_current() && rep.content_hash != recorded_hash) rep.problems.push_back("the rows and digests hash to " + rep.content_hash + ", the record says " + recorded_hash);
   rep.ok = rep.problems.empty();
   return rep;
 }
@@ -561,9 +672,33 @@ VerifyReport SubjectPackage::verify() const {
 // ══ a package, written ═══════════════════════════════════════════════════════════════════════════════════════════
 
 namespace {
-void before_close(DatasetWriter& w) {
-  if (w.db().read_only()) return;
-  refresh_package_record(w.db());
+// A WRITER'S CLOSE NEVER HASHES. It bumps the record's change count (`generation`, what the catalogue compares: PackageRecord::state) when the writer changed CONTENT: a row of
+// a table the content hash covers, or a key digest (the arrays' bytes), seen by SQLite's update hook on the writer's connection (every table here has a rowid; the
+// hook misses only the truncate optimisation, which no content table can take: their sync triggers disable it). Bookkeeping (jobs, sync jobs, meta, small files' own
+// table) is not content. An additive migration (the schema cookie of the last close changed) counts as a change. The content hash is computed only on request.
+bool counts_as_content(const char* table) {
+  const std::string t = table ? table : "";
+  return t == "key_digest" || (is_content_table(t) && t != "job" && t != "datastore");
+}
+void on_row_change(void* changed, int, const char*, const char* table, sqlite3_int64) { if (counts_as_content(table)) *static_cast<bool*>(changed) = true; }
+
+std::function<void(DatasetWriter&)> close_hook(const Database& opened) {
+  if (opened.read_only()) return [](DatasetWriter&) {};
+  auto changed = std::make_shared<bool>(false);
+  sqlite3_update_hook(static_cast<sqlite3*>(opened.handle()), &on_row_change, changed.get());
+  return [changed](DatasetWriter& w) {
+    Database& db = w.db();
+    sqlite3_update_hook(static_cast<sqlite3*>(db.handle()), nullptr, nullptr);
+    const std::string cookie = std::to_string(schema_cookie(db));
+    const auto seen = db.one("SELECT value FROM meta WHERE key = ?", {std::string(kClosedSchemaKey)});
+    const bool migrated = seen && text(*seen, "value") != cookie;
+    if (*changed || migrated) {
+      PackageRecord rec = read_package_record(db);
+      ++rec.generation;
+      write_package_record(db, rec);
+    }
+    if (!seen || migrated) db.execute("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", {std::string(kClosedSchemaKey), cookie});
+  };
 }
 }  // namespace
 
@@ -588,7 +723,7 @@ DatasetWriter create_package(const fs::path& folder_in, const std::string& subje
   try {
     db.emplace(Database::open(folder / kPackageDatabaseFile, true, opt.built_by.value_or("nxr-io")));
     db->execute("UPDATE meta SET value = ? WHERE key = 'store_format'", {std::string(kStoreFormat53)});
-    db->exec_script(kPackageTables);
+    db->exec_script(std::string(kPackageTables) + path_ref_sql());
     if (opt.subject.kind == "registration") allow_subject_kind(*db, "registration");
     const std::string now = now_utc();
     const std::string datastore_id = opt.datastore_id.value_or(uuid7());
@@ -599,6 +734,9 @@ DatasetWriter create_package(const fs::path& folder_in, const std::string& subje
       // the hint only: where the package was made (its own folder, so two packages never share a url); nothing reads it to find data
       db->insert("datastore", {{"id", datastore_id}, {"url", folder.string()}, {"driver", "file"}, {"name", folder.filename().string()}});
       db->insert("dataset", home);
+      // a package made now is written by today's rules: the one-time steps for packages written before them (open_package_writer) are never run on it
+      for (const char* step : {"package_rules_2026_11_29", "spans_as_arrays_2026_11_29", "path_refs_2026_11_30"})
+        db->execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", {V(step), V(now)});
     });
     ensure_band_dictionary(*db);   // the shared vocabulary a subject's rows name is copied into its package (section 2)
   } catch (...) {
@@ -607,8 +745,9 @@ DatasetWriter create_package(const fs::path& folder_in, const std::string& subje
   }
   Row dsrow = *db->read("dataset", text(home, "id"));
   const std::string prefix = opt.home_dataset + "/" + opt.subject.folder.value_or(subject_name + kPackageSuffix);
+  auto on_close = close_hook(*db);   // before the database is moved into the writer
   DatasetWriter w = DatasetWriter::over_package(std::move(*db), folder, std::move(dsrow), std::move(lock),
-                                                [&](Database& d) { return make_package_store(folder, d, prefix); }, before_close);
+                                                [&](Database& d) { return make_package_store(folder, d, prefix); }, std::move(on_close));
   try {
     SubjectOptions so = opt.subject;
     SubjectWriter sub = SubjectWriter::create(w, subject_name, so);
@@ -655,7 +794,7 @@ DatasetWriter open_package_writer(const fs::path& folder_in, const OpenOptions& 
     // a released package is frozen to a writer; a reader reads it
     if (!read_only && read_package_record(*db).release.is_object())
       throw Error(code::not_writable, folder.string() + ": a released package is frozen: a change is a new version (a new package)");
-    if (!read_only) db->exec_script(kPackageTables);   // a package made before a table of the package format existed gets it (a reader reads it as it is: origin_of answers none)
+    if (!read_only) db->exec_script(std::string(kPackageTables) + path_ref_sql());   // a package made before a table of the package format existed gets it (a reader reads it as it is: origin_of answers none)
   } catch (...) {
     db.reset();
     held.release();
@@ -673,12 +812,53 @@ DatasetWriter open_package_writer(const fs::path& folder_in, const OpenOptions& 
     held.release();
     throw;
   }
+  auto on_close = close_hook(*db);   // before the database is moved into the writer
   DatasetWriter w = DatasetWriter::over_package(std::move(*db), folder, std::move(home), std::move(held),
-                                                [&](Database& d) { return make_package_store(folder, d, prefix); }, before_close);
+                                                [&](Database& d) { return make_package_store(folder, d, prefix); }, std::move(on_close));
   if (do_recover) {
     try {
       recover(w.db(), w.node_store());
       drain(w.db(), w.node_store());
+      // ARRAY BYTES OUT OF SQLITE, VALUES AS ARRAYS, NO DEAD BOOKKEEPING: a package written before these rules is brought to them ONCE (meta
+      // `package_rules_2026_11_29`); every later open skips it and reads nothing for it
+      if (!w.db().one("SELECT 1 AS x FROM meta WHERE key = 'package_rules_2026_11_29'")) {
+        FolderStore files(folder);
+        SmallFileStore rows(files, w.db());
+        const bool moved_files = rows.rows_to_files() > 0;
+        // VALUES ARE ARRAYS: measurement rows written one a value before the rule become one array a measure
+        std::int64_t moved_rows = 0;
+        if (const auto s = w.db().one("SELECT name FROM subject LIMIT 1")) {
+          SubjectWriter sub = SubjectWriter::open(w, text(*s, "name"));
+          moved_rows = selection::member_rows_to_arrays(sub);
+        }
+        // an axis's ordinal values (0 .. size-1) are left out of a statistic's row: an old package's are dropped
+        bool stripped = false;
+        for (const auto& r : w.db().all("SELECT id, axes_json FROM statistic WHERE length(axes_json) > 1000")) {
+          const Json a = Json::parse(text(r, "axes_json"), nullptr, false);
+          if (a.is_discarded()) continue;
+          const std::string now = without_ordinal_values(a).dump();
+          if (now != a.dump()) { w.db().execute("UPDATE statistic SET axes_json = ? WHERE id = ?", {V(now), r.at("id")}); stripped = true; }
+        }
+        // finished sync jobs are never read: an old package's are deleted (a failed one keeps its error)
+        const std::string done = "done_utc IS NOT NULL AND (error IS NULL OR error = 'row gone before sync')";   // the second was never a failure: the row went first
+        const bool had_done = w.db().one("SELECT 1 AS x FROM sync_job WHERE " + done + " LIMIT 1").has_value();
+        if (had_done) w.db().execute("DELETE FROM sync_job WHERE " + done);
+        w.db().execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('package_rules_2026_11_29', ?)", {V(now_utc())});
+        if (moved_files || moved_rows > 0 || had_done || stripped) w.db().execute("VACUUM");
+      }
+      // A SPANS SET'S MEMBERS ARE ONE ARRAY (2026-11-29): a package written before keeps one selection_span row a member; its sets become arrays ONCE (meta `spans_as_arrays_2026_11_29`)
+      if (!w.db().one("SELECT 1 AS x FROM meta WHERE key = 'spans_as_arrays_2026_11_29'")) {
+        std::int64_t moved = 0;
+        if (w.db().one("SELECT 1 AS x FROM selection_span LIMIT 1"))
+          if (const auto s = w.db().one("SELECT name FROM subject LIMIT 1")) {
+            SubjectWriter sub = SubjectWriter::open(w, text(*s, "name"));
+            moved = selection::span_rows_to_arrays(sub);
+          }
+        w.db().execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('spans_as_arrays_2026_11_29', ?)", {V(now_utc())});
+        if (moved > 0) w.db().execute("VACUUM");
+      }
+      // THE PATHS THE ROWS NAME AS ROWS (path_ref, kept by triggers from now on): a package written before gets them once
+      if (!w.db().one("SELECT 1 AS x FROM meta WHERE key = 'path_refs_2026_11_30'")) fill_path_refs(w.db());
     } catch (...) {
       try { w.close(); } catch (...) {}
       throw;
@@ -743,7 +923,8 @@ std::string column_list(const std::vector<std::string>& cols) {
   return s;
 }
 bool is_bookkeeping(const std::string& t) {
-  return t == "meta" || t == "sync_job" || t == "small_files" || t == "key_digest" || t == "anchor_row" || t == "origin" || t == "variable_dictionary" || t == "subject_variable" || t.rfind("sqlite_", 0) == 0;
+  return t == "meta" || t == "sync_job" || t == "small_files" || t == "key_digest" || t == "path_ref" || t == "anchor_row" || t == "origin" || t == "variable_dictionary" || t == "subject_variable" ||
+         t.rfind("sqlite_", 0) == 0;
 }
 std::vector<std::string> tables_in(const Database& db, const std::string& schema) {
   std::vector<std::string> out;
@@ -851,32 +1032,38 @@ bool allow_subject_kind(Database& db, const std::string& kind) {
 
 // ══ ids ══════════════════════════════════════════════════════════════════════════════════════════════════════════
 
+std::vector<PackageRowId> package_row_ids(const Database& db) {
+  std::vector<PackageRowId> out;
+  std::set<std::pair<std::string, std::string>> anchors;
+  for (const auto& a : db.all("SELECT table_name, row_id FROM anchor_row")) anchors.insert({text(a, "table_name"), text(a, "row_id")});
+  for (const auto& table : content_tables(db)) {
+    if (table == "dataset" || table == "datastore" || table == "anchor_row") continue;
+    const auto info = db.all("SELECT name, pk FROM pragma_table_info(?)", {table});
+    bool by_id = false;
+    int pk_count = 0;
+    for (const auto& c : info) { if (integer(c, "pk") > 0) ++pk_count; if (text(c, "name") == "id" && integer(c, "pk") == 1) by_id = true; }
+    if (!by_id || pk_count != 1) continue;
+    std::vector<std::pair<std::string, std::string>> keys;   // (id, shared key)
+    if (table == "dictionary") keys = selection::dictionary_keys(db);
+    else for (const auto& r : db.all("SELECT id FROM \"" + table + "\"")) keys.emplace_back(text(r, "id"), "");
+    for (auto& [id, shared] : keys)
+      if (!anchors.count({table, id})) out.push_back({table, std::move(id), std::move(shared)});
+  }
+  return out;
+}
+
 std::vector<IdClash> find_id_clashes(const std::vector<fs::path>& packages) {
   std::vector<IdClash> out;
   struct Owner { std::size_t package; std::string shared_key; };   // shared_key: for a shared vocabulary row, its (scope, name)
   std::map<std::pair<std::string, std::string>, Owner> owner;      // (table, id) -> the package that holds it first
   for (std::size_t i = 0; i < packages.size(); ++i) {
     SubjectPackage p = SubjectPackage::open(packages[i]);
-    const Database& db = p.db();
-    std::set<std::pair<std::string, std::string>> anchors;
-    for (const auto& a : db.all("SELECT table_name, row_id FROM anchor_row")) anchors.insert({text(a, "table_name"), text(a, "row_id")});
-    for (const auto& table : content_tables(db)) {
-      if (table == "dataset" || table == "datastore" || table == "anchor_row") continue;
-      const auto info = db.all("SELECT name, pk FROM pragma_table_info(?)", {table});
-      bool by_id = false;
-      int pk_count = 0;
-      for (const auto& c : info) { if (integer(c, "pk") > 0) ++pk_count; if (text(c, "name") == "id" && integer(c, "pk") == 1) by_id = true; }
-      if (!by_id || pk_count != 1) continue;
-      const bool vocabulary = table == "dictionary";
-      std::vector<std::pair<std::string, std::string>> keys;   // (id, shared key)
-      if (vocabulary) keys = selection::dictionary_keys(db);
-      else for (const auto& r : db.all("SELECT id FROM \"" + table + "\"")) keys.emplace_back(text(r, "id"), "");
-      for (const auto& [id, shared] : keys) {
-        if (anchors.count({table, id})) continue;
-        const auto [it, fresh] = owner.insert({{table, id}, Owner{i, shared}});
-        // a shared vocabulary row copied unchanged into several packages (a split dataset's) is one row under one key
-        if (!fresh && it->second.package != i && !(vocabulary && !shared.empty() && it->second.shared_key == shared)) out.push_back({table, id, packages[it->second.package], packages[i]});
-      }
+    for (const auto& r : package_row_ids(p.db())) {
+      const bool vocabulary = r.table == "dictionary";
+      const auto [it, fresh] = owner.insert({{r.table, r.id}, Owner{i, r.shared_key}});
+      // a shared vocabulary row copied unchanged into several packages (a split dataset's) is one row under one key
+      if (!fresh && it->second.package != i && !(vocabulary && !r.shared_key.empty() && it->second.shared_key == r.shared_key))
+        out.push_back({r.table, r.id, packages[it->second.package], packages[i]});
     }
   }
   return out;

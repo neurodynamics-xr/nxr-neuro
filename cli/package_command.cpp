@@ -3,7 +3,7 @@
 // dataset_index,migrate,templates}.h: it parses and prints; every choice of data is named on the command line.
 //
 //   package create  --package P --name S --home-dataset N [--kind subject|template]
-//   package verify  --package P
+//   package verify  --package P [--rehash]
 //   package show    --package P
 //   package register --dataset D (--package P ... | --scan) --registered-by WHO [--replace] [--renumber-vocabulary]
 //   package status  --dataset D
@@ -12,6 +12,7 @@
 //   package participants-import --dataset D --tsv TSV [--sidecar JSON]    package participants-export --dataset D --tsv TSV [--sidecar JSON]
 //   package split   --dataset D --registered-by WHO [--dry-run]            package join --dataset D
 //   package migrate-selections --dataset D [--dry-run]                     package migrate-measurements --dataset D [--dry-run] [--remove-statistics]
+//   package migrate-frame (--package P | --dataset D --subject S) --rotation R [--to scs] [--system NAME ...] [--manifold NAME ...] [--dry-run]
 //   package migrate-eigensolve --dataset D --subject S [--name STEM]      package migrate-glue --dataset D --subject S [--name GLUED] [--hemispheres L] [--left E] [--right E]
 //   package release --package P --name N --template-version V --released-by WHO --into DIR    package release-redistributable --package P --into DIR --released-by WHO
 //   package templates [--templates DIR ...]
@@ -23,6 +24,8 @@
 #include "cli.h"
 #include "nxr/io/catalogue.h"
 #include "nxr/io/migrate.h"
+#include "nxr/io/migrate_frame.h"
+#include "nxr/io/subject_package.h"
 #ifdef NXR_NEURO_WITH_PIPELINES
 #include "nxr/pipelines/face.h"
 #include "nxr/pipelines/eigen_migrate.h"
@@ -43,8 +46,8 @@ int package_main(const std::vector<std::string>& argv) {
     emit(Json{{"stage", "result"}, {"package", r.result["package"]}, {"subject_id", r.result["subject_id"]}});   // two result lines, as it always printed
     emit(Json{{"stage", "result"}, {"content_hash", r.result["content_hash"]}});
   } else if (action == "verify") {
-    const Args a = parse(prog, rest, {"--package"}, {}, {"--package"});
-    const task::CommandResult r = task::verify_package({a.get("--package")});
+    const Args a = parse(prog, rest, {"--package"}, {"--rehash"}, {"--package"});
+    const task::CommandResult r = task::verify_package({a.get("--package"), a.flag.count("--rehash") > 0});
     emit_result(r.result);
     return r.result["ok"].get<bool>() ? 0 : 1;
   } else if (action == "copy-nodes") {
@@ -112,6 +115,18 @@ int package_main(const std::vector<std::string>& argv) {
     // THE MEASUREMENTS' STORAGE (schema 53, io/migrate.h): one table for a value over a selection's members. Subject by subject, resumable, verified; the old statistics are KEPT unless the explicit second step is asked.
     const Args a = parse(prog, rest, {"--dataset"}, {"--dry-run", "--remove-statistics"}, {"--dataset"});
     emit_result(task::migrate_measurements({a.get("--dataset"), a.flag.count("--dry-run") > 0, a.flag.count("--remove-statistics") > 0}, progress()).result);
+  } else if (action == "migrate-frame") {
+    // POSITIONS AND VECTOR VALUES TURNED IN PLACE by a fixed rotation (io/migrate_frame.h): nothing resampled, nothing solved; a package alone (--package) or a dataset's subject
+    const Args a = parse(prog, rest, {"--dataset", "--subject", "--package", "--rotation", "--to", "--description"}, {"--dry-run"}, {"--rotation"}, 0, {"--system", "--manifold"});
+    FrameTurn t;
+    t.rotation = parse_rotation(a.get("--rotation"));
+    t.to = a.maybe("--to").value_or("scs");
+    t.systems = values_of(a, "--system");
+    t.manifolds = values_of(a, "--manifold");
+    t.description = a.maybe("--description").value_or("");
+    t.by = stamp();
+    t.dry_run = a.flag.count("--dry-run") > 0;
+    emit_result(call(prog, [&] { return migrate_frame_at(a.maybe("--package"), a.maybe("--dataset"), a.maybe("--subject"), t, [](const Json& j) { emit(j); }); }));
   } else if (action == "migrate-eigensolve") {
 #ifdef NXR_NEURO_WITH_PIPELINES
     // THE HODGE-DIRAC EIGENSOLVE in the four classes (pipelines/eigen_migrate.h): a stored solve of the earlier form converted in place, no solve, idempotent
