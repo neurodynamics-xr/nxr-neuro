@@ -34,6 +34,9 @@ struct Glued {
   std::array<std::int64_t, 2> corridorFaces{};   // per hemisphere (the surface's pieces in order): the cortex faces removed by the corridors joining a wall's pieces' rims
 };
 Glued glueMesh(const std::vector<double>& P, const std::vector<std::int32_t>& F, const std::vector<std::uint8_t>& wall);
+// the medial wall with the cortex it encloses (a cortex vertex or patch no cortex-cortex edge joins to its hemisphere's largest piece), each listed per hemisphere
+std::vector<std::uint8_t> absorbEnclosedCortex(const std::vector<std::int32_t>& F, const std::vector<std::uint8_t>& wall, std::size_t n,
+                                               std::array<std::vector<std::int32_t>, 2>& absorbed);
 
 struct Sources { int k = 3; std::vector<std::int32_t> idx; std::vector<float> w; };   // [total x k]; idx −1: no source
 Sources sourcesOf(const std::vector<double>& P, const Glued& g);

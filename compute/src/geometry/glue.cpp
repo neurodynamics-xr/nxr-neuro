@@ -363,6 +363,32 @@ std::string notSphere(const std::vector<I>& F, std::size_t n) {
 }
 }  // namespace
 
+// CORTEX ENCLOSED BY THE WALL (`islands: absorb`): a cortex vertex, or a patch of them, that no edge between two cortex vertices joins to its hemisphere's
+// largest such piece is surrounded by the medial wall (atlas label noise at the wall); it joins the wall, so the exact cut below has one hole per hemisphere.
+// A pinch (a cortex vertex reached along ONE cortex edge) is joined by that edge and stays cortex, as before. Returns the wall with them; `absorbed` lists
+// them per hemisphere (the surface's two pieces in order), ascending. A wall needing none is returned unchanged.
+std::vector<std::uint8_t> absorbEnclosedCortex(const std::vector<I>& F, const std::vector<std::uint8_t>& wall, std::size_t n, std::array<std::vector<I>, 2>& absorbed) {
+  if (wall.size() != n) fail("glue: the medial-wall mask has " + std::to_string(wall.size()) + " entries for " + std::to_string(n) + " vertices");
+  const std::vector<I> piece = labels(n, F, nullptr);                          // the two hemispheres
+  std::vector<I> roots; { std::unordered_set<I> seen; for (I l : piece) if (seen.insert(l).second) roots.push_back(l); }
+  if (roots.size() != 2) fail("glue: the surface has " + std::to_string(roots.size()) + " pieces, not two");
+  std::vector<std::uint8_t> cortex(n, 0);
+  for (std::size_t i = 0; i < n; ++i) cortex[i] = wall[i] ? 0 : 1;
+  const std::vector<I> comp = labels(n, F, &cortex);                           // cortex joined along cortex-cortex edges (labels walks a face's edges among `on`)
+  std::vector<std::uint8_t> out = wall;
+  for (int q = 0; q < 2; ++q) {
+    absorbed[static_cast<size_t>(q)].clear();
+    std::unordered_map<I, std::size_t> size;
+    for (std::size_t i = 0; i < n; ++i) if (cortex[i] && piece[i] == roots[static_cast<size_t>(q)]) ++size[comp[i]];
+    I keepRoot = -1; std::size_t most = 0;
+    for (std::size_t i = 0; i < n; ++i)                                         // the largest (a tie: the first seen, by vertex)
+      if (cortex[i] && piece[i] == roots[static_cast<size_t>(q)] && size[comp[i]] > most) { most = size[comp[i]]; keepRoot = comp[i]; }
+    for (std::size_t i = 0; i < n; ++i)
+      if (cortex[i] && piece[i] == roots[static_cast<size_t>(q)] && comp[i] != keepRoot) { out[i] = 1; absorbed[static_cast<size_t>(q)].push_back(static_cast<I>(i)); }
+  }
+  return out;
+}
+
 Glued glueMesh(const std::vector<double>& P, const std::vector<I>& F, const std::vector<std::uint8_t>& wall) {
   const std::size_t n = P.size() / 3;
   const std::vector<I> lab = labels(n, F, nullptr);

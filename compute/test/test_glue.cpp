@@ -138,6 +138,36 @@ int main() {
     std::cout << "  a cortex vertex enclosed by the wall: " << lone.substr(0, 240) << "\n  an island of cortex in the wall: " << island.substr(0, 240) << "\n";
     EXPECT(lone.find("1 cortex vertices enclosed by the wall") != std::string::npos, "a cortex vertex enclosed by the wall: refused, naming it");
     EXPECT(island.find("cortex enclosed by the wall: 2 rim walks") != std::string::npos, "an island of cortex in the wall: refused, naming the rim walks");
+    // `islands: absorb` (the glue step's default, 2026-12-02: one cortex vertex or an island enclosed by the wall, atlas noise, refused four real subjects):
+    // absorbEnclosedCortex adds exactly that cortex to the wall, and the glue then succeeds (a sphere, checked inside glueMesh); a pinch absorbs nothing
+    {
+      std::size_t loneDone = 0, islandDone = 0;
+      for (std::size_t v = 0; v < n && (!loneDone || !islandDone); ++v) {
+        if (!lastW[v] || !allWallAround(v)) continue;
+        if (!loneDone) {
+          std::vector<std::uint8_t> wall = lastW; wall[v] = 0;
+          std::array<std::vector<std::int32_t>, 2> absorbed;
+          const std::vector<std::uint8_t> fixed = nxr::geometry::glue::absorbEnclosedCortex(lastF, wall, n, absorbed);
+          EXPECT(absorbed[0].size() + absorbed[1].size() == 1 && fixed == lastW, "absorb: the one enclosed cortex vertex joins the wall, nothing else changes");
+          bool glued = true; try { nxr::geometry::glue::glueMesh(lastP, lastF, fixed); } catch (const std::runtime_error&) { glued = false; }
+          EXPECT(glued, "absorb: the lone enclosed vertex absorbed, the surface glues");
+          loneDone = 1;
+        }
+        if (!islandDone && std::all_of(neighbours[v].begin(), neighbours[v].end(), [&](std::int32_t x) { return allWallAround(static_cast<size_t>(x)); })) {
+          std::vector<std::uint8_t> wall = lastW; wall[v] = 0; for (std::int32_t x : neighbours[v]) wall[static_cast<size_t>(x)] = 0;
+          std::array<std::vector<std::int32_t>, 2> absorbed;
+          const std::vector<std::uint8_t> fixed = nxr::geometry::glue::absorbEnclosedCortex(lastF, wall, n, absorbed);
+          EXPECT(absorbed[0].size() + absorbed[1].size() == neighbours[v].size() + 1 && fixed == lastW, "absorb: the island (a vertex and its neighbours) joins the wall, nothing else");
+          bool glued = true; try { nxr::geometry::glue::glueMesh(lastP, lastF, fixed); } catch (const std::runtime_error&) { glued = false; }
+          EXPECT(glued, "absorb: the island absorbed, the surface glues");
+          islandDone = 1;
+        }
+      }
+      EXPECT(loneDone && islandDone, "absorb: both cases were built");
+      std::array<std::vector<std::int32_t>, 2> none;
+      EXPECT(nxr::geometry::glue::absorbEnclosedCortex(lastF, lastW, n, none) == lastW && none[0].empty() && none[1].empty(), "absorb: a wall enclosing no cortex is unchanged");
+      std::cout << "  absorb: the lone vertex and the island join the wall and the surface glues; a clean wall is unchanged\n";
+    }
     // a wall in TWO PIECES of several vertices each: the cap, and in each hemisphere a second patch (a cortex vertex far from the cap and its neighbours) -> one hole a hemisphere, a sphere
     std::vector<std::uint8_t> twoPieces = lastW;
     std::vector<std::uint8_t> nearWall(n, 0);

@@ -36,10 +36,11 @@ parameters:
   left: {default: "Cortex L", meaning: "the labelling's entry that is the left hemisphere (default: Brainstorm's name)", unit: "-"}
   right: {default: "Cortex R", meaning: "the labelling's entry that is the right hemisphere (default: Brainstorm's name)", unit: "-"}
   name: {default: "{surface}_glued", meaning: "the glued surface's name", unit: "-"}
+  islands: {default: absorb, meaning: "cortex the medial wall encloses (a vertex or patch no cortex edge joins to its hemisphere's main cortex: atlas noise at the wall): absorb (joins the wall before the exact cut; listed in the glue record) | refuse", unit: "-"}
 
 steps:
   before:
-    - {step: geometry.glue, in: {surface: surface, hemispheres: hemispheres}, with: {left: $left, right: $right}, out: [glued, labels]}
+    - {step: geometry.glue, in: {surface: surface, hemispheres: hemispheres}, with: {left: $left, right: $right, islands: $islands}, out: [glued, labels]}
 
 outputs:
   glued:  {kind: manifold, type: surface, name: $name, derived_from: surface.manifold.0}
