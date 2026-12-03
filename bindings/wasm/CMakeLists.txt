@@ -20,7 +20,7 @@ if(NOT EMSCRIPTEN)
     return()
 endif()
 
-add_executable(nxr_compute_wasm src/nxr_compute_wasm.cpp src/selection.cpp)
+add_executable(nxr_compute_wasm src/nxr_compute_wasm.cpp src/selection.cpp src/levels.cpp)
 set_target_properties(nxr_compute_wasm PROPERTIES
     OUTPUT_NAME nxr_compute
     SUFFIX ".js"        # Emscripten executable → .js + .wasm pair
