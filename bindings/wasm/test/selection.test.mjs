@@ -199,7 +199,7 @@ test('a level of a surface: a vertex partition of an octahedron, its navigation 
   assert.equal(level.d0.cols, 2)
   assert.deepEqual(numbers(level.cellOf), cellOf)
   assert.deepEqual(nxr['select.neighbours'](level, 0), [1])
-  assert.ok(Math.abs(nxr['select.area'](level, 0) + nxr['select.area'](level, 1) - 4 * Math.PI * 0 - (star0.reduce((a, b) => a + b, 0))) < 1e-9)   // the cells' areas add to the vertices'
+  assert.ok(Math.abs(nxr['select.area'](level, 0) + nxr['select.area'](level, 1) - star0.reduce((a, b) => a + b, 0)) < 1e-9)   // the cells' areas add up to the vertices'
   const laplacian = nxr['select.laplacian'](level)
   assert.equal(laplacian.rows, 2)
   assert.equal(laplacian.cols, 2)
