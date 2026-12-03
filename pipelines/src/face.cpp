@@ -727,24 +727,15 @@ void collect_keys(const Store& store, const std::string& key, const std::string&
   for (const auto& k : store.list(key).prefixes) collect_keys(store, join_key(key, k), name.empty() ? k : name + "/" + k, out);
 }
 
-std::string size_text(double bytes) {
-  char t[64];
-  if (bytes >= 1e9) std::snprintf(t, sizeof t, "%.0f bytes (%.2f GB)", bytes, bytes / 1e9);
-  else if (bytes >= 1e6) std::snprintf(t, sizeof t, "%.0f bytes (%.1f MB)", bytes, bytes / 1e6);
-  else std::snprintf(t, sizeof t, "%.0f bytes", bytes);
-  return t;
-}
 std::string dims_text(const std::vector<std::int64_t>& shape) {
   std::string t;
   for (const auto d : shape) t += (t.empty() ? "" : " x ") + std::to_string(d);
   return "[" + t + "]";
 }
 
-// THE PART OF A NODE A READ GIVES, AND ITS BUDGET: `region` is [start, stop) per leading axis of each array (a stop past an array's extent is cut to it); before any array is read, the
-// bytes of every array the read gives are added up, and a read above `budget` is refused, naming its size and the region that would fit. `regions` records what each array read.
+// THE PART OF A NODE A READ GIVES: `region` is [start, stop) per leading axis of each array (a stop past an array's extent is cut to it). `regions` records what each array read.
 struct Window {
   std::vector<std::array<std::int64_t, 2>> region;
-  double budget = 1e9;
   std::string node;
   Json regions = Json::object();
 
@@ -770,44 +761,20 @@ struct Window {
     for (std::size_t d = 0; d < lo.size(); ++d) r.push_back(Json::array({lo[d], hi[d]}));
     regions[name] = r;
   }
-  // refused when `bytes` (the read's arrays, `what` each) is above the budget; `row_bytes`: the bytes of one index of the first axis of the largest array (for the region suggested)
-  void need(double bytes, const std::string& what, double row_bytes, bool regions_apply = true) const {
-    if (bytes <= budget) return;
-    std::string msg = "'" + node + "' as asked is " + size_text(bytes) + " (" + what + "), above the read's budget of " + size_text(budget) + ": nothing was read; ";
-    if (regions_apply && row_bytes > 0) {
-      const auto fit = static_cast<std::int64_t>(std::floor(budget / row_bytes));
-      msg += "read a part with --region START:STOP (along the first axis, e.g. --region 0:" + std::to_string(std::max<std::int64_t>(fit, 1)) + "), or raise --budget";
-    } else {
-      msg += "raise --budget";
-    }
-    throw task::Refused(msg);
-  }
 };
 
-// The arrays at `keys`, each read over the window's region, after their total size is checked against its budget (nothing is read when it is above)
+// The arrays at `keys`, each read over the window's region
 void read_keys(const Store& store, const std::vector<std::pair<std::string, std::string>>& keys, Window& w, std::vector<StoredArray>& out) {
   struct Part { const ArrayReader* a; std::string name; std::vector<std::int64_t> lo, hi; };
   std::vector<ArrayReader> readers;
   readers.reserve(keys.size());
   for (const auto& k : keys) readers.push_back(ArrayReader::open(store, k.first));
   std::vector<Part> parts;
-  double total = 0, row = 0, largest = -1;
-  std::string what;
   for (std::size_t i = 0; i < keys.size(); ++i) {
     const ArrayReader& a = readers[i];
     auto [lo, hi] = w.part(keys[i].second, a.shape());
-    double n = static_cast<double>(a.itemsize());
-    for (std::size_t d = 0; d < lo.size(); ++d) n *= static_cast<double>(hi[d] - lo[d]);
-    total += n;
-    what += (what.empty() ? "" : ", ") + (keys[i].second.empty() ? std::string("values") : keys[i].second) + " " + dims_text(a.shape()) + " " + dtype_to_string(a.dtype());
-    if (n > largest) {
-      largest = n;
-      row = static_cast<double>(a.itemsize());
-      for (std::size_t d = 1; d < a.shape().size(); ++d) row *= static_cast<double>(a.shape()[d]);
-    }
     parts.push_back(Part{&a, keys[i].second, lo, hi});
   }
-  w.need(total, what, row);
   for (const Part& p : parts) {
     StoredArray s;
     s.name = p.name;
@@ -821,10 +788,8 @@ void read_keys(const Store& store, const std::vector<std::pair<std::string, std:
   }
 }
 
-// An array the read made (a selection's spans, a labelling's codes, a measurement table): the window's region of it along its one axis, then the budget
+// An array the read made (a selection's spans, a labelling's codes, a measurement table): the window's region of it along its one axis
 void window_made(std::vector<StoredArray>& arrays, Window& w) {
-  double total = 0;
-  std::string what;
   for (auto& a : arrays) {
     auto [lo, hi] = w.part(a.name, a.shape);
     if (!w.region.empty() && a.shape.size() == 1) {
@@ -836,10 +801,7 @@ void window_made(std::vector<StoredArray>& arrays, Window& w) {
     } else if (!w.region.empty()) {
       throw task::Refused("--region: '" + w.node + "' " + a.name + " is " + dims_text(a.shape) + ", read whole");
     }
-    total += static_cast<double>(a.bytes.size());
-    what += (what.empty() ? "" : ", ") + a.name + " " + dims_text(a.shape) + " " + a.dtype;
   }
-  w.need(total, what, 0, false);
 }
 
 StoredArray doubles(const std::string& name, const std::vector<double>& v) {
@@ -871,10 +833,8 @@ Json dictionary_json(const std::vector<task::DictionaryLevel>& levels) {
 Window window_of(const ReadRequest& rq, const std::string& node) {
   Window w;
   w.region = rq.region;
-  w.budget = rq.budget;
   w.node = node;
   w.check_region();
-  if (!(w.budget > 0)) throw task::Refused("--budget is the bytes a read may hold, above 0");
   return w;
 }
 
@@ -924,16 +884,6 @@ Stored read_series(SubjectWriter& sub, const task::Subject& ts, const task::Node
     return out;
   }
   const bool single = dtype == "float32";
-  {   // the budget, before the array is made: the samples asked of the rows asked
-    const double bytes = static_cast<double>(rows) * static_cast<double>(width) * static_cast<double>(comps) * (single ? 4.0 : 8.0);
-    if (bytes > rq.budget) {
-      const double per_second = static_cast<double>(rows) * static_cast<double>(comps) * (single ? 4.0 : 8.0) * v.rate;
-      char fit[64];
-      std::snprintf(fit, sizeof fit, "%.3g", per_second > 0 ? rq.budget / per_second : 0.0);
-      throw task::Refused("'" + n.name + "' as asked is " + size_text(bytes) + " (" + std::to_string(rows) + " rows x " + std::to_string(width) + " samples, " + dtype + "), above the read's budget of " +
-                          size_text(rq.budget) + ": nothing was read; read a shorter time range (at most " + fit + " s of these rows), fewer --rows, or raise --budget");
-    }
-  }
   StoredArray a;
   a.name = "values";
   a.dtype = dtype;
@@ -1270,7 +1220,6 @@ CommandResult read_class(const std::string& cls, const ReadNodeRequest& r) {
   ReadRequest rq;
   rq.cls = cls;
   rq.region = r.region;
-  rq.budget = r.budget;
   const bool series = r.from || r.to || r.all || !r.rows.empty() || r.projectors != "active" || r.shape_only || r.projection_only;
   if (cls == "field") {
     rq.from = r.from;

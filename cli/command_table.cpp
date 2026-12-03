@@ -323,11 +323,6 @@ R"TBL(--recipe	NAME	Name of the recipe (the recorded set of choices) the measure
 --region@read operator	START:STOP,...	A part of the operator: [START, STOP) along each leading axis of each array the read gives (a STOP past an array's extent is cut to it; the result's regions say what each array read). A sparse operator is read whole.	the whole operator	-
 --region@read selection	START:STOP,...	A part of the selection: [START, STOP) along each leading axis of each array the read gives (a STOP past an array's extent is cut to it; the result's regions say what each array read).	the whole selection	-
 --region@read manifold	START:STOP,...	A part of the manifold: [START, STOP) along each leading axis of each array the read gives (a STOP past an array's extent is cut to it; the result's regions say what each array read).	the whole manifold	-
---budget@read field	BYTES	The most bytes a read may hold: a read whose arrays would hold more is refused before any is read, naming its size and the --region (or, for a time-resolved field, the time range) that fits.	1e9 (1 GB)	bytes
---budget@read statistic	BYTES	The most bytes a read may hold: a read whose arrays would hold more is refused before any is read, naming its size and the --region (or, for a time-resolved field, the time range) that fits.	1e9 (1 GB)	bytes
---budget@read operator	BYTES	The most bytes a read may hold: a read whose arrays would hold more is refused before any is read, naming its size and the --region (or, for a time-resolved field, the time range) that fits.	1e9 (1 GB)	bytes
---budget@read selection	BYTES	The most bytes a read may hold: a read whose arrays would hold more is refused before any is read, naming its size and the --region (or, for a time-resolved field, the time range) that fits.	1e9 (1 GB)	bytes
---budget@read manifold	BYTES	The most bytes a read may hold: a read whose arrays would hold more is refused before any is read, naming its size and the --region (or, for a time-resolved field, the time range) that fits.	1e9 (1 GB)	bytes
 --regularisation	ridge|diagonal|none	Regularisation of the noise covariance when whitening	ridge	-
 --regulariser	connection|ambient	Smoothness term of the flow: connection (connection Laplacian on the signpost gauge) or ambient (Dirichlet energy of the ambient 3-vector field, Lefevre and Baillet).	connection	-
 --replace		Replace an existing result of the same name instead of refusing; the old one is moved aside, not deleted.	off	-
@@ -1364,31 +1359,31 @@ R"TBL(@ read field
 old: __read field
 summary: Read a stored field by name: its values (a time-resolved field over a stated time range, read one chunk at a time), its manifold and cells, as JSON or .npy.
 example: nxr-neuro read field --dataset /data/study --subject sub-01 --name rest --from 0 --to 10 --out rest.npy
-opts: --all --budget --dataset* --from --name* --onto --out --projection-only --projectors --region --rows --shape-only --subject* --to
+opts: --all --dataset* --from --name* --onto --out --projection-only --projectors --region --rows --shape-only --subject* --to
 )TBL",
 R"TBL(@ read statistic
 old: __read statistic
 summary: Read a stored statistic by name: its values on its axes, in the stored precision, as JSON or .npy.
 example: nxr-neuro read statistic --dataset /data/study --subject sub-01 --name rest_psd --out psd.npy
-opts: --budget --dataset* --name* --out --region --subject*
+opts: --dataset* --name* --out --region --subject*
 )TBL",
 R"TBL(@ read operator
 old: __read operator
 summary: Read a stored operator by name: dense values, or a sparse operator's data, indices and indptr, as JSON or .npy files; with --onto, its rows carried onto a glued cortex.
 example: nxr-neuro read operator --dataset /data/study --subject sub-01 --name kernel --out kernel.npy
-opts: --budget --dataset* --name* --onto --out --region --subject*
+opts: --dataset* --name* --onto --out --region --subject*
 )TBL",
 R"TBL(@ read selection
 old: __read selection
 summary: Read a stored selection by name: its per-element array, or its spans and dictionary, or its measurement table of a measure.
 example: nxr-neuro read selection --dataset /data/study --subject sub-01 --name rest_bad_segments --out bad.npy
-opts: --budget --dataset* --field --measure --name* --of-statistic --out --region --rows-on --subject*
+opts: --dataset* --field --measure --name* --of-statistic --out --region --rows-on --subject*
 )TBL",
 R"TBL(@ read manifold
 old: __read manifold
 summary: Read a stored manifold by name: its positions and cells, axes, element names and coordinate system, or one labelling of it.
 example: nxr-neuro read manifold --dataset /data/study --subject sub-01 --name cortex --out cortex.npy
-opts: --budget --dataset* --family --name* --out --region --subject*
+opts: --dataset* --family --name* --out --region --subject*
 )TBL",
 R"TBL(@ add field
 old: __add field

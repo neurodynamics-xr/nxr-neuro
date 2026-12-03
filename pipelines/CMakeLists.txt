@@ -212,7 +212,7 @@ if(NXR_NEURO_BUILD_TESTS)
   target_link_libraries(test_subject_descriptions PRIVATE nxr_pipelines)
   target_include_directories(test_subject_descriptions PRIVATE ${CMAKE_SOURCE_DIR}/io/test)
   add_test(NAME test_subject_descriptions COMMAND test_subject_descriptions)
-  add_executable(test_read_region test/test_read_region.cpp)   # read <class> --region and --budget; a tiling's spans
+  add_executable(test_read_region test/test_read_region.cpp)   # read <class> --region; a tiling's spans
   target_link_libraries(test_read_region PRIVATE nxr_pipelines)
   target_include_directories(test_read_region PRIVATE ${CMAKE_SOURCE_DIR}/io/test)
   add_test(NAME test_read_region COMMAND test_read_region)
