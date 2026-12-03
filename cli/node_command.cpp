@@ -300,7 +300,7 @@ int add_node_main(const std::vector<std::string>& argv) {
     if (rq.measure.empty() && rq.measure_arrays.empty() && !rq.piece.active()) throw Usage(prog + ": error: the following arguments are required: --measure");
     r = call(prog, [&] { return task::add_measurements(rq, progress()); });
   } else if (what == "operator") {
-    const Args a = parse(prog, rest, {"--by", "--dataset", "--subject", "--name", "--kind", "--from-manifold", "--to-manifold", "--values", "--data", "--indices", "--indptr", "--description", "--layout", "--method", "--params", "--from-selection", "--from-coordinate-system", "--to-coordinate-system", "--producer", "--to-selection", "--from-value-type", "--to-value-type", "--acquisition", "--inverts"}, {"--replace"},
+    const Args a = parse(prog, rest, {"--by", "--dataset", "--subject", "--name", "--kind", "--from-manifold", "--to-manifold", "--values", "--data", "--indices", "--indptr", "--description", "--layout", "--method", "--params", "--from-selection", "--from-coordinate-system", "--to-coordinate-system", "--producer", "--to-selection", "--from-value-type", "--to-cell", "--to-value-type", "--acquisition", "--inverts"}, {"--replace"},
                          {"--dataset", "--subject", "--name", "--from-manifold"});
     task::AddOperatorRequest rq;
     common(a, rq);

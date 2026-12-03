@@ -1413,7 +1413,7 @@ R"TBL(@ add operator
 old: __add operator
 summary: Store a linear operator between two manifolds, or a transition between two coordinate systems, computed elsewhere, dense or sparse (CSR), from .npy files, as one unit.
 example: nxr-neuro add operator --dataset /data/study --subject sub-01 --name smoother --from-manifold cortex --to-manifold cortex --data d.npy --indices i.npy --indptr p.npy
-opts: --acquisition --by --data --dataset* --description --from-coordinate-system --from-manifold* --from-selection --from-value-type --indices --indptr --inverts --kind --layout --method --name* --params --producer --replace --subject* --to-coordinate-system --to-manifold --to-selection --to-value-type --values
+opts: --acquisition --by --data --dataset* --description --from-coordinate-system --from-manifold* --from-selection --from-value-type --indices --indptr --inverts --kind --layout --method --name* --params --producer --replace --subject* --to-cell --to-coordinate-system --to-manifold --to-selection --to-value-type --values
 )TBL",
 R"TBL(@ add points
 old: __add points
