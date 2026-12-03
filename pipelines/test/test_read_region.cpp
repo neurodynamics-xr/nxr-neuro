@@ -124,8 +124,8 @@ int main() {
     CHECK(has(thrown([&] { face::read_manifold(r); }), "START <= STOP"));
     r.region = {{0, 1}, {0, 1}, {0, 1}};
     CHECK(has(thrown([&] { face::read_manifold(r); }), "names 3 axes"));
-    const auto whole = face::read_manifold(rq("cloud"));   // no limit on a read's size: the whole cloud
-    CHECK(array(whole, "positions") && array(whole, "positions")->shape == (std::vector<std::int64_t>{N, 3}));
+    const auto everything = face::read_manifold(rq("cloud"));   // no limit on a read's size: the whole cloud
+    CHECK(array(everything, "positions") && array(everything, "positions")->shape == (std::vector<std::int64_t>{N, 3}));
   }
   {   // a statistic in its stored precision, and a part of it
     auto r = rq("psd");
