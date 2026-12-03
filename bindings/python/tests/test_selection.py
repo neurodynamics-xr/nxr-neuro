@@ -203,7 +203,7 @@ def test_to_add_arguments_round_trips():
     (lambda: sel.product([sel.tiled(0.0, 1.0, 1.0, 3, "s"), sel.elementsGrid(2)]), "product"),
     (lambda: sel.indices([1], code=2), "label"),
     (lambda: sel.setOfMembers([0, 1, 1], [5, 3]), "order"),
-    (lambda: sel.setOfMembers([0, 0, 0], [4, 4]), "no element"),
+    (lambda: sel.setOfMembers([0, 0, 0], [4, 5]), "no element"),
     (lambda: sel.fromLabels([1, 2], lookup=[{"code": 1, "name": "x", "color": None}, {"code": 2, "name": "y", "color": None}]), "0, 1, 2"),
     (lambda: sel.fromLabels([0, 1], lookup=[{"code": 0, "name": "x", "color": (1, 2, 3)}, {"code": 1, "name": "y", "color": None}]), "colours"),
 ])
