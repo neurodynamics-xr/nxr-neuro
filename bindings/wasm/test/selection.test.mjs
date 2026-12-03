@@ -177,12 +177,6 @@ test('the levels of a time line: navigation between cells and levels', () => {
   assert.equal(summed[0], 4)
   const averaged = nxr['select.reduce'](level, coarse, 'mean', values)
   assert.ok(Math.abs(averaged[0] - 1) < 1e-12)
-
-  const product = nxr['select.productLevel'](level, coarse)
-  assert.equal(product.cells, 125 * coarse.cells)
-  assert.equal(nxr['select.jointCode'](product, 7, 2), 7 + 125 * 2)
-  const address = nxr['select.jointAddress'](product, 7 + 125 * 2)
-  assert.deepEqual([address.space.code, address.time.code], [7, 2])
 })
 
 test('a level of a surface: a vertex partition of an octahedron, its navigation and operators', () => {
@@ -206,7 +200,17 @@ test('a level of a surface: a vertex partition of an octahedron, its navigation 
   const fine = nxr['select.vertexLevel'](dec.d0, star0, star1, dec.d1)
   assert.equal(fine.cells, 6)
   assert.equal(fine.ladder, 'vertices')
-  assert.equal(nxr['select.cellMap'](fine, level).length, 6)
+  // a surface level maps only to a dyadic level of its grid
+  assert.throws(() => nxr['select.cellMap'](fine, level), /maps only to a dyadic level/)
+
+  // the product of the surface level and a time level: addressed (surface cell, time tile), the space fastest
+  const tiles = nxr['select.lineLevel'](1000, 1000, 5)
+  const product = nxr['select.productLevel'](level, tiles)
+  assert.equal(product.cells, 2 * tiles.cells)
+  assert.equal(nxr['select.jointCode'](product, 1, 2), 1 + 2 * 2)
+  const address = nxr['select.jointAddress'](product, 1 + 2 * 2)
+  assert.deepEqual([address.space.code, address.time.code], [1, 2])
+  assert.throws(() => nxr['select.productLevel'](tiles, tiles), /first factor is a surface level/)
 })
 
 test('a refusal is an Error with the library\'s message', () => {
@@ -218,6 +222,6 @@ test('a refusal is an Error with the library\'s message', () => {
   refuses(() => nxr['select.member'](nxr['select.tiled'](0, 10, 10, 4, 's'), 9), /member: 9 outside 0\.\.3/)
   refuses(() => nxr['select.productCodes']([4, 3], 12), /./)
   refuses(() => nxr['select.lineLevel'](0, 1000, 3), /./)
-  refuses(() => nxr['select.point']('not a number'), /./)
+  refuses(() => nxr['select.point'](-1), /point: element -1/)
   assert.throws(() => nxr['select.unionOf']({}, {}), /selection/)
 })
