@@ -12,6 +12,7 @@ nanobind_add_module(nxr_neuro_core NB_STATIC STABLE_ABI NB_DOMAIN nxr
   src/geometry.cpp
   src/operators.cpp
   src/levels.cpp
+  src/selection.cpp
   src/access.cpp
   src/formats.cpp
   src/pipeline.cpp
