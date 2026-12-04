@@ -167,6 +167,12 @@ int main() {
     CHECK_EQ(rec.producer["channel_units"][1]["unit"].get<std::string>(), std::string("?"));
     CHECK(p.verify().ok);
     CHECK_EQ(code_of([&] { import_with(root / "eeg_units.nxr.zarr", "eeg"); }), std::string(code::invalid_argument));
+    // the auxiliary physiology (ECG, EOG, EMG: no brain measure reads them) is accepted the same way: two ECG leads stating "V" and "?"
+    import_with(root / "ecg_units.nxr.zarr", "ecg");
+    SubjectPackage pe = SubjectPackage::open(root / "ecg_units.nxr.zarr");
+    const auto re = task::Subject::of(pe).require({.cls = task::Cls::field, .name = "rec"}, "rec");
+    CHECK_EQ(re.producer["types_without_unit"][0]["type"].get<std::string>(), std::string("ECG"));
+    CHECK(pe.verify().ok);
     // a recording without mixed units records no types_without_unit
     CHECK(!import_into(root / "plain_units.nxr.zarr", "edf_plain.edf", false).contains("types_without_unit"));
   }
