@@ -508,8 +508,10 @@ bool Subject::has_measure(const std::string& selection_id, const std::string& me
 
 std::optional<Node> Subject::by_id_or_name(Cls cls, const std::string& key) const {
   const std::string t = to_string(cls);
-  const auto r = impl_->db->one("SELECT id FROM " + t + " WHERE subject_id = ? AND (id = ? OR name = ?) AND status = 'complete' ORDER BY (id = ?) DESC",
-                                {V(impl_->id), V(key), V(key), V(key)});
+  // the id first (the primary key), then the name (the subject's name index): one `id = ? OR name = ?` is answered by a scan of the subject's rows of the class, because SQLite
+  // does not take a name index through an OR; the id wins over a name, as it did (ORDER BY id = ? DESC)
+  auto r = impl_->db->one("SELECT id FROM " + t + " WHERE id = ? AND subject_id = ? AND status = 'complete'", {V(key), V(impl_->id)});
+  if (!r) r = impl_->db->one("SELECT id FROM " + t + " WHERE subject_id = ? AND name = ? AND status = 'complete'", {V(impl_->id), V(key)});
   if (!r) return std::nullopt;
   return by_id(cls, text(*r, "id"));
 }

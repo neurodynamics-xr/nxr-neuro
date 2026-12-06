@@ -35,6 +35,14 @@ const char* const kPackageTables =
     "CREATE INDEX IF NOT EXISTS field_incomplete ON field (status) WHERE status <> 'complete';\n"
     "CREATE INDEX IF NOT EXISTS operator_incomplete ON operator (status) WHERE status <> 'complete';\n"
     "CREATE INDEX IF NOT EXISTS subject_incomplete ON subject (status) WHERE status <> 'complete';\n"
+    // a node of the subject by NAME, and a statistic by PATH (the other classes' paths are unique per subject already) (Subject::by_id_or_name, SubjectWriter::find and by_name, what every add asks before it writes: is the name taken, is the path
+    // taken): without these each add scanned every node of its class in the subject, so a template written with thousands of statistics paid a table scan a write
+    "CREATE INDEX IF NOT EXISTS statistic_subject_name ON statistic (subject_id, name);\n"
+    "CREATE INDEX IF NOT EXISTS statistic_subject_path ON statistic (subject_id, path);\n"
+    "CREATE INDEX IF NOT EXISTS field_subject_name ON field (subject_id, name);\n"
+    "CREATE INDEX IF NOT EXISTS operator_subject_name ON operator (subject_id, name);\n"
+    "CREATE INDEX IF NOT EXISTS manifold_subject_name ON manifold (subject_id, name);\n"
+    "CREATE INDEX IF NOT EXISTS selection_subject_name ON selection (subject_id, name);\n"
     // the output cache's lookup (producer_rows, Subject::cached): a node of the subject by its cache key's pipeline, the expression written as they write it
     "CREATE INDEX IF NOT EXISTS field_cache_pipeline ON field (subject_id, (CASE WHEN json_valid(producer_json) THEN json_extract(producer_json, '$.cache.pipeline') END)) WHERE status = 'complete';\n"
     "CREATE INDEX IF NOT EXISTS operator_cache_pipeline ON operator (subject_id, (CASE WHEN json_valid(producer_json) THEN json_extract(producer_json, '$.cache.pipeline') END)) WHERE status = 'complete';\n"
