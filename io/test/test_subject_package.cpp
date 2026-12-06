@@ -103,6 +103,15 @@ int main() {
     subject_id = sub.id();
     sub.complete();
     CHECK_EQ(w.db().one("SELECT count(*) AS n FROM field")->at("n"), Value(std::int64_t(2)));
+    // a node is found by its name and by its path through an index of the subject, never a scan of the class's rows (an add asks both before it writes: a template of thousands of statistics paid a scan a write)
+    for (const char* t : {"statistic", "field", "operator", "manifold", "selection"}) {
+      for (const char* col : {"name", "path"}) {
+        const auto plan = w.db().all(std::string("EXPLAIN QUERY PLAN SELECT * FROM ") + t + " WHERE subject_id = ? AND " + col + " = ?", {Value(std::string("x")), Value(std::string("y"))});
+        std::string detail;
+        for (const auto& r : plan) detail += text(r, "detail") + ";";
+        CHECK(detail.find(std::string("AND ") + col + "=?") != std::string::npos);
+      }
+    }
   }
   CHECK(!fs::exists(pkg / ".writer.lock"));
   CHECK(fs::exists(pkg / kPackageDatabaseFile));
