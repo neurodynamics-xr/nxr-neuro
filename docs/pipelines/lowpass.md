@@ -19,7 +19,8 @@ nxr-neuro run lowpass --dataset <folder> --subject sub-01 --recording rest --all
 |---|---|---|
 | `recording` | field recording, each true, where {"name": "$recording"} | yes |
 | `mean` | measurement mean, of recording, where {"name": "$mean_over"}, required false, when {"domain": "time"} (the record's channel means: `nxr-neuro run measure --set channel_span_mean --all` first) | no |
-| `spectra` | statistic any, where {"name": "{recording}_rfft"}, made_by {"pipeline": "rfft", "with": {"recording": "$recording", "overlap_samples": "$overlap_samples", "transform_samples": "$transform_samples"}, "span": "recording"}, read shape, when {"domain": "frequency"} (the recording's stored chunk FFT (`nxr-neuro run rfft`; made first when missing): its frequency line only) | yes |
+| `spectra` | statistic any, where {"name": "{recording}_rfft"}, made_by {"pipeline": "rfft", "with": {"recording": "$recording", "overlap_samples": "$overlap_samples", "transform_samples": "$transform_samples"}, "span": "recording"}, read shape, when [{"domain": "frequency"}, {"gain_from": "stored_fft"}] (the recording's stored chunk FFT (`nxr-neuro run rfft`; made first when missing): its frequency line only) | yes |
+| `rate` | field recording, where {"name": "{recording}"}, read shape, when [{"domain": "frequency"}, {"gain_from": "frequency_line"}] (gain_from frequency_line: the recording's sampling rate only (its shape: no sample and no FFT is read)) | yes |
 
 ## Parameters
 
@@ -28,8 +29,10 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | parameter | option | default | unit | choices | meaning |
 |---|---|---|---|---|---|
 | `domain` | `--domain` | `frequency` | - | frequency, time | frequency: the filter's gain on the stored chunk FFT's bins, stored and applied on read (no recording written) \| time: the filter applied to the samples, written as a new recording |
-| `overlap_samples` | `--overlap-samples` | `16384` | samples |  | domain frequency: the stored chunk FFT's overlap on each side of a chunk (the pipeline rfft's; the flow pipelines' half a chunk) |
-| `transform_samples` | `--transform-samples` | `65536` | samples |  | domain frequency: the stored chunk FFT's one transform a chunk (the pipeline rfft's) |
+| `overlap_samples` | `--overlap-samples` | `16384` | samples |  | domain frequency: the chunk FFT's overlap on each side of a chunk (the pipeline rfft's; the flow pipelines' half a chunk) |
+| `transform_samples` | `--transform-samples` | `65536` | samples |  | domain frequency: the chunk FFT's one transform a chunk (the pipeline rfft's) |
+| `gain_from` | `--gain-from` | `stored_fft` | - | stored_fft, frequency_line | domain frequency: where the gain's frequency line comes from: stored_fft (the recording's stored chunk FFT, made first when missing) \| frequency_line (the recording's sampling rate with overlap_samples, transform_samples and frequency_span alone: no sample is read and no FFT is made or stored) |
+| `frequency_span` | `--frequency-span` | none | Hz |  | gain_from frequency_line: [lo, hi) the bins of the transform's line the gain is made on (the pipeline rfft's frequency_span); null: every bin, 0 to Nyquist, as the pipeline rfft's default |
 | `recording` | `--recording` | `none` | - |  | the recording's name, or none: every recording of the subject, one run each |
 | `mean_over` | `--mean-over` | none | - |  | the selection the channel means were measured over, by name; null: the one that holds them |
 | `name` | `--name` | `{recording}_lowpass` | - |  | the new recording's name |
@@ -50,6 +53,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | phase | node | in | with | out |
 |---|---|---|---|---|
 | before | [`signal.filter_gain`](../nodes.md) | spectra=spectra | kind=lowpass, upper=$upper, method=$method, ripple=$ripple, transition=$transition, design=$design, edge=$edge, transient_samples=$transient_samples, remove_mean=$remove_mean, notch_bandwidth=$notch_bandwidth, bandstop_order=$bandstop_order, tolerance=$tolerance | gain |
+| before | [`signal.filter_gain`](../nodes.md) | recording=rate | overlap_samples=$overlap_samples, transform_samples=$transform_samples, frequency_span=$frequency_span, kind=lowpass, upper=$upper, method=$method, ripple=$ripple, transition=$transition, design=$design, edge=$edge, transient_samples=$transient_samples, remove_mean=$remove_mean, notch_bandwidth=$notch_bandwidth, bandstop_order=$bandstop_order, tolerance=$tolerance | gain |
 | chunks over `recording` | [`signal.filter`](../nodes.md) | x=recording, mean=mean | kind=lowpass, upper=$upper, method=$method, ripple=$ripple, transition=$transition, design=$design, edge=$edge, transient_samples=$transient_samples, remove_mean=$remove_mean, notch_bandwidth=$notch_bandwidth, bandstop_order=$bandstop_order, tolerance=$tolerance | y |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
@@ -70,6 +74,8 @@ A FIR filter that removes the record's mean reads the channel means (`nxr-neuro 
 source's channel flags, events, bad segments and projectors.
 domain: frequency (the default): no sample is filtered; the statistic `{name}_gain` [bins] is the design's zero-phase gain on the recording's stored chunk FFT (the pipeline rfft,
 made first over the whole recording when it is not stored), read as bins x gain then inverted (bandSignal). The design must reach no further than the FFT's overlap.
+gain_from: stored_fft (the default) is that; gain_from: frequency_line makes the same gain from the recording's sampling rate and the chunk transform's overlap_samples, transform_samples and
+frequency_span alone (the bins the pipeline rfft would keep): no sample is read, no FFT is made or stored, and the gain records the same sfreq, transform_samples, overlap_samples, first_bin, bins.
 
   nxr-neuro run lowpass --dataset <folder> --subject sub-01 --recording rest --all --upper 40
 ```

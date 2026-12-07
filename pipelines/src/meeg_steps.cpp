@@ -1223,19 +1223,27 @@ ng::NodeSpec filter_apply() {
 // design signal.filter applies in time (the same options, the same design), evaluated on the bins of a stored chunk FFT (the pipeline rfft): FIR, the delay-compensated
 // response H(f) (real); IIR forward-backward, |H(f)|^2. A reader multiplies the stored bins by it and inverts (bandSignal). Nothing of the FFT's values is read: only its
 // producer (rate, transform, first bin) and shape (the input is `read: shape`).
+// FROM THE FREQUENCY LINE ALONE (`gain_from: frequency_line`, default `stored_fft`): with no stored FFT handed over, the recording's sampling rate (its shape only: no sample is read) and
+// the chunk transform's parameters (transform_samples, overlap_samples, frequency_span: the bins the pipeline rfft would keep, every bin by default) give the same line, so the same
+// gain, and the same producer fields (sfreq, transform_samples, overlap_samples, first_bin, bins). No FFT is made or stored.
 // The chunk's transform is circular over its own samples and its overlap on each side, so the design's look-behind and look-ahead must fit inside the overlap: refused otherwise.
 ng::NodeSpec filter_gain() {
   ng::NodeSpec n;
   n.name = "signal.filter_gain";
   n.kind = ng::Kind::array;
-  n.inputs = {{"spectra", "a stored chunk FFT (the pipeline rfft), its shape and producer only (`read: shape`)", false}};
+  n.inputs = {{"spectra", "a stored chunk FFT (the pipeline rfft), its shape and producer only (`read: shape`); absent with `recording`", true},
+              {"recording", "the recording, its shape only (`read: shape`): its sampling rate, when no stored FFT is given (gain_from frequency_line)", true}};
   n.outputs = {{"gain", "the filter's zero-phase gain on the stored FFT's bins [bins] (real)", false}};
   n.parameters = filter_parameters();
+  n.parameters.push_back({"overlap_samples", Json(), "from the frequency line (no stored FFT): the chunk transform's overlap on each side of a chunk, as the pipeline rfft's", "samples", {}, true});
+  n.parameters.push_back({"transform_samples", Json(), "from the frequency line (no stored FFT): the chunk transform's length, as the pipeline rfft's", "samples", {}, true});
+  n.parameters.push_back({"frequency_span", Json(), "from the frequency line (no stored FFT): [lo, hi) the bins kept, as the pipeline rfft's; null: every bin, 0 to Nyquist", "Hz", {}, true});
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64, "the design's response evaluated in double, once a run");
   n.matches = "the frequency response of signal.filter's design (compute nxr::signal::filters::Design::response), on the rfft's frequency line";
   n.description = "a zero-phase filter (lowpass, highpass, bandpass, bandstop, notch) as its gain on the bins of the stored chunk FFT, applied on read";
   n.plan = [](const ng::Types& in, const Json&) {
-    if (!in.count("spectra")) ng::refuse("signal.filter_gain: spectra is not given");
+    if (!in.count("spectra") && !in.count("recording")) ng::refuse("signal.filter_gain: neither spectra (a stored chunk FFT) nor recording (gain_from frequency_line) is given");
+    if (in.count("spectra") && in.count("recording")) ng::refuse("signal.filter_gain: spectra and recording are both given: the gain comes from the stored FFT or from the frequency line, not both");
     ng::Planned out;
     ng::PortType t;
     t.cls = ng::PortClass::constant;
@@ -1245,13 +1253,37 @@ ng::NodeSpec filter_gain() {
   };
   n.prepare = [](const ng::Types&, const ng::Arrays& c, const Json& p, ng::Shared&) {
     const auto it = c.find("spectra");
-    if (it == c.end() || it->second.meta.value("placeholder", false)) ng::refuse("signal.filter_gain: spectra was not handed over");
-    const Json& m = it->second.meta;
-    const Json pr = m.value("producer", Json::object());
-    const std::vector<std::int64_t> shape = m.value("shape", std::vector<std::int64_t>());
-    for (const char* k : {"sfreq", "transform_samples", "first_bin", "overlap_samples"})
-      if (!pr.contains(k)) ng::refuse(std::string("signal.filter_gain: the stored chunk FFT does not record ") + k + " (the pipeline rfft)");
-    if (shape.size() != 4 || shape[3] != 2) ng::refuse("signal.filter_gain: spectra are not [chunks x bins x channels x 2] (the pipeline rfft)");
+    const auto rec = c.find("recording");
+    Json pr, served;
+    std::int64_t bins = 0;
+    if (it != c.end() && !it->second.meta.value("placeholder", false)) {
+      const Json& m = it->second.meta;
+      pr = m.value("producer", Json::object());
+      const std::vector<std::int64_t> shape = m.value("shape", std::vector<std::int64_t>());
+      for (const char* k : {"sfreq", "transform_samples", "first_bin", "overlap_samples"})
+        if (!pr.contains(k)) ng::refuse(std::string("signal.filter_gain: the stored chunk FFT does not record ") + k + " (the pipeline rfft)");
+      if (shape.size() != 4 || shape[3] != 2) ng::refuse("signal.filter_gain: spectra are not [chunks x bins x channels x 2] (the pipeline rfft)");
+      bins = shape[1];
+      served = Json{{"spectra", m.value("name", std::string())}};
+    } else if (rec != c.end() && !rec->second.meta.value("placeholder", false)) {
+      // the frequency line alone: the recording's rate and the transform's parameters, as the pipeline rfft would take them
+      const double fs = rec->second.meta.value("sfreq", 0.0);
+      if (!(fs > 0)) ng::refuse("signal.filter_gain: the recording has no sampling rate");
+      for (const char* k : {"transform_samples", "overlap_samples"})
+        if (!p.contains(k) || !p[k].is_number_integer()) ng::refuse(std::string("signal.filter_gain: gain_from frequency_line needs ") + k + " (the chunk transform's, as the pipeline rfft's)");
+      const std::int64_t transform = p["transform_samples"].get<std::int64_t>(), overlap = p["overlap_samples"].get<std::int64_t>();
+      if (overlap < 0 || transform <= 2 * overlap) ng::refuse("signal.filter_gain: 2 x overlap_samples < transform_samples");
+      const bool spanned = p.contains("frequency_span") && !p["frequency_span"].is_null();
+      if (spanned && (!p["frequency_span"].is_array() || p["frequency_span"].size() != 2)) ng::refuse("signal.filter_gain: frequency_span is [lo, hi)");
+      std::int64_t first = 0;
+      try {
+        std::tie(first, bins) = nxr::signal::rfftBinsIn(spanned ? p["frequency_span"][0].get<double>() : 0.0, spanned ? p["frequency_span"][1].get<double>() : fs, fs, transform);
+      } catch (const std::invalid_argument& e) { ng::refuse(std::string("signal.filter_gain: ") + e.what()); }
+      pr = Json{{"sfreq", fs}, {"transform_samples", transform}, {"overlap_samples", overlap}, {"first_bin", first}};
+      served = Json{{"recording", rec->second.meta.value("name", std::string())}};
+    } else {
+      ng::refuse("signal.filter_gain: neither the stored chunk FFT nor the recording was handed over");
+    }
     const double fs = pr["sfreq"].get<double>();
     nxr::signal::filters::Design d;
     try { d = nxr::signal::filters::design(filter_options(p, fs)); } catch (const std::invalid_argument& e) { ng::refuse(std::string("signal.filter_gain: ") + e.what()); }
@@ -1259,10 +1291,10 @@ ng::NodeSpec filter_gain() {
     if (reach > overlap)
       ng::refuse("signal.filter_gain: the design reaches " + std::to_string(reach) + " samples on each side, more than the stored FFT's overlap of " + std::to_string(overlap) +
                  " (its circular transform would wrap into the chunk's own samples): store the FFT with a larger overlap, or use domain: time");
-    return std::any(std::make_tuple(d, pr, shape[1], m.value("name", std::string())));
+    return std::any(std::make_tuple(d, pr, bins, served));
   };
   n.run = [](const std::any& prepared, const ng::Arrays&) {
-    const auto& [d, pr, B, served] = std::any_cast<const std::tuple<nxr::signal::filters::Design, Json, std::int64_t, std::string>&>(prepared);
+    const auto& [d, pr, B, served] = std::any_cast<const std::tuple<nxr::signal::filters::Design, Json, std::int64_t, Json>&>(prepared);
     const double fs = pr["sfreq"].get<double>(), N = pr["transform_samples"].get<double>(), df = fs / N;
     const std::int64_t first = pr["first_bin"].get<std::int64_t>();
     ng::Array g;
@@ -1273,7 +1305,7 @@ ng::NodeSpec filter_gain() {
     Json producer = Json{{"sfreq", fs}, {"transform_samples", pr["transform_samples"]}, {"overlap_samples", pr["overlap_samples"]}, {"first_bin", first}, {"bins", B},
                          {"method", d.method == nxr::signal::filters::Method::Fir ? "fir" : "iir"}, {"look_behind", d.lookBehind}, {"look_ahead", d.lookAhead},
                          {"gain", d.method == nxr::signal::filters::Method::Fir ? "the FIR's delay-compensated response H(f) (zero phase)" : "the forward-backward IIR's |H(f)|^2 (zero phase)"},
-                         {"served_from", Json{{"spectra", served}}}};
+                         {"served_from", served}};
     g.meta["shape"] = Json::array({B});
     g.meta["producer"] = producer;
     g.meta["describe"] = Json{{"measure", "filter_gain"}, {"method", "filter_gain"}, {"label", "filter_gain"}, {"precision", "float64"}, {"value_type", "scalar"}, {"shape", g.meta["shape"]}, {"unit", "-"},

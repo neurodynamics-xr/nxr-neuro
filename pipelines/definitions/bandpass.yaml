@@ -4,6 +4,8 @@
 # source's channel flags, events, bad segments and projectors.
 # domain: frequency (the default): no sample is filtered; the statistic `{name}_gain` [bins] is the design's zero-phase gain on the recording's stored chunk FFT (the pipeline rfft,
 # made first over the whole recording when it is not stored), read as bins x gain then inverted (bandSignal). The design must reach no further than the FFT's overlap.
+# gain_from: stored_fft (the default) is that; gain_from: frequency_line makes the same gain from the recording's sampling rate and the chunk transform's overlap_samples, transform_samples and
+# frequency_span alone (the bins the pipeline rfft would keep): no sample is read, no FFT is made or stored, and the gain records the same sfreq, transform_samples, overlap_samples, first_bin, bins.
 #
 #   nxr-neuro run bandpass --dataset <folder> --subject sub-01 --recording rest --all --lower 1 --upper 40
 pipeline: bandpass
@@ -14,12 +16,15 @@ scope: subject
 inputs:
   recording: {field: recording, each: true, where: {name: $recording}}
   mean:      {measurement: mean, of: recording, where: {name: $mean_over}, required: false, when: {domain: time}, hint: "the record's channel means: `nxr-neuro run measure --set channel_span_mean --all` first"}
-  spectra:   {statistic: any, where: {name: "{recording}_rfft"}, made_by: {pipeline: rfft, with: {recording: $recording, overlap_samples: $overlap_samples, transform_samples: $transform_samples}, span: recording}, read: shape, when: {domain: frequency}, hint: "the recording's stored chunk FFT (`nxr-neuro run rfft`; made first when missing): its frequency line only"}
+  spectra:   {statistic: any, where: {name: "{recording}_rfft"}, made_by: {pipeline: rfft, with: {recording: $recording, overlap_samples: $overlap_samples, transform_samples: $transform_samples}, span: recording}, read: shape, when: [{domain: frequency}, {gain_from: stored_fft}], hint: "the recording's stored chunk FFT (`nxr-neuro run rfft`; made first when missing): its frequency line only"}
+  rate:      {field: recording, where: {name: "{recording}"}, read: shape, when: [{domain: frequency}, {gain_from: frequency_line}], hint: "gain_from frequency_line: the recording's sampling rate only (its shape: no sample and no FFT is read)"}
 
 parameters:
   domain: {default: frequency, meaning: "frequency: the filter's gain on the stored chunk FFT's bins, stored and applied on read (no recording written) | time: the filter applied to the samples, written as a new recording", unit: "-", choices: [frequency, time]}
-  overlap_samples: {default: 16384, meaning: "domain frequency: the stored chunk FFT's overlap on each side of a chunk (the pipeline rfft's; the flow pipelines' half a chunk)", unit: samples}
-  transform_samples: {default: 65536, meaning: "domain frequency: the stored chunk FFT's one transform a chunk (the pipeline rfft's)", unit: samples}
+  overlap_samples: {default: 16384, meaning: "domain frequency: the chunk FFT's overlap on each side of a chunk (the pipeline rfft's; the flow pipelines' half a chunk)", unit: samples}
+  transform_samples: {default: 65536, meaning: "domain frequency: the chunk FFT's one transform a chunk (the pipeline rfft's)", unit: samples}
+  gain_from: {default: stored_fft, meaning: "domain frequency: where the gain's frequency line comes from: stored_fft (the recording's stored chunk FFT, made first when missing) | frequency_line (the recording's sampling rate with overlap_samples, transform_samples and frequency_span alone: no sample is read and no FFT is made or stored)", unit: "-", choices: [stored_fft, frequency_line]}
+  frequency_span: {default: null, meaning: "gain_from frequency_line: [lo, hi) the bins of the transform's line the gain is made on (the pipeline rfft's frequency_span); null: every bin, 0 to Nyquist, as the pipeline rfft's default", unit: Hz}
   recording: {default: none, meaning: "the recording's name, or none: every recording of the subject, one run each", unit: "-"}
   mean_over: {default: null, meaning: "the selection the channel means were measured over, by name; null: the one that holds them", unit: "-"}
   name: {default: "{recording}_bandpass", meaning: "the new recording's name", unit: "-"}
@@ -38,7 +43,8 @@ parameters:
 
 steps:
   before:
-    - {node: signal.filter_gain, in: {spectra: spectra}, with: {kind: bandpass, lower: $lower, upper: $upper, method: $method, ripple: $ripple, transition: $transition, design: $design, edge: $edge, transient_samples: $transient_samples, remove_mean: $remove_mean, notch_bandwidth: $notch_bandwidth, bandstop_order: $bandstop_order, tolerance: $tolerance}, out: gain, when: {domain: frequency}}
+    - {node: signal.filter_gain, in: {spectra: spectra}, with: {kind: bandpass, lower: $lower, upper: $upper, method: $method, ripple: $ripple, transition: $transition, design: $design, edge: $edge, transient_samples: $transient_samples, remove_mean: $remove_mean, notch_bandwidth: $notch_bandwidth, bandstop_order: $bandstop_order, tolerance: $tolerance}, out: gain, when: [{domain: frequency}, {gain_from: stored_fft}]}
+    - {node: signal.filter_gain, in: {recording: rate}, with: {overlap_samples: $overlap_samples, transform_samples: $transform_samples, frequency_span: $frequency_span, kind: bandpass, lower: $lower, upper: $upper, method: $method, ripple: $ripple, transition: $transition, design: $design, edge: $edge, transient_samples: $transient_samples, remove_mean: $remove_mean, notch_bandwidth: $notch_bandwidth, bandstop_order: $bandstop_order, tolerance: $tolerance}, out: gain, when: [{domain: frequency}, {gain_from: frequency_line}]}
   chunks:
     when: {domain: time}
     over: recording

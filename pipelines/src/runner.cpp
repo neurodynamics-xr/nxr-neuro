@@ -1531,6 +1531,13 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
         a.meta["name"] = text(row, "name"); a.meta["id"] = text(row, "id"); a.meta["measure"] = v.facts.value("measure", std::string());
         if (mv.unit && !mv.unit->empty()) a.meta["unit"] = *mv.unit;
         constants[name] = std::move(a);
+      } else if (v.cls == "field" && d.inputs.contains(name) && d.inputs.at(name).is_object() && d.inputs.at(name).value("read", std::string("samples")) == "shape") {   // `read: shape`: the row, its shape and its time line's rate; no sample read
+        nxr::graph::Array a;
+        const std::vector<std::int64_t> shape = nxr::io::is_null(row, "path") ? std::vector<std::int64_t>() : nxr::io::ArrayReader::open(sub.store(), text(row, "path")).shape();
+        a.rows = shape.empty() ? 0 : shape[0]; a.cols = 0;
+        a.meta["name"] = text(row, "name"); a.meta["id"] = text(row, "id"); a.meta["shape"] = shape;
+        if (v.rate > 0) a.meta["sfreq"] = v.rate;
+        constants[name] = std::move(a);
       } else if (v.cls == "field") {
         std::vector<std::int64_t> shape;
         const std::vector<double> f = bound.array_double(text(row, "path"), &shape);

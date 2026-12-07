@@ -483,6 +483,10 @@ add_executable(test_rfft_store test/test_rfft_store.cpp)   # run rfft stores eac
   target_link_libraries(test_rfft_store PRIVATE nxr_pipelines)
   target_include_directories(test_rfft_store PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/compute/test)
   add_test(NAME test_rfft_store COMMAND test_rfft_store)
+add_executable(test_filter_gain_line test/test_filter_gain_line.cpp)   # a filter's gain from the frequency line alone (gain_from frequency_line): no FFT stored, equal bin for bin to the gain on a stored FFT; synthetic
+  target_link_libraries(test_filter_gain_line PRIVATE nxr_pipelines)
+  target_include_directories(test_filter_gain_line PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/compute/test)
+  add_test(NAME test_filter_gain_line COMMAND test_filter_gain_line)
   add_executable(test_connectome_nodes test/test_connectome_nodes.cpp)
   target_link_libraries(test_connectome_nodes PRIVATE nxr_pipelines)
   target_include_directories(test_connectome_nodes PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/compute/test)

@@ -350,3 +350,4 @@ test_source_flow_nodes	integration
 test_source_flow_store	integration
 test_rfft_store	integration
 test_migrate_eigensolve	integration
+test_filter_gain_line	integration

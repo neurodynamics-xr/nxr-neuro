@@ -78,6 +78,8 @@ blocks**, the chunk service, and the PR checklist. Design a new pipeline as its 
 - **A filter defaults to the frequency domain.** `bandpass`, `bandstop`, `highpass`, `lowpass` and `notch` take `domain: frequency | time`. Frequency (the
   default) stores the design's zero-phase gain on the stored FFT's bins (`signal.filter_gain`, the statistic `<name>_gain`) and writes no recording; a reader
   applies it on read (the bins times the gain, one inverse: `bandSignal`). The design must reach no further than the FFT's overlap (refused otherwise).
+  `gain_from: frequency_line` (default `stored_fft`) makes the same gain from the recording's sampling rate and the chunk transform's `overlap_samples`, `transform_samples` and
+  `frequency_span` alone: no sample is read and no FFT is made or stored; the gain records the same producer fields.
   Time writes the filtered recording, as before.
 - **A band's analytic signal reads the stored FFT too.** `band_analytic` (and the chains composing it: `cortical_band`, `band_outer`, the `measure` presets) takes
   `domain: frequency | time`. Frequency (the default) reads the recording's stored chunk FFT for the run's chunks and the bins of `frequency_span`, applies the
