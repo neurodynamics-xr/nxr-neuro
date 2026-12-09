@@ -270,6 +270,10 @@ struct ArrayReader::Impl {
       hi[d] = std::min<std::int64_t>(ngrid[d] - 1, (std::min({stop[d], org[d] + grid[d], shape[d]}) - 1 - org[d]) / inner[d]);
       if (hi[d] < lo[d]) return;
     }
+    // the touched inner chunks, in their order in the file; each run of chunks stored back to back is ONE read (a shard's chunks are written
+    // contiguously: a whole-shard region is one read, not one per chunk, which on a spinning disk is one seek each)
+    struct Piece { std::uint64_t off, len; Dims iorg; };
+    std::vector<Piece> pieces;
     Dims k = lo;
     while (true) {
       std::int64_t flat = 0;
@@ -280,7 +284,7 @@ struct ArrayReader::Impl {
       if (!(off == none && len == none)) {
         Dims iorg(n);
         for (std::size_t d = 0; d < n; ++d) iorg[d] = org[d] + k[d] * inner[d];
-        scatter(decode_chunk(inner_chain, file.read(off, len), inner), inner, iorg, start, stop, out);
+        pieces.push_back({off, len, std::move(iorg)});
       }
       std::size_t d = n;
       bool more = false;
@@ -290,6 +294,18 @@ struct ArrayReader::Impl {
         k[d] = lo[d];
       }
       if (!more) break;
+    }
+    std::sort(pieces.begin(), pieces.end(), [](const Piece& a, const Piece& b) { return a.off < b.off; });
+    for (std::size_t a = 0; a < pieces.size();) {
+      std::size_t b = a + 1;
+      while (b < pieces.size() && pieces[b].off == pieces[b - 1].off + pieces[b - 1].len) ++b;
+      const std::uint64_t first = pieces[a].off;
+      const Bytes run = file.read(first, pieces[b - 1].off + pieces[b - 1].len - first);
+      for (std::size_t i = a; i < b; ++i) {
+        const auto at = run.begin() + static_cast<std::ptrdiff_t>(pieces[i].off - first);
+        scatter(decode_chunk(inner_chain, Bytes(at, at + static_cast<std::ptrdiff_t>(pieces[i].len)), inner), inner, pieces[i].iorg, start, stop, out);
+      }
+      a = b;
     }
   }
 };
