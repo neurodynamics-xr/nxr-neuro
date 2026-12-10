@@ -7,7 +7,6 @@
 //   - S2: the transfer first, then its own grid
 //   - S3, S4: a cortex named otherwise than the template's (`cortex_low`, the template's `cortex`): the transfer refused without `template_surface` (naming it), carried with
 //     `template_surface: cortex` (recorded on the grid and its levels), and `roll_up` of the two finds the template's group tree on `cortex` through that record
-//   - S1 again: `surface_frames` carries the template's anatomical frame to the subject's package, the template opened through the catalogue
 #include <unistd.h>
 
 #include <cstdlib>
@@ -47,7 +46,6 @@ int main() {
       SubjectWriter tpl = SubjectWriter::create(ds, "default_template", [] { SubjectOptions o; o.kind = "template"; return o; }());
       tpl.compose([&] { SurfaceOptions so; so.name = "cortex"; so.sphere = b.Sph; add_surface(tpl, so, b.P, b.F); });
       nxr::pipelines::run_shipped(ds, tpl, "select_dyadic_surface", Json{{"surface", "cortex"}, {"rule", "group"}, {"finest", "parts 8"}}, false);
-      nxrtest::run_definition(ds, tpl, "surface_frames", Json{{"surface", "cortex"}});   // the template's anatomical frame, carried to the subjects below
     }
     for (const char* name : {"S1", "S2"}) {
       SubjectWriter sub = SubjectWriter::create(ds, name);
@@ -88,15 +86,6 @@ int main() {
     CHECK(carried.has_value() && carried->n_members.value_or(0) == 4);              // the template's levels 0..3
     transfer(ds, sub);                                                               // a rerun: a cache hit
     CHECK(ts.find({.cls = tk::Cls::selection, .name = "cortex tiles transfer", .type = "ladder"})->id == carried->id);
-    ds.close();
-  }
-  // S1: the anatomical frame carried from the template, a package of its own: opened through the catalogue (format 56), read only
-  {
-    DatasetWriter ds = open_subject_package(root / "demo", "S1");
-    SubjectWriter sub = SubjectWriter::open(ds, "S1");
-    nxrtest::run_definition(ds, sub, "surface_frames", Json{{"surface", "cortex"}, {"template", "default_template"}, {"template_surface", "cortex"}}, true);
-    const auto angle = tk::Subject::of(sub).find({.cls = tk::Cls::field, .name = "cortex_anatomical_angle"});
-    CHECK(angle.has_value() && angle->producer.dump().find("template:default_template") != std::string::npos);
     ds.close();
   }
   // S2: the group tree first, then its own grid

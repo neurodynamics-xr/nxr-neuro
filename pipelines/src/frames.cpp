@@ -3,10 +3,8 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
-#include <memory>
 
 #include "nxr/geometry/charts.h"
-#include "nxr/io/catalogue.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/pipelines/task.h"
 #include "nxr/pipelines/input.h"
@@ -180,16 +178,7 @@ FramesMade make_frames(DatasetWriter* dsp, SubjectWriter& sub, const FramesCompu
     if (!sphere) invalid(sname + ": no registered sphere (" + sname + "_sphere) to carry a template's frame through");
     if (!have.canonical && !stored_canon) invalid(sname + ": no canonical frames");
     if (!dsp) invalid("frames: a template's frame is carried with the dataset open");
-    // format 56: a subject package carries nothing of the template; the dataset's template is opened READ ONLY through the catalogue (as the group tree's)
-    std::unique_ptr<DatasetWriter> template_package;
-    DatasetWriter* tds = dsp;
-    if (dsp->is_package() && !dsp->subject(*opt.templ)) {
-      OpenOptions read_only;
-      read_only.lock = false;
-      template_package = std::make_unique<DatasetWriter>(nxr::io::open_template_of(*dsp, read_only));
-      tds = template_package.get();
-    }
-    SubjectWriter tsub = SubjectWriter::open(*tds, *opt.templ);
+    SubjectWriter tsub = SubjectWriter::open(*dsp, *opt.templ);
     const SurfaceInput T = read_surface(tsub, opt.template_surface, true);
     const auto tsphere = sphere_of(tsub, T.name);
     if (!tsphere) invalid(*opt.templ + ": no registered sphere (" + T.name + "_sphere)");
