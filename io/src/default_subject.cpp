@@ -7,6 +7,7 @@
 #include <map>
 #include <set>
 
+#include "nxr/io/migrate_frame.h"
 #include "nxr/io/surface.h"
 
 namespace nxr::io {
@@ -14,6 +15,18 @@ namespace nxr::io {
 namespace fs = std::filesystem;
 
 namespace {
+
+const char* const kRasToScsText = "SCS (x anterior, y left, z up): FreeSurfer surface RAS turned, x = y_ras, y = -x_ras, z = z_ras, metres";
+
+// p' = R p for every point (R row-major): the one rotation of a template's FreeSurfer surfaces into SCS (kRasToScs, the frame migration's)
+void turn(std::vector<double>& p, const std::array<double, 9>& R) {
+  for (std::size_t i = 0; i + 2 < p.size(); i += 3) {
+    const double x = p[i], y = p[i + 1], z = p[i + 2];
+    p[i] = R[0] * x + R[1] * y + R[2] * z;
+    p[i + 1] = R[3] * x + R[4] * y + R[5] * z;
+    p[i + 2] = R[6] * x + R[7] * y + R[8] * z;
+  }
+}
 
 const char* const kSurfaces[] = {"pial", "white", "inflated"};   // nxr's SURFACES; the pial first: the primary
 // nxr's ANNOTS: the atlas family and its FreeSurfer annotation (`label/{lh,rh}.<annot>.annot`)
@@ -126,13 +139,14 @@ Json create_default_subject(DatasetWriter& ds, const DefaultSubjectOptions& opt,
       Both b = read_both(fs0, surf);
       const std::vector<std::int64_t> moved = separate_coincident(b.pos, b.faces);
       for (double& x : b.pos) x /= 1000.0;                 // mm -> m
+      turn(b.pos, kRasToScs);                              // FreeSurfer's surface RAS turned to SCS (x anterior, y left, z up), as every subject's surfaces
       const std::int64_t n = static_cast<std::int64_t>(b.pos.size() / 3);
       SurfaceOptions o;
       o.name = std::string("cortex_") + surf;
       o.primary = std::string(surf) == "pial";
       o.source = (fs0 / "surf" / (std::string("{lh,rh}.") + surf)).string();
-      o.cs_key = "fsaverage";
-      o.producer = Json{{"source", opt.default_resolution + " " + surf}, {"coincident_vertices_moved", moved}};
+      o.cs_key = "scs";
+      o.producer = Json{{"source", opt.default_resolution + " " + surf}, {"units", "m"}, {"frame", kRasToScsText}, {"coincident_vertices_moved", moved}};
       o.hemispheres = {{"left", 0, b.n_lh}, {"right", b.n_lh, n - b.n_lh}};
       if (o.primary) {
         if (static_cast<std::int64_t>(sphere.pos.size() / 3) != n) throw Error(code::invalid_argument, opt.default_resolution + ": sphere.reg and pial differ in vertex count");

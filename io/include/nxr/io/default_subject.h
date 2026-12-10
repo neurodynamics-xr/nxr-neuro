@@ -8,7 +8,8 @@
 // name `@default_subject`, kind `template`, store `@default_subject.nxr.zarr`, source FreeSurfer. It holds the cohort (format 56): each subject's
 // registration onto it and results carried onto it, and the averages and statistics over them; a subject never points at it. Its contents, the BASICS of nxr's `atlas default-subject` (nxr.pipelines.atlas.default_subject):
 //
-//   source/cortex_pial            the pial surface of `<templates>/<default>` (fsaverage5 by default), left then right, metres; the PRIMARY cortex
+//   source/cortex_pial            the pial surface of `<templates>/<default>` (fsaverage5 by default), left then right, metres, in SCS (FreeSurfer's
+//                                 surface RAS turned: x = y_ras, y = -x_ras, z = z_ras), as every subject's surfaces; the PRIMARY cortex
 //   source/cortex_pial_1, _2      its hemispheres (left, right): components over the same arrays
 //   source/cortex_pial_sphere     the registration sphere (sphere.reg), the pial's topology
 //   source/cortex_pial_atlases    the parcellations (a set): Structures, Desikan-Killiany (`label/{lh,rh}.aparc.annot`), Destrieux (`aparc.a2009s`), each a

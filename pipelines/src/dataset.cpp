@@ -21,10 +21,11 @@ Json create_dataset_with_template(const std::filesystem::path& datastore, const 
     OpenSubjectOptions oo;
     oo.created_by = created_by;
     SubjectWriter dsub = SubjectWriter::open(ds, kDefaultSubject, oo);
-    // the canonical frames (north / west, from the registered sphere) and the anatomical frame from FreeSurfer's surface RAS axes (the template every subject's frame is carried from)
+    // the canonical frames (north / west, from the registered sphere) and the anatomical frame from the template's SCS axes (its surfaces are SCS, as every
+    // subject's: create_default_subject turns FreeSurfer's RAS); the template every subject's frame is carried from
     {
       graph::RunOptions ro;
-      const auto runs = graph::run(ds, dsub, graph::load("surface_frames"), Json{{"surface", "cortex_pial"}, {"convention", "ras"}}, ro, false, progress);
+      const auto runs = graph::run(ds, dsub, graph::load("surface_frames"), Json{{"surface", "cortex_pial"}, {"convention", "scs"}}, ro, false, progress);
       out["default_subject"]["frames"] = runs.empty() ? Json() : runs.front();
     }
     // the group tree: the default subject's grid (`select_dyadic_surface`, rule group) with the atlas definitions, its finest tile and its default frame density stated as quantities
