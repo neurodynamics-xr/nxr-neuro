@@ -376,16 +376,184 @@ class Bench:
         return w.VBox([w.HTML("Drawn by the Studio's own runtime and Stage (nxr's host widget); a click comes back as the address."),
                        surface, field, labelling, go, address, out])
 
-    # ---- 5. Session: a placeholder until the session layer exists ----
+    # ---- 5. Session: nxr-neuro's session (nxr_neuro.Session): the identity map, the selections in play, the address on the hosted Stage, the clock, the log ----
     def session(self) -> w.Widget:
-        handle = nn.open(self.dataset)
-        bound = sorted(k for k, v in vars(handle).items() if not k.startswith("_") and not isinstance(v, str) and not callable(v))
-        return w.VBox([w.HTML("<b>The session arrives with the session layer</b> (the identity map, the selections in play, the address, the clock, "
-                              "the operation log). Meanwhile, what the dataset handle <code>nxr_neuro.open(dataset)</code> holds:"),
-                       _table([dict(handle=repr(handle), mode=handle.mode, closed=handle.closed)], ["handle", "mode", "closed"]),
-                       w.HTML("<b>its verbs, with the dataset bound</b>"),
-                       _table([dict(verb=v, nouns=", ".join(n for n in vars(getattr(handle, v)) if not n.startswith("_"))) for v in bound],
-                              ["verb", "nouns"])])
+        s = nn.Session()
+        s.open_subject(self.dataset, self.subject)
+        subject = nn.open_dataset(self.dataset).subject(self.subject)
+        manifolds = [m for m in subject.manifolds() if m.made_by or m.kind in ("surface", "line")]
+        surfaces = [m.name for m in subject.manifolds() if m.kind == "surface"]
+        if not manifolds:
+            return _gap("a manifold with a grid in this subject (a surface, a line or a product of them)")
+        names = [m.name for m in manifolds]
+        guess = self.state.get("session_manifold")
+        on = w.Dropdown(options=names, value=guess if guess in names else names[0], description="grid of", layout=w.Layout(width="760px"))
+        through = w.Dropdown(options=[("none", None)] + [(x, x) for x in surfaces], description="through", layout=w.Layout(width="760px"))
+        state_html, log_html, cell_html, stage_out, out = w.HTML(), w.HTML(), w.HTML(), w.Output(layout=w.Layout(width="560px", min_width="560px", height="480px")), w.Output()
+        held = {"grid": None, "manifold": None, "surface": None, "stage_key": None, "scratch": None}
+
+        def button(text, call, style=""):
+            b = w.Button(description=text, button_style=style, layout=w.Layout(width="auto"))
+            b.on_click(lambda _: call())   # the subscriber below refreshes the panel after every operation
+            return b
+
+        def state_rows() -> list[dict]:
+            st = s.state
+            objs = {o["id"]: o for o in st["objects"]}
+            name = lambda i: objs[i]["name"] if i in objs else i   # noqa: E731
+            rows = [dict(row="origin (this copy)", value=st["origin"]),
+                    dict(row="grid type", value=json.dumps(st["grid_type"])),
+                    dict(row="subjects open", value=", ".join(f"{x['name']} ({x['dataset']})" for x in st["subjects"])),
+                    dict(row="objects in play (identity map)", value=", ".join(f"{o['name']} [{o['id'][:8]}…{' stored' if o['stored'] else ' made'}]" for o in st["objects"]) or "—"),
+                    dict(row="made, not stored", value=", ".join(name(i) for i in st["made"]) or "—"),
+                    dict(row="selections in play", value=", ".join(f"{name(i)} ({len(s.value(i)) if s.value(i) is not None else '?'} elements)" for i in st["selections"]) or "—"),
+                    dict(row="active selection", value=name(st["active_selection"]) if st["active_selection"] else "—")]
+            a, g = st["address"], held["grid"]
+            if a and g is not None:
+                space = f"level {a['space_level']}, tile {a['space_cell']} of {g.space.cells(a['space_level'])} codes (anchor vertex {a['vertex']})"
+                time_ = f"level {a['time_level']}, cell {a['time_cell']} of {g.time.cells(a['time_level'])}"
+                if isinstance(g.time, nn.LineGrid):
+                    t0, t1 = g.time.seconds(a["time_level"], a["time_cell"])
+                    time_ += f" = [{t0:.4f}, {t1:.4f}) s, {g.time.frequency(a['time_level']):.4g} Hz"
+                rows += [dict(row="address: space", value=space), dict(row="address: time", value=time_), dict(row="address: joint code", value=g.code(s.cell()))]
+            c = st["clock"]
+            rows += [dict(row="clock", value=f"t = {c['time']:.3f} s, rate {c['rate']}, {'playing' if c['playing'] else 'paused'}, loop {c['loop']}, span {c['span']}"),
+                     dict(row="undo / redo", value=f"{st['undo']} / {st['redo']}")]
+            return rows
+
+        def stage():
+            """the hosted Stage on the address's surface: the level's tiles outlined, the addressed tile filled; a click sets the address"""
+            a, sf = s.state["address"], held["surface"]
+            if a is None or sf is None:
+                return
+            key = (sf.name, a["space_level"], a["space_cell"])
+            if key == held["stage_key"]:
+                return
+            held["stage_key"] = key
+            try:
+                import numpy as np
+                from nxr.io import open as open_subject
+                from nxr.show.notebook import studio_host
+            except ImportError as error:
+                _shown(stage_out, _gap(f"the Stage needs nxr (nxr.show.notebook.studio_host): {error}"))
+                return
+            g = held["surface_grid"]
+            cells = np.asarray(g.cell_of(a["space_level"]))
+            surface = open_subject(self.dataset, self.subject).manifold(sf.name)
+
+            class Ported:   # a field and a labelling as the Stage's ports read them
+                def __init__(self, **kw):
+                    self.__dict__.update(kw)
+            mark = Ported(manifold=surface, values=(cells == a["space_cell"]).astype(np.float32) + 0.15 * ((cells * 7919) % 5) / 4, name="address", id=None, unit="")
+            tiles = Ported(manifold=surface, cells=np.flatnonzero(cells >= 0), codes=cells[cells >= 0], name=f"level {a['space_level']} tiles", id=None, dictionary=None)
+            host = self._try(out, lambda: studio_host(surface, mark, tiles))
+            if host is None:
+                return
+
+            def clicked(change):
+                vertex = (change["new"] or {}).get("vertex")
+                if vertex is not None and vertex != s.state["address"]["vertex"]:
+                    s.set_address(held["manifold"], vertex=int(vertex))
+            host.observe(clicked, "address")
+            _shown(stage_out, host)
+
+        def refresh(_=None):
+            state_html.value = _table(state_rows(), ["row", "value"]).value
+            rows = [dict(sequence=o["sequence"], operation=o["name"], arguments=json.dumps(o["arguments"])[:90], result=o["result"]) for o in s.log[-12:]]
+            log_html.value = f"<b>the operation log (last {len(rows)} of {len(s.log)})</b>" + _table(rows, ["sequence", "operation", "arguments", "result"]).value
+            stage()
+
+        def use(_=None):
+            m = subject.manifold(on.value)
+            held.update(manifold=m.id, stage_key=None)
+            factors = nn.factor(m) if m.made_by else [m]
+            space = next((f for f in factors if f.kind in ("surface", "points")), None)
+            if space is not None and space.kind == "points" and through.value is None:   # the importer's sensor surface for these channels, when there is one
+                guess = next((x for x in surfaces if x.startswith(space.name)), None)
+                through.value = guess
+            sf = space if space is not None and space.kind == "surface" else (subject.manifold(through.value) if through.value else None)
+            held["surface"] = sf
+            given = None
+            if space is not None and space.kind == "points" and sf is not None:
+                maps = [x["name"] for x in nn.list.fields(dataset=self.dataset, subject=self.subject, on=sf.name, limit=PAGE)["rows"] if x["name"].endswith("_map")]
+                if not maps:
+                    _shown(out, _gap(f"a vertex-to-channel map field on {sf.name} (the channels are gridded through it)"))
+                    return
+                given = (sf, nn.read.field(dataset=self.dataset, subject=self.subject, name=maps[0]).arrays["values"].ravel())
+            held["grid"] = self._try(out, lambda: s.grid(m, through=given))
+            held["surface_grid"] = sf.grid() if sf is not None else None
+            self.save(session_manifold=on.value)
+            if held["grid"] is not None:
+                s.set_address(m, vertex=0)
+            refresh()
+
+        def tile_selection(where=None):
+            a = s.state["address"]
+            if a is None or held["surface_grid"] is None:
+                return
+            sf = where or held["surface"]
+            s.make_selection(sf, held["surface_grid"].members(a["space_level"], a["space_cell"]), name=f"tile {a['space_level']}.{a['space_cell']}")
+
+        def combine(how):
+            sels = s.state["selections"]
+            if len(sels) >= 2:
+                s.combine(how, sels[-2], sels[-1])
+
+        def scratch():
+            """a scratch dataset with a copy of the surface (the dataset itself is read only here): a selection made there can be stored"""
+            import numpy as np
+            sf = held["surface"]
+            if sf is None:
+                return
+            folder = HOME / "scratch" / "session"
+            if not (folder / "catalogue.sqlite").exists():
+                folder.parent.mkdir(parents=True, exist_ok=True)
+                nn.create.dataset(dataset=folder)
+                nn.create.subject(dataset=folder, name="scratch")
+            names = [x["name"] for x in nn.list.manifolds(dataset=folder, subject="scratch")["rows"]]
+            if sf.name not in names:
+                arr = nn.read.manifold(dataset=self.dataset, subject=self.subject, name=sf.name).arrays
+                nn.add.surface(dataset=folder, subject="scratch", name=sf.name, vertices=np.asarray(arr["positions"], np.float64), faces=np.asarray(arr["cells_2"], np.int32))
+            if not any(x["dataset"] == str(folder) for x in s.state["subjects"]):
+                s.open_subject(folder, "scratch")
+            held["scratch"] = nn.open_dataset(folder).subject("scratch").manifold(sf.name)
+            tile_selection(held["scratch"])
+
+        def store_last():
+            made = s.state["made"]
+            if made:
+                s.store(made[-1])
+
+        vertex = w.BoundedIntText(value=0, min=0, max=10**9, description="vertex", layout=w.Layout(width="180px"))
+        seek = w.FloatText(value=0.0, description="seek (s)", layout=w.Layout(width="180px"))
+        controls = w.VBox([
+            w.HBox([on, button("use", use, "primary")]), through,
+            w.HBox([w.HTML("<b>space</b>"), button("coarser", lambda: s.coarser("space")), button("finer", lambda: s.finer("space")),
+                    button("next neighbour", lambda: _neighbour("space")), vertex, button("set vertex", lambda: s.set_address(held["manifold"], vertex=vertex.value))]),
+            w.HBox([w.HTML("<b>time</b>"), button("coarser", lambda: s.coarser("time")), button("finer", lambda: s.finer("time")),
+                    button("previous", lambda: _neighbour("time", -1)), button("next", lambda: _neighbour("time", 1)), seek, button("seek", lambda: s.seek(seek.value)),
+                    button("play", s.play), button("pause", s.pause)]),
+            w.HBox([w.HTML("<b>selections</b>"), button("the addressed tile", tile_selection), button("union of the last two", lambda: combine("union")),
+                    button("intersection of the last two", lambda: combine("intersection")), button("select the last", lambda: s.select(s.state["selections"][-1]) if s.state["selections"] else None),
+                    button("the tile on a scratch copy", scratch), button("store the last made", store_last), button("undo", s.undo), button("redo", s.redo)])])
+
+        def _neighbour(part, step=None):
+            a, g = s.state["address"], held["grid"]
+            if a is None or g is None:
+                return
+            if part == "time":
+                s.move("time", a["time_cell"] + step)
+                return
+            near = sorted(int(x) for x in g.space.level(a["space_level"]).neighbours(a["space_cell"]))
+            if near:
+                s.move("space", next((x for x in near if x > a["space_cell"]), near[0]))
+
+        s.subscribe(lambda op: refresh())   # live: the state, the log and the Stage after every operation, applied or refused
+        self.session_object = s     # the session, for a cell to use: bench.session_object
+        use()
+        return w.VBox([w.HTML("nxr-neuro's session (<code>nxr_neuro.Session</code>): every button is one operation, applied or refused with its reason. The dataset is read "
+                              "only here: a selection is stored only on a scratch copy of the surface."),
+                       controls, w.HBox([stage_out, w.VBox([state_html, cell_html])]), log_html, out])
 
     def show(self) -> None:
         display(w.HTML(f"<b>nxr-neuro {nn.__version__}</b> from <code>{html.escape(os.path.dirname(nn.__file__))}</code> &nbsp; "
