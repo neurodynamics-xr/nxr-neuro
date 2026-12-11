@@ -10,7 +10,7 @@ if(NXR_NEURO_BUILD_TESTS)
   add_test(NAME test_grid COMMAND test_grid)
 endif()
 
-add_library(nxr_session STATIC src/grid_of.cpp)
+add_library(nxr_session STATIC src/grid_of.cpp src/session.cpp)
 target_include_directories(nxr_session PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(nxr_session PUBLIC nxr_grid nxr_io_classes PRIVATE nxr_pipelines)
 
