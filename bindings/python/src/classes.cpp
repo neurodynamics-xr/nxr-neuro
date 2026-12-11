@@ -85,7 +85,8 @@ void generated(Cls& c, cl::Class k) {
 void bind_classes(nb::module_& m) {
   auto instance = nb::class_<cl::Instance>(m, "_Instance")
                       .def_prop_ro("class_name", [](const cl::Instance& i) { return std::string(cl::schema::table_of(i.class_of())); })
-                      .def_prop_ro("row", [](const cl::Instance& i) { return py(i.row()); }, "the row as stored, keyed by column name");
+                      .def_prop_ro("row", [](const cl::Instance& i) { return py(i.row()); }, "the row as stored, keyed by column name")
+                      .def_prop_ro("stored", &cl::Instance::stored, "stored in its subject (False for one a session made and has not stored yet)");
   auto node = nb::class_<cl::Node, cl::Instance>(m, "_Node");
 
   auto dataset = nb::class_<cl::Dataset, cl::Instance>(m, "Dataset", "A dataset, read only: its properties are its row's; `subjects()` and `subject(name)` its subjects.");
