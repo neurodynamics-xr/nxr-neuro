@@ -355,3 +355,4 @@ test_filter_gain_line	integration
 class_schema_current	guard
 test_classes	unit
 test_grid	unit
+test_session	unit
