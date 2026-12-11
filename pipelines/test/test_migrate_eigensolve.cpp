@@ -60,15 +60,16 @@ int main() {
   HodgeDirac h = solve_hodge_dirac(Vx, Fx, 20);
   const std::int64_t V = h.n_vertices, K = h.n_modes(), E = static_cast<std::int64_t>(h.lengths.size()), F = static_cast<std::int64_t>(h.faces.size() / 3);
   // the solve's vertex rows are each mode's 0-form part (0 for a coexact mode); the earlier forms held a coexact mode's STREAM FUNCTION there (the face-to-vertex mean of *2 chi/sqrt2)
-  std::vector<float> ev_earlier = h.eigenvectors;
+  const std::vector<float> h_ev(h.eigenvectors.begin(), h.eigenvectors.end()), h_f1(h.forms1.begin(), h.forms1.end()), h_f2(h.forms2.begin(), h.forms2.end());   // the earlier forms were float32
+  std::vector<float> ev_earlier = h_ev;
   {
     Eigen::MatrixXd X2(F, K);
-    for (std::int64_t f = 0; f < F; ++f) for (std::int64_t k = 0; k < K; ++k) X2(f, k) = h.forms2[static_cast<std::size_t>(f * K + k)];
+    for (std::int64_t f = 0; f < F; ++f) for (std::int64_t k = 0; k < K; ++k) X2(f, k) = h_f2[static_cast<std::size_t>(f * K + k)];
     const Eigen::MatrixXd S = nxr::signal::streamFunctionAtVertices(static_cast<int>(V), h.faces, Eigen::Map<const Eigen::VectorXd>(h.star2.data(), F), X2);
     std::int64_t nonzero = 0;
     for (std::int64_t k = 0; k < K; ++k) {
       if (h.kind[static_cast<std::size_t>(k)] != 2) continue;
-      for (std::int64_t v = 0; v < V; ++v) { nonzero += h.eigenvectors[static_cast<std::size_t>(v * K + k)] != 0.0f; ev_earlier[static_cast<std::size_t>(v * K + k)] = static_cast<float>(S(v, k)); }
+      for (std::int64_t v = 0; v < V; ++v) { nonzero += h_ev[static_cast<std::size_t>(v * K + k)] != 0.0f; ev_earlier[static_cast<std::size_t>(v * K + k)] = static_cast<float>(S(v, k)); }
     }
     CHECK(nonzero == 0);                                                                         // the solve stores no stream function
   }
@@ -88,7 +89,7 @@ int main() {
       return u.operator_(o);
     };
     const std::string evid = dense(stem + "_eigenvectors", surf_id, "0", V, ev_earlier);
-    dense(stem + "_forms2", tri, "2", F, h.forms2);
+    dense(stem + "_forms2", tri, "2", F, h_f2);
     tk::SelectionOut sp; sp.name = stem + "_support"; sp.output = "support"; sp.type = "indices"; sp.manifold_id = surf_id;
     for (std::int64_t v = 0; v < V; ++v) sp.codes.push_back(v);
     u.selection(sp);                    // no _forms1: a solve made before they were stored
@@ -133,7 +134,7 @@ int main() {
     p.positions.shape = {K}; p.positions.f64 = h.mu;
     const std::string line = u.points(p);
     tk::OperatorOut o; o.name = "broken_eigenvectors"; o.output = "eigenvectors"; o.kind = "eigenvectors"; o.from_manifold_id = line; o.to_manifold_id = surf_id;
-    o.data.shape = {V, K}; o.data.f32 = h.eigenvectors; u.operator_(o);
+    o.data.shape = {V, K}; o.data.f32 = h_ev; u.operator_(o);
     u.commit();
   }
   const std::string why = refusal([&] { migrate_eigensolve(sub, std::string("broken")); });
@@ -141,7 +142,7 @@ int main() {
   CHECK(why.find("not a stored eigensolve of a form") != std::string::npos);
   CHECK(sub.find("operator", "broken_eigenvectors").has_value());
 
-  const std::vector<float> ev_before = h.eigenvectors, f2_before = h.forms2;
+  const std::vector<float> ev_before = h_ev, f2_before = h_f2;
   const Json r = migrate_eigensolve(sub, stem);
   std::printf("  migrated: %s\n", r.dump().substr(0, 200).c_str());
   CHECK(r["stems"][0]["status"] == "migrated");
@@ -157,7 +158,7 @@ int main() {
   CHECK(std::equal(ev_before.begin(), ev_before.end(), all.begin()));                         // the 0-form rows: the earlier bytes, a coexact mode's set to 0 (its 0-form part)
   CHECK(std::equal(f2_before.begin(), f2_before.end(), all.begin() + (V + E) * K));            // the 2-form rows: the earlier bytes
   double d1max = 0, scale = 0;                                                                  // the 1-form rows made from the stored parts = the solve's own (to float32)
-  for (std::int64_t i = 0; i < E * K; ++i) { d1max = std::max(d1max, std::abs(static_cast<double>(all[V * K + i]) - h.forms1[i])); scale = std::max(scale, std::abs(static_cast<double>(h.forms1[i]))); }
+  for (std::int64_t i = 0; i < E * K; ++i) { d1max = std::max(d1max, std::abs(static_cast<double>(all[V * K + i]) - h_f1[i])); scale = std::max(scale, std::abs(static_cast<double>(h_f1[i]))); }
   std::printf("  1-form rows made from the stored parts vs the solve's: max |difference| %.1e (scale %.1e)\n", d1max, scale);
   CHECK(d1max < 1e-4 * scale);
   CHECK(!sub.find("operator", stem + "_forms2") && !sub.find("operator", stem + "_forms1"));

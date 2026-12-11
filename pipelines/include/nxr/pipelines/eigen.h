@@ -16,7 +16,7 @@
 //     eigenvalue/<stem>                      Manifold  points [K]    the EIGENVALUE LINE: mu = sqrt(lambda) > 0, ascending
 //     <stem>_eigenvalues                     Field     [K]           lambda = mu^2, a field of the operator (`of_operator`)
 //     <stem>_kinds                           Selection partition     the LABELLING of the eigenvalue line by the Hodge part: 0 exact (a 0-form potential) · 2 coexact (a 2-form potential)
-//     <stem>_eigenvectors                    Operator  float32 [(V + E + F) x K]   SYNTHESIS: the eigenvalue line (cell 0) -> the intrinsic triangulation (cell key '0+1+2'): each mode's
+//     <stem>_eigenvectors                    Operator  float32 [(V + E + F) x K] (precision: float64)   SYNTHESIS: the eigenvalue line (cell 0) -> the intrinsic triangulation (cell key '0+1+2'): each mode's
 //                                                                    MIXED FORM, rows stacked 0-forms [0, V) · 1-forms [V, V+E) · 2-forms [V+E, V+E+F) (the Studio's Hodge–Dirac order):
 //                                                                    the 0-form part psi/sqrt2 (0 for a coexact mode), the 1-form part d psi/(mu sqrt2) or *1^-1 d1^T *2 chi/(mu sqrt2), the 2-form part chi/sqrt2
 //                                                                    (orthonormal under the stars *0, *1, *2). A coexact mode's stream function at the vertices is derived from its 2-form part
@@ -58,7 +58,7 @@ namespace nxr::pipelines {
 struct HodgeDirac {
   std::vector<double> mu;                    // [K] ascending, 1/length
   std::vector<std::uint8_t> kind;            // [K] 0 exact · 2 coexact
-  std::vector<float> eigenvectors;           // [n_vertices x K], C order: each mode's 0-form part psi/sqrt2 (0 for a coexact mode: its stream function is derived from forms2, stored_vertex_potentials)
+  std::vector<double> eigenvectors;          // [n_vertices x K], C order: each mode's 0-form part psi/sqrt2 (0 for a coexact mode: its stream function is derived from forms2, stored_vertex_potentials)
   std::int64_t n_vertices = 0;
   std::int64_t n_exact = 0, n_coexact = 0;
   double seconds = 0;                        // the solve
@@ -78,8 +78,8 @@ struct HodgeDirac {
   std::vector<double> angle;                 // [nF x 3] the signposts: each halfedge's angle at its tail (corner order), in [0, angle_sum)
   std::vector<double> angle_sum;             // [nV] each vertex's cone angle
   std::vector<std::int32_t> reference;       // [nV] each vertex's reference neighbour (the head of its angle-0 halfedge, an input edge)
-  std::vector<float> forms2;                 // [nF x K] each mode's 2-form part χ/√2 on the intrinsic faces (0 for an exact mode)
-  std::vector<float> forms1;                 // [nE x K] each mode's 1-form part dψ/(μ√2) (exact) or ⋆1⁻¹ d1ᵀ ⋆2 χ/(μ√2) (coexact) on the intrinsic edges: the solve's own 1-form rows
+  std::vector<double> forms2;                // [nF x K] each mode's 2-form part χ/√2 on the intrinsic faces (0 for an exact mode)
+  std::vector<double> forms1;                // [nE x K] each mode's 1-form part dψ/(μ√2) (exact) or ⋆1⁻¹ d1ᵀ ⋆2 χ/(μ√2) (coexact) on the intrinsic edges: the solve's own 1-form rows
   std::int64_t n_modes() const { return static_cast<std::int64_t>(mu.size()); }
 };
 

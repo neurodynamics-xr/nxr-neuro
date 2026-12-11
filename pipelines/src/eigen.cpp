@@ -149,7 +149,7 @@ HodgeDirac solve_hodge_dirac(const std::vector<double>& vertices, const std::vec
                                                                       {"boundary_vertices", hd.record.boundaryVertices}, {"fingerprint", hd.record.fingerprint}}}};
   out.mu.resize(K);
   out.kind.resize(K);
-  out.eigenvectors.assign(V * K, 0.0f);
+  out.eigenvectors.assign(V * K, 0.0);
   out.top = lad.top;
   out.dense = lad.dense;
   out.star1_clamped = clamped;
@@ -161,7 +161,7 @@ HodgeDirac solve_hodge_dirac(const std::vector<double>& vertices, const std::vec
     out.kind[j] = static_cast<std::uint8_t>(md.kind);
     if (md.kind == 0) {
       ++out.n_exact;
-      for (std::size_t v = 0; v < V; ++v) out.eigenvectors[v * K + j] = static_cast<float>(psi(static_cast<Eigen::Index>(v), md.col) / r2);
+      for (std::size_t v = 0; v < V; ++v) out.eigenvectors[v * K + j] = psi(static_cast<Eigen::Index>(v), md.col) / r2;
     } else {
       ++out.n_coexact;   // its 0-form part is 0 (a coexact mode is a 1-form and a 2-form): its vertex rows stay 0; the stream function is derived from the 2-form part when drawn
     }
@@ -179,20 +179,20 @@ HodgeDirac solve_hodge_dirac(const std::vector<double>& vertices, const std::vec
     out.star2.assign(hd.star2.data(), hd.star2.data() + hd.star2.size());
     out.angle = cx.angle; out.angle_sum = cx.angleSum; out.reference = cx.reference;
     const std::size_t F_ = static_cast<std::size_t>(nF);
-    out.forms2.assign(F_ * K, 0.0f);
+    out.forms2.assign(F_ * K, 0.0);
     for (std::size_t j = 0; j < K; ++j) {
       const nxr::operators::HodgeLadders::Mode& md = lad.modes[j];
       if (md.kind != 2) continue;
-      for (std::size_t f = 0; f < F_; ++f) out.forms2[f * K + j] = static_cast<float>(chi(static_cast<Eigen::Index>(f), md.col) / r2);
+      for (std::size_t f = 0; f < F_; ++f) out.forms2[f * K + j] = chi(static_cast<Eigen::Index>(f), md.col) / r2;
     }
     // each mode's 1-form part, one column at a time (no [nE x K] double temporary): the 0-form part of an exact mode, the 2-form part of a coexact one, over mu
-    out.forms1.assign(static_cast<std::size_t>(nE) * K, 0.0f);
+    out.forms1.assign(static_cast<std::size_t>(nE) * K, 0.0);
     for (std::size_t j = 0; j < K; ++j) {
       const nxr::operators::HodgeLadders::Mode& md = lad.modes[j];
       Eigen::MatrixXd zero = Eigen::MatrixXd::Zero(nV, 1), two = Eigen::MatrixXd::Zero(nF, 1);
       if (md.kind == 0) zero.col(0) = psi.col(md.col) / (r2 * md.mu); else two.col(0) = chi.col(md.col) / (r2 * md.mu);
       const Eigen::MatrixXd part = nxr::signal::oneFormFromParts(hd.d0, hd.d1, hd.star1, hd.star2, zero, two);
-      for (int e = 0; e < nE; ++e) out.forms1[static_cast<std::size_t>(e) * K + j] = static_cast<float>(part(e, 0));
+      for (int e = 0; e < nE; ++e) out.forms1[static_cast<std::size_t>(e) * K + j] = part(e, 0);
     }
   }
   out.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
@@ -236,7 +236,8 @@ EigenSolveResult eigen_solve(DatasetWriter& ds, SubjectWriter& sub, const EigenS
   HodgeDirac& h = r.modes;
   h.mu = e.mu;
   h.kind = e.kind;
-  h.eigenvectors = stored_eigensolve_rows(sub, e, 0, e.V);
+  const std::vector<float> rows0 = stored_eigensolve_rows(sub, e, 0, e.V);   // float32, whatever the store's precision
+  h.eigenvectors.assign(rows0.begin(), rows0.end());
   r.vertex_potentials = stored_vertex_potentials(sub, e, read_surface(sub, text(e.surface, "name")));
   for (auto k : h.kind) (k == 0 ? h.n_exact : h.n_coexact)++;
   const std::int64_t K = h.n_modes();
