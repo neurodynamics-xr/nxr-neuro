@@ -354,3 +354,4 @@ test_migrate_eigensolve	integration
 test_filter_gain_line	integration
 class_schema_current	guard
 test_classes	unit
+test_grid	unit
