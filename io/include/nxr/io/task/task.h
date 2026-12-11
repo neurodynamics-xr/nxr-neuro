@@ -133,6 +133,7 @@ struct FieldOut {
   struct Contribution { std::string subject_id; std::optional<std::string> source_field_id; double weight = 1; };
   std::vector<Contribution> contributions;
   Values data;                                     // [n_vertices] or [n_vertices x components]; empty: a field with no array (what measurements are of)
+  std::optional<std::string> id;                   // the row's id when the maker already gave it one (an object made before it is stored keeps its id); default: a new UUIDv7
 };
 // a Statistic: what it is (measure, method), of what, from which partition, along which axes
 struct StatisticOut {
@@ -159,6 +160,7 @@ struct OperatorOut {
   std::optional<std::string> from_selection_id, to_selection_id, derived_from_id, of_statistic_id, description, acquisition;   // of_statistic_id: the statistic it is derived from
   Json params;                                     // the operator's parameters (null: none)
   Json producer;
+  std::optional<std::string> id;                   // the row's id when the maker already gave it one (default: a new UUIDv7)
   std::optional<Json> cache_key;                   // the operator's OWN provenance key (the fused operator of a chain, a kernel's inputs): stored in its producer record, found by `Subject::stored_operator(key)`
                                                    // instead of being rebuilt or held in a process-wide cache (overrides the unit's key for this operator)
   std::optional<std::string> from_cell, to_cell;   // the cell keys of its two ends (D92): a differential operator maps within ONE manifold and changes the cell (d0: '0' -> '1')
@@ -276,6 +278,7 @@ struct SelectionOut {
   Json producer;
   Values weights;                                  // one weight a member, float32 or float64 (empty: none): stored beside the selection and named in its parameters (`weights`)
   std::vector<KernelOut> kernels;                  // kernels: one member a kernel (type `kernels`): stored as a set whose members are kernel selections
+  std::optional<std::string> id;                   // the row's id when the maker already gave it one (partition, set, indices, spans, kernels, tiling, cells; default: a new UUIDv7)
 };
 // a closed-form line (a frequency axis, a bin axis): n points of `spacing` from `origin`, in `unit`; found by name and reused when it fits
 struct LineOut {

@@ -3,7 +3,7 @@
   "$id": "https://nxr.dev/schema/nxr.types.schema.json",
   "title": "nxr-neuro's type system",
   "description": "The structured form of a type (what a port carries, and the `type` of every stored node `list` and `read subject` give: a manifold's is its term). Made from nxr-neuro's definitions (nxr/graph/types.h, type_json.h) by `nxr-neuro show types`; do not edit by hand. A change to the types changes `version`.",
-  "version": "1.0",
+  "version": "1.1",
   "oneOf": [
     {
       "$ref": "#/$defs/type"
@@ -623,6 +623,399 @@
         "nonlinear",
         "typed",
         "text"
+      ],
+      "additionalProperties": false
+    },
+    "grid_type": {
+      "type": "object",
+      "description": "the grid type: how a manifold's levels step (its grid is computed from its count and spacing through Weyl's law, never stored); one default, set once per dataset or session",
+      "properties": {
+        "space": {
+          "type": "object",
+          "description": "the spatial factor (a surface's tiles)",
+          "properties": {
+            "ratio": {
+              "type": "integer",
+              "minimum": 2,
+              "default": 2,
+              "description": "the integer ratio between two neighbouring levels, measured on `on` (a power of two: the stored ladders are dyadic, so the cells nest)"
+            },
+            "on": {
+              "type": "string",
+              "description": "what the ratio is measured on",
+              "oneOf": [
+                {
+                  "const": "lambda",
+                  "description": "the eigenvalue: a ratio r has r times the tiles"
+                },
+                {
+                  "const": "sqrt_lambda",
+                  "description": "the spatial frequency (the square root of the eigenvalue): a ratio r has r squared times the tiles"
+                }
+              ],
+              "default": "lambda"
+            }
+          },
+          "required": [
+            "ratio",
+            "on"
+          ],
+          "additionalProperties": false
+        },
+        "time": {
+          "type": "object",
+          "description": "the time factor (a line's cells of samples)",
+          "properties": {
+            "ratio": {
+              "type": "integer",
+              "minimum": 2,
+              "default": 2,
+              "description": "the integer ratio between two neighbouring levels, measured on frequency (a power of two: the stored ladders are dyadic, so the cells nest)"
+            },
+            "on": {
+              "type": "string",
+              "description": "what the ratio is measured on",
+              "oneOf": [
+                {
+                  "const": "frequency",
+                  "description": "the frequency a level stands for: a ratio r has cells r times as long"
+                }
+              ],
+              "default": "frequency"
+            }
+          },
+          "required": [
+            "ratio",
+            "on"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "space",
+        "time"
+      ],
+      "additionalProperties": false,
+      "default": {
+        "space": {
+          "ratio": 2,
+          "on": "lambda"
+        },
+        "time": {
+          "ratio": 2,
+          "on": "frequency"
+        }
+      }
+    },
+    "session_operation": {
+      "type": "object",
+      "description": "one change to a session's state: proposed by a copy, numbered and applied (or refused) by the copy that orders them, logged",
+      "properties": {
+        "sequence": {
+          "type": "integer",
+          "description": "its number in the session's order (0 while only proposed)"
+        },
+        "origin": {
+          "type": "string",
+          "description": "the copy that proposed it (a UUIDv7 a copy)"
+        },
+        "name": {
+          "type": "string",
+          "description": "the operation",
+          "enum": [
+            "open_subject",
+            "close_subject",
+            "make_selection",
+            "combine_selections",
+            "select",
+            "store",
+            "set_address",
+            "address_coarser",
+            "address_finer",
+            "address_move",
+            "address_level",
+            "seek",
+            "set_rate",
+            "play",
+            "pause",
+            "set_loop",
+            "set_span",
+            "set_clip_span",
+            "undo",
+            "redo"
+          ]
+        },
+        "arguments": {
+          "type": "object",
+          "description": "its arguments by name: ids as text, numbers, names; never an array of values (arrays travel once, under their object's id)"
+        },
+        "arrays": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "the made objects whose arrays it needs (make_selection)"
+        },
+        "result": {
+          "type": "string",
+          "description": "\"applied\", or \"refused: \" and why (a refused operation changes nothing)"
+        }
+      },
+      "required": [
+        "sequence",
+        "origin",
+        "name",
+        "arguments",
+        "arrays",
+        "result"
+      ],
+      "additionalProperties": false
+    },
+    "session_state": {
+      "type": "object",
+      "description": "a session's state: what every copy holds alike (execution, the device's buffers and the running time while playing, is not part of it)",
+      "properties": {
+        "origin": {
+          "type": "string",
+          "description": "this copy's identity (a UUIDv7)"
+        },
+        "grid_type": {
+          "$ref": "#/$defs/grid_type"
+        },
+        "subjects": {
+          "type": "array",
+          "description": "the subjects open",
+          "items": {
+            "type": "object",
+            "description": "an open subject",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "its id"
+              },
+              "name": {
+                "type": "string",
+                "description": "its name"
+              },
+              "dataset": {
+                "type": "string",
+                "description": "its dataset's folder"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "dataset"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "objects": {
+          "type": "array",
+          "description": "the objects in play by id (the identity map): stored ones and made ones",
+          "items": {
+            "type": "object",
+            "description": "an object in play",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "its id: a UUIDv7 from its creation, kept when stored"
+              },
+              "class": {
+                "type": "string",
+                "description": "manifold, field, selection or operator"
+              },
+              "name": {
+                "type": "string",
+                "description": "its name"
+              },
+              "stored": {
+                "type": "boolean",
+                "description": "written to its subject"
+              },
+              "manifold": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "string",
+                    "description": "the manifold it lies on, by id"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "class",
+              "name",
+              "stored",
+              "manifold"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "made": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "the made objects not stored yet, by id"
+        },
+        "selections": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "the selections in play, by id"
+        },
+        "active_selection": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "description": "the active selection's id"
+            }
+          ]
+        },
+        "address": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "description": "the address: one cell of a manifold's grid with its levels (space: a tile of a level; time: a cell of a level)",
+              "properties": {
+                "manifold": {
+                  "type": "string",
+                  "description": "the manifold whose grid it is on, by id"
+                },
+                "subject": {
+                  "type": "string",
+                  "description": "its subject's id"
+                },
+                "space_level": {
+                  "type": "integer",
+                  "description": "the space level"
+                },
+                "space_cell": {
+                  "type": "integer",
+                  "description": "the tile at that level"
+                },
+                "vertex": {
+                  "type": "integer",
+                  "description": "the anchor: the vertex the tile holds"
+                },
+                "time_level": {
+                  "type": "integer",
+                  "description": "the time level"
+                },
+                "time_cell": {
+                  "type": "integer",
+                  "description": "the cell at that level"
+                },
+                "sample": {
+                  "type": "integer",
+                  "description": "the anchor: the sample the cell holds"
+                }
+              },
+              "required": [
+                "manifold",
+                "subject",
+                "space_level",
+                "space_cell",
+                "vertex",
+                "time_level",
+                "time_cell",
+                "sample"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "clock": {
+          "type": "object",
+          "description": "the clock",
+          "properties": {
+            "time": {
+              "type": "number",
+              "description": "the time (s)"
+            },
+            "playing": {
+              "type": "boolean",
+              "description": "playing"
+            },
+            "rate": {
+              "type": "number",
+              "description": "the rate (1: real time)"
+            },
+            "loop": {
+              "type": "boolean",
+              "description": "looping"
+            },
+            "span": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "description": "the selected span [start, stop] (s)"
+                }
+              ]
+            },
+            "clip_span": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "description": "the selected clip's span [start, stop] (s)"
+                }
+              ]
+            }
+          },
+          "required": [
+            "time",
+            "playing",
+            "rate",
+            "loop",
+            "span",
+            "clip_span"
+          ],
+          "additionalProperties": false
+        },
+        "undo": {
+          "type": "integer",
+          "description": "the states undo can restore"
+        },
+        "redo": {
+          "type": "integer",
+          "description": "the states redo can restore"
+        }
+      },
+      "required": [
+        "origin",
+        "grid_type",
+        "subjects",
+        "objects",
+        "made",
+        "selections",
+        "active_selection",
+        "address",
+        "clock",
+        "undo",
+        "redo"
       ],
       "additionalProperties": false
     }

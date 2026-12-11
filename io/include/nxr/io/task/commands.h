@@ -266,6 +266,7 @@ struct AddFieldRequest {
   std::optional<std::string> producer;     // JSON text: what the maker says of how it was made, added to the producer record
   bool replace = false;
   PieceOptions piece;                      // a write in pieces (`values` then is the region's, and absent at begin and commit)
+  std::optional<std::string> id;           // the row's id when the maker already gave it one (no option: a face that makes an object before storing it, the session, passes it; it is kept); default: a new UUIDv7. An id the subject holds is refused
  
   std::optional<std::string> by;         // the author recorded as the node's created_by (`--by`); default: the program (`created_by`), which the producer record always names
   std::string created_by;
@@ -281,6 +282,7 @@ struct AddSelectionRequest {
   std::optional<std::string> description;
   std::optional<std::string> of_field;     // the field (a recording) an indices selection belongs to, by name or id
   std::optional<ArrayInput> weights;       // one weight a member [members], float32 or float64
+  std::optional<std::string> id;           // the row's id when the maker already gave it one (no option: a face that makes an object before storing it, the session, passes it; it is kept); default: a new UUIDv7. An id the subject holds is refused
   std::optional<std::string> producer;     // JSON text, added to the producer record
   bool replace = false;
  
@@ -345,6 +347,7 @@ struct AddOperatorRequest {
   // `to_cell`: the CELLS of the to manifold its rows are, ranks joined by + in rank order ("0+1+2": vertices, then edges, then faces; an eigensolve's mixed forms,
   // as `eigenmodes` stores them); default "0" (its vertices)
   std::optional<std::string> to_cell;
+  std::optional<std::string> id;           // the row's id when the maker already gave it one (no option: a face that makes an object before storing it, the session, passes it; it is kept); default: a new UUIDv7. An id the subject holds is refused
   std::optional<std::string> producer;     // JSON text: what the maker says of how it was made, added to the producer record
   bool replace = false;
  
