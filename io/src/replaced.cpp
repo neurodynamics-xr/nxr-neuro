@@ -4,22 +4,45 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <optional>
 
 #include "nxr/io/array_reader.h"
 #include "nxr/io/database.h"
 #include "nxr/io/statistic.h"   // has_table
 #include "nxr/io/store.h"
 #include "nxr/io/types.h"       // Json
+#include "nxr/io/writer.h"
 
 namespace nxr::io {
 namespace fs = std::filesystem;
 
 namespace {
 
-// every array under the live node, read slab by slab (never the whole array at once)
-bool reads(const fs::path& root, const std::string& node, std::string& why) {
+// the folder, with the database's record of written keys (a package's key_digest keys are root-relative)
+class RecordedFolder : public FolderStore {
+ public:
+  RecordedFolder(const fs::path& root, const Database* db) : FolderStore(root), db_(db) {}
+  std::optional<bool> recorded(const std::string& key) const override {
+    if (!db_) return std::nullopt;
+    return db_->one("SELECT 1 AS x FROM key_digest WHERE key = ?", {Value(key)}).has_value();
+  }
+
+ private:
+  const Database* db_;
+};
+
+// every recorded key of the live node present at its size, then every array under it read slab by slab (never the whole array at once);
+// a chunk filled with no record to vouch for it fails the check
+bool reads(const fs::path& root, const std::string& node, const Database* db, std::string& why) {
   try {
-    const FolderStore store(root);
+    const RecordedFolder store(root, db);
+    if (db)
+      for (const auto& r : db->all("SELECT key, size_bytes FROM key_digest WHERE key >= ? AND key < ?", {Value(node + "/"), Value(node + "0")}))
+        if (store.size(text(r, "key")) != static_cast<std::uint64_t>(integer(r, "size_bytes"))) {
+          why = text(r, "key") + " is missing or not its recorded size";
+          return false;
+        }
+    const std::uint64_t filled = unrecorded_fill_count();
     for (const auto& e : fs::recursive_directory_iterator(root / node)) {
       if (e.path().filename() != "zarr.json") continue;
       std::ifstream in(e.path());
@@ -36,6 +59,10 @@ bool reads(const fs::path& root, const std::string& node, std::string& why) {
         stop[0] = std::min(shape[0], at + step);
         a.read(start, stop);
       }
+    }
+    if (unrecorded_fill_count() != filled) {
+      why = "a missing chunk was filled with no record of it";
+      return false;
     }
     return true;
   } catch (const std::exception& e) {
@@ -76,13 +103,14 @@ std::vector<ReplacedCopy> list_replaced(const fs::path& root, const std::string&
   return out;
 }
 
-std::vector<ReplacedCopy> drop_replaced(const fs::path& root, const std::vector<ReplacedCopy>& copies, Database* db) {
+std::vector<ReplacedCopy> drop_replaced(const fs::path& root, const std::vector<ReplacedCopy>& copies, SubjectWriter* sub) {
   std::vector<ReplacedCopy> dropped;
+  Database* db = sub ? &sub->db() : nullptr;
   const bool digests = db && has_table(*db, "key_digest");
   for (const ReplacedCopy& c : copies) {
     if (!c.superseded || c.aside.rfind("_replaced-", 0) != 0) continue;
     std::string why;
-    if (!reads(root, c.node, why)) {
+    if (!reads(root, c.node, digests ? db : nullptr, why)) {
       std::cerr << "nxr-neuro: kept " << c.aside << ": the new " << c.node << " does not read (" << why << ")\n";
       continue;
     }

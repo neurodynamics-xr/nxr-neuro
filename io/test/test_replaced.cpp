@@ -4,6 +4,9 @@
 #include <string>
 
 #include "check.h"
+#include "nxr/io/array_reader.h"
+#include "nxr/io/array_writer.h"
+#include "nxr/io/subject_package.h"
 #include "nxr/io/replaced.h"
 
 namespace fs = std::filesystem;
@@ -33,6 +36,41 @@ int main() {
   CHECK(fs::exists(root / "_replaced-2026-01-01/sensor/bad"));
   CHECK(fs::exists(root / "_replaced-2026-01-01/sensor/removed"));
   CHECK(fs::exists(root / "sensor/a/zarr.json"));
+  fs::remove_all(root);
+
+  // a missing chunk in a package: never written reads as zeros, written and gone is an error
+  {
+    CreatePackageOptions opt;
+    opt.home_dataset = "d";
+    DatasetWriter w = create_package(root / "s.nxr.zarr", "s", opt);
+    SubjectWriter sub = SubjectWriter::open(w, "s");
+    Store& st = sub.datastore();
+    const std::string at = join_key(sub.prefix(), "x/a");
+    std::vector<double> v{1, 2, 0, 0};   // chunks of 2: the second is all fill, so not written
+    ArrayOptions ao;
+    ao.chunks = Shape{2};
+    ao.compress = false;
+    layout_array(st, at, array_meta(DType::Float64, {4}, ao));
+    populate_array(st, at, ArrayView{v.data(), DType::Float64, {4}});
+    const auto warned = unrecorded_fill_count();
+    CHECK_EQ(ArrayReader::open(st, at).read().size(), std::size_t{32});
+    CHECK_EQ(unrecorded_fill_count(), warned);
+    std::size_t removed = 0;
+    for (const auto& e : fs::directory_iterator(root / "s.nxr.zarr/x/a"))
+      if (e.path().filename() != "zarr.json") removed += fs::remove_all(e.path());
+    CHECK(removed > 0);
+    bool threw = false;
+    try { ArrayReader::open(st, at).read(); } catch (const std::exception&) { threw = true; }
+    CHECK(threw);
+  }
+  // no record: filled, and counted
+  {
+    FolderStore st(root / "plain");
+    layout_array(st, "a", array_meta(DType::Float64, {4}));
+    const auto warned = unrecorded_fill_count();
+    ArrayReader::open(st, "a").read();
+    CHECK_EQ(unrecorded_fill_count(), warned + 1);
+  }
   fs::remove_all(root);
   return nxrtest::finish("test_replaced");
 }

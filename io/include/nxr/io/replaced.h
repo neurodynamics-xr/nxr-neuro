@@ -10,7 +10,7 @@
 
 namespace nxr::io {
 
-class Database;
+class SubjectWriter;
 
 struct ReplacedCopy {
   std::string aside;          // relative to the root: `_replaced-<date>[-n]/<node>`
@@ -22,8 +22,8 @@ struct ReplacedCopy {
 ReplacedCopy replaced_copy(const std::filesystem::path& root, const std::string& aside);
 // Every copy under `root`'s `_replaced-*` folders (`within`: only nodes under that path), in path order.
 std::vector<ReplacedCopy> list_replaced(const std::filesystem::path& root, const std::string& within = "");
-// Remove each superseded copy whose live node's arrays all read (and its `key_digest` rows in `db`, when given and kept there); returns the copies removed.
-std::vector<ReplacedCopy> drop_replaced(const std::filesystem::path& root, const std::vector<ReplacedCopy>& copies, Database* db);
+// Remove each superseded copy whose live node's arrays all read (`sub`, when given: its package's `key_digest` records the check, and loses the copy's rows); returns the copies removed.
+std::vector<ReplacedCopy> drop_replaced(const std::filesystem::path& root, const std::vector<ReplacedCopy>& copies, SubjectWriter* sub);
 bool keep_replaced();   // NXR_KEEP_REPLACED is set and not "0"
 
 }  // namespace nxr::io

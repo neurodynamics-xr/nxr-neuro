@@ -12,7 +12,7 @@ The TypeScript package of the old repository (`@nxr/io`) was removed here; it st
 
 The C++ core (`src/`, `include/`) reads an nxr dataset the way nxr's Python does: `dataset.sqlite` at schema 50 (SQLite, read-only; other versions
 are refused with nxr's wording), and the Zarr v3 arrays its rows name (single chunk or regular grid, chunk key encoding `default` with separator `.` or `/` (the array's own zarr.json) or `v2`, `sharding_indexed` read through
-the shard index, codecs `bytes` · `blosc` · `zstd` · `gzip` · `crc32c`; a missing chunk is the fill value; regions are read chunk by chunk).
+the shard index, codecs `bytes` · `blosc` · `zstd` · `gzip` · `crc32c`; a missing chunk is the fill value only if it was never written: one a package's `key_digest` records is an error, and with no record the reader warns and the outputs note it in `producer_json.unrecorded_fills`; regions are read chunk by chunk).
 `nxr-neuro read <dataset folder>` lists the subjects and every array the rows name (shape, dtype, CRC-32 of the decoded bytes);
 `--array <subject> <path> [--region a:b,c:d] [--out FILE]` reads one array or region.
 

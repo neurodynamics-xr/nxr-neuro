@@ -1,4 +1,7 @@
 #include "nxr/io/array_reader.h"
+#include <iostream>
+#include <mutex>
+#include <set>
 
 #include <algorithm>
 #include <cmath>
@@ -17,6 +20,22 @@
 using nlohmann::json;
 
 namespace nxr::io {
+
+namespace {
+std::mutex& fills_mutex() { static std::mutex m; return m; }
+std::set<std::string>& fill_keys() { static std::set<std::string> k; return k; }
+std::uint64_t& fill_count() { static std::uint64_t n = 0; return n; }
+}  // namespace
+
+std::vector<std::string> unrecorded_fills() {
+  std::lock_guard<std::mutex> g(fills_mutex());
+  return {fill_keys().begin(), fill_keys().end()};
+}
+std::uint64_t unrecorded_fill_count() {
+  std::lock_guard<std::mutex> g(fills_mutex());
+  return fill_count();
+}
+
 
 using Bytes = std::vector<std::uint8_t>;
 using Dims = std::vector<std::int64_t>;
@@ -238,13 +257,24 @@ struct ArrayReader::Impl {
     return b;
   }
 
+  // No value at chunk key `p`. Chunks holding only the fill are not written (array_writer), so absence alone says nothing: the record does.
+  void missing(const std::string& p) const {
+    const auto chunk = store->recorded(p);
+    if (chunk == true) throw Error(code::io, key + ": chunk " + p + " was written and its file is gone");
+    if (chunk == false && store->recorded(join_key(key, "zarr.json")) == true) return;   // the record covers this array: never written
+    std::lock_guard<std::mutex> g(fills_mutex());
+    ++fill_count();
+    if (fill_keys().insert(key).second)
+      std::cerr << "nxr-neuro: warning: " << key << ": chunk " << p << " is not stored and no record says whether it was written; read as the fill value\n";
+  }
+
   void read_outer(const Dims& g, const Dims& start, const Dims& stop, Bytes& out) const {
     const std::size_t n = shape.size();
     std::string p = key_v2 ? std::string() : join_key(key, "c");
     for (std::size_t d = 0; d < g.size(); ++d) p += ((key_v2 && d == 0) ? "" : sep) + std::to_string(g[d]);
     if (key_v2) p = join_key(key, g.empty() ? "0" : p);
     const auto total = store->size(p);
-    if (!total) return;  // missing chunk: the fill value
+    if (!total) { missing(p); return; }  // the fill value, if the chunk was never written
     Dims org(n);
     for (std::size_t d = 0; d < n; ++d) org[d] = g[d] * grid[d];
     const StoredValue file(*store, p, *total);

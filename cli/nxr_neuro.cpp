@@ -154,7 +154,7 @@ int subject_main(const std::vector<std::string>& argv) {
       auto ds = open_dataset(a);
       auto sub = nxr::io::SubjectWriter::open(ds, a.get("--subject"));
       auto copies = nxr::io::list_replaced(ds.root(), ds.is_package() ? std::string() : nxr::io::text(sub.row(), "path"));
-      if (yes) copies = nxr::io::drop_replaced(ds.root(), copies, &sub.db());
+      if (yes) copies = nxr::io::drop_replaced(ds.root(), copies, &sub);
       nxr::io::Json list = nxr::io::Json::array();
       std::uint64_t bytes = 0;
       for (const auto& c : copies) {

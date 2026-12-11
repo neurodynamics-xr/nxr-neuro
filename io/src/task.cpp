@@ -625,7 +625,7 @@ void Unit::commit() {
     const std::filesystem::path root = w.dataset().root();
     std::vector<ReplacedCopy> copies;
     for (const std::string& a : moved) copies.push_back(replaced_copy(root, a));
-    drop_replaced(root, copies, &w.db());
+    drop_replaced(root, copies, &w);
   } catch (const std::exception& e) {
     std::cerr << "nxr-neuro: the replaced copies were kept (nxr-neuro delete replaced): " << e.what() << "\n";
   }
@@ -722,6 +722,7 @@ Json producer_of(const By& by, const std::string& output, const Json& own) {
   Json p = by.producer.is_object() ? by.producer : Json::object();
   if (!output.empty()) p["output"] = output;
   if (own.is_object()) for (const auto& [k, v] : own.items()) p[k] = v;
+  if (const auto filled = unrecorded_fills(); !filled.empty()) p["unrecorded_fills"] = filled;   // read with no record of the missing chunks (array_reader.h)
   return p;
 }
 void need_open(bool open) { if (!open) throw Error(code::not_writable, "unit: closed"); }
