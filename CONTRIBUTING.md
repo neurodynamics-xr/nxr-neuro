@@ -168,6 +168,13 @@ release. `tools/python_dev.py` builds only `nxr_neuro_core` and prints a folder 
 An edit to a `.py` file of the package needs no rebuild (the folder holds links to the sources). The Python is the build folder's, or the first
 Python >= 3.12 found (`--python` to choose).
 
+**The WebAssembly module while developing.** A release links it at `-O3`, which takes about a minute a link; a development folder links at `-O1`
+(objects still compiled as in a release) and relinks in seconds. `tools/wasm_dev.py` configures `build-wasm-dev/` (or `NXR_WASM_BUILD_DIR`) once
+with Emscripten, builds `nxr_io_wasm` only and prints the module's folder. Packaging and CI keep their own `-O3` builds; never ship this folder's
+module. emcc needs Python >= 3.10: `EMSDK_PYTHON` when set, else the newest one on `PATH`.
+
+    tools/wasm_dev.py                    # first time a few minutes; after an edit, seconds
+
 **No waste: this is a hard rule, not a preference.** Building and testing cost real time and compute; a brute-force loop is a defect in how
 the work was done, whatever the change.
 - **Never build everything to test something.** Build the targets you changed (`--target`), never `all`. `tools/tests.py` requires a REGEX
