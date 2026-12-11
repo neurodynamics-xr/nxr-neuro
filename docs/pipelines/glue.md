@@ -31,12 +31,13 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | `left` | `--left` | `Cortex L` | - |  | the labelling's entry that is the left hemisphere (default: Brainstorm's name) |
 | `right` | `--right` | `Cortex R` | - |  | the labelling's entry that is the right hemisphere (default: Brainstorm's name) |
 | `name` | `--name` | `{surface}_glued` | - |  | the glued surface's name |
+| `islands` | `--islands` | `absorb` | - |  | cortex the medial wall encloses (a vertex or patch no cortex edge joins to its hemisphere's main cortex: atlas noise at the wall): absorb (joins the wall before the exact cut; listed in the glue record) \| refuse |
 
 ## The chain of nodes
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`geometry.glue`](../nodes.md) | surface=surface, hemispheres=hemispheres | left=$left, right=$right | glued, labels |
+| before | [`geometry.glue`](../nodes.md) | surface=surface, hemispheres=hemispheres | left=$left, right=$right, islands=$islands | glued, labels |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 
