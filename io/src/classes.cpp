@@ -333,6 +333,26 @@ std::vector<std::shared_ptr<Selection>> Subject::selections() const {
   const Records rec = impl_->rec();
   return all_of<Selection, records::Selections, records::SelectionWhere>(*this, *impl_, impl_->selections, rec.selections());
 }
+std::shared_ptr<Selection> Selection::made(Json row, std::shared_ptr<Subject> subject) {
+  if (!subject) throw Error(code::invalid_argument, "a made selection belongs to a subject");
+  if (!row.contains("id") || !row["id"].is_string()) throw Error(code::invalid_argument, "a made selection's row has its id");
+  auto p = std::make_shared<Selection>(std::move(row), Json::array(), std::move(subject));
+  p->stored_ = false;
+  return p;
+}
+
+void Subject::adopt(const std::shared_ptr<Selection>& made) const {
+  if (!made || made->holder().get() != this) throw Error(code::invalid_argument, "adopt: the selection is not one of " + name() + "'s");
+  if (made->stored()) throw Error(code::invalid_argument, "adopt: selection " + made->id() + " is stored already");
+  if (auto held = live(impl_->selections, made->id()); held && held != made) throw Error(code::ambiguous, "adopt: another instance of selection " + made->id() + " is held");
+  const auto stored = detail::make_selection(impl_->rec(), made->id(), std::const_pointer_cast<Subject>(shared_from_this()));
+  if (!stored) throw Error(code::not_found, "adopt: " + name() + " holds no selection " + made->id() + " (store it first)");
+  made->row_ = stored->row();
+  made->factors_ = stored->factors_;
+  made->stored_ = true;
+  impl_->selections[made->id()] = made;
+}
+
 std::vector<std::shared_ptr<Operator>> Subject::operators() const {
   const Records rec = impl_->rec();
   return all_of<Operator, records::Operators, records::OperatorWhere>(*this, *impl_, impl_->operators, rec.operators());

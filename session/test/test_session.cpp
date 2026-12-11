@@ -7,11 +7,15 @@
 #include <cstring>
 #include <filesystem>
 #include <map>
+#include <set>
 #include <stdexcept>
 
 #include "nxr/io/classes/classes.h"
 #include "nxr/io/task/commands.h"
 #include "nxr/session/grid_of.h"
+#include "nxr/session/session.h"
+#include <fstream>
+#include <sstream>
 
 namespace fs = std::filesystem;
 namespace cl = nxr::io::classes;
@@ -118,6 +122,131 @@ int main() {
     CHECK(sc && sc->spacePtr() == helmet && sc->timePtr() == clock.factor);                // a product's grid is its factors' grids
     const auto one = grid_of(s->manifold("one sensor x clock")).product;
     CHECK(one && one->space().kind() == nxr::grid::FactorGrid::Kind::point && one->neighbours({0, 0, 3, 5}).size() == 2);
+  }
+
+  // ---- the session: sequences of operations and the states they leave (the prototype's notebook, section 2) ----
+  {
+    Session ss("copy-1");
+    std::vector<std::string> seen;
+    auto unsubscribe = ss.subscribe([&](const Operation& op) { seen.push_back(op.name); });
+    auto applied = [&](const Operation& op) { if (!op.applied()) std::printf("  refused: %s %s\n", op.name.c_str(), op.result.c_str()); return op.applied(); };
+    auto refusal = [&](const Operation& op, const std::string& part) { if (op.result.find(part) == std::string::npos) std::printf("  result: %s %s\n", op.name.c_str(), op.result.c_str()); return op.result.find(part) != std::string::npos; };
+    CHECK(refusal(ss.run("address_coarser", {{"part", "space"}}), "no address yet"));
+    CHECK(applied(ss.run("open_subject", {{"dataset", ds}, {"subject", "S1"}})));
+    CHECK(refusal(ss.run("open_subject", {{"dataset", ds}, {"subject", "S1"}}), "open already"));
+    const auto helmet_m = s->manifold("helmet");
+    const auto sphere = std::dynamic_pointer_cast<const nxr::grid::SurfaceGrid>(grid_of(helmet_m).factor);
+    // make two selections (the elements travel once, under the made id), combine them, select one
+    auto make = [&](const std::vector<std::int64_t>& cells, const std::string& name) {
+      auto op = ss.propose("make_selection", {{"manifold", helmet_m->id()}, {"name", name}});
+      ss.put_array(op.arguments["id"].get<std::string>(), cells);
+      return ss.apply(op);
+    };
+    std::vector<std::int64_t> front, upper;
+    for (std::int64_t v = 0; v < V; ++v) {
+      if (sphere->cellOf(2, v) == sphere->cellOf(2, 0)) front.push_back(v);
+      if (mesh.p[3 * v + 2] > 0) upper.push_back(v);
+    }
+    const auto a = make(front, "front tile"), b = make(upper, "upper half");
+    CHECK(applied(a) && applied(b) && a.arrays.size() == 1 && a.arguments["id"].get<std::string>().size() == 36);
+    const std::string first = a.arguments["id"], second = b.arguments["id"];
+    const auto u = ss.run("combine_selections", {{"how", "union"}, {"first", first}, {"second", second}});
+    const auto i = ss.run("combine_selections", {{"how", "intersection"}, {"first", first}, {"second", second}});
+    CHECK(applied(u) && applied(i));
+    CHECK(applied(ss.run("select", {{"id", first}})));
+    CHECK(refusal(ss.run("combine_selections", {{"how", "union"}, {"first", first}, {"second", "not-an-id"}}), "both selections must be in play"));
+    CHECK(refusal(make({V + 5}, "outside"), "is not one of"));
+    const std::string uid = u.arguments["id"], iid = i.arguments["id"];
+    std::set<std::int64_t> want_u(front.begin(), front.end()), want_i;
+    want_u.insert(upper.begin(), upper.end());
+    for (const auto v : front) if (mesh.p[3 * v + 2] > 0) want_i.insert(v);
+    const auto vu = *ss.value(uid), vi = *ss.value(iid);
+    CHECK(std::set<std::int64_t>(vu.indices.begin(), vu.indices.end()) == want_u && std::set<std::int64_t>(vi.indices.begin(), vi.indices.end()) == want_i);
+    CHECK(ss.object(uid)->name() == "front tile ∪ upper half" && !ss.object(uid)->stored());
+    CHECK(ss.state().made.size() == 4 && ss.state().selections.size() == 4 && ss.state().active_selection == std::optional<std::string>(first) && ss.undo_depth() == 5);
+
+    // the address: a joint cell of helmet x clock, moved coarser, finer, to a neighbour, to a level; the clock
+    const auto hc = s->manifold("helmet x clock");
+    CHECK(applied(ss.run("set_address", {{"manifold", hc->id()}, {"vertex", 10}, {"space_level", 3}, {"time_level", 6}})));
+    const auto j = ss.grid(hc->id());
+    auto at = [&] { return *ss.state().address; };
+    CHECK(at().space_cell == sphere->cellOf(3, 10) && at().time_cell == 0 && at().vertex == 10 && at().subject == s->id());
+    CHECK(applied(ss.run("address_coarser", {{"part", "space"}})) && at().space_level == 2 && at().space_cell == sphere->cellOf(2, 10));
+    CHECK(applied(ss.run("address_finer", {{"part", "space"}})) && at().space_level == 3 && at().space_cell == sphere->cellOf(3, 10));
+    CHECK(applied(ss.run("address_finer", {{"part", "time"}})) && at().time_level == 5);
+    CHECK(applied(ss.run("address_coarser", {{"part", "time"}})) && at().time_level == 6);
+    const auto nb = nxr::select::neighbours(sphere->level(3), at().space_cell);
+    CHECK(applied(ss.run("address_move", {{"part", "space"}, {"cell", nb[0]}})) && at().space_cell == nb[0] && at().vertex == sphere->centre(3, nb[0]));
+    CHECK(applied(ss.run("address_move", {{"part", "time"}, {"cell", at().time_cell + 1}})) && at().time_cell == 1 && at().sample == 64);
+    CHECK(refusal(ss.run("address_move", {{"part", "time"}, {"cell", at().time_cell + 5}}), "is not a neighbour"));
+    CHECK(applied(ss.run("address_level", {{"part", "time"}, {"level", 9}})) && at().time_level == 9 && at().time_cell == 0);
+    CHECK(refusal(ss.run("address_level", {{"part", "time"}, {"level", 11}}), "no time level 11"));
+    CHECK(applied(ss.run("address_level", {{"part", "space"}, {"level", 0}})) && at().space_cell == sphere->cellOf(0, at().vertex));   // to the coarsest
+    CHECK(refusal(ss.run("address_coarser", {{"part", "space"}}), "coarsest"));
+    CHECK(applied(ss.run("address_level", {{"part", "space"}, {"level", 3}})));
+    const auto cell = ss.cell();
+    CHECK(cell.space_level == 3 && cell.time_level == 9 && j->code(cell) == cell.space_cell + j->space().cells(3) * cell.time_cell);
+    CHECK(applied(ss.run("seek", {{"time", 0.75}})) && at().sample == 750 && at().time_cell == 1 && ss.state().clock.time == 0.75);
+    CHECK(applied(ss.run("seek", {{"time", 9.0}})) && ss.state().clock.time == 1.0);               // clamped to the line
+    CHECK(applied(ss.run("set_rate", {{"rate", 2.0}})) && refusal(ss.run("set_rate", {{"rate", 0}}), "above 0"));
+    CHECK(applied(ss.run("set_span", {{"span", {0.25, 0.5}}})) && ss.state().clock.span == std::make_pair(0.25, 0.5));
+    CHECK(applied(ss.run("play")) && ss.state().clock.playing && applied(ss.run("pause", {{"time", 0.5}})) && !ss.state().clock.playing && ss.state().clock.time == 0.5);
+    CHECK(applied(ss.run("set_loop", {{"on", true}})) && ss.state().clock.loop);
+    CHECK(ss.undo_depth() == 5);                                                            // the address and the clock are not undoable
+    CHECK(refusal(ss.run("close_subject", {{"subject", "S1"}}), "the address is on it"));
+
+    // store: written WITH its id, adopted by its subject (the same instance), not undoable
+    CHECK(applied(ss.run("store", {{"id", uid}})));
+    const auto& held = ss.state().subjects.at(0).subject;                                  // the session's subject instance adopted it
+    CHECK(ss.object(uid)->stored() && held->selection(uid) == ss.object(uid) && held->selection(uid)->name() == "front_tile_or_upper_half");
+    CHECK(std::find(ss.state().made.begin(), ss.state().made.end(), uid) == ss.state().made.end());
+    CHECK(refusal(ss.run("store", {{"id", uid}}), "not a made, unstored object"));
+    {   // a reader of the dataset finds it under the made id
+      auto again = cl::Dataset::open(ds)->subject("S1")->selection(uid);
+      CHECK(again->name() == "front_tile_or_upper_half" && again->property("n_elements") == static_cast<std::int64_t>(want_u.size()));
+    }
+
+    // undo, undo: the selection made active and the intersection go; redo brings the intersection back; the stored one stays stored
+    CHECK(applied(ss.run("undo")) && !ss.state().active_selection);
+    CHECK(applied(ss.run("undo")) && ss.state().selections.size() == 3 && !ss.state().objects.count(iid));
+    CHECK(ss.state().made.size() == 2 && ss.redo_depth() == 2);
+    CHECK(applied(ss.run("redo")) && ss.state().objects.count(iid) && ss.state().made.size() == 3);
+    CHECK(applied(ss.run("undo")) && applied(ss.run("undo")) && applied(ss.run("undo")) && applied(ss.run("undo")));   // back to the start
+    CHECK(refusal(ss.run("undo"), "nothing to undo") && ss.state().selections.empty() && ss.state().made.empty());
+
+    // the log: every operation numbered in order, refusals with their reason; the subscribers told of each
+    const auto& log = ss.log();
+    for (std::size_t k = 0; k < log.size(); ++k) CHECK(log[k].sequence == static_cast<std::int64_t>(k + 1) && log[k].origin == "copy-1" && !log[k].result.empty());
+    CHECK(seen.size() == log.size());
+    unsubscribe();
+    ss.run("play");
+    CHECK(seen.size() + 1 == log.size());
+
+    // the degenerate grids: a line alone (one point in space), one sensor's recording
+    CHECK(applied(ss.run("set_address", {{"manifold", s->manifold("clock")->id()}, {"space_level", 0}, {"time_level", 3}, {"vertex", 0}})) && at().space_cell == 0);
+    CHECK(refusal(ss.run("address_move", {{"part", "space"}, {"cell", 1}}), "is not a neighbour"));
+    CHECK(applied(ss.run("set_address", {{"manifold", s->manifold("one sensor x clock")->id()}})) && applied(ss.run("address_coarser", {{"part", "time"}})) && at().time_level == 4);
+    CHECK(refusal(ss.run("set_address", {{"manifold", s->manifold("channels x clock")->id()}}), "through a surface"));
+    std::vector<std::int64_t> map(static_cast<std::size_t>(V));
+    for (std::int64_t v = 0; v < V; ++v) map[v] = v;
+    ss.grid(s->manifold("channels x clock")->id(), Through{helmet_m, map});
+    CHECK(applied(ss.run("set_address", {{"manifold", s->manifold("channels x clock")->id()}, {"space_level", 2}, {"time_level", 3}, {"vertex", 0}})));
+
+    // the state and the operations as the schema defines them ($defs.session_state, $defs.session_operation)
+    std::ifstream f(NXR_TYPES_SCHEMA_FILE);
+    std::stringstream text;
+    text << f.rdbuf();
+    const Json schema = Json::parse(text.str());
+    const Json st = ss.state_json(), want = schema["$defs"]["session_state"]["properties"];
+    CHECK(st.size() == want.size());
+    for (auto it = want.begin(); it != want.end(); ++it) CHECK(st.contains(it.key()));
+    CHECK(st["address"].size() == schema["$defs"]["session_state"]["properties"]["address"]["oneOf"][1]["properties"].size());
+    const auto names = schema["$defs"]["session_operation"]["properties"]["name"]["enum"];
+    for (const auto& op : log) {
+      CHECK(op.to_json().size() == schema["$defs"]["session_operation"]["properties"].size());
+      CHECK(std::find(names.begin(), names.end(), Json(op.name)) != names.end());
+    }
+    CHECK(refusal(ss.run("no such"), "no operation"));
   }
 
   std::printf(failures ? "FAIL test_session (%d)\n" : "PASS test_session\n", failures);

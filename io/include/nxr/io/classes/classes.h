@@ -71,8 +71,12 @@ class Instance {
   virtual Related relation(const std::string& name) const = 0;
   // The names of the class's own properties (beyond its table's columns).
   static const std::vector<std::string>& own_property_names(Class c);
+  // Stored in its subject (every instance read from a subject is); false for one MADE in memory (a session's), until its subject adopts it.
+  bool stored() const { return stored_; }
 
  protected:
+  friend class Subject;
+  bool stored_ = true;
   Instance(Class c, Json row) : class_(c), row_(std::move(row)) {}
   // the class's own properties, by name (the base: none)
   virtual std::optional<Json> own_property(const std::string&) const { return std::nullopt; }
@@ -120,6 +124,11 @@ class Subject : public Instance, public std::enable_shared_from_this<Subject> {
   std::vector<std::shared_ptr<Selection>> selections() const;
   std::vector<std::shared_ptr<Operator>> operators() const;
   Related relation(const std::string& name) const override;
+
+  // ADOPT a made instance once its row is stored under its id (a session's `store`): it becomes the subject's instance for that id (later reads return it),
+  // its row is the stored one, `stored()` true. Refused (Error): an instance of another subject or already stored (invalid_argument), no stored row with its
+  // id (not_found), another instance of that id held (ambiguous). Selections in this step.
+  void adopt(const std::shared_ptr<Selection>& made) const;
 
   // The row of `table` with this id in the subject's database, as a relation holds it (an instance for the six classes); used by the instances' relations.
   Related resolve(const std::string& table, const std::string& id) const;
@@ -173,8 +182,11 @@ class Selection : public Node {
       : Node(Class::selection, std::move(row), std::move(subject)), factors_(std::move(factors)) {}
   // How it was made: a product of its factors (the selection_factor rows, with their levels), else nothing.
   std::optional<MadeBy<Selection>> made_by() const;
+  // A selection MADE in memory (not stored): its row as it will be stored ({id, name, type, manifold_id, ...}); `stored()` false until `Subject::adopt`.
+  static std::shared_ptr<Selection> made(Json row, std::shared_ptr<Subject> subject);
 
  private:
+  friend class Subject;
   Json factors_;   // [{selection, level}] in order; empty: not a product
 };
 
