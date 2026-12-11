@@ -27,6 +27,7 @@
 #include "nxr/pipelines/input.h"
 #include "nxr/pipelines/face.h"
 #include "nxr/io/task/commands.h"
+#include "nxr/io/replaced.h"
 
 using namespace nxr::io;
 using namespace nxr::pipelines;
@@ -113,8 +114,9 @@ int main() {
   CHECK(!c.hit);
   CHECK(c.info["replaced"].get<bool>());
   CHECK(c.modes.n_modes() > a.modes.n_modes());
-  CHECK(fs::exists(ds.root() / ("_replaced-" + now_utc(false).substr(0, 10))));
+  CHECK(!fs::exists(ds.root() / ("_replaced-" + now_utc(false).substr(0, 10))));   // the superseded copy is dropped once the new one reads
   CHECK(eigen_solve(ds, sub, opt).hit);
+  CHECK(list_replaced(ds.root()).empty());
 
   {   // precision: float64 stores the solve's doubles (float32, the default, is their narrowing), and the producer says which
     SubjectWriter s5 = SubjectWriter::create(ds, "S5");

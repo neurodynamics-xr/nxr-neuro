@@ -3,6 +3,7 @@
 // the same result from a recording stored in another chunk width (the halo makes each chunk exact); chunk 0 by default; the field stored on the kernel's
 // target with its provenance; a rerun a cache hit; another key refused, then replaced with --replace (moved aside); the analytic chain's power equal to
 // re² + im² of the band's even and odd taps; the phase current stored as a vector3 field; and the command.
+#include <cstdlib>
 #include <unistd.h>
 
 #include <cmath>
@@ -63,6 +64,7 @@ double rel(const std::vector<float>& a_in, const std::vector<double>& b) {
 }  // namespace
 
 int main() {
+  setenv("NXR_KEEP_REPLACED", "1", 1);   // this test reads what a replace moved aside
   setvbuf(stdout, nullptr, _IONBF, 0);
   const char* tmp = std::getenv("TMPDIR");
   const fs::path root = fs::path(tmp ? tmp : fs::temp_directory_path().string()) / ("nxr_test_runner_execute_" + std::to_string(::getpid()));

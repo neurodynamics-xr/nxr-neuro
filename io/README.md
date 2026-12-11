@@ -269,7 +269,7 @@ pipeline's main product (the stored node) carries the identity of the job that m
 
 A change of mesh (faces or positions), of a parameter, or of nxr-compute is a different key: a miss. Where a pipeline's product has a fixed name in nxr's layout (as the eigen
 package's), a miss on a subject that already holds a package made by another job is **refused unless `--replace`**, as `nxr eigen solve` does; a replaced package's arrays are moved
-aside to `<datastore>/_replaced-<date>/…`, never deleted.
+aside to `<datastore>/_replaced-<date>/…`, dropped once the new node reads unless `--keep-replaced` (a removed node's copy always stays).
 
 **The first pipeline: `eigen_solve`** — `nxr-neuro eigen solve --dataset D/N --subject S [--modes K] [--surface NAME] [--replace]`, the twin of `nxr eigen solve` (same arguments, same JSON
 lines; the result line adds `"cache": "hit" | "miss"`). It reads the stored surface, runs the Hodge–Dirac solve (nxr_compute: the intrinsic Delaunay triangulation, the DEC operators of that

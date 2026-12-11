@@ -321,6 +321,8 @@ class SubjectWriter {
   Store& datastore() const { return ds_->node_store(); }   // the store the nodes' keys are in (a dataset's, or a subject package's own)
   const std::string& prefix() const { return rel_; }
   Database& db() { return *db_; }
+  // The copies this composition's replacing writes moved aside (relative to the dataset's root): the unit's commit drops the superseded ones (replaced.h).
+  std::vector<std::string> moved_aside;
 
   // COMPLETE the composition: every node it made -> 'complete', then ONE drain.
   Drained complete();

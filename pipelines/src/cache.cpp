@@ -90,6 +90,7 @@ std::string clear_stored(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub
       AsideFolder aside = replaced_aside(ds, sub, date, n);
       while (ds.node_store().exists_prefix(nxr::io::join_key(aside.base, loc))) aside = replaced_aside(ds, sub, date, ++n);
       sub.datastore().rename_prefix(nxr::io::join_key(sub.prefix(), loc), nxr::io::join_key(aside.base, loc));
+      sub.moved_aside.push_back((std::filesystem::path(aside.on_disk) / loc).lexically_relative(ds.root()).generic_string());
       moved = aside.on_disk;
     }
     sub.remove(table, text(r, "id"));

@@ -18,6 +18,7 @@
 //   nxr-neuro read <dataset folder> [--array <subject> <path> [--region a:b,c:d] [--out FILE]]
 //
 // Like nxr's, progress and results are JSON lines on stdout (`stage` keyed); a failure is a `stage: error` line and exit 1 (a usage error: exit 2).
+#include "nxr/io/replaced.h"
 #include <algorithm>
 #include <atomic>
 #include <csignal>
@@ -144,6 +145,26 @@ int subject_main(const std::vector<std::string>& argv) {
   if (action == "show") {
     const Args a = parse(prog, rest, {"--dataset", "--subject"}, {}, {"--dataset", "--subject"});
     emit_result(call(prog, [&] { return task::show_subject({a.get("--dataset"), a.get("--subject")}, progress()); }).result);
+    return 0;
+  }
+  if (action == "replaced") {   // `delete replaced`: the superseded copies of a subject's nodes (io/include/nxr/io/replaced.h); a dry run without --yes
+    const Args a = parse(prog, rest, {"--dataset", "--subject"}, {"--yes"}, {"--dataset", "--subject"});
+    const bool yes = a.flag.count("--yes") > 0;
+    emit_result(call(prog, [&] {
+      auto ds = open_dataset(a);
+      auto sub = nxr::io::SubjectWriter::open(ds, a.get("--subject"));
+      auto copies = nxr::io::list_replaced(ds.root(), ds.is_package() ? std::string() : nxr::io::text(sub.row(), "path"));
+      if (yes) copies = nxr::io::drop_replaced(ds.root(), copies, &sub.db());
+      nxr::io::Json list = nxr::io::Json::array();
+      std::uint64_t bytes = 0;
+      for (const auto& c : copies) {
+        list.push_back({{"copy", c.aside}, {"node", c.node}, {"bytes", c.bytes}, {"superseded", c.superseded}});
+        if (c.superseded) bytes += c.bytes;
+      }
+      task::CommandResult r;
+      r.result = {{"dry_run", !yes}, {yes ? "dropped" : "copies", list}, {"superseded_bytes", bytes}};
+      return r;
+    }).result);
     return 0;
   }
   if (action != "create" && action != "delete") throw Usage("nxr-neuro subject: error: argument action: invalid choice: '" + action + "' (choose from 'create', 'list', 'show', 'delete')");

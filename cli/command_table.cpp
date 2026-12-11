@@ -242,6 +242,9 @@ R"TBL(--min-area	M2	Smallest patch kept.	none	m^2
 --name@create dataset	NAME	Name of the new dataset.	the folder's name (required with --datastore)	-
 --name@create subject	NAME	Name of the new subject in the dataset.	required	-
 --name@delete dataset	NAME	Name of the dataset's folder to delete, inside the folder given by --datastore	required	-
+--subject@delete replaced	NAME	The subject whose kept copies are listed or dropped.	required	-
+--dataset@delete replaced	PATH	The dataset holding the subject.	required	-
+--yes@delete replaced		Drop the superseded copies; without it they are only listed (a dry run).	off	-
 --name@import covariance	NAME	Name of the stored statistic.	<condition>_noise_covariance or <condition>_data_covariance	-
 --kind@import covariance	noise|data	Which covariance of the study: its noise covariance (noisecov_*.mat) or its data covariance (ndatacov_*.mat).	noise	-
 --protocol@import covariance	PATH	The Brainstorm protocol's folder (the one holding data/ and anat/).	required	-
@@ -325,7 +328,7 @@ R"TBL(--recipe	NAME	Name of the recipe (the recorded set of choices) the measure
 --region@read manifold	START:STOP,...	A part of the manifold: [START, STOP) along each leading axis of each array the read gives (a STOP past an array's extent is cut to it; the result's regions say what each array read).	the whole manifold	-
 --regularisation	ridge|diagonal|none	Regularisation of the noise covariance when whitening	ridge	-
 --regulariser	connection|ambient	Smoothness term of the flow: connection (connection Laplacian on the signpost gauge) or ambient (Dirichlet energy of the ambient 3-vector field, Lefevre and Baillet).	connection	-
---replace		Replace an existing result of the same name instead of refusing; the old one is moved aside, not deleted.	off	-
+--replace		Replace an existing result of the same name instead of refusing; the old copy is dropped once the new one reads (--keep-replaced keeps it).	off	-
 --resample	HZ	Resample the converted recordings to this sampling rate	none (keep the original rate)	Hz
 --resample@import condition	HZ	Resample the condition's recordings to this sampling rate (polyphase resampling) when they are imported.	none (the original rate is kept)	Hz
 --resample@import subject	HZ	Resample every recording of the subject to this sampling rate (polyphase resampling) when it is imported.	none (the original rate is kept)	Hz
@@ -973,6 +976,12 @@ old: subject delete
 alias: refused
 summary: Delete a subject, or one of its nodes (--node CLASS:NAME, or measurement:SELECTION:MEASURE), from a dataset.
 opts: --by --dataset* --node --of-field --of-statistic --rows-on --subject*
+)TBL",
+R"TBL(@ delete replaced
+old: subject replaced
+alias: refused
+summary: List the copies replacing writes kept (_replaced-<date>) and, with --yes, drop the superseded ones whose new node reads.
+opts: --dataset* --subject* --yes
 )TBL",
 R"TBL(@ add surface
 old: surface add
