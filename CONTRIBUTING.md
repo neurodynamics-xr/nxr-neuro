@@ -179,6 +179,10 @@ the work was done, whatever the change.
 - **Slow tests are labelled `slow`** (`set_tests_properties(<test> PROPERTIES LABELS slow)`) and run only when the change reaches them.
 - **Header-wide renames go first and alone.** A change to a header included everywhere invalidates every build that includes it; land it
   before parallel work starts, never alongside it.
+- **`nxr/graph/types.h` stays out of public headers.** The type system's header is the most widely included one (139 of 1,155 compiled files
+  depend on it). Outside the graph library, whose headers define the types, a library's public headers do not include it: only its sources do, so
+  that its users do not recompile when the types change. (`pipelines/include/nxr/pipelines/registry.h` and `form_steps.h` predate this rule.)
+  A change to `types.h` is made first and alone, never batched with other work.
 - **The full suite and the full build run once, at the end of a round** (`tools/tests.py run --suite`), when the maintainers say so.
 
 - **The test record.** Results are kept in `test-results/` (in the repo, never in git): `status.json` holds every test's latest result
