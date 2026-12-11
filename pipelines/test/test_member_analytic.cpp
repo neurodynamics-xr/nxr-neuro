@@ -100,8 +100,8 @@ int main() {
   std::printf("  whole run vs wt: %.2e; chunks of 1024 vs whole: %.2e; of 700: %.2e (peak %.3g)\n", e0, e1, e2, peak);
   CHECK(e0 < 1e-5 * peak);
   CHECK(e1 < 1e-6 * peak && e2 < 1e-6 * peak);          // the halo is the impulse response down to 1e-6 of its L1 norm: chunked == whole to the float32 storage
-  {   // signal.flow_velocity states its regulariser's weight: alpha has no default (a definition states it), so its absence is refused
-    const ng::NodeSpec& flow = ng::registry().at("signal.flow_velocity");
+  {   // signal.optical_flow_velocity states its regulariser's weight: alpha has no default (a definition states it), so its absence is refused
+    const ng::NodeSpec& flow = ng::registry().at("signal.optical_flow_velocity");
     Json fp = Json::object();
     for (const auto& ps : flow.parameters) fp[ps.name] = ps.def;
     ng::Types fin;

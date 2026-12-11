@@ -23,7 +23,7 @@ nxr-neuro/
   compute/     nxr_compute   pure maths: geometry-central + Eigen + Spectra + pocketfft; no file I/O  (was nxr-compute)
   io/          nxr_io        the nxr dataset format (SQLite rows + Zarr v3), writer, Brainstorm importer (nxr::bst)   (was nxr-io's cpp/ core)
   pipelines/   nxr_pipelines the glue: read with io, compute with compute, write with io, cached; every verb of the command below (the surface: eigen, frames, tiles; the sensors:
-               filters, psd, noisecov; the sources: headmodel, inverse, sourcepsd, quadrature, hodgepower; the patterns: flow_modes, speedspectrum)
+               filters, psd, noisecov; the sources: headmodel, inverse, sourcepsd, quadrature, hodgepower; the patterns: optical_flow_modes, speedspectrum)
   meeg/        nxr_meeg      MEG/EEG source imaging: whitener, depth weights, unconstrained minimum-norm kernel, chunk-wise noise covariance; Eigen only; no file I/O
   bindings/    MEX, Node (N-API), wasm and a CLI smoke around nxr_compute (Python and WebAssembly carry every command of the command line, MATLAB the pipeline level `run`, `list`, `read`, through `pipelines/face.h` and io's task commands); python/: the wheel (nxr_compute, io/formats and the dataset API)
   cli/         the one command `nxr-neuro`
@@ -519,7 +519,7 @@ A failure is a message on stderr (a `"stage": "error"` object, with its `code`, 
 | `nxr-neuro run hodgepower` | The band power of the Hodge-Dirac eigenmode coefficients of a free-orientation kernel. | `hodgepower compute` |
 | `nxr-neuro run speedspectrum` | The speed spectrum: mode energy per phase speed from the joint eigenvalue and frequency bank. | `speedspectrum compute` |
 | `nxr-neuro run phasegradient` | The phase gradient of a band from a stored cross-spectrum: phase current, power, speed and travelling index. | `phasegradient compute` |
-| `nxr-neuro run flow_modes` | The Hodge-Dirac flow weights of the apparent motion of one filter-bank member's source map (reads the stored amplitude by name). Its divergence, curl and speed are measurements: `run measure --set flow_max_amplitude` first (the unit-maximum amplitude), then the `measure` definition over the dyadic grid. | `flow_modes` |
+| `nxr-neuro run optical_flow_modes` | The Hodge-Dirac flow weights of the apparent motion of one filter-bank member's source map (reads the stored amplitude by name). Its divergence, curl and speed are measurements: `run measure --set flow_max_amplitude` first (the unit-maximum amplitude), then the `measure` definition over the dyadic grid. | `flow_modes` |
 | `nxr-neuro run cellquadrature` | Quadrature (travelling vs standing) per joint cell and per burst, from the stored cross-spectrum. | `cellquadrature compute` |
 | `nxr-neuro run patches` | Patches on a static cortical map: where it stands out from its surroundings, at the size of its tiles. | `patches compute` |
 | `nxr-neuro run scaleselection` | Each event's own size and rhythm: the best spatial and temporal level by standardised response. | `scaleselection compute` |
@@ -2562,10 +2562,10 @@ retired name is refused with the name of what replaces it (`nxr-neuro run tiles`
   | `analytic_cross_spectrum_tiles` | `crossspectrum_analytic` |
   | `channel_span_mean` | `channel_mean` |
   | `surrogate_lagfree_envelope`, `psd_channel_mean` | `lagfree_envelope`, the PSD's channel mean inside the surrogate |
-  | `flow_max_amplitude` | `flow_amplitude` (stored, then read by name by `flow_modes`) |
+  | `flow_max_amplitude` | `flow_amplitude` (stored, then read by name by `optical_flow_modes`) |
 
   Several (band x spatial scale) pairs are lists of `--band` and `--spatial-scale`: one plan each, each cached on its own (this replaces `cortical_cell_pairs` and
-  `cortical_event_pairs`). `cyclepattern` is the `estimate` of the window cross-spectrum series then `summarize` (method `cycle_pattern`); `opticalflow` is `run flow_modes`
+  `cortical_event_pairs`). `cyclepattern` is the `estimate` of the window cross-spectrum series then `summarize` (method `cycle_pattern`); `opticalflow` is `run optical_flow_modes`
   after `run measure --set flow_max_amplitude`; `phasegradient` is the definition `run phasegradient`.
 - **`measure query`** reads stored measurements at a scale stated as quantities (`--band`, `--spatial-scale`, `--tile`); the roll-up to a coarser level is applied at read,
   the level is printed with its snapped quantity. `measure export` is unchanged.
@@ -2614,7 +2614,7 @@ accordingly (the partition stays the source of truth).
 - **Tests.** `test_levels` (compute, synthetic helmet, icosphere and line: every identity above, the halfedges or the refusal, the reductions against `roll_values`, the product),
   `test_level_complex` (the definition on a synthetic subject: the stored operators, their key, a cache hit), `bindings/python/tests/test_levels.py`.
 
-## Optical flow (`compute/include/nxr/opticalflow*.h`, `run flow_modes`)
+## Optical flow (`compute/include/nxr/opticalflow*.h`, `run optical_flow_modes`)
 
 Rheome's `flow.apparent` for a recording, streamed (the memory held does not depend on the window's length). One member of a time filterbank (`--family`, `--gain`, `--freq`: no defaults) is
 applied at the sensors and read at the frames of a frame grid made first (`run select_time_grid --rule frames`, input `grid`). The recording is read as its **stored chunk FFT** (the pipeline `rfft`, made first when missing; no sample is read and no transform computed): `signal.member_analytic_stored` takes the member's bins of each stored chunk (`nxr::signal::memberBins`), applies the run's projectors and the kernel's channels to them as one map, and evaluates the member exactly at the frames' instants (`nxr::signal::wtFromBins`, the same sum as `wt` on the stored transform's grid; cost per chunk: frames x the member's bins x the kept channels). It never decimates, resamples or windows; the frames are the grid's. The context of a frame is the stored FFT's overlap: a member whose reach to `--tolerance` is longer (`timefilterbank::haloOf`), or whose gain runs past the bins of `--frequency-span`, is refused with the numbers. At a recording's ends the overlap is the recording reflected (rfft's rule). `signal.member_analytic` (the same retiming on the samples, with the member's reach of context) remains for `member_activation`. They are carried through the kernel, and reduced to the amplitude |J| per source (`--input signed`: the band signal itself, fixed kernel only). Horn–Schunck optical flow is solved per
@@ -2811,7 +2811,7 @@ Directions and areas on the cortex need a coordinate system shared across people
   spheres, or else from the surface's own SCS axes projected on its tangent planes.
 - `run select_dyadic_surface`: the **dyadic tile grid** (the maker node `select.dyadic_surface`: compute's dyadic builder, stored through io's `save_grid`; the graph and the Studio's side by side are in `docs/specs/2026-11-17-tile-grids.md`; the Studio's `surfaceLadder`, nxr's `geom.ladder`; it reads the surface's positions as stored, float64, as the Studio's backend and nxr
   do: rounded to float32 first, a few vertices of the finer levels moved, 169 of fsaverage5's at level 11, fixed 2026-11-11): 2^l equal-area tiles per connected piece at level l, paired with spatial scale by Weyl's law,
-  stored as Selections with their areas, centres and adjacency: the grid's hierarchy is the closed form (the member number is the finest tile code, level l's member that code `>> (D - l)`), and its record says `grid {kind dyadic, depth, slots, pieces}`: `slots` the piece slots the codes reserve (at least 2, so a one-piece surface still has codes `h 2^D + t` with h < 2), `pieces` the connected pieces. `run flow_modes` and `run quadrature` take `--tiles` to write their maps' tile summaries per level: scalars
+  stored as Selections with their areas, centres and adjacency: the grid's hierarchy is the closed form (the member number is the finest tile code, level l's member that code `>> (D - l)`), and its record says `grid {kind dyadic, depth, slots, pieces}`: `slots` the piece slots the codes reserve (at least 2, so a one-piece surface still has codes `h 2^D + t` with h < 2), `pieces` the connected pieces. `run optical_flow_modes` and `run quadrature` take `--tiles` to write their maps' tile summaries per level: scalars
   area-weighted, vectors in the canonical frame's components and in the Levi-Civita (transported) form, labelled, never raw 3-D sums.
   **A scalar map's summary is measurement rows** (the measurement system, 2026-11-14 and the consolidation of 2026-11-17): per level and map, nxr's `<node>/maps/<field>/{w,s1,s2,n,min,max}` arrays
   and the rows `weight`, `sum`, `sum_square`, `count`, `min`, `max` of the map's Field on the level's Selection (its `params_json.atlas` block makes it a partition the lookup reads); the mean (sum / weight),

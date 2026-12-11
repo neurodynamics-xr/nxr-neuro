@@ -229,7 +229,7 @@ int main() {
         EXPECT(refused, "connection with another data term is refused");
         const Mesh T = sphere(3, R);
         const VectorXd a = bumpAt(T.P, 0, R), b = bumpAt(T.P, 1, R);
-        FlowEngine ed(d, T.P, T.F, rheomeVertexNormals(T.P, T.F), 0.05), ep(p, T.P, T.F, rheomeVertexNormals(T.P, T.F), 0.05);
+        OpticalFlowEngine ed(d, T.P, T.F, rheomeVertexNormals(T.P, T.F), 0.05), ep(p, T.P, T.F, rheomeVertexNormals(T.P, T.F), 0.05);
         ed.observe(a); ed.observe(b); ep.observe(a); ep.observe(b);
         const FlowStep sd = ed.step(a, b), sp = ep.step(a, b);
         const double e = relMax(sp.velocity[0], sd.velocity[0]);

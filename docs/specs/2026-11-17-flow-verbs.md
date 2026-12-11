@@ -33,7 +33,7 @@ recording [channels x samples, streamed]
 recording [channels x samples, streamed]
   --signal.member_analytic (chunk, windowed; RETIMING to the frame grid's frames; halo = the member's taps, declared)--> z [channels x frames, complex]
   --meeg.apply_kernel (chunk, pointwise; linear map BEFORE the non-linear step, D106)--> J [3N x frames, complex]
-  --signal.flow_activation (chunk, pointwise: amplitude |J|, the sum of squares over a source's orientations)--> A [N x frames, real >= 0]
+  --signal.optical_flow_activation (chunk, pointwise: amplitude |J|, the sum of squares over a source's orientations)--> A [N x frames, real >= 0]
   --flow.horn_schunck (chunk, stateful: the previous frame is its carried state; the amplitude scale is a window constant)--> velocity [3N x frames - 1]
   --flow.readout (chunk, pointwise per frame: divergence, curl, speed)--> d, c, s [N x frames - 1]
   --measure over (leaf grid x frame grid): sums per leaf and per frame, weighted by the vertex's area--> the pyramid's leaf x frame sums (measurements)
@@ -65,10 +65,10 @@ analytic cross-spectrum series (a statistic over the time tiles, stored by cross
 ## 4. Optical flow, built (2026-11-17): the nodes and the two definitions
 
 The nodes are in `pipelines/src/flow_steps.cpp`, registered by `register_flow_nodes()`:
-`signal.member_analytic` (retiming, windowed: one filter-bank member's full-rate analytic signal evaluated at the frames of a frame grid, input `tiling` made by `select.time_grid` rule frames; the halo declared = the member's taps; frame j starts at sample origin + j hop, so frames do not depend on the chunk), `signal.flow_activation` (J = K z, then |J|), `signal.flow_max_amplitude` (accumulate), `signal.flow_velocity` (stateful: the previous map; the unit amplitude is the stored
-maximum), `signal.flow_hodge_modes` (pointwise), `signal.flow_series` (accumulate: the weights [K x steps] and their line).
+`signal.member_analytic` (retiming, windowed: one filter-bank member's full-rate analytic signal evaluated at the frames of a frame grid, input `tiling` made by `select.time_grid` rule frames; the halo declared = the member's taps; frame j starts at sample origin + j hop, so frames do not depend on the chunk), `signal.optical_flow_activation` (J = K z, then |J|), `signal.optical_flow_max_amplitude` (accumulate), `signal.optical_flow_velocity` (stateful: the previous map; the unit amplitude is the stored
+maximum), `signal.optical_flow_modes` (pointwise), `signal.optical_flow_series` (accumulate: the weights [K x steps] and their line).
 
-- `run flow_amplitude` stores the window's maximum amplitude as a statistic; `run flow_modes` reads it by name (input `scale`) and stores the flow weights as a field on (eigen axis x the made time line).
+- `run flow_amplitude` stores the window's maximum amplitude as a statistic; `run optical_flow_modes` reads it by name (input `scale`) and stores the flow weights as a field on (eigen axis x the made time line).
 - The frame cells are no longer made inside the run, and the leaf x frame sums (divergence, curl, speed, velocity components per leaf and frame) are NOT part of the definition: they are measurements over
   a grid (cortex x time), which is being redesigned as plain selections and measurements. They follow the grid. Until then the hand-wired `opticalflow` stays (its sums and tile summaries).
 - Not built: `perscale` (one flow per spatial band: a band set); the bad segments are not excluded (as before); the line's start is relative to the recording's first sample (the recording's origin is not

@@ -22,7 +22,7 @@ Every pipeline `nxr-neuro run <name>` knows, one page each: what it measures, it
 | [`fingerprint`](fingerprint.md) | the identification of individuals across a cohort from two stored measurements each (brain fingerprinting), with the correlation, accuracy, self-identifiability, edgewise reliability and the PCA reconstruction curve |
 | [`fingerprint_band`](fingerprint_band.md) | one band's features of a person over a span (MEG fingerprinting, steps 17 and 19), the region spectrum and the amplitude envelope correlation of its region signals |
 | [`fingerprint_features`](fingerprint_features.md) | a person's spectral and connectome features over a span (MEG fingerprinting, steps 18 and 19), assembled from the bands' stored spectra and envelope correlations |
-| [`flow_modes`](flow_modes.md) | the Hodge-Dirac flow weights of the apparent motion of one filter-bank member's source map, per step at the frames of a frame grid |
+| [`optical_flow_modes`](optical_flow_modes.md) | the Hodge-Dirac flow weights of the apparent motion of one filter-bank member's source map, per step at the frames of a frame grid |
 | [`gabor_bursts`](gabor_bursts.md) | the bursts of each channel matched by unit-energy Gabor atoms of free width (centre, frequency, width, cycles, amplitude, phase, R², onset and offset), and the global windows where any channel bursts |
 | [`global_bursts`](global_bursts.md) | the global bursts of a band from the cortex (the largest \|z\| over the spatial tiles per time tile) and the extents of each burst on the cells |
 | [`glue`](glue.md) | the two hemispheres of a cortex glued by a bridge after exactly their medial walls are cut, a derived manifold stored with its hemispheres labelling (left, right, bridge) |

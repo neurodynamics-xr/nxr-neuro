@@ -53,12 +53,12 @@ struct FlowStep {
     double seconds = 0;                                // the step's wall time
 };
 
-class FlowEngine {
+class OpticalFlowEngine {
 public:
-    FlowEngine(const FlowMethodOptions& options, const RowMat3& positions, const operators::FaceMat& faces, const RowMat3& normals, double alpha);
-    ~FlowEngine();
-    FlowEngine(const FlowEngine&) = delete;
-    FlowEngine& operator=(const FlowEngine&) = delete;
+    OpticalFlowEngine(const FlowMethodOptions& options, const RowMat3& positions, const operators::FaceMat& faces, const RowMat3& normals, double alpha);
+    ~OpticalFlowEngine();
+    OpticalFlowEngine(const OpticalFlowEngine&) = delete;
+    OpticalFlowEngine& operator=(const OpticalFlowEngine&) = delete;
     int series() const;                                // 1, but the filterbank's band-pass members for perscale
     std::vector<std::string> seriesNames() const;      // "" for one series; "m00", "m01", ... for perscale
     std::vector<double> seriesCentres() const;         // perscale: each member's centre wavenumber (1/length); empty otherwise

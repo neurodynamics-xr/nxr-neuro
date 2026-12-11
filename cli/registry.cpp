@@ -89,8 +89,8 @@ const std::vector<std::pair<std::vector<std::string>, std::string>>& converted_s
       {{"cyclepattern", "compute"}, "run measure over the window cross-spectrum series (`select_time_grid --rule windows`, `estimate`), then `run summarize` (method cycle_pattern)"},
       {{"run", "cyclepattern"}, "run measure over the window cross-spectrum series (`select_time_grid --rule windows`, `estimate`), then `run summarize` (method cycle_pattern)"},
       {{"phasegradient", "compute"}, "run phasegradient"},
-      {{"opticalflow", "compute"}, "run flow_modes (after `run measure --set flow_max_amplitude`)"},
-      {{"run", "opticalflow"}, "run flow_modes (after `run measure --set flow_max_amplitude`)"},
+      {{"opticalflow", "compute"}, "run optical_flow_modes (after `run measure --set flow_max_amplitude`)"},
+      {{"run", "opticalflow"}, "run optical_flow_modes (after `run measure --set flow_max_amplitude`)"},
   };
   return v;
 }

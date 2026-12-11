@@ -446,7 +446,7 @@ struct ActivationPrepared { Eigen::MatrixXd K; int orientations = 3; bool signed
 
 ng::NodeSpec activation() {
   ng::NodeSpec n;
-  n.name = "signal.flow_activation";
+  n.name = "signal.optical_flow_activation";
   n.kind = ng::Kind::chunk;
   n.linear_map = false;
   n.inputs = {{"z", "the member's coefficients on the kernel's channels (signal.member_analytic), frames", false}, {"kernel", "the inverse kernel: a stored operator, sources x channels (3 rows a source: free orientation)", false}};
@@ -456,10 +456,10 @@ ng::NodeSpec activation() {
   n.matches = "Rheome flow.apparent (the amplitude |J| of the kernel applied to the wavelet coefficients); meeg nxr::meeg::applyKernel, amplitude";
   n.description = "J = K z (the linear map before the non-linear step) then the amplitude per source: the map the flow is computed on";
   n.plan = [](const ng::Types& in, const Json& p) {
-    const ng::PortType& z = need_port(in, "z", "signal.flow_activation");
-    if (z.axis != ng::Axis::frames || z.value != ng::ValueType::complex) ng::refuse("signal.flow_activation: z is the member's coefficients on frames (complex): `signal.member_analytic` first");
-    if (!in.count("kernel")) ng::refuse("signal.flow_activation: kernel is not given");
-    if (p["input"] != "amplitude" && p["input"] != "signed") ng::refuse("signal.flow_activation: input is amplitude or signed");
+    const ng::PortType& z = need_port(in, "z", "signal.optical_flow_activation");
+    if (z.axis != ng::Axis::frames || z.value != ng::ValueType::complex) ng::refuse("signal.optical_flow_activation: z is the member's coefficients on frames (complex): `signal.member_analytic` first");
+    if (!in.count("kernel")) ng::refuse("signal.optical_flow_activation: kernel is not given");
+    if (p["input"] != "amplitude" && p["input"] != "signed") ng::refuse("signal.optical_flow_activation: input is amplitude or signed");
     ng::Planned out;
     ng::PortType a = z;
     a.value = ng::ValueType::real; a.rows = 0;
@@ -468,18 +468,18 @@ ng::NodeSpec activation() {
   };
   n.prepare = [](const ng::Types&, const ng::Arrays& c, const Json& p, ng::Shared&) {
     ActivationPrepared a;
-    const ng::Array& k = constant(c, "kernel", "signal.flow_activation");
+    const ng::Array& k = constant(c, "kernel", "signal.optical_flow_activation");
     a.orientations = k.meta.value("to_value_type", std::string("scalar")) == "vector3" ? 3 : 1;
     a.K = Eigen::Map<const MatRM>(k.data.data(), k.rows, k.cols);
     a.signed_input = p["input"] == "signed";
     if (a.signed_input && a.orientations != 1)
-      ng::refuse("signal.flow_activation: input signed needs a fixed-orientation kernel (one value per source); " + k.meta.value("name", std::string()) + " has free orientations, whose signed sum has no meaning");
+      ng::refuse("signal.optical_flow_activation: input signed needs a fixed-orientation kernel (one value per source); " + k.meta.value("name", std::string()) + " has free orientations, whose signed sum has no meaning");
     return std::any(std::move(a));
   };
   n.chunk = [](const std::any& prepared, const ng::Blocks& in, std::int64_t, const ng::Place&) {
     const ActivationPrepared& a = std::any_cast<const ActivationPrepared&>(prepared);
     const Eigen::MatrixXcd Z = own_complex(in.at("z"));
-    if (Z.rows() != a.K.cols()) ng::refuse("signal.flow_activation: z has " + std::to_string(Z.rows()) + " channels, the kernel " + std::to_string(a.K.cols()));
+    if (Z.rows() != a.K.cols()) ng::refuse("signal.optical_flow_activation: z has " + std::to_string(Z.rows()) + " channels, the kernel " + std::to_string(a.K.cols()));
     const Eigen::MatrixXcd J = nxr::meeg::applyKernel(a.K, Z);
     const Eigen::MatrixXd A = a.signed_input ? Eigen::MatrixXd(J.real()) : nxr::meeg::amplitude(J, a.orientations);
     return ng::Blocks{{"a", block_of(A)}};
@@ -494,15 +494,15 @@ struct MaxState { double max = 0; std::int64_t frames = 0; };
 
 ng::NodeSpec max_amplitude() {
   ng::NodeSpec n;
-  n.name = "signal.flow_max_amplitude";
+  n.name = "signal.optical_flow_max_amplitude";
   n.kind = ng::Kind::accumulate;
-  n.inputs = {{"a", "the activation map of each frame (signal.flow_activation)", false}};
+  n.inputs = {{"a", "the activation map of each frame (signal.optical_flow_activation)", false}};
   n.outputs = {{"maximum", "the largest absolute value of the map over the run's frames: one number", false}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64, "a running maximum: it merges whatever the order or the blocks");
-  n.matches = "Rheome flow.apparent (the window's unit amplitude); compute nxr::signal::FlowEngine::observe";
+  n.matches = "Rheome flow.apparent (the window's unit amplitude); compute nxr::signal::OpticalFlowEngine::observe";
   n.description = "the maximum of |a| over every frame and source of the run";
   n.plan = [](const ng::Types& in, const Json&) {
-    if (need_port(in, "a", "signal.flow_max_amplitude").axis != ng::Axis::frames) ng::refuse("signal.flow_max_amplitude: a is the activation on frames");
+    if (need_port(in, "a", "signal.optical_flow_max_amplitude").axis != ng::Axis::frames) ng::refuse("signal.optical_flow_max_amplitude: a is the activation on frames");
     ng::Planned out;
     out.out["maximum"] = constant_port("statistic");
     return out;
@@ -521,7 +521,7 @@ ng::NodeSpec max_amplitude() {
   };
   n.finish = [](const std::any&, std::any state) {
     const MaxState& s = std::any_cast<const MaxState&>(state);
-    if (s.frames == 0) ng::refuse("signal.flow_max_amplitude: no frame was read");
+    if (s.frames == 0) ng::refuse("signal.optical_flow_max_amplitude: no frame was read");
     ng::Array a;
     a.rows = 1; a.cols = 1; a.data = {s.max};
     a.meta["describe"] = Json{{"shape", Json::array({1})}, {"axes", Json::array()}, {"frames", s.frames}, {"measure", "maximum_amplitude"}, {"value_type", "scalar"},
@@ -540,16 +540,16 @@ struct VelocityPrepared {
   std::int64_t N = 0;
 };
 struct VelocityState {
-  std::shared_ptr<nxr::signal::FlowEngine> engine;
+  std::shared_ptr<nxr::signal::OpticalFlowEngine> engine;
   Eigen::VectorXd prev;
   bool have_prev = false;
 };
 
 ng::NodeSpec velocity() {
   ng::NodeSpec n;
-  n.name = "signal.flow_velocity";
+  n.name = "signal.optical_flow_velocity";
   n.kind = ng::Kind::chunk;
-  n.inputs = {{"a", "the activation map of each frame (signal.flow_activation)", false}, {"surface", "the kernel's surface: its vertices and faces", false},
+  n.inputs = {{"a", "the activation map of each frame (signal.optical_flow_activation)", false}, {"surface", "the kernel's surface: its vertices and faces", false},
               {"scale", "the window's maximum amplitude: the statistic `flow_amplitude` stored (the unit amplitude of the solve)", false}};
   n.outputs = {{"v", "the velocity between a frame and the one before it, embedded 3 numbers a vertex (3N rows); the run's first frame has none: NaN", false}};
   n.parameters = {{"method", Json("pcg"), "pcg | direct (perscale is a set of spatial bands: not built here)", "-", {"pcg", "direct"}, false},
@@ -561,20 +561,20 @@ ng::NodeSpec velocity() {
                   {"preconditioner", Json("ldlt"), "ldlt | ic", "-", {"ldlt", "ic"}, false}};
   n.traits = ng::node_traits(ng::TimeBehaviour::stateful, ng::Precision::float64, ng::OutputPrecision::follows_input,
                              "the previous frame's map is the state: blocks must meet in time order; each solve is in double, the velocity stored as float32 for float32 input", "");
-  n.matches = "Rheome opticalflow_scalar (Horn-Schunck on the manifold, frame pairs); compute nxr::signal::FlowEngine";
+  n.matches = "Rheome opticalflow_scalar (Horn-Schunck on the manifold, frame pairs); compute nxr::signal::OpticalFlowEngine";
   n.description = "Horn-Schunck optical flow of the activation map between consecutive frames, the unit amplitude the stored window maximum";
   n.plan = [](const ng::Types& in, const Json& p) {
-    const ng::PortType& a = need_port(in, "a", "signal.flow_velocity");
-    if (a.axis != ng::Axis::frames || a.value != ng::ValueType::real) ng::refuse("signal.flow_velocity: a is the activation on frames (real)");
-    for (const char* k : {"surface", "scale"}) if (!in.count(k)) ng::refuse(std::string("signal.flow_velocity: ") + k + " is not given");
+    const ng::PortType& a = need_port(in, "a", "signal.optical_flow_velocity");
+    if (a.axis != ng::Axis::frames || a.value != ng::ValueType::real) ng::refuse("signal.optical_flow_velocity: a is the activation on frames (real)");
+    for (const char* k : {"surface", "scale"}) if (!in.count(k)) ng::refuse(std::string("signal.optical_flow_velocity: ") + k + " is not given");
     try {
       const auto r = nxr::signal::parseRegulariser(p["regulariser"].get<std::string>());
       nxr::signal::resolveDataFit(r, nxr::signal::parseDataFit(p["datafit"].get<std::string>()));
       nxr::signal::parseFlowMethod(p["method"].get<std::string>());
-    } catch (const std::invalid_argument& e) { ng::refuse(std::string("signal.flow_velocity: ") + e.what()); }
-    if (p["method"] == "perscale") ng::refuse("signal.flow_velocity: perscale is one flow per spatial band (a band set): not built here");
-    if (!p.contains("alpha") || !p["alpha"].is_number()) ng::refuse("signal.flow_velocity: alpha is not given: the definition states the smoothness weight (no default)");
-    if (!(p["alpha"].get<double>() > 0)) ng::refuse("signal.flow_velocity: alpha must be positive");
+    } catch (const std::invalid_argument& e) { ng::refuse(std::string("signal.optical_flow_velocity: ") + e.what()); }
+    if (p["method"] == "perscale") ng::refuse("signal.optical_flow_velocity: perscale is one flow per spatial band (a band set): not built here");
+    if (!p.contains("alpha") || !p["alpha"].is_number()) ng::refuse("signal.optical_flow_velocity: alpha is not given: the definition states the smoothness weight (no default)");
+    if (!(p["alpha"].get<double>() > 0)) ng::refuse("signal.optical_flow_velocity: alpha must be positive");
     ng::Planned out;
     ng::PortType v = a;
     v.value = ng::ValueType::real; v.rows = 0;
@@ -583,13 +583,13 @@ ng::NodeSpec velocity() {
   };
   n.prepare = [](const ng::Types&, const ng::Arrays& c, const Json& p, ng::Shared&) {
     VelocityPrepared v;
-    const ng::Array& S = constant(c, "surface", "signal.flow_velocity");
+    const ng::Array& S = constant(c, "surface", "signal.optical_flow_velocity");
     v.N = S.rows;
     v.P = Eigen::Map<const nxr::operators::RowMat3>(S.data.data(), S.rows, 3);
     const std::vector<std::int32_t> faces = S.meta.value("faces", std::vector<std::int32_t>());
     v.F = Eigen::Map<const nxr::operators::FaceMat>(faces.data(), static_cast<Eigen::Index>(faces.size() / 3), 3);
-    const ng::Array& sc = constant(c, "scale", "signal.flow_velocity");
-    if (sc.data.empty() || !(sc.data[0] > 0)) ng::refuse("signal.flow_velocity: the stored amplitude scale '" + sc.meta.value("name", std::string()) + "' holds no positive maximum (`run flow_amplitude` first)");
+    const ng::Array& sc = constant(c, "scale", "signal.optical_flow_velocity");
+    if (sc.data.empty() || !(sc.data[0] > 0)) ng::refuse("signal.optical_flow_velocity: the stored amplitude scale '" + sc.meta.value("name", std::string()) + "' holds no positive maximum (`run flow_amplitude` first)");
     v.scale = sc.data[0];
     v.fo.method = nxr::signal::parseFlowMethod(p["method"].get<std::string>());
     v.fo.regulariser = nxr::signal::parseRegulariser(p["regulariser"].get<std::string>());
@@ -602,7 +602,7 @@ ng::NodeSpec velocity() {
   n.start = [](const std::any& prepared) {
     const VelocityPrepared& v = std::any_cast<const VelocityPrepared&>(prepared);
     VelocityState s;
-    s.engine = std::make_shared<nxr::signal::FlowEngine>(v.fo, v.P, v.F, nxr::signal::rheomeVertexNormals(v.P, v.F), v.alpha);
+    s.engine = std::make_shared<nxr::signal::OpticalFlowEngine>(v.fo, v.P, v.F, nxr::signal::rheomeVertexNormals(v.P, v.F), v.alpha);
     s.engine->observe(Eigen::VectorXd::Constant(1, v.scale));                      // the window's unit amplitude: the stored maximum, never a second pass
     return std::any(std::move(s));
   };
@@ -610,7 +610,7 @@ ng::NodeSpec velocity() {
     const VelocityPrepared& pr = std::any_cast<const VelocityPrepared&>(prepared);
     VelocityState& s = std::any_cast<VelocityState&>(state);
     const ng::Block& b = in.at("a");
-    if (b.rows != pr.N) ng::refuse("signal.flow_velocity: the map has " + std::to_string(b.rows) + " sources, the surface " + std::to_string(pr.N) + " vertices");
+    if (b.rows != pr.N) ng::refuse("signal.optical_flow_velocity: the map has " + std::to_string(b.rows) + " sources, the surface " + std::to_string(pr.N) + " vertices");
     const Eigen::MatrixXd A = own_real(b);
     Eigen::MatrixXd V = Eigen::MatrixXd::Constant(3 * pr.N, A.cols(), std::numeric_limits<double>::quiet_NaN());
     for (Eigen::Index t = 0; t < A.cols(); ++t) {
@@ -653,17 +653,17 @@ struct ModesPrepared {
 
 ng::NodeSpec hodge_modes() {
   ng::NodeSpec n;
-  n.name = "signal.flow_hodge_modes";
+  n.name = "signal.optical_flow_modes";
   n.kind = ng::Kind::chunk;
-  n.inputs = {{"v", "the velocity of each frame (signal.flow_velocity): 3N rows", false}, {"package", "a Hodge-Dirac package of the kernel's surface (its eigenvectors, as the runner hands them over)", false}};
+  n.inputs = {{"v", "the velocity of each frame (signal.optical_flow_velocity): 3N rows", false}, {"package", "a Hodge-Dirac package of the kernel's surface (its eigenvectors, as the runner hands them over)", false}};
   n.outputs = {{"b", "the flow weights [K x frames]: an exact mode's divergence potential (sources and sinks), a coexact mode's stream function (rotation); NaN where the velocity is", false}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::follows_input, "each frame on its own: the carry to the glued surface and the fused read are linear; the weights are stored as float32 for float32 input");
   n.matches = "Rheome flow.apparent (Hodge-Dirac flow weights of the velocity, fused weights); compute nxr::operators::GluedCarry, WeightsReader";
   n.description = "the velocity carried to the package's glued surface and read in its modes: the flow weights of each frame";
   n.plan = [](const ng::Types& in, const Json&) {
-    const ng::PortType& v = need_port(in, "v", "signal.flow_hodge_modes");
-    if (v.axis != ng::Axis::frames) ng::refuse("signal.flow_hodge_modes: v is the velocity on frames");
-    if (!in.count("package")) ng::refuse("signal.flow_hodge_modes: package is not given");
+    const ng::PortType& v = need_port(in, "v", "signal.optical_flow_modes");
+    if (v.axis != ng::Axis::frames) ng::refuse("signal.optical_flow_modes: v is the velocity on frames");
+    if (!in.count("package")) ng::refuse("signal.optical_flow_modes: package is not given");
     ng::Planned out;
     ng::PortType b = v;
     b.rows = 0;
@@ -671,10 +671,10 @@ ng::NodeSpec hodge_modes() {
     return out;
   };
   n.prepare = [](const ng::Types&, const ng::Arrays& c, const Json&, ng::Shared&) {
-    const ng::Array& H = constant(c, "package", "signal.flow_hodge_modes");
-    if (!H.meta.value("hodge", false)) ng::refuse("signal.flow_hodge_modes: package is not a Hodge-Dirac package (an operator of kind eigenvectors, <stem>_eigenvectors)");
+    const ng::Array& H = constant(c, "package", "signal.optical_flow_modes");
+    if (!H.meta.value("hodge", false)) ng::refuse("signal.optical_flow_modes: package is not a Hodge-Dirac package (an operator of kind eigenvectors, <stem>_eigenvectors)");
     const nxr::operators::Basis basis = basis_of(H);
-    if (basis.mu.size() < 2) ng::refuse("signal.flow_hodge_modes: at least 2 modes");
+    if (basis.mu.size() < 2) ng::refuse("signal.optical_flow_modes: at least 2 modes");
     const std::vector<double> pin = H.meta.at("input_positions").get<std::vector<double>>();
     const std::int64_t N = static_cast<std::int64_t>(pin.size() / 3);
     ModesPrepared m;
@@ -687,7 +687,7 @@ ng::NodeSpec hodge_modes() {
   n.chunk = [](const std::any& prepared, const ng::Blocks& in, std::int64_t, const ng::Place&) {
     const ModesPrepared& m = std::any_cast<const ModesPrepared&>(prepared);
     const Eigen::MatrixXd V = own_real(in.at("v"));
-    if (V.rows() != 3 * m.N) ng::refuse("signal.flow_hodge_modes: the velocity has " + std::to_string(V.rows()) + " rows, the package's input surface 3 x " + std::to_string(m.N));
+    if (V.rows() != 3 * m.N) ng::refuse("signal.optical_flow_modes: the velocity has " + std::to_string(V.rows()) + " rows, the package's input surface 3 x " + std::to_string(m.N));
     Eigen::MatrixXd B = Eigen::MatrixXd::Constant(m.K, V.cols(), std::numeric_limits<double>::quiet_NaN());
     for (Eigen::Index t = 0; t < V.cols(); ++t) {
       if (!std::isfinite(V(0, t))) continue;                                       // the run's first frame has no velocity
@@ -703,16 +703,16 @@ struct SeriesState { std::vector<std::vector<float>> cols; std::int64_t first = 
 
 ng::NodeSpec series() {
   ng::NodeSpec n;
-  n.name = "signal.flow_series";
+  n.name = "signal.optical_flow_series";
   n.kind = ng::Kind::accumulate;
-  n.inputs = {{"b", "the flow weights of each frame (signal.flow_hodge_modes)", false}};
+  n.inputs = {{"b", "the flow weights of each frame (signal.optical_flow_modes)", false}};
   n.outputs = {{"coefficients", "the flow weights [K x steps]: the series on the package's modes", false}, {"time", "the line the steps lie on: a step sits between two frames", false}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64, "materialises each frame's weights in time order (a series, no reduction)");
   n.matches = "Rheome flow.apparent (flow weights per frame)";
   n.description = "the flow weights of the run's steps gathered as a series on the package's modes, with the line they lie on (the first frame, which has no velocity, is not a step)";
   n.plan = [](const ng::Types& in, const Json&) {
-    const ng::PortType& b = need_port(in, "b", "signal.flow_series");
-    if (b.axis != ng::Axis::frames || !b.sfreq) ng::refuse("signal.flow_series: b is the flow weights on frames (with the frame rate)");
+    const ng::PortType& b = need_port(in, "b", "signal.optical_flow_series");
+    if (b.axis != ng::Axis::frames || !b.sfreq) ng::refuse("signal.optical_flow_series: b is the flow weights on frames (with the frame rate)");
     ng::Planned out;
     out.out["coefficients"] = constant_port("field");
     out.out["time"] = constant_port("manifold");
@@ -741,7 +741,7 @@ ng::NodeSpec series() {
   n.finish = [](const std::any& prepared, std::any state) {
     const SeriesPrepared& pr = std::any_cast<const SeriesPrepared&>(prepared);
     const SeriesState& s = std::any_cast<const SeriesState&>(state);
-    if (s.first < 0 || s.last - s.first + 1 < 7) ng::refuse("signal.flow_series: the window holds fewer than 8 frames at the member's rate (" + std::to_string(pr.rate) + " Hz); the flow needs at least 8");
+    if (s.first < 0 || s.last - s.first + 1 < 7) ng::refuse("signal.optical_flow_series: the window holds fewer than 8 frames at the member's rate (" + std::to_string(pr.rate) + " Hz); the flow needs at least 8");
     const std::int64_t K = static_cast<std::int64_t>(s.cols.size()), steps = static_cast<std::int64_t>(s.cols[0].size());
     ng::Array a;
     a.rows = K; a.cols = steps;

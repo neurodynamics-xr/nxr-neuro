@@ -8,8 +8,8 @@
 # the run chose (signal.projector) and the kernel's channels composed into one map applied to them, and the member is evaluated exactly at the frames (signal.member_analytic_stored). The context each side of
 # a frame is the stored FFT's OVERLAP: a member whose reach to `tolerance` is longer, or whose gain runs past the bins read, is refused.
 #
-# THE GRAPH. stored chunk FFT --[signal.member_analytic_stored, retiming at the grid's frames, the overlap holds the member's reach]--> z --[signal.flow_activation]--> a --[signal.flow_velocity, stateful]--> v
-# --[signal.flow_hodge_modes]--> b --[signal.flow_series]--> the weights [K x steps] on (eigen axis x the made time line). The divergence, curl and speed of a leaf and a frame are measurements over the grid
+# THE GRAPH. stored chunk FFT --[signal.member_analytic_stored, retiming at the grid's frames, the overlap holds the member's reach]--> z --[signal.optical_flow_activation]--> a --[signal.optical_flow_velocity, stateful]--> v
+# --[signal.optical_flow_modes]--> b --[signal.optical_flow_series]--> the weights [K x steps] on (eigen axis x the made time line). The divergence, curl and speed of a leaf and a frame are measurements over the grid
 # (cortex x time): they are NOT part of this definition (the grids are being redesigned as plain selections; the measurement follows them).
 #
 # What it cannot resolve: kinematic, not physical (where activity is created or destroyed the residual appears as divergence); aperture-limited (alpha sets how much of v is data: vary it and report the
@@ -17,8 +17,8 @@
 # a time selection made first: `nxr-neuro run select_time_grid --rule frames --band 8-12Hz ...`.
 #
 #   nxr-neuro run measure --set flow_max_amplitude --dataset <folder> --subject sub-01 --recording rest --kernel KERNEL --family morlet --gain 2 --freq "10 Hz" --all
-#   nxr-neuro run flow_modes     --dataset <folder> --subject sub-01 --recording rest --kernel KERNEL --family morlet --gain 2 --freq 10 --all
-pipeline: flow_modes
+#   nxr-neuro run optical_flow_modes     --dataset <folder> --subject sub-01 --recording rest --kernel KERNEL --family morlet --gain 2 --freq 10 --all
+pipeline: optical_flow_modes
 version: 2
 description: the Hodge-Dirac flow weights of the apparent motion of one filter-bank member's source map, per step at the frames of a frame grid
 scope: subject
@@ -72,10 +72,10 @@ steps:
     over: recording
     do:
       - {node: signal.member_analytic_stored, in: {x: recording, spectra: spectra, channels_of: kernel, tiling: grid, projector: projector}, with: {family: $family, gain: $gain, freq: $freq, centres: $centres, cycles: $cycles, voices: $voices, anchor: $anchor, limits: $limits, half_width: $half_width, gamma: $gamma, time_bandwidth: $time_bandwidth, resolution: $resolution, tolerance: $tolerance}, out: z}
-      - {node: signal.flow_activation, in: {z: z, kernel: kernel}, with: {input: $input}, out: a}
-      - {node: signal.flow_velocity, in: {a: a, surface: surface, scale: scale}, with: {method: $method, regulariser: $regulariser, datafit: $datafit, alpha: $alpha, flow_tolerance: $flow_tolerance, max_iterations: $max_iterations, preconditioner: $preconditioner}, out: v}
-      - {node: signal.flow_hodge_modes, in: {v: v, package: package}, out: b}
-      - {node: signal.flow_series, in: {b: b}, out: [coefficients, time]}
+      - {node: signal.optical_flow_activation, in: {z: z, kernel: kernel}, with: {input: $input}, out: a}
+      - {node: signal.optical_flow_velocity, in: {a: a, surface: surface, scale: scale}, with: {method: $method, regulariser: $regulariser, datafit: $datafit, alpha: $alpha, flow_tolerance: $flow_tolerance, max_iterations: $max_iterations, preconditioner: $preconditioner}, out: v}
+      - {node: signal.optical_flow_modes, in: {v: v, package: package}, out: b}
+      - {node: signal.optical_flow_series, in: {b: b}, out: [coefficients, time]}
 
 outputs:
   time:

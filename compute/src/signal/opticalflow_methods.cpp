@@ -55,7 +55,7 @@ const char* flowMethodName(FlowMethod m) {
 }
 
 
-struct FlowEngine::Impl {
+struct OpticalFlowEngine::Impl {
     FlowMethodOptions o;
     RowMat3 pos; operators::FaceMat faces; RowMat3 normals;
     double alpha = 1, maxAbs = 0;
@@ -99,7 +99,7 @@ struct FlowEngine::Impl {
     }
 };
 
-FlowEngine::FlowEngine(const FlowMethodOptions& options, const RowMat3& positions, const operators::FaceMat& faces, const RowMat3& normals, double alpha) : p_(std::make_unique<Impl>()) {
+OpticalFlowEngine::OpticalFlowEngine(const FlowMethodOptions& options, const RowMat3& positions, const operators::FaceMat& faces, const RowMat3& normals, double alpha) : p_(std::make_unique<Impl>()) {
     Impl& s = *p_;
     s.o = options; s.pos = positions; s.faces = faces; s.normals = normals; s.alpha = alpha;
     s.pcg.tolerance = options.tolerance; s.pcg.maxIterations = options.maxIterations; s.pcg.preconditioner = options.preconditioner;
@@ -135,19 +135,19 @@ FlowEngine::FlowEngine(const FlowMethodOptions& options, const RowMat3& position
         s.seriesMax.assign(s.gains.size(), 0.0);
     }
 }
-FlowEngine::~FlowEngine() = default;
+OpticalFlowEngine::~OpticalFlowEngine() = default;
 
-int FlowEngine::series() const { return p_->o.method == FlowMethod::Perscale ? static_cast<int>(p_->gains.size()) : 1; }
-std::vector<std::string> FlowEngine::seriesNames() const {
+int OpticalFlowEngine::series() const { return p_->o.method == FlowMethod::Perscale ? static_cast<int>(p_->gains.size()) : 1; }
+std::vector<std::string> OpticalFlowEngine::seriesNames() const {
     std::vector<std::string> n;
     if (p_->o.method != FlowMethod::Perscale) return {""};
     for (int m = 0; m < series(); ++m) { char b[16]; std::snprintf(b, sizeof b, "m%02d", m); n.push_back(b); }
     return n;
 }
-std::vector<double> FlowEngine::seriesCentres() const { return p_->centres; }
-double FlowEngine::maxAbs() const { return p_->maxAbs; }
+std::vector<double> OpticalFlowEngine::seriesCentres() const { return p_->centres; }
+double OpticalFlowEngine::maxAbs() const { return p_->maxAbs; }
 
-void FlowEngine::observe(const VectorXd& map) {
+void OpticalFlowEngine::observe(const VectorXd& map) {
     Impl& s = *p_;
     s.maxAbs = std::max(s.maxAbs, map.cwiseAbs().maxCoeff());
     if (s.o.method == FlowMethod::Perscale) {
@@ -157,7 +157,7 @@ void FlowEngine::observe(const VectorXd& map) {
     }
 }
 
-FlowStep FlowEngine::step(const VectorXd& prev, const VectorXd& next) {
+FlowStep OpticalFlowEngine::step(const VectorXd& prev, const VectorXd& next) {
     Impl& s = *p_;
     const auto t0 = std::chrono::steady_clock::now();
     const double mx = s.maxAbs > 0 ? s.maxAbs : std::max(prev.cwiseAbs().maxCoeff(), next.cwiseAbs().maxCoeff()), scale = mx + EPS;
