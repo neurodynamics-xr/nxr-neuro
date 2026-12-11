@@ -340,14 +340,12 @@ StepSpec hodge_dirac_step() {
     // THE EIGENVECTORS: ONE operator, the eigenvalue line -> the triangulation's cells 0+1+2, each mode's mixed form stacked rank by rank (the Studio's Hodge-Dirac order). Built mode-major per block, the
     // solve's parts released as they are copied (no second copy of all three held at once)
     {
-      std::vector<double> stacked(static_cast<std::size_t>(N * K));
-      auto put = [&](std::vector<double>& part, std::int64_t r0, std::int64_t rows) {
-        for (std::int64_t r = 0; r < rows; ++r) for (std::int64_t k = 0; k < K; ++k) stacked[static_cast<std::size_t>((r0 + r) * K + k)] = part[static_cast<std::size_t>(r * K + k)];
-        std::vector<double>().swap(part);
-      };
-      put(h.eigenvectors, 0, V);
-      put(h.forms1, V, nE);
-      put(h.forms2, V + nE, nF);
+      std::vector<double> stacked;   // [N x K] row-major, as each part is: the parts appended in rank order (reserved, so its pages are touched only as they arrive)
+      stacked.reserve(static_cast<std::size_t>(N * K));
+      for (std::vector<double>* part : {&h.eigenvectors, &h.forms1, &h.forms2}) {
+        stacked.insert(stacked.end(), part->begin(), part->end());
+        std::vector<double>().swap(*part);
+      }
       const Json solve_params = Json{{"rows", "0-forms [0, " + std::to_string(V) + ") · 1-forms [" + std::to_string(V) + ", " + std::to_string(V + nE) + ") · 2-forms [" + std::to_string(V + nE) + ", " + std::to_string(N) + ")"},
                                      {"forms", "each mode's mixed form, orthonormal under the stars *0, *1, *2: the 0-form part psi/sqrt2 (0 on a coexact mode); the 1-form part d psi/(mu sqrt2) or *1^-1 d1^T *2 chi/(mu sqrt2) (*1-orthogonal, energy 1/2); the 2-form part chi/sqrt2 (0 on an exact mode). A coexact mode's stream function at the vertices is derived from its 2-form part (each vertex the mean over its faces of *2 chi/sqrt2), never stored"},
                                      {"solved", "K x = mu M x, d + delta on the intrinsic triangulation " + st.intrinsic + " of " + solved},
