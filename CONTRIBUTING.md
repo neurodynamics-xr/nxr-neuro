@@ -159,6 +159,22 @@ CMake 3.20+, Ninja, C++17. Clone with `--recurse-submodules` (geometry-central).
     tools/tests.py show TEST            # a test's last result and what it printed
     tools/tests.py run --suite          # the full build and suite: once, at the end of a round, never during development
 
+**The Python module without a wheel.** While developing, the module is rebuilt in place in `build/` and imported from there; a wheel is made only at a
+release. `tools/python_dev.py` builds only `nxr_neuro_core` and prints a folder of links (the package's `.py` sources and the built `_core` module):
+
+    tools/python_dev.py                                                  # first time: turns NXR_NEURO_BUILD_PYTHON on in build/ and installs the pinned nanobind into build/_deps/ (under a minute)
+    PYTHONPATH=$(tools/python_dev.py --quiet) python -c "import nxr_neuro"   # after each C++ edit: rebuild and import, about 1-2 s
+
+An edit to a `.py` file of the package needs no rebuild (the folder holds links to the sources). The Python is the build folder's, or the first
+Python >= 3.12 found (`--python` to choose).
+
+**The WebAssembly module while developing.** A release links it at `-O3`, which takes about a minute a link; a development folder links at `-O1`
+(objects still compiled as in a release) and relinks in seconds. `tools/wasm_dev.py` configures `build-wasm-dev/` (or `NXR_WASM_BUILD_DIR`) once
+with Emscripten, builds `nxr_io_wasm` only and prints the module's folder. Packaging and CI keep their own `-O3` builds; never ship this folder's
+module. emcc needs Python >= 3.10: `EMSDK_PYTHON` when set, else the newest one on `PATH`.
+
+    tools/wasm_dev.py                    # first time a few minutes; after an edit, seconds
+
 **No waste: this is a hard rule, not a preference.** Building and testing cost real time and compute; a brute-force loop is a defect in how
 the work was done, whatever the change.
 - **Never build everything to test something.** Build the targets you changed (`--target`), never `all`. `tools/tests.py` requires a REGEX
@@ -170,6 +186,10 @@ the work was done, whatever the change.
 - **Slow tests are labelled `slow`** (`set_tests_properties(<test> PROPERTIES LABELS slow)`) and run only when the change reaches them.
 - **Header-wide renames go first and alone.** A change to a header included everywhere invalidates every build that includes it; land it
   before parallel work starts, never alongside it.
+- **`nxr/graph/types.h` stays out of public headers.** The type system's header is the most widely included one (139 of 1,155 compiled files
+  depend on it). Outside the graph library, whose headers define the types, a library's public headers do not include it: only its sources do, so
+  that its users do not recompile when the types change. (`pipelines/include/nxr/pipelines/registry.h` and `form_steps.h` predate this rule.)
+  A change to `types.h` is made first and alone, never batched with other work.
 - **The full suite and the full build run once, at the end of a round** (`tools/tests.py run --suite`), when the maintainers say so.
 
 - **The test record.** Results are kept in `test-results/` (in the repo, never in git): `status.json` holds every test's latest result

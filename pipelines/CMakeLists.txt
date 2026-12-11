@@ -19,7 +19,10 @@ endif()
 message(STATUS "nxr_pipelines: nxr_compute ${NXR_COMPUTE_VERSION}")
 
 # nxr-neuro's own pipeline definitions (definitions/*.yaml), compiled in as {name, text} (definition.cpp `load` finds them by name)
-file(GLOB NXR_DEFINITION_FILES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/definitions/*.yaml)
+# No CONFIGURE_DEPENDS: its glob check runs on every build and, in a dry run (`ninja -n`, tools/tests.py), always ends in "Re-running CMake", hiding
+# what is out of date. The folder itself is a configure dependency instead: adding or removing a definition changes its modification time.
+file(GLOB NXR_DEFINITION_FILES ${CMAKE_CURRENT_SOURCE_DIR}/definitions/*.yaml)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/definitions)
 set(_defs "")
 foreach(f ${NXR_DEFINITION_FILES})
   get_filename_component(_n ${f} NAME_WE)
