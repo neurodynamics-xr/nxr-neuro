@@ -147,6 +147,19 @@ std::vector<GeometryDimensionRow> Manifolds::factors(std::string_view id) const 
   return out;
 }
 
+std::vector<ManifoldRow> Manifolds::products_of(const std::vector<std::string>& factor_ids) const {
+  std::vector<ManifoldRow> out;
+  if (factor_ids.empty()) return out;
+  for (const Row& r : db_->all("SELECT m.* FROM geometry_dimension d JOIN manifold m ON m.geometry_id = d.geometry_id WHERE d.manifold_id = ? AND d.ordinal = 0 "
+                               "AND m.status = 'complete' ORDER BY m.name, m.id", {V(factor_ids[0])})) {
+    auto m = ManifoldRow::from_row(r);
+    std::vector<std::string> got;
+    for (const auto& d : factors(m.id)) got.push_back(d.manifold_id.value_or(""));
+    if (got == factor_ids) out.push_back(std::move(m));
+  }
+  return out;
+}
+
 // ── fields ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 namespace {
@@ -203,6 +216,26 @@ Query selection_query(const SelectionWhere& w) {
 std::optional<SelectionRow> Selections::read(std::string_view id) const { return by_id<SelectionRow>(*db_, "selection", id); }
 std::vector<SelectionRow> Selections::list(const SelectionWhere& w) const { return run<SelectionRow>(*db_, selection_query(w)); }
 std::optional<SelectionRow> Selections::find(const SelectionWhere& w) const { return run_one<SelectionRow>(*db_, selection_query(w), "selection"); }
+
+std::vector<SelectionFactorRow> Selections::factors(std::string_view selection_id) const {
+  std::vector<SelectionFactorRow> out;
+  for (const Row& r : db_->all("SELECT * FROM selection_factor WHERE selection_id = ? ORDER BY ordinal", {V(std::string(selection_id))}))
+    out.push_back(SelectionFactorRow::from_row(r));
+  return out;
+}
+
+std::vector<SelectionRow> Selections::products_of(const std::vector<std::string>& factor_ids) const {
+  std::vector<SelectionRow> out;
+  if (factor_ids.empty()) return out;
+  for (const Row& r : db_->all("SELECT s.* FROM selection_factor f JOIN selection s ON s.id = f.selection_id WHERE f.factor_selection_id = ? AND f.ordinal = 0 "
+                               "AND s.status = 'complete' ORDER BY s.name, s.id", {V(factor_ids[0])})) {
+    auto s = SelectionRow::from_row(r);
+    std::vector<std::string> got;
+    for (const auto& f : factors(s.id)) got.push_back(f.factor_selection_id);
+    if (got == factor_ids) out.push_back(std::move(s));
+  }
+  return out;
+}
 
 std::vector<SelectionRow> Selections::members(std::string_view partition_id) const {
   Query q{"selection", {}, {}, " ORDER BY member_ordinal"};

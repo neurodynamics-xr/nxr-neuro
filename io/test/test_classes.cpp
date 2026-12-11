@@ -1,0 +1,157 @@
+// The classes, step 1 (nxr/io/classes/classes.h) on a synthetic catalogue dataset made through the task commands: every class's properties and relations, one
+// instance per id, a manifold and a selection made by a product (`made_by`, `product`, `factor`), and the refusals.
+#include <unistd.h>
+
+#include <cstring>
+#include <filesystem>
+
+#include "check.h"
+#include "nxr/io/catalogue.h"
+#include "nxr/io/classes/classes.h"
+#include "nxr/io/selection_store.h"
+#include "nxr/io/task/commands.h"
+
+using namespace nxr::io;
+using namespace nxr::io::classes;
+namespace fs = std::filesystem;
+
+namespace {
+template <class F> std::string code_of(F f) { try { f(); } catch (const Error& e) { return e.code(); } return ""; }
+
+task::ArrayInput f64(const std::string& name, std::vector<std::int64_t> shape, const std::vector<double>& v) {
+  std::vector<std::uint8_t> bytes(v.size() * sizeof(double));
+  std::memcpy(bytes.data(), v.data(), bytes.size());
+  return task::ArrayInput::memory(name, "float64", std::move(shape), std::move(bytes));
+}
+task::ArrayInput i32(const std::string& name, const std::vector<std::int32_t>& v) {
+  std::vector<std::uint8_t> bytes(v.size() * sizeof(std::int32_t));
+  std::memcpy(bytes.data(), v.data(), bytes.size());
+  return task::ArrayInput::memory(name, "int32", {static_cast<std::int64_t>(v.size())}, std::move(bytes));
+}
+template <class T> std::shared_ptr<T> as(const Related& r) { auto p = std::get_if<std::shared_ptr<T>>(&r); return p ? *p : nullptr; }
+}  // namespace
+
+int main() {
+  const char* tmp = std::getenv("TMPDIR");
+  const fs::path root = fs::path(tmp ? tmp : fs::temp_directory_path().string()) / ("nxr_test_classes_" + std::to_string(::getpid()));
+  fs::remove_all(root);
+  struct Cleanup { fs::path p; ~Cleanup() { fs::remove_all(p); } } cleanup{root};
+  const std::string ds = (root / "demo").string(), by = "test_classes";
+
+  // a catalogue dataset: one subject, a sensor manifold of points, a time line, their product, fields, a partition, an operator
+  task::create_dataset({.dataset = ds, .created_by = by});
+  task::create_subject({.dataset = ds, .name = "S1", .created_by = by});
+  { task::AddPointsRequest r; r.dataset = ds; r.subject = "S1"; r.name = "sensors"; r.created_by = by;
+    r.positions = f64("positions.npy", {4, 3}, {0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1}); task::add_points(r); }
+  { task::AddLineRequest r; r.dataset = ds; r.subject = "S1"; r.name = "clock"; r.n = 10; r.spacing = 0.01; r.unit = "s"; r.created_by = by; task::add_line(r); }
+  { task::AddProductRequest r; r.dataset = ds; r.subject = "S1"; r.name = "sensors x clock"; r.factors = {"sensors", "clock"}; r.created_by = by; task::add_product(r); }
+  { task::AddFieldRequest r; r.dataset = ds; r.subject = "S1"; r.name = "gain"; r.manifold = "sensors"; r.unit = "1"; r.created_by = by;
+    r.values = f64("gain.npy", {4}, {1, 2, 3, 4}); task::add_field(r); }
+  { task::AddFieldRequest r; r.dataset = ds; r.subject = "S1"; r.name = "scaled"; r.manifold = "sensors"; r.derived_from = "gain"; r.created_by = by;
+    r.values = f64("scaled.npy", {4}, {2, 4, 6, 8}); task::add_field(r); }
+  { task::AddSelectionRequest r; r.dataset = ds; r.subject = "S1"; r.name = "halves"; r.manifold = "sensors"; r.type = "partition"; r.created_by = by;
+    r.members = i32("members.npy", {0, 0, 1, 1}); r.entries = {"front", "back"}; task::add_selection(r); }
+  { task::AddOperatorRequest r; r.dataset = ds; r.subject = "S1"; r.name = "mix"; r.from_manifold = "sensors"; r.to_manifold = "sensors"; r.created_by = by;
+    r.values = f64("mix.npy", {4, 4}, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}); task::add_operator(r); }
+  // a product of two selections (an elements grid of the sensors and the partition), written as the selection store writes one
+  std::string halves_id, grid_id;
+  {
+    DatasetWriter w = open_subject_package(ds, "S1");
+    SubjectWriter sub = SubjectWriter::open(w, "S1");
+    const std::string sensors_id = text(*sub.db().one("SELECT id FROM manifold WHERE name = 'sensors'"), "id");
+    halves_id = text(*sub.db().one("SELECT id FROM selection WHERE name = 'halves'"), "id");
+    sub.compose([&] {
+      selection::Description e;
+      e.type = selection::Type::set;
+      e.grid = selection::Grid{selection::Grid::Kind::elements, 4};
+      selection::Placement ep;
+      ep.name = "each sensor"; ep.manifold_id = sensors_id;
+      grid_id = selection::save(sub, e, ep).id;
+      selection::Description pd;
+      pd.type = selection::Type::set;
+      pd.factors.resize(2);
+      pd.radices = {4, 2};
+      selection::Placement pp;
+      pp.name = "each sensor x halves"; pp.manifold_id = sensors_id;
+      pp.factor_ids = {grid_id, halves_id};
+      selection::save(sub, pd, pp);
+    });
+    w.close();
+  }
+
+  // ---- Dataset ----
+  auto d = Dataset::open(ds);
+  CHECK_EQ(d->property("name").get<std::string>(), std::string("demo"));
+  CHECK(d->properties().contains("source_tool") && d->property("id").is_string());
+  CHECK(std::holds_alternative<Json>(d->relation("datastore")));   // a row with no class
+  CHECK_EQ(d->subjects().size(), std::size_t(1));
+  auto s = d->subject("S1");
+  CHECK(s == d->subject(s->id()) && s == d->subjects()[0]);     // one instance per id, by name or id
+  CHECK_EQ(code_of([&] { d->subject("nobody"); }), std::string(code::not_found));
+  CHECK_EQ(code_of([&] { Dataset::open(root / "nowhere"); }), std::string(code::not_found));
+
+  // ---- Subject ----
+  CHECK_EQ(s->property("kind").get<std::string>(), std::string("subject"));
+  CHECK(as<Dataset>(s->relation("dataset")) == d);
+  CHECK(std::holds_alternative<std::monostate>(s->relation("template")));
+  CHECK_EQ(s->manifolds().size(), std::size_t(3));
+  CHECK_EQ(code_of([&] { s->property("no such"); }), std::string(code::not_found));
+  CHECK_EQ(code_of([&] { s->relation("no such"); }), std::string(code::not_found));
+
+  // ---- Manifold ----
+  auto sensors = s->manifold("sensors");
+  CHECK(sensors == s->manifold(sensors->id()));                  // the same instance by name and by id
+  CHECK(sensors->kind() == std::optional<std::string>("points") && sensors->property("kind") == "points");
+  CHECK_EQ(sensors->property("n_vertices").get<std::int64_t>(), 4);
+  CHECK(sensors->cells(0) == std::optional<std::int64_t>(4));
+  CHECK_EQ(code_of([&] { sensors->cells(4); }), std::string(code::invalid_argument));
+  CHECK(as<Subject>(sensors->relation("subject")) == s);
+  CHECK(!sensors->made_by());
+  CHECK_EQ(code_of([&] { factor(sensors); }), std::string(code::invalid_argument));
+  auto clock = s->manifold("clock");
+  CHECK(clock->property("form") == "closed_form" && clock->property("spacing") == 0.01 && clock->property("unit") == "s");
+  CHECK(clock->property("topology_kind").is_string() && clock->property("rank") == 1);
+  auto both = s->manifold("sensors x clock");
+  CHECK(!both->kind() && both->property("kind").is_null());      // a product is how it was made, never a kind
+  const auto made = both->made_by();
+  CHECK(made && made->operation == "product" && made->of.size() == 2 && made->of[0] == sensors && made->of[1] == clock);
+  CHECK(product({sensors, clock}) == both);
+  CHECK((factor(both) == std::vector<std::shared_ptr<Manifold>>{sensors, clock}));
+  CHECK_EQ(code_of([&] { product({clock, sensors}); }), std::string(code::not_found));   // the order is the product's
+  CHECK_EQ(code_of([&] { product({sensors}); }), std::string(code::invalid_argument));
+
+  // ---- Field ----
+  auto gain = s->field("gain");
+  auto scaled = s->field("scaled");
+  CHECK(as<Manifold>(gain->relation("manifold")) == sensors);
+  CHECK(as<Field>(scaled->relation("derived_from")) == gain);
+  CHECK(std::holds_alternative<std::monostate>(gain->relation("of_field")));
+  CHECK(gain->property("value_type") == "scalar" && gain->property("layout") == "dense" && gain->property("unit") == "1");
+  CHECK(gain->properties().contains("chunk_shape") && !gain->properties().contains("chunk_shape_json"));
+  CHECK(s->field(gain->id()) == gain);
+
+  // ---- Selection ----
+  auto halves = s->selection("halves");
+  CHECK(as<Manifold>(halves->relation("manifold")) == sensors);
+  CHECK(std::holds_alternative<Json>(halves->relation("dictionary")));   // a dictionary: a row with no class
+  CHECK(!halves->made_by());
+  auto joint = s->selection("each sensor x halves");
+  const auto jm = joint->made_by();
+  CHECK(jm && jm->of.size() == 2 && jm->of[0] == s->selection(grid_id) && jm->of[1] == halves && !jm->levels[0]);
+  CHECK(product({s->selection(grid_id), halves}) == joint);
+  CHECK((factor(joint) == std::vector<std::shared_ptr<Selection>>{s->selection(grid_id), halves}));
+  CHECK_EQ(code_of([&] { factor(halves); }), std::string(code::invalid_argument));
+
+  // ---- Operator ----
+  auto mix = s->operator_("mix");
+  CHECK(as<Manifold>(mix->relation("from_manifold")) == sensors && as<Manifold>(mix->relation("to_manifold")) == sensors);
+  CHECK(mix->property("n_rows") == 4 && mix->property("layout") == "dense");
+  CHECK_EQ(s->operators().size(), std::size_t(1));
+
+  // an instance keeps its subject (and the subject its dataset) after the caller lets go of them; the map holds instances weakly
+  auto kept = sensors;
+  d.reset(); s.reset();
+  CHECK(as<Subject>(kept->relation("subject")) != nullptr && kept->holder()->dataset_instance() != nullptr);
+
+  return nxrtest::finish("test_classes");
+}

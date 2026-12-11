@@ -281,6 +281,15 @@ the GIL while it runs. Errors are `nxr_neuro.Error` (with `.code`) and its subcl
   and so is another write in the same process that does not go through the handle (in JavaScript also from another instance of the WebAssembly module, on the same thread or in a worker thread: each instance has its own memory and each thread its own `globalThis`, so the lock file itself says who holds it: the pid and the module instance's token, `instance`; a lock naming this process that another instance wrote is live while the process is, unless it was written before the process started, a reused pid's).
   The library keeps the subject's database open between the handle's reading calls (`task::Handle`, `open_reader`: read-only, no lock, no migration); a write command opens
   its own database for the length of its unit, since a package's record and content hash are finished when its writer closes.
+- **The classes, read only (step 1; `io/include/nxr/io/classes/classes.h`, library `nxr_io_classes`):** `nn.open_dataset(folder)` gives a `nn.Dataset` (a catalogue of
+  subject packages or a one-database dataset, opened read only: no lock, nothing written); `d.subjects()`, `d.subject(name_or_id)` give `nn.Subject` instances, and a subject's
+  `manifold(...)`, `field(...)`, `selection(...)`, `operator(...)` (by name or id) and `manifolds()` ... `operators()` give `nn.Manifold`, `nn.Field`, `nn.Selection` and
+  `nn.Operator` instances. Their properties are their table's columns and their relations its foreign keys, generated from `io/schema/model.sql` (`tools/gen_class_schema.py`
+  writes `io/include/nxr/io/classes/class_schema.h`; the test `class_schema_current` fails when it is not current): a relation holds the instance it names (`field.manifold`,
+  `field.derived_from`, `operator.from_manifold`), or the row of a table with no class as a dict (`selection.dictionary`). One instance per id: the same thing asked for twice
+  is the same object (`s.manifold("cortex") is s.manifold(cortex_id)`). The product is an operation, not a kind: a manifold made by a product has `kind` None and
+  `made_by` {operation "product", of [its factors]}; `nn.product(a, b)` gives the stored manifold (or selection) made by a × b and `nn.factor(m)` its factors (a product not
+  stored is refused: making one is a later step). No arrays yet. The handle of `nn.open` is the class `nn.Handle` (named `Dataset` until the classes took that name).
 - **`with d.batch():`** (a write handle): MANY WRITES, ONE COMMIT. Closing a package's writer refreshes its record (the content hash over every row the package holds) and the
   catalogue's entry, a cost that grows with the package; a write command alone pays it every call. In a batch every write through the handle, and every module-level call on
   the same dataset in this process (`nn.add.*(dataset=D, ...)`, `nn.read.*`, `nn.run`), works in its subject's one writer, kept open, in one transaction (each command a
