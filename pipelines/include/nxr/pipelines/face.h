@@ -265,4 +265,12 @@ struct CompileRequest {
 };
 CommandResult compile(const CompileRequest& request);
 
+/** `show types`: nxr-neuro's type system as a JSON Schema (draft 2020-12; nxr/graph/type_json.h `type_schema`), made from its definitions: what the `type` of every stored node
+ *  and every compiled value holds, every enum with its meaning, the vocabulary of quantities. Result: {version, schema}; with `out`, the schema is written to that file instead
+ *  (the form shipped as io/schema/nxr.types.schema.json) and the result is {version, file}. */
+struct ShowTypesRequest {
+  std::optional<std::string> out;          // a file to write the schema to
+};
+CommandResult show_types(const ShowTypesRequest& request);
+
 }  // namespace nxr::pipelines::face

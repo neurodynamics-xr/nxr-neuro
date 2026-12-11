@@ -44,6 +44,7 @@ if(NXR_NEURO_BUILD_TESTS)
   add_test(NAME test_compute_types COMMAND test_compute_types)
   add_executable(test_graph_type_json test/test_graph_type_json.cpp)   # the structured JSON form of a type against the printed form; external node signatures checked with the built-in nodes
   target_link_libraries(test_graph_type_json PRIVATE nxr_graph)
+  target_compile_definitions(test_graph_type_json PRIVATE NXR_TYPES_SCHEMA_FILE="${CMAKE_SOURCE_DIR}/io/schema/nxr.types.schema.json")   # the shipped schema it compares with
   add_test(NAME test_graph_type_json COMMAND test_graph_type_json)
 endif()
 

@@ -1,6 +1,7 @@
 // nxr-pipelines — `compile` (face.h): a pipeline definition expanded and type-checked without running it, the compiled graph handed back. Orchestration only: the definition is
 // read and expanded (definition.h), the inputs are found and typed by io's finder and the runner's plan (or given by the caller), the graph is checked by the executor's own
 // check (or by the signatures alone), and the result is written by nxr::graph::compiled_json. Nothing is read beyond metadata; nothing is written.
+#include <fstream>
 #include <set>
 
 #include "nxr/graph/type_json.h"
@@ -115,6 +116,19 @@ CommandResult compile(const CompileRequest& rq) {
   }
   CommandResult r;
   r.result = Json{{"definition", d.name + "@" + std::to_string(d.version)}, {"subject", rq.subject ? Json(*rq.subject) : Json()}, {"types", rq.dataset ? "stored" : "given"}, {"plans", plans}};
+  return r;
+}
+
+CommandResult show_types(const ShowTypesRequest& rq) {
+  const Json schema = ng::type_schema();
+  CommandResult r;
+  if (!rq.out) {
+    r.result = Json{{"version", ng::kTypeSchemaVersion}, {"schema", schema}};
+    return r;
+  }
+  std::ofstream f(*rq.out, std::ios::binary);
+  if (!(f << schema.dump(2) << "\n")) throw Error(code::io, "show types: cannot write " + *rq.out);
+  r.result = Json{{"version", ng::kTypeSchemaVersion}, {"file", *rq.out}};
   return r;
 }
 
