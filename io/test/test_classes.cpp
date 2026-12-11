@@ -148,6 +148,27 @@ int main() {
   CHECK(mix->property("n_rows") == 4 && mix->property("layout") == "dense");
   CHECK_EQ(s->operators().size(), std::size_t(1));
 
+  // ---- an id given by the maker is kept (an object made before it is stored keeps its id); one in use is refused; none given: a new one, as before ----
+  {
+    const std::string sid = "0190a0b0-0000-7000-8000-00000000c0de", fid = "0190a0b0-0000-7000-8000-00000000f1e1", oid = "0190a0b0-0000-7000-8000-0000000000ef";
+    { task::AddSelectionRequest r; r.dataset = ds; r.subject = "S1"; r.name = "picked"; r.manifold = "sensors"; r.type = "indices"; r.created_by = by; r.id = sid;
+      r.indices = i32("picked.npy", {1, 3}); CHECK_EQ(task::add_selection(r).result["id"].get<std::string>(), sid); }
+    { task::AddFieldRequest r; r.dataset = ds; r.subject = "S1"; r.name = "kept"; r.manifold = "sensors"; r.created_by = by; r.id = fid;
+      r.values = f64("kept.npy", {4}, {1, 1, 1, 1}); CHECK_EQ(task::add_field(r).result["id"].get<std::string>(), fid); }
+    { task::AddOperatorRequest r; r.dataset = ds; r.subject = "S1"; r.name = "same"; r.from_manifold = "sensors"; r.to_manifold = "sensors"; r.created_by = by; r.id = oid;
+      r.values = f64("same.npy", {4, 4}, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}); CHECK_EQ(task::add_operator(r).result["id"].get<std::string>(), oid); }
+    bool refused = false;
+    { task::AddSelectionRequest r; r.dataset = ds; r.subject = "S1"; r.name = "again"; r.manifold = "sensors"; r.type = "indices"; r.created_by = by; r.id = sid;
+      r.indices = i32("again.npy", {0}); try { task::add_selection(r); } catch (const task::Refused&) { refused = true; } }
+    CHECK(refused);
+    std::string fresh;
+    { task::AddSelectionRequest r; r.dataset = ds; r.subject = "S1"; r.name = "fresh"; r.manifold = "sensors"; r.type = "indices"; r.created_by = by;
+      r.indices = i32("fresh.npy", {2}); fresh = task::add_selection(r).result["id"].get<std::string>(); }
+    CHECK(fresh.size() == 36 && fresh[14] == '7' && fresh != sid);   // no id given: a new UUIDv7, as before
+    auto s2 = Dataset::open(ds)->subject("S1");
+    CHECK(s2->selection(sid)->name() == "picked" && s2->field(fid)->name() == "kept" && s2->operator_(oid)->name() == "same");
+  }
+
   // an instance keeps its subject (and the subject its dataset) after the caller lets go of them; the map holds instances weakly
   auto kept = sensors;
   d.reset(); s.reset();

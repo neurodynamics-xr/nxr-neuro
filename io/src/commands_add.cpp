@@ -237,6 +237,14 @@ void need_options(const std::vector<std::pair<const char*, const std::string&>>&
 }
 }  // namespace
 
+// an id the maker gave (the session's made objects keep theirs when stored): refused when the subject already holds a node with that id
+namespace {
+std::optional<std::string> given_id(const Subject& ts, Cls cls, const std::optional<std::string>& id) {
+  if (id && (id->empty() || ts.by_id_or_name(cls, *id))) throw Refused("id '" + *id + "' is " + (id->empty() ? "empty" : "in use in the subject: a stored node keeps its id"));
+  return id;
+}
+}  // namespace
+
 CommandResult add_field(const AddFieldRequest& rq, const Progress& progress) {
   if (rq.piece.active()) return pieces::field(rq, progress);
   need_options({{"--subject", rq.subject}, {"--name", rq.name}, {"--manifold", rq.manifold}}, rq.values, "add field");
@@ -301,6 +309,7 @@ CommandResult add_field(const AddFieldRequest& rq, const Progress& progress) {
     f.data.shape = shape;
     const std::string path = u.path_of(f);
     const std::string moved = clear_name(ts, u, Cls::field, rq.name, path, rq.replace);
+    f.id = given_id(ts, Cls::field, rq.id);
     const std::string id = u.field(f);
     Json out = stored("field", rq.name, id, path, moved);
     out["manifold"] = m.name;
@@ -394,6 +403,7 @@ CommandResult add_selection(const AddSelectionRequest& rq, const Progress& progr
     }
     const std::string path = u.path_of(s);
     const std::string moved = clear_name(ts, u, Cls::selection, rq.name, path, rq.replace);
+    s.id = given_id(ts, Cls::selection, rq.id);
     const std::string id = u.selection(s);
     Json out = stored("selection", rq.name, id, path, moved);
     out["manifold"] = m.name;
@@ -754,6 +764,7 @@ CommandResult add_operator(const AddOperatorRequest& rq, const Progress& progres
     }
     const std::string path = u.path_of(o);
     const std::string moved = clear_name(ts, u, Cls::operator_, rq.name, path, rq.replace);
+    o.id = given_id(ts, Cls::operator_, rq.id);
     const std::string id = u.operator_(o);
     Json out = stored("operator", rq.name, id, analytic ? std::string() : path, moved);
     out["layout"] = analytic ? "analytic" : sparse ? "csr" : "dense";

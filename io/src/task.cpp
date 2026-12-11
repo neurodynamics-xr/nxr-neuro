@@ -802,6 +802,7 @@ std::string Unit::field(const FieldOut& f) {
   need_open(open_);
   FieldSpec fs;
   fs.name = f.name; fs.path = path_of(f); fs.kind = f.kind; fs.manifold_id = f.manifold_id; fs.value_type = f.value_type;
+  fs.id = f.id;
   if (!f.data.shape.empty()) fs.data = view_of(f.data, "field " + f.name);   // no data: a field with no array (its measurements carry the values)
   fs.array.compress = false;
   if (f.acquisition) fs.acquisition = *f.acquisition;
@@ -846,6 +847,7 @@ std::string Unit::operator_(const OperatorOut& o) {
   need_open(open_);
   OperatorSpec op;
   op.name = o.name; op.path = path_of(o); op.kind = o.kind; op.from_manifold_id = o.from_manifold_id;
+  op.id = o.id;
   if (o.analytic) {   // by its method: no array, no path (the schema's analytic layout)
     if (o.analytic->method.empty()) throw Error(code::invalid_argument, "operator " + o.name + ": an analytic operator names its method");
     if (o.sparse || !o.data.shape.empty()) throw Error(code::invalid_argument, "operator " + o.name + ": an analytic operator holds no array");
@@ -1151,6 +1153,7 @@ std::string Unit::selection(const SelectionOut& s) {
   if (s.of_field_id) at.of_field_id = *s.of_field_id;
   if (s.description) at.description = *s.description;
   if (s.label) at.label = *s.label;
+  at.id = s.id;
   // a Selection has no producer column: its producer record is in its parameters, the cache key under "cache" (the Studio's searchAtlas: params_json.search)
   const Json pj = producer_of(by_, s.output, s.producer);
   if (pj.contains("cache")) params["cache"] = pj["cache"];

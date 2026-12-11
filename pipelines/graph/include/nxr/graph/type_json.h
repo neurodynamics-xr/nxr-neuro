@@ -55,7 +55,7 @@ std::vector<NodeSpec> external_nodes(const Json& doc);
  *  read from its names (`to_string`), each with its meaning; the closed vocabulary of quantities (`quantities()`); the members `to_json` writes. Shipped as
  *  io/schema/nxr.types.schema.json (written by `nxr-neuro show types --out`); test_graph_type_json fails when the file differs from it, or when `to_json` writes a member or a
  *  value the schema does not allow. A change to the types bumps `kTypeSchemaVersion`. */
-inline constexpr const char* kTypeSchemaVersion = "1.0";
+inline constexpr const char* kTypeSchemaVersion = "1.1";
 Json type_schema();
 
 /** THE COMPILED GRAPH of a checked graph: {name, parameters, inputs: [{name, type}], nodes: [{index, label, section, node, kind, time, parameters, in, out, halo, keep}],
