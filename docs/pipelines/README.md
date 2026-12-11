@@ -22,7 +22,6 @@ Every pipeline `nxr-neuro run <name>` knows, one page each: what it measures, it
 | [`fingerprint`](fingerprint.md) | the identification of individuals across a cohort from two stored measurements each (brain fingerprinting), with the correlation, accuracy, self-identifiability, edgewise reliability and the PCA reconstruction curve |
 | [`fingerprint_band`](fingerprint_band.md) | one band's features of a person over a span (MEG fingerprinting, steps 17 and 19), the region spectrum and the amplitude envelope correlation of its region signals |
 | [`fingerprint_features`](fingerprint_features.md) | a person's spectral and connectome features over a span (MEG fingerprinting, steps 18 and 19), assembled from the bands' stored spectra and envelope correlations |
-| [`optical_flow_modes`](optical_flow_modes.md) | the Hodge-Dirac flow weights of the apparent motion of one filter-bank member's source map, per step at the frames of a frame grid |
 | [`gabor_bursts`](gabor_bursts.md) | the bursts of each channel matched by unit-energy Gabor atoms of free width (centre, frequency, width, cycles, amplitude, phase, R², onset and offset), and the global windows where any channel bursts |
 | [`global_bursts`](global_bursts.md) | the global bursts of a band from the cortex (the largest \|z\| over the spatial tiles per time tile) and the extents of each burst on the cells |
 | [`glue`](glue.md) | the two hemispheres of a cortex glued by a bridge after exactly their medial walls are cut, a derived manifold stored with its hemispheres labelling (left, right, bridge) |
@@ -39,6 +38,7 @@ Every pipeline `nxr-neuro run <name>` knows, one page each: what it measures, it
 | [`montage`](montage.md) | the standard 10-05 electrode montage on a template's scalp, with its names and its 10-20 / 10-10 / 10-05 system partition |
 | [`noisecov`](noisecov.md) | the noise covariance of a recording's good imaging channels over a span |
 | [`notch`](notch.md) | a zero-phase notch filter (line noise and its harmonics; IIR by default): its gain on the stored chunk FFT (domain frequency, the default) or a new recording (domain time) |
+| [`optical_flow_modes`](optical_flow_modes.md) | the Hodge-Dirac flow weights of the apparent motion of one filter-bank member's source map, per step at the frames of a frame grid |
 | [`patches`](patches.md) | the patches of a scalar map at one spatial scale of the surface's grid, with their measurements and summaries |
 | [`pca`](pca.md) | the principal components across the members of a stored statistic (members x features), their scores, explained variance and centring |
 | [`phasegradient`](phasegradient.md) | a band's phase gradient from its cross-spectrum through a free kernel, as the additive ingredients of the surface's leaves |
