@@ -18,7 +18,8 @@ import sys as _sys
 
 from . import compute, io
 from . import _commands
-from ._commands import Dataset, Result, open, run  # noqa: A004  (nxr_neuro.open: a handle on a dataset)
+from ._commands import Handle, Result, open, run  # noqa: A004  (nxr_neuro.open: a handle on a dataset, for the commands)
+from ._core import Dataset, Field, Manifold, Operator, Selection, Subject, factor, open_dataset, product   # the classes, read only (step 1)
 from ._errors import (
     Ambiguous,
     AlreadyExists,
@@ -60,7 +61,16 @@ __all__ = [
     *sorted({_commands.py_name(c[0]) for c in _commands.COMMANDS}),
     "run",
     "open",
+    "Handle",
+    "open_dataset",
     "Dataset",
+    "Subject",
+    "Manifold",
+    "Field",
+    "Selection",
+    "Operator",
+    "product",
+    "factor",
     "Result",
     "Error",
     "FormatError",

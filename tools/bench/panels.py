@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 HOME = Path(os.environ.get("NXR_BUILD_DIR", ROOT / "build")) / "bench"
 STATE = HOME / "state.json"
 CLASSES = ("manifolds", "fields", "selections", "operators", "statistics")
+INSTANCES = {"manifolds": "manifold", "fields": "field", "selections": "selection", "operators": "operator"}   # the classes with an instance (nxr_neuro.Subject's methods)
 PAGE = 200
 TABS = ("1 Browse", "2 Pick a part", "3 Run", "4 Look", "5 Session")
 
@@ -94,7 +95,7 @@ class Bench:
             _shown(out, w.HTML(f"<pre style='color:#a00'>{html.escape(type(error).__name__ + ': ' + str(error))}</pre>"))
             return None
 
-    # ---- 1. Browse: dataset -> subjects -> nodes of the four classes (rows only) ----
+    # ---- 1. Browse: dataset -> subjects -> nodes of the four classes, as instances of their classes (a list row where nxr-neuro has no class yet) ----
     def browse(self) -> w.Widget:
         shown = nn.show.dataset(dataset=self.dataset)
         schema = nn.show.types()["schema"]
@@ -106,6 +107,8 @@ class Bench:
         detail = w.Output(layout=w.Layout(width="100%"))
         rows: list[dict] = []
         page = {"next": None}
+        dataset = nn.open_dataset(self.dataset)   # the classes, read only
+        trail: list = []                           # the instances reached in this panel, held, so reaching one again shows it is the same object
 
         def load(_=None, after=None):
             nonlocal rows
@@ -129,12 +132,19 @@ class Bench:
                 return
             row = self.row = dict(rows[nodes.value], **{"class": cls.value})
             self.save(node=row["name"])
+            if cls.value in INSTANCES:   # the node as an instance of its class (nxr_neuro.Manifold, Field, Selection, Operator)
+                made = self._try(detail, lambda: getattr(dataset.subject(subject.value), INSTANCES[cls.value])(row["id"]))
+                if made is not None:
+                    self._instance(detail, made, trail, f"{subject.value} / {cls.value}")
+                return
+            # a class nxr-neuro has no instance of yet: the list row
             t = row.get("type") or {}
             factors = (t.get("domain") or {}).get("factors") or ([t] if "n" in t else [])
             check = self._schema_check(schema, t)
             sizes = [dict(factor=f.get("label"), kind=f.get("kind"), n=f.get("n"), space=(f.get("coordinate_system") or {}).get("space")) for f in factors]
             lineage = {k: v for k, v in (row.get("lineage") or {}).items() if v}
-            _shown(detail, w.HTML(f"<b>{html.escape(row['name'])}</b> &nbsp; id <code>{row['id']}</code> &nbsp; kind <i>{html.escape(str(row.get('kind')))}</i>"),
+            _shown(detail, _gap(f"a class for {cls.value} (the list row is shown)"),
+                   w.HTML(f"<b>{html.escape(row['name'])}</b> &nbsp; id <code>{row['id']}</code> &nbsp; kind <i>{html.escape(str(row.get('kind')))}</i>"),
                    w.HTML(f"<code>{html.escape(t.get('text', ''))}</code>"), check,
                    _table(sizes, ["factor", "kind", "n", "space"]) if sizes else _gap("sizes of this node in its list row"),
                    w.HTML("<b>relations</b> (lies on, made from)"), _pre(lineage or "none recorded"),
@@ -148,7 +158,48 @@ class Bench:
         chosen()
         top = {k: shown[k] for k in ("dataset", "form", "schema_version", "subjects", "kinds") if k in shown}   # a catalogue or one package
         head = _table([dict(top, **shown.get("nodes", {}))], [*top, *shown.get("nodes", {})])
-        return w.VBox([head, subject, cls, w.HBox([w.VBox([nodes, more]), detail])])
+        props = dataset.properties()
+        about = w.HTML(f"<b>nxr_neuro.Dataset</b> {html.escape(repr(dataset))}: " + html.escape(", ".join(f"{k} {v}" for k, v in props.items() if v is not None)))
+        return w.VBox([head, about, subject, cls, w.HBox([w.VBox([nodes, more]), detail])])
+
+    def _instance(self, out: w.Output, obj, trail: list, reached: str) -> None:
+        """one instance: its properties, its relations (a button opens the related instance), how it was made, and whether it is an instance already reached"""
+        same = next((path for held, path in trail if held is obj), None)
+        if same is None:
+            trail.append((obj, reached))
+        cls = type(obj).__name__
+        rel = obj.relations() if hasattr(obj, "relations") else {}
+        made = getattr(obj, "made_by", None)
+
+        def opener(target, label):
+            b = w.Button(description=f"{type(target).__name__} {target.name}", tooltip=label, layout=w.Layout(width="auto"))
+            b.on_click(lambda _: self._instance(out, target, trail, f"{reached} -> {label}"))
+            return b
+
+        rows = []
+        for name, value in rel.items():
+            if value is None:
+                rows.append(w.HTML(f"<code>{name}</code>: none"))
+            elif isinstance(value, dict):
+                rows.append(w.HBox([w.HTML(f"<code>{name}</code>: a row (no class)&nbsp;"), _pre(value)]))
+            else:
+                twin = next((n for n, v in rel.items() if n != name and v is value), None)   # two relations holding ONE instance
+                note = f"&nbsp;<span style='background:#dfd;padding:1px 6px'>the same instance as <code>{twin}</code></span>" if twin else ""
+                rows.append(w.HBox([w.HTML(f"<code>{name}</code>:&nbsp;"), opener(value, name), w.HTML(note)]))
+        if made:
+            factors = [opener(f, f"factor {i}") for i, f in enumerate(made["of"])]
+            levels = f" levels {made['levels']}" if "levels" in made else ""
+            how = w.HBox([w.HTML(f"<b>made_by</b>: {made['operation']} of&nbsp;"), *factors, w.HTML(levels)])
+        else:
+            how = w.HTML("<b>made_by</b>: none (stored as it is)" if hasattr(obj, "made_by") else "")
+        badge = (f"<span style='background:#dfd;padding:1px 6px'>the same instance as reached by {html.escape(same)} (object {id(obj):#x})</span>"
+                 if same else f"<span style='color:#666'>object {id(obj):#x}</span>")
+        props = obj.properties()
+        _shown(out, w.HTML(f"<b>nxr_neuro.{cls}</b> <b>{html.escape(obj.name)}</b> &nbsp; id <code>{obj.id}</code> &nbsp; {badge}<br>"
+                           f"<span style='color:#666'>reached by {html.escape(reached)}</span>"),
+               how, w.HTML("<b>relations</b> (a button opens the related instance)"), *rows,
+               w.HTML("<b>properties</b>"),
+               _table([dict(property=k, value=json.dumps(v, default=str) if isinstance(v, (dict, list)) else v) for k, v in props.items()], ["property", "value"]))
 
     @staticmethod
     def _schema_check(schema: dict, type_: dict) -> w.HTML:

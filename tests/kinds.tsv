@@ -352,3 +352,5 @@ test_source_flow_store	integration
 test_rfft_store	integration
 test_migrate_eigensolve	integration
 test_filter_gain_line	integration
+class_schema_current	guard
+test_classes	unit
