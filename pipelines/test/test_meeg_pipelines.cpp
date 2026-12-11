@@ -2,6 +2,7 @@
 // with one bad channel, a head model (random gain), a recording of known second moments read in odd-sized chunks. Checks: the covariance equals the direct one,
 // blocks and the divisor, the window, the channels left out, a cache hit and --replace; the kernel equals the library's on the same inputs (EEG average-referenced),
 // is stored as the importer stores one (kind, shape, selection, params, noise covariance and whitener beside it, the pair), and a second call hits.
+#include <cstdlib>
 #include <unistd.h>
 
 #include <cmath>
@@ -78,6 +79,7 @@ std::vector<T> read_typed(const fs::path& p, std::vector<std::int64_t>* shape = 
 }  // namespace
 
 int main() {
+  setenv("NXR_KEEP_REPLACED", "1", 1);   // this test reads what a replace moved aside
   const char* tmp = std::getenv("TMPDIR");
   const fs::path root = fs::path(tmp ? tmp : fs::temp_directory_path().string()) / ("nxr_test_meeg_" + std::to_string(::getpid()));
   fs::remove_all(root);

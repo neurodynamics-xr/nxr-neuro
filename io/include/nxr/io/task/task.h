@@ -573,7 +573,7 @@ class Unit {
   std::string path_of(const ComplexOut&) const;
   std::string path_of(const GraphOut&) const;
   // a node of class `cls` already at `path`: refused (code already_exists, naming `what`) unless `replace`, then moved aside (its arrays to a dated
-  // `_replaced-*` folder, never deleted) and its row removed; returns where its arrays went (empty: nothing was there, or it had none)
+  // `_replaced-*` folder; a superseded copy is dropped at commit, replaced.h) and its row removed; returns where its arrays went (empty: nothing was there, or it had none)
   std::string replace(Cls cls, const std::string& path, bool replace, const std::string& what);
   void commit();
   void rollback() noexcept;

@@ -289,6 +289,7 @@ test_level_complex	integration
 test_signal_design	golden
 test_signal_grid	golden
 test_small_file_store	unit
+test_replaced	unit
 test_source_psd	golden
 test_source_tensor	integration
 test_spacetime_kernels	golden

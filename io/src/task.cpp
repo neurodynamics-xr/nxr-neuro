@@ -1,4 +1,6 @@
 // nxr-io — the task-level API (io/include/nxr/io/task/task.h) on the repositories and io's helpers. The only place orchestration's questions become SQL.
+#include <iostream>
+#include "nxr/io/replaced.h"
 #include "nxr/io/task/task.h"
 
 #include <algorithm>
@@ -614,10 +616,24 @@ void Unit::commit() {
     try { impl_->writer->abort(); } catch (...) {}
     throw;
   }
+  // drop on update (the CRUD rule): the new rows are committed, so each copy this unit moved aside goes once its new node reads. A failure here leaves the copy, never the unit.
+  SubjectWriter& w = *impl_->writer;
+  const std::vector<std::string> moved = std::move(w.moved_aside);
+  w.moved_aside.clear();
+  if (moved.empty() || keep_replaced()) return;
+  try {
+    const std::filesystem::path root = w.dataset().root();
+    std::vector<ReplacedCopy> copies;
+    for (const std::string& a : moved) copies.push_back(replaced_copy(root, a));
+    drop_replaced(root, copies, &w);
+  } catch (const std::exception& e) {
+    std::cerr << "nxr-neuro: the replaced copies were kept (nxr-neuro delete replaced): " << e.what() << "\n";
+  }
 }
 
 void Unit::rollback() noexcept {
   if (!open_) return;
+  impl_->writer->moved_aside.clear();
   open_ = false;
   try { impl_->writer->abort(); } catch (...) {}
   impl_->db->tx_rollback();
@@ -706,6 +722,7 @@ Json producer_of(const By& by, const std::string& output, const Json& own) {
   Json p = by.producer.is_object() ? by.producer : Json::object();
   if (!output.empty()) p["output"] = output;
   if (own.is_object()) for (const auto& [k, v] : own.items()) p[k] = v;
+  if (const auto filled = unrecorded_fills(); !filled.empty()) p["unrecorded_fills"] = filled;   // read with no record of the missing chunks (array_reader.h)
   return p;
 }
 void need_open(bool open) { if (!open) throw Error(code::not_writable, "unit: closed"); }
@@ -757,6 +774,7 @@ std::string Unit::replace(Cls cls, const std::string& path, bool replace, const 
     auto a = aside(n);
     while (ds.node_store().exists_prefix(join_key(a.first, loc))) a = aside(++n);
     sub.datastore().rename_prefix(join_key(sub.prefix(), loc), join_key(a.first, loc));
+    sub.moved_aside.push_back((std::filesystem::path(a.second) / loc).lexically_relative(ds.root()).generic_string());
     moved = a.second;
   };
   move_aside(cls == Cls::selection ? opt_text(*r, "array_path").value_or("") : opt_text(*r, "path").value_or(""));

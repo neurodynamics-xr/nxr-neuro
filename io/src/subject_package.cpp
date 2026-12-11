@@ -212,6 +212,7 @@ class DigestStore : public Store {
   bool exists_prefix(const std::string& p) const override { return inner_->exists_prefix(p); }
   Listing list(const std::string& p) const override { return inner_->list(p); }
   bool is_link(const std::string& p) const override { return inner_->is_link(p); }
+  std::optional<bool> recorded(const std::string& k) const override { return inner_->recorded(k); }
   void check_inside(const std::string& k) const override { inner_->check_inside(k); }
   using Store::set;
   void set(const std::string& key, const std::uint8_t* data, std::size_t n) override {
@@ -294,6 +295,11 @@ class PackageKeyStore : public Store {
     std::string r;
     if (const Store* o = routed(p, r)) return !r.empty() && o->is_link(r);
     return inside(p, r) && !r.empty() && digest_->is_link(r);
+  }
+  std::optional<bool> recorded(const std::string& k) const override {
+    std::string r;
+    if (const Store* o = routed(k, r)) return r.empty() ? std::nullopt : o->recorded(r);
+    return inside(k, r) && !r.empty() ? digest_->recorded(r) : std::nullopt;
   }
   void check_inside(const std::string& k) const override { std::string r; if (inside(k, r) && !r.empty()) digest_->check_inside(r); }
   using Store::set;

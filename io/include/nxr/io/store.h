@@ -52,6 +52,8 @@ class Store {
   virtual Listing list(const std::string& prefix) const = 0;
   // Whether `prefix` stands for another place (a symbolic link in a folder). A store without such keys says no.
   virtual bool is_link(const std::string& prefix) const { (void)prefix; return false; }
+  // The store's record of written values (a package's key_digest): whether `key` was written and not erased since. nullopt: the store keeps no record.
+  virtual std::optional<bool> recorded(const std::string& key) const { (void)key; return std::nullopt; }
 
   // Throws (invalid_argument) when a write or a move at `key` would act outside the store: a link on the way (or at the key) leading out of the root.
   // The writes below call it themselves; a store that routes a write elsewhere first (small keys into a database) calls it before anything is written.
@@ -86,6 +88,7 @@ class PrefixStore : public Store {
   bool exists_prefix(const std::string& prefix) const override;
   Listing list(const std::string& prefix) const override;
   bool is_link(const std::string& prefix) const override;
+  std::optional<bool> recorded(const std::string& key) const override { return base_->recorded(at(key)); }
   void check_inside(const std::string& key) const override;
   using Store::set;
   void set(const std::string& key, const std::uint8_t* data, std::size_t n) override;

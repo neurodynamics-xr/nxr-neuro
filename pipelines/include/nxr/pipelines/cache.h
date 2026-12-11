@@ -99,8 +99,8 @@ Outcome<R> cached(nxr::io::SubjectWriter& sub, const std::string& table, const s
 }
 
 // Arrays and rows of a name already stored (`nodes`: {table, path}): refused (already_exists), or with `replace` moved aside into the datastore's
-// `_replaced-<date>/` (never deleted: the data rule) and the rows removed. Returns where they were moved ("" when nothing was); `replaced` says whether any was.
-// WHERE A REPLACED NODE'S ARRAYS ARE MOVED ASIDE (never deleted): `base` is the key folder (`n` is 1 for the first replacement of the day, then 2, 3, ...), `on_disk` the
+// `_replaced-<date>/` (the unit's commit drops a superseded copy, nxr/io/replaced.h) and the rows removed. Returns where they were moved ("" when nothing was); `replaced` says whether any was.
+// WHERE A REPLACED NODE'S ARRAYS ARE MOVED ASIDE (until the commit drops a superseded copy): `base` is the key folder (`n` is 1 for the first replacement of the day, then 2, 3, ...), `on_disk` the
 // folder it is on. In a one-database dataset it is `_replaced-<date>/<subject folder>` at the datastore's top; in a subject package, which holds nothing outside itself,
 // `_replaced-<date>` inside the package.
 struct AsideFolder { std::string base; std::string on_disk; };
