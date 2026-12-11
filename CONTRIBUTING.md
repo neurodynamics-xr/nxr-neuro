@@ -159,6 +159,15 @@ CMake 3.20+, Ninja, C++17. Clone with `--recurse-submodules` (geometry-central).
     tools/tests.py show TEST            # a test's last result and what it printed
     tools/tests.py run --suite          # the full build and suite: once, at the end of a round, never during development
 
+**The Python module without a wheel.** While developing, the module is rebuilt in place in `build/` and imported from there; a wheel is made only at a
+release. `tools/python_dev.py` builds only `nxr_neuro_core` and prints a folder of links (the package's `.py` sources and the built `_core` module):
+
+    tools/python_dev.py                                                  # first time: turns NXR_NEURO_BUILD_PYTHON on in build/ and installs the pinned nanobind into build/_deps/ (under a minute)
+    PYTHONPATH=$(tools/python_dev.py --quiet) python -c "import nxr_neuro"   # after each C++ edit: rebuild and import, about 1-2 s
+
+An edit to a `.py` file of the package needs no rebuild (the folder holds links to the sources). The Python is the build folder's, or the first
+Python >= 3.12 found (`--python` to choose).
+
 **No waste: this is a hard rule, not a preference.** Building and testing cost real time and compute; a brute-force loop is a defect in how
 the work was done, whatever the change.
 - **Never build everything to test something.** Build the targets you changed (`--target`), never `all`. `tools/tests.py` requires a REGEX
