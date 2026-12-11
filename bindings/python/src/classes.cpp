@@ -115,7 +115,7 @@ void bind_classes(nb::module_& m) {
   auto field = nb::class_<cl::Field, cl::Node>(m, "Field", "A field: its properties and relations (the manifold it lies on, its lineage).");
   generated<cl::Field>(field, cl::Class::field);
 
-  auto selection = nb::class_<cl::Selection, cl::Node>(m, "Selection", "A stored selection: its properties, its relations, how it was made (`made_by`).");
+  auto selection = nb::class_<cl::Selection, cl::Node>(m, "StoredSelection", "A stored selection (the class; `Selection` in this module is the selection VALUE): its properties, its relations, how it was made (`made_by`).");
   generated<cl::Selection>(selection, cl::Class::selection);
   selection.def_prop_ro("made_by", &made_by<cl::Selection>, "{operation: 'product', of: [factors], levels: [...]} for a selection made by a product, else None");
 

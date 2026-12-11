@@ -19,7 +19,8 @@ import sys as _sys
 from . import compute, io
 from . import _commands
 from ._commands import Handle, Result, open, run  # noqa: A004  (nxr_neuro.open: a handle on a dataset, for the commands)
-from ._core import Dataset, Field, Manifold, Operator, Selection, Subject, factor, open_dataset, product   # the classes, read only (step 1)
+from ._core import Dataset, Field, Manifold, Operator, Subject, factor, open_dataset, product   # the classes, read only (step 1)
+from ._core import StoredSelection, StoredSelection as Selection   # the class of a stored selection: `_core.Selection` is the selection VALUE (nxr_neuro.compute.select)
 from ._errors import (
     Ambiguous,
     AlreadyExists,
@@ -68,6 +69,7 @@ __all__ = [
     "Manifold",
     "Field",
     "Selection",
+    "StoredSelection",
     "Operator",
     "product",
     "factor",
