@@ -4,14 +4,17 @@
 #include <algorithm>
 #include <memory>
 #include <set>
+#include <type_traits>
+#include <utility>
 
 namespace nxr::graph {
 
 namespace {
 
 // an enum's value from its name (the names `to_string` prints); refused naming what it reads and the valid names
-template <class E, std::size_t N>
-E enum_of(const Json& j, const E (&all)[N], const char* (*name)(E), const std::string& what) {
+template <class T> struct same_type { using type = T; };   // keeps `name` out of deduction: E is the list's element type (`to_string` is overloaded)
+template <class All, class E = std::decay_t<decltype(*std::begin(std::declval<const All&>()))>>
+E enum_of(const Json& j, const All& all, const char* (*name)(typename same_type<E>::type), const std::string& what) {
   if (!j.is_string()) refuse(what + ": a name is expected, not " + j.dump());
   const std::string s = j.get<std::string>();
   std::string valid;
@@ -22,11 +25,19 @@ E enum_of(const Json& j, const E (&all)[N], const char* (*name)(E), const std::s
   refuse(what + ": '" + s + "' is not one of " + valid);
 }
 
-constexpr ValueType kValues[] = {ValueType::real, ValueType::complex, ValueType::vector3, ValueType::quaternion, ValueType::hermitian3, ValueType::monogenic, ValueType::integer};
-constexpr PortClass kClasses[] = {PortClass::field, PortClass::operator_, PortClass::selection, PortClass::partition, PortClass::constant, PortClass::measurement, PortClass::statistic, PortClass::manifold};
-constexpr Axis kAxes[] = {Axis::none, Axis::samples, Axis::frames, Axis::members};
-constexpr ManifoldKind kKinds[] = {ManifoldKind::points, ManifoldKind::line, ManifoldKind::surface, ManifoldKind::volume, ManifoldKind::curve, ManifoldKind::graph, ManifoldKind::members};
-constexpr Topology kTopologies[] = {Topology::none, Topology::path, Topology::cycle};
+// EVERY VALUE OF AN ENUM, read from its names: the values are 0, 1, ... in order, and `name` (a switch with no default: a value without a case is a compiler warning)
+// returns "?" past the last. One list, the enum's own: the reader below and the schema (`type_schema`) cannot miss a value.
+template <class E>
+std::vector<E> all_of(const char* (*name)(E)) {
+  std::vector<E> out;
+  for (int i = 0; std::string(name(static_cast<E>(i))) != "?"; ++i) out.push_back(static_cast<E>(i));
+  return out;
+}
+const std::vector<ValueType>& kValues() { static const auto v = all_of<ValueType>(to_string); return v; }   // made on first use: a reader may run during another file's static initialisation
+const std::vector<PortClass>& kClasses() { static const auto v = all_of<PortClass>(to_string); return v; }   // made on first use: a reader may run during another file's static initialisation
+const std::vector<Axis>& kAxes() { static const auto v = all_of<Axis>(to_string); return v; }   // made on first use: a reader may run during another file's static initialisation
+const std::vector<ManifoldKind>& kKinds() { static const auto v = all_of<ManifoldKind>(to_string); return v; }   // made on first use: a reader may run during another file's static initialisation
+const std::vector<Topology>& kTopologies() { static const auto v = all_of<Topology>(to_string); return v; }   // made on first use: a reader may run during another file's static initialisation
 constexpr Move kMoves[] = {Move::pointwise, Move::apply, Move::compose, Move::restrict, Move::measure, Move::summarize, Move::detect, Move::make};
 constexpr Kind kNodeKinds[] = {Kind::array, Kind::chunk, Kind::accumulate};
 constexpr TimeBehaviour kTimes[] = {TimeBehaviour::pointwise, TimeBehaviour::windowed, TimeBehaviour::stateful};
@@ -45,8 +56,7 @@ const char* form_name(Manifold::Form f) {
   }
   return "?";
 }
-constexpr Manifold::Form kForms[] = {Manifold::Form::id, Manifold::Form::anonymous, Manifold::Form::variable, Manifold::Form::made, Manifold::Form::restricted, Manifold::Form::members,
-                                     Manifold::Form::derived};
+const std::vector<Manifold::Form>& kForms() { static const auto v = all_of<Manifold::Form>(form_name); return v; }   // made on first use: a reader may run during another file's static initialisation
 
 Json cs_json(const CoordinateSystem& c) { return Json{{"space", c.space}, {"name", c.name}, {"unit", c.unit}}; }
 CoordinateSystem cs_of(const Json& j, const std::string& what) {
@@ -110,15 +120,15 @@ ManifoldRef manifold_from_json(const Json& j) {
   if (!j.is_object()) refuse("manifold: an object or its printed form, not " + j.dump());
   const std::string w = "manifold " + j.value("text", j.dump());
   Manifold m;
-  m.form = j.contains("form") ? enum_of(j["form"], kForms, form_name, w + ".form") : Manifold::Form::id;
+  m.form = j.contains("form") ? enum_of(j["form"], kForms(), form_name, w + ".form") : Manifold::Form::id;
   m.key = text_of(j, "key", w);
   m.label = text_of(j, "label", w);
-  if (j.contains("kind")) { m.kind = enum_of(j["kind"], kKinds, static_cast<const char* (*)(ManifoldKind)>(to_string), w + ".kind"); m.kinded = m.form == Manifold::Form::variable; }
+  if (j.contains("kind")) { m.kind = enum_of(j["kind"], kKinds(), static_cast<const char* (*)(ManifoldKind)>(to_string), w + ".kind"); m.kinded = m.form == Manifold::Form::variable; }
   else if (m.form == Manifold::Form::members) m.kind = ManifoldKind::members;
   if (j.contains("role"))
     refuse(w + ".role: a line has no role (spec time-as-a-mesh). Say what the manifold is: `topology` (path | cycle), `unit` (a variable's: the unit its line's coordinate must be in, \"s\" for time), "
                 "`samples` (true: raw samples, not tiled from another line) and `made_from` ({\"relation\": \"tiled\" | \"transform\", \"of\": <line>})");
-  if (j.contains("topology")) m.topology = enum_of(j["topology"], kTopologies, static_cast<const char* (*)(Topology)>(to_string), w + ".topology");
+  if (j.contains("topology")) m.topology = enum_of(j["topology"], kTopologies(), static_cast<const char* (*)(Topology)>(to_string), w + ".topology");
   m.samples = flag_of(j, "samples", w);
   if (j.contains("made_from") && !j["made_from"].is_null()) {
     const Json& f = j["made_from"];
@@ -227,14 +237,14 @@ PortType port_type_from_json(const Json& j) {
   const std::string w = "type " + j.value("text", std::string("(structured)"));
   PortType t;
   t.typed = j.contains("typed") ? j["typed"].get<bool>() : true;
-  if (j.contains("class")) t.cls = enum_of(j["class"], kClasses, static_cast<const char* (*)(PortClass)>(to_string), w + ".class");
-  if (j.contains("value")) t.value = enum_of(j["value"], kValues, static_cast<const char* (*)(ValueType)>(to_string), w + ".value");
+  if (j.contains("class")) t.cls = enum_of(j["class"], kClasses(), static_cast<const char* (*)(PortClass)>(to_string), w + ".class");
+  if (j.contains("value")) t.value = enum_of(j["value"], kValues(), static_cast<const char* (*)(ValueType)>(to_string), w + ".value");
   t.complex_parts = flag_of(j, "complex_parts", w);
   if (j.contains("components")) t.components = j["components"].get<int>();
   if (j.contains("domain")) t.domain = domain_from_json(j["domain"]);
   if (j.contains("target")) t.target = domain_from_json(j["target"]);
-  if (j.contains("from_value")) t.from_value = enum_of(j["from_value"], kValues, static_cast<const char* (*)(ValueType)>(to_string), w + ".from_value");
-  if (j.contains("axis")) t.axis = enum_of(j["axis"], kAxes, static_cast<const char* (*)(Axis)>(to_string), w + ".axis");
+  if (j.contains("from_value")) t.from_value = enum_of(j["from_value"], kValues(), static_cast<const char* (*)(ValueType)>(to_string), w + ".from_value");
+  if (j.contains("axis")) t.axis = enum_of(j["axis"], kAxes(), static_cast<const char* (*)(Axis)>(to_string), w + ".axis");
   else if (flag_of(j, "streamed", w)) t.axis = Axis::samples;
   if (j.contains("sfreq") && !j["sfreq"].is_null()) t.sfreq = j["sfreq"].get<double>();
   if (j.contains("rows")) t.rows = j["rows"].get<std::int64_t>();
@@ -300,12 +310,12 @@ NodeSpec external_node(const Json& j) {
     static const std::set<std::string> pkeys = {"port", "class", "on", "to", "value", "streamed", "linear", "optional", "over", "quantity", "hint", "components", "meaning"};
     for (const auto& [k, _] : p.items()) if (!pkeys.count(k)) refuse(pw + ": unknown key '" + k + "'");
     InPat pat;
-    if (p.contains("class") && !(p["class"].is_string() && p["class"] == "any")) pat.cls = enum_of(p["class"], kClasses, static_cast<const char* (*)(PortClass)>(to_string), pw + ".class");
+    if (p.contains("class") && !(p["class"].is_string() && p["class"] == "any")) pat.cls = enum_of(p["class"], kClasses(), static_cast<const char* (*)(PortClass)>(to_string), pw + ".class");
     if (p.contains("on")) { pat.dom.factors = factors(p["on"], pw + ".on"); pat.dom.cells = ""; pat.has_dom = true; }
     if (p.contains("to")) { pat.target.factors = factors(p["to"], pw + ".to"); pat.target.cells = ""; pat.has_target = true; }
     if (p.contains("value")) {
       const Json v = p["value"].is_array() ? p["value"] : Json::array({p["value"]});
-      for (const auto& x : v) pat.values.push_back(enum_of(x, kValues, static_cast<const char* (*)(ValueType)>(to_string), pw + ".value"));
+      for (const auto& x : v) pat.values.push_back(enum_of(x, kValues(), static_cast<const char* (*)(ValueType)>(to_string), pw + ".value"));
     }
     pat.is_streamed = flag_of(p, "streamed", pw);
     pat.is_linear = flag_of(p, "linear", pw);
@@ -326,11 +336,11 @@ NodeSpec external_node(const Json& j) {
     static const std::set<std::string> okeys = {"port", "like", "class", "on", "to", "value", "quantity", "nonlinear", "meaning"};
     for (const auto& [k, _] : p.items()) if (!okeys.count(k)) refuse(pw + ": unknown key '" + k + "'");
     OutPat o = p.contains("like") ? like(text_of(p, "like", pw)) : OutPat{};
-    if (p.contains("class")) o.as(enum_of(p["class"], kClasses, static_cast<const char* (*)(PortClass)>(to_string), pw + ".class"));
+    if (p.contains("class")) o.as(enum_of(p["class"], kClasses(), static_cast<const char* (*)(PortClass)>(to_string), pw + ".class"));
     if (!p.contains("like") && !p.contains("class")) refuse(pw + ": an output is `like` an input port or of a `class`");
     if (p.contains("on")) o.on(factors(p["on"], pw + ".on"));
     if (p.contains("to")) o.onto(factors(p["to"], pw + ".to"));
-    if (p.contains("value")) o.with_value(enum_of(p["value"], kValues, static_cast<const char* (*)(ValueType)>(to_string), pw + ".value"));
+    if (p.contains("value")) o.with_value(enum_of(p["value"], kValues(), static_cast<const char* (*)(ValueType)>(to_string), pw + ".value"));
     if (p.contains("quantity")) o.with_quantity(text_of(p, "quantity", pw));
     if (flag_of(p, "nonlinear", pw)) o.non_linear();
     sg.out(port, o);
@@ -478,6 +488,189 @@ Json compiled_json(const Graph& g, const TypedGraph& typed, const Json& params, 
   j["align"] = nullptr;
   j["retime"] = nullptr;
   return j;
+}
+
+// ───────────────────────────────────────────── the type system as a schema ─────────────────────────────────────────────
+
+namespace {
+
+// each value's meaning: a switch with no default, so a value added to an enum without a meaning is a compiler warning (and the schema's test refuses an empty one)
+const char* meaning(ValueType v) {
+  switch (v) {
+    case ValueType::real: return "a real number";
+    case ValueType::complex: return "a complex number: an analytic signal on a time line, a tangent value on a surface";
+    case ValueType::vector3: return "a vector of three real components in the ambient space (gauge-free)";
+    case ValueType::quaternion: return "a quaternion: four real components";
+    case ValueType::hermitian3: return "a 3 x 3 Hermitian matrix (a tensor of the three source orientations)";
+    case ValueType::monogenic: return "the monogenic signal: a scalar and its Riesz parts";
+    case ValueType::integer: return "a whole number: an index, a count, a label";
+  }
+  return "";
+}
+const char* meaning(PortClass c) {
+  switch (c) {
+    case PortClass::field: return "values on a manifold, one per element of its cells (a product's factors in axis order)";
+    case PortClass::operator_: return "a linear map from the values on one manifold (domain: its source) to the values on another (target)";
+    case PortClass::selection: return "elements, spans or members of a manifold: a point, spans, indices, a kernel, a set, a ladder, a tiling";
+    case PortClass::partition: return "a selection whose members are disjoint and cover the manifold, defined before data";
+    case PortClass::constant: return "a value fixed before data, carried as an array";
+    case PortClass::measurement: return "one value per member of a partition (domain: its member set)";
+    case PortClass::statistic: return "what is computed from members or across subjects (of: the quantity, resolution and domain before the reduction)";
+    case PortClass::manifold: return "a manifold itself: a mesh, a line, a point set, a graph (domain: the manifold)";
+  }
+  return "";
+}
+const char* meaning(Axis a) {
+  switch (a) {
+    case Axis::none: return "an array outside the chunk loop, or a value made once per block on a line the node made";
+    case Axis::samples: return "a stream of the recording's samples, read block by block inside the loop";
+    case Axis::frames: return "a stream of frames, after a retiming node";
+    case Axis::members: return "one value per member of a selection";
+  }
+  return "";
+}
+const char* meaning(ManifoldKind k) {
+  switch (k) {
+    case ManifoldKind::points: return "a set of points (sensors, channels)";
+    case ManifoldKind::line: return "a 1-D mesh with a topology and a coordinate (time, frequency, eigenvalue)";
+    case ManifoldKind::surface: return "a triangulated surface (a cortex, a scalp, a sensor surface)";
+    case ManifoldKind::volume: return "a volume (an MRI grid)";
+    case ManifoldKind::curve: return "curves in space (fibres)";
+    case ManifoldKind::graph: return "a graph of nodes and edges";
+    case ManifoldKind::members: return "the member set of a partition (not a stored manifold)";
+  }
+  return "";
+}
+const char* meaning(Topology t) {
+  switch (t) {
+    case Topology::none: return "not a line, or not recorded";
+    case Topology::path: return "an open line: a recording's samples, a one-sided spectrum";
+    case Topology::cycle: return "a periodic line: a phase, a circular window";
+  }
+  return "";
+}
+const char* meaning(Manifold::Form f) {
+  switch (f) {
+    case Manifold::Form::id: return "a stored manifold, by its id (key)";
+    case Manifold::Form::anonymous: return "an array's manifold handed to compute: equal only to itself (key: its number)";
+    case Manifold::Form::variable: return "a node signature's variable, bound by unification (key: its name); never left in a checked graph";
+    case Manifold::Form::made: return "made by a node in this graph (key: <use>.<output>), e.g. a frequency line";
+    case Manifold::Form::restricted: return "`of` restricted to the elements of the selection `by`";
+    case Manifold::Form::members: return "the member set of the partition `by` (not a stored manifold)";
+    case Manifold::Form::derived: return "a stored manifold related to `of` by the relation named in key (glued: the glued surface of a cortex)";
+  }
+  return "";
+}
+
+template <class E>
+Json enum_schema(const std::string& description, const std::vector<E>& all, const char* (*name)(E)) {
+  Json one = Json::array();
+  for (const E e : all) one.push_back(Json{{"const", name(e)}, {"description", meaning(e)}});
+  return Json{{"description", description}, {"type", "string"}, {"oneOf", one}};
+}
+Json ref(const std::string& def) { return Json{{"$ref", "#/$defs/" + def}}; }
+Json text(const std::string& description) { return Json{{"type", "string"}, {"description", description}}; }
+Json flag(const std::string& description) { return Json{{"type", "boolean"}, {"description", description}}; }
+Json number(const std::string& description) { return Json{{"type", "number"}, {"description", description}}; }
+Json whole(const std::string& description) { return Json{{"type", "integer"}, {"description", description}}; }
+Json described(Json j, const std::string& description) { j["description"] = description; return j; }
+Json object(const std::string& description, Json properties, Json required) {
+  return Json{{"type", "object"}, {"description", description}, {"properties", std::move(properties)}, {"required", std::move(required)}, {"additionalProperties", false}};
+}
+
+}  // namespace
+
+Json type_schema() {
+  Json quantity = Json::array({""});
+  for (const auto& q : quantities()) quantity.push_back(q);
+  const Json cs = object("a chart on a space, with a unit: two manifolds are comparable in position only when their systems are of one space",
+                         Json{{"space", text("the space (head, time, frequency, ...)")}, {"name", text("the chart's name (scs, clock, hz, ...)")}, {"unit", text("the unit of a coordinate (m, s, Hz)")}},
+                         Json::array({"space", "name", "unit"}));
+  Json defs = Json::object();
+  defs["class"] = enum_schema("what a value is: the four classes (field, operator, selection, manifold) and what the type system adds", kClasses(), static_cast<const char* (*)(PortClass)>(to_string));
+  defs["value_type"] = enum_schema("the number type of one element's value", kValues(), static_cast<const char* (*)(ValueType)>(to_string));
+  defs["axis"] = enum_schema("where a value lies in a run", kAxes(), static_cast<const char* (*)(Axis)>(to_string));
+  defs["manifold_kind"] = enum_schema("what kind of manifold it is", kKinds(), static_cast<const char* (*)(ManifoldKind)>(to_string));
+  defs["topology"] = enum_schema("a line's topology", kTopologies(), static_cast<const char* (*)(Topology)>(to_string));
+  defs["manifold_form"] = enum_schema("which manifold a term names, known or not yet known", kForms(), form_name);
+  defs["quantity"] = Json{{"type", "string"},
+                          {"description", "the closed vocabulary of quantities: a field's kind (what its values are), a measurement's or a statistic's measure, an operator's kind, a selection's type; "
+                                          "empty: not set (a stored kind outside the vocabulary leaves it unset)"},
+                          {"enum", quantity}};
+  defs["coordinate_system"] = cs;
+  defs["resolution"] = object("what a value is band-limited to, or what a ladder's level resolves (the level is the band)",
+                              Json{{"band", Json{{"type", "array"}, {"description", "[low, high] in Hz"}, {"prefixItems", Json::array({Json{{"type", "number"}}, Json{{"type", "number"}}})}, {"minItems", 2}, {"maxItems", 2}}},
+                                   {"band_shape", text("the time filter's shape (morlet, meyer)")},
+                                   {"ladder", text("the spatial ladder's identity")},
+                                   {"levels", Json{{"type", "array"}, {"items", Json{{"type", "integer"}}}, {"description", "one level, or a stack of levels (the value's components)"}}},
+                                   {"spatial_shape", text("the spatial filter's shape (mexhat, meyer)")}},
+                              Json::array());
+  defs["selection"] = object("a selection's shape: what its members are",
+                             Json{{"type", text("point, span, spans, indices, kernel, set, ladder or tiling")},
+                                  {"partition", flag("true: a grid that partitions the manifold, defined before data, with its hierarchy in closed form; false: an irregular selection (events, scouts, atlases)")},
+                                  {"identity", text("a stored id, or <use>.<output> for one the graph makes")},
+                                  {"detected_over", text("detected events: the identity of the partition whose members they were found on")}},
+                             Json::array({"type", "partition"}));
+  defs["manifold"] = object("a manifold as a term: which manifold, known or not yet known. A line has no role: a 1-D mesh with a topology, a coordinate and, when made from another line, made_from",
+                            Json{{"form", ref("manifold_form")},
+                                 {"key", text("the id, the anonymous number, the variable's name, <use>.<output>, or the relation's name")},
+                                 {"label", text("what kind of thing it is, for a person: cortex, sensors, time, frames")},
+                                 {"kind", described(ref("manifold_kind"), "its kind; a variable names one only when it binds only that kind")},
+                                 {"topology", described(ref("topology"), "a line's topology (absent: none); a variable's: the topology it accepts")},
+                                 {"coordinate_system", ref("coordinate_system")},
+                                 {"n", whole("its vertices (absent: not known before data)")},
+                                 {"spacing", number("a closed-form line's spacing")},
+                                 {"origin", number("a made line: the coordinate of vertex 0")},
+                                 {"rate", number("a made line: the sampling rate (Hz) of the line it was made from; spacing = rate / the block's samples")},
+                                 {"unit", text("a line's coordinate unit; a variable's: the unit its line's coordinate must be in")},
+                                 {"samples", flag("a variable that binds only a line not tiled from another line (raw samples)")},
+                                 {"made_from", object("how a line was made from another line", Json{{"relation", text("tiled (a frame line) or transform (a frequency line)")}, {"of", ref("manifold")}},
+                                                      Json::array({"relation"}))},
+                                 {"of", described(ref("manifold"), "restricted, derived: the manifold it is of")},
+                                 {"by", text("restricted, members: the selection's identity")},
+                                 {"irregular", flag("members of an irregular selection: a statistic across them is a summary, never a level roll-up")},
+                                 {"rest", flag("a variable standing for all the other factors of a domain")},
+                                 {"subsume", flag("a variable at an operator's source that also accepts a restriction of what it is bound to")},
+                                 {"text", text("the printed form")}},
+                            Json::array({"form", "text"}));
+  defs["domain"] = object("where values lie: a product's factors in axis order, and the rank of the cells of each",
+                          Json{{"factors", Json{{"type", "array"}, {"items", ref("manifold")}}},
+                               {"cells", text("the rank of each factor's cells, joined by commas: 0 vertices, 1 edges, 2 faces (\"0\", \"1,0\")")}},
+                          Json::array({"factors", "cells"}));
+  defs["type"] = object("what a value carries, known before any data flows: what a port carries, and the type of a stored node",
+                        Json{{"class", ref("class")},
+                             {"value", described(ref("value_type"), "the number type it holds (an operator: the one it makes)")},
+                             {"complex_parts", flag("a vector3, quaternion, ... carrying an imaginary part (a complex scalar is value complex)")},
+                             {"components", whole("an element's components (3 for vector3) times a stack of levels")},
+                             {"domain", described(ref("domain"), "field, measurement: where the values lie; selection: what it indexes; statistic: its axes; manifold: itself; operator: its source")},
+                             {"target", described(ref("domain"), "an operator's target")},
+                             {"from_value", described(ref("value_type"), "an operator: the number type it reads")},
+                             {"axis", ref("axis")},
+                             {"streamed", flag("flows block by block (axis samples or frames)")},
+                             {"sfreq", number("Hz: the sampling rate of samples, the frame rate of frames")},
+                             {"rows", whole("elements (channels, vertices, members), a vertex's components consecutive")},
+                             {"quantity", described(ref("quantity"), "field: what the values are; measurement, statistic: the measure; operator: its kind; selection: its type")},
+                             {"unit", text("SI, as stored")},
+                             {"resolution", ref("resolution")},
+                             {"nonlinear", flag("made by a non-linear node: a linear map may not follow")},
+                             {"spin", whole("0 a scalar, 1 a tangent vector, n an n-RoSy, -1 a conjugate (absent: 0)")},
+                             {"gauge", text("the gauge of a tangent value (absent for a scalar and for an embedded vector3)")},
+                             {"selection", ref("selection")},
+                             {"of", object("a statistic: what it is of, before the reduction", Json{{"quantity", ref("quantity")}, {"resolution", ref("resolution")}, {"domain", ref("domain")}},
+                                           Json::array({"quantity", "resolution", "domain"}))},
+                             {"transition", object("an operator of kind transition: a change of coordinate system within one space", Json{{"from", ref("coordinate_system")}, {"to", ref("coordinate_system")}},
+                                                   Json::array({"from", "to"}))},
+                             {"typed", flag("the type system's members are filled")},
+                             {"text", text("the printed form, the one messages use")}},
+                        Json::array({"class", "value", "complex_parts", "components", "domain", "axis", "streamed", "quantity", "unit", "nonlinear", "typed", "text"}));
+  return Json{{"$schema", "https://json-schema.org/draft/2020-12/schema"},
+              {"$id", "https://nxr.dev/schema/nxr.types.schema.json"},
+              {"title", "nxr-neuro's type system"},
+              {"description", "The structured form of a type (what a port carries, and the `type` of every stored node `list` and `read subject` give: a manifold's is its term). Made from "
+                              "nxr-neuro's definitions (nxr/graph/types.h, type_json.h) by `nxr-neuro show types`; do not edit by hand. A change to the types changes `version`."},
+              {"version", kTypeSchemaVersion},
+              {"oneOf", Json::array({ref("type"), ref("manifold")})},
+              {"$defs", defs}};
 }
 
 }  // namespace nxr::graph

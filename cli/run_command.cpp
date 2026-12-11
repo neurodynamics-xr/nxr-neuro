@@ -164,3 +164,11 @@ int compile_main(const std::vector<std::string>& rest) {
   cli::emit_result(cli::call(prog, [&] { return nxr::pipelines::face::compile(rq); }).result);
   return 0;
 }
+
+// nxr-neuro show types [--out FILE]: the type system as a JSON Schema (face.h `show_types`)
+int types_main(const std::vector<std::string>& rest) {
+  const std::string prog = "nxr-neuro show types";
+  const cli::Args a = cli::parse(prog, rest, {"--out"}, {}, {}, 0);
+  cli::emit_result(cli::call(prog, [&] { return nxr::pipelines::face::show_types({a.maybe("--out")}); }).result);
+  return 0;
+}

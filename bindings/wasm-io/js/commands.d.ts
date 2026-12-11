@@ -275,6 +275,13 @@ export interface DeleteSubjectOptions {
   /** receives each progress line the command prints, as an object */
   progress?: (line: Record<string, unknown>) => void;
 }
+export interface DeleteReplacedOptions {
+  dataset: string | number;
+  subject: string | number;
+  yes?: boolean;
+  /** receives each progress line the command prints, as an object */
+  progress?: (line: Record<string, unknown>) => void;
+}
 export interface AddSurfaceOptions {
   /** the positional argument (`nxr-neuro add surface FILE`) */
   file?: string;
@@ -757,6 +764,11 @@ export interface ExportMeasurementsOptions {
   /** receives each progress line the command prints, as an object */
   progress?: (line: Record<string, unknown>) => void;
 }
+export interface ShowTypesOptions {
+  out?: string | number;
+  /** receives each progress line the command prints, as an object */
+  progress?: (line: Record<string, unknown>) => void;
+}
 export interface CompileOptions {
   /** the positional argument (`nxr-neuro compile  DEFINITION`) */
   definition: string;
@@ -1195,10 +1207,12 @@ export interface Verbs {
     dataset: (options: ShowDatasetOptions) => Promise<Result>;
     package: (options: ShowPackageOptions) => Promise<Result>;
     subject: (options: ShowSubjectOptions) => Promise<Result>;
+    types: (options?: ShowTypesOptions) => Promise<Result>;
   };
   delete: {
     dataset: (options: DeleteDatasetOptions) => Promise<Result>;
     subject: (options: DeleteSubjectOptions) => Promise<Result>;
+    replaced: (options: DeleteReplacedOptions) => Promise<Result>;
   };
   recover: {
     dataset: (options: RecoverDatasetOptions) => Promise<Result>;

@@ -1,8 +1,12 @@
 // The types as data (type_json.h): the structured JSON form of a type against the printed form (each printed type read back from its JSON prints the same, and a type
 // survives JSON -> type -> JSON unchanged, kinds, sizes and coordinate systems included); external node signatures given as JSON, checked with the built-in nodes: a complex
 // field into a real-only sink refused with the checker's message, the same field through the magnitude form accepted, a variable bound only to a surface, and a refused document.
-// Synthetic types only: no dataset, no file.
+// The type system as a schema: the shipped io/schema/nxr.types.schema.json is what `type_schema()` makes, and every structured form `to_json` writes conforms to it.
+// Synthetic types only: no dataset; the one file read is the shipped schema.
+#include <algorithm>
 #include <cstdio>
+#include <fstream>
+#include <sstream>
 #include <functional>
 #include <string>
 
@@ -48,6 +52,37 @@ const char* kSignatures = R"({"nodes": [
               {"port": "surface", "class": "manifold", "on": ["S"]}],
    "parameters": [{"name": "colormap", "default": "viridis", "meaning": "the colour map", "unit": "-", "choices": ["viridis", "magma"]}]}
 ]})";
+
+// THE SCHEMA'S CHECK of a value: the part of JSON Schema `type_schema` uses ($ref, type, const, enum, oneOf, properties, required, additionalProperties false, items,
+// prefixItems). Returns where the value breaks it ("" when it conforms).
+std::string breaks(const Json& v, const Json& s, const Json& root, const std::string& at) {
+  if (s.contains("$ref")) return breaks(v, root.at("$defs").at(s["$ref"].get<std::string>().substr(8)), root, at);   // "#/$defs/<name>"
+  if (s.contains("type")) {
+    const std::string t = s["type"];
+    const bool ok = t == "object" ? v.is_object() : t == "array" ? v.is_array() : t == "string" ? v.is_string() : t == "boolean" ? v.is_boolean()
+                  : t == "integer" ? v.is_number_integer() : t == "number" ? v.is_number() : false;
+    if (!ok) return at + ": not a(n) " + t + " (" + v.dump() + ")";
+  }
+  if (s.contains("enum") && std::find(s["enum"].begin(), s["enum"].end(), v) == s["enum"].end()) return at + ": " + v.dump() + " is not in its enum";
+  if (s.contains("oneOf")) {
+    int n = 0;
+    for (const auto& o : s["oneOf"]) n += breaks(v, o, root, at).empty() ? 1 : 0;
+    if (n != 1) return at + ": " + v.dump().substr(0, 80) + " matches " + std::to_string(n) + " of its oneOf";
+  }
+  if (s.contains("const") && v != s["const"]) return at + ": not " + s["const"].dump();
+  if (v.is_object() && s.contains("properties")) {
+    for (const auto& r : s.value("required", Json::array())) if (!v.contains(r.get<std::string>())) return at + ": lacks " + r.get<std::string>();
+    for (auto it = v.begin(); it != v.end(); ++it) {
+      if (!s["properties"].contains(it.key())) return at + "." + it.key() + ": a member the schema does not have";
+      if (auto w = breaks(it.value(), s["properties"][it.key()], root, at + "." + it.key()); !w.empty()) return w;
+    }
+  }
+  if (v.is_array() && s.contains("items"))
+    for (std::size_t i = 0; i < v.size(); ++i) if (auto w = breaks(v[i], s["items"], root, at + "[" + std::to_string(i) + "]"); !w.empty()) return w;
+  if (v.is_array() && s.contains("prefixItems"))
+    for (std::size_t i = 0; i < v.size() && i < s["prefixItems"].size(); ++i) if (auto w = breaks(v[i], s["prefixItems"][i], root, at + "[" + std::to_string(i) + "]"); !w.empty()) return w;
+  return "";
+}
 
 }  // namespace
 
@@ -161,6 +196,46 @@ int main() {
     CHECK(has(refusal([] { ng::external_nodes(Json::parse(R"({"nodes": [{"name": "x.y", "inputs": [{"port": "a", "class": "colour"}]}]})")); }), "external node x.y.inputs.a.class"));
     CHECK(has(refusal([] { ng::external_nodes(Json::parse(R"([{"name": "x.y"}, {"name": "x.y"}])")); }), "declared twice"));
     CHECK(has(refusal([] { ng::external_nodes(Json::parse(R"([{"name": "x.y", "outputs": [{"port": "y", "like": "nothing"}]}])")); }), "not an input port"));
+  }
+
+  // THE TYPE SYSTEM AS A SCHEMA (type_schema): the shipped file is what the definitions make; every enum's values are its own, each with a meaning; what `to_json` writes conforms
+  {
+    const Json schema = ng::type_schema();
+    std::ifstream f(NXR_TYPES_SCHEMA_FILE);
+    std::stringstream text;
+    text << f.rdbuf();
+    if (text.str() != schema.dump(2) + "\n") {
+      std::printf("  io/schema/nxr.types.schema.json differs from the types' definitions: regenerate it with `nxr-neuro show types --out io/schema/nxr.types.schema.json` "
+                  "(and bump kTypeSchemaVersion when the types changed)\n");
+      CHECK(false);
+    }
+    CHECK(schema["version"] == ng::kTypeSchemaVersion);
+    const Json& defs = schema["$defs"];
+    CHECK(defs["value_type"]["oneOf"].size() == 7 && defs["class"]["oneOf"].size() == 8 && defs["manifold_form"]["oneOf"].size() == 7 && defs["topology"]["oneOf"].size() == 3);
+    for (const char* e : {"class", "value_type", "axis", "manifold_kind", "topology", "manifold_form"})
+      for (const auto& v : defs[e]["oneOf"]) CHECK(v["const"] != "?" && !v["description"].get<std::string>().empty());
+    CHECK(defs["quantity"]["enum"].size() == ng::quantities().size() + 1);
+    // every structured form the tests make conforms: the spec's printed types, a recording, manifolds of every form
+    std::vector<Json> values;
+    for (const char* t : {"field<sensors(rest) × time(rest); complex; signal; band 8-12 Hz morlet>", "measurement<members(cells_l5); amplitude; band 8-16 Hz>",
+                          "selection<spans on time(rest); partition; detected over ladder@8-16>", "statistic<summaries; axes sensors(rest); of amplitude band 8-16 Hz>",
+                          "operator<sensors(rest)|channels(kernel) → cortex(kernel); real → vector3; inverse kernel>",
+                          "operator<transition head: device:run1 → head>",
+                          "field<cortex(kernel) × frames(tiling); complex vector3; current; non-linear>"})
+      values.push_back(ng::to_json(ng::parse_type(t)));
+    values.push_back(ng::to_json(recording()));
+    values.push_back(ng::to_json(ng::made_line("frequency", "fft.spectrum", "Hz", 0.0, 100.0, ng::time_line("rest", 100.0))));
+    values.push_back(ng::to_json(ng::frame_line("tiling")));
+    values.push_back(ng::to_json(ng::derived("glued", ng::manifold_id("cortex", "c1", ng::ManifoldKind::surface))));
+    values.push_back(ng::to_json(ng::line_var("T", "s", true, ng::Topology::path)));
+    values.push_back(ng::to_json(ng::anonymous(3)));
+    values.push_back(ng::to_json(ng::members("cells", ng::time_line("rest"), "joint", true)));
+    for (const auto& v : values)
+      if (const std::string w = breaks(v, schema, schema, "$"); !w.empty()) { std::printf("  %s\n", w.c_str()); CHECK(false); }
+    // and a member the schema lacks is caught
+    Json extra = ng::to_json(recording());
+    extra["colour"] = "red";
+    CHECK(has(breaks(extra, schema, schema, "$"), "matches 0 of its oneOf"));
   }
 
   if (failures) { std::printf("test_graph_type_json: %d failure(s)\n", failures); return 1; }

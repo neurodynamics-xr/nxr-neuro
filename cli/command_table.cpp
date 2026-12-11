@@ -17,7 +17,7 @@ R"TBL(verb run	Run a pipeline on a subject: a built-in (psd, crossspectrum, phas
 verb compute	Compute a node or a graph on arrays or files (reserved: not available yet; pipelines are run with `run`)
 verb compile	Compile a pipeline definition without running it: expand it, type-check every connection, print the compiled graph with every value's type
 verb list	List datasets, subjects, recordings, kernels, results or pipelines
-verb show	Show a dataset or a subject
+verb show	Show a dataset, a subject, or the type system as a schema
 verb edit	Edit what a subject holds without touching its arrays: a manifold's label, description and primary flag, a dictionary's entries, a projector's status
 verb read	Read stored arrays and derived readings: a stored field, statistic, operator, selection or manifold by name, as .npy files or JSON
 verb query	Query stored measurements
@@ -283,6 +283,7 @@ R"TBL(--no-small-files		Stop at the sharded layout; do not also move each subjec
 --out	PATH	Output file (convert scan: the scan result written as a file) or output folder (measure export: where the table is written, made if absent).	none (measure export: required)	-
 --out@export measurements	PATH	Folder the tables, the provenance file and the dictionary are written to (created if absent)	required	-
 --out@import scan	PATH	File to write the scanned protocol view to as JSON (writing it prints a one-line summary instead of the whole view).	none (the view is printed)	-
+--out@show types	FILE	Write the schema to this file (the form shipped as io/schema/nxr.types.schema.json) and print the result with the file's path.	none (the schema is printed)	-
 --out@read dataset	FILE	Write the bytes of the array (or of its --region) read with --array to this file, as little-endian values of its data type.	none	-
 --over	NAME	Name of the partition (stored selection) measured over: statistic: the partition whose members were measured; surrogate_lagfree_vortex_compare, repeat: the tile-level selection of the stored crossings; measure compute: the time tiling	statistic, measure compute: none (required); null, repeat: the one the recordings share	-
 --over@run surrogate_lagfree_vortex_compare	NAME	The tile level Selection the crossings were measured over	the one the recordings have	-
@@ -1234,6 +1235,12 @@ old: measure export
 alias: refused
 summary: Export stored measurements as a table for statistics (a row per subject), with its dictionary and provenance.
 opts: --dataset* --exclude --fields* --keep-all --labelling* --layout --out* --recipe --scaling --statistics --subjects --table*
+)TBL",
+R"TBL(@ show types
+old: __types
+summary: Show nxr-neuro's type system as a JSON Schema (draft 2020-12), made from its definitions: the type every stored node and every compiled value carries, every enum with its meaning, and the vocabulary of quantities.
+example: nxr-neuro show types --out nxr.types.schema.json
+opts: --out
 )TBL",
 R"TBL(@ compile
 old: __compile

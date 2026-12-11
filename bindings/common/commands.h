@@ -801,6 +801,9 @@ inline task::CommandResult command(const std::string& verb, const std::string& n
     q.limit = o.integer("limit");
     q.order = o.maybe("order");
     call([&] { return face::query_measurements(q); });
+  } else if (c == "show types") {
+    face::ShowTypesRequest q{o.maybe("out")};
+    call([&] { return face::show_types(q); });
   } else if (c == "compile ") {
     face::CompileRequest q;
     q.definition = o.str("definition");

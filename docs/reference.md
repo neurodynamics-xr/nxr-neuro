@@ -572,12 +572,13 @@ A refusal is the checker's message (`<use> -> <output>: port <port>: <why> (<val
 | `nxr-neuro list manifolds` · `fields` · `selections` · `operators` · `statistics` · `dictionaries` · `spaces` · `acquisitions` · `jobs` | The nodes of one class of a subject, one description each (or only the columns asked for), filtered and paged by a cursor (below). | |
 | `nxr-neuro list pipelines` | List the pipelines `run` takes (the hand-wired ones and the definitions) and the steps the definitions are made of. | (`run --list`, refused) |
 
-### `show`: Show a dataset or a subject
+### `show`: Show a dataset, a subject, or the type system
 
 | command | what it does | old spelling |
 |---|---|---|
 | `nxr-neuro show dataset` | Show a dataset: its subjects by kind, its source and its creation date, and the count of each class of node (`nodes`). | `dataset show` |
 | `nxr-neuro show subject` | Show how many manifolds, fields, operators and selections a subject holds, and `counts`: its acquisitions, manifolds, surfaces, volumes, fields, recordings, selections, operators, statistics and the seconds its recordings hold. | `subject show` |
+| `nxr-neuro show types [--out FILE]` | The type system as a JSON Schema (draft 2020-12), made from its C++ definitions (`nxr::graph::type_schema`, `nxr/graph/type_json.h`): the structured form of a type and of a manifold (the `type` of every node `list` and `read subject` give, and of every value `compile` gives), every enum (class, value type, axis, manifold kind, topology, manifold form) with each value's meaning, and the closed vocabulary of quantities. Versioned (`version`). Shipped as `io/schema/nxr.types.schema.json`; `test_graph_type_json` fails when the file differs from what the definitions make, or when `to_json` writes a member or a value the schema does not allow. Python: `nxr_neuro.show.types()` (the schema under `schema`). | |
 
 ### `read`: Read stored arrays and derived readings
 
