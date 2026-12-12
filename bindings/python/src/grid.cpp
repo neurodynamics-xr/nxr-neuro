@@ -245,7 +245,7 @@ void bind_grid(nb::module_& m) {
         for (std::size_t i = 0; i < b.domains.size(); ++i) {
           const mf::FilterDomain& f = b.domains[i];
           nb::dict d, dom;
-          dom["kind"] = f.kind; dom["coordinate"] = f.coordinate; dom["top"] = f.top; dom["mode"] = f.mode;
+          dom["kind"] = f.kind; dom["coordinate"] = f.coordinate; dom["top"] = f.top; dom["count"] = f.count; dom["mode"] = f.mode;
           dom["levels"] = f.levels; dom["scales"] = f.scales; dom["source"] = f.source;
           d["domain"] = dom;
           nb::list filters;
@@ -273,6 +273,33 @@ void bind_grid(nb::module_& m) {
       .def("levels_of", &mf::Filterbank::levelsOf, "atom"_a)
       .def("atom_of", &mf::Filterbank::atomOf, "filters"_a)
       .def("atoms_at", &mf::Filterbank::atomsAt, "levels"_a);
+  m.def("filterbank_on",
+        [](const std::vector<nb::dict>& domains, double half_width) {
+          // each factor's domain as the core defines it (FilterDomain): a made manifold has no rows, so its domain is given (a line's from its count and rate)
+          std::vector<mf::FilterDomain> ds;
+          for (const nb::dict& d : domains) {
+            mf::FilterDomain f;
+            for (auto item : d) {
+              const std::string k = nb::cast<std::string>(item.first);
+              if (k == "kind") f.kind = nb::cast<std::string>(item.second);
+              else if (k == "coordinate") f.coordinate = nb::cast<std::string>(item.second);
+              else if (k == "top") f.top = nb::cast<double>(item.second);
+              else if (k == "count") f.count = nb::cast<std::int64_t>(item.second);
+              else if (k == "mode") f.mode = nb::cast<std::string>(item.second);
+              else if (k == "levels") f.levels = nb::cast<std::vector<int>>(item.second);
+              else if (k == "scales") f.scales = nb::cast<std::vector<double>>(item.second);
+              else if (k == "source") f.source = nb::cast<std::string>(item.second);
+              else throw std::invalid_argument("filterbank_on: a domain has no '" + k + "' (kind, coordinate, top, count, mode, levels, scales, source)");
+            }
+            if (f.source == "rows") f.source = "given";
+            ds.push_back(std::move(f));
+          }
+          return mf::filterbank_on(ds, half_width);
+        },
+        "domains"_a, "half_width"_a = 1.0 / 3.0,
+        "The filterbank on given domains (one factor, or an eigenvalue factor and a line), for a MADE manifold that has no rows: each domain a dict of "
+        "FilterDomain's fields (kind, coordinate frequency | eigenvalue, top, count (a line's samples), mode, levels, scales ascending, source), as "
+        "Filterbank.factors gives them. The same bank Manifold.filterbank gives a stored manifold of that domain.");
   nb::type<cl::Manifold>().attr("filterbank") = nb::cpp_function(
       [](std::shared_ptr<cl::Manifold> self, std::optional<g::GridMode> mode, double half_width) {
         return nxr::session::filterbank_of(self->holder()->manifold(self->id()), mode.value_or(g::GridMode{}), half_width);

@@ -280,3 +280,24 @@ def test_filterbank_from_rows(demo):
     assert len(a) == 1 and joint.levels_of(a[0]) == [surface["filters"][2]["level"], line["filters"][4]["level"]]
     cover = banks["helmet"].coverage(st["lambda_max"] / 4)
     assert cover[0] == 1 and cover[-1] < 1
+
+
+def test_filterbank_on_given_domains(demo):
+    """a made manifold's filterbank from its domains: a stored manifold's domains give back its own bank; a made line's from its count and rate"""
+    ds, P, F = demo
+    s = nn.open_dataset(ds).subject("S1")
+    helmet, product = s.manifold("helmet"), s.manifold("helmet x clock")
+    stored = product.filterbank()
+    given = nn.filterbank_on([f["domain"] for f in stored.factors])
+    lam, freq = np.linspace(0, 2 * stored.factors[0]["domain"]["top"], 101), np.linspace(0, 500, 65)
+    assert given.size == stored.size and np.array_equal(given.gains([lam, freq]), stored.gains([lam, freq]))
+    assert given.factors[0]["domain"]["source"] == stored.factors[0]["domain"]["source"]
+    line = nn.LineGrid(256, 1 / 1000)                                  # made: its count and spacing, no row
+    levels = sorted(line.levels, key=line.scale)
+    made = nn.filterbank_on([{"kind": "line", "coordinate": "frequency", "top": line.nyquist, "count": 256, "levels": levels, "scales": [line.scale(k) for k in levels]}])
+    assert made.factors[0]["domain"]["source"] == "given" and len(made.factors[0]["filters"]) == len(levels)
+    assert np.allclose((made.gains([np.linspace(1, 499, 50)]) ** 2).sum(axis=1), 1, atol=1e-12)
+    joint = nn.filterbank_on([helmet.filterbank().factors[0]["domain"], made.factors[0]["domain"]])
+    assert joint.size == len(helmet.filterbank().factors[0]["filters"]) * len(levels)
+    with pytest.raises(ValueError, match="no 'rate'"):
+        nn.filterbank_on([{"kind": "line", "rate": 1000.0}])
