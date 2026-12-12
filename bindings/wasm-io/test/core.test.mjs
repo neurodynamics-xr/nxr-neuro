@@ -295,6 +295,10 @@ test('the linear operator: tutorial 25 joint wavelet built, applied by the core,
   const coded = stripes.describe({}).document;
   assert.deepEqual(coded.uniforms, { 'stripes.code': { kind: 'code', value: 2, count: N / 4, full: N } });
   assert.equal(Object.keys(coded.arrays).length, 1);   // the labelling once, no members
+  // the arrays are the description's own copies: values intact after more work in the module (they were views of freed memory)
+  const kept = stripes.describe({}).arrays;
+  for (let k = 0; k < 50; ++k) Op.compose([stripes, Op.identity(time)]).apply(new Float64Array(N));
+  assert.deepEqual(Array.from(Object.values(kept)[0], Number), labels);
 
   // a made Operator's linear(): the same values as its apply
   const sensors = nxr.Manifold.points(nxr.array(new Float64Array(9), [3, 3]), 'three');

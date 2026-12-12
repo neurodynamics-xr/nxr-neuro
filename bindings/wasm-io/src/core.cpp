@@ -610,7 +610,11 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
           }
           const auto out = nxr::session::describe(o.a, d);
           val arrays = val::object();
-          for (const auto& [id, src] : out.arrays) arrays.set(id, array_js(src, val::undefined(), val::undefined()));
+          for (const auto& [id, src] : out.arrays) {   // copied out of the heap: the description's sources are freed when it returns (a view would dangle)
+            val a = array_js(src, val::undefined(), val::undefined());
+            if (!a["copied"].as<bool>()) { a.set("bytes", val::global("Uint8Array").new_(a["bytes"])); a.set("copied", true); }
+            arrays.set(id, a);
+          }
           val r = val::object();
           r.set("document", js_json(out.document));
           r.set("arrays", arrays);
