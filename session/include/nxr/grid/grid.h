@@ -103,7 +103,8 @@ class FactorGrid {
   virtual ~FactorGrid() = default;
   virtual Kind kind() const = 0;
   const std::string& name() const { return name_; }
-  /** the grid's levels in a mode, ascending by number (time: 0 the finest; space: 0 the coarsest); the default mode: every dyadic level */
+  /** the grid's levels in a mode, ascending by number (time: 0 the finest; space: 0 the coarsest, then the tree's levels, then the VERTEX LEVEL,
+   *  depth + 1, where a grid cell is one vertex's dual cell, numbered by the vertex; every dyadic mode ends at it); the default: every level */
   std::vector<int> levels(const GridMode& mode = {}) const;
   bool has(int level, const GridMode& mode = {}) const;
   /** the level as nxr-neuro's cell complex (cached while the grid is held); std::invalid_argument for a level the grid does not have */
@@ -162,7 +163,8 @@ class FactorGrid {
   /** dyadic steps from level `from` to the finer level `to` (cells divide by 2 a step) */
   int finerSteps(int from, int to) const { return kind() == Kind::time ? from - to : to - from; }
   std::string name_;
-  std::vector<int> levels_;   // every dyadic level of the tree
+  std::vector<int> levels_;   // every level of the tree, then the vertex level
+  int vertex_level_ = -1;     // a surface's finest level, one vertex a grid cell (its dual cell), below the tree's leaves: depth + 1; -1: none
   mutable std::mutex mutex_;
   mutable std::map<int, std::shared_ptr<const select::Level>> cache_;
 };
@@ -259,6 +261,8 @@ class SurfaceGrid : public FactorGrid {
   const Eigen::VectorXd& star0() const { return fine_.star0; }
   /** what each step took (s): ladder, operators, lambda_max, level_<j> */
   std::map<std::string, double> timings() const;
+  /** the vertex level (depth + 1): one vertex a grid cell, numbered by the vertex */
+  int vertexLevel() const { return vertex_level_; }
   /** the tree: the finest codes, depth, slots */
   Tree tree() const { return Tree{codes_, tree_depth_, slots_}; }
   /** the connected pieces as (first position, positions): each piece one run of the order (level 0's occupied cells) */

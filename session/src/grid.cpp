@@ -151,8 +151,10 @@ std::vector<int> FactorGrid::levels(const GridMode& mode) const {
       out.push_back(k);
       if (k >= levels_.back()) break;
     }
-  else   // from the finest (depth), every step-th
-    for (int j = levels_.back(); j >= 0; j -= step) out.insert(out.begin(), j);
+  else {   // from the tree's finest (depth), every step-th; the vertex level below them in every mode
+    for (int j = vertex_level_ >= 0 ? vertex_level_ - 1 : levels_.back(); j >= 0; j -= step) out.insert(out.begin(), j);
+    if (vertex_level_ >= 0) out.push_back(vertex_level_);
+  }
   return out;
 }
 bool FactorGrid::has(int k, const GridMode& mode) const {
@@ -182,13 +184,19 @@ std::optional<int> FactorGrid::finer(int k, const GridMode& mode) const {
 std::optional<std::pair<int, std::int64_t>> FactorGrid::parent(int k, std::int64_t cell, const GridMode& mode) const {
   const auto up = coarser(k, mode);
   if (!up) return std::nullopt;
-  return std::make_pair(*up, cell >> finerSteps(*up, k));   // dyadic codes: a cell's ancestor drops the steps' bits
+  if (k == vertex_level_) return std::make_pair(*up, cellOf(*up, cell));   // a vertex: the grid cell holding it
+  return std::make_pair(*up, cell >> finerSteps(*up, k));   // dyadic codes: an ancestor drops the steps' bits
 }
 select::Children FactorGrid::children(int k, std::int64_t cell, const GridMode& mode) const {
   const auto down = finer(k, mode);
   if (!down) return {};
-  const int d = finerSteps(k, *down);
   select::Children out{*down, {}};
+  if (*down == vertex_level_) {   // the vertices, in grid order
+    const auto [a, b] = range(k, cell);
+    for (std::int64_t p = a; p < b; ++p) out.codes.push_back(order().at(p));
+    return out;
+  }
+  const int d = finerSteps(k, *down);
   const std::int64_t first = cell << d, cells = this->cells(*down);
   for (std::int64_t c = first; c < first + (std::int64_t(1) << d) && c < cells; ++c) {
     const auto [a, b] = range(*down, c);
@@ -309,7 +317,8 @@ SurfaceGrid::SurfaceGrid(const std::vector<double>& positions, const std::vector
   area_ = fine_.star0.sum();
   spacing_ = std::sqrt(area_ / nV);
   lambda_max_ = 4 * M_PI * nV / area_;   // Weyl: the grid's top
-  for (int j = 0; j <= tree_depth_; ++j) levels_.push_back(j);
+  for (int j = 0; j <= tree_depth_ + 1; ++j) levels_.push_back(j);
+  vertex_level_ = tree_depth_ + 1;
 }
 double SurfaceGrid::lambdaMaxPowerIteration() const {
   std::lock_guard<std::mutex> lock(mutex_);
@@ -330,6 +339,7 @@ int SurfaceGrid::uniformLevel(const GridMode& mode) const {
 }
 std::pair<std::int64_t, std::int64_t> SurfaceGrid::range(int j, std::int64_t cell) const {
   need(j);
+  if (j == vertex_level_) return {order_.rankOf(cell), order_.rankOf(cell) + 1};
   const int shift = tree_depth_ - j;
   const auto lo = std::lower_bound(sorted_codes_.begin(), sorted_codes_.end(), static_cast<std::int64_t>(cell) << shift, [](std::int32_t c, std::int64_t v) { return c >= 0 && c < v; });
   const auto hi = std::lower_bound(sorted_codes_.begin(), sorted_codes_.end(), static_cast<std::int64_t>(cell + 1) << shift, [](std::int32_t c, std::int64_t v) { return c >= 0 && c < v; });
@@ -341,7 +351,8 @@ const select::Level& SurfaceGrid::level(int j) const {
   auto& p = cache_[j];
   if (!p) {
     const auto t = std::chrono::steady_clock::now();
-    p = std::make_shared<const select::Level>(select::dyadicLevel(fine_, codes_, tree_depth_, slots_, j));
+    p = std::make_shared<const select::Level>(j == vertex_level_ ? select::vertexLevel(fine_, codes_, tree_depth_, slots_)
+                                                                 : select::dyadicLevel(fine_, codes_, tree_depth_, slots_, j));
     timings_["level_" + std::to_string(j) + "_s"] = seconds_since(t);
   }
   return *p;
@@ -489,6 +500,7 @@ ChannelGrid::ChannelGrid(std::shared_ptr<const SurfaceGrid> surface, std::vector
   for (const auto c : vertex_channel_)
     if (c < 0 || c >= channels_) throw std::invalid_argument("the vertex-to-channel map names channel " + std::to_string(c) + " of " + std::to_string(channels_));
   levels_ = surface_->levels();
+  vertex_level_ = surface_->vertexLevel();
   std::vector<std::int32_t> first(static_cast<std::size_t>(channels_), -1);   // each channel's first vertex's position: its key in the order
   for (std::int64_t k = 0; k < surface_->elements(); ++k) {
     auto& f = first[static_cast<std::size_t>(vertex_channel_[static_cast<std::size_t>(surface_->order().at(k))])];
