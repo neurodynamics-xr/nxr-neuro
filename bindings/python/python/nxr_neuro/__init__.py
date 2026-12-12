@@ -23,6 +23,7 @@ from ._core import Dataset, Field, Manifold, Operator, Subject, factor, open_dat
 from ._core import ChannelGrid, FactorGrid, GraphGrid, GridMode, GridOrder, JointCell, LatticeGrid, LineGrid, PointGrid, ProductGrid, SurfaceGrid, TreeGrid   # the grid of a manifold (Manifold.grid())
 from .grid import InGridOrder   # the grid's order at the manifold: Manifold.to_grid / from_grid / in_grid_order
 from .session import Session   # the session: its state and the operations that change it
+from ._core import LinearOperator, Space   # the operator type of the compute library (Operator.linear() gives a stored one)
 from ._core import StoredSelection, StoredSelection as Selection   # the class of a stored selection: `_core.Selection` is the selection VALUE (nxr_neuro.compute.select)
 from ._errors import (
     Ambiguous,
@@ -74,6 +75,8 @@ __all__ = [
     "Selection",
     "StoredSelection",
     "Operator",
+    "LinearOperator",
+    "Space",
     "product",
     "factor",
     "GraphGrid",

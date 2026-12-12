@@ -282,7 +282,7 @@ Namespaces follow the folder: one namespace per toolbox, `nxr::<toolbox>` (`nxr:
 |---|---|---|
 | `core` | types, errors, cancellation, progress, parallel, general matrix algebra (the Hermitian and antisymmetric factors, congruence, row scaling) | nothing (library `nxr_core`) |
 | `quantity`, `optimisation`, `stats`, `geometry` | quantities and units; general solvers (`fminsearch`); statistics (summary, histogram, circular, lag, null tests, PCA); the manifold, its intrinsic geometry, frames, charts, distances | `core` |
-| `operators` | the assembled and computed operators (Laplacians, DEC, Dirac family, eigenmodes, Hodge weights, the resample operator) | `core`, `geometry` |
+| `operators` | the assembled and computed operators (Laplacians, DEC, Dirac family, eigenmodes, Hodge weights, the resample operator), and THE OPERATOR TYPE `LinearOperator` (`linear_operator.h`: spaces with their metrics, forms, combinators, fusion, the dot test; an adjoint is computed in the metrics, never stored; the transforms' forms are in `signal/linear_forms.h`, a stored row's in the pipelines' face, `face::linear`) | `core`, `geometry` |
 | `selection` | the Selection class and its resolution | `core`, `geometry` |
 | `measurement` | measures over selections, reductions, roll-ups | `core`, `stats`, `selection` |
 | `select` | the makers of selections (bands, grids, dyadic partitions, events, regions, cores, tracks) | `core`, `geometry`, `stats`, `selection`, `measurement` |
