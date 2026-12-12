@@ -184,7 +184,8 @@ class Subject : public Instance, public std::enable_shared_from_this<Subject> {
 
   // The stored measurements of `measure` of a selection's members (of `field` when one is named; else of no field): one instance per key. Error(not_found)
   // when the selection holds none.
-  std::shared_ptr<Measurements> measurements(const std::shared_ptr<Selection>& selection, const std::string& measure, const std::shared_ptr<Field>& field = nullptr) const;
+  std::shared_ptr<Measurements> measurements(const std::shared_ptr<Selection>& selection, const std::string& measure, const std::shared_ptr<Field>& field = nullptr,
+                                            const std::shared_ptr<Manifold>& rows_on = nullptr) const;
 
   // The row of `table` with this id in the subject's database, as a relation holds it (an instance for the six classes); used by the instances' relations.
   Related resolve(const std::string& table, const std::string& id) const;
@@ -409,8 +410,8 @@ class Measurements : public Node, public std::enable_shared_from_this<Measuremen
   static std::shared_ptr<Measurements> made(std::shared_ptr<Selection> of, const std::string& measure, std::shared_ptr<const ArraySource> members,
                                             std::shared_ptr<const ArraySource> values, const std::string& unit = "", std::shared_ptr<Field> field = nullptr,
                                             const std::string& merge = "", MeasurementsStoring storing = {});
-  // the key a measurement has as its id: "<selection id>/<measure>[/<field id>]"
-  static std::string key(const std::string& selection_id, const std::string& measure, const std::string& field_id = "");
+  // the key a measurement has as its id: "<selection id>/<measure>[/<field id>[/<rows' manifold id>]]"
+  static std::string key(const std::string& selection_id, const std::string& measure, const std::string& field_id = "", const std::string& rows_on_id = "");
   // the selection (and field) it measures: a made one's own, else the stored row's; `rows_on`, a made one's manifold its rows lie on
   Related relation(const std::string& name) const override;
   // how a made one is declared and stored (empty for a stored one)
