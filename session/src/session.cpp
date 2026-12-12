@@ -938,7 +938,17 @@ std::optional<bool> Session::display(const Operation& op, State& s) {
     if (!o || cl::schema::table_of(o->class_of()) != std::string(table)) throw Refused(id.get<std::string>() + " is no " + table + " in play or in the subjects open");
     return o;
   };
-  auto value_type = [&](const DisplayLayer& l) { return l.shows["kind"] == "field" ? object(l.shows["object"].get<std::string>())->row().value("value_type", std::string()) : std::string(); };
+  // a field display layer's value type; "" while its object is pending (null: the copy computing it has not made it yet)
+  auto value_type = [&](const DisplayLayer& l) { return l.shows["kind"] == "field" && l.shows["object"].is_string() ? object(l.shows["object"].get<std::string>())->row().value("value_type", std::string()) : std::string(); };
+  auto pending = [&](const DisplayLayer& l) { return l.shows["kind"] == "field" && l.shows["object"].is_null(); };
+  // a pending field's forms: every form (checked when its object is made); else its value type's
+  auto forms_for = [&](const DisplayLayer& l) {
+    if (!pending(l)) return forms_of(value_type(l));
+    std::vector<Form> all;
+    for (const char* vt : {"complex", "quaternion"}) for (const auto& f : forms_of(vt)) if (!form_named(all, f.id)) all.push_back(f);
+    all.insert(all.begin(), Form{"f", true});
+    return all;
+  };
   // what a display layer shows, checked and written out whole: the object of its kind, or the manifold (grid, surface), or nothing (address, heading)
   auto shows_of = [&](const Json& given) {
     if (!given.is_object()) throw Refused("`shows` (an object: kind, object, manifold, level) is required");
@@ -950,7 +960,9 @@ std::optional<bool> Session::display(const Operation& op, State& s) {
     if (!takes_object && !w["object"].is_null()) throw Refused("a " + kind + " display layer shows no object");
     if (!takes_manifold && !w["manifold"].is_null()) throw Refused("a " + kind + " display layer takes no manifold");
     if (kind != "grid" && !w["level"].is_null()) throw Refused("only a grid display layer takes a level");
-    if (takes_object) of_class(w["object"], kind == "field" ? "field" : kind == "measurement" ? "selection_measurement" : "selection", "`shows.object`");
+    // a field, selection or measurements display layer may show its object PENDING (null): the copy that computes it adds the layer first and sets
+    // the object (update_display_layer `shows`) once it is made
+    if (takes_object && !w["object"].is_null()) of_class(w["object"], kind == "field" ? "field" : kind == "measurement" ? "selection_measurement" : "selection", "`shows.object`");
     if (takes_manifold) {
       if (!w["manifold"].is_string()) throw Refused("`shows.manifold` (an id) is required");
       manifold(w["manifold"].get<std::string>(), s);
@@ -988,7 +1000,7 @@ std::optional<bool> Session::display(const Operation& op, State& s) {
     const std::string kind = l.shows["kind"], def = look_def(kind);
     if (!keys.is_object()) throw Refused("a look is an object of its keys");
     if (kind == "field") {
-      if (!form_named(forms_of(value_type(l)), form)) throw Refused("'" + form + "' is no form of a " + value_type(l) + " field");
+      if (!form_named(forms_for(l), form)) throw Refused("'" + form + "' is no form of a " + value_type(l) + " field");
     } else if (!form.empty()) throw Refused("a " + kind + " display layer has one look (no form)");
     const Json look = merged(l.looks.contains(form) ? l.looks[form] : defaults(def.c_str()), keys, defs()[def]);
     check(look, def.c_str(), "look");
@@ -999,7 +1011,7 @@ std::optional<bool> Session::display(const Operation& op, State& s) {
     if (slot != "scalar" && slot != "vector") throw Refused("the slot is scalar or vector, not '" + slot + "'");
     if (!form.is_null()) {
       if (!form.is_string()) throw Refused("a slot's form is a form's id or null");
-      const auto forms = forms_of(value_type(l));
+      const auto forms = forms_for(l);
       const Form* f = form_named(forms, form.get<std::string>());
       if (!f) throw Refused("'" + form.get<std::string>() + "' is no form of a " + value_type(l) + " field");
       if (f->scalar != (slot == "scalar")) throw Refused("'" + form.get<std::string>() + "' draws in the " + (f->scalar ? "scalar" : "vector") + " slot");
@@ -1072,7 +1084,19 @@ std::optional<bool> Session::display(const Operation& op, State& s) {
         if (w["kind"] != it->shows["kind"]) throw Refused("a display layer's kind does not change (" + it->shows["kind"].get<std::string>() + "): add another display layer");
         const std::string was = value_type(*it);
         it->shows = w;
-        if (value_type(*it) != was) {   // another field of another value type: the slots its type's defaults, the looks of forms it lacks dropped
+        if (pending(*it)) continue;   // pending again: its slots and looks stay (checked when the object is made)
+        if (was.empty() && it->shows["kind"] == "field") {   // a pending field made: the slots and looks its type has kept, the others its defaults / dropped
+          const auto forms = forms_of(value_type(*it));
+          const Json fallback = default_slots(value_type(*it));
+          for (const char* slot : {"scalar", "vector"}) {
+            const Json& f = it->slots[slot];
+            const Form* x = f.is_string() ? form_named(forms, f.get<std::string>()) : nullptr;
+            if (!f.is_null() && (!x || x->scalar != (std::string(slot) == "scalar"))) it->slots[slot] = fallback[slot];
+          }
+          for (auto l = it->looks.begin(); l != it->looks.end();) l = form_named(forms, l.key()) ? std::next(l) : it->looks.erase(l);
+          continue;
+        }
+        if (!was.empty() && value_type(*it) != was) {   // another field of another value type: the slots its type's defaults, the looks of forms it lacks dropped
           it->slots = default_slots(value_type(*it));
           const auto forms = forms_of(value_type(*it));
           for (auto l = it->looks.begin(); l != it->looks.end();) l = form_named(forms, l.key()) ? std::next(l) : it->looks.erase(l);

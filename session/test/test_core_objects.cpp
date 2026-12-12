@@ -137,7 +137,7 @@ int main() {
   {
     const auto shown = session.run("add_display_layer", {{"shows", {{"kind", "measurement"}, {"object", area->id()}}}, {"params", {{"tool", "measure"}}}});
     CHECK(shown.applied());
-    const auto& layer = session.state().display_layers.back();
+    const auto layer = session.state().display_layers.back();   // a copy: state() returns the state by value
     CHECK(layer.name == area->name() && layer.looks[""]["range"]["mode"] == "auto" && layer.looks[""]["cmap"].is_null());
     CHECK(session.run("set_look", {{"id", layer.id}, {"look", {{"range", {{"mode", "fixed"}, {"lo", 10}, {"hi", 30}}}}}}).applied());
     CHECK(session.state().display_layers.back().looks[""]["range"]["hi"] == 30);
@@ -145,6 +145,17 @@ int main() {
     CHECK(session.state().display_layers.back().params["vertices"] == 13);
     CHECK(!session.run("update_display_layer", {{"id", layer.id}, {"params", 3}}).applied());
     CHECK(!session.run("add_display_layer", {{"shows", {{"kind", "measurement"}, {"object", zfield->id()}}}}).applied());
+  }
+  // 6. a display layer whose object is PENDING (the copy computing it adds the layer first): any form until made, then its type's
+  {
+    CHECK(session.run("add_display_layer", {{"id", "p1"}, {"shows", {{"kind", "field"}, {"object", nullptr}}}, {"made_by", "paint"}, {"slots", {{"scalar", "curl"}, {"vector", "v"}}}}).applied());
+    CHECK(session.run("set_look", {{"id", "p1"}, {"form", "curl"}, {"look", {{"mm", 2}}}}).applied());
+    CHECK(session.run("set_look", {{"id", "p1"}, {"form", "f"}, {"look", {{"mm", 3}}}}).applied());
+    CHECK(!session.run("set_slot", {{"id", "p1"}, {"slot", "vector"}, {"form", "curl"}}).applied());   // a scalar form, in any type
+    CHECK(session.run("update_display_layer", {{"id", "p1"}, {"shows", {{"kind", "field"}, {"object", zfield->id()}}}}).applied());   // made: complex
+    const auto l = session.state().display_layers.back();
+    CHECK(l.slots["scalar"] == "curl" && l.slots["vector"] == "v" && l.looks.contains("curl") && !l.looks.contains("f"));
+    CHECK(!session.run("add_display_layer", {{"shows", {{"kind", "grid"}, {"object", nullptr}}}}).applied());   // a grid still takes its manifold
   }
   CHECK(sensors->stored() && sphere->stored() && zfield->stored() && front->stored() && lobes->stored() && early->stored() && forward->stored() && area->stored());
   CHECK(!front->array("values")->in_memory() && !area->array("values")->in_memory());
