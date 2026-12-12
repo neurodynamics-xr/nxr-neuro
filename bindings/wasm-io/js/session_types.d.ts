@@ -7,7 +7,7 @@ export interface DisplayLayer {
   /** what it draws */
   shows: {
     /** what kind of thing */
-    kind: "field" | "selection" | "labelling" | "grid" | "address" | "heading" | "surface" | "group";
+    kind: "field" | "selection" | "labelling" | "grid" | "address" | "heading" | "surface" | "group" | "measurement";
     object: null | string;
     manifold: null | string;
     level: null | number;

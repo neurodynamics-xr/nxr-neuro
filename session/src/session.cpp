@@ -946,11 +946,11 @@ std::optional<bool> Session::display(const Operation& op, State& s) {
     for (auto it = given.begin(); it != given.end(); ++it) if (!w.contains(it.key())) throw Refused("`shows." + it.key() + "` is not one of its keys");
     if (auto m = misfit(w, defs()["display_layer"]["properties"]["shows"], "shows"); !m.empty()) throw Refused(m);
     const std::string kind = w["kind"];
-    const bool takes_object = kind == "field" || kind == "selection" || kind == "labelling", takes_manifold = kind == "grid" || kind == "surface";
+    const bool takes_object = kind == "field" || kind == "selection" || kind == "labelling" || kind == "measurement", takes_manifold = kind == "grid" || kind == "surface";
     if (!takes_object && !w["object"].is_null()) throw Refused("a " + kind + " display layer shows no object");
     if (!takes_manifold && !w["manifold"].is_null()) throw Refused("a " + kind + " display layer takes no manifold");
     if (kind != "grid" && !w["level"].is_null()) throw Refused("only a grid display layer takes a level");
-    if (takes_object) of_class(w["object"], kind == "field" ? "field" : "selection", "`shows.object`");
+    if (takes_object) of_class(w["object"], kind == "field" ? "field" : kind == "measurement" ? "selection_measurement" : "selection", "`shows.object`");
     if (takes_manifold) {
       if (!w["manifold"].is_string()) throw Refused("`shows.manifold` (an id) is required");
       manifold(w["manifold"].get<std::string>(), s);
@@ -1066,6 +1066,7 @@ std::optional<bool> Session::display(const Operation& op, State& s) {
       else if (k.key() == "opacity") it->opacity = opacity_of(k.value());
       else if (k.key() == "mask") it->mask = mask_of(k.value());
       else if (k.key() == "made_by" || k.key() == "derived_from" || k.key() == "group") provenance(*it, Json{{k.key(), k.value()}});
+      else if (k.key() == "params") { if (!k.value().is_object()) throw Refused("`params` is an object"); it->params = k.value(); }   // replaced whole (a tool's edit)
       else if (k.key() == "shows") {
         const Json w = shows_of(k.value());
         if (w["kind"] != it->shows["kind"]) throw Refused("a display layer's kind does not change (" + it->shows["kind"].get<std::string>() + "): add another display layer");
@@ -1076,7 +1077,7 @@ std::optional<bool> Session::display(const Operation& op, State& s) {
           const auto forms = forms_of(value_type(*it));
           for (auto l = it->looks.begin(); l != it->looks.end();) l = form_named(forms, l.key()) ? std::next(l) : it->looks.erase(l);
         }
-      } else throw Refused("`" + k.key() + "` is not changed by update_display_layer (name, opacity, mask, shows, made_by, derived_from, group; set_visible, set_look, set_slot, move_display_layer)");
+      } else throw Refused("`" + k.key() + "` is not changed by update_display_layer (name, opacity, mask, shows, params, made_by, derived_from, group; set_visible, set_look, set_slot, move_display_layer)");
     }
     if (!any) throw Refused("nothing to change");
     return true;

@@ -1455,6 +1455,77 @@
       "required": [],
       "additionalProperties": false
     },
+    "measurement_look": {
+      "type": "object",
+      "description": "how measurements are drawn: each member's cells coloured by its measured value through the labelling's codes",
+      "properties": {
+        "cmap": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "description": "the name of a built-in colormap of the atlas (the host resolves it)",
+              "minLength": 1
+            }
+          ],
+          "description": "the colormap (null: by sign: signed coolwarm, unsigned magma)",
+          "default": null
+        },
+        "range": {
+          "type": "object",
+          "description": "the colour range",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "description": "how the range is set",
+              "oneOf": [
+                {
+                  "const": "auto",
+                  "description": "from the values"
+                },
+                {
+                  "const": "fixed",
+                  "description": "lo and hi"
+                },
+                {
+                  "const": "symmetric",
+                  "description": "plus and minus the largest magnitude"
+                }
+              ],
+              "default": "auto"
+            },
+            "lo": {
+              "type": "number",
+              "description": "the low end (the form's unit)",
+              "default": 0
+            },
+            "hi": {
+              "type": "number",
+              "description": "the high end (the form's unit)",
+              "default": 1
+            }
+          },
+          "required": [],
+          "additionalProperties": false,
+          "default": {
+            "mode": "auto",
+            "lo": 0,
+            "hi": 1
+          }
+        },
+        "opacity": {
+          "type": "number",
+          "description": "its opacity (0 to 1)",
+          "minimum": 0.0,
+          "default": 1,
+          "maximum": 1.0
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
     "heading_look": {
       "type": "object",
       "description": "how the heading is drawn: the dial at the anchor, and what is traced from it",
@@ -1541,6 +1612,10 @@
                 {
                   "const": "group",
                   "description": "a group of display layers (its members name it as their `group`), drawn as they are"
+                },
+                {
+                  "const": "measurement",
+                  "description": "measurements of a labelling's members, drawn through its codes (code -> value -> colour)"
                 }
               ],
               "default": "field"
@@ -1552,7 +1627,7 @@
                 },
                 {
                   "type": "string",
-                  "description": "the field, selection or labelling drawn, by id"
+                  "description": "the field, selection, labelling or measurements drawn, by id"
                 }
               ]
             },

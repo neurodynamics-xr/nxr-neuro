@@ -777,6 +777,11 @@ Json type_schema() {
   defs["address_look"] = open_look("how the address is drawn: the addressed cell and its anchor vertex",
                                    Json{{"ink", colour("its ink", "#ff3b30")}, {"size", bounded("the anchor's size (px)", 0, std::nullopt, 8)}});
   defs["group_look"] = open_look("how a group is drawn: as its members are", Json::object());
+  // the lookup language's chain code -> measured value -> colour: the measured values' colormap and range (the look's own range)
+  defs["measurement_look"] = open_look("how measurements are drawn: each member's cells coloured by its measured value through the labelling's codes",
+                                       Json{{"cmap", value_or_null(colormap_name(), "the colormap (null: by sign: signed coolwarm, unsigned magma)")},
+                                            {"range", defs["look"]["properties"]["range"]},
+                                            {"opacity", bounded("its opacity (0 to 1)", 0, 1.0, 1)}});
   defs["heading_look"] = open_look("how the heading is drawn: the dial at the anchor, and what is traced from it",
                                    Json{{"ink", colour("its ink", "#ff3b30")}, {"length", bounded("the dial's length (mm)", 0, std::nullopt, 10)},
                                         {"trace", choice("what is traced from the anchor", {{"none", "nothing"}, {"geodesic", "the geodesic along the heading"}, {"field", "the field preset's field line"}}, "none")}});
@@ -787,8 +792,9 @@ Json type_schema() {
                             Json{{"kind", choice("what kind of thing", {{"field", "a field's forms: colour (scalar slot), arrows or streaks (vector slot)"}, {"selection", "a selection's members"},
                                                                         {"labelling", "a labelling, one colour a label"}, {"grid", "a manifold's grid cells at a level, the addressed one and its neighbours"},
                                                                         {"address", "the session's address"}, {"heading", "the session's heading"}, {"surface", "a manifold itself (the Background)"},
-                                                                        {"group", "a group of display layers (its members name it as their `group`), drawn as they are"}}, "field")},
-                                 {"object", nullable(text("the field, selection or labelling drawn, by id"))},
+                                                                        {"group", "a group of display layers (its members name it as their `group`), drawn as they are"},
+                                                                        {"measurement", "measurements of a labelling's members, drawn through its codes (code -> value -> colour)"}}, "field")},
+                                 {"object", nullable(text("the field, selection, labelling or measurements drawn, by id"))},
                                  {"manifold", nullable(text("grid, surface: the manifold, by id"))},
                                  {"level", nullable(Json{{"type", "integer"}, {"minimum", 0}, {"description", "grid: the space level drawn"}})}},
                             Json::array({"kind", "object", "manifold", "level"}))},

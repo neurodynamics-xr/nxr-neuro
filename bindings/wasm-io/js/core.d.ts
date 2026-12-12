@@ -220,7 +220,7 @@ export declare class Session {
   add_display_layer(kind: DisplayLayer['shows']['kind'], options?: { object?: Instance | string | null; manifold?: Manifold | string | null; level?: number | null; name?: string;
     looks?: Record<string, unknown>; slots?: Partial<DisplayLayer['slots']>; opacity?: number; mask?: Selection | string | null; index?: number; params?: Record<string, unknown>; gesture?: string }): Applied;
   remove_display_layer(id: string, gesture?: string): Applied;
-  update_display_layer(id: string, changes?: Partial<Pick<DisplayLayer, 'name' | 'opacity' | 'shows'>> & { mask?: Selection | string | null }, gesture?: string): Applied;
+  update_display_layer(id: string, changes?: Partial<Pick<DisplayLayer, 'name' | 'opacity' | 'shows' | 'params' | 'made_by' | 'derived_from' | 'group'>> & { mask?: Selection | string | null }, gesture?: string): Applied;
   set_visible(id: string, visible: boolean, gesture?: string): Applied;
   move_display_layer(id: string, index: number, gesture?: string): Applied;
   set_look(id: string, look: Record<string, unknown>, form?: string | null, gesture?: string): Applied;
