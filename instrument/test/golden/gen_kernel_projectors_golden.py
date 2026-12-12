@@ -1,4 +1,4 @@
-"""Goldens for the minimum-norm kernel WITH THE RECORDING'S PROJECTORS (the node meeg.minimum_norm), from synthetic data only.
+"""Goldens for the minimum-norm kernel WITH THE RECORDING'S PROJECTORS (the node instrument.minimum_norm), from synthetic data only.
 
 The case: MNE-Python's sphere forward on 32 MEG channels (16 magnetometers, 16 planar gradiometers, on a 0.12 m sphere), 42 free-orientation sources of an
 icosphere at 0.07 m; ONE active SSP projector (a vector over the magnetometers); a full-rank noise covariance C of the data AS RECORDED and the covariance

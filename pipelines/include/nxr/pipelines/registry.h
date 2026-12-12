@@ -130,11 +130,14 @@ void check_traits(const StepSpec& node);
 /** every registered step, by name */
 const std::vector<StepSpec>& registry();
 /** a step by name; an unknown name is refused (invalid_argument) with the registered names. A name from before the library's reorganisation into the
- *  mathematics (2026-12-11: `signal.rfft`, `select.bands`, `meeg.minimum_norm`, ...) resolves to its node under the new name (`renamed_steps`), so stored
- *  definitions and records keep working; a RETIRED name is refused with the name of what replaces it. */
+ *  mathematics (2026-12-11, listed in pipelines/renamed_nodes.tsv) is REFUSED with the new name in the message (new code uses new names); a RETIRED
+ *  name is refused with the name of what replaces it. `recorded_step` is the reader of old records. */
 const StepSpec& step(const std::string& name);
-/** THE MAP OF OLD NAMES: every node renamed when the compute library was grouped by mathematics (2026-12-11), old name -> new name. Stored data keep
- *  the names they were written with; a definition or a call naming the old one finds the new one through `step`. */
+/** a step by name as a STORED RECORD (producer, provenance) or a definition written before a rename names it: an old name resolves to its node under the new name
+ *  (`renamed_steps`). Used only to read such records and definitions; never by new code. */
+const StepSpec& recorded_step(const std::string& name);
+/** THE MAP OF OLD NAMES: every renamed node, old name -> new name, loaded from the document pipelines/renamed_nodes.tsv (compiled in as data). Stored data keep
+ *  the names they were written with; `recorded_step` finds the node under the new name. */
 const std::map<std::string, std::string>& renamed_steps();
 /** the current name of a step: its new name when `name` is an old one (renamed_steps), else `name` */
 std::string current_step_name(const std::string& name);

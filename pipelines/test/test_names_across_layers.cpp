@@ -178,7 +178,7 @@ int main(int argc, char** argv) {
   // 5. the map of old names (the library grouped by mathematics, 2026-12-11): every old name resolves to its node under the new name, which is registered
   for (const auto& [old_name, new_name] : g::renamed_steps()) {
     CHECK(registered.count(new_name) == 1);
-    CHECK(g::step(old_name).name == new_name);
+    CHECK(g::recorded_step(old_name).name == new_name);
   }
   std::printf("  rows: %zu (ok %d, composite %d, pending %d, legacy %d, retired %d); registered nodes %zu\n", rows.size(), ok, composite, pending, legacy, retired, registered.size());
   return nxrtest::finish("test_names_across_layers");

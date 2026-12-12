@@ -52,9 +52,8 @@ accepted. `docs/reference.md` describes every verb and method, `docs/specs/` the
 - **One word per thing across the layers.** The C++ function (`nxr::spectral::lowpass`), the registered node (`spectral.lowpass`: grouping, dot, the function's word) and every binding entry
   (MEX `compute.spectral.lowpass`, the MATLAB package `+nxr/+compute/+spectral/lowpass.m`, the Python module `nxr_neuro.compute.spectral.lowpass` and its native `spectral_lowpass`) use the same word.
   Add each new entry to `pipelines/test/names.tsv`; the test `test_names_across_layers` fails on a mismatch, on an entry missing from the table and on a table row the sources do not have.
-  A renamed binding entry is refused under its old name with the new name in the message (`retired` rows), never kept as an alias. A node renamed when the
-  library was grouped by mathematics (2026-12-11) is still found under its old name through the registry's map of old names (`renamed_steps`), because stored
-  data and definitions name it; a new rename does not add to that map.
+  A renamed binding entry is refused under its old name with the new name in the message (`retired` rows), never kept as an alias.
+  **Renames are recorded in `pipelines/renamed_nodes.tsv`, read only for old records and definitions; new code and definitions use new names** (`step` refuses an old name; `recorded_step` reads stored records and definitions written before the rename; the test `renamed_nodes`).
 - **Every function a user would call is bound.** Every function a user would call on data (a transform and its inverse, a bank's design, a detector, a fit, a measure, a statistic) is bound in every face: as a registered node, or directly while the generated bindings are not built. Only implementation helpers stay internal, each listed by name in the coverage test's exception list. A binding uses the C++ word verbatim (camelCase), in every face.
 
 ## Adding a node or a pipeline (inside the paramount architecture and its decided structure)

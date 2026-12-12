@@ -150,7 +150,7 @@ Plan plan(const Definition& d, const Values& found, const Json& params, const nx
   P.checked = std::make_shared<const nxr::expression::Checked>(checked);
   std::size_t at = 0;
   for (const auto& use : d.uses()) {
-    const StepSpec& st = step(use.step);
+    const StepSpec& st = recorded_step(use.step);
     Planned pl{use, &st, checked.nodes[at++].params, {}, {}};
     for (const auto& [port, thing] : use.ins.items()) pl.ins[port] = thing.get<std::string>();
     {
@@ -197,7 +197,7 @@ nxr::expression::Expression graph_of(const Definition& d, const Json& params, co
   for (const auto& [o, _] : d.outputs.items()) g.outputs.push_back(o);
   std::set<std::string> defined(present.begin(), present.end());          // the inputs present, then what each step makes
   for (const auto& use : d.uses()) {
-    const StepSpec& st = step(use.step);
+    const StepSpec& st = recorded_step(use.step);
     const std::string w = "steps: " + st.name + " (" + label(use.section) + ")";
     nxr::expression::Use u;
     u.node = st.name;
@@ -1360,7 +1360,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
   // what a native node (a grouped name: a pure function of arrays) reads is handed to it as arrays (the node reads no store): an OPERATOR as its matrix and the channels it
   // lies over; a stored FIELD that is not streamed as its values (rows x components); a MANIFOLD (a surface) as its vertices [n x 3], its faces in meta["faces"]
   for (const auto& n : checked.nodes) {
-    if (const StepSpec& st = step(n.spec->name); !st.native && !st.reads_arrays) continue;   // a native node (a grouped name of nxr::expression::registry()), or a step that declares it reads its found inputs as arrays; a step with a grouped name of its own (surrogate.*) reads them through the binding
+    if (const StepSpec& st = recorded_step(n.spec->name); !st.native && !st.reads_arrays) continue;   // a native node (a grouped name of nxr::expression::registry()), or a step that declares it reads its found inputs as arrays; a step with a grouped name of its own (surrogate.*) reads them through the binding
     for (const auto& [port, name] : n.in) {
       if (!constants.count(name) || !P.values.count(name) || !P.found.count(name) || !P.found.at(name).row) continue;
       if (group && group->stacked.count(name)) continue;                    // already the members' stacked values
