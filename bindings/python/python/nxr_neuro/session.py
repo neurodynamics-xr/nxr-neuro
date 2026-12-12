@@ -14,10 +14,18 @@ NAVIGATION (session/include/nxr/session/navigation.h): the address holds a HEADI
 PRESET that carries it from vertex to vertex (screen, the starting one; anatomical; geodesic; field). A move whose preset is undefined where it lands is
 carried by the geodesic rule, and the operation's `note` says so.
 
-    s.set_camera(right=(1, 0, 0), up=(0, 0, 1), view=(0, 1, 0))  # the view the screen preset reads
+    s.set_camera(right=(1, 0, 0), up=(0, 0, 1), view=(0, 1, 0))  # the view the screen preset reads: LOCAL to this copy (s.camera), never sent
     s.turn_left(); s.step_forward(); s.coarser("space"); s.step_forward()   # a step at the address's level: a vertex, or a grid cell
     s.set_navigation_preset("field", field=flow)                 # follow a vector field (a Field on the surface, [vertices x 3])
     s.trace_field(200); s.trace_geodesic(0.05)                   # queries: the field's curve from the anchor; the geodesic shot along the heading
+
+THE DISPLAY LAYERS (shared by every copy): what the Stage draws, bottom to top, each showing one thing by id, with its looks (checked against the
+schema's $defs.look and $defs.<kind>_look). The operations of one gesture (a slider's drag) carry one `gesture` and are one undo step.
+
+    d = s.add_display_layer("field", object=flow)["arguments"]["id"]   # slots by the field's type (complex: |v| as colour, v as arrows)
+    for k, mm in enumerate((4, 5, 6)): s.set_look(d, {"mm": mm}, form="v", gesture="drag-1")   # one undo step
+    r = s.set_ramp("mine", [{"at": 0, "hex": "#000000"}, {"at": 1, "hex": "#ffffff"}])["arguments"]["id"]
+    s.set_look(d, {"cmap": r}, form="abs")                       # a shared ramp, drawn alike in every copy
 """
 
 from __future__ import annotations
@@ -47,14 +55,15 @@ class Session:
         self._s = _core._Session(origin, grid_mode if grid_mode is not None else _core.GridMode())
 
     # ── the operation format ──
-    def propose(self, name: str, /, **arguments) -> dict:
-        return json.loads(self._s.propose(name, json.dumps(arguments)))
+    def propose(self, name: str, /, gesture: str = "", **arguments) -> dict:
+        """an operation, not applied; `gesture`: the gesture it belongs to (consecutive undoable operations of one gesture are one undo step)"""
+        return {**json.loads(self._s.propose(name, json.dumps(arguments))), "gesture": gesture}
 
     def apply(self, operation: dict) -> dict:
         return json.loads(self._s.apply(json.dumps(operation)))
 
-    def do(self, name: str, /, **arguments) -> dict:
-        return self.apply(self.propose(name, **arguments))
+    def do(self, name: str, /, gesture: str = "", **arguments) -> dict:
+        return self.apply(self.propose(name, gesture=gesture, **arguments))
 
     def put_array(self, id: str, values) -> None:
         self._s.put_array(id, [int(v) for v in np.asarray(values).ravel()])
@@ -64,6 +73,7 @@ class Session:
     grid_mode = property(lambda self: self._s.grid_mode)
     state = property(lambda self: json.loads(self._s.state()))
     log = property(lambda self: json.loads(self._s.log()))
+    camera = property(lambda self: json.loads(self._s.camera()), doc="this copy's camera {right, up, view} (local: not in `state`, never sent), or None")
 
     def object(self, id: str):
         return self._s.object(id)
@@ -191,6 +201,47 @@ class Session:
 
     def step_backward(self, part: str | None = None, neighbour: int | None = None, field=None) -> dict:
         return self.do("step_backward", **_step(part, neighbour, field))
+
+    # ── the display layers and the shared ramps ──
+    def add_display_layer(self, kind: str, object=None, manifold=None, level: int | None = None, name: str | None = None, looks: dict | None = None,
+                          slots: dict | None = None, opacity: float | None = None, mask=None, index: int | None = None, params: dict | None = None,
+                          gesture: str = "") -> dict:
+        """kind field, selection, labelling (`object`), grid (`manifold`, `level`), surface (`manifold`), address or heading; on top unless `index`"""
+        given = dict(name=name, looks=looks, slots=slots, opacity=None if opacity is None else float(opacity), mask=_id(mask),
+                     index=None if index is None else int(index), params=params)
+        shows = dict(kind=kind, object=_id(object), manifold=_id(manifold), level=None if level is None else int(level))
+        return self.do("add_display_layer", gesture=gesture, shows=shows, **{k: v for k, v in given.items() if v is not None})
+
+    def remove_display_layer(self, id: str, gesture: str = "") -> dict:
+        return self.do("remove_display_layer", gesture=gesture, id=id)
+
+    def update_display_layer(self, id: str, gesture: str = "", **changes) -> dict:
+        """any of name, opacity, mask (None: none), shows (another object of the same kind: dict(kind=..., object=...))"""
+        return self.do("update_display_layer", gesture=gesture, id=id, **{k: _id(v) if k == "mask" else v for k, v in changes.items()})
+
+    def set_visible(self, id: str, visible: bool, gesture: str = "") -> dict:
+        return self.do("set_visible", gesture=gesture, id=id, visible=bool(visible))
+
+    def move_display_layer(self, id: str, index: int, gesture: str = "") -> dict:
+        return self.do("move_display_layer", gesture=gesture, id=id, index=int(index))
+
+    def set_look(self, id: str, look: dict, form: str | None = None, gesture: str = "") -> dict:
+        """merge `look`'s keys into the look of `form` (a field's form id; None for every other kind's one look)"""
+        return self.do("set_look", gesture=gesture, id=id, look=look, **({} if form is None else {"form": form}))
+
+    def set_slot(self, id: str, slot: str, form: str | None, gesture: str = "") -> dict:
+        return self.do("set_slot", gesture=gesture, id=id, slot=slot, form=form)
+
+    def set_active_display_layer(self, id: str | None = None) -> dict:
+        return self.do("set_active_display_layer", id=id)
+
+    def set_ramp(self, name: str, stops, steps: int = 0, reverse: bool = False, id: str | None = None, gesture: str = "") -> dict:
+        """a shared colour ramp (stops [{at, hex}], `at` ascending from 0 to 1); a look's cmap names its id. Given `id`: replaces that ramp"""
+        return self.do("set_ramp", gesture=gesture, name=name, stops=[dict(at=float(x["at"]), hex=x["hex"]) for x in stops], steps=int(steps),
+                       reverse=bool(reverse), **({} if id is None else {"id": id}))
+
+    def remove_ramp(self, id: str, gesture: str = "") -> dict:
+        return self.do("remove_ramp", gesture=gesture, id=id)
 
     def undo(self) -> dict:
         return self.do("undo")

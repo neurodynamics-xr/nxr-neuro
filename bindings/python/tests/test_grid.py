@@ -224,7 +224,8 @@ def test_session_navigation(demo):
     session.open_subject(ds, "S1")
     first = session.set_address(s.manifold("helmet x clock"), vertex=side, space_level=helmet.grid().levels[-1], time_level=3)
     assert first["result"] == "applied" and "no camera set" in first["note"] and session.state["address"]["preset"] == "screen"
-    assert session.set_camera(right=(-1, 0, 0), up=(0, 0, 1), view=(0, -1, 0))["result"] == "applied" and session.state["camera"]["up"] == [0, 0, 1]
+    assert session.set_camera(right=(-1, 0, 0), up=(0, 0, 1), view=(0, -1, 0))["result"] == "applied" and session.camera["up"] == [0, 0, 1]
+    assert "camera" not in session.state and not any(op["name"] == "set_camera" for op in session.log)   # local to the copy: not shared, not logged
     assert session.set_navigation_preset("screen")["note"] == ""
     step = session.step_forward()
     assert step["result"] == "applied" and P[session.state["address"]["vertex"], 2] > P[side, 2]
@@ -239,3 +240,14 @@ def test_session_navigation(demo):
     traced = session.trace_field(500)
     assert traced["stopped"].startswith("returned to vertex") and len(traced["vertices"]) > 8
     assert session.set_navigation_preset("sideways")["result"].startswith("refused")
+    # the display layers through the binding (the numbers: test_session): a field's display layer, a gesture of three looks one undo step, a shared ramp
+    d = session.add_display_layer("field", object=s.field("spin"))
+    did = d["arguments"]["id"]
+    assert d["result"] == "applied" and session.state["display_layers"][0]["slots"] == {"scalar": "abs", "vector": "v"}
+    depth = session.state["undo"]
+    for mm in (5, 6, 7):
+        assert session.set_look(did, {"mm": mm}, form="v", gesture="drag")["result"] == "applied"
+    assert session.state["undo"] == depth + 1 and session.state["display_layers"][0]["looks"]["v"]["mm"] == 7
+    ramp = session.set_ramp("mine", [{"at": 0, "hex": "#000000"}, {"at": 1, "hex": "#ffffff"}])["arguments"]["id"]
+    assert session.set_look(did, {"cmap": ramp}, form="abs")["result"] == "applied" and session.remove_ramp(ramp)["result"].startswith("refused")
+    assert session.set_look(did, {"glow": 1}, form="v")["result"].startswith("refused")
