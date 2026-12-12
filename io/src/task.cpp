@@ -1353,6 +1353,7 @@ std::string Unit::points(const PointsOut& p) {
   if ((p.positions.shape.size() != 1 && !xyz) || p.positions.f64.empty() || p.positions.size() != p.positions.shape[0] * (xyz ? 3 : 1)) throw Error(code::invalid_argument, "points " + p.name + ": coordinates [n] or positions [n x 3] in float64");
   const std::int64_t n = p.positions.shape[0];
   const std::string path = path_of(p);
+  if (p.id && sub.find("manifold", path)) throw Error(code::already_exists, sub.name() + ": points at " + path + " exist; made points are stored under a name of their own");
   if (const auto r = sub.find("manifold", path)) {   // the same coordinates are the same axis; another one's is the caller's to replace first
     const Node have = node_of(Cls::manifold, rec::ManifoldRow::from_row(*r));
     if (have.n_vertices && *have.n_vertices == n) {
@@ -1367,6 +1368,7 @@ std::string Unit::points(const PointsOut& p) {
   ms.path = path;
   ms.type = "points";
   ms.n_vertices = n;
+  ms.id = p.id;
   ms.topology = {"none", 0, 1, std::nullopt, {}};
   GeometrySpec g;
   g.form = "stored";

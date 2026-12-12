@@ -1,0 +1,93 @@
+"""The other classes made from their properties, through the binding (io/include/nxr/io/classes/classes.h, session/include/nxr/session/objects.h): made
+points, complex fields, selections (cells, labellings, spans) and their algebra, operators (dense, sparse) with `linear()` and `@`, measurements; stored by
+the session under their ids and read back; region reads; a recording's rate from rows; the stored eigenmodes as one object. The sequences are the C++
+test's (test_core_objects)."""
+
+import numpy as np
+import pytest
+
+import nxr_neuro as nn
+from test_grid import icosphere
+
+
+@pytest.fixture
+def demo(tmp_path):
+    ds = tmp_path / "demo"
+    nn.create.dataset(dataset=ds)
+    nn.create.subject(dataset=ds, name="S1")
+    P, F = icosphere()
+    nn.add.surface(dataset=ds, subject="S1", name="sphere", vertices=P, faces=F)
+    return ds
+
+
+def test_made_objects_algebra_operators_and_store(demo):
+    s = nn.Session()
+    assert s.open_subject(demo, "S1")["result"] == "applied"
+    sphere = nn.open_dataset(demo).subject("S1").manifold("sphere")
+    nv = sphere.n_vertices
+
+    sensors = nn.Manifold.points(np.array([[0, 0, 1], [0, 1, 0], [1, 0, 0], [0, 0, -1]], float), name="sensors")
+    assert sensors.kind == "points" and not sensors.stored
+    z = (np.arange(4) - 0.5j * np.arange(4)).astype(np.complex64)
+    phase = nn.Field.made(sensors, z, name="phase")
+    assert phase.value_type == "complex" and phase.values.dtype == np.complex64 and np.shares_memory(phase.values, z)
+
+    front = nn.StoredSelection.cells(sphere, np.array([3, 1, 2]), name="front")
+    back = nn.StoredSelection.cells(sphere, np.array([2, 5]), name="back")
+    assert (front | back).array("values").tolist() == [1, 2, 3, 5] and (front & back).array("values").tolist() == [2]
+    assert (front - back).array("values").tolist() == [1, 3] and (front ^ back).array("values").tolist() == [1, 3, 5]
+    lobes = nn.StoredSelection.labelling(sphere, (np.arange(nv) % 3).astype(np.int32), ["a", "b", "c"], name="lobes")
+    assert lobes.names == ["a", "b", "c"] and lobes.n_members == 3
+    with pytest.raises(nn.InvalidArgumentError):
+        lobes | front
+    clock = nn.Manifold.line(1000, 0.004, "s", name="clock")
+    early = nn.StoredSelection.spans(clock, np.array([[0.0, 1.0], [2.0, 3.0]]), name="early")
+    late = nn.StoredSelection.spans(clock, np.array([[0.5, 2.5]]), name="late")
+    assert (early | late).array("values").tolist() == [[0.0, 3.0]]
+
+    lead = np.sin(0.37 * np.arange(4 * nv)).reshape(4, nv)
+    forward = nn.Operator.made(sphere, sensors, lead, name="forward")
+    x = np.cos(0.1 * np.arange(nv))
+    source = nn.Field.made(sphere, x, name="source")
+    y = forward @ source
+    assert y.manifold is sensors and np.allclose(y.values, lead @ x)
+    assert np.allclose(forward.linear().apply(x[:, None].astype(complex))[:, 0].real, lead @ x)
+    import scipy.sparse as sp
+    m = sp.random(4, nv, density=0.1, format="csr", random_state=0)
+    pick = nn.Operator.csr(sphere, sensors, m.data, m.indices.astype(np.int64), m.indptr.astype(np.int64), name="pick")
+    assert np.allclose(pick.apply(source).values, m @ x)
+
+    area = nn.Measurements.made(lobes, "test_area", np.array([2, 0, 1]), np.array([30.0, 10.0, 20.0]), unit="m2", merge="sum")
+    assert area.members.tolist() == [2, 0, 1] and area.n_members == 3
+
+    for made in (phase, front, lobes, early, forward, area):
+        assert s.store(made)["result"] == "applied", made.name
+    again = nn.open_dataset(demo).subject("S1")
+    assert again.manifold(sensors.id).kind == "points"
+    back_phase = again.field(phase.id)
+    assert back_phase.values.dtype == np.complex64 and np.array_equal(back_phase.values, z)
+    assert np.array_equal(back_phase.array("values", 1, 3), z[1:3])   # a region, read lazily
+    assert again.selection(early.id).array("values")[:, :2].tolist() == [[0.0, 1.0], [2.0, 3.0]]
+    measures = again.measurements(again.selection(lobes.id), "test_area")
+    assert measures.id == area.id and measures.values.tolist() == [10.0, 20.0, 30.0] and measures.members.tolist() == [0, 1, 2]
+    assert np.allclose(again.operator(forward.id).linear().apply(x[:, None].astype(complex))[:, 0].real, lead @ x)
+
+    rec = nn.Field.made(nn.product(sensors, nn.Manifold.line(64, 1 / 128, "s", name="rec clock")), np.ones(4 * 64, np.float32), name="rec")
+    assert s.store(rec)["result"] == "applied"
+    stored_rec = nn.open_dataset(demo).subject("S1").field(rec.id)
+    assert (stored_rec.rate, stored_rec.n_samples, stored_rec.n_channels) == (128.0, 64, 4) and stored_rec.channels().id == sensors.id
+    assert phase.rate is None
+
+
+def test_stored_eigenmodes_one_object(demo):
+    nn.run("eigenmodes", demo, "S1", surface="sphere", modes=24)
+    sphere = nn.open_dataset(demo).subject("S1").manifold("sphere")
+    modes = sphere.eigenmodes()
+    p = modes.properties()
+    assert p["modes"] == modes.line.n_vertices and p["n_vertices"] == sphere.n_vertices and modes.surface is sphere
+    assert modes.eigenvalues.name == modes.stem + "_eigenvalues" and modes.largest_eigenvalue > 1
+    syn, ana = modes.synthesis().linear(), modes.analysis().linear()
+    k = syn.domain.size
+    assert np.allclose(ana.apply(syn.apply(np.eye(k, dtype=complex))), np.eye(k), atol=1e-8)
+    constant = syn.apply(np.eye(k, dtype=complex)[:, :1])[:, 0].real
+    assert np.ptp(constant) < 1e-12

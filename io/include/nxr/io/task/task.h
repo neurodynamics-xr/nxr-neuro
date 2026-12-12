@@ -316,6 +316,7 @@ struct PointsOut {
   std::optional<std::string> derived_from_id, description;
   Values positions;                                // [n], float64
   Json producer;
+  std::optional<std::string> id;                   // the row's id when the maker already gave it one (made points stored by the session); never reuses stored points
 };
 // a CELL COMPLEX on a set of vertices: a surface manifold whose vertices, edges (1-cells, [nE x 2] tail, tip) and faces (2-cells, [nF x 3]) are STORED (two edges may join one
 // pair of vertices, so the incidence is read from the operators d0 and d1 beside it, never from vertex pairs); the cells' fields and operators lie on it
