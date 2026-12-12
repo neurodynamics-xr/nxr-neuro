@@ -270,11 +270,21 @@ class Session:
     def set_active_display_layer(self, id: str | None = None) -> dict:
         return self.do("set_active_display_layer", id=id)
 
-    def undo(self) -> dict:
-        return self.do("undo")
+    @property
+    def history_limit(self) -> int:
+        """the undo steps kept (default 200; 0: no limit); a new step past it drops the oldest. Every copy of a session uses the same limit"""
+        return self._s.history_limit
 
-    def redo(self) -> dict:
-        return self.do("redo")
+    @history_limit.setter
+    def history_limit(self, limit: int) -> None:
+        self._s.history_limit = limit
+
+    def undo(self, gesture: str = "") -> dict:
+        """`gesture`: the gesture the undo opens (later operations carrying it change the restored present in place and keep the redo)"""
+        return self.do("undo", gesture=gesture)
+
+    def redo(self, gesture: str = "") -> dict:
+        return self.do("redo", gesture=gesture)
 
 
 class Transport:

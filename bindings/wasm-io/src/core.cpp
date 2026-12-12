@@ -661,6 +661,8 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
   class_<Session>("Session")
       .constructor<std::string, val>()
       .function("origin", +[](const Session& s) { return s.s->origin(); })
+      .function("history_limit", +[](const Session& s) { return static_cast<double>(s.s->history_limit()); })
+      .function("set_history_limit", +[](Session& s, double limit) { s.s->set_history_limit(static_cast<std::size_t>(limit)); })
       .function("grid_mode", +[](const Session& s) { return js_mode(s.s->grid_mode()); })
       .function("propose", +[](const Session& s, const std::string& name, const std::string& args) { return guard([&] { return s.s->propose(name, Json::parse(args)).to_json().dump(); }); })
       .function("resolve", +[](Session& s, const std::string& op) {

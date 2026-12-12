@@ -210,9 +210,15 @@ Operation Session::apply(Operation op) {
     const bool undo_entry = dispatch(op, next);
     state_ = std::move(next);
     if (undo_entry) {
-      if (op.gesture.empty() || op.gesture != gesture_) past_.push_back(before);   // one undo step per gesture: a gesture's later operations join its first's step
+      // one undo step per gesture: a gesture's later operations join its step and change the present in place, keeping the redo (a gesture an undo or a
+      // redo opened, joined: the redo stays); any other operation is a new step, drops the redo and, past the limit, the oldest step
+      if (op.gesture.empty() || op.gesture != gesture_) {
+        past_.push_back(before);
+        ++steps_;
+        if (history_limit_ > 0 && past_.size() > history_limit_) past_.erase(past_.begin());
+        future_.clear();
+      }
       gesture_ = op.gesture;
-      future_.clear();
     }
     op.result = "applied";
     if (!note_.empty()) op.note = note_;   // else the proposer's (a resolved move's intent)
@@ -802,7 +808,7 @@ bool Session::dispatch(const Operation& op, State& s) {
     if (from.empty()) throw Refused(std::string("nothing to ") + n);
     to.push_back(undoable());
     restore(from.back(), s);
-    gesture_.clear();   // a gesture after an undo or a redo is a new step
+    gesture_ = op.gesture;   // the undo's or redo's own gesture is open: operations carrying it join the present (the redo kept); any other is a new step
     from.pop_back();
     return false;
   }
@@ -1168,6 +1174,7 @@ Json Session::state_json() const {
               {"clock", Json{{"time", s.clock.time}, {"playing", s.clock.playing}, {"rate", s.clock.rate}, {"loop", s.clock.loop}, {"span", span(s.clock.span)}, {"clip_span", span(s.clock.clip_span)}, {"cell_span", span(s.clock.cell_span)}}},
               {"undo", static_cast<std::int64_t>(past_.size())},
               {"redo", static_cast<std::int64_t>(future_.size())},
+              {"steps", steps_},
               {"display_layers", display_layers},
               {"active_display_layer", s.active_display_layer ? Json(*s.active_display_layer) : Json()}};
 }

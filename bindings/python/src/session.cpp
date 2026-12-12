@@ -76,6 +76,7 @@ void bind_session(nb::module_& m) {
       }, "operation"_a)
       .def("apply", [](ss::Session& s, const std::string& op) { return s.apply(operation_of(op)).to_json().dump(); }, "operation"_a)
       .def("put_array", &ss::Session::put_array, "id"_a, "values"_a)
+      .def_prop_rw("history_limit", &ss::Session::history_limit, &ss::Session::set_history_limit)
       .def("put_made", &ss::Session::put_made, "made"_a)
       .def("state", [](const ss::Session& s) { return s.state_json().dump(); })
       .def("camera", [](const ss::Session& s) {   // this copy's camera (local, not in the state): {right, up, view} or null

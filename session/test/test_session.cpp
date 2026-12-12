@@ -422,6 +422,39 @@ int main() {
       CHECK(ss.undo_depth() == depth + 1 && layer(fid).looks["v"]["mm"] == 9 && ss.log().back().gesture == "drag-1");
       CHECK(applied(ss.run("undo")) && layer(fid).looks["v"]["mm"] == 6);
       CHECK(applied(ss.run("redo")) && layer(fid).looks["v"]["mm"] == 9);
+      // AN UNDO OPENS ITS OWN GESTURE: an operation carrying it changes the restored present in place, the redo kept (a joined step); another is a new
+      // step and drops the redo; `steps` counts new steps only
+      {
+        const auto look = [&](int mm, const std::string& g) { auto op = ss.propose("set_look", {{"id", fid}, {"form", "v"}, {"look", {{"mm", mm}}}}); op.gesture = g; return ss.apply(op); };
+        const auto steps = ss.state_json()["steps"].get<std::int64_t>();
+        const auto d = ss.undo_depth();
+        auto u = ss.propose("undo"); u.gesture = "after-undo";
+        CHECK(applied(ss.apply(u)) && layer(fid).looks["v"]["mm"] == 6 && ss.redo_depth() == 1);
+        CHECK(applied(look(5, "after-undo")) && layer(fid).looks["v"]["mm"] == 5 && ss.redo_depth() == 1 && ss.undo_depth() == d - 1);
+        CHECK(ss.state_json()["steps"] == steps);
+        CHECK(applied(ss.run("redo")) && layer(fid).looks["v"]["mm"] == 9);
+        CHECK(applied(ss.run("undo")) && applied(look(4, "a-new-drag")) && ss.redo_depth() == 0 && ss.undo_depth() == d && ss.state_json()["steps"] == steps + 1);
+        CHECK(applied(ss.run("undo")) && applied(ss.run("redo")) && layer(fid).looks["v"]["mm"] == 4);
+      }
+      // THE HISTORY'S LIMIT: past it a new step drops the oldest (the steps still counted); lowering it drops at once; 0: no limit
+      {
+        CHECK(ss.history_limit() == 200);
+        const auto steps = ss.state_json()["steps"].get<std::int64_t>();
+        ss.set_history_limit(2);
+        CHECK(ss.undo_depth() == 2);
+        for (int mm : {11, 12, 13}) {
+          auto op = ss.propose("set_look", {{"id", fid}, {"form", "v"}, {"look", {{"mm", mm}}}});
+          op.gesture = "limit-" + std::to_string(mm);
+          CHECK(applied(ss.apply(op)) && ss.undo_depth() == 2);
+        }
+        CHECK(ss.state_json()["steps"] == steps + 3);
+        CHECK(applied(ss.run("undo")) && applied(ss.run("undo")) && layer(fid).looks["v"]["mm"] == 11 && refusal(ss.run("undo"), "nothing to undo"));
+        CHECK(applied(ss.run("redo")) && applied(ss.run("redo")) && layer(fid).looks["v"]["mm"] == 13);
+        ss.set_history_limit(0);
+        for (int mm : {14, 15, 16}) CHECK(applied(ss.run("set_look", {{"id", fid}, {"form", "v"}, {"look", {{"mm", mm}}}})));
+        CHECK(ss.undo_depth() == 5);
+        ss.set_history_limit(200);
+      }
       // the active display layer and the active selection are independent; setting the active display layer is no undo step
       const auto x = make(front, "front again");
       CHECK(applied(x) && applied(ss.run("select", {{"id", x.arguments["id"]}})));
