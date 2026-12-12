@@ -33,7 +33,8 @@
 // Every operation is applied whole or REFUSED with its reason (the state unchanged; the refusal logged). Undo and redo restore whole past states of the
 // objects in play, the made objects, the selections and the active selection, the display layers and the active display layer; ONE UNDO STEP
 // PER GESTURE: consecutive undoable operations carrying the same non-empty `gesture` (one drag, one stroke) are one step; an undo or a redo opens its own
-// gesture, so operations carrying it change the restored present in place and keep the redo. The history keeps `history_limit()` steps (default 200). The address, the grid's mode, the clock and storing are not undoable,
+// gesture, so operations carrying it change the restored present in place and keep the redo. The history keeps `history_limit()` steps (default 200); a made object (not a manifold) or a selection's value that no state, undo or redo
+// step, display layer or the address names any more is RELEASED when its last step leaves (a dropped step, a dropped redo, a gesture's replaced present). The address, the grid's mode, the clock and storing are not undoable,
 // and a stored object stays stored whatever is undone.
 //
 // THE DISPLAY LAYERS ($defs.display_layer; ported from the Cortical Flow Studio's document): what the Stage draws, bottom to top, shared by every copy. Each
@@ -182,7 +183,10 @@ class Session {
   std::size_t history_limit() const { return history_limit_; }
   void set_history_limit(std::size_t limit) {
     history_limit_ = limit;
-    if (limit > 0 && past_.size() > limit) past_.erase(past_.begin(), past_.begin() + static_cast<std::ptrdiff_t>(past_.size() - limit));
+    if (limit == 0 || past_.size() <= limit) return;
+    std::vector<Undoable> leaving(past_.begin(), past_.begin() + static_cast<std::ptrdiff_t>(past_.size() - limit));
+    past_.erase(past_.begin(), past_.begin() + static_cast<std::ptrdiff_t>(past_.size() - limit));
+    release(leaving);
   }
   const std::string& origin() const { return origin_; }
   const grid::GridMode& grid_mode() const { return grid_mode_; }
@@ -227,6 +231,9 @@ class Session {
     std::optional<std::string> active_display_layer;
   };
   Undoable undoable() const;
+  /** steps that left the history (dropped by the limit, or a redo dropped by a new step): every made object (not a manifold) or selection value they
+   *  named that no state, undo or redo step, display layer or the address reaches any more is RELEASED (its bytes freed with its last holder) */
+  void release(const std::vector<Undoable>& leaving);
   /** the address's time cell read again from the clock (the playhead, or the selected cell's centre) on its line */
   void follow_clock(State& s);
   void restore(const Undoable& u, State& s) const;

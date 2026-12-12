@@ -157,5 +157,33 @@ int main() {
     catch (const nxr::io::Error&) { refused = true; }
     CHECK(refused);
   }
+  // 6. MADE OBJECTS LEAVE WITH THEIR HISTORY: each version of a painted field is a made field shown by one display layer; a version no state, undo or redo
+  //    step names is released (the copy forgets it, its bytes freed with the last holder): a gesture's replaced version at once, a dropped redo, a step the
+  //    limit dropped; the made manifold stays
+  {
+    ss::Session s;
+    const auto stage = cl::Manifold::line(4, 1.0, "", 0, "stage");
+    s.put_made(stage);
+    const auto version = [&](double v) { auto f = cl::Field::made(stage, cl::memory_source(std::vector<double>(4, v), {4}), "paint"); s.put_made(f); return f->id(); };
+    const auto show = [&](const std::string& field, const std::string& gesture) {
+      auto op = s.propose("update_display_layer", {{"id", "paint"}, {"shows", {{"kind", "field"}, {"object", field}}}});
+      op.gesture = gesture;
+      return s.apply(op).applied();
+    };
+    const auto v1 = version(1);
+    CHECK(s.run("add_display_layer", {{"id", "paint"}, {"shows", {{"kind", "field"}, {"object", v1}}}}).applied());
+    const auto v2 = version(2), v3 = version(3);
+    CHECK(show(v2, "stroke") && show(v3, "stroke"));               // one stroke: v2 replaced in place by v3, named by no step
+    CHECK(s.object(v1) && !s.object(v2) && s.object(v3));
+    CHECK(s.run("undo").applied() && s.redo_depth() == 1);
+    const auto v4 = version(4);
+    CHECK(show(v4, "another"));                                    // a new step drops the redo that named v3
+    CHECK(s.object(v1) && !s.object(v3) && s.object(v4) && s.object(stage->id()));
+    s.set_history_limit(1);
+    CHECK(s.object(v1) && s.object(v4));                           // v1 is the kept step's
+    const auto v5 = version(5);
+    CHECK(show(v5, "third"));                                      // the limit drops the step that alone named v1
+    CHECK(!s.object(v1) && s.object(v4) && s.object(v5) && s.object(stage->id()));
+  }
   return nxrtest::finish("test_made_objects");
 }
