@@ -1,6 +1,6 @@
 """Forms on the intrinsic complex (`nxr/spectral/surface/intrinsic_forms.h`, `nxr::signal`): 1-forms <-> tangent vectors (sharp, flat), the phase 1-forms of a
 complex field (phaseCurrent, phaseGradient: on the edges with the intrinsic complex, at the vertices with a vertex gradient), and the Hodge–Dirac modes' reading of forms (modesOf, projectOneForm / synthesizeOneForm, projectTwoForm /
-synthesizeTwoForm, exactPotential, coexactStream, splitPhase, vertexEnergy).
+synthesizeTwoForm, exactPotential, coexactStream, splitPhase, vertexEnergy, hodgeAtoms).
 
 Every function takes the INTRINSIC COMPLEX made once by `intrinsicComplex(surface)` (the intrinsic triangulation as a cell complex: edges tail -> tip,
 faces, lengths, d0, d1, the three stars, and the signposts placing its edges in R^3), a dict of arrays passed on, never rebuilt. The modes must be solved
@@ -66,6 +66,17 @@ def currentDipoles(complex: dict) -> dict:
     the stored part (unit norm of the density). Coefficients a (coexact) and c (all) have the moments normal @ (sqrt(2) X2 a) + tangential @ (sqrt(2) X1 c).
     """
     return dict(_core.spectral_currentDipoles(_ic(complex)))
+
+
+def hodgeAtoms(P, kind, mass, gains, vertices, type: str) -> np.ndarray:
+    """THE VECTOR (HODGE-DIRAC) WAVELET ATOMS as mode coefficients [K, J]: column j = gains * P[:, v_j] * mass[v_j] on the modes of the type's kind, 0 elsewhere.
+
+    ``P`` [K, V] the solve's vertex potentials, mode-major (an exact mode's 0-form part, a coexact mode's 2-form part at the vertices), ``kind`` [K] (0 exact,
+    2 coexact), ``mass`` [V], ``gains`` [K] (one filterbank member's gain at each mode's mu^2), ``vertices`` the atoms' centres, ``type`` "exact" (a tangent
+    current up a bump's gradient: the exact modes), "coexact" (a tangent current round the centre) or "normal" (the normal current, the coexact modes' 2-form
+    parts): normal and coexact atoms share their coefficients, read through currentDipoles' normal or tangential operator."""
+    return _core.spectral_hodgeAtoms(np.asarray(P, float), np.asarray(kind, float).ravel(), np.asarray(mass, float).ravel(), np.asarray(gains, float).ravel(),
+                                     [int(v) for v in np.asarray(vertices).ravel()], str(type))
 
 
 def flat(complex: dict, J) -> np.ndarray:

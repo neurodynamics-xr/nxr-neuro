@@ -174,6 +174,21 @@ def test_vertex_normals_and_current_dipoles(sphere):
     np.testing.assert_allclose((d["tangential"] @ w).reshape(nV, 3), np.asarray(ic["star0"])[:, None] * S.sharp(ic, w), atol=1e-12)
 
 
+def test_hodge_atoms(sphere):
+    # the vector wavelet atom on a solve's modes: gains 1 give the delta's analysis P[:, v] m_v on the type's modes; normal and coexact share coefficients
+    v, _, s = sphere
+    md = S.modesOf(O.hodgeDiracModes(O.hodgedirac.assemble(s), 40, limit=30), O.hodgedirac.assemble(s))
+    rng = np.random.default_rng(2)
+    P, kind, mass = rng.standard_normal((30, len(v))), np.asarray(md["kind"], float), rng.random(len(v)) + 0.5
+    at = [0, 5, 9]
+    ex = S.hodgeAtoms(P, kind, mass, np.ones(30), at, "exact")
+    np.testing.assert_allclose(ex, np.where(kind[:, None] == 0, P[:, at] * mass[at], 0), atol=1e-12)
+    g = np.linspace(1, 0.1, 30)
+    assert np.array_equal(S.hodgeAtoms(P, kind, mass, g, at, "normal"), S.hodgeAtoms(P, kind, mass, g, at, "coexact"))
+    with pytest.raises(ValueError):
+        S.hodgeAtoms(P, kind, mass, g, at, "sideways")
+
+
 def test_forms_on_the_modes(sphere):
     v, _, s = sphere
     h = O.hodgedirac.assemble(s)

@@ -159,6 +159,7 @@ test_copy_nodes	integration
 test_histogram	golden
 test_hodge_dirac	unit
 test_hodge_power	integration
+test_hodge_atoms	unit
 test_hodge_weights	golden
 test_import_bids	unit
 test_import_cifti	unit

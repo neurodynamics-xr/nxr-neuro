@@ -41,6 +41,7 @@ target_sources(nxr_compute PRIVATE
   src/spectral/surface/graphfilterbank.cpp
   src/spectral/surface/graphtransforms.cpp
   src/spectral/surface/graphwavelet.cpp
+  src/spectral/surface/hodge_atoms.cpp
   src/spectral/surface/hodge_decomposition.cpp
   src/spectral/surface/hodge_weights.cpp
   src/spectral/surface/intrinsic_forms.cpp
@@ -57,6 +58,9 @@ set_source_files_properties(src/spectral/line/filters_fir.cpp PROPERTIES COMPILE
 set_source_files_properties(src/spectral/surface/forms.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")   # a port of the Studio's fieldForms.ts / faceGradient.ts (no FMA in JavaScript)
 
 if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
+  add_executable(test_hodge_atoms test/test_hodge_atoms.cpp)
+  target_link_libraries(test_hodge_atoms PRIVATE nxr_compute)
+  add_test(NAME test_hodge_atoms COMMAND test_hodge_atoms)
   add_executable(test_hodge_weights test/test_hodge_weights.cpp)
   target_link_libraries(test_hodge_weights PRIVATE nxr_compute)
   target_compile_definitions(test_hodge_weights PRIVATE NXR_TEST_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden")
