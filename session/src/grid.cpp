@@ -4,6 +4,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <complex>
+#include <limits>
+#include <numeric>
 #include <set>
 #include <stdexcept>
 
@@ -15,32 +18,105 @@ namespace nxr::grid {
 
 namespace {
 
-int log2_of_ratio(int r, const char* what) {
-  if (r < 2 || (r & (r - 1)) != 0)
-    throw std::invalid_argument(std::string("the grid type's ") + what + " ratio is " + std::to_string(r) +
-                                ": a power of two >= 2 (the stored ladders are dyadic, so the cells nest only then)");
-  int s = 0;
-  while ((1 << s) < r) ++s;
-  return s;
-}
 double seconds_since(std::chrono::steady_clock::time_point t) { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count(); }
+// the index among `candidates` of the value nearest `target` on a log axis (the first of a tie)
+std::size_t nearest_on_log(const std::vector<double>& candidates, double target) {
+  std::size_t best = 0;
+  for (std::size_t i = 1; i < candidates.size(); ++i)
+    if (std::abs(std::log(candidates[i] / target)) < std::abs(std::log(candidates[best] / target))) best = i;
+  return best;
+}
 
 }  // namespace
 
-void check(const GridType& t) {
-  log2_of_ratio(t.space_ratio, "space");
-  log2_of_ratio(t.time_ratio, "time");
-  if (t.space_on != "lambda" && t.space_on != "sqrt_lambda") throw std::invalid_argument("the grid type's space is measured on lambda or sqrt_lambda, not '" + t.space_on + "'");
-  if (t.time_on != "frequency") throw std::invalid_argument("the grid type's time is measured on frequency, not '" + t.time_on + "'");
+void check(const GridMode& m) {
+  if (m.kind != "dyadic" && m.kind != "uniform") throw std::invalid_argument("the grid's mode is dyadic or uniform, not '" + m.kind + "'");
+  if (m.kind == "dyadic" && (m.ratio < 2 || (m.ratio & (m.ratio - 1)) != 0))
+    throw std::invalid_argument("the dyadic mode's ratio is " + std::to_string(m.ratio) + ": a power of two >= 2 (the tree is dyadic, so the cells nest only then)");
+  if (m.grid_cell_vertices < 0 || m.grid_cell_samples < 0) throw std::invalid_argument("a uniform mode's grid cell size is a count of vertices or samples, >= 1");
 }
-int spaceStep(const GridType& t) {
-  check(t);
-  return log2_of_ratio(t.space_ratio, "space") * (t.space_on == "sqrt_lambda" ? 2 : 1);
+int dyadicStep(const GridMode& m) {
+  check(m);
+  int s = 0;
+  while ((1 << s) < m.ratio) ++s;
+  return s;
 }
-int timeStep(const GridType& t) {
-  check(t);
-  return log2_of_ratio(t.time_ratio, "time");
+
+// ── the order ─────────────────────────────────────────────────────────────────────────────────
+
+Order Order::identityOf(std::int64_t count) { return Order{count, {}, {}}; }
+Order Order::ofCodes(const std::vector<std::int32_t>& codes) {
+  Order o;
+  o.count = static_cast<std::int64_t>(codes.size());
+  o.order.resize(codes.size());
+  std::iota(o.order.begin(), o.order.end(), std::int64_t(0));
+  const auto key = [&](std::int64_t v) { const auto c = codes[static_cast<std::size_t>(v)]; return c < 0 ? std::numeric_limits<std::int64_t>::max() : std::int64_t(c); };
+  std::stable_sort(o.order.begin(), o.order.end(), [&](std::int64_t a, std::int64_t b) { return key(a) < key(b); });
+  o.rank.resize(codes.size());
+  for (std::size_t k = 0; k < o.order.size(); ++k) o.rank[static_cast<std::size_t>(o.order[k])] = static_cast<std::int64_t>(k);
+  return o;
 }
+
+namespace {
+void need_rows(const Order& o, Eigen::Index rows, const char* what) {
+  if (rows != o.count) throw std::invalid_argument(std::string(what) + " has " + std::to_string(rows) + " rows; the grid orders " + std::to_string(o.count) + " elements");
+}
+template <class Scalar>
+using Rows = Eigen::Matrix<Scalar, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
+template <class Scalar>
+Rows<Scalar> gather(const Rows<Scalar>& x, const Order& o, bool to_grid) {
+  need_rows(o, x.rows(), "the field");
+  if (o.identity()) return x;
+  Rows<Scalar> y(x.rows(), x.cols());
+  for (Eigen::Index k = 0; k < x.rows(); ++k) {
+    if (to_grid) y.row(k) = x.row(o.order[static_cast<std::size_t>(k)]);
+    else y.row(o.order[static_cast<std::size_t>(k)]) = x.row(k);
+  }
+  return y;
+}
+Eigen::PermutationMatrix<Eigen::Dynamic, Eigen::Dynamic, int> permutation(const Order& o) {   // P x = x[order]: P.indices() = rank
+  Eigen::PermutationMatrix<Eigen::Dynamic, Eigen::Dynamic, int> P(static_cast<Eigen::Index>(o.count));
+  for (std::int64_t v = 0; v < o.count; ++v) P.indices()[v] = static_cast<int>(o.rankOf(v));
+  return P;
+}
+Eigen::SparseMatrix<double> permuted(const Order& o, const Eigen::SparseMatrix<double>& A, bool to_grid) {
+  const bool rows = A.rows() == o.count, cols = A.cols() == o.count;
+  if (!rows && !cols) throw std::invalid_argument("the operator is [" + std::to_string(A.rows()) + " x " + std::to_string(A.cols()) + "]: neither side is on the grid's " + std::to_string(o.count) + " elements");
+  if (o.identity()) return A;
+  const auto P = permutation(o);
+  const auto Q = to_grid ? Eigen::PermutationMatrix<Eigen::Dynamic, Eigen::Dynamic, int>(P) : Eigen::PermutationMatrix<Eigen::Dynamic, Eigen::Dynamic, int>(P.inverse());
+  Eigen::SparseMatrix<double> B = A;
+  if (rows) B = Q * B;                 // rows on the elements: P A
+  if (cols) B = B * Q.transpose();     // columns on them: A P^T
+  return B;
+}
+std::vector<std::int64_t> relabelled(const Order& o, const std::vector<std::int64_t>& x, bool to_grid, bool sorted) {
+  std::vector<std::int64_t> y(x.size());
+  for (std::size_t i = 0; i < x.size(); ++i) {
+    if (x[i] < 0 || x[i] >= o.count) throw std::invalid_argument("index " + std::to_string(x[i]) + " is not one of the grid's " + std::to_string(o.count) + " elements");
+    y[i] = to_grid ? o.rankOf(x[i]) : o.at(x[i]);
+  }
+  if (sorted) std::sort(y.begin(), y.end());
+  return y;
+}
+}  // namespace
+
+template <class Scalar>
+InGridOrder<Rows<Scalar>> toGrid(const Order& o, const Rows<Scalar>& rows) { return {gather(rows, o, true)}; }
+template <class Scalar>
+Rows<Scalar> toStored(const Order& o, const InGridOrder<Rows<Scalar>>& rows) { return gather(rows.values, o, false); }
+template InGridOrder<Rows<double>> toGrid(const Order&, const Rows<double>&);
+template InGridOrder<Rows<float>> toGrid(const Order&, const Rows<float>&);
+template InGridOrder<Rows<std::complex<double>>> toGrid(const Order&, const Rows<std::complex<double>>&);
+template InGridOrder<Rows<std::complex<float>>> toGrid(const Order&, const Rows<std::complex<float>>&);
+template Rows<double> toStored(const Order&, const InGridOrder<Rows<double>>&);
+template Rows<float> toStored(const Order&, const InGridOrder<Rows<float>>&);
+template Rows<std::complex<double>> toStored(const Order&, const InGridOrder<Rows<std::complex<double>>>&);
+template Rows<std::complex<float>> toStored(const Order&, const InGridOrder<Rows<std::complex<float>>>&);
+InGridOrder<Eigen::SparseMatrix<double>> toGrid(const Order& o, const Eigen::SparseMatrix<double>& A) { return {permuted(o, A, true)}; }
+Eigen::SparseMatrix<double> toStored(const Order& o, const InGridOrder<Eigen::SparseMatrix<double>>& A) { return permuted(o, A.values, false); }
+InGridOrder<std::vector<std::int64_t>> toGrid(const Order& o, const std::vector<std::int64_t>& x, bool sorted) { return {relabelled(o, x, true, sorted)}; }
+std::vector<std::int64_t> toStored(const Order& o, const InGridOrder<std::vector<std::int64_t>>& x, bool sorted) { return relabelled(o, x.values, false, sorted); }
 
 double lambdaMax(const Eigen::SparseMatrix<double>& L, const Eigen::VectorXd& M, int iterations) {
   const Eigen::Index n = L.rows();
@@ -64,37 +140,85 @@ int weylLevels(double area, double lambda_max) {
 
 // ── FactorGrid ────────────────────────────────────────────────────────────────────────────────
 
-bool FactorGrid::has(int k) const { return std::find(levels_.begin(), levels_.end(), k) != levels_.end(); }
+std::vector<int> FactorGrid::levels(const GridMode& mode) const {
+  check(mode);
+  if (kind() == Kind::point) return levels_;
+  if (mode.kind == "uniform") return {uniformLevel(mode)};
+  const int step = dyadicStep(mode);
+  std::vector<int> out;
+  if (kind() == Kind::time)   // from the finest (0), every step-th, to the first that is one cell
+    for (int k = 0;; k += step) {
+      out.push_back(k);
+      if (k >= levels_.back()) break;
+    }
+  else   // from the finest (depth), every step-th
+    for (int j = levels_.back(); j >= 0; j -= step) out.insert(out.begin(), j);
+  return out;
+}
+bool FactorGrid::has(int k, const GridMode& mode) const {
+  const auto l = levels(mode);
+  return std::find(l.begin(), l.end(), k) != l.end();
+}
 void FactorGrid::need(int k) const {
-  if (!has(k)) throw std::invalid_argument("'" + name_ + "' has no level " + std::to_string(k) + " (levels " + std::to_string(levels_.front()) + " .. " + std::to_string(levels_.back()) + ")");
+  const bool dyadic = kind() == Kind::time ? k >= 0 && k <= 62 : std::find(levels_.begin(), levels_.end(), k) != levels_.end();   // a line's level is any k: cells of 2^k samples
+  if (!dyadic) throw std::invalid_argument("'" + name_ + "' has no level " + std::to_string(k) + " (levels " + std::to_string(levels_.front()) + " .. " + std::to_string(levels_.back()) + ")");
 }
-std::optional<int> FactorGrid::coarser(int k) const {
-  need(k);
-  const auto it = std::find(levels_.begin(), levels_.end(), k);
-  if (kind() == Kind::time) return it + 1 == levels_.end() ? std::nullopt : std::optional<int>(*(it + 1));   // time: a coarser level has longer cells, a higher number
-  if (kind() == Kind::space) return it == levels_.begin() ? std::nullopt : std::optional<int>(*(it - 1));  // space: level 0 is the coarsest
+std::optional<int> FactorGrid::coarser(int k, const GridMode& mode) const {
+  const auto l = levels(mode);
+  const auto it = std::find(l.begin(), l.end(), k);
+  if (it == l.end()) throw std::invalid_argument("'" + name_ + "' has no level " + std::to_string(k) + " in this mode");
+  if (kind() == Kind::time) return it + 1 == l.end() ? std::nullopt : std::optional<int>(*(it + 1));   // time: a coarser level has longer cells, a higher number
+  if (kind() == Kind::space) return it == l.begin() ? std::nullopt : std::optional<int>(*(it - 1));    // space: level 0 is the coarsest
   return std::nullopt;
 }
-std::optional<int> FactorGrid::finer(int k) const {
-  need(k);
-  const auto it = std::find(levels_.begin(), levels_.end(), k);
-  if (kind() == Kind::time) return it == levels_.begin() ? std::nullopt : std::optional<int>(*(it - 1));
-  if (kind() == Kind::space) return it + 1 == levels_.end() ? std::nullopt : std::optional<int>(*(it + 1));
+std::optional<int> FactorGrid::finer(int k, const GridMode& mode) const {
+  const auto l = levels(mode);
+  const auto it = std::find(l.begin(), l.end(), k);
+  if (it == l.end()) throw std::invalid_argument("'" + name_ + "' has no level " + std::to_string(k) + " in this mode");
+  if (kind() == Kind::time) return it == l.begin() ? std::nullopt : std::optional<int>(*(it - 1));
+  if (kind() == Kind::space) return it + 1 == l.end() ? std::nullopt : std::optional<int>(*(it + 1));
   return std::nullopt;
+}
+std::optional<std::pair<int, std::int64_t>> FactorGrid::parent(int k, std::int64_t cell, const GridMode& mode) const {
+  const auto up = coarser(k, mode);
+  if (!up) return std::nullopt;
+  return std::make_pair(*up, cell >> finerSteps(*up, k));   // dyadic codes: a cell's ancestor drops the steps' bits
+}
+select::Children FactorGrid::children(int k, std::int64_t cell, const GridMode& mode) const {
+  const auto down = finer(k, mode);
+  if (!down) return {};
+  const int d = finerSteps(k, *down);
+  select::Children out{*down, {}};
+  const std::int64_t first = cell << d, cells = this->cells(*down);
+  for (std::int64_t c = first; c < first + (std::int64_t(1) << d) && c < cells; ++c) {
+    const auto [a, b] = range(*down, c);
+    if (b > a) out.codes.push_back(c);
+  }
+  return out;
+}
+std::vector<std::int64_t> FactorGrid::neighbours(int k, std::int64_t cell) const { return select::neighbours(level(k), cell); }
+int FactorGrid::levelFor(double s, const GridMode& mode) const {
+  if (!(s > 0) || !std::isfinite(s)) throw std::invalid_argument("a scale is a frequency or an eigenvalue > 0");
+  const auto l = levels(mode);
+  std::vector<double> scales;
+  for (const int k : l) scales.push_back(std::max(scale(k), std::numeric_limits<double>::min()));
+  return l[nearest_on_log(scales, s)];
 }
 
 // ── LineGrid ──────────────────────────────────────────────────────────────────────────────────
 
-LineGrid::LineGrid(std::int64_t count, double spacing, double origin, std::string unit, std::string name, const GridType& type)
-    : FactorGrid(std::move(name)), count_(count), spacing_(spacing), origin_(origin), unit_(std::move(unit)) {
+LineGrid::LineGrid(std::int64_t count, double spacing, double origin, std::string unit, std::string name)
+    : FactorGrid(std::move(name)), order_(Order::identityOf(count)), count_(count), spacing_(spacing), origin_(origin), unit_(std::move(unit)) {
   if (count < 1 || !(spacing > 0) || !std::isfinite(spacing)) throw std::invalid_argument("a line's grid needs a count >= 1 and a spacing > 0");
-  const int step = timeStep(type);
   int top = 0;
   while (((count_ + (std::int64_t(1) << top) - 1) >> top) > 1) ++top;   // the coarsest dyadic level: one cell
-  for (int k = 0;; k += step) {
-    levels_.push_back(k);
-    if (k >= top) break;
-  }
+  for (int k = 0; k <= top; ++k) levels_.push_back(k);
+}
+int LineGrid::uniformLevel(const GridMode& mode) const {
+  if (mode.grid_cell_samples < 1) throw std::invalid_argument("the uniform mode needs a grid cell size in samples (grid_cell_samples) for '" + name_ + "'");
+  std::vector<double> sizes;
+  for (const int k : levels_) sizes.push_back(std::ldexp(1.0, k));
+  return levels_[nearest_on_log(sizes, static_cast<double>(mode.grid_cell_samples))];
 }
 const select::Level& LineGrid::level(int k) const {
   need(k);
@@ -109,8 +233,8 @@ std::int64_t LineGrid::cellOf(int k, std::int64_t sample) const {
 }
 double LineGrid::lambdaMax() const { return std::pow(M_PI / spacing_, 2); }
 double LineGrid::frequency(int k) const { return 1.0 / (2.0 * std::ldexp(1.0, k) * spacing_); }
-std::pair<double, double> LineGrid::band(int k) const {
-  const auto up = coarser(k);
+std::pair<double, double> LineGrid::band(int k, const GridMode& mode) const {
+  const auto up = coarser(k, mode);
   return {up ? frequency(*up) : 0.0, frequency(k)};
 }
 std::pair<std::int64_t, std::int64_t> LineGrid::span(int k, std::int64_t cell) const {
@@ -121,28 +245,39 @@ std::pair<double, double> LineGrid::seconds(int k, std::int64_t cell) const {
   const auto [a, b] = span(k, cell);
   return {origin_ + static_cast<double>(a) * spacing_, origin_ + static_cast<double>(b) * spacing_};
 }
-int LineGrid::chunkLevel(std::int64_t samples) const {
+int LineGrid::chunkLevel(std::int64_t samples, const GridMode& mode) const {
   if (samples < 1 || (samples & (samples - 1)) != 0) throw std::invalid_argument("a chunk of " + std::to_string(samples) + " samples is not a level (not a power of two)");
   int k = 0;
   while ((std::int64_t(1) << k) < samples) ++k;
-  if (!has(k)) throw std::invalid_argument("a chunk of " + std::to_string(samples) + " samples is level " + std::to_string(k) + ", not a level of this grid type");
+  if (!has(k, mode)) throw std::invalid_argument("a chunk of " + std::to_string(samples) + " samples is level " + std::to_string(k) + ", not a level of this mode");
   return k;
 }
 
 // ── SurfaceGrid ───────────────────────────────────────────────────────────────────────────────
 
-SurfaceGrid::SurfaceGrid(const std::vector<double>& positions, const std::vector<std::int32_t>& faces, std::string name, const GridType& type)
+SurfaceGrid::SurfaceGrid(const std::vector<double>& positions, const std::vector<std::int32_t>& faces, std::string name, const std::optional<Tree>& stored)
     : FactorGrid(std::move(name)), positions_(positions) {
-  const int step = spaceStep(type);
   if (positions.empty() || positions.size() % 3 || faces.empty() || faces.size() % 3) throw std::invalid_argument("a surface's grid needs positions [V x 3] and faces [F x 3]");
   const int nV = static_cast<int>(positions.size() / 3), nF = static_cast<int>(faces.size() / 3);
   auto t = std::chrono::steady_clock::now();
-  const select::Tree tree = select::subjectTree(positions.data(), nV, faces.data(), nF);
-  timings_["ladder_s"] = seconds_since(t);
-  codes_ = tree.codes;
-  tree_depth_ = tree.depth;
-  slots_ = tree.slots;
-  diameter_ = tree.diameter;
+  if (stored) {   // a stored tree: read, not recomputed (its measured diameters are the method's, not stored: NaN)
+    if (static_cast<int>(stored->codes.size()) != nV) throw std::invalid_argument("the stored tree of '" + name_ + "' has " + std::to_string(stored->codes.size()) + " codes; the surface has " + std::to_string(nV) + " vertices");
+    codes_ = stored->codes;
+    tree_depth_ = stored->depth;
+    slots_ = stored->slots;
+  } else {
+    const select::Tree tree = select::subjectTree(positions.data(), nV, faces.data(), nF);
+    timings_["ladder_s"] = seconds_since(t);
+    codes_ = tree.codes;
+    tree_depth_ = tree.depth;
+    slots_ = tree.slots;
+    diameter_ = tree.diameter;
+  }
+  t = std::chrono::steady_clock::now();
+  order_ = Order::ofCodes(codes_);
+  sorted_codes_.resize(codes_.size());
+  for (std::size_t k = 0; k < codes_.size(); ++k) sorted_codes_[k] = codes_[static_cast<std::size_t>(order_.order[k])];
+  timings_["order_s"] = seconds_since(t);
   t = std::chrono::steady_clock::now();
   const auto dec = operators::assembleDECOperators(geometry::surfaceArrays(positions.data(), nV, faces.data(), nF, geometry::intrinsicOptions(true)));
   fine_.d0 = dec.d0;
@@ -152,13 +287,32 @@ SurfaceGrid::SurfaceGrid(const std::vector<double>& positions, const std::vector
   timings_["operators_s"] = seconds_since(t);
   area_ = fine_.star0.sum();
   spacing_ = std::sqrt(area_ / nV);
-  t = std::chrono::steady_clock::now();
-  const Eigen::SparseMatrix<double> L = fine_.d0.transpose() * fine_.star1.asDiagonal() * fine_.d0;   // the cotan Laplacian d0' star1 d0 (intrinsic Delaunay)
-  lambda_max_ = grid::lambdaMax(L, fine_.star0);
-  timings_["lambda_max_s"] = seconds_since(t);
-  lambda_max_weyl_ = 4 * M_PI * nV / area_;
-  weyl_levels_ = grid::weylLevels(area_, lambda_max_);
-  for (int j = tree_depth_; j >= 0; j -= step) levels_.insert(levels_.begin(), j);   // from the finest, every step-th ladder level
+  lambda_max_ = 4 * M_PI * nV / area_;   // Weyl: the grid's top
+  for (int j = 0; j <= tree_depth_; ++j) levels_.push_back(j);
+}
+double SurfaceGrid::lambdaMaxPowerIteration() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (!lambda_max_power_) {
+    const auto t = std::chrono::steady_clock::now();
+    const Eigen::SparseMatrix<double> L = fine_.d0.transpose() * fine_.star1.asDiagonal() * fine_.d0;   // the cotan Laplacian d0' star1 d0 (intrinsic Delaunay)
+    lambda_max_power_ = grid::lambdaMax(L, fine_.star0);
+    timings_["lambda_max_power_iteration_s"] = seconds_since(t);
+  }
+  return *lambda_max_power_;
+}
+int SurfaceGrid::weylLevels() const { return grid::weylLevels(area_, lambdaMaxPowerIteration()); }
+int SurfaceGrid::uniformLevel(const GridMode& mode) const {
+  if (mode.grid_cell_vertices < 1) throw std::invalid_argument("the uniform mode needs a grid cell size in vertices (grid_cell_vertices) for '" + name_ + "'");
+  std::vector<double> sizes;
+  for (const int j : levels_) sizes.push_back(static_cast<double>(elements()) / static_cast<double>(occupied(j)));   // the mean occupied code's vertices
+  return levels_[nearest_on_log(sizes, static_cast<double>(mode.grid_cell_vertices))];
+}
+std::pair<std::int64_t, std::int64_t> SurfaceGrid::range(int j, std::int64_t cell) const {
+  need(j);
+  const int shift = tree_depth_ - j;
+  const auto lo = std::lower_bound(sorted_codes_.begin(), sorted_codes_.end(), static_cast<std::int64_t>(cell) << shift, [](std::int32_t c, std::int64_t v) { return c >= 0 && c < v; });
+  const auto hi = std::lower_bound(sorted_codes_.begin(), sorted_codes_.end(), static_cast<std::int64_t>(cell + 1) << shift, [](std::int32_t c, std::int64_t v) { return c >= 0 && c < v; });
+  return {lo - sorted_codes_.begin(), hi - sorted_codes_.begin()};
 }
 const select::Level& SurfaceGrid::level(int j) const {
   need(j);
@@ -184,9 +338,9 @@ std::int64_t SurfaceGrid::occupied(int j) const {
   for (const auto c : level(j).cellOf) if (c >= 0) seen.insert(c);
   return static_cast<std::int64_t>(seen.size());
 }
-std::pair<double, double> SurfaceGrid::band(int j) const {
+std::pair<double, double> SurfaceGrid::band(int j, const GridMode& mode) const {
   const double hi = 4 * M_PI * static_cast<double>(occupied(j)) / area_;
-  const auto up = coarser(j);
+  const auto up = coarser(j, mode);
   const double lo = up ? 4 * M_PI * static_cast<double>(occupied(*up)) / area_ : 0.0;
   return {lo, std::min(hi, lambda_max_)};
 }
@@ -207,6 +361,22 @@ std::int64_t SurfaceGrid::centre(int j, std::int64_t cell) const {
   }
   return c[static_cast<std::size_t>(cell)];
 }
+std::vector<std::pair<std::int64_t, std::int64_t>> SurfaceGrid::pieces() const {
+  std::vector<std::pair<std::int64_t, std::int64_t>> out;
+  for (std::int64_t c = 0; c < cells(0); ++c) {
+    const auto [a, b] = range(0, c);
+    if (b > a) out.emplace_back(a, b - a);
+  }
+  return out;
+}
+std::string SurfaceGrid::storedTree() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return stored_tree_;
+}
+void SurfaceGrid::noteStoredTree(std::string id) const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  stored_tree_ = std::move(id);
+}
 std::map<std::string, double> SurfaceGrid::timings() const {
   std::lock_guard<std::mutex> lock(mutex_);
   return timings_;
@@ -222,7 +392,14 @@ ChannelGrid::ChannelGrid(std::shared_ptr<const SurfaceGrid> surface, std::vector
   for (const auto c : vertex_channel_)
     if (c < 0 || c >= channels_) throw std::invalid_argument("the vertex-to-channel map names channel " + std::to_string(c) + " of " + std::to_string(channels_));
   levels_ = surface_->levels();
+  std::vector<std::int32_t> first(static_cast<std::size_t>(channels_), -1);   // each channel's first vertex's position: its key in the order
+  for (std::int64_t k = 0; k < surface_->elements(); ++k) {
+    auto& f = first[static_cast<std::size_t>(vertex_channel_[static_cast<std::size_t>(surface_->order().at(k))])];
+    if (f < 0) f = static_cast<std::int32_t>(k);
+  }
+  channel_order_ = Order::ofCodes(first);
 }
+int ChannelGrid::uniformLevel(const GridMode& mode) const { return surface_->levels(mode).front(); }
 std::vector<std::int64_t> ChannelGrid::channelsOf(int j, std::int64_t cell) const {
   std::vector<std::int64_t> out;
   for (const auto v : surface_->members(j, cell)) out.push_back(vertex_channel_[static_cast<std::size_t>(v)]);
@@ -234,6 +411,10 @@ PointGrid::PointGrid(std::string name) : FactorGrid(std::move(name)), one_(selec
 const select::Level& PointGrid::level(int k) const {
   need(k);
   return one_;
+}
+std::pair<std::int64_t, std::int64_t> PointGrid::range(int k, std::int64_t cell) const {
+  need(k);
+  return cell == 0 ? std::make_pair(std::int64_t(0), std::int64_t(1)) : std::make_pair(std::int64_t(0), std::int64_t(0));
 }
 std::int64_t PointGrid::cellOf(int k, std::int64_t element) const {
   need(k);

@@ -3,7 +3,7 @@
   "$id": "https://nxr.dev/schema/nxr.types.schema.json",
   "title": "nxr-neuro's type system",
   "description": "The structured form of a type (what a port carries, and the `type` of every stored node `list` and `read subject` give: a manifold's is its term). Made from nxr-neuro's definitions (nxr/graph/types.h, type_json.h) by `nxr-neuro show types`; do not edit by hand. A change to the types changes `version`.",
-  "version": "1.1",
+  "version": "1.2",
   "oneOf": [
     {
       "$ref": "#/$defs/type"
@@ -626,85 +626,56 @@
       ],
       "additionalProperties": false
     },
-    "grid_type": {
+    "grid_mode": {
       "type": "object",
-      "description": "the grid type: how a manifold's levels step (its grid is computed from its count and spacing through Weyl's law, never stored); one default, set once per dataset or session",
+      "description": "the grid's mode: which levels of a manifold's one tree are its grid's levels (every mode nests, covers, is ordered and scaled; one order serves them all); switched at any time, never a global setting",
       "properties": {
-        "space": {
-          "type": "object",
-          "description": "the spatial factor (a surface's tiles)",
-          "properties": {
-            "ratio": {
-              "type": "integer",
-              "minimum": 2,
-              "default": 2,
-              "description": "the integer ratio between two neighbouring levels, measured on `on` (a power of two: the stored ladders are dyadic, so the cells nest)"
+        "kind": {
+          "type": "string",
+          "description": "how the levels step",
+          "oneOf": [
+            {
+              "const": "dyadic",
+              "description": "grid cells divide by `ratio` from one level to the next (a log axis; constant Q in time)"
             },
-            "on": {
-              "type": "string",
-              "description": "what the ratio is measured on",
-              "oneOf": [
-                {
-                  "const": "lambda",
-                  "description": "the eigenvalue: a ratio r has r times the tiles"
-                },
-                {
-                  "const": "sqrt_lambda",
-                  "description": "the spatial frequency (the square root of the eigenvalue): a ratio r has r squared times the tiles"
-                }
-              ],
-              "default": "lambda"
+            {
+              "const": "uniform",
+              "description": "one level of equal grid cells (a linear axis; constant bandwidth): the tree's level nearest the grid cell size"
             }
-          },
-          "required": [
-            "ratio",
-            "on"
           ],
-          "additionalProperties": false
+          "default": "dyadic"
         },
-        "time": {
-          "type": "object",
-          "description": "the time factor (a line's cells of samples)",
-          "properties": {
-            "ratio": {
-              "type": "integer",
-              "minimum": 2,
-              "default": 2,
-              "description": "the integer ratio between two neighbouring levels, measured on frequency (a power of two: the stored ladders are dyadic, so the cells nest)"
-            },
-            "on": {
-              "type": "string",
-              "description": "what the ratio is measured on",
-              "oneOf": [
-                {
-                  "const": "frequency",
-                  "description": "the frequency a level stands for: a ratio r has cells r times as long"
-                }
-              ],
-              "default": "frequency"
-            }
-          },
-          "required": [
-            "ratio",
-            "on"
-          ],
-          "additionalProperties": false
+        "ratio": {
+          "type": "integer",
+          "minimum": 2,
+          "default": 2,
+          "description": "dyadic: the ratio of cell counts between neighbouring levels, a power of two (2: every level of the tree, the starting mode; 4: every second)"
+        },
+        "grid_cell_vertices": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "uniform: the grid cells' size in vertices (0: not set)"
+        },
+        "grid_cell_samples": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "uniform: the grid cells' size in samples (0: not set)"
         }
       },
       "required": [
-        "space",
-        "time"
+        "kind",
+        "ratio",
+        "grid_cell_vertices",
+        "grid_cell_samples"
       ],
       "additionalProperties": false,
       "default": {
-        "space": {
-          "ratio": 2,
-          "on": "lambda"
-        },
-        "time": {
-          "ratio": 2,
-          "on": "frequency"
-        }
+        "kind": "dyadic",
+        "ratio": 2,
+        "grid_cell_vertices": 0,
+        "grid_cell_samples": 0
       }
     },
     "session_operation": {
@@ -734,6 +705,8 @@
             "address_finer",
             "address_move",
             "address_level",
+            "set_grid_mode",
+            "store_grid_tree",
             "seek",
             "set_rate",
             "play",
@@ -779,8 +752,8 @@
           "type": "string",
           "description": "this copy's identity (a UUIDv7)"
         },
-        "grid_type": {
-          "$ref": "#/$defs/grid_type"
+        "grid_mode": {
+          "$ref": "#/$defs/grid_mode"
         },
         "subjects": {
           "type": "array",
@@ -1006,7 +979,7 @@
       },
       "required": [
         "origin",
-        "grid_type",
+        "grid_mode",
         "subjects",
         "objects",
         "made",

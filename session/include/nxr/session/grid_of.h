@@ -1,8 +1,8 @@
 // nxr::session — THE GRID OF A STORED MANIFOLD (nxr/grid/grid.h) from the classes' instance: computed from its metadata (a line's count, spacing and origin;
 // a product's factors) and, for a surface, from its positions and faces (the cheap lambda_max pass and the ladder), cached while the instance is held,
-// never stored. A field's grid is its manifold's.
+// the tree of a surface stored once (store_tree) and checked on every load. A field's grid is its manifold's.
 //
-//   auto g = nxr::session::grid_of(subject->manifold("sensors x time"), {}, Through{subject->manifold("sensor surface"), vertex_channel});
+//   auto g = nxr::session::grid_of(subject->manifold("sensors x time"), Through{subject->manifold("sensor surface"), vertex_channel});
 //   g.product->time().cells(15);                         // a chunk of 2^15 samples is a cell of the time line's level 15
 //
 // What each kind gives: a closed-form line a LineGrid; a surface a SurfaceGrid; points a PointGrid when there is one, else a ChannelGrid THROUGH the
@@ -26,7 +26,20 @@ struct Through {
   std::vector<std::int64_t> vertex_channel;
 };
 
-/** the grid of a stored manifold under a grid type (cached by id and type while the instance is held: asking again gives the same grid objects) */
-grid::Grid grid_of(const std::shared_ptr<io::classes::Manifold>& manifold, const grid::GridType& type = {}, const std::optional<Through>& through = std::nullopt);
+/** THE STORED TREE of a surface (the rule: stored order is canonical; the tree is stored ONCE a manifold, when something stored per grid cell first needs
+ *  it, or when asked): two selections of the surface, made through `add selection`, element order "stored":
+ *    `<surface> grid tree`   a partition: each vertex's finest tree code (h 2^depth + t); its producer `grid_tree` {method, version, depth, slots,
+ *                            pieces [[first position, positions] ...], order}: the cells of level l are code >> (depth - l), their positions the runs of
+ *                            the order (the cells' starts are that closed form, not stored)
+ *    `<surface> grid order`  an indices selection: the vertices in grid order (`order`)
+ *  A grid is made from the stored tree when there is one: under the same method version the tree is also recomputed and must equal it (codes and order),
+ *  else refused with the reason, so a change of the method never reinterprets a stored cell number silently; under another version the stored tree is used.
+ *  store_tree finds it or stores it and returns its id; results stored per grid cell record that id and the grid's mode (Session::cell_record). */
+std::string store_tree(const std::shared_ptr<io::classes::Manifold>& surface);
+std::string tree_name(const std::string& surface);
+std::string order_name(const std::string& surface);
+
+/** the grid of a stored manifold, every mode's levels and its order (cached by id while the instance is held: asking again gives the same grid objects) */
+grid::Grid grid_of(const std::shared_ptr<io::classes::Manifold>& manifold, const std::optional<Through>& through = std::nullopt);
 
 }  // namespace nxr::session

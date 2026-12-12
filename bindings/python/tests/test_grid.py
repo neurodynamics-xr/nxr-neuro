@@ -1,5 +1,5 @@
 """The grid of a manifold through the binding (session/include/nxr/grid/grid.h): `Manifold.grid()` on a synthetic dataset (a sphere, its channels, a
-line, their products), the grid type, the degenerate cases. The numbers themselves are the C++ tests' (test_grid, test_session)."""
+line, their products), the modes, the order and the boundary (Manifold.to_grid / from_grid), the degenerate cases. The numbers themselves are the C++ tests' (test_grid, test_session)."""
 
 import numpy as np
 import pytest
@@ -68,9 +68,82 @@ def test_manifold_grid(demo):
     channels = s.manifold("channels x clock").grid(through=(helmet, np.arange(len(P))))
     assert isinstance(channels.space, nn.ChannelGrid) and channels.space.channels == len(P)
     assert np.array_equal(channels.space.channels_of(2, cell.space_cell), sphere.members(2, cell.space_cell))
-    coarse = clock.grid(grid_type=nn.GridType(time_ratio=4))
-    assert coarse.levels == [0, 2, 4, 6, 8, 10]
+    assert clock.grid().levels_in(nn.GridMode(ratio=4)) == [0, 2, 4, 6, 8, 10]
     with pytest.raises(ValueError, match="power of two"):
-        nn.GridType(space_ratio=3)
+        nn.GridMode(ratio=3)
     no_time = nn.ProductGrid(sphere, nn.PointGrid("no time"))
     assert no_time.cells(4, 0) == sphere.cells(4)
+
+
+def test_order_and_boundary(demo):
+    """every cell of every level a contiguous range of positions; fields, selections, faces and an operator to grid order and back; a write refuses grid order"""
+    import scipy.sparse as sp
+    ds, P, F = demo
+    s = nn.open_dataset(ds).subject("S1")
+    helmet = s.manifold("helmet")
+    g = helmet.grid()
+    order, rank = g.order.order, g.order.rank
+    assert sorted(order.tolist()) == list(range(len(P))) and np.array_equal(order[rank], np.arange(len(P)))
+    for k in g.levels:
+        cells = g.cell_of(k)[order]                                     # each position's cell, in grid order
+        for c in np.unique(cells):
+            where = np.flatnonzero(cells == c)
+            assert where[-1] - where[0] + 1 == len(where) and g.range(k, int(c)) == (where[0], where[-1] + 1)
+            assert g.grid_cell_at(k, int(where[0])) == c
+    x = helmet.to_grid(P)
+    assert isinstance(x, nn.InGridOrder) and np.array_equal(x.values, P[order]) and np.array_equal(helmet.from_grid(x), P)
+    z = (np.arange(len(P)) * (1 + 1j)).astype(np.complex64)
+    assert helmet.to_grid(z).values.dtype == np.complex64 and np.array_equal(helmet.from_grid(helmet.to_grid(z)), z)
+    t = np.random.default_rng(0).standard_normal((3, len(P))).astype(np.float32)   # elements on axis 1
+    assert np.array_equal(helmet.to_grid(t, axis=1).values, t[:, order]) and np.array_equal(helmet.from_grid(helmet.to_grid(t, axis=1)), t)
+    sel = helmet.to_grid([5, 1, 9], what="selection")
+    assert list(sel.values) == sorted(rank[[5, 1, 9]]) and list(helmet.from_grid(sel)) == [1, 5, 9]
+    faces = helmet.to_grid(F, what="indices")
+    assert np.array_equal(faces.values, rank[F]) and np.array_equal(helmet.from_grid(faces), F)
+    # an operator: P A P^T; applied then reordered equals reordered then applied
+    rows, cols = np.r_[F[:, 0], F[:, 1], F[:, 2]], np.r_[F[:, 1], F[:, 2], F[:, 0]]
+    A = sp.csc_matrix((np.ones(len(rows)), (rows, cols)), shape=(len(P), len(P)))
+    A = A + A.T + sp.identity(len(P))
+    Ag = helmet.to_grid(A, what="operator")
+    assert np.allclose(Ag.values @ x.values, (A @ P)[order]) and abs(helmet.from_grid(Ag) - A).max() == 0
+    # the two index spaces never mix silently
+    with pytest.raises(TypeError, match="from_grid"):
+        np.asarray(x)
+    with pytest.raises(TypeError, match="InGridOrder"):
+        helmet.from_grid(P)
+    with pytest.raises(ValueError, match="grid order of manifold"):
+        s.manifold("clock").from_grid(x)
+    # a write refuses an array in grid order: it must be brought back first
+    with pytest.raises(TypeError, match="from_grid"):
+        nn.add.field(dataset=ds, subject="S1", name="in grid order", manifold="helmet", values=x)
+    assert "in grid order" not in [r["name"] for r in nn.list.fields(dataset=ds, subject="S1")["rows"]]
+    positions, corners = helmet.in_grid_order()
+    assert np.array_equal(positions.values, P[order]) and np.array_equal(corners.values, rank[F])
+    # a line is its own order; channels take their surface's
+    assert s.manifold("clock").grid().order.identity
+    ch = s.manifold("channels x clock").grid(through=(helmet, np.arange(len(P))[::-1].copy()))
+    assert np.array_equal(ch.space.channel_order.order, (len(P) - 1 - order))
+
+
+def test_modes_and_operations(demo):
+    ds, P, F = demo
+    s = nn.open_dataset(ds).subject("S1")
+    g, line = s.manifold("helmet").grid(), s.manifold("clock").grid()
+    four, uniform = nn.GridMode(ratio=4), nn.GridMode("uniform", grid_cell_vertices=10, grid_cell_samples=100)
+    assert g.levels_in(four)[-1] == g.depth and len(g.levels_in(four)) == g.depth // 2 + 1
+    assert line.levels_in(uniform) == [7] and len(g.levels_in(uniform)) == 1
+    assert line.parent(3, 5) == (4, 2) and line.children(3, 5)[0] == 2 and list(line.children(3, 5)[1]) == [10, 11] and line.parent(10, 0) is None
+    assert line.level_for(60.0) == 3 and line.level_for(60.0, four) == 4
+    assert g.level_for(g.scale(2)) == 2 and g.lambda_max == pytest.approx(4 * np.pi * len(P) / g.area)
+    session = nn.Session()
+    session.open_subject(ds, "S1")
+    session.set_address(s.manifold("helmet x clock"), vertex=0, space_level=3, time_level=9)
+    assert session.set_grid_mode("dyadic", ratio=4)["result"] == "applied" and session.state["grid_mode"]["ratio"] == 4 and session.grid_mode == four
+    assert session.state["address"]["time_level"] == 8
+    assert session.set_grid_mode("dyadic", ratio=3)["result"].startswith("refused") and session.grid_mode == four
+    # the tree, stored when asked, is what a result per grid unit records, and another session reads it back
+    assert session.store_grid_tree(s.manifold("helmet"))["result"] == "applied"
+    tree = nn.open_dataset(ds).subject("S1").selection("helmet grid tree")
+    assert session.cell_record(s.manifold("helmet x clock")) == {"grid_tree": tree.id, "grid_mode": {"kind": "dyadic", "ratio": 4, "grid_cell_vertices": 0, "grid_cell_samples": 0}}
+    again = nn.open_dataset(ds).subject("S1").manifold("helmet").grid()
+    assert np.array_equal(again.order.order, g.order.order)

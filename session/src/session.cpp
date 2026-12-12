@@ -58,8 +58,8 @@ Json Operation::to_json() const {
   return Json{{"sequence", sequence}, {"origin", origin}, {"name", name}, {"arguments", arguments}, {"arrays", arrays}, {"result", result}};
 }
 
-Session::Session(std::string origin, grid::GridType grid_type) : origin_(origin.empty() ? io::uuid7() : std::move(origin)), grid_type_(std::move(grid_type)) {
-  g::check(grid_type_);
+Session::Session(std::string origin, grid::GridMode grid_mode) : origin_(origin.empty() ? io::uuid7() : std::move(origin)), grid_mode_(std::move(grid_mode)) {
+  g::check(grid_mode_);
 }
 
 Operation Session::propose(std::string name, Json arguments) const {
@@ -140,10 +140,25 @@ std::shared_ptr<cl::Manifold> Session::manifold(const std::string& id, const Sta
 
 std::shared_ptr<const g::ProductGrid> Session::joint(const std::string& manifold_id, const State& s) {
   if (const auto it = grids_.find(manifold_id); it != grids_.end()) return it->second;
-  return grids_[manifold_id] = grid_of(manifold(manifold_id, s), grid_type_).joint();
+  return grids_[manifold_id] = grid_of(manifold(manifold_id, s)).joint();
 }
 std::shared_ptr<const g::ProductGrid> Session::grid(const std::string& manifold_id, const std::optional<Through>& through) {
-  return grids_[manifold_id] = grid_of(manifold(manifold_id, state_), grid_type_, through).joint();
+  return grids_[manifold_id] = grid_of(manifold(manifold_id, state_), through).joint();
+}
+Json Session::cell_record(const std::string& manifold_id) {
+  const auto j = joint(manifold_id, state_);
+  const auto surface = std::dynamic_pointer_cast<const g::SurfaceGrid>(j->spacePtr());
+  const auto channels = std::dynamic_pointer_cast<const g::ChannelGrid>(j->spacePtr());
+  Json tree;
+  if (surface || channels) {
+    const std::string name = surface ? surface->name() : channels->surface().name();
+    std::shared_ptr<cl::Manifold> m;
+    for (const auto& o : state_.subjects) if ((m = o.subject->manifold(name))) break;
+    if (!m) throw std::invalid_argument("the surface '" + name + "' is in no subject open");
+    io::task::HandleScope use(writer_);
+    tree = store_tree(m);
+  }
+  return Json{{"grid_tree", tree}, {"grid_mode", Json{{"kind", grid_mode_.kind}, {"ratio", grid_mode_.ratio}, {"grid_cell_vertices", grid_mode_.grid_cell_vertices}, {"grid_cell_samples", grid_mode_.grid_cell_samples}}}};
 }
 g::JointCell Session::cell() const {
   if (!state_.address) throw std::invalid_argument("no address yet");
@@ -274,9 +289,10 @@ bool Session::dispatch(const Operation& op, State& s) {
     const auto j = joint(mid, s);
     const g::FactorGrid &space = j->space(), &time = j->time();
     const Address* prev = s.address ? &*s.address : nullptr;
-    const int sl = static_cast<int>(whole_of(a, "space_level").value_or(prev ? prev->space_level : space.levels()[space.levels().size() / 2]));
-    const int tl = static_cast<int>(whole_of(a, "time_level").value_or(prev ? prev->time_level : time.levels()[time.levels().size() > 5 ? time.levels().size() - 5 : 0]));
-    if (!space.has(sl) || !time.has(tl)) throw Refused("levels (" + std::to_string(sl) + ", " + std::to_string(tl) + ") outside the grid");
+    const auto sls = space.levels(grid_mode_), tls = time.levels(grid_mode_);
+    const int sl = static_cast<int>(whole_of(a, "space_level").value_or(prev && space.has(prev->space_level, grid_mode_) ? prev->space_level : sls[sls.size() / 2]));
+    const int tl = static_cast<int>(whole_of(a, "time_level").value_or(prev && time.has(prev->time_level, grid_mode_) ? prev->time_level : tls[tls.size() > 5 ? tls.size() - 5 : 0]));
+    if (!space.has(sl, grid_mode_) || !time.has(tl, grid_mode_)) throw Refused("levels (" + std::to_string(sl) + ", " + std::to_string(tl) + ") outside the grid");
     const std::int64_t vertex = whole_of(a, "vertex").value_or(prev ? prev->vertex : 0);
     if (vertex < 0 || vertex >= space.elements()) throw Refused("vertex " + std::to_string(vertex) + " is not one of the " + std::to_string(space.elements()));
     const std::int64_t cell = space.cellOf(sl, vertex);
@@ -298,7 +314,7 @@ bool Session::dispatch(const Operation& op, State& s) {
     std::int64_t& cell = sp ? ad.space_cell : ad.time_cell;
     const std::int64_t anchor = sp ? ad.vertex : std::clamp<std::int64_t>(ad.sample, 0, f.elements() - 1);
     if (n == "address_coarser" || n == "address_finer") {
-      const auto to = n == "address_coarser" ? f.coarser(level) : f.finer(level);
+      const auto to = n == "address_coarser" ? f.coarser(level, grid_mode_) : f.finer(level, grid_mode_);
       if (!to) throw Refused("the " + part + " part is at the " + (n == "address_coarser" ? "coarsest" : "finest") + " level");
       level = *to;
       cell = f.cellOf(level, anchor);   // the cell that holds the anchor: the parent, or the child holding it
@@ -306,7 +322,7 @@ bool Session::dispatch(const Operation& op, State& s) {
     }
     if (n == "address_level") {
       const auto to = whole_of(a, "level");
-      if (!to || !f.has(static_cast<int>(*to))) throw Refused("no " + part + " level " + (to ? std::to_string(*to) : std::string("given")));
+      if (!to || !f.has(static_cast<int>(*to), grid_mode_)) throw Refused("no " + part + " level " + (to ? std::to_string(*to) : std::string("given")));
       level = static_cast<int>(*to);
       cell = f.cellOf(level, anchor);
       return false;
@@ -323,6 +339,40 @@ bool Session::dispatch(const Operation& op, State& s) {
     } else {
       ad.sample = cell << level;
     }
+    return false;
+  }
+
+  // ── the grid's mode: switched at any time; the address keeps its anchors and moves to the nearest level of the new mode ──
+  if (n == "set_grid_mode") {
+    g::GridMode m;
+    m.kind = a.value("kind", std::string("dyadic"));
+    m.ratio = static_cast<int>(whole_of(a, "ratio").value_or(2));
+    m.grid_cell_vertices = whole_of(a, "grid_cell_vertices").value_or(0);
+    m.grid_cell_samples = whole_of(a, "grid_cell_samples").value_or(0);
+    try { g::check(m); } catch (const std::invalid_argument& e) { throw Refused(e.what()); }
+    if (s.address) {
+      Address ad = *s.address;
+      const auto j = joint(ad.manifold, s);
+      auto nearest = [&](const g::FactorGrid& f, int level) {
+        std::vector<int> l;
+        try { l = f.levels(m); } catch (const std::invalid_argument& e) { throw Refused(e.what()); }
+        return *std::min_element(l.begin(), l.end(), [&](int x, int y) { return std::abs(x - level) < std::abs(y - level); });
+      };
+      ad.space_level = nearest(j->space(), ad.space_level);
+      ad.space_cell = j->space().cellOf(ad.space_level, ad.vertex);
+      ad.time_level = nearest(j->time(), ad.time_level);
+      ad.time_cell = j->time().cellOf(ad.time_level, std::clamp<std::int64_t>(ad.sample, 0, j->time().elements() - 1));
+      s.address = ad;
+    }
+    grid_mode_ = m;   // applied with the state (dispatch runs on a copy; a refusal above leaves the mode as it was)
+    return false;
+  }
+
+  // ── the grid's tree, stored when asked (else when a result stored per cell first needs it: cell_record) ──
+  if (n == "store_grid_tree") {
+    const auto m = manifold(text_of(a, "manifold"), s);
+    io::task::HandleScope use(writer_);
+    store_tree(m);
     return false;
   }
 
@@ -386,7 +436,7 @@ Json Session::state_json() const {
   }
   auto span = [](const std::optional<std::pair<double, double>>& p) { return p ? Json::array({p->first, p->second}) : Json(); };
   return Json{{"origin", origin_},
-              {"grid_type", Json{{"space", Json{{"ratio", grid_type_.space_ratio}, {"on", grid_type_.space_on}}}, {"time", Json{{"ratio", grid_type_.time_ratio}, {"on", grid_type_.time_on}}}}},
+              {"grid_mode", Json{{"kind", grid_mode_.kind}, {"ratio", grid_mode_.ratio}, {"grid_cell_vertices", grid_mode_.grid_cell_vertices}, {"grid_cell_samples", grid_mode_.grid_cell_samples}}},
               {"subjects", subjects},
               {"objects", objects},
               {"made", s.made},

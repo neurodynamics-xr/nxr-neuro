@@ -8,6 +8,7 @@
 #include <string>
 #include <type_traits>
 
+#include "nxr/io/task/commands.h"
 #include "nxr/pipelines/face.h"
 
 namespace nxr::session {
@@ -25,9 +26,6 @@ std::mutex cache_mutex;
 std::map<std::string, Cached>& cache() {
   static std::map<std::string, Cached> c;
   return c;
-}
-std::string key_of(const cl::Manifold& m, const grid::GridType& t) {
-  return m.id() + "|" + std::to_string(t.space_ratio) + t.space_on + "|" + std::to_string(t.time_ratio) + t.time_on;
 }
 
 template <class T>
@@ -47,26 +45,77 @@ std::vector<T> values_of(const io::task::CommandArray& a, const char* what) {
   return out;
 }
 
-// a surface's positions and faces, read through the pipelines' face (`read manifold`)
-std::shared_ptr<const grid::SurfaceGrid> surface_grid(const cl::Manifold& m, const grid::GridType& t) {
+nxr::pipelines::face::ReadNodeRequest request_for(const cl::Manifold& m, const std::string& name) {
   nxr::pipelines::face::ReadNodeRequest rq;
   rq.dataset = m.holder()->dataset_instance()->folder().string();
   rq.subject = m.holder()->name();
-  rq.name = m.name();
-  const auto r = nxr::pipelines::face::read_manifold(rq);
+  rq.name = name;
+  return rq;
+}
+const io::task::CommandArray& array_named(const io::task::CommandResult& r, const char* name, const std::string& of) {
+  for (const auto& a : r.arrays) if (a.name == name) return a;
+  throw std::invalid_argument("'" + of + "' has no array " + name);
+}
+std::vector<std::int64_t> as_int64(const io::task::CommandArray& a) {
+  std::vector<std::int64_t> out;
+  if (a.dtype == "int64") { out.resize(a.bytes.size() / 8); std::memcpy(out.data(), a.bytes.data(), a.bytes.size()); }
+  else if (a.dtype == "int32") { std::vector<std::int32_t> v(a.bytes.size() / 4); std::memcpy(v.data(), a.bytes.data(), a.bytes.size()); out.assign(v.begin(), v.end()); }
+  else throw std::invalid_argument("an index array is " + a.dtype);
+  return out;
+}
+
+struct Found { std::string id; Json record; std::vector<std::int32_t> codes; std::vector<std::int64_t> order; };
+// the stored tree of a surface, when there is one
+std::optional<Found> find_tree(const cl::Manifold& m) {
+  std::shared_ptr<cl::Selection> t;
+  try { t = m.holder()->selection(tree_name(m.name())); } catch (const io::Error&) { return std::nullopt; }
+  if (!t || t->row().value("manifold_id", std::string()) != m.id()) return std::nullopt;
+  Found f;
+  f.id = t->id();
+  const Json params = t->property("params");
+  f.record = params.is_object() && params.contains("producer") ? params["producer"].value("grid_tree", Json()) : Json();
+  if (!f.record.is_object()) throw std::invalid_argument("'" + tree_name(m.name()) + "' is not a grid tree (no grid_tree record in its producer)");
+  for (const auto c : as_int64(array_named(nxr::pipelines::face::read_selection(request_for(m, tree_name(m.name()))), "codes", tree_name(m.name())))) f.codes.push_back(static_cast<std::int32_t>(c));
+  f.order = as_int64(array_named(nxr::pipelines::face::read_selection(request_for(m, order_name(m.name()))), "values", order_name(m.name())));
+  return f;
+}
+// refused when the grid's tree or order is not the stored one
+void check_tree(const grid::SurfaceGrid& g, const Found& f, const std::string& why) {
+  if (g.tree().codes != f.codes) throw std::invalid_argument("the grid tree of '" + g.name() + "' " + why + " differs from the stored one (" + f.id + "): its cell numbers would change; refused");
+  for (std::int64_t k = 0; k < g.order().count; ++k)
+    if (k >= static_cast<std::int64_t>(f.order.size()) || g.order().at(k) != f.order[static_cast<std::size_t>(k)])
+      throw std::invalid_argument("the grid order of '" + g.name() + "' " + why + " differs from the stored one (" + f.id + ") at position " + std::to_string(k) + "; refused");
+}
+
+// a surface's positions and faces, read through the pipelines' face (`read manifold`); the stored tree used and checked when there is one
+std::shared_ptr<const grid::SurfaceGrid> surface_grid(const cl::Manifold& m) {
+  const auto r = nxr::pipelines::face::read_manifold(request_for(m, m.name()));
   const io::task::CommandArray *pos = nullptr, *faces = nullptr;
   for (const auto& a : r.arrays) {
     if (a.name == "positions") pos = &a;
     if (a.name == "cells_2") faces = &a;
   }
   if (!pos || !faces) throw std::invalid_argument("'" + m.name() + "' has no positions and faces to grid");
-  return std::make_shared<const grid::SurfaceGrid>(values_of<double>(*pos, "positions"), values_of<std::int32_t>(*faces, "faces"), m.name(), t);
+  const auto P = values_of<double>(*pos, "positions");
+  const auto F = values_of<std::int32_t>(*faces, "faces");
+  const auto found = find_tree(m);
+  if (!found) return std::make_shared<const grid::SurfaceGrid>(P, F, m.name());
+  std::shared_ptr<const grid::SurfaceGrid> g;
+  if (found->record.value("version", 0) == grid::kTreeVersion) {   // the same method: recomputed, and it must be the stored one
+    g = std::make_shared<const grid::SurfaceGrid>(P, F, m.name());
+    check_tree(*g, *found, "recomputed (method version " + std::to_string(grid::kTreeVersion) + ")");
+  } else {                                                         // another version: the stored tree is the one the stored cells refer to
+    g = std::make_shared<const grid::SurfaceGrid>(P, F, m.name(), grid::Tree{found->codes, found->record.value("depth", 0), found->record.value("slots", std::int64_t(2))});
+    check_tree(*g, *found, "read from its stored codes");
+  }
+  g->noteStoredTree(found->id);
+  return g;
 }
 
-grid::Grid make(const std::shared_ptr<cl::Manifold>& m, const grid::GridType& t, const std::optional<Through>& through) {
+grid::Grid make(const std::shared_ptr<cl::Manifold>& m, const std::optional<Through>& through) {
   if (const auto made = m->made_by(); made && made->operation == "product") {
     if (made->of.size() != 2) throw std::invalid_argument("'" + m->name() + "' is a product of " + std::to_string(made->of.size()) + " factors: a grid is space x time");
-    auto a = grid_of(made->of[0], t, through).factor, b = grid_of(made->of[1], t, through).factor;
+    auto a = grid_of(made->of[0], through).factor, b = grid_of(made->of[1], through).factor;
     if (!a || !b) throw std::invalid_argument("'" + m->name() + "': a factor is itself a product");
     if (a->kind() == grid::FactorGrid::Kind::time && b->kind() != grid::FactorGrid::Kind::time) std::swap(a, b);   // space first
     if (a->kind() == grid::FactorGrid::Kind::time || b->kind() == grid::FactorGrid::Kind::space)
@@ -80,15 +129,15 @@ grid::Grid make(const std::shared_ptr<cl::Manifold>& m, const grid::GridType& t,
     if (!spacing.is_number() || !n.is_number_integer()) throw std::invalid_argument("'" + m->name() + "' is not an evenly spaced line: no grid by count and spacing");
     const Json origin = m->property("origin"), unit = m->property("unit");
     return grid::Grid{std::make_shared<const grid::LineGrid>(n.get<std::int64_t>(), spacing.get<double>(), origin.is_number() ? origin.get<double>() : 0.0,
-                                                             unit.is_string() ? unit.get<std::string>() : std::string(), m->name(), t),
+                                                             unit.is_string() ? unit.get<std::string>() : std::string(), m->name()),
                       nullptr};
   }
-  if (kind == "surface") return grid::Grid{surface_grid(*m, t), nullptr};
+  if (kind == "surface") return grid::Grid{surface_grid(*m), nullptr};
   if (kind == "points") {
     if (n.is_number_integer() && n.get<std::int64_t>() == 1) return grid::Grid{std::make_shared<const grid::PointGrid>(m->name()), nullptr};
     if (!through || !through->surface)
       throw std::invalid_argument("'" + m->name() + "' (points): points are gridded through a surface (through) unless they are one point");
-    const auto s = std::dynamic_pointer_cast<const grid::SurfaceGrid>(grid_of(through->surface, t).factor);
+    const auto s = std::dynamic_pointer_cast<const grid::SurfaceGrid>(grid_of(through->surface).factor);
     if (!s) throw std::invalid_argument("'" + through->surface->name() + "' is not a surface to grid '" + m->name() + "' through");
     return grid::Grid{std::make_shared<const grid::ChannelGrid>(s, through->vertex_channel, n.get<std::int64_t>(), m->name()), nullptr};
   }
@@ -97,16 +146,61 @@ grid::Grid make(const std::shared_ptr<cl::Manifold>& m, const grid::GridType& t,
 
 }  // namespace
 
-grid::Grid grid_of(const std::shared_ptr<cl::Manifold>& m, const grid::GridType& t, const std::optional<Through>& through) {
+std::string tree_name(const std::string& surface) { return surface + " grid tree"; }
+std::string order_name(const std::string& surface) { return surface + " grid order"; }
+
+std::string store_tree(const std::shared_ptr<cl::Manifold>& m) {
+  const auto g = std::dynamic_pointer_cast<const grid::SurfaceGrid>(grid_of(m).factor);
+  if (!g) throw std::invalid_argument("'" + (m ? m->name() : std::string()) + "' is not a surface: only a surface's tree is stored (a line is its own order)");
+  if (const auto id = g->storedTree(); !id.empty()) return id;
+  const auto t = g->tree();
+  Json pieces = Json::array();
+  for (const auto& [a, n] : g->pieces()) pieces.push_back(Json::array({a, n}));
+  const Json record{{"method", grid::kTreeMethod}, {"version", grid::kTreeVersion}, {"depth", t.depth}, {"slots", t.slots}, {"pieces", pieces}, {"order", order_name(m->name())}};
+  const std::string folder = m->holder()->dataset_instance()->folder().string();
+  auto bytes_of = [](const auto& v) {
+    std::vector<std::uint8_t> b(v.size() * sizeof(std::int32_t));
+    for (std::size_t i = 0; i < v.size(); ++i) { const auto x = static_cast<std::int32_t>(v[i]); std::memcpy(b.data() + 4 * i, &x, 4); }
+    return b;
+  };
+  std::vector<std::int64_t> order(static_cast<std::size_t>(g->order().count));
+  for (std::int64_t k = 0; k < g->order().count; ++k) order[static_cast<std::size_t>(k)] = g->order().at(k);
+  io::task::AddSelectionRequest ord;
+  ord.dataset = folder;
+  ord.subject = m->holder()->name();
+  ord.name = order_name(m->name());
+  ord.manifold = m->id();
+  ord.type = "indices";
+  ord.indices = io::task::ArrayInput::memory("order.npy", "int32", {static_cast<std::int64_t>(order.size())}, bytes_of(order));
+  ord.description = "the vertices of " + m->name() + " in its grid's order (position k holds vertex order[k])";
+  ord.producer = Json{{"grid_tree_order", Json{{"method", grid::kTreeMethod}, {"version", grid::kTreeVersion}}}, {"element_order", "stored"}}.dump();
+  ord.created_by = "nxr-neuro grid";
+  io::task::add_selection(ord);
+  io::task::AddSelectionRequest tree;
+  tree.dataset = folder;
+  tree.subject = m->holder()->name();
+  tree.name = tree_name(m->name());
+  tree.manifold = m->id();
+  tree.type = "partition";
+  tree.members = io::task::ArrayInput::memory("codes.npy", "int32", {static_cast<std::int64_t>(t.codes.size())}, bytes_of(t.codes));
+  tree.description = "the grid tree of " + m->name() + ": each vertex's finest tree code; level l's cell is code >> (depth - l)";
+  tree.producer = Json{{"grid_tree", record}, {"element_order", "stored"}}.dump();
+  tree.created_by = "nxr-neuro grid";
+  io::task::add_selection(tree);
+  const auto stored = m->holder()->selection(tree_name(m->name()));
+  g->noteStoredTree(stored->id());
+  return stored->id();
+}
+
+grid::Grid grid_of(const std::shared_ptr<cl::Manifold>& m, const std::optional<Through>& through) {
   if (!m) throw std::invalid_argument("grid_of: no manifold");
-  grid::check(t);
-  const std::string key = key_of(*m, t);
+  const std::string key = m->id();
   {
     std::lock_guard<std::mutex> lock(cache_mutex);
     for (auto it = cache().begin(); it != cache().end();) it = it->second.of.expired() ? cache().erase(it) : std::next(it);   // the grids of instances let go of
     if (const auto it = cache().find(key); it != cache().end() && it->second.of.lock() == m) return it->second.grid;
   }
-  grid::Grid g = make(m, t, through);   // outside the lock: a surface's pass takes time, and a product asks for its factors
+  grid::Grid g = make(m, through);   // outside the lock: a surface's pass takes time, and a product asks for its factors
   std::lock_guard<std::mutex> lock(cache_mutex);
   cache()[key] = Cached{m, g};
   return g;

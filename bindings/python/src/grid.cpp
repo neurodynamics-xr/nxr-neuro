@@ -1,6 +1,9 @@
-// nxr_neuro._core, THE GRID OF A MANIFOLD (session/include/nxr/grid/grid.h, nxr/session/grid_of.h): the grid type, each factor's grid, the product's, and
-// `Manifold.grid()`. A face: arguments and results converted, the library called, no maths.
+// nxr_neuro._core, THE GRID OF A MANIFOLD (session/include/nxr/grid/grid.h, nxr/session/grid_of.h): the grid's mode, its order, each factor's grid, the
+// product's, and `Manifold.grid()`. A face: arguments and results converted, the library called, no maths (the package's nxr_neuro/grid.py makes the
+// boundary, Manifold.to_grid / from_grid, from these).
 #include <nanobind/eigen/dense.h>
+#include <nanobind/eigen/sparse.h>
+#include <nanobind/stl/complex.h>
 #include <nanobind/nanobind.h>
 #include <nanobind/stl/map.h>
 #include <nanobind/stl/optional.h>
@@ -25,6 +28,14 @@ namespace {
 namespace g = nxr::grid;
 namespace cl = nxr::io::classes;
 using Ints = Eigen::Matrix<std::int64_t, Eigen::Dynamic, 1>;
+template <class Scalar> using Rows = Eigen::Matrix<Scalar, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
+
+// a field's rows to grid order and back, for each number type a field holds (the precision follows the input)
+template <class Scalar>
+void bind_rows(nb::class_<g::Order>& c) {
+  c.def("rows_to_grid", [](const g::Order& o, const Rows<Scalar>& x) { return g::toGrid(o, x).values; }, "rows"_a);
+  c.def("rows_to_stored", [](const g::Order& o, const Rows<Scalar>& x) { return g::toStored(o, g::InGridOrder<Rows<Scalar>>{x}); }, "rows"_a);
+}
 
 template <class T> std::shared_ptr<T> mut(const std::shared_ptr<const T>& p) { return std::const_pointer_cast<T>(p); }
 Ints ints(const std::vector<std::int64_t>& v) { return Eigen::Map<const Ints>(v.data(), static_cast<Eigen::Index>(v.size())); }
@@ -52,35 +63,64 @@ nb::object cell_of(const g::FactorGrid& f, int k, std::optional<std::int64_t> el
 }  // namespace
 
 void bind_grid(nb::module_& m) {
-  nb::class_<g::GridType>(m, "GridType", "The grid type, a global option: the integer ratio between levels and what it is measured on (space: lambda or sqrt_lambda; time: frequency).")
-      .def(nb::init<>())
-      .def("__init__", [](g::GridType* t, int space_ratio, const std::string& space_on, int time_ratio, const std::string& time_on) {
-             new (t) g::GridType{space_ratio, space_on, time_ratio, time_on};
+  nb::class_<g::GridMode>(m, "GridMode", "The grid's mode: which levels of the manifold's one tree are its grid's levels (dyadic with a ratio, 2 the starting mode and 4; "
+                                          "uniform with a grid cell size in vertices or samples). Switched at any time (Session.set_grid_mode); one order serves every mode.")
+      .def("__init__", [](g::GridMode* t, const std::string& kind, int ratio, std::int64_t grid_cell_vertices, std::int64_t grid_cell_samples) {
+             new (t) g::GridMode{kind, ratio, grid_cell_vertices, grid_cell_samples};
              g::check(*t);
-           }, "space_ratio"_a = 2, "space_on"_a = "lambda", "time_ratio"_a = 2, "time_on"_a = "frequency")
-      .def_ro("space_ratio", &g::GridType::space_ratio)
-      .def_ro("space_on", &g::GridType::space_on)
-      .def_ro("time_ratio", &g::GridType::time_ratio)
-      .def_ro("time_on", &g::GridType::time_on)
-      .def("__eq__", [](const g::GridType& a, const g::GridType& b) { return a == b; })
-      .def("__repr__", [](const g::GridType& t) {
-        return "GridType(space_ratio=" + std::to_string(t.space_ratio) + ", space_on='" + t.space_on + "', time_ratio=" + std::to_string(t.time_ratio) + ", time_on='" + t.time_on + "')";
+           }, "kind"_a = "dyadic", "ratio"_a = 2, "grid_cell_vertices"_a = 0, "grid_cell_samples"_a = 0)
+      .def_ro("kind", &g::GridMode::kind)
+      .def_ro("ratio", &g::GridMode::ratio)
+      .def_ro("grid_cell_vertices", &g::GridMode::grid_cell_vertices)
+      .def_ro("grid_cell_samples", &g::GridMode::grid_cell_samples)
+      .def("__eq__", [](const g::GridMode& a, const g::GridMode& b) { return a == b; })
+      .def("__repr__", [](const g::GridMode& t) {
+        return "GridMode(kind='" + t.kind + "', ratio=" + std::to_string(t.ratio) + ", grid_cell_vertices=" + std::to_string(t.grid_cell_vertices) + ", grid_cell_samples=" + std::to_string(t.grid_cell_samples) + ")";
       });
 
-  nb::class_<g::FactorGrid>(m, "FactorGrid", "One factor's grid: its levels (each nxr-neuro's `Level`), cells and navigation.")
+  auto order = nb::class_<g::Order>(m, "GridOrder", "A permutation of a manifold's elements into its grid's order: `order[k]` the stored element at position k, `rank` its inverse "
+                                                    "(a line: the identity). Computed from the grid's tree, held while the grid is; the tree is stored once a surface when a result per grid cell needs it.")
+      .def_ro("count", &g::Order::count)
+      .def_prop_ro("identity", &g::Order::identity)
+      .def_prop_ro("order", [](const g::Order& o) { Ints out(o.count); for (std::int64_t k = 0; k < o.count; ++k) out[k] = o.at(k); return out; })
+      .def_prop_ro("rank", [](const g::Order& o) { Ints out(o.count); for (std::int64_t v = 0; v < o.count; ++v) out[v] = o.rankOf(v); return out; })
+      .def("operator_to_grid", [](const g::Order& o, const Eigen::SparseMatrix<double>& A) { return g::toGrid(o, A).values; }, "operator"_a, "P A P^T ([n x n]), A P^T or P A (one side on the elements)")
+      .def("operator_to_stored", [](const g::Order& o, const Eigen::SparseMatrix<double>& A) { return g::toStored(o, g::InGridOrder<Eigen::SparseMatrix<double>>{A}); }, "operator"_a)
+      .def("indices_to_grid", [](const g::Order& o, const std::vector<std::int64_t>& x, bool sorted) { return ints(g::toGrid(o, x, sorted).values); }, "elements"_a, "sorted"_a)
+      .def("indices_to_stored", [](const g::Order& o, const std::vector<std::int64_t>& x, bool sorted) { return ints(g::toStored(o, g::InGridOrder<std::vector<std::int64_t>>{x}, sorted)); },
+           "positions"_a, "sorted"_a);
+  bind_rows<double>(order);
+  bind_rows<float>(order);
+  bind_rows<std::complex<double>>(order);
+  bind_rows<std::complex<float>>(order);
+
+  using Mode = const g::GridMode&;
+  nb::class_<g::FactorGrid>(m, "FactorGrid", "One factor's grid: every level of its tree (each nxr-neuro's `Level`), its order, cells and navigation; a mode picks the levels.")
       .def_prop_ro("kind", [](const g::FactorGrid& f) { return kind_name(f.kind()); })
       .def_prop_ro("name", &g::FactorGrid::name)
-      .def_prop_ro("levels", &g::FactorGrid::levels)
+      .def_prop_ro("levels", [](const g::FactorGrid& f) { return f.levels(); }, "every level of the tree (the dyadic mode, ratio 2)")
+      .def("levels_in", &g::FactorGrid::levels, "mode"_a, "the levels of a mode")
+      .def("has", &g::FactorGrid::has, "k"_a, "mode"_a = g::GridMode{})
       .def_prop_ro("elements", &g::FactorGrid::elements)
       .def("level", &g::FactorGrid::level, "k"_a, nb::rv_policy::reference_internal)
       .def("cells", &g::FactorGrid::cells, "k"_a, "the level's codes (a surface level counts its empty slots too)")
-      .def("cell_of", &cell_of, "k"_a, "element"_a = nb::none(), "one element's cell at level k, or (no element) every element's")
-      .def("coarser", &g::FactorGrid::coarser, "k"_a)
-      .def("finer", &g::FactorGrid::finer, "k"_a);
+      .def("cell_of", &cell_of, "k"_a, "element"_a = nb::none(), "one STORED element's cell at level k, or (no element) every element's")
+      .def("coarser", &g::FactorGrid::coarser, "k"_a, "mode"_a = g::GridMode{})
+      .def("finer", &g::FactorGrid::finer, "k"_a, "mode"_a = g::GridMode{})
+      .def_prop_ro("order", &g::FactorGrid::order, nb::rv_policy::reference_internal, "the elements' grid order (GridOrder)")
+      .def("grid_cell_at", &g::FactorGrid::gridCellAt, "k"_a, "position"_a, "the grid cell at level k of the element at a POSITION of the grid's order")
+      .def("range", &g::FactorGrid::range, "k"_a, "cell"_a, "a grid cell's positions [begin, end): one contiguous range")
+      .def("parent", &g::FactorGrid::parent, "k"_a, "cell"_a, "mode"_a = g::GridMode{}, "(level, grid cell) holding it at the mode's next coarser level, or None")
+      .def("children", [](const g::FactorGrid& f, int k, std::int64_t c, Mode mode) {
+             const auto ch = f.children(k, c, mode);
+             return nb::make_tuple(ch.level, ints(ch.codes));
+           }, "k"_a, "cell"_a, "mode"_a = g::GridMode{}, "(level, grid cells) it holds at the mode's next finer level (empty ones left out)")
+      .def("neighbours", [](const g::FactorGrid& f, int k, std::int64_t c) { return ints(f.neighbours(k, c)); }, "k"_a, "cell"_a)
+      .def("scale", &g::FactorGrid::scale, "k"_a, "the scale level k stands for: a frequency (Hz), or the top eigenvalue of its band")
+      .def("level_for", &g::FactorGrid::levelFor, "scale"_a, "mode"_a = g::GridMode{}, "the mode's level whose scale is nearest (log axis)");
 
   nb::class_<g::LineGrid, g::FactorGrid>(m, "LineGrid", "A line's grid: level k holds cells of 2^k samples; level 0 the samples, the coarsest one cell.")
-      .def(nb::init<std::int64_t, double, double, std::string, std::string, const g::GridType&>(), "count"_a, "spacing"_a, "origin"_a = 0.0, "unit"_a = "s", "name"_a = "time",
-           "grid_type"_a = g::GridType{})
+      .def(nb::init<std::int64_t, double, double, std::string, std::string>(), "count"_a, "spacing"_a, "origin"_a = 0.0, "unit"_a = "s", "name"_a = "time")
       .def_prop_ro("count", &g::LineGrid::count)
       .def_prop_ro("spacing", &g::LineGrid::spacing)
       .def_prop_ro("origin", &g::LineGrid::origin)
@@ -90,21 +130,22 @@ void bind_grid(nb::module_& m) {
       .def_prop_ro("nyquist", &g::LineGrid::nyquist)
       .def_prop_ro("lambda_max", &g::LineGrid::lambdaMax)
       .def("frequency", &g::LineGrid::frequency, "k"_a)
-      .def("band", &g::LineGrid::band, "k"_a)
+      .def("band", &g::LineGrid::band, "k"_a, "mode"_a = g::GridMode{})
       .def("span", &g::LineGrid::span, "k"_a, "cell"_a)
       .def("seconds", &g::LineGrid::seconds, "k"_a, "cell"_a)
-      .def("chunk_level", &g::LineGrid::chunkLevel, "samples"_a);
+      .def("chunk_level", &g::LineGrid::chunkLevel, "samples"_a, "mode"_a = g::GridMode{});
 
-  nb::class_<g::SurfaceGrid, g::FactorGrid>(m, "SurfaceGrid", "A surface's grid: the ladder's tiles, lambda_max by power iteration beside Weyl's 4 pi N / A, bands by Weyl over the occupied tiles.")
+  nb::class_<g::SurfaceGrid, g::FactorGrid>(m, "SurfaceGrid", "A surface's grid: the levels of its tree and the order its walk gives, lambda_max Weyl's 4 pi N / A (the power iteration's "
+                                                             "kept apart), bands by Weyl over each level's occupied grid cells.")
       .def("__init__", [](g::SurfaceGrid* s, const Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>& positions, const Eigen::Matrix<std::int32_t, Eigen::Dynamic, 3, Eigen::RowMajor>& faces,
-                          const std::string& name, const g::GridType& type) {
-             new (s) g::SurfaceGrid(std::vector<double>(positions.data(), positions.data() + positions.size()), std::vector<std::int32_t>(faces.data(), faces.data() + faces.size()), name, type);
-           }, "positions"_a, "faces"_a, "name"_a = "surface", "grid_type"_a = g::GridType{})
+                          const std::string& name) {
+             new (s) g::SurfaceGrid(std::vector<double>(positions.data(), positions.data() + positions.size()), std::vector<std::int32_t>(faces.data(), faces.data() + faces.size()), name);
+           }, "positions"_a, "faces"_a, "name"_a = "surface")
       .def_prop_ro("count", &g::SurfaceGrid::elements)
       .def_prop_ro("area", &g::SurfaceGrid::area)
       .def_prop_ro("spacing", &g::SurfaceGrid::spacing)
       .def_prop_ro("lambda_max", &g::SurfaceGrid::lambdaMax)
-      .def_prop_ro("lambda_max_weyl", &g::SurfaceGrid::lambdaMaxWeyl)
+      .def_prop_ro("lambda_max_power_iteration", &g::SurfaceGrid::lambdaMaxPowerIteration)
       .def_prop_ro("weyl_levels", &g::SurfaceGrid::weylLevels)
       .def_prop_ro("depth", &g::SurfaceGrid::depth)
       .def_prop_ro("star0", [](const g::SurfaceGrid& s) { return Eigen::VectorXd(s.star0()); })
@@ -114,7 +155,7 @@ void bind_grid(nb::module_& m) {
       .def_prop_ro("timings", &g::SurfaceGrid::timings)
       .def("diameter", &g::SurfaceGrid::diameter, "j"_a)
       .def("occupied", &g::SurfaceGrid::occupied, "j"_a, "the tiles holding a vertex")
-      .def("band", &g::SurfaceGrid::band, "j"_a)
+      .def("band", &g::SurfaceGrid::band, "j"_a, "mode"_a = g::GridMode{})
       .def("members", [](const g::SurfaceGrid& s, int j, std::int64_t c) { return ints(s.members(j, c)); }, "j"_a, "cell"_a)
       .def("centre", &g::SurfaceGrid::centre, "j"_a, "cell"_a);
 
@@ -122,6 +163,7 @@ void bind_grid(nb::module_& m) {
       .def_prop_ro("surface", [](const g::ChannelGrid& c) { return mut(c.surfacePtr()); })
       .def_prop_ro("channels", &g::ChannelGrid::channels)
       .def_prop_ro("vertex_channel", [](const g::ChannelGrid& c) { return ints(c.vertexChannel()); })
+      .def_prop_ro("channel_order", &g::ChannelGrid::channelOrder, nb::rv_policy::reference_internal, "the channels' grid order, through their surface")
       .def("channels_of", [](const g::ChannelGrid& c, int j, std::int64_t cell) { return ints(c.channelsOf(j, cell)); }, "j"_a, "cell"_a);
 
   nb::class_<g::PointGrid, g::FactorGrid>(m, "PointGrid", "One point: one level, one cell.").def(nb::init<std::string>(), "name"_a = "point");
@@ -152,16 +194,16 @@ void bind_grid(nb::module_& m) {
 
   // Manifold.grid(): the grid of a stored manifold (cached while the instance is held)
   nb::type<cl::Manifold>().attr("grid") = nb::cpp_function(
-      [](std::shared_ptr<cl::Manifold> self, std::optional<std::pair<std::shared_ptr<cl::Manifold>, std::vector<std::int64_t>>> through, std::optional<g::GridType> type) {
+      [](std::shared_ptr<cl::Manifold> self, std::optional<std::pair<std::shared_ptr<cl::Manifold>, std::vector<std::int64_t>>> through) {
         // the instance as its subject holds it (a shared pointer made from a Python object is a new owner that ends with the call; the subject's is the one the cache follows)
         auto held = [](const std::shared_ptr<cl::Manifold>& m) { return m->holder()->manifold(m->id()); };
         std::optional<nxr::session::Through> t;
         if (through) t = nxr::session::Through{held(through->first), through->second};
-        return grid_out(nxr::session::grid_of(held(self), type.value_or(g::GridType{}), t));
+        return grid_out(nxr::session::grid_of(held(self), t));
       },
-      nb::is_method(), "through"_a = nb::none(), "grid_type"_a = nb::none(),
-      "The manifold's grid, computed from its count and spacing (never stored; cached while the instance is held): a LineGrid, SurfaceGrid, PointGrid, "
-      "a ChannelGrid for points gridded `through=(surface, vertex_channel)`, or the ProductGrid of a product's factors.");
+      nb::is_method(), "through"_a = nb::none(),
+      "The manifold's grid, computed from its count and spacing (cached while the instance is held; a surface's stored tree read and checked when there is one), every mode's levels and its order: a "
+      "LineGrid, SurfaceGrid, PointGrid, a ChannelGrid for points gridded `through=(surface, vertex_channel)`, or the ProductGrid of a product's factors.");
 }
 
 }  // namespace nxrpy

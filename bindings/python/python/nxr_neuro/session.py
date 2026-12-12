@@ -6,6 +6,7 @@ proposed and applied (`apply(propose(name, arguments))`); it returns the operati
     s.open_subject(dataset, "sub-01")
     a = s.make_selection(cortex, cells, name="front")          # cortex: a Manifold (or its id); the id is made now and kept when stored
     s.set_address(recording.manifold, vertex=10, space_level=3, time_level=8)
+    s.set_grid_mode("dyadic", ratio=4)                          # the grid's mode, switched at any time (not undoable; the address moves to the nearest level)
     s.coarser("space"); s.move("time", s.state["address"]["time_cell"] + 1); s.seek(150.0)
     s.store(a["arguments"]["id"]); s.undo()
 """
@@ -29,8 +30,8 @@ class Session:
     """A copy of the session. `state` (a dict, $defs.session_state), `log` (the operations), `object(id)` (the same instance every time),
     `value(id)` (a selection's elements), `grid(manifold)`, `cell()`, `subscribe(callback)` (returns the call that unsubscribes)."""
 
-    def __init__(self, origin: str = "", grid_type=None):
-        self._s = _core._Session(origin, grid_type if grid_type is not None else _core.GridType())
+    def __init__(self, origin: str = "", grid_mode=None):
+        self._s = _core._Session(origin, grid_mode if grid_mode is not None else _core.GridMode())
 
     # ── the operation format ──
     def propose(self, name: str, /, **arguments) -> dict:
@@ -47,7 +48,7 @@ class Session:
 
     # ── what it holds ──
     origin = property(lambda self: self._s.origin)
-    grid_type = property(lambda self: self._s.grid_type)
+    grid_mode = property(lambda self: self._s.grid_mode)
     state = property(lambda self: json.loads(self._s.state()))
     log = property(lambda self: json.loads(self._s.log()))
 
@@ -63,6 +64,10 @@ class Session:
 
     def cell(self):
         return self._s.cell()
+
+    def cell_record(self, manifold) -> dict:
+        """what a result stored per grid unit of `manifold` records: {grid_tree: the stored tree's id (stored now if it is not yet), grid_mode}"""
+        return json.loads(self._s.cell_record(_id(manifold)))
 
     def subscribe(self, callback):
         return self._s.subscribe(lambda text: callback(json.loads(text)))
@@ -95,6 +100,12 @@ class Session:
     def set_address(self, manifold, vertex=None, space_level=None, time_level=None, time_cell=None) -> dict:
         given = dict(vertex=vertex, space_level=space_level, time_level=time_level, time_cell=time_cell)
         return self.do("set_address", manifold=_id(manifold), **{k: int(v) for k, v in given.items() if v is not None})
+
+    def set_grid_mode(self, kind: str = "dyadic", ratio: int = 2, grid_cell_vertices: int = 0, grid_cell_samples: int = 0) -> dict:
+        return self.do("set_grid_mode", kind=kind, ratio=int(ratio), grid_cell_vertices=int(grid_cell_vertices), grid_cell_samples=int(grid_cell_samples))
+
+    def store_grid_tree(self, manifold) -> dict:
+        return self.do("store_grid_tree", manifold=_id(manifold))
 
     def coarser(self, part: str) -> dict:
         return self.do("address_coarser", part=part)

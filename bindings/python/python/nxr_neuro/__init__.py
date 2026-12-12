@@ -20,7 +20,8 @@ from . import compute, io
 from . import _commands
 from ._commands import Handle, Result, open, run  # noqa: A004  (nxr_neuro.open: a handle on a dataset, for the commands)
 from ._core import Dataset, Field, Manifold, Operator, Subject, factor, open_dataset, product   # the classes, read only (step 1)
-from ._core import ChannelGrid, FactorGrid, GridType, JointCell, LineGrid, PointGrid, ProductGrid, SurfaceGrid   # the grid of a manifold (Manifold.grid())
+from ._core import ChannelGrid, FactorGrid, GridMode, GridOrder, JointCell, LineGrid, PointGrid, ProductGrid, SurfaceGrid   # the grid of a manifold (Manifold.grid())
+from .grid import InGridOrder   # the grid's order at the manifold: Manifold.to_grid / from_grid / in_grid_order
 from .session import Session   # the session: its state and the operations that change it
 from ._core import StoredSelection, StoredSelection as Selection   # the class of a stored selection: `_core.Selection` is the selection VALUE (nxr_neuro.compute.select)
 from ._errors import (
@@ -75,7 +76,9 @@ __all__ = [
     "Operator",
     "product",
     "factor",
-    "GridType",
+    "GridMode",
+    "GridOrder",
+    "InGridOrder",
     "FactorGrid",
     "LineGrid",
     "SurfaceGrid",
