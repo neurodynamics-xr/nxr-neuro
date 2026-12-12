@@ -310,6 +310,23 @@ int main() {
   link->pump();
   CHECK(reply && reply->structured["kind"] == "refused");
 
+  // ── the sequencer reads what a copy made and holds (a result an executor computed there): asked of the copies that joined, answered by the holder ──
+  const auto result_line = cl::Manifold::line(6, 1.0, "", 0, "result cells");
+  const auto result = cl::Field::made(result_line, cl::memory_source(std::vector<float>{1.5f, -2, 3, 0.25f, 7, -1}, {6}), "a result");
+  stage.put_made(result);
+  reply.reset();
+  orders.read(result->id(), "values", {1}, {4}, [&](const Message& m) { reply = m; });
+  link3.pump(); link4.pump(); link->pump();   // the copies that do not hold it refuse first; the holder's array answers
+  CHECK(reply && reply->structured["kind"] == "array" && reply->structured["dtype"] == "float32" && reply->buffers.size() == 1);
+  if (reply && !reply->buffers.empty()) CHECK(reply->buffers[0] == result->array("values")->read({1}, {4}));
+  reply.reset();
+  orders.read("held by no copy", "values", {}, {}, [&](const Message& m) { reply = m; });   // every copy refuses: the last refusal answers
+  link->pump(); link3.pump();
+  CHECK(!reply);
+  link4.pump();
+  CHECK(reply && reply->structured["kind"] == "refused");
+  CHECK(orders.refusals().empty() && follows.refusals().empty());
+
   CHECK(follows.diverged().empty() && joins.diverged().empty());
   if (!follows.diverged().empty()) std::printf("  diverged: %s\n", follows.diverged().c_str());
   fs::remove_all(root);

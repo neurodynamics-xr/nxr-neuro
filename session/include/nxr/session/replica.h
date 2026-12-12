@@ -100,8 +100,10 @@ class Replica {
    *  (hello with the last number it applied; its proposals not yet echoed are sent again: the sequencer applies a proposal once, by its id) */
   void connect(std::shared_ptr<Transport> transport);
 
-  /** a follower: an array of an object (the elements put for an operation: name "elements"; else a stored or made object's array by name), its region
-   *  [start, stop) per axis (empty: the whole array), read by the sequencer; `done` gets the reply (kind array, one buffer; or refused) */
+  /** an array of an object (the elements put for an operation: name "elements"; else a stored or made object's array by name), its region [start, stop)
+   *  per axis (empty: the whole array); `done` gets the reply (kind array, one buffer; or refused). A follower reads through its sequencer. A SEQUENCER
+   *  reads what a copy made and holds (a result an executor computed on a browser's GPU): it asks every copy that joined; the first array answers, and
+   *  `done` gets a refusal only when every copy refused */
   void read(const std::string& object, const std::string& name, std::vector<std::int64_t> start, std::vector<std::int64_t> stop,
             std::function<void(const Message&)> done);
   /** a follower: a field's values at joint grid cells (space cell, time cell) of the levels given, of the grid of the manifold it lies on (Session::grid):
@@ -132,6 +134,7 @@ class Replica {
   void send(Link& link, Message m);
   void receive(const std::shared_ptr<Link>& link, Message m);
   void sequencer_receive(Link& link, const Message& m);
+  Message answer_read(const Json& request);                 // a read's reply from this copy's session: an operation's elements, a made object kept, an array
   void follower_receive(const Message& m);
   void echo(const Operation& op);
   Message array_of(const std::string& id);
@@ -156,7 +159,8 @@ class Replica {
   std::map<std::string, std::vector<std::int64_t>> own_arrays_;
   std::map<std::int64_t, Operation> pending_;       // echoes held until their turn and their arrays
   std::set<std::string> requested_;                 // arrays asked for
-  std::map<std::string, std::function<void(const Message&)>> reads_;
+  std::map<std::string, std::function<void(const Message&)>> reads_;   // a read's id -> its callback (a follower's, or a sequencer's of its copies)
+  std::map<std::string, std::size_t> asked_;        // a sequencer's read: the copies not answered yet
   std::optional<Json> snapshot_;                    // the sequencer's state to check against after catching up
   std::int64_t snapshot_sequence_ = 0;
   bool hello_sent_ = false;

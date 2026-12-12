@@ -537,7 +537,8 @@ export function coreApi(M, NxrError) {
       own(this, this._r);
     }
     connect(transport) { call(() => this._r.connect(transport._t)); }
-    /** a follower: an object's array (a region [start, stop) per axis), read by the sequencer: {structured, buffers, array} */
+    /** an object's array (a region [start, stop) per axis): a follower's through its sequencer; a sequencer's of what a copy that joined made and holds
+     *  (a result computed on its device): {structured, buffers, array} */
     read(object, name, { start = [], stop = [] } = {}) { return this.#ask((done) => this._r.read(idOf(object), name, start, stop, done)); }
     /** a follower: a field's values at joint grid cells [[space cell, time cell], ...] of the levels given, each cell's elements in the grid's order (`counts`) */
     read_cells(field, space_level, time_level, cells, name = 'values') { return this.#ask((done) => this._r.read_cells(idOf(field), space_level, time_level, cells, done, name)); }
