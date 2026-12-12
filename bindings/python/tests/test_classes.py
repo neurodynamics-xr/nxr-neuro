@@ -67,3 +67,18 @@ def test_refusals_and_one_database(demo, tmp_path):
     s = nn.open_dataset(one).subject("S1")
     assert s.dataset.name == "demo" and s.field("rest").manifold.made_by is not None   # a recording lies on a manifold made by a product
     assert len(s.selection("sensors_names").array("values")) == 3   # an array of a one-database dataset is read (#352: it never returned)
+
+
+def test_two_opens_are_one_subject(demo, tmp_path):
+    # two opens of a dataset give two Subject objects of ONE subject: an operator or a product between their manifolds is made (it was refused)
+    sensors = nn.open_dataset(demo).subject("S1").manifold("sensors")
+    clock = nn.open_dataset(demo).subject("S1").manifold("clock")
+    assert sensors.subject is not clock.subject and sensors.subject.id == clock.subject.id
+    assert nn.Operator.made(sensors, clock, np.ones((10, 4), np.float32), "spread").n_rows == 10
+    assert nn.product(sensors, clock).made_by["of"][1] is clock
+    other = tmp_path / "other"                                                   # another subject is still refused
+    nn.create.dataset(dataset=other)
+    nn.create.subject(dataset=other, name="S2")
+    nn.add.line(dataset=other, subject="S2", name="clock", n=10, spacing=0.01, unit="s")
+    with pytest.raises(nn.InvalidArgumentError, match="lie in one subject"):
+        nn.Operator.made(sensors, nn.open_dataset(other).subject("S2").manifold("clock"), np.ones((10, 4), np.float32), "spread")
