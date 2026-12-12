@@ -205,6 +205,14 @@ int FactorGrid::levelFor(double s, const GridMode& mode) const {
   return l[nearest_on_log(scales, s)];
 }
 
+// a complex with no edges or faces: none inside, none crossing
+std::vector<std::int64_t> FactorGrid::insideEdges(int k, std::int64_t) const { need(k); return {}; }
+std::vector<std::int64_t> FactorGrid::crossingEdges(int k, std::int64_t) const { need(k); return {}; }
+std::vector<std::int64_t> FactorGrid::insideFaces(int k, std::int64_t) const { need(k); return {}; }
+std::vector<std::int64_t> FactorGrid::crossingFaces(int k, std::int64_t) const { need(k); return {}; }
+std::vector<std::int64_t> FactorGrid::junctionFaces(int k, std::int64_t) const { need(k); return {}; }
+Order FactorGrid::edgeOrder(int) const { return Order::identityOf(0); }
+
 // ── LineGrid ──────────────────────────────────────────────────────────────────────────────────
 
 LineGrid::LineGrid(std::int64_t count, double spacing, double origin, std::string unit, std::string name)
@@ -213,6 +221,19 @@ LineGrid::LineGrid(std::int64_t count, double spacing, double origin, std::strin
   int top = 0;
   while (((count_ + (std::int64_t(1) << top) - 1) >> top) > 1) ++top;   // the coarsest dyadic level: one cell
   for (int k = 0; k <= top; ++k) levels_.push_back(k);
+}
+std::vector<std::int64_t> LineGrid::insideEdges(int k, std::int64_t c) const {
+  const auto [a, b] = span(k, c);
+  std::vector<std::int64_t> out;
+  for (std::int64_t e = a; e + 1 < b; ++e) out.push_back(e);
+  return out;
+}
+std::vector<std::int64_t> LineGrid::crossingEdges(int k, std::int64_t c) const {
+  const auto [a, b] = span(k, c);
+  std::vector<std::int64_t> out;
+  if (a > 0 && a < b) out.push_back(a - 1);
+  if (b < count_ && a < b) out.push_back(b - 1);
+  return out;
 }
 int LineGrid::uniformLevel(const GridMode& mode) const {
   if (mode.grid_cell_samples < 1) throw std::invalid_argument("the uniform mode needs a grid cell size in samples (grid_cell_samples) for '" + name_ + "'");
@@ -256,7 +277,7 @@ int LineGrid::chunkLevel(std::int64_t samples, const GridMode& mode) const {
 // ── SurfaceGrid ───────────────────────────────────────────────────────────────────────────────
 
 SurfaceGrid::SurfaceGrid(const std::vector<double>& positions, const std::vector<std::int32_t>& faces, std::string name, const std::optional<Tree>& stored)
-    : FactorGrid(std::move(name)), positions_(positions) {
+    : FactorGrid(std::move(name)), positions_(positions), faces_(faces) {
   if (positions.empty() || positions.size() % 3 || faces.empty() || faces.size() % 3) throw std::invalid_argument("a surface's grid needs positions [V x 3] and faces [F x 3]");
   const int nV = static_cast<int>(positions.size() / 3), nF = static_cast<int>(faces.size() / 3);
   auto t = std::chrono::steady_clock::now();
@@ -360,6 +381,74 @@ std::int64_t SurfaceGrid::centre(int j, std::int64_t cell) const {
     c = select::tileCentres(positions_.data(), L.cellOf, static_cast<int>(L.cells), mass);
   }
   return c[static_cast<std::size_t>(cell)];
+}
+void SurfaceGrid::incidence() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (!edge_ends_.empty() || fine_.d0.rows() == 0) return;
+  const auto V = static_cast<std::size_t>(elements());
+  edge_ends_.assign(static_cast<std::size_t>(fine_.d0.rows()), {-1, -1});
+  for (int col = 0; col < fine_.d0.outerSize(); ++col)
+    for (Eigen::SparseMatrix<double>::InnerIterator it(fine_.d0, col); it; ++it) edge_ends_[static_cast<std::size_t>(it.row())][it.value() < 0 ? 0 : 1] = col;   // tail -1, tip +1
+  vertex_edges_.assign(V, {});
+  for (std::size_t e = 0; e < edge_ends_.size(); ++e) for (const auto v : edge_ends_[e]) vertex_edges_[static_cast<std::size_t>(v)].push_back(static_cast<std::int64_t>(e));
+  vertex_faces_.assign(V, {});
+  for (std::size_t f = 0; f < faces_.size() / 3; ++f) for (int i = 0; i < 3; ++i) vertex_faces_[static_cast<std::size_t>(faces_[3 * f + i])].push_back(static_cast<std::int64_t>(f));
+}
+namespace {
+// the edges (faces) touching a grid cell, sorted unique, and for each how many of its ends (corners) lie in distinct grid cells and whether all lie in it
+template <class Ends>
+std::vector<std::int64_t> touching(const SurfaceGrid& g, int j, std::int64_t c, const std::vector<std::vector<std::int64_t>>& of_vertex, Ends ends, int want) {
+  const auto& cellOf = g.cellsOf(j);
+  const auto [a, b] = g.range(j, c);
+  std::set<std::int64_t> seen;
+  for (std::int64_t k = a; k < b; ++k) for (const auto x : of_vertex[static_cast<std::size_t>(g.order().at(k))]) seen.insert(x);
+  std::vector<std::int64_t> out;
+  for (const auto x : seen) {
+    std::set<std::int32_t> cells;
+    for (const auto v : ends(x)) cells.insert(cellOf[static_cast<std::size_t>(v)]);
+    const int n = static_cast<int>(cells.size());
+    if (want == 1 ? n == 1 : want == 2 ? n >= 2 : n == 3) out.push_back(x);
+  }
+  return out;
+}
+}  // namespace
+std::vector<std::int64_t> SurfaceGrid::insideEdges(int j, std::int64_t c) const {
+  incidence();
+  return touching(*this, j, c, vertex_edges_, [&](std::int64_t e) { const auto& p = edge_ends_[static_cast<std::size_t>(e)]; return std::vector<std::int64_t>{p[0], p[1]}; }, 1);
+}
+std::vector<std::int64_t> SurfaceGrid::crossingEdges(int j, std::int64_t c) const {
+  incidence();
+  return touching(*this, j, c, vertex_edges_, [&](std::int64_t e) { const auto& p = edge_ends_[static_cast<std::size_t>(e)]; return std::vector<std::int64_t>{p[0], p[1]}; }, 2);
+}
+std::vector<std::int64_t> SurfaceGrid::insideFaces(int j, std::int64_t c) const {
+  incidence();
+  return touching(*this, j, c, vertex_faces_, [&](std::int64_t f) { return std::vector<std::int64_t>{faces_[3 * f], faces_[3 * f + 1], faces_[3 * f + 2]}; }, 1);
+}
+std::vector<std::int64_t> SurfaceGrid::crossingFaces(int j, std::int64_t c) const {
+  incidence();
+  return touching(*this, j, c, vertex_faces_, [&](std::int64_t f) { return std::vector<std::int64_t>{faces_[3 * f], faces_[3 * f + 1], faces_[3 * f + 2]}; }, 2);
+}
+std::vector<std::int64_t> SurfaceGrid::junctionFaces(int j, std::int64_t c) const {
+  incidence();
+  return touching(*this, j, c, vertex_faces_, [&](std::int64_t f) { return std::vector<std::int64_t>{faces_[3 * f], faces_[3 * f + 1], faces_[3 * f + 2]}; }, 3);
+}
+Order SurfaceGrid::edgeOrder(int j) const {
+  incidence();
+  const auto& cellOf = cellsOf(j);
+  const std::size_t E = edge_ends_.size();
+  Order o;
+  o.count = static_cast<std::int64_t>(E);
+  o.order.resize(E);
+  std::iota(o.order.begin(), o.order.end(), std::int64_t(0));
+  auto key = [&](std::int64_t e) {   // (the lower grid cell, the higher): an inside edge (c, c), a crossing edge the pair it joins
+    const auto& p = edge_ends_[static_cast<std::size_t>(e)];
+    const std::int64_t a = cellOf[static_cast<std::size_t>(p[0])], b = cellOf[static_cast<std::size_t>(p[1])];
+    return std::make_pair(std::min(a, b), std::max(a, b));
+  };
+  std::stable_sort(o.order.begin(), o.order.end(), [&](std::int64_t x, std::int64_t y) { return key(x) < key(y); });
+  o.rank.resize(E);
+  for (std::size_t k = 0; k < E; ++k) o.rank[static_cast<std::size_t>(o.order[k])] = static_cast<std::int64_t>(k);
+  return o;
 }
 std::vector<std::pair<std::int64_t, std::int64_t>> SurfaceGrid::pieces() const {
   std::vector<std::pair<std::int64_t, std::int64_t>> out;

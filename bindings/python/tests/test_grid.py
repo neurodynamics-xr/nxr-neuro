@@ -147,3 +147,21 @@ def test_modes_and_operations(demo):
     assert session.cell_record(s.manifold("helmet x clock")) == {"grid_tree": tree.id, "grid_mode": {"kind": "dyadic", "ratio": 4, "grid_cell_vertices": 0, "grid_cell_samples": 0}}
     again = nn.open_dataset(ds).subject("S1").manifold("helmet").grid()
     assert np.array_equal(again.order.order, g.order.order)
+
+
+def test_grid_cells_and_the_complex(demo):
+    """measures partition the area; edges inside one grid cell or crossing two; faces likewise; the line's closed form"""
+    ds, P, F = demo
+    s = nn.open_dataset(ds).subject("S1")
+    g, line = s.manifold("helmet").grid(), s.manifold("clock").grid()
+    k = 2
+    occupied = [c for c in range(g.cells(k)) if g.range(k, c)[1] > g.range(k, c)[0]]
+    assert sum(g.measure(k, c) for c in occupied) == pytest.approx(g.area)
+    inside = np.concatenate([g.inside_edges(k, c) for c in occupied])
+    crossing = np.concatenate([g.crossing_edges(k, c) for c in occupied])
+    assert len(set(inside.tolist())) == len(inside) and np.all(np.bincount(crossing) % 2 == 0)
+    assert len(set(inside.tolist()) & set(crossing.tolist())) == 0 and len(set(inside.tolist()) | set(crossing.tolist())) == g.edge_order(k).count
+    faces_in = np.concatenate([g.inside_faces(k, c) for c in occupied])
+    assert len(set(faces_in.tolist()) & set(np.concatenate([g.crossing_faces(k, c) for c in occupied]).tolist())) == 0
+    assert set(np.concatenate([g.junction_faces(k, c) for c in occupied]).tolist()) <= set(np.concatenate([g.crossing_faces(k, c) for c in occupied]).tolist())
+    assert list(line.inside_edges(3, 2)) == list(range(16, 23)) and list(line.crossing_edges(3, 2)) == [15, 23] and line.measure(3, 2) == pytest.approx(0.008)

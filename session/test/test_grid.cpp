@@ -190,6 +190,47 @@ int main() {
     const auto d0g = toGrid(o, d0);
     CHECK((Eigen::MatrixXd(d0g.values * Eigen::MatrixXd(xg.values)) - Eigen::MatrixXd(d0 * Eigen::MatrixXd(x))).norm() < 1e-12 && (Eigen::MatrixXd(toStored(o, d0g)) - Eigen::MatrixXd(d0)).norm() == 0.0);
     CHECK(refused([&] { toGrid(o, Eigen::SparseMatrix<double>(3, 4)); }, "neither side"));
+    // grid cells and the cells of the complex: measures partition the area; every edge inside one grid cell or crossing two; the divergence
+    // theorem per grid cell (the sum of L x over its vertices is the flux of the edge field star1 d0 x through its crossing edges)
+    const int j = 3;
+    double total = 0;
+    std::map<std::int64_t, int> inside_count, crossing_count;
+    const Eigen::VectorXd w = dec.hodge1.diagonal().cwiseProduct(dec.d0 * Eigen::VectorXd(x.col(0)));
+    const Eigen::VectorXd Lx0 = L * Eigen::VectorXd(x.col(0));
+    for (std::int64_t c = 0; c < sphere.cells(j); ++c) {
+      const auto [a, b] = sphere.range(j, c);
+      if (a == b) continue;
+      double area = 0, div = 0, flux = 0;
+      for (std::int64_t k = a; k < b; ++k) { area += sphere.star0()(o.at(k)); div += Lx0(o.at(k)); }
+      CHECK(std::abs(sphere.measure(j, c) - area) < 1e-12);
+      total += sphere.measure(j, c);
+      for (const auto e : sphere.insideEdges(j, c)) ++inside_count[e];
+      for (const auto e : sphere.crossingEdges(j, c)) {
+        ++crossing_count[e];
+        double sign = 0;
+        for (std::int64_t k = a; k < b; ++k) sign += dec.d0.coeff(e, o.at(k));
+        flux += sign * w(e);
+      }
+      CHECK(std::abs(div - flux) < 1e-9 * (1 + std::abs(div)));
+      const auto in_f = sphere.insideFaces(j, c), cross_f = sphere.crossingFaces(j, c), junction_f = sphere.junctionFaces(j, c);
+      for (const auto f : junction_f) CHECK(std::find(cross_f.begin(), cross_f.end(), f) != cross_f.end());
+      for (const auto f : in_f) CHECK(std::find(cross_f.begin(), cross_f.end(), f) == cross_f.end());
+    }
+    CHECK(std::abs(total - sphere.area()) < 1e-9);
+    for (Eigen::Index e = 0; e < dec.d0.rows(); ++e) CHECK(inside_count[e] + crossing_count[e] / 2 == 1 && crossing_count[e] % 2 == 0);
+    {  // the edge order: each grid cell's inside edges one run, crossing edges grouped by their pair
+      const Order eo = sphere.edgeOrder(j);
+      std::set<std::int64_t> runs;
+      std::int64_t last = -1;
+      for (std::int64_t k = 0; k < eo.count; ++k) {
+        const std::int64_t e = eo.at(k);
+        const auto ins = inside_count[e] ? sphere.cellOf(j, [&] { for (std::int64_t v = 0; v < V; ++v) if (dec.d0.coeff(e, v) != 0) return v; return std::int64_t(0); }()) : -1;
+        if (ins >= 0 && ins != last) { CHECK(!runs.count(ins)); runs.insert(ins); }
+        last = ins;
+      }
+    }
+    CHECK(line.insideEdges(3, 2) == (std::vector<std::int64_t>{16, 17, 18, 19, 20, 21, 22}) && line.crossingEdges(3, 2) == (std::vector<std::int64_t>{15, 23}));
+    CHECK(line.crossingEdges(3, 0) == (std::vector<std::int64_t>{7}) && std::abs(line.measure(3, 2) - 0.008) < 1e-15);
   }
 
   // ---- channels through the sphere: vertex v is channel V - 1 - v, one channel more than vertices (a reference, in no cell) ----
