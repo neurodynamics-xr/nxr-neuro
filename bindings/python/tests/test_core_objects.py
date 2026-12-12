@@ -104,3 +104,19 @@ def test_stored_eigenmodes_read_in_the_stored_precision(demo):
     syn, ana = modes.synthesis().linear(), modes.analysis().linear()
     k = syn.domain.size
     assert np.abs(ana.apply(syn.apply(np.eye(k, dtype=complex))) - np.eye(k)).max() < 1e-12
+
+
+def test_made_manifold_coordinate_system(demo):
+    """a made manifold's frame: none by default, given as a dict, or inherited from the manifold it is made over (a stored one's, a made one's)"""
+    sphere = nn.open_dataset(demo).subject("S1").manifold("sphere")
+    P, F = icosphere()
+    assert nn.Manifold.surface(P, F).coordinate_system is None
+    framed = nn.Manifold.surface(P, F, "framed", coordinate_system={"name": "head", "unit": "mm"})
+    assert framed.coordinate_system == {"name": "head", "unit": "mm"}
+    assert nn.Manifold.points(P[:3], "sensors", coordinate_system=framed).coordinate_system == {"name": "head", "unit": "mm"}
+    inherited = nn.Manifold.surface(P, F, "over", coordinate_system=sphere)
+    assert inherited.coordinate_system == sphere.coordinate_system and inherited.coordinate_system["name"]
+    with pytest.raises((ValueError, RuntimeError)):
+        nn.Manifold.surface(P, F, coordinate_system={"unit": "mm"})
+    with pytest.raises((ValueError, RuntimeError)):
+        nn.Manifold.points(P[:3], coordinate_system=nn.Manifold.surface(P, F))

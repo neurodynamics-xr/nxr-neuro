@@ -275,13 +275,16 @@ class Manifold : public Node, public std::enable_shared_from_this<Manifold> {
   // Its GRID TREE may be given (made from properties: a tree made elsewhere, e.g. off the main thread, by the same method): `grid_tree` its finest codes [n]
   // (int32 or int64) and `grid_tree_record` {method, version, depth, slots}, as a stored tree records them; the grid is then read from it (the session's
   // grid_of refuses a method or version other than its own). Without one the grid makes its tree from the mesh.
+  // Its COORDINATE SYSTEM (the frame its positions are in) may be given, as a stored one reads: {name, unit, ...} (`name` required; `unit` "m", "mm" or none);
+  // a copy of another manifold's (`coordinate_system` property) inherits that frame. Without one it has none, and is layered with nothing.
   static std::shared_ptr<Manifold> surface(std::shared_ptr<const ArraySource> positions, std::shared_ptr<const ArraySource> faces, const std::string& name = "surface",
-                                           std::shared_ptr<const ArraySource> grid_tree = nullptr, Json grid_tree_record = Json());
+                                           std::shared_ptr<const ArraySource> grid_tree = nullptr, Json grid_tree_record = Json(), Json coordinate_system = Json());
   // a made surface's given grid tree (its codes and record; null and an empty record when none was given)
   std::shared_ptr<const ArraySource> made_grid_tree() const { return grid_tree_; }
   const Json& made_grid_tree_record() const { return grid_tree_record_; }
   // POINTS from their positions [n x 3] (in space) or [n] (one coordinate each), float32 or float64, held as a memory source: sensors, landmarks.
-  static std::shared_ptr<Manifold> points(std::shared_ptr<const ArraySource> positions, const std::string& name = "points");
+  // Its coordinate system as a surface's (above).
+  static std::shared_ptr<Manifold> points(std::shared_ptr<const ArraySource> positions, const std::string& name = "points", Json coordinate_system = Json());
   // The kind the store gives (surface, points, line, ...); nothing for a manifold made by a product (the product is how it was made, not a kind).
   std::optional<std::string> kind() const;
   // How it was made: a product of its factors (read from the geometry's factor dimensions), else nothing.

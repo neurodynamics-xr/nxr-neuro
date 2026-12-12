@@ -64,6 +64,22 @@ int main() {
     std::memcpy(row, bytes.data(), sizeof row);
     CHECK(bytes.size() == 12 && row[0] == buffer[3] && row[2] == buffer[5]);
   }
+  {   // its coordinate system: none by default; given, it is the property a stored one reads; a malformed one refused
+    CHECK(sphere->property("coordinate_system").is_null());
+    std::vector<double> W;
+    std::vector<std::int32_t> G;
+    icosphere(3, W, G);   // F was moved into the sphere
+    const Json frame{{"name", "scs"}, {"unit", "mm"}};
+    auto framed = cl::Manifold::surface(cl::memory_source(W, {nv, 3}), cl::memory_source(G, {nf, 3}), "framed", nullptr, Json(), frame);
+    CHECK(framed->property("coordinate_system") == frame);
+    auto sensors = cl::Manifold::points(cl::memory_source(std::vector<double>(W.begin(), W.begin() + 9), {3, 3}), "sensors", framed->property("coordinate_system"));
+    CHECK(sensors->property("coordinate_system") == frame);   // inherited from the manifold it is made over
+    for (const Json& bad : {Json{{"unit", "mm"}}, Json{{"name", "scs"}, {"unit", "s"}}, Json("scs")}) {
+      bool refused_frame = false;
+      try { cl::Manifold::surface(cl::memory_source(W, {nv, 3}), cl::memory_source(G, {nf, 3}), "bad", nullptr, Json(), bad); } catch (const nxr::io::Error&) { refused_frame = true; }
+      CHECK(refused_frame);
+    }
+  }
   auto sphere_time = cl::product({sphere, line});
   CHECK(!sphere_time->stored() && !sphere_time->kind() && sphere_time->made_by()->of == (std::vector<std::shared_ptr<cl::Manifold>>{sphere, line}));
   CHECK(sphere_time->property("n_vertices") == nv * 1024 && cl::factor(sphere_time)[1] == line);
