@@ -190,8 +190,9 @@ export declare class Session {
   be_sequencer(handle?: { _number(): number } | null): void;
   open_subject(dataset: string, subject: string): Applied;
   close_subject(subject: string): Applied;
-  make_selection(manifold: Manifold | string, cells: ArrayLike<number>, name?: string | null): Applied;
-  combine(how: 'union' | 'intersection' | 'difference', first: string, second: string, name?: string | null): Applied;
+  /** `gesture`: the gesture it belongs to (with a host's display-layer change, one undo step) */
+  make_selection(manifold: Manifold | string, cells: ArrayLike<number>, name?: string | null, gesture?: string): Applied;
+  combine(how: 'union' | 'intersection' | 'difference', first: string, second: string, name?: string | null, gesture?: string): Applied;
   select(id?: string | null): Applied;
   store(made: Instance | string, name?: string | null, subject?: string | null): Applied;
   set_address(manifold: Manifold | string, at?: { vertex?: number; space_level?: number; time_level?: number; time_cell?: number }): Applied;
