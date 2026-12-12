@@ -1,0 +1,151 @@
+// nxr::session::Replica — THE REPLICA PROTOCOL: copies of one session (a notebook's kernel, a browser's Stage, a worker) kept identical by MESSAGES over
+// TRANSPORTS. Nothing here knows what carries the messages (a Jupyter comm, a MessagePort, a pipe, a socket, the in-process loopback): a transport is
+// `send(message)` and the messages it delivers. The protocol is written down in docs/specs/2026-12-12-replica-protocol.md and typed by the type schema
+// (io/schema/nxr.types.schema.json, $defs.replica_message).
+//
+//   Session kernel, stage;                                    // two copies
+//   Replica orders(kernel, Replica::Role::sequencer);         // the copy that orders the operations (it holds the dataset's write handle)
+//   Replica follows(stage, Replica::Role::follower);          // a copy that proposes and applies the sequencer's echoes
+//   Loopback link;  orders.connect(link.a);  follows.connect(link.b);  link.pump();   // hello, state
+//   stage.run("set_address", {...});  link.pump();            // proposed by the stage, numbered and echoed by the kernel, applied by both
+//   follows.read_cells(field_id, 3, 0, {{5, 0}}, [](const Message& reply) { ... reply.buffers[0] ... });  link.pump();
+//
+// A MESSAGE is a structured part (JSON) and binary buffers. Its kinds: propose (follower -> sequencer: an operation, not numbered), echo (sequencer -> every
+// copy: the operation numbered, applied or refused with the reason), array (one array's bytes: a made object's array once under its id, or the reply to a
+// read), read and region (a follower asks for an array's region, or a field's values at grid cells of a level), hello and state (a copy joins or rejoins: the
+// operations it missed, then the state to check against), refused (a message that could not be taken, to its sender only).
+#pragma once
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "nxr/session/session.h"
+
+namespace nxr::session {
+
+/** one message: its structured part ($defs.replica_message) and its binary buffers (C order, little-endian) */
+struct Message {
+  Json structured = Json::object();
+  std::vector<std::vector<std::uint8_t>> buffers;
+};
+
+/** A MESSAGE TRANSPORT (not the geometry's parallel transport): sends a copy's messages, in order, and delivers what arrives to its receiver. A host
+ *  implements `send` and calls `receive` for each message that arrives and `closed` when the link goes down. */
+class Transport {
+ public:
+  virtual ~Transport() = default;
+  virtual void send(const Message& message) = 0;
+  /** a message arrived (the host calls it): delivered to the receiver; held, in order, until one is set */
+  void receive(Message message);
+  /** the link went down (the host calls it): the receiver's close callback runs; nothing is sent after */
+  void closed();
+  bool open() const { return open_; }
+  void on_receive(std::function<void(Message)> receiver);
+  void on_close(std::function<void()> callback) { on_close_ = std::move(callback); }
+
+ private:
+  std::function<void(Message)> receiver_;
+  std::function<void()> on_close_;
+  std::deque<Message> held_;
+  bool open_ = true;
+};
+
+/** a transport whose send is a function: a host's (a Python callable, a JavaScript MessagePort's postMessage) */
+class CallbackTransport : public Transport {
+ public:
+  explicit CallbackTransport(std::function<void(const Message&)> send) : send_(std::move(send)) {}
+  void send(const Message& message) override;
+
+ private:
+  std::function<void(const Message&)> send_;
+};
+
+/** THE IN-PROCESS LOOPBACK (tests, two copies in one process): two ends; a message sent at one end waits in one queue until `pump` delivers it, in order,
+ *  at the other end. Copies of the message's bytes travel, as over any transport. */
+class Loopback {
+ public:
+  Loopback();
+  std::shared_ptr<Transport> a, b;
+  /** deliver until the queue is empty (what a delivery sends is delivered too); returns the count delivered */
+  std::size_t pump();
+  /** the link goes down: both ends closed (each receiver told), the queue dropped */
+  void close();
+
+ private:
+  struct End;
+  std::shared_ptr<std::deque<std::pair<std::weak_ptr<Transport>, Message>>> queue_;
+};
+
+class Replica {
+ public:
+  enum class Role { sequencer, follower };
+  /** `session` kept identical with the other copies; a follower's session is set to follow (Session::follow) */
+  Replica(Session& session, Role role);
+  ~Replica();
+  Replica(const Replica&) = delete;
+  Replica& operator=(const Replica&) = delete;
+
+  /** a link: a sequencer echoes to every copy that joined through one (a copy joins with hello); a follower has one link, to its sequencer, and joins at once
+   *  (hello with the last number it applied; its proposals not yet echoed are sent again: the sequencer applies a proposal once, by its id) */
+  void connect(std::shared_ptr<Transport> transport);
+
+  /** a follower: an array of an object (the elements put for an operation: name "elements"; else a stored or made object's array by name), its region
+   *  [start, stop) per axis (empty: the whole array), read by the sequencer; `done` gets the reply (kind array, one buffer; or refused) */
+  void read(const std::string& object, const std::string& name, std::vector<std::int64_t> start, std::vector<std::int64_t> stop,
+            std::function<void(const Message&)> done);
+  /** a follower: a field's values at joint grid cells (space cell, time cell) of the levels given, of the grid of the manifold it lies on (Session::grid):
+   *  the reply's buffer holds each cell's elements in turn, in the grid's order (time positions, then the space positions of each), one row of the field's
+   *  trailing axes an element; `counts` the elements of each cell */
+  void read_cells(const std::string& field, int space_level, int time_level, const std::vector<std::pair<std::int64_t, std::int64_t>>& cells,
+                  std::function<void(const Message&)> done, const std::string& name = "values");
+
+  Role role() const { return role_; }
+  bool connected() const;
+  /** empty while this copy agrees with its sequencer; else what differed (an operation's result, or the state after catching up) */
+  const std::string& diverged() const { return diverged_; }
+  /** the refusals this copy received for its own messages (a proposal never numbered, a read refused without a callback), in order */
+  const std::vector<Json>& refusals() const { return refusals_; }
+
+  /** the sequencer's reply to a region request (public: the same bytes a direct read gives, for checks) */
+  static Message region(Session& session, const Json& request);
+
+ private:
+  struct Link { std::shared_ptr<Transport> transport; bool joined = false; std::set<std::string> arrays; };
+  Message message(const std::string& kind) const;
+  void send(Link& link, Message m);
+  void receive(const std::shared_ptr<Link>& link, Message m);
+  void sequencer_receive(Link& link, const Message& m);
+  void follower_receive(const Message& m);
+  void echo(const Operation& op);
+  Message array_of(const std::string& id);
+  void process();          // a follower applies the echoes it holds, in order, once their arrays are here
+  void hello();
+
+  Session& session_;
+  Role role_;
+  std::vector<std::shared_ptr<Link>> links_;
+  std::function<void()> unsubscribe_;
+  // sequencer
+  std::map<std::string, std::int64_t> proposals_;   // a proposal's id -> the number it was given (a proposal sent again is not applied again)
+  std::string proposal_;                            // the proposal being applied
+  // follower
+  std::vector<std::pair<std::string, Operation>> unacked_;   // its proposals, by id, not echoed yet
+  std::map<std::string, std::vector<std::int64_t>> own_arrays_;
+  std::map<std::int64_t, Operation> pending_;       // echoes held until their turn and their arrays
+  std::set<std::string> requested_;                 // arrays asked for
+  std::map<std::string, std::function<void(const Message&)>> reads_;
+  std::optional<Json> snapshot_;                    // the sequencer's state to check against after catching up
+  std::int64_t snapshot_sequence_ = 0;
+  bool hello_sent_ = false;
+  std::string diverged_;
+  std::vector<Json> refusals_;
+};
+
+}  // namespace nxr::session

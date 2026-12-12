@@ -75,6 +75,15 @@ struct Operation {
   std::string gesture;                // the gesture it belongs to: consecutive undoable operations with one non-empty gesture are one undo step
   bool applied() const { return result == "applied"; }
   Json to_json() const;
+  static Operation from_json(const Json& j);
+};
+
+/** A FOLLOWER's link to the copy that orders the operations (set by nxr::session::Replica, nxr/session/replica.h): this copy's own proposals (sequence 0;
+ *  never set_camera, which stays local) and the arrays put for them are SENT through it, not applied (`apply` returns the operation with result "proposed");
+ *  the sequencer's echoes (numbered) are applied; an echoed `store` is ADOPTED from the dataset, never written again (the sequencer wrote it). */
+struct Follow {
+  std::function<void(const Operation&)> propose;
+  std::function<void(const std::string& id, const std::vector<std::int64_t>& values)> array;
 };
 
 /** the address: a cell of a manifold's grid with its levels, and the anchors that place it (the vertex its tile holds, the sample its cell holds) */
@@ -134,13 +143,14 @@ class Session {
 
   /** a copy's request, not applied: a creation's id is made here (make_selection, combine_selections), so every copy uses the same one */
   Operation propose(std::string name, Json arguments = Json::object()) const;
-  /** number it (when the copy orders the operations; an echoed one keeps its number), apply it or refuse it, log it, tell the subscribers */
+  /** number it (when the copy orders the operations; an echoed one keeps its number), apply it or refuse it, log it, tell the subscribers. An operation
+   *  that arrives REFUSED (an echo of the sequencer's refusal) is logged and told as it is, never applied. A follower's own proposal is sent (Follow). */
   Operation apply(Operation op);
   /** what a copy sends for `op`: a navigation move under the screen preset reads THIS copy's camera, so it is RESOLVED into camera-free operations
    *  (a set_address to the vertex and levels it reached, then a set_heading with the angle it carried; the intent in the heading's note); any other
    *  operation, and a refused one, is returned as it is. Apply the operations in order. */
   std::vector<Operation> resolve(Operation op);
-  /** propose, resolve and apply; returns the first operation applied (the move itself), or the one refused */
+  /** propose, resolve and apply; returns the first operation applied (the move itself), or the one refused (a follower's: the first proposed) */
   Operation run(std::string name, Json arguments = Json::object());
   /** a made object's array, once, under its id (make_selection: the elements selected), before the operation that names it */
   void put_array(const std::string& id, std::vector<std::int64_t> values);
@@ -183,6 +193,11 @@ class Session {
   std::function<void()> subscribe(std::function<void(const Operation&)> callback);
   /** this copy orders the operations and writes through `writer` (a write handle on the dataset it stores into; null: each store opens its own writer) */
   void be_sequencer(io::task::Handle* writer) { writer_ = writer; }
+  /** this copy follows a sequencer (Follow); an empty Follow: it applies its own operations again */
+  void follow(Follow link) { follow_ = std::move(link); }
+  bool following() const { return static_cast<bool>(follow_.propose); }
+  /** the last operation's number (applied, refused or echoed) */
+  std::int64_t sequence() const { return sequence_; }
 
  private:
   struct Undoable {
@@ -221,6 +236,8 @@ class Session {
   std::vector<std::pair<int, std::function<void(const Operation&)>>> subscribers_;
   int next_token_ = 0;
   io::task::Handle* writer_ = nullptr;
+  Follow follow_;
+  friend class Replica;   // puts the arrays a sequencer relays without sending them back
   std::string note_;   // the operation being applied's note
   std::optional<Camera> camera_;   // LOCAL
   std::string gesture_;            // the gesture of the last undo step (empty: none open)

@@ -85,6 +85,19 @@ Json Operation::to_json() const {
   return Json{{"sequence", sequence}, {"origin", origin}, {"name", name}, {"arguments", arguments}, {"arrays", arrays}, {"result", result}, {"note", note}, {"gesture", gesture}};
 }
 
+Operation Operation::from_json(const Json& j) {
+  Operation op;
+  op.sequence = j.value("sequence", std::int64_t(0));
+  op.origin = j.value("origin", std::string());
+  op.name = j.value("name", std::string());
+  op.arguments = j.value("arguments", Json::object());
+  op.arrays = j.value("arrays", std::vector<std::string>());
+  op.result = j.value("result", std::string());
+  op.note = j.value("note", std::string());
+  op.gesture = j.value("gesture", std::string());
+  return op;
+}
+
 Session::Session(std::string origin, grid::GridMode grid_mode) : origin_(origin.empty() ? io::uuid7() : std::move(origin)), grid_mode_(std::move(grid_mode)) {
   g::check(grid_mode_);
 }
@@ -125,12 +138,15 @@ Operation Session::run(std::string name, Json arguments) {
   for (std::size_t i = 0; i < ops.size(); ++i) {
     Operation done = apply(ops[i]);
     if (i == 0) first = done;
-    if (!done.applied()) return done;
+    if (!done.applied() && done.result != "proposed") return done;
   }
   return first;
 }
 
-void Session::put_array(const std::string& id, std::vector<std::int64_t> values) { arrays_[id] = std::move(values); }
+void Session::put_array(const std::string& id, std::vector<std::int64_t> values) {
+  if (follow_.array) follow_.array(id, values);   // a follower's array travels to the sequencer once, under its id, before the proposal that names it
+  arrays_[id] = std::move(values);
+}
 
 Operation Session::apply(Operation op) {
   if (op.name == "set_camera") {   // LOCAL to this copy: not numbered, not logged, not told to the subscribers (so never sent to another copy)
@@ -143,6 +159,19 @@ Operation Session::apply(Operation op) {
     } catch (const std::exception& e) {
       op.result = std::string("refused: ") + e.what();
     }
+    return op;
+  }
+  if (follow_.propose && op.sequence == 0) {   // a follower's own proposal: sent; applied when its sequencer echoes it
+    follow_.propose(op);
+    op.result = "proposed";
+    return op;
+  }
+  if (op.result.rfind("refused", 0) == 0) {   // the sequencer's refusal, echoed: logged as it is (the state unchanged)
+    op.sequence = op.sequence > 0 ? op.sequence : sequence_ + 1;
+    sequence_ = op.sequence;
+    log_.push_back(op);
+    const auto subscribers = subscribers_;
+    for (const auto& [token, callback] : subscribers) callback(op);
     return op;
   }
   op.sequence = op.sequence > 0 ? op.sequence : sequence_ + 1;   // an echoed operation keeps the number its sequencer gave it
@@ -436,10 +465,8 @@ bool Session::dispatch(const Operation& op, State& s) {
     rq.indices = io::task::ArrayInput::memory("indices.npy", "int32", {static_cast<std::int64_t>(v.indices.size())}, std::move(bytes));
     rq.id = id;
     rq.created_by = "nxr-neuro session";
-    if (writer_) {
+    if (!following()) {   // a follower adopts what its sequencer wrote
       io::task::HandleScope use(writer_);
-      io::task::add_selection(rq);
-    } else {
       io::task::add_selection(rq);
     }
     subject->adopt(made);   // the same instance, under the same id
