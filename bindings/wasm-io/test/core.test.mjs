@@ -196,7 +196,7 @@ test('made objects: arrays without a copy, the algebra, operators, measurements,
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('an external array: its bytes read by region through a callback (a GPU buffer's source)', { skip }, async () => {
+test('an external array: its bytes read by region through a callback (a GPU buffer as a source)', { skip }, async () => {
   const { nxr } = await load();
   const line = nxr.Manifold.line(8, 1, 's', 0, 'line');
   const data = Float32Array.from({ length: 8 }, (_, i) => i * i);
