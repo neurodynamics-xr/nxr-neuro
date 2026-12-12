@@ -39,6 +39,7 @@ target_sources(nxr_compute PRIVATE
   src/signal/jointfilterbank.cpp
   src/signal/jointwavelet.cpp
   src/signal/kernels.cpp
+  src/signal/linear_forms.cpp
   src/signal/opticalflow.cpp
   src/signal/opticalflow_connection.cpp
   src/signal/opticalflow_methods.cpp
@@ -57,6 +58,9 @@ set_source_files_properties(src/signal/filters_fir.cpp PROPERTIES COMPILE_OPTION
 set_source_files_properties(src/signal/forms.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")   # a port of the Studio's fieldForms.ts / faceGradient.ts (no FMA in JavaScript)
 
 if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
+  add_executable(test_linear_operator test/test_linear_operator.cpp)
+  target_link_libraries(test_linear_operator PRIVATE nxr_compute)
+  add_test(NAME test_linear_operator COMMAND test_linear_operator)
   add_executable(test_gabor test/test_gabor.cpp)
   target_link_libraries(test_gabor PRIVATE nxr_compute)
   add_test(NAME test_gabor COMMAND test_gabor)
