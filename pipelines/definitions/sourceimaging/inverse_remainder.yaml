@@ -5,7 +5,8 @@
 # The source flow composes S onto the modes once (`source_pair_operators --kernel <the source factor>`) and applies M to each cell's cross-spectrum (C' = M C M^T).
 #
 #   nxr-neuro run inverse_remainder --dataset <folder> --subject sub-01 --noise-cov emptyroom_noise_cov --good-channels '[...]' --name NAME [--forward NAME]
-# Stored: the remainder `<name>` (an operator from the good channels to the source factor's channels) and the good channels `<name>_channels`. The options are the source
+# Stored: the remainder `<name>` (an operator from the good channels to the source factor's channels), the good channels `<name>_channels` and the whitener of their
+# prepared noise covariance `<name>_whitener` (symmetric; absent for a PCA whitener: the whitened gain is W T G). The options are the source
 # factor's (the same covariance, conventions and depth options: the prior is the whole set's).
 pipeline: inverse_remainder
 version: 1
@@ -19,7 +20,7 @@ inputs:
 parameters:
   forward: {default: none, meaning: "the head model's name, or none: the subject's one head model", unit: "-"}
   noise_cov: {default: null, meaning: "the noise covariance's name (a statistic: `nxr-neuro run noisecov` makes one)", unit: "-"}
-  name: {default: null, meaning: "the remainder's name (one a recording); beside it <name>_channels, the good channels", unit: "-"}
+  name: {default: null, meaning: "the remainder's name (one a recording); beside it <name>_channels, the good channels, and <name>_whitener", unit: "-"}
   good_channels: {default: null, meaning: "the good channels: indices on the head model's channels, a subset of the covariance's; null: all of them", unit: "-"}
   conventions: {default: brainstorm, meaning: "the defaults every option starts from: brainstorm | mne", unit: "-", choices: [brainstorm, mne]}
   average_reference: {default: true, meaning: "apply the average reference of EEG, sEEG and ECoG to the gain and the covariance, per family", unit: "-"}
@@ -44,7 +45,7 @@ steps:
     - node: instrument.minimum_norm_factors
       in: {forward: forward, covariance: covariance}
       with: {conventions: $conventions, average_reference: $average_reference, depth: $depth_weighting, depth_exponent: $depth_exponent, depth_limit: $depth_limit, depth_norm: $depth_norm, depth_limit_on: $depth_limit_on, depth_channels: $depth_channels, snr: $snr, snr_normalisation: $snr_normalisation, regularisation: $regularisation, ridge_fraction: $ridge_fraction, whitener_form: $whitener_form, rank_tolerance: $rank_tolerance, joint_types: $joint_types, ridge_over_rank: $ridge_over_rank, detect_diagonal: $detect_diagonal, good_channels: $good_channels}
-      out: [source, source_channels, remainder, remainder_channels]
+      out: [source, source_channels, remainder, remainder_channels, whitener]
 
 outputs:
   remainder:
@@ -60,3 +61,11 @@ outputs:
     type: indices
     name: "$name_channels"
     on: forward.to
+  whitener:
+    kind: operator
+    operator_kind: whitener
+    name: "$name_whitener"
+    from: forward.to
+    to: forward.to
+    from_selection: remainder_channels
+    to_selection: remainder_channels

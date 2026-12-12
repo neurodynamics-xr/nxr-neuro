@@ -36,6 +36,14 @@ nb::dict surface_arrays(const Array2<double>& vertices, const Array2<int32_t>& f
   return surface_out(std::move(s));
 }
 
+// the outward unit vertex normals [V, 3] of a mesh (nxr::geometry::vertexNormals: geometry-central's, corner-angle weighted; the intrinsic complex's `normals`,
+// whose tangent plane the sharp is in, and the forward models' `normals: corner_angle`)
+Eigen::MatrixXd vertex_normals(const Array2<double>& vertices, const Array2<int32_t>& faces) {
+  if (vertices.shape(1) != 3 || faces.shape(1) != 3) throw std::invalid_argument("vertices and faces are [n, 3]");
+  nb::gil_scoped_release release;
+  return nxr::geometry::vertexNormals(vertices.data(), static_cast<int>(vertices.shape(0)), faces.data(), static_cast<int>(faces.shape(0)));
+}
+
 nb::dict complex_of(const nb::dict& surface) {
   const geom::SurfaceArrays s = surface_in(surface);
   geom::IntrinsicSurface::Complex c;
@@ -180,6 +188,7 @@ void bind_geometry(nb::module_& m) {
   m.def("geometry_meshTopology", &mesh_topology, arg("surface"));
   m.def("geometry_eulerCharacteristic", &euler_characteristic, arg("surface"));
   m.def("geometry_vertexFrames", &vertex_frames, arg("surface"));
+  m.def("geometry_vertexNormals", &vertex_normals, arg("vertices"), arg("faces"));
   m.def("geometry_frames", &face_frames, arg("surface"));
   m.def("geometry_logMap", &log_map, arg("surface"), arg("sources"), arg("faces"), arg("barycentrics"), arg("strategy"), arg("t_coef"));
   m.def("geometry_heat", &heat, arg("surface"), arg("source_sets"), arg("t_coef"), arg("mesh"));

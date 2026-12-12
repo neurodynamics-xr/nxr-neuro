@@ -162,6 +162,32 @@ MatrixXd sharp(const IntrinsicComplex& c, const MatrixXd& w) {
     return sharpOperator(c) * w;
 }
 
+CurrentDipoles currentDipoles(const IntrinsicComplex& c) {
+    if (c.normals.rows() != c.nV || c.star0.size() != c.nV) throw std::invalid_argument("currentDipoles: the complex has no embedding (normals) or no vertex mass");
+    // the normal part: vertexDensity's weights (each face's flux shared among its vertices, ÷ the area round the vertex), times ⋆0_v n_v
+    const Eigen::SparseMatrix<double, Eigen::RowMajor> D1(c.d1);
+    std::vector<std::vector<int>> corners(static_cast<std::size_t>(c.nF));
+    VectorXd around = VectorXd::Zero(c.nV);
+    for (int f = 0; f < c.nF; ++f) {
+        auto& vs = corners[static_cast<std::size_t>(f)];
+        for (Eigen::SparseMatrix<double, Eigen::RowMajor>::InnerIterator it(D1, f); it; ++it)
+            for (int end = 0; end < 2; ++end) { const int v = c.edges[static_cast<std::size_t>(2 * it.col() + end)]; bool seen = false; for (int x : vs) seen |= x == v; if (!seen) vs.push_back(v); }
+        for (int v : vs) around(v) += 1.0 / c.star2(f);
+    }
+    std::vector<Eigen::Triplet<double>> entries;
+    entries.reserve(static_cast<std::size_t>(9 * c.nF));
+    for (int f = 0; f < c.nF; ++f)
+        for (int v : corners[static_cast<std::size_t>(f)])
+            for (int k = 0; k < 3; ++k) entries.emplace_back(3 * v + k, f, c.star0(v) * c.normals(v, k) / around(v));
+    CurrentDipoles out;
+    out.normal.resize(3 * c.nV, c.nF);
+    out.normal.setFromTriplets(entries.begin(), entries.end());
+    VectorXd mass3(3 * c.nV);
+    for (int v = 0; v < c.nV; ++v) mass3.segment<3>(3 * v).setConstant(c.star0(v));
+    out.tangential = mass3.asDiagonal() * sharpOperator(c);
+    return out;
+}
+
 MatrixXd area2form(const IntrinsicComplex& c, const MatrixXd& rho) {
     // a face's vertices: from d1 (its edges) and d0 (their ends); a face's area: 1 / ⋆2
     MatrixXd s = MatrixXd::Zero(c.nF, rho.cols());

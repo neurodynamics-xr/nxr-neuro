@@ -55,6 +55,19 @@ def sharp(complex: dict, w) -> np.ndarray:
     return J[:, :, 0] if single else J
 
 
+def currentDipoles(complex: dict) -> dict:
+    """The dipole moments of a surface current given by its forms, as a head model takes them: two sparse operators (SciPy), rows x y z a vertex [3 nV],
+    each moment the vertex's mass star0 times the current density there (units: the complex's area times the forms' density).
+
+    ``normal`` [3 nV, nF]: the NORMAL current, a 2-form (its flux through each face, positive along the outward normal) -> star0_v vertexDensity(sigma)_v n_v,
+    n_v the complex's ``normals``. ``tangential`` [3 nV, nE]: the TANGENT current, a 1-form (positive tail -> tip) -> star0_v sharp(w)_v.
+
+    A Hodge-Dirac solve's modes: the normal current in the coexact modes' 2-form parts, the tangent current in every mode's 1-form part, each at sqrt(2) times
+    the stored part (unit norm of the density). Coefficients a (coexact) and c (all) have the moments normal @ (sqrt(2) X2 a) + tangential @ (sqrt(2) X1 c).
+    """
+    return dict(_core.spectral_currentDipoles(_ic(complex)))
+
+
 def flat(complex: dict, J) -> np.ndarray:
     """A vertex vector field in R^3 -> a 1-form on the intrinsic edges: w_e = 1/2 L_e (J_tail . t_tail + J_tip . t_tip) (the field integrated along the
     edge, trapezoid rule; t_e the edge's direction at each end, tail -> tip).

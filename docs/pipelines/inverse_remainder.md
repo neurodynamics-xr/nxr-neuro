@@ -28,7 +28,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 |---|---|---|---|---|---|
 | `forward` | `--forward` | `none` | - |  | the head model's name, or none: the subject's one head model |
 | `noise_cov` | `--noise-cov` | none | - |  | the noise covariance's name (a statistic: `nxr-neuro run noisecov` makes one) |
-| `name` | `--name` | none | - |  | the remainder's name (one a recording); beside it <name>_channels, the good channels |
+| `name` | `--name` | none | - |  | the remainder's name (one a recording); beside it <name>_channels, the good channels, and <name>_whitener |
 | `good_channels` | `--good-channels` | none | - |  | the good channels: indices on the head model's channels, a subset of the covariance's; null: all of them |
 | `conventions` | `--conventions` | `brainstorm` | - | brainstorm, mne | the defaults every option starts from: brainstorm \| mne |
 | `average_reference` | `--average-reference` | true | - |  | apply the average reference of EEG, sEEG and ECoG to the gain and the covariance, per family |
@@ -52,7 +52,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`instrument.minimum_norm_factors`](../nodes.md) | forward=forward, covariance=covariance | conventions=$conventions, average_reference=$average_reference, depth=$depth_weighting, depth_exponent=$depth_exponent, depth_limit=$depth_limit, depth_norm=$depth_norm, depth_limit_on=$depth_limit_on, depth_channels=$depth_channels, snr=$snr, snr_normalisation=$snr_normalisation, regularisation=$regularisation, ridge_fraction=$ridge_fraction, whitener_form=$whitener_form, rank_tolerance=$rank_tolerance, joint_types=$joint_types, ridge_over_rank=$ridge_over_rank, detect_diagonal=$detect_diagonal, good_channels=$good_channels | source, source_channels, remainder, remainder_channels |
+| before | [`instrument.minimum_norm_factors`](../nodes.md) | forward=forward, covariance=covariance | conventions=$conventions, average_reference=$average_reference, depth=$depth_weighting, depth_exponent=$depth_exponent, depth_limit=$depth_limit, depth_norm=$depth_norm, depth_limit_on=$depth_limit_on, depth_channels=$depth_channels, snr=$snr, snr_normalisation=$snr_normalisation, regularisation=$regularisation, ridge_fraction=$ridge_fraction, whitener_form=$whitener_form, rank_tolerance=$rank_tolerance, joint_types=$joint_types, ridge_over_rank=$ridge_over_rank, detect_diagonal=$detect_diagonal, good_channels=$good_channels | source, source_channels, remainder, remainder_channels, whitener |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 
@@ -62,6 +62,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 |---|---|
 | `remainder` | kind operator, operator_kind inverse remainder, name $name, from forward.to, to forward.to, from_selection remainder_channels, derived_from forward |
 | `remainder_channels` | kind selection, type indices, name $name_channels, on forward.to |
+| `whitener` | kind operator, operator_kind whitener, name $name_whitener, from forward.to, to forward.to, from_selection remainder_channels, to_selection remainder_channels |
 
 ## Notes from the definition
 
@@ -73,7 +74,8 @@ the whole set's depth prior (the inverse made on the good channels, never the ke
 The source flow composes S onto the modes once (`source_pair_operators --kernel <the source factor>`) and applies M to each cell's cross-spectrum (C' = M C M^T).
 
   nxr-neuro run inverse_remainder --dataset <folder> --subject sub-01 --noise-cov emptyroom_noise_cov --good-channels '[...]' --name NAME [--forward NAME]
-Stored: the remainder `<name>` (an operator from the good channels to the source factor's channels) and the good channels `<name>_channels`. The options are the source
+Stored: the remainder `<name>` (an operator from the good channels to the source factor's channels), the good channels `<name>_channels` and the whitener of their
+prepared noise covariance `<name>_whitener` (symmetric; absent for a PCA whitener: the whitened gain is W T G). The options are the source
 factor's (the same covariance, conventions and depth options: the prior is the whole set's).
 ```
 
