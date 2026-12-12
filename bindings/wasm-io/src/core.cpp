@@ -925,4 +925,31 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
       .function("connected", +[](const Replica& r) { return r.r->connected(); })
       .function("diverged", +[](const Replica& r) { return r.r->diverged(); })
       .function("refusals", +[](const Replica& r) { return Json(r.r->refusals()).dump(); });
+
+#ifdef NXR_WEB_STORE
+  // THE BROWSER MODULE'S CALLS THAT MAY REACH A GRANTED FOLDER (src/web.cpp): the same calls as above, bound `async` (JSPI: each returns a Promise, and the
+  // module suspends while the browser's file calls settle). Only these may read or write /granted; a synchronous call that reaches it is refused by the browser.
+  function("session_apply_io", +[](Session& s, const std::string& op) { return guard([&] { return s.s->apply(operation_of(op)).to_json().dump(); }); }, emscripten::async());
+  function("open_dataset_io", +[](const std::string& folder) { return guard([&] { return js_instance(cl::Dataset::open(folder)); }); }, emscripten::async());
+  function("subject_io", +[](const Instance& i, const std::string& n) { return guard([&] { return js_instance(i.as<cl::Dataset>("dataset")->subject(n)); }); }, emscripten::async());
+  function("node_io", +[](const Instance& i, const std::string& cls, const std::string& n) {   // a subject's manifold, field, selection or operator, by name or id
+    return guard([&] {
+      const auto s = i.as<cl::Subject>("subject");
+      if (cls == "manifold") return js_instance(s->manifold(n));
+      if (cls == "field") return js_instance(s->field(n));
+      if (cls == "selection") return js_instance(s->selection(n));
+      if (cls == "operator") return js_instance(s->operator_(n));
+      throw std::invalid_argument("a node is a manifold, field, selection or operator (got '" + cls + "')");
+    });
+  }, emscripten::async());
+  function("measurements_io", +[](const Instance& subject, const Instance& selection, const std::string& measure) {
+    return guard([&] { return js_instance(subject.as<cl::Subject>("subject")->measurements(selection.as<cl::Selection>("selection"), measure, nullptr)); });
+  }, emscripten::async());
+  // what it holds released inside a call that may wait (a database of a granted folder closed by the last object holding it): js/core.mjs drops a
+  // collected object through it before deleting its handle
+  function("drop_io", +[](Instance& i) { i.p.reset(); }, emscripten::async());
+  function("session_drop_io", +[](Session& s) { s.s.reset(); }, emscripten::async());
+  function("array_io", +[](const Instance& i, const std::string& n, val start, val stop) { return guard([&] { return array_js(i.as<cl::Node>("node")->array(n), start, stop); }); },
+           emscripten::async());
+#endif
 }

@@ -3,13 +3,8 @@
 //   interface Storage { kind: string; root: string; close(): Promise<void> }
 //
 // Node (this build: -sNODERAWFS=1): the module's files ARE the real disk, so a Storage is a folder of it (`nodeStorage(folder)`).
-// A browser (a standalone Studio that stores; a folder the user grants): `grantedStorage(directoryHandle)` will mount a FileSystemDirectoryHandle (File System
-// Access: showDirectoryPicker) or the origin-private file system (navigator.storage.getDirectory()) at `root` inside the module. NOT BUILT YET; what it needs:
-//   1. a browser link of the module: -sENVIRONMENT=web,worker without NODERAWFS, with WASMFS and its OPFS backend (wasmfs_create_opfs_backend), which reads
-//      and writes synchronously only in a worker (OPFS's sync access handles) and so needs the module in a worker (pthreads or JSPI for the backend's proxying);
-//   2. a granted folder (File System Access) has no synchronous handles outside OPFS: either copy it into OPFS and back, or a WASMFS backend over the
-//      asynchronous handles through JSPI;
-//   3. io's SQLite on that file system: its journal and locking (one writer: the copy that orders the operations, so a single-process lock suffices).
+// A browser: the browser module (`@nxr/neuro/web`) mounts a folder the user grants (File System Access) or the origin-private file system with `grant(handle)`
+// (js/web.mjs, js/granted.lib.js: WASMFS's OPFS backend under JSPI); this Node module has no browser file layer.
 import { NxrError } from './errors.mjs';
 
 /** a folder of the disk (Node): what io writes there is on the disk */
@@ -17,7 +12,7 @@ export function nodeStorage(folder) {
   return { kind: 'node', root: String(folder), async close() {} };
 }
 
-/** a folder the user grants in a browser: not built yet (see above) */
+/** a folder the user grants in a browser: the browser module's `grant(handle)` (`@nxr/neuro/web`), not this Node module's */
 export async function grantedStorage(_directoryHandle) {
-  throw new NxrError('storage in a browser is not built yet: this module is Node-only (NODERAWFS); see storage.mjs for what it needs', 'unsupported');
+  throw new NxrError("a granted folder is mounted by the browser module: import { nxrSession } from '@nxr/neuro/web', then nxr.grant(handle)", 'unsupported');
 }

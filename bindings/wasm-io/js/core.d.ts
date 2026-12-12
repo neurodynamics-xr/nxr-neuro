@@ -38,11 +38,15 @@ export declare class Node extends Instance {
   array_names(): string[];
   array(name: string, start?: number | number[], stop?: number | number[]): NxrArray;
   array_source(name: string): { shape: number[]; dtype: Dtype; in_memory: boolean };
+  /** the browser module: `array` of a granted folder's object */
+  array_io?(name: string, start?: number | number[], stop?: number | number[]): Promise<NxrArray>;
 }
 export declare class Dataset extends Instance {
   readonly folder: string;
   subjects(): Subject[];
   subject(name_or_id: string): Subject;
+  /** the browser module: `subject` of a dataset in a granted folder */
+  subject_io?(name_or_id: string): Promise<Subject>;
 }
 export declare class Subject extends Instance {
   manifold(name_or_id: string): Manifold;
@@ -54,6 +58,12 @@ export declare class Subject extends Instance {
   selections(): Selection[];
   operators(): Operator[];
   measurements(selection: Selection, measure: string, field?: Field | null): Measurements;
+  // the browser module, a granted folder: the same reads, each a Promise
+  manifold_io?(name_or_id: string): Promise<Manifold>;
+  field_io?(name_or_id: string): Promise<Field>;
+  selection_io?(name_or_id: string): Promise<Selection>;
+  operator_io?(name_or_id: string): Promise<Operator>;
+  measurements_io?(selection: Selection, measure: string): Promise<Measurements>;
 }
 export interface MadeBy<T> { operation: string; of: T[]; levels?: (number | null)[] }
 export declare class Manifold extends Node {
@@ -244,6 +254,11 @@ export declare class Session {
   combine(how: 'union' | 'intersection' | 'difference', first: string, second: string, name?: string | null, gesture?: string): Applied;
   select(id?: string | null): Applied;
   store(made: Instance | string, name?: string | null, subject?: string | null): Applied;
+  /** the browser module, a granted folder: the operations that read or write it, awaited (a store, an open) */
+  apply_io(operation: SessionOperation): Promise<Applied>;
+  run_io(name: string, args?: Record<string, unknown>, gesture?: string): Promise<Applied>;
+  open_subject_io(dataset: string, subject: string): Promise<Applied>;
+  store_io(made: Instance | string, name?: string | null, subject?: string | null): Promise<Applied>;
   set_address(manifold: Manifold | string, at?: { vertex?: number; space_level?: number; time_level?: number; time_cell?: number }): Applied;
   set_grid_mode(kind?: 'dyadic' | 'uniform', ratio?: number, grid_cell_vertices?: number, grid_cell_samples?: number): Applied;
   store_grid_tree(manifold: Manifold | string): Applied;
@@ -318,6 +333,8 @@ export interface Core {
   message_port(port: PortLike): Transport; Dataset: typeof Dataset; Subject: typeof Subject; Manifold: typeof Manifold; Field: typeof Field; Selection: typeof Selection;
   Operator: typeof Operator; LinearOperator: typeof LinearOperator; Measurements: typeof Measurements; Eigenmodes: typeof Eigenmodes; FactorGrid: typeof FactorGrid; ProductGrid: typeof ProductGrid; Filterbank: typeof Filterbank;
   open_dataset(folder: string): Dataset;
+  /** the browser module: a dataset in a granted folder, opened read only */
+  open_dataset_io?(folder: string): Promise<Dataset>;
   product(a: Manifold, b: Manifold): Manifold;
   product(a: Selection, b: Selection): Selection;
   factor(made: Manifold): Manifold[];

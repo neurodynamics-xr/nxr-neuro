@@ -49,8 +49,10 @@ std::set<fs::path>& held() { static std::set<fs::path> s; return s; }
 // could tell a live holder from a dead one. In Node the host's own are read (process.pid, os.hostname(), process.kill(pid, 0)), so the lock means what a
 // native one does; elsewhere (a browser) they stay unknown (pid 0).
 EM_JS(int, nxr_js_pid, (), { return (typeof process !== 'undefined' && process.pid) ? process.pid : 0; });
+// a browser has no host name: `browser:<a token of this page>`, which no machine's name matches, so native writers see a live lock from another host and refuse
+// (the safe direction); a page's leftover lock is removed by js/web.mjs only while it holds the dataset's Web Lock (no live page of the origin writes it)
 EM_JS(char*, nxr_js_host, (), {
-  let h = 'unknown';
+  let h = typeof process === 'undefined' ? 'browser:' + (globalThis.__nxrPageToken ??= Math.random().toString(36).slice(2, 10)) : 'unknown';
   try { const os = (typeof process !== 'undefined' && process.getBuiltinModule) ? process.getBuiltinModule('os') : (typeof require !== 'undefined' ? require('os') : null); if (os) h = os.hostname(); } catch (e) {}
   return stringToNewUTF8(h);
 });
