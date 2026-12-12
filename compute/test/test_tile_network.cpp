@@ -1,4 +1,4 @@
-// nxr::meeg tile network (nxr/meeg/tile_network.h) on small hand-made cases (no dataset):
+// nxr::meeg tile network (nxr/spectral/joint/tile_network.h) on small hand-made cases (no dataset):
 //   fiberLengths: a straight fibre and a right angle;
 //   tileCodesAtLevel: the finest codes of a two-piece grid shifted to coarser levels (piece = code >> level);
 //   tilePairs: counts, numpy medians (odd and even counts), the gate, ends outside and in one tile, centroids, distances, across the pieces;
@@ -15,9 +15,9 @@
 #include <Eigen/Dense>
 
 #include "check.h"
-#include "nxr/meeg/tile_network.h"
+#include "nxr/spectral/joint/tile_network.h"
 
-using namespace nxr::meeg;
+using namespace nxr::spectral;
 
 int main() {
   // ── lengths ──

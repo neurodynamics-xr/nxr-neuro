@@ -1,6 +1,6 @@
 # THE NODES LAYERING GUARD (docs/specs/2026-11-17-compute-and-run.md, PR C4): a node takes arrays and parameters, never a database, a subject, a dataset or a file.
-# The node code is the registered steps' files: pipelines/src/registry.cpp, pipelines/src/*_steps.cpp and, from C5, pipelines/graph/nodes/. What a node needs beside its
-# inputs is found and read by the runner and handed over through nxr::pipelines::graph::Bound (include/nxr/pipelines/bound.h, which the runner implements in src/bound.cpp).
+# The node code is the registered steps' files: pipelines/src/registry.cpp, pipelines/src/*_steps.cpp and, from C5, pipelines/expression/nodes/. What a node needs beside its
+# inputs is found and read by the runner and handed over through nxr::pipelines::expression::Bound (include/nxr/pipelines/bound.h, which the runner implements in src/bound.cpp).
 # Run as a test:  cmake -DROOT=<repo> -P cmake/check_nodes_layering.cmake
 #
 # It fails on, in a node file (comment lines skipped):
@@ -11,7 +11,7 @@ cmake_minimum_required(VERSION 3.20)
 if(NOT ROOT)
   message(FATAL_ERROR "ROOT is not set")
 endif()
-file(GLOB node_files ${ROOT}/pipelines/src/registry.cpp ${ROOT}/pipelines/src/*_steps.cpp ${ROOT}/pipelines/graph/nodes/*.cpp)
+file(GLOB node_files ${ROOT}/pipelines/src/registry.cpp ${ROOT}/pipelines/src/*_steps.cpp ${ROOT}/pipelines/expression/nodes/*.cpp)
 set(bad "")
 set(scanned 0)
 foreach(f ${node_files})

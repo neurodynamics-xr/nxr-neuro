@@ -17,10 +17,10 @@
 #include "mesh_helpers.h"
 #include "nxr/core/congruence.h"
 #include "nxr/core/errors.h"
-#include "nxr/operators/laplacians.h"
-#include "nxr/operators/eigen.h"
+#include "nxr/geometry/laplacians.h"
+#include "nxr/geometry/eigen.h"
 
-using namespace nxr::operators;
+using namespace nxr::geometry;
 using C = std::complex<double>;
 
 namespace {

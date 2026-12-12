@@ -42,7 +42,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`synthesis.lagfree_pairs`](../nodes.md) | recording=recording, bursts=bursts, psd=psd | windows=$windows, band=$band, shape=$shape, half_width=$half_width, draws=$draws, seed=$seed | per_burst, run |
+| before | [`statistics.lagfree_pairs`](../nodes.md) | recording=recording, bursts=bursts, psd=psd | windows=$windows, band=$band, shape=$shape, half_width=$half_width, draws=$draws, seed=$seed | per_burst, run |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 

@@ -34,7 +34,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`meeg.positions_transition`](../nodes.md) | positions=surface, transition=transition |  | moved |
+| before | [`instrument.positions_transition`](../nodes.md) | positions=surface, transition=transition |  | moved |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 

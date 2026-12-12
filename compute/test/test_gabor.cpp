@@ -6,19 +6,19 @@
 #include <iostream>
 #include <random>
 
-#include "nxr/select/edges.h"
-#include "nxr/select/events.h"
-#include "nxr/select/peaks.h"
-#include "nxr/signal/fourier.h"
-#include "nxr/signal/gabor.h"
-#include "nxr/signal/timefilterbank.h"
-#include "nxr/signal/wavelet.h"
+#include "nxr/selection/edges.h"
+#include "nxr/selection/events.h"
+#include "nxr/selection/peaks.h"
+#include "nxr/spectral/line/fourier.h"
+#include "nxr/optimisation/gabor.h"
+#include "nxr/spectral/line/timefilterbank.h"
+#include "nxr/spectral/line/wavelet.h"
 
 static int failures = 0;
 #define EXPECT(cond, msg) do { if (cond) std::cout << "  [PASS] " << msg << "\n"; else { std::cout << "  [FAIL] " << msg << "\n"; ++failures; } } while (0)
-namespace tb = nxr::signal::timefilterbank;
-namespace sg = nxr::signal;
-namespace sl = nxr::select;
+namespace tb = nxr::spectral::timefilterbank;
+namespace sg = nxr::spectral;
+namespace sl = nxr::selection;
 static constexpr double kPi = 3.14159265358979323846;
 
 namespace {
@@ -102,7 +102,7 @@ int main() {
     const double expect = A / 2 * std::pow(kPi, 0.25) * std::sqrt(s);
     EXPECT(std::abs(std::abs(w) / expect - 1) < 1e-3, "the bank's coefficient at the burst's centre: |W| = (A/2) π^(1/4) √σ (A recovered as 2|W| / (π^(1/4) √σ) = " + std::to_string(2 * std::abs(w) / (std::pow(kPi, 0.25) * std::sqrt(s))) + ")");
     EXPECT(std::abs(std::arg(w) - phi) < 1e-3, "and arg W is the burst's phase");
-    const std::complex<double> direct = sg::gaborCoefficient(x, fs, t0, f, s);
+    const std::complex<double> direct = nxr::optimisation::gaborCoefficient(x, fs, t0, f, s);
     EXPECT(std::abs(direct - w) < 1e-4 * std::abs(w), "the inner product over ±5σ equals the bank's transform there");
   }
   // ── each width at its own rate: wtDecimated is the full-rate transform at every D-th sample, exactly ──
@@ -136,16 +136,16 @@ int main() {
     Eigen::VectorXd x = noise(static_cast<Eigen::Index>(40 * fs), 0.02, 3);
     plant(x, fs, t0, f, s, A, phi);
     const auto [s0, f0] = nearest(grid, s, f);
-    const sg::GaborAtom a = sg::gaborFit(x, fs, t0 + 0.008, f0, s0);
+    const nxr::optimisation::GaborAtom a = nxr::optimisation::gaborFit(x, fs, t0 + 0.008, f0, s0);
     EXPECT(std::abs(a.f - f) < 1 / (2 * kPi * s) / 4 && std::abs(a.sigma / s - 1) < 0.03 && std::abs(a.amplitude - A) < 0.03 && std::abs(std::arg(std::polar(1.0, a.phase - (phi + 2 * kPi * f * 0.008)))) < 0.15,
            "the fit recovers f (" + std::to_string(a.f) + "), σ (" + std::to_string(a.sigma) + "), A (" + std::to_string(a.amplitude) + ") and φ (" + std::to_string(a.phase) + ") from the grid atom");
     EXPECT(std::abs(a.fwhm - 2.355 * a.sigma) < 1e-12 && std::abs(a.cycles - 2.355 * a.sigma * a.f) < 1e-12, "FWHM 2.355 σ and the cycles at half maximum 2.355 σ f");
-    EXPECT(sg::gaborWidthPeak(x, fs, a, grid.widths.front(), grid.widths.back(), step), "the width test: |W| peaks along width at the matched σ");
+    EXPECT(nxr::optimisation::gaborWidthPeak(x, fs, a, grid.widths.front(), grid.widths.back(), step), "the width test: |W| peaks along width at the matched σ");
     Eigen::VectorXd y = Eigen::VectorXd::Zero(x.size());
     plant(y, fs, t0, f, s, A, phi);
-    const sg::GaborAtom exact = sg::gaborFit(y, fs, t0, f0, s0);
-    EXPECT(sg::gaborR2(y, fs, exact) > 0.99, "R² of the atom against the clean burst's signal in its half-maximum window is near 1");
-    EXPECT(sg::gaborR2(noise(x.size(), 1.0, 9), fs, exact) < 0.2, "and low against noise alone");
+    const nxr::optimisation::GaborAtom exact = nxr::optimisation::gaborFit(y, fs, t0, f0, s0);
+    EXPECT(nxr::optimisation::gaborR2(y, fs, exact) > 0.99, "R² of the atom against the clean burst's signal in its half-maximum window is near 1");
+    EXPECT(nxr::optimisation::gaborR2(noise(x.size(), 1.0, 9), fs, exact) < 0.2, "and low against noise alone");
   }
   // ── two bursts at the same frequency, told apart by their widths ──
   {
@@ -155,16 +155,16 @@ int main() {
     plant(x, fs, 25.0, f, 0.30, 1.0, 1.0);
     const auto [sa, fa] = nearest(grid, 0.05, f);
     const auto [sb, fb] = nearest(grid, 0.30, f);
-    const sg::GaborAtom a = sg::gaborFit(x, fs, 10.0, fa, sa), b = sg::gaborFit(x, fs, 25.0, fb, sb);
+    const nxr::optimisation::GaborAtom a = nxr::optimisation::gaborFit(x, fs, 10.0, fa, sa), b = nxr::optimisation::gaborFit(x, fs, 25.0, fb, sb);
     EXPECT(std::abs(a.sigma / 0.05 - 1) < 0.03 && std::abs(b.sigma / 0.30 - 1) < 0.03 && std::abs(a.f - f) < 0.5 && std::abs(b.f - f) < 0.1,
            "a short (σ " + std::to_string(a.sigma) + ") and a long (σ " + std::to_string(b.sigma) + ") burst at " + std::to_string(f) + " Hz each matched by its own width");
     EXPECT(std::abs(a.amplitude - 1) < 0.03 && std::abs(b.amplitude - 1) < 0.03, "both amplitudes 1");
-    const sg::GaborAtom wrong = sg::gaborFit(x, fs, 25.0, fb, sa, 0);
-    EXPECT(!sg::gaborWidthPeak(x, fs, wrong, grid.widths.front(), grid.widths.back(), step), "the long burst read at the short width is no peak along width");
+    const nxr::optimisation::GaborAtom wrong = nxr::optimisation::gaborFit(x, fs, 25.0, fb, sa, 0);
+    EXPECT(!nxr::optimisation::gaborWidthPeak(x, fs, wrong, grid.widths.front(), grid.widths.back(), step), "the long burst read at the short width is no peak along width");
     Eigen::VectorXd z = noise(x.size(), 0.02, 7);
     plant(z, fs, 20.0, f, 0.012, 1.0, 0.0);
-    const sg::GaborAtom tiny = sg::gaborFit(z, fs, 20.0, f, grid.widths.front());
-    EXPECT(!sg::gaborWidthPeak(z, fs, tiny, grid.widths.front(), grid.widths.back(), step), "a burst narrower than the ladder fails the width test (its σ is not inside the ladder)");
+    const nxr::optimisation::GaborAtom tiny = nxr::optimisation::gaborFit(z, fs, 20.0, f, grid.widths.front());
+    EXPECT(!nxr::optimisation::gaborWidthPeak(z, fs, tiny, grid.widths.front(), grid.widths.back(), step), "a burst narrower than the ladder fails the width test (its σ is not inside the ladder)");
   }
   // ── the selection makers' maths ──
   {

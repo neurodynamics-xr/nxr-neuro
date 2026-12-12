@@ -221,7 +221,7 @@ Delaunay** mesh, with the **mixed-Voronoi** mass (Meyer et al. 2003) of the moll
   −flipEps, default 1e-6). `SurfaceArrays::triangulation.record` holds mollify, ε, flipEps, the flip count and the gauge identity.
 
 The stand-alone DEC follows the mesh option (`d0ᵀ⋆1d0 == cotanL`, `hodge0 == mass`). What is indexed by the input's own edges and faces (the
-1-form of a Hodge decomposition, the trivial connection, the face Diracs) uses `operators::embeddedDEC(m)`.
+1-form of a Hodge decomposition, the trivial connection, the face Diracs) uses `geometry::embeddedDEC(m)`.
 
 ```js
 mctx.assembleManifoldOperators('mixedVoronoi')      // default
@@ -320,31 +320,29 @@ accessors.
 
 ```
 compute/
-├── include/nxr/<toolbox>/   public headers, one folder per toolbox (no header at the top level, no umbrella header)
-├── src/<toolbox>/           the sources of each toolbox
-├── cmake/<toolbox>.cmake    each toolbox's sources, per-file flags and tests (one file per toolbox)
+├── include/nxr/<grouping>/  public headers, one folder per grouping (no header at the top level, no umbrella header)
+├── src/<grouping>/          the sources of each grouping
+├── cmake/<grouping>.cmake   each grouping's sources, per-file flags and tests (one file per grouping)
 ├── test/                    the unit tests (flat), goldens and their generators in test/golden/
 └── deps/geometry-central/   git submodule
 ```
 
-The toolboxes (ARCHITECTURE.md, "The toolboxes"; namespace `nxr::<toolbox>`, functions flat in it):
+The groupings of the mathematics (ARCHITECTURE.md, "The toolboxes"; namespace `nxr::<grouping>`, functions flat in it):
 
-| toolbox | holds |
+| grouping | holds |
 |---|---|
-| `core` | types, errors, cancellation, progress, parallel, general matrix algebra (`hermitianFactor`, `skewFactor`, `divideRows`, congruence); library `nxr_core` |
-| `optimisation` | general solvers (`fminsearch`); in `nxr_core` |
-| `stats` | summary statistics, `histogram`, circular statistics (`circ_mean`, `circ_r`, `circ_rtest`), lag, null tests, `pca` |
-| `geometry` | `SurfaceArrays` (a surface as plain data), intrinsic geometry, frames, charts (`ChartKit`), distances (`heat`, `signedHeat`), transport, glue, nearest, parametrization, `faceAreas` |
-| `operators` | Laplacians, DEC, the Dirac family, `eigen`, Hodge weights, the sphere-registration resample operator, the registries |
-| `selection` | the Selection class, its resolution and lookup |
-| `measurement` | measures over selections, reductions, roll-ups, congruence norms |
-| `select` | the makers of selections: bands, grids, dyadic partitions, events, regions, cores, tracks, crossings, scale selection |
-| `signal` | `fft`, filters, windows, the time, graph and joint filterbanks (`TimeFilterbank`, `GraphFilterbank`, `JointFilterbank`), wavelets, cross-spectral measures (`cospectrum`, `quadspectrum`, `lagged_share`, `planes`), phase gradient, forms, optical flow |
-| `synthesis` | field and surrogate generators |
-| `meeg` | `connectome` and `montage` (still compiled here under `nxr/meeg/`: they use the sphere-registration operator); the rest of meeg is the `nxr_meeg` library (`../meeg/`) |
+| `core` | types, errors, cancellation, progress, parallel, general matrix algebra (`hermitianFactor`, `skewFactor`, `divideRows`, congruence), quantities with units; library `nxr_core` |
+| `operators` | the operator type `LinearOperator` and its forms; the complex linear map of channels |
+| `geometry` | `SurfaceArrays` (a surface as plain data), intrinsic geometry, frames, charts (`ChartKit`), distances (`heat`, `signedHeat`), transport, glue, nearest, parametrization, `faceAreas`; Laplacians, DEC, the Dirac family, `eigen`, the sphere-registration resample operator, the registries; generators of fields on a mesh; the structural connectome |
+| `statistics` | summary statistics, `summarize`, `estimate`, `histogram`, circular statistics (`circ_mean`, `circ_r`, `circ_rtest`), lag, null tests, `pca`, covariance, the lag-free surrogates |
+| `selection` | the Selection class, its resolution and lookup; the detections (events, spans, peaks, regions, cores, tracks, crossings, edges, risefall); measures and reductions over members (`reduce`, `roll_up`, congruence norms, band energies) |
+| `spectral` | `line/`: `fft`, filters, windows, the time filterbank, wavelets, Welch and cross-spectral measures (`cospectrum`, `quadspectrum`, `lagged_share`, `planes`); `surface/`: mode analysis, forms, phase gradient, graph filterbanks and wavelets, Hodge weights; `joint/`: joint filterbanks and transforms, space–time kernels, the flow of a cross-spectrum |
+| `grid` | the grid of a manifold, its levels and addresses, the dyadic ladder, partitions, band sets, constant Q, independence, an event's extent, scale selection |
+| `optimisation` | general solvers (`fminsearch`, `pcg`; in `nxr_core`); the optical flow's variational solve; the Gabor fit |
+| `instrument` | channel positions and the EEG montage (compiled here: they use geometry); the forward models and inverse kernels are the `nxr_instrument` library (`../instrument/`) |
 
-The includes between toolboxes run one way, checked by the test `layering_toolboxes_follow_the_dag` (`cmake/check_toolboxes.cmake`).
-Top-level headers still present until the behaviour batch deletes them: `pyramid.h`, `rotary.h` (`integrals.h` and `region.h` are gone: the tile flux and circulation are `operators/weak_forms.h` summed over a tile by `measurement::reduce`).
+The includes between groupings run one way, checked by the test `layering_toolboxes_follow_the_dag` (`cmake/check_toolboxes.cmake`).
+Top-level headers still present until the behaviour batch deletes them: `pyramid.h`, `rotary.h` (`integrals.h` and `region.h` are gone: the tile flux and circulation are `operators/weak_forms.h` summed over a tile by `selection::reduce`).
 
 ## Distribution channels
 

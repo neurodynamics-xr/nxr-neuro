@@ -7,12 +7,12 @@
 #include <set>
 #include <sstream>
 
-#include "nxr/graph/signature.h"
+#include "nxr/expression/signature.h"
 #include "nxr/io/yaml.h"
 #include "nxr/pipelines/registry.h"
 
-namespace ng = nxr::graph;
-namespace np = nxr::pipelines::graph;
+namespace ng = nxr::expression;
+namespace np = nxr::pipelines::expression;
 using ng::Json;
 
 static int failures = 0;

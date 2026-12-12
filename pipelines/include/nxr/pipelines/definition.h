@@ -31,12 +31,13 @@
 // lists' elements (the first variable outermost), `{band}` in a name and `$band` as a value standing for the element: the flat definition is what the runner plans (`expand`).
 #pragma once
 #include <optional>
+#include <map>
 #include <string>
 #include <vector>
 
 #include "nxr/io/json_text.h"
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
 using nxr::io::Json;
 
@@ -92,5 +93,9 @@ bool streams_recording(const Definition& d);
 Definition load(const std::string& name_or_path);
 /** the names of nxr-neuro's own definitions */
 std::vector<std::string> available();
+/** THE METHODS: nxr-neuro's own definitions that compose the mathematics into a method, by family (`flow`, `opticalflow`, `bursts`, `sourceimaging`;
+ *  pipelines/definitions/<family>/). A definition of the mathematics alone (a transform, a maker, a reduction) is in no family. The sleep detectors and
+ *  slow oscillations are presets of `bursts`, not a family of their own. */
+std::map<std::string, std::vector<std::string>> methods();
 
-}  // namespace nxr::pipelines::graph
+}  // namespace nxr::pipelines::expression

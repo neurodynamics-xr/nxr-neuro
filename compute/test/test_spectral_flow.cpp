@@ -1,6 +1,6 @@
 // nxr::signal spectral_flow on synthetic data (generated signals, random coordinates, an icosphere's edges):
 //   padReflect (numpy.pad mode reflect) against explicitly reflected samples: a side, both sides, a side longer than the row (reflected again); rfftBinsIn: the bins
-//     of a span; the operator applied before the transform equals after it (a chunk's transform with its overlap: signal.rfft);
+//     of a span; the operator applied before the transform equals after it (a chunk's transform with its overlap: spectral.rfft);
 //   normaliseBySumOfSquaredGains (on Gaussian atoms): the squared gains sum to one on the support; cosineSquaredPartition: the gains sum to one at every point;
 //   pairFlow on the field coordinates: the pairs of an amplitude partition sum to the whole field's values; the whole field's values equal the direct sums over the draws
 //     of the cross-spectrum (power |z|², phaseCurrent(z), Im(conj(z) sharp(d0 z))). (The time cells: test_flow_readout.)
@@ -11,12 +11,12 @@
 
 #include "mesh_helpers.h"
 #include "nxr/geometry/surface_arrays.h"
-#include "nxr/signal/fourier.h"
-#include "nxr/signal/intrinsic_forms.h"
-#include "nxr/signal/flow_readout.h"
-#include "nxr/signal/spectral_flow.h"
+#include "nxr/spectral/line/fourier.h"
+#include "nxr/spectral/surface/intrinsic_forms.h"
+#include "nxr/spectral/joint/flow_readout.h"
+#include "nxr/spectral/joint/spectral_flow.h"
 
-// Gaussian gains on a frequency line, standard deviations in Hz, 0 at f <= 0: the test's own synthetic atoms (a kernel set's gains are nxr::signal::kernelGains)
+// Gaussian gains on a frequency line, standard deviations in Hz, 0 at f <= 0: the test's own synthetic atoms (a kernel set's gains are nxr::spectral::kernelGains)
 static Eigen::MatrixXd gaussianGains(const Eigen::VectorXd& frequencies, const std::vector<double>& centres, const std::vector<double>& standardDeviations, double gain) {
   Eigen::MatrixXd g = Eigen::MatrixXd::Zero(static_cast<Eigen::Index>(centres.size()), frequencies.size());
   for (std::size_t a = 0; a < centres.size(); ++a)
@@ -32,7 +32,7 @@ static int failures = 0;
 
 int main() {
   std::cout << "test_spectral_flow\n";
-  namespace ns = nxr::signal;
+  namespace ns = nxr::spectral;
   using cd = std::complex<double>;
   std::mt19937 rng(11);
   std::normal_distribution<double> nd(0, 1);
@@ -63,7 +63,7 @@ int main() {
     EXPECT(refused, "a gain not one a stored bin is refused");
   }
 
-  // ── padReflect, rfftBinsIn (a chunk's transform with its overlap, as signal.rfft makes it) ──
+  // ── padReflect, rfftBinsIn (a chunk's transform with its overlap, as spectral.rfft makes it) ──
   {
     const int channels = 4, K = 3, own = 16, overlap = 8, N = 32;
     const Eigen::MatrixXd op = randn(K, channels);

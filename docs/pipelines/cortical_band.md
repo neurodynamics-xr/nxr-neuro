@@ -55,8 +55,8 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| chunks over `recording` | [`meeg.apply_kernel`](../nodes.md) | x=z, kernel=kernel, tiles=grid, glued=glued | spatial_scale=$spatial_scale, transform=$transform, modes=$modes, order=$order, tolerance=$tolerance, spatial_shape=$spatial_shape, envelope=$envelope, form=$form | sources |
-| chunks over `recording` | [`meeg.apply_kernel`](../nodes.md) | x=z, kernel=kernel, glued=glued | transform=$transform, modes=$modes, order=$order, tolerance=$tolerance, spatial_shape=$spatial_shape, envelope=$envelope, form=$form | sources |
+| chunks over `recording` | [`operators.apply_kernel`](../nodes.md) | x=z, kernel=kernel, tiles=grid, glued=glued | spatial_scale=$spatial_scale, transform=$transform, modes=$modes, order=$order, tolerance=$tolerance, spatial_shape=$spatial_shape, envelope=$envelope, form=$form | sources |
+| chunks over `recording` | [`operators.apply_kernel`](../nodes.md) | x=z, kernel=kernel, glued=glued | transform=$transform, modes=$modes, order=$order, tolerance=$tolerance, spatial_shape=$spatial_shape, envelope=$envelope, form=$form | sources |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 

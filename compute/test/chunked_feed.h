@@ -1,4 +1,4 @@
-// Test helper: an estimator of nxr::signal::spectral fed a record in chunks the way the executor feeds it: each block owns `chunk` samples and carries `halo` samples of right
+// Test helper: an estimator of nxr::spectral::welch fed a record in chunks the way the executor feeds it: each block owns `chunk` samples and carries `halo` samples of right
 // context (n - 1 for a segment of n samples), fewer where the record ends. A loop over chunks belongs to io; a test stands in for io here.
 #pragma once
 #include <Eigen/Dense>

@@ -1,4 +1,4 @@
-# THE TIME GRID OF A LINE: ONE maker (the node `select.time_grid`), one rule family: every member is [origin + i hop, origin + i hop + width) on the line's samples, width and hop 2^k samples (the Studio's `timeTiling`,
+# THE TIME GRID OF A LINE: ONE maker (the node `grid.time_grid`), one rule family: every member is [origin + i hop, origin + i hop + width) on the line's samples, width and hop 2^k samples (the Studio's `timeTiling`,
 # nxr `time_grid`). The rules differ only in how the width is resolved from the stated QUANTITY (never a level index):
 #
 #   tiles        a duration (s): the first 2^k samples at least it (`natural_level`)
@@ -45,7 +45,7 @@ parameters:
 
 steps:
   before:
-    - {node: select.time_grid, in: {line: line, event: event}, with: {rule: $rule, duration: $duration, band: $band, range: $range, voices: $voices, cycles: $cycles, frames_per_cycle: $frames_per_cycle, frames_per_tile: $frames_per_tile, overlap: $overlap, step: $step, origin: $origin}, out: grid}
+    - {node: grid.time_grid, in: {line: line, event: event}, with: {rule: $rule, duration: $duration, band: $band, range: $range, voices: $voices, cycles: $cycles, frames_per_cycle: $frames_per_cycle, frames_per_tile: $frames_per_tile, overlap: $overlap, step: $step, origin: $origin}, out: grid}
 
 outputs:
   grid: {kind: selection, type: tiling, on: recording.time, name: $name}

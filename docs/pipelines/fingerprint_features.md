@@ -46,9 +46,9 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`select.bands`](../nodes.md) |  | rule=frequency, bands=$bands, names=$band_names | bands |
-| before | [`stats.spectralFeature`](../nodes.md) | spectra={'for': {'band': '$band_names'}, 'each': 'spectrum_{band}'}, bands=bands |  | spectral |
-| before | [`stats.connectomeFeature`](../nodes.md) | matrices={'for': {'band': '$band_names'}, 'each': 'aec_{band}'}, bands=bands |  | connectome |
+| before | [`grid.bands`](../nodes.md) |  | rule=frequency, bands=$bands, names=$band_names | bands |
+| before | [`statistics.spectralFeature`](../nodes.md) | spectra={'for': {'band': '$band_names'}, 'each': 'spectrum_{band}'}, bands=bands |  | spectral |
+| before | [`statistics.connectomeFeature`](../nodes.md) | matrices={'for': {'band': '$band_names'}, 'each': 'aec_{band}'}, bands=bands |  | connectome |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 
@@ -67,10 +67,10 @@ method is the default). The method: da Silva Castanheira J, Orozco Perez HD, Mis
 12:5713, doi:10.1038/s41467-021-25895-8; its authors' release megFingerprinting v1.0.0 (06fdba8). Every stored result carries this citation (producer_json.references).
 
 THE GRAPH (no data is streamed: the bands' statistics `fingerprint_band` stored, read by name):
-  before:  select.bands                the band SET: each band's cut, its edges INCLUSIVE (a member holds its Welch bins lo to hi), by default the reference's: delta 0-3.5 Hz, theta 4-7.5, alpha 8-12.5,
+  before:  grid.bands                the band SET: each band's cut, its edges INCLUSIVE (a member holds its Welch bins lo to hi), by default the reference's: delta 0-3.5 Hz, theta 4-7.5, alpha 8-12.5,
                                        beta 13-29.5, gamma 30-49.5, high gamma 50-150  ->  bands
-           stats.spectralFeature       step 18: each band's region spectrum cut to its band, the bands side by side (8 + 8 + 10 + 34 + 40 + 201 = 301 bins at 0.5 Hz)  ->  spectral [regions x bins]
-           stats.connectomeFeature     step 19: the bands' amplitude envelope correlations on a band axis  ->  connectome [regions x regions x bands]
+           statistics.spectralFeature       step 18: each band's region spectrum cut to its band, the bands side by side (8 + 8 + 10 + 34 + 40 + 201 = 301 bins at 0.5 Hz)  ->  spectral [regions x bins]
+           statistics.connectomeFeature     step 19: the bands' amplitude envelope correlations on a band axis  ->  connectome [regions x regions x bands]
 Stored: `<name>_spectral` and `<name>_connectome`, OF the recording: what `run fingerprint` reads as a member's target or database (`--vector flatten` for the spectral feature,
 `--vector upper-triangle` for the connectome: per band the upper triangle with its diagonal).
 

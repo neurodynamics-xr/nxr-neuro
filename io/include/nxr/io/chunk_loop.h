@@ -23,7 +23,7 @@
 //                                    An SSP or ICA projector is idempotent (P P = P), so samples that already carry one come out the same up to rounding: no guard is kept.
 //   defaults                         the process's progress, cancel and queue (`set_chunk_loop_defaults`), set once by the command line; pipelines pass nothing.
 //
-// COMPUTE NEVER SEES THIS: a pipeline declares the recording, its rows and its span and passes `visit`; the maths (nxr_compute, nxr_meeg) receives a matrix and
+// COMPUTE NEVER SEES THIS: a pipeline declares the recording, its rows and its span and passes `visit`; the maths (nxr_compute, nxr_instrument) receives a matrix and
 // does not know how big it is or where it came from. No pipeline opens a recording's array or loops over its samples itself (ARCHITECTURE.md, the layout rule;
 // enforced by the test `layering_recordings_read_by_chunk_service`).
 #pragma once

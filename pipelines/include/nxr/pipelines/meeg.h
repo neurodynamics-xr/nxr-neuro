@@ -12,17 +12,17 @@
 //                      [M x 3N] (channels <- cortex, vector3 -> scalar), with `<name>_GridLoc`: what `export_forward` stores for an imported head model, the producer saying it
 //                      was computed, `params_json.forward` the model, every option and the fitted spheres. MEG: Sarvas (one sphere) or overlapping spheres; EEG: three shells.
 //   (the sensor PSD and the rotary spectrum are the definitions `psd` and `rotary_psd` (pipelines/definitions/), run by the runner on the nodes welch.psd, rotary.pair and welch.complex_psd)
-//   filter_compute    a temporal filter (lowpass · highpass · bandpass · bandstop · notch; nxr/signal/filters.h) of a recording, read CHUNK BY CHUNK, written as a NEW recording on the same
+//   filter_compute    a temporal filter (lowpass · highpass · bandpass · bandstop · notch; nxr/spectral/line/filters.h) of a recording, read CHUNK BY CHUNK, written as a NEW recording on the same
 //                     channels and the same time line, exactly as recordings are stored (the grid of chunks and shards, the envelope; rows and arrays together): `<recording>_<kind>`,
 //                     its Field derived from the source, the source's channel flags, events and bad segments (Selections) copied unchanged, its projectors and CTF compensation carried
 //                     into `producer_json`, which also records the filter kind, every option, the option set and the design.
 //   sourcepsd_compute the band power maps of a recording's SOURCES, Brainstorm's way (the PSD (Welch) computed on sources, then "Group in frequency bands": the mean of the PSD over each band's bins,
-//                     optionally "Spectrum normalization: relative"): the recording is read CHUNK BY CHUNK, the sensor cross-spectral density accumulated per band (nxr::signal::spectral::CrossWelch), and the
+//                     optionally "Spectrum normalization: relative"): the recording is read CHUNK BY CHUNK, the sensor cross-spectral density accumulated per band (nxr::spectral::welch::CrossWelch), and the
 //                     source PSD is diag(K S K^T) with the three orientations of a free kernel summed. One Field per band `<recording>_<kernel>_psd_<band>` (kind band power, scalar, on the kernel's
 //                     source manifold, folder source), the band a Selection on the Frequency manifold (`producer_json.band`), as the Brainstorm importer and nxr store a band map.
-// The maths and every option: docs/specs/2026-11-10-neuro-forward-inverse.md (the PSD: nxr/signal/spectral.h; the filters: nxr/signal/filters.h).
+// The maths and every option: docs/specs/2026-11-10-neuro-forward-inverse.md (the PSD: nxr/spectral/line/spectral.h; the filters: nxr/spectral/line/filters.h).
 #pragma once
-#include "nxr/signal/timefilterbank.h"
+#include "nxr/spectral/line/timefilterbank.h"
 #include <Eigen/Dense>
 #include <cstdint>
 #include <limits>
@@ -32,33 +32,33 @@
 #include <string>
 #include <vector>
 
-#include "nxr/stats/covariance.h"
-#include "nxr/meeg/forward.h"
-#include "nxr/meeg/inverse.h"
-#include "nxr/meeg/sources.h"
-#include "nxr/select/bands.h"
-#include "nxr/measurement/measures.h"
-#include "nxr/signal/filters.h"
-#include "nxr/signal/opticalflow.h"
-#include "nxr/signal/opticalflow_methods.h"
+#include "nxr/statistics/covariance.h"
+#include "nxr/instrument/forward.h"
+#include "nxr/instrument/inverse.h"
+#include "nxr/instrument/sources.h"
+#include "nxr/grid/bands.h"
+#include "nxr/selection/measures.h"
+#include "nxr/spectral/line/filters.h"
+#include "nxr/optimisation/opticalflow.h"
+#include "nxr/optimisation/opticalflow_methods.h"
 #include "nxr/core/algebra.h"
-#include "nxr/measurement/congruence_norms.h"
+#include "nxr/selection/congruence_norms.h"
 #include "nxr/geometry/mesh.h"
-#include "nxr/signal/complex_signal.h"
-#include "nxr/signal/crossspectral.h"
-#include "nxr/signal/crossspectral_decomposition.h"
-#include "nxr/signal/phase_gradient.h"
-#include "nxr/stats/circular.h"
-#include "nxr/measurement/congruence_norms.h"
+#include "nxr/spectral/line/complex_signal.h"
+#include "nxr/spectral/line/crossspectral.h"
+#include "nxr/spectral/line/crossspectral_decomposition.h"
+#include "nxr/spectral/surface/phase_gradient.h"
+#include "nxr/statistics/circular.h"
+#include "nxr/selection/congruence_norms.h"
 #include "nxr/pipelines/cache.h"
-#include "nxr/signal/spectral.h"
+#include "nxr/spectral/line/spectral.h"
 
 namespace nxr::pipelines {
 
 /** each value of P [rows x bands] as a share of its row's total: the DERIVED measure `relative_power` (power_sum / total_power; 0 where the total is 0), read from the registry */
 inline Eigen::MatrixXd relativeToTotal(const Eigen::MatrixXd& P, const Eigen::VectorXd& total) {
   if (total.size() != P.rows()) throw std::invalid_argument("relative power: one total per row");
-  const nxr::measurement::Registry& reg = nxr::measurement::Registry::standard();
+  const nxr::selection::Registry& reg = nxr::selection::Registry::standard();
   Eigen::MatrixXd out(P.rows(), P.cols());
   for (Eigen::Index i = 0; i < P.rows(); ++i)
     for (Eigen::Index j = 0; j < P.cols(); ++j)
@@ -66,10 +66,10 @@ inline Eigen::MatrixXd relativeToTotal(const Eigen::MatrixXd& P, const Eigen::Ve
   return out;
 }
 
-/** a band preset (`nxr::select::band_preset`) as meeg's bands: the mean of the spectrum's bins from lo to hi inclusive */
-inline std::vector<nxr::meeg::Band> bandsOfPreset(const std::string& name) {
-  std::vector<nxr::meeg::Band> out;
-  for (const nxr::select::BandSpec& b : nxr::select::band_preset(name)) out.push_back({b.name, b.lo, b.hi});
+/** a band preset (`nxr::grid::band_preset`) as meeg's bands: the mean of the spectrum's bins from lo to hi inclusive */
+inline std::vector<nxr::instrument::Band> bandsOfPreset(const std::string& name) {
+  std::vector<nxr::instrument::Band> out;
+  for (const nxr::grid::BandSpec& b : nxr::grid::band_preset(name)) out.push_back({b.name, b.lo, b.hi});
   return out;
 }
 
@@ -85,9 +85,9 @@ struct SourcePsdOptions {
   std::optional<double> start, stop;                      // or an explicit span [start, stop) in seconds on the recording's clock (both given)
   std::optional<double> segment_seconds = 4.0;
   std::optional<std::int64_t> segment_samples;            // wins when given
-  nxr::signal::spectral::WelchOptions welch = nxr::signal::spectral::brainstormPsdOptions(1.0);
+  nxr::spectral::welch::WelchOptions welch = nxr::spectral::welch::brainstormPsdOptions(1.0);
   std::string option_set = "tiles";
-  std::vector<nxr::meeg::Band> bands = nxr::pipelines::bandsOfPreset("brainstorm");   // Brainstorm's default bands; the mean of the bins from lo to hi inclusive
+  std::vector<nxr::instrument::Band> bands = nxr::pipelines::bandsOfPreset("brainstorm");   // Brainstorm's default bands; the mean of the bins from lo to hi inclusive
   std::string normalisation = "none";                     // none · relative (each map divided by the source's total PSD: the sum over all bins, 0 to Nyquist)
   bool exclude_bad_segments = true;
   bool replace = false;
@@ -114,7 +114,7 @@ struct SourcePsdResult {
 //   Needs the surface's canonical frames (`frames compute`). Cached on the options, the kernel, the recording and the frames.
 
 // ── the sensor CROSS-SPECTRUM of a recording: the root of every source cross-spectral quantity ──
-// Per band, the Welch cross-spectral density of the channels, C = S + i Sq with C_ab = <X_a conj(X_b)> (X a segment's Fourier coefficients; nxr::signal::spectral::CrossWelch with the
+// Per band, the Welch cross-spectral density of the channels, C = S + i Sq with C_ab = <X_a conj(X_b)> (X a segment's Fourier coefficients; nxr::spectral::welch::CrossWelch with the
 // quadrature part), the mean over the band's bins, exactly what `sourcepsd`, `sourcetensor`, `quadrature` and `hodgepower` accumulate. Every source quantity of the band is K C K^T
 // read through a kernel: the per-source tensor T_ii, and any block T_ij between two sources (nxr::core::crossTensor), without forming the 3N x 3N source cross-spectrum
 // (rank <= channels). C does not depend on a kernel: one stored C serves every kernel whose channels it covers (MNE, dSPM, another noise covariance).
@@ -131,14 +131,14 @@ struct CrossSpectrumOptions {
   std::optional<double> start, stop;                      // or an explicit span [start, stop) in seconds on the recording's clock (both given)
   std::optional<double> segment_seconds = 4.0;
   std::optional<std::int64_t> segment_samples;            // wins when given
-  nxr::signal::spectral::WelchOptions welch = nxr::signal::spectral::brainstormPsdOptions(1.0);
+  nxr::spectral::welch::WelchOptions welch = nxr::spectral::welch::brainstormPsdOptions(1.0);
   std::string option_set = "tiles";
-  std::vector<nxr::meeg::Band> bands = nxr::pipelines::bandsOfPreset("brainstorm");   // the mean of the bins from lo to hi inclusive, as sourcepsd
+  std::vector<nxr::instrument::Band> bands = nxr::pipelines::bandsOfPreset("brainstorm");   // the mean of the bins from lo to hi inclusive, as sourcepsd
   bool exclude_bad_segments = true;
   bool replace = false;
   // THE ESTIMATOR (spec docs/specs/2026-11-13-cycle-pattern.md, stage 1, and its time-tile amendment of 2026-11-13): "welch" (the default above: the mean
   // over each band's bins of Welch segments) or "analytic": per band, the Meyer band's analytic signal (timebank, gain 2: Re z is the band-passed signal),
-  // decimated by the constant-Q ladder's stride (select::constantq::strideFor at the band's low edge: a power of two, the samples kept those whose index on the
+  // decimated by the constant-Q ladder's stride (grid::constantq::strideFor at the band's low edge: a power of two, the samples kept those whose index on the
   // recording's LINE is a multiple of it), and Σ z zᴴ per TILE of level `level` (2^level samples of the line, counted from its first sample;:
   // time is one dyadic partition). A tile holding a bad sample, or cut by the span's end, is dropped. Stored per band as a series `<stem>_<band>_windows`
   // [W x M x M x 2] (the SUMS; producer_json.window_index = the tiles' ordinals on the line) and the level's tiling of the line, the closed-form Selection
@@ -150,7 +150,7 @@ struct CrossSpectrumOptions {
   // from the same pass; the band statistic is the mean of its bins). Welch only. Memory: F more M x M complex matrices a band (alpha at 4 s: 17; 268 channels: 20 MB).
   std::string resolve = "band";
   std::optional<int> level;                               // analytic: the window's tile level, 0..15; default: the finest of the bands' constant-Q windows
-                                                          // (select::constantq::windowFor: 6.8 cycles of the low edge rounded up to 2^k; alpha at 1200 Hz: level 10, 0.85 s)
+                                                          // (grid::constantq::windowFor: 6.8 cycles of the low edge rounded up to 2^k; alpha at 1200 Hz: level 10, 0.85 s)
   std::optional<double> window_seconds;                   // analytic: or the window in seconds, snapped to the nearest level (constantq::levelOf); not with `level`
 };
 // The windows of an analytic cross-spectrum (`crossspectrum compute --estimator analytic`): per stored window its Σ z zᴴ [M x M] and the samples summed.
@@ -188,7 +188,7 @@ struct StoredCrossSpectrum {
 StoredCrossSpectrum crossspectrum_read(nxr::io::SubjectWriter& sub, const std::string& name, const std::optional<std::vector<std::int32_t>>& channels = std::nullopt,
                                        const std::string& scaling = "stored");
 // The band's cross-spectrum bin by bin (`crossspectrum compute --resolve bins`, the statistic `<stem>_<band>_bins`), C(f) per bin as [M x M] complex, on `channels` in that order
-// (as crossspectrum_read), with the bins' frequencies in Hz. io reads; the readings (coherency, phase slope, PSI) are nxr::meeg's (meeg/include/nxr/signal/crossspectral.h).
+// (as crossspectrum_read), with the bins' frequencies in Hz. io reads; the readings (coherency, phase slope, PSI) are nxr::meeg's (meeg/include/nxr/spectral/line/crossspectral.h).
 struct StoredCrossSpectrumBins {
   std::vector<std::int32_t> channels;
   std::vector<double> frequencies;                        // Hz, one per bin
@@ -206,7 +206,7 @@ CrossSpectrumWindows crossspectrum_windows_read(nxr::io::SubjectWriter& sub, con
 
 // ── Hodge–Dirac eigenmode power of source maps ──
 // The recording's sensor cross-spectrum per band S_b (Welch, as sourcepsd), read through the FUSED weights B [2K x C] of the stored FREE-orientation kernel and the subject's stored
-// Hodge–Dirac package (nxr.inverse.fused; nxr::operators::hodgeWeights): power p_b = diag(B S_b B^T), [2K x bands]. Rows 0..K-1 the normal-current weights a (coexact modes; 0 on exact ones),
+// Hodge–Dirac package (nxr.inverse.fused; nxr::spectral::hodgeWeights): power p_b = diag(B S_b B^T), [2K x bands]. Rows 0..K-1 the normal-current weights a (coexact modes; 0 on exact ones),
 // rows K..2K-1 the flow weights b. Stored as TWO fields per band on the package's eigen axis (the mu manifold, K points): `<stem>_<band>_current` and `<stem>_<band>_flow`.
 struct HodgePowerOptions {
   std::string recording;                                  // the recording Field by name
@@ -218,9 +218,9 @@ struct HodgePowerOptions {
   std::optional<double> start, stop;                      // or an explicit span [start, stop) in seconds on the recording's clock (both given)
   std::optional<double> segment_seconds = 4.0;
   std::optional<std::int64_t> segment_samples;
-  nxr::signal::spectral::WelchOptions welch = nxr::signal::spectral::brainstormPsdOptions(1.0);
+  nxr::spectral::welch::WelchOptions welch = nxr::spectral::welch::brainstormPsdOptions(1.0);
   std::string option_set = "tiles";
-  std::vector<nxr::meeg::Band> bands = nxr::pipelines::bandsOfPreset("brainstorm");
+  std::vector<nxr::instrument::Band> bands = nxr::pipelines::bandsOfPreset("brainstorm");
   bool exclude_bad_segments = true;
   bool replace = false;
 };

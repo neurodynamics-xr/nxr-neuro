@@ -1,5 +1,5 @@
 # THE PRODUCT OF KERNEL SETS: every combination of the members of two or three stored kernel sets (`select_kernels`), coded mixed radix with the FIRST
-# factor fastest (the node `select.product`, layout product). The flow pipelines measure over such products: the atoms x the eigenvalue bands (the
+# factor fastest (the node `grid.product`, layout product). The flow pipelines measure over such products: the atoms x the eigenvalue bands (the
 # consistency per atom and band) and the atoms x the bands x the bands (the band pairs: the first factor the atom a, the second the band q at the tip, the third the band p at
 # the tail; code a + A (q + Q p)). A kernel set is a selection on its line (the frequency line, the eigenvalue line), so the product lies on the product of the lines.
 #
@@ -23,8 +23,8 @@ parameters:
 
 steps:
   before:
-    - {node: select.product, in: {first: first, second: second}, with: {layout: product}, out: [product_lines, product], when: {factors: 2}}
-    - {node: select.product, in: {first: first, second: second, third: third}, with: {layout: product}, out: [product_lines_3, product_3], when: {factors: 3}}
+    - {node: grid.product, in: {first: first, second: second}, with: {layout: product}, out: [product_lines, product], when: {factors: 2}}
+    - {node: grid.product, in: {first: first, second: second, third: third}, with: {layout: product}, out: [product_lines_3, product_3], when: {factors: 3}}
 
 outputs:
   product_lines: {kind: manifold, type: product, factors: [first.manifold.0, second.manifold.0], when: {factors: 2}}

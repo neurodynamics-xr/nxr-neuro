@@ -1,10 +1,10 @@
-// The node `signal.phase_split` (pipelines/src/form_steps.cpp) through the graph's dispatch point, on a synthetic sphere whose Hodge-Dirac modes are solved here (never a real dataset):
+// The node `spectral.phase_split` (pipelines/src/form_steps.cpp) through the graph's dispatch point, on a synthetic sphere whose Hodge-Dirac modes are solved here (never a real dataset):
 //   - the package constant as the runner binds it (eigenvectors mode-major, mu, kind, the surface; the 2-form parts and the complex's options: `reads_package_forms`) is read back into the
 //     same intrinsic complex and modes: every output equals the compute functions it wraps (phaseGradient on the edges, splitPhase, vertexEnergy), per sample, to float32;
 //   - the outputs are pointwise: the result does not depend on how the samples are cut into blocks, and the halo kept is the caller's;
 //   - the shares are measurements: the energies summed over the members of a partition (two hemispheres) give, through the registry's derived measures, the ratios of the sums; over the
 //     whole sphere a travelling (exact) phase is nearly all timing;
-//   - the node `operators.hodge_one_form_parts` makes the package's 1-form parts (= compute's `oneFormParts`); a package WITH stored `forms1` is read by the node without rebuilding them (same outputs);
+//   - the node `spectral.hodge_one_form_parts` makes the package's 1-form parts (= compute's `oneFormParts`); a package WITH stored `forms1` is read by the node without rebuilding them (same outputs);
 //   - refusals: no `one_form` (the definition states it), a real x, a field on another surface, a package without its 2-form parts, 2-form parts of another triangulation.
 #include <cmath>
 #include <complex>
@@ -14,15 +14,15 @@
 #include "check.h"
 #include "mesh_helpers.h"
 #include "nxr/geometry/surface_arrays.h"
-#include "nxr/graph/dispatch.h"
-#include "nxr/graph/node.h"
-#include "nxr/measurement/measures.h"
-#include "nxr/operators/dirac.h"
-#include "nxr/operators/eigen.h"
+#include "nxr/expression/dispatch.h"
+#include "nxr/expression/node.h"
+#include "nxr/selection/measures.h"
+#include "nxr/geometry/dirac.h"
+#include "nxr/geometry/eigen.h"
 #include "nxr/pipelines/form_steps.h"
-#include "nxr/signal/intrinsic_forms.h"
+#include "nxr/spectral/surface/intrinsic_forms.h"
 
-namespace ng = nxr::graph;
+namespace ng = nxr::expression;
 using ng::Json;
 
 namespace {
@@ -30,8 +30,8 @@ template <class F> bool refused(F f) { try { f(); } catch (const std::exception&
 }  // namespace
 
 int main() {
-  nxr::pipelines::graph::register_form_nodes();
-  const ng::NodeSpec& node = ng::registry().at("signal.phase_split");
+  nxr::pipelines::expression::register_form_nodes();
+  const ng::NodeSpec& node = ng::registry().at("spectral.phase_split");
   CHECK(node.traits.declared() && node.reads_package_forms);
 
   // the sphere and its modes (as `eigen solve` makes them)
@@ -39,15 +39,15 @@ int main() {
   icosphere(2, V, F, 1.0);
   const int nV = static_cast<int>(V.size() / 3), nF = static_cast<int>(F.size() / 3);
   const auto s = nxr::geometry::surfaceArrays(V.data(), nV, F.data(), nF);
-  const auto h = nxr::operators::hodgedirac::assemble(s);
-  nxr::operators::HodgeSolveOptions o; o.limit = 30;
-  const auto r = nxr::operators::hodgeDiracModes(h, 40, false, o);
-  const nxr::signal::Modes md = nxr::signal::modesOf(r, h.nV, h.nE, h.nF);
-  const nxr::signal::IntrinsicComplex cx = nxr::signal::intrinsicComplex(s);
+  const auto h = nxr::geometry::hodgedirac::assemble(s);
+  nxr::geometry::HodgeSolveOptions o; o.limit = 30;
+  const auto r = nxr::geometry::hodgeDiracModes(h, 40, false, o);
+  const nxr::spectral::Modes md = nxr::spectral::modesOf(r, h.nV, h.nE, h.nF);
+  const nxr::spectral::IntrinsicComplex cx = nxr::spectral::intrinsicComplex(s);
   const int K = static_cast<int>(md.mu.size());
 
   // the package constant as the runner binds it: eigenvectors [K x V] mode-major (float32 as stored), the 2-form parts as float32 bytes [nF x K]
-  auto package = [&](const nxr::signal::Modes& m, std::int64_t faces) {
+  auto package = [&](const nxr::spectral::Modes& m, std::int64_t faces) {
     ng::Array H;
     H.rows = K; H.cols = nV;
     H.data.resize(static_cast<std::size_t>(K * nV));
@@ -63,7 +63,7 @@ int main() {
     return H;
   };
   // the modes as the node sees them (float32 storage), for the direct computation
-  nxr::signal::Modes m32 = md;
+  nxr::spectral::Modes m32 = md;
   m32.P = md.P.cast<float>().cast<double>();
   m32.X2 = md.X2.cast<float>().cast<double>();
 
@@ -129,14 +129,14 @@ int main() {
     Z = Z32;
   }
   {
-    const Eigen::MatrixXd W32 = nxr::signal::phaseGradient(cx, Z);
+    const Eigen::MatrixXd W32 = nxr::spectral::phaseGradient(cx, Z);
     Eigen::MatrixXd parts(cx.nE, 4 * T);
     for (int t = 0; t < T; ++t) {
-      const auto sp = nxr::signal::splitPhase(cx, m32, W32.col(t));
+      const auto sp = nxr::spectral::splitPhase(cx, m32, W32.col(t));
       pot.col(t) = sp.potential; str.col(t) = sp.stream; prop.col(t) = sp.propagation.col(0);
       parts.col(t) = W32.col(t); parts.col(T + t) = sp.exact; parts.col(2 * T + t) = sp.coexact; parts.col(3 * T + t) = W32.col(t) - sp.exact;
     }
-    en = nxr::signal::vertexEnergy(cx, parts);
+    en = nxr::spectral::vertexEnergy(cx, parts);
   }
   const auto whole = run(T, 0), a = run(2, 0), b3 = run(3, 1);
   double worst = 0, chunked = 0;
@@ -152,7 +152,7 @@ int main() {
 
   // the shares are measurements: the energies summed over each hemisphere (a partition of two members), the ratios derived from the sums
   {
-    const auto& reg = nxr::measurement::Registry::standard();
+    const auto& reg = nxr::selection::Registry::standard();
     const Eigen::MatrixXd& E0 = whole[3]; const Eigen::MatrixXd& Ex = whole[4]; const Eigen::MatrixXd& Ec = whole[5]; const Eigen::MatrixXd& Em = whole[6];
     double total[2] = {0, 0}, tim[2] = {0, 0}, rot[2] = {0, 0}, mis[2] = {0, 0}, all = 0, all_t = 0;
     const int t = 3;
@@ -187,8 +187,8 @@ int main() {
     const ng::Place place{0, T, nullptr};
     ng::NodeCall call = ng::NodeCall::chunk(pc.made, blocks, 0, place);
     ng::dispatch(node, call);
-    const Eigen::MatrixXd J = nxr::signal::phaseCurrent(cx, Z);
-    const Eigen::MatrixXd Ej = nxr::signal::vertexEnergy(cx, J);
+    const Eigen::MatrixXd J = nxr::spectral::phaseCurrent(cx, Z);
+    const Eigen::MatrixXd Ej = nxr::spectral::vertexEnergy(cx, J);
     const ng::Block& y = call.made_blocks.at("one_form_energy");
     double worst_j = 0, apart = 0;
     for (int v = 0; v < nV; ++v) for (int t = 0; t < T; ++t) {
@@ -201,10 +201,10 @@ int main() {
     CHECK(refused([&] { ng::NodeCall p = ng::NodeCall::prepare(in, constants, bad_form, shared); ng::dispatch(node, p); }));
   }
 
-  // the node `operators.hodge_one_form_parts`: the package's 1-form parts from its stored 0- and 2-form parts = compute's oneFormParts (to float32), for all modes and for the first few
-  const Eigen::MatrixXd X1 = nxr::signal::oneFormParts(cx, m32);
+  // the node `spectral.hodge_one_form_parts`: the package's 1-form parts from its stored 0- and 2-form parts = compute's oneFormParts (to float32), for all modes and for the first few
+  const Eigen::MatrixXd X1 = nxr::spectral::oneFormParts(cx, m32);
   {
-    const ng::NodeSpec& pn = ng::registry().at("operators.hodge_one_form_parts");
+    const ng::NodeSpec& pn = ng::registry().at("spectral.hodge_one_form_parts");
     CHECK(pn.traits.declared() && pn.reads_package_forms);
     ng::Types pin; pin["package"] = pk;
     CHECK(pn.plan(pin, Json::object()).out.count("forms1") == 1);

@@ -26,8 +26,8 @@
 #include "nxr/io/subject_api.h"
 #include "nxr/io/task/task.h"
 #include "nxr/io/testing/probe.h"
-#include "nxr/signal/filters.h"
-#include "nxr/signal/fourier.h"
+#include "nxr/spectral/line/filters.h"
+#include "nxr/spectral/line/fourier.h"
 #include "run_definition.h"
 
 using namespace nxr::io;
@@ -110,7 +110,7 @@ int main() {
     for (std::int64_t k = 0; k < chunks; ++k) {
       const std::int64_t left = std::min(overlap, k * chunk), right = std::min(overlap, T - (k + 1) * chunk);
       const Eigen::MatrixXd present = x.middleCols(k * chunk - left, left + chunk + right);
-      const Eigen::MatrixXcd want = nxr::signal::rfft(nxr::signal::padReflect(present, overlap - left, transform - overlap - chunk - right), 1).leftCols(bins);
+      const Eigen::MatrixXcd want = nxr::spectral::rfft(nxr::spectral::padReflect(present, overlap - left, transform - overlap - chunk - right), 1).leftCols(bins);
       for (std::int64_t b = 0; b < bins; ++b)
         for (std::int64_t r = 0; r < M; ++r) {
           const std::size_t at = static_cast<std::size_t>(((k * bins + b) * M + r) * 2);
@@ -124,7 +124,7 @@ int main() {
     const Eigen::VectorXd u = Eigen::VectorXd::Constant(M, 1.0 / std::sqrt(static_cast<double>(M)));
     const Eigen::MatrixXd P = Eigen::MatrixXd::Identity(M, M) - u * u.transpose();
     const Eigen::MatrixXd present = P * x.middleCols(chunk - overlap, overlap + chunk + overlap);
-    const Eigen::MatrixXcd projected = nxr::signal::rfft(present, 1).leftCols(bins);
+    const Eigen::MatrixXcd projected = nxr::spectral::rfft(present, 1).leftCols(bins);
     double apart = 0;
     for (std::int64_t b = 0; b < bins; ++b) for (std::int64_t r = 0; r < M; ++r) {
       const std::size_t at = static_cast<std::size_t>(((1 * bins + b) * M + r) * 2);
@@ -175,9 +175,9 @@ int main() {
       CHECK(full.shape.size() == 4 && full.shape[1] == all_bins);
       CHECK(g.shape.size() == 1 && g.shape[0] == all_bins);
       CHECK(g.axes.size() == 1 && st.axes.size() == 3 && full.axes.size() == 3 && g.axes[0].value("manifold_id", std::string()) == full.axes[1].value("manifold_id", std::string("?")));   // the FFT's own frequency line
-      nxr::signal::filters::FilterOptions o = nxr::signal::filters::brainstormFilterOptions(sfreq);
-      o.kind = nxr::signal::filters::Kind::Lowpass; o.upperEdge = 40.0; o.transitionBandwidth = 10.0; o.removeMean = false;
-      const nxr::signal::filters::Design d = nxr::signal::filters::design(o);
+      nxr::spectral::filters::FilterOptions o = nxr::spectral::filters::brainstormFilterOptions(sfreq);
+      o.kind = nxr::spectral::filters::Kind::Lowpass; o.upperEdge = 40.0; o.transitionBandwidth = 10.0; o.removeMean = false;
+      const nxr::spectral::filters::Design d = nxr::spectral::filters::design(o);
       double gw = 0;
       Eigen::VectorXd gain(all_bins);
       for (std::int64_t b = 0; b < all_bins; ++b) { gain(b) = g.values[static_cast<std::size_t>(b)]; gw = std::max(gw, std::abs(gain(b) - d.response(b * sfreq / transform, sfreq).real())); }
@@ -187,8 +187,8 @@ int main() {
       const std::int64_t k = 3;
       Eigen::MatrixXcd X(all_bins, M);
       for (std::int64_t b = 0; b < all_bins; ++b) for (std::int64_t r = 0; r < M; ++r) { const std::size_t at = static_cast<std::size_t>(((k * all_bins + b) * M + r) * 2); X(b, r) = {full.values[at], full.values[at + 1]}; }
-      const Eigen::MatrixXcd z = nxr::signal::bandSignal(X, 0, gain, transform, overlap, chunk, false);
-      const Eigen::MatrixXd want = nxr::signal::filters::lowpass(x, 40.0, o).middleCols(k * chunk, chunk);
+      const Eigen::MatrixXcd z = nxr::spectral::bandSignal(X, 0, gain, transform, overlap, chunk, false);
+      const Eigen::MatrixXd want = nxr::spectral::filters::lowpass(x, 40.0, o).middleCols(k * chunk, chunk);
       const double apart = (z.real() - want).cwiseAbs().maxCoeff(), size = want.cwiseAbs().maxCoeff();
       std::printf("  bins x gain inverted against the time-domain filter (chunk %lld): largest difference %.3g of %.3g\n", static_cast<long long>(k), apart, size);
       CHECK(z.rows() == M && z.cols() == chunk && apart <= 1e-4 * size);

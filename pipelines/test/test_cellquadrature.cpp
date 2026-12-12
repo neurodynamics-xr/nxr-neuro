@@ -20,7 +20,7 @@
 #include "nxr/io/array_reader.h"
 #include "nxr/io/task/task.h"
 #include "nxr/io/measures.h"
-#include "nxr/select/dyadic.h"
+#include "nxr/grid/dyadic.h"
 #include "nxr/pipelines/meeg.h"
 #include "nxr/pipelines/spatial_band.h"
 #include "make_grids.h"
@@ -28,7 +28,7 @@
 
 using namespace nxr::io;
 using namespace nxr::pipelines;
-namespace g = nxr::pipelines::graph;
+namespace g = nxr::pipelines::expression;
 namespace fs = std::filesystem;
 namespace tk = nxr::io::task;
 
@@ -157,8 +157,8 @@ int main() {
     }
     return A;
   };
-  nxr::select::Mesh whole; whole.n = N; whole.positions = S.vertices; whole.faces = S.faces;
-  const std::vector<double> va = nxr::select::vertexAreas(whole);
+  nxr::grid::Mesh whole; whole.n = N; whole.positions = S.vertices; whole.faces = S.faces;
+  const std::vector<double> va = nxr::grid::vertexAreas(whole);
   // the dense (sum |T_ij|^2, sum (Im T_ij)^2) of the block of tiles s0 x s1 (the vertex areas weigh the rows when `weighted`)
   auto dense_pair = [&](const Eigen::MatrixXd& A, int comps, std::int64_t s0, std::int64_t s1, const Eigen::MatrixXcd& Cm, bool weighted) {
     std::vector<Eigen::Index> ra, rb;

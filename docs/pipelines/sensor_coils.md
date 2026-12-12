@@ -36,7 +36,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`meeg.coil_shapes`](../nodes.md) | channels=channels, pick=pick | system=$system, details=$details | vertices, faces, channel_index, shape_index |
+| before | [`instrument.coil_shapes`](../nodes.md) | channels=channels, pick=pick | system=$system, details=$details | vertices, faces, channel_index, shape_index |
 | before | [`geometry.surface_from_parts`](../nodes.md) | vertices=vertices, faces=faces |  | surface |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
@@ -55,7 +55,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 THE SENSOR COILS: the coil shapes of the MEG channels as a surface manifold, drawn as Brainstorm draws them (figure_3d PlotCoils): one small quadrilateral patch per coil (the
 first four integration points of a CTF / KIT / 4D / Ricoh channel; a Neuromag magnetometer's square scaled as Brainstorm does), each patch two triangles, at the coil's stored
 position and orientation. Stored beside the sensor surface: the surface `<name>` and two integer fields on its vertices, `<name>_map` (the channel) and `<name>_shape` (the shape).
-A viewer draws the shapes and colours them by `<name>_map`; it builds no mesh. The shape's centre is the channel position nxr uses (nxr::meeg::channelPositions) for CTF-like coils.
+A viewer draws the shapes and colours them by `<name>_map`; it builds no mesh. The shape's centre is the channel position nxr uses (nxr::instrument::channelPositions) for CTF-like coils.
 What it cannot resolve: a shape is the coil's integration points joined, not its winding; the sizes are what the channel file's points give.
 
   nxr-neuro run sensor_coils --dataset <folder> --subject sub-01 --channels <channels manifold> --pick <indices selection of it> [--name NAME] [--system auto|ctf|vectorview306] [--details true]

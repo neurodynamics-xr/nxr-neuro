@@ -9,13 +9,13 @@
 #include <set>
 #include <string>
 
-#include "nxr/graph/graph.h"
-#include "nxr/graph/signature.h"
+#include "nxr/expression/expression.h"
+#include "nxr/expression/signature.h"
 #include "nxr/pipelines/definition.h"
 #include "nxr/pipelines/registry.h"
 
-namespace ng = nxr::graph;
-namespace np = nxr::pipelines::graph;
+namespace ng = nxr::expression;
+namespace np = nxr::pipelines::expression;
 using ng::Json;
 
 namespace {
@@ -153,9 +153,9 @@ Case case_of(const np::Definition& d0) {
 }
 
 // the case's typed graph, or the first refusal (thrown)
-ng::TypedGraph check_case(const Case& c) {
+ng::TypedExpression check_case(const Case& c) {
   Found found;
-  ng::Graph g;
+  ng::Expression g;
   g.name = c.name;
   g.parameters = c.params;
   for (const auto& [name, spec] : c.inputs.items()) {
@@ -175,7 +175,7 @@ ng::TypedGraph check_case(const Case& c) {
     u.out = f.use.outs;
     (f.section == "before" ? g.before : f.section == "do" ? g.chunks : g.after).push_back(std::move(u));
   }
-  ng::TypedGraph tg = ng::type_check(g, found.types, c.params);
+  ng::TypedExpression tg = ng::type_check(g, found.types, c.params);
   std::map<std::string, std::string> declared;
   for (const auto& [o, decl] : c.outputs.items()) declared[o] = decl.value("kind", std::string("?"));
   ng::check_output_kinds(tg.values, declared);
@@ -227,14 +227,14 @@ int main() {
       {"band_bursts", "events detected on the envelope field, not on its measurement", "is a field; a measurement is wanted",
        [](Case& c) { for (auto& f : c.uses) if (f.use.step == "detect_spans") f.use.ins["x"] = "amp"; }},
       {"global_bursts", "a streamed field summarized", "measure the field over a partition first",
-       [](Case& c) { auto u = step("measurement.summarize", {{"x", "mag"}}, "oops"); u.section = "after"; c.uses.push_back({"after", u}); }},
+       [](Case& c) { auto u = step("statistics.summarize", {{"x", "mag"}}, "oops"); u.section = "after"; c.uses.push_back({"after", u}); }},
       {"global_bursts", "the tile ladder of the sensors instead of the cortex", "port `tiles`",
        [](Case& c) { c.inputs["tiles"]["manifold"] = "recording.manifold.0"; }},
       {"global_bursts", "an output declared a measurement that is a statistic", "outputs: baseline is declared a measurement",
        [](Case& c) { c.outputs["baseline"]["kind"] = "measurement"; }},
       {"band_bursts", "a roll-up over events detected on another band's tiles", "were detected on the members of",
        [](Case& c) {
-         c.uses.insert(c.uses.begin() + 2, {"do", step("signal.envelope", {{"x", "recording"}}, "amp2", Json{{"band", Json::array({14.0, 30.0})}})});
+         c.uses.insert(c.uses.begin() + 2, {"do", step("spectral.envelope", {{"x", "recording"}}, "amp2", Json{{"band", Json::array({14.0, 30.0})}})});
          c.uses[3].use.ins["x"] = "amp2";
        }},
   };

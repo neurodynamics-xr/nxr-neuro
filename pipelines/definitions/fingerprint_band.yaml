@@ -4,14 +4,14 @@
 # 2_preprocessing_AEC_ortho.m, with Brainstorm's release of 2018-10-12. Every stored result carries this citation (producer_json.references).
 #
 # THE GRAPH (one run a band and a half: the recording is the band's band-passed run, the map the band's region map over the same half, the span the half):
-#   chunks:  signal.linear_map   the recording through the region map (a linear map, pointwise: one real series a region; the map's offsets are constants, removed below)  ->  regions
-#            signal.psd          step 17: Welch over the span, Brainstorm 2018's bst_psd: 2 s segments (round(2 fs), even) from the span's start, 50 % overlap, a symmetric Hamming window,
+#   chunks:  operators.linear_map   the recording through the region map (a linear map, pointwise: one real series a region; the map's offsets are constants, removed below)  ->  regions
+#            spectral.psd          step 17: Welch over the span, Brainstorm 2018's bst_psd: 2 s segments (round(2 fs), even) from the span's start, 50 % overlap, a symmetric Hamming window,
 #                                each segment's mean removed, |2 X / n|^2 at every bin (the release's power, no window correction), bad segments left out  ->  spectrum [regions x bins, 0.5 Hz]
-#            signal.filter       step 19: the region signals band-passed AGAIN (the release's quirk: process_aec1n's process_bandpass 'Compute' of 2018-10-12, its default filter), the SPAN being the
+#            spectral.filter       step 19: the region signals band-passed AGAIN (the release's quirk: process_aec1n's process_bandpass 'Compute' of 2018-10-12, its default filter), the SPAN being the
 #                                record: its ends padded with zeros, nothing outside it read; not with --single-bandpass (the paper's reading)  ->  banded
-#            signal.hilbert      the analytic signal (a FIR Hilbert transformer whose length follows the band's lower edge), transform envelope: its modulus |z|  ->  envelope
-#            stats.cov           the envelopes' covariance over the span (a statistic over the span's time partition, one block, its mean removed)  ->  covariance
-#   after:   stats.correlation   Pearson's correlation of every pair of regions (no orthogonalisation: the paper and the code agree)  ->  aec [regions x regions]
+#            spectral.hilbert      the analytic signal (a FIR Hilbert transformer whose length follows the band's lower edge), transform envelope: its modulus |z|  ->  envelope
+#            statistics.cov           the envelopes' covariance over the span (a statistic over the span's time partition, one block, its mean removed)  ->  covariance
+#   after:   statistics.correlation   Pearson's correlation of every pair of regions (no orthogonalisation: the paper and the code agree)  ->  aec [regions x regions]
 # Stored: `<name>_spectrum` (power by welch, OF the recording; axes region x frequency, the frequency line of the segment length (the time line's fft operator row; an older `<recording>_freq` of the same grid is still found); its segments `<name>_spectrum_segments`) and `<name>_aec`
 # (measure amplitude_envelope_correlation by pearson, OF the recording; axes region x region). `run fingerprint_features` assembles the bands' into a person's two features.
 #
@@ -54,14 +54,14 @@ steps:
   chunks:
     over: recording
     do:
-      - {node: signal.linear_map, in: {x: recording, operator: map}, out: regions}
-      - {node: signal.psd, in: {x: regions, exclude: bad}, with: {segment_seconds: $segment_seconds, segment_samples: $segment_samples, segment_rule: $segment_rule, overlap: $overlap, window: $window, periodic: $periodic, detrend: $detrend, scaling: $scaling, bad_segments: $bad_segments}, out: spectrum}
-      - {node: signal.filter, in: {x: regions}, with: {kind: bandpass, lower: $lower, upper: $upper, design: $design, ends: span, remove_mean: false}, out: banded, when: "!$single_bandpass"}
-      - {node: signal.hilbert, in: {x: banded}, with: {lowest: $lower, beta: $beta, transform: envelope}, out: envelope, when: "!$single_bandpass"}
-      - {node: signal.hilbert, in: {x: regions}, with: {lowest: $lower, beta: $beta, transform: envelope}, out: envelope, when: $single_bandpass}
-      - {node: stats.cov, in: {x: envelope}, with: {axis: region}, out: covariance}
+      - {node: operators.linear_map, in: {x: recording, operator: map}, out: regions}
+      - {node: spectral.psd, in: {x: regions, exclude: bad}, with: {segment_seconds: $segment_seconds, segment_samples: $segment_samples, segment_rule: $segment_rule, overlap: $overlap, window: $window, periodic: $periodic, detrend: $detrend, scaling: $scaling, bad_segments: $bad_segments}, out: spectrum}
+      - {node: spectral.filter, in: {x: regions}, with: {kind: bandpass, lower: $lower, upper: $upper, design: $design, ends: span, remove_mean: false}, out: banded, when: "!$single_bandpass"}
+      - {node: spectral.hilbert, in: {x: banded}, with: {lowest: $lower, beta: $beta, transform: envelope}, out: envelope, when: "!$single_bandpass"}
+      - {node: spectral.hilbert, in: {x: regions}, with: {lowest: $lower, beta: $beta, transform: envelope}, out: envelope, when: $single_bandpass}
+      - {node: statistics.cov, in: {x: envelope}, with: {axis: region}, out: covariance}
   after:
-    - {node: stats.correlation, in: {covariance: covariance}, with: {measure: amplitude_envelope_correlation, warnings: ["the band-pass and the Hilbert transform stream (chunks with halos): the envelopes differ from the 2018 release's whole-half filtering within about one filter length of each half's ends; measured on the synthetic goldens (compute/test/golden/gen_fingerprint_features_golden.m) the correlation differs by |dr| 6.6e-3 (delta, 1-4 Hz), 4.1e-4 (alpha, 8-13 Hz), 1.6e-5 (gamma, 30-50 Hz)"]}, out: aec}
+    - {node: statistics.correlation, in: {covariance: covariance}, with: {measure: amplitude_envelope_correlation, warnings: ["the band-pass and the Hilbert transform stream (chunks with halos): the envelopes differ from the 2018 release's whole-half filtering within about one filter length of each half's ends; measured on the synthetic goldens (compute/test/golden/gen_fingerprint_features_golden.m) the correlation differs by |dr| 6.6e-3 (delta, 1-4 Hz), 4.1e-4 (alpha, 8-13 Hz), 1.6e-5 (gamma, 30-50 Hz)"]}, out: aec}
 
 outputs:
   spectrum:

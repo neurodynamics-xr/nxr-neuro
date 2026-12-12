@@ -1,5 +1,5 @@
 // filter_compute on a small synthetic dataset (no real data): 3 channels, 10 s at 250 Hz, a recording with
-// projectors recorded in its provenance, and a bad span as the importer stores it (`<recording>_bad_segments`). Checks: the stored PSD equals nxr::signal::spectral on the same
+// projectors recorded in its provenance, and a bad span as the importer stores it (`<recording>_bad_segments`). Checks: the stored PSD equals nxr::spectral::welch on the same
 // samples with the same mask (float32), the segments across the bad span are left out, the result is identical for another chunk size, a cache hit, the refusal of a name
 // already stored and --replace, the field as nxr's qc stores a PSD (kind psd, on channels x the frequency line, folder sensor-frequency), its provenance, and the command.
 #include <unistd.h>
@@ -120,17 +120,17 @@ int main() {
   const std::int64_t span0 = 1000, span1 = 1250;     // the bad span in samples
   FilterComputeOptions o;
   o.recording = "rest";
-  o.filter = nxr::signal::filters::brainstormFilterOptions(1.0);
-  o.filter.kind = nxr::signal::filters::Kind::Bandpass;
+  o.filter = nxr::spectral::filters::brainstormFilterOptions(1.0);
+  o.filter.kind = nxr::spectral::filters::Kind::Bandpass;
   o.filter.lowerEdge = 2;
   o.filter.upperEdge = 40;
   const FilterComputeResult a = filter_compute(ds, sub, o);
   CHECK(!a.hit);
   CHECK_EQ(a.info["name"].get<std::string>(), std::string("rest_bandpass"));
   // the stored samples are the whole-record filter of the stored source (float32)
-  nxr::signal::filters::FilterOptions fo = o.filter;
+  nxr::spectral::filters::FilterOptions fo = o.filter;
   fo.sfreq = sfreq;
-  const MatrixXd want = nxr::signal::filters::bandpass(X, 2, 40, fo);
+  const MatrixXd want = nxr::spectral::filters::bandpass(X, 2, 40, fo);
   {
     std::vector<std::int64_t> shape;
     const std::vector<float> got = read_floats((sub.folder() / (a.info["path"].get<std::string>())), &shape);
@@ -160,21 +160,21 @@ int main() {
   // a rerun is a cache hit; the name is taken otherwise
   CHECK(filter_compute(ds, sub, o).hit);
   {   // the channel means the filter made first (preset channel_span_mean, a measurement over a maker's selection): the same run again is a cache hit, not `already_exists`
-    nxr::pipelines::graph::RunOptions mo;
+    nxr::pipelines::expression::RunOptions mo;
     mo.chunks = "all";
     mo.preset = "channel_span_mean";
-    const auto again = nxr::pipelines::graph::run(ds, sub, nxr::pipelines::graph::load("measure"), nxr::io::Json{{"field", o.recording}, {"recording", o.recording}}, mo);
+    const auto again = nxr::pipelines::expression::run(ds, sub, nxr::pipelines::expression::load("measure"), nxr::io::Json{{"field", o.recording}, {"recording", o.recording}}, mo);
     CHECK(!again.empty() && again[0].value("hit", false));
   }
   { FilterComputeOptions e = o; e.filter.upperEdge = 41; CHECK_EQ(code_of([&] { filter_compute(ds, sub, e); }), std::string(code::already_exists)); }
   // another chunk size and a low-pass (the mean restored): the same numbers as the whole-record filter
   {
     FilterComputeOptions l = o;
-    l.filter.kind = nxr::signal::filters::Kind::Lowpass;
+    l.filter.kind = nxr::spectral::filters::Kind::Lowpass;
     l.filter.upperEdge = 30;
     l.name = "rest_lp";
     const FilterComputeResult r = filter_compute(ds, sub, l);
-    const MatrixXd w2 = nxr::signal::filters::lowpass(X, 30, fo);
+    const MatrixXd w2 = nxr::spectral::filters::lowpass(X, 30, fo);
     const std::vector<float> got = read_floats((sub.folder() / (r.info["path"].get<std::string>())));
     double worst = 0;
     for (int c = 0; c < M; ++c) for (int t = 0; t < T; ++t) worst = std::max(worst, std::abs(got[static_cast<std::size_t>(c * T + t)] - w2(c, t)));
@@ -183,11 +183,11 @@ int main() {
   // a notch (IIR forward-backward, chunked with its margins)
   {
     FilterComputeOptions n = o;
-    n.filter.kind = nxr::signal::filters::Kind::Notch;
+    n.filter.kind = nxr::spectral::filters::Kind::Notch;
     n.filter.frequencies = {50};
     n.filter.notchBandwidth = 3.0;
     const FilterComputeResult r = filter_compute(ds, sub, n);
-    const MatrixXd w3 = nxr::signal::filters::notch(X, {50}, [&] { auto p = fo; p.notchBandwidth = 3.0; return p; }());
+    const MatrixXd w3 = nxr::spectral::filters::notch(X, {50}, [&] { auto p = fo; p.notchBandwidth = 3.0; return p; }());
     const std::vector<float> got = read_floats((sub.folder() / (r.info["path"].get<std::string>())));
     double worst = 0;
     for (int c = 0; c < M; ++c) for (int t = 0; t < T; ++t) worst = std::max(worst, std::abs(got[static_cast<std::size_t>(c * T + t)] - w3(c, t)));

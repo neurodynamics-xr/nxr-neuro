@@ -21,11 +21,11 @@
 #include <vector>
 
 #include "check.h"
-#include "nxr/graph/node.h"
+#include "nxr/expression/node.h"
 #include "nxr/pipelines/registry.h"
 
 namespace fs = std::filesystem;
-namespace g = nxr::pipelines::graph;
+namespace g = nxr::pipelines::expression;
 
 namespace {
 struct Row { std::string kind, entry, function, status; };
@@ -50,7 +50,7 @@ std::vector<Row> read_table(const std::string& path) {
   return rows;
 }
 const std::set<std::string>& toolboxes() {
-  static const std::set<std::string> s = {"core", "quantity", "optimisation", "stats", "geometry", "operators", "selection", "measurement", "select", "signal", "synthesis", "meeg"};
+  static const std::set<std::string> s = {"core", "operators", "geometry", "spectral", "grid", "selection", "statistics", "optimisation", "instrument"};   // the mathematics (2026-12-11)
   return s;
 }
 std::string last_word(const std::string& s) {
@@ -66,7 +66,7 @@ std::string toolbox_of(const std::string& fn) {
 // the text of every header of a toolbox (compute and meeg)
 std::string headers_of(const std::string& root, const std::string& tb) {
   std::string all;
-  for (const std::string& dir : {root + "/compute/include/nxr/" + tb, root + "/meeg/include/nxr/" + tb}) {
+  for (const std::string& dir : {root + "/compute/include/nxr/" + tb, root + "/instrument/include/nxr/" + tb}) {
     if (!fs::exists(dir)) continue;
     for (const auto& e : fs::recursive_directory_iterator(dir)) if (e.path().extension() == ".h") all += slurp(e.path().string());
   }
@@ -99,7 +99,7 @@ int main(int argc, char** argv) {
   // 1. nodes: the registries and the table list the same names
   std::set<std::string> registered;
   for (const auto& s : g::registry()) registered.insert(s.name);
-  for (const auto& n : nxr::graph::registry().names()) registered.insert(n);
+  for (const auto& n : nxr::expression::registry().names()) registered.insert(n);
   std::set<std::string> listed;
   int pending = 0, composite = 0, ok = 0, legacy = 0;
   for (const Row& r : rows) {
@@ -169,11 +169,16 @@ int main(int argc, char** argv) {
       if (!refused_ok) std::printf("  not refused with the new name: %s -> %s\n", r.entry.c_str(), r.status.c_str());
       CHECK(refused_ok);
     }
-    else if (kind_of == "graphnode") CHECK(refused([&] { nxr::graph::registry().at(r.entry); }, r.status));
+    else if (kind_of == "graphnode") CHECK(refused([&] { nxr::expression::registry().at(r.entry); }, r.status));
     else if (kind_of == "mex") {
       const std::regex line("\\{\"" + r.entry + "\", \"" + r.status + "\"\\}");
       CHECK(std::regex_search(mex, line));
     } else { std::printf("  retired %s: unknown layer '%s'\n", r.entry.c_str(), kind_of.c_str()); CHECK(false); }
+  }
+  // 5. the map of old names (the library grouped by mathematics, 2026-12-11): every old name resolves to its node under the new name, which is registered
+  for (const auto& [old_name, new_name] : g::renamed_steps()) {
+    CHECK(registered.count(new_name) == 1);
+    CHECK(g::step(old_name).name == new_name);
   }
   std::printf("  rows: %zu (ok %d, composite %d, pending %d, legacy %d, retired %d); registered nodes %zu\n", rows.size(), ok, composite, pending, legacy, retired, registered.size());
   return nxrtest::finish("test_names_across_layers");

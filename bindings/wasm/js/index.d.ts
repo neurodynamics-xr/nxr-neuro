@@ -40,7 +40,7 @@ export interface ConnectionLaplacianOptions {
 /** Connection Laplacian on a chosen domain.
  *  - For `format: 'real2N'`, `K` is a 2N×2N symmetric real COO matrix
  *    (each complex entry a + bi lowered to the 2×2 block [[a,-b],[b,a]]).
- *    Drops directly into `operators.eigen` with a
+ *    Drops directly into `geometry.eigen` with a
  *    block-diagonal real mass matrix `blkdiag(M, M)`.
  *  - For `format: 'complex'`, `K` is an N×N complex Hermitian COO
  *    matrix with parallel `realData` / `imagData` value arrays. */
@@ -107,7 +107,7 @@ export interface EigenResult {
   nConverged:   number
 }
 
-/** Options for `operators.eigenOperator` — the named-operator eigensolve. */
+/** Options for `geometry.eigenOperator` — the named-operator eigensolve. */
 export interface EigsOptions {
   /** Which operator to eigensolve. 'laplacian' pairs with `subtype`; 'cotan'/
    *  'graph' are convenience aliases; 'dirac'/'diracFace' are the [4·domain]
@@ -132,7 +132,7 @@ export interface EigsOptions {
   dense?:      boolean
 }
 
-/** Result of `operators.eigenOperator` — EigenResult plus the operator's block size
+/** Result of `geometry.eigenOperator` — EigenResult plus the operator's block size
  *  (1 scalar / 4 Dirac), so consumers can reshape the n·k eigenvector buffer
  *  (n = blockSize · domainSize). */
 export interface EigsResult extends EigenResult {
@@ -422,27 +422,27 @@ export interface NxrCompute {
 
   'geometry.surfaceArrays'(vertices: Float64Array | number[], faces: Int32Array | number[], options?: SurfaceOptions): Surface
 
-  'operators.assembleManifoldOperators'(surface: Surface, variant?: MassMatrixVariant | ""): ManifoldOperators
-  'operators.assembleDECOperators'(surface: Surface): DECOperators
-  'operators.assembleConnectionLaplacian'(surface: Surface, options?: ConnectionLaplacianOptions): ConnectionLaplacianResult
+  'geometry.assembleManifoldOperators'(surface: Surface, variant?: MassMatrixVariant | ""): ManifoldOperators
+  'geometry.assembleDECOperators'(surface: Surface): DECOperators
+  'geometry.assembleConnectionLaplacian'(surface: Surface, options?: ConnectionLaplacianOptions): ConnectionLaplacianResult
   /** K phi = lambda M phi for K, M as COO sparse matrices (from `assembleManifoldOperators` or any other Laplacian). */
-  'operators.eigen'(K: SparseMatrixCOO, M: SparseMatrixCOO, options: EigenOptions): EigenResult
+  'geometry.eigen'(K: SparseMatrixCOO, M: SparseMatrixCOO, options: EigenOptions): EigenResult
   /** a named operator's eigenproblem, assembled C++-side on the surface */
-  'operators.eigenOperator'(surface: Surface, opts: EigsOptions): EigsResult
-  'operators.normalize'(U: Float64Array, rows: number, cols: number, M: SparseMatrixCOO): Float64Array
-  'operators.removeDC'(eig: EigenResult): EigenResult
-  'operators.poisson'(K: SparseMatrixCOO, M: SparseMatrixCOO, sourceVerts: Ints, sourceValues: Floats): Float64Array
-  'operators.gradient'(surface: Surface, scalar: Float64Array): Float64Array
-  'operators.trivial'(surface: Surface, singVerts: Ints, singValues: Floats): DirectionFieldResult
-  'operators.operatorById'(id: string): Record<string, unknown>
-  'operators.fieldById'(id: string): Record<string, unknown>
+  'geometry.eigenOperator'(surface: Surface, opts: EigsOptions): EigsResult
+  'geometry.normalize'(U: Float64Array, rows: number, cols: number, M: SparseMatrixCOO): Float64Array
+  'geometry.removeDC'(eig: EigenResult): EigenResult
+  'geometry.poisson'(K: SparseMatrixCOO, M: SparseMatrixCOO, sourceVerts: Ints, sourceValues: Floats): Float64Array
+  'geometry.gradient'(surface: Surface, scalar: Float64Array): Float64Array
+  'geometry.trivial'(surface: Surface, singVerts: Ints, singValues: Floats): DirectionFieldResult
+  'geometry.operatorById'(id: string): Record<string, unknown>
+  'geometry.fieldById'(id: string): Record<string, unknown>
 
   /** omega: a 1-form on the operator (intrinsic triangulation) mesh's edges */
-  'signal.rfft'(values: ArrayLike<number>, rows: number, cols: number, axis: 0 | 1): { re: Float64Array; im: Float64Array; rows: number; cols: number }
-  'signal.hodge'(surface: Surface, omega: Float64Array): HodgeResult
-  'signal.isoline'(surface: Surface, scalars: Float64Array, numLevels?: number, minVal?: number, maxVal?: number): SegmentsResult
-  'signal.streamline'(surface: Surface, faceField: Float64Array, numSeeds?: number, stepCoef?: number, maxSteps?: number): SegmentsResult
-  'signal.whitney'(surface: Surface, oneForm: Float64Array): Float64Array
+  'spectral.rfft'(values: ArrayLike<number>, rows: number, cols: number, axis: 0 | 1): { re: Float64Array; im: Float64Array; rows: number; cols: number }
+  'spectral.hodge'(surface: Surface, omega: Float64Array): HodgeResult
+  'spectral.isoline'(surface: Surface, scalars: Float64Array, numLevels?: number, minVal?: number, maxVal?: number): SegmentsResult
+  'spectral.streamline'(surface: Surface, faceField: Float64Array, numSeeds?: number, stepCoef?: number, maxSteps?: number): SegmentsResult
+  'spectral.whitney'(surface: Surface, oneForm: Float64Array): Float64Array
 
   'geometry.curvatures'(surface: Surface): CurvatureResult
   /** Boundary First Flattening: throws on closed meshes */
@@ -467,11 +467,11 @@ export interface NxrCompute {
   'geometry.signedHeat'(surface: Surface, curves: Ints[], isLoop?: boolean, levelSet?: SignedHeatLevelSet, tCoef?: number): Float64Array[]
   'geometry.smoothFace'(surface: Surface, nSym?: number, alignToCurvature?: boolean): Float64Array
   'geometry.smoothVertex'(surface: Surface, nSym?: number, alignToCurvature?: boolean): SmoothVertexFieldResult
-  'synthesis.delta'(nV: number, sourceVerts: Ints, sourceValues: Floats): Float64Array
+  'geometry.delta'(nV: number, sourceVerts: Ints, sourceValues: Floats): Float64Array
   /** M: the mass (COO); eig: M-orthonormal modes (an eigensolve with normalize); u0: [nV] */
-  'synthesis.heatDiffusion'(M: SparseMatrixCOO, eig: EigenResult, u0: Float64Array, timesteps: Floats, alpha?: number): TimeSeriesField
-  'synthesis.dampedWave'(eig: EigenResult, modeIndices: Ints, amplitudes: Floats, dampings: Floats, phases: Floats, timesteps: Floats): TimeSeriesField
-  'synthesis.randomDecomposed1Form'(surface: Surface, alphaStrength: number, betaStrength: number, gammaStrength: number, seed?: number): Float64Array
+  'geometry.heatDiffusion'(M: SparseMatrixCOO, eig: EigenResult, u0: Float64Array, timesteps: Floats, alpha?: number): TimeSeriesField
+  'geometry.dampedWave'(eig: EigenResult, modeIndices: Ints, amplitudes: Floats, dampings: Floats, phases: Floats, timesteps: Floats): TimeSeriesField
+  'geometry.randomDecomposed1Form'(surface: Surface, alphaStrength: number, betaStrength: number, gammaStrength: number, seed?: number): Float64Array
 
   // ── the selection system and the levels of one manifold ──
   // making (a lookup is a list of { code, name, color })
@@ -502,7 +502,7 @@ export interface NxrCompute {
   /** a dyadic grid from the tile code of every element at level `depth` (h 2^depth + t; -1: none) and its levels' descriptions */
   'select.dyadicGrid'(codes: Ints, depth: number, slots: number, levels?: Selection[]): Selection
   /** the product of two or more sets, each on its own manifold, coded mixed radix with the first factor fastest */
-  'select.product'(factors: Selection[]): Selection
+  'grid.product'(factors: Selection[]): Selection
   /** the joint partition: a product whose first factor's radix is the next power of two, so a code is (rest << bits) | frame */
   'select.joint'(factors: Selection[]): Selection
   /** a grid with levels: the level labelled `k` as a grid of its own */

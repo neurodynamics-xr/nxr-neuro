@@ -21,17 +21,17 @@
 #include <set>
 #include <tuple>
 
-#include "nxr/graph/node.h"
+#include "nxr/expression/node.h"
 #include "nxr/pipelines/measurement_nodes.h"
-#include "nxr/quantity/quantity.h"
-#include "nxr/select/grid.h"
-#include "nxr/select/partition.h"
+#include "nxr/core/quantity.h"
+#include "nxr/grid/addresses.h"
+#include "nxr/grid/partition.h"
 #include "nxr/selection/selection.h"
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
 namespace ns = nxr::selection;
-namespace ng = nxr::graph;
+namespace ng = nxr::expression;
 
 namespace {
 void need(bool ok, const std::string& msg) { if (!ok) refuse(msg); }
@@ -39,14 +39,14 @@ std::string g(double v) { char b[64]; std::snprintf(b, sizeof b, "%g", v); retur
 bool is_power_of_two(std::int64_t n) { return n > 0 && (n & (n - 1)) == 0; }
 int log2_exact(std::int64_t n) { int k = 0; while ((std::int64_t(1) << k) < n) ++k; return k; }
 
-nxr::quantity::Quantity parse_q(const Json& j, const std::string& who, const std::string& what) {
+nxr::core::Quantity parse_q(const Json& j, const std::string& who, const std::string& what) {
   need(j.is_string(), who + ": " + what + " is a quantity with a unit (e.g. \"2 s\", \"8-12 Hz\"), not " + j.dump());
-  try { return nxr::quantity::parse(j.get<std::string>()); } catch (const std::invalid_argument& e) { refuse(who + ": " + what + ": " + e.what()); }
+  try { return nxr::core::parse(j.get<std::string>()); } catch (const std::invalid_argument& e) { refuse(who + ": " + what + ": " + e.what()); }
 }
 // a band's [lo, hi] in Hz from a quantity (any frequency chart: a log10 chart is exponentiated) or from a pair
 std::pair<double, double> hz_band(const Json& j, const std::string& who) {
   if (j.is_array() && j.size() == 2 && j[0].is_number() && j[1].is_number()) return {j[0].get<double>(), j[1].get<double>()};   // [lo, hi] in Hz (the written pair of a definition)
-  const nxr::quantity::Quantity q = parse_q(j, who, "band");
+  const nxr::core::Quantity q = parse_q(j, who, "band");
   need(q.unit == "Hz" || q.chart == "log10" || q.chart == "linear", who + ": band " + j.dump() + " is not in a frequency chart (Hz, log10 Hz)");
   return q.chart == "log10" ? std::pair<double, double>{std::pow(10.0, q.lo), std::pow(10.0, q.hi)} : std::pair<double, double>{q.lo, q.hi};
 }
@@ -55,7 +55,7 @@ std::pair<double, double> hz_band(const Json& j, const std::string& who) {
 const Json& window_of(const Json& p) { return p["duration"].is_null() && p.contains("window") ? p["window"] : p["duration"]; }
 const Json& segment_of(const Json& p) { return p["duration"].is_null() && p.contains("segment") ? p["segment"] : p["duration"]; }
 
-// ── select.time_grid ─────────────────────────────────────────────────────────────────────────────────────────────
+// ── grid.time_grid ─────────────────────────────────────────────────────────────────────────────────────────────
 struct TimeGridState {
   std::string rule, recording, line_name;
   std::string rule_name;                       // the grid NAMED BY ITS RULE ("band 8-16 Hz", "frames 8-12 Hz 36 per cycle"): several grids coexist on a line, each found by this name
@@ -68,11 +68,11 @@ struct TimeGridState {
 
 // the grid a request makes on a line (shared by the plan, which names the output, and the run)
 TimeGridState make_time_grid(const Values& ins, const Json& p, const Bound& bound) {
-  need(ins.count("line") != 0, "select.time_grid: the input `line` (the time line, or a field on it) is missing");
+  need(ins.count("line") != 0, "grid.time_grid: the input `line` (the time line, or a field on it) is missing");
   const Value& lv = ins.at("line");
-  need(lv.time && lv.rate > 0, "select.time_grid: `line` has no time line with a rate");
+  need(lv.time && lv.rate > 0, "grid.time_grid: `line` has no time line with a rate");
   const auto line = bound.manifold(*lv.time);
-  need(line.has_value(), "select.time_grid: the time line is not among the subject's rows");
+  need(line.has_value(), "grid.time_grid: the time line is not among the subject's rows");
   TimeGridState s;
   s.rule = p["rule"].get<std::string>();
   s.rate = lv.rate;
@@ -80,10 +80,10 @@ TimeGridState make_time_grid(const Values& ins, const Json& p, const Bound& boun
   s.size = nxr::io::integer(*line, "n_vertices");
   s.line_name = nxr::io::text(*line, "name");
   if (lv.row) s.recording = nxr::io::text(*lv.row, "name");
-  const std::string who = "select.time_grid " + s.rule;
+  const std::string who = "grid.time_grid " + s.rule;
   // THE ORIGIN of the grid (an option; the default is the line's first sample): the recording's start, a clock time, or an EVENT (the first member of a spans selection on the line)
   if (p["origin"].is_string() && p["origin"].get<std::string>() != "start" && p["origin"].get<std::string>() != "event") {
-    const nxr::quantity::Quantity q = parse_q(p["origin"], who, "origin");
+    const nxr::core::Quantity q = parse_q(p["origin"], who, "origin");
     need(q.unit == "s", who + ": origin " + p["origin"].dump() + " is a clock time in seconds (or `start`, or `event`)");
     s.origin = static_cast<std::int64_t>(std::llround((q.hi - s.line_origin) * s.rate));
   } else if (p["origin"] == "event") {
@@ -103,13 +103,13 @@ TimeGridState make_time_grid(const Values& ins, const Json& p, const Bound& boun
   };
   auto band_level = [&](double lo, double hi) {
     const int maxk = static_cast<int>(std::floor(std::log2(static_cast<double>(std::max<std::int64_t>(1, s.size)))));
-    try { return nxr::select::timeLevelOfBand(lo, hi, s.rate, p["cycles"].is_number() ? p["cycles"].get<double>() : nxr::select::kJointCycles, maxk); }
+    try { return nxr::grid::timeLevelOfBand(lo, hi, s.rate, p["cycles"].is_number() ? p["cycles"].get<double>() : nxr::grid::kJointCycles, maxk); }
     catch (const std::invalid_argument& e) { refuse(who + ": " + e.what()); }
   };
   if (s.rule == "tiles") {
-    const nxr::quantity::Quantity q = parse_q(p["duration"], who, "duration");
+    const nxr::core::Quantity q = parse_q(p["duration"], who, "duration");
     need(q.unit == "s", who + ": duration " + p["duration"].dump() + " is in seconds");
-    const auto r = nxr::select::level_of_duration(q.hi, s.rate);                    // the first level whose tile (2^k samples) is at least the duration
+    const auto r = nxr::grid::level_of_duration(q.hi, s.rate);                    // the first level whose tile (2^k samples) is at least the duration
     level_grid(r.level);
     s.stated = Json{{"duration", p["duration"]}};
     s.snapped = Json{{"duration_s", r.snapped}, {"samples", s.width}};
@@ -140,13 +140,13 @@ TimeGridState make_time_grid(const Values& ins, const Json& p, const Bound& boun
         // by compute's time rule; the hop is generally not whole samples, a frame's start is origin + j hop (the frames node interpolates there)
         const double fpc = p["frames_per_cycle"].get<double>();
         need(fpc >= 1, who + ": frames_per_cycle is at least 1");
-        nxr::select::TimeRule tr;
-        tr.kind = nxr::select::TimeRule::Kind::frames;
+        nxr::grid::TimeRule tr;
+        tr.kind = nxr::grid::TimeRule::Kind::frames;
         tr.band_hz = std::make_pair(lo, hi);
         tr.frames_per_cycle = fpc;
         const ns::Line ln{"s", room, s.line_origin + static_cast<double>(s.origin) / s.rate, 1.0 / s.rate};
-        nxr::select::TimeGrid made;
-        try { made = nxr::select::time_rule_resolved(ln, tr); } catch (const std::invalid_argument& e) { refuse(who + ": " + e.what()); }
+        nxr::grid::TimeGrid made;
+        try { made = nxr::grid::time_rule_resolved(ln, tr); } catch (const std::invalid_argument& e) { refuse(who + ": " + e.what()); }
         // a frame finer than the sampling (36 to a cycle at a high frequency) is allowed: its sample is made by band-limited interpolation (`frames`), so hop and width in whole samples are only the nearest (at least 1)
         s.hop_exact = s.width_exact = made.hop_s * s.rate;
         s.width = made.width_samples > 0 ? made.width_samples : std::max<std::int64_t>(1, static_cast<std::int64_t>(std::llround(s.width_exact)));
@@ -162,9 +162,9 @@ TimeGridState make_time_grid(const Values& ins, const Json& p, const Bound& boun
   } else if (s.rule == "windows") {
     // the window is the definition's `duration` (`window` is the node's older name for it, still read); a null step is the window (no overlap), as the definition says
     const Json& wj = window_of(p);
-    const nxr::quantity::Quantity w = parse_q(wj, who, "duration"), h = p["step"].is_null() ? w : parse_q(p["step"], who, "step");
+    const nxr::core::Quantity w = parse_q(wj, who, "duration"), h = p["step"].is_null() ? w : parse_q(p["step"], who, "step");
     need(w.unit == "s" && h.unit == "s", who + ": the window (duration) and the step are in seconds");
-    const auto rw = nxr::select::level_of_duration(w.hi, s.rate), rh = nxr::select::level_of_duration(h.hi, s.rate);   // width and hop snapped to 2^k samples
+    const auto rw = nxr::grid::level_of_duration(w.hi, s.rate), rh = nxr::grid::level_of_duration(h.hi, s.rate);   // width and hop snapped to 2^k samples
     s.level = rw.level;
     s.width = std::int64_t(1) << rw.level;
     s.hop = std::int64_t(1) << rh.level;
@@ -174,17 +174,17 @@ TimeGridState make_time_grid(const Values& ins, const Json& p, const Bound& boun
     s.snapped = Json{{"window_s", rw.snapped}, {"step_s", rh.snapped}};
   } else if (s.rule == "segments") {
     // members OVERLAP (a family, not a partition): width as Welch's presets resolve it, hop = width - floor(width x overlap) (compute's time_rule)
-    const nxr::quantity::Quantity d = parse_q(segment_of(p), who, "duration");   // the definition's `duration` (`segment`: the node's older name, still read)
+    const nxr::core::Quantity d = parse_q(segment_of(p), who, "duration");   // the definition's `duration` (`segment`: the node's older name, still read)
     need(d.unit == "s", who + ": segment is a duration in seconds");
     need(p["overlap"].is_number() && p["overlap"].get<double>() >= 0 && p["overlap"].get<double>() < 1, who + ": overlap is a fraction in [0, 1)");
-    nxr::select::TimeRule tr;
-    tr.kind = nxr::select::TimeRule::Kind::segments;
+    nxr::grid::TimeRule tr;
+    tr.kind = nxr::grid::TimeRule::Kind::segments;
     tr.duration_s = d.hi;
     tr.overlap = p["overlap"].get<double>();
     tr.segment_rule = p["preset"].is_string() ? p["preset"].get<std::string>() : std::string("tile");   // tile | round | even (welch::segmentFor)
     const ns::Line ln{"s", s.size, s.line_origin, 1.0 / s.rate};
-    nxr::select::TimeGrid made;
-    try { made = nxr::select::time_rule_resolved(ln, tr); } catch (const std::invalid_argument& e) { refuse(who + ": " + e.what()); }
+    nxr::grid::TimeGrid made;
+    try { made = nxr::grid::time_rule_resolved(ln, tr); } catch (const std::invalid_argument& e) { refuse(who + ": " + e.what()); }
     need(made.grid.tiling.has_value(), who + ": the segments rule made no tiling");
     s.width = made.width_samples;
     s.hop = made.hop_samples;
@@ -194,7 +194,7 @@ TimeGridState make_time_grid(const Values& ins, const Json& p, const Bound& boun
     s.snapped = Json{{"segment_s", static_cast<double>(s.width) / s.rate}, {"hop_s", static_cast<double>(s.hop) / s.rate}};
   } else if (s.rule == "constant_q") {
     // the ladder's levels: one per distinct window, each carrying the Studio's ConstantQLevelInfo attributes (rule 24: low_hz, high_hz, centre, window, ...)
-    nxr::select::ConstantQ m;
+    nxr::grid::ConstantQ m;
     if (p["method"].is_string()) m.method = p["method"].get<std::string>();
     if (p["voices"].is_number_integer()) m.voices = p["voices"].get<int>();
     if (p["cycles"].is_number()) m.cycles = p["cycles"].get<double>();
@@ -202,8 +202,8 @@ TimeGridState make_time_grid(const Values& ins, const Json& p, const Bound& boun
     if (p["f_min"].is_string()) m.f_min = parse_q(p["f_min"], who, "f_min").hi;
     if (p["f_max"].is_string()) m.f_max = parse_q(p["f_max"], who, "f_max").hi;
     const ns::Line ln{"s", s.size, s.line_origin, 1.0 / s.rate};
-    nxr::select::ConstantQDesign d;
-    try { d = nxr::select::constant_q_design(ln, m); } catch (const std::invalid_argument& e) { refuse(who + ": " + e.what()); }
+    nxr::grid::ConstantQDesign d;
+    try { d = nxr::grid::constant_q_design(ln, m); } catch (const std::invalid_argument& e) { refuse(who + ": " + e.what()); }
     Json levels = Json::array();
     for (const auto& l : d.levels)
       levels.push_back(Json{{"level", l.power}, {"window_samples", l.window_samples}, {"window_s", static_cast<double>(l.window_samples) / s.rate}, {"bands", l.bands}, {"low_hz", l.lo}, {"high_hz", l.hi},
@@ -214,10 +214,10 @@ TimeGridState make_time_grid(const Values& ins, const Json& p, const Bound& boun
     s.stated = Json{{"f_min", p["f_min"]}, {"f_max", p["f_max"]}, {"voices", p["voices"]}};
     s.snapped = Json{{"f_min", d.f_min}, {"f_max", d.f_max}, {"levels", static_cast<std::int64_t>(d.levels.size())}};
     s.level = d.levels.empty() ? -1 : d.levels.front().power;
-  } else refuse("select.time_grid: rule '" + s.rule + "': tiles, band, frames, constant_q, segments, windows or chunks");
+  } else refuse("grid.time_grid: rule '" + s.rule + "': tiles, band, frames, constant_q, segments, windows or chunks");
   // THE RULE'S NAME: the stated quantities in a canonical form (a band as `lo-hi Hz`, a duration as seconds), so a consumer that states the same quantity finds the grid by name
   auto band_text = [&](const Json& b) { const auto [lo, hi] = hz_band(b, who); return g(lo) + "-" + g(hi) + " Hz"; };
-  auto seconds_text = [&](const Json& d, const char* what) { const nxr::quantity::Quantity q = parse_q(d, who, what); return g(q.hi) + " s"; };
+  auto seconds_text = [&](const Json& d, const char* what) { const nxr::core::Quantity q = parse_q(d, who, what); return g(q.hi) + " s"; };
   if (s.rule == "tiles") s.rule_name = "tiles " + seconds_text(p["duration"], "duration");
   else if (s.rule == "band") s.rule_name = "band " + band_text(p["band"]);
   else if (s.rule == "frames")
@@ -232,7 +232,7 @@ TimeGridState make_time_grid(const Values& ins, const Json& p, const Bound& boun
 
 StepSpec time_grid_step() {
   StepSpec s;
-  s.name = "select.time_grid";
+  s.name = "grid.time_grid";
   s.kind = "setup";
   s.inputs = {"line", "event"};
   s.optional = {"event"};
@@ -250,12 +250,12 @@ StepSpec time_grid_step() {
       "grid: nothing per level is stored.";
   s.traits = node_traits(TimeBehaviour::pointwise, Precision::float64, OutputPrecision::float64, "no time axis: runs once on numbers (the line's rate and length); tiles of 2^k samples are exact in binary");
   s.plan = [](const Values& ins, const Json& p, const PlanContext& ctx) {
-    need(p["rule"].is_string(), "select.time_grid: rule is tiles, band, frames, constant_q, segments, windows or chunks (no default)");
+    need(p["rule"].is_string(), "grid.time_grid: rule is tiles, band, frames, constant_q, segments, windows or chunks (no default)");
     const TimeGridState t = make_time_grid(ins, p, ctx.bound);
     Value v;
     v.cls = "selection";
     v.manifolds = {*ins.at("line").time};
-    v.facts = Json{{"node", "select.time_grid"}, {"port", "grid"}, {"rule", t.rule}, {"names", Json::object()}, {"family", t.rule == "segments" ? "irregular" : "grid"}};
+    v.facts = Json{{"node", "grid.time_grid"}, {"port", "grid"}, {"rule", t.rule}, {"names", Json::object()}, {"family", t.rule == "segments" ? "irregular" : "grid"}};
     v.facts["names"]["grid_rule"] = t.rule_name;
     if (t.width > 0) v.facts["names"]["tile_s"] = g(t.width_exact / t.rate);
     v.facts["window_samples"] = t.width; v.facts["tiles"] = t.count; v.facts["width_s"] = t.width_exact / t.rate; v.facts["origin"] = t.line_origin + static_cast<double>(t.origin) / t.rate;
@@ -289,7 +289,7 @@ StepSpec time_grid_step() {
   return s;
 }
 
-// ── select.bands (native) ────────────────────────────────────────────────────────────────────────────────────────
+// ── grid.bands (native) ────────────────────────────────────────────────────────────────────────────────────────
 // A band set: named spans on the Frequency line (Hz) or the Eigenvalue line (1/m^2), the names its lookup. Rules frequency, eigenvalue, wavelength, parts, levels. A single band SELECTS; several
 // are a band SET (one selection; a measurement's members include the bands, never a run per band). The set travels on its edge as its TYPE (members, in code order); a consumer picks a member by
 // code or name and never re-makes the set.
@@ -308,7 +308,7 @@ double eigenvalue_of_wavelength_mm(double w_mm) { const double w = w_mm * 1e-3; 
 BandsPrepared bands_of(const ng::Types& in, const ng::Arrays* constants, const Json& p) {
   BandsPrepared b;
   b.rule = p.value("rule", std::string());
-  const std::string who = "select.bands " + b.rule;
+  const std::string who = "grid.bands " + b.rule;
   const bool names_given = p["names"].is_array();
   const Json list = p["bands"];
   auto name_of = [&](std::size_t k, const std::string& fallback) { return names_given && k < p["names"].size() ? p["names"][k].get<std::string>() : fallback; };
@@ -323,7 +323,7 @@ BandsPrepared bands_of(const ng::Types& in, const ng::Arrays* constants, const J
   } else if (b.rule == "eigenvalue" || b.rule == "wavelength") {
     need(list.is_array() && !list.empty(), who + ": bands is a list of spans in the " + b.rule + " chart; no default: pass them with --bands '[...]'");
     for (std::size_t k = 0; k < list.size(); ++k) {
-      const nxr::quantity::Quantity q = parse_q(list[k], who, "band");
+      const nxr::core::Quantity q = parse_q(list[k], who, "band");
       double lo, hi;
       if (b.rule == "wavelength") {
         need(q.chart == "wavelength" || q.unit == "mm", who + ": " + list[k].dump() + " is not a wavelength (mm)");
@@ -359,9 +359,9 @@ BandsPrepared bands_of(const ng::Types& in, const ng::Arrays* constants, const J
     else {
       need(list.is_array() && !list.empty(), who + ": bands is a list of parts per hemisphere (\"parts 16\"); no default");
       for (const auto& e : list) {
-        const nxr::quantity::Quantity q = parse_q(e, who, "scale");
+        const nxr::core::Quantity q = parse_q(e, who, "scale");
         need(q.chart == "parts", who + ": " + e.dump() + " is not a number of parts per hemisphere (\"parts 16\")");
-        levels.push_back(nxr::select::level_of_parts(q.hi, gp["depth"].get<int>()).level);
+        levels.push_back(nxr::grid::level_of_parts(q.hi, gp["depth"].get<int>()).level);
       }
     }
     for (std::size_t k = 0; k < levels.size(); ++k) {
@@ -369,13 +369,13 @@ BandsPrepared bands_of(const ng::Types& in, const ng::Arrays* constants, const J
       const double hi = 4.0 * M_PI / A * std::ldexp(1.0, l), lo = l == 0 ? 0.0 : hi / 2;
       b.members.push_back(Json{{"code", b.rule == "levels" ? l : static_cast<int>(k)}, {"name", name_of(k, "level " + std::to_string(l))}, {"lo", lo}, {"hi", hi}, {"unit", "1/m2"}, {"chart", "eigenvalue"}, {"level_of_grid", l}});
     }
-  } else refuse("select.bands: rule '" + b.rule + "': frequency, eigenvalue, wavelength, parts or levels");
+  } else refuse("grid.bands: rule '" + b.rule + "': frequency, eigenvalue, wavelength, parts or levels");
   return b;
 }
 
 ng::NodeSpec select_bands() {
   ng::NodeSpec n;
-  n.name = "select.bands";
+  n.name = "grid.bands";
   n.kind = ng::Kind::array;
   n.inputs = {{"line", "the dataset's Frequency or Eigenvalue line the spans lie on (its record; the one line, never made per recording)", true},
               {"grid", "rules parts and levels: the surface's dyadic grid (its record: depth, area, pieces); each level is its Weyl band", true}};
@@ -388,7 +388,7 @@ ng::NodeSpec select_bands() {
   n.description = "a named band set as ONE selection of spans on the Frequency or Eigenvalue line (frequency, eigenvalue, wavelength, parts: listed; levels: a dyadic grid's Weyl bands). A single band selects; several "
                   "are a band SET, never a run or a field per band. Quantities only: a bare level index is never a parameter.";
   n.plan = [](const ng::Types& in, const Json& p) {
-    need(p["rule"].is_string(), "select.bands: rule is frequency, eigenvalue, wavelength, parts or levels (no default)");
+    need(p["rule"].is_string(), "grid.bands: rule is frequency, eigenvalue, wavelength, parts or levels (no default)");
     const BandsPrepared b = bands_of(in, nullptr, p);                      // refuses a bad band before any data
     ng::Planned out;
     ng::PortType t = constant_port("selection");
@@ -421,7 +421,7 @@ ng::NodeSpec select_bands() {
   return n;
 }
 
-// ── select.product (native) ──────────────────────────────────────────────────────────────────────────────────────
+// ── grid.product (native) ──────────────────────────────────────────────────────────────────────────────────────
 // A PRODUCT of grids on the product manifold (the Studio's D100 productSelection): mixed radix, the FIRST factor fastest (nxr::selection::product, product_code(s)); layout `joint` is D129: the
 // first factor (the frames) gets a radix of 2^bits, a code is (tile << bits) | frame. Factors are grids (a time grid, a surface level, an elements grid, the run's span) or, as D100's atlas x
 // windows example, an irregular set; roll-ups only along grid factors. COUPLING: with `couple`, a factor's level is the band's (a frequency band sets the time level, the Studio's fitLevelOf; an
@@ -473,7 +473,7 @@ struct ProductPrepared { std::vector<Json> factors; std::string layout; int bits
 
 ng::NodeSpec select_product() {
   ng::NodeSpec n;
-  n.name = "select.product";
+  n.name = "grid.product";
   n.kind = ng::Kind::array;
   n.inputs = {{"first", "the first factor (it varies fastest): a grid level, a band set, spans on a line, a kernel set, an elements grid or a set (a partition)", false},
               {"second", "the second factor", false},
@@ -487,8 +487,8 @@ ng::NodeSpec select_product() {
   n.matches = "the Studio's D100 productSelection and D129 joint partition; compute nxr::selection::product, joint, product_code(s); fitLevelOf (jointTime.ts) and Weyl's law for the coupled levels";
   n.description = "the product of grids on the product manifold, mixed radix with the first factor fastest, or the joint layout; a band COUPLES a factor's level (closed form, recorded in the factor); roll-ups only along grid factors";
   n.plan = [](const ng::Types& in, const Json& p) {
-    for (const char* k : {"first", "second"}) if (!in.count(k)) ng::refuse(std::string("select.product: ") + k + " is not given (a product has two factors or more)");
-    need(p["layout"] == "product" || p["layout"] == "joint", "select.product: layout " + p["layout"].dump() + ": product or joint");
+    for (const char* k : {"first", "second"}) if (!in.count(k)) ng::refuse(std::string("grid.product: ") + k + " is not given (a product has two factors or more)");
+    need(p["layout"] == "product" || p["layout"] == "joint", "grid.product: layout " + p["layout"].dump() + ": product or joint");
     ng::Planned out;
     out.out["product"] = constant_port("manifold");
     out.out["cells"] = constant_port("selection");
@@ -499,8 +499,8 @@ ng::NodeSpec select_product() {
     pp.layout = p["layout"].get<std::string>();
     for (const char* k : {"first", "second", "third", "fourth"}) {
       if (!c.count(k)) continue;
-      need(!c.at(k).meta.value("placeholder", false), std::string("select.product: ") + k + " was not handed over");
-      Json d = factor_descriptor(c.at(k), "select.product");
+      need(!c.at(k).meta.value("placeholder", false), std::string("grid.product: ") + k + " was not handed over");
+      Json d = factor_descriptor(c.at(k), "grid.product");
       d["name"] = c.at(k).meta.value("name", std::string());
       d["id"] = c.at(k).meta.value("id", std::string());
       pp.factors.push_back(std::move(d));
@@ -522,24 +522,24 @@ ng::NodeSpec select_product() {
       }
       for (const auto& cp : p["couple"]) {
         const std::size_t fi = cp.value("factor", std::size_t(0));
-        need(fi < pp.factors.size(), "select.product: couple names factor " + std::to_string(fi) + " of " + std::to_string(pp.factors.size()));
+        need(fi < pp.factors.size(), "grid.product: couple names factor " + std::to_string(fi) + " of " + std::to_string(pp.factors.size()));
         Json& f = pp.factors[fi];
         if (cp.contains("scale")) {                                                    // a surface factor's level from a stated scale
-          need(f["kind"] == "dyadic", "select.product: `scale` couples a surface factor's level; factor " + std::to_string(fi) + " is of kind " + f["kind"].dump());
-          need(f.contains("area_m2") && f.contains("pieces") && f.contains("depth"), "select.product: couple on a surface needs the whole grid (its record: area, pieces and depth), not one level");
+          need(f["kind"] == "dyadic", "grid.product: `scale` couples a surface factor's level; factor " + std::to_string(fi) + " is of kind " + f["kind"].dump());
+          need(f.contains("area_m2") && f.contains("pieces") && f.contains("depth"), "grid.product: couple on a surface needs the whole grid (its record: area, pieces and depth), not one level");
           const int depth = f["depth"].get<int>();
           const double A = f["area_m2"].get<double>() / std::max<std::int64_t>(1, f["pieces"].get<std::int64_t>());   // a piece's area: the Weyl level 0
           nxr::selection::Selection grid;
           for (int l = 0; l <= depth; ++l) { nxr::selection::Selection m; m.tile_area = A / std::ldexp(1.0, l); grid.members.push_back(m); }
           Json sn = Json::object();
           const std::string unit = f.value("length_unit", std::string("m"));
-          f["level"] = level_of_quantity(grid, cp["scale"], unit == "m" ? "m" : unit, "select.product", sn);
+          f["level"] = level_of_quantity(grid, cp["scale"], unit == "m" ? "m" : unit, "grid.product", sn);
           f["snapped"] = Json{{"scale", cp["scale"]}, {"snapped", sn}};
           f["tiles"] = f["pieces"].get<std::int64_t>() << f["level"].get<int>();            // the tiles of a level: every piece's 2^level (`reduce` checks it against the surface's own level)
           pp.coupled.push_back(Json{{"factor", fi}, {"scale", cp["scale"]}, {"level", f["level"]}});
           continue;
         }
-        need(cp.contains("band"), "select.product: a couple entry is {factor, band} or {factor, scale}");
+        need(cp.contains("band"), "grid.product: a couple entry is {factor, band} or {factor, scale}");
         double lo = 0, hi = 0;
         std::string unit_of_band = "Hz";
         const Json* band = nullptr;
@@ -547,22 +547,22 @@ ng::NodeSpec select_product() {
         for (const auto& m : lookup) if (cp["band"] == m["name"] || (cp["band"].is_number() && cp["band"] == m["code"])) band = &m;
         if (band) { lo = (*band)["lo"].get<double>(); hi = (*band)["hi"].get<double>(); unit_of_band = (*band)["unit"].get<std::string>(); }
         else {
-          need(cp["band"].is_string() && !have_set, "select.product: the band " + cp["band"].dump() + " is not a member of the set");
-          std::tie(lo, hi) = hz_band(cp["band"], "select.product");
+          need(cp["band"].is_string() && !have_set, "grid.product: the band " + cp["band"].dump() + " is not a member of the set");
+          std::tie(lo, hi) = hz_band(cp["band"], "grid.product");
         }
         if (f["kind"] == "time") {
-          need(unit_of_band == "Hz", "select.product: a time factor's level is set by a frequency band; " + cp["band"].dump() + " is in " + unit_of_band);
-          const int k = nxr::select::timeLevelOfBand(lo, hi, f["rate"].get<double>(), nxr::select::kJointCycles, static_cast<int>(std::floor(std::log2(static_cast<double>(f["size"].get<std::int64_t>())))));
+          need(unit_of_band == "Hz", "grid.product: a time factor's level is set by a frequency band; " + cp["band"].dump() + " is in " + unit_of_band);
+          const int k = nxr::grid::timeLevelOfBand(lo, hi, f["rate"].get<double>(), nxr::grid::kJointCycles, static_cast<int>(std::floor(std::log2(static_cast<double>(f["size"].get<std::int64_t>())))));
           f["level"] = k;
           f["width"] = f["hop"] = std::int64_t(1) << k;
           f["count"] = (f["size"].get<std::int64_t>() - f.value("origin", std::int64_t(0)) + f["hop"].get<std::int64_t>() - 1) / f["hop"].get<std::int64_t>();
           f["snapped"] = Json{{"tile_s", static_cast<double>(f["width"].get<std::int64_t>()) / f["rate"].get<double>()}, {"band", cp["band"]}};
         } else if (f["kind"] == "dyadic") {
-          need(band != nullptr && unit_of_band == "1/m2", "select.product: a surface factor's level is set by an eigenvalue band of the set, or by a `scale`; " + cp["band"].dump() + " is in " + unit_of_band);
-          need(f.contains("piece_area_m2") && f.contains("depth"), "select.product: couple on a surface needs the whole grid (its record: piece area and depth), not one level");
-          f["level"] = nxr::select::space_level_of_band(lo, hi, f["piece_area_m2"].get<double>(), f["depth"].get<int>());
+          need(band != nullptr && unit_of_band == "1/m2", "grid.product: a surface factor's level is set by an eigenvalue band of the set, or by a `scale`; " + cp["band"].dump() + " is in " + unit_of_band);
+          need(f.contains("piece_area_m2") && f.contains("depth"), "grid.product: couple on a surface needs the whole grid (its record: piece area and depth), not one level");
+          f["level"] = nxr::grid::space_level_of_band(lo, hi, f["piece_area_m2"].get<double>(), f["depth"].get<int>());
           f["snapped"] = Json{{"band", cp["band"]}};
-        } else refuse("select.product: a factor of kind " + f["kind"].dump() + " has no level to couple");
+        } else refuse("grid.product: a factor of kind " + f["kind"].dump() + " has no level to couple");
         pp.coupled.push_back(Json{{"factor", fi}, {"band", cp["band"]}, {"level", f["level"]}});
       }
     }
@@ -572,7 +572,7 @@ ng::NodeSpec select_product() {
       else if (f["kind"] == "dyadic") m = f["tiles"].get<std::int64_t>();
       else if (f["kind"] == "elements" || f["kind"] == "kernels" || f["kind"] == "set" || f["kind"] == "bands" || f["kind"] == "spans") m = f["size"].get<std::int64_t>();   // a kernel set, a band set, spans, a set: their members
       else if (f["kind"] == "span" || f["kind"] == "whole") m = 1;
-      need(m > 0, "select.product: the factor " + f.value("name", std::string("?")) + " has no members");
+      need(m > 0, "grid.product: the factor " + f.value("name", std::string("?")) + " has no members");
       pp.counts.push_back(m);
       pp.radices.push_back(m);
     }
@@ -581,7 +581,7 @@ ng::NodeSpec select_product() {
       pp.radices[0] = std::int64_t(1) << pp.bits;
       std::int64_t total = 1;
       for (const auto r : pp.radices) total *= r;
-      need(total < (std::int64_t(1) << 31), "select.product: the joint code space (" + std::to_string(total) + ") does not fit a 32-bit code");
+      need(total < (std::int64_t(1) << 31), "grid.product: the joint code space (" + std::to_string(total) + ") does not fit a 32-bit code");
     }
     return std::any(std::move(pp));
   };
@@ -622,26 +622,26 @@ static double piece_area_of(const nxr::selection::Selection& grid) {
 
 int level_of_quantity(const nxr::selection::Selection& grid, const Json& finest, const std::string& unit, const std::string& who, Json& snapped) {
   need(finest.is_string(), who + ": a scale is a quantity with a unit (a tile diameter \"20 mm\", an area \"400 mm^2\", a wavelength \"wavelength 40 mm\", \"parts 16\", an eigenvalue \"eigenvalue 1/m^2\", or \"index:5\" for diagnostics), not " + finest.dump());
-  nxr::quantity::Quantity q = parse_q(finest, who, "scale");
+  nxr::core::Quantity q = parse_q(finest, who, "scale");
   const int depth = static_cast<int>(grid.members.size()) - 1;                   // the level dictionary: levels 0 .. depth
   try {
-    if (q.chart == "index") { snapped = Json{{"index", nxr::quantity::as_index(q)}}; return static_cast<int>(nxr::quantity::as_index(q)); }
+    if (q.chart == "index") { snapped = Json{{"index", nxr::core::as_index(q)}}; return static_cast<int>(nxr::core::as_index(q)); }
     need(depth >= 0, who + ": the grid has no levels");
-    if (q.chart == "parts") { const auto r = nxr::select::level_of_parts(q.hi, depth); snapped = Json{{"parts_per_hemisphere", r.snapped}}; return r.level; }
+    if (q.chart == "parts") { const auto r = nxr::grid::level_of_parts(q.hi, depth); snapped = Json{{"parts_per_hemisphere", r.snapped}}; return r.level; }
     const double A = piece_area_of(grid);
     if (q.chart == "area") {
       std::vector<double> areas;
       for (int l = 0; l <= depth; ++l) areas.push_back(grid.members[static_cast<std::size_t>(l)].tile_area ? *grid.members[static_cast<std::size_t>(l)].tile_area : (A > 0 ? A / std::ldexp(1.0, l) : std::nan("")));
       need(!areas.empty() && std::isfinite(areas.front()), who + ": the grid's level areas are not recorded");
-      const double a = q.hi * nxr::quantity::unit_factor(q.unit, unit + "^2");
-      const auto r = nxr::select::level_of_area(areas, a, unit + "^2");
+      const double a = q.hi * nxr::core::unit_factor(q.unit, unit + "^2");
+      const auto r = nxr::grid::level_of_area(areas, a, unit + "^2");
       snapped = Json{{"area", r.snapped}, {"unit", unit + "^2"}};
       return r.level;
     }
     if (q.chart == "wavelength" || q.chart == "eigenvalue") {
       need(A > 0, who + ": a wavelength or an eigenvalue needs the piece area (the grid's level dictionary records neither)");
-      const double v = q.hi * nxr::quantity::unit_factor(q.unit, q.chart == "wavelength" ? unit : "1/" + unit + "^2");
-      const auto r = q.chart == "wavelength" ? nxr::select::level_of_wavelength(v, A, depth, unit) : nxr::select::level_of_eigenvalue(v, A, depth, unit);
+      const double v = q.hi * nxr::core::unit_factor(q.unit, q.chart == "wavelength" ? unit : "1/" + unit + "^2");
+      const auto r = q.chart == "wavelength" ? nxr::grid::level_of_wavelength(v, A, depth, unit) : nxr::grid::level_of_eigenvalue(v, A, depth, unit);
       snapped = Json{{"wavelength", r.snapped}, {"unit", unit}};
       return r.level;
     }
@@ -650,8 +650,8 @@ int level_of_quantity(const nxr::selection::Selection& grid, const Json& finest,
       need(grid.members[static_cast<std::size_t>(l)].diameter.has_value(), who + ": the grid's level " + std::to_string(l) + " records no measured tile diameter");
       diam.push_back(*grid.members[static_cast<std::size_t>(l)].diameter);
     }
-    const double d = q.hi * nxr::quantity::unit_factor(q.unit, unit);          // the coarsest level whose MEASURED mean tile diameter is at most it
-    const auto r = nxr::select::level_of_diameter(diam, d, unit);
+    const double d = q.hi * nxr::core::unit_factor(q.unit, unit);          // the coarsest level whose MEASURED mean tile diameter is at most it
+    const auto r = nxr::grid::level_of_diameter(diam, d, unit);
     snapped = Json{{"diameter", r.snapped}, {"unit", r.unit.empty() ? unit : r.unit}};
     return r.level;
   } catch (const std::invalid_argument& e) { refuse(who + ": " + finest.get<std::string>() + ": " + e.what()); }
@@ -732,13 +732,13 @@ int level_among(const Json& dictionary, const std::string& unit, const Json& qua
 }
 
 
-// ── select.run_span and select.elements: the factors of a product that are not grids ─────────────────────────────────────────────────
+// ── selection.run_span and selection.elements: the factors of a product that are not grids ─────────────────────────────────────────────────
 // A product's factors are always Selections: the run's span, a channel set and a grid level are made by makers and named as factors; none is virtual. These two makers read
-// no data. `select.run_span` is ONE span covering the whole line (the run's span as one member); `select.elements` is the elements of a space (the channels of a recording, the vertices of a
+// no data. `selection.run_span` is ONE span covering the whole line (the run's span as one member); `selection.elements` is the elements of a space (the channels of a recording, the vertices of a
 // surface) as `members` (each element its own member) or `one_member` (all elements in one member). Both describe the grid kind `reduce` folds (params.grid: span, elements, whole).
 StepSpec run_span_step() {
   StepSpec s;
-  s.name = "select.run_span";
+  s.name = "selection.run_span";
   s.kind = "setup";
   s.inputs = {"line"};
   s.outputs = {"span"};
@@ -747,19 +747,19 @@ StepSpec run_span_step() {
   s.description = "The span of the whole line as ONE member (a spans selection of one span on the line): the factor of a product that stands for 'the run'. It reads no data.";
   s.traits = node_traits(TimeBehaviour::pointwise, Precision::float64, OutputPrecision::float64, "no time axis: runs once on numbers (the line's rate and length)");
   s.plan = [](const Values& ins, const Json&, const PlanContext&) {
-    need(ins.count("line") != 0, "select.run_span: the input `line` (the time line, or a field on it) is missing");
+    need(ins.count("line") != 0, "selection.run_span: the input `line` (the time line, or a field on it) is missing");
     const Value& lv = ins.at("line");
-    need(lv.time && lv.rate > 0, "select.run_span: `line` has no time line with a rate");
+    need(lv.time && lv.rate > 0, "selection.run_span: `line` has no time line with a rate");
     Value v;
     v.cls = "selection";
     v.manifolds = {*lv.time};
-    v.facts = Json{{"node", "select.run_span"}, {"port", "span"}, {"family", "grid"}, {"names", Json::object()}};
+    v.facts = Json{{"node", "selection.run_span"}, {"port", "span"}, {"family", "grid"}, {"names", Json::object()}};
     return Values{{"span", v}};
   };
   s.prepare = [](const Values& ins, const Json&, ExecContext& ctx) {
     const Value& lv = ins.at("line");
     const auto line = ctx.bound.manifold(*lv.time);
-    need(line.has_value(), "select.run_span: the time line is not among the subject's rows");
+    need(line.has_value(), "selection.run_span: the time line is not among the subject's rows");
     return std::any(std::make_tuple(nxr::io::integer(*line, "n_vertices"), lv.rate, lv.origin));
   };
   s.run = [](const std::any& st, const Arrays&, ExecContext&) {
@@ -776,7 +776,7 @@ StepSpec run_span_step() {
 
 StepSpec elements_step() {
   StepSpec s;
-  s.name = "select.elements";
+  s.name = "selection.elements";
   s.kind = "setup";
   s.inputs = {"space", "channels_of"};
   s.optional = {"channels_of"};
@@ -789,17 +789,17 @@ StepSpec elements_step() {
                   "a stored statistic whose channel axis is a pick (a cross-spectrum): only the picked channels are members (the others belong to none, member -1).";
   s.traits = node_traits(TimeBehaviour::pointwise, Precision::float64, OutputPrecision::float64, "no time axis: labels only");
   s.plan = [](const Values& ins, const Json& p, const PlanContext&) {
-    need(ins.count("space") != 0, "select.elements: the input `space` (a manifold, or a field on it) is missing");
-    need(p["as"] == "members" || p["as"] == "one_member", "select.elements: as " + p["as"].dump() + ": members or one_member");
+    need(ins.count("space") != 0, "selection.elements: the input `space` (a manifold, or a field on it) is missing");
+    need(p["as"] == "members" || p["as"] == "one_member", "selection.elements: as " + p["as"].dump() + ": members or one_member");
     const Value& sv = ins.at("space");
     std::string id;
     for (const auto& m : sv.manifolds) if (!sv.time || m != *sv.time) { id = m; break; }
-    need(!id.empty(), "select.elements: `space` has no factor other than a time line");
-    if (ins.count("channels_of")) need(ins.at("channels_of").cls == "statistic", "select.elements: channels_of is a stored statistic (its channel axis is a pick of the space's channels)");
+    need(!id.empty(), "selection.elements: `space` has no factor other than a time line");
+    if (ins.count("channels_of")) need(ins.at("channels_of").cls == "statistic", "selection.elements: channels_of is a stored statistic (its channel axis is a pick of the space's channels)");
     Value v;
     v.cls = "selection";
     v.manifolds = {id};
-    v.facts = Json{{"node", "select.elements"}, {"port", "elements"}, {"family", "grid"}, {"names", Json::object()}};
+    v.facts = Json{{"node", "selection.elements"}, {"port", "elements"}, {"family", "grid"}, {"names", Json::object()}};
     return Values{{"elements", v}};
   };
   s.prepare = [](const Values& ins, const Json& p, ExecContext& ctx) {
@@ -807,7 +807,7 @@ StepSpec elements_step() {
     std::string id;
     for (const auto& m : sv.manifolds) if (!sv.time || m != *sv.time) { id = m; break; }
     const auto m = ctx.bound.manifold(id);
-    need(m.has_value(), "select.elements: the manifold is not among the subject's rows");
+    need(m.has_value(), "selection.elements: the manifold is not among the subject's rows");
     return std::any(std::make_pair(nxr::io::integer(*m, "n_vertices"), p["as"].get<std::string>()));
   };
   s.run = [](const std::any& st, const Arrays& ins, ExecContext&) {
@@ -818,7 +818,7 @@ StepSpec elements_step() {
       const std::vector<std::int32_t> pick = ins.at("channels_of").meta["channels"].get<std::vector<std::int32_t>>();
       out.data.assign(static_cast<std::size_t>(n), -1.0);
       std::int64_t k = 0;
-      for (const std::int32_t c : pick) { need(c >= 0 && c < n, "select.elements: the picked channel " + std::to_string(c) + " is not among the space's " + std::to_string(n) + " elements"); out.data[static_cast<std::size_t>(c)] = as == "members" ? static_cast<double>(k) : 0.0; ++k; }
+      for (const std::int32_t c : pick) { need(c >= 0 && c < n, "selection.elements: the picked channel " + std::to_string(c) + " is not among the space's " + std::to_string(n) + " elements"); out.data[static_cast<std::size_t>(c)] = as == "members" ? static_cast<double>(k) : 0.0; ++k; }
       const std::int64_t members = as == "members" ? k : 1;
       Json desc = Json{{"n_members", members}, {"family", "grid"}, {"params", Json{{"grid", Json{{"kind", "set"}, {"size", n}}}}},
                        {"description", (as == "members" ? "each of the " + std::to_string(k) + " picked elements its own member" : "the " + std::to_string(k) + " picked elements as one member") + " (of " + std::to_string(n) + ", the pick of a stored statistic)"}};
@@ -835,19 +835,19 @@ StepSpec elements_step() {
   return s;
 }
 
-// ── select.kernels (native) ──────────────────────────────────────────────────────────────────────────────────────
+// ── selection.kernels (native) ──────────────────────────────────────────────────────────────────────────────────────
 // A KERNEL SET on a line (a frequency line, a mode axis): the selection system's kernel members (an anchor + a profile + a chart), stored as ONE selection whose members are kernels, so
 // a measurement over them (alone, or over a product with another set: the cells of a joint filterbank) is found by its member. Every member is stated as a QUANTITY on the line's coordinate:
 // a frequency in Hz on a frequency line; on a mode axis (its coordinate the wavenumber mu) a wavelength 2 pi / mu or the wavenumber itself. Centres listed, or a grid of `voices` per octave
 // from `from` to `to` (the grid resolution); every profile parameter is the caller's (no default).
 struct KernelsPrepared { std::vector<Json> members; std::string quantity; Json params; };
 KernelsPrepared kernels_of(const Json& p) {
-  const char* who = "select.kernels";
+  const char* who = "selection.kernels";
   for (const char* k : {"profile", "chart", "quantity"}) need(p.contains(k) && p[k].is_string(), std::string(who) + ": " + k + " has no default: name it");
   const std::string profile = p["profile"], chart = p["chart"], quantity = p["quantity"];
   const bool band = profile == "morlet_band" || profile == "meyer_band", centred = profile == "gaussian" || profile == "box";
   need(centred || band || profile == "cos2_partition" || profile == "mexican_hat",
-       std::string(who) + ": profile is gaussian, box, cos2_partition, morlet_band, meyer_band or mexican_hat (nxr::signal::kernelGains)");
+       std::string(who) + ": profile is gaussian, box, cos2_partition, morlet_band, meyer_band or mexican_hat (nxr::spectral::kernelGains)");
   // cos2_partition: an amplitude partition in the log2 chart whose members' edges are their neighbours' centres (no width; gain 1: the gains sum to one at every point)
   if (centred) need(p.contains("width") && p["width"].is_number(), std::string(who) + ": width has no default: name it");
   if (profile != "cos2_partition") need(p.contains("gain") && p["gain"].is_number(), std::string(who) + ": gain has no default: name it");
@@ -904,12 +904,12 @@ KernelsPrepared kernels_of(const Json& p) {
 }
 ng::NodeSpec select_kernels() {
   ng::NodeSpec n;
-  n.name = "select.kernels";
+  n.name = "selection.kernels";
   n.kind = ng::Kind::array;
   n.inputs = {{"line", "the line the kernels lie on (a stored frequency line, or a mode axis): its record", true}};
   n.outputs = {{"kernels", "the kernel set: one member a kernel (anchor on the line's coordinate, profile, chart, gain), named", false}};
   n.parameters = {{"quantity", Json(), "what the centres are: frequency (Hz) | wavelength (2 pi / mu, on a mode axis) | wavenumber (mu) (no default)", "-", {"frequency", "wavelength", "wavenumber"}, false},
-                  {"profile", Json(), "gaussian | box | cos2_partition (an amplitude partition in log2 whose gains sum to one; no width) | morlet_band | meyer_band (bands [lo, hi] Hz: the time bank's band shapes) | mexican_hat (the graph bank's hat at each centre) (no default; nxr::signal::kernelGains)", "-", {"gaussian", "box", "cos2_partition", "morlet_band", "meyer_band", "mexican_hat"}, false},
+                  {"profile", Json(), "gaussian | box | cos2_partition (an amplitude partition in log2 whose gains sum to one; no width) | morlet_band | meyer_band (bands [lo, hi] Hz: the time bank's band shapes) | mexican_hat (the graph bank's hat at each centre) (no default; nxr::spectral::kernelGains)", "-", {"gaussian", "box", "cos2_partition", "morlet_band", "meyer_band", "mexican_hat"}, false},
                   {"chart", Json(), "the chart the width is in: log2 (octaves) | linear (the quantity's unit) (no default)", "-", {"log2", "linear"}, false},
                   {"width", Json(), "each member's FWHM (gaussian) or full width (box), in the chart (no default; not read by cos2_partition)", "-", {}, true},
                   {"width_rule", Json(), "absolute (the width as given) | proportional (the width times the member's centre: constant Q on a linear chart); gaussian and box (no default)", "-", {"absolute", "proportional"}, true},
@@ -921,7 +921,7 @@ ng::NodeSpec select_kernels() {
                   {"voices", Json(), "a grid's members per octave (the grid resolution)", "-", {}, true},
                   {"names", Json(), "one name a member (none: the quantity as written)", "-", {}, true}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64, "a selection made from parameters: no data flows");
-  n.matches = "the selection system's kernel members (anchor + profile + chart; compute nxr::signal::kernelGains); nxr's frequency and spatial filter banks (Gaussian on log2)";
+  n.matches = "the selection system's kernel members (anchor + profile + chart; compute nxr::spectral::kernelGains); nxr's frequency and spatial filter banks (Gaussian on log2)";
   n.description = "a kernel set on a line (a frequency line, a mode axis): one selection whose members are kernels, every centre a quantity, every profile parameter the caller's";
   n.plan = [](const ng::Types&, const Json& p) {
     const KernelsPrepared k = kernels_of(p);
@@ -947,23 +947,23 @@ ng::NodeSpec select_kernels() {
   return n;
 }
 
-// ── select.subjects (native) ─────────────────────────────────────────────────────────────────────────────────────
+// ── selection.subjects (native) ─────────────────────────────────────────────────────────────────────────────────────
 // A GROUP OF SUBJECTS: a set on the template's `subjects` manifold (points, one element a subject, no geometry), each named subject its own member in the order given, the member's
 // label the subject's code on the manifold (stable: subjects are appended, never renumbered). The manifold is handed with its element names; the members are the run's (the caller's
 // list, or a filter's resolved list). Nothing else is read.
 struct SubjectsPrepared { std::vector<std::int32_t> member_of; std::vector<std::int64_t> codes; std::vector<std::string> names; std::int64_t size = 0; };
 
 SubjectsPrepared subjects_of(const ng::Arrays* constants, const Json& p) {
-  need(p["members"].is_array() && !p["members"].empty(), "select.subjects: members is the group's subjects by name, in order (no default)");
+  need(p["members"].is_array() && !p["members"].empty(), "selection.subjects: members is the group's subjects by name, in order (no default)");
   SubjectsPrepared s;
   for (const auto& m : p["members"]) {
-    need(m.is_string() && !m.get<std::string>().empty(), "select.subjects: a member is a subject's name, not " + m.dump());
+    need(m.is_string() && !m.get<std::string>().empty(), "selection.subjects: a member is a subject's name, not " + m.dump());
     const std::string name = m.get<std::string>();
-    need(std::find(s.names.begin(), s.names.end(), name) == s.names.end(), "select.subjects: " + name + " is named twice (a subject is one member)");
+    need(std::find(s.names.begin(), s.names.end(), name) == s.names.end(), "selection.subjects: " + name + " is named twice (a subject is one member)");
     s.names.push_back(name);
   }
   if (!constants) return s;
-  need(constants->count("subjects") && !constants->at("subjects").meta.value("placeholder", false), "select.subjects: the subjects manifold was not handed over");
+  need(constants->count("subjects") && !constants->at("subjects").meta.value("placeholder", false), "selection.subjects: the subjects manifold was not handed over");
   const ng::Array& axis = constants->at("subjects");
   const Json elements = axis.meta.value("names", Json::array());
   s.size = static_cast<std::int64_t>(elements.size());
@@ -971,7 +971,7 @@ SubjectsPrepared subjects_of(const ng::Arrays* constants, const Json& p) {
   for (std::size_t k = 0; k < s.names.size(); ++k) {
     std::int64_t code = -1;
     for (std::size_t e = 0; e < elements.size(); ++e) if (elements[e] == s.names[k]) { code = static_cast<std::int64_t>(e); break; }
-    need(code >= 0, "select.subjects: " + s.names[k] + " is not on the subjects manifold " + axis.meta.value("name", std::string()) + " (the run appends the members first)");
+    need(code >= 0, "selection.subjects: " + s.names[k] + " is not on the subjects manifold " + axis.meta.value("name", std::string()) + " (the run appends the members first)");
     s.member_of[static_cast<std::size_t>(code)] = static_cast<std::int32_t>(k);
     s.codes.push_back(code);
   }
@@ -980,7 +980,7 @@ SubjectsPrepared subjects_of(const ng::Arrays* constants, const Json& p) {
 
 ng::NodeSpec select_subjects() {
   ng::NodeSpec n;
-  n.name = "select.subjects";
+  n.name = "selection.subjects";
   n.kind = ng::Kind::array;
   n.inputs = {{"subjects", "the template's subjects manifold (points, one element a subject): its element names", false}};
   n.outputs = {{"group", "the group: a set on the subjects manifold, each subject its own member in the order given, labelled by its code and named by its name", false}};
@@ -1022,7 +1022,7 @@ void register_select_nodes() {
 }
 
 void add_select_nodes(std::vector<StepSpec>& r) {
-  // select.dyadic_surface: the tile grid and the group tile grid as the rules subject / group / transfer
+  // grid.dyadic_surface: the tile grid and the group tile grid as the rules subject / group / transfer
   {
     StepSpec tile = take_step(r, "tile_grid");
     StepSpec transfer = take_step(r, "group_tile_grid");
@@ -1031,7 +1031,7 @@ void add_select_nodes(std::vector<StepSpec>& r) {
     parts.emplace_back("group", tile);
     parts.emplace_back("transfer", transfer);
     r.push_back(combine_by_param(
-        "select.dyadic_surface", "rule", std::move(parts),
+        "grid.dyadic_surface", "rule", std::move(parts),
         "The dyadic grid of a surface (equal-area bisection; level l has 2^l tiles a connected piece; the hierarchy is the closed form code >> shift). Rule `subject`: this subject's own tiles; `group`: the default "
         "subject's grid as the group tree, with the dataset's atlas definitions; `transfer`: a subject's vertices on the group tree through the registered spheres, keeping the template's codes. `finest` is the "
         "finest tile as a QUANTITY (a tile diameter, an area, a wavelength or parts per hemisphere); the depth is resolved from the grid's measured level diameters and the snapped quantity recorded. The Levi-Civita "
@@ -1039,7 +1039,7 @@ void add_select_nodes(std::vector<StepSpec>& r) {
         [](const Json& p, const std::string& which) {
           Json q = p;
           if (which == "subject" || which == "group") {
-            need(!q.contains("template_surface") || q["template_surface"].is_null(), "select.dyadic_surface: template_surface names the template's surface the rule transfer reads; rule " + which + " takes none");
+            need(!q.contains("template_surface") || q["template_surface"].is_null(), "grid.dyadic_surface: template_surface names the template's surface the rule transfer reads; rule " + which + " takes none");
             q["tree"] = which;
           }
           return q;
@@ -1048,7 +1048,7 @@ void add_select_nodes(std::vector<StepSpec>& r) {
   r.push_back(time_grid_step());
   r.push_back(run_span_step());
   r.push_back(elements_step());
-  // select.events.*: detection makes irregular selections that record the grid they were found over
+  // selection.events.*: detection makes irregular selections that record the grid they were found over
   {
     std::vector<std::pair<std::string, StepSpec>> parts;
     parts.emplace_back("detect", take_step(r, "detect_spans"));
@@ -1056,7 +1056,7 @@ void add_select_nodes(std::vector<StepSpec>& r) {
     parts.emplace_back("stages", take_step(r, "burst_stages"));
     parts.emplace_back("edges", take_step(r, "event_edges"));
     parts.emplace_back("union", take_step(r, "event_union"));
-    r.push_back(combine_by_param("select.events.spans", "rule", std::move(parts),
+    r.push_back(combine_by_param("selection.events.spans", "rule", std::move(parts),
         "spans in time found by detection, an IRREGULAR selection (sparse, may overlap, no levels) that records the grid it was found over: rule `detect` (a measurement's members labelled by hysteresis "
         "crossings: was detect_spans), `keep_where` (the members whose rise-fall fit passes: was fit_gate; or, with `x` and `where`, whose measures lie in their ranges), `stages` (onset, plateau, offset of "
         "each member: was burst_stages), `edges` (each event's onset and offset: the tangent on its envelope, or the atom's half maximum), `union` (the global windows: the events of every row joined where "
@@ -1064,22 +1064,22 @@ void add_select_nodes(std::vector<StepSpec>& r) {
   }
   {
     StepSpec s = take_step(r, "cell_extent");
-    s.name = "select.events.regions";
+    s.name = "selection.events.regions";
     r.push_back(std::move(s));
   }
   {
     StepSpec s = take_step(r, "patches");
-    s.name = "select.events.patches";                                       // accumulate (a pass over the frames); `select.events.regions` is the after-kind of the same family
+    s.name = "selection.events.patches";                                       // accumulate (a pass over the frames); `selection.events.regions` is the after-kind of the same family
     r.push_back(std::move(s));
   }
   {
     StepSpec c = take_step(r, "cores");
-    c.name = "select.events.cores";
+    c.name = "selection.events.cores";
     r.push_back(std::move(c));
     StepSpec t = take_step(r, "tracks");
-    t.name = "select.events.tracks";
+    t.name = "selection.events.tracks";
     r.push_back(std::move(t));
   }
 }
 
-}  // namespace nxr::pipelines::graph
+}  // namespace nxr::pipelines::expression

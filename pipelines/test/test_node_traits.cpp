@@ -11,7 +11,7 @@
 #include "nxr/pipelines/dispatch.h"
 #include "nxr/pipelines/registry.h"
 
-namespace g = nxr::pipelines::graph;
+namespace g = nxr::pipelines::expression;
 
 namespace {
 bool refused(const std::function<void()>& f, const std::string& part) {

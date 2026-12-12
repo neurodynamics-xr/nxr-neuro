@@ -20,7 +20,7 @@
 #include "nxr/pipelines/runner.h"
 #include "nxr/pipelines/task.h"
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
 /** whether an `outputs:` entry is one of the declared kinds above */
 bool is_declared(const Json& spec);
@@ -40,6 +40,6 @@ Json maker_key(const Plan& P, const std::string& output);
 /** the ids of what a unit has made so far, by output name (manifolds first, so a later output can lie on them) */
 using MadeIds = std::map<std::string, std::string>;
 /** writes one declared output through the unit; `span` is the run's span record (null: none); returns the report entry {output, kind, name, path, id, ...} */
-Json store_declared(task::Unit& unit, nxr::io::SubjectWriter& sub, const Plan& P, const std::string& output, nxr::graph::Array& data, const Json& span, MadeIds& made, bool replace, bool& replaced);
+Json store_declared(task::Unit& unit, nxr::io::SubjectWriter& sub, const Plan& P, const std::string& output, nxr::expression::Array& data, const Json& span, MadeIds& made, bool replace, bool& replaced);
 
-}  // namespace nxr::pipelines::graph
+}  // namespace nxr::pipelines::expression

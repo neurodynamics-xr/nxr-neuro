@@ -4,14 +4,14 @@
 # Run alone it stores the field (materialised); COMPOSED into `measure` (input `chain: band_analytic`) its steps are inlined before the consumer's and nothing is stored; the chain's name and resolved parameters are
 # part of the consumer's cache key.
 #
-# THE GRAPH:  recording (sensors x T) -- signal.rfft {once a block} -- band gains (select.bands) -- inverse transform --> z (field<sensors x members(bands) x T; complex>)
+# THE GRAPH:  recording (sensors x T) -- spectral.rfft {once a block} -- band gains (grid.bands) -- inverse transform --> z (field<sensors x members(bands) x T; complex>)
 #
 # ONE BAND or a band SET (exactly one of `band`, `bands`; the definition refuses both and neither): `band` is a quantity (the band's edges in Hz), `bands` the name of a stored set (a band SET stays a selection).
 #
 # THE DOMAIN (`domain`, default frequency: the FFT is always stored, a filter is its gain applied on read): frequency reads the recording's STORED chunk FFT (the pipeline rfft, made
 # first over the whole recording when it is not stored; the run's chunks and the bins of `frequency_span`), applies the projectors the run chose to its bins, and inverts each band's
-# gain (signal.analytic_stored): no sample is read and no transform computed; the context each side of a chunk is the FFT's overlap. time transforms each block of the recording
-# itself, with `halo` of context (signal.analytic), as before.
+# gain (spectral.analytic_stored): no sample is read and no transform computed; the context each side of a chunk is the FFT's overlap. time transforms each block of the recording
+# itself, with `halo` of context (spectral.analytic), as before.
 #
 # What it cannot resolve: the filter is circular over the block, so the first and last `halo` of a recording carry its edge effect; a Morlet band overlaps its neighbours, so band powers do not add to broadband
 # (the Meyer shape does).
@@ -45,15 +45,15 @@ parameters:
 
 steps:
   before:
-    - {node: signal.projector, in: {channels: recording_channels}, out: projector}   # the projectors the run chose (--projectors), a step of this pipeline
+    - {node: operators.projector, in: {channels: recording_channels}, out: projector}   # the projectors the run chose (--projectors), a step of this pipeline
   chunks:
     over: recording
     do:
-      - {node: signal.analytic_stored, in: {x: recording, spectra: spectra, bands: bands, channels_of: channels_of, projector: projector}, with: {shape: $shape}, out: z, when: [{domain: frequency}, $bands]}
-      - {node: signal.analytic_stored, in: {x: recording, spectra: spectra, channels_of: channels_of, projector: projector}, with: {band: $band, shape: $shape}, out: z, when: [{domain: frequency}, $band]}
-      - {node: signal.project, in: {x: recording, projector: projector}, out: projected, when: {domain: time}}
-      - {node: signal.analytic, in: {x: projected, bands: bands, channels_of: channels_of}, with: {shape: $shape, halo_seconds: $halo}, out: z, when: [{domain: time}, $bands]}
-      - {node: signal.analytic, in: {x: projected, channels_of: channels_of}, with: {band: $band, shape: $shape, halo_seconds: $halo}, out: z, when: [{domain: time}, $band]}
+      - {node: spectral.analytic_stored, in: {x: recording, spectra: spectra, bands: bands, channels_of: channels_of, projector: projector}, with: {shape: $shape}, out: z, when: [{domain: frequency}, $bands]}
+      - {node: spectral.analytic_stored, in: {x: recording, spectra: spectra, channels_of: channels_of, projector: projector}, with: {band: $band, shape: $shape}, out: z, when: [{domain: frequency}, $band]}
+      - {node: operators.project, in: {x: recording, projector: projector}, out: projected, when: {domain: time}}
+      - {node: spectral.analytic, in: {x: projected, bands: bands, channels_of: channels_of}, with: {shape: $shape, halo_seconds: $halo}, out: z, when: [{domain: time}, $bands]}
+      - {node: spectral.analytic, in: {x: projected, channels_of: channels_of}, with: {band: $band, shape: $shape, halo_seconds: $halo}, out: z, when: [{domain: time}, $band]}
 
 outputs:
   z: {kind: field, kind_name: analytic signal, name: "{recording}_analytic", on: recording.manifold.0, derived_from: recording}

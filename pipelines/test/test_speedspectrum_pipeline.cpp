@@ -12,13 +12,13 @@
 #include "mesh_helpers.h"
 #include "nxr/bst/entities.h"
 #include "nxr/geometry/intrinsic_surface.h"
-#include "nxr/operators/hodge_synthesis_weights.h"
+#include "nxr/spectral/surface/hodge_synthesis_weights.h"
 #include "nxr/pipelines/eigen.h"
 #include "nxr/pipelines/input.h"
 #include "nxr/pipelines/meeg.h"
 #include "store_at.h"
 #include "run_definition.h"
-#include "nxr/signal/spectral.h"
+#include "nxr/spectral/line/spectral.h"
 
 using namespace nxr::io;
 using namespace nxr::pipelines;

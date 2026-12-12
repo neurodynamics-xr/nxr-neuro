@@ -1,10 +1,10 @@
 // nxr::pyramid against nxr's band power (golden: test/golden/pyramid_golden.txt, gen_pyramid_golden.py; synthetic two-hemisphere mesh, kernel and sensor data):
 //   - the subject tree's leaf codes and areas (nxr::select against nxr geom.trees), the power-partition gains, one band's analytic signal, and the band power per (band, leaf, frame)
-//     (power, env, envmax, the good samples a frame): `nxr::measurement::reduce` over the PRODUCT of the frame of each sample and the leaf of each vertex (the joint partition), with the
+//     (power, env, envmax, the good samples a frame): `nxr::selection::reduce` over the PRODUCT of the frame of each sample and the leaf of each vertex (the joint partition), with the
 //     power-partition bank on the whole record in one block (parity up to nxr's float32); the frame of a sample is the golden's (the frame grid is a selection, its tiles one of the inputs);
 //   - the result does not depend on the block size or on how the record is cut into blocks (sums add, maxima merge);
 //   - the power partition's band powers add to the broadband power; the Morlet shape chunked with a halo matches the same filter over the whole record.
-#include "nxr/signal/wavelet.h"
+#include "nxr/spectral/line/wavelet.h"
 #include <cmath>
 #include <limits>
 #include <fstream>
@@ -16,35 +16,35 @@
 
 #include <algorithm>
 #include <complex>
-#include "nxr/select/dyadic.h"
-#include "nxr/measurement/reduce.h"
-#include "nxr/signal/timefilterbank.h"
-#include "nxr/meeg/inverse.h"
-#include "nxr/select/bands.h"
+#include "nxr/grid/dyadic.h"
+#include "nxr/selection/reduce.h"
+#include "nxr/spectral/line/timefilterbank.h"
+#include "nxr/instrument/inverse.h"
+#include "nxr/grid/bands.h"
 #include "nxr/selection/resolved.h"
 
 static int fails = 0;
 #define EXPECT(c, m) do { if (!(c)) { ++fails; std::cout << "  [FAIL] " << m << "\n"; } } while (0)
 using namespace nxr;
-namespace tb = nxr::signal::timefilterbank;
+namespace tb = nxr::spectral::timefilterbank;
 
 namespace {
 using Bands = std::vector<std::pair<double, double>>;
 // A block [samples x channels] and the frequencies of its spectrum (numpy's fftfreq).
 struct Spec { Eigen::MatrixXd block; Eigen::VectorXd freq; double sfreq = 0; };
-Spec spectrumOf(const Eigen::MatrixXd& block, double sfreq) { return {block, nxr::signal::fftfreq(static_cast<std::size_t>(block.rows()), 1.0 / sfreq), sfreq}; }
+Spec spectrumOf(const Eigen::MatrixXd& block, double sfreq) { return {block, nxr::spectral::fftfreq(static_cast<std::size_t>(block.rows()), 1.0 / sfreq), sfreq}; }
 // The analytic signal of band `b` of `bands` (shape `family`): the wavelet filterbank, analytic, gain 2, DC and Nyquist dropped (the band's gain on positive frequencies, doubled; what the pyramid's analyticBand was).
 Eigen::MatrixXcd bandAnalytic(const Spec& s, const Bands& bands, tb::Family family, std::size_t b) {
   tb::Design d(family, 2.0, tb::Sides::Analytic);
   d.bands = bands;
   d.edgeBins = tb::EdgeBins::Drop;
-  return nxr::signal::wt(tb::timeBank(d, static_cast<std::size_t>(s.block.rows()), s.sfreq), s.block)[b];
+  return nxr::spectral::wt(tb::timeBank(d, static_cast<std::size_t>(s.block.rows()), s.sfreq), s.block)[b];
 }
 // The broadband analytic signal: positive frequencies doubled, the rest 0 (the plain FFT Hilbert).
 Eigen::MatrixXcd analyticBroadband(const Spec& s) {
-  Eigen::MatrixXcd Y = nxr::signal::fft(s.block.cast<std::complex<double>>());
+  Eigen::MatrixXcd Y = nxr::spectral::fft(s.block.cast<std::complex<double>>());
   for (Eigen::Index k = 0; k < Y.rows(); ++k) Y.row(k) *= s.freq(k) > 0 ? 2.0 : 0.0;
-  return nxr::signal::ifft(Y);
+  return nxr::spectral::ifft(Y);
 }
 }  // namespace
 
@@ -56,7 +56,7 @@ double relmax(const std::vector<double>& a, const std::vector<double>& b) {   //
   return e / sc;
 }
 
-namespace ms = nxr::measurement;
+namespace ms = nxr::selection;
 namespace sel = nxr::selection;
 
 // the joint cells of the pyramid: the product of the frame of each sample (factor 0, a member number per sample of the line) and the leaf of each vertex (factor 1), code frame + frames x leaf
@@ -106,7 +106,7 @@ struct TensorCells {
   std::vector<ms::Ingredients> sums;
   explicit TensorCells(std::int64_t cells) : sums(10, ms::Ingredients(1, cells)) {}
 };
-void add_tensor_block(TensorCells& out, const sel::ProductForm& cells, const nxr::meeg::FrameKernel& fk, const Eigen::MatrixXcd& A, const std::uint8_t* good, const double* wt, const double* wtot,
+void add_tensor_block(TensorCells& out, const sel::ProductForm& cells, const nxr::instrument::FrameKernel& fk, const Eigen::MatrixXcd& A, const std::uint8_t* good, const double* wt, const double* wtot,
                       std::int64_t first, std::int64_t sub) {
   ms::Request r; r.measures = {"sum"}; r.weighting = ms::Weighting::given;
   const std::int64_t n = A.rows();
@@ -181,15 +181,15 @@ int main() {
     else if (tag.rfind("T_", 0) == 0 && tag != "T_samples") T[tag.substr(2)] = nums(s);
   }
   EXPECT(static_cast<int>(bands.size()) == nb && nb == 6, "six octave bands");
-  const std::vector<nxr::select::BandSpec> oct = nxr::select::octave_bands();
+  const std::vector<nxr::grid::BandSpec> oct = nxr::grid::octave_bands();
   for (int b = 0; b < nb; ++b) EXPECT(oct[static_cast<std::size_t>(b)].lo == bands[static_cast<std::size_t>(b)].first && oct[static_cast<std::size_t>(b)].hi == bands[static_cast<std::size_t>(b)].second, "octave_bands = nxr's DEFAULT_BANDS");
 
   // the tree: nxr-neuro's ladder on the same mesh gives nxr's leaf codes and leaf areas
-  select::Mesh mesh; mesh.n = V; mesh.positions = P; mesh.faces = F;
-  const select::Tree tree = select::subjectTree(P.data(), V, F.data(), nF, depth);
+  grid::Mesh mesh; mesh.n = V; mesh.positions = P; mesh.faces = F;
+  const grid::bisection::Tree tree = grid::subjectTree(P.data(), V, F.data(), nF, depth);
   EXPECT(tree.finest == finest && tree.depth == depth, "the tree reaches nxr's finest level");
   EXPECT(tree.codes == codes, "the leaf codes are nxr's");
-  const std::vector<double> a = select::vertexAreas(mesh);
+  const std::vector<double> a = grid::vertexAreas(mesh);
   EXPECT(relmax(a, area) < 1e-12, "the vertex areas are nxr's");
   std::vector<double> wl;                                                       // the leaf areas: the member's own measure `area`, `reduce` with the vertex areas as weights
   {
@@ -295,7 +295,7 @@ int main() {
     for (int r = 0; r < 3 * NV; ++r) for (int c = 0; c < M; ++c) K3m(r, c) = K3[static_cast<std::size_t>(r) * M + c];
     std::vector<char> sing(NV, 0);
     for (int i : singular) { sing[i] = 1; for (int k = 0; k < 3; ++k) e1m(i, k) = e2m(i, k) = enm(i, k) = std::numeric_limits<double>::quiet_NaN(); }
-    const nxr::meeg::FrameKernel fk = nxr::meeg::frameKernel(K3m, e1m, e2m, enm, sing);
+    const nxr::instrument::FrameKernel fk = nxr::instrument::frameKernel(K3m, e1m, e2m, enm, sing);
     std::vector<double> wt(NV), wtot = a;
     for (int v = 0; v < NV; ++v) wt[v] = sing[v] ? 0.0 : a[v];                 // a vertex with no frame is out of the nine sums, in the total
     auto runT = [&](std::int64_t sub, std::int64_t cut, std::vector<TensorCells>& o) {

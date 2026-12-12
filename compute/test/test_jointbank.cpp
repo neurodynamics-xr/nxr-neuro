@@ -1,21 +1,21 @@
 // nxr::jointbank: parity with Rheome (@jointfilterbank + +jtv, goldens/gen_jointbank_golden.m) on a synthetic sphere spectrum, with nxr's ridge_filter
 // (gen_timebank_nxr.py), and the joint frame's own laws (separable bounds are products, exact and polynomial transforms, rotation sense on a ridge,
 // refusals). Synthetic data only.
-#include "nxr/signal/jointwavelet.h"
-#include "nxr/signal/wavelet.h"
-#include "nxr/signal/graphtransforms.h"
-#include "nxr/measurement/band_energy.h"
-#include "nxr/signal/jointfilterbank.h"
+#include "nxr/spectral/joint/jointwavelet.h"
+#include "nxr/spectral/line/wavelet.h"
+#include "nxr/spectral/surface/graphtransforms.h"
+#include "nxr/selection/band_energy.h"
+#include "nxr/spectral/joint/jointfilterbank.h"
 #include "golden_io.h"
 #include "mesh_helpers.h"
 #include <random>
-using namespace nxr::signal::jointfilterbank;
+using namespace nxr::spectral::jointfilterbank;
 using Eigen::MatrixXcd;
 using Eigen::MatrixXd;
 using Eigen::VectorXd;
-namespace fb = nxr::signal::graphfilterbank;
-namespace gt = nxr::signal::graphtransforms;
-namespace tb = nxr::signal::timefilterbank;
+namespace fb = nxr::spectral::graphfilterbank;
+namespace gt = nxr::spectral::graphtransforms;
+namespace tb = nxr::spectral::timefilterbank;
 static const std::string kDir = NXR_TEST_GOLDEN_DIR;
 static constexpr double kPi = 3.14159265358979323846;
 using cd = std::complex<double>;
@@ -51,12 +51,12 @@ static void rheome() {
         const double eB = std::max(std::abs(b.A - inner.minCoeff()), std::abs(b.B - inner.maxCoeff())) / std::max(1.0, inner.maxCoeff());
         EXPECT(std::abs(bg(0, 0)) < 1e-12, name + ": Rheome's plane A = 0 only at the dropped DC / Nyquist columns (" + sci(bg(0, 0)) + ")");
         std::vector<int> pick; { const MatrixXd p = g.mat("pick"); for (int i = 0; i < p.cols(); ++i) pick.push_back((int)p(0, i)); }
-        const std::vector<MatrixXcd> Y = nxr::signal::jwtSpectrum(jb, lam, C);
+        const std::vector<MatrixXcd> Y = nxr::spectral::jwtSpectrum(jb, lam, C);
         double eY = 0; for (int m : pick) eY = std::max(eY, relErr(Y[(size_t)m - 1], g.cmat("Yre" + std::to_string(m), "Yim" + std::to_string(m))));
         const MatrixXcd Cd = g.cmat("Cdre", "Cdim"), Ct = g.cmat("Ctre", "Ctim");
-        const double eD = relErr(nxr::signal::ijwtSpectrum(jb, lam, Y, fb::Synthesis::Dual), Cd), eT = relErr(nxr::signal::ijwtSpectrum(jb, lam, Y, fb::Synthesis::Tight), Ct);
+        const double eD = relErr(nxr::spectral::ijwtSpectrum(jb, lam, Y, fb::Synthesis::Dual), Cd), eT = relErr(nxr::spectral::ijwtSpectrum(jb, lam, Y, fb::Synthesis::Tight), Ct);
         const MatrixXd jS = g.mat("jtvS"); const MatrixXcd jC = g.cmat("jtvCre", "jtvCim");
-        const double eJ = std::max(relErr(frameOperator(jb, lam), jS), relErr(nxr::signal::ijwtSpectrum(jb, lam, Y, fb::Synthesis::Dual), jC));
+        const double eJ = std::max(relErr(frameOperator(jb, lam), jS), relErr(nxr::spectral::ijwtSpectrum(jb, lam, Y, fb::Synthesis::Dual), jC));
         const double e = std::max({eS, eB, eY, eD, eT, eJ});
         worst = std::max(worst, e);
         EXPECT(e < 1e-11, name + ": frame operator " + sci(eS) + ", bounds " + sci(eB) + ", wt " + sci(eY) + ", iwt dual " + sci(eD) + " tight " + sci(eT) + ", +jtv bounds/dual " + sci(eJ));
@@ -83,12 +83,12 @@ static void nxrRidge() {
         const double v = 3.0, width = 1.5;
         const Kernel K = ridgeKernel(v, width, s);
         const int n = (int)Z.cols(); const double fs = 100;
-        const VectorXd f = nxr::signal::fftfreq((size_t)n, 1 / fs);
+        const VectorXd f = nxr::spectral::fftfreq((size_t)n, 1 / fs);
         MatrixXcd out(Z.rows(), n);
         for (int p = 0; p < Z.rows(); ++p) {
-            Eigen::VectorXcd X = nxr::signal::fft(Eigen::VectorXcd(Z.row(p).transpose()));
+            Eigen::VectorXcd X = nxr::spectral::fft(Eigen::VectorXcd(Z.row(p).transpose()));
             for (int k = 0; k < n; ++k) X(k) *= K(mu(p) * mu(p), f(k));
-            out.row(p) = nxr::signal::ifft(X).transpose();
+            out.row(p) = nxr::spectral::ifft(X).transpose();
         }
         const double e = relErr(out, R);
         EXPECT(e < 1e-13, std::string("ridgeKernel sense ") + (s > 0 ? "+1" : "-1") + " == nxr ridge_filter " + sci(e));
@@ -107,14 +107,14 @@ static void laws() {
         MatrixXd C = noise(36, (int)T, 5); C.array() += 0.7;       // DC offset
         const auto b = framebounds(jb, lam);
         const double G = gn * gn;           // the time bank's sum of g^2 (the graph itersine bank is tight at 1)
-        Coefficients W = nxr::signal::jwt(jb, lam, C);
-        const double eD = relErr(nxr::signal::ijwt(jb, lam, W, T, fb::Synthesis::Dual), C), eT = relErr(nxr::signal::ijwt(jb, lam, W, T, fb::Synthesis::Tight), C);
+        Coefficients W = nxr::spectral::jwt(jb, lam, C);
+        const double eD = relErr(nxr::spectral::ijwt(jb, lam, W, T, fb::Synthesis::Dual), C), eT = relErr(nxr::spectral::ijwt(jb, lam, W, T, fb::Synthesis::Tight), C);
         double en = 0; for (const auto& w : W) en += w.cwiseAbs2().sum();
         EXPECT(std::abs(b.A - G) < 1e-10 && std::abs(b.B - G) < 1e-10 && isframetight(jb, lam) && eD < 1e-12 && eT < 1e-12 && std::abs(en - G / 2 * C.squaredNorm()) < 1e-9 * C.squaredNorm(),
                "analytic joint bank (gain " + std::to_string((int)gn) + "): tight A = B = gain^2 = " + std::to_string((int)G) + ", modes x time reconstruct exactly (dual " + sci(eD) + ", tight " + sci(eT) + "), Parseval (gain^2/2)Σ‖c‖²");
         // the time-domain path equals the spectrum-domain one
         const MatrixXcd spec = tb::spectrum(jb.time, MatrixXd(C.transpose())).transpose();
-        const auto Y = nxr::signal::jwtSpectrum(jb, lam, spec);
+        const auto Y = nxr::spectral::jwtSpectrum(jb, lam, spec);
         double e = 0;
         for (int m = 0; m < jb.size(); ++m) e = std::max(e, relErr(MatrixXcd(W[(size_t)m].transpose()), tb::filterSpectrum(jb.time, VectorXd::Ones(spec.cols()), MatrixXcd(Y[(size_t)m].transpose()))));
         EXPECT(e < 1e-13, "modes x time analysis == FFT, multiply on (lambda, f), inverse FFT " + sci(e));
@@ -125,11 +125,11 @@ static void laws() {
         tb::Design td = TD(tb::Family::Meyer, 1.0, tb::Sides::TwoSided);
         const JointFilterbank jb = make(graph, tb::timeBank(td, T, fs));
         const MatrixXcd C = cnoise(36, (int)T, 8);
-        const Coefficients W = nxr::signal::jwt(jb, lam, C);
-        const double eD = relErr(nxr::signal::ijwtComplex(jb, lam, W, T, fb::Synthesis::Dual), C), eT = relErr(nxr::signal::ijwtComplex(jb, lam, W, T, fb::Synthesis::Tight), C);
+        const Coefficients W = nxr::spectral::jwt(jb, lam, C);
+        const double eD = relErr(nxr::spectral::ijwtComplex(jb, lam, W, T, fb::Synthesis::Dual), C), eT = relErr(nxr::spectral::ijwtComplex(jb, lam, W, T, fb::Synthesis::Tight), C);
         const auto b = framebounds(jb, lam);
         EXPECT(std::abs(b.A - 1) < 1e-10 && std::abs(b.B - 1) < 1e-10 && eD < 1e-12 && eT < 1e-12, "two-sided joint bank: tight A = B = 1 incl. DC and Nyquist, complex series reconstruct exactly (dual " + sci(eD) + ", tight " + sci(eT) + ")");
-        EXPECT(throws([&] { nxr::signal::jwt(make(graph, tb::timeBank(TD(tb::Family::Meyer, 1.0, tb::Sides::Analytic), T, fs)), lam, C); }), "an analytic joint bank REFUSES a complex mode series");
+        EXPECT(throws([&] { nxr::spectral::jwt(make(graph, tb::timeBank(TD(tb::Family::Meyer, 1.0, tb::Sides::Analytic), T, fs)), lam, C); }), "an analytic joint bank REFUSES a complex mode series");
         // a (lambda, t) lag kernel is refused with the reason; a (lambda, f) kernel is handed f in HERTZ, signed
         std::string why; try { make(graph, tb::timeBank(TD(tb::Family::Meyer, 1.0, tb::Sides::Analytic), T, fs), std::vector<LagKernel>{LagKernel{[](double, double) { return cd(1); }}}); } catch (const std::invalid_argument& e) { why = e.what(); }
         EXPECT(why.find("time LAG") != std::string::npos && why.find("cannot multiply") != std::string::npos, "a (lambda, t) kernel is refused by the joint bank: \"" + why.substr(0, 70) + "...\"");
@@ -148,7 +148,7 @@ static void laws() {
         MatrixXcd ccw(36, (int)T), cw(36, (int)T);
         for (int k = 0; k < 36; ++k) { const double f = v * std::sqrt(lam(k)) / (2 * kPi); for (int t = 0; t < (int)T; ++t) { const cd z = std::exp(cd(0, 2 * kPi * f * t / fs)); ccw(k, t) = z; cw(k, t) = std::conj(z); } }
         const int per = jb.size() / 2;
-        auto split = [&](const MatrixXcd& Cm) { const VectorXd e = nxr::measurement::memberTotals(nxr::signal::jwt(jb, lam, Cm)); return std::make_pair(e.head(per).sum(), e.tail(per).sum()); };
+        auto split = [&](const MatrixXcd& Cm) { const VectorXd e = nxr::selection::memberTotals(nxr::spectral::jwt(jb, lam, Cm)); return std::make_pair(e.head(per).sum(), e.tail(per).sum()); };
         const auto [a1, a2] = split(ccw); const auto [b1, b2] = split(cw);
         EXPECT(a1 > 10 * a2 && b2 > 10 * b1, "ridge sense: ccw pattern energy +ridge " + sci(a1) + " vs -ridge " + sci(a2) + "; cw pattern +ridge " + sci(b1) + " vs -ridge " + sci(b2));
     }
@@ -175,27 +175,27 @@ static void laws() {
         tb::Design td = TD(tb::Family::Itersine, 1.0, tb::Sides::Analytic); td.voices = 1; td.minBins = 4;
         const JointFilterbank jb = make(heat, tb::timeBank(td, T, 32));
         const MatrixXd F = noise(n, (int)T, 3);
-        const Coefficients We = nxr::signal::jwt(jb, Tr, F);
-        const double eR = relErr(nxr::signal::ijwt(jb, Tr, We, T, fb::Synthesis::Dual), F);
+        const Coefficients We = nxr::spectral::jwt(jb, Tr, F);
+        const double eR = relErr(nxr::spectral::ijwt(jb, Tr, We, T, fb::Synthesis::Dual), F);
         // consistent with the mode-domain path lifted by Phi
         const MatrixXd Cm = Tr.phi.transpose() * (Tr.mass * F);
-        const Coefficients Wm = nxr::signal::jwt(jb, Tr.lambda, Cm);
+        const Coefficients Wm = nxr::spectral::jwt(jb, Tr.lambda, Cm);
         double eL = 0; for (int m = 0; m < jb.size(); ++m) eL = std::max(eL, relErr(We[(size_t)m], MatrixXcd(Tr.phi.cast<cd>() * Wm[(size_t)m])));
         EXPECT(eR < 1e-11 && eL < 1e-12, "vertices x time (exact): analysis == Phi . modes analysis " + sci(eL) + ", dual synthesis reconstructs the field " + sci(eR));
         const gt::ChebyshevOperator cheb(Ld.sparseView(), Md.sparseView(), 1.01 * Tr.lambda.maxCoeff(), 80);
-        const Coefficients Wc = nxr::signal::jwt(jb, cheb, F);
+        const Coefficients Wc = nxr::spectral::jwt(jb, cheb, F);
         double eC = 0; for (int m = 0; m < jb.size(); ++m) eC = std::max(eC, relErr(Wc[(size_t)m], We[(size_t)m]));
-        const double eCs = relErr(nxr::signal::ijwt(jb, cheb, Wc, T, fb::Synthesis::Dual), F);
+        const double eCs = relErr(nxr::spectral::ijwt(jb, cheb, Wc, T, fb::Synthesis::Dual), F);
         EXPECT(eC < 1e-8, "vertices x time (Chebyshev order 80, heat bank): analysis == exact " + sci(eC));
         EXPECT(eCs < 1e-5, "vertices x time (Chebyshev): dual synthesis o analysis reconstructs the field " + sci(eCs));
         const JointFilterbank jk = make(heat, tb::timeBank(td, T, 32), {ridgeKernel(1, 1, +1)});
-        EXPECT(throws([&] { nxr::signal::jwt(jk, cheb, F); }), "the polynomial route REFUSES a bank with a joint kernel (it couples lambda and f)");
+        EXPECT(throws([&] { nxr::spectral::jwt(jk, cheb, F); }), "the polynomial route REFUSES a bank with a joint kernel (it couples lambda and f)");
         const MatrixXcd Fc = cnoise(n, (int)T, 4);
         tb::Design tt = TD(tb::Family::Meyer, 1.0, tb::Sides::TwoSided);
         const JointFilterbank j2 = make(heat, tb::timeBank(tt, T, 32));
-        const Coefficients W2 = nxr::signal::jwt(j2, Tr, Fc);
-        EXPECT(relErr(nxr::signal::ijwtComplex(j2, Tr, W2, T), Fc) < 1e-11, "vertices x time, complex field on a two-sided bank (exact) reconstructs " + sci(relErr(nxr::signal::ijwtComplex(j2, Tr, W2, T), Fc)));
-        EXPECT(relErr(nxr::signal::jwt(j2, cheb, Fc)[0], W2[0]) < 1e-7, "vertices x time, complex field (Chebyshev) == exact " + sci(relErr(nxr::signal::jwt(j2, cheb, Fc)[0], W2[0])));
+        const Coefficients W2 = nxr::spectral::jwt(j2, Tr, Fc);
+        EXPECT(relErr(nxr::spectral::ijwtComplex(j2, Tr, W2, T), Fc) < 1e-11, "vertices x time, complex field on a two-sided bank (exact) reconstructs " + sci(relErr(nxr::spectral::ijwtComplex(j2, Tr, W2, T), Fc)));
+        EXPECT(relErr(nxr::spectral::jwt(j2, cheb, Fc)[0], W2[0]) < 1e-7, "vertices x time, complex field (Chebyshev) == exact " + sci(relErr(nxr::spectral::jwt(j2, cheb, Fc)[0], W2[0])));
     }
 }
 
@@ -214,7 +214,7 @@ static void morletMeyer() {
     const fb::Bounds plane = framebounds(j, lam, BoundsBy::Plane), prod = framebounds(j, lam, BoundsBy::Product);
     EXPECT(std::abs(plane.A - prod.A) < 1e-9 * std::max(1.0, prod.B) && std::abs(plane.B - prod.B) < 1e-9 * std::max(1.0, prod.B), "the bounds are the products of the factors' bounds");
     const MatrixXd C = noise(200, 256, 11);     // [K x T] mode series, T = nfft
-    const auto W = nxr::signal::jwt(j, lam, C);
+    const auto W = nxr::spectral::jwt(j, lam, C);
     EXPECT(static_cast<int>(W.size()) == j.size() && W[0].rows() == 200 && W[0].cols() == static_cast<Eigen::Index>(nfft), "jwt: one [K x nfft] block per member, on the series handed in");
     EXPECT(throws([] { fb::NamedBank b; b.family = "gabor"; fb::graphBank(b); }) && throws([] { tb::familyOf("gaussian"); }) && throws([] { tb::sidesOf("both"); }), "an unknown family or side is refused");
     fb::NamedBank mh; mh.family = "mexhat"; mh.range = fb::Range::fromLmax(2.0); mh.options.numFilters = 4;

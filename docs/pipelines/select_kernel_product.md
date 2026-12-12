@@ -37,8 +37,8 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`select.product`](../nodes.md) | first=first, second=second | layout=product | product_lines, product |
-| before | [`select.product`](../nodes.md) | first=first, second=second, third=third | layout=product | product_lines_3, product_3 |
+| before | [`grid.product`](../nodes.md) | first=first, second=second | layout=product | product_lines, product |
+| before | [`grid.product`](../nodes.md) | first=first, second=second, third=third | layout=product | product_lines_3, product_3 |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 
@@ -55,7 +55,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 ```text
 THE PRODUCT OF KERNEL SETS: every combination of the members of two or three stored kernel sets (`select_kernels`), coded mixed radix with the FIRST
-factor fastest (the node `select.product`, layout product). The flow pipelines measure over such products: the atoms x the eigenvalue bands (the
+factor fastest (the node `grid.product`, layout product). The flow pipelines measure over such products: the atoms x the eigenvalue bands (the
 consistency per atom and band) and the atoms x the bands x the bands (the band pairs: the first factor the atom a, the second the band q at the tip, the third the band p at
 the tail; code a + A (q + Q p)). A kernel set is a selection on its line (the frequency line, the eigenvalue line), so the product lies on the product of the lines.
 

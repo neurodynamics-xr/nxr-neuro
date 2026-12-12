@@ -1,7 +1,7 @@
-// The two isoline methods (nxr/signal/surface_calculus.h, IsolineMethod) on a synthetic mesh (an icosphere, 10242 vertices): the same
+// The two isoline methods (nxr/spectral/surface/surface_calculus.h, IsolineMethod) on a synthetic mesh (an icosphere, 10242 vertices): the same
 // segments (each segment's endpoints, as a set, to rounding). Their speed is measured in bench/, not here.
 #include "nxr/geometry/surface_arrays.h"
-#include "nxr/signal/surface_calculus.h"
+#include "nxr/spectral/surface/surface_calculus.h"
 
 #include <algorithm>
 #include <array>
@@ -17,7 +17,7 @@ static int failures = 0;
 #include "synthetic_meshes.h"
 
 using Seg = std::array<double, 6>;
-static std::vector<Seg> segments(const nxr::signal::IsolineResult& r) {
+static std::vector<Seg> segments(const nxr::spectral::IsolineResult& r) {
     std::vector<Seg> s(static_cast<size_t>(r.segmentCount));
     for (int i = 0; i < r.segmentCount; ++i) {
         // endpoints ordered by their coordinates rounded to 1e-9 (a crossing shared by two segments then sorts the same way in both results)
@@ -44,8 +44,8 @@ int main() {
     Eigen::VectorXd f(m.nV());
     for (int v = 0; v < m.nV(); ++v) f(v) = m.V[3 * v + 2] + 0.3 * std::sin(7 * m.V[3 * v]) + 1e-3 * gauss(g);
     const int levels = 20;
-    const auto a = nxr::signal::isoline(s, f, levels, 0.0, 0.0, nxr::signal::IsolineMethod::PerTriangle);
-    const auto b = nxr::signal::isoline(s, f, levels, 0.0, 0.0, nxr::signal::IsolineMethod::MarchingTriangles);
+    const auto a = nxr::spectral::isoline(s, f, levels, 0.0, 0.0, nxr::spectral::IsolineMethod::PerTriangle);
+    const auto b = nxr::spectral::isoline(s, f, levels, 0.0, 0.0, nxr::spectral::IsolineMethod::MarchingTriangles);
     std::printf("  %d segments\n", a.segmentCount);
     CHECK(a.segmentCount == b.segmentCount && a.segmentCount > 1000, "the same number of segments");
     const auto sa = segments(a), sb = segments(b);

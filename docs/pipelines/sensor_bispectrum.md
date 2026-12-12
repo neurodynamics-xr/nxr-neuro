@@ -44,10 +44,10 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`signal.bispectrum`](../nodes.md) | spectra=spectra, frequency=atoms | readings=$readings, normalisation=$normalisation, space=coordinates, frequency_normalisation=$frequency_normalisation, support_floor=$support_floor | bispectrum |
-| before | [`signal.bispectrum`](../nodes.md) | spectra=spectra, frequency=atoms, package=package | readings=$readings, normalisation=$normalisation, space=surface, frequency_normalisation=$frequency_normalisation, support_floor=$support_floor | bispectrum |
-| before | [`signal.bispectrum`](../nodes.md) | spectra=spectra, frequency=atoms, package=package, scale=bands | readings=$readings, normalisation=$normalisation, space=surface, frequency_normalisation=$frequency_normalisation, support_floor=$support_floor | bispectrum |
-| before | [`signal.bispectrum`](../nodes.md) | spectra=spectra, frequency=atoms, package=package, scale=bands | readings=$readings, normalisation=$normalisation, space=band_triples, frequency_normalisation=$frequency_normalisation, support_floor=$support_floor | bispectrum |
+| before | [`spectral.bispectrum`](../nodes.md) | spectra=spectra, frequency=atoms | readings=$readings, normalisation=$normalisation, space=coordinates, frequency_normalisation=$frequency_normalisation, support_floor=$support_floor | bispectrum |
+| before | [`spectral.bispectrum`](../nodes.md) | spectra=spectra, frequency=atoms, package=package | readings=$readings, normalisation=$normalisation, space=surface, frequency_normalisation=$frequency_normalisation, support_floor=$support_floor | bispectrum |
+| before | [`spectral.bispectrum`](../nodes.md) | spectra=spectra, frequency=atoms, package=package, scale=bands | readings=$readings, normalisation=$normalisation, space=surface, frequency_normalisation=$frequency_normalisation, support_floor=$support_floor | bispectrum |
+| before | [`spectral.bispectrum`](../nodes.md) | spectra=spectra, frequency=atoms, package=package, scale=bands | readings=$readings, normalisation=$normalisation, space=band_triples, frequency_normalisation=$frequency_normalisation, support_floor=$support_floor | bispectrum |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 
@@ -63,8 +63,8 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 THE BISPECTRUM IN EIGENMODE COORDINATES (spec docs/specs/2026-11-24-bispectrum.md): the relations between frequencies that survive a sum over the run (triple products), read from the
 SAME stored chunk spectra the sensor flow pipeline serves (never the recording again).
 
-THE GRAPH. before: the stored chunk spectra (signal.chunk_spectra: each chunk's spectrum in the sensor surface's field coordinates, half-chunk overlap, bins of [0, 60) Hz) + the
-frequency atoms (the flow's, a kernel set) [+ the Hodge-Dirac package and the eigenvalue bands, on the surface] --[signal.bispectrum]--> per triple of atoms and per coordinate (or per
+THE GRAPH. before: the stored chunk spectra (spectral.chunk_spectra: each chunk's spectrum in the sensor surface's field coordinates, half-chunk overlap, bins of [0, 60) Hz) + the
+frequency atoms (the flow's, a kernel set) [+ the Hodge-Dirac package and the eigenvalue bands, on the surface] --[spectral.bispectrum]--> per triple of atoms and per coordinate (or per
 vertex, per band) B = the sum over the chunks and every pair of bins of g1 x(f1) g2 x(f2) conj(g3 x(f1 + f2)), and its normalisation's sums. Derived at read: the bicoherence, the
 biphase, the peak-trough (real part) and rise-decay (imaginary part) asymmetry.
 Readings (the method rule: each with its published reference as the default):

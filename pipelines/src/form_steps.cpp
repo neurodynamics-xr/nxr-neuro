@@ -1,11 +1,11 @@
 // nxr-pipelines — the intrinsic forms as graph nodes (docs/specs/2026-11-19-intrinsic-form-nodes.md).
 //
-// THE GRAPH. x (a complex scalar field on the surface a Hodge-Dirac package is solved on, streamed) --[signal.phase_split]--> per sample, at the vertices: the exact part's potential,
+// THE GRAPH. x (a complex scalar field on the surface a Hodge-Dirac package is solved on, streamed) --[spectral.phase_split]--> per sample, at the vertices: the exact part's potential,
 // the coexact part's stream function, the propagation (−∇ potential) and the ⋆1 energies of the 1-form, of its exact part, of its coexact part and of what the exact part leaves.
 // The 1-form is the parameter `one_form`: phase_gradient (the reference: the phase step on the intrinsic edges) or phase_current (Im(conj(z_tail) z_tip)).
 // The 1-forms live only inside the node: its ports carry vertex fields. The package's complex and its modes (the eigenvectors and the
 // 2-form parts, which the runner binds in preparation: `reads_package_forms`) are bound once. Every output is pointwise; the shares of the energy are measurements: each energy
-// reduced by `measurement.reduce` (measure sum under its name) over any partition, the shares derived at read (exact_share, coexact_share, residual_share, exact_misfit_share).
+// reduced by `selection.reduce` (measure sum under its name) over any partition, the shares derived at read (exact_share, coexact_share, residual_share, exact_misfit_share).
 #include "nxr/pipelines/form_steps.h"
 
 #include <cmath>
@@ -20,25 +20,25 @@
 
 #include "nxr/geometry/surface_arrays.h"
 #include "chunk_spectra_readers.h"
-#include "nxr/signal/kernel_gains.h"
-#include "nxr/graph/node.h"
-#include "nxr/signal/intrinsic_forms.h"
-#include "nxr/signal/mode_spectrum.h"
+#include "nxr/spectral/line/kernel_gains.h"
+#include "nxr/expression/node.h"
+#include "nxr/spectral/surface/intrinsic_forms.h"
+#include "nxr/spectral/surface/mode_spectrum.h"
 #include <tuple>
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
-namespace ng = nxr::graph;
-using nxr::graph::Json;
+namespace ng = nxr::expression;
+using nxr::expression::Json;
 
 namespace {
 
-const char* const kWho = "signal.phase_split";
+const char* const kWho = "spectral.phase_split";
 const char* const kScalarOutputs[] = {"potential", "stream", "one_form_energy", "exact_energy", "coexact_energy", "exact_misfit_energy"};
 
 struct SplitPrepared {
-  std::shared_ptr<const nxr::signal::IntrinsicComplex> complex;
-  std::shared_ptr<const nxr::signal::Modes> modes;
+  std::shared_ptr<const nxr::spectral::IntrinsicComplex> complex;
+  std::shared_ptr<const nxr::spectral::Modes> modes;
   bool phase_current = false;   // the parameter `one_form`: phase_current (else phase_gradient); stated by the definition, never defaulted
   std::string boundary;         // a fact of the method: none (a closed surface) | neumann_potential_dirichlet_stream (an open one)
   std::shared_ptr<const Eigen::SparseMatrix<double>> sharp_weights;   // the complex's sharp operator, built once (sharpOperator)
@@ -60,12 +60,12 @@ SplitPrepared bind_package(const ng::Array& H, const char* who = kWho, std::int6
   io.mollify = o.value("mollify", io.mollify);
   io.flipEps = o.value("flip_eps", io.flipEps);
   const nxr::geometry::SurfaceArrays arrays = nxr::geometry::surfaceArrays(pos.data(), static_cast<int>(V), faces.data(), static_cast<int>(faces.size() / 3), io);
-  auto c = std::make_shared<nxr::signal::IntrinsicComplex>(nxr::signal::intrinsicComplex(arrays, o.value("star1_floor", 0.0)));   // ⋆1 the pencil's (raiseStar1, the same floor)
+  auto c = std::make_shared<nxr::spectral::IntrinsicComplex>(nxr::spectral::intrinsicComplex(arrays, o.value("star1_floor", 0.0)));   // ⋆1 the pencil's (raiseStar1, the same floor)
   const std::vector<std::int64_t> shape = H.meta.at("forms2_shape").get<std::vector<std::int64_t>>();
   const auto& bin = H.meta.at("forms2").get_binary();
   if (shape.size() != 2 || shape[1] != Kall || shape[0] != c->nF || bin.size() != static_cast<std::size_t>(shape[0] * shape[1]) * sizeof(float))
     ng::refuse(me + ": the package's 2-form parts are not [" + std::to_string(c->nF) + " faces x " + std::to_string(K) + " modes] of the complex rebuilt from its surface (another triangulation)");
-  auto m = std::make_shared<nxr::signal::Modes>();
+  auto m = std::make_shared<nxr::spectral::Modes>();
   m->P.resize(V, K);
   for (std::int64_t k = 0; k < K; ++k) for (std::int64_t v = 0; v < V; ++v) m->P(v, k) = H.data[static_cast<std::size_t>(k * V + v)];
   m->X2.resize(c->nF, K);
@@ -112,7 +112,7 @@ ng::NodeSpec phase_split() {
   n.name = kWho;
   n.kind = ng::Kind::chunk;
   n.reads_package_forms = true;
-  n.inputs = {{"x", "a complex scalar field on the surface the package's modes are solved on (the glued surface of a cortex: `meeg.apply_kernel` with `glued`), streamed", false},
+  n.inputs = {{"x", "a complex scalar field on the surface the package's modes are solved on (the glued surface of a cortex: `operators.apply_kernel` with `glued`), streamed", false},
               {"package", "the Hodge-Dirac package (its eigenvectors operator); the runner binds its 2-form parts and its complex's options with it", false}};
   n.outputs = {{"potential", "the exact part's potential φ at the vertices (rad): d0 φ is the exact (curl-free) part of the 1-form", false},
                {"stream", "the coexact part's stream function at the vertices (rad)", false},
@@ -124,7 +124,7 @@ ng::NodeSpec phase_split() {
   n.parameters = {{"one_form", Json(), "the 1-form that is split (no default: the definition states it): phase_gradient (the phase step arg(x_tip conj(x_tail)) on the intrinsic edges, nxr's reference) | phase_current (Im(conj(x_tail) x_tip), the amplitude-weighted phase step: what the Hodge-Dirac edge rows act on)", "-", {"phase_gradient", "phase_current"}, false}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::follows_input,
                              "each sample on its own: the 1-form on the intrinsic edges (the phase step or the phase current), their split by inner products with the modes, the pointwise parts and energies; double, float32 result for float32 input");
-  n.matches = "compute nxr::signal::phaseGradient(complex, x) or phaseCurrent(complex, x), splitPhase, vertexEnergy (the intrinsic forms; the Hodge-Dirac modes' full forms)";
+  n.matches = "compute nxr::spectral::phaseGradient(complex, x) or phaseCurrent(complex, x), splitPhase, vertexEnergy (the intrinsic forms; the Hodge-Dirac modes' full forms)";
   n.description = "a 1-form of a complex field (its phase step, or its phase current) split by the Hodge-Dirac modes per sample into its exact and coexact parts: the exact part's potential, the coexact part's stream function, the propagation and the ⋆1 energies at the vertices "
                   "(the shares are measurements: each energy summed over a partition, the ratios derived at read)";
   n.plan = [](const ng::Types& in, const Json&) {
@@ -162,7 +162,7 @@ ng::NodeSpec phase_split() {
     if (it == c.end() || it->second.meta.value("placeholder", false)) ng::refuse(std::string(kWho) + ": package was not handed over");
     SplitPrepared s = bind_package(it->second);
     s.phase_current = form == "phase_current";
-    s.sharp_weights = std::make_shared<const Eigen::SparseMatrix<double>>(nxr::signal::sharpOperator(*s.complex));
+    s.sharp_weights = std::make_shared<const Eigen::SparseMatrix<double>>(nxr::spectral::sharpOperator(*s.complex));
     return std::any(s);
   };
   n.record = [](const std::any& prepared) {
@@ -171,7 +171,7 @@ ng::NodeSpec phase_split() {
   };
   n.chunk = [](const std::any& prepared, const ng::Blocks& in, std::int64_t keep, const ng::Place&) {
     const SplitPrepared& s = std::any_cast<const SplitPrepared&>(prepared);
-    const nxr::signal::IntrinsicComplex& c = *s.complex;
+    const nxr::spectral::IntrinsicComplex& c = *s.complex;
     const ng::Block& b = in.at("x");
     if (b.rows != c.nV) ng::refuse(std::string(kWho) + ": x has " + std::to_string(b.rows) + " rows; the package's surface has " + std::to_string(c.nV) + " vertices (a field on that surface)");
     const std::int64_t L = std::min(keep, b.left), R = std::min(keep, b.right), first = b.left - L, m = b.own() + L + R;
@@ -181,12 +181,12 @@ ng::NodeSpec phase_split() {
         const std::size_t at = static_cast<std::size_t>(r * b.width + first + t);
         X(r, t) = std::complex<double>(b.re[at], b.complex() ? b.im[at] : 0.0);
       }
-    const Eigen::MatrixXd W = s.phase_current ? nxr::signal::phaseCurrent(c, X) : nxr::signal::phaseGradient(c, X);   // the 1-form on the intrinsic edges [nE x m]: inside the node only
-    const nxr::signal::PhaseSplits split = nxr::signal::splitPhases(c, *s.modes, W, *s.sharp_weights);   // every sample at once: matrix products
+    const Eigen::MatrixXd W = s.phase_current ? nxr::spectral::phaseCurrent(c, X) : nxr::spectral::phaseGradient(c, X);   // the 1-form on the intrinsic edges [nE x m]: inside the node only
+    const nxr::spectral::PhaseSplits split = nxr::spectral::splitPhases(c, *s.modes, W, *s.sharp_weights);   // every sample at once: matrix products
     const Eigen::MatrixXd& pot = split.potential; const Eigen::MatrixXd& str = split.stream; const Eigen::MatrixXd& prop = split.propagation;
     Eigen::MatrixXd parts(c.nE, 4 * m);
     parts << W, split.exact, split.coexact, W - split.exact;
-    const Eigen::MatrixXd E = nxr::signal::vertexEnergy(c, parts);       // [V x 4m]: w, exact, coexact, w - exact
+    const Eigen::MatrixXd E = nxr::spectral::vertexEnergy(c, parts);       // [V x 4m]: w, exact, coexact, w - exact
     ng::Blocks out;
     out["potential"] = block_rows(pot, L, R);
     out["stream"] = block_rows(str, L, R);
@@ -198,23 +198,23 @@ ng::NodeSpec phase_split() {
   return n;
 }
 
-// ── operators.hodge_one_form_parts ───────────────────────────────────────────────────────────────────────────────────
-// THE MODES' 1-FORM PARTS of a stored Hodge-Dirac package, as an operator axis -> the complex's edges [nE x K]: the recipe `signal::oneFormParts` (dψ/(μ√2) exact, ⋆1⁻¹ d1ᵀ ⋆2 χ/(μ√2) coexact), run on
+// ── spectral.hodge_one_form_parts ───────────────────────────────────────────────────────────────────────────────────
+// THE MODES' 1-FORM PARTS of a stored Hodge-Dirac package, as an operator axis -> the complex's edges [nE x K]: the recipe `spectral::oneFormParts` (dψ/(μ√2) exact, ⋆1⁻¹ d1ᵀ ⋆2 χ/(μ√2) coexact), run on
 // the package's stored 0- and 2-form parts and its rebuilt complex. The eigensolve stores the same numbers (`<stem>_forms1`); this node makes them for a package solved before they were stored (the
 // definition `hodgeforms1`), without solving again. Made a block of modes at a time, written straight into the output (no [nE x K] temporary).
 ng::NodeSpec hodge_one_form_parts() {
   ng::NodeSpec n;
-  n.name = "operators.hodge_one_form_parts";
+  n.name = "spectral.hodge_one_form_parts";
   n.kind = ng::Kind::array;
   n.reads_package_forms = true;
   n.inputs = {{"package", "a Hodge-Dirac package (its eigenvectors operator); the runner binds its 2-form parts and its complex's options with it", false}};
   n.outputs = {{"forms1", "the modes' 1-form parts on the complex's edges [nE x K] (an operator from the mode axis, cell 0, to the complex, cell 1)", false}};
   n.parameters = {{"modes", Json(), "the first K modes of the package; null: all", "-", {}, true}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64, "made in double, once a run, a block of modes at a time; stored as float32 like the 2-form parts");
-  n.matches = "compute nxr::signal::oneFormParts (the eigensolve's own 1-form rows: nxr::operators::hodgeDiracModes)";
+  n.matches = "compute nxr::spectral::oneFormParts (the eigensolve's own 1-form rows: nxr::geometry::hodgeDiracModes)";
   n.description = "the 1-form parts of a Hodge-Dirac package's modes on its complex's edges: dpsi/(mu sqrt2) for an exact mode, *1^-1 d1^T *2 chi/(mu sqrt2) for a coexact one";
   n.plan = [](const ng::Types& in, const Json&) {
-    if (!in.count("package")) ng::refuse("operators.hodge_one_form_parts: package is not given");
+    if (!in.count("package")) ng::refuse("spectral.hodge_one_form_parts: package is not given");
     ng::Planned out;
     ng::PortType t;
     t.cls = ng::PortClass::operator_;
@@ -224,32 +224,32 @@ ng::NodeSpec hodge_one_form_parts() {
   };
   n.prepare = [](const ng::Types&, const ng::Arrays& c, const Json& p, ng::Shared&) {
     const auto it = c.find("package");
-    if (it == c.end() || it->second.meta.value("placeholder", false)) ng::refuse("operators.hodge_one_form_parts: package was not handed over");
+    if (it == c.end() || it->second.meta.value("placeholder", false)) ng::refuse("spectral.hodge_one_form_parts: package was not handed over");
     const std::int64_t use = p.contains("modes") && !p["modes"].is_null() ? p["modes"].get<std::int64_t>() : 0;
-    if (p.contains("modes") && !p["modes"].is_null() && use < 1) ng::refuse("operators.hodge_one_form_parts: modes is at least 1");
-    SplitPrepared s = bind_package(it->second, "operators.hodge_one_form_parts", use, false);
+    if (p.contains("modes") && !p["modes"].is_null() && use < 1) ng::refuse("spectral.hodge_one_form_parts: modes is at least 1");
+    SplitPrepared s = bind_package(it->second, "spectral.hodge_one_form_parts", use, false);
     return std::any(std::make_pair(std::move(s), it->second.meta.value("name", std::string())));
   };
   n.run = [](const std::any& prepared, const ng::Arrays&) {
     const auto& pr = std::any_cast<const std::pair<SplitPrepared, std::string>&>(prepared);
-    const nxr::signal::IntrinsicComplex& c = *pr.first.complex;
-    const nxr::signal::Modes& m = *pr.first.modes;
+    const nxr::spectral::IntrinsicComplex& c = *pr.first.complex;
+    const nxr::spectral::Modes& m = *pr.first.modes;
     const Eigen::Index K = m.mu.size(), block = 128;
     ng::Array a;
     a.rows = c.nE; a.cols = K;
     a.data.resize(static_cast<std::size_t>(a.rows * a.cols));
     for (Eigen::Index k0 = 0; k0 < K; k0 += block) {
       const Eigen::Index w = std::min(block, K - k0);
-      nxr::signal::Modes part;
+      nxr::spectral::Modes part;
       part.P = m.P.middleCols(k0, w); part.X2 = m.X2.middleCols(k0, w); part.mu = m.mu.segment(k0, w);
       part.kind.assign(m.kind.begin() + k0, m.kind.begin() + k0 + w);
-      const Eigen::MatrixXd X = nxr::signal::oneFormParts(c, part);
+      const Eigen::MatrixXd X = nxr::spectral::oneFormParts(c, part);
       for (Eigen::Index e = 0; e < c.nE; ++e) for (Eigen::Index j = 0; j < w; ++j) a.data[static_cast<std::size_t>(e * K + k0 + j)] = X(e, j);
     }
     const std::string stem = pr.second;
     a.meta["describe"] = Json{{"precision", "float32"}, {"chunks", Json::array({c.nE, 1})}, {"shards", Json::array({c.nE, std::min<std::int64_t>(K, 64)})},
                               {"from_value_type", "scalar"}, {"to_value_type", "scalar"}, {"from_cell", "0"}, {"to_cell", "1"},
-                              {"producer", Json{{"package", stem}, {"made_by", "operators.hodge_one_form_parts"}}},
+                              {"producer", Json{{"package", stem}, {"made_by", "spectral.hodge_one_form_parts"}}},
                               {"params", Json{{"forms", "1-form part of each Dirac eigenvector: d psi/(mu sqrt2) (exact), *1^-1 d1^T *2 chi/(mu sqrt2) (coexact); *1-orthogonal, sum *1 phi^2 = 1/2"}}},
                               {"description", "Hodge-Dirac modes' 1-form parts on the intrinsic edges; with " + stem + "_eigenvectors and " + stem + "_forms2 the full forms"}};
     return ng::Arrays{{"forms1", std::move(a)}};
@@ -270,4 +270,4 @@ void register_form_nodes() {
     if (!r.find(n.name)) r.add(std::move(n));
 }
 
-}  // namespace nxr::pipelines::graph
+}  // namespace nxr::pipelines::expression

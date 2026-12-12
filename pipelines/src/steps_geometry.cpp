@@ -7,7 +7,7 @@
 #include "nxr/io/finder.h"
 #include "nxr/pipelines/registry.h"
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
 using nxr::io::Json;
 using nxr::io::text;
@@ -46,7 +46,7 @@ StepSpec frames_step() {
   s.parameters = Json{{"template", nullptr}, {"template_surface", nullptr}, {"convention", "scs"}, {"side", "auto"}, {"min_projection", 0.34}, {"max_condition", 50.0}};
   s.matches = "Rheome sphereframe (canonical frames); nxr coords.py anatomical frame; compute nxr::geometry";
   s.description = "a surface's canonical frames (from its registered sphere) and its anatomical frame";
-  s.traits = nxr::graph::node_traits(nxr::graph::TimeBehaviour::pointwise, nxr::graph::Precision::float64, nxr::graph::OutputPrecision::float64, "positions in double, as stored");
+  s.traits = nxr::expression::node_traits(nxr::expression::TimeBehaviour::pointwise, nxr::expression::Precision::float64, nxr::expression::OutputPrecision::float64, "positions in double, as stored");
   s.plan = [](const Values& ins, const Json& p, const PlanContext&) {
     if (!ins.count("surface")) refuse("frames: surface is its input");
     const double mp = p.value("min_projection", 0.34);
@@ -104,4 +104,4 @@ void append_geometry_steps(std::vector<StepSpec>& r) {
   r.push_back(frames_step());
 }
 
-}  // namespace nxr::pipelines::graph
+}  // namespace nxr::pipelines::expression

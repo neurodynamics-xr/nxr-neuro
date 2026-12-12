@@ -31,20 +31,20 @@
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/operators/trivial_connection.h"
+#include "nxr/geometry/trivial_connection.h"
 #include "nxr/geometry/transport.h"
 #include "nxr/geometry/parametrization.h"
-#include "nxr/operators/factorization.h"
-#include "nxr/operators/dec.h"
-#include "nxr/operators/dirac.h"
-#include "nxr/operators/laplacians.h"
-#include "nxr/operators/eigen.h"
-#include "nxr/signal/hodge_decomposition.h"
-#include "nxr/operators/assembled.h"
-#include "nxr/synthesis/fields.h"
-#include "nxr/signal/surface_calculus.h"
-#include "nxr/operators/registry/field_registry.h"
-#include "nxr/operators/registry/operator_registry.h"
+#include "nxr/geometry/factorization.h"
+#include "nxr/geometry/dec.h"
+#include "nxr/geometry/dirac.h"
+#include "nxr/geometry/laplacians.h"
+#include "nxr/geometry/eigen.h"
+#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/geometry/assembled.h"
+#include "nxr/geometry/fields.h"
+#include "nxr/spectral/surface/surface_calculus.h"
+#include "nxr/geometry/registry/field_registry.h"
+#include "nxr/geometry/registry/operator_registry.h"
 #include "first_slice.h"
 #include "marshal.h"
 #include "mex.h"
@@ -72,8 +72,8 @@ using namespace nxr::geometry::mex;
 namespace {
 
 namespace geom = nxr::geometry;
-namespace ops = nxr::operators;
-namespace cl = nxr::operators::laplacian::connection;
+namespace ops = nxr::geometry;
+namespace cl = nxr::geometry::laplacian::connection;
 
 // Build a CancellationToken that fires when MATLAB user hits Ctrl-C.
 // Wrapped in std::function so the same nxr::core::CancellationToken type
@@ -249,7 +249,7 @@ void cmdSurfaceArrays(int /*nlhs*/, mxArray** plhs, int nrhs, const mxArray** pr
 // ── operators.assembleManifoldOperators(surface[, massVariant]) → struct ─
 
 void cmdAssembleManifoldOperators(int /*nlhs*/, mxArray** plhs, int nrhs, const mxArray** prhs) {
-    argCount("operators.assembleManifoldOperators", nrhs, 1, 2, "surface[, massVariant]");
+    argCount("geometry.assembleManifoldOperators", nrhs, 1, 2, "surface[, massVariant]");
     const geom::SurfaceArrays surface = structToSurface(prhs[1]);
     const ops::MassMatrixVariant variant = (nrhs >= 3) ? ops::parseMassMatrixVariant(getStringArg(prhs[2])) : ops::MassMatrixVariant::MixedVoronoi;
     auto o = ops::assembleManifoldOperators(surface, variant);
@@ -261,7 +261,7 @@ void cmdAssembleManifoldOperators(int /*nlhs*/, mxArray** plhs, int nrhs, const 
 // ── operators.eigen(K, M, k[, sigma[, normalize[, removeDC]]]) → struct ─
 
 void cmdEigen(int /*nlhs*/, mxArray** plhs, int nrhs, const mxArray** prhs) {
-    argCount("operators.eigen", nrhs, 3, 6, "K, M, k[, sigma[, normalize[, removeDC]]]  (sigma = [] for the shift ladder)");
+    argCount("geometry.eigen", nrhs, 3, 6, "K, M, k[, sigma[, normalize[, removeDC]]]  (sigma = [] for the shift ladder)");
     auto K = mxToEigenSparse(prhs[1]);
     auto M = mxToEigenSparse(prhs[2]);
     int k = getIntArg(prhs[3]);
@@ -277,7 +277,7 @@ void cmdEigen(int /*nlhs*/, mxArray** plhs, int nrhs, const mxArray** prhs) {
 // ── operators.normalize(U, M) → U ────────────────────────────
 
 void cmdNormalize(int /*nlhs*/, mxArray** plhs, int nrhs, const mxArray** prhs) {
-    argCount("operators.normalize", nrhs, 2, 2, "U, M");
+    argCount("geometry.normalize", nrhs, 2, 2, "U, M");
     auto U = mxToEigenMatrix(prhs[1]);
     auto M = mxToEigenSparse(prhs[2]);
     plhs[0] = eigenMatrixToMx(ops::normalize(U, M));
@@ -286,7 +286,7 @@ void cmdNormalize(int /*nlhs*/, mxArray** plhs, int nrhs, const mxArray** prhs) 
 // ── operators.removeDC(eigStruct) → eigStruct ────────────────
 
 void cmdRemoveDC(int /*nlhs*/, mxArray** plhs, int nrhs, const mxArray** prhs) {
-    argCount("operators.removeDC", nrhs, 1, 1, "eig");
+    argCount("geometry.removeDC", nrhs, 1, 1, "eig");
     auto eig = mxToEigenResult(prhs[1]);
     plhs[0] = eigenResultToStruct(ops::removeDC(eig));
 }
@@ -442,12 +442,12 @@ void cmdSmoothVertex(int /*nlhs*/, mxArray** plhs, int nrhs, const mxArray** prh
 // ── operators: assembly ──────────────────────────────────────
 
 void cmdAssembleDECOperators(int /*nlhs*/, mxArray** plhs, int nrhs, const mxArray** prhs) {
-    argCount("operators.assembleDECOperators", nrhs, 1, 1, "surface");
+    argCount("geometry.assembleDECOperators", nrhs, 1, 1, "surface");
     plhs[0] = decOperatorsToStruct(ops::assembleDECOperators(structToSurface(prhs[1])));
 }
 
 void cmdAssembleConnectionLaplacian(int /*nlhs*/, mxArray** plhs, int nrhs, const mxArray** prhs) {
-    argCount("operators.assembleConnectionLaplacian", nrhs, 1, 2, "surface[, opts]  (opts: domain, nSym, regularization, format)");
+    argCount("geometry.assembleConnectionLaplacian", nrhs, 1, 2, "surface[, opts]  (opts: domain, nSym, regularization, format)");
     const geom::SurfaceArrays surface = structToSurface(prhs[1]);
     cl::ConnectionLaplacianOptions o;   // value-init → vertex / nSym=1 / 1e-8 / Real2N
     o = connectionOptions((nrhs >= 3) ? prhs[2] : nullptr, true, o);
@@ -457,13 +457,13 @@ void cmdAssembleConnectionLaplacian(int /*nlhs*/, mxArray** plhs, int nrhs, cons
 // operators.assembleTrivialConnectionLaplacian(surface, singVerts, singValues[, opts]): the singularity indices sum to the Euler characteristic.
 // Complex format by default (the primary MATLAB consumer calls eigs on K_complex).
 void cmdAssembleTrivialConnectionLaplacian(int /*nlhs*/, mxArray** plhs, int nrhs, const mxArray** prhs) {
-    argCount("operators.assembleTrivialConnectionLaplacian", nrhs, 3, 4,
+    argCount("geometry.assembleTrivialConnectionLaplacian", nrhs, 3, 4,
              "surface, singVerts, singValues[, opts]\n"
              "  singVerts : 1-based vertex indices of singularities\n"
              "  singValues: corresponding singularity indices (sum must equal Euler characteristic)\n"
              "  opts      : optional struct with fields nSym (default 1), regularization (default 1e-8), format ('complex'|'real2N')");
     const geom::SurfaceArrays surface = structToSurface(prhs[1]);
-    const std::map<int, double> sing = vertexValueMap(prhs[2], prhs[3], "operators.assembleTrivialConnectionLaplacian");
+    const std::map<int, double> sing = vertexValueMap(prhs[2], prhs[3], "geometry.assembleTrivialConnectionLaplacian");
     cl::ConnectionLaplacianOptions o;
     o.domain = cl::ConnectionDomain::Vertex;
     o.format = cl::ConnectionLaplacianFormat::Complex;
@@ -527,67 +527,67 @@ void cmdTracePath(int /*nlhs*/, mxArray** plhs, int nrhs, const mxArray** prhs) 
 
 // operators.poisson(K, M, sourceVerts, sourceValues): the Laplacian's factor is made inside, from K.
 void cmdPoisson(int /*nlhs*/, mxArray** plhs, int nrhs, const mxArray** prhs) {
-    argCount("operators.poisson", nrhs, 4, 4, "K, M, sourceVerts, sourceValues");
+    argCount("geometry.poisson", nrhs, 4, 4, "K, M, sourceVerts, sourceValues");
     auto K = mxToEigenSparse(prhs[1]);
     auto M = mxToEigenSparse(prhs[2]);
-    const std::map<int, double> density = vertexValueMap(prhs[3], prhs[4], "operators.poisson");
+    const std::map<int, double> density = vertexValueMap(prhs[3], prhs[4], "geometry.poisson");
     const std::unique_ptr<ops::CholeskyFactor> factor = ops::laplacianFactor(K);
     plhs[0] = eigenVectorToMx(ops::poisson(K, M, *factor, density));
 }
 
 // signal.hodge(surface, omega): omega is a 1-form on the OPERATOR (intrinsic triangulation) mesh's edges; the DEC and the two factorizations are made inside.
 void cmdHodge(int /*nlhs*/, mxArray** plhs, int nrhs, const mxArray** prhs) {
-    argCount("signal.hodge", nrhs, 2, 2, "surface, omega");
+    argCount("spectral.hodge", nrhs, 2, 2, "surface, omega");
     const geom::SurfaceArrays surface = structToSurface(prhs[1]);
     Eigen::VectorXd omega = mxToEigenVector(prhs[2]);
     const ops::DECOperators dec = ops::assembleDECOperators(surface);
     const std::unique_ptr<ops::CholeskyFactor> exact = ops::exactFormFactor(dec);
     const std::unique_ptr<ops::SquareSolver> coexact = ops::coexactFormSolver(dec);
-    plhs[0] = hodgeResultToStruct(nxr::signal::hodge(surface, dec, *exact, *coexact, omega));
+    plhs[0] = hodgeResultToStruct(nxr::spectral::hodge(surface, dec, *exact, *coexact, omega));
 }
 
 void cmdIsoline(int /*nlhs*/, mxArray** plhs, int nrhs, const mxArray** prhs) {
-    argCount("signal.isoline", nrhs, 2, 5, "surface, scalarField[, numLevels[, minVal[, maxVal]]]");
+    argCount("spectral.isoline", nrhs, 2, 5, "surface, scalarField[, numLevels[, minVal[, maxVal]]]");
     const geom::SurfaceArrays surface = structToSurface(prhs[1]);
     Eigen::VectorXd field = mxToEigenVector(prhs[2]);
     int    numLevels = (nrhs >= 4) ? getIntArg(prhs[3])    : 20;
     double minV      = (nrhs >= 5) ? getDoubleArg(prhs[4]) : 0.0;
     double maxV      = (nrhs >= 6) ? getDoubleArg(prhs[5]) : 0.0;
-    auto r = nxr::signal::isoline(surface, field, numLevels, minV, maxV);
+    auto r = nxr::spectral::isoline(surface, field, numLevels, minV, maxV);
     plhs[0] = positionsSegmentsToStruct(r.positions, r.segmentCount);
 }
 
 // operators.trivial(surface, singVerts, singValues): a smooth direction field with the prescribed singularities (trivial connections).
 void cmdTrivial(int /*nlhs*/, mxArray** plhs, int nrhs, const mxArray** prhs) {
-    argCount("operators.trivial", nrhs, 3, 3, "surface, singVerts, singValues");
+    argCount("geometry.trivial", nrhs, 3, 3, "surface, singVerts, singValues");
     const geom::SurfaceArrays surface = structToSurface(prhs[1]);
-    const std::map<int, double> sing = vertexValueMap(prhs[2], prhs[3], "operators.trivial");
+    const std::map<int, double> sing = vertexValueMap(prhs[2], prhs[3], "geometry.trivial");
     const ops::DECOperators dec = ops::assembleDECOperators(surface);
     const std::unique_ptr<ops::CholeskyFactor> exact = ops::exactFormFactor(dec);
     plhs[0] = directionFieldResultToStruct(ops::connection::trivial(surface, dec, *exact, sing));
 }
 
 void cmdStreamline(int /*nlhs*/, mxArray** plhs, int nrhs, const mxArray** prhs) {
-    argCount("signal.streamline", nrhs, 2, 5, "surface, faceField[, numSeeds[, stepCoef[, maxSteps]]]");
+    argCount("spectral.streamline", nrhs, 2, 5, "surface, faceField[, numSeeds[, stepCoef[, maxSteps]]]");
     const geom::SurfaceArrays surface = structToSurface(prhs[1]);
     Eigen::MatrixXd faceField = mxToEigenMatrix(prhs[2]);   // [nF, 3]
     int    numSeeds = (nrhs >= 4) ? getIntArg(prhs[3])    : 15;
     double stepCoef = (nrhs >= 5) ? getDoubleArg(prhs[4]) : 0.15;
     int    maxSteps = (nrhs >= 6) ? getIntArg(prhs[5])    : 1000;
-    auto r = nxr::signal::streamline(surface, faceField, numSeeds, stepCoef, maxSteps);
+    auto r = nxr::spectral::streamline(surface, faceField, numSeeds, stepCoef, maxSteps);
     plhs[0] = positionsSegmentsToStruct(r.positions, r.segmentCount);
 }
 
 // signal.whitney(surface, oneForm): a 1-form on the OPERATOR (intrinsic triangulation) mesh's edges to face vectors.
 void cmdWhitney(int /*nlhs*/, mxArray** plhs, int nrhs, const mxArray** prhs) {
-    argCount("signal.whitney", nrhs, 2, 2, "surface, oneForm");
+    argCount("spectral.whitney", nrhs, 2, 2, "surface, oneForm");
     const geom::SurfaceArrays surface = structToSurface(prhs[1]);
     Eigen::VectorXd oneForm = mxToEigenVector(prhs[2]);
-    plhs[0] = eigenMatrixToMx(nxr::signal::whitney(surface, ops::assembleDECOperators(surface), oneForm));
+    plhs[0] = eigenMatrixToMx(nxr::spectral::whitney(surface, ops::assembleDECOperators(surface), oneForm));
 }
 
 void cmdGradient(int /*nlhs*/, mxArray** plhs, int nrhs, const mxArray** prhs) {
-    argCount("operators.gradient", nrhs, 2, 2, "surface, scalarField");
+    argCount("geometry.gradient", nrhs, 2, 2, "surface, scalarField");
     const geom::SurfaceArrays surface = structToSurface(prhs[1]);
     plhs[0] = eigenMatrixToMx(ops::gradient(surface, mxToEigenVector(prhs[2])));
 }
@@ -596,56 +596,56 @@ void cmdGradient(int /*nlhs*/, mxArray** plhs, int nrhs, const mxArray** prhs) {
 
 // synthesis.delta(nV, sourceVerts, sourceValues) → [nV x 1]: zero except at the sources.
 void cmdDelta(int /*nlhs*/, mxArray** plhs, int nrhs, const mxArray** prhs) {
-    argCount("synthesis.delta", nrhs, 3, 3, "nV, sourceVerts, sourceValues");
-    plhs[0] = eigenVectorToMx(nxr::synthesis::delta(getIntArg(prhs[1]), vertexValueMap(prhs[2], prhs[3], "synthesis.delta")));
+    argCount("geometry.delta", nrhs, 3, 3, "nV, sourceVerts, sourceValues");
+    plhs[0] = eigenVectorToMx(nxr::geometry::delta(getIntArg(prhs[1]), vertexValueMap(prhs[2], prhs[3], "geometry.delta")));
 }
 
 // synthesis.heatDiffusion(M, eig, u0, timesteps[, alpha]) → [T x nV]
 void cmdHeatDiffusion(int /*nlhs*/, mxArray** plhs, int nrhs, const mxArray** prhs) {
-    argCount("synthesis.heatDiffusion", nrhs, 4, 5, "M, eig, u0, timesteps[, alpha]");
+    argCount("geometry.heatDiffusion", nrhs, 4, 5, "M, eig, u0, timesteps[, alpha]");
     auto M = mxToEigenSparse(prhs[1]);
     auto eig = mxToEigenResult(prhs[2]);
     Eigen::VectorXd u0 = mxToEigenVector(prhs[3]);
     Eigen::VectorXd ts = mxToEigenVector(prhs[4]);
     double alpha = (nrhs >= 6) ? getDoubleArg(prhs[5]) : 1.0;
     std::vector<double> timesteps(ts.data(), ts.data() + ts.size());
-    plhs[0] = eigenMatrixXfToMx(nxr::synthesis::heatDiffusion(M, eig, u0, timesteps, alpha));
+    plhs[0] = eigenMatrixXfToMx(nxr::geometry::heatDiffusion(M, eig, u0, timesteps, alpha));
 }
 
 // synthesis.dampedWave(eig, modeIndices, amplitudes, dampings, phases, timesteps) → [T x nV]
 void cmdDampedWave(int /*nlhs*/, mxArray** plhs, int nrhs, const mxArray** prhs) {
-    argCount("synthesis.dampedWave", nrhs, 6, 6, "eig, modeIndices, amplitudes, dampings, phases, timesteps");
+    argCount("geometry.dampedWave", nrhs, 6, 6, "eig, modeIndices, amplitudes, dampings, phases, timesteps");
     auto eig = mxToEigenResult(prhs[1]);
     auto modeIdx = mxToVertexIndices(prhs[2]);   // 1-based → 0-based mode columns
     auto toVec = [](const mxArray* a) {
         auto v = mxToEigenVector(a);
         return std::vector<double>(v.data(), v.data() + v.size());
     };
-    plhs[0] = eigenMatrixXfToMx(nxr::synthesis::dampedWave(eig, modeIdx, toVec(prhs[3]), toVec(prhs[4]), toVec(prhs[5]), toVec(prhs[6])));
+    plhs[0] = eigenMatrixXfToMx(nxr::geometry::dampedWave(eig, modeIdx, toVec(prhs[3]), toVec(prhs[4]), toVec(prhs[5]), toVec(prhs[6])));
 }
 
 // synthesis.randomDecomposed1Form(surface, alphaStr, betaStr, gammaStr[, seed]) → a 1-form on the OPERATOR (intrinsic triangulation) mesh's edges
 void cmdRandomDecomposed1Form(int /*nlhs*/, mxArray** plhs, int nrhs, const mxArray** prhs) {
-    argCount("synthesis.randomDecomposed1Form", nrhs, 4, 5, "surface, alphaStr, betaStr, gammaStr[, seed]");
+    argCount("geometry.randomDecomposed1Form", nrhs, 4, 5, "surface, alphaStr, betaStr, gammaStr[, seed]");
     const geom::SurfaceArrays surface = structToSurface(prhs[1]);
     const ops::DECOperators dec = ops::assembleDECOperators(surface);
     double aS = getDoubleArg(prhs[2]);
     double bS = getDoubleArg(prhs[3]);
     double gS = getDoubleArg(prhs[4]);
     unsigned int seed = (nrhs >= 6) ? static_cast<unsigned int>(getIntArg(prhs[5])) : 42u;
-    plhs[0] = eigenVectorToMx(nxr::synthesis::randomDecomposed1Form(
+    plhs[0] = eigenVectorToMx(nxr::geometry::randomDecomposed1Form(
         dec, surface.nV(), static_cast<int>(dec.d0.rows()), surface.nF(), aS, bS, gS, seed));
 }
 
 // ── Covariant differential: frameTransport / liftToWorld / liftToFrame ──
 //
-// Thin wrappers around nxr::operators::differential::* that handle 1-based
+// Thin wrappers around nxr::geometry::differential::* that handle 1-based
 // MATLAB index conversion and [nV×3] matrix marshalling via the existing
 // mxToEigenMatrix / eigenMatrixToMx helpers from marshal.h.
 
 // nxr_compute('operators.frameTransport', surface, i, j) -> [3×3]   (i,j are 1-based)
 void cmdFrameTransport(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
-    argCount("operators.frameTransport", nrhs, 3, 3, "surface, i, j");
+    argCount("geometry.frameTransport", nrhs, 3, 3, "surface, i, j");
     const geom::SurfaceArrays surface = structToSurface(prhs[1]);
     int i = static_cast<int>(mxGetScalar(prhs[2])) - 1;   // 1-based -> 0-based
     int j = static_cast<int>(mxGetScalar(prhs[3])) - 1;
@@ -654,14 +654,14 @@ void cmdFrameTransport(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
 
 // nxr_compute('operators.liftToWorld', surface, Lloc[nV×3]) -> [nV×3]
 void cmdLiftToWorld(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
-    argCount("operators.liftToWorld", nrhs, 2, 2, "surface, field[nV x 3]");
+    argCount("geometry.liftToWorld", nrhs, 2, 2, "surface, field[nV x 3]");
     const geom::SurfaceArrays surface = structToSurface(prhs[1]);
     plhs[0] = eigenMatrixToMx(ops::differential::liftToWorld(surface, mxToEigenMatrix(prhs[2])));
 }
 
 // nxr_compute('operators.liftToFrame', surface, Lworld[nV×3]) -> [nV×3]
 void cmdLiftToFrame(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
-    argCount("operators.liftToFrame", nrhs, 2, 2, "surface, field[nV x 3]");
+    argCount("geometry.liftToFrame", nrhs, 2, 2, "surface, field[nV x 3]");
     const geom::SurfaceArrays surface = structToSurface(prhs[1]);
     plhs[0] = eigenMatrixToMx(ops::differential::liftToFrame(surface, mxToEigenMatrix(prhs[2])));
 }
@@ -685,7 +685,7 @@ void cmdVersion(int /*nlhs*/, mxArray** plhs,
 // when no cross-link is present.
 
 void cmdOperatorById(int /*nlhs*/, mxArray** plhs, int nrhs, const mxArray** prhs) {
-    using namespace nxr::operators::registry;
+    using namespace nxr::geometry::registry;
     if (nrhs < 2 || !mxIsChar(prhs[1]))
         throw nxr::core::Error(nxr::core::ErrorCode::InvalidInput,
             "operatorById requires an id string.");
@@ -743,7 +743,7 @@ void cmdOperatorById(int /*nlhs*/, mxArray** plhs, int nrhs, const mxArray** prh
 // Returns nxr:invalidInput on unknown id.
 
 void cmdFieldById(int /*nlhs*/, mxArray** plhs, int nrhs, const mxArray** prhs) {
-    using namespace nxr::operators::registry;
+    using namespace nxr::geometry::registry;
     if (nrhs < 2 || !mxIsChar(prhs[1]))
         throw nxr::core::Error(nxr::core::ErrorCode::InvalidInput,
             "fieldById requires an id string.");
@@ -805,11 +805,11 @@ void mexFunction(int nlhs, mxArray** plhs, int nrhs, const mxArray** prhs) {
         if (nxr::mex::refusedCommand(cmd, refusal)) throw nxr::mex::SliceFailure{"nxr:renamed", refusal};
 
         if      (cmd == "geometry.surfaceArrays")                      cmdSurfaceArrays(nlhs, plhs, nrhs, prhs);
-        else if (cmd == "operators.assembleManifoldOperators")         cmdAssembleManifoldOperators(nlhs, plhs, nrhs, prhs);
-        else if (cmd == "operators.eigen")                             cmdEigen(nlhs, plhs, nrhs, prhs);
-        else if (cmd == "operators.normalize")                         cmdNormalize(nlhs, plhs, nrhs, prhs);
+        else if (cmd == "geometry.assembleManifoldOperators")         cmdAssembleManifoldOperators(nlhs, plhs, nrhs, prhs);
+        else if (cmd == "geometry.eigen")                             cmdEigen(nlhs, plhs, nrhs, prhs);
+        else if (cmd == "geometry.normalize")                         cmdNormalize(nlhs, plhs, nrhs, prhs);
         else if (cmd == "geometry.fixDelaunay")                        cmdFixDelaunay(nlhs, plhs, nrhs, prhs);
-        else if (cmd == "operators.removeDC")                          cmdRemoveDC(nlhs, plhs, nrhs, prhs);
+        else if (cmd == "geometry.removeDC")                          cmdRemoveDC(nlhs, plhs, nrhs, prhs);
         else if (cmd == "geometry.parallel")                           cmdParallel(nlhs, plhs, nrhs, prhs);
         else if (cmd == "geometry.extendScalar")                       cmdExtendScalar(nlhs, plhs, nrhs, prhs);
         else if (cmd == "geometry.logMap")                             cmdLogMap(nlhs, plhs, nrhs, prhs);
@@ -817,33 +817,33 @@ void mexFunction(int nlhs, mxArray** plhs, int nrhs, const mxArray** prhs) {
         else if (cmd == "geometry.signedHeat")                         cmdSignedHeat(nlhs, plhs, nrhs, prhs);
         else if (cmd == "geometry.smoothFace")                         cmdSmoothFace(nlhs, plhs, nrhs, prhs);
         else if (cmd == "geometry.smoothVertex")                       cmdSmoothVertex(nlhs, plhs, nrhs, prhs);
-        else if (cmd == "operators.assembleDECOperators")              cmdAssembleDECOperators(nlhs, plhs, nrhs, prhs);
-        else if (cmd == "operators.assembleConnectionLaplacian")       cmdAssembleConnectionLaplacian(nlhs, plhs, nrhs, prhs);
-        else if (cmd == "operators.assembleTrivialConnectionLaplacian") cmdAssembleTrivialConnectionLaplacian(nlhs, plhs, nrhs, prhs);
+        else if (cmd == "geometry.assembleDECOperators")              cmdAssembleDECOperators(nlhs, plhs, nrhs, prhs);
+        else if (cmd == "geometry.assembleConnectionLaplacian")       cmdAssembleConnectionLaplacian(nlhs, plhs, nrhs, prhs);
+        else if (cmd == "geometry.assembleTrivialConnectionLaplacian") cmdAssembleTrivialConnectionLaplacian(nlhs, plhs, nrhs, prhs);
         else if (cmd == "geometry.frames")                             cmdFrames(nlhs, plhs, nrhs, prhs);
         else if (cmd == "geometry.vertexFrames")                       cmdVertexFrames(nlhs, plhs, nrhs, prhs);
         else if (cmd == "geometry.normals")                            cmdNormals(nlhs, plhs, nrhs, prhs);
-        else if (cmd == "operators.poisson")                           cmdPoisson(nlhs, plhs, nrhs, prhs);
+        else if (cmd == "geometry.poisson")                           cmdPoisson(nlhs, plhs, nrhs, prhs);
         else if (cmd == "geometry.heat")                               cmdHeat(nlhs, plhs, nrhs, prhs);
         else if (cmd == "geometry.tracePath")                          cmdTracePath(nlhs, plhs, nrhs, prhs);
-        else if (cmd == "signal.hodge")                                cmdHodge(nlhs, plhs, nrhs, prhs);
+        else if (cmd == "spectral.hodge")                                cmdHodge(nlhs, plhs, nrhs, prhs);
         else if (cmd == "geometry.curvatures")                         cmdCurvatures(nlhs, plhs, nrhs, prhs);
         else if (cmd == "geometry.bff")                                cmdBff(nlhs, plhs, nrhs, prhs);
-        else if (cmd == "signal.isoline")                              cmdIsoline(nlhs, plhs, nrhs, prhs);
-        else if (cmd == "operators.trivial")                           cmdTrivial(nlhs, plhs, nrhs, prhs);
-        else if (cmd == "signal.streamline")                           cmdStreamline(nlhs, plhs, nrhs, prhs);
-        else if (cmd == "signal.whitney")                              cmdWhitney(nlhs, plhs, nrhs, prhs);
-        else if (cmd == "operators.gradient")                          cmdGradient(nlhs, plhs, nrhs, prhs);
-        else if (cmd == "synthesis.delta")                             cmdDelta(nlhs, plhs, nrhs, prhs);
-        else if (cmd == "synthesis.heatDiffusion")                     cmdHeatDiffusion(nlhs, plhs, nrhs, prhs);
-        else if (cmd == "synthesis.dampedWave")                        cmdDampedWave(nlhs, plhs, nrhs, prhs);
-        else if (cmd == "synthesis.randomDecomposed1Form")             cmdRandomDecomposed1Form(nlhs, plhs, nrhs, prhs);
-        else if (cmd == "operators.frameTransport")                    cmdFrameTransport(nlhs, plhs, nrhs, prhs);
-        else if (cmd == "operators.liftToWorld")                       cmdLiftToWorld(nlhs, plhs, nrhs, prhs);
-        else if (cmd == "operators.liftToFrame")                       cmdLiftToFrame(nlhs, plhs, nrhs, prhs);
+        else if (cmd == "spectral.isoline")                              cmdIsoline(nlhs, plhs, nrhs, prhs);
+        else if (cmd == "geometry.trivial")                           cmdTrivial(nlhs, plhs, nrhs, prhs);
+        else if (cmd == "spectral.streamline")                           cmdStreamline(nlhs, plhs, nrhs, prhs);
+        else if (cmd == "spectral.whitney")                              cmdWhitney(nlhs, plhs, nrhs, prhs);
+        else if (cmd == "geometry.gradient")                          cmdGradient(nlhs, plhs, nrhs, prhs);
+        else if (cmd == "geometry.delta")                             cmdDelta(nlhs, plhs, nrhs, prhs);
+        else if (cmd == "geometry.heatDiffusion")                     cmdHeatDiffusion(nlhs, plhs, nrhs, prhs);
+        else if (cmd == "geometry.dampedWave")                        cmdDampedWave(nlhs, plhs, nrhs, prhs);
+        else if (cmd == "geometry.randomDecomposed1Form")             cmdRandomDecomposed1Form(nlhs, plhs, nrhs, prhs);
+        else if (cmd == "geometry.frameTransport")                    cmdFrameTransport(nlhs, plhs, nrhs, prhs);
+        else if (cmd == "geometry.liftToWorld")                       cmdLiftToWorld(nlhs, plhs, nrhs, prhs);
+        else if (cmd == "geometry.liftToFrame")                       cmdLiftToFrame(nlhs, plhs, nrhs, prhs);
         else if (cmd == "version")                                     cmdVersion(nlhs, plhs, nrhs, prhs);
-        else if (cmd == "operators.operatorById")                      cmdOperatorById(nlhs, plhs, nrhs, prhs);
-        else if (cmd == "operators.fieldById")                         cmdFieldById(nlhs, plhs, nrhs, prhs);
+        else if (cmd == "geometry.operatorById")                      cmdOperatorById(nlhs, plhs, nrhs, prhs);
+        else if (cmd == "geometry.fieldById")                         cmdFieldById(nlhs, plhs, nrhs, prhs);
         else {
             mexErrMsgIdAndTxt("nxr:unknownCommand",
                 "Unknown command: \"%s\". Available: geometry.surfaceArrays (the surface as data, passed to every surface command), "

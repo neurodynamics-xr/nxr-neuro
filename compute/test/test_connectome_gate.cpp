@@ -4,10 +4,10 @@
 #include <iostream>
 
 #include "connectome_helpers.h"
-#include "nxr/meeg/connectome.h"
+#include "nxr/geometry/connectome.h"
 #include "nxr/geometry/surface_maps.h"
 
-using namespace nxr::meeg;
+using namespace nxr::geometry;
 
 int main() {
   std::vector<double> vertexPositions; std::vector<int32_t> triangles;

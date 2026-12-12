@@ -3,7 +3,7 @@ import pytest
 
 import nxr_neuro as nn
 
-pca = nn.compute.stats
+pca = nn.compute.statistics
 
 
 def reference(X, unit=False):

@@ -260,7 +260,7 @@ int main() {
     CHECK(rel(c.covariance, S / static_cast<double>(T - nbk)) < 1e-10);
   }
   // another divisor is another result under the same name: refused, then replaced with the old array moved aside
-  nb.covariance.divisor = nxr::stats::CovarianceDivisor::Samples;
+  nb.covariance.divisor = nxr::statistics::CovarianceDivisor::Samples;
   CHECK_EQ(code_of([&] { noisecov_compute(ds, sub, nb); }), std::string(code::already_exists));
   nb.replace = true;
   const NoiseCovResult c2 = noisecov_compute(ds, sub, nb);
@@ -294,7 +294,7 @@ int main() {
     for (int i = 0; i < m; ++i) if (ty[static_cast<std::size_t>(i)] == "EEG") eeg.push_back(i);
     for (int p : eeg) for (int q : eeg) A(p, q) -= 1.0 / static_cast<double>(eeg.size());
     const MatrixXd Cc = A * a.covariance * A.transpose();
-    const nxr::meeg::Kernel ref = nxr::meeg::unconstrainedKernel(A * G, Cc, ty);
+    const nxr::instrument::Kernel ref = nxr::instrument::unconstrainedKernel(A * G, Cc, ty);
     std::vector<std::int64_t> sh;
     const auto kf = read_typed<float>((sub.folder() / ("MN")), &sh);
     CHECK(sh.size() == 2 && sh[0] == 3 * nv && sh[1] == m);
@@ -306,11 +306,11 @@ int main() {
     {   // THE SNR SETS THE REGULARISATION as the maths says: twice the SNR is four times the weight on the data (lambda = snr^2 / mean eigenvalue), the library's kernel at that SNR is the stored one, and the
         // kernel passes more of the data through (a larger norm: less regularised)
       InverseComputeOptions hi = io;
-      hi.name = "MN_snr"; hi.snr = 2.0 * nxr::meeg::KernelOptions().snr;
+      hi.name = "MN_snr"; hi.snr = 2.0 * nxr::instrument::KernelOptions().snr;
       const InverseComputeResult k3 = inverse_compute(ds, sub, hi);
-      nxr::meeg::KernelOptions ko;
+      nxr::instrument::KernelOptions ko;
       ko.snr = *hi.snr;
-      const nxr::meeg::Kernel ref3 = nxr::meeg::unconstrainedKernel(A * G, Cc, ty, ko);
+      const nxr::instrument::Kernel ref3 = nxr::instrument::unconstrainedKernel(A * G, Cc, ty, ko);
       std::vector<std::int64_t> sh3;
       const auto kf3 = read_typed<float>((sub.folder() / ("MN_snr")), &sh3);
       MatrixXd K3(sh3[0], sh3[1]);
@@ -399,7 +399,7 @@ int main() {
     std::vector<int> eeg;
     for (int i = 0; i < m; ++i) if (ty[static_cast<std::size_t>(i)] == "EEG") eeg.push_back(i);
     for (int x : eeg) for (int y : eeg) A(x, y) -= 1.0 / static_cast<double>(eeg.size());
-    const nxr::meeg::Kernel ref = nxr::meeg::unconstrainedKernel(A * G, A * Pg * cn.covariance * Pg.transpose() * A.transpose(), ty);
+    const nxr::instrument::Kernel ref = nxr::instrument::unconstrainedKernel(A * G, A * Pg * cn.covariance * Pg.transpose() * A.transpose(), ty);
     auto kernel = [&](const std::string& cov, const std::string& name) {
       InverseComputeOptions o;
       o.noise_cov = cov;

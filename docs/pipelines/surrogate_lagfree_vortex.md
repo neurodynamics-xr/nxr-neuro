@@ -76,13 +76,13 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`synthesis.lagfree_mixing`](../nodes.md) | cross_spectrum=cross_spectrum |  | mixing |
-| chunks over `recording` | [`synthesis.lagfree`](../nodes.md) | x=recording, psd=psd, psd_channel_mean=psd_channel_mean, cross_spectrum=cross_spectrum, power_series=power_series | band=$band, shape=$shape, taps_half=$taps_half, seed=$seed | y |
-| chunks over `recording` | [`signal.analytic_frames`](../nodes.md) | x=y, tiling=grid, within=bursts | band=$band, shape=$shape, frames_per_cycle=$frames_per_cycle, frames_per_tile=$frames_per_tile, origin=$origin | z_frames |
-| chunks over `recording` | [`meeg.apply_kernel`](../nodes.md) | x=z_frames, kernel=kernel, tiles=tiles, glued=glued, pre_operator=mixing | spatial_scale=$spatial_scale, transform=$transform, modes=$modes, order=$order, tolerance=$tolerance, spatial_shape=$spatial_shape, form=curl_tan | curl_frames |
-| chunks over `recording` | [`select.events.cores`](../nodes.md) | x=curl_frames, threshold=threshold, exclude=bad | percentile=$percentile, block_frames=$block_frames, bad_segments=$bad_segments | cores, frame, sense, centre_vertex, centre, area, peak |
-| after | [`select.events.tracks`](../nodes.md) | events=cores, frame=frame, sense=sense, centre=centre | link_mm=$link_mm, min_frames=$min_frames | tracks, track_first_frame, track_last_frame, track_n_frames, track_path_length, track_displacement, track_sense, core_track |
-| after | [`select.tile_crossings`](../nodes.md) | events=cores, frame=frame, sense=sense, centre=centre, track=core_track, tiles=tiles, onset=onset, within=within, offset=offset | spatial_scale=$spatial_scale, stages=$stages, as=statistic | null_crossings |
+| before | [`statistics.lagfree_mixing`](../nodes.md) | cross_spectrum=cross_spectrum |  | mixing |
+| chunks over `recording` | [`statistics.lagfree`](../nodes.md) | x=recording, psd=psd, psd_channel_mean=psd_channel_mean, cross_spectrum=cross_spectrum, power_series=power_series | band=$band, shape=$shape, taps_half=$taps_half, seed=$seed | y |
+| chunks over `recording` | [`spectral.analytic_frames`](../nodes.md) | x=y, tiling=grid, within=bursts | band=$band, shape=$shape, frames_per_cycle=$frames_per_cycle, frames_per_tile=$frames_per_tile, origin=$origin | z_frames |
+| chunks over `recording` | [`operators.apply_kernel`](../nodes.md) | x=z_frames, kernel=kernel, tiles=tiles, glued=glued, pre_operator=mixing | spatial_scale=$spatial_scale, transform=$transform, modes=$modes, order=$order, tolerance=$tolerance, spatial_shape=$spatial_shape, form=curl_tan | curl_frames |
+| chunks over `recording` | [`selection.events.cores`](../nodes.md) | x=curl_frames, threshold=threshold, exclude=bad | percentile=$percentile, block_frames=$block_frames, bad_segments=$bad_segments | cores, frame, sense, centre_vertex, centre, area, peak |
+| after | [`selection.events.tracks`](../nodes.md) | events=cores, frame=frame, sense=sense, centre=centre | link_mm=$link_mm, min_frames=$min_frames | tracks, track_first_frame, track_last_frame, track_n_frames, track_path_length, track_displacement, track_sense, core_track |
+| after | [`selection.tile_crossings`](../nodes.md) | events=cores, frame=frame, sense=sense, centre=centre, track=core_track, tiles=tiles, onset=onset, within=within, offset=offset | spatial_scale=$spatial_scale, stages=$stages, as=statistic | null_crossings |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 
@@ -98,7 +98,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 ONE DRAW OF THE LAG-FREE SURROGATE of the vortex chain (spec docs/specs/2026-11-17-surrogates.md): the SAME graph as `vortex_cores`, run on a lag-free surrogate of the recording in place of the
 recording: Gaussian noise with the data's own spectrum (the stored Welch PSD), scaled to the data's band envelope (`run measure --set surrogate_lagfree_envelope`), mixed by the square root of the band's real cross-spectrum
 (the zero-lag structure kept, no lag). The threshold is the DATA's (the stored `vortex_core_threshold` histogram, by name), the burst frames the data's: only the signal is replaced.
-THE ORDER (spec section 4): white -> shaping taps -> envelope scale (`synthesis.lagfree`, the UNMIXED draw) -> the band's analytic signal -> frames -> ONE fused operator (the curl of the
+THE ORDER (spec section 4): white -> shaping taps -> envelope scale (`statistics.lagfree`, the UNMIXED draw) -> the band's analytic signal -> frames -> ONE fused operator (the curl of the
 kernel's tangent current through the level's hat, composed with the zero-lag mixing: apply_kernel's `pre_operator`). It is the same draw as mixing first: the scale is the same number on every channel
 of a sample, and the analytic filter and the frame sampling are the same linear filter on every channel, so the mixing commutes with them; the kernel, the tangent part, the curl and the hat are linear,
 so they and the mixing are one operator [vertices x channels], built once and cached across the draws. The first non-linear step is `cores` (the threshold).

@@ -1,6 +1,6 @@
 // The flow through the fibre network (pipelines/src/connectome_flow_steps.cpp) through the graph's dispatch point, on hand-made arrays (never a dataset): four tiles on two pieces,
 // one vertex each; the kernel the identity on twelve channels (three components a tile); the spectra served through a random complete serving operator; tile 1 follows tile 0
-// by a planted lag. Checked: the pairs (counts, medians, across), the network as a graph (its edges, its metric: tile areas and conductance) and its Hodge-Dirac modes (meeg.graph_hodge_dirac:
+// by a planted lag. Checked: the pairs (counts, medians, across), the network as a graph (its edges, its metric: tile areas and conductance) and its Hodge-Dirac modes (geometry.graph_hodge_dirac:
 // the constants out, orthonormal under the stars), the tile operator (the served coordinates back to the tiles), the
 // whole run's tile cross-spectrum (the planted lag back, the reference's sign), the time cells on a stored grid (their tiles roll up to the whole run's sums) and the reference's
 // sign-flip test and control on them rolled up to the atom's own window (the lagged pair consistent),
@@ -14,14 +14,14 @@
 #include <Eigen/Dense>
 
 #include "check.h"
-#include "nxr/graph/dispatch.h"
-#include "nxr/graph/node.h"
-#include "nxr/meeg/tile_network.h"
+#include "nxr/expression/dispatch.h"
+#include "nxr/expression/node.h"
+#include "nxr/spectral/joint/tile_network.h"
 #include "nxr/pipelines/connectome_flow_steps.h"
 #include "nxr/pipelines/sensor_flow_steps.h"
-#include "nxr/signal/fourier.h"
+#include "nxr/spectral/line/fourier.h"
 
-namespace ng = nxr::graph;
+namespace ng = nxr::expression;
 using ng::Json;
 
 namespace {
@@ -42,9 +42,9 @@ double at(const ng::Array& a, std::int64_t r, std::int64_t c) { return a.at(stat
 }  // namespace
 
 int main() {
-  nxr::pipelines::graph::register_sensor_flow_nodes();
-  nxr::pipelines::graph::register_connectome_flow_nodes();
-  for (const char* name : {"stats.network_sign_flip", "stats.run_replication", "meeg.fiber_lengths", "meeg.tile_pairs", "meeg.graph_hodge_dirac", "signal.tile_operator", "signal.tile_flow", "signal.tile_time_cells", "meeg.network_flow"})
+  nxr::pipelines::expression::register_sensor_flow_nodes();
+  nxr::pipelines::expression::register_connectome_flow_nodes();
+  for (const char* name : {"statistics.network_sign_flip", "statistics.run_replication", "geometry.fiber_lengths", "geometry.tile_pairs", "geometry.graph_hodge_dirac", "spectral.tile_operator", "spectral.tile_flow", "spectral.tile_time_cells", "spectral.network_flow"})
     CHECK(ng::registry().at(name).traits.declared());
 
   // ── the surface (four vertices, two triangles), its grid (two pieces, depth 1: codes 2 piece + tile), the fibres ──
@@ -57,19 +57,19 @@ int main() {
   std::vector<double> ends = first; ends.insert(ends.end(), second.begin(), second.end());
   // a fibre's points: two points 1 apart then a third 2 further: length 3
   ng::Array fibres; fibres.rows = 6; fibres.cols = 3; fibres.data = {0, 0, 0, 1, 0, 0, 3, 0, 0, 0, 0, 0, 0, 4, 0, 0, 4, 3}; fibres.meta["points_per_fiber"] = 3;
-  const auto len = run_array("meeg.fiber_lengths", {{"fibers", fibres}}, Json{{"points_per_fiber", 0}});
+  const auto len = run_array("geometry.fiber_lengths", {{"fibers", fibres}}, Json{{"points_per_fiber", 0}});
   CHECK(len.at("lengths").rows == 2 && std::abs(len.at("lengths").data[0] - 3) < 1e-12 && std::abs(len.at("lengths").data[1] - 7) < 1e-12);
 
   const Json tp = Json{{"scale", "parts 2"}, {"min_streamlines", 10}};
-  const auto net = run_array("meeg.tile_pairs", {{"end_vertex", column(ends)}, {"lengths", column(lengths)}, {"tiles", grid}, {"surface", surface}}, tp);
+  const auto net = run_array("geometry.tile_pairs", {{"end_vertex", column(ends)}, {"lengths", column(lengths)}, {"tiles", grid}, {"surface", surface}}, tp);
   const ng::Array& pairs = net.at("pairs");
   CHECK(pairs.rows == 6 && pairs.cols == 6);
-  CHECK(at(pairs, nxr::meeg::pairIndex(0, 1, 4), 2) == 12 && at(pairs, nxr::meeg::pairIndex(2, 3, 4), 2) == 11 && at(pairs, nxr::meeg::pairIndex(0, 2, 4), 2) == 3);
-  CHECK(std::abs(at(pairs, nxr::meeg::pairIndex(0, 1, 4), 3) - 0.0555) < 1e-9);      // numpy median of 0.050 .. 0.061
-  CHECK(at(pairs, nxr::meeg::pairIndex(1, 2, 4), 5) == 1 && at(pairs, nxr::meeg::pairIndex(0, 1, 4), 5) == 0);
-  CHECK(refused([&] { run_array("meeg.tile_pairs", {{"end_vertex", column(ends)}, {"tiles", grid}, {"surface", surface}}, Json{{"scale", "parts 3"}, {"min_streamlines", 10}}); }));   // not a power of two
-  CHECK(refused([&] { run_array("meeg.tile_pairs", {{"end_vertex", column(ends)}, {"tiles", grid}, {"surface", surface}}, Json{{"scale", "parts 4"}, {"min_streamlines", 10}}); }));   // finer than the grid
-  CHECK(refused([&] { run_array("meeg.tile_pairs", {{"end_vertex", column(ends)}, {"tiles", grid}, {"surface", surface}}, Json{{"scale", 2}, {"min_streamlines", 10}}); }));          // a bare number: not a quantity
+  CHECK(at(pairs, nxr::spectral::pairIndex(0, 1, 4), 2) == 12 && at(pairs, nxr::spectral::pairIndex(2, 3, 4), 2) == 11 && at(pairs, nxr::spectral::pairIndex(0, 2, 4), 2) == 3);
+  CHECK(std::abs(at(pairs, nxr::spectral::pairIndex(0, 1, 4), 3) - 0.0555) < 1e-9);      // numpy median of 0.050 .. 0.061
+  CHECK(at(pairs, nxr::spectral::pairIndex(1, 2, 4), 5) == 1 && at(pairs, nxr::spectral::pairIndex(0, 1, 4), 5) == 0);
+  CHECK(refused([&] { run_array("geometry.tile_pairs", {{"end_vertex", column(ends)}, {"tiles", grid}, {"surface", surface}}, Json{{"scale", "parts 3"}, {"min_streamlines", 10}}); }));   // not a power of two
+  CHECK(refused([&] { run_array("geometry.tile_pairs", {{"end_vertex", column(ends)}, {"tiles", grid}, {"surface", surface}}, Json{{"scale", "parts 4"}, {"min_streamlines", 10}}); }));   // finer than the grid
+  CHECK(refused([&] { run_array("geometry.tile_pairs", {{"end_vertex", column(ends)}, {"tiles", grid}, {"surface", surface}}, Json{{"scale", 2}, {"min_streamlines", 10}}); }));          // a bare number: not a quantity
 
   // the network as a GRAPH: the edges 0-1 and 2-3 (0-2 has 3 < 10 streamlines), two components; the metric: each tile's barycentric area, conductance = count / median length
   const ng::Array& g = net.at("graph");
@@ -81,7 +81,7 @@ int main() {
   CHECK(std::abs(areas - 0.5 * 0.1 * 0.01 - 0.5 * 0.1 * 0.01) < 1e-12);                     // the two triangles' areas, shared out to the tiles
   ng::Array stored = g;                                                                         // as the runner hands a stored graph back
   stored.meta = Json{{"type", "graph"}, {"name", "net"}, {"edges", g.meta["describe"]["edges"]}, {"components", 2}, {"producer", g.meta["describe"]["producer"]}};
-  const auto modes = run_array("meeg.graph_hodge_dirac", {{"graph", stored}, {"area", net.at("area")}, {"conductance", conductance}}, Json{{"null_tolerance", 1e-10}});
+  const auto modes = run_array("geometry.graph_hodge_dirac", {{"graph", stored}, {"area", net.at("area")}, {"conductance", conductance}}, Json{{"null_tolerance", 1e-10}});
   const ng::Array& Phi = modes.at("eigenvectors");
   CHECK(Phi.rows == 6 && Phi.cols == 2 && modes.at("modes").rows == 2);                       // V - components = 2 exact modes, no cycle (a forest)
   {
@@ -93,7 +93,7 @@ int main() {
     CHECK((m.transpose() * stars.asDiagonal() * m - Eigen::MatrixXd::Identity(2, 2)).norm() < 1e-9);   // orthonormal under the stars
   }
   ng::Array zeroArea = net.at("area"); zeroArea.data[0] = 0;
-  CHECK(refused([&] { run_array("meeg.graph_hodge_dirac", {{"graph", stored}, {"area", zeroArea}, {"conductance", conductance}}, Json{{"null_tolerance", 1e-10}}); }));   // a weight that is not positive
+  CHECK(refused([&] { run_array("geometry.graph_hodge_dirac", {{"graph", stored}, {"area", zeroArea}, {"conductance", conductance}}, Json{{"null_tolerance", 1e-10}}); }));   // a weight that is not positive
 
   // ── the recording: twelve channels (tile t component c = channel 3 t + c), tile 1's x follows tile 0's x by tau; served through a random complete operator ──
   const int C = 12;
@@ -110,7 +110,7 @@ int main() {
   }
   Eigen::MatrixXd serving(C, C);
   for (int i = 0; i < C * C; ++i) serving(i / C, i % C) = normal(rng);
-  const Eigen::MatrixXcd Y = serving.cast<std::complex<double>>() * nxr::signal::rfft(x, 1);   // [K x bins]
+  const Eigen::MatrixXcd Y = serving.cast<std::complex<double>>() * nxr::spectral::rfft(x, 1);   // [K x bins]
   const std::int64_t B = Y.cols();
   ng::Array spectra;
   spectra.rows = 1; spectra.cols = B * C * 2;
@@ -130,7 +130,7 @@ int main() {
   ng::Array Kr = K;
   for (int r = 0; r < C; ++r) for (int c = 0; c < C; ++c) Kr.data[static_cast<std::size_t>(r * C + c)] = K.data[static_cast<std::size_t>(r * C + (C - 1 - c))];
   Kr.meta["channels"] = kernelChannels; Kr.meta["name"] = "identity";
-  const auto op = run_array("signal.tile_operator", {{"kernel", Kr}, {"tiles", grid}, {"serving", S}}, tp);
+  const auto op = run_array("spectral.tile_operator", {{"kernel", Kr}, {"tiles", grid}, {"serving", S}}, tp);
   const ng::Array& M = op.at("operator");
   CHECK(M.rows == 12 && M.cols == 12 && M.meta["synthesis_rank"] == 12);
   {
@@ -139,24 +139,24 @@ int main() {
     CHECK((m * serving - Eigen::MatrixXd::Identity(12, 12)).norm() < 1e-8);             // the served coordinates back to the tiles' currents
   }
   ng::Array wrongKernel = Kr; wrongKernel.meta["channels"] = std::vector<std::int32_t>(12, 99);
-  CHECK(refused([&] { run_array("signal.tile_operator", {{"kernel", wrongKernel}, {"tiles", grid}, {"serving", S}}, tp); }));
+  CHECK(refused([&] { run_array("spectral.tile_operator", {{"kernel", wrongKernel}, {"tiles", grid}, {"serving", S}}, tp); }));
 
   ng::Array atoms;
   const double fwhm = 2.0 * std::sqrt(2.0 * std::log(2.0)) / 12.0;                           // standard deviation centre / 12
   atoms.meta["params"] = Json{{"kernels", Json{{"members", Json::array({Json{{"start", f}, {"stop", f}, {"family", "gaussian"}, {"chart", "linear"}, {"gain", 2.0}, {"params", Json{{"fwhm_per_centre", fwhm}}}}})}}}};
   const Json fp = Json{{"frequency_normalisation", "none"}};
-  const auto flow = run_array("signal.tile_flow", {{"spectra", spectra}, {"operator", M}, {"frequency", atoms}}, fp);
+  const auto flow = run_array("spectral.tile_flow", {{"spectra", spectra}, {"operator", M}, {"frequency", atoms}}, fp);
   // measurements over the atoms: [pairs x atoms x (Re, Im)] and [tiles x atoms x power], value (row atoms + atom) measures + measure
   const ng::Array& F = flow.at("pair_flow");
   const ng::Array& Fp = flow.at("tile_power");
   CHECK(F.rows == 6 && F.cols == 2 && Fp.rows == 4 && Fp.cols == 1);
-  const std::int64_t q01 = nxr::meeg::pairIndex(0, 1, 4);
+  const std::int64_t q01 = nxr::spectral::pairIndex(0, 1, 4);
   const double lag = -std::atan2(at(F, q01, 1), at(F, q01, 0)) / (2 * M_PI * f);
   std::printf("  planted lag %.4f s, read %.4f s\n", tau, lag);
   CHECK(std::abs(lag + tau) < 1e-3);
   CHECK(at(F, q01, 1) / std::sqrt(at(Fp, 0, 0) * at(Fp, 1, 0)) > 0.3);                     // the edge flow: tile 1 lags tile 0
   ng::Array wrongSpectra = spectra; wrongSpectra.meta["producer"]["modes"] = Json::array({0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 99});
-  CHECK(refused([&] { run_array("signal.tile_flow", {{"spectra", wrongSpectra}, {"operator", M}, {"frequency", atoms}}, fp); }));
+  CHECK(refused([&] { run_array("spectral.tile_flow", {{"spectra", wrongSpectra}, {"operator", M}, {"frequency", atoms}}, fp); }));
 
   // THE TIME CELLS ON A STORED GRID (G7): the tiles of one level of the line's dyadic tiling (the select_time_grid record) x the atoms (the select_product record)
   auto time_grid = [&](int level) {
@@ -174,7 +174,7 @@ int main() {
     return g;
   };
   const Json cellParameters = Json{{"frequency_normalisation", "none"}, {"cell_width", 2.0}};
-  const auto cells = run_array("signal.tile_time_cells", {{"spectra", spectra}, {"operator", M}, {"frequency", atoms}, {"grid", time_grid(4)}, {"product", product_of(4)}}, cellParameters);
+  const auto cells = run_array("spectral.tile_time_cells", {{"spectra", spectra}, {"operator", M}, {"frequency", atoms}, {"grid", time_grid(4)}, {"product", product_of(4)}}, cellParameters);
   const ng::Array& Zp = cells.at("pair_cells");
   const ng::Array& Zt = cells.at("tile_cells");
   // measurements over grid x atoms: [pairs x 128 tiles x (Re, Im)] and [tiles x 128 x power_sum]; the atom's own window: 2 sd of centre / 12 at 200 Hz, 64 samples (level 6)
@@ -182,7 +182,7 @@ int main() {
   CHECK(Zp.meta["describe"]["attributes"]["groups"][0]["own_level"] == 6);
   CHECK(Zp.meta["describe"]["measures"][0]["merge"] == "sum" && Zp.meta["describe"]["measures"][1]["merge"] == "sum");   // declared: the tiles roll up at read
   // the stored cells roll up to the whole run's: every tile summed = the one tile of a grid of 2^11 samples (the run's 2048 samples; own window made as wide by cell_width 64)
-  const auto whole = run_array("signal.tile_time_cells", {{"spectra", spectra}, {"operator", M}, {"frequency", atoms}, {"grid", time_grid(11)}, {"product", product_of(11)}},
+  const auto whole = run_array("spectral.tile_time_cells", {{"spectra", spectra}, {"operator", M}, {"frequency", atoms}, {"grid", time_grid(11)}, {"product", product_of(11)}},
                                Json{{"frequency_normalisation", "none"}, {"cell_width", 64.0}});
   {
     double sumIm = 0, sumPower = 0;
@@ -192,10 +192,10 @@ int main() {
     CHECK(std::abs(sumIm - wholeIm) < 1e-5 * std::abs(wholeIm) && std::abs(sumPower - wholePower) < 1e-5 * wholePower && sumIm > 0);
   }
   // a grid coarser than an atom's own window is refused (the window is the atom's own, never wider)
-  CHECK(refused([&] { run_array("signal.tile_time_cells", {{"spectra", spectra}, {"operator", M}, {"frequency", atoms}, {"grid", time_grid(8)}, {"product", product_of(8)}}, cellParameters); }));
-  CHECK(refused([&] { run_array("signal.tile_time_cells", {{"spectra", spectra}, {"operator", M}, {"frequency", atoms}, {"grid", time_grid(4)}, {"product", product_of(5)}}, cellParameters); }));   // not the grid's product
+  CHECK(refused([&] { run_array("spectral.tile_time_cells", {{"spectra", spectra}, {"operator", M}, {"frequency", atoms}, {"grid", time_grid(8)}, {"product", product_of(8)}}, cellParameters); }));
+  CHECK(refused([&] { run_array("spectral.tile_time_cells", {{"spectra", spectra}, {"operator", M}, {"frequency", atoms}, {"grid", time_grid(4)}, {"product", product_of(5)}}, cellParameters); }));   // not the grid's product
   const Json flipParameters = Json{{"patterns", 500}, {"seed", 0}, {"min_streamlines", 10}, {"distance_bin_edges", Json::array({0, 0.03, 0.045, 0.06, 0.08, 0.1, 0.13, 0.17, 0.25})}};
-  const auto flip = run_array("stats.network_sign_flip", {{"pair_cells", Zp}, {"tile_cells", Zt}, {"pairs", pairs}}, flipParameters);
+  const auto flip = run_array("statistics.network_sign_flip", {{"pair_cells", Zp}, {"tile_cells", Zt}, {"pairs", pairs}}, flipParameters);
   const ng::Array& R = flip.at("consistency");
   CHECK(R.rows == 6 && R.cols == 5);                                                          // [pairs x 1 atom x (mean flow, p, family-wise p, control, phase)]
   CHECK(at(R, q01, 0) > 0.3 && at(R, q01, 1) < 0.01 && at(R, q01, 2) < 0.05);               // the lagged pair: a positive mean flow, p and family-wise p small
@@ -204,14 +204,14 @@ int main() {
   double controls = 0;
   for (int q = 0; q < 6; ++q) controls += at(R, q, 3);
   CHECK(controls == 0);
-  const auto again = run_array("stats.network_sign_flip", {{"pair_cells", Zp}, {"tile_cells", Zt}, {"pairs", pairs}}, flipParameters);
+  const auto again = run_array("statistics.network_sign_flip", {{"pair_cells", Zp}, {"tile_cells", Zt}, {"pairs", pairs}}, flipParameters);
   CHECK(R.meta["producer"]["rows"][0]["cells"] == 32);                           // the stored tiles rolled up to the atom's own window: 2048 / 64 whole cells
   CHECK(again.at("consistency").data == R.data);                                            // one seed, one result
-  const auto replication = run_array("stats.run_replication", {{"first", R}, {"second", R}, {"pairs", pairs}}, Json{{"min_streamlines", 1}});
+  const auto replication = run_array("statistics.run_replication", {{"first", R}, {"second", R}, {"pairs", pairs}}, Json{{"min_streamlines", 1}});
   CHECK(std::abs(at(replication.at("replication"), 0, 0) - 1) < 1e-12);
 
   const ng::Arrays graphIn = {{"pairs", pairs}, {"network", stored}, {"conductance", conductance}, {"modes", Phi}, {"eigenvalues", modes.at("eigenvalues")}, {"flow", R}};
-  const auto network = run_array("meeg.network_flow", graphIn, Json::object());
+  const auto network = run_array("spectral.network_flow", graphIn, Json::object());
   const ng::Array& W = network.at("network_tiles");
   const ng::Array& Wt = network.at("network_totals");
   CHECK(W.rows == 4 && W.cols == 2 && network.at("network_modes").rows == 2 && Wt.rows == 1 && Wt.cols == 3);
@@ -219,8 +219,8 @@ int main() {
   CHECK(std::abs(at(Wt, 0, 0) / at(Wt, 0, 2) - 1) < 1e-9 && std::abs(at(Wt, 0, 1)) < 1e-12);  // a forest: every flow is a gradient, no cycle part
   ng::Array fewer = Phi; fewer.rows = 5; fewer.data.resize(10);
   ng::Arrays otherGraph = graphIn; otherGraph["modes"] = fewer;
-  CHECK(refused([&] { run_array("meeg.network_flow", otherGraph, Json::object()); }));         // modes solved on another graph
+  CHECK(refused([&] { run_array("spectral.network_flow", otherGraph, Json::object()); }));         // modes solved on another graph
   ng::Arrays notMean = graphIn; notMean["flow"] = F;
-  CHECK(refused([&] { run_array("meeg.network_flow", notMean, Json::object()); }));           // a flow whose first measure is not the mean edge flow
+  CHECK(refused([&] { run_array("spectral.network_flow", notMean, Json::object()); }));           // a flow whose first measure is not the mean edge flow
   return nxrtest::finish("test_connectome_flow");
 }

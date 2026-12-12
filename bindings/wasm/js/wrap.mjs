@@ -15,17 +15,17 @@ function asF64s(a) { return Array.isArray(a) && a.length > 0 && isSet(a[0]) ? a.
 
 // Old names, refused with the new one.
 const RENAMED = {
-  assembleManifoldOperators: 'operators.assembleManifoldOperators', assembleDECOperators: 'operators.assembleDECOperators',
-  assembleConnectionLaplacian: 'operators.assembleConnectionLaplacian',
-  solveEigenmodesFromTriplets: 'operators.eigen', solve: 'operators.eigen', precompute: 'operators.eigen', eigs: 'operators.eigenOperator',
-  normalize: 'operators.normalize', removeDC: 'operators.removeDC', poisson: 'operators.poisson', gradient: 'operators.gradient', trivial: 'operators.trivial',
-  operatorInfo: 'operators.operatorById', fieldInfo: 'operators.fieldById',
-  hodge: 'signal.hodge', isoline: 'signal.isoline', streamline: 'signal.streamline', whitney: 'signal.whitney',
+  assembleManifoldOperators: 'geometry.assembleManifoldOperators', assembleDECOperators: 'geometry.assembleDECOperators',
+  assembleConnectionLaplacian: 'geometry.assembleConnectionLaplacian',
+  solveEigenmodesFromTriplets: 'geometry.eigen', solve: 'geometry.eigen', precompute: 'geometry.eigen', eigs: 'geometry.eigenOperator',
+  normalize: 'geometry.normalize', removeDC: 'geometry.removeDC', poisson: 'geometry.poisson', gradient: 'geometry.gradient', trivial: 'geometry.trivial',
+  operatorInfo: 'geometry.operatorById', fieldInfo: 'geometry.fieldById',
+  hodge: 'spectral.hodge', isoline: 'spectral.isoline', streamline: 'spectral.streamline', whitney: 'spectral.whitney',
   curvatures: 'geometry.curvatures', bff: 'geometry.bff', frames: 'geometry.frames', vertexFrames: 'geometry.vertexFrames', normals: 'geometry.normals',
   heat: 'geometry.heat', tracePath: 'geometry.tracePath', exactDistance: 'geometry.exactDistance', exactFromPoint: 'geometry.exactFromPoint', parallel: 'geometry.parallel',
   extendScalar: 'geometry.extendScalar', logMap: 'geometry.logMap', findCenter: 'geometry.findCenter', signedHeat: 'geometry.signedHeat',
   smoothFace: 'geometry.smoothFace', smoothVertex: 'geometry.smoothVertex',
-  heatDiffusion: 'synthesis.heatDiffusion', dampedWave: 'synthesis.dampedWave', randomDecomposed1Form: 'synthesis.randomDecomposed1Form',
+  heatDiffusion: 'geometry.heatDiffusion', dampedWave: 'geometry.dampedWave', randomDecomposed1Form: 'geometry.randomDecomposed1Form',
 }
 // The context of the former surface class is gone with the class: the surface is data now.
 const REMOVED = ['createContext', 'operators']
@@ -75,7 +75,7 @@ function selectFunctions(mod) {
     'select.setOfMembers': (memberOf, memberCodes = null, lookup = null) => call('select.setOfMembers', asI32(memberOf), optional(memberCodes, asF64), nil(lookup)),
     'select.fromLabels': (elementLabels, lookup = null) => call('select.fromLabels', asI32(elementLabels), nil(lookup)),
     'select.dyadicGrid': (codes, depth, slots, levels = []) => call('select.dyadicGrid', asI32(codes), depth, slots, levels),
-    'select.product': (factors) => call('select.product', factors),
+    'grid.product': (factors) => call('grid.product', factors),
     'select.joint': (factors) => call('select.joint', factors),
     'select.level': (grid, k) => call('select.level', grid, k),
 
@@ -119,7 +119,7 @@ function selectFunctions(mod) {
     'select.independentCount': (gains) => call('select.independentCount', asF64(gains)),
     'select.independentLevel': (gains, depth) => call('select.independentLevel', asF64(gains), depth),
 
-    // ── the levels of one manifold (d0, d1: the sparse matrices of `operators.assembleDECOperators`; d1 may be left out) ──
+    // ── the levels of one manifold (d0, d1: the sparse matrices of `geometry.assembleDECOperators`; d1 may be left out) ──
     'select.kVertexLevel': mod['select.kVertexLevel'],
     'select.levelComplex': (d0, star0, star1, cellOf, cells, d1 = null) => call('select.levelComplex', d0, nil(d1), asF64(star0), asF64(star1), asI32(cellOf), cells),
     'select.vertexLevel': (d0, star0, star1, d1 = null, codes = null, depth = 0, slots = 0) => call('select.vertexLevel', d0, nil(d1), asF64(star0), asF64(star1), optional(codes, asI32), depth, slots),
@@ -175,9 +175,9 @@ export function wrap(mod) {
 
     // ── operators ────────────────────────────────────────────────
     // `variant` ∈ "mixedVoronoi" (default) | "galerkin" | "barycentric" ("lumped" is retired).
-    'operators.assembleManifoldOperators': (surface, variant = '') => mod['operators.assembleManifoldOperators'](surface, variant),
-    'operators.assembleDECOperators': (surface) => mod['operators.assembleDECOperators'](surface),
-    'operators.assembleConnectionLaplacian': (surface, options = null) => mod['operators.assembleConnectionLaplacian'](surface, options),
+    'geometry.assembleManifoldOperators': (surface, variant = '') => mod['geometry.assembleManifoldOperators'](surface, variant),
+    'geometry.assembleDECOperators': (surface) => mod['geometry.assembleDECOperators'](surface),
+    'geometry.assembleConnectionLaplacian': (surface, options = null) => mod['geometry.assembleConnectionLaplacian'](surface, options),
 
     /**
      * Generalized eigensolve K φ = λ M φ for K and M as COO sparse matrices ({row, col, data, rows, cols}, as the operator assemblies return them), or any other
@@ -197,9 +197,9 @@ export function wrap(mod) {
      * @returns {{ eigenvectors: Float64Array, eigenvalues: Float64Array, k: number, nConverged: number }}
      *          eigenvectors are vMajor row-major (Φ[v, k] at offset v*K + k).
      */
-    'operators.eigen'(K, M, { k, sigma = NaN, normalize = false, removeDC = false, cancelAddr = 0, progressAddr = 0, progressLen = 0 } = {}) {
+    'geometry.eigen'(K, M, { k, sigma = NaN, normalize = false, removeDC = false, cancelAddr = 0, progressAddr = 0, progressLen = 0 } = {}) {
       if (K.rows !== K.cols || M.rows !== M.cols || K.rows !== M.rows) throw new Error('operators.eigen: K and M must be square and the same size')
-      return mod['operators.eigen'](
+      return mod['geometry.eigen'](
         K.row, K.col, K.data,
         M.row, M.col, M.data,
         K.rows, k, sigma,
@@ -210,22 +210,22 @@ export function wrap(mod) {
     // Named-operator eigensolve. opts: { operator, subtype?, tau?, mass?, k, sigma?, normalize?, multiplets?, dense? }. Assembles the operator + its
     // natural generalized mass C++-side — no JS-side ⊗I₄. For the Dirac, pass multiplets:true for exact 4-fold multiplets, or dense:true (small meshes)
     // for an exact cross-check.
-    'operators.eigenOperator': (surface, opts) => mod['operators.eigenOperator'](surface, opts),
-    'operators.normalize': (U, rows, cols, M) => mod['operators.normalize'](asF64(U), rows, cols, M),
-    'operators.removeDC': (eig) => mod['operators.removeDC'](eig),
-    'operators.poisson': (K, M, sourceVerts, sourceValues) => mod['operators.poisson'](K, M, asI32(sourceVerts), asF64(sourceValues)),
-    'operators.gradient': (surface, scalar) => mod['operators.gradient'](surface, asF64(scalar)),
-    'operators.trivial': (surface, singVerts, singValues) => mod['operators.trivial'](surface, asI32(singVerts), asF64(singValues)),
-    'operators.operatorById': (id) => mod['operators.operatorById'](id),
-    'operators.fieldById': (id) => mod['operators.fieldById'](id),
+    'geometry.eigenOperator': (surface, opts) => mod['geometry.eigenOperator'](surface, opts),
+    'geometry.normalize': (U, rows, cols, M) => mod['geometry.normalize'](asF64(U), rows, cols, M),
+    'geometry.removeDC': (eig) => mod['geometry.removeDC'](eig),
+    'geometry.poisson': (K, M, sourceVerts, sourceValues) => mod['geometry.poisson'](K, M, asI32(sourceVerts), asF64(sourceValues)),
+    'geometry.gradient': (surface, scalar) => mod['geometry.gradient'](surface, asF64(scalar)),
+    'geometry.trivial': (surface, singVerts, singValues) => mod['geometry.trivial'](surface, asI32(singVerts), asF64(singValues)),
+    'geometry.operatorById': (id) => mod['geometry.operatorById'](id),
+    'geometry.fieldById': (id) => mod['geometry.fieldById'](id),
 
     // ── signal ───────────────────────────────────────────────────
     // omega: a 1-form on the OPERATOR (intrinsic triangulation) mesh's edges
-    'signal.hodge': (surface, omega) => mod['signal.hodge'](surface, asF64(omega)),
-    'signal.isoline': (surface, scalars, numLevels = 20, minVal = 0, maxVal = 0) => mod['signal.isoline'](surface, asF64(scalars), numLevels, minVal, maxVal),
-    'signal.streamline': (surface, faceField, numSeeds = 15, stepCoef = 0.15, maxSteps = 1000) =>
-      mod['signal.streamline'](surface, asF64(faceField), numSeeds, stepCoef, maxSteps),
-    'signal.whitney': (surface, oneForm) => mod['signal.whitney'](surface, asF64(oneForm)),
+    'spectral.hodge': (surface, omega) => mod['spectral.hodge'](surface, asF64(omega)),
+    'spectral.isoline': (surface, scalars, numLevels = 20, minVal = 0, maxVal = 0) => mod['spectral.isoline'](surface, asF64(scalars), numLevels, minVal, maxVal),
+    'spectral.streamline': (surface, faceField, numSeeds = 15, stepCoef = 0.15, maxSteps = 1000) =>
+      mod['spectral.streamline'](surface, asF64(faceField), numSeeds, stepCoef, maxSteps),
+    'spectral.whitney': (surface, oneForm) => mod['spectral.whitney'](surface, asF64(oneForm)),
 
     // ── geometry ─────────────────────────────────────────────────
     'geometry.curvatures': (surface) => mod['geometry.curvatures'](surface),
@@ -258,13 +258,13 @@ export function wrap(mod) {
     'geometry.smoothVertex': (surface, nSym = 2, alignToCurvature = false) => mod['geometry.smoothVertex'](surface, nSym, alignToCurvature),
 
     // ── synthesis ────────────────────────────────────────────────
-    'synthesis.delta': (nV, sourceVerts, sourceValues) => mod['synthesis.delta'](nV, asI32(sourceVerts), asF64(sourceValues)),
+    'geometry.delta': (nV, sourceVerts, sourceValues) => mod['geometry.delta'](nV, asI32(sourceVerts), asF64(sourceValues)),
     // M: the mass (COO); eig: M-orthonormal modes (an eigensolve with normalize: true); u0: the initial condition [nV]
-    'synthesis.heatDiffusion': (M, eig, u0, timesteps, alpha = 1.0) => mod['synthesis.heatDiffusion'](M, eig, asF64(u0), asF64(timesteps), alpha),
-    'synthesis.dampedWave': (eig, modeIndices, amplitudes, dampings, phases, timesteps) =>
-      mod['synthesis.dampedWave'](eig, asI32(modeIndices), asF64(amplitudes), asF64(dampings), asF64(phases), asF64(timesteps)),
-    'synthesis.randomDecomposed1Form': (surface, alphaStrength, betaStrength, gammaStrength, seed = 42) =>
-      mod['synthesis.randomDecomposed1Form'](surface, alphaStrength, betaStrength, gammaStrength, seed),
+    'geometry.heatDiffusion': (M, eig, u0, timesteps, alpha = 1.0) => mod['geometry.heatDiffusion'](M, eig, asF64(u0), asF64(timesteps), alpha),
+    'geometry.dampedWave': (eig, modeIndices, amplitudes, dampings, phases, timesteps) =>
+      mod['geometry.dampedWave'](eig, asI32(modeIndices), asF64(amplitudes), asF64(dampings), asF64(phases), asF64(timesteps)),
+    'geometry.randomDecomposed1Form': (surface, alphaStrength, betaStrength, gammaStrength, seed = 42) =>
+      mod['geometry.randomDecomposed1Form'](surface, alphaStrength, betaStrength, gammaStrength, seed),
 
     // ── the selection system and the levels of one manifold ──
     ...selectFunctions(mod),
@@ -329,20 +329,20 @@ function stubWarn(name) {
  * flat functions. Each leaf delegates to a single C++ function; no math is
  * reimplemented here. The split DEC and mesh operators (e.g.
  * `operator.d0`, `operator.mass`) are extracted from the memoised results
- * of the bulk `operators.assembleDECOperators` / `operators.assembleManifoldOperators`
+ * of the bulk `geometry.assembleDECOperators` / `geometry.assembleManifoldOperators`
  * calls (the C++ keeps nothing; the memo is a JS value).
  */
 function makeManifoldContext(api, surface) {
   let _dec  = null
   let _mesh = null
-  const dec  = () => (_dec  ??= api['operators.assembleDECOperators'](surface))
-  const mesh = () => (_mesh ??= api['operators.assembleManifoldOperators'](surface, ''))
+  const dec  = () => (_dec  ??= api['geometry.assembleDECOperators'](surface))
+  const mesh = () => (_mesh ??= api['geometry.assembleManifoldOperators'](surface, ''))
 
   // ----- solve --------------------------------------------------------
   const solve = {
     poisson(sourceVerts, sourceValues) {
       const m = mesh()
-      return api['operators.poisson'](m.cotanLaplacian, m.mass, sourceVerts, sourceValues)
+      return api['geometry.poisson'](m.cotanLaplacian, m.mass, sourceVerts, sourceValues)
     },
     /**
      * Heat diffusion on the surface over the given timesteps: one call returns a TimeSeriesField. Stateless: it runs an internal eigensolve (k modes,
@@ -351,18 +351,18 @@ function makeManifoldContext(api, surface) {
     heat(sources, sourceValues, timesteps, alpha = 1.0, k = undefined) {
       const m = mesh()
       const kk = k ?? Math.min(64, m.nV - 1)
-      const eig = api['operators.eigen'](m.cotanLaplacian, m.mass, { k: kk, normalize: true, removeDC: true })
-      const u0 = api['synthesis.delta'](m.nV, sources, sourceValues)
-      return api['synthesis.heatDiffusion'](m.mass, eig, u0, timesteps, alpha)
+      const eig = api['geometry.eigen'](m.cotanLaplacian, m.mass, { k: kk, normalize: true, removeDC: true })
+      const u0 = api['geometry.delta'](m.nV, sources, sourceValues)
+      return api['geometry.heatDiffusion'](m.mass, eig, u0, timesteps, alpha)
     },
     eigen(k, sigma = NaN) {   // NaN/omitted = the shift ladder; an explicit sigma is a fixed shift
       const m = mesh()
-      return api['operators.eigen'](m.cotanLaplacian, m.mass, { k, sigma })
+      return api['geometry.eigen'](m.cotanLaplacian, m.mass, { k, sigma })
     },
     /** Provisional — flag for future re-classification (likely
      *  `operator.hodgeDecomp` or `interpolate.hodge`). */
     hodge(omega) {
-      return api['signal.hodge'](surface, omega)
+      return api['spectral.hodge'](surface, omega)
     },
   }
 
@@ -384,7 +384,7 @@ function makeManifoldContext(api, surface) {
     laplacian:    () => mesh().cotanLaplacian,
     /**
      * Connection Laplacian on the chosen domain. Drives smoothest n-RoSy direction fields, parallel-transport energies, and tangent-bundle
-     * eigendecompositions. Default `format: 'real2N'` returns a 2N×2N symmetric real sparse COO matrix that drops directly into `operators.eigen` together
+     * eigendecompositions. Default `format: 'real2N'` returns a 2N×2N symmetric real sparse COO matrix that drops directly into `geometry.eigen` together
      * with a block-diagonal real mass matrix `blkdiag(M, M)`; `format: 'complex'` returns a complex Hermitian COO with parallel `realData` / `imagData`.
      *
      * @param {Object}   [options]
@@ -394,7 +394,7 @@ function makeManifoldContext(api, surface) {
      * @param {'real2N'|'complex'} [options.format='real2N']
      */
     connectionLaplacian: (options = {}) =>
-      api['operators.assembleConnectionLaplacian'](surface, options),
+      api['geometry.assembleConnectionLaplacian'](surface, options),
     /** Force a fresh assembly on next access. */
     invalidateCache() { _dec = null; _mesh = null },
   }
@@ -414,7 +414,7 @@ function makeManifoldContext(api, surface) {
     region(v, r)        { return stubWarn('query.region'); /* TODO: vertex set within geodesic radius r of v */ },
     /** Single-level isoline of a per-vertex scalar field. */
     isoline(field, level) {
-      return api['signal.isoline'](surface, field, 1, level, level)
+      return api['spectral.isoline'](surface, field, 1, level, level)
     },
     /** Karcher mean of source vertices (vector-heat findCenter, p-th power). */
     center(sourceVerts, p = 2) {
@@ -463,7 +463,7 @@ function makeManifoldContext(api, surface) {
     },
     /** Trivial-connection direction field driven by prescribed singularities. */
     trivial(singVerts, singValues) {
-      return api['operators.trivial'](surface, singVerts, singValues)
+      return api['geometry.trivial'](surface, singVerts, singValues)
     },
     /** Smoothest face-based direction field (Knöppel-Crane). */
     smoothFace(nSym = 4, alignToCurvature = false) {

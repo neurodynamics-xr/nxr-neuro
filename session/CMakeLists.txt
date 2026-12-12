@@ -1,18 +1,8 @@
-# session/: the grid of a manifold (nxr_grid: compute only) and the session (nxr_session: the grid, io's classes and task API, the pipelines' face).
+# session/: the session (nxr_session: the grid of a stored manifold, io's classes and task API, the pipelines' face). The grid itself is compute's (the grid grouping).
 # Above compute and io, as the command line and the bindings are (ARCHITECTURE.md, the dependency table, amended 2026-12-11).
-add_library(nxr_grid STATIC src/grid.cpp)
-target_include_directories(nxr_grid PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(nxr_grid PUBLIC nxr_compute)
-
-if(NXR_NEURO_BUILD_TESTS)
-  add_executable(test_grid test/test_grid.cpp)
-  target_link_libraries(test_grid PRIVATE nxr_grid)
-  add_test(NAME test_grid COMMAND test_grid)
-endif()
-
 add_library(nxr_session STATIC src/grid_of.cpp src/session.cpp src/navigation.cpp)
 target_include_directories(nxr_session PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(nxr_session PUBLIC nxr_grid nxr_io_classes PRIVATE nxr_pipelines)
+target_link_libraries(nxr_session PUBLIC nxr_compute nxr_io_classes PRIVATE nxr_pipelines)
 
 if(NXR_NEURO_BUILD_TESTS)
   add_executable(test_session test/test_session.cpp)

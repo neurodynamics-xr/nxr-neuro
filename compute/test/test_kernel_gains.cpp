@@ -1,4 +1,4 @@
-// nxr::signal::kernelGains on synthetic lines (a frequency line with a negative point and DC, an eigenvalue line from 0):
+// nxr::spectral::kernelGains on synthetic lines (a frequency line with a negative point and DC, an eigenvalue line from 0):
 //   the families gaussian (linear, log2, proportional width), box and cos2_partition equal, bit for bit, the evaluation the flow nodes used before (kept here
 //   as the reference); the bank families equal the banks' own functions; every coordinate <= 0 has gain 0 (the cos2 partition: its value at -infinity);
 //   the centres and full widths reported; the refusals name their cause.
@@ -12,17 +12,17 @@
 #include <vector>
 
 #include "nxr/selection/selection.h"
-#include "nxr/signal/graphfilterbank.h"
-#include "nxr/signal/kernel_gains.h"
-#include "nxr/signal/spectral_flow.h"
-#include "nxr/signal/timefilterbank.h"
+#include "nxr/spectral/surface/graphfilterbank.h"
+#include "nxr/spectral/line/kernel_gains.h"
+#include "nxr/spectral/joint/spectral_flow.h"
+#include "nxr/spectral/line/timefilterbank.h"
 
 static int failures = 0;
 #define EXPECT(cond, msg) do { if (cond) std::cout << "  [PASS] " << msg << "\n"; else { std::cout << "  [FAIL] " << msg << "\n"; ++failures; } } while (0)
 
 namespace {
 namespace sel = nxr::selection;
-namespace ns = nxr::signal;
+namespace ns = nxr::spectral;
 
 struct Member { double start, stop; };
 

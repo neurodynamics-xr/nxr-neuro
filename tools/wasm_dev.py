@@ -51,7 +51,7 @@ def main() -> None:
         print(f"configuring {WASM} (first time: the libraries are compiled, a few minutes)", file=sys.stderr)
         dev.run([shutil.which("emcmake") or sys.exit("emcmake not found: install Emscripten"), "cmake", "-S", str(dev.ROOT), "-B", str(WASM), "-G", "Ninja",
                  "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_EXE_LINKER_FLAGS=-O1",   # objects at -O3; the link (after the build type's flags) at -O1
-                 "-DNXR_NEURO_BUILD_COMPUTE=ON", "-DNXR_NEURO_BUILD_MEEG=ON", "-DNXR_NEURO_BUILD_PIPELINES=ON",
+                 "-DNXR_NEURO_BUILD_COMPUTE=ON", "-DNXR_NEURO_BUILD_INSTRUMENT=ON", "-DNXR_NEURO_BUILD_PIPELINES=ON",
                  "-DNXR_NEURO_BUILD_BINDINGS=OFF", "-DNXR_NEURO_BUILD_CLI=OFF", "-DNXR_NEURO_BUILD_TESTS=OFF", *shared_settings()], False)
     dev.run(["cmake", "--build", str(WASM), "--target", "nxr_io_wasm"], False)
     print(WASM / "bindings" / "wasm-io")

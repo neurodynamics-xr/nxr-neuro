@@ -18,19 +18,19 @@
 
 #include "mesh_helpers.h"
 #include "nxr/geometry/surface_arrays.h"
-#include "nxr/operators/dirac.h"
-#include "nxr/operators/eigen.h"
-#include "nxr/signal/flow_readout.h"
-#include "nxr/signal/intrinsic_forms.h"
-#include "nxr/signal/source_flow.h"
-#include "nxr/signal/spectral_flow.h"
+#include "nxr/geometry/dirac.h"
+#include "nxr/geometry/eigen.h"
+#include "nxr/spectral/joint/flow_readout.h"
+#include "nxr/spectral/surface/intrinsic_forms.h"
+#include "nxr/spectral/joint/source_flow.h"
+#include "nxr/spectral/joint/spectral_flow.h"
 
 static int failures = 0;
 #define EXPECT(cond, msg) do { if (cond) std::cout << "  [PASS] " << msg << "\n"; else { std::cout << "  [FAIL] " << msg << "\n"; ++failures; } } while (0)
 
 int main() {
   std::cout << "test_flow_readout\n";
-  namespace ns = nxr::signal;
+  namespace ns = nxr::spectral;
   std::mt19937 rng(11);
   std::normal_distribution<double> nd(0, 1);
   auto randn = [&](Eigen::Index r, Eigen::Index c) { Eigen::MatrixXd m(r, c); for (Eigen::Index i = 0; i < r; ++i) for (Eigen::Index j = 0; j < c; ++j) m(i, j) = nd(rng); return m; };
@@ -44,9 +44,9 @@ int main() {
   const int vertexCount = static_cast<int>(vertexPositions.size() / 3), faceCount = static_cast<int>(faces.size() / 3);
   const auto surface = nxr::geometry::surfaceArrays(vertexPositions.data(), vertexCount, faces.data(), faceCount);
   const ns::IntrinsicComplex complex = ns::intrinsicComplex(surface);
-  const auto hodgeDirac = nxr::operators::hodgedirac::assemble(surface);
-  nxr::operators::HodgeSolveOptions solveOptions; solveOptions.limit = 60;
-  const ns::Modes modes = ns::modesOf(nxr::operators::hodgeDiracModes(hodgeDirac, 120, false, solveOptions), hodgeDirac.nV, hodgeDirac.nE, hodgeDirac.nF);
+  const auto hodgeDirac = nxr::geometry::hodgedirac::assemble(surface);
+  nxr::geometry::HodgeSolveOptions solveOptions; solveOptions.limit = 60;
+  const ns::Modes modes = ns::modesOf(nxr::geometry::hodgeDiracModes(hodgeDirac, 120, false, solveOptions), hodgeDirac.nV, hodgeDirac.nE, hodgeDirac.nF);
   const Eigen::SparseMatrix<double> sharpWeights = ns::sharpOperator(complex);
 
   // ── flowSplit ──

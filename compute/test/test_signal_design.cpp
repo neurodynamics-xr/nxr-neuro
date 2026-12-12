@@ -1,16 +1,16 @@
 // fir1, butter, mscohere, xcorr and istft against SciPy (goldens from golden/gen_signal_design_golden.py: scipy.signal.firwin / butter / coherence / correlate / istft on synthetic data).
-#include "nxr/signal/correlation.h"
-#include "nxr/signal/filters.h"
-#include "nxr/signal/filters_fir_design.h"
-#include "nxr/signal/filters_iir.h"
-#include "nxr/signal/istft.h"
-#include "nxr/signal/spectral.h"
+#include "nxr/spectral/line/correlation.h"
+#include "nxr/spectral/line/filters.h"
+#include "nxr/spectral/line/filters_fir_design.h"
+#include "nxr/spectral/line/filters_iir.h"
+#include "nxr/spectral/line/istft.h"
+#include "nxr/spectral/line/spectral.h"
 #include "golden_keyvalues.h"
 #include "mesh_helpers.h"
-using namespace nxr::signal;
-using nxr::signal::spectral::Window;
-using nxr::signal::spectral::Detrend;
-using nxr::signal::spectral::windowOf;
+using namespace nxr::spectral;
+using nxr::spectral::welch::Window;
+using nxr::spectral::welch::Detrend;
+using nxr::spectral::welch::windowOf;
 
 static double maxErr(const Eigen::VectorXd& a, const Eigen::VectorXd& b) { return a.size() == b.size() ? (a - b).cwiseAbs().maxCoeff() : 1e9; }
 static double maxErr(const Eigen::VectorXcd& a, const Eigen::VectorXcd& b) { return a.size() == b.size() ? (a - b).cwiseAbs().maxCoeff() : 1e9; }
@@ -36,7 +36,7 @@ int main() {
             }
         }
         EXPECT(worst < 1e-14, "fir1: low, high, band-pass, band-stop; Hamming (default), Hann, Blackman: max tap error " + sci(worst) + " < 1e-14");
-        const double e = maxErr(fir1(40, {0.2, 0.5}, Band::Bandpass, nxr::signal::filters::kaiser(41, 5.0), false), g.vec("fir1.bandpass.noscale.kaiser5"));
+        const double e = maxErr(fir1(40, {0.2, 0.5}, Band::Bandpass, nxr::spectral::filters::kaiser(41, 5.0), false), g.vec("fir1.bandpass.noscale.kaiser5"));
         EXPECT(e < 1e-14, "fir1: a Kaiser window, unscaled ('noscale'): error " + sci(e));
         const Eigen::VectorXd h = fir1(30, {0.3}, Band::Lowpass);
         EXPECT(std::abs(h.sum() - 1.0) < 1e-13 && (h - h.reverse()).cwiseAbs().maxCoeff() < 1e-15, "fir1: unit DC gain, symmetric (linear phase)");

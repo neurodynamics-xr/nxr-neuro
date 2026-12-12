@@ -3,14 +3,14 @@
 // its edges; each tile's current is the source kernel averaged over its vertices; the tiles' cross-spectrum gives the edge flow; the network's divergence and graph potential
 // are read in the connectome's eigenmodes.
 //
-// THE GRAPH (tile_network). before: fibres --[meeg.fiber_ends, meeg.nearest_vertex, meeg.end_gate]--> each fibre's end vertices (REUSED); fibres --[meeg.fiber_lengths]--> lengths;
-//         end vertices + lengths + the grid's tiles at the level a stated scale sets + the surface --[meeg.tile_pairs]--> tiles, pairs (count, median length, distance, across) and
+// THE GRAPH (tile_network). before: fibres --[geometry.fiber_ends, geometry.nearest_vertex, geometry.end_gate]--> each fibre's end vertices (REUSED); fibres --[geometry.fiber_lengths]--> lengths;
+//         end vertices + lengths + the grid's tiles at the level a stated scale sets + the surface --[geometry.tile_pairs]--> tiles, pairs (count, median length, distance, across) and
 //         the network as a GRAPH manifold (the tiles its vertices at their centroids, the joined pairs its rank-1 cells) with its metric (tile area, edge conductance) as fields.
-// THE GRAPH (eigenmodes --graph). graph + area + conductance --[meeg.graph_hodge_dirac]--> the graph's Hodge-Dirac modes in the surfaces' four-class form (exact and cycle modes).
-// THE GRAPH (connectome_flow). before: the sensor serving operator (signal.mode_analysis, REUSED) + kernel + tiles --[signal.tile_operator]--> ONE operator [3T x K];
-//         stored chunk spectra + operator + atoms --[signal.tile_flow]--> per atom the whole run's tile cross-spectrum (pair sums, tile power);
-//         --[signal.tile_time_cells]--> the same per time cell of each atom --[stats.sign_flip_consistency, REUSED]--> per pair R1 and its p;
-//         graph + its conductance + its STORED Hodge-Dirac modes + the mean edge flow --[meeg.network_flow]--> per atom divergence, graph potential, the flow's coefficient on every
+// THE GRAPH (eigenmodes --graph). graph + area + conductance --[geometry.graph_hodge_dirac]--> the graph's Hodge-Dirac modes in the surfaces' four-class form (exact and cycle modes).
+// THE GRAPH (connectome_flow). before: the sensor serving operator (spectral.mode_analysis, REUSED) + kernel + tiles --[spectral.tile_operator]--> ONE operator [3T x K];
+//         stored chunk spectra + operator + atoms --[spectral.tile_flow]--> per atom the whole run's tile cross-spectrum (pair sums, tile power);
+//         --[spectral.tile_time_cells]--> the same per time cell of each atom --[statistics.sign_flip_consistency, REUSED]--> per pair R1 and its p;
+//         graph + its conductance + its STORED Hodge-Dirac modes + the mean edge flow --[spectral.network_flow]--> per atom divergence, graph potential, the flow's coefficient on every
 //         mode, the gradient and cycle parts' sums (no Laplacian is solved here: the modes are the stored solve's).
 // Every node is a function of arrays: no file, no subject, no loop over a recording.
 #include "nxr/pipelines/connectome_flow_steps.h"
@@ -28,22 +28,22 @@
 #include <Eigen/Dense>
 
 #include "chunk_spectra_readers.h"
-#include "nxr/graph/node.h"
+#include "nxr/expression/node.h"
 #include "flow_measures.h"
-#include "nxr/meeg/tile_network.h"
-#include "nxr/quantity/quantity.h"
-#include "nxr/select/dyadic.h"
-#include "nxr/select/grid.h"
-#include "nxr/signal/spectral_flow.h"
-#include "nxr/signal/flow_readout.h"
-#include "nxr/signal/source_flow.h"
-#include "nxr/signal/tile_flow.h"
-#include "nxr/stats/network_flip.h"
+#include "nxr/spectral/joint/tile_network.h"
+#include "nxr/core/quantity.h"
+#include "nxr/grid/dyadic.h"
+#include "nxr/grid/addresses.h"
+#include "nxr/spectral/joint/spectral_flow.h"
+#include "nxr/spectral/joint/flow_readout.h"
+#include "nxr/spectral/joint/source_flow.h"
+#include "nxr/spectral/joint/tile_flow.h"
+#include "nxr/statistics/network_flip.h"
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
-namespace ng = nxr::graph;
-using nxr::graph::Json;
+namespace ng = nxr::expression;
+using nxr::expression::Json;
 using RowMajor = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
 using cd = std::complex<double>;
 
@@ -130,11 +130,11 @@ Tiles tiles_of(const ng::Array& grid, const Json& p, const char* who) {
   Tiles t;
   t.depth = grid.meta["depth"].get<int>();
   if (!p.contains("scale") || !p["scale"].is_string()) ng::refuse(std::string(who) + ": scale has no default: name the tiles' level as a quantity (\"parts 32\", \"20 mm\", \"area 400 mm^2\")");
-  nxr::quantity::Quantity q;
-  try { q = nxr::quantity::parse(p["scale"].get<std::string>()); } catch (const std::exception& e) { ng::refuse(std::string(who) + ": scale: " + e.what()); }
-  nxr::select::LevelOf lo;
+  nxr::core::Quantity q;
+  try { q = nxr::core::parse(p["scale"].get<std::string>()); } catch (const std::exception& e) { ng::refuse(std::string(who) + ": scale: " + e.what()); }
+  nxr::grid::LevelOf lo;
   try {
-    if (q.chart == "parts") lo = nxr::select::level_of_parts(q.hi, t.depth);
+    if (q.chart == "parts") lo = nxr::grid::level_of_parts(q.hi, t.depth);
     else if (q.chart == "area" || q.chart == "diameter") {
       const Json params = grid.meta.value("params", Json::object());
       const Json g = params.value("grid", Json::object());
@@ -144,12 +144,12 @@ Tiles tiles_of(const ng::Array& grid, const Json& p, const char* who) {
         if (!(area > 0)) ng::refuse(std::string(who) + ": the grid records no area: name the scale in parts (\"parts 32\") or as a diameter");
         std::vector<double> areas;
         for (int l = 0; l <= t.depth; ++l) areas.push_back(area / static_cast<double>(std::max<std::int64_t>(1, pieces)) / std::ldexp(1.0, l) * 1e6);   // mm^2
-        lo = nxr::select::level_of_area(areas, q.hi * nxr::quantity::unit_factor(q.unit, "mm^2"), "mm");
+        lo = nxr::grid::level_of_area(areas, q.hi * nxr::core::unit_factor(q.unit, "mm^2"), "mm");
       } else {                                                                    // the level dictionary's measured mean tile diameter (mm)
         std::vector<double> diameters;
         for (const auto& l : grid.meta.value("levels", Json::array())) diameters.push_back(l.value("diameter", std::nan("")));
         if (static_cast<int>(diameters.size()) != t.depth + 1) ng::refuse(std::string(who) + ": the grid's level dictionary records no tile diameters: name the scale in parts");
-        lo = nxr::select::level_of_diameter(diameters, q.hi * nxr::quantity::unit_factor(q.unit, "mm"), "mm");
+        lo = nxr::grid::level_of_diameter(diameters, q.hi * nxr::core::unit_factor(q.unit, "mm"), "mm");
       }
     } else ng::refuse(std::string(who) + ": scale " + p["scale"].dump() + " is in the chart " + q.chart + ": parts, a tile diameter (mm) or an area (mm^2)");
   } catch (const std::invalid_argument& e) { ng::refuse(std::string(who) + ": scale: " + e.what()); }
@@ -158,7 +158,7 @@ Tiles tiles_of(const ng::Array& grid, const Json& p, const char* who) {
   t.scale = Json{{"stated", p["scale"]}, {"level", t.level}, {"snapped", lo.snapped}, {"unit", lo.unit}, {"parts_per_piece", t.parts}};
   std::vector<std::int64_t> finest(static_cast<std::size_t>(grid.size()));
   for (std::size_t v = 0; v < finest.size(); ++v) finest[v] = static_cast<std::int64_t>(std::llround(grid.at(v)));
-  t.codes = nxr::meeg::tileCodesAtLevel(finest, t.depth, t.level);
+  t.codes = nxr::spectral::tileCodesAtLevel(finest, t.depth, t.level);
   return t;
 }
 // each vertex's row among the tiles (codes ascending), -1 off them
@@ -180,7 +180,7 @@ std::vector<std::int64_t> distinct_codes(const std::vector<std::int64_t>& codes)
 // ── the stored chunk spectra and the atoms: the sensor chain's readers (chunk_spectra_readers.h), the same rules ──────────────────────────────
 using Spectra = spectra_readers::Spectra;
 using spectra_readers::spectra_of;
-// the atoms' gains per bin (a kernel set: nxr::signal::kernelGains), normalised as the parameter says; their centres and time standard deviations (Gaussians on a linear chart)
+// the atoms' gains per bin (a kernel set: nxr::spectral::kernelGains), normalised as the parameter says; their centres and time standard deviations (Gaussians on a linear chart)
 // every pair of tiles i < j, i the slower index (the order of the stored pair columns): [P x 2] flat
 std::vector<std::int32_t> tile_pairs(std::int64_t tiles) {
   std::vector<std::int32_t> pairs;
@@ -191,7 +191,7 @@ struct Atoms { Eigen::MatrixXd gains; std::vector<double> centres, standardDevia
 Atoms atoms_of(const Spectra& s, const ng::Array& sel, const Json& p, const char* who) {
   Eigen::VectorXd frequency(s.bins);
   for (std::int64_t i = 0; i < s.bins; ++i) frequency(i) = s.frequency(i);
-  const nxr::signal::KernelGains kernels = spectra_readers::kernel_gains_of(sel, frequency, who, "frequency");
+  const nxr::spectral::KernelGains kernels = spectra_readers::kernel_gains_of(sel, frequency, who, "frequency");
   Atoms a;
   a.gains = kernels.gains;
   const bool timeWidths = kernels.family == "gaussian" && kernels.chart == "linear";
@@ -200,7 +200,7 @@ Atoms atoms_of(const Spectra& s, const ng::Array& sel, const Json& p, const char
     a.standardDeviations.push_back(timeWidths ? kernels.fullWidths(m) / (2.0 * std::sqrt(2.0 * std::log(2.0))) : std::numeric_limits<double>::quiet_NaN());
   }
   const std::string normalisation = text_param(p, "frequency_normalisation", who);
-  if (normalisation == "sum_of_squared_gains") a.gains = nxr::signal::normaliseBySumOfSquaredGains(a.gains, number_param(p, "support_floor", who));
+  if (normalisation == "sum_of_squared_gains") a.gains = nxr::spectral::normaliseBySumOfSquaredGains(a.gains, number_param(p, "support_floor", who));
   else if (normalisation != "none") ng::refuse(std::string(who) + ": frequency_normalisation is sum_of_squared_gains or none");
   return a;
 }
@@ -219,8 +219,8 @@ const char* const kWarnings[] = {
     "a whole-run cross-spectrum keeps the net quadrature only; the time cells test its consistency"};
 Json warnings() { Json w = Json::array(); for (const char* s : kWarnings) w.push_back(s); return w; }
 
-// ── meeg.fiber_lengths ───────────────────────────────────────────────────────────────────────────────────────────
-const char* const kLengths = "meeg.fiber_lengths";
+// ── geometry.fiber_lengths ───────────────────────────────────────────────────────────────────────────────────────────
+const char* const kLengths = "geometry.fiber_lengths";
 ng::NodeSpec fiber_lengths() {
   ng::NodeSpec n;
   n.name = kLengths;
@@ -229,7 +229,7 @@ ng::NodeSpec fiber_lengths() {
   n.outputs = {{"lengths", "each fibre's length [nF], in the points' unit (SCS metres for a converted bundle)", false}};
   n.parameters = {{"points_per_fiber", Json(), "the points of each fibre (0: read from the bundle)", "points", {}, false}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64, "no time axis: runs once on arrays; the fibres in any order");
-  n.matches = "nxr flownet's streamline lengths (Σ ||diff(points)||); compute nxr::meeg::fiberLengths";
+  n.matches = "nxr flownet's streamline lengths (Σ ||diff(points)||); compute nxr::spectral::fiberLengths";
   n.description = "each fibre's length: the sum of its segments' lengths";
   n.plan = [](const ng::Types& in, const Json&) {
     if (!in.count("fibers")) ng::refuse(std::string(kLengths) + ": fibers is not given");
@@ -241,7 +241,7 @@ ng::NodeSpec fiber_lengths() {
     std::int64_t points = p.value("points_per_fiber", Json(0)).is_number_integer() ? p["points_per_fiber"].get<std::int64_t>() : 0;
     if (points == 0) points = fibres->meta.value("points_per_fiber", std::int64_t(0));
     if (points < 2) ng::refuse(std::string(kLengths) + ": the points of each fibre are not known (name points_per_fiber)");
-    const std::vector<double> lengths = fibres->is_single() ? nxr::meeg::fiberLengths(fibres->single, points) : nxr::meeg::fiberLengths(fibres->data, points);
+    const std::vector<double> lengths = fibres->is_single() ? nxr::spectral::fiberLengths(fibres->single, points) : nxr::spectral::fiberLengths(fibres->data, points);
     ng::Array a;
     a.rows = static_cast<std::int64_t>(lengths.size()); a.cols = 1; a.data = lengths;
     return ng::Arrays{{"lengths", std::move(a)}};
@@ -249,7 +249,7 @@ ng::NodeSpec fiber_lengths() {
   return n;
 }
 
-// ── meeg.tile_pairs ────────────────────────────────────────────────────────────────────────────────────────
+// ── geometry.tile_pairs ────────────────────────────────────────────────────────────────────────────────────────
 // connected components of a graph of `n` vertices (union-find over the edges)
 int components_of(std::int64_t n, const std::vector<std::int32_t>& edges) {
   std::vector<std::int64_t> parent(static_cast<std::size_t>(n));
@@ -261,14 +261,14 @@ int components_of(std::int64_t n, const std::vector<std::int32_t>& edges) {
 }
 ng::Array one_column(std::vector<double> v, const Json& describe) { ng::Array a; a.rows = static_cast<std::int64_t>(v.size()); a.cols = 1; a.data = std::move(v); a.meta["describe"] = describe; return a; }
 
-const char* const kPairs = "meeg.tile_pairs";
+const char* const kPairs = "geometry.tile_pairs";
 ng::NodeSpec tile_pairs() {
   ng::NodeSpec n;
   n.name = kPairs;
   n.kind = ng::Kind::array;
-  n.inputs = {{"end_vertex", "each fibre's two end vertices on the surface [2nF], block order (meeg.nearest_vertex)", false},
-              {"keep", "the gate: 1 for a fibre kept [nF] (meeg.end_gate)", true},
-              {"lengths", "each fibre's length [nF] (meeg.fiber_lengths)", true},
+  n.inputs = {{"end_vertex", "each fibre's two end vertices on the surface [2nF], block order (geometry.nearest_vertex)", false},
+              {"keep", "the gate: 1 for a fibre kept [nF] (geometry.end_gate)", true},
+              {"lengths", "each fibre's length [nF] (geometry.fiber_lengths)", true},
               {"tiles", "the surface's dyadic grid (a grid selection: its finest code per vertex, its depth, its level dictionary)", false},
               {"surface", "the surface the tiles and the ends are on (its vertices and faces)", false}};
   n.outputs = {{"tiles_table", "per tile: code, piece, vertices, centroid x y z", false},
@@ -281,7 +281,7 @@ ng::NodeSpec tile_pairs() {
   n.parameters = {{"scale", Json(), "the tiles' level as a quantity: parts per piece (\"parts 32\", a power of two), a tile diameter (\"20 mm\") or an area (\"area 400 mm^2\") (no default; nxr's flow through the fibres: parts 32)", "-", {}, false},
                   {"min_streamlines", Json(), "a pair of tiles is an edge of the graph when at least this many streamlines join it (no default; nxr: 10)", "streamlines", {}, false}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64, "no time axis: runs once; the fibres are summed in any order");
-  n.matches = "nxr flownet's network (tiles of surface_ladder at --level; CNT and LEN over the tile pairs, centroid distances, across the hemispheres); compute nxr::meeg::tilePairs, nxr::select::bisection::vertexAreas";
+  n.matches = "nxr flownet's network (tiles of surface_ladder at --level; CNT and LEN over the tile pairs, centroid distances, across the hemispheres); compute nxr::spectral::tilePairs, nxr::grid::bisection::vertexAreas";
   n.description = "the fibre network on the tiles: per pair of tiles the streamlines joining them, their median length, the tiles' distance and whether they lie on different pieces; the joined pairs as a graph with its metric";
   n.plan = [](const ng::Types& in, const Json& p) {
     for (const char* k : {"end_vertex", "tiles", "surface"}) if (!in.count(k)) ng::refuse(std::string(kPairs) + ": " + k + " is not given");
@@ -306,7 +306,7 @@ ng::NodeSpec tile_pairs() {
     if (was_handed(c, "keep")) for (const double k : c.at("keep").values()) keep.push_back(k != 0 ? 1 : 0);
     std::vector<double> lengths;
     if (was_handed(c, "lengths")) lengths = c.at("lengths").values();
-    const nxr::meeg::TileNetwork net = nxr::meeg::tilePairs(t.codes, positions, t.level, ends, keep, lengths);
+    const nxr::spectral::TileNetwork net = nxr::spectral::tilePairs(t.codes, positions, t.level, ends, keep, lengths);
     const std::int64_t T = static_cast<std::int64_t>(net.codes.size()), P = net.count.size();
     std::vector<std::vector<double>> tc(6, std::vector<double>(static_cast<std::size_t>(T)));
     for (std::int64_t i = 0; i < T; ++i) {
@@ -329,11 +329,11 @@ ng::NodeSpec tile_pairs() {
         edges.push_back(net.first[static_cast<std::size_t>(q)]); edges.push_back(net.second[static_cast<std::size_t>(q)]);
         streamlines.push_back(net.count(q)); medians.push_back(net.medianLength(q)); conductance.push_back(net.count(q) / net.medianLength(q));
       }
-    nxr::select::bisection::Mesh mesh;
+    nxr::grid::bisection::Mesh mesh;
     mesh.positions = S.values(); mesh.n = static_cast<int>(S.rows);
     for (const auto& f : S.meta.value("faces", Json::array())) mesh.faces.push_back(f.get<std::int32_t>());
     if (mesh.faces.empty()) ng::refuse(std::string(kPairs) + ": the surface has no faces (its tiles' areas need them)");
-    const std::vector<double> vertexArea = nxr::select::bisection::vertexAreas(mesh);
+    const std::vector<double> vertexArea = nxr::grid::bisection::vertexAreas(mesh);
     std::map<std::int64_t, std::int64_t> row;
     for (std::int64_t i = 0; i < T; ++i) row[net.codes[static_cast<std::size_t>(i)]] = i;
     std::vector<double> tileArea(static_cast<std::size_t>(T), 0.0);
@@ -389,7 +389,7 @@ ng::NodeSpec tile_pairs() {
 struct PairsRead { std::int64_t tiles = 0, pairs = 0; Eigen::VectorXd count, weight; Json codes; };
 PairsRead pairs_read(const ng::Array& pairs, double minStreamlines, const char* who) {
   const Json pr = producer_of(pairs);
-  if (!pr.contains("tiles") || pairs.cols != 6) ng::refuse(std::string(who) + ": pairs is not meeg.tile_pairs' pairs (`nxr-neuro run tile_network` first)");
+  if (!pr.contains("tiles") || pairs.cols != 6) ng::refuse(std::string(who) + ": pairs is not geometry.tile_pairs' pairs (`nxr-neuro run tile_network` first)");
   PairsRead r;
   r.tiles = pr["tiles"]; r.pairs = pairs.rows; r.codes = pr.value("codes", Json::array());
   if (r.pairs != r.tiles * (r.tiles - 1) / 2) ng::refuse(std::string(who) + ": the pairs are not every pair of the tiles");
@@ -398,7 +398,7 @@ PairsRead pairs_read(const ng::Array& pairs, double minStreamlines, const char* 
   return r;
 }
 
-// ── meeg.graph_hodge_dirac ──────────────────────────────────────────────────────────────────────────────
+// ── geometry.graph_hodge_dirac ──────────────────────────────────────────────────────────────────────────────
 // a graph handed by the runner (its vertices [V x 3], its edges in meta) and a field on its cells, checked against it
 std::vector<std::int32_t> graph_edges(const ng::Array& g, const char* who) {
   if (g.meta.value("type", std::string()) != "graph" || !g.meta.contains("edges")) ng::refuse(std::string(who) + ": the network is not a graph manifold (`nxr-neuro run tile_network` stores it)");
@@ -409,7 +409,7 @@ Eigen::VectorXd cell_values(const ng::Array& f, std::int64_t n, const char* port
   const std::vector<double> v = f.values();
   return Eigen::Map<const Eigen::VectorXd>(v.data(), n);
 }
-const char* const kGraphModes = "meeg.graph_hodge_dirac";
+const char* const kGraphModes = "geometry.graph_hodge_dirac";
 ng::NodeSpec graph_hodge_dirac() {
   ng::NodeSpec n;
   n.name = kGraphModes;
@@ -423,7 +423,7 @@ ng::NodeSpec graph_hodge_dirac() {
                {"eigenvectors", "ONE operator from the line to the graph's cells 0+1: each mode's mixed form [(V + E) x K], orthonormal under the stars", false}};
   n.parameters = {{"null_tolerance", Json(), "an eigenvalue at most this fraction of the largest is a constant (one per connected component), left out (no default)", "-", {}, false}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64, "once: one dense generalized symmetric eigensolve of V x V and a rank-revealing QR of E x V");
-  n.matches = "the surfaces' Hodge-Dirac solve (operators.hodge_dirac: the mixed forms, rows by rank, orthonormal under the stars) on a 1-complex; nxr flownet's connectome eigenmodes are the unit-weight node part; compute nxr::meeg::graphHodgeDirac";
+  n.matches = "the surfaces' Hodge-Dirac solve (geometry.hodge_dirac: the mixed forms, rows by rank, orthonormal under the stars) on a 1-complex; nxr flownet's connectome eigenmodes are the unit-weight node part; compute nxr::spectral::graphHodgeDirac";
   n.description = "the Hodge-Dirac modes of a graph under its node and edge weights: the exact (gradient) modes and the harmonic (cycle) modes, stored as the surfaces' solve is";
   n.plan = [](const ng::Types& in, const Json& p) {
     for (const char* k : {"graph", "area", "conductance"}) if (!in.count(k)) ng::refuse(std::string(kGraphModes) + ": " + k + " is not given");
@@ -442,8 +442,8 @@ ng::NodeSpec graph_hodge_dirac() {
     const std::int64_t V = g.rows, E = static_cast<std::int64_t>(edges.size() / 2);
     const Eigen::VectorXd area = cell_values(handed(c, "area", kGraphModes), V, "area", kGraphModes), conductance = cell_values(handed(c, "conductance", kGraphModes), E, "conductance", kGraphModes);
     const double tolerance = p["null_tolerance"].get<double>();
-    nxr::meeg::GraphModes m;
-    try { m = nxr::meeg::graphHodgeDirac(edges, V, area, conductance, tolerance); } catch (const std::invalid_argument& e) { ng::refuse(std::string(kGraphModes) + ": " + e.what()); }
+    nxr::spectral::GraphModes m;
+    try { m = nxr::spectral::graphHodgeDirac(edges, V, area, conductance, tolerance); } catch (const std::invalid_argument& e) { ng::refuse(std::string(kGraphModes) + ": " + e.what()); }
     const std::int64_t K = m.mu.size();
     if (K == 0) ng::refuse(std::string(kGraphModes) + ": the graph has no mode (no edge)");
     const std::string name = g.meta.value("name", std::string()), stem = "hodgeDirac__" + name;
@@ -478,20 +478,20 @@ ng::NodeSpec graph_hodge_dirac() {
   return n;
 }
 
-// ── signal.tile_operator ─────────────────────────────────────────────────────────────────────────────────────
-const char* const kOperator = "signal.tile_operator";
+// ── spectral.tile_operator ─────────────────────────────────────────────────────────────────────────────────────
+const char* const kOperator = "spectral.tile_operator";
 ng::NodeSpec tile_operator() {
   ng::NodeSpec n;
   n.name = kOperator;
   n.kind = ng::Kind::array;
   n.inputs = {{"kernel", "the inverse kernel (free orientation: x y z rows per vertex of the tiles' surface; its columns its channels)", false},
               {"tiles", "the surface's dyadic grid (a grid selection)", false},
-              {"serving", "the operator the chunk spectra were served with (signal.mode_analysis: rows the field coordinates, columns the recording's channels)", false}};
+              {"serving", "the operator the chunk spectra were served with (spectral.mode_analysis: rows the field coordinates, columns the recording's channels)", false}};
   n.outputs = {{"operator", "the tile operator [3T x K] (rows 3 t + component of the tiles in code order; columns the served coordinates)", false}};
-  n.parameters = {{"scale", Json(), "the tiles' level as a quantity (the network's: meeg.tile_pairs')", "-", {}, false}};
+  n.parameters = {{"scale", Json(), "the tiles' level as a quantity (the network's: geometry.tile_pairs')", "-", {}, false}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64, "made in double, once a run: a change of coordinates composed once");
   n.linear_map = true;
-  n.matches = "nxr flownet's Kt (the kernel averaged over each tile's vertices, three components) applied to the channels, here composed with the served coordinates' synthesis; compute nxr::signal::tileOperator, servedSynthesis";
+  n.matches = "nxr flownet's Kt (the kernel averaged over each tile's vertices, three components) applied to the channels, here composed with the served coordinates' synthesis; compute nxr::spectral::tileOperator, servedSynthesis";
   n.description = "each tile's current from the served coordinates: the kernel averaged over the tile's vertices, composed with the synthesis of the coordinates back to the kernel's channels (one operator)";
   n.plan = [](const ng::Types& in, const Json& p) {
     for (const char* k : {"kernel", "tiles", "serving"}) if (!in.count(k)) ng::refuse(std::string(kOperator) + ": " + k + " is not given");
@@ -510,7 +510,7 @@ ng::NodeSpec tile_operator() {
     const std::vector<std::int32_t> kernelChannels = kernel.meta.value("channels", std::vector<std::int32_t>()), servingChannels = serving.meta.value("channels", std::vector<std::int32_t>());
     if (static_cast<std::int64_t>(kernelChannels.size()) != kernel.cols || static_cast<std::int64_t>(servingChannels.size()) != serving.cols) ng::refuse(std::string(kOperator) + ": an operator's columns are not its channels");
     // the synthesis of the served coordinates back to the serving operator's channels, then its rows put in the kernel's column order (matched by channel)
-    const nxr::signal::ServedSynthesis synthesis = nxr::signal::servedSynthesis(matrix_of(serving));
+    const nxr::spectral::ServedSynthesis synthesis = nxr::spectral::servedSynthesis(matrix_of(serving));
     std::map<std::int32_t, Eigen::Index> servingRow;
     for (std::size_t i = 0; i < servingChannels.size(); ++i) servingRow[servingChannels[i]] = static_cast<Eigen::Index>(i);
     Eigen::MatrixXd byKernelChannel(kernel.cols, serving.rows);
@@ -521,7 +521,7 @@ ng::NodeSpec tile_operator() {
     }
     if (servingChannels.size() != kernelChannels.size()) ng::refuse(std::string(kOperator) + ": the spectra were served from " + std::to_string(servingChannels.size()) + " channels, the kernel reads " + std::to_string(kernelChannels.size()) + ": they must be the same channels");
     const std::vector<std::int64_t> codes = distinct_codes(t.codes);
-    const Eigen::MatrixXd composed = nxr::signal::tileOperator(matrix_of(kernel), tile_rows(t.codes, codes), static_cast<std::int64_t>(codes.size()), byKernelChannel);
+    const Eigen::MatrixXd composed = nxr::spectral::tileOperator(matrix_of(kernel), tile_rows(t.codes, codes), static_cast<std::int64_t>(codes.size()), byKernelChannel);
     ng::Array op;
     op.rows = composed.rows(); op.cols = composed.cols();
     op.data.resize(static_cast<std::size_t>(op.rows * op.cols));
@@ -544,27 +544,27 @@ ng::NodeSpec tile_operator() {
   return n;
 }
 
-// ── signal.tile_flow ─────────────────────────────────────────────────────────────────────────────────────────
+// ── spectral.tile_flow ─────────────────────────────────────────────────────────────────────────────────────────
 struct FlowPrepared { ng::Array op, frequency; Json p; };   // the spectra are read in place from the run's `in` (never copied)
 FlowPrepared prepare_flow(const ng::Arrays& c, const Json& p) {
   handed(c, "spectra", "connectome flow");
   return FlowPrepared{handed(c, "operator", "connectome flow"), handed(c, "frequency", "connectome flow"), p};
 }
-const char* const kFlow = "signal.tile_flow";
+const char* const kFlow = "spectral.tile_flow";
 ng::NodeSpec tile_flow() {
   ng::NodeSpec n;
   n.name = kFlow;
   n.kind = ng::Kind::array;
-  n.inputs = {{"spectra", "the chunk spectra in the served coordinates (signal.chunk_spectra)", false},
-              {"operator", "the tile operator (signal.tile_operator)", false},
+  n.inputs = {{"spectra", "the chunk spectra in the served coordinates (spectral.chunk_spectra)", false},
+              {"operator", "the tile operator (spectral.tile_operator)", false},
               {"frequency", "the atoms: a kernel set on the spectra's frequency line", false}};
   n.outputs = {{"pair_flow", "a MEASUREMENT over the atoms: per tile pair i < j, Re S_ij and Im S_ij (the whole run's tile cross-spectrum, the components traced)", false},
                {"tile_power", "a MEASUREMENT over the atoms: per tile, S_ii", false}};
-  n.parameters = {{"frequency_normalisation", Json(), "sum_of_squared_gains | none (as signal.spectral_flow's; no default)", "-", {"sum_of_squared_gains", "none"}, false},
-                  {"support_floor", Json(), "with sum_of_squared_gains: as signal.spectral_flow's (no default)", "-", {}, true}};
+  n.parameters = {{"frequency_normalisation", Json(), "sum_of_squared_gains | none (as spectral.spectral_flow's; no default)", "-", {"sum_of_squared_gains", "none"}, false},
+                  {"support_floor", Json(), "with sum_of_squared_gains: as spectral.spectral_flow's (no default)", "-", {}, true}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64,
                              "once a run, chunk by chunk of the stored spectra: the tile operator applied to each chunk's coefficients once, then per atom the weighted sum of products over the bins");
-  n.matches = "nxr flownet's Stot (the per-segment C = w wᴴ traced over components, summed): here the same sums from the factored cross-spectrum; compute nxr::signal::pairFlow";
+  n.matches = "nxr flownet's Stot (the per-segment C = w wᴴ traced over components, summed): here the same sums from the factored cross-spectrum; compute nxr::spectral::pairFlow";
   n.description = "the whole run's cross-spectrum of the tiles' currents per atom: the ingredients of the edge flow, the lag and the speed (derived at read)";
   n.plan = [](const ng::Types& in, const Json& p) {
     for (const char* k : {"spectra", "operator", "frequency"}) if (!in.count(k)) ng::refuse(std::string(kFlow) + ": " + k + " is not given");
@@ -579,13 +579,13 @@ ng::NodeSpec tile_flow() {
     const Atoms atoms = atoms_of(s, pr.frequency, pr.p, kFlow);
     const Eigen::MatrixXd M = matrix_of(pr.op);
     const std::int64_t T = M.rows() / 3, P = T * (T - 1) / 2, A = atoms.gains.rows();
-    const std::vector<Eigen::MatrixXd> tileReadout{nxr::signal::componentMajor(M, 3)};       // the tile operator, component-major: one readout of three components
+    const std::vector<Eigen::MatrixXd> tileReadout{nxr::spectral::componentMajor(M, 3)};       // the tile operator, component-major: one readout of three components
     const std::vector<std::int32_t> tilePairs = tile_pairs(T);
     ng::Array out;
     out.rows = A; out.cols = 2 * P + T;
     for (std::int64_t a = 0; a < A; ++a) {
       // the atom's weighting of the cross-spectrum, factored (C = Y Yᴴ, a SUM over chunks and the atom's bins), read through the tiles: Σ conj(z_i) z_j = conj(S_ij)
-      const nxr::signal::PairFlow flow = nxr::signal::pairFlow(spectra_readers::weighted_columns(s, atoms.gains.row(a), 0.0), tileReadout, 3, tilePairs, nullptr);
+      const nxr::spectral::PairFlow flow = nxr::spectral::pairFlow(spectra_readers::weighted_columns(s, atoms.gains.row(a), 0.0), tileReadout, 3, tilePairs, nullptr);
       for (std::int64_t q = 0; q < P; ++q) out.data.push_back(flow.pairReal(q, 0));
       for (std::int64_t q = 0; q < P; ++q) out.data.push_back(-flow.pairImaginary(q, 0));          // S_ij = Σ z_i conj(z_j)
       for (std::int64_t i = 0; i < T; ++i) out.data.push_back(flow.power(i, 0));
@@ -610,28 +610,28 @@ ng::NodeSpec tile_flow() {
   return n;
 }
 
-// ── signal.tile_time_cells ───────────────────────────────────────────────────────────────────────────────────
+// ── spectral.tile_time_cells ───────────────────────────────────────────────────────────────────────────────────
 // THE TIME CELLS ON A STORED GRID (G7): each atom's tile cross-spectrum summed over the tiles of the stored time grid, stored as MEASUREMENTS over the grid x atoms
 // (chunk_spectra_readers.h); the reference's fixed segments are gone: the sign-flip test reads the cells rolled up to each atom's own window.
-const char* const kCells = "signal.tile_time_cells";
+const char* const kCells = "spectral.tile_time_cells";
 struct CellsPrepared { FlowPrepared flow; ng::Array grid, product; };
 ng::NodeSpec tile_time_cells() {
   ng::NodeSpec n;
   n.name = kCells;
   n.kind = ng::Kind::array;
-  n.inputs = {{"spectra", "the chunk spectra in the served coordinates (signal.chunk_spectra)", false},
-              {"operator", "the tile operator (signal.tile_operator)", false},
+  n.inputs = {{"spectra", "the chunk spectra in the served coordinates (spectral.chunk_spectra)", false},
+              {"operator", "the tile operator (spectral.tile_operator)", false},
               {"frequency", "the atoms: Gaussians on the spectra's frequency line (their time width sets each atom's own window)", false},
               {"grid", "the stored time grid of the recording (`select_time_grid --rule tiles`): its tiles are the cells", false},
               {"product", "the product the cells are measured over: the grid x the atoms (`select_product --time-grid --atoms`)", false}};
   n.outputs = {{"pair_cells", "a MEASUREMENT over grid x atoms: per tile pair i < j, Σ Re and Σ Im of z_i conj(z_j) over each time tile (the components traced)", false},
                {"tile_cells", "a MEASUREMENT over grid x atoms: per tile (of the network), Σ |z_i|² over each time tile", false}};
-  n.parameters = {{"frequency_normalisation", Json(), "sum_of_squared_gains | none (as signal.tile_flow's; no default)", "-", {"sum_of_squared_gains", "none"}, false},
+  n.parameters = {{"frequency_normalisation", Json(), "sum_of_squared_gains | none (as spectral.tile_flow's; no default)", "-", {"sum_of_squared_gains", "none"}, false},
                   {"support_floor", Json(), "with sum_of_squared_gains (no default)", "-", {}, true},
                   {"cell_width", Json(), "each atom's own window (a box): this many of the atom's time standard deviations, snapped to the nearest dyadic level, not finer than the grid's (no default; the sensor flow's: 2)", "-", {}, false}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64,
                              "once a run, chunk by chunk of the stored spectra: the tile operator composed on the atom's bins, one inverse transform per row, summed over the grid's tiles (a tile cut by a chunk's edge is added up across the two chunks)");
-  n.matches = "nxr flownet's per-segment C = w wᴴ traced over components, here per tile of a stored time grid and rolled up to each atom's own window at the test; compute nxr::signal::timeCellPairFlow";
+  n.matches = "nxr flownet's per-segment C = w wᴴ traced over components, here per tile of a stored time grid and rolled up to each atom's own window at the test; compute nxr::spectral::timeCellPairFlow";
   n.description = "the tiles' cross-spectrum of each atom summed over the tiles of a stored time grid: the sums the sign-flip test and its mean edge flow read (measurements over the grid x atoms)";
   n.plan = [](const ng::Types& in, const Json& p) {
     for (const char* k : {"spectra", "operator", "frequency", "grid", "product"}) if (!in.count(k)) ng::refuse(std::string(kCells) + ": " + k + " is not given");
@@ -652,7 +652,7 @@ ng::NodeSpec tile_time_cells() {
     const spectra_readers::TimeGrid g = spectra_readers::time_grid_of(cp.grid, s, kCells);
     spectra_readers::check_cells_product(cp.product, g, {A}, kCells);
     const double width = pr.p["cell_width"].get<double>();
-    const Eigen::MatrixXd tileReadout = nxr::signal::componentMajor(M, 3);                    // the tile operator, component-major
+    const Eigen::MatrixXd tileReadout = nxr::spectral::componentMajor(M, 3);                    // the tile operator, component-major
     const std::vector<std::int32_t> tilePairs = tile_pairs(T);
     std::vector<std::vector<Eigen::MatrixXd>> pairs, tiles;
     Json groups = Json::array();
@@ -676,22 +676,22 @@ ng::NodeSpec tile_time_cells() {
   return n;
 }
 
-// ── stats.network_sign_flip ──────────────────────────────────────────────────────────────────────────────────────
-const char* const kFlip = "stats.network_sign_flip";
+// ── statistics.network_sign_flip ──────────────────────────────────────────────────────────────────────────────────────
+const char* const kFlip = "statistics.network_sign_flip";
 ng::NodeSpec network_sign_flip() {
   ng::NodeSpec n;
   n.name = kFlip;
   n.kind = ng::Kind::array;
-  n.inputs = {{"pair_cells", "each atom's stored pair cells (signal.tile_time_cells: a measurement over the time grid x the atoms)", false},
-              {"tile_cells", "each atom's stored tile cells (signal.tile_time_cells)", false},
-              {"pairs", "the tile pairs (meeg.tile_pairs): their streamline counts and distances", false}};
+  n.inputs = {{"pair_cells", "each atom's stored pair cells (spectral.tile_time_cells: a measurement over the time grid x the atoms)", false},
+              {"tile_cells", "each atom's stored tile cells (spectral.tile_time_cells)", false},
+              {"pairs", "the tile pairs (geometry.tile_pairs): their streamline counts and distances", false}};
   n.outputs = {{"consistency", "per atom and pair: the mean edge flow over the cells, its p and family-wise p, the control flag, the phase of the cells' summed cross-spectrum", false}};
   n.parameters = {{"patterns", Json(), "the random sign patterns over the cells (no default; nxr: 2000)", "-", {}, false},
                   {"seed", Json(), "the seed of numpy's default_rng, created once a run and drawn in the reference's order: per atom the flip, then the control's draws (no default; nxr: 0)", "-", {}, false},
                   {"min_streamlines", Json(), "a pair is joined when at least this many streamlines join it (no default; nxr: 10)", "streamlines", {}, false},
                   {"distance_bin_edges", Json(), "the edges of the distance bins the control is matched in, in the pairs' distance unit (no default; nxr: 0 30 45 60 80 100 130 170 250 mm)", "-", {}, false}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64, "a statistic of the cells: one numpy generator, drawn in the reference's order");
-  n.matches = "nxr flownet's flip (sign flip over segments, |null| >= |obs|, family-wise maximum on the sums normalised by Σ|F|) and its distance-matched control (rng.choice per np.digitize bin), numpy default_rng bit for bit; compute nxr::stats::networkSignFlip, distanceMatchedControl";
+  n.matches = "nxr flownet's flip (sign flip over segments, |null| >= |obs|, family-wise maximum on the sums normalised by Σ|F|) and its distance-matched control (rng.choice per np.digitize bin), numpy default_rng bit for bit; compute nxr::statistics::networkSignFlip, distanceMatchedControl";
   n.description = "the reference's nulls of the flow through the network: the sign-flip (time reversal) test of each pair's edge flow over the cells with its family-wise maximum, and the distance-matched not-joined pairs as the control";
   n.plan = [](const ng::Types& in, const Json& p) {
     for (const char* k : {"pair_cells", "tile_cells", "pairs"}) if (!in.count(k)) ng::refuse(std::string(kFlip) + ": " + k + " is not given");
@@ -716,8 +716,8 @@ ng::NodeSpec network_sign_flip() {
     std::vector<std::uint8_t> joined(static_cast<std::size_t>(P));
     Eigen::VectorXd distance(P);
     for (std::int64_t q = 0; q < P; ++q) { joined[static_cast<std::size_t>(q)] = pr.weight(q) > 0; distance(q) = cell(pairs, q, 4); }
-    const std::vector<std::int64_t> bins = nxr::stats::digitize(distance, p["distance_bin_edges"].get<std::vector<double>>());
-    nxr::stats::NumpyGenerator generator(static_cast<std::uint64_t>(p["seed"].get<std::int64_t>()));
+    const std::vector<std::int64_t> bins = nxr::statistics::digitize(distance, p["distance_bin_edges"].get<std::vector<double>>());
+    nxr::statistics::NumpyGenerator generator(static_cast<std::uint64_t>(p["seed"].get<std::int64_t>()));
     const std::int64_t patterns = p["patterns"].get<std::int64_t>();
     ng::Array out;
     out.rows = static_cast<std::int64_t>(pc.groups.size()); out.cols = 5 * P;
@@ -732,14 +732,14 @@ ng::NodeSpec network_sign_flip() {
       for (std::int64_t s = 0; s < S; ++s)
         for (std::int64_t i = 0; i < T; ++i)
           for (std::int64_t j = i + 1; j < T; ++j) {
-            const std::int64_t q = nxr::meeg::pairIndex(i, j, T);
+            const std::int64_t q = nxr::spectral::pairIndex(i, j, T);
             const double d = std::sqrt(Pw(s, i) * Pw(s, j));
             const double imag = Im(s, q);
             flows(s, q) = static_cast<double>(static_cast<float>(imag / d));                    // the reference's C.imag / outer(d, d), kept in float32 as its FS array (no guard: as the reference)
             re(q) += Re(s, q); im(q) += imag;
           }
-      const nxr::stats::NetworkSignFlip f = nxr::stats::networkSignFlip(flows, patterns, generator);
-      const std::vector<std::uint8_t> control = nxr::stats::distanceMatchedControl(joined, bins, generator);
+      const nxr::statistics::NetworkSignFlip f = nxr::statistics::networkSignFlip(flows, patterns, generator);
+      const std::vector<std::uint8_t> control = nxr::statistics::distanceMatchedControl(joined, bins, generator);
       for (std::int64_t q = 0; q < P; ++q) out.data.push_back(f.sum(q) / static_cast<double>(S));
       for (std::int64_t q = 0; q < P; ++q) out.data.push_back(f.p(q));
       for (std::int64_t q = 0; q < P; ++q) out.data.push_back(f.familywiseP(q));
@@ -768,13 +768,13 @@ ng::NodeSpec network_sign_flip() {
   return n;
 }
 
-// ── stats.run_replication ────────────────────────────────────────────────────────────────────────────────────────
-const char* const kReplication = "stats.run_replication";
+// ── statistics.run_replication ────────────────────────────────────────────────────────────────────────────────────────
+const char* const kReplication = "statistics.run_replication";
 ng::NodeSpec run_replication() {
   ng::NodeSpec n;
   n.name = kReplication;
   n.kind = ng::Kind::array;
-  n.inputs = {{"first", "one run's edge flows (stats.network_sign_flip)", false}, {"second", "another run's, on the same tiles and atoms", false}, {"pairs", "the tile pairs (meeg.tile_pairs)", false}};
+  n.inputs = {{"first", "one run's edge flows (statistics.network_sign_flip)", false}, {"second", "another run's, on the same tiles and atoms", false}, {"pairs", "the tile pairs (geometry.tile_pairs)", false}};
   n.outputs = {{"replication", "per atom: the correlation of the two runs' mean edge flows over the joined pairs, and over the not-joined pairs", false}};
   n.parameters = {{"min_streamlines", Json(), "a pair is joined when at least this many streamlines join it (no default; nxr: 10)", "streamlines", {}, false}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64, "once: Pearson correlations over the pairs");
@@ -789,7 +789,7 @@ ng::NodeSpec run_replication() {
   n.run = [](const std::any& prepared, const ng::Arrays&) {
     const auto& [first, second, pairs, p] = std::any_cast<const std::tuple<ng::Array, ng::Array, ng::Array, Json>&>(prepared);
     const PairsRead pr = pairs_read(pairs, p["min_streamlines"].get<double>(), kReplication);
-    // each run's mean edge flow: stats.network_sign_flip's measurement in a run, or the stored measurement mean_edge_flow (read by its measure) of each run
+    // each run's mean edge flow: statistics.network_sign_flip's measurement in a run, or the stored measurement mean_edge_flow (read by its measure) of each run
     const std::pair<std::int64_t, std::int64_t> firstShape = atoms_rows(first), secondShape = atoms_rows(second);
     const std::int64_t A = firstShape.first, firstRows = firstShape.second, secondAtoms = secondShape.first, secondRows = secondShape.second;
     if (firstRows != pr.pairs || secondRows != pr.pairs) ng::refuse(std::string(kReplication) + ": the runs' flows are not on the pairs' tiles");
@@ -816,13 +816,13 @@ ng::NodeSpec run_replication() {
   return n;
 }
 
-// ── meeg.network_flow ──────────────────────────────────────────────────────────────────────────────────────
-// the graph's STORED Hodge-Dirac modes (meeg.graph_hodge_dirac, read back as a plain operator [(V + E) x K] and its eigenvalues [K]) as compute's GraphModes
-nxr::meeg::GraphModes stored_graph_modes(const ng::Array& vectors, const ng::Array& eigenvalues, std::int64_t V, std::int64_t E, const char* who) {
+// ── spectral.network_flow ──────────────────────────────────────────────────────────────────────────────────────
+// the graph's STORED Hodge-Dirac modes (geometry.graph_hodge_dirac, read back as a plain operator [(V + E) x K] and its eigenvalues [K]) as compute's GraphModes
+nxr::spectral::GraphModes stored_graph_modes(const ng::Array& vectors, const ng::Array& eigenvalues, std::int64_t V, std::int64_t E, const char* who) {
   const std::int64_t K = vectors.cols;
   if (vectors.rows != V + E) ng::refuse(std::string(who) + ": the modes are not the graph's ([(V + E) x K] with V " + std::to_string(V) + " and E " + std::to_string(E) + "; they have " + std::to_string(vectors.rows) + " rows): solved on another graph");
   if (static_cast<std::int64_t>(eigenvalues.size()) != K) ng::refuse(std::string(who) + ": the eigenvalues are not one per mode");
-  nxr::meeg::GraphModes m;
+  nxr::spectral::GraphModes m;
   m.nodes = V; m.edges = E;
   m.forms = matrix_of(vectors);
   m.mu.resize(K);
@@ -835,22 +835,22 @@ nxr::meeg::GraphModes stored_graph_modes(const ng::Array& vectors, const ng::Arr
   }
   return m;
 }
-const char* const kNetwork = "meeg.network_flow";
+const char* const kNetwork = "spectral.network_flow";
 ng::NodeSpec network_flow() {
   ng::NodeSpec n;
   n.name = kNetwork;
   n.kind = ng::Kind::array;
-  n.inputs = {{"pairs", "the tile pairs (meeg.tile_pairs): the codes the flow is on", false},
-              {"network", "the network: a graph manifold (meeg.tile_pairs' graph): its edges are the joined pairs", false},
+  n.inputs = {{"pairs", "the tile pairs (geometry.tile_pairs): the codes the flow is on", false},
+              {"network", "the network: a graph manifold (geometry.tile_pairs' graph): its edges are the joined pairs", false},
               {"conductance", "the graph's edge weights (star1), the field its modes were solved with", false},
               {"modes", "the graph's STORED Hodge-Dirac modes: the eigenvectors operator (`nxr-neuro run eigenmodes --graph`)", false},
               {"eigenvalues", "their eigenvalues (lambda; 0 on a cycle mode)", false},
-              {"flow", "the edge flow per atom: stats.network_sign_flip's consistency (its first measure mean_edge_flow: the mean over the cells, the reference's), a measurement over the atoms", false}};
+              {"flow", "the edge flow per atom: statistics.network_sign_flip's consistency (its first measure mean_edge_flow: the mean over the cells, the reference's), a measurement over the atoms", false}};
   n.outputs = {{"network_tiles", "a MEASUREMENT over the atoms: per tile its divergence and graph potential", false},
                {"network_modes", "a MEASUREMENT over the atoms: the flow's coefficient on each of the graph's modes", false},
                {"network_totals", "a MEASUREMENT over the atoms, one row: the gradient part's, the cycle part's and the flow's star1 energies", false}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64, "once: inner products with the stored modes, from the stored edge flows (no solve)");
-  n.matches = "nxr flownet's div = Beᵀ Fj, phi = lstsq(sqrt(w) Be, sqrt(w) Fj), gshare; here the flow's coefficients on the graph's stored Hodge-Dirac modes (the surfaces' flowSplit on a graph), the weights the graph's conductance; compute nxr::meeg::networkFlow";
+  n.matches = "nxr flownet's div = Beᵀ Fj, phi = lstsq(sqrt(w) Be, sqrt(w) Fj), gshare; here the flow's coefficients on the graph's stored Hodge-Dirac modes (the surfaces' flowSplit on a graph), the weights the graph's conductance; compute nxr::spectral::networkFlow";
   n.description = "the network's view of the edge flow per atom: the net flow into each tile, the flow's coefficient on every mode of the graph (gradient and cycle parts), the graph potential and the parts' energies";
   n.plan = [](const ng::Types& in, const Json&) {
     for (const char* k : {"pairs", "network", "conductance", "modes", "eigenvalues", "flow"}) if (!in.count(k)) ng::refuse(std::string(kNetwork) + ": " + k + " is not given");
@@ -868,18 +868,18 @@ ng::NodeSpec network_flow() {
     if (pp.value("codes", Json()) != gp.value("codes", Json()) || fp.value("codes", Json()) != gp.value("codes", Json())) ng::refuse(std::string(kNetwork) + ": the pairs, the network and the flow are not on the same tiles");
     if (pp.value("tiles", std::int64_t(-1)) != T) ng::refuse(std::string(kNetwork) + ": the pairs are not on the network's tiles");
     const Eigen::VectorXd conductance = cell_values(handed(c, "conductance", kNetwork), E, "conductance", kNetwork);
-    const nxr::meeg::GraphModes modes = stored_graph_modes(handed(c, "modes", kNetwork), handed(c, "eigenvalues", kNetwork), T, E, kNetwork);
+    const nxr::spectral::GraphModes modes = stored_graph_modes(handed(c, "modes", kNetwork), handed(c, "eigenvalues", kNetwork), T, E, kNetwork);
     const std::int64_t K = modes.mu.size(), P = T * (T - 1) / 2;
     const std::pair<std::int64_t, std::int64_t> flowShape = atoms_rows(flow);
-    const std::int64_t A = flowShape.first, flowRows = flowShape.second;                                                // stats.network_sign_flip's measurement: the mean edge flow per pair and atom
+    const std::int64_t A = flowShape.first, flowRows = flowShape.second;                                                // statistics.network_sign_flip's measurement: the mean edge flow per pair and atom
     if (flowRows != P) ng::refuse(std::string(kNetwork) + ": the flow is not on the network's tile pairs");
-    if (first_measure(flow) != "mean_edge_flow") ng::refuse(std::string(kNetwork) + ": flow is not the mean edge flow (stats.network_sign_flip's consistency): its first measure is '" + first_measure(flow) + "'");
+    if (first_measure(flow) != "mean_edge_flow") ng::refuse(std::string(kNetwork) + ": flow is not the mean edge flow (statistics.network_sign_flip's consistency): its first measure is '" + first_measure(flow) + "'");
     ng::Array out;
     out.rows = A; out.cols = 2 * T + K + 3;
     for (std::int64_t a = 0; a < A; ++a) {
       Eigen::VectorXd edgeFlow(E);                                                    // the pairs' flow read on the graph's edges (tail < tip: the pair's i -> j)
-      for (std::int64_t e = 0; e < E; ++e) edgeFlow(e) = measured(flow, nxr::meeg::pairIndex(edges[static_cast<std::size_t>(2 * e)], edges[static_cast<std::size_t>(2 * e + 1)], T), a, 0);
-      const nxr::meeg::NetworkFlow nf = nxr::meeg::networkFlow(edgeFlow, edges, conductance, modes);
+      for (std::int64_t e = 0; e < E; ++e) edgeFlow(e) = measured(flow, nxr::spectral::pairIndex(edges[static_cast<std::size_t>(2 * e)], edges[static_cast<std::size_t>(2 * e + 1)], T), a, 0);
+      const nxr::spectral::NetworkFlow nf = nxr::spectral::networkFlow(edgeFlow, edges, conductance, modes);
       for (std::int64_t i = 0; i < T; ++i) out.data.push_back(nf.divergence(i));
       for (std::int64_t i = 0; i < T; ++i) out.data.push_back(nf.potential(i));
       for (std::int64_t k = 0; k < K; ++k) out.data.push_back(nf.coefficients(k));
@@ -887,7 +887,7 @@ ng::NodeSpec network_flow() {
     }
     const Json producer = Json{{"tiles", T}, {"edges", E}, {"modes", K}, {"cycles", modes.cycles}, {"atoms", A}, {"codes", gp.value("codes", Json())}, {"frequencies_hz", fp.value("frequencies_hz", Json::array())},
                                {"network", graph.meta.value("name", std::string())}, {"modes_read", c.at("modes").meta.value("name", std::string())},
-                               {"edge_flow", "the mean over the cells of Im C_ij / sqrt(C_ii C_jj) (stats.network_sign_flip: the reference's), read on the graph's edges"},
+                               {"edge_flow", "the mean over the cells of Im C_ij / sqrt(C_ii C_jj) (statistics.network_sign_flip: the reference's), read on the graph's edges"},
                                {"weights", "the graph's metric: its conductance (streamline count / median length) on the edges, its tiles' areas on the vertices (the stored modes')"},
                                {"derived_at_read", Json{{"gradient_share", "weighted_gradient_squares / weighted_flow_squares"}, {"cycle_share", "weighted_cycle_squares / weighted_flow_squares"}, {"energy_per_mode", "flow_coefficient^2 x |phi_k|^2 (1/2 exact, 1 cycle)"}}},
                                {"warnings", warnings()}};
@@ -916,4 +916,4 @@ void register_connectome_flow_nodes() {
     if (!r.find(n.name)) r.add(std::move(n));
 }
 
-}  // namespace nxr::pipelines::graph
+}  // namespace nxr::pipelines::expression

@@ -15,7 +15,7 @@
 // selection), low rank (U Vᴴ), factored inverse (a stored Cholesky factor: a solve), prolongation (a grid's coarse cells to its fine ones; its adjoint in the cells'
 // stars is the mass-weighted mean), and the combinators compose, sum, scaled, vertical and horizontal stack, block diagonal and Kronecker (A ⊗ B applied as A X Bᵀ,
 // never formed). The forms on transforms (Fourier, filterbank analysis and synthesis, mode analysis and synthesis, Chebyshev polynomials) wrap the signal toolbox's
-// code and are made in nxr/signal/linear_forms.h; a stored operator row is read into its form by the pipelines' face (nxr/pipelines/face.h, `linear`).
+// code and are made in nxr/spectral/linear_forms.h; a stored operator row is read into its form by the pipelines' face (nxr/pipelines/face.h, `linear`).
 //
 // FUSION (fuse): a composition is simplified, exactly, by its forms' rules (a product of gains is one gain; a restriction of a matrix is its rows; restriction then
 // embedding of one selection is the identity; dense or sparse products formed when that is cheaper a column; a Kronecker or block-diagonal product factor by factor;
@@ -174,10 +174,10 @@ LinearOperator restriction(const Space& space, const std::vector<std::int64_t>& 
 LinearOperator embedding(const Space& space, const std::vector<std::int64_t>& members, const std::string& selection);
 /** U Vᴴ: U [codomain x rank], V [domain x rank] */
 LinearOperator lowRank(Eigen::MatrixXcd U, Eigen::MatrixXcd V, const Space& domain, const Space& codomain);
-/** A⁻¹ applied by a solve with the Cholesky factor of a symmetric positive definite A (the factor type of nxr/operators/factorization.h); its inverse, A, declared exact */
+/** A⁻¹ applied by a solve with the Cholesky factor of a symmetric positive definite A (the factor type of nxr/geometry/factorization.h); its inverse, A, declared exact */
 LinearOperator factoredInverse(const Sparse& A, const Space& space);
-/** a grid's PROLONGATION P [fine cells x coarse cells] (0/1: each fine cell takes its coarse cell's value; select::expansionOperator(coarse, fine, "mean")).
- *  The spaces carry the cells' stars (select::Level::star0); P's metric adjoint is then the mass-weighted mean ⋆0_c⁻¹ Pᵀ ⋆0_f, declared its left inverse.
+/** a grid's PROLONGATION P [fine cells x coarse cells] (0/1: each fine cell takes its coarse cell's value; grid::expansionOperator(coarse, fine, "mean")).
+ *  The spaces carry the cells' stars (grid::Level::star0); P's metric adjoint is then the mass-weighted mean ⋆0_c⁻¹ Pᵀ ⋆0_f, declared its left inverse.
  *  Refused (std::invalid_argument) when the coarse star is not the sum of its fine cells' (P would not be an isometry) */
 LinearOperator prolongation(const Sparse& P, const Space& coarse, const Space& fine);
 

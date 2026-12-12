@@ -21,7 +21,7 @@ the instrument cannot resolve; it does not claim more than it measures.
 |---|---|---|
 | `compute/` | `nxr_compute` | the maths on a cortical surface: operators, eigenmodes, filterbanks, flow, events (Eigen, Spectra, geometry-central, pocketfft; no file I/O) |
 | `io/` | `nxr_io` | the nxr dataset format (SQLite rows plus Zarr v3 arrays; a subject is a self-contained package, store format 53, a dataset a catalogue of packages, and a template a released, versioned package found on a search path), a chunked recording reader, and a Brainstorm protocol importer |
-| `meeg/` | `nxr_meeg` | MEG/EEG source imaging: head models, noise covariance, minimum-norm kernels |
+| `meeg/` | `nxr_instrument` | MEG/EEG source imaging: head models, noise covariance, minimum-norm kernels |
 | `pipelines/` | `nxr_pipelines` | the glue: read with `io`, compute with `compute` and `meeg`, write with `io`, cached |
 | `cli/` | `nxr-neuro` | the command |
 | `bindings/` | | MATLAB MEX, Node and WebAssembly bindings of `compute` |
@@ -68,9 +68,9 @@ One wheel per platform serves every Python 3.12 or newer. Only NumPy is required
     pip install wheel-linux-x86_64/nxr_neuro-<version>-cp312-abi3-manylinux_2_28_x86_64.whl      # or the macOS wheel
 
     import nxr_neuro as nn
-    r = nn.compute.signal.psd(x, sfreq=1000.0)                 # x: [channels, samples]; r.frequencies, r.psd (scipy.signal.welch's values)
-    y = nn.compute.signal.bandpass(x, 8, 13, sfreq=1000.0)
-    c = nn.compute.stats.pca(table)                             # observations x features
+    r = nn.compute.spectral.psd(x, sfreq=1000.0)                 # x: [channels, samples]; r.frequencies, r.psd (scipy.signal.welch's values)
+    y = nn.compute.spectral.bandpass(x, 8, 13, sfreq=1000.0)
+    c = nn.compute.statistics.pca(table)                             # observations x features
     rec = nn.io.open_edf("rest.edf")                      # header now, samples by block; the span is always yours
     block = rec.read(start=0, stop=10_000)                # [channels, samples], SI units
     volume, header = nn.io.read_nifti("t1.nii.gz")

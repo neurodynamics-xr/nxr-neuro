@@ -1,6 +1,6 @@
 // nxr-pipelines — a subject's Hodge–Dirac eigensolve, stored in the four classes (Manifold, Field, Selection, Operator) on the schema's chain-complex design (D92, D93).
 // THE VERBS ARE DEFINITIONS: `nxr-neuro run intrinsic` (definitions/intrinsic.yaml, the step `geometry.intrinsic`) makes a surface's INTRINSIC TRIANGULATION, and `nxr-neuro run eigenmodes`
-// (definitions/eigenmodes.yaml, the step `operators.hodge_dirac`) solves on it (the runner makes the triangulation first when it is not stored). What stays here: the pure functions the steps
+// (definitions/eigenmodes.yaml, the step `geometry.hodge_dirac`) solves on it (the runner makes the triangulation first when it is not stored). What stays here: the pure functions the steps
 // call (`intrinsic_triangulation`, `solve_hodge_dirac`, which tests call too) and `eigen_solve`, the library's thin caller of the definitions.
 // The twin of `nxr eigen solve` (nxr.pipelines.hodge) for a surface of one closed piece (a cortex of two hemispheres is glued first by `run glue`, and the glued surface named): intrinsic Delaunay,
 // the split solve (the Laplace–Beltrami ladder d0^T *1 d0 with *0: exact modes; the 2-form ladder *2 d1 *1^-1 d1^T *2 with *2: coexact modes), cut at ONE lambda, the constants out.
@@ -31,24 +31,24 @@
 #include <string>
 #include <vector>
 
-#include "nxr/operators/factorization.h"
+#include "nxr/geometry/factorization.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/mesh.h"
 #include "nxr/geometry/curvature.h"
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/operators/trivial_connection.h"
+#include "nxr/geometry/trivial_connection.h"
 #include "nxr/geometry/transport.h"
 #include "nxr/geometry/parametrization.h"
-#include "nxr/operators/dec.h"
-#include "nxr/operators/dirac.h"
-#include "nxr/operators/laplacians.h"
-#include "nxr/operators/eigen.h"
-#include "nxr/signal/hodge_decomposition.h"
-#include "nxr/operators/assembled.h"
-#include "nxr/synthesis/fields.h"
-#include "nxr/signal/surface_calculus.h"
+#include "nxr/geometry/dec.h"
+#include "nxr/geometry/dirac.h"
+#include "nxr/geometry/laplacians.h"
+#include "nxr/geometry/eigen.h"
+#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/geometry/assembled.h"
+#include "nxr/geometry/fields.h"
+#include "nxr/spectral/surface/surface_calculus.h"
 #include "nxr/pipelines/cache.h"
 #include "nxr/pipelines/input.h"
 
@@ -92,7 +92,7 @@ struct HodgeDirac {
 // constants as named, recorded options of the shared names: `mollify` (the mollification margin relative to the mean edge length) and `flip_eps` (an edge is
 // flipped while its cotan weight is below -flip_eps); both in the cache key and the provenance.
 struct SolveMethod {
-  nxr::operators::HodgeSolveOptions solve;   // shift, sigma, slice, normalize (+ convergence controls tol, ncv, maxit)
+  nxr::geometry::HodgeSolveOptions solve;   // shift, sigma, slice, normalize (+ convergence controls tol, ncv, maxit)
   std::optional<double> star1_floor;               // floor of *1 (the cotan weights); unset = none
   double mollify = 1e-6;                           // delta = mollify x the mean edge length (the Studio's `mollify`)
   double flip_eps = 1e-6;                          // the Studio's `flipEps`

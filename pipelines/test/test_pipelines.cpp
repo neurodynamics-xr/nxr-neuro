@@ -20,7 +20,7 @@
 #include "nxr/io/task/task.h"
 #include "nxr/io/selection_store.h"
 #include "nxr/io/subject_api.h"
-#include "nxr/operators/dirac.h"
+#include "nxr/geometry/dirac.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/surface_maps.h"
 #include "nxr/pipelines/eigen.h"
@@ -279,7 +279,7 @@ int main() {
     const SurfaceInput glued = read_surface(s3, std::string("cortex_glued"));
     nxr::geometry::DelaunayOptions dopt;
     const nxr::geometry::SurfaceArrays sa = nxr::geometry::surfaceArrays(glued.vertices.data(), static_cast<int>(Vg), glued.faces.data(), static_cast<int>(glued.n_faces()), nxr::geometry::intrinsicOptions(true, dopt));
-    const nxr::operators::hodgedirac::HodgeDirac hd = nxr::operators::hodgedirac::assemble(sa, 1e-9, 1e-6, 1e-6);
+    const nxr::geometry::hodgedirac::HodgeDirac hd = nxr::geometry::hodgedirac::assemble(sa, 1e-9, 1e-6, 1e-6);
     CHECK(hd.nE == nE && hd.nF == nF);
     {
       const std::vector<std::uint8_t> raw = ArrayReader::open(s3.store(), text(*im, "path") + "/faces").read();   // its stored faces are the construction's

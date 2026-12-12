@@ -1,4 +1,4 @@
-// nxr::stats network nulls (nxr/stats/network_flip.h) against numpy (golden/network_flip_golden.txt, golden/gen_network_flip_golden.py): the reference's sign flip and its
+// nxr::stats network nulls (nxr/statistics/network_flip.h) against numpy (golden/network_flip_golden.txt, golden/gen_network_flip_golden.py): the reference's sign flip and its
 // family-wise p, numpy's choice without replacement and the distance-matched control, drawn from ONE generator in the reference's order (bit for bit).
 #include <cmath>
 #include <cstdio>
@@ -11,9 +11,9 @@
 #include <Eigen/Dense>
 
 #include "check.h"
-#include "nxr/stats/network_flip.h"
+#include "nxr/statistics/network_flip.h"
 
-using namespace nxr::stats;
+using namespace nxr::statistics;
 
 int main() {
   std::ifstream in(std::string(NXR_TEST_GOLDEN_DIR) + "/network_flip_golden.txt");

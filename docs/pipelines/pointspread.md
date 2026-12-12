@@ -46,7 +46,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`meeg.pointspread`](../nodes.md) | forward=forward, kernel=kernel | spatial_scales=$spatial_scales, reference_scale=$reference_scale, fraction=$fraction, vertices=$vertices, list=$list, transform=$transform, modes=$modes, order=$order, tolerance=$tolerance, spatial_shape=$spatial_shape | spread |
+| before | [`instrument.pointspread`](../nodes.md) | forward=forward, kernel=kernel | spatial_scales=$spatial_scales, reference_scale=$reference_scale, fraction=$fraction, vertices=$vertices, list=$list, transform=$transform, modes=$modes, order=$order, tolerance=$tolerance, spatial_shape=$spatial_shape | spread |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 

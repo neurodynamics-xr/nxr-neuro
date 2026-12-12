@@ -42,13 +42,13 @@ parameters:
 
 steps:
   before:
-    - {node: signal.filter_gain, in: {spectra: spectra}, with: {kind: notch, frequencies: $frequencies, harmonics: $harmonics, method: $method, ripple: $ripple, transition: $transition, edge: $edge, transient_samples: $transient_samples, remove_mean: $remove_mean, notch_bandwidth: $notch_bandwidth, bandstop_order: $bandstop_order, tolerance: $tolerance}, out: gain, when: [{domain: frequency}, {gain_from: stored_fft}]}
-    - {node: signal.filter_gain, in: {recording: rate}, with: {overlap_samples: $overlap_samples, transform_samples: $transform_samples, frequency_span: $frequency_span, kind: notch, frequencies: $frequencies, harmonics: $harmonics, method: $method, ripple: $ripple, transition: $transition, edge: $edge, transient_samples: $transient_samples, remove_mean: $remove_mean, notch_bandwidth: $notch_bandwidth, bandstop_order: $bandstop_order, tolerance: $tolerance}, out: gain, when: [{domain: frequency}, {gain_from: frequency_line}]}
+    - {node: spectral.filter_gain, in: {spectra: spectra}, with: {kind: notch, frequencies: $frequencies, harmonics: $harmonics, method: $method, ripple: $ripple, transition: $transition, edge: $edge, transient_samples: $transient_samples, remove_mean: $remove_mean, notch_bandwidth: $notch_bandwidth, bandstop_order: $bandstop_order, tolerance: $tolerance}, out: gain, when: [{domain: frequency}, {gain_from: stored_fft}]}
+    - {node: spectral.filter_gain, in: {recording: rate}, with: {overlap_samples: $overlap_samples, transform_samples: $transform_samples, frequency_span: $frequency_span, kind: notch, frequencies: $frequencies, harmonics: $harmonics, method: $method, ripple: $ripple, transition: $transition, edge: $edge, transient_samples: $transient_samples, remove_mean: $remove_mean, notch_bandwidth: $notch_bandwidth, bandstop_order: $bandstop_order, tolerance: $tolerance}, out: gain, when: [{domain: frequency}, {gain_from: frequency_line}]}
   chunks:
     when: {domain: time}
     over: recording
     do:
-      - {node: signal.filter, in: {x: recording, mean: mean}, with: {kind: notch, frequencies: $frequencies, harmonics: $harmonics, method: $method, ripple: $ripple, transition: $transition, edge: $edge, transient_samples: $transient_samples, remove_mean: $remove_mean, notch_bandwidth: $notch_bandwidth, bandstop_order: $bandstop_order, tolerance: $tolerance}, out: y}
+      - {node: spectral.filter, in: {x: recording, mean: mean}, with: {kind: notch, frequencies: $frequencies, harmonics: $harmonics, method: $method, ripple: $ripple, transition: $transition, edge: $edge, transient_samples: $transient_samples, remove_mean: $remove_mean, notch_bandwidth: $notch_bandwidth, bandstop_order: $bandstop_order, tolerance: $tolerance}, out: y}
 
 outputs:
   gain: {kind: statistic, name: "{name}_gain", of: recording, axes: [{name: frequency, line: "{recording}_freq_overlapped", of_time: recording.time}], when: {domain: frequency}}

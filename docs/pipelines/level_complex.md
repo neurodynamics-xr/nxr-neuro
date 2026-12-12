@@ -36,7 +36,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`select.level_complex`](../nodes.md) | surface=surface, tiles=tiles | spatial_scale=$spatial_scale, mesh=$mesh | d0, star1, crossing, d1 |
+| before | [`grid.level_complex`](../nodes.md) | surface=surface, tiles=tiles | spatial_scale=$spatial_scale, mesh=$mesh | d0, star1, crossing, d1 |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 
@@ -61,7 +61,7 @@ surface's fine complex by the grid's tiles at the level a stated scale sets, and
 star0 is the grid's own `w` (the tiles' barycentric areas). Whether the level makes a valid surface complex (halfedges with twin and next) and why not is in the producer record.
 A consumer names it with `made_by: level_complex` (made once, when first needed). The time line's levels are closed form and store nothing.
 
-THE GRAPH. surface (vertices, faces) + tiles (the grid at the stated level) --[select.level_complex]--> d0, star1, crossing, d1.
+THE GRAPH. surface (vertices, faces) + tiles (the grid at the stated level) --[grid.level_complex]--> d0, star1, crossing, d1.
 
   nxr-neuro run select_dyadic_surface --dataset D --subject S --surface meg_surface --rule subject
   nxr-neuro run level_complex --dataset D --subject S --surface meg_surface --tiles "meg_surface tiles" --spatial-scale "parts 16"

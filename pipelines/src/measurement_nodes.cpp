@@ -19,22 +19,22 @@
 #include <set>
 
 #include "nxr/geometry/intrinsic_surface.h"
-#include "nxr/select/dyadic.h"
-#include "nxr/measurement/estimate.h"
-#include "nxr/measurement/measures.h"
-#include "nxr/measurement/reduce.h"
-#include "nxr/measurement/roll_up.h"
-#include "nxr/measurement/summarize.h"
-#include "nxr/quantity/quantity.h"
-#include "nxr/select/events.h"
-#include "nxr/select/grid.h"
-#include "nxr/select/partition.h"
+#include "nxr/grid/dyadic.h"
+#include "nxr/statistics/estimate.h"
+#include "nxr/selection/measures.h"
+#include "nxr/selection/reduce.h"
+#include "nxr/selection/roll_up.h"
+#include "nxr/statistics/summarize.h"
+#include "nxr/core/quantity.h"
+#include "nxr/selection/events.h"
+#include "nxr/grid/addresses.h"
+#include "nxr/grid/partition.h"
 #include "nxr/selection/resolved.h"
 #include "nxr/selection/selection.h"
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
-namespace nm = nxr::measurement;
+namespace nm = nxr::selection;
 namespace ns = nxr::selection;
 
 namespace {
@@ -162,7 +162,7 @@ StepSpec outer_form() {
   s.inputs = {"x"};
   s.outputs = {"y"};
   s.parameters = Json::object();
-  s.matches = "the Studio's fieldForms.ts `outer` (complex-extended); the channels' cross-spectral density of a window is its mean (nxr::signal::spectral::CrossWelch)";
+  s.matches = "the Studio's fieldForms.ts `outer` (complex-extended); the channels' cross-spectral density of a window is its mean (nxr::spectral::welch::CrossWelch)";
   s.description = "z zᴴ per sample: the outer product of the channels' analytic signal (rows a * M + b = z_a conj z_b), pointwise";
   s.traits = node_traits(TimeBehaviour::pointwise, Precision::float32, OutputPrecision::follows_input, "per-sample outer product in the block's own precision");
   s.plan = [](const Values& ins, const Json&, const PlanContext&) {
@@ -415,13 +415,13 @@ struct ReduceAcc { nm::Ingredients ing, ing_im; std::int64_t rows = 0; };
 
 StepSpec reduce_node() {
   StepSpec s;
-  s.name = "measurement.reduce";
+  s.name = "selection.reduce";
   s.kind = "accumulate";
   s.inputs = {"x", "over", "exclude", "weights"};
   s.optional = {"over", "exclude", "weights"};
   s.outputs = {"values", "ingredients"};
   s.parameters = Json{{"measures", nullptr}, {"weight", "none"}, {"bad_segments", "exclude"}};
-  s.matches = "the Studio's backend/src/db/measurements.ts reduceTiles and measureOverPartition (the measure registry, the lookup); compute nxr::measurement::reduce";
+  s.matches = "the Studio's backend/src/db/measurements.ts reduceTiles and measureOverPartition (the measure registry, the lookup); compute nxr::selection::reduce";
   s.description =
       "A field reduced over the members of ANY selection (a time grid, a surface grid, a product of them, a channel set, the run's span as one member), per row, in ONE pass: the additive "
       "INGREDIENTS (count, weight, sum, sum of squares, max, min, largest magnitude; per component for a vector) are folded block by block, and the requested measures are read from them "
@@ -534,7 +534,7 @@ StepSpec reduce_node() {
     }
     if (!st.product) st.members = st.factors[0].members;
     st.static_map = !x.time;
-    need(st.product || st.factors[0].kind == "time" || !x.time, "reduce: over a selection of space alone a streamed field is not reduced here (pointwise in time: a spatial grid x a time grid is a `select.product`); give the product with the time grid");
+    need(st.product || st.factors[0].kind == "time" || !x.time, "reduce: over a selection of space alone a streamed field is not reduced here (pointwise in time: a spatial grid x a time grid is a `grid.product`); give the product with the time grid");
     need(x.time || !st.product, "reduce: a map has no time axis: its selection is of its space alone, not a product with a time grid");
     if (p["weight"] != "none") {
       for (const auto& f : st.factors) {
@@ -546,8 +546,8 @@ StepSpec reduce_node() {
           nxr::geometry::IntrinsicSurface isurf(S.vertices.data(), static_cast<int>(S.n_vertices()), S.faces.data(), static_cast<int>(S.faces.size() / 3));
           st.weights = isurf.inputMixedVoronoiMass();
         } else {
-          nxr::select::Mesh mesh; mesh.n = static_cast<int>(S.n_vertices()); mesh.positions = S.vertices; mesh.faces = S.faces;
-          st.weights = nxr::select::vertexAreas(mesh);
+          nxr::grid::Mesh mesh; mesh.n = static_cast<int>(S.n_vertices()); mesh.positions = S.vertices; mesh.faces = S.faces;
+          st.weights = nxr::grid::vertexAreas(mesh);
         }
       }
       need(!st.weights.empty(), "reduce: weight " + p["weight"].dump() + " needs a member set of a surface grid to weight its vertices by");
@@ -677,16 +677,16 @@ StepSpec reduce_node() {
 }
 
 // ── reduce.members ───────────────────────────────────────────────────────────────────────────────────────────────
-// A measurement over a grid G's members, over the members of another selection given in the first one's member numbers (events detected over G): nxr::measurement::merge. The ingredients
+// A measurement over a grid G's members, over the members of another selection given in the first one's member numbers (events detected over G): nxr::selection::merge. The ingredients
 // of each event are the merge of its cells', never a second pass over the signal.
 StepSpec reduce_members_node() {
   StepSpec s;
-  s.name = "measurement.reduce_members";
+  s.name = "selection.reduce_members";
   s.kind = "after";
   s.inputs = {"x", "over"};
   s.outputs = {"values", "ingredients"};
   s.parameters = Json{{"measures", nullptr}};
-  s.matches = "the Studio's measureOverPartition over a stored measurement; compute nxr::measurement::merge";
+  s.matches = "the Studio's measureOverPartition over a stored measurement; compute nxr::selection::merge";
   s.description = "the ingredients of a measurement over a grid's members merged over the members of an irregular selection given on them (each event's cells): the event's value from its cells' "
                   "ingredients by each measure's merge rule (sums add, maxima merge), never a second pass over the signal. The events' members may overlap; no level, no roll-up.";
   s.traits = node_traits(TimeBehaviour::pointwise, Precision::float64, OutputPrecision::float64, "runs once on the ingredients: double");
@@ -709,7 +709,7 @@ StepSpec reduce_members_node() {
     const bool labelled = ev.meta.contains("event_list") && ev.rows == 1 && ev.meta.value("described_by", std::string()) == "centre + extent";
     ns::Elements groups;
     groups.size = g.cols;
-    std::vector<nxr::select::TileEvent> evs;
+    std::vector<nxr::selection::TileEvent> evs;
     if (labelled) {                                                       // an event is the cells that carry its ordinal; its centre and extent were described when it was made
       need(ev.cols == g.cols, "reduce.members: the labelling has " + std::to_string(ev.cols) + " cells, x " + std::to_string(g.cols) + " members");
       const std::int64_t E = ev.meta["events"].get<std::int64_t>();
@@ -756,7 +756,7 @@ StepSpec reduce_members_node() {
           }
         } else {
           need(width_s > 0, "reduce_members: " + m + " is read from the events' tiles; x carries no tile width (reduce over a time grid)");
-          v = m == "duration" ? nxr::select::eventDurations(evs, width_s) : m == "interval_next" ? nxr::select::eventIntervalNext(evs, width_s) : [&] {
+          v = m == "duration" ? nxr::selection::eventDurations(evs, width_s) : m == "interval_next" ? nxr::selection::eventIntervalNext(evs, width_s) : [&] {
             std::vector<double> n; for (const auto& e : evs) n.push_back(static_cast<double>(e.stop - e.first)); return n; }();
         }
         for (std::int64_t e = 0; e < E; ++e)
@@ -786,18 +786,18 @@ StepSpec reduce_members_node() {
 
 // ── reduce.statistic ─────────────────────────────────────────────────────────────────────────────────────────────
 // A STORED STATISTIC reduced over the members of a selection of its first axis (a PSD [channels x frequencies] over a channel set): `measure` of a statistic (schema 54, consolidation spec 6.1). The
-// reduction is the same function as a field's (`nxr::measurement::reduce`, members of elements): the rows of the measurement are the statistic's OTHER axes (the frequencies, in order), the
+// reduction is the same function as a field's (`nxr::selection::reduce`, members of elements): the rows of the measurement are the statistic's OTHER axes (the frequencies, in order), the
 // members the selection's. The statistic is read as it is stored; nothing is computed from the recording. Elements the selection leaves out (member -1) do not count. The values are the measures
 // as the registry derives them from the ingredients (a mean is sum / count), stored as [rows x members x components] OF THE STATISTIC (`of_statistic_id`, no field).
 StepSpec reduce_statistic_node() {
   StepSpec s;
-  s.name = "measurement.reduce_statistic";
+  s.name = "statistics.reduce_statistic";
   s.kind = "after";
   s.inputs = {"x", "over"};
   s.outputs = {"values"};
   s.parameters = Json{{"measures", nullptr}};
   s.reads_arrays = true;
-  s.matches = "the Studio's measureOverPartition over a stored statistic's first axis; compute nxr::measurement::reduce (members of elements)";
+  s.matches = "the Studio's measureOverPartition over a stored statistic's first axis; compute nxr::selection::reduce (members of elements)";
   s.description = "A stored statistic (a PSD [channels x frequencies]) reduced over the members of a selection of its first axis, by registry measures: one value per (row, member), the rows the statistic's other axes "
                   "in order. The same reduction as a field's over a set of elements, so a channel set's mean spectrum is a measurement read by name, never a loop inside a node. Elements the selection does not hold "
                   "(member -1) are left out. The measurement is OF the statistic.";
@@ -936,13 +936,13 @@ Arrays across_subjects(const Array& g, const Json& p) {
 // (the members' stored values merged code for code by each measure's rule: `across_subjects` above). The checker refuses an irregular selection (rule 18: the family mark and the move, never a parameter name).
 StepSpec roll_up_node() {
   StepSpec s;
-  s.name = "measurement.roll_up";
+  s.name = "selection.roll_up";
   s.kind = "after";
   s.inputs = {"x", "grid"};
   s.optional = {"grid"};
   s.outputs = {"values", "ingredients"};
   s.parameters = Json{{"to", nullptr}, {"measures", nullptr}, {"factor", 0}, {"merge", nullptr}};
-  s.matches = "the Studio's measurement roll-up through a grid's hierarchy (the merge rule of each measure); compute nxr::measurement::roll_up";
+  s.matches = "the Studio's measurement roll-up through a grid's hierarchy (the merge rule of each measure); compute nxr::selection::roll_up";
   s.description =
       "a measurement's ingredients carried up a GRID's closed-form hierarchy to a coarser level (`to`: a duration such as `2 s`, a tile size such as `40 mm`, `pieces`, or `whole`: one member; "
       "for a product, `factor` names the factor rolled): sums add, maxima merge, means by sum and count, ratios derived at read (the merge rule of each measure is data in the measures "
@@ -967,7 +967,7 @@ StepSpec roll_up_node() {
     need(p["to"].is_string() || p["to"].is_number(), "roll_up: `to` is the coarser level as a quantity (e.g. \"2 s\", \"40 mm\", \"pieces\", \"whole\"); a bare level index is only `index:N`");
     if (p["to"].is_string()) {
       const std::string t = p["to"].get<std::string>();
-      if (t != "whole" && t != "pieces") { try { nxr::quantity::parse(t); } catch (const std::invalid_argument& e) { refuse(std::string("roll_up: to: ") + e.what()); } }
+      if (t != "whole" && t != "pieces") { try { nxr::core::parse(t); } catch (const std::invalid_argument& e) { refuse(std::string("roll_up: to: ") + e.what()); } }
     } else refuse("roll_up: `to` is a quantity with a unit (e.g. \"2 s\"), not the bare number " + p["to"].dump());
     const Json over = x.facts.value("over", Json::object());
     need(!over.value("irregular", false), "roll_up: x is over an irregular selection (" + over.value("selection", std::string("?")) + "): it has no levels to roll up through; summarize its members instead");
@@ -1023,14 +1023,14 @@ StepSpec roll_up_node() {
       // the groups of a coarser level of the grid the ingredients are on, in the finer level's member numbers (closed form: code >> shift)
       const Json over = g.meta.value("over", Json::object());
       need(over.value("kind", std::string()) == "time", "roll_up: to " + to + ": only a time grid (a duration) or `whole` is rolled in this run; a surface grid's levels roll up through its stored closed form");
-      const nxr::quantity::Quantity q = nxr::quantity::parse(to);
+      const nxr::core::Quantity q = nxr::core::parse(to);
       const double rate = g.meta.value("rate", 0.0);
       need(rate > 0, "roll_up: the ingredients carry no sampling rate");
-      const auto level = nxr::select::level_of_duration(q.hi, rate);
+      const auto level = nxr::grid::level_of_duration(q.hi, rate);
       const int from = static_cast<int>(std::lround(std::log2(static_cast<double>(over.value("width", std::int64_t(1))))));
       need(level.level >= from, "roll_up: " + to + " is finer than the grid's tiles (" + std::to_string(over.value("width", std::int64_t(1))) + " samples): a roll-up goes coarser");
       const ns::Line line{"s", over.value("size", std::int64_t(0)), g.meta.value("origin", 0.0), 1.0 / rate};
-      const ns::Selection grid = nxr::select::time_grid(line, from);
+      const ns::Selection grid = nxr::grid::time_grid(line, from);
       groups = nm::coarser_groups(grid, from, level.level);
       if (ctx.say) ctx.say(Json{{"stage", "roll_up"}, {"to", to}, {"level", level.level}, {"snapped_s", level.snapped}});
     }
@@ -1088,21 +1088,21 @@ StepSpec roll_up_node() {
 }
 
 // ── summarize ────────────────────────────────────────────────────────────────────────────────────────────────────
-// the existing step's plan, ports and parameters; its run is nxr::measurement::summarize (stats.h stays as its arithmetic)
+// the existing step's plan, ports and parameters; its run is nxr::statistics::summarize (stats.h stays as its arithmetic)
 void redirect_summarize(StepSpec& sc) {
   sc.description = "a measurement's members summarised into a STATISTIC (members -> statistic; across an irregular set it is a `summary`; never of a field): per row (each), pooled, or the mean over rows; "
                    "NaN members are skipped and counted";
   sc.reads_arrays = true;                                                // a stored measurement found by name is read as an array [rows x members]
-  sc.matches = "nxr::measurement::summarize (the summaries of compute nxr::stats: numpy median and linear percentile, Rheome's robust SD, MATLAB's sd, kurtosis, skewness)";
+  sc.matches = "nxr::statistics::summarize (the summaries of compute nxr::stats: numpy median and linear percentile, Rheome's robust SD, MATLAB's sd, kurtosis, skewness)";
   sc.run = [](const std::any& st, const Arrays& ins, ExecContext&) {
     const Json& p = std::any_cast<const Json&>(st);
     const Array& x = ins.at("x");
-    nm::Summaries req;
+    nxr::statistics::Summaries req;
     for (const auto& n : p["summaries"]) req.names.push_back(n.get<std::string>());
     req.ddof = p["ddof"].get<int>();
     const std::string combine = p["combine"].get<std::string>();
-    req.combine = combine == "each" ? nm::Combine::each : combine == "pool" ? nm::Combine::pool : nm::Combine::mean;
-    // ROW GROUPS, EACH OVER ITS OWN MEMBERS (a series whose groups of rows lie on different tilings of the time line: `signal.gabor`'s widths, each on its own decimated frames): each group is
+    req.combine = combine == "each" ? nxr::statistics::Combine::each : combine == "pool" ? nxr::statistics::Combine::pool : nxr::statistics::Combine::mean;
+    // ROW GROUPS, EACH OVER ITS OWN MEMBERS (a series whose groups of rows lie on different tilings of the time line: `spectral.gabor`'s widths, each on its own decimated frames): each group is
     // summarised over its own members, per row, by the same function; x's values are `row_groups[g].offset + (row - first) x members + member`
     if (x.meta.contains("row_groups")) {
       need(combine == "each", "summarize: x's rows lie on different partitions (row groups): per row only (combine each)");
@@ -1113,7 +1113,7 @@ void redirect_summarize(StepSpec& sc) {
         const std::int64_t r0 = gr["first_row"].get<std::int64_t>(), R = gr["rows"].get<std::int64_t>(), n = gr["members"].get<std::int64_t>(), off = gr["offset"].get<std::int64_t>();
         Eigen::MatrixXd values(R, std::max<std::int64_t>(1, n));
         for (std::int64_t r = 0; r < R; ++r) for (std::int64_t m = 0; m < values.cols(); ++m) values(r, m) = n ? x.at(static_cast<std::size_t>(off + r * n + m)) : kNaN;
-        const Eigen::MatrixXd out = nm::summarize(values, req);
+        const Eigen::MatrixXd out = nxr::statistics::summarize(values, req);
         for (std::int64_t r = 0; r < R; ++r) for (std::int64_t k = 0; k < S; ++k) y.data[static_cast<std::size_t>((r0 + r) * S + k)] = out(r, k);
         used.push_back(n);
       }
@@ -1163,7 +1163,7 @@ void redirect_summarize(StepSpec& sc) {
         for (std::int64_t i = 0; i < n0; ++i) for (std::int64_t j = 0; j < n1; ++j) { if (by_factor == 0) v2(i, j) = values(0, i + n0 * j); else v2(j, i) = values(0, i + n0 * j); }
         values = std::move(v2);
       }
-      const Eigen::MatrixXd out = nm::summarize(values, req);               // rows' x summaries
+      const Eigen::MatrixXd out = nxr::statistics::summarize(values, req);               // rows' x summaries
       if (j == 0) { y.rows = out.rows(); y.data.assign(static_cast<std::size_t>(out.rows() * count * S), kNaN); }
       for (Eigen::Index r = 0; r < out.rows(); ++r) for (Eigen::Index k = 0; k < out.cols(); ++k) y.data[static_cast<std::size_t>(r * count * S + j * S + k)] = out(r, k);
     }
@@ -1192,17 +1192,17 @@ void redirect_summarize(StepSpec& sc) {
 // fixed bins (`Histogram`). The per-segment quantity (taper and FFT; X Xᴴ; |X|²) is a pointwise node before it; `estimate` only means or counts. A segment cut by an excluded span is
 // skipped and counted.
 struct EstimateState { std::string method; std::vector<double> edges; std::string rows_manifold, quantity; };
-struct EstimateAcc { std::optional<nm::Histogram> hist; nm::SegmentMean mean; std::int64_t rows = 0, cols = 0; };
+struct EstimateAcc { std::optional<nxr::statistics::Histogram> hist; nxr::statistics::SegmentMean mean; std::int64_t rows = 0, cols = 0; };
 
 StepSpec estimate_node() {
   StepSpec s;
-  s.name = "measurement.estimate";
+  s.name = "statistics.estimate";
   s.kind = "accumulate";
   s.inputs = {"x", "exclude"};
   s.optional = {"exclude"};
   s.outputs = {"y"};
   s.parameters = Json{{"method", nullptr}, {"edges", nullptr}};
-  s.matches = "nxr's Welch segment mean (scipy.signal.welch) and nxr's log-binned histograms; compute nxr::measurement::SegmentMean, Histogram";
+  s.matches = "nxr's Welch segment mean (scipy.signal.welch) and nxr's log-binned histograms; compute nxr::statistics::SegmentMean, Histogram";
   s.description = "a statistic from the stream: method `histogram` (fixed bins `edges`: counts of the good samples of a real field) or `sample` (the mean over time of a per-sample quantity, "
                   "samples cut by an excluded span left out and counted); Welch's segments are `welch.*` nodes on SegmentMean";
   s.traits = node_traits(TimeBehaviour::stateful, Precision::float64, OutputPrecision::float64, "counts and sums in double");
@@ -1231,7 +1231,7 @@ StepSpec estimate_node() {
   s.start = [](const std::any& st_) {
     const EstimateState& st = std::any_cast<const EstimateState&>(st_);
     EstimateAcc a;
-    if (st.method == "histogram") { nm::Histogram h; h.edges = st.edges; h.counts.assign(st.edges.size() - 1, 0); a.hist = std::move(h); }
+    if (st.method == "histogram") { nxr::statistics::Histogram h; h.edges = st.edges; h.counts.assign(st.edges.size() - 1, 0); a.hist = std::move(h); }
     return std::any(std::move(a));
   };
   s.fold = [](const std::any& st_, std::any& acc_, const Blocks& ins, const Place& place) {
@@ -1300,7 +1300,7 @@ void add_measurement_nodes(std::vector<StepSpec>& r) {
     parts.emplace_back("power", take_step(r, "power"));
     parts.emplace_back("phase_current", take_step(r, "phase_current"));
     parts.emplace_back("outer", outer_form());
-    r.push_back(combine_by_param("signal.field_form", "form", std::move(parts),
+    r.push_back(combine_by_param("spectral.field_form", "form", std::move(parts),
         "the pointwise FORM of a field (the Studio's fieldForms.ts, complex-extended): magnitude |z| (per element, over its components), power |z|^2, phase_current Im(z conj grad z) on the tangent "
         "plane, outer z z^H; a reduction over time or space is `reduce` after it, never here. (The Studio's own named forms of a typed field -- curl, div, abs -- stay the node `form`.)"));
   }
@@ -1308,7 +1308,7 @@ void add_measurement_nodes(std::vector<StepSpec>& r) {
   // (already gone from the registry when the old verbs' steps were dropped: take what is there)
   for (const char* n : {"measure", "tile_max", "reduce_cells", "measure_events"})
     r.erase(std::remove_if(r.begin(), r.end(), [&](const StepSpec& s) { return s.name == n; }), r.end());
-  StepSpec sc = take_step(r, "measurement.summarize");
+  StepSpec sc = take_step(r, "statistics.summarize");
   redirect_summarize(sc);
   r.push_back(std::move(sc));
   r.push_back(reduce_node());
@@ -1326,7 +1326,7 @@ void add_measurement_nodes(std::vector<StepSpec>& r) {
     parts.emplace_back("mean", estimate_node());
     parts.emplace_back("fixed", estimate_node());
     r.push_back(combine_by_param(
-        "measurement.estimate", "method", std::move(parts),
+        "statistics.estimate", "method", std::move(parts),
         "a statistic from the stream, by `method`: `sample` = the mean over the good columns of x (the BASELINE of a band's power per vertex and level, left out: `exclude` the bad segments and `outside` the bursts; "
         "any other real field: its mean, samples cut by an excluded span counted); `histogram` = counts of the good frames' values: fixed bins when `edges` are given, else nxr's 4096 log bins (range from the first "
         "`range_frames` good frames) over |curl| of the current (the cores' threshold) or over the relative power outside the bursts (the patches' threshold). Welch's segments are `welch.*` nodes on SegmentMean.",
@@ -1346,4 +1346,4 @@ void add_measurement_nodes(std::vector<StepSpec>& r) {
   }
 }
 
-}  // namespace nxr::pipelines::graph
+}  // namespace nxr::pipelines::expression

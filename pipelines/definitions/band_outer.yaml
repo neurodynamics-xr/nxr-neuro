@@ -31,7 +31,7 @@ steps:
   chunks:
     over: recording
     do:
-      - {node: signal.field_form, in: {x: z}, with: {form: outer}, out: zz}
+      - {node: spectral.field_form, in: {x: z}, with: {form: outer}, out: zz}
 
 outputs:
   zz: {kind: field, kind_name: outer product, name: "{recording}_band_outer", on: recording.manifold.0, derived_from: recording}

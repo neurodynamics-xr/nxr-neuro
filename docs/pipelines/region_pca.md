@@ -42,8 +42,8 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`meeg.region_pca_basis`](../nodes.md) | kernel=kernel, covariance=covariance, partition=partition, sources=sources | sign_flip=$sign_flip, normals=$normals | basis |
-| chunks over `recording` | [`meeg.region_pca`](../nodes.md) | x=recording, basis=basis |  | map, channels |
+| before | [`statistics.region_pca_basis`](../nodes.md) | kernel=kernel, covariance=covariance, partition=partition, sources=sources | sign_flip=$sign_flip, normals=$normals | basis |
+| chunks over `recording` | [`statistics.region_pca`](../nodes.md) | x=recording, basis=basis |  | map, channels |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 
@@ -63,9 +63,9 @@ documented behaviour of bst_scout_value of Brainstorm's release of 2018-10-12). 
 
 THE GRAPH (a span-wide component is a statistic made first, then applied pointwise):
   the channels' covariance over the span: a statistic made first by `run noisecov` over THE SAME span, one block, its mean removed (no block_seconds)
-  before:  meeg.region_pca_basis   kernel (fixed orientation) + covariance + partition + the sources' normals  ->  per region the leading eigenvector of D K_R C K_R^T D (D the sign flip
+  before:  statistics.region_pca_basis   kernel (fixed orientation) + covariance + partition + the sources' normals  ->  per region the leading eigenvector of D K_R C K_R^T D (D the sign flip
                                    by orientation) as channel weights, and the flipped kernel row of the source it loads most (the peak)
-  chunks:  meeg.region_pca         the recording over the span, through those 2R weights (pointwise, a linear map), measured over the span (max, min, mean: one member of a time rule)
+  chunks:  statistics.region_pca         the recording over the span, through those 2R weights (pointwise, a linear map), measured over the span (max, min, mean: one member of a time rule)
                                    ->  each component's sign from the extremes, as the reference's; the region map (regions x channels) and each region's offset
 Stored: the region map `<name>` (an operator from the recording's channels to the partition's regions: a region's signal is map x + its offset) and its channels `<name>_channels`; per region in
 the map's provenance (producer.regions): its sources, those flipped, the peak source, the share explained, the sign and the offset (the peak source's mean, less the signed component's).

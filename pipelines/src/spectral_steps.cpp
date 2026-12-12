@@ -1,4 +1,4 @@
-// nxr-pipelines — the mode analysis as a graph node (signal.mode_analysis): a surface's modes, composed with a free kernel or the sensor surface's
+// nxr-pipelines — the mode analysis as a graph node (spectral.mode_analysis): a surface's modes, composed with a free kernel or the sensor surface's
 // vertex-to-channel map, the operator that serves a recording in those coordinates (the flow definitions).
 #include "nxr/pipelines/spectral_steps.h"
 
@@ -10,16 +10,16 @@
 
 #include <Eigen/Dense>
 
-#include "nxr/graph/node.h"
-#include "nxr/operators/hodge_synthesis_weights.h"
-#include "nxr/signal/mode_spectrum.h"
-#include "nxr/signal/source_flow.h"
+#include "nxr/expression/node.h"
+#include "nxr/spectral/surface/hodge_synthesis_weights.h"
+#include "nxr/spectral/surface/mode_spectrum.h"
+#include "nxr/spectral/joint/source_flow.h"
 #include "source_flow_readers.h"
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
-namespace ng = nxr::graph;
-using nxr::graph::Json;
+namespace ng = nxr::expression;
+using nxr::expression::Json;
 using RowMajor = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
 
 namespace {
@@ -29,12 +29,12 @@ std::string text_param(const Json& p, const char* key, const char* who) {
   return p[key].get<std::string>();
 }
 
-// ── signal.mode_analysis ────────────────────────────────────────────────────────────────────────────────────────
-const char* const kAnalysis = "signal.mode_analysis";
+// ── spectral.mode_analysis ────────────────────────────────────────────────────────────────────────────────────────
+const char* const kAnalysis = "spectral.mode_analysis";
 struct AnalysisPrepared { ng::Array package, kernel, channel_map; bool has_kernel = false, has_map = false; Json p; };
 
-nxr::operators::Basis basis_from(const ng::Array& H) {
-  nxr::operators::Basis b;
+nxr::spectral::Basis basis_from(const ng::Array& H) {
+  nxr::spectral::Basis b;
   const std::int64_t K = H.rows, V = H.cols;
   const std::vector<double> P = H.values();
   b.P = Eigen::Map<const RowMajor>(P.data(), K, V);
@@ -44,9 +44,9 @@ nxr::operators::Basis basis_from(const ng::Array& H) {
   const std::vector<double> mass = H.meta.at("mass").get<std::vector<double>>();
   b.mass = Eigen::Map<const Eigen::VectorXd>(mass.data(), static_cast<Eigen::Index>(mass.size()));
   const std::vector<double> pos = H.meta.at("positions").get<std::vector<double>>();
-  b.positions = Eigen::Map<const nxr::operators::RowMat3>(pos.data(), V, 3);
+  b.positions = Eigen::Map<const nxr::spectral::RowMat3>(pos.data(), V, 3);
   const std::vector<std::int32_t> faces = H.meta.at("faces").get<std::vector<std::int32_t>>();
-  b.faces = Eigen::Map<const nxr::operators::FaceMat>(faces.data(), static_cast<Eigen::Index>(faces.size() / 3), 3);
+  b.faces = Eigen::Map<const nxr::spectral::FaceMat>(faces.data(), static_cast<Eigen::Index>(faces.size() / 3), 3);
   b.keep = H.meta.at("keep").get<std::vector<std::int64_t>>();
   return b;
 }
@@ -65,7 +65,7 @@ ng::NodeSpec mode_analysis() {
       {"normalisation", Json(), "unit_mass (each mode rescaled to unit vertex-mass norm: rows x synthesis = I, the nxr flow scripts) | as_stored (the package's parts as stored) (no default)", "-", {"unit_mass", "as_stored"}, false},
       {"mode_count", Json(), "the first modes of the package read; null: all", "-", {}, true}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64, "made in double, once a run, from the package and the kernel");
-  n.matches = "the nxr flow scripts' expansion of each Cartesian current component on the exact modes; compute nxr::signal::modeAnalysis, modeAnalysisOfComponents, selectVertexRows (the kernel's rows selected onto the package's surface: a hemisphere's range, or the glued surface with the bridge zero)";
+  n.matches = "the nxr flow scripts' expansion of each Cartesian current component on the exact modes; compute nxr::spectral::modeAnalysis, modeAnalysisOfComponents, selectVertexRows (the kernel's rows selected onto the package's surface: a hemisphere's range, or the glued surface with the bridge zero)";
   n.description = "the composed spatial operator of the mode-space coefficients: the selected modes' analysis rows composed with a free kernel (each component) or with the sensor surface's channel map";
   n.plan = [](const ng::Types& in, const Json& p) {
     if (!in.count("package")) ng::refuse(std::string(kAnalysis) + ": package is not given");
@@ -95,14 +95,14 @@ ng::NodeSpec mode_analysis() {
   n.run = [](const std::any& prepared, const ng::Arrays&) {
     const AnalysisPrepared& a = std::any_cast<const AnalysisPrepared&>(prepared);
     const std::string modes = a.p["modes"].get<std::string>(), norm = a.p["normalisation"].get<std::string>();
-    nxr::operators::Basis basis = basis_from(a.package);
+    nxr::spectral::Basis basis = basis_from(a.package);
     std::int64_t K = basis.P.rows();
     if (a.p.contains("mode_count") && !a.p["mode_count"].is_null()) K = std::min<std::int64_t>(K, a.p["mode_count"].get<std::int64_t>());
     const std::vector<int> kind(basis.kind.begin(), basis.kind.begin() + K);
-    const nxr::signal::ModeAnalysis ma = nxr::signal::modeAnalysis(basis.P.topRows(K).transpose(), basis.mass, kind,
-                                                                   modes == "exact" ? nxr::signal::ModeKinds::exact : modes == "coexact" ? nxr::signal::ModeKinds::coexact
-                                                                   : modes == "exact_and_constant" ? nxr::signal::ModeKinds::exact_and_constant : nxr::signal::ModeKinds::all,
-                                                                   norm == "unit_mass" ? nxr::signal::ModeNormalisation::unit_mass : nxr::signal::ModeNormalisation::as_stored);
+    const nxr::spectral::ModeAnalysis ma = nxr::spectral::modeAnalysis(basis.P.topRows(K).transpose(), basis.mass, kind,
+                                                                   modes == "exact" ? nxr::spectral::ModeKinds::exact : modes == "coexact" ? nxr::spectral::ModeKinds::coexact
+                                                                   : modes == "exact_and_constant" ? nxr::spectral::ModeKinds::exact_and_constant : nxr::spectral::ModeKinds::all,
+                                                                   norm == "unit_mass" ? nxr::spectral::ModeNormalisation::unit_mass : nxr::spectral::ModeNormalisation::as_stored);
     Eigen::MatrixXd O;
     std::vector<std::int32_t> channels;
     int components = 1;
@@ -114,7 +114,7 @@ ng::NodeSpec mode_analysis() {
       const KernelSelection selection = kernel_rows_for_package(KA, a.package, kAnalysis);
       const std::vector<double> kv = KA.values();
       const Eigen::MatrixXd W = Eigen::Map<const RowMajor>(kv.data(), KA.rows, KA.cols);
-      O = nxr::signal::modeAnalysisOfComponents(ma.rows, nxr::signal::selectVertexRows(W, selection.source_vertex, 3), 3);
+      O = nxr::spectral::modeAnalysisOfComponents(ma.rows, nxr::spectral::selectVertexRows(W, selection.source_vertex, 3), 3);
       components = 3;
     } else {
       const std::vector<double> mv = a.channel_map.values();
@@ -160,4 +160,4 @@ void register_spectral_nodes() {
     if (!r.find(n.name)) r.add(std::move(n));
 }
 
-}  // namespace nxr::pipelines::graph
+}  // namespace nxr::pipelines::expression

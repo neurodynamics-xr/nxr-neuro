@@ -110,8 +110,8 @@ psd = r.read()                            # psd.values [channels, frequencies], 
 psd = nn.read("study", "sub-01", "task-rest_psd_welch")
 
 # pure functions on arrays, no dataset
-res = nn.compute.signal.psd(x, sfreq=250.0)          # x: [channels, samples]; res.frequencies, res.psd
-y = nn.compute.signal.bandpass(x, 8, 12, sfreq=250.0)
+res = nn.compute.spectral.psd(x, sfreq=250.0)          # x: [channels, samples]; res.frequencies, res.psd
+y = nn.compute.spectral.bandpass(x, 8, 12, sfreq=250.0)
 rec = nn.io.open_edf("rest.edf"); block = rec.read(start=0, stop=10_000)
 ```
 
@@ -127,7 +127,7 @@ r = nxr.run('psd', 'study', 'sub-01', 'recording', 'task-rest', 'all', true);
 r.cache, r.stored
 s = nxr.read('study', 'sub-01', 'task-rest_psd_welch');   % s.values [channels x frequencies], s.meta
 x = nxr.io.read_edf('rest.edf', all=true);                % the span is always stated
-y = nxr.compute.signal.bandpass(x, 8, 12, 250);
+y = nxr.compute.spectral.bandpass(x, 8, 12, 250);
 ```
 
 ## 7. Where next

@@ -1,15 +1,15 @@
 // nxr-pipelines — THE SOURCE MAPPING OF THE SENSOR-SPACE FLOW as graph nodes (spec docs/specs/2026-11-24-source-flow.md; definitions `source_flow`, `source_flow_bins`).
 // The source step is an existing minimum-norm kernel projected onto the cortex's eigenmodes, nothing else: no inverse is derived here, no prior over modes is added.
 //
-// THE GRAPH. before: cortex eigenvectors + kernel --[signal.mode_analysis, exact_and_constant, unit_mass]--> the kernel in the cortex's mode coordinates [3 K_c x channels] (each
-//         Cartesian component, no orientation assumed) --[signal.source_mode_operator]--> option A (columns: the sensor surface's field coordinates, composed with their synthesis
+// THE GRAPH. before: cortex eigenvectors + kernel --[spectral.mode_analysis, exact_and_constant, unit_mass]--> the kernel in the cortex's mode coordinates [3 K_c x channels] (each
+//         Cartesian component, no orientation assumed) --[spectral.source_mode_operator]--> option A (columns: the sensor surface's field coordinates, composed with their synthesis
 //         back to the channels) or option B (columns: the channels), the kernel's rows selected onto the cortex in the same columns (for the complement band), and the serving
 //         operator of the chunk spectra in those columns (option A: the sensor surface's; option B: the identity on the kernel's channels).
-// chunks: the sensor chain's signal.linear_map, signal.rfft (with its overlap) and signal.chunk_spectra, unchanged.
-// after:  chunk spectra + cortex eigenvectors + the operator + the frequency weighting + the cortical eigenvalue bands --[signal.cortical_flow]--> per frequency member the whole
+// chunks: the sensor chain's operators.linear_map, spectral.rfft (with its overlap) and spectral.chunk_spectra, unchanged.
+// after:  chunk spectra + cortex eigenvectors + the operator + the frequency weighting + the cortical eigenvalue bands --[spectral.cortical_flow]--> per frequency member the whole
 //         field's and every band pair's power, phase current per edge and per vertex, flow coefficients on the cortex's stored edge rows, potential and stream, and the remainder of
-//         the flow beyond the kept modes split by sparse Poisson solves; --[signal.cortical_time_cells]--> the same sums per time cell; the sensor chain's
-//         stats.sign_flip_consistency, unchanged.
+//         the flow beyond the kept modes split by sparse Poisson solves; --[spectral.cortical_time_cells]--> the same sums per time cell; the sensor chain's
+//         statistics.sign_flip_consistency, unchanged.
 // Every node is a function of arrays: no file, no subject, no loop over a recording.
 #include "nxr/pipelines/source_flow_steps.h"
 
@@ -25,19 +25,19 @@
 
 #include "chunk_spectra_readers.h"
 #include "nxr/core/parallel.h"
-#include "nxr/graph/node.h"
+#include "nxr/expression/node.h"
 #include "flow_measures.h"
 #include "nxr/pipelines/form_steps.h"
-#include "nxr/signal/intrinsic_forms.h"
-#include "nxr/signal/flow_readout.h"
-#include "nxr/signal/source_flow.h"
-#include "nxr/signal/spectral_flow.h"
+#include "nxr/spectral/surface/intrinsic_forms.h"
+#include "nxr/spectral/joint/flow_readout.h"
+#include "nxr/spectral/joint/source_flow.h"
+#include "nxr/spectral/joint/spectral_flow.h"
 #include "source_flow_readers.h"
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
-namespace ng = nxr::graph;
-using nxr::graph::Json;
+namespace ng = nxr::expression;
+using nxr::expression::Json;
 using RowMajor = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
 namespace readers = spectra_readers;
 
@@ -111,27 +111,27 @@ std::int64_t rank_of(const Eigen::MatrixXd& m) {
   return r;
 }
 
-// ── signal.source_mode_operator ──────────────────────────────────────────────────────────────────────────────────
-const char* const kOperator = "signal.source_mode_operator";
+// ── spectral.source_mode_operator ──────────────────────────────────────────────────────────────────────────────────
+const char* const kOperator = "spectral.source_mode_operator";
 struct OperatorPrepared { ng::Array cortex, kernel, package, sensor_operator, sensor_package; bool option_a = false; };
 
 ng::NodeSpec source_mode_operator() {
   ng::NodeSpec n;
   n.name = kOperator;
   n.kind = ng::Kind::array;
-  n.inputs = {{"cortex_operator", "the kernel in the cortex's mode coordinates (signal.mode_analysis with the kernel: [3 K_c x the kernel's channels], component-major)", false},
+  n.inputs = {{"cortex_operator", "the kernel in the cortex's mode coordinates (spectral.mode_analysis with the kernel: [3 K_c x the kernel's channels], component-major)", false},
               {"kernel", "the same free-orientation kernel as stored (its rows are selected onto the cortex for the complement band)", false},
               {"package", "the cortex's Hodge-Dirac package the cortex operator was made on (a hemisphere, or the glued cortex)", false},
-              {"sensor_operator", "option A: the sensor chain's serving operator (signal.mode_analysis with the channel map: the sensor surface's field coordinates from its vertices)", true},
+              {"sensor_operator", "option A: the sensor chain's serving operator (spectral.mode_analysis with the channel map: the sensor surface's field coordinates from its vertices)", true},
               {"sensor_package", "option A: the sensor surface's Hodge-Dirac package (its vertex mass: the coordinates' synthesis back to the channels)", true}};
   n.outputs = {{"operator", "the cortex mode operator [3 K_c x columns]: option A (columns the sensor field coordinates) = the cortex operator times the coordinates' synthesis back to the channels; option B (columns the channels) = the cortex operator", false},
                {"kernel_columns", "the kernel's rows selected onto the cortex package's vertices, in the same columns [3 V x columns] (vertex-major): the readout of the whole field and of the complement band", false},
-               {"serving", "the operator from the recording's channels to the columns, for signal.linear_map before signal.rfft: option A the sensor serving operator, option B the identity on the kernel's channels", false}};
+               {"serving", "the operator from the recording's channels to the columns, for operators.linear_map before spectral.rfft: option A the sensor serving operator, option B the identity on the kernel's channels", false}};
   n.parameters = {{"columns", Json(), "sensor_coordinates (option A: the operator acts on the served sensor field coordinates) | channels (option B: it acts on the channels) (no default)", "-",
                    {"sensor_coordinates", "channels"}, false}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64, "made in double, once a run, from the operators handed over (a change of coordinates, composed once)");
   n.linear_map = true;
-  n.matches = "the reference's band kernels k_b = Phi g_b Phiᵀ star0 k start from this operator (Phiᵀ star0 k); compute nxr::signal::synthesisFromAnalysis, selectVertexRows";
+  n.matches = "the reference's band kernels k_b = Phi g_b Phiᵀ star0 k start from this operator (Phiᵀ star0 k); compute nxr::spectral::synthesisFromAnalysis, selectVertexRows";
   n.description = "the minimum-norm kernel written in the cortex's eigenmode coordinates, acting on the sensor field coordinates (option A) or on the channels (option B); composed once";
   n.plan = [](const ng::Types& in, const Json& p) {
     for (const char* k : {"cortex_operator", "kernel", "package"}) if (!in.count(k)) ng::refuse(std::string(kOperator) + ": " + k + " is not given");
@@ -159,7 +159,7 @@ ng::NodeSpec source_mode_operator() {
     const OperatorPrepared& pr = std::any_cast<const OperatorPrepared&>(prepared);
     const Eigen::MatrixXd cortexOperator = matrix_of(pr.cortex);                                 // [3 K_c x kernel channels]
     const KernelSelection selection = kernel_rows_for_package(pr.kernel, pr.package, kOperator);
-    const Eigen::MatrixXd kernelRows = nxr::signal::selectVertexRows(matrix_of(pr.kernel), selection.source_vertex, 3);   // [3 V x kernel channels]
+    const Eigen::MatrixXd kernelRows = nxr::spectral::selectVertexRows(matrix_of(pr.kernel), selection.source_vertex, 3);   // [3 V x kernel channels]
     const std::vector<std::int32_t> kernelChannels = pr.kernel.meta.at("channels").get<std::vector<std::int32_t>>();
     Eigen::MatrixXd composed, kernelColumns;
     ng::Array serving;
@@ -167,7 +167,7 @@ ng::NodeSpec source_mode_operator() {
     if (pr.option_a) {
       const ng::Array& S = pr.sensor_operator;
       if (S.meta.value("rows", Json::object()).value("normalisation", std::string()) != "unit_mass")
-        ng::refuse(std::string(kOperator) + ": the sensor operator's coordinates are not at unit mass norm (signal.mode_analysis normalisation unit_mass): their synthesis is not the analysis rows' inverse");
+        ng::refuse(std::string(kOperator) + ": the sensor operator's coordinates are not at unit mass norm (spectral.mode_analysis normalisation unit_mass): their synthesis is not the analysis rows' inverse");
       const std::vector<double> mass = pr.sensor_package.meta.at("mass").get<std::vector<double>>();
       if (static_cast<std::int64_t>(mass.size()) != S.cols) ng::refuse(std::string(kOperator) + ": the sensor package's vertices are not the sensor operator's columns");
       const std::vector<std::int32_t> sensorChannels = S.meta.at("channels").get<std::vector<std::int32_t>>();
@@ -187,7 +187,7 @@ ng::NodeSpec source_mode_operator() {
       for (std::size_t i = 0; i < kernelOwn.size(); ++i) kernelColumnOf[kernelOwn[i]] = static_cast<Eigen::Index>(i);
       if (sensorChannels.size() != kernelChannels.size()) ng::refuse(std::string(kOperator) + ": the sensor surface has " + std::to_string(sensorChannels.size()) + " channels, the kernel " + std::to_string(kernelChannels.size()) + ": they must be the same channels");
       const Eigen::MatrixXd sensorAnalysis = matrix_of(S);                                    // [K_s x sensor vertices]
-      const Eigen::MatrixXd synthesis = nxr::signal::synthesisFromAnalysis(sensorAnalysis, Eigen::Map<const Eigen::VectorXd>(mass.data(), static_cast<Eigen::Index>(mass.size())));   // [vertices x K_s]
+      const Eigen::MatrixXd synthesis = nxr::spectral::synthesisFromAnalysis(sensorAnalysis, Eigen::Map<const Eigen::VectorXd>(mass.data(), static_cast<Eigen::Index>(mass.size())));   // [vertices x K_s]
       Eigen::MatrixXd synthesisByKernelColumn = Eigen::MatrixXd::Zero(static_cast<Eigen::Index>(kernelChannels.size()), synthesis.cols());
       Eigen::MatrixXd analysisByKernelColumn = Eigen::MatrixXd::Zero(synthesis.cols(), static_cast<Eigen::Index>(kernelChannels.size()));
       for (std::size_t v = 0; v < sensorChannels.size(); ++v) {
@@ -260,7 +260,7 @@ struct CorticalPrepared {
   Eigen::Index bands = 0;
   Json operatorMeta, p;
   double outsideModesShare = 0;              // the kernel's mass-weighted energy outside the kept cortical modes, as a share of its whole
-  ng::Array grid, wholeProduct, product;     // the time cells' stored grid and the products they are measured over (signal.cortical_time_cells)
+  ng::Array grid, wholeProduct, product;     // the time cells' stored grid and the products they are measured over (spectral.cortical_time_cells)
 };
 
 CorticalPrepared prepare_cortical(const ng::Arrays& c, const Json& p, const char* who, bool needAtoms) {
@@ -275,7 +275,7 @@ CorticalPrepared prepare_cortical(const ng::Arrays& c, const Json& p, const char
   const Json columns = O.meta.value("columns", Json::object());
   if (O.cols != s.rows || columns.value("members", Json::array()) != Json(s.modes))
     ng::refuse(std::string(who) + ": the operator's columns (" + columns.value("are", std::string("?")) + ", " + std::to_string(O.cols) + ") are not the spectra's coordinates (" + std::to_string(s.rows) + ")");
-  const nxr::signal::IntrinsicComplex& cx = *pr.package.complex;
+  const nxr::spectral::IntrinsicComplex& cx = *pr.package.complex;
   if (KC.rows != 3 * cx.nV || KC.cols != O.cols) ng::refuse(std::string(who) + ": kernel_columns is not [3 V x columns] of the package's vertices");
   // the cortex's coordinates (the constant and the exact modes, as the operator's rows name them) at the vertices
   readers::Spectra rowsOfOperator;
@@ -285,7 +285,7 @@ CorticalPrepared prepare_cortical(const ng::Arrays& c, const Json& p, const char
   const Eigen::Index K = modeSynthesis.cols();
   if (O.rows != 3 * K) ng::refuse(std::string(who) + ": the operator's rows are not three components of its modes");
   const Eigen::MatrixXd modeOperator = matrix_of(O), kernelColumns = matrix_of(KC);
-  const Eigen::MatrixXd whole = nxr::signal::componentMajor(kernelColumns, 3);
+  const Eigen::MatrixXd whole = nxr::spectral::componentMajor(kernelColumns, 3);
   // the content outside the kept modes (it lies in the complement band): its mass-weighted energy share
   double outside = 0, all = 0;
   for (int comp = 0; comp < 3; ++comp) {
@@ -297,7 +297,7 @@ CorticalPrepared prepare_cortical(const ng::Arrays& c, const Json& p, const char
   if (handed(c, "scale")) {
     Eigen::MatrixXd gains = readers::kernel_gains_of(c.at("scale"), mu, who, "scale").gains;
     for (Eigen::Index j = 0; j < mu.size(); ++j) if (!(mu(j) > 0) && gains.col(j).sum() == 0) gains(0, j) = 1.0;   // the constant (mu 0) lies in the coarsest band of a partition
-    const std::vector<Eigen::MatrixXd> bands = nxr::signal::bandReadouts(modeOperator, modeSynthesis, gains, kernelColumns, 3);
+    const std::vector<Eigen::MatrixXd> bands = nxr::spectral::bandReadouts(modeOperator, modeSynthesis, gains, kernelColumns, 3);
     pr.bands = static_cast<Eigen::Index>(bands.size());
     pr.readouts.insert(pr.readouts.end(), bands.begin(), bands.end());
   }
@@ -305,8 +305,8 @@ CorticalPrepared prepare_cortical(const ng::Arrays& c, const Json& p, const char
   return pr;
 }
 
-// ── signal.cortical_flow ─────────────────────────────────────────────────────────────────────────────────────────
-const char* const kFlow = "signal.cortical_flow";
+// ── spectral.cortical_flow ─────────────────────────────────────────────────────────────────────────────────────────
+const char* const kFlow = "spectral.cortical_flow";
 const char* const kVertexMeasures[] = {"power", "exact_potential", "coexact_stream", "vertex_phase_current_x", "vertex_phase_current_y", "vertex_phase_current_z", "remainder_potential", "remainder_stream"};
 constexpr int kVertexMeasureCount = 8;
 
@@ -315,10 +315,10 @@ ng::NodeSpec cortical_flow() {
   n.name = kFlow;
   n.kind = ng::Kind::array;
   n.reads_package_forms = true;
-  n.inputs = {{"spectra", "the chunk spectra in the operator's columns (signal.chunk_spectra, served through signal.source_mode_operator's serving operator)", false},
+  n.inputs = {{"spectra", "the chunk spectra in the operator's columns (spectral.chunk_spectra, served through spectral.source_mode_operator's serving operator)", false},
               {"package", "the cortex's Hodge-Dirac package (a hemisphere, or the glued cortex), with its stored 1-form parts", false},
-              {"operator", "the cortex mode operator (signal.source_mode_operator)", false},
-              {"kernel_columns", "the kernel's rows on the cortex in the operator's columns (signal.source_mode_operator)", false},
+              {"operator", "the cortex mode operator (spectral.source_mode_operator)", false},
+              {"kernel_columns", "the kernel's rows on the cortex in the operator's columns (spectral.source_mode_operator)", false},
               {"frequency", "the frequency weighting's kernel set (the atoms). Absent with frequency_weighting every_bin", true},
               {"scale", "the cortical eigenvalue bands, a kernel set on the cortex's eigenvalue line (an amplitude partition: cos2_partition; the last member is the complement). Absent: the whole field only", true}};
   n.outputs = {{"whole_vertices", "per frequency member, per vertex: power, exact_potential, coexact_stream, vertex_phase_current x y z, remainder_potential, remainder_stream (the whole field)", false},
@@ -330,12 +330,12 @@ ng::NodeSpec cortical_flow() {
   n.parameters = {
       {"measure_suffix", Json(""), "a suffix on every measure name (e.g. _left, _right: per-hemisphere runs of one recording over one selection); empty: none", "-", {}, false},
       {"frequency_weighting", Json(), "kernels (the atoms) | every_bin (each bin alone, weight 1) (no default)", "-", {"kernels", "every_bin"}, false},
-      {"frequency_normalisation", Json(), "sum_of_squared_gains | none: as signal.spectral_flow's (no default with kernels)", "-", {"sum_of_squared_gains", "none"}, true},
-      {"support_floor", Json(), "with sum_of_squared_gains: as signal.spectral_flow's (no default)", "-", {}, true}};
+      {"frequency_normalisation", Json(), "sum_of_squared_gains | none: as spectral.spectral_flow's (no default with kernels)", "-", {"sum_of_squared_gains", "none"}, true},
+      {"support_floor", Json(), "with sum_of_squared_gains: as spectral.spectral_flow's (no default)", "-", {}, true}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::follows_input,
                              "once a run: per frequency member one weighted sum of the chunk spectra (in sensor coordinates), per band the readout's right factor, per pair only the entries read; float32 out for float32 spectra");
   n.matches = "the reference's flow identity per vertex P = sum over components of grad k Im(C) kᵀ and |w|^2 = sum k Re(C) kᵀ with the band kernels k_b = Phi g_b Phiᵀ star0 k (last band the complement); "
-              "the split from the stored edge rows; compute nxr::signal::bandReadouts, pairFlow, flowSplit, OneFormRemainderSplit";
+              "the split from the stored edge rows; compute nxr::spectral::bandReadouts, pairFlow, flowSplit, OneFormRemainderSplit";
   n.description = "the cortical flow of a weighted cross-spectrum read through the minimum-norm kernel in eigenmode coordinates: per frequency member the whole field's and every cortical band pair's power, "
                   "phase current per edge and per vertex, flow coefficients, potential and stream, and the remainder beyond the kept modes";
   n.plan = [](const ng::Types& in, const Json& p) {
@@ -352,18 +352,18 @@ ng::NodeSpec cortical_flow() {
   n.run = [](const std::any& prepared, const ng::Arrays& in) {
     const CorticalPrepared& pr = std::any_cast<const CorticalPrepared&>(prepared);
     const readers::Spectra s = readers::spectra_of(constant_input(in, "spectra", kFlow), kFlow);
-    const nxr::signal::IntrinsicComplex& cx = *pr.package.complex;
-    const nxr::signal::Modes& m = *pr.package.modes;
-    const Eigen::SparseMatrix<double> sharpWeights = nxr::signal::sharpOperator(cx);
-    const nxr::signal::OneFormRemainderSplit splitter(cx);
+    const nxr::spectral::IntrinsicComplex& cx = *pr.package.complex;
+    const nxr::spectral::Modes& m = *pr.package.modes;
+    const Eigen::SparseMatrix<double> sharpWeights = nxr::spectral::sharpOperator(cx);
+    const nxr::spectral::OneFormRemainderSplit splitter(cx);
     const Eigen::Index V = cx.nV, E = cx.nE, M = m.mu.size(), A = pr.frequency.rows(), Q = pr.bands, pairs = Q * Q;
     auto measured = [](Eigen::Index rows, Eigen::Index cells, Eigen::Index measures) { ng::Array a; a.rows = rows * cells; a.cols = measures; a.single.assign(static_cast<std::size_t>(rows * cells * measures), 0.0f); return a; };
     ng::Array wv = measured(V, A, kVertexMeasureCount), we = measured(E, A, 1), wm = measured(M + 2, A, 1);
     ng::Array pv = measured(V, A * pairs, kVertexMeasureCount), pe = measured(E, A * pairs, 1), pm = measured(M + 2, A * pairs, 1);
     double remainderEnergy = 0, flowEnergy = 0;
     // the readings of one frequency member's columns (whole field: one column; pairs: Q² columns), stored at their cells
-    auto store = [&](ng::Array& vertices, ng::Array& edges, ng::Array& modes, Eigen::Index cells, const std::vector<Eigen::Index>& cellOf, const nxr::signal::PairFlow& f,
-                     const nxr::signal::FlowSplit& split) {
+    auto store = [&](ng::Array& vertices, ng::Array& edges, ng::Array& modes, Eigen::Index cells, const std::vector<Eigen::Index>& cellOf, const nxr::spectral::PairFlow& f,
+                     const nxr::spectral::FlowSplit& split) {
       for (Eigen::Index j = 0; j < f.pairImaginary.cols(); ++j) {
         const Eigen::Index cell = cellOf[static_cast<std::size_t>(j)];
         flowEnergy += split.flowEnergy(j); remainderEnergy += split.remainderEnergy(j);
@@ -382,7 +382,7 @@ ng::NodeSpec cortical_flow() {
     const std::vector<Eigen::MatrixXd> whole(pr.readouts.begin(), pr.readouts.begin() + 1), bands(pr.readouts.begin() + 1, pr.readouts.end());
     // THE FREQUENCY MEMBERS ARE INDEPENDENT: each member's readings (the heavy part: the readouts and the split's solves) are made on a worker (nxr::core: the process's threads),
     // and stored on this thread in the members' order, so the energies are summed in the serial order and the result is bit-identical for any thread count
-    struct Member { Eigen::Index columns = 0, rows = 0; bool made = false; nxr::signal::PairFlow whole, pairs; nxr::signal::FlowSplit wholeSplit, pairsSplit; };
+    struct Member { Eigen::Index columns = 0, rows = 0; bool made = false; nxr::spectral::PairFlow whole, pairs; nxr::spectral::FlowSplit wholeSplit, pairsSplit; };
     const int threads = nxr::core::processThreads();
     std::vector<Member> slot(static_cast<std::size_t>(nxr::core::slots(threads)));
     Json members = Json::array();
@@ -393,11 +393,11 @@ ng::NodeSpec cortical_flow() {
       mb.columns = Y.cols(); mb.rows = Y.rows();
       if (Y.cols() == 0) return;
       mb.made = true;
-      mb.whole = nxr::signal::pairFlow(Y, whole, 3, cx.edges, &sharpWeights);
-      mb.wholeSplit = nxr::signal::flowSplit(cx, m, mb.whole.pairImaginary, &splitter);    // the stored edge rows, then the remainder beyond the kept modes
+      mb.whole = nxr::spectral::pairFlow(Y, whole, 3, cx.edges, &sharpWeights);
+      mb.wholeSplit = nxr::spectral::flowSplit(cx, m, mb.whole.pairImaginary, &splitter);    // the stored edge rows, then the remainder beyond the kept modes
       if (Q == 0) return;
-      mb.pairs = nxr::signal::pairFlow(Y, bands, 3, cx.edges, &sharpWeights);
-      mb.pairsSplit = nxr::signal::flowSplit(cx, m, mb.pairs.pairImaginary, &splitter);
+      mb.pairs = nxr::spectral::pairFlow(Y, bands, 3, cx.edges, &sharpWeights);
+      mb.pairsSplit = nxr::spectral::flowSplit(cx, m, mb.pairs.pairImaginary, &splitter);
     }, [&](std::int64_t a, int sl) {
       Member& mb = slot[static_cast<std::size_t>(sl)];
       members.push_back(Json{{"member", a}, {"columns", mb.columns}, {"order", 2 * mb.columns < mb.rows ? "factored" : "dense"}});
@@ -455,19 +455,19 @@ ng::NodeSpec cortical_flow() {
   return n;
 }
 
-// ── signal.cortical_time_cells ───────────────────────────────────────────────────────────────────────────────────
+// ── spectral.cortical_time_cells ───────────────────────────────────────────────────────────────────────────────────
 // THE TIME CELLS ON A STORED GRID (G7): each atom and readout summed over the tiles of the stored time grid, stored as MEASUREMENTS over the grid x atoms (the whole field) and the
 // grid x atoms x bands (chunk_spectra_readers.h); the sign-flip test reads them rolled up to each atom's own window.
-const char* const kCells = "signal.cortical_time_cells";
+const char* const kCells = "spectral.cortical_time_cells";
 ng::NodeSpec cortical_time_cells() {
   ng::NodeSpec n;
   n.name = kCells;
   n.kind = ng::Kind::array;
   n.reads_package_forms = true;
-  n.inputs = {{"spectra", "the chunk spectra in the operator's columns (signal.chunk_spectra)", false},
+  n.inputs = {{"spectra", "the chunk spectra in the operator's columns (spectral.chunk_spectra)", false},
               {"package", "the cortex's Hodge-Dirac package", false},
-              {"operator", "the cortex mode operator (signal.source_mode_operator)", false},
-              {"kernel_columns", "the kernel's rows on the cortex in the operator's columns (signal.source_mode_operator)", false},
+              {"operator", "the cortex mode operator (spectral.source_mode_operator)", false},
+              {"kernel_columns", "the kernel's rows on the cortex in the operator's columns (spectral.source_mode_operator)", false},
               {"frequency", "the atoms: a kernel set of Gaussians on the spectra's frequency line (their time width sets each atom's own window)", false},
               {"scale", "the cortical eigenvalue bands; each band's field is read on its own, after the whole field. Absent: the whole field only", true},
               {"grid", "the stored time grid of the recording (`select_time_grid --rule tiles`): its tiles are the cells", false},
@@ -479,12 +479,12 @@ ng::NodeSpec cortical_time_cells() {
                {"vertex_cells", "as whole_vertex_cells, per band, over grid x atoms x bands; absent without bands", false}};
   n.parameters = {
       {"frequency_weighting", Json("kernels"), "kernels (the only weighting with atoms: the time cells are the atoms')", "-", {"kernels"}, false},
-      {"frequency_normalisation", Json(), "sum_of_squared_gains | none: as signal.spectral_flow's (no default)", "-", {"sum_of_squared_gains", "none"}, false},
-      {"support_floor", Json(), "with sum_of_squared_gains: as signal.spectral_flow's (no default)", "-", {}, true},
+      {"frequency_normalisation", Json(), "sum_of_squared_gains | none: as spectral.spectral_flow's (no default)", "-", {"sum_of_squared_gains", "none"}, false},
+      {"support_floor", Json(), "with sum_of_squared_gains: as spectral.spectral_flow's (no default)", "-", {}, true},
       {"cell_width", Json(), "each atom's own window (a box): this many of the atom's time standard deviations (1 / (2 pi sigma_f)), snapped to the nearest dyadic level, not finer than the grid's (no default)", "-", {}, false}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::follows_input,
                              "once a run, chunk by chunk of the stored spectra: the atom's spectrum back in time on the columns' side (one inverse transform of the columns), then the readout per tile and its sums");
-  n.matches = "signal.atom_time_cells with the cortical readout in place of the sensor synthesis; compute nxr::signal::timeCellPairFlow; the cells are the stored grid's tiles";
+  n.matches = "spectral.atom_time_cells with the cortical readout in place of the sensor synthesis; compute nxr::spectral::timeCellPairFlow; the cells are the stored grid's tiles";
   n.description = "the cortical flow of each atom summed over the tiles of a stored time grid, for the whole field and each band: per tile the sums of the edge and vertex phase currents and of the power";
   n.plan = [](const ng::Types& in, const Json& p) {
     for (const char* k : {"spectra", "package", "operator", "kernel_columns", "frequency", "grid", "whole_product"}) if (!in.count(k)) ng::refuse(std::string(kCells) + ": " + k + " is not given");
@@ -505,8 +505,8 @@ ng::NodeSpec cortical_time_cells() {
   n.run = [](const std::any& prepared, const ng::Arrays& in) {
     const CorticalPrepared& pr = std::any_cast<const CorticalPrepared&>(prepared);
     const readers::Spectra s = readers::spectra_of(constant_input(in, "spectra", kCells), kCells);
-    const nxr::signal::IntrinsicComplex& cx = *pr.package.complex;
-    const Eigen::SparseMatrix<double> sharpWeights = nxr::signal::sharpOperator(cx);
+    const nxr::spectral::IntrinsicComplex& cx = *pr.package.complex;
+    const Eigen::SparseMatrix<double> sharpWeights = nxr::spectral::sharpOperator(cx);
     const Eigen::Index V = cx.nV, A = pr.frequency.rows(), R = static_cast<Eigen::Index>(pr.readouts.size()), Q = R - 1;
     if (static_cast<std::int64_t>(s.owns.size()) != s.chunks || static_cast<std::int64_t>(s.firsts.size()) != s.chunks) ng::refuse(std::string(kCells) + ": the spectra do not record each chunk's samples");
     const readers::TimeGrid g = readers::time_grid_of(pr.grid, s, kCells);
@@ -569,4 +569,4 @@ void register_source_flow_nodes() {
     if (!r.find(n.name)) r.add(std::move(n));
 }
 
-}  // namespace nxr::pipelines::graph
+}  // namespace nxr::pipelines::expression

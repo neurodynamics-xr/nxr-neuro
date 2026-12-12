@@ -26,7 +26,7 @@
 
 using namespace nxr::io;
 namespace fs = std::filesystem;
-namespace g = nxr::pipelines::graph;
+namespace g = nxr::pipelines::expression;
 namespace face = nxr::pipelines::face;
 using Eigen::MatrixXd;
 

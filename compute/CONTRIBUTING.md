@@ -242,13 +242,13 @@ n > 1 from its n-th power) and the Hodge–Dirac pencil. ONE gauge: geometry-cen
 `v.halfedge()`, corner angles rescaled to 2π, π at a boundary vertex); `geometry::vertexFrames` is its 3D realisation (`vertexFramesEmbedded` is a deprecated
 alias). The numerical constants are the named, recorded options `mollify` (relative δ, 1e-6) and `flipEps` (1e-6). The line port of the Studio's construction is retired
 (spec `docs/specs/2026-11-17-geometry-central-switch.md`, G7). Still on the INPUT mesh (geometry-central, indexed by the input's
-edges and faces): `operators::embeddedDEC(surface)` (the trivial connection and its gauge/combing, the face Diracs), the
+edges and faces): `geometry::embeddedDEC(surface)` (the trivial connection and its gauge/combing, the face Diracs), the
 Face/Edge connection domains and the extrinsic Dirac E. The bindings' 1-form commands (Hodge decomposition, Whitney, the trivial connection) use the OPERATOR mesh's DEC (`assembleDECOperators`: test_operator_dec).
 (Note `normalize` is the unrelated eigenvector M-orthonormalization, not a mesh op.)
 
 **A surface is plain data (C++).** `geometry::SurfaceArrays` holds the positions, the faces and the intrinsic triangulation (made once by `geometry::surfaceArrays`); every
 geometry and operator function takes it and builds geometry-central's objects inside, holding nothing between calls (`nxr/geometry/surface_arrays.h`). The connection is an
-argument (`vertexConnectionLaplacian(surface, type, singularities)`, `covariantLaplacian(...)`), not a state. `include/nxr/operators/assembled.h` assembles on demand, by value
+argument (`vertexConnectionLaplacian(surface, type, singularities)`, `covariantLaplacian(...)`), not a state. `include/nxr/geometry/assembled.h` assembles on demand, by value
 (`diracFamily(τ)`, `diracFaceFamily(τ)`, `connectionGrid`); the cotan Laplacian, the masses, the DEC and the first-order Diracs are assembly functions of `operators/dec.h` and
 `operators/dirac.h`; whoever reuses a matrix (the pipeline executor, a binding, a test) holds it, and the factorisations are the caller's (`operators/factorization.h`). Charts
 (`geometry/charts.h`) are data too: heat distance, transport, log maps and discs are batch functions that build one solver per component per call.

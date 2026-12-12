@@ -25,12 +25,12 @@
 #include <utility>
 #include <vector>
 
-#include "nxr/graph/node.h"
-#include "nxr/graph/types.h"
+#include "nxr/expression/node.h"
+#include "nxr/expression/types.h"
 #include "nxr/io/finder.h"
 #include "nxr/pipelines/bound.h"
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
 using nxr::io::Json;
 using Value = nxr::io::finder::Value;
@@ -43,21 +43,21 @@ struct PlanContext {
   const Bound& bound;
 };
 
-/** The values and the node's declarations are the executor's (nxr_graph, pipelines/graph/): one type, no copies between the runner's steps and the executor.
+/** The values and the node's declarations are the executor's (nxr_expression, pipelines/expression/): one type, no copies between the runner's steps and the executor.
  *  Block: a value INSIDE THE LOOP (a chunk's columns, the halo still round them). Array: a value OUTSIDE it (`meta`: what a step records about it for the steps after it and the store).
  *  Place: where a block's own columns lie. FramePlace: where a RETIMING step (the frame tiling) puts them. */
-using nxr::graph::Array;
-using nxr::graph::Arrays;
-using nxr::graph::Block;
-using nxr::graph::Blocks;
-using nxr::graph::FramePlace;
-using nxr::graph::Place;
-using nxr::graph::NodeTraits;
-using nxr::graph::OutputPrecision;
-using nxr::graph::Precision;
-using nxr::graph::TimeBehaviour;
-using nxr::graph::node_traits;
-using nxr::graph::to_string;
+using nxr::expression::Array;
+using nxr::expression::Arrays;
+using nxr::expression::Block;
+using nxr::expression::Blocks;
+using nxr::expression::FramePlace;
+using nxr::expression::Place;
+using nxr::expression::NodeTraits;
+using nxr::expression::OutputPrecision;
+using nxr::expression::Precision;
+using nxr::expression::TimeBehaviour;
+using nxr::expression::node_traits;
+using nxr::expression::to_string;
 /** what a step is given while it runs: what the runner bound (a surface, a stored statistic, a kernel's matrix: constants the runner reads, never a recording). It holds no subject, dataset or file. */
 struct ExecContext {
   const Bound& bound;
@@ -66,7 +66,7 @@ struct ExecContext {
   std::map<std::string, std::any> shared;
   /** the arrays an EARLIER NODE of the run made that this step reads (by its port: a `before` step's operator, e.g. a pre-operator composed into a kernel), never a found input (those are read through
    *  `bound`). Null when there are none. */
-  const nxr::graph::Arrays* made = nullptr;
+  const nxr::expression::Arrays* made = nullptr;
 };
 struct StepSpec {
   std::string name, kind;                      // kind: setup · chunk · accumulate · after, or `array` (a native node that runs once on arrays: in `before` or in `after`)
@@ -103,8 +103,8 @@ struct StepSpec {
   /** the node's declared time behaviour and precision (see NodeTraits); set where the node is registered */
   NodeTraits traits;
   bool reads_arrays = false;                   // a node that takes found inputs as arrays (a fiber bundle as its points, a surface as its vertices and faces, a partition as its member numbers): the runner reads them for it
-  bool native = false;  // a node of `nxr::graph::registry()` (grouped names, pure functions of compute/): this entry only describes it to the definition reader; the executor runs the node itself
-  std::vector<std::string> many;               // the inputs that take a list of values, wired `<port>.0`, `<port>.1`, ... (nxr::graph::PortSpec::many)
+  bool native = false;  // a node of `nxr::expression::registry()` (grouped names, pure functions of compute/): this entry only describes it to the definition reader; the executor runs the node itself
+  std::vector<std::string> many;               // the inputs that take a list of values, wired `<port>.0`, `<port>.1`, ... (nxr::expression::PortSpec::many)
   /** true for a chunk step that reads only the SHAPE of its streamed input (its rows, rate, span and good samples), never a sample: the one kind of step that may take a recording declared
    *  `read: shape` in a definition (spec docs/specs/2026-11-17-surrogates.md, section 6). Any other step handed such a value is refused at plan. */
   bool reads_shape_only = false;
@@ -129,31 +129,38 @@ void check_traits(const StepSpec& node);
 
 /** every registered step, by name */
 const std::vector<StepSpec>& registry();
-/** a step by name; an unknown name is refused (invalid_argument) with the registered names */
+/** a step by name; an unknown name is refused (invalid_argument) with the registered names. A name from before the library's reorganisation into the
+ *  mathematics (2026-12-11: `signal.rfft`, `select.bands`, `meeg.minimum_norm`, ...) resolves to its node under the new name (`renamed_steps`), so stored
+ *  definitions and records keep working; a RETIRED name is refused with the name of what replaces it. */
 const StepSpec& step(const std::string& name);
+/** THE MAP OF OLD NAMES: every node renamed when the compute library was grouped by mathematics (2026-12-11), old name -> new name. Stored data keep
+ *  the names they were written with; a definition or a call naming the old one finds the new one through `step`. */
+const std::map<std::string, std::string>& renamed_steps();
+/** the current name of a step: its new name when `name` is an old one (renamed_steps), else `name` */
+std::string current_step_name(const std::string& name);
 /** every step as a pipeline's author reads it: name, kind, ports, parameters, what it matches */
 Json catalogue();
 
-/** EXTERNAL NODES (compile only: face::compile). Nodes another program declares by their signatures (nxr/graph/type_json.h `external_nodes`: a renderer's sinks), with no
+/** EXTERNAL NODES (compile only: face::compile). Nodes another program declares by their signatures (nxr/expression/type_json.h `external_nodes`: a renderer's sinks), with no
  *  implementation here. While an `ExternalNodes` scope lives on this thread, `step(name)` also finds them (after the registered steps; a registered or retired name is refused)
  *  and `node_registry` adds them, so a definition naming one is read, expanded, planned and checked as any other; running one is refused by the node itself. */
 class ExternalNodes {
  public:
-  explicit ExternalNodes(std::vector<nxr::graph::NodeSpec> nodes);
+  explicit ExternalNodes(std::vector<nxr::expression::NodeSpec> nodes);
   ~ExternalNodes();
   ExternalNodes(const ExternalNodes&) = delete;
   ExternalNodes& operator=(const ExternalNodes&) = delete;
-  const std::vector<nxr::graph::NodeSpec>& nodes() const { return nodes_; }
+  const std::vector<nxr::expression::NodeSpec>& nodes() const { return nodes_; }
   const StepSpec* find_step(const std::string& name) const;
-  const nxr::graph::Signature* signature(const std::string& name) const;
+  const nxr::expression::Signature* signature(const std::string& name) const;
   /** the scope in force on this thread, or null */
   static const ExternalNodes* current();
  private:
-  std::vector<nxr::graph::NodeSpec> nodes_;
+  std::vector<nxr::expression::NodeSpec> nodes_;
   std::vector<StepSpec> steps_;
   const ExternalNodes* previous_ = nullptr;
 };
 /** a plan's refusal: an Error (invalid_argument) with the message, raised before any data is read */
 [[noreturn]] void refuse(const std::string& message);
 
-}  // namespace nxr::pipelines::graph
+}  // namespace nxr::pipelines::expression

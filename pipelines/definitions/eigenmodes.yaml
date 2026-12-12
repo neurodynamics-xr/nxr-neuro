@@ -59,12 +59,12 @@ parameters:
 
 steps:
   before:
-    - step: operators.hodge_dirac
+    - step: geometry.hodge_dirac
       in: {surface: surface, intrinsic: intrinsic}
       with: {modes: $modes, shift: $shift, sigma: $sigma, slice: $slice, normalize: $normalize, star1_floor: $star1_floor, dense_limit: $dense_limit, precision: $precision}
       out: [modes, eigenvalues, kinds, eigenvectors]
       when: $surface
-    - {node: meeg.graph_hodge_dirac, in: {graph: graph, area: area, conductance: conductance}, with: {null_tolerance: $null_tolerance}, out: [graph_modes, graph_eigenvalues, graph_kinds, graph_eigenvectors], when: $graph}
+    - {node: geometry.graph_hodge_dirac, in: {graph: graph, area: area, conductance: conductance}, with: {null_tolerance: $null_tolerance}, out: [graph_modes, graph_eigenvalues, graph_kinds, graph_eigenvectors], when: $graph}
 
 outputs:
   modes:        {kind: manifold, type: points, name: "{stem}", derived_from: surface.manifold.0, when: $surface}

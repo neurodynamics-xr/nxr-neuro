@@ -1,4 +1,4 @@
-// nxr::select levels for WebAssembly (compute/include/nxr/select/levels.h; spec docs/specs/2026-11-26-levels-of-one-manifold.md): the same functions and names as the Python
+// nxr::select levels for WebAssembly (compute/include/nxr/grid/levels.h; spec docs/specs/2026-11-26-levels-of-one-manifold.md): the same functions and names as the Python
 // module (bindings/python/src/levels.cpp), under the toolbox name `select.<function>`. Nothing is kept between calls: a LEVEL IS DATA, as the surface is, a plain object with
 // every field of the library's Level (pass it on, do not edit it), and each navigation function rebuilds the library's Level from it. To visit many cells, read the CSR
 // adjacency (`adjacencyOffsets`, `adjacencyCells`, `adjacencyEdges`) and the arrays directly instead of calling once a cell.
@@ -17,14 +17,14 @@
 #include <string>
 #include <vector>
 
-#include "nxr/select/dyadic.h"
-#include "nxr/select/grid.h"
-#include "nxr/select/levels.h"
+#include "nxr/grid/dyadic.h"
+#include "nxr/grid/addresses.h"
+#include "nxr/grid/levels.h"
 #include "values.h"
 
 namespace {
 
-namespace sel = nxr::select;
+namespace sel = nxr::grid;
 using emscripten::val;
 using nxrwasm::doublesIn;
 using nxrwasm::doublesOut;
@@ -184,7 +184,7 @@ EMSCRIPTEN_BINDINGS(nxr_compute_wasm_levels) {
     const std::vector<double> xyz = doublesIn(vertices);
     const std::vector<std::int32_t> triangles = int32sIn(faces);
     if (xyz.size() % 3 != 0 || triangles.size() % 3 != 0) invalidInput("subjectTree: vertices [n x 3] and faces [m x 3]");
-    const sel::Tree t = sel::subjectTree(xyz.data(), static_cast<int>(xyz.size() / 3), triangles.data(), static_cast<int>(triangles.size() / 3), depth);
+    const sel::bisection::Tree t = sel::subjectTree(xyz.data(), static_cast<int>(xyz.size() / 3), triangles.data(), static_cast<int>(triangles.size() / 3), depth);
     val o = val::object();
     o.set("codes", int32sOut(t.codes)); o.set("depth", t.depth); o.set("finest", t.finest); o.set("slots", t.slots); o.set("diameter", doublesOut(t.diameter));
     return o;

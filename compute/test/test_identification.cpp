@@ -13,14 +13,14 @@
 #include <vector>
 
 #include "golden_io.h"
-#include "nxr/stats/identification.h"
-#include "nxr/stats/pca.h"
+#include "nxr/statistics/identification.h"
+#include "nxr/statistics/pca.h"
 
 static int failures = 0;
 #define EXPECT(cond, msg) do { if (cond) std::cout << "  [PASS] " << msg << "\n"; else { std::cout << "  [FAIL] " << msg << "\n"; ++failures; } } while (0)
 using Eigen::MatrixXd;
 using Eigen::VectorXd;
-using namespace nxr::stats;
+using namespace nxr::statistics;
 
 static bool refused(const std::function<void()>& f) { try { f(); } catch (const std::invalid_argument&) { return true; } return false; }
 static double maxAbs(const VectorXd& a, const MatrixXd& b) { return (a - b.row(0).transpose()).cwiseAbs().maxCoeff(); }
@@ -72,7 +72,7 @@ int main() {
   std::cout << "  ICC " << sci(i_err) << ", differential power " << sci(p_err) << ", group consistency " << sci(c_err) << "\n";
   EXPECT(i_err < 1e-10 && p_err < 1e-10 && c_err < 1e-12, "the edgewise ICC(1,1), differential power and group consistency are the release's");
 
-  // ── step 24: the curve, from nxr::stats::pca of the stacked table
+  // ── step 24: the curve, from nxr::statistics::pca of the stacked table
   MatrixXd X(T.rows() * 2, T.cols());
   X.topRows(T.rows()) = T; X.bottomRows(T.rows()) = D;
   const PcaResult p = pca(X);

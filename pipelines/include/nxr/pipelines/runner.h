@@ -1,7 +1,7 @@
 // nxr-pipelines — THE RUNNER: one pipeline on one subject (`nxr-neuro run DEFINITION --dataset D --subject S`). A port of nxr's (nxr/pipelines/runner.py),
 // the reference; the spec: docs/specs/2026-11-12-chain-graph.md §4. Generic: no analysis-specific code.
 //
-//   plan     the inputs found by the model's links (io/finder.h), the definition written as a graph of nodes and CHECKED ON TYPES by the executor (nxr_graph: arrows, kinds by section,
+//   plan     the inputs found by the model's links (io/finder.h), the definition written as a graph of nodes and CHECKED ON TYPES by the executor (nxr_expression: arrows, kinds by section,
 //            the halo composed, retiming); every output's manifold known: nothing read yet. `--dry-run` stops here and prints it.
 //   run      the executor does every step (before · each chunk through the chunk and accumulate steps, state carried · after); the runner only streams: io's chunk service (`haloed_loop`)
 //            hands each chunk of the span (always stated by the caller) with the halo the checked graph declares. A spatial band whose eigenmodes are not stored: the runner makes them
@@ -18,14 +18,14 @@
 #include <string>
 #include <vector>
 
-#include "nxr/graph/graph.h"
+#include "nxr/expression/expression.h"
 #include "nxr/io/chunk_loop.h"
 #include "nxr/io/database.h"
 #include "nxr/io/writer.h"
 #include "nxr/pipelines/definition.h"
 #include "nxr/pipelines/registry.h"
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
 struct Planned {
   StepUse use;
@@ -41,11 +41,11 @@ struct Plan {
   Values found;                                // the inputs found
   Values values;                               // every thing: the inputs and what the steps make
   std::vector<Planned> steps;
-  nxr::graph::Graph graph;                     // the executor's form of the definition (its steps as uses of nodes, `with` written out); `execute` checks it again against the run's binding
-  nxr::graph::Types types;                     // its inputs' types, from what was found
+  nxr::expression::Expression graph;                     // the executor's form of the definition (its steps as uses of nodes, `with` written out); `execute` checks it again against the run's binding
+  nxr::expression::Types types;                     // its inputs' types, from what was found
   std::string preset;                          // the named parameter set the run was asked for (`--set NAME`): in the provenance only, never the cache key (a preset is only a named parameter set); empty: none
   std::int64_t align = 0;                      // the grid (samples) the span snaps to: the largest a node of the graph asks (Planned::align); 0: none
-  std::shared_ptr<const nxr::graph::Checked> checked;   // the graph as the plan checked it (every value's type, the halo): what `compile` hands back
+  std::shared_ptr<const nxr::expression::Checked> checked;   // the graph as the plan checked it (every value's type, the halo): what `compile` hands back
 
   std::vector<const Planned*> section(const std::string& sec) const;
   /** the plan as a person reads it (`--dry-run`) */
@@ -54,7 +54,7 @@ struct Plan {
 
 /** the executor's form of an (expanded) definition: its steps as uses of nodes with `with` written out for the run's parameters `params`, the inputs named in `present`
  *  (an optional input absent from it is left unwired; a required one refused), its outputs */
-nxr::graph::Graph graph_of(const Definition& d, const Json& params, const std::vector<std::string>& present);
+nxr::expression::Expression graph_of(const Definition& d, const Json& params, const std::vector<std::string>& present);
 /** every step's arrows checked on the inputs, in order; what each makes; the outputs' places: before any data is read */
 /** what a node may know of a recording's channels (types, quality, units: channel_facts), as a function of the recording's name; given by a caller that holds the subject's store (a plan reads the database only) */
 using ChannelFacts = std::function<Json(const std::string& recording)>;
@@ -81,7 +81,7 @@ struct RunOptions {
    *  in frame order. The result does not depend on it (a frame's value is its own); only memory does. MEMORY held by the tail: (the tail's rows, e.g. the glued vertices x the levels x the components a
    *  vertex) x block_frames x 8 bytes per complex value alive at once, a few times over (the operator's product in double, the float copy). The steps BEFORE the tiling see the sensors only. 0: the whole chunk's frames. */
   std::int64_t block_frames = 256;
-  /** the channels' projectors (the caller's choice), for the steps that apply them: a pipeline's projector step (signal.projector: active, the default, its status-1 projectors as
+  /** the channels' projectors (the caller's choice), for the steps that apply them: a pipeline's projector step (operators.projector: active, the default, its status-1 projectors as
    *  Brainstorm's in_fread and MNE-Python read; none; or named), and a node that applies them as its reference does (the inverse's whitener, `meta.projectors`). It is NEVER applied to
    *  the samples by the runner: the chunk service reads them as recorded. What is handed (names and statuses) is in the cache key and the provenance. */
   nxr::io::Projectors projectors = nxr::io::Projectors::active;
@@ -91,7 +91,7 @@ struct RunOptions {
 struct GroupInputs {
   std::vector<std::string> subjects;                              // the members' names, in the caller's order (the stack's first axis)
   std::vector<std::string> subject_ids, content_hashes;           // each member's id and content hash, in the same order (cohort_member_status reads them back)
-  std::map<std::string, nxr::graph::Array> stacked;               // per_subject input → its values stacked over the subjects (meta: subjects, measures, rows, members, shape)
+  std::map<std::string, nxr::expression::Array> stacked;               // per_subject input → its values stacked over the subjects (meta: subjects, measures, rows, members, shape)
   std::map<std::string, std::vector<std::string>> ids;            // per_subject input → each member's found id
   std::map<std::string, std::vector<std::string>> names;          // per_subject input → each member's found name (the provenance: a group result links no member's row)
   Json chosen;                                                    // how the members were chosen (a list, a filter with its text and language version, a stored group by name), or null
@@ -124,4 +124,4 @@ std::vector<Plan> plan_runs(const Definition& d, const nxr::io::Database& db, co
 /** the same on an open subject, its channel facts read from it: what `compile` and a caller outside the runner use (the database handle stays in the runner) */
 std::vector<Plan> plan_runs(const Definition& d, nxr::io::SubjectWriter& sub, const Json& set, const std::string& preset = std::string());
 
-}  // namespace nxr::pipelines::graph
+}  // namespace nxr::pipelines::expression

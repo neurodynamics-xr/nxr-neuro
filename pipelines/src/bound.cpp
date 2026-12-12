@@ -9,7 +9,7 @@
 #include "nxr/io/errors.h"
 #include "nxr/io/subject_reads.h"
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
 namespace io = nxr::io;
 
@@ -192,4 +192,4 @@ SpatialBand Bound::make_spatial_band(const SurfaceInput& s, const SurfaceLevel& 
   return nxr::pipelines::make_spatial_band(*ds_, writer(), s, l, o, say_);
 }
 
-}  // namespace nxr::pipelines::graph
+}  // namespace nxr::pipelines::expression

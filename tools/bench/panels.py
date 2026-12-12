@@ -15,7 +15,7 @@ import ipywidgets as w
 from IPython.display import display
 
 import nxr_neuro as nn
-from nxr_neuro.compute import select as sel
+from nxr_neuro.compute import grid as sel
 
 ROOT = Path(__file__).resolve().parents[2]
 HOME = Path(os.environ.get("NXR_BUILD_DIR", ROOT / "build")) / "bench"
@@ -246,9 +246,9 @@ class Bench:
             _shown(out, w.HTML(f"<b>{html.escape(row['name'])}</b>: the read of {html.escape(str(r['span'].get('chunks')))}"),
                    _table([dict(read, rows=len(r.get("rows") or []))], [*read, "rows"]),
                    w.HTML("<b>the span and its chunks</b>"), _pre(json.dumps(r["span"])), _gap("the bytes a read takes (read field --shape-only gives rows, samples and dtype)"),
-                   w.HTML(f"<b>time levels</b> (nxr_neuro.compute.select.lineLevel): level {line.level}: {line.cells} cells over {line.samples} samples at "
+                   w.HTML(f"<b>time levels</b> (nxr_neuro.compute.grid.lineLevel): level {line.level}: {line.cells} cells over {line.samples} samples at "
                           f"{line.rate} Hz; the band [{lo.value}, {hi.value}] Hz sets level <b>{band}</b> (timeLevelOfBand)"),
-                   _gap("the joint grid of a stored field from its rows (compute.select.joint takes codes and radices, not a stored node)"))
+                   _gap("the joint grid of a stored field from its rows (compute.selection.joint takes codes and radices, not a stored node)"))
 
         for x in (start, stop, whole, level, lo, hi):
             x.observe(lambda _: self.save(**{"from": start.value, "to": stop.value, "all": whole.value, "level": level.value, "band": [lo.value, hi.value]}),

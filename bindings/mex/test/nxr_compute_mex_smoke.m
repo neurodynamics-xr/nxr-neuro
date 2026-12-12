@@ -48,7 +48,7 @@ fprintf('  mesh: nV=%d nF=%d\n', nV, nF);
 
 % ── 1. assembleManifoldOperators ─────────────────────────────────
 S = nxr_compute('geometry.surfaceArrays', V, F);   % the surface as data, made once
-ops = nxr_compute('operators.assembleManifoldOperators', S);
+ops = nxr_compute('geometry.assembleManifoldOperators', S);
 fprintf('  [1] assembleManifoldOperators ✓\n');
 assert(ops.nV == 12 && ops.nF == 20, 'unexpected vertex / face count');
 assert(issparse(ops.cotanLaplacian), 'stiffness must be sparse');
@@ -68,7 +68,7 @@ assert(abs(sum(massDiag) - ops.totalArea) < 1e-9, 'mass diagonal sum vs totalAre
 
 % ── 2. solve ───────────────────────────────────────
 K = 6;
-result = nxr_compute('operators.eigen', ops.cotanLaplacian, ops.mass, K);
+result = nxr_compute('geometry.eigen', ops.cotanLaplacian, ops.mass, K);
 fprintf('  [2] solve ✓ (k=%d, nConverged=%d)\n', ...
     result.k, result.nConverged);
 assert(result.k == K, 'wrong k returned');
@@ -84,7 +84,7 @@ assert(abs(result.eigenvalues(2) - 2.0) < 1e-6, ...
     'expected λ_1 ≈ 2 on icosahedron, got %g', result.eigenvalues(2));
 
 % ── 3. normalize ───────────────────────────────────
-Un = nxr_compute('operators.normalize', result.eigenvectors, ops.mass);
+Un = nxr_compute('geometry.normalize', result.eigenvectors, ops.mass);
 fprintf('  [3] normalize ✓\n');
 assert(isequal(size(Un), [nV K]), 'normalized U shape');
 
@@ -96,14 +96,14 @@ assert(deviation < 1e-12, 'M-orthonormality violated');
 
 % ── 4. removeDC ──────────────────────────────────────────────
 result.eigenvectors = Un;
-trimmed = nxr_compute('operators.removeDC', result);
+trimmed = nxr_compute('geometry.removeDC', result);
 fprintf('  [4] removeDC ✓ (k=%d → %d)\n', result.k, trimmed.k);
 assert(trimmed.k == result.k - 1, 'removeDC should drop one mode');
 assert(size(trimmed.eigenvectors, 2) == trimmed.k, 'trimmed eigenvectors width');
 assert(numel(trimmed.eigenvalues) == trimmed.k, 'trimmed eigenvalues length');
 
 % ── 5. operators.eigen with normalize and removeDC (one call) ────────────────────────
-oneShot = nxr_compute('operators.eigen', ops.cotanLaplacian, ops.mass, K, [], true, true);
+oneShot = nxr_compute('geometry.eigen', ops.cotanLaplacian, ops.mass, K, [], true, true);
 fprintf('  [5] eigen + normalize + removeDC (one call) ✓ (k=%d)\n', oneShot.k);
 assert(oneShot.k == trimmed.k, ...
     'one-shot pipeline should match step-by-step (k mismatch)');

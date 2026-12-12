@@ -4,12 +4,12 @@
 #include <iostream>
 
 #include "connectome_helpers.h"
-#include "nxr/meeg/connectome.h"
+#include "nxr/geometry/connectome.h"
 #include "nxr/geometry/surface_maps.h"
-#include "nxr/operators/resample.h"
+#include "nxr/geometry/resample.h"
 
-using namespace nxr::meeg;
-using nxr::operators::registration::Piece;
+using namespace nxr::geometry;
+using nxr::geometry::registration::Piece;
 
 static void glue(const std::vector<double>& positions, const std::vector<int32_t>& triangles, std::vector<double>& GV, std::vector<int32_t>& GF) {
   GV = positions; GV.insert(GV.end(), positions.begin(), positions.end());
@@ -25,12 +25,12 @@ int main() {
   // ---- a subject DENSER than the template: every template vertex is taken by some subject vertex (no empty column): the plain strongest-weight match
   {
     std::vector<double> templateSphere, subjectSphere; std::vector<int32_t> tf, sff;
-    glue(cv, cf, templateSphere, tf); glue(sv, sf, subjectSphere, sff);
+    ::glue(cv, cf, templateSphere, tf); ::glue(sv, sf, subjectSphere, sff);
     const std::vector<Piece> tp = {{0, 162}, {162, 162}}, sp = {{0, 642}, {642, 642}};
     MatchReport rep;
     const auto match = registrationMatch<double>(templateSphere, tp, subjectSphere, sp, 8, &rep);
-    nxr::operators::registration::Options o;
-    const auto w = nxr::operators::registration::resample_operator<double>(templateSphere, {}, tp, subjectSphere, sp, o);
+    nxr::geometry::registration::Options o;
+    const auto w = nxr::geometry::registration::resample_operator<double>(templateSphere, {}, tp, subjectSphere, sp, o);
     EXPECT(rep.empty_columns == 0 && strongestDestination(w) == match, "a template not denser than the subject: no empty column; the match is the strongest destination");
     bool pieces = true;
     for (int v = 0; v < 324; ++v) pieces = pieces && (v < 162 ? match[static_cast<std::size_t>(v)] < 642 : match[static_cast<std::size_t>(v)] >= 642);
@@ -43,15 +43,15 @@ int main() {
   // ---- the quirk: a template DENSER than the subject: empty columns
   for (int pass = 0; pass < 2; ++pass) {
     std::vector<double> templateSphere, subjectSphere; std::vector<int32_t> tf, sff;
-    glue(sv, sf, templateSphere, tf); if (pass == 0) glue(cv, cf, subjectSphere, sff); else glue(ov, of, subjectSphere, sff);   // template 642 x 2; subject 162 x 2, then 42 x 2 (turned)
+    ::glue(sv, sf, templateSphere, tf); if (pass == 0) ::glue(cv, cf, subjectSphere, sff); else ::glue(ov, of, subjectSphere, sff);   // template 642 x 2; subject 162 x 2, then 42 x 2 (turned)
     // pass 1: the subject sphere turned a little and of another radius: the radius is irrelevant
     if (pass == 1) for (std::size_t i = 0; i < subjectSphere.size(); i += 3) { const double x = subjectSphere[i], y = subjectSphere[i + 1]; subjectSphere[i] = 5 * (0.99 * x - 0.14 * y); subjectSphere[i + 1] = 5 * (0.14 * x + 0.99 * y); subjectSphere[i + 2] *= 5; }
     const int ns = pass == 0 ? 162 : 42;
     const std::vector<Piece> tp = {{0, 642}, {642, 642}}, sp = {{0, ns}, {ns, ns}};
     MatchReport rep;
     const auto match = registrationMatch<double>(templateSphere, tp, subjectSphere, sp, 8, &rep);
-    nxr::operators::registration::Options o;
-    const auto w = nxr::operators::registration::resample_operator<double>(templateSphere, {}, tp, subjectSphere, sp, o);
+    nxr::geometry::registration::Options o;
+    const auto w = nxr::geometry::registration::resample_operator<double>(templateSphere, {}, tp, subjectSphere, sp, o);
     const auto strongest = strongestDestination(w);
     EXPECT(rep.empty_columns > 0, "pass " << pass << ": a template denser than the subject has empty columns (" << rep.empty_columns << ")");
     std::int64_t empties = 0, to_zero_wrong = 0;

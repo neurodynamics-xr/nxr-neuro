@@ -57,7 +57,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| chunks over `recording` | [`signal.xpsd`](../nodes.md) | x=recording, channels_of=channels_of, exclude=bad | bands=$bands, channel_types=$channel_types, resolve=$resolve, segment_seconds=$segment_seconds, segment_samples=$segment_samples, segment_rule=$segment_rule, overlap=$overlap, window=$window, periodic=$periodic, detrend=$detrend, scaling=$scaling, bad_segments=$bad_segments | channels, spectrum, bins |
+| chunks over `recording` | [`spectral.xpsd`](../nodes.md) | x=recording, channels_of=channels_of, exclude=bad | bands=$bands, channel_types=$channel_types, resolve=$resolve, segment_seconds=$segment_seconds, segment_samples=$segment_samples, segment_rule=$segment_rule, overlap=$overlap, window=$window, periodic=$periodic, detrend=$detrend, scaling=$scaling, bad_segments=$bad_segments | channels, spectrum, bins |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 

@@ -12,7 +12,7 @@ Four sections, each rerunnable on the tracked sources:
             prototype states its assumption in STORED below.
   mistakes  seeded mistakes, each a small edit of a shipped definition, and the refusal the rules give before any data is read
 
-The prototype is the spec's executable sketch, not the implementation (that is C++, in pipelines/graph/). It is kept so that a change to a
+The prototype is the spec's executable sketch, not the implementation (that is C++, in pipelines/expression/). It is kept so that a change to a
 definition or to a step's ports shows up here: rerun it after each PR of the plan; a definition that stops checking, or a step with no rule
 (listed as UNRULED), is a gap in the spec.
 

@@ -1,11 +1,11 @@
 // nxr-pipelines — THE BISPECTRUM OF THE CHUNK SPECTRA, AND THE FLOW ACROSS FREQUENCIES, as graph nodes (spec docs/specs/2026-11-24-bispectrum.md; definitions `sensor_bispectrum`,
 // `sensor_flow_across_frequencies`).
 //
-// signal.bispectrum: the stored chunk spectra (signal.chunk_spectra: each chunk's spectrum in a surface's field coordinates, the cross-spectrum in its factored form) + the frequency atoms
+// spectral.bispectrum: the stored chunk spectra (spectral.chunk_spectra: each chunk's spectrum in a surface's field coordinates, the cross-spectrum in its factored form) + the frequency atoms
 //   (a kernel set) [+ the Hodge-Dirac package and eigenvalue bands, for the reading on the surface] --> per triple of atoms (one gain per axis: the first frequency, the second, their sum)
 //   and per coordinate (or per vertex of the surface, per band) the bispectrum summed over the chunks and the atoms' pairs of bins, with its normalisation's ingredients (sums; every
 //   bicoherence, biphase and asymmetry is derived at read). Readings: phase_amplitude_coupling (low, high, high), harmonics (atom, atom, the atom at twice its frequency).
-// signal.flow_across_frequencies: the flow readout's stored per-atom results (signal.spectral_flow: edges, modes, vertices) + the package + the atoms --> per pair of atoms the cosines of
+// spectral.flow_across_frequencies: the flow readout's stored per-atom results (spectral.spectral_flow: edges, modes, vertices) + the package + the atoms --> per pair of atoms the cosines of
 //   their flows (edges, travel, rotation), per vertex the direction consistency across atoms and the slope of the apparent speed against frequency.
 // Every node is a function of arrays: no file, no subject, no recording (the chunk spectra and the flow are arrays handed over by the runner).
 #include "nxr/pipelines/bispectrum_steps.h"
@@ -19,18 +19,18 @@
 
 #include <Eigen/Dense>
 
-#include "nxr/graph/node.h"
+#include "nxr/expression/node.h"
 #include "nxr/pipelines/form_steps.h"
 #include "chunk_spectra_readers.h"
-#include "nxr/signal/bispectrum.h"
-#include "nxr/signal/flow_across_frequencies.h"
-#include "nxr/signal/intrinsic_forms.h"
-#include "nxr/signal/spectral_flow.h"
+#include "nxr/spectral/line/bispectrum.h"
+#include "nxr/spectral/joint/flow_across_frequencies.h"
+#include "nxr/spectral/surface/intrinsic_forms.h"
+#include "nxr/spectral/joint/spectral_flow.h"
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
-namespace ng = nxr::graph;
-using nxr::graph::Json;
+namespace ng = nxr::expression;
+using nxr::expression::Json;
 using cd = std::complex<double>;
 
 namespace {
@@ -54,7 +54,7 @@ Json indexed_axis(const char* name, std::int64_t size, const Json& values = Json
   return Json{{"name", name}, {"size", size}, {"values", v}};
 }
 
-// ── the chunk spectra as signal.chunk_spectra stores them: [chunks x bins x coordinates x (re, im)] with the transform's line in the producer ──
+// ── the chunk spectra as spectral.chunk_spectra stores them: [chunks x bins x coordinates x (re, im)] with the transform's line in the producer ──
 // (the same reading as sensor_flow_steps.cpp's; one shared reader once the sensor-flow nodes settle: issue filed)
 struct ChunkSpectra {
   std::int64_t chunks = 0, bins = 0, rows = 0, first = 0, transform = 0;
@@ -76,7 +76,7 @@ struct ChunkSpectra {
 };
 ChunkSpectra chunk_spectra_of(const ng::Array& A, const char* who) {
   const Json shape = shape_of(A), pr = producer_of(A);
-  if (!shape.is_array() || shape.size() != 4 || shape[3] != 2) ng::refuse(std::string(who) + ": spectra are not [chunks x bins x coordinates x 2] (signal.chunk_spectra)");
+  if (!shape.is_array() || shape.size() != 4 || shape[3] != 2) ng::refuse(std::string(who) + ": spectra are not [chunks x bins x coordinates x 2] (spectral.chunk_spectra)");
   for (const char* k : {"sfreq", "transform_samples", "first_bin", "modes"}) if (!pr.contains(k)) ng::refuse(std::string(who) + ": the spectra do not record " + k);
   ChunkSpectra s;
   s.chunks = shape[0]; s.bins = shape[1]; s.rows = shape[2];
@@ -90,7 +90,7 @@ ChunkSpectra chunk_spectra_of(const ng::Array& A, const char* who) {
   return s;
 }
 // the coordinates' synthesis Psi [S x K] (the constant 1/sqrt(area); each mode at unit star0 norm under unit_mass) and their eigenvalues
-std::pair<Eigen::MatrixXd, Eigen::VectorXd> synthesis_of(const ChunkSpectra& s, const nxr::signal::Modes& m, const Eigen::VectorXd& mass, const char* who) {
+std::pair<Eigen::MatrixXd, Eigen::VectorXd> synthesis_of(const ChunkSpectra& s, const nxr::spectral::Modes& m, const Eigen::VectorXd& mass, const char* who) {
   const Eigen::Index S = m.P.rows(), K = static_cast<Eigen::Index>(s.modes.size());
   if (mass.size() != S) ng::refuse(std::string(who) + ": the package's vertex mass does not fit its vertices");
   Eigen::MatrixXd Psi(S, K);
@@ -105,13 +105,13 @@ std::pair<Eigen::MatrixXd, Eigen::VectorXd> synthesis_of(const ChunkSpectra& s, 
   }
   return {Psi, mu};
 }
-// the atoms' gains at the points x, normalised as the parameter says (the same choice as signal.spectral_flow's, so the atoms are the flow's)
+// the atoms' gains at the points x, normalised as the parameter says (the same choice as spectral.spectral_flow's, so the atoms are the flow's)
 Eigen::MatrixXd atom_gains(const ng::Array& atoms, const Eigen::VectorXd& x, const Json& p, const char* who) {
   Eigen::MatrixXd g = spectra_readers::kernel_gains_of(atoms, x, who, "frequency").gains;
   const std::string normalisation = text_of(p, "frequency_normalisation", who);
   if (normalisation == "sum_of_squared_gains") {
     if (!p.contains("support_floor") || !p["support_floor"].is_number()) ng::refuse(std::string(who) + ": support_floor has no default: name it");
-    g = nxr::signal::normaliseBySumOfSquaredGains(g, p["support_floor"].get<double>());
+    g = nxr::spectral::normaliseBySumOfSquaredGains(g, p["support_floor"].get<double>());
   } else if (normalisation != "none") ng::refuse(std::string(who) + ": frequency_normalisation is sum_of_squared_gains or none");
   return g;
 }
@@ -132,15 +132,15 @@ const char* const kWarnings[] = {
     "bicoherence is biased upward by few chunks: compare with a null (surrogates or noise of the same length), never with 0",
     "per coordinate: each coordinate with itself only (no coupling between coordinates is read); on the surface: each vertex's own field (no coupling between vertices)"};
 
-// ── signal.bispectrum ──────────────────────────────────────────────────────────────────────────────────────────────
-const char* const kBispectrum = "signal.bispectrum";
+// ── spectral.bispectrum ──────────────────────────────────────────────────────────────────────────────────────────────
+const char* const kBispectrum = "spectral.bispectrum";
 struct BispectrumPrepared {
   ng::Array spectra;
-  ng::Array atoms;                    // the atoms: a stored kernel set (select.kernels) on the frequency line
+  ng::Array atoms;                    // the atoms: a stored kernel set (selection.kernels) on the frequency line
   std::size_t atom_count = 0;
   Eigen::MatrixXd bands;              // [bands x K] (empty: the whole field)
-  std::shared_ptr<const nxr::signal::IntrinsicComplex> complex;
-  std::shared_ptr<const nxr::signal::Modes> modes;
+  std::shared_ptr<const nxr::spectral::IntrinsicComplex> complex;
+  std::shared_ptr<const nxr::spectral::Modes> modes;
   Json p;
 };
 
@@ -148,7 +148,7 @@ struct BispectrumPrepared {
 void check_bispectrum_parameters(const Json& p) {
   if (!p.contains("readings") || !p["readings"].is_array() || p["readings"].empty()) ng::refuse(std::string(kBispectrum) + ": readings has no default: name a list of phase_amplitude_coupling, harmonics");
   for (const auto& r : p["readings"]) if (r != "phase_amplitude_coupling" && r != "harmonics") ng::refuse(std::string(kBispectrum) + ": a reading is phase_amplitude_coupling or harmonics");
-  try { nxr::signal::bicoherenceNormalisationOf(text_of(p, "normalisation", kBispectrum)); } catch (const std::invalid_argument& e) { ng::refuse(std::string(kBispectrum) + ": " + e.what()); }
+  try { nxr::spectral::bicoherenceNormalisationOf(text_of(p, "normalisation", kBispectrum)); } catch (const std::invalid_argument& e) { ng::refuse(std::string(kBispectrum) + ": " + e.what()); }
   const std::string space = text_of(p, "space", kBispectrum);
   if (space != "coordinates" && space != "surface" && space != "band_triples") ng::refuse(std::string(kBispectrum) + ": space is coordinates, surface or band_triples");
   const std::string fn = text_of(p, "frequency_normalisation", kBispectrum);
@@ -160,7 +160,7 @@ ng::NodeSpec bispectrum() {
   n.name = kBispectrum;
   n.kind = ng::Kind::array;
   n.reads_package_forms = true;
-  n.inputs = {{"spectra", "the chunk spectra in a surface's field coordinates (signal.chunk_spectra), stored or made in the same graph", false},
+  n.inputs = {{"spectra", "the chunk spectra in a surface's field coordinates (spectral.chunk_spectra), stored or made in the same graph", false},
               {"frequency", "the frequency atoms: a kernel set on the spectra's frequency line (select_kernels), one gain per axis taken from it", false},
               {"package", "the Hodge-Dirac package of the surface the coordinates are on (needed with space surface)", true},
               {"scale", "the eigenvalue bands, a kernel set on the eigenvalue line (space surface only; absent: the whole field)", true}};
@@ -173,13 +173,13 @@ ng::NodeSpec bispectrum() {
       {"space", Json(), "where the triple products are read: coordinates (each field coordinate with itself) | surface (each vertex of the surface: the coordinates synthesised, per band "
                         "when bands are given; the synthesis composed with the band's gains first) | band_triples (each vertex, every TRIPLE of eigenvalue bands: the first axis read on band "
                         "p's field, the second on band q's, the sum on band r's: coupling across spatial scales) (no default)", "-", {"coordinates", "surface", "band_triples"}, false},
-      {"frequency_normalisation", Json(), "the atoms as signal.spectral_flow weights them: sum_of_squared_gains | none (no default)", "-", {"sum_of_squared_gains", "none"}, false},
-      {"support_floor", Json(), "with sum_of_squared_gains: as signal.spectral_flow's (no default)", "-", {}, true}};
+      {"frequency_normalisation", Json(), "the atoms as spectral.spectral_flow weights them: sum_of_squared_gains | none (no default)", "-", {"sum_of_squared_gains", "none"}, false},
+      {"support_floor", Json(), "with sum_of_squared_gains: as spectral.spectral_flow's (no default)", "-", {}, true}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64,
                              "once a run, chunk by chunk of the stored spectra: the triple products of the atoms' bins summed over every pair of bins and chunk (a sum: the statistic's definition), "
                              "one correlation or convolution along the frequency line per distinct pair of axes");
   n.matches = "the direct (FFT-based) bispectrum (Hagihira et al. 2001; Sigl and Chamoun 1994) weighted by atoms; threenorm bicoherence (Shahbazi Avarvand et al. 2018), Kim and Powers (1979); "
-              "bispectral phase-amplitude coupling (Zandvoort and Nolte 2021); biphase and waveform shape (Bartz et al. 2019); compute nxr::signal::atomBispectrum";
+              "bispectral phase-amplitude coupling (Zandvoort and Nolte 2021); biphase and waveform shape (Bartz et al. 2019); compute nxr::spectral::atomBispectrum";
   n.description = "the bispectrum of the chunk spectra weighted by frequency atoms (one gain per axis), per field coordinate or per vertex of the surface: phase-amplitude coupling and harmonics, "
                   "with the normalisation's sums; bicoherence, biphase and asymmetry derived at read";
   n.plan = [](const ng::Types& in, const Json& p) {
@@ -224,7 +224,7 @@ ng::NodeSpec bispectrum() {
     gains.topRows(A) = atom_gains(pr.atoms, f, pr.p, kBispectrum);
     gains.bottomRows(A) = atom_gains(pr.atoms, f / 2.0, pr.p, kBispectrum);
     const std::vector<double> centres = centres_of(pr.atoms, kBispectrum);
-    std::vector<nxr::signal::AtomTriple> triples;
+    std::vector<nxr::spectral::AtomTriple> triples;
     Json listed = Json::array();
     for (const auto& reading : pr.p.at("readings")) {
       if (reading == "phase_amplitude_coupling")
@@ -241,9 +241,9 @@ ng::NodeSpec bispectrum() {
           listed.push_back(Json{{"reading", "harmonics"}, {"first", a}, {"second", a}, {"sum", A + a}, {"fundamental_hz", centres[static_cast<std::size_t>(a)]}, {"harmonic_hz", 2 * centres[static_cast<std::size_t>(a)]}});
         }
     }
-    const nxr::signal::AtomTriples plan = nxr::signal::atomTriples(gains, s.first, triples);
+    const nxr::spectral::AtomTriples plan = nxr::spectral::atomTriples(gains, s.first, triples);
     for (std::size_t t = 0; t < triples.size(); ++t) listed[t]["weight"] = plan.weight(static_cast<Eigen::Index>(t));
-    const auto normalisation = nxr::signal::bicoherenceNormalisationOf(pr.p.at("normalisation").get<std::string>());
+    const auto normalisation = nxr::spectral::bicoherenceNormalisationOf(pr.p.at("normalisation").get<std::string>());
     const std::string space = pr.p.at("space").get<std::string>();
     const bool surface = space != "coordinates", bandTriples = space == "band_triples";
     // the operators from the coordinates to the rows read: none (each coordinate), or the synthesis composed with each band's gains (one [S x K] each, applied to the coefficients)
@@ -257,37 +257,37 @@ ng::NodeSpec bispectrum() {
     const Eigen::Index Q = static_cast<Eigen::Index>(operators.size());
     const Eigen::Index groups = !surface ? 1 : bandTriples ? Q * Q * Q : Q;              // the members beside the triples: each band (surface), each band triple (band_triples)
     // one chunk at a time: its coefficients, or each band's field (the composed operator applied to them), summed into the triples
-    std::vector<nxr::signal::TripleSums> sums(static_cast<std::size_t>(groups));
+    std::vector<nxr::spectral::TripleSums> sums(static_cast<std::size_t>(groups));
     for (std::int64_t t = 0; t < s.chunks; ++t) {
       const Eigen::MatrixXcd X = s.chunk(t);
       std::vector<Eigen::MatrixXcd> chunk;
       if (!surface) chunk.push_back(X);
       else for (const auto& op : operators) chunk.push_back(op.cast<cd>() * X);
       if (bandTriples) {
-        const std::vector<nxr::signal::TripleSums> each = nxr::signal::bandTripleBispectrum(plan, chunk, normalisation);
+        const std::vector<nxr::spectral::TripleSums> each = nxr::spectral::bandTripleBispectrum(plan, chunk, normalisation);
         for (std::size_t g = 0; g < each.size(); ++g) sums[g] += each[g];
       } else {
-        for (std::size_t q = 0; q < chunk.size(); ++q) sums[q] += nxr::signal::atomBispectrum(plan, chunk[q], normalisation);
+        for (std::size_t q = 0; q < chunk.size(); ++q) sums[q] += nxr::spectral::atomBispectrum(plan, chunk[q], normalisation);
       }
     }
     const Eigen::Index R = sums[0].bispectrum.rows(), T = static_cast<Eigen::Index>(triples.size()), cells = T * groups;
     // the stored array: element x (triple, member: the triple fastest) x measure
     std::vector<std::string> measures = {"bispectrum_real", "bispectrum_imaginary"};
-    if (normalisation == nxr::signal::BicoherenceNormalisation::threenorm) for (const char* m : {"first_cube", "second_cube", "sum_cube"}) measures.push_back(m);
-    if (normalisation == nxr::signal::BicoherenceNormalisation::kim_powers) for (const char* m : {"product_power", "sum_power"}) measures.push_back(m);
+    if (normalisation == nxr::spectral::BicoherenceNormalisation::threenorm) for (const char* m : {"first_cube", "second_cube", "sum_cube"}) measures.push_back(m);
+    if (normalisation == nxr::spectral::BicoherenceNormalisation::kim_powers) for (const char* m : {"product_power", "sum_power"}) measures.push_back(m);
     const Eigen::Index Mn = static_cast<Eigen::Index>(measures.size());
     ng::Array out;
     out.rows = R * cells; out.cols = Mn;
     out.data.assign(static_cast<std::size_t>(R * cells * Mn), 0.0);
     for (Eigen::Index q = 0; q < groups; ++q) {
-      const nxr::signal::TripleSums& g = sums[static_cast<std::size_t>(q)];
+      const nxr::spectral::TripleSums& g = sums[static_cast<std::size_t>(q)];
       for (Eigen::Index r = 0; r < R; ++r)
         for (Eigen::Index t = 0; t < T; ++t) {
           const Eigen::Index cell = r * cells + q * T + t;
           double* row = &out.data[static_cast<std::size_t>(cell * Mn)];
           row[0] = g.bispectrum(r, t).real(); row[1] = g.bispectrum(r, t).imag();
-          if (normalisation == nxr::signal::BicoherenceNormalisation::threenorm) { row[2] = g.firstCube(r, t); row[3] = g.secondCube(r, t); row[4] = g.sumCube(r, t); }
-          if (normalisation == nxr::signal::BicoherenceNormalisation::kim_powers) { row[2] = g.productPower(r, t); row[3] = g.sumPower(r, t); }
+          if (normalisation == nxr::spectral::BicoherenceNormalisation::threenorm) { row[2] = g.firstCube(r, t); row[3] = g.secondCube(r, t); row[4] = g.sumCube(r, t); }
+          if (normalisation == nxr::spectral::BicoherenceNormalisation::kim_powers) { row[2] = g.productPower(r, t); row[3] = g.sumPower(r, t); }
         }
     }
     Json measureList = Json::array(), measureNames = Json::array();
@@ -329,15 +329,15 @@ ng::NodeSpec bispectrum() {
   return n;
 }
 
-// ── signal.flow_across_frequencies ─────────────────────────────────────────────────────────────────────────────────
-const char* const kAcross = "signal.flow_across_frequencies";
+// ── spectral.flow_across_frequencies ─────────────────────────────────────────────────────────────────────────────────
+const char* const kAcross = "spectral.flow_across_frequencies";
 struct AcrossPrepared {
   BoundPackage package;
   ng::Array edges, modes, vertices;
   std::vector<ng::Array> stored;      // power, current_x, current_y, current_z when given as stored measurements
   std::vector<double> centres;
 };
-// a flow readout's per-atom values [elements x atoms] of one measure (signal.spectral_flow's arrays: element x member x measure)
+// a flow readout's per-atom values [elements x atoms] of one measure (spectral.spectral_flow's arrays: element x member x measure)
 Eigen::MatrixXd measure_of(const ng::Array& a, std::int64_t measure, const char* who, const char* port) {
   if (a.meta.contains("measure") && measure == 0) {                       // a STORED measurement, read by its measure: its values [rows x members]
     Eigen::MatrixXd m(a.rows, a.cols);
@@ -345,7 +345,7 @@ Eigen::MatrixXd measure_of(const ng::Array& a, std::int64_t measure, const char*
     return m;
   }
   const Json shape = shape_of(a);
-  if (!shape.is_array() || shape.size() != 3) ng::refuse(std::string(who) + ": " + port + " is not a flow readout's [elements x members x measures] (signal.spectral_flow)");
+  if (!shape.is_array() || shape.size() != 3) ng::refuse(std::string(who) + ": " + port + " is not a flow readout's [elements x members x measures] (spectral.spectral_flow)");
   const std::int64_t rows = shape[0], members = shape[1], measures = shape[2];
   if (measure >= measures || static_cast<std::int64_t>(a.size()) != rows * members * measures) ng::refuse(std::string(who) + ": " + port + "'s values do not fit its shape");
   Eigen::MatrixXd m(rows, members);
@@ -359,9 +359,9 @@ ng::NodeSpec flow_across_frequencies() {
   n.name = kAcross;
   n.kind = ng::Kind::array;
   n.reads_package_forms = true;
-  n.inputs = {{"edges", "the flow's phase current per edge and atom (signal.spectral_flow's whole_edges)", false},
-              {"modes", "the flow's Hodge-Dirac coefficient per mode and atom (signal.spectral_flow's whole_modes)", false},
-              {"vertices", "the flow's vertex measures per atom as one readout (signal.spectral_flow's whole_vertices in a run: power, potential, stream, vertex phase current x y z); or the four ports below", true},
+  n.inputs = {{"edges", "the flow's phase current per edge and atom (spectral.spectral_flow's whole_edges)", false},
+              {"modes", "the flow's Hodge-Dirac coefficient per mode and atom (spectral.spectral_flow's whole_modes)", false},
+              {"vertices", "the flow's vertex measures per atom as one readout (spectral.spectral_flow's whole_vertices in a run: power, potential, stream, vertex phase current x y z); or the four ports below", true},
               {"power", "the stored measurement power per vertex and atom (with current_x, current_y, current_z, in place of vertices)", true},
               {"current_x", "the stored measurement vertex_phase_current_x", true},
               {"current_y", "the stored measurement vertex_phase_current_y", true},
@@ -373,7 +373,7 @@ ng::NodeSpec flow_across_frequencies() {
   n.parameters = {};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64,
                              "once: a statistic over the members of the atoms' level, from the flow's stored per-atom sums (no recording)");
-  n.matches = "the speed across frequencies readout of the sensor flow (spec 2026-11-24-bispectrum); compute nxr::signal::flowAcrossFrequencies";
+  n.matches = "the speed across frequencies readout of the sensor flow (spec 2026-11-24-bispectrum); compute nxr::spectral::flowAcrossFrequencies";
   n.description = "whether the flow moves at the same speed and in the same direction across frequencies: cosines of the atoms' flows, direction consistency and the slope of speed against frequency";
   n.plan = [](const ng::Types& in, const Json&) {
     for (const char* k : {"edges", "modes", "package", "frequency"}) if (!in.count(k)) ng::refuse(std::string(kAcross) + ": " + k + " is not given");
@@ -405,13 +405,13 @@ ng::NodeSpec flow_across_frequencies() {
       for (Eigen::Index v = 0; v < S; ++v) current.row(3 * v + c) = m.row(v);
     }
     if (static_cast<Eigen::Index>(pr.centres.size()) != A) ng::refuse(std::string(kAcross) + ": the flow has " + std::to_string(A) + " members, the atoms " + std::to_string(pr.centres.size()));
-    const nxr::signal::IntrinsicComplex& cx = *pr.package.complex;
-    const nxr::signal::Modes& md = *pr.package.modes;
+    const nxr::spectral::IntrinsicComplex& cx = *pr.package.complex;
+    const nxr::spectral::Modes& md = *pr.package.modes;
     if (edges.rows() != cx.nE || modes.rows() != md.mu.size()) ng::refuse(std::string(kAcross) + ": the flow is not on this package's edges and modes");
     std::vector<bool> exact(static_cast<std::size_t>(md.mu.size()));
     for (std::size_t k = 0; k < exact.size(); ++k) exact[k] = md.kind[k] == 0;
     const Eigen::VectorXd frequencies = Eigen::Map<const Eigen::VectorXd>(pr.centres.data(), A);
-    const nxr::signal::FlowAcrossFrequencies r = nxr::signal::flowAcrossFrequencies(edges, cx.star1, modes, exact, power, current, frequencies);
+    const nxr::spectral::FlowAcrossFrequencies r = nxr::spectral::flowAcrossFrequencies(edges, cx.star1, modes, exact, power, current, frequencies);
     ng::Array pairs;
     pairs.rows = A * A; pairs.cols = 3;
     for (Eigen::Index a = 0; a < A; ++a)
@@ -449,4 +449,4 @@ void register_bispectrum_nodes() {
     if (!r.find(n.name)) r.add(std::move(n));
 }
 
-}  // namespace nxr::pipelines::graph
+}  // namespace nxr::pipelines::expression

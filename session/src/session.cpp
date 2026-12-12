@@ -440,7 +440,7 @@ bool Session::dispatch(const Operation& op, State& s) {
       return false;
     }
     const auto to = whole_of(a, "cell");
-    const auto nb = select::neighbours(f.level(level), cell);
+    const auto nb = grid::neighbours(f.level(level), cell);
     if (!to || std::find(nb.begin(), nb.end(), *to) == nb.end())
       throw Refused(part + " cell " + (to ? std::to_string(*to) : std::string("(none)")) + " is not a neighbour of " + std::to_string(cell) + " at level " + std::to_string(level));
     cell = *to;

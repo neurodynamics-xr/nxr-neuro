@@ -60,12 +60,12 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`signal.mode_analysis`](../nodes.md) | package=package, channel_map=channel_map | modes=exact_and_constant, normalisation=unit_mass | serving |
-| before | [`signal.tile_operator`](../nodes.md) | kernel=kernel, tiles=tiles, serving=serving | scale=$scale | operator |
-| before | [`signal.tile_flow`](../nodes.md) | spectra=spectra, operator=operator, frequency=atoms | frequency_normalisation=$frequency_normalisation, support_floor=$support_floor | pair_flow, tile_power |
-| before | [`signal.tile_time_cells`](../nodes.md) | spectra=spectra, operator=operator, frequency=atoms, grid=time_grid, product=time_atoms | frequency_normalisation=$frequency_normalisation, support_floor=$support_floor, cell_width=$cell_width | pair_cells, tile_cells |
-| before | [`stats.network_sign_flip`](../nodes.md) | pair_cells=pair_cells, tile_cells=tile_cells, pairs=pairs | patterns=$patterns, seed=$seed, min_streamlines=$min_streamlines, distance_bin_edges=$distance_bin_edges | consistency |
-| before | [`meeg.network_flow`](../nodes.md) | pairs=pairs, network=network, conductance=conductance, modes=modes, eigenvalues=eigenvalues, flow=consistency |  | network_tiles, network_modes, network_totals |
+| before | [`spectral.mode_analysis`](../nodes.md) | package=package, channel_map=channel_map | modes=exact_and_constant, normalisation=unit_mass | serving |
+| before | [`spectral.tile_operator`](../nodes.md) | kernel=kernel, tiles=tiles, serving=serving | scale=$scale | operator |
+| before | [`spectral.tile_flow`](../nodes.md) | spectra=spectra, operator=operator, frequency=atoms | frequency_normalisation=$frequency_normalisation, support_floor=$support_floor | pair_flow, tile_power |
+| before | [`spectral.tile_time_cells`](../nodes.md) | spectra=spectra, operator=operator, frequency=atoms, grid=time_grid, product=time_atoms | frequency_normalisation=$frequency_normalisation, support_floor=$support_floor, cell_width=$cell_width | pair_cells, tile_cells |
+| before | [`statistics.network_sign_flip`](../nodes.md) | pair_cells=pair_cells, tile_cells=tile_cells, pairs=pairs | patterns=$patterns, seed=$seed, min_streamlines=$min_streamlines, distance_bin_edges=$distance_bin_edges | consistency |
+| before | [`spectral.network_flow`](../nodes.md) | pairs=pairs, network=network, conductance=conductance, modes=modes, eigenvalues=eigenvalues, flow=consistency |  | network_tiles, network_modes, network_totals |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 
@@ -88,12 +88,12 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 THE FLOW THROUGH THE FIBRE NETWORK (spec docs/specs/2026-11-24-connectome-flow.md): whether the phase of the source activity travels between tiles that fibres join. A port of
 nxr's flow through the fibre network, read from the sensor flow's stored chunk spectra (the cross-spectrum in its factored form) on the network `tile_network` made.
 
-THE GRAPH. before: the sensor surface's eigenvectors + its channel map --[signal.mode_analysis, modes exact_and_constant, unit_mass]--> the serving operator the spectra were served
-with (as `sensor_flow` binds it); kernel + tiles + serving operator --[signal.tile_operator]--> ONE operator [3 tiles x coordinates] (the kernel averaged over each tile's vertices,
-three components, composed with the synthesis of the coordinates back to the kernel's channels); spectra + operator + atoms --[signal.tile_flow]--> per atom the whole run's tile
-cross-spectrum (the sensor chain's whole-run form, for comparison); --[signal.tile_time_cells]--> the sums per tile of the STORED time grid (measurements over grid x atoms) --[stats.network_sign_flip]--> nxr's nulls on those cells rolled up to each atom's own window:
+THE GRAPH. before: the sensor surface's eigenvectors + its channel map --[spectral.mode_analysis, modes exact_and_constant, unit_mass]--> the serving operator the spectra were served
+with (as `sensor_flow` binds it); kernel + tiles + serving operator --[spectral.tile_operator]--> ONE operator [3 tiles x coordinates] (the kernel averaged over each tile's vertices,
+three components, composed with the synthesis of the coordinates back to the kernel's channels); spectra + operator + atoms --[spectral.tile_flow]--> per atom the whole run's tile
+cross-spectrum (the sensor chain's whole-run form, for comparison); --[spectral.tile_time_cells]--> the sums per tile of the STORED time grid (measurements over grid x atoms) --[statistics.network_sign_flip]--> nxr's nulls on those cells rolled up to each atom's own window:
 per pair the mean edge flow, its sign-flip p and family-wise p, the distance-matched control pairs, the phase; the network (a graph manifold) + its conductance + its STORED Hodge-Dirac modes
-(`run eigenmodes --graph`: made first, once, when not stored) + the mean edge flow --[meeg.network_flow]--> per atom divergence, graph potential, the flow's coefficient on every mode.
+(`run eigenmodes --graph`: made first, once, when not stored) + the mean edge flow --[spectral.network_flow]--> per atom divergence, graph potential, the flow's coefficient on every mode.
 Derived at read: the edge flow Im S_ij / sqrt(S_ii S_jj), the lag -arg S_ij / (2 pi f), the speed (median length / |lag|), the gradient share, the counts over the edges and over the
 distance-matched not-joined pairs. Every value below is a stated choice of this definition; the atoms are the sensor flow's (`select_kernels`), the kernel is the caller's.
 

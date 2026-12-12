@@ -1,6 +1,6 @@
 // Hodge-Dirac eigenmode power of source maps, the pipeline on a small synthetic dataset (an icosphere, its solved package, a free-orientation kernel on 20 channels):
 // the stored fields equal diag(B S B^T) from the cross-spectrum route computed here from the same package, a cache hit, a fixed-orientation kernel refused.
-// And the same package's FULL forms through the runner: `signal.phase_split` on the fixed kernel's band field (the runner binds the package's 2-form parts and its complex's options
+// And the same package's FULL forms through the runner: `spectral.phase_split` on the fixed kernel's band field (the runner binds the package's 2-form parts and its complex's options
 // in preparation): it runs, its energies are vertex fields, and over the whole sphere the timing energy is a share (0, 1] of the phase energy.
 #include <unistd.h>
 
@@ -15,13 +15,13 @@
 #include "mesh_helpers.h"
 #include "nxr/bst/entities.h"
 #include "nxr/geometry/intrinsic_surface.h"
-#include "nxr/operators/hodge_synthesis_weights.h"
+#include "nxr/spectral/surface/hodge_synthesis_weights.h"
 #include "nxr/pipelines/eigen.h"
 #include "nxr/pipelines/input.h"
 #include "nxr/pipelines/meeg.h"
 #include "nxr/pipelines/runner.h"
 #include "nxr/io/yaml.h"
-#include "nxr/signal/spectral.h"
+#include "nxr/spectral/line/spectral.h"
 #include "make_grids.h"
 
 using namespace nxr::io;
@@ -113,7 +113,7 @@ int main() {
   // the same from the package and the cross-spectrum, here
   const HodgeDirac& h = pk.modes;
   const std::int64_t Kn = h.n_modes();
-  nxr::operators::Basis b;
+  nxr::spectral::Basis b;
   b.P.resize(Kn, N);
   for (std::int64_t v = 0; v < N; ++v) for (std::int64_t k = 0; k < Kn; ++k) b.P(k, v) = pk.vertex_potentials[static_cast<std::size_t>(v * Kn + k)];
   b.mu = Eigen::Map<const Eigen::VectorXd>(h.mu.data(), Kn);
@@ -124,9 +124,9 @@ int main() {
   nxr::geometry::IntrinsicSurface isurf(surf.vertices.data(), static_cast<int>(N), surf.faces.data(), static_cast<int>(surf.n_faces()));
   const std::vector<double> dm_mass = isurf.inputMixedVoronoiMass();
   b.mass = Eigen::Map<const Eigen::VectorXd>(dm_mass.data(), static_cast<Eigen::Index>(dm_mass.size()));
-  const MatrixXd B = nxr::operators::hodgeWeights(b, K);
-  auto wo = nxr::signal::spectral::brainstormPsdOptions(sfreq, 4.0);
-  const auto direct = nxr::signal::spectral::psd(Eigen::MatrixXd(B * X), wo);
+  const MatrixXd B = nxr::spectral::hodgeWeights(b, K);
+  auto wo = nxr::spectral::welch::brainstormPsdOptions(sfreq, 4.0);
+  const auto direct = nxr::spectral::welch::psd(Eigen::MatrixXd(B * X), wo);
   const double df = sfreq / wo.segmentSamples;
   MatrixXd want(2 * Kn, 2);
   const double lo[2] = {8, 15}, hi[2] = {12, 29};
@@ -164,18 +164,18 @@ steps:
   chunks:
     over: recording
     do:
-      - {node: signal.analytic, in: {x: recording}, with: {band: [8.0, 12.0]}, out: z}
-      - {node: meeg.apply_kernel, in: {x: z, kernel: kernel}, out: j}
-      - {node: signal.phase_split, in: {x: j, package: package}, with: {one_form: phase_gradient}, out: [potential, stream, propagation, lag, timing, rotation, misfit]}
-      - {node: measurement.estimate, in: {x: lag}, with: {method: sample}, out: e_lag}
-      - {node: measurement.estimate, in: {x: timing}, with: {method: sample}, out: e_timing}
+      - {node: spectral.analytic, in: {x: recording}, with: {band: [8.0, 12.0]}, out: z}
+      - {node: operators.apply_kernel, in: {x: z, kernel: kernel}, out: j}
+      - {node: spectral.phase_split, in: {x: j, package: package}, with: {one_form: phase_gradient}, out: [potential, stream, propagation, lag, timing, rotation, misfit]}
+      - {node: statistics.estimate, in: {x: lag}, with: {method: sample}, out: e_lag}
+      - {node: statistics.estimate, in: {x: timing}, with: {method: sample}, out: e_timing}
 outputs:
   e_lag: {kind: statistic}
   e_timing: {kind: statistic}
 )";
-    nxr::pipelines::graph::RunOptions all;
+    nxr::pipelines::expression::RunOptions all;
     all.chunks = "all";
-    const auto r = nxr::pipelines::graph::run(ds, sub, nxr::pipelines::graph::parse(parse_yaml(def, "ps.yaml"), "ps.yaml", def), Json::object(), all);
+    const auto r = nxr::pipelines::expression::run(ds, sub, nxr::pipelines::expression::parse(parse_yaml(def, "ps.yaml"), "ps.yaml", def), Json::object(), all);
     CHECK(r.size() == 1);
     const std::string nl = "phase_split_test.e_lag.rest", nt = "phase_split_test.e_timing.rest";   // the default names: the definition, the output, the recording
     const StoredStatistic lag = read_statistic(sub, nl), tim = read_statistic(sub, nt);

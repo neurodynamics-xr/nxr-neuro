@@ -1,4 +1,4 @@
-# nxr_compute: the top-level sources that stay until the behaviour batch deletes them (pyramid.h and rotary.h are gone; integrals.h and region.h are gone: operators/weak_forms.h and measurement::reduce).
+# nxr_compute: the top-level sources that stay until the behaviour batch deletes them (pyramid.h and rotary.h are gone; integrals.h and region.h are gone: operators/weak_forms.h and selection::reduce).
 # Paths are relative to compute/.
 
 

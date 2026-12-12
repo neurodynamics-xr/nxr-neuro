@@ -52,7 +52,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`meeg.lcmv`](../nodes.md) | forward=forward, data_covariance=data_covariance, noise_covariance=noise_covariance, sources=sources | conventions=$conventions, regularisation=$regularisation, ridge_fraction=$ridge_fraction, detect_diagonal=$detect_diagonal, reg=$reg, pick_ori=$pick_ori, weight_norm=$weight_norm, rank=$rank, average_reference=$average_reference, normals=$normals | kernel, channels, whitener, data_whitener |
+| before | [`instrument.lcmv`](../nodes.md) | forward=forward, data_covariance=data_covariance, noise_covariance=noise_covariance, sources=sources | conventions=$conventions, regularisation=$regularisation, ridge_fraction=$ridge_fraction, detect_diagonal=$detect_diagonal, reg=$reg, pick_ori=$pick_ori, weight_norm=$weight_norm, rank=$rank, average_reference=$average_reference, normals=$normals | kernel, channels, whitener, data_whitener |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 

@@ -48,7 +48,7 @@ BUILD = Path(os.environ.get("NXR_BUILD_DIR", ROOT / "build"))
 RESULTS = ROOT / "test-results"
 STATUS = RESULTS / "status.json"
 CLI = BUILD / "cli" / "nxr-neuro"
-DATA = {"compute": ["compute/test/golden"], "meeg": ["meeg/test/golden"], "io": ["io/test/data", "io/formats/test/data", "io/formats/test/golden", "io/formats/data"], "pipelines": ["pipelines/test"]}
+DATA = {"compute": ["compute/test/golden"], "instrument": ["instrument/test/golden"], "io": ["io/test/data", "io/formats/test/data", "io/formats/test/golden", "io/formats/data"], "pipelines": ["pipelines/test"]}
 
 
 def sh(cmd: list[str], **kw) -> subprocess.CompletedProcess:
@@ -229,7 +229,7 @@ def fingerprint(t: dict) -> str:
         for d in DATA.get(lib, []):
             tree_stamp(ROOT / d, h)
         src = next((ROOT / lib / "test" / f"{exe.name}.cpp" for _ in [0] if (ROOT / lib / "test" / f"{exe.name}.cpp").exists()), None)
-        if src is None:                                           # a test named apart from its source (meeg_test_x -> test_x.cpp)
+        if src is None:                                           # a test named apart from its source (instrument_test_x -> test_x.cpp)
             cand = list((ROOT / lib / "test").glob(f"{exe.name}.cpp")) if (ROOT / lib / "test").exists() else []
             src = cand[0] if cand else None
         if src is not None and "std::system(" in src.read_text(errors="ignore") and CLI.exists():

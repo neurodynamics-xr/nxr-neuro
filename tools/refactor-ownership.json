@@ -148,8 +148,8 @@
    "compute/include/nxr/geometry/*",
    "compute/include/nxr/operators/*",
    "compute/src/operators/registry/*",
-   "compute/src/signal/isolines.cpp",
-   "compute/src/synthesis/field_generators.cpp"
+   "compute/src/spectral/surface/isolines.cpp",
+   "compute/src/geometry/field_generators.cpp"
   ],
   "source_dirs": [
    "geometry",

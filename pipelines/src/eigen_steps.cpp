@@ -23,33 +23,33 @@
 #include <tuple>
 
 #include "nxr/geometry/curvature.h"
-#include "nxr/operators/factorization.h"
+#include "nxr/geometry/factorization.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/mesh.h"
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/operators/trivial_connection.h"
+#include "nxr/geometry/trivial_connection.h"
 #include "nxr/geometry/transport.h"
 #include "nxr/geometry/parametrization.h"
-#include "nxr/operators/dec.h"
-#include "nxr/operators/dirac.h"
-#include "nxr/operators/laplacians.h"
-#include "nxr/operators/eigen.h"
-#include "nxr/signal/hodge_decomposition.h"
-#include "nxr/operators/assembled.h"
-#include "nxr/synthesis/fields.h"
-#include "nxr/signal/surface_calculus.h"
+#include "nxr/geometry/dec.h"
+#include "nxr/geometry/dirac.h"
+#include "nxr/geometry/laplacians.h"
+#include "nxr/geometry/eigen.h"
+#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/geometry/assembled.h"
+#include "nxr/geometry/fields.h"
+#include "nxr/spectral/surface/surface_calculus.h"
 #include "nxr/geometry/surface_maps.h"
 #include "nxr/pipelines/cache.h"
 #include "nxr/pipelines/eigen.h"
 #include "nxr/pipelines/registry.h"
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
 namespace {
 
-namespace hs = nxr::operators;
+namespace hs = nxr::geometry;
 
 void need(bool ok, const std::string& msg) { if (!ok) refuse(msg); }
 
@@ -236,7 +236,7 @@ std::pair<double, double> triangulation_options(const nxr::io::Row& row) {
 
 StepSpec hodge_dirac_step() {
   StepSpec s;
-  s.name = "operators.hodge_dirac";
+  s.name = "geometry.hodge_dirac";
   s.kind = "setup";
   s.inputs = {"surface", "intrinsic"};
   for (const char* o : kOutputs) s.outputs.push_back(o);
@@ -468,4 +468,4 @@ StepSpec surface_glue_step() {
 
 void add_eigen_steps(std::vector<StepSpec>& r) { r.push_back(intrinsic_step()); r.push_back(hodge_dirac_step()); r.push_back(surface_glue_step()); }
 
-}  // namespace nxr::pipelines::graph
+}  // namespace nxr::pipelines::expression

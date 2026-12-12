@@ -6,9 +6,9 @@
 #include <random>
 
 #include "check.h"
-#include "nxr/stats/covariance.h"
+#include "nxr/statistics/covariance.h"
 
-using namespace nxr::stats;
+using namespace nxr::statistics;
 using Eigen::MatrixXd;
 
 namespace {

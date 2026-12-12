@@ -12,27 +12,27 @@
 
 #include <Eigen/Dense>
 
-#include "nxr/select/track_crossings.h"
-#include "nxr/select/events.h"
-#include "nxr/select/dyadic.h"
+#include "nxr/selection/track_crossings.h"
+#include "nxr/selection/events.h"
+#include "nxr/grid/dyadic.h"
 #include "nxr/pipelines/registry.h"
 #include "nxr/pipelines/run_repeat.h"
 #include "nxr/pipelines/select_nodes.h"
-#include "nxr/quantity/quantity.h"
+#include "nxr/core/quantity.h"
 #include "nxr/pipelines/spatial_band.h"
 #include "nxr/core/algebra.h"
-#include "nxr/measurement/congruence_norms.h"
+#include "nxr/selection/congruence_norms.h"
 #include "nxr/geometry/mesh.h"
-#include "nxr/signal/complex_signal.h"
-#include "nxr/signal/crossspectral.h"
-#include "nxr/signal/crossspectral_decomposition.h"
-#include "nxr/signal/phase_gradient.h"
-#include "nxr/stats/circular.h"
-#include "nxr/measurement/congruence_norms.h"
-#include "nxr/select/regions.h"
-#include "nxr/stats/summary.h"
+#include "nxr/spectral/line/complex_signal.h"
+#include "nxr/spectral/line/crossspectral.h"
+#include "nxr/spectral/line/crossspectral_decomposition.h"
+#include "nxr/spectral/surface/phase_gradient.h"
+#include "nxr/statistics/circular.h"
+#include "nxr/selection/congruence_norms.h"
+#include "nxr/selection/regions.h"
+#include "nxr/statistics/summary.h"
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
 using nxr::io::Json;
 using nxr::io::text;
@@ -50,7 +50,7 @@ const double kNaN = std::numeric_limits<double>::quiet_NaN();
 // mean cosine of the tiles' directions (nxr `repeat`, `tile_dot`). Read from the two runs' stored `tile_crossings` measurements over the level's tiles; never a recording.
 struct RunData { nxr::io::MeasurementValues x, y, z, n; };
 // the pooled senses of stage `stage`: rows 2s (sense +1) and 2s+1 (sense -1); the members' last is the bridge, not a tile
-nxr::select::track_crossings::Pooled pooled_of(const RunData& d, int stage, std::int64_t tiles) {
+nxr::selection::track_crossings::Pooled pooled_of(const RunData& d, int stage, std::int64_t tiles) {
   const std::int64_t M = d.n.members, r0 = 2 * static_cast<std::int64_t>(stage), r1 = r0 + 1;
   Eigen::MatrixXd plus(tiles, 3), minus(tiles, 3);
   Eigen::VectorXd np(tiles), nm(tiles);
@@ -60,20 +60,20 @@ nxr::select::track_crossings::Pooled pooled_of(const RunData& d, int stage, std:
     minus.row(t) << d.x.values[b], d.y.values[b], d.z.values[b];
     np[t] = d.n.values[a]; nm[t] = d.n.values[b];
   }
-  return nxr::select::track_crossings::poolSenses(plus, np, minus, nm);
+  return nxr::selection::track_crossings::poolSenses(plus, np, minus, nm);
 }
 
 struct RepeatState { Value a, b, over; Json p; };
 StepSpec run_repeat_step() {
   StepSpec s;
-  s.name = "select.run_repeat";
+  s.name = "selection.run_repeat";
   s.kind = "setup";
   s.inputs = {"a", "b", "over"};
   s.outputs = {"tiles", "whole"};
   s.parameters = Json{{"spatial_scale", nullptr}, {"stage", 0}, {"stage_name", nullptr}, {"min_crossings", 10}};
-  s.matches = "nxr vortex_cores.repeat, tile_dot (NMIN_TILE 10); compute nxr::select::track_crossings::repeat";
+  s.matches = "nxr vortex_cores.repeat, tile_dot (NMIN_TILE 10); compute nxr::selection::track_crossings::repeat";
   s.description = "per tile of one level, the dot product of two runs' mean resultant crossing vectors, and the count-weighted mean cosine of the directions over the tiles both runs cross enough";
-  s.traits = nxr::graph::node_traits(nxr::graph::TimeBehaviour::pointwise, nxr::graph::Precision::float64, nxr::graph::OutputPrecision::float64, "in double from stored measurements");
+  s.traits = nxr::expression::node_traits(nxr::expression::TimeBehaviour::pointwise, nxr::expression::Precision::float64, nxr::expression::OutputPrecision::float64, "in double from stored measurements");
   s.plan = [](const Values& ins, const Json& p, const PlanContext&) {
     for (const char* k : {"a", "b", "over"}) need(ins.count(k) && ins.at(k).row, std::string("run_repeat: ") + k + " is not given");
     need(text(*ins.at("a").row, "id") != text(*ins.at("b").row, "id"), "run_repeat: the two runs are the same recording (" + text(*ins.at("a").row, "name") + "): a recording repeats itself");
@@ -116,8 +116,8 @@ StepSpec run_repeat_step() {
       need(d->n.members == tiles + 1 && d->n.rows >= 2 * static_cast<std::int64_t>(sg) + 2,
            "run_repeat: the stored crossings are [" + std::to_string(d->n.rows) + " rows x " + std::to_string(d->n.members) + " members]; the level has " + std::to_string(tiles) + " tiles (and the bridge) and stage " + std::to_string(sg) +
                " needs rows " + std::to_string(2 * sg) + " and " + std::to_string(2 * sg + 1));
-    const nxr::select::track_crossings::Pooled pa = pooled_of(A, sa, tiles), pb = pooled_of(B, sb, tiles);
-    const nxr::select::track_crossings::Repeat rep = nxr::select::track_crossings::repeat(pa, pb, min_crossings);
+    const nxr::selection::track_crossings::Pooled pa = pooled_of(A, sa, tiles), pb = pooled_of(B, sb, tiles);
+    const nxr::selection::track_crossings::Repeat rep = nxr::selection::track_crossings::repeat(pa, pb, min_crossings);
     const Json warnings = Json::array({"a repeat is two runs of one subject agreeing: they share the cortex, the kernel and the instrument's leakage, so it is evidence only against the lag-free null (piece 10), whose p-value this statistic waits for",
                                        "a tile counts only with at least min_crossings crossings in both runs (the senses pooled); the whole recording's cosine is the count-weighted mean over those tiles"});
     Json pj = Json{{"warnings", warnings}, {"reference", "nxr vortex_cores.repeat, tile_dot (NMIN_TILE 10)"}};
@@ -168,23 +168,23 @@ std::optional<double> area_m2_of(const Json& j, const std::string& who, const st
   if (j.is_null()) return std::nullopt;
   need(j.is_string(), who + ": " + what + " is a quantity with a unit (\"400 mm^2\"), not " + j.dump());
   try {
-    const nxr::quantity::Quantity q = nxr::quantity::parse(j.get<std::string>());
+    const nxr::core::Quantity q = nxr::core::parse(j.get<std::string>());
     need(q.chart == "area", who + ": " + what + " " + j.dump() + " is not an area (mm^2, m^2)");
     const double v = std::isfinite(q.hi) ? q.hi : q.lo;
-    return v * nxr::quantity::unit_factor(q.unit, "m^2");
+    return v * nxr::core::unit_factor(q.unit, "m^2");
   } catch (const std::invalid_argument& e) { fail(who + ": " + what + ": " + e.what()); }
 }
 StepSpec cellquadrature_step() {
   StepSpec s;
-  s.name = "measurement.cellquadrature";
+  s.name = "selection.cellquadrature";
   s.kind = "setup";
   s.inputs = {"cross_spectrum", "recording", "kernel", "joint", "bursts"};
   s.optional = {"bursts"};
   s.outputs = {"cells", "cell_pairs", "bursts", "burst_pairs"};
   s.parameters = Json{{"spatial_scale", nullptr}, {"weights", "area"}, {"tile_pairs", true}, {"transform", "auto"}, {"modes", nullptr}, {"order", nullptr}, {"tolerance", nullptr}};
-  s.matches = "compute nxr::measurement::groupedCongruenceNorms, pairCongruenceNorms; the merge rule sum (nxr::measurement)";
+  s.matches = "compute nxr::selection::groupedCongruenceNorms, pairCongruenceNorms; the merge rule sum (nxr::measurement)";
   s.description = "the quadrature ingredients of the kernel's spatial tiles (and touching tile pairs) per time tile of the joint cells and per burst, from an analytic cross-spectrum";
-  s.traits = nxr::graph::node_traits(nxr::graph::TimeBehaviour::pointwise, nxr::graph::Precision::float64, nxr::graph::OutputPrecision::float64, "in double from stored windows");
+  s.traits = nxr::expression::node_traits(nxr::expression::TimeBehaviour::pointwise, nxr::expression::Precision::float64, nxr::expression::OutputPrecision::float64, "in double from stored windows");
   s.plan = [](const Values& ins, const Json& p, const PlanContext&) {
     for (const char* k : {"cross_spectrum", "recording", "kernel", "joint"}) need(ins.count(k) && ins.at(k).row, std::string("cellquadrature: ") + k + " is not given");
     need(p["spatial_scale"].is_string(), "cellquadrature: spatial_scale is a quantity (a tile diameter \"20 mm\", \"parts 8\", a wavelength) stating the surface's tiles; a bare level index is never a parameter");
@@ -292,8 +292,8 @@ StepSpec cellquadrature_step() {
     // the area weights: a row (vertex, component) weighs its vertex's barycentric area (the tiles' areas are sums of these); none: no weights
     Eigen::VectorXd row_w;
     if (weights == "area") {
-      nxr::select::Mesh whole; whole.n = static_cast<int>(nV); whole.positions = S.vertices; whole.faces = S.faces;
-      const std::vector<double> va = nxr::select::vertexAreas(whole);
+      nxr::grid::Mesh whole; whole.n = static_cast<int>(nV); whole.positions = S.vertices; whole.faces = S.faces;
+      const std::vector<double> va = nxr::grid::vertexAreas(whole);
       row_w.resize(kshape[0]);
       for (std::int64_t v = 0; v < nV; ++v) for (std::int64_t c = 0; c < comps; ++c) row_w[v * comps + c] = va[static_cast<std::size_t>(v)];
     }
@@ -311,10 +311,10 @@ StepSpec cellquadrature_step() {
     auto norms_of = [&](const std::vector<Eigen::MatrixXcd>& Cs) {
       Norms n;
       if (tile_pairs) {
-        const auto r = nxr::measurement::pairCongruenceNorms(A, tile_members, SL.pairs, Cs, row_w);
+        const auto r = nxr::selection::pairCongruenceNorms(A, tile_members, SL.pairs, Cs, row_w);
         n.total = r.tiles.total; n.quad = r.tiles.quadrature; n.ptotal = r.pairTotal; n.pquad = r.pairQuadrature;
       } else {
-        const auto r = nxr::measurement::groupedCongruenceNorms(A, tile_members, Cs, row_w);
+        const auto r = nxr::selection::groupedCongruenceNorms(A, tile_members, Cs, row_w);
         n.total = r.total; n.quad = r.quadrature;
       }
       return n;
@@ -342,7 +342,7 @@ StepSpec cellquadrature_step() {
     {
       const Norms n = norms_of(win.sum);
       out["cells"] = pack(place(n.total), place(n.quad), kTotal, kQuad, text(*st.joint.row, "name"), "the quadrature ingredients per spatial tile and time tile");
-      if (tile_pairs) out["cell_pairs"] = pack(place(n.ptotal), place(n.pquad), kPairTotal, kPairQuad, text(*st.joint.row, "name"), "the quadrature ingredients per pair of touching tiles (nxr::select::tileAdjacency order) and time tile");
+      if (tile_pairs) out["cell_pairs"] = pack(place(n.ptotal), place(n.pquad), kPairTotal, kPairQuad, text(*st.joint.row, "name"), "the quadrature ingredients per pair of touching tiles (nxr::grid::tileAdjacency order) and time tile");
       if (ctx.say) ctx.say(Json{{"stage", "cells"}, {"rows", tiles}, {"members", frames}});
     }
     // the bursts: C summed over each burst's time tiles FIRST (products add: exact), then the ingredients per spatial tile (and pair)
@@ -371,7 +371,7 @@ StepSpec cellquadrature_step() {
       const Norms n = norms_of(sums);
       const std::string bname = text(*st.bursts->row, "name");
       out["bursts"] = pack(n.total, n.quad, kTotal, kQuad, bname, "the quadrature ingredients per spatial tile and burst");
-      if (tile_pairs) out["burst_pairs"] = pack(n.ptotal, n.pquad, kPairTotal, kPairQuad, bname, "the quadrature ingredients per pair of touching tiles (nxr::select::tileAdjacency order) and burst");
+      if (tile_pairs) out["burst_pairs"] = pack(n.ptotal, n.pquad, kPairTotal, kPairQuad, bname, "the quadrature ingredients per pair of touching tiles (nxr::grid::tileAdjacency order) and burst");
       if (ctx.say) ctx.say(Json{{"stage", "bursts"}, {"events_read", report}});
     }
     for (const char* o : {"cells", "cell_pairs", "bursts", "burst_pairs"}) if (!out.count(o)) { Array none; none.meta["absent"] = true; out[o] = std::move(none); }   // a port this run makes none of (no pairs, no bursts)
@@ -388,20 +388,20 @@ StepSpec cellquadrature_step() {
 struct PatchState { Value map, tiles; Json p; };
 StepSpec patches_step() {
   StepSpec s;
-  s.name = "select.patch_summaries";
+  s.name = "selection.patch_summaries";
   s.kind = "setup";
   s.inputs = {"map", "tiles"};
   s.outputs = {"band", "tile_measures", "baseline", "patches", "patch_measures", "patch_own", "area", "n_tiles", "mean", "peak"};
   s.parameters = Json{{"spatial_scale", nullptr}, {"sign", "positive"}, {"enter_sd", 1.5}, {"exit_sd", 1.0}, {"min_area", nullptr}, {"max_area", nullptr}, {"transform", "auto"}, {"modes", nullptr}, {"order", nullptr}, {"tolerance", nullptr},
                       {"summaries", Json::array({"count", "sum", "median", "mean", "sd", "percentile:25", "percentile:75", "percentile:90"})}};
-  s.matches = "nxr patches; compute nxr::select::detectRegions, nxr::select::median/mad, nxr::select";
+  s.matches = "nxr patches; compute nxr::selection::detectRegions, nxr::selection::median/mad, nxr::select";
   s.description = "the patches of a scalar map: its band at a level of the surface's ladder, the tiles' measurements and baseline, the regions above it, their measurements and summaries";
-  s.traits = nxr::graph::node_traits(nxr::graph::TimeBehaviour::pointwise, nxr::graph::Precision::float64, nxr::graph::OutputPrecision::float64, "in double");
+  s.traits = nxr::expression::node_traits(nxr::expression::TimeBehaviour::pointwise, nxr::expression::Precision::float64, nxr::expression::OutputPrecision::float64, "in double");
   s.plan = [](const Values& ins, const Json& p, const PlanContext&) {
     need(ins.count("map") && ins.at("map").row, "patches: map is the stored Field to find patches in");
     need(ins.count("tiles") && ins.at("tiles").row, "patches: tiles is the level's partition (the surface's ladder: `tiles` first)");
     need(p["spatial_scale"].is_string(), "patches: spatial_scale is a quantity (a tile diameter \"20 mm\", \"parts 16\", a wavelength): the scale whose Weyl band the map is filtered to and whose tiles are the partition; a bare level index is never a parameter");
-    try { (void)nxr::select::parseSign(p.value("sign", std::string("positive"))); } catch (const std::invalid_argument& e) { fail(std::string("patches: ") + e.what()); }
+    try { (void)nxr::selection::parseSign(p.value("sign", std::string("positive"))); } catch (const std::invalid_argument& e) { fail(std::string("patches: ") + e.what()); }
     need(p.value("exit_sd", 1.0) <= p.value("enter_sd", 1.5), "patches: exit_sd (" + std::to_string(p.value("exit_sd", 1.0)) + ") is at most enter_sd (" + std::to_string(p.value("enter_sd", 1.5)) + ")");
     { const auto lo = area_m2_of(p["min_area"], "patches", "min_area"), hi = area_m2_of(p["max_area"], "patches", "max_area");
       need(!lo || *lo >= 0, "patches: min_area is at least 0"); need(!hi || *hi >= lo.value_or(0.0), "patches: max_area is at least min_area"); }
@@ -409,7 +409,7 @@ StepSpec patches_step() {
     need(t == "auto" || t == "eigen" || t == "chebyshev" || t == "exact", "patches: transform is auto (eigenmodes first, chebyshev an announced fallback), eigen, chebyshev or exact");
     need(p["order"].is_null() || p["order"].get<int>() >= 0, "patches: order is at least 0 (0: chosen from the tolerance)");
     need(p["tolerance"].is_null() || p["tolerance"].get<double>() > 0, "patches: tolerance is above 0");
-    try { (void)nxr::stats::parseSummaries(p["summaries"].get<std::vector<std::string>>()); } catch (const std::exception& e) { fail(std::string("patches: ") + e.what()); }
+    try { (void)nxr::statistics::parseSummaries(p["summaries"].get<std::vector<std::string>>()); } catch (const std::exception& e) { fail(std::string("patches: ") + e.what()); }
     Value band = value_of_class("field");
     band.manifolds = ins.at("map").manifolds;
     return Values{{"band", band}, {"tile_measures", value_of_class("measurement")}, {"baseline", value_of_class("statistic")}, {"patches", value_of_class("selection")}, {"patch_measures", value_of_class("measurement")},
@@ -430,7 +430,7 @@ StepSpec patches_step() {
     Json scale_snapped;
     const int l = level_of_ladder(b, st.tiles, p["spatial_scale"], "patches", &scale_snapped);
     const std::string sign_name = p.value("sign", std::string("positive")), mapname = text(*st.map.row, "name");
-    const nxr::select::Sign sign = nxr::select::parseSign(sign_name);
+    const nxr::selection::Sign sign = nxr::selection::parseSign(sign_name);
     const double enter_sd = p.value("enter_sd", 1.5), exit_sd = p.value("exit_sd", 1.0);
     const std::optional<double> min_area = area_m2_of(p["min_area"], "patches", "min_area"), max_area = area_m2_of(p["max_area"], "patches", "max_area");
     // the map: a scalar value per vertex of a surface, every one finite
@@ -450,9 +450,9 @@ StepSpec patches_step() {
     const SurfaceLevel SL = b.surface_level(S, l);                   // the ladder, the level, its tiles and graph, the Weyl pairing checked
     need(SL.ladder.id == text(*st.tiles.row, "id"), "patches: the tiles found are not the grid of " + S.name + " (the ladder whose level " + std::to_string(l) + " is " + SL.tiling + ")");
     const std::int64_t nodes = SL.nodes;
-    const nxr::signal::graphfilterbank::Member& member = SL.bank.members[static_cast<std::size_t>(l)];
-    nxr::select::Mesh whole; whole.n = static_cast<int>(nV); whole.positions = S.vertices; whole.faces = S.faces;
-    const std::vector<double> vertex_area = nxr::select::vertexAreas(whole);
+    const nxr::spectral::graphfilterbank::Member& member = SL.bank.members[static_cast<std::size_t>(l)];
+    nxr::grid::Mesh whole; whole.n = static_cast<int>(nV); whole.positions = S.vertices; whole.faces = S.faces;
+    const std::vector<double> vertex_area = nxr::grid::vertexAreas(whole);
     if (ctx.say) ctx.say(Json{{"stage", "prepared"}, {"map", mapname}, {"surface", S.name}, {"level", l}, {"tiles", nodes}, {"tile_pairs", SL.pairs.size()}, {"band_lambda", Json::array({member.lo, member.hi})}});
     Json warnings = Json::array();
     // the band-passed map
@@ -504,8 +504,8 @@ StepSpec patches_step() {
     Eigen::VectorXd mean = Eigen::VectorXd::Constant(nodes, kNaN);
     std::vector<double> tmean(static_cast<std::size_t>(nodes));
     for (std::int64_t t = 0; t < nodes; ++t) { mean(t) = tile_m[static_cast<std::size_t>(t)][0]; tmean[static_cast<std::size_t>(t)] = mean(t); }
-    const std::vector<nxr::stats::Summary> bsums = nxr::stats::parseSummaries({"median", "mad"});
-    const std::vector<double> bvals = nxr::stats::summarizeRows(tmean, 1, nodes, bsums, "each", 1, nullptr);
+    const std::vector<nxr::statistics::Summary> bsums = nxr::statistics::parseSummaries({"median", "mad"});
+    const std::vector<double> bvals = nxr::statistics::summarizeRows(tmean, 1, nodes, bsums, "each", 1, nullptr);
     need(bvals.size() == 2, "patches: expected a median and a robust SD of the tile means, found " + std::to_string(bvals.size()) + " values");
     double med = bvals[0], sd = bvals[1];
     {
@@ -519,13 +519,13 @@ StepSpec patches_step() {
     }
     Json baseline = Json{{"median", med}, {"sd", sd}, {"over", "the level's tiles, of the band's tile means"}};
     // the sign: the caller's, before the thresholds (a baseline of the SIGNED values)
-    const Eigen::VectorXd signed_v = nxr::select::applySign(mean, sign);
-    if (sign == nxr::select::Sign::Negative) med = -med;
-    if (sign == nxr::select::Sign::Magnitude) {
+    const Eigen::VectorXd signed_v = nxr::selection::applySign(mean, sign);
+    if (sign == nxr::selection::Sign::Negative) med = -med;
+    if (sign == nxr::selection::Sign::Magnitude) {
       std::vector<double> a;
       for (Eigen::Index t = 0; t < signed_v.size(); ++t) if (std::isfinite(signed_v(t))) a.push_back(signed_v(t));
       const Eigen::Map<const Eigen::VectorXd> av(a.data(), static_cast<Eigen::Index>(a.size()));
-      med = nxr::select::median(av); sd = nxr::select::mad(av);
+      med = nxr::selection::median(av); sd = nxr::selection::mad(av);
       baseline["note"] = "magnitude: the median and robust SD are of the absolute tile means, computed with the same functions (the stored statistic is of the signed means)";
     }
     baseline["median_used"] = med; baseline["sd_used"] = sd;
@@ -534,15 +534,15 @@ StepSpec patches_step() {
     const double enter = med + enter_sd * sd, exit = med + exit_sd * sd;
     // THE PATCHES: hysteresis over the tile graph
     Eigen::VectorXd w = Eigen::Map<const Eigen::VectorXd>(SL.tile_area.data(), static_cast<Eigen::Index>(SL.tile_area.size()));
-    nxr::select::Regions R;
+    nxr::selection::Regions R;
     try {
-      R = nxr::select::detectRegions(signed_v, SL.pairs, w, enter, exit, min_area.value_or(0.0), max_area.value_or(std::numeric_limits<double>::infinity()));
+      R = nxr::selection::detectRegions(signed_v, SL.pairs, w, enter, exit, min_area.value_or(0.0), max_area.value_or(std::numeric_limits<double>::infinity()));
     } catch (const std::invalid_argument& e) { fail(std::string("patches: ") + e.what()); }
     const std::int64_t n_patches = static_cast<std::int64_t>(R.regions.size());
     std::vector<std::int32_t> pcode(static_cast<std::size_t>(nV), -1);
     for (std::int64_t v = 0; v < nV; ++v) { const std::int32_t t = tile[static_cast<std::size_t>(v)]; if (t >= 0) pcode[static_cast<std::size_t>(v)] = R.label[static_cast<std::size_t>(t)]; }
     std::vector<int> pcode_int(pcode.begin(), pcode.end());
-    const std::vector<int> centres = nxr::select::tileCentres(S.vertices.data(), pcode_int, static_cast<int>(n_patches), vertex_area);
+    const std::vector<int> centres = nxr::grid::tileCentres(S.vertices.data(), pcode_int, static_cast<int>(n_patches), vertex_area);
     Json entries = Json::array();
     for (std::int64_t k = 0; k < n_patches; ++k) entries.push_back("patch " + std::to_string(k));
     Json pparams = Json{{"pipeline", "patches"}, {"map", mapname}, {"level", l}, {"spatial_scale", Json{{"stated", p["spatial_scale"]}, {"snapped", scale_snapped}}}, {"tiling", SL.tiling}, {"band", sb.info}, {"sign", sign_name}, {"enter_sd", enter_sd}, {"exit_sd", exit_sd},
@@ -574,12 +574,12 @@ StepSpec patches_step() {
                                   {"description", "the patches' own measures: area (the tiles' areas summed), the number of tiles and the centre vertex"}};
       out["patch_own"] = std::move(own);
       // the summaries across the patches of area, tiles, mean and peak (max for positive, min for negative, abs_max for magnitude)
-      const std::vector<nxr::stats::Summary> sums = nxr::stats::parseSummaries(p["summaries"].get<std::vector<std::string>>());
+      const std::vector<nxr::statistics::Summary> sums = nxr::statistics::parseSummaries(p["summaries"].get<std::vector<std::string>>());
       Json sjson = Json::array();
       for (const auto& sm : sums) sjson.push_back(sm.name == "percentile" ? Json{{"name", "percentile"}, {"p", sm.p}} : Json{{"name", sm.name}});
-      const int peak_col = sign == nxr::select::Sign::Positive ? 1 : sign == nxr::select::Sign::Negative ? 2 : 3;
+      const int peak_col = sign == nxr::selection::Sign::Positive ? 1 : sign == nxr::selection::Sign::Negative ? 2 : 3;
       auto summarize = [&](const std::vector<double>& vals, const std::string& measure, const std::string& unit, const std::string& what) {
-        const std::vector<double> sv = nxr::stats::summarizeRows(vals, 1, n_patches, sums, "each", 1, nullptr);
+        const std::vector<double> sv = nxr::statistics::summarizeRows(vals, 1, n_patches, sums, "each", 1, nullptr);
         Array a;
         a.rows = 1; a.cols = static_cast<std::int64_t>(sums.size());
         a.data = sv;
@@ -615,4 +615,4 @@ void append_patches_steps(std::vector<StepSpec>& r) {
   r.push_back(patches_step());
 }
 
-}  // namespace nxr::pipelines::graph
+}  // namespace nxr::pipelines::expression
