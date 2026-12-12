@@ -94,7 +94,7 @@ Operation Session::propose(std::string name, Json arguments) const {
   op.origin = origin_;
   op.name = std::move(name);
   op.arguments = arguments.is_object() ? std::move(arguments) : Json::object();
-  if ((op.name == "make_selection" || op.name == "combine_selections" || op.name == "add_display_layer" || op.name == "set_ramp") && !op.arguments.contains("id")) op.arguments["id"] = io::uuid7();
+  if ((op.name == "make_selection" || op.name == "combine_selections" || op.name == "add_display_layer") && !op.arguments.contains("id")) op.arguments["id"] = io::uuid7();
   if (op.name == "make_selection") op.arrays = {op.arguments["id"].is_string() ? op.arguments["id"].get<std::string>() : std::string()};
   return op;
 }
@@ -176,7 +176,7 @@ std::function<void()> Session::subscribe(std::function<void(const Operation&)> c
 }
 
 Session::Undoable Session::undoable() const {
-  return Undoable{state_.objects, state_.order, state_.made, state_.selections, state_.active_selection, state_.display_layers, state_.active_display_layer, state_.ramps};
+  return Undoable{state_.objects, state_.order, state_.made, state_.selections, state_.active_selection, state_.display_layers, state_.active_display_layer};
 }
 void Session::restore(const Undoable& u, State& s) const {
   s.objects = u.objects;
@@ -186,7 +186,6 @@ void Session::restore(const Undoable& u, State& s) const {
   s.active_selection = u.active_selection;
   s.display_layers = u.display_layers;
   s.active_display_layer = u.active_display_layer;
-  s.ramps = u.ramps;
 }
 
 std::shared_ptr<cl::Instance> Session::object(const std::string& id) const {
@@ -700,16 +699,16 @@ bool Session::dispatch(const Operation& op, State& s) {
   throw Refused("no operation '" + n + "'");
 }
 
-// ── THE DISPLAY LAYERS AND THE RAMPS: the Studio's document (addLayer, removeLayer, patchLayer, setSlot, setLook, selectLayer) on the core's state ──
+// ── THE DISPLAY LAYERS: the Studio's document (addLayer, removeLayer, patchLayer, setSlot, setLook, selectLayer) on the core's state ──
 namespace {
 
-const Json& defs() {   // the schema's definitions: the looks, the display layer and the ramp are checked against them (one definition, no second copy)
+const Json& defs() {   // the schema's definitions: the looks and the display layer are checked against them (one definition, no second copy)
   static const Json d = nxr::expression::type_schema()["$defs"];
   return d;
 }
 const Json& resolved(const Json& n) { return n.contains("$ref") ? defs()[n["$ref"].get<std::string>().substr(std::string("#/$defs/").size())] : n; }
 
-/** why `v` does not fit the schema node (the forms the session's definitions use: $ref, type, const, enum, pattern, minimum, maximum, oneOf, properties
+/** why `v` does not fit the schema node (the forms the session's definitions use: $ref, type, const, enum, pattern, minLength, minimum, maximum, oneOf, properties
  *  with additionalProperties false, items, minItems); empty: it fits */
 std::string misfit(const Json& v, const Json& node, const std::string& at) {
   const Json& n = resolved(node);
@@ -723,6 +722,7 @@ std::string misfit(const Json& v, const Json& node, const std::string& at) {
   if (n.contains("enum") && std::find(n["enum"].begin(), n["enum"].end(), v) == n["enum"].end()) return "`" + at + "` is none of " + n["enum"].dump();
   if (n.contains("pattern") && v.is_string() && !std::regex_match(v.get<std::string>(), std::regex(n["pattern"].get<std::string>())))
     return "`" + at + "` is not of the form " + n["description"].get<std::string>();
+  if (n.contains("minLength") && v.is_string() && v.get<std::string>().size() < n["minLength"].get<std::size_t>()) return "`" + at + "` is empty";
   if (n.contains("minimum") && v.is_number() && v.get<double>() < n["minimum"].get<double>()) return "`" + at + "` is below " + n["minimum"].dump();
   if (n.contains("maximum") && v.is_number() && v.get<double>() > n["maximum"].get<double>()) return "`" + at + "` is above " + n["maximum"].dump();
   if (n.contains("oneOf")) {
@@ -808,7 +808,7 @@ Json DisplayLayer::to_json() const {
 
 std::optional<bool> Session::display(const Operation& op, State& s) {
   static const std::vector<std::string> names{"add_display_layer", "remove_display_layer", "update_display_layer", "set_visible", "move_display_layer", "set_look",
-                                              "set_slot", "set_active_display_layer", "set_ramp", "remove_ramp"};
+                                              "set_slot", "set_active_display_layer"};
   const std::string& n = op.name;
   if (std::find(names.begin(), names.end(), n) == names.end()) return std::nullopt;
   const Json& a = op.arguments;
@@ -962,24 +962,7 @@ std::optional<bool> Session::display(const Operation& op, State& s) {
     s.active_display_layer = at(text_of(a, "id"))->id;
     return false;
   }
-  if (n == "set_ramp") {   // adds a ramp, or replaces it (every copy draws the new stops)
-    Json r{{"id", text_of(a, "id")}, {"name", a.value("name", Json())}, {"stops", a.value("stops", Json())}, {"steps", a.value("steps", Json(0))}, {"reverse", a.value("reverse", Json(false))}};
-    for (auto k = a.begin(); k != a.end(); ++k) if (!r.contains(k.key())) throw Refused("`" + k.key() + "` is not one of a ramp's keys (id, name, stops, steps, reverse)");
-    check(r, "ramp", "ramp");
-    for (std::size_t i = 1; i < r["stops"].size(); ++i)
-      if (r["stops"][i]["at"].get<double>() < r["stops"][i - 1]["at"].get<double>()) throw Refused("the stops' `at` ascend");
-    s.ramps[r["id"].get<std::string>()] = r;
-    return true;
-  }
-  // remove_ramp: refused while a look draws it
-  const std::string id = text_of(a, "id");
-  if (!s.ramps.count(id)) throw Refused("no ramp " + id);
-  for (const auto& l : s.display_layers)
-    for (const auto& [form, look] : l.looks.items())
-      if (look.value("cmap", Json()) == id || (look.contains("lic") && look["lic"].value("cmap", Json()) == id))
-        throw Refused("the ramp is drawn by the display layer '" + l.name + "'");
-  s.ramps.erase(id);
-  return true;
+  return std::nullopt;   // unreachable: every name above is handled
 }
 
 Json Session::state_json() const {
@@ -998,9 +981,8 @@ Json Session::state_json() const {
                    {"time_level", a.time_level}, {"time_cell", a.time_cell}, {"sample", a.sample},
                    {"heading", a.heading}, {"preset", a.preset}, {"preset_field", a.preset_field.empty() ? Json() : Json(a.preset_field)}, {"preset_threshold", a.preset_threshold}};
   }
-  Json display_layers = Json::array(), ramps = Json::array();
+  Json display_layers = Json::array();
   for (const auto& l : s.display_layers) display_layers.push_back(l.to_json());
-  for (const auto& [id, r] : s.ramps) ramps.push_back(r);
   auto span = [](const std::optional<std::pair<double, double>>& p) { return p ? Json::array({p->first, p->second}) : Json(); };
   return Json{{"origin", origin_},
               {"grid_mode", Json{{"kind", grid_mode_.kind}, {"ratio", grid_mode_.ratio}, {"grid_cell_vertices", grid_mode_.grid_cell_vertices}, {"grid_cell_samples", grid_mode_.grid_cell_samples}}},
@@ -1014,8 +996,7 @@ Json Session::state_json() const {
               {"undo", static_cast<std::int64_t>(past_.size())},
               {"redo", static_cast<std::int64_t>(future_.size())},
               {"display_layers", display_layers},
-              {"active_display_layer", s.active_display_layer ? Json(*s.active_display_layer) : Json()},
-              {"ramps", ramps}};
+              {"active_display_layer", s.active_display_layer ? Json(*s.active_display_layer) : Json()}};
 }
 
 Json Session::trace_geodesic(double length) {

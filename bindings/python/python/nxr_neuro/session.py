@@ -24,8 +24,7 @@ schema's $defs.look and $defs.<kind>_look). The operations of one gesture (a sli
 
     d = s.add_display_layer("field", object=flow)["arguments"]["id"]   # slots by the field's type (complex: |v| as colour, v as arrows)
     for k, mm in enumerate((4, 5, 6)): s.set_look(d, {"mm": mm}, form="v", gesture="drag-1")   # one undo step
-    r = s.set_ramp("mine", [{"at": 0, "hex": "#000000"}, {"at": 1, "hex": "#ffffff"}])["arguments"]["id"]
-    s.set_look(d, {"cmap": r}, form="abs")                       # a shared ramp, drawn alike in every copy
+    s.set_look(d, {"cmap": "cividis"}, form="abs")               # a built-in colormap of the atlas, by name
 """
 
 from __future__ import annotations
@@ -214,7 +213,7 @@ class Session:
     def step_backward(self, part: str | None = None, neighbour: int | None = None, field=None) -> dict:
         return self.do("step_backward", **_step(part, neighbour, field))
 
-    # ── the display layers and the shared ramps ──
+    # ── the display layers ──
     def add_display_layer(self, kind: str, object=None, manifold=None, level: int | None = None, name: str | None = None, looks: dict | None = None,
                           slots: dict | None = None, opacity: float | None = None, mask=None, index: int | None = None, params: dict | None = None,
                           gesture: str = "") -> dict:
@@ -246,14 +245,6 @@ class Session:
 
     def set_active_display_layer(self, id: str | None = None) -> dict:
         return self.do("set_active_display_layer", id=id)
-
-    def set_ramp(self, name: str, stops, steps: int = 0, reverse: bool = False, id: str | None = None, gesture: str = "") -> dict:
-        """a shared colour ramp (stops [{at, hex}], `at` ascending from 0 to 1); a look's cmap names its id. Given `id`: replaces that ramp"""
-        return self.do("set_ramp", gesture=gesture, name=name, stops=[dict(at=float(x["at"]), hex=x["hex"]) for x in stops], steps=int(steps),
-                       reverse=bool(reverse), **({} if id is None else {"id": id}))
-
-    def remove_ramp(self, id: str, gesture: str = "") -> dict:
-        return self.do("remove_ramp", gesture=gesture, id=id)
 
     def undo(self) -> dict:
         return self.do("undo")

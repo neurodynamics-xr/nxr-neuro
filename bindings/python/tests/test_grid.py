@@ -240,7 +240,7 @@ def test_session_navigation(demo):
     traced = session.trace_field(500)
     assert traced["stopped"].startswith("returned to vertex") and len(traced["vertices"]) > 8
     assert session.set_navigation_preset("sideways")["result"].startswith("refused")
-    # the display layers through the binding (the numbers: test_session): a field's display layer, a gesture of three looks one undo step, a shared ramp
+    # the display layers through the binding (the numbers: test_session): a field's display layer, a gesture of three looks one undo step, a colormap by name
     d = session.add_display_layer("field", object=s.field("spin"))
     did = d["arguments"]["id"]
     assert d["result"] == "applied" and session.state["display_layers"][0]["slots"] == {"scalar": "abs", "vector": "v"}
@@ -248,6 +248,5 @@ def test_session_navigation(demo):
     for mm in (5, 6, 7):
         assert session.set_look(did, {"mm": mm}, form="v", gesture="drag")["result"] == "applied"
     assert session.state["undo"] == depth + 1 and session.state["display_layers"][0]["looks"]["v"]["mm"] == 7
-    ramp = session.set_ramp("mine", [{"at": 0, "hex": "#000000"}, {"at": 1, "hex": "#ffffff"}])["arguments"]["id"]
-    assert session.set_look(did, {"cmap": ramp}, form="abs")["result"] == "applied" and session.remove_ramp(ramp)["result"].startswith("refused")
+    assert session.set_look(did, {"cmap": "cividis"}, form="abs")["result"] == "applied" and session.set_look(did, {"cmap": ""}, form="abs")["result"].startswith("refused")
     assert session.set_look(did, {"glow": 1}, form="v")["result"].startswith("refused")
