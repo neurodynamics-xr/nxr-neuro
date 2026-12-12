@@ -135,8 +135,9 @@ class FactorGrid {
   //    intervals), so a level's grid cells partition the manifold. A primal edge is INSIDE a grid cell (both ends in it) or CROSSING (its ends in two):
   //    the boundary between two grid cells is the dual edges of their crossing edges, and the flow across it is the crossing edges' edge field
   //    through ⋆1 (the divergence theorem, exact per grid cell). A face is inside (three corners in one grid cell), crossing (two), or a junction (three).
-  //    Edge numbers are those of the fine complex the grid's ⋆0 and ⋆1 are on (a surface: its intrinsic Delaunay triangulation, d0's rows); face
-  //    numbers are the stored mesh's faces; both in their stored order. ──
+  //    Edge and face numbers are the INTRINSIC TRIANGULATION's (a manifold derived from the surface, with its own topology; its vertices are the
+  //    surface's): its d0 rows and d1 rows, in their stored order, the complex ⋆0, ⋆1 and stored edge and face fields (the phase current) are on.
+  //    The stored mesh's own faces are only for drawing (Manifold.in_grid_order). ──
   /** a grid cell's measure: the sum of ⋆0 over its vertices (a surface: area; a line: duration; a point: 1); means over it are ⋆0-weighted */
   double measure(int k, std::int64_t grid_cell) const { need(k); return level(k).star0.size() ? level(k).star0(grid_cell) : 1.0; }
   /** the edges with both ends in the grid cell, and the edges with one end in it (ascending edge numbers) */
@@ -270,8 +271,8 @@ class SurfaceGrid : public FactorGrid {
   int uniformLevel(const GridMode& mode) const override;
   void incidence() const;   // the edges' ends, each vertex's edges and faces (made when first asked)
   std::vector<double> positions_;
-  std::vector<std::int32_t> faces_;
   mutable std::vector<std::array<std::int64_t, 2>> edge_ends_;
+  mutable std::vector<std::array<std::int64_t, 3>> face_corners_;
   mutable std::vector<std::vector<std::int64_t>> vertex_edges_, vertex_faces_;
   select::FineComplex fine_;
   std::vector<std::int32_t> codes_;

@@ -89,7 +89,8 @@ def from_grid(self, ordered: InGridOrder, through=None):
 
 
 def in_grid_order(self):
-    """a surface's positions and faces in grid order (faces' corners relabelled through rank; the faces themselves keep their stored order)"""
+    """a surface's positions and its stored mesh's faces in grid order, for drawing (corners relabelled through rank; the faces keep their stored order).
+    The grid's edge and face numbers are the intrinsic triangulation's (FactorGrid.inside_edges ...), not these faces'."""
     from . import read
     r = read.manifold(dataset=str(self.subject.dataset.folder), subject=self.subject.name, name=self.name).arrays
     return self.to_grid(np.asarray(r["positions"], np.float64)), self.to_grid(np.asarray(r["cells_2"], np.int64), what="indices")

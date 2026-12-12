@@ -217,6 +217,14 @@ int main() {
       for (const auto f : in_f) CHECK(std::find(cross_f.begin(), cross_f.end(), f) == cross_f.end());
     }
     CHECK(std::abs(total - sphere.area()) < 1e-9);
+    {  // the faces are the intrinsic triangulation's (d1's rows): each inside one grid cell or crossing two or three
+      std::map<std::int64_t, int> fin, fcross;
+      for (std::int64_t c = 0; c < sphere.cells(j); ++c) {
+        for (const auto f : sphere.insideFaces(j, c)) ++fin[f];
+        for (const auto f : sphere.crossingFaces(j, c)) ++fcross[f];
+      }
+      for (Eigen::Index f = 0; f < dec.d1.rows(); ++f) CHECK((fin[f] == 1 && fcross[f] == 0) || (fin[f] == 0 && (fcross[f] == 2 || fcross[f] == 3)));
+    }
     for (Eigen::Index e = 0; e < dec.d0.rows(); ++e) CHECK(inside_count[e] + crossing_count[e] / 2 == 1 && crossing_count[e] % 2 == 0);
     {  // the edge order: each grid cell's inside edges one run, crossing edges grouped by their pair
       const Order eo = sphere.edgeOrder(j);
