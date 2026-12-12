@@ -80,6 +80,9 @@ numbered: another copy's camera).
 - **A copy whose last number is past the sequencer's** (the sequencer was restarted) is refused: it starts as a new copy.
 - **Store.** Only the sequencer writes: an echoed `store` makes a follower ADOPT the object from the dataset (it reads the row the sequencer wrote under the
   same id). A follower that cannot read the dataset (a browser with no folder) needs the row in the echo: see section 7.
+  A standalone browser's copy is a sequencer that writes too: its dataset lies in a folder the user granted (the browser module's `grant`), and the
+  operations that reach it (`open_subject`, `store`) are applied through their awaited forms (`apply_io`, `open_subject_io`, `store_io`); the messages
+  and their order are unchanged.
 
 ## 6. The transport interface
 
