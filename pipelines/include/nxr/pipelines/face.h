@@ -19,6 +19,8 @@
 #include "nxr/io/json_text.h"
 #include "nxr/io/task/commands.h"
 
+namespace nxr::operators { class LinearOperator; }
+
 namespace nxr::pipelines::face {
 
 using nxr::io::Json;
@@ -179,6 +181,11 @@ CommandResult read_statistic(const ReadNodeRequest& request);
 CommandResult read_operator(const ReadNodeRequest& request);
 CommandResult read_selection(const ReadNodeRequest& request);
 CommandResult read_manifold(const ReadNodeRequest& request);
+/** A STORED OPERATOR AS AN OPERATOR OF COMPUTE (the read-only classes' `Operator.linear()`; nxr/operators/linear_operator.h): its row's two ends as spaces (manifold by name,
+ *  cell, value type, selection; no metric, as the row stores none yet), its values read into the dense or sparse form ([to x from]: rows are the target's), an analytic
+ *  `fft` row as the Fourier form. An adjoint is never read or stored: it is computed. Another analytic method is refused, naming it. Here because only the pipelines
+ *  meet io and compute (the dependency rule): io's classes cannot return a compute type. */
+nxr::operators::LinearOperator linear(const ReadNodeRequest& request);
 
 /** `read subject` and `list <class>` (nxr/io/task/commands.h) with each node's TYPE (`type`: the JSON `compile` gives a value, a manifold's its term): io reads and pages the rows, the type
  *  system types them. The command line, Python and JavaScript call these. */

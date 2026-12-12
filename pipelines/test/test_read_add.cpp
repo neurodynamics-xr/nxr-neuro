@@ -21,6 +21,7 @@
 #include "nxr/io/measures.h"
 #include "nxr/io/task/handle.h"
 #include "nxr/io/task/task.h"
+#include "nxr/operators/linear_operator.h"
 #include "nxr/pipelines/face.h"
 
 using namespace nxr::io;
@@ -397,6 +398,21 @@ int main() {
     CHECK(array_named(back, "data").bytes == raw(std::vector<double>{4.0, 5.0}));
     CHECK(array_named(back, "indices").bytes == raw(std::vector<std::int32_t>{0, 2}));
     CHECK(NpyFile::open(root / "sparse.indptr.npy").all<std::int64_t>() == (std::vector<std::int64_t>{0, 1, 1, 2}));
+    // THE STORED OPERATOR AS AN OPERATOR OF COMPUTE (face::linear, the classes' Operator.linear()): applied to the identity it gives back the stored matrix, [to x from]
+    {
+      const nxr::operators::LinearOperator mix = face::linear(rq("mix"));
+      const Eigen::MatrixXcd I = Eigen::MatrixXcd::Identity(3, 3);
+      Eigen::MatrixXd want(3, 3);
+      want << 1, 0, 0, 0, 2, 0, 0.5, 0, 3;
+      CHECK((mix.apply(I).real() - want).norm() == 0.0);
+      CHECK_EQ(mix.form().name(), std::string("dense"));
+      CHECK_EQ(mix.domain().manifold, std::string("sensors"));
+      CHECK(nxr::operators::dotTest(mix).passed);
+      const nxr::operators::LinearOperator sp = face::linear(rq("sparse"));
+      CHECK_EQ(sp.form().name(), std::string("sparse"));
+      const Eigen::MatrixXd got = sp.apply(Eigen::MatrixXcd::Identity(sp.domain().size, sp.domain().size)).real();
+      CHECK(got(0, 0) == 4.0 && got(2, 2) == 5.0 && got.cwiseAbs().sum() == 9.0);
+    }
     sp.name = "sparse_bad";
     sp.indptr = npy(root / "in" / "p3.npy", "int32", {3}, std::vector<std::int32_t>{0, 1, 2}).string();
     CHECK(has(thrown([&] { task::add_operator(sp); }), "has 3 offsets"));

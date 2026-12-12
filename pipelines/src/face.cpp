@@ -9,7 +9,9 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <complex>
 #include <cstring>
+#include <type_traits>
 #include <set>
 #include <sstream>
 
@@ -37,6 +39,8 @@
 #include "nxr/pipelines/runner.h"
 #include "nxr/pipelines/step_nodes.h"
 #include "nxr/graph/type_json.h"
+#include "nxr/operators/linear_operator.h"
+#include "nxr/signal/linear_forms.h"
 #include "nxr/signal/spectral.h"
 
 namespace nxr::pipelines::face {
@@ -1286,6 +1290,113 @@ CommandResult read_class(const std::string& cls, const ReadNodeRequest& r) {
 CommandResult read_field(const ReadNodeRequest& request) { return read_class("field", request); }
 CommandResult read_statistic(const ReadNodeRequest& request) { return read_class("statistic", request); }
 CommandResult read_operator(const ReadNodeRequest& request) { return read_class("operator", request); }
+
+namespace {
+// a stored array's values as doubles (real) or complex doubles, from its dtype
+template <class T>
+std::vector<T> values_of(const StoredArray& a) {
+  const std::size_t n = a.bytes.size();
+  std::vector<T> out;
+  auto take = [&](auto tag) {
+    using S = decltype(tag);
+    out.resize(n / sizeof(S));
+    for (std::size_t i = 0; i < out.size(); ++i) {
+      S v;
+      std::memcpy(&v, a.bytes.data() + i * sizeof(S), sizeof(S));
+      if constexpr (std::is_same_v<T, std::complex<double>>) out[i] = std::complex<double>(v);
+      else if constexpr (std::is_same_v<S, std::complex<float>> || std::is_same_v<S, std::complex<double>>) out[i] = static_cast<T>(v.real());
+      else out[i] = static_cast<T>(v);
+    }
+  };
+  if (a.dtype == "float64") take(double{});
+  else if (a.dtype == "float32") take(float{});
+  else if (a.dtype == "int64") take(std::int64_t{});
+  else if (a.dtype == "int32") take(std::int32_t{});
+  else if (a.dtype == "complex128") take(std::complex<double>{});
+  else if (a.dtype == "complex64") take(std::complex<float>{});
+  else refuse("linear: the array '" + a.name + "' is " + a.dtype + " (float32, float64, complex64, complex128, int32 or int64)");
+  return out;
+}
+const StoredArray& array_of(const Stored& st, const std::string& name) {
+  for (const StoredArray& a : st.arrays)
+    if (a.name == name || (st.arrays.size() == 1 && name == "values")) return a;
+  refuse("linear: the operator has no array '" + name + "'");
+}
+}  // namespace
+
+nxr::operators::LinearOperator linear(const ReadNodeRequest& r) {
+  std::optional<task::Node> n;
+  std::string from_name, to_name;
+  {
+    task::Lease lease = task::open_reader(r.dataset, r.subject);
+    SubjectWriter sub = SubjectWriter::open(*lease, r.subject);
+    const task::Subject ts = task::Subject::of(sub);
+    n = ts.by_id_or_name(task::Cls::operator_, r.name);
+    if (!n) throw Error(code::no_such_row, "subject " + r.subject + " holds no operator named '" + r.name + "'");
+    auto name_of = [&](const std::optional<std::string>& id) {
+      const auto m = id ? ts.by_id(task::Cls::manifold, *id) : std::nullopt;
+      return m ? m->name : id.value_or("");
+    };
+    from_name = name_of(n->from_manifold_id);
+    to_name = name_of(n->to_manifold_id);
+  }
+  auto text = [&](const std::string& column, const std::string& otherwise) {
+    const Json v = n->fact(column);
+    return v.is_string() ? v.get<std::string>() : otherwise;
+  };
+  auto count = [&](const std::string& column) {
+    const Json v = n->fact(column);
+    if (!v.is_number_integer()) refuse("linear: operator '" + n->name + "' records no " + column);
+    return v.get<std::int64_t>();
+  };
+  auto end = [&](const std::string& which, const std::string& manifold, std::int64_t size) {
+    nxr::operators::Space s;
+    s.manifold = manifold;
+    s.cells = text(which + "_cell", "0");
+    s.value = text(which + "_value_type", "scalar").find("complex") != std::string::npos ? nxr::operators::ValueType::complex : nxr::operators::ValueType::real;
+    const Json within = n->fact(which + "_selection_id");
+    if (within.is_string()) s.within = within.get<std::string>();
+    s.size = size;
+    return s;
+  };
+  const std::int64_t rows = count("n_rows"), cols = count("n_cols");
+  const nxr::operators::Space from = end("from", from_name, cols), to = end("to", to_name, rows);
+  const std::string layout = text("layout", "dense");
+  if (layout == "analytic") {
+    const std::string method = n->method.value_or("");
+    if (method != "fft") refuse("linear: operator '" + n->name + "' is analytic by the method '" + method + "', which has no form yet (fft has)");
+    const nxr::operators::LinearOperator f = nxr::signal::fourier(from, to_name);
+    if (f.codomain().size != rows) refuse("linear: operator '" + n->name + "' records " + std::to_string(rows) + " bins, its span gives " + std::to_string(f.codomain().size));
+    return f;
+  }
+  ReadRequest rq;
+  rq.cls = "operator";
+  const Stored st = read(r.dataset, r.subject, n->name, rq);
+  if (layout == "dense") {
+    const StoredArray& a = array_of(st, "values");
+    if (a.dtype.rfind("complex", 0) == 0) {
+      const std::vector<std::complex<double>> v = values_of<std::complex<double>>(a);
+      return nxr::operators::dense(Eigen::MatrixXcd(Eigen::Map<const Eigen::Matrix<std::complex<double>, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>>(v.data(), rows, cols)), from, to);
+    }
+    const std::vector<double> v = values_of<double>(a);
+    return nxr::operators::dense(Eigen::MatrixXd(Eigen::Map<const Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>>(v.data(), rows, cols)), from, to);
+  }
+  if (layout != "csr" && layout != "csc") refuse("linear: operator '" + n->name + "' has the layout '" + layout + "' (dense, csr, csc or analytic)");
+  const std::vector<double> data = values_of<double>(array_of(st, "data"));
+  const std::vector<std::int64_t> indices = values_of<std::int64_t>(array_of(st, "indices")), indptr = values_of<std::int64_t>(array_of(st, "indptr"));
+  const bool csr = layout == "csr";
+  std::vector<Eigen::Triplet<double>> t;
+  t.reserve(data.size());
+  for (std::size_t major = 0; major + 1 < indptr.size(); ++major)
+    for (std::int64_t k = indptr[major]; k < indptr[major + 1]; ++k) {
+      const auto i = static_cast<int>(csr ? static_cast<std::int64_t>(major) : indices[static_cast<std::size_t>(k)]);
+      const auto j = static_cast<int>(csr ? indices[static_cast<std::size_t>(k)] : static_cast<std::int64_t>(major));
+      t.emplace_back(i, j, data[static_cast<std::size_t>(k)]);
+    }
+  nxr::operators::Sparse m(rows, cols);
+  m.setFromTriplets(t.begin(), t.end());
+  return nxr::operators::sparse(std::move(m), from, to);
+}
 CommandResult read_selection(const ReadNodeRequest& request) { return read_class("selection", request); }
 CommandResult read_manifold(const ReadNodeRequest& request) { return read_class("manifold", request); }
 
