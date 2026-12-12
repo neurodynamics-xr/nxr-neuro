@@ -390,7 +390,7 @@ class Bench:
         on = w.Dropdown(options=names, value=guess if guess in names else names[0], description="grid of", layout=w.Layout(width="760px"))
         through = w.Dropdown(options=[("none", None)] + [(x, x) for x in surfaces], description="through", layout=w.Layout(width="760px"))
         state_html, log_html, cell_html, stage_out, out = w.HTML(), w.HTML(), w.HTML(), w.Output(layout=w.Layout(width="560px", min_width="560px", height="480px")), w.Output()
-        held = {"grid": None, "manifold": None, "surface": None, "stage_key": None, "scratch": None}
+        held = {"grid": None, "manifold": None, "surface": None, "stage_key": None, "scratch": None, "note": ""}
 
         def button(text, call, style=""):
             b = w.Button(description=text, button_style=style, layout=w.Layout(width="auto"))
@@ -418,7 +418,11 @@ class Bench:
                 if isinstance(g.time, nn.LineGrid):
                     t0, t1 = g.time.seconds(a["time_level"], a["time_cell"])
                     time_ += f" = [{t0:.4f}, {t1:.4f}) s, {g.time.frequency(a['time_level']):.4g} Hz"
-                rows += [dict(row="address: space", value=space), dict(row="address: time", value=time_), dict(row="address: joint code", value=g.code(s.cell()))]
+                rows += [dict(row="address: space", value=space), dict(row="address: time", value=time_), dict(row="address: joint code", value=g.code(s.cell())),
+                         dict(row="heading", value=f"{a['heading'] * 180 / 3.141592653589793:.1f} degrees in vertex {a['vertex']}'s tangent basis; preset {a['preset']}"
+                                                   + (f" (threshold {a['preset_threshold']:.3g})" if a["preset_threshold"] else "")),
+                         dict(row="camera", value=json.dumps(st["camera"]) if st["camera"] else "not set (the screen preset falls back to geodesic)"),
+                         dict(row="the last move's note", value=held["note"] or "—")]
             c = st["clock"]
             rows += [dict(row="clock", value=f"t = {c['time']:.3f} s, rate {c['rate']}, {'playing' if c['playing'] else 'paused'}, loop {c['loop']}, span {c['span']}"),
                      dict(row="undo / redo", value=f"{st['undo']} / {st['redo']}")]
@@ -429,7 +433,7 @@ class Bench:
             a, sf = s.state["address"], held["surface"]
             if a is None or sf is None:
                 return
-            key = (sf.name, a["space_level"], a["space_cell"])
+            key = (sf.name, a["space_level"], a["space_cell"], a["vertex"], round(a["heading"], 6))
             if key == held["stage_key"]:
                 return
             held["stage_key"] = key
@@ -447,7 +451,11 @@ class Bench:
             class Ported:   # a field and a labelling as the Stage's ports read them
                 def __init__(self, **kw):
                     self.__dict__.update(kw)
-            mark = Ported(manifold=surface, values=(cells == a["space_cell"]).astype(np.float32) + 0.15 * ((cells * 7919) % 5) / 4, name="address", id=None, unit="")
+            values = (cells == a["space_cell"]).astype(np.float32)
+            if g.cells(a["space_level"]) < 2000:   # coarse levels: a faint pattern tells the tiles apart (at fine ones it would drown the arrow)
+                values += 0.15 * ((cells * 7919) % 5) / 4
+            values[heading_arrow(surface)] = 2.5   # the heading: an arrow painted at the anchor
+            mark = Ported(manifold=surface, values=values, name="address and heading", id=None, unit="")
             tiles = Ported(manifold=surface, cells=np.flatnonzero(cells >= 0), codes=cells[cells >= 0], name=f"level {a['space_level']} tiles", id=None, dictionary=None)
             host = self._try(out, lambda: studio_host(surface, mark, tiles))
             if host is None:
@@ -459,6 +467,24 @@ class Bench:
                     s.set_address(held["manifold"], vertex=int(vertex))
             host.observe(clicked, "address")
             _shown(stage_out, host)
+
+        def heading_arrow(surface):
+            """the vertices of an arrow along the heading: its shaft the geodesic traced from the anchor (nxr-neuro's trace_geodesic), its head a cone
+            of vertices behind the tip"""
+            import numpy as np
+            a = s.state["address"]
+            P = np.asarray(surface.positions, np.float64)
+            length = max(12 * np.linalg.norm(P[surface.faces[:, 0]] - P[surface.faces[:, 1]], axis=1).mean(), 0.12 * np.linalg.norm(np.ptp(P, axis=0)))
+            try:
+                path = s.trace_geodesic(length)
+            except Exception:   # noqa: BLE001 - not a surface: no arrow
+                return np.zeros(0, np.int64)
+            shaft = path["vertices"][np.arange(len(path["vertices"])), np.argmax(path["weights"], axis=1)]
+            tip, before = path["positions"][-1], path["positions"][max(0, len(path["positions"]) - 4)]
+            back = (before - tip) / max(np.linalg.norm(before - tip), 1e-12)
+            near = np.flatnonzero(np.linalg.norm(P - tip, axis=1) < 0.3 * length)
+            towards = (P[near] - tip) @ back / np.maximum(np.linalg.norm(P[near] - tip, axis=1), 1e-12)
+            return np.unique(np.concatenate([shaft, near[towards > np.cos(np.radians(40))], [a["vertex"]]]))
 
         def refresh(_=None):
             state_html.value = _table(state_rows(), ["row", "value"]).value
@@ -488,6 +514,10 @@ class Bench:
             self.save(session_manifold=on.value)
             if held["grid"] is not None:
                 s.set_address(m, vertex=0)
+                if s.state["camera"] is None:
+                    set_camera()
+                if held["surface"] is not None:
+                    s.set_navigation_preset(preset.value)   # the heading read from the preset now the camera is set
             refresh()
 
         def tile_selection(where=None):
@@ -560,7 +590,36 @@ class Bench:
             if near:
                 s.move("space", next((x for x in near if x > a["space_cell"]), near[0]))
 
-        s.subscribe(lambda op: refresh())   # live: the state, the log and the Stage after every operation, applied or refused
+        views = {"left side (from +y)": ((0, -1, 0), (0, 0, 1)), "right side (from -y)": ((0, 1, 0), (0, 0, 1)), "top (from +z)": ((0, 0, -1), (1, 0, 0)),
+                 "front (from +x)": ((-1, 0, 0), (0, 0, 1))}
+        view = w.Dropdown(options=list(views), description="camera", layout=w.Layout(width="260px"))
+
+        def set_camera():
+            import numpy as np
+            look, up = (np.asarray(x, float) for x in views[view.value])
+            s.set_camera(right=np.cross(look, up), up=up, view=look)
+        preset = w.Dropdown(options=["screen", "anatomical", "geodesic", "field"], description="preset", layout=w.Layout(width="220px"))
+        follow = w.Dropdown(options=[("none", None)], description="field", layout=w.Layout(width="320px"))
+
+        def fields_on_surface():
+            sf = held["surface"]
+            if sf is None:
+                return
+            rows = nn.list.fields(dataset=self.dataset, subject=self.subject, on=sf.name, limit=PAGE)["rows"]
+            follow.options = [("none", None)] + [(r["name"], r["id"]) for r in rows if "vector3" in json.dumps(r)]
+
+        def set_preset():
+            fields_on_surface()
+            s.set_navigation_preset(preset.value, field=follow.value if preset.value == "field" else None)
+        navigation = w.HBox([w.HTML("<b>navigate</b>"), button("forward", s.step_forward, "info"), button("backward", s.step_backward), button("left", s.turn_left),
+                             button("right", s.turn_right), button("coarser step", lambda: s.coarser("space")), button("finer step", lambda: s.finer("space"))])
+        presets = w.HBox([w.HTML("<b>preset</b>"), preset, follow, button("set preset", set_preset), view, button("set camera", set_camera)])
+        controls.children = (*controls.children, navigation, presets)
+
+        def noted(op):
+            held["note"] = op.get("note") or ("" if op["result"] == "applied" else op["result"])
+            refresh()
+        s.subscribe(noted)   # live: the state, the log and the Stage after every operation, applied or refused
         self.session_object = s     # the session, for a cell to use: bench.session_object
         use()
         return w.VBox([w.HTML("nxr-neuro's session (<code>nxr_neuro.Session</code>): every button is one operation, applied or refused with its reason. The dataset is read "

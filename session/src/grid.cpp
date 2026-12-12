@@ -301,7 +301,7 @@ void TreeGrid::setTree(std::vector<std::int32_t> codes, int depth, std::int64_t 
 }
 
 SurfaceGrid::SurfaceGrid(const std::vector<double>& positions, const std::vector<std::int32_t>& faces, std::string name, const std::optional<Tree>& stored)
-    : TreeGrid(std::move(name), positions) {
+    : TreeGrid(std::move(name), positions), faces_(faces) {
   if (positions.empty() || positions.size() % 3 || faces.empty() || faces.size() % 3) throw std::invalid_argument("a surface's grid needs positions [V x 3] and faces [F x 3]");
   const int nV = static_cast<int>(positions.size() / 3), nF = static_cast<int>(faces.size() / 3);
   auto t = std::chrono::steady_clock::now();
@@ -406,7 +406,7 @@ select::Tree graph_tree(std::int64_t n, const std::vector<std::int32_t>& edges, 
 }  // namespace
 
 GraphGrid::GraphGrid(const std::vector<double>& positions, const std::vector<std::int32_t>& edges, std::string name, const std::optional<Tree>& stored)
-    : TreeGrid(std::move(name), positions) {
+    : TreeGrid(std::move(name), positions), edges_(edges) {
   if (positions.empty() || positions.size() % 3 || edges.size() % 2) throw std::invalid_argument("a graph manifold's grid needs positions [V x 3] and edges [E x 2]");
   const std::int64_t nV = static_cast<std::int64_t>(positions.size() / 3), nE = static_cast<std::int64_t>(edges.size() / 2);
   std::vector<double> length(static_cast<std::size_t>(nE));

@@ -32,6 +32,7 @@ ss::Operation operation_of(const std::string& text) {
   op.arguments = j.value("arguments", Json::object());
   op.arrays = j.value("arrays", std::vector<std::string>());
   op.result = j.value("result", std::string());
+  op.note = j.value("note", std::string());
   return op;
 }
 
@@ -63,6 +64,9 @@ void bind_session(nb::module_& m) {
         return std::const_pointer_cast<nxr::grid::ProductGrid>(s.grid(manifold_id, t));
       }, "manifold"_a, "through"_a = nb::none())
       .def("cell", &ss::Session::cell)
+      .def("trace_geodesic", [](ss::Session& s, double length) { return s.trace_geodesic(length).dump(); }, "length"_a)
+      .def("trace_field", [](ss::Session& s, int steps, int sense) { return s.trace_field(steps, sense).dump(); }, "steps"_a, "sense"_a = 1)
+      .def("shortest_path", [](ss::Session& s, std::int64_t to) { return s.shortest_path(to).dump(); }, "to"_a)
       .def("cell_record", [](ss::Session& s, const std::string& manifold_id) { return s.cell_record(manifold_id).dump(); }, "manifold"_a)
       .def("subscribe", [](ss::Session& s, nb::callable callback) {
         auto unsubscribe = s.subscribe([callback](const ss::Operation& op) {

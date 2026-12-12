@@ -301,6 +301,8 @@ class SurfaceGrid : public TreeGrid {
   /** positions [V x 3] row-major, faces [F x 3] 0-based; `tree`: a stored tree to read the grid from (none: the method computes it) */
   SurfaceGrid(const std::vector<double>& positions, const std::vector<std::int32_t>& faces, std::string name = "surface", const std::optional<Tree>& tree = std::nullopt);
   double area() const { return measure_; }
+  /** the faces [F x 3] it was made from (navigation's half-edge mesh is made from them) */
+  const std::vector<std::int32_t>& faces() const { return faces_; }
   double spacing() const { return std::sqrt(measure_ / static_cast<double>(elements())); }
   /** the cotan pencil's largest eigenvalue by power iteration (for numerical methods: step sizes, Chebyshev intervals), computed when first asked */
   double lambdaMaxPowerIteration() const;
@@ -310,6 +312,7 @@ class SurfaceGrid : public TreeGrid {
  private:
   double weyl(double n) const override { return 4 * M_PI * n / measure_; }
   mutable std::optional<double> lambda_max_power_;
+  std::vector<std::int32_t> faces_;
 };
 
 /** a GRAPH MANIFOLD's grid (vertices and edges, no faces: fibres between points): its tree by recursive bisection on connectivity (each part halved by
@@ -322,9 +325,12 @@ class GraphGrid : public TreeGrid {
   /** positions [V x 3] row-major, edges [E x 2] 0-based (edge e goes from its first vertex to its second); `tree`: a stored tree */
   GraphGrid(const std::vector<double>& positions, const std::vector<std::int32_t>& edges, std::string name = "graph", const std::optional<Tree>& tree = std::nullopt);
   double length() const { return measure_; }
+  /** the edges [E x 2] it was made from */
+  const std::vector<std::int32_t>& edges() const { return edges_; }
 
  private:
   double weyl(double n) const override { return std::pow(M_PI * n / measure_, 2); }
+  std::vector<std::int32_t> edges_;
 };
 
 /** a REGULAR LATTICE's grid (an image, a volume: the product of its lines, counts n_a and spacings h_a, row-major, the last axis fastest): its own

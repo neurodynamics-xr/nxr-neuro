@@ -210,3 +210,32 @@ def test_lattice_grid():
         g.range(2, 0)
     movie = nn.ProductGrid(g, nn.LineGrid(100, 0.01))
     assert movie.cells(2, 3) == 9 * 13 and len(movie.neighbours(nn.JointCell(2, 4, 3, 5))) == 6
+
+
+def test_session_navigation(demo):
+    """the heading and its preset through the binding: the camera, turning, stepping, a traced geodesic, a field followed (the numbers: test_navigation, test_session)"""
+    ds, P, F = demo
+    spin = np.cross([0, 0, 1], P)   # a rotation about z
+    nn.add.field(dataset=ds, subject="S1", name="spin", manifold="helmet", values=spin, value_type="vector3")
+    s = nn.open_dataset(ds).subject("S1")
+    helmet = s.manifold("helmet")
+    side = int(np.argmin(np.linalg.norm(P - [0, 0.1, 0], axis=1)))
+    session = nn.Session()
+    session.open_subject(ds, "S1")
+    first = session.set_address(s.manifold("helmet x clock"), vertex=side, space_level=helmet.grid().levels[-1], time_level=3)
+    assert first["result"] == "applied" and "no camera set" in first["note"] and session.state["address"]["preset"] == "screen"
+    assert session.set_camera(right=(-1, 0, 0), up=(0, 0, 1), view=(0, -1, 0))["result"] == "applied" and session.state["camera"]["up"] == [0, 0, 1]
+    assert session.set_navigation_preset("screen")["note"] == ""
+    step = session.step_forward()
+    assert step["result"] == "applied" and P[session.state["address"]["vertex"], 2] > P[side, 2]
+    ahead = session.state["address"]["vertex"]
+    assert session.step_backward()["result"] == "applied" and P[session.state["address"]["vertex"], 2] < P[ahead, 2]
+    assert session.turn_left()["result"] == "applied"
+    left = session.state["address"]["heading"]   # on an edge's direction now: left then right comes back to it
+    assert session.turn_left()["result"] == "applied" and session.turn_right()["result"] == "applied" and session.state["address"]["heading"] == pytest.approx(left)
+    path = session.trace_geodesic(0.05)
+    assert path["positions"].shape[1] == 3 and path["length"] == pytest.approx(0.05) and not path["hit_boundary"]
+    assert session.set_navigation_preset("field", field=s.field("spin"))["result"] == "applied"
+    traced = session.trace_field(500)
+    assert traced["stopped"].startswith("returned to vertex") and len(traced["vertices"]) > 8
+    assert session.set_navigation_preset("sideways")["result"].startswith("refused")
