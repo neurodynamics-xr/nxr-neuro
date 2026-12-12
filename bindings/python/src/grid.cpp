@@ -48,6 +48,7 @@ nb::object factor_out(const std::shared_ptr<const g::FactorGrid>& f) {
   if (auto p = std::dynamic_pointer_cast<const g::LineGrid>(f)) return nb::cast(mut(p));
   if (auto p = std::dynamic_pointer_cast<const g::SurfaceGrid>(f)) return nb::cast(mut(p));
   if (auto p = std::dynamic_pointer_cast<const g::GraphGrid>(f)) return nb::cast(mut(p));
+  if (auto p = std::dynamic_pointer_cast<const g::LatticeGrid>(f)) return nb::cast(mut(p));
   if (auto p = std::dynamic_pointer_cast<const g::ChannelGrid>(f)) return nb::cast(mut(p));
   return nb::cast(mut(std::dynamic_pointer_cast<const g::PointGrid>(f)));
 }
@@ -179,6 +180,18 @@ void bind_grid(nb::module_& m) {
              new (s) g::GraphGrid(std::vector<double>(positions.data(), positions.data() + positions.size()), std::vector<std::int32_t>(edges.data(), edges.data() + edges.size()), name);
            }, "positions"_a, "edges"_a, "name"_a = "graph")
       .def_prop_ro("length", &g::GraphGrid::length);
+
+  nb::class_<g::LatticeGrid, g::FactorGrid>(m, "LatticeGrid", "A regular lattice's grid (an image, a volume): blocks of 2^(top - j) samples along every axis, row-major; "
+                                                             "the array's own order (no permutation).")
+      .def(nb::init<std::vector<std::int64_t>, std::vector<double>, std::vector<double>, std::string>(), "counts"_a, "spacings"_a, "origins"_a = std::vector<double>{},
+           "name"_a = "lattice")
+      .def_prop_ro("counts", &g::LatticeGrid::counts)
+      .def_prop_ro("spacings", &g::LatticeGrid::spacings)
+      .def_prop_ro("origins", &g::LatticeGrid::origins)
+      .def_prop_ro("top", &g::LatticeGrid::top)
+      .def_prop_ro("lambda_max", &g::LatticeGrid::lambdaMax)
+      .def("blocks", &g::LatticeGrid::blocks, "j"_a, "the blocks along each axis at level j")
+      .def("block", &g::LatticeGrid::block, "j"_a, "grid_cell"_a, "a grid cell's [start, stop) along each axis");
 
   nb::class_<g::ChannelGrid, g::FactorGrid>(m, "ChannelGrid", "Points gridded through a surface: a channel's cell is its surface vertex's.")
       .def_prop_ro("surface", [](const g::ChannelGrid& c) { return mut(c.surfacePtr()); })

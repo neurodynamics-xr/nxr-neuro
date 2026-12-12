@@ -618,6 +618,126 @@ std::map<std::string, double> TreeGrid::timings() const {
   return timings_;
 }
 
+// ── LatticeGrid ───────────────────────────────────────────────────────────────────────────────
+
+LatticeGrid::LatticeGrid(std::vector<std::int64_t> counts, std::vector<double> spacings, std::vector<double> origins, std::string name)
+    : FactorGrid(std::move(name)), counts_(std::move(counts)), spacings_(std::move(spacings)), origins_(std::move(origins)) {
+  if (counts_.empty() || counts_.size() != spacings_.size()) throw std::invalid_argument("a lattice's grid needs a count and a spacing along each axis");
+  if (origins_.empty()) origins_.assign(counts_.size(), 0.0);
+  if (origins_.size() != counts_.size()) throw std::invalid_argument("a lattice's grid needs an origin along each axis");
+  for (std::size_t a = 0; a < counts_.size(); ++a) {
+    if (counts_[a] < 1 || !(spacings_[a] > 0)) throw std::invalid_argument("a lattice's axis needs a count >= 1 and a spacing > 0");
+    elements_ *= counts_[a];
+    while ((counts_[a] + (std::int64_t(1) << top_) - 1) >> top_ > 1) ++top_;   // the block size that makes every axis one block
+  }
+  order_ = Order::identityOf(elements_);
+  for (int j = 0; j <= top_; ++j) levels_.push_back(j);
+}
+std::vector<std::int64_t> LatticeGrid::blocks(int j) const {
+  need(j);
+  const int e = top_ - j;
+  std::vector<std::int64_t> b;
+  for (const auto n : counts_) b.push_back((n + (std::int64_t(1) << e) - 1) >> e);
+  return b;
+}
+std::vector<std::int64_t> LatticeGrid::unravel(std::int64_t i, const std::vector<std::int64_t>& shape) const {
+  std::vector<std::int64_t> m(shape.size());
+  for (std::size_t a = shape.size(); a-- > 0;) { m[a] = i % shape[a]; i /= shape[a]; }
+  return m;
+}
+std::int64_t LatticeGrid::ravel(const std::vector<std::int64_t>& m, const std::vector<std::int64_t>& shape) const {
+  std::int64_t i = 0;
+  for (std::size_t a = 0; a < shape.size(); ++a) i = i * shape[a] + m[a];
+  return i;
+}
+const select::Level& LatticeGrid::level(int j) const {   // closed form: the count of grid cells only, nothing per sample
+  need(j);
+  std::lock_guard<std::mutex> lock(mutex_);
+  auto& p = cache_[j];
+  if (!p) {
+    select::Level L;
+    L.ladder = select::Level::Ladder::time;
+    L.level = j;
+    L.cells = 1;
+    for (const auto b : blocks(j)) L.cells *= b;
+    p = std::make_shared<const select::Level>(std::move(L));
+  }
+  return *p;
+}
+std::int64_t LatticeGrid::cellOf(int j, std::int64_t element) const {
+  if (element < 0 || element >= elements_) throw std::invalid_argument("sample " + std::to_string(element) + " is not one of the " + std::to_string(elements_) + " of '" + name_ + "'");
+  auto m = unravel(element, counts_);
+  for (auto& x : m) x >>= (top_ - j);
+  return ravel(m, blocks(j));
+}
+std::pair<std::int64_t, std::int64_t> LatticeGrid::range(int j, std::int64_t c) const {
+  if (counts_.size() == 1) return block(j, c).front();
+  throw std::invalid_argument("'" + name_ + "' is a lattice: a grid cell is a block of samples (block), not a range of positions");
+}
+std::vector<std::pair<std::int64_t, std::int64_t>> LatticeGrid::block(int j, std::int64_t c) const {
+  const auto b = blocks(j);
+  const auto m = unravel(c, b);
+  const int e = top_ - j;
+  std::vector<std::pair<std::int64_t, std::int64_t>> out;
+  for (std::size_t a = 0; a < b.size(); ++a) out.emplace_back(m[a] << e, std::min((m[a] + 1) << e, counts_[a]));
+  return out;
+}
+double LatticeGrid::measure(int j, std::int64_t c) const {
+  double v = 1;
+  const auto bl = block(j, c);
+  for (std::size_t a = 0; a < bl.size(); ++a) v *= static_cast<double>(bl[a].second - bl[a].first) * spacings_[a];   // the samples' dual cells
+  return v;
+}
+double LatticeGrid::scale(int j) const { return 1.0 / (2.0 * std::ldexp(1.0, top_ - j) * *std::min_element(spacings_.begin(), spacings_.end())); }
+double LatticeGrid::lambdaMax() const {
+  double l = 0;
+  for (const double h : spacings_) l += std::pow(M_PI / h, 2);
+  return l;
+}
+std::optional<std::pair<int, std::int64_t>> LatticeGrid::parent(int j, std::int64_t c, const GridMode& mode) const {
+  const auto up = coarser(j, mode);
+  if (!up) return std::nullopt;
+  auto m = unravel(c, blocks(j));
+  for (auto& x : m) x >>= (j - *up);
+  return std::make_pair(*up, ravel(m, blocks(*up)));
+}
+select::Children LatticeGrid::children(int j, std::int64_t c, const GridMode& mode) const {
+  const auto down = finer(j, mode);
+  if (!down) return {};
+  select::Children out{*down, {}};
+  const auto fine = blocks(*down);
+  const auto m = unravel(c, blocks(j));
+  const int d = *down - j;
+  std::vector<std::int64_t> lo(m.size()), hi(m.size()), at(m.size());
+  for (std::size_t a = 0; a < m.size(); ++a) { lo[a] = m[a] << d; hi[a] = std::min((m[a] + 1) << d, fine[a]); at[a] = lo[a]; }
+  while (true) {   // every block of the finer level inside it, row-major
+    out.codes.push_back(ravel(at, fine));
+    std::size_t a = m.size();
+    while (a-- > 0) { if (++at[a] < hi[a]) break; at[a] = lo[a]; }
+    if (a == static_cast<std::size_t>(-1)) break;
+  }
+  return out;
+}
+std::vector<std::int64_t> LatticeGrid::neighbours(int j, std::int64_t c) const {
+  const auto b = blocks(j);
+  const auto m = unravel(c, b);
+  std::vector<std::int64_t> out;
+  for (std::size_t a = 0; a < m.size(); ++a)
+    for (const int s : {-1, 1}) {
+      auto n = m;
+      n[a] += s;
+      if (n[a] >= 0 && n[a] < b[a]) out.push_back(ravel(n, b));
+    }
+  std::sort(out.begin(), out.end());
+  return out;
+}
+int LatticeGrid::uniformLevel(const GridMode& mode) const {
+  if (mode.grid_cell_vertices < 1) throw std::invalid_argument("the uniform mode needs a grid cell size in samples of the lattice (grid_cell_vertices) for '" + name_ + "'");
+  std::vector<double> sizes;
+  for (const int j : levels_) sizes.push_back(std::pow(2.0, static_cast<double>((top_ - j) * static_cast<int>(counts_.size()))));
+  return levels_[nearest_on_log(sizes, static_cast<double>(mode.grid_cell_vertices))];
+}
+
 // ── ChannelGrid, PointGrid ────────────────────────────────────────────────────────────────────
 
 ChannelGrid::ChannelGrid(std::shared_ptr<const SurfaceGrid> surface, std::vector<std::int64_t> vertex_channel, std::int64_t channels, std::string name)
@@ -681,7 +801,8 @@ std::vector<JointCell> ProductGrid::neighbours(const JointCell& c) const {
     auto it = products_.find(key);
     if (it == products_.end()) {
       std::shared_ptr<const select::ProductLevel> made;
-      if (cells(j, k) <= kProductLevelLimit && space_->kind() == FactorGrid::Kind::space) made = std::make_shared<const select::ProductLevel>(select::productLevel(space_->level(j), time_->level(k)));
+      const bool complex = dynamic_cast<const TreeGrid*>(space_.get()) || dynamic_cast<const ChannelGrid*>(space_.get());   // a level with its complex (a lattice's is closed form)
+      if (cells(j, k) <= kProductLevelLimit && complex) made = std::make_shared<const select::ProductLevel>(select::productLevel(space_->level(j), time_->level(k)));
       it = products_.emplace(key, made).first;   // none: a point in space (nxr-neuro's product takes a surface level first), or above the limit
     }
     p = it->second;
@@ -693,8 +814,8 @@ std::vector<JointCell> ProductGrid::neighbours(const JointCell& c) const {
     return out;
   }
   if (space_->kind() != FactorGrid::Kind::point)
-    for (const auto s : select::neighbours(space_->level(j), c.space_cell)) out.push_back(JointCell{j, s, k, c.time_cell});
-  for (const auto t : select::neighbours(time_->level(k), c.time_cell)) out.push_back(JointCell{j, c.space_cell, k, t});
+    for (const auto s : space_->neighbours(j, c.space_cell)) out.push_back(JointCell{j, s, k, c.time_cell});
+  for (const auto t : time_->neighbours(k, c.time_cell)) out.push_back(JointCell{j, c.space_cell, k, t});
   return out;
 }
 

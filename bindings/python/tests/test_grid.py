@@ -198,3 +198,15 @@ def test_graph_manifold_grid():
         cells = g.cell_of(k)[g.order.order]
         assert all(np.ptp(np.flatnonzero(cells == c)) + 1 == (cells == c).sum() for c in np.unique(cells))
     assert g.lambda_max > 0 and g.scale(1) == pytest.approx(min((np.pi * 4 / g.length) ** 2, g.lambda_max))
+
+
+def test_lattice_grid():
+    """an image 5 x 6: blocks of samples, the array's own order, a product with time"""
+    g = nn.LatticeGrid([5, 6], [1.0, 2.0])
+    assert g.levels == [0, 1, 2, 3] and g.order.identity and g.blocks(2) == [3, 3] and g.cell_of(2, 29) == 8
+    assert g.block(2, 8) == [(4, 5), (4, 6)] and sum(g.measure(2, c) for c in range(g.cells(2))) == pytest.approx(60.0)
+    assert g.parent(3, 29) == (2, 8) and list(g.children(2, 8)[1]) == [28, 29] and list(g.neighbours(2, 4)) == [1, 3, 5, 7]
+    with pytest.raises(ValueError, match="block"):
+        g.range(2, 0)
+    movie = nn.ProductGrid(g, nn.LineGrid(100, 0.01))
+    assert movie.cells(2, 3) == 9 * 13 and len(movie.neighbours(nn.JointCell(2, 4, 3, 5))) == 6

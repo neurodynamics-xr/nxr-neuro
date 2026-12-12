@@ -67,7 +67,8 @@ std::string Instance::name() const { return row_.contains("name") && row_["name"
 
 const std::vector<std::string>& Instance::own_property_names(Class c) {
   static const std::vector<std::string> manifold = {"kind", "topology_kind", "rank", "n_components", "closed", "orientable", "winding",
-                                                    "form", "coordinate_system", "origin", "spacing", "unit", "measure", "bounding_box"};
+                                                    "form", "coordinate_system", "origin", "spacing", "unit", "measure", "bounding_box",
+                                                    "dimensions"};
   static const std::vector<std::string> none;
   return c == Class::manifold ? manifold : none;
 }
@@ -248,11 +249,23 @@ std::shared_ptr<Manifold> make_manifold(const Records& rec, const std::string& i
   const Json extent = producer.is_object() ? producer.value("extent", Json()) : Json();
   own["measure"] = extent.is_object() ? extent.value("measure", Json()) : Json();
   own["bounding_box"] = extent.is_object() ? extent.value("bounding_box", Json()) : Json();
-  if (line && m->dimensions[0].spacing) {
-    const double dt = *m->dimensions[0].spacing, t0 = m->dimensions[0].origin.value_or(0.0);
-    const double n = static_cast<double>(m->dimensions[0].n_vertices);
-    own["measure"] = n * dt;
-    own["bounding_box"] = Json{{"min", Json::array({t0})}, {"max", Json::array({t0 + (n - 1) * dt})}};
+  // a closed-form geometry (a line, an image, a volume: the product of its lines): its axes, and its extent from them
+  Json dims = Json::array();
+  bool closed = m->geometry && m->geometry->form == "closed_form" && !m->dimensions.empty();
+  double total = 1;
+  Json lo = Json::array(), hi = Json::array();
+  for (const auto& d : m->dimensions) {
+    if (!d.spacing || d.manifold_id) { closed = false; break; }
+    const double h = *d.spacing, o = d.origin.value_or(0.0), n = static_cast<double>(d.n_vertices);
+    dims.push_back(Json{{"name", d.name ? Json(*d.name) : Json()}, {"n", d.n_vertices}, {"spacing", h}, {"origin", o}, {"unit", d.unit ? Json(*d.unit) : Json()}});
+    total *= n * h;   // the samples' dual cells
+    lo.push_back(o);
+    hi.push_back(o + (n - 1) * h);
+  }
+  own["dimensions"] = closed ? dims : Json();
+  if (closed) {
+    own["measure"] = total;
+    own["bounding_box"] = Json{{"min", lo}, {"max", hi}};
   }
   return std::make_shared<Manifold>(m->row.to_json(), std::move(own), s);
 }

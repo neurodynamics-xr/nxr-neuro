@@ -300,6 +300,25 @@ int main() {
     CHECK(refused([&] { GraphGrid(gp, std::vector<std::int32_t>{0, 0}); }, "does not join"));
   }
 
+  // ---- a REGULAR LATTICE (an image 5 x 6, spacings 1 and 2): blocks, no permutation ----
+  {
+    const LatticeGrid image({5, 6}, {1.0, 2.0}, {}, "image");
+    CHECK(image.top() == 3 && (image.levels() == std::vector<int>{0, 1, 2, 3}) && image.order().identity() && image.elements() == 30);
+    CHECK((image.blocks(3) == std::vector<std::int64_t>{5, 6}) && (image.blocks(2) == std::vector<std::int64_t>{3, 3}) && image.cells(0) == 1 && image.cells(2) == 9);
+    CHECK(image.cellOf(2, 29) == 8 && image.cellOf(3, 29) == 29);
+    CHECK((image.block(2, 8) == std::vector<std::pair<std::int64_t, std::int64_t>>{{4, 5}, {4, 6}}));
+    double total = 0;
+    for (std::int64_t c = 0; c < image.cells(2); ++c) total += image.measure(2, c);
+    CHECK(std::abs(total - 60.0) < 1e-12 && std::abs(image.measure(3, 0) - 2.0) < 1e-12);
+    CHECK(image.parent(3, 29) == std::make_optional(std::make_pair(2, std::int64_t(8))) && (image.children(2, 8).codes == std::vector<std::int64_t>{28, 29}));
+    CHECK((image.children(2, 4).codes == std::vector<std::int64_t>{14, 15, 20, 21}) && (image.neighbours(2, 4) == std::vector<std::int64_t>{1, 3, 5, 7}));
+    CHECK(refused([&] { image.range(2, 0); }, "block") && (image.levels(ratio4) == std::vector<int>{1, 3}) && image.parent(3, 29, ratio4) == std::make_optional(std::make_pair(1, std::int64_t(3))));
+    CHECK(std::abs(image.lambdaMax() - (M_PI * M_PI + M_PI * M_PI / 4)) < 1e-12 && std::abs(image.scale(3) - 0.5) < 1e-12);
+    const auto image_ptr = std::make_shared<const LatticeGrid>(std::vector<std::int64_t>{5, 6}, std::vector<double>{1.0, 2.0});
+    const ProductGrid movie(image_ptr, std::make_shared<const LineGrid>(100, 0.01), "image x time");
+    CHECK(movie.cells(2, 3) == 9 * 13 && movie.neighbours(JointCell{2, 4, 3, 5}).size() == 6);
+  }
+
   // ---- channels through the sphere: vertex v is channel V - 1 - v, one channel more than vertices (a reference, in no cell) ----
   std::vector<std::int64_t> map(static_cast<std::size_t>(V));
   for (std::int64_t v = 0; v < V; ++v) map[v] = V - 1 - v;
