@@ -1,3 +1,4 @@
+#include <atomic>
 #include "nxr/io/array_reader.h"
 #include <iostream>
 #include <mutex>
@@ -351,7 +352,11 @@ ArrayReader ArrayReader::open(std::shared_ptr<const Store> store, const std::str
   return r;
 }
 
+namespace { std::atomic<std::uint64_t> opened_{0}; }
+std::uint64_t arrays_opened() { return opened_.load(); }
+
 ArrayReader ArrayReader::open(const Store& store, const std::string& key) {
+  ++opened_;
   static const bool blosc_ready = [] { blosc_init(); return true; }();
   (void)blosc_ready;
   const auto doc = store.get(join_key(key, "zarr.json"));

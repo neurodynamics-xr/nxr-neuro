@@ -1,6 +1,7 @@
 // nxr::session — the grid of a stored manifold (nxr/session/grid_of.h)
 #include "nxr/session/grid_of.h"
 
+#include <cmath>
 #include <cstring>
 #include <map>
 #include <mutex>
@@ -156,7 +157,10 @@ std::string store_tree(const std::shared_ptr<cl::Manifold>& m) {
   const auto t = g->tree();
   Json pieces = Json::array();
   for (const auto& [a, n] : g->pieces()) pieces.push_back(Json::array({a, n}));
-  const Json record{{"method", grid::kTreeMethod}, {"version", grid::kTreeVersion}, {"depth", t.depth}, {"slots", t.slots}, {"pieces", pieces}, {"order", order_name(m->name())}};
+  Json occupied = Json::array();   // each tree level's grid cells holding a vertex: the structure is read from these rows, with no array
+  for (int j = 0; j <= t.depth; ++j) occupied.push_back(g->occupied(j));
+  const Json record{{"method", grid::kTreeMethod}, {"version", grid::kTreeVersion}, {"depth", t.depth}, {"slots", t.slots}, {"pieces", pieces}, {"occupied", occupied},
+                    {"order", order_name(m->name())}};
   const std::string folder = m->holder()->dataset_instance()->folder().string();
   auto bytes_of = [](const auto& v) {
     std::vector<std::uint8_t> b(v.size() * sizeof(std::int32_t));
@@ -190,6 +194,74 @@ std::string store_tree(const std::shared_ptr<cl::Manifold>& m) {
   const auto stored = m->holder()->selection(tree_name(m->name()));
   g->noteStoredTree(stored->id());
   return stored->id();
+}
+
+namespace {
+Json level_json(int level, std::int64_t grid_cells, double size, double scale) { return Json{{"level", level}, {"grid_cells", grid_cells}, {"size", size}, {"scale", scale}}; }
+// the levels a mode keeps of a tree's 0 .. depth and the vertex level (as FactorGrid::levels), given each level's mean grid cell size
+std::vector<int> mode_levels(int depth, const std::vector<double>& sizes, const grid::GridMode& mode) {
+  grid::check(mode);
+  if (mode.kind == "uniform") {
+    if (mode.grid_cell_vertices < 1) throw std::invalid_argument("the uniform mode needs a grid cell size in vertices (grid_cell_vertices)");
+    std::size_t best = 0;
+    for (std::size_t i = 1; i < sizes.size(); ++i)
+      if (std::abs(std::log(sizes[i] / mode.grid_cell_vertices)) < std::abs(std::log(sizes[best] / mode.grid_cell_vertices))) best = i;
+    return {static_cast<int>(best)};
+  }
+  std::vector<int> out;
+  for (int j = depth; j >= 0; j -= grid::dyadicStep(mode)) out.insert(out.begin(), j);
+  out.push_back(depth + 1);
+  return out;
+}
+}  // namespace
+
+Json structure_of(const std::shared_ptr<cl::Manifold>& m, const grid::GridMode& mode) {
+  if (!m) throw std::invalid_argument("structure_of: no manifold");
+  if (const auto made = m->made_by(); made && made->operation == "product") {
+    Json factors = Json::array();
+    for (const auto& f : made->of) factors.push_back(structure_of(f, mode));
+    return Json{{"kind", "product"}, {"factors", factors}};
+  }
+  const std::string kind = m->kind().value_or("");
+  if (kind == "line") {   // closed form: grid_of reads no array for a line
+    const auto line = std::dynamic_pointer_cast<const grid::LineGrid>(grid_of(m).factor);
+    Json levels = Json::array();
+    for (const int k : line->levels(mode)) levels.push_back(level_json(k, line->cells(k), std::ldexp(1.0, k), line->frequency(k)));
+    return Json{{"kind", kind}, {"levels", levels}, {"measure", line->duration()}, {"lambda_max", line->lambdaMax()}, {"source", "rows"}};
+  }
+  if (kind != "surface") throw std::invalid_argument("'" + m->name() + "' (" + kind + "): a structure from the rows for a line, a surface or their products");
+  const double n = static_cast<double>(m->property("n_vertices").get<std::int64_t>());
+  Json measure = m->property("measure"), record;
+  try {
+    if (const auto t = m->holder()->selection(tree_name(m->name())); t && t->row().value("manifold_id", std::string()) == m->id()) {
+      const Json params = t->property("params");
+      if (params.is_object() && params.contains("producer")) record = params["producer"].value("grid_tree", Json());
+    }
+  } catch (const io::Error&) {}
+  std::vector<std::string> computed;
+  std::shared_ptr<const grid::SurfaceGrid> g;   // only when the rows lack something: the arrays are read then, and `source` says so
+  auto full = [&] { if (!g) g = std::dynamic_pointer_cast<const grid::SurfaceGrid>(grid_of(m).factor); return g; };
+  if (!measure.is_number()) { measure = full()->area(); computed.push_back("the measure from the positions (the row has no extent)"); }
+  std::vector<std::int64_t> occupied;
+  int depth = 0;
+  if (record.is_object() && record.contains("occupied")) {
+    depth = record.value("depth", 0);
+    for (const auto& o : record["occupied"]) occupied.push_back(o.get<std::int64_t>());
+  } else {
+    depth = full()->depth();
+    for (int j = 0; j <= depth; ++j) occupied.push_back(full()->occupied(j));
+    computed.push_back("the tree from the geometry (no stored tree)");
+  }
+  occupied.push_back(static_cast<std::int64_t>(n));   // the vertex level
+  const double A = measure.get<double>(), top = 4 * M_PI * n / A;
+  std::vector<double> sizes;
+  for (const auto o : occupied) sizes.push_back(n / static_cast<double>(o));
+  Json levels = Json::array();
+  for (const int j : mode_levels(depth, sizes, mode))
+    levels.push_back(level_json(j, occupied[static_cast<std::size_t>(j)], sizes[static_cast<std::size_t>(j)], std::min(4 * M_PI * static_cast<double>(occupied[static_cast<std::size_t>(j)]) / A, top)));
+  std::string source = "rows";
+  if (!computed.empty()) { source = "computed: "; for (std::size_t i = 0; i < computed.size(); ++i) source += (i ? "; " : "") + computed[i]; }
+  return Json{{"kind", kind}, {"levels", levels}, {"measure", A}, {"lambda_max", top}, {"source", source}};
 }
 
 grid::Grid grid_of(const std::shared_ptr<cl::Manifold>& m, const std::optional<Through>& through) {

@@ -36,6 +36,13 @@ struct Through {
  *  else refused with the reason, so a change of the method never reinterprets a stored cell number silently; under another version the stored tree is used.
  *  store_tree finds it or stores it and returns its id; results stored per grid cell record that id and the grid's mode (Session::cell_record). */
 std::string store_tree(const std::shared_ptr<io::classes::Manifold>& surface);
+
+/** THE GRID'S STRUCTURE FROM THE ROWS ALONE (no array read): {kind, levels: [{level, grid_cells, size, scale}], measure, lambda_max, source} in a mode;
+ *  a product: {factors: [...]}. A line's from its count, spacing and origin; a surface's from its row (n_vertices, the extent's measure) and its stored
+ *  tree's row (depth, the occupied grid cells of each level), then the vertex level (one vertex a grid cell). Scales: a line's level its frequency (Hz),
+ *  a surface's the top of its Weyl band, min(4 pi grid_cells / measure, lambda_max), lambda_max = 4 pi n / measure. When the rows lack the measure or the
+ *  tree (a manifold added before them, a tree not stored yet), it is computed from the arrays and `source` says what was computed. */
+io::Json structure_of(const std::shared_ptr<io::classes::Manifold>& manifold, const grid::GridMode& mode = {});
 std::string tree_name(const std::string& surface);
 std::string order_name(const std::string& surface);
 

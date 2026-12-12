@@ -189,7 +189,12 @@ struct ManifoldSpec {
   std::optional<std::string> id;
   std::optional<std::string> created_utc;
   Cols cols;                                // any other column: n_edges · n_faces · n_volumes · is_primary · label · comment · source · producer_json · …
+  Json extent;                              // the manifold's EXTENT (extent_of): recorded in its producer record as `extent`; null: none given
 };
+/** a manifold's EXTENT from its positions [n x dims] row-major: {measure: its total measure (with faces [nF x 3]: the area, the sum of the
+ *  triangles'; without: null, a set of points has none), bounding_box: {min, max} per coordinate, in the positions' coordinate system and unit}.
+ *  `from`: the first vertex the faces count from (a component of a larger array). */
+Json extent_of(const double* positions, std::int64_t n, int dims, const std::int32_t* faces = nullptr, std::int64_t nF = 0, std::int64_t from = 0);
 
 struct ContributionSpec { double weight = 1; std::string subject_id; std::optional<std::string> source_field_id; };
 struct SparseArrays {                       // CSC / CSR (D160): a group at the node's path

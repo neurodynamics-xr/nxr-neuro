@@ -17,6 +17,8 @@ it private and returns its results in its input order.
 
 from __future__ import annotations
 
+import json
+
 import numpy as np
 
 from . import _core
@@ -96,6 +98,14 @@ def in_grid_order(self):
     return self.to_grid(np.asarray(r["positions"], np.float64)), self.to_grid(np.asarray(r["cells_2"], np.int64), what="indices")
 
 
+def grid_structure(self, mode=None) -> dict:
+    """the grid's structure from the manifold's rows alone (no array read): {kind, levels: [{level, grid_cells, size, scale}], measure,
+    lambda_max, source}; a product: {factors: [...]}"""
+    return json.loads(_grid_structure(self, mode))
+
+
+_grid_structure = _core.Manifold.grid_structure
+_core.Manifold.grid_structure = grid_structure
 _core.Manifold.to_grid = to_grid
 _core.Manifold.from_grid = from_grid
 _core.Manifold.in_grid_order = in_grid_order

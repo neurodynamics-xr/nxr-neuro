@@ -494,6 +494,30 @@ std::string SubjectWriter::geometry(const GeometrySpec& spec) {
   return gid;
 }
 
+Json extent_of(const double* p, std::int64_t n, int dims, const std::int32_t* faces, std::int64_t nF, std::int64_t from) {
+  Json lo = Json::array(), hi = Json::array();
+  for (int d = 0; d < dims; ++d) {
+    double a = n ? p[d] : 0, b = a;
+    for (std::int64_t i = 1; i < n; ++i) { a = std::min(a, p[i * dims + d]); b = std::max(b, p[i * dims + d]); }
+    lo.push_back(a);
+    hi.push_back(b);
+  }
+  Json measure;
+  if (faces && nF > 0 && dims == 3) {
+    double area = 0;
+    for (std::int64_t f = 0; f < nF; ++f) {
+      const double* a = p + 3 * (faces[3 * f] - from);
+      const double* b = p + 3 * (faces[3 * f + 1] - from);
+      const double* c = p + 3 * (faces[3 * f + 2] - from);
+      const double u[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, v[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+      const double x = u[1] * v[2] - u[2] * v[1], y = u[2] * v[0] - u[0] * v[2], z = u[0] * v[1] - u[1] * v[0];
+      area += 0.5 * std::sqrt(x * x + y * y + z * z);
+    }
+    measure = area;
+  }
+  return Json{{"measure", measure}, {"bounding_box", Json{{"min", lo}, {"max", hi}}}};
+}
+
 std::string SubjectWriter::manifold(ManifoldSpec spec) {
   const std::string mid = id_or_new(spec.id);
   Cols cols = acquired(spec.cols, spec.acquisition);
@@ -503,6 +527,12 @@ std::string SubjectWriter::manifold(ManifoldSpec spec) {
     Row r = {{"id", mid}, {"subject_id", id_}, {"name", spec.name}, {"path", V(spec.path)}, {"type", spec.type}, {"n_vertices", vint(spec.n_vertices)},
              {"topology_id", tid}, {"geometry_id", V(gid)}};
     merge(r, prov(spec.created_utc));
+    if (!spec.extent.is_null()) {   // the extent beside the producer's own record (metadata: the grid's structure is read from it, no array)
+      Json producer = Json::object();
+      if (const auto it = cols.find("producer_json"); it != cols.end() && std::holds_alternative<std::string>(it->second)) producer = Json::parse(std::get<std::string>(it->second));
+      producer["extent"] = spec.extent;
+      cols.json("producer_json", producer);
+    }
     merge(r, cols);
     db_->insert("manifold", r);
   };

@@ -184,6 +184,7 @@ SurfaceInfo add_surface(SubjectWriter& sub, const SurfaceOptions& opt, const std
   if (opt.comment) m.cols.set("comment", *opt.comment); else m.cols.null("comment");
   if (opt.source) m.cols.set("source", *opt.source); else m.cols.null("source");
   m.cols.json("producer_json", producer);
+  m.extent = extent_of(vertices.data(), nv, 3, faces.data(), nf);
   m.created_utc = stamp;
   m.populate = [&](Store&, const std::string&) {
     sub.write_array(path + "/vertices", view(vertices, {nv, 3}));
@@ -213,6 +214,13 @@ SurfaceInfo add_surface(SubjectWriter& sub, const SurfaceOptions& opt, const std
     hg.cs_key = opt.cs_key;
     hg.positions_path = path + "/vertices";
     hm.geometry = hg;
+    {   // the component's extent: its own vertices and the faces wholly inside them
+      std::vector<std::int32_t> own;
+      for (std::int64_t i = 0; i < nf; ++i)
+        if (faces[3 * i] >= h.first && faces[3 * i] < h.first + h.count && faces[3 * i + 1] >= h.first && faces[3 * i + 1] < h.first + h.count && faces[3 * i + 2] >= h.first && faces[3 * i + 2] < h.first + h.count)
+          own.insert(own.end(), {faces[3 * i], faces[3 * i + 1], faces[3 * i + 2]});
+      hm.extent = extent_of(vertices.data() + 3 * h.first, h.count, 3, own.data(), static_cast<std::int64_t>(own.size() / 3), h.first);
+    }
     hm.cols.set("n_faces", inside).set("label", h.label).set("component_of_id", info.id).set("component_ordinal", static_cast<std::int64_t>(k)).set("from_index", h.first);
     sub.manifold(std::move(hm));
   }
@@ -233,6 +241,7 @@ SurfaceInfo add_surface(SubjectWriter& sub, const SurfaceOptions& opt, const std
     sg.positions_path = sp + "/vertices";
     sm.geometry = sg;
     sm.cols.set("n_faces", nf).set("source", opt.sphere_source);
+    if (opt.sphere_cols == 3) sm.extent = extent_of(opt.sphere.data(), nv, 3, faces.data(), nf);
     sm.populate = [&, sp](Store&, const std::string&) {
       sub.write_array(sp + "/vertices", view(opt.sphere, {nv, opt.sphere_cols}));
       sub.write_array(sp + "/faces", view(faces, {nf, 3}));

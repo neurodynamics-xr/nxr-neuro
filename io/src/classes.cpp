@@ -67,7 +67,7 @@ std::string Instance::name() const { return row_.contains("name") && row_["name"
 
 const std::vector<std::string>& Instance::own_property_names(Class c) {
   static const std::vector<std::string> manifold = {"kind", "topology_kind", "rank", "n_components", "closed", "orientable", "winding",
-                                                    "form", "coordinate_system", "origin", "spacing", "unit"};
+                                                    "form", "coordinate_system", "origin", "spacing", "unit", "measure", "bounding_box"};
   static const std::vector<std::string> none;
   return c == Class::manifold ? manifold : none;
 }
@@ -242,6 +242,18 @@ std::shared_ptr<Manifold> make_manifold(const Records& rec, const std::string& i
   own["origin"] = line && m->dimensions[0].origin ? Json(*m->dimensions[0].origin) : Json();
   own["spacing"] = line && m->dimensions[0].spacing ? Json(*m->dimensions[0].spacing) : Json();
   own["unit"] = line && m->dimensions[0].unit ? Json(*m->dimensions[0].unit) : Json();
+  // the EXTENT: a stored manifold's from its row (recorded when it was added); a closed-form line's from its count, spacing and origin; else null
+  // (a row written before the extent: the grid computes it from the positions once, and says so)
+  const Json producer = m->row.producer_json.is_string() ? Json::parse(m->row.producer_json.get<std::string>(), nullptr, false) : m->row.producer_json;
+  const Json extent = producer.is_object() ? producer.value("extent", Json()) : Json();
+  own["measure"] = extent.is_object() ? extent.value("measure", Json()) : Json();
+  own["bounding_box"] = extent.is_object() ? extent.value("bounding_box", Json()) : Json();
+  if (line && m->dimensions[0].spacing) {
+    const double dt = *m->dimensions[0].spacing, t0 = m->dimensions[0].origin.value_or(0.0);
+    const double n = static_cast<double>(m->dimensions[0].n_vertices);
+    own["measure"] = n * dt;
+    own["bounding_box"] = Json{{"min", Json::array({t0})}, {"max", Json::array({t0 + (n - 1) * dt})}};
+  }
   return std::make_shared<Manifold>(m->row.to_json(), std::move(own), s);
 }
 

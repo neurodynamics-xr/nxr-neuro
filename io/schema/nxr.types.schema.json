@@ -3,7 +3,7 @@
   "$id": "https://nxr.dev/schema/nxr.types.schema.json",
   "title": "nxr-neuro's type system",
   "description": "The structured form of a type (what a port carries, and the `type` of every stored node `list` and `read subject` give: a manifold's is its term). Made from nxr-neuro's definitions (nxr/graph/types.h, type_json.h) by `nxr-neuro show types`; do not edit by hand. A change to the types changes `version`.",
-  "version": "1.2",
+  "version": "1.3",
   "oneOf": [
     {
       "$ref": "#/$defs/type"
@@ -417,6 +417,33 @@
         "unit": {
           "type": "string",
           "description": "a line's coordinate unit; a variable's: the unit its line's coordinate must be in"
+        },
+        "measure": {
+          "type": "number",
+          "description": "its total measure (a surface's area, a volume's volume, a curve's or line's length, a weighted graph's total weight), in its coordinate system's unit to the power of its rank: metadata, recorded when it is added"
+        },
+        "bounding_box": {
+          "type": "object",
+          "description": "the min and max of each coordinate, in its coordinate system and unit: metadata, recorded when it is added",
+          "properties": {
+            "min": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            },
+            "max": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            }
+          },
+          "required": [
+            "min",
+            "max"
+          ],
+          "additionalProperties": false
         },
         "samples": {
           "type": "boolean",
