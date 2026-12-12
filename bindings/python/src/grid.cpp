@@ -234,47 +234,52 @@ void bind_grid(nb::module_& m) {
       nb::is_method(), "mode"_a = nb::none(),
       "The grid's structure from the rows alone, as JSON text (levels with their grid cells, sizes and scales; the measure; lambda_max; where each came from).");
 
-  // Manifold.filterbank(): the bank on the manifold's own domain, designed from its grid's structure (nxr/spectral/manifold_filterbank.h)
-  namespace mf = nxr::spectral::manifoldfilterbank;
+  // Manifold.filterbank(): the existing banks (graph, time, joint) on the manifold's own domain, their edges from its grid's structure (nxr/session/grid_of.h)
+  namespace mf = nxr::session;
   nb::class_<mf::Filterbank>(m, "Filterbank",
-                             "A manifold's filterbank: one band per grid level of a mode on each factor's domain; an atom a band of each factor, the first factor fastest.")
+                             "A manifold's filterbank: one filter per grid level of a mode on each factor's domain (the graph or time filterbank's Meyer frame); a "
+                             "product's, the joint filterbank of its factors' (an atom a filter of each factor).")
       .def_prop_ro("size", &mf::Filterbank::size)
       .def_prop_ro("factors", [](const mf::Filterbank& b) {
         nb::list out;
-        for (const auto& f : b.factors) {
+        for (std::size_t i = 0; i < b.domains.size(); ++i) {
+          const mf::FilterDomain& f = b.domains[i];
           nb::dict d, dom;
-          dom["kind"] = f.domain.kind; dom["coordinate"] = f.domain.coordinate; dom["top"] = f.domain.top; dom["mode"] = f.domain.mode;
-          dom["levels"] = f.domain.levels; dom["scales"] = f.domain.scales; dom["source"] = f.domain.source;
-          d["domain"] = dom; d["shape"] = mf::shapeName(f.shape); d["voices"] = f.voices; d["edges"] = f.edges; d["half_widths"] = f.halfWidths;
-          d["bandwidth"] = f.bandwidth; d["tight"] = f.tight;
-          nb::list bands;
-          for (const auto& band : f.bands) {
-            nb::dict x;
-            x["level"] = band.level; x["lo"] = band.lo; x["hi"] = band.hi; x["support"] = std::make_pair(band.supportLo, band.supportHi);
-            bands.append(x);
+          dom["kind"] = f.kind; dom["coordinate"] = f.coordinate; dom["top"] = f.top; dom["mode"] = f.mode;
+          dom["levels"] = f.levels; dom["scales"] = f.scales; dom["source"] = f.source;
+          d["domain"] = dom;
+          nb::list filters;
+          auto add = [&](int level, double lo, double hi) { nb::dict x; x["level"] = level; x["lo"] = lo; x["hi"] = hi; filters.append(x); };
+          if (static_cast<int>(i) == b.graphFactor) {
+            d["bank"] = "graph"; d["edges"] = b.graph->edges; d["half_widths"] = b.graph->halfWidths;
+            for (std::size_t k = 0; k < b.graph->members.size(); ++k) add(b.levels[i][k], b.graph->members[k].lo, b.graph->members[k].hi);
+          } else {
+            d["bank"] = "time";
+            for (std::size_t k = 0; k < b.time->members.size(); ++k) add(b.levels[i][k], b.time->members[k].lo, b.time->members[k].hi);
           }
-          d["bands"] = bands;
+          d["filters"] = filters;
           out.append(d);
         }
         return out;
-      }, "Each factor: its domain (coordinate, [0, top], the mode's levels and their scales, where they came from), the shape, edges, half-widths and bands.")
-      .def("gains", [](const mf::Filterbank& b, const std::vector<Eigen::VectorXd>& coordinates) { return mf::gains(b, coordinates); }, "coordinates"_a,
-           "Every atom's gain on the product of the factors' points: [points x atoms], the first factor fastest on both.")
-      .def("coverage", [](const mf::Filterbank& b, int factor, double solved_top) { return mf::coverage(b.factors.at(static_cast<std::size_t>(factor)), solved_top); },
-           "factor"_a, "solved_top"_a, "Each band's fraction of its gain energy on [0, top] within [0, solved_top] (the largest solved eigenvalue).")
-      .def("bands_of", &mf::Filterbank::bandsOf, "atom"_a)
+      }, "Each factor: its domain (coordinate, [0, top], the mode's levels and their scales, where they came from), its bank (graph or time) and filters.")
+      .def("gains", [](const mf::Filterbank& b, const std::vector<Eigen::VectorXd>& coordinates) { return mf::filterbank_gains(b, coordinates); }, "coordinates"_a,
+           "Every atom's gain on the product of the factors' points: [points x atoms], the first factor fastest on the points.")
+      .def("coverage", [](const mf::Filterbank& b, double solved_top) {
+             if (!b.graph) throw std::invalid_argument("coverage is of an eigenvalue factor's filters");
+             return nxr::spectral::graphfilterbank::coverage(*b.graph, b.domains[static_cast<std::size_t>(b.graphFactor)].top, solved_top);
+           }, "solved_top"_a,
+           "Each eigenvalue filter's fraction of its gain energy on [0, top] within [0, solved_top] (the largest solved eigenvalue).")
+      .def("filters_of", &mf::Filterbank::filtersOf, "atom"_a)
       .def("levels_of", &mf::Filterbank::levelsOf, "atom"_a)
-      .def("atom_of", &mf::Filterbank::atomOf, "bands"_a)
+      .def("atom_of", &mf::Filterbank::atomOf, "filters"_a)
       .def("atoms_at", &mf::Filterbank::atomsAt, "levels"_a);
   nb::type<cl::Manifold>().attr("filterbank") = nb::cpp_function(
-      [](std::shared_ptr<cl::Manifold> self, std::optional<g::GridMode> mode, const std::string& shape, int voices, double half_width) {
-        mf::Options o;
-        o.shape = mf::shapeOf(shape); o.voices = voices; o.halfWidth = half_width;
-        return nxr::session::filterbank_of(self->holder()->manifold(self->id()), mode.value_or(g::GridMode{}), o);
+      [](std::shared_ptr<cl::Manifold> self, std::optional<g::GridMode> mode, double half_width) {
+        return nxr::session::filterbank_of(self->holder()->manifold(self->id()), mode.value_or(g::GridMode{}), half_width);
       },
-      nb::is_method(), "mode"_a = nb::none(), "shape"_a = "meyer", "voices"_a = 1, "half_width"_a = 1.0 / 3.0,
-      "The manifold's filterbank on its own domain, from its rows (no array read when they hold the measure and the stored tree): one band per grid level of "
-      "the mode; shape meyer (a tight frame), gaussian (constant Q) or gabor (constant bandwidth).");
+      nb::is_method(), "mode"_a = nb::none(), "half_width"_a = 1.0 / 3.0,
+      "The manifold's filterbank on its own domain, from its rows (no array read when they hold the measure and the stored tree): one filter per grid level "
+      "of the mode, the graph or time filterbank's Meyer frame (tight); a product's, the joint filterbank of its factors'.");
 
   // Manifold.grid(): the grid of a stored manifold (cached while the instance is held)
   nb::type<cl::Manifold>().attr("grid") = nb::cpp_function(

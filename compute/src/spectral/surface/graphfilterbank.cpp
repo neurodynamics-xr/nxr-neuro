@@ -152,23 +152,33 @@ double mexicanHatReach(double centre, double floor) {
 }
 
 GraphFilterbank dyadic(const std::vector<double>& edges, double h) {
+    if (!(h > 0)) throw std::invalid_argument("filterbank::dyadic: halfWidth must be positive");
+    GraphFilterbank b = dyadic(edges, std::vector<double>(edges.size(), h));
+    b.halfWidth = h;
+    return b;
+}
+
+GraphFilterbank dyadic(const std::vector<double>& edges, const std::vector<double>& halfWidths) {
     if (edges.empty()) throw std::invalid_argument("filterbank::dyadic: no edges");
+    if (halfWidths.size() != edges.size()) throw std::invalid_argument("filterbank::dyadic: one half-width an edge");
+    for (const double w : halfWidths)
+        if (!(w > 0)) throw std::invalid_argument("filterbank::dyadic: halfWidth must be positive");
     for (std::size_t k = 1; k < edges.size(); ++k) {
         if (!(edges[k] > edges[k - 1])) throw std::invalid_argument("filterbank::dyadic: edges must ascend");
-        if (std::log2(edges[k] / edges[k - 1]) < 2 * h - 1e-9)
-            throw std::invalid_argument("filterbank::dyadic: edges closer than two half-widths — the transitions would overlap");
+        if (std::log2(edges[k] / edges[k - 1]) < halfWidths[k - 1] + halfWidths[k] - 1e-9)
+            throw std::invalid_argument("filterbank::dyadic: edges closer than their two half-widths — the transitions would overlap");
     }
-    if (!(h > 0)) throw std::invalid_argument("filterbank::dyadic: halfWidth must be positive");
-    GraphFilterbank b; b.kind = "meyer"; b.total = 1.0; b.halfWidth = h; b.edges = edges;
+    GraphFilterbank b; b.kind = "meyer"; b.total = 1.0; b.edges = edges; b.halfWidths = halfWidths;
     const double inf = std::numeric_limits<double>::infinity();
-    auto add = [&](Role r, double lo, double hi, double level) {
+    auto add = [&](Role r, double lo, double hi, double rise, double fall, double level) {
         Member m; m.role = r; m.lo = lo; m.hi = hi; m.level = level;
-        m.gain = [=](double x) { return timefilterbank::meyerBand(x, lo, hi, h); };
+        // a rise at lo and a fall at hi, each with its own edge's half-width (equal half-widths: meyerBand(x, lo, hi, h))
+        m.gain = [=](double x) { return timefilterbank::meyerBand(x, lo, inf, rise) * timefilterbank::meyerBand(x, 0.0, hi, fall); };
         b.members.push_back(std::move(m));
     };
-    add(Role::Scaling, 0.0, edges[0], 0);
-    for (std::size_t k = 1; k < edges.size(); ++k) add(Role::Wavelet, edges[k - 1], edges[k], static_cast<double>(k));
-    add(Role::Top, edges.back(), inf, static_cast<double>(edges.size()));
+    add(Role::Scaling, 0.0, edges[0], 1.0, halfWidths[0], 0);
+    for (std::size_t k = 1; k < edges.size(); ++k) add(Role::Wavelet, edges[k - 1], edges[k], halfWidths[k - 1], halfWidths[k], static_cast<double>(k));
+    add(Role::Top, edges.back(), inf, halfWidths.back(), 1.0, static_cast<double>(edges.size()));
     return b;
 }
 
@@ -192,6 +202,36 @@ Eigen::VectorXd rankCoordinates(const Eigen::VectorXd& lam, int mult) {
     std::stable_sort(order.begin(), order.end(), [&](Eigen::Index a, Eigen::Index b) { return std::abs(lam(a)) < std::abs(lam(b)); });
     Eigen::VectorXd out(lam.size());
     for (std::size_t r = 0; r < order.size(); ++r) out(order[r]) = static_cast<double>(r / static_cast<std::size_t>(mult) + 1);
+    return out;
+}
+
+namespace {
+// the integral of g² over [a, b] by Simpson's rule
+double gainEnergy(const graphtransforms::Gain& g, double a, double b) {
+    if (!(b > a)) return 0.0;
+    constexpr int n = 4096;
+    const double h = (b - a) / n;
+    double s = 0;
+    for (int i = 0; i <= n; ++i) {
+        const double v = g(a + i * h);
+        s += (i == 0 || i == n ? 1.0 : (i % 2 ? 4.0 : 2.0)) * v * v;
+    }
+    return s * h / 3;
+}
+}  // namespace
+
+std::vector<double> coverage(const GraphFilterbank& bank, double top, double solvedTop) {
+    if (!(top > 0)) throw std::invalid_argument("filterbank::coverage: the domain's top must be positive");
+    const bool meyer = bank.kind == "meyer" && bank.halfWidths.size() == bank.edges.size();
+    const std::size_t edges = bank.edges.size();
+    std::vector<double> out;
+    for (std::size_t k = 0; k < bank.members.size(); ++k) {
+        const Member& m = bank.members[k];
+        const double lo = meyer && k ? m.lo * std::exp2(-bank.halfWidths[k - 1]) : 0.0;
+        const double end = meyer && k < edges ? std::min(m.hi * std::exp2(bank.halfWidths[k]), top) : top;
+        const double total = gainEnergy(m.gain, lo, end);
+        out.push_back(total > 0 ? gainEnergy(m.gain, lo, std::min(end, solvedTop)) / total : (lo <= solvedTop ? 1.0 : 0.0));
+    }
     return out;
 }
 

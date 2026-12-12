@@ -77,6 +77,7 @@ struct GraphFilterbank {
     Eigen::VectorXd lambda;              // the exact spectrum when one was given
     double halfWidth = std::numeric_limits<double>::quiet_NaN();
     std::vector<double> edges;           // Meyer
+    std::vector<double> halfWidths;      // Meyer: each edge's transition half-width, octaves
     int size() const { return static_cast<int>(members.size()); }
 };
 
@@ -92,6 +93,9 @@ double mexicanHat(double lambda, double centre);
 double mexicanHatReach(double centre, double floor = 1e-3);
 /** The Studio's / nxr's DYADIC (Meyer) frame over ascending edges: scaling [0,e₀], a wavelet per [e_{k−1},e_k], top [e_last,∞); Σ g² = 1. */
 GraphFilterbank dyadic(const std::vector<double>& edges, double halfWidth = 1.0 / 3.0);
+/** The same frame with each edge's own transition half-width (octaves): edges closer than two stated half-widths take narrower ones there and the frame
+ *  stays tight (the filterbank of a manifold, whose grid levels need not be an octave apart). Refused where two neighbouring transitions overlap. */
+GraphFilterbank dyadic(const std::vector<double>& edges, const std::vector<double>& halfWidths);
 /** The surface's frame by Weyl's law: edges 4π·2^j / area, j = 0 … levels − 1 (`area` in the units of 1/λ). */
 GraphFilterbank weyl(double area, int levels, double halfWidth = 1.0 / 3.0);
 /** A basis Weyl does not fit (the relative Dirac): edges 2^j + ½ on the RANK coordinate (`rankCoordinates`), never on λ. */
@@ -144,6 +148,10 @@ Eigen::VectorXd centerWavenumbers(const GraphFilterbank& bank);   // gain-weight
 /** Fraction of each member's spectral mass beyond λmax (the coi analogue): mexhat (1+u)e^(−u), u = tλmax; heat e^(−u); itersine 0. */
 Eigen::VectorXd massLost(const GraphFilterbank& bank);
 inline bool usable(double massLost) { return massLost <= 0.05; }
+/** Each member's COVERAGE by modes solved up to `solvedTop` (often truncated): the fraction of its gain energy, the integral of g² over [0, top] (on a surface
+ *  Weyl's density is uniform in λ), that lies within [0, solvedTop]. 1: the eigen route stands for the member exactly; less: it needs the Chebyshev series
+ *  (or more modes). Integrated over the member's support (Meyer: its edges widened by their half-widths; other families: [0, top]). */
+std::vector<double> coverage(const GraphFilterbank& bank, double top, double solvedTop);
 
 // ── coefficients and synthesis weights (the transforms are gwt / igwt: nxr/spectral/surface/graphwavelet.h) ──
 

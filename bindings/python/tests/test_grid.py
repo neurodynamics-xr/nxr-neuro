@@ -253,7 +253,7 @@ def test_session_navigation(demo):
 
 
 def test_filterbank_from_rows(demo):
-    """a manifold's filterbank from its rows (no array read): one band per grid level in each mode; a tight frame; a product's atoms are pairs of bands"""
+    """a manifold's filterbank from its rows (no array read): one filter per grid level in each mode; a tight frame; a product's atoms are pairs of filters"""
     ds, P, F = demo
     session = nn.Session()
     session.open_subject(ds, "S1")
@@ -267,16 +267,16 @@ def test_filterbank_from_rows(demo):
     st = helmet.grid_structure()
     surface = banks["helmet"].factors[0]
     assert surface["domain"]["coordinate"] == "eigenvalue" and surface["domain"]["source"] == "rows"
-    assert surface["domain"]["top"] == pytest.approx(st["lambda_max"]) and len(surface["bands"]) == len(st["levels"])
-    assert sorted(b["level"] for b in surface["bands"]) == sorted(l["level"] for l in st["levels"])
+    assert surface["domain"]["top"] == pytest.approx(st["lambda_max"]) and len(surface["filters"]) == len(st["levels"])
+    assert sorted(b["level"] for b in surface["filters"]) == sorted(l["level"] for l in st["levels"])
     line = banks["clock"].factors[0]
-    assert line["domain"]["coordinate"] == "frequency" and line["domain"]["top"] == pytest.approx(500) and len(line["bands"]) == 11
-    assert len(ratio4.factors[0]["bands"]) == len(helmet.grid_structure(nn.GridMode(ratio=4))["levels"])
-    assert [b["level"] for b in uniform.factors[0]["bands"]] == [3, -1] and uniform.factors[0]["bands"][0]["hi"] == pytest.approx(500 / 8)
+    assert line["domain"]["coordinate"] == "frequency" and line["domain"]["top"] == pytest.approx(500) and len(line["filters"]) == 11
+    assert len(ratio4.factors[0]["filters"]) == len(helmet.grid_structure(nn.GridMode(ratio=4))["levels"])
+    assert [b["level"] for b in uniform.factors[0]["filters"]] == [3, -1] and uniform.factors[0]["filters"][0]["hi"] == pytest.approx(500 / 8)
     lam = np.linspace(0, 2 * st["lambda_max"], 2001)
     assert np.allclose((banks["helmet"].gains([lam]) ** 2).sum(axis=1), 1, atol=1e-12)
-    assert joint.size == len(surface["bands"]) * len(line["bands"])
-    a = joint.atoms_at([surface["bands"][2]["level"], line["bands"][4]["level"]])
-    assert len(a) == 1 and joint.levels_of(a[0]) == [surface["bands"][2]["level"], line["bands"][4]["level"]]
-    cover = banks["helmet"].coverage(0, st["lambda_max"] / 4)
+    assert joint.size == len(surface["filters"]) * len(line["filters"])
+    a = joint.atoms_at([surface["filters"][2]["level"], line["filters"][4]["level"]])
+    assert len(a) == 1 and joint.levels_of(a[0]) == [surface["filters"][2]["level"], line["filters"][4]["level"]]
+    cover = banks["helmet"].coverage(st["lambda_max"] / 4)
     assert cover[0] == 1 and cover[-1] < 1
