@@ -22,6 +22,7 @@
 #include "nxr/io/classes/classes.h"
 #include "nxr/operators/linear_operator.h"
 #include "nxr/pipelines/face.h"
+#include "nxr/session/objects.h"
 #include "nxr/spectral/linear_forms.h"
 
 namespace nb = nanobind;
@@ -215,14 +216,9 @@ void bind_linear_operator(nb::module_& m) {
 
   // Operator.linear(): the stored operator as a LinearOperator
   nb::type<cl::Operator>().attr("linear") = nb::cpp_function(
-      [](std::shared_ptr<cl::Operator> self) {
-        nxr::pipelines::face::ReadNodeRequest r;
-        r.dataset = self->holder()->dataset_instance()->folder().string();
-        r.subject = self->holder()->name();
-        r.name = self->id();
-        return nxr::pipelines::face::linear(r);
-      },
-      nb::is_method(), "The stored operator as a LinearOperator: its values in the dense or sparse form, an analytic fft row as the Fourier form; its adjoint computed, never read.");
+      [](std::shared_ptr<cl::Operator> self) { return nxr::session::linear(*self); },
+      nb::is_method(), "The operator as a LinearOperator: a made one's matrix (dense or sparse), a stored one's values (an analytic fft row as the Fourier form), "
+                       "the synthesis or analysis of stored eigenmodes as the mode form; its adjoint computed, never read.");
 }
 
 }  // namespace nxrpy

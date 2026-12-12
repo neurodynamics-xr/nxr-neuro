@@ -19,7 +19,7 @@ import sys as _sys
 from . import compute, io
 from . import _commands
 from ._commands import Handle, Result, open, run  # noqa: A004  (nxr_neuro.open: a handle on a dataset, for the commands)
-from ._core import Dataset, Field, Manifold, Operator, Subject, factor, open_dataset, product   # the classes, read only (step 1)
+from ._core import Dataset, Eigenmodes, Field, Manifold, Measurements, Operator, Subject, factor, open_dataset, product   # the classes
 from ._core import ChannelGrid, FactorGrid, GraphGrid, GridMode, GridOrder, JointCell, LatticeGrid, LineGrid, PointGrid, ProductGrid, SurfaceGrid, TreeGrid   # the grid of a manifold (Manifold.grid())
 from ._core import Filterbank   # a manifold's filterbank (Manifold.filterbank(), made or stored)
 from .grid import InGridOrder   # the grid's order at the manifold: Manifold.to_grid / from_grid / in_grid_order
@@ -75,6 +75,8 @@ __all__ = [
     "Field",
     "Selection",
     "StoredSelection",
+    "Measurements",
+    "Eigenmodes",
     "Operator",
     "LinearOperator",
     "Space",

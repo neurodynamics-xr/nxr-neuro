@@ -356,9 +356,9 @@ bool Session::dispatch(const Operation& op, State& s) {
     std::sort(v.indices.begin(), v.indices.end());
     v.indices.erase(std::unique(v.indices.begin(), v.indices.end()), v.indices.end());
     const std::string name = a.contains("name") && a["name"].is_string() ? a["name"].get<std::string>() : "selection " + std::to_string(s.selections.size() + 1);
-    auto obj = cl::Selection::made(Json{{"id", id}, {"name", name}, {"type", "indices"}, {"manifold_id", m->id()}, {"subject_id", m->holder()->id()},
-                                        {"n_elements", static_cast<std::int64_t>(v.indices.size())}},
-                                   m->holder());
+    std::vector<std::int64_t> picked(v.indices.begin(), v.indices.end());
+    const auto k = static_cast<std::int64_t>(picked.size());
+    auto obj = cl::Selection::cells(m, cl::memory_source(std::move(picked), {k}), 0, name, id);   // the free made selection, brought into play
     enter_made(s, id, obj, std::move(v));
     arrays_.erase(cells);
     return true;
@@ -1054,14 +1054,28 @@ Json Session::shortest_path(std::int64_t to) {
 void Session::put_made(std::shared_ptr<cl::Instance> made) {
   if (!made) throw std::invalid_argument("put_made: no object");
   if (made->stored()) throw std::invalid_argument("put_made: " + made->name() + " is stored already");
-  if (!std::dynamic_pointer_cast<cl::Manifold>(made) && !std::dynamic_pointer_cast<cl::Field>(made))
-    throw std::invalid_argument("put_made: a made manifold or field (a made selection is made by make_selection)");
+  if (!std::dynamic_pointer_cast<cl::Node>(made)) throw std::invalid_argument("put_made: a made manifold, field, selection, operator or measurements");
   made_objects_[made->id()] = std::move(made);
 }
 
 namespace {
 io::task::ArrayInput memory_input(const cl::ArraySource& src, const std::string& name) {   // the bytes io writes (a write is a copy anyway)
-  return io::task::ArrayInput::memory(name + ".npy", src.dtype(), src.shape(), src.read());
+  const std::string dt = src.dtype();
+  if (dt == "complex64" || dt == "complex128") {   // io stores a complex value as its two parts, a last axis [.., 2] of reals: the same bytes
+    auto shape = src.shape();
+    shape.push_back(2);
+    return io::task::ArrayInput::memory(name + ".npy", dt == "complex64" ? "float32" : "float64", shape, src.read());
+  }
+  return io::task::ArrayInput::memory(name + ".npy", dt, src.shape(), src.read());
+}
+std::vector<std::int64_t> integers_of(const cl::ArraySource& src) {
+  const auto bytes = src.read();
+  std::vector<std::int64_t> out(static_cast<std::size_t>(src.size()));
+  for (std::size_t k = 0; k < out.size(); ++k) {
+    if (src.dtype() == "int64") std::memcpy(&out[k], bytes.data() + 8 * k, 8);
+    else { std::int32_t v; std::memcpy(&v, bytes.data() + 4 * k, 4); out[k] = v; }
+  }
+  return out;
 }
 }  // namespace
 
@@ -1100,10 +1114,90 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
       rq.faces = memory_input(*m->array("faces"), "faces");
       rq.no_primary = true;
       io::task::add_surface(rq);
+    } else if (m->kind() == std::optional<std::string>("points")) {
+      io::task::AddPointsRequest rq;
+      rq.dataset = folder; rq.subject = subject->name(); rq.name = stored_as; rq.id = m->id(); rq.created_by = "nxr-neuro session";
+      rq.positions = memory_input(*m->array("positions"), "positions");
+      io::task::add_points(rq);
     } else {
-      throw Refused("'" + m->name() + "': a made line, surface or product is stored, not a " + m->kind().value_or("manifold of no kind"));
+      throw Refused("'" + m->name() + "': a made line, surface, points or product is stored, not a " + m->kind().value_or("manifold of no kind"));
     }
     subject->adopt(m);
+    return;
+  }
+  if (const auto sl = std::dynamic_pointer_cast<cl::Selection>(made)) {   // a made selection: its manifold first, then its one array by its type
+    const auto on = std::get<std::shared_ptr<cl::Manifold>>(sl->relation("manifold"));
+    store_made(on, subject, "");
+    if (sl->row().value("cell", std::string("0")) != "0") throw Refused("'" + sl->name() + "' selects cells of rank " + sl->row().value("cell", std::string()) + ": a stored selection is of vertices");
+    io::task::AddSelectionRequest rq;
+    rq.dataset = folder; rq.subject = subject->name(); rq.name = stored_as; rq.id = sl->id(); rq.created_by = "nxr-neuro session";
+    rq.manifold = on->id();
+    rq.type = sl->row().value("type", std::string());
+    const auto values = sl->array("values");
+    if (rq.type == "indices") rq.indices = memory_input(*values, "indices");
+    else if (rq.type == "spans") rq.spans = memory_input(*values, "spans");
+    else if (rq.type == "partition") rq.members = memory_input(*values, "members");
+    else throw Refused("'" + sl->name() + "' is a " + rq.type + " selection: made cells, labellings and spans are stored");
+    const Json names = sl->property("names");
+    if (names.is_array()) rq.entries = names.get<std::vector<std::string>>();
+    io::task::add_selection(rq);
+    subject->adopt(sl);
+    return;
+  }
+  if (const auto op = std::dynamic_pointer_cast<cl::Operator>(made)) {   // a made operator: its two manifolds first
+    if (op->modes()) throw Refused("'" + op->name() + "' is the synthesis or analysis of stored eigenmodes: it is read from them, never stored");
+    const auto from = std::get<std::shared_ptr<cl::Manifold>>(op->relation("from_manifold")), to = std::get<std::shared_ptr<cl::Manifold>>(op->relation("to_manifold"));
+    store_made(from, subject, "");
+    store_made(to, subject, "");
+    io::task::AddOperatorRequest rq;
+    rq.dataset = folder; rq.subject = subject->name(); rq.name = stored_as; rq.id = op->id(); rq.created_by = "nxr-neuro session";
+    rq.from_manifold = from->id();
+    rq.to_manifold = to->id();
+    rq.kind = "made";
+    if (op->row().value("from_cell", std::string("0")) != "0") throw Refused("'" + op->name() + "' reads cells of rank " + op->row().value("from_cell", std::string()) + ": a stored operator reads vertices");
+    rq.to_cell = op->row().value("to_cell", std::string("0"));
+    rq.from_value_type = op->row().value("from_value_type", std::string("scalar"));
+    rq.to_value_type = op->row().value("to_value_type", std::string("scalar"));
+    if (op->row().value("layout", std::string()) == "dense") {
+      if (op->array("values")->dtype().rfind("complex", 0) == 0) throw Refused("'" + op->name() + "' is complex: a stored operator's values are real");
+      rq.values = memory_input(*op->array("values"), "values");
+    } else {
+      rq.layout = "csr";
+      rq.data = memory_input(*op->array("data"), "data");
+      rq.indices = memory_input(*op->array("indices"), "indices");
+      rq.indptr = memory_input(*op->array("indptr"), "indptr");
+    }
+    io::task::add_operator(rq);
+    subject->adopt(op);
+    return;
+  }
+  if (const auto ms = std::dynamic_pointer_cast<cl::Measurements>(made)) {   // made measurements: their selection (and field) first; one row of values a member, in member order
+    const auto of = std::get<std::shared_ptr<cl::Selection>>(ms->relation("selection"));
+    store_made(of, subject, "");
+    const cl::Related fr = ms->relation("of_field");
+    const auto* field = std::get_if<std::shared_ptr<cl::Field>>(&fr);
+    if (field && *field) store_made(*field, subject, "");
+    const auto members = integers_of(*ms->array("members"));
+    const auto values = ms->array("values");
+    const Json count = of->property("n_members");
+    if (!count.is_number_integer() || static_cast<std::int64_t>(members.size()) != count.get<std::int64_t>())
+      throw Refused("measurements '" + ms->property("measure").get<std::string>() + "' of '" + of->name() + "': a stored measure has a value for every one of its members");
+    const auto shape = values->shape();
+    const std::size_t each = static_cast<std::size_t>(values->size() / std::max<std::int64_t>(shape[0], 1)) * (values->dtype() == "float32" ? 4 : 8);   // a member's row
+    const auto bytes = values->read();
+    std::vector<std::uint8_t> ordered(bytes.size());
+    for (std::size_t k = 0; k < members.size(); ++k) std::memcpy(ordered.data() + static_cast<std::size_t>(members[k]) * each, bytes.data() + k * each, each);
+    io::task::AddMeasurementsRequest rq;
+    rq.dataset = folder; rq.subject = subject->name(); rq.created_by = "nxr-neuro session";
+    rq.selection = of->id();
+    if (field && *field) rq.field = (*field)->id();
+    if (ms->property("unit").is_string()) rq.unit = ms->property("unit").get<std::string>();
+    const std::string measure = ms->property("measure").get<std::string>();
+    rq.measure_arrays.emplace_back(measure, io::task::ArrayInput::memory(measure + ".npy", values->dtype(), shape, std::move(ordered)));
+    if (ms->property("merge").is_string())
+      rq.declare.push_back(Json{{"name", measure}, {"merge", ms->property("merge")}, {"unit", ms->property("unit")}, {"description", "a measure made in a session"}}.dump());
+    io::task::add_measurements(rq);
+    subject->adopt(ms);
     return;
   }
   const auto f = std::dynamic_pointer_cast<cl::Field>(made);

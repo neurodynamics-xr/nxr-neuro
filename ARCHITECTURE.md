@@ -76,6 +76,18 @@ blocks**, the chunk service, and the PR checklist. Design a new pipeline as its 
   (properties from its row, each array a STORE source read lazily and by region); the runtime constructors are the others: `Manifold::line` (count,
   spacing, unit), `Manifold::surface` (its mesh), `product` (its factors: the stored product when there is one, else a made one), `Field::made` (its
   values on any manifold). A made object has a UUIDv7 id, no row, and MEMORY sources that hold the caller's buffer without a copy, in its own dtype.
+- **The other classes are made the same way**: a made Selection (`Selection::cells`, `labelling`, `spans`: its manifold and its one array), a made Operator
+  (`Operator::made` dense, real or complex; `Operator::csr`), Measurements (`Measurements::made`: a measure, the members and one row of values a member; its
+  id is its key, selection / measure / field, the `selection_measurement` row's), made points (`Manifold::points`) and complex fields (`Field::made` keeps
+  complex64 / complex128; stored as their parts, read back as complex). Their maths lives where io and compute meet (`nxr/session/objects.h`): the
+  selection algebra (union, intersection, difference, toggle) returning made selections, an operator's `linear()` (made from its sources, read from its
+  row, or a mode form) and its application to a field (a made field on its target).
+- **The stored eigenmodes are one object** (`Manifold::eigenmodes()` → `Eigenmodes`): the eigenvectors operator, the eigenvalue line, the eigenvalues field,
+  the kinds labelling, the triangulation and the surface solved on, and the solve's parameters, from rows only; its synthesis and analysis are operators
+  whose `linear()` is compute's mode form (the constant, then the exact 0-form parts at unit vertex mass by default), built from the stored solve and its
+  vertex mass, never re-solved.
+- **A recording's rate, samples and channels are properties of its Field** (`rate`, `n_samples`, `n_channels`; `time_line()`, `channels()`), from the rows
+  of the manifold it lies on; no sample is read.
 - **Every consumer reads an array through the object** (`Node::array(name)`: shape, dtype, a region), never by a separate path for stored and made objects;
   every metadata-based step (the grid's structure, `filterbank_of`, type checks) works on both.
 - **Storing a made object** (the session's `store`) writes its memory sources under its id, a product's factors and a field's manifold first, then switches

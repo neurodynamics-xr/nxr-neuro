@@ -362,6 +362,7 @@ struct AddPointsRequest {
   std::string dataset, subject, name;
   ArrayInput positions;
   std::optional<std::string> coordinate_system, description;
+  std::optional<std::string> id;           // the row's id when the maker already gave it one (the session's made points); an id the subject holds is refused
   bool replace = false;
  
   std::optional<std::string> by;         // the author recorded as the node's created_by (`--by`); default: the program (`created_by`), which the producer record always names

@@ -790,6 +790,7 @@ CommandResult add_points(const AddPointsRequest& rq, const Progress& progress) {
     p.cs_key = rq.coordinate_system.value_or(xyz ? "scs" : rq.name);
     p.description = rq.description;
     p.positions = as_f64(v);                            // io stores a manifold's coordinates in float64
+    p.id = given_id(ts, Cls::manifold, rq.id);
     const std::string path = u.path_of(p);
     const std::string moved = clear_name(ts, u, Cls::manifold, rq.name, path, rq.replace);
     const std::string id = u.points(p);

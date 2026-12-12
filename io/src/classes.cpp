@@ -6,6 +6,7 @@
 #include <map>
 
 #include <mutex>
+#include <set>
 
 #include "nxr/io/array_reader.h"
 #include "nxr/io/catalogue.h"
@@ -14,6 +15,8 @@
 #include "nxr/io/database.h"
 #include "nxr/io/errors.h"
 #include "nxr/io/records/records.h"
+#include "nxr/io/selection_measurement.h"
+#include "nxr/io/selection_store.h"
 #include "nxr/io/subject_package.h"
 #include "nxr/io/uuid.h"
 #include "nxr/io/writer.h"
@@ -77,9 +80,18 @@ std::string Instance::name() const { return row_.contains("name") && row_["name"
 const std::vector<std::string>& Instance::own_property_names(Class c) {
   static const std::vector<std::string> manifold = {"kind", "topology_kind", "rank", "n_components", "closed", "orientable", "winding",
                                                     "form", "coordinate_system", "origin", "spacing", "unit", "measure", "bounding_box",
-                                                    "dimensions"};
+                                                    "dimensions", "rate"};
+  static const std::vector<std::string> field = {"rate", "n_samples", "n_channels"};
+  static const std::vector<std::string> selection = {"names"};
+  static const std::vector<std::string> measurement = {"id", "merge", "n_members"};
   static const std::vector<std::string> none;
-  return c == Class::manifold ? manifold : none;
+  switch (c) {
+    case Class::manifold: return manifold;
+    case Class::field: return field;
+    case Class::selection: return selection;
+    case Class::measurement: return measurement;
+    default: return none;
+  }
 }
 
 Json Instance::property(const std::string& name) const {
@@ -123,6 +135,7 @@ struct Subject::Impl {
   mutable std::map<std::string, std::weak_ptr<Field>> fields;
   mutable std::map<std::string, std::weak_ptr<Selection>> selections;
   mutable std::map<std::string, std::weak_ptr<Operator>> operators;
+  mutable std::map<std::string, std::weak_ptr<Measurements>> measurements;   // by key
   Records rec() const { return Records::of(*db); }
 };
 
@@ -295,6 +308,97 @@ class StoreSource final : public ArraySource {
   mutable std::unique_ptr<ArrayReader> reader_;
 };
 
+// A STORED COMPLEX FIELD'S VALUES: its parts [... x 2] (float32, float64), as io stores a complex value, read as complex values [...] (complex64, complex128):
+// the same bytes, the last axis folded into the dtype. An array that is not such parts is passed through as it is.
+class ComplexView final : public ArraySource {
+ public:
+  explicit ComplexView(std::shared_ptr<const ArraySource> parts) : parts_(std::move(parts)) {}
+  std::vector<std::int64_t> shape() const override {
+    auto s = parts_->shape();
+    if (fits()) s.pop_back();
+    return s;
+  }
+  std::string dtype() const override { return !fits() ? parts_->dtype() : parts_->dtype() == "float32" ? "complex64" : "complex128"; }
+  std::vector<std::uint8_t> read(const std::vector<std::int64_t>& start, const std::vector<std::int64_t>& stop) const override {
+    if (!fits()) return parts_->read(start, stop);
+    auto a = start, b = stop;
+    a.push_back(0);
+    b.push_back(2);
+    return parts_->read(a, b);
+  }
+  bool in_memory() const override { return parts_->in_memory(); }
+
+ private:
+  bool fits() const {
+    std::call_once(checked_, [&] {
+      const auto s = parts_->shape();
+      const auto d = parts_->dtype();
+      fits_ = s.size() >= 2 && s.back() == 2 && (d == "float32" || d == "float64");
+    });
+    return fits_;
+  }
+  std::shared_ptr<const ArraySource> parts_;
+  mutable std::once_flag checked_;
+  mutable bool fits_ = false;
+};
+
+// STORED MEASUREMENTS' VALUES, MEMBER-MAJOR: the store's [rows x members x components] read as [members] (one row, one component), [members x rows]
+// (one component) or [members x rows x components]: a region of the view is the transposed region of the array.
+class MemberMajor final : public ArraySource {
+ public:
+  explicit MemberMajor(std::shared_ptr<const ArraySource> stored) : stored_(std::move(stored)) {}
+  std::vector<std::int64_t> shape() const override {
+    const auto s = three();
+    if (s[0] == 1 && s[2] == 1) return {s[1]};
+    if (s[2] == 1) return {s[1], s[0]};
+    return {s[1], s[0], s[2]};
+  }
+  std::string dtype() const override { return stored_->dtype(); }
+  std::vector<std::uint8_t> read(const std::vector<std::int64_t>& start, const std::vector<std::int64_t>& stop) const override {
+    const auto s = three();
+    const auto view = shape();
+    if (start.size() != view.size() || stop.size() != view.size()) throw Error(code::invalid_argument, "a region names a start and a stop on each of the array's " + std::to_string(view.size()) + " axes");
+    std::vector<std::int64_t> a{0, start[0], 0}, b{s[0], stop[0], s[2]};
+    if (view.size() >= 2) { a[0] = start[1]; b[0] = stop[1]; }
+    if (view.size() == 3) { a[2] = start[2]; b[2] = stop[2]; }
+    const auto bytes = stored_->read(a, b);   // [rows' x members' x components']
+    const std::int64_t r = b[0] - a[0], m = b[1] - a[1];
+    if (r <= 1) return bytes;                // one row: member-major already
+    const std::size_t block = bytes.size() / static_cast<std::size_t>(std::max<std::int64_t>(r * m, 1));   // a value's components
+    std::vector<std::uint8_t> out(bytes.size());
+    for (std::int64_t i = 0; i < r; ++i)
+      for (std::int64_t j = 0; j < m; ++j) std::memcpy(out.data() + static_cast<std::size_t>(j * r + i) * block, bytes.data() + static_cast<std::size_t>(i * m + j) * block, block);
+    return out;
+  }
+  bool in_memory() const override { return false; }
+
+ private:
+  std::vector<std::int64_t> three() const {
+    const auto s = stored_->shape();
+    if (s.size() != 3) throw Error(code::invalid_argument, "a measurement's array is [rows x members x components], this one has " + std::to_string(s.size()) + " axes");
+    return s;
+  }
+  std::shared_ptr<const ArraySource> stored_;
+};
+
+// THE MEMBERS of stored measurements: 0 .. count - 1 (int64), the count the stored array's member axis (its header, no value read)
+class MemberNumbers final : public ArraySource {
+ public:
+  explicit MemberNumbers(std::shared_ptr<const ArraySource> values) : values_(std::move(values)) {}
+  std::vector<std::int64_t> shape() const override { return {values_->shape()[0]}; }
+  std::string dtype() const override { return "int64"; }
+  std::vector<std::uint8_t> read(const std::vector<std::int64_t>& start, const std::vector<std::int64_t>& stop) const override {
+    if (start.size() != 1 || stop.size() != 1 || start[0] < 0 || stop[0] > shape()[0] || start[0] > stop[0]) throw Error(code::invalid_argument, "a region of the members outside their count");
+    std::vector<std::uint8_t> out(static_cast<std::size_t>(stop[0] - start[0]) * sizeof(std::int64_t));
+    for (std::int64_t k = start[0]; k < stop[0]; ++k) std::memcpy(out.data() + static_cast<std::size_t>(k - start[0]) * sizeof(std::int64_t), &k, sizeof(std::int64_t));
+    return out;
+  }
+  bool in_memory() const override { return false; }
+
+ private:
+  std::shared_ptr<const ArraySource> values_;
+};
+
 }  // namespace
 
 std::shared_ptr<const ArraySource> memory_source(std::shared_ptr<const void> owner, const void* data, std::string dtype, std::vector<std::int64_t> shape) {
@@ -346,6 +450,40 @@ std::string Field::array_key(const std::string& name) const {
   return name == "values" && row().value("layout", std::string()) == "dense" && row().contains("path") && row()["path"].is_string() ? row()["path"].get<std::string>() : std::string();
 }
 std::vector<std::string> Field::stored_array_names() const { return array_key("values").empty() ? std::vector<std::string>{} : std::vector<std::string>{"values"}; }
+std::string Operator::array_key(const std::string& name) const {
+  const std::string layout = row().value("layout", std::string());
+  if (!row().contains("path") || !row()["path"].is_string()) return {};
+  const std::string path = row()["path"].get<std::string>();
+  if (layout == "dense") return name == "values" ? path : std::string();
+  if (layout == "csr" || layout == "csc") return name == "data" || name == "indices" || name == "indptr" ? path + "/" + name : std::string();
+  return {};
+}
+std::vector<std::string> Operator::stored_array_names() const {
+  const std::string layout = row().value("layout", std::string());
+  if (!row().contains("path") || !row()["path"].is_string()) return {};
+  if (layout == "dense") return {"values"};
+  if (layout == "csr" || layout == "csc") return {"data", "indices", "indptr"};
+  return {};
+}
+std::string Measurements::array_key(const std::string& name) const {
+  return name == "values" && row().contains("array_path") && row()["array_path"].is_string() ? row()["array_path"].get<std::string>() : std::string();
+}
+std::vector<std::string> Measurements::stored_array_names() const { return array_key("values").empty() ? std::vector<std::string>{} : std::vector<std::string>{"members", "values"}; }
+std::shared_ptr<const ArraySource> Measurements::array(const std::string& name) const {
+  if (const auto it = sources_.find(name); it != sources_.end()) return it->second;
+  if (!stored() || (name != "values" && name != "members")) return Node::array(name);
+  auto values = std::make_shared<const MemberMajor>(Node::array("values"));   // the store source, opened lazily
+  sources_["values"] = values;
+  sources_["members"] = std::make_shared<const MemberNumbers>(values);
+  return sources_.at(name);
+}
+std::shared_ptr<const ArraySource> Field::array(const std::string& name) const {
+  if (const auto it = sources_.find(name); it != sources_.end()) return it->second;
+  auto src = Node::array(name);
+  if (stored() && name == "values" && row().value("value_type", std::string()) == "complex") src = sources_[name] = std::make_shared<const ComplexView>(src);
+  return src;
+}
+
 std::string Selection::array_key(const std::string& name) const {
   return name == "values" && row().contains("array_path") && row()["array_path"].is_string() ? row()["array_path"].get<std::string>() : std::string();
 }
@@ -537,21 +675,23 @@ std::shared_ptr<Selection> Selection::made(Json row, std::shared_ptr<Subject> su
 }
 
 void Subject::adopt(const std::shared_ptr<Selection>& made) const {
-  if (!made || made->holder().get() != this) throw Error(code::invalid_argument, "adopt: the selection is not one of " + name() + "'s");
+  if (!made || (made->holder() && made->holder()->id() != id())) throw Error(code::invalid_argument, "adopt: the selection is not one of " + name() + "'s");
   if (made->stored()) throw Error(code::invalid_argument, "adopt: selection " + made->id() + " is stored already");
   if (auto held = live(impl_->selections, made->id()); held && held != made) throw Error(code::ambiguous, "adopt: another instance of selection " + made->id() + " is held");
   const auto stored = detail::make_selection(impl_->rec(), made->id(), std::const_pointer_cast<Subject>(shared_from_this()));
   if (!stored) throw Error(code::not_found, "adopt: " + name() + " holds no selection " + made->id() + " (store it first)");
   made->row_ = stored->row();
   made->factors_ = stored->factors_;
+  made->subject_ = std::const_pointer_cast<Subject>(shared_from_this());
   made->stored_ = true;
+  made->sources_.clear();
   impl_->selections[made->id()] = made;
 }
 
 void Subject::adopt(const std::shared_ptr<Manifold>& made) const {
   if (!made) throw Error(code::invalid_argument, "adopt: no manifold");
   if (made->stored()) throw Error(code::invalid_argument, "adopt: manifold " + made->id() + " is stored already");
-  if (made->holder() && made->holder().get() != this) throw Error(code::invalid_argument, "adopt: manifold " + made->name() + " lies in " + made->holder()->name());
+  if (made->holder() && made->holder()->id() != id()) throw Error(code::invalid_argument, "adopt: manifold " + made->name() + " lies in " + made->holder()->name());
   if (auto held = live(impl_->manifolds, made->id()); held && held != made) throw Error(code::ambiguous, "adopt: another instance of manifold " + made->id() + " is held");
   const auto stored = detail::make_manifold(impl_->rec(), made->id(), std::const_pointer_cast<Subject>(shared_from_this()));
   if (!stored) throw Error(code::not_found, "adopt: " + name() + " holds no manifold " + made->id() + " (store it first)");
@@ -566,7 +706,7 @@ void Subject::adopt(const std::shared_ptr<Manifold>& made) const {
 void Subject::adopt(const std::shared_ptr<Field>& made) const {
   if (!made) throw Error(code::invalid_argument, "adopt: no field");
   if (made->stored()) throw Error(code::invalid_argument, "adopt: field " + made->id() + " is stored already");
-  if (made->holder() && made->holder().get() != this) throw Error(code::invalid_argument, "adopt: field " + made->name() + " lies in " + made->holder()->name());
+  if (made->holder() && made->holder()->id() != id()) throw Error(code::invalid_argument, "adopt: field " + made->name() + " lies in " + made->holder()->name());
   if (auto held = live(impl_->fields, made->id()); held && held != made) throw Error(code::ambiguous, "adopt: another instance of field " + made->id() + " is held");
   const auto r = impl_->rec().fields().read(made->id());
   if (!r) throw Error(code::not_found, "adopt: " + name() + " holds no field " + made->id() + " (store it first)");
@@ -627,6 +767,11 @@ std::optional<std::string> Manifold::kind() const {
 }
 
 std::optional<Json> Manifold::own_property(const std::string& name) const {
+  if (name == "rate") {   // a time line's samples per second
+    const Json& d = own_.value("dimensions", Json());
+    const bool time = d.is_array() && d.size() == 1 && d[0].value("name", Json()) == "time" && d[0]["spacing"].is_number() && d[0]["spacing"].get<double>() > 0;
+    return time ? Json(1.0 / d[0]["spacing"].get<double>()) : Json();
+  }
   if (name == "factors_" || name == "arrays_" || !own_.contains(name)) return std::nullopt;
   return own_[name];
 }
@@ -747,7 +892,10 @@ std::shared_ptr<Field> Field::made(std::shared_ptr<Manifold> on, std::shared_ptr
   const Json n = on->row().value("n_vertices", Json());
   if (n.is_number_integer() && shape[0] != n.get<std::int64_t>())
     throw Error(code::invalid_argument, "'" + on->name() + "' has " + std::to_string(n.get<std::int64_t>()) + " points; the values have " + std::to_string(shape[0]));
-  Json row{{"id", uuid7()}, {"name", name}, {"kind", "made"}, {"cell", "0"}, {"value_type", value_type}, {"n_components", components}, {"unit", unit.empty() ? Json() : Json(unit)},
+  const std::string dt = values->dtype();
+  const bool complex_values = dt == "complex64" || dt == "complex128";
+  if (complex_values && value_type != "scalar" && value_type != "complex") throw Error(code::invalid_argument, "complex values are a scalar (complex) field, not " + value_type);
+  Json row{{"id", uuid7()}, {"name", name}, {"kind", "made"}, {"cell", "0"}, {"value_type", complex_values ? std::string("complex") : value_type}, {"n_components", components}, {"unit", unit.empty() ? Json() : Json(unit)},
            {"data_type", values->dtype()}, {"layout", "dense"}, {"manifold_id", on->id()}, {"subject_id", on->holder() ? Json(on->holder()->id()) : Json()}};
   auto f = std::make_shared<Field>(std::move(row), on->holder());
   f->on_ = std::move(on);
@@ -855,6 +1003,462 @@ std::vector<std::shared_ptr<Selection>> factor(const std::shared_ptr<Selection>&
   auto m = made->made_by();
   if (!m) throw Error(code::invalid_argument, made->name() + " was not made by a product: it has no factors");
   return m->of;
+}
+
+// ── the other made classes (2026-12-12) ─────────────────────────────────────────────────────────────────────────────
+
+namespace {
+
+// a small integer array's values as int64 (a made selection's cells or codes, a CSR index): read once to check them
+std::vector<std::int64_t> integers(const ArraySource& a, const std::string& what) {
+  const std::string dt = a.dtype();
+  const auto bytes = a.read();
+  const std::size_t n = static_cast<std::size_t>(a.size());
+  std::vector<std::int64_t> out(n);
+  if (dt == "int64") { if (n) std::memcpy(out.data(), bytes.data(), n * 8); }
+  else if (dt == "int32") for (std::size_t k = 0; k < n; ++k) { std::int32_t v; std::memcpy(&v, bytes.data() + 4 * k, 4); out[k] = v; }
+  else throw Error(code::invalid_argument, what + " are int32 or int64, not " + dt);
+  return out;
+}
+bool is_real(const std::string& dt) { return dt == "float32" || dt == "float64"; }
+bool is_complex(const std::string& dt) { return dt == "complex64" || dt == "complex128"; }
+
+// the count of a manifold's cells of a cell key ("0", "1", "2", or ranks joined by '+'); nothing when a count is not recorded
+std::optional<std::int64_t> cells_of(const Manifold& m, const std::string& key) {
+  std::int64_t n = 0;
+  std::size_t at = 0;
+  while (at <= key.size()) {
+    const std::size_t plus = key.find('+', at);
+    const std::string part = key.substr(at, plus == std::string::npos ? std::string::npos : plus - at);
+    if (part.size() != 1 || part[0] < '0' || part[0] > '3') throw Error(code::invalid_argument, "a cell key is a rank 0 to 3, or ranks joined by '+' (got '" + key + "')");
+    const auto c = m.cells(part[0] - '0');
+    if (!c) return std::nullopt;
+    n += *c;
+    if (plus == std::string::npos) break;
+    at = plus + 1;
+  }
+  return n;
+}
+
+std::shared_ptr<Subject> holder_of(const std::shared_ptr<Manifold>& a, const std::shared_ptr<Manifold>& b) {
+  if (a->holder() && b->holder() && a->holder() != b->holder())
+    throw Error(code::invalid_argument, "an operator's manifolds lie in one subject: " + a->name() + " is in " + a->holder()->name() + ", " + b->name() + " in " + b->holder()->name());
+  return a->holder() ? a->holder() : b->holder();
+}
+
+Json subject_id(const std::shared_ptr<Subject>& s) { return s ? Json(s->id()) : Json(); }
+
+}  // namespace
+
+// ── Manifold::points ──
+std::shared_ptr<Manifold> Manifold::points(std::shared_ptr<const ArraySource> positions, const std::string& name) {
+  if (!positions) throw Error(code::invalid_argument, "points are made from their positions");
+  const auto ps = positions->shape();
+  if (ps.empty() || ps[0] < 1 || (ps.size() == 2 && ps[1] != 3) || ps.size() > 2) throw Error(code::invalid_argument, "points' positions are [n x 3] (in space) or [n] (one coordinate each)");
+  if (!is_real(positions->dtype())) throw Error(code::invalid_argument, "points' positions are float32 or float64");
+  for (const double x : as_vector<double>(*positions, "positions"))
+    if (!std::isfinite(x)) throw Error(code::invalid_argument, "points' positions are finite");
+  Json row{{"id", uuid7()}, {"name", name}, {"type", "points"}, {"n_vertices", ps[0]}, {"is_primary", 0}};
+  Json own{{"kind", "points"}, {"topology_kind", "none"}, {"rank", 0}, {"n_components", Json()}, {"closed", Json()}, {"orientable", Json()}, {"winding", Json()},
+           {"form", "stored"}, {"coordinate_system", Json()}, {"origin", Json()}, {"spacing", Json()}, {"unit", Json()}, {"measure", Json()}, {"bounding_box", Json()},
+           {"dimensions", Json()}, {"factors_", Json::array()}};
+  auto m = std::make_shared<Manifold>(std::move(row), std::move(own), nullptr);
+  m->sources_["positions"] = std::move(positions);
+  m->stored_ = false;
+  return m;
+}
+
+// ── Field: a recording's time line and channels ──
+std::shared_ptr<Manifold> Field::time_line() const {
+  const Related r = relation("manifold");
+  const auto* on = std::get_if<std::shared_ptr<Manifold>>(&r);
+  if (!on || !*on) return nullptr;
+  const auto by = (*on)->made_by();
+  for (const auto& f : by ? by->of : std::vector<std::shared_ptr<Manifold>>{*on})
+    if (f->property("rate").is_number()) return f;
+  return nullptr;
+}
+std::shared_ptr<Manifold> Field::channels() const {
+  const auto time = time_line();
+  if (!time) return nullptr;
+  const Related r = relation("manifold");
+  const auto on = std::get<std::shared_ptr<Manifold>>(r);
+  const auto by = on->made_by();
+  if (!by) return nullptr;   // on time alone
+  std::vector<std::shared_ptr<Manifold>> rest;
+  for (const auto& f : by->of) if (f != time) rest.push_back(f);
+  return rest.size() == 1 ? rest.front() : product(rest);
+}
+std::optional<Json> Field::own_property(const std::string& name) const {
+  if (name != "rate" && name != "n_samples" && name != "n_channels") return std::nullopt;
+  const auto time = time_line();
+  if (!time) return Json();
+  if (name == "rate") return time->property("rate");
+  if (name == "n_samples") return time->property("n_vertices");
+  const auto ch = channels();
+  return ch ? ch->property("n_vertices") : Json(1);
+}
+
+// ── Selection: made from its manifold and its one array ──
+std::shared_ptr<Selection> Selection::cells(std::shared_ptr<Manifold> on, std::shared_ptr<const ArraySource> cells, int rank, const std::string& name, const std::string& id) {
+  if (!on || !cells) throw Error(code::invalid_argument, "a selection of cells is made from its manifold and the cells");
+  if (rank < 0 || rank > 3) throw Error(code::invalid_argument, "a cell's rank is 0, 1, 2 or 3 (got " + std::to_string(rank) + ")");
+  if (cells->shape().size() != 1) throw Error(code::invalid_argument, "the cells picked are [k]");
+  const auto picks = integers(*cells, "the cells picked");
+  const auto n = on->cells(rank);
+  std::set<std::int64_t> seen;
+  for (const auto c : picks) {
+    if (c < 0 || (n && c >= *n)) throw Error(code::invalid_argument, "cell " + std::to_string(c) + " is not one of the " + (n ? std::to_string(*n) : std::string("")) + " cells of rank " + std::to_string(rank) + " of '" + on->name() + "'");
+    if (!seen.insert(c).second) throw Error(code::invalid_argument, "cell " + std::to_string(c) + " is picked twice");
+  }
+  const auto k = static_cast<std::int64_t>(picks.size());
+  Json row{{"id", id.empty() ? uuid7() : id}, {"name", name}, {"type", "indices"}, {"manifold_id", on->id()}, {"subject_id", subject_id(on->holder())},
+           {"cell", std::to_string(rank)}, {"n_elements", k}, {"n_members", k}};
+  auto s = std::make_shared<Selection>(std::move(row), Json::array(), on->holder());
+  s->on_ = std::move(on);
+  s->sources_["values"] = std::move(cells);
+  s->stored_ = false;
+  return s;
+}
+
+std::shared_ptr<Selection> Selection::labelling(std::shared_ptr<Manifold> on, std::shared_ptr<const ArraySource> codes, std::vector<std::string> names, int rank,
+                                                const std::string& name, const std::string& id) {
+  if (!on || !codes) throw Error(code::invalid_argument, "a labelling is made from its manifold and a code a cell");
+  if (rank < 0 || rank > 3) throw Error(code::invalid_argument, "a cell's rank is 0, 1, 2 or 3 (got " + std::to_string(rank) + ")");
+  const auto n = on->cells(rank);
+  if (codes->shape().size() != 1 || (n && codes->shape()[0] != *n))
+    throw Error(code::invalid_argument, "a labelling has a code for each of the " + (n ? std::to_string(*n) + " " : std::string()) + "cells of rank " + std::to_string(rank) + " of '" + on->name() + "'");
+  std::set<std::int64_t> distinct;
+  std::int64_t labelled = 0;
+  for (const auto c : integers(*codes, "a labelling's codes")) {
+    if (c < -1) throw Error(code::invalid_argument, "a labelling's code is 0 or more (-1: no label), not " + std::to_string(c));
+    if (c >= 0) { distinct.insert(c); ++labelled; }
+  }
+  if (!names.empty() && !distinct.empty() && *distinct.rbegin() >= static_cast<std::int64_t>(names.size()))
+    throw Error(code::invalid_argument, "the names name the codes 0 .. " + std::to_string(names.size() - 1) + "; code " + std::to_string(*distinct.rbegin()) + " has none");
+  Json row{{"id", id.empty() ? uuid7() : id}, {"name", name}, {"type", "partition"}, {"manifold_id", on->id()}, {"subject_id", subject_id(on->holder())},
+           {"cell", std::to_string(rank)}, {"n_elements", labelled}, {"n_members", static_cast<std::int64_t>(distinct.size())}};
+  auto s = std::make_shared<Selection>(std::move(row), Json::array(), on->holder());
+  s->on_ = std::move(on);
+  s->names_ = names.empty() ? Json() : Json(names);
+  s->sources_["values"] = std::move(codes);
+  s->stored_ = false;
+  return s;
+}
+
+std::shared_ptr<Selection> Selection::spans(std::shared_ptr<Manifold> on, std::shared_ptr<const ArraySource> spans, std::vector<std::string> names, const std::string& name,
+                                            const std::string& id) {
+  if (!on || !spans) throw Error(code::invalid_argument, "spans are made from their line and the spans");
+  if (on->kind() != std::optional<std::string>("line")) throw Error(code::invalid_argument, "spans lie on a line: '" + on->name() + "' is a " + on->kind().value_or("manifold made by a product"));
+  const auto sh = spans->shape();
+  if (sh.size() != 2 || (sh[1] != 2 && sh[1] != 3)) throw Error(code::invalid_argument, "spans are [k x 2] (start, stop) or [k x 3] (start, stop, code)");
+  if (!is_real(spans->dtype())) throw Error(code::invalid_argument, "spans are float32 or float64, in the line's unit");
+  const auto v = as_vector<double>(*spans, "spans");
+  for (std::int64_t k = 0; k < sh[0]; ++k) {
+    const double a = v[static_cast<std::size_t>(k * sh[1])], b = v[static_cast<std::size_t>(k * sh[1] + 1)];
+    if (!std::isfinite(a) || !std::isfinite(b) || b < a) throw Error(code::invalid_argument, "span " + std::to_string(k) + " stops before it starts (or is not finite)");
+  }
+  Json row{{"id", id.empty() ? uuid7() : id}, {"name", name}, {"type", "spans"}, {"manifold_id", on->id()}, {"subject_id", subject_id(on->holder())}, {"cell", "0"},
+           {"n_members", sh[0]}, {"unit", on->property("unit")}};
+  auto s = std::make_shared<Selection>(std::move(row), Json::array(), on->holder());
+  s->on_ = std::move(on);
+  s->names_ = names.empty() ? Json() : Json(names);
+  s->sources_["values"] = std::move(spans);
+  s->stored_ = false;
+  return s;
+}
+
+Related Selection::relation(const std::string& name) const {
+  if (on_ && name == "manifold") return on_;
+  return Node::relation(name);
+}
+std::optional<Json> Selection::own_property(const std::string& name) const {
+  if (name == "names") return names_;
+  return std::nullopt;
+}
+std::shared_ptr<const ArraySource> Selection::array(const std::string& name) const {
+  if (const auto it = sources_.find(name); it != sources_.end()) return it->second;
+  if (!stored() || !subject_ || name != "values" || row().value("type", std::string()) != "spans" || !array_key(name).empty()) return Node::array(name);
+  Subject::Impl& i = subject_->impl();
+  const auto rows = i.store ? io::selection::spans_of(*i.db, *i.store, id()) : io::selection::spans_of(*i.db, id());
+  std::vector<double> v;
+  for (const auto& r : rows) {
+    v.push_back(r.start);
+    v.push_back(r.stop);
+    v.push_back(r.code ? static_cast<double>(*r.code) : -1.0);
+  }
+  const auto k = static_cast<std::int64_t>(rows.size());
+  return sources_[name] = memory_source(std::move(v), {k, 3});
+}
+
+std::shared_ptr<Measurements> Selection::measurements(const std::string& measure, const std::shared_ptr<Field>& field) const {
+  if (!stored() || !subject_) throw Error(code::not_found, "'" + this->name() + "' is not stored: it holds no stored measurements");
+  return subject_->measurements(subject_->selection(id()), measure, field);
+}
+
+// ── Operator: made from a matrix between two manifolds ──
+namespace {
+int components_of(const std::string& value_type) {
+  if (value_type == "scalar" || value_type == "complex") return 1;
+  if (value_type == "vector3") return 3;
+  throw Error(code::invalid_argument, "an operator's target value type is scalar, complex or vector3 (three rows a cell), not " + value_type);
+}
+void check_rows_cols(const Manifold& from, const Manifold& to, const std::string& from_cell, const std::string& to_cell, int components, std::int64_t rows, std::int64_t cols) {
+  const auto nt = cells_of(to, to_cell), nf = cells_of(from, from_cell);
+  if ((nt && rows != *nt * components) || (nf && cols != *nf))
+    throw Error(code::invalid_argument, "an operator from '" + from.name() + "' to '" + to.name() + "' is [" + (nt ? std::to_string(*nt * components) : std::string("?")) + " x " +
+                                            (nf ? std::to_string(*nf) : std::string("?")) + "] (target cells" + (components > 1 ? " x 3" : "") + " x source cells), not [" +
+                                            std::to_string(rows) + " x " + std::to_string(cols) + "]");
+}
+}  // namespace
+
+std::shared_ptr<Operator> Operator::made(std::shared_ptr<Manifold> from, std::shared_ptr<Manifold> to, std::shared_ptr<const ArraySource> values, const std::string& name,
+                                         const std::string& from_cell, const std::string& to_cell, const std::string& to_value_type) {
+  if (!from || !to || !values) throw Error(code::invalid_argument, "an operator is made from its two manifolds and its matrix");
+  const auto sh = values->shape();
+  if (sh.size() != 2) throw Error(code::invalid_argument, "a dense operator's values are [target rows x source columns]");
+  const std::string dt = values->dtype();
+  if (!is_real(dt) && !is_complex(dt)) throw Error(code::invalid_argument, "a dense operator's values are float32, float64, complex64 or complex128, not " + dt);
+  check_rows_cols(*from, *to, from_cell, to_cell, components_of(to_value_type), sh[0], sh[1]);
+  const bool cx = is_complex(dt);
+  Json row{{"id", uuid7()}, {"name", name}, {"kind", "made"}, {"layout", "dense"}, {"n_rows", sh[0]}, {"n_cols", sh[1]}, {"data_type", dt}, {"from_cell", from_cell}, {"to_cell", to_cell},
+           {"from_value_type", cx ? "complex" : "scalar"}, {"to_value_type", cx && to_value_type == "scalar" ? std::string("complex") : to_value_type},
+           {"from_manifold_id", from->id()}, {"to_manifold_id", to->id()}, {"subject_id", subject_id(holder_of(from, to))}};
+  return assemble(std::move(row), from, to, {{"values", std::move(values)}});
+}
+
+std::shared_ptr<Operator> Operator::csr(std::shared_ptr<Manifold> from, std::shared_ptr<Manifold> to, std::shared_ptr<const ArraySource> data, std::shared_ptr<const ArraySource> indices,
+                                        std::shared_ptr<const ArraySource> indptr, const std::string& name, const std::string& from_cell, const std::string& to_cell,
+                                        const std::string& to_value_type) {
+  if (!from || !to || !data || !indices || !indptr) throw Error(code::invalid_argument, "a CSR operator is made from its two manifolds, data, indices and indptr");
+  if (!is_real(data->dtype())) throw Error(code::invalid_argument, "a CSR operator's data are float32 or float64");
+  const auto ptr = integers(*indptr, "a CSR operator's indptr"), idx = integers(*indices, "a CSR operator's indices");
+  const auto nnz = data->size();
+  if (ptr.empty() || ptr.front() != 0 || ptr.back() != nnz || static_cast<std::int64_t>(idx.size()) != nnz)
+    throw Error(code::invalid_argument, "a CSR operator's indptr starts at 0 and ends at its " + std::to_string(nnz) + " values, one index each");
+  for (std::size_t k = 1; k < ptr.size(); ++k) if (ptr[k] < ptr[k - 1]) throw Error(code::invalid_argument, "a CSR operator's indptr does not decrease");
+  const auto cols = cells_of(*from, from_cell);
+  if (!cols) throw Error(code::invalid_argument, "'" + from->name() + "' does not record its count of cells '" + from_cell + "': a CSR operator needs it");
+  for (const auto j : idx) if (j < 0 || j >= *cols) throw Error(code::invalid_argument, "a CSR operator's column " + std::to_string(j) + " is not one of the " + std::to_string(*cols));
+  const auto rows = static_cast<std::int64_t>(ptr.size()) - 1;
+  check_rows_cols(*from, *to, from_cell, to_cell, components_of(to_value_type), rows, *cols);
+  Json row{{"id", uuid7()}, {"name", name}, {"kind", "made"}, {"layout", "csr"}, {"n_rows", rows}, {"n_cols", *cols}, {"nnz", nnz}, {"data_type", data->dtype()},
+           {"from_cell", from_cell}, {"to_cell", to_cell}, {"from_value_type", "scalar"}, {"to_value_type", to_value_type}, {"from_manifold_id", from->id()},
+           {"to_manifold_id", to->id()}, {"subject_id", subject_id(holder_of(from, to))}};
+  return assemble(std::move(row), from, to, {{"data", std::move(data)}, {"indices", std::move(indices)}, {"indptr", std::move(indptr)}});
+}
+
+std::shared_ptr<Operator> Operator::assemble(Json row, std::shared_ptr<Manifold> from, std::shared_ptr<Manifold> to,
+                                             std::map<std::string, std::shared_ptr<const ArraySource>> sources) {
+  auto op = std::make_shared<Operator>(std::move(row), holder_of(from, to));
+  op->from_ = std::move(from);
+  op->to_ = std::move(to);
+  op->sources_ = std::move(sources);
+  op->stored_ = false;
+  return op;
+}
+
+Related Operator::relation(const std::string& name) const {
+  if (name == "from_manifold" && from_) return from_;
+  if (name == "to_manifold" && to_) return to_;
+  return Node::relation(name);
+}
+
+// ── Measurements ──
+std::string Measurements::key(const std::string& selection_id, const std::string& measure, const std::string& field_id) {
+  return selection_id + "/" + measure + (field_id.empty() ? std::string() : "/" + field_id);
+}
+
+std::shared_ptr<Measurements> Measurements::made(std::shared_ptr<Selection> of, const std::string& measure, std::shared_ptr<const ArraySource> members,
+                                                 std::shared_ptr<const ArraySource> values, const std::string& unit, std::shared_ptr<Field> field, const std::string& merge) {
+  if (!of || !members || !values) throw Error(code::invalid_argument, "measurements are made from their selection, members and values");
+  if (measure.empty()) throw Error(code::invalid_argument, "measurements name their measure");
+  if (!merge.empty() && merge != "sum" && merge != "max" && merge != "min" && merge != "mean" && merge != "none")
+    throw Error(code::invalid_argument, "a measure's merge rule is sum, max, min, mean or none, not " + merge);
+  if (members->shape().size() != 1) throw Error(code::invalid_argument, "the members measured are [k]");
+  const auto m = integers(*members, "the members measured");
+  const auto vs = values->shape();
+  if (vs.empty() || vs.size() > 3 || vs[0] != static_cast<std::int64_t>(m.size()))
+    throw Error(code::invalid_argument, "measurements '" + measure + "': one row of values a member (" + std::to_string(m.size()) + "), [k], [k x n] or [k x n x c]");
+  if (!is_real(values->dtype())) throw Error(code::invalid_argument, "measurements' values are float32 or float64");
+  const Json count = of->property("n_members");
+  std::set<std::int64_t> seen;
+  for (const auto k : m) {
+    if (k < 0 || (count.is_number_integer() && k >= count.get<std::int64_t>()))
+      throw Error(code::invalid_argument, "member " + std::to_string(k) + " is not one of the " + (count.is_number_integer() ? std::to_string(count.get<std::int64_t>()) + " " : std::string()) + "members of '" + of->name() + "'");
+    if (!seen.insert(k).second) throw Error(code::invalid_argument, "member " + std::to_string(k) + " is measured twice");
+  }
+  if (field && of->holder() && field->holder() && field->holder() != of->holder()) throw Error(code::invalid_argument, "the field measured lies in another subject than the selection");
+  Json row{{"id", key(of->id(), measure, field ? field->id() : std::string())}, {"selection_id", of->id()}, {"measure", measure}, {"of_field_id", field ? Json(field->id()) : Json()},
+           {"unit", unit.empty() ? Json() : Json(unit)}, {"subject_id", subject_id(of->holder())}};
+  auto x = std::make_shared<Measurements>(std::move(row), of->holder());
+  x->of_ = std::move(of);
+  x->field_ = std::move(field);
+  x->merge_ = merge;
+  x->sources_["members"] = std::move(members);
+  x->sources_["values"] = std::move(values);
+  x->stored_ = false;
+  return x;
+}
+
+Related Measurements::relation(const std::string& name) const {
+  if (name == "selection" && of_) return of_;
+  if (name == "of_field" && field_) return field_;
+  return Node::relation(name);
+}
+
+std::optional<Json> Measurements::own_property(const std::string& name) const {
+  if (name == "id") return Json(id());
+  if (name == "merge") return merge_.empty() ? Json() : Json(merge_);
+  if (name == "n_members") {
+    if (const auto it = sources_.find("members"); it != sources_.end() && it->second->in_memory()) return Json(it->second->shape()[0]);
+    return Json();   // a stored one's count is its array's: read through array("members")
+  }
+  return std::nullopt;
+}
+
+std::shared_ptr<Measurements> Subject::measurements(const std::shared_ptr<Selection>& selection, const std::string& measure, const std::shared_ptr<Field>& field) const {
+  if (!selection || !selection->holder() || selection->holder()->id() != id()) throw Error(code::invalid_argument, "measurements: the selection is not one of " + name() + "'s");
+  const std::string k = Measurements::key(selection->id(), measure, field ? field->id() : std::string());
+  if (auto held = live(impl_->measurements, k)) return held;
+  std::optional<records::SelectionMeasurementRow> found;
+  for (const auto& r : impl_->rec().selections().measurements(selection->id(), false)) {
+    if (r.measure != measure || r.of_field_id != (field ? std::optional<std::string>(field->id()) : std::nullopt) || r.of_statistic_id || r.within_selection_id) continue;
+    if (found) throw Error(code::ambiguous, name() + ": '" + selection->name() + "' holds several measurements '" + measure + "' (on several manifolds' rows): read them through `read selection`");
+    found = r;
+  }
+  if (!found) throw Error(code::not_found, name() + ": '" + selection->name() + "' holds no measurements '" + measure + "'" + (field ? " of " + field->name() : std::string()));
+  const auto opt = [](const auto& v) { return v ? Json(*v) : Json(); };
+  Json row{{"id", k}, {"selection_id", found->selection_id}, {"code", opt(found->code)}, {"of_field_id", opt(found->of_field_id)}, {"measure", found->measure},
+           {"value", opt(found->value)}, {"weight", opt(found->weight)}, {"within_selection_id", opt(found->within_selection_id)}, {"within_code", opt(found->within_code)},
+           {"unit", opt(found->unit)}, {"computed_utc", opt(found->computed_utc)}, {"computed_by", opt(found->computed_by)}, {"array_path", opt(found->array_path)},
+           {"component", opt(found->component)}, {"of_statistic_id", opt(found->of_statistic_id)}, {"of_index", opt(found->of_index)},
+           {"producer_json", found->producer_json}, {"rows_manifold_id", opt(found->rows_manifold_id)}};
+  row["subject_id"] = id();
+  auto x = std::make_shared<Measurements>(std::move(row), std::const_pointer_cast<Subject>(shared_from_this()));
+  impl_->measurements[k] = x;
+  return x;
+}
+
+// ── adopting made operators and measurements ──
+void Subject::adopt(const std::shared_ptr<Operator>& made) const {
+  if (!made) throw Error(code::invalid_argument, "adopt: no operator");
+  if (made->stored()) throw Error(code::invalid_argument, "adopt: operator " + made->id() + " is stored already");
+  if (made->holder() && made->holder()->id() != id()) throw Error(code::invalid_argument, "adopt: operator " + made->name() + " lies in " + made->holder()->name());
+  if (auto held = live(impl_->operators, made->id()); held && held != made) throw Error(code::ambiguous, "adopt: another instance of operator " + made->id() + " is held");
+  const auto r = impl_->rec().operators().read(made->id());
+  if (!r) throw Error(code::not_found, "adopt: " + name() + " holds no operator " + made->id() + " (store it first)");
+  made->row_ = r->to_json();
+  made->subject_ = std::const_pointer_cast<Subject>(shared_from_this());
+  made->stored_ = true;
+  made->sources_.clear();
+  impl_->operators[made->id()] = made;
+}
+
+void Subject::adopt(const std::shared_ptr<Measurements>& made) const {
+  if (!made) throw Error(code::invalid_argument, "adopt: no measurements");
+  if (made->stored()) throw Error(code::invalid_argument, "adopt: measurements " + made->id() + " are stored already");
+  if (made->holder() && made->holder()->id() != id()) throw Error(code::invalid_argument, "adopt: measurements " + made->id() + " lie in " + made->holder()->name());
+  if (auto held = live(impl_->measurements, made->id()); held && held != made) throw Error(code::ambiguous, "adopt: another instance of measurements " + made->id() + " is held");
+  const Related sr = made->relation("selection");
+  const auto sel = std::get_if<std::shared_ptr<Selection>>(&sr);
+  if (!sel || !*sel || !(*sel)->stored()) throw Error(code::not_found, "adopt: the measurements' selection is not stored (store it first)");
+  const Related fr = made->relation("of_field");
+  const auto* field = std::get_if<std::shared_ptr<Field>>(&fr);
+  impl_->measurements.erase(made->id());
+  const auto stored = measurements(*sel, made->property("measure").get<std::string>(), field ? *field : nullptr);   // the stored row, read
+  impl_->measurements.erase(made->id());
+  made->row_ = stored->row();
+  made->subject_ = std::const_pointer_cast<Subject>(shared_from_this());
+  made->stored_ = true;
+  made->sources_.clear();
+  impl_->measurements[made->id()] = made;
+}
+
+// ── the stored eigenmodes ──
+Eigenmodes::Eigenmodes(std::string stem, std::shared_ptr<Operator> eigenvectors, std::shared_ptr<Manifold> of)
+    : stem_(std::move(stem)), eigenvectors_(std::move(eigenvectors)), of_(std::move(of)) {}
+
+namespace {
+template <class T>
+std::shared_ptr<T> related(const Node& n, const std::string& relation, const std::string& what) {
+  const Related r = n.relation(relation);
+  const auto* p = std::get_if<std::shared_ptr<T>>(&r);
+  if (!p || !*p) throw Error(code::not_found, n.name() + ": its " + what + " is not stored");
+  return *p;
+}
+}  // namespace
+
+std::shared_ptr<Manifold> Eigenmodes::line() const { return related<Manifold>(*eigenvectors_, "from_manifold", "eigenvalue line"); }
+std::shared_ptr<Manifold> Eigenmodes::triangulation() const { return related<Manifold>(*eigenvectors_, "to_manifold", "intrinsic triangulation"); }
+std::shared_ptr<Manifold> Eigenmodes::surface() const { return related<Manifold>(*triangulation(), "derived_from", "surface it was made from"); }
+std::shared_ptr<Field> Eigenmodes::eigenvalues() const { return eigenvectors_->holder()->field(stem_ + "_eigenvalues"); }
+std::shared_ptr<Selection> Eigenmodes::kinds() const { return eigenvectors_->holder()->selection(stem_ + "_kinds"); }
+
+Json Eigenmodes::properties() const {
+  const auto tri = triangulation();
+  const Json producer = eigenvectors_->property("producer");
+  Json parameters = Json::object(), options = Json::object();
+  if (producer.is_object()) {
+    const Json cached = producer.contains("cache") && producer["cache"].is_object() ? producer["cache"].value("params", Json::object()) : Json::object();
+    parameters = cached.is_object() && cached.contains("parameters") ? cached["parameters"] : producer.value("parameters", Json::object());
+    if (producer.contains("solve") && producer["solve"].is_object()) options = producer["solve"].value("options", Json::object());
+  }
+  return Json{{"stem", stem_}, {"modes", eigenvectors_->property("n_cols")}, {"n_vertices", tri->property("n_vertices")}, {"n_edges", tri->property("n_edges")},
+              {"n_faces", tri->property("n_faces")}, {"parameters", parameters}, {"options", options},
+              {"eigenvectors", eigenvectors_->id()}};
+}
+
+double Eigenmodes::largest_eigenvalue() const {
+  const auto mu = line()->array("positions");   // mu ascending: its two ends, two values read
+  const auto n = mu->shape()[0];
+  const auto ends = [&](std::int64_t k) {
+    const auto b = mu->read({k}, {k + 1});
+    if (mu->dtype() == "float32") { float f; std::memcpy(&f, b.data(), 4); return static_cast<double>(f); }
+    double d;
+    std::memcpy(&d, b.data(), 8);
+    return d;
+  };
+  if (n == 0) return 0;
+  return std::pow(std::max(std::abs(ends(0)), std::abs(ends(n - 1))), 2);
+}
+
+std::shared_ptr<Operator> Eigenmodes::form(const std::string& which, const std::string& kinds, const std::string& normalisation) const {
+  if (kinds != "exact" && kinds != "coexact" && kinds != "all" && kinds != "exact_and_constant") throw Error(code::invalid_argument, "the mode kinds: exact, coexact, all or exact_and_constant, not " + kinds);
+  if (normalisation != "unit_mass" && normalisation != "as_stored") throw Error(code::invalid_argument, "the normalisation: unit_mass or as_stored, not " + normalisation);
+  const auto ln = line(), sf = surface();
+  const bool synthesis = which == "synthesis";
+  const auto& from = synthesis ? ln : sf;
+  const auto& to = synthesis ? sf : ln;
+  Json row{{"id", uuid7()}, {"name", stem_ + "_" + which}, {"kind", "mode_" + which}, {"layout", "analytic"}, {"method", "modes"},
+           {"params", Json{{"kinds", kinds}, {"normalisation", normalisation}, {"eigenvectors", eigenvectors_->id()}}}, {"from_cell", "0"}, {"to_cell", "0"},
+           {"from_value_type", "scalar"}, {"to_value_type", "scalar"}, {"from_manifold_id", from->id()}, {"to_manifold_id", to->id()},
+           {"subject_id", eigenvectors_->holder()->id()}};
+  auto op = Operator::assemble(std::move(row), from, to, {});
+  op->modes_ = shared_from_this();
+  return op;
+}
+std::shared_ptr<Operator> Eigenmodes::synthesis(const std::string& kinds, const std::string& normalisation) const { return form("synthesis", kinds, normalisation); }
+std::shared_ptr<Operator> Eigenmodes::analysis(const std::string& kinds, const std::string& normalisation) const { return form("analysis", kinds, normalisation); }
+
+std::shared_ptr<Eigenmodes> Manifold::eigenmodes() const {
+  if (!stored() || !subject_) throw Error(code::not_found, "'" + name() + "' is not stored: it has no stored eigenmodes");
+  auto self = std::const_pointer_cast<Manifold>(shared_from_this());
+  auto find = [&](const std::string& stem) -> std::shared_ptr<Operator> {
+    try {
+      return subject_->operator_(stem + "_eigenvectors");
+    } catch (const Error& e) {
+      if (e.code() != code::not_found) throw;
+      return nullptr;
+    }
+  };
+  for (const std::string stem : {"hodgeDirac__" + name(), "hodgeDirac__" + name() + "_glued"})   // its own solve, or (a cortex of two pieces) its glued surface's
+    if (auto op = find(stem)) return std::make_shared<Eigenmodes>(stem, op, self);
+  if (auto op = find("hodgeDirac")) {   // the plain stem: the primary surface's, taken when its triangulation is made from this surface
+    auto e = std::make_shared<Eigenmodes>("hodgeDirac", op, self);
+    if (e->surface()->id() == id()) return e;
+  }
+  throw Error(code::not_found, subject_->name() + ": no stored eigenmodes of '" + name() + "' (make them with `nxr-neuro run eigenmodes --surface " + name() + "`)");
 }
 
 }  // namespace nxr::io::classes
