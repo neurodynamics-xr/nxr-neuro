@@ -1757,7 +1757,7 @@
         },
         "result": {
           "type": "string",
-          "description": "\"applied\", or \"refused: \" and why (a refused operation changes nothing)"
+          "description": "\"applied\", or \"refused: \" and why (a refused operation changes nothing); \"proposed\" for a follower's own operation until its sequencer echoes it (nxr/session/replica.h)"
         },
         "note": {
           "type": "string",
@@ -2078,6 +2078,156 @@
         "redo",
         "display_layers",
         "active_display_layer"
+      ],
+      "additionalProperties": false
+    },
+    "replica_message": {
+      "type": "object",
+      "description": "one message of the replica protocol (docs/specs/2026-12-12-replica-protocol.md; nxr/session/replica.h): its structured part, beside its binary buffers (C order, little-endian). Kinds: propose (follower -> sequencer: an operation, not numbered), echo (sequencer -> every copy that joined: the operation numbered, applied or refused), array (one array's bytes in one buffer: an operation's elements once under their id, or a reply), read and region (a follower asks for an array's region, or a field's values at grid cells), hello and state (a copy joins or rejoins: the operations it missed and the state to check against), refused (a message that could not be taken, to its sender only)",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "propose",
+            "echo",
+            "array",
+            "read",
+            "region",
+            "hello",
+            "state",
+            "refused"
+          ],
+          "description": "what the message is"
+        },
+        "id": {
+          "type": "string",
+          "description": "the message's id (a UUIDv7 made by its sender); a proposal's id makes it idempotent: a proposal sent again is not applied again"
+        },
+        "copy": {
+          "type": "string",
+          "description": "the sending copy (its session's origin)"
+        },
+        "reply_to": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "array, state, refused: the id of the message answered"
+        },
+        "operation": {
+          "$ref": "#/$defs/session_operation",
+          "description": "propose, echo: the operation (a proposal's sequence 0 and result empty)"
+        },
+        "sequence": {
+          "type": "integer",
+          "description": "echo: the operation's number; hello: the last number the copy applied (0: none); state: the sequencer's last number"
+        },
+        "proposal": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "echo: the id of the proposal it answers (null: the sequencer's own operation)"
+        },
+        "protocol": {
+          "type": "integer",
+          "description": "hello: the protocol's version (1)"
+        },
+        "state": {
+          "$ref": "#/$defs/session_state",
+          "description": "state: the sequencer's state after its last operation, which the joining copy checks once it has applied the operations it missed"
+        },
+        "operations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/session_operation"
+          },
+          "description": "state: the operations numbered after the copy's last, in order (their arrays asked for by read)"
+        },
+        "object": {
+          "type": "string",
+          "description": "array, read, region: the object's id (an operation's elements: the id they are put under)"
+        },
+        "name": {
+          "type": "string",
+          "description": "array, read, region: the array's name (\"elements\": an operation's elements; \"values\": a field's values)"
+        },
+        "dtype": {
+          "type": "string",
+          "enum": [
+            "bool",
+            "int8",
+            "uint8",
+            "int16",
+            "uint16",
+            "int32",
+            "uint32",
+            "int64",
+            "uint64",
+            "float32",
+            "float64",
+            "complex64",
+            "complex128"
+          ],
+          "description": "array: the buffer's element type (complex as interleaved parts)"
+        },
+        "shape": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "description": "array: the buffer's shape (a region reply: [the elements of every cell, the field's trailing axes...])"
+        },
+        "start": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "description": "read, array: the region's first index an axis (absent: the whole array)"
+        },
+        "stop": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "description": "read, array: the region's end an axis, exclusive"
+        },
+        "space_level": {
+          "type": "integer",
+          "description": "region: the level of the space grid's cells"
+        },
+        "time_level": {
+          "type": "integer",
+          "description": "region: the level of the time grid's cells (0 for a field with no time)"
+        },
+        "cells": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "description": "region: the joint cells [space cell, time cell] read; the reply's elements are each cell's in turn, in the grid's order (time positions, then the space positions of each)"
+        },
+        "counts": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "description": "array (a region reply): the elements of each cell"
+        },
+        "reason": {
+          "type": "string",
+          "description": "refused: why"
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "copy"
       ],
       "additionalProperties": false
     }

@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 const here = dirname(fileURLToPath(import.meta.url));
 export const SCHEMA = join(here, '..', '..', '..', 'io', 'schema', 'nxr.types.schema.json');
 export const TYPES_FILE = join(here, '..', 'js', 'session_types.d.ts');
-const ROOTS = ['session_state', 'session_operation', 'display_layer', 'grid_mode'];
+const ROOTS = ['session_state', 'session_operation', 'display_layer', 'grid_mode', 'replica_message'];
 
 const pascal = (n) => n.split('_').map((w) => w[0].toUpperCase() + w.slice(1)).join('');
 const comment = (s, pad) => (s?.description ? `${pad}/** ${s.description.replaceAll('*/', '* /')} */\n` : '');

@@ -1,10 +1,17 @@
 """The replica protocol through the binding (session/include/nxr/session/replica.h): two copies kept identical over a transport made in Python (the
 interface a notebook widget's channel implements: send(structured, buffers), receive, closed), a field's grid cells read through the sequencer. The
-full scripted sequence is the C++ test's (test_replica); the WebAssembly copy's is bindings/wasm-io/test/replica.test.mjs."""
+full scripted sequence is the C++ test's (test_replica); the WebAssembly copies' is bindings/wasm-io/test/replica.test.mjs. Across the two: this
+native sequencer and a WebAssembly follower in Node over a pipe (bindings/wasm-io/test/bridge.mjs), when NXR_WASM_PACKAGE names the built package."""
 
+import base64
 import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
 
 import numpy as np
+import pytest
 
 import nxr_neuro as nn
 from test_grid import icosphere
@@ -72,3 +79,100 @@ def test_two_copies_over_a_python_transport(tmp_path):
     order = np.asarray(g.order.order)
     rows = np.concatenate([order[slice(*g.range(level, c))] for c in (0, 1)])
     assert np.frombuffer(buffers[0], np.float64).reshape(-1, 2).tolist() == values[rows].tolist()
+
+
+BRIDGE = Path(__file__).resolve().parents[2] / "wasm-io" / "test" / "bridge.mjs"
+
+
+@pytest.mark.skipif(not (os.environ.get("NXR_WASM_PACKAGE") and shutil.which("node")), reason="NXR_WASM_PACKAGE (the built WebAssembly package) and node")
+def test_native_sequencer_and_webassembly_follower(tmp_path):
+    ds = tmp_path / "demo"
+    P, F = icosphere()
+    nn.create.dataset(dataset=ds)
+    nn.create.subject(dataset=ds, name="S1")
+    nn.add.surface(dataset=ds, subject="S1", name="helmet", vertices=P, faces=F)
+    values = np.arange(2 * len(P), dtype=np.float64).reshape(-1, 2) * 0.5
+    nn.add.field(dataset=ds, subject="S1", name="pair", manifold="helmet", values=values, value_type="vector2")
+    S1 = nn.open_dataset(ds).subject("S1")
+    helmet, field = S1.manifold("helmet"), S1.field("pair")
+
+    node = subprocess.Popen(["node", str(BRIDGE)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    sent = [0]
+    controls = []
+
+    def write(o):
+        node.stdin.write(json.dumps(o) + "\n")
+        node.stdin.flush()
+
+    def send(structured, buffers):
+        sent[0] += 1
+        write({"structured": structured, "buffers": [base64.b64encode(bytes(b)).decode() for b in buffers]})
+
+    def pump():
+        """deliver both ways until neither side has anything left to say"""
+        n = 0
+        while True:
+            n += 1
+            before = sent[0]
+            write({"control": "sync", "n": n})
+            while True:
+                line = node.stdout.readline()
+                assert line, "the WebAssembly copy stopped"
+                m = json.loads(line)
+                if "structured" in m:
+                    t.receive(m["structured"], [base64.b64decode(b) for b in m["buffers"]])
+                elif m.get("control") == "synced" and m["n"] == n:
+                    break
+                else:
+                    controls.append(m)
+            if sent[0] == before:
+                return
+
+    def report():
+        write({"control": "report"})
+        pump()
+        return controls.pop()
+
+    def call(method, *args):
+        write({"control": "call", "method": method, "args": list(args)})
+
+    try:
+        kernel = nn.Session()
+        orders = nn.Replica(kernel, "sequencer")
+        t = nn.Transport(send)
+        orders.connect(t)
+        pump()                                                   # hello, state
+        kernel.open_subject(ds, "S1")
+        call("make_selection", helmet.id, [4, 2, 2, 9], "front")
+        pump()
+        fid = kernel.state["selections"][0]
+        b = kernel.make_selection(helmet, [1, 3], name="back")["arguments"]["id"]
+        call("combine", "union", fid, b, None)
+        call("select", "not a selection")
+        call("store", fid, None, None)
+        call("add_display_layer", "grid", {"manifold": helmet.id, "level": 1})
+        pump()
+        layer = kernel.state["display_layers"][-1]["id"]
+        call("update_display_layer", layer, {"opacity": 0.8}, "drag-1")
+        call("update_display_layer", layer, {"opacity": 0.4}, "drag-1")
+        pump()
+        kernel.undo()
+        pump()
+        theirs = report()
+        ours = kernel.state
+        ours.pop("origin")
+        assert theirs["diverged"] == "" and theirs["state"] == ours
+        assert theirs["log"] == [{k: o[k] for k in ("sequence", "name", "origin", "result")} for o in kernel.log]
+        assert kernel.object(fid).stored and any(o["result"].startswith("refused:") for o in kernel.log)
+
+        g = kernel.grid(helmet).space
+        level = g.levels[1]
+        write({"control": "cells", "field": field.id, "space_level": level, "time_level": 0, "cells": [[0, 0], [1, 0]]})
+        pump()
+        got = controls.pop()
+        order = np.asarray(g.order.order)
+        rows = np.concatenate([order[slice(*g.range(level, c))] for c in (0, 1)])
+        assert np.frombuffer(base64.b64decode(got["bytes"]), np.float64).reshape(-1, 2).tolist() == values[rows].tolist()
+    finally:
+        write({"control": "exit"})
+        node.wait(timeout=30)
