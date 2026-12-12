@@ -966,6 +966,16 @@ std::optional<MadeBy<Selection>> Selection::made_by() const {
 
 namespace {
 Json no_value() { return Json(); }
+// a made manifold's coordinate system, as a stored one reads ({name, unit, ...}): null for none; refused unless it names its frame and its unit is a length
+Json made_coordinate_system(const Json& cs) {
+  if (cs.is_null()) return Json();
+  if (!cs.is_object() || !cs.contains("name") || !cs["name"].is_string() || cs["name"].get<std::string>().empty())
+    throw Error(code::invalid_argument, "a made manifold's coordinate system is {name, unit, ...}, its name the frame its positions are in");
+  const Json unit = cs.value("unit", Json());
+  if (!unit.is_null() && !(unit.is_string() && (unit == "m" || unit == "mm" || unit.get<std::string>().empty())))
+    throw Error(code::invalid_argument, "a made manifold's coordinate system's unit is 'm', 'mm' or none, not " + unit.dump());
+  return cs;
+}
 }  // namespace
 
 std::shared_ptr<Manifold> Manifold::line(std::int64_t count, double spacing, const std::string& unit, double origin, const std::string& name, const std::string& dimension) {
@@ -1004,7 +1014,7 @@ std::vector<T> as_vector(const ArraySource& a, const char* what) {   // a small 
 }  // namespace
 
 std::shared_ptr<Manifold> Manifold::surface(std::shared_ptr<const ArraySource> positions, std::shared_ptr<const ArraySource> faces, const std::string& name,
-                                            std::shared_ptr<const ArraySource> grid_tree, Json grid_tree_record) {
+                                            std::shared_ptr<const ArraySource> grid_tree, Json grid_tree_record, Json coordinate_system) {
   if (!positions || !faces) throw Error(code::invalid_argument, "a surface is made from its positions and faces");
   const auto ps = positions->shape(), fs_ = faces->shape();
   if (ps.size() != 2 || ps[1] != 3 || ps[0] < 1) throw Error(code::invalid_argument, "a surface's positions are [n x 3]");
@@ -1021,7 +1031,7 @@ std::shared_ptr<Manifold> Manifold::surface(std::shared_ptr<const ArraySource> p
   const Json extent = extent_of(P.data(), nv, 3, F.data(), nf);
   Json row{{"id", uuid7()}, {"name", name}, {"type", "surface"}, {"n_vertices", nv}, {"n_faces", nf}, {"is_primary", 0}};
   Json own{{"kind", "surface"}, {"topology_kind", "simplicial"}, {"rank", 2}, {"n_components", 1}, {"closed", no_value()}, {"orientable", no_value()},
-           {"winding", no_value()}, {"form", "stored"}, {"coordinate_system", no_value()}, {"origin", no_value()}, {"spacing", no_value()}, {"unit", no_value()},
+           {"winding", no_value()}, {"form", "stored"}, {"coordinate_system", made_coordinate_system(coordinate_system)}, {"origin", no_value()}, {"spacing", no_value()}, {"unit", no_value()},
            {"measure", extent.value("measure", Json())}, {"bounding_box", extent.value("bounding_box", Json())}, {"dimensions", no_value()}, {"factors_", Json::array()}};
   auto m = std::make_shared<Manifold>(std::move(row), std::move(own), nullptr);
   m->sources_["positions"] = std::move(positions);
@@ -1225,7 +1235,7 @@ Json subject_id(const std::shared_ptr<Subject>& s) { return s ? Json(s->id()) : 
 }  // namespace
 
 // ── Manifold::points ──
-std::shared_ptr<Manifold> Manifold::points(std::shared_ptr<const ArraySource> positions, const std::string& name) {
+std::shared_ptr<Manifold> Manifold::points(std::shared_ptr<const ArraySource> positions, const std::string& name, Json coordinate_system) {
   if (!positions) throw Error(code::invalid_argument, "points are made from their positions");
   const auto ps = positions->shape();
   if (ps.empty() || ps[0] < 1 || (ps.size() == 2 && ps[1] != 3) || ps.size() > 2) throw Error(code::invalid_argument, "points' positions are [n x 3] (in space) or [n] (one coordinate each)");
@@ -1234,7 +1244,7 @@ std::shared_ptr<Manifold> Manifold::points(std::shared_ptr<const ArraySource> po
     if (!std::isfinite(x)) throw Error(code::invalid_argument, "points' positions are finite");
   Json row{{"id", uuid7()}, {"name", name}, {"type", "points"}, {"n_vertices", ps[0]}, {"is_primary", 0}};
   Json own{{"kind", "points"}, {"topology_kind", "none"}, {"rank", 0}, {"n_components", Json()}, {"closed", Json()}, {"orientable", Json()}, {"winding", Json()},
-           {"form", "stored"}, {"coordinate_system", Json()}, {"origin", Json()}, {"spacing", Json()}, {"unit", Json()}, {"measure", Json()}, {"bounding_box", Json()},
+           {"form", "stored"}, {"coordinate_system", made_coordinate_system(coordinate_system)}, {"origin", Json()}, {"spacing", Json()}, {"unit", Json()}, {"measure", Json()}, {"bounding_box", Json()},
            {"dimensions", Json()}, {"factors_", Json::array()}};
   auto m = std::make_shared<Manifold>(std::move(row), std::move(own), nullptr);
   m->sources_["positions"] = std::move(positions);

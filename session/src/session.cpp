@@ -1405,11 +1405,13 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
       rq.vertices = memory_input(*m->array("positions"), "positions");
       rq.faces = memory_input(*m->array("faces"), "faces");
       rq.no_primary = true;
+      if (const Json cs = m->property("coordinate_system"); cs.is_object()) rq.coordinate_system = cs.value("name", std::string());   // its frame, by name
       if (!following()) io::task::add_surface(rq);
     } else if (m->kind() == std::optional<std::string>("points")) {
       io::task::AddPointsRequest rq;
       rq.dataset = folder; rq.subject = subject->name(); rq.name = stored_as; rq.id = m->id(); rq.created_by = "nxr-neuro session";
       rq.positions = memory_input(*m->array("positions"), "positions");
+      if (const Json cs = m->property("coordinate_system"); cs.is_object()) rq.coordinate_system = cs.value("name", std::string());
       if (!following()) io::task::add_points(rq);
     } else {
       throw Refused("'" + m->name() + "': a made line, surface, points or product is stored, not a " + m->kind().value_or("manifold of no kind"));

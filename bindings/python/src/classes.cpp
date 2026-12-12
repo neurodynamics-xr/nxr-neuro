@@ -238,24 +238,41 @@ void bind_classes(nb::module_& m) {
       .def("measurements", &cl::Subject::measurements, "selection"_a, "measure"_a, "field"_a = nullptr, "rows_on"_a = nullptr,
            "The stored measurements of `measure` of a selection's members (of `field`, else of no field; on `rows_on`'s rows when one measure is stored on several manifolds' rows): one instance per key.");
 
+  // a made manifold's frame from Python: None, a dict {name, unit, ...}, or a Manifold whose coordinate system it inherits (refused when that one has none)
+  using Json = nxr::io::Json;
+  static const auto frame_of = [](nb::handle given) -> Json {
+    if (given.is_none()) return Json();
+    if (nb::isinstance<cl::Manifold>(given)) {
+      const auto& over = nb::cast<const cl::Manifold&>(given);
+      const Json cs = over.property("coordinate_system");
+      if (!cs.is_object()) throw std::invalid_argument("coordinate_system: '" + over.name() + "' has no coordinate system to inherit");
+      return cs;
+    }
+    if (!nb::isinstance<nb::dict>(given)) throw std::invalid_argument("coordinate_system: a dict {name, unit, ...} or a Manifold");
+    return nxr::io::Json::parse(nb::cast<std::string>(nb::module_::import_("json").attr("dumps")(given)));
+  };
   auto manifold = nb::class_<cl::Manifold, cl::Node>(m, "Manifold", "A manifold: its properties, its relations, how it was made (`made_by`).");
   generated<cl::Manifold>(manifold, cl::Class::manifold);
   manifold.def_prop_ro("made_by", &made_by<cl::Manifold>, "{operation: 'product', of: [factors]} for a manifold made by a product, else None")
       .def("cells", &cl::Manifold::cells, nb::arg("rank"), "the count of its cells of a rank as stored (None: not recorded)")
       .def_static("line", &cl::Manifold::line, "count"_a, "spacing"_a, "unit"_a = "", "origin"_a = 0.0, "name"_a = "line", "dimension"_a = "time",
                   "A MADE line (runtime, no row, a new id): `count` points `spacing` apart from `origin`, in `unit`, along `dimension`.")
-      .def_static("surface", [](const AnyArray& positions, const AnyArray& faces, const std::string& name, std::optional<nb::dict> tree) {
-             if (!tree) return cl::Manifold::surface(source_of(positions), source_of(faces), name);
+      .def_static("surface", [](const AnyArray& positions, const AnyArray& faces, const std::string& name, std::optional<nb::dict> tree, nb::handle coordinate_system) {
+             const Json frame = frame_of(coordinate_system);
+             if (!tree) return cl::Manifold::surface(source_of(positions), source_of(faces), name, nullptr, Json(), frame);
              // the record crosses as JSON text (the face converts, no maths)
              const auto record = nxr::io::Json::parse(nb::cast<std::string>(nb::module_::import_("json").attr("dumps")((*tree)["record"])));
-             return cl::Manifold::surface(source_of(positions), source_of(faces), name, source_of(nb::cast<AnyArray>((*tree)["codes"])), record);
+             return cl::Manifold::surface(source_of(positions), source_of(faces), name, source_of(nb::cast<AnyArray>((*tree)["codes"])), record, frame);
            },
-                  "positions"_a, "faces"_a, "name"_a = "surface", "tree"_a = nb::none(),
+                  "positions"_a, "faces"_a, "name"_a = "surface", "tree"_a = nb::none(), "coordinate_system"_a = nb::none(),
                   "A MADE surface from its mesh: positions [n x 3] (float32 or float64) and faces [m x 3] (int32 or int64), held without a copy; its area and bounding box "
                   "computed now. `tree` (optional) its grid tree as `SurfaceGrid.tree()` gives it, {codes [n] int32 or int64, record {method, version, depth, slots}}: "
-                  "the grid is then read from it, not made again.")
-      .def_static("points", [](const AnyArray& positions, const std::string& name) { return cl::Manifold::points(source_of(positions), name); }, "positions"_a, "name"_a = "points",
-                  "MADE points from their positions [n x 3] (or [n], one coordinate each), float32 or float64, held without a copy.")
+                  "the grid is then read from it, not made again. `coordinate_system` (optional) the frame its positions are in: a dict {name, unit ('m', 'mm' or none), ...}, "
+                  "or a Manifold whose frame it inherits (the manifold it is made over); none by default.")
+      .def_static("points", [](const AnyArray& positions, const std::string& name, nb::handle coordinate_system) {
+             return cl::Manifold::points(source_of(positions), name, frame_of(coordinate_system));
+           }, "positions"_a, "name"_a = "points", "coordinate_system"_a = nb::none(),
+                  "MADE points from their positions [n x 3] (or [n], one coordinate each), float32 or float64, held without a copy; `coordinate_system` as a surface's.")
       .def("eigenmodes", &cl::Manifold::eigenmodes, "The stored Hodge-Dirac eigenmodes of this surface, one object (rows only; never solved here).");
 
   auto field = nb::class_<cl::Field, cl::Node>(m, "Field", "A field: its properties and relations (the manifold it lies on, its lineage).");
