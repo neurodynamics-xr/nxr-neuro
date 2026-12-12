@@ -133,6 +133,19 @@ int main() {
     CHECK(r.applied());
     if (!r.applied()) std::printf("  %s: %s\n", made->name().c_str(), r.result.c_str());
   }
+  // 5. measurements shown by a display layer (the lookup language: the labelling's codes -> the measured values -> the colormap); a field is no measurements
+  {
+    const auto shown = session.run("add_display_layer", {{"shows", {{"kind", "measurement"}, {"object", area->id()}}}, {"params", {{"tool", "measure"}}}});
+    CHECK(shown.applied());
+    const auto& layer = session.state().display_layers.back();
+    CHECK(layer.name == area->name() && layer.looks[""]["range"]["mode"] == "auto" && layer.looks[""]["cmap"].is_null());
+    CHECK(session.run("set_look", {{"id", layer.id}, {"look", {{"range", {{"mode", "fixed"}, {"lo", 10}, {"hi", 30}}}}}}).applied());
+    CHECK(session.state().display_layers.back().looks[""]["range"]["hi"] == 30);
+    CHECK(session.run("update_display_layer", {{"id", layer.id}, {"params", {{"tool", "measure"}, {"vertices", 13}}}}).applied());
+    CHECK(session.state().display_layers.back().params["vertices"] == 13);
+    CHECK(!session.run("update_display_layer", {{"id", layer.id}, {"params", 3}}).applied());
+    CHECK(!session.run("add_display_layer", {{"shows", {{"kind", "measurement"}, {"object", zfield->id()}}}}).applied());
+  }
   CHECK(sensors->stored() && sphere->stored() && zfield->stored() && front->stored() && lobes->stored() && early->stored() && forward->stored() && area->stored());
   CHECK(!front->array("values")->in_memory() && !area->array("values")->in_memory());
   auto again = cl::Dataset::open(ds)->subject("S1");
