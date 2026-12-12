@@ -128,11 +128,11 @@ class FactorGrid {
   /** a grid cell's positions [begin, end) at level k: one contiguous range (empty for an empty grid cell) */
   virtual std::pair<std::int64_t, std::int64_t> range(int k, std::int64_t cell) const = 0;
   /** the grid cell holding it at the next coarser level of the mode (none at the coarsest) */
-  std::optional<std::pair<int, std::int64_t>> parent(int k, std::int64_t cell, const GridMode& mode = {}) const;
+  virtual std::optional<std::pair<int, std::int64_t>> parent(int k, std::int64_t cell, const GridMode& mode = {}) const;
   /** the grid cells it holds at the next finer level of the mode, ascending (the empty ones left out; none at the finest) */
-  select::Children children(int k, std::int64_t cell, const GridMode& mode = {}) const;
+  virtual select::Children children(int k, std::int64_t cell, const GridMode& mode = {}) const;
   /** the grid cells sharing an edge with it, ascending */
-  std::vector<std::int64_t> neighbours(int k, std::int64_t cell) const;
+  virtual std::vector<std::int64_t> neighbours(int k, std::int64_t cell) const;
   // ── grid cells and the cells of the complex: a grid cell is the union of its vertices' DUAL cells (a surface: dual 2-cells; a line: the half-way
   //    intervals), so a level's grid cells partition the manifold. A primal edge is INSIDE a grid cell (both ends in it) or CROSSING (its ends in two):
   //    the boundary between two grid cells is the dual edges of their crossing edges, and the flow across it is the crossing edges' edge field
@@ -141,7 +141,7 @@ class FactorGrid {
   //    surface's): its d0 rows and d1 rows, in their stored order, the complex ⋆0, ⋆1 and stored edge and face fields (the phase current) are on.
   //    The stored mesh's own faces are only for drawing (Manifold.in_grid_order). ──
   /** a grid cell's measure: the sum of ⋆0 over its vertices (a surface: area; a line: duration; a point: 1); means over it are ⋆0-weighted */
-  double measure(int k, std::int64_t grid_cell) const { need(k); return level(k).star0.size() ? level(k).star0(grid_cell) : 1.0; }
+  virtual double measure(int k, std::int64_t grid_cell) const { need(k); return level(k).star0.size() ? level(k).star0(grid_cell) : 1.0; }
   /** the edges with both ends in the grid cell, and the edges with one end in it (ascending edge numbers) */
   virtual std::vector<std::int64_t> insideEdges(int k, std::int64_t grid_cell) const;
   virtual std::vector<std::int64_t> crossingEdges(int k, std::int64_t grid_cell) const;
@@ -325,6 +325,45 @@ class GraphGrid : public TreeGrid {
 
  private:
   double weyl(double n) const override { return std::pow(M_PI * n / measure_, 2); }
+};
+
+/** a REGULAR LATTICE's grid (an image, a volume: the product of its lines, counts n_a and spacings h_a, row-major, the last axis fastest): its own
+ *  order is the array's (the identity; no permutation); level j's grid cells are blocks of 2^(top - j) samples along every axis (level 0 the coarsest,
+ *  one block; level top the samples), numbered row-major over the blocks. A grid cell is a BLOCK, not a range of positions (`block`; `range` refuses).
+ *  Its scale is the frequency (cycles per unit) its block size stands for along the finest axis, 1 / (2 2^(top - j) min h); lambda_max = sum (pi / h_a)^2. */
+class LatticeGrid : public FactorGrid {
+ public:
+  LatticeGrid(std::vector<std::int64_t> counts, std::vector<double> spacings, std::vector<double> origins = {}, std::string name = "lattice");
+  Kind kind() const override { return Kind::space; }
+  const select::Level& level(int j) const override;
+  std::int64_t elements() const override { return elements_; }
+  std::int64_t cellOf(int j, std::int64_t element) const override;
+  const Order& order() const override { return order_; }
+  std::pair<std::int64_t, std::int64_t> range(int j, std::int64_t grid_cell) const override;
+  double scale(int j) const override;
+  double measure(int j, std::int64_t grid_cell) const override;
+  std::optional<std::pair<int, std::int64_t>> parent(int j, std::int64_t grid_cell, const GridMode& mode = {}) const override;
+  select::Children children(int j, std::int64_t grid_cell, const GridMode& mode = {}) const override;
+  std::vector<std::int64_t> neighbours(int j, std::int64_t grid_cell) const override;
+  /** a grid cell's block: [start, stop) of samples along each axis */
+  std::vector<std::pair<std::int64_t, std::int64_t>> block(int j, std::int64_t grid_cell) const;
+  /** the blocks along each axis at level j */
+  std::vector<std::int64_t> blocks(int j) const;
+  const std::vector<std::int64_t>& counts() const { return counts_; }
+  const std::vector<double>& spacings() const { return spacings_; }
+  const std::vector<double>& origins() const { return origins_; }
+  double lambdaMax() const;
+  int top() const { return top_; }
+
+ private:
+  int uniformLevel(const GridMode& mode) const override;
+  std::vector<std::int64_t> unravel(std::int64_t index, const std::vector<std::int64_t>& shape) const;
+  std::int64_t ravel(const std::vector<std::int64_t>& multi, const std::vector<std::int64_t>& shape) const;
+  std::vector<std::int64_t> counts_;
+  std::vector<double> spacings_, origins_;
+  std::int64_t elements_ = 1;
+  int top_ = 0;
+  Order order_;
 };
 
 class ChannelGrid : public FactorGrid {
