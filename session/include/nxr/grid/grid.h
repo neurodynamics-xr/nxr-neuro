@@ -32,6 +32,7 @@
 // type of its own, so the two index spaces cannot be mixed silently. `cellOf(k, element)` takes a stored element; `gridCellAt(k, position)`
 // and `range` take and give positions.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -130,6 +131,23 @@ class FactorGrid {
   select::Children children(int k, std::int64_t cell, const GridMode& mode = {}) const;
   /** the grid cells sharing an edge with it, ascending */
   std::vector<std::int64_t> neighbours(int k, std::int64_t cell) const;
+  // ── grid cells and the cells of the complex: a grid cell is the union of its vertices' DUAL cells (a surface: dual 2-cells; a line: the half-way
+  //    intervals), so a level's grid cells partition the manifold. A primal edge is INSIDE a grid cell (both ends in it) or CROSSING (its ends in two):
+  //    the boundary between two grid cells is the dual edges of their crossing edges, and the flow across it is the crossing edges' edge field
+  //    through ⋆1 (the divergence theorem, exact per grid cell). A face is inside (three corners in one grid cell), crossing (two), or a junction (three).
+  //    Edge numbers are those of the fine complex the grid's ⋆0 and ⋆1 are on (a surface: its intrinsic Delaunay triangulation, d0's rows); face
+  //    numbers are the stored mesh's faces; both in their stored order. ──
+  /** a grid cell's measure: the sum of ⋆0 over its vertices (a surface: area; a line: duration; a point: 1); means over it are ⋆0-weighted */
+  double measure(int k, std::int64_t grid_cell) const { need(k); return level(k).star0.size() ? level(k).star0(grid_cell) : 1.0; }
+  /** the edges with both ends in the grid cell, and the edges with one end in it (ascending edge numbers) */
+  virtual std::vector<std::int64_t> insideEdges(int k, std::int64_t grid_cell) const;
+  virtual std::vector<std::int64_t> crossingEdges(int k, std::int64_t grid_cell) const;
+  /** the faces with all corners in the grid cell; with corners in it and in one or two others; with corners in three grid cells, one of them it */
+  virtual std::vector<std::int64_t> insideFaces(int k, std::int64_t grid_cell) const;
+  virtual std::vector<std::int64_t> crossingFaces(int k, std::int64_t grid_cell) const;
+  virtual std::vector<std::int64_t> junctionFaces(int k, std::int64_t grid_cell) const;
+  /** the edges in the level's grid order: each grid cell's inside edges one run, the crossing edges grouped by the pair of grid cells they join */
+  virtual Order edgeOrder(int k) const;
   /** the scale level k stands for (time: its frequency, Hz; space: the top eigenvalue of its band by Weyl); a point: 0 */
   virtual double scale(int k) const = 0;
   /** the mode's level whose scale is nearest `scale` on a log axis */
@@ -170,6 +188,10 @@ class LineGrid : public FactorGrid {
   const Order& order() const override { return order_; }
   std::pair<std::int64_t, std::int64_t> range(int k, std::int64_t cell) const override { return span(k, cell); }
   double scale(int k) const override { return frequency(k); }
+  /** a line's edge i joins samples i and i + 1 */
+  std::vector<std::int64_t> insideEdges(int k, std::int64_t grid_cell) const override;
+  std::vector<std::int64_t> crossingEdges(int k, std::int64_t grid_cell) const override;
+  Order edgeOrder(int) const override { return Order::identityOf(count_ - 1); }
   /** a cell's [start, stop) samples, and seconds */
   std::pair<std::int64_t, std::int64_t> span(int k, std::int64_t cell) const;
   std::pair<double, double> seconds(int k, std::int64_t cell) const;
@@ -216,6 +238,12 @@ class SurfaceGrid : public FactorGrid {
   const Order& order() const override { return order_; }
   std::pair<std::int64_t, std::int64_t> range(int j, std::int64_t cell) const override;
   double scale(int j) const override { return band(j).second; }
+  std::vector<std::int64_t> insideEdges(int j, std::int64_t grid_cell) const override;
+  std::vector<std::int64_t> crossingEdges(int j, std::int64_t grid_cell) const override;
+  std::vector<std::int64_t> insideFaces(int j, std::int64_t grid_cell) const override;
+  std::vector<std::int64_t> crossingFaces(int j, std::int64_t grid_cell) const override;
+  std::vector<std::int64_t> junctionFaces(int j, std::int64_t grid_cell) const override;
+  Order edgeOrder(int j) const override;
   /** the ladder's measured mean tile diameter at level j (the positions' unit) */
   double diameter(int j) const;
   /** the tiles holding a vertex (a level's codes count two slots a piece) */
@@ -240,7 +268,11 @@ class SurfaceGrid : public FactorGrid {
 
  private:
   int uniformLevel(const GridMode& mode) const override;
+  void incidence() const;   // the edges' ends, each vertex's edges and faces (made when first asked)
   std::vector<double> positions_;
+  std::vector<std::int32_t> faces_;
+  mutable std::vector<std::array<std::int64_t, 2>> edge_ends_;
+  mutable std::vector<std::vector<std::int64_t>> vertex_edges_, vertex_faces_;
   select::FineComplex fine_;
   std::vector<std::int32_t> codes_;
   Order order_;
@@ -276,6 +308,12 @@ class ChannelGrid : public FactorGrid {
   const Order& channelOrder() const { return channel_order_; }
   std::pair<std::int64_t, std::int64_t> range(int j, std::int64_t cell) const override { return surface_->range(j, cell); }
   double scale(int j) const override { return surface_->scale(j); }
+  std::vector<std::int64_t> insideEdges(int j, std::int64_t c) const override { return surface_->insideEdges(j, c); }
+  std::vector<std::int64_t> crossingEdges(int j, std::int64_t c) const override { return surface_->crossingEdges(j, c); }
+  std::vector<std::int64_t> insideFaces(int j, std::int64_t c) const override { return surface_->insideFaces(j, c); }
+  std::vector<std::int64_t> crossingFaces(int j, std::int64_t c) const override { return surface_->crossingFaces(j, c); }
+  std::vector<std::int64_t> junctionFaces(int j, std::int64_t c) const override { return surface_->junctionFaces(j, c); }
+  Order edgeOrder(int j) const override { return surface_->edgeOrder(j); }
 
  private:
   int uniformLevel(const GridMode& mode) const override;

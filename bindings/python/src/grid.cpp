@@ -116,6 +116,14 @@ void bind_grid(nb::module_& m) {
              return nb::make_tuple(ch.level, ints(ch.codes));
            }, "k"_a, "cell"_a, "mode"_a = g::GridMode{}, "(level, grid cells) it holds at the mode's next finer level (empty ones left out)")
       .def("neighbours", [](const g::FactorGrid& f, int k, std::int64_t c) { return ints(f.neighbours(k, c)); }, "k"_a, "cell"_a)
+      .def("measure", &g::FactorGrid::measure, "k"_a, "grid_cell"_a, "the sum of star0 over its vertices (area, duration; a point: 1)")
+      .def("inside_edges", [](const g::FactorGrid& f, int k, std::int64_t c) { return ints(f.insideEdges(k, c)); }, "k"_a, "grid_cell"_a, "edges with both ends in the grid cell")
+      .def("crossing_edges", [](const g::FactorGrid& f, int k, std::int64_t c) { return ints(f.crossingEdges(k, c)); }, "k"_a, "grid_cell"_a,
+           "edges with one end in the grid cell: their dual edges are its boundary, the flow across it their edge field through star1")
+      .def("inside_faces", [](const g::FactorGrid& f, int k, std::int64_t c) { return ints(f.insideFaces(k, c)); }, "k"_a, "grid_cell"_a)
+      .def("crossing_faces", [](const g::FactorGrid& f, int k, std::int64_t c) { return ints(f.crossingFaces(k, c)); }, "k"_a, "grid_cell"_a)
+      .def("junction_faces", [](const g::FactorGrid& f, int k, std::int64_t c) { return ints(f.junctionFaces(k, c)); }, "k"_a, "grid_cell"_a, "faces with corners in three grid cells")
+      .def("edge_order", &g::FactorGrid::edgeOrder, "k"_a, "the edges in the level's grid order (GridOrder): inside runs, crossing edges grouped by their pair")
       .def("scale", &g::FactorGrid::scale, "k"_a, "the scale level k stands for: a frequency (Hz), or the top eigenvalue of its band")
       .def("level_for", &g::FactorGrid::levelFor, "scale"_a, "mode"_a = g::GridMode{}, "the mode's level whose scale is nearest (log axis)");
 
