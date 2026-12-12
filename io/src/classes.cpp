@@ -21,6 +21,7 @@
 #include "nxr/io/subject_package.h"
 #include "nxr/io/uuid.h"
 #include "nxr/io/writer.h"
+#include "nxr/io/value_types.h"
 
 namespace nxr::io::classes {
 
@@ -1053,6 +1054,7 @@ std::shared_ptr<Field> Field::made(std::shared_ptr<Manifold> on, std::shared_ptr
   const std::string dt = values->dtype();
   const bool complex_values = dt == "complex64" || dt == "complex128";
   if (complex_values && value_type != "scalar" && value_type != "complex") throw Error(code::invalid_argument, "complex values are a scalar (complex) field, not " + value_type);
+  value_element_shape(value_type);   // the store's value types only: a made field never carries a name its store would refuse
   Json row{{"id", uuid7()}, {"name", name}, {"kind", "made"}, {"cell", "0"}, {"value_type", complex_values ? std::string("complex") : value_type}, {"n_components", components}, {"unit", unit.empty() ? Json() : Json(unit)},
            {"data_type", values->dtype()}, {"layout", "dense"}, {"manifold_id", on->id()}, {"subject_id", on->holder() ? Json(on->holder()->id()) : Json()}};
   auto f = std::make_shared<Field>(std::move(row), on->holder());

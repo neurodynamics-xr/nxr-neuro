@@ -7,6 +7,7 @@
 
 #include "nxr/io/layout.h"
 #include "nxr/io/writer.h"
+#include "nxr/io/value_types.h"
 #include "nxr/io/statistic.h"
 #include "nxr/io/measures.h"
 #include "nxr/io/selection_measurement.h"
@@ -192,6 +193,16 @@ FVector product_counts(const std::vector<Factor>& factors) {
   return r;
 }
 
+std::vector<std::int64_t> value_element_shape(const std::string& value_type) {
+  if (value_type == "scalar" || value_type == "integer") return {};
+  if (value_type == "complex" || value_type == "vector2") return {2};
+  if (value_type == "vector3") return {3};
+  if (value_type == "quaternion") return {4};
+  if (value_type == "matrix3") return {3, 3};
+  if (value_type == "hermitian3") return {3, 3, 2};
+  throw Error(code::invalid_argument, "'" + value_type + "' is not a value type (scalar, integer, complex, vector2, vector3, matrix3, quaternion, hermitian3)");
+}
+
 // ══ A SUBJECT — the composition ══════════════════════════════════════════════════════════════════════════════════
 namespace {
 using Color = std::array<int, 3>;
@@ -237,13 +248,9 @@ std::int64_t canonical_code(const std::string& family, const std::string& name) 
 }
 
 int n_components_of(const std::string& value_type) {
-  if (value_type == "scalar" || value_type == "integer") return 1;
-  if (value_type == "complex" || value_type == "vector2") return 2;
-  if (value_type == "vector3") return 3;
-  if (value_type == "matrix3") return 9;
-  if (value_type == "quaternion") return 4;
-  if (value_type == "hermitian3") return 18;                // a complex 3×3 Hermitian matrix a cell: [.., 3, 3, 2], real and imaginary parts
-  throw Error(code::no_such_row, value_type);
+  int n = 1;
+  for (const auto e : value_element_shape(value_type)) n *= static_cast<int>(e);
+  return n;
 }
 
 // The members of a partition: its distinct codes, a NEGATIVE code excluded (-1 is in no member: the partition arithmetic's rule, nxr::partition)
@@ -673,12 +680,9 @@ std::string SubjectWriter::statistic(StatisticSpec spec) {
   if (spec.data.dtype != DType::Float32 && spec.data.dtype != DType::Float64) throw value_error(who + ": the values are float32 or float64");
   // each value's shape (as a field's), trailing the axes
   std::vector<std::int64_t> elem;
-  if (spec.value_type == "complex" || spec.value_type == "vector2") elem = {2};
-  else if (spec.value_type == "vector3") elem = {3};
-  else if (spec.value_type == "quaternion") elem = {4};
-  else if (spec.value_type == "matrix3") elem = {3, 3};
-  else if (spec.value_type == "hermitian3") elem = {3, 3, 2};
-  else if (spec.value_type != "scalar" && spec.value_type != "integer") throw value_error(who + ": value_type '" + spec.value_type + "' (scalar, integer, complex, vector2, vector3, matrix3, quaternion, hermitian3)");
+  try { elem = value_element_shape(spec.value_type); } catch (const Error&) {
+    throw value_error(who + ": value_type '" + spec.value_type + "' (scalar, integer, complex, vector2, vector3, matrix3, quaternion, hermitian3)");
+  }
   if (spec.data.shape.size() != spec.axes.size() + elem.size())
     throw value_error(who + ": " + std::to_string(spec.axes.size()) + " axes and a " + spec.value_type + " value make " + std::to_string(spec.axes.size() + elem.size()) + " dimensions; the values have " + std::to_string(spec.data.shape.size()));
   for (std::size_t j = 0; j < elem.size(); ++j)

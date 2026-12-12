@@ -100,6 +100,10 @@ int main() {
   std::vector<double> x(static_cast<std::size_t>(nv));
   for (std::int64_t v = 0; v < nv; ++v) x[static_cast<std::size_t>(v)] = std::cos(0.1 * static_cast<double>(v));
   auto source = cl::Field::made(sphere, cl::memory_source(x, {nv}), "source");
+  // the value types are the store's (vector3, never "vector"): a made field and a stored one take the same names
+  auto arrows = cl::Field::made(sphere, cl::memory_source(std::vector<double>(static_cast<std::size_t>(3 * nv), 1.0), {nv, 3}), "arrows", "vector3");
+  CHECK(arrows->property("value_type") == "vector3" && arrows->property("n_components") == 3);
+  CHECK(refused([&] { cl::Field::made(sphere, cl::memory_source(std::vector<double>(static_cast<std::size_t>(3 * nv), 1.0), {nv, 3}), "arrows", "vector"); }));
   auto measured = ss::apply(*forward, *source, "measured");
   CHECK(!measured->stored() && std::get<std::shared_ptr<cl::Manifold>>(measured->relation("manifold")) == sensors);
   {
@@ -127,7 +131,7 @@ int main() {
   // 4. stored under their ids and read back
   ss::Session session;
   CHECK(session.run("open_subject", {{"dataset", ds}, {"subject", "S1"}}).applied());
-  for (const std::shared_ptr<cl::Instance>& made : std::vector<std::shared_ptr<cl::Instance>>{zfield, front, lobes, early, forward, pick, area}) {
+  for (const std::shared_ptr<cl::Instance>& made : std::vector<std::shared_ptr<cl::Instance>>{zfield, arrows, front, lobes, early, forward, pick, area}) {
     session.put_made(made);
     const auto r = session.run("store", {{"id", made->id()}});
     CHECK(r.applied());
