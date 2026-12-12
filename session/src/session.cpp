@@ -176,6 +176,9 @@ Operation Session::apply(Operation op) {
   }
   op.sequence = op.sequence > 0 ? op.sequence : sequence_ + 1;   // an echoed operation keeps the number its sequencer gave it
   sequence_ = op.sequence;
+  if (op.name == "store" && !following() && op.arguments.contains("id") && op.arguments["id"].is_string()) {   // made objects: listed, kept for the copies
+    if (const auto it = made_objects_.find(op.arguments["id"].get<std::string>()); it != made_objects_.end()) op.arrays = keep_made(it->second);
+  }
   const Undoable before = undoable();
   State next = state_;                                            // applied on a copy: a refusal leaves the state as it was
   note_.clear();
@@ -219,6 +222,7 @@ void Session::restore(const Undoable& u, State& s) const {
 
 std::shared_ptr<cl::Instance> Session::object(const std::string& id) const {
   if (const auto it = state_.objects.find(id); it != state_.objects.end()) return it->second;
+  if (const auto it = made_objects_.find(id); it != made_objects_.end()) return it->second;
   for (const auto& o : state_.subjects) {
     for (auto get : std::vector<std::function<std::shared_ptr<cl::Instance>()>>{[&] { return o.subject->manifold(id); }, [&] { return o.subject->field(id); },
                                                                                  [&] { return o.subject->selection(id); }, [&] { return o.subject->operator_(id); }}) {
@@ -241,7 +245,9 @@ std::shared_ptr<cl::Manifold> Session::manifold(const std::string& id, const Sta
       if (auto m = o.subject->manifold(id); m && m->id() == id) return m;
     } catch (const io::Error&) {}
   }
-  throw Refused("no manifold " + id + " in the subjects open");
+  if (const auto it = made_objects_.find(id); it != made_objects_.end())   // a made manifold put in this copy (a copy with no dataset: the browser's)
+    if (auto m = std::dynamic_pointer_cast<cl::Manifold>(it->second)) return m;
+  throw Refused("no manifold " + id + " in the subjects open or made in this copy");
 }
 
 std::shared_ptr<const g::ProductGrid> Session::joint(const std::string& manifold_id, const State& s) {
@@ -353,7 +359,8 @@ bool Session::dispatch(const Operation& op, State& s) {
   // ── subjects ──
   if (n == "open_subject") {
     const std::string dataset = text_of(a, "dataset");
-    auto subject = cl::Dataset::open(dataset)->subject(text_of(a, "subject"));
+    const auto described = remote_subjects_.find(dataset + "\n" + text_of(a, "subject"));   // a copy with no dataset: the subject its sequencer described
+    auto subject = described != remote_subjects_.end() ? described->second : cl::Dataset::open(dataset)->subject(text_of(a, "subject"));
     for (const auto& o : s.subjects)
       if (o.subject->id() == subject->id()) throw Refused(subject->name() + " is open already");
     s.subjects.push_back(State::Open{subject, dataset});
@@ -409,7 +416,13 @@ bool Session::dispatch(const Operation& op, State& s) {
     else throw Refused("combine: union, intersection or difference, not '" + how + "'");
     const std::string name = a.contains("name") && a["name"].is_string() ? a["name"].get<std::string>() : fa->second->name() + " " + sign + " " + fb->second->name();
     const auto holder = std::dynamic_pointer_cast<cl::Node>(fa->second)->holder();
-    auto obj = cl::Selection::made(Json{{"id", id}, {"name", name}, {"type", "indices"}, {"manifold_id", ma}, {"subject_id", holder->id()},
+    if (!holder) {   // on a manifold made in this copy (no subject): a free made selection of its cells, as make_selection makes
+      std::vector<std::int64_t> picked(v.indices.begin(), v.indices.end());
+      const auto k = static_cast<std::int64_t>(picked.size());
+      enter_made(s, id, cl::Selection::cells(manifold(ma.get<std::string>(), s), cl::memory_source(std::move(picked), {k}), 0, name, id), std::move(v));
+      return true;
+    }
+    auto obj = cl::Selection::made(Json{{"id", id}, {"name", name}, {"type", "indices"}, {"manifold_id", ma}, {"subject_id", holder ? Json(holder->id()) : Json()},
                                         {"n_elements", static_cast<std::int64_t>(v.indices.size())}},
                                    holder);
     enter_made(s, id, obj, std::move(v));
@@ -494,7 +507,8 @@ bool Session::dispatch(const Operation& op, State& s) {
     const auto line = std::dynamic_pointer_cast<const g::LineGrid>(j->timePtr());
     const auto tc = whole_of(a, "time_cell");
     const std::int64_t sample = tc ? (*tc << tl) : prev ? prev->sample : line ? std::llround(s.clock.time / line->spacing()) : 0;
-    Address next{mid, manifold(mid, s)->holder()->id(), sl, cell, prev ? prev->vertex : vertex, tl, time.cellOf(tl, std::clamp<std::int64_t>(sample, 0, time.elements() - 1)), sample};
+    const auto holder = manifold(mid, s)->holder();   // none for a manifold made in this copy
+    Address next{mid, holder ? holder->id() : std::string(), sl, cell, prev ? prev->vertex : vertex, tl, time.cellOf(tl, std::clamp<std::int64_t>(sample, 0, time.elements() - 1)), sample};
     const auto sf = surface_of(*j);
     if (prev && prev->manifold == mid) {   // the same manifold: the preset kept, the heading carried to the new anchor
       next.heading = prev->heading;
@@ -1106,6 +1120,35 @@ std::vector<std::int64_t> integers_of(const cl::ArraySource& src) {
 }
 }  // namespace
 
+std::vector<std::string> Session::keep_made(const std::shared_ptr<cl::Instance>& made) {
+  std::vector<std::string> ids;   // what it needs first (a product's made factors, a made field's made manifold ...), then itself
+  if (!made || made->stored()) return ids;
+  auto first = [&](const cl::Related& r) {
+    std::visit([&](const auto& p) {
+      if constexpr (std::is_convertible_v<decltype(p), std::shared_ptr<cl::Instance>>) for (auto& id : keep_made(p)) ids.push_back(id);
+    }, r);
+  };
+  if (const auto m = std::dynamic_pointer_cast<cl::Manifold>(made)) {
+    if (const auto by = m->made_by()) for (const auto& f : by->of) for (auto& id : keep_made(f)) ids.push_back(id);
+  } else if (std::dynamic_pointer_cast<cl::Field>(made) || std::dynamic_pointer_cast<cl::Selection>(made)) {
+    first(made->relation("manifold"));
+  } else if (std::dynamic_pointer_cast<cl::Operator>(made)) {
+    first(made->relation("from_manifold"));
+    first(made->relation("to_manifold"));
+  } else if (std::dynamic_pointer_cast<cl::Measurements>(made)) {
+    first(made->relation("selection"));
+    first(made->relation("of_field"));
+  }
+  const auto node = std::dynamic_pointer_cast<cl::Node>(made);
+  Kept k{cl::Subject::describe(*made), {}};
+  for (const auto& name : node->array_names()) k.arrays[name] = node->array(name);
+  kept_.emplace(made->id(), std::move(k));
+  ids.push_back(made->id());
+  std::vector<std::string> once;   // a factor named twice is kept once
+  for (auto& id : ids) if (std::find(once.begin(), once.end(), id) == once.end()) once.push_back(id);
+  return once;
+}
+
 void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::shared_ptr<cl::Subject>& subject, const std::string& name) {
   const auto node = std::dynamic_pointer_cast<cl::Node>(made);
   if (made->stored()) {
@@ -1123,7 +1166,7 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
       io::task::AddProductRequest rq;
       for (const auto& f : by->of) { store_made(f, subject, ""); rq.factors.push_back(f->id()); }
       rq.dataset = folder; rq.subject = subject->name(); rq.name = stored_as; rq.id = m->id(); rq.created_by = "nxr-neuro session";
-      io::task::add_product(rq);
+      if (!following()) io::task::add_product(rq);
     } else if (m->kind() == std::optional<std::string>("line")) {
       const Json dims = m->property("dimensions");
       io::task::AddLineRequest rq;
@@ -1133,19 +1176,19 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
       rq.origin = m->property("origin").get<double>();
       rq.unit = m->property("unit").is_string() ? m->property("unit").get<std::string>() : std::string();
       rq.dimension = dims.is_array() && !dims.empty() && dims[0]["name"].is_string() ? dims[0]["name"].get<std::string>() : std::string("time");
-      io::task::add_line(rq);
+      if (!following()) io::task::add_line(rq);
     } else if (m->kind() == std::optional<std::string>("surface")) {
       io::task::AddSurfaceRequest rq;
       rq.dataset = folder; rq.subject = subject->name(); rq.name = stored_as; rq.id = m->id(); rq.created_by = "nxr-neuro session";
       rq.vertices = memory_input(*m->array("positions"), "positions");
       rq.faces = memory_input(*m->array("faces"), "faces");
       rq.no_primary = true;
-      io::task::add_surface(rq);
+      if (!following()) io::task::add_surface(rq);
     } else if (m->kind() == std::optional<std::string>("points")) {
       io::task::AddPointsRequest rq;
       rq.dataset = folder; rq.subject = subject->name(); rq.name = stored_as; rq.id = m->id(); rq.created_by = "nxr-neuro session";
       rq.positions = memory_input(*m->array("positions"), "positions");
-      io::task::add_points(rq);
+      if (!following()) io::task::add_points(rq);
     } else {
       throw Refused("'" + m->name() + "': a made line, surface, points or product is stored, not a " + m->kind().value_or("manifold of no kind"));
     }
@@ -1167,7 +1210,7 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
     else throw Refused("'" + sl->name() + "' is a " + rq.type + " selection: made cells, labellings and spans are stored");
     const Json names = sl->property("names");
     if (names.is_array()) rq.entries = names.get<std::vector<std::string>>();
-    io::task::add_selection(rq);
+    if (!following()) io::task::add_selection(rq);
     subject->adopt(sl);
     return;
   }
@@ -1194,7 +1237,7 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
       rq.indices = memory_input(*op->array("indices"), "indices");
       rq.indptr = memory_input(*op->array("indptr"), "indptr");
     }
-    io::task::add_operator(rq);
+    if (!following()) io::task::add_operator(rq);
     subject->adopt(op);
     return;
   }
@@ -1223,7 +1266,7 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
     rq.measure_arrays.emplace_back(measure, io::task::ArrayInput::memory(measure + ".npy", values->dtype(), shape, std::move(ordered)));
     if (ms->property("merge").is_string())
       rq.declare.push_back(Json{{"name", measure}, {"merge", ms->property("merge")}, {"unit", ms->property("unit")}, {"description", "a measure made in a session"}}.dump());
-    io::task::add_measurements(rq);
+    if (!following()) io::task::add_measurements(rq);
     subject->adopt(ms);
     return;
   }
@@ -1236,7 +1279,7 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
   rq.values = memory_input(*f->array("values"), "values");
   rq.value_type = f->property("value_type").get<std::string>();
   if (f->property("unit").is_string()) rq.unit = f->property("unit").get<std::string>();
-  io::task::add_field(rq);
+  if (!following()) io::task::add_field(rq);
   subject->adopt(f);
 }
 

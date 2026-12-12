@@ -29,5 +29,22 @@ target_link_options(nxr_io_wasm PRIVATE -lembind -sMODULARIZE=1 -sEXPORT_ES6=1 -
   "-sEXPORTED_FUNCTIONS=['_malloc','_free']")
 # the client next to the module, so the build folder is a loadable package (index.mjs imports ./nxr_io.mjs)
 add_custom_command(TARGET nxr_io_wasm POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/js/index.mjs ${CMAKE_CURRENT_SOURCE_DIR}/js/index.d.ts ${CMAKE_CURRENT_SOURCE_DIR}/js/commands.mjs ${CMAKE_CURRENT_SOURCE_DIR}/js/commands.d.ts ${CMAKE_CURRENT_SOURCE_DIR}/js/arrays.mjs ${CMAKE_CURRENT_SOURCE_DIR}/js/core.mjs ${CMAKE_CURRENT_SOURCE_DIR}/js/core.d.ts ${CMAKE_CURRENT_SOURCE_DIR}/js/storage.mjs ${CMAKE_CURRENT_SOURCE_DIR}/js/session_types.d.ts $<TARGET_FILE_DIR:nxr_io_wasm>
+  COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/js/index.mjs ${CMAKE_CURRENT_SOURCE_DIR}/js/index.d.ts ${CMAKE_CURRENT_SOURCE_DIR}/js/commands.mjs ${CMAKE_CURRENT_SOURCE_DIR}/js/commands.d.ts ${CMAKE_CURRENT_SOURCE_DIR}/js/arrays.mjs ${CMAKE_CURRENT_SOURCE_DIR}/js/core.mjs ${CMAKE_CURRENT_SOURCE_DIR}/js/core.d.ts ${CMAKE_CURRENT_SOURCE_DIR}/js/storage.mjs ${CMAKE_CURRENT_SOURCE_DIR}/js/errors.mjs ${CMAKE_CURRENT_SOURCE_DIR}/js/errors.d.ts ${CMAKE_CURRENT_SOURCE_DIR}/js/session_types.d.ts $<TARGET_FILE_DIR:nxr_io_wasm>
   COMMAND ${CMAKE_COMMAND} -E copy ${PROJECT_SOURCE_DIR}/bindings/wasm/js/wrap.mjs $<TARGET_FILE_DIR:nxr_io_wasm>/compute.mjs)
+
+# THE BROWSER MODULE (js/web.mjs loads it): the core's session and classes only (src/core.cpp) for a page, a worker or Node, with NO DISK (no NODERAWFS; the
+# module's file system is in memory and empty): a copy that reads no dataset (made objects; a follower given the rows by its sequencer). The Studio ships
+# this folder's web.mjs, core.mjs, errors.mjs, nxr_session.mjs and nxr_session.wasm. NXR_WASM_WEB_LINK_FLAGS: extra link flags (a release: -O3; the
+# development folder links at -O1).
+set(NXR_WASM_WEB_LINK_FLAGS "" CACHE STRING "extra link flags of the browser module nxr_session_web (a release: -O3)")
+add_executable(nxr_session_web src/core.cpp src/web.cpp)
+target_compile_definitions(nxr_session_web PRIVATE NXR_NEURO_VERSION="${PROJECT_VERSION}")
+set_target_properties(nxr_session_web PROPERTIES OUTPUT_NAME nxr_session SUFFIX ".mjs")
+target_link_libraries(nxr_session_web PRIVATE nxr_session)
+separate_arguments(_nxr_web_flags UNIX_COMMAND "${NXR_WASM_WEB_LINK_FLAGS}")
+target_link_options(nxr_session_web PRIVATE -lembind -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createNxrSession -sENVIRONMENT=web,worker,node -sALLOW_MEMORY_GROWTH=1
+  -sMAXIMUM_MEMORY=4GB -sEMBIND_STD_STRING_IS_UTF8=1 -sSTACK_SIZE=8388608 -sEXPORT_EXCEPTION_HANDLING_HELPERS=1
+  "-sEXPORTED_RUNTIME_METHODS=['HEAPU8','UTF8ToString','getExceptionMessage']" ${_nxr_web_flags})
+add_custom_command(TARGET nxr_session_web POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/js/web.mjs ${CMAKE_CURRENT_SOURCE_DIR}/js/web.d.ts ${CMAKE_CURRENT_SOURCE_DIR}/js/core.mjs ${CMAKE_CURRENT_SOURCE_DIR}/js/core.d.ts
+    ${CMAKE_CURRENT_SOURCE_DIR}/js/errors.mjs ${CMAKE_CURRENT_SOURCE_DIR}/js/errors.d.ts ${CMAKE_CURRENT_SOURCE_DIR}/js/session_types.d.ts $<TARGET_FILE_DIR:nxr_session_web>)

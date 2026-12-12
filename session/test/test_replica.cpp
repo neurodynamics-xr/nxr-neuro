@@ -212,6 +212,69 @@ int main() {
   link3.pump();
   CHECK(stage.state().clock.rate == 2 && third.state().clock.rate == 2);
 
+  // ── made manifolds, fields and products stored by the sequencer: their properties and arrays sent once under their id; every copy stores them alike ──
+  const auto held = std::dynamic_pointer_cast<cl::Manifold>(kernel.object(helmet));
+  const auto made_line = cl::Manifold::line(8, 0.5, "s", 0, "made line");
+  const auto made_product = cl::product({held, made_line});
+  std::vector<double> pv(static_cast<std::size_t>(8 * V));
+  for (std::size_t k = 0; k < pv.size(); ++k) pv[k] = 0.125 * static_cast<double>(k);
+  const auto on_product = cl::Field::made(made_product, cl::memory_source(pv, {8 * V}), "made on product");
+  kernel.put_made(on_product);
+  CHECK(kernel.run("store", {{"id", on_product->id()}, {"name", "made on product"}}).applied());
+  const auto tetra = cl::Manifold::surface(cl::memory_source(std::vector<double>{0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1}, {4, 3}),
+                                           cl::memory_source(std::vector<std::int32_t>{0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3}, {4, 3}), "made tetra");
+  const auto on_tetra = cl::Field::made(tetra, cl::memory_source(std::vector<float>{1, 2, 3, 4}, {4}), "made on tetra");
+  kernel.put_made(on_tetra);
+  CHECK(kernel.run("store", {{"id", on_tetra->id()}}).applied());
+  link->pump();
+  link3.pump();
+  CHECK(stage.object(on_product->id()) && stage.object(on_product->id())->stored() && stage.object(made_product->id()) && stage.object(made_product->id())->stored());
+  CHECK(third.object(on_tetra->id()) && third.object(on_tetra->id())->stored());
+  CHECK(shared(stage) == shared(kernel) && shared(third) == shared(kernel) && follows.diverged().empty() && joins.diverged().empty());
+  if (!follows.diverged().empty()) std::printf("  diverged: %s\n", follows.diverged().c_str());
+
+  // ── a copy that reads NO dataset (a browser): it joins late; the rows of what came into play come in the state, the arrays it grids by request ──
+  Session far;
+  Replica remote(far, Replica::Role::follower, false);
+  Loopback link4;
+  orders.connect(link4.a);
+  remote.connect(link4.b);
+  link4.pump();
+  CHECK(far.state().subjects.size() == 1 && far.state().subjects[0].subject->remote());
+  CHECK(shared(far) == shared(kernel) && logged(far) == logged(kernel) && remote.diverged().empty());
+  if (!remote.diverged().empty()) std::printf("  diverged: %s\n", remote.diverged().c_str());
+  if (shared(far) != shared(kernel)) std::printf("  far: %s\n  kernel: %s\n", shared(far).dump().c_str(), shared(kernel).dump().c_str());
+  // a made field stored while it is joined: made from its description and arrays, adopted from the rows in the echo; its values the ones made
+  std::vector<double> qv(static_cast<std::size_t>(V));
+  for (std::size_t k = 0; k < qv.size(); ++k) qv[k] = 1.0 / (1.0 + static_cast<double>(k));
+  const auto on_helmet = cl::Field::made(held, cl::memory_source(qv, {V}), "made on helmet");
+  kernel.put_made(on_helmet);
+  kernel.run("store", {{"id", on_helmet->id()}});
+  kernel.run("set_address", {{"manifold", helmet}, {"vertex", 11}});
+  link->pump();
+  link3.pump();
+  link4.pump();
+  const auto far_field = std::dynamic_pointer_cast<cl::Field>(far.object(on_helmet->id()));
+  CHECK(far_field && far_field->stored() && far_field->array("values")->read() == on_helmet->array("values")->read());
+  CHECK(shared(far) == shared(kernel) && shared(stage) == shared(kernel) && remote.diverged().empty() && follows.diverged().empty());
+  // a stored field described, not read: its values come by grid cell through the sequencer
+  {
+    CHECK(!far.object(subject->field("pair")->id()));   // not in play yet: nothing of it on this copy
+    CHECK(kernel.run("add_display_layer", {{"shows", {{"kind", "field"}, {"object", subject->field("pair")->id()}}}}).applied());   // into play: its rows come
+    link->pump();
+    link3.pump();
+    link4.pump();
+    const auto pair_far = std::dynamic_pointer_cast<cl::Field>(far.object(subject->field("pair")->id()));
+    CHECK(pair_far && pair_far->array("values")->shape() == subject->field("pair")->array("values")->shape());
+    const auto j = kernel.grid(helmet);
+    const int lv = j->space().levels().size() > 1 ? j->space().levels()[1] : j->space().levels()[0];
+    std::vector<std::pair<std::int64_t, std::int64_t>> cs{{0, 0}, {1, 0}};
+    std::optional<Message> got;
+    remote.read_cells(pair_far->id(), lv, 0, cs, [&](const Message& m) { got = m; });
+    link4.pump();
+    CHECK(got && got->structured["kind"] == "array" && got->buffers[0] == direct(kernel, subject->field("pair"), lv, 0, cs));
+  }
+
   // ── grid cells: a field's values at the cells of a level, read by the sequencer, the bytes of a direct read ──
   const auto pair = subject->field("pair");
   const auto joint = kernel.grid(helmet);

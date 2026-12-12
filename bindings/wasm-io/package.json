@@ -1,7 +1,7 @@
 {
   "name": "@nxr/neuro",
   "version": "0.5.3",
-  "description": "nxr-neuro in WebAssembly: every command of the nxr-neuro command line as nxr.<verb>.<noun>(options) (datasets, subjects, add and read each class, imports, exports, pipelines) and the geometry compute, in one module. Node host (its file layer is Node's: Node, or Electron's main process).",
+  "description": "nxr-neuro in WebAssembly: every command of the nxr-neuro command line as nxr.<verb>.<noun>(options) (datasets, subjects, add and read each class, imports, exports, pipelines) and the geometry compute, in one module. Node host (its file layer is Node's: Node, or Electron's main process); `@nxr/neuro/web`: the core's session and classes alone for a page or a worker, no disk.",
   "type": "module",
   "main": "./index.mjs",
   "types": "./index.d.ts",
@@ -10,6 +10,11 @@
       "types": "./index.d.ts",
       "import": "./index.mjs",
       "default": "./index.mjs"
+    },
+    "./web": {
+      "types": "./web.d.ts",
+      "import": "./web.mjs",
+      "default": "./web.mjs"
     }
   },
   "files": [
@@ -25,6 +30,12 @@
     "compute.mjs",
     "nxr_io.mjs",
     "nxr_io.wasm",
+    "errors.mjs",
+    "errors.d.ts",
+    "web.mjs",
+    "web.d.ts",
+    "nxr_session.mjs",
+    "nxr_session.wasm",
     "LICENSE",
     "THIRD_PARTY_NOTICES.md"
   ],

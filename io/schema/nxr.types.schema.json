@@ -2083,7 +2083,7 @@
     },
     "replica_message": {
       "type": "object",
-      "description": "one message of the replica protocol (docs/specs/2026-12-12-replica-protocol.md; nxr/session/replica.h): its structured part, beside its binary buffers (C order, little-endian). Kinds: propose (follower -> sequencer: an operation, not numbered), echo (sequencer -> every copy that joined: the operation numbered, applied or refused), array (one array's bytes in one buffer: an operation's elements once under their id, or a reply), read and region (a follower asks for an array's region, or a field's values at grid cells), hello and state (a copy joins or rejoins: the operations it missed and the state to check against), refused (a message that could not be taken, to its sender only)",
+      "description": "one message of the replica protocol (docs/specs/2026-12-12-replica-protocol.md; nxr/session/replica.h): its structured part, beside its binary buffers (C order, little-endian). Kinds: propose (follower -> sequencer: an operation, not numbered), echo (sequencer -> every copy that joined: the operation numbered, applied or refused), array (one array's bytes in one buffer: an operation's elements once under their id, or a reply), read and region (a follower asks for an array's region, or a field's values at grid cells), made (a made object a store takes: its description and one buffer an array, once under its id), hello and state (a copy joins or rejoins: the operations it missed and the state to check against), refused (a message that could not be taken, to its sender only). To a copy that reads no dataset (its hello's datasets false), echo and state carry the rows of what comes into play (subjects, objects)",
       "properties": {
         "kind": {
           "type": "string",
@@ -2091,6 +2091,7 @@
             "propose",
             "echo",
             "array",
+            "made",
             "read",
             "region",
             "hello",
@@ -2222,6 +2223,35 @@
         "reason": {
           "type": "string",
           "description": "refused: why"
+        },
+        "datasets": {
+          "type": "boolean",
+          "description": "hello: false when the copy reads no dataset (a browser with no folder): its sequencer sends it the rows of what comes into play"
+        },
+        "subjects": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "description": "echo, state (to a copy that reads no dataset): the subjects open, described once a copy ({class, id, row, dataset {row, folder}}: Subject::describe)"
+        },
+        "objects": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "description": "echo, state (to a copy that reads no dataset): every stored object the operation (or the state and the operations missed) names, and what it relates to, first, described once a copy ({class, id, stored, row, own, factors, names, arrays {name: {dtype, shape}}, rows}: Subject::describe)"
+        },
+        "description": {
+          "type": "object",
+          "description": "made: the made object's properties (Subject::describe; stored false), from which the copy makes the same object"
+        },
+        "arrays": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "made: its arrays' names, one buffer each, in order"
         }
       },
       "required": [

@@ -8,3 +8,8 @@ export async function load() {
   const m = await import(pathToFileURL(join(PACKAGE, 'index.mjs')).href);
   return { ...m, nxr: await m.nxrNeuro() };
 }
+/** the browser module (web.mjs: the session and classes, no disk) of the same package */
+export async function loadWeb() {
+  const m = await import(pathToFileURL(join(PACKAGE, 'web.mjs')).href);
+  return { ...m, nxr: await m.nxrSession() };
+}

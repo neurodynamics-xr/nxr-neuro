@@ -59,6 +59,7 @@ struct Found { std::string id; Json record; std::vector<std::int32_t> codes; };
 // the stored tree of a surface, when there is one: its row's record and its codes (ONE small integer array), nothing of the geometry
 std::optional<Found> find_tree(const cl::Manifold& m) {
   std::shared_ptr<cl::Selection> t;
+  if (!m.holder()) return std::nullopt;   // a made manifold: no stored tree
   try { t = m.holder()->selection(tree_name(m.name())); } catch (const io::Error&) { return std::nullopt; }
   if (!t || t->row().value("manifold_id", std::string()) != m.id()) return std::nullopt;
   Found f;

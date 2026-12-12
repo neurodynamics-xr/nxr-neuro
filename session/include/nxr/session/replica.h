@@ -86,8 +86,12 @@ class Loopback {
 class Replica {
  public:
   enum class Role { sequencer, follower };
-  /** `session` kept identical with the other copies; a follower's session is set to follow (Session::follow) */
-  Replica(Session& session, Role role);
+  /** `session` kept identical with the other copies; a follower's session is set to follow (Session::follow). A follower that cannot read the datasets
+   *  (`reads_datasets` false: a browser with no folder) says so in its hello: its sequencer then sends the ROWS of what comes into play (the subjects
+   *  opened, every stored object an operation names and what it relates to, as Subject::describe gives them) in the echo or the state, and the copy makes
+   *  those objects from them (Subject::remote); their arrays are read through the sequencer (`read`, `read_cells`), a manifold's whole before an operation
+   *  that grids it is applied. */
+  Replica(Session& session, Role role, bool reads_datasets = true);
   ~Replica();
   Replica(const Replica&) = delete;
   Replica& operator=(const Replica&) = delete;
@@ -117,7 +121,13 @@ class Replica {
   static Message region(Session& session, const Json& request);
 
  private:
-  struct Link { std::shared_ptr<Transport> transport; bool joined = false; std::set<std::string> arrays; };
+  struct Link {
+    std::shared_ptr<Transport> transport;
+    bool joined = false;
+    std::set<std::string> arrays;      // the elements and made objects it holds
+    bool rows = false;                 // it reads no dataset: the rows of what comes into play are sent to it
+    std::set<std::string> described;   // the subjects and stored objects described to it
+  };
   Message message(const std::string& kind) const;
   void send(Link& link, Message m);
   void receive(const std::shared_ptr<Link>& link, Message m);
@@ -125,6 +135,12 @@ class Replica {
   void follower_receive(const Message& m);
   void echo(const Operation& op);
   Message array_of(const std::string& id);
+  Message made_of(const std::string& id);                  // a made object a store took: its description and its arrays (one buffer each), once under its id
+  void describe(Link& link, const Operation* op, const Json* state, Json& structured);   // the rows of what comes into play, for a link that reads no dataset
+  void describe(Link& link, const std::shared_ptr<io::classes::Instance>& object, Json& objects);
+  void take(const Json& structured);                       // a follower: the subjects and objects described in an echo or a state
+  bool fetched(const Operation& op);                       // a follower with remote subjects: the arrays an operation's manifolds need, asked for; true when here
+  void build_made(const Operation& op);                    // a follower: the made objects a store takes, made from their descriptions and arrays, put
   void process();          // a follower applies the echoes it holds, in order, once their arrays are here
   void hello();
 
@@ -144,6 +160,11 @@ class Replica {
   std::optional<Json> snapshot_;                    // the sequencer's state to check against after catching up
   std::int64_t snapshot_sequence_ = 0;
   bool hello_sent_ = false;
+  bool reads_datasets_ = true;
+  struct Made { Json description; std::map<std::string, std::shared_ptr<const io::classes::ArraySource>> arrays; };
+  std::map<std::string, Made> made_;                                       // made objects received, by id
+  std::map<std::string, std::shared_ptr<io::classes::Subject>> remote_;    // remote subjects, by id
+  std::shared_ptr<std::map<std::string, std::shared_ptr<const io::classes::ArraySource>>> fetched_;   // "<object>/<array>" -> its bytes, read whole
   std::string diverged_;
   std::vector<Json> refusals_;
 };

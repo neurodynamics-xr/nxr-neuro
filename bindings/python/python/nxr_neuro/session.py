@@ -301,11 +301,13 @@ class Loopback:
 
 class Replica:
     """`session` kept identical with the other copies: role "sequencer" (orders the operations, echoes them; the kernel) or "follower" (its operations are
-    proposed and applied when echoed; a follower's method returns the operation with result "proposed"). `diverged` is empty while the copies agree."""
+    proposed and applied when echoed; a follower's method returns the operation with result "proposed"). `diverged` is empty while the copies agree.
+    `datasets=False`: a follower that reads no dataset (a browser's copy): its sequencer sends it the rows of what comes into play, and it reads arrays
+    through the sequencer."""
 
-    def __init__(self, session: Session, role: str = "follower"):
+    def __init__(self, session: Session, role: str = "follower", datasets: bool = True):
         self.session = session
-        self._r = _core._Replica(session._s, role)
+        self._r = _core._Replica(session._s, role, bool(datasets))
 
     def connect(self, transport) -> None:
         self._r.connect(getattr(transport, "_t", transport))

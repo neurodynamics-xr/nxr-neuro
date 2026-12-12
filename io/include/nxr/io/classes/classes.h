@@ -45,6 +45,7 @@
 #pragma once
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -187,6 +188,24 @@ class Subject : public Instance, public std::enable_shared_from_this<Subject> {
 
   // The row of `table` with this id in the subject's database, as a relation holds it (an instance for the six classes); used by the instances' relations.
   Related resolve(const std::string& table, const std::string& id) const;
+
+  // AN OBJECT'S DESCRIPTION: its properties as one JSON, what another copy of a session needs to make the same object (no database, no file):
+  // {class, id, stored, row (its row as stored, or as it will be), own (a manifold's topology and geometry), factors and names (a selection's),
+  //  arrays {name: {dtype, shape}} (read through `array(name)`: a stored one's headers only), rows {"<table>/<id>": row} (its relations to tables with no class),
+  //  made {relation: id} (a made object's own relations: manifold, factors, from, to, selection, field, merge)}; a subject's: {class, id, row, dataset {row, folder}}.
+  static Json describe(const Instance& object);
+  // THE SAME MADE OBJECT on another copy: from its description (stored false) and its arrays (by name), the objects it relates to by id from `related`
+  // (its manifold, a product's factors, an operator's two ends, measurements' selection and field). Error(invalid_argument) for a stored description.
+  static std::shared_ptr<Instance> made_from(const Json& description, std::map<std::string, std::shared_ptr<const ArraySource>> arrays,
+                                             const std::function<std::shared_ptr<Instance>(const std::string& id)>& related);
+  // A REMOTE SUBJECT: made from its description (Subject::describe), for a copy that cannot read the dataset (a browser): no database; its stored objects are
+  // made from the descriptions it is given (`give`: rows, never files), their arrays through `arrays` (the source of an object's array, from its description's
+  // {dtype, shape}: a copy's reads through its sequencer). Measurements and products of selections are not described yet (Error(not_found)).
+  using RemoteArrays = std::function<std::shared_ptr<const ArraySource>(const std::string& object, const std::string& name, const Json& meta)>;
+  static std::shared_ptr<Subject> remote(const Json& description, RemoteArrays arrays);
+  bool remote() const;
+  // a remote subject: one stored object's description (a later one for the same id replaces it)
+  void give(const Json& description) const;
 
   // the library's: what the subject holds (its database, its instances), defined in classes.cpp
   struct Impl;
