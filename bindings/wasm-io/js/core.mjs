@@ -26,6 +26,7 @@ const count = (shape) => shape.reduce((n, d) => n * d, 1);
 export function coreApi(M, NxrError) {
   const refusal = (e) => {
     if (e instanceof NxrError) return e;
+    if (e?.name === 'SuspendError') return new NxrError('this call reads or writes a granted folder: use its `_io` form (a Promise)', 'unsupported');
     if (e instanceof Error && typeof e.code === 'string') return new NxrError(e.message, e.code);
     if (typeof M.getExceptionMessage === 'function' && !(e instanceof Error)) {
       try { const [type, message] = M.getExceptionMessage(e); return new NxrError(message || type, 'internal'); } catch { /* not a C++ exception */ }
@@ -36,7 +37,15 @@ export function coreApi(M, NxrError) {
   const invalid = (m) => new NxrError(m, 'invalid_argument');
 
   // every handle of the module (an instance, a grid, a filterbank, a heap buffer) is deleted when its JavaScript owner is collected
-  const handles = new FinalizationRegistry((h) => { try { h.delete(); } catch { /* deleted already */ } });
+  // In the browser module (`io`: a granted folder may be open) an instance or a session is first dropped inside an asynchronous call: the last object holding
+  // a granted folder's database closes it, which only such a call may do.
+  const io = typeof M.session_apply_io === 'function';
+  const remove = (h) => { try { h.delete(); } catch { /* deleted already */ } };
+  const handles = new FinalizationRegistry((h) => {
+    const drop = io && (h instanceof M.Instance ? M.drop_io : h instanceof M.Session ? M.session_drop_io : null);
+    // shortcut: a grid, filterbank or eigenmodes handle holding the last reference to a granted subject is still deleted synchronously; drop it too if that happens
+    if (drop) later(() => drop(h)).finally(() => remove(h)); else remove(h);
+  });
   const own = (owner, h) => { handles.register(owner, h); return owner; };
 
   // ── arrays ──
@@ -316,6 +325,25 @@ export function coreApi(M, NxrError) {
       if (!(name in C.prototype)) Object.defineProperty(C.prototype, name, { get() { return call(() => wrap(this._h.relation(name))); } });
   }
 
+  // THE BROWSER MODULE'S ASYNCHRONOUS CALLS (web.mjs, a granted folder): the module was linked with them (src/core.cpp NXR_WEB_STORE). Only these may read or
+  // write a granted folder (/granted/...): each returns a Promise while the module waits on the browser's file calls; every other call stays synchronous.
+  // one at a time: while a call waits on the browser, the module's stack is suspended and no other call may change what it is changing (an operation applied
+  // meanwhile is refused, `busy`); reads stay allowed
+  let tail = Promise.resolve(), busy = 0;
+  const later = (f) => {
+    const run = tail.then(async () => { ++busy; try { return await f(); } catch (e) { throw refusal(e); } finally { --busy; } });
+    tail = run.catch(() => {});
+    return run;
+  };
+  const idle = () => { if (busy) throw new NxrError('a call to a granted folder is in progress: await it first', 'busy'); };
+  if (io) {
+    Dataset.prototype.subject_io = function (name_or_id) { return later(async () => wrap(await M.subject_io(this._h, name_or_id))); };
+    for (const cls of ['manifold', 'field', 'selection', 'operator'])
+      Subject.prototype[`${cls}_io`] = function (n) { return later(async () => wrap(await M.node_io(this._h, cls, n))); };
+    Subject.prototype.measurements_io = function (selection, measure) { return later(async () => wrap(await M.measurements_io(this._h, unwrap(selection, 'selection'), measure))); };
+    Node.prototype.array_io = function (name, start, stop) { return later(async () => typedOf(await M.array_io(this._h, name, start ?? null, stop ?? null))); };
+  }
+
   class Eigenmodes {
     constructor(h) { Object.defineProperty(this, '_h', { value: h }); handles.register(this, h); }
     get stem() { return this._h.stem(); }
@@ -390,7 +418,7 @@ export function coreApi(M, NxrError) {
     // the operation format
     /** an operation, not applied; `gesture`: the gesture it belongs to (consecutive undoable operations of one gesture are one undo step) */
     propose(name, args = {}, gesture = '') { return { ...JSON.parse(call(() => this._s.propose(name, JSON.stringify(args)))), gesture }; }
-    apply(operation) { return JSON.parse(call(() => this._s.apply(JSON.stringify(operation)))); }
+    apply(operation) { idle(); return JSON.parse(call(() => this._s.apply(JSON.stringify(operation)))); }
     /** the operations to send for one: a move under the screen preset becomes a set_address and a set_heading every copy applies alike */
     resolve(operation) { return JSON.parse(call(() => this._s.resolve(JSON.stringify(operation)))); }
     /** propose, resolve and apply (Python's `do`, C++'s `run`): the first operation applied, or the one refused */
@@ -435,6 +463,23 @@ export function coreApi(M, NxrError) {
     be_sequencer(handle = null) { call(() => this._s.be_sequencer(handle ? handle._number() : 0)); }
     // the operations
     open_subject(dataset, subject) { return this.run('open_subject', { dataset: String(dataset), subject }); }
+    // the browser module, a granted folder: the operations that read or write it, awaited (`apply_io` is `apply` bound async)
+    async apply_io(operation) { return JSON.parse(await later(() => M.session_apply_io(this._s, JSON.stringify(operation)))); }
+    async run_io(name, args = {}, gesture = '') {
+      if (!io) throw new NxrError('this module has no asynchronous calls: run() writes its disk directly', 'unsupported');
+      let first = null;
+      for (const op of this.resolve(this.propose(name, args, gesture))) {
+        const done = await this.apply_io(op);
+        first = first ?? done;
+        if (done.result !== 'applied' && done.result !== 'proposed') return done;
+      }
+      return first;
+    }
+    open_subject_io(dataset, subject) { return this.run_io('open_subject', { dataset: String(dataset), subject }); }
+    store_io(made, name = null, subject = null) {
+      if (typeof made !== 'string') call(() => this._s.put_made(unwrap(made, 'made')));
+      return this.run_io('store', given({ id: idOf(made), name, subject }));
+    }
     close_subject(subject) { return this.run('close_subject', { subject }); }
     make_selection(manifold, cells, name = null, gesture = '') {
       const op = this.propose('make_selection', given({ manifold: idOf(manifold), name }), gesture);
@@ -561,10 +606,14 @@ export function coreApi(M, NxrError) {
     LinearOperator,
     /** open a dataset read only (no lock, nothing written): a Dataset */
     open_dataset: (folder) => call(() => wrap(M.open_dataset(String(folder)))),
+    /** the browser module: open a dataset in a granted folder read only (a Promise) */
+    open_dataset_io: (folder) => later(async () => wrap(await M.open_dataset_io(String(folder)))),
     /** the manifold (or stored selection) made by the product a x b: the stored one when the stored factors have one, else a MADE product */
     product: (a, b) => call(() => wrap(M.product(unwrap(a, 'a'), unwrap(b, 'b')))),
     /** the factors of a manifold (selection) made by a product */
     factor: (made) => call(() => wrapAll(M.factor(unwrap(made, 'made')))),
     array, alloc, device,
+    /** the queue the asynchronous calls go through, one at a time (the browser face's own calls use it too) */
+    _queue: later,
   };
 }

@@ -38,12 +38,16 @@ add_custom_command(TARGET nxr_io_wasm POST_BUILD
 # development folder links at -O1).
 set(NXR_WASM_WEB_LINK_FLAGS "" CACHE STRING "extra link flags of the browser module nxr_session_web (a release: -O3)")
 add_executable(nxr_session_web src/core.cpp src/web.cpp)
-target_compile_definitions(nxr_session_web PRIVATE NXR_NEURO_VERSION="${PROJECT_VERSION}")
+# NXR_WEB_STORE: the calls that may reach a granted folder are bound async too (src/core.cpp); WASMFS + JSPI + js/granted.lib.js: the folders the user grants
+# (File System Access) or the origin-private file system mounted at /granted (src/web.cpp). JSPI needs Chrome 137+ (WebAssembly.Suspending); no fallback.
+target_compile_definitions(nxr_session_web PRIVATE NXR_NEURO_VERSION="${PROJECT_VERSION}" NXR_WEB_STORE)
 set_target_properties(nxr_session_web PROPERTIES OUTPUT_NAME nxr_session SUFFIX ".mjs")
 target_link_libraries(nxr_session_web PRIVATE nxr_session)
 separate_arguments(_nxr_web_flags UNIX_COMMAND "${NXR_WASM_WEB_LINK_FLAGS}")
+set_property(TARGET nxr_session_web APPEND PROPERTY LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/js/granted.lib.js)
 target_link_options(nxr_session_web PRIVATE -lembind -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createNxrSession -sENVIRONMENT=web,worker,node -sALLOW_MEMORY_GROWTH=1
   -sMAXIMUM_MEMORY=4GB -sEMBIND_STD_STRING_IS_UTF8=1 -sSTACK_SIZE=8388608 -sEXPORT_EXCEPTION_HANDLING_HELPERS=1
+  -sWASMFS -sJSPI --js-library=${CMAKE_CURRENT_SOURCE_DIR}/js/granted.lib.js
   "-sEXPORTED_RUNTIME_METHODS=['HEAPU8','UTF8ToString','getExceptionMessage']" ${_nxr_web_flags})
 add_custom_command(TARGET nxr_session_web POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/js/web.mjs ${CMAKE_CURRENT_SOURCE_DIR}/js/web.d.ts ${CMAKE_CURRENT_SOURCE_DIR}/js/core.mjs ${CMAKE_CURRENT_SOURCE_DIR}/js/core.d.ts
