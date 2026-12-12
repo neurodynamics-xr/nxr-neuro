@@ -96,12 +96,12 @@ Filterbank filterbank_on(const std::vector<FilterDomain>& domains, double halfWi
     // the edges: the levels' scales but the finest's; the finest level's filter is the frame's open-ended top member
     std::vector<double> edges;
     std::vector<int> levelOf;
+    // one grid level (or a uniform mode's level at the top): no edge, a one-member bank, the all-pass filter [0, top] (a filterbank with one member is a filter)
     if (d.mode == "uniform") {
-      if (!(d.scales.front() < d.top * (1 - 1e-12))) throw std::invalid_argument("filterbank: the mode's level is the domain's top: one all-pass filter, nothing to split");
-      edges = {d.scales.front()};
-      levelOf = {d.levels.front(), -1};
+      const bool top = !(d.scales.front() < d.top * (1 - 1e-12));
+      if (!top) edges = {d.scales.front()};
+      levelOf = top ? std::vector<int>{d.levels.front()} : std::vector<int>{d.levels.front(), -1};
     } else {
-      if (n < 2) throw std::invalid_argument("filterbank: one grid level: one all-pass filter, nothing to split");
       edges.assign(d.scales.begin(), d.scales.end() - 1);
       levelOf = d.levels;
     }
@@ -121,6 +121,7 @@ Filterbank filterbank_on(const std::vector<FilterDomain>& domains, double halfWi
       if (d.count < 1) throw std::invalid_argument("filterbank: a line needs its count of samples");
       tf::Design design(tf::Family::Meyer, 1.0, tf::Sides::Analytic);
       design.edges = edges;
+      design.oneFilter = edges.empty();
       design.halfWidth = halfWidth;
       bank.time = tf::timeBank(design, static_cast<std::size_t>(d.count), 2 * d.top);
       bank.timeFactor = static_cast<int>(i);
@@ -132,17 +133,31 @@ Filterbank filterbank_on(const std::vector<FilterDomain>& domains, double halfWi
   return bank;
 }
 
-Eigen::MatrixXd filterbank_gains(const Filterbank& bank, const std::vector<Eigen::VectorXd>& coordinates) {
+Eigen::MatrixXd filterbank_gains(const Filterbank& bank, const std::vector<Eigen::VectorXd>& coordinates, const std::optional<std::vector<std::int64_t>>& members) {
   if (coordinates.size() != bank.levels.size()) throw std::invalid_argument("filterbank: one coordinate a factor");
-  if (!bank.joint) return bank.graph ? fb::gains(*bank.graph, coordinates[0]) : tf::gains(*bank.time, coordinates[0]);
+  std::vector<std::int64_t> chosen;
+  if (members) chosen = *members;
+  else for (std::int64_t m = 0; m < bank.size(); ++m) chosen.push_back(m);
+  for (const auto m : chosen)
+    if (m < 0 || m >= bank.size()) throw std::invalid_argument("filterbank: no filter " + std::to_string(m) + " (" + std::to_string(bank.size()) + " filters)");
+  const auto cols = static_cast<Eigen::Index>(chosen.size());
+  if (!bank.joint) {   // one factor: only the chosen members' gains are evaluated
+    const Eigen::VectorXd& x = coordinates[0];
+    Eigen::MatrixXd G(x.size(), cols);
+    for (Eigen::Index j = 0; j < cols; ++j) {
+      const auto m = static_cast<std::size_t>(chosen[static_cast<std::size_t>(j)]);
+      for (Eigen::Index k = 0; k < x.size(); ++k) G(k, j) = bank.graph ? bank.graph->members[m].gain(x(k)) : bank.time->members[m].gain(x(k));
+    }
+    return G;
+  }
   const Eigen::VectorXd& lambda = coordinates[static_cast<std::size_t>(bank.graphFactor)];
   const Eigen::VectorXd& f = coordinates[static_cast<std::size_t>(bank.timeFactor)];
-  const jf::Plane plane{fb::gains(*bank.graph, lambda), tf::gains(*bank.time, f), f};
-  Eigen::MatrixXd G(lambda.size() * f.size(), bank.joint->size());
-  for (int m = 0; m < bank.joint->size(); ++m) {
-    Eigen::MatrixXd W = jf::jointfilters(*bank.joint, plane, lambda, m).real();   // [lambda x f]
+  const jf::Plane plane{fb::gains(*bank.graph, lambda), tf::gains(*bank.time, f), f};   // the factors' gains: [K x graph filters], [F x time filters]
+  Eigen::MatrixXd G(lambda.size() * f.size(), cols);
+  for (Eigen::Index j = 0; j < cols; ++j) {
+    Eigen::MatrixXd W = jf::jointfilters(*bank.joint, plane, lambda, static_cast<int>(chosen[static_cast<std::size_t>(j)])).real();   // [lambda x f]
     if (bank.graphFactor != 0) W.transposeInPlace();                               // the first factor fastest
-    G.col(m) = Eigen::Map<const Eigen::VectorXd>(W.data(), W.size());
+    G.col(j) = Eigen::Map<const Eigen::VectorXd>(W.data(), W.size());
   }
   return G;
 }

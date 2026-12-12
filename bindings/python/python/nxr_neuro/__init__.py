@@ -21,7 +21,7 @@ from . import _commands
 from ._commands import Handle, Result, open, run  # noqa: A004  (nxr_neuro.open: a handle on a dataset, for the commands)
 from ._core import Dataset, Field, Manifold, Operator, Subject, factor, open_dataset, product   # the classes, read only (step 1)
 from ._core import ChannelGrid, FactorGrid, GraphGrid, GridMode, GridOrder, JointCell, LatticeGrid, LineGrid, PointGrid, ProductGrid, SurfaceGrid, TreeGrid   # the grid of a manifold (Manifold.grid())
-from ._core import Filterbank, filterbank_on   # a manifold's filterbank (Manifold.filterbank()); a made manifold's from its domains
+from ._core import Filterbank   # a manifold's filterbank (Manifold.filterbank(), made or stored)
 from .grid import InGridOrder   # the grid's order at the manifold: Manifold.to_grid / from_grid / in_grid_order
 from .session import Session   # the session: its state and the operations that change it
 from ._core import LinearOperator, Space   # the operator type of the compute library (Operator.linear() gives a stored one)
@@ -94,7 +94,6 @@ __all__ = [
     "ProductGrid",
     "JointCell",
     "Filterbank",
-    "filterbank_on",
     "Session",
     "Result",
     "Error",

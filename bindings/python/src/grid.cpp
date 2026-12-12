@@ -229,7 +229,7 @@ void bind_grid(nb::module_& m) {
   m.def("arrays_opened", &nxr::io::arrays_opened, "how many arrays this process has opened for reading (a check that reads metadata only counts them)");
   nb::type<cl::Manifold>().attr("grid_structure") = nb::cpp_function(
       [](std::shared_ptr<cl::Manifold> self, std::optional<g::GridMode> mode) {
-        return nxr::session::structure_of(self->holder()->manifold(self->id()), mode.value_or(g::GridMode{})).dump();
+        return nxr::session::structure_of(self, mode.value_or(g::GridMode{})).dump();   // `self` is the instance's own owner (enable_shared_from_this)
       },
       nb::is_method(), "mode"_a = nb::none(),
       "The grid's structure from the rows alone, as JSON text (levels with their grid cells, sizes and scales; the measure; lambda_max; where each came from).");
@@ -262,8 +262,17 @@ void bind_grid(nb::module_& m) {
         }
         return out;
       }, "Each factor: its domain (coordinate, [0, top], the mode's levels and their scales, where they came from), its bank (graph or time) and filters.")
-      .def("gains", [](const mf::Filterbank& b, const std::vector<Eigen::VectorXd>& coordinates) { return mf::filterbank_gains(b, coordinates); }, "coordinates"_a,
-           "Every atom's gain on the product of the factors' points: [points x atoms], the first factor fastest on the points.")
+      .def("gains", [](const mf::Filterbank& b, const std::vector<Eigen::VectorXd>& coordinates, nb::handle members) {
+             std::optional<std::vector<std::int64_t>> chosen;
+             if (!members.is_none()) {   // the filters wanted: their indices, or a Selection (value) of the bank's members, its indices
+               nb::object list = nb::hasattr(members, "indices") ? nb::object(members.attr("indices")) : nb::borrow(members);
+               chosen.emplace();
+               for (nb::handle x : nb::iter(list)) chosen->push_back(nb::cast<std::int64_t>(nb::int_(x)));
+             }
+             return mf::filterbank_gains(b, coordinates, chosen);
+           }, "coordinates"_a, "members"_a = nb::none(),
+           "The gains of the filters wanted (`members`: their indices, or a Selection of the bank's members; default every filter) on the product of the factors' "
+           "points: [points x members], the first factor fastest on the points. Only those filters are evaluated.")
       .def("coverage", [](const mf::Filterbank& b, double solved_top) {
              if (!b.graph) throw std::invalid_argument("coverage is of an eigenvalue factor's filters");
              return nxr::spectral::graphfilterbank::coverage(*b.graph, b.domains[static_cast<std::size_t>(b.graphFactor)].top, solved_top);
@@ -273,49 +282,22 @@ void bind_grid(nb::module_& m) {
       .def("levels_of", &mf::Filterbank::levelsOf, "atom"_a)
       .def("atom_of", &mf::Filterbank::atomOf, "filters"_a)
       .def("atoms_at", &mf::Filterbank::atomsAt, "levels"_a);
-  m.def("filterbank_on",
-        [](const std::vector<nb::dict>& domains, double half_width) {
-          // each factor's domain as the core defines it (FilterDomain): a made manifold has no rows, so its domain is given (a line's from its count and rate)
-          std::vector<mf::FilterDomain> ds;
-          for (const nb::dict& d : domains) {
-            mf::FilterDomain f;
-            for (auto item : d) {
-              const std::string k = nb::cast<std::string>(item.first);
-              if (k == "kind") f.kind = nb::cast<std::string>(item.second);
-              else if (k == "coordinate") f.coordinate = nb::cast<std::string>(item.second);
-              else if (k == "top") f.top = nb::cast<double>(item.second);
-              else if (k == "count") f.count = nb::cast<std::int64_t>(item.second);
-              else if (k == "mode") f.mode = nb::cast<std::string>(item.second);
-              else if (k == "levels") f.levels = nb::cast<std::vector<int>>(item.second);
-              else if (k == "scales") f.scales = nb::cast<std::vector<double>>(item.second);
-              else if (k == "source") f.source = nb::cast<std::string>(item.second);
-              else throw std::invalid_argument("filterbank_on: a domain has no '" + k + "' (kind, coordinate, top, count, mode, levels, scales, source)");
-            }
-            if (f.source == "rows") f.source = "given";
-            ds.push_back(std::move(f));
-          }
-          return mf::filterbank_on(ds, half_width);
-        },
-        "domains"_a, "half_width"_a = 1.0 / 3.0,
-        "The filterbank on given domains (one factor, or an eigenvalue factor and a line), for a MADE manifold that has no rows: each domain a dict of "
-        "FilterDomain's fields (kind, coordinate frequency | eigenvalue, top, count (a line's samples), mode, levels, scales ascending, source), as "
-        "Filterbank.factors gives them. The same bank Manifold.filterbank gives a stored manifold of that domain.");
   nb::type<cl::Manifold>().attr("filterbank") = nb::cpp_function(
       [](std::shared_ptr<cl::Manifold> self, std::optional<g::GridMode> mode, double half_width) {
-        return nxr::session::filterbank_of(self->holder()->manifold(self->id()), mode.value_or(g::GridMode{}), half_width);
+        return nxr::session::filterbank_of(self, mode.value_or(g::GridMode{}), half_width);
       },
       nb::is_method(), "mode"_a = nb::none(), "half_width"_a = 1.0 / 3.0,
-      "The manifold's filterbank on its own domain, from its rows (no array read when they hold the measure and the stored tree): one filter per grid level "
+      "The manifold's filterbank on its own domain, made or stored, from its properties (no array read when they hold the measure and the stored tree; a made "
+      "surface's tree from its mesh): one filter per grid level (one grid level: a one-member bank, the all-pass filter) "
       "of the mode, the graph or time filterbank's Meyer frame (tight); a product's, the joint filterbank of its factors'.");
 
   // Manifold.grid(): the grid of a stored manifold (cached while the instance is held)
   nb::type<cl::Manifold>().attr("grid") = nb::cpp_function(
       [](std::shared_ptr<cl::Manifold> self, std::optional<std::pair<std::shared_ptr<cl::Manifold>, std::vector<std::int64_t>>> through) {
-        // the instance as its subject holds it (a shared pointer made from a Python object is a new owner that ends with the call; the subject's is the one the cache follows)
-        auto held = [](const std::shared_ptr<cl::Manifold>& m) { return m->holder()->manifold(m->id()); };
+        // `self` is the instance's own owner (enable_shared_from_this), made or stored: the one the cache follows
         std::optional<nxr::session::Through> t;
-        if (through) t = nxr::session::Through{held(through->first), through->second};
-        return grid_out(nxr::session::grid_of(held(self), t));
+        if (through) t = nxr::session::Through{through->first, through->second};
+        return grid_out(nxr::session::grid_of(self, t));
       },
       nb::is_method(), "through"_a = nb::none(),
       "The manifold's grid, computed from its count and spacing (cached while the instance is held; a surface's stored tree read and checked when there is one), every mode's levels and its order: a "

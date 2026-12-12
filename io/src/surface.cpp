@@ -166,6 +166,7 @@ SurfaceInfo add_surface(SubjectWriter& sub, const SurfaceOptions& opt, const std
 
   ManifoldSpec m;
   m.name = name;
+  m.id = opt.id;
   m.path = path;
   m.type = "surface";
   m.n_vertices = nv;

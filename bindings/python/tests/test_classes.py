@@ -49,8 +49,8 @@ def test_product_is_an_operation(demo):
     assert both.kind is None   # how it was made, never a kind
     assert both.made_by["operation"] == "product" and both.made_by["of"][0] is sensors and both.made_by["of"][1] is clock
     assert nn.product(sensors, clock) is both and nn.factor(both) == [sensors, clock]
-    with pytest.raises(nn.NotFound):
-        nn.product(clock, sensors)   # the order is the product's; making a new one is a later step
+    reversed_ = nn.product(clock, sensors)   # the order is the product's: none stored in this order, so a MADE product (runtime, no row)
+    assert not reversed_.stored and reversed_ is not both and reversed_.made_by["of"][0] is clock
     with pytest.raises(nn.InvalidArgumentError):
         nn.factor(sensors)
 

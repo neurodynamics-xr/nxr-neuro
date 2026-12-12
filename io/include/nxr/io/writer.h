@@ -344,7 +344,7 @@ class SubjectWriter {
   std::string manifold(ManifoldSpec spec);
   // The PRODUCT of manifolds, in array-dimension order (D37) — no node, a row its subject's root carries.
   std::string product(const std::vector<std::string>& factors, const std::optional<std::string>& acquisition_id = std::nullopt,
-                      bool inherit_acquisition = true, const std::optional<std::string>& name = std::nullopt);
+                      bool inherit_acquisition = true, const std::optional<std::string>& name = std::nullopt, const std::optional<std::string>& id = std::nullopt);
   // A FIELD node: its row (the array's layout from its meta), laid out, then populated.
   std::string field(FieldSpec spec);
   // An OPERATOR node: dense (an array), sparse (a group of indptr · indices · data), analytic (no bytes) or declared without its bytes.

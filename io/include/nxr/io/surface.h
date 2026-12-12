@@ -76,6 +76,7 @@ struct SurfaceOptions {
   std::optional<std::string> comment;
   std::string cs_key = "scs";
   std::optional<Json> producer;           // rides in the manifold's provenance
+  std::optional<std::string> id;          // the row's id when the maker already gave it one (a made surface stored by the session)
   // Brainstorm's anatomy (`nxr.convert.surface.add_surface`): the registration sphere (`sphere_cols` values a vertex; used when it holds one row a
   // vertex), the hemispheres (components of the cortex), and the parcellations (a set `<surface>_atlases`, each member a partition).
   std::vector<double> sphere;

@@ -15,13 +15,25 @@
 // the reverse, so nothing is kept alive by a cycle. An instance is kept by the subject whose package holds its row (a row another package anchors there included).
 //
 // The product is an OPERATION, not a kind of manifold: a manifold made by a product records how it was made (`made_by`) and has no kind of its own (`kind` is null).
-// `product(factors)` finds the stored manifold (or selection) made by the product of the factors, in order; `factor(m)` gives back the factors. Making a new product
-// is not in this step: a product not stored is refused.
+// `product(factors)` finds the stored manifold made by the product of the stored factors, in order, or MAKES one (a runtime manifold); `factor(m)` gives back the factors.
+//
+// AN OBJECT IS MADE FROM ITS PROPERTIES; reading from file is one way to supply them. A Manifold and a Field hold their properties (what a stored row has: kind, counts,
+// rank, a line's origin, spacing and unit, a surface's measure and bounding box, `made_by`; a field's manifold, value type, components, data type) and the arrays the
+// object needs: io's reader (Subject::manifold, Subject::field) is one constructor, properties from the rows and arrays read lazily by whoever needs them, as before;
+// the RUNTIME constructors (Manifold::line, Manifold::surface, product, Field::made) take the properties, and a made surface its mesh, a made field its values, in memory.
+// THE ARRAYS, ONE WAY: an object holds an ARRAY SOURCE per array it has (a surface's `positions` and `faces`, a field's `values`) and every consumer reads through
+// `array(name)`, whatever made the object. Two kinds behind the one interface (ArraySource: shape, dtype, reads of a region): a STORE source (the array's key in
+// the subject's Zarr tree, opened lazily on the first read and read by region through io: nothing is read when the object is made) and a MEMORY source (a buffer
+// the object holds: moved in from C++, or a NumPy array wrapped without a copy, in its own dtype). Storing a made object writes its memory sources to the store
+// and switches them to store sources (same id).
+// A made object has a new UUIDv7 id, no row and `stored()` false; everything that works from properties (the grid's structure, a manifold's filterbank) works on it
+// unchanged. Storing is optional: the session's `store` writes it under its id and its subject ADOPTS it (Subject::adopt): the same instance, `stored()` true.
 //
 // This header includes neither the database nor the record API: bindings include it (cmake/check_records_layering.cmake).
 #pragma once
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -53,6 +65,25 @@ struct MadeBy {
   std::vector<std::shared_ptr<T>> of;
   std::vector<std::optional<std::int64_t>> levels;
 };
+
+// AN ARRAY SOURCE: one array's shape, dtype (as the store names it: float32, float64, int32, ...) and reads of a region [start, stop) per axis, as raw
+// little-endian bytes in C order. `data()` is a memory source's buffer (read in place, no copy), nullptr for a store source.
+class ArraySource {
+ public:
+  virtual ~ArraySource() = default;
+  virtual std::vector<std::int64_t> shape() const = 0;
+  virtual std::string dtype() const = 0;
+  virtual std::vector<std::uint8_t> read(const std::vector<std::int64_t>& start, const std::vector<std::int64_t>& stop) const = 0;
+  std::vector<std::uint8_t> read() const;   // the whole array
+  virtual const void* data() const { return nullptr; }
+  virtual bool in_memory() const = 0;
+  std::int64_t size() const;                // its count of values
+};
+// A MEMORY SOURCE over `data` (C order, `dtype`), kept alive by `owner` (a NumPy array's reference, a moved buffer): no copy.
+std::shared_ptr<const ArraySource> memory_source(std::shared_ptr<const void> owner, const void* data, std::string dtype, std::vector<std::int64_t> shape);
+// A memory source owning `buffer` (moved in): float, double, int32 or int64 values.
+template <class T>
+std::shared_ptr<const ArraySource> memory_source(std::vector<T> buffer, std::vector<std::int64_t> shape);
 
 // What every instance has: its class, its row, its properties and relations by name.
 class Instance {
@@ -129,6 +160,9 @@ class Subject : public Instance, public std::enable_shared_from_this<Subject> {
   // its row is the stored one, `stored()` true. Refused (Error): an instance of another subject or already stored (invalid_argument), no stored row with its
   // id (not_found), another instance of that id held (ambiguous). Selections in this step.
   void adopt(const std::shared_ptr<Selection>& made) const;
+  // The same for a made manifold (a made product's factors adopted first: they are stored first) and a made field (its manifold stored first).
+  void adopt(const std::shared_ptr<Manifold>& made) const;
+  void adopt(const std::shared_ptr<Field>& made) const;
 
   // The row of `table` with this id in the subject's database, as a relation holds it (an instance for the six classes); used by the instances' relations.
   Related resolve(const std::string& table, const std::string& id) const;
@@ -143,20 +177,38 @@ class Subject : public Instance, public std::enable_shared_from_this<Subject> {
   std::unique_ptr<Impl> impl_;
 };
 
-// What the four classes of a subject's stored things share: the subject that holds them, and relations resolved through it.
+// What the four classes of a subject's stored things share: the subject that holds them, and relations resolved through it. A made object's subject is the one its
+// stored inputs lie in (a made field on a stored surface: the surface's subject), else null until it is stored.
 class Node : public Instance {
  public:
   std::shared_ptr<Subject> holder() const { return subject_; }
   Related relation(const std::string& name) const override;
+  // The names of the arrays it has (a surface: positions, faces; a graph or curve: positions, edges; a stored dense field: values; a made field: values).
+  std::vector<std::string> array_names() const;
+  // THE ONE WAY TO ITS ARRAYS: the source of array `name` (memory for a made object, the store for a stored one; nothing is read here).
+  // Error(not_found) for an array it does not have.
+  std::shared_ptr<const ArraySource> array(const std::string& name) const;
 
  protected:
+  friend class Subject;
+  // the store key of a stored object's array (empty: it has none); a made object's sources are in `sources_`
+  virtual std::string array_key(const std::string& name) const { (void)name; return {}; }
+  virtual std::vector<std::string> stored_array_names() const { return {}; }
+  mutable std::map<std::string, std::shared_ptr<const ArraySource>> sources_;
   Node(Class c, Json row, std::shared_ptr<Subject> subject) : Instance(c, std::move(row)), subject_(std::move(subject)) {}
   std::shared_ptr<Subject> subject_;
 };
 
-class Manifold : public Node {
+class Manifold : public Node, public std::enable_shared_from_this<Manifold> {
  public:
   Manifold(Json row, Json own, std::shared_ptr<Subject> subject) : Node(Class::manifold, std::move(row), std::move(subject)), own_(std::move(own)) {}
+  // RUNTIME CONSTRUCTORS (no row; `stored()` false; a new UUIDv7 id). Error(invalid_argument) with the reason for properties that make no manifold.
+  // A closed-form LINE: `count` points `spacing` apart from `origin`, in `unit`, along `dimension` (time, frequency, ...).
+  static std::shared_ptr<Manifold> line(std::int64_t count, double spacing, const std::string& unit = "", double origin = 0, const std::string& name = "line",
+                                        const std::string& dimension = "time");
+  // A SURFACE from its mesh: positions [n x 3] (float32 or float64) and faces [m x 3] (int32 or int64, 0-based), held as memory sources; its measure (area)
+  // and bounding box are computed here, as io records them when a surface is added.
+  static std::shared_ptr<Manifold> surface(std::shared_ptr<const ArraySource> positions, std::shared_ptr<const ArraySource> faces, const std::string& name = "surface");
   // The kind the store gives (surface, points, line, ...); nothing for a manifold made by a product (the product is how it was made, not a kind).
   std::optional<std::string> kind() const;
   // How it was made: a product of its factors (read from the geometry's factor dimensions), else nothing.
@@ -168,12 +220,29 @@ class Manifold : public Node {
   std::optional<Json> own_property(const std::string& name) const override;
 
  private:
+  friend class Subject;
+  friend std::shared_ptr<Manifold> product(const std::vector<std::shared_ptr<Manifold>>& factors);
   Json own_;   // the topology's and geometry's properties, read when the instance is made
+  std::vector<std::shared_ptr<Manifold>> factors_;  // a made product's factors, in order
+  std::string array_key(const std::string& name) const override;
+  std::vector<std::string> stored_array_names() const override;
 };
 
-class Field : public Node {
+class Field : public Node, public std::enable_shared_from_this<Field> {
  public:
   Field(Json row, std::shared_ptr<Subject> subject) : Node(Class::field, std::move(row), std::move(subject)) {}
+  // A RUNTIME FIELD on any manifold (made or stored) from its values (a memory source, in its own dtype): shape [n] or [n x components ...], n the manifold's
+  // vertices (a product's: its points, the first factor fastest). Its subject is the manifold's. Error(invalid_argument) when the values do not fit the manifold.
+  static std::shared_ptr<Field> made(std::shared_ptr<Manifold> on, std::shared_ptr<const ArraySource> values, const std::string& name = "field",
+                                     const std::string& value_type = "scalar", const std::string& unit = "");
+  // The manifold it lies on: a made field's own, else the stored row's.
+  Related relation(const std::string& name) const override;
+
+ private:
+  friend class Subject;
+  std::shared_ptr<Manifold> on_;                    // a made field's manifold
+  std::string array_key(const std::string& name) const override;
+  std::vector<std::string> stored_array_names() const override;
 };
 
 class Selection : public Node {
@@ -195,8 +264,9 @@ class Operator : public Node {
   Operator(Json row, std::shared_ptr<Subject> subject) : Node(Class::operator_, std::move(row), std::move(subject)) {}
 };
 
-// THE PRODUCT, an operation: the stored manifold (selection) of the factors' subject made by the product of the factors, in this order. Refused: fewer than two
-// factors, factors of different subjects (invalid_argument), no stored product of them (not_found: making one is a later step), several (ambiguous).
+// THE PRODUCT, an operation: the stored manifold of the factors' subject made by the product of the stored factors, in this order; when none is stored, or a factor
+// is made, a RUNTIME product (made_by its factors; no row; its count of points the product of theirs). Refused: fewer than two factors, stored factors of different
+// subjects, a factor itself made by a product (invalid_argument), several stored products of them (ambiguous). For selections: the stored one only (not_found).
 std::shared_ptr<Manifold> product(const std::vector<std::shared_ptr<Manifold>>& factors);
 std::shared_ptr<Selection> product(const std::vector<std::shared_ptr<Selection>>& factors);
 // Its inverse: the factors of a manifold (selection) made by a product, in order. Refused (invalid_argument) for one not made by a product.

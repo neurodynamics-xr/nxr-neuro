@@ -553,7 +553,7 @@ std::optional<std::string> SubjectWriter::find_product(const std::vector<std::st
 }
 
 std::string SubjectWriter::product(const std::vector<std::string>& factors, const std::optional<std::string>& acquisition_id_in, bool inherit_acquisition,
-                                   const std::optional<std::string>& name) {
+                                   const std::optional<std::string>& name, const std::optional<std::string>& id) {
   if (const auto it = products_.find(factors); it != products_.end()) return it->second;
   if (const auto have = find_product(factors)) { products_[factors] = *have; return *have; }
   std::vector<Row> rows;
@@ -582,6 +582,7 @@ std::string SubjectWriter::product(const std::vector<std::string>& factors, cons
   else for (std::size_t i = 0; i < rows.size(); ++i) pname += (i ? " × " : "") + text(rows[i], "name");
   ManifoldSpec m;
   m.name = pname;
+  m.id = id;
   m.type = "product";
   m.n_vertices = counts.n_vertices.value_or(0);
   m.topology = {kind, counts.rank, static_cast<int>(ncomp), std::nullopt, {}};

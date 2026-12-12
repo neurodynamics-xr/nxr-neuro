@@ -1,13 +1,22 @@
 // nxr-io — the classes, step 1 (nxr/io/classes/classes.h): instances over the rows the record API reads, read-only.
 #include "nxr/io/classes/classes.h"
 
+#include <cmath>
+#include <cstring>
 #include <map>
 
+#include <mutex>
+
+#include "nxr/io/array_reader.h"
 #include "nxr/io/catalogue.h"
+#include "nxr/io/small_file_store.h"
+#include "nxr/io/types.h"
 #include "nxr/io/database.h"
 #include "nxr/io/errors.h"
 #include "nxr/io/records/records.h"
 #include "nxr/io/subject_package.h"
+#include "nxr/io/uuid.h"
+#include "nxr/io/writer.h"
 
 namespace nxr::io::classes {
 
@@ -105,6 +114,10 @@ struct Dataset::Impl {
 struct Subject::Impl {
   std::shared_ptr<const void> keep;             // what holds the database open: the package, or the one database
   const Database* db = nullptr;
+  const Store* store = nullptr;                 // a package's keys (its rows' paths); null: a one-database dataset's (below)
+  std::string prefix;                           // a one-database dataset's: `<dataset.path>/<subject.path>/` before a row's path
+  mutable std::once_flag opened;
+  mutable std::shared_ptr<const Store> datastore;   // a one-database dataset's store, opened read-only on the first array read
   std::shared_ptr<Dataset> dataset;
   mutable std::map<std::string, std::weak_ptr<Manifold>> manifolds;
   mutable std::map<std::string, std::weak_ptr<Field>> fields;
@@ -151,6 +164,7 @@ std::shared_ptr<Subject> Dataset::subject(const std::string& name_or_id) const {
     auto package = std::make_shared<SubjectPackage>(SubjectPackage::open(i.catalogue->package_path(*entry)));
     row = row_json(package->subject_row());
     made->db = &package->db();
+    made->store = &package->store();
     made->keep = std::move(package);
   } else {
     auto r = i.one->one("SELECT * FROM subject WHERE (id = ? OR name = ?) AND status = 'complete' ORDER BY name LIMIT 2", {V(name_or_id), V(name_or_id)});
@@ -159,6 +173,7 @@ std::shared_ptr<Subject> Dataset::subject(const std::string& name_or_id) const {
     row = row_json(*r);
     made->db = i.one.get();
     made->keep = i.one;
+    made->prefix = this->row().value("path", std::string()) + "/" + row.value("path", std::string()) + "/";
   }
   const std::string id = row["id"].get<std::string>();
   std::shared_ptr<Subject> s(new Subject(std::move(row), std::move(made)));
@@ -184,6 +199,153 @@ Related Dataset::relation(const std::string& name) const {
   const auto r = db.read(find_relation(Class::dataset, name)->table, *id);
   return r ? Json(row_json(*r)) : missing(find_relation(Class::dataset, name)->table, *id);
 }
+
+// ── array sources ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+std::vector<std::uint8_t> ArraySource::read() const {
+  const auto sh = shape();
+  return read(std::vector<std::int64_t>(sh.size(), 0), sh);
+}
+
+std::int64_t ArraySource::size() const {
+  std::int64_t n = 1;
+  for (const auto d : shape()) n *= d;
+  return n;
+}
+
+namespace {
+
+// a region [start, stop) of a C-order array, copied out of a buffer
+std::vector<std::uint8_t> region_of(const std::uint8_t* data, std::size_t item, const std::vector<std::int64_t>& shape, const std::vector<std::int64_t>& start,
+                                    const std::vector<std::int64_t>& stop) {
+  const std::size_t r = shape.size();
+  if (start.size() != r || stop.size() != r) throw Error(code::invalid_argument, "a region names a start and a stop on each of the array's " + std::to_string(r) + " axes");
+  std::int64_t count = 1;
+  for (std::size_t k = 0; k < r; ++k) {
+    if (start[k] < 0 || stop[k] > shape[k] || start[k] > stop[k]) throw Error(code::invalid_argument, "a region outside the array's shape on axis " + std::to_string(k));
+    count *= stop[k] - start[k];
+  }
+  std::vector<std::uint8_t> out(static_cast<std::size_t>(count) * item);
+  if (!count) return out;
+  if (r == 0) { std::memcpy(out.data(), data, item); return out; }
+  std::vector<std::int64_t> stride(r, 1);
+  for (std::size_t k = r - 1; k > 0; --k) stride[k - 1] = stride[k] * shape[k];
+  const std::size_t run = static_cast<std::size_t>(stop[r - 1] - start[r - 1]) * item;   // the last axis, contiguous
+  std::vector<std::int64_t> at(start);
+  for (std::size_t o = 0; o < out.size(); o += run) {
+    std::int64_t offset = 0;
+    for (std::size_t k = 0; k < r; ++k) offset += at[k] * stride[k];
+    std::memcpy(out.data() + o, data + static_cast<std::size_t>(offset) * item, run);
+    for (std::size_t k = r - 1; k-- > 0;) {   // the next row: the axes before the last, odometer
+      if (++at[k] < stop[k]) break;
+      at[k] = start[k];
+    }
+  }
+  return out;
+}
+
+class MemorySource final : public ArraySource {
+ public:
+  MemorySource(std::shared_ptr<const void> owner, const void* data, std::string dtype, std::vector<std::int64_t> shape)
+      : owner_(std::move(owner)), data_(data), dtype_(std::move(dtype)), shape_(std::move(shape)), item_(dtype_size(dtype_from_string(dtype_))) {}
+  std::vector<std::int64_t> shape() const override { return shape_; }
+  std::string dtype() const override { return dtype_; }
+  std::vector<std::uint8_t> read(const std::vector<std::int64_t>& start, const std::vector<std::int64_t>& stop) const override {
+    return region_of(static_cast<const std::uint8_t*>(data_), item_, shape_, start, stop);
+  }
+  const void* data() const override { return data_; }
+  bool in_memory() const override { return true; }
+
+ private:
+  std::shared_ptr<const void> owner_;
+  const void* data_;
+  std::string dtype_;
+  std::vector<std::int64_t> shape_;
+  std::size_t item_;
+};
+
+// an array of a stored object: its key in the subject's store, opened on the first use (nothing read before), read by region through io's reader
+class StoreSource final : public ArraySource {
+ public:
+  StoreSource(std::shared_ptr<Subject> subject, std::string key) : subject_(std::move(subject)), key_(std::move(key)) {}
+  std::vector<std::int64_t> shape() const override { return reader().shape(); }
+  std::string dtype() const override { return dtype_to_string(reader().dtype()); }
+  std::vector<std::uint8_t> read(const std::vector<std::int64_t>& start, const std::vector<std::int64_t>& stop) const override { return reader().read(start, stop); }
+  bool in_memory() const override { return false; }
+
+ private:
+  const ArrayReader& reader() const {
+    std::call_once(opened_, [&] {
+      Subject::Impl& i = subject_->impl();
+      if (i.store) { reader_ = std::make_unique<ArrayReader>(ArrayReader::open(*i.store, key_)); return; }
+      std::call_once(i.opened, [&] {   // a one-database dataset: its datastore, read-only
+        const fs::path folder = subject_->dataset_instance()->folder();
+        const std::string dpath = subject_->dataset_instance()->row().value("path", std::string());
+        fs::path root = folder;
+        for (auto it = fs::path(dpath).begin(); it != fs::path(dpath).end(); ++it) root = root.parent_path();
+        i.datastore = std::make_shared<const DatastoreStore>(root, SmallFileOptions{kSmallFileThreshold, true});
+      });
+      reader_ = std::make_unique<ArrayReader>(ArrayReader::open(*i.datastore, i.prefix + key_));
+    });
+    return *reader_;
+  }
+  std::shared_ptr<Subject> subject_;
+  std::string key_;
+  mutable std::once_flag opened_;
+  mutable std::unique_ptr<ArrayReader> reader_;
+};
+
+}  // namespace
+
+std::shared_ptr<const ArraySource> memory_source(std::shared_ptr<const void> owner, const void* data, std::string dtype, std::vector<std::int64_t> shape) {
+  (void)dtype_from_string(dtype);   // refused: a dtype the store does not name
+  return std::make_shared<const MemorySource>(std::move(owner), data, std::move(dtype), std::move(shape));
+}
+
+template <class T>
+std::shared_ptr<const ArraySource> memory_source(std::vector<T> buffer, std::vector<std::int64_t> shape) {
+  auto held = std::make_shared<const std::vector<T>>(std::move(buffer));
+  std::int64_t n = 1;
+  for (const auto d : shape) n *= d;
+  if (n != static_cast<std::int64_t>(held->size())) throw Error(code::invalid_argument, "a buffer of " + std::to_string(held->size()) + " values for a shape of " + std::to_string(n));
+  const void* data = held->data();
+  return memory_source(std::move(held), data, dtype_to_string(dtype_of<T>()), std::move(shape));
+}
+template std::shared_ptr<const ArraySource> memory_source<float>(std::vector<float>, std::vector<std::int64_t>);
+template std::shared_ptr<const ArraySource> memory_source<double>(std::vector<double>, std::vector<std::int64_t>);
+template std::shared_ptr<const ArraySource> memory_source<std::int32_t>(std::vector<std::int32_t>, std::vector<std::int64_t>);
+template std::shared_ptr<const ArraySource> memory_source<std::int64_t>(std::vector<std::int64_t>, std::vector<std::int64_t>);
+
+std::vector<std::string> Node::array_names() const {
+  if (!stored()) {
+    std::vector<std::string> out;
+    for (const auto& [n, src] : sources_) out.push_back(n);
+    return out;
+  }
+  return stored_array_names();
+}
+
+std::shared_ptr<const ArraySource> Node::array(const std::string& name) const {
+  if (const auto it = sources_.find(name); it != sources_.end()) return it->second;
+  const std::string key = stored() && subject_ ? array_key(name) : std::string();
+  if (key.empty()) throw Error(code::not_found, "'" + this->name() + "' has no array `" + name + "`");
+  return sources_[name] = std::make_shared<const StoreSource>(subject_, key);
+}
+
+std::string Manifold::array_key(const std::string& name) const {
+  const Json& keys = own_.value("arrays_", Json::object());
+  return keys.is_object() && keys.contains(name) && keys[name].is_string() ? keys[name].get<std::string>() : std::string();
+}
+std::vector<std::string> Manifold::stored_array_names() const {
+  std::vector<std::string> out;
+  if (const Json& keys = own_.value("arrays_", Json::object()); keys.is_object())
+    for (auto it = keys.begin(); it != keys.end(); ++it) if (it.value().is_string()) out.push_back(it.key());
+  return out;
+}
+std::string Field::array_key(const std::string& name) const {
+  return name == "values" && row().value("layout", std::string()) == "dense" && row().contains("path") && row()["path"].is_string() ? row()["path"].get<std::string>() : std::string();
+}
+std::vector<std::string> Field::stored_array_names() const { return array_key("values").empty() ? std::vector<std::string>{} : std::vector<std::string>{"values"}; }
 
 // ── Subject ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -238,6 +400,10 @@ std::shared_ptr<Manifold> make_manifold(const Records& rec, const std::string& i
   for (const auto& d : m->dimensions)
     if (d.manifold_id) factors.push_back(*d.manifold_id);
   own["factors_"] = factors;   // private: made_by reads it
+  Json keys = Json::object();   // private: the arrays' keys (array() reads them lazily)
+  if (m->geometry && m->geometry->positions_path) keys["positions"] = *m->geometry->positions_path;
+  for (const auto& c : m->cells) keys[c.rank == 2 ? "faces" : c.rank == 1 ? "edges" : c.rank == 3 ? "volumes" : "cells_" + std::to_string(c.rank)] = c.path;
+  own["arrays_"] = keys;
   // a closed-form line: where it starts, its step, its unit
   const bool line = m->geometry && m->geometry->form == "closed_form" && m->dimensions.size() == 1;
   own["origin"] = line && m->dimensions[0].origin ? Json(*m->dimensions[0].origin) : Json();
@@ -378,6 +544,35 @@ void Subject::adopt(const std::shared_ptr<Selection>& made) const {
   impl_->selections[made->id()] = made;
 }
 
+void Subject::adopt(const std::shared_ptr<Manifold>& made) const {
+  if (!made) throw Error(code::invalid_argument, "adopt: no manifold");
+  if (made->stored()) throw Error(code::invalid_argument, "adopt: manifold " + made->id() + " is stored already");
+  if (made->holder() && made->holder().get() != this) throw Error(code::invalid_argument, "adopt: manifold " + made->name() + " lies in " + made->holder()->name());
+  if (auto held = live(impl_->manifolds, made->id()); held && held != made) throw Error(code::ambiguous, "adopt: another instance of manifold " + made->id() + " is held");
+  const auto stored = detail::make_manifold(impl_->rec(), made->id(), std::const_pointer_cast<Subject>(shared_from_this()));
+  if (!stored) throw Error(code::not_found, "adopt: " + name() + " holds no manifold " + made->id() + " (store it first)");
+  made->row_ = stored->row();
+  made->own_ = stored->own_;
+  made->subject_ = std::const_pointer_cast<Subject>(shared_from_this());
+  made->stored_ = true;
+  made->sources_.clear();   // its arrays are read from the store from now on
+  impl_->manifolds[made->id()] = made;
+}
+
+void Subject::adopt(const std::shared_ptr<Field>& made) const {
+  if (!made) throw Error(code::invalid_argument, "adopt: no field");
+  if (made->stored()) throw Error(code::invalid_argument, "adopt: field " + made->id() + " is stored already");
+  if (made->holder() && made->holder().get() != this) throw Error(code::invalid_argument, "adopt: field " + made->name() + " lies in " + made->holder()->name());
+  if (auto held = live(impl_->fields, made->id()); held && held != made) throw Error(code::ambiguous, "adopt: another instance of field " + made->id() + " is held");
+  const auto r = impl_->rec().fields().read(made->id());
+  if (!r) throw Error(code::not_found, "adopt: " + name() + " holds no field " + made->id() + " (store it first)");
+  made->row_ = r->to_json();
+  made->subject_ = std::const_pointer_cast<Subject>(shared_from_this());
+  made->stored_ = true;
+  made->sources_.clear();
+  impl_->fields[made->id()] = made;
+}
+
 std::vector<std::shared_ptr<Operator>> Subject::operators() const {
   const Records rec = impl_->rec();
   return all_of<Operator, records::Operators, records::OperatorWhere>(*this, *impl_, impl_->operators, rec.operators());
@@ -411,8 +606,13 @@ Related Subject::relation(const std::string& name) const {
 
 Related Node::relation(const std::string& name) const {
   const auto id = column_text(name);
-  if (!id) return std::monostate{};
+  if (!id || !subject_) return std::monostate{};   // a made object with no subject relates to nothing stored
   return subject_->resolve(find_relation(class_of(), name)->table, *id);
+}
+
+Related Field::relation(const std::string& name) const {
+  if (on_ && name == "manifold") return on_;
+  return Node::relation(name);
 }
 
 // ── Manifold, Selection ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -423,13 +623,18 @@ std::optional<std::string> Manifold::kind() const {
 }
 
 std::optional<Json> Manifold::own_property(const std::string& name) const {
-  if (name == "factors_" || !own_.contains(name)) return std::nullopt;
+  if (name == "factors_" || name == "arrays_" || !own_.contains(name)) return std::nullopt;
   return own_[name];
 }
 
 std::optional<MadeBy<Manifold>> Manifold::made_by() const {
   if (own_["form"] != "product") return std::nullopt;
   MadeBy<Manifold> m{"product", {}, {}};
+  if (!factors_.empty()) {   // a made product (adopted or not): its factors, the same instances
+    m.of = factors_;
+    m.levels.assign(factors_.size(), std::nullopt);
+    return m;
+  }
   for (const auto& f : own_["factors_"]) {
     const Related r = subject_->resolve("manifold", f.get<std::string>());
     auto p = std::get_if<std::shared_ptr<Manifold>>(&r);
@@ -460,6 +665,93 @@ std::optional<MadeBy<Selection>> Selection::made_by() const {
   return m;
 }
 
+// ── the runtime constructors ────────────────────────────────────────────────────────────────────────────────────────
+
+namespace {
+Json no_value() { return Json(); }
+}  // namespace
+
+std::shared_ptr<Manifold> Manifold::line(std::int64_t count, double spacing, const std::string& unit, double origin, const std::string& name, const std::string& dimension) {
+  if (count < 1) throw Error(code::invalid_argument, "a line has at least one point (count " + std::to_string(count) + ")");
+  if (!(spacing > 0) || !std::isfinite(spacing)) throw Error(code::invalid_argument, "a line's spacing is a positive number");
+  if (!std::isfinite(origin)) throw Error(code::invalid_argument, "a line's origin is a finite number");
+  const double n = static_cast<double>(count);
+  Json row{{"id", uuid7()}, {"name", name}, {"type", "line"}, {"n_vertices", count}, {"n_edges", count - 1}, {"is_primary", 0}};
+  Json own{{"kind", "line"}, {"topology_kind", "lattice"}, {"rank", 1}, {"n_components", 1}, {"closed", false}, {"orientable", no_value()}, {"winding", no_value()},
+           {"form", "closed_form"}, {"coordinate_system", no_value()}, {"origin", origin}, {"spacing", spacing}, {"unit", unit}, {"measure", n * spacing},
+           {"bounding_box", Json{{"min", Json::array({origin})}, {"max", Json::array({origin + (n - 1) * spacing})}}},
+           {"dimensions", Json::array({Json{{"name", dimension}, {"n", count}, {"spacing", spacing}, {"origin", origin}, {"unit", unit}}})}, {"factors_", Json::array()}};
+  auto m = std::make_shared<Manifold>(std::move(row), std::move(own), nullptr);
+  m->stored_ = false;
+  return m;
+}
+
+namespace {
+template <class T>
+std::vector<T> as_vector(const ArraySource& a, const char* what) {   // a small copy where io's helpers need typed values (the extent)
+  const auto bytes = a.read();
+  const std::string dt = a.dtype();
+  const std::size_t n = static_cast<std::size_t>(a.size());
+  std::vector<T> out(n);
+  auto from = [&](auto zero) {
+    using S = decltype(zero);
+    for (std::size_t k = 0; k < n; ++k) { S v; std::memcpy(&v, bytes.data() + k * sizeof(S), sizeof(S)); out[k] = static_cast<T>(v); }
+  };
+  if (dt == "float64") from(double{});
+  else if (dt == "float32") from(float{});
+  else if (dt == "int32") from(std::int32_t{});
+  else if (dt == "int64") from(std::int64_t{});
+  else throw Error(code::invalid_argument, std::string("a surface's ") + what + " are float32, float64, int32 or int64, not " + dt);
+  return out;
+}
+}  // namespace
+
+std::shared_ptr<Manifold> Manifold::surface(std::shared_ptr<const ArraySource> positions, std::shared_ptr<const ArraySource> faces, const std::string& name) {
+  if (!positions || !faces) throw Error(code::invalid_argument, "a surface is made from its positions and faces");
+  const auto ps = positions->shape(), fs_ = faces->shape();
+  if (ps.size() != 2 || ps[1] != 3 || ps[0] < 1) throw Error(code::invalid_argument, "a surface's positions are [n x 3]");
+  if (fs_.size() != 2 || fs_[1] != 3 || fs_[0] < 1) throw Error(code::invalid_argument, "a surface's faces are [m x 3], three vertex indices each (0-based)");
+  if (positions->dtype() != "float32" && positions->dtype() != "float64") throw Error(code::invalid_argument, "a surface's positions are float32 or float64");
+  if (faces->dtype() != "int32" && faces->dtype() != "int64") throw Error(code::invalid_argument, "a surface's faces are int32 or int64");
+  const std::int64_t nv = ps[0], nf = fs_[0];
+  const auto P = as_vector<double>(*positions, "positions");
+  const auto F = as_vector<std::int32_t>(*faces, "faces");
+  for (const auto i : F)
+    if (i < 0 || i >= nv) throw Error(code::invalid_argument, "a face names vertex " + std::to_string(i) + ", not one of the " + std::to_string(nv));
+  for (const double x : P)
+    if (!std::isfinite(x)) throw Error(code::invalid_argument, "a surface's positions are finite");
+  const Json extent = extent_of(P.data(), nv, 3, F.data(), nf);
+  Json row{{"id", uuid7()}, {"name", name}, {"type", "surface"}, {"n_vertices", nv}, {"n_faces", nf}, {"is_primary", 0}};
+  Json own{{"kind", "surface"}, {"topology_kind", "simplicial"}, {"rank", 2}, {"n_components", 1}, {"closed", no_value()}, {"orientable", no_value()},
+           {"winding", no_value()}, {"form", "stored"}, {"coordinate_system", no_value()}, {"origin", no_value()}, {"spacing", no_value()}, {"unit", no_value()},
+           {"measure", extent.value("measure", Json())}, {"bounding_box", extent.value("bounding_box", Json())}, {"dimensions", no_value()}, {"factors_", Json::array()}};
+  auto m = std::make_shared<Manifold>(std::move(row), std::move(own), nullptr);
+  m->sources_["positions"] = std::move(positions);
+  m->sources_["faces"] = std::move(faces);
+  m->stored_ = false;
+  return m;
+}
+
+std::shared_ptr<Field> Field::made(std::shared_ptr<Manifold> on, std::shared_ptr<const ArraySource> values, const std::string& name, const std::string& value_type,
+                                   const std::string& unit) {
+  if (!on) throw Error(code::invalid_argument, "a field lies on a manifold");
+  if (!values) throw Error(code::invalid_argument, "a field is made from its values");
+  const auto shape = values->shape();
+  if (shape.empty()) throw Error(code::invalid_argument, "a field's values are [n] or [n x components ...]");
+  std::int64_t components = 1;
+  for (std::size_t k = 1; k < shape.size(); ++k) components *= shape[k];
+  const Json n = on->row().value("n_vertices", Json());
+  if (n.is_number_integer() && shape[0] != n.get<std::int64_t>())
+    throw Error(code::invalid_argument, "'" + on->name() + "' has " + std::to_string(n.get<std::int64_t>()) + " points; the values have " + std::to_string(shape[0]));
+  Json row{{"id", uuid7()}, {"name", name}, {"kind", "made"}, {"cell", "0"}, {"value_type", value_type}, {"n_components", components}, {"unit", unit.empty() ? Json() : Json(unit)},
+           {"data_type", values->dtype()}, {"layout", "dense"}, {"manifold_id", on->id()}, {"subject_id", on->holder() ? Json(on->holder()->id()) : Json()}};
+  auto f = std::make_shared<Field>(std::move(row), on->holder());
+  f->on_ = std::move(on);
+  f->sources_["values"] = std::move(values);
+  f->stored_ = false;
+  return f;
+}
+
 // ── the operations ──────────────────────────────────────────────────────────────────────────────────────────────────
 
 namespace {
@@ -486,7 +778,7 @@ std::string names(const std::vector<std::shared_ptr<T>>& factors) {
 template <class T, class Rows>
 std::shared_ptr<T> the_product(const std::vector<std::shared_ptr<T>>& factors, const Rows& rows, const std::shared_ptr<Subject>& s, const char* what) {
   if (rows.empty())
-    throw Error(code::not_found, s->name() + ": no stored " + what + " is the product " + names(factors) + " (making a new product is not available yet)");
+    throw Error(code::not_found, s->name() + ": no stored " + what + " is the product " + names(factors) + " (a product of selections is found, not made)");
   if (rows.size() > 1) {
     std::string listed;
     for (const auto& r : rows) listed += (listed.empty() ? "" : ", ") + r.name + " (" + r.id + ")";
@@ -505,8 +797,41 @@ std::vector<std::string> ids_of(const std::vector<std::shared_ptr<T>>& factors) 
 }  // namespace
 
 std::shared_ptr<Manifold> product(const std::vector<std::shared_ptr<Manifold>>& factors) {
-  auto s = one_subject(factors, "manifold");
-  return the_product(factors, Records::of(*s->impl().db).manifolds().products_of(ids_of(factors)), s, "manifold");
+  if (factors.size() < 2) throw Error(code::invalid_argument, "a product takes two or more manifolds");
+  std::shared_ptr<Subject> s;
+  bool all_stored = true;
+  for (const auto& f : factors) {
+    if (!f) throw Error(code::invalid_argument, "a factor of a product is no manifold");
+    if (f->made_by()) throw Error(code::invalid_argument, f->name() + " is made by a product: the factors of a product are not products themselves");
+    all_stored = all_stored && f->stored();
+    if (!f->holder()) continue;
+    if (s && f->holder() != s)
+      throw Error(code::invalid_argument, "the factors of a product lie in one subject: " + f->name() + " is in " + f->holder()->name() + ", another factor in " + s->name());
+    s = f->holder();
+  }
+  if (all_stored) {   // the stored product of stored factors, when there is one
+    const auto rows = Records::of(*s->impl().db).manifolds().products_of(ids_of(factors));
+    if (rows.size() > 1) return the_product(factors, rows, s, "manifold");   // refused: several
+    if (rows.size() == 1) return std::get<std::shared_ptr<Manifold>>(s->resolve("manifold", rows.front().id));
+  }
+  std::int64_t n = 1;
+  int rank = 0;
+  Json ids = Json::array();
+  for (const auto& f : factors) {
+    const Json c = f->row().value("n_vertices", Json());
+    n = (n >= 0 && c.is_number_integer()) ? n * c.get<std::int64_t>() : -1;
+    const Json r = f->property("rank");
+    rank += r.is_number_integer() ? r.get<int>() : 0;
+    ids.push_back(f->id());
+  }
+  Json row{{"id", uuid7()}, {"name", names(factors)}, {"type", "product"}, {"n_vertices", n >= 0 ? Json(n) : Json()}, {"is_primary", 0}};
+  Json own{{"kind", Json()}, {"topology_kind", "product"}, {"rank", rank}, {"n_components", Json()}, {"closed", Json()}, {"orientable", Json()}, {"winding", Json()},
+           {"form", "product"}, {"coordinate_system", Json()}, {"origin", Json()}, {"spacing", Json()}, {"unit", Json()}, {"measure", Json()}, {"bounding_box", Json()},
+           {"dimensions", Json()}, {"factors_", ids}};
+  auto m = std::make_shared<Manifold>(std::move(row), std::move(own), s);
+  m->factors_ = factors;
+  m->stored_ = false;
+  return m;
 }
 
 std::shared_ptr<Selection> product(const std::vector<std::shared_ptr<Selection>>& factors) {

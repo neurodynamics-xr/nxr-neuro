@@ -52,6 +52,7 @@ void bind_session(nb::module_& m) {
       }, "operation"_a)
       .def("apply", [](ss::Session& s, const std::string& op) { return s.apply(operation_of(op)).to_json().dump(); }, "operation"_a)
       .def("put_array", &ss::Session::put_array, "id"_a, "values"_a)
+      .def("put_made", &ss::Session::put_made, "made"_a)
       .def("state", [](const ss::Session& s) { return s.state_json().dump(); })
       .def("camera", [](const ss::Session& s) {   // this copy's camera (local, not in the state): {right, up, view} or null
         const auto& c = s.camera();
@@ -72,7 +73,7 @@ void bind_session(nb::module_& m) {
       }, "id"_a)
       .def("grid", [](ss::Session& s, const std::string& manifold_id, std::optional<std::pair<std::shared_ptr<cl::Manifold>, std::vector<std::int64_t>>> through) {
         std::optional<ss::Through> t;
-        if (through) t = ss::Through{through->first->holder()->manifold(through->first->id()), through->second};
+        if (through) t = ss::Through{through->first, through->second};
         return std::const_pointer_cast<nxr::grid::ProductGrid>(s.grid(manifold_id, t));
       }, "manifold"_a, "through"_a = nb::none())
       .def("cell", &ss::Session::cell)

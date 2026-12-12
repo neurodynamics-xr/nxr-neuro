@@ -1,4 +1,4 @@
-// nxr::session — THE GRID OF A STORED MANIFOLD (nxr/grid/grid.h) from the classes' instance: computed from its metadata (a line's count, spacing and origin;
+// nxr::session — THE GRID OF A MANIFOLD, MADE OR STORED (nxr/grid/grid.h; a made surface from its mesh in memory) from the classes' instance: computed from its metadata (a line's count, spacing and origin;
 // a product's factors) and, for a surface, from its positions and faces (the cheap lambda_max pass and the ladder), cached while the instance is held,
 // the tree of a surface stored once (store_tree) and checked on every load. A field's grid is its manifold's.
 //
@@ -54,11 +54,11 @@ std::string order_name(const std::string& surface);
  *  A factor's DOMAIN: a line's frequency [0, Nyquist]; a surface's eigenvalue of the pencil (L, star0), [0, 4 pi n / measure] (Weyl); a graph
  *  manifold's, [0, Gershgorin's bound]; its grid's levels in a mode with each level's scale (the top of the band it stands for), ascending.
  *  ONE FILTER PER GRID LEVEL: the Meyer frame's edges are the levels' scales but the finest's (the finest level's filter is the open-ended top member);
- *  a uniform mode's level j: edges {s_j}, its filter and the top filter (level -1) above it; a level whose scale is the top leaves nothing to split
- *  (refused). An eigenvalue factor: graphfilterbank::dyadic(edges, each edge's half-width the stated one or half the narrower neighbouring span, so
+ *  a uniform mode's level j: edges {s_j}, its filter and the top filter (level -1) above it. An eigenvalue factor: graphfilterbank::dyadic(edges, each edge's half-width the stated one or half the narrower neighbouring span, so
  *  the frame stays tight when levels are closer than an octave); a line: the time filterbank's Meyer frame on its own grid (nfft its count, fs twice
  *  its Nyquist); a product of an eigenvalue factor and a line: jointfilterbank::make of the two. Applied by the existing transforms (gwt, wt, jwt);
- *  coverage by truncated modes is graphfilterbank::coverage. */
+ *  coverage by truncated modes is graphfilterbank::coverage. ONE GRID LEVEL (or a uniform mode's level at the domain's top) gives a ONE-MEMBER bank, the
+ *  all-pass filter [0, top]: a filterbank with one member is a filter. */
 struct FilterDomain {
   std::string kind;                 // line | surface | graph
   std::string coordinate;           // frequency (Hz) | eigenvalue
@@ -84,13 +84,15 @@ struct Filterbank {
 };
 /** the banks on given domains (one factor, or an eigenvalue factor and a line); std::invalid_argument with the reason */
 Filterbank filterbank_on(const std::vector<FilterDomain>& domains, double halfWidth = 1.0 / 3.0);
-/** every atom's gain on the product of the factors' points: [prod points x atoms], the first factor fastest on the points */
-Eigen::MatrixXd filterbank_gains(const Filterbank& bank, const std::vector<Eigen::VectorXd>& coordinates);
-/** THE FILTERBANK OF A STORED MANIFOLD: filterbank_on its grid's structure (structure_of: the rows alone, no array read when they hold the measure and the
+/** the gains of the filters (atoms) wanted, `members` in the order given (default: every one), on the product of the factors' points: [prod points x members],
+ *  the first factor fastest on the points; only those filters are evaluated */
+Eigen::MatrixXd filterbank_gains(const Filterbank& bank, const std::vector<Eigen::VectorXd>& coordinates,
+                                 const std::optional<std::vector<std::int64_t>>& members = std::nullopt);
+/** THE FILTERBANK OF A MANIFOLD, made or stored: filterbank_on its grid's structure (structure_of: the rows alone, no array read when they hold the measure and the
  *  stored tree); each factor's domain carries the structure's `source`. */
 Filterbank filterbank_of(const std::shared_ptr<io::classes::Manifold>& manifold, const grid::GridMode& mode = {}, double halfWidth = 1.0 / 3.0);
 
-/** the grid of a stored manifold, every mode's levels and its order (cached by id while the instance is held: asking again gives the same grid objects) */
+/** the grid of a manifold (made or stored), every mode's levels and its order (cached by id while the instance is held: asking again gives the same grid objects) */
 grid::Grid grid_of(const std::shared_ptr<io::classes::Manifold>& manifold, const std::optional<Through>& through = std::nullopt);
 
 }  // namespace nxr::session
