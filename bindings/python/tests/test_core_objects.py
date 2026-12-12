@@ -92,9 +92,10 @@ def test_stored_eigenmodes_one_object(demo):
     assert modes.eigenvalues.name == modes.stem + "_eigenvalues" and modes.largest_eigenvalue > 1
     syn, ana = modes.synthesis().linear(), modes.analysis().linear()
     k = syn.domain.size
-    assert np.allclose(ana.apply(syn.apply(np.eye(k, dtype=complex))), np.eye(k), atol=1e-8)
+    # the default store is float32 (about 1e-7); the float64 store's exactness is the next test's
+    assert np.allclose(ana.apply(syn.apply(np.eye(k, dtype=complex))), np.eye(k), atol=1e-6)
     constant = syn.apply(np.eye(k, dtype=complex)[:, :1])[:, 0].real
-    assert np.ptp(constant) < 1e-12
+    assert np.ptp(constant) < 1e-6
 
 
 def test_stored_eigenmodes_read_in_the_stored_precision(demo):
