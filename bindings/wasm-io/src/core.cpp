@@ -348,8 +348,8 @@ struct Session {
 struct Transport { std::shared_ptr<ss::Transport> t; };
 struct Loopback { std::shared_ptr<ss::Loopback> l; };
 struct Replica {
-  Replica(Session& s, const std::string& role)
-      : r(std::make_unique<ss::Replica>(*s.s, role == "sequencer" ? ss::Replica::Role::sequencer : ss::Replica::Role::follower)) {
+  Replica(Session& s, const std::string& role, bool datasets)
+      : r(std::make_unique<ss::Replica>(*s.s, role == "sequencer" ? ss::Replica::Role::sequencer : ss::Replica::Role::follower, datasets)) {
     if (role != "sequencer" && role != "follower") throw std::invalid_argument("a replica is a sequencer or a follower, not '" + role + "'");
   }
   std::unique_ptr<ss::Replica> r;
@@ -716,7 +716,7 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
       .function("close", +[](Loopback& l) { guard([&] { l.l->close(); }); });
   function("loopback", +[]() { return Loopback{std::make_shared<ss::Loopback>()}; });
   class_<Replica>("Replica")
-      .constructor<Session&, std::string>()
+      .constructor<Session&, std::string, bool>()
       .function("connect", +[](Replica& r, const Transport& t) { guard([&] { r.r->connect(t.t); }); })
       .function("read", +[](Replica& r, const std::string& object, const std::string& name, val start, val stop, val done) {
         guard([&] { r.r->read(object, name, ints_of(start), ints_of(stop), callback_js(done)); });

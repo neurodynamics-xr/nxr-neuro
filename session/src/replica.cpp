@@ -4,7 +4,9 @@
 #include <cstring>
 #include <stdexcept>
 
+#include "nxr/io/errors.h"
 #include "nxr/io/uuid.h"
+#include "nxr/session/grid_of.h"
 
 namespace nxr::session {
 
@@ -89,10 +91,42 @@ Json without_origin(Json state) {
   state.erase("origin");
   return state;
 }
+// every text in a JSON value (an operation's arguments, a state): the candidates for ids of objects
+void texts(const Json& j, std::vector<std::string>& out) {
+  if (j.is_string()) out.push_back(j.get<std::string>());
+  else if (j.is_structured()) for (const auto& v : j) texts(v, out);
+}
+// AN ARRAY READ THROUGH THE SEQUENCER: its dtype and shape from its description; its bytes once read whole (Replica::fetched). A read before they are here is
+// refused with the way to read it (a copy's reads go through messages: Replica::read, read_cells).
+// shortcut: no blocking read on a host that could wait for the reply; add one (a wait hook) when a host needs a stored array mid-operation.
+class RemoteSource final : public cl::ArraySource {
+ public:
+  RemoteSource(std::shared_ptr<std::map<std::string, std::shared_ptr<const cl::ArraySource>>> held, std::string key, std::string dtype, std::vector<std::int64_t> shape)
+      : held_(std::move(held)), key_(std::move(key)), dtype_(std::move(dtype)), shape_(std::move(shape)) {}
+  std::vector<std::int64_t> shape() const override { return shape_; }
+  std::string dtype() const override { return dtype_; }
+  std::vector<std::uint8_t> read(const std::vector<std::int64_t>& start, const std::vector<std::int64_t>& stop) const override {
+    const auto it = held_->find(key_);
+    if (it == held_->end()) throw nxr::io::Error(nxr::io::code::not_found, key_ + " is not on this copy: it reads no dataset; read it through its sequencer (read, read_cells)");
+    return it->second->read(start, stop);
+  }
+  bool in_memory() const override { return held_->count(key_) > 0; }
+
+ private:
+  std::shared_ptr<std::map<std::string, std::shared_ptr<const cl::ArraySource>>> held_;
+  std::string key_, dtype_;
+  std::vector<std::int64_t> shape_;
+};
+std::shared_ptr<const cl::ArraySource> bytes_source(std::vector<std::uint8_t> bytes, const std::string& dtype, std::vector<std::int64_t> shape) {
+  auto held = std::make_shared<const std::vector<std::uint8_t>>(std::move(bytes));
+  const void* data = held->data();
+  return cl::memory_source(std::move(held), data, dtype, std::move(shape));
+}
 
 }  // namespace
 
-Replica::Replica(Session& session, Role role) : session_(session), role_(role) {
+Replica::Replica(Session& session, Role role, bool reads_datasets)
+    : session_(session), role_(role), reads_datasets_(reads_datasets), fetched_(std::make_shared<std::map<std::string, std::shared_ptr<const cl::ArraySource>>>()) {
   if (role_ == Role::sequencer) {
     unsubscribe_ = session_.subscribe([this](const Operation& op) { echo(op); });
     return;
@@ -175,6 +209,7 @@ void Replica::hello() {
   Message m = message("hello");
   m.structured["protocol"] = 1;
   m.structured["sequence"] = session_.sequence();
+  if (!reads_datasets_) m.structured["datasets"] = false;
   send(*links_.front(), std::move(m));
   hello_sent_ = true;
 }
@@ -196,14 +231,69 @@ void Replica::echo(const Operation& op) {
   for (auto& link : links_) {
     if (!link->joined) continue;
     if (op.applied())
-      for (const auto& id : op.arrays)
-        if (link->arrays.insert(id).second) send(*link, array_of(id));   // once a copy, before the operation that needs it
+      for (const auto& id : op.arrays)   // once a copy, before the operation that needs it: an operation's elements, or a made object a store takes
+        if (link->arrays.insert(id).second) send(*link, session_.kept_.count(id) ? made_of(id) : array_of(id));
     Message m = message("echo");
     m.structured["sequence"] = op.sequence;
     m.structured["proposal"] = proposal_.empty() ? Json() : Json(proposal_);
     m.structured["operation"] = op.to_json();
+    if (link->rows) describe(*link, &op, nullptr, m.structured);
     send(*link, std::move(m));
   }
+}
+
+Message Replica::made_of(const std::string& id) {
+  const auto& k = session_.kept_.at(id);
+  Message m = message("made");
+  Json names = Json::array();
+  for (const auto& [name, src] : k.arrays) {
+    names.push_back(name);
+    m.buffers.push_back(src->read());
+  }
+  m.structured.update(Json{{"object", id}, {"description", k.description}, {"arrays", names}});
+  return m;
+}
+
+// the rows a copy that reads no dataset needs: the subjects open, and every stored object named (by the operation, or the state and every operation missed),
+// with what it relates to, each described once a link
+void Replica::describe(Link& link, const Operation* op, const Json* state, Json& structured) {
+  Json subjects = Json::array(), objects = Json::array();
+  for (const auto& o : session_.state().subjects)
+    if (link.described.insert(o.subject->id()).second) subjects.push_back(cl::Subject::describe(*o.subject));
+  std::vector<std::string> ids;
+  if (op) { texts(op->arguments, ids); ids.insert(ids.end(), op->arrays.begin(), op->arrays.end()); }
+  if (state) texts(*state, ids);
+  for (const auto& id : ids) {
+    if (link.described.count(id)) continue;
+    std::shared_ptr<cl::Instance> o;
+    try { o = session_.object(id); } catch (const std::exception&) {}
+    describe(link, o, objects);
+  }
+  if (!subjects.empty()) structured["subjects"] = subjects;
+  if (!objects.empty()) structured["objects"] = objects;
+}
+
+void Replica::describe(Link& link, const std::shared_ptr<cl::Instance>& o, Json& objects) {
+  const auto node = std::dynamic_pointer_cast<cl::Node>(o);
+  if (!node || !o->stored() || !link.described.insert(o->id()).second) return;
+  auto each = [&](const cl::Related& r) {
+    std::visit([&](const auto& p) {
+      if constexpr (std::is_convertible_v<decltype(p), std::shared_ptr<cl::Instance>>) describe(link, p, objects);
+    }, r);
+  };
+  for (const auto& r : cl::schema::relations(o->class_of())) {   // what it relates to, first
+    try { each(node->relation(r.name)); } catch (const std::exception&) {}
+  }
+  try {
+    if (const auto m = std::dynamic_pointer_cast<cl::Manifold>(o)) {
+      if (const auto by = m->made_by()) for (const auto& f : by->of) describe(link, f, objects);
+      if (m->holder() && m->kind() != std::optional<std::string>("line"))   // a surface's stored grid tree, which its grid reads
+        try { describe(link, m->holder()->selection(tree_name(m->name())), objects); } catch (const std::exception&) {}
+    } else if (const auto sl = std::dynamic_pointer_cast<cl::Selection>(o)) {
+      if (const auto by = sl->made_by()) for (const auto& f : by->of) describe(link, f, objects);
+    }
+    objects.push_back(cl::Subject::describe(*o));
+  } catch (const std::exception&) {}   // not describable: the copy that needs it reports the difference (diverged)
 }
 
 Message Replica::array_of(const std::string& id) {   // an operation's elements: the selection's value it made
@@ -231,6 +321,13 @@ void Replica::sequencer_receive(Link& link, const Message& m) {
     for (const auto& op : session_.log())
       if (op.sequence > last) missed.push_back(op.to_json());
     r.structured["operations"] = std::move(missed);
+    link.rows = !s.value("datasets", true);
+    if (link.rows) {
+      link.described.clear();
+      Json named = r.structured["state"];
+      named["operations"] = r.structured["operations"];
+      describe(link, nullptr, &named, r.structured);
+    }
     send(link, std::move(r));
     link.joined = true;
     return;
@@ -276,6 +373,8 @@ void Replica::sequencer_receive(Link& link, const Message& m) {
     Message r;
     if (name == "elements" && session_.value(object)) {
       r = array_of(object);
+    } else if (name == "made" && session_.kept_.count(object)) {
+      r = made_of(object);
     } else {
       const auto node = std::dynamic_pointer_cast<cl::Node>(session_.object(object));
       if (!node) throw std::invalid_argument("no object " + object + " in play or stored in the subjects open");
@@ -407,6 +506,7 @@ void Replica::follower_receive(const Message& m) {
       const std::string id = s["proposal"].get<std::string>();
       unacked_.erase(std::remove_if(unacked_.begin(), unacked_.end(), [&](const auto& u) { return u.first == id; }), unacked_.end());
     }
+    take(s);
     Operation op = Operation::from_json(s.at("operation"));
     if (op.sequence > session_.sequence()) pending_[op.sequence] = std::move(op);
     process();
@@ -414,6 +514,7 @@ void Replica::follower_receive(const Message& m) {
   }
   if (kind == "state") {
     hello_sent_ = false;
+    take(s);
     for (const auto& j : s.at("operations")) {
       Operation op = Operation::from_json(j);
       if (op.sequence > session_.sequence()) pending_[op.sequence] = std::move(op);
@@ -430,13 +531,104 @@ void Replica::follower_receive(const Message& m) {
     process();
     return;
   }
+  if (kind == "made") {   // a made object a store takes: its description and its arrays, once
+    const std::string object = s.at("object").get<std::string>();
+    const Json& d = s.at("description");
+    const Json& names = s.at("arrays");
+    if (names.size() != m.buffers.size()) throw std::invalid_argument("a made object's message has one buffer an array");
+    Made made{d, {}};
+    for (std::size_t k = 0; k < names.size(); ++k) {
+      const std::string name = names[k].get<std::string>();
+      const Json meta = d.at("arrays").at(name);
+      made.arrays[name] = bytes_source(m.buffers[k], meta.at("dtype").get<std::string>(), meta.at("shape").get<std::vector<std::int64_t>>());
+    }
+    made_[object] = std::move(made);
+    requested_.erase(object);
+    process();
+    return;
+  }
   if (kind == "refused") {
     if (!reply_to.empty())
       unacked_.erase(std::remove_if(unacked_.begin(), unacked_.end(), [&](const auto& u) { return u.first == reply_to; }), unacked_.end());
     refusals_.push_back(s);
     return;
   }
-  throw std::invalid_argument("a follower takes echo, state, array and refused, not '" + kind + "'");
+  throw std::invalid_argument("a follower takes echo, state, array, made and refused, not '" + kind + "'");
+}
+
+void Replica::take(const Json& s) {
+  for (const auto& d : s.value("subjects", Json::array())) {
+    const std::string id = d.at("id").get<std::string>();
+    if (remote_.count(id)) continue;
+    auto subject = cl::Subject::remote(d, [held = fetched_](const std::string& object, const std::string& name, const Json& meta) -> std::shared_ptr<const cl::ArraySource> {
+      return std::make_shared<RemoteSource>(held, object + "/" + name, meta.at("dtype").get<std::string>(), meta.at("shape").get<std::vector<std::int64_t>>());
+    });
+    const std::string folder = d.at("dataset").value("folder", std::string());
+    session_.remote_subjects_[folder + "\n" + subject->name()] = subject;
+    session_.remote_subjects_[folder + "\n" + id] = subject;
+    remote_[id] = subject;
+  }
+  for (const auto& d : s.value("objects", Json::array())) {
+    const Json sid = d.at("row").value("subject_id", Json());
+    if (sid.is_string() && remote_.count(sid.get<std::string>())) remote_.at(sid.get<std::string>())->give(d);
+    else for (const auto& [id, subject] : remote_) subject->give(d);   // a row naming no subject: every remote subject may read it
+  }
+}
+
+bool Replica::fetched(const Operation& op) {
+  if (remote_.empty() || !op.applied() || op.name == "store") return true;   // a store grids nothing (its made objects arrive whole)
+  std::vector<std::shared_ptr<cl::Node>> need;
+  auto add = [&](const std::shared_ptr<cl::Node>& n) {
+    if (n && n->stored() && n->holder() && n->holder()->remote()) need.push_back(n);
+  };
+  std::vector<std::string> ids;
+  texts(op.arguments, ids);
+  for (const auto& id : ids) {
+    std::shared_ptr<cl::Instance> o;
+    try { o = session_.object(id); } catch (const std::exception&) {}
+    if (const auto m = std::dynamic_pointer_cast<cl::Manifold>(o)) {   // a manifold an operation names: what its grid reads
+      add(m);
+      try {
+        if (const auto by = m->made_by()) for (const auto& f : by->of) add(f);
+        if (m->holder() && m->kind() != std::optional<std::string>("line")) add(m->holder()->selection(tree_name(m->name())));
+      } catch (const std::exception&) {}
+    } else if (const auto f = std::dynamic_pointer_cast<cl::Field>(o); f && op.name == "set_navigation_preset") {
+      add(f);   // the field the preset follows
+    }
+  }
+  bool here = true;
+  for (const auto& n : need)
+    for (const auto& name : n->array_names()) {
+      const std::string key = n->id() + "/" + name;
+      if (fetched_->count(key)) continue;
+      here = false;
+      if (!requested_.insert(key).second || !connected()) continue;
+      Message r = message("read");
+      r.structured.update(Json{{"object", n->id()}, {"name", name}});
+      reads_[r.structured["id"].get<std::string>()] = [this, key](const Message& reply) {
+        requested_.erase(key);
+        if (reply.structured.value("kind", std::string()) == "array" && reply.buffers.size() == 1)
+          (*fetched_)[key] = bytes_source(reply.buffers[0], reply.structured.at("dtype").get<std::string>(), reply.structured.at("shape").get<std::vector<std::int64_t>>());
+        else refusals_.push_back(reply.structured);
+        process();
+      };
+      send(*links_.front(), std::move(r));
+    }
+  return here;
+}
+
+void Replica::build_made(const Operation& op) {
+  if (op.name != "store" || !op.applied() || op.arrays.empty()) return;
+  std::map<std::string, std::shared_ptr<cl::Instance>> built;
+  auto related = [&](const std::string& id) -> std::shared_ptr<cl::Instance> {
+    if (const auto it = built.find(id); it != built.end()) return it->second;
+    return session_.object(id);
+  };
+  for (const auto& id : op.arrays) {   // its needs first, itself last (Session::keep_made)
+    const auto& k = made_.at(id);
+    built[id] = cl::Subject::made_from(k.description, k.arrays, related);
+  }
+  session_.put_made(built.at(op.arrays.back()));
 }
 
 void Replica::process() {
@@ -447,18 +639,22 @@ void Replica::process() {
     const std::int64_t number = it->first;
     const Operation& op = it->second;
     bool waiting = false;
+    const bool made = op.name == "store";   // a store's arrays are the made objects it takes; else an operation's elements
     if (op.applied())
       for (const auto& a : op.arrays)
-        if (!session_.arrays_.count(a)) {
+        if (made ? !made_.count(a) : !session_.arrays_.count(a)) {
           waiting = true;
           if (requested_.insert(a).second && connected()) {
             Message r = message("read");
-            r.structured.update(Json{{"object", a}, {"name", "elements"}});
+            r.structured.update(Json{{"object", a}, {"name", made ? "made" : "elements"}});
             send(*links_.front(), std::move(r));
           }
         }
-    if (waiting) break;
+    if (waiting || !fetched(op)) break;
     const std::string expected = op.result;
+    try { build_made(op); } catch (const std::exception& e) {
+      if (diverged_.empty()) diverged_ = "operation " + std::to_string(op.sequence) + " (" + op.name + "): its made objects could not be made here: " + e.what();
+    }
     const Operation done = session_.apply(op);
     if (done.result != expected && diverged_.empty())
       diverged_ = "operation " + std::to_string(op.sequence) + " (" + op.name + "): the sequencer's result '" + expected + "', this copy's '" + done.result + "'";
