@@ -287,6 +287,15 @@ test('the linear operator: tutorial 25 joint wavelet built, applied by the core,
   assert.equal(matrix[1].layout, 'F');
   assert.equal(arrays[matrix[0]][3 * V + 5], syn[5 * K + 3]);   // column-major: element (5, 3)
 
+  // a selection made from a labelling: the codes bound once, the chosen code a uniform (one for the restriction and its embedding)
+  const labels = Array.from({ length: N }, (_, i) => (i * 7) % 4);
+  const stripes = Op.compose([Op.embeddingOfCodes(time, labels, [2], 'stripes'), Op.restrictionOfCodes(time, labels, [2], 'stripes')]);
+  const masked = stripes.apply(Float64Array.from({ length: N }, (_, i) => i + 1));
+  assert.deepEqual(Array.from(masked), labels.map((c, i) => (c === 2 ? i + 1 : 0)));
+  const coded = stripes.describe({}).document;
+  assert.deepEqual(coded.uniforms, { 'stripes.code': { kind: 'code', value: 2, count: N / 4, full: N } });
+  assert.equal(Object.keys(coded.arrays).length, 1);   // the labelling once, no members
+
   // a made Operator's linear(): the same values as its apply
   const sensors = nxr.Manifold.points(nxr.array(new Float64Array(9), [3, 3]), 'three');
   const line = nxr.Manifold.line(2, 1, 's', 0, 'two');

@@ -66,13 +66,13 @@ export interface LinearDescription {
   } };
   /** what the executor binds by name: changing one reruns the pass with nothing rebuilt */
   uniforms: { [key: string]: {
-    /** an operator's own parameter (a filter's centre or width), or a compact selection it reads: a point (one member) or a run (contiguous members, its start; its length fixed by its space) */
-    kind: "parameter" | "point" | "run";
+    /** an operator's own parameter (a filter's centre or width), or a compact selection it reads: a point (one member) or a run (contiguous members, its start; its length fixed by its space), or a selection made from a labelling (its codes an array bound once): code (one chosen code) or codes (several below 32, the table code -> chosen as the bits of the value) */
+    kind: "parameter" | "point" | "run" | "code" | "codes";
     /** its value now */
     value: number;
-    /** a point or run: its members */
+    /** a point, run or code: its members (fixed: a new code must choose as many) */
     count?: number;
-    /** a point or run: the size of the space it is taken from */
+    /** a point, run or code: the size of the space it is taken from */
     full?: number;
   } };
   /** what it is applied to */

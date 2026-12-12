@@ -2426,9 +2426,11 @@
                 "enum": [
                   "parameter",
                   "point",
-                  "run"
+                  "run",
+                  "code",
+                  "codes"
                 ],
-                "description": "an operator's own parameter (a filter's centre or width), or a compact selection it reads: a point (one member) or a run (contiguous members, its start; its length fixed by its space)"
+                "description": "an operator's own parameter (a filter's centre or width), or a compact selection it reads: a point (one member) or a run (contiguous members, its start; its length fixed by its space), or a selection made from a labelling (its codes an array bound once): code (one chosen code) or codes (several below 32, the table code -> chosen as the bits of the value)"
               },
               "value": {
                 "type": "number",
@@ -2436,11 +2438,11 @@
               },
               "count": {
                 "type": "integer",
-                "description": "a point or run: its members"
+                "description": "a point, run or code: its members (fixed: a new code must choose as many)"
               },
               "full": {
                 "type": "number",
-                "description": "a point or run: the size of the space it is taken from"
+                "description": "a point, run or code: the size of the space it is taken from"
               }
             },
             "required": [

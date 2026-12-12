@@ -277,6 +277,8 @@ export function coreApi(M, NxrError) {
     }
     static restriction(space, members, selection) { return linearOf(call(() => M.linear_restriction(spaceOf(space, 'space'), Array.from(members, Number), selection))); }
     static embedding(space, members, selection) { return linearOf(call(() => M.linear_embedding(spaceOf(space, 'space'), Array.from(members, Number), selection))); }
+    static restrictionOfCodes(space, labels, codes, selection) { return linearOf(call(() => M.linear_restriction_of_codes(spaceOf(space, 'space'), Array.from(labels, Number), Array.from(codes, Number), selection))); }
+    static embeddingOfCodes(space, labels, codes, selection) { return linearOf(call(() => M.linear_embedding_of_codes(spaceOf(space, 'space'), Array.from(labels, Number), Array.from(codes, Number), selection))); }
     static fourier(time, frequency_line = 'frequency', norm = 'backward') { return linearOf(call(() => M.linear_fourier(spaceOf(time, 'time'), frequency_line, norm))); }
     /** a chain, outermost first */
     static compose(chain) { return linearOf(call(() => M.linear_compose(chain.map((a) => a._h)))); }

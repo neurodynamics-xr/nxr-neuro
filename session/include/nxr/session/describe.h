@@ -9,7 +9,11 @@
 //              is written real. Indices int64.
 //   uniforms   what an executor BINDS, never bakes in: an operator's own parameters (a filter's centre and width) and the selections it reads when they are
 //              compact (a restriction or an embedding whose members are a contiguous RUN: its start, the run's length fixed by its space; one member is a
-//              POINT). Changing a uniform reruns the pass: nothing is rebuilt or uploaded again.
+//              POINT), or made from a LABELLING (restrictionOfCodes / embeddingOfCodes): the labelling's codes are an array bound once ("labels"),
+//              the chosen code a uniform of kind "code" (several codes below 32: kind "codes", the table code -> chosen as the bits of its value), with
+//              `count` the members (fixed: a new code must choose as many cells) and `full` the space's size; its members are not sent.
+//              One selection read by several forms (a restriction and its embedding) is one uniform. Changing a uniform reruns the pass: nothing is
+//              rebuilt or uploaded again.
 //   input      the field it is applied to (by id; its properties checked against the domain BEFORE dispatch, wherever its values are: nothing is read)
 //   result     the field id the result comes back under, its size and value type; `precision` (float32 on WebGPU), the `tolerance` the executor states
 //              relative to the result's peak, and `computed_where`, recorded on the result.

@@ -185,6 +185,9 @@ void bind_linear_operator(nb::module_& m) {
       .def_static("diagonal", [](const Eigen::VectorXcd& gains, const Space& space) { return ops::diagonal(gains, space); }, "gains"_a, "space"_a)
       .def_static("restriction", &ops::restriction, "space"_a, "members"_a, "selection"_a)
       .def_static("embedding", &ops::embedding, "space"_a, "members"_a, "selection"_a)
+      .def_static("restriction_of_codes", &ops::restrictionOfCodes, "space"_a, "labels"_a, "codes"_a, "selection"_a,
+                  "the selection given by a labelling (a code per cell) and the codes chosen; described with the codes bound once and the code a uniform")
+      .def_static("embedding_of_codes", &ops::embeddingOfCodes, "space"_a, "labels"_a, "codes"_a, "selection"_a)
       .def_static("low_rank", &ops::lowRank, "U"_a, "V"_a, "domain"_a, "codomain"_a, "U Vᴴ: U [codomain x rank], V [domain x rank].")
       .def_static("factored_inverse", [](nb::handle A, const Space& space) { return ops::factoredInverse(nb::cast<ops::Sparse>(A.attr("tocsc")()), space); }, "matrix"_a, "space"_a)
       .def_static("prolongation", [](nb::handle P, const Space& coarse, const Space& fine) { return ops::prolongation(nb::cast<ops::Sparse>(P.attr("tocsc")()), coarse, fine); },

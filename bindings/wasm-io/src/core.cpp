@@ -631,6 +631,8 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
   });
   function("linear_restriction", +[](val space, val members, const std::string& selection) { return guard([&] { return LinearOp{ops::restriction(space_of(space), members_of(members), selection)}; }); });
   function("linear_embedding", +[](val space, val members, const std::string& selection) { return guard([&] { return LinearOp{ops::embedding(space_of(space), members_of(members), selection)}; }); });
+  function("linear_restriction_of_codes", +[](val space, val labels, val codes, const std::string& selection) { return guard([&] { return LinearOp{ops::restrictionOfCodes(space_of(space), members_of(labels), members_of(codes), selection)}; }); });
+  function("linear_embedding_of_codes", +[](val space, val labels, val codes, const std::string& selection) { return guard([&] { return LinearOp{ops::embeddingOfCodes(space_of(space), members_of(labels), members_of(codes), selection)}; }); });
   function("linear_fourier", +[](val time, const std::string& frequency_line, const std::string& norm) {
     return guard([&] {
       const auto n = norm == "ortho" ? nxr::spectral::Norm::Ortho : norm == "forward" ? nxr::spectral::Norm::Forward : nxr::spectral::Norm::Backward;

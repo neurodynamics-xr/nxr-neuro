@@ -351,8 +351,13 @@ struct RestrictionForm : Form {
   std::vector<std::int64_t> members;
   std::int64_t full = 0;
   std::string selection;
+  std::vector<std::int64_t> labels, codes;   // made from a labelling: its code per cell of the space and the codes chosen (the members are their cells)
   std::string name() const override { return "restriction"; }
-  FormParts parts() const override { FormParts p; p.indices["members"] = members; p.numbers["full"] = static_cast<double>(full); p.words["selection"] = selection; return p; }
+  FormParts parts() const override {
+    FormParts p; p.indices["members"] = members; p.numbers["full"] = static_cast<double>(full); p.words["selection"] = selection;
+    if (!labels.empty()) { p.indices["labels"] = labels; p.indices["codes"] = codes; }
+    return p;
+  }
   Block apply(const Block& x) const override {
     Block out(static_cast<Eigen::Index>(members.size()), x.cols());
     for (std::size_t i = 0; i < members.size(); ++i) out.row(static_cast<Eigen::Index>(i)) = x.row(members[i]);
@@ -727,6 +732,33 @@ LinearOperator restriction(const Space& space, const std::vector<std::int64_t>& 
 }
 LinearOperator embedding(const Space& space, const std::vector<std::int64_t>& members, const std::string& selection) {
   auto [R, E] = restrictionPair(space, members, selection);
+  return E.withInverse(R, InverseKind::left);
+}
+
+namespace {
+// the cells of a labelling whose code is chosen, in order; the pair made from them carries the labelling and the codes (an executor binds the codes, not the members)
+std::pair<LinearOperator, LinearOperator> codesPair(const Space& space, const std::vector<std::int64_t>& labels, const std::vector<std::int64_t>& codes, const std::string& selection) {
+  need(static_cast<std::int64_t>(labels.size()) == space.size, "a labelling of " + std::to_string(labels.size()) + " cells on " + space.describe());
+  need(!codes.empty(), "the codes chosen of '" + selection + "' are none");
+  std::vector<std::int64_t> members;
+  for (std::size_t i = 0; i < labels.size(); ++i)
+    if (std::find(codes.begin(), codes.end(), labels[i]) != codes.end()) members.push_back(static_cast<std::int64_t>(i));
+  need(!members.empty(), "no cell of the labelling has a code chosen for '" + selection + "'");
+  auto [R, E] = restrictionPair(space, members, selection);
+  auto r = std::make_shared<RestrictionForm>(static_cast<const RestrictionForm&>(R.form()));
+  r->labels = labels; r->codes = codes;
+  auto e = std::make_shared<EmbeddingForm>();
+  e->restriction = *r;
+  return {LinearOperator(r, R.domain(), R.codomain(), R.structure()), LinearOperator(e, E.domain(), E.codomain(), E.structure())};
+}
+}  // namespace
+
+LinearOperator restrictionOfCodes(const Space& space, const std::vector<std::int64_t>& labels, const std::vector<std::int64_t>& codes, const std::string& selection) {
+  auto [R, E] = codesPair(space, labels, codes, selection);
+  return R.withInverse(E, InverseKind::right);
+}
+LinearOperator embeddingOfCodes(const Space& space, const std::vector<std::int64_t>& labels, const std::vector<std::int64_t>& codes, const std::string& selection) {
+  auto [R, E] = codesPair(space, labels, codes, selection);
   return E.withInverse(R, InverseKind::left);
 }
 

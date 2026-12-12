@@ -113,6 +113,9 @@ export declare class LinearOperator {
   static filter(space: SpaceIn, coordinates: ArrayIn, shape: 'meyer' | 'morlet', centre: number, width: number, half_width?: number): LinearOperator;
   static restriction(space: SpaceIn, members: ArrayLike<number>, selection: string): LinearOperator;
   static embedding(space: SpaceIn, members: ArrayLike<number>, selection: string): LinearOperator;
+  /** the selection given by a labelling (a code per cell of the space) and the codes chosen: described with the codes bound once and the chosen code a uniform */
+  static restrictionOfCodes(space: SpaceIn, labels: ArrayLike<number>, codes: ArrayLike<number>, selection: string): LinearOperator;
+  static embeddingOfCodes(space: SpaceIn, labels: ArrayLike<number>, codes: ArrayLike<number>, selection: string): LinearOperator;
   static fourier(time: SpaceIn, frequency_line?: string, norm?: 'backward' | 'ortho' | 'forward'): LinearOperator;
   static compose(chain: LinearOperator[]): LinearOperator;
   static kronecker(first: LinearOperator, second: LinearOperator): LinearOperator;

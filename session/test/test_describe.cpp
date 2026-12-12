@@ -98,6 +98,29 @@ int main() {
   const Json* fft = find_form(d["operator"], "fourier");
   CHECK(fft && fft->at("numbers")["n"] == N && fft->at("words")["kind"] == "real" && fft->at("words")["norm"] == "backward");
 
+  // 2b. a selection made from a LABELLING (a code per cell): the codes an array bound once, the chosen code a uniform; the members not sent
+  {
+    std::vector<std::int64_t> labels(N);
+    for (std::int64_t i = 0; i < N; ++i) labels[i] = (i * 7) % 4;   // four interleaved codes, N / 4 cells each
+    const auto picked = op::restrictionOfCodes(time, labels, {2}, "stripes");
+    std::vector<std::int64_t> want;
+    for (std::int64_t i = 0; i < N; ++i) if (labels[i] == 2) want.push_back(i);
+    CHECK(picked.codomain().size == N / 4 && picked.form().parts().indices.at("members") == want);
+    const auto dc = nxr::session::describe(op::compose(op::embeddingOfCodes(time, labels, {2}, "stripes"), picked), {}).document;
+    CHECK(conforms(dc, defs, "linear_description"));
+    const Json* r = find_form(dc["operator"], "restriction");
+    CHECK(r && r->at("arrays").contains("labels") && !r->at("arrays").contains("members") && !r->at("arrays").contains("codes"));
+    CHECK(dc["arrays"][r->at("arrays")["labels"].get<std::string>()]["shape"] == std::vector<std::int64_t>{N});
+    CHECK(dc["uniforms"]["stripes.code"]["kind"] == "code" && dc["uniforms"]["stripes.code"]["value"] == 2 && dc["uniforms"]["stripes.code"]["count"] == N / 4 && dc["uniforms"]["stripes.code"]["full"] == N);
+    CHECK(r->at("uniforms")["code"] == "stripes.code" && find_form(dc["operator"], "embedding")->at("uniforms")["code"] == "stripes.code" && dc["uniforms"].size() == 1);
+    CHECK(dc["arrays"].size() == 1 && find_form(dc["operator"], "embedding")->at("arrays")["labels"] == r->at("arrays")["labels"]);   // the labelling once
+    const auto two = nxr::session::describe(op::restrictionOfCodes(time, labels, {1, 3}, "stripes"), {}).document;
+    CHECK(two["uniforms"]["stripes.codes"]["kind"] == "codes" && two["uniforms"]["stripes.codes"]["value"] == 10.0 && two["uniforms"]["stripes.codes"]["count"] == N / 2);
+    bool none = false;
+    try { op::restrictionOfCodes(time, labels, {9}, "stripes"); } catch (const std::invalid_argument&) { none = true; }
+    CHECK(none);
+  }
+
   // 3. the check before dispatch, on properties only
   auto sensors = cl::Manifold::points(cl::memory_source(std::vector<double>(V * 3, 0.0), {V, 3}), "sensors");
   auto line = cl::Manifold::line(N, 1.0 / rate, "s", 0.0, "time");

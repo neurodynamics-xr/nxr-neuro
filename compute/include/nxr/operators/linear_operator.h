@@ -187,6 +187,10 @@ LinearOperator diagonal(const Eigen::VectorXd& gains, const Space& space);
  *  The embedding (zero elsewhere) is its right inverse */
 LinearOperator restriction(const Space& space, const std::vector<std::int64_t>& members, const std::string& selection);
 LinearOperator embedding(const Space& space, const std::vector<std::int64_t>& members, const std::string& selection);
+/** the same, the selection given by a LABELLING (a code per cell of the space) and the codes chosen: the members are the cells whose code is chosen, in order.
+ *  The operator carries the labelling and the codes, so an executor binds the labelling once and the chosen code as a uniform (nxr/session/describe.h) */
+LinearOperator restrictionOfCodes(const Space& space, const std::vector<std::int64_t>& labels, const std::vector<std::int64_t>& codes, const std::string& selection);
+LinearOperator embeddingOfCodes(const Space& space, const std::vector<std::int64_t>& labels, const std::vector<std::int64_t>& codes, const std::string& selection);
 /** U Vᴴ: U [codomain x rank], V [domain x rank] */
 LinearOperator lowRank(Eigen::MatrixXcd U, Eigen::MatrixXcd V, const Space& domain, const Space& codomain);
 /** A⁻¹ applied by a solve with the Cholesky factor of a symmetric positive definite A (the factor type of nxr/geometry/factorization.h); its inverse, A, declared exact */

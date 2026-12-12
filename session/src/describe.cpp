@@ -2,6 +2,8 @@
 #include "nxr/session/describe.h"
 
 #include <algorithm>
+#include <cmath>
+#include <map>
 #include <cstring>
 #include <stdexcept>
 
@@ -20,9 +22,16 @@ Json space_json(const op::Space& s) {
           {"within", s.within ? Json(*s.within) : Json()}, {"size", s.size}};
 }
 
+// the chosen codes bind as a uniform when they are one code, or several codes below 32 (a 32-bit table code -> chosen); otherwise the members are sent
+bool codesUniform(const std::vector<std::int64_t>& codes) {
+  if (codes.size() == 1) return codes[0] >= 0 && codes[0] < (std::int64_t{1} << 31);
+  return std::all_of(codes.begin(), codes.end(), [](std::int64_t c) { return c >= 0 && c < 32; });
+}
+
 struct Writer {
   Description out;
   Json arrays = Json::object(), uniforms = Json::object();
+  std::map<std::vector<std::int64_t>, std::string> labelled;   // the labellings written, by their codes
 
   std::string put(std::shared_ptr<const cl::ArraySource> src, const std::string& layout) {
     const std::string id = io::uuid7();
@@ -44,6 +53,8 @@ struct Writer {
     return put(cl::memory_source(held, data, "complex128", vector ? std::vector<std::int64_t>{m.rows()} : std::vector<std::int64_t>{m.rows(), m.cols()}), vector ? "C" : "F");
   }
   std::string uniform(const std::string& wanted, Json u) {
+    // one selection read by several forms (a restriction and its embedding) is ONE uniform; an operator's own parameters stay apart
+    if (u["kind"] != "parameter" && uniforms.contains(wanted) && uniforms[wanted] == u) return wanted;
     std::string name = wanted;
     for (int k = 2; uniforms.contains(name); ++k) name = wanted + " " + std::to_string(k);
     uniforms[name] = std::move(u);
@@ -60,11 +71,25 @@ struct Writer {
     n["arrays"] = Json::object();
     for (const auto& [k, m] : p.real) n["arrays"][k] = real(m);
     for (const auto& [k, m] : p.complex) n["arrays"][k] = complex(m);
-    for (const auto& [k, v] : p.indices) n["arrays"][k] = put(cl::memory_source(std::vector<std::int64_t>(v), {static_cast<std::int64_t>(v.size())}), "C");
+    // a selection made from a LABELLING: its codes bound once, the chosen code(s) a uniform; the members (which change with the code) are not sent
+    const bool coded = p.indices.count("labels") && codesUniform(p.indices.at("codes"));
+    for (const auto& [k, v] : p.indices) {
+      if (coded && k != "labels") continue;
+      if (coded && labelled.count(v)) { n["arrays"][k] = labelled.at(v); continue; }   // one labelling read by several forms: sent once
+      n["arrays"][k] = put(cl::memory_source(std::vector<std::int64_t>(v), {static_cast<std::int64_t>(v.size())}), "C");
+      if (coded) labelled[v] = n["arrays"][k].get<std::string>();
+    }
     n["uniforms"] = Json::object();
     const std::string on = o.codomain().manifold;
     for (const auto& k : p.parameters) n["uniforms"][k] = uniform(on + "." + k, {{"kind", "parameter"}, {"value", p.numbers.at(k)}});
-    if ((f.name() == "restriction" || f.name() == "embedding") && p.indices.count("members")) {   // a compact selection: a run (one member: a point)
+    if (coded) {
+      const auto& codes = p.indices.at("codes");
+      const std::string selection = p.words.count("selection") && !p.words.at("selection").empty() ? p.words.at("selection") : on;
+      Json u = {{"kind", codes.size() == 1 ? "code" : "codes"}, {"count", p.indices.at("members").size()}, {"full", p.numbers.at("full")}};
+      if (codes.size() == 1) u["value"] = codes[0];
+      else { double mask = 0; for (const auto c : codes) mask += std::ldexp(1.0, static_cast<int>(c)); u["value"] = mask; }   // the table code -> chosen, as bits
+      n["uniforms"][codes.size() == 1 ? "code" : "codes"] = uniform(selection + (codes.size() == 1 ? ".code" : ".codes"), std::move(u));
+    } else if ((f.name() == "restriction" || f.name() == "embedding") && p.indices.count("members")) {   // a compact selection: a run (one member: a point)
       const auto& m = p.indices.at("members");
       bool run = !m.empty();
       for (std::size_t k = 1; run && k < m.size(); ++k) run = m[k] == m[0] + static_cast<std::int64_t>(k);
