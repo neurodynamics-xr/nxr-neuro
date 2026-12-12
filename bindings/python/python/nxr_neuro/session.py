@@ -343,7 +343,8 @@ class Replica:
         self._r.connect(getattr(transport, "_t", transport))
 
     def read(self, object, name: str, done, start=(), stop=()) -> None:
-        """an array of an object (a region [start, stop)), read by the sequencer: `done(structured, buffers)`"""
+        """an array of an object (a region [start, stop)): a follower's read through the sequencer; a sequencer's of what a copy that joined made and holds
+        (a result computed on its device). `done(structured, buffers)`"""
         self._r.read(_id(object), name, [int(v) for v in start], [int(v) for v in stop], lambda text, buffers: done(json.loads(text), buffers))
 
     def read_cells(self, field, space_level: int, time_level: int, cells, done, name: str = "values") -> None:

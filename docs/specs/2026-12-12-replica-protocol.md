@@ -26,7 +26,7 @@ message carries `kind`, `id` (a UUIDv7 made by its sender) and `copy` (the sende
 | `propose` | follower → sequencer | `operation` (sequence 0, result empty) | none |
 | `echo` | sequencer → every copy that joined | `sequence`, `operation` (numbered; result `applied` or `refused: <why>`, with its note), `proposal` (the proposal's id; null for the sequencer's own) | none |
 | `array` | either way | `object` (the id), `name`, `dtype`, `shape`; a reply's `reply_to`; a region reply's `space_level`, `time_level`, `cells`, `counts`; a read's `start`, `stop` | one: the bytes |
-| `read` | follower → sequencer | `object`, `name`, optional `start`, `stop` (a region per axis) | none |
+| `read` | follower → sequencer; sequencer → the copies that joined (what a copy made and holds) | `object`, `name`, optional `start`, `stop` (a region per axis) | none |
 | `region` | follower → sequencer | `object` (a field), `name` (default `values`), `space_level`, `time_level`, `cells` ([space cell, time cell] each) | none |
 | `made` | sequencer → a copy | `object` (the id), `description` (the made object's properties, `Subject::describe`), `arrays` (their names, in buffer order); a reply's `reply_to` | one an array |
 | `hello` | follower → sequencer | `protocol` (1), `sequence` (the last number this copy applied; 0: none), `datasets` (false: this copy reads no dataset) | none |
@@ -57,6 +57,9 @@ numbered: another copy's camera).
   when they arrive.
 - **Stored and made objects' arrays are not pushed.** A copy reads what it needs: `read` (an array's region, per axis) or `region` (below). The reply is an
   `array` message with `reply_to`; its one buffer holds the bytes.
+- **What a copy made and holds** (a result an executor computed on a browser's GPU, a made field over its device buffer) is read by the SEQUENCER the
+  same way: `read` sent to every copy that joined; the copy that holds the object answers with an `array` (its source read: a device source's prepared
+  bytes), the others refuse; the first `array` answers the read, and a refusal answers it only when every copy refused.
 - **Arrays by grid cell.** `region` names a field and joint cells of the grid of the manifold it lies on (the session's grid: the same mode and levels on
   every copy). The sequencer reads each cell with ONE region read through the field's array source (a field on a manifold: the span of rows that holds the
   cell, the first factor fastest; a time-resolved field [vertices x samples ...]: the box of the cell's vertices and samples, its time cells the time line's

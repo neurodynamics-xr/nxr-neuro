@@ -306,9 +306,39 @@ Message Replica::array_of(const std::string& id) {   // an operation's elements:
   return m;
 }
 
+Message Replica::answer_read(const Json& s) {
+  const std::string object = s.at("object").get<std::string>(), name = s.value("name", std::string("elements"));
+  if (name == "elements" && session_.value(object)) return array_of(object);
+  if (name == "made" && session_.kept_.count(object)) return made_of(object);
+  const auto node = std::dynamic_pointer_cast<cl::Node>(session_.object(object));
+  if (!node) throw std::invalid_argument("no object " + object + " in play or stored in the subjects open");
+  const auto src = node->array(name);
+  auto shape = src->shape();
+  std::vector<std::int64_t> start = s.value("start", std::vector<std::int64_t>()), stop = s.value("stop", std::vector<std::int64_t>());
+  if (start.empty()) start.assign(shape.size(), 0);
+  if (stop.empty()) stop = shape;
+  if (start.size() != shape.size() || stop.size() != shape.size()) throw std::invalid_argument("start and stop have one entry an axis");
+  for (std::size_t k = 0; k < shape.size(); ++k) shape[k] = stop[k] - start[k];
+  Message r = message("array");
+  r.structured.update(Json{{"object", object}, {"name", name}, {"dtype", src->dtype()}, {"shape", shape}, {"start", start}, {"stop", stop}});
+  r.buffers.push_back(src->read(start, stop));
+  return r;
+}
+
 void Replica::sequencer_receive(Link& link, const Message& m) {
   const Json& s = m.structured;
   const std::string kind = s.value("kind", std::string());
+  if (const std::string reply_to = s.contains("reply_to") && s["reply_to"].is_string() ? s["reply_to"].get<std::string>() : std::string();
+      !reply_to.empty() && (kind == "array" || kind == "refused")) {   // a copy's answer to this sequencer's read
+    const auto it = reads_.find(reply_to);
+    if (it == reads_.end()) return;   // answered already by another copy
+    if (kind == "refused" && --asked_[reply_to] > 0) return;   // another copy may hold it
+    const auto done = std::move(it->second);
+    reads_.erase(it);
+    asked_.erase(reply_to);
+    done(m);
+    return;
+  }
   if (kind == "hello") {
     const std::int64_t last = s.value("sequence", std::int64_t(0));
     if (last > session_.sequence()) throw std::invalid_argument("this copy has applied operation " + std::to_string(last) + ", past the sequencer's last (" +
@@ -369,26 +399,7 @@ void Replica::sequencer_receive(Link& link, const Message& m) {
     return;
   }
   if (kind == "read") {
-    const std::string object = s.at("object").get<std::string>(), name = s.value("name", std::string("elements"));
-    Message r;
-    if (name == "elements" && session_.value(object)) {
-      r = array_of(object);
-    } else if (name == "made" && session_.kept_.count(object)) {
-      r = made_of(object);
-    } else {
-      const auto node = std::dynamic_pointer_cast<cl::Node>(session_.object(object));
-      if (!node) throw std::invalid_argument("no object " + object + " in play or stored in the subjects open");
-      const auto src = node->array(name);
-      auto shape = src->shape();
-      std::vector<std::int64_t> start = s.value("start", std::vector<std::int64_t>()), stop = s.value("stop", std::vector<std::int64_t>());
-      if (start.empty()) start.assign(shape.size(), 0);
-      if (stop.empty()) stop = shape;
-      if (start.size() != shape.size() || stop.size() != shape.size()) throw std::invalid_argument("start and stop have one entry an axis");
-      for (std::size_t k = 0; k < shape.size(); ++k) shape[k] = stop[k] - start[k];
-      r = message("array");
-      r.structured.update(Json{{"object", object}, {"name", name}, {"dtype", src->dtype()}, {"shape", shape}, {"start", start}, {"stop", stop}});
-      r.buffers.push_back(src->read(start, stop));
-    }
+    Message r = answer_read(s);
     r.structured["reply_to"] = s.value("id", Json());
     send(link, std::move(r));
     return;
@@ -400,7 +411,7 @@ void Replica::sequencer_receive(Link& link, const Message& m) {
     send(link, std::move(r));
     return;
   }
-  throw std::invalid_argument("the sequencer takes hello, propose, array, read and region, not '" + kind + "'");
+  throw std::invalid_argument("the sequencer takes hello, propose, array, read and region (and its reads' replies), not '" + kind + "'");
 }
 
 Message Replica::region(Session& session, const Json& s) {
@@ -470,12 +481,23 @@ Message Replica::region(Session& session, const Json& s) {
 // ── a follower ──
 void Replica::read(const std::string& object, const std::string& name, std::vector<std::int64_t> start, std::vector<std::int64_t> stop,
                    std::function<void(const Message&)> done) {
-  if (role_ != Role::follower || !connected()) throw std::invalid_argument("a follower connected to its sequencer reads through it");
   Message m = message("read");
   m.structured.update(Json{{"object", object}, {"name", name}});
   if (!start.empty()) m.structured["start"] = start;
   if (!stop.empty()) m.structured["stop"] = stop;
-  reads_[m.structured["id"].get<std::string>()] = std::move(done);
+  const std::string id = m.structured["id"].get<std::string>();
+  if (role_ == Role::sequencer) {   // what a copy holds: asked of every copy that joined
+    std::vector<Link*> joined;
+    for (auto& l : links_)
+      if (l->joined && l->transport->open()) joined.push_back(l.get());
+    if (joined.empty()) throw std::invalid_argument("a sequencer reads a copy's array through a copy that joined: none has");
+    reads_[id] = std::move(done);
+    asked_[id] = joined.size();
+    for (auto* l : joined) send(*l, m);
+    return;
+  }
+  if (!connected()) throw std::invalid_argument("a follower connected to its sequencer reads through it");
+  reads_[id] = std::move(done);
   send(*links_.front(), std::move(m));
 }
 
@@ -547,13 +569,19 @@ void Replica::follower_receive(const Message& m) {
     process();
     return;
   }
+  if (kind == "read") {   // the sequencer reads what this copy holds (a made object's array: a result computed here)
+    Message r = answer_read(s);
+    r.structured["reply_to"] = s.value("id", Json());
+    send(*links_.front(), std::move(r));
+    return;
+  }
   if (kind == "refused") {
     if (!reply_to.empty())
       unacked_.erase(std::remove_if(unacked_.begin(), unacked_.end(), [&](const auto& u) { return u.first == reply_to; }), unacked_.end());
     refusals_.push_back(s);
     return;
   }
-  throw std::invalid_argument("a follower takes echo, state, array, made and refused, not '" + kind + "'");
+  throw std::invalid_argument("a follower takes echo, state, array, made, read and refused, not '" + kind + "'");
 }
 
 void Replica::take(const Json& s) {

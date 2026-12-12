@@ -80,6 +80,15 @@ def test_two_copies_over_a_python_transport(tmp_path):
     rows = np.concatenate([order[slice(*g.range(level, c))] for c in (0, 1)])
     assert np.frombuffer(buffers[0], np.float64).reshape(-1, 2).tolist() == values[rows].tolist()
 
+    # the sequencer reads what the copy made and holds (a result computed there), under its id
+    result = nn.Field.made(nn.Manifold.line(5, 1.0, name="result cells"), np.array([1.5, -2, 3, 0.25, 7], np.float32), name="a result")
+    stage.put_made(result)
+    got.clear()
+    orders.read(result, "values", lambda s, buffers: got.append((s, buffers)))
+    pump()
+    s, buffers = got[0]
+    assert s["kind"] == "array" and np.frombuffer(buffers[0], np.float32).tolist() == [1.5, -2, 3, 0.25, 7]
+
 
 
 def test_a_copy_that_reads_no_dataset(tmp_path):
