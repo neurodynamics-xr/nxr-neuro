@@ -22,10 +22,8 @@ import { COMMANDS } from './commands.mjs';              // generated from cli/co
 import { ARRAY_OPTIONS, JSON_OPTIONS } from './arrays.mjs';
 import { coreApi } from './core.mjs';                // the core's objects and session (src/core.cpp)
 
-/** An Error carrying the library's code (`invalid_argument`, `no_such_row`, `already_exists`, `writer_lock_held`, `not_writable`, `schema_version`, ...) */
-export class NxrError extends Error {
-  constructor(message, code) { super(message); this.name = 'NxrError'; this.code = code; }
-}
+import { NxrError } from './errors.mjs';
+export { NxrError };
 
 const TYPED = {
   float32: Float32Array, float64: Float64Array, int8: Int8Array, int16: Int16Array, int32: Int32Array, int64: BigInt64Array,

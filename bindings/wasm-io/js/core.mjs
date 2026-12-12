@@ -296,6 +296,8 @@ export function coreApi(M, NxrError) {
       }
       return first;
     }
+    /** a MADE object (a manifold, a field, ...) put in this copy: in play for its operations before it is stored (`store` puts it too) */
+    put_made(made) { call(() => this._s.put_made(unwrap(made, 'made'))); return made; }
     put_array(id, values) { call(() => this._s.put_array(id, Array.from(values, Number))); }
     // what it holds
     get origin() { return this._s.origin(); }

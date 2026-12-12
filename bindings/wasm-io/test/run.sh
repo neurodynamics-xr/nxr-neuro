@@ -10,7 +10,7 @@ if [ ! -f "$W/build.ninja" ]; then
   emcmake cmake -S "$ROOT" -B "$W" -G Ninja -DNXR_NEURO_BUILD_COMPUTE=ON -DNXR_NEURO_BUILD_INSTRUMENT=ON -DNXR_NEURO_BUILD_PIPELINES=ON \
     -DNXR_NEURO_BUILD_BINDINGS=OFF -DNXR_NEURO_BUILD_CLI=OFF -DNXR_NEURO_BUILD_TESTS=OFF >/dev/null
 fi
-cmake --build "$W" --target nxr_io_wasm >/dev/null
+cmake --build "$W" --target nxr_io_wasm nxr_session_web >/dev/null
 export NXR_WASM_PACKAGE="$W/bindings/wasm-io"
 export NXR_TEST_TMP="${NXR_TEST_TMP:-${TMPDIR:-/tmp}}"
 node "$ROOT/bindings/wasm-io/tools/command_table.mjs" --check

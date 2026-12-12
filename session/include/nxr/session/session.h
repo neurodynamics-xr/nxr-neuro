@@ -156,7 +156,9 @@ class Session {
   void put_array(const std::string& id, std::vector<std::int64_t> values);
   /** a MADE manifold or field (Manifold::line, Manifold::surface, product, Field::made), under its id, so `store` can write it: {id, subject (an open subject's
    *  id or name; default: the subject its stored inputs lie in, else the one subject open), name}. A made product's made factors and a made field's made manifold
-   *  are stored with it (first). Refused: an object stored already, or of another class (std::invalid_argument). */
+   *  are stored with it (first). A made manifold put here is in play for THIS copy's operations before it is stored (an address, a selection, a
+   *  display layer on it: a copy with no dataset makes its manifolds); other copies learn of it when it is stored. Refused: an object stored already, or of
+   *  another class (std::invalid_argument). */
   void put_made(std::shared_ptr<io::classes::Instance> made);
 
   const State& state() const { return state_; }

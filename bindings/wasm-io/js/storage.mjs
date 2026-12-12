@@ -10,7 +10,7 @@
 //   2. a granted folder (File System Access) has no synchronous handles outside OPFS: either copy it into OPFS and back, or a WASMFS backend over the
 //      asynchronous handles through JSPI;
 //   3. io's SQLite on that file system: its journal and locking (one writer: the copy that orders the operations, so a single-process lock suffices).
-import { NxrError } from './index.mjs';
+import { NxrError } from './errors.mjs';
 
 /** a folder of the disk (Node): what io writes there is on the disk */
 export function nodeStorage(folder) {
