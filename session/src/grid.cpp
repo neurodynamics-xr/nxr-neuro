@@ -277,7 +277,7 @@ int LineGrid::chunkLevel(std::int64_t samples, const GridMode& mode) const {
 // ── SurfaceGrid ───────────────────────────────────────────────────────────────────────────────
 
 SurfaceGrid::SurfaceGrid(const std::vector<double>& positions, const std::vector<std::int32_t>& faces, std::string name, const std::optional<Tree>& stored)
-    : FactorGrid(std::move(name)), positions_(positions), faces_(faces) {
+    : FactorGrid(std::move(name)), positions_(positions) {
   if (positions.empty() || positions.size() % 3 || faces.empty() || faces.size() % 3) throw std::invalid_argument("a surface's grid needs positions [V x 3] and faces [F x 3]");
   const int nV = static_cast<int>(positions.size() / 3), nF = static_cast<int>(faces.size() / 3);
   auto t = std::chrono::steady_clock::now();
@@ -391,8 +391,16 @@ void SurfaceGrid::incidence() const {
     for (Eigen::SparseMatrix<double>::InnerIterator it(fine_.d0, col); it; ++it) edge_ends_[static_cast<std::size_t>(it.row())][it.value() < 0 ? 0 : 1] = col;   // tail -1, tip +1
   vertex_edges_.assign(V, {});
   for (std::size_t e = 0; e < edge_ends_.size(); ++e) for (const auto v : edge_ends_[e]) vertex_edges_[static_cast<std::size_t>(v)].push_back(static_cast<std::int64_t>(e));
+  // the faces of the same complex (the intrinsic triangulation's d1 rows): a face's corners are its edges' ends
+  std::vector<std::set<std::int64_t>> corners(static_cast<std::size_t>(fine_.d1.rows()));
+  for (int e = 0; e < fine_.d1.outerSize(); ++e)
+    for (Eigen::SparseMatrix<double>::InnerIterator it(fine_.d1, e); it; ++it) for (const auto v : edge_ends_[static_cast<std::size_t>(e)]) corners[static_cast<std::size_t>(it.row())].insert(v);
+  face_corners_.assign(corners.size(), {-1, -1, -1});
   vertex_faces_.assign(V, {});
-  for (std::size_t f = 0; f < faces_.size() / 3; ++f) for (int i = 0; i < 3; ++i) vertex_faces_[static_cast<std::size_t>(faces_[3 * f + i])].push_back(static_cast<std::int64_t>(f));
+  for (std::size_t f = 0; f < corners.size(); ++f) {
+    std::size_t i = 0;
+    for (const auto v : corners[f]) if (i < 3) { face_corners_[f][i++] = v; vertex_faces_[static_cast<std::size_t>(v)].push_back(static_cast<std::int64_t>(f)); }
+  }
 }
 namespace {
 // the edges (faces) touching a grid cell, sorted unique, and for each how many of its ends (corners) lie in distinct grid cells and whether all lie in it
@@ -422,15 +430,15 @@ std::vector<std::int64_t> SurfaceGrid::crossingEdges(int j, std::int64_t c) cons
 }
 std::vector<std::int64_t> SurfaceGrid::insideFaces(int j, std::int64_t c) const {
   incidence();
-  return touching(*this, j, c, vertex_faces_, [&](std::int64_t f) { return std::vector<std::int64_t>{faces_[3 * f], faces_[3 * f + 1], faces_[3 * f + 2]}; }, 1);
+  return touching(*this, j, c, vertex_faces_, [&](std::int64_t f) { const auto& q = face_corners_[static_cast<std::size_t>(f)]; return std::vector<std::int64_t>{q[0], q[1], q[2]}; }, 1);
 }
 std::vector<std::int64_t> SurfaceGrid::crossingFaces(int j, std::int64_t c) const {
   incidence();
-  return touching(*this, j, c, vertex_faces_, [&](std::int64_t f) { return std::vector<std::int64_t>{faces_[3 * f], faces_[3 * f + 1], faces_[3 * f + 2]}; }, 2);
+  return touching(*this, j, c, vertex_faces_, [&](std::int64_t f) { const auto& q = face_corners_[static_cast<std::size_t>(f)]; return std::vector<std::int64_t>{q[0], q[1], q[2]}; }, 2);
 }
 std::vector<std::int64_t> SurfaceGrid::junctionFaces(int j, std::int64_t c) const {
   incidence();
-  return touching(*this, j, c, vertex_faces_, [&](std::int64_t f) { return std::vector<std::int64_t>{faces_[3 * f], faces_[3 * f + 1], faces_[3 * f + 2]}; }, 3);
+  return touching(*this, j, c, vertex_faces_, [&](std::int64_t f) { const auto& q = face_corners_[static_cast<std::size_t>(f)]; return std::vector<std::int64_t>{q[0], q[1], q[2]}; }, 3);
 }
 Order SurfaceGrid::edgeOrder(int j) const {
   incidence();
