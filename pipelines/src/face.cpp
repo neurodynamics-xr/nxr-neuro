@@ -1251,6 +1251,13 @@ CommandResult read_class(const std::string& cls, const ReadNodeRequest& r) {
   const Stored st = read(r.dataset, r.subject, r.name, rq);
   CommandResult out;
   out.result = st.meta;
+  // THE ELEMENT ORDER: a stored array is in its manifold's stored order (no tag: stored, as every row written before the tag); any other is refused
+  for (const Json* p : {&out.result, out.result.contains("params") && out.result["params"].is_object() ? &out.result["params"] : nullptr}) {   // a selection keeps it in its params
+    if (!p || !p->contains("producer") || !(*p)["producer"].is_object()) continue;
+    const Json& prod = (*p)["producer"];
+    if (prod.contains("element_order") && prod["element_order"] != "stored")
+      throw task::Refused("'" + r.name + "' says its elements are in the order " + prod["element_order"].dump() + ": only the stored order is read");
+  }
   Json arrays = Json::array();
   for (const StoredArray& a : st.arrays) {
     arrays.push_back(Json{{"name", a.name}, {"dtype", a.dtype}, {"shape", a.shape}});

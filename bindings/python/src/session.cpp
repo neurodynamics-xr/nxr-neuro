@@ -39,9 +39,9 @@ ss::Operation operation_of(const std::string& text) {
 
 void bind_session(nb::module_& m) {
   nb::class_<ss::Session>(m, "_Session")
-      .def(nb::init<std::string, nxr::grid::GridType>(), "origin"_a = "", "grid_type"_a = nxr::grid::GridType{})
+      .def(nb::init<std::string, nxr::grid::GridMode>(), "origin"_a = "", "grid_mode"_a = nxr::grid::GridMode{})
       .def_prop_ro("origin", &ss::Session::origin)
-      .def_prop_ro("grid_type", &ss::Session::grid_type)
+      .def_prop_ro("grid_mode", &ss::Session::grid_mode)
       .def("propose", [](const ss::Session& s, const std::string& name, const std::string& args) { return s.propose(name, Json::parse(args)).to_json().dump(); }, "name"_a, "arguments"_a)
       .def("apply", [](ss::Session& s, const std::string& op) { return s.apply(operation_of(op)).to_json().dump(); }, "operation"_a)
       .def("put_array", &ss::Session::put_array, "id"_a, "values"_a)
@@ -63,6 +63,7 @@ void bind_session(nb::module_& m) {
         return std::const_pointer_cast<nxr::grid::ProductGrid>(s.grid(manifold_id, t));
       }, "manifold"_a, "through"_a = nb::none())
       .def("cell", &ss::Session::cell)
+      .def("cell_record", [](ss::Session& s, const std::string& manifold_id) { return s.cell_record(manifold_id).dump(); }, "manifold"_a)
       .def("subscribe", [](ss::Session& s, nb::callable callback) {
         auto unsubscribe = s.subscribe([callback](const ss::Operation& op) {
           nb::gil_scoped_acquire gil;

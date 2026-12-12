@@ -663,12 +663,8 @@ Json type_schema() {
                              {"typed", flag("the type system's members are filled")},
                              {"text", text("the printed form, the one messages use")}},
                         Json::array({"class", "value", "complex_parts", "components", "domain", "axis", "streamed", "quantity", "unit", "nonlinear", "typed", "text"}));
-  // THE GRID TYPE (a global option: every manifold's grid is made from its count and spacing under it; a dataset or a session sets it once; a result stored per cell
+  // THE GRID'S MODE (which of a manifold's tree levels are its grid's levels; switched at any time by a session's set_grid_mode; a result computed per cell
   // records it) and THE SESSION's state and operations (nxr/session/session.h): their forms are here, beside the types, so every client reads one definition
-  auto ratio = [](const char* what) {
-    return Json{{"type", "integer"}, {"minimum", 2}, {"default", 2},
-                {"description", std::string("the integer ratio between two neighbouring levels, measured on ") + what + " (a power of two: the stored ladders are dyadic, so the cells nest)"}};
-  };
   auto one_of = [](const std::string& description, std::vector<std::pair<const char*, const char*>> values, const char* dflt) {
     Json one = Json::array();
     for (const auto& [v, m] : values) one.push_back(Json{{"const", v}, {"description", m}});
@@ -676,24 +672,25 @@ Json type_schema() {
   };
   auto nullable = [](Json j) { return Json{{"oneOf", Json::array({Json{{"type", "null"}}, std::move(j)})}}; };
   auto texts = [](const std::string& description) { return Json{{"type", "array"}, {"items", Json{{"type", "string"}}}, {"description", description}}; };
-  defs["grid_type"] = object(
-      "the grid type: how a manifold's levels step (its grid is computed from its count and spacing through Weyl's law, never stored); one default, set once per dataset or session",
-      Json{{"space", object("the spatial factor (a surface's tiles)",
-                            Json{{"ratio", ratio("`on`")},
-                                 {"on", one_of("what the ratio is measured on", {{"lambda", "the eigenvalue: a ratio r has r times the tiles"}, {"sqrt_lambda", "the spatial frequency (the square root of the eigenvalue): a ratio r has r squared times the tiles"}}, "lambda")}},
-                            Json::array({"ratio", "on"}))},
-           {"time", object("the time factor (a line's cells of samples)",
-                           Json{{"ratio", ratio("frequency")}, {"on", one_of("what the ratio is measured on", {{"frequency", "the frequency a level stands for: a ratio r has cells r times as long"}}, "frequency")}},
-                           Json::array({"ratio", "on"}))}},
-      Json::array({"space", "time"}));
-  defs["grid_type"]["default"] = Json{{"space", Json{{"ratio", 2}, {"on", "lambda"}}}, {"time", Json{{"ratio", 2}, {"on", "frequency"}}}};
+  auto count = [](const char* description) { return Json{{"type", "integer"}, {"minimum", 0}, {"default", 0}, {"description", description}}; };
+  defs["grid_mode"] = object(
+      "the grid's mode: which levels of a manifold's one tree are its grid's levels (every mode nests, covers, is ordered and scaled; one order serves them all); "
+      "switched at any time, never a global setting",
+      Json{{"kind", one_of("how the levels step", {{"dyadic", "grid cells divide by `ratio` from one level to the next (a log axis; constant Q in time)"},
+                                                     {"uniform", "one level of equal grid cells (a linear axis; constant bandwidth): the tree's level nearest the grid cell size"}}, "dyadic")},
+           {"ratio", Json{{"type", "integer"}, {"minimum", 2}, {"default", 2},
+                          {"description", "dyadic: the ratio of cell counts between neighbouring levels, a power of two (2: every level of the tree, the starting mode; 4: every second)"}}},
+           {"grid_cell_vertices", count("uniform: the grid cells' size in vertices (0: not set)")},
+           {"grid_cell_samples", count("uniform: the grid cells' size in samples (0: not set)")}},
+      Json::array({"kind", "ratio", "grid_cell_vertices", "grid_cell_samples"}));
+  defs["grid_mode"]["default"] = Json{{"kind", "dyadic"}, {"ratio", 2}, {"grid_cell_vertices", 0}, {"grid_cell_samples", 0}};
   defs["session_operation"] = object(
       "one change to a session's state: proposed by a copy, numbered and applied (or refused) by the copy that orders them, logged",
       Json{{"sequence", whole("its number in the session's order (0 while only proposed)")},
            {"origin", text("the copy that proposed it (a UUIDv7 a copy)")},
            {"name", Json{{"type", "string"}, {"description", "the operation"},
                          {"enum", Json::array({"open_subject", "close_subject", "make_selection", "combine_selections", "select", "store", "set_address", "address_coarser",
-                                               "address_finer", "address_move", "address_level", "seek", "set_rate", "play", "pause", "set_loop", "set_span", "set_clip_span",
+                                               "address_finer", "address_move", "address_level", "set_grid_mode", "store_grid_tree", "seek", "set_rate", "play", "pause", "set_loop", "set_span", "set_clip_span",
                                                "undo", "redo"})}}},
            {"arguments", Json{{"type", "object"}, {"description", "its arguments by name: ids as text, numbers, names; never an array of values (arrays travel once, under their object's id)"}}},
            {"arrays", texts("the made objects whose arrays it needs (make_selection)")},
@@ -702,7 +699,7 @@ Json type_schema() {
   defs["session_state"] = object(
       "a session's state: what every copy holds alike (execution, the device's buffers and the running time while playing, is not part of it)",
       Json{{"origin", text("this copy's identity (a UUIDv7)")},
-           {"grid_type", ref("grid_type")},
+           {"grid_mode", ref("grid_mode")},
            {"subjects", Json{{"type", "array"}, {"description", "the subjects open"},
                              {"items", object("an open subject", Json{{"id", text("its id")}, {"name", text("its name")}, {"dataset", text("its dataset's folder")}}, Json::array({"id", "name", "dataset"}))}}},
            {"objects", Json{{"type", "array"}, {"description", "the objects in play by id (the identity map): stored ones and made ones"},
@@ -725,7 +722,7 @@ Json type_schema() {
                             Json::array({"time", "playing", "rate", "loop", "span", "clip_span"}))},
            {"undo", whole("the states undo can restore")},
            {"redo", whole("the states redo can restore")}},
-      Json::array({"origin", "grid_type", "subjects", "objects", "made", "selections", "active_selection", "address", "clock", "undo", "redo"}));
+      Json::array({"origin", "grid_mode", "subjects", "objects", "made", "selections", "active_selection", "address", "clock", "undo", "redo"}));
   return Json{{"$schema", "https://json-schema.org/draft/2020-12/schema"},
               {"$id", "https://nxr.dev/schema/nxr.types.schema.json"},
               {"title", "nxr-neuro's type system"},

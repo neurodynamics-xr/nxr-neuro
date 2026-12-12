@@ -1,8 +1,11 @@
-// nxr::grid on synthetic manifolds, as known answers: a line (levels, cells, seconds, bands, the chunk level, the grid type's steps), an icosphere
-// (lambda_max against a dense generalized eigensolve, Weyl, the ladder's levels nesting, occupied tiles, bands, centres), channels through a surface,
-// the products (codes, neighbours through nxr-neuro's product level and the factors' fallback), the degenerate cases (no time; one point), refusals.
+// nxr::grid on synthetic manifolds, as known answers: a line (levels, cells, seconds, bands, the chunk level, the modes), an icosphere
+// (the power-iteration lambda_max against a dense generalized eigensolve, Weyl's top, the tree's levels nesting, occupied codes, bands, centres),
+// THE ORDER (every cell of every level a contiguous range of positions; fields, selections, faces and a sparse operator to grid order and back;
+// P L P^T applied equals the reordered product), the modes (dyadic 2 and 4, uniform) and the grid operations in grid order (gridCellAt, range,
+// parent, children, neighbours, levelFor), channels through a surface, the products, the degenerate cases (no time; one point), refusals.
 #include <Eigen/Dense>
 #include <cmath>
+#include <complex>
 #include <cstdio>
 #include <map>
 #include <set>
@@ -49,12 +52,12 @@ Mesh icosphere(int subdivisions) {
 }
 
 int main() {
-  // ---- the grid type ----
-  CHECK(spaceStep({}) == 1 && timeStep({}) == 1);
-  CHECK(spaceStep({4, "lambda", 2, "frequency"}) == 2 && spaceStep({2, "sqrt_lambda", 2, "frequency"}) == 2 && timeStep({2, "lambda", 8, "frequency"}) == 3);
-  CHECK(refused([] { check({3, "lambda", 2, "frequency"}); }, "power of two"));
-  CHECK(refused([] { check({2, "area", 2, "frequency"}); }, "lambda or sqrt_lambda"));
-  CHECK(refused([] { check({2, "lambda", 2, "lambda"}); }, "frequency"));
+  // ---- the modes ----
+  const GridMode ratio4{"dyadic", 4, 0, 0};
+  CHECK(dyadicStep({}) == 1 && dyadicStep(ratio4) == 2 && dyadicStep({"dyadic", 8, 0, 0}) == 3);
+  CHECK(refused([] { check({"dyadic", 3, 0, 0}); }, "power of two"));
+  CHECK(refused([] { check({"log", 2, 0, 0}); }, "dyadic or uniform"));
+  CHECK(refused([] { check({"uniform", 2, -1, 0}); }, "grid cell size"));
   CHECK(weylLevels(4 * M_PI, 100.0) == 7 && weylLevels(4 * M_PI, 1.0) == 1);
 
   // ---- a line: 1000 samples at 1 kHz ----
@@ -71,9 +74,16 @@ int main() {
   CHECK(line.chunkLevel(64) == 6 && refused([&] { line.chunkLevel(100); }, "power of two"));
   CHECK(line.coarser(3) == std::optional<int>(4) && line.finer(3) == std::optional<int>(2) && !line.finer(0) && !line.coarser(10));
   CHECK(line.level(5).ladder == nxr::select::Level::Ladder::time && line.level(5).cells == 32);
-  const LineGrid line4(1000, 0.001, 0.0, "s", "clock", {2, "lambda", 4, "frequency"});   // ratio 4: every second dyadic level
-  CHECK((line4.levels() == std::vector<int>{0, 2, 4, 6, 8, 10}) && line4.band(2) == std::make_pair(line.frequency(4), line.frequency(2)));
-  CHECK(refused([&] { line4.level(3); }, "no level 3") && refused([&] { line4.chunkLevel(8); }, "not a level of this grid type"));
+  // the modes on the one line: ratio 4 every second dyadic level; uniform the level nearest the grid cell size
+  CHECK((line.levels(ratio4) == std::vector<int>{0, 2, 4, 6, 8, 10}) && line.band(2, ratio4) == std::make_pair(line.frequency(4), line.frequency(2)));
+  CHECK(line.coarser(2, ratio4) == std::optional<int>(4) && refused([&] { line.coarser(3, ratio4); }, "no level 3") && refused([&] { line.chunkLevel(8, ratio4); }, "not a level of this mode"));
+  CHECK((line.levels({"uniform", 2, 0, 100}) == std::vector<int>{7}) && refused([&] { line.levels({"uniform", 2, 5, 0}); }, "grid_cell_samples"));
+  // in grid order: a line is its own order
+  CHECK(line.order().identity() && line.gridCellAt(3, 999) == 124 && line.range(3, 2) == std::make_pair(std::int64_t(16), std::int64_t(24)));
+  CHECK(line.parent(3, 5) == std::make_optional(std::make_pair(4, std::int64_t(2))) && line.parent(2, 5, ratio4) == std::make_optional(std::make_pair(4, std::int64_t(1))));
+  CHECK((line.children(3, 5).codes == std::vector<std::int64_t>{10, 11}) && line.children(3, 5).level == 2 && (line.children(4, 1, ratio4).codes == std::vector<std::int64_t>{4, 5, 6, 7}));
+  CHECK(line.children(0, 3).codes.empty() && !line.parent(10, 0) && (line.neighbours(3, 5) == std::vector<std::int64_t>{4, 6}));
+  CHECK(line.levelFor(60.0) == 3 && line.levelFor(60.0, ratio4) == 4 && line.levelFor(1e6) == 0);
   CHECK(refused([] { LineGrid(0, 0.1); }, "count >= 1"));
 
   // ---- an icosphere: 642 vertices on the unit sphere ----
@@ -81,7 +91,7 @@ int main() {
   const SurfaceGrid sphere(ico.p, ico.f, "sphere");
   const std::int64_t V = sphere.elements();
   CHECK(V == 642 && std::abs(sphere.area() - 4 * M_PI) < 0.1 && std::abs(sphere.spacing() - std::sqrt(sphere.area() / V)) < 1e-12);
-  CHECK(std::abs(sphere.lambdaMaxWeyl() - 4 * M_PI * V / sphere.area()) < 1e-9);
+  CHECK(std::abs(sphere.lambdaMax() - 4 * M_PI * V / sphere.area()) < 1e-9);   // the grid's top: Weyl's
   {  // lambda_max against a dense generalized eigensolve of the same pencil (Eigen's), on a smaller sphere
     const Mesh small = icosphere(2);
     const int n = static_cast<int>(small.p.size() / 3);
@@ -92,9 +102,9 @@ int main() {
     const double exact = es.eigenvalues().maxCoeff(), power = lambdaMax(L, M);
     CHECK(power <= exact * (1 + 1e-9) && power > exact * (1 - 1e-2));
     const SurfaceGrid g(small.p, small.f);
-    CHECK(std::abs(g.lambdaMax() - power) < 1e-9 * power);
+    CHECK(std::abs(g.lambdaMaxPowerIteration() - power) < 1e-9 * power);
   }
-  CHECK(sphere.weylLevels() == weylLevels(sphere.area(), sphere.lambdaMax()));
+  CHECK(sphere.weylLevels() == weylLevels(sphere.area(), sphere.lambdaMaxPowerIteration()));
   const int D = sphere.depth();
   CHECK(D >= 3 && static_cast<int>(sphere.levels().size()) == D + 1 && sphere.levels().front() == 0 && sphere.levels().back() == D);
   std::int64_t prev_occupied = 0;
@@ -118,9 +128,69 @@ int main() {
   CHECK(sphere.band(0).first == 0.0 && sphere.occupied(0) == 1);          // one piece: one of the two coarsest slots
   CHECK(sphere.coarser(0) == std::nullopt && sphere.finer(0) == std::optional<int>(1) && !sphere.finer(D));
   CHECK(refused([&] { sphere.cellOf(0, V); }, "is not one of"));
-  const SurfaceGrid sphere_sqrt(ico.p, ico.f, "sphere", {2, "sqrt_lambda", 2, "frequency"});   // ratio 2 on sqrt(lambda): four times the tiles a level
-  CHECK(sphere_sqrt.levels().back() == D && sphere_sqrt.levels().size() == static_cast<std::size_t>(D / 2 + 1) && !sphere_sqrt.has(D - 1));
-  CHECK(sphere.timings().count("ladder_s") && sphere.timings().count("lambda_max_s"));
+  // ratio 4: every second level from the finest (four times the codes a level)
+  CHECK(sphere.levels(ratio4).back() == D && sphere.levels(ratio4).size() == static_cast<std::size_t>(D / 2 + 1) && !sphere.has(D - 1, ratio4));
+  CHECK(sphere.timings().count("ladder_s") && sphere.timings().count("order_s") && sphere.timings().count("lambda_max_power_iteration_s"));
+
+  // ---- THE ORDER: every cell of every level one contiguous range of positions, and the round trips ----
+  {
+    const Order& o = sphere.order();
+    CHECK(!o.identity() && o.count == V);
+    for (std::int64_t v = 0; v < V; ++v) CHECK(o.at(o.rankOf(v)) == v);
+    for (const int j : sphere.levels()) {
+      std::map<std::int64_t, std::pair<std::int64_t, std::int64_t>> seen;   // cell -> (first position, positions)
+      std::int64_t last = -1;
+      for (std::int64_t k = 0; k < V; ++k) {
+        const auto c = sphere.gridCellAt(j, k);
+        if (c != last) CHECK(!seen.count(c));                                // a cell met again after another: not contiguous
+        auto& e = seen.emplace(c, std::make_pair(k, 0)).first->second;
+        ++e.second;
+        last = c;
+      }
+      for (const auto& [c, e] : seen) CHECK(sphere.range(j, c) == std::make_pair(e.first, e.first + e.second));
+      for (std::int64_t c = 0; c < sphere.cells(j); ++c)
+        if (!seen.count(c)) CHECK(sphere.range(j, c).first == sphere.range(j, c).second);   // an empty code: an empty range
+    }
+    // parent and children read from the tree: a child's range lies in its parent's; the children cover it
+    const std::int64_t unit = sphere.gridCellAt(2, 0);
+    const auto kids = sphere.children(2, unit);
+    CHECK(kids.level == 3 && !kids.codes.empty() && sphere.range(3, kids.codes.front()).first == sphere.range(2, unit).first && sphere.range(3, kids.codes.back()).second == sphere.range(2, unit).second);
+    for (const auto k : kids.codes) CHECK(sphere.parent(3, k) == std::make_optional(std::make_pair(2, unit)));
+    CHECK(sphere.children(2, unit, ratio4).level == (D % 2 ? 3 : 4) || !sphere.has(2, ratio4));
+    CHECK(sphere.neighbours(2, unit) == nxr::select::neighbours(sphere.level(2), unit));
+    CHECK(sphere.levelFor(sphere.scale(2)) == 2 && sphere.levelFor(sphere.lambdaMax()) == D);
+    const auto uniform = sphere.levels({"uniform", 2, 10, 0});
+    CHECK(uniform.size() == 1 && std::abs(std::log(double(V) / sphere.occupied(uniform[0]) / 10)) <= std::log(2.0) + 1e-9);
+
+    // a field (a column of positions, a complex column): to grid order and back
+    Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor> x(V, 3);
+    for (std::int64_t v = 0; v < V; ++v) for (int d = 0; d < 3; ++d) x(v, d) = ico.p[3 * v + d];
+    const auto xg = toGrid(o, x);
+    CHECK(xg.values.row(5) == x.row(o.at(5)) && toStored(o, xg) == x);
+    Eigen::Matrix<std::complex<float>, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor> z(V, 1);
+    for (std::int64_t v = 0; v < V; ++v) z(v, 0) = {float(v), -float(v)};
+    CHECK(toStored(o, toGrid(o, z)) == z);
+    CHECK(refused([&] { toGrid(o, Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>(3, 1)); }, "rows"));
+    // a selection: its positions ascending, and back
+    const std::vector<std::int64_t> members{7, 3, 100};
+    const auto sg = toGrid(o, members, true);
+    CHECK(std::is_sorted(sg.values.begin(), sg.values.end()) && (toStored(o, sg, true) == std::vector<std::int64_t>{3, 7, 100}));
+    // the faces relabelled through rank (corners kept in their order) and back
+    const std::vector<std::int64_t> faces(ico.f.begin(), ico.f.end());
+    const auto fg = toGrid(o, faces, false);
+    CHECK(fg.values[0] == o.rankOf(faces[0]) && toStored(o, fg, false) == faces);
+    // a sparse operator: P L P^T; L applied then reordered equals reordered then applied
+    const auto dec = nxr::operators::assembleDECOperators(nxr::geometry::surfaceArrays(ico.p.data(), int(V), ico.f.data(), int(ico.f.size() / 3), nxr::geometry::intrinsicOptions(true)));
+    const Eigen::SparseMatrix<double> L = dec.d0.transpose() * dec.hodge1.diagonal().asDiagonal() * dec.d0;
+    const auto Lg = toGrid(o, L);
+    const Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor> Lx = L * Eigen::MatrixXd(x);
+    CHECK((Eigen::MatrixXd(Lg.values * Eigen::MatrixXd(xg.values)) - Eigen::MatrixXd(toGrid(o, Lx).values)).norm() < 1e-12 * (1 + Lx.norm()));
+    CHECK((Eigen::MatrixXd(toStored(o, Lg)) - Eigen::MatrixXd(L)).norm() == 0.0);
+    const Eigen::SparseMatrix<double> d0 = dec.d0;                              // [E x V]: the columns are on the vertices
+    const auto d0g = toGrid(o, d0);
+    CHECK((Eigen::MatrixXd(d0g.values * Eigen::MatrixXd(xg.values)) - Eigen::MatrixXd(d0 * Eigen::MatrixXd(x))).norm() < 1e-12 && (Eigen::MatrixXd(toStored(o, d0g)) - Eigen::MatrixXd(d0)).norm() == 0.0);
+    CHECK(refused([&] { toGrid(o, Eigen::SparseMatrix<double>(3, 4)); }, "neither side"));
+  }
 
   // ---- channels through the sphere: vertex v is channel V - 1 - v, one channel more than vertices (a reference, in no cell) ----
   std::vector<std::int64_t> map(static_cast<std::size_t>(V));
@@ -131,6 +201,10 @@ int main() {
     const auto tile = channels.cellOf(2, 0);
     const auto ch = channels.channelsOf(2, tile);
     CHECK(std::find(ch.begin(), ch.end(), V - 1) != ch.end() && std::is_sorted(ch.begin(), ch.end()) && ch.size() == sphere_ptr->members(2, tile).size());
+    // the channels' order is their vertices': channel V - 1 - v at the position of v; the channel at no vertex last
+    const Order& co = channels.channelOrder();
+    CHECK(co.count == V + 1 && co.at(V) == V);
+    for (std::int64_t k = 0; k < V; ++k) CHECK(co.at(k) == V - 1 - sphere_ptr->order().at(k));
   }
   CHECK(refused([&] { ChannelGrid(sphere_ptr, std::vector<std::int64_t>(3, 0), V); }, "entries"));
 
@@ -160,6 +234,7 @@ int main() {
   CHECK(refused([&] { st.code(JointCell{2, -1, 3, 0}); }, "outside"));
   const PointGrid point;
   CHECK(point.cells(0) == 1 && point.cellOf(0, 0) == 0 && refused([&] { point.cellOf(0, 1); }, "element 0 only"));
+  CHECK(point.order().identity() && point.range(0, 0) == std::make_pair(std::int64_t(0), std::int64_t(1)) && (point.levels(ratio4) == std::vector<int>{0}));
 
   std::printf(failures ? "FAIL test_grid (%d)\n" : "PASS test_grid\n", failures);
   return failures ? 1 : 0;

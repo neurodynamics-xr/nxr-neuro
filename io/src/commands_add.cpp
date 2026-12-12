@@ -120,6 +120,9 @@ Json maker_producer(const std::optional<std::string>& text) {
   Json j = json_of(*text, "--producer");
   for (const char* k : {"command", "program", "inputs", "output", "cache"})
     if (j.contains(k)) throw Refused(std::string("--producer: the key '") + k + "' is the command's own record; name the maker's facts under other keys");
+  // THE ELEMENT ORDER: a stored array is in its manifold's STORED order, always (absent: stored); an array in any other order (a grid's) is brought back first
+  if (j.is_object() && j.contains("element_order") && j["element_order"] != "stored")
+    throw Refused("--producer: element_order " + j["element_order"].dump() + ": an array is stored only in its manifold's stored order; bring it back (Manifold.from_grid) before writing");
   return j;
 }
 

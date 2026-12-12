@@ -101,7 +101,7 @@ int main() {
     const auto line = std::dynamic_pointer_cast<const nxr::grid::LineGrid>(clock.factor);
     CHECK(line && line->count() == 1000 && std::abs(line->spacing() - 0.001) < 1e-15 && line->origin() == 2.0 && line->unit() == "s" && line->levels().back() == 10);
     CHECK(grid_of(s->manifold("clock")).factor == clock.factor);                          // cached while the instance is held: the same grid
-    CHECK(grid_of(s->manifold("clock"), {2, "lambda", 4, "frequency"}).factor != clock.factor);   // another grid type, another grid
+    CHECK((clock.factor->levels({"dyadic", 4, 0, 0}).size() == 6));                       // every mode from the one grid
 
     const auto helmet = std::dynamic_pointer_cast<const nxr::grid::SurfaceGrid>(grid_of(s->manifold("helmet")).factor);
     const nxr::grid::SurfaceGrid direct(mesh.p, mesh.f);
@@ -112,7 +112,7 @@ int main() {
     std::vector<std::int64_t> map(static_cast<std::size_t>(V));
     for (std::int64_t v = 0; v < V; ++v) map[v] = v;
     const Through through{s->manifold("helmet"), map};
-    const auto joint = grid_of(s->manifold("channels x clock"), {}, through).product;
+    const auto joint = grid_of(s->manifold("channels x clock"), through).product;
     CHECK(joint && joint->space().kind() == nxr::grid::FactorGrid::Kind::space && joint->time().kind() == nxr::grid::FactorGrid::Kind::time);
     const auto ch = std::dynamic_pointer_cast<const nxr::grid::ChannelGrid>(joint->spacePtr());
     CHECK(ch && ch->channels() == V + 1 && ch->surfacePtr() == helmet);                     // through the same surface grid
@@ -186,6 +186,20 @@ int main() {
     CHECK(applied(ss.run("address_level", {{"part", "space"}, {"level", 3}})));
     const auto cell = ss.cell();
     CHECK(cell.space_level == 3 && cell.time_level == 9 && j->code(cell) == cell.space_cell + j->space().cells(3) * cell.time_cell);
+    // the grid's mode, switched: the address keeps its anchors and moves to the nearest level of the mode; not undoable; refusals change nothing
+    {
+      const auto undo = ss.undo_depth();
+      CHECK(applied(ss.run("set_grid_mode", {{"kind", "dyadic"}, {"ratio", 4}})) && ss.grid_mode().ratio == 4 && ss.undo_depth() == undo);
+      CHECK(at().time_level == 8 && at().time_cell == j->time().cellOf(8, at().sample) && j->space().has(at().space_level, ss.grid_mode()));
+      CHECK(at().space_cell == j->space().cellOf(at().space_level, at().vertex) && ss.state_json()["grid_mode"]["ratio"] == 4);
+      CHECK(refusal(ss.run("address_level", {{"part", "time"}, {"level", 9}}), "no time level 9"));
+      CHECK(refusal(ss.run("set_grid_mode", {{"kind", "dyadic"}, {"ratio", 3}}), "power of two") && ss.grid_mode().ratio == 4);
+      CHECK(refusal(ss.run("set_grid_mode", {{"kind", "uniform"}, {"grid_cell_vertices", 8}}), "grid_cell_samples") && ss.grid_mode().kind == "dyadic");
+      CHECK(applied(ss.run("set_grid_mode", {{"kind", "uniform"}, {"grid_cell_vertices", 8}, {"grid_cell_samples", 100}})) && at().time_level == 7 && j->space().levels(ss.grid_mode()).size() == 1);
+      CHECK(refusal(ss.run("address_coarser", {{"part", "time"}}), "coarsest"));
+      CHECK(applied(ss.run("set_grid_mode", {})) && ss.grid_mode() == nxr::grid::GridMode{} && applied(ss.run("address_level", {{"part", "time"}, {"level", 9}})));
+      CHECK(applied(ss.run("address_level", {{"part", "space"}, {"level", 3}})));
+    }
     CHECK(applied(ss.run("seek", {{"time", 0.75}})) && at().sample == 750 && at().time_cell == 1 && ss.state().clock.time == 0.75);
     CHECK(applied(ss.run("seek", {{"time", 9.0}})) && ss.state().clock.time == 1.0);               // clamped to the line
     CHECK(applied(ss.run("set_rate", {{"rate", 2.0}})) && refusal(ss.run("set_rate", {{"rate", 0}}), "above 0"));
@@ -247,6 +261,47 @@ int main() {
       CHECK(std::find(names.begin(), names.end(), Json(op.name)) != names.end());
     }
     CHECK(refusal(ss.run("no such"), "no operation"));
+  }
+
+  // ---- THE STORED TREE: stored once (explicitly, or when a result per cell first needs it), reused by another session, a mismatch refused ----
+  {
+    auto applied = [&](const Operation& op) { if (!op.applied()) std::printf("  refused: %s %s\n", op.name.c_str(), op.result.c_str()); return op.applied(); };
+    Session a("copy-a");
+    CHECK(applied(a.run("open_subject", {{"dataset", ds}, {"subject", "S1"}})));
+    auto sa = cl::Dataset::open(ds)->subject("S1");
+    const auto helmet_a = sa->manifold("helmet");
+    CHECK(applied(a.run("store_grid_tree", {{"manifold", helmet_a->id()}})));
+    const auto tree = sa->selection(nxr::session::tree_name("helmet"));
+    CHECK(tree && sa->selection(nxr::session::order_name("helmet")));
+    const Json record = a.cell_record(sa->manifold("helmet x clock")->id());
+    CHECK(record["grid_tree"] == tree->id() && record["grid_mode"]["ratio"] == 2);
+    CHECK(a.cell_record(sa->manifold("clock")->id())["grid_tree"].is_null());               // a line: its own order, no tree stored
+    CHECK(nxr::session::store_tree(helmet_a) == tree->id());                                // found, not stored twice
+    const Json producer = tree->property("params")["producer"];
+    CHECK(producer["element_order"] == "stored" && producer["grid_tree"]["version"] == nxr::grid::kTreeVersion && producer["grid_tree"]["pieces"].size() == 1);
+    // another session, another instance: the stored tree is read and checked, the same order
+    auto sb = cl::Dataset::open(ds)->subject("S1");
+    const auto helmet_b = sb->manifold("helmet");
+    const auto gb = std::dynamic_pointer_cast<const nxr::grid::SurfaceGrid>(grid_of(helmet_b).factor);
+    CHECK(gb && gb->storedTree() == tree->id() && gb->order().order == std::dynamic_pointer_cast<const nxr::grid::SurfaceGrid>(grid_of(helmet_a).factor)->order().order);
+    // a write in another element order is refused
+    task::AddSelectionRequest bad;
+    bad.dataset = ds; bad.subject = "S1"; bad.name = "in grid order"; bad.manifold = "helmet"; bad.type = "indices"; bad.created_by = "test_session";
+    bad.indices = memory("i.npy", "int32", {1}, std::vector<std::int32_t>{0});
+    bad.producer = Json{{"element_order", "grid"}}.dump();
+    CHECK(refused([&] { task::add_selection(bad); }, "stored order"));
+    // a stored tree the method does not make (same version): refused when the grid is made
+    const std::string other = make_dataset(root / "other", mesh);
+    std::vector<std::int32_t> codes(static_cast<std::size_t>(V), 0), order(static_cast<std::size_t>(V));
+    for (std::int64_t v = 0; v < V; ++v) order[v] = static_cast<std::int32_t>(v);
+    for (const auto& [name, type] : {std::pair<std::string, std::string>{nxr::session::tree_name("helmet"), "partition"}, {nxr::session::order_name("helmet"), "indices"}}) {
+      task::AddSelectionRequest r;
+      r.dataset = other; r.subject = "S1"; r.name = name; r.manifold = "helmet"; r.type = type; r.created_by = "test_session";
+      (type == "partition" ? r.members : r.indices) = memory("x.npy", "int32", {V}, type == "partition" ? codes : order);
+      r.producer = Json{{"grid_tree", Json{{"method", nxr::grid::kTreeMethod}, {"version", nxr::grid::kTreeVersion}, {"depth", 0}, {"slots", 2}}}, {"element_order", "stored"}}.dump();
+      task::add_selection(r);
+    }
+    CHECK(refused([&] { grid_of(cl::Dataset::open(other)->subject("S1")->manifold("helmet")); }, "differs from the stored one"));
   }
 
   std::printf(failures ? "FAIL test_session (%d)\n" : "PASS test_session\n", failures);

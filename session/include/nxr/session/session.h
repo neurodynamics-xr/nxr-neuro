@@ -17,10 +17,13 @@
 //
 // THE OPERATIONS ($defs.session_operation): open_subject, close_subject, make_selection, combine_selections (union, intersection, difference: nxr-neuro's
 // selection algebra), select, store (written through `add selection` WITH its id, then adopted by its subject: the id never changes), set_address,
-// address_coarser, address_finer, address_move (to a neighbour), address_level, seek, set_rate, play, pause, set_loop, set_span, set_clip_span, undo, redo.
+// address_coarser, address_finer, address_move (to a neighbour), address_level, set_grid_mode, store_grid_tree, seek, set_rate, play, pause, set_loop, set_span,
+// set_clip_span, undo, redo. THE GRID'S MODE (nxr/grid/grid.h, GridMode: dyadic ratio 2, the starting one; dyadic ratio 4; uniform with a grid cell size) is
+// part of the state and switched by `set_grid_mode` at any time: the address keeps its anchors and moves to the nearest level of the new mode;
+// selections never depend on it. A result computed per cell records the mode (state `grid_mode`).
 // Every operation is applied whole or REFUSED with its reason (the state unchanged; the refusal logged). Undo and redo restore whole past states of the
-// objects in play, the made objects, the selections and the active selection; the address, the clock and storing are not undoable, and a stored object
-// stays stored whatever is undone.
+// objects in play, the made objects, the selections and the active selection; the address, the grid's mode, the clock and storing are not undoable,
+// and a stored object stays stored whatever is undone.
 #pragma once
 #include <cstdint>
 #include <functional>
@@ -85,8 +88,8 @@ struct State {
 
 class Session {
  public:
-  /** a copy: its identity (a new UUIDv7 when empty) and the grid type its addresses use */
-  explicit Session(std::string origin = "", grid::GridType grid_type = {});
+  /** a copy: its identity (a new UUIDv7 when empty) and the grid's starting mode */
+  explicit Session(std::string origin = "", grid::GridMode grid_mode = {});
   Session(const Session&) = delete;
   Session& operator=(const Session&) = delete;
 
@@ -105,7 +108,7 @@ class Session {
   std::size_t undo_depth() const { return past_.size(); }
   std::size_t redo_depth() const { return future_.size(); }
   const std::string& origin() const { return origin_; }
-  const grid::GridType& grid_type() const { return grid_type_; }
+  const grid::GridMode& grid_mode() const { return grid_mode_; }
 
   /** an object by id: in play, else a stored one of an open subject (nullptr: neither) */
   std::shared_ptr<io::classes::Instance> object(const std::string& id) const;
@@ -115,6 +118,9 @@ class Session {
   std::shared_ptr<const grid::ProductGrid> grid(const std::string& manifold_id, const std::optional<Through>& through = std::nullopt);
   /** the addressed joint cell (std::invalid_argument: no address yet) */
   grid::JointCell cell() const;
+  /** what a result stored per grid cell of a manifold records: {grid_tree: the stored tree's id (stored now if it is not yet; null for a line, its own
+   *  order), grid_mode}; through this copy's writer when it orders the operations */
+  Json cell_record(const std::string& manifold_id);
 
   /** every applied or refused operation, after it is logged; returns the call that unsubscribes */
   std::function<void()> subscribe(std::function<void(const Operation&)> callback);
@@ -135,7 +141,7 @@ class Session {
   void enter_made(State& s, const std::string& id, const std::shared_ptr<io::classes::Instance>& obj, selection::Selection value);
 
   std::string origin_;
-  grid::GridType grid_type_;
+  grid::GridMode grid_mode_;
   State state_;
   std::vector<Undoable> past_, future_;
   std::vector<Operation> log_;

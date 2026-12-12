@@ -6,16 +6,31 @@
 //                 coarsest one cell; a level stands for the frequency 1 / (2 2^k dt) (level 0: the Nyquist frequency); lambda_max = (pi / dt)^2
 //   SurfaceGrid   a surface (N vertices, area A, spacing h = sqrt(A / N)): the tiles of its ladder (nxr::select::subjectTree, dyadicLevel), level 0 the
 //                 coarsest; a level stands for the eigenvalues Weyl's law gives its tile count (lambda_n = 4 pi n / A, counted over the OCCUPIED tiles:
-//                 the codes reserve two slots a piece, so on one piece half are empty); lambda_max by power iteration on the cotan pencil (L, M) beside
-//                 Weyl's 4 pi N / A. The levels are the ladder's 0 .. depth (a Weyl frame depth from the power-iteration lambda_max is reported, not
-//                 used: lambda_max follows the smallest vertex areas, far above 4 pi N / A on a real cortex).
+//                 the codes reserve two slots a piece, so on one piece half are empty). The grid's top, lambda_max, is Weyl's 4 pi N / A (the typical
+//                 resolution); the pencil's largest eigenvalue by power iteration is kept apart, lambdaMaxPowerIteration, for numerical methods (it
+//                 follows the smallest vertex areas, far above 4 pi N / A on a real cortex). The levels are the tree's 0 .. depth.
 //   ChannelGrid   points gridded THROUGH a surface (channels through their sensor surface): a channel's cell is its surface vertex's
 //   PointGrid     one point: one level, one cell
 //   ProductGrid   a product's grid is the product of its factors' (space first: space varies fastest, nxr::select::jointCode)
 //
-// THE GRID TYPE is a global option (GridType): the integer ratio between neighbouring levels, measured on lambda or sqrt(lambda) for space and on
-// frequency for time. The stored ladders are dyadic, so a ratio is a power of two r = 2^s and a grid's levels are every s-th dyadic level (space on
-// sqrt(lambda): every 2s-th), from the finest: the cells still nest. The default (2, lambda; 2, frequency) is every dyadic level.
+// ONE TREE, MANY MODES. Each factor's grid holds every dyadic level of its tree; a MODE (GridMode, switchable at any time: a session's
+// `set_grid_mode`) chooses which of them are the grid's levels: dyadic with a ratio r = 2^s between neighbouring levels' cell counts (every s-th
+// dyadic level from the finest; r = 2 every level, the starting mode; r = 4 every second), or uniform with a grid cell size (one level: the dyadic
+// level whose grid cells are nearest that size). The grid cells of every mode nest, cover, are disjoint and are made by a rule from the manifold.
+//
+// THE ORDER (Order). The tree numbers a manifold's elements: walking it depth first puts every grid cell of every level on a contiguous range
+// of POSITIONS (a vertex's grid cell at level l is its code >> (depth - l), so sorting the vertices by code makes each grid cell one run). `order[k]` is the
+// stored element at position k, `rank` its inverse. Computed from the tree when the grid is made (milliseconds), held while the grid is, never
+// stored here (the session layer stores the tree); one order for every mode. A line is its own order (the identity); points take their surface's; a product, each factor's.
+// STORED ORDER IS CANONICAL: everything written, and every construction that makes stored data (the intrinsic triangulation, the Laplacian, the stars,
+// the eigensolve, kernels), works in the stored order; vertices, edges and faces are never renumbered for storage, and readers give the stored order.
+// GRID ORDER IS OPT-IN, in memory, for what uses the grid (navigation, reductions per grid cell, views), asked for explicitly; a write refuses an
+// array in another order (io's `element_order`: "stored", the default of every row). A solver that wants a fill-reducing order keeps it private and
+// returns its results in its input order. The TREE the order comes from is stored once a surface (nxr/session/grid_of.h, store_tree) when something
+// stored per grid cell first needs it, so a stored grid cell number always means what it meant when it was written.
+// Stored data stay in their order; arrays cross between the two through toGrid / toStored, and an array in grid order is an InGridOrder<T>, a
+// type of its own, so the two index spaces cannot be mixed silently. `cellOf(k, element)` takes a stored element; `gridCellAt(k, position)`
+// and `range` take and give positions.
 #pragma once
 #include <cstdint>
 #include <map>
@@ -30,19 +45,50 @@
 
 namespace nxr::grid {
 
-/** the grid type: the ratio between levels and what it is measured on, for space and for time */
-struct GridType {
-  int space_ratio = 2;
-  std::string space_on = "lambda";      // lambda | sqrt_lambda
-  int time_ratio = 2;
-  std::string time_on = "frequency";    // frequency
-  bool operator==(const GridType& o) const { return space_ratio == o.space_ratio && space_on == o.space_on && time_ratio == o.time_ratio && time_on == o.time_on; }
+/** the grid's mode: which of the tree's dyadic levels are the grid's levels */
+struct GridMode {
+  std::string kind = "dyadic";   // dyadic | uniform
+  int ratio = 2;                 // dyadic: the ratio of cell counts between neighbouring levels, a power of two (2: every dyadic level; 4: every second)
+  std::int64_t grid_cell_vertices = 0;    // uniform: the grid cells' size in vertices (the tree level whose mean occupied grid cell holds nearest that many)
+  std::int64_t grid_cell_samples = 0;     // uniform: the grid cells' size in samples (the dyadic level nearest it)
+  bool operator==(const GridMode& o) const { return kind == o.kind && ratio == o.ratio && grid_cell_vertices == o.grid_cell_vertices && grid_cell_samples == o.grid_cell_samples; }
 };
-/** std::invalid_argument naming what is wrong: a ratio that is not a power of two >= 2, a measure that is not one of the above */
-void check(const GridType& type);
-/** how many dyadic levels one step of the grid spans: space log2(r) on lambda, 2 log2(r) on sqrt(lambda); time log2(r) */
-int spaceStep(const GridType& type);
-int timeStep(const GridType& type);
+/** std::invalid_argument naming what is wrong: a kind not dyadic or uniform, a ratio not a power of two >= 2, a negative grid cell size */
+void check(const GridMode& mode);
+/** how many dyadic levels one step of a dyadic mode spans: log2(ratio) */
+int dyadicStep(const GridMode& mode);
+
+/** a permutation of a manifold's elements into the grid's order: position k holds the stored element order[k]; rank[v] is element v's position.
+ *  Empty vectors: the identity (a line). */
+struct Order {
+  std::int64_t count = 0;
+  std::vector<std::int64_t> order, rank;
+  bool identity() const { return order.empty(); }
+  std::int64_t at(std::int64_t position) const { return identity() ? position : order[static_cast<std::size_t>(position)]; }
+  std::int64_t rankOf(std::int64_t element) const { return identity() ? element : rank[static_cast<std::size_t>(element)]; }
+  /** the identity on `count` elements */
+  static Order identityOf(std::int64_t count);
+  /** the tree's order: the elements by code (ties by element number), the uncoded (-1) last */
+  static Order ofCodes(const std::vector<std::int32_t>& codes);
+};
+
+/** values whose element index is in a grid's order (made by toGrid, read back by toStored): a type of its own, never a bare array */
+template <class T>
+struct InGridOrder {
+  T values;
+};
+
+/** a field's rows (one row an element) into grid order: x[order] */
+template <class Scalar>
+InGridOrder<Eigen::Matrix<Scalar, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>> toGrid(const Order& o, const Eigen::Matrix<Scalar, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>& rows);
+template <class Scalar>
+Eigen::Matrix<Scalar, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor> toStored(const Order& o, const InGridOrder<Eigen::Matrix<Scalar, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>>& rows);
+/** an operator on the elements into grid order: P A P^T (square, [n x n]); A P^T ([m x n], columns on the elements); P A ([n x m], rows on them) */
+InGridOrder<Eigen::SparseMatrix<double>> toGrid(const Order& o, const Eigen::SparseMatrix<double>& A);
+Eigen::SparseMatrix<double> toStored(const Order& o, const InGridOrder<Eigen::SparseMatrix<double>>& A);
+/** element numbers (a selection's members, faces' corners) into positions: rank[x], in their given order; `sorted`: ascending (a selection) */
+InGridOrder<std::vector<std::int64_t>> toGrid(const Order& o, const std::vector<std::int64_t>& elements, bool sorted);
+std::vector<std::int64_t> toStored(const Order& o, const InGridOrder<std::vector<std::int64_t>>& positions, bool sorted);
 
 /** the largest eigenvalue of the pencil (L, diag(M)) by power iteration in the M inner product (x <- M^-1 L x, M-normalised; start sin(1 + 7 i) + 0.1) */
 double lambdaMax(const Eigen::SparseMatrix<double>& L, const Eigen::VectorXd& M, int iterations = 300);
@@ -56,9 +102,9 @@ class FactorGrid {
   virtual ~FactorGrid() = default;
   virtual Kind kind() const = 0;
   const std::string& name() const { return name_; }
-  /** the grid's levels, ascending by number (time: 0 the finest; space: 0 the coarsest) */
-  const std::vector<int>& levels() const { return levels_; }
-  bool has(int level) const;
+  /** the grid's levels in a mode, ascending by number (time: 0 the finest; space: 0 the coarsest); the default mode: every dyadic level */
+  std::vector<int> levels(const GridMode& mode = {}) const;
+  bool has(int level, const GridMode& mode = {}) const;
   /** the level as nxr-neuro's cell complex (cached while the grid is held); std::invalid_argument for a level the grid does not have */
   virtual const select::Level& level(int k) const = 0;
   /** the level's codes (the radix of a joint code; a surface level counts its empty slots too) */
@@ -67,22 +113,44 @@ class FactorGrid {
   virtual std::int64_t elements() const = 0;
   /** an element's cell at level k (-1: none; a sample outside the line is clamped to it) */
   virtual std::int64_t cellOf(int k, std::int64_t element) const = 0;
-  /** the next coarser / finer level of the grid (none at the end) */
-  std::optional<int> coarser(int k) const;
-  std::optional<int> finer(int k) const;
+  /** the next coarser / finer level of the grid in a mode (none at the end) */
+  std::optional<int> coarser(int k, const GridMode& mode = {}) const;
+  std::optional<int> finer(int k, const GridMode& mode = {}) const;
+
+  // ── in grid order ──
+  /** the order of the elements (positions); a line's is the identity */
+  virtual const Order& order() const = 0;
+  /** the grid cell at level k of the element at a position (-1: none) */
+  std::int64_t gridCellAt(int k, std::int64_t position) const { return cellOf(k, order().at(position)); }
+  /** a grid cell's positions [begin, end) at level k: one contiguous range (empty for an empty grid cell) */
+  virtual std::pair<std::int64_t, std::int64_t> range(int k, std::int64_t cell) const = 0;
+  /** the grid cell holding it at the next coarser level of the mode (none at the coarsest) */
+  std::optional<std::pair<int, std::int64_t>> parent(int k, std::int64_t cell, const GridMode& mode = {}) const;
+  /** the grid cells it holds at the next finer level of the mode, ascending (the empty ones left out; none at the finest) */
+  select::Children children(int k, std::int64_t cell, const GridMode& mode = {}) const;
+  /** the grid cells sharing an edge with it, ascending */
+  std::vector<std::int64_t> neighbours(int k, std::int64_t cell) const;
+  /** the scale level k stands for (time: its frequency, Hz; space: the top eigenvalue of its band by Weyl); a point: 0 */
+  virtual double scale(int k) const = 0;
+  /** the mode's level whose scale is nearest `scale` on a log axis */
+  int levelFor(double scale, const GridMode& mode = {}) const;
 
  protected:
   FactorGrid(std::string name) : name_(std::move(name)) {}
   void need(int k) const;
+  /** the dyadic levels a uniform mode picks from: the one whose grid cells are nearest the mode's size (grid_cell_vertices or grid_cell_samples) */
+  virtual int uniformLevel(const GridMode& mode) const = 0;
+  /** dyadic steps from level `from` to the finer level `to` (cells divide by 2 a step) */
+  int finerSteps(int from, int to) const { return kind() == Kind::time ? from - to : to - from; }
   std::string name_;
-  std::vector<int> levels_;
+  std::vector<int> levels_;   // every dyadic level of the tree
   mutable std::mutex mutex_;
   mutable std::map<int, std::shared_ptr<const select::Level>> cache_;
 };
 
 class LineGrid : public FactorGrid {
  public:
-  LineGrid(std::int64_t count, double spacing, double origin = 0.0, std::string unit = "s", std::string name = "time", const GridType& type = {});
+  LineGrid(std::int64_t count, double spacing, double origin = 0.0, std::string unit = "s", std::string name = "time");
   Kind kind() const override { return Kind::time; }
   const select::Level& level(int k) const override;
   std::int64_t elements() const override { return count_; }
@@ -97,24 +165,39 @@ class LineGrid : public FactorGrid {
   double lambdaMax() const;
   /** the frequency level k stands for: 1 / (2 2^k dt) */
   double frequency(int k) const;
-  /** the band level k stands for: [the next coarser level's frequency (0 at the coarsest), its own] */
-  std::pair<double, double> band(int k) const;
+  /** the band level k stands for in a mode: [the next coarser level's frequency (0 at the coarsest), its own] */
+  std::pair<double, double> band(int k, const GridMode& mode = {}) const;
+  const Order& order() const override { return order_; }
+  std::pair<std::int64_t, std::int64_t> range(int k, std::int64_t cell) const override { return span(k, cell); }
+  double scale(int k) const override { return frequency(k); }
   /** a cell's [start, stop) samples, and seconds */
   std::pair<std::int64_t, std::int64_t> span(int k, std::int64_t cell) const;
   std::pair<double, double> seconds(int k, std::int64_t cell) const;
-  /** the level a chunk of `samples` is (std::invalid_argument: not a power of two, or not a level of this grid) */
-  int chunkLevel(std::int64_t samples) const;
+  /** the level a chunk of `samples` is (std::invalid_argument: not a power of two, or not a level of the mode) */
+  int chunkLevel(std::int64_t samples, const GridMode& mode = {}) const;
 
  private:
+  int uniformLevel(const GridMode& mode) const override;
+  Order order_;
   std::int64_t count_;
   double spacing_, origin_;
   std::string unit_;
 };
 
+/** the tree a surface's grid is read from, as the method made it: the finest codes (h 2^depth + t), the depth and the piece slots */
+struct Tree {
+  std::vector<std::int32_t> codes;
+  int depth = 0;
+  std::int64_t slots = 2;
+};
+/** the method that makes a surface's tree and order, and its version: a stored tree records them, and a tree recomputed under the same version must equal it */
+inline constexpr const char* kTreeMethod = "nxr::select::subjectTree: equal-area geodesic bisection per connected piece, two piece slots; order: by finest code, ties by vertex number";
+inline constexpr int kTreeVersion = 1;
+
 class SurfaceGrid : public FactorGrid {
  public:
-  /** positions [V x 3] row-major, faces [F x 3] 0-based */
-  SurfaceGrid(const std::vector<double>& positions, const std::vector<std::int32_t>& faces, std::string name = "surface", const GridType& type = {});
+  /** positions [V x 3] row-major, faces [F x 3] 0-based; `tree`: a stored tree to read the grid from (none: the method computes it) */
+  SurfaceGrid(const std::vector<double>& positions, const std::vector<std::int32_t>& faces, std::string name = "surface", const std::optional<Tree>& tree = std::nullopt);
   Kind kind() const override { return Kind::space; }
   const select::Level& level(int j) const override;
   std::int64_t elements() const override { return static_cast<std::int64_t>(positions_.size() / 3); }
@@ -123,16 +206,22 @@ class SurfaceGrid : public FactorGrid {
   const std::vector<std::int32_t>& cellsOf(int j) const { return level(j).cellOf; }
   double area() const { return area_; }
   double spacing() const { return spacing_; }
+  /** the grid's top: Weyl's 4 pi N / A (the typical resolution) */
   double lambdaMax() const { return lambda_max_; }
-  double lambdaMaxWeyl() const { return lambda_max_weyl_; }
-  int weylLevels() const { return weyl_levels_; }
+  /** the cotan pencil's largest eigenvalue by power iteration (for numerical methods: step sizes, Chebyshev intervals), computed when first asked */
+  double lambdaMaxPowerIteration() const;
+  /** a Weyl frame's depth from the power-iteration value (reported, not used) */
+  int weylLevels() const;
   int depth() const { return tree_depth_; }
+  const Order& order() const override { return order_; }
+  std::pair<std::int64_t, std::int64_t> range(int j, std::int64_t cell) const override;
+  double scale(int j) const override { return band(j).second; }
   /** the ladder's measured mean tile diameter at level j (the positions' unit) */
   double diameter(int j) const;
   /** the tiles holding a vertex (a level's codes count two slots a piece) */
   std::int64_t occupied(int j) const;
-  /** the eigenvalues level j stands for by Weyl: [4 pi occupied(coarser) / A (0 at the coarsest), min(4 pi occupied(j) / A, lambda_max)] */
-  std::pair<double, double> band(int j) const;
+  /** the eigenvalues level j stands for by Weyl in a mode: [4 pi occupied(coarser) / A (0 at the coarsest), min(4 pi occupied(j) / A, lambda_max)] */
+  std::pair<double, double> band(int j, const GridMode& mode = {}) const;
   /** a tile's vertices, ascending */
   std::vector<std::int64_t> members(int j, std::int64_t cell) const;
   /** a tile's centre vertex: the member nearest its area-weighted centroid (nxr::select::tileCentres); -1 for an empty tile */
@@ -141,18 +230,29 @@ class SurfaceGrid : public FactorGrid {
   const Eigen::VectorXd& star0() const { return fine_.star0; }
   /** what each step took (s): ladder, operators, lambda_max, level_<j> */
   std::map<std::string, double> timings() const;
+  /** the tree: the finest codes, depth, slots */
+  Tree tree() const { return Tree{codes_, tree_depth_, slots_}; }
+  /** the connected pieces as (first position, positions): each piece one run of the order (level 0's occupied cells) */
+  std::vector<std::pair<std::int64_t, std::int64_t>> pieces() const;
+  /** the id of the stored tree this grid matches (empty: not stored); set by the session layer, which stores and checks it */
+  std::string storedTree() const;
+  void noteStoredTree(std::string id) const;
 
  private:
+  int uniformLevel(const GridMode& mode) const override;
   std::vector<double> positions_;
   select::FineComplex fine_;
   std::vector<std::int32_t> codes_;
+  Order order_;
+  std::vector<std::int32_t> sorted_codes_;   // codes_[order]: ascending, so a cell's positions are found by bisection
   int tree_depth_ = 0;
   std::int64_t slots_ = 2;
   std::vector<double> diameter_;
-  double area_ = 0, spacing_ = 0, lambda_max_ = 0, lambda_max_weyl_ = 0;
-  int weyl_levels_ = 0;
+  double area_ = 0, spacing_ = 0, lambda_max_ = 0;
+  mutable std::optional<double> lambda_max_power_;
   mutable std::map<std::string, double> timings_;
   mutable std::map<int, std::vector<int>> centres_;
+  mutable std::string stored_tree_;
 };
 
 class ChannelGrid : public FactorGrid {
@@ -170,9 +270,17 @@ class ChannelGrid : public FactorGrid {
   const std::vector<std::int64_t>& vertexChannel() const { return vertex_channel_; }
   /** a tile's channels, ascending */
   std::vector<std::int64_t> channelsOf(int j, std::int64_t cell) const;
+  /** the anchor's order is the surface's (the elements are its vertices); the CHANNELS' order, through it: channels by their vertex's position
+   *  (a channel at several vertices: its first), the channels at no vertex last */
+  const Order& order() const override { return surface_->order(); }
+  const Order& channelOrder() const { return channel_order_; }
+  std::pair<std::int64_t, std::int64_t> range(int j, std::int64_t cell) const override { return surface_->range(j, cell); }
+  double scale(int j) const override { return surface_->scale(j); }
 
  private:
+  int uniformLevel(const GridMode& mode) const override;
   std::shared_ptr<const SurfaceGrid> surface_;
+  Order channel_order_;
   std::vector<std::int64_t> vertex_channel_;
   std::int64_t channels_;
 };
@@ -184,9 +292,14 @@ class PointGrid : public FactorGrid {
   const select::Level& level(int k) const override;
   std::int64_t elements() const override { return 1; }
   std::int64_t cellOf(int k, std::int64_t element) const override;
+  const Order& order() const override { return order_; }
+  std::pair<std::int64_t, std::int64_t> range(int k, std::int64_t cell) const override;
+  double scale(int) const override { return 0.0; }
 
  private:
+  int uniformLevel(const GridMode&) const override { return 0; }
   select::Level one_;
+  Order order_ = Order::identityOf(1);
 };
 
 /** a joint cell: (space level, tile; time level, cell) */
