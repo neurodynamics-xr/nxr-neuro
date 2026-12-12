@@ -212,12 +212,20 @@ Operation Session::apply(Operation op) {
     if (undo_entry) {
       // one undo step per gesture: a gesture's later operations join its step and change the present in place, keeping the redo (a gesture an undo or a
       // redo opened, joined: the redo stays); any other operation is a new step, drops the redo and, past the limit, the oldest step
+      std::vector<Undoable> leaving;
       if (op.gesture.empty() || op.gesture != gesture_) {
         past_.push_back(before);
         ++steps_;
-        if (history_limit_ > 0 && past_.size() > history_limit_) past_.erase(past_.begin());
+        leaving = std::move(future_);
         future_.clear();
+        if (history_limit_ > 0 && past_.size() > history_limit_) {
+          leaving.push_back(std::move(past_.front()));
+          past_.erase(past_.begin());
+        }
+      } else {
+        leaving.push_back(before);   // a joined operation changed the present in place: what only the replaced present named (a stroke's earlier version) leaves
       }
+      release(leaving);
       gesture_ = op.gesture;
     }
     op.result = "applied";
@@ -240,6 +248,44 @@ std::function<void()> Session::subscribe(std::function<void(const Operation&)> c
 Session::Undoable Session::undoable() const {
   return Undoable{state_.objects, state_.order, state_.made, state_.selections, state_.active_selection, state_.display_layers, state_.active_display_layer};
 }
+namespace {
+template <class Add>
+void named_by(const std::vector<std::string>& order, const std::vector<std::string>& made, const std::vector<std::string>& selections,
+              const std::optional<std::string>& active, const std::vector<DisplayLayer>& layers, Add add) {
+  for (const auto* v : {&order, &made, &selections}) for (const auto& id : *v) add(id);
+  if (active) add(*active);
+  for (const auto& l : layers) {
+    for (const char* k : {"object", "manifold"}) if (l.shows.contains(k) && l.shows[k].is_string()) add(l.shows[k].get<std::string>());
+    if (l.mask) add(*l.mask);
+  }
+}
+}  // namespace
+
+void Session::release(const std::vector<Undoable>& leaving) {
+  if (leaving.empty()) return;
+  std::set<std::string> left, reached;
+  for (const auto& u : leaving) {
+    for (const auto& [id, o] : u.objects) left.insert(id);
+    named_by(u.order, u.made, u.selections, u.active_selection, u.display_layers, [&](const std::string& id) { left.insert(id); });
+  }
+  const auto reach = [&](const std::string& id) { reached.insert(id); };
+  for (const auto& [id, o] : state_.objects) reached.insert(id);
+  named_by(state_.order, state_.made, state_.selections, state_.active_selection, state_.display_layers, reach);
+  for (const auto* h : {&past_, &future_})
+    for (const auto& u : *h) {
+      for (const auto& [id, o] : u.objects) reached.insert(id);
+      named_by(u.order, u.made, u.selections, u.active_selection, u.display_layers, reach);
+    }
+  if (state_.address) reached.insert(state_.address->manifold);
+  for (const auto& id : left) {
+    if (reached.count(id)) continue;
+    // a made manifold stays: other made objects and the copy's grids lie on it (it is small beside the fields on it)
+    if (const auto it = made_objects_.find(id); it != made_objects_.end() && !std::dynamic_pointer_cast<cl::Manifold>(it->second)) made_objects_.erase(it);
+    values_.erase(id);
+    fields_.erase(id);
+  }
+}
+
 void Session::restore(const Undoable& u, State& s) const {
   s.objects = u.objects;
   s.order = u.order;
