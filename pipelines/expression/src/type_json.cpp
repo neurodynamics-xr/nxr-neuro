@@ -570,6 +570,7 @@ Json enum_schema(const std::string& description, const std::vector<E>& all, cons
 }
 Json ref(const std::string& def) { return Json{{"$ref", "#/$defs/" + def}}; }
 Json text(const std::string& description) { return Json{{"type", "string"}, {"description", description}}; }
+Json colormap_name() { Json j = text("the name of a built-in colormap of the atlas (the host resolves it)"); j["minLength"] = 1; return j; }
 Json flag(const std::string& description) { return Json{{"type", "boolean"}, {"description", description}}; }
 Json number(const std::string& description) { return Json{{"type", "number"}, {"description", description}}; }
 Json whole(const std::string& description) { return Json{{"type", "integer"}, {"description", description}}; }
@@ -707,7 +708,7 @@ Json type_schema() {
                             {"enum", Json::array({"f", "abs", "div", "curl", "div_tan", "div_3d", "div_curv", "div_2H", "curl_tan", "curl_3d", "curl_curv", "v", "Jv", "speed", "absq", "nx", "w", "xt", "x"})}};
   defs["look"] = open_look(
       "how ONE form of a field is drawn: a scalar form its colormap and range, a vector form its arrows or streaks",
-      Json{{"cmap", value_or_null(text("a colormap's name, or a shared ramp's id"), "the colormap (null: by sign: signed coolwarm, unsigned magma, arrows turbo)")},
+      Json{{"cmap", value_or_null(colormap_name(), "the colormap (null: by sign: signed coolwarm, unsigned magma, arrows turbo)")},
            {"range", with_default(open_look("the colour range", Json{{"mode", choice("how the range is set", {{"auto", "from the values"}, {"fixed", "lo and hi"}, {"symmetric", "plus and minus the largest magnitude"}}, "auto")},
                                                                    {"lo", with_default(number("the low end (the form's unit)"), 0)}, {"hi", with_default(number("the high end (the form's unit)"), 1)}}),
                                   Json{{"mode", "auto"}, {"lo", 0}, {"hi", 1}})},
@@ -750,7 +751,7 @@ Json type_schema() {
                                                {"tint", with_default(flag("tinted by the field's size"), true)},
                                                {"fade", with_default(flag("faded where it is small"), true)},
                                                {"by", value_or_null(Json{{"type", "string"}, {"enum", Json::array({"size", "curl", "div", "lift"})}}, "the scalar the streaks are coloured by (null: the size)")},
-                                               {"cmap", value_or_null(text("a colormap's name, or a shared ramp's id"), "the streaks' colormap (null: the form's own)")},
+                                               {"cmap", value_or_null(colormap_name(), "the streaks' colormap (null: the form's own)")},
                                                {"gain", bounded("the contrast: a gain on the reference", 0, std::nullopt, 1)},
                                                {"reference", value_or_null(number("a fixed reference"), "a fixed reference (null: the running 95th percentile)")}}),
                                 Json{{"style", "arrows"}, {"animate", false}, {"steps", 20}, {"accumulate_ms", 0}, {"lowpass_hz", 0}, {"tint", true}, {"fade", true}, {"by", nullptr}, {"cmap", nullptr},
@@ -763,7 +764,7 @@ Json type_schema() {
            {"relief", with_default(flag("the tiles raised"), false)},
            {"borders", with_default(flag("the tiles' borders drawn"), false)}});
   defs["surface_look"] = open_look("how a manifold itself is drawn (the Background): its curvature",
-                                   Json{{"cmap", value_or_null(text("a colormap's name, or a shared ramp's id"), "the curvature's colormap (null: the host's)")},
+                                   Json{{"cmap", value_or_null(colormap_name(), "the curvature's colormap (null: the host's)")},
                                         {"tint", value_or_null(hex("a colour"), "one colour (null: the curvature)")}});
   defs["selection_look"] = open_look("how a selection is drawn: its members as a region or dots",
                                      Json{{"tint", colour("the region's colour", "#4c9be8")}, {"ink", colour("the outline's ink", "#000000")}, {"width", bounded("the outline's width (px)", 0, std::nullopt, 1)},
@@ -797,14 +798,6 @@ Json type_schema() {
            {"looks", Json{{"type", "object"}, {"description", "field: one look a form, by form id ($defs.look); every other kind: its one look under \"\" ($defs.<kind>_look)"}}},
            {"params", Json{{"type", "object"}, {"description", "what made it, as parameters (a tool's centre, radius): free-form"}}}},
       Json::array({"id", "shows", "name", "visible", "opacity", "mask", "slots", "looks", "params"}));
-  defs["ramp"] = object("a user's colour ramp, shared by every copy: stops piecewise linear in sRGB, banded when it has steps",
-                        Json{{"id", text("its id (a UUIDv7 made by the proposing copy); a look's cmap names it")}, {"name", text("its name")},
-                             {"stops", Json{{"type", "array"}, {"minItems", 2}, {"description", "the stops, `at` ascending from 0 to 1"},
-                                            {"items", object("a stop", Json{{"at", Json{{"type", "number"}, {"minimum", 0}, {"maximum", 1}, {"description", "where (0 to 1)"}}}, {"hex", hex("its colour")}},
-                                                             Json::array({"at", "hex"}))}}},
-                             {"steps", Json{{"type", "integer"}, {"minimum", 0}, {"default", 0}, {"description", "flat steps (0: continuous)"}}},
-                             {"reverse", flag("read from 1 to 0")}},
-                        Json::array({"id", "name", "stops", "steps", "reverse"}));
   defs["camera"] = object("LOCAL to each copy, never part of the shared state: the copy's view, which its screen preset reads (unit vectors, world coordinates; "
                           "set by set_camera, read by Session::camera)",
                                       Json{{"right", Json{{"type", "array"}, {"items", Json{{"type", "number"}}}, {"description", "the screen's right [x, y, z]"}}},
@@ -820,7 +813,7 @@ Json type_schema() {
                                                "address_finer", "address_move", "address_level", "set_grid_mode", "store_grid_tree", "seek", "set_rate", "play", "pause", "set_loop", "set_span", "set_clip_span",
                                                "undo", "redo", "set_navigation_preset", "set_heading", "set_camera", "turn_left", "turn_right", "step_forward", "step_backward",
                                                "add_display_layer", "remove_display_layer", "update_display_layer", "set_visible", "move_display_layer", "set_look", "set_slot",
-                                               "set_active_display_layer", "set_ramp", "remove_ramp"})},
+                                               "set_active_display_layer"})},
                          {"$comment", "set_camera is LOCAL: applied only by the copy that proposed it, never numbered, logged or sent to another copy (the camera is not shared state)"}}},
            {"arguments", Json{{"type", "object"}, {"description", "its arguments by name: ids as text, numbers, names; never an array of values (arrays travel once, under their object's id)"}}},
            {"arrays", texts("the made objects whose arrays it needs (make_selection)")},
@@ -855,7 +848,6 @@ Json type_schema() {
                                                     "preset_threshold"})))},
            {"display_layers", Json{{"type", "array"}, {"items", ref("display_layer")}, {"description", "the display layers, bottom to top: what the Stage draws and how (shared by every copy)"}}},
            {"active_display_layer", nullable(text("the active display layer's id (independent of the active selection)"))},
-           {"ramps", Json{{"type", "array"}, {"items", ref("ramp")}, {"description", "the user's colour ramps, shared by every copy: a look's `cmap` naming a ramp's id draws it"}}},
            {"clock", object("the clock",
                             Json{{"time", number("the time (s)")}, {"playing", flag("playing")}, {"rate", number("the rate (1: real time)")}, {"loop", flag("looping")},
                                  {"span", nullable(Json{{"type", "array"}, {"items", Json{{"type", "number"}}}, {"description", "the selected span [start, stop] (s)"}})},
@@ -863,8 +855,7 @@ Json type_schema() {
                             Json::array({"time", "playing", "rate", "loop", "span", "clip_span"}))},
            {"undo", whole("the states undo can restore")},
            {"redo", whole("the states redo can restore")}},
-      Json::array({"origin", "grid_mode", "subjects", "objects", "made", "selections", "active_selection", "address", "clock", "undo", "redo", "display_layers", "active_display_layer",
-                    "ramps"}));
+      Json::array({"origin", "grid_mode", "subjects", "objects", "made", "selections", "active_selection", "address", "clock", "undo", "redo", "display_layers", "active_display_layer"}));
   return Json{{"$schema", "https://json-schema.org/draft/2020-12/schema"},
               {"$id", "https://nxr.dev/schema/nxr.types.schema.json"},
               {"title", "nxr-neuro's type system"},

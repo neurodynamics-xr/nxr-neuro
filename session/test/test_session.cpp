@@ -357,7 +357,7 @@ int main() {
     }
 
     // THE DISPLAY LAYERS: added, checked, looked, slotted, shown or hidden, updated, moved, removed; one undo step a gesture; the active display layer
-    // independent of the active selection; the shared ramps
+    // independent of the active selection
     {
       const std::string spin = s->field("spin")->id(), helmet = helmet_m->id();
       const auto f = ss.run("add_display_layer", {{"shows", {{"kind", "field"}, {"object", spin}}}});
@@ -409,14 +409,8 @@ int main() {
       const auto d2 = ss.undo_depth();
       CHECK(applied(ss.run("set_active_display_layer", {{"id", gid}})) && ss.state().active_display_layer == gid && ss.state().active_selection == x.arguments["id"].get<std::string>());
       CHECK(ss.undo_depth() == d2 && applied(ss.run("select", {{"id", nullptr}})) && ss.state().active_display_layer == gid);
-      // SHARED RAMPS: a look names a ramp by id; a ramp drawn is not removed
-      const auto r = ss.run("set_ramp", {{"name", "mine"}, {"stops", Json::array({Json{{"at", 0}, {"hex", "#000000"}}, Json{{"at", 1}, {"hex", "#ffffff"}}})}});
-      const std::string rid = r.arguments["id"];
-      CHECK(applied(r) && ss.state().ramps.at(rid)["steps"] == 0);
-      CHECK(applied(ss.run("set_look", {{"id", fid}, {"form", "abs"}, {"look", {{"cmap", rid}}}})));
-      CHECK(refusal(ss.run("remove_ramp", {{"id", rid}}), "drawn by the display layer 'flow'"));
-      CHECK(refusal(ss.run("set_ramp", {{"name", "bad"}, {"stops", Json::array({Json{{"at", 1}, {"hex", "#000000"}}, Json{{"at", 0}, {"hex", "#ffffff"}}})}}), "ascend"));
-      CHECK(refusal(ss.run("set_ramp", {{"name", "one"}, {"stops", Json::array({Json{{"at", 0}, {"hex", "#000000"}}})}}), "fewer than 2"));
+      CHECK(applied(ss.run("set_look", {{"id", fid}, {"form", "abs"}, {"look", {{"cmap", "cividis"}}}})));
+      CHECK(refusal(ss.run("set_look", {{"id", fid}, {"form", "abs"}, {"look", {{"cmap", ""}}}}), "empty"));   // a colormap is a name, never empty
       // removed: the active one falls to the bottom display layer; undo brings it back, active again
       CHECK(applied(ss.run("remove_display_layer", {{"id", gid}})) && ss.state().display_layers.size() == 1 && ss.state().active_display_layer == fid);
       CHECK(applied(ss.run("undo")) && ss.state().display_layers.size() == 2 && ss.state().active_display_layer == gid && !layer(gid).visible);
@@ -432,9 +426,8 @@ int main() {
     CHECK(st.size() == want.size());
     for (auto it = want.begin(); it != want.end(); ++it) CHECK(st.contains(it.key()));
     CHECK(st["address"].size() == schema["$defs"]["session_state"]["properties"]["address"]["oneOf"][1]["properties"].size());
-    CHECK(!st.contains("camera") && st["display_layers"].size() == 2 && st["ramps"].size() == 1);   // the camera is not shared state
+    CHECK(!st.contains("camera") && st["display_layers"].size() == 2);   // the camera is not shared state
     for (const auto& l : st["display_layers"]) CHECK(l.size() == schema["$defs"]["display_layer"]["properties"].size());
-    CHECK(st["ramps"][0].size() == schema["$defs"]["ramp"]["properties"].size());
     const auto names = schema["$defs"]["session_operation"]["properties"]["name"]["enum"];
     for (const auto& op : log) {
       CHECK(op.to_json().size() == schema["$defs"]["session_operation"]["properties"].size());

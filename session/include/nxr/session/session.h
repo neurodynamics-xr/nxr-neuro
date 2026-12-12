@@ -19,7 +19,7 @@
 // selection algebra), select, store (written through `add selection` WITH its id, then adopted by its subject: the id never changes), set_address,
 // address_coarser, address_finer, address_move (to a neighbour), address_level, set_grid_mode, store_grid_tree, seek, set_rate, play, pause, set_loop, set_span,
 // set_clip_span, undo, redo; THE DISPLAY LAYERS (below): add_display_layer, remove_display_layer, update_display_layer, set_visible, move_display_layer,
-// set_look, set_slot, set_active_display_layer, set_ramp, remove_ramp; NAVIGATION (nxr/session/navigation.h): set_navigation_preset, set_heading, set_camera, turn_left, turn_right, step_forward,
+// set_look, set_slot, set_active_display_layer; NAVIGATION (nxr/session/navigation.h): set_navigation_preset, set_heading, set_camera, turn_left, turn_right, step_forward,
 // step_backward. THE GRID'S MODE (nxr/grid/grid.h, GridMode: dyadic ratio 2, the starting one; dyadic ratio 4; uniform with a grid cell size) is
 // part of the state and switched by `set_grid_mode` at any time: the address keeps its anchors and moves to the nearest level of the new mode;
 // selections never depend on it. A result computed per cell records the mode (state `grid_mode`).
@@ -31,7 +31,7 @@
 // reads it is therefore sent RESOLVED (`resolve`): set_address (vertex, levels) then set_heading (angle), so every copy reaches the same state. Tracing is a query, not an operation: trace_geodesic (shot from the
 // anchor along the heading), trace_field (following the field preset's field), shortest_path (on a graph manifold).
 // Every operation is applied whole or REFUSED with its reason (the state unchanged; the refusal logged). Undo and redo restore whole past states of the
-// objects in play, the made objects, the selections and the active selection, the display layers, the active display layer and the ramps; ONE UNDO STEP
+// objects in play, the made objects, the selections and the active selection, the display layers and the active display layer; ONE UNDO STEP
 // PER GESTURE: consecutive undoable operations carrying the same non-empty `gesture` (one drag, one stroke) are one step. The address, the grid's mode, the clock and storing are not undoable,
 // and a stored object stays stored whatever is undone.
 //
@@ -39,8 +39,7 @@
 // SHOWS one thing by id (a field's forms, a selection, a labelling, a manifold's grid cells at a level, the address, the heading, a manifold itself), with
 // its name, visibility, opacity, mask (a selection), slots (which form of a field is drawn as colour and which as arrows) and LOOKS (a field: one a form,
 // $defs.look; every other kind: one, under "", $defs.<kind>_look). The core stores and checks looks against the schema (keys, enums, ranges) and draws
-// nothing. The active display layer is independent of the active selection. A look's `cmap` names a colormap or a shared RAMP ($defs.ramp: the user's
-// stops, in the state, set_ramp / remove_ramp), so every copy resolves it alike.
+// nothing. The active display layer is independent of the active selection. A look's `cmap` names a built-in colormap of the atlas (a non-empty name; the host resolves it).
 #pragma once
 #include <cstdint>
 #include <functional>
@@ -124,7 +123,6 @@ struct State {
   Clock clock;
   std::vector<DisplayLayer> display_layers;           // bottom to top
   std::optional<std::string> active_display_layer;
-  std::map<std::string, Json> ramps;                  // the user's colour ramps by id ($defs.ramp)
 };
 
 class Session {
@@ -189,12 +187,11 @@ class Session {
     std::optional<std::string> active_selection;
     std::vector<DisplayLayer> display_layers;
     std::optional<std::string> active_display_layer;
-    std::map<std::string, Json> ramps;
   };
   Undoable undoable() const;
   void restore(const Undoable& u, State& s) const;
   bool dispatch(const Operation& op, State& next);   // true: undoable
-  std::optional<bool> display(const Operation& op, State& s);   // the display layers' and ramps' operations (nothing: not one of them; else undoable)
+  std::optional<bool> display(const Operation& op, State& s);   // the display layers' operations (nothing: not one of them; else undoable)
   std::shared_ptr<io::classes::Manifold> manifold(const std::string& id, const State& s) const;
   std::shared_ptr<const grid::ProductGrid> joint(const std::string& manifold_id, const State& s);
   void enter_made(State& s, const std::string& id, const std::shared_ptr<io::classes::Instance>& obj, selection::Selection value);
