@@ -322,6 +322,11 @@ export declare class Replica {
 /** what a MessagePort-like end needs */
 export interface PortLike { postMessage(message: unknown, transfer?: ArrayBuffer[]): void; onmessage: ((e: { data: any }) => void) | null; addEventListener?(type: string, f: () => void): void }
 
+/** a folder mounted at `root` (/granted/<n>); `mode` 'read' when writing was refused (`reason`); `release()` gives up its Web Lock */
+export interface Grant { root: string; mode: 'read' | 'write'; reason: string | null; release(): Promise<void> }
+export interface DatasetHandle { _number(): number; close(): Promise<void> }
+/** why this browser cannot write a folder (null: it can): writing needs File System Access (Chromium) */
+export declare function cannotWrite(): string | null;
 export interface Core {
   Session: typeof Session;
   Replica: typeof Replica;
@@ -335,6 +340,13 @@ export interface Core {
   open_dataset(folder: string): Dataset;
   /** the browser module: a dataset in a granted folder, opened read only */
   open_dataset_io?(folder: string): Promise<Dataset>;
+  // the browser module: THE GRANTED FOLDERS (absent from the Node module)
+  /** mount a folder the user granted (File System Access) or navigator.storage.getDirectory() */
+  grant?(handle: FileSystemDirectoryHandle, options?: { mode?: 'read' | 'write' }): Promise<Grant>;
+  create_dataset?(folder: string): Promise<Record<string, unknown>>;
+  create_subject?(folder: string, name: string): Promise<Record<string, unknown>>;
+  /** a dataset opened once: 'write' holds its writer lock until `close()`; `Session.be_sequencer(handle)` stores through it */
+  open_handle?(folder: string, mode?: 'read' | 'write'): Promise<DatasetHandle>;
   product(a: Manifold, b: Manifold): Manifold;
   product(a: Selection, b: Selection): Selection;
   factor(made: Manifold): Manifold[];
