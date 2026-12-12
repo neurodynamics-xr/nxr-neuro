@@ -24,6 +24,7 @@ void bind_commands(nb::module_& m);
 void bind_classes(nb::module_& m);
 void bind_grid(nb::module_& m);
 void bind_session(nb::module_& m);
+void bind_linear_operator(nb::module_& m);
 }  // namespace nxrpy
 
 namespace {
@@ -65,4 +66,5 @@ NB_MODULE(_core, m) {
   nxrpy::bind_classes(m);
   nxrpy::bind_grid(m);
   nxrpy::bind_session(m);   // after the classes: it adds Manifold.grid()
+  nxrpy::bind_linear_operator(m);   // after the classes: it adds Operator.linear()
 }

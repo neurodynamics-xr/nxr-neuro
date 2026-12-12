@@ -146,6 +146,9 @@ void only(const nb::dict& d, std::initializer_list<const char*> valid, const cha
   }
 }
 
+}  // namespace
+
+// shared with the operator type's filterbank constructors (linear_operator.cpp)
 nb_::TimeBankSettings time_settings(const nb::dict& d) {
   only(d, {"family", "sides", "gain", "edge_bins", "voices", "min_bins", "anchor", "half_width", "cycles", "gamma", "time_bandwidth", "limits", "edges", "centres", "bands"},
        "the time bank", "family, sides, gain, edge_bins, voices, min_bins, anchor, half_width, cycles, gamma, time_bandwidth, limits, edges, centres, bands");
@@ -174,6 +177,8 @@ nb_::GraphBankSettings graph_settings(const nb::dict& d) {
   if (edges) s.edges = *edges;
   return s;
 }
+
+namespace {
 
 std::vector<nb_::KernelSettings> kernel_settings(const nb::list& kernels) {
   std::vector<nb_::KernelSettings> out;
