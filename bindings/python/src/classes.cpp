@@ -202,10 +202,16 @@ void bind_classes(nb::module_& m) {
       .def("cells", &cl::Manifold::cells, nb::arg("rank"), "the count of its cells of a rank as stored (None: not recorded)")
       .def_static("line", &cl::Manifold::line, "count"_a, "spacing"_a, "unit"_a = "", "origin"_a = 0.0, "name"_a = "line", "dimension"_a = "time",
                   "A MADE line (runtime, no row, a new id): `count` points `spacing` apart from `origin`, in `unit`, along `dimension`.")
-      .def_static("surface", [](const AnyArray& positions, const AnyArray& faces, const std::string& name) { return cl::Manifold::surface(source_of(positions), source_of(faces), name); },
-                  "positions"_a, "faces"_a, "name"_a = "surface",
+      .def_static("surface", [](const AnyArray& positions, const AnyArray& faces, const std::string& name, std::optional<nb::dict> tree) {
+             if (!tree) return cl::Manifold::surface(source_of(positions), source_of(faces), name);
+             // the record crosses as JSON text (the face converts, no maths)
+             const auto record = nxr::io::Json::parse(nb::cast<std::string>(nb::module_::import_("json").attr("dumps")((*tree)["record"])));
+             return cl::Manifold::surface(source_of(positions), source_of(faces), name, source_of(nb::cast<AnyArray>((*tree)["codes"])), record);
+           },
+                  "positions"_a, "faces"_a, "name"_a = "surface", "tree"_a = nb::none(),
                   "A MADE surface from its mesh: positions [n x 3] (float32 or float64) and faces [m x 3] (int32 or int64), held without a copy; its area and bounding box "
-                  "computed now.")
+                  "computed now. `tree` (optional) its grid tree as `SurfaceGrid.tree()` gives it, {codes [n] int32 or int64, record {method, version, depth, slots}}: "
+                  "the grid is then read from it, not made again.")
       .def_static("points", [](const AnyArray& positions, const std::string& name) { return cl::Manifold::points(source_of(positions), name); }, "positions"_a, "name"_a = "points",
                   "MADE points from their positions [n x 3] (or [n], one coordinate each), float32 or float64, held without a copy.")
       .def("eigenmodes", &cl::Manifold::eigenmodes, "The stored Hodge-Dirac eigenmodes of this surface, one object (rows only; never solved here).");

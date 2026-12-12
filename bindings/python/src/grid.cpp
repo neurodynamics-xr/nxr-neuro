@@ -172,7 +172,16 @@ void bind_grid(nb::module_& m) {
       .def_prop_ro("area", &g::SurfaceGrid::area)
       .def_prop_ro("spacing", &g::SurfaceGrid::spacing)
       .def_prop_ro("lambda_max_power_iteration", &g::SurfaceGrid::lambdaMaxPowerIteration)
-      .def_prop_ro("weyl_levels", &g::SurfaceGrid::weylLevels);
+      .def_prop_ro("weyl_levels", &g::SurfaceGrid::weylLevels)
+      .def("tree", [](const g::SurfaceGrid& s) {
+             const auto t = s.tree();
+             nb::dict record;
+             record["method"] = g::kTreeMethod; record["version"] = g::kTreeVersion; record["depth"] = t.depth; record["slots"] = t.slots;
+             nb::dict out;
+             out["codes"] = Eigen::Matrix<std::int32_t, Eigen::Dynamic, 1>(Eigen::Map<const Eigen::Matrix<std::int32_t, Eigen::Dynamic, 1>>(t.codes.data(), static_cast<Eigen::Index>(t.codes.size())));
+             out["record"] = record;
+             return out;
+           }, "the surface's tree as Manifold.surface(tree=) takes it: {codes [n] int32, record {method, version, depth, slots}}");
 
   nb::class_<g::GraphGrid, g::TreeGrid>(m, "GraphGrid", "A graph manifold's grid: a tree by recursive bisection on connectivity; star0 half each edge's length; lambda_max Gershgorin's bound.")
       .def("__init__", [](g::GraphGrid* s, const Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>& positions, const Eigen::Matrix<std::int32_t, Eigen::Dynamic, 2, Eigen::RowMajor>& edges,

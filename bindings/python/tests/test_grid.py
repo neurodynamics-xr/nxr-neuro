@@ -316,3 +316,19 @@ def test_made_manifolds_filterbank(demo, tmp_path):
     assert session.store(joint)["result"] == "applied" and joint.stored and line.stored and surface.stored
     back = nn.open_dataset(tmp_path / "scratch").subject("S1").manifold(joint.id)
     assert back.made_by["of"][0].id == surface.id and back.made_by["of"][1].id == line.id
+
+def test_made_surface_given_its_tree():
+    """a made surface given its grid tree (made elsewhere, as SurfaceGrid.tree() gives it): its grid read from it, the same cells; another version refused"""
+    P, F = icosphere(3)
+    made = nn.Manifold.surface(P, F, name="made").grid()
+    tree = made.tree()
+    assert tree["codes"].dtype == np.int32 and tree["codes"].shape == (len(P),) and tree["record"]["version"] == 1
+    surface = nn.Manifold.surface(P, F, name="given", tree=tree)   # held: a given tree's grid reads the surface's geometry when asked
+    given = surface.grid()
+    assert given.levels == made.levels
+    for j in made.levels:
+        assert np.array_equal(given.cell_of(j), made.cell_of(j))
+    with pytest.raises(ValueError, match="another method or version"):
+        nn.Manifold.surface(P, F, name="old", tree={"codes": tree["codes"], "record": {**tree["record"], "version": 99}}).grid()
+    with pytest.raises(Exception, match="grid tree"):
+        nn.Manifold.surface(P, F, name="short", tree={"codes": tree["codes"][:3], "record": tree["record"]})
