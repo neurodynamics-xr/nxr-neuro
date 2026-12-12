@@ -27,7 +27,8 @@
 // it (screen, the starting one; anatomical; geodesic; field, with the field it follows). A move that changes the anchor carries the heading by the preset;
 // where the preset is undefined at the new anchor the heading is carried by the geodesic rule and the operation's NOTE says so. THE CAMERA (right, up,
 // view), which the screen preset reads, is LOCAL to each copy and not part of the shared state: `set_camera` is applied only by the copy that proposed
-// it (another copy's is refused), never numbered, logged or told to the subscribers (so never sent between copies); `camera()` reads it. Tracing is a query, not an operation: trace_geodesic (shot from the
+// it (another copy's is refused), never numbered, logged or told to the subscribers (so never sent between copies); `camera()` reads it. A move that
+// reads it is therefore sent RESOLVED (`resolve`): set_address (vertex, levels) then set_heading (angle), so every copy reaches the same state. Tracing is a query, not an operation: trace_geodesic (shot from the
 // anchor along the heading), trace_field (following the field preset's field), shortest_path (on a graph manifold).
 // Every operation is applied whole or REFUSED with its reason (the state unchanged; the refusal logged). Undo and redo restore whole past states of the
 // objects in play, the made objects, the selections and the active selection, the display layers, the active display layer and the ramps; ONE UNDO STEP
@@ -137,7 +138,12 @@ class Session {
   Operation propose(std::string name, Json arguments = Json::object()) const;
   /** number it (when the copy orders the operations; an echoed one keeps its number), apply it or refuse it, log it, tell the subscribers */
   Operation apply(Operation op);
-  Operation run(std::string name, Json arguments = Json::object()) { return apply(propose(std::move(name), std::move(arguments))); }
+  /** what a copy sends for `op`: a navigation move under the screen preset reads THIS copy's camera, so it is RESOLVED into camera-free operations
+   *  (a set_address to the vertex and levels it reached, then a set_heading with the angle it carried; the intent in the heading's note); any other
+   *  operation, and a refused one, is returned as it is. Apply the operations in order. */
+  std::vector<Operation> resolve(Operation op);
+  /** propose, resolve and apply; returns the first operation applied (the move itself), or the one refused */
+  Operation run(std::string name, Json arguments = Json::object());
   /** a made object's array, once, under its id (make_selection: the elements selected), before the operation that names it */
   void put_array(const std::string& id, std::vector<std::int64_t> values);
 

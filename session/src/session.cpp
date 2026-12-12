@@ -1,6 +1,7 @@
 // nxr::session — the session, first cut (nxr/session/session.h): ported from the Python prototype's behaviour.
 #include "nxr/session/session.h"
 
+#include <set>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -98,6 +99,37 @@ Operation Session::propose(std::string name, Json arguments) const {
   return op;
 }
 
+std::vector<Operation> Session::resolve(Operation op) {
+  static const std::set<std::string> moves{"set_address", "address_coarser", "address_finer", "address_move", "address_level", "set_navigation_preset", "step_forward", "step_backward"};
+  if (!moves.count(op.name)) return {op};
+  State next = state_;   // a dry run on a copy: what this copy's camera makes of it
+  note_.clear();
+  try { dispatch(op, next); } catch (const std::exception&) { return {op}; }   // refused: sent as it is, so the refusal is logged with its reason
+  if (!next.address || next.address->preset != "screen") return {op};
+  const Address& to = *next.address;
+  const Address* from = state_.address ? &*state_.address : nullptr;
+  const bool moved = !from || from->manifold != to.manifold || from->vertex != to.vertex;
+  if (!moved && op.name != "set_navigation_preset") return {op};
+  Operation heading = propose("set_heading", {{"angle", to.heading}});
+  heading.gesture = op.gesture;
+  heading.note = "resolved from " + op.name + " " + op.arguments.dump() + " (the screen preset reads the proposing copy's camera)";
+  if (op.name == "set_navigation_preset") return {op, heading};
+  Operation move = propose("set_address", {{"manifold", to.manifold}, {"vertex", to.vertex}, {"space_level", to.space_level}, {"time_level", to.time_level}, {"time_cell", to.time_cell}});
+  move.gesture = op.gesture;
+  return {move, heading};
+}
+
+Operation Session::run(std::string name, Json arguments) {
+  Operation first;
+  const auto ops = resolve(propose(std::move(name), std::move(arguments)));
+  for (std::size_t i = 0; i < ops.size(); ++i) {
+    Operation done = apply(ops[i]);
+    if (i == 0) first = done;
+    if (!done.applied()) return done;
+  }
+  return first;
+}
+
 void Session::put_array(const std::string& id, std::vector<std::int64_t> values) { arrays_[id] = std::move(values); }
 
 Operation Session::apply(Operation op) {
@@ -127,7 +159,7 @@ Operation Session::apply(Operation op) {
       future_.clear();
     }
     op.result = "applied";
-    op.note = note_;
+    if (!note_.empty()) op.note = note_;   // else the proposer's (a resolved move's intent)
   } catch (const std::exception& e) {
     op.result = std::string("refused: ") + e.what();
   }

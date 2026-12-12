@@ -45,6 +45,11 @@ void bind_session(nb::module_& m) {
       .def_prop_ro("origin", &ss::Session::origin)
       .def_prop_ro("grid_mode", &ss::Session::grid_mode)
       .def("propose", [](const ss::Session& s, const std::string& name, const std::string& args) { return s.propose(name, Json::parse(args)).to_json().dump(); }, "name"_a, "arguments"_a)
+      .def("resolve", [](ss::Session& s, const std::string& op) {   // the operations to send for one: a screen-preset move resolved into set_address + set_heading
+        Json l = Json::array();
+        for (const auto& o : s.resolve(operation_of(op))) l.push_back(o.to_json());
+        return l.dump();
+      }, "operation"_a)
       .def("apply", [](ss::Session& s, const std::string& op) { return s.apply(operation_of(op)).to_json().dump(); }, "operation"_a)
       .def("put_array", &ss::Session::put_array, "id"_a, "values"_a)
       .def("state", [](const ss::Session& s) { return s.state_json().dump(); })

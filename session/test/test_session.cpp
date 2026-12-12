@@ -288,6 +288,37 @@ int main() {
       const double left = at().heading;   // now on an edge's direction: left then right comes back to it
       CHECK(applied(ss.run("turn_left")) && applied(ss.run("turn_right")) && std::abs(at().heading - left) < 1e-12);
       CHECK(applied(ss.run("set_heading", {{"angle", 0.25}})) && at().heading == 0.25 && refusal(ss.run("set_heading", {}), "`angle`"));
+      {   // A SCREEN-PRESET MOVE CROSSES COPIES RESOLVED: copy-2 has another camera (up is -z), and reaches the same state from the sent operations
+        Session other("copy-2");
+        CHECK(applied(other.run("open_subject", {{"dataset", ds}, {"subject", "S1"}})));
+        CHECK(applied(other.run("set_camera", {{"right", {1, 0, 0}}, {"up", {0, 0, -1}}, {"view", {0, 1, 0}}})) && other.camera()->up.z() < 0);
+        const auto a0 = at();
+        CHECK(applied(other.run("set_address", {{"manifold", hc->id()}, {"vertex", a0.vertex}, {"space_level", a0.space_level}, {"time_level", a0.time_level}, {"time_cell", a0.time_cell}})));
+        CHECK(applied(other.run("set_heading", {{"angle", a0.heading}})));
+        auto same = [&] { return ss.state_json()["address"] == other.state_json()["address"]; };
+        CHECK(same());
+        for (const char* name : {"step_forward", "step_forward", "step_backward", "set_navigation_preset"}) {
+          const auto sent = ss.resolve(ss.propose(name, {{"preset", "screen"}}));
+          CHECK(!sent.empty() && sent.back().name == "set_heading" && sent.back().note.find(std::string("resolved from ") + name) == 0);
+          if (std::string(name) != "set_navigation_preset") CHECK(sent.size() == 2 && sent[0].name == "set_address");
+          for (const auto& op : sent) { const auto done = ss.apply(op); CHECK(applied(done) && applied(other.apply(done))); }   // the sequencer's echo
+          CHECK(same());
+        }
+        auto echo = [&](std::size_t from) { bool ok = true; for (std::size_t k = from; k < ss.log().size(); ++k) ok = applied(other.apply(ss.log()[k])) && ok; return ok; };
+        const auto before_level = ss.log().size();
+        CHECK(applied(ss.run("address_level", {{"part", "space"}, {"level", 3}})) && echo(before_level) && same());
+        const auto before3 = ss.log().size();
+        CHECK(applied(ss.run("step_forward")) && ss.log().size() == before3 + 2 && ss.log()[before3].name == "set_address" && ss.log()[before3 + 1].name == "set_heading");   // the log holds the resolved operations
+        CHECK(echo(before3) && same());
+        const auto before_finest = ss.log().size();
+        CHECK(applied(ss.run("address_level", {{"part", "space"}, {"level", finest}})) && echo(before_finest) && same());
+        const auto before_turn = ss.log().size();
+        CHECK(applied(ss.run("turn_left")) && echo(before_turn) && same());   // not camera-dependent: sent as it is
+        CHECK(ss.log().back().name == "turn_left");
+        // the camera would have mattered: copy-2's own screen preset reads its own camera
+        CHECK(applied(other.run("set_navigation_preset", {{"preset", "screen"}})) && !same());
+        CHECK(applied(ss.run("address_level", {{"part", "space"}, {"level", a0.space_level}})) && applied(ss.run("set_address", {{"manifold", hc->id()}, {"vertex", a0.vertex}})) && applied(ss.run("set_heading", {{"angle", a0.heading}})));   // back where it was
+      }
       // anatomical: anterior (+x); walking forward reaches the frontal pole, where it is undefined: the heading carried by the geodesic rule, and said
       CHECK(applied(ss.run("set_navigation_preset", {{"preset", "anatomical"}})) && nav.direction(side, at().heading).x() > 0.95);
       std::string said;
