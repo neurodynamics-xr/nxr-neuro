@@ -94,6 +94,17 @@ int main() {
   if (!stored.applied()) std::printf("  %s\n", stored.result.c_str());
   CHECK(wave->stored() && sphere_time->stored() && sphere->stored() && line->stored());
   CHECK(!wave->array("values")->in_memory() && !sphere->array("positions")->in_memory());   // the sources switched to the store
+  {   // a made product of a stored factor: stored only into the factor's own subject, and only when it is open in the session
+    const std::string other = (root / "other").string();
+    nxr::io::task::create_dataset({.dataset = other, .created_by = "test_made_objects"});
+    nxr::io::task::create_subject({.dataset = other, .name = "S2", .created_by = "test_made_objects"});
+    auto other_clock = cl::Manifold::line(16, 0.5, "s", 0.0, "other clock");
+    auto elsewhere = cl::product({other_clock, sphere});
+    ss::Session second;
+    CHECK(second.run("open_subject", {{"dataset", other}, {"subject", "S2"}}).applied());
+    second.put_made(elsewhere);
+    CHECK(!second.run("store", {{"id", elsewhere->id()}}).applied() && !elsewhere->stored() && !other_clock->stored());   // its stored factor lies in S1: nothing written
+  }
   {
     const auto back = wave->array("values")->read({5}, {8});
     double v[3];

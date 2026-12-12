@@ -396,7 +396,13 @@ bool Session::dispatch(const Operation& op, State& s) {
   if (n == "store" && made_objects_.count(text_of(a, "id"))) {   // a made manifold or field: written under its id, then adopted
     const std::string id = text_of(a, "id");
     const auto obj = made_objects_.at(id);
+    // the default subject: the one its stored inputs lie in, only when it is open in this session (a store never writes a subject not opened here)
     std::shared_ptr<cl::Subject> subject = std::dynamic_pointer_cast<cl::Node>(obj)->holder();
+    if (subject) {
+      const std::string held = subject->id();
+      subject = nullptr;
+      for (const auto& o : s.subjects) if (o.subject->id() == held) subject = o.subject;
+    }
     if (a.contains("subject") && a["subject"].is_string()) {
       const std::string key = a["subject"].get<std::string>();
       subject = nullptr;
@@ -1062,7 +1068,7 @@ io::task::ArrayInput memory_input(const cl::ArraySource& src, const std::string&
 void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::shared_ptr<cl::Subject>& subject, const std::string& name) {
   const auto node = std::dynamic_pointer_cast<cl::Node>(made);
   if (made->stored()) {
-    if (node->holder() != subject) throw Refused("'" + made->name() + "' is stored in " + node->holder()->name() + ", not in " + subject->name());
+    if (node->holder()->id() != subject->id()) throw Refused("'" + made->name() + "' is stored in " + node->holder()->name() + ", not in " + subject->name());
     return;
   }
   const std::string folder = subject->dataset_instance()->folder().string();
@@ -1070,6 +1076,9 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
   io::task::HandleScope use(writer_);
   if (const auto m = std::dynamic_pointer_cast<cl::Manifold>(made)) {
     if (const auto by = m->made_by()) {   // a product: its factors first
+      for (const auto& f : by->of)   // every stored factor checked before anything is written
+        if (f->stored() && std::dynamic_pointer_cast<cl::Node>(f)->holder()->id() != subject->id())
+          throw Refused("'" + f->name() + "' is stored in " + std::dynamic_pointer_cast<cl::Node>(f)->holder()->name() + ", not in " + subject->name());
       io::task::AddProductRequest rq;
       for (const auto& f : by->of) { store_made(f, subject, ""); rq.factors.push_back(f->id()); }
       rq.dataset = folder; rq.subject = subject->name(); rq.name = stored_as; rq.id = m->id(); rq.created_by = "nxr-neuro session";
