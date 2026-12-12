@@ -250,6 +250,56 @@ int main() {
     CHECK(line.crossingEdges(3, 0) == (std::vector<std::int64_t>{7}) && std::abs(line.measure(3, 2) - 0.008) < 1e-15);
   }
 
+  // ---- a GRAPH MANIFOLD: a ring of 40 vertices and a chain of 20 (two connected pieces), no faces ----
+  {
+    std::vector<double> gp;
+    std::vector<std::int32_t> ge;
+    for (int i = 0; i < 40; ++i) { gp.insert(gp.end(), {std::cos(2 * M_PI * i / 40), std::sin(2 * M_PI * i / 40), 0.0}); ge.insert(ge.end(), {i, (i + 1) % 40}); }
+    for (int i = 0; i < 20; ++i) { gp.insert(gp.end(), {3.0 + 0.1 * i * i, 0.0, 0.0}); if (i) ge.insert(ge.end(), {40 + i - 1, 40 + i}); }
+    const GraphGrid net(gp, ge, "net");
+    const std::int64_t n = 60;
+    CHECK(net.elements() == n && net.depth() == 4 && net.tree().slots == 2 && net.vertexLevel() == 5 && net.pieces().size() == 2);
+    double length = 0;
+    for (std::size_t e = 0; e < ge.size() / 2; ++e) { double l2 = 0; for (int k = 0; k < 3; ++k) l2 += std::pow(gp[3 * ge[2 * e + 1] + k] - gp[3 * ge[2 * e] + k], 2); length += std::sqrt(l2); }
+    CHECK(std::abs(net.length() - length) < 1e-12 && std::abs(net.totalMeasure() - length) < 1e-12);
+    for (const int j : net.levels()) {
+      if (j <= net.depth()) CHECK(net.occupied(j) == (std::int64_t(2) << j));   // every part keeps vertices down to the depth
+      std::int64_t last = -2;
+      std::set<std::int64_t> seen;
+      for (std::int64_t k = 0; k < n; ++k) {
+        const auto c = net.gridCellAt(j, k);
+        if (c != last) CHECK(seen.insert(c).second);                       // every grid cell one contiguous range
+        last = c;
+      }
+    }
+    // Gershgorin's bound is above the pencil's largest eigenvalue; the scales are Weyl's in one dimension, capped by it
+    Eigen::MatrixXd D0 = Eigen::MatrixXd::Zero(static_cast<Eigen::Index>(ge.size() / 2), n), S1 = Eigen::MatrixXd::Zero(static_cast<Eigen::Index>(ge.size() / 2), static_cast<Eigen::Index>(ge.size() / 2));
+    for (std::size_t e = 0; e < ge.size() / 2; ++e) {
+      D0(e, ge[2 * e]) = -1; D0(e, ge[2 * e + 1]) = 1;
+      double l2 = 0; for (int k = 0; k < 3; ++k) l2 += std::pow(gp[3 * ge[2 * e + 1] + k] - gp[3 * ge[2 * e] + k], 2);
+      S1(e, e) = 1 / std::sqrt(l2);
+    }
+    Eigen::GeneralizedSelfAdjointEigenSolver<Eigen::MatrixXd> es(D0.transpose() * S1 * D0, Eigen::MatrixXd(net.star0().asDiagonal()));
+    CHECK(net.lambdaMax() >= es.eigenvalues().maxCoeff() * (1 - 1e-12) && net.lambdaMax() <= 2 * es.eigenvalues().maxCoeff() + 1e-9);
+    CHECK(std::abs(net.band(1).second - std::min(std::pow(M_PI * 4 / length, 2), net.lambdaMax())) < 1e-12);
+    // the divergence theorem per grid cell, through its crossing edges; a graph manifold has no faces
+    Eigen::VectorXd xs(n);
+    for (std::int64_t v = 0; v < n; ++v) xs[v] = std::sin(0.3 * v);
+    const Eigen::VectorXd w = S1 * D0 * xs, Lx = D0.transpose() * w;
+    for (std::int64_t c = 0; c < net.cells(3); ++c) {
+      const auto [a, b] = net.range(3, c);
+      double div = 0, flux = 0;
+      for (std::int64_t k = a; k < b; ++k) div += Lx[net.order().at(k)];
+      for (const auto e : net.crossingEdges(3, c)) { double sign = 0; for (std::int64_t k = a; k < b; ++k) sign += D0(e, net.order().at(k)); flux += sign * w[e]; }
+      CHECK(std::abs(div - flux) < 1e-9);
+      CHECK(net.insideFaces(3, c).empty() && net.junctionFaces(3, c).empty());
+      double mass = 0;
+      for (std::int64_t k = a; k < b; ++k) mass += net.star0()[net.order().at(k)];
+      CHECK(std::abs(net.measure(3, c) - mass) < 1e-12);
+    }
+    CHECK(refused([&] { GraphGrid(gp, std::vector<std::int32_t>{0, 0}); }, "does not join"));
+  }
+
   // ---- channels through the sphere: vertex v is channel V - 1 - v, one channel more than vertices (a reference, in no cell) ----
   std::vector<std::int64_t> map(static_cast<std::size_t>(V));
   for (std::int64_t v = 0; v < V; ++v) map[v] = V - 1 - v;

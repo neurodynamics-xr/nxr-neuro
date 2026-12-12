@@ -147,7 +147,7 @@ std::shared_ptr<const g::ProductGrid> Session::grid(const std::string& manifold_
 }
 Json Session::cell_record(const std::string& manifold_id) {
   const auto j = joint(manifold_id, state_);
-  const auto surface = std::dynamic_pointer_cast<const g::SurfaceGrid>(j->spacePtr());
+  const auto surface = std::dynamic_pointer_cast<const g::TreeGrid>(j->spacePtr());
   const auto channels = std::dynamic_pointer_cast<const g::ChannelGrid>(j->spacePtr());
   Json tree;
   if (surface || channels) {
@@ -333,7 +333,7 @@ bool Session::dispatch(const Operation& op, State& s) {
       throw Refused(part + " cell " + (to ? std::to_string(*to) : std::string("(none)")) + " is not a neighbour of " + std::to_string(cell) + " at level " + std::to_string(level));
     cell = *to;
     if (sp) {   // the anchor becomes the tile's centre vertex
-      const auto surface = std::dynamic_pointer_cast<const g::SurfaceGrid>(j->spacePtr());
+      const auto surface = std::dynamic_pointer_cast<const g::TreeGrid>(j->spacePtr());
       const auto channels = std::dynamic_pointer_cast<const g::ChannelGrid>(j->spacePtr());
       ad.vertex = surface ? surface->centre(level, cell) : channels ? channels->surface().centre(level, cell) : 0;
     } else {

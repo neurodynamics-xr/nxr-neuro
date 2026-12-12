@@ -42,11 +42,12 @@ template <class T> std::shared_ptr<T> mut(const std::shared_ptr<const T>& p) { r
 Ints ints(const std::vector<std::int64_t>& v) { return Eigen::Map<const Ints>(v.data(), static_cast<Eigen::Index>(v.size())); }
 const char* kind_name(g::FactorGrid::Kind k) { return k == g::FactorGrid::Kind::time ? "time" : k == g::FactorGrid::Kind::space ? "space" : "point"; }
 
-// a factor's grid as its own Python class (LineGrid, SurfaceGrid, ChannelGrid, PointGrid)
+// a factor's grid as its own Python class (LineGrid, SurfaceGrid, GraphGrid, ChannelGrid, PointGrid)
 nb::object factor_out(const std::shared_ptr<const g::FactorGrid>& f) {
   if (!f) return nb::none();
   if (auto p = std::dynamic_pointer_cast<const g::LineGrid>(f)) return nb::cast(mut(p));
   if (auto p = std::dynamic_pointer_cast<const g::SurfaceGrid>(f)) return nb::cast(mut(p));
+  if (auto p = std::dynamic_pointer_cast<const g::GraphGrid>(f)) return nb::cast(mut(p));
   if (auto p = std::dynamic_pointer_cast<const g::ChannelGrid>(f)) return nb::cast(mut(p));
   return nb::cast(mut(std::dynamic_pointer_cast<const g::PointGrid>(f)));
 }
@@ -144,29 +145,40 @@ void bind_grid(nb::module_& m) {
       .def("seconds", &g::LineGrid::seconds, "k"_a, "cell"_a)
       .def("chunk_level", &g::LineGrid::chunkLevel, "samples"_a, "mode"_a = g::GridMode{});
 
-  nb::class_<g::SurfaceGrid, g::FactorGrid>(m, "SurfaceGrid", "A surface's grid: the levels of its tree and the order its walk gives, lambda_max Weyl's 4 pi N / A (the power iteration's "
-                                                             "kept apart), bands by Weyl over each level's occupied grid cells.")
+  nb::class_<g::TreeGrid, g::FactorGrid>(m, "TreeGrid", "A grid read from a tree over the vertices (a surface's, a graph manifold's): the tree's levels, then the vertex level; "
+                                                       "the order the tree's walk gives; bands by Weyl over each level's occupied grid cells.")
+      .def_prop_ro("count", &g::TreeGrid::elements)
+      .def_prop_ro("total_measure", &g::TreeGrid::totalMeasure, "the total measure: the sum of star0")
+      .def_prop_ro("lambda_max", &g::TreeGrid::lambdaMax)
+      .def_prop_ro("depth", &g::TreeGrid::depth)
+      .def_prop_ro("vertex_level", &g::TreeGrid::vertexLevel)
+      .def_prop_ro("star0", [](const g::TreeGrid& s) { return Eigen::VectorXd(s.star0()); })
+      .def_prop_ro("positions", [](const g::TreeGrid& s) {
+        return Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>(Eigen::Map<const Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>>(s.positions().data(), s.elements(), 3));
+      })
+      .def_prop_ro("timings", &g::TreeGrid::timings)
+      .def("diameter", &g::TreeGrid::diameter, "j"_a)
+      .def("occupied", &g::TreeGrid::occupied, "j"_a, "the grid cells holding a vertex")
+      .def("band", &g::TreeGrid::band, "j"_a, "mode"_a = g::GridMode{})
+      .def("members", [](const g::TreeGrid& s, int j, std::int64_t c) { return ints(s.members(j, c)); }, "j"_a, "grid_cell"_a)
+      .def("centre", &g::TreeGrid::centre, "j"_a, "grid_cell"_a);
+
+  nb::class_<g::SurfaceGrid, g::TreeGrid>(m, "SurfaceGrid", "A surface's grid: lambda_max Weyl's 4 pi N / A (the power iteration's kept apart).")
       .def("__init__", [](g::SurfaceGrid* s, const Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>& positions, const Eigen::Matrix<std::int32_t, Eigen::Dynamic, 3, Eigen::RowMajor>& faces,
                           const std::string& name) {
              new (s) g::SurfaceGrid(std::vector<double>(positions.data(), positions.data() + positions.size()), std::vector<std::int32_t>(faces.data(), faces.data() + faces.size()), name);
            }, "positions"_a, "faces"_a, "name"_a = "surface")
-      .def_prop_ro("count", &g::SurfaceGrid::elements)
       .def_prop_ro("area", &g::SurfaceGrid::area)
       .def_prop_ro("spacing", &g::SurfaceGrid::spacing)
-      .def_prop_ro("lambda_max", &g::SurfaceGrid::lambdaMax)
       .def_prop_ro("lambda_max_power_iteration", &g::SurfaceGrid::lambdaMaxPowerIteration)
-      .def_prop_ro("weyl_levels", &g::SurfaceGrid::weylLevels)
-      .def_prop_ro("depth", &g::SurfaceGrid::depth)
-      .def_prop_ro("star0", [](const g::SurfaceGrid& s) { return Eigen::VectorXd(s.star0()); })
-      .def_prop_ro("positions", [](const g::SurfaceGrid& s) {
-        return Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>(Eigen::Map<const Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>>(s.positions().data(), s.elements(), 3));
-      })
-      .def_prop_ro("timings", &g::SurfaceGrid::timings)
-      .def("diameter", &g::SurfaceGrid::diameter, "j"_a)
-      .def("occupied", &g::SurfaceGrid::occupied, "j"_a, "the tiles holding a vertex")
-      .def("band", &g::SurfaceGrid::band, "j"_a, "mode"_a = g::GridMode{})
-      .def("members", [](const g::SurfaceGrid& s, int j, std::int64_t c) { return ints(s.members(j, c)); }, "j"_a, "cell"_a)
-      .def("centre", &g::SurfaceGrid::centre, "j"_a, "cell"_a);
+      .def_prop_ro("weyl_levels", &g::SurfaceGrid::weylLevels);
+
+  nb::class_<g::GraphGrid, g::TreeGrid>(m, "GraphGrid", "A graph manifold's grid: a tree by recursive bisection on connectivity; star0 half each edge's length; lambda_max Gershgorin's bound.")
+      .def("__init__", [](g::GraphGrid* s, const Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>& positions, const Eigen::Matrix<std::int32_t, Eigen::Dynamic, 2, Eigen::RowMajor>& edges,
+                          const std::string& name) {
+             new (s) g::GraphGrid(std::vector<double>(positions.data(), positions.data() + positions.size()), std::vector<std::int32_t>(edges.data(), edges.data() + edges.size()), name);
+           }, "positions"_a, "edges"_a, "name"_a = "graph")
+      .def_prop_ro("length", &g::GraphGrid::length);
 
   nb::class_<g::ChannelGrid, g::FactorGrid>(m, "ChannelGrid", "Points gridded through a surface: a channel's cell is its surface vertex's.")
       .def_prop_ro("surface", [](const g::ChannelGrid& c) { return mut(c.surfacePtr()); })

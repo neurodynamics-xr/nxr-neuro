@@ -33,6 +33,7 @@
 // and `range` take and give positions.
 #pragma once
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -218,25 +219,23 @@ struct Tree {
 /** the method that makes a surface's tree and order, and its version: a stored tree records them, and a tree recomputed under the same version must equal it */
 inline constexpr const char* kTreeMethod = "nxr::select::subjectTree: equal-area geodesic bisection per connected piece, two piece slots; order: by finest code, ties by vertex number";
 inline constexpr int kTreeVersion = 1;
+inline constexpr const char* kGraphTreeMethod = "recursive bisection on connectivity: each part halved by equal star0 across its edge-length diameter (two Dijkstra sweeps), "
+                                                "one piece slot a connected component; order: by finest code, ties by vertex number";
 
-class SurfaceGrid : public FactorGrid {
+/** a grid read from a TREE over a manifold's vertices (a surface's, a graph manifold's): the tree's levels 0 .. depth (codes h 2^depth + t, h the
+ *  connected piece), then the vertex level; the order the tree's walk gives; the fine complex (d0, d1, star0, star1) the levels coarsen. */
+class TreeGrid : public FactorGrid {
  public:
-  /** positions [V x 3] row-major, faces [F x 3] 0-based; `tree`: a stored tree to read the grid from (none: the method computes it) */
-  SurfaceGrid(const std::vector<double>& positions, const std::vector<std::int32_t>& faces, std::string name = "surface", const std::optional<Tree>& tree = std::nullopt);
   Kind kind() const override { return Kind::space; }
   const select::Level& level(int j) const override;
-  std::int64_t elements() const override { return static_cast<std::int64_t>(positions_.size() / 3); }
+  std::int64_t elements() const override { return static_cast<std::int64_t>(star0().size()); }
   std::int64_t cellOf(int j, std::int64_t vertex) const override;
-  /** every vertex's cell at level j (-1: none) */
+  /** every vertex's grid cell at level j (-1: none) */
   const std::vector<std::int32_t>& cellsOf(int j) const { return level(j).cellOf; }
-  double area() const { return area_; }
-  double spacing() const { return spacing_; }
-  /** the grid's top: Weyl's 4 pi N / A (the typical resolution) */
+  /** the total measure: the sum of star0 (a surface's area, a graph manifold's length) */
+  double totalMeasure() const { return measure_; }
+  /** the grid's top */
   double lambdaMax() const { return lambda_max_; }
-  /** the cotan pencil's largest eigenvalue by power iteration (for numerical methods: step sizes, Chebyshev intervals), computed when first asked */
-  double lambdaMaxPowerIteration() const;
-  /** a Weyl frame's depth from the power-iteration value (reported, not used) */
-  int weylLevels() const;
   int depth() const { return tree_depth_; }
   const Order& order() const override { return order_; }
   std::pair<std::int64_t, std::int64_t> range(int j, std::int64_t cell) const override;
@@ -247,31 +246,36 @@ class SurfaceGrid : public FactorGrid {
   std::vector<std::int64_t> crossingFaces(int j, std::int64_t grid_cell) const override;
   std::vector<std::int64_t> junctionFaces(int j, std::int64_t grid_cell) const override;
   Order edgeOrder(int j) const override;
-  /** the ladder's measured mean tile diameter at level j (the positions' unit) */
+  /** the tree's measured mean diameter of a grid cell at level j (the positions' unit; NaN when not measured) */
   double diameter(int j) const;
-  /** the tiles holding a vertex (a level's codes count two slots a piece) */
+  /** the grid cells holding a vertex (a level's codes count the piece slots' empty ones too) */
   std::int64_t occupied(int j) const;
-  /** the eigenvalues level j stands for by Weyl in a mode: [4 pi occupied(coarser) / A (0 at the coarsest), min(4 pi occupied(j) / A, lambda_max)] */
+  /** the eigenvalues level j stands for by Weyl in a mode: [weyl(occupied(coarser)) (0 at the coarsest), min(weyl(occupied(j)), lambda_max)] */
   std::pair<double, double> band(int j, const GridMode& mode = {}) const;
-  /** a tile's vertices, ascending */
+  /** a grid cell's vertices, ascending */
   std::vector<std::int64_t> members(int j, std::int64_t cell) const;
-  /** a tile's centre vertex: the member nearest its area-weighted centroid (nxr::select::tileCentres); -1 for an empty tile */
+  /** a grid cell's centre vertex: the member nearest its star0-weighted centroid (nxr::select::tileCentres); -1 for an empty one */
   std::int64_t centre(int j, std::int64_t cell) const;
   const std::vector<double>& positions() const { return positions_; }
   const Eigen::VectorXd& star0() const { return fine_.star0; }
-  /** what each step took (s): ladder, operators, lambda_max, level_<j> */
+  /** what each step took (s) */
   std::map<std::string, double> timings() const;
   /** the vertex level (depth + 1): one vertex a grid cell, numbered by the vertex */
   int vertexLevel() const { return vertex_level_; }
   /** the tree: the finest codes, depth, slots */
   Tree tree() const { return Tree{codes_, tree_depth_, slots_}; }
-  /** the connected pieces as (first position, positions): each piece one run of the order (level 0's occupied cells) */
+  /** the connected pieces as (first position, positions): each piece one run of the order */
   std::vector<std::pair<std::int64_t, std::int64_t>> pieces() const;
   /** the id of the stored tree this grid matches (empty: not stored); set by the session layer, which stores and checks it */
   std::string storedTree() const;
   void noteStoredTree(std::string id) const;
 
- private:
+ protected:
+  TreeGrid(std::string name, std::vector<double> positions) : FactorGrid(std::move(name)), positions_(std::move(positions)) {}
+  /** the tree's codes, depth and slots: the order, the levels */
+  void setTree(std::vector<std::int32_t> codes, int depth, std::int64_t slots);
+  /** the eigenvalue `grid_cells` grid cells stand for by Weyl's law */
+  virtual double weyl(double grid_cells) const = 0;
   int uniformLevel(const GridMode& mode) const override;
   void incidence() const;   // the edges' ends, each vertex's edges and faces (made when first asked)
   std::vector<double> positions_;
@@ -281,15 +285,46 @@ class SurfaceGrid : public FactorGrid {
   select::FineComplex fine_;
   std::vector<std::int32_t> codes_;
   Order order_;
-  std::vector<std::int32_t> sorted_codes_;   // codes_[order]: ascending, so a cell's positions are found by bisection
+  std::vector<std::int32_t> sorted_codes_;   // codes_[order]: ascending, so a grid cell's positions are found by bisection
   int tree_depth_ = 0;
   std::int64_t slots_ = 2;
   std::vector<double> diameter_;
-  double area_ = 0, spacing_ = 0, lambda_max_ = 0;
-  mutable std::optional<double> lambda_max_power_;
+  double measure_ = 0, lambda_max_ = 0;
   mutable std::map<std::string, double> timings_;
   mutable std::map<int, std::vector<int>> centres_;
   mutable std::string stored_tree_;
+};
+
+/** a surface's grid: its tree is nxr::select::subjectTree's; Weyl's law in two dimensions, lambda_n = 4 pi n / A; the top lambda_max = 4 pi N / A */
+class SurfaceGrid : public TreeGrid {
+ public:
+  /** positions [V x 3] row-major, faces [F x 3] 0-based; `tree`: a stored tree to read the grid from (none: the method computes it) */
+  SurfaceGrid(const std::vector<double>& positions, const std::vector<std::int32_t>& faces, std::string name = "surface", const std::optional<Tree>& tree = std::nullopt);
+  double area() const { return measure_; }
+  double spacing() const { return std::sqrt(measure_ / static_cast<double>(elements())); }
+  /** the cotan pencil's largest eigenvalue by power iteration (for numerical methods: step sizes, Chebyshev intervals), computed when first asked */
+  double lambdaMaxPowerIteration() const;
+  /** a Weyl frame's depth from the power-iteration value (reported, not used) */
+  int weylLevels() const;
+
+ private:
+  double weyl(double n) const override { return 4 * M_PI * n / measure_; }
+  mutable std::optional<double> lambda_max_power_;
+};
+
+/** a GRAPH MANIFOLD's grid (vertices and edges, no faces: fibres between points): its tree by recursive bisection on connectivity (each part halved by
+ *  equal star0 across its weighted diameter: two Dijkstra sweeps on the edge lengths, the cut at half the measure, every part keeping vertices down to
+ *  the depth), one piece slot a connected component. star0 of a vertex is half its edges' lengths (its dual cell), star1 = 1 / length. Weyl in one
+ *  dimension, lambda_n = (pi n / L)^2 with L the total length; the top lambda_max is Gershgorin's bound on the pencil (d0' star1 d0, star0):
+ *  max over vertices of 2 (sum of star1 over its edges) / star0 (Weyl's law needs an area). */
+class GraphGrid : public TreeGrid {
+ public:
+  /** positions [V x 3] row-major, edges [E x 2] 0-based (edge e goes from its first vertex to its second); `tree`: a stored tree */
+  GraphGrid(const std::vector<double>& positions, const std::vector<std::int32_t>& edges, std::string name = "graph", const std::optional<Tree>& tree = std::nullopt);
+  double length() const { return measure_; }
+
+ private:
+  double weyl(double n) const override { return std::pow(M_PI * n / measure_, 2); }
 };
 
 class ChannelGrid : public FactorGrid {

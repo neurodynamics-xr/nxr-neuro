@@ -184,3 +184,17 @@ def test_structure_from_rows(demo):
     assert [l["scale"] for l in st["levels"]] == pytest.approx([g.scale(k) for k in g.levels])
     assert np.allclose(box["min"], P.min(axis=0)) and np.allclose(box["max"], P.max(axis=0))
     assert s.manifold("clock").measure == pytest.approx(1.0)
+
+
+def test_graph_manifold_grid():
+    """a graph manifold (a ring and a chain): its tree's grid cells contiguous, its measure the total length, Gershgorin's lambda_max"""
+    t = np.linspace(0, 2 * np.pi, 40, endpoint=False)
+    P = np.r_[np.c_[np.cos(t), np.sin(t), 0 * t], np.c_[3 + 0.1 * np.arange(20) ** 2, np.zeros(20), np.zeros(20)]]
+    E = np.r_[np.c_[np.arange(40), (np.arange(40) + 1) % 40], np.c_[40 + np.arange(19), 41 + np.arange(19)]].astype(np.int32)
+    g = nn.GraphGrid(P, E)
+    assert isinstance(g, nn.TreeGrid) and g.depth == 4 and g.vertex_level == 5 and g.levels == list(range(6))
+    assert g.length == pytest.approx(np.linalg.norm(P[E[:, 1]] - P[E[:, 0]], axis=1).sum())
+    for k in g.levels:
+        cells = g.cell_of(k)[g.order.order]
+        assert all(np.ptp(np.flatnonzero(cells == c)) + 1 == (cells == c).sum() for c in np.unique(cells))
+    assert g.lambda_max > 0 and g.scale(1) == pytest.approx(min((np.pi * 4 / g.length) ** 2, g.lambda_max))
