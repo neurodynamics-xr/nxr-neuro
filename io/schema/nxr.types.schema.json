@@ -2200,6 +2200,10 @@
         "redo": {
           "type": "integer",
           "description": "the states redo can restore"
+        },
+        "steps": {
+          "type": "integer",
+          "description": "the undo steps made so far, a step the history's limit dropped included: a new step adds one, a joined operation, an undo or a redo none"
         }
       },
       "required": [
@@ -2214,6 +2218,7 @@
         "clock",
         "undo",
         "redo",
+        "steps",
         "display_layers",
         "active_display_layer"
       ],

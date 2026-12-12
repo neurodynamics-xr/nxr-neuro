@@ -32,7 +32,8 @@
 // anchor along the heading), trace_field (following the field preset's field), shortest_path (on a graph manifold).
 // Every operation is applied whole or REFUSED with its reason (the state unchanged; the refusal logged). Undo and redo restore whole past states of the
 // objects in play, the made objects, the selections and the active selection, the display layers and the active display layer; ONE UNDO STEP
-// PER GESTURE: consecutive undoable operations carrying the same non-empty `gesture` (one drag, one stroke) are one step. The address, the grid's mode, the clock and storing are not undoable,
+// PER GESTURE: consecutive undoable operations carrying the same non-empty `gesture` (one drag, one stroke) are one step; an undo or a redo opens its own
+// gesture, so operations carrying it change the restored present in place and keep the redo. The history keeps `history_limit()` steps (default 200). The address, the grid's mode, the clock and storing are not undoable,
 // and a stored object stays stored whatever is undone.
 //
 // THE DISPLAY LAYERS ($defs.display_layer; ported from the Cortical Flow Studio's document): what the Stage draws, bottom to top, shared by every copy. Each
@@ -176,6 +177,13 @@ class Session {
   const std::vector<Operation>& log() const { return log_; }
   std::size_t undo_depth() const { return past_.size(); }
   std::size_t redo_depth() const { return future_.size(); }
+  /** THE HISTORY'S LIMIT: the undo steps kept (default 200, the Cortical Flow Studio's; 0: no limit); a new step past it drops the oldest. Every copy of a
+   *  session uses the same limit (their undo depths are compared when a copy catches up). Lowering it drops the oldest steps at once. */
+  std::size_t history_limit() const { return history_limit_; }
+  void set_history_limit(std::size_t limit) {
+    history_limit_ = limit;
+    if (limit > 0 && past_.size() > limit) past_.erase(past_.begin(), past_.begin() + static_cast<std::ptrdiff_t>(past_.size() - limit));
+  }
   const std::string& origin() const { return origin_; }
   const grid::GridMode& grid_mode() const { return grid_mode_; }
   /** this copy's camera (LOCAL: not in the state, never sent), which its screen preset reads */
@@ -259,7 +267,9 @@ class Session {
   friend class Replica;   // puts the arrays a sequencer relays without sending them back
   std::string note_;   // the operation being applied's note
   std::optional<Camera> camera_;   // LOCAL
-  std::string gesture_;            // the gesture of the last undo step (empty: none open)
+  std::string gesture_;            // the open gesture: the last undo step's, or the last undo's or redo's (empty: none open)
+  std::size_t history_limit_ = 200;
+  std::int64_t steps_ = 0;         // the undo steps made so far (a step the limit dropped still counted): a host tells a new step from a joined one
   std::map<const void*, std::pair<std::shared_ptr<const void>, std::shared_ptr<const SurfaceNavigation>>> navigations_;
   std::map<const void*, std::pair<std::shared_ptr<const void>, std::shared_ptr<const GraphNavigation>>> graph_navigations_;
   std::map<std::string, std::shared_ptr<const std::vector<double>>> fields_;

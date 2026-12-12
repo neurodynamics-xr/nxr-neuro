@@ -378,8 +378,12 @@ export function coreApi(M, NxrError) {
     set_look(id, look, form = null, gesture = '') { return this.run('set_look', given({ id, look, form }), gesture); }
     set_slot(id, slot, form, gesture = '') { return this.run('set_slot', { id, slot, form }, gesture); }
     set_active_display_layer(id = null) { return this.run('set_active_display_layer', { id }); }
-    undo() { return this.run('undo'); }
-    redo() { return this.run('redo'); }
+    /** `gesture`: the gesture the undo opens — later operations carrying it change the restored present in place and keep the redo */
+    undo(gesture = '') { return this.run('undo', {}, gesture); }
+    redo(gesture = '') { return this.run('redo', {}, gesture); }
+    /** the undo steps kept (default 200; 0: no limit); a new step past it drops the oldest. Every copy of a session uses the same limit */
+    get history_limit() { return this._s.history_limit(); }
+    set history_limit(limit) { call(() => this._s.set_history_limit(limit)); }
   }
 
   // ── THE REPLICA PROTOCOL (src/core.cpp over nxr/session/replica.h; docs/specs/2026-12-12-replica-protocol.md): copies of a session kept identical by

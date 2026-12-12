@@ -27,6 +27,18 @@ test('the browser module alone: made objects, a standalone sequencer, a store re
   assert.deepEqual(Array.from(s.value(u.arguments.id)), [1, 2, 3, 9]);
   s.undo();
   assert.equal(s.state.selections.length, 2);
+  // an undo's own gesture: an operation carrying it joins the present, the redo kept; the history's limit drops the oldest step
+  assert.equal(s.history_limit, 200);
+  const steps = s.state.steps;
+  s.redo(); s.undo('after-undo');
+  assert.equal(s.run('select', { id: front.arguments.id }, 'after-undo').result, 'applied');
+  assert.equal(s.state.redo, 1); assert.equal(s.state.steps, steps);
+  s.redo(); s.undo();
+  s.history_limit = 1;
+  assert.equal(s.history_limit, 1); assert.equal(s.state.undo, 1);
+  s.make_selection(line, [5], 'one more');
+  assert.equal(s.state.undo, 1); assert.equal(s.state.steps, steps + 1);
+  s.history_limit = 200;
   assert.match(s.store(front.arguments.id, 'front').result, /^refused/);
   assert.throws(() => nxr.open_dataset('/nowhere'));      // no disk
 });

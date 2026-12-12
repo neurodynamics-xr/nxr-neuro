@@ -226,8 +226,11 @@ export declare class Session {
   set_look(id: string, look: Record<string, unknown>, form?: string | null, gesture?: string): Applied;
   set_slot(id: string, slot: 'scalar' | 'vector', form: string | null, gesture?: string): Applied;
   set_active_display_layer(id?: string | null): Applied;
-  undo(): Applied;
-  redo(): Applied;
+  /** `gesture`: the gesture the undo (redo) opens: later operations carrying it change the restored present in place and keep the redo */
+  undo(gesture?: string): Applied;
+  redo(gesture?: string): Applied;
+  /** the undo steps kept (default 200; 0: no limit); a new step past it drops the oldest */
+  history_limit: number;
 }
 
 /** THE REPLICA PROTOCOL (docs/specs/2026-12-12-replica-protocol.md): a message is its structured part ($defs.replica_message) and its binary buffers */

@@ -201,4 +201,6 @@ export interface SessionState {
   undo: number;
   /** the states redo can restore */
   redo: number;
+  /** the undo steps made so far, a step the history's limit dropped included: a new step adds one, a joined operation, an undo or a redo none */
+  steps: number;
 }
