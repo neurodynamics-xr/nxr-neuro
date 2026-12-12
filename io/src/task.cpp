@@ -1485,6 +1485,16 @@ std::string Unit::graph(const GraphOut& o) {
   if (o.description) ms.cols.set("comment", *o.description);
   ms.cols.set("n_edges", nE);
   ms.cols.json("producer_json", producer_of(by_, o.output, o.producer));
+  ms.extent = extent_of(o.vertices.f64.data(), n, 3);
+  {   // a graph manifold's measure: its total length (the sum of its edges', each a vertex's half to its dual cell)
+    double length = 0;
+    for (std::int64_t e = 0; e < nE; ++e) {
+      const double* a = o.vertices.f64.data() + 3 * o.edges[static_cast<std::size_t>(2 * e)];
+      const double* b = o.vertices.f64.data() + 3 * o.edges[static_cast<std::size_t>(2 * e + 1)];
+      length += std::sqrt((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1]) + (b[2] - a[2]) * (b[2] - a[2]));
+    }
+    ms.extent["measure"] = length;
+  }
   const Values& v = o.vertices;
   const std::vector<std::int32_t>& e = o.edges;
   ms.populate = [&sub, &v, &e, path, n, nE](Store&, const std::string&) {

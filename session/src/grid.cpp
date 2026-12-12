@@ -2,6 +2,8 @@
 #include "nxr/grid/grid.h"
 
 #include <algorithm>
+#include <queue>
+#include <functional>
 #include <chrono>
 #include <cmath>
 #include <complex>
@@ -282,31 +284,36 @@ int LineGrid::chunkLevel(std::int64_t samples, const GridMode& mode) const {
   return k;
 }
 
-// ── SurfaceGrid ───────────────────────────────────────────────────────────────────────────────
+// ── TreeGrid, SurfaceGrid, GraphGrid ───────────────────────────────────────────────────────────────────────────────
+
+void TreeGrid::setTree(std::vector<std::int32_t> codes, int depth, std::int64_t slots) {
+  const auto t = std::chrono::steady_clock::now();
+  codes_ = std::move(codes);
+  tree_depth_ = depth;
+  slots_ = slots;
+  order_ = Order::ofCodes(codes_);
+  sorted_codes_.resize(codes_.size());
+  for (std::size_t k = 0; k < codes_.size(); ++k) sorted_codes_[k] = codes_[static_cast<std::size_t>(order_.order[k])];
+  timings_["order_s"] = seconds_since(t);
+  levels_.clear();
+  for (int j = 0; j <= tree_depth_ + 1; ++j) levels_.push_back(j);
+  vertex_level_ = tree_depth_ + 1;
+}
 
 SurfaceGrid::SurfaceGrid(const std::vector<double>& positions, const std::vector<std::int32_t>& faces, std::string name, const std::optional<Tree>& stored)
-    : FactorGrid(std::move(name)), positions_(positions) {
+    : TreeGrid(std::move(name), positions) {
   if (positions.empty() || positions.size() % 3 || faces.empty() || faces.size() % 3) throw std::invalid_argument("a surface's grid needs positions [V x 3] and faces [F x 3]");
   const int nV = static_cast<int>(positions.size() / 3), nF = static_cast<int>(faces.size() / 3);
   auto t = std::chrono::steady_clock::now();
   if (stored) {   // a stored tree: read, not recomputed (its measured diameters are the method's, not stored: NaN)
     if (static_cast<int>(stored->codes.size()) != nV) throw std::invalid_argument("the stored tree of '" + name_ + "' has " + std::to_string(stored->codes.size()) + " codes; the surface has " + std::to_string(nV) + " vertices");
-    codes_ = stored->codes;
-    tree_depth_ = stored->depth;
-    slots_ = stored->slots;
+    setTree(stored->codes, stored->depth, stored->slots);
   } else {
     const select::Tree tree = select::subjectTree(positions.data(), nV, faces.data(), nF);
     timings_["ladder_s"] = seconds_since(t);
-    codes_ = tree.codes;
-    tree_depth_ = tree.depth;
-    slots_ = tree.slots;
     diameter_ = tree.diameter;
+    setTree(tree.codes, tree.depth, tree.slots);
   }
-  t = std::chrono::steady_clock::now();
-  order_ = Order::ofCodes(codes_);
-  sorted_codes_.resize(codes_.size());
-  for (std::size_t k = 0; k < codes_.size(); ++k) sorted_codes_[k] = codes_[static_cast<std::size_t>(order_.order[k])];
-  timings_["order_s"] = seconds_since(t);
   t = std::chrono::steady_clock::now();
   const auto dec = operators::assembleDECOperators(geometry::surfaceArrays(positions.data(), nV, faces.data(), nF, geometry::intrinsicOptions(true)));
   fine_.d0 = dec.d0;
@@ -314,12 +321,133 @@ SurfaceGrid::SurfaceGrid(const std::vector<double>& positions, const std::vector
   fine_.star0 = dec.hodge0.diagonal();
   fine_.star1 = dec.hodge1.diagonal();
   timings_["operators_s"] = seconds_since(t);
-  area_ = fine_.star0.sum();
-  spacing_ = std::sqrt(area_ / nV);
-  lambda_max_ = 4 * M_PI * nV / area_;   // Weyl: the grid's top
-  for (int j = 0; j <= tree_depth_ + 1; ++j) levels_.push_back(j);
-  vertex_level_ = tree_depth_ + 1;
+  measure_ = fine_.star0.sum();
+  lambda_max_ = 4 * M_PI * nV / measure_;   // Weyl: the grid's top
 }
+namespace {
+// a graph manifold's tree: per connected piece, each part halved by equal mass across its weighted diameter (Dijkstra from a seed, from the farthest
+// vertex a, from the farthest from it b; the part sorted, stably, by d_a - d_b, the unreachable last; the cut at half the mass), each side keeping at
+// least the vertices its leaves need, down to the depth every piece reaches (floor(log2 of the smallest piece's vertices)). Codes h 2^depth + t.
+select::Tree graph_tree(std::int64_t n, const std::vector<std::int32_t>& edges, const std::vector<double>& length, const Eigen::VectorXd& mass) {
+  std::vector<std::vector<std::pair<std::int64_t, double>>> adj(static_cast<std::size_t>(n));
+  for (std::size_t e = 0; e < length.size(); ++e) {
+    adj[static_cast<std::size_t>(edges[2 * e])].emplace_back(edges[2 * e + 1], length[e]);
+    adj[static_cast<std::size_t>(edges[2 * e + 1])].emplace_back(edges[2 * e], length[e]);
+  }
+  std::vector<std::int64_t> piece(static_cast<std::size_t>(n), -1);   // connected pieces, numbered by their lowest vertex
+  std::vector<std::vector<std::int64_t>> pieces;
+  for (std::int64_t v = 0; v < n; ++v) {
+    if (piece[static_cast<std::size_t>(v)] >= 0) continue;
+    pieces.push_back({v});
+    piece[static_cast<std::size_t>(v)] = static_cast<std::int64_t>(pieces.size() - 1);
+    for (std::size_t i = 0; i < pieces.back().size(); ++i)
+      for (const auto& [w, l] : adj[static_cast<std::size_t>(pieces.back()[i])])
+        if (piece[static_cast<std::size_t>(w)] < 0) { piece[static_cast<std::size_t>(w)] = piece[static_cast<std::size_t>(v)]; pieces.back().push_back(w); }
+    std::sort(pieces.back().begin(), pieces.back().end());
+  }
+  std::size_t smallest = static_cast<std::size_t>(n);
+  for (const auto& p : pieces) smallest = std::min(smallest, p.size());
+  int depth = 0;
+  while ((std::size_t(2) << depth) <= smallest) ++depth;
+  std::vector<char> in(static_cast<std::size_t>(n), 0);
+  std::vector<double> dist(static_cast<std::size_t>(n));
+  auto sweep = [&](std::int64_t from, const std::vector<std::int64_t>& part) {
+    for (const auto v : part) dist[static_cast<std::size_t>(v)] = std::numeric_limits<double>::infinity();
+    using Q = std::pair<double, std::int64_t>;
+    std::priority_queue<Q, std::vector<Q>, std::greater<Q>> q;
+    dist[static_cast<std::size_t>(from)] = 0;
+    q.emplace(0.0, from);
+    while (!q.empty()) {
+      const auto [d, v] = q.top();
+      q.pop();
+      if (d > dist[static_cast<std::size_t>(v)]) continue;
+      for (const auto& [w, l] : adj[static_cast<std::size_t>(v)])
+        if (in[static_cast<std::size_t>(w)] && d + l < dist[static_cast<std::size_t>(w)]) { dist[static_cast<std::size_t>(w)] = d + l; q.emplace(d + l, w); }
+    }
+    std::int64_t far = from;
+    for (const auto v : part) if (std::isfinite(dist[static_cast<std::size_t>(v)]) && dist[static_cast<std::size_t>(v)] > dist[static_cast<std::size_t>(far)]) far = v;
+    return far;
+  };
+  select::Tree t;
+  t.depth = depth;
+  t.finest = depth;
+  t.slots = static_cast<int>(pieces.size());
+  t.codes.assign(static_cast<std::size_t>(n), -1);
+  std::function<void(std::vector<std::int64_t>, int, std::int64_t, std::int64_t)> halve = [&](std::vector<std::int64_t> part, int level, std::int64_t code, std::int64_t h) {
+    if (level == depth) {
+      for (const auto v : part) t.codes[static_cast<std::size_t>(v)] = static_cast<std::int32_t>((h << depth) + code);
+      return;
+    }
+    for (const auto v : part) in[static_cast<std::size_t>(v)] = 1;
+    const std::int64_t a = sweep(part.front(), part);   // the farthest from a seed
+    const std::int64_t b = sweep(a, part);              // the farthest from a; dist now holds the distances from a
+    std::vector<double> da(part.size());
+    for (std::size_t i = 0; i < part.size(); ++i) da[i] = dist[static_cast<std::size_t>(part[i])];
+    sweep(b, part);                                     // dist: the distances from b
+    for (const auto v : part) in[static_cast<std::size_t>(v)] = 0;
+    std::vector<std::size_t> idx(part.size());
+    std::iota(idx.begin(), idx.end(), std::size_t(0));
+    auto key = [&](std::size_t i) { const double x = da[i] - dist[static_cast<std::size_t>(part[i])]; return std::isfinite(x) ? x : std::numeric_limits<double>::infinity(); };
+    std::stable_sort(idx.begin(), idx.end(), [&](std::size_t x, std::size_t y) { return key(x) < key(y); });
+    double total = 0, run = 0;
+    for (const auto v : part) total += mass[v];
+    std::size_t cut = 0;
+    while (cut < idx.size() && (run + mass[part[idx[cut]]] <= 0.5 * total || cut == 0)) run += mass[part[idx[cut++]]];
+    const std::size_t need = std::size_t(1) << (depth - level - 1);   // each side keeps a vertex for each of its leaves
+    cut = std::clamp(cut, need, part.size() - need);
+    std::vector<std::int64_t> first, second;
+    for (std::size_t k = 0; k < idx.size(); ++k) (k < cut ? first : second).push_back(part[idx[k]]);
+    halve(std::move(first), level + 1, 2 * code, h);
+    halve(std::move(second), level + 1, 2 * code + 1, h);
+  };
+  for (std::size_t h = 0; h < pieces.size(); ++h) halve(pieces[h], 0, 0, static_cast<std::int64_t>(h));
+  return t;
+}
+}  // namespace
+
+GraphGrid::GraphGrid(const std::vector<double>& positions, const std::vector<std::int32_t>& edges, std::string name, const std::optional<Tree>& stored)
+    : TreeGrid(std::move(name), positions) {
+  if (positions.empty() || positions.size() % 3 || edges.size() % 2) throw std::invalid_argument("a graph manifold's grid needs positions [V x 3] and edges [E x 2]");
+  const std::int64_t nV = static_cast<std::int64_t>(positions.size() / 3), nE = static_cast<std::int64_t>(edges.size() / 2);
+  std::vector<double> length(static_cast<std::size_t>(nE));
+  std::vector<Eigen::Triplet<double>> d0;
+  fine_.star0 = Eigen::VectorXd::Zero(nV);
+  fine_.star1.resize(nE);
+  for (std::int64_t e = 0; e < nE; ++e) {
+    const std::int64_t a = edges[2 * e], b = edges[2 * e + 1];
+    if (a < 0 || a >= nV || b < 0 || b >= nV || a == b) throw std::invalid_argument("edge " + std::to_string(e) + " of '" + name_ + "' does not join two vertices of its " + std::to_string(nV));
+    double l2 = 0;
+    for (int k = 0; k < 3; ++k) l2 += std::pow(positions[3 * b + k] - positions[3 * a + k], 2);
+    length[e] = std::sqrt(l2);
+    if (!(length[e] > 0)) throw std::invalid_argument("edge " + std::to_string(e) + " of '" + name_ + "' has no length (its two vertices coincide)");
+    d0.emplace_back(e, a, -1.0);
+    d0.emplace_back(e, b, 1.0);
+    fine_.star1[e] = 1.0 / length[e];
+    fine_.star0[a] += 0.5 * length[e];   // a vertex's dual cell: half of each of its edges
+    fine_.star0[b] += 0.5 * length[e];
+  }
+  fine_.d0.resize(nE, nV);
+  fine_.d0.setFromTriplets(d0.begin(), d0.end());
+  measure_ = fine_.star0.sum();
+  for (std::int64_t v = 0; v < nV; ++v) {   // Gershgorin on star0^-1 (d0' star1 d0): every eigenvalue is at most 2 (the star1 of v's edges) / star0(v)
+    double degree = 0;
+    for (Eigen::SparseMatrix<double>::InnerIterator it(fine_.d0, static_cast<Eigen::Index>(v)); it; ++it) degree += fine_.star1[it.row()];   // column v: v's edges
+    if (fine_.star0[v] > 0) lambda_max_ = std::max(lambda_max_, 2 * degree / fine_.star0[v]);
+  }
+  const auto t = std::chrono::steady_clock::now();
+  if (stored) {
+    if (static_cast<std::int64_t>(stored->codes.size()) != nV) throw std::invalid_argument("the stored tree of '" + name_ + "' has " + std::to_string(stored->codes.size()) + " codes; the graph manifold has " + std::to_string(nV) + " vertices");
+    setTree(stored->codes, stored->depth, stored->slots);
+  } else {
+    Eigen::VectorXd mass = fine_.star0;
+    if (!(mass.sum() > 0)) mass.setOnes();
+    for (std::int64_t v = 0; v < nV; ++v) if (!(mass[v] > 0)) mass[v] = 0;
+    const select::Tree tree = graph_tree(nV, edges, length, mass);
+    timings_["tree_s"] = seconds_since(t);
+    setTree(tree.codes, tree.depth, tree.slots);
+  }
+}
+
 double SurfaceGrid::lambdaMaxPowerIteration() const {
   std::lock_guard<std::mutex> lock(mutex_);
   if (!lambda_max_power_) {
@@ -330,14 +458,14 @@ double SurfaceGrid::lambdaMaxPowerIteration() const {
   }
   return *lambda_max_power_;
 }
-int SurfaceGrid::weylLevels() const { return grid::weylLevels(area_, lambdaMaxPowerIteration()); }
-int SurfaceGrid::uniformLevel(const GridMode& mode) const {
+int SurfaceGrid::weylLevels() const { return grid::weylLevels(measure_, lambdaMaxPowerIteration()); }
+int TreeGrid::uniformLevel(const GridMode& mode) const {
   if (mode.grid_cell_vertices < 1) throw std::invalid_argument("the uniform mode needs a grid cell size in vertices (grid_cell_vertices) for '" + name_ + "'");
   std::vector<double> sizes;
   for (const int j : levels_) sizes.push_back(static_cast<double>(elements()) / static_cast<double>(occupied(j)));   // the mean occupied code's vertices
   return levels_[nearest_on_log(sizes, static_cast<double>(mode.grid_cell_vertices))];
 }
-std::pair<std::int64_t, std::int64_t> SurfaceGrid::range(int j, std::int64_t cell) const {
+std::pair<std::int64_t, std::int64_t> TreeGrid::range(int j, std::int64_t cell) const {
   need(j);
   if (j == vertex_level_) return {order_.rankOf(cell), order_.rankOf(cell) + 1};
   const int shift = tree_depth_ - j;
@@ -345,7 +473,7 @@ std::pair<std::int64_t, std::int64_t> SurfaceGrid::range(int j, std::int64_t cel
   const auto hi = std::lower_bound(sorted_codes_.begin(), sorted_codes_.end(), static_cast<std::int64_t>(cell + 1) << shift, [](std::int32_t c, std::int64_t v) { return c >= 0 && c < v; });
   return {lo - sorted_codes_.begin(), hi - sorted_codes_.begin()};
 }
-const select::Level& SurfaceGrid::level(int j) const {
+const select::Level& TreeGrid::level(int j) const {
   need(j);
   std::lock_guard<std::mutex> lock(mutex_);
   auto& p = cache_[j];
@@ -357,32 +485,32 @@ const select::Level& SurfaceGrid::level(int j) const {
   }
   return *p;
 }
-std::int64_t SurfaceGrid::cellOf(int j, std::int64_t vertex) const {
+std::int64_t TreeGrid::cellOf(int j, std::int64_t vertex) const {
   if (vertex < 0 || vertex >= elements()) throw std::invalid_argument("vertex " + std::to_string(vertex) + " is not one of the " + std::to_string(elements()) + " of '" + name_ + "'");
   return level(j).cellOf[static_cast<std::size_t>(vertex)];
 }
-double SurfaceGrid::diameter(int j) const {
+double TreeGrid::diameter(int j) const {
   need(j);
   return j < static_cast<int>(diameter_.size()) ? diameter_[static_cast<std::size_t>(j)] : std::nan("");
 }
-std::int64_t SurfaceGrid::occupied(int j) const {
+std::int64_t TreeGrid::occupied(int j) const {
   std::set<std::int32_t> seen;
   for (const auto c : level(j).cellOf) if (c >= 0) seen.insert(c);
   return static_cast<std::int64_t>(seen.size());
 }
-std::pair<double, double> SurfaceGrid::band(int j, const GridMode& mode) const {
-  const double hi = 4 * M_PI * static_cast<double>(occupied(j)) / area_;
+std::pair<double, double> TreeGrid::band(int j, const GridMode& mode) const {
+  const double hi = weyl(static_cast<double>(occupied(j)));
   const auto up = coarser(j, mode);
-  const double lo = up ? 4 * M_PI * static_cast<double>(occupied(*up)) / area_ : 0.0;
+  const double lo = up ? weyl(static_cast<double>(occupied(*up))) : 0.0;
   return {lo, std::min(hi, lambda_max_)};
 }
-std::vector<std::int64_t> SurfaceGrid::members(int j, std::int64_t cell) const {
+std::vector<std::int64_t> TreeGrid::members(int j, std::int64_t cell) const {
   std::vector<std::int64_t> out;
   const auto& of = level(j).cellOf;
   for (std::size_t v = 0; v < of.size(); ++v) if (of[v] == cell) out.push_back(static_cast<std::int64_t>(v));
   return out;
 }
-std::int64_t SurfaceGrid::centre(int j, std::int64_t cell) const {
+std::int64_t TreeGrid::centre(int j, std::int64_t cell) const {
   const select::Level& L = level(j);
   if (cell < 0 || cell >= L.cells) throw std::invalid_argument("tile " + std::to_string(cell) + " is not one of the " + std::to_string(L.cells) + " codes of level " + std::to_string(j));
   std::lock_guard<std::mutex> lock(mutex_);
@@ -393,7 +521,7 @@ std::int64_t SurfaceGrid::centre(int j, std::int64_t cell) const {
   }
   return c[static_cast<std::size_t>(cell)];
 }
-void SurfaceGrid::incidence() const {
+void TreeGrid::incidence() const {
   std::lock_guard<std::mutex> lock(mutex_);
   if (!edge_ends_.empty() || fine_.d0.rows() == 0) return;
   const auto V = static_cast<std::size_t>(elements());
@@ -416,7 +544,7 @@ void SurfaceGrid::incidence() const {
 namespace {
 // the edges (faces) touching a grid cell, sorted unique, and for each how many of its ends (corners) lie in distinct grid cells and whether all lie in it
 template <class Ends>
-std::vector<std::int64_t> touching(const SurfaceGrid& g, int j, std::int64_t c, const std::vector<std::vector<std::int64_t>>& of_vertex, Ends ends, int want) {
+std::vector<std::int64_t> touching(const TreeGrid& g, int j, std::int64_t c, const std::vector<std::vector<std::int64_t>>& of_vertex, Ends ends, int want) {
   const auto& cellOf = g.cellsOf(j);
   const auto [a, b] = g.range(j, c);
   std::set<std::int64_t> seen;
@@ -431,27 +559,27 @@ std::vector<std::int64_t> touching(const SurfaceGrid& g, int j, std::int64_t c, 
   return out;
 }
 }  // namespace
-std::vector<std::int64_t> SurfaceGrid::insideEdges(int j, std::int64_t c) const {
+std::vector<std::int64_t> TreeGrid::insideEdges(int j, std::int64_t c) const {
   incidence();
   return touching(*this, j, c, vertex_edges_, [&](std::int64_t e) { const auto& p = edge_ends_[static_cast<std::size_t>(e)]; return std::vector<std::int64_t>{p[0], p[1]}; }, 1);
 }
-std::vector<std::int64_t> SurfaceGrid::crossingEdges(int j, std::int64_t c) const {
+std::vector<std::int64_t> TreeGrid::crossingEdges(int j, std::int64_t c) const {
   incidence();
   return touching(*this, j, c, vertex_edges_, [&](std::int64_t e) { const auto& p = edge_ends_[static_cast<std::size_t>(e)]; return std::vector<std::int64_t>{p[0], p[1]}; }, 2);
 }
-std::vector<std::int64_t> SurfaceGrid::insideFaces(int j, std::int64_t c) const {
+std::vector<std::int64_t> TreeGrid::insideFaces(int j, std::int64_t c) const {
   incidence();
   return touching(*this, j, c, vertex_faces_, [&](std::int64_t f) { const auto& q = face_corners_[static_cast<std::size_t>(f)]; return std::vector<std::int64_t>{q[0], q[1], q[2]}; }, 1);
 }
-std::vector<std::int64_t> SurfaceGrid::crossingFaces(int j, std::int64_t c) const {
+std::vector<std::int64_t> TreeGrid::crossingFaces(int j, std::int64_t c) const {
   incidence();
   return touching(*this, j, c, vertex_faces_, [&](std::int64_t f) { const auto& q = face_corners_[static_cast<std::size_t>(f)]; return std::vector<std::int64_t>{q[0], q[1], q[2]}; }, 2);
 }
-std::vector<std::int64_t> SurfaceGrid::junctionFaces(int j, std::int64_t c) const {
+std::vector<std::int64_t> TreeGrid::junctionFaces(int j, std::int64_t c) const {
   incidence();
   return touching(*this, j, c, vertex_faces_, [&](std::int64_t f) { const auto& q = face_corners_[static_cast<std::size_t>(f)]; return std::vector<std::int64_t>{q[0], q[1], q[2]}; }, 3);
 }
-Order SurfaceGrid::edgeOrder(int j) const {
+Order TreeGrid::edgeOrder(int j) const {
   incidence();
   const auto& cellOf = cellsOf(j);
   const std::size_t E = edge_ends_.size();
@@ -469,7 +597,7 @@ Order SurfaceGrid::edgeOrder(int j) const {
   for (std::size_t k = 0; k < E; ++k) o.rank[static_cast<std::size_t>(o.order[k])] = static_cast<std::int64_t>(k);
   return o;
 }
-std::vector<std::pair<std::int64_t, std::int64_t>> SurfaceGrid::pieces() const {
+std::vector<std::pair<std::int64_t, std::int64_t>> TreeGrid::pieces() const {
   std::vector<std::pair<std::int64_t, std::int64_t>> out;
   for (std::int64_t c = 0; c < cells(0); ++c) {
     const auto [a, b] = range(0, c);
@@ -477,15 +605,15 @@ std::vector<std::pair<std::int64_t, std::int64_t>> SurfaceGrid::pieces() const {
   }
   return out;
 }
-std::string SurfaceGrid::storedTree() const {
+std::string TreeGrid::storedTree() const {
   std::lock_guard<std::mutex> lock(mutex_);
   return stored_tree_;
 }
-void SurfaceGrid::noteStoredTree(std::string id) const {
+void TreeGrid::noteStoredTree(std::string id) const {
   std::lock_guard<std::mutex> lock(mutex_);
   stored_tree_ = std::move(id);
 }
-std::map<std::string, double> SurfaceGrid::timings() const {
+std::map<std::string, double> TreeGrid::timings() const {
   std::lock_guard<std::mutex> lock(mutex_);
   return timings_;
 }

@@ -81,32 +81,37 @@ std::optional<Found> find_tree(const cl::Manifold& m) {
   return f;
 }
 // refused when the grid's tree or order is not the stored one
-void check_tree(const grid::SurfaceGrid& g, const Found& f, const std::string& why) {
+void check_tree(const grid::TreeGrid& g, const Found& f, const std::string& why) {
   if (g.tree().codes != f.codes) throw std::invalid_argument("the grid tree of '" + g.name() + "' " + why + " differs from the stored one (" + f.id + "): its cell numbers would change; refused");
   for (std::int64_t k = 0; k < g.order().count; ++k)
     if (k >= static_cast<std::int64_t>(f.order.size()) || g.order().at(k) != f.order[static_cast<std::size_t>(k)])
       throw std::invalid_argument("the grid order of '" + g.name() + "' " + why + " differs from the stored one (" + f.id + ") at position " + std::to_string(k) + "; refused");
 }
 
-// a surface's positions and faces, read through the pipelines' face (`read manifold`); the stored tree used and checked when there is one
-std::shared_ptr<const grid::SurfaceGrid> surface_grid(const cl::Manifold& m) {
+// a surface's (or a graph manifold's) positions and faces (edges), read through the pipelines' face (`read manifold`); the stored tree used and checked
+std::shared_ptr<const grid::TreeGrid> tree_grid(const cl::Manifold& m, bool graph) {
   const auto r = nxr::pipelines::face::read_manifold(request_for(m, m.name()));
-  const io::task::CommandArray *pos = nullptr, *faces = nullptr;
+  const io::task::CommandArray *pos = nullptr, *cells = nullptr;
   for (const auto& a : r.arrays) {
     if (a.name == "positions") pos = &a;
-    if (a.name == "cells_2") faces = &a;
+    if (a.name == (graph ? "cells_1" : "cells_2")) cells = &a;
   }
-  if (!pos || !faces) throw std::invalid_argument("'" + m.name() + "' has no positions and faces to grid");
+  if (!pos || (!cells && !graph)) throw std::invalid_argument("'" + m.name() + "' has no positions and " + (graph ? "edges" : "faces") + " to grid");
   const auto P = values_of<double>(*pos, "positions");
-  const auto F = values_of<std::int32_t>(*faces, "faces");
+  const auto C = cells ? values_of<std::int32_t>(*cells, graph ? "edges" : "faces") : std::vector<std::int32_t>{};
+  auto made = [&](const std::optional<grid::Tree>& t) -> std::shared_ptr<const grid::TreeGrid> {
+    if (graph) return std::make_shared<const grid::GraphGrid>(P, C, m.name(), t);
+    return std::make_shared<const grid::SurfaceGrid>(P, C, m.name(), t);
+  };
   const auto found = find_tree(m);
-  if (!found) return std::make_shared<const grid::SurfaceGrid>(P, F, m.name());
-  std::shared_ptr<const grid::SurfaceGrid> g;
-  if (found->record.value("version", 0) == grid::kTreeVersion) {   // the same method: recomputed, and it must be the stored one
-    g = std::make_shared<const grid::SurfaceGrid>(P, F, m.name());
+  if (!found) return made(std::nullopt);
+  std::shared_ptr<const grid::TreeGrid> g;
+  const std::string method = graph ? grid::kGraphTreeMethod : grid::kTreeMethod;
+  if (found->record.value("version", 0) == grid::kTreeVersion && found->record.value("method", method) == method) {   // the same method: recomputed, it must be the stored one
+    g = made(std::nullopt);
     check_tree(*g, *found, "recomputed (method version " + std::to_string(grid::kTreeVersion) + ")");
-  } else {                                                         // another version: the stored tree is the one the stored cells refer to
-    g = std::make_shared<const grid::SurfaceGrid>(P, F, m.name(), grid::Tree{found->codes, found->record.value("depth", 0), found->record.value("slots", std::int64_t(2))});
+  } else {                                                         // another method or version: the stored tree is the one the stored grid cells refer to
+    g = made(grid::Tree{found->codes, found->record.value("depth", 0), found->record.value("slots", std::int64_t(2))});
     check_tree(*g, *found, "read from its stored codes");
   }
   g->noteStoredTree(found->id);
@@ -133,7 +138,7 @@ grid::Grid make(const std::shared_ptr<cl::Manifold>& m, const std::optional<Thro
                                                              unit.is_string() ? unit.get<std::string>() : std::string(), m->name()),
                       nullptr};
   }
-  if (kind == "surface") return grid::Grid{surface_grid(*m), nullptr};
+  if (kind == "surface" || kind == "graph") return grid::Grid{tree_grid(*m, kind == "graph"), nullptr};
   if (kind == "points") {
     if (n.is_number_integer() && n.get<std::int64_t>() == 1) return grid::Grid{std::make_shared<const grid::PointGrid>(m->name()), nullptr};
     if (!through || !through->surface)
@@ -151,16 +156,18 @@ std::string tree_name(const std::string& surface) { return surface + " grid tree
 std::string order_name(const std::string& surface) { return surface + " grid order"; }
 
 std::string store_tree(const std::shared_ptr<cl::Manifold>& m) {
-  const auto g = std::dynamic_pointer_cast<const grid::SurfaceGrid>(grid_of(m).factor);
-  if (!g) throw std::invalid_argument("'" + (m ? m->name() : std::string()) + "' is not a surface: only a surface's tree is stored (a line is its own order)");
+  const auto g = std::dynamic_pointer_cast<const grid::TreeGrid>(grid_of(m).factor);
+  if (!g) throw std::invalid_argument("'" + (m ? m->name() : std::string()) + "' has no tree: only a surface's or a graph manifold's tree is stored (a line is its own order)");
   if (const auto id = g->storedTree(); !id.empty()) return id;
   const auto t = g->tree();
   Json pieces = Json::array();
   for (const auto& [a, n] : g->pieces()) pieces.push_back(Json::array({a, n}));
   Json occupied = Json::array();   // each tree level's grid cells holding a vertex: the structure is read from these rows, with no array
   for (int j = 0; j <= t.depth; ++j) occupied.push_back(g->occupied(j));
-  const Json record{{"method", grid::kTreeMethod}, {"version", grid::kTreeVersion}, {"depth", t.depth}, {"slots", t.slots}, {"pieces", pieces}, {"occupied", occupied},
-                    {"order", order_name(m->name())}};
+  const bool graph = std::dynamic_pointer_cast<const grid::GraphGrid>(g) != nullptr;
+  Json record{{"method", graph ? grid::kGraphTreeMethod : grid::kTreeMethod}, {"version", grid::kTreeVersion}, {"depth", t.depth}, {"slots", t.slots}, {"pieces", pieces},
+              {"occupied", occupied}, {"order", order_name(m->name())}};
+  if (graph) record["lambda_max"] = g->lambdaMax();   // Gershgorin's bound needs the edges: kept with the tree, so the structure is read from the rows
   const std::string folder = m->holder()->dataset_instance()->folder().string();
   auto bytes_of = [](const auto& v) {
     std::vector<std::uint8_t> b(v.size() * sizeof(std::int32_t));
@@ -229,7 +236,8 @@ Json structure_of(const std::shared_ptr<cl::Manifold>& m, const grid::GridMode& 
     for (const int k : line->levels(mode)) levels.push_back(level_json(k, line->cells(k), std::ldexp(1.0, k), line->frequency(k)));
     return Json{{"kind", kind}, {"levels", levels}, {"measure", line->duration()}, {"lambda_max", line->lambdaMax()}, {"source", "rows"}};
   }
-  if (kind != "surface") throw std::invalid_argument("'" + m->name() + "' (" + kind + "): a structure from the rows for a line, a surface or their products");
+  if (kind != "surface" && kind != "graph") throw std::invalid_argument("'" + m->name() + "' (" + kind + "): a structure from the rows for a line, a surface, a graph manifold or their products");
+  const bool graph = kind == "graph";
   const double n = static_cast<double>(m->property("n_vertices").get<std::int64_t>());
   Json measure = m->property("measure"), record;
   try {
@@ -239,9 +247,9 @@ Json structure_of(const std::shared_ptr<cl::Manifold>& m, const grid::GridMode& 
     }
   } catch (const io::Error&) {}
   std::vector<std::string> computed;
-  std::shared_ptr<const grid::SurfaceGrid> g;   // only when the rows lack something: the arrays are read then, and `source` says so
-  auto full = [&] { if (!g) g = std::dynamic_pointer_cast<const grid::SurfaceGrid>(grid_of(m).factor); return g; };
-  if (!measure.is_number()) { measure = full()->area(); computed.push_back("the measure from the positions (the row has no extent)"); }
+  std::shared_ptr<const grid::TreeGrid> g;   // only when the rows lack something: the arrays are read then, and `source` says so
+  auto full = [&] { if (!g) g = std::dynamic_pointer_cast<const grid::TreeGrid>(grid_of(m).factor); return g; };
+  if (!measure.is_number()) { measure = full()->totalMeasure(); computed.push_back("the measure from the positions (the row has no extent)"); }
   std::vector<std::int64_t> occupied;
   int depth = 0;
   if (record.is_object() && record.contains("occupied")) {
@@ -253,12 +261,18 @@ Json structure_of(const std::shared_ptr<cl::Manifold>& m, const grid::GridMode& 
     computed.push_back("the tree from the geometry (no stored tree)");
   }
   occupied.push_back(static_cast<std::int64_t>(n));   // the vertex level
-  const double A = measure.get<double>(), top = 4 * M_PI * n / A;
+  const double A = measure.get<double>();
+  auto weyl = [&](double count) { return graph ? std::pow(M_PI * count / A, 2) : 4 * M_PI * count / A; };   // one dimension, or two
+  double top = weyl(n);
+  if (graph) {   // Gershgorin's bound, kept with the stored tree (it needs the edges)
+    if (record.is_object() && record.contains("lambda_max")) top = record["lambda_max"].get<double>();
+    else { top = full()->lambdaMax(); computed.push_back("lambda_max from the edges (Gershgorin; no stored tree)"); }
+  }
   std::vector<double> sizes;
   for (const auto o : occupied) sizes.push_back(n / static_cast<double>(o));
   Json levels = Json::array();
   for (const int j : mode_levels(depth, sizes, mode))
-    levels.push_back(level_json(j, occupied[static_cast<std::size_t>(j)], sizes[static_cast<std::size_t>(j)], std::min(4 * M_PI * static_cast<double>(occupied[static_cast<std::size_t>(j)]) / A, top)));
+    levels.push_back(level_json(j, occupied[static_cast<std::size_t>(j)], sizes[static_cast<std::size_t>(j)], std::min(weyl(static_cast<double>(occupied[static_cast<std::size_t>(j)])), top)));
   std::string source = "rows";
   if (!computed.empty()) { source = "computed: "; for (std::size_t i = 0; i < computed.size(); ++i) source += (i ? "; " : "") + computed[i]; }
   return Json{{"kind", kind}, {"levels", levels}, {"measure", A}, {"lambda_max", top}, {"source", source}};
