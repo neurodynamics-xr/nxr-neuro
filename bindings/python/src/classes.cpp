@@ -51,7 +51,7 @@ nb::object py(const cl::Related& r) {
 
 // THE ARRAYS ACROSS THE BOUNDARY, without a copy: a NumPy array becomes a memory source over its own buffer (its dtype kept; the source holds a reference to
 // the array), and a memory source comes back as a read-only NumPy view of the same buffer (kept alive by the object). A store source is read whole into a new array.
-using AnyArray = nb::ndarray<nb::numpy, nb::c_contig>;
+using AnyArray = nb::ndarray<nb::numpy, nb::ro, nb::c_contig>;   // read-only arrays too: a made object never writes the buffer it holds
 
 std::string dtype_text(nb::dlpack::dtype d) {
   const auto code = static_cast<nb::dlpack::dtype_code>(d.code);

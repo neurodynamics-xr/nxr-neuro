@@ -297,6 +297,8 @@ def test_made_manifolds_filterbank(demo, tmp_path):
     single = np.ascontiguousarray(P, dtype=np.float32)   # float32 stays float32, held without a copy
     held = nn.Manifold.surface(single, faces).array("positions")
     assert held.dtype == np.float32 and np.shares_memory(held, single) and not held.flags.writeable
+    again = nn.Manifold.surface(held, faces)   # a read-only view is held as it is, again without a copy
+    assert np.shares_memory(again.array("positions"), single)
     positions = np.ascontiguousarray(helmet.array("positions"))   # the stored helmet's precision, for an equal tree
     surface = nn.Manifold.surface(positions, faces, name="made helmet")
     joint = nn.product(surface, line)
