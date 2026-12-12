@@ -1797,7 +1797,8 @@ std::shared_ptr<Instance> Subject::made_from(const Json& d, std::map<std::string
   } else {
     throw Error(code::invalid_argument, "made_from: no made " + cls);
   }
-  for (const auto& [name, meta] : d.value("arrays", Json::object()).items())
+  const Json described_arrays = d.value("arrays", Json::object());   // named: items() views it, and a temporary would die before the loop (C++17)
+  for (const auto& [name, meta] : described_arrays.items())
     if (!arrays.count(name)) throw Error(code::not_found, "made_from: " + cls + " " + d.value("id", std::string()) + " has its array `" + name + "` missing");
   out->sources_ = std::move(arrays);
   out->stored_ = false;
@@ -1823,7 +1824,8 @@ bool Subject::remote() const { return impl_->remote; }
 void Subject::give(const Json& d) const {
   if (!impl_->remote) throw Error(code::invalid_argument, "give: " + name() + " reads its own database; descriptions are given to a remote subject");
   const std::string id = d.at("id").get<std::string>();
-  for (const auto& [key, row] : d.value("rows", Json::object()).items()) impl_->rows[key] = row;
+  const Json rows = d.value("rows", Json::object());   // named: items() views it, and a temporary would die before the loop (C++17)
+  for (const auto& [key, row] : rows.items()) impl_->rows[key] = row;
   impl_->described[id] = d;
 }
 
