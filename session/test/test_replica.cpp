@@ -310,6 +310,42 @@ int main() {
   link->pump();
   CHECK(reply && reply->structured["kind"] == "refused");
 
+  // ── a FOLLOWER's made objects (the Stage's own surface, a layer's field on it): proposed with their properties and arrays, sent once under their id; the
+  // sequencer adopts them under the proposer's id, the echo applies everywhere; the sequencer then stores the follower's manifold ──
+  {
+    const auto page_surface = cl::Manifold::surface(cl::memory_source(std::vector<double>{0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 2}, {4, 3}),
+                                                    cl::memory_source(std::vector<std::int32_t>{0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3}, {4, 3}), "page surface");
+    const auto page_field = cl::Field::made(page_surface, cl::memory_source(std::vector<float>{4, 3, 2, 1}, {4}), "page layer");
+    stage.put_made(page_surface);
+    stage.put_made(page_field);
+    const Operation shown = stage.run("add_display_layer", {{"shows", {{"kind", "field"}, {"object", page_field->id()}}}});
+    CHECK(shown.result == "proposed" && shown.arrays == std::vector<std::string>({page_surface->id(), page_field->id()}));
+    link->pump(); link3.pump(); link4.pump(); link->pump();
+    const auto at_kernel = std::dynamic_pointer_cast<cl::Field>(kernel.object(page_field->id()));
+    CHECK(at_kernel && at_kernel != page_field && !at_kernel->stored() && at_kernel->array("values")->read() == page_field->array("values")->read());
+    CHECK(kernel.log().back().name == "add_display_layer" && kernel.log().back().applied());
+    for (Session* copy : {&third, &far}) {   // the other copies: made from what the sequencer relayed, under the same ids
+      const auto f = std::dynamic_pointer_cast<cl::Field>(copy->object(page_field->id()));
+      CHECK(f && f->array("values")->read() == page_field->array("values")->read() && copy->object(page_surface->id()));
+    }
+    CHECK(stage.object(page_field->id()) == page_field);   // the proposer keeps its own
+    // the follower's surface is in play on the sequencer: an address on it, proposed by the follower
+    CHECK(stage.run("set_address", {{"manifold", page_surface->id()}, {"vertex", 2}}).result == "proposed");
+    link->pump(); link3.pump(); link4.pump();
+    CHECK(kernel.log().back().applied() && kernel.state().address && kernel.state().address->manifold == page_surface->id());
+    // the sequencer stores it (into the open subject): written once under the follower's id, adopted by every copy
+    CHECK(kernel.run("store", {{"id", page_surface->id()}, {"name", "page surface"}}).applied());
+    link->pump(); link3.pump(); link4.pump();
+    const auto written = cl::Dataset::open(ds)->subject("S1")->manifold(page_surface->id());
+    CHECK(written && written->name() == "page_surface" && written->array("positions")->read() == page_surface->array("positions")->read());
+    CHECK(stage.object(page_surface->id())->stored() && third.object(page_surface->id())->stored() && far.object(page_surface->id())->stored());
+    CHECK(shared(stage) == shared(kernel) && shared(third) == shared(kernel) && shared(far) == shared(kernel));
+    CHECK(follows.diverged().empty() && joins.diverged().empty() && remote.diverged().empty() && orders.refusals().empty() && follows.refusals().empty());
+    if (!follows.diverged().empty()) std::printf("  diverged: %s\n", follows.diverged().c_str());
+    if (!remote.diverged().empty()) std::printf("  far diverged: %s\n", remote.diverged().c_str());
+    if (!joins.diverged().empty()) std::printf("  third diverged: %s\n", joins.diverged().c_str());
+  }
+
   // ── the sequencer reads what a copy made and holds (a result an executor computed there): asked of the copies that joined, answered by the holder ──
   const auto result_line = cl::Manifold::line(6, 1.0, "", 0, "result cells");
   const auto result = cl::Field::made(result_line, cl::memory_source(std::vector<float>{1.5f, -2, 3, 0.25f, 7, -1}, {6}), "a result");

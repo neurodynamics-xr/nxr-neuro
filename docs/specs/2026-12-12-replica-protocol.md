@@ -28,7 +28,7 @@ message carries `kind`, `id` (a UUIDv7 made by its sender) and `copy` (the sende
 | `array` | either way | `object` (the id), `name`, `dtype`, `shape`; a reply's `reply_to`; a region reply's `space_level`, `time_level`, `cells`, `counts`; a read's `start`, `stop` | one: the bytes |
 | `read` | follower → sequencer; sequencer → the copies that joined (what a copy made and holds) | `object`, `name`, optional `start`, `stop` (a region per axis) | none |
 | `region` | follower → sequencer | `object` (a field), `name` (default `values`), `space_level`, `time_level`, `cells` ([space cell, time cell] each) | none |
-| `made` | sequencer → a copy | `object` (the id), `description` (the made object's properties, `Subject::describe`), `arrays` (their names, in buffer order); a reply's `reply_to` | one an array |
+| `made` | sequencer → a copy; follower → sequencer (its made objects, before the proposal naming them) | `object` (the id), `description` (the made object's properties, `Subject::describe`), `arrays` (their names, in buffer order); a reply's `reply_to` | one an array |
 | `hello` | follower → sequencer | `protocol` (1), `sequence` (the last number this copy applied; 0: none), `datasets` (false: this copy reads no dataset) | none |
 | `state` | sequencer → the copy that said hello | `reply_to`, `sequence` (the sequencer's last), `operations` (every operation numbered after the copy's last, in order), `state` (`$defs.session_state`) | none |
 | `refused` | to the sender only | `reply_to`, `reason` | none |
@@ -103,6 +103,11 @@ that arrives before the replica is attached waits. Messages are delivered whole 
   `made` message for each, once a copy, before the echo: its description (`Subject::describe`: class, id, row, a manifold's own properties, its made
   relations by id, its arrays' dtype and shape) and one buffer an array. The follower makes the same object from them (`Subject::made_from`: same id,
   properties and values), puts it, and applies the echoed `store` as an ADOPTION (it never writes). A copy that joins later asks with `read`, name `made`.
+- **A follower's made objects** (the Stage's own manifold, a layer's made field, a made product or selection with arrays) travel when an operation it
+  proposes names them: its session lists them in `operation.arrays` (needs first, as a store does) and its replica sends a `made` message for each,
+  once a link, BEFORE the proposal. The sequencer makes the object from it (`Subject::made_from`, the proposer's id), puts it (`put_made`) and keeps it;
+  the echo then relays it to every other copy as for a store (`made`, once a copy, before the echo), and each puts it. The proposer keeps its own object.
+  A later `store` of it by the sequencer writes it under that id; every copy adopts it.
 - **A follower that reads no dataset** (the standalone Studio's worker, a remote browser) says so in its `hello` (`datasets: false`). Its sequencer then
   puts in every echo and `state` the ROWS of what comes into play: `subjects` (each subject open, with its dataset's row and folder) and `objects` (every
   stored object the operation names, or the state and the operations missed name, and what it relates to, first; each described once a link). The copy
