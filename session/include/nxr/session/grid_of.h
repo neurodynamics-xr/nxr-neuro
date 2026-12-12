@@ -17,6 +17,7 @@
 
 #include "nxr/grid/grid.h"
 #include "nxr/io/classes/classes.h"
+#include "nxr/spectral/manifold_filterbank.h"
 
 namespace nxr::session {
 
@@ -45,6 +46,13 @@ std::string store_tree(const std::shared_ptr<io::classes::Manifold>& surface);
 io::Json structure_of(const std::shared_ptr<io::classes::Manifold>& manifold, const grid::GridMode& mode = {});
 std::string tree_name(const std::string& surface);
 std::string order_name(const std::string& surface);
+
+/** THE FILTERBANK OF A STORED MANIFOLD (nxr/spectral/manifold_filterbank.h), designed from its grid's structure (structure_of: the rows alone, no array
+ *  read when the rows hold the measure and the stored tree): a line's frequency domain [0, Nyquist], a surface's eigenvalue domain [0, 4 pi n / measure]
+ *  (Weyl), a graph manifold's [0, Gershgorin's bound]; one band per grid level of the mode; a product's, the product of its factors' banks. Each
+ *  factor's domain carries the structure's `source` (what was computed when the rows lacked it). */
+spectral::manifoldfilterbank::Filterbank filterbank_of(const std::shared_ptr<io::classes::Manifold>& manifold, const grid::GridMode& mode = {},
+                                                       const spectral::manifoldfilterbank::Options& options = {});
 
 /** the grid of a stored manifold, every mode's levels and its order (cached by id while the instance is held: asking again gives the same grid objects) */
 grid::Grid grid_of(const std::shared_ptr<io::classes::Manifold>& manifold, const std::optional<Through>& through = std::nullopt);
