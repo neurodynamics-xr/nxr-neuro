@@ -10,6 +10,7 @@
 #include <nanobind/stl/vector.h>
 
 #include "handle.h"
+#include "nxr/session/replica.h"
 #include "nxr/session/session.h"
 
 namespace nb = nanobind;
@@ -35,6 +36,29 @@ ss::Operation operation_of(const std::string& text) {
   op.note = j.value("note", std::string());
   op.gesture = j.value("gesture", std::string());
   return op;
+}
+
+// a message across: its structured part as JSON text, its buffers as bytes
+nb::list buffers_of(const ss::Message& m) {
+  nb::list out;
+  for (const auto& b : m.buffers) out.append(nb::bytes(reinterpret_cast<const char*>(b.data()), b.size()));
+  return out;
+}
+ss::Message message_of(const std::string& structured, const nb::list& buffers) {
+  ss::Message m;
+  m.structured = Json::parse(structured);
+  for (nb::handle h : buffers) {
+    const auto b = nb::cast<nb::bytes>(h);
+    const auto* p = static_cast<const std::uint8_t*>(b.data());
+    m.buffers.emplace_back(p, p + b.size());
+  }
+  return m;
+}
+std::function<void(const ss::Message&)> callback_of(nb::callable f) {
+  return [f](const ss::Message& m) {
+    nb::gil_scoped_acquire gil;
+    f(m.structured.dump(), buffers_of(m));
+  };
 }
 
 }  // namespace
@@ -89,6 +113,37 @@ void bind_session(nb::module_& m) {
         return nb::cpp_function([unsubscribe] { unsubscribe(); });
       }, "callback"_a)
       .def("be_sequencer", [](ss::Session& s, HandlePtr h) { s.be_sequencer(h && h->handle ? h->handle.get() : nullptr); }, "handle"_a = nb::none(), nb::keep_alive<1, 2>());
+
+  // THE REPLICA PROTOCOL (nxr/session/replica.h): a transport is the host's send and the messages it hands in; the replica keeps a session copy identical
+  nb::class_<ss::Transport>(m, "_Transport")
+      .def("send", [](ss::Transport& t, const std::string& structured, const nb::list& buffers) { t.send(message_of(structured, buffers)); }, "structured"_a, "buffers"_a)
+      .def("receive", [](ss::Transport& t, const std::string& structured, const nb::list& buffers) { t.receive(message_of(structured, buffers)); }, "structured"_a, "buffers"_a)
+      .def("closed", &ss::Transport::closed)
+      .def_prop_ro("open", &ss::Transport::open);
+  nb::class_<ss::CallbackTransport, ss::Transport>(m, "_CallbackTransport")
+      .def("__init__", [](ss::CallbackTransport* t, nb::callable send) { new (t) ss::CallbackTransport(callback_of(std::move(send))); }, "send"_a);
+  nb::class_<ss::Loopback>(m, "_Loopback")
+      .def(nb::init<>())
+      .def_ro("a", &ss::Loopback::a)
+      .def_ro("b", &ss::Loopback::b)
+      .def("pump", &ss::Loopback::pump)
+      .def("close", &ss::Loopback::close);
+  nb::class_<ss::Replica>(m, "_Replica")
+      .def("__init__", [](ss::Replica* r, ss::Session& s, const std::string& role) {
+        if (role != "sequencer" && role != "follower") throw std::invalid_argument("a replica is a sequencer or a follower, not '" + role + "'");
+        new (r) ss::Replica(s, role == "sequencer" ? ss::Replica::Role::sequencer : ss::Replica::Role::follower);
+      }, "session"_a, "role"_a, nb::keep_alive<1, 2>())
+      .def("connect", &ss::Replica::connect, "transport"_a, nb::keep_alive<1, 2>())
+      .def("read", [](ss::Replica& r, const std::string& object, const std::string& name, std::vector<std::int64_t> start, std::vector<std::int64_t> stop, nb::callable done) {
+        r.read(object, name, std::move(start), std::move(stop), callback_of(std::move(done)));
+      }, "object"_a, "name"_a, "start"_a, "stop"_a, "done"_a)
+      .def("read_cells", [](ss::Replica& r, const std::string& field, int space_level, int time_level, const std::vector<std::pair<std::int64_t, std::int64_t>>& cells,
+                            nb::callable done, const std::string& name) { r.read_cells(field, space_level, time_level, cells, callback_of(std::move(done)), name); },
+           "field"_a, "space_level"_a, "time_level"_a, "cells"_a, "done"_a, "name"_a = "values")
+      .def_prop_ro("role", [](const ss::Replica& r) { return std::string(r.role() == ss::Replica::Role::sequencer ? "sequencer" : "follower"); })
+      .def_prop_ro("connected", &ss::Replica::connected)
+      .def_prop_ro("diverged", &ss::Replica::diverged)
+      .def_prop_ro("refusals", [](const ss::Replica& r) { return Json(r.refusals()).dump(); });
 }
 
 }  // namespace nxrpy

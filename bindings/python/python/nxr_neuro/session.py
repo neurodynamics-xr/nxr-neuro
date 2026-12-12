@@ -25,6 +25,16 @@ schema's $defs.look and $defs.<kind>_look). The operations of one gesture (a sli
     d = s.add_display_layer("field", object=flow)["arguments"]["id"]   # slots by the field's type (complex: |v| as colour, v as arrows)
     for k, mm in enumerate((4, 5, 6)): s.set_look(d, {"mm": mm}, form="v", gesture="drag-1")   # one undo step
     s.set_look(d, {"cmap": "cividis"}, form="abs")               # a built-in colormap of the atlas, by name
+
+THE REPLICA PROTOCOL (session/include/nxr/session/replica.h; docs/specs/2026-12-12-replica-protocol.md): copies kept identical by messages over a
+transport. The kernel's copy orders (a sequencer); another copy (a browser's Stage, a worker) follows: its operations are proposed, numbered and echoed by the
+sequencer, and applied by every copy. A transport is the host's `send(structured, buffers)` and the messages it hands in (`receive`, `closed`).
+
+    kernel, stage = Session(), Session()
+    link = Loopback()                                            # in-process, for tests; a widget's comm is a Transport
+    Replica(kernel, "sequencer").connect(link.a)
+    Replica(stage, "follower").connect(link.b); link.pump()
+    t = Transport(lambda structured, buffers: comm.send(structured, buffers))   # comm.on_msg: t.receive(msg["content"]["data"], msg["buffers"])
 """
 
 from __future__ import annotations
@@ -35,7 +45,7 @@ import numpy as np
 
 from . import _core
 
-__all__ = ["Session"]
+__all__ = ["Session", "Replica", "Transport", "Loopback"]
 
 
 def _id(x):
@@ -72,7 +82,7 @@ class Session:
         for op in self.resolve(self.propose(name, gesture=gesture, **arguments)):
             done = self.apply(op)
             first = first or done
-            if done["result"] != "applied":
+            if done["result"] not in ("applied", "proposed"):
                 return done
         return first
 
@@ -257,3 +267,60 @@ class Session:
 
     def redo(self) -> dict:
         return self.do("redo")
+
+
+class Transport:
+    """A message transport for a Replica: `send(structured: dict, buffers: list[bytes])` is the host's (a widget's comm, a pipe); the host calls `receive`
+    for each message that arrives and `closed()` when the link goes down."""
+
+    def __init__(self, send):
+        self._t = _core._CallbackTransport(lambda text, buffers: send(json.loads(text), buffers))
+
+    def receive(self, structured, buffers=()) -> None:
+        self._t.receive(structured if isinstance(structured, str) else json.dumps(structured), [bytes(b) for b in buffers])
+
+    def closed(self) -> None:
+        self._t.closed()
+
+    open = property(lambda self: self._t.open)
+
+
+class Loopback:
+    """Two copies in one process (tests): ends `a` and `b`; `pump()` delivers what was sent, in order; `close()` takes the link down."""
+
+    def __init__(self):
+        self._l = _core._Loopback()
+        self.a, self.b = self._l.a, self._l.b
+
+    def pump(self) -> int:
+        return self._l.pump()
+
+    def close(self) -> None:
+        self._l.close()
+
+
+class Replica:
+    """`session` kept identical with the other copies: role "sequencer" (orders the operations, echoes them; the kernel) or "follower" (its operations are
+    proposed and applied when echoed; a follower's method returns the operation with result "proposed"). `diverged` is empty while the copies agree."""
+
+    def __init__(self, session: Session, role: str = "follower"):
+        self.session = session
+        self._r = _core._Replica(session._s, role)
+
+    def connect(self, transport) -> None:
+        self._r.connect(getattr(transport, "_t", transport))
+
+    def read(self, object, name: str, done, start=(), stop=()) -> None:
+        """an array of an object (a region [start, stop)), read by the sequencer: `done(structured, buffers)`"""
+        self._r.read(_id(object), name, [int(v) for v in start], [int(v) for v in stop], lambda text, buffers: done(json.loads(text), buffers))
+
+    def read_cells(self, field, space_level: int, time_level: int, cells, done, name: str = "values") -> None:
+        """a field's values at joint grid cells [(space cell, time cell)], read by the sequencer: `done(structured, buffers)`, the elements of each cell in
+        the grid's order (structured["counts"] a cell), or a refusal"""
+        self._r.read_cells(_id(field), int(space_level), int(time_level), [(int(s), int(t)) for s, t in cells],
+                           lambda text, buffers: done(json.loads(text), buffers), name)
+
+    role = property(lambda self: self._r.role)
+    connected = property(lambda self: self._r.connected)
+    diverged = property(lambda self: self._r.diverged)
+    refusals = property(lambda self: json.loads(self._r.refusals))
