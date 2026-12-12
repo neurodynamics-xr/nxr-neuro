@@ -62,12 +62,21 @@ std::map<int, std::unique_ptr<task::Handle>>& handles() {
   return h;
 }
 int next_handle = 1;
+
+}  // namespace
+
+namespace nxr_wasm {
+// a handle by its number (0: none), for the commands here and the session's sequencer (src/core.cpp)
 task::Handle* handle_of(int id) {
   if (id == 0) return nullptr;
   const auto it = handles().find(id);
   if (it == handles().end()) throw task::Refused("the handle is closed: open it again", true);
   return it->second.get();
 }
+}  // namespace nxr_wasm
+
+namespace {
+using nxr_wasm::handle_of;
 
 task::Progress progress_of(const val& callback) {
   if (callback.isUndefined() || callback.isNull()) return {};

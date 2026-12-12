@@ -1,0 +1,236 @@
+// The core's objects and session (core.mjs): the same classes, operations and names as the Python face. The session's JSON (state, operations, display layers,
+// grid mode) is typed by session_types.d.ts, GENERATED from the type schema (tools/session_types.mjs).
+import type { DisplayLayer, GridMode, SessionOperation, SessionState } from './session_types';
+
+export type { DisplayLayer, GridMode, SessionOperation, SessionState };
+
+export type Dtype = 'float32' | 'float64' | 'int8' | 'int16' | 'int32' | 'int64' | 'uint8' | 'uint16' | 'uint32' | 'uint64' | 'bool' | 'complex64' | 'complex128';
+type Typed = Float32Array | Float64Array | Int8Array | Int16Array | Int32Array | BigInt64Array | Uint8Array | Uint16Array | Uint32Array | BigUint64Array;
+/** an array handed back: a made object's a view of its memory in the module's heap (copied false), a stored one's read (copied true); complex as interleaved parts */
+export type NxrArray<T extends Typed = Typed> = T & { readonly shape: number[]; readonly dtype: Dtype; readonly copied?: boolean };
+/** memory of the module's heap (nxr.alloc): held by the object it is given to, without a copy */
+export type HeapArray<T extends Typed = Typed> = NxrArray<T> & { readonly heap: unknown; view(): HeapArray<T> };
+/** bytes elsewhere (a GPU buffer), read by region: C order, little-endian */
+export interface ExternalArray { dtype: Dtype; shape: number[]; read(start: number[], stop: number[]): Uint8Array }
+/** what an array argument may be */
+export type ArrayIn = Typed | { data: Typed; shape?: number[]; dtype?: Dtype } | HeapArray | ExternalArray;
+
+export declare class Instance {
+  readonly id: string;
+  readonly name: string;
+  readonly class_name: string;
+  /** stored in its subject (false for one made and not stored yet) */
+  readonly stored: boolean;
+  readonly row: Record<string, unknown>;
+  properties(): Record<string, unknown>;
+  relations(): Record<string, unknown>;
+  /** the generated properties and relations (the schema's columns and foreign keys) */
+  readonly [property: string]: unknown;
+}
+export declare class Node extends Instance {
+  array_names(): string[];
+  array(name: string, start?: number | number[], stop?: number | number[]): NxrArray;
+  array_source(name: string): { shape: number[]; dtype: Dtype; in_memory: boolean };
+}
+export declare class Dataset extends Instance {
+  readonly folder: string;
+  subjects(): Subject[];
+  subject(name_or_id: string): Subject;
+}
+export declare class Subject extends Instance {
+  manifold(name_or_id: string): Manifold;
+  field(name_or_id: string): Field;
+  selection(name_or_id: string): Selection;
+  operator(name_or_id: string): Operator;
+  manifolds(): Manifold[];
+  fields(): Field[];
+  selections(): Selection[];
+  operators(): Operator[];
+  measurements(selection: Selection, measure: string, field?: Field | null): Measurements;
+}
+export interface MadeBy<T> { operation: string; of: T[]; levels?: (number | null)[] }
+export declare class Manifold extends Node {
+  static line(count: number, spacing: number, unit?: string, origin?: number, name?: string, dimension?: string): Manifold;
+  static surface(positions: ArrayIn, faces: ArrayIn, name?: string): Manifold;
+  static points(positions: ArrayIn, name?: string): Manifold;
+  readonly made_by: MadeBy<Manifold> | null;
+  cells(rank: number): number | null;
+  eigenmodes(): Eigenmodes;
+  grid(through?: [Manifold, ArrayLike<number>] | null): FactorGrid | ProductGrid;
+  grid_structure(mode?: Partial<GridMode> | null): Record<string, unknown>;
+  filterbank(mode?: Partial<GridMode> | null, half_width?: number): Filterbank;
+}
+export declare class Field extends Node {
+  static made(manifold: Manifold, values: ArrayIn, name?: string, value_type?: string, unit?: string): Field;
+  readonly values: NxrArray;
+  time_line(): Manifold | null;
+  channels(): Manifold | null;
+}
+export declare class Selection extends Node {
+  static cells(manifold: Manifold, cells: ArrayIn, rank?: number, name?: string): Selection;
+  static labelling(manifold: Manifold, codes: ArrayIn, names?: string[], rank?: number, name?: string): Selection;
+  static spans(line: Manifold, spans: ArrayIn, names?: string[], name?: string): Selection;
+  readonly made_by: MadeBy<Selection> | null;
+  measurements(measure: string, field?: Field | null): Measurements;
+  union(other: Selection, name?: string): Selection;
+  intersection(other: Selection, name?: string): Selection;
+  difference(other: Selection, name?: string): Selection;
+  toggle(other: Selection, name?: string): Selection;
+}
+export declare class Operator extends Node {
+  static made(source: Manifold, target: Manifold, matrix: ArrayIn, name?: string, to_value_type?: string): Operator;
+  static csr(source: Manifold, target: Manifold, data: ArrayIn, indices: ArrayIn, indptr: ArrayIn, name?: string, to_value_type?: string): Operator;
+  apply(field: Field, name?: string): Field;
+}
+export declare class Measurements extends Node {
+  static made(selection: Selection, measure: string, members: ArrayIn, values: ArrayIn, unit?: string, field?: Field | null, merge?: string): Measurements;
+  readonly members: NxrArray;
+  readonly values: NxrArray;
+}
+export declare class Eigenmodes {
+  readonly stem: string;
+  readonly of: Manifold;
+  readonly eigenvectors: Operator;
+  readonly line: Manifold;
+  readonly triangulation: Manifold;
+  readonly surface: Manifold;
+  readonly eigenvalues: Field;
+  readonly kinds: Selection;
+  readonly largest_eigenvalue: number;
+  properties(): Record<string, unknown>;
+  synthesis(kinds?: string, normalisation?: string): Operator;
+  analysis(kinds?: string, normalisation?: string): Operator;
+}
+
+export interface JointCell { space_level: number; space_cell: number; time_level: number; time_cell: number }
+type Mode = Partial<GridMode> | null;
+export declare class FactorGrid {
+  readonly kind: 'time' | 'space' | 'point';
+  readonly name: string;
+  readonly elements: number;
+  readonly levels: number[];
+  readonly order: { count: number; identity: boolean; order: Int32Array; rank: Int32Array };
+  levels_in(mode?: Mode): number[];
+  has(k: number, mode?: Mode): boolean;
+  cells(k: number): number;
+  cell_of(k: number): Int32Array;
+  cell_of(k: number, element: number): number;
+  range(k: number, cell: number): [number, number];
+  parent(k: number, cell: number, mode?: Mode): [number, number] | null;
+  children(k: number, cell: number, mode?: Mode): { level: number; codes: number[] };
+  neighbours(k: number, cell: number): number[];
+  measure(k: number, cell: number): number;
+  scale(k: number): number;
+  level_for(scale: number, mode?: Mode): number;
+  coarser(k: number, mode?: Mode): number | null;
+  finer(k: number, mode?: Mode): number | null;
+  frequency(k: number): number;
+  span(k: number, cell: number): [number, number];
+  seconds(k: number, cell: number): [number, number];
+  chunk_level(samples: number, mode?: Mode): number;
+  band(k: number, mode?: Mode): [number, number];
+  diameter(j: number): number;
+  occupied(j: number): number;
+  members(j: number, cell: number): Int32Array;
+  centre(j: number, cell: number): number;
+}
+export declare class ProductGrid {
+  readonly space: FactorGrid;
+  readonly time: FactorGrid;
+  readonly name: string;
+  cells(space_level: number, time_level: number): number;
+  code(cell: JointCell): number;
+  neighbours(cell: JointCell): JointCell[];
+}
+export interface FilterDomain { kind: string; coordinate: string; top: number; count: number; mode: string; levels: number[]; scales: number[]; source: string }
+export declare class Filterbank {
+  readonly size: number;
+  readonly factors: { domain: FilterDomain; bank: 'graph' | 'time'; edges?: number[]; half_widths?: number[]; filters: { level: number; lo: number; hi: number }[] }[];
+  /** [points x members], row-major */
+  gains(coordinates: ArrayLike<number>[], members?: ArrayLike<number> | { indices: ArrayLike<number> } | null): NxrArray<Float64Array>;
+  coverage(solved_top: number): number[];
+  filters_of(atom: number): number[];
+  levels_of(atom: number): number[];
+  atom_of(filters: number[]): number;
+  atoms_at(levels: number[]): number[];
+}
+
+export type Applied = SessionOperation & { gesture?: string };
+export declare class Session {
+  constructor(origin?: string, grid_mode?: Partial<GridMode> | null);
+  propose(name: SessionOperation['name'], args?: Record<string, unknown>, gesture?: string): Applied;
+  apply(operation: Applied): Applied;
+  resolve(operation: Applied): Applied[];
+  /** propose, resolve and apply (Python's `do`) */
+  run(name: SessionOperation['name'], args?: Record<string, unknown>, gesture?: string): Applied;
+  put_array(id: string, values: ArrayLike<number>): void;
+  readonly origin: string;
+  readonly grid_mode: GridMode;
+  readonly state: SessionState;
+  readonly log: Applied[];
+  readonly camera: { right: number[]; up: number[]; view: number[] } | null;
+  object(id: string): Instance | null;
+  value(id: string): Int32Array | null;
+  grid(manifold: Manifold | string, through?: [Manifold, ArrayLike<number>] | null): ProductGrid;
+  cell(): JointCell;
+  cell_record(manifold: Manifold | string): { grid_tree: string | null; grid_mode: GridMode };
+  trace_geodesic(length: number): { positions: number[][]; vertices: number[][]; weights: number[][]; length: number; hit_boundary: boolean };
+  trace_field(steps?: number, sense?: number): { vertices: number[]; stopped: string };
+  shortest_path(to: number): Int32Array;
+  subscribe(callback: (op: Applied) => void): () => void;
+  be_sequencer(handle?: { _number(): number } | null): void;
+  open_subject(dataset: string, subject: string): Applied;
+  close_subject(subject: string): Applied;
+  make_selection(manifold: Manifold | string, cells: ArrayLike<number>, name?: string | null): Applied;
+  combine(how: 'union' | 'intersection' | 'difference', first: string, second: string, name?: string | null): Applied;
+  select(id?: string | null): Applied;
+  store(made: Instance | string, name?: string | null, subject?: string | null): Applied;
+  set_address(manifold: Manifold | string, at?: { vertex?: number; space_level?: number; time_level?: number; time_cell?: number }): Applied;
+  set_grid_mode(kind?: 'dyadic' | 'uniform', ratio?: number, grid_cell_vertices?: number, grid_cell_samples?: number): Applied;
+  store_grid_tree(manifold: Manifold | string): Applied;
+  coarser(part: 'space' | 'time'): Applied;
+  finer(part: 'space' | 'time'): Applied;
+  move(part: 'space' | 'time', cell: number): Applied;
+  level(part: 'space' | 'time', level: number): Applied;
+  seek(time: number): Applied;
+  set_rate(rate: number): Applied;
+  play(): Applied;
+  pause(time?: number | null): Applied;
+  set_loop(on: boolean): Applied;
+  set_span(span?: [number, number] | null): Applied;
+  set_clip_span(span?: [number, number] | null): Applied;
+  set_navigation_preset(preset: 'screen' | 'anatomical' | 'geodesic' | 'field', field?: Field | string | null, threshold?: number | null): Applied;
+  set_heading(angle: number): Applied;
+  set_camera(right: ArrayLike<number>, up: ArrayLike<number>, view: ArrayLike<number>): Applied;
+  turn_left(): Applied;
+  turn_right(): Applied;
+  step_forward(part?: string | null, neighbour?: number | null, field?: Field | string | null): Applied;
+  step_backward(part?: string | null, neighbour?: number | null, field?: Field | string | null): Applied;
+  add_display_layer(kind: DisplayLayer['shows']['kind'], options?: { object?: Instance | string | null; manifold?: Manifold | string | null; level?: number | null; name?: string;
+    looks?: Record<string, unknown>; slots?: Partial<DisplayLayer['slots']>; opacity?: number; mask?: Selection | string | null; index?: number; params?: Record<string, unknown>; gesture?: string }): Applied;
+  remove_display_layer(id: string, gesture?: string): Applied;
+  update_display_layer(id: string, changes?: Partial<Pick<DisplayLayer, 'name' | 'opacity' | 'shows'>> & { mask?: Selection | string | null }, gesture?: string): Applied;
+  set_visible(id: string, visible: boolean, gesture?: string): Applied;
+  move_display_layer(id: string, index: number, gesture?: string): Applied;
+  set_look(id: string, look: Record<string, unknown>, form?: string | null, gesture?: string): Applied;
+  set_slot(id: string, slot: 'scalar' | 'vector', form: string | null, gesture?: string): Applied;
+  set_active_display_layer(id?: string | null): Applied;
+  undo(): Applied;
+  redo(): Applied;
+}
+
+export interface Core {
+  Session: typeof Session; Dataset: typeof Dataset; Subject: typeof Subject; Manifold: typeof Manifold; Field: typeof Field; Selection: typeof Selection;
+  Operator: typeof Operator; Measurements: typeof Measurements; Eigenmodes: typeof Eigenmodes; FactorGrid: typeof FactorGrid; ProductGrid: typeof ProductGrid; Filterbank: typeof Filterbank;
+  open_dataset(folder: string): Dataset;
+  product(a: Manifold, b: Manifold): Manifold;
+  product(a: Selection, b: Selection): Selection;
+  factor(made: Manifold): Manifold[];
+  factor(made: Selection): Selection[];
+  /** a typed array with its shape and dtype (no copy) */
+  array<T extends Typed>(data: T, shape?: number[], dtype?: Dtype): NxrArray<T>;
+  /** memory of the module's heap, held by an object without a copy */
+  alloc(dtype: Dtype, shape: number[]): HeapArray;
+  /** bytes elsewhere (a GPU buffer), read by region */
+  external(dtype: Dtype, shape: number[], read: (start: number[], stop: number[]) => Uint8Array): ExternalArray;
+}

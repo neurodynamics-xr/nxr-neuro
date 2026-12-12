@@ -14,4 +14,5 @@ cmake --build "$W" --target nxr_io_wasm >/dev/null
 export NXR_WASM_PACKAGE="$W/bindings/wasm-io"
 export NXR_TEST_TMP="${NXR_TEST_TMP:-${TMPDIR:-/tmp}}"
 node "$ROOT/bindings/wasm-io/tools/command_table.mjs" --check
+node "$ROOT/bindings/wasm-io/tools/session_types.mjs" --check
 node --test "$ROOT"/bindings/wasm-io/test/*.test.mjs

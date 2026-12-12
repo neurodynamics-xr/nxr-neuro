@@ -1,0 +1,218 @@
+// The core's objects and session in WebAssembly (js/core.mjs over src/core.cpp): the Python face's scenarios (bindings/python/tests/test_session.py,
+// test_core_objects.py) on synthetic data, and the native answers (test/goldens/core-native.json, written by tools/core_golden.py through the Python face):
+// a made surface's grid and filterbank, and a session's operations ending in the same state and log. Synthetic data only.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { skip, load } from './helpers.mjs';
+import { generate, TYPES_FILE, SCHEMA } from '../tools/session_types.mjs';
+
+const here = dirname(fileURLToPath(import.meta.url));
+// Python writes an infinite filter edge as the bare token Infinity, which JSON lacks: read as a string, then revived
+const GOLDEN = JSON.parse(readFileSync(join(here, 'goldens', 'core-native.json'), 'utf8').replace(/([:,[])(-?)Infinity\b/g, '$1"$2Infinity"'),
+  (_k, v) => (v === 'Infinity' ? Infinity : v === '-Infinity' ? -Infinity : v));
+const scratch = () => mkdtempSync(join(process.env.NXR_TEST_TMP ?? tmpdir(), 'nxr-core-'));
+const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
+function normalised(value, folder) {   // as tools/core_golden.py: ids by first appearance, the dataset's folder as <dataset>
+  const seen = new Map();
+  const text = JSON.stringify(value).replaceAll(folder, '<dataset>').replace(UUID, (id) => { if (!seen.has(id)) seen.set(id, `<id ${seen.size}>`); return seen.get(id); });
+  return JSON.parse(text);
+}
+/** equal, numbers within a relative 1e-12 of the larger (the native build and WebAssembly may round a last digit apart) */
+function close(a, b, path = '') {
+  if (typeof a === 'number' && typeof b === 'number' && !Number.isFinite(a)) return assert.equal(a, b, path);
+  if (typeof a === 'number' && typeof b === 'number') return assert.ok(Math.abs(a - b) <= 1e-12 * Math.max(1, Math.abs(a), Math.abs(b)), `${path}: ${a} != ${b}`);
+  if (Array.isArray(a) || ArrayBuffer.isView(a)) {
+    assert.equal(a.length, b.length, `${path}: length`);
+    for (let i = 0; i < a.length; ++i) close(a[i], b[i], `${path}[${i}]`);
+    return;
+  }
+  if (a && typeof a === 'object') {
+    assert.deepEqual(Object.keys(a).sort(), Object.keys(b).sort(), `${path}: keys`);
+    for (const k of Object.keys(a)) close(a[k], b[k], `${path}.${k}`);
+    return;
+  }
+  assert.equal(a, b, path);
+}
+const mesh = (nxr) => [nxr.array(Float64Array.from(GOLDEN.mesh.positions), [GOLDEN.mesh.positions.length / 3, 3]),
+  nxr.array(Int32Array.from(GOLDEN.mesh.faces), [GOLDEN.mesh.faces.length / 3, 3])];
+
+test('a made surface: its grid and filterbank are the native ones', { skip }, async () => {
+  const { nxr } = await load();
+  const sphere = nxr.Manifold.surface(...mesh(nxr), 'sphere');
+  assert.equal(sphere.stored, false);
+  assert.equal(sphere.kind, 'surface');
+  const g = sphere.grid();
+  assert.ok(g instanceof nxr.FactorGrid);
+  assert.deepEqual(g.levels, GOLDEN.grid.levels);
+  assert.deepEqual(g.levels.map((k) => g.cells(k)), GOLDEN.grid.cells);
+  for (const [i, k] of g.levels.entries()) assert.deepEqual(Array.from(g.cell_of(k)), GOLDEN.grid.cell_of[i], `cell_of(${k})`);
+  assert.deepEqual(Array.from(g.order.order), GOLDEN.grid.order);
+  close(sphere.grid_structure(), GOLDEN.grid.structure, 'structure');
+  const b = sphere.filterbank();
+  assert.equal(b.size, GOLDEN.filterbank.size);
+  close(b.factors, GOLDEN.filterbank.factors, 'factors');
+  const gains = b.gains([GOLDEN.filterbank.at]);
+  assert.deepEqual(gains.shape, [GOLDEN.filterbank.at.length, b.size]);
+  close(Array.from(gains), GOLDEN.filterbank.gains.flat(), 'gains');
+  close(Array.from(b.gains([GOLDEN.filterbank.at], [2, 0])), GOLDEN.filterbank.gains.flatMap((row) => [row[2], row[0]]), 'gains of two filters');
+});
+
+test("a session's operations: the native state and log", { skip }, async () => {
+  const { nxr } = await load();
+  const dir = scratch();
+  try {
+    const [P, F] = mesh(nxr);
+    const ds = join(dir, 'demo');
+    await nxr.create.dataset({ dataset: ds });
+    await nxr.create.subject({ dataset: ds, name: 'S1' });
+    await nxr.add.surface({ dataset: ds, subject: 'S1', name: 'helmet', vertices: P, faces: F });
+    await nxr.add.line({ dataset: ds, subject: 'S1', name: 'clock', n: 1000, spacing: 0.001, unit: 's' });
+    await nxr.add.product({ dataset: ds, subject: 'S1', name: 'helmet x clock', factors: ['helmet', 'clock'] });
+    const subject = nxr.open_dataset(ds).subject('S1');
+    const helmet = subject.manifold('helmet'), product = subject.manifold('helmet x clock');
+
+    const s = new nxr.Session();
+    const seen = [];
+    const stop = s.subscribe((op) => seen.push(op.name));
+    assert.equal(s.open_subject(ds, 'S1').result, 'applied');
+    const upper = [];
+    for (let v = 0; v < P.length / 3; ++v) if (P[3 * v + 2] > 0) upper.push(v);
+    const a = s.make_selection(helmet, upper, 'upper').arguments.id;
+    const b = s.make_selection(helmet, [0, 1, 2], 'first three').arguments.id;
+    const u = s.combine('union', a, b).arguments.id;
+    assert.match(s.combine('union', a, 'not-an-id').result, /^refused: both selections must be in play/);
+    const obj = s.object(a);
+    assert.ok(obj instanceof nxr.Selection && obj.stored === false);
+    assert.equal(s.store(a).result, 'applied');
+    assert.ok(s.object(a) === obj && obj.stored === true);                     // the same object, stored under its id
+    assert.equal(nxr.open_dataset(ds).subject('S1').selection(a).name, 'upper');
+    s.set_address(product, { vertex: 10, space_level: 2, time_level: 6 });
+    s.coarser('space');
+    s.move('time', s.state.address.time_cell + 5);
+    s.seek(0.5);
+    s.set_grid_mode('dyadic', 4);
+    s.finer('space');
+    const layer = s.add_display_layer('selection', { object: u }).arguments.id;
+    for (let k = 0; k < 3; ++k) s.set_look(layer, { width: 1 + k }, null, 'drag-1');
+    s.undo(); s.redo(); s.undo();
+    s.play();
+    s.pause(0.25);
+    const cell = s.cell();
+    const ours = normalised({ state: s.state, log: s.log.map(({ sequence, name, result, note }) => ({ sequence, name, result, note })),
+      cell: [cell.space_level, cell.space_cell, cell.time_level, cell.time_cell], value: Array.from(s.value(u)) }, ds);
+    assert.deepEqual(ours, GOLDEN.session);
+    assert.deepEqual(seen, s.log.map((op) => op.name));
+    stop();
+    s.play();
+    assert.equal(seen.length, s.log.length - 1);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('made objects: arrays without a copy, the algebra, operators, measurements, stored and read back', { skip }, async () => {
+  const { nxr, NxrError } = await load();
+  const dir = scratch();
+  try {
+    const ds = join(dir, 'demo');
+    await nxr.create.dataset({ dataset: ds });
+    await nxr.create.subject({ dataset: ds, name: 'S1' });
+    const [P, F] = mesh(nxr);
+    await nxr.add.surface({ dataset: ds, subject: 'S1', name: 'sphere', vertices: P, faces: F });
+    const s = new nxr.Session();
+    assert.equal(s.open_subject(ds, 'S1').result, 'applied');
+    const S1 = nxr.open_dataset(ds).subject('S1');
+    const sphere = S1.manifold('sphere');
+    assert.equal(S1.manifold(sphere.id), sphere);   // one object an id, by name or id, while it is held
+    const nv = sphere.n_vertices;
+
+    const sensors = nxr.Manifold.points(nxr.array(new Float64Array([0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, -1]), [4, 3]), 'sensors');
+    assert.equal(sensors.kind, 'points');
+    // a complex field in the module's heap: the field holds that memory, and its values are a view of it (no copy either way)
+    const z = nxr.alloc('complex64', [4]);
+    for (let i = 0; i < 4; ++i) { z[2 * i] = i; z[2 * i + 1] = -0.5 * i; }
+    const phase = nxr.Field.made(sensors, z, 'phase');
+    assert.equal(phase.value_type, 'complex');
+    const v = phase.values;
+    assert.equal(v.dtype, 'complex64');
+    assert.deepEqual(v.shape, [4]);
+    assert.equal(v.copied, false);
+    assert.ok(v.buffer === z.view().buffer && v.byteOffset === z.view().byteOffset);
+    // a JavaScript-owned array is copied once; the object's view is of its own copy
+    const owned = new Float64Array(nv).map((_, i) => Math.cos(0.1 * i));
+    const source = nxr.Field.made(sphere, owned, 'source');
+    assert.notEqual(source.values.buffer, owned.buffer);
+    assert.deepEqual(Array.from(source.values), Array.from(owned));
+
+    const front = nxr.Selection.cells(sphere, new Int32Array([3, 1, 2]), 0, 'front');
+    const back = nxr.Selection.cells(sphere, new Int32Array([2, 5]), 0, 'back');
+    const values = (sel) => Array.from(sel.array('values'), Number);
+    assert.deepEqual(values(front.union(back)), [1, 2, 3, 5]);
+    assert.deepEqual(values(front.intersection(back)), [2]);
+    assert.deepEqual(values(front.difference(back)), [1, 3]);
+    assert.deepEqual(values(front.toggle(back)), [1, 3, 5]);
+    const lobes = nxr.Selection.labelling(sphere, Int32Array.from({ length: nv }, (_, i) => i % 3), ['a', 'b', 'c'], 0, 'lobes');
+    assert.deepEqual(lobes.names, ['a', 'b', 'c']);
+    assert.equal(lobes.n_members, 3);
+    assert.throws(() => lobes.union(front), (e) => e instanceof NxrError && e.code === 'invalid_argument');
+    const clock = nxr.Manifold.line(1000, 0.004, 's', 0, 'clock');
+    const early = nxr.Selection.spans(clock, nxr.array(new Float64Array([0, 1, 2, 3]), [2, 2]), [], 'early');
+    const late = nxr.Selection.spans(clock, nxr.array(new Float64Array([0.5, 2.5]), [1, 2]), [], 'late');
+    assert.deepEqual(Array.from(early.union(late).array('values')), [0, 3]);
+
+    // a dense operator and a sparse one, applied
+    const lead = Float64Array.from({ length: 4 * nv }, (_, i) => Math.sin(0.37 * i));
+    const forward = nxr.Operator.made(sphere, sensors, nxr.array(lead, [4, nv]), 'forward');
+    const y = forward.apply(source);
+    assert.equal(y.manifold, sensors);
+    const want = [0, 1, 2, 3].map((r) => owned.reduce((acc, x, c) => acc + lead[r * nv + c] * x, 0));
+    y.values.forEach((x, r) => assert.ok(Math.abs(x - want[r]) < 1e-9));
+    const pick = nxr.Operator.csr(sphere, sensors, new Float64Array([2, 3]), new BigInt64Array([5n, 7n]), new BigInt64Array([0n, 1n, 1n, 2n, 2n]), 'pick');
+    assert.deepEqual(Array.from(pick.apply(source).values), [2 * owned[5], 0, 3 * owned[7], 0]);
+
+    const area = nxr.Measurements.made(lobes, 'test_area', new Int32Array([2, 0, 1]), new Float64Array([30, 10, 20]), 'm2', null, 'sum');
+    assert.deepEqual(Array.from(area.members, Number), [2, 0, 1]);
+    for (const made of [phase, front, lobes, early, forward, area]) assert.equal(s.store(made).result, 'applied', made.name);
+    const again = nxr.open_dataset(ds).subject('S1');
+    assert.equal(again.manifold(sensors.id).kind, 'points');
+    const stored = again.field(phase.id);
+    assert.equal(stored.values.dtype, 'complex64');
+    assert.equal(stored.values.copied, true);   // read from the store
+    assert.deepEqual(Array.from(stored.values), Array.from(z));
+    assert.deepEqual(Array.from(stored.array('values', 1, 3)), Array.from(z.subarray(2, 6)));   // a region, read lazily
+    const measures = again.measurements(again.selection(lobes.id), 'test_area');
+    assert.equal(measures.id, area.id);
+    assert.deepEqual(Array.from(measures.values), [10, 20, 30]);
+
+    // a recording made on sensors x a line, its rate from rows
+    const rec = nxr.Field.made(nxr.product(sensors, nxr.Manifold.line(64, 1 / 128, 's', 0, 'rec clock')), new Float32Array(4 * 64).fill(1), 'rec');
+    assert.equal(s.store(rec).result, 'applied');
+    const storedRec = nxr.open_dataset(ds).subject('S1').field(rec.id);
+    assert.deepEqual([storedRec.rate, storedRec.n_samples, storedRec.n_channels], [128, 64, 4]);
+    assert.equal(storedRec.channels().id, sensors.id);
+    assert.equal(phase.rate, null);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('an external array: its bytes read by region through a callback (a GPU buffer's source)', { skip }, async () => {
+  const { nxr } = await load();
+  const line = nxr.Manifold.line(8, 1, 's', 0, 'line');
+  const data = Float32Array.from({ length: 8 }, (_, i) => i * i);
+  const reads = [];
+  const f = nxr.Field.made(line, nxr.external('float32', [8], (start, stop) => { reads.push([start, stop]); return new Uint8Array(data.buffer, start[0] * 4, (stop[0] - start[0]) * 4).slice(); }), 'elsewhere');
+  assert.deepEqual(f.array_source('values'), { shape: [8], dtype: 'float32', in_memory: false });
+  assert.deepEqual(Array.from(f.array('values', 2, 5)), [4, 9, 16]);
+  assert.deepEqual(reads.at(-1), [[2], [5]]);
+  assert.equal(f.values.copied, true);
+  assert.deepEqual(Array.from(f.values), Array.from(data));
+});
+
+test('the session types are what the schema gives', { skip: false }, () => {
+  assert.equal(readFileSync(TYPES_FILE, 'utf8'), generate());
+  const schema = JSON.parse(readFileSync(SCHEMA, 'utf8')).$defs;
+  const types = readFileSync(TYPES_FILE, 'utf8');
+  const state = types.slice(types.indexOf('export interface SessionState'));
+  for (const key of Object.keys(schema.session_state.properties)) assert.match(state, new RegExp(`\\n  ${key}\\??:`), `SessionState.${key}`);
+});
