@@ -131,5 +131,31 @@ int main() {
   // gains for chosen filters: the corresponding columns of every filter's
   const Eigen::MatrixXd all = ss::filterbank_gains(joint, {lambda, f}), some = ss::filterbank_gains(joint, {lambda, f}, std::vector<std::int64_t>{7, 2});
   CHECK(some.cols() == 2 && max_difference(some.col(0), all.col(7)) == 0 && max_difference(some.col(1), all.col(2)) == 0);
+
+  // 5. a made surface GIVEN its grid tree (made elsewhere by the same method): its grid is read from it, the same cells at every level; another
+  //    method's or version's tree is refused when the grid is made; a tree of the wrong length when the surface is made
+  {
+    std::vector<double> W;
+    std::vector<std::int32_t> G;
+    icosphere(3, W, G);
+    const auto n = static_cast<std::int64_t>(W.size() / 3), m = static_cast<std::int64_t>(G.size() / 3);
+    const auto made_grid = std::dynamic_pointer_cast<const nxr::grid::TreeGrid>(ss::grid_of(cl::Manifold::surface(cl::memory_source(W, {n, 3}), cl::memory_source(G, {m, 3}))).factor);
+    const auto t = made_grid->tree();
+    const Json record{{"method", nxr::grid::kTreeMethod}, {"version", nxr::grid::kTreeVersion}, {"depth", t.depth}, {"slots", t.slots}};
+    const auto given = cl::Manifold::surface(cl::memory_source(W, {n, 3}), cl::memory_source(G, {m, 3}), "given", cl::memory_source(t.codes, {n}), record);
+    const auto given_grid = std::dynamic_pointer_cast<const nxr::grid::TreeGrid>(ss::grid_of(given).factor);
+    CHECK(given_grid && given_grid->depth() == t.depth && given_grid->levels() == made_grid->levels());
+    for (const int j : made_grid->levels()) CHECK(given_grid->cellsOf(j) == made_grid->cellsOf(j));
+    Json old = record;
+    old["version"] = nxr::grid::kTreeVersion + 1;
+    bool refused = false;
+    try { ss::grid_of(cl::Manifold::surface(cl::memory_source(W, {n, 3}), cl::memory_source(G, {m, 3}), "old", cl::memory_source(t.codes, {n}), old)); }
+    catch (const std::invalid_argument&) { refused = true; }
+    CHECK(refused);
+    refused = false;
+    try { cl::Manifold::surface(cl::memory_source(W, {n, 3}), cl::memory_source(G, {m, 3}), "short", cl::memory_source(std::vector<std::int32_t>(3), {3}), record); }
+    catch (const nxr::io::Error&) { refused = true; }
+    CHECK(refused);
+  }
   return nxrtest::finish("test_made_objects");
 }

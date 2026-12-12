@@ -470,8 +470,12 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
   function("manifold_line", +[](double count, double spacing, const std::string& unit, double origin, const std::string& name, const std::string& dimension) {
     return guard([&] { return js_instance(cl::Manifold::line(static_cast<std::int64_t>(count), spacing, unit, origin, name, dimension)); });
   });
-  function("manifold_surface", +[](val positions, val faces, const std::string& name) {
-    return guard([&] { return js_instance(cl::Manifold::surface(source_of(positions), source_of(faces), name)); });
+  function("manifold_surface", +[](val positions, val faces, const std::string& name, val tree) {
+    return guard([&] {
+      if (tree.isUndefined() || tree.isNull()) return js_instance(cl::Manifold::surface(source_of(positions), source_of(faces), name));
+      Json record = json_of(tree["record"]);
+      return js_instance(cl::Manifold::surface(source_of(positions), source_of(faces), name, source_of(tree["codes"]), std::move(record)));
+    });
   });
   function("manifold_points", +[](val positions, const std::string& name) { return guard([&] { return js_instance(cl::Manifold::points(source_of(positions), name)); }); });
   function("field_made", +[](const Instance& on, val values, const std::string& name, const std::string& value_type, const std::string& unit) {
@@ -594,7 +598,18 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
       .function("diameter", +[](const FactorGrid& f, int j) { return guard([&] { return f.tree()->diameter(j); }); })
       .function("occupied", +[](const FactorGrid& f, int j) { return guard([&] { return static_cast<double>(f.tree()->occupied(j)); }); })
       .function("members", +[](const FactorGrid& f, int j, double cell) { return guard([&] { return int32_of(f.tree()->members(j, static_cast<std::int64_t>(cell))); }); })
-      .function("centre", +[](const FactorGrid& f, int j, double cell) { return guard([&] { return static_cast<double>(f.tree()->centre(j, static_cast<std::int64_t>(cell))); }); });
+      .function("centre", +[](const FactorGrid& f, int j, double cell) { return guard([&] { return static_cast<double>(f.tree()->centre(j, static_cast<std::int64_t>(cell))); }); })
+      // a surface's tree as Manifold.surface takes it (made here, given to a made surface elsewhere: another copy of the module, a worker's)
+      .function("tree", +[](const FactorGrid& f) {
+        return guard([&] {
+          if (std::dynamic_pointer_cast<const g::GraphGrid>(f.f)) throw std::invalid_argument("a surface's tree only (a graph manifold's tree is made by another method)");
+          const auto t = f.tree()->tree();
+          val out = val::object();
+          out.set("codes", int32_of(std::vector<std::int64_t>(t.codes.begin(), t.codes.end())));
+          out.set("record", js_json(Json{{"method", g::kTreeMethod}, {"version", g::kTreeVersion}, {"depth", t.depth}, {"slots", t.slots}}));
+          return out;
+        });
+      });
 
   class_<ProductGrid>("ProductGrid")
       .function("space", +[](const ProductGrid& p) { return factor_js(p.p->spacePtr()); })

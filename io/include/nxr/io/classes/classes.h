@@ -248,7 +248,14 @@ class Manifold : public Node, public std::enable_shared_from_this<Manifold> {
                                         const std::string& dimension = "time");
   // A SURFACE from its mesh: positions [n x 3] (float32 or float64) and faces [m x 3] (int32 or int64, 0-based), held as memory sources; its measure (area)
   // and bounding box are computed here, as io records them when a surface is added.
-  static std::shared_ptr<Manifold> surface(std::shared_ptr<const ArraySource> positions, std::shared_ptr<const ArraySource> faces, const std::string& name = "surface");
+  // Its GRID TREE may be given (made from properties: a tree made elsewhere, e.g. off the main thread, by the same method): `grid_tree` its finest codes [n]
+  // (int32 or int64) and `grid_tree_record` {method, version, depth, slots}, as a stored tree records them; the grid is then read from it (the session's
+  // grid_of refuses a method or version other than its own). Without one the grid makes its tree from the mesh.
+  static std::shared_ptr<Manifold> surface(std::shared_ptr<const ArraySource> positions, std::shared_ptr<const ArraySource> faces, const std::string& name = "surface",
+                                           std::shared_ptr<const ArraySource> grid_tree = nullptr, Json grid_tree_record = Json());
+  // a made surface's given grid tree (its codes and record; null and an empty record when none was given)
+  std::shared_ptr<const ArraySource> made_grid_tree() const { return grid_tree_; }
+  const Json& made_grid_tree_record() const { return grid_tree_record_; }
   // POINTS from their positions [n x 3] (in space) or [n] (one coordinate each), float32 or float64, held as a memory source: sensors, landmarks.
   static std::shared_ptr<Manifold> points(std::shared_ptr<const ArraySource> positions, const std::string& name = "points");
   // The kind the store gives (surface, points, line, ...); nothing for a manifold made by a product (the product is how it was made, not a kind).
@@ -270,6 +277,8 @@ class Manifold : public Node, public std::enable_shared_from_this<Manifold> {
   friend std::shared_ptr<Manifold> product(const std::vector<std::shared_ptr<Manifold>>& factors);
   Json own_;   // the topology's and geometry's properties, read when the instance is made
   std::vector<std::shared_ptr<Manifold>> factors_;  // a made product's factors, in order
+  std::shared_ptr<const ArraySource> grid_tree_;  // a made surface's given grid tree (codes), and its record
+  Json grid_tree_record_;
   std::string array_key(const std::string& name) const override;
   std::vector<std::string> stored_array_names() const override;
 };

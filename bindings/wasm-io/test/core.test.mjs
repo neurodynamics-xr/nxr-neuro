@@ -61,6 +61,18 @@ test('a made surface: its grid and filterbank are the native ones', { skip }, as
   close(Array.from(b.gains([GOLDEN.filterbank.at], [2, 0])), GOLDEN.filterbank.gains.flatMap((row) => [row[2], row[0]]), 'gains of two filters');
 });
 
+test("a made surface given its grid tree (made elsewhere, e.g. a worker's copy of the module): its grid is read from it, the same cells", { skip }, async () => {
+  const { nxr } = await load();
+  const made = nxr.Manifold.surface(...mesh(nxr), 'made').grid(), tree = made.tree();
+  assert.equal(tree.codes.length, GOLDEN.mesh.positions.length / 3);
+  assert.equal(tree.record.version, 1);
+  const given = nxr.Manifold.surface(...mesh(nxr), 'given', tree).grid();
+  assert.deepEqual(given.levels, made.levels);
+  for (const j of made.levels) assert.deepEqual(Array.from(given.cell_of(j)), Array.from(made.cell_of(j)));
+  assert.throws(() => nxr.Manifold.surface(...mesh(nxr), 'old', { codes: tree.codes, record: { ...tree.record, version: 99 } }).grid(), /another method or version/);
+  assert.throws(() => nxr.Manifold.surface(...mesh(nxr), 'short', { codes: tree.codes.subarray(0, 3), record: tree.record }), /grid tree/);
+});
+
 test("a session's operations: the native state and log", { skip }, async () => {
   const { nxr } = await load();
   const dir = scratch();

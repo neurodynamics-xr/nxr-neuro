@@ -51,7 +51,8 @@ export declare class Subject extends Instance {
 export interface MadeBy<T> { operation: string; of: T[]; levels?: (number | null)[] }
 export declare class Manifold extends Node {
   static line(count: number, spacing: number, unit?: string, origin?: number, name?: string, dimension?: string): Manifold;
-  static surface(positions: ArrayIn, faces: ArrayIn, name?: string): Manifold;
+  /** `tree`: its grid tree made elsewhere (`grid().tree()`, e.g. in a worker by the same module), so its grid is read from it, not made here */
+  static surface(positions: ArrayIn, faces: ArrayIn, name?: string, tree?: GridTree | null): Manifold;
   static points(positions: ArrayIn, name?: string): Manifold;
   readonly made_by: MadeBy<Manifold> | null;
   cells(rank: number): number | null;
@@ -102,6 +103,8 @@ export declare class Eigenmodes {
   analysis(kinds?: string, normalisation?: string): Operator;
 }
 
+/** a surface's grid tree: each vertex's finest code (h 2^depth + t) and the record of the method that made it */
+export interface GridTree { codes: Int32Array; record: { method: string; version: number; depth: number; slots: number } }
 export interface JointCell { space_level: number; space_cell: number; time_level: number; time_cell: number }
 type Mode = Partial<GridMode> | null;
 export declare class FactorGrid {
@@ -133,6 +136,8 @@ export declare class FactorGrid {
   occupied(j: number): number;
   members(j: number, cell: number): Int32Array;
   centre(j: number, cell: number): number;
+  /** a surface's tree (its finest codes and the method's record), as Manifold.surface takes it */
+  tree(): GridTree;
 }
 export declare class ProductGrid {
   readonly space: FactorGrid;

@@ -947,7 +947,8 @@ std::vector<T> as_vector(const ArraySource& a, const char* what) {   // a small 
 }
 }  // namespace
 
-std::shared_ptr<Manifold> Manifold::surface(std::shared_ptr<const ArraySource> positions, std::shared_ptr<const ArraySource> faces, const std::string& name) {
+std::shared_ptr<Manifold> Manifold::surface(std::shared_ptr<const ArraySource> positions, std::shared_ptr<const ArraySource> faces, const std::string& name,
+                                            std::shared_ptr<const ArraySource> grid_tree, Json grid_tree_record) {
   if (!positions || !faces) throw Error(code::invalid_argument, "a surface is made from its positions and faces");
   const auto ps = positions->shape(), fs_ = faces->shape();
   if (ps.size() != 2 || ps[1] != 3 || ps[0] < 1) throw Error(code::invalid_argument, "a surface's positions are [n x 3]");
@@ -969,6 +970,16 @@ std::shared_ptr<Manifold> Manifold::surface(std::shared_ptr<const ArraySource> p
   auto m = std::make_shared<Manifold>(std::move(row), std::move(own), nullptr);
   m->sources_["positions"] = std::move(positions);
   m->sources_["faces"] = std::move(faces);
+  if (grid_tree) {
+    const auto ts = grid_tree->shape();
+    if (ts.size() != 1 || ts[0] != nv || (grid_tree->dtype() != "int32" && grid_tree->dtype() != "int64"))
+      throw Error(code::invalid_argument, "a surface's grid tree is its vertices' finest codes [" + std::to_string(nv) + "], int32 or int64");
+    if (!grid_tree_record.is_object() || !grid_tree_record.contains("method") || !grid_tree_record.contains("version") || !grid_tree_record.contains("depth") ||
+        !grid_tree_record.contains("slots"))
+      throw Error(code::invalid_argument, "a surface's grid tree comes with its record {method, version, depth, slots}");
+    m->grid_tree_ = std::move(grid_tree);
+    m->grid_tree_record_ = std::move(grid_tree_record);
+  }
   m->stored_ = false;
   return m;
 }
