@@ -22,3 +22,17 @@ test('a standalone sequencer stores to a granted folder; another module instance
   const reader = (await loadWeb()).nxr;
   await read(reader, (await reader.grant(folder, { mode: 'read' })).root, ids, check);
 });
+
+test('a selection made on a made manifold is stored in the subject its manifold was stored in', { skip }, async () => {
+  const { nxr } = await loadWeb();
+  const { P, F } = await import('./store_scenario.mjs');
+  const s = new nxr.Session(); new nxr.Replica(s, 'sequencer');
+  const m = s.put_made(nxr.Manifold.surface(nxr.array(P, [6, 3]), nxr.array(F, [8, 3]), 'stage'));
+  const sel = s.make_selection(m, [1, 2], 'mask').arguments.id;
+  const g = await nxr.grant(new MemoryFolder('d'));
+  await nxr.create_dataset(g.root); await nxr.create_subject(g.root, 'S1');
+  assert.equal((await s.open_subject_io(g.root, 'S1')).result, 'applied');
+  assert.equal((await s.store_io(m.id)).result, 'applied');
+  assert.equal((await s.store_io(sel)).result, 'applied');
+  await g.release();
+});

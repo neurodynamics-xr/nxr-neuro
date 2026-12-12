@@ -340,6 +340,8 @@ export interface Core {
   open_dataset(folder: string): Dataset;
   /** the browser module: a dataset in a granted folder, opened read only */
   open_dataset_io?(folder: string): Promise<Dataset>;
+  /** why this browser cannot write a folder (null: it can) */
+  cannotWrite(): string | null;
   // the browser module: THE GRANTED FOLDERS (absent from the Node module)
   /** mount a folder the user granted (File System Access) or navigator.storage.getDirectory() */
   grant?(handle: FileSystemDirectoryHandle, options?: { mode?: 'read' | 'write' }): Promise<Grant>;

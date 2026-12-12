@@ -663,6 +663,7 @@ export function coreApi(M, NxrError) {
     /** the factors of a manifold (selection) made by a product */
     factor: (made) => call(() => wrapAll(M.factor(unwrap(made, 'made')))),
     array, alloc, device,
+    cannotWrite,
     ...(io ? granted() : {}),
   };
 }

@@ -583,7 +583,12 @@ bool Session::dispatch(const Operation& op, State& s) {
     if (std::find(s.made.begin(), s.made.end(), id) == s.made.end()) throw Refused(id + " is not a made, unstored object");
     const auto made = std::dynamic_pointer_cast<cl::Selection>(s.objects.at(id));
     if (!made || !values_.count(id)) throw Refused("only selections are stored in this step");
-    const auto subject = made->holder();
+    auto subject = made->holder();
+    if (!subject) {   // made on a made manifold that has been stored since (the Stage's surface): the subject its manifold lies in now
+      const cl::Related on = made->relation("manifold");
+      if (const auto* m = std::get_if<std::shared_ptr<cl::Manifold>>(&on); m && *m) subject = (*m)->holder();
+    }
+    if (!subject) throw Refused("store its manifold first: " + made->name() + " selects on a made manifold no subject holds");
     const std::string folder = subject->dataset_instance()->folder().string();
     const auto& v = values_.at(id);
     std::vector<std::uint8_t> bytes(v.indices.size() * sizeof(std::int32_t));
