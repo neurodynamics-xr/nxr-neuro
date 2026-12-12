@@ -1,6 +1,7 @@
 // nxr::session — the grid of a stored manifold (nxr/session/grid_of.h)
 #include "nxr/session/grid_of.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <map>
@@ -298,6 +299,35 @@ grid::Grid grid_of(const std::shared_ptr<cl::Manifold>& m, const std::optional<T
   std::lock_guard<std::mutex> lock(cache_mutex);
   cache()[key] = Cached{m, g};
   return g;
+}
+
+namespace {
+spectral::manifoldfilterbank::Domain domain_of(const Json& st, const grid::GridMode& mode) {
+  spectral::manifoldfilterbank::Domain d;
+  d.kind = st.at("kind").get<std::string>();
+  d.mode = mode.kind;
+  d.source = st.value("source", std::string("rows"));
+  std::vector<std::pair<double, int>> levels;   // (scale, level), ascending by scale
+  double nyquist = 0;
+  for (const auto& l : st.at("levels")) {
+    levels.emplace_back(l.at("scale").get<double>(), l.at("level").get<int>());
+    nyquist = l.at("scale").get<double>() * l.at("size").get<double>();   // a line's level k: 1 / (2 2^k dt), 2^k samples a grid cell
+  }
+  std::sort(levels.begin(), levels.end());
+  for (const auto& [scale, level] : levels) { d.scales.push_back(scale); d.levels.push_back(level); }
+  if (d.kind == "line") { d.coordinate = "frequency"; d.top = nyquist; }
+  else { d.coordinate = "eigenvalue"; d.top = st.at("lambda_max").get<double>(); }
+  return d;
+}
+}  // namespace
+
+spectral::manifoldfilterbank::Filterbank filterbank_of(const std::shared_ptr<cl::Manifold>& m, const grid::GridMode& mode,
+                                                       const spectral::manifoldfilterbank::Options& options) {
+  const Json st = structure_of(m, mode);
+  std::vector<spectral::manifoldfilterbank::Domain> domains;
+  if (st.at("kind") == "product") for (const auto& f : st.at("factors")) domains.push_back(domain_of(f, mode));
+  else domains.push_back(domain_of(st, mode));
+  return spectral::manifoldfilterbank::design(domains, options);
 }
 
 }  // namespace nxr::session

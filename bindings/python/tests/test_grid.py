@@ -250,3 +250,33 @@ def test_session_navigation(demo):
     assert session.state["undo"] == depth + 1 and session.state["display_layers"][0]["looks"]["v"]["mm"] == 7
     assert session.set_look(did, {"cmap": "cividis"}, form="abs")["result"] == "applied" and session.set_look(did, {"cmap": ""}, form="abs")["result"].startswith("refused")
     assert session.set_look(did, {"glow": 1}, form="v")["result"].startswith("refused")
+
+
+def test_filterbank_from_rows(demo):
+    """a manifold's filterbank from its rows (no array read): one band per grid level in each mode; a tight frame; a product's atoms are pairs of bands"""
+    ds, P, F = demo
+    session = nn.Session()
+    session.open_subject(ds, "S1")
+    session.store_grid_tree(nn.open_dataset(ds).subject("S1").manifold("helmet"))
+    s = nn.open_dataset(ds).subject("S1")
+    helmet, clock, product = s.manifold("helmet"), s.manifold("clock"), s.manifold("helmet x clock")
+    before = nn._core.arrays_opened()
+    banks = {"helmet": helmet.filterbank(), "clock": clock.filterbank()}
+    ratio4, uniform, joint = helmet.filterbank(nn.GridMode(ratio=4)), clock.filterbank(nn.GridMode(kind="uniform", grid_cell_samples=8)), product.filterbank()
+    assert nn._core.arrays_opened() == before
+    st = helmet.grid_structure()
+    surface = banks["helmet"].factors[0]
+    assert surface["domain"]["coordinate"] == "eigenvalue" and surface["domain"]["source"] == "rows"
+    assert surface["domain"]["top"] == pytest.approx(st["lambda_max"]) and len(surface["bands"]) == len(st["levels"])
+    assert sorted(b["level"] for b in surface["bands"]) == sorted(l["level"] for l in st["levels"])
+    line = banks["clock"].factors[0]
+    assert line["domain"]["coordinate"] == "frequency" and line["domain"]["top"] == pytest.approx(500) and len(line["bands"]) == 11
+    assert len(ratio4.factors[0]["bands"]) == len(helmet.grid_structure(nn.GridMode(ratio=4))["levels"])
+    assert [b["level"] for b in uniform.factors[0]["bands"]] == [3, -1] and uniform.factors[0]["bands"][0]["hi"] == pytest.approx(500 / 8)
+    lam = np.linspace(0, 2 * st["lambda_max"], 2001)
+    assert np.allclose((banks["helmet"].gains([lam]) ** 2).sum(axis=1), 1, atol=1e-12)
+    assert joint.size == len(surface["bands"]) * len(line["bands"])
+    a = joint.atoms_at([surface["bands"][2]["level"], line["bands"][4]["level"]])
+    assert len(a) == 1 and joint.levels_of(a[0]) == [surface["bands"][2]["level"], line["bands"][4]["level"]]
+    cover = banks["helmet"].coverage(0, st["lambda_max"] / 4)
+    assert cover[0] == 1 and cover[-1] < 1
