@@ -230,6 +230,12 @@ class Session {
   std::int64_t sequence_ = 0;
   std::map<std::string, std::vector<std::int64_t>> arrays_;
   std::map<std::string, std::shared_ptr<io::classes::Instance>> made_objects_;   // made manifolds and fields put for storing, by id
+  // the made objects a store took, kept for the other copies (their description and array sources, sent once under their id); keep_made lists them, needs first
+  struct Kept { Json description; std::map<std::string, std::shared_ptr<const io::classes::ArraySource>> arrays; };
+  std::map<std::string, Kept> kept_;
+  std::vector<std::string> keep_made(const std::shared_ptr<io::classes::Instance>& made);
+  // a copy with no dataset (Replica): the subjects its sequencer described, by "<dataset>\n<subject name or id>", opened by open_subject in place of the dataset
+  std::map<std::string, std::shared_ptr<io::classes::Subject>> remote_subjects_;
   void store_made(const std::shared_ptr<io::classes::Instance>& made, const std::shared_ptr<io::classes::Subject>& subject, const std::string& name);
   std::map<std::string, selection::Selection> values_;   // by id; a value never changes, so undo needs no copy of it
   std::map<std::string, std::shared_ptr<const grid::ProductGrid>> grids_;

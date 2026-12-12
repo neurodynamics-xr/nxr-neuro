@@ -95,6 +95,9 @@ blocks**, the chunk service, and the PR checklist. Design a new pipeline as its 
 - **Copies of a session are kept identical by messages over a transport** (`nxr/session/replica.h`; docs/specs/2026-12-12-replica-protocol.md): one copy
   orders (the sequencer, holding the write handle) and echoes every operation numbered; the others propose and apply the echoes; arrays travel once under
   their id or are read by region or grid cell. The protocol knows no host: a host is a binding plus a transport (`send`, `receive`, `closed`).
+  Only the sequencer writes: a follower ADOPTS what a store wrote (a made object it makes from its description and arrays, sent once). A copy that reads
+  no dataset makes the objects in play from their ROWS, sent by its sequencer (`Subject::remote`, `Subject::describe`): an object is made from its
+  properties, and a file is one way to supply them.
 - **A stored grid tree is read, never recomputed**: a surface's grid with a stored tree reads its codes (one small integer array, through the tree
   selection's own row) and the area from the manifold's row; the geometry is read through the object only when a step first needs it (levels' complexes,
   centres, incidence). The tree is made from the geometry only when none is stored or the surface is made. That the method remakes the stored tree is a

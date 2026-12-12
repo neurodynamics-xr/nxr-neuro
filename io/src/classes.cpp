@@ -137,7 +137,15 @@ struct Subject::Impl {
   mutable std::map<std::string, std::weak_ptr<Selection>> selections;
   mutable std::map<std::string, std::weak_ptr<Operator>> operators;
   mutable std::map<std::string, std::weak_ptr<Measurements>> measurements;   // by key
-  Records rec() const { return Records::of(*db); }
+  // a REMOTE subject (Subject::remote): no database; its stored objects' descriptions by id, the rows they relate to by "<table>/<id>", their arrays' sources
+  bool remote = false;
+  mutable std::map<std::string, Json> described;
+  mutable std::map<std::string, Json> rows;
+  Subject::RemoteArrays arrays;
+  Records rec() const {
+    if (remote) throw Error(code::not_found, "a remote subject has no database: its objects are the ones described to it");
+    return Records::of(*db);
+  }
 };
 
 Dataset::Dataset(Json row) : Instance(Class::dataset, std::move(row)), impl_(std::make_unique<Impl>()) {}
@@ -167,6 +175,7 @@ const fs::path& Dataset::folder() const { return impl_->folder; }
 std::shared_ptr<Subject> Dataset::subject(const std::string& name_or_id) const {
   Impl& i = *impl_;
   if (auto s = live(i.subjects, name_or_id)) return s;
+  if (!i.catalogue && !i.one) throw Error(code::not_found, "a remote copy's dataset: no subject `" + name_or_id + "` was described to it");
   auto self = std::const_pointer_cast<Dataset>(shared_from_this());
   auto made = std::make_unique<Subject::Impl>();
   made->dataset = self;
@@ -197,6 +206,10 @@ std::shared_ptr<Subject> Dataset::subject(const std::string& name_or_id) const {
 
 std::vector<std::shared_ptr<Subject>> Dataset::subjects() const {
   std::vector<std::shared_ptr<Subject>> out;
+  if (!impl_->catalogue && !impl_->one) {   // a remote copy's: the subjects described to it
+    for (auto& [id, w] : impl_->subjects) if (auto s = w.lock()) out.push_back(s);
+    return out;
+  }
   if (impl_->catalogue) {
     for (const auto& e : impl_->catalogue->entries())
       if (e.status == "registered" || e.status == "stale") out.push_back(subject(e.subject_id));
@@ -432,6 +445,13 @@ std::vector<std::string> Node::array_names() const {
 
 std::shared_ptr<const ArraySource> Node::array(const std::string& name) const {
   if (const auto it = sources_.find(name); it != sources_.end()) return it->second;
+  if (stored() && subject_ && subject_->remote()) {   // a remote subject's: the source its copy reads through, from the description's {dtype, shape}
+    const Subject::Impl& i = subject_->impl();
+    const auto d = i.described.find(id());
+    const Json meta = d == i.described.end() ? Json() : d->second.value("arrays", Json::object()).value(name, Json());
+    if (!meta.is_object()) throw Error(code::not_found, "'" + this->name() + "' has no array `" + name + "` described");
+    return sources_[name] = i.arrays(id(), name, meta);
+  }
   const std::string key = stored() && subject_ ? array_key(name) : std::string();
   if (key.empty()) throw Error(code::not_found, "'" + this->name() + "' has no array `" + name + "`");
   return sources_[name] = std::make_shared<const StoreSource>(subject_, key);
@@ -607,15 +627,46 @@ std::shared_ptr<T> make(const Records& rec, const std::string& id, const std::sh
 }  // namespace
 
 // the instance for an id, made on first use while none is held; nullptr when the subject's database holds no such row
+// a remote subject's stored object, made from its description (its row, and a manifold's own properties, a selection's factors); nullptr when none
+template <class T>
+std::shared_ptr<T> from_description(const Subject::Impl& i, const std::string& id, const std::shared_ptr<Subject>& s) {
+  const auto it = i.described.find(id);
+  if (it == i.described.end() || it->second.value("class", std::string()) != Kind<T>::table) return nullptr;
+  const Json& d = it->second;
+  if constexpr (std::is_same_v<T, Manifold>) return std::make_shared<Manifold>(d.at("row"), d.value("own", Json::object()), s);
+  else if constexpr (std::is_same_v<T, Selection>) return std::make_shared<Selection>(d.at("row"), d.value("factors", Json::array()), s);
+  else return std::make_shared<T>(d.at("row"), s);
+}
+
 template <class T>
 std::shared_ptr<T> instance(const Subject& subject, Subject::Impl& i, std::map<std::string, std::weak_ptr<T>>& map, const std::string& id) {
   if (auto p = live(map, id)) return p;
-  auto p = make<T>(i.rec(), id, std::const_pointer_cast<Subject>(subject.shared_from_this()));
+  const auto self = std::const_pointer_cast<Subject>(subject.shared_from_this());
+  auto p = i.remote ? from_description<T>(i, id, self) : make<T>(i.rec(), id, self);
   if (p) map[id] = p;
   return p;
 }
 
 namespace {
+
+// a remote subject's: by id, else the one described with that name
+template <class T>
+std::shared_ptr<T> remote_named(const Subject& s, Subject::Impl& i, std::map<std::string, std::weak_ptr<T>>& map, const std::string& key) {
+  if (auto p = instance<T>(s, i, map, key)) return p;
+  std::vector<std::string> ids;
+  for (const auto& [id, d] : i.described)
+    if (d.value("class", std::string()) == Kind<T>::table && d.at("row").value("name", std::string()) == key) ids.push_back(id);
+  if (ids.empty()) throw Error(code::not_found, s.name() + ": no " + Kind<T>::table + " `" + key + "` described to this copy");
+  if (ids.size() > 1) throw Error(code::ambiguous, s.name() + ": several " + Kind<T>::table + "s are named `" + key + "`");
+  return instance<T>(s, i, map, ids.front());
+}
+template <class T>
+std::vector<std::shared_ptr<T>> remote_all(const Subject& s, Subject::Impl& i, std::map<std::string, std::weak_ptr<T>>& map) {
+  std::vector<std::shared_ptr<T>> out;
+  for (const auto& [id, d] : i.described)
+    if (d.value("class", std::string()) == Kind<T>::table) out.push_back(instance<T>(s, i, map, id));
+  return out;
+}
 
 template <class T, class Repo, class Where>
 std::shared_ptr<T> by_name_or_id(const Subject& s, Subject::Impl& i, std::map<std::string, std::weak_ptr<T>>& map, const Repo& repo, const std::string& key) {
@@ -640,30 +691,37 @@ std::vector<std::shared_ptr<T>> all_of(const Subject& s, Subject::Impl& i, std::
 }  // namespace
 
 std::shared_ptr<Manifold> Subject::manifold(const std::string& k) const {
+  if (impl_->remote) return remote_named<Manifold>(*this, *impl_, impl_->manifolds, k);
   const Records rec = impl_->rec();
   return by_name_or_id<Manifold, records::Manifolds, records::ManifoldWhere>(*this, *impl_, impl_->manifolds, rec.manifolds(), k);
 }
 std::shared_ptr<Field> Subject::field(const std::string& k) const {
+  if (impl_->remote) return remote_named<Field>(*this, *impl_, impl_->fields, k);
   const Records rec = impl_->rec();
   return by_name_or_id<Field, records::Fields, records::FieldWhere>(*this, *impl_, impl_->fields, rec.fields(), k);
 }
 std::shared_ptr<Selection> Subject::selection(const std::string& k) const {
+  if (impl_->remote) return remote_named<Selection>(*this, *impl_, impl_->selections, k);
   const Records rec = impl_->rec();
   return by_name_or_id<Selection, records::Selections, records::SelectionWhere>(*this, *impl_, impl_->selections, rec.selections(), k);
 }
 std::shared_ptr<Operator> Subject::operator_(const std::string& k) const {
+  if (impl_->remote) return remote_named<Operator>(*this, *impl_, impl_->operators, k);
   const Records rec = impl_->rec();
   return by_name_or_id<Operator, records::Operators, records::OperatorWhere>(*this, *impl_, impl_->operators, rec.operators(), k);
 }
 std::vector<std::shared_ptr<Manifold>> Subject::manifolds() const {
+  if (impl_->remote) return remote_all<Manifold>(*this, *impl_, impl_->manifolds);
   const Records rec = impl_->rec();
   return all_of<Manifold, records::Manifolds, records::ManifoldWhere>(*this, *impl_, impl_->manifolds, rec.manifolds());
 }
 std::vector<std::shared_ptr<Field>> Subject::fields() const {
+  if (impl_->remote) return remote_all<Field>(*this, *impl_, impl_->fields);
   const Records rec = impl_->rec();
   return all_of<Field, records::Fields, records::FieldWhere>(*this, *impl_, impl_->fields, rec.fields());
 }
 std::vector<std::shared_ptr<Selection>> Subject::selections() const {
+  if (impl_->remote) return remote_all<Selection>(*this, *impl_, impl_->selections);
   const Records rec = impl_->rec();
   return all_of<Selection, records::Selections, records::SelectionWhere>(*this, *impl_, impl_->selections, rec.selections());
 }
@@ -679,13 +737,14 @@ void Subject::adopt(const std::shared_ptr<Selection>& made) const {
   if (!made || (made->holder() && made->holder()->id() != id())) throw Error(code::invalid_argument, "adopt: the selection is not one of " + name() + "'s");
   if (made->stored()) throw Error(code::invalid_argument, "adopt: selection " + made->id() + " is stored already");
   if (auto held = live(impl_->selections, made->id()); held && held != made) throw Error(code::ambiguous, "adopt: another instance of selection " + made->id() + " is held");
-  const auto stored = detail::make_selection(impl_->rec(), made->id(), std::const_pointer_cast<Subject>(shared_from_this()));
+  const auto self = std::const_pointer_cast<Subject>(shared_from_this());
+  const auto stored = impl_->remote ? from_description<Selection>(*impl_, made->id(), self) : detail::make_selection(impl_->rec(), made->id(), self);
   if (!stored) throw Error(code::not_found, "adopt: " + name() + " holds no selection " + made->id() + " (store it first)");
   made->row_ = stored->row();
   made->factors_ = stored->factors_;
-  made->subject_ = std::const_pointer_cast<Subject>(shared_from_this());
+  made->subject_ = self;
   made->stored_ = true;
-  made->sources_.clear();
+  if (!impl_->remote) made->sources_.clear();   // a remote subject's copy keeps the values it holds: the same bytes as stored
   impl_->selections[made->id()] = made;
 }
 
@@ -694,13 +753,14 @@ void Subject::adopt(const std::shared_ptr<Manifold>& made) const {
   if (made->stored()) throw Error(code::invalid_argument, "adopt: manifold " + made->id() + " is stored already");
   if (made->holder() && made->holder()->id() != id()) throw Error(code::invalid_argument, "adopt: manifold " + made->name() + " lies in " + made->holder()->name());
   if (auto held = live(impl_->manifolds, made->id()); held && held != made) throw Error(code::ambiguous, "adopt: another instance of manifold " + made->id() + " is held");
-  const auto stored = detail::make_manifold(impl_->rec(), made->id(), std::const_pointer_cast<Subject>(shared_from_this()));
+  const auto self = std::const_pointer_cast<Subject>(shared_from_this());
+  const auto stored = impl_->remote ? from_description<Manifold>(*impl_, made->id(), self) : detail::make_manifold(impl_->rec(), made->id(), self);
   if (!stored) throw Error(code::not_found, "adopt: " + name() + " holds no manifold " + made->id() + " (store it first)");
   made->row_ = stored->row();
   made->own_ = stored->own_;
-  made->subject_ = std::const_pointer_cast<Subject>(shared_from_this());
+  made->subject_ = self;
   made->stored_ = true;
-  made->sources_.clear();   // its arrays are read from the store from now on
+  if (!impl_->remote) made->sources_.clear();   // its arrays are read from the store from now on (a remote copy keeps the bytes it holds)
   impl_->manifolds[made->id()] = made;
 }
 
@@ -709,16 +769,23 @@ void Subject::adopt(const std::shared_ptr<Field>& made) const {
   if (made->stored()) throw Error(code::invalid_argument, "adopt: field " + made->id() + " is stored already");
   if (made->holder() && made->holder()->id() != id()) throw Error(code::invalid_argument, "adopt: field " + made->name() + " lies in " + made->holder()->name());
   if (auto held = live(impl_->fields, made->id()); held && held != made) throw Error(code::ambiguous, "adopt: another instance of field " + made->id() + " is held");
-  const auto r = impl_->rec().fields().read(made->id());
-  if (!r) throw Error(code::not_found, "adopt: " + name() + " holds no field " + made->id() + " (store it first)");
-  made->row_ = r->to_json();
+  if (impl_->remote) {
+    const auto stored = from_description<Field>(*impl_, made->id(), std::const_pointer_cast<Subject>(shared_from_this()));
+    if (!stored) throw Error(code::not_found, "adopt: " + name() + " holds no field " + made->id() + " (store it first)");
+    made->row_ = stored->row();
+  } else {
+    const auto r = impl_->rec().fields().read(made->id());
+    if (!r) throw Error(code::not_found, "adopt: " + name() + " holds no field " + made->id() + " (store it first)");
+    made->row_ = r->to_json();
+    made->sources_.clear();
+  }
   made->subject_ = std::const_pointer_cast<Subject>(shared_from_this());
   made->stored_ = true;
-  made->sources_.clear();
   impl_->fields[made->id()] = made;
 }
 
 std::vector<std::shared_ptr<Operator>> Subject::operators() const {
+  if (impl_->remote) return remote_all<Operator>(*this, *impl_, impl_->operators);
   const Records rec = impl_->rec();
   return all_of<Operator, records::Operators, records::OperatorWhere>(*this, *impl_, impl_->operators, rec.operators());
 }
@@ -730,6 +797,12 @@ Related Subject::resolve(const std::string& table, const std::string& id) const 
   if (table == "field") return wrap(instance<Field>(*this, i, i.fields, id));
   if (table == "selection") return wrap(instance<Selection>(*this, i, i.selections, id));
   if (table == "operator") return wrap(instance<Operator>(*this, i, i.operators, id));
+  if (i.remote) {   // what was described to this copy, nothing more
+    if (table == "subject" && id == this->id()) return std::const_pointer_cast<Subject>(shared_from_this());
+    if (table == "dataset" && id == i.dataset->id()) return i.dataset;
+    const auto r = i.rows.find(table + "/" + id);
+    return r != i.rows.end() ? Related(r->second) : Related(missing(table, id));
+  }
   if (table == "subject") {
     if (id == this->id()) return std::const_pointer_cast<Subject>(shared_from_this());
     try {
@@ -962,7 +1035,13 @@ std::shared_ptr<Manifold> product(const std::vector<std::shared_ptr<Manifold>>& 
       throw Error(code::invalid_argument, "the factors of a product lie in one subject: " + f->name() + " is in " + f->holder()->name() + ", another factor in " + s->name());
     s = f->holder();
   }
-  if (all_stored) {   // the stored product of stored factors, when there is one
+  if (all_stored && s->remote()) {   // a remote subject: the product described to it, when there is one
+    std::vector<std::string> found;
+    for (const auto& [id, d] : s->impl().described)
+      if (d.value("class", std::string()) == "manifold" && d.value("own", Json::object()).value("factors_", Json()) == Json(ids_of(factors))) found.push_back(id);
+    if (found.size() > 1) throw Error(code::ambiguous, s->name() + ": several described manifolds are the product " + names(factors));
+    if (found.size() == 1) return std::get<std::shared_ptr<Manifold>>(s->resolve("manifold", found.front()));
+  } else if (all_stored) {   // the stored product of stored factors, when there is one
     const auto rows = Records::of(*s->impl().db).manifolds().products_of(ids_of(factors));
     if (rows.size() > 1) return the_product(factors, rows, s, "manifold");   // refused: several
     if (rows.size() == 1) return std::get<std::shared_ptr<Manifold>>(s->resolve("manifold", rows.front().id));
@@ -1176,6 +1255,10 @@ Related Selection::relation(const std::string& name) const {
 std::optional<Json> Selection::own_property(const std::string& name) const {
   if (name != "names") return std::nullopt;
   if (!names_.is_null() || !stored() || !subject_) return names_;
+  if (subject_->remote()) {   // as described
+    const auto d = subject_->impl().described.find(id());
+    return d == subject_->impl().described.end() ? Json() : d->second.value("names", Json());
+  }
   const Json dictionary = row().value("dictionary_id", Json());   // a stored one: its dictionary's entries, name at code (codes 0, 1, ...; a gap named "")
   if (!dictionary.is_string()) return Json();
   const auto named = io::selection::lookup_names(*subject_->impl().db, dictionary.get<std::string>());
@@ -1186,7 +1269,7 @@ std::optional<Json> Selection::own_property(const std::string& name) const {
 }
 std::shared_ptr<const ArraySource> Selection::array(const std::string& name) const {
   if (const auto it = sources_.find(name); it != sources_.end()) return it->second;
-  if (!stored() || !subject_ || name != "values" || row().value("type", std::string()) != "spans" || !array_key(name).empty()) return Node::array(name);
+  if (!stored() || !subject_ || subject_->remote() || name != "values" || row().value("type", std::string()) != "spans" || !array_key(name).empty()) return Node::array(name);
   Subject::Impl& i = subject_->impl();
   const auto rows = i.store ? io::selection::spans_of(*i.db, *i.store, id()) : io::selection::spans_of(*i.db, id());
   std::vector<double> v;
@@ -1354,12 +1437,18 @@ void Subject::adopt(const std::shared_ptr<Operator>& made) const {
   if (made->stored()) throw Error(code::invalid_argument, "adopt: operator " + made->id() + " is stored already");
   if (made->holder() && made->holder()->id() != id()) throw Error(code::invalid_argument, "adopt: operator " + made->name() + " lies in " + made->holder()->name());
   if (auto held = live(impl_->operators, made->id()); held && held != made) throw Error(code::ambiguous, "adopt: another instance of operator " + made->id() + " is held");
-  const auto r = impl_->rec().operators().read(made->id());
-  if (!r) throw Error(code::not_found, "adopt: " + name() + " holds no operator " + made->id() + " (store it first)");
-  made->row_ = r->to_json();
+  if (impl_->remote) {
+    const auto stored = from_description<Operator>(*impl_, made->id(), std::const_pointer_cast<Subject>(shared_from_this()));
+    if (!stored) throw Error(code::not_found, "adopt: " + name() + " holds no operator " + made->id() + " (store it first)");
+    made->row_ = stored->row();
+  } else {
+    const auto r = impl_->rec().operators().read(made->id());
+    if (!r) throw Error(code::not_found, "adopt: " + name() + " holds no operator " + made->id() + " (store it first)");
+    made->row_ = r->to_json();
+    made->sources_.clear();
+  }
   made->subject_ = std::const_pointer_cast<Subject>(shared_from_this());
   made->stored_ = true;
-  made->sources_.clear();
   impl_->operators[made->id()] = made;
 }
 
@@ -1467,6 +1556,142 @@ std::shared_ptr<Eigenmodes> Manifold::eigenmodes() const {
     if (e->surface()->id() == id()) return e;
   }
   throw Error(code::not_found, subject_->name() + ": no stored eigenmodes of '" + name() + "' (make them with `nxr-neuro run eigenmodes --surface " + name() + "`)");
+}
+
+
+// ── descriptions: an object's properties as one JSON, for another copy of a session ──
+Json Subject::describe(const Instance& o) {
+  Json d{{"class", schema::table_of(o.class_of())}, {"id", o.id()}, {"stored", o.stored()}, {"row", o.row()}};
+  if (o.class_of() == Class::subject) {
+    const auto ds = static_cast<const Subject&>(o).dataset_instance();
+    d["dataset"] = Json{{"row", ds->row()}, {"folder", ds->folder().string()}};
+    return d;
+  }
+  const auto* n = dynamic_cast<const Node*>(&o);
+  if (!n) throw Error(code::invalid_argument, std::string("describe: a ") + schema::table_of(o.class_of()) + " is described by its subject");
+  Json made = Json::object();
+  std::vector<std::string> names = n->array_names();
+  if (const auto* m = dynamic_cast<const Manifold*>(&o)) {
+    d["own"] = m->own_;
+    if (!m->factors_.empty()) {
+      Json f = Json::array();
+      for (const auto& x : m->factors_) f.push_back(x->id());
+      made["factors"] = f;
+    }
+  } else if (const auto* sl = dynamic_cast<const Selection*>(&o)) {
+    d["factors"] = sl->factors_;
+    d["names"] = sl->property("names");
+    if (sl->on_) made["manifold"] = sl->on_->id();
+    if (names.empty() && sl->stored() && sl->row().value("type", std::string()) == "spans") names = {"values"};   // a stored spans selection's, from its rows
+  } else if (const auto* f = dynamic_cast<const Field*>(&o)) {
+    if (f->on_) made["manifold"] = f->on_->id();
+  } else if (const auto* op = dynamic_cast<const Operator*>(&o)) {
+    if (op->from_) made["from"] = op->from_->id();
+    if (op->to_) made["to"] = op->to_->id();
+  } else if (const auto* ms = dynamic_cast<const Measurements*>(&o)) {
+    if (ms->of_) made["selection"] = ms->of_->id();
+    if (ms->field_) made["field"] = ms->field_->id();
+    if (!ms->merge_.empty()) made["merge"] = ms->merge_;
+  }
+  if (!made.empty()) d["made"] = made;
+  Json arrays = Json::object();
+  for (const auto& name : names) {
+    const auto src = n->array(name);
+    arrays[name] = Json{{"dtype", src->dtype()}, {"shape", src->shape()}};
+  }
+  d["arrays"] = arrays;
+  Json rows = Json::object();   // its relations to rows with no class (an acquisition, a coordinate system): carried, since a copy has no database to read them from
+  if (o.stored() && n->holder())
+    for (const auto& r : schema::relations(o.class_of())) {
+      const auto id = o.column_text(r.name);
+      if (!id) continue;
+      const Related rel = n->relation(r.name);
+      if (const auto* j = std::get_if<Json>(&rel); j && !j->value("missing", false)) rows[std::string(r.table) + "/" + *id] = *j;
+    }
+  d["rows"] = rows;
+  return d;
+}
+
+std::shared_ptr<Instance> Subject::made_from(const Json& d, std::map<std::string, std::shared_ptr<const ArraySource>> arrays,
+                                             const std::function<std::shared_ptr<Instance>(const std::string&)>& related) {
+  if (d.value("stored", true)) throw Error(code::invalid_argument, "made_from: a stored object is read, not made (" + d.value("id", std::string()) + ")");
+  const std::string cls = d.value("class", std::string());
+  const Json made = d.value("made", Json::object());
+  auto get = [&](const char* key) -> std::shared_ptr<Instance> {
+    if (!made.contains(key)) return nullptr;
+    auto p = related(made[key].get<std::string>());
+    if (!p) throw Error(code::not_found, "made_from: " + cls + " " + d.value("id", std::string()) + " relates to " + made[key].get<std::string>() + ", which this copy does not hold");
+    return p;
+  };
+  auto manifold = [&](const char* key) { return std::dynamic_pointer_cast<Manifold>(get(key)); };
+  std::shared_ptr<Node> out;
+  if (cls == "manifold") {
+    std::vector<std::shared_ptr<Manifold>> factors;
+    std::shared_ptr<Subject> holder;
+    for (const auto& id : made.value("factors", Json::array())) {
+      auto f = std::dynamic_pointer_cast<Manifold>(related(id.get<std::string>()));
+      if (!f) throw Error(code::not_found, "made_from: the factor " + id.get<std::string>() + " is not held by this copy");
+      if (!holder) holder = f->holder();
+      factors.push_back(std::move(f));
+    }
+    auto m = std::make_shared<Manifold>(d.at("row"), d.value("own", Json::object()), holder);
+    m->factors_ = std::move(factors);
+    out = m;
+  } else if (cls == "field") {
+    auto on = manifold("manifold");
+    auto f = std::make_shared<Field>(d.at("row"), on ? on->holder() : nullptr);
+    f->on_ = std::move(on);
+    out = f;
+  } else if (cls == "selection") {
+    auto on = manifold("manifold");
+    auto sl = std::make_shared<Selection>(d.at("row"), d.value("factors", Json::array()), on ? on->holder() : nullptr);
+    sl->names_ = d.value("names", Json());
+    sl->on_ = std::move(on);
+    out = sl;
+  } else if (cls == "operator") {
+    auto from = manifold("from"), to = manifold("to");
+    auto op = std::make_shared<Operator>(d.at("row"), holder_of(from, to));
+    op->from_ = std::move(from);
+    op->to_ = std::move(to);
+    out = op;
+  } else if (cls == "measurement") {
+    auto of = std::dynamic_pointer_cast<Selection>(get("selection"));
+    auto x = std::make_shared<Measurements>(d.at("row"), of ? of->holder() : nullptr);
+    x->of_ = std::move(of);
+    x->field_ = std::dynamic_pointer_cast<Field>(get("field"));
+    x->merge_ = made.value("merge", std::string());
+    out = x;
+  } else {
+    throw Error(code::invalid_argument, "made_from: no made " + cls);
+  }
+  for (const auto& [name, meta] : d.value("arrays", Json::object()).items())
+    if (!arrays.count(name)) throw Error(code::not_found, "made_from: " + cls + " " + d.value("id", std::string()) + " has its array `" + name + "` missing");
+  out->sources_ = std::move(arrays);
+  out->stored_ = false;
+  return out;
+}
+
+std::shared_ptr<Subject> Subject::remote(const Json& d, RemoteArrays arrays) {
+  if (d.value("class", std::string()) != "subject" || !d.contains("dataset")) throw Error(code::invalid_argument, "a remote subject is made from a subject's description");
+  if (!arrays) throw Error(code::invalid_argument, "a remote subject reads its arrays through its copy: give `arrays`");
+  std::shared_ptr<Dataset> ds(new Dataset(d.at("dataset").at("row")));
+  ds->impl_->folder = d.at("dataset").value("folder", std::string());
+  auto impl = std::make_unique<Impl>();
+  impl->dataset = ds;
+  impl->remote = true;
+  impl->arrays = std::move(arrays);
+  std::shared_ptr<Subject> s(new Subject(d.at("row"), std::move(impl)));
+  ds->impl_->subjects[s->id()] = s;
+  return s;
+}
+
+bool Subject::remote() const { return impl_->remote; }
+
+void Subject::give(const Json& d) const {
+  if (!impl_->remote) throw Error(code::invalid_argument, "give: " + name() + " reads its own database; descriptions are given to a remote subject");
+  const std::string id = d.at("id").get<std::string>();
+  for (const auto& [key, row] : d.value("rows", Json::object()).items()) impl_->rows[key] = row;
+  impl_->described[id] = d;
 }
 
 }  // namespace nxr::io::classes

@@ -408,10 +408,11 @@ export function coreApi(M, NxrError) {
   }
   class Replica {
     /** `session` kept identical with the other copies: role 'sequencer' (orders and echoes the operations) or 'follower' (its operations are proposed and
-     *  applied when echoed: its methods return the operation with result 'proposed') */
-    constructor(session, role = 'follower') {
+     *  applied when echoed: its methods return the operation with result 'proposed'). `datasets: false`: a follower that reads no dataset (a browser
+     *  with no folder): its sequencer sends it the rows of what comes into play; its arrays are read through the sequencer */
+    constructor(session, role = 'follower', { datasets = true } = {}) {
       if (role !== 'sequencer' && role !== 'follower') throw invalid(`a replica is a sequencer or a follower, not '${role}'`);
-      Object.defineProperty(this, '_r', { value: call(() => new M.Replica(session._s, role)) });
+      Object.defineProperty(this, '_r', { value: call(() => new M.Replica(session._s, role, !!datasets)) });
       Object.defineProperty(this, 'session', { value: session });
       own(this, this._r);
     }

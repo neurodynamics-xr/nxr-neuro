@@ -45,10 +45,10 @@ export interface GridMode {
   grid_cell_samples: number;
 }
 
-/** one message of the replica protocol (docs/specs/2026-12-12-replica-protocol.md; nxr/session/replica.h): its structured part, beside its binary buffers (C order, little-endian). Kinds: propose (follower -> sequencer: an operation, not numbered), echo (sequencer -> every copy that joined: the operation numbered, applied or refused), array (one array's bytes in one buffer: an operation's elements once under their id, or a reply), read and region (a follower asks for an array's region, or a field's values at grid cells), hello and state (a copy joins or rejoins: the operations it missed and the state to check against), refused (a message that could not be taken, to its sender only) */
+/** one message of the replica protocol (docs/specs/2026-12-12-replica-protocol.md; nxr/session/replica.h): its structured part, beside its binary buffers (C order, little-endian). Kinds: propose (follower -> sequencer: an operation, not numbered), echo (sequencer -> every copy that joined: the operation numbered, applied or refused), array (one array's bytes in one buffer: an operation's elements once under their id, or a reply), read and region (a follower asks for an array's region, or a field's values at grid cells), made (a made object a store takes: its description and one buffer an array, once under its id), hello and state (a copy joins or rejoins: the operations it missed and the state to check against), refused (a message that could not be taken, to its sender only). To a copy that reads no dataset (its hello's datasets false), echo and state carry the rows of what comes into play (subjects, objects) */
 export interface ReplicaMessage {
   /** what the message is */
-  kind: "propose" | "echo" | "array" | "read" | "region" | "hello" | "state" | "refused";
+  kind: "propose" | "echo" | "array" | "made" | "read" | "region" | "hello" | "state" | "refused";
   /** the message's id (a UUIDv7 made by its sender); a proposal's id makes it idempotent: a proposal sent again is not applied again */
   id: string;
   /** the sending copy (its session's origin) */
@@ -89,6 +89,16 @@ export interface ReplicaMessage {
   counts?: number[];
   /** refused: why */
   reason?: string;
+  /** hello: false when the copy reads no dataset (a browser with no folder): its sequencer sends it the rows of what comes into play */
+  datasets?: boolean;
+  /** echo, state (to a copy that reads no dataset): the subjects open, described once a copy ({class, id, row, dataset {row, folder}}: Subject::describe) */
+  subjects?: Array<{ [key: string]: unknown }>;
+  /** echo, state (to a copy that reads no dataset): every stored object the operation (or the state and the operations missed) names, and what it relates to, first, described once a copy ({class, id, stored, row, own, factors, names, arrays {name: {dtype, shape}}, rows}: Subject::describe) */
+  objects?: Array<{ [key: string]: unknown }>;
+  /** made: the made object's properties (Subject::describe; stored false), from which the copy makes the same object */
+  description?: { [key: string]: unknown };
+  /** made: its arrays' names, one buffer each, in order */
+  arrays?: string[];
 }
 
 /** one change to a session's state: proposed by a copy, numbered and applied (or refused) by the copy that orders them, logged */

@@ -141,3 +141,45 @@ test('copies in two modules over MessagePorts reach one state; grid cells read t
     channel.port1.close(); late.port1.close();
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('a copy that reads no dataset: the rows of what comes into play, made objects stored alike, grid cells read through the sequencer', { skip }, async () => {
+  const kernelSide = (await load()).nxr, farSide = (await load()).nxr;
+  const dir = scratch();
+  try {
+    const ds = join(dir, 'demo');
+    const [P, F] = sphere();
+    const V = P.length / 3;
+    await kernelSide.create.dataset({ dataset: ds });
+    await kernelSide.create.subject({ dataset: ds, name: 'S1' });
+    await kernelSide.add.surface({ dataset: ds, subject: 'S1', name: 'helmet', vertices: kernelSide.array(P, [V, 3]), faces: kernelSide.array(F, [F.length / 3, 3]) });
+    await kernelSide.add.field({ dataset: ds, subject: 'S1', name: 'pair', manifold: 'helmet', value_type: 'vector2',
+      values: kernelSide.array(Float64Array.from({ length: 2 * V }, (_, k) => k), [V, 2]) });
+
+    const kernel = new kernelSide.Session(), far = new farSide.Session();
+    const orders = new kernelSide.Replica(kernel, 'sequencer'), remote = new farSide.Replica(far, 'follower', { datasets: false });
+    const channel = new MessageChannel();
+    orders.connect(kernelSide.message_port(channel.port1));
+    remote.connect(farSide.message_port(channel.port2));
+    await settle();
+    kernel.open_subject(ds, 'S1');
+    const S1 = kernelSide.open_dataset(ds).subject('S1');
+    const helmet = kernel.object(S1.manifold('helmet').id), pair = S1.field('pair');
+    kernel.set_address(helmet, 3);                              // gridded on the far copy from the arrays it asks for
+    await settle();
+    const front = far.make_selection(helmet.id, [4, 2, 9], 'front');
+    await settle();
+    far.store(front.arguments.id);
+    const line = kernelSide.Manifold.line(8, 0.5, 's', 0, 'made line');
+    const onProduct = kernelSide.Field.made(kernelSide.product(helmet, line), Float64Array.from({ length: 8 * V }, (_, k) => k / 8), 'made on product');
+    assert.equal(kernel.store(onProduct).result, 'applied');
+    kernel.add_display_layer('field', { object: pair.id });  // into play: its rows come
+    await settle();
+    assert.equal(remote.diverged, '');
+    assert.deepEqual(shared(far), shared(kernel));
+    assert.ok(far.object(onProduct.id).stored && far.object(front.arguments.id).stored);
+    const level = kernel.grid(helmet).space.levels[1];
+    const reply = await remote.read_cells(pair.id, level, 0, [[0, 0]]);
+    assert.equal(reply.structured.dtype, 'float64');
+    channel.port1.close();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

@@ -129,10 +129,10 @@ void bind_session(nb::module_& m) {
       .def("pump", &ss::Loopback::pump)
       .def("close", &ss::Loopback::close);
   nb::class_<ss::Replica>(m, "_Replica")
-      .def("__init__", [](ss::Replica* r, ss::Session& s, const std::string& role) {
+      .def("__init__", [](ss::Replica* r, ss::Session& s, const std::string& role, bool datasets) {
         if (role != "sequencer" && role != "follower") throw std::invalid_argument("a replica is a sequencer or a follower, not '" + role + "'");
-        new (r) ss::Replica(s, role == "sequencer" ? ss::Replica::Role::sequencer : ss::Replica::Role::follower);
-      }, "session"_a, "role"_a, nb::keep_alive<1, 2>())
+        new (r) ss::Replica(s, role == "sequencer" ? ss::Replica::Role::sequencer : ss::Replica::Role::follower, datasets);
+      }, "session"_a, "role"_a, "datasets"_a = true, nb::keep_alive<1, 2>())
       .def("connect", &ss::Replica::connect, "transport"_a, nb::keep_alive<1, 2>())
       .def("read", [](ss::Replica& r, const std::string& object, const std::string& name, std::vector<std::int64_t> start, std::vector<std::int64_t> stop, nb::callable done) {
         r.read(object, name, std::move(start), std::move(stop), callback_of(std::move(done)));

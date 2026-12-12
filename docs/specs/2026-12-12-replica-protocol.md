@@ -1,6 +1,6 @@
 # The replica protocol: copies of one session kept identical by messages over a transport (2026-12-12)
 
-**Status:** built (`session/include/nxr/session/replica.h`, `session/src/replica.cpp`; the Python face `nxr_neuro.Replica`, `Transport`, `Loopback`; the
+**Status:** built, with made objects and copies that read no dataset (section 7) (`session/include/nxr/session/replica.h`, `session/src/replica.cpp`; the Python face `nxr_neuro.Replica`, `Transport`, `Loopback`; the
 JavaScript face `nxr.Replica`, `nxr.transport`, `nxr.loopback`, `nxr.message_port`). The message is typed by the type schema
 (`io/schema/nxr.types.schema.json`, `$defs.replica_message`; TypeScript `ReplicaMessage` in `bindings/wasm-io/js/session_types.d.ts`, generated).
 
@@ -28,7 +28,8 @@ message carries `kind`, `id` (a UUIDv7 made by its sender) and `copy` (the sende
 | `array` | either way | `object` (the id), `name`, `dtype`, `shape`; a reply's `reply_to`; a region reply's `space_level`, `time_level`, `cells`, `counts`; a read's `start`, `stop` | one: the bytes |
 | `read` | follower → sequencer | `object`, `name`, optional `start`, `stop` (a region per axis) | none |
 | `region` | follower → sequencer | `object` (a field), `name` (default `values`), `space_level`, `time_level`, `cells` ([space cell, time cell] each) | none |
-| `hello` | follower → sequencer | `protocol` (1), `sequence` (the last number this copy applied; 0: none) | none |
+| `made` | sequencer → a copy | `object` (the id), `description` (the made object's properties, `Subject::describe`), `arrays` (their names, in buffer order); a reply's `reply_to` | one an array |
+| `hello` | follower → sequencer | `protocol` (1), `sequence` (the last number this copy applied; 0: none), `datasets` (false: this copy reads no dataset) | none |
 | `state` | sequencer → the copy that said hello | `reply_to`, `sequence` (the sequencer's last), `operations` (every operation numbered after the copy's last, in order), `state` (`$defs.session_state`) | none |
 | `refused` | to the sender only | `reply_to`, `reason` | none |
 
@@ -92,11 +93,21 @@ numbered: another copy's camera).
 A sequencer connects to any number of transports; a follower to one (a new one replaces the old). A transport delivers in order while open; a message
 that arrives before the replica is attached waits. Messages are delivered whole (the structured part and its buffers together).
 
-## 7. Not yet (each a later step, named so nothing assumes it)
+## 7. Made objects and copies that read no dataset
 
-- **Made manifolds and fields** put for storing (`put_made`) are not sent: their properties and arrays will travel as an `array` per array plus their
-  properties, under their id. A follower's echoed `store` of one is reported by `diverged()` until then.
-- **A follower without the dataset** (the standalone Studio's worker, a remote browser): `open_subject` and `store` need the rows from the sequencer
-  (objects made from their properties: the rows in the echo or in `state`, arrays by `read`).
+- **Made manifolds, fields, products, selections, operators and measurements** put for storing (`put_made`) travel when a `store` takes them: the store
+  lists them in `operation.arrays` (what each needs first: a product's made factors, a made field's made manifold; itself last) and the sequencer sends a
+  `made` message for each, once a copy, before the echo: its description (`Subject::describe`: class, id, row, a manifold's own properties, its made
+  relations by id, its arrays' dtype and shape) and one buffer an array. The follower makes the same object from them (`Subject::made_from`: same id,
+  properties and values), puts it, and applies the echoed `store` as an ADOPTION (it never writes). A copy that joins later asks with `read`, name `made`.
+- **A follower that reads no dataset** (the standalone Studio's worker, a remote browser) says so in its `hello` (`datasets: false`). Its sequencer then
+  puts in every echo and `state` the ROWS of what comes into play: `subjects` (each subject open, with its dataset's row and folder) and `objects` (every
+  stored object the operation names, or the state and the operations missed name, and what it relates to, first; each described once a link). The copy
+  makes a REMOTE SUBJECT from a subject's description (`Subject::remote`: no database; its stored objects made from the descriptions it is given) and
+  `open_subject` opens it in place of the dataset; a store is adopted from the rows in the echo. Arrays still come only by request: before an operation
+  that names a manifold is applied, the copy asks (`read`, whole) for the arrays its grid reads (the manifold's, its factors', its stored grid tree's;
+  a field preset's field), and applies it when they are here; any other array is read by `read` or `read_cells`.
+- Not yet: measurements and products of selections of a remote subject (refused: not described); a blocking read of a stored array mid-operation on a
+  copy that reads no dataset (the operations that need one ask before they are applied).
 - **The notebook widget's transport** (nxr, after the move of nxr onto the core's objects): a `Transport` whose send is the comm's `send(data, buffers)`
   and whose `receive` is called from the comm's message handler.

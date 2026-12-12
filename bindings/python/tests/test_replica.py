@@ -81,6 +81,48 @@ def test_two_copies_over_a_python_transport(tmp_path):
     assert np.frombuffer(buffers[0], np.float64).reshape(-1, 2).tolist() == values[rows].tolist()
 
 
+
+def test_a_copy_that_reads_no_dataset(tmp_path):
+    """a follower with no dataset (a browser's copy): the rows of what comes into play reach it in the echo and the state; it stores made manifolds,
+    fields and products as the kernel does (their properties and arrays once under their id), and reads a stored field's grid cells through the kernel"""
+    ds = tmp_path / "demo"
+    P, F = icosphere()
+    nn.create.dataset(dataset=ds)
+    nn.create.subject(dataset=ds, name="S1")
+    nn.add.surface(dataset=ds, subject="S1", name="helmet", vertices=P, faces=F)
+    values = np.arange(2 * len(P), dtype=np.float64).reshape(-1, 2) * 0.5
+    nn.add.field(dataset=ds, subject="S1", name="pair", manifold="helmet", values=values, value_type="vector2")
+
+    kernel, far = nn.Session(), nn.Session()
+    orders, remote = nn.Replica(kernel, "sequencer"), nn.Replica(far, "follower", datasets=False)
+    a, b, pump = pair()
+    orders.connect(a)
+    remote.connect(b)
+    pump()
+    kernel.open_subject(ds, "S1")
+    pump()
+    helmet = kernel.object(nn.open_dataset(ds).subject("S1").manifold("helmet").id)
+    field = nn.open_dataset(ds).subject("S1").field("pair")
+    kernel.set_address(helmet, vertex=3)                        # gridded on the far copy from the arrays it asks for
+    made = far.make_selection(helmet.id, [4, 2, 9], name="front")
+    pump()
+    far.store(made["arguments"]["id"])
+    line = nn.Manifold.line(8, 0.5, "s", name="made line")
+    on_product = nn.Field.made(nn.product(helmet, line), np.arange(8 * len(P), dtype=np.float64), name="made on product")
+    on_helmet = nn.Field.made(helmet, np.linspace(0, 1, len(P)).astype(np.float32), name="made on helmet")
+    assert kernel.store(on_product)["result"] == "applied" and kernel.store(on_helmet)["result"] == "applied"
+    kernel.add_display_layer("field", object=field.id)          # into play: its rows come
+    pump()
+    assert far.state["subjects"][0]["id"] == kernel.state["subjects"][0]["id"]
+    assert shared(far) == shared(kernel) and remote.diverged == ""
+    assert far.object(on_helmet.id).stored and far.object(made["arguments"]["id"]).stored
+
+    got = []
+    remote.read_cells(field.id, kernel.grid(helmet).space.levels[1], 0, [(0, 0)], lambda s, buffers: got.append(s))
+    pump()
+    assert got[0]["kind"] == "array" and got[0]["dtype"] == "float64"
+
+
 BRIDGE = Path(__file__).resolve().parents[2] / "wasm-io" / "test" / "bridge.mjs"
 
 

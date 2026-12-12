@@ -229,7 +229,8 @@ export interface Transport {
 }
 export interface ReplicaReply { structured: ReplicaMessage; buffers: Uint8Array[]; array: NxrArray }
 export declare class Replica {
-  constructor(session: Session, role?: 'sequencer' | 'follower');
+  /** `datasets: false`: a follower that reads no dataset (a browser with no folder): the rows of what comes into play reach it from its sequencer */
+  constructor(session: Session, role?: 'sequencer' | 'follower', options?: { datasets?: boolean });
   readonly session: Session;
   connect(transport: Transport): void;
   read(object: Instance | string, name: string, region?: { start?: number[]; stop?: number[] }): Promise<ReplicaReply>;
