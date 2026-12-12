@@ -254,6 +254,11 @@ class Selection : public Node {
   // A selection MADE in memory (not stored): its row as it will be stored ({id, name, type, manifold_id, ...}); `stored()` false until `Subject::adopt`.
   static std::shared_ptr<Selection> made(Json row, std::shared_ptr<Subject> subject);
 
+ protected:
+  // "values": its stored per-element array (codes of a partition, indices of a set), from its row's array_path
+  std::string array_key(const std::string& name) const override;
+  std::vector<std::string> stored_array_names() const override;
+
  private:
   friend class Subject;
   Json factors_;   // [{selection, level}] in order; empty: not a product

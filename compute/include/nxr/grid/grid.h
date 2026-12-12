@@ -37,6 +37,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -228,7 +229,7 @@ class TreeGrid : public FactorGrid {
  public:
   Kind kind() const override { return Kind::space; }
   const grid::Level& level(int j) const override;
-  std::int64_t elements() const override { return static_cast<std::int64_t>(star0().size()); }
+  std::int64_t elements() const override { return static_cast<std::int64_t>(codes_.size()); }
   std::int64_t cellOf(int j, std::int64_t vertex) const override;
   /** every vertex's grid cell at level j (-1: none) */
   const std::vector<std::int32_t>& cellsOf(int j) const { return level(j).cellOf; }
@@ -256,8 +257,10 @@ class TreeGrid : public FactorGrid {
   std::vector<std::int64_t> members(int j, std::int64_t cell) const;
   /** a grid cell's centre vertex: the member nearest its star0-weighted centroid (nxr::grid::tileCentres); -1 for an empty one */
   std::int64_t centre(int j, std::int64_t cell) const;
-  const std::vector<double>& positions() const { return positions_; }
-  const Eigen::VectorXd& star0() const { return fine_.star0; }
+  const std::vector<double>& positions() const { geometry(); return positions_; }
+  const Eigen::VectorXd& star0() const { geometry(); return fine_.star0; }
+  /** whether its geometry (positions, cells, operators) has been read: a grid made from a stored tree reads it only when a step needs it */
+  bool geometryRead() const;
   /** what each step took (s) */
   std::map<std::string, double> timings() const;
   /** the vertex level (depth + 1): one vertex a grid cell, numbered by the vertex */
@@ -272,6 +275,11 @@ class TreeGrid : public FactorGrid {
 
  protected:
   TreeGrid(std::string name, std::vector<double> positions) : FactorGrid(std::move(name)), positions_(std::move(positions)) {}
+  /** the geometry, read and assembled once when first needed (a grid made from a stored tree; none: made with its geometry) */
+  void geometry() const;
+  std::function<void()> load_;
+  mutable std::once_flag geometry_once_;
+  mutable bool geometry_read_ = true;
   /** the tree's codes, depth and slots: the order, the levels */
   void setTree(std::vector<std::int32_t> codes, int depth, std::int64_t slots);
   /** the eigenvalue `grid_cells` grid cells stand for by Weyl's law */
@@ -300,9 +308,11 @@ class SurfaceGrid : public TreeGrid {
  public:
   /** positions [V x 3] row-major, faces [F x 3] 0-based; `tree`: a stored tree to read the grid from (none: the method computes it) */
   SurfaceGrid(const std::vector<double>& positions, const std::vector<std::int32_t>& faces, std::string name = "surface", const std::optional<Tree>& tree = std::nullopt);
+  /** from a STORED tree and the surface's area alone: no geometry read; `read` gives the positions and faces when a step first needs them */
+  SurfaceGrid(const Tree& tree, double area, std::function<std::pair<std::vector<double>, std::vector<std::int32_t>>()> read, std::string name = "surface");
   double area() const { return measure_; }
   /** the faces [F x 3] it was made from (navigation's half-edge mesh is made from them) */
-  const std::vector<std::int32_t>& faces() const { return faces_; }
+  const std::vector<std::int32_t>& faces() const { geometry(); return faces_; }
   double spacing() const { return std::sqrt(measure_ / static_cast<double>(elements())); }
   /** the cotan pencil's largest eigenvalue by power iteration (for numerical methods: step sizes, Chebyshev intervals), computed when first asked */
   double lambdaMaxPowerIteration() const;
@@ -310,6 +320,7 @@ class SurfaceGrid : public TreeGrid {
   int weylLevels() const;
 
  private:
+  void assemble(const std::vector<double>& positions, const std::vector<std::int32_t>& faces);
   double weyl(double n) const override { return 4 * M_PI * n / measure_; }
   mutable std::optional<double> lambda_max_power_;
   std::vector<std::int32_t> faces_;
@@ -324,11 +335,14 @@ class GraphGrid : public TreeGrid {
  public:
   /** positions [V x 3] row-major, edges [E x 2] 0-based (edge e goes from its first vertex to its second); `tree`: a stored tree */
   GraphGrid(const std::vector<double>& positions, const std::vector<std::int32_t>& edges, std::string name = "graph", const std::optional<Tree>& tree = std::nullopt);
+  /** from a STORED tree, the total length and the stored lambda_max alone: no geometry read; `read` gives the positions and edges when first needed */
+  GraphGrid(const Tree& tree, double length, double lambda_max, std::function<std::pair<std::vector<double>, std::vector<std::int32_t>>()> read, std::string name = "graph");
   double length() const { return measure_; }
   /** the edges [E x 2] it was made from */
-  const std::vector<std::int32_t>& edges() const { return edges_; }
+  const std::vector<std::int32_t>& edges() const { geometry(); return edges_; }
 
  private:
+  std::vector<double> assemble(const std::vector<double>& positions, const std::vector<std::int32_t>& edges);   // the edges' lengths
   double weyl(double n) const override { return std::pow(M_PI * n / measure_, 2); }
   std::vector<std::int32_t> edges_;
 };

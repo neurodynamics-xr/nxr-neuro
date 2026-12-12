@@ -47,17 +47,6 @@ std::vector<T> values_of(const io::task::CommandArray& a, const char* what) {
   return out;
 }
 
-nxr::pipelines::face::ReadNodeRequest request_for(const cl::Manifold& m, const std::string& name) {
-  nxr::pipelines::face::ReadNodeRequest rq;
-  rq.dataset = m.holder()->dataset_instance()->folder().string();
-  rq.subject = m.holder()->name();
-  rq.name = name;
-  return rq;
-}
-const io::task::CommandArray& array_named(const io::task::CommandResult& r, const char* name, const std::string& of) {
-  for (const auto& a : r.arrays) if (a.name == name) return a;
-  throw std::invalid_argument("'" + of + "' has no array " + name);
-}
 std::vector<std::int64_t> as_int64(const io::task::CommandArray& a) {
   std::vector<std::int64_t> out;
   if (a.dtype == "int64") { out.resize(a.bytes.size() / 8); std::memcpy(out.data(), a.bytes.data(), a.bytes.size()); }
@@ -66,8 +55,8 @@ std::vector<std::int64_t> as_int64(const io::task::CommandArray& a) {
   return out;
 }
 
-struct Found { std::string id; Json record; std::vector<std::int32_t> codes; std::vector<std::int64_t> order; };
-// the stored tree of a surface, when there is one
+struct Found { std::string id; Json record; std::vector<std::int32_t> codes; };
+// the stored tree of a surface, when there is one: its row's record and its codes (ONE small integer array), nothing of the geometry
 std::optional<Found> find_tree(const cl::Manifold& m) {
   std::shared_ptr<cl::Selection> t;
   try { t = m.holder()->selection(tree_name(m.name())); } catch (const io::Error&) { return std::nullopt; }
@@ -77,22 +66,16 @@ std::optional<Found> find_tree(const cl::Manifold& m) {
   const Json params = t->property("params");
   f.record = params.is_object() && params.contains("producer") ? params["producer"].value("grid_tree", Json()) : Json();
   if (!f.record.is_object()) throw std::invalid_argument("'" + tree_name(m.name()) + "' is not a grid tree (no grid_tree record in its producer)");
-  for (const auto c : as_int64(array_named(nxr::pipelines::face::read_selection(request_for(m, tree_name(m.name()))), "codes", tree_name(m.name())))) f.codes.push_back(static_cast<std::int32_t>(c));
-  f.order = as_int64(array_named(nxr::pipelines::face::read_selection(request_for(m, order_name(m.name()))), "values", order_name(m.name())));
+  const auto codes = t->array("values");   // through the selection's own row (its array_path): the one array read
+  io::task::CommandArray a;
+  a.name = "codes"; a.dtype = codes->dtype(); a.shape = codes->shape(); a.bytes = codes->read();
+  for (const auto c : as_int64(a)) f.codes.push_back(static_cast<std::int32_t>(c));
   return f;
 }
-// refused when the grid's tree or order is not the stored one
-void check_tree(const grid::TreeGrid& g, const Found& f, const std::string& why) {
-  if (g.tree().codes != f.codes) throw std::invalid_argument("the grid tree of '" + g.name() + "' " + why + " differs from the stored one (" + f.id + "): its cell numbers would change; refused");
-  for (std::int64_t k = 0; k < g.order().count; ++k)
-    if (k >= static_cast<std::int64_t>(f.order.size()) || g.order().at(k) != f.order[static_cast<std::size_t>(k)])
-      throw std::invalid_argument("the grid order of '" + g.name() + "' " + why + " differs from the stored one (" + f.id + ") at position " + std::to_string(k) + "; refused");
-}
 
-// a surface's (or a graph manifold's) positions and faces (edges), read through the pipelines' face (`read manifold`); the stored tree used and checked
-std::shared_ptr<const grid::TreeGrid> tree_grid(const cl::Manifold& m, bool graph) {
-  // through the object, whatever made it: a made surface's memory sources, a stored one's store sources (read here, whole)
-  auto arrays = m.array_names();
+// a surface's (or a graph manifold's) positions and faces (edges), read through the object's array sources (a made surface's memory, a stored one's store)
+std::pair<std::vector<double>, std::vector<std::int32_t>> geometry_of(const cl::Manifold& m, bool graph) {
+  const auto arrays = m.array_names();
   const std::string cells_name = graph ? "edges" : "faces";
   const bool has_cells = std::find(arrays.begin(), arrays.end(), cells_name) != arrays.end();
   if (std::find(arrays.begin(), arrays.end(), "positions") == arrays.end() || (!has_cells && !graph))
@@ -106,22 +89,40 @@ std::shared_ptr<const grid::TreeGrid> tree_grid(const cl::Manifold& m, bool grap
     a.bytes = src->read();
     return a;
   };
-  const auto P = values_of<double>(as_command("positions"), "positions");
-  const auto C = has_cells ? values_of<std::int32_t>(as_command(cells_name), graph ? "edges" : "faces") : std::vector<std::int32_t>{};
-  auto made = [&](const std::optional<grid::Tree>& t) -> std::shared_ptr<const grid::TreeGrid> {
-    if (graph) return std::make_shared<const grid::GraphGrid>(P, C, m.name(), t);
-    return std::make_shared<const grid::SurfaceGrid>(P, C, m.name(), t);
+  return {values_of<double>(as_command("positions"), "positions"),
+          has_cells ? values_of<std::int32_t>(as_command(cells_name), cells_name.c_str()) : std::vector<std::int32_t>{}};
+}
+
+// a surface's (or graph manifold's) grid: a STORED tree is read (its codes only; the geometry read when a step first needs it, through the object);
+// with none stored (or a made surface), the tree is made from the geometry. That a recomputed tree equals the stored one is a test's check, not every open's.
+std::shared_ptr<const grid::TreeGrid> tree_grid(const std::shared_ptr<cl::Manifold>& m, bool graph) {
+  const auto found = m->stored() ? find_tree(*m) : std::nullopt;   // a made surface has no stored tree
+  if (!found) {
+    const auto [P, C] = geometry_of(*m, graph);
+    if (graph) return std::make_shared<const grid::GraphGrid>(P, C, m->name());
+    return std::make_shared<const grid::SurfaceGrid>(P, C, m->name());
+  }
+  const grid::Tree tree{found->codes, found->record.value("depth", 0), found->record.value("slots", std::int64_t(2))};
+  std::weak_ptr<cl::Manifold> weak = m;   // the grid is cached by the manifold: it must not keep it alive
+  auto read = [weak, graph, name = m->name()] {
+    const auto held = weak.lock();
+    if (!held) throw std::invalid_argument("'" + name + "' was let go of before its grid read its geometry");
+    return geometry_of(*held, graph);
   };
-  const auto found = m.stored() ? find_tree(m) : std::nullopt;   // a made surface has no stored tree
-  if (!found) return made(std::nullopt);
+  Json measure = m->property("measure");
   std::shared_ptr<const grid::TreeGrid> g;
-  const std::string method = graph ? grid::kGraphTreeMethod : grid::kTreeMethod;
-  if (found->record.value("version", 0) == grid::kTreeVersion && found->record.value("method", method) == method) {   // the same method: recomputed, it must be the stored one
-    g = made(std::nullopt);
-    check_tree(*g, *found, "recomputed (method version " + std::to_string(grid::kTreeVersion) + ")");
-  } else {                                                         // another method or version: the stored tree is the one the stored grid cells refer to
-    g = made(grid::Tree{found->codes, found->record.value("depth", 0), found->record.value("slots", std::int64_t(2))});
-    check_tree(*g, *found, "read from its stored codes");
+  if (graph) {
+    if (!measure.is_number() || !found->record.contains("lambda_max")) {   // an older record: what the rows lack comes from the geometry
+      const auto [P, C] = geometry_of(*m, graph);
+      g = std::make_shared<const grid::GraphGrid>(P, C, m->name(), tree);
+    } else {
+      g = std::make_shared<const grid::GraphGrid>(tree, measure.get<double>(), found->record["lambda_max"].get<double>(), read, m->name());
+    }
+  } else if (!measure.is_number()) {
+    const auto [P, C] = geometry_of(*m, graph);
+    g = std::make_shared<const grid::SurfaceGrid>(P, C, m->name(), tree);
+  } else {
+    g = std::make_shared<const grid::SurfaceGrid>(tree, measure.get<double>(), read, m->name());
   }
   g->noteStoredTree(found->id);
   return g;
@@ -147,7 +148,7 @@ grid::Grid make(const std::shared_ptr<cl::Manifold>& m, const std::optional<Thro
                                                              unit.is_string() ? unit.get<std::string>() : std::string(), m->name()),
                       nullptr};
   }
-  if (kind == "surface" || kind == "graph") return grid::Grid{tree_grid(*m, kind == "graph"), nullptr};
+  if (kind == "surface" || kind == "graph") return grid::Grid{tree_grid(m, kind == "graph"), nullptr};
   if (kind == "image" || kind == "volume") {   // a regular lattice: the product of its lines, read from its rows
     const Json dims = m->property("dimensions");
     if (!dims.is_array() || dims.empty()) throw std::invalid_argument("'" + m->name() + "' (" + kind + ") is not a closed-form lattice: no grid by counts and spacings");

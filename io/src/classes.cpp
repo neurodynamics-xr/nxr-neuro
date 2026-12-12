@@ -346,6 +346,10 @@ std::string Field::array_key(const std::string& name) const {
   return name == "values" && row().value("layout", std::string()) == "dense" && row().contains("path") && row()["path"].is_string() ? row()["path"].get<std::string>() : std::string();
 }
 std::vector<std::string> Field::stored_array_names() const { return array_key("values").empty() ? std::vector<std::string>{} : std::vector<std::string>{"values"}; }
+std::string Selection::array_key(const std::string& name) const {
+  return name == "values" && row().contains("array_path") && row()["array_path"].is_string() ? row()["array_path"].get<std::string>() : std::string();
+}
+std::vector<std::string> Selection::stored_array_names() const { return array_key("values").empty() ? std::vector<std::string>{} : std::vector<std::string>{"values"}; }
 
 // ── Subject ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 

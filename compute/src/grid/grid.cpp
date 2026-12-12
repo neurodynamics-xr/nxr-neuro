@@ -314,15 +314,35 @@ SurfaceGrid::SurfaceGrid(const std::vector<double>& positions, const std::vector
     diameter_ = tree.diameter;
     setTree(tree.codes, tree.depth, tree.slots);
   }
-  t = std::chrono::steady_clock::now();
+  assemble(positions, faces);
+  measure_ = fine_.star0.sum();
+  lambda_max_ = 4 * M_PI * nV / measure_;   // Weyl: the grid's top
+}
+void SurfaceGrid::assemble(const std::vector<double>& positions, const std::vector<std::int32_t>& faces) {
+  const int nV = static_cast<int>(positions.size() / 3), nF = static_cast<int>(faces.size() / 3);
+  const auto t = std::chrono::steady_clock::now();
   const auto dec = geometry::assembleDECOperators(geometry::surfaceArrays(positions.data(), nV, faces.data(), nF, geometry::intrinsicOptions(true)));
   fine_.d0 = dec.d0;
   fine_.d1 = dec.d1;
   fine_.star0 = dec.hodge0.diagonal();
   fine_.star1 = dec.hodge1.diagonal();
   timings_["operators_s"] = seconds_since(t);
-  measure_ = fine_.star0.sum();
-  lambda_max_ = 4 * M_PI * nV / measure_;   // Weyl: the grid's top
+}
+SurfaceGrid::SurfaceGrid(const Tree& stored, double area, std::function<std::pair<std::vector<double>, std::vector<std::int32_t>>()> read, std::string name)
+    : TreeGrid(std::move(name), {}) {
+  if (!(area > 0) || !std::isfinite(area)) throw std::invalid_argument("the area of '" + name_ + "' must be positive to grid it from its stored tree");
+  setTree(stored.codes, stored.depth, stored.slots);   // the stored tree: read, not recomputed (its measured diameters are the method's: NaN)
+  measure_ = area;
+  lambda_max_ = 4 * M_PI * static_cast<double>(stored.codes.size()) / area;
+  geometry_read_ = false;
+  load_ = [this, read = std::move(read)] {
+    auto [positions, faces] = read();
+    if (positions.size() != 3 * codes_.size() || faces.empty() || faces.size() % 3)
+      throw std::invalid_argument("the geometry of '" + name_ + "' does not fit its stored tree of " + std::to_string(codes_.size()) + " vertices");
+    assemble(positions, faces);
+    positions_ = std::move(positions);
+    faces_ = std::move(faces);
+  };
 }
 namespace {
 // a graph manifold's tree: per connected piece, each part halved by equal mass across its weighted diameter (Dijkstra from a seed, from the farthest
@@ -408,6 +428,40 @@ bisection::Tree graph_tree(std::int64_t n, const std::vector<std::int32_t>& edge
 GraphGrid::GraphGrid(const std::vector<double>& positions, const std::vector<std::int32_t>& edges, std::string name, const std::optional<Tree>& stored)
     : TreeGrid(std::move(name), positions), edges_(edges) {
   if (positions.empty() || positions.size() % 3 || edges.size() % 2) throw std::invalid_argument("a graph manifold's grid needs positions [V x 3] and edges [E x 2]");
+  const std::int64_t nV = static_cast<std::int64_t>(positions.size() / 3);
+  const std::vector<double> length = assemble(positions, edges);
+  const auto t = std::chrono::steady_clock::now();
+  if (stored) {
+    if (static_cast<std::int64_t>(stored->codes.size()) != nV) throw std::invalid_argument("the stored tree of '" + name_ + "' has " + std::to_string(stored->codes.size()) + " codes; the graph manifold has " + std::to_string(nV) + " vertices");
+    setTree(stored->codes, stored->depth, stored->slots);
+  } else {
+    Eigen::VectorXd mass = fine_.star0;
+    if (!(mass.sum() > 0)) mass.setOnes();
+    for (std::int64_t v = 0; v < nV; ++v) if (!(mass[v] > 0)) mass[v] = 0;
+    const bisection::Tree tree = graph_tree(nV, edges, length, mass);
+    timings_["tree_s"] = seconds_since(t);
+    setTree(tree.codes, tree.depth, tree.slots);
+  }
+}
+GraphGrid::GraphGrid(const Tree& stored, double total_length, double lambda_max, std::function<std::pair<std::vector<double>, std::vector<std::int32_t>>()> read, std::string name)
+    : TreeGrid(std::move(name), {}) {
+  if (!(total_length > 0) || !(lambda_max > 0)) throw std::invalid_argument("the length and lambda_max of '" + name_ + "' must be positive to grid it from its stored tree");
+  setTree(stored.codes, stored.depth, stored.slots);
+  measure_ = total_length;
+  lambda_max_ = lambda_max;
+  geometry_read_ = false;
+  load_ = [this, read = std::move(read)] {
+    auto [positions, edges] = read();
+    if (positions.size() != 3 * codes_.size() || edges.size() % 2)
+      throw std::invalid_argument("the geometry of '" + name_ + "' does not fit its stored tree of " + std::to_string(codes_.size()) + " vertices");
+    const double keep_measure = measure_, keep_top = lambda_max_;   // the stored values stay the grid's
+    assemble(positions, edges);
+    measure_ = keep_measure; lambda_max_ = keep_top;
+    positions_ = std::move(positions);
+    edges_ = std::move(edges);
+  };
+}
+std::vector<double> GraphGrid::assemble(const std::vector<double>& positions, const std::vector<std::int32_t>& edges) {
   const std::int64_t nV = static_cast<std::int64_t>(positions.size() / 3), nE = static_cast<std::int64_t>(edges.size() / 2);
   std::vector<double> length(static_cast<std::size_t>(nE));
   std::vector<Eigen::Triplet<double>> d0;
@@ -434,21 +488,25 @@ GraphGrid::GraphGrid(const std::vector<double>& positions, const std::vector<std
     for (Eigen::SparseMatrix<double>::InnerIterator it(fine_.d0, static_cast<Eigen::Index>(v)); it; ++it) degree += fine_.star1[it.row()];   // column v: v's edges
     if (fine_.star0[v] > 0) lambda_max_ = std::max(lambda_max_, 2 * degree / fine_.star0[v]);
   }
-  const auto t = std::chrono::steady_clock::now();
-  if (stored) {
-    if (static_cast<std::int64_t>(stored->codes.size()) != nV) throw std::invalid_argument("the stored tree of '" + name_ + "' has " + std::to_string(stored->codes.size()) + " codes; the graph manifold has " + std::to_string(nV) + " vertices");
-    setTree(stored->codes, stored->depth, stored->slots);
-  } else {
-    Eigen::VectorXd mass = fine_.star0;
-    if (!(mass.sum() > 0)) mass.setOnes();
-    for (std::int64_t v = 0; v < nV; ++v) if (!(mass[v] > 0)) mass[v] = 0;
-    const bisection::Tree tree = graph_tree(nV, edges, length, mass);
-    timings_["tree_s"] = seconds_since(t);
-    setTree(tree.codes, tree.depth, tree.slots);
-  }
+  return length;
 }
 
+void TreeGrid::geometry() const {
+  std::call_once(geometry_once_, [this] {
+    if (!load_) return;
+    const auto t = std::chrono::steady_clock::now();
+    load_();
+    std::lock_guard<std::mutex> lock(mutex_);
+    geometry_read_ = true;
+    timings_["geometry_s"] = seconds_since(t);
+  });
+}
+bool TreeGrid::geometryRead() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return geometry_read_;
+}
 double SurfaceGrid::lambdaMaxPowerIteration() const {
+  geometry();
   std::lock_guard<std::mutex> lock(mutex_);
   if (!lambda_max_power_) {
     const auto t = std::chrono::steady_clock::now();
@@ -475,6 +533,7 @@ std::pair<std::int64_t, std::int64_t> TreeGrid::range(int j, std::int64_t cell) 
 }
 const grid::Level& TreeGrid::level(int j) const {
   need(j);
+  geometry();
   std::lock_guard<std::mutex> lock(mutex_);
   auto& p = cache_[j];
   if (!p) {
@@ -493,9 +552,11 @@ double TreeGrid::diameter(int j) const {
   need(j);
   return j < static_cast<int>(diameter_.size()) ? diameter_[static_cast<std::size_t>(j)] : std::nan("");
 }
-std::int64_t TreeGrid::occupied(int j) const {
+std::int64_t TreeGrid::occupied(int j) const {   // from the tree's codes alone (no geometry): level j's cell of a vertex is its code >> (depth - j)
+  need(j);
+  if (j == vertex_level_) return elements();
   std::set<std::int32_t> seen;
-  for (const auto c : level(j).cellOf) if (c >= 0) seen.insert(c);
+  for (const auto c : codes_) if (c >= 0) seen.insert(c >> (tree_depth_ - j));
   return static_cast<std::int64_t>(seen.size());
 }
 std::pair<double, double> TreeGrid::band(int j, const GridMode& mode) const {
@@ -511,7 +572,7 @@ std::vector<std::int64_t> TreeGrid::members(int j, std::int64_t cell) const {
   return out;
 }
 std::int64_t TreeGrid::centre(int j, std::int64_t cell) const {
-  const grid::Level& L = level(j);
+  const grid::Level& L = level(j);   // (reads the geometry)
   if (cell < 0 || cell >= L.cells) throw std::invalid_argument("tile " + std::to_string(cell) + " is not one of the " + std::to_string(L.cells) + " codes of level " + std::to_string(j));
   std::lock_guard<std::mutex> lock(mutex_);
   auto& c = centres_[j];
@@ -522,6 +583,7 @@ std::int64_t TreeGrid::centre(int j, std::int64_t cell) const {
   return c[static_cast<std::size_t>(cell)];
 }
 void TreeGrid::incidence() const {
+  geometry();
   std::lock_guard<std::mutex> lock(mutex_);
   if (!edge_ends_.empty() || fine_.d0.rows() == 0) return;
   const auto V = static_cast<std::size_t>(elements());

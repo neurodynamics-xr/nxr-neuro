@@ -452,11 +452,21 @@ int main() {
     CHECK(nxr::session::store_tree(helmet_a) == tree->id());                                // found, not stored twice
     const Json producer = tree->property("params")["producer"];
     CHECK(producer["element_order"] == "stored" && producer["grid_tree"]["version"] == nxr::grid::kTreeVersion && producer["grid_tree"]["pieces"].size() == 1);
-    // another session, another instance: the stored tree is read and checked, the same order
+    // another session, another instance: the stored tree is READ, its codes the only array opened (no geometry), the same order
     auto sb = cl::Dataset::open(ds)->subject("S1");
     const auto helmet_b = sb->manifold("helmet");
+    const auto opened_before = nxr::io::arrays_opened();
     const auto gb = std::dynamic_pointer_cast<const nxr::grid::SurfaceGrid>(grid_of(helmet_b).factor);
+    const auto opened_for_grid = nxr::io::arrays_opened() - opened_before;
+    if (opened_for_grid != 1) std::printf("  arrays opened for a stored tree's grid: %llu\n", static_cast<unsigned long long>(opened_for_grid));
+    CHECK(opened_for_grid == 1 && gb && !gb->geometryRead());
     CHECK(gb && gb->storedTree() == tree->id() && gb->order().order == std::dynamic_pointer_cast<const nxr::grid::SurfaceGrid>(grid_of(helmet_a).factor)->order().order);
+    CHECK(gb->occupied(2) == std::dynamic_pointer_cast<const nxr::grid::SurfaceGrid>(grid_of(helmet_a).factor)->occupied(2) && !gb->geometryRead());
+    {   // the method's tree, made again from the geometry, is the stored one (the check every open used to make, here once)
+      const nxr::grid::SurfaceGrid again(gb->positions(), gb->faces(), "helmet");
+      CHECK(gb->geometryRead() && again.tree().codes == gb->tree().codes && again.order().order == gb->order().order);
+      CHECK(std::abs(again.area() - gb->area()) < 1e-9 * gb->area() && gb->cellsOf(3).size() == static_cast<std::size_t>(V));
+    }
     // the grid's structure and the manifold's extent from the rows alone: no array opened
     {
       auto sc = cl::Dataset::open(ds)->subject("S1");
@@ -483,7 +493,7 @@ int main() {
     bad.indices = memory("i.npy", "int32", {1}, std::vector<std::int32_t>{0});
     bad.producer = Json{{"element_order", "grid"}}.dump();
     CHECK(refused([&] { task::add_selection(bad); }, "stored order"));
-    // a stored tree the method does not make (same version): refused when the grid is made
+    // a stored tree the method does not make: READ as stored (one grid cell at depth 0), never recomputed on open
     const std::string other = make_dataset(root / "other", mesh);
     std::vector<std::int32_t> codes(static_cast<std::size_t>(V), 0), order(static_cast<std::size_t>(V));
     for (std::int64_t v = 0; v < V; ++v) order[v] = static_cast<std::int32_t>(v);
@@ -494,7 +504,10 @@ int main() {
       r.producer = Json{{"grid_tree", Json{{"method", nxr::grid::kTreeMethod}, {"version", nxr::grid::kTreeVersion}, {"depth", 0}, {"slots", 2}}}, {"element_order", "stored"}}.dump();
       task::add_selection(r);
     }
-    CHECK(refused([&] { grid_of(cl::Dataset::open(other)->subject("S1")->manifold("helmet")); }, "differs from the stored one"));
+    {
+      const auto read_as_stored = std::dynamic_pointer_cast<const nxr::grid::SurfaceGrid>(grid_of(cl::Dataset::open(other)->subject("S1")->manifold("helmet")).factor);
+      CHECK(read_as_stored && read_as_stored->depth() == 0 && read_as_stored->occupied(0) == 1);
+    }
     {  // no stored tree: the structure is computed from the arrays, and says so
       const Json st = nxr::session::structure_of(cl::Dataset::open(make_dataset(root / "third", mesh))->subject("S1")->manifold("helmet"));
       CHECK(st["source"].get<std::string>().find("the tree from the geometry") != std::string::npos);
