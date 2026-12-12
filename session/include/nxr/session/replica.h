@@ -138,12 +138,12 @@ class Replica {
   void follower_receive(const Message& m);
   void echo(const Operation& op);
   Message array_of(const std::string& id);
-  Message made_of(const std::string& id);                  // a made object a store took: its description and its arrays (one buffer each), once under its id
+  Message made_of(const std::string& id);                  // a made object kept (a store took it, a follower's proposal names it): its description and arrays, once under its id
   void describe(Link& link, const Operation* op, const Json* state, Json& structured);   // the rows of what comes into play, for a link that reads no dataset
   void describe(Link& link, const std::shared_ptr<io::classes::Instance>& object, Json& objects);
   void take(const Json& structured);                       // a follower: the subjects and objects described in an echo or a state
   bool fetched(const Operation& op);                       // a follower with remote subjects: the arrays an operation's manifolds need, asked for; true when here
-  void build_made(const Operation& op);                    // a follower: the made objects a store takes, made from their descriptions and arrays, put
+  void build_made(const Operation& op);                    // a follower: the made objects an operation names or a store takes, made from their descriptions and arrays, put
   void process();          // a follower applies the echoes it holds, in order, once their arrays are here
   void hello();
 
@@ -167,6 +167,8 @@ class Replica {
   bool reads_datasets_ = true;
   struct Made { Json description; std::map<std::string, std::shared_ptr<const io::classes::ArraySource>> arrays; };
   std::map<std::string, Made> made_;                                       // made objects received, by id
+  static Made made_in(const Message& m);                                    // a `made` message's description and arrays
+  void send_made(Link& link, const Operation& op);                          // a follower: the made objects its proposal names, once a link, before it
   std::map<std::string, std::shared_ptr<io::classes::Subject>> remote_;    // remote subjects, by id
   std::shared_ptr<std::map<std::string, std::shared_ptr<const io::classes::ArraySource>>> fetched_;   // "<object>/<array>" -> its bytes, read whole
   std::string diverged_;

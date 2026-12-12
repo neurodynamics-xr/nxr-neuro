@@ -136,6 +136,7 @@ Replica::Replica(Session& session, Role role, bool reads_datasets)
         const std::string id = io::uuid7();
         unacked_.emplace_back(id, op);
         if (connected()) {
+          send_made(*links_.front(), op);
           Message m = message("propose");
           m.structured["id"] = id;
           m.structured["operation"] = op.to_json();
@@ -189,6 +190,7 @@ void Replica::connect(std::shared_ptr<Transport> transport) {
     hello_sent_ = false;
     hello();
     for (const auto& [id, op] : unacked_) {   // not echoed yet: sent again (with their arrays), applied once by their id
+      send_made(*link, op);
       for (const auto& a : op.arrays)
         if (const auto it = own_arrays_.find(a); it != own_arrays_.end()) {
           Message m = message("array");
@@ -254,6 +256,25 @@ Message Replica::made_of(const std::string& id) {
   return m;
 }
 
+// a follower's made objects an operation names (Session::apply listed them, needs first): sent once a link, before the proposal
+void Replica::send_made(Link& link, const Operation& op) {
+  for (const auto& id : op.arrays)
+    if (session_.kept_.count(id) && link.arrays.insert(id).second) send(link, made_of(id));
+}
+
+Replica::Made Replica::made_in(const Message& m) {
+  const Json& d = m.structured.at("description");
+  const Json& names = m.structured.at("arrays");
+  if (names.size() != m.buffers.size()) throw std::invalid_argument("a made object's message has one buffer an array");
+  Made made{d, {}};
+  for (std::size_t k = 0; k < names.size(); ++k) {
+    const std::string name = names[k].get<std::string>();
+    const Json meta = d.at("arrays").at(name);
+    made.arrays[name] = bytes_source(m.buffers[k], meta.at("dtype").get<std::string>(), meta.at("shape").get<std::vector<std::int64_t>>());
+  }
+  return made;
+}
+
 // the rows a copy that reads no dataset needs: the subjects open, and every stored object named (by the operation, or the state and every operation missed),
 // with what it relates to, each described once a link
 void Replica::describe(Link& link, const Operation* op, const Json* state, Json& structured) {
@@ -308,8 +329,8 @@ Message Replica::array_of(const std::string& id) {   // an operation's elements:
 
 Message Replica::answer_read(const Json& s) {
   const std::string object = s.at("object").get<std::string>(), name = s.value("name", std::string("elements"));
-  if (name == "elements" && session_.value(object)) return array_of(object);
-  if (name == "made" && session_.kept_.count(object)) return made_of(object);
+  if ((name == "elements" || name == "made") && session_.kept_.count(object)) return made_of(object);   // a copy asks for what an operation lists
+  if ((name == "elements" || name == "made") && session_.value(object)) return array_of(object);
   const auto node = std::dynamic_pointer_cast<cl::Node>(session_.object(object));
   if (!node) throw std::invalid_argument("no object " + object + " in play or stored in the subjects open");
   const auto src = node->array(name);
@@ -398,6 +419,15 @@ void Replica::sequencer_receive(Link& link, const Message& m) {
     link.arrays.insert(object);   // that copy has it
     return;
   }
+  if (kind == "made") {   // a follower's made object, before the proposal that names it: ADOPTED under the proposer's id, kept for the other copies
+    const std::string object = s.at("object").get<std::string>();
+    link.arrays.insert(object);   // that copy has it
+    if (session_.object(object)) return;   // sent again (a rejoin): adopted once
+    Made made = made_in(m);
+    session_.put_made(cl::Subject::made_from(made.description, made.arrays, [this](const std::string& id) { return session_.object(id); }));
+    session_.kept_.emplace(object, Session::Kept{made.description, made.arrays});
+    return;
+  }
   if (kind == "read") {
     Message r = answer_read(s);
     r.structured["reply_to"] = s.value("id", Json());
@@ -411,7 +441,7 @@ void Replica::sequencer_receive(Link& link, const Message& m) {
     send(link, std::move(r));
     return;
   }
-  throw std::invalid_argument("the sequencer takes hello, propose, array, read and region (and its reads' replies), not '" + kind + "'");
+  throw std::invalid_argument("the sequencer takes hello, propose, array, made, read and region (and its reads' replies), not '" + kind + "'");
 }
 
 Message Replica::region(Session& session, const Json& s) {
@@ -553,18 +583,9 @@ void Replica::follower_receive(const Message& m) {
     process();
     return;
   }
-  if (kind == "made") {   // a made object a store takes: its description and its arrays, once
+  if (kind == "made") {   // a made object an operation names (or a store takes): its description and its arrays, once
     const std::string object = s.at("object").get<std::string>();
-    const Json& d = s.at("description");
-    const Json& names = s.at("arrays");
-    if (names.size() != m.buffers.size()) throw std::invalid_argument("a made object's message has one buffer an array");
-    Made made{d, {}};
-    for (std::size_t k = 0; k < names.size(); ++k) {
-      const std::string name = names[k].get<std::string>();
-      const Json meta = d.at("arrays").at(name);
-      made.arrays[name] = bytes_source(m.buffers[k], meta.at("dtype").get<std::string>(), meta.at("shape").get<std::vector<std::int64_t>>());
-    }
-    made_[object] = std::move(made);
+    made_[object] = made_in(m);
     requested_.erase(object);
     process();
     return;
@@ -646,17 +667,23 @@ bool Replica::fetched(const Operation& op) {
 }
 
 void Replica::build_made(const Operation& op) {
-  if (op.name != "store" || !op.applied() || op.arrays.empty()) return;
+  if (!op.applied() || op.arrays.empty()) return;
   std::map<std::string, std::shared_ptr<cl::Instance>> built;
   auto related = [&](const std::string& id) -> std::shared_ptr<cl::Instance> {
     if (const auto it = built.find(id); it != built.end()) return it->second;
     return session_.object(id);
   };
-  for (const auto& id : op.arrays) {   // its needs first, itself last (Session::keep_made)
+  for (const auto& id : op.arrays) {   // its needs first, itself last (Session::keep_made); what this copy holds already (its own: the proposer) is not made again
+    if (session_.made_objects_.count(id) || !made_.count(id)) continue;   // held, or an operation's elements
     const auto& k = made_.at(id);
     built[id] = cl::Subject::made_from(k.description, k.arrays, related);
   }
-  session_.put_made(built.at(op.arrays.back()));
+  if (op.name == "store") {   // the store adopts the last; its needs are stored with it
+    if (built.count(op.arrays.back())) session_.put_made(built.at(op.arrays.back()));
+    return;
+  }
+  for (const auto& id : op.arrays)   // in play here as on the copy that made them
+    if (built.count(id)) session_.put_made(built.at(id));
 }
 
 void Replica::process() {
@@ -667,10 +694,10 @@ void Replica::process() {
     const std::int64_t number = it->first;
     const Operation& op = it->second;
     bool waiting = false;
-    const bool made = op.name == "store";   // a store's arrays are the made objects it takes; else an operation's elements
+    const bool made = op.name == "store";   // a store's arrays are the made objects it takes; else an operation's elements or made objects it names
     if (op.applied())
       for (const auto& a : op.arrays)
-        if (made ? !made_.count(a) : !session_.arrays_.count(a)) {
+        if (!made_.count(a) && !session_.arrays_.count(a) && !session_.made_objects_.count(a)) {
           waiting = true;
           if (requested_.insert(a).second && connected()) {
             Message r = message("read");

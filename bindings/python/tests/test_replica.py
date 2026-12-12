@@ -80,8 +80,23 @@ def test_two_copies_over_a_python_transport(tmp_path):
     rows = np.concatenate([order[slice(*g.range(level, c))] for c in (0, 1)])
     assert np.frombuffer(buffers[0], np.float64).reshape(-1, 2).tolist() == values[rows].tolist()
 
+    # the copy's made objects (its own surface, a layer's field on it) travel with the proposal that names them; the sequencer adopts them, then stores one
+    surface = nn.Manifold.surface(2 * P, F, name="page surface")
+    layer = nn.Field.made(surface, np.linspace(0, 1, len(P)).astype(np.float32), name="page layer")
+    stage.put_made(surface)
+    stage.put_made(layer)
+    assert stage.add_display_layer("field", layer)["result"] == "proposed"
+    pump()
+    adopted = kernel.object(layer.id)
+    assert adopted is not None and not adopted.stored and adopted.array("values").tolist() == layer.array("values").tolist()
+    assert kernel.log[-1]["name"] == "add_display_layer" and kernel.log[-1]["result"] == "applied"
+    assert kernel.store(surface.id)["result"] == "applied"
+    pump()
+    assert nn.open_dataset(ds).subject("S1").manifold(surface.id).n_vertices == len(P) and stage.object(surface.id).stored
+    assert shared(stage) == shared(kernel) and follows.diverged == ""
+
     # the sequencer reads what the copy made and holds (a result computed there), under its id
-    result = nn.Field.made(nn.Manifold.line(5, 1.0, name="result cells"), np.array([1.5, -2, 3, 0.25, 7], np.float32), name="a result")
+    result =nn.Field.made(nn.Manifold.line(5, 1.0, name="result cells"), np.array([1.5, -2, 3, 0.25, 7], np.float32), name="a result")
     stage.put_made(result)
     got.clear()
     orders.read(result, "values", lambda s, buffers: got.append((s, buffers)))

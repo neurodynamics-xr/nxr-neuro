@@ -195,6 +195,17 @@ Operation Session::apply(Operation op) {
     return op;
   }
   if (follow_.propose && op.sequence == 0) {   // a follower's own proposal: sent; applied when its sequencer echoes it
+    // the made objects it names (a made manifold, a made field a display layer shows ...): listed, needs first, and kept, so their properties and arrays
+    // travel once under their id before the proposal (Replica); the sequencer adopts them under the same id
+    std::function<void(const Json&)> named = [&](const Json& j) {
+      if (j.is_structured()) { for (const auto& v : j) named(v); return; }
+      if (!j.is_string()) return;
+      const auto it = made_objects_.find(j.get<std::string>());
+      if (it == made_objects_.end()) return;
+      for (auto& id : keep_made(it->second))
+        if (std::find(op.arrays.begin(), op.arrays.end(), id) == op.arrays.end()) op.arrays.push_back(id);
+    };
+    named(op.arguments);
     follow_.propose(op);
     op.result = "proposed";
     return op;
