@@ -163,6 +163,8 @@ export declare class Session {
   resolve(operation: Applied): Applied[];
   /** propose, resolve and apply (Python's `do`) */
   run(name: SessionOperation['name'], args?: Record<string, unknown>, gesture?: string): Applied;
+  /** a MADE object put in this copy: in play for its operations before it is stored */
+  put_made<T extends Instance>(made: T): T;
   put_array(id: string, values: ArrayLike<number>): void;
   readonly origin: string;
   readonly grid_mode: GridMode;

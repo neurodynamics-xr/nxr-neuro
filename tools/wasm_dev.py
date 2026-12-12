@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """THE WEBASSEMBLY DEVELOPMENT BUILD: the module (`nxr_io_wasm`, bindings/wasm-io) linked at -O1, so a change relinks in seconds.
 
-    tools/wasm_dev.py                   configure (first time) and build build-wasm-dev/: `--target nxr_io_wasm` only; prints the module's folder
+    tools/wasm_dev.py                   configure (first time) and build build-wasm-dev/: `--target nxr_io_wasm nxr_session_web` (the Node and the browser module); prints the module's folder
 
 The objects are compiled as in a release (CMAKE_BUILD_TYPE Release, -O3); only the link is -O1, which is where a release build spends its time
 (about 50 s a link at -O3, a few seconds at -O1). Packaging and CI build their own folders unchanged, at -O3: never ship this folder's module.
@@ -53,7 +53,7 @@ def main() -> None:
                  "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_EXE_LINKER_FLAGS=-O1",   # objects at -O3; the link (after the build type's flags) at -O1
                  "-DNXR_NEURO_BUILD_COMPUTE=ON", "-DNXR_NEURO_BUILD_INSTRUMENT=ON", "-DNXR_NEURO_BUILD_PIPELINES=ON",
                  "-DNXR_NEURO_BUILD_BINDINGS=OFF", "-DNXR_NEURO_BUILD_CLI=OFF", "-DNXR_NEURO_BUILD_TESTS=OFF", *shared_settings()], False)
-    dev.run(["cmake", "--build", str(WASM), "--target", "nxr_io_wasm"], False)
+    dev.run(["cmake", "--build", str(WASM), "--target", "nxr_io_wasm", "nxr_session_web"], False)
     print(WASM / "bindings" / "wasm-io")
 
 

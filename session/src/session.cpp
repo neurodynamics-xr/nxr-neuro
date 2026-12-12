@@ -222,6 +222,7 @@ void Session::restore(const Undoable& u, State& s) const {
 
 std::shared_ptr<cl::Instance> Session::object(const std::string& id) const {
   if (const auto it = state_.objects.find(id); it != state_.objects.end()) return it->second;
+  if (const auto it = made_objects_.find(id); it != made_objects_.end()) return it->second;
   for (const auto& o : state_.subjects) {
     for (auto get : std::vector<std::function<std::shared_ptr<cl::Instance>()>>{[&] { return o.subject->manifold(id); }, [&] { return o.subject->field(id); },
                                                                                  [&] { return o.subject->selection(id); }, [&] { return o.subject->operator_(id); }}) {
@@ -244,7 +245,9 @@ std::shared_ptr<cl::Manifold> Session::manifold(const std::string& id, const Sta
       if (auto m = o.subject->manifold(id); m && m->id() == id) return m;
     } catch (const io::Error&) {}
   }
-  throw Refused("no manifold " + id + " in the subjects open");
+  if (const auto it = made_objects_.find(id); it != made_objects_.end())   // a made manifold put in this copy (a copy with no dataset: the browser's)
+    if (auto m = std::dynamic_pointer_cast<cl::Manifold>(it->second)) return m;
+  throw Refused("no manifold " + id + " in the subjects open or made in this copy");
 }
 
 std::shared_ptr<const g::ProductGrid> Session::joint(const std::string& manifold_id, const State& s) {
@@ -413,7 +416,13 @@ bool Session::dispatch(const Operation& op, State& s) {
     else throw Refused("combine: union, intersection or difference, not '" + how + "'");
     const std::string name = a.contains("name") && a["name"].is_string() ? a["name"].get<std::string>() : fa->second->name() + " " + sign + " " + fb->second->name();
     const auto holder = std::dynamic_pointer_cast<cl::Node>(fa->second)->holder();
-    auto obj = cl::Selection::made(Json{{"id", id}, {"name", name}, {"type", "indices"}, {"manifold_id", ma}, {"subject_id", holder->id()},
+    if (!holder) {   // on a manifold made in this copy (no subject): a free made selection of its cells, as make_selection makes
+      std::vector<std::int64_t> picked(v.indices.begin(), v.indices.end());
+      const auto k = static_cast<std::int64_t>(picked.size());
+      enter_made(s, id, cl::Selection::cells(manifold(ma.get<std::string>(), s), cl::memory_source(std::move(picked), {k}), 0, name, id), std::move(v));
+      return true;
+    }
+    auto obj = cl::Selection::made(Json{{"id", id}, {"name", name}, {"type", "indices"}, {"manifold_id", ma}, {"subject_id", holder ? Json(holder->id()) : Json()},
                                         {"n_elements", static_cast<std::int64_t>(v.indices.size())}},
                                    holder);
     enter_made(s, id, obj, std::move(v));
@@ -498,7 +507,8 @@ bool Session::dispatch(const Operation& op, State& s) {
     const auto line = std::dynamic_pointer_cast<const g::LineGrid>(j->timePtr());
     const auto tc = whole_of(a, "time_cell");
     const std::int64_t sample = tc ? (*tc << tl) : prev ? prev->sample : line ? std::llround(s.clock.time / line->spacing()) : 0;
-    Address next{mid, manifold(mid, s)->holder()->id(), sl, cell, prev ? prev->vertex : vertex, tl, time.cellOf(tl, std::clamp<std::int64_t>(sample, 0, time.elements() - 1)), sample};
+    const auto holder = manifold(mid, s)->holder();   // none for a manifold made in this copy
+    Address next{mid, holder ? holder->id() : std::string(), sl, cell, prev ? prev->vertex : vertex, tl, time.cellOf(tl, std::clamp<std::int64_t>(sample, 0, time.elements() - 1)), sample};
     const auto sf = surface_of(*j);
     if (prev && prev->manifold == mid) {   // the same manifold: the preset kept, the heading carried to the new anchor
       next.heading = prev->heading;

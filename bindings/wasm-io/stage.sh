@@ -11,10 +11,10 @@ if [ ! -f "$W/build.ninja" ]; then
   emcmake cmake -S "$ROOT" -B "$W" -G Ninja -DNXR_NEURO_BUILD_COMPUTE=ON -DNXR_NEURO_BUILD_INSTRUMENT=ON -DNXR_NEURO_BUILD_PIPELINES=ON \
     -DNXR_NEURO_BUILD_BINDINGS=OFF -DNXR_NEURO_BUILD_CLI=OFF -DNXR_NEURO_BUILD_TESTS=OFF >/dev/null
 fi
-cmake --build "$W" --target nxr_io_wasm >/dev/null
+cmake --build "$W" --target nxr_io_wasm nxr_session_web >/dev/null
 P="$W/package"
 mkdir -p "$P"
-for f in index.mjs index.d.ts commands.mjs commands.d.ts arrays.mjs core.mjs core.d.ts session_types.d.ts storage.mjs compute.mjs nxr_io.mjs nxr_io.wasm; do cp "$W/bindings/wasm-io/$f" "$P/$f"; done
+for f in index.mjs index.d.ts commands.mjs commands.d.ts arrays.mjs core.mjs core.d.ts session_types.d.ts storage.mjs compute.mjs nxr_io.mjs nxr_io.wasm errors.mjs errors.d.ts web.mjs web.d.ts nxr_session.mjs nxr_session.wasm; do cp "$W/bindings/wasm-io/$f" "$P/$f"; done
 cp "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$P/"
 VERSION="$(sed -n 's/^project(nxr_neuro VERSION \([0-9.]*\).*/\1/p' "$ROOT/CMakeLists.txt" | head -1)"
 REV="$(git -C "$ROOT" rev-parse --short=10 HEAD)$(git -C "$ROOT" diff --quiet || echo -dirty)"

@@ -107,6 +107,9 @@ that arrives before the replica is attached waits. Messages are delivered whole 
   `open_subject` opens it in place of the dataset; a store is adopted from the rows in the echo. Arrays still come only by request: before an operation
   that names a manifold is applied, the copy asks (`read`, whole) for the arrays its grid reads (the manifold's, its factors', its stored grid tree's;
   a field preset's field), and applies it when they are here; any other array is read by `read` or `read_cells`.
+- **The browser module** (`bindings/wasm-io`, target `nxr_session_web`; `web.mjs`, `nxrSession()`): the session and classes alone, for a page, a worker or
+  Node, with no disk (its file system is in memory and empty). It is such a copy, or a standalone sequencer whose store is refused (storage in a browser
+  is not built: `storage.mjs`). A manifold it makes is put in it (`Session.put_made`) and is then in play for its own operations (an address, selections).
 - Not yet: measurements and products of selections of a remote subject (refused: not described); a blocking read of a stored array mid-operation on a
   copy that reads no dataset (the operations that need one ask before they are applied).
 - **The notebook widget's transport** (nxr, after the move of nxr onto the core's objects): a `Transport` whose send is the comm's `send(data, buffers)`
