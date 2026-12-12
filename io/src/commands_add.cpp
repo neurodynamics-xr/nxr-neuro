@@ -18,6 +18,7 @@
 #include "nxr/io/task/commands.h"
 #include "nxr/io/task/task.h"
 #include "nxr/io/writer.h"
+#include "nxr/io/value_types.h"
 
 namespace fs = std::filesystem;
 
@@ -70,15 +71,11 @@ Values as_f64(const Values& v) {
   return out;
 }
 
-// each value's own shape for a value type (the writer's: io/src/subject_writer.cpp)
+// each value's own shape for a value type (the one list: value_element_shape, nxr/io/writer.h)
 std::vector<std::int64_t> element_shape(const std::string& value_type) {
-  if (value_type == "scalar" || value_type == "integer") return {};
-  if (value_type == "complex" || value_type == "vector2") return {2};
-  if (value_type == "vector3") return {3};
-  if (value_type == "quaternion") return {4};
-  if (value_type == "matrix3") return {3, 3};
-  if (value_type == "hermitian3") return {3, 3, 2};
-  throw Refused("--value-type " + value_type + " is not a value type (scalar, integer, complex, vector2, vector3, matrix3, quaternion, hermitian3)");
+  try { return value_element_shape(value_type); } catch (const Error&) {
+    throw Refused("--value-type " + value_type + " is not a value type (scalar, integer, complex, vector2, vector3, matrix3, quaternion, hermitian3)");
+  }
 }
 
 // the subject opened for writing, one unit committed when `body` returns
