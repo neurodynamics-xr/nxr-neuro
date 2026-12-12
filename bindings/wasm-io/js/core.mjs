@@ -313,6 +313,8 @@ export function coreApi(M, NxrError) {
     /** the joint grid (space x time, a missing factor a point) the address uses on `manifold`; points go `through` [surface, vertex_channel] */
     grid(manifold, through = null) { return call(() => new ProductGrid(this._s.grid(idOf(manifold), through ? unwrap(through[0], 'through') : null, through ? Array.from(through[1], Number) : []))); }
     cell() { return call(() => this._s.cell()); }
+    /** the union [start, stop) (s) of the time lines in play, each with its own origin (the clock's span when none is set); null: none */
+    extent() { return JSON.parse(call(() => this._s.extent())); }
     cell_record(manifold) { return JSON.parse(call(() => this._s.cell_record(idOf(manifold)))); }
     trace_geodesic(length) { return JSON.parse(call(() => this._s.trace_geodesic(length))); }
     trace_field(steps = 1000, sense = 1) { return JSON.parse(call(() => this._s.trace_field(steps, sense))); }
@@ -350,6 +352,8 @@ export function coreApi(M, NxrError) {
     set_loop(on) { return this.run('set_loop', { on: !!on }); }
     set_span(span = null) { return this.run('set_span', { span }); }
     set_clip_span(span = null) { return this.run('set_clip_span', { span }); }
+    /** the selected cell (a window picked on a time ruler); the address reads its centre when the playhead is outside it; null: none */
+    set_cell_span(span = null) { return this.run('set_cell_span', { span }); }
     set_navigation_preset(preset, field = null, threshold = null) { return this.run('set_navigation_preset', given({ preset, field: idOf(field), threshold })); }
     set_heading(angle) { return this.run('set_heading', { angle }); }
     set_camera(right, up, view) { return this.run('set_camera', { right: Array.from(right, Number), up: Array.from(up, Number), view: Array.from(view, Number) }); }

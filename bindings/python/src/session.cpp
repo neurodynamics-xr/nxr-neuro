@@ -101,6 +101,7 @@ void bind_session(nb::module_& m) {
         return std::const_pointer_cast<nxr::grid::ProductGrid>(s.grid(manifold_id, t));
       }, "manifold"_a, "through"_a = nb::none())
       .def("cell", &ss::Session::cell)
+      .def("extent", &ss::Session::extent)
       .def("trace_geodesic", [](ss::Session& s, double length) { return s.trace_geodesic(length).dump(); }, "length"_a)
       .def("trace_field", [](ss::Session& s, int steps, int sense) { return s.trace_field(steps, sense).dump(); }, "steps"_a, "sense"_a = 1)
       .def("shortest_path", [](ss::Session& s, std::int64_t to) { return s.shortest_path(to).dump(); }, "to"_a)

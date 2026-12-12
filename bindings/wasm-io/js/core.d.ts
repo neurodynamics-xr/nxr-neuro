@@ -175,6 +175,8 @@ export declare class Session {
   value(id: string): Int32Array | null;
   grid(manifold: Manifold | string, through?: [Manifold, ArrayLike<number>] | null): ProductGrid;
   cell(): JointCell;
+  /** the union [start, stop) (s) of the time lines in play, each with its own origin: the clock's span when none is set; null when no time line is in play */
+  extent(): [number, number] | null;
   cell_record(manifold: Manifold | string): { grid_tree: string | null; grid_mode: GridMode };
   trace_geodesic(length: number): { positions: number[][]; vertices: number[][]; weights: number[][]; length: number; hit_boundary: boolean };
   trace_field(steps?: number, sense?: number): { vertices: number[]; stopped: string };
@@ -201,6 +203,8 @@ export declare class Session {
   set_loop(on: boolean): Applied;
   set_span(span?: [number, number] | null): Applied;
   set_clip_span(span?: [number, number] | null): Applied;
+  /** the selected cell (a window picked on a time ruler): the address reads its centre when the playhead is outside it; null: none */
+  set_cell_span(span?: readonly [number, number] | null): Applied;
   set_navigation_preset(preset: 'screen' | 'anatomical' | 'geodesic' | 'field', field?: Field | string | null, threshold?: number | null): Applied;
   set_heading(angle: number): Applied;
   set_camera(right: ArrayLike<number>, up: ArrayLike<number>, view: ArrayLike<number>): Applied;

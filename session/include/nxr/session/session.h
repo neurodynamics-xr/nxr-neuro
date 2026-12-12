@@ -18,7 +18,7 @@
 // THE OPERATIONS ($defs.session_operation): open_subject, close_subject, make_selection, combine_selections (union, intersection, difference: nxr-neuro's
 // selection algebra), select, store (written through `add selection` WITH its id, then adopted by its subject: the id never changes), set_address,
 // address_coarser, address_finer, address_move (to a neighbour), address_level, set_grid_mode, store_grid_tree, seek, set_rate, play, pause, set_loop, set_span,
-// set_clip_span, undo, redo; THE DISPLAY LAYERS (below): add_display_layer, remove_display_layer, update_display_layer, set_visible, move_display_layer,
+// set_clip_span, set_cell_span, undo, redo; THE DISPLAY LAYERS (below): add_display_layer, remove_display_layer, update_display_layer, set_visible, move_display_layer,
 // set_look, set_slot, set_active_display_layer; NAVIGATION (nxr/session/navigation.h): set_navigation_preset, set_heading, set_camera, turn_left, turn_right, step_forward,
 // step_backward. THE GRID'S MODE (nxr/grid/grid.h, GridMode: dyadic ratio 2, the starting one; dyadic ratio 4; uniform with a grid cell size) is
 // part of the state and switched by `set_grid_mode` at any time: the address keeps its anchors and moves to the nearest level of the new mode;
@@ -92,7 +92,7 @@ struct Address {
   int space_level = 0;
   std::int64_t space_cell = 0, vertex = 0;
   int time_level = 0;
-  std::int64_t time_cell = 0, sample = 0;
+  std::int64_t time_cell = 0, sample = 0;   // time_cell -1: none (the clock's time outside the line; sample then lies outside [0, samples))
   double heading = 0;                 // a tangent direction at the anchor vertex: its angle (radians) in the vertex's tangent basis, e1 towards e2
   std::string preset = "screen";      // the navigation preset that carries it: screen (the starting one), anatomical, geodesic, field
   std::string preset_field;           // the field preset's field, by id (empty otherwise)
@@ -105,6 +105,7 @@ struct Clock {
   double rate = 1;
   bool loop = false;
   std::optional<std::pair<double, double>> span, clip_span;
+  std::optional<std::pair<double, double>> cell_span;   // the selected cell (a window on a time ruler): the address reads its centre when the playhead is outside it
 };
 
 /** a display layer ($defs.display_layer): what it shows, by id, and how */
@@ -162,6 +163,11 @@ class Session {
   void put_made(std::shared_ptr<io::classes::Instance> made);
 
   const State& state() const { return state_; }
+  /** the union [start, stop) (s) of the time lines in play (the objects in play, the made objects put in this copy, the address's manifold; a recording's
+   *  line; each with its own origin): the clock's span when none is set (`state().clock.span`); none when no time line is in play. The clock's time is
+   *  absolute and never clamped: outside the address's line the address has no time cell (time_cell -1, null in the state). Not in the state: a made
+   *  object put here is this copy's own. */
+  std::optional<std::pair<double, double>> extent() const;
   /** the state as $defs.session_state */
   Json state_json() const;
   const std::vector<Operation>& log() const { return log_; }
@@ -210,6 +216,8 @@ class Session {
     std::optional<std::string> active_display_layer;
   };
   Undoable undoable() const;
+  /** the address's time cell read again from the clock (the playhead, or the selected cell's centre) on its line */
+  void follow_clock(State& s);
   void restore(const Undoable& u, State& s) const;
   bool dispatch(const Operation& op, State& next);   // true: undoable
   std::optional<bool> display(const Operation& op, State& s);   // the display layers' operations (nothing: not one of them; else undoable)
