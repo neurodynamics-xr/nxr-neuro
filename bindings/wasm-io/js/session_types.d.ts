@@ -49,6 +49,96 @@ export interface GridMode {
   grid_cell_samples: number;
 }
 
+/** THE SERIALISED LINEAR OPERATOR (nxr/session/describe.h): the core's composed operator as a document another executor runs (WebGPU), its arrays sent once by id, its uniforms bound by the executor, the field it applies to and the field its result comes back under, with the precision, the tolerance relative to the result's peak and where it was computed */
+export interface LinearDescription {
+  /** the description's version (1) */
+  version: number;
+  /** the form tree */
+  operator: LinearNode;
+  /** every array once, by id (its bytes travel once under that id) */
+  arrays: { [key: string]: {
+    /** its element type (complex as interleaved parts) */
+    dtype: "float64" | "complex128" | "int64";
+    /** its shape */
+    shape: number[];
+    /** its element order: C row-major, F the first axis fastest (a matrix as the core holds it) */
+    layout: "C" | "F";
+  } };
+  /** what the executor binds by name: changing one reruns the pass with nothing rebuilt */
+  uniforms: { [key: string]: {
+    /** an operator's own parameter (a filter's centre or width), or a compact selection it reads: a point (one member) or a run (contiguous members, its start; its length fixed by its space) */
+    kind: "parameter" | "point" | "run";
+    /** its value now */
+    value: number;
+    /** a point or run: its members */
+    count?: number;
+    /** a point or run: the size of the space it is taken from */
+    full?: number;
+  } };
+  /** what it is applied to */
+  input: {
+    /** the field it applies to (its properties checked against the domain before dispatch); null: given at run time */
+    field: string | null;
+    /** the domain's size */
+    size: number;
+    /** the domain's value type */
+    value: "real" | "complex";
+  };
+  /** what it gives */
+  result: {
+    /** the id the result field comes back under */
+    field: string;
+    /** its name */
+    name: string;
+    /** the codomain's size */
+    size: number;
+    /** the codomain's value type */
+    value: "real" | "complex";
+  };
+  /** the precision the executor computes in */
+  precision: "float32" | "float64";
+  /** the largest difference from the core's result the executor states, relative to the result's peak */
+  tolerance: number;
+  /** where it is computed (webgpu, core), recorded on the result */
+  computed_where: string;
+}
+
+/** one node of a serialised linear operator's form tree (nxr/session/describe.h): its form, its two spaces, its structure tags, its words and numbers, its arrays by id, its uniforms by name, its children (a combinator's operators, outermost first for a composition; first then second for a Kronecker product, the first factor fastest) */
+export interface LinearNode {
+  /** what the operator is */
+  form: "identity" | "dense" | "sparse" | "diagonal" | "filter" | "restriction" | "embedding" | "low_rank" | "factored_inverse" | "prolongation" | "composition" | "sum" | "scaled" | "vertical_stack" | "horizontal_stack" | "block_diagonal" | "kronecker" | "adjoint" | "transpose" | "fourier" | "inverse_fourier" | "filterbank_analysis" | "filterbank_synthesis" | "mode_analysis" | "mode_synthesis" | "polynomial";
+  /** what it acts on */
+  domain: LinearSpace;
+  /** what it gives */
+  codomain: LinearSpace;
+  /** its declared structure tags (square, diagonal, orthogonal, ...) */
+  structure: string[];
+  /** its words: a Fourier transform's kind (real, complex) and norm (backward, ortho, forward); a filter's shape (meyer, morlet); a restriction's selection; an algorithm's name (no executor form) */
+  words: { [key: string]: string };
+  /** its numbers: a Fourier transform's n; a filter's centre, width (octaves) and half_width; a restriction's full size; a scaled operator's factor_re, factor_im */
+  numbers: { [key: string]: number };
+  /** its arrays by role (matrix, gains, coordinates, members, U, V, values, inner, outer), each an id of the description's arrays */
+  arrays: { [key: string]: string };
+  /** its numbers an executor binds (role -> the uniform's name in the description's uniforms): a filter's centre and width, a run's start */
+  uniforms: { [key: string]: string };
+  /** the operators it is made of */
+  children: LinearNode[];
+}
+
+/** what an operator acts on (nxr/operators/linear_operator.h, Space): the manifold (its id or name; a product's factors joined by ","), its cell key, value type, the selection whose members it is (null: all of the manifold's cells) and its size */
+export interface LinearSpace {
+  /** the manifold's id or name; a product's factors joined by "," (the first factor varies fastest) */
+  manifold: string;
+  /** its cell key: "0" vertices or samples, "1" edges, "2" faces; a product's joined by "," */
+  cells: string;
+  /** its value type */
+  value: "real" | "complex";
+  /** the selection whose members the space is; null: all the manifold's cells */
+  within: string | null;
+  /** its count of values */
+  size: number;
+}
+
 /** one message of the replica protocol (docs/specs/2026-12-12-replica-protocol.md; nxr/session/replica.h): its structured part, beside its binary buffers (C order, little-endian). Kinds: propose (follower -> sequencer: an operation, not numbered), echo (sequencer -> every copy that joined: the operation numbered, applied or refused), array (one array's bytes in one buffer: an operation's elements once under their id, or a reply), read and region (a follower asks for an array's region, or a field's values at grid cells), made (a made object a store takes: its description and one buffer an array, once under its id), hello and state (a copy joins or rejoins: the operations it missed and the state to check against), refused (a message that could not be taken, to its sender only). To a copy that reads no dataset (its hello's datasets false), echo and state carry the rows of what comes into play (subjects, objects) */
 export interface ReplicaMessage {
   /** what the message is */

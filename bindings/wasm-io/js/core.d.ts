@@ -1,6 +1,6 @@
 // The core's objects and session (core.mjs): the same classes, operations and names as the Python face. The session's JSON (state, operations, display layers,
 // grid mode) is typed by session_types.d.ts, GENERATED from the type schema (tools/session_types.mjs).
-import type { DisplayLayer, GridMode, ReplicaMessage as ReplicaMessageType, SessionOperation, SessionState } from './session_types';
+import type { DisplayLayer, GridMode, LinearDescription, LinearSpace, ReplicaMessage as ReplicaMessageType, SessionOperation, SessionState } from './session_types';
 
 export type { DisplayLayer, GridMode, SessionOperation, SessionState };
 
@@ -89,6 +89,35 @@ export declare class Operator extends Node {
   static made(source: Manifold, target: Manifold, matrix: ArrayIn, name?: string, to_value_type?: string): Operator;
   static csr(source: Manifold, target: Manifold, data: ArrayIn, indices: ArrayIn, indptr: ArrayIn, name?: string, to_value_type?: string): Operator;
   apply(field: Field, name?: string): Field;
+  /** the operator as a LinearOperator */
+  linear(): LinearOperator;
+}
+/** a space as the constructors take it (no metric: the identity) */
+export type SpaceIn = { manifold: string; size: number; cells?: string; value?: 'real' | 'complex'; within?: string | null };
+/** THE LINEAR OPERATOR: built from its forms, applied by the core, described for another executor */
+export declare class LinearOperator {
+  readonly form: string;
+  readonly domain: LinearSpace;
+  readonly codomain: LinearSpace;
+  readonly structure: string[];
+  readonly H: LinearOperator;
+  inverse(): LinearOperator | null;
+  /** applied by the core: float64 on a real codomain, complex128 (interleaved) otherwise */
+  apply(x: ArrayIn): NxrArray;
+  /** the serialised operator and its arrays by id */
+  describe(options?: { input?: Field | null; result_name?: string; result_id?: string; tolerance?: number; computed_where?: string; precision?: 'float32' | 'float64' }):
+    { document: LinearDescription; arrays: Record<string, NxrArray> };
+  static identity(space: SpaceIn): LinearOperator;
+  static dense(matrix: ArrayIn, domain: SpaceIn, codomain: SpaceIn): LinearOperator;
+  static diagonal(gains: ArrayIn, space: SpaceIn): LinearOperator;
+  static filter(space: SpaceIn, coordinates: ArrayIn, shape: 'meyer' | 'morlet', centre: number, width: number, half_width?: number): LinearOperator;
+  static restriction(space: SpaceIn, members: ArrayLike<number>, selection: string): LinearOperator;
+  static embedding(space: SpaceIn, members: ArrayLike<number>, selection: string): LinearOperator;
+  static fourier(time: SpaceIn, frequency_line?: string, norm?: 'backward' | 'ortho' | 'forward'): LinearOperator;
+  static compose(chain: LinearOperator[]): LinearOperator;
+  static kronecker(first: LinearOperator, second: LinearOperator): LinearOperator;
+  static sum(a: LinearOperator, b: LinearOperator): LinearOperator;
+  static scaled(factor: number | [number, number], a: LinearOperator): LinearOperator;
 }
 export declare class Measurements extends Node {
   static made(selection: Selection, measure: string, members: ArrayIn, values: ArrayIn, unit?: string, field?: Field | null, merge?: string): Measurements;
@@ -277,7 +306,7 @@ export interface Core {
   loopback(): { a: Transport; b: Transport; pump(): number; close(): void };
   /** a MessagePort (worker, window through a channel) as a transport; buffers are transferred */
   message_port(port: PortLike): Transport; Dataset: typeof Dataset; Subject: typeof Subject; Manifold: typeof Manifold; Field: typeof Field; Selection: typeof Selection;
-  Operator: typeof Operator; Measurements: typeof Measurements; Eigenmodes: typeof Eigenmodes; FactorGrid: typeof FactorGrid; ProductGrid: typeof ProductGrid; Filterbank: typeof Filterbank;
+  Operator: typeof Operator; LinearOperator: typeof LinearOperator; Measurements: typeof Measurements; Eigenmodes: typeof Eigenmodes; FactorGrid: typeof FactorGrid; ProductGrid: typeof ProductGrid; Filterbank: typeof Filterbank;
   open_dataset(folder: string): Dataset;
   product(a: Manifold, b: Manifold): Manifold;
   product(a: Selection, b: Selection): Selection;

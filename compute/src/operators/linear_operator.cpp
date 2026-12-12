@@ -208,6 +208,21 @@ const char* inverseKindName(InverseKind k) {
 
 std::optional<LinearOperator> Form::fuseAfter(const LinearOperator&, const LinearOperator&, std::vector<std::string>*) const { return std::nullopt; }
 std::optional<LinearOperator> Form::withChildren(const LinearOperator&, const std::vector<LinearOperator>&) const { return std::nullopt; }
+FormParts Form::parts() const {
+  FormParts p;
+  if (const auto* m = realMatrix()) p.real["matrix"] = *m;
+  if (const auto* m = complexMatrix()) p.complex["matrix"] = *m;
+  if (const auto* m = sparseMatrix()) {   // compressed columns, as Eigen holds it
+    Sparse c = *m;
+    c.makeCompressed();
+    p.real["values"] = Eigen::Map<const Eigen::VectorXd>(c.valuePtr(), c.nonZeros());
+    p.indices["inner"].assign(c.innerIndexPtr(), c.innerIndexPtr() + c.nonZeros());
+    p.indices["outer"].assign(c.outerIndexPtr(), c.outerIndexPtr() + c.outerSize() + 1);
+    p.words["layout"] = "csc";
+  }
+  if (const auto* g = diagonalValues()) p.complex["gains"] = *g;
+  return p;
+}
 
 // ── the operator ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -337,6 +352,7 @@ struct RestrictionForm : Form {
   std::int64_t full = 0;
   std::string selection;
   std::string name() const override { return "restriction"; }
+  FormParts parts() const override { FormParts p; p.indices["members"] = members; p.numbers["full"] = static_cast<double>(full); p.words["selection"] = selection; return p; }
   Block apply(const Block& x) const override {
     Block out(static_cast<Eigen::Index>(members.size()), x.cols());
     for (std::size_t i = 0; i < members.size(); ++i) out.row(static_cast<Eigen::Index>(i)) = x.row(members[i]);
@@ -356,6 +372,7 @@ struct RestrictionForm : Form {
 struct EmbeddingForm : Form {
   RestrictionForm restriction;   // the same members: embedding is its transpose
   std::string name() const override { return "embedding"; }
+  FormParts parts() const override { return restriction.parts(); }
   Block apply(const Block& x) const override { return restriction.transposeApply(x); }
   Block transposeApply(const Block& y) const override { return restriction.apply(y); }
   Cost cost(const LinearOperator& s) const override { return restriction.cost(s); }
@@ -407,6 +424,7 @@ std::optional<LinearOperator> RestrictionForm::fuseAfter(const LinearOperator& s
 struct LowRankForm : Form {
   Eigen::MatrixXcd U, V;
   std::string name() const override { return "low_rank"; }
+  FormParts parts() const override { FormParts p; p.complex["U"] = U; p.complex["V"] = V; return p; }
   Block apply(const Block& x) const override { return U * (V.adjoint() * x); }
   Block transposeApply(const Block& y) const override { return V * (U.adjoint() * y); }
   Cost cost(const LinearOperator& s) const override {
@@ -423,6 +441,7 @@ struct FactoredInverseForm : Form {
   Sparse matrix;
   std::shared_ptr<const geometry::CholeskyFactor> factor;
   std::string name() const override { return "factored_inverse"; }
+  FormParts parts() const override { FormParts p; p.words["algorithm"] = "a solve with a stored Cholesky factor"; return p; }
   Block apply(const Block& x) const override {
     Block out(x.rows(), x.cols());
     out.real() = factor->solve(Eigen::MatrixXd(x.real()));
@@ -472,6 +491,7 @@ struct ScaledForm : Form {
   LinearOperator a;
   ScaledForm(cd f, LinearOperator x) : factor(f), a(std::move(x)) {}
   std::string name() const override { return "scaled"; }
+  FormParts parts() const override { FormParts p; p.numbers["factor_re"] = factor.real(); p.numbers["factor_im"] = factor.imag(); return p; }
   Block apply(const Block& x) const override { return factor * a.apply(x); }
   Block transposeApply(const Block& y) const override { return std::conj(factor) * a.transposeApply(y); }
   std::optional<Block> adjoint(const LinearOperator&, const Block& y) const override { return Block(std::conj(factor) * a.adjoint(y)); }

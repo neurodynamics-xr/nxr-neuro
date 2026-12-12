@@ -30,6 +30,7 @@
 #include <Eigen/SparseCholesky>
 #include <complex>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -100,6 +101,18 @@ struct Cost {
 
 class LinearOperator;
 
+/** WHAT A FORM HOLDS, for an executor other than this one (the serialised description an executor such as WebGPU runs: nxr/session/describe.h): its words
+ *  and numbers, its arrays (real, complex, or indices; a matrix column-major as Eigen holds it) and, among its numbers, its own PARAMETERS (a filter's
+ *  centre and width), which an executor binds as uniforms. A combinator's operators are its `children()`. Nothing is computed for it. */
+struct FormParts {
+  std::map<std::string, std::string> words;
+  std::map<std::string, double> numbers;
+  std::map<std::string, Eigen::MatrixXd> real;
+  std::map<std::string, Eigen::MatrixXcd> complex;
+  std::map<std::string, std::vector<std::int64_t>> indices;
+  std::vector<std::string> parameters;
+};
+
 /** WHAT AN OPERATOR IS. A new form implements apply and transposeApply on blocks and its cost; it may give a cheaper metric adjoint, its fusion rules and its explicit
  *  matrix (for the generic dense and sparse rules). */
 class Form {
@@ -121,6 +134,8 @@ class Form {
   virtual const Eigen::MatrixXcd* complexMatrix() const { return nullptr; }
   virtual const Sparse* sparseMatrix() const { return nullptr; }
   virtual const Eigen::VectorXcd* diagonalValues() const { return nullptr; }
+  /** what it holds, for another executor (FormParts); the default: an explicit matrix or gains when the form holds one, else nothing */
+  virtual FormParts parts() const;
 };
 
 /** THE OPERATOR: immutable, shared, cheap to copy (a handle to its form). */

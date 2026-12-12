@@ -2224,6 +2224,327 @@
       ],
       "additionalProperties": false
     },
+    "linear_space": {
+      "type": "object",
+      "description": "what an operator acts on (nxr/operators/linear_operator.h, Space): the manifold (its id or name; a product's factors joined by \",\"), its cell key, value type, the selection whose members it is (null: all of the manifold's cells) and its size",
+      "properties": {
+        "manifold": {
+          "type": "string",
+          "description": "the manifold's id or name; a product's factors joined by \",\" (the first factor varies fastest)"
+        },
+        "cells": {
+          "type": "string",
+          "description": "its cell key: \"0\" vertices or samples, \"1\" edges, \"2\" faces; a product's joined by \",\""
+        },
+        "value": {
+          "type": "string",
+          "enum": [
+            "real",
+            "complex"
+          ],
+          "description": "its value type"
+        },
+        "within": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "the selection whose members the space is; null: all the manifold's cells"
+        },
+        "size": {
+          "type": "integer",
+          "description": "its count of values"
+        }
+      },
+      "required": [
+        "manifold",
+        "cells",
+        "value",
+        "within",
+        "size"
+      ],
+      "additionalProperties": false
+    },
+    "linear_node": {
+      "type": "object",
+      "description": "one node of a serialised linear operator's form tree (nxr/session/describe.h): its form, its two spaces, its structure tags, its words and numbers, its arrays by id, its uniforms by name, its children (a combinator's operators, outermost first for a composition; first then second for a Kronecker product, the first factor fastest)",
+      "properties": {
+        "form": {
+          "type": "string",
+          "enum": [
+            "identity",
+            "dense",
+            "sparse",
+            "diagonal",
+            "filter",
+            "restriction",
+            "embedding",
+            "low_rank",
+            "factored_inverse",
+            "prolongation",
+            "composition",
+            "sum",
+            "scaled",
+            "vertical_stack",
+            "horizontal_stack",
+            "block_diagonal",
+            "kronecker",
+            "adjoint",
+            "transpose",
+            "fourier",
+            "inverse_fourier",
+            "filterbank_analysis",
+            "filterbank_synthesis",
+            "mode_analysis",
+            "mode_synthesis",
+            "polynomial"
+          ],
+          "description": "what the operator is"
+        },
+        "domain": {
+          "$ref": "#/$defs/linear_space",
+          "description": "what it acts on"
+        },
+        "codomain": {
+          "$ref": "#/$defs/linear_space",
+          "description": "what it gives"
+        },
+        "structure": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "its declared structure tags (square, diagonal, orthogonal, ...)"
+        },
+        "words": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "its words: a Fourier transform's kind (real, complex) and norm (backward, ortho, forward); a filter's shape (meyer, morlet); a restriction's selection; an algorithm's name (no executor form)"
+        },
+        "numbers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          },
+          "description": "its numbers: a Fourier transform's n; a filter's centre, width (octaves) and half_width; a restriction's full size; a scaled operator's factor_re, factor_im"
+        },
+        "arrays": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "its arrays by role (matrix, gains, coordinates, members, U, V, values, inner, outer), each an id of the description's arrays"
+        },
+        "uniforms": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "its numbers an executor binds (role -> the uniform's name in the description's uniforms): a filter's centre and width, a run's start"
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/linear_node"
+          },
+          "description": "the operators it is made of"
+        }
+      },
+      "required": [
+        "form",
+        "domain",
+        "codomain",
+        "structure",
+        "words",
+        "numbers",
+        "arrays",
+        "uniforms",
+        "children"
+      ],
+      "additionalProperties": false
+    },
+    "linear_description": {
+      "type": "object",
+      "description": "THE SERIALISED LINEAR OPERATOR (nxr/session/describe.h): the core's composed operator as a document another executor runs (WebGPU), its arrays sent once by id, its uniforms bound by the executor, the field it applies to and the field its result comes back under, with the precision, the tolerance relative to the result's peak and where it was computed",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "description": "the description's version (1)"
+        },
+        "operator": {
+          "$ref": "#/$defs/linear_node",
+          "description": "the form tree"
+        },
+        "arrays": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "dtype": {
+                "type": "string",
+                "enum": [
+                  "float64",
+                  "complex128",
+                  "int64"
+                ],
+                "description": "its element type (complex as interleaved parts)"
+              },
+              "shape": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                },
+                "description": "its shape"
+              },
+              "layout": {
+                "type": "string",
+                "enum": [
+                  "C",
+                  "F"
+                ],
+                "description": "its element order: C row-major, F the first axis fastest (a matrix as the core holds it)"
+              }
+            },
+            "required": [
+              "dtype",
+              "shape",
+              "layout"
+            ],
+            "additionalProperties": false
+          },
+          "description": "every array once, by id (its bytes travel once under that id)"
+        },
+        "uniforms": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "parameter",
+                  "point",
+                  "run"
+                ],
+                "description": "an operator's own parameter (a filter's centre or width), or a compact selection it reads: a point (one member) or a run (contiguous members, its start; its length fixed by its space)"
+              },
+              "value": {
+                "type": "number",
+                "description": "its value now"
+              },
+              "count": {
+                "type": "integer",
+                "description": "a point or run: its members"
+              },
+              "full": {
+                "type": "number",
+                "description": "a point or run: the size of the space it is taken from"
+              }
+            },
+            "required": [
+              "kind",
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          "description": "what the executor binds by name: changing one reruns the pass with nothing rebuilt"
+        },
+        "input": {
+          "type": "object",
+          "properties": {
+            "field": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "the field it applies to (its properties checked against the domain before dispatch); null: given at run time"
+            },
+            "size": {
+              "type": "integer",
+              "description": "the domain's size"
+            },
+            "value": {
+              "type": "string",
+              "enum": [
+                "real",
+                "complex"
+              ],
+              "description": "the domain's value type"
+            }
+          },
+          "required": [
+            "field",
+            "size",
+            "value"
+          ],
+          "additionalProperties": false,
+          "description": "what it is applied to"
+        },
+        "result": {
+          "type": "object",
+          "properties": {
+            "field": {
+              "type": "string",
+              "description": "the id the result field comes back under"
+            },
+            "name": {
+              "type": "string",
+              "description": "its name"
+            },
+            "size": {
+              "type": "integer",
+              "description": "the codomain's size"
+            },
+            "value": {
+              "type": "string",
+              "enum": [
+                "real",
+                "complex"
+              ],
+              "description": "the codomain's value type"
+            }
+          },
+          "required": [
+            "field",
+            "name",
+            "size",
+            "value"
+          ],
+          "additionalProperties": false,
+          "description": "what it gives"
+        },
+        "precision": {
+          "type": "string",
+          "enum": [
+            "float32",
+            "float64"
+          ],
+          "description": "the precision the executor computes in"
+        },
+        "tolerance": {
+          "type": "number",
+          "description": "the largest difference from the core's result the executor states, relative to the result's peak"
+        },
+        "computed_where": {
+          "type": "string",
+          "description": "where it is computed (webgpu, core), recorded on the result"
+        }
+      },
+      "required": [
+        "version",
+        "operator",
+        "arrays",
+        "uniforms",
+        "input",
+        "result",
+        "precision",
+        "tolerance",
+        "computed_where"
+      ],
+      "additionalProperties": false
+    },
     "replica_message": {
       "type": "object",
       "description": "one message of the replica protocol (docs/specs/2026-12-12-replica-protocol.md; nxr/session/replica.h): its structured part, beside its binary buffers (C order, little-endian). Kinds: propose (follower -> sequencer: an operation, not numbered), echo (sequencer -> every copy that joined: the operation numbered, applied or refused), array (one array's bytes in one buffer: an operation's elements once under their id, or a reply), read and region (a follower asks for an array's region, or a field's values at grid cells), made (a made object a store takes: its description and one buffer an array, once under its id), hello and state (a copy joins or rejoins: the operations it missed and the state to check against), refused (a message that could not be taken, to its sender only). To a copy that reads no dataset (its hello's datasets false), echo and state carry the rows of what comes into play (subjects, objects)",

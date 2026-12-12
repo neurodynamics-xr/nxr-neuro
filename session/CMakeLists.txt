@@ -1,6 +1,6 @@
 # session/: the session (nxr_session: the grid of a stored manifold, io's classes and task API, the pipelines' face). The grid itself is compute's (the grid grouping).
 # Above compute and io, as the command line and the bindings are (ARCHITECTURE.md, the dependency table, amended 2026-12-11).
-add_library(nxr_session STATIC src/grid_of.cpp src/filterbank_of.cpp src/session.cpp src/navigation.cpp src/objects.cpp src/replica.cpp)
+add_library(nxr_session STATIC src/grid_of.cpp src/filterbank_of.cpp src/session.cpp src/navigation.cpp src/objects.cpp src/replica.cpp src/describe.cpp)
 target_include_directories(nxr_session PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(nxr_session PUBLIC nxr_compute nxr_io_classes PRIVATE nxr_pipelines)
 
@@ -28,6 +28,11 @@ if(NXR_NEURO_BUILD_TESTS)
   target_include_directories(test_device_source PRIVATE ${CMAKE_SOURCE_DIR}/compute/test)
   target_link_libraries(test_device_source PRIVATE nxr_session nxr_pipelines)
   add_test(NAME test_device_source COMMAND test_device_source)
+  add_executable(test_describe test/test_describe.cpp)
+  target_include_directories(test_describe PRIVATE ${CMAKE_SOURCE_DIR}/compute/test)
+  target_link_libraries(test_describe PRIVATE nxr_session nxr_pipelines)
+  target_compile_definitions(test_describe PRIVATE NXR_TYPES_SCHEMA_FILE="${CMAKE_SOURCE_DIR}/io/schema/nxr.types.schema.json")
+  add_test(NAME test_describe COMMAND test_describe)
   add_executable(test_replica test/test_replica.cpp)
   target_link_libraries(test_replica PRIVATE nxr_session nxr_pipelines)
   add_test(NAME test_replica COMMAND test_replica)

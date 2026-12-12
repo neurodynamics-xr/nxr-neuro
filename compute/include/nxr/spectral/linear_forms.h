@@ -49,4 +49,10 @@ operators::LinearOperator modeSynthesis(std::shared_ptr<const ModeAnalysis> mode
 /** g(M⁻¹L) of a Chebyshev operator; `space`'s metric is the operator's mass M (none: identity) */
 operators::LinearOperator polynomial(std::shared_ptr<const graphtransforms::ChebyshevOperator> chebyshev, graphtransforms::Gain gain, const operators::Space& space);
 
+/** A FILTER on a space: the gains of a band shape ("meyer", with its transition half-width in octaves; "morlet") at the space's `coordinates` (the bins'
+ *  frequencies in Hz, the eigenvalues), its band [lo, hi] = [centre 2^(-width/2), centre 2^(width/2)] (width in octaves). A diagonal whose PARAMETERS
+ *  (centre, width) are named in its description: an executor binds them as uniforms, so a new centre reruns the pass with nothing rebuilt. */
+operators::LinearOperator filter(const operators::Space& space, const Eigen::VectorXd& coordinates, const std::string& shape, double centre, double width,
+                                 double halfWidth = 0.5);
+
 }  // namespace nxr::spectral

@@ -22,7 +22,9 @@
 #include "nxr/io/classes/classes.h"
 #include "nxr/operators/linear_operator.h"
 #include "nxr/pipelines/face.h"
+#include "nxr/session/describe.h"
 #include "nxr/session/objects.h"
+#include "nxr/spectral/linear_forms.h"
 #include "nxr/spectral/linear_forms.h"
 
 namespace nb = nanobind;
@@ -212,7 +214,28 @@ void bind_linear_operator(nb::module_& m) {
       .def_static("vertical_stack", &ops::verticalStack, "parts"_a)
       .def_static("horizontal_stack", &ops::horizontalStack, "parts"_a)
       .def_static("block_diagonal", &ops::blockDiagonal, "parts"_a)
-      .def_static("kronecker", &ops::kronecker, "first"_a, "second"_a, "first ⊗ second on a product whose first factor varies fastest, applied as First X Secondᵀ.");
+      .def_static("kronecker", &ops::kronecker, "first"_a, "second"_a, "first ⊗ second on a product whose first factor varies fastest, applied as First X Secondᵀ.")
+      .def_static("filter", [](const Space& space, const Eigen::VectorXd& coordinates, const std::string& shape, double centre, double width, double half_width) {
+                    return sig::filter(space, coordinates, shape, centre, width, half_width);
+                  }, "space"_a, "coordinates"_a, "shape"_a, "centre"_a, "width"_a, "half_width"_a = 0.5,
+                  "A FILTER: the gains of a band shape (meyer, morlet) at the space's coordinates, its band [centre 2^(-width/2), centre 2^(width/2)]; centre and width "
+                  "are its parameters, bound as uniforms by another executor.")
+      .def("describe", [](const LinearOperator& a, std::shared_ptr<cl::Field> input, const std::string& result_name, const std::string& result_id, double tolerance,
+                          const std::string& computed_where, const std::string& precision) {
+             nxr::session::DescribeOptions o{input, result_name, result_id, tolerance, precision, computed_where};
+             const auto d = nxr::session::describe(a, o);
+             nb::module_ np = nb::module_::import_("numpy");
+             nb::dict arrays;
+             for (const auto& [id, src] : d.arrays) {
+               const auto bytes = src->read();
+               const std::string dt = src->dtype();
+               nb::object flat = np.attr("frombuffer")(nb::bytes(reinterpret_cast<const char*>(bytes.data()), bytes.size()), dt).attr("copy")();
+               arrays[id.c_str()] = flat.attr("reshape")(nb::cast(src->shape()), "order"_a = d.document["arrays"][id]["layout"].get<std::string>());
+             }
+             return nb::make_tuple(nb::module_::import_("json").attr("loads")(d.document.dump()), arrays);
+           }, "input"_a = nb::none(), "result_name"_a = "result", "result_id"_a = "", "tolerance"_a = 1e-5, "computed_where"_a = "webgpu", "precision"_a = "float32",
+           "THE SERIALISED OPERATOR for another executor ($defs.linear_description): (document, {id: array}); `input` the field it will be applied to, checked "
+           "against the domain on its properties (nothing read).");
 
   // Operator.linear(): the stored operator as a LinearOperator
   nb::type<cl::Operator>().attr("linear") = nb::cpp_function(

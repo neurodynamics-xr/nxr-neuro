@@ -29,7 +29,9 @@
 #include "nxr/io/classes/classes.h"
 #include "nxr/io/errors.h"
 #include "nxr/io/task/handle.h"
+#include "nxr/session/describe.h"
 #include "nxr/session/grid_of.h"
+#include "nxr/spectral/linear_forms.h"
 #include "nxr/session/objects.h"
 #include "nxr/session/replica.h"
 #include "nxr/session/session.h"
@@ -377,6 +379,76 @@ std::function<void(const ss::Message&)> callback_js(val f) {
 
 }  // namespace
 
+// ── THE LINEAR OPERATOR (nxr/operators/linear_operator.h; the transforms' forms nxr/spectral/linear_forms.h): built, applied, described for another executor ──
+namespace ops = nxr::operators;
+/** one operator (a handle to its form: cheap to copy) */
+struct LinearOp {
+  ops::LinearOperator a;
+};
+ops::Space space_of(const val& s) {
+  if (s.isUndefined() || s.isNull()) throw std::invalid_argument("a space is { manifold, size, cells, value, within }");
+  if (!s["of"].isUndefined()) {   // an operator's own space, its metric with it (a Fourier codomain's)
+    const auto& a = s["of"].as<LinearOp>().a;
+    return s["side"].as<std::string>() == "domain" ? a.domain() : a.codomain();
+  }
+  ops::Space out;
+  out.manifold = s["manifold"].as<std::string>();
+  out.size = static_cast<std::int64_t>(s["size"].as<double>());
+  out.cells = text_or(s["cells"], "0");
+  const std::string v = text_or(s["value"], "real");
+  if (v != "real" && v != "complex") throw std::invalid_argument("the value type '" + v + "': real or complex");
+  out.value = v == "complex" ? ops::ValueType::complex : ops::ValueType::real;
+  if (!s["within"].isUndefined() && !s["within"].isNull()) out.within = s["within"].as<std::string>();
+  return out;
+}
+val js_space(const ops::Space& s) {
+  val o = val::object();
+  o.set("manifold", s.manifold); o.set("size", static_cast<double>(s.size)); o.set("cells", s.cells);
+  o.set("value", s.value == ops::ValueType::complex ? "complex" : "real");
+  o.set("within", s.within ? val(*s.within) : val::null());
+  return o;
+}
+/** an array spec (float64 or float32 reals, complex128 or complex64) read whole into a complex matrix [rows x cols] from C order; [n]: a column */
+ops::Block block_of(const val& spec) {
+  const auto src = source_of(spec);
+  const auto shape = src->shape();
+  const auto rows = shape.empty() ? 1 : shape[0], cols = shape.size() > 1 ? shape[1] : 1;
+  const auto bytes = src->read();
+  const std::string d = src->dtype();
+  ops::Block out(rows, cols);
+  for (std::int64_t i = 0; i < rows; ++i)
+    for (std::int64_t j = 0; j < cols; ++j) {
+      const std::size_t k = static_cast<std::size_t>(i * cols + j);
+      if (d == "float64") { double x; std::memcpy(&x, bytes.data() + 8 * k, 8); out(i, j) = x; }
+      else if (d == "float32") { float x; std::memcpy(&x, bytes.data() + 4 * k, 4); out(i, j) = x; }
+      else if (d == "complex128") { double x[2]; std::memcpy(x, bytes.data() + 16 * k, 16); out(i, j) = {x[0], x[1]}; }
+      else if (d == "complex64") { float x[2]; std::memcpy(x, bytes.data() + 8 * k, 8); out(i, j) = {x[0], x[1]}; }
+      else throw std::invalid_argument("an operator's array is float32, float64, complex64 or complex128, not " + d);
+    }
+  return out;
+}
+/** a block back to JavaScript, C order: float64 when its space is real, complex128 (interleaved) otherwise */
+val js_block(const ops::Block& y, const ops::Space& space) {
+  const bool real = space.value == ops::ValueType::real;
+  const std::size_t n = static_cast<std::size_t>(y.size());
+  std::vector<double> v(real ? n : 2 * n);
+  for (Eigen::Index i = 0; i < y.rows(); ++i)
+    for (Eigen::Index j = 0; j < y.cols(); ++j) {
+      const std::size_t k = static_cast<std::size_t>(i * y.cols() + j);
+      if (real) v[k] = y(i, j).real();
+      else { v[2 * k] = y(i, j).real(); v[2 * k + 1] = y(i, j).imag(); }
+    }
+  val o = val::object();
+  o.set("dtype", real ? "float64" : "complex128");
+  o.set("shape", y.cols() == 1 ? js_ints({y.rows()}) : js_ints({y.rows(), y.cols()}));
+  val bytes = val::global("Uint8Array").new_(v.size() * 8);
+  if (!v.empty()) bytes.call<void>("set", val(emscripten::typed_memory_view(v.size() * 8, reinterpret_cast<const std::uint8_t*>(v.data()))));
+  o.set("bytes", bytes);
+  o.set("copied", true);
+  return o;
+}
+std::vector<std::int64_t> members_of(const val& m) { return ints_of(m); }
+
 EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
   using emscripten::class_;
   using emscripten::function;
@@ -516,6 +588,67 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
   });
   function("class_property_names", +[](const std::string& cls) { return guard([&] { return class_names(cls, false); }); });
   function("class_relation_names", +[](const std::string& cls) { return guard([&] { return class_names(cls, true); }); });
+
+  class_<LinearOp>("LinearOp")
+      .function("form", +[](const LinearOp& o) { return o.a.form().name(); })
+      .function("domain", +[](const LinearOp& o) { return js_space(o.a.domain()); })
+      .function("codomain", +[](const LinearOp& o) { return js_space(o.a.codomain()); })
+      .function("structure", +[](const LinearOp& o) { return val::array(ops::structureNames(o.a.structure())); })
+      .function("inverse", +[](const LinearOp& o) { const auto i = o.a.inverse(); return i ? val(LinearOp{*i}) : val::null(); })
+      .function("adjoint", +[](const LinearOp& o) { return LinearOp{o.a.H()}; })
+      .function("apply", +[](const LinearOp& o, val x) { return guard([&] { return js_block(o.a.apply(block_of(x)), o.a.codomain()); }); })
+      .function("describe", +[](const LinearOp& o, val options) {
+        return guard([&] {
+          nxr::session::DescribeOptions d;
+          if (!options.isUndefined() && !options.isNull()) {
+            if (!options["input"].isUndefined() && !options["input"].isNull()) d.input = options["input"].as<Instance>().as<cl::Field>("field");
+            d.result_name = text_or(options["result_name"], d.result_name);
+            d.result_id = text_or(options["result_id"], "");
+            if (!options["tolerance"].isUndefined()) d.tolerance = options["tolerance"].as<double>();
+            d.computed_where = text_or(options["computed_where"], d.computed_where);
+            d.precision = text_or(options["precision"], d.precision);
+          }
+          const auto out = nxr::session::describe(o.a, d);
+          val arrays = val::object();
+          for (const auto& [id, src] : out.arrays) arrays.set(id, array_js(src, val::undefined(), val::undefined()));
+          val r = val::object();
+          r.set("document", js_json(out.document));
+          r.set("arrays", arrays);
+          return r;
+        });
+      });
+  function("linear_identity", +[](val space) { return guard([&] { return LinearOp{ops::identity(space_of(space))}; }); });
+  function("linear_dense", +[](val matrix, val domain, val codomain) {
+    return guard([&] {
+      const auto m = block_of(matrix);
+      if (m.imag().cwiseAbs().maxCoeff() == 0.0) return LinearOp{ops::dense(Eigen::MatrixXd(m.real()), space_of(domain), space_of(codomain))};
+      return LinearOp{ops::dense(Eigen::MatrixXcd(m), space_of(domain), space_of(codomain))};
+    });
+  });
+  function("linear_diagonal", +[](val gains, val space) { return guard([&] { return LinearOp{ops::diagonal(Eigen::VectorXcd(block_of(gains).col(0)), space_of(space))}; }); });
+  function("linear_filter", +[](val space, val coordinates, const std::string& shape, double centre, double width, double half_width) {
+    return guard([&] { return LinearOp{nxr::spectral::filter(space_of(space), Eigen::VectorXd(block_of(coordinates).col(0).real()), shape, centre, width, half_width)}; });
+  });
+  function("linear_restriction", +[](val space, val members, const std::string& selection) { return guard([&] { return LinearOp{ops::restriction(space_of(space), members_of(members), selection)}; }); });
+  function("linear_embedding", +[](val space, val members, const std::string& selection) { return guard([&] { return LinearOp{ops::embedding(space_of(space), members_of(members), selection)}; }); });
+  function("linear_fourier", +[](val time, const std::string& frequency_line, const std::string& norm) {
+    return guard([&] {
+      const auto n = norm == "ortho" ? nxr::spectral::Norm::Ortho : norm == "forward" ? nxr::spectral::Norm::Forward : nxr::spectral::Norm::Backward;
+      return LinearOp{nxr::spectral::fourier(space_of(time), frequency_line, n)};
+    });
+  });
+  function("linear_compose", +[](val chain) {
+    return guard([&] {
+      std::vector<ops::LinearOperator> c;
+      const auto n = chain["length"].as<std::size_t>();
+      for (std::size_t k = 0; k < n; ++k) c.push_back(chain[k].as<LinearOp>().a);
+      return LinearOp{ops::compose(c)};
+    });
+  });
+  function("linear_kronecker", +[](const LinearOp& first, const LinearOp& second) { return guard([&] { return LinearOp{ops::kronecker(first.a, second.a)}; }); });
+  function("linear_sum", +[](const LinearOp& a, const LinearOp& b) { return guard([&] { return LinearOp{ops::sum(a.a, b.a)}; }); });
+  function("linear_scaled", +[](double re, double im, const LinearOp& a) { return guard([&] { return LinearOp{ops::scaled({re, im}, a.a)}; }); });
+  function("operator_linear", +[](const Instance& i) { return guard([&] { return LinearOp{nxr::session::linear(*i.as<cl::Operator>("operator"))}; }); });
 
   class_<Eigenmodes>("Eigenmodes")
       .function("stem", +[](const Eigenmodes& e) { return e.e->stem(); })
