@@ -165,3 +165,22 @@ def test_grid_cells_and_the_complex(demo):
     assert len(set(faces_in.tolist()) & set(np.concatenate([g.crossing_faces(k, c) for c in occupied]).tolist())) == 0
     assert set(np.concatenate([g.junction_faces(k, c) for c in occupied]).tolist()) <= set(np.concatenate([g.crossing_faces(k, c) for c in occupied]).tolist())
     assert list(line.inside_edges(3, 2)) == list(range(16, 23)) and list(line.crossing_edges(3, 2)) == [15, 23] and line.measure(3, 2) == pytest.approx(0.008)
+
+
+def test_structure_from_rows(demo):
+    """a grid's levels and scales, the measure and the bounding box, from a manifold opened with no array read"""
+    ds, P, F = demo
+    session = nn.Session()
+    session.open_subject(ds, "S1")
+    session.store_grid_tree(nn.open_dataset(ds).subject("S1").manifold("helmet"))
+    s = nn.open_dataset(ds).subject("S1")
+    helmet, product = s.manifold("helmet"), s.manifold("helmet x clock")
+    before = nn._core.arrays_opened()
+    st, stp = helmet.grid_structure(), product.grid_structure(nn.GridMode(ratio=4))
+    measure, box = helmet.measure, helmet.bounding_box
+    assert nn._core.arrays_opened() == before and st["source"] == "rows" and stp["factors"][1]["source"] == "rows"
+    g = helmet.grid()
+    assert measure == pytest.approx(g.area) and st["lambda_max"] == pytest.approx(g.lambda_max) and [l["level"] for l in st["levels"]] == g.levels
+    assert [l["scale"] for l in st["levels"]] == pytest.approx([g.scale(k) for k in g.levels])
+    assert np.allclose(box["min"], P.min(axis=0)) and np.allclose(box["max"], P.max(axis=0))
+    assert s.manifold("clock").measure == pytest.approx(1.0)

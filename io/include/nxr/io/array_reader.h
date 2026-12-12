@@ -17,6 +17,8 @@ namespace nxr::io {
 // A unit notes them in its outputs' producer_json.
 std::vector<std::string> unrecorded_fills();
 std::uint64_t unrecorded_fill_count();
+// How many arrays this process has opened for reading (every array read opens one): what a check that reads metadata only counts.
+std::uint64_t arrays_opened();
 
 class ArrayReader {
  public:

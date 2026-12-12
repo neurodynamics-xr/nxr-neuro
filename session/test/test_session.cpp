@@ -12,6 +12,7 @@
 
 #include "nxr/io/classes/classes.h"
 #include "nxr/io/task/commands.h"
+#include "nxr/io/array_reader.h"
 #include "nxr/session/grid_of.h"
 #include "nxr/session/session.h"
 #include <fstream>
@@ -284,6 +285,26 @@ int main() {
     const auto helmet_b = sb->manifold("helmet");
     const auto gb = std::dynamic_pointer_cast<const nxr::grid::SurfaceGrid>(grid_of(helmet_b).factor);
     CHECK(gb && gb->storedTree() == tree->id() && gb->order().order == std::dynamic_pointer_cast<const nxr::grid::SurfaceGrid>(grid_of(helmet_a).factor)->order().order);
+    // the grid's structure and the manifold's extent from the rows alone: no array opened
+    {
+      auto sc = cl::Dataset::open(ds)->subject("S1");
+      const auto helmet_c = sc->manifold("helmet"), product_c = sc->manifold("helmet x clock");
+      const auto before = nxr::io::arrays_opened();
+      const Json st = nxr::session::structure_of(helmet_c), st4 = nxr::session::structure_of(helmet_c, {"dyadic", 4, 0, 0}), stp = nxr::session::structure_of(product_c);
+      const Json measure = helmet_c->property("measure"), box = helmet_c->property("bounding_box"), line_measure = sc->manifold("clock")->property("measure");
+      CHECK(nxr::io::arrays_opened() == before);
+      CHECK(st["source"] == "rows" && stp["factors"].size() == 2 && stp["factors"][1]["source"] == "rows" && std::abs(line_measure.get<double>() - 1.0) < 1e-12);
+      const auto full = std::dynamic_pointer_cast<const nxr::grid::SurfaceGrid>(grid_of(helmet_a).factor);
+      CHECK(measure.is_number() && std::abs(measure.get<double>() - full->area()) < 1e-9 * full->area() && std::abs(st["lambda_max"].get<double>() - full->lambdaMax()) < 1e-9 * full->lambdaMax());
+      CHECK(st["levels"].size() == full->levels().size() && st4["levels"].size() == full->levels({"dyadic", 4, 0, 0}).size());
+      for (const auto& l : st["levels"]) {
+        const int j = l["level"].get<int>();
+        CHECK(l["grid_cells"] == full->occupied(j) && std::abs(l["scale"].get<double>() - full->scale(j)) < 1e-9 * full->scale(j));
+      }
+      double lo = 1e9, hi = -1e9;
+      for (std::size_t i = 0; i < mesh.p.size(); i += 3) { lo = std::min(lo, mesh.p[i]); hi = std::max(hi, mesh.p[i]); }
+      CHECK(box["min"][0] == lo && box["max"][0] == hi);
+    }
     // a write in another element order is refused
     task::AddSelectionRequest bad;
     bad.dataset = ds; bad.subject = "S1"; bad.name = "in grid order"; bad.manifold = "helmet"; bad.type = "indices"; bad.created_by = "test_session";
@@ -302,6 +323,10 @@ int main() {
       task::add_selection(r);
     }
     CHECK(refused([&] { grid_of(cl::Dataset::open(other)->subject("S1")->manifold("helmet")); }, "differs from the stored one"));
+    {  // no stored tree: the structure is computed from the arrays, and says so
+      const Json st = nxr::session::structure_of(cl::Dataset::open(make_dataset(root / "third", mesh))->subject("S1")->manifold("helmet"));
+      CHECK(st["source"].get<std::string>().find("the tree from the geometry") != std::string::npos);
+    }
   }
 
   std::printf(failures ? "FAIL test_session (%d)\n" : "PASS test_session\n", failures);

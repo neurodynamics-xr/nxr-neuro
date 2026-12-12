@@ -1322,7 +1322,8 @@ std::string Unit::surface(const SurfaceOut& o) {
   ms.type = "surface";
   ms.n_vertices = n;
   ms.topology = {"simplicial", 2, 1, std::string("ccw-outward"), {{2, path + "/faces"}}};
-  if (o.closed) { ms.topology.closed = *o.closed; ms.topology.orientable = *o.closed; }   // the maker's check: closed and consistently oriented together
+  if (o.closed) { ms.topology.closed = *o.closed; ms.topology.orientable = *o.closed; }
+  ms.extent = extent_of(o.vertices.f64.data(), n, 3, o.faces.data(), m);   // the maker's check: closed and consistently oriented together
   GeometrySpec g;
   g.form = "stored";
   g.cs_key = o.cs_key;
@@ -1368,6 +1369,7 @@ std::string Unit::points(const PointsOut& p) {
   GeometrySpec g;
   g.form = "stored";
   g.cs_key = p.cs_key;
+  if (!p.positions.f64.empty() && p.positions.shape.size() == 2) ms.extent = extent_of(p.positions.f64.data(), n, static_cast<int>(p.positions.shape[1]));
   g.positions_path = path;
   ms.geometry = g;
   if (p.derived_from_id) ms.cols.set("derived_from_id", *p.derived_from_id);

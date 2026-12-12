@@ -623,6 +623,11 @@ Json type_schema() {
                                  {"origin", number("a made line: the coordinate of vertex 0")},
                                  {"rate", number("a made line: the sampling rate (Hz) of the line it was made from; spacing = rate / the block's samples")},
                                  {"unit", text("a line's coordinate unit; a variable's: the unit its line's coordinate must be in")},
+                                 {"measure", number("its total measure (a surface's area, a volume's volume, a curve's or line's length, a weighted graph's total weight), "
+                                                    "in its coordinate system's unit to the power of its rank: metadata, recorded when it is added")},
+                                 {"bounding_box", object("the min and max of each coordinate, in its coordinate system and unit: metadata, recorded when it is added",
+                                                         Json{{"min", Json{{"type", "array"}, {"items", Json{{"type", "number"}}}}}, {"max", Json{{"type", "array"}, {"items", Json{{"type", "number"}}}}}},
+                                                         Json::array({"min", "max"}))},
                                  {"samples", flag("a variable that binds only a line not tiled from another line (raw samples)")},
                                  {"made_from", object("how a line was made from another line", Json{{"relation", text("tiled (a frame line) or transform (a frequency line)")}, {"of", ref("manifold")}},
                                                       Json::array({"relation"}))},

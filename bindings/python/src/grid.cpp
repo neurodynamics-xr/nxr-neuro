@@ -16,6 +16,7 @@
 #include <optional>
 
 #include "nxr/grid/grid.h"
+#include "nxr/io/array_reader.h"
 #include "nxr/session/grid_of.h"
 
 namespace nb = nanobind;
@@ -199,6 +200,14 @@ void bind_grid(nb::module_& m) {
       .def("cells", &g::ProductGrid::cells, "space_level"_a, "time_level"_a)
       .def("code", &g::ProductGrid::code, "cell"_a)
       .def("neighbours", &g::ProductGrid::neighbours, "cell"_a);
+
+  m.def("arrays_opened", &nxr::io::arrays_opened, "how many arrays this process has opened for reading (a check that reads metadata only counts them)");
+  nb::type<cl::Manifold>().attr("grid_structure") = nb::cpp_function(
+      [](std::shared_ptr<cl::Manifold> self, std::optional<g::GridMode> mode) {
+        return nxr::session::structure_of(self->holder()->manifold(self->id()), mode.value_or(g::GridMode{})).dump();
+      },
+      nb::is_method(), "mode"_a = nb::none(),
+      "The grid's structure from the rows alone, as JSON text (levels with their grid cells, sizes and scales; the measure; lambda_max; where each came from).");
 
   // Manifold.grid(): the grid of a stored manifold (cached while the instance is held)
   nb::type<cl::Manifold>().attr("grid") = nb::cpp_function(
