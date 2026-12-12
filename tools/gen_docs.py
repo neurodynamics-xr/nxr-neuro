@@ -241,7 +241,7 @@ def main():
         for p in sorted((DEFS / family).glob("*.yaml")):
             name, desc, page = pipeline_page(p)
             rows.append((name, desc, page, family))
-        files[OUT / "pipelines" / (name + ".md")] = page + "\n"
+            files[OUT / "pipelines" / (name + ".md")] = page + "\n"
     files[OUT / "pipelines" / "README.md"] = index_page(rows)
     files[OUT / "nodes.md"] = nodes_page(load_nodes(a.binary, a.nodes_json)) + "\n"
     stale = 0

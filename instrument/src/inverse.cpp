@@ -243,32 +243,64 @@ Eigen::VectorXd depthWeights(const Eigen::MatrixXd& G, const std::vector<std::st
   return alpha;
 }
 
+namespace {
+// what the kernel and its remainder share: the whitener, the depth-weighted whitened gain L = W G diag(alpha x 1_3), its eigenvectors V, g = 1 / (Lambda sigma^2 + 1) and Lambda
+struct Solved { Whitener w; Eigen::VectorXd a3; Eigen::MatrixXd L, V; Eigen::VectorXd g; double lambda = 0; };
+Solved solve(const Eigen::MatrixXd& G, const Eigen::VectorXd& alpha, const Eigen::MatrixXd& C, const std::vector<std::string>& types, const KernelOptions& opt) {
+  if (C.rows() != G.rows()) bad("the gain has " + std::to_string(G.rows()) + " channels and the noise covariance " + std::to_string(C.rows()));
+  if (!(opt.snr > 0)) bad("the SNR must be positive");
+  const Eigen::Index N = G.cols() / 3;
+  if (G.cols() % 3 != 0 || alpha.size() != N) bad("the depth weights have " + std::to_string(alpha.size()) + " entries for " + std::to_string(G.cols()) + " gain columns");
+  Solved s;
+  s.w = whitener(C, types, opt.whitener);
+  s.a3.resize(3 * N);
+  for (Eigen::Index k = 0; k < N; ++k) s.a3.segment(3 * k, 3).setConstant(alpha(k));
+  s.L = (s.w.W * G) * s.a3.asDiagonal();                                   // [rows x 3N]
+  const Eigen::MatrixXd LLt = s.L * s.L.transpose();
+  Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> es(0.5 * (LLt + LLt.transpose()));
+  const Eigen::VectorXd s2 = es.eigenvalues().cwiseMax(0.0);
+  const double denom = opt.snrNormalisation == SnrNormalisation::AllChannels ? static_cast<double>(G.rows()) : static_cast<double>(std::max(1, s.w.rank));
+  const double mean = s2.sum() / denom;
+  if (!(mean > 0)) bad("the whitened gain is zero: no kernel");
+  s.lambda = opt.snr * opt.snr / mean;
+  s.g = (s.lambda * s2.array() + 1.0).inverse();
+  s.V = es.eigenvectors();
+  return s;
+}
+}  // namespace
+
 Kernel unconstrainedKernel(const Eigen::MatrixXd& G, const Eigen::MatrixXd& C, const std::vector<std::string>& types, const KernelOptions& opt) {
   if (C.rows() != G.rows()) bad("the gain has " + std::to_string(G.rows()) + " channels and the noise covariance " + std::to_string(C.rows()));
   if (!(opt.snr > 0)) bad("the SNR must be positive");
   Kernel out;
   const Eigen::VectorXd alpha = depthWeights(G, types, opt.depth);
-  const Whitener w = whitener(C, types, opt.whitener);
-  out.notes = w.notes;
-  out.W = w.W;
-  out.whitenerRank = w.rank;
+  const Solved s = solve(G, alpha, C, types, opt);
+  out.notes = s.w.notes;
+  out.W = s.w.W;
+  out.whitenerRank = s.w.rank;
   out.depthWeights = alpha;
-  const Eigen::Index N = G.cols() / 3;
-  Eigen::VectorXd a3(3 * N);
-  for (Eigen::Index k = 0; k < N; ++k) a3.segment(3 * k, 3).setConstant(alpha(k));
-  const Eigen::MatrixXd L = (w.W * G) * a3.asDiagonal();                    // [rows x 3N]
-  const Eigen::MatrixXd LLt = L * L.transpose();
-  Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> es(0.5 * (LLt + LLt.transpose()));
-  const Eigen::VectorXd s2 = es.eigenvalues().cwiseMax(0.0);
-  const double denom = opt.snrNormalisation == SnrNormalisation::AllChannels ? static_cast<double>(G.rows()) : static_cast<double>(std::max(1, w.rank));
-  const double mean = s2.sum() / denom;
-  if (!(mean > 0)) bad("the whitened gain is zero: no kernel");
-  out.lambda = opt.snr * opt.snr / mean;
-  Eigen::VectorXd g = (out.lambda * s2.array() + 1.0).inverse();
-  const Eigen::MatrixXd V = es.eigenvectors();
+  out.lambda = s.lambda;
   // K = diag(alpha x 1_3) Lambda L^T V diag(g) V^T W
-  out.K = a3.asDiagonal() * (out.lambda * (L.transpose() * (V * g.asDiagonal() * V.transpose()) * w.W));
+  out.K = s.a3.asDiagonal() * (out.lambda * (s.L.transpose() * (s.V * s.g.asDiagonal() * s.V.transpose()) * s.w.W));
   return out;
+}
+
+KernelRemainder kernelRemainder(const Eigen::MatrixXd& G, const Eigen::VectorXd& alpha, const Eigen::MatrixXd& C, const std::vector<std::string>& types, const KernelOptions& opt) {
+  const Solved s = solve(G, alpha, C, types, opt);
+  KernelRemainder out;
+  out.W = s.w.W;
+  out.whitenerRank = s.w.rank;
+  out.notes = s.w.notes;
+  out.lambda = s.lambda;
+  out.M = s.lambda * (s.w.W.transpose() * (s.V * s.g.asDiagonal() * s.V.transpose()) * s.w.W);   // Lambda W^T V diag(g) V^T W
+  return out;
+}
+
+Eigen::MatrixXd sourceFactor(const Eigen::MatrixXd& G, const Eigen::VectorXd& alpha) {
+  if (G.cols() != 3 * alpha.size()) bad("the depth weights have " + std::to_string(alpha.size()) + " entries for " + std::to_string(G.cols()) + " gain columns");
+  Eigen::VectorXd r3(G.cols());
+  for (Eigen::Index k = 0; k < alpha.size(); ++k) r3.segment(3 * k, 3).setConstant(alpha(k) * alpha(k));
+  return r3.asDiagonal() * G.transpose();
 }
 
 FrameKernel frameKernel(const Eigen::MatrixXd& K3, const Eigen::MatrixXd& e1, const Eigen::MatrixXd& e2, const Eigen::MatrixXd& n, const std::vector<char>& singular, int threads) {

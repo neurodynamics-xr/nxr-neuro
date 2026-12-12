@@ -18,7 +18,7 @@ description: the kernel composed onto the modes - a cell's sensor cross-spectrum
 scope: subject
 
 inputs:
-  kernel: {operator: inverse kernel, where: {name: $kernel}, hint: "a free-orientation minimum-norm kernel (`nxr-neuro run inverse` first, or imported)"}
+  kernel: {operator: any, where: {name: $kernel}, hint: "a free-orientation minimum-norm kernel (`nxr-neuro run inverse` first, or imported), or its source factor (`nxr-neuro run inverse_source_factor`: the factored route)"}
   glued:  {operator: eigenvectors, where: {name: "${glued}_eigenvectors"}, hint: "the surface's Hodge-Dirac solve (the glued cortex's: `nxr-neuro run glue`, then `eigenmodes`)"}
 
 parameters:

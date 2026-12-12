@@ -158,5 +158,43 @@ int main() {
     const Whitener w = whitener(C, std::vector<std::string>(n, "MEG"), {});
     CHECK_EQ(w.rank, n);
   }
+  // THE FACTORED KERNEL: K = S M (source factor R G^T, remainder M) equals the direct kernel, full-rank and projected, Brainstorm's and MNE-Python's conventions; and on a subset
+  // of the channels (good channels) with the prior held fixed, S restricted to them times the subset's remainder equals the direct kernel of the subset with that prior
+  for (const bool deficient : {false, true})
+    for (const bool mne : {false, true}) {
+      const Case c = make(deficient);
+      const KernelOptions o = mne ? mneKernelOptions() : KernelOptions{};
+      const Kernel k = unconstrainedKernel(c.G, c.C, c.types, o);
+      const KernelRemainder r = kernelRemainder(c.G, k.depthWeights, c.C, c.types, o);
+      CHECK(maxrel(sourceFactor(c.G, k.depthWeights) * r.M, k.K) < 1e-9);
+      CHECK(std::abs(r.lambda - k.lambda) <= 1e-12 * k.lambda);
+    }
+  {
+    const Case c = make(false);
+    KernelOptions noDepth;
+    noDepth.depth.enabled = false;                                       // the direct kernel of the subset then has the same (unit) prior
+    std::vector<int> good;
+    for (int i = 0; i < static_cast<int>(c.G.rows()); ++i) if (i != 3 && i != 9) good.push_back(i);   // a magnetometer and a gradiometer marked bad
+    const Eigen::Index n = static_cast<Eigen::Index>(good.size());
+    MatrixXd Gg(n, c.G.cols()), Cg(n, n);
+    std::vector<std::string> tg;
+    for (Eigen::Index i = 0; i < n; ++i) {
+      Gg.row(i) = c.G.row(good[static_cast<std::size_t>(i)]);
+      tg.push_back(c.types[static_cast<std::size_t>(good[static_cast<std::size_t>(i)])]);
+      for (Eigen::Index j = 0; j < n; ++j) Cg(i, j) = c.C(good[static_cast<std::size_t>(i)], good[static_cast<std::size_t>(j)]);
+    }
+    const Kernel direct = unconstrainedKernel(Gg, Cg, tg, noDepth);
+    const VectorXd alpha = VectorXd::Ones(c.G.cols() / 3);
+    const KernelRemainder r = kernelRemainder(Gg, alpha, Cg, tg, noDepth);
+    MatrixXd embedded = MatrixXd::Zero(c.G.rows(), n);                   // [all channels x good]: the bad channels' rows zero
+    for (Eigen::Index i = 0; i < n; ++i) embedded.row(good[static_cast<std::size_t>(i)]) = r.M.row(i);
+    CHECK(maxrel(sourceFactor(c.G, alpha) * embedded, direct.K) < 1e-9);
+    // with depth weighting: the whole set's prior kept, the subset's direct kernel made with it
+    const Kernel whole = unconstrainedKernel(c.G, c.C, c.types, {});
+    const KernelRemainder rw = kernelRemainder(Gg, whole.depthWeights, Cg, tg, {});
+    MatrixXd emb = MatrixXd::Zero(c.G.rows(), n);
+    for (Eigen::Index i = 0; i < n; ++i) emb.row(good[static_cast<std::size_t>(i)]) = rw.M.row(i);
+    CHECK(maxrel(sourceFactor(c.G, whole.depthWeights) * emb, sourceFactor(Gg, whole.depthWeights) * rw.M) < 1e-12);
+  }
   return nxrtest::finish("test_inverse");
 }

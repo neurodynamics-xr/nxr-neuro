@@ -219,6 +219,11 @@ struct MinNormPrepared {
   std::string forward, covariance, conventions;
   Json projectors = Json::object();          // which projectors went where (the provenance)
   Json channels_matched;                     // the covariance's channel set matched to the head model's by name (the preparation's record), null: on the head model's own set
+  // kept for the factored kernel (instrument.minimum_norm_factors), which makes the inputs again on a subset of the pick
+  Eigen::MatrixXd F, C_given;
+  std::vector<nxr::bst::StoredProjector> stored_projectors;
+  std::vector<std::string> covariance_projectors;
+  bool average_reference = true;
 };
 
 // the projectors handed with the covariance (the runner reads its channels' projector Operators, those the caller chose with the run's projectors option: `meta.projectors`)
@@ -389,6 +394,37 @@ Json kernel_options_record(const nxr::instrument::KernelOptions& o) {
               {"snr", o.snr}, {"snr_normalisation", o.snrNormalisation == SnrNormalisation::AllChannels ? "all channels" : "whitener rank"}};
 }
 
+// the head model and the covariance handed to a minimum-norm node, made ready as Brainstorm or MNE-Python does (minimum_norm_inputs)
+MinNormPrepared prepare_minimum_norm(const ng::Arrays& constants, const Json& p, const std::string& who, bool keep = false) {
+    MinNormPrepared pr;
+    const auto f = constants.find("forward"), c = constants.find("covariance");
+    if (f == constants.end() || c == constants.end() || f->second.meta.value("placeholder", false) || c->second.meta.value("placeholder", false))
+      ng::refuse(who + ": the head model and the covariance were not handed over");
+    const ng::Array& F = f->second;
+    const ng::Array& S = c->second;
+    pr.forward = F.meta.value("name", std::string());
+    pr.covariance = S.meta.value("name", std::string());
+    if (F.meta.value("to_manifold_id", std::string()) != S.meta.value("channels_manifold_id", std::string()))
+      ng::refuse(who + ": " + pr.covariance + " is on other channels than " + pr.forward + " (a covariance of another channel set is matched to the head model's by name when it is prepared)");
+    if (F.cols % 3 != 0) ng::refuse(who + ": " + pr.forward + ": the gain is not channels x 3N");
+    pr.channels = S.meta.value("channels", std::vector<std::int32_t>());
+    pr.types = S.meta.value("channel_types", std::vector<std::string>());
+    const std::int64_t M = static_cast<std::int64_t>(pr.channels.size());
+    if (M == 0 || S.rows != M || S.cols != M) ng::refuse(who + ": " + pr.covariance + ": its array does not fit its channels");
+    const Eigen::MatrixXd C = Eigen::Map<const Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>>(S.data.data(), M, M);
+    for (const std::int32_t ch : pr.channels) if (ch < 0 || ch >= F.rows) ng::refuse(who + ": a channel of " + pr.covariance + " is outside the gain's channels");
+    const Eigen::MatrixXd Fall = Eigen::Map<const Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>>(F.data.data(), F.rows, F.cols);
+    pr.opt = kernel_options(p);
+    pr.conventions = p.value("conventions", std::string("brainstorm"));
+    const std::vector<std::string> cov_projs = covariance_projectors_of(S.meta);
+    const MinNormInputs mi = minimum_norm_inputs(Fall, C, pr.channels, pr.types, projectors_of(S.meta), cov_projs, pr.conventions, p.value("average_reference", true));
+    pr.G = mi.G; pr.C = mi.C; pr.right = mi.right; pr.averaged = mi.averaged; pr.projectors = mi.record;
+    if (S.meta.contains("projectors_choice")) pr.projectors["choice"] = S.meta["projectors_choice"];
+    if (S.meta.contains("channels_matched")) pr.channels_matched = S.meta["channels_matched"];   // a covariance of another channel set, matched to the head model's by name   // which projectors the caller had handed (the run's --projectors), for the provenance
+    if (keep) { pr.F = Fall; pr.C_given = C; pr.stored_projectors = projectors_of(S.meta); pr.covariance_projectors = cov_projs; pr.average_reference = p.value("average_reference", true); }
+    return pr;
+}
+
 ng::NodeSpec minimum_norm() {
   ng::NodeSpec n;
   n.name = "instrument.minimum_norm";
@@ -431,34 +467,7 @@ ng::NodeSpec minimum_norm() {
     out.out["whitener"] = constant_port("operator");
     return out;
   };
-  n.prepare = [](const ng::Types&, const ng::Arrays& constants, const Json& p, ng::Shared&) {
-    MinNormPrepared pr;
-    const auto f = constants.find("forward"), c = constants.find("covariance");
-    if (f == constants.end() || c == constants.end() || f->second.meta.value("placeholder", false) || c->second.meta.value("placeholder", false))
-      ng::refuse("instrument.minimum_norm: the head model and the covariance were not handed over");
-    const ng::Array& F = f->second;
-    const ng::Array& S = c->second;
-    pr.forward = F.meta.value("name", std::string());
-    pr.covariance = S.meta.value("name", std::string());
-    if (F.meta.value("to_manifold_id", std::string()) != S.meta.value("channels_manifold_id", std::string()))
-      ng::refuse("instrument.minimum_norm: " + pr.covariance + " is on other channels than " + pr.forward + " (a covariance of another channel set is matched to the head model's by name when it is prepared)");
-    if (F.cols % 3 != 0) ng::refuse("instrument.minimum_norm: " + pr.forward + ": the gain is not channels x 3N");
-    pr.channels = S.meta.value("channels", std::vector<std::int32_t>());
-    pr.types = S.meta.value("channel_types", std::vector<std::string>());
-    const std::int64_t M = static_cast<std::int64_t>(pr.channels.size());
-    if (M == 0 || S.rows != M || S.cols != M) ng::refuse("instrument.minimum_norm: " + pr.covariance + ": its array does not fit its channels");
-    const Eigen::MatrixXd C = Eigen::Map<const Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>>(S.data.data(), M, M);
-    for (const std::int32_t ch : pr.channels) if (ch < 0 || ch >= F.rows) ng::refuse("instrument.minimum_norm: a channel of " + pr.covariance + " is outside the gain's channels");
-    const Eigen::MatrixXd Fall = Eigen::Map<const Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>>(F.data.data(), F.rows, F.cols);
-    pr.opt = kernel_options(p);
-    pr.conventions = p.value("conventions", std::string("brainstorm"));
-    const std::vector<std::string> cov_projs = covariance_projectors_of(S.meta);
-    const MinNormInputs mi = minimum_norm_inputs(Fall, C, pr.channels, pr.types, projectors_of(S.meta), cov_projs, pr.conventions, p.value("average_reference", true));
-    pr.G = mi.G; pr.C = mi.C; pr.right = mi.right; pr.averaged = mi.averaged; pr.projectors = mi.record;
-    if (S.meta.contains("projectors_choice")) pr.projectors["choice"] = S.meta["projectors_choice"];
-    if (S.meta.contains("channels_matched")) pr.channels_matched = S.meta["channels_matched"];   // a covariance of another channel set, matched to the head model's by name   // which projectors the caller had handed (the run's --projectors), for the provenance
-    return std::any(std::move(pr));
-  };
+  n.prepare = [](const ng::Types&, const ng::Arrays& constants, const Json& p, ng::Shared&) { return std::any(prepare_minimum_norm(constants, p, "instrument.minimum_norm")); };
   n.run = [](const std::any& prepared, const ng::Arrays&) {
     const MinNormPrepared& pr = std::any_cast<const MinNormPrepared&>(prepared);
     nxr::instrument::Kernel ker = nxr::instrument::unconstrainedKernel(pr.G, pr.C, pr.types, pr.opt);
@@ -512,6 +521,97 @@ ng::NodeSpec minimum_norm() {
   return n;
 }
 
+
+// ── instrument.minimum_norm_factors ───────────────────────────────────────────────────────────────────────────────────
+// THE FACTORED MINIMUM-NORM KERNEL (the source flow's factored inverse): the kernel instrument.minimum_norm makes is K = S M, S = R G^T the source factor (the gain of the
+// covariance's channels and the depth weights, the source prior: fixed once a subject x head model x prior) and M the remainder (the projectors and the average reference as
+// the conventions apply them, the whitener, the regularisation, the SNR). M may be made on a subset of the channels (a recording's good channels) with the prior held:
+// S M_good is then the minimum-norm kernel of the good channels with the whole set's depth weights. compute nxr::instrument::sourceFactor, kernelRemainder.
+// What the conventions do to the gain is a matrix T on the gain's rows (the projectors cut to the channels, the average reference), read by handing the same preparation an
+// identity in place of the gain; T G = the prepared gain is checked, so M = T^T M_core (then the MNE-Python projector on the right) is exact.
+using RowMajorD = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
+struct FactorsPrepared { MinNormPrepared mn; std::vector<std::int32_t> good; };
+
+ng::NodeSpec minimum_norm_factors() {
+  ng::NodeSpec n = minimum_norm();
+  n.name = "instrument.minimum_norm_factors";
+  n.outputs = {{"source", "the source factor S = R G^T, 3 rows a source x the covariance's channels (R the depth weights squared): the kernel is S M", false},
+               {"source_channels", "the channels of the source factor's columns (the covariance's pick)", false},
+               {"remainder", "the remainder M [the pick's channels x the good channels]: whitener, regularisation, SNR, projectors; S M is the kernel of the good channels", false},
+               {"remainder_channels", "the good channels, the remainder's columns, in order", false}};
+  n.parameters.push_back({"good_channels", Json(), "the good channels the remainder is made on: their indices on the head model's channels (a subset of the covariance's pick); null: the whole pick", "-", {}, true});
+  n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64, "solved in double; the source factor stored as float32 like every kernel, the remainder in double");
+  n.matches = "the kernel of instrument.minimum_norm, factored: compute nxr::instrument::sourceFactor, kernelRemainder";
+  n.description = "the minimum-norm kernel factored as K = S M: the source factor S = R G^T (head model and depth prior) and the remainder M on a recording's good channels";
+  const auto plan_mn = n.plan;
+  n.plan = [plan_mn](const ng::Types& in, const Json& p) {
+    plan_mn(in, p);
+    ng::Planned out;
+    out.out["source"] = constant_port("operator");
+    out.out["source_channels"] = constant_port("selection");
+    out.out["remainder"] = constant_port("operator");
+    out.out["remainder_channels"] = constant_port("selection");
+    return out;
+  };
+  n.prepare = [](const ng::Types&, const ng::Arrays& constants, const Json& p, ng::Shared&) {
+    FactorsPrepared fp{prepare_minimum_norm(constants, p, "instrument.minimum_norm_factors", true), {}};
+    if (p.contains("good_channels") && !p["good_channels"].is_null()) fp.good = p["good_channels"].get<std::vector<std::int32_t>>();
+    else fp.good = fp.mn.channels;
+    for (const auto g : fp.good)
+      if (std::find(fp.mn.channels.begin(), fp.mn.channels.end(), g) == fp.mn.channels.end())
+        ng::refuse("instrument.minimum_norm_factors: good channel " + std::to_string(g) + " is not one of " + fp.mn.covariance + "'s channels");
+    if (fp.good.empty()) ng::refuse("instrument.minimum_norm_factors: no good channel");
+    return std::any(std::move(fp));
+  };
+  n.run = [](const std::any& prepared, const ng::Arrays&) {
+    const FactorsPrepared& fp = std::any_cast<const FactorsPrepared&>(prepared);
+    const MinNormPrepared& pr = fp.mn;
+    const Eigen::Index n_all = static_cast<Eigen::Index>(pr.channels.size()), n_good = static_cast<Eigen::Index>(fp.good.size()), m = pr.F.rows();
+    std::vector<Eigen::Index> at;                                          // each good channel's place in the pick
+    for (const auto g : fp.good) at.push_back(std::find(pr.channels.begin(), pr.channels.end(), g) - pr.channels.begin());
+    Eigen::MatrixXd Gpick(n_all, pr.F.cols());
+    for (Eigen::Index i = 0; i < n_all; ++i) Gpick.row(i) = pr.F.row(pr.channels[static_cast<std::size_t>(i)]);
+    // the prior: the depth weights of the whole pick's prepared gain, as instrument.minimum_norm weighs them
+    const Eigen::VectorXd alpha = nxr::instrument::depthWeights(pr.G, pr.types, pr.opt.depth);
+    // the good channels' preparation, and T: what it does to the gain's rows
+    Eigen::MatrixXd Cg(n_good, n_good);
+    std::vector<std::string> tg;
+    for (Eigen::Index i = 0; i < n_good; ++i) {
+      tg.push_back(pr.types[static_cast<std::size_t>(at[static_cast<std::size_t>(i)])]);
+      for (Eigen::Index j = 0; j < n_good; ++j) Cg(i, j) = pr.C_given(at[static_cast<std::size_t>(i)], at[static_cast<std::size_t>(j)]);
+    }
+    const MinNormInputs mg = minimum_norm_inputs(pr.F, Cg, fp.good, tg, pr.stored_projectors, pr.covariance_projectors, pr.conventions, pr.average_reference);
+    const MinNormInputs id = minimum_norm_inputs(Eigen::MatrixXd::Identity(m, m), Cg, fp.good, tg, pr.stored_projectors, pr.covariance_projectors, pr.conventions, pr.average_reference);
+    Eigen::MatrixXd T(n_good, n_all);                                      // [good x pick]
+    for (Eigen::Index j = 0; j < n_all; ++j) T.col(j) = id.G.col(pr.channels[static_cast<std::size_t>(j)]);
+    const double scale = std::max(1e-300, mg.G.cwiseAbs().maxCoeff());
+    if ((T * Gpick - mg.G).cwiseAbs().maxCoeff() > 1e-12 * scale)
+      ng::refuse("instrument.minimum_norm_factors: the projectors mix channels outside " + pr.covariance + "'s pick into the gain: the kernel does not factor on its channels (use the kernel)");
+    const nxr::instrument::KernelRemainder rem = nxr::instrument::kernelRemainder(mg.G, alpha, mg.C, tg, pr.opt);
+    Eigen::MatrixXd M = T.transpose() * rem.M;                             // [pick x good]
+    if (mg.right) M = M * *mg.right;
+    const Eigen::MatrixXd S = nxr::instrument::sourceFactor(Gpick, alpha); // [3N x pick]
+    const Json options = kernel_options_record(pr.opt);
+    const Json record{{"options", options}, {"conventions", pr.conventions}, {"average_reference", mg.averaged}, {"projectors", mg.record}, {"forward", pr.forward}, {"noise_cov", pr.covariance}};
+    auto dense = [](const Eigen::MatrixXd& a) { ng::Array o; o.rows = a.rows(); o.cols = a.cols(); o.data.resize(static_cast<std::size_t>(a.size()));
+                                                 Eigen::Map<RowMajorD>(o.data.data(), a.rows(), a.cols()) = a; return o; };
+    auto indices = [](const std::vector<std::int32_t>& v, const std::string& what) { ng::Array o; o.rows = static_cast<std::int64_t>(v.size()); o.cols = 1;
+                                                 for (const auto c : v) o.data.push_back(c); o.meta["describe"] = Json{{"description", what}}; return o; };
+    ng::Array source = dense(S);
+    source.meta["describe"] = Json{{"from_value_type", "scalar"}, {"to_value_type", "vector3"}, {"precision", "float32"},
+                                   {"producer", Json{{"factor", "source"}, {"computed", record}, {"depth_weights", Json{{"min", alpha.minCoeff()}, {"max", alpha.maxCoeff()}}}}},
+                                   {"description", "the source factor S = R G^T of the minimum-norm kernel (head model and depth prior), " + std::to_string(S.rows() / 3) + " sources x " +
+                                                   std::to_string(n_all) + " channels: the kernel is S M"}};
+    ng::Array remainder = dense(M);
+    remainder.meta["describe"] = Json{{"from_value_type", "scalar"}, {"to_value_type", "scalar"}, {"precision", "float64"},
+                                      {"producer", Json{{"factor", "remainder"}, {"computed", record}, {"lambda", rem.lambda}, {"whitener_rank", rem.whitenerRank}, {"notes", rem.notes},
+                                                        {"good_channels", n_good}, {"channels", n_all}, {"prior", "the depth weights of all the channels, held"}}},
+                                      {"description", "the remainder M of the minimum-norm kernel on " + std::to_string(n_good) + " good channels (whitener, regularisation, SNR, projectors): K = S M"}};
+    return ng::Arrays{{"source", std::move(source)}, {"source_channels", indices(pr.channels, "the source factor's channels, in column order")},
+                      {"remainder", std::move(remainder)}, {"remainder_channels", indices(fp.good, "the good channels, the remainder's columns")}};
+  };
+  return n;
+}
 
 // ── instrument.spherical_head_model ───────────────────────────────────────────────────────────────────────────────────
 // THE HEAD MODEL (the gain, sources to channels) in spheres: MEG by Sarvas in one sphere fitted to the MEG surface (single_sphere) or one sphere a sensor (overlapping_spheres,
@@ -2379,7 +2479,7 @@ ng::NodeSpec region_pca() {
 
 void register_meeg_nodes() {
   ng::Registry& r = ng::registry();
-  for (ng::NodeSpec n : {noise_covariance(), minimum_norm(), spherical_head_model(), analytic_bands(), phase_gradient(), filter_apply(), filter_gain(), analytic_stored(), projector(), project(), hodge_weights(), speed_spectrum(),
+  for (ng::NodeSpec n : {noise_covariance(), minimum_norm(), minimum_norm_factors(), spherical_head_model(), analytic_bands(), phase_gradient(), filter_apply(), filter_gain(), analytic_stored(), projector(), project(), hodge_weights(), speed_spectrum(),
                          lcmv(), region_pca_basis(), region_pca()})
     if (!r.find(n.name)) r.add(std::move(n));
   register_quadrature_nodes();
