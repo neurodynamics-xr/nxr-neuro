@@ -389,6 +389,18 @@ class Operator : public Node, public std::enable_shared_from_this<Operator> {
 // MEASUREMENTS: what was measured of a selection's members (the `selection_measurement` row that names their array): the measure, the members (their numbers,
 // 0 .. count - 1) and one row of values a member, of a field or of none. Its id is its KEY (selection, measure, field), so a made one and its stored row agree.
 // Arrays: "members" [k] int64 and "values" [k] or [k x n] or [k x n x c] (a stored one's array, [rows x members x components], read member-major).
+// HOW MADE MEASUREMENTS ARE DECLARED AND STORED: what `add measurements` records with them, written by the session's store. The declaration's form and
+// description (with the measure's merge and unit); the maker's producer record; the author (`by`, the row's created_by) and the program (empty: the
+// session's); the manifold an array's rows lie on; whether a stored measure of the same key is replaced; and the size in bytes above which the values are
+// written in pieces along the members (0: whole).
+struct MeasurementsStoring {
+  std::string form, description, by, program;
+  Json producer;
+  std::shared_ptr<Manifold> rows_on;
+  bool replace = false;
+  std::int64_t piece_bytes = 0;
+};
+
 class Measurements : public Node, public std::enable_shared_from_this<Measurements> {
  public:
   Measurements(Json row, std::shared_ptr<Subject> subject) : Node(Class::measurement, std::move(row), std::move(subject)) {}
@@ -396,11 +408,13 @@ class Measurements : public Node, public std::enable_shared_from_this<Measuremen
   // measure the registry does not know, so it can be stored. Error(invalid_argument) for values that do not fit.
   static std::shared_ptr<Measurements> made(std::shared_ptr<Selection> of, const std::string& measure, std::shared_ptr<const ArraySource> members,
                                             std::shared_ptr<const ArraySource> values, const std::string& unit = "", std::shared_ptr<Field> field = nullptr,
-                                            const std::string& merge = "");
+                                            const std::string& merge = "", MeasurementsStoring storing = {});
   // the key a measurement has as its id: "<selection id>/<measure>[/<field id>]"
   static std::string key(const std::string& selection_id, const std::string& measure, const std::string& field_id = "");
-  // the selection (and field) it measures: a made one's own, else the stored row's
+  // the selection (and field) it measures: a made one's own, else the stored row's; `rows_on`, a made one's manifold its rows lie on
   Related relation(const std::string& name) const override;
+  // how a made one is declared and stored (empty for a stored one)
+  const MeasurementsStoring& storing() const { return storing_; }
   // a stored one's "values" read member-major from its [rows x members x components] array, its "members" 0 .. count - 1 (Node::array)
   std::shared_ptr<const ArraySource> array(const std::string& name) const override;
 
@@ -414,6 +428,7 @@ class Measurements : public Node, public std::enable_shared_from_this<Measuremen
   std::shared_ptr<Selection> of_;
   std::shared_ptr<Field> field_;
   std::string merge_;
+  MeasurementsStoring storing_;
 };
 
 // THE STORED EIGENMODES of a surface (Manifold::eigenmodes), one object over the solve's stored nodes, nothing read beyond rows until an array is asked for.

@@ -14,6 +14,7 @@
 
 #include "nxr/io/classes/classes.h"
 #include "nxr/session/objects.h"
+#include "nxr/pipelines/face.h"
 
 namespace nb = nanobind;
 using namespace nb::literals;
@@ -267,10 +268,23 @@ void bind_classes(nb::module_& m) {
   auto measurements = nb::class_<cl::Measurements, cl::Node>(m, "Measurements", "Measurements: a measure of a selection's members (arrays `members`, `values`), made or stored.");
   generated<cl::Measurements>(measurements, cl::Class::measurement);
   measurements.def_static("made", [](const std::shared_ptr<cl::Selection>& of, const std::string& measure, const AnyArray& members, const AnyArray& values, const std::string& unit,
-                                     const std::shared_ptr<cl::Field>& field, const std::string& merge) {
-                            return cl::Measurements::made(of, measure, source_of(members), source_of(values), unit, field, merge);
-                          }, "selection"_a, "measure"_a, "members"_a, "values"_a, "unit"_a = "", "field"_a = nullptr, "merge"_a = "",
-                          "MADE measurements: `members` [k] and one row of `values` a member; `merge` (sum, max, min, mean, none) declares a measure the registry does not know.")
+                                     const std::shared_ptr<cl::Field>& field, const std::string& merge, const std::string& form, const std::string& description,
+                                     nb::handle producer, const std::shared_ptr<cl::Manifold>& rows_on, const std::string& by, const std::optional<std::string>& program,
+                                     bool replace, std::int64_t piece_bytes) {
+                            cl::MeasurementsStoring w;
+                            w.form = form; w.description = description; w.by = by; w.rows_on = rows_on; w.replace = replace; w.piece_bytes = piece_bytes;
+                            w.program = program ? *program : nxr::pipelines::face::stamp();   // made through this face: its program, as its commands record
+                            if (!producer.is_none()) {
+                              const nb::object plain = nb::module_::import_("nxr_neuro._commands").attr("_plain");
+                              w.producer = nxr::io::Json::parse(nb::cast<std::string>(nb::module_::import_("json").attr("dumps")(producer, "default"_a = plain)));
+                            }
+                            return cl::Measurements::made(of, measure, source_of(members), source_of(values), unit, field, merge, std::move(w));
+                          }, "selection"_a, "measure"_a, "members"_a, "values"_a, "unit"_a = "", "field"_a = nullptr, "merge"_a = "", "form"_a = "", "description"_a = "",
+                          "producer"_a = nb::none(), "rows_on"_a = nullptr, "by"_a = "", "program"_a = nb::none(), "replace"_a = false, "piece_bytes"_a = 0,
+                          "MADE measurements: `members` [k] and one row of `values` a member; `merge` (sum, max, min, mean, none), `form` and `description` declare a "
+                          "measure the registry does not know. How the store writes them, as `add measurements` does: `producer` (a dict, the maker's record), `rows_on` "
+                          "(the manifold an array's rows lie on), `by` (the author), `program` (default: this face's), `replace`, `piece_bytes` (above it, written in "
+                          "pieces along the members; 0: whole).")
       .def_prop_ro("members", [](nb::handle self) { return numpy_of(nb::cast<const cl::Measurements&>(self).array("members"), self); }, "the members measured")
       .def_prop_ro("values", [](nb::handle self) { return numpy_of(nb::cast<const cl::Measurements&>(self).array("values"), self); }, "one row of values a member");
 

@@ -66,3 +66,4 @@ def test_refusals_and_one_database(demo, tmp_path):
     one = nn._core._synthetic_dataset(str(tmp_path / "store"), "demo", "S1", "rest", 3, 100.0, 4.0)
     s = nn.open_dataset(one).subject("S1")
     assert s.dataset.name == "demo" and s.field("rest").manifold.made_by is not None   # a recording lies on a manifold made by a product
+    assert len(s.selection("sensors_names").array("values")) == 3   # an array of a one-database dataset is read (#352: it never returned)
