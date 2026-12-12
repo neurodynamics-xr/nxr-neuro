@@ -22,7 +22,7 @@
 #include "nxr/pipelines/eigen_migrate.h"
 #include "nxr/pipelines/input.h"
 #include "nxr/selection/selection.h"
-#include "nxr/signal/intrinsic_forms.h"
+#include "nxr/spectral/surface/intrinsic_forms.h"
 #include "nxr/io/selection_reads.h"
 #include "nxr/geometry/surface_maps.h"
 #include "hemispheres.h"
@@ -65,7 +65,7 @@ int main() {
   {
     Eigen::MatrixXd X2(F, K);
     for (std::int64_t f = 0; f < F; ++f) for (std::int64_t k = 0; k < K; ++k) X2(f, k) = h_f2[static_cast<std::size_t>(f * K + k)];
-    const Eigen::MatrixXd S = nxr::signal::streamFunctionAtVertices(static_cast<int>(V), h.faces, Eigen::Map<const Eigen::VectorXd>(h.star2.data(), F), X2);
+    const Eigen::MatrixXd S = nxr::spectral::streamFunctionAtVertices(static_cast<int>(V), h.faces, Eigen::Map<const Eigen::VectorXd>(h.star2.data(), F), X2);
     std::int64_t nonzero = 0;
     for (std::int64_t k = 0; k < K; ++k) {
       if (h.kind[static_cast<std::size_t>(k)] != 2) continue;

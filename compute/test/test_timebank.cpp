@@ -1,20 +1,20 @@
 // nxr::timebank: parity with Rheome's @timefilterbank (goldens/gen_timebank_golden.m) and MATLAB's cwtfilterbank (Morse · Amor · Bump), with nxr's frames.py /
 // kernels.py / joint.py / rotary.py (gen_timebank_nxr.py) and the Studio's windowFrame / chain.ts (gen_timebank_studio.mts), and the frame's own laws
 // (tight reconstruction, DC and Nyquist identical across gain, two-sided rotation sense, refusals). Synthetic data only.
-#include "nxr/signal/timefilterbank.h"
-#include "nxr/signal/wavelet.h"
-#include "nxr/signal/decimation.h"
-using nxr::signal::downsample;
-#include "nxr/measurement/band_energy.h"
-using nxr::signal::wt; using nxr::signal::iwt; using nxr::signal::iwtComplex;
+#include "nxr/spectral/line/timefilterbank.h"
+#include "nxr/spectral/line/wavelet.h"
+#include "nxr/spectral/line/decimation.h"
+using nxr::spectral::downsample;
+#include "nxr/selection/band_energy.h"
+using nxr::spectral::wt; using nxr::spectral::iwt; using nxr::spectral::iwtComplex;
 #include "golden_io.h"
 #include "mesh_helpers.h"
 #include <random>
-using namespace nxr::signal::timefilterbank;
+using namespace nxr::spectral::timefilterbank;
 using Eigen::MatrixXcd;
 using Eigen::MatrixXd;
 using Eigen::VectorXd;
-namespace fft = nxr::signal;
+namespace fft = nxr::spectral;
 static const std::string kDir = NXR_TEST_GOLDEN_DIR;
 static constexpr double kPi = 3.14159265358979323846;
 
@@ -187,7 +187,7 @@ static void laws() {
                     const auto bd = framebounds(b);
                     const double G = gn * gn;        // Σ g² = gain² (the gain is the peak)
                     const Coefficients W = wt(b, x);
-                    const double eT = relErr(iwt(b, W, n, nxr::signal::graphfilterbank::Synthesis::Tight), x), eD = relErr(iwt(b, W, n, nxr::signal::graphfilterbank::Synthesis::Dual), x);
+                    const double eT = relErr(iwt(b, W, n, nxr::spectral::graphfilterbank::Synthesis::Tight), x), eD = relErr(iwt(b, W, n, nxr::spectral::graphfilterbank::Synthesis::Dual), x);
                     const double S = frameOperator(b)(1);
                     double en = 0; for (const auto& w : W) en += w.cwiseAbs2().sum();
                     const double eP = std::abs(en - G / 2 * x.squaredNorm()) / x.squaredNorm();
@@ -215,7 +215,7 @@ static void laws() {
         const size_t n = 192; MatrixXd x = noise((int)n, 1, 3); x.array() += 2.0;
         Design d = D(Family::Itersine, 2.0, Sides::Analytic); d.edgeBins = EdgeBins::Drop;
         const TimeFilterbank b = timeBank(d, n, 100);
-        const MatrixXd r = iwt(b, wt(b, x), n, nxr::signal::graphfilterbank::Synthesis::Tight);
+        const MatrixXd r = iwt(b, wt(b, x), n, nxr::spectral::graphfilterbank::Synthesis::Tight);
         MatrixXd lost = x; { MatrixXcd X = fft::rfft(x); const std::complex<double> dc = X(0, 0), ny = X(X.rows() - 1, 0); X.setZero(); X(0, 0) = dc; X(X.rows() - 1, 0) = ny; lost = fft::irfft(X, n); }
         EXPECT(relErr(MatrixXd(x - r), lost) < 1e-12, "EdgeBins::Drop (Rheome): reconstruction misses exactly the DC and Nyquist content " + sci(relErr(MatrixXd(x - r), lost)));
     }
@@ -227,7 +227,7 @@ static void laws() {
         const auto bd = framebounds(b);
         const MatrixXcd z = cnoise((int)n, 2, 11);
         const Coefficients W = wt(b, z);
-        const double eT = relErr(iwtComplex(b, W, n, nxr::signal::graphfilterbank::Synthesis::Tight), z), eD = relErr(iwtComplex(b, W, n, nxr::signal::graphfilterbank::Synthesis::Dual), z);
+        const double eT = relErr(iwtComplex(b, W, n, nxr::spectral::graphfilterbank::Synthesis::Tight), z), eD = relErr(iwtComplex(b, W, n, nxr::spectral::graphfilterbank::Synthesis::Dual), z);
         double en = 0; for (const auto& w : W) en += w.cwiseAbs2().sum();
         EXPECT(std::abs(bd.A - gn * gn) < 1e-12 && std::abs(bd.B - gn * gn) < 1e-12 && eT < 1e-12 && eD < 1e-12 && std::abs(en - gn * gn * z.squaredNorm()) < 1e-9 * gn * gn * z.squaredNorm(),
                std::string(fam == Family::Itersine ? "itersine" : "meyer") + " two-sided gain " + std::to_string((int)gn) + ": S = gain^2 on every bin incl. DC and Nyquist, tight " + sci(eT) + ", dual " + sci(eD) + ", Parseval Σ‖w‖² = gain² Σ|z|²");
@@ -306,7 +306,7 @@ static void laws() {
     {
         const TimeFilterbank b = timeBank(D(Family::Meyer, 2.0, Sides::Analytic), 128, 100);
         const Coefficients W = wt(b, noise(128, 2, 4));
-        EXPECT(nxr::measurement::scalogram(W).size() == W.size() && nxr::measurement::energies(W).rows() == b.size() && nxr::measurement::energies(W).cols() == 2, "scalogram and energies have the members x channels shape");
+        EXPECT(nxr::selection::scalogram(W).size() == W.size() && nxr::selection::energies(W).rows() == b.size() && nxr::selection::energies(W).cols() == 2, "scalogram and energies have the members x channels shape");
     }
     // haloOf(bank, member, tolerance): a tighter tolerance gives a longer reach, and the impulse response beyond the reach is below the tolerance (the response measured by wt of a unit impulse, both sides)
     {

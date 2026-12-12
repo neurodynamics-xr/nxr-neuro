@@ -40,7 +40,7 @@
 
 using namespace nxr::io;
 using namespace nxr::pipelines;
-namespace g = nxr::pipelines::graph;
+namespace g = nxr::pipelines::expression;
 namespace fs = std::filesystem;
 
 namespace {

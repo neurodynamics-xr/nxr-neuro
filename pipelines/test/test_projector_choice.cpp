@@ -250,8 +250,8 @@ int main() {
   {
     const MatrixXd G = gain.unaryExpr([](double v) { return static_cast<double>(static_cast<float>(v)); });
     const std::vector<std::string> ty(static_cast<std::size_t>(M), "MEG MAG");
-    CHECK(rel(kb_ab.K, nxr::meeg::unconstrainedKernel(Pab * G, Pab * c_none.covariance * Pab.transpose(), ty).K) < 1e-5);
-    CHECK(rel(kb_all.K, nxr::meeg::unconstrainedKernel(Pabc * G, Pabc * c_none.covariance * Pabc.transpose(), ty).K) < 1e-5);
+    CHECK(rel(kb_ab.K, nxr::instrument::unconstrainedKernel(Pab * G, Pab * c_none.covariance * Pab.transpose(), ty).K) < 1e-5);
+    CHECK(rel(kb_all.K, nxr::instrument::unconstrainedKernel(Pabc * G, Pabc * c_none.covariance * Pabc.transpose(), ty).K) < 1e-5);
   }
   CHECK(kb_ab.info["computed"]["projectors"]["applied"] == Json::array({A, B}));
   CHECK(kb_ab.info["computed"]["projectors"]["choice"]["option"] == Json(A + "," + B));

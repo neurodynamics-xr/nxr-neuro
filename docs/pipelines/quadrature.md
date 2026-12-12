@@ -55,8 +55,8 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| chunks over `recording` | [`signal.xpsd`](../nodes.md) | x=recording, channels_of=kernel, exclude=bad | bands=$bands, segment_seconds=$segment_seconds, segment_samples=$segment_samples, segment_rule=$segment_rule, overlap=$overlap, window=$window, periodic=$periodic, detrend=$detrend, scaling=$scaling, bad_segments=$bad_segments | channels, spectrum, bins |
-| after | [`signal.source_planes`](../nodes.md) | spectrum=spectrum, kernel=kernel | pairs=$pairs | energy, pairs |
+| chunks over `recording` | [`spectral.xpsd`](../nodes.md) | x=recording, channels_of=kernel, exclude=bad | bands=$bands, segment_seconds=$segment_seconds, segment_samples=$segment_samples, segment_rule=$segment_rule, overlap=$overlap, window=$window, periodic=$periodic, detrend=$detrend, scaling=$scaling, bad_segments=$bad_segments | channels, spectrum, bins |
+| after | [`spectral.source_planes`](../nodes.md) | spectrum=spectrum, kernel=kernel | pairs=$pairs | energy, pairs |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 
@@ -76,7 +76,7 @@ quadrature fraction ||Im C||_F / ||C||_F (0 for any zero-delay mixture), the qua
 pairs of Im C: p leads q by a quarter cycle, the pattern turns p -> q. A free kernel reads the quadrature over its 3N rows; a pair is one pattern over them, stored as its x y z components.
 The kernel spreads each source over its neighbours with no lag: it shrinks Im C, so a quadrature fraction is a lower bound of what the sources hold.
 
-THE GRAPH. recording --[signal.xpsd, accumulate: partition = the Welch segments (a Rule on the time line)]--> spectrum --[signal.source_planes, array: pointwise matrix maths with the
+THE GRAPH. recording --[spectral.xpsd, accumulate: partition = the Welch segments (a Rule on the time line)]--> spectrum --[spectral.source_planes, array: pointwise matrix maths with the
 kernel, no neighbourhood]--> energy, pairs. Reductions over time are the cross-spectrum's (a statistic over the segment partition); the per-source values are one member each.
 Stored: the statistics `<name>_energy` (vertex x band) and `<name>` (vertex x pattern: `pair<k>_<p|q>_<band>`), their segment partition `<name>_segments`.
 

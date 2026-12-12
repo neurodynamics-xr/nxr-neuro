@@ -53,18 +53,18 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| chunks over `recording` | [`signal.gabor`](../nodes.md) | x=recording, exclude=bad | band=$band, sigma_min=$sigma_min, sigma_max=$sigma_max, per_octave=$per_octave, min_f_sigma=$min_f_sigma, tolerance=$tolerance, decimation=$decimation, bad_segments=$bad_segments | magnitude |
-| chunks over `recording` | [`measurement.collect`](../nodes.md) | x=recording |  | series |
-| chunks over `recording` | [`signal.band_filter`](../nodes.md) | x=recording | band=$band, shape=$r2_shape, ladder_min=$ladder_min, ladder_max=$ladder_max, voices=$ladder_voices | band_signal |
-| chunks over `recording` | [`measurement.collect`](../nodes.md) | x=band_signal |  | band_series |
-| after | [`measurement.summarize`](../nodes.md) | x=magnitude | summaries=["median", "mad"], combine=each | baseline |
-| after | [`select.events.peaks`](../nodes.md) | x=magnitude, baseline=baseline | k=$k, edge=$edge | candidates |
-| after | [`select.gabor_fit`](../nodes.md) | x=series, events=candidates, band=band_series | steps=$steps | atoms |
-| after | [`select.events.spans`](../nodes.md) | events=candidates, x=atoms | rule=keep_where, where={"atom_width_peak": [1, null], "atom_cycles": ["$min_cycles", null], "atom_frequency": "$band"} | shaped |
-| after | [`select.events.suppress`](../nodes.md) | events=shaped, x=atoms |  | merged |
-| after | [`select.events.spans`](../nodes.md) | events=merged, x=atoms | rule=keep_where, where={"atom_r2": ["$min_r2", null]} | fitted |
-| after | [`select.events.spans`](../nodes.md) | events=fitted, x=atoms, series=series | rule=edges, edges=$edges, envelope_window=$envelope_window, trough_reach=$trough_reach | bursts, burst_values |
-| after | [`select.events.spans`](../nodes.md) | events=bursts, x=burst_values | rule=union, overlap=$overlap | windows |
+| chunks over `recording` | [`spectral.gabor`](../nodes.md) | x=recording, exclude=bad | band=$band, sigma_min=$sigma_min, sigma_max=$sigma_max, per_octave=$per_octave, min_f_sigma=$min_f_sigma, tolerance=$tolerance, decimation=$decimation, bad_segments=$bad_segments | magnitude |
+| chunks over `recording` | [`selection.collect`](../nodes.md) | x=recording |  | series |
+| chunks over `recording` | [`spectral.band_filter`](../nodes.md) | x=recording | band=$band, shape=$r2_shape, ladder_min=$ladder_min, ladder_max=$ladder_max, voices=$ladder_voices | band_signal |
+| chunks over `recording` | [`selection.collect`](../nodes.md) | x=band_signal |  | band_series |
+| after | [`statistics.summarize`](../nodes.md) | x=magnitude | summaries=["median", "mad"], combine=each | baseline |
+| after | [`selection.events.peaks`](../nodes.md) | x=magnitude, baseline=baseline | k=$k, edge=$edge | candidates |
+| after | [`optimisation.gabor_fit`](../nodes.md) | x=series, events=candidates, band=band_series | steps=$steps | atoms |
+| after | [`selection.events.spans`](../nodes.md) | events=candidates, x=atoms | rule=keep_where, where={"atom_width_peak": [1, null], "atom_cycles": ["$min_cycles", null], "atom_frequency": "$band"} | shaped |
+| after | [`selection.events.suppress`](../nodes.md) | events=shaped, x=atoms |  | merged |
+| after | [`selection.events.spans`](../nodes.md) | events=merged, x=atoms | rule=keep_where, where={"atom_r2": ["$min_r2", null]} | fitted |
+| after | [`selection.events.spans`](../nodes.md) | events=fitted, x=atoms, series=series | rule=edges, edges=$edges, envelope_window=$envelope_window, trough_reach=$trough_reach | bursts, burst_values |
+| after | [`selection.events.spans`](../nodes.md) | events=bursts, x=burst_values | rule=union, overlap=$overlap | windows |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 
@@ -82,10 +82,10 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 ```text
 THE GABOR BURSTS of a recording: bursts in time, per channel, matched by unit-energy Gabor atoms of FREE width (spec docs/specs/2026-11-20-gabor-bursts.md). THE GRAPH:
-  recording -- signal.gabor (|W| on every atom of the grid: widths sigma_min..sigma_max, per_octave a octave; at each width the band's frequencies in steps of sigma_f/2; EACH WIDTH AT ITS OWN RATE, one width at a
+  recording -- spectral.gabor (|W| on every atom of the grid: widths sigma_min..sigma_max, per_octave a octave; at each width the band's frequencies in steps of sigma_f/2; EACH WIDTH AT ITS OWN RATE, one width at a
   time: a series per width on its own frames, every D-th sample, D the largest power of two keeping 3 samples a sigma) -- summarize --> each atom's own level (median and robust SD over its width's frames)
-  -- select.events.peaks (local maxima in frequency x frame at each width, above median + k SD) --> the candidates -- select.gabor_fit (each candidate fitted on its channel's samples: t0, f, sigma, FWHM, cycles,
-  amplitude, phase, |W|, the width test, R² against the band's signal) -- keep_where (a peak along width, at least min_cycles, f in the band) -- select.events.suppress (strongest first, within each
+  -- selection.events.peaks (local maxima in frequency x frame at each width, above median + k SD) --> the candidates -- optimisation.gabor_fit (each candidate fitted on its channel's samples: t0, f, sigma, FWHM, cycles,
+  amplitude, phase, |W|, the width test, R² against the band's signal) -- keep_where (a peak along width, at least min_cycles, f in the band) -- selection.events.suppress (strongest first, within each
   atom's time and frequency resolution, across the widths) -- keep_where (R² >= min_r2) -- edges (tangent on the envelope | half_max) --> THE BURSTS, per channel, with their measures -- union --> THE GLOBAL WINDOWS.
 Stored: the candidates and their atoms' measures, the bursts and their measures (with onset and offset), the global windows (each window's bursts recorded in its params).
 MEMORY: one block holds channels x (the padded block x 8 + its spectrum x 16 bytes) and one width's |W| on the block's frames.

@@ -7,7 +7,7 @@
 # star0 is the grid's own `w` (the tiles' barycentric areas). Whether the level makes a valid surface complex (halfedges with twin and next) and why not is in the producer record.
 # A consumer names it with `made_by: level_complex` (made once, when first needed). The time line's levels are closed form and store nothing.
 #
-# THE GRAPH. surface (vertices, faces) + tiles (the grid at the stated level) --[select.level_complex]--> d0, star1, crossing, d1.
+# THE GRAPH. surface (vertices, faces) + tiles (the grid at the stated level) --[grid.level_complex]--> d0, star1, crossing, d1.
 #
 #   nxr-neuro run select_dyadic_surface --dataset D --subject S --surface meg_surface --rule subject
 #   nxr-neuro run level_complex --dataset D --subject S --surface meg_surface --tiles "meg_surface tiles" --spatial-scale "parts 16"
@@ -28,7 +28,7 @@ parameters:
 
 steps:
   before:
-    - {step: select.level_complex, in: {surface: surface, tiles: tiles}, with: {spatial_scale: $spatial_scale, mesh: $mesh}, out: [d0, star1, crossing, d1]}
+    - {step: grid.level_complex, in: {surface: surface, tiles: tiles}, with: {spatial_scale: $spatial_scale, mesh: $mesh}, out: [d0, star1, crossing, d1]}
 
 outputs:
   d0:       {kind: operator, operator_kind: exterior derivative, name: "{tiles} L{level} d0", from: surface.manifold.0, to: surface.manifold.0, from_selection: tiles}

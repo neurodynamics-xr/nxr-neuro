@@ -41,7 +41,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`stats.run_replication`](../nodes.md) | first=first, second=second, pairs=pairs | min_streamlines=$min_streamlines | replication |
+| before | [`statistics.run_replication`](../nodes.md) | first=first, second=second, pairs=pairs | min_streamlines=$min_streamlines | replication |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 

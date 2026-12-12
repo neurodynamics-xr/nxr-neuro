@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://nxr.dev/schema/nxr.types.schema.json",
   "title": "nxr-neuro's type system",
-  "description": "The structured form of a type (what a port carries, and the `type` of every stored node `list` and `read subject` give: a manifold's is its term). Made from nxr-neuro's definitions (nxr/graph/types.h, type_json.h) by `nxr-neuro show types`; do not edit by hand. A change to the types changes `version`.",
+  "description": "The structured form of a type (what a port carries, and the `type` of every stored node `list` and `read subject` give: a manifold's is its term). Made from nxr-neuro's definitions (nxr/expression/types.h, type_json.h) by `nxr-neuro show types`; do not edit by hand. A change to the types changes `version`.",
   "version": "1.3",
   "oneOf": [
     {

@@ -9,17 +9,17 @@
 #include <map>
 #include <optional>
 
-#include "nxr/operators/dec.h"
-#include "nxr/operators/dirac.h"
-#include "nxr/operators/eigen.h"
-#include "nxr/operators/factorization.h"
-#include "nxr/signal/intrinsic_forms.h"
-#include "nxr/signal/phase_gradient.h"
+#include "nxr/geometry/dec.h"
+#include "nxr/geometry/dirac.h"
+#include "nxr/geometry/eigen.h"
+#include "nxr/geometry/factorization.h"
+#include "nxr/spectral/surface/intrinsic_forms.h"
+#include "nxr/spectral/surface/phase_gradient.h"
 #include "surface.h"
 
 namespace nxrpy {
 
-namespace ops = nxr::operators;
+namespace ops = nxr::geometry;
 using Sparse = Eigen::SparseMatrix<double>;
 
 namespace {
@@ -178,9 +178,9 @@ Eigen::VectorXd poisson(const Sparse& K, const Sparse& M, const std::vector<int>
   return ops::poisson(K, M, *factor, density);
 }
 
-// the intrinsic complex (nxr::signal::IntrinsicComplex) <-> a dict, made once by signal.intrinsicComplex(surface) and passed to every form function. The signposts'
+// the intrinsic complex (nxr::spectral::IntrinsicComplex) <-> a dict, made once by signal.intrinsicComplex(surface) and passed to every form function. The signposts'
 // fans (per vertex its input edges' angles and directions, ragged) cross as fanStart [nV + 1], fanAngle [n], fanDirection [n, 3].
-nb::dict intrinsic_complex_out(nxr::signal::IntrinsicComplex&& c) {
+nb::dict intrinsic_complex_out(nxr::spectral::IntrinsicComplex&& c) {
   nb::dict out;
   out["nV"] = c.nV; out["nE"] = c.nE; out["nF"] = c.nF;
   out["edges"] = rows_out(std::move(c.edges), 2);
@@ -202,10 +202,10 @@ nb::dict intrinsic_complex_out(nxr::signal::IntrinsicComplex&& c) {
   return out;
 }
 
-nxr::signal::IntrinsicComplex intrinsic_complex_in(const nb::dict& d) {
+nxr::spectral::IntrinsicComplex intrinsic_complex_in(const nb::dict& d) {
   if (!d.contains("fanStart") || !d.contains("star1"))
     throw std::invalid_argument("expected the intrinsic complex made by signal.intrinsicComplex(surface)");
-  nxr::signal::IntrinsicComplex c;
+  nxr::spectral::IntrinsicComplex c;
   c.nV = nb::cast<int>(field(d, "nV")); c.nE = nb::cast<int>(field(d, "nE")); c.nF = nb::cast<int>(field(d, "nF"));
   const auto e = nb::cast<Array2<int32_t>>(field(d, "edges"));
   c.edges.assign(e.data(), e.data() + e.shape(0) * e.shape(1));
@@ -231,39 +231,39 @@ nxr::signal::IntrinsicComplex intrinsic_complex_in(const nb::dict& d) {
 
 nb::dict intrinsic_complex(const nb::dict& surface, double star1_floor) {
   const geom::SurfaceArrays s = surface_in(surface);
-  nxr::signal::IntrinsicComplex c;
+  nxr::spectral::IntrinsicComplex c;
   {
     nb::gil_scoped_release release;
-    c = nxr::signal::intrinsicComplex(s, star1_floor);
+    c = nxr::spectral::intrinsicComplex(s, star1_floor);
   }
   return intrinsic_complex_out(std::move(c));
 }
 
-// the 1-forms of the intrinsic complex (nxr/signal/intrinsic_forms.h) <-> tangent vectors
+// the 1-forms of the intrinsic complex (nxr/spectral/surface/intrinsic_forms.h) <-> tangent vectors
 Eigen::MatrixXd sharp(const nb::dict& complex, const Eigen::MatrixXd& w) {
-  const nxr::signal::IntrinsicComplex c = intrinsic_complex_in(complex);
+  const nxr::spectral::IntrinsicComplex c = intrinsic_complex_in(complex);
   if (w.rows() != c.nE) throw std::invalid_argument("the 1-form has " + std::to_string(w.rows()) + " rows; the intrinsic complex has " + std::to_string(c.nE) + " edges");
   nb::gil_scoped_release release;
-  return nxr::signal::sharp(c, w);
+  return nxr::spectral::sharp(c, w);
 }
 
 Eigen::MatrixXd flat(const nb::dict& complex, const Eigen::MatrixXd& J) {
-  const nxr::signal::IntrinsicComplex c = intrinsic_complex_in(complex);
+  const nxr::spectral::IntrinsicComplex c = intrinsic_complex_in(complex);
   if (J.rows() != 3 * c.nV) throw std::invalid_argument("the vector field has " + std::to_string(J.rows()) + " rows; expected 3 per vertex (" + std::to_string(3 * c.nV) + ")");
   nb::gil_scoped_release release;
-  return nxr::signal::flat(c, J);
+  return nxr::spectral::flat(c, J);
 }
 
-// the modes of the intrinsic forms (nxr::signal::Modes) <-> a dict: P [V, K], X2 [F, K], mu [K], kind [K]
-nb::dict modes_out(nxr::signal::Modes&& m) {
+// the modes of the intrinsic forms (nxr::spectral::Modes) <-> a dict: P [V, K], X2 [F, K], mu [K], kind [K]
+nb::dict modes_out(nxr::spectral::Modes&& m) {
   nb::dict out;
   out["P"] = std::move(m.P); out["X2"] = std::move(m.X2); out["mu"] = std::move(m.mu);
   out["kind"] = Eigen::VectorXi(Eigen::Map<const Eigen::VectorXi>(m.kind.data(), static_cast<Eigen::Index>(m.kind.size())));
   return out;
 }
 
-nxr::signal::Modes modes_in(const nb::dict& d) {
-  nxr::signal::Modes m;
+nxr::spectral::Modes modes_in(const nb::dict& d) {
+  nxr::spectral::Modes m;
   m.P = nb::cast<Eigen::MatrixXd>(field(d, "P"));
   m.X2 = nb::cast<Eigen::MatrixXd>(field(d, "X2"));
   m.mu = nb::cast<Eigen::VectorXd>(field(d, "mu"));
@@ -276,89 +276,89 @@ nb::dict modes_of(const Eigen::MatrixXd& eigenvectors, const Eigen::VectorXd& ei
   ops::EigenResult r;
   r.eigenvectors = eigenvectors; r.eigenvalues = eigenvalues; r.kind = kind;
   r.k = static_cast<int>(eigenvalues.size()); r.nConverged = r.k;
-  return modes_out(nxr::signal::modesOf(r, nV, nE, nF));
+  return modes_out(nxr::spectral::modesOf(r, nV, nE, nF));
 }
 
 // each form function takes the intrinsic complex made once by signal.intrinsicComplex(surface)
 template <class F>
 Eigen::MatrixXd on_complex(const nb::dict& complex, F&& f) {
-  const nxr::signal::IntrinsicComplex c = intrinsic_complex_in(complex);
+  const nxr::spectral::IntrinsicComplex c = intrinsic_complex_in(complex);
   nb::gil_scoped_release release;
   return f(c);
 }
 
 Eigen::MatrixXd project_one_form(const nb::dict& complex, const nb::dict& modes, const Eigen::MatrixXd& w) {
-  const nxr::signal::Modes m = modes_in(modes);
-  return on_complex(complex, [&](const nxr::signal::IntrinsicComplex& c) { return nxr::signal::projectOneForm(c, m, w); });
+  const nxr::spectral::Modes m = modes_in(modes);
+  return on_complex(complex, [&](const nxr::spectral::IntrinsicComplex& c) { return nxr::spectral::projectOneForm(c, m, w); });
 }
 Eigen::MatrixXd synthesize_one_form(const nb::dict& complex, const nb::dict& modes, const Eigen::MatrixXd& coef) {
-  const nxr::signal::Modes m = modes_in(modes);
-  return on_complex(complex, [&](const nxr::signal::IntrinsicComplex& c) { return nxr::signal::synthesizeOneForm(c, m, coef); });
+  const nxr::spectral::Modes m = modes_in(modes);
+  return on_complex(complex, [&](const nxr::spectral::IntrinsicComplex& c) { return nxr::spectral::synthesizeOneForm(c, m, coef); });
 }
 Eigen::MatrixXd project_two_form(const nb::dict& complex, const nb::dict& modes, const Eigen::MatrixXd& sigma) {
-  const nxr::signal::Modes m = modes_in(modes);
-  return on_complex(complex, [&](const nxr::signal::IntrinsicComplex& c) { return nxr::signal::projectTwoForm(c, m, sigma); });
+  const nxr::spectral::Modes m = modes_in(modes);
+  return on_complex(complex, [&](const nxr::spectral::IntrinsicComplex& c) { return nxr::spectral::projectTwoForm(c, m, sigma); });
 }
 Eigen::MatrixXd synthesize_two_form(const nb::dict& complex, const nb::dict& modes, const Eigen::MatrixXd& coef) {
-  const nxr::signal::Modes m = modes_in(modes);
-  return on_complex(complex, [&](const nxr::signal::IntrinsicComplex& c) { return nxr::signal::synthesizeTwoForm(c, m, coef); });
+  const nxr::spectral::Modes m = modes_in(modes);
+  return on_complex(complex, [&](const nxr::spectral::IntrinsicComplex& c) { return nxr::spectral::synthesizeTwoForm(c, m, coef); });
 }
 Eigen::MatrixXd coexact_stream(const nb::dict& complex, const nb::dict& modes, const Eigen::MatrixXd& coef) {
-  const nxr::signal::Modes m = modes_in(modes);
-  return on_complex(complex, [&](const nxr::signal::IntrinsicComplex& c) { return nxr::signal::coexactStream(c, m, coef); });
+  const nxr::spectral::Modes m = modes_in(modes);
+  return on_complex(complex, [&](const nxr::spectral::IntrinsicComplex& c) { return nxr::spectral::coexactStream(c, m, coef); });
 }
 Eigen::MatrixXd exact_potential(const nb::dict& modes, const Eigen::MatrixXd& coef) {
-  const nxr::signal::Modes m = modes_in(modes);
+  const nxr::spectral::Modes m = modes_in(modes);
   nb::gil_scoped_release release;
-  return nxr::signal::exactPotential(m, coef);
+  return nxr::spectral::exactPotential(m, coef);
 }
 Eigen::MatrixXd phase_current(const nb::dict& complex, const Eigen::MatrixXcd& z) {
-  return on_complex(complex, [&](const nxr::signal::IntrinsicComplex& c) { return nxr::signal::phaseCurrent(c, z); });
+  return on_complex(complex, [&](const nxr::spectral::IntrinsicComplex& c) { return nxr::spectral::phaseCurrent(c, z); });
 }
 Eigen::MatrixXd phase_gradient_edges(const nb::dict& complex, const Eigen::MatrixXcd& x) {
-  return on_complex(complex, [&](const nxr::signal::IntrinsicComplex& c) { return nxr::signal::phaseGradient(c, x); });
+  return on_complex(complex, [&](const nxr::spectral::IntrinsicComplex& c) { return nxr::spectral::phaseGradient(c, x); });
 }
 
-// the vertex discretisation (nxr/signal/phase_gradient.h, the reference): the mesh's vertex gradient, the current and the gradient as vectors at the vertices
+// the vertex discretisation (nxr/spectral/surface/phase_gradient.h, the reference): the mesh's vertex gradient, the current and the gradient as vectors at the vertices
 nb::tuple vertex_gradient(const Array2<double>& positions, const Array2<int32_t>& faces) {
   if (positions.shape(1) != 3 || faces.shape(1) != 3) throw std::invalid_argument("positions and faces are [n, 3]");
   const Eigen::MatrixXd P = to_matrix<double>(positions);
   const Eigen::Matrix<int32_t, Eigen::Dynamic, 3, Eigen::RowMajor> F =
       Eigen::Map<const Eigen::Matrix<int32_t, Eigen::Dynamic, 3, Eigen::RowMajor>>(faces.data(), static_cast<Eigen::Index>(faces.shape(0)), 3);
-  nxr::signal::Gradient G;
+  nxr::spectral::Gradient G;
   {
     nb::gil_scoped_release release;
-    G = nxr::signal::vertexGradient(P, F);
+    G = nxr::spectral::vertexGradient(P, F);
   }
   return nb::make_tuple(G[0], G[1], G[2]);
 }
 
 Eigen::MatrixXd phase_current_vertices(const Eigen::MatrixXcd& Z, int components, const Sparse& Gx, const Sparse& Gy, const Sparse& Gz, const Eigen::MatrixXd& N) {
-  const nxr::signal::Gradient G{Gx, Gy, Gz};
+  const nxr::spectral::Gradient G{Gx, Gy, Gz};
   nb::gil_scoped_release release;
-  return nxr::signal::phaseCurrent(Z, components, G, N);
+  return nxr::spectral::phaseCurrent(Z, components, G, N);
 }
 
 Eigen::MatrixXd phase_gradient_vertices(const Eigen::MatrixXd& j, const Eigen::MatrixXd& p) {
   nb::gil_scoped_release release;
-  return nxr::signal::phaseGradient(j, p);
+  return nxr::spectral::phaseGradient(j, p);
 }
 
 Eigen::MatrixXd vertex_energy(const nb::dict& complex, const Eigen::MatrixXd& w) {
-  const nxr::signal::IntrinsicComplex c = intrinsic_complex_in(complex);
+  const nxr::spectral::IntrinsicComplex c = intrinsic_complex_in(complex);
   if (w.rows() != c.nE) throw std::invalid_argument("vertexEnergy: the 1-form has " + std::to_string(w.rows()) + " rows; the intrinsic complex has " + std::to_string(c.nE) + " edges");
   nb::gil_scoped_release release;
-  return nxr::signal::vertexEnergy(c, w);
+  return nxr::spectral::vertexEnergy(c, w);
 }
 
 nb::dict split_phase(const nb::dict& complex, const nb::dict& modes, const Eigen::VectorXd& w) {
-  const nxr::signal::Modes m = modes_in(modes);
-  const nxr::signal::IntrinsicComplex c = intrinsic_complex_in(complex);
-  nxr::signal::PhaseSplit p;
+  const nxr::spectral::Modes m = modes_in(modes);
+  const nxr::spectral::IntrinsicComplex c = intrinsic_complex_in(complex);
+  nxr::spectral::PhaseSplit p;
   {
     nb::gil_scoped_release release;
     if (w.size() != c.nE) throw std::invalid_argument("splitPhase: the 1-form has " + std::to_string(w.size()) + " values; the intrinsic complex has " + std::to_string(c.nE) + " edges");
-    p = nxr::signal::splitPhase(c, m, w);
+    p = nxr::spectral::splitPhase(c, m, w);
   }
   nb::dict out;
   out["coef"] = p.coef; out["exact"] = p.exact; out["coexact"] = p.coexact;
@@ -371,30 +371,30 @@ nb::dict split_phase(const nb::dict& complex, const nb::dict& modes, const Eigen
 
 void bind_operators(nb::module_& m) {
   using nb::arg;
-  m.def("operators_assembleManifoldOperators", &manifold_operators, arg("surface"), arg("mass"));
-  m.def("operators_assembleDECOperators", &dec_operators, arg("surface"));
-  // operators_assemble = nxr::operators::hodgedirac::assemble (the native names are <toolbox>_<word>; the package calls it operators.hodgedirac.assemble)
-  m.def("operators_assemble", &hodge_dirac_assemble, arg("surface"), arg("star1_floor"), arg("mollify"), arg("flip_eps"));
-  m.def("operators_hodgeDiracModes", &hodge_dirac_modes, arg("pencil"), arg("count"), arg("both_signs"), arg("options"));
-  m.def("operators_hodgeLadders", &hodge_ladders, arg("L0"), arg("M0"), arg("S2"), arg("M2"), arg("count"), arg("options"));
-  m.def("operators_poisson", &poisson, arg("K"), arg("M"), arg("density_vertices"), arg("density_values"));
-  m.def("signal_intrinsicComplex", &intrinsic_complex, arg("surface"), arg("star1_floor"));
-  m.def("signal_sharp", &sharp, arg("complex"), arg("w"));
-  m.def("signal_flat", &flat, arg("complex"), arg("J"));
-  m.def("signal_modesOf", &modes_of, arg("eigenvectors"), arg("eigenvalues"), arg("kind"), arg("nV"), arg("nE"), arg("nF"));
-  m.def("signal_projectOneForm", &project_one_form, arg("complex"), arg("modes"), arg("w"));
-  m.def("signal_synthesizeOneForm", &synthesize_one_form, arg("complex"), arg("modes"), arg("coef"));
-  m.def("signal_projectTwoForm", &project_two_form, arg("complex"), arg("modes"), arg("sigma"));
-  m.def("signal_synthesizeTwoForm", &synthesize_two_form, arg("complex"), arg("modes"), arg("coef"));
-  m.def("signal_exactPotential", &exact_potential, arg("modes"), arg("coef"));
-  m.def("signal_coexactStream", &coexact_stream, arg("complex"), arg("modes"), arg("coef"));
-  m.def("signal_phaseCurrent", &phase_current, arg("complex"), arg("z"));
-  m.def("signal_phaseCurrent", &phase_current_vertices, arg("Z"), arg("components"), arg("Gx"), arg("Gy"), arg("Gz"), arg("N"));
-  m.def("signal_phaseGradient", &phase_gradient_edges, arg("complex"), arg("x"));
-  m.def("signal_phaseGradient", &phase_gradient_vertices, arg("j"), arg("p"));
-  m.def("signal_vertexGradient", &vertex_gradient, arg("positions"), arg("faces"));
-  m.def("signal_splitPhase", &split_phase, arg("complex"), arg("modes"), arg("w"));
-  m.def("signal_vertexEnergy", &vertex_energy, arg("complex"), arg("w"));
+  m.def("geometry_assembleManifoldOperators", &manifold_operators, arg("surface"), arg("mass"));
+  m.def("geometry_assembleDECOperators", &dec_operators, arg("surface"));
+  // operators_assemble = nxr::geometry::hodgedirac::assemble (the native names are <toolbox>_<word>; the package calls it operators.hodgedirac.assemble)
+  m.def("geometry_assemble", &hodge_dirac_assemble, arg("surface"), arg("star1_floor"), arg("mollify"), arg("flip_eps"));
+  m.def("geometry_hodgeDiracModes", &hodge_dirac_modes, arg("pencil"), arg("count"), arg("both_signs"), arg("options"));
+  m.def("geometry_hodgeLadders", &hodge_ladders, arg("L0"), arg("M0"), arg("S2"), arg("M2"), arg("count"), arg("options"));
+  m.def("geometry_poisson", &poisson, arg("K"), arg("M"), arg("density_vertices"), arg("density_values"));
+  m.def("spectral_intrinsicComplex", &intrinsic_complex, arg("surface"), arg("star1_floor"));
+  m.def("spectral_sharp", &sharp, arg("complex"), arg("w"));
+  m.def("spectral_flat", &flat, arg("complex"), arg("J"));
+  m.def("spectral_modesOf", &modes_of, arg("eigenvectors"), arg("eigenvalues"), arg("kind"), arg("nV"), arg("nE"), arg("nF"));
+  m.def("spectral_projectOneForm", &project_one_form, arg("complex"), arg("modes"), arg("w"));
+  m.def("spectral_synthesizeOneForm", &synthesize_one_form, arg("complex"), arg("modes"), arg("coef"));
+  m.def("spectral_projectTwoForm", &project_two_form, arg("complex"), arg("modes"), arg("sigma"));
+  m.def("spectral_synthesizeTwoForm", &synthesize_two_form, arg("complex"), arg("modes"), arg("coef"));
+  m.def("spectral_exactPotential", &exact_potential, arg("modes"), arg("coef"));
+  m.def("spectral_coexactStream", &coexact_stream, arg("complex"), arg("modes"), arg("coef"));
+  m.def("spectral_phaseCurrent", &phase_current, arg("complex"), arg("z"));
+  m.def("spectral_phaseCurrent", &phase_current_vertices, arg("Z"), arg("components"), arg("Gx"), arg("Gy"), arg("Gz"), arg("N"));
+  m.def("spectral_phaseGradient", &phase_gradient_edges, arg("complex"), arg("x"));
+  m.def("spectral_phaseGradient", &phase_gradient_vertices, arg("j"), arg("p"));
+  m.def("spectral_vertexGradient", &vertex_gradient, arg("positions"), arg("faces"));
+  m.def("spectral_splitPhase", &split_phase, arg("complex"), arg("modes"), arg("w"));
+  m.def("spectral_vertexEnergy", &vertex_energy, arg("complex"), arg("w"));
 }
 
 }  // namespace nxrpy

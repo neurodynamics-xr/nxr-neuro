@@ -1,5 +1,5 @@
 // nxr_neuro.LinearOperator and nxr_neuro.Space: the operator type of the compute library (nxr/operators/linear_operator.h, the transforms' forms in
-// nxr/signal/linear_forms.h), and a stored Operator's `linear()` (nxr/pipelines/face.h). A face: arrays converted (dense as NumPy, sparse as SciPy), the library
+// nxr/spectral/linear_forms.h), and a stored Operator's `linear()` (nxr/pipelines/face.h). A face: arrays converted (dense as NumPy, sparse as SciPy), the library
 // called, no maths. `A @ B` composes, `A @ x` applies, `A.H` is the adjoint in the spaces' metrics, `A.T` the plain transpose, `A + B`, `c * A`.
 #include <nanobind/eigen/dense.h>
 #include <nanobind/eigen/sparse.h>
@@ -22,7 +22,7 @@
 #include "nxr/io/classes/classes.h"
 #include "nxr/operators/linear_operator.h"
 #include "nxr/pipelines/face.h"
-#include "nxr/signal/linear_forms.h"
+#include "nxr/spectral/linear_forms.h"
 
 namespace nb = nanobind;
 using namespace nb::literals;
@@ -34,7 +34,7 @@ nxr::bindings::TimeBankSettings time_settings(const nb::dict& d);   // access.cp
 namespace {
 
 namespace ops = nxr::operators;
-namespace sig = nxr::signal;
+namespace sig = nxr::spectral;
 namespace cl = nxr::io::classes;
 using ops::LinearOperator;
 using ops::Space;

@@ -13,13 +13,13 @@
 #include <tuple>
 
 #include "arrays.h"
-#include "nxr/select/dyadic.h"
-#include "nxr/select/grid.h"
-#include "nxr/select/levels.h"
+#include "nxr/grid/dyadic.h"
+#include "nxr/grid/addresses.h"
+#include "nxr/grid/levels.h"
 
 namespace nxrpy {
 
-namespace sel = nxr::select;
+namespace sel = nxr::grid;
 using Sparse = Eigen::SparseMatrix<double>;
 using Ints = Eigen::Matrix<std::int32_t, Eigen::Dynamic, 1>;
 using IntRows = Eigen::Matrix<std::int32_t, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
@@ -69,7 +69,7 @@ sel::ProductLevel product_level(const sel::Level& space, const sel::Level& time,
   return sel::productLevel(space, time, c);
 }
 nb::dict subject_tree(const RowMajor& vertices, const IntRows& faces, int depth) {
-  sel::Tree t;
+  sel::bisection::Tree t;
   {
     nb::gil_scoped_release release;
     t = sel::subjectTree(vertices.data(), static_cast<int>(vertices.rows()), faces.data(), static_cast<int>(faces.rows()), depth);
@@ -85,7 +85,7 @@ nb::dict subject_tree(const RowMajor& vertices, const IntRows& faces, int depth)
 
 void bind_levels(nb::module_& m) {
   using nb::arg;
-  m.attr("select_kVertexLevel") = sel::kVertexLevel;
+  m.attr("grid_kVertexLevel") = sel::kVertexLevel;
   nb::class_<sel::Level>(m, "Level")
       .def_prop_ro("ladder", [](const sel::Level& L) { return ladder_name(L.ladder); })
       .def_ro("level", &sel::Level::level)
@@ -135,14 +135,14 @@ void bind_levels(nb::module_& m) {
       .def("jointAddress", [](const sel::ProductLevel& p, std::int64_t c) { const auto a = sel::jointAddress(p, c); return nb::make_tuple(nb::make_tuple(a.space.level, a.space.code), nb::make_tuple(a.time.level, a.time.code)); }, arg("code"))
       .def("neighbours", [](const sel::ProductLevel& p, std::int64_t c) { return sel::productNeighbours(p, c); }, arg("code"))
       .def("operators", [](const sel::ProductLevel& p) { auto o = sel::productOperators(p); nb::dict d; d["d0"] = std::move(o.d0); d["star0"] = std::move(o.star0); d["star1"] = std::move(o.star1); return d; });
-  m.def("select_levelComplex", &level_complex, arg("d0"), arg("d1").none(), arg("star0"), arg("star1"), arg("cell_of"), arg("cells"));
-  m.def("select_vertexLevel", &vertex_level, arg("d0"), arg("d1").none(), arg("star0"), arg("star1"), arg("codes").none(), arg("depth"), arg("slots"));
-  m.def("select_dyadicLevel", &dyadic_level, arg("d0"), arg("d1").none(), arg("star0"), arg("star1"), arg("codes"), arg("depth"), arg("slots"), arg("level"));
-  m.def("select_lineLevel", &sel::lineLevel, arg("samples"), arg("rate"), arg("k"));
-  m.def("select_productLevel", &product_level, arg("space"), arg("time"), arg("coupling").none());
-  m.def("select_timeLevelOfBand", [](double lo, double hi, double sfreq, double cycles, std::optional<int> max_level) { return sel::timeLevelOfBand(lo, hi, sfreq, cycles, max_level); },
+  m.def("grid_levelComplex", &level_complex, arg("d0"), arg("d1").none(), arg("star0"), arg("star1"), arg("cell_of"), arg("cells"));
+  m.def("grid_vertexLevel", &vertex_level, arg("d0"), arg("d1").none(), arg("star0"), arg("star1"), arg("codes").none(), arg("depth"), arg("slots"));
+  m.def("grid_dyadicLevel", &dyadic_level, arg("d0"), arg("d1").none(), arg("star0"), arg("star1"), arg("codes"), arg("depth"), arg("slots"), arg("level"));
+  m.def("grid_lineLevel", &sel::lineLevel, arg("samples"), arg("rate"), arg("k"));
+  m.def("grid_productLevel", &product_level, arg("space"), arg("time"), arg("coupling").none());
+  m.def("grid_timeLevelOfBand", [](double lo, double hi, double sfreq, double cycles, std::optional<int> max_level) { return sel::timeLevelOfBand(lo, hi, sfreq, cycles, max_level); },
         arg("lo_hz"), arg("hi_hz"), arg("sfreq"), arg("cycles"), arg("max_level").none());
-  m.def("select_subjectTree", &subject_tree, arg("vertices"), arg("faces"), arg("depth"));
+  m.def("grid_subjectTree", &subject_tree, arg("vertices"), arg("faces"), arg("depth"));
 }
 
 }  // namespace nxrpy

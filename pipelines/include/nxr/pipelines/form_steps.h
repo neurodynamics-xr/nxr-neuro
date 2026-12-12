@@ -1,13 +1,13 @@
-// nxr-pipelines — the nodes of the forms on a surface's intrinsic complex (signal.phase_split) registered in nxr::graph::registry(); idempotent. See src/form_steps.cpp and
+// nxr-pipelines — the nodes of the forms on a surface's intrinsic complex (spectral.phase_split) registered in nxr::expression::registry(); idempotent. See src/form_steps.cpp and
 // docs/specs/2026-11-19-intrinsic-form-nodes.md.
 #pragma once
 #include <memory>
 #include <string>
 
-#include "nxr/graph/types.h"
-#include "nxr/signal/intrinsic_forms.h"
+#include "nxr/expression/types.h"
+#include "nxr/spectral/surface/intrinsic_forms.h"
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
 /** registers the intrinsic-form nodes when they are not there yet; called by `register_partition_nodes` with the other grouped nodes */
 void register_form_nodes();
@@ -16,10 +16,10 @@ void register_form_nodes();
  *  complex rebuilt from its surface, the modes' full forms (the stored 1-form parts when the package has them), and the boundary condition its surface implies (none: closed;
  *  neumann_potential_dirichlet_stream: open). Refuses (naming `who`) a value that is not such a package. */
 struct BoundPackage {
-  std::shared_ptr<const nxr::signal::IntrinsicComplex> complex;
-  std::shared_ptr<const nxr::signal::Modes> modes;
+  std::shared_ptr<const nxr::spectral::IntrinsicComplex> complex;
+  std::shared_ptr<const nxr::spectral::Modes> modes;
   std::string boundary;
 };
-BoundPackage bind_hodge_package(const nxr::graph::Array& eigenvectors, const char* who);
+BoundPackage bind_hodge_package(const nxr::expression::Array& eigenvectors, const char* who);
 
-}  // namespace nxr::pipelines::graph
+}  // namespace nxr::pipelines::expression

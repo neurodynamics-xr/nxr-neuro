@@ -46,8 +46,8 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`operators.hodge_dirac`](../nodes.md) | surface=surface, intrinsic=intrinsic | modes=$modes, shift=$shift, sigma=$sigma, slice=$slice, normalize=$normalize, star1_floor=$star1_floor, dense_limit=$dense_limit, precision=$precision | modes, eigenvalues, kinds, eigenvectors |
-| before | [`meeg.graph_hodge_dirac`](../nodes.md) | graph=graph, area=area, conductance=conductance | null_tolerance=$null_tolerance | graph_modes, graph_eigenvalues, graph_kinds, graph_eigenvectors |
+| before | [`geometry.hodge_dirac`](../nodes.md) | surface=surface, intrinsic=intrinsic | modes=$modes, shift=$shift, sigma=$sigma, slice=$slice, normalize=$normalize, star1_floor=$star1_floor, dense_limit=$dense_limit, precision=$precision | modes, eigenvalues, kinds, eigenvectors |
+| before | [`geometry.graph_hodge_dirac`](../nodes.md) | graph=graph, area=area, conductance=conductance | null_tolerance=$null_tolerance | graph_modes, graph_eigenvalues, graph_kinds, graph_eigenvectors |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 

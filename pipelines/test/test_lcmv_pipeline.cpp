@@ -1,6 +1,6 @@
 // THE SOURCE MODEL OF MEG FINGERPRINTING end to end on a small synthetic dataset (no real data): a head model (a random gain on a cortex icosphere, 16 MEG channels of two types), a
 // recording and an empty room, the data and noise covariances (`run noisecov`), the LCMV kernel (`run lcmv`), the span's covariance and the region map (`run region_pca`) over 4 regions.
-// Checks the wiring and the record, the maths being held to Brainstorm by meeg_test_beamformer_parity: the stored kernel is nxr::meeg::lcmvKernel's on the same inputs (oriented by the
+// Checks the wiring and the record, the maths being held to Brainstorm by instrument_test_beamformer_parity: the stored kernel is nxr::instrument::lcmvKernel's on the same inputs (oriented by the
 // cortex's normals), stored as a fixed-orientation kernel with its whiteners and the method's citation; the region map and offsets are the meeg functions' on the stored kernel and
 // covariance, the region signal is the first principal component of the region's sources, and the result does not depend on how the recording is chunked; the refusals name their reason.
 #include <unistd.h>
@@ -16,8 +16,8 @@
 #include "nxr/bst/entities.h"
 #include "nxr/geometry/frames.h"
 #include "nxr/io/task/task.h"
-#include "nxr/meeg/beamformer.h"
-#include "nxr/meeg/scouts.h"
+#include "nxr/instrument/beamformer.h"
+#include "nxr/instrument/scouts.h"
 
 using namespace nxr::io;
 using namespace nxrtest;
@@ -163,11 +163,11 @@ int main() {
     });
   }
   SubjectWriter sub = SubjectWriter::open(ds, "S1");
-  namespace g = nxr::pipelines::graph;
+  namespace g = nxr::pipelines::expression;
 
   // ── the covariances (step 11: the data covariance is the same statistic as the noise covariance, made from the run) ──
   NoiseCovOptions dc;
-  dc.recording = "rest"; dc.name = "rest_data_cov"; dc.covariance.divisor = nxr::stats::CovarianceDivisor::SamplesMinusOne;
+  dc.recording = "rest"; dc.name = "rest_data_cov"; dc.covariance.divisor = nxr::statistics::CovarianceDivisor::SamplesMinusOne;
   dc.start = 0.0; dc.stop = static_cast<double>(T) / sfreq;
   const NoiseCovResult cd = noisecov_compute(ds, sub, dc);
   NoiseCovOptions nc = dc;
@@ -180,7 +180,7 @@ int main() {
   const auto l1 = g::run(ds, sub, g::load("lcmv"), lset, span_options(std::nullopt, std::nullopt, std::nullopt, false));
   CHECK(!l1.empty() && !l1[0].value("hit", true));
   const MatrixXd K = stored_operator(sub, "LCMV");
-  const nxr::meeg::LcmvKernel ref = nxr::meeg::lcmvKernel(gain, normals, cd.covariance, cn.covariance, types);
+  const nxr::instrument::LcmvKernel ref = nxr::instrument::lcmvKernel(gain, normals, cd.covariance, cn.covariance, types);
   CHECK(K.rows() == nv && K.cols() == M);
   CHECK(rel(K, ref.K) < 1e-5);                                  // stored as float32
   {
@@ -204,9 +204,9 @@ int main() {
     other["regularisation"] = "none";
     other["name"] = "LCMV_none";
     g::run(ds, sub, g::load("lcmv"), other, span_options(std::nullopt, std::nullopt, std::nullopt, false));
-    nxr::meeg::LcmvOptions o;
-    o.covariance.regularisation = nxr::meeg::TruncatedRegularisation::None;
-    CHECK(rel(stored_operator(sub, "LCMV_none"), nxr::meeg::lcmvKernel(gain, normals, cd.covariance, cn.covariance, types, o).K) < 1e-5);
+    nxr::instrument::LcmvOptions o;
+    o.covariance.regularisation = nxr::instrument::TruncatedRegularisation::None;
+    CHECK(rel(stored_operator(sub, "LCMV_none"), nxr::instrument::lcmvKernel(gain, normals, cd.covariance, cn.covariance, types, o).K) < 1e-5);
   }
   {   // the corner-angle normals: a named option, recorded in the provenance (and the cache key: a new result)
     Json other = lset;
@@ -216,7 +216,7 @@ int main() {
     const nxr::geometry::Mat3 ca = nxr::geometry::vertexNormals(V.data(), static_cast<int>(nv), F.data(), static_cast<int>(F.size() / 3));
     MatrixXd cn3(nv, 3);
     for (int i = 0; i < nv; ++i) cn3.row(i) = Eigen::RowVector3d(ca(i, 0), ca(i, 1), ca(i, 2)).normalized();
-    CHECK(rel(stored_operator(sub, "LCMV_corner"), nxr::meeg::lcmvKernel(gain, cn3, cd.covariance, cn.covariance, types).K) < 1e-5);
+    CHECK(rel(stored_operator(sub, "LCMV_corner"), nxr::instrument::lcmvKernel(gain, cn3, cd.covariance, cn.covariance, types).K) < 1e-5);
     CHECK_EQ(producer_of(sub, "operator", "LCMV_corner")["computed"]["normals"].get<std::string>(), std::string("corner_angle"));
     CHECK_EQ(producer_of(sub, "operator", "LCMV")["computed"]["normals"].get<std::string>(), std::string("brainstorm"));
   }
@@ -228,9 +228,9 @@ int main() {
     CHECK(!sub.by_name("operator", "LCMV_mag").has_value());
   }
 
-  // ── conventions mne (MNE-Python's make_lcmv, held to MNE-Python by meeg_test_beamformer_mne_parity): the stored kernel is the meeg functions' on the same inputs ──
+  // ── conventions mne (MNE-Python's make_lcmv, held to MNE-Python by instrument_test_beamformer_mne_parity): the stored kernel is the meeg functions' on the same inputs ──
   {
-    namespace m = nxr::meeg;
+    namespace m = nxr::instrument;
     const m::RankWhitening wn = m::rankWhitener(cn.covariance, types, {static_cast<int>(M)});   // one modality (MEG), no projectors: rank 'info' is every channel
     const Json mset{{"data_cov", "rest_data_cov"}, {"noise_cov", "emptyroom_noise_cov"}, {"name", "LCMV_mne"}, {"conventions", "mne"}};
     CHECK(!g::run(ds, sub, g::load("lcmv"), mset, span_options(std::nullopt, std::nullopt, std::nullopt, false))[0].value("hit", true));
@@ -320,10 +320,10 @@ int main() {
     for (int k = 0; k < nv; ++k) if (region[static_cast<std::size_t>(k)] == r) iv.push_back(k);
     MatrixXd Kr(static_cast<Eigen::Index>(iv.size()), M), Or(static_cast<Eigen::Index>(iv.size()), 3);
     for (std::size_t i = 0; i < iv.size(); ++i) { Kr.row(static_cast<Eigen::Index>(i)) = K.row(iv[i]); Or.row(static_cast<Eigen::Index>(i)) = normals.row(iv[i]); }
-    const Eigen::VectorXd flip = nxr::meeg::scoutSignFlip(Or);
-    const nxr::meeg::RegionComponent rc = nxr::meeg::regionComponent(Kr, C, flip);
+    const Eigen::VectorXd flip = nxr::instrument::scoutSignFlip(Or);
+    const nxr::instrument::RegionComponent rc = nxr::instrument::regionComponent(Kr, C, flip);
     const Eigen::RowVectorXd z = rc.component * Xs, p = rc.peak * Xs;
-    const double s = nxr::meeg::regionComponentSign(p.maxCoeff(), p.minCoeff(), p.mean(), z.maxCoeff(), z.minCoeff(), z.mean());
+    const double s = nxr::instrument::regionComponentSign(p.maxCoeff(), p.minCoeff(), p.mean(), z.maxCoeff(), z.minCoeff(), z.mean());
     worst = std::max({worst, rel(W.row(r), s * rc.component), std::abs(off(r, 0) - (p.mean() - s * z.mean())) / std::abs(p.mean())});
     // the signal y = map x + offset is the region's first principal component (up to its sign), with the peak source's mean
     const Eigen::RowVectorXd y = (W.row(r) * Xs).array() + off(r, 0);

@@ -1,9 +1,9 @@
 # THE RECORDS LAYERING GUARD (docs/specs/2026-11-17-io-record-api.md, section 4): only io includes the database headers or writes SQL. Pipelines, the command line,
-# the bindings, compute and meeg (tests included) ask io's record API (nxr/io/records/records.h) typed questions.
+# the bindings, compute and instrument (tests included) ask io's record API (nxr/io/records/records.h) typed questions.
 # Run as a test:  cmake -DROOT=<repo> [-DALLOW=<file>|NONE] [-DLIST=1] -P cmake/check_records_layering.cmake
 #
 # bindings/wasm-io is exempt: it serves the Studio and keeps level 1 (the repositories). Every other binding is checked like the pipelines.
-# It fails on, in a .cpp or .h under pipelines/, cli/, bindings/, compute/, meeg/ (vendored trees skipped; comment lines skipped):
+# It fails on, in a .cpp or .h under pipelines/, cli/, bindings/, compute/, instrument/ (vendored trees skipped; comment lines skipped):
 #   - an #include of nxr/io/database.h or sqlite3.h, or of nxr/io/records/ (the repositories are inside io; bindings/wasm-io is exempt), or of nxr/io/testing/ outside a test/ folder;
 #   - a string literal that starts with an SQL verb (SELECT, INSERT, UPDATE x, DELETE FROM, WITH x AS, CREATE/DROP/ALTER, PRAGMA, BEGIN, ...);
 #   - `.db()`, `->db()`, `Database`, `sqlite3_`.
@@ -30,7 +30,7 @@ if(NOT ALLOW STREQUAL "NONE" AND EXISTS ${ALLOW})
 endif()
 file(GLOB_RECURSE files
   ${ROOT}/pipelines/*.cpp ${ROOT}/pipelines/*.h ${ROOT}/cli/*.cpp ${ROOT}/cli/*.h
-  ${ROOT}/bindings/*.cpp ${ROOT}/bindings/*.h ${ROOT}/compute/*.cpp ${ROOT}/compute/*.h ${ROOT}/meeg/*.cpp ${ROOT}/meeg/*.h)
+  ${ROOT}/bindings/*.cpp ${ROOT}/bindings/*.h ${ROOT}/compute/*.cpp ${ROOT}/compute/*.h ${ROOT}/instrument/*.cpp ${ROOT}/instrument/*.h)
 set(sql_start "[\"(][ \t]*(SELECT[ \t]|INSERT[ \t]|REPLACE INTO|UPDATE[ \t]+[a-z_]|DELETE FROM|WITH[ \t]+[a-z_]+[ \t]+AS|CREATE[ \t]+(TABLE|INDEX|VIEW|TRIGGER|UNIQUE)|DROP[ \t]+(TABLE|INDEX|VIEW|TRIGGER)|ALTER[ \t]+TABLE|PRAGMA[ \t]|SAVEPOINT[ \t]|RELEASE[ \t]|ATTACH[ \t]|VACUUM|BEGIN[ ;\"]|COMMIT[ ;\"]|ROLLBACK[ ;\"])")
 set(violating "")
 set(bad "")

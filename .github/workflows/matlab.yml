@@ -78,7 +78,7 @@ jobs:
           release: R2025b
           cache: true
       - name: Configure
-        # the MEX alone: io (SQLite, the Zarr codecs, HDF5, matio and zlib: all static, none exported), compute, meeg and the pipelines (nxr.run, nxr.list, nxr.read); no command line or C++ tests
+        # the MEX alone: io (SQLite, the Zarr codecs, HDF5, matio and zlib: all static, none exported), compute, instrument and the pipelines (nxr.run, nxr.list, nxr.read); no command line or C++ tests
         run: >
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache

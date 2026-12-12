@@ -40,7 +40,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`meeg.phase_gradient`](../nodes.md) | cross_spectrum=cross_spectrum, kernel=kernel, surface=surface, frames=frames, leaves=leaves | band=$band, signal=$signal, finest=$finest | phase, ingredients |
+| before | [`spectral.phase_gradient`](../nodes.md) | cross_spectrum=cross_spectrum, kernel=kernel, surface=surface, frames=frames, leaves=leaves | band=$band, signal=$signal, finest=$finest | phase, ingredients |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 

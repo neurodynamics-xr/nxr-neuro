@@ -1,4 +1,4 @@
-# THE `summarize` OPERATION (was `statistic`): the values of a stored MEASUREMENT over a selection's members summarised into a STATISTIC, members -> statistic (one implementation, `nxr::measurement::summarize`; its
+# THE `summarize` OPERATION (was `statistic`): the values of a stored MEASUREMENT over a selection's members summarised into a STATISTIC, members -> statistic (one implementation, `nxr::statistics::summarize`; its
 # arithmetic is `stats.h`). The measure's values over the members (of a field; or the members' own: area, n_elements, when `of` is not given) are summarised per row (each), pooled, or as
 # the mean of the rows' summaries: mean, sd, median, mad, percentiles, min, max, skewness, kurtosis, peak, count (NaN members skipped and counted). Across an irregular set it is a `summary` statistic; never of a field.
 # The statistic is OF the field `of` and computed from the selection `over`; its axes are the row and the summaries, never the members (a per-member value is a measurement).
@@ -25,7 +25,7 @@ parameters:
 
 steps:
   after:
-    - {node: measurement.summarize, in: {x: x}, with: {summaries: $summaries, combine: $combine, ddof: $ddof}, out: statistic}
+    - {node: statistics.summarize, in: {x: x}, with: {summaries: $summaries, combine: $combine, ddof: $ddof}, out: statistic}
 
 outputs:
   statistic:

@@ -17,10 +17,10 @@
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/io/measures.h"
 #include "nxr/io/task/task.h"
-#include "nxr/select/dyadic.h"
+#include "nxr/grid/dyadic.h"
 #include "nxr/pipelines/frames.h"
 #include "nxr/pipelines/run_shipped.h"
-#include "nxr/stats/summary.h"
+#include "nxr/statistics/summary.h"
 
 using namespace nxr::io;
 using namespace nxr::pipelines;
@@ -101,8 +101,8 @@ int main() {
     for (int i = 0; i < nV; ++i) if (codes[i] == code) { const double wi = w.empty() ? 1.0 : w[i]; sw += wi; sx += wi * static_cast<double>(xs[i]); }
     return sx / sw;
   };
-  nxr::select::Mesh lm; lm.positions = b.P; lm.faces = b.F; lm.n = nV;
-  const std::vector<double> bary = nxr::select::vertexAreas(lm);
+  nxr::grid::Mesh lm; lm.positions = b.P; lm.faces = b.F; lm.n = nV;
+  const std::vector<double> bary = nxr::grid::vertexAreas(lm);
   nxr::geometry::IntrinsicSurface isurf(b.P.data(), nV, b.F.data(), b.nF);
   const std::vector<double> voro = isurf.inputMixedVoronoiMass();
 
@@ -165,8 +165,8 @@ int main() {
         const int k = static_cast<int>(row["code"].get<std::int64_t>());
         std::vector<double> x; for (int i = 0; i < nV; ++i) if (codes[i] == k) x.push_back(xs[i]);
         const std::string name = m;
-        if (name == "median") { wd = std::max(wd, std::abs(row["value"].get<double>() - nxr::stats::median(x))); continue; }
-        const double want = name == "skewness" ? nxr::stats::skewness(x) : nxr::stats::kurtosis(x);
+        if (name == "median") { wd = std::max(wd, std::abs(row["value"].get<double>() - nxr::statistics::median(x))); continue; }
+        const double want = name == "skewness" ? nxr::statistics::skewness(x) : nxr::statistics::kurtosis(x);
         wm = std::max(wm, std::abs(row["value"].get<double>() - want) / std::max(1.0, std::abs(want)));
       }
     }

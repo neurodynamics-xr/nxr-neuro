@@ -64,7 +64,7 @@ if (!fs.existsSync(wasmJs)) {
   console.warn(`[parity] WASM build not found at ${wasmJs} — run scripts/build-wasm.sh.`)
   console.warn('[parity] Skipping cross-binding comparison (build the WASM target to enable it).')
   // Standalone guard so the test still has signal: the cotan Laplacian is symmetric with zero row sums.
-  const cotan = nxr['operators.assembleManifoldOperators'](SA).cotanLaplacian
+  const cotan = nxr['geometry.assembleManifoldOperators'](SA).cotanLaplacian
   const rowSum = new Float64Array(cotan.rows)
   for (let i = 0; i < cotan.nnz; i++) rowSum[cotan.row[i]] += cotan.data[i]
   const maxErr = Math.max(...Array.from(rowSum, Math.abs))
@@ -78,19 +78,19 @@ const wasm = await createWasm()
 const SB = wasm['geometry.surfaceArrays'](verts, faces, null)
 
 // ── operators: the assembled Laplacian and masses ──
-const oa = nxr['operators.assembleManifoldOperators'](SA), ob = wasm['operators.assembleManifoldOperators'](SB, '')
+const oa = nxr['geometry.assembleManifoldOperators'](SA), ob = wasm['geometry.assembleManifoldOperators'](SB, '')
 cooEqual(oa.cotanLaplacian, ob.cotanLaplacian, 'data', 1e-12, 'operators cotanLaplacian')
 cooEqual(oa.mass, ob.mass, 'data', 1e-12, 'operators mass (mixedVoronoi)')
-cooEqual(nxr['operators.assembleManifoldOperators'](SA, 'galerkin').mass, wasm['operators.assembleManifoldOperators'](SB, 'galerkin').mass, 'data', 1e-12, 'operators mass (galerkin)')
+cooEqual(nxr['geometry.assembleManifoldOperators'](SA, 'galerkin').mass, wasm['geometry.assembleManifoldOperators'](SB, 'galerkin').mass, 'data', 1e-12, 'operators mass (galerkin)')
 
 // ── operators: the connection Laplacian (complex) ──
-const cca = nxr['operators.assembleConnectionLaplacian'](SA, { format: 'complex' }).K
-const ccb = wasm['operators.assembleConnectionLaplacian'](SB, { format: 'complex' }).K
+const cca = nxr['geometry.assembleConnectionLaplacian'](SA, { format: 'complex' }).K
+const ccb = wasm['geometry.assembleConnectionLaplacian'](SB, { format: 'complex' }).K
 cooEqual(cca, ccb, 'realData', 1e-12, 'connection L (real part)')
 cooEqual(cca, ccb, 'imagData', 1e-12, 'connection L (imag part)')
 
 // ── dec ──
-const da = nxr['operators.assembleDECOperators'](SA), db = wasm['operators.assembleDECOperators'](SB)
+const da = nxr['geometry.assembleDECOperators'](SA), db = wasm['geometry.assembleDECOperators'](SB)
 cooEqual(da.d0, db.d0, 'data', 1e-12, 'dec d0')
 cooEqual(da.d1, db.d1, 'data', 1e-12, 'dec d1')
 
@@ -117,8 +117,8 @@ for (const spec of [
   { operator: 'dirac', tau: 0.5, k: 8, dense: true },
   { operator: 'diracFace', tau: 0.5, k: 8, dense: true },
 ]) {
-  const ea = await nxr['operators.eigenOperator'](SA, spec)
-  const eb = wasm['operators.eigenOperator'](SB, spec)   // WASM is synchronous
+  const ea = await nxr['geometry.eigenOperator'](SA, spec)
+  const eb = wasm['geometry.eigenOperator'](SB, spec)   // WASM is synchronous
   check(ea.k === eb.k && ea.blockSize === eb.blockSize, `eigenOperator ${spec.operator}: k/blockSize match`)
   let maxErr = 0
   for (let i = 0; i < ea.eigenvalues.length; i++) maxErr = Math.max(maxErr, Math.abs(ea.eigenvalues[i] - eb.eigenvalues[i]))
@@ -127,10 +127,10 @@ for (const spec of [
 
 // ── operatorById / fieldById string parity ──
 for (const id of ['laplaceBeltrami', 'relativeDirac']) {
-  const ia = nxr['operators.operatorById'](id), ib = wasm['operators.operatorById'](id)
+  const ia = nxr['geometry.operatorById'](id), ib = wasm['geometry.operatorById'](id)
   check(JSON.stringify(ia) === JSON.stringify(ib), `operatorById('${id}') string-identical`)
 }
-const fa2 = nxr['operators.fieldById']('scalarVertex'), fb2 = wasm['operators.fieldById']('scalarVertex')
+const fa2 = nxr['geometry.fieldById']('scalarVertex'), fb2 = wasm['geometry.fieldById']('scalarVertex')
 check(JSON.stringify(fa2) === JSON.stringify(fb2), `fieldById('scalarVertex') string-identical`)
 
 console.log(failures === 0 ? '\nPASS' : `\nFAIL (${failures})`)

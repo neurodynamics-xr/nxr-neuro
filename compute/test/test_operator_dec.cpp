@@ -2,9 +2,9 @@
 // intrinsic triangulation's edges, not the input's (embeddedDEC). On a mesh whose intrinsic construction flips edges the two differ, and
 // only the operator mesh's DEC satisfies d0' * star1 * d0 == the cotan Laplacian of the operator mesh. A binding that takes the wrong one fails here.
 #include "nxr/geometry/surface_arrays.h"
-#include "nxr/operators/dec.h"
-#include "nxr/signal/hodge_decomposition.h"
-#include "nxr/operators/factorization.h"
+#include "nxr/geometry/dec.h"
+#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/geometry/factorization.h"
 
 #include <iostream>
 #include <memory>
@@ -24,9 +24,9 @@ int main() {
     std::cout << "test_operator_dec\n";
     const Mesh m = jitterSphere(icosphere(3), 0.35, 7);
     const geometry::SurfaceArrays s = geometry::surfaceArrays(m.V.data(), m.nV(), m.F.data(), m.nF());
-    const operators::DECOperators op  = operators::assembleDECOperators(s);
-    const operators::DECOperators emb = operators::embeddedDEC(s);
-    const Eigen::SparseMatrix<double> K = operators::cotanLaplacian(s);
+    const geometry::DECOperators op  = geometry::assembleDECOperators(s);
+    const geometry::DECOperators emb = geometry::embeddedDEC(s);
+    const Eigen::SparseMatrix<double> K = geometry::cotanLaplacian(s);
 
     const Eigen::SparseMatrix<double> Kop  = op.d0.transpose() * op.hodge1 * op.d0;
     const Eigen::SparseMatrix<double> Kemb = emb.d0.transpose() * emb.hodge1 * emb.d0;
@@ -36,9 +36,9 @@ int main() {
 
     // the Hodge decomposition on the operator mesh's DEC splits an edge 1-form exactly
     Eigen::VectorXd omega = Eigen::VectorXd::LinSpaced(op.d0.rows(), -1.0, 1.0);
-    const std::unique_ptr<operators::CholeskyFactor> exact = operators::exactFormFactor(op);
-    const std::unique_ptr<operators::SquareSolver> coexact = operators::coexactFormSolver(op);
-    const signal::HodgeResult h = signal::hodge(s, op, *exact, *coexact, omega);
+    const std::unique_ptr<geometry::CholeskyFactor> exact = geometry::exactFormFactor(op);
+    const std::unique_ptr<geometry::SquareSolver> coexact = geometry::coexactFormSolver(op);
+    const spectral::HodgeResult h = spectral::hodge(s, op, *exact, *coexact, omega);
     CHECK((h.dAlpha + h.deltaBeta + h.gamma - omega).norm() < 1e-8 * omega.norm(), "hodge parts sum to omega");
     CHECK(h.dAlpha.size() == op.d0.rows(), "the 1-form is indexed by the operator mesh's edges");
 

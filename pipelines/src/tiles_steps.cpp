@@ -10,10 +10,10 @@
 //
 //   tile_grid        setup   surface -> tiles    nxr::selection::dyadic: equal-area bisection, 2^l tiles a piece, the member number = the finest tile code h 2^D + t, level l = code >> (D - l)
 //
-// These two steps are the RULES of the maker `select.dyadic_surface` (select_nodes.cpp: rule subject / group / transfer), no longer registered under their own names. The finest tile is a
+// These two steps are the RULES of the maker `grid.dyadic_surface` (select_nodes.cpp: rule subject / group / transfer), no longer registered under their own names. The finest tile is a
 // QUANTITY (`finest`: a tile diameter, area, wavelength or parts per hemisphere), resolved to the depth through the grid's MEASURED level diameters (spec 3.3), never a bare depth. The
 // Levi-Civita connection between neighbouring tiles is not part of the grid: it is a measurement over the product of a level with itself (`reduce`, measure levi_civita).
-//   group_tile_grid  setup   surface          -> tiles    nxr::select::groupTreeFor: each vertex takes the code of the nearest vertex of the default subject's cortex (its surface
+//   group_tile_grid  setup   surface          -> tiles    nxr::grid::groupTreeFor: each vertex takes the code of the nearest vertex of the default subject's cortex (its surface
 //                                                         `template_surface`, default the subject's surface name), piece by piece
 //
 // The Studio's design is kept with its names (backend/src/db/surface-ladder.ts, studio/src/engine/ladder.ts: `surfaceLadder`, the levels, `tileAreas`, `tileCentres`, Weyl's law).
@@ -24,17 +24,17 @@
 
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/frames.h"
-#include "nxr/select/dyadic.h"
-#include "nxr/measurement/reduce.h"
+#include "nxr/grid/dyadic.h"
+#include "nxr/selection/reduce.h"
 #include "nxr/pipelines/registry.h"
 #include "nxr/pipelines/select_nodes.h"
-#include "nxr/quantity/quantity.h"
-#include "nxr/select/grid.h"
-#include "nxr/select/partition.h"
+#include "nxr/core/quantity.h"
+#include "nxr/grid/addresses.h"
+#include "nxr/grid/partition.h"
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
-namespace lad = nxr::select;
+namespace lad = nxr::selection;
 
 namespace {
 
@@ -96,17 +96,17 @@ std::vector<double> tile_areas(const std::vector<std::int32_t>& node, int nodes,
   nxr::selection::MemberOfElement members;
   members.member_of = node;
   members.members = nodes;
-  nxr::measurement::Ingredients acc(1, nodes);
-  nxr::measurement::Request request;
-  request.weighting = nxr::measurement::Weighting::given;
-  nxr::measurement::reduce(acc, static_cast<const double*>(nullptr), 1, static_cast<std::int64_t>(node.size()), members, area.data(), request);
+  nxr::selection::Ingredients acc(1, nodes);
+  nxr::selection::Request request;
+  request.weighting = nxr::selection::Weighting::given;
+  nxr::selection::reduce(acc, static_cast<const double*>(nullptr), 1, static_cast<std::int64_t>(node.size()), members, area.data(), request);
   return std::vector<double>(acc.weight.begin(), acc.weight.begin() + nodes);
 }
 
 Json level_facts(const nxr::selection::Selection& grid, int l, std::int64_t tiles) {
   const auto& level = grid.members.at(static_cast<std::size_t>(l));
   const auto& band = *level.band;
-  Json j{{"level", l}, {"tiles", tiles}, {"lambda_min", band.first}, {"lambda_max", band.second}, {"wavelength_m", lad::wavelengthOf(band.second)}, {"tau", 1 / band.second}, {"modes_per_piece", 1 << l}};
+  Json j{{"level", l}, {"tiles", tiles}, {"lambda_min", band.first}, {"lambda_max", band.second}, {"wavelength_m", nxr::grid::wavelengthOf(band.second)}, {"tau", 1 / band.second}, {"modes_per_piece", 1 << l}};
   if (level.diameter) j["diameter"] = *level.diameter;                      // the MEASURED mean tile diameter (the surface's unit): the level dictionary of jointcell's rule
   return j;
 }
@@ -158,25 +158,25 @@ StepSpec tile_grid_step() {
     const int nV = static_cast<int>(S.n_vertices()), nF = static_cast<int>(S.n_faces());
     std::string unit = ctx.bound.coordinate_unit(S.id);
     if (unit.empty()) unit = "m";                                             // a surface of the lab's datasets is stored in metres
-    nxr::select::Surface surf;
+    nxr::grid::Surface surf;
     surf.unit = unit; surf.positions = S.vertices.data(); surf.vertices = nV; surf.faces = S.faces.data(); surf.face_count = nF;
-    nxr::select::Dyadic method;
+    nxr::grid::Dyadic method;
     nxr::selection::Selection grid;
-    try { grid = nxr::select::dyadic(surf, method); } catch (const std::invalid_argument& e) { refuse(std::string("tiles: ") + e.what()); }
+    try { grid = nxr::grid::dyadic(surf, method); } catch (const std::invalid_argument& e) { refuse(std::string("tiles: ") + e.what()); }
     Json snapped = Json::object();
     if (!st.finest.is_null()) {                                            // the stated finest tile, resolved on the grid's MEASURED diameters; the grid is rebuilt to that depth
       const int want = level_of_quantity(grid, st.finest, unit, "tiles", snapped);
       need(want >= 0 && want <= grid.grid->depth, "tiles: finest " + st.finest.get<std::string>() + " is level " + std::to_string(want) + "; the surface's grid reaches level " + std::to_string(grid.grid->depth));
-      if (want < grid.grid->depth) { method.depth = want; try { grid = nxr::select::dyadic(surf, method); } catch (const std::invalid_argument& e) { refuse(std::string("tiles: ") + e.what()); } }
+      if (want < grid.grid->depth) { method.depth = want; try { grid = nxr::grid::dyadic(surf, method); } catch (const std::invalid_argument& e) { refuse(std::string("tiles: ") + e.what()); } }
     }
     const int D = grid.grid->depth;
     const int finest = grid.grid->finest >= 0 ? grid.grid->finest : D;      // the deepest level every piece reaches (compute's `dyadic` returns it)
     const int slots = static_cast<int>(grid.grid->slots);
-    const auto runs = lad::pieceRuns(S.faces.data(), nF, nV);
+    const auto runs = nxr::grid::pieceRuns(S.faces.data(), nF, nV);
     const std::int64_t pieces = static_cast<std::int64_t>(runs.size());
-    lad::Mesh whole;
+    nxr::grid::Mesh whole;
     whole.n = nV; whole.positions = S.vertices; whole.faces = S.faces;
-    const std::vector<double> area = lad::vertexAreas(whole);
+    const std::vector<double> area = nxr::grid::vertexAreas(whole);
     double total = 0;
     for (const double a : area) total += a;
     if (ctx.say) ctx.say(Json{{"stage", "ladder"}, {"surface", st.surface}, {"pieces", pieces}, {"slots", slots}, {"depth", D}});
@@ -202,9 +202,9 @@ StepSpec tile_grid_step() {
       const std::vector<std::int32_t> node = level_of(grid.member_of, D, l);
       const int nodes = slots << l;
       const std::vector<double> w = tile_areas(node, nodes, area);
-      const std::vector<int> cen = lad::tileCentres(S.vertices.data(), node, nodes, area);       // the vertex nearest each tile's area-weighted centroid (-1 empty)
+      const std::vector<int> cen = nxr::grid::tileCentres(S.vertices.data(), node, nodes, area);       // the vertex nearest each tile's area-weighted centroid (-1 empty)
       const std::vector<std::int32_t> cen32(cen.begin(), cen.end());
-      const auto adj = lad::tileAdjacency(S.faces.data(), nF, node);
+      const auto adj = nxr::grid::tileAdjacency(S.faces.data(), nF, node);
       std::vector<std::int32_t> adj32;
       for (const auto& e : adj) { adj32.push_back(e.first); adj32.push_back(e.second); }
       Json lj = level_facts(grid, l, nodes);
@@ -280,7 +280,7 @@ StepSpec group_tile_grid_step() {
     GroupGridState st;
     st.surface = nxr::io::text(*ins.at("surface").row, "name");
     if (p.contains("template_surface") && !p["template_surface"].is_null()) {
-      need(p["template_surface"].is_string() && !p["template_surface"].get<std::string>().empty(), "select.dyadic_surface: template_surface names the template's surface (a name), not " + p["template_surface"].dump());
+      need(p["template_surface"].is_string() && !p["template_surface"].get<std::string>().empty(), "grid.dyadic_surface: template_surface names the template's surface (a name), not " + p["template_surface"].dump());
       st.template_surface = p["template_surface"].get<std::string>();
     }
     return std::any(std::move(st));
@@ -295,21 +295,21 @@ StepSpec group_tile_grid_step() {
     if (ctx.say) ctx.say(Json{{"stage", "group tiles"}, {"surface", st.surface}, {"template", T.subject}, {"template_surface", T.surface}, {"finest", T.finest}});
     // the template's grid (its codes at its finest level) carried through the registered spheres: compute's `transfer`, which also gives the sphere match's median and maximum chord
     const nxr::selection::Selection from = nxr::selection::dyadic_grid(T.codes, T.finest, T.slots);
-    nxr::select::Surface surf;
+    nxr::grid::Surface surf;
     surf.unit = unit; surf.positions = S.vertices.data(); surf.vertices = nV; surf.faces = S.faces.data(); surf.face_count = nF;
-    nxr::select::Transfer method;
+    nxr::grid::Transfer method;
     method.from = &from; method.from_sphere = T.sphere.data(); method.from_faces = T.faces.data();
     method.from_vertices = static_cast<std::int32_t>(T.n_vertices); method.from_face_count = static_cast<std::int32_t>(T.faces.size() / 3);
     method.sphere = T.subject_sphere.data();
     nxr::selection::Selection grid;
-    try { grid = nxr::select::transfer(surf, method); } catch (const std::invalid_argument& e) { refuse(st.surface + ": " + e.what()); }
+    try { grid = nxr::grid::transfer(surf, method); } catch (const std::invalid_argument& e) { refuse(st.surface + ": " + e.what()); }
     const double med = *grid.grid->match_median, mx = *grid.grid->match_max;
-    const std::int64_t pieces = static_cast<std::int64_t>(lad::pieceRuns(S.faces.data(), nF, nV).size());
-    lad::Tree tree;
+    const std::int64_t pieces = static_cast<std::int64_t>(nxr::grid::pieceRuns(S.faces.data(), nF, nV).size());
+    nxr::grid::bisection::Tree tree;
     tree.codes = grid.member_of;
-    lad::Mesh mesh;
+    nxr::grid::Mesh mesh;
     mesh.n = nV; mesh.positions = S.vertices; mesh.faces = S.faces;
-    const std::vector<double> area = lad::vertexAreas(mesh);
+    const std::vector<double> area = nxr::grid::vertexAreas(mesh);
     const int finest = T.finest;
     Json levels = Json::array();
     std::vector<std::vector<std::int32_t>> per_level;
@@ -342,4 +342,4 @@ void add_tile_steps(std::vector<StepSpec>& r) {
   r.push_back(group_tile_grid_step());
 }
 
-}  // namespace nxr::pipelines::graph
+}  // namespace nxr::pipelines::expression

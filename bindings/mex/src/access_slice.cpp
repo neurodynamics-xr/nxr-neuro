@@ -1,4 +1,4 @@
-// The temporal events and the wavelet and filterbank functions of the MATLAB face: `compute.select.*` and `compute.signal.{bandAnalytic, bandEnvelope, timeBank, wt, iwt,
+// The temporal events and the wavelet and filterbank functions of the MATLAB face: `compute.selection.*` and `compute.spectral.{bandAnalytic, bandEnvelope, timeBank, wt, iwt,
 // graphBank, gwt, igwt, jwt, ijwt}`. Each command is one call into nxr_compute on arrays (through bindings/common/access.h, which the Python face shares); the maths is the
 // library's. Options arrive complete and positional: the defaults live in the MATLAB functions (+nxr/+compute). A bank is a struct of the library's design fields, a field not
 // given keeping the library's default. Spans are a struct of columns: start and peak 1-based, stop the last sample (inclusive), value; the library's are 0-based, stop exclusive,
@@ -15,8 +15,8 @@
 
 #include "access.h"
 #include "first_slice_internal.h"
-#include "nxr/select/events.h"
-#include "nxr/select/risefall.h"
+#include "nxr/selection/events.h"
+#include "nxr/selection/risefall.h"
 
 namespace nxr::mex::access {
 
@@ -24,7 +24,7 @@ namespace {
 
 using namespace nxr::mex::slice;
 namespace nb_ = nxr::bindings;
-namespace sel = nxr::select;
+namespace sel = nxr::selection;
 using cd = std::complex<double>;
 
 void need(int nrhs, int n, const char* cmd) {
@@ -280,36 +280,36 @@ mxArray* pair_row(double a, double b) {
 // ---- select ----
 
 void selectMedian(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
-  need(nrhs, 1, "compute.select.median");
+  need(nrhs, 1, "compute.selection.median");
   const Eigen::VectorXd x = get_vector(prhs[1], "x");
   plhs[0] = give_scalar(sel::median(x));
 }
 void selectMad(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
-  need(nrhs, 1, "compute.select.mad");
+  need(nrhs, 1, "compute.selection.mad");
   const Eigen::VectorXd x = get_vector(prhs[1], "x");
   plhs[0] = give_scalar(sel::mad(x));
 }
-// spans = compute.select.crossings(x, entry, exit)
+// spans = compute.selection.crossings(x, entry, exit)
 void selectCrossings(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
-  need(nrhs, 3, "compute.select.crossings");
+  need(nrhs, 3, "compute.selection.crossings");
   const Eigen::VectorXd x = get_vector(prhs[1], "x");
   plhs[0] = spans_out(sel::crossings(x, get_scalar(prhs[2], "entry"), get_scalar(prhs[3], "exit")));
 }
-// spans = compute.select.mergeSpans(spans, gap)
+// spans = compute.selection.mergeSpans(spans, gap)
 void selectMergeSpans(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
-  need(nrhs, 2, "compute.select.mergeSpans");
+  need(nrhs, 2, "compute.selection.mergeSpans");
   plhs[0] = spans_out(sel::mergeSpans(spans_of(prhs[1]), static_cast<std::int64_t>(get_scalar(prhs[2], "gap"))));
 }
-// spans = compute.select.keepSpans(spans, min_length, max_length); max_length [] or Inf: no upper bound
+// spans = compute.selection.keepSpans(spans, min_length, max_length); max_length [] or Inf: no upper bound
 void selectKeepSpans(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
-  need(nrhs, 3, "compute.select.keepSpans");
+  need(nrhs, 3, "compute.selection.keepSpans");
   const double mx = is_unset(prhs[3]) ? INFINITY : get_scalar(prhs[3], "max_length");
   plhs[0] = spans_out(sel::keepSpans(spans_of(prhs[1]), static_cast<std::int64_t>(get_scalar(prhs[2], "min_length")),
                                      std::isinf(mx) ? std::numeric_limits<std::int64_t>::max() : static_cast<std::int64_t>(mx)));
 }
-// r = compute.select.detectBursts(amplitude, step, enter_sd, exit_sd, merge_s, min_s, max_s, baseline); baseline [] or [median sd]
+// r = compute.selection.detectBursts(amplitude, step, enter_sd, exit_sd, merge_s, min_s, max_s, baseline); baseline [] or [median sd]
 void selectDetectBursts(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
-  need(nrhs, 8, "compute.select.detectBursts");
+  need(nrhs, 8, "compute.selection.detectBursts");
   const Eigen::VectorXd x = get_vector(prhs[1], "amplitude");
   sel::BurstOptions o;
   o.enterSd = get_scalar(prhs[3], "enter_sd"); o.exitSd = get_scalar(prhs[4], "exit_sd"); o.mergeS = get_scalar(prhs[5], "merge_s");
@@ -326,9 +326,9 @@ void selectDetectBursts(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
                          {"min_length", give_scalar(static_cast<double>(r.minLength))}, {"max_length", give_scalar(static_cast<double>(r.maxLength))},
                          {"skipped", give_string(r.skipped)}});
 }
-// r = compute.select.risefall(amplitude, sfreq, t0, t1, model, margin, smooth, tau_max, min_r2); min_r2 [] : kept is []
+// r = compute.selection.risefall(amplitude, sfreq, t0, t1, model, margin, smooth, tau_max, min_r2); min_r2 [] : kept is []
 void selectRisefall(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
-  need(nrhs, 9, "compute.select.risefall");
+  need(nrhs, 9, "compute.selection.risefall");
   const Eigen::VectorXd x = get_vector(prhs[1], "amplitude");
   sel::Options o;
   o.model = sel::parseModel(get_string(prhs[5], "model"));
@@ -340,9 +340,9 @@ void selectRisefall(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
                          {"buildup", pair_row(f.buildup[0], f.buildup[1])}, {"plateau", pair_row(f.plateau[0], f.plateau[1])}, {"decay", pair_row(f.decay[0], f.decay[1])},
                          {"has_plateau", give_bool(f.hasPlateau)}, {"kept", kept}});
 }
-// r = compute.select.stagesOf(t_on, t_off, tau_rise, tau_fall)
+// r = compute.selection.stagesOf(t_on, t_off, tau_rise, tau_fall)
 void selectStages(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
-  need(nrhs, 4, "compute.select.stagesOf");
+  need(nrhs, 4, "compute.selection.stagesOf");
   const sel::Stages s = sel::stagesOf(get_scalar(prhs[1], "t_on"), get_scalar(prhs[2], "t_off"), get_scalar(prhs[3], "tau_rise"), get_scalar(prhs[4], "tau_fall"));
   plhs[0] = make_struct({{"onset", pair_row(s.onset[0], s.onset[1])}, {"within", pair_row(s.within[0], s.within[1])}, {"offset", pair_row(s.offset[0], s.offset[1])},
                          {"has_within", give_bool(s.hasWithin)}, {"valid", give_bool(s.valid)}});
@@ -350,21 +350,21 @@ void selectStages(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
 
 // ---- signal ----
 
-// z = compute.signal.bandAnalytic(x, sfreq, bands, shape, half_width): complex [bands x channels x samples]
+// z = compute.spectral.bandAnalytic(x, sfreq, bands, shape, half_width): complex [bands x channels x samples]
 void signalBandAnalytic(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
-  need(nrhs, 5, "compute.signal.bandAnalytic");
+  need(nrhs, 5, "compute.spectral.bandAnalytic");
   const Matrix x = get_matrix(prhs[1], "x");
   plhs[0] = give_complex_stack(nb_::bandAnalytic(x.m, get_scalar(prhs[2], "sfreq"), pairs_of(prhs[3], "bands"), get_string(prhs[4], "shape"), get_scalar(prhs[5], "half_width")));
 }
-// e = compute.signal.bandEnvelope(x, sfreq, bands, shape, half_width): real [bands x channels x samples], in x's precision
+// e = compute.spectral.bandEnvelope(x, sfreq, bands, shape, half_width): real [bands x channels x samples], in x's precision
 void signalBandEnvelope(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
-  need(nrhs, 5, "compute.signal.bandEnvelope");
+  need(nrhs, 5, "compute.spectral.bandEnvelope");
   const Matrix x = get_matrix(prhs[1], "x");
   plhs[0] = give_real_stack(nb_::bandEnvelope(x.m, get_scalar(prhs[2], "sfreq"), pairs_of(prhs[3], "bands"), get_string(prhs[4], "shape"), get_scalar(prhs[5], "half_width")), x.single);
 }
-// [frequencies, gains, centre_frequencies, A, B] = compute.signal.timeBank(sfreq, n, bank)
+// [frequencies, gains, centre_frequencies, A, B] = compute.spectral.timeBank(sfreq, n, bank)
 void signalTimeBank(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
-  need(nrhs, 3, "compute.signal.timeBank");
+  need(nrhs, 3, "compute.spectral.timeBank");
   const double n = get_scalar(prhs[2], "n");
   if (n < 1 || n != std::floor(n)) throw std::invalid_argument("n must be a positive integer");
   const nb_::TimeBankReport r = nb_::time_bank_report(time_settings(prhs[3]), get_scalar(prhs[1], "sfreq"), static_cast<std::size_t>(n));
@@ -374,21 +374,21 @@ void signalTimeBank(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
   plhs[3] = give_scalar(r.A);
   plhs[4] = give_scalar(r.B);
 }
-// W = compute.signal.wt(x, sfreq, bank): complex [members x channels x samples]
+// W = compute.spectral.wt(x, sfreq, bank): complex [members x channels x samples]
 void signalWt(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
-  need(nrhs, 3, "compute.signal.wt");
+  need(nrhs, 3, "compute.spectral.wt");
   plhs[0] = give_complex_stack(nb_::wt(get_series(prhs[1], "x"), get_scalar(prhs[2], "sfreq"), time_settings(prhs[3])));
 }
-// x = compute.signal.iwt(W, sfreq, n, bank, synthesis): [channels x n], real for an analytic bank, complex for a two-sided one
+// x = compute.spectral.iwt(W, sfreq, n, bank, synthesis): [channels x n], real for an analytic bank, complex for a two-sided one
 void signalIwt(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
-  need(nrhs, 5, "compute.signal.iwt");
+  need(nrhs, 5, "compute.spectral.iwt");
   const double n = get_scalar(prhs[3], "n");
   if (n < 1 || n != std::floor(n)) throw std::invalid_argument("n must be a positive integer");
   plhs[0] = give_series(nb_::iwt(get_blocks(prhs[1], "W"), get_scalar(prhs[2], "sfreq"), static_cast<std::size_t>(n), time_settings(prhs[4]), get_string(prhs[5], "synthesis")));
 }
-// [gains, roles, scales, centre_wavenumbers, A, B] = compute.signal.graphBank(bank, eigenvalues); gains [] without eigenvalues
+// [gains, roles, scales, centre_wavenumbers, A, B] = compute.spectral.graphBank(bank, eigenvalues); gains [] without eigenvalues
 void signalGraphBank(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
-  need(nrhs, 2, "compute.signal.graphBank");
+  need(nrhs, 2, "compute.spectral.graphBank");
   std::optional<Eigen::VectorXd> ev;
   if (!is_unset(prhs[2])) ev = get_vector(prhs[2], "eigenvalues");
   const nb_::GraphBankReport r = nb_::graph_bank_report(graph_settings(prhs[1]), ev);
@@ -399,20 +399,20 @@ void signalGraphBank(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
   plhs[4] = give_scalar(r.A);
   plhs[5] = give_scalar(r.B);
 }
-// W = compute.signal.gwt(F, bank, eigenvalues, eigenvectors, mass, laplacian, order, lmax): real [members x vertices x samples]
+// W = compute.spectral.gwt(F, bank, eigenvalues, eigenvectors, mass, laplacian, order, lmax): real [members x vertices x samples]
 void signalGwt(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
-  need(nrhs, 8, "compute.signal.gwt");
+  need(nrhs, 8, "compute.spectral.gwt");
   const Matrix f = get_matrix(prhs[1], "F");
   plhs[0] = give_real_stack(nb_::gwt(f.m, graph_settings(prhs[2]), transform_settings(prhs[3], prhs[4], prhs[5], prhs[6], prhs[7], prhs[8])), false);
 }
-// F = compute.signal.igwt(W, bank, eigenvalues, eigenvectors, mass, laplacian, order, lmax, synthesis): [vertices x samples]
+// F = compute.spectral.igwt(W, bank, eigenvalues, eigenvectors, mass, laplacian, order, lmax, synthesis): [vertices x samples]
 void signalIgwt(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
-  need(nrhs, 9, "compute.signal.igwt");
+  need(nrhs, 9, "compute.spectral.igwt");
   plhs[0] = give(nb_::igwt(real_blocks(prhs[1], "W"), graph_settings(prhs[2]), transform_settings(prhs[3], prhs[4], prhs[5], prhs[6], prhs[7], prhs[8]), get_string(prhs[9], "synthesis")), false);
 }
-// [W, index] = compute.signal.jwt(F, sfreq, graph_bank, time_bank, eigenvalues, eigenvectors, mass, laplacian, order, lmax, kernels): index [members x 3] (g, t, k; 1-based)
+// [W, index] = compute.spectral.jwt(F, sfreq, graph_bank, time_bank, eigenvalues, eigenvectors, mass, laplacian, order, lmax, kernels): index [members x 3] (g, t, k; 1-based)
 void signalJwt(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
-  need(nrhs, 11, "compute.signal.jwt");
+  need(nrhs, 11, "compute.spectral.jwt");
   const nb_::JointResult r = nb_::jwt(get_series(prhs[1], "F"), get_scalar(prhs[2], "sfreq"), graph_settings(prhs[3]), time_settings(prhs[4]),
                                      transform_settings(prhs[5], prhs[6], prhs[7], prhs[8], prhs[9], prhs[10]), kernel_settings(prhs[11]));
   plhs[0] = give_complex_stack(r.W);
@@ -421,9 +421,9 @@ void signalJwt(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
     for (int j = 0; j < 3; ++j) index(static_cast<Eigen::Index>(i), j) = static_cast<double>(r.index[i][static_cast<size_t>(j)]) + 1;
   plhs[1] = give(index, false);
 }
-// x = compute.signal.ijwt(W, sfreq, n, graph_bank, time_bank, eigenvalues, eigenvectors, mass, laplacian, order, lmax, kernels, synthesis): [rows x n]
+// x = compute.spectral.ijwt(W, sfreq, n, graph_bank, time_bank, eigenvalues, eigenvectors, mass, laplacian, order, lmax, kernels, synthesis): [rows x n]
 void signalIjwt(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
-  need(nrhs, 13, "compute.signal.ijwt");
+  need(nrhs, 13, "compute.spectral.ijwt");
   const double n = get_scalar(prhs[3], "n");
   if (n < 1 || n != std::floor(n)) throw std::invalid_argument("n must be a positive integer");
   plhs[0] = give_series(nb_::ijwt(get_blocks(prhs[1], "W"), get_scalar(prhs[2], "sfreq"), static_cast<std::size_t>(n), graph_settings(prhs[4]), time_settings(prhs[5]),

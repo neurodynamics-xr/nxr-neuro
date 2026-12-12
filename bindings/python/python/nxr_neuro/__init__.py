@@ -6,7 +6,7 @@ verb `import` is `nxr_neuro.import_`, the option `--from` is `from_`), `nxr-neur
 here is a second implementation.
 
     import nxr_neuro as nn
-    freqs, psd, *_ = nn.compute.signal.psd(x, sfreq=1000.0)
+    freqs, psd, *_ = nn.compute.spectral.psd(x, sfreq=1000.0)
     nn.create.dataset(dataset="study/demo"); nn.create.subject(dataset="study/demo", name="sub-01")
     r = nn.run("psd", "study/demo", "sub-01", recording="rest", all=True)   # a pipeline on a subject: the command line's `run`
     psd = nn.read.statistic(dataset="study/demo", subject="sub-01", name="rest_psd_welch").arrays["values"]
@@ -24,7 +24,7 @@ from ._core import ChannelGrid, FactorGrid, GraphGrid, GridMode, GridOrder, Join
 from .grid import InGridOrder   # the grid's order at the manifold: Manifold.to_grid / from_grid / in_grid_order
 from .session import Session   # the session: its state and the operations that change it
 from ._core import LinearOperator, Space   # the operator type of the compute library (Operator.linear() gives a stored one)
-from ._core import StoredSelection, StoredSelection as Selection   # the class of a stored selection: `_core.Selection` is the selection VALUE (nxr_neuro.compute.select)
+from ._core import StoredSelection, StoredSelection as Selection   # the class of a stored selection: `_core.Selection` is the selection VALUE (nxr_neuro.compute.selection)
 from ._errors import (
     Ambiguous,
     AlreadyExists,

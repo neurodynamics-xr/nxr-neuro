@@ -99,6 +99,16 @@ One name each, used the same way in the code, its docs and its outputs.
 | **subjects** | The template's manifold of its subjects: points, one element a subject (no geometry, no coordinate system), named by a dictionary; subjects are appended, never renumbered. A **group** of subjects is a set on it (each subject its own member). |
 | **sensor** | A physical detector with a position and an orientation (an MEG gradiometer or magnetometer, an EEG electrode). Geometry. A sensor surface's vertices are sensors; a selection says which channel records each. |
 
+## The library: the mathematics, then the methods
+
+| word | meaning |
+|---|---|
+| **the mathematics** | The compute library, grouped by the mathematics each function is: `core`, `operators`, `geometry`, `statistics`, `selection`, `spectral` (`line`, `surface`, `joint`), `grid`, `optimisation`, `instrument`. A **grouping** is one of them: a folder, a namespace `nxr::<grouping>`, a node prefix and a binding submodule. |
+| **method** | A composite written as definitions over the mathematics, for one purpose; a **method family** is `flow`, `opticalflow`, `bursts` or `sourceimaging`. The sleep detectors and the slow oscillations are presets of `bursts`. |
+| **expression** | A computation: steps (linear operators, pointwise functions, reductions over a selection's members, detections) composed. Its written form is a **definition** (the YAML). |
+| **graph** | A graph manifold only: vertices and edges, the topology under meshes and complexes. Never a computation. |
+| **optical flow** | The apparent motion of a map between frames (a variational solve), always named as such; it is not the phase or amplitude flow of a cross-spectrum. |
+
 ## Retired words and what they become
 
 | retired | becomes |
@@ -124,3 +134,5 @@ One name each, used the same way in the code, its docs and its outputs.
 | cell (anything other than a manifold's cell) | the word above that fits |
 | group package (a package of kind `group`) | the dataset's **template**: a cohort's results are written into it (format 56) |
 | template reference (a subject naming its template) | none: a subject names no template; the template refers to its subjects (format 56) |
+| graph (of nodes), compute graph, pipeline graph, graph executor | an expression; its checker (`nxr_expression`, `pipelines/expression/`) |
+| toolbox `signal`, `select`, `measurement`, `stats`, `synthesis`, `quantity`; library `meeg` (`nxr_meeg`) | the grouping of the mathematics each function is (`spectral`, `grid` or `selection`, `selection` or `statistics`, `statistics`, `geometry` or `statistics`, `core`; `instrument`, `nxr_instrument`) |

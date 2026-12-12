@@ -40,7 +40,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`meeg.channel_positions`](../nodes.md) | channels=channels, pick=pick | position_rule=$position_rule, coil_points=$coil_points | positions, channel_index |
+| before | [`instrument.channel_positions`](../nodes.md) | channels=channels, pick=pick | position_rule=$position_rule, coil_points=$coil_points | positions, channel_index |
 | before | [`geometry.point_set_mesh`](../nodes.md) | points=positions | cut=$cut, pole=$pole, orientation=$orientation, repair_passes=$repair_passes | faces |
 | before | [`geometry.surface_from_parts`](../nodes.md) | vertices=positions, faces=faces |  | surface |
 
@@ -61,7 +61,7 @@ makes the glued cortex): vertex i is the channel `<name>_map`[i] of the channels
 channels get what any surface has: the intrinsic complex and its operators, the Hodge-Dirac modes (`run eigenmodes --surface <name>`; the helmet is an open disc), the heat distance,
 and neighbourhood selections, before any inverse model.
 
-THE GRAPH:  channels (a points manifold, coils when stored), pick (an indices selection of it) --[meeg.channel_positions]--> positions [n x 3], channel_index [n];
+THE GRAPH:  channels (a points manifold, coils when stored), pick (an indices selection of it) --[instrument.channel_positions]--> positions [n x 3], channel_index [n];
             positions --[geometry.point_set_mesh]--> faces [F x 3];  positions, faces --[geometry.surface_from_parts]--> surface.
 Stored: the surface `<name>` (type surface, derived from the channels manifold; its producer records the pick, the position rule and the mesher's options and report) and the
 map `<name>_map` (an integer field on the surface: each vertex's channel).

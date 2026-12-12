@@ -3,7 +3,7 @@
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
 #include "nxr/geometry/parametrization.h"
-#include "nxr/signal/surface_calculus.h"
+#include "nxr/spectral/surface/surface_calculus.h"
 
 #include "geometrycentral/surface/manifold_surface_mesh.h"
 #include "geometrycentral/surface/vertex_position_geometry.h"

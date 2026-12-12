@@ -4,11 +4,11 @@
 #include <iostream>
 #include <string>
 
-#include "nxr/select/independence.h"
+#include "nxr/grid/independence.h"
 
 static int failures = 0;
 #define EXPECT(cond, msg) do { if (cond) std::cout << "  [PASS] " << msg << "\n"; else { std::cout << "  [FAIL] " << msg << "\n"; ++failures; } } while (0)
-using namespace nxr::select;
+using namespace nxr::grid;
 
 namespace {
 template <class F> bool throws(F f, const std::string& part) {

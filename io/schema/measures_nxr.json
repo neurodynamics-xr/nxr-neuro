@@ -938,7 +938,7 @@
    "weight": null,
    "span": "levels",
    "derived_from": null,
-   "description": "the ⋆1 energy Σ_e ⋆1_e w_e² of a 1-form w on the intrinsic edges (the one the Hodge split took: a phase step, rad, or a phase current) over a member: the sum of nxr::signal::vertexEnergy (each edge's ⋆1 w² half at each end). The denominator of the split's shares"
+   "description": "the ⋆1 energy Σ_e ⋆1_e w_e² of a 1-form w on the intrinsic edges (the one the Hodge split took: a phase step, rad, or a phase current) over a member: the sum of nxr::spectral::vertexEnergy (each edge's ⋆1 w² half at each end). The denominator of the split's shares"
   },
   {
    "code": 1064,
@@ -949,7 +949,7 @@
    "weight": null,
    "span": "levels",
    "derived_from": null,
-   "description": "the ⋆1 energy of the EXACT (curl-free) part of a 1-form (d of a potential; nxr::signal::splitPhase) over a member: the sum of vertexEnergy of the exact part (rad²)"
+   "description": "the ⋆1 energy of the EXACT (curl-free) part of a 1-form (d of a potential; nxr::spectral::splitPhase) over a member: the sum of vertexEnergy of the exact part (rad²)"
   },
   {
    "code": 1065,
@@ -960,7 +960,7 @@
    "weight": null,
    "span": "levels",
    "derived_from": null,
-   "description": "the ⋆1 energy of the COEXACT (divergence-free) part of a 1-form (nxr::signal::splitPhase) over a member: the sum of vertexEnergy of the coexact part (rad²)"
+   "description": "the ⋆1 energy of the COEXACT (divergence-free) part of a 1-form (nxr::spectral::splitPhase) over a member: the sum of vertexEnergy of the coexact part (rad²)"
   },
   {
    "code": 1066,
@@ -1338,7 +1338,7 @@
    "weight": null,
    "span": null,
    "derived_from": null,
-   "description": "the potential of the exact (curl-free) part of a 1-form per vertex (nxr::signal::splitPhase): its sources and sinks; a map, never summed across a member"
+   "description": "the potential of the exact (curl-free) part of a 1-form per vertex (nxr::spectral::splitPhase): its sources and sinks; a map, never summed across a member"
   },
   {
    "code": 1135,
@@ -1349,7 +1349,7 @@
    "weight": null,
    "span": null,
    "derived_from": null,
-   "description": "the stream function of the coexact (divergence-free) part of a 1-form per vertex (nxr::signal::splitPhase): its rotation; a map, never summed across a member"
+   "description": "the stream function of the coexact (divergence-free) part of a 1-form per vertex (nxr::spectral::splitPhase): its rotation; a map, never summed across a member"
   }
  ]
 }

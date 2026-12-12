@@ -22,13 +22,13 @@ struct PsdRun {
 /** the definition `pipeline` (psd | rotary_psd) on `recording`, the whole recording (every chunk); `set` overrides parameters (`{"segment_level": 8}`), `preset` is `--set NAME` */
 inline PsdRun run_definition(const std::string& pipeline, nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const std::string& recording, nxr::io::Json set = nxr::io::Json::object(),
                              const std::string& preset = "", bool replace = false, std::optional<std::string> chunks = std::string("all")) {
-  const auto d = nxr::pipelines::graph::load(pipeline);
+  const auto d = nxr::pipelines::expression::load(pipeline);
   set["recording"] = recording;
-  nxr::pipelines::graph::RunOptions opt;
+  nxr::pipelines::expression::RunOptions opt;
   opt.chunks = chunks;
   opt.replace = replace;
   opt.preset = preset;
-  const auto r = nxr::pipelines::graph::run(ds, sub, d, set, opt);
+  const auto r = nxr::pipelines::expression::run(ds, sub, d, set, opt);
   PsdRun out;
   out.report = r.at(0);
   out.hit = out.report["hit"].get<bool>();

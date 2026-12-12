@@ -51,7 +51,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`meeg.spherical_head_model`](../nodes.md) | channels=channels, sources=sources, meg_surface=meg_surface, eeg_surface=eeg_surface | meg=$meg, eeg=$eeg, project_electrodes=$project_electrodes, sphere_cost=$sphere_cost, sensor_weight_exponent=$sensor_weight_exponent, eeg_layers=$eeg_layers, eeg_radii=$eeg_radii, eeg_conductivities=$eeg_conductivities, eeg_approximation=$eeg_approximation, eeg_series_terms=$eeg_series_terms, berg_dipoles=$berg_dipoles, berg_terms=$berg_terms, berg_starts=$berg_starts | gain, grid |
+| before | [`instrument.spherical_head_model`](../nodes.md) | channels=channels, sources=sources, meg_surface=meg_surface, eeg_surface=eeg_surface | meg=$meg, eeg=$eeg, project_electrodes=$project_electrodes, sphere_cost=$sphere_cost, sensor_weight_exponent=$sensor_weight_exponent, eeg_layers=$eeg_layers, eeg_radii=$eeg_radii, eeg_conductivities=$eeg_conductivities, eeg_approximation=$eeg_approximation, eeg_series_terms=$eeg_series_terms, berg_dipoles=$berg_dipoles, berg_terms=$berg_terms, berg_starts=$berg_starts | gain, grid |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 

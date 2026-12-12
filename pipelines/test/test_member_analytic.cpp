@@ -1,4 +1,4 @@
-// The node `signal.member_analytic` (pipelines/src/flow_steps.cpp): one filter-bank member's analytic signal read at the frames of a frame grid, through the graph's dispatch point, on a synthetic recording:
+// The node `spectral.member_analytic` (pipelines/src/flow_steps.cpp): one filter-bank member's analytic signal read at the frames of a frame grid, through the graph's dispatch point, on a synthetic recording:
 //   - its frames equal the compute function it wraps, wt(bank, member, window, instants), on the whole record (float32 result);
 //   - the result does not depend on the chunk size: chunks of 1024 and 700 own samples, each with the halo the node declares (the member's impulse response), agree with the whole run to 1e-6 of the peak;
 //   - the frames are the grid's (a frame belongs to the chunk holding its start; the chunks' frames tile the grid) and the output is complex, on the kept channels, at the frame rate.
@@ -8,20 +8,20 @@
 
 #include "check.h"
 #include "frames_wt_inputs.h"
-#include "nxr/graph/dispatch.h"
-#include "nxr/graph/node.h"
+#include "nxr/expression/dispatch.h"
+#include "nxr/expression/node.h"
 #include "nxr/pipelines/flow_steps.h"
-#include "nxr/signal/fourier.h"
-#include "nxr/signal/timefilterbank.h"
-#include "nxr/signal/wavelet.h"
+#include "nxr/spectral/line/fourier.h"
+#include "nxr/spectral/line/timefilterbank.h"
+#include "nxr/spectral/line/wavelet.h"
 
-namespace ng = nxr::graph;
-namespace tb = nxr::signal::timefilterbank;
+namespace ng = nxr::expression;
+namespace tb = nxr::spectral::timefilterbank;
 using ng::Json;
 
 int main() {
-  nxr::pipelines::graph::register_flow_nodes();
-  const ng::NodeSpec& node = ng::registry().at("signal.member_analytic");
+  nxr::pipelines::expression::register_flow_nodes();
+  const ng::NodeSpec& node = ng::registry().at("spectral.member_analytic");
   CHECK(node.traits.declared() && node.frame_place);
   const std::int64_t N = fwi::kN;
   const std::int64_t count = static_cast<std::int64_t>(std::ceil(static_cast<double>(N) / fwi::kHop - 1e-9));
@@ -84,11 +84,11 @@ int main() {
 
   // the compute function it wraps, on the whole record, the bank designed as the node does
   tb::Design d(tb::Family::Morlet, 2.0, tb::Sides::Analytic); d.centres = {10.0}; d.cycles = 6.0;
-  const tb::TimeFilterbank bank = tb::timeBank(d, nxr::signal::next_fast_len(static_cast<std::size_t>(std::ceil(fwi::kFs / 0.5)), true), fwi::kFs);
+  const tb::TimeFilterbank bank = tb::timeBank(d, nxr::spectral::next_fast_len(static_cast<std::size_t>(std::ceil(fwi::kFs / 0.5)), true), fwi::kFs);
   Eigen::VectorXd at(count); for (std::int64_t j = 0; j < count; ++j) at(j) = static_cast<double>(j) * fwi::kHop + static_cast<double>(H);
   Eigen::MatrixXd padded = Eigen::MatrixXd::Zero(C, N + 2 * H);                     // zero outside the record, the member's reach each side
   for (std::int64_t r = 0; r < C; ++r) padded.row(r).segment(H, N) = rec.row(kept[static_cast<std::size_t>(r)]).cast<float>().cast<double>();
-  const Eigen::MatrixXcd direct = nxr::signal::wt(bank, 0, padded, at);
+  const Eigen::MatrixXcd direct = nxr::spectral::wt(bank, 0, padded, at);
   double e0 = 0, e1 = 0, e2 = 0, peak = 0;
   for (std::int64_t r = 0; r < C; ++r) for (std::int64_t j = 0; j < count; ++j) {
     const auto w = whole[static_cast<std::size_t>(r * count + j)];
@@ -100,8 +100,8 @@ int main() {
   std::printf("  whole run vs wt: %.2e; chunks of 1024 vs whole: %.2e; of 700: %.2e (peak %.3g)\n", e0, e1, e2, peak);
   CHECK(e0 < 1e-5 * peak);
   CHECK(e1 < 1e-6 * peak && e2 < 1e-6 * peak);          // the halo is the impulse response down to 1e-6 of its L1 norm: chunked == whole to the float32 storage
-  {   // signal.optical_flow_velocity states its regulariser's weight: alpha has no default (a definition states it), so its absence is refused
-    const ng::NodeSpec& flow = ng::registry().at("signal.optical_flow_velocity");
+  {   // optimisation.optical_flow_velocity states its regulariser's weight: alpha has no default (a definition states it), so its absence is refused
+    const ng::NodeSpec& flow = ng::registry().at("optimisation.optical_flow_velocity");
     Json fp = Json::object();
     for (const auto& ps : flow.parameters) fp[ps.name] = ps.def;
     ng::Types fin;

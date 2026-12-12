@@ -4,10 +4,10 @@ project(nxr_neuro VERSION 0.5.8 LANGUAGES CXX)
 # nxr-neuro: the project's combined C++ toolkit. One build, separate libraries:
 #   compute/    nxr_compute    pure maths (geometry-central + Eigen + Spectra); no file I/O
 #   io/         nxr_io         the nxr dataset format (SQLite rows + Zarr v3), the writer, the Brainstorm importer (nxr::bst)
-#   pipelines/graph/ nxr_graph  the graph executor: typed nodes, a graph checked on types, run block by block; no io
+#   pipelines/expression/ nxr_expression  the expression checker: typed nodes, an expression of them checked on types, run block by block; no io
 #   pipelines/  nxr_pipelines  the glue: read with nxr_io, compute with nxr_compute, write with nxr_io, cached
-#   meeg/       nxr_meeg       MEG/EEG source imaging (whitener, depth weights, minimum-norm kernel, chunk-wise covariance); Eigen only; no file I/O
-#               (each modality is its own folder: meeg/ now; pet/ etc. later)
+#   instrument/ nxr_instrument the instrument: sensors and forward models of MEG/EEG, and the inverse kernels made from them (whitener, depth weights,
+#               minimum-norm kernel, beamformer); Eigen only; no file I/O
 #   bindings/   MEX · Node · wasm · CLI shells around nxr_compute; Python (the wheel): nxr_compute and the pure formats of io/formats
 #   cli/        the `nxr-neuro` command
 # Neither compute nor io includes the other; only pipelines (and cli) see both.
@@ -24,7 +24,7 @@ list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
 
 option(NXR_NEURO_BUILD_COMPUTE   "Build the nxr_compute library (compute/)" ON)
 option(NXR_NEURO_BUILD_IO        "Build the nxr_io library (io/)" ON)
-option(NXR_NEURO_BUILD_MEEG      "Build the nxr_meeg library (meeg/): MEG/EEG source imaging; needs Eigen only" ON)
+option(NXR_NEURO_BUILD_INSTRUMENT "Build the nxr_instrument library (instrument/): MEG/EEG sensors, forward models and inverse kernels; needs Eigen only" ON)
 option(NXR_NEURO_BUILD_PIPELINES "Build the pipeline layer (pipelines/); needs compute and io" ON)
 option(NXR_NEURO_BUILD_CLI       "Build the nxr-neuro command (cli/); needs io (pipelines are in it when built)" ON)
 option(NXR_NEURO_BUILD_BINDINGS  "Build the nxr_compute bindings (bindings/: MEX when MATLAB is found, Node via cmake-js, wasm under Emscripten, CLI smoke)" ON)
@@ -34,15 +34,15 @@ option(NXR_NEURO_PORTABLE      "Release build: zstd (c-blosc copy) linked into t
 option(NXR_BUILD_BENCH           "Build the benchmarks (bench/; run by tools/bench.py; never part of the test suite)" OFF)
 option(NXR_NEURO_BUILD_TESTS     "Build the C++ tests of every library built, and register them with ctest" ON)
 
-if(EMSCRIPTEN)   # WebAssembly: every library (compute, io, meeg, pipelines) into one module (bindings/wasm-io); the command line is compiled INTO it, not as a program
+if(EMSCRIPTEN)   # WebAssembly: every library (compute, io, instrument, pipelines) into one module (bindings/wasm-io); the command line is compiled INTO it, not as a program
   set(NXR_NEURO_BUILD_CLI OFF)
   set(NXR_NEURO_BUILD_TESTS OFF)
   # ONE exception model for every object (mixing them does not link): WebAssembly's own, which io's errors need (a throw otherwise aborts)
   add_compile_options(-fwasm-exceptions)
   add_link_options(-fwasm-exceptions)
 endif()
-if(NXR_NEURO_BUILD_PIPELINES AND NOT (NXR_NEURO_BUILD_COMPUTE AND NXR_NEURO_BUILD_IO AND NXR_NEURO_BUILD_MEEG))
-  message(FATAL_ERROR "NXR_NEURO_BUILD_PIPELINES needs NXR_NEURO_BUILD_COMPUTE, NXR_NEURO_BUILD_IO and NXR_NEURO_BUILD_MEEG")
+if(NXR_NEURO_BUILD_PIPELINES AND NOT (NXR_NEURO_BUILD_COMPUTE AND NXR_NEURO_BUILD_IO AND NXR_NEURO_BUILD_INSTRUMENT))
+  message(FATAL_ERROR "NXR_NEURO_BUILD_PIPELINES needs NXR_NEURO_BUILD_COMPUTE, NXR_NEURO_BUILD_IO and NXR_NEURO_BUILD_INSTRUMENT")
 endif()
 if(NXR_NEURO_BUILD_CLI AND NOT NXR_NEURO_BUILD_IO)
   message(FATAL_ERROR "NXR_NEURO_BUILD_CLI needs NXR_NEURO_BUILD_IO")
@@ -88,7 +88,7 @@ endif()
 set(NXR_IO_BUILD_TESTS      ${NXR_NEURO_BUILD_TESTS} CACHE BOOL "" FORCE)
 set(NXR_COMPUTE_BUILD_TESTS ${NXR_NEURO_BUILD_TESTS} CACHE BOOL "" FORCE)
 
-if(NXR_NEURO_BUILD_COMPUTE OR NXR_NEURO_BUILD_MEEG)
+if(NXR_NEURO_BUILD_COMPUTE OR NXR_NEURO_BUILD_INSTRUMENT)
   include(eigen)
 endif()
 if(NXR_NEURO_BUILD_IO)
@@ -97,17 +97,17 @@ endif()
 if(NXR_NEURO_BUILD_COMPUTE)
   add_subdirectory(compute)
 endif()
-if(NXR_NEURO_BUILD_MEEG)
-  add_subdirectory(meeg)
+if(NXR_NEURO_BUILD_INSTRUMENT)
+  add_subdirectory(instrument)
 endif()
-if(NXR_NEURO_BUILD_COMPUTE AND NXR_NEURO_BUILD_MEEG)
-  add_subdirectory(pipelines/graph)   # nxr_graph: the graph executor; compute and meeg only, never io (docs/specs/2026-11-17-compute-and-run.md)
+if(NXR_NEURO_BUILD_COMPUTE AND NXR_NEURO_BUILD_INSTRUMENT)
+  add_subdirectory(pipelines/expression)   # nxr_expression: the expression checker; compute and instrument only, never io (docs/specs/2026-11-17-compute-and-run.md)
 endif()
 if(NXR_NEURO_BUILD_PIPELINES)
   add_subdirectory(pipelines)
 endif()
 if(NXR_NEURO_BUILD_PIPELINES)
-  add_subdirectory(session)   # nxr_grid (the grid of a manifold) and nxr_session (the session): above compute and io
+  add_subdirectory(session)   # nxr_session (the session): above compute and io
 endif()
 if(NXR_NEURO_BUILD_BINDINGS)
   add_subdirectory(bindings)

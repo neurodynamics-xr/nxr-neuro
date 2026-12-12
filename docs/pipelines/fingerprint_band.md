@@ -49,13 +49,13 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| chunks over `recording` | [`signal.linear_map`](../nodes.md) | x=recording, operator=map |  | regions |
-| chunks over `recording` | [`signal.psd`](../nodes.md) | x=regions, exclude=bad | segment_seconds=$segment_seconds, segment_samples=$segment_samples, segment_rule=$segment_rule, overlap=$overlap, window=$window, periodic=$periodic, detrend=$detrend, scaling=$scaling, bad_segments=$bad_segments | spectrum |
-| chunks over `recording` | [`signal.filter`](../nodes.md) | x=regions | kind=bandpass, lower=$lower, upper=$upper, design=$design, ends=span, remove_mean=false | banded |
-| chunks over `recording` | [`signal.hilbert`](../nodes.md) | x=banded | lowest=$lower, beta=$beta, transform=envelope | envelope |
-| chunks over `recording` | [`signal.hilbert`](../nodes.md) | x=regions | lowest=$lower, beta=$beta, transform=envelope | envelope |
-| chunks over `recording` | [`stats.cov`](../nodes.md) | x=envelope | axis=region | covariance |
-| after | [`stats.correlation`](../nodes.md) | covariance=covariance | measure=amplitude_envelope_correlation, warnings=["the band-pass and the Hilbert transform stream (chunks with halos): the envelopes differ from the 2018 release's whole-half filtering within about one filter length of each half's ends; measured on the synthetic goldens (compute/test/golden/gen_fingerprint_features_golden.m) the correlation differs by \|dr\| 6.6e-3 (delta, 1-4 Hz), 4.1e-4 (alpha, 8-13 Hz), 1.6e-5 (gamma, 30-50 Hz)"] | aec |
+| chunks over `recording` | [`operators.linear_map`](../nodes.md) | x=recording, operator=map |  | regions |
+| chunks over `recording` | [`spectral.psd`](../nodes.md) | x=regions, exclude=bad | segment_seconds=$segment_seconds, segment_samples=$segment_samples, segment_rule=$segment_rule, overlap=$overlap, window=$window, periodic=$periodic, detrend=$detrend, scaling=$scaling, bad_segments=$bad_segments | spectrum |
+| chunks over `recording` | [`spectral.filter`](../nodes.md) | x=regions | kind=bandpass, lower=$lower, upper=$upper, design=$design, ends=span, remove_mean=false | banded |
+| chunks over `recording` | [`spectral.hilbert`](../nodes.md) | x=banded | lowest=$lower, beta=$beta, transform=envelope | envelope |
+| chunks over `recording` | [`spectral.hilbert`](../nodes.md) | x=regions | lowest=$lower, beta=$beta, transform=envelope | envelope |
+| chunks over `recording` | [`statistics.cov`](../nodes.md) | x=envelope | axis=region | covariance |
+| after | [`statistics.correlation`](../nodes.md) | covariance=covariance | measure=amplitude_envelope_correlation, warnings=["the band-pass and the Hilbert transform stream (chunks with halos): the envelopes differ from the 2018 release's whole-half filtering within about one filter length of each half's ends; measured on the synthetic goldens (compute/test/golden/gen_fingerprint_features_golden.m) the correlation differs by \|dr\| 6.6e-3 (delta, 1-4 Hz), 4.1e-4 (alpha, 8-13 Hz), 1.6e-5 (gamma, 30-50 Hz)"] | aec |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 
@@ -75,14 +75,14 @@ neurophysiological activity enable individual differentiation. Nat Commun 12:571
 2_preprocessing_AEC_ortho.m, with Brainstorm's release of 2018-10-12. Every stored result carries this citation (producer_json.references).
 
 THE GRAPH (one run a band and a half: the recording is the band's band-passed run, the map the band's region map over the same half, the span the half):
-  chunks:  signal.linear_map   the recording through the region map (a linear map, pointwise: one real series a region; the map's offsets are constants, removed below)  ->  regions
-           signal.psd          step 17: Welch over the span, Brainstorm 2018's bst_psd: 2 s segments (round(2 fs), even) from the span's start, 50 % overlap, a symmetric Hamming window,
+  chunks:  operators.linear_map   the recording through the region map (a linear map, pointwise: one real series a region; the map's offsets are constants, removed below)  ->  regions
+           spectral.psd          step 17: Welch over the span, Brainstorm 2018's bst_psd: 2 s segments (round(2 fs), even) from the span's start, 50 % overlap, a symmetric Hamming window,
                                each segment's mean removed, |2 X / n|^2 at every bin (the release's power, no window correction), bad segments left out  ->  spectrum [regions x bins, 0.5 Hz]
-           signal.filter       step 19: the region signals band-passed AGAIN (the release's quirk: process_aec1n's process_bandpass 'Compute' of 2018-10-12, its default filter), the SPAN being the
+           spectral.filter       step 19: the region signals band-passed AGAIN (the release's quirk: process_aec1n's process_bandpass 'Compute' of 2018-10-12, its default filter), the SPAN being the
                                record: its ends padded with zeros, nothing outside it read; not with --single-bandpass (the paper's reading)  ->  banded
-           signal.hilbert      the analytic signal (a FIR Hilbert transformer whose length follows the band's lower edge), transform envelope: its modulus |z|  ->  envelope
-           stats.cov           the envelopes' covariance over the span (a statistic over the span's time partition, one block, its mean removed)  ->  covariance
-  after:   stats.correlation   Pearson's correlation of every pair of regions (no orthogonalisation: the paper and the code agree)  ->  aec [regions x regions]
+           spectral.hilbert      the analytic signal (a FIR Hilbert transformer whose length follows the band's lower edge), transform envelope: its modulus |z|  ->  envelope
+           statistics.cov           the envelopes' covariance over the span (a statistic over the span's time partition, one block, its mean removed)  ->  covariance
+  after:   statistics.correlation   Pearson's correlation of every pair of regions (no orthogonalisation: the paper and the code agree)  ->  aec [regions x regions]
 Stored: `<name>_spectrum` (power by welch, OF the recording; axes region x frequency, the frequency line of the segment length (the time line's fft operator row; an older `<recording>_freq` of the same grid is still found); its segments `<name>_spectrum_segments`) and `<name>_aec`
 (measure amplitude_envelope_correlation by pearson, OF the recording; axes region x region). `run fingerprint_features` assembles the bands' into a person's two features.
 

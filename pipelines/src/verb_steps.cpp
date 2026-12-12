@@ -9,22 +9,22 @@
 
 #include <Eigen/Dense>
 
-#include "nxr/select/cores.h"
-#include "nxr/signal/timefilterbank.h"
-#include "nxr/synthesis/lagfree.h"
-#include "nxr/stats/nulltest.h"
+#include "nxr/selection/cores.h"
+#include "nxr/spectral/line/timefilterbank.h"
+#include "nxr/statistics/lagfree.h"
+#include "nxr/statistics/nulltest.h"
 #include <limits>
 #include <map>
-#include "nxr/select/dyadic.h"
+#include "nxr/grid/dyadic.h"
 #include "nxr/pipelines/registry.h"
 #include "nxr/selection/resolved.h"
-#include "nxr/measurement/reduce.h"
+#include "nxr/selection/reduce.h"
 #include "nxr/pipelines/select_nodes.h"
 #include "nxr/pipelines/spatial_band.h"
-#include "nxr/select/scale_selection.h"
-#include "nxr/stats/summary.h"
+#include "nxr/grid/scale_selection.h"
+#include "nxr/statistics/summary.h"
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
 using nxr::io::Json;
 using nxr::io::text;
@@ -42,12 +42,12 @@ Eigen::VectorXd channel_mean_spectrum(const std::vector<double>& values, std::in
   }
   std::vector<double> x(static_cast<std::size_t>(nf * channels));                // [frequencies x channels]: the rows stay, the channels are the elements
   for (std::int64_t f = 0; f < nf; ++f) for (std::int64_t c = 0; c < channels; ++c) x[static_cast<std::size_t>(f * channels + c)] = values[static_cast<std::size_t>(c * nf + f)];
-  nxr::measurement::Request req;
+  nxr::selection::Request req;
   req.measures = {"mean"};
-  nxr::measurement::Ingredients acc(nf, 1, 1);
-  nxr::measurement::reduce(acc, x.data(), nf, channels, set, nullptr, req);
+  nxr::selection::Ingredients acc(nf, 1, 1);
+  nxr::selection::reduce(acc, x.data(), nf, channels, set, nullptr, req);
   Eigen::VectorXd out(nf);
-  for (std::int64_t f = 0; f < nf; ++f) out[f] = nxr::measurement::value(acc, f, 0, "mean");
+  for (std::int64_t f = 0; f < nf; ++f) out[f] = nxr::selection::value(acc, f, 0, "mean");
   return out;
 }
 
@@ -64,7 +64,7 @@ Value statistic_value() { Value v; v.cls = "statistic"; return v; }
 struct SpreadState { Value forward, kernel; Json p; };
 StepSpec pointspread_step() {
   StepSpec s;
-  s.name = "meeg.pointspread";
+  s.name = "instrument.pointspread";
   s.kind = "setup";
   s.inputs = {"forward", "kernel"};
   s.outputs = {"spread"};
@@ -73,7 +73,7 @@ StepSpec pointspread_step() {
   s.matches = "the spatial events' chain on a planted point source (nxr.detect spatial events); meeg resolution matrix K G";
   s.description = "the instrument's blur: a unit current at sampled vertices through the head model and the kernel, read by the spatial events' chain";
   s.traits = NodeTraits{};
-  s.traits = nxr::graph::node_traits(nxr::graph::TimeBehaviour::pointwise, nxr::graph::Precision::float64, nxr::graph::OutputPrecision::float64, "in double, once a run");
+  s.traits = nxr::expression::node_traits(nxr::expression::TimeBehaviour::pointwise, nxr::expression::Precision::float64, nxr::expression::OutputPrecision::float64, "in double, once a run");
   s.plan = [](const Values& ins, const Json& p, const PlanContext&) {
     if (!ins.count("forward") || !ins.count("kernel")) refuse("pointspread: forward and kernel are its inputs");
     if (!p["spatial_scales"].is_array() || p["spatial_scales"].empty() || !std::all_of(p["spatial_scales"].begin(), p["spatial_scales"].end(), [](const Json& e) { return e.is_string(); }))
@@ -124,8 +124,8 @@ StepSpec pointspread_step() {
       }
     std::sort(pairs.begin(), pairs.end());
     pairs.erase(std::unique(pairs.begin(), pairs.end()), pairs.end());
-    nxr::select::Mesh mesh; mesh.n = static_cast<int>(Vg); mesh.positions = dom.surface.vertices; mesh.faces = dom.surface.faces;
-    const std::vector<double> va = nxr::select::vertexAreas(mesh);
+    nxr::grid::Mesh mesh; mesh.n = static_cast<int>(Vg); mesh.positions = dom.surface.vertices; mesh.faces = dom.surface.faces;
+    const std::vector<double> va = nxr::grid::vertexAreas(mesh);
     const Eigen::VectorXd area = Eigen::Map<const Eigen::VectorXd>(va.data(), static_cast<Eigen::Index>(va.size()));
     const Eigen::MatrixXd pos = Eigen::Map<const Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>>(dom.surface.vertices.data(), Vg, 3);
     std::vector<int> sample = p.value("list", std::vector<int>());
@@ -193,7 +193,7 @@ StepSpec pointspread_step() {
         for (std::int64_t v = 0; v < Vg; ++v) { Pr(v, 0) = P(v * NL + ref, 0); if (Pr(v, 0) > Pr(peak, 0)) peak = v; }
         const double mx = Pr(peak, 0);
         if (!(mx > 0)) continue;
-        const nxr::select::Cores C = nxr::select::corePatches(Pr, pairs, area, pos, fraction * mx, 0);
+        const nxr::selection::Cores C = nxr::selection::corePatches(Pr, pairs, area, pos, fraction * mx, 0);
         std::int64_t pi = -1;
         for (std::int64_t i = 0; i < C.size(); ++i) if (pi < 0 || C.peak[static_cast<std::size_t>(i)] > C.peak[static_cast<std::size_t>(pi)]) pi = i;
         if (pi < 0) continue;
@@ -201,7 +201,7 @@ StepSpec pointspread_step() {
         Eigen::MatrixXd Pc(NL, 1);
         Eigen::VectorXd n2c(NL);
         for (std::int64_t li = 0; li < NL; ++li) { Pc(li, 0) = P(static_cast<std::int64_t>(cv) * NL + li, 0); n2c[li] = norm2(static_cast<std::int64_t>(cv) * NL + li); }
-        const nxr::select::scale_selection::LevelChoice ch = nxr::select::scale_selection::selectLevel(Pc, n2c, 1);
+        const nxr::grid::scale_selection::LevelChoice ch = nxr::grid::scale_selection::selectLevel(Pc, n2c, 1);
         std::int64_t src = -1;
         for (std::size_t k = 0; k < dom.support.size(); ++k) if (dom.support[k] == sample[static_cast<std::size_t>(si)]) { src = static_cast<std::int64_t>(k); break; }
         double* r = &out.data[static_cast<std::size_t>((si * 3 + o) * 6)];
@@ -239,23 +239,23 @@ StepSpec pointspread_step() {
 struct PairsState { Value recording, bursts, psd; Json p; };
 StepSpec lagfree_pairs_step() {
   StepSpec s;
-  s.name = "synthesis.lagfree_pairs";
+  s.name = "statistics.lagfree_pairs";
   s.kind = "setup";
   s.inputs = {"recording", "bursts", "psd"};
   s.outputs = {"per_burst", "run"};
   s.parameters = Json{{"windows", nullptr}, {"band", nullptr}, {"shape", nullptr}, {"half_width", nullptr}, {"draws", 1000}, {"seed", 0}};
-  s.matches = "Rheome +rheome/+cores pairnull, pairshare, pairdof, bh, tilepq; compute nxr::synthesis::lagfreeSecondMomentDraw, laggedShare, effectiveBandwidth; nxr::stats::fixedDrawPs, benjaminiHochbergQ, compareMeanOverMembers";
+  s.matches = "Rheome +rheome/+cores pairnull, pairshare, pairdof, bh, tilepq; compute nxr::statistics::lagfreeSecondMomentDraw, laggedShare, effectiveBandwidth; nxr::statistics::fixedDrawPs, benjaminiHochbergQ, compareMeanOverMembers";
   s.description = "per burst, the lagged share of its sensors' second moment against lag-free Wishart draws of its own zero-lag second moment and degrees of freedom; and the run's mean share against the draws'";
-  s.traits = nxr::graph::node_traits(nxr::graph::TimeBehaviour::pointwise, nxr::graph::Precision::float64, nxr::graph::OutputPrecision::float64, "in double from stored windows");
+  s.traits = nxr::expression::node_traits(nxr::expression::TimeBehaviour::pointwise, nxr::expression::Precision::float64, nxr::expression::OutputPrecision::float64, "in double from stored windows");
   s.plan = [](const Values& ins, const Json& p, const PlanContext&) {
-    for (const char* k : {"recording", "bursts", "psd"}) if (!ins.count(k)) refuse(std::string("synthesis.lagfree_pairs: ") + k + " is not given");
-    if (!p["windows"].is_string()) refuse("synthesis.lagfree_pairs: windows names the analytic cross-spectrum series of the band (<name>_<band>_windows)");
-    if (!p["band"].is_array() || p["band"].size() != 2 || !(p["band"][0].get<double>() >= 0 && p["band"][0].get<double>() < p["band"][1].get<double>())) refuse("synthesis.lagfree_pairs: band is [lo, hi] Hz, lo < hi");
-    if (p.value("draws", 1000) < 20) refuse("synthesis.lagfree_pairs: draws is at least 20");
-    if (!p.contains("shape") || !p["shape"].is_string()) refuse("synthesis.lagfree_pairs: shape has no default: name it (morlet | meyer)");
+    for (const char* k : {"recording", "bursts", "psd"}) if (!ins.count(k)) refuse(std::string("statistics.lagfree_pairs: ") + k + " is not given");
+    if (!p["windows"].is_string()) refuse("statistics.lagfree_pairs: windows names the analytic cross-spectrum series of the band (<name>_<band>_windows)");
+    if (!p["band"].is_array() || p["band"].size() != 2 || !(p["band"][0].get<double>() >= 0 && p["band"][0].get<double>() < p["band"][1].get<double>())) refuse("statistics.lagfree_pairs: band is [lo, hi] Hz, lo < hi");
+    if (p.value("draws", 1000) < 20) refuse("statistics.lagfree_pairs: draws is at least 20");
+    if (!p.contains("shape") || !p["shape"].is_string()) refuse("statistics.lagfree_pairs: shape has no default: name it (morlet | meyer)");
     const std::string sh = p["shape"].get<std::string>();
-    if (sh != "morlet" && sh != "meyer") refuse("synthesis.lagfree_pairs: shape is morlet or meyer");
-    if (sh == "meyer" && !(p.contains("half_width") && p["half_width"].is_number())) refuse("synthesis.lagfree_pairs: a meyer band states half_width (octaves)");
+    if (sh != "morlet" && sh != "meyer") refuse("statistics.lagfree_pairs: shape is morlet or meyer");
+    if (sh == "meyer" && !(p.contains("half_width") && p["half_width"].is_number())) refuse("statistics.lagfree_pairs: a meyer band states half_width (octaves)");
     Value pb;                                                              // per burst: a measurement of the recording over the bursts' members
     pb.cls = "measurement";
     pb.manifolds = ins.at("bursts").manifolds;
@@ -269,29 +269,29 @@ StepSpec lagfree_pairs_step() {
     const Bound& b = ctx.bound;
     const std::string windows = p["windows"].get<std::string>();
     const CrossSpectrumWindows win = b.cross_spectrum_windows(windows);
-    if (win.level < 0 || win.sum.empty()) refuse("synthesis.lagfree_pairs: " + windows + " is not an analytic cross-spectrum series on time tiles");
+    if (win.level < 0 || win.sum.empty()) refuse("statistics.lagfree_pairs: " + windows + " is not an analytic cross-spectrum series on time tiles");
     std::vector<std::pair<double, double>> spans = b.spans(text(*st.bursts.row, "id"));
-    if (spans.empty()) refuse("synthesis.lagfree_pairs: the bursts hold no burst");
-    if (!st.recording.time || nxr::io::opt_text(*st.bursts.row, "manifold_id") != st.recording.time) refuse("synthesis.lagfree_pairs: the bursts are on another time line than the recording's");
+    if (spans.empty()) refuse("statistics.lagfree_pairs: the bursts hold no burst");
+    if (!st.recording.time || nxr::io::opt_text(*st.bursts.row, "manifold_id") != st.recording.time) refuse("statistics.lagfree_pairs: the bursts are on another time line than the recording's");
     const double rate = st.recording.rate, dt = 1.0 / rate, t0 = st.recording.origin;
     const double width = static_cast<double>(std::int64_t(1) << win.level) * dt, eps = 0.5 * dt;
     const nxr::io::StoredStatistic P = b.statistic(text(*st.psd.row, "name"));
-    if (P.shape.size() != 2) refuse("synthesis.lagfree_pairs: the PSD is not [channels x frequencies]");
+    if (P.shape.size() != 2) refuse("statistics.lagfree_pairs: the PSD is not [channels x frequencies]");
     const double df = P.producer.value("frequency_resolution_hz", 0.0);
-    if (!(df > 0)) refuse("synthesis.lagfree_pairs: the PSD records no frequency resolution");
+    if (!(df > 0)) refuse("statistics.lagfree_pairs: the PSD records no frequency resolution");
     const std::int64_t nf = P.shape[1];
     const std::vector<double> band = p["band"].get<std::vector<double>>();
-    nxr::signal::timefilterbank::BandShape bandShape;                    // the band's analytic gain: the one band-gain function (timefilterbank::bandGain)
+    nxr::spectral::timefilterbank::BandShape bandShape;                    // the band's analytic gain: the one band-gain function (timefilterbank::bandGain)
     bandShape.family = p.at("shape").get<std::string>();
     bandShape.lo = band[0];
     bandShape.hi = band[1];
     if (p.contains("half_width") && p["half_width"].is_number()) bandShape.halfWidth = p["half_width"].get<double>();
-    const std::function<double(double)> bandGainOf = nxr::signal::timefilterbank::bandGain(bandShape);
+    const std::function<double(double)> bandGainOf = nxr::spectral::timefilterbank::bandGain(bandShape);
     Eigen::VectorXd freq(nf), gain(nf);
     for (std::int64_t k = 0; k < nf; ++k) freq[k] = static_cast<double>(k) * df;
     for (std::int64_t k = 0; k < nf; ++k) gain[k] = bandGainOf(freq[k]);
     double Beff = 0;
-    try { Beff = nxr::synthesis::effectiveBandwidth(freq, channel_mean_spectrum(P.values, P.shape[0], nf, win.channels), gain); } catch (const std::invalid_argument& e) { refuse(std::string("synthesis.lagfree_pairs: ") + e.what()); }
+    try { Beff = nxr::statistics::effectiveBandwidth(freq, channel_mean_spectrum(P.values, P.shape[0], nf, win.channels), gain); } catch (const std::invalid_argument& e) { refuse(std::string("statistics.lagfree_pairs: ") + e.what()); }
     // each burst's second moment: the windows wholly inside it summed (a selection of the windows by the burst's span: the windows are read, never recomputed)
     std::map<std::int64_t, std::size_t> at;
     for (std::size_t w = 0; w < win.index.size(); ++w) at[win.index[w]] = w;
@@ -311,28 +311,28 @@ StepSpec lagfree_pairs_step() {
       dof[static_cast<std::size_t>(k)] = static_cast<double>(k1 - k0 + 1) * width * Beff;
       ++used;
     }
-    if (used == 0) refuse("synthesis.lagfree_pairs: no burst is whole in the stored windows (tile-aligned bursts inside the windows' span)");
+    if (used == 0) refuse("statistics.lagfree_pairs: no burst is whole in the stored windows (tile-aligned bursts inside the windows' span)");
     const int draws = p.value("draws", 1000);
     const std::uint64_t seed = p.value("seed", std::uint64_t(0));
     const double nan = std::numeric_limits<double>::quiet_NaN();
     // THE DRAWS: draw j of burst k is seed + 7919 k, index j (a draw line per burst); the data's share and the draws' as arrays, then the comparison (nxr::stats)
     Eigen::VectorXd share(B);
-    for (std::int64_t k = 0; k < B; ++k) share[k] = Q[static_cast<std::size_t>(k)].size() ? nxr::synthesis::laggedShare(Q[static_cast<std::size_t>(k)]) : nan;
+    for (std::int64_t k = 0; k < B; ++k) share[k] = Q[static_cast<std::size_t>(k)].size() ? nxr::statistics::laggedShare(Q[static_cast<std::size_t>(k)]) : nan;
     Eigen::MatrixXd null_shares = Eigen::MatrixXd::Constant(draws, B, nan);                    // MEMORY: draws x bursts doubles
     for (std::int64_t k = 0; k < B; ++k) {
       if (!std::isfinite(share[k])) continue;
       const Eigen::MatrixXd R = Q[static_cast<std::size_t>(k)].real();
       for (int j = 0; j < draws; ++j)
-        null_shares(j, k) = nxr::synthesis::laggedShare(nxr::synthesis::lagfreeSecondMomentDraw(R, dof[static_cast<std::size_t>(k)], seed + static_cast<std::uint64_t>(k) * 7919u, static_cast<std::uint64_t>(j)));
+        null_shares(j, k) = nxr::statistics::laggedShare(nxr::statistics::lagfreeSecondMomentDraw(R, dof[static_cast<std::size_t>(k)], seed + static_cast<std::uint64_t>(k) * 7919u, static_cast<std::uint64_t>(j)));
     }
-    nxr::stats::Tally tally = nxr::stats::emptyTally(B);
-    for (int j = 0; j < draws; ++j) tally = nxr::stats::tallyDraw(tally, share, null_shares.row(j).transpose());
-    const Eigen::VectorXd pv = nxr::stats::fixedDrawPs(share, tally.upper, draws), q = nxr::stats::benjaminiHochbergQ(pv), nullmean = nxr::stats::nullMean(tally);
-    const nxr::stats::MeanComparison run = nxr::stats::compareMeanOverMembers(share, null_shares);
+    nxr::statistics::Tally tally = nxr::statistics::emptyTally(B);
+    for (int j = 0; j < draws; ++j) tally = nxr::statistics::tallyDraw(tally, share, null_shares.row(j).transpose());
+    const Eigen::VectorXd pv = nxr::statistics::fixedDrawPs(share, tally.upper, draws), q = nxr::statistics::benjaminiHochbergQ(pv), nullmean = nxr::statistics::nullMean(tally);
+    const nxr::statistics::MeanComparison run = nxr::statistics::compareMeanOverMembers(share, null_shares);
     const Json warnings = Json::array({"the surrogate is a zero-lag Gaussian process with the burst's own covariance and `dof` independent samples: a burst beyond it has lags beyond sampling noise, not a wave",
                                        "dof = the burst's duration x the band's effective bandwidth (the PSD's, through the analytic gain): a spectrum with structure inside the band changes it",
                                        "the lagged share is a SENSOR-level quantity (the share of the second moment in quadrature between the sensors)"});
-    const Json opts = Json{{"generator", "synthesis.lagfree_pairs"}, {"draws", draws}, {"seed", seed}, {"seeds", "burst k: seed + 7919 k, draws 0 .. draws - 1"}, {"band", band}, {"shape", bandShape.family}, {"half_width", bandShape.halfWidth ? Json(*bandShape.halfWidth) : Json()}, {"effective_bandwidth_hz", Beff}, {"windows", windows}, {"window_level", win.level},
+    const Json opts = Json{{"generator", "statistics.lagfree_pairs"}, {"draws", draws}, {"seed", seed}, {"seeds", "burst k: seed + 7919 k, draws 0 .. draws - 1"}, {"band", band}, {"shape", bandShape.family}, {"half_width", bandShape.halfWidth ? Json(*bandShape.halfWidth) : Json()}, {"effective_bandwidth_hz", Beff}, {"windows", windows}, {"window_level", win.level},
                            {"selection", text(*st.bursts.row, "name")}, {"selection_id", text(*st.bursts.row, "id")}};
     Json names = Json::array();
     for (std::int64_t k = 0; k < B; ++k) names.push_back(Json{{"name", "burst" + std::to_string(k)}, {"start", spans[static_cast<std::size_t>(k)].first}, {"stop", spans[static_cast<std::size_t>(k)].second}});
@@ -366,4 +366,4 @@ void append_verb_steps(std::vector<StepSpec>& r) {
   r.push_back(lagfree_pairs_step());
 }
 
-}  // namespace nxr::pipelines::graph
+}  // namespace nxr::pipelines::expression

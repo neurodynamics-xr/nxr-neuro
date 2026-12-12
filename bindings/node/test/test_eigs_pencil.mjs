@@ -19,10 +19,10 @@ const faces = new Int32Array([0,11,5, 0,5,1, 0,1,7, 0,7,10, 0,10,11, 1,5,9, 5,11
 const surface = nxr['geometry.surfaceArrays'](verts, faces)
 
 // ── Parity: operators.eigen(cotanCOO, massCOO) == operators.eigenOperator({operator:'laplacian'}) ──
-const K = nxr['operators.assembleManifoldOperators'](surface).cotanLaplacian
-const M = nxr['operators.assembleManifoldOperators'](surface, 'galerkin').mass
-const named = await nxr['operators.eigenOperator'](surface, { operator: 'laplacian', subtype: 'cotan', mass: 'galerkin', k: 6, normalize: true })
-const pencil = await nxr['operators.eigen'](K, M, { k: 6, normalize: true })
+const K = nxr['geometry.assembleManifoldOperators'](surface).cotanLaplacian
+const M = nxr['geometry.assembleManifoldOperators'](surface, 'galerkin').mass
+const named = await nxr['geometry.eigenOperator'](surface, { operator: 'laplacian', subtype: 'cotan', mass: 'galerkin', k: 6, normalize: true })
+const pencil = await nxr['geometry.eigen'](K, M, { k: 6, normalize: true })
 
 check(pencil.eigenvalues.length === 6, 'operators.eigen returns k=6 eigenvalues')
 check(pencil.eigenvectors.length === 12 * 6, 'eigenvectors are [nV·k] = 12·6')
@@ -36,14 +36,14 @@ check(pencil.eigenvalues[5] >= pencil.eigenvalues[0], 'eigenvalues ascending')
 // A = diag(0, 1, 2, 3) (singular smallest mode); B = I. Smallest λ = 0,1,2.
 const A4 = { row: Int32Array.of(0,1,2,3), col: Int32Array.of(0,1,2,3), data: Float64Array.of(0,1,2,3), rows: 4, cols: 4 }
 const I4 = { row: Int32Array.of(0,1,2,3), col: Int32Array.of(0,1,2,3), data: Float64Array.of(1,1,1,1), rows: 4, cols: 4 }
-const lad = await nxr['operators.eigen'](A4, I4, { k: 3, normalize: true })
+const lad = await nxr['geometry.eigen'](A4, I4, { k: 3, normalize: true })
 check(approx(lad.eigenvalues[0], 0, 1e-6), `ladder: λ0 ≈ 0 (got ${lad.eigenvalues[0].toExponential(2)})`)
 check(approx(lad.eigenvalues[1], 1, 1e-6), `ladder: λ1 ≈ 1 (got ${lad.eigenvalues[1]})`)
 check(approx(lad.eigenvalues[2], 2, 1e-6), `ladder: λ2 ≈ 2 (got ${lad.eigenvalues[2]})`)
 
 // ── Validation: non-square / mismatched sizes reject ──
 let rejected = false
-try { await nxr['operators.eigen'](A4, { ...I4, rows: 5, cols: 5 }, { k: 2 }) } catch (e) { rejected = true }
+try { await nxr['geometry.eigen'](A4, { ...I4, rows: 5, cols: 5 }, { k: 2 }) } catch (e) { rejected = true }
 check(rejected, 'mismatched A/B sizes reject')
 
 console.log(failures === 0 ? '\nPASS' : `\nFAIL (${failures})`)

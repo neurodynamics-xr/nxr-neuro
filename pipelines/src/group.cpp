@@ -1,5 +1,5 @@
 // nxr-pipelines — what the GROUP TREE of a subject is carried from (group_template.h): the default subject's primary cortex, its registered sphere and its group grid, read for the runner's
-// Bound::group_template (the node `select.dyadic_surface`, rule transfer). The group reduce is the definition `roll_up` (scope group).
+// Bound::group_template (the node `grid.dyadic_surface`, rule transfer). The group reduce is the definition `roll_up` (scope group).
 #include "nxr/pipelines/group_template.h"
 
 #include <algorithm>
@@ -37,7 +37,7 @@ std::optional<SurfaceInput> sphere_of(SubjectWriter& sub, const std::string& sur
 }
 }  // namespace
 
-// the default subject's group tree as the subject `sub` is carried onto it (the node `select.dyadic_surface` rule transfer reads it through the runner: Bound::group_template)
+// the default subject's group tree as the subject `sub` is carried onto it (the node `grid.dyadic_surface` rule transfer reads it through the runner: Bound::group_template)
 std::string group_template_surface(const Json& grid_params, const std::string& surface_name) {
   const std::string named = grid_params.is_object() && grid_params.contains("template_surface") && grid_params["template_surface"].is_string() ? grid_params["template_surface"].get<std::string>() : std::string();
   return named.empty() ? surface_name : named;

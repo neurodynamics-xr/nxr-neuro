@@ -7,9 +7,9 @@
 
 #include "golden_io.h"
 #include "mesh_helpers.h"
-#include "nxr/signal/opticalflow.h"
+#include "nxr/optimisation/opticalflow.h"
 
-using namespace nxr::signal;
+using namespace nxr::spectral; using namespace nxr::optimisation;
 using Eigen::MatrixXd;
 using Eigen::VectorXd;
 
@@ -21,7 +21,7 @@ int main() {
     const MatrixXd Vg = g.mat("positions"), Fg = g.mat("faces"), N = g.mat("normals"), A = g.mat("A"), e1 = g.mat("e1"), e2 = g.mat("e2"), v1 = g.mat("v1"), v2 = g.mat("v2"),
                    dv = g.mat("div"), cu = g.mat("curl"), sp = g.mat("speed"), J = g.mat("J"), an = g.mat("act_analytic"), nm = g.mat("act_norm");
     const RowMat3 pos = Vg;
-    const nxr::operators::FaceMat faces = Fg.cast<std::int32_t>();
+    const nxr::spectral::FaceMat faces = Fg.cast<std::int32_t>();
     const RowMat3 nrm = N;
     {
         const TangentBasis tb = rheomeTangentBasis(nrm);
@@ -41,7 +41,7 @@ int main() {
     std::vector<double> Vv; std::vector<int32_t> Ff;
     icosphere(3, Vv, Ff);
     RowMat3 P = Eigen::Map<RowMat3>(Vv.data(), Vv.size() / 3, 3);
-    nxr::operators::FaceMat Fm = Eigen::Map<nxr::operators::FaceMat>(Ff.data(), Ff.size() / 3, 3);
+    nxr::spectral::FaceMat Fm = Eigen::Map<nxr::spectral::FaceMat>(Ff.data(), Ff.size() / 3, 3);
     const double theta = 0.06;
     MatrixXd bump(P.rows(), 3);
     const Eigen::Vector3d c0 = Eigen::Vector3d(1, 0.3, 0.5).normalized();
@@ -64,12 +64,12 @@ int main() {
 
     // (3) the Hodge–Dirac reading, on the glued icosphere of the hodge-weights golden
     Golden h(std::string(NXR_TEST_GOLDEN_DIR) + "/hodge_weights_golden.txt");
-    nxr::operators::Basis b;
+    nxr::spectral::Basis b;
     const MatrixXd V2 = h.mat("positions"), F2 = h.mat("faces"), P2 = h.mat("P"), mu = h.mat("mu"), kind = h.mat("kind"), mass = h.mat("mass"), keep = h.mat("keep");
     b.P = P2; b.positions = V2; b.faces = F2.cast<std::int32_t>(); b.mu = mu.row(0).transpose(); b.mass = mass.row(0).transpose();
     for (int i = 0; i < kind.cols(); ++i) b.kind.push_back(static_cast<int>(kind(0, i)));
     for (int i = 0; i < keep.cols(); ++i) b.keep.push_back(static_cast<std::int64_t>(keep(0, i)));
-    const nxr::operators::FaceOperators ops(b.positions, b.faces);
+    const nxr::spectral::FaceOperators ops(b.positions, b.faces);
     const int K = static_cast<int>(P2.rows()), V = static_cast<int>(P2.cols());
     int ex = -1, co = -1, exs = 0, cos_ = 0;
     for (int k = 0; k < K; ++k) {
@@ -99,11 +99,11 @@ int main() {
     {
         OpticalflowScalar st(P, Fm, rheomeVertexNormals(P, Fm), 0.01, bump.cwiseAbs().maxCoeff());
         const FlowReader fr(P, Fm);
-        const nxr::operators::WeightsReader wr(b);
+        const nxr::spectral::WeightsReader wr(b);
         const FlowReadout full = flowReadout(v, P, Fm);
         double e1 = 0, e2 = 0, e3 = 0;
         const MatrixXd rnd = MatrixXd::Random(3 * V, 3);
-        const MatrixXd all = nxr::operators::hodgeWeights(b, rnd);
+        const MatrixXd all = nxr::spectral::hodgeWeights(b, rnd);
         for (int t = 0; t < 2; ++t) {
             const VectorXd vt = st.step(bump.col(t), bump.col(t + 1));
             e1 = std::max(e1, (vt - v.col(t)).cwiseAbs().maxCoeff());

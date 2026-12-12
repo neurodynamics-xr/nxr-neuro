@@ -50,11 +50,11 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`signal.projector`](../nodes.md) | channels=recording_channels |  | projector |
-| before | [`signal.mode_analysis`](../nodes.md) | package=package, channel_map=channel_map | modes=exact_and_constant, normalisation=unit_mass | operator |
-| after | [`signal.apply_to_spectra`](../nodes.md) | spectra=channel_spectra, operator=operator, projector=projector |  | spectra |
-| after | [`signal.spectral_flow`](../nodes.md) | spectra=spectra, package=package, scale=bands | frequency_weighting=every_bin | whole_vertices, whole_edges, whole_modes, pair_vertices, pair_edges, pair_modes |
-| after | [`signal.spectral_flow`](../nodes.md) | spectra=spectra, package=package, frequency=groups, scale=bands | frequency_weighting=kernels, frequency_normalisation=none | group_vertices, group_edges, group_modes, group_pair_vertices, group_pair_edges, group_pair_modes |
+| before | [`operators.projector`](../nodes.md) | channels=recording_channels |  | projector |
+| before | [`spectral.mode_analysis`](../nodes.md) | package=package, channel_map=channel_map | modes=exact_and_constant, normalisation=unit_mass | operator |
+| after | [`spectral.apply_to_spectra`](../nodes.md) | spectra=channel_spectra, operator=operator, projector=projector |  | spectra |
+| after | [`spectral.spectral_flow`](../nodes.md) | spectra=spectra, package=package, scale=bands | frequency_weighting=every_bin | whole_vertices, whole_edges, whole_modes, pair_vertices, pair_edges, pair_modes |
+| after | [`spectral.spectral_flow`](../nodes.md) | spectra=spectra, package=package, frequency=groups, scale=bands | frequency_weighting=kernels, frequency_normalisation=none | group_vertices, group_edges, group_modes, group_pair_vertices, group_pair_edges, group_pair_modes |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 
@@ -81,12 +81,12 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 ```text
 THE WHOLE-RECORDING SENSOR-SPACE FLOW, NO WAVELETS (spec docs/specs/2026-11-24-sensor-flow.md, "A second pipeline from the same nodes"): the flow of the field on the sensor surface per
 THE CHUNK FFT IS STORED ONCE (the pipeline `rfft`, on the recording's channels, `{recording}_rfft`): this run reads it, made first over the run's span when it is not
-stored for it (`made_by ... span: recording`: the recording's stored chunk FFT, full resolution, made once; this run reads its region: its chunks and the bins of frequency_span), and signal.apply_to_spectra reads it in the serving operator's rows bin
+stored for it (`made_by ... span: recording`: the recording's stored chunk FFT, full resolution, made once; this run reads its region: its chunks and the bins of frequency_span), and spectral.apply_to_spectra reads it in the serving operator's rows bin
 by bin (equal to the operator before the transform). The recording is read for its shape only. The chunk spectra below are made from it, never by transforming again.
 frequency bin of the whole recording (the net quadrature), from the same serving and readout nodes as `sensor_flow`.
 
-THE GRAPH. before: --[signal.mode_analysis, exact_and_constant, unit_mass]--> the serving operator. chunks: --[signal.linear_map]--> --[signal.rfft, with its overlap]--> --[signal.chunk_spectra]--> the cross-spectrum
-in its factored form. after: --[signal.spectral_flow, frequency_weighting every_bin]--> per bin (C_k = the sum over the chunks of each chunk's spectrum times its conjugate) the whole field's
+THE GRAPH. before: --[spectral.mode_analysis, exact_and_constant, unit_mass]--> the serving operator. chunks: --[operators.linear_map]--> --[spectral.rfft, with its overlap]--> --[spectral.chunk_spectra]--> the cross-spectrum
+in its factored form. after: --[spectral.spectral_flow, frequency_weighting every_bin]--> per bin (C_k = the sum over the chunks of each chunk's spectrum times its conjugate) the whole field's
 power, phase current per edge and per vertex, Hodge-Dirac flow coefficients, potential and stream; with --bands, every band pair's too. No atoms, no time cells.
 Bins grouped: name a SHARP kernel set (select_kernels --profile box --chart linear) as --groups and set --frequency_weighting kernels;
 each group is then the sum over its bins, weight 1 (no normalisation).

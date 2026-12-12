@@ -1,8 +1,8 @@
 // The bispectrum and flow-across-frequencies nodes (pipelines/src/bispectrum_steps.cpp) through the graph's dispatch point, on a synthetic sphere whose Hodge-Dirac modes are solved
-// here (never a real dataset). Each recording is served by signal.linear_map and signal.rfft (with its overlap) and gathered by signal.chunk_spectra, as the sensor flow pipeline does:
-//   signal.bispectrum on a rising sawtooth at 8 Hz whose amplitude varies smoothly over the sphere: the harmonics triple of the 8 Hz atom has a biphase near +90 degrees (slow
+// here (never a real dataset). Each recording is served by operators.linear_map and spectral.rfft (with its overlap) and gathered by spectral.chunk_spectra, as the sensor flow pipeline does:
+//   spectral.bispectrum on a rising sawtooth at 8 Hz whose amplitude varies smoothly over the sphere: the harmonics triple of the 8 Hz atom has a biphase near +90 degrees (slow
 //     rise, fast decay) on the constant coordinate and at every vertex of the surface; the triples listed are the readings asked; with two bands, one member per triple and band;
-//   signal.flow_across_frequencies on waves travelling at 8 and 16 Hz: with the same wavelength their flows agree (edge cosine near 1) and the speed slope is near 1; with the same
+//   spectral.flow_across_frequencies on waves travelling at 8 and 16 Hz: with the same wavelength their flows agree (edge cosine near 1) and the speed slope is near 1; with the same
 //     speed the slope is near 0; refusals with their reasons.
 #include <algorithm>
 #include <cmath>
@@ -14,18 +14,18 @@
 #include "check.h"
 #include "mesh_helpers.h"
 #include "nxr/geometry/surface_arrays.h"
-#include "nxr/graph/dispatch.h"
-#include "nxr/graph/node.h"
-#include "nxr/operators/dirac.h"
-#include "nxr/operators/eigen.h"
+#include "nxr/expression/dispatch.h"
+#include "nxr/expression/node.h"
+#include "nxr/geometry/dirac.h"
+#include "nxr/geometry/eigen.h"
 #include "nxr/pipelines/bispectrum_steps.h"
 #include "nxr/pipelines/sensor_flow_steps.h"
 #include "nxr/pipelines/spectral_steps.h"
 #include "nxr/pipelines/welch_steps.h"
-#include "nxr/signal/intrinsic_forms.h"
-#include "nxr/signal/mode_spectrum.h"
+#include "nxr/spectral/surface/intrinsic_forms.h"
+#include "nxr/spectral/surface/mode_spectrum.h"
 
-namespace ng = nxr::graph;
+namespace ng = nxr::expression;
 using ng::Json;
 
 namespace {
@@ -51,22 +51,22 @@ double median(std::vector<double> v) { std::sort(v.begin(), v.end()); return v[v
 }  // namespace
 
 int main() {
-  nxr::pipelines::graph::register_sensor_flow_nodes();
-  nxr::pipelines::graph::register_spectral_nodes();
-  nxr::pipelines::graph::register_welch_nodes();
-  nxr::pipelines::graph::register_bispectrum_nodes();
-  for (const char* name : {"signal.bispectrum", "signal.flow_across_frequencies"}) CHECK(ng::registry().at(name).traits.declared());
+  nxr::pipelines::expression::register_sensor_flow_nodes();
+  nxr::pipelines::expression::register_spectral_nodes();
+  nxr::pipelines::expression::register_welch_nodes();
+  nxr::pipelines::expression::register_bispectrum_nodes();
+  for (const char* name : {"spectral.bispectrum", "spectral.flow_across_frequencies"}) CHECK(ng::registry().at(name).traits.declared());
 
   // ── the sphere, its modes, as a package is handed over ──
   std::vector<double> V; std::vector<int32_t> F;
   icosphere(2, V, F, 1.0);
   const int nV = static_cast<int>(V.size() / 3), nF = static_cast<int>(F.size() / 3);
   const auto surface = nxr::geometry::surfaceArrays(V.data(), nV, F.data(), nF);
-  const auto h = nxr::operators::hodgedirac::assemble(surface);
-  nxr::operators::HodgeSolveOptions so; so.limit = 40;
-  const auto r = nxr::operators::hodgeDiracModes(h, 80, false, so);
-  const nxr::signal::Modes md = nxr::signal::modesOf(r, h.nV, h.nE, h.nF);
-  const nxr::signal::IntrinsicComplex cx = nxr::signal::intrinsicComplex(surface);
+  const auto h = nxr::geometry::hodgedirac::assemble(surface);
+  nxr::geometry::HodgeSolveOptions so; so.limit = 40;
+  const auto r = nxr::geometry::hodgeDiracModes(h, 80, false, so);
+  const nxr::spectral::Modes md = nxr::spectral::modesOf(r, h.nV, h.nE, h.nF);
+  const nxr::spectral::IntrinsicComplex cx = nxr::spectral::intrinsicComplex(surface);
   const int K = static_cast<int>(md.mu.size());
   ng::Array H;
   H.rows = K; H.cols = nV;
@@ -94,9 +94,9 @@ int main() {
   const ng::Arrays analysisInputs{{"package", H}, {"channel_map", map}};           // a call holds its inputs by reference: named, never temporaries
   const Json analysisParameters{{"modes", "exact_and_constant"}, {"normalisation", "unit_mass"}};
   ng::NodeCall aprep = ng::NodeCall::prepare(ptypes, analysisInputs, analysisParameters, shared);
-  ng::dispatch(ng::registry().at("signal.mode_analysis"), aprep);
+  ng::dispatch(ng::registry().at("spectral.mode_analysis"), aprep);
   ng::NodeCall arun = ng::NodeCall::run(aprep.made, none);
-  ng::dispatch(ng::registry().at("signal.mode_analysis"), arun);
+  ng::dispatch(ng::registry().at("spectral.mode_analysis"), arun);
   const ng::Array O = arun.made_arrays.at("operator");
   const double fs = 128.0;
   const std::int64_t chunk = 256, overlap = 128, transform = 512, chunks = 8, total = chunks * chunk;
@@ -104,12 +104,12 @@ int main() {
   auto serve = [&](const std::function<double(int, double)>& make) {
     ng::Types stypes, gtypes;
     ng::PortType xt; xt.sfreq = fs; xt.axis = ng::Axis::samples; stypes["x"] = xt; stypes["operator"] = pk;
-    ng::PortType st; st.sfreq = fs; for (const auto& [k, v] : sp.items()) st.facts[k] = v; gtypes["spectrum"] = st;   // the spectrum carries how it was made (signal.rfft's plan)
+    ng::PortType st; st.sfreq = fs; for (const auto& [k, v] : sp.items()) st.facts[k] = v; gtypes["spectrum"] = st;   // the spectrum carries how it was made (spectral.rfft's plan)
     gtypes["operator"] = pk;
-    const ng::NodeSpec& s = ng::registry().at("signal.linear_map");
-    const ng::NodeSpec& t = ng::registry().at("signal.rfft");
+    const ng::NodeSpec& s = ng::registry().at("operators.linear_map");
+    const ng::NodeSpec& t = ng::registry().at("spectral.rfft");
     ng::Types ttypes; ttypes["x"] = xt;
-    const ng::NodeSpec& g = ng::registry().at("signal.chunk_spectra");
+    const ng::NodeSpec& g = ng::registry().at("spectral.chunk_spectra");
     const ng::Arrays operatorInput{{"operator", O}};
     ng::NodeCall sprep = ng::NodeCall::prepare(stypes, operatorInput, Json::object(), shared);
     ng::dispatch(s, sprep);
@@ -150,7 +150,7 @@ int main() {
   const ng::Array saw = serve([&](int v, double t) { return (1.0 + 0.5 * V[3 * v + 2]) * (2.0 * frac(8.0 * t) - 1.0) + noise(); });
   const Json bp = Json{{"readings", Json::array({"phase_amplitude_coupling", "harmonics"})}, {"normalisation", "threenorm"}, {"space", "coordinates"},
                        {"frequency_normalisation", "sum_of_squared_gains"}, {"support_floor", 1e-3}};
-  const ng::Arrays coords = run_array(ng::registry().at("signal.bispectrum"), ng::Arrays{{"spectra", saw}, {"frequency", kernel_set(atoms_at({4.0, 8.0, 16.0}))}}, bp);
+  const ng::Arrays coords = run_array(ng::registry().at("spectral.bispectrum"), ng::Arrays{{"spectra", saw}, {"frequency", kernel_set(atoms_at({4.0, 8.0, 16.0}))}}, bp);
   const ng::Array& bc = coords.at("bispectrum");
   const Json triples = bc.meta.at("describe").at("attributes").at("triples");
   CHECK(triples.size() == 3 + 3);                                       // three coupling pairs (4-8, 4-16, 8-16), three harmonics
@@ -165,7 +165,7 @@ int main() {
   const double constant = biphase(bc, 0, harmonic8, 6);                  // row 0: the constant coordinate
   std::printf("  sawtooth, 8 Hz harmonics, constant coordinate: biphase %.1f degrees\n", constant);
   CHECK(std::abs(constant - 90.0) < 10.0);
-  const ng::Arrays onSurface = run_array(ng::registry().at("signal.bispectrum"), ng::Arrays{{"spectra", saw}, {"frequency", kernel_set(atoms_at({4.0, 8.0, 16.0}))}, {"package", H}},
+  const ng::Arrays onSurface = run_array(ng::registry().at("spectral.bispectrum"), ng::Arrays{{"spectra", saw}, {"frequency", kernel_set(atoms_at({4.0, 8.0, 16.0}))}, {"package", H}},
                                          Json{{"readings", Json::array({"harmonics"})}, {"normalisation", "kim_powers"}, {"space", "surface"}, {"frequency_normalisation", "none"}});
   const ng::Array& bs = onSurface.at("bispectrum");
   CHECK(bs.rows == nV * 3 && bs.cols == 4);
@@ -175,7 +175,7 @@ int main() {
   CHECK(*std::max_element(off.begin(), off.end()) < 10.0);
   Json bands = Json::array();
   for (const double c : {1.0, 4.0}) bands.push_back(Json{{"start", c}, {"stop", c}, {"family", "cos2_partition"}, {"chart", "log2"}, {"gain", 1.0}});
-  const ng::Arrays banded = run_array(ng::registry().at("signal.bispectrum"),
+  const ng::Arrays banded = run_array(ng::registry().at("spectral.bispectrum"),
                                       ng::Arrays{{"spectra", saw}, {"frequency", kernel_set(atoms_at({4.0, 8.0, 16.0}))}, {"package", H}, {"scale", kernel_set(bands)}},
                                       Json{{"readings", Json::array({"harmonics"})}, {"normalisation", "none"}, {"space", "surface"}, {"frequency_normalisation", "none"}});
   CHECK(banded.at("bispectrum").rows == nV * 3 * 2 && banded.at("bispectrum").cols == 2);
@@ -186,7 +186,7 @@ int main() {
     const ng::Array planted = serve([&](int v, double t) {
       const double low = std::cos(2 * M_PI * 6 * t);
       return V[3 * v + 2] * low + fine(v) * (1 + 0.8 * low) * std::cos(2 * M_PI * 30 * t) + noise(); });
-    const ng::Arrays triples3 = run_array(ng::registry().at("signal.bispectrum"),
+    const ng::Arrays triples3 = run_array(ng::registry().at("spectral.bispectrum"),
                                           ng::Arrays{{"spectra", planted}, {"frequency", kernel_set(atoms_at({6.0, 30.0}))}, {"package", H}, {"scale", kernel_set(bands)}},
                                           Json{{"readings", Json::array({"phase_amplitude_coupling"})}, {"normalisation", "threenorm"}, {"space", "band_triples"},
                                                {"frequency_normalisation", "none"}});
@@ -208,8 +208,8 @@ int main() {
   const ng::Array atoms = kernel_set(atoms_at({8.0, 16.0}));
   auto across = [&](double secondWavenumber) {
     const ng::Array spectra = serve([&](int v, double t) { const double z = V[3 * v + 2]; return std::cos(2 * M_PI * 8 * t - 2.0 * z) + std::cos(2 * M_PI * 16 * t - secondWavenumber * z) + noise(); });
-    const ng::Arrays flow = run_array(ng::registry().at("signal.spectral_flow"), ng::Arrays{{"spectra", spectra}, {"package", H}, {"frequency", atoms}}, fp);
-    return run_array(ng::registry().at("signal.flow_across_frequencies"),
+    const ng::Arrays flow = run_array(ng::registry().at("spectral.spectral_flow"), ng::Arrays{{"spectra", spectra}, {"package", H}, {"frequency", atoms}}, fp);
+    return run_array(ng::registry().at("spectral.flow_across_frequencies"),
                      ng::Arrays{{"edges", flow.at("whole_edges")}, {"modes", flow.at("whole_modes")}, {"vertices", flow.at("whole_vertices")}, {"package", H}, {"frequency", atoms}}, Json::object());
   };
   auto slopes = [&](const ng::Array& vertices) { std::vector<double> s; for (int v = 0; v < nV; ++v) { const double x = vertices.data[static_cast<std::size_t>(v * 4 + 1)]; if (std::isfinite(x)) s.push_back(x); } return s; };
@@ -221,9 +221,9 @@ int main() {
   CHECK(std::abs(slopeWavelength - 1.0) < 0.2 && std::abs(slopeSpeed) < 0.2);
 
   // ── refusals ──
-  CHECK(refused([&] { run_array(ng::registry().at("signal.bispectrum"), ng::Arrays{{"spectra", saw}, {"frequency", kernel_set(atoms_at({8.0}))}}, Json{{"readings", Json::array({"harmonics"})}}); }));
+  CHECK(refused([&] { run_array(ng::registry().at("spectral.bispectrum"), ng::Arrays{{"spectra", saw}, {"frequency", kernel_set(atoms_at({8.0}))}}, Json{{"readings", Json::array({"harmonics"})}}); }));
   ng::Types t2; t2["spectra"] = pk; t2["frequency"] = pk;
-  CHECK(refused([&] { ng::registry().at("signal.bispectrum").plan(t2, Json{{"readings", Json::array({"harmonics"})}, {"normalisation", "threenorm"}, {"space", "surface"}, {"frequency_normalisation", "none"}}); }));
-  CHECK(refused([&] { ng::registry().at("signal.bispectrum").plan(t2, Json{{"readings", Json::array({"skewness"})}, {"normalisation", "threenorm"}, {"space", "coordinates"}, {"frequency_normalisation", "none"}}); }));
+  CHECK(refused([&] { ng::registry().at("spectral.bispectrum").plan(t2, Json{{"readings", Json::array({"harmonics"})}, {"normalisation", "threenorm"}, {"space", "surface"}, {"frequency_normalisation", "none"}}); }));
+  CHECK(refused([&] { ng::registry().at("spectral.bispectrum").plan(t2, Json{{"readings", Json::array({"skewness"})}, {"normalisation", "threenorm"}, {"space", "coordinates"}, {"frequency_normalisation", "none"}}); }));
   return nxrtest::finish("test_sensor_bispectrum");
 }

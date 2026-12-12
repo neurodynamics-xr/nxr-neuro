@@ -13,7 +13,7 @@
 
 #include "nxr/bst/entities.h"
 #include "nxr/io/measures.h"
-#include "nxr/stats/histogram.h"
+#include "nxr/statistics/histogram.h"
 
 #include <algorithm>
 #include <cmath>
@@ -23,14 +23,14 @@
 #include <sstream>
 
 #include "nxr/io/array_reader.h"
-#include "nxr/signal/fourier.h"
+#include "nxr/spectral/line/fourier.h"
 #include "nxr/io/chunk_loop.h"
 #include "nxr/io/hash.h"
 #include "nxr/io/subject_api.h"
 #include "nxr/io/layout.h"
 #include "nxr/pipelines/cache.h"
 #include "nxr/pipelines/declared_outputs.h"
-#include "nxr/graph/execution.h"
+#include "nxr/expression/execution.h"
 #include "nxr/pipelines/step_nodes.h"
 #include "nxr/pipelines/spatial_band.h"
 #include "nxr/pipelines/reading.h"
@@ -38,7 +38,7 @@
 #include "nxr/io/finder.h"
 #include "nxr/io/task/jobs.h"
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
 namespace {
 // a Hodge-Dirac solve of a GRAPH (its eigenvectors go to a manifold of type `graph`): handed as a plain operator (its mixed forms [(V + E) x K]), not as a surface's package
@@ -134,20 +134,20 @@ Plan plan(const Definition& d, const Values& found, const Json& params, const nx
     if (channels && v.cls == "field" && v.time && v.row) P.types[k].facts["channels"] = channels(nxr::io::text(*v.row, "name"));   // the recording's channels are facts its nodes read at plan
   }
   P.graph = graph_of(d, params, present);
-  const nxr::graph::Graph& g = P.graph;
+  const nxr::expression::Expression& g = P.graph;
   // THE CHECK, on types, before any data: arrows, kinds by section, halo, retiming (the executor's). The steps read the subject's records through the plan's binding (nothing stored).
   const Bound bound{task::Subject::of(db, subject_id)};
   const auto binding = std::make_shared<Binding>();
   binding->bound = &bound;
-  nxr::graph::Checked checked;
+  nxr::expression::Checked checked;
   try {
-    checked = nxr::graph::check(g, P.types, Json::object(), node_registry(binding));
+    checked = nxr::expression::check(g, P.types, Json::object(), node_registry(binding));
   } catch (const std::invalid_argument& e) {
     refuse(std::string("steps: ") + e.what());
   }
   for (const auto& [name, t] : checked.values) P.values[name] = value_of(t);
   P.align = checked.align;
-  P.checked = std::make_shared<const nxr::graph::Checked>(checked);
+  P.checked = std::make_shared<const nxr::expression::Checked>(checked);
   std::size_t at = 0;
   for (const auto& use : d.uses()) {
     const StepSpec& st = step(use.step);
@@ -189,8 +189,8 @@ Plan plan(const Definition& d, const Values& found, const Json& params, const nx
 }
 
 // `with` is written out here ($names and nested ones replaced), so the executor sees values only; the parameters are the run's (defaults, then the caller's).
-nxr::graph::Graph graph_of(const Definition& d, const Json& params, const std::vector<std::string>& present) {
-  nxr::graph::Graph g;
+nxr::expression::Expression graph_of(const Definition& d, const Json& params, const std::vector<std::string>& present) {
+  nxr::expression::Expression g;
   g.name = d.name; g.version = d.version; g.text = d.text;
   for (const auto& [k, v] : params.items()) g.parameters[k] = Json{{"default", v}, {"optional", v.is_null()}};   // the run's values; a null one (an optional bound) is "not given", read by the steps
   g.inputs = present;
@@ -199,7 +199,7 @@ nxr::graph::Graph graph_of(const Definition& d, const Json& params, const std::v
   for (const auto& use : d.uses()) {
     const StepSpec& st = step(use.step);
     const std::string w = "steps: " + st.name + " (" + label(use.section) + ")";
-    nxr::graph::Use u;
+    nxr::expression::Use u;
     u.node = st.name;
     for (const auto& [port, thing] : use.ins.items()) {
       const std::string t = thing.get<std::string>();
@@ -674,7 +674,7 @@ Json store_statistic(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, co
   const std::string id = sub.statistic(std::move(st));
   return Json{{"output", o}, {"statistic", name}, {"path", path}, {"id", id}};
 }
-// A HISTOGRAM STATISTIC OUTPUT (`core_histogram`; nxr::stats::histogram): counts in fixed log bins over the burst frames, pooled over the vertices, beside the recording: measure count, method histogram, the bins' range
+// A HISTOGRAM STATISTIC OUTPUT (`core_histogram`; nxr::statistics::histogram): counts in fixed log bins over the burst frames, pooled over the vertices, beside the recording: measure count, method histogram, the bins' range
 // (lo, hi, bins) and what the distribution was made from (the chain) in its options, so a reader derives any percentile from the counts (the cores' threshold: the 98th) and the cores' step checks the chain
 Json store_histogram(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan& P, const std::string& o, const Array& a, const Json& producer,
                      const nxr::pipelines::CacheKey& key, bool replace, bool& replaced) {
@@ -684,10 +684,10 @@ Json store_histogram(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, co
   nxr::pipelines::clear_stored(ds, sub, {{"statistic", path}}, replace, d.name + " output " + o + " (" + path + ")", replaced);
   const Json& h = a.meta["histogram"];
   const std::int64_t bins = h["bins"].get<std::int64_t>();
-  nxr::stats::histogram::LogBins lb;
+  nxr::statistics::histogram::LogBins lb;
   lb.lo = h["lo"].get<double>(); lb.hi = h["hi"].get<double>(); lb.bins = static_cast<int>(bins);
   Json edges = Json::array();
-  for (int k = 0; k < lb.bins; ++k) edges.push_back(nxr::stats::histogram::upperEdge(lb, k));
+  for (int k = 0; k < lb.bins; ++k) edges.push_back(nxr::statistics::histogram::upperEdge(lb, k));
   nxr::io::StatisticSpec st;
   st.name = name; st.path = path; st.measure = "count"; st.method = "histogram";
   st.of_field_id = text(rec, "id");
@@ -698,7 +698,7 @@ Json store_histogram(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, co
   st.description = "the distribution of |x| over " + std::to_string(st.n_members.value_or(0)) + " good frames of " + text(rec, "name") + " in " + std::to_string(bins) + " log bins, pooled over the vertices \xe2\x80\x94 pipeline " + key.pipeline;
   Json opt = h;
   opt["edges_axis"] = "the bin axis's `edges` are the bins' UPPER edges";
-  opt["percentile"] = "read: the upper edge of the first bin whose cumulative share reaches p (nxr::stats::histogram::binnedPercentile)";
+  opt["percentile"] = "read: the upper edge of the first bin whose cumulative share reaches p (nxr::statistics::histogram::binnedPercentile)";
   opt["frames_in_range"] = std::min<std::int64_t>(h["range_frames"].get<std::int64_t>(), h["frames"].get<std::int64_t>());
   st.options = opt;
   Json pj = producer;
@@ -810,12 +810,12 @@ std::optional<std::string> channel_manifold_of(nxr::io::SubjectWriter& sub, cons
   return std::nullopt;
 }
 
-// a CHANNELS MANIFOLD read by a node that applies the projectors the caller chose (NodeSpec.applies_projectors: signal.projector): the stored projectors are handed with it, as the
+// a CHANNELS MANIFOLD read by a node that applies the projectors the caller chose (NodeSpec.applies_projectors: operators.projector): the stored projectors are handed with it, as the
 // run's --projectors selects them, and key the result
 bool read_by_projector_node(const Plan& P, const std::string& name) {
   for (const Planned& p : P.steps) {
     if (!p.step) continue;
-    const nxr::graph::NodeSpec* spec = nxr::graph::registry().find(p.step->name);
+    const nxr::expression::NodeSpec* spec = nxr::expression::registry().find(p.step->name);
     if (!spec || !spec->applies_projectors) continue;
     for (const auto& [port, t] : p.ins) if (t == name) return true;
   }
@@ -871,7 +871,7 @@ std::map<std::string, std::int64_t> channel_index_by_name(const std::vector<std:
 // THE MATCH BY NAME: the statistic [channels x channels] over its pick of `from` (its own channel set) restricted and reordered to the channels of `to` (the operator's set), in `to`'s order:
 // a permutation and selection of its rows and columns, nothing computed. Every channel of `to` of a type the statistic covers must be in `from` (else refused, naming the missing ones); the
 // statistic's channels not in `to` are dropped; channels of `to` that `from` holds but its pick left out (bad in the statistic's recording) are not covered. The match is in meta.channels_matched.
-void match_channels_by_name(nxr::io::SubjectWriter& sub, nxr::graph::Array& a, const std::string& from, const std::string& to) {
+void match_channels_by_name(nxr::io::SubjectWriter& sub, nxr::expression::Array& a, const std::string& from, const std::string& to) {
   const std::string stat = a.meta.value("name", std::string());
   const std::vector<std::int32_t> pick = a.meta.value("channels", std::vector<std::int32_t>());
   const std::int64_t M = static_cast<std::int64_t>(pick.size());
@@ -968,7 +968,7 @@ std::optional<std::string> not_stored_matched(const Plan& P, const Json& spec) {
 // THE MATCH BY NAME of an operator's columns (a kernel [sources x channels] over its pick of `from`, the rest's channel set) to the channels of `to` (the recording's set): each column's
 // channel found in `to` by name, so the operator reads the recording's channels in its own column order (meta.channels become `to`'s; nothing computed, no column moved). Every column's
 // channel must be in `to`, of the same type (else refused, naming the missing ones); `to`'s channels no column reads are left out (unused). The match is in meta.channels_matched.
-void match_operator_channels_by_name(nxr::io::SubjectWriter& sub, nxr::graph::Array& a, const std::string& from, const std::string& to) {
+void match_operator_channels_by_name(nxr::io::SubjectWriter& sub, nxr::expression::Array& a, const std::string& from, const std::string& to) {
   const std::string op = a.meta.value("name", std::string());
   const std::vector<std::int32_t> columns = a.meta.value("channels", std::vector<std::int32_t>());
   const auto from_row = sub.db().read("manifold", from), to_row = sub.db().read("manifold", to);
@@ -1015,13 +1015,13 @@ Json handed_record(const std::vector<nxr::bst::StoredProjector>& handed, const n
 }  // namespace
 
 // the dense matrix of a stored operator [rows x cols] and, in `meta.channels`, the elements of its `from` manifold its columns lie over (its from_selection), for a node that applies it
-nxr::graph::Array operator_constant(const Bound& bound, nxr::io::SubjectWriter& sub, const nxr::io::Row& op, const std::string& input) {
+nxr::expression::Array operator_constant(const Bound& bound, nxr::io::SubjectWriter& sub, const nxr::io::Row& op, const std::string& input) {
   const std::string name = text(op, "name");
   if (nxr::io::opt_text(op, "layout").value_or("dense") != "dense") refuse("steps: " + input + " (" + name + "): a node applies a dense operator (layout " + nxr::io::opt_text(op, "layout").value_or("") + ")");
   std::vector<std::int64_t> shape;
   const std::vector<float> m = bound.array_float(text(op, "path"), &shape);
   if (shape.size() != 2) refuse("steps: " + input + " (" + name + "): its array is not [rows x cols]");
-  nxr::graph::Array a;
+  nxr::expression::Array a;
   a.rows = shape[0]; a.cols = shape[1];
   a.data.assign(m.begin(), m.end());
   Json channels = Json::array();
@@ -1112,7 +1112,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
     }
     // `read: shape` (a surrogate's draw): the chunk service hands the recording's shape and good samples, never a sample (spec 2026-11-17-surrogates.md, section 6)
     // THE SAMPLES AS RECORDED: the runner applies nothing to them. A projector (an SSP, an ICA) is a step of the pipeline's (`project: true` on its recording input:
-    // signal.projector, then signal.project), never hidden in loading
+    // operators.projector, then operators.project), never hidden in loading
     const Json& overSpec = d.inputs.at(*d.over);
     if (overSpec.value("read", std::string("samples")) == "shape") source.emplace(nxr::pipelines::shape_source_of(sub, *over.row, over.rate, over.origin, bad));
     else source.emplace(nxr::pipelines::source_of(sub, *over.row, over.rate, over.origin, {}, bad, nxr::io::Projectors::none));
@@ -1177,16 +1177,16 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
     if (!handed.empty()) key.input["channel_projectors"] = handed;
     if (!matched.empty()) key.input["channels_by_name"] = matched;
   }
-  // THE PROJECTORS APPLIED: the pipeline's projector step's (signal.projector: the run's choice composed by Brainstorm's rule), never the load's (the samples are read as recorded)
+  // THE PROJECTORS APPLIED: the pipeline's projector step's (operators.projector: the run's choice composed by Brainstorm's rule), never the load's (the samples are read as recorded)
   Json projection_json = Json();
   for (const Planned& p : P.steps)
-    if (p.step && p.step->name == "signal.projector" && p.ins.count("channels") && P.found.count(p.ins.at("channels")) && P.found.at(p.ins.at("channels")).row) {
+    if (p.step && p.step->name == "operators.projector" && p.ins.count("channels") && P.found.count(p.ins.at("channels")) && P.found.at(p.ins.at("channels")).row) {
       const std::string mid = text(*P.found.at(p.ins.at("channels")).row, "id");
       const std::vector<nxr::bst::StoredProjector> handed = handed_projectors(sub, mid, opt.projectors);
       if (handed.empty() && nxr::bst::stored_projectors(sub.db(), sub.store(), mid).empty()) break;
       std::vector<std::string> used;
       (void)nxr::bst::joint_projector(handed, nxr::bst::ProjectorRule{}, &used);
-      projection_json = Json{{"option", nxr::io::to_string(opt.projectors)}, {"applied", used}, {"by", "signal.projector"}};
+      projection_json = Json{{"option", nxr::io::to_string(opt.projectors)}, {"applied", used}, {"by", "operators.projector"}};
       break;
     }
   if (!projection_json.is_null()) key.input["projectors"] = projection_json;
@@ -1336,38 +1336,38 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
         throw nxr::io::Error(nxr::io::code::already_exists, sub.name() + ": " + d.name + " output " + o + " (" + path + ") already exists, made with other parameters, inputs or span; pass --replace");
     }
 
-  // THE EXECUTOR (nxr_graph, pipelines/graph/) does every step: `before` once, each chunk through the chunk and accumulate steps with their state carried, `after` once. The runner finds
+  // THE EXECUTOR (nxr_expression, pipelines/expression/) does every step: `before` once, each chunk through the chunk and accumulate steps with their state carried, `after` once. The runner finds
   // (above), streams (io's chunk service, with the halo the checked graph declares) and stores (below); it holds no step logic.
   const Bound bound(sub, &ds, progress);
   const auto binding = std::make_shared<Binding>();
   binding->bound = &bound;
   binding->say = progress;
-  nxr::graph::Types types = P.types;
+  nxr::expression::Types types = P.types;
   for (const auto& [k, v] : P.values)                                      // a streamed recording's channels (types, quality, units) are facts its nodes may read
     if (v.cls == "field" && v.time && P.found.count(k) && P.found.at(k).row && types.count(k))
       types[k].facts["channels"] = nxr::pipelines::channel_facts(sub, text(*P.found.at(k).row, "name"));
-  nxr::graph::Checked checked;
+  nxr::expression::Checked checked;
   try {
-    checked = nxr::graph::check(P.graph, types, Json::object(), node_registry(binding));
+    checked = nxr::expression::check(P.graph, types, Json::object(), node_registry(binding));
   } catch (const std::invalid_argument& e) {
     refuse(std::string("steps: ") + e.what());
   }
-  nxr::graph::Arrays constants;                                            // a found input that is not streamed is a description the steps read through the binding: no array
+  nxr::expression::Arrays constants;                                            // a found input that is not streamed is a description the steps read through the binding: no array
   for (const auto& name : checked.inputs)
-    if (!checked.values.at(name).streamed()) { nxr::graph::Array a; a.rows = 0; a.cols = 0; a.meta["placeholder"] = true; constants[name] = std::move(a); }
+    if (!checked.values.at(name).streamed()) { nxr::expression::Array a; a.rows = 0; a.cols = 0; a.meta["placeholder"] = true; constants[name] = std::move(a); }
   if (group)                                                               // the per-subject inputs of a group run, stacked over the members: their values, not a description
     for (const auto& [name, stack] : group->stacked) constants[name] = stack;
   // what a native node (a grouped name: a pure function of arrays) reads is handed to it as arrays (the node reads no store): an OPERATOR as its matrix and the channels it
   // lies over; a stored FIELD that is not streamed as its values (rows x components); a MANIFOLD (a surface) as its vertices [n x 3], its faces in meta["faces"]
   for (const auto& n : checked.nodes) {
-    if (const StepSpec& st = step(n.spec->name); !st.native && !st.reads_arrays) continue;   // a native node (a grouped name of nxr::graph::registry()), or a step that declares it reads its found inputs as arrays; a step with a grouped name of its own (surrogate.*) reads them through the binding
+    if (const StepSpec& st = step(n.spec->name); !st.native && !st.reads_arrays) continue;   // a native node (a grouped name of nxr::expression::registry()), or a step that declares it reads its found inputs as arrays; a step with a grouped name of its own (surrogate.*) reads them through the binding
     for (const auto& [port, name] : n.in) {
       if (!constants.count(name) || !P.values.count(name) || !P.found.count(name) || !P.found.at(name).row) continue;
       if (group && group->stacked.count(name)) continue;                    // already the members' stacked values
       const Value& v = P.values.at(name);
       const nxr::io::Row& row = *P.found.at(name).row;
       if (v.cls == "selection" && nxr::io::is_null(row, "array_path")) {     // a closed-form selection (a tiling, a ladder's level): its record only
-        nxr::graph::Array a;
+        nxr::expression::Array a;
         a.meta["name"] = text(row, "name"); a.meta["id"] = text(row, "id"); a.meta["type"] = text(row, "type");
         if (text(row, "type") == "spans") {                                // a spans set (a band set on the Frequency line): its members' [start, stop) in order
           Json sp = Json::array();
@@ -1405,7 +1405,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
         }
         constants[name] = std::move(a);
       } else if (v.cls == "selection" && !nxr::io::is_null(row, "array_path")) {   // a partition or a pick: its codes, its member count and parameters
-        nxr::graph::Array a;
+        nxr::expression::Array a;
         if (text(row, "type") == "set") {                                // a set per element: its member NUMBERS, and each member's label beside them (never the raw array as labels)
           const nxr::io::selection::ElementMembers em = nxr::io::selection::read_element_members(sub.db(), sub.store(), text(row, "id"));
           for (const std::int32_t c : em.member_of) a.data.push_back(c);
@@ -1427,7 +1427,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
         constants[name] = std::move(a);
       } else if (v.cls == "statistic") {                                 // its values, its axes; a first axis over a pick of channels: those channels and their types
         std::vector<std::int64_t> shape;
-        nxr::graph::Array a;
+        nxr::expression::Array a;
         // the mode-space Fourier coefficients (the flow analysis's one heavy array) stay in their stored float32 (no double copy); every other statistic is handed in double as before
         // (the nodes that read them index `data`: a general move to `single` waits for the audit of those readers)
         const bool stored_single = nxr::io::opt_text(row, "measure").value_or("") == "fourier_coefficient" && !nxr::io::is_null(row, "path") &&
@@ -1461,7 +1461,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
           Json fspan = region->value("frequency_span", Json());
           if (fspan.is_string() && fspan.get<std::string>().rfind("$", 0) == 0) fspan = P.parameters.value(fspan.get<std::string>().substr(1), Json());
           if (fspan.is_array() && fspan.size() == 2) {
-            const auto [a0, a1] = nxr::signal::rfftBinsIn(fspan[0].get<double>(), fspan[1].get<double>(), fs, N);
+            const auto [a0, a1] = nxr::spectral::rfftBinsIn(fspan[0].get<double>(), fspan[1].get<double>(), fs, N);
             if (a0 < first || a1 > first + full[1])
               throw nxr::io::Error(nxr::io::code::invalid_argument, d.name + ": input " + name + ": the stored chunk FFT holds bins " + std::to_string(first) + " to " + std::to_string(first + full[1]) +
                                    ", not the " + fspan.dump() + " Hz asked (store it at full resolution: the pipeline rfft's default)");
@@ -1525,14 +1525,14 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
         const std::optional<std::string> of_stat = v.facts.contains("of_statistic_id") ? std::optional<std::string>(v.facts["of_statistic_id"].get<std::string>()) : std::nullopt;
         const std::optional<std::int64_t> of_index = v.facts.contains("of_index") ? std::optional<std::int64_t>(v.facts["of_index"].get<std::int64_t>()) : std::nullopt;
         const nxr::io::MeasurementValues mv = nxr::io::measurement_values(sub, text(row, "id"), of_field, of_stat, of_index, v.facts.value("measure", std::string()));
-        nxr::graph::Array a;
+        nxr::expression::Array a;
         a.rows = mv.rows; a.cols = mv.members;
         a.data = mv.values;
         a.meta["name"] = text(row, "name"); a.meta["id"] = text(row, "id"); a.meta["measure"] = v.facts.value("measure", std::string());
         if (mv.unit && !mv.unit->empty()) a.meta["unit"] = *mv.unit;
         constants[name] = std::move(a);
       } else if (v.cls == "field" && d.inputs.contains(name) && d.inputs.at(name).is_object() && d.inputs.at(name).value("read", std::string("samples")) == "shape") {   // `read: shape`: the row, its shape and its time line's rate; no sample read
-        nxr::graph::Array a;
+        nxr::expression::Array a;
         const std::vector<std::int64_t> shape = nxr::io::is_null(row, "path") ? std::vector<std::int64_t>() : nxr::io::ArrayReader::open(sub.store(), text(row, "path")).shape();
         a.rows = shape.empty() ? 0 : shape[0]; a.cols = 0;
         a.meta["name"] = text(row, "name"); a.meta["id"] = text(row, "id"); a.meta["shape"] = shape;
@@ -1541,7 +1541,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
       } else if (v.cls == "field") {
         std::vector<std::int64_t> shape;
         const std::vector<double> f = bound.array_double(text(row, "path"), &shape);
-        nxr::graph::Array a;
+        nxr::expression::Array a;
         a.rows = shape.empty() ? 0 : shape[0];
         a.cols = a.rows > 0 ? static_cast<std::int64_t>(f.size()) / a.rows : 0;
         a.data.assign(f.begin(), f.end());
@@ -1550,7 +1550,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
       } else if (v.cls == "manifold" && text(row, "type") == "curve") {     // a fiber bundle: its points [nF*nP x 3], fiber-major, held as double to carry them, `precision` in meta (its stored one: no node widens)
         const nxr::io::task::Subject subject = nxr::io::task::Subject::of(sub);
         const std::string bundle = text(row, "name"), stored = nxr::io::fibers::bundle_precision(subject, sub.store(), bundle);
-        nxr::graph::Array a;
+        nxr::expression::Array a;
         std::int64_t nP = 0;
         if (stored == "float32") { const auto b = nxr::io::fibers::read_bundle<float>(subject, sub.store(), bundle); a.data.assign(b.points.begin(), b.points.end()); nP = b.points_per_fiber; a.meta["origin"] = b.origin; }
         else { const auto b = nxr::io::fibers::read_bundle<double>(subject, sub.store(), bundle); a.data.assign(b.points.begin(), b.points.end()); nP = b.points_per_fiber; a.meta["origin"] = b.origin; }
@@ -1559,14 +1559,14 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
         a.meta["precision"] = stored;                                      // the nodes compute in the points' own precision and refuse a mix (no widening: the values are held as double only to carry them)
         constants[name] = std::move(a);
       } else if (v.cls == "manifold" && text(row, "type") == "points" && nxr::io::is_null(row, "geometry_id") && !n.spec->applies_projectors) {   // points with no geometry (the template's subjects): their names
-        nxr::graph::Array a;
+        nxr::expression::Array a;
         a.rows = nxr::io::integer(row, "n_vertices"); a.cols = 0;
         a.meta["name"] = text(row, "name"); a.meta["id"] = text(row, "id");
         a.meta["names"] = nxr::io::task::Subject::of(sub).element_names(text(row, "id"));
         constants[name] = std::move(a);
       } else if (v.cls == "manifold" && text(row, "type") == "points" && n.spec->applies_projectors) {   // the projector step: the channels' count and the projectors the run
         // chose (--projectors), handed as data; no sensor geometry (the node composes projectors, it reads no position, and a channels manifold may have none)
-        nxr::graph::Array a;
+        nxr::expression::Array a;
         a.rows = nxr::io::is_null(row, "n_vertices") ? 0 : nxr::io::integer(row, "n_vertices"); a.cols = 0;
         a.meta["name"] = text(row, "name"); a.meta["id"] = text(row, "id");
         const std::vector<nxr::bst::StoredProjector> handed = handed_projectors(sub, text(row, "id"), opt.projectors);
@@ -1582,7 +1582,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
         constants[name] = std::move(a);
       } else if (v.cls == "manifold" && text(row, "type") == "points" && nxr::pipelines::channel_types_of(sub, text(row, "id")).empty()) {   // points with no channel types (a template's landmarks): positions and names
         const nxr::pipelines::NamedPoints g = nxr::pipelines::named_points(sub, text(row, "id"));
-        nxr::graph::Array a;
+        nxr::expression::Array a;
         a.rows = static_cast<std::int64_t>(g.positions.size() / 3); a.cols = 3;
         a.data = g.positions;
         a.meta["name"] = g.name; a.meta["id"] = g.id; a.meta["names"] = g.names;
@@ -1591,7 +1591,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
         constants[name] = std::move(a);
       } else if (v.cls == "manifold" && text(row, "type") == "points") {    // a channels manifold: its sensor geometry (positions; types, orientations, coils in meta)
         const nxr::pipelines::SensorGeometry g = nxr::pipelines::sensor_geometry(sub, text(row, "id"));
-        nxr::graph::Array a;
+        nxr::expression::Array a;
         a.rows = static_cast<std::int64_t>(g.positions.size() / 3); a.cols = 3;
         a.data = g.positions;
         a.meta["name"] = g.name; a.meta["id"] = g.id; a.meta["cs_id"] = g.cs_id; a.meta["types"] = g.types;
@@ -1602,7 +1602,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
         const auto m = nxr::io::manifold_with_geometry(sub.db(), text(row, "id"));
         if (!m || nxr::io::is_null(*m, "positions_path")) refuse(text(row, "name") + ": the graph has no stored vertices");
         std::vector<std::int64_t> shape;
-        nxr::graph::Array a;
+        nxr::expression::Array a;
         a.data = bound.array_double(text(*m, "positions_path"), &shape);
         a.rows = shape.empty() ? 0 : shape[0]; a.cols = 3;
         std::vector<std::int32_t> edges;
@@ -1614,7 +1614,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
         constants[name] = std::move(a);
       } else if (v.cls == "manifold") {                                     // a surface: its vertices [n x 3] as stored, its faces in meta
         const nxr::pipelines::SurfaceInput S = nxr::pipelines::read_surface(sub, text(row, "name"), true);
-        nxr::graph::Array a;
+        nxr::expression::Array a;
         a.rows = S.n_vertices(); a.cols = 3;
         a.data = S.vertices;
         a.meta["faces"] = S.faces;
@@ -1631,7 +1631,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
         // read once a run (#232): a package an earlier node already read is reused, unless this node needs the forms and they were not read yet
         if (const auto& done = constants.at(name).meta; done.value("hodge", false) && (!n.spec->reads_package_forms || done.contains("forms2"))) continue;
         const nxr::pipelines::HodgePackageData h = nxr::pipelines::hodge_package_data(sub, text(*P.found.at(name).row, "name"), std::nullopt);
-        nxr::graph::Array a;
+        nxr::expression::Array a;
         a.rows = h.basis.P.rows(); a.cols = h.basis.P.cols();
         a.data.resize(static_cast<std::size_t>(a.rows * a.cols));
         for (Eigen::Index k = 0; k < h.basis.P.rows(); ++k) for (Eigen::Index v = 0; v < h.basis.P.cols(); ++v) a.data[static_cast<std::size_t>(k * a.cols + v)] = h.basis.P(k, v);
@@ -1672,12 +1672,12 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
   }
   // EIGENMODES FIRST (the spec, question 6): when a step needs a surface's eigenmodes and none are stored, the runner runs the `eigenmodes` pipeline as its OWN run (its own provenance and
   // cache key), says what it made and why, and starts again: nothing is ever stored hidden inside this run. The Chebyshev series stays the announced fallback (`transform: chebyshev`).
-  std::optional<nxr::graph::Execution> ex;
+  std::optional<nxr::expression::Execution> ex;
   Json made_first = Json::array();
   std::set<std::string> made_packages;
   for (;;) {
     try {
-      ex.emplace(checked, constants, nxr::graph::DispatchContext{}, nxr::graph::Blocking{opt.block_samples, opt.block_frames});
+      ex.emplace(checked, constants, nxr::expression::DispatchContext{}, nxr::expression::Blocking{opt.block_samples, opt.block_frames});
       break;
     } catch (const MissingEigenmodes& m) {
       if (!made_packages.insert(m.plan.package).second) throw;             // made, and still missing: a fault, not a reason to start again
@@ -1777,7 +1777,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
     // OVER A RECORDING WITH NO CHUNK LOOP (a recording read for its shape: the flows on the stored chunk FFT): nothing streamed, the span recorded all the same
     facts = Json{{"span", span_json}, {"projectors", projection_json}, {"chunks_read", Json::array()}, {"samples_read", 0}};
   }
-  nxr::graph::Arrays data = ex->finish();                                  // not const: a declared measurement's values are released once stored (they are copied into the unit)
+  nxr::expression::Arrays data = ex->finish();                                  // not const: a declared measurement's values are released once stored (they are copied into the unit)
   // what each step's preparation resolved (a degree chosen from a tolerance …): reported by the step (`record`), generic, into the provenance below
   Json prepared = Json::object();
   {
@@ -1825,7 +1825,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
   if (!d.made.empty()) producer["made"] = d.made;
   {                                                                         // T3: each output's type as the checker typed it, written with it and read back by the next run's finder
     Json types = Json::object();
-    for (const auto& o : checked.outputs) if (checked.values.count(o)) types[o] = nxr::graph::print(checked.values.at(o));
+    for (const auto& o : checked.outputs) if (checked.values.count(o)) types[o] = nxr::expression::print(checked.values.at(o));
     producer["types"] = types;
   }
   const Json stamped = nxr::pipelines::stamp(key);                         // held: iterating a temporary's items() would dangle
@@ -2220,8 +2220,8 @@ Json axis_compared(const Json& axis) {
 }
 // A STORED STATISTIC of every member (a per-subject `statistic` input: each member's feature, found by name), its values a row: [subjects x values], C order over the statistic's axes. Every member's
 // has one shape, the same axes (names, sizes, entries; not the ids of what they lie on) and one unit and value type; a mismatch is refused naming the member and the first one.
-nxr::graph::Array stack_statistics(const std::vector<GroupMember>& members, const std::vector<Values>& found, const std::string& k, const std::vector<std::string>& subjects) {
-  nxr::graph::Array a;
+nxr::expression::Array stack_statistics(const std::vector<GroupMember>& members, const std::vector<Values>& found, const std::string& k, const std::vector<std::string>& subjects) {
+  nxr::expression::Array a;
   a.rows = static_cast<std::int64_t>(members.size());
   std::vector<std::int64_t> shape0;
   Json axes0, unit0, type0;
@@ -2271,7 +2271,7 @@ GroupInputs stack_members(const std::vector<GroupMember>& members, const std::ve
     if (found.front().at(k).cls == "statistic") { g.stacked[k] = stack_statistics(members, found, k, g.subjects); continue; }
     const bool keyed = found.front().at(k).cls == "measurement";            // a stored measurement found by its key: its own measure and of, in each member
     if (found.front().at(k).cls != "selection" && !keyed) continue;
-    nxr::graph::Array a;
+    nxr::expression::Array a;
     a.rows = static_cast<std::int64_t>(members.size());
     std::int64_t R = -1, M = -1;
     Json measures = Json::array();
@@ -2460,4 +2460,4 @@ std::vector<Json> run_group(nxr::io::DatasetWriter& group_ds, nxr::io::SubjectWr
   return out;
 }
 
-}  // namespace nxr::pipelines::graph
+}  // namespace nxr::pipelines::expression

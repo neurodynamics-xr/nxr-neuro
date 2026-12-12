@@ -19,7 +19,7 @@ function out = heat(mctx, sources, sourceValues, timesteps, alpha, k)
 %   control accuracy. (nxr.manifold.measure.distance is the geodesic sibling.)
     if nargin < 5 || isempty(alpha), alpha = 1.0; end
     if nargin < 6 || isempty(k),     k = min(64, mctx.nV - 1); end
-    eig = nxr_compute('operators.eigen', mctx.K, mctx.M, k, NaN, true, true);
-    u0  = nxr_compute('synthesis.delta', mctx.nV, int32(sources), sourceValues);
-    out = nxr_compute('synthesis.heatDiffusion', mctx.M, eig, u0, timesteps, alpha);
+    eig = nxr_compute('geometry.eigen', mctx.K, mctx.M, k, NaN, true, true);
+    u0  = nxr_compute('geometry.delta', mctx.nV, int32(sources), sourceValues);
+    out = nxr_compute('geometry.heatDiffusion', mctx.M, eig, u0, timesteps, alpha);
 end

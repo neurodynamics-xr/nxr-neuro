@@ -12,9 +12,9 @@
 #include "make_grids.h"
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/io/task/task.h"
-#include "nxr/operators/dec.h"
-#include "nxr/select/dyadic.h"
-#include "nxr/select/levels.h"
+#include "nxr/geometry/dec.h"
+#include "nxr/grid/dyadic.h"
+#include "nxr/grid/levels.h"
 #include "run_definition.h"
 
 using namespace nxr::io;
@@ -50,11 +50,11 @@ int main() {
     // compute's level on the same mesh: the stored shapes and counts are its
     const std::vector<double>& P = b.P;
     const auto S = nxr::geometry::surfaceArrays(P.data(), b.n, b.F.data(), static_cast<int>(b.F.size() / 3), nxr::geometry::intrinsicOptions(std::string(mesh) == "operator"));
-    const auto dec = std::string(mesh) == "operator" ? nxr::operators::assembleDECOperators(S) : nxr::operators::embeddedDEC(S);
-    const auto tree = nxr::select::subjectTree(P.data(), b.n, b.F.data(), static_cast<int>(b.F.size() / 3), 3);
-    nxr::select::FineComplex fine;
+    const auto dec = std::string(mesh) == "operator" ? nxr::geometry::assembleDECOperators(S) : nxr::geometry::embeddedDEC(S);
+    const auto tree = nxr::grid::subjectTree(P.data(), b.n, b.F.data(), static_cast<int>(b.F.size() / 3), 3);
+    nxr::grid::FineComplex fine;
     fine.d0 = dec.d0; fine.d1 = dec.d1; fine.star0 = dec.hodge0.diagonal(); fine.star1 = dec.hodge1.diagonal();
-    const nxr::select::Level L = nxr::select::dyadicLevel(fine, tree.codes, tree.depth, tree.slots, 2);
+    const nxr::grid::Level L = nxr::grid::dyadicLevel(fine, tree.codes, tree.depth, tree.slots, 2);
     CHECK(d0->fact("n_rows").get<std::int64_t>() == L.edges.rows() && d0->fact("n_cols").get<std::int64_t>() == L.cells);
     CHECK(d0->fact("nnz").get<std::int64_t>() == 2 * L.edges.rows());
     CHECK(cr->fact("n_rows").get<std::int64_t>() == fine.d0.rows() && cr->fact("nnz").get<std::int64_t>() == L.crossing.nonZeros());

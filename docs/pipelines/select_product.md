@@ -50,13 +50,13 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`select.product`](../nodes.md) | first=space, second=time, bands=bands | layout=$layout, couple=$couple | product_space, product |
-| before | [`select.product`](../nodes.md) | first=tiles, second=time, bands=bands | layout=$layout, couple=$couple | tiles_time_space, tiles_time |
-| before | [`select.product`](../nodes.md) | first=time, second=tiles, third=bands | layout=product | time_tiles_bands_space, time_tiles_bands |
-| before | [`select.product`](../nodes.md) | first=time, second=bands | layout=product | time_bands_space, time_bands |
-| before | [`select.product`](../nodes.md) | first=tiles, second=bands | layout=product | tiles_bands_space, tiles_bands |
-| before | [`select.product`](../nodes.md) | first=time, second=atoms | layout=product | time_atoms_space, time_atoms |
-| before | [`select.product`](../nodes.md) | first=time, second=atoms, third=scales | layout=product | time_atoms_scales_space, time_atoms_scales |
+| before | [`grid.product`](../nodes.md) | first=space, second=time, bands=bands | layout=$layout, couple=$couple | product_space, product |
+| before | [`grid.product`](../nodes.md) | first=tiles, second=time, bands=bands | layout=$layout, couple=$couple | tiles_time_space, tiles_time |
+| before | [`grid.product`](../nodes.md) | first=time, second=tiles, third=bands | layout=product | time_tiles_bands_space, time_tiles_bands |
+| before | [`grid.product`](../nodes.md) | first=time, second=bands | layout=product | time_bands_space, time_bands |
+| before | [`grid.product`](../nodes.md) | first=tiles, second=bands | layout=product | tiles_bands_space, tiles_bands |
+| before | [`grid.product`](../nodes.md) | first=time, second=atoms | layout=product | time_atoms_space, time_atoms |
+| before | [`grid.product`](../nodes.md) | first=time, second=atoms, third=scales | layout=product | time_atoms_scales_space, time_atoms_scales |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 
@@ -82,7 +82,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 ## Notes from the definition
 
 ```text
-A PRODUCT SELECTION on a product manifold: ONE maker (the node `select.product`), as the Studio's D100 `productSelection` and D129 joint partition. Two or more FACTORS (a grid level, a band set, an elements grid, or
+A PRODUCT SELECTION on a product manifold: ONE maker (the node `grid.product`), as the Studio's D100 `productSelection` and D129 joint partition. Two or more FACTORS (a grid level, a band set, an elements grid, or
 an irregular set), the code mixed radix FIRST factor fastest (`product_code`); `layout: joint` is the atlas layout, code (tile << bits) | frame, arrays [band x tile x frame]. A box is a multi-axis span.
 
 COUPLING (rule 5). A factor may be a grid whose level a band SETS: `{grid: <surface grid>, level_of: band}` (the Weyl level of the band's centre, `space_level_of_band`) or `{grid: <time grid>, level_of: band}` (the

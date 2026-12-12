@@ -39,13 +39,13 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`meeg.fiber_ends`](../nodes.md) | fibers=fibers | points_per_fiber=$points_per_fiber | end_points |
-| before | [`meeg.nearest_vertex`](../nodes.md) | points=end_points, positions=surface |  | end_vertex, end_distance |
-| before | [`meeg.end_gate`](../nodes.md) | end_distance=end_distance | max_end_distance_mm=$max_end_distance | keep |
-| before | [`meeg.end_connectome`](../nodes.md) | end_vertex=end_vertex, keep=keep | n_vertices=$n_vertices | fiber_counts |
-| before | [`meeg.connection_weights`](../nodes.md) | fiber_counts=fiber_counts, faces=surface | smooth_hops=$smooth_hops | weights |
-| before | [`meeg.prune_below`](../nodes.md) | connection_weights=weights | prune_below=$prune_below | pruned |
-| before | [`meeg.largest_component`](../nodes.md) | connection_weights=pruned |  | component_vertices, component_label |
+| before | [`geometry.fiber_ends`](../nodes.md) | fibers=fibers | points_per_fiber=$points_per_fiber | end_points |
+| before | [`geometry.nearest_vertex`](../nodes.md) | points=end_points, positions=surface |  | end_vertex, end_distance |
+| before | [`geometry.end_gate`](../nodes.md) | end_distance=end_distance | max_end_distance_mm=$max_end_distance | keep |
+| before | [`geometry.end_connectome`](../nodes.md) | end_vertex=end_vertex, keep=keep | n_vertices=$n_vertices | fiber_counts |
+| before | [`geometry.connection_weights`](../nodes.md) | fiber_counts=fiber_counts, faces=surface | smooth_hops=$smooth_hops | weights |
+| before | [`geometry.prune_below`](../nodes.md) | connection_weights=weights | prune_below=$prune_below | pruned |
+| before | [`geometry.largest_component`](../nodes.md) | connection_weights=pruned |  | component_vertices, component_label |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 

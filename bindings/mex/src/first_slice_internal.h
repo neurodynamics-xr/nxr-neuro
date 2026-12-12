@@ -127,7 +127,7 @@ inline std::string field_name(const std::string& name) {
 
 }  // namespace nxr::mex::slice
 
-// The temporal events and the wavelet and filterbank functions (access_slice.cpp): each command of the dispatcher, `compute.select.*` and the new `compute.signal.*`.
+// The temporal events and the wavelet and filterbank functions (access_slice.cpp): each command of the dispatcher, `compute.selection.*`, `compute.grid.*` and `compute.spectral.*`.
 // A bank arrives as a struct of the library's design fields (bindings/common/access.h); spans as a struct of columns (start and peak 1-based, stop the last sample, inclusive).
 namespace nxr::mex::access {
 using Command = void (*)(int nlhs, mxArray** plhs, int nrhs, const mxArray** prhs);

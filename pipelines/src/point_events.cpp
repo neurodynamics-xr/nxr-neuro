@@ -3,7 +3,7 @@
 
 #include <stdexcept>
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
 Arrays point_event_arrays(const PointEvents& e) {
   const std::int64_t E = static_cast<std::int64_t>(e.frame.size());
@@ -83,4 +83,4 @@ Value point_attribute_value_from(const Value& events, const std::string& measure
   return y;
 }
 
-}  // namespace nxr::pipelines::graph
+}  // namespace nxr::pipelines::expression

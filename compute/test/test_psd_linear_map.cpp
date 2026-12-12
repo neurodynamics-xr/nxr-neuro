@@ -1,15 +1,15 @@
-// test_psd_linear_map: the psd of a linear map from the cross-spectra (nxr::signal::spectral::psd(map, S, rowsPerOutput)) is the power of the mapped series:
+// test_psd_linear_map: the psd of a linear map from the cross-spectra (nxr::spectral::welch::psd(map, S, rowsPerOutput)) is the power of the mapped series:
 // with S = X X^T, diag(K S K^T) is the sum over time of J^2 (the orientations summed or apart), and rows that are not a multiple of the rows per output are refused.
 // Synthetic only.
 #include "linear_map_inputs.h"
 #include "mesh_helpers.h"
-#include "nxr/signal/spectral.h"
+#include "nxr/spectral/line/spectral.h"
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
 using namespace Eigen;
 int main() {
-    namespace sp = nxr::signal::spectral;
+    namespace sp = nxr::spectral::welch;
     // the power of the mapped series
     const MatrixXd K = lmi::kernel(3);
     MatrixXd X(lmi::kM, 40); for (int c = 0; c < lmi::kM; ++c) for (int t = 0; t < 40; ++t) X(c, t) = std::sin(0.31 * t * (1 + c) + c);

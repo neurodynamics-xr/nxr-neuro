@@ -4,13 +4,13 @@
 #include <limits>
 #include <memory>
 
-#include "nxr/select/extent.h"
-#include "nxr/select/dyadic.h"
+#include "nxr/grid/extent.h"
+#include "nxr/grid/dyadic.h"
 #include "nxr/pipelines/input.h"
 #include "nxr/pipelines/registry.h"
 #include "nxr/pipelines/spatial_band.h"
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
 namespace {
 constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
@@ -25,7 +25,7 @@ struct Geometry {
   nxr::pipelines::SurfaceLevel level;
   std::vector<double> vertex_area;
   Eigen::VectorXd tile_area;
-  nxr::select::Pairs pairs;
+  nxr::grid::Pairs pairs;
   std::int64_t S = 0, T = 0;                 // the spatial tiles and the time tiles
   double width_s = 0;                        // a time tile's width in seconds
 };
@@ -44,8 +44,8 @@ Geometry load_geometry(ExecContext& c, const Json& cells_meta) {
   g.width_s = tm.value("width", std::int64_t(0)) / rate;
   need(cells_meta.contains("radices") && cells_meta["radices"].size() == 2 && cells_meta["radices"][0].get<std::int64_t>() == g.S && cells_meta["radices"][1].get<std::int64_t>() == g.T,
        "the cells' radices are not (spatial tiles " + std::to_string(g.S) + ", time tiles " + std::to_string(g.T) + ")");
-  nxr::select::Mesh mesh; mesh.n = static_cast<int>(g.surface.n_vertices()); mesh.positions = g.surface.vertices; mesh.faces = g.surface.faces;
-  g.vertex_area = nxr::select::vertexAreas(mesh);
+  nxr::grid::Mesh mesh; mesh.n = static_cast<int>(g.surface.n_vertices()); mesh.positions = g.surface.vertices; mesh.faces = g.surface.faces;
+  g.vertex_area = nxr::grid::vertexAreas(mesh);
   g.tile_area = Eigen::VectorXd::Zero(g.level.nodes);
   for (std::size_t v = 0; v < g.level.tile.size(); ++v) if (g.level.tile[v] >= 0) g.tile_area(g.level.tile[v]) += g.vertex_area[v];
   for (const auto& [a, b] : g.level.pairs) g.pairs.emplace_back(a, b);
@@ -68,9 +68,9 @@ std::int64_t column_of(const Array& a, const std::string& measure) {
   refuse("the cells hold no measure " + measure);
   return -1;
 }
-nxr::select::Labels labels_of(const Array& a, const Geometry& g) {
+nxr::grid::Labels labels_of(const Array& a, const Geometry& g) {
   need(static_cast<std::int64_t>(a.data.size()) == g.S * g.T, "the labelling has " + std::to_string(a.data.size()) + " cells, the product " + std::to_string(g.S * g.T));
-  nxr::select::Labels L(g.S, g.T);
+  nxr::grid::Labels L(g.S, g.T);
   for (std::int64_t t = 0; t < g.T; ++t) for (std::int64_t s = 0; s < g.S; ++s) L(s, t) = static_cast<std::int32_t>(a.data[static_cast<std::size_t>(s + g.S * t)]);
   return L;
 }
@@ -79,7 +79,7 @@ struct ExtentState { Json p; std::string groups; };
 
 void add_extent_steps(std::vector<StepSpec>& r) {
   r.push_back({"cell_extent", "after", {"x", "baseline", "events"}, {}, {"labels"}, Json{{"enter_sd", 1.5}, {"exit_sd", 1.0}, {"min_cells", 1}, {"min_area", 0.0}},
-               "docs/specs/2026-11-13-cortical-events.md, Phase 2b; compute nxr::select (windowRegions on nxr::select::detectRegions, unchanged) with the tile graph of nxr::select::tileAdjacency",
+               "docs/specs/2026-11-13-cortical-events.md, Phase 2b; compute nxr::select (windowRegions on nxr::selection::detectRegions, unchanged) with the tile graph of nxr::grid::tileAdjacency",
                "the SPACE x TIME EXTENT of each event of a time span set (the global bursts): on the PRODUCT cells (a surface grid's level x a time grid) of the burst's own time tiles (and, per hemisphere, of its row's tiles), each cell's amplitude "
                "standardized against its spatial tile's baseline (the median and robust SD of a statistic of the cells across the run's time tiles: `summarize` with by_factor 0), hysteresis regions on the graph of touching tiles within a time "
                "tile and a tile with itself in the next; all regions are events, numbered by burst and then by their lowest cell. Out: a labelling of the product's cells (code = the event's ordinal, -1 none), each event a member described by its "
@@ -140,10 +140,10 @@ void add_extent_steps(std::vector<StepSpec>& r) {
     Eigen::VectorXd med(S), sd(S);
     for (int s = 0; s < S; ++s) { med(s) = base.data[static_cast<std::size_t>(s * base.cols + im)]; sd(s) = base.data[static_cast<std::size_t>(s * base.cols + is)]; }
     int skipped = 0;
-    const Eigen::MatrixXd z = nxr::select::standardize(cell_matrix(x, g, column_of(x, "amplitude")), med, sd, &skipped);
+    const Eigen::MatrixXd z = nxr::grid::standardize(cell_matrix(x, g, column_of(x, "amplitude")), med, sd, &skipped);
     const double enter = st.p["enter_sd"].get<double>(), exit = st.p["exit_sd"].get<double>(), min_area = st.p["min_area"].get<double>();
     const int min_cells = st.p["min_cells"].get<int>();
-    nxr::select::Labels lab = nxr::select::Labels::Constant(S, T, -1);
+    nxr::grid::Labels lab = nxr::grid::Labels::Constant(S, T, -1);
     Json bursts = Json::array();
     std::int32_t next = 0;
     std::vector<std::int32_t> burst_of;
@@ -155,7 +155,7 @@ void add_extent_steps(std::vector<StepSpec>& r) {
       Eigen::MatrixXd w = z.middleCols(first, stop - first);
       if (st.groups == "pieces" && row >= 0)
         for (int s = 0; s < S; ++s) if ((s >> l) != row) w.row(s).setConstant(kNaN);
-      const auto R = nxr::select::windowRegions(w, g.pairs, g.tile_area, enter, exit, min_cells, min_area);
+      const auto R = nxr::grid::windowRegions(w, g.pairs, g.tile_area, enter, exit, min_cells, min_area);
       Json evs = Json::array();
       for (std::size_t k = 0; k < R.regions.size(); ++k) {
         for (const auto n : R.regions[k].nodes) lab(n % S, first + n / S) = next + static_cast<std::int32_t>(k);
@@ -173,7 +173,7 @@ void add_extent_steps(std::vector<StepSpec>& r) {
     const int E = static_cast<int>(next);
     Eigen::Matrix<std::int32_t, Eigen::Dynamic, Eigen::Dynamic> centres;
     Eigen::VectorXd path;
-    if (E > 0) { centres = nxr::select::centres(lab, E, g.level.tile, g.surface.vertices, g.vertex_area); path = nxr::select::pathLength(centres, g.surface.vertices); }
+    if (E > 0) { centres = nxr::grid::centres(lab, E, g.level.tile, g.surface.vertices, g.vertex_area); path = nxr::grid::pathLength(centres, g.surface.vertices); }
     const double rate = x.meta.value("rate", 0.0), origin = x.meta.value("origin", 0.0), tile_s = g.width_s;
     const std::int64_t nV = g.surface.n_vertices();
     Json list = Json::array();
@@ -213,13 +213,13 @@ void add_extent_steps(std::vector<StepSpec>& r) {
                           {"area", area}, {"duration", static_cast<double>(f1 - f0 + 1) * tile_s}, {"path_length", path(k)}, {"centres_by_tile", per_tile}, {"area_by_tile", area_tile}});
     }
     (void)rate;
-    const int bits = nxr::select::bitsFor(T);
+    const int bits = nxr::grid::bitsFor(T);
     out.meta = Json{{"events", static_cast<std::int64_t>(next)}, {"bursts", bursts}, {"event_list", list}, {"described_by", "centre + extent"}, {"cells", x.meta}, {"bursts_tiles_of", ev.meta["tiles_of"]}, {"groups", st.groups},
                     {"space_level", l}, {"tiles", S}, {"frames", T}, {"bits", bits}, {"width_s", tile_s}, {"layout", "[1 x spatial tile + S time tile]: member c = s + S t (the product's code, the spatial factor fastest); code = the event's ordinal"},
                     {"thresholds", Json{{"enter_sd", enter}, {"exit_sd", exit}, {"min_cells", min_cells}, {"min_area", min_area}, {"standardized_by", "per spatial tile: (amplitude - median) / robust SD of the baseline statistic, across the run's time tiles"},
                                         {"tiles_without_spread", skipped}}},
                     {"baseline", Json{{"summaries", base.meta["summaries"]}, {"members_used", base.meta.value("members_used", Json(nullptr))}}},
-                    {"graph", "a cell touches the cells of the level's touching tiles in its time tile (nxr::select::tileAdjacency) and its own tile in the next time tile; detection confined to the burst's time tiles"},
+                    {"graph", "a cell touches the cells of the level's touching tiles in its time tile (nxr::grid::tileAdjacency) and its own tile in the next time tile; detection confined to the burst's time tiles"},
                     {"warnings", Json::array({"an extent is a set of cells of one pair of levels: its size is quantized to the level's tiles and time tiles; a pattern wider than a tile is placed to within the band's scale",
                                               "a region is a set of cells above their own tile's baseline, not a propagating oscillation: speed and direction are measurements of phase"})}};
     return Arrays{{"labels", std::move(out)}};
@@ -227,4 +227,4 @@ void add_extent_steps(std::vector<StepSpec>& r) {
 
 }
 
-}  // namespace nxr::pipelines::graph
+}  // namespace nxr::pipelines::expression

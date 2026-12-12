@@ -29,7 +29,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | `scalp` | `--scalp` | `head` | - |  | the template's scalp (a closed head surface) by name |
 | `landmarks` | `--landmarks` | `head_landmarks` | - |  | the points manifold of the nasion, LPA and RPA (named NAS, LPA, RPA, in the scalp's coordinate system) by name |
 | `name` | `--name` | `eeg_1005` | - |  | the montage's stored name; its names are <name>_names and its systems <name>_system |
-| `inion` | `--inion` | none | scalp unit |  | the inion [x, y, z] in the scalp's unit; null: nxr::meeg::inionFromLandmarks (the farthest crossing of the line from the nasion through the preauricular midpoint with the scalp) |
+| `inion` | `--inion` | none | scalp unit |  | the inion [x, y, z] in the scalp's unit; null: nxr::instrument::inionFromLandmarks (the farthest crossing of the line from the nasion through the preauricular midpoint with the scalp) |
 | `tolerance` | `--tolerance` | `1e-7` | fraction |  | Cz stops when it moves less than this fraction of the nasion - inion distance |
 | `max_iterations` | `--max-iterations` | `100` | iterations |  | the most Cz iterations before refusing |
 
@@ -38,9 +38,9 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | phase | node | in | with | out |
 |---|---|---|---|---|
 | before | [`geometry.surface_parts`](../nodes.md) | surface=scalp |  | vertices, faces |
-| before | [`meeg.inion_from_landmarks`](../nodes.md) | vertices=vertices, faces=faces, landmarks=landmarks | inion=$inion | landmarks_with_inion |
-| before | [`meeg.eeg_montage_1005`](../nodes.md) | scalp_vertices=vertices, scalp_faces=faces, landmarks=landmarks_with_inion | tolerance=$tolerance, max_iterations=$max_iterations | positions |
-| before | [`meeg.montage_labels`](../nodes.md) | positions=positions |  | names, system |
+| before | [`instrument.inion_from_landmarks`](../nodes.md) | vertices=vertices, faces=faces, landmarks=landmarks | inion=$inion | landmarks_with_inion |
+| before | [`instrument.eeg_montage_1005`](../nodes.md) | scalp_vertices=vertices, scalp_faces=faces, landmarks=landmarks_with_inion | tolerance=$tolerance, max_iterations=$max_iterations | positions |
+| before | [`instrument.montage_labels`](../nodes.md) | positions=positions |  | names, system |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 
@@ -64,7 +64,7 @@ THE GRAPH:  scalp (surface) --[surface_parts]--> vertices, faces;  vertices, fac
 Stored: the points manifold `<name>` (positions in the scalp's coordinate system, its aliases T3 = T7, T4 = T8, T5 = P7, T6 = P8 in its producer), its names `<name>_names` (one level per point) and the partition
 `<name>_system` (levels 10-20, 10-10, 10-05: the narrowest system a point belongs to; the 10-10 system is the levels 10-20 and 10-10 together, the 10-05 all). `import recording --montage <name>` reads it.
 
-What it cannot resolve: these are the SYSTEM's positions on this head model, not where a cap sits on a person; the inion is a stated convention (nxr::meeg::inionFromLandmarks, or the caller's `--inion`), not the bump the inion is.
+What it cannot resolve: these are the SYSTEM's positions on this head model, not where a cap sits on a person; the inion is a stated convention (nxr::instrument::inionFromLandmarks, or the caller's `--inion`), not the bump the inion is.
 
   nxr-neuro run montage --dataset <template package or dataset> --subject <template> [--scalp head --landmarks head_landmarks --name eeg_1005]
 ```

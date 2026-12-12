@@ -1,18 +1,18 @@
 // THE VORTEX CORES' TWO PASSES (spec docs/specs/2026-11-14-vortex-cores-port.md, piece 5; docs/specs/2026-11-14-spatial-events.md, decisions 1 and 5), run on a synthetic two-hemisphere source space (never a real dataset):
 // a free kernel of random currents, a recording of a 10 Hz oscillation plus noise, the frame tiling of the 8-12 Hz band (36 frames a cycle), a window of "bursts" with a bad span inside it.
 //   - `run vortex_core_threshold`: the distribution of |hatted curl| over the burst frames (inside the window, outside the bad span) stored as a STATISTIC (measure count, method histogram): its range fixed from the
-//     first 3000 good frames (the window holds more), its counts equal the DIRECT histogram of the direct field (nxr::stats::histogram on M Re(Z) sampled at the frames)
+//     first 3000 good frames (the window holds more), its counts equal the DIRECT histogram of the direct field (nxr::statistics::histogram on M Re(Z) sampled at the frames)
 //   - `run vortex_cores`: reads that statistic BY NAME as an input, derives the 98th percentile, and stores the cores: a spans Selection with ONE MEMBER PER CORE on its frame (several members share a frame), and the
-//     attributes (frame, sense, centre_vertex, centre, area, peak) as measurements over it, all equal to nxr::select::corePatches called directly on the direct field with the same threshold
+//     attributes (frame, sense, centre_vertex, centre, area, peak) as measurements over it, all equal to nxr::selection::corePatches called directly on the direct field with the same threshold
 //   - the result does not depend on the chunk size: the same samples stored in chunks of 4096 and of 1000 give the same distribution and the same cores
 //   - the percentile is derived at read: another percentile is another threshold from the same stored counts (a lower one finds more cores); a rerun is a hit
 //   - the TRACKS (piece 6): `vortex_cores` links the cores frame to frame (`tracks`, after the chunk loop) and stores a spans Selection `vortex_cores.tracks.<recording>` (one member per track of at least `min_frames`
 //     frames, its span first to last core's frame) with first_frame, last_frame, n_frames, path_length, displacement, sense as measurements, and the labelling `track` (a measurement over the cores); all equal to
-//     nxr::select::link called directly on the stored cores; the same tracks from chunks of 1000 and 4096; a longer link distance joins more; min_frames 1 stores the lone cores too; a rerun is a hit
-//   - the CROSSINGS (piece 7): `tile_crossings` stores ONE measurement over the level's tiles (rows stage x sense, members the tiles then `bridge`, components the vector sum then the count), equal to nxr::select::track_crossings::crossings
+//     nxr::selection::link called directly on the stored cores; the same tracks from chunks of 1000 and 4096; a longer link distance joins more; min_frames 1 stores the lone cores too; a rerun is a hit
+//   - the CROSSINGS (piece 7): `tile_crossings` stores ONE measurement over the level's tiles (rows stage x sense, members the tiles then `bridge`, components the vector sum then the count), equal to nxr::selection::track_crossings::crossings
 //     called directly on the stored tracks' steps with the frames and the transport made here; R and the unbiased rho2 are derived at read from them; a rerun is a hit; a stage named without its Selection is refused; `repeat compute --stage NAME` reads the stage names the rows carry
 //   - the RUN-TO-RUN REPEAT (piece 8): `repeat compute` over the two recordings' stored crossings (here the same samples cut in other chunks: the same motion twice) stores the per-tile dot products and the count-weighted mean
-//     cosine as two statistics, equal to nxr::select::track_crossings::repeat on the stored arrays, the cosine 1; with one run's vectors reversed it is -1; a rerun is a hit; the same recording twice, a missing run and a stage out of range
+//     cosine as two statistics, equal to nxr::selection::track_crossings::repeat on the stored arrays, the cosine 1; with one run's vectors reversed it is -1; a rerun is a hit; the same recording twice, a missing run and a stage out of range
 //     are refused
 //   - the plan: a threshold made from another chain (the spatial shape) is refused, a field not on the frame tiling is refused, a percentile out of range is refused, a threshold that is no histogram is refused
 #include <unistd.h>
@@ -32,22 +32,22 @@
 #include "portable_random.h"
 #include "store_at.h"
 #include "nxr/bst/entities.h"
-#include "nxr/select/cores.h"
-#include "nxr/signal/timefilterbank.h"
-#include "nxr/signal/forms.h"
-#include "nxr/stats/histogram.h"
+#include "nxr/selection/cores.h"
+#include "nxr/spectral/line/timefilterbank.h"
+#include "nxr/spectral/surface/forms.h"
+#include "nxr/statistics/histogram.h"
 #include "nxr/io.h"
 #include "nxr/io/task/task.h"
 #include "nxr/io/testing/probe.h"
 #include "nxr/io/yaml.h"
-#include "nxr/select/dyadic.h"
+#include "nxr/grid/dyadic.h"
 #include "nxr/pipelines/eigen.h"
 #include "run_definition.h"
 #include "nxr/pipelines/runner.h"
 #include "nxr/pipelines/spatial_band.h"
-#include "nxr/signal/filters_fir.h"
-#include "nxr/select/tracks.h"
-#include "nxr/select/track_crossings.h"
+#include "nxr/spectral/line/filters_fir.h"
+#include "nxr/selection/tracks.h"
+#include "nxr/selection/track_crossings.h"
 #include "nxr/geometry/charts.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/frames.h"
@@ -57,7 +57,7 @@
 #include "measurement_helpers.h"
 #include "nxr/pipelines/meeg.h"
 #include "nxr/pipelines/surrogate_compare.h"
-#include "nxr/stats/nulltest.h"
+#include "nxr/statistics/nulltest.h"
 #include "make_grids.h"
 
 // the frames of the 8-12 Hz band: the definition `select_time_grid` rule frames gives 36 frames to a cycle of the band's centre (the geometric mean of its ends), exactly (not a power-of-two tile)
@@ -65,7 +65,7 @@ constexpr double kFramesPerCycle = 36.0;
 
 using namespace nxr::io;
 using namespace nxr::pipelines;
-namespace g = nxr::pipelines::graph;
+namespace g = nxr::pipelines::expression;
 namespace tk = nxr::io::task;
 namespace fs = std::filesystem;
 
@@ -220,17 +220,17 @@ int main() {
   SpatialBandOptions sbo; sbo.transform = "exact"; sbo.spatial_shape = "mexhat"; sbo.glued = true;
   const SpatialBand sband = make_spatial_band(ds, sub, S, SL, sbo);
   const std::int64_t Vg = sband.glued_vertices;
-  const auto gain = [&](double f) { return nxr::signal::timefilterbank::morletBand(f, 8.0, 12.0); };
-  const auto h = nxr::signal::gainTaps(gain, sfreq, false);
-  const auto re = nxr::signal::convolveRows(xf.data(), M, T, h, 0, T, false);
+  const auto gain = [&](double f) { return nxr::spectral::timefilterbank::morletBand(f, 8.0, 12.0); };
+  const auto h = nxr::spectral::gainTaps(gain, sfreq, false);
+  const auto re = nxr::spectral::convolveRows(xf.data(), M, T, h, 0, T, false);
   Eigen::MatrixXd Re(M, T);                                                      // the band-passed real signal (taps), for the power check below
   for (int c = 0; c < M; ++c) for (int t = 0; t < T; ++t) Re(c, t) = re[static_cast<std::size_t>(c) * T + t];
   const SurfaceInput S32 = read_surface(sub, std::string("cortex"));
   std::vector<float> P32(S32.vertices.begin(), S32.vertices.end());
-  const auto fop = nxr::signal::assembleFaceGradient(P32.data(), S32.faces.data(), static_cast<int>(S32.n_vertices()), static_cast<int>(S32.n_faces()));
+  const auto fop = nxr::spectral::assembleFaceGradient(P32.data(), S32.faces.data(), static_cast<int>(S32.n_vertices()), static_cast<int>(S32.n_faces()));
   Eigen::MatrixXd Kfree(3 * N, M);
   for (int r = 0; r < 3 * N; ++r) for (int c = 0; c < M; ++c) Kfree(r, c) = kfree[static_cast<std::size_t>(r) * M + c];
-  const Eigen::MatrixXd Mop = sband.apply_glued(nxr::signal::formOfFreeColumns(nxr::signal::Form::curl_tan, Kfree, fop));
+  const Eigen::MatrixXd Mop = sband.apply_glued(nxr::spectral::formOfFreeColumns(nxr::spectral::Form::curl_tan, Kfree, fop));
   const std::int64_t count = static_cast<std::int64_t>(std::floor(static_cast<double>(T - 1) * fps / sfreq)) + 1;
   std::vector<double> pos(static_cast<std::size_t>(count));
   for (std::int64_t j = 0; j < count; ++j) pos[static_cast<std::size_t>(j)] = static_cast<double>(j) * sfreq / fps;
@@ -276,15 +276,15 @@ int main() {
   // the direct histogram: the range from the first 3000 good frames' maximum, every good frame counted
   double mx = 0;
   for (std::size_t i = 0; i < 3000; ++i) for (std::int64_t v = 0; v < Vg; ++v) mx = std::max(mx, static_cast<double>(std::abs(Cf[static_cast<std::size_t>(v * count + good[i])])));
-  const nxr::stats::histogram::LogBins lb = nxr::stats::histogram::logBinsFor(mx);
+  const nxr::statistics::histogram::LogBins lb = nxr::statistics::histogram::logBinsFor(mx);
   std::vector<float> A(static_cast<std::size_t>(Vg) * good.size());
   for (std::int64_t v = 0; v < Vg; ++v) for (std::size_t i = 0; i < good.size(); ++i) A[static_cast<std::size_t>(v) * good.size() + i] = std::abs(Cf[static_cast<std::size_t>(v * count + good[i])]);
-  const nxr::stats::histogram::Counts direct = histogramTiles(A.data(), static_cast<std::size_t>(Vg), good.size(), good.size(), 1, lb);
+  const nxr::statistics::histogram::Counts direct = histogramTiles(A.data(), static_cast<std::size_t>(Vg), good.size(), good.size(), 1, lb);
   double l1 = 0, total = 0;
   for (int k = 0; k < 4096; ++k) { l1 += std::abs(H.values[static_cast<std::size_t>(k)] - static_cast<double>(direct.counts[static_cast<std::size_t>(k)])); total += H.values[static_cast<std::size_t>(k)]; }
   std::printf("  the stored histogram vs the direct one: hi %.9g vs %.9g, counts differ by %.0f of %.0f\n", H.options["hi"].get<double>(), lb.hi, l1, total);
   CHECK(total == static_cast<double>(Vg) * static_cast<double>(good.size()) && std::abs(H.options["hi"].get<double>() - lb.hi) < 1e-5 * lb.hi && H.options["lo"].get<double>() > 0 && l1 <= 2e-4 * total);
-  const double dthr98 = nxr::stats::histogram::binnedPercentile(direct.counts, lb, 98);
+  const double dthr98 = nxr::statistics::histogram::binnedPercentile(direct.counts, lb, 98);
   // chunk size independence: the same distribution from chunks of 4096 and of 1000
   { const StoredStatistic& Hb = hist.at("rest_b");
     double lb1 = 0;
@@ -300,19 +300,19 @@ int main() {
   const auto rc = g::run(ds, sub, dcor, base, all);
   CHECK(rc.size() == 2);
   const Stored C = read_cores(sub, "rest", fps, 0.0), Cb = read_cores(sub, "rest_b", fps, 0.0);
-  const double thr = nxr::stats::histogram::binnedPercentile([&] { std::vector<std::int64_t> c(4096); for (int k = 0; k < 4096; ++k) c[static_cast<std::size_t>(k)] = std::llround(H.values[static_cast<std::size_t>(k)]); return c; }(),
-                                                  nxr::stats::histogram::LogBins{H.options["lo"].get<double>(), H.options["hi"].get<double>(), 4096}, 98.0);
+  const double thr = nxr::statistics::histogram::binnedPercentile([&] { std::vector<std::int64_t> c(4096); for (int k = 0; k < 4096; ++k) c[static_cast<std::size_t>(k)] = std::llround(H.values[static_cast<std::size_t>(k)]); return c; }(),
+                                                  nxr::statistics::histogram::LogBins{H.options["lo"].get<double>(), H.options["hi"].get<double>(), 4096}, 98.0);
   // DIRECT: corePatches on the burst frames with the same threshold, the glued mesh's edges, vertex areas and positions
-  nxr::select::Mesh mesh; mesh.n = static_cast<int>(sband.glued_vertices); const SurfaceInput GS = read_surface(sub, "cortex_glued", true);
+  nxr::grid::Mesh mesh; mesh.n = static_cast<int>(sband.glued_vertices); const SurfaceInput GS = read_surface(sub, "cortex_glued", true);
   mesh.positions = GS.vertices; mesh.faces = GS.faces;
-  const std::vector<double> va = nxr::select::vertexAreas(mesh);
+  const std::vector<double> va = nxr::grid::vertexAreas(mesh);
   std::vector<std::pair<std::int32_t, std::int32_t>> pairs;
   for (std::size_t f = 0; f + 2 < GS.faces.size(); f += 3) for (int k = 0; k < 3; ++k) pairs.emplace_back(GS.faces[f + static_cast<std::size_t>(k)], GS.faces[f + static_cast<std::size_t>((k + 1) % 3)]);
   Eigen::MatrixXd cm(Vg, static_cast<Eigen::Index>(good.size()));
   for (std::int64_t v = 0; v < Vg; ++v) for (std::size_t i = 0; i < good.size(); ++i) cm(v, static_cast<Eigen::Index>(i)) = Cf[static_cast<std::size_t>(v * count + good[i])];
   Eigen::MatrixXd gp(Vg, 3);
   for (std::int64_t v = 0; v < Vg; ++v) for (int d = 0; d < 3; ++d) gp(v, d) = GS.vertices[static_cast<std::size_t>(3 * v + d)];
-  const nxr::select::Cores want = nxr::select::corePatches(cm, pairs, Eigen::Map<const Eigen::VectorXd>(va.data(), Vg), gp, thr, 0);
+  const nxr::selection::Cores want = nxr::selection::corePatches(cm, pairs, Eigen::Map<const Eigen::VectorXd>(va.data(), Vg), gp, thr, 0);
   std::printf("  threshold %.6g (direct histogram's %.6g); %lld cores stored, %lld direct\n", thr, dthr98, static_cast<long long>(C.frame.size()), static_cast<long long>(want.size()));
   CHECK(std::abs(thr - dthr98) <= 0.01 * dthr98);                              // the stored and the direct distributions are within a bin
   CHECK(want.size() > 100 && std::abs(static_cast<double>(C.frame.size()) - static_cast<double>(want.size())) <= 0.02 * static_cast<double>(want.size()));
@@ -388,8 +388,8 @@ int main() {
     std::vector<std::int8_t> cs(C.frame.size());
     Eigen::MatrixXd cc(static_cast<Eigen::Index>(C.frame.size()), 3);
     for (std::size_t k = 0; k < C.frame.size(); ++k) { cs[k] = C.sense[k] > 0 ? 1 : -1; cc(static_cast<Eigen::Index>(k), 0) = C.cx[k]; cc(static_cast<Eigen::Index>(k), 1) = C.cy[k]; cc(static_cast<Eigen::Index>(k), 2) = C.cz[k]; }
-    const nxr::select::Linked L = nxr::select::link(cf, cs, cc, link_m);
-    const nxr::select::TrackStats S = nxr::select::trackStats(cf, cs, cc, L.track, L.previous);
+    const nxr::selection::Linked L = nxr::selection::link(cf, cs, cc, link_m);
+    const nxr::selection::TrackStats S = nxr::selection::trackStats(cf, cs, cc, L.track, L.previous);
     std::vector<std::int64_t> keep;                                              // the tracks of >= 2 frames, in the order they start
     for (std::int64_t t = 0; t < S.size(); ++t) if (S.n_frames[static_cast<std::size_t>(t)] >= 2) keep.push_back(t);
     std::printf("  tracks: %zu stored (%lld found, %zu of 2+ frames linking the stored cores directly); the longest %.0f frames\n", T.first.size(), static_cast<long long>(L.tracks), keep.size(),
@@ -434,7 +434,7 @@ int main() {
     g::run(ds, sub, dcor, base, all);                                            // back to the defaults
   }
 
-  // ── THE CROSSINGS (piece 7): the stored tile_crossings against nxr::select::track_crossings on the stored tracks' steps ──
+  // ── THE CROSSINGS (piece 7): the stored tile_crossings against nxr::selection::track_crossings on the stored tracks' steps ──
   {
     const Stored C = read_cores(sub, "rest", fps, 0.0);
     const std::vector<float> lab = measure_of(sub, C.id, "track");
@@ -450,7 +450,7 @@ int main() {
     std::printf("  tile_crossings: [%lld rows x %lld members] (the %lld tiles and the bridge)\n", static_cast<long long>(nn.rows), static_cast<long long>(nn.members), static_cast<long long>(tiles));
     CHECK(nn.array_backed && nn.rows == 2 && nn.members == tiles + 1);
     // DIRECT: the steps of the stored tracks (each core after its track's first, from the previous core's centre), the surface's frames, the transport of each tile centre's frame, the glued domain
-    nxr::select::track_crossings::Steps st;
+    nxr::selection::track_crossings::Steps st;
     std::map<std::int64_t, std::size_t> last;
     std::vector<std::array<double, 6>> sv;
     for (std::size_t k = 0; k < lab.size(); ++k) {
@@ -473,25 +473,25 @@ int main() {
     nxr::geometry::Mat3 e1(nV, 3), e2(nV, 3);
     for (int i = 0; i < nV; ++i) for (int k = 0; k < 3; ++k) { e1(i, k) = B.e1[static_cast<std::size_t>(3 * i + k)]; e2(i, k) = B.e2[static_cast<std::size_t>(3 * i + k)]; }
     const Eigen::VectorXd gauge = nxr::geometry::gaugeAngle(kit, e1);
-    nxr::select::Mesh nm; nm.n = nV; nm.positions = NS.vertices; nm.faces = NS.faces;
-    const std::vector<double> narea = nxr::select::vertexAreas(nm);
-    const std::vector<int> cen = nxr::select::tileCentres(NS.vertices.data(), NL.tile, static_cast<int>(NL.nodes), narea);
-    const nxr::select::LeviCivita lc = nxr::select::leviCivita(kit, e1, e2, gauge, NL.tile, static_cast<int>(NL.nodes), cen);
+    nxr::grid::Mesh nm; nm.n = nV; nm.positions = NS.vertices; nm.faces = NS.faces;
+    const std::vector<double> narea = nxr::grid::vertexAreas(nm);
+    const std::vector<int> cen = nxr::grid::tileCentres(NS.vertices.data(), NL.tile, static_cast<int>(NL.nodes), narea);
+    const nxr::grid::LeviCivita lc = nxr::grid::leviCivita(kit, e1, e2, gauge, NL.tile, static_cast<int>(NL.nodes), cen);
     const nxr::geometry::Mat3 nrm = nxr::geometry::vertexNormals(NS.vertices.data(), nV, NS.faces.data(), static_cast<int>(NS.n_faces()));
     const internal::GluedDomain dom = internal::glued_domain(sub, NS);
     CHECK(dom.found);
     const std::int64_t Vg = dom.surface.n_vertices(), kept = static_cast<std::int64_t>(dom.support.size());
-    nxr::select::track_crossings::Surface G;
+    nxr::selection::track_crossings::Surface G;
     G.positions = Eigen::Map<const Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>>(dom.surface.vertices.data(), Vg, 3);
     G.normals = nxr::geometry::vertexNormals(dom.surface.vertices.data(), static_cast<int>(Vg), dom.surface.faces.data(), static_cast<int>(dom.surface.n_faces()));
     G.e1 = Eigen::MatrixXd::Constant(Vg, 3, std::nan("")); G.e2 = G.e1; G.rho = Eigen::VectorXd::Constant(Vg, std::nan(""));
-    G.node.assign(static_cast<std::size_t>(Vg), nxr::select::track_crossings::kBridge);
+    G.node.assign(static_cast<std::size_t>(Vg), nxr::selection::track_crossings::kBridge);
     for (std::int64_t i = 0; i < kept; ++i) { const int v = dom.support[static_cast<std::size_t>(i)]; G.normals.row(i) = nrm.row(v); G.e1.row(i) = e1.row(v); G.e2.row(i) = e2.row(v); G.rho[i] = lc.rho[v]; G.node[static_cast<std::size_t>(i)] = NL.tile[static_cast<std::size_t>(v)]; }
-    const nxr::select::track_crossings::Result want = nxr::select::track_crossings::crossings(st, {}, G, static_cast<int>(NL.nodes));
+    const nxr::selection::track_crossings::Result want = nxr::selection::track_crossings::crossings(st, {}, G, static_cast<int>(NL.nodes));
     long total = 0, diff = 0, bridge_total = 0;
     double dsum = 0, smax = 0;
     for (int sg = 0; sg < 2; ++sg) {
-      const Eigen::MatrixXd v = nxr::select::track_crossings::embedAtCentres(want.sum.col(sg), cen, e1, e2);
+      const Eigen::MatrixXd v = nxr::selection::track_crossings::embedAtCentres(want.sum.col(sg), cen, e1, e2);
       for (std::int64_t t = 0; t < tiles; ++t) {
         const std::size_t at = static_cast<std::size_t>(sg * nn.members + t);
         total += want.n(static_cast<Eigen::Index>(t), sg);
@@ -503,7 +503,7 @@ int main() {
       bridge_total += want.bridge_n[sg];
       diff += std::abs(static_cast<long>(nn.values[bat]) - static_cast<long>(want.bridge_n[sg]));
     }
-    std::printf("  %zu steps of the stored tracks make %ld crossings in the tiles (%ld on the bridge); the stored counts differ from nxr::select::track_crossings on the stored cores by %ld, the sums by at most %.1e (largest component %.2f)\n",
+    std::printf("  %zu steps of the stored tracks make %ld crossings in the tiles (%ld on the bridge); the stored counts differ from nxr::selection::track_crossings on the stored cores by %ld, the sums by at most %.1e (largest component %.2f)\n",
                 st.sense.size(), total, bridge_total, diff, dsum, smax);
     CHECK(total > 50 && diff <= std::max<long>(2, total / 100) && dsum < 0.05);    // the step links and places doubles; the test the stored float32 centres: a step on a tile border may fall in the next
     // R and the unbiased rho2 derived at read from the stored sum and count
@@ -531,7 +531,7 @@ int main() {
         if (it != last2.end()) { const double tj = static_cast<double>(C.frame[k]) / fps; mask.push_back(tj >= 2.0 && tj < 8.0); ++k2; }
         last2[static_cast<std::int64_t>(lab[k])] = k;
       }
-      const nxr::select::track_crossings::Result part = nxr::select::track_crossings::crossings(st, mask, G, static_cast<int>(NL.nodes));
+      const nxr::selection::track_crossings::Result part = nxr::selection::track_crossings::crossings(st, mask, G, static_cast<int>(NL.nodes));
       long before = 0, in_stage = 0, direct = 0, same = 1;
       for (std::int64_t t = 0; t <= tiles; ++t) for (int sg = 0; sg < 2; ++sg) {
         before += static_cast<long>(nn.values[static_cast<std::size_t>(sg * nn.members + t)]);
@@ -574,7 +574,7 @@ int main() {
     RunRepeatOptions ro;
     ro.recording_a = "rest"; ro.recording_b = "rest_b"; ro.min_crossings = 10;
     const auto r1 = run_repeat_compute(ds, sub, ro);
-    // DIRECT: nxr::select::track_crossings::repeat on the stored arrays (rows +1 and -1 pooled, the bridge member left out)
+    // DIRECT: nxr::selection::track_crossings::repeat on the stored arrays (rows +1 and -1 pooled, the bridge member left out)
     auto pooled = [&](const std::string& field) {
       auto get = [&](const char* m) { return measurement_values(sub, sel, field, std::nullopt, std::nullopt, m); };
       const MeasurementValues x = get("crossing_sum_x"), y = get("crossing_sum_y"), z = get("crossing_sum_z"), n = get("crossings");
@@ -582,9 +582,9 @@ int main() {
       Eigen::MatrixXd p(T, 3), m(T, 3); Eigen::VectorXd np(T), nm(T);
       for (std::int64_t t = 0; t < T; ++t) { p.row(t) << x.values[static_cast<std::size_t>(t)], y.values[static_cast<std::size_t>(t)], z.values[static_cast<std::size_t>(t)]; np[t] = n.values[static_cast<std::size_t>(t)];
         const std::size_t b = static_cast<std::size_t>(n.members + t); m.row(t) << x.values[b], y.values[b], z.values[b]; nm[t] = n.values[b]; }
-      return nxr::select::track_crossings::poolSenses(p, np, m, nm);
+      return nxr::selection::track_crossings::poolSenses(p, np, m, nm);
     };
-    const nxr::select::track_crossings::Repeat want = nxr::select::track_crossings::repeat(pooled(fa->id), pooled(fb->id), 10);
+    const nxr::selection::track_crossings::Repeat want = nxr::selection::track_crossings::repeat(pooled(fa->id), pooled(fb->id), 10);
     const StoredStatistic st = read_statistic(sub, "vortex_cores.run_repeat.rest.rest_b.tiles"), sw = read_statistic(sub, "vortex_cores.run_repeat.rest.rest_b.whole");
     bool dots = st.values.size() == static_cast<std::size_t>(want.dot.size());
     for (std::size_t t = 0; dots && t < st.values.size(); ++t) dots = (std::isnan(st.values[t]) && std::isnan(want.dot[static_cast<Eigen::Index>(t)])) || std::abs(st.values[t] - want.dot[static_cast<Eigen::Index>(t)]) < 1e-9;
@@ -716,7 +716,7 @@ int main() {
         Eigen::MatrixXd pl(T2, 3), mi(T2, 3); Eigen::VectorXd np(T2), nmm(T2);
         for (std::int64_t t = 0; t < T2; ++t) { const std::size_t a = static_cast<std::size_t>(t * 4), b = static_cast<std::size_t>((Mm + t) * 4);
           pl.row(t) << D.values[a], D.values[a + 1], D.values[a + 2]; np[t] = D.values[a + 3]; mi.row(t) << D.values[b], D.values[b + 1], D.values[b + 2]; nmm[t] = D.values[b + 3]; }
-        return nxr::select::track_crossings::poolSenses(pl, np, mi, nmm);
+        return nxr::selection::track_crossings::poolSenses(pl, np, mi, nmm);
       };
       auto data_pooled = [&](const std::string& rec) {
         const auto f2 = tk::Subject::of(sub).find({.cls = tk::Cls::field, .name = rec});
@@ -726,19 +726,19 @@ int main() {
         Eigen::MatrixXd pl(T2, 3), mi(T2, 3); Eigen::VectorXd np(T2), nmm(T2);
         for (std::int64_t t = 0; t < T2; ++t) { const std::size_t a = static_cast<std::size_t>(t), b = static_cast<std::size_t>(n.members + t);
           pl.row(t) << x.values[a], y.values[a], z.values[a]; np[t] = n.values[a]; mi.row(t) << x.values[b], y.values[b], z.values[b]; nmm[t] = n.values[b]; }
-        return nxr::select::track_crossings::poolSenses(pl, np, mi, nmm);
+        return nxr::selection::track_crossings::poolSenses(pl, np, mi, nmm);
       };
-      auto rho = [](const nxr::select::track_crossings::Pooled& p, int minn) { Eigen::VectorXd r(p.n.size()); for (Eigen::Index t = 0; t < p.n.size(); ++t) { const double n = p.n[t]; r[t] = n >= std::max(minn, 2) ? (p.sum.row(t).squaredNorm() - n) / (n * (n - 1)) : std::nan(""); } return r; };
-      const nxr::select::track_crossings::Pooled pa = data_pooled("rest"), pbb = data_pooled("rest_b");
+      auto rho = [](const nxr::selection::track_crossings::Pooled& p, int minn) { Eigen::VectorXd r(p.n.size()); for (Eigen::Index t = 0; t < p.n.size(); ++t) { const double n = p.n[t]; r[t] = n >= std::max(minn, 2) ? (p.sum.row(t).squaredNorm() - n) / (n * (n - 1)) : std::nan(""); } return r; };
+      const nxr::selection::track_crossings::Pooled pa = data_pooled("rest"), pbb = data_pooled("rest_b");
       const Eigen::VectorXd ra = rho(pa, 5);
       Eigen::VectorXd ex = Eigen::VectorXd::Zero(ra.size()), dex = Eigen::VectorXd::Zero(ra.size());
-      const auto rd = nxr::select::track_crossings::repeat(pa, pbb, 5);
+      const auto rd = nxr::selection::track_crossings::repeat(pa, pbb, 5);
       double nsum = 0, dsum = 0, cex = 0;
       for (std::int64_t i = 0; i < nd; ++i) {
         const auto da = pooled_draw("rest", i), db = pooled_draw("rest_b", i + 100000);      // run B's seeds are offset (independent draws)
         const Eigen::VectorXd rn = rho(da, 2);
         for (Eigen::Index t = 0; t < ra.size(); ++t) if (std::isfinite(ra[t]) && std::isfinite(rn[t]) && rn[t] >= ra[t]) ex[t] += 1;
-        const auto rp = nxr::select::track_crossings::repeat(da, db, 5);
+        const auto rp = nxr::selection::track_crossings::repeat(da, db, 5);
         for (Eigen::Index t = 0; t < ra.size(); ++t) if (std::isfinite(rd.dot[t]) && std::isfinite(rp.dot[t]) && rp.dot[t] >= rd.dot[t]) dex[t] += 1;
         if (std::isfinite(rd.cosine) && std::isfinite(rp.cosine) && rp.cosine >= rd.cosine) cex += 1;
         nsum += da.n.sum(); dsum += pa.n.sum();
@@ -746,16 +746,16 @@ int main() {
       const StoredStatistic sp = read_statistic(sub, "surrogate_lagfree_vortex_compare.rest.consistency_p"), rp2 = read_statistic(sub, "vortex_cores.run_repeat.rest.rest_b.p"), wp = read_statistic(sub, "vortex_cores.run_repeat.rest.rest_b.whole_p");
       bool same = sp.values.size() == static_cast<std::size_t>(3 * ra.size()) && rp2.values.size() == sp.values.size();
       for (Eigen::Index t = 0; same && t < ra.size(); ++t) {
-        const double want = std::isfinite(ra[t]) ? nxr::stats::sequentialP(static_cast<std::int64_t>(ex[t]), nd, 10) : std::nan(""), wantr = std::isfinite(rd.dot[t]) ? nxr::stats::sequentialP(static_cast<std::int64_t>(dex[t]), nd, 10) : std::nan("");
+        const double want = std::isfinite(ra[t]) ? nxr::statistics::sequentialP(static_cast<std::int64_t>(ex[t]), nd, 10) : std::nan(""), wantr = std::isfinite(rd.dot[t]) ? nxr::statistics::sequentialP(static_cast<std::int64_t>(dex[t]), nd, 10) : std::nan("");
         const double got = sp.values[static_cast<std::size_t>(3 * t)], gotr = rp2.values[static_cast<std::size_t>(3 * t)];
         same = same && ((std::isnan(want) && std::isnan(got)) || std::abs(want - got) < 1e-12) && ((std::isnan(wantr) && std::isnan(gotr)) || std::abs(wantr - gotr) < 1e-12);
         if (std::isfinite(ra[t])) same = same && sp.values[static_cast<std::size_t>(3 * t + 2)] == ex[t];
       }
       std::int64_t tested = 0; for (Eigen::Index t = 0; t < ra.size(); ++t) tested += std::isfinite(ra[t]);
       std::printf("  the stored p and exceedances equal the direct count over the stored draws (%lld tiles tested, repeat tiles %lld): %s; whole p %.3f (direct %.3f)\n", static_cast<long long>(tested), static_cast<long long>(rd.tilesUsed), same ? "yes" : "NO", wp.values[0],
-                  std::isfinite(rd.cosine) ? nxr::stats::sequentialP(static_cast<std::int64_t>(cex), nd, 10) : std::nan(""));
+                  std::isfinite(rd.cosine) ? nxr::statistics::sequentialP(static_cast<std::int64_t>(cex), nd, 10) : std::nan(""));
       CHECK(same && tested > 0 && text(sp.row, "measure") == "null_p" && text(sp.row, "method") == "besag_clifford");
-      CHECK(!std::isfinite(rd.cosine) || std::abs(wp.values[0] - nxr::stats::sequentialP(static_cast<std::int64_t>(cex), nd, 10)) < 1e-12);
+      CHECK(!std::isfinite(rd.cosine) || std::abs(wp.values[0] - nxr::statistics::sequentialP(static_cast<std::int64_t>(cex), nd, 10)) < 1e-12);
       const StoredStatistic cr = read_statistic(sub, "surrogate_lagfree_vortex_compare.rest.crossing_ratio"), nrs = read_statistic(sub, "surrogate_lagfree_vortex_compare.rest.resultant");
       std::printf("  data-to-null crossings %.2f (data %.0f, null mean %.1f); the null's mean resultant stored [%lld x %lld]\n", dsum / nsum * static_cast<double>(nd) / static_cast<double>(nd), dsum / static_cast<double>(nd), nsum / static_cast<double>(nd), static_cast<long long>(nrs.shape[0]), static_cast<long long>(nrs.shape[1]));
       CHECK(cr.values.size() == static_cast<std::size_t>(ra.size()) && nrs.shape.size() == 2 && nrs.shape[1] == 4);
@@ -781,14 +781,14 @@ int main() {
   { Json s = base; s["threshold_statistic"] = "no.such.statistic"; CHECK(refused(dcor, s).find("threshold") != std::string::npos); }
   { std::string t = "pipeline: no_frames\ninputs:\n  recording: {field: recording, each: true, where: {name: rest}}\n  kernel: {operator: inverse kernel, from: recording.manifold.0}\n  tiles: {selection: ladder, manifold: kernel.to}\n"
                     "  threshold: {statistic: histogram, where: {name: vortex_core_threshold.histogram.rest}}\nsteps:\n  chunks:\n    over: recording\n    do:\n"
-                    "      - {step: signal.analytic, in: {x: recording}, with: {band: [8.0, 12.0]}, out: z}\n      - {step: meeg.apply_kernel, in: {x: z, kernel: kernel, tiles: tiles}, with: {spatial_scale: \"index:3\", transform: exact, form: curl_tan}, out: curl}\n"
-                    "      - {step: select.events.cores, in: {x: curl, threshold: threshold}, out: [cores, frame, sense, centre_vertex, centre, area, peak]}\noutputs:\n  cores: {kind: spans, types: [core]}\n  frame: {kind: measurement}\n  sense: {kind: measurement}\n"
+                    "      - {step: spectral.analytic, in: {x: recording}, with: {band: [8.0, 12.0]}, out: z}\n      - {step: operators.apply_kernel, in: {x: z, kernel: kernel, tiles: tiles}, with: {spatial_scale: \"index:3\", transform: exact, form: curl_tan}, out: curl}\n"
+                    "      - {step: selection.events.cores, in: {x: curl, threshold: threshold}, out: [cores, frame, sense, centre_vertex, centre, area, peak]}\noutputs:\n  cores: {kind: spans, types: [core]}\n  frame: {kind: measurement}\n  sense: {kind: measurement}\n"
                     "  centre_vertex: {kind: measurement}\n  centre: {kind: measurement}\n  area: {kind: measurement}\n  peak: {kind: measurement}\n";
     { const std::string why = what_of([&] { g::run(ds, sub, g::parse(parse_yaml(t, "f.yaml"), "f.yaml", t), Json::object(), g::RunOptions{}); }); CHECK(why.find("frame tiling") != std::string::npos); } }
   { std::string t = "pipeline: wrong_threshold\ninputs:\n  recording: {field: recording, each: true, where: {name: rest}}\n  kernel: {operator: inverse kernel, from: recording.manifold.0}\n  tiles: {selection: ladder, manifold: kernel.to}\n"
                     "  tiling: {selection: spans, manifold: recording.time, where: {name: \"{recording} time grid\"}}\n  welch: {statistic: welch}\nsteps:\n  chunks:\n    over: recording\n    do:\n"
-                    "      - {step: signal.analytic, in: {x: recording}, with: {band: [8.0, 12.0]}, out: z}\n      - {step: meeg.apply_kernel, in: {x: z, kernel: kernel, tiles: tiles}, with: {spatial_scale: \"index:3\", transform: exact, form: curl_tan}, out: curl}\n"
-                    "      - {step: signal.analytic_frames, in: {x: curl, tiling: tiling}, out: cf}\n      - {step: select.events.cores, in: {x: cf, threshold: welch}, out: [cores, frame, sense, centre_vertex, centre, area, peak]}\noutputs:\n  cores: {kind: spans, types: [core]}\n  frame: {kind: measurement}\n"
+                    "      - {step: spectral.analytic, in: {x: recording}, with: {band: [8.0, 12.0]}, out: z}\n      - {step: operators.apply_kernel, in: {x: z, kernel: kernel, tiles: tiles}, with: {spatial_scale: \"index:3\", transform: exact, form: curl_tan}, out: curl}\n"
+                    "      - {step: spectral.analytic_frames, in: {x: curl, tiling: tiling}, out: cf}\n      - {step: selection.events.cores, in: {x: cf, threshold: welch}, out: [cores, frame, sense, centre_vertex, centre, area, peak]}\noutputs:\n  cores: {kind: spans, types: [core]}\n  frame: {kind: measurement}\n"
                     "  sense: {kind: measurement}\n  centre_vertex: {kind: measurement}\n  centre: {kind: measurement}\n  area: {kind: measurement}\n  peak: {kind: measurement}\n";
     const std::string w = what_of([&] { g::run(ds, sub, g::parse(parse_yaml(t, "f.yaml"), "f.yaml", t), Json::object(), g::RunOptions{}); });
     CHECK(!w.empty()); }                                                         // no welch statistic stored: refused (nothing matches), never run

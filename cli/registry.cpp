@@ -103,9 +103,9 @@ std::string default_text(const nxr::io::Json& v) {
   return v.dump();
 }
 void add_definition(Table& t, const std::string& noun, const std::string& definition) {
-  nxr::pipelines::graph::Definition d;
+  nxr::pipelines::expression::Definition d;
   try {
-    d = nxr::pipelines::graph::load(definition);
+    d = nxr::pipelines::expression::load(definition);
   } catch (const std::exception& e) {            // a definition that does not load must not take the whole command line down: its command is listed, and says why it cannot run
     CommandDoc bad;
     bad.verb = "run";
@@ -129,7 +129,7 @@ void add_definition(Table& t, const std::string& noun, const std::string& defini
   c.old = {"run"};
   c.alias = false;
   c.unprobed = true;
-  c.span = nxr::pipelines::graph::streams_recording(d);   // a time range only for a definition that streams a recording (an eigensolve on a surface takes none)
+  c.span = nxr::pipelines::expression::streams_recording(d);   // a time range only for a definition that streams a recording (an eigensolve on a surface takes none)
   c.definition = definition;
   c.group = "Pipeline definitions";
   std::string first = d.description.substr(0, d.description.find_first_of(".\n"));
@@ -255,7 +255,7 @@ Table read_table() {
     }
   }
 #ifdef NXR_NEURO_WITH_PIPELINES
-  for (const std::string& name : nxr::pipelines::graph::available()) add_definition(t, name, name);
+  for (const std::string& name : nxr::pipelines::expression::available()) add_definition(t, name, name);
 #endif
   return t;
 }

@@ -1,4 +1,4 @@
-// nxr::signal tile flow (nxr/signal/tile_flow.h) on generated signals (no dataset):
+// nxr::signal tile flow (nxr/spectral/joint/tile_flow.h) on generated signals (no dataset):
 //   servedSynthesis: the inverse of a complete serving operator, the rank of an incomplete one;
 //   tileOperator: the kernel's rows averaged over each tile, composed with a synthesis;
 //   a planted directed lag (read through pairFlow and timeCellPairFlow): tile 1 follows tile 0 by tau on one component; the whole-run cross-spectrum's phase gives the lag back (-arg S_01 / 2 pi f = -tau, the reference's
@@ -12,12 +12,12 @@
 #include <Eigen/Dense>
 
 #include "check.h"
-#include "nxr/signal/fourier.h"
-#include "nxr/signal/flow_readout.h"
-#include "nxr/signal/source_flow.h"
-#include "nxr/signal/tile_flow.h"
+#include "nxr/spectral/line/fourier.h"
+#include "nxr/spectral/joint/flow_readout.h"
+#include "nxr/spectral/joint/source_flow.h"
+#include "nxr/spectral/joint/tile_flow.h"
 
-using namespace nxr::signal;
+using namespace nxr::spectral;
 using cd = std::complex<double>;
 
 int main() {

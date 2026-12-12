@@ -14,18 +14,18 @@
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/operators/trivial_connection.h"
+#include "nxr/geometry/trivial_connection.h"
 #include "nxr/geometry/transport.h"
 #include "nxr/geometry/parametrization.h"
-#include "nxr/operators/factorization.h"
-#include "nxr/operators/dec.h"
-#include "nxr/operators/dirac.h"
-#include "nxr/operators/laplacians.h"
-#include "nxr/operators/eigen.h"
-#include "nxr/signal/hodge_decomposition.h"
-#include "nxr/operators/assembled.h"
-#include "nxr/synthesis/fields.h"
-#include "nxr/signal/surface_calculus.h"
+#include "nxr/geometry/factorization.h"
+#include "nxr/geometry/dec.h"
+#include "nxr/geometry/dirac.h"
+#include "nxr/geometry/laplacians.h"
+#include "nxr/geometry/eigen.h"
+#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/geometry/assembled.h"
+#include "nxr/geometry/fields.h"
+#include "nxr/spectral/surface/surface_calculus.h"
 #include <iostream>
 #include <iomanip>
 #include <vector>
@@ -33,19 +33,16 @@
 #include "surface_of.h"
 
 using namespace nxr::geometry;
-using namespace nxr::operators;
-using namespace nxr::operators;
-using namespace nxr::operators::laplacian::connection;
+using namespace nxr::geometry::laplacian::connection;
 using namespace nxr::geometry::transport;
 using namespace nxr::geometry::connection;
-using namespace nxr::operators::connection;
 using namespace nxr::geometry::parametrization;
 using namespace nxr::geometry;
 using namespace nxr::geometry::query;
-using namespace nxr::synthesis;
-using namespace nxr::signal;
-using namespace nxr::operators;
-using namespace nxr::signal;
+using namespace nxr::geometry;
+using namespace nxr::spectral;
+using namespace nxr::geometry;
+using namespace nxr::spectral;
 
 // Generate a subdivided icosphere for a slightly larger test mesh
 void generateIcosphere(std::vector<double>& vertices, std::vector<int32_t>& faces) {
@@ -89,13 +86,13 @@ int main() {
 
     // ── Test 1: Operator assembly ────────────────────────────
     std::cout << "\n[Test 1] Operator Assembly" << std::endl;
-    auto ops = nxr::operators::assembleManifoldOperators(m);
+    auto ops = nxr::geometry::assembleManifoldOperators(m);
     std::cout << "  cotanLaplacian: " << ops.cotanLaplacian.nonZeros() << " nnz" << std::endl;
     std::cout << "  Total area: " << ops.totalArea << std::endl;
 
     // ── Test 2: DEC operators ────────────────────────────────
     std::cout << "\n[Test 2] DEC Operators" << std::endl;
-    auto dec = nxr::operators::assembleDECOperators(m);
+    auto dec = nxr::geometry::assembleDECOperators(m);
     std::cout << "  d0: " << dec.d0.rows() << "x" << dec.d0.cols() << " (" << dec.d0.nonZeros() << " nnz)" << std::endl;
     std::cout << "  d1: " << dec.d1.rows() << "x" << dec.d1.cols() << " (" << dec.d1.nonZeros() << " nnz)" << std::endl;
     std::cout << "  hodge1: " << dec.hodge1.rows() << "x" << dec.hodge1.cols() << std::endl;
@@ -103,7 +100,7 @@ int main() {
     // ── Test 3: Eigensolver ──────────────────────────────────
     std::cout << "\n[Test 3] Eigensolver" << std::endl;
     int k = 6;
-    auto result = nxr::operators::eigen(ops.cotanLaplacian, ops.mass, k);
+    auto result = nxr::geometry::eigen(ops.cotanLaplacian, ops.mass, k);
     std::cout << "  Eigenvalues:" << std::endl;
     for (int i = 0; i < result.k; i++) {
         std::cout << "    λ_" << i << " = " << std::setprecision(6) << result.eigenvalues(i) << std::endl;
@@ -111,12 +108,12 @@ int main() {
 
     // ── Test 4: Normalization ────────────────────────────────
     std::cout << "\n[Test 4] Normalization" << std::endl;
-    auto U_norm = nxr::operators::normalize(result.eigenvectors, ops.mass);
+    auto U_norm = nxr::geometry::normalize(result.eigenvectors, ops.mass);
     result.eigenvectors = U_norm;
 
     // ── Test 5: DC removal ───────────────────────────────────
     std::cout << "\n[Test 5] DC Removal" << std::endl;
-    auto noDC = nxr::operators::removeDC(result);
+    auto noDC = nxr::geometry::removeDC(result);
     std::cout << "  Modes remaining: " << noDC.k << std::endl;
 
     // ── Test 6: Poisson solver ───────────────────────────────
@@ -124,7 +121,7 @@ int main() {
     std::map<int, double> densityMap;
     densityMap[0] = 1.0;   // source at vertex 0
     densityMap[3] = -1.0;  // sink at vertex 3 (opposite side of icosahedron)
-    auto phi = nxr::operators::poisson(ops, *nxr::operators::laplacianFactor(ops.cotanLaplacian), densityMap);
+    auto phi = nxr::geometry::poisson(ops, *nxr::geometry::laplacianFactor(ops.cotanLaplacian), densityMap);
     std::cout << "  φ at source (v=0): " << phi(0) << std::endl;
     std::cout << "  φ at sink (v=3):   " << phi(3) << std::endl;
 
@@ -141,9 +138,9 @@ int main() {
 
     // ── Test 8: Hodge decomposition ──────────────────────────
     std::cout << "\n[Test 8] Hodge Decomposition" << std::endl;
-    auto omega = nxr::synthesis::randomOmega(nxr::geometry::meshTopology(m).nE);
-    auto coexact = nxr::operators::coexactFormSolver(dec);
-    auto hodge = nxr::signal::hodge(m, dec, *nxr::operators::exactFormFactor(dec), *coexact, omega);
+    auto omega = nxr::geometry::randomOmega(nxr::geometry::meshTopology(m).nE);
+    auto coexact = nxr::geometry::coexactFormSolver(dec);
+    auto hodge = nxr::spectral::hodge(m, dec, *nxr::geometry::exactFormFactor(dec), *coexact, omega);
     std::cout << "  ω norm:       " << omega.norm() << std::endl;
     std::cout << "  α norm:       " << hodge.exactPotential.norm() << std::endl;
     std::cout << "  β norm (V):   " << hodge.coExactPotentialV.norm() << std::endl;
@@ -171,12 +168,12 @@ int main() {
 
     // ── Test 11: Scalar gradient on Poisson solution ─────────
     std::cout << "\n[Test 11] Scalar Gradient" << std::endl;
-    auto grad = nxr::operators::gradient(m, phi);
+    auto grad = nxr::geometry::gradient(m, phi);
     std::cout << "  Gradient norm at face 0: " << grad.row(0).norm() << std::endl;
 
     // ── Test 12: Isolines on geodesic distances ──────────────
     std::cout << "\n[Test 12] Isolines" << std::endl;
-    auto iso = nxr::signal::isoline(m, dists, 10);
+    auto iso = nxr::spectral::isoline(m, dists, 10);
     std::cout << "  Segment count: " << iso.segmentCount << std::endl;
 
     // ── Test 13: Direction field (icosahedron: χ=2) ──────────
@@ -184,7 +181,7 @@ int main() {
     std::map<int, double> singularities;
     singularities[0] = 1.0;
     singularities[3] = 1.0;  // Antipodal vertices on icosahedron, sum = 2 = χ
-    auto dirField = nxr::operators::connection::trivial(m, dec, *nxr::operators::exactFormFactor(dec), singularities);
+    auto dirField = nxr::geometry::connection::trivial(m, dec, *nxr::geometry::exactFormFactor(dec), singularities);
     std::cout << "  χ = " << dirField.eulerCharacteristic << std::endl;
     std::cout << "  Gauss-Bonnet: " << (dirField.gaussBonnetSatisfied ? "OK" : "FAIL") << std::endl;
     std::cout << "  Direction at face 0: (" << dirField.directionVectors(0, 0) << ", "
@@ -192,7 +189,7 @@ int main() {
 
     // ── Test 14: Streamlines on the direction field ──────────
     std::cout << "\n[Test 14] Streamlines" << std::endl;
-    auto streams = nxr::signal::streamline(m, dirField.directionVectors, 5, 0.2, 100);
+    auto streams = nxr::spectral::streamline(m, dirField.directionVectors, 5, 0.2, 100);
     std::cout << "  Streamline segments: " << streams.segmentCount << std::endl;
 
     std::cout << "\n==========================================" << std::endl;

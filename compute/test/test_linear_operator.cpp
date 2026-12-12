@@ -1,4 +1,4 @@
-// THE OPERATOR TYPE (nxr/operators/linear_operator.h, nxr/signal/linear_forms.h), on random synthetic blocks:
+// THE OPERATOR TYPE (nxr/operators/linear_operator.h, nxr/spectral/linear_forms.h), on random synthetic blocks:
 //   1. the dot test in the metrics for EVERY form and combinator (one table, one loop), with each declared inverse and each checkable tag;
 //   2. every fusion rule gives what the unfused chain gives, and says so in its record;
 //   3. a composition of spaces that do not meet is refused before any data;
@@ -13,13 +13,13 @@
 #include "check.h"
 #include "mesh_helpers.h"
 #include "nxr/geometry/surface_arrays.h"
-#include "nxr/operators/dec.h"
+#include "nxr/geometry/dec.h"
 #include "nxr/operators/linear_operator.h"
-#include "nxr/signal/linear_forms.h"
-#include "nxr/signal/wavelet.h"
+#include "nxr/spectral/linear_forms.h"
+#include "nxr/spectral/line/wavelet.h"
 
 namespace ops = nxr::operators;
-namespace sig = nxr::signal;
+namespace sig = nxr::spectral;
 using ops::LinearOperator;
 using ops::Space;
 using ops::ValueType;
@@ -264,7 +264,7 @@ int main() {
     std::vector<int32_t> F;
     icosphere(2, Vx, F);
     const auto mesh = nxr::geometry::surfaceArrays(Vx.data(), static_cast<int>(Vx.size() / 3), F.data(), static_cast<int>(F.size() / 3));
-    const nxr::operators::DECOperators dec = nxr::operators::assembleDECOperators(mesh);
+    const nxr::geometry::DECOperators dec = nxr::geometry::assembleDECOperators(mesh);
     const Eigen::VectorXd star0 = dec.hodge0.diagonal(), star1 = dec.hodge1.diagonal();
     CHECK((star1.array() > 0).all());
     const Space vertices = space("sphere", star0.size(), ValueType::real, ops::Metric::diagonal(star0));
@@ -275,7 +275,7 @@ int main() {
     const ops::Block y = ops::randomBlock(edges, 2, 3), x = ops::randomBlock(vertices, 2, 4);
     const ops::Block codifferential = (star0.cwiseInverse().asDiagonal() * (dec.d0.transpose() * (star1.asDiagonal() * y.real()))).cast<std::complex<double>>();
     CHECK((d0.adjoint(y) - codifferential).norm() <= 1e-12 * codifferential.norm());
-    const ops::Block laplacian = (star0.cwiseInverse().asDiagonal() * (nxr::operators::cotanLaplacian(mesh) * x.real())).cast<std::complex<double>>();
+    const ops::Block laplacian = (star0.cwiseInverse().asDiagonal() * (nxr::geometry::cotanLaplacian(mesh) * x.real())).cast<std::complex<double>>();
     CHECK((d0.adjoint(d0.apply(x)) - laplacian).norm() <= 1e-10 * laplacian.norm());
   }
 

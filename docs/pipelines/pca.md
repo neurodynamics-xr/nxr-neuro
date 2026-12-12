@@ -34,7 +34,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`stats.pca`](../nodes.md) | x=x | members=$members, scale=$scale | components, scores, variance, centring |
+| before | [`statistics.pca`](../nodes.md) | x=x | members=$members, scale=$scale | components, scores, variance, centring |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 

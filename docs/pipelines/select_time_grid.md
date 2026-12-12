@@ -48,7 +48,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`select.time_grid`](../nodes.md) | line=line, event=event | rule=$rule, duration=$duration, band=$band, range=$range, voices=$voices, cycles=$cycles, frames_per_cycle=$frames_per_cycle, frames_per_tile=$frames_per_tile, overlap=$overlap, step=$step, origin=$origin | grid |
+| before | [`grid.time_grid`](../nodes.md) | line=line, event=event | rule=$rule, duration=$duration, band=$band, range=$range, voices=$voices, cycles=$cycles, frames_per_cycle=$frames_per_cycle, frames_per_tile=$frames_per_tile, overlap=$overlap, step=$step, origin=$origin | grid |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 
@@ -61,7 +61,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 ## Notes from the definition
 
 ```text
-THE TIME GRID OF A LINE: ONE maker (the node `select.time_grid`), one rule family: every member is [origin + i hop, origin + i hop + width) on the line's samples, width and hop 2^k samples (the Studio's `timeTiling`,
+THE TIME GRID OF A LINE: ONE maker (the node `grid.time_grid`), one rule family: every member is [origin + i hop, origin + i hop + width) on the line's samples, width and hop 2^k samples (the Studio's `timeTiling`,
 nxr `time_grid`). The rules differ only in how the width is resolved from the stated QUANTITY (never a level index):
 
   tiles        a duration (s): the first 2^k samples at least it (`natural_level`)

@@ -14,7 +14,7 @@
 #include "nxr/pipelines/measure.h"
 #include "nxr/pipelines/meeg.h"
 #include "nxr/pipelines/registration.h"
-#include "nxr/signal/crossspectral.h"
+#include "nxr/spectral/line/crossspectral.h"
 
 using namespace nxr::io;
 namespace fs = std::filesystem;
@@ -142,18 +142,18 @@ CommandResult read_crossspectrum_checked(const ReadCrossspectrumRequest& rq, con
   for (std::size_t i = 0; i < rows.size(); ++i) chans.push_back(Json::array({S.channels[static_cast<std::size_t>(rows[i])], S.channels[static_cast<std::size_t>(cols[i])]}));
   out["pairs"] = chans;
   if (reading == "delay") {
-    nxr::signal::PhaseSlopeOptions po;
-    po.weights = rq.weights == "none" ? nxr::signal::PhaseSlopeOptions::Weights::None : nxr::signal::PhaseSlopeOptions::Weights::Coherence;
-    const nxr::signal::PhaseSlope ps = nxr::signal::phaseSlope(S.C, f, po);
+    nxr::spectral::PhaseSlopeOptions po;
+    po.weights = rq.weights == "none" ? nxr::spectral::PhaseSlopeOptions::Weights::None : nxr::spectral::PhaseSlopeOptions::Weights::Coherence;
+    const nxr::spectral::PhaseSlope ps = nxr::spectral::phaseSlope(S.C, f, po);
     Json res = Json::array();
     for (std::size_t i = 0; i < rows.size(); ++i) { vals.push_back(ps.delayMs(rows[i], cols[i])); res.push_back(ps.residual(rows[i], cols[i])); }
     out["delay_ms"] = vals; out["residual_rad"] = res; out["weights"] = rq.weights;
   } else if (reading == "psi") {
-    const Eigen::MatrixXd psi = nxr::signal::phase_slope_index(S.C);
+    const Eigen::MatrixXd psi = nxr::spectral::phase_slope_index(S.C);
     for (std::size_t i = 0; i < rows.size(); ++i) vals.push_back(psi(rows[i], cols[i]));
     out["psi"] = vals;
   } else {
-    const auto H = nxr::signal::coherency(S.C);
+    const auto H = nxr::spectral::coherency(S.C);
     for (std::size_t i = 0; i < rows.size(); ++i) {
       Json re = Json::array(), im = Json::array(), ab = Json::array(), ph = Json::array(), un = Json::array();
       double last = 0;

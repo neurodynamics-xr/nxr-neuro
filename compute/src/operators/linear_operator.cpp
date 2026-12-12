@@ -7,7 +7,7 @@
 #include <stdexcept>
 #include <utility>
 
-#include "nxr/operators/factorization.h"
+#include "nxr/geometry/factorization.h"
 
 namespace nxr::operators {
 
@@ -421,7 +421,7 @@ struct LowRankForm : Form {
 
 struct FactoredInverseForm : Form {
   Sparse matrix;
-  std::shared_ptr<const CholeskyFactor> factor;
+  std::shared_ptr<const geometry::CholeskyFactor> factor;
   std::string name() const override { return "factored_inverse"; }
   Block apply(const Block& x) const override {
     Block out(x.rows(), x.cols());
@@ -723,7 +723,7 @@ LinearOperator factoredInverse(const Sparse& A, const Space& space) {
   need(A.rows() == space.size && A.cols() == space.size, "a factored matrix " + sizeText(A.rows(), A.cols()) + " on " + space.describe());
   auto f = std::make_shared<FactoredInverseForm>();
   f->matrix = A;
-  auto factor = std::make_shared<CholeskyFactor>(A);
+  auto factor = std::make_shared<geometry::CholeskyFactor>(A);
   need(factor->info() == Eigen::Success, "the factored matrix is symmetric positive definite (its Cholesky factorisation failed)");
   f->factor = factor;
   Structures s = static_cast<Structures>(Structure::factored);

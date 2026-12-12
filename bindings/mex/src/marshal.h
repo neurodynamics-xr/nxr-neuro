@@ -27,18 +27,18 @@
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/operators/trivial_connection.h"
+#include "nxr/geometry/trivial_connection.h"
 #include "nxr/geometry/transport.h"
 #include "nxr/geometry/parametrization.h"
-#include "nxr/operators/factorization.h"
-#include "nxr/operators/dec.h"
-#include "nxr/operators/dirac.h"
-#include "nxr/operators/laplacians.h"
-#include "nxr/operators/eigen.h"
-#include "nxr/signal/hodge_decomposition.h"
-#include "nxr/operators/assembled.h"
-#include "nxr/synthesis/fields.h"
-#include "nxr/signal/surface_calculus.h"
+#include "nxr/geometry/factorization.h"
+#include "nxr/geometry/dec.h"
+#include "nxr/geometry/dirac.h"
+#include "nxr/geometry/laplacians.h"
+#include "nxr/geometry/eigen.h"
+#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/geometry/assembled.h"
+#include "nxr/geometry/fields.h"
+#include "nxr/spectral/surface/surface_calculus.h"
 #include "mex.h"
 
 #include <complex>
@@ -344,7 +344,7 @@ inline std::vector<std::int32_t> mxToFaceBuffer(const mxArray* arr, int& nFOut) 
 
 // ── Struct builders for compound return values ──────────────
 
-inline mxArray* meshOperatorsToStruct(const nxr::operators::ManifoldOperators& ops,
+inline mxArray* meshOperatorsToStruct(const nxr::geometry::ManifoldOperators& ops,
                                       int nV, int nE, int nF) {
     const char* fields[] = {
         "cotanLaplacian", "mass", "vertexDualAreas", "vertexNormals",
@@ -366,7 +366,7 @@ inline mxArray* meshOperatorsToStruct(const nxr::operators::ManifoldOperators& o
     return s;
 }
 
-inline mxArray* eigenResultToStruct(const nxr::operators::EigenResult& r) {
+inline mxArray* eigenResultToStruct(const nxr::geometry::EigenResult& r) {
     const char* fields[] = {"eigenvectors", "eigenvalues", "k", "nConverged"};
     mxArray* s = mxCreateStructMatrix(1, 1, 4, fields);
     mxSetField(s, 0, "eigenvectors", eigenMatrixToMx(r.eigenvectors));
@@ -379,11 +379,11 @@ inline mxArray* eigenResultToStruct(const nxr::operators::EigenResult& r) {
 /** Read back an EigenResult struct previously returned by
  *  eigenResultToStruct. Used by removeDC, which takes the result
  *  of solve and returns a trimmed copy. */
-inline nxr::operators::EigenResult mxToEigenResult(const mxArray* s) {
+inline nxr::geometry::EigenResult mxToEigenResult(const mxArray* s) {
     if (!mxIsStruct(s)) {
         throw std::invalid_argument("expected an EigenResult struct");
     }
-    nxr::operators::EigenResult r;
+    nxr::geometry::EigenResult r;
     mxArray* uField = mxGetField(s, 0, "eigenvectors");
     mxArray* lField = mxGetField(s, 0, "eigenvalues");
     if (!uField || !lField) {
@@ -402,7 +402,7 @@ inline nxr::operators::EigenResult mxToEigenResult(const mxArray* s) {
 // mxArray, sparse → CSC, so these builders just forward to the existing
 // eigen*ToMx helpers. Parity with WASM is numerical, not byte-layout.
 
-inline mxArray* decOperatorsToStruct(const nxr::operators::DECOperators& dec) {
+inline mxArray* decOperatorsToStruct(const nxr::geometry::DECOperators& dec) {
     const char* fields[] = {"d0", "d1", "hodge0", "hodge1", "hodge2", "hodge1Inverse"};
     mxArray* s = mxCreateStructMatrix(1, 1, 6, fields);
     mxSetField(s, 0, "d0",            eigenSparseToMx(dec.d0));
@@ -415,8 +415,8 @@ inline mxArray* decOperatorsToStruct(const nxr::operators::DECOperators& dec) {
 }
 
 inline mxArray* connectionLaplacianToStruct(
-    const nxr::operators::laplacian::connection::ConnectionLaplacian& cl) {
-    namespace ns = nxr::operators::laplacian::connection;
+    const nxr::geometry::laplacian::connection::ConnectionLaplacian& cl) {
+    namespace ns = nxr::geometry::laplacian::connection;
     const char* fields[] = {"K_real", "K_imag", "frameE1", "frameE2",
                             "baseDim", "outputDim",
                             "nSym", "regularization", "domain", "format"};
@@ -471,7 +471,7 @@ inline mxArray* vertexFramesToStruct(const nxr::geometry::VertexFrames& f) {
     return s;
 }
 
-inline mxArray* hodgeResultToStruct(const nxr::signal::HodgeResult& r) {
+inline mxArray* hodgeResultToStruct(const nxr::spectral::HodgeResult& r) {
     const char* fields[] = {
         "exactPotential", "coExactPotentialF", "coExactPotentialV",
         "combinedPotential", "omega", "dAlpha", "deltaBeta", "gamma",
@@ -513,7 +513,7 @@ inline mxArray* positionsSegmentsToStruct(const Eigen::MatrixXd& positions, int 
 }
 
 inline mxArray* directionFieldResultToStruct(
-    const nxr::operators::connection::DirectionFieldResult& r) {
+    const nxr::geometry::connection::DirectionFieldResult& r) {
     const char* fields[] = {"connections", "directionVectors", "orthogonalVectors",
                             "vertexVectors", "vertexOrthogonalVectors",
                             "eulerCharacteristic", "gaussBonnetSatisfied"};

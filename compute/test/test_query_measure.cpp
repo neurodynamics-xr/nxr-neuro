@@ -17,21 +17,21 @@
 #include "nxr/geometry/curvature.h"
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/parametrization.h"
-#include "nxr/operators/assembled.h"
-#include "nxr/signal/surface_calculus.h"
+#include "nxr/geometry/assembled.h"
+#include "nxr/spectral/surface/surface_calculus.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/mesh.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/operators/trivial_connection.h"
+#include "nxr/geometry/trivial_connection.h"
 #include "nxr/geometry/transport.h"
-#include "nxr/operators/factorization.h"
-#include "nxr/operators/dec.h"
-#include "nxr/operators/dirac.h"
-#include "nxr/operators/laplacians.h"
-#include "nxr/operators/eigen.h"
-#include "nxr/signal/hodge_decomposition.h"
-#include "nxr/synthesis/fields.h"
+#include "nxr/geometry/factorization.h"
+#include "nxr/geometry/dec.h"
+#include "nxr/geometry/dirac.h"
+#include "nxr/geometry/laplacians.h"
+#include "nxr/geometry/eigen.h"
+#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/geometry/fields.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -79,7 +79,7 @@ int main() {
     const int nF = static_cast<int>(F.size() / 3);
 
     const auto m = surfaceOf(V.data(), nV, F.data(), nF);
-    auto ops = nxr::operators::assembleManifoldOperators(m);
+    auto ops = nxr::geometry::assembleManifoldOperators(m);
     const double totalArea = ops.totalArea;
     std::cout << "  mesh: " << nV << " V, " << nF << " F, total area " << totalArea << std::endl;
 

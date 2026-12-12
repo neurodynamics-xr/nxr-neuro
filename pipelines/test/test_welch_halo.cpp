@@ -1,4 +1,4 @@
-// test_welch_halo: Welch's accumulating node (signal.psd), run through the executor block by block the way the runner feeds it (each block owns its columns and carries the right halo of n - 1
+// test_welch_halo: Welch's accumulating node (spectral.psd), run through the executor block by block the way the runner feeds it (each block owns its columns and carries the right halo of n - 1
 // samples, read past the span's end the node is not to read), gives the result of the whole record BIT FOR BIT, whatever the cut: chunks smaller than, equal to and larger than a segment (a segment
 // over three chunks, a chunk holding no whole segment), a bad span inside a halo, a span that begins off the chunk grid and one that ends mid-segment. The reference is the compute function `psd` on
 // the span's samples. A real recording and one complex series. Synthetic data only.
@@ -6,13 +6,13 @@
 #include <cstdio>
 #include <vector>
 
-#include "nxr/graph/execution.h"
-#include "nxr/graph/graph.h"
+#include "nxr/expression/execution.h"
+#include "nxr/expression/expression.h"
 #include "nxr/pipelines/welch_steps.h"
-#include "nxr/signal/spectral.h"
+#include "nxr/spectral/line/spectral.h"
 
-namespace g = nxr::graph;
-namespace sp = nxr::signal::spectral;
+namespace g = nxr::expression;
+namespace sp = nxr::spectral::welch;
 using g::Json;
 
 namespace {
@@ -35,9 +35,9 @@ sp::WelchOptions options() {
   o.segmentSamples = kSeg;
   return o;
 }
-g::Graph psd_graph() {
-  g::Graph gr; gr.name = "psd"; gr.inputs = {"x"}; gr.outputs = {"psd"};
-  g::Use u; u.node = "signal.psd"; u.in = {{"x", "x"}}; u.out = {"psd"};
+g::Expression psd_graph() {
+  g::Expression gr; gr.name = "psd"; gr.inputs = {"x"}; gr.outputs = {"psd"};
+  g::Use u; u.node = "spectral.psd"; u.in = {{"x", "x"}}; u.out = {"psd"};
   u.with = Json{{"segment_rule", "round"}, {"segment_samples", kSeg}, {"overlap", 0.5}, {"window", "hamming"}, {"detrend", "constant"}, {"scaling", "density"}};
   gr.chunks = {u};
   return gr;
@@ -70,7 +70,7 @@ g::Array run(const g::Checked& c, const Eigen::MatrixXd& re, const Eigen::Matrix
 
 void one(bool complex) {
   g::Types types{{"x", stream_type(complex ? 1 : C, complex)}};
-  nxr::pipelines::graph::register_welch_nodes();
+  nxr::pipelines::expression::register_welch_nodes();
   const g::Checked c = g::check(psd_graph(), types);
   CHECK(c.halo == kSeg - 1);
   CHECK(c.nodes[c.loop[0]].planned.halo == kSeg - 1);

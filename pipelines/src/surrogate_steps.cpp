@@ -1,10 +1,10 @@
 // nxr-pipelines — the registered steps of the LAG-FREE SURROGATES (spec docs/specs/2026-11-17-surrogates.md; compute nxr::synthesis):
 //
 //   (power_series is gone: the data's band power per tile is a stored MEASUREMENT, `measure` preset surrogate_lagfree_envelope, read by name by surrogate.lagfree; so is the PSD's channel mean, preset psd_channel_mean: rule 13/32)
-//   surrogate.lagfree_mixing  setup        the ZERO-LAG MIXING of the band: √(Re C) of its stored cross-spectrum at unit mean channel variance (nxr::synthesis::zeroLagMixing), an operator [M × M] over the
+//   surrogate.lagfree_mixing  setup        the ZERO-LAG MIXING of the band: √(Re C) of its stored cross-spectrum at unit mean channel variance (nxr::statistics::zeroLagMixing), an operator [M × M] over the
 //                                          cross-spectrum's channels, with its provenance; composed into the first linear map of the chain (apply_kernel's `pre_operator`).
 //   surrogate.lagfree         chunk        ONE DRAW, UNMIXED: per channel of the stored cross-spectrum, Gaussian noise with the recording's own mean spectrum (the stored Welch PSD: never flat), scaled in time
-//                                          to the data's tile power over the draw's expected power through the band's analytic gain (nxr::synthesis::shapedNoiseBlock). A function of the SAMPLE INDEX (a
+//                                          to the data's tile power over the draw's expected power through the band's analytic gain (nxr::statistics::shapedNoiseBlock). A function of the SAMPLE INDEX (a
 //                                          counter-based generator): the draw does not depend on the chunk size; another `seed` is another draw. It reads NO sample of x (the recording declared `read: shape`):
 //                                          only its rows, rate and samples. Its output AWAITS the mixing (`awaits_operator`): the time steps after it are linear and the same on every channel, so the mixing
 //                                          commutes with them and is applied once, composed into the spatial operator (spec section 4).
@@ -17,12 +17,12 @@
 #include <map>
 #include <memory>
 
-#include "nxr/signal/timefilterbank.h"
+#include "nxr/spectral/line/timefilterbank.h"
 #include "nxr/pipelines/meeg.h"
 #include "nxr/pipelines/registry.h"
-#include "nxr/synthesis/lagfree.h"
+#include "nxr/statistics/lagfree.h"
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
 namespace {
 void need(bool ok, const std::string& msg) { if (!ok) refuse(msg); }
@@ -38,12 +38,12 @@ void statistic_input(const Value& t, const std::string& who, const std::string& 
   need(m == method && std::find(measures.begin(), measures.end(), me) != measures.end(), who + ": " + port + " " + nxr::io::text(*t.row, "name") + " is a statistic of method " + m + ", measure " + me + "; it must be method " + method + " (" + measures[0] + ")");
 }
 std::function<double(double)> gain_of(const Json& p) {
-  nxr::signal::timefilterbank::BandShape shape;
+  nxr::spectral::timefilterbank::BandShape shape;
   shape.family = p["shape"].get<std::string>();
   shape.lo = p["band"][0].get<double>();
   shape.hi = p["band"][1].get<double>();
   if (p.contains("half_width") && p["half_width"].is_number()) shape.halfWidth = p["half_width"].get<double>();
-  return nxr::signal::timefilterbank::bandGain(shape);
+  return nxr::spectral::timefilterbank::bandGain(shape);
 }
 void band_params(const Json& p, const std::string& who, double rate) {
   const Json& b = p["band"];
@@ -98,19 +98,19 @@ struct SurState {
 void add_surrogate_steps(std::vector<StepSpec>& r) {
   {
     StepSpec s;
-    s.name = "synthesis.lagfree_mixing"; s.kind = "setup";
+    s.name = "statistics.lagfree_mixing"; s.kind = "setup";
     s.traits = node_traits(TimeBehaviour::pointwise, Precision::float64, OutputPrecision::float64, "once, from a stored cross-spectrum (no time axis), in double", {});
     s.inputs = {"cross_spectrum"}; s.outputs = {"mixing"};
     s.parameters = Json::object();
-    s.matches = "Rheome +rheome/+cores lagfreenull (Rh = the symmetric square root of the zero-lag covariance), pairsqrt; compute nxr::synthesis::zeroLagMixing";
+    s.matches = "Rheome +rheome/+cores lagfreenull (Rh = the symmetric square root of the zero-lag covariance), pairsqrt; compute nxr::statistics::zeroLagMixing";
     s.description = "the ZERO-LAG MIXING of the band: the symmetric square root of the real part of the stored cross-spectrum at unit mean channel variance, an operator [M × M] over the cross-spectrum's channels "
                     "(meta.channels, in order) with its provenance (meta.provenance: the cross-spectrum's id and name). A surrogate's unmixed draw awaits it; it is composed ONCE into the first linear map of the chain "
                     "(apply_kernel's `pre_operator`), never applied per sample";
     s.plan = [](const Values& ins, const Json&, const PlanContext&) {
-      statistic_input(ins.at("cross_spectrum"), "synthesis.lagfree_mixing", "cross_spectrum", "welch", {"cross_spectral_density"});
+      statistic_input(ins.at("cross_spectrum"), "statistics.lagfree_mixing", "cross_spectrum", "welch", {"cross_spectral_density"});
       Value y;
       y.cls = "operator";
-      y.facts = Json{{"operator_of", operator_of(ins.at("cross_spectrum"))}, {"linear", true}, {"made_by", "synthesis.lagfree_mixing"}};
+      y.facts = Json{{"operator_of", operator_of(ins.at("cross_spectrum"))}, {"linear", true}, {"made_by", "statistics.lagfree_mixing"}};
       return Values{{"mixing", y}};
     };
     s.prepare = [](const Values& ins, const Json&, ExecContext&) {
@@ -122,7 +122,7 @@ void add_surrogate_steps(std::vector<StepSpec>& r) {
       const MixingState& st = std::any_cast<const MixingState&>(st_);
       const auto cs = c.bound.cross_spectrum(st.name);
       Eigen::MatrixXd B;
-      try { B = nxr::synthesis::zeroLagMixing(cs.S); } catch (const std::invalid_argument& e) { refuse(std::string("synthesis.lagfree_mixing: ") + st.name + ": " + e.what()); }
+      try { B = nxr::statistics::zeroLagMixing(cs.S); } catch (const std::invalid_argument& e) { refuse(std::string("statistics.lagfree_mixing: ") + st.name + ": " + e.what()); }
       const std::int64_t M = B.rows();
       Array a;
       a.rows = M; a.cols = M;
@@ -137,7 +137,7 @@ void add_surrogate_steps(std::vector<StepSpec>& r) {
 
   {
     StepSpec s;
-    s.name = "synthesis.lagfree"; s.kind = "chunk";
+    s.name = "statistics.lagfree"; s.kind = "chunk";
     s.reads_shape_only = true;
     s.traits = node_traits(TimeBehaviour::windowed, Precision::float64, OutputPrecision::follows_input, "the noise is a function of the sample index (a counter-based generator) and reads no sample of the input; each output sample is that noise filtered by the shaping taps, made from the sample index on each side, so it asks no halo of the input; computed in double, stored as float32", "none from the input: the taps' reach (`taps_half` samples each side) is made from the sample index");
     s.inputs = {"x", "psd", "psd_channel_mean", "cross_spectrum", "power_series"}; s.outputs = {"y"};
@@ -146,24 +146,24 @@ void add_surrogate_steps(std::vector<StepSpec>& r) {
     s.description = "ONE LAG-FREE DRAW, UNMIXED, in place of the recording: per channel of the stored cross-spectrum one stream of Gaussian noise with the recording's own mean spectrum (the stored Welch PSD over those channels: never flat), "
                     "scaled in time to the data's tile power (`power_series`) over the draw's expected power through the band's analytic gain, so the mixed draw's analytic signal has the data's band envelope. A function of the SAMPLE "
                     "INDEX (a counter-based generator of `seed`): the draw does not depend on the chunk size; another `seed` is another draw. x is the recording's SHAPE (rows, rate, samples; `read: shape`): no sample is read. "
-                    "Channels the cross-spectrum does not cover are zero. The output AWAITS the zero-lag mixing (`synthesis.lagfree_mixing`), applied once in the first linear map (apply_kernel's `pre_operator`): it commutes "
+                    "Channels the cross-spectrum does not cover are zero. The output AWAITS the zero-lag mixing (`statistics.lagfree_mixing`), applied once in the first linear map (apply_kernel's `pre_operator`): it commutes "
                     "with every linear time step before it (spec docs/specs/2026-11-17-surrogates.md, section 4). `taps_half` 0: from the PSD's resolution (half = fs / (2 df), at most 4096)";
     s.plan = [](const Values& ins, const Json& p, const PlanContext&) {
       const Value& x = ins.at("x");
-      recording_input(x, "synthesis.lagfree", false);
-      band_params(p, "synthesis.lagfree", x.rate);
-      need(p["seed"].is_number_integer() && p["seed"].get<std::int64_t>() >= 0, "synthesis.lagfree: seed is a whole number >= 0 (a draw)");
-      need(p["taps_half"].is_number_integer() && p["taps_half"].get<int>() >= 0, "synthesis.lagfree: taps_half is a whole number >= 0 (0: from the PSD's resolution)");
-      statistic_input(ins.at("psd"), "synthesis.lagfree", "psd", "welch", {"power_density", "power"});
-      statistic_input(ins.at("cross_spectrum"), "synthesis.lagfree", "cross_spectrum", "welch", {"cross_spectral_density"});
-      measurement_input(ins.at("psd_channel_mean"), "synthesis.lagfree", "psd_channel_mean");
-      measurement_input(ins.at("power_series"), "synthesis.lagfree", "power_series");
+      recording_input(x, "statistics.lagfree", false);
+      band_params(p, "statistics.lagfree", x.rate);
+      need(p["seed"].is_number_integer() && p["seed"].get<std::int64_t>() >= 0, "statistics.lagfree: seed is a whole number >= 0 (a draw)");
+      need(p["taps_half"].is_number_integer() && p["taps_half"].get<int>() >= 0, "statistics.lagfree: taps_half is a whole number >= 0 (0: from the PSD's resolution)");
+      statistic_input(ins.at("psd"), "statistics.lagfree", "psd", "welch", {"power_density", "power"});
+      statistic_input(ins.at("cross_spectrum"), "statistics.lagfree", "cross_spectrum", "welch", {"cross_spectral_density"});
+      measurement_input(ins.at("psd_channel_mean"), "statistics.lagfree", "psd_channel_mean");
+      measurement_input(ins.at("power_series"), "statistics.lagfree", "power_series");
       Value y = x;
       y.row.reset();
       y.facts.erase("read");                                                  // the draw has values: the steps after it read them
-      y.facts["made_by"] = "synthesis.lagfree";
+      y.facts["made_by"] = "statistics.lagfree";
       y.facts["awaits_operator"] = Json{{"of", operator_of(ins.at("cross_spectrum"))}};
-      y.facts["surrogate"] = Json{{"generator", "synthesis.lagfree"}, {"seed", p["seed"]}, {"psd", nxr::io::text(*ins.at("psd").row, "name")}, {"cross_spectrum", nxr::io::text(*ins.at("cross_spectrum").row, "name")},
+      y.facts["surrogate"] = Json{{"generator", "statistics.lagfree"}, {"seed", p["seed"]}, {"psd", nxr::io::text(*ins.at("psd").row, "name")}, {"cross_spectrum", nxr::io::text(*ins.at("cross_spectrum").row, "name")},
                                   {"power_series", ins.at("power_series").facts["over"].value("selection", std::string())}, {"psd_channel_mean", ins.at("psd_channel_mean").facts["over"].value("selection", std::string())}};
       return Values{{"y", y}};
     };
@@ -171,18 +171,18 @@ void add_surrogate_steps(std::vector<StepSpec>& r) {
       SurState st;
       const Value& x = ins.at("x");
       const auto man = c.bound.manifold(x.manifolds[0]);
-      need(man.has_value(), "synthesis.lagfree: x's channels are not among the subject's manifolds");
+      need(man.has_value(), "statistics.lagfree: x's channels are not among the subject's manifolds");
       st.rows = nxr::io::integer(*man, "n_vertices");
       const auto cs = c.bound.cross_spectrum(nxr::io::text(*ins.at("cross_spectrum").row, "name"));
       st.channels = cs.channels;
       const std::int64_t M = static_cast<std::int64_t>(cs.channels.size());
-      for (const std::int32_t ch : st.channels) need(ch >= 0 && ch < st.rows, "synthesis.lagfree: the cross-spectrum's channel " + std::to_string(ch) + " is not one of x's " + std::to_string(st.rows) + " rows");
+      for (const std::int32_t ch : st.channels) need(ch >= 0 && ch < st.rows, "statistics.lagfree: the cross-spectrum's channel " + std::to_string(ch) + " is not one of x's " + std::to_string(st.rows) + " rows");
       // the spectrum: the PSD's mean over the cross-spectrum's channels, on its frequency line (k df)
       const nxr::io::StoredStatistic P = c.bound.statistic(nxr::io::text(*ins.at("psd").row, "name"));
-      need(P.shape.size() == 2, "synthesis.lagfree: the PSD " + nxr::io::text(*ins.at("psd").row, "name") + " is not [channels × frequencies]");
+      need(P.shape.size() == 2, "statistics.lagfree: the PSD " + nxr::io::text(*ins.at("psd").row, "name") + " is not [channels × frequencies]");
       const std::int64_t nf = P.shape[1];
       const double df = P.producer.value("frequency_resolution_hz", 0.0), fs = P.producer.value("sfreq", x.rate);
-      need(df > 0 && std::abs(fs - x.rate) < 1e-6 * x.rate, "synthesis.lagfree: the PSD's resolution or sampling rate is not recorded, or it is not the recording's");
+      need(df > 0 && std::abs(fs - x.rate) < 1e-6 * x.rate, "statistics.lagfree: the PSD's resolution or sampling rate is not recorded, or it is not the recording's");
       Eigen::VectorXd freq(nf), gain(nf), psd;
       for (std::int64_t k = 0; k < nf; ++k) freq[k] = static_cast<double>(k) * df;
       const auto g = gain_of(p);
@@ -193,23 +193,23 @@ void add_surrogate_steps(std::vector<StepSpec>& r) {
         const nxr::io::MeasurementValues pm = read_measurement(c.bound, ins.at("psd_channel_mean"), "mean");
         if (pm.members != 1 || pm.rows != nf) throw std::invalid_argument("psd_channel_mean is [" + std::to_string(pm.rows) + " frequencies x " + std::to_string(pm.members) + " members]; the PSD has " + std::to_string(nf) + " frequencies and the mean one member");
         psd = Eigen::Map<const Eigen::VectorXd>(pm.values.data(), nf);
-        st.taps = nxr::synthesis::spectrumShapingTaps(freq, psd, fs, half);
-        st.expected = nxr::synthesis::analyticGainPower(freq, psd, gain);             // the unscaled draw's mean |z|^2 through the analytic gain (unit-variance streams, unit mean channel variance after the mixing)
-      } catch (const std::invalid_argument& e) { refuse(std::string("synthesis.lagfree: ") + e.what() + " (band " + p["band"].dump() + " Hz)"); }
+        st.taps = nxr::statistics::spectrumShapingTaps(freq, psd, fs, half);
+        st.expected = nxr::statistics::analyticGainPower(freq, psd, gain);             // the unscaled draw's mean |z|^2 through the analytic gain (unit-variance streams, unit mean channel variance after the mixing)
+      } catch (const std::invalid_argument& e) { refuse(std::string("statistics.lagfree: ") + e.what() + " (band " + p["band"].dump() + " Hz)"); }
       // the data's tile power: the mean derived at read (sum / count); a tile with no good sample takes the one before it
       const nxr::io::MeasurementValues S = read_measurement(c.bound, ins.at("power_series"), "power");            // mean |z|^2 per tile over the cross-spectrum's channels
-      need(S.rows == 1, "synthesis.lagfree: power_series is [" + std::to_string(S.rows) + " rows x " + std::to_string(S.members) + " tiles]; one row of tiles (the channel set one member)");
+      need(S.rows == 1, "statistics.lagfree: power_series is [" + std::to_string(S.rows) + " rows x " + std::to_string(S.members) + " tiles]; one row of tiles (the channel set one member)");
       const std::int64_t n = S.members;
-      st.stride = time_tile_of(c.bound, ins.at("power_series"), "synthesis.lagfree");
-      need(st.stride > 1, "synthesis.lagfree: the power series' time grid records no tile");
+      st.stride = time_tile_of(c.bound, ins.at("power_series"), "statistics.lagfree");
+      need(st.stride > 1, "statistics.lagfree: the power series' time grid records no tile");
       st.power.assign(static_cast<std::size_t>(n), std::nan(""));
       for (std::int64_t k = 0; k < n; ++k) if (std::isfinite(S.values[static_cast<std::size_t>(k)])) st.power[static_cast<std::size_t>(k)] = S.values[static_cast<std::size_t>(k)];   // a tile with no good sample is NaN: it takes the one before it
       std::int64_t first_ok = -1;
       for (std::int64_t k = 0; k < n; ++k) if (std::isfinite(st.power[static_cast<std::size_t>(k)])) { first_ok = k; break; }
-      need(first_ok >= 0, "synthesis.lagfree: the power series holds no good tile");
+      need(first_ok >= 0, "statistics.lagfree: the power series holds no good tile");
       for (std::int64_t k = 0; k < n; ++k) { if (!std::isfinite(st.power[static_cast<std::size_t>(k)])) st.power[static_cast<std::size_t>(k)] = k > 0 ? st.power[static_cast<std::size_t>(k - 1)] : st.power[static_cast<std::size_t>(first_ok)]; }
       st.seed = static_cast<std::uint64_t>(p["seed"].get<std::int64_t>());
-      st.record = Json{{"generator", "synthesis.lagfree"}, {"seed", p["seed"]}, {"channels", M}, {"taps", st.taps.size()}, {"taps_half", half}, {"frequency_resolution_hz", df}, {"expected_power", st.expected}, {"tile_samples", st.stride},
+      st.record = Json{{"generator", "statistics.lagfree"}, {"seed", p["seed"]}, {"channels", M}, {"taps", st.taps.size()}, {"taps_half", half}, {"frequency_resolution_hz", df}, {"expected_power", st.expected}, {"tile_samples", st.stride},
                        {"psd", nxr::io::text(*ins.at("psd").row, "name")}, {"cross_spectrum", nxr::io::text(*ins.at("cross_spectrum").row, "name")}, {"power_series", ins.at("power_series").facts["over"].value("selection", std::string())}, {"psd_channel_mean", ins.at("psd_channel_mean").facts["over"].value("selection", std::string())},
                        {"reads", "the recording's shape only (no sample)"}, {"order", "white -> taps -> scale; the mixing composed into the first linear map (spec docs/specs/2026-11-17-surrogates.md, section 4)"},
                        {"reference", "Rheome lagfreenull, envelopenull"},
@@ -225,8 +225,8 @@ void add_surrogate_steps(std::vector<StepSpec>& r) {
       const SurState& st = *std::any_cast<const std::shared_ptr<SurState>&>(st_);
       const Block& b = ins.at("x");                                           // the SHAPE: its width and halo (no rows, no samples)
       const std::int64_t kl = std::min(keep, b.left), kr = std::min(keep, b.right), w = b.own() + kl + kr, first = at.first - kl;
-      const Eigen::VectorXd pw = nxr::synthesis::interpolateTileSeries(st.power, st.stride, first - st.stride / 2, w);   // the tiles' value k sits at the tile's centre
-      const Eigen::MatrixXd Y = nxr::synthesis::shapedNoiseBlock(st.taps, st.seed, static_cast<int>(st.channels.size()), first, w, nxr::synthesis::envelopeScale(pw, st.expected));
+      const Eigen::VectorXd pw = nxr::statistics::interpolateTileSeries(st.power, st.stride, first - st.stride / 2, w);   // the tiles' value k sits at the tile's centre
+      const Eigen::MatrixXd Y = nxr::statistics::shapedNoiseBlock(st.taps, st.seed, static_cast<int>(st.channels.size()), first, w, nxr::statistics::envelopeScale(pw, st.expected));
       Block y{st.rows, w, kl, kr, std::vector<float>(static_cast<std::size_t>(st.rows * w), 0.0f), {}};
       for (std::size_t m = 0; m < st.channels.size(); ++m)
         for (std::int64_t j = 0; j < w; ++j) y.re[static_cast<std::size_t>(st.channels[m] * w + j)] = static_cast<float>(Y(static_cast<Eigen::Index>(m), j));
@@ -236,4 +236,4 @@ void add_surrogate_steps(std::vector<StepSpec>& r) {
   }
 }
 
-}  // namespace nxr::pipelines::graph
+}  // namespace nxr::pipelines::expression

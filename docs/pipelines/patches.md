@@ -44,7 +44,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`select.patch_summaries`](../nodes.md) | map=map, tiles=tiles | spatial_scale=$spatial_scale, sign=$sign, enter_sd=$enter_sd, exit_sd=$exit_sd, min_area=$min_area, max_area=$max_area, transform=$transform, modes=$modes, order=$order, tolerance=$tolerance, summaries=$summaries | band, tile_measures, baseline, patches, patch_measures, patch_own, area, n_tiles, mean, peak |
+| before | [`selection.patch_summaries`](../nodes.md) | map=map, tiles=tiles | spatial_scale=$spatial_scale, sign=$sign, enter_sd=$enter_sd, exit_sd=$exit_sd, min_area=$min_area, max_area=$max_area, transform=$transform, modes=$modes, order=$order, tolerance=$tolerance, summaries=$summaries | band, tile_measures, baseline, patches, patch_measures, patch_own, area, n_tiles, mean, peak |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 

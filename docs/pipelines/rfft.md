@@ -35,8 +35,8 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| chunks over `recording` | [`signal.rfft`](../nodes.md) | x=recording | overlap_samples=$overlap_samples, transform_samples=$transform_samples, frequency_span=$frequency_span | spectrum |
-| chunks over `recording` | [`signal.chunk_spectra`](../nodes.md) | spectrum=spectrum |  | spectra |
+| chunks over `recording` | [`spectral.rfft`](../nodes.md) | x=recording | overlap_samples=$overlap_samples, transform_samples=$transform_samples, frequency_span=$frequency_span | spectrum |
+| chunks over `recording` | [`spectral.chunk_spectra`](../nodes.md) | spectrum=spectrum |  | spectra |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 
@@ -54,8 +54,8 @@ subject so every pipeline that needs the spectrum or the cross-spectrum reads it
 cross-spectrum is the sum over the chunks of each spectrum times its conjugate).
 
 THE GRAPH. chunks: recording, each chunk with `overlap_samples` on each side from its neighbours (reflected about the recording's first or last sample where it ends, numpy
-reflect) --[signal.rfft: one transform of `transform_samples`, no window, no taper, no zero padding, the bins of `frequency_span`]--> the chunk's spectrum [channels x bins]
---[signal.chunk_spectra]--> [chunks x bins x channels], stored. No operator: a reader applies its own (a sensor surface's modes, a kernel) to the coefficients, bin by bin,
+reflect) --[spectral.rfft: one transform of `transform_samples`, no window, no taper, no zero padding, the bins of `frequency_span`]--> the chunk's spectrum [channels x bins]
+--[spectral.chunk_spectra]--> [chunks x bins x channels], stored. No operator: a reader applies its own (a sensor surface's modes, a kernel) to the coefficients, bin by bin,
 which equals applying it before the transform (a constant matrix commutes with the Fourier transform).
 
 THE SAMPLES AS RECORDED: this is an FFT and nothing else. No projector (an SSP, an ICA) is applied: a projector is a choice of its own, and a reader that

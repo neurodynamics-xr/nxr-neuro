@@ -29,7 +29,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 |---|---|---|---|---|---|
 | `recording` | `--recording` | `none` | - |  | the recording's name, or none: every recording of the subject, one run each |
 | `kernel` | `--kernel` | `required` | - |  | the inverse kernel's name: which kernel the sources are read through is the caller's choice |
-| `bands` | `--bands` | `required` | Hz |  | the band set select.bands makes: a list of quantities in Hz ("8-12 Hz"), each the span [lo, hi) of the frequency line (the caller's choice, no default) |
+| `bands` | `--bands` | `required` | Hz |  | the band set grid.bands makes: a list of quantities in Hz ("8-12 Hz"), each the span [lo, hi) of the frequency line (the caller's choice, no default) |
 | `band_names` | `--band-names` | none | - |  | one name per band of the set; none: the range, e.g. 8-12 |
 | `band_name` | `--band-name` | `required` | - |  | the member of the band set to read bin by bin: its name (the Welch bins from its lo to its hi inclusive are kept) |
 | `segment_seconds` | `--segment-seconds` | `4.0` | s |  | the segment's length in seconds (under segment_rule tile it snaps to the nearest 2^k samples) |
@@ -56,8 +56,8 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`select.bands`](../nodes.md) |  | rule=frequency, bands=$bands, names=$band_names | bands |
-| chunks over `recording` | [`meeg.source_bins`](../nodes.md) | x=recording, kernel=kernel, exclude=bad, bands=bands | band=$band_name, segment_seconds=$segment_seconds, segment_samples=$segment_samples, segment_rule=$segment_rule, overlap=$overlap, window=$window, periodic=$periodic, detrend=$detrend, scaling=$scaling, bad_segments=$bad_segments | bins |
+| before | [`grid.bands`](../nodes.md) |  | rule=frequency, bands=$bands, names=$band_names | bands |
+| chunks over `recording` | [`spectral.source_bins`](../nodes.md) | x=recording, kernel=kernel, exclude=bad, bands=bands | band=$band_name, segment_seconds=$segment_seconds, segment_samples=$segment_samples, segment_rule=$segment_rule, overlap=$overlap, window=$window, periodic=$periodic, detrend=$detrend, scaling=$scaling, bad_segments=$bad_segments | bins |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 
@@ -72,8 +72,8 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 ```text
 THE POWER OF A RECORDING'S SOURCES, BIN BY BIN WITHIN ONE BAND (a statistic; sourcepsd's `--resolve bins`): the frequency partition's members are the Welch bins from lo to hi Hz
 inclusive, nothing reduced over frequency, so each source keeps its spectrum within the band. The kernel is applied to each segment's Fourier coefficients and |K X|^2 summed per source
-per bin (nxr::signal::spectral::LinearWelch): the source side holds sources x bins, never the channels^2 x bins of the cross-spectrum route; the same numbers to rounding. `kernel` and the band set are
-the caller's choice (no default); the set is a selection made first (select.bands) and the node reads the band from it through an edge. The band statistic of `run sourcepsd` is the mean of these bins. One run a band; stored: the statistic `<recording>_<kernel>_psd_<band>_bins`
+per bin (nxr::spectral::welch::LinearWelch): the source side holds sources x bins, never the channels^2 x bins of the cross-spectrum route; the same numbers to rounding. `kernel` and the band set are
+the caller's choice (no default); the set is a selection made first (grid.bands) and the node reads the band from it through an edge. The band statistic of `run sourcepsd` is the mean of these bins. One run a band; stored: the statistic `<recording>_<kernel>_psd_<band>_bins`
 (measure power_density or power, by welch, OF the recording; axes vertex (the kernel's target) x frequency, the frequency line the band's bins), and its segment partition `<name>_segments`.
 It cannot resolve: what the kernel cannot (a minimum-norm kernel spreads each source over its neighbours); a bin is one Welch bin, its width the segment's 1 / length.
 

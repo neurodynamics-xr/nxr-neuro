@@ -12,8 +12,8 @@
 
 #include "nxr/io.h"
 #include "nxr/io/array_reader.h"
-#include "nxr/stats/covariance.h"
-#include "nxr/meeg/inverse.h"
+#include "nxr/statistics/covariance.h"
+#include "nxr/instrument/inverse.h"
 #include "nxr/pipelines/definition.h"
 #include "nxr/pipelines/runner.h"
 
@@ -38,7 +38,7 @@ struct NoiseCovOptions {
   std::optional<double> start, stop;
   std::optional<std::string> chunks;
   std::optional<double> block_seconds;
-  nxr::stats::CovarianceOptions covariance;
+  nxr::statistics::CovarianceOptions covariance;
   bool replace = false;
   nxr::io::Projectors projectors = nxr::io::Projectors::active;
 };
@@ -50,7 +50,7 @@ struct NoiseCovResult {
 };
 struct InverseComputeOptions {
   std::string forward, noise_cov, name;
-  nxr::meeg::KernelOptions kernel;
+  nxr::instrument::KernelOptions kernel;
   std::optional<double> snr;                // the amplitude signal-to-noise ratio; none: the conventions'
   bool mne_conventions = false;
   bool replace = false;
@@ -63,8 +63,8 @@ struct InverseComputeResult {
   nxr::io::Json info;
 };
 
-inline nxr::pipelines::graph::RunOptions span_options(const std::optional<std::string>& chunks, const std::optional<double>& start, const std::optional<double>& stop, bool replace) {
-  nxr::pipelines::graph::RunOptions o;
+inline nxr::pipelines::expression::RunOptions span_options(const std::optional<std::string>& chunks, const std::optional<double>& start, const std::optional<double>& stop, bool replace) {
+  nxr::pipelines::expression::RunOptions o;
   o.chunks = chunks;
   o.start = start;
   o.stop = stop;
@@ -93,7 +93,7 @@ inline HeadModelResult headmodel_compute(nxr::io::DatasetWriter& ds, nxr::io::Su
   if (o.eeg_surface) set["eeg_surface"] = *o.eeg_surface;
   if (o.eeg_radii) set["eeg_radii"] = *o.eeg_radii;
   if (o.eeg_conductivities) set["eeg_conductivities"] = *o.eeg_conductivities;
-  const auto runs = nxr::pipelines::graph::run(ds, sub, nxr::pipelines::graph::load("headmodel"), set, span_options(std::nullopt, std::nullopt, std::nullopt, o.replace));
+  const auto runs = nxr::pipelines::expression::run(ds, sub, nxr::pipelines::expression::load("headmodel"), set, span_options(std::nullopt, std::nullopt, std::nullopt, o.replace));
   HeadModelResult r;
   r.hit = !runs.empty() && runs[0].value("hit", false);
   r.gain = read_matrix(sub, o.name);
@@ -104,12 +104,12 @@ inline HeadModelResult headmodel_compute(nxr::io::DatasetWriter& ds, nxr::io::Su
 
 inline NoiseCovResult noisecov_compute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const NoiseCovOptions& o) {
   nxr::io::Json set = nxr::io::Json{{"recording", o.recording}, {"remove_mean", o.covariance.removeMean},
-                                    {"divisor", o.covariance.divisor == nxr::stats::CovarianceDivisor::Samples ? "samples" : o.covariance.divisor == nxr::stats::CovarianceDivisor::SamplesMinusOne ? "samples_minus_one" : "samples_minus_blocks"}};
+                                    {"divisor", o.covariance.divisor == nxr::statistics::CovarianceDivisor::Samples ? "samples" : o.covariance.divisor == nxr::statistics::CovarianceDivisor::SamplesMinusOne ? "samples_minus_one" : "samples_minus_blocks"}};
   if (!o.name.empty()) set["name"] = o.name;
   if (o.block_seconds) set["block_seconds"] = *o.block_seconds;
-  nxr::pipelines::graph::RunOptions ro = span_options(o.chunks, o.start, o.stop, o.replace);
+  nxr::pipelines::expression::RunOptions ro = span_options(o.chunks, o.start, o.stop, o.replace);
   ro.projectors = o.projectors;
-  const auto runs = nxr::pipelines::graph::run(ds, sub, nxr::pipelines::graph::load("noisecov"), set, ro);
+  const auto runs = nxr::pipelines::expression::run(ds, sub, nxr::pipelines::expression::load("noisecov"), set, ro);
   NoiseCovResult r;
   r.hit = !runs.empty() && runs[0].value("hit", false);
   const std::string name = o.name.empty() ? o.recording + "_noise_cov" : o.name;
@@ -133,9 +133,9 @@ inline InverseComputeResult inverse_compute(nxr::io::DatasetWriter& ds, nxr::io:
   if (!o.name.empty()) set["name"] = o.name;
   if (!o.kernel.depth.enabled) set["depth_weighting"] = false;
   if (o.snr) set["snr"] = *o.snr;
-  nxr::pipelines::graph::RunOptions ro = span_options(std::nullopt, std::nullopt, std::nullopt, o.replace);
+  nxr::pipelines::expression::RunOptions ro = span_options(std::nullopt, std::nullopt, std::nullopt, o.replace);
   ro.projectors = o.projectors;
-  const auto runs = nxr::pipelines::graph::run(ds, sub, nxr::pipelines::graph::load("inverse"), set, ro);
+  const auto runs = nxr::pipelines::expression::run(ds, sub, nxr::pipelines::expression::load("inverse"), set, ro);
   InverseComputeResult r;
   r.hit = !runs.empty() && runs[0].value("hit", false);
   if (const auto k = sub.by_name("operator", o.name)) {

@@ -56,7 +56,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| chunks over `recording` | [`meeg.source_band_power`](../nodes.md) | x=recording, kernel=kernel, exclude=bad | bands=$bands, normalisation=$normalisation, segment_seconds=$segment_seconds, segment_samples=$segment_samples, segment_rule=$segment_rule, overlap=$overlap, window=$window, periodic=$periodic, detrend=$detrend, scaling=$scaling, bad_segments=$bad_segments | power |
+| chunks over `recording` | [`spectral.source_band_power`](../nodes.md) | x=recording, kernel=kernel, exclude=bad | bands=$bands, normalisation=$normalisation, segment_seconds=$segment_seconds, segment_samples=$segment_samples, segment_rule=$segment_rule, overlap=$overlap, window=$window, periodic=$periodic, detrend=$detrend, scaling=$scaling, bad_segments=$bad_segments | power |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 

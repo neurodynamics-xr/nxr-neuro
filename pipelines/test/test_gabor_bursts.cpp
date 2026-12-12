@@ -22,7 +22,7 @@
 #include "nxr/pipelines/runner.h"
 
 using namespace nxr::io;
-namespace g = nxr::pipelines::graph;
+namespace g = nxr::pipelines::expression;
 namespace fs = std::filesystem;
 namespace tk = nxr::io::task;
 

@@ -22,15 +22,15 @@
 #include "access.h"
 #include "arrays.h"
 #include "nxr/selection/selection.h"
-#include "nxr/signal/kernel_gains.h"
-#include "nxr/select/events.h"
-#include "nxr/select/risefall.h"
+#include "nxr/spectral/line/kernel_gains.h"
+#include "nxr/selection/events.h"
+#include "nxr/selection/risefall.h"
 
 namespace nxrpy {
 
 namespace {
 
-namespace sel = nxr::select;
+namespace sel = nxr::selection;
 namespace nb_ = nxr::bindings;
 
 using cd = std::complex<double>;
@@ -273,7 +273,7 @@ nb::tuple select_stagesOf(double t_on, double t_off, double tau_rise, double tau
 
 // ---- signal ----
 
-// THE GAINS OF A KERNEL SET (`nxr::signal::kernelGains`, the one evaluator): each member's anchor [start, stop] on the line (a point: start = stop; a band
+// THE GAINS OF A KERNEL SET (`nxr::spectral::kernelGains`, the one evaluator): each member's anchor [start, stop] on the line (a point: start = stop; a band
 // family: [lo, hi]), one family, chart, parameters and peak gain for the set; the gains at the line's points [members x points], computed without storing anything
 nb::object signal_kernelGains(const std::string& family, const std::string& chart, const Array2<double>& anchors, const std::map<std::string, double>& params, double gain,
                               const Array1<double>& line) {
@@ -286,10 +286,10 @@ nb::object signal_kernelGains(const std::string& family, const std::string& char
   }
   Eigen::VectorXd points(static_cast<Eigen::Index>(line.shape(0)));
   for (Eigen::Index k = 0; k < points.size(); ++k) points(k) = line(static_cast<std::size_t>(k));
-  nxr::signal::KernelGains g;
+  nxr::spectral::KernelGains g;
   {
     nb::gil_scoped_release release;
-    g = nxr::signal::kernelGains(nxr::selection::set(listed), points, nxr::signal::NonPositiveCoordinates::zero);
+    g = nxr::spectral::kernelGains(nxr::selection::set(listed), points, nxr::spectral::NonPositiveCoordinates::zero);
   }
   return hand_over(std::move(g.gains));
 }
@@ -417,31 +417,31 @@ nb::object signal_ijwt(const Array3c& w, double sfreq, size_t n, const nb::dict&
 
 void bind_access(nb::module_& m) {
   using nb::arg;
-  m.def("select_median", &select_median, arg("x"));
-  m.def("select_mad", &select_mad, arg("x"));
-  m.def("select_crossings", &select_crossings, arg("x"), arg("entry"), arg("exit"));
-  m.def("select_mergeSpans", &select_mergeSpans, arg("start"), arg("stop"), arg("peak"), arg("value"), arg("gap"));
-  m.def("select_keepSpans", &select_keepSpans, arg("start"), arg("stop"), arg("peak"), arg("value"), arg("min_length"), arg("max_length").none());
-  m.def("select_detectBursts", &select_detectBursts, arg("amplitude"), arg("step"), arg("enter_sd"), arg("exit_sd"), arg("merge_s"), arg("min_s"), arg("max_s"),
+  m.def("selection_median", &select_median, arg("x"));
+  m.def("selection_mad", &select_mad, arg("x"));
+  m.def("selection_crossings", &select_crossings, arg("x"), arg("entry"), arg("exit"));
+  m.def("selection_mergeSpans", &select_mergeSpans, arg("start"), arg("stop"), arg("peak"), arg("value"), arg("gap"));
+  m.def("selection_keepSpans", &select_keepSpans, arg("start"), arg("stop"), arg("peak"), arg("value"), arg("min_length"), arg("max_length").none());
+  m.def("selection_detectBursts", &select_detectBursts, arg("amplitude"), arg("step"), arg("enter_sd"), arg("exit_sd"), arg("merge_s"), arg("min_s"), arg("max_s"),
         arg("baseline").none());
-  m.def("select_risefall", &select_risefall, arg("amplitude"), arg("sfreq"), arg("t0"), arg("t1"), arg("model"), arg("margin"), arg("smooth"), arg("tau_max"),
+  m.def("selection_risefall", &select_risefall, arg("amplitude"), arg("sfreq"), arg("t0"), arg("t1"), arg("model"), arg("margin"), arg("smooth"), arg("tau_max"),
         arg("min_r2").none());
-  m.def("select_stagesOf", &select_stagesOf, arg("t_on"), arg("t_off"), arg("tau_rise"), arg("tau_fall"));
-  m.def("signal_bandAnalytic", &signal_bandAnalytic, arg("x"), arg("sfreq"), arg("bands"), arg("shape"), arg("half_width"));
-  m.def("signal_kernelGains", &signal_kernelGains, arg("family"), arg("chart"), arg("anchors"), arg("params"), arg("gain"), arg("line"));
-  m.def("signal_bandEnvelope", &signal_bandEnvelope<double>, arg("x"), arg("sfreq"), arg("bands"), arg("shape"), arg("half_width"));
-  m.def("signal_bandEnvelope", &signal_bandEnvelope<float>, arg("x"), arg("sfreq"), arg("bands"), arg("shape"), arg("half_width"));
-  m.def("signal_timeBank", &signal_timeBank, arg("sfreq"), arg("n"), arg("bank"));
-  m.def("signal_wt", &signal_wt, arg("x"), arg("sfreq"), arg("bank"));
-  m.def("signal_iwt", &signal_iwt, arg("w"), arg("sfreq"), arg("n"), arg("bank"), arg("synthesis"));
-  m.def("signal_graphBank", &signal_graphBank, arg("bank"), arg("eigenvalues").none());
-  m.def("signal_gwt", &signal_gwt, arg("f"), arg("bank"), arg("eigenvalues").none(), arg("eigenvectors").none(), arg("mass").none(), arg("laplacian").none(), arg("order"),
+  m.def("selection_stagesOf", &select_stagesOf, arg("t_on"), arg("t_off"), arg("tau_rise"), arg("tau_fall"));
+  m.def("spectral_bandAnalytic", &signal_bandAnalytic, arg("x"), arg("sfreq"), arg("bands"), arg("shape"), arg("half_width"));
+  m.def("spectral_kernelGains", &signal_kernelGains, arg("family"), arg("chart"), arg("anchors"), arg("params"), arg("gain"), arg("line"));
+  m.def("spectral_bandEnvelope", &signal_bandEnvelope<double>, arg("x"), arg("sfreq"), arg("bands"), arg("shape"), arg("half_width"));
+  m.def("spectral_bandEnvelope", &signal_bandEnvelope<float>, arg("x"), arg("sfreq"), arg("bands"), arg("shape"), arg("half_width"));
+  m.def("spectral_timeBank", &signal_timeBank, arg("sfreq"), arg("n"), arg("bank"));
+  m.def("spectral_wt", &signal_wt, arg("x"), arg("sfreq"), arg("bank"));
+  m.def("spectral_iwt", &signal_iwt, arg("w"), arg("sfreq"), arg("n"), arg("bank"), arg("synthesis"));
+  m.def("spectral_graphBank", &signal_graphBank, arg("bank"), arg("eigenvalues").none());
+  m.def("spectral_gwt", &signal_gwt, arg("f"), arg("bank"), arg("eigenvalues").none(), arg("eigenvectors").none(), arg("mass").none(), arg("laplacian").none(), arg("order"),
         arg("lmax"));
-  m.def("signal_igwt", &signal_igwt, arg("w"), arg("bank"), arg("eigenvalues").none(), arg("eigenvectors").none(), arg("mass").none(), arg("laplacian").none(), arg("order"),
+  m.def("spectral_igwt", &signal_igwt, arg("w"), arg("bank"), arg("eigenvalues").none(), arg("eigenvectors").none(), arg("mass").none(), arg("laplacian").none(), arg("order"),
         arg("lmax"), arg("synthesis"));
-  m.def("signal_jwt", &signal_jwt, arg("f"), arg("sfreq"), arg("graph_bank"), arg("time_bank"), arg("eigenvalues").none(), arg("eigenvectors").none(), arg("mass").none(),
+  m.def("spectral_jwt", &signal_jwt, arg("f"), arg("sfreq"), arg("graph_bank"), arg("time_bank"), arg("eigenvalues").none(), arg("eigenvectors").none(), arg("mass").none(),
         arg("laplacian").none(), arg("order"), arg("lmax"), arg("kernels"));
-  m.def("signal_ijwt", &signal_ijwt, arg("w"), arg("sfreq"), arg("n"), arg("graph_bank"), arg("time_bank"), arg("eigenvalues").none(), arg("eigenvectors").none(),
+  m.def("spectral_ijwt", &signal_ijwt, arg("w"), arg("sfreq"), arg("n"), arg("graph_bank"), arg("time_bank"), arg("eigenvalues").none(), arg("eigenvectors").none(),
         arg("mass").none(), arg("laplacian").none(), arg("order"), arg("lmax"), arg("kernels"), arg("synthesis"));
 }
 

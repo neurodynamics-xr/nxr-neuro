@@ -12,7 +12,7 @@
 // cross-spectrum and the kernel, never a recording. Every reduction over time is the cross-spectrum's (a statistic over the segment partition); this node is a pointwise function
 // of matrices (a factorisation and Gram products), with no neighbourhood: the kernel's rows are the source axis, one member each.
 // Studio: the rows' linear map reads the chain BEFORE any non-linear transform (D106): here the kernel is applied to the cross-spectrum's factor, never to a squared quantity.
-// Reference: nxr.spectral.lagged (compute nxr/signal/crossspectral.h).
+// Reference: nxr.spectral.lagged (compute nxr/spectral/line/crossspectral.h).
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -21,22 +21,22 @@
 
 #include <Eigen/Dense>
 
-#include "nxr/graph/node.h"
+#include "nxr/expression/node.h"
 #include "nxr/pipelines/meeg_steps.h"
 #include "nxr/core/algebra.h"
-#include "nxr/measurement/congruence_norms.h"
+#include "nxr/selection/congruence_norms.h"
 #include "nxr/geometry/mesh.h"
-#include "nxr/signal/complex_signal.h"
-#include "nxr/signal/crossspectral.h"
-#include "nxr/signal/crossspectral_decomposition.h"
-#include "nxr/signal/phase_gradient.h"
-#include "nxr/stats/circular.h"
-#include "nxr/measurement/congruence_norms.h"
+#include "nxr/spectral/line/complex_signal.h"
+#include "nxr/spectral/line/crossspectral.h"
+#include "nxr/spectral/line/crossspectral_decomposition.h"
+#include "nxr/spectral/surface/phase_gradient.h"
+#include "nxr/statistics/circular.h"
+#include "nxr/selection/congruence_norms.h"
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
-namespace ng = nxr::graph;
-using nxr::graph::Json;
+namespace ng = nxr::expression;
+using nxr::expression::Json;
 
 namespace {
 
@@ -51,9 +51,9 @@ struct PairsPrepared { ng::Array spectrum, kernel; int pairs = 3; };
 
 ng::NodeSpec source_pairs() {
   ng::NodeSpec n;
-  n.name = "signal.source_planes";
+  n.name = "spectral.source_planes";
   n.kind = ng::Kind::array;
-  n.inputs = {{"spectrum", "the sensors' band cross-spectrum (signal.xpsd): bands x channels x channels, complex, on the kernel's channels", false},
+  n.inputs = {{"spectrum", "the sensors' band cross-spectrum (spectral.xpsd): bands x channels x channels, complex, on the kernel's channels", false},
               {"kernel", "an inverse kernel (free or fixed orientation) on the cross-spectrum's channels", false}};
   n.outputs = {{"energy", "per source and band, the quadrature energy sum_j (Im C_ij)^2, with each band's quadrature fraction and the sensors' rank (a statistic over the segment partition)", false},
                {"pairs", "per source, the strongest quadrature pairs p -> q of each band (vector3 for a free kernel), with sigma, share and rotary sense (a statistic over the segment partition)", false}};
@@ -62,8 +62,8 @@ ng::NodeSpec source_pairs() {
   n.matches = "nxr.spectral.lagged (im_fraction, im_rows, planes); compute nxr::signal";
   n.description = "the quadrature spectrum of the sources: per band the quadrature fraction, the energy per source and the strongest quadrature pairs, from the sensors' cross-spectrum and a kernel";
   n.plan = [](const ng::Types& in, const Json& p) {
-    for (const char* k : {"spectrum", "kernel"}) if (!in.count(k)) ng::refuse(std::string("signal.source_planes: ") + k + " is not given");
-    if (p.value("pairs", 3) < 1) ng::refuse("signal.source_planes: at least one pair");
+    for (const char* k : {"spectrum", "kernel"}) if (!in.count(k)) ng::refuse(std::string("spectral.source_planes: ") + k + " is not given");
+    if (p.value("pairs", 3) < 1) ng::refuse("spectral.source_planes: at least one pair");
     ng::Planned out;
     out.out["energy"] = statistic_out();
     out.out["pairs"] = statistic_out();
@@ -71,7 +71,7 @@ ng::NodeSpec source_pairs() {
   };
   n.prepare = [](const ng::Types&, const ng::Arrays& c, const Json& p, ng::Shared&) {
     PairsPrepared pr;
-    for (const char* k : {"spectrum", "kernel"}) if (!c.count(k) || c.at(k).meta.value("placeholder", false)) ng::refuse(std::string("signal.source_planes: ") + k + " was not handed over");
+    for (const char* k : {"spectrum", "kernel"}) if (!c.count(k) || c.at(k).meta.value("placeholder", false)) ng::refuse(std::string("spectral.source_planes: ") + k + " was not handed over");
     pr.spectrum = c.at("spectrum");
     pr.kernel = c.at("kernel");
     pr.pairs = p.value("pairs", 3);
@@ -85,21 +85,21 @@ ng::NodeSpec source_pairs() {
     const std::vector<std::int32_t> chans = KA.meta.value("channels", std::vector<std::int32_t>());
     const std::int64_t M = static_cast<std::int64_t>(chans.size());
     const int orientations = KA.meta.value("to_value_type", std::string("vector3")) == "scalar" ? 1 : 3;
-    if (M == 0 || KA.cols != M) ng::refuse("signal.source_planes: the kernel's array is not [rows x its " + std::to_string(M) + " channels]");
-    if (KA.rows % orientations != 0) ng::refuse("signal.source_planes: the kernel's rows are not a multiple of " + std::to_string(orientations));
+    if (M == 0 || KA.cols != M) ng::refuse("spectral.source_planes: the kernel's array is not [rows x its " + std::to_string(M) + " channels]");
+    if (KA.rows % orientations != 0) ng::refuse("spectral.source_planes: the kernel's rows are not a multiple of " + std::to_string(orientations));
     const std::int64_t N = KA.rows / orientations;
     const Json bands_in = d.contains("axes") && d["axes"].is_array() && !d["axes"].empty() ? d["axes"][0].value("values", Json::array()) : Json::array();
     const std::int64_t nb = static_cast<std::int64_t>(bands_in.size());
-    if (nb < 1 || SA.rows != nb || SA.cols != M * M * 2) ng::refuse("signal.source_planes: the cross-spectrum is not bands x " + std::to_string(M) + " x " + std::to_string(M) + " (complex) on the kernel's channels");
+    if (nb < 1 || SA.rows != nb || SA.cols != M * M * 2) ng::refuse("spectral.source_planes: the cross-spectrum is not bands x " + std::to_string(M) + " x " + std::to_string(M) + " (complex) on the kernel's channels");
     const bool density = d.value("measure", std::string()) == "cross_spectral_density";
     using MatRM = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
     const Eigen::MatrixXcd Kc = Eigen::Map<const MatRM>(KA.data.data(), KA.rows, M).cast<std::complex<double>>();
 
     std::vector<double> fraction(static_cast<std::size_t>(nb)), rank(static_cast<std::size_t>(nb)), cumulative(static_cast<std::size_t>(nb), 0.0);
     Eigen::MatrixXd energy = Eigen::MatrixXd::Zero(N, nb);
-    std::vector<std::vector<nxr::signal::QuadraturePair>> pairs(static_cast<std::size_t>(nb));
+    std::vector<std::vector<nxr::spectral::QuadraturePair>> pairs(static_cast<std::size_t>(nb));
     std::vector<std::vector<double>> share(static_cast<std::size_t>(nb));
-    std::vector<std::vector<nxr::signal::RotaryPower>> rotary(static_cast<std::size_t>(nb));
+    std::vector<std::vector<nxr::spectral::RotaryPower>> rotary(static_cast<std::size_t>(nb));
     for (std::int64_t b = 0; b < nb; ++b) {
       Eigen::MatrixXcd Sb(M, M);
       for (std::int64_t i = 0; i < M; ++i)
@@ -110,20 +110,20 @@ ng::NodeSpec source_pairs() {
       const Eigen::MatrixXcd L = nxr::core::hermitianFactor(Sb);
       rank[static_cast<std::size_t>(b)] = static_cast<double>(L.cols());
       const Eigen::MatrixXcd F = Kc * L;                                          // [(oN) x r]
-      fraction[static_cast<std::size_t>(b)] = nxr::signal::quadratureFractionFromFactor(F);
-      const Eigen::VectorXd rows = nxr::measurement::quadratureEnergy(F, F);
+      fraction[static_cast<std::size_t>(b)] = nxr::spectral::quadratureFractionFromFactor(F);
+      const Eigen::VectorXd rows = nxr::selection::quadratureEnergy(F, F);
       for (std::int64_t i = 0; i < N; ++i) for (int o = 0; o < orientations; ++o) energy(i, b) += rows[orientations * i + o];
       const nxr::core::QuadratureFactor qf = nxr::core::skewFactor(F);
-      pairs[static_cast<std::size_t>(b)] = nxr::signal::planes(qf, pr.pairs);
+      pairs[static_cast<std::size_t>(b)] = nxr::spectral::planes(qf, pr.pairs);
       for (const auto& q : pairs[static_cast<std::size_t>(b)]) {
-        share[static_cast<std::size_t>(b)].push_back(nxr::signal::lagged_share(qf, {q}));
-        rotary[static_cast<std::size_t>(b)].push_back(nxr::signal::rotaryPower(F, q.p, q.q));
+        share[static_cast<std::size_t>(b)].push_back(nxr::spectral::lagged_share(qf, {q}));
+        rotary[static_cast<std::size_t>(b)].push_back(nxr::spectral::rotaryPower(F, q.p, q.q));
       }
-      cumulative[static_cast<std::size_t>(b)] = nxr::signal::lagged_share(qf, pairs[static_cast<std::size_t>(b)]);
+      cumulative[static_cast<std::size_t>(b)] = nxr::spectral::lagged_share(qf, pairs[static_cast<std::size_t>(b)]);
     }
     std::int64_t total_pairs = 0;
     for (const auto& v : pairs) total_pairs += static_cast<std::int64_t>(v.size());
-    if (total_pairs == 0) ng::refuse("signal.source_planes: the sensors' cross-spectrum has no quadrature pair in any band (no imaginary part beyond rounding): nothing travels or turns in it");
+    if (total_pairs == 0) ng::refuse("spectral.source_planes: the sensors' cross-spectrum has no quadrature pair in any band (no imaginary part beyond rounding): nothing travels or turns in it");
 
     // the statistics ride on the cross-spectrum's own partition (its Welch segments) and options
     Json bands = Json::array();
@@ -202,4 +202,4 @@ void register_quadrature_nodes() {
     if (!r.find(n.name)) r.add(std::move(n));
 }
 
-}  // namespace nxr::pipelines::graph
+}  // namespace nxr::pipelines::expression

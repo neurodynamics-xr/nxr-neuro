@@ -1,7 +1,7 @@
 // THE `fingerprint` DEFINITION as a GROUP run (pipelines/definitions/fingerprint.yaml), through the library's group run (face.h, what `run fingerprint --subjects ...` and the bindings call), on a
 // synthetic cohort in BOTH dataset forms: a CATALOGUE of subject packages with its template (the default form, `create dataset --dataset`) and a one-database dataset with a default subject.
 // Each member holds two stored features (region x bin "spectra"); the runner reads every member's two features by name from the member's own package and stacks them (preparation); the nodes
-// stats.featureTable, stats.identification, stats.pca and stats.identificationCurve make the statistics, stored in the dataset's template with their own rows: no row links
+// statistics.featureTable, statistics.identification, statistics.pca and statistics.identificationCurve make the statistics, stored in the dataset's template with their own rows: no row links
 // into a member's package; the provenance lists every member's inputs. Checks the wiring and the behaviour, not the maths (test_identification holds that to the release):
 //   a planted cohort is identified both ways (accuracy 1); a cohort whose two measurements are drawn independently is identified near chance; every statistic is stored with its axes;
 //   the provenance names each member's target and database; a rerun is a cache hit; refused: a member missing its feature (named), a member whose feature has another length (named),

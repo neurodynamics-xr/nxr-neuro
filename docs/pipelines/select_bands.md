@@ -39,7 +39,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`select.bands`](../nodes.md) | grid=grid | rule=$rule, bands=$bands, names=$names | bank |
+| before | [`grid.bands`](../nodes.md) | grid=grid | rule=$rule, bands=$bands, names=$names | bank |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 
@@ -52,7 +52,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 ## Notes from the definition
 
 ```text
-A BAND SET on a line: ONE maker (the node `select.bands`), spans on the dataset's FREQUENCY line (Hz; charts `linear` and `log10`) or on its EIGENVALUE line (1/m2; charts `eigenvalue` and `wavelength` in mm), every
+A BAND SET on a line: ONE maker (the node `grid.bands`), spans on the dataset's FREQUENCY line (Hz; charts `linear` and `log10`) or on its EIGENVALUE line (1/m2; charts `eigenvalue` and `wavelength` in mm), every
 band stated as a QUANTITY in a chart of that line, never an index. A single band SELECTS (it is no frequency axis); several bands are one band SET whose members include the bands. A consumer takes the set
 through its `bands` edge, never re-making it from parameters.
 

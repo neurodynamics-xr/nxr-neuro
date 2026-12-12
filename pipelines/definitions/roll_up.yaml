@@ -1,4 +1,4 @@
-# A ROLL-UP ACROSS A GROUP's subjects (the node `measurement.roll_up`; one implementation of each merge rule, compute's `nxr::measurement::roll_values`). The merge rule of every measure is DATA: the
+# A ROLL-UP ACROSS A GROUP's subjects (the node `selection.roll_up`; one implementation of each merge rule, compute's `nxr::selection::roll_values`). The merge rule of every measure is DATA: the
 # member's declaration, else the measures registry (sum, max, min, a mean through its weight measure, ratios derived at read; none: never merged), the rule io's query applies in SQL across subjects
 # too, with a parity test between the two.
 #
@@ -27,7 +27,7 @@ parameters:
 
 steps:
   after:
-    - {node: measurement.roll_up, in: {x: x}, out: [y, y_ingredients]}
+    - {node: selection.roll_up, in: {x: x}, out: [y, y_ingredients]}
 
 outputs:
   y: {kind: measurement, name: $name, over: x}

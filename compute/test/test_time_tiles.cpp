@@ -1,4 +1,4 @@
-// nxr::measurement::reduce over a time rule against the Studio's own reduceTiles (golden: test/golden/gen_tiles_golden.mts, backend/src/db/measurements.ts): the
+// nxr::selection::reduce over a time rule against the Studio's own reduceTiles (golden: test/golden/gen_tiles_golden.mts, backend/src/db/measurements.ts): the
 // segmented reduce over time windows, pooled over the rows (min, max, Σx, Σx², count), on three cases (a partial last tile; one row, the per-row form of an
 // array-backed measurement; wider windows). The Studio keeps float32 tiles (Σx added into float), `reduce` keeps double ingredients: the counts, the minima and the
 // maxima are equal to the bit and the sums to float rounding. Then what the chunk loop relies on: a block read as two chunks, cut ANYWHERE (not only at a tile
@@ -14,13 +14,13 @@
 #include <string>
 #include <vector>
 
-#include "nxr/measurement/reduce.h"
+#include "nxr/selection/reduce.h"
 
 static const std::string kDir = NXR_TEST_GOLDEN_DIR;
 static int fails = 0;
 #define EXPECT(c, m) do { if (!(c)) { ++fails; std::cout << "  [FAIL] " << m << "\n"; } } while (0)
 
-namespace m = nxr::measurement;
+namespace m = nxr::selection;
 
 static std::vector<float> floats(const std::string& line) {
   std::istringstream s(line);

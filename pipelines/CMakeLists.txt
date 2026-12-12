@@ -18,17 +18,26 @@ if(GIT_FOUND)
 endif()
 message(STATUS "nxr_pipelines: nxr_compute ${NXR_COMPUTE_VERSION}")
 
-# nxr-neuro's own pipeline definitions (definitions/*.yaml), compiled in as {name, text} (definition.cpp `load` finds them by name)
+# nxr-neuro's own pipeline definitions, compiled in as {name, family, text} (definition.cpp `load` finds them by name): the definitions of the mathematics
+# (definitions/*.yaml, family "") and THE METHODS, one folder a family (definitions/<family>/*.yaml: flow, opticalflow, bursts, sourceimaging); pending/ is not shipped.
 # No CONFIGURE_DEPENDS: its glob check runs on every build and, in a dry run (`ninja -n`, tools/tests.py), always ends in "Re-running CMake", hiding
-# what is out of date. The folder itself is a configure dependency instead: adding or removing a definition changes its modification time.
-file(GLOB NXR_DEFINITION_FILES ${CMAKE_CURRENT_SOURCE_DIR}/definitions/*.yaml)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/definitions)
+# what is out of date. The folders themselves are configure dependencies instead: adding or removing a definition changes their modification time.
+set(NXR_METHOD_FAMILIES flow opticalflow bursts sourceimaging)
 set(_defs "")
-foreach(f ${NXR_DEFINITION_FILES})
-  get_filename_component(_n ${f} NAME_WE)
-  file(READ ${f} _t)
-  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${f})   # an edited definition re-embeds on the next build
-  string(APPEND _defs "{\"${_n}\", R\"NXRDEF(${_t})NXRDEF\"},\n")
+foreach(_family "" ${NXR_METHOD_FAMILIES})
+  if(_family STREQUAL "")
+    set(_dir ${CMAKE_CURRENT_SOURCE_DIR}/definitions)
+  else()
+    set(_dir ${CMAKE_CURRENT_SOURCE_DIR}/definitions/${_family})
+  endif()
+  file(GLOB _files ${_dir}/*.yaml)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_dir})
+  foreach(f ${_files})
+    get_filename_component(_n ${f} NAME_WE)
+    file(READ ${f} _t)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${f})   # an edited definition re-embeds on the next build
+    string(APPEND _defs "{\"${_n}\", \"${_family}\", R\"NXRDEF(${_t})NXRDEF\"},\n")
+  endforeach()
 endforeach()
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/gen/definitions.inc "${_defs}")
 
@@ -97,7 +106,7 @@ add_library(nxr_pipelines
   src/selection_bridge.cpp
 )
 target_include_directories(nxr_pipelines PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-target_link_libraries(nxr_pipelines PUBLIC nxr_io nxr_compute nxr_meeg nxr_graph)
+target_link_libraries(nxr_pipelines PUBLIC nxr_io nxr_compute nxr_instrument nxr_expression)
 target_compile_definitions(nxr_pipelines PUBLIC NXR_COMPUTE_VERSION="${NXR_COMPUTE_VERSION}" NXR_NEURO_VERSION="${PROJECT_VERSION}")
 if(MSVC)
   target_compile_options(nxr_pipelines PRIVATE /W4)

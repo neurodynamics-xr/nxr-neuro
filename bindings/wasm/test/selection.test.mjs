@@ -92,7 +92,7 @@ test('an atlas by labels: members in ascending label order, per element and per 
 test('the product code and its inverse; a product resolved and the joint layout', () => {
   const frames = nxr['select.tiled'](0, 10, 10, 4, 's')
   const channels = nxr['select.elementsGrid'](3)
-  const product = nxr['select.product']([frames, channels])
+  const product = nxr['grid.product']([frames, channels])
   assert.equal(nxr['select.count'](product), 12)
   assert.deepEqual(product.radices, [4, 3])
   assert.equal(nxr['select.productCode']([4, 3], [2, 1]), 6)
@@ -183,7 +183,7 @@ test('a level of a surface: a vertex partition of an octahedron, its navigation 
   const vertices = [1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1]
   const faces = [0, 2, 4, 2, 1, 4, 1, 3, 4, 3, 0, 4, 2, 0, 5, 1, 2, 5, 3, 1, 5, 0, 3, 5]
   const surface = nxr['geometry.surfaceArrays'](vertices, faces)
-  const dec = nxr['operators.assembleDECOperators'](surface)
+  const dec = nxr['geometry.assembleDECOperators'](surface)
   const diagonal = (m) => { const out = new Float64Array(m.rows); m.row.forEach((r, i) => { if (r === m.col[i]) out[r] = m.data[i] }); return out }
   const star0 = diagonal(dec.hodge0)
   const star1 = diagonal(dec.hodge1)
@@ -216,7 +216,7 @@ test('a level of a surface: a vertex partition of an octahedron, its navigation 
 test('a refusal is an Error with the library\'s message', () => {
   const refuses = (fn, pattern) => assert.throws(fn, (error) => error instanceof Error && pattern.test(error.message))
   refuses(() => nxr['select.span']([[0, 10, 5]], 's'), /span: axis 0 is not \[start, stop\)/)
-  refuses(() => nxr['select.product']([nxr['select.elementsGrid'](3)]), /./)
+  refuses(() => nxr['grid.product']([nxr['select.elementsGrid'](3)]), /./)
   refuses(() => nxr['select.tiled'](0, 0, 10, 4, 's'), /tiled: width > 0, hop > 0/)
   refuses(() => nxr['select.resolveElements'](nxr['select.tiled'](0, 10, 10, 4, 's'), 40), /./)   // a tiling lies on a line
   refuses(() => nxr['select.member'](nxr['select.tiled'](0, 10, 10, 4, 's'), 9), /member: 9 outside 0\.\.3/)

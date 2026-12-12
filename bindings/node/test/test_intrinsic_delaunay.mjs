@@ -41,9 +41,9 @@ const blocked = (A) => {
   return { row, col, data, rows: 2 * nV, cols: 2 * nV }
 }
 const lowest = async (ctx) => {
-  const CL = nxr['operators.assembleConnectionLaplacian'](ctx, { domain: 'vertex', nSym: 1 })
-  const M = nxr['operators.assembleManifoldOperators'](ctx, 'mixedVoronoi').mass
-  const r = await nxr['operators.eigen'](CL.K, blocked(M), { k: 10, normalize: true })
+  const CL = nxr['geometry.assembleConnectionLaplacian'](ctx, { domain: 'vertex', nSym: 1 })
+  const M = nxr['geometry.assembleManifoldOperators'](ctx, 'mixedVoronoi').mass
+  const r = await nxr['geometry.eigen'](CL.K, blocked(M), { k: 10, normalize: true })
   return { lam: Array.from(r.eigenvalues), CL, M }
 }
 const raw = nxr['geometry.surfaceArrays'](verts, faces, { intrinsicDelaunay: false })   // the named option "embedded" (the default is the intrinsic mesh)
@@ -61,7 +61,7 @@ check(nonDelaunay > 10, `the jittered sphere has non-Delaunay edges (${nonDelaun
 
 const r0 = await lowest(raw), r1 = await lowest(idt)
 // the flag takes effect: the non-Delaunay edges are flipped, so the intrinsic cotan Laplacian differs
-const L0 = nxr['operators.assembleManifoldOperators'](raw).cotanLaplacian, L1 = nxr['operators.assembleManifoldOperators'](idt).cotanLaplacian
+const L0 = nxr['geometry.assembleManifoldOperators'](raw).cotanLaplacian, L1 = nxr['geometry.assembleManifoldOperators'](idt).cotanLaplacian
 const same = L0.data.length === L1.data.length && L0.data.every((x, k) => Math.abs(x - L1.data[k]) < 1e-12 && L0.row[k] === L1.row[k] && L0.col[k] === L1.col[k])
 check(!same, `the intrinsic context's cotan Laplacian differs from the embedded one (nnz ${L0.data.length} vs ${L1.data.length})`)
 check(r1.lam[0] > -1e-8, `intrinsic Delaunay: the connection Laplacian is PSD (λ_min ${r1.lam[0].toExponential(2)}; embedded ${r0.lam[0].toFixed(3)})`)

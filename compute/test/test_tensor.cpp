@@ -7,13 +7,13 @@
 #include <random>
 
 #include "check.h"
-#include "nxr/meeg/sources.h"
-#include "nxr/signal/spectral.h"
+#include "nxr/instrument/sources.h"
+#include "nxr/spectral/line/spectral.h"
 #include "nxr/core/congruence.h"
-#include "nxr/signal/polarisation.h"
+#include "nxr/spectral/line/polarisation.h"
 
-using namespace nxr::meeg;
-using namespace nxr::signal;
+using namespace nxr::instrument;
+using namespace nxr::spectral;
 using namespace nxr::core;
 using Eigen::MatrixXd;
 using cd = std::complex<double>;
@@ -34,7 +34,7 @@ int main() {
     const MatrixXd K = rnd(3 * N, M), A = rnd(M, M), B = rnd(M, M);
     const MatrixXd S = A * A.transpose(), Sq = B - B.transpose();
     const SourceTensors t = sourceTensor(K, S, Sq);
-    const MatrixXd P = nxr::signal::spectral::psd(K, {S}, 3);
+    const MatrixXd P = nxr::spectral::welch::psd(K, {S}, 3);
     double worst = 0, herm = 0;
     for (int v = 0; v < N; ++v) {
       worst = std::max(worst, std::abs(tracePower(t.reOf(v)) - P(v, 0)) / std::abs(P(v, 0)));

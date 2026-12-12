@@ -1,9 +1,9 @@
 #pragma once
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
-/** registers the per-subject feature nodes of MEG fingerprinting (`signal.hilbert`, `stats.cov`, `stats.correlation`, `stats.spectralFeature`, `stats.connectomeFeature`) in
- *  nxr::graph::registry() when they are not there yet; called with the other native nodes */
+/** registers the per-subject feature nodes of MEG fingerprinting (`spectral.hilbert`, `statistics.cov`, `statistics.correlation`, `statistics.spectralFeature`, `statistics.connectomeFeature`) in
+ *  nxr::expression::registry() when they are not there yet; called with the other native nodes */
 void register_fingerprint_feature_nodes();
 
-}  // namespace nxr::pipelines::graph
+}  // namespace nxr::pipelines::expression

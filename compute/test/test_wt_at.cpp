@@ -3,12 +3,12 @@
 //   whole-sample instants equal the full-rate wt of the same window (the bank designed on the window's grid);
 //   wtFromBins on a stored chunk's bins (a chunk with an overlap of the member's reach on each side, only the bins around the member kept) equals wt on the whole record at the chunk's instants;
 //   wtFromBins refuses bins that cut the member's gain.
-#include "nxr/signal/wavelet.h"
-#include "nxr/signal/fourier.h"
+#include "nxr/spectral/line/wavelet.h"
+#include "nxr/spectral/line/fourier.h"
 #include <cmath>
 #include "mesh_helpers.h"
 #include <random>
-using namespace nxr::signal; namespace tb = nxr::signal::timefilterbank;
+using namespace nxr::spectral; namespace tb = nxr::spectral::timefilterbank;
 using Eigen::MatrixXd; using Eigen::VectorXd; using Eigen::MatrixXcd;
 static constexpr double kPi = 3.14159265358979323846;
 
@@ -42,7 +42,7 @@ int main() {
         const std::int64_t reach = static_cast<std::int64_t>(tb::haloOf(morlet, 0, 1e-6)), own = 1024, s = 4096, overlap = reach + 8, T = own + 2 * overlap, L = 8192;
         std::mt19937 g(11); std::normal_distribution<double> N;
         MatrixXd rec(2, L); for (int c = 0; c < 2; ++c) for (int i = 0; i < L; ++i) rec(c, i) = N(g) + std::cos(2 * kPi * (9.7 + c) * i / fs);
-        const MatrixXcd spectrum = nxr::signal::rfft(MatrixXd(rec.middleCols(s - overlap, T).transpose()));     // [T/2 + 1 x 2]
+        const MatrixXcd spectrum = nxr::spectral::rfft(MatrixXd(rec.middleCols(s - overlap, T).transpose()));     // [T/2 + 1 x 2]
         const std::pair<std::int64_t, std::int64_t> bins = memberBins(morlet, 0, T);
         const std::int64_t lo = bins.first, hi = bins.second;
         EXPECT(lo > 0 && hi > lo && hi < T / 2, "the member's bins lie inside the transform's line");

@@ -1,6 +1,6 @@
 // nxr-pipelines — the registered step of the TRACKS of vortex cores (spec docs/specs/2026-11-14-vortex-cores-port.md, piece 6; family C: a feature followed in time):
 //
-//   tracks   after   links the run's cores frame to frame (nxr `_track_stats`: greedy nearest neighbour, same sense, ≤ link_mm, consecutive frames only; compute nxr::select::Linker) and stores
+//   tracks   after   links the run's cores frame to frame (nxr `_track_stats`: greedy nearest neighbour, same sense, ≤ link_mm, consecutive frames only; compute nxr::selection::Linker) and stores
 //                    the TRACKS as point events (point_events.h, kind `tracks`): a spans Selection, one member per track, its span the track's first core's frame to its last core's frame, and the track's
 //                    attributes as measurements over it; the labelling core → track is a measurement over the CORES' events (`track`: the track's member ordinal, -1 for a core in no stored track).
 //
@@ -12,9 +12,9 @@
 
 #include "nxr/pipelines/point_events.h"
 #include "nxr/pipelines/registry.h"
-#include "nxr/select/tracks.h"
+#include "nxr/selection/tracks.h"
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
 namespace {
 void need(bool ok, const std::string& msg) { if (!ok) refuse(msg); }
@@ -82,10 +82,10 @@ void add_tracks_steps(std::vector<StepSpec>& r) {
       sense[static_cast<std::size_t>(i)] = static_cast<std::int8_t>(sn.data[static_cast<std::size_t>(i)] > 0 ? 1 : -1);
       for (int d = 0; d < 3; ++d) centre(i, d) = ce.data[static_cast<std::size_t>(3 * i + d)];
     }
-    nxr::select::Linker lk(st.link_m);
+    nxr::selection::Linker lk(st.link_m);
     lk.feed(frame, sense, centre);
     lk.finish();
-    const nxr::select::TrackStats S = nxr::select::trackStats(frame, sense, centre, lk.track(), lk.previous());
+    const nxr::selection::TrackStats S = nxr::selection::trackStats(frame, sense, centre, lk.track(), lk.previous());
     std::vector<std::int32_t> ordinal(static_cast<std::size_t>(S.size()), -1);
     PointEvents t;
     t.fps = ev.meta["tiles_of"]["fps"].get<double>(); t.origin = ev.meta["tiles_of"]["origin"].get<double>();
@@ -117,4 +117,4 @@ void add_tracks_steps(std::vector<StepSpec>& r) {
   r.push_back(std::move(s));
 }
 
-}  // namespace nxr::pipelines::graph
+}  // namespace nxr::pipelines::expression

@@ -4,7 +4,7 @@
 
 #include <string>
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
 NodeCall NodeCall::prepare(const Values& inputs, const Json& parameters, ExecContext& exec) {
   NodeCall c; c.phase = NodePhase::prepare; c.planned_inputs = &inputs; c.parameters = &parameters; c.exec = &exec; return c;
@@ -53,4 +53,4 @@ void dispatch(const StepSpec& node, NodeCall& call, const DispatchContext& conte
   refuse(node.name + ": no such backend");
 }
 
-}  // namespace nxr::pipelines::graph
+}  // namespace nxr::pipelines::expression

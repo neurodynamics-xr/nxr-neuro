@@ -30,7 +30,7 @@
 
 using namespace nxr::io;
 using namespace nxr::pipelines;
-namespace g = nxr::pipelines::graph;
+namespace g = nxr::pipelines::expression;
 namespace fs = std::filesystem;
 
 namespace {
@@ -159,12 +159,12 @@ int main() {
   for (std::size_t k = 1; k < size_cm.size(); ++k) CHECK(size_cm[k] < size_cm[k - 1]);           // a higher level is finer
   const std::string kHead = "pipeline: scale_check\ninputs:\n  recording: {field: recording, each: true}\n  kernel: {operator: inverse kernel, from: recording.manifold.0}\n  tiles: {selection: ladder, manifold: kernel.to}\n  glued: {manifold: surface, where: {name: cortex_glued}}\n"
                             "  tiling: {selection: spans, manifold: recording.time, where: {name: \"{recording} time grid frames 8-12 Hz 36 per cycle\"}}\nsteps:\n  chunks:\n    over: recording\n    do:\n"
-                            "      - {node: signal.analytic_frames, in: {x: recording, tiling: tiling}, with: {band: [8.0, 12.0], frames_per_cycle: 36}, out: zf}\n";
-  const std::string kTail = "      - {node: measurement.estimate, in: {x: lev}, with: {method: sample}, out: level}\noutputs:\n  level: {kind: statistic}\n";
+                            "      - {node: spectral.analytic_frames, in: {x: recording, tiling: tiling}, with: {band: [8.0, 12.0], frames_per_cycle: 36}, out: zf}\n";
+  const std::string kTail = "      - {node: statistics.estimate, in: {x: lev}, with: {method: sample}, out: level}\noutputs:\n  level: {kind: statistic}\n";
   std::string scales;
   for (const int l : lvs) scales += (scales.empty() ? "" : ", ") + std::string("\"index:") + std::to_string(l) + "\"";
-  const std::string def_text = kHead + "      - {node: meeg.apply_kernel, in: {x: zf, kernel: kernel, tiles: tiles, glued: glued}, with: {spatial_scales: [" + scales + "], transform: exact}, out: j}\n"
-                               "      - {node: signal.field_form, in: {x: j}, with: {form: power}, out: p}\n      - {node: select.scale, in: {x: p}, with: {transform: exact}, out: lev}\n" + kTail;
+  const std::string def_text = kHead + "      - {node: operators.apply_kernel, in: {x: zf, kernel: kernel, tiles: tiles, glued: glued}, with: {spatial_scales: [" + scales + "], transform: exact}, out: j}\n"
+                               "      - {node: spectral.field_form, in: {x: j}, with: {form: power}, out: p}\n      - {node: grid.scale, in: {x: p}, with: {transform: exact}, out: lev}\n" + kTail;
   const g::Definition d = g::parse(parse_yaml(def_text, "f.yaml"), "f.yaml", def_text);
   g::RunOptions all; all.chunks = "all"; all.replace = true;
   std::vector<int> at_centre;
@@ -213,8 +213,8 @@ int main() {
     const std::string why = what_of([&] { g::run(ds, sub, g::parse(parse_yaml(t, "f.yaml"), "f.yaml", t), Json::object(), [] { g::RunOptions o; o.chunks = "0"; return o; }()); }); return why;
   };
   const std::string two = "[\"index:3\", \"index:4\"]";
-  CHECK(refused("      - {node: meeg.apply_kernel, in: {x: zf, kernel: kernel, tiles: tiles, glued: glued}, with: {spatial_scales: " + two + ", transform: exact}, out: j}\n      - {node: select.scale, in: {x: j}, out: lev}\n").find("band's power") != std::string::npos);
-  CHECK(refused("      - {node: meeg.apply_kernel, in: {x: zf, kernel: kernel, tiles: tiles, glued: glued}, with: {spatial_scale: \"index:3\", transform: exact}, out: j}\n      - {node: signal.field_form, in: {x: j}, with: {form: power}, out: p}\n      - {node: select.scale, in: {x: p}, out: lev}\n").find("multi-level") != std::string::npos);
-  CHECK(refused("      - {node: meeg.apply_kernel, in: {x: zf, kernel: kernel, tiles: tiles}, with: {spatial_scales: " + two + ", transform: exact}, out: j}\n      - {node: signal.field_form, in: {x: j}, with: {form: power}, out: p}\n      - {node: select.scale, in: {x: p}, out: lev}\n").find("glued") != std::string::npos);
+  CHECK(refused("      - {node: operators.apply_kernel, in: {x: zf, kernel: kernel, tiles: tiles, glued: glued}, with: {spatial_scales: " + two + ", transform: exact}, out: j}\n      - {node: grid.scale, in: {x: j}, out: lev}\n").find("band's power") != std::string::npos);
+  CHECK(refused("      - {node: operators.apply_kernel, in: {x: zf, kernel: kernel, tiles: tiles, glued: glued}, with: {spatial_scale: \"index:3\", transform: exact}, out: j}\n      - {node: spectral.field_form, in: {x: j}, with: {form: power}, out: p}\n      - {node: grid.scale, in: {x: p}, out: lev}\n").find("multi-level") != std::string::npos);
+  CHECK(refused("      - {node: operators.apply_kernel, in: {x: zf, kernel: kernel, tiles: tiles}, with: {spatial_scales: " + two + ", transform: exact}, out: j}\n      - {node: spectral.field_form, in: {x: j}, with: {form: power}, out: p}\n      - {node: grid.scale, in: {x: p}, out: lev}\n").find("glued") != std::string::npos);
   return nxrtest::finish("test_scale_step") || g_failures ? 1 : 0;
 }

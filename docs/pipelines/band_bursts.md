@@ -49,12 +49,12 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| chunks over `recording` | [`signal.envelope`](../nodes.md) | x=recording | band=$band, shape=$shape | amp |
-| chunks over `recording` | [`measurement.reduce`](../nodes.md) | x=amp, over=grid, exclude=bad | measures=["amplitude", "envelope_max"], bad_segments=$bad_segments | tiles, tiles_ingredients |
-| after | [`measurement.summarize`](../nodes.md) | x=tiles | measure=amplitude, summaries=["median", "mad"], combine=$combine | baseline |
-| after | [`select.events.spans`](../nodes.md) | x=tiles, baseline=baseline | rule=detect, measure=amplitude, combine=$combine, enter_sd=$enter_sd, exit_sd=$exit_sd, merge_s=$merge_s, min_s=$min_s, max_s=$max_s, durations=$durations, merge_cycles=$merge_cycles, min_cycles=$min_cycles, max_cycles=$max_cycles | bursts |
-| after | [`measurement.reduce_members`](../nodes.md) | x=tiles_ingredients, over=bursts | measures=["amplitude", "envelope_max", "duration", "interval_next"] | burst_values, burst_values_ingredients |
-| after | [`measurement.summarize`](../nodes.md) | x=burst_values | summaries=$burst_summaries, combine=$combine | burst_stats |
+| chunks over `recording` | [`spectral.envelope`](../nodes.md) | x=recording | band=$band, shape=$shape | amp |
+| chunks over `recording` | [`selection.reduce`](../nodes.md) | x=amp, over=grid, exclude=bad | measures=["amplitude", "envelope_max"], bad_segments=$bad_segments | tiles, tiles_ingredients |
+| after | [`statistics.summarize`](../nodes.md) | x=tiles | measure=amplitude, summaries=["median", "mad"], combine=$combine | baseline |
+| after | [`selection.events.spans`](../nodes.md) | x=tiles, baseline=baseline | rule=detect, measure=amplitude, combine=$combine, enter_sd=$enter_sd, exit_sd=$exit_sd, merge_s=$merge_s, min_s=$min_s, max_s=$max_s, durations=$durations, merge_cycles=$merge_cycles, min_cycles=$min_cycles, max_cycles=$max_cycles | bursts |
+| after | [`selection.reduce_members`](../nodes.md) | x=tiles_ingredients, over=bursts | measures=["amplitude", "envelope_max", "duration", "interval_next"] | burst_values, burst_values_ingredients |
+| after | [`statistics.summarize`](../nodes.md) | x=burst_values | summaries=$burst_summaries, combine=$combine | burst_stats |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 
@@ -73,7 +73,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 ```text
 THE BURSTS OF A BAND, labelled on the recording's time axis (spec docs/specs/2026-11-13-time-events.md; the chain of docs/specs/2026-11-17-consolidation.md section 9.1). THE GRAPH:
   recording -- field.form envelope (the band's amplitude) -- reduce {over: the time grid at the band's level} --> amplitude, envelope_max per tile (a measurement over a GRID)
-  -- summarize --> the baseline (median and robust SD per channel over the good tiles) -- select.events.spans (Rheome's rule: enter at median + 1.5 SD, extend while >= + 1.0 SD, join gaps, keep by
+  -- summarize --> the baseline (median and robust SD per channel over the good tiles) -- selection.events.spans (Rheome's rule: enter at median + 1.5 SD, extend while >= + 1.0 SD, join gaps, keep by
   duration) --> the bursts (an IRREGULAR selection, detected over the grid; each member described by its centre and extent) -- reduce {over: the bursts} --> each burst's amplitude, peak, duration,
   interval -- summarize --> the statistics across the bursts (a `summary`, never a per-member statistic).
 The band is a QUANTITY (Hz): the time grid's level is resolved from it in closed form (the Studio's `fitLevelOf`: the first 2^k samples holding 4 cycles of the band's centre) and recorded with the

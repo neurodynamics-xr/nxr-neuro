@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from nxr_neuro import _commands
-from nxr_neuro.compute import select as sel
+from nxr_neuro.compute import selection as sel
 
 TIME = sel.Line("s", 1000, 0.0, 0.01)          # 1000 points, 100 Hz, 10 s
 

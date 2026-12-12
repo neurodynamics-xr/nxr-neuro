@@ -1,7 +1,7 @@
 #include "nxr/geometry/curvature.h"
-#include "nxr/signal/surface_calculus.h"
+#include "nxr/spectral/surface/surface_calculus.h"
 #include "nxr/pipelines/eigen.h"
-#include "nxr/signal/intrinsic_forms.h"
+#include "nxr/spectral/surface/intrinsic_forms.h"
 #include "nxr/io/subject_reads.h"
 #include "nxr/pipelines/cache.h"
 #include "nxr/pipelines/run_shipped.h"
@@ -18,17 +18,17 @@
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/operators/trivial_connection.h"
+#include "nxr/geometry/trivial_connection.h"
 #include "nxr/geometry/transport.h"
 #include "nxr/geometry/parametrization.h"
-#include "nxr/operators/factorization.h"
-#include "nxr/operators/dec.h"
-#include "nxr/operators/dirac.h"
-#include "nxr/operators/laplacians.h"
-#include "nxr/operators/eigen.h"
-#include "nxr/signal/hodge_decomposition.h"
-#include "nxr/operators/assembled.h"
-#include "nxr/synthesis/fields.h"
+#include "nxr/geometry/factorization.h"
+#include "nxr/geometry/dec.h"
+#include "nxr/geometry/dirac.h"
+#include "nxr/geometry/laplacians.h"
+#include "nxr/geometry/eigen.h"
+#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/geometry/assembled.h"
+#include "nxr/geometry/fields.h"
 
 #ifndef NXR_COMPUTE_VERSION
 #define NXR_COMPUTE_VERSION "unknown"
@@ -52,7 +52,7 @@ IntrinsicTriangulation intrinsic_triangulation(const std::vector<double>& vertic
   nxr::geometry::DelaunayOptions dopt;
   dopt.mollify = mollify; dopt.flipEps = flip_eps;
   const nxr::geometry::SurfaceArrays surface = nxr::geometry::surfaceArrays(vertices.data(), nV, faces.data(), nF, nxr::geometry::intrinsicOptions(true, dopt));
-  const nxr::operators::hodgedirac::HodgeDirac hd = nxr::operators::hodgedirac::assemble(surface, 0.0, mollify, flip_eps);
+  const nxr::geometry::hodgedirac::HodgeDirac hd = nxr::geometry::hodgedirac::assemble(surface, 0.0, mollify, flip_eps);
   const auto& cx = hd.complex;
   IntrinsicTriangulation t;
   t.n_vertices = nV;
@@ -83,9 +83,9 @@ HodgeDirac solve_hodge_dirac(const std::vector<double>& vertices, const std::vec
   nxr::geometry::DelaunayOptions dopt;
   dopt.mollify = method.mollify; dopt.flipEps = method.flip_eps;
   const nxr::geometry::SurfaceArrays surface = nxr::geometry::surfaceArrays(vertices.data(), nV, faces.data(), nF, nxr::geometry::intrinsicOptions(true, dopt));
-  const nxr::operators::hodgedirac::HodgeDirac hd =
-      nxr::operators::hodgedirac::assemble(surface, method.star1_floor.value_or(0.0), method.mollify, method.flip_eps);
-  nxr::operators::hodgedirac::requireComplete(hd);   // a closed genus-0 surface or a disc, and no unaccepted negative weights: the split is complete
+  const nxr::geometry::hodgedirac::HodgeDirac hd =
+      nxr::geometry::hodgedirac::assemble(surface, method.star1_floor.value_or(0.0), method.mollify, method.flip_eps);
+  nxr::geometry::hodgedirac::requireComplete(hd);   // a closed genus-0 surface or a disc, and no unaccepted negative weights: the split is complete
   // THE STORED ORIENTATION MUST BE THE PENCIL'S, checked BEFORE the solve (a cortex's solve takes half an hour): d0 (-1 at the edge's tail, +1 at its tip)
   // and d1 (each face's signed edges). An intrinsic triangulation may hold an edge from a vertex to itself (a loop, after Delaunay flips): its d0 row is zero
   // (the -1 and the +1 fall in one column), which is right for it; any other edge must carry exactly -1 and +1. A failure names the edge, its ends and its row.
@@ -137,7 +137,7 @@ HodgeDirac solve_hodge_dirac(const std::vector<double>& vertices, const std::vec
   const Eigen::SparseMatrix<double> S2 = B2 * s1_inv.asDiagonal() * B2.transpose();
 
   // both ladders, the constants out, ONE lambda cut, merged by mu: nxr-compute's hodgeLadders (the reference rule)
-  const nxr::operators::HodgeLadders lad = nxr::operators::hodgeLadders(L0, M0, S2, star2, modes, method.solve);
+  const nxr::geometry::HodgeLadders lad = nxr::geometry::hodgeLadders(L0, M0, S2, star2, modes, method.solve);
   const Eigen::MatrixXd& psi = lad.exact.eigenvectors;
   const Eigen::MatrixXd& chi = lad.coexact.eigenvectors;
 
@@ -156,7 +156,7 @@ HodgeDirac solve_hodge_dirac(const std::vector<double>& vertices, const std::vec
   out.mollify_epsilon = hd.record.epsilon;
   out.flips = hd.record.flips;
   for (std::size_t j = 0; j < K; ++j) {
-    const nxr::operators::HodgeLadders::Mode& md = lad.modes[j];
+    const nxr::geometry::HodgeLadders::Mode& md = lad.modes[j];
     out.mu[j] = md.mu;
     out.kind[j] = static_cast<std::uint8_t>(md.kind);
     if (md.kind == 0) {
@@ -181,17 +181,17 @@ HodgeDirac solve_hodge_dirac(const std::vector<double>& vertices, const std::vec
     const std::size_t F_ = static_cast<std::size_t>(nF);
     out.forms2.assign(F_ * K, 0.0);
     for (std::size_t j = 0; j < K; ++j) {
-      const nxr::operators::HodgeLadders::Mode& md = lad.modes[j];
+      const nxr::geometry::HodgeLadders::Mode& md = lad.modes[j];
       if (md.kind != 2) continue;
       for (std::size_t f = 0; f < F_; ++f) out.forms2[f * K + j] = chi(static_cast<Eigen::Index>(f), md.col) / r2;
     }
     // each mode's 1-form part, one column at a time (no [nE x K] double temporary): the 0-form part of an exact mode, the 2-form part of a coexact one, over mu
     out.forms1.assign(static_cast<std::size_t>(nE) * K, 0.0);
     for (std::size_t j = 0; j < K; ++j) {
-      const nxr::operators::HodgeLadders::Mode& md = lad.modes[j];
+      const nxr::geometry::HodgeLadders::Mode& md = lad.modes[j];
       Eigen::MatrixXd zero = Eigen::MatrixXd::Zero(nV, 1), two = Eigen::MatrixXd::Zero(nF, 1);
       if (md.kind == 0) zero.col(0) = psi.col(md.col) / (r2 * md.mu); else two.col(0) = chi.col(md.col) / (r2 * md.mu);
-      const Eigen::MatrixXd part = nxr::signal::oneFormFromParts(hd.d0, hd.d1, hd.star1, hd.star2, zero, two);
+      const Eigen::MatrixXd part = nxr::spectral::oneFormFromParts(hd.d0, hd.d1, hd.star1, hd.star2, zero, two);
       for (int e = 0; e < nE; ++e) out.forms1[static_cast<std::size_t>(e) * K + j] = part(e, 0);
     }
   }
@@ -219,9 +219,9 @@ EigenSolveResult eigen_solve(DatasetWriter& ds, SubjectWriter& sub, const EigenS
   const SolveMethod& sm = opt.method;
   // the intrinsic triangulation first, by its own definition (stored once, found by name; its options are the method's)
   run_shipped(ds, sub, "intrinsic", Json{{"surface", solved}, {"mollify", sm.mollify}, {"flip_eps", sm.flip_eps}}, opt.replace, progress);
-  const nxr::operators::HodgeSolveOptions dflt;
+  const nxr::geometry::HodgeSolveOptions dflt;
   Json set = Json{{"surface", solved}, {"modes", opt.modes},
-                  {"shift", sm.solve.shift == nxr::operators::HodgeShift::Absolute ? "absolute" : "relative"}, {"slice", sm.solve.slice}, {"normalize", sm.solve.normalize}};
+                  {"shift", sm.solve.shift == nxr::geometry::HodgeShift::Absolute ? "absolute" : "relative"}, {"slice", sm.solve.slice}, {"normalize", sm.solve.normalize}};
   if (sm.solve.sigma != dflt.sigma) set["sigma"] = sm.solve.sigma;       // a default stays unset, as on the command line: the same run, the same cache key
   if (sm.star1_floor) set["star1_floor"] = *sm.star1_floor;
   const std::vector<Json> reports = run_shipped(ds, sub, "eigenmodes", set, opt.replace, progress);

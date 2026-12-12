@@ -5,13 +5,13 @@
 #pragma once
 #include <string>
 
-#include "nxr/graph/types.h"
+#include "nxr/expression/types.h"
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
 /** {merge, form, description} of a flow measure this node family writes, or null for a name it does not declare (a registered one) */
-inline nxr::graph::Json flow_measure_declaration(const std::string& measure) {
-  using J = nxr::graph::Json;
+inline nxr::expression::Json flow_measure_declaration(const std::string& measure) {
+  using J = nxr::expression::Json;
   struct D { const char* name; const char* merge; const char* form; const char* description; };
   static const D table[] = {
       {"flow_coefficient", "sum", "mode", "the Hodge-Dirac coefficient of the phase current on one mode: linear in the additive 1-form, summed over chunks and bins"},
@@ -48,13 +48,13 @@ inline nxr::graph::Json flow_measure_declaration(const std::string& measure) {
 }
 
 /** each entry {measure, ...} of a node's `describe.measures` given its declaration (merge, form, description), where it has one */
-inline void declare_flow_measures(nxr::graph::Json& measures) {
+inline void declare_flow_measures(nxr::expression::Json& measures) {
   if (!measures.is_array()) return;
   for (auto& m : measures) {
     if (!m.is_object() || !m.contains("measure") || m.contains("merge")) continue;
-    const nxr::graph::Json d = flow_measure_declaration(m["measure"].get<std::string>());
+    const nxr::expression::Json d = flow_measure_declaration(m["measure"].get<std::string>());
     if (d.is_object()) for (const auto& [k, v] : d.items()) m[k] = v;
   }
 }
 
-}  // namespace nxr::pipelines::graph
+}  // namespace nxr::pipelines::expression

@@ -1,14 +1,14 @@
 // nxr-pipelines — the registered steps of THE GABOR BURSTS (spec docs/specs/2026-11-20-gabor-bursts.md): burst detection in time by matched Gabor atoms of free width.
 //
-//   signal.gabor             accumulate  |W| on the Gabor atoms (the time filter bank's Gabor family, one member an atom), EACH WIDTH AT ITS OWN RATE, one width at a time; a series per width, rows atom-major
-//   select.events.peaks      after   the candidates: local maxima of |W| per channel and width, in (frequency, frame), above the rows' levels read from a statistic
-//   select.gabor_fit         after   each candidate fitted on the samples around it (as select.risefall): t0, f, σ, FWHM, cycles, amplitude, phase, |W|, the width test, R² against the band's signal
-//   select.events.suppress   after   non-maximum suppression of the events within each event's own time and frequency resolution (σ, 1/(2πσ)), per row
-//   event_edges              after   (select.events.spans rule `edges`) each event's onset and offset: the tangent on its envelope (default) or the atom's half maximum, and the events' measures
-//   event_union              after   (select.events.spans rule `union`) the global windows: the events of all rows joined where they overlap in time (and, by default, in frequency)
+//   spectral.gabor             accumulate  |W| on the Gabor atoms (the time filter bank's Gabor family, one member an atom), EACH WIDTH AT ITS OWN RATE, one width at a time; a series per width, rows atom-major
+//   selection.events.peaks      after   the candidates: local maxima of |W| per channel and width, in (frequency, frame), above the rows' levels read from a statistic
+//   optimisation.gabor_fit         after   each candidate fitted on the samples around it (as selection.risefall): t0, f, σ, FWHM, cycles, amplitude, phase, |W|, the width test, R² against the band's signal
+//   selection.events.suppress   after   non-maximum suppression of the events within each event's own time and frequency resolution (σ, 1/(2πσ)), per row
+//   event_edges              after   (selection.events.spans rule `edges`) each event's onset and offset: the tangent on its envelope (default) or the atom's half maximum, and the events' measures
+//   event_union              after   (selection.events.spans rule `union`) the global windows: the events of all rows joined where they overlap in time (and, by default, in frequency)
 //
-// Every step is a node of the graph: a pure function of matrices (compute/: nxr::signal::timefilterbank, nxr::signal gaborFit, nxr::select localMaxima, suppress, tangentEdges, overlapGroups) with typed
-// ports. The atom's level (median and robust spread of |W| over time) is never computed here: it is a summary over each width's frames (`measurement.summarize`), handed in.
+// Every step is a node of the graph: a pure function of matrices (compute/: nxr::spectral::timefilterbank, nxr::signal gaborFit, nxr::select localMaxima, suppress, tangentEdges, overlapGroups) with typed
+// ports. The atom's level (median and robust spread of |W| over time) is never computed here: it is a summary over each width's frames (`statistics.summarize`), handed in.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -19,19 +19,19 @@
 
 #include "nxr/pipelines/measurement_nodes.h"
 #include "nxr/pipelines/registry.h"
-#include "nxr/quantity/quantity.h"
-#include "nxr/select/edges.h"
-#include "nxr/select/events.h"
-#include "nxr/select/peaks.h"
-#include "nxr/signal/fourier.h"
-#include "nxr/signal/gabor.h"
-#include "nxr/signal/timefilterbank.h"
-#include "nxr/signal/wavelet.h"
+#include "nxr/core/quantity.h"
+#include "nxr/selection/edges.h"
+#include "nxr/selection/events.h"
+#include "nxr/selection/peaks.h"
+#include "nxr/spectral/line/fourier.h"
+#include "nxr/optimisation/gabor.h"
+#include "nxr/spectral/line/timefilterbank.h"
+#include "nxr/spectral/line/wavelet.h"
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
 namespace {
-namespace tb = nxr::signal::timefilterbank;
+namespace tb = nxr::spectral::timefilterbank;
 constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
 constexpr double kPi = 3.14159265358979323846;
 void need(bool ok, const std::string& msg) { if (!ok) refuse(msg); }
@@ -41,8 +41,8 @@ Value made(const Value& x) { Value v = x; v.row.reset(); return v; }
 std::pair<double, double> band_of(const Json& j, const std::string& who) {
   if (j.is_array() && j.size() == 2 && j[0].is_number() && j[1].is_number()) return {j[0].get<double>(), j[1].get<double>()};
   need(j.is_string(), who + ": band is [lo, hi] Hz or a quantity (\"8-35 Hz\"), not " + j.dump());
-  nxr::quantity::Quantity q;
-  try { q = nxr::quantity::parse(j.get<std::string>()); } catch (const std::invalid_argument& e) { refuse(who + ": band " + j.dump() + ": " + e.what()); }
+  nxr::core::Quantity q;
+  try { q = nxr::core::parse(j.get<std::string>()); } catch (const std::invalid_argument& e) { refuse(who + ": band " + j.dump() + ": " + e.what()); }
   need(q.unit == "Hz", who + ": band " + j.dump() + " is not in Hz");
   return {q.lo, q.hi};
 }
@@ -131,7 +131,7 @@ GaborState gabor_state(const GaborRequest& q, double fs, double origin) {
 }
 // THE GRID A BLOCK IS TRANSFORMED ON: `width` samples, aligned on the coarsest decimation and zero-padded to twice (no wrap), a multiple of every width's decimation
 std::size_t block_grid(const GaborState& st, std::int64_t width) {
-  return static_cast<std::size_t>(st.Dmax) * nxr::signal::next_fast_len(static_cast<std::size_t>((2 * (width + st.Dmax) + st.Dmax - 1) / st.Dmax), true);
+  return static_cast<std::size_t>(st.Dmax) * nxr::spectral::next_fast_len(static_cast<std::size_t>((2 * (width + st.Dmax) + st.Dmax - 1) / st.Dmax), true);
 }
 struct GaborAcc {
   std::vector<std::vector<std::vector<float>>> rows;   // per width, per row (atom x channels + channel): |W| at the width's frames, in order
@@ -161,11 +161,11 @@ bool measures_has(const Value& x, const std::string& m) {
   return false;
 }
 void over_events(const Value& x, const std::string& who, const std::string& port, const std::vector<std::string>& measures) {
-  need(x.cls == "measurement" && x.facts.contains("over") && x.facts["over"].value("events", false), who + ": " + port + " must be a measurement over the events (`select.gabor_fit`, or the `edges` rule's values)");
+  need(x.cls == "measurement" && x.facts.contains("over") && x.facts["over"].value("events", false), who + ": " + port + " must be a measurement over the events (`optimisation.gabor_fit`, or the `edges` rule's values)");
   for (const auto& m : measures) need(measures_has(x, m), who + ": " + port + " holds no measure " + m + " (it holds " + x.facts.value("measures", Json::array()).dump() + ")");
 }
 void series_input(const Value& s, const std::string& who, const std::string& port) {
-  need(s.cls == "series" && s.time, who + ": " + port + " must be a sample series of the run (`measurement.collect`)");
+  need(s.cls == "series" && s.time, who + ": " + port + " must be a sample series of the run (`selection.collect`)");
 }
 
 // THE MEASURES OF AN ATOM (one per column), their units; stored as a member's own measures (`member`, span events, in the measures registry)
@@ -204,13 +204,13 @@ Value event_measurement(const Value& ev, const std::vector<std::pair<std::string
 }  // namespace
 
 void add_gabor_steps(std::vector<StepSpec>& r) {
-  // ───────────────────────── signal.gabor ─────────────────────────
+  // ───────────────────────── spectral.gabor ─────────────────────────
   {
     StepSpec s;
-    s.name = "signal.gabor"; s.kind = "accumulate";
+    s.name = "spectral.gabor"; s.kind = "accumulate";
     s.inputs = {"x", "exclude"}; s.optional = {"exclude"}; s.outputs = {"y"};
     s.parameters = Json{{"band", nullptr}, {"sigma_min", 0.025}, {"sigma_max", 0.64}, {"per_octave", 4}, {"min_f_sigma", 0.5}, {"tolerance", 1e-6}, {"decimation", "own"}, {"bad_segments", "exclude"}};
-    s.matches = "the reference detector's channel_atoms (unit-energy atoms of free width; its grid; each width on its own band, at its own rate); compute nxr::signal::timefilterbank (Family::Gabor, gaborGrid; spectrum), nxr::signal::wtDecimated";
+    s.matches = "the reference detector's channel_atoms (unit-energy atoms of free width; its grid; each width on its own band, at its own rate); compute nxr::spectral::timefilterbank (Family::Gabor, gaborGrid; spectrum), nxr::spectral::wtDecimated";
     s.description = "|W| = |∫ x ψ*| of a real field on … × time on every Gabor atom of the grid (unit-energy atoms ψ = (πσ²)^(−1/4) e^(−t²/2σ²) e^(i2πft): widths sigma_min · 2^(k/per_octave) up to sigma_max, at each width the "
                     "frequencies of `band` widened by one σ_f = 1/(2πσ), in steps of σ_f/2, f·σ at least min_f_sigma), EACH WIDTH AT ITS OWN RATE (decimation own: every D-th sample, D the largest power of two keeping at least 3 samples a σ; "
                     "none: every sample, for checks): computed one width at a time from one spectrum of the block, on the width's own bins (exactly the full-rate values at its frames), and kept as a series on the width's frames "
@@ -222,14 +222,14 @@ void add_gabor_steps(std::vector<StepSpec>& r) {
                            "the widest atom's reach: timefilterbank::haloOf of the Gabor member of sigma_max down to `tolerance`, samples on each side");
     s.plan = [](const Values& ins, const Json& p, const PlanContext&) {
       const Value& x = ins.at("x");
-      need(x.cls == "field" && x.time && x.chunked && x.facts.value("axis", std::string("samples")) == "samples", "signal.gabor: x must be a field on … × time, inside the chunk loop, on the recording's own samples");
-      need(!x.complex, "signal.gabor: x is complex; the atoms are analytic (one-sided) and are taken of a real field");
-      need(x.value_type == "scalar", "signal.gabor: x is " + x.value_type + "; one number a channel");
-      need(p["bad_segments"] == "exclude" || p["bad_segments"] == "ignore", "signal.gabor: bad_segments " + p["bad_segments"].dump() + ": exclude or ignore");
-      const GaborRequest q = gabor_request(p, "signal.gabor");
+      need(x.cls == "field" && x.time && x.chunked && x.facts.value("axis", std::string("samples")) == "samples", "spectral.gabor: x must be a field on … × time, inside the chunk loop, on the recording's own samples");
+      need(!x.complex, "spectral.gabor: x is complex; the atoms are analytic (one-sided) and are taken of a real field");
+      need(x.value_type == "scalar", "spectral.gabor: x is " + x.value_type + "; one number a channel");
+      need(p["bad_segments"] == "exclude" || p["bad_segments"] == "ignore", "spectral.gabor: bad_segments " + p["bad_segments"].dump() + ": exclude or ignore");
+      const GaborRequest q = gabor_request(p, "spectral.gabor");
       double top = 0;
       for (const auto& a : q.grid.atoms) top = std::max(top, a.second + 1 / (2 * kPi * a.first));
-      need(top < x.rate / 2, "signal.gabor: the atoms reach " + std::to_string(top) + " Hz, past Nyquist (" + std::to_string(x.rate / 2) + " Hz)");
+      need(top < x.rate / 2, "spectral.gabor: the atoms reach " + std::to_string(top) + " Hz, past Nyquist (" + std::to_string(x.rate / 2) + " Hz)");
       Value y = made(x);
       y.cls = "measurement";
       y.chunked = false;
@@ -239,9 +239,9 @@ void add_gabor_steps(std::vector<StepSpec>& r) {
                      {"over", Json{{"frames", "each width's own frames: every D-th sample of the recording's line (tiled from it)"}, {"made_from", "tiled"}, {"selection", "the widths' frames of this run"}}}};
       return Values{{"y", y}};
     };
-    s.prepare = [](const Values& ins, const Json& p, ExecContext&) { return std::any(gabor_state(gabor_request(p, "signal.gabor"), ins.at("x").rate, ins.at("x").origin)); };
+    s.prepare = [](const Values& ins, const Json& p, ExecContext&) { return std::any(gabor_state(gabor_request(p, "spectral.gabor"), ins.at("x").rate, ins.at("x").origin)); };
     s.halo = [](const std::any& st) { return std::any_cast<const GaborState&>(st).halo; };
-    s.halo_at_plan = [](const Values& ins, const Json& p) { return gabor_halo(gabor_request(p, "signal.gabor"), ins.at("x").rate); };
+    s.halo_at_plan = [](const Values& ins, const Json& p) { return gabor_halo(gabor_request(p, "spectral.gabor"), ins.at("x").rate); };
     s.record = [](const std::any& st_) {
       const GaborState& st = std::any_cast<const GaborState&>(st_);
       Json w = Json::array();
@@ -260,7 +260,7 @@ void add_gabor_steps(std::vector<StepSpec>& r) {
       GaborAcc& acc = std::any_cast<GaborAcc&>(acc_);
       const Block& b = ins.at("x");
       const std::int64_t C = b.rows;
-      need(b.width >= 2, "signal.gabor: a block holds at least 2 samples");
+      need(b.width >= 2, "spectral.gabor: a block holds at least 2 samples");
       if (acc.channels < 0) { acc.channels = C; for (std::size_t k = 0; k < st.widths.size(); ++k) acc.rows[k].assign(static_cast<std::size_t>(st.widths[k].atoms * C), {}); }
       // the block on the line: column 0 is sample s0; padded on the left to a0 (a multiple of every width's decimation), so a width's frames fall on its decimated grid
       const std::int64_t s0 = at.first - b.left, a0 = (s0 >= 0 ? s0 / st.Dmax : (s0 - st.Dmax + 1) / st.Dmax) * st.Dmax, pad = s0 - a0;
@@ -276,7 +276,7 @@ void add_gabor_steps(std::vector<StepSpec>& r) {
         const std::int64_t j0 = (at.first + w.D - 1) / w.D, j1 = (at.first + at.n + w.D - 1) / w.D;
         if (acc.first[k] < 0) acc.first[k] = j0;
         for (std::int64_t m = 0; m < w.atoms; ++m) {
-          const Eigen::MatrixXcd W = nxr::signal::wtDecimated(bank, static_cast<int>(m), X, static_cast<int>(w.D));   // [channels x nfft/D]: the block's samples a0 + i·D
+          const Eigen::MatrixXcd W = nxr::spectral::wtDecimated(bank, static_cast<int>(m), X, static_cast<int>(w.D));   // [channels x nfft/D]: the block's samples a0 + i·D
           for (std::int64_t c = 0; c < C; ++c) {
             std::vector<float>& row = acc.rows[k][static_cast<std::size_t>(m * C + c)];
             for (std::int64_t j = j0; j < j1; ++j) {
@@ -291,7 +291,7 @@ void add_gabor_steps(std::vector<StepSpec>& r) {
     s.finish = [](const std::any& st_, std::any& acc_) {
       const GaborState& st = std::any_cast<const GaborState&>(st_);
       GaborAcc& acc = std::any_cast<GaborAcc&>(acc_);
-      need(acc.channels > 0, "signal.gabor: no sample in the span");
+      need(acc.channels > 0, "spectral.gabor: no sample in the span");
       Array y;
       Json groups = Json::array(), widths = Json::array();
       std::int64_t off = 0, row0 = 0;
@@ -312,26 +312,26 @@ void add_gabor_steps(std::vector<StepSpec>& r) {
     r.push_back(std::move(s));
   }
 
-  // ───────────────────────── select.events.peaks ─────────────────────────
+  // ───────────────────────── selection.events.peaks ─────────────────────────
   {
     StepSpec s;
-    s.name = "select.events.peaks"; s.kind = "after";
+    s.name = "selection.events.peaks"; s.kind = "after";
     s.inputs = {"x", "baseline"}; s.outputs = {"spans"};
     s.parameters = Json{{"k", 4.0}, {"edge", 0.5}};
-    s.matches = "the reference detector's peaks (scipy maximum_filter 3 x 3, mode nearest; median + k · 1.4826 MAD of |W| over time, per frequency row); compute nxr::select::localMaxima";
-    s.description = "POINT EVENTS at the local maxima of `signal.gabor`'s |W| (each width over its own frames): per channel and width, the cells of the (frequency x frame) grid that are at least every neighbour in their 3 x 3 box and "
-                    "at least their row's level, median + k x robust SD, read from `baseline` (`measurement.summarize`: median and mad of the same rows, each over its width's frames); frames within max(edge, 3σ) of the run's "
+    s.matches = "the reference detector's peaks (scipy maximum_filter 3 x 3, mode nearest; median + k · 1.4826 MAD of |W| over time, per frequency row); compute nxr::selection::localMaxima";
+    s.description = "POINT EVENTS at the local maxima of `spectral.gabor`'s |W| (each width over its own frames): per channel and width, the cells of the (frequency x frame) grid that are at least every neighbour in their 3 x 3 box and "
+                    "at least their row's level, median + k x robust SD, read from `baseline` (`statistics.summarize`: median and mad of the same rows, each over its width's frames); frames within max(edge, 3σ) of the run's "
                     "ends are left out. Each event is its frame's instant on its channel (spans in samples of the line, one decimation long), and records its atom (σ, f), its value and its score (value − median) / robust SD.";
     s.traits = node_traits(TimeBehaviour::pointwise, Precision::float64, OutputPrecision::float64, "runs once on the series and the statistic: double; a table of events");
     s.plan = [](const Values& ins, const Json& p, const PlanContext&) {
       const Value &x = ins.at("x"), &b = ins.at("baseline");
-      need(x.cls == "measurement" && x.facts.contains("gabor") && x.facts.value("measure", std::string()) == "gabor_magnitude", "select.events.peaks: x must be `signal.gabor`'s |W| (each width over its own frames)");
-      need(b.cls == "statistic" && b.facts.contains("summaries"), "select.events.peaks: baseline must be a statistic made by `summarize`");
+      need(x.cls == "measurement" && x.facts.contains("gabor") && x.facts.value("measure", std::string()) == "gabor_magnitude", "selection.events.peaks: x must be `spectral.gabor`'s |W| (each width over its own frames)");
+      need(b.cls == "statistic" && b.facts.contains("summaries"), "selection.events.peaks: baseline must be a statistic made by `summarize`");
       bool med = false, mad = false;
       for (const auto& n : b.facts["summaries"]) { med = med || n == "median"; mad = mad || n == "mad"; }
-      need(med && mad, "select.events.peaks: the baseline must hold median and mad");
-      need(b.facts.value("combine", std::string()) == "each", "select.events.peaks: the baseline is per row (combine each): one level an atom and channel");
-      need(p["k"].is_number() && p["edge"].is_number() && p["edge"].get<double>() >= 0, "select.events.peaks: k (robust SDs above the median) and edge (s, at least 0) are numbers");
+      need(med && mad, "selection.events.peaks: the baseline must hold median and mad");
+      need(b.facts.value("combine", std::string()) == "each", "selection.events.peaks: the baseline is per row (combine each): one level an atom and channel");
+      need(p["k"].is_number() && p["edge"].is_number() && p["edge"].get<double>() >= 0, "selection.events.peaks: k (robust SDs above the median) and edge (s, at least 0) are numbers");
       Value y = made(x);
       y.cls = "spans";
       y.facts = Json{{"events_kind", "atoms"}, {"gabor", x.facts["gabor"]}, {"peaks", p}};
@@ -346,7 +346,7 @@ void add_gabor_steps(std::vector<StepSpec>& r) {
       const double fs = x.meta["rate"].get<double>(), origin = x.meta["origin"].get<double>();
       std::int64_t bmed = -1, bmad = -1;
       for (std::size_t k = 0; k < base.meta["summaries"].size(); ++k) { const std::string n = base.meta["summaries"][k]["name"]; if (n == "median") bmed = static_cast<std::int64_t>(k); if (n == "mad") bmad = static_cast<std::int64_t>(k); }
-      need(base.rows == x.rows, "select.events.peaks: the baseline has " + std::to_string(base.rows) + " rows, x " + std::to_string(x.rows));
+      need(base.rows == x.rows, "selection.events.peaks: the baseline has " + std::to_string(base.rows) + " rows, x " + std::to_string(x.rows));
       const double k = p["k"].get<double>(), edge = p["edge"].get<double>();
       Array out{0, 4, {}};
       Json events = Json::array();
@@ -372,7 +372,7 @@ void add_gabor_steps(std::vector<StepSpec>& r) {
           }
           auto time = [&](std::int64_t j) { return origin + static_cast<double>((j0 + j) * D) / fs; };
           const double t_lo = time(first) + std::max(edge, 3 * sigma), t_hi = time(last) - std::max(edge, 3 * sigma);
-          for (const auto& [i, j] : nxr::select::localMaxima(v, level)) {
+          for (const auto& [i, j] : nxr::selection::localMaxima(v, level)) {
             const double t = time(j);
             if (!(t >= t_lo && t <= t_hi)) continue;
             const std::int64_t atom = a0 + i, sample = (j0 + j) * D;
@@ -392,14 +392,14 @@ void add_gabor_steps(std::vector<StepSpec>& r) {
     r.push_back(std::move(s));
   }
 
-  // ───────────────────────── select.gabor_fit ─────────────────────────
+  // ───────────────────────── optimisation.gabor_fit ─────────────────────────
   {
     StepSpec s;
-    s.name = "select.gabor_fit"; s.kind = "after";
+    s.name = "optimisation.gabor_fit"; s.kind = "after";
     s.inputs = {"x", "events", "band"}; s.optional = {"band"}; s.outputs = {"atoms"};
     s.parameters = Json{{"steps", 2}};
-    s.matches = "the reference detector's refine, is_burst and fit_r2; compute nxr::signal::gaborFit, gaborWidthPeak, gaborR2";
-    s.description = "each event of `select.events.peaks` fitted on the SAMPLE series of its channel (`collect`, as `select.risefall` fits on it): a parabola through log|W| in frequency (± σ_f/2) and in log width (× 2^(±1/8)), "
+    s.matches = "the reference detector's refine, is_burst and fit_r2; compute nxr::optimisation::gaborFit, gaborWidthPeak, gaborR2";
+    s.description = "each event of `selection.events.peaks` fitted on the SAMPLE series of its channel (`collect`, as `selection.risefall` fits on it): a parabola through log|W| in frequency (± σ_f/2) and in log width (× 2^(±1/8)), "
                     "`steps` rounds, by the inner product itself; then the atom's time (the tile's centre), frequency, width σ, FWHM 2.355 σ, cycles at half maximum, amplitude 2|W| / (π^(1/4) √σ), phase, |W|, "
                     "the width test (1: |W| peaks along width too, inside the grid's widths; 0: not), and R² of the atom against `band` (a band-passed series of the run, `collect`; NaN without it) in its half-maximum "
                     "window. A measurement over the events [channels x events x measures], NaN off each event's channel. MEMORY: the series held by `collect`.";
@@ -407,10 +407,10 @@ void add_gabor_steps(std::vector<StepSpec>& r) {
                            "the event's time ± 5σ of its widest trial width");
     s.plan = [](const Values& ins, const Json& p, const PlanContext&) {
       const Value &x = ins.at("x"), &ev = ins.at("events");
-      series_input(x, "select.gabor_fit", "x");
-      need(ev.cls == "spans" && ev.facts.contains("gabor"), "select.gabor_fit: events must be the candidates `select.events.peaks` found on a `signal.gabor` field");
-      if (ins.count("band")) series_input(ins.at("band"), "select.gabor_fit", "band");
-      need(p["steps"].is_number_integer() && p["steps"].get<int>() >= 0, "select.gabor_fit: steps is a whole number of refinement rounds, at least 0");
+      series_input(x, "optimisation.gabor_fit", "x");
+      need(ev.cls == "spans" && ev.facts.contains("gabor"), "optimisation.gabor_fit: events must be the candidates `selection.events.peaks` found on a `spectral.gabor` field");
+      if (ins.count("band")) series_input(ins.at("band"), "optimisation.gabor_fit", "band");
+      need(p["steps"].is_number_integer() && p["steps"].get<int>() >= 0, "optimisation.gabor_fit: steps is a whole number of refinement rounds, at least 0");
       return Values{{"atoms", event_measurement(ev, atom_measures(), "atoms")}};
     };
     s.prepare = [](const Values& ins, const Json& p, ExecContext&) { Json q = p; q["gabor"] = ins.at("events").facts["gabor"]; q["has_band"] = ins.count("band") > 0; return std::any(q); };
@@ -423,22 +423,22 @@ void add_gabor_steps(std::vector<StepSpec>& r) {
       const double w = ev.meta["tiles_of"]["width_s"].get<double>(), origin = ev.meta["tiles_of"]["origin"].get<double>();
       const double step = std::pow(2.0, 1.0 / p["gabor"]["per_octave"].get<double>());
       const std::int64_t R = x.rows, E = ev.rows, steps = p["steps"].get<std::int64_t>();
-      if (band) need(band->rows == R && band->cols == x.cols && band->meta.value("first_sample", std::int64_t(0)) == x.meta.value("first_sample", std::int64_t(0)), "select.gabor_fit: band is not a series of the same rows and samples as x");
+      if (band) need(band->rows == R && band->cols == x.cols && band->meta.value("first_sample", std::int64_t(0)) == x.meta.value("first_sample", std::int64_t(0)), "optimisation.gabor_fit: band is not a series of the same rows and samples as x");
       Array y = event_table(R, E, atom_measures());
       const std::int64_t M = static_cast<std::int64_t>(atom_measures().size());
       std::int64_t width_peaks = 0;
       for (std::int64_t e = 0; e < E; ++e) {
         const double* sp = ev.data.data() + e * 4;
         const std::int64_t row = static_cast<std::int64_t>(sp[2]), atom = static_cast<std::int64_t>(sp[3]);
-        need(row >= 0 && row < R, "select.gabor_fit: an event on row " + std::to_string(row) + " but the series has " + std::to_string(R) + " rows");
-        need(atom >= 0 && atom < static_cast<std::int64_t>(grid.atoms.size()), "select.gabor_fit: an event names atom " + std::to_string(atom) + ", not one of the grid's");
+        need(row >= 0 && row < R, "optimisation.gabor_fit: an event on row " + std::to_string(row) + " but the series has " + std::to_string(R) + " rows");
+        need(atom >= 0 && atom < static_cast<std::int64_t>(grid.atoms.size()), "optimisation.gabor_fit: an event names atom " + std::to_string(atom) + ", not one of the grid's");
         const Eigen::Map<const Eigen::VectorXd> series(x.data.data() + row * x.cols, x.cols);
         const double t = origin + (sp[0] + (ev.meta["tiles_of"].value("instant", false) ? 0.0 : 0.5)) * w - offset;   // the frame's instant (a tile's centre) on the series' clock
         const auto [sigma, f] = grid.atoms[static_cast<std::size_t>(atom)];
-        const nxr::signal::GaborAtom a = nxr::signal::gaborFit(series, fs, t, f, sigma, static_cast<int>(steps));
-        const bool peak = nxr::signal::gaborWidthPeak(series, fs, a, grid.widths.front(), grid.widths.back(), step);
+        const nxr::optimisation::GaborAtom a = nxr::optimisation::gaborFit(series, fs, t, f, sigma, static_cast<int>(steps));
+        const bool peak = nxr::optimisation::gaborWidthPeak(series, fs, a, grid.widths.front(), grid.widths.back(), step);
         width_peaks += peak;
-        const double r2 = band ? nxr::signal::gaborR2(Eigen::Map<const Eigen::VectorXd>(band->data.data() + row * band->cols, band->cols), fs, a) : kNaN;
+        const double r2 = band ? nxr::optimisation::gaborR2(Eigen::Map<const Eigen::VectorXd>(band->data.data() + row * band->cols, band->cols), fs, a) : kNaN;
         const double vals[] = {a.t0 + offset, a.f, a.sigma, a.fwhm, a.cycles, a.amplitude, a.phase, a.coefficient, peak ? 1.0 : 0.0, r2};
         for (std::int64_t m = 0; m < M; ++m) y.data[static_cast<std::size_t>((row * E + e) * M + m)] = vals[m];
       }
@@ -449,22 +449,22 @@ void add_gabor_steps(std::vector<StepSpec>& r) {
     r.push_back(std::move(s));
   }
 
-  // ───────────────────────── select.events.suppress ─────────────────────────
+  // ───────────────────────── selection.events.suppress ─────────────────────────
   {
     StepSpec s;
-    s.name = "select.events.suppress"; s.kind = "after";
+    s.name = "selection.events.suppress"; s.kind = "after";
     s.inputs = {"events", "x"}; s.outputs = {"spans"};
     s.parameters = Json{{"strength", "atom_coefficient"}, {"time", "atom_time"}, {"frequency", "atom_frequency"}, {"width", "atom_width"}};
-    s.matches = "the reference detector's merge (strongest |W| first, the matched-filter choice); compute nxr::select::suppress";
+    s.matches = "the reference detector's merge (strongest |W| first, the matched-filter choice); compute nxr::selection::suppress";
     s.description = "NON-MAXIMUM SUPPRESSION of the events of each row (a channel): the strongest first (`strength`); an event is dropped when a kept one lies within the larger of their time resolutions and the larger of their "
                     "frequency resolutions, the resolutions those of a Gabor atom of the event's width σ (`width`): σ in time, 1/(2πσ) in frequency. The events' places are measures of x (`time`, `frequency`). "
                     "Gives the kept events (a subset, in their order), each kept event's column in x recorded.";
     s.traits = node_traits(TimeBehaviour::pointwise, Precision::float64, OutputPrecision::float64, "runs once on the events' measures: double");
     s.plan = [](const Values& ins, const Json& p, const PlanContext&) {
       const Value &ev = ins.at("events"), &x = ins.at("x");
-      need(ev.cls == "spans", "select.events.suppress: events must be a spans selection of the run");
-      for (const char* k : {"strength", "time", "frequency", "width"}) need(p[k].is_string(), std::string("select.events.suppress: ") + k + " names a measure of x");
-      over_events(x, "select.events.suppress", "x", {p["strength"].get<std::string>(), p["time"].get<std::string>(), p["frequency"].get<std::string>(), p["width"].get<std::string>()});
+      need(ev.cls == "spans", "selection.events.suppress: events must be a spans selection of the run");
+      for (const char* k : {"strength", "time", "frequency", "width"}) need(p[k].is_string(), std::string("selection.events.suppress: ") + k + " names a measure of x");
+      over_events(x, "selection.events.suppress", "x", {p["strength"].get<std::string>(), p["time"].get<std::string>(), p["frequency"].get<std::string>(), p["width"].get<std::string>()});
       Value y = made(ev);
       y.facts["gate"] = Json{{"suppress", p}};
       return Values{{"spans", y}};
@@ -475,15 +475,15 @@ void add_gabor_steps(std::vector<StepSpec>& r) {
       const Array &ev = ins.at("events"), &x = ins.at("x");
       const auto col = measure_columns(x);
       const std::int64_t cs = col.at(p["strength"]), ct = col.at(p["time"]), cf = col.at(p["frequency"]), cw = col.at(p["width"]);
-      std::vector<nxr::select::PointEvent> pe;
+      std::vector<nxr::selection::PointEvent> pe;
       for (std::int64_t i = 0; i < ev.rows; ++i) {
         const std::int64_t row = static_cast<std::int64_t>(ev.data[static_cast<std::size_t>(i * 4 + 2)]), c = column_of(ev, x, i);
-        nxr::select::PointEvent e;
+        nxr::selection::PointEvent e;
         e.t = value_at(x, row, c, ct); e.f = value_at(x, row, c, cf); e.tResolution = value_at(x, row, c, cw); e.fResolution = 1 / (2 * kPi * e.tResolution);
         e.strength = value_at(x, row, c, cs); e.group = row;
         pe.push_back(e);
       }
-      std::vector<std::size_t> kept = nxr::select::suppress(pe);
+      std::vector<std::size_t> kept = nxr::selection::suppress(pe);
       std::sort(kept.begin(), kept.end());
       Array out{0, 4, {}};
       Json ordinals = Json::array(), measured = Json::array();
@@ -502,13 +502,13 @@ void add_gabor_steps(std::vector<StepSpec>& r) {
     r.push_back(std::move(s));
   }
 
-  // ───────────────────────── event_edges (select.events.spans rule edges) ─────────────────────────
+  // ───────────────────────── event_edges (selection.events.spans rule edges) ─────────────────────────
   {
     StepSpec s;
     s.name = "event_edges"; s.kind = "after";
     s.inputs = {"events", "x", "series"}; s.optional = {"series"}; s.outputs = {"spans", "values"};
     s.parameters = Json{{"edges", "tangent"}, {"envelope_window", 3.0}, {"trough_reach", 1.0}};
-    s.matches = "the reference detector's tangent_edges (the tangent edges, the default) or the atom's half maximum (centre ∓ 1.18σ); compute nxr::select::tangentEdges, nxr::signal::wt (a Morlet member)";
+    s.matches = "the reference detector's tangent_edges (the tangent edges, the default) or the atom's half maximum (centre ∓ 1.18σ); compute nxr::selection::tangentEdges, nxr::spectral::wt (a Morlet member)";
     s.description = "each event's ONSET and OFFSET, as spans on its row: `edges` tangent (the default): the envelope of its row's samples (`series`, `collect`) read by an analytic Morlet member at the event's frequency, of "
                     "width σ_r = max(σ/2, 3/(2πf)) (gain 2: the amplitude), over the event's time ± max(envelope_window, 6σ); its peak within the half-maximum window; the troughs either side (the first local minimum "
                     "below half the peak, else the lowest point within trough_reach); onset where the tangent at the steepest rise meets the trough's level, offset the same on the fall (an event with no such rise "
@@ -517,14 +517,14 @@ void add_gabor_steps(std::vector<StepSpec>& r) {
                            "the event's time ± max(envelope_window, 6σ)");
     s.plan = [](const Values& ins, const Json& p, const PlanContext&) {
       const Value &ev = ins.at("events"), &x = ins.at("x");
-      need(ev.cls == "spans", "select.events.spans edges: events must be a spans selection of the run");
-      need(p["edges"] == "tangent" || p["edges"] == "half_max", "select.events.spans edges: edges " + p["edges"].dump() + ": tangent (on the envelope, the default) or half_max (the atom's)");
-      over_events(x, "select.events.spans edges", "x", {"atom_time", "atom_frequency", "atom_width", "atom_fwhm"});
+      need(ev.cls == "spans", "selection.events.spans edges: events must be a spans selection of the run");
+      need(p["edges"] == "tangent" || p["edges"] == "half_max", "selection.events.spans edges: edges " + p["edges"].dump() + ": tangent (on the envelope, the default) or half_max (the atom's)");
+      over_events(x, "selection.events.spans edges", "x", {"atom_time", "atom_frequency", "atom_width", "atom_fwhm"});
       if (p["edges"] == "tangent") {
-        need(ins.count("series") != 0, "select.events.spans edges: tangent edges are read on the envelope of the events' rows: `series` (the run's samples, `collect`) is needed");
-        series_input(ins.at("series"), "select.events.spans edges", "series");
+        need(ins.count("series") != 0, "selection.events.spans edges: tangent edges are read on the envelope of the events' rows: `series` (the run's samples, `collect`) is needed");
+        series_input(ins.at("series"), "selection.events.spans edges", "series");
         need(p["envelope_window"].is_number() && p["envelope_window"].get<double>() > 0 && p["trough_reach"].is_number() && p["trough_reach"].get<double>() > 0,
-             "select.events.spans edges: envelope_window and trough_reach are durations above 0 s");
+             "selection.events.spans edges: envelope_window and trough_reach are durations above 0 s");
       }
       Value y = made(ev);
       y.facts.erase("gate");
@@ -564,7 +564,7 @@ void add_gabor_steps(std::vector<StepSpec>& r) {
           const std::int64_t T = series->cols, ic = static_cast<std::int64_t>(std::llround((t0 - offset) * fs));
           const std::int64_t h = static_cast<std::int64_t>(std::max(p["envelope_window"].get<double>(), 6 * sigma) * fs);
           const std::int64_t i0 = std::max<std::int64_t>(0, ic - h), i1 = std::min<std::int64_t>(T, ic + h);
-          nxr::select::TangentEdges te;
+          nxr::selection::TangentEdges te;
           if (i1 - i0 >= 3 && ic >= i0 && ic < i1) {
             // the envelope at the event's frequency: an analytic Morlet member of width 1/(2π σ_r) in frequency, gain 2 (|c| = A), DC and Nyquist dropped
             const double sr = std::max(sigma / 2, 3 / (2 * kPi * f));
@@ -572,8 +572,8 @@ void add_gabor_steps(std::vector<StepSpec>& r) {
             d.centres = {f}; d.cycles = 2 * kPi * f * sr; d.edgeBins = tb::EdgeBins::Drop;
             const Eigen::MatrixXd win = Eigen::Map<const Eigen::VectorXd>(series->data.data() + row * T + i0, i1 - i0);
             const tb::TimeFilterbank bank = tb::timeBank(d, tb::gridLength(static_cast<std::size_t>(i1 - i0), tb::Padding::FastLen), fs);
-            const Eigen::VectorXd env = nxr::signal::wt(bank, win)[0].col(0).head(i1 - i0).cwiseAbs();
-            te = nxr::select::tangentEdges(env, ic - i0, std::max<std::int64_t>(1, static_cast<std::int64_t>(fwhm / 2 * fs)), static_cast<std::int64_t>(p["trough_reach"].get<double>() * fs));
+            const Eigen::VectorXd env = nxr::spectral::wt(bank, win)[0].col(0).head(i1 - i0).cwiseAbs();
+            te = nxr::selection::tangentEdges(env, ic - i0, std::max<std::int64_t>(1, static_cast<std::int64_t>(fwhm / 2 * fs)), static_cast<std::int64_t>(p["trough_reach"].get<double>() * fs));
             if (te.ok) { on = (te.onset + static_cast<double>(i0)) / fs + offset; off = (te.offset + static_cast<double>(i0)) / fs + offset; }
           }
           if (!te.ok) { ++no_edges; record.push_back(Json{{"event", i}, {"edges", nullptr}}); continue; }
@@ -603,24 +603,24 @@ void add_gabor_steps(std::vector<StepSpec>& r) {
     r.push_back(std::move(s));
   }
 
-  // ───────────────────────── event_union (select.events.spans rule union) ─────────────────────────
+  // ───────────────────────── event_union (selection.events.spans rule union) ─────────────────────────
   {
     StepSpec s;
     s.name = "event_union"; s.kind = "after";
     s.inputs = {"events", "x"}; s.optional = {"x"}; s.outputs = {"spans"};
     s.parameters = Json{{"overlap", "time_frequency"}};
-    s.matches = "global windows first (a window where at least one channel bursts, the channels' events kept inside it); compute nxr::select::overlapGroups";
+    s.matches = "global windows first (a window where at least one channel bursts, the channels' events kept inside it); compute nxr::selection::overlapGroups";
     s.description = "THE GLOBAL WINDOWS of the events of every row: events joined where their spans overlap in time and (overlap time_frequency, the default) their frequency boxes overlap too (f ± 1/(2πσ), from x's "
                     "atom_frequency and atom_width), joined events chained; each window spans its events, on no row (a global event), and records its events' ordinals (the rows' events kept inside it). "
                     "`overlap: time` joins by time alone.";
     s.traits = node_traits(TimeBehaviour::pointwise, Precision::float64, OutputPrecision::float64, "runs once on the events: double");
     s.plan = [](const Values& ins, const Json& p, const PlanContext&) {
       const Value& ev = ins.at("events");
-      need(ev.cls == "spans", "select.events.spans union: events must be a spans selection of the run");
-      need(p["overlap"] == "time" || p["overlap"] == "time_frequency", "select.events.spans union: overlap " + p["overlap"].dump() + ": time_frequency (the default) or time");
+      need(ev.cls == "spans", "selection.events.spans union: events must be a spans selection of the run");
+      need(p["overlap"] == "time" || p["overlap"] == "time_frequency", "selection.events.spans union: overlap " + p["overlap"].dump() + ": time_frequency (the default) or time");
       if (p["overlap"] == "time_frequency") {
-        need(ins.count("x") != 0, "select.events.spans union: overlap time_frequency reads each event's frequency box: x (a measurement over the events with atom_frequency and atom_width) is needed");
-        over_events(ins.at("x"), "select.events.spans union", "x", {"atom_frequency", "atom_width"});
+        need(ins.count("x") != 0, "selection.events.spans union: overlap time_frequency reads each event's frequency box: x (a measurement over the events with atom_frequency and atom_width) is needed");
+        over_events(ins.at("x"), "selection.events.spans union", "x", {"atom_frequency", "atom_width"});
       }
       Value y = made(ev);
       y.facts.erase("gate");
@@ -645,7 +645,7 @@ void add_gabor_steps(std::vector<StepSpec>& r) {
           lo.push_back(f - sf); hi.push_back(f + sf);
         }
       }
-      const std::vector<std::int64_t> g = nxr::select::overlapGroups(a, b, lo, hi);
+      const std::vector<std::int64_t> g = nxr::selection::overlapGroups(a, b, lo, hi);
       const std::int64_t G = g.empty() ? 0 : *std::max_element(g.begin(), g.end()) + 1;
       std::vector<double> start(static_cast<std::size_t>(G), std::numeric_limits<double>::infinity()), stop(static_cast<std::size_t>(G), -std::numeric_limits<double>::infinity());
       Json members = Json::array();
@@ -665,4 +665,4 @@ void add_gabor_steps(std::vector<StepSpec>& r) {
   }
 }
 
-}  // namespace nxr::pipelines::graph
+}  // namespace nxr::pipelines::expression

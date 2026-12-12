@@ -10,14 +10,14 @@
 #include <random>
 
 #include "mesh_helpers.h"
-#include "nxr/signal/opticalflow_methods.h"
+#include "nxr/optimisation/opticalflow_methods.h"
 
-using namespace nxr::signal;
+using namespace nxr::spectral; using namespace nxr::optimisation;
 using Eigen::MatrixXd;
 using Eigen::VectorXd;
 
 struct Sphere {
-    RowMat3 P; nxr::operators::FaceMat F; RowMat3 N;
+    RowMat3 P; nxr::spectral::FaceMat F; RowMat3 N;
     VectorXd mass;
 };
 
@@ -26,7 +26,7 @@ static Sphere makeSphere(int level) {
     icosphere(level, V, Ff);
     Sphere s;
     s.P = Eigen::Map<RowMat3>(V.data(), V.size() / 3, 3);
-    s.F = Eigen::Map<nxr::operators::FaceMat>(Ff.data(), Ff.size() / 3, 3);
+    s.F = Eigen::Map<nxr::spectral::FaceMat>(Ff.data(), Ff.size() / 3, 3);
     s.N = rheomeVertexNormals(s.P, s.F);
     Eigen::SparseMatrix<double> L;
     embeddedLaplacian(s.P, s.F, L, s.mass);

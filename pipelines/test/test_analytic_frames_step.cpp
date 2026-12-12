@@ -1,4 +1,4 @@
-// The frames step through wt (`signal.analytic_frames`, pipelines/src/registry.cpp) run through the dispatch point on a synthetic recording:
+// The frames step through wt (`spectral.analytic_frames`, pipelines/src/registry.cpp) run through the dispatch point on a synthetic recording:
 //   - its frames equal the compute function it wraps, wt(bank, member, window, instants) of the whole record (float32 result);
 //   - the result does not depend on the chunk size: the same frames from chunks of 1024 and 700 own samples, each with the halo the step declares, agree with the whole run to the float32 storage (the halo is the band's impulse response down to 1e-12 of its L1 norm);
 //   - a frame belongs to one chunk (the frames of the chunks tile the whole run's), and the output is complex, its columns the frames.
@@ -14,9 +14,9 @@
 #include "nxr/io/subject_package.h"
 #include "nxr/pipelines/dispatch.h"
 #include "nxr/pipelines/registry.h"
-#include "nxr/signal/wavelet.h"
+#include "nxr/spectral/line/wavelet.h"
 
-namespace g = nxr::pipelines::graph;
+namespace g = nxr::pipelines::expression;
 using nxr::io::Json;
 
 namespace {
@@ -33,7 +33,7 @@ int main() {
   nxr::io::SubjectWriter sub = nxr::io::SubjectWriter::open(pkg, "S");
   g::Bound db(sub, &pkg);
 
-  const g::StepSpec& node = g::step("signal.analytic_frames");
+  const g::StepSpec& node = g::step("spectral.analytic_frames");
   CHECK(node.traits.declared() && node.chunk_at && node.frame_place && node.halo);
   const std::int64_t N = fwi::kN, C = fwi::kC;
   const std::int64_t count = static_cast<std::int64_t>(std::ceil(static_cast<double>(N) / fwi::kHop - 1e-9));
@@ -78,11 +78,11 @@ int main() {
   };
   const auto whole = run(N), a = run(1024), b2 = run(700);
   // the compute function it wraps, on the whole record
-  namespace tb = nxr::signal::timefilterbank;
+  namespace tb = nxr::spectral::timefilterbank;
   tb::Design d(tb::Family::Morlet, 2.0, tb::Sides::Analytic); d.bands = {{8.0, 12.0}}; d.edgeBins = tb::EdgeBins::Drop;
   Eigen::VectorXd at(count); for (std::int64_t j = 0; j < count; ++j) at(j) = static_cast<double>(j) * fwi::kHop + static_cast<double>(H);
   Eigen::MatrixXd padded = Eigen::MatrixXd::Zero(C, N + 2 * H); padded.middleCols(H, N) = rec.cast<float>().cast<double>();   // zero outside the record, the reach of the band each side
-  const Eigen::MatrixXcd direct = nxr::signal::wt(tb::timeBank(d, std::size_t(1) << 16, fwi::kFs), 0, padded, at);
+  const Eigen::MatrixXcd direct = nxr::spectral::wt(tb::timeBank(d, std::size_t(1) << 16, fwi::kFs), 0, padded, at);
   double e0 = 0, e1 = 0, e2 = 0, peak = 0;
   for (std::int64_t r = 0; r < C; ++r) for (std::int64_t j = 0; j < count; ++j) {
     const auto w = whole[static_cast<std::size_t>(r * count + j)];

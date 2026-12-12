@@ -18,7 +18,7 @@
 #include <sstream>
 
 #include "check.h"
-#include "nxr/graph/type_json.h"
+#include "nxr/expression/type_json.h"
 #include "nxr/io/array_writer.h"
 #include "nxr/io/errors.h"
 #include "nxr/io/surface.h"
@@ -30,7 +30,7 @@
 
 using namespace nxr::pipelines;
 namespace fs = std::filesystem;
-namespace ng = nxr::graph;
+namespace ng = nxr::expression;
 using face::Json;
 
 namespace {
@@ -56,8 +56,8 @@ steps:
   chunks:
     over: recording
     do:
-      - {node: signal.analytic, in: {x: recording}, with: {band: [8.0, 12.0]}, out: z}
-)") + (magnitude ? "      - {node: signal.field_form, in: {x: z}, with: {form: magnitude}, out: a}\n      - {node: scope.trace, in: {field: a}, with: {colour: red}}\n"
+      - {node: spectral.analytic, in: {x: recording}, with: {band: [8.0, 12.0]}, out: z}
+)") + (magnitude ? "      - {node: spectral.field_form, in: {x: z}, with: {form: magnitude}, out: a}\n      - {node: scope.trace, in: {field: a}, with: {colour: red}}\n"
                  : "      - {node: scope.trace, in: {field: z}, with: {colour: red}}\n") +
          R"(outputs:
   z: {kind: recording, name: "{recording}_trace"}
@@ -137,7 +137,7 @@ int main() {
     o.lock = false;
     nxr::io::DatasetWriter ds = nxr::io::open_writer(folder, o);
     nxr::io::SubjectWriter sub = nxr::io::SubjectWriter::open(ds, "S1");
-    const auto plans = graph::plan_runs(graph::load("psd"), sub, Json{{"recording", "rest"}});
+    const auto plans = expression::plan_runs(expression::load("psd"), sub, Json{{"recording", "rest"}});
     CHECK(plans.size() == 1 && plans[0].checked);
     if (!plans.empty() && plans[0].checked) {
       const ng::Checked& k = *plans[0].checked;
@@ -145,9 +145,9 @@ int main() {
       for (const auto& [name, t] : k.values) CHECK(c["values"][name] == ng::to_json(t));   // every value's type, as the runner checks it
     }
   }
-  // the projectors are the pipeline's own steps (`project: true`): signal.projector before the loop, signal.project at its head, then signal.psd on the projected samples
+  // the projectors are the pipeline's own steps (`project: true`): operators.projector before the loop, operators.project at its head, then spectral.psd on the projected samples
   auto node_at = [&](const char* name) { for (std::size_t i = 0; i < c["nodes"].size(); ++i) if (c["nodes"][i]["node"] == name) return static_cast<int>(i); return -1; };
-  const int pj = node_at("signal.projector"), pr = node_at("signal.project"), ps = node_at("signal.psd");
+  const int pj = node_at("operators.projector"), pr = node_at("operators.project"), ps = node_at("spectral.psd");
   CHECK(c["nodes"].size() == 3 && pj >= 0 && pr >= 0 && ps >= 0);
   CHECK(ps >= 0 && c["nodes"][ps]["section"] == "chunks" && pr >= 0 && c["nodes"][pr]["section"] == "chunks" && pj >= 0 && c["nodes"][pj]["section"] == "before");
   CHECK(ps >= 0 && c["nodes"][ps]["parameters"]["segment_seconds"] == 4.0);           // resolved: the definition's default
@@ -178,7 +178,7 @@ steps:
   chunks:
     over: recording
     do:
-      - {node: signal.field_form, in: {x: recording}, with: {form: power}, out: p}
+      - {node: spectral.field_form, in: {x: recording}, with: {form: power}, out: p}
 outputs:
   p: {kind: field, kind_name: power, name: "{recording}_p", on: recording.manifold.0, derived_from: recording}
 )"));
@@ -186,7 +186,7 @@ outputs:
   bad.definition = (root / "power_of_real.yaml").string();
   bad.parameters = {{"recording", "rest"}};
   const std::string why = refusal([&] { face::compile(bad); });
-  if (!(has(why, "invalid_argument") && has(why, "chunks[0] signal.field_form") && has(why, "is real; the band power"))) { std::printf("  refusal: %s\n", why.c_str()); CHECK(false); }
+  if (!(has(why, "invalid_argument") && has(why, "chunks[0] spectral.field_form") && has(why, "is real; the band power"))) { std::printf("  refusal: %s\n", why.c_str()); CHECK(false); }
 
   // 3. an external sink: the complex analytic signal refused, its magnitude accepted; undeclared, the node is unknown
   write(root / "trace_z.yaml", trace_definition(false));
@@ -211,7 +211,7 @@ outputs:
   CHECK(has(refusal([&] { face::compile(undeclared); }), "no pipeline step 'scope.trace'"));
   // a declared signature never replaces a registered node's
   face::CompileRequest shadow = sink;
-  shadow.signatures = Json::parse(R"([{"name": "signal.analytic"}])");
+  shadow.signatures = Json::parse(R"([{"name": "spectral.analytic"}])");
   CHECK(has(refusal([&] { face::compile(shadow); }), "is a registered step"));
 
   // 4. without a dataset: the inputs' types given (structured), checked by the signatures alone
@@ -321,12 +321,12 @@ outputs:
     if (const std::string w = refusal([&] { dr = face::compile(draw).result; }); !w.empty()) { std::printf("  refused: %s\n", w.c_str()); CHECK(false); }
     if (!dr.is_null()) CHECK(dr["plans"][0]["graph"]["nodes"].size() == 1 && dr["plans"][0]["graph"]["nodes"][0]["node"] == "scope.surface");
     {
-      const graph::ExternalNodes scope(ng::external_nodes(Json::parse(kSurfaceSinkOnly)));
-      const graph::Definition d = graph::load((root / "surface_draw.yaml").string());
+      const expression::ExternalNodes scope(ng::external_nodes(Json::parse(kSurfaceSinkOnly)));
+      const expression::Definition d = expression::load((root / "surface_draw.yaml").string());
       CHECK(d.outputs.empty());
       nxr::io::DatasetWriter ds = nxr::io::open_writer(folder);
       nxr::io::SubjectWriter sub = nxr::io::SubjectWriter::open(ds, "S1");
-      const std::string w = refusal([&] { graph::run(ds, sub, d, Json{{"map", "pet_suvr"}, {"surface", "cortex"}}, graph::RunOptions{}, true); });
+      const std::string w = refusal([&] { expression::run(ds, sub, d, Json{{"map", "pet_suvr"}, {"surface", "cortex"}}, expression::RunOptions{}, true); });
       if (!has(w, "stores nothing")) { std::printf("  run refusal: %s\n", w.c_str()); CHECK(false); }
     }
     // without a sink, a definition with no output is still refused

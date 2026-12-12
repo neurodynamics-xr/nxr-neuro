@@ -182,7 +182,7 @@ int main() {
     CHECK(applied(ss.run("address_finer", {{"part", "space"}})) && at().space_level == 3 && at().space_cell == sphere->cellOf(3, 10));
     CHECK(applied(ss.run("address_finer", {{"part", "time"}})) && at().time_level == 5);
     CHECK(applied(ss.run("address_coarser", {{"part", "time"}})) && at().time_level == 6);
-    const auto nb = nxr::select::neighbours(sphere->level(3), at().space_cell);
+    const auto nb = nxr::grid::neighbours(sphere->level(3), at().space_cell);
     CHECK(applied(ss.run("address_move", {{"part", "space"}, {"cell", nb[0]}})) && at().space_cell == nb[0] && at().vertex == sphere->centre(3, nb[0]));
     CHECK(applied(ss.run("address_move", {{"part", "time"}, {"cell", at().time_cell + 1}})) && at().time_cell == 1 && at().sample == 64);
     CHECK(refusal(ss.run("address_move", {{"part", "time"}, {"cell", at().time_cell + 5}}), "is not a neighbour"));
@@ -306,7 +306,7 @@ int main() {
       CHECK(path["positions"].size() > 2 && std::abs(path["length"].get<double>() - 0.05) < 1e-9 && !path["hit_boundary"].get<bool>());
       CHECK(applied(ss.run("address_level", {{"part", "space"}, {"level", 3}})));
       const auto before = at().space_cell;
-      const auto nb3 = nxr::select::neighbours(sphere->level(3), before);
+      const auto nb3 = nxr::grid::neighbours(sphere->level(3), before);
       CHECK(applied(ss.run("step_forward")) && at().space_cell != before && std::find(nb3.begin(), nb3.end(), at().space_cell) != nb3.end() && at().vertex == sphere->centre(3, at().space_cell));
       CHECK(applied(ss.run("turn_left")) && applied(ss.run("step_backward")));
       CHECK(ss.undo_depth() == undo);                                                             // navigation is not undoable

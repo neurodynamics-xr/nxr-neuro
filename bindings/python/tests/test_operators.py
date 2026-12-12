@@ -1,4 +1,4 @@
-"""nn.compute.operators and the surface functions built on geometry.surfaceArrays: the scalar and DEC operators, the Hodge–Dirac pencil and its modes
+"""nn.compute.geometry and the surface functions built on geometry.surfaceArrays: the scalar and DEC operators, the Hodge–Dirac pencil and its modes
 (with the checks that refuse an incomplete split), the ladders, Poisson, frames, the heat method, and sharp/flat. Synthetic meshes only."""
 
 import numpy as np
@@ -9,7 +9,7 @@ import nxr_neuro as nn
 from test_geometry import disc
 from test_manifold import icosphere
 
-G, O, S = nn.compute.geometry, nn.compute.operators, nn.compute.signal
+G, O, S = nn.compute.geometry, nn.compute.geometry, nn.compute.spectral
 
 
 def annulus(n=9):

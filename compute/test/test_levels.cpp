@@ -10,14 +10,14 @@
 
 #include "nxr/geometry/point_set_mesh.h"
 #include "nxr/geometry/surface_arrays.h"
-#include "nxr/operators/dec.h"
-#include "nxr/select/dyadic.h"
-#include "nxr/select/extent.h"
-#include "nxr/select/levels.h"
+#include "nxr/geometry/dec.h"
+#include "nxr/grid/dyadic.h"
+#include "nxr/grid/extent.h"
+#include "nxr/grid/levels.h"
 
 static int failures = 0;
 #define EXPECT(cond, msg) do { if (cond) std::cout << "  [PASS] " << msg << "\n"; else { std::cout << "  [FAIL] " << msg << "\n"; ++failures; } } while (0)
-using namespace nxr::select;
+using namespace nxr::selection; using namespace nxr::grid;
 using Mat = Eigen::MatrixXd;
 
 template <class F> bool throws(F f, const std::string& part = "") {
@@ -67,7 +67,7 @@ TestMesh helmet() {
   return m;
 }
 
-FineComplex fineOf(const nxr::operators::DECOperators& dec, const Eigen::VectorXd& star0) {
+FineComplex fineOf(const nxr::geometry::DECOperators& dec, const Eigen::VectorXd& star0) {
   FineComplex f;
   f.d0 = dec.d0; f.d1 = dec.d1; f.star0 = star0; f.star1 = dec.hodge1.diagonal();
   return f;
@@ -84,12 +84,12 @@ std::vector<std::int32_t> asInt32(const std::vector<std::int64_t>& v) { return {
 void surfaceChecks(const char* name, const TestMesh& m, int expectEuler) {
   std::cout << name << " (" << m.nV() << " vertices, " << m.nF() << " faces)\n";
   const auto S = nxr::geometry::surfaceArrays(m.p.data(), m.nV(), m.f.data(), m.nF());
-  const auto dec = nxr::operators::assembleDECOperators(S);
-  nxr::select::bisection::Mesh bm; bm.positions = m.p; bm.faces = m.f; bm.n = m.nV();
-  const std::vector<double> bary = nxr::select::bisection::vertexAreas(bm);
+  const auto dec = nxr::geometry::assembleDECOperators(S);
+  nxr::grid::bisection::Mesh bm; bm.positions = m.p; bm.faces = m.f; bm.n = m.nV();
+  const std::vector<double> bary = nxr::grid::bisection::vertexAreas(bm);
   const Eigen::VectorXd star0 = Eigen::Map<const Eigen::VectorXd>(bary.data(), m.nV());
   const FineComplex fine = fineOf(dec, star0);
-  const Tree tree = subjectTree(m.p.data(), m.nV(), m.f.data(), m.nF());
+  const bisection::Tree tree = subjectTree(m.p.data(), m.nV(), m.f.data(), m.nF());
   const int D = tree.depth;
   const SparseMatrix Lf = SparseMatrix(fine.d0.transpose() * fine.star1.asDiagonal() * fine.d0);
   std::mt19937 rng(7);
@@ -133,7 +133,7 @@ void surfaceChecks(const char* name, const TestMesh& m, int expectEuler) {
       halfedgesOk = halfedgesOk && throws([&] { twin(L, 0); }, "no halfedges");
     }
     // the input mesh: the level's edges are the stored adjacency (tileAdjacency)
-    const auto emb = nxr::operators::embeddedDEC(S);
+    const auto emb = nxr::geometry::embeddedDEC(S);
     const Level Li = dyadicLevel(fineOf(emb, star0), tree.codes, D, tree.slots, l);
     const auto adj = tileAdjacency(m.f.data(), m.nF(), at);
     bool same = static_cast<std::int64_t>(adj.size()) == Li.edges.rows();
@@ -247,9 +247,9 @@ int main() {
   {
     const TestMesh m = helmet();
     const auto S = nxr::geometry::surfaceArrays(m.p.data(), m.nV(), m.f.data(), m.nF());
-    const auto dec = nxr::operators::assembleDECOperators(S);
+    const auto dec = nxr::geometry::assembleDECOperators(S);
     const FineComplex fine = fineOf(dec, dec.hodge0.diagonal());
-    const Tree tree = subjectTree(m.p.data(), m.nV(), m.f.data(), m.nF());
+    const bisection::Tree tree = subjectTree(m.p.data(), m.nV(), m.f.data(), m.nF());
     const Level Ls = dyadicLevel(fine, tree.codes, tree.depth, tree.slots, 3), Lt = lineLevel(50, 100, 2);
     const ProductLevel P = productLevel(Ls, Lt);
     bool rt = true;

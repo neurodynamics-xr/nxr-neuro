@@ -259,8 +259,8 @@ CommandResult export_measurements(const ExportMeasurementsRequest& request);
  *    (every node's plan and signature: the halo and the span grid are known); `bind` names the stored node each input that is not streamed is bound to, `streams` the recording read;
  *  - without them: each input's type is the caller's (`inputs`: name -> a type in the structured JSON form or the printed form; an optional input left out is absent) and the
  *    graph is checked by the node signatures alone (no node's plan runs: `halo` and `align` are null).
- *  `signatures` declares nodes nxr-neuro does not implement (nxr/graph/type_json.h `external_nodes`), checked with the rest; a node neither registered nor declared is refused.
- *  Result: {definition, subject (or null), types: "stored" | "given", plans: [{parameters, anchor, graph (nxr::graph::compiled_json), bind, streams}]}. A refusal is an Error
+ *  `signatures` declares nodes nxr-neuro does not implement (nxr/expression/type_json.h `external_nodes`), checked with the rest; a node neither registered nor declared is refused.
+ *  Result: {definition, subject (or null), types: "stored" | "given", plans: [{parameters, anchor, graph (nxr::expression::compiled_json), bind, streams}]}. A refusal is an Error
  *  invalid_argument carrying the checker's message. */
 struct CompileRequest {
   std::string definition;                  // a shipped definition's name or a .yaml path
@@ -272,7 +272,7 @@ struct CompileRequest {
 };
 CommandResult compile(const CompileRequest& request);
 
-/** `show types`: nxr-neuro's type system as a JSON Schema (draft 2020-12; nxr/graph/type_json.h `type_schema`), made from its definitions: what the `type` of every stored node
+/** `show types`: nxr-neuro's type system as a JSON Schema (draft 2020-12; nxr/expression/type_json.h `type_schema`), made from its definitions: what the `type` of every stored node
  *  and every compiled value holds, every enum with its meaning, the vocabulary of quantities. Result: {version, schema}; with `out`, the schema is written to that file instead
  *  (the form shipped as io/schema/nxr.types.schema.json) and the result is {version, file}. */
 struct ShowTypesRequest {

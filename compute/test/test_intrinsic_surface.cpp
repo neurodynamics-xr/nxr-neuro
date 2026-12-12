@@ -3,24 +3,24 @@
 //   A1 sphere Laplacian · A2 connection Laplacian (incl. n-RoSy) · A3 gauge invariance · A4 flat patch · A5 holonomy and Gauss–Bonnet
 //   A6 Hodge decomposition · A8 distance and log map · A9 gauge realisation · A10 the record · the version pin and the gauge fingerprint
 //   A7 Hodge–Dirac on the rebuilt DEC (G3)
-#include "nxr/signal/surface_calculus.h"
+#include "nxr/spectral/surface/surface_calculus.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/mesh.h"
 #include "nxr/geometry/curvature.h"
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/operators/trivial_connection.h"
+#include "nxr/geometry/trivial_connection.h"
 #include "nxr/geometry/transport.h"
 #include "nxr/geometry/parametrization.h"
-#include "nxr/operators/factorization.h"
-#include "nxr/operators/dec.h"
-#include "nxr/operators/dirac.h"
-#include "nxr/operators/laplacians.h"
-#include "nxr/operators/eigen.h"
-#include "nxr/signal/hodge_decomposition.h"
-#include "nxr/operators/assembled.h"
-#include "nxr/synthesis/fields.h"
+#include "nxr/geometry/factorization.h"
+#include "nxr/geometry/dec.h"
+#include "nxr/geometry/dirac.h"
+#include "nxr/geometry/laplacians.h"
+#include "nxr/geometry/eigen.h"
+#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/geometry/assembled.h"
+#include "nxr/geometry/fields.h"
 
 #include "geometrycentral/surface/heat_method_distance.h"
 #include "geometrycentral/surface/manifold_surface_mesh.h"
@@ -58,7 +58,7 @@ static const char* kMassNames[3] = {"input-mixed-voronoi", "barycentric", "galer
 
 // the k smallest eigenvalues of the cotan Laplacian pencil
 static Eigen::VectorXd laplacianSpectrum(IntrinsicSurface& s, int k) {
-    return nxr::operators::eigenSmallest(s.cotanLaplacian(), s.massMatrix(), k, false).eigenvalues;
+    return nxr::geometry::eigenSmallest(s.cotanLaplacian(), s.massMatrix(), k, false).eigenvalues;
 }
 // the clusters l = 0..L of the unit sphere: (mean relative error over l = 1..L, worst spread/gap, sizes ok)
 struct Clusters { double relErr = 0, worstSpread = 0; bool sizesOk = true; std::vector<double> signedErr; };
@@ -121,7 +121,7 @@ static Eigen::VectorXd connectionSpectrum(IntrinsicSurface& s, int n, int kCompl
     }
     for (int k = 0; k < M.outerSize(); ++k) for (Eigen::SparseMatrix<double>::InnerIterator it(M, k); it; ++it) { tm.emplace_back(it.row(), it.col(), it.value()); tm.emplace_back(it.row() + V, it.col() + V, it.value()); }
     Eigen::SparseMatrix<double> A(2 * V, 2 * V), B(2 * V, 2 * V); A.setFromTriplets(t.begin(), t.end()); B.setFromTriplets(tm.begin(), tm.end());
-    const Eigen::VectorXd e = nxr::operators::eigenSmallest(A, B, 2 * kComplex, false).eigenvalues;
+    const Eigen::VectorXd e = nxr::geometry::eigenSmallest(A, B, 2 * kComplex, false).eigenvalues;
     Eigen::VectorXd out(kComplex); for (int i = 0; i < kComplex; ++i) out[i] = 0.5 * (e[2*i] + e[2*i+1]);
     return out;
 }
@@ -261,7 +261,7 @@ static void testA7() {
     std::cout << "A7 Hodge–Dirac: spectrum ±sqrt(l(l+1)), kernel of dimension 2, D^2 = the Hodge Laplacian\n";
     const Mesh m = icosphere(2);
     const auto M = surfaceOf(m.V.data(), m.nV(), m.F.data(), m.nF());
-    const auto h = nxr::operators::hodgedirac::assemble(M);
+    const auto h = nxr::geometry::hodgedirac::assemble(M);
     CHECK(h.record.flips >= 0 && h.record.delaunay && h.nV == m.nV() && h.nF == m.nF() && h.nE == (int)gcOf(M).mesh().nEdges(), "the pencil is on the intrinsic triangulation (" + std::to_string(h.record.flips) + " flips)");
     const int N = h.nV + h.nE + h.nF;
     Eigen::MatrixXd K = Eigen::MatrixXd(h.K);
@@ -304,8 +304,8 @@ static void testManifold() {
     CHECK(d < 1e-12, "vertexFrames is geometry-central's vertexTangentBasis (" + fmt("%.1e", d) + ")");
     auto& surf = gcOf(M);
     const Eigen::SparseMatrix<double> L = surf.cotanLaplacian();
-    CHECK((L - nxr::operators::cotanLaplacian(M)).norm() < 1e-12 * L.norm(), "the operators' cotan Laplacian is the surface's");
-    auto dec = nxr::operators::assembleDECOperators(M);
+    CHECK((L - nxr::geometry::cotanLaplacian(M)).norm() < 1e-12 * L.norm(), "the operators' cotan Laplacian is the surface's");
+    auto dec = nxr::geometry::assembleDECOperators(M);
     const Eigen::SparseMatrix<double> L2 = dec.d0.transpose() * dec.hodge1 * dec.d0;
     CHECK((L - L2).norm() < 1e-10 * L.norm(), "d0^T *1 d0 is the cotan Laplacian (DEC of the intrinsic triangulation)");
     CHECK((dec.hodge0.diagonal() - Eigen::Map<const Eigen::VectorXd>(surf.massDiagonal().data(), M.nV())).cwiseAbs().maxCoeff() < 1e-15, "*0 is the input's mixed-Voronoi mass");

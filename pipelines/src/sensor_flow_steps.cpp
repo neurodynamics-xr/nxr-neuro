@@ -1,12 +1,12 @@
 // nxr-pipelines — THE FLOW OF A WEIGHTED CROSS-SPECTRUM ON A SURFACE'S FIELD COORDINATES as graph nodes (spec docs/specs/2026-11-24-sensor-flow.md; definitions `sensor_flow`).
 //
-// THE GRAPH. before: eigenvectors + channel map --[signal.mode_analysis, modes exact_and_constant]--> the serving operator [K x channels], bound once; chunks: --[signal.linear_map]--> its rows
-// chunks: recording (each chunk with `overlap_samples` on each side from its neighbours, reflected at the recording's ends) --[signal.rfft with its overlap]--> the chunk's spectrum [K x B]
-//         once a block --[signal.chunk_spectra]--> [chunks x B x K]: the cross-spectrum in its exact factored form (one value per member of the chunk grid; nothing summed).
-// after:  chunk spectra + eigenvectors + a frequency weighting (a kernel set: the atoms; or every bin) + eigenvalue bands --[signal.spectral_flow]--> per frequency member the whole field's
+// THE GRAPH. before: eigenvectors + channel map --[spectral.mode_analysis, modes exact_and_constant]--> the serving operator [K x channels], bound once; chunks: --[operators.linear_map]--> its rows
+// chunks: recording (each chunk with `overlap_samples` on each side from its neighbours, reflected at the recording's ends) --[spectral.rfft with its overlap]--> the chunk's spectrum [K x B]
+//         once a block --[spectral.chunk_spectra]--> [chunks x B x K]: the cross-spectrum in its exact factored form (one value per member of the chunk grid; nothing summed).
+// after:  chunk spectra + eigenvectors + a frequency weighting (a kernel set: the atoms; or every bin) + eigenvalue bands --[spectral.spectral_flow]--> per frequency member the whole field's
 //         and every band pair's power, phase currents, flow coefficients, potential and stream;
-//         --[signal.atom_time_cells]--> per atom and band, the time cells' sums; --[stats.sign_flip_consistency]--> R1 and its sign-flip null per atom and band;
-//         --[signal.sensor_power]--> each sensor's power per bin --[stats.aperiodic_fit]--> its aperiodic background (an option of the definition).
+//         --[spectral.atom_time_cells]--> per atom and band, the time cells' sums; --[statistics.sign_flip_consistency]--> R1 and its sign-flip null per atom and band;
+//         --[spectral.sensor_power]--> each sensor's power per bin --[statistics.aperiodic_fit]--> its aperiodic background (an option of the definition).
 // Every node is a function of arrays: no file, no subject, no loop over a recording (the chunk service streams; the stored chunk spectra are an array handed over).
 #include "nxr/pipelines/sensor_flow_steps.h"
 
@@ -28,22 +28,22 @@
 
 #include <Eigen/Dense>
 
-#include "nxr/graph/node.h"
+#include "nxr/expression/node.h"
 #include "flow_measures.h"
 #include "nxr/pipelines/form_steps.h"
 #include "chunk_spectra_readers.h"
-#include "nxr/measurement/roll_up.h"
-#include "nxr/signal/aperiodic.h"
-#include "nxr/signal/flow_readout.h"
-#include "nxr/signal/fourier.h"
-#include "nxr/signal/intrinsic_forms.h"
-#include "nxr/signal/spectral_flow.h"
-#include "nxr/stats/sign_flip.h"
+#include "nxr/selection/roll_up.h"
+#include "nxr/spectral/line/aperiodic.h"
+#include "nxr/spectral/joint/flow_readout.h"
+#include "nxr/spectral/line/fourier.h"
+#include "nxr/spectral/surface/intrinsic_forms.h"
+#include "nxr/spectral/joint/spectral_flow.h"
+#include "nxr/statistics/sign_flip.h"
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
-namespace ng = nxr::graph;
-using nxr::graph::Json;
+namespace ng = nxr::expression;
+using nxr::expression::Json;
 using RowMajor = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
 using cd = std::complex<double>;
 
@@ -82,8 +82,8 @@ Json indexed_axis(const char* name, std::int64_t size, const Json& values = Json
   return Json{{"name", name}, {"size", size}, {"values", v}};
 }
 
-// ── signal.chunk_spectra ─────────────────────────────────────────────────────────────────────────────────────────
-const char* const kGather = "signal.chunk_spectra";
+// ── spectral.chunk_spectra ─────────────────────────────────────────────────────────────────────────────────────────
+const char* const kGather = "spectral.chunk_spectra";
 // the coordinate axis of spectra served through no operator: every row of the recording (its channels), in order
 Json every_row(std::int64_t rows) { Json m = Json::array(); for (std::int64_t r = 0; r < rows; ++r) m.push_back(r); return m; }
 struct GatherPrepared { Json op_meta; std::int64_t overlap = 0, transform = 0, first = 0, bins = 0; double sfreq = 0; };
@@ -93,19 +93,19 @@ ng::NodeSpec chunk_spectra() {
   ng::NodeSpec n;
   n.name = kGather;
   n.kind = ng::Kind::accumulate;
-  n.inputs = {{"spectrum", "each chunk's spectrum with its overlap (signal.rfft with overlap_samples, transform_samples and frequency_span), once a block", false},
+  n.inputs = {{"spectrum", "each chunk's spectrum with its overlap (spectral.rfft with overlap_samples, transform_samples and frequency_span), once a block", false},
               {"operator", "the serving operator the spectra were read through (its rows: the coordinates and their eigenvalues); not given: the spectra are of the recording's channels as they are", true}};
   n.outputs = {{"spectra", "[chunks x bins x rows] complex: each chunk's spectrum, one value per member of the chunk grid (the cross-spectrum in its exact factored form)", false}};
-  n.parameters = {};   // the overlap, the transform's length and the span are the spectrum's own (its port's facts, from signal.rfft): stated once
+  n.parameters = {};   // the overlap, the transform's length and the span are the spectrum's own (its port's facts, from spectral.rfft): stated once
   n.traits = ng::node_traits(ng::TimeBehaviour::stateful, ng::Precision::float32, ng::OutputPrecision::follows_input,
                              "each block's spectrum kept in time order (a measurement over the chunk partition: one value a member, nothing summed)");
   n.matches = "the flow analysis's served chunk spectra (each chunk's rfft in the field coordinates, stored); no reduction";
   n.description = "the chunk spectra of a run gathered into one statistic: the cross-spectrum per bin is the sum over its chunks of each spectrum times its conjugate";
   n.plan = [](const ng::Types& in, const Json&) {
     const auto it = in.find("spectrum");
-    if (it == in.end() || !it->second.per_block()) ng::refuse(std::string(kGather) + ": spectrum is a value made once per block (signal.rfft)");
+    if (it == in.end() || !it->second.per_block()) ng::refuse(std::string(kGather) + ": spectrum is a value made once per block (spectral.rfft)");
     for (const char* k : {"overlap_samples", "transform_samples", "frequency_span"})
-      if (!it->second.facts.contains(k)) ng::refuse(std::string(kGather) + ": spectrum does not say its " + k + " (made by signal.rfft with overlap_samples, transform_samples and frequency_span)");
+      if (!it->second.facts.contains(k)) ng::refuse(std::string(kGather) + ": spectrum does not say its " + k + " (made by spectral.rfft with overlap_samples, transform_samples and frequency_span)");
     ng::Planned out;
     out.out["spectra"] = constant_of("statistic");
     return out;
@@ -121,7 +121,7 @@ ng::NodeSpec chunk_spectra() {
     pr.overlap = made.at("overlap_samples").get<std::int64_t>(); pr.transform = made.at("transform_samples").get<std::int64_t>();
     pr.sfreq = *it->second.sfreq;
     const double lo = made.at("frequency_span")[0].get<double>(), hi = made.at("frequency_span")[1].get<double>();
-    try { std::tie(pr.first, pr.bins) = nxr::signal::rfftBinsIn(lo, hi, pr.sfreq, pr.transform); } catch (const std::invalid_argument& e) { ng::refuse(std::string(kGather) + ": " + e.what()); }
+    try { std::tie(pr.first, pr.bins) = nxr::spectral::rfftBinsIn(lo, hi, pr.sfreq, pr.transform); } catch (const std::invalid_argument& e) { ng::refuse(std::string(kGather) + ": " + e.what()); }
     return std::any(std::move(pr));
   };
   n.start = [](const std::any&) { return std::any(GatherState{}); };
@@ -188,10 +188,10 @@ ng::NodeSpec chunk_spectra() {
 }
 
 
-// ── signal.apply_to_spectra ──────────────────────────────────────────────────────────────────────────────────────
+// ── spectral.apply_to_spectra ──────────────────────────────────────────────────────────────────────────────────────
 // stored channel spectra (the pipeline `rfft`: each chunk's FFT on the recording's channels) read in an operator's rows, bin by bin: y = O x for every chunk and bin, which equals
 // the operator applied before the transform (a constant matrix commutes with the Fourier transform). The coefficients are transformed, never an outer product (compose first).
-const char* const kApply = "signal.apply_to_spectra";
+const char* const kApply = "spectral.apply_to_spectra";
 struct ApplyPrepared { ng::Array spectra, op; Json projector; };
 
 ng::NodeSpec apply_to_spectra() {
@@ -199,14 +199,14 @@ ng::NodeSpec apply_to_spectra() {
   n.name = kApply;
   n.kind = ng::Kind::array;
   n.inputs = {{"spectra", "the chunk spectra on the recording's channels, every row in its order (the pipeline rfft: [chunks x bins x channels], complex)", false},
-              {"operator", "the serving operator from the recording's channels (signal.mode_analysis, signal.source_mode_operator): its rows the coordinates, meta channels its columns", false},
-              {"projector", "the projector P (signal.projector), composed into the operator first (O P: one map, applied once); absent: the coefficients as stored", true}};
-  n.outputs = {{"spectra", "[chunks x bins x rows] complex: the same chunk spectra in the operator's rows, laid out as signal.chunk_spectra lays them out", false}};
+              {"operator", "the serving operator from the recording's channels (spectral.mode_analysis, spectral.source_mode_operator): its rows the coordinates, meta channels its columns", false},
+              {"projector", "the projector P (operators.projector), composed into the operator first (O P: one map, applied once); absent: the coefficients as stored", true}};
+  n.outputs = {{"spectra", "[chunks x bins x rows] complex: the same chunk spectra in the operator's rows, laid out as spectral.chunk_spectra lays them out", false}};
   n.parameters = {};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::follows_input,
-                             "a linear map of each chunk's coefficients, bin by bin, in double; the stored spectra's float32 kept, as signal.chunk_spectra holds them");
+                             "a linear map of each chunk's coefficients, bin by bin, in double; the stored spectra's float32 kept, as spectral.chunk_spectra holds them");
   n.linear_map = true;
-  n.matches = "the operator applied to the stored rfft coefficients: O X[chunk, bin, channels]; equal to signal.linear_map before signal.rfft";
+  n.matches = "the operator applied to the stored rfft coefficients: O X[chunk, bin, channels]; equal to operators.linear_map before spectral.rfft";
   n.description = "stored channel spectra read in an operator's rows (a sensor surface's field coordinates, a kernel's), chunk by chunk and bin by bin";
   n.plan = [](const ng::Types& in, const Json&) {
     if (!in.count("spectra")) ng::refuse(std::string(kApply) + ": spectra is not given");
@@ -290,7 +290,7 @@ ng::NodeSpec apply_to_spectra() {
     if (!a.projector.is_null()) pr["projectors"] = a.projector;               // what was composed into the operator (the pipeline's projector step)
     out.meta["shape"] = Json::array({T, B, K, 2});
     out.meta["producer"] = pr;
-    // described as signal.chunk_spectra describes its own: the chunks, the bins on the transform's frequency line, the coordinates
+    // described as spectral.chunk_spectra describes its own: the chunks, the bins on the transform's frequency line, the coordinates
     for (const char* k : {"sfreq", "transform_samples", "first_bin"}) if (!pr.contains(k)) ng::refuse(std::string(kApply) + ": the spectra do not record " + k);
     const double sfreq = pr["sfreq"].get<double>(), df = sfreq / pr["transform_samples"].get<double>();
     const std::int64_t first = pr["first_bin"].get<std::int64_t>();
@@ -325,7 +325,7 @@ namespace spectra_readers {
 Spectra spectra_of(const ng::Array& A, const char* who) {
   const Json& d = A.meta.contains("shape") ? A.meta : A.meta.value("describe", Json::object());
   const Json pr = A.meta.contains("producer") ? A.meta["producer"] : d.value("producer", Json::object());
-  if (!d.contains("shape") || d["shape"].size() != 4 || d["shape"][3] != 2) ng::refuse(std::string(who) + ": spectra are not [chunks x bins x coordinates x 2] (signal.chunk_spectra)");
+  if (!d.contains("shape") || d["shape"].size() != 4 || d["shape"][3] != 2) ng::refuse(std::string(who) + ": spectra are not [chunks x bins x coordinates x 2] (spectral.chunk_spectra)");
   Spectra s;
   s.chunks = d["shape"][0]; s.bins = d["shape"][1]; s.rows = d["shape"][2];
   for (const char* k : {"sfreq", "transform_samples", "first_bin", "modes"}) if (!pr.contains(k)) ng::refuse(std::string(who) + ": the spectra do not record " + k);
@@ -338,7 +338,7 @@ Spectra spectra_of(const ng::Array& A, const char* who) {
   return s;
 }
 // the field coordinates' synthesis Psi [S x K] (the constant at unit star0 norm; each mode at unit star0 norm under unit_mass) and their eigenvalues
-std::pair<Eigen::MatrixXd, Eigen::VectorXd> synthesis_of(const Spectra& s, const nxr::signal::Modes& m, const Eigen::VectorXd& mass, const char* who) {
+std::pair<Eigen::MatrixXd, Eigen::VectorXd> synthesis_of(const Spectra& s, const nxr::spectral::Modes& m, const Eigen::VectorXd& mass, const char* who) {
   const Eigen::Index S = m.P.rows(), K = static_cast<Eigen::Index>(s.modes.size());
   if (mass.size() != S) ng::refuse(std::string(who) + ": the package's vertex mass does not fit its vertices");
   Eigen::MatrixXd Psi(S, K);
@@ -353,7 +353,7 @@ std::pair<Eigen::MatrixXd, Eigen::VectorXd> synthesis_of(const Spectra& s, const
   }
   return {Psi, mu};
 }
-// THE ONE READER of a stored kernel set: the members select.kernels wrote, as a typed selection (the only place their stored form is read)
+// THE ONE READER of a stored kernel set: the members selection.kernels wrote, as a typed selection (the only place their stored form is read)
 nxr::selection::Selection kernelSetOf(const ng::Array& stored, const char* who, const char* port) {
   const Json p = stored.meta.value("params", Json::object());
   if (!p.contains("kernels") || !p["kernels"].contains("members")) ng::refuse(std::string(who) + ": " + port + " is not a kernel set (`nxr-neuro run select_kernels`)");
@@ -380,9 +380,9 @@ nxr::selection::Selection kernelSetOf(const ng::Array& stored, const char* who, 
     ng::refuse(std::string(who) + ": " + port + ": " + e.what());
   }
 }
-nxr::signal::KernelGains kernel_gains_of(const ng::Array& stored, const Eigen::VectorXd& line, const char* who, const char* port) {
+nxr::spectral::KernelGains kernel_gains_of(const ng::Array& stored, const Eigen::VectorXd& line, const char* who, const char* port) {
   try {
-    return nxr::signal::kernelGains(kernelSetOf(stored, who, port), line, nxr::signal::NonPositiveCoordinates::zero);
+    return nxr::spectral::kernelGains(kernelSetOf(stored, who, port), line, nxr::spectral::NonPositiveCoordinates::zero);
   } catch (const std::invalid_argument& e) {
     ng::refuse(std::string(who) + ": " + port + ": " + e.what());
   }
@@ -399,7 +399,7 @@ Eigen::MatrixXd frequency_gains(const Spectra& s, const ng::Arrays& c, const Jso
     return Eigen::MatrixXd::Identity(s.bins, s.bins);
   }
   if (weighting != "kernels") ng::refuse(std::string(who) + ": frequency_weighting is kernels or every_bin");
-  const nxr::signal::KernelGains atoms = kernel_gains_of(constant_input(c, "frequency", who), f, who, "frequency");
+  const nxr::spectral::KernelGains atoms = kernel_gains_of(constant_input(c, "frequency", who), f, who, "frequency");
   Eigen::MatrixXd g = atoms.gains;
   if (standardDeviations) {
     if (atoms.family != "gaussian" || atoms.chart != "linear") ng::refuse(std::string(who) + ": the time cells need Gaussian atoms on a linear chart");
@@ -408,7 +408,7 @@ Eigen::MatrixXd frequency_gains(const Spectra& s, const ng::Arrays& c, const Jso
   const std::string normalisation = text_param(p, "frequency_normalisation", who);
   if (normalisation == "sum_of_squared_gains") {
     if (!p.contains("support_floor") || !p["support_floor"].is_number()) ng::refuse(std::string(who) + ": support_floor has no default: name it");
-    g = nxr::signal::normaliseBySumOfSquaredGains(g, p["support_floor"].get<double>());
+    g = nxr::spectral::normaliseBySumOfSquaredGains(g, p["support_floor"].get<double>());
   } else if (normalisation != "none") ng::refuse(std::string(who) + ": frequency_normalisation is sum_of_squared_gains or none");
   return g;
 }
@@ -501,7 +501,7 @@ TileSums tile_sums(const Spectra& s, const Eigen::RowVectorXd& gains, const Time
   for (std::int64_t t = 0; t < s.chunks; ++t) {
     Eigen::MatrixXcd X(s.rows, s.bins);
     for (std::int64_t k = 0; k < s.bins; ++k) for (std::int64_t r = 0; r < s.rows; ++r) X(r, k) = gains(k) * s.at(t, k, r);
-    const nxr::signal::TimeCellPairFlow part = nxr::signal::timeCellPairFlow(X, s.first, s.transform, s.overlap, s.owns[static_cast<std::size_t>(t)], s.firsts[static_cast<std::size_t>(t)],
+    const nxr::spectral::TimeCellPairFlow part = nxr::spectral::timeCellPairFlow(X, s.first, s.transform, s.overlap, s.owns[static_cast<std::size_t>(t)], s.firsts[static_cast<std::size_t>(t)],
                                                                              g.width, readout, components, pairs, sharp);
     for (Eigen::Index j = 0; j < part.power.cols(); ++j) {                  // a tile cut by the chunk's edge: its parts added (each sample once)
       const std::int64_t tile = part.firstCell + j - g.first;
@@ -529,7 +529,7 @@ std::vector<TileSums> tile_sums_bands(const Spectra& s, const Eigen::RowVectorXd
   for (std::int64_t t = 0; t < s.chunks; ++t) {
     Eigen::MatrixXcd X(s.rows, s.bins);
     for (std::int64_t k = 0; k < s.bins; ++k) for (std::int64_t r = 0; r < s.rows; ++r) X(r, k) = gains(k) * s.at(t, k, r);
-    const auto parts = nxr::signal::timeCellPairFlows(X, s.first, s.transform, s.overlap, s.owns[static_cast<std::size_t>(t)], s.firsts[static_cast<std::size_t>(t)], g.width,
+    const auto parts = nxr::spectral::timeCellPairFlows(X, s.first, s.transform, s.overlap, s.owns[static_cast<std::size_t>(t)], s.firsts[static_cast<std::size_t>(t)], g.width,
                                                       readouts, components, pairs, sharp);
     for (std::size_t b = 0; b < parts.size(); ++b) {
       const auto& part = parts[b];
@@ -608,7 +608,7 @@ Eigen::MatrixXd StoredCells::rolled(std::int64_t group, std::int64_t measure) co
   grid.type = nxr::selection::Type::set;
   grid.family = nxr::selection::Family::grid;
   grid.tiling = nxr::selection::Tiling{0.0, static_cast<double>(width), static_cast<double>(width), tiles};
-  const nxr::selection::Elements cells = nxr::measurement::coarser_groups(grid, level, own);
+  const nxr::selection::Elements cells = nxr::selection::coarser_groups(grid, level, own);
   // whole cells only: a cell holding samples past the line's end (its last part tile) is left out, and so is one not wholly inside the span measured (issue #291)
   std::vector<std::int64_t> kept;
   for (std::int64_t c = 0; c < cells.members(); ++c)
@@ -631,11 +631,11 @@ using namespace spectra_readers;
 namespace {
 
 struct FlowPrepared {
-  nxr::pipelines::graph::BoundPackage package;
+  nxr::pipelines::expression::BoundPackage package;
   Eigen::MatrixXd frequency, scale;          // [members x bins], [bands x K] (scale empty: no bands)
   std::vector<double> standardDeviations;
   Json p;
-  ng::Array grid, product;                   // the time cells' stored grid and the product they are measured over (signal.atom_time_cells)
+  ng::Array grid, product;                   // the time cells' stored grid and the product they are measured over (spectral.atom_time_cells)
 };
 FlowPrepared prepare_flow(const ng::Arrays& c, const Json& p, const char* who, bool needAtoms) {
   FlowPrepared pr;
@@ -653,8 +653,8 @@ FlowPrepared prepare_flow(const ng::Arrays& c, const Json& p, const char* who, b
   return pr;
 }
 
-// ── signal.spectral_flow ─────────────────────────────────────────────────────────────────────────────────────────
-const char* const kFlow = "signal.spectral_flow";
+// ── spectral.spectral_flow ─────────────────────────────────────────────────────────────────────────────────────────
+const char* const kFlow = "spectral.spectral_flow";
 const char* const kVertexMeasures[] = {"power", "exact_potential", "coexact_stream", "vertex_phase_current_x", "vertex_phase_current_y", "vertex_phase_current_z"};
 
 ng::NodeSpec spectral_flow() {
@@ -662,7 +662,7 @@ ng::NodeSpec spectral_flow() {
   n.name = kFlow;
   n.kind = ng::Kind::array;
   n.reads_package_forms = true;
-  n.inputs = {{"spectra", "the chunk spectra in the field coordinates (signal.chunk_spectra)", false},
+  n.inputs = {{"spectra", "the chunk spectra in the field coordinates (spectral.chunk_spectra)", false},
               {"package", "the Hodge-Dirac package of the surface the coordinates are on (its eigenvectors operator, with its form parts)", false},
               {"frequency", "the frequency weighting's kernel set on the spectra's frequency line (select_kernels): the atoms. Absent with frequency_weighting every_bin", true},
               {"scale", "the eigenvalue bands, a kernel set on the eigenvalue line (select_kernels; an amplitude partition: cos2_partition). Absent: the whole field only", true}};
@@ -678,7 +678,7 @@ ng::NodeSpec spectral_flow() {
       {"support_floor", Json(), "with sum_of_squared_gains: a bin whose squared gains' sum is below this fraction of its largest is outside the set (gain 0) (no default)", "-", {}, true}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64,
                              "once a run: per frequency member one weighted cross-spectrum (a sum over the chunks and the member's bins), then per band the readings' right factor, per pair only the entries read");
-  n.matches = "the flow analysis's per-atom readout (dev check: Im(Psi_tail C Psi_tipᵀ), its projection on the Hodge-Dirac edge rows; nxr's flow analysis's P = grad k Im(C) kᵀ); compute nxr::signal::pairFlow, flowSplit";
+  n.matches = "the flow analysis's per-atom readout (dev check: Im(Psi_tail C Psi_tipᵀ), its projection on the Hodge-Dirac edge rows; nxr's flow analysis's P = grad k Im(C) kᵀ); compute nxr::spectral::pairFlow, flowSplit";
   n.description = "the flow of a weighted cross-spectrum in a surface's field coordinates: per frequency member (an atom, or a bin), the whole field's and every band pair's power, phase current per edge and per vertex, "
                   "Hodge-Dirac flow coefficients, potential and stream";
   n.plan = [](const ng::Types& in, const Json& p) {
@@ -696,18 +696,18 @@ ng::NodeSpec spectral_flow() {
   n.run = [](const std::any& prepared, const ng::Arrays& in) {
     const FlowPrepared& pr = std::any_cast<const FlowPrepared&>(prepared);
     const Spectra s = spectra_of(constant_input(in, "spectra", kFlow), kFlow);
-    const nxr::signal::IntrinsicComplex& cx = *pr.package.complex;
-    const nxr::signal::Modes& m = *pr.package.modes;
+    const nxr::spectral::IntrinsicComplex& cx = *pr.package.complex;
+    const nxr::spectral::Modes& m = *pr.package.modes;
     const Eigen::Map<const Eigen::VectorXd> mass(cx.star0.data(), cx.star0.size());
     const auto [Psi, mu] = synthesis_of(s, m, cx.star0, kFlow);
-    const Eigen::SparseMatrix<double> sharpWeights = nxr::signal::sharpOperator(cx);         // the vertex phase current from the edge sums: no gradient matrix formed
+    const Eigen::SparseMatrix<double> sharpWeights = nxr::spectral::sharpOperator(cx);         // the vertex phase current from the edge sums: no gradient matrix formed
     const Eigen::Index S = Psi.rows(), K = Psi.cols(), E = cx.nE, M = m.mu.size(), A = pr.frequency.rows(), Q = pr.scale.rows();
     const Eigen::Index pairs = Q * Q;
     auto measured = [](Eigen::Index rows, Eigen::Index cells, Eigen::Index measures) { ng::Array a; a.rows = rows * cells; a.cols = measures; a.data.assign(static_cast<std::size_t>(rows * cells * measures), 0.0); return a; };
     ng::Array wv = measured(S, A, 6), we = measured(E, A, 1), wm = measured(M, A, 1), pv = measured(S, A * pairs, 6), pe = measured(E, A * pairs, 1), pm = measured(M, A * pairs, 1);
     // one reading's columns j stored as cells cellOf(j): power, potential, stream, vertex phase current per vertex; phase current per edge; flow coefficient per mode
-    auto store = [&](ng::Array& vertices, ng::Array& edges, ng::Array& modes, Eigen::Index cells, const std::function<Eigen::Index(Eigen::Index)>& cellOf, const nxr::signal::PairFlow& flow) {
-      const nxr::signal::FlowSplit split = nxr::signal::flowSplit(cx, m, flow.pairImaginary, nullptr);   // the complete sensor basis: no remainder
+    auto store = [&](ng::Array& vertices, ng::Array& edges, ng::Array& modes, Eigen::Index cells, const std::function<Eigen::Index(Eigen::Index)>& cellOf, const nxr::spectral::PairFlow& flow) {
+      const nxr::spectral::FlowSplit split = nxr::spectral::flowSplit(cx, m, flow.pairImaginary, nullptr);   // the complete sensor basis: no remainder
       for (Eigen::Index j = 0; j < flow.pairImaginary.cols(); ++j) {
         const Eigen::Index cell = cellOf(j);
         for (Eigen::Index v = 0; v < S; ++v) {
@@ -727,9 +727,9 @@ ng::NodeSpec spectral_flow() {
       const Eigen::MatrixXcd Y = weighted_columns(s, pr.frequency.row(a));                    // the member's weighting of the cross-spectrum, factored: C = Y Yᴴ, a SUM over chunks and bins
       members.push_back(Json{{"member", a}, {"columns", Y.cols()}});
       if (Y.cols() == 0) continue;
-      store(wv, we, wm, A, [&](Eigen::Index) { return a; }, nxr::signal::pairFlow(Y, wholeReadout, 1, cx.edges, &sharpWeights));
+      store(wv, we, wm, A, [&](Eigen::Index) { return a; }, nxr::spectral::pairFlow(Y, wholeReadout, 1, cx.edges, &sharpWeights));
       if (Q == 0) continue;
-      store(pv, pe, pm, A * pairs, [&](Eigen::Index pq) { return a + A * pq; }, nxr::signal::pairFlow(Y, bandReadouts, 1, cx.edges, &sharpWeights));
+      store(pv, pe, pm, A * pairs, [&](Eigen::Index pq) { return a + A * pq; }, nxr::spectral::pairFlow(Y, bandReadouts, 1, cx.edges, &sharpWeights));
     }
     Json vertexMeasures = Json::array();
     for (const char* name : kVertexMeasures) vertexMeasures.push_back(Json{{"measure", name}});
@@ -761,16 +761,16 @@ ng::NodeSpec spectral_flow() {
   return n;
 }
 
-// ── signal.atom_time_cells ───────────────────────────────────────────────────────────────────────────────────────
+// ── spectral.atom_time_cells ───────────────────────────────────────────────────────────────────────────────────────
 // THE TIME CELLS ON A STORED GRID (G7): every atom and band summed over the tiles of the stored time grid the definition names (one level of the line's dyadic tiling), stored as
 // MEASUREMENTS over the product grid x atoms x bands; the sign-flip test reads them rolled up to each atom's own window (chunk_spectra_readers.h).
-const char* const kCells = "signal.atom_time_cells";
+const char* const kCells = "spectral.atom_time_cells";
 ng::NodeSpec atom_time_cells() {
   ng::NodeSpec n;
   n.name = kCells;
   n.kind = ng::Kind::array;
   n.reads_package_forms = true;
-  n.inputs = {{"spectra", "the chunk spectra in the field coordinates (signal.chunk_spectra)", false},
+  n.inputs = {{"spectra", "the chunk spectra in the field coordinates (spectral.chunk_spectra)", false},
               {"package", "the Hodge-Dirac package of the surface the coordinates are on", false},
               {"frequency", "the atoms: a kernel set of Gaussians on the spectra's frequency line (their time width sets each atom's own window)", false},
               {"scale", "the eigenvalue bands (a kernel set on the eigenvalue line); each band's field is read on its own", false},
@@ -780,12 +780,12 @@ ng::NodeSpec atom_time_cells() {
                {"vertex_cells", "a MEASUREMENT over grid x atoms x bands: per vertex the phase current x y z and the power, summed over each tile", false}};
   n.parameters = {
       {"frequency_weighting", Json("kernels"), "kernels (the only weighting with atoms: the time cells are the atoms')", "-", {"kernels"}, false},
-      {"frequency_normalisation", Json(), "sum_of_squared_gains | none: as signal.spectral_flow's (no default)", "-", {"sum_of_squared_gains", "none"}, false},
-      {"support_floor", Json(), "with sum_of_squared_gains: as signal.spectral_flow's (no default)", "-", {}, true},
+      {"frequency_normalisation", Json(), "sum_of_squared_gains | none: as spectral.spectral_flow's (no default)", "-", {"sum_of_squared_gains", "none"}, false},
+      {"support_floor", Json(), "with sum_of_squared_gains: as spectral.spectral_flow's (no default)", "-", {}, true},
       {"cell_width", Json(), "each atom's own window (a box): this many of the atom's time standard deviations (1 / (2 pi sigma_f)), snapped to the nearest dyadic level, not finer than the grid's (no default; the flow analysis: 2)", "-", {}, false}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64,
                              "once a run, chunk by chunk of the stored spectra: the atom's band signal back in time (the synthesis composed on the atom's bins, one inverse transform), summed over the grid's tiles");
-  n.matches = "the flow analysis's time-cell check (dev: z = Psi a per sample, Im(conj z_tail z_tip) summed per cell); compute nxr::signal::timeCellPairFlow; the cells are the stored grid's tiles";
+  n.matches = "the flow analysis's time-cell check (dev: z = Psi a per sample, Im(conj z_tail z_tip) summed per cell); compute nxr::spectral::timeCellPairFlow; the cells are the stored grid's tiles";
   n.description = "the flow of each atom and band summed over the tiles of a stored time grid: per tile the sums of the edge and vertex phase currents and of the power (measurements over the grid x atoms x bands)";
   n.plan = [](const ng::Types& in, const Json& p) {
     for (const char* k : {"spectra", "package", "frequency", "scale", "grid", "product"}) if (!in.count(k)) ng::refuse(std::string(kCells) + ": " + k + " is not given");
@@ -805,9 +805,9 @@ ng::NodeSpec atom_time_cells() {
   n.run = [](const std::any& prepared, const ng::Arrays& in) {
     const FlowPrepared& pr = std::any_cast<const FlowPrepared&>(prepared);
     const Spectra s = spectra_of(constant_input(in, "spectra", kCells), kCells);
-    const nxr::signal::IntrinsicComplex& cx = *pr.package.complex;
+    const nxr::spectral::IntrinsicComplex& cx = *pr.package.complex;
     const auto [Psi, mu] = synthesis_of(s, *pr.package.modes, cx.star0, kCells);
-    const Eigen::SparseMatrix<double> sharpWeights = nxr::signal::sharpOperator(cx);
+    const Eigen::SparseMatrix<double> sharpWeights = nxr::spectral::sharpOperator(cx);
     const Eigen::Index S = Psi.rows(), A = pr.frequency.rows(), Q = pr.scale.rows();
     if (Q == 0) ng::refuse(std::string(kCells) + ": scale is a kernel set with members");
     if (static_cast<std::int64_t>(s.owns.size()) != s.chunks || static_cast<std::int64_t>(s.firsts.size()) != s.chunks) ng::refuse(std::string(kCells) + ": the spectra do not record each chunk's samples");
@@ -861,15 +861,15 @@ ng::NodeSpec atom_time_cells() {
   return n;
 }
 
-// ── stats.sign_flip_consistency ──────────────────────────────────────────────────────────────────────────────────
-const char* const kFlip = "stats.sign_flip_consistency";
+// ── statistics.sign_flip_consistency ──────────────────────────────────────────────────────────────────────────────────
+const char* const kFlip = "statistics.sign_flip_consistency";
 ng::NodeSpec sign_flip_consistency() {
   ng::NodeSpec n;
   n.name = kFlip;
   n.kind = ng::Kind::array;
-  n.inputs = {{"edge_cells", "the stored time cells of the edges: a measurement over the time grid x the members (signal.atom_time_cells, signal.cortical_time_cells): read with elements edges", true},
+  n.inputs = {{"edge_cells", "the stored time cells of the edges: a measurement over the time grid x the members (spectral.atom_time_cells, spectral.cortical_time_cells): read with elements edges", true},
               {"vertex_cells", "the stored time cells of the vertices (phase current x y z): read with elements vertices", true},
-              {"whole_edge_cells", "the whole field's stored time cells of the edges, over the time grid x the atoms (signal.cortical_time_cells): tested first, as band -1", true},
+              {"whole_edge_cells", "the whole field's stored time cells of the edges, over the time grid x the atoms (spectral.cortical_time_cells): tested first, as band -1", true},
               {"whole_vertex_cells", "the whole field's stored time cells of the vertices", true}};
   n.outputs = {{"consistency", "a MEASUREMENT over the members of atoms x bands (the band groups, the atom fastest): per element its R1, p and family-wise p", false},
                {"consistency_summary", "a MEASUREMENT over the same members, one row: the threshold, the median R1, the median's null 95th percentile, its p, the neighbouring cells' correlation, the cells, the groups flipped", false},
@@ -882,7 +882,7 @@ ng::NodeSpec sign_flip_consistency() {
       {"seed", Json(), "the seed of numpy's default_rng, created once a run and drawn in the groups' order (no default; nxr's flow analysis: 0)", "-", {}, false},
       {"cells_per_flip", Json(), "consecutive cells one sign flips together (no default)", "cells", {}, false}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64, "a statistic of the cells: unit vectors, resultants, sign patterns");
-  n.matches = "nxr's flow maps flip_test (nxr's flow analysis: R1, per-vertex p, family-wise maximum, numpy default_rng); compute nxr::stats::signFlipConsistency, NumpyGenerator";
+  n.matches = "nxr's flow maps flip_test (nxr's flow analysis: R1, per-vertex p, family-wise maximum, numpy default_rng); compute nxr::statistics::signFlipConsistency, NumpyGenerator";
   n.description = "the sign-flip (time-reversal) test of the direction's consistency over each atom's own time cells (the stored tiles rolled up to the atom's own window), per element, with a family-wise maximum";
   n.plan = [](const ng::Types& in, const Json& p) {
     const std::string elements = text_param(p, "elements", kFlip);
@@ -906,9 +906,9 @@ ng::NodeSpec sign_flip_consistency() {
     // THE STORED CELLS (G7): per member, the grid's tiles rolled up to the atom's own window (sums of consecutive tiles; whole cells only), then tested as before
     const bool edges = p["elements"].get<std::string>() == "edges";
     const int components = edges ? 1 : 3;
-    nxr::stats::NumpyGenerator generator(static_cast<std::uint64_t>(p["seed"].get<std::int64_t>()));
+    nxr::statistics::NumpyGenerator generator(static_cast<std::uint64_t>(p["seed"].get<std::int64_t>()));
     std::int64_t elements = -1;
-    std::vector<nxr::stats::SignFlipConsistency> tests;
+    std::vector<nxr::statistics::SignFlipConsistency> tests;
     std::vector<Eigen::MatrixXd> inputs;                                     // each group's cells, and its signs (drawn in order), for the tests on threads
     std::vector<std::vector<std::int8_t>> signs;
     Json members = Json::array();
@@ -931,7 +931,7 @@ ng::NodeSpec sign_flip_consistency() {
           for (std::int64_t e = 0; e < elements; ++e)
             for (int k = 0; k < components; ++k) values(r, e * components + k) = parts[static_cast<std::size_t>(k)](r, e);
         // the signs drawn NOW, in the groups' order (the generator's sequence is the test's), the tests run below on threads
-        signs.push_back(nxr::stats::drawSigns(generator, p["patterns"].get<std::int64_t>(), count, p["cells_per_flip"].get<std::int64_t>()));
+        signs.push_back(nxr::statistics::drawSigns(generator, p["patterns"].get<std::int64_t>(), count, p["cells_per_flip"].get<std::int64_t>()));
         inputs.push_back(std::move(values));
         members.push_back(Json{{"atom", g["atom"]}, {"band", g["band"]}, {"own_level", g.value("own_level", sc.level)}, {"cells", count}});
       }
@@ -943,7 +943,7 @@ ng::NodeSpec sign_flip_consistency() {
       std::mutex failing;
       auto work = [&] {
         for (std::size_t m; (m = next++) < inputs.size();) {
-          try { tests[m] = nxr::stats::signFlipConsistency(inputs[m], components, p["patterns"].get<std::int64_t>(), signs[m], p["cells_per_flip"].get<std::int64_t>()); }
+          try { tests[m] = nxr::statistics::signFlipConsistency(inputs[m], components, p["patterns"].get<std::int64_t>(), signs[m], p["cells_per_flip"].get<std::int64_t>()); }
           catch (...) { std::lock_guard<std::mutex> l(failing); if (!failed) failed = std::current_exception(); }
         }
       };
@@ -995,14 +995,14 @@ ng::NodeSpec sign_flip_consistency() {
   return n;
 }
 
-// ── signal.sensor_power and stats.aperiodic_fit ──────────────────────────────────────────────────────────────────
-const char* const kPower = "signal.sensor_power";
+// ── spectral.sensor_power and statistics.aperiodic_fit ──────────────────────────────────────────────────────────────────
+const char* const kPower = "spectral.sensor_power";
 ng::NodeSpec sensor_power() {
   ng::NodeSpec n;
   n.name = kPower;
   n.kind = ng::Kind::array;
   n.reads_package_forms = true;
-  n.inputs = {{"spectra", "the chunk spectra in the field coordinates (signal.chunk_spectra)", false}, {"package", "the Hodge-Dirac package of the surface the coordinates are on", false}};
+  n.inputs = {{"spectra", "the chunk spectra in the field coordinates (spectral.chunk_spectra)", false}, {"package", "the Hodge-Dirac package of the surface the coordinates are on", false}};
   n.outputs = {{"power", "each vertex's (sensor's) power per bin: the mean over the chunks of |Psi x|^2 [vertices x bins]", false}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64, "a measurement over the chunk partition (the mean), bin by bin");
   n.matches = "the diagonal of Psi C_bin Psiᵀ / chunks, made from the coordinates (never the S x S matrix)";
@@ -1040,19 +1040,19 @@ ng::NodeSpec sensor_power() {
   return n;
 }
 
-const char* const kAperiodic = "stats.aperiodic_fit";
+const char* const kAperiodic = "statistics.aperiodic_fit";
 ng::NodeSpec aperiodic_fit() {
   ng::NodeSpec n;
   n.name = kAperiodic;
   n.kind = ng::Kind::array;
-  n.inputs = {{"power", "spectra [rows x bins] with their frequencies (signal.sensor_power)", false}};
+  n.inputs = {{"power", "spectra [rows x bins] with their frequencies (spectral.sensor_power)", false}};
   n.outputs = {{"fit", "per row: offset, exponent, knee, r^2, points used (the aperiodic background; the periodic share 1 - background / power is derived at read)", false}};
   n.parameters = {{"knee", Json(), "true: offset - log10(knee + f^exponent); false: offset - exponent log10 f (no default; nxr's flow analysis ran both)", "-", {}, false},
                   {"fit_range", Json(), "[low, high] the frequencies fitted (no default; nxr's flow analysis: [1, 45])", "Hz", {}, false},
                   {"iterations", Json(), "the fit's passes, points above the fit dropped between them (no default; specparam's port: 3)", "-", {}, false},
                   {"threshold", Json(), "a point above the fit by more than this many standard deviations is dropped (no default; specparam's port: 2)", "-", {}, false}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64, "a statistic of each spectrum");
-  n.matches = "nxr nxr.spectral.aperiodic.fit (the lab's specparam port); compute nxr::signal::fitAperiodic";
+  n.matches = "nxr nxr.spectral.aperiodic.fit (the lab's specparam port); compute nxr::spectral::fitAperiodic";
   n.description = "the aperiodic background of each spectrum (specparam's aperiodic model, with or without a knee)";
   n.plan = [](const ng::Types& in, const Json& p) {
     if (!in.count("power")) ng::refuse(std::string(kAperiodic) + ": power is not given");
@@ -1075,7 +1075,7 @@ ng::NodeSpec aperiodic_fit() {
     for (std::int64_t r = 0; r < P.rows; ++r) {
       Eigen::VectorXd row(P.cols);
       for (std::int64_t k = 0; k < P.cols; ++k) row(k) = P.at(static_cast<std::size_t>(r * P.cols + k));
-      const nxr::signal::AperiodicFit a = nxr::signal::fitAperiodic(row, f, p["knee"].get<bool>(), static_cast<int>(p["iterations"].get<std::int64_t>()), p["threshold"].get<double>(),
+      const nxr::spectral::AperiodicFit a = nxr::spectral::fitAperiodic(row, f, p["knee"].get<bool>(), static_cast<int>(p["iterations"].get<std::int64_t>()), p["threshold"].get<double>(),
                                                                     p["fit_range"][0].get<double>(), p["fit_range"][1].get<double>());
       for (const double v : {a.offset, a.exponent, a.knee, a.r2, static_cast<double>(a.pointsUsed)}) out.data.push_back(v);
     }
@@ -1094,4 +1094,4 @@ void register_sensor_flow_nodes() {
     if (!r.find(n.name)) r.add(std::move(n));
 }
 
-}  // namespace nxr::pipelines::graph
+}  // namespace nxr::pipelines::expression

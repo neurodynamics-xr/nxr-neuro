@@ -49,8 +49,8 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| chunks over `recording` | [`signal.member_analytic`](../nodes.md) | x=recording, channels_of=kernel, tiling=grid | family=$family, gain=$gain, freq=$freq, centres=$centres, cycles=$cycles, voices=$voices, anchor=$anchor, limits=$limits, half_width=$half_width, gamma=$gamma, time_bandwidth=$time_bandwidth, resolution=$resolution, tolerance=$tolerance | z |
-| chunks over `recording` | [`signal.optical_flow_activation`](../nodes.md) | z=z, kernel=kernel | input=$input | a |
+| chunks over `recording` | [`spectral.member_analytic`](../nodes.md) | x=recording, channels_of=kernel, tiling=grid | family=$family, gain=$gain, freq=$freq, centres=$centres, cycles=$cycles, voices=$voices, anchor=$anchor, limits=$limits, half_width=$half_width, gamma=$gamma, time_bandwidth=$time_bandwidth, resolution=$resolution, tolerance=$tolerance | z |
+| chunks over `recording` | [`optimisation.optical_flow_activation`](../nodes.md) | z=z, kernel=kernel | input=$input | a |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 
