@@ -238,7 +238,8 @@ EigenSolveResult eigen_solve(DatasetWriter& ds, SubjectWriter& sub, const EigenS
   h.kind = e.kind;
   const std::vector<float> rows0 = stored_eigensolve_rows(sub, e, 0, e.V);   // float32, whatever the store's precision
   h.eigenvectors.assign(rows0.begin(), rows0.end());
-  r.vertex_potentials = stored_vertex_potentials(sub, e, read_surface(sub, text(e.surface, "name")));
+  const std::vector<double> potentials = stored_vertex_potentials(sub, e, read_surface(sub, text(e.surface, "name")));
+  r.vertex_potentials.assign(potentials.begin(), potentials.end());     // drawn in float32
   for (auto k : h.kind) (k == 0 ? h.n_exact : h.n_coexact)++;
   const std::int64_t K = h.n_modes();
   if (K < 1) throw Error(code::invalid_argument, in.name + ": the stored eigensolve has no modes");

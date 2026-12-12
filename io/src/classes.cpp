@@ -81,7 +81,7 @@ std::string Instance::name() const { return row_.contains("name") && row_["name"
 const std::vector<std::string>& Instance::own_property_names(Class c) {
   static const std::vector<std::string> manifold = {"kind", "topology_kind", "rank", "n_components", "closed", "orientable", "winding",
                                                     "form", "coordinate_system", "origin", "spacing", "unit", "measure", "bounding_box",
-                                                    "dimensions", "rate"};
+                                                    "dimensions", "rate", "names"};
   static const std::vector<std::string> field = {"rate", "n_samples", "n_channels"};
   static const std::vector<std::string> selection = {"names"};
   static const std::vector<std::string> measurement = {"id", "merge", "n_members"};
@@ -279,6 +279,19 @@ class MemorySource final : public ArraySource {
 };
 
 // an array of a stored object: its key in the subject's store, opened on the first use (nothing read before), read by region through io's reader
+// a one-database dataset's datastore, opened read-only on the first read (its keys: the subject's prefix, then the row's path)
+const Store& datastore_of(Subject& subject) {
+  Subject::Impl& i = subject.impl();
+  std::call_once(i.opened, [&] {
+    const fs::path folder = subject.dataset_instance()->folder();
+    const std::string dpath = subject.dataset_instance()->row().value("path", std::string());
+    fs::path root = folder;
+    for (auto it = fs::path(dpath).begin(); it != fs::path(dpath).end(); ++it) root = root.parent_path();
+    i.datastore = std::make_shared<const DatastoreStore>(root, SmallFileOptions{kSmallFileThreshold, true});
+  });
+  return *i.datastore;
+}
+
 class StoreSource final : public ArraySource {
  public:
   StoreSource(std::shared_ptr<Subject> subject, std::string key) : subject_(std::move(subject)), key_(std::move(key)) {}
@@ -292,14 +305,7 @@ class StoreSource final : public ArraySource {
     std::call_once(opened_, [&] {
       Subject::Impl& i = subject_->impl();
       if (i.store) { reader_ = std::make_unique<ArrayReader>(ArrayReader::open(*i.store, key_)); return; }
-      std::call_once(i.opened, [&] {   // a one-database dataset: its datastore, read-only
-        const fs::path folder = subject_->dataset_instance()->folder();
-        const std::string dpath = subject_->dataset_instance()->row().value("path", std::string());
-        fs::path root = folder;
-        for (auto it = fs::path(dpath).begin(); it != fs::path(dpath).end(); ++it) root = root.parent_path();
-        i.datastore = std::make_shared<const DatastoreStore>(root, SmallFileOptions{kSmallFileThreshold, true});
-      });
-      reader_ = std::make_unique<ArrayReader>(ArrayReader::open(*i.datastore, i.prefix + key_));
+      reader_ = std::make_unique<ArrayReader>(ArrayReader::open(datastore_of(*subject_), i.prefix + key_));
     });
     return *reader_;
   }
@@ -772,6 +778,18 @@ std::optional<Json> Manifold::own_property(const std::string& name) const {
     const Json& d = own_.value("dimensions", Json());
     const bool time = d.is_array() && d.size() == 1 && d[0].value("name", Json()) == "time" && d[0]["spacing"].is_number() && d[0]["spacing"].get<double>() > 0;
     return time ? Json(1.0 / d[0]["spacing"].get<double>()) : Json();
+  }
+  if (name == "names") {   // its elements' names (a channels manifold's channels): its `<name>_names` labelling, as `read manifold` gives them; null when none is stored
+    if (!stored() || !subject_) return Json();
+    Subject::Impl& i = subject_->impl();
+    const auto row = io::selection::find_on_manifold_ending(*i.db, id(), "_names");
+    if (!row || row->name != Node::name() + "_names") return Json();
+    std::unique_ptr<PrefixStore> prefixed;
+    if (!i.store) prefixed = std::make_unique<PrefixStore>(const_cast<Store&>(datastore_of(*subject_)), i.prefix);
+    const auto members = io::selection::read_element_members(*i.db, i.store ? *i.store : *prefixed, row->id);
+    Json out = Json::array();
+    for (const auto label : members.element_labels()) out.push_back(label < 0 ? std::string() : members.name_of(label));
+    return out;
   }
   if (name == "factors_" || name == "arrays_" || !own_.contains(name)) return std::nullopt;
   return own_[name];

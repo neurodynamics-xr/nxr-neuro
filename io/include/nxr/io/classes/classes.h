@@ -243,6 +243,7 @@ class Manifold : public Node, public std::enable_shared_from_this<Manifold> {
   std::shared_ptr<Eigenmodes> eigenmodes() const;
 
  protected:
+  // rate (a time line's), names (its elements' names from the dictionary its producer names: a channels manifold's channels; null when none), the rest from own_
   std::optional<Json> own_property(const std::string& name) const override;
 
  private:

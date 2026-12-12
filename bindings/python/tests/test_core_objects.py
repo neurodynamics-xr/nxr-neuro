@@ -60,7 +60,9 @@ def test_made_objects_algebra_operators_and_store(demo):
     area = nn.Measurements.made(lobes, "test_area", np.array([2, 0, 1]), np.array([30.0, 10.0, 20.0]), unit="m2", merge="sum")
     assert area.members.tolist() == [2, 0, 1] and area.n_members == 3
 
-    for made in (phase, front, lobes, early, forward, area):
+    channel_names = nn.Selection.labelling(sensors, np.array([3, 2, 1, 0]), ["C0", "C1", "C2", "C3"], name="sensors_names")   # a channels manifold's names
+    assert sensors.names is None                                                  # a made manifold: none until its labelling is stored
+    for made in (phase, front, lobes, early, forward, area, channel_names):
         assert s.store(made)["result"] == "applied", made.name
     again = nn.open_dataset(demo).subject("S1")
     assert again.manifold(sensors.id).kind == "points"
@@ -68,7 +70,8 @@ def test_made_objects_algebra_operators_and_store(demo):
     assert back_phase.values.dtype == np.complex64 and np.array_equal(back_phase.values, z)
     assert np.array_equal(back_phase.array("values", 1, 3), z[1:3])   # a region, read lazily
     assert again.selection(early.id).array("values")[:, :2].tolist() == [[0.0, 1.0], [2.0, 3.0]]
-    assert again.selection(lobes.id).names == ["a", "b", "c"]                     # a stored one's names: its dictionary's entries, name at code
+    assert again.selection(lobes.id).names == ["a", "b", "c"]
+    assert again.manifold(sensors.id).names == ["C3", "C2", "C1", "C0"]           # a stored points manifold's element names: its `<name>_names` labelling                     # a stored one's names: its dictionary's entries, name at code
     measures = again.measurements(again.selection(lobes.id), "test_area")
     assert measures.id == area.id and measures.values.tolist() == [10.0, 20.0, 30.0] and measures.members.tolist() == [0, 1, 2]
     assert np.allclose(again.operator(forward.id).linear().apply(x[:, None].astype(complex))[:, 0].real, lead @ x)
@@ -92,3 +95,12 @@ def test_stored_eigenmodes_one_object(demo):
     assert np.allclose(ana.apply(syn.apply(np.eye(k, dtype=complex))), np.eye(k), atol=1e-8)
     constant = syn.apply(np.eye(k, dtype=complex)[:, :1])[:, 0].real
     assert np.ptp(constant) < 1e-12
+
+
+def test_stored_eigenmodes_read_in_the_stored_precision(demo):
+    # a float64 solve's synthesis and analysis are float64-exact: the rows are read in the store's precision (#351)
+    nn.run("eigenmodes", demo, "S1", surface="sphere", modes=24, precision="float64")
+    modes = nn.open_dataset(demo).subject("S1").manifold("sphere").eigenmodes()
+    syn, ana = modes.synthesis().linear(), modes.analysis().linear()
+    k = syn.domain.size
+    assert np.abs(ana.apply(syn.apply(np.eye(k, dtype=complex))) - np.eye(k)).max() < 1e-12

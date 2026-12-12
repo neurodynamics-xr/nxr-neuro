@@ -822,14 +822,14 @@ std::vector<float> stored_eigensolve_rows(SubjectWriter& sub, const StoredEigens
 // THE VERTEX POTENTIALS of the first K modes: an exact mode's 0-form part (the operator's vertex rows) and a coexact mode's STREAM FUNCTION, derived from its 2-form part (the operator's face rows)
 // by the reference solve's face-to-vertex operator (compute's streamFunctionAtVertices: each vertex the mean over its faces of the dual 0-form *2 chi/sqrt2). The operator's vertex rows of a coexact
 // mode are its 0-form part, 0. The triangulation's faces and *2 are those of the intrinsic triangulation the construction makes from the solved surface with the solve's options (checked against the
-// stored faces). The face rows are read 64 modes at a time (a shard's width): memory [V x K] float32 out, [F x 64] read.
-std::vector<float> stored_vertex_potentials(SubjectWriter& sub, const StoredEigensolve& e, const SurfaceInput& solved, std::int64_t K, nxr::geometry::IntrinsicSurface* triangulation) {
+// stored faces). The face rows are read 64 modes at a time (a shard's width): memory [V x K] double out, [F x 64] read. Read in double: precision follows the store (a float64 solve stays exact).
+std::vector<double> stored_vertex_potentials(SubjectWriter& sub, const StoredEigensolve& e, const SurfaceInput& solved, std::int64_t K, nxr::geometry::IntrinsicSurface* triangulation) {
   if (K < 0 || K > e.K) K = e.K;
   if (solved.n_vertices() != e.V) invalid(e.stem + ": its triangulation has " + std::to_string(e.V) + " vertices, " + solved.name + " " + std::to_string(solved.n_vertices()));
   const std::string path = text(e.eigenvectors, "path");
-  std::vector<float> out(static_cast<std::size_t>(e.V * K));
+  std::vector<double> out(static_cast<std::size_t>(e.V * K));
   {
-    const std::vector<float> rows = read_rows<float>(sub.store(), path, 0, e.V);
+    const std::vector<double> rows = read_rows<double>(sub.store(), path, 0, e.V);
     for (std::int64_t v = 0; v < e.V; ++v) std::copy_n(rows.begin() + v * e.K, K, out.begin() + v * K);
   }
   std::vector<std::int64_t> coexact;
@@ -856,14 +856,14 @@ std::vector<float> stored_vertex_potentials(SubjectWriter& sub, const StoredEige
   for (std::size_t i = 0; i < coexact.size();) {
     const std::int64_t c0 = coexact[i], c1 = std::min<std::int64_t>(K, c0 + block);
     ArrayReader r = ArrayReader::open(sub.store(), path);
-    const std::vector<float> x2 = as_vector<float>(r.read({r0, c0}, {r1, c1}), r.dtype());
+    const std::vector<double> x2 = as_vector<double>(r.read({r0, c0}, {r1, c1}), r.dtype());
     const std::int64_t w = c1 - c0;
     Eigen::MatrixXd X2(e.F, w);
     for (std::int64_t f = 0; f < e.F; ++f) for (std::int64_t j = 0; j < w; ++j) X2(f, j) = x2[static_cast<std::size_t>(f * w + j)];
     const Eigen::MatrixXd S = nxr::spectral::streamFunctionAtVertices(static_cast<int>(e.V), cx.faces, star2, X2);
     for (; i < coexact.size() && coexact[i] < c1; ++i) {
       const std::int64_t k = coexact[i];
-      for (std::int64_t v = 0; v < e.V; ++v) out[static_cast<std::size_t>(v * K + k)] = static_cast<float>(S(v, k - c0));
+      for (std::int64_t v = 0; v < e.V; ++v) out[static_cast<std::size_t>(v * K + k)] = S(v, k - c0);
     }
   }
   return out;
@@ -912,10 +912,10 @@ nxr::spectral::Basis load_hodge_basis(SubjectWriter& sub, const HodgePackage& pk
   nxr::geometry::IntrinsicOptions io;                                     // the solve's construction (its provenance's mollify and flip_eps): the mollified input's mixed-Voronoi mass, its faces and *2
   io.mollify = pk.stored.mollify; io.flipEps = pk.stored.flip_eps;
   nxr::geometry::IntrinsicSurface isurf(glued.vertices.data(), static_cast<int>(Vg), glued.faces.data(), static_cast<int>(glued.n_faces()), io);
-  const std::vector<float> ev = stored_vertex_potentials(sub, pk.stored, glued, K, &isurf);
+  const std::vector<double> ev = stored_vertex_potentials(sub, pk.stored, glued, K, &isurf);
   nxr::spectral::Basis basis;
   basis.P.resize(K, Vg);
-  for (std::int64_t v = 0; v < Vg; ++v) for (std::int64_t k = 0; k < K; ++k) basis.P(k, v) = static_cast<double>(ev[static_cast<std::size_t>(v * K + k)]);
+  for (std::int64_t v = 0; v < Vg; ++v) for (std::int64_t k = 0; k < K; ++k) basis.P(k, v) = ev[static_cast<std::size_t>(v * K + k)];
   basis.mu = Eigen::Map<const Eigen::VectorXd>(mu_all.data(), K);
   for (std::int64_t k = 0; k < K; ++k) basis.kind.push_back(static_cast<int>(kind_all[static_cast<std::size_t>(k)]));
   basis.positions = Eigen::Map<const Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>>(glued.vertices.data(), Vg, 3);
