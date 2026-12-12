@@ -68,6 +68,7 @@ def test_made_objects_algebra_operators_and_store(demo):
     assert back_phase.values.dtype == np.complex64 and np.array_equal(back_phase.values, z)
     assert np.array_equal(back_phase.array("values", 1, 3), z[1:3])   # a region, read lazily
     assert again.selection(early.id).array("values")[:, :2].tolist() == [[0.0, 1.0], [2.0, 3.0]]
+    assert again.selection(lobes.id).names == ["a", "b", "c"]                     # a stored one's names: its dictionary's entries, name at code
     measures = again.measurements(again.selection(lobes.id), "test_area")
     assert measures.id == area.id and measures.values.tolist() == [10.0, 20.0, 30.0] and measures.members.tolist() == [0, 1, 2]
     assert np.allclose(again.operator(forward.id).linear().apply(x[:, None].astype(complex))[:, 0].real, lead @ x)

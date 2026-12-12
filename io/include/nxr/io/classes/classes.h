@@ -310,7 +310,7 @@ class Selection : public Node {
   // "values": its stored per-element array (codes of a partition, indices of a set), from its row's array_path
   std::string array_key(const std::string& name) const override;
   std::vector<std::string> stored_array_names() const override;
-  // names: a made selection's names of its codes (null for a stored one: its `dictionary` relation names them)
+  // names: the names of its codes 0, 1, ...: a made selection's own; a stored one's from its dictionary's entries (a code without one named "")
   std::optional<Json> own_property(const std::string& name) const override;
 
  public:

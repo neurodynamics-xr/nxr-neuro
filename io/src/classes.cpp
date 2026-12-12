@@ -16,6 +16,7 @@
 #include "nxr/io/errors.h"
 #include "nxr/io/records/records.h"
 #include "nxr/io/selection_measurement.h"
+#include "nxr/io/selection_reads.h"
 #include "nxr/io/selection_store.h"
 #include "nxr/io/subject_package.h"
 #include "nxr/io/uuid.h"
@@ -1173,8 +1174,15 @@ Related Selection::relation(const std::string& name) const {
   return Node::relation(name);
 }
 std::optional<Json> Selection::own_property(const std::string& name) const {
-  if (name == "names") return names_;
-  return std::nullopt;
+  if (name != "names") return std::nullopt;
+  if (!names_.is_null() || !stored() || !subject_) return names_;
+  const Json dictionary = row().value("dictionary_id", Json());   // a stored one: its dictionary's entries, name at code (codes 0, 1, ...; a gap named "")
+  if (!dictionary.is_string()) return Json();
+  const auto named = io::selection::lookup_names(*subject_->impl().db, dictionary.get<std::string>());
+  if (named.empty() || named.begin()->first < 0) return Json();
+  std::vector<std::string> out(static_cast<std::size_t>(named.rbegin()->first + 1));
+  for (const auto& [code, text] : named) out[static_cast<std::size_t>(code)] = text;
+  return Json(out);
 }
 std::shared_ptr<const ArraySource> Selection::array(const std::string& name) const {
   if (const auto it = sources_.find(name); it != sources_.end()) return it->second;
