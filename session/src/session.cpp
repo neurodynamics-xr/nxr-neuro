@@ -939,7 +939,7 @@ struct Form { const char* id; bool scalar; };
 std::vector<Form> forms_of(const std::string& value_type) {
   const std::vector<Form> div_curl{{"div", true}, {"curl", true}, {"div_tan", true}, {"div_3d", true}, {"div_curv", true}, {"div_2H", true}, {"curl_tan", true}, {"curl_3d", true}, {"curl_curv", true}};
   std::vector<Form> f;
-  if (value_type == "real" || value_type == "integer") f = {{"f", true}};
+  if (value_type == "scalar" || value_type == "real" || value_type == "integer") f = {{"f", true}};   // "scalar" the model's word, "real" the Studio's
   else if (value_type == "complex" || value_type == "vector3") {
     f = {{"abs", true}};
     f.insert(f.end(), div_curl.begin(), div_curl.end());
@@ -952,7 +952,7 @@ std::vector<Form> forms_of(const std::string& value_type) {
   return f;
 }
 Json default_slots(const std::string& value_type) {
-  if (value_type == "real" || value_type == "integer") return Json{{"scalar", "f"}, {"vector", nullptr}};
+  if (value_type == "scalar" || value_type == "real" || value_type == "integer") return Json{{"scalar", "f"}, {"vector", nullptr}};
   if (value_type == "complex" || value_type == "vector3") return Json{{"scalar", "abs"}, {"vector", "v"}};
   if (value_type == "quaternion") return Json{{"scalar", "speed"}, {"vector", "xt"}};
   return Json{{"scalar", nullptr}, {"vector", nullptr}};

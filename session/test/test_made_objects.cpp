@@ -171,7 +171,8 @@ int main() {
       return s.apply(op).applied();
     };
     const auto v1 = version(1);
-    CHECK(s.run("add_display_layer", {{"id", "paint"}, {"shows", {{"kind", "field"}, {"object", v1}}}}).applied());
+    CHECK(s.run("add_display_layer", {{"id", "paint"}, {"shows", {{"kind", "field"}, {"object", v1}}}, {"slots", {{"scalar", "f"}}}}).applied());
+    CHECK(s.state().display_layers.back().slots["scalar"] == "f");   // a made field's value type is the model's "scalar": its one form f
     const auto v2 = version(2), v3 = version(3);
     CHECK(show(v2, "stroke") && show(v3, "stroke"));               // one stroke: v2 replaced in place by v3, named by no step
     CHECK(s.object(v1) && !s.object(v2) && s.object(v3));
