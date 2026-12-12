@@ -389,7 +389,7 @@ bool dispatchOps(const std::string& cmd, int nlhs, mxArray** plhs, int nrhs, con
   else if (cmd == "compute.selection.detectBursts") access::selectDetectBursts(nlhs, plhs, nrhs, prhs);
   else if (cmd == "compute.selection.risefall") access::selectRisefall(nlhs, plhs, nrhs, prhs);
   else if (cmd == "compute.selection.stagesOf") access::selectStages(nlhs, plhs, nrhs, prhs);
-  else if (cmd.rfind("compute.spectral.", 0) == 0) filterApply(cmd.substr(15), nlhs, plhs, nrhs, prhs);
+  else if (cmd.rfind("compute.spectral.", 0) == 0) filterApply(cmd.substr(std::string("compute.spectral.").size()), nlhs, plhs, nrhs, prhs);
   else if (cmd == "compute.statistics.pca") pcaFit(nlhs, plhs, nrhs, prhs);
   else if (cmd == "compute.statistics.reconstruct") pcaReconstruct(nlhs, plhs, nrhs, prhs);
   else if (cmd == "compute.geometry.eigen") manifoldEigenmodes(nlhs, plhs, nrhs, prhs);
