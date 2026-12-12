@@ -78,6 +78,7 @@ struct GeodesicPath {
     Eigen::MatrixXi vertices;   // [N, 3] input-mesh vertex indices
     Eigen::MatrixXd weights;    // [N, 3] their weights (rows sum to 1)
     double length = 0.0;        // the path's length, mesh units
+    bool hitBoundary = false;   // traceGeodesic: the trace stopped at the surface's boundary before its length
 };
 
 /** `tracePath`, answering where on the mesh each point lies. */
@@ -85,6 +86,16 @@ GeodesicPath tracePathSurface(
     const SurfaceArrays& surface,
     int vStart,
     int vEnd
+);
+
+/** A geodesic SHOT from `vertex` along `direction` (a 3D vector, projected on the plane of the face whose corner holds it) for `length` (mesh units):
+ *  geometry-central's `traceGeodesic` (the straightest path on the polyhedral surface), each point with its place on the mesh as `tracePathSurface`
+ *  gives it. Stops early at a boundary (`hitBoundary`). */
+GeodesicPath traceGeodesic(
+    const SurfaceArrays& surface,
+    int vertex,
+    const Eigen::Vector3d& direction,
+    double length
 );
 
 /** The EXACT polyhedral geodesic distance between two vertices: the

@@ -10,6 +10,9 @@
 #include "nxr/io/task/commands.h"
 #include "nxr/io/task/handle.h"
 #include "nxr/io/uuid.h"
+#include "nxr/geometry/geodesics.h"
+#include "nxr/geometry/surface_arrays.h"
+#include "nxr/pipelines/face.h"
 #include "nxr/selection/combine.h"
 
 namespace nxr::session {
@@ -45,6 +48,27 @@ const g::FactorGrid& part_of(const g::ProductGrid& j, const std::string& part) {
   if (part == "time") return j.time();
   throw Refused("the part is space or time, not '" + part + "'");
 }
+std::optional<double> number_of(const Json& args, const char* key) {
+  if (!args.contains(key) || args[key].is_null()) return std::nullopt;
+  if (!args[key].is_number() || !std::isfinite(args[key].get<double>())) throw Refused(std::string("`") + key + "` is a number");
+  return args[key].get<double>();
+}
+Eigen::Vector3d vector_of(const Json& args, const char* key) {
+  if (!args.contains(key) || !args[key].is_array() || args[key].size() != 3 || !args[key][0].is_number() || !args[key][1].is_number() || !args[key][2].is_number())
+    throw Refused(std::string("`") + key + "` is [x, y, z]");
+  const Eigen::Vector3d v(args[key][0].get<double>(), args[key][1].get<double>(), args[key][2].get<double>());
+  if (!v.allFinite() || !(v.norm() > 0)) throw Refused(std::string("`") + key + "` is a nonzero vector");
+  return v;
+}
+Json path_json(const nxr::geometry::query::GeodesicPath& p) {
+  Json positions = Json::array(), vertices = Json::array(), weights = Json::array();
+  for (Eigen::Index i = 0; i < p.positions.rows(); ++i) {
+    positions.push_back(Json::array({p.positions(i, 0), p.positions(i, 1), p.positions(i, 2)}));
+    vertices.push_back(Json::array({p.vertices(i, 0), p.vertices(i, 1), p.vertices(i, 2)}));
+    weights.push_back(Json::array({p.weights(i, 0), p.weights(i, 1), p.weights(i, 2)}));
+  }
+  return Json{{"positions", positions}, {"vertices", vertices}, {"weights", weights}, {"length", p.length}, {"hit_boundary", p.hitBoundary}};
+}
 std::string stored_name(std::string n) {   // a made name as a stored node's name: no spaces, the set operations in words
   for (const auto& [from, to] : std::vector<std::pair<std::string, std::string>>{{" ", "_"}, {"∪", "or"}, {"∩", "and"}, {"−", "minus"}}) {
     for (std::size_t at = n.find(from); at != std::string::npos; at = n.find(from, at + to.size())) n.replace(at, from.size(), to);
@@ -55,7 +79,7 @@ std::string stored_name(std::string n) {   // a made name as a stored node's nam
 }  // namespace
 
 Json Operation::to_json() const {
-  return Json{{"sequence", sequence}, {"origin", origin}, {"name", name}, {"arguments", arguments}, {"arrays", arrays}, {"result", result}};
+  return Json{{"sequence", sequence}, {"origin", origin}, {"name", name}, {"arguments", arguments}, {"arrays", arrays}, {"result", result}, {"note", note}};
 }
 
 Session::Session(std::string origin, grid::GridMode grid_mode) : origin_(origin.empty() ? io::uuid7() : std::move(origin)), grid_mode_(std::move(grid_mode)) {
@@ -79,6 +103,7 @@ Operation Session::apply(Operation op) {
   sequence_ = op.sequence;
   const Undoable before = undoable();
   State next = state_;                                            // applied on a copy: a refusal leaves the state as it was
+  note_.clear();
   try {
     const bool undo_entry = dispatch(op, next);
     state_ = std::move(next);
@@ -87,6 +112,7 @@ Operation Session::apply(Operation op) {
       future_.clear();
     }
     op.result = "applied";
+    op.note = note_;
   } catch (const std::exception& e) {
     op.result = std::string("refused: ") + e.what();
   }
@@ -172,6 +198,72 @@ void Session::enter_made(State& s, const std::string& id, const std::shared_ptr<
   s.made.push_back(id);
   s.selections.push_back(id);
   values_[id] = std::move(value);
+}
+
+// ── navigation's pieces ──
+std::shared_ptr<const g::SurfaceGrid> Session::surface_of(const g::ProductGrid& j) const {
+  if (auto sf = std::dynamic_pointer_cast<const g::SurfaceGrid>(j.spacePtr())) return sf;
+  if (auto ch = std::dynamic_pointer_cast<const g::ChannelGrid>(j.spacePtr())) return ch->surfacePtr();
+  return nullptr;
+}
+std::shared_ptr<const SurfaceNavigation> Session::navigation(const std::shared_ptr<const g::SurfaceGrid>& surface) {
+  auto& held = navigations_[surface.get()];
+  if (!held.second) held = {surface, std::make_shared<const SurfaceNavigation>(surface->positions(), surface->faces())};
+  return held.second;
+}
+std::shared_ptr<const GraphNavigation> Session::graph_navigation(const std::shared_ptr<const g::GraphGrid>& graph) {
+  auto& held = graph_navigations_[graph.get()];
+  if (!held.second) held = {graph, std::make_shared<const GraphNavigation>(*graph)};
+  return held.second;
+}
+std::shared_ptr<const std::vector<double>> Session::field_values(const std::string& id, const std::string& on, std::size_t per_vertex, std::int64_t vertices, const State& s) {
+  if (const auto it = fields_.find(id); it != fields_.end() && it->second->size() == per_vertex * static_cast<std::size_t>(vertices)) return it->second;
+  std::shared_ptr<cl::Instance> obj;
+  if (const auto it = s.objects.find(id); it != s.objects.end()) obj = it->second;
+  if (!obj) obj = object(id);
+  const auto field = std::dynamic_pointer_cast<cl::Field>(obj);
+  if (!field) throw Refused("no field " + id + " in play or in the subjects open");
+  const std::string mid = field->row().value("manifold_id", std::string());
+  if (!on.empty() && manifold(mid, s)->name() != on) throw Refused("the field '" + field->name() + "' lies on '" + manifold(mid, s)->name() + "', not on '" + on + "'");
+  nxr::pipelines::face::ReadNodeRequest rq;
+  rq.dataset = field->holder()->dataset_instance()->folder().string();
+  rq.subject = field->holder()->name();
+  rq.name = field->name();
+  const auto r = nxr::pipelines::face::read_field(rq);
+  if (r.arrays.empty()) throw Refused("the field '" + field->name() + "' has no values");
+  const auto& a = r.arrays.front();
+  auto values = std::make_shared<std::vector<double>>();
+  if (a.dtype == "float64") { values->resize(a.bytes.size() / 8); std::memcpy(values->data(), a.bytes.data(), a.bytes.size()); }
+  else if (a.dtype == "float32") {
+    values->resize(a.bytes.size() / 4);
+    for (std::size_t i = 0; i < values->size(); ++i) { float f; std::memcpy(&f, a.bytes.data() + 4 * i, 4); (*values)[i] = f; }
+  } else throw Refused("the field '" + field->name() + "' holds " + a.dtype + " values, not real numbers");
+  if (values->size() != per_vertex * static_cast<std::size_t>(vertices))
+    throw Refused("the field '" + field->name() + "' has " + std::to_string(values->size()) + " values; " + std::to_string(per_vertex) + " a vertex of " + std::to_string(vertices) + " are needed (a time-resolved field is not followed yet)");
+  fields_[id] = values;
+  return values;
+}
+Forward Session::forward(const Address& a, const SurfaceNavigation& nav, const State& s) {
+  switch (preset_named(a.preset)) {
+    case Preset::geodesic: return {};
+    case Preset::anatomical: return anatomical_forward(nav);
+    case Preset::screen:
+      if (!s.camera) return [](std::int64_t) -> std::optional<Eigen::Vector3d> { return std::nullopt; };   // no camera set: undefined everywhere
+      return screen_forward(nav, *s.camera, a.preset_threshold);
+    case Preset::field: return field_forward(nav, field_values(a.preset_field, "", 3, nav.vertices(), s), a.preset_threshold);
+  }
+  return {};
+}
+void Session::reanchor(Address& a, std::int64_t vertex, const State& s) {
+  if (vertex == a.vertex) return;
+  const auto sf = surface_of(*joint(a.manifold, s));
+  if (sf) {
+    const auto nav = navigation(sf);
+    const Carried c = carry(*nav, a.vertex, vertex, a.heading, forward(a, *nav, s), a.preset + (a.preset == "screen" && !s.camera ? " (no camera set)" : ""));
+    a.heading = c.heading;
+    note_ = c.note;
+  }
+  a.vertex = vertex;
 }
 
 bool Session::dispatch(const Operation& op, State& s) {
@@ -300,7 +392,27 @@ bool Session::dispatch(const Operation& op, State& s) {
     const auto line = std::dynamic_pointer_cast<const g::LineGrid>(j->timePtr());
     const auto tc = whole_of(a, "time_cell");
     const std::int64_t sample = tc ? (*tc << tl) : prev ? prev->sample : line ? std::llround(s.clock.time / line->spacing()) : 0;
-    s.address = Address{mid, manifold(mid, s)->holder()->id(), sl, cell, vertex, tl, time.cellOf(tl, std::clamp<std::int64_t>(sample, 0, time.elements() - 1)), sample};
+    Address next{mid, manifold(mid, s)->holder()->id(), sl, cell, prev ? prev->vertex : vertex, tl, time.cellOf(tl, std::clamp<std::int64_t>(sample, 0, time.elements() - 1)), sample};
+    const auto sf = surface_of(*j);
+    if (prev && prev->manifold == mid) {   // the same manifold: the preset kept, the heading carried to the new anchor
+      next.heading = prev->heading;
+      next.preset = prev->preset;
+      next.preset_field = prev->preset_field;
+      next.preset_threshold = prev->preset_threshold;
+      reanchor(next, vertex, s);
+    } else {                                // another manifold: the preset kept (a field's is the old surface's: back to screen), the heading read from it
+      next.vertex = vertex;
+      next.preset = prev && prev->preset != "field" ? prev->preset : "screen";
+      next.preset_threshold = next.preset == "screen" ? kScreenEdgeOn : 0.0;
+      if (prev && prev->preset == "field") note_ = "the field preset's field is on the previous manifold: the preset is screen";
+      if (sf) {
+        const auto nav = navigation(sf);
+        const Carried c = heading_at(*nav, vertex, forward(next, *nav, s), next.preset + (next.preset == "screen" && !s.camera ? " (no camera set)" : ""));
+        next.heading = c.heading;
+        if (!c.note.empty()) note_ = note_.empty() ? c.note : note_ + "; " + c.note;
+      }
+    }
+    s.address = next;
     return false;
   }
   if (n == "address_coarser" || n == "address_finer" || n == "address_move" || n == "address_level") {
@@ -332,13 +444,133 @@ bool Session::dispatch(const Operation& op, State& s) {
     if (!to || std::find(nb.begin(), nb.end(), *to) == nb.end())
       throw Refused(part + " cell " + (to ? std::to_string(*to) : std::string("(none)")) + " is not a neighbour of " + std::to_string(cell) + " at level " + std::to_string(level));
     cell = *to;
-    if (sp) {   // the anchor becomes the tile's centre vertex
+    if (sp) {   // the anchor becomes the tile's centre vertex, the heading carried there
       const auto surface = std::dynamic_pointer_cast<const g::TreeGrid>(j->spacePtr());
       const auto channels = std::dynamic_pointer_cast<const g::ChannelGrid>(j->spacePtr());
-      ad.vertex = surface ? surface->centre(level, cell) : channels ? channels->surface().centre(level, cell) : 0;
+      reanchor(ad, surface ? surface->centre(level, cell) : channels ? channels->surface().centre(level, cell) : 0, s);
     } else {
       ad.sample = cell << level;
     }
+    return false;
+  }
+
+  // ── navigation: the heading at the anchor and its preset, turning and stepping (nxr/session/navigation.h); not undoable, like the address ──
+  if (n == "set_camera") {
+    Camera c{vector_of(a, "right").normalized(), vector_of(a, "up").normalized(), vector_of(a, "view").normalized()};
+    s.camera = c;
+    return false;
+  }
+  if (n == "set_navigation_preset" || n == "set_heading" || n == "turn_left" || n == "turn_right" || n == "step_forward" || n == "step_backward") {
+    if (!s.address) throw Refused("no address yet");
+    Address& ad = *s.address;
+    const auto j = joint(ad.manifold, s);
+    const auto sf = surface_of(*j);
+    const auto graph = std::dynamic_pointer_cast<const g::GraphGrid>(j->spacePtr());
+    const bool point = j->space().kind() == g::FactorGrid::Kind::point;
+    const std::string label = ad.preset + (ad.preset == "screen" && !s.camera ? " (no camera set)" : "");
+    if (n == "set_heading") {
+      const auto angle = number_of(a, "angle");
+      if (!angle) throw Refused("`angle` (radians, in the anchor's tangent basis) is required");
+      ad.heading = wrapped(*angle);
+      return false;
+    }
+    if (n == "set_navigation_preset") {
+      if (!sf) throw Refused("the navigation presets apply to surfaces; '" + j->name() + "' has none (on a line: step forward or backward; on a graph manifold: a chosen neighbour or a field's steepest edge)");
+      Preset p;
+      try { p = preset_named(text_of(a, "preset")); } catch (const std::invalid_argument& e) { throw Refused(e.what()); }
+      const auto nav = navigation(sf);
+      Address next = ad;
+      next.preset = name_of(p);
+      next.preset_field.clear();
+      const auto threshold = number_of(a, "threshold");
+      if (threshold && !(*threshold >= 0)) throw Refused("a threshold is 0 or more");
+      if (p == Preset::field) {
+        next.preset_field = text_of(a, "field");
+        const auto values = field_values(next.preset_field, sf->name(), 3, nav->vertices(), s);
+        double largest = 0;
+        for (std::size_t v = 0; v + 2 < values->size(); v += 3) largest = std::max(largest, std::sqrt((*values)[v] * (*values)[v] + (*values)[v + 1] * (*values)[v + 1] + (*values)[v + 2] * (*values)[v + 2]));
+        next.preset_threshold = threshold.value_or(kFieldVanishes * largest);
+      } else {
+        next.preset_threshold = threshold.value_or(p == Preset::screen ? kScreenEdgeOn : 0.0);
+      }
+      const Carried c = heading_at(*nav, ad.vertex, forward(next, *nav, s), next.preset + (p == Preset::screen && !s.camera ? " (no camera set)" : ""), ad.heading);
+      next.heading = c.heading;
+      note_ = c.note;
+      ad = next;
+      return false;
+    }
+    const bool turn = n == "turn_left" || n == "turn_right";
+    const int sense = n == "turn_left" || n == "step_forward" ? 1 : -1;
+    const std::string part = a.contains("part") ? text_of(a, "part") : point ? "time" : "space";
+    if (part == "time" || point) {   // a line: forward or backward along it, at the time level
+      if (part != "time") throw Refused("'" + j->name() + "' has one point in space: its moves are along time");
+      if (turn) throw Refused("a line has no turns: step forward or backward");
+      const std::int64_t to = ad.time_cell + sense;
+      if (to < 0 || to >= j->time().cells(ad.time_level)) throw Refused("the time line ends here (cell " + std::to_string(ad.time_cell) + " of " + std::to_string(j->time().cells(ad.time_level)) + ")");
+      ad.time_cell = to;
+      ad.sample = to << ad.time_level;
+      return false;
+    }
+    if (part != "space") throw Refused("the part is space or time, not '" + part + "'");
+    if (graph) {   // a graph manifold: a chosen neighbour, or the steepest edge of a field
+      if (turn) throw Refused("a graph manifold has no turns: step to a chosen neighbour (`neighbour`) or along a field's steepest edge (`field`)");
+      const auto gnav = graph_navigation(graph);
+      const bool finest = ad.space_level == graph->vertexLevel();
+      std::vector<std::int64_t> candidates;
+      for (const auto c : graph->neighbours(ad.space_level, ad.space_cell)) candidates.push_back(c);
+      std::int64_t to = -1;
+      if (const auto k = whole_of(a, "neighbour")) {
+        if (*k < 0 || *k >= static_cast<std::int64_t>(candidates.size())) throw Refused("neighbour " + std::to_string(*k) + " is not one of the " + std::to_string(candidates.size()) + " (ascending)");
+        to = candidates[static_cast<std::size_t>(*k)];
+      } else if (a.contains("field")) {
+        const auto values = field_values(text_of(a, "field"), graph->name(), 1, graph->elements(), s);
+        if (finest) {
+          const auto w = gnav->steepest(ad.vertex, *values, sense);
+          to = w < 0 ? -1 : graph->cellOf(ad.space_level, w);
+        } else {   // between grid cells: the field at their centres, per length between them
+          const std::int64_t c0 = graph->centre(ad.space_level, ad.space_cell);
+          double rise = 0;
+          for (const auto c : candidates) {
+            const auto v = graph->centre(ad.space_level, c);
+            const double length = (Eigen::Map<const Eigen::Vector3d>(graph->positions().data() + 3 * v) - Eigen::Map<const Eigen::Vector3d>(graph->positions().data() + 3 * c0)).norm();
+            const double r = length > 0 ? sense * ((*values)[static_cast<std::size_t>(v)] - (*values)[static_cast<std::size_t>(c0)]) / length : 0;
+            if (r > rise) { rise = r; to = c; }
+          }
+        }
+        if (to < 0) throw Refused(std::string("no edge ") + (sense > 0 ? "rises" : "falls") + " from here: a " + (sense > 0 ? "maximum" : "minimum") + " of the field");
+      } else {
+        throw Refused("on a graph manifold a step names `neighbour` (its index among the neighbours, ascending) or `field` (its steepest edge)");
+      }
+      ad.space_cell = to;
+      ad.vertex = graph->centre(ad.space_level, to);
+      return false;
+    }
+    if (!sf) throw Refused("navigation on '" + j->name() + "' (a lattice) is by address_move");
+    const auto nav = navigation(sf);
+    const Forward fw = forward(ad, *nav, s);
+    const bool finest = ad.space_level == sf->vertexLevel();
+    if (turn) {
+      const auto angles = finest ? nav->ring_angles(ad.vertex) : neighbour_angles(*nav, *sf, ad.space_level, ad.space_cell, ad.vertex);
+      if (angles.empty()) throw Refused("no neighbour to turn towards");
+      ad.heading = next_direction(angles, ad.heading, sense);
+      return false;
+    }
+    if (finest) {
+      const std::int64_t w = nav->along(ad.vertex, ad.heading + (sense < 0 ? M_PI : 0.0));
+      if (w < 0) throw Refused("no neighbour " + std::string(sense > 0 ? "ahead" : "behind") + " of vertex " + std::to_string(ad.vertex) + " (a boundary)");
+      const Carried c = carry(*nav, ad.vertex, w, ad.heading, fw, label);
+      ad.heading = c.heading;
+      ad.vertex = w;
+      ad.space_cell = sf->cellOf(ad.space_level, w);
+      note_ = c.note;
+      return false;
+    }
+    const auto step = step_at_level(*nav, *sf, ad.space_level, ad.space_cell, ad.vertex, ad.heading, sense, fw, label);
+    if (!step) throw Refused("no grid cell " + std::string(sense > 0 ? "ahead" : "behind") + " at level " + std::to_string(ad.space_level) + " (a boundary)");
+    ad.space_cell = step->cell;
+    ad.vertex = step->vertex;
+    ad.heading = step->heading;
+    note_ = step->note;
     return false;
   }
 
@@ -432,7 +664,8 @@ Json Session::state_json() const {
   if (s.address) {
     const Address& a = *s.address;
     address = Json{{"manifold", a.manifold}, {"subject", a.subject}, {"space_level", a.space_level}, {"space_cell", a.space_cell}, {"vertex", a.vertex},
-                   {"time_level", a.time_level}, {"time_cell", a.time_cell}, {"sample", a.sample}};
+                   {"time_level", a.time_level}, {"time_cell", a.time_cell}, {"sample", a.sample},
+                   {"heading", a.heading}, {"preset", a.preset}, {"preset_field", a.preset_field.empty() ? Json() : Json(a.preset_field)}, {"preset_threshold", a.preset_threshold}};
   }
   auto span = [](const std::optional<std::pair<double, double>>& p) { return p ? Json::array({p->first, p->second}) : Json(); };
   return Json{{"origin", origin_},
@@ -443,9 +676,40 @@ Json Session::state_json() const {
               {"selections", s.selections},
               {"active_selection", s.active_selection ? Json(*s.active_selection) : Json()},
               {"address", address},
+              {"camera", s.camera ? Json{{"right", {s.camera->right[0], s.camera->right[1], s.camera->right[2]}}, {"up", {s.camera->up[0], s.camera->up[1], s.camera->up[2]}},
+                                         {"view", {s.camera->view[0], s.camera->view[1], s.camera->view[2]}}}
+                                  : Json()},
               {"clock", Json{{"time", s.clock.time}, {"playing", s.clock.playing}, {"rate", s.clock.rate}, {"loop", s.clock.loop}, {"span", span(s.clock.span)}, {"clip_span", span(s.clock.clip_span)}}},
               {"undo", static_cast<std::int64_t>(past_.size())},
               {"redo", static_cast<std::int64_t>(future_.size())}};
+}
+
+Json Session::trace_geodesic(double length) {
+  if (!state_.address) throw std::invalid_argument("no address yet");
+  const Address& a = *state_.address;
+  const auto sf = surface_of(*joint(a.manifold, state_));
+  if (!sf) throw std::invalid_argument("a geodesic is traced on a surface");
+  const auto nav = navigation(sf);
+  const auto arrays = geometry::surfaceArrays(nav->positions().data(), static_cast<int>(nav->vertices()), nav->faces().data(), static_cast<int>(nav->faces().size() / 3),
+                                              geometry::intrinsicOptions(false));
+  return path_json(geometry::query::traceGeodesic(arrays, static_cast<int>(a.vertex), nav->direction(a.vertex, a.heading), length));
+}
+Json Session::trace_field(int steps, int sense) {
+  if (!state_.address) throw std::invalid_argument("no address yet");
+  const Address& a = *state_.address;
+  if (a.preset != "field") throw std::invalid_argument("the preset is " + a.preset + ": a field is followed under the field preset");
+  const auto sf = surface_of(*joint(a.manifold, state_));
+  const auto nav = navigation(sf);
+  const FieldTrace t = follow_field(*nav, a.vertex, *field_values(a.preset_field, "", 3, nav->vertices(), state_), a.preset_threshold, steps, sense);
+  return Json{{"vertices", t.vertices}, {"stopped", t.stopped}};
+}
+Json Session::shortest_path(std::int64_t to) {
+  if (!state_.address) throw std::invalid_argument("no address yet");
+  const Address& a = *state_.address;
+  const auto graph = std::dynamic_pointer_cast<const g::GraphGrid>(joint(a.manifold, state_)->spacePtr());
+  if (!graph) throw std::invalid_argument("a shortest path is a graph manifold's straight line (on a surface: trace_geodesic)");
+  if (to < 0 || to >= graph->elements()) throw std::invalid_argument("vertex " + std::to_string(to) + " is not one of the " + std::to_string(graph->elements()));
+  return Json{{"vertices", graph_navigation(graph)->shortest_path(a.vertex, to)}};
 }
 
 }  // namespace nxr::session

@@ -80,6 +80,12 @@ std::string make_dataset(const fs::path& root, const Mesh& mesh) {
   { task::AddProductRequest r; r.dataset = ds; r.subject = "S1"; r.name = "channels x clock"; r.factors = {"channels", "clock"}; r.created_by = by; task::add_product(r); }
   { task::AddProductRequest r; r.dataset = ds; r.subject = "S1"; r.name = "helmet x clock"; r.factors = {"helmet", "clock"}; r.created_by = by; task::add_product(r); }
   { task::AddProductRequest r; r.dataset = ds; r.subject = "S1"; r.name = "one sensor x clock"; r.factors = {"one sensor", "clock"}; r.created_by = by; task::add_product(r); }
+  {   // a vector field on the surface: the rotation about z (vanishes at the poles), for the field preset
+    std::vector<double> spin(mesh.p.size());
+    for (std::size_t v = 0; v < mesh.p.size() / 3; ++v) { spin[3 * v] = -mesh.p[3 * v + 1]; spin[3 * v + 1] = mesh.p[3 * v]; spin[3 * v + 2] = 0; }
+    task::AddFieldRequest r; r.dataset = ds; r.subject = "S1"; r.name = "spin"; r.manifold = "helmet"; r.value_type = "vector3"; r.created_by = by;
+    r.values = memory("s.npy", "float64", {V, 3}, spin); task::add_field(r);
+  }
   return ds;
 }
 }  // namespace
@@ -246,6 +252,72 @@ int main() {
     for (std::int64_t v = 0; v < V; ++v) map[v] = v;
     ss.grid(s->manifold("channels x clock")->id(), Through{helmet_m, map});
     CHECK(applied(ss.run("set_address", {{"manifold", s->manifold("channels x clock")->id()}, {"space_level", 2}, {"time_level", 3}, {"vertex", 0}})));
+
+    // NAVIGATION: the heading at the anchor and its preset, turning and stepping at the vertex level and at a grid level, the presets' fallbacks noted
+    {
+      const auto hc = s->manifold("helmet x clock");
+      auto nearest = [&](double x, double y, double z) {
+        std::int64_t best = 0; double d = 1e300;
+        for (std::int64_t v = 0; v < V; ++v) { const double e = std::pow(mesh.p[3 * v] - x, 2) + std::pow(mesh.p[3 * v + 1] - y, 2) + std::pow(mesh.p[3 * v + 2] - z, 2); if (e < d) { d = e; best = v; } }
+        return best;
+      };
+      auto p = [&](std::int64_t v, int c) { return mesh.p[3 * v + c]; };
+      const int finest = sphere->vertexLevel();
+      const std::int64_t side = nearest(0, 0.1, 0), pole = nearest(0, 0, 0.1);
+      const auto undo = ss.undo_depth();
+      const auto first = ss.run("set_address", {{"manifold", hc->id()}, {"vertex", side}, {"space_level", finest}, {"time_level", 3}});
+      CHECK(applied(first) && at().preset == "screen" && first.note.find("no camera set") != std::string::npos);   // the starting preset, with no camera yet
+      CHECK(refusal(ss.run("set_camera", {{"right", {1, 0, 0}}, {"up", {0, 0, 0}}, {"view", {0, -1, 0}}}), "nonzero"));
+      CHECK(applied(ss.run("set_camera", {{"right", {-1, 0, 0}}, {"up", {0, 0, 1}}, {"view", {0, -1, 0}}})) && ss.state().camera);   // looking at the +y side, z up
+      const auto screen = ss.run("set_navigation_preset", {{"preset", "screen"}});
+      CHECK(applied(screen) && screen.note.empty() && at().preset_threshold == nxr::session::kScreenEdgeOn);
+      const nxr::session::SurfaceNavigation nav(mesh.p, mesh.f);
+      CHECK(nav.direction(side, at().heading).z() > 0.95);                                   // up the screen
+      const auto stepped = ss.run("step_forward");
+      CHECK(applied(stepped) && stepped.note.empty() && p(at().vertex, 2) > p(side, 2) && at().space_cell == sphere->cellOf(finest, at().vertex));
+      const std::int64_t ahead = at().vertex;
+      CHECK(applied(ss.run("step_backward")) && p(at().vertex, 2) < p(ahead, 2));
+      const double h = at().heading;
+      CHECK(applied(ss.run("turn_left")) && at().heading != h);
+      const double left = at().heading;   // now on an edge's direction: left then right comes back to it
+      CHECK(applied(ss.run("turn_left")) && applied(ss.run("turn_right")) && std::abs(at().heading - left) < 1e-12);
+      CHECK(applied(ss.run("set_heading", {{"angle", 0.25}})) && at().heading == 0.25 && refusal(ss.run("set_heading", {}), "`angle`"));
+      // anatomical: anterior (+x); walking forward reaches the frontal pole, where it is undefined: the heading carried by the geodesic rule, and said
+      CHECK(applied(ss.run("set_navigation_preset", {{"preset", "anatomical"}})) && nav.direction(side, at().heading).x() > 0.95);
+      std::string said;
+      for (int k = 0; k < 12 && said.empty(); ++k) { const auto op = ss.run("step_forward"); CHECK(applied(op)); said = op.note; }
+      CHECK(said.find("anatomical preset is undefined at vertex") != std::string::npos);
+      // the field preset: the stored rotation about z; the heading along it; following it goes round the axis and closes; at the pole it vanishes
+      CHECK(refusal(ss.run("set_navigation_preset", {{"preset", "field"}}), "`field`"));
+      CHECK(refusal(ss.run("set_navigation_preset", {{"preset", "sideways"}}), "screen, anatomical, geodesic or field"));
+      CHECK(applied(ss.run("set_address", {{"manifold", hc->id()}, {"vertex", nearest(0.1, 0, 0.01)}})));
+      const std::string spin = s->field("spin")->id();
+      CHECK(applied(ss.run("set_navigation_preset", {{"preset", "field"}, {"field", spin}})) && at().preset_field == spin && at().preset_threshold > 0);
+      CHECK(nav.direction(at().vertex, at().heading).y() > 0.9);                                 // along the rotation at +x: +y
+      for (int k = 0; k < 4; ++k) CHECK(applied(ss.run("step_forward")) && std::abs(p(at().vertex, 2)) < 0.03);
+      const Json round = ss.trace_field(500);
+      CHECK(round["stopped"].get<std::string>().rfind("returned to vertex", 0) == 0 && round["vertices"].size() > 8);
+      const auto at_pole = ss.run("set_address", {{"manifold", hc->id()}, {"vertex", pole}});
+      CHECK(applied(at_pole) && at_pole.note.find("field preset is undefined at vertex " + std::to_string(pole)) != std::string::npos);
+      CHECK(ss.trace_field(10)["stopped"].get<std::string>().rfind("the field vanishes", 0) == 0);
+      // geodesic: a traced geodesic from the anchor; a step at a grid level
+      CHECK(applied(ss.run("set_navigation_preset", {{"preset", "geodesic"}})) && applied(ss.run("set_address", {{"manifold", hc->id()}, {"vertex", side}})));
+      const Json path = ss.trace_geodesic(0.05);
+      CHECK(path["positions"].size() > 2 && std::abs(path["length"].get<double>() - 0.05) < 1e-9 && !path["hit_boundary"].get<bool>());
+      CHECK(applied(ss.run("address_level", {{"part", "space"}, {"level", 3}})));
+      const auto before = at().space_cell;
+      const auto nb3 = nxr::select::neighbours(sphere->level(3), before);
+      CHECK(applied(ss.run("step_forward")) && at().space_cell != before && std::find(nb3.begin(), nb3.end(), at().space_cell) != nb3.end() && at().vertex == sphere->centre(3, at().space_cell));
+      CHECK(applied(ss.run("turn_left")) && applied(ss.run("step_backward")));
+      CHECK(ss.undo_depth() == undo);                                                             // navigation is not undoable
+      // a line: forward and backward along time, no turns, no presets
+      CHECK(applied(ss.run("set_address", {{"manifold", s->manifold("clock")->id()}, {"space_level", 0}, {"time_level", 3}, {"vertex", 0}, {"time_cell", 0}})));
+      const auto cell0 = at().time_cell;
+      CHECK(applied(ss.run("step_forward")) && at().time_cell == cell0 + 1 && at().sample == (cell0 + 1) << 3);
+      CHECK(applied(ss.run("step_backward")) && at().time_cell == cell0 && refusal(ss.run("step_backward"), "the time line ends"));
+      CHECK(refusal(ss.run("turn_left"), "no turns") && refusal(ss.run("set_navigation_preset", {{"preset", "geodesic"}}), "apply to surfaces"));
+      CHECK(refused([&] { ss.trace_geodesic(0.01); }, "on a surface") && refused([&] { ss.trace_field(3); }, "field preset"));
+    }
 
     // the state and the operations as the schema defines them ($defs.session_state, $defs.session_operation)
     std::ifstream f(NXR_TYPES_SCHEMA_FILE);

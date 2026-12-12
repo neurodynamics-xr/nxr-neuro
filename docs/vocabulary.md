@@ -27,6 +27,8 @@ vertex lists, which are also the boundary map; the discrete derivatives are its 
 | **coordinates** | Each vertex's position. **Stored per vertex** where irregular (a surface's positions, the eigenvalues). **Origin and spacing** where regular: vertex i is at origin + i x spacing. A level's resolution is its spacing: 2 Hz on a linear frequency level, 1/8 octave on a logarithmic one. |
 | **coordinate system** | What coordinates are measured in: its axes, linear or logarithmic, and its unit (metres, seconds, hertz). |
 | **tangent frame** | The two tangent directions at each vertex of a surface. |
+| **heading** | A tangent direction at a vertex of a surface: one angle in the vertex's tangent frame (counter-clockwise about the outward normal). The session's address holds one at its anchor vertex. |
+| **navigation preset** | How a heading is measured and carried from vertex to vertex: a frame and a connection, with the vertices where it is undefined. **screen** (the camera's up projected on each tangent plane; undefined edge-on), **anatomical** (the anterior axis projected; undefined where its projection is short), **geodesic** (the surface's parallel transport; defined everywhere), **field** (a vector field's direction; undefined where it vanishes). Where a preset is undefined, the heading is carried by the geodesic rule and the move says so. |
 
 ## The four classes
 
