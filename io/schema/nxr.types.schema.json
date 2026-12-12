@@ -742,7 +742,14 @@
             "set_span",
             "set_clip_span",
             "undo",
-            "redo"
+            "redo",
+            "set_navigation_preset",
+            "set_heading",
+            "set_camera",
+            "turn_left",
+            "turn_right",
+            "step_forward",
+            "step_backward"
           ]
         },
         "arguments": {
@@ -759,6 +766,10 @@
         "result": {
           "type": "string",
           "description": "\"applied\", or \"refused: \" and why (a refused operation changes nothing)"
+        },
+        "note": {
+          "type": "string",
+          "description": "what an applied operation says beside its result (a navigation preset undefined where the move went, and the rule used instead); else empty"
         }
       },
       "required": [
@@ -767,7 +778,8 @@
         "name",
         "arguments",
         "arrays",
-        "result"
+        "result",
+        "note"
       ],
       "additionalProperties": false
     },
@@ -920,6 +932,35 @@
                 "sample": {
                   "type": "integer",
                   "description": "the anchor: the sample the cell holds"
+                },
+                "heading": {
+                  "type": "number",
+                  "description": "a tangent direction at the anchor vertex: its angle (radians) in the vertex's tangent basis, e1 towards e2"
+                },
+                "preset": {
+                  "type": "string",
+                  "enum": [
+                    "screen",
+                    "anatomical",
+                    "geodesic",
+                    "field"
+                  ],
+                  "description": "the navigation preset that carries the heading (screen: the starting one)"
+                },
+                "preset_field": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "string",
+                      "description": "the field preset's field, by id"
+                    }
+                  ]
+                },
+                "preset_threshold": {
+                  "type": "number",
+                  "description": "where the preset is undefined: the screen's projected up, or the field's magnitude, below it"
                 }
               },
               "required": [
@@ -930,7 +971,51 @@
                 "vertex",
                 "time_level",
                 "time_cell",
-                "sample"
+                "sample",
+                "heading",
+                "preset",
+                "preset_field",
+                "preset_threshold"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "camera": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "description": "the copy's view, which the screen preset reads (unit vectors, world coordinates)",
+              "properties": {
+                "right": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "description": "the screen's right [x, y, z]"
+                },
+                "up": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "description": "the screen's up [x, y, z]"
+                },
+                "view": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "description": "the viewing direction [x, y, z]"
+                }
+              },
+              "required": [
+                "right",
+                "up",
+                "view"
               ],
               "additionalProperties": false
             }
@@ -1013,6 +1098,7 @@
         "selections",
         "active_selection",
         "address",
+        "camera",
         "clock",
         "undo",
         "redo"

@@ -18,9 +18,15 @@
 // THE OPERATIONS ($defs.session_operation): open_subject, close_subject, make_selection, combine_selections (union, intersection, difference: nxr-neuro's
 // selection algebra), select, store (written through `add selection` WITH its id, then adopted by its subject: the id never changes), set_address,
 // address_coarser, address_finer, address_move (to a neighbour), address_level, set_grid_mode, store_grid_tree, seek, set_rate, play, pause, set_loop, set_span,
-// set_clip_span, undo, redo. THE GRID'S MODE (nxr/grid/grid.h, GridMode: dyadic ratio 2, the starting one; dyadic ratio 4; uniform with a grid cell size) is
+// set_clip_span, undo, redo; NAVIGATION (nxr/session/navigation.h): set_navigation_preset, set_heading, set_camera, turn_left, turn_right, step_forward,
+// step_backward. THE GRID'S MODE (nxr/grid/grid.h, GridMode: dyadic ratio 2, the starting one; dyadic ratio 4; uniform with a grid cell size) is
 // part of the state and switched by `set_grid_mode` at any time: the address keeps its anchors and moves to the nearest level of the new mode;
 // selections never depend on it. A result computed per cell records the mode (state `grid_mode`).
+// THE HEADING AND ITS PRESET are part of the address: a tangent direction at the anchor vertex (an angle in its tangent basis) and the preset that carries
+// it (screen, the starting one; anatomical; geodesic; field, with the field it follows). A move that changes the anchor carries the heading by the preset;
+// where the preset is undefined at the new anchor the heading is carried by the geodesic rule and the operation's NOTE says so. THE CAMERA (right, up,
+// view), which the screen preset reads, is the copy's own view, set by `set_camera`. Tracing is a query, not an operation: trace_geodesic (shot from the
+// anchor along the heading), trace_field (following the field preset's field), shortest_path (on a graph manifold).
 // Every operation is applied whole or REFUSED with its reason (the state unchanged; the refusal logged). Undo and redo restore whole past states of the
 // objects in play, the made objects, the selections and the active selection; the address, the grid's mode, the clock and storing are not undoable,
 // and a stored object stays stored whatever is undone.
@@ -39,6 +45,7 @@
 #include "nxr/io/json_text.h"
 #include "nxr/selection/selection.h"
 #include "nxr/session/grid_of.h"
+#include "nxr/session/navigation.h"
 
 namespace nxr::io::task { class Handle; }
 
@@ -54,6 +61,7 @@ struct Operation {
   Json arguments = Json::object();    // ids as text, numbers, names; never an array of values
   std::vector<std::string> arrays;    // the made objects whose arrays it needs
   std::string result;                 // "applied" or "refused: <why>" (empty while proposed)
+  std::string note;                   // what an applied operation says beside its result (a navigation preset undefined where the move went); else empty
   bool applied() const { return result == "applied"; }
   Json to_json() const;
 };
@@ -65,6 +73,10 @@ struct Address {
   std::int64_t space_cell = 0, vertex = 0;
   int time_level = 0;
   std::int64_t time_cell = 0, sample = 0;
+  double heading = 0;                 // a tangent direction at the anchor vertex: its angle (radians) in the vertex's tangent basis, e1 towards e2
+  std::string preset = "screen";      // the navigation preset that carries it: screen (the starting one), anatomical, geodesic, field
+  std::string preset_field;           // the field preset's field, by id (empty otherwise)
+  double preset_threshold = 0;        // where the preset is undefined: the screen's projected up below it, the field's magnitude below it (0: none)
 };
 
 struct Clock {
@@ -83,6 +95,7 @@ struct State {
   std::vector<std::string> made, selections;
   std::optional<std::string> active_selection;
   std::optional<Address> address;
+  std::optional<Camera> camera;       // the copy's view, which the screen preset reads
   Clock clock;
 };
 
@@ -121,6 +134,13 @@ class Session {
   /** what a result stored per grid cell of a manifold records: {grid_tree: the stored tree's id (stored now if it is not yet; null for a line, its own
    *  order), grid_mode}; through this copy's writer when it orders the operations */
   Json cell_record(const std::string& manifold_id);
+  /** THE GEODESIC shot from the anchor along the heading for `length` (the surface's unit; nxr::geometry::query::traceGeodesic): {positions [[x, y, z]],
+   *  vertices, weights (each point's place on the mesh), length, hit_boundary}; std::invalid_argument when the address is not on a surface */
+  Json trace_geodesic(double length);
+  /** THE FIELD FOLLOWED from the anchor (the field preset's field, sense -1 against it), at most `steps` steps: {vertices, stopped} */
+  Json trace_field(int steps, int sense = 1);
+  /** "straight" on a graph manifold: the shortest path from the anchor to vertex `to`: {vertices} */
+  Json shortest_path(std::int64_t to);
 
   /** every applied or refused operation, after it is logged; returns the call that unsubscribes */
   std::function<void()> subscribe(std::function<void(const Operation&)> callback);
@@ -139,6 +159,13 @@ class Session {
   std::shared_ptr<io::classes::Manifold> manifold(const std::string& id, const State& s) const;
   std::shared_ptr<const grid::ProductGrid> joint(const std::string& manifold_id, const State& s);
   void enter_made(State& s, const std::string& id, const std::shared_ptr<io::classes::Instance>& obj, selection::Selection value);
+  // navigation: the surface (or graph manifold) under an address's space, its navigation arrays (made once a surface), a preset's direction, a field's values
+  std::shared_ptr<const grid::SurfaceGrid> surface_of(const grid::ProductGrid& j) const;
+  std::shared_ptr<const SurfaceNavigation> navigation(const std::shared_ptr<const grid::SurfaceGrid>& surface);
+  std::shared_ptr<const GraphNavigation> graph_navigation(const std::shared_ptr<const grid::GraphGrid>& graph);
+  Forward forward(const Address& a, const SurfaceNavigation& nav, const State& s);
+  std::shared_ptr<const std::vector<double>> field_values(const std::string& id, const std::string& on, std::size_t per_vertex, std::int64_t vertices, const State& s);
+  void reanchor(Address& a, std::int64_t vertex, const State& s);   // the anchor moved to `vertex`: the heading carried by the preset
 
   std::string origin_;
   grid::GridMode grid_mode_;
@@ -152,6 +179,10 @@ class Session {
   std::vector<std::pair<int, std::function<void(const Operation&)>>> subscribers_;
   int next_token_ = 0;
   io::task::Handle* writer_ = nullptr;
+  std::string note_;   // the operation being applied's note
+  std::map<const void*, std::pair<std::shared_ptr<const void>, std::shared_ptr<const SurfaceNavigation>>> navigations_;
+  std::map<const void*, std::pair<std::shared_ptr<const void>, std::shared_ptr<const GraphNavigation>>> graph_navigations_;
+  std::map<std::string, std::shared_ptr<const std::vector<double>>> fields_;
 };
 
 }  // namespace nxr::session

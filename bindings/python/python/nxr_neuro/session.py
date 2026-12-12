@@ -9,6 +9,15 @@ proposed and applied (`apply(propose(name, arguments))`); it returns the operati
     s.set_grid_mode("dyadic", ratio=4)                          # the grid's mode, switched at any time (not undoable; the address moves to the nearest level)
     s.coarser("space"); s.move("time", s.state["address"]["time_cell"] + 1); s.seek(150.0)
     s.store(a["arguments"]["id"]); s.undo()
+
+NAVIGATION (session/include/nxr/session/navigation.h): the address holds a HEADING at its anchor vertex (an angle in the vertex's tangent basis) and the
+PRESET that carries it from vertex to vertex (screen, the starting one; anatomical; geodesic; field). A move whose preset is undefined where it lands is
+carried by the geodesic rule, and the operation's `note` says so.
+
+    s.set_camera(right=(1, 0, 0), up=(0, 0, 1), view=(0, 1, 0))  # the view the screen preset reads
+    s.turn_left(); s.step_forward(); s.coarser("space"); s.step_forward()   # a step at the address's level: a vertex, or a grid cell
+    s.set_navigation_preset("field", field=flow)                 # follow a vector field (a Field on the surface, [vertices x 3])
+    s.trace_field(200); s.trace_geodesic(0.05)                   # queries: the field's curve from the anchor; the geodesic shot along the heading
 """
 
 from __future__ import annotations
@@ -24,6 +33,10 @@ __all__ = ["Session"]
 
 def _id(x):
     return x if x is None or isinstance(x, str) else x.id
+
+
+def _step(part, neighbour, field) -> dict:
+    return {k: v for k, v in dict(part=part, neighbour=None if neighbour is None else int(neighbour), field=_id(field)).items() if v is not None}
 
 
 class Session:
@@ -68,6 +81,21 @@ class Session:
     def cell_record(self, manifold) -> dict:
         """what a result stored per grid unit of `manifold` records: {grid_tree: the stored tree's id (stored now if it is not yet), grid_mode}"""
         return json.loads(self._s.cell_record(_id(manifold)))
+
+    def trace_geodesic(self, length: float) -> dict:
+        """the geodesic shot from the anchor along the heading for `length` (the surface's unit): positions [n x 3], each point's vertices and weights
+        on the mesh, its length and whether it hit the boundary"""
+        out = json.loads(self._s.trace_geodesic(float(length)))
+        return {**out, **{k: np.asarray(out[k]) for k in ("positions", "vertices", "weights")}}
+
+    def trace_field(self, steps: int = 1000, sense: int = 1) -> dict:
+        """the field preset's field followed from the anchor (sense -1: against it): the vertices, and why it stopped"""
+        out = json.loads(self._s.trace_field(int(steps), int(sense)))
+        return {**out, "vertices": np.asarray(out["vertices"], np.int64)}
+
+    def shortest_path(self, to: int) -> np.ndarray:
+        """on a graph manifold, "straight": the shortest path from the anchor to vertex `to`"""
+        return np.asarray(json.loads(self._s.shortest_path(int(to)))["vertices"], np.int64)
 
     def subscribe(self, callback):
         return self._s.subscribe(lambda text: callback(json.loads(text)))
@@ -139,6 +167,30 @@ class Session:
 
     def set_clip_span(self, span=None) -> dict:
         return self.do("set_clip_span", span=None if span is None else [float(span[0]), float(span[1])])
+
+    def set_navigation_preset(self, preset: str, field=None, threshold: float | None = None) -> dict:
+        """screen, anatomical, geodesic or field (`field`: a vector field on the surface, or its id); the heading is read from it at the anchor"""
+        return self.do("set_navigation_preset", preset=preset, **({} if field is None else {"field": _id(field)}),
+                       **({} if threshold is None else {"threshold": float(threshold)}))
+
+    def set_heading(self, angle: float) -> dict:
+        return self.do("set_heading", angle=float(angle))
+
+    def set_camera(self, right, up, view) -> dict:
+        return self.do("set_camera", right=[float(x) for x in right], up=[float(x) for x in up], view=[float(x) for x in view])
+
+    def turn_left(self) -> dict:
+        return self.do("turn_left")
+
+    def turn_right(self) -> dict:
+        return self.do("turn_right")
+
+    def step_forward(self, part: str | None = None, neighbour: int | None = None, field=None) -> dict:
+        """one step at the address's level along the heading (a line: along time; a graph manifold: to `neighbour` or along `field`'s steepest edge)"""
+        return self.do("step_forward", **_step(part, neighbour, field))
+
+    def step_backward(self, part: str | None = None, neighbour: int | None = None, field=None) -> dict:
+        return self.do("step_backward", **_step(part, neighbour, field))
 
     def undo(self) -> dict:
         return self.do("undo")
