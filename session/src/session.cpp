@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <regex>
 #include <stdexcept>
 
 #include "nxr/io/errors.h"
@@ -12,6 +13,7 @@
 #include "nxr/io/uuid.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/surface_arrays.h"
+#include "nxr/expression/type_json.h"
 #include "nxr/pipelines/face.h"
 #include "nxr/selection/combine.h"
 
@@ -79,7 +81,7 @@ std::string stored_name(std::string n) {   // a made name as a stored node's nam
 }  // namespace
 
 Json Operation::to_json() const {
-  return Json{{"sequence", sequence}, {"origin", origin}, {"name", name}, {"arguments", arguments}, {"arrays", arrays}, {"result", result}, {"note", note}};
+  return Json{{"sequence", sequence}, {"origin", origin}, {"name", name}, {"arguments", arguments}, {"arrays", arrays}, {"result", result}, {"note", note}, {"gesture", gesture}};
 }
 
 Session::Session(std::string origin, grid::GridMode grid_mode) : origin_(origin.empty() ? io::uuid7() : std::move(origin)), grid_mode_(std::move(grid_mode)) {
@@ -91,7 +93,7 @@ Operation Session::propose(std::string name, Json arguments) const {
   op.origin = origin_;
   op.name = std::move(name);
   op.arguments = arguments.is_object() ? std::move(arguments) : Json::object();
-  if ((op.name == "make_selection" || op.name == "combine_selections") && !op.arguments.contains("id")) op.arguments["id"] = io::uuid7();
+  if ((op.name == "make_selection" || op.name == "combine_selections" || op.name == "add_display_layer" || op.name == "set_ramp") && !op.arguments.contains("id")) op.arguments["id"] = io::uuid7();
   if (op.name == "make_selection") op.arrays = {op.arguments["id"].is_string() ? op.arguments["id"].get<std::string>() : std::string()};
   return op;
 }
@@ -99,6 +101,18 @@ Operation Session::propose(std::string name, Json arguments) const {
 void Session::put_array(const std::string& id, std::vector<std::int64_t> values) { arrays_[id] = std::move(values); }
 
 Operation Session::apply(Operation op) {
+  if (op.name == "set_camera") {   // LOCAL to this copy: not numbered, not logged, not told to the subscribers (so never sent to another copy)
+    op.sequence = 0;
+    try {
+      if (op.origin != origin_) throw Refused("the camera is local to each copy: another copy's set_camera is never applied");
+      const Json& a = op.arguments;
+      camera_ = Camera{vector_of(a, "right").normalized(), vector_of(a, "up").normalized(), vector_of(a, "view").normalized()};
+      op.result = "applied";
+    } catch (const std::exception& e) {
+      op.result = std::string("refused: ") + e.what();
+    }
+    return op;
+  }
   op.sequence = op.sequence > 0 ? op.sequence : sequence_ + 1;   // an echoed operation keeps the number its sequencer gave it
   sequence_ = op.sequence;
   const Undoable before = undoable();
@@ -108,7 +122,8 @@ Operation Session::apply(Operation op) {
     const bool undo_entry = dispatch(op, next);
     state_ = std::move(next);
     if (undo_entry) {
-      past_.push_back(before);
+      if (op.gesture.empty() || op.gesture != gesture_) past_.push_back(before);   // one undo step per gesture: a gesture's later operations join its first's step
+      gesture_ = op.gesture;
       future_.clear();
     }
     op.result = "applied";
@@ -128,13 +143,18 @@ std::function<void()> Session::subscribe(std::function<void(const Operation&)> c
   return [this, token] { subscribers_.erase(std::remove_if(subscribers_.begin(), subscribers_.end(), [&](const auto& s) { return s.first == token; }), subscribers_.end()); };
 }
 
-Session::Undoable Session::undoable() const { return Undoable{state_.objects, state_.order, state_.made, state_.selections, state_.active_selection}; }
+Session::Undoable Session::undoable() const {
+  return Undoable{state_.objects, state_.order, state_.made, state_.selections, state_.active_selection, state_.display_layers, state_.active_display_layer, state_.ramps};
+}
 void Session::restore(const Undoable& u, State& s) const {
   s.objects = u.objects;
   s.order = u.order;
   s.made = u.made;
   s.selections = u.selections;
   s.active_selection = u.active_selection;
+  s.display_layers = u.display_layers;
+  s.active_display_layer = u.active_display_layer;
+  s.ramps = u.ramps;
 }
 
 std::shared_ptr<cl::Instance> Session::object(const std::string& id) const {
@@ -248,8 +268,8 @@ Forward Session::forward(const Address& a, const SurfaceNavigation& nav, const S
     case Preset::geodesic: return {};
     case Preset::anatomical: return anatomical_forward(nav);
     case Preset::screen:
-      if (!s.camera) return [](std::int64_t) -> std::optional<Eigen::Vector3d> { return std::nullopt; };   // no camera set: undefined everywhere
-      return screen_forward(nav, *s.camera, a.preset_threshold);
+      if (!camera_) return [](std::int64_t) -> std::optional<Eigen::Vector3d> { return std::nullopt; };   // no camera set: undefined everywhere
+      return screen_forward(nav, *camera_, a.preset_threshold);
     case Preset::field: return field_forward(nav, field_values(a.preset_field, "", 3, nav.vertices(), s), a.preset_threshold);
   }
   return {};
@@ -259,7 +279,7 @@ void Session::reanchor(Address& a, std::int64_t vertex, const State& s) {
   const auto sf = surface_of(*joint(a.manifold, s));
   if (sf) {
     const auto nav = navigation(sf);
-    const Carried c = carry(*nav, a.vertex, vertex, a.heading, forward(a, *nav, s), a.preset + (a.preset == "screen" && !s.camera ? " (no camera set)" : ""));
+    const Carried c = carry(*nav, a.vertex, vertex, a.heading, forward(a, *nav, s), a.preset + (a.preset == "screen" && !camera_ ? " (no camera set)" : ""));
     a.heading = c.heading;
     note_ = c.note;
   }
@@ -407,7 +427,7 @@ bool Session::dispatch(const Operation& op, State& s) {
       if (prev && prev->preset == "field") note_ = "the field preset's field is on the previous manifold: the preset is screen";
       if (sf) {
         const auto nav = navigation(sf);
-        const Carried c = heading_at(*nav, vertex, forward(next, *nav, s), next.preset + (next.preset == "screen" && !s.camera ? " (no camera set)" : ""));
+        const Carried c = heading_at(*nav, vertex, forward(next, *nav, s), next.preset + (next.preset == "screen" && !camera_ ? " (no camera set)" : ""));
         next.heading = c.heading;
         if (!c.note.empty()) note_ = note_.empty() ? c.note : note_ + "; " + c.note;
       }
@@ -455,11 +475,6 @@ bool Session::dispatch(const Operation& op, State& s) {
   }
 
   // ── navigation: the heading at the anchor and its preset, turning and stepping (nxr/session/navigation.h); not undoable, like the address ──
-  if (n == "set_camera") {
-    Camera c{vector_of(a, "right").normalized(), vector_of(a, "up").normalized(), vector_of(a, "view").normalized()};
-    s.camera = c;
-    return false;
-  }
   if (n == "set_navigation_preset" || n == "set_heading" || n == "turn_left" || n == "turn_right" || n == "step_forward" || n == "step_backward") {
     if (!s.address) throw Refused("no address yet");
     Address& ad = *s.address;
@@ -467,7 +482,7 @@ bool Session::dispatch(const Operation& op, State& s) {
     const auto sf = surface_of(*j);
     const auto graph = std::dynamic_pointer_cast<const g::GraphGrid>(j->spacePtr());
     const bool point = j->space().kind() == g::FactorGrid::Kind::point;
-    const std::string label = ad.preset + (ad.preset == "screen" && !s.camera ? " (no camera set)" : "");
+    const std::string label = ad.preset + (ad.preset == "screen" && !camera_ ? " (no camera set)" : "");
     if (n == "set_heading") {
       const auto angle = number_of(a, "angle");
       if (!angle) throw Refused("`angle` (radians, in the anchor's tangent basis) is required");
@@ -493,7 +508,7 @@ bool Session::dispatch(const Operation& op, State& s) {
       } else {
         next.preset_threshold = threshold.value_or(p == Preset::screen ? kScreenEdgeOn : 0.0);
       }
-      const Carried c = heading_at(*nav, ad.vertex, forward(next, *nav, s), next.preset + (p == Preset::screen && !s.camera ? " (no camera set)" : ""), ad.heading);
+      const Carried c = heading_at(*nav, ad.vertex, forward(next, *nav, s), next.preset + (p == Preset::screen && !camera_ ? " (no camera set)" : ""), ad.heading);
       next.heading = c.heading;
       note_ = c.note;
       ad = next;
@@ -645,10 +660,294 @@ bool Session::dispatch(const Operation& op, State& s) {
     if (from.empty()) throw Refused(std::string("nothing to ") + n);
     to.push_back(undoable());
     restore(from.back(), s);
+    gesture_.clear();   // a gesture after an undo or a redo is a new step
     from.pop_back();
     return false;
   }
+  if (const auto undoable = display(op, s)) return *undoable;
   throw Refused("no operation '" + n + "'");
+}
+
+// ── THE DISPLAY LAYERS AND THE RAMPS: the Studio's document (addLayer, removeLayer, patchLayer, setSlot, setLook, selectLayer) on the core's state ──
+namespace {
+
+const Json& defs() {   // the schema's definitions: the looks, the display layer and the ramp are checked against them (one definition, no second copy)
+  static const Json d = nxr::expression::type_schema()["$defs"];
+  return d;
+}
+const Json& resolved(const Json& n) { return n.contains("$ref") ? defs()[n["$ref"].get<std::string>().substr(std::string("#/$defs/").size())] : n; }
+
+/** why `v` does not fit the schema node (the forms the session's definitions use: $ref, type, const, enum, pattern, minimum, maximum, oneOf, properties
+ *  with additionalProperties false, items, minItems); empty: it fits */
+std::string misfit(const Json& v, const Json& node, const std::string& at) {
+  const Json& n = resolved(node);
+  if (n.contains("type")) {
+    const std::string t = n["type"];
+    const bool ok = t == "null" ? v.is_null() : t == "boolean" ? v.is_boolean() : t == "integer" ? v.is_number_integer() : t == "number" ? v.is_number()
+                    : t == "string" ? v.is_string() : t == "object" ? v.is_object() : t == "array" ? v.is_array() : false;
+    if (!ok) return "`" + at + "` is " + (t == "integer" ? "a whole number" : t == "object" ? "an object" : t == "array" ? "an array" : t == "null" ? "null" : "a " + t);
+  }
+  if (n.contains("const") && v != n["const"]) return "`" + at + "` is not " + n["const"].dump();
+  if (n.contains("enum") && std::find(n["enum"].begin(), n["enum"].end(), v) == n["enum"].end()) return "`" + at + "` is none of " + n["enum"].dump();
+  if (n.contains("pattern") && v.is_string() && !std::regex_match(v.get<std::string>(), std::regex(n["pattern"].get<std::string>())))
+    return "`" + at + "` is not of the form " + n["description"].get<std::string>();
+  if (n.contains("minimum") && v.is_number() && v.get<double>() < n["minimum"].get<double>()) return "`" + at + "` is below " + n["minimum"].dump();
+  if (n.contains("maximum") && v.is_number() && v.get<double>() > n["maximum"].get<double>()) return "`" + at + "` is above " + n["maximum"].dump();
+  if (n.contains("oneOf")) {
+    std::string last;
+    Json consts = Json::array();
+    for (const auto& o : n["oneOf"]) {
+      if ((last = misfit(v, o, at)).empty()) return "";
+      if (o.contains("const")) consts.push_back(o["const"]);
+    }
+    return consts.size() == n["oneOf"].size() ? "`" + at + "` is none of " + consts.dump() : last;
+  }
+  if (n.contains("properties") && v.is_object()) {
+    for (auto it = v.begin(); it != v.end(); ++it) {
+      if (!n["properties"].contains(it.key())) return "`" + at + "." + it.key() + "` is not one of its keys";
+      if (auto m = misfit(it.value(), n["properties"][it.key()], at + "." + it.key()); !m.empty()) return m;
+    }
+    for (const auto& r : n.value("required", Json::array()))
+      if (!v.contains(r.get<std::string>())) return "`" + at + "." + r.get<std::string>() + "` is required";
+  }
+  if (n.contains("items") && v.is_array()) {
+    if (n.contains("minItems") && v.size() < n["minItems"].get<std::size_t>()) return "`" + at + "` has fewer than " + n["minItems"].dump() + " items";
+    for (std::size_t i = 0; i < v.size(); ++i)
+      if (auto m = misfit(v[i], n["items"], at + "[" + std::to_string(i) + "]"); !m.empty()) return m;
+  }
+  return "";
+}
+void check(const Json& v, const char* def, const std::string& at) {
+  if (auto m = misfit(v, defs()[def], at); !m.empty()) throw Refused(m);
+}
+/** a look's keys over `base` (the defaults, or the look as it was): an object-valued key merged key by key, as the Studio's setLook spreads */
+Json merged(Json base, const Json& patch, const Json& node) {
+  const Json& n = resolved(node);
+  for (auto it = patch.begin(); it != patch.end(); ++it) {
+    const Json* p = n.contains("properties") && n["properties"].contains(it.key()) ? &n["properties"][it.key()] : nullptr;
+    if (p && resolved(*p).contains("properties") && it.value().is_object() && base.contains(it.key()) && base[it.key()].is_object())
+      base[it.key()] = merged(base[it.key()], it.value(), *p);
+    else base[it.key()] = it.value();
+  }
+  return base;
+}
+Json defaults(const char* def) {
+  Json d = Json::object();
+  for (auto it = defs()[def]["properties"].begin(); it != defs()[def]["properties"].end(); ++it)
+    if (it.value().contains("default")) d[it.key()] = it.value()["default"];
+  return d;
+}
+std::string look_def(const std::string& kind) { return kind == "field" ? "look" : kind + "_look"; }
+
+/** the forms of a field's value type (the Studio's FORMS): each with whether it draws in the scalar slot (else the vector slot); and the default slots */
+struct Form { const char* id; bool scalar; };
+std::vector<Form> forms_of(const std::string& value_type) {
+  const std::vector<Form> div_curl{{"div", true}, {"curl", true}, {"div_tan", true}, {"div_3d", true}, {"div_curv", true}, {"div_2H", true}, {"curl_tan", true}, {"curl_3d", true}, {"curl_curv", true}};
+  std::vector<Form> f;
+  if (value_type == "real" || value_type == "integer") f = {{"f", true}};
+  else if (value_type == "complex" || value_type == "vector3") {
+    f = {{"abs", true}};
+    f.insert(f.end(), div_curl.begin(), div_curl.end());
+    f.insert(f.end(), {{"v", false}, {"Jv", false}});
+  } else if (value_type == "quaternion") {
+    f = {{"speed", true}, {"absq", true}, {"nx", true}, {"w", true}};
+    f.insert(f.end(), div_curl.begin(), div_curl.end());
+    f.insert(f.end(), {{"xt", false}, {"x", false}});
+  }
+  return f;
+}
+Json default_slots(const std::string& value_type) {
+  if (value_type == "real" || value_type == "integer") return Json{{"scalar", "f"}, {"vector", nullptr}};
+  if (value_type == "complex" || value_type == "vector3") return Json{{"scalar", "abs"}, {"vector", "v"}};
+  if (value_type == "quaternion") return Json{{"scalar", "speed"}, {"vector", "xt"}};
+  return Json{{"scalar", nullptr}, {"vector", nullptr}};
+}
+const Form* form_named(const std::vector<Form>& forms, const std::string& id) {
+  for (const auto& f : forms) if (id == f.id) return &f;
+  return nullptr;
+}
+
+}  // namespace
+
+Json DisplayLayer::to_json() const {
+  return Json{{"id", id}, {"shows", shows}, {"name", name}, {"visible", visible}, {"opacity", opacity}, {"mask", mask ? Json(*mask) : Json()},
+              {"slots", slots}, {"looks", looks}, {"params", params}};
+}
+
+std::optional<bool> Session::display(const Operation& op, State& s) {
+  static const std::vector<std::string> names{"add_display_layer", "remove_display_layer", "update_display_layer", "set_visible", "move_display_layer", "set_look",
+                                              "set_slot", "set_active_display_layer", "set_ramp", "remove_ramp"};
+  const std::string& n = op.name;
+  if (std::find(names.begin(), names.end(), n) == names.end()) return std::nullopt;
+  const Json& a = op.arguments;
+  auto at = [&](const std::string& id) {
+    const auto it = std::find_if(s.display_layers.begin(), s.display_layers.end(), [&](const DisplayLayer& l) { return l.id == id; });
+    if (it == s.display_layers.end()) throw Refused("no display layer " + id);
+    return it;
+  };
+  auto of_class = [&](const Json& id, const char* table, const std::string& what) {
+    if (!id.is_string()) throw Refused(what + " (an id) is required");
+    const auto o = object(id.get<std::string>());
+    if (!o || cl::schema::table_of(o->class_of()) != std::string(table)) throw Refused(id.get<std::string>() + " is no " + table + " in play or in the subjects open");
+    return o;
+  };
+  auto value_type = [&](const DisplayLayer& l) { return l.shows["kind"] == "field" ? object(l.shows["object"].get<std::string>())->row().value("value_type", std::string()) : std::string(); };
+  // what a display layer shows, checked and written out whole: the object of its kind, or the manifold (grid, surface), or nothing (address, heading)
+  auto shows_of = [&](const Json& given) {
+    if (!given.is_object()) throw Refused("`shows` (an object: kind, object, manifold, level) is required");
+    const Json w{{"kind", given.value("kind", Json())}, {"object", given.value("object", Json())}, {"manifold", given.value("manifold", Json())}, {"level", given.value("level", Json())}};
+    for (auto it = given.begin(); it != given.end(); ++it) if (!w.contains(it.key())) throw Refused("`shows." + it.key() + "` is not one of its keys");
+    if (auto m = misfit(w, defs()["display_layer"]["properties"]["shows"], "shows"); !m.empty()) throw Refused(m);
+    const std::string kind = w["kind"];
+    const bool takes_object = kind == "field" || kind == "selection" || kind == "labelling", takes_manifold = kind == "grid" || kind == "surface";
+    if (!takes_object && !w["object"].is_null()) throw Refused("a " + kind + " display layer shows no object");
+    if (!takes_manifold && !w["manifold"].is_null()) throw Refused("a " + kind + " display layer takes no manifold");
+    if (kind != "grid" && !w["level"].is_null()) throw Refused("only a grid display layer takes a level");
+    if (takes_object) of_class(w["object"], kind == "field" ? "field" : "selection", "`shows.object`");
+    if (takes_manifold) {
+      if (!w["manifold"].is_string()) throw Refused("`shows.manifold` (an id) is required");
+      manifold(w["manifold"].get<std::string>(), s);
+    }
+    return w;
+  };
+  auto set_look = [&](DisplayLayer& l, const std::string& form, const Json& keys) {
+    const std::string kind = l.shows["kind"], def = look_def(kind);
+    if (!keys.is_object()) throw Refused("a look is an object of its keys");
+    if (kind == "field") {
+      if (!form_named(forms_of(value_type(l)), form)) throw Refused("'" + form + "' is no form of a " + value_type(l) + " field");
+    } else if (!form.empty()) throw Refused("a " + kind + " display layer has one look (no form)");
+    const Json look = merged(l.looks.contains(form) ? l.looks[form] : defaults(def.c_str()), keys, defs()[def]);
+    check(look, def.c_str(), "look");
+    l.looks[form] = look;
+  };
+  auto set_slot = [&](DisplayLayer& l, const std::string& slot, const Json& form) {
+    if (l.shows["kind"] != "field") throw Refused("only a field display layer has slots");
+    if (slot != "scalar" && slot != "vector") throw Refused("the slot is scalar or vector, not '" + slot + "'");
+    if (!form.is_null()) {
+      if (!form.is_string()) throw Refused("a slot's form is a form's id or null");
+      const auto forms = forms_of(value_type(l));
+      const Form* f = form_named(forms, form.get<std::string>());
+      if (!f) throw Refused("'" + form.get<std::string>() + "' is no form of a " + value_type(l) + " field");
+      if (f->scalar != (slot == "scalar")) throw Refused("'" + form.get<std::string>() + "' draws in the " + (f->scalar ? "scalar" : "vector") + " slot");
+    }
+    l.slots[slot] = form;
+  };
+  auto opacity_of = [&](const Json& v) {
+    if (!v.is_number() || v.get<double>() < 0 || v.get<double>() > 1) throw Refused("`opacity` is a number from 0 to 1");
+    return v.get<double>();
+  };
+  auto mask_of = [&](const Json& v) -> std::optional<std::string> {
+    if (v.is_null()) return std::nullopt;
+    of_class(v, "selection", "`mask`");
+    return v.get<std::string>();
+  };
+
+  if (n == "add_display_layer") {
+    DisplayLayer l;
+    l.id = text_of(a, "id");
+    for (const auto& x : s.display_layers) if (x.id == l.id) throw Refused("id " + l.id + " is a display layer already");
+    l.shows = shows_of(a.value("shows", Json()));
+    const std::string kind = l.shows["kind"];
+    l.name = a.contains("name") && a["name"].is_string() ? a["name"].get<std::string>()
+             : l.shows["object"].is_string() ? object(l.shows["object"].get<std::string>())->name() : kind;
+    if (a.contains("visible")) { if (!a["visible"].is_boolean()) throw Refused("`visible` is true or false"); l.visible = a["visible"]; }
+    if (a.contains("opacity")) l.opacity = opacity_of(a["opacity"]);
+    if (a.contains("mask")) l.mask = mask_of(a["mask"]);
+    if (kind == "field") l.slots = default_slots(value_type(l));
+    if (a.contains("slots") && !a["slots"].is_null()) {
+      if (!a["slots"].is_object()) throw Refused("`slots` is {scalar, vector}");
+      for (auto it = a["slots"].begin(); it != a["slots"].end(); ++it) set_slot(l, it.key(), it.value());
+    }
+    if (kind != "field") set_look(l, "", Json::object());   // every other kind starts with its one look at the defaults
+    if (a.contains("looks") && !a["looks"].is_null()) {
+      if (!a["looks"].is_object()) throw Refused("`looks` is an object: form id (\"\" for a kind with one look) -> its keys");
+      for (auto it = a["looks"].begin(); it != a["looks"].end(); ++it) set_look(l, it.key(), it.value());
+    }
+    if (a.contains("params") && !a["params"].is_null()) { if (!a["params"].is_object()) throw Refused("`params` is an object"); l.params = a["params"]; }
+    const auto index = whole_of(a, "index").value_or(static_cast<std::int64_t>(s.display_layers.size()));
+    if (index < 0 || index > static_cast<std::int64_t>(s.display_layers.size())) throw Refused("index " + std::to_string(index) + " is outside 0.." + std::to_string(s.display_layers.size()));
+    s.display_layers.insert(s.display_layers.begin() + index, l);
+    s.active_display_layer = l.id;   // a new display layer becomes the active one (the Studio's addLayer)
+    return true;
+  }
+  if (n == "remove_display_layer") {
+    const auto it = at(text_of(a, "id"));
+    const std::string id = it->id;
+    s.display_layers.erase(it);
+    if (s.active_display_layer == id) s.active_display_layer = s.display_layers.empty() ? std::nullopt : std::optional<std::string>(s.display_layers.front().id);
+    return true;
+  }
+  if (n == "update_display_layer") {
+    auto it = at(text_of(a, "id"));
+    bool any = false;
+    for (auto k = a.begin(); k != a.end(); ++k) {
+      if (k.key() == "id") continue;
+      any = true;
+      if (k.key() == "name") { if (!k.value().is_string()) throw Refused("`name` is text"); it->name = k.value(); }
+      else if (k.key() == "opacity") it->opacity = opacity_of(k.value());
+      else if (k.key() == "mask") it->mask = mask_of(k.value());
+      else if (k.key() == "shows") {
+        const Json w = shows_of(k.value());
+        if (w["kind"] != it->shows["kind"]) throw Refused("a display layer's kind does not change (" + it->shows["kind"].get<std::string>() + "): add another display layer");
+        const std::string was = value_type(*it);
+        it->shows = w;
+        if (value_type(*it) != was) {   // another field of another value type: the slots its type's defaults, the looks of forms it lacks dropped
+          it->slots = default_slots(value_type(*it));
+          const auto forms = forms_of(value_type(*it));
+          for (auto l = it->looks.begin(); l != it->looks.end();) l = form_named(forms, l.key()) ? std::next(l) : it->looks.erase(l);
+        }
+      } else throw Refused("`" + k.key() + "` is not changed by update_display_layer (name, opacity, mask, shows; set_visible, set_look, set_slot, move_display_layer)");
+    }
+    if (!any) throw Refused("nothing to change");
+    return true;
+  }
+  if (n == "set_visible") {
+    if (!a.contains("visible") || !a["visible"].is_boolean()) throw Refused("`visible` (true or false) is required");
+    at(text_of(a, "id"))->visible = a["visible"];
+    return true;
+  }
+  if (n == "move_display_layer") {
+    const auto it = at(text_of(a, "id"));
+    const auto index = whole_of(a, "index");
+    if (!index || *index < 0 || *index >= static_cast<std::int64_t>(s.display_layers.size()))
+      throw Refused("`index` is a place in 0.." + std::to_string(s.display_layers.size() - 1));
+    DisplayLayer l = *it;
+    s.display_layers.erase(it);
+    s.display_layers.insert(s.display_layers.begin() + *index, std::move(l));
+    return true;
+  }
+  if (n == "set_look") {
+    const std::string form = a.contains("form") && a["form"].is_string() ? a["form"].get<std::string>() : "";
+    set_look(*at(text_of(a, "id")), form, a.value("look", Json()));
+    return true;
+  }
+  if (n == "set_slot") {
+    set_slot(*at(text_of(a, "id")), text_of(a, "slot"), a.value("form", Json()));
+    return true;
+  }
+  if (n == "set_active_display_layer") {   // not undoable (the Studio's selectLayer dispatches without history); undo restores it with the rest
+    if (!a.contains("id") || a["id"].is_null()) { s.active_display_layer.reset(); return false; }
+    s.active_display_layer = at(text_of(a, "id"))->id;
+    return false;
+  }
+  if (n == "set_ramp") {   // adds a ramp, or replaces it (every copy draws the new stops)
+    Json r{{"id", text_of(a, "id")}, {"name", a.value("name", Json())}, {"stops", a.value("stops", Json())}, {"steps", a.value("steps", Json(0))}, {"reverse", a.value("reverse", Json(false))}};
+    for (auto k = a.begin(); k != a.end(); ++k) if (!r.contains(k.key())) throw Refused("`" + k.key() + "` is not one of a ramp's keys (id, name, stops, steps, reverse)");
+    check(r, "ramp", "ramp");
+    for (std::size_t i = 1; i < r["stops"].size(); ++i)
+      if (r["stops"][i]["at"].get<double>() < r["stops"][i - 1]["at"].get<double>()) throw Refused("the stops' `at` ascend");
+    s.ramps[r["id"].get<std::string>()] = r;
+    return true;
+  }
+  // remove_ramp: refused while a look draws it
+  const std::string id = text_of(a, "id");
+  if (!s.ramps.count(id)) throw Refused("no ramp " + id);
+  for (const auto& l : s.display_layers)
+    for (const auto& [form, look] : l.looks.items())
+      if (look.value("cmap", Json()) == id || (look.contains("lic") && look["lic"].value("cmap", Json()) == id))
+        throw Refused("the ramp is drawn by the display layer '" + l.name + "'");
+  s.ramps.erase(id);
+  return true;
 }
 
 Json Session::state_json() const {
@@ -667,6 +966,9 @@ Json Session::state_json() const {
                    {"time_level", a.time_level}, {"time_cell", a.time_cell}, {"sample", a.sample},
                    {"heading", a.heading}, {"preset", a.preset}, {"preset_field", a.preset_field.empty() ? Json() : Json(a.preset_field)}, {"preset_threshold", a.preset_threshold}};
   }
+  Json display_layers = Json::array(), ramps = Json::array();
+  for (const auto& l : s.display_layers) display_layers.push_back(l.to_json());
+  for (const auto& [id, r] : s.ramps) ramps.push_back(r);
   auto span = [](const std::optional<std::pair<double, double>>& p) { return p ? Json::array({p->first, p->second}) : Json(); };
   return Json{{"origin", origin_},
               {"grid_mode", Json{{"kind", grid_mode_.kind}, {"ratio", grid_mode_.ratio}, {"grid_cell_vertices", grid_mode_.grid_cell_vertices}, {"grid_cell_samples", grid_mode_.grid_cell_samples}}},
@@ -676,12 +978,12 @@ Json Session::state_json() const {
               {"selections", s.selections},
               {"active_selection", s.active_selection ? Json(*s.active_selection) : Json()},
               {"address", address},
-              {"camera", s.camera ? Json{{"right", {s.camera->right[0], s.camera->right[1], s.camera->right[2]}}, {"up", {s.camera->up[0], s.camera->up[1], s.camera->up[2]}},
-                                         {"view", {s.camera->view[0], s.camera->view[1], s.camera->view[2]}}}
-                                  : Json()},
               {"clock", Json{{"time", s.clock.time}, {"playing", s.clock.playing}, {"rate", s.clock.rate}, {"loop", s.clock.loop}, {"span", span(s.clock.span)}, {"clip_span", span(s.clock.clip_span)}}},
               {"undo", static_cast<std::int64_t>(past_.size())},
-              {"redo", static_cast<std::int64_t>(future_.size())}};
+              {"redo", static_cast<std::int64_t>(future_.size())},
+              {"display_layers", display_layers},
+              {"active_display_layer", s.active_display_layer ? Json(*s.active_display_layer) : Json()},
+              {"ramps", ramps}};
 }
 
 Json Session::trace_geodesic(double length) {

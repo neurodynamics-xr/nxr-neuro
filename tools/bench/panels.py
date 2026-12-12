@@ -421,7 +421,7 @@ class Bench:
                 rows += [dict(row="address: space", value=space), dict(row="address: time", value=time_), dict(row="address: joint code", value=g.code(s.cell())),
                          dict(row="heading", value=f"{a['heading'] * 180 / 3.141592653589793:.1f} degrees in vertex {a['vertex']}'s tangent basis; preset {a['preset']}"
                                                    + (f" (threshold {a['preset_threshold']:.3g})" if a["preset_threshold"] else "")),
-                         dict(row="camera", value=json.dumps(st["camera"]) if st["camera"] else "not set (the screen preset falls back to geodesic)"),
+                         dict(row="camera", value=json.dumps(s.camera) if s.camera else "not set (the screen preset falls back to geodesic)"),
                          dict(row="the last move's note", value=held["note"] or "—")]
             c = st["clock"]
             rows += [dict(row="clock", value=f"t = {c['time']:.3f} s, rate {c['rate']}, {'playing' if c['playing'] else 'paused'}, loop {c['loop']}, span {c['span']}"),
@@ -514,7 +514,7 @@ class Bench:
             self.save(session_manifold=on.value)
             if held["grid"] is not None:
                 s.set_address(m, vertex=0)
-                if s.state["camera"] is None:
+                if s.camera is None:
                     set_camera()
                 if held["surface"] is not None:
                     s.set_navigation_preset(preset.value)   # the heading read from the preset now the camera is set
@@ -598,6 +598,7 @@ class Bench:
             import numpy as np
             look, up = (np.asarray(x, float) for x in views[view.value])
             s.set_camera(right=np.cross(look, up), up=up, view=look)
+            refresh()   # the camera is local: no subscriber is told of it
         preset = w.Dropdown(options=["screen", "anatomical", "geodesic", "field"], description="preset", layout=w.Layout(width="220px"))
         follow = w.Dropdown(options=[("none", None)], description="field", layout=w.Layout(width="320px"))
 

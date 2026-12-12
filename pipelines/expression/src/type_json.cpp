@@ -689,6 +689,128 @@ Json type_schema() {
            {"grid_cell_samples", count("uniform: the grid cells' size in samples (0: not set)")}},
       Json::array({"kind", "ratio", "grid_cell_vertices", "grid_cell_samples"}));
   defs["grid_mode"]["default"] = Json{{"kind", "dyadic"}, {"ratio", 2}, {"grid_cell_vertices", 0}, {"grid_cell_samples", 0}};
+  // THE DISPLAY LAYERS AND THEIR LOOKS (nxr/session/session.h): ported from the Cortical Flow Studio's document (its Layer and Look); the looks of the grid, the
+  // address and the heading are the few keys the Studio has no look for. Every property has its default: a look set in part is merged over them.
+  auto value_or_null = [&](Json j, const std::string& description) { Json n = nullable(std::move(j)); n["description"] = description; n["default"] = nullptr; return n; };
+  auto with_default = [](Json j, Json d) { j["default"] = std::move(d); return j; };
+  auto bounded = [](const std::string& description, double lo, std::optional<double> hi, Json d) {
+    Json j{{"type", "number"}, {"description", description}, {"minimum", lo}, {"default", std::move(d)}};
+    if (hi) j["maximum"] = *hi;
+    return j;
+  };
+  auto choice = [&](const std::string& description, std::vector<std::pair<const char*, const char*>> values, const char* dflt) { return one_of(description, std::move(values), dflt); };
+  auto hex = [&](const std::string& description) { Json j = text(description + " (#rrggbb)"); j["pattern"] = "^#[0-9a-fA-F]{6}$"; return j; };
+  auto colour = [&](const std::string& description, const char* dflt) { return with_default(hex(description), dflt); };
+  auto open_look = [](const std::string& description, Json properties) { return Json{{"type", "object"}, {"description", description}, {"properties", std::move(properties)}, {"required", Json::array()}, {"additionalProperties", false}}; };
+  defs["field_form"] = Json{{"type", "string"}, {"description", "a form of a field: a read of it drawn in a display layer's slot (real: f; complex: |v|, the divergences and curls, v, Jv; "
+                                                                "quaternion: |x_t|, |q|, n.x, w, the divergences and curls, x_t, x)"},
+                            {"enum", Json::array({"f", "abs", "div", "curl", "div_tan", "div_3d", "div_curv", "div_2H", "curl_tan", "curl_3d", "curl_curv", "v", "Jv", "speed", "absq", "nx", "w", "xt", "x"})}};
+  defs["look"] = open_look(
+      "how ONE form of a field is drawn: a scalar form its colormap and range, a vector form its arrows or streaks",
+      Json{{"cmap", value_or_null(text("a colormap's name, or a shared ramp's id"), "the colormap (null: by sign: signed coolwarm, unsigned magma, arrows turbo)")},
+           {"range", with_default(open_look("the colour range", Json{{"mode", choice("how the range is set", {{"auto", "from the values"}, {"fixed", "lo and hi"}, {"symmetric", "plus and minus the largest magnitude"}}, "auto")},
+                                                                   {"lo", with_default(number("the low end (the form's unit)"), 0)}, {"hi", with_default(number("the high end (the form's unit)"), 1)}}),
+                                  Json{{"mode", "auto"}, {"lo", 0}, {"hi", 1}})},
+           {"mm", bounded("an arrow's length (mm)", 0, std::nullopt, 4)},
+           {"unit", with_default(flag("every arrow the same length"), false)},
+           {"solid", value_or_null(hex("a colour"), "one colour for every arrow (null: by amplitude or direction)")},
+           {"head_mm", value_or_null(Json{{"type", "number"}, {"minimum", 0}}, "a fixed arrow head's length (mm); only the shaft follows mm (null or 0: the glyph scales whole)")},
+           {"shaft_mm", value_or_null(Json{{"type", "number"}, {"minimum", 0}}, "the shaft's width (mm) with a fixed head (null: in proportion to the head)")},
+           {"anchor", choice("where an arrow sits on its vertex", {{"center", "its middle"}, {"tail", "its tail"}, {"surface", "never inside the cortex: the tail on the surface outward, the head inward"}}, "center")},
+           {"opacity", bounded("the colour's opacity over the cortex (0 to 1)", 0, 1.0, 1)},
+           {"stride", value_or_null(Json{{"type", "integer"}, {"minimum", 0}}, "arrows only at the centres of the tiles of the surface ladder's level l (null: every vertex)")},
+           {"by", choice("what a vector form's arrows are coloured by", {{"amplitude", "the vector's length through cmap"}, {"direction", "its direction: the wheel (complex), the sphere (quaternion)"}}, "amplitude")},
+           {"wheel", with_default(open_look("the wheel a tangent direction is coloured on", Json{{"turn", with_default(number("the hue offset (degrees): where angle 0 falls"), 0)}}), Json{{"turn", 0}})},
+           {"sphere", with_default(open_look("the sphere a 3-D direction is coloured on",
+                                             Json{{"convention", choice("the convention", {{"normal", "the normal map's RGB"}, {"azimuth-elevation", "hue by azimuth, brightness by elevation"},
+                                                                                            {"axial", "as azimuth-elevation with v and -v alike"}}, "normal")}}),
+                                   Json{{"convention", "normal"}})},
+           {"contours", with_default(open_look("isolines over the form",
+                                               Json{{"on", with_default(flag("drawn"), false)},
+                                                    {"by", choice("how they are placed", {{"count", "count lines over the range"}, {"step", "one line every step"}, {"halfMax", "one line at half the frame's maximum"}}, "count")},
+                                                    {"count", with_default(Json{{"type", "integer"}, {"minimum", 1}, {"description", "lines over the range"}}, 10)},
+                                                    {"step", bounded("the step (the form's unit)", 0, std::nullopt, 0.1)},
+                                                    {"ink", choice("the line's ink", {{"dark", "dark"}, {"light", "light"}}, "dark")},
+                                                    {"width", bounded("the line's width (px)", 0, std::nullopt, 1.5)},
+                                                    {"bands", with_default(flag("the fill banded"), false)}}),
+                                     Json{{"on", false}, {"by", "count"}, {"count", 10}, {"step", 0.1}, {"ink", "dark"}, {"width", 1.5}, {"bands", false}})},
+           {"gate", with_default(open_look("the value gate: [lo, hi] in the form's unit, the inside or the outside kept",
+                                           Json{{"on", with_default(flag("applied"), false)},
+                                                {"lo", with_default(number("the low bound"), 0.5)}, {"hi", with_default(number("the high bound"), 1)},
+                                                {"keep", choice("what is kept", {{"inside", "inside [lo, hi]"}, {"outside", "outside it"}}, "inside")},
+                                                {"rest", choice("the rest", {{"faint", "the surface's own colour"}, {"hidden", "not drawn"}, {"feather", "fading into the cortex from each bound"}}, "faint")},
+                                                {"feather", value_or_null(Json{{"type", "number"}, {"minimum", 0}}, "rest feather: the fade's width in the form's unit (null: 0.1 of the colour range)")}}),
+                                 Json{{"on", false}, {"lo", 0.5}, {"hi", 1}, {"keep", "inside"}, {"rest", "faint"}, {"feather", nullptr}})},
+           {"lic", with_default(open_look("a vector form drawn as streaks (line integral convolution)",
+                                          Json{{"style", choice("how the vectors are drawn", {{"arrows", "arrows"}, {"lic", "streaks"}}, "arrows")},
+                                               {"animate", with_default(flag("the streaks animated"), false)},
+                                               {"steps", with_default(Json{{"type", "integer"}, {"minimum", 1}, {"description", "the steps a streak walks each way"}}, 20)},
+                                               {"accumulate_ms", bounded("accumulated over this many ms of the recording (0: each frame its own)", 0, std::nullopt, 0)},
+                                               {"lowpass_hz", bounded("the field low-passed at this many Hz of the recording's time (0: as it is)", 0, std::nullopt, 0)},
+                                               {"tint", with_default(flag("tinted by the field's size"), true)},
+                                               {"fade", with_default(flag("faded where it is small"), true)},
+                                               {"by", value_or_null(Json{{"type", "string"}, {"enum", Json::array({"size", "curl", "div", "lift"})}}, "the scalar the streaks are coloured by (null: the size)")},
+                                               {"cmap", value_or_null(text("a colormap's name, or a shared ramp's id"), "the streaks' colormap (null: the form's own)")},
+                                               {"gain", bounded("the contrast: a gain on the reference", 0, std::nullopt, 1)},
+                                               {"reference", value_or_null(number("a fixed reference"), "a fixed reference (null: the running 95th percentile)")}}),
+                                Json{{"style", "arrows"}, {"animate", false}, {"steps", 20}, {"accumulate_ms", 0}, {"lowpass_hz", 0}, {"tint", true}, {"fade", true}, {"by", nullptr}, {"cmap", nullptr},
+                                     {"gain", 1}, {"reference", nullptr}})},
+           {"resolution", with_default(open_look("a scalar form's resolution",
+                                                 Json{{"mode", choice("where it is drawn", {{"follow", "as the active selection asks"}, {"vertices", "every vertex"}, {"bands", "a level set's bands"}, {"tiles", "the tiles of `level`"}}, "follow")},
+                                                      {"level", with_default(Json{{"type", "integer"}, {"minimum", 0}, {"description", "the tower's level"}}, 0)},
+                                                      {"reduce", choice("the reduction over a tile", {{"mean", "mean"}, {"max", "maximum"}, {"rms", "root mean square"}}, "mean")}}),
+                                       Json{{"mode", "follow"}, {"level", 0}, {"reduce", "mean"}})},
+           {"relief", with_default(flag("the tiles raised"), false)},
+           {"borders", with_default(flag("the tiles' borders drawn"), false)}});
+  defs["surface_look"] = open_look("how a manifold itself is drawn (the Background): its curvature",
+                                   Json{{"cmap", value_or_null(text("a colormap's name, or a shared ramp's id"), "the curvature's colormap (null: the host's)")},
+                                        {"tint", value_or_null(hex("a colour"), "one colour (null: the curvature)")}});
+  defs["selection_look"] = open_look("how a selection is drawn: its members as a region or dots",
+                                     Json{{"tint", colour("the region's colour", "#4c9be8")}, {"ink", colour("the outline's ink", "#000000")}, {"width", bounded("the outline's width (px)", 0, std::nullopt, 1)},
+                                          {"fill", bounded("the region's opacity (0 to 1)", 0, 1.0, 0.5)}, {"dots", bounded("a member point's size (px; 0: a region, no dots)", 0, std::nullopt, 0)}});
+  defs["labelling_look"] = open_look("how a labelling is drawn: one colour a label",
+                                     Json{{"scheme", value_or_null(text("a scheme's id"), "the scheme (null: the labelling's own colours)")}, {"opacity", bounded("its opacity (0 to 1)", 0, 1.0, 1)}});
+  defs["grid_look"] = open_look("how the grid's cells are drawn at the display layer's level",
+                                Json{{"ink", colour("the borders' ink", "#000000")}, {"width", bounded("the borders' width (px)", 0, std::nullopt, 1)},
+                                     {"neighbours", with_default(flag("the addressed cell's neighbours shown"), true)}, {"fill", bounded("the addressed cell's fill opacity (0 to 1)", 0, 1.0, 0.3)}});
+  defs["address_look"] = open_look("how the address is drawn: the addressed cell and its anchor vertex",
+                                   Json{{"ink", colour("its ink", "#ff3b30")}, {"size", bounded("the anchor's size (px)", 0, std::nullopt, 8)}});
+  defs["heading_look"] = open_look("how the heading is drawn: the dial at the anchor, and what is traced from it",
+                                   Json{{"ink", colour("its ink", "#ff3b30")}, {"length", bounded("the dial's length (mm)", 0, std::nullopt, 10)},
+                                        {"trace", choice("what is traced from the anchor", {{"none", "nothing"}, {"geodesic", "the geodesic along the heading"}, {"field", "the field preset's field line"}}, "none")}});
+  defs["display_layer"] = object(
+      "a display layer: what the Stage draws (`shows`, by id) and how (its looks), shared by every copy",
+      Json{{"id", text("its id (a UUIDv7 made by the proposing copy)")},
+           {"shows", object("what it draws",
+                            Json{{"kind", choice("what kind of thing", {{"field", "a field's forms: colour (scalar slot), arrows or streaks (vector slot)"}, {"selection", "a selection's members"},
+                                                                        {"labelling", "a labelling, one colour a label"}, {"grid", "a manifold's grid cells at a level, the addressed one and its neighbours"},
+                                                                        {"address", "the session's address"}, {"heading", "the session's heading"}, {"surface", "a manifold itself (the Background)"}}, "field")},
+                                 {"object", nullable(text("the field, selection or labelling drawn, by id"))},
+                                 {"manifold", nullable(text("grid, surface: the manifold, by id"))},
+                                 {"level", nullable(Json{{"type", "integer"}, {"minimum", 0}, {"description", "grid: the space level drawn"}})}},
+                            Json::array({"kind", "object", "manifold", "level"}))},
+           {"name", text("its label in the stack")},
+           {"visible", flag("drawn")},
+           {"opacity", Json{{"type", "number"}, {"minimum", 0}, {"maximum", 1}, {"description", "its opacity in the stack (0 to 1)"}}},
+           {"mask", nullable(text("a selection truncating it, by id"))},
+           {"slots", object("which form of a field is drawn in each slot (null: none)", Json{{"scalar", nullable(ref("field_form"))}, {"vector", nullable(ref("field_form"))}}, Json::array({"scalar", "vector"}))},
+           {"looks", Json{{"type", "object"}, {"description", "field: one look a form, by form id ($defs.look); every other kind: its one look under \"\" ($defs.<kind>_look)"}}},
+           {"params", Json{{"type", "object"}, {"description", "what made it, as parameters (a tool's centre, radius): free-form"}}}},
+      Json::array({"id", "shows", "name", "visible", "opacity", "mask", "slots", "looks", "params"}));
+  defs["ramp"] = object("a user's colour ramp, shared by every copy: stops piecewise linear in sRGB, banded when it has steps",
+                        Json{{"id", text("its id (a UUIDv7 made by the proposing copy); a look's cmap names it")}, {"name", text("its name")},
+                             {"stops", Json{{"type", "array"}, {"minItems", 2}, {"description", "the stops, `at` ascending from 0 to 1"},
+                                            {"items", object("a stop", Json{{"at", Json{{"type", "number"}, {"minimum", 0}, {"maximum", 1}, {"description", "where (0 to 1)"}}}, {"hex", hex("its colour")}},
+                                                             Json::array({"at", "hex"}))}}},
+                             {"steps", Json{{"type", "integer"}, {"minimum", 0}, {"default", 0}, {"description", "flat steps (0: continuous)"}}},
+                             {"reverse", flag("read from 1 to 0")}},
+                        Json::array({"id", "name", "stops", "steps", "reverse"}));
+  defs["camera"] = object("LOCAL to each copy, never part of the shared state: the copy's view, which its screen preset reads (unit vectors, world coordinates; "
+                          "set by set_camera, read by Session::camera)",
+                                      Json{{"right", Json{{"type", "array"}, {"items", Json{{"type", "number"}}}, {"description", "the screen's right [x, y, z]"}}},
+                                           {"up", Json{{"type", "array"}, {"items", Json{{"type", "number"}}}, {"description", "the screen's up [x, y, z]"}}},
+                                           {"view", Json{{"type", "array"}, {"items", Json{{"type", "number"}}}, {"description", "the viewing direction [x, y, z]"}}}},
+                                      Json::array({"right", "up", "view"}));
   defs["session_operation"] = object(
       "one change to a session's state: proposed by a copy, numbered and applied (or refused) by the copy that orders them, logged",
       Json{{"sequence", whole("its number in the session's order (0 while only proposed)")},
@@ -696,12 +818,16 @@ Json type_schema() {
            {"name", Json{{"type", "string"}, {"description", "the operation"},
                          {"enum", Json::array({"open_subject", "close_subject", "make_selection", "combine_selections", "select", "store", "set_address", "address_coarser",
                                                "address_finer", "address_move", "address_level", "set_grid_mode", "store_grid_tree", "seek", "set_rate", "play", "pause", "set_loop", "set_span", "set_clip_span",
-                                               "undo", "redo", "set_navigation_preset", "set_heading", "set_camera", "turn_left", "turn_right", "step_forward", "step_backward"})}}},
+                                               "undo", "redo", "set_navigation_preset", "set_heading", "set_camera", "turn_left", "turn_right", "step_forward", "step_backward",
+                                               "add_display_layer", "remove_display_layer", "update_display_layer", "set_visible", "move_display_layer", "set_look", "set_slot",
+                                               "set_active_display_layer", "set_ramp", "remove_ramp"})},
+                         {"$comment", "set_camera is LOCAL: applied only by the copy that proposed it, never numbered, logged or sent to another copy (the camera is not shared state)"}}},
            {"arguments", Json{{"type", "object"}, {"description", "its arguments by name: ids as text, numbers, names; never an array of values (arrays travel once, under their object's id)"}}},
            {"arrays", texts("the made objects whose arrays it needs (make_selection)")},
            {"result", text("\"applied\", or \"refused: \" and why (a refused operation changes nothing)")},
-           {"note", text("what an applied operation says beside its result (a navigation preset undefined where the move went, and the rule used instead); else empty")}},
-      Json::array({"sequence", "origin", "name", "arguments", "arrays", "result", "note"}));
+           {"note", text("what an applied operation says beside its result (a navigation preset undefined where the move went, and the rule used instead); else empty")},
+           {"gesture", text("the gesture it belongs to (one drag of a slider, one stroke): consecutive undoable operations with the same non-empty gesture are ONE undo step; empty: its own step")}},
+      Json::array({"sequence", "origin", "name", "arguments", "arrays", "result", "note", "gesture"}));
   defs["session_state"] = object(
       "a session's state: what every copy holds alike (execution, the device's buffers and the running time while playing, is not part of it)",
       Json{{"origin", text("this copy's identity (a UUIDv7)")},
@@ -727,11 +853,9 @@ Json type_schema() {
                                             {"preset_threshold", number("where the preset is undefined: the screen's projected up, or the field's magnitude, below it")}},
                                        Json::array({"manifold", "subject", "space_level", "space_cell", "vertex", "time_level", "time_cell", "sample", "heading", "preset", "preset_field",
                                                     "preset_threshold"})))},
-           {"camera", nullable(object("the copy's view, which the screen preset reads (unit vectors, world coordinates)",
-                                      Json{{"right", Json{{"type", "array"}, {"items", Json{{"type", "number"}}}, {"description", "the screen's right [x, y, z]"}}},
-                                           {"up", Json{{"type", "array"}, {"items", Json{{"type", "number"}}}, {"description", "the screen's up [x, y, z]"}}},
-                                           {"view", Json{{"type", "array"}, {"items", Json{{"type", "number"}}}, {"description", "the viewing direction [x, y, z]"}}}},
-                                      Json::array({"right", "up", "view"})))},
+           {"display_layers", Json{{"type", "array"}, {"items", ref("display_layer")}, {"description", "the display layers, bottom to top: what the Stage draws and how (shared by every copy)"}}},
+           {"active_display_layer", nullable(text("the active display layer's id (independent of the active selection)"))},
+           {"ramps", Json{{"type", "array"}, {"items", ref("ramp")}, {"description", "the user's colour ramps, shared by every copy: a look's `cmap` naming a ramp's id draws it"}}},
            {"clock", object("the clock",
                             Json{{"time", number("the time (s)")}, {"playing", flag("playing")}, {"rate", number("the rate (1: real time)")}, {"loop", flag("looping")},
                                  {"span", nullable(Json{{"type", "array"}, {"items", Json{{"type", "number"}}}, {"description", "the selected span [start, stop] (s)"}})},
@@ -739,7 +863,8 @@ Json type_schema() {
                             Json::array({"time", "playing", "rate", "loop", "span", "clip_span"}))},
            {"undo", whole("the states undo can restore")},
            {"redo", whole("the states redo can restore")}},
-      Json::array({"origin", "grid_mode", "subjects", "objects", "made", "selections", "active_selection", "address", "camera", "clock", "undo", "redo"}));
+      Json::array({"origin", "grid_mode", "subjects", "objects", "made", "selections", "active_selection", "address", "clock", "undo", "redo", "display_layers", "active_display_layer",
+                    "ramps"}));
   return Json{{"$schema", "https://json-schema.org/draft/2020-12/schema"},
               {"$id", "https://nxr.dev/schema/nxr.types.schema.json"},
               {"title", "nxr-neuro's type system"},

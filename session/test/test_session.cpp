@@ -268,7 +268,13 @@ int main() {
       const auto first = ss.run("set_address", {{"manifold", hc->id()}, {"vertex", side}, {"space_level", finest}, {"time_level", 3}});
       CHECK(applied(first) && at().preset == "screen" && first.note.find("no camera set") != std::string::npos);   // the starting preset, with no camera yet
       CHECK(refusal(ss.run("set_camera", {{"right", {1, 0, 0}}, {"up", {0, 0, 0}}, {"view", {0, -1, 0}}}), "nonzero"));
-      CHECK(applied(ss.run("set_camera", {{"right", {-1, 0, 0}}, {"up", {0, 0, 1}}, {"view", {0, -1, 0}}})) && ss.state().camera);   // looking at the +y side, z up
+      const auto logged = ss.log().size();
+      CHECK(applied(ss.run("set_camera", {{"right", {-1, 0, 0}}, {"up", {0, 0, 1}}, {"view", {0, -1, 0}}})) && ss.camera());   // looking at the +y side, z up
+      {   // THE CAMERA IS LOCAL: not numbered, not logged (never sent); another copy's set_camera is refused, this copy's camera kept
+        auto other = ss.propose("set_camera", {{"right", {1, 0, 0}}, {"up", {0, 1, 0}}, {"view", {0, 0, -1}}});
+        other.origin = "copy-2";
+        CHECK(refusal(ss.apply(other), "local to each copy") && ss.log().size() == logged && ss.camera()->up.z() == 1);
+      }
       const auto screen = ss.run("set_navigation_preset", {{"preset", "screen"}});
       CHECK(applied(screen) && screen.note.empty() && at().preset_threshold == nxr::session::kScreenEdgeOn);
       const nxr::session::SurfaceNavigation nav(mesh.p, mesh.f);
@@ -319,6 +325,73 @@ int main() {
       CHECK(refused([&] { ss.trace_geodesic(0.01); }, "on a surface") && refused([&] { ss.trace_field(3); }, "field preset"));
     }
 
+    // THE DISPLAY LAYERS: added, checked, looked, slotted, shown or hidden, updated, moved, removed; one undo step a gesture; the active display layer
+    // independent of the active selection; the shared ramps
+    {
+      const std::string spin = s->field("spin")->id(), helmet = helmet_m->id();
+      const auto f = ss.run("add_display_layer", {{"shows", {{"kind", "field"}, {"object", spin}}}});
+      CHECK(applied(f) && ss.state().display_layers.size() == 1 && ss.state().active_display_layer == f.arguments["id"].get<std::string>());
+      const std::string fid = f.arguments["id"];
+      auto layer = [&](const std::string& id) -> const DisplayLayer& { for (const auto& l : ss.state().display_layers) if (l.id == id) return l; throw std::runtime_error("no " + id); };
+      CHECK((layer(fid).slots == Json{{"scalar", "abs"}, {"vector", "v"}}) && layer(fid).name == "spin" && layer(fid).looks.empty());   // a vector field: |v| as colour, v as arrows
+      CHECK(refusal(ss.run("add_display_layer", {{"id", fid}, {"shows", {{"kind", "address"}}}}), "a display layer already"));
+      CHECK(refusal(ss.run("add_display_layer", {{"shows", {{"kind", "field"}, {"object", helmet}}}}), "is no field"));
+      CHECK(refusal(ss.run("add_display_layer", {{"shows", {{"kind", "address"}, {"object", spin}}}}), "shows no object"));
+      CHECK(refusal(ss.run("add_display_layer", {{"shows", {{"kind", "vortex"}}}}), "none of"));
+      const auto g = ss.run("add_display_layer", {{"shows", {{"kind", "grid"}, {"manifold", helmet}, {"level", 2}}}, {"index", 0}});
+      const std::string gid = g.arguments["id"];
+      CHECK(applied(g) && ss.state().display_layers.front().id == gid && layer(gid).looks[""]["neighbours"] == true && layer(gid).looks[""]["ink"] == "#000000");
+      // a look: its keys merged over the defaults, checked against the schema
+      CHECK(applied(ss.run("set_look", {{"id", fid}, {"form", "v"}, {"look", {{"mm", 6}, {"contours", {{"on", true}}}}}})));
+      const Json look = layer(fid).looks["v"];
+      CHECK(look["mm"] == 6 && look["contours"]["on"] == true && look["contours"]["count"] == 10 && look["by"] == "amplitude" && look["cmap"].is_null() && look["gate"]["rest"] == "faint");
+      CHECK(refusal(ss.run("set_look", {{"id", fid}, {"form", "v"}, {"look", {{"glow", 1}}}}), "not one of its keys"));
+      CHECK(refusal(ss.run("set_look", {{"id", fid}, {"form", "v"}, {"look", {{"opacity", 2}}}}), "above 1"));
+      CHECK(refusal(ss.run("set_look", {{"id", fid}, {"form", "v"}, {"look", {{"anchor", "side"}}}}), "none of"));
+      CHECK(refusal(ss.run("set_look", {{"id", fid}, {"form", "f"}, {"look", {{"mm", 1}}}}), "no form of a vector3"));
+      CHECK(refusal(ss.run("set_look", {{"id", gid}, {"look", {{"ink", "red"}}}}), "#rrggbb"));
+      CHECK(layer(fid).looks["v"] == look);
+      // slots
+      CHECK(applied(ss.run("set_slot", {{"id", fid}, {"slot", "scalar"}, {"form", "curl"}})) && layer(fid).slots["scalar"] == "curl");
+      CHECK(refusal(ss.run("set_slot", {{"id", fid}, {"slot", "scalar"}, {"form", "v"}}), "vector slot"));
+      CHECK(refusal(ss.run("set_slot", {{"id", gid}, {"slot", "scalar"}, {"form", "f"}}), "only a field"));
+      // shown or hidden, updated, moved
+      CHECK(applied(ss.run("set_visible", {{"id", gid}, {"visible", false}})) && !layer(gid).visible);
+      CHECK(applied(ss.run("update_display_layer", {{"id", fid}, {"name", "flow"}, {"opacity", 0.5}, {"mask", uid}})) && layer(fid).mask == uid && layer(fid).opacity == 0.5);
+      CHECK(refusal(ss.run("update_display_layer", {{"id", fid}, {"shows", {{"kind", "selection"}, {"object", uid}}}}), "kind does not change"));
+      CHECK(refusal(ss.run("update_display_layer", {{"id", fid}, {"visible", true}}), "not changed by"));
+      CHECK(applied(ss.run("move_display_layer", {{"id", fid}, {"index", 0}})) && ss.state().display_layers[0].id == fid);
+      CHECK(refusal(ss.run("move_display_layer", {{"id", fid}, {"index", 2}}), "a place in"));
+      // ONE UNDO STEP PER GESTURE: a drag's three set_look are one step; after an undo the same gesture id is a new step
+      const auto depth = ss.undo_depth();
+      for (int mm : {7, 8, 9}) {
+        auto op = ss.propose("set_look", {{"id", fid}, {"form", "v"}, {"look", {{"mm", mm}}}});
+        op.gesture = "drag-1";
+        CHECK(applied(ss.apply(op)));
+      }
+      CHECK(ss.undo_depth() == depth + 1 && layer(fid).looks["v"]["mm"] == 9 && ss.log().back().gesture == "drag-1");
+      CHECK(applied(ss.run("undo")) && layer(fid).looks["v"]["mm"] == 6);
+      CHECK(applied(ss.run("redo")) && layer(fid).looks["v"]["mm"] == 9);
+      // the active display layer and the active selection are independent; setting the active display layer is no undo step
+      const auto x = make(front, "front again");
+      CHECK(applied(x) && applied(ss.run("select", {{"id", x.arguments["id"]}})));
+      const auto d2 = ss.undo_depth();
+      CHECK(applied(ss.run("set_active_display_layer", {{"id", gid}})) && ss.state().active_display_layer == gid && ss.state().active_selection == x.arguments["id"].get<std::string>());
+      CHECK(ss.undo_depth() == d2 && applied(ss.run("select", {{"id", nullptr}})) && ss.state().active_display_layer == gid);
+      // SHARED RAMPS: a look names a ramp by id; a ramp drawn is not removed
+      const auto r = ss.run("set_ramp", {{"name", "mine"}, {"stops", Json::array({Json{{"at", 0}, {"hex", "#000000"}}, Json{{"at", 1}, {"hex", "#ffffff"}}})}});
+      const std::string rid = r.arguments["id"];
+      CHECK(applied(r) && ss.state().ramps.at(rid)["steps"] == 0);
+      CHECK(applied(ss.run("set_look", {{"id", fid}, {"form", "abs"}, {"look", {{"cmap", rid}}}})));
+      CHECK(refusal(ss.run("remove_ramp", {{"id", rid}}), "drawn by the display layer 'flow'"));
+      CHECK(refusal(ss.run("set_ramp", {{"name", "bad"}, {"stops", Json::array({Json{{"at", 1}, {"hex", "#000000"}}, Json{{"at", 0}, {"hex", "#ffffff"}}})}}), "ascend"));
+      CHECK(refusal(ss.run("set_ramp", {{"name", "one"}, {"stops", Json::array({Json{{"at", 0}, {"hex", "#000000"}}})}}), "fewer than 2"));
+      // removed: the active one falls to the bottom display layer; undo brings it back, active again
+      CHECK(applied(ss.run("remove_display_layer", {{"id", gid}})) && ss.state().display_layers.size() == 1 && ss.state().active_display_layer == fid);
+      CHECK(applied(ss.run("undo")) && ss.state().display_layers.size() == 2 && ss.state().active_display_layer == gid && !layer(gid).visible);
+      CHECK(refusal(ss.run("remove_display_layer", {{"id", "nothing"}}), "no display layer"));
+    }
+
     // the state and the operations as the schema defines them ($defs.session_state, $defs.session_operation)
     std::ifstream f(NXR_TYPES_SCHEMA_FILE);
     std::stringstream text;
@@ -328,6 +401,9 @@ int main() {
     CHECK(st.size() == want.size());
     for (auto it = want.begin(); it != want.end(); ++it) CHECK(st.contains(it.key()));
     CHECK(st["address"].size() == schema["$defs"]["session_state"]["properties"]["address"]["oneOf"][1]["properties"].size());
+    CHECK(!st.contains("camera") && st["display_layers"].size() == 2 && st["ramps"].size() == 1);   // the camera is not shared state
+    for (const auto& l : st["display_layers"]) CHECK(l.size() == schema["$defs"]["display_layer"]["properties"].size());
+    CHECK(st["ramps"][0].size() == schema["$defs"]["ramp"]["properties"].size());
     const auto names = schema["$defs"]["session_operation"]["properties"]["name"]["enum"];
     for (const auto& op : log) {
       CHECK(op.to_json().size() == schema["$defs"]["session_operation"]["properties"].size());

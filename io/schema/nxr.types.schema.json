@@ -705,6 +705,1045 @@
         "grid_cell_samples": 0
       }
     },
+    "field_form": {
+      "type": "string",
+      "description": "a form of a field: a read of it drawn in a display layer's slot (real: f; complex: |v|, the divergences and curls, v, Jv; quaternion: |x_t|, |q|, n.x, w, the divergences and curls, x_t, x)",
+      "enum": [
+        "f",
+        "abs",
+        "div",
+        "curl",
+        "div_tan",
+        "div_3d",
+        "div_curv",
+        "div_2H",
+        "curl_tan",
+        "curl_3d",
+        "curl_curv",
+        "v",
+        "Jv",
+        "speed",
+        "absq",
+        "nx",
+        "w",
+        "xt",
+        "x"
+      ]
+    },
+    "look": {
+      "type": "object",
+      "description": "how ONE form of a field is drawn: a scalar form its colormap and range, a vector form its arrows or streaks",
+      "properties": {
+        "cmap": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "description": "a colormap's name, or a shared ramp's id"
+            }
+          ],
+          "description": "the colormap (null: by sign: signed coolwarm, unsigned magma, arrows turbo)",
+          "default": null
+        },
+        "range": {
+          "type": "object",
+          "description": "the colour range",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "description": "how the range is set",
+              "oneOf": [
+                {
+                  "const": "auto",
+                  "description": "from the values"
+                },
+                {
+                  "const": "fixed",
+                  "description": "lo and hi"
+                },
+                {
+                  "const": "symmetric",
+                  "description": "plus and minus the largest magnitude"
+                }
+              ],
+              "default": "auto"
+            },
+            "lo": {
+              "type": "number",
+              "description": "the low end (the form's unit)",
+              "default": 0
+            },
+            "hi": {
+              "type": "number",
+              "description": "the high end (the form's unit)",
+              "default": 1
+            }
+          },
+          "required": [],
+          "additionalProperties": false,
+          "default": {
+            "mode": "auto",
+            "lo": 0,
+            "hi": 1
+          }
+        },
+        "mm": {
+          "type": "number",
+          "description": "an arrow's length (mm)",
+          "minimum": 0.0,
+          "default": 4
+        },
+        "unit": {
+          "type": "boolean",
+          "description": "every arrow the same length",
+          "default": false
+        },
+        "solid": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "description": "a colour (#rrggbb)",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            }
+          ],
+          "description": "one colour for every arrow (null: by amplitude or direction)",
+          "default": null
+        },
+        "head_mm": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "number",
+              "minimum": 0
+            }
+          ],
+          "description": "a fixed arrow head's length (mm); only the shaft follows mm (null or 0: the glyph scales whole)",
+          "default": null
+        },
+        "shaft_mm": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "number",
+              "minimum": 0
+            }
+          ],
+          "description": "the shaft's width (mm) with a fixed head (null: in proportion to the head)",
+          "default": null
+        },
+        "anchor": {
+          "type": "string",
+          "description": "where an arrow sits on its vertex",
+          "oneOf": [
+            {
+              "const": "center",
+              "description": "its middle"
+            },
+            {
+              "const": "tail",
+              "description": "its tail"
+            },
+            {
+              "const": "surface",
+              "description": "never inside the cortex: the tail on the surface outward, the head inward"
+            }
+          ],
+          "default": "center"
+        },
+        "opacity": {
+          "type": "number",
+          "description": "the colour's opacity over the cortex (0 to 1)",
+          "minimum": 0.0,
+          "default": 1,
+          "maximum": 1.0
+        },
+        "stride": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "integer",
+              "minimum": 0
+            }
+          ],
+          "description": "arrows only at the centres of the tiles of the surface ladder's level l (null: every vertex)",
+          "default": null
+        },
+        "by": {
+          "type": "string",
+          "description": "what a vector form's arrows are coloured by",
+          "oneOf": [
+            {
+              "const": "amplitude",
+              "description": "the vector's length through cmap"
+            },
+            {
+              "const": "direction",
+              "description": "its direction: the wheel (complex), the sphere (quaternion)"
+            }
+          ],
+          "default": "amplitude"
+        },
+        "wheel": {
+          "type": "object",
+          "description": "the wheel a tangent direction is coloured on",
+          "properties": {
+            "turn": {
+              "type": "number",
+              "description": "the hue offset (degrees): where angle 0 falls",
+              "default": 0
+            }
+          },
+          "required": [],
+          "additionalProperties": false,
+          "default": {
+            "turn": 0
+          }
+        },
+        "sphere": {
+          "type": "object",
+          "description": "the sphere a 3-D direction is coloured on",
+          "properties": {
+            "convention": {
+              "type": "string",
+              "description": "the convention",
+              "oneOf": [
+                {
+                  "const": "normal",
+                  "description": "the normal map's RGB"
+                },
+                {
+                  "const": "azimuth-elevation",
+                  "description": "hue by azimuth, brightness by elevation"
+                },
+                {
+                  "const": "axial",
+                  "description": "as azimuth-elevation with v and -v alike"
+                }
+              ],
+              "default": "normal"
+            }
+          },
+          "required": [],
+          "additionalProperties": false,
+          "default": {
+            "convention": "normal"
+          }
+        },
+        "contours": {
+          "type": "object",
+          "description": "isolines over the form",
+          "properties": {
+            "on": {
+              "type": "boolean",
+              "description": "drawn",
+              "default": false
+            },
+            "by": {
+              "type": "string",
+              "description": "how they are placed",
+              "oneOf": [
+                {
+                  "const": "count",
+                  "description": "count lines over the range"
+                },
+                {
+                  "const": "step",
+                  "description": "one line every step"
+                },
+                {
+                  "const": "halfMax",
+                  "description": "one line at half the frame's maximum"
+                }
+              ],
+              "default": "count"
+            },
+            "count": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "lines over the range",
+              "default": 10
+            },
+            "step": {
+              "type": "number",
+              "description": "the step (the form's unit)",
+              "minimum": 0.0,
+              "default": 0.1
+            },
+            "ink": {
+              "type": "string",
+              "description": "the line's ink",
+              "oneOf": [
+                {
+                  "const": "dark",
+                  "description": "dark"
+                },
+                {
+                  "const": "light",
+                  "description": "light"
+                }
+              ],
+              "default": "dark"
+            },
+            "width": {
+              "type": "number",
+              "description": "the line's width (px)",
+              "minimum": 0.0,
+              "default": 1.5
+            },
+            "bands": {
+              "type": "boolean",
+              "description": "the fill banded",
+              "default": false
+            }
+          },
+          "required": [],
+          "additionalProperties": false,
+          "default": {
+            "on": false,
+            "by": "count",
+            "count": 10,
+            "step": 0.1,
+            "ink": "dark",
+            "width": 1.5,
+            "bands": false
+          }
+        },
+        "gate": {
+          "type": "object",
+          "description": "the value gate: [lo, hi] in the form's unit, the inside or the outside kept",
+          "properties": {
+            "on": {
+              "type": "boolean",
+              "description": "applied",
+              "default": false
+            },
+            "lo": {
+              "type": "number",
+              "description": "the low bound",
+              "default": 0.5
+            },
+            "hi": {
+              "type": "number",
+              "description": "the high bound",
+              "default": 1
+            },
+            "keep": {
+              "type": "string",
+              "description": "what is kept",
+              "oneOf": [
+                {
+                  "const": "inside",
+                  "description": "inside [lo, hi]"
+                },
+                {
+                  "const": "outside",
+                  "description": "outside it"
+                }
+              ],
+              "default": "inside"
+            },
+            "rest": {
+              "type": "string",
+              "description": "the rest",
+              "oneOf": [
+                {
+                  "const": "faint",
+                  "description": "the surface's own colour"
+                },
+                {
+                  "const": "hidden",
+                  "description": "not drawn"
+                },
+                {
+                  "const": "feather",
+                  "description": "fading into the cortex from each bound"
+                }
+              ],
+              "default": "faint"
+            },
+            "feather": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "number",
+                  "minimum": 0
+                }
+              ],
+              "description": "rest feather: the fade's width in the form's unit (null: 0.1 of the colour range)",
+              "default": null
+            }
+          },
+          "required": [],
+          "additionalProperties": false,
+          "default": {
+            "on": false,
+            "lo": 0.5,
+            "hi": 1,
+            "keep": "inside",
+            "rest": "faint",
+            "feather": null
+          }
+        },
+        "lic": {
+          "type": "object",
+          "description": "a vector form drawn as streaks (line integral convolution)",
+          "properties": {
+            "style": {
+              "type": "string",
+              "description": "how the vectors are drawn",
+              "oneOf": [
+                {
+                  "const": "arrows",
+                  "description": "arrows"
+                },
+                {
+                  "const": "lic",
+                  "description": "streaks"
+                }
+              ],
+              "default": "arrows"
+            },
+            "animate": {
+              "type": "boolean",
+              "description": "the streaks animated",
+              "default": false
+            },
+            "steps": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "the steps a streak walks each way",
+              "default": 20
+            },
+            "accumulate_ms": {
+              "type": "number",
+              "description": "accumulated over this many ms of the recording (0: each frame its own)",
+              "minimum": 0.0,
+              "default": 0
+            },
+            "lowpass_hz": {
+              "type": "number",
+              "description": "the field low-passed at this many Hz of the recording's time (0: as it is)",
+              "minimum": 0.0,
+              "default": 0
+            },
+            "tint": {
+              "type": "boolean",
+              "description": "tinted by the field's size",
+              "default": true
+            },
+            "fade": {
+              "type": "boolean",
+              "description": "faded where it is small",
+              "default": true
+            },
+            "by": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "size",
+                    "curl",
+                    "div",
+                    "lift"
+                  ]
+                }
+              ],
+              "description": "the scalar the streaks are coloured by (null: the size)",
+              "default": null
+            },
+            "cmap": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "string",
+                  "description": "a colormap's name, or a shared ramp's id"
+                }
+              ],
+              "description": "the streaks' colormap (null: the form's own)",
+              "default": null
+            },
+            "gain": {
+              "type": "number",
+              "description": "the contrast: a gain on the reference",
+              "minimum": 0.0,
+              "default": 1
+            },
+            "reference": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "number",
+                  "description": "a fixed reference"
+                }
+              ],
+              "description": "a fixed reference (null: the running 95th percentile)",
+              "default": null
+            }
+          },
+          "required": [],
+          "additionalProperties": false,
+          "default": {
+            "style": "arrows",
+            "animate": false,
+            "steps": 20,
+            "accumulate_ms": 0,
+            "lowpass_hz": 0,
+            "tint": true,
+            "fade": true,
+            "by": null,
+            "cmap": null,
+            "gain": 1,
+            "reference": null
+          }
+        },
+        "resolution": {
+          "type": "object",
+          "description": "a scalar form's resolution",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "description": "where it is drawn",
+              "oneOf": [
+                {
+                  "const": "follow",
+                  "description": "as the active selection asks"
+                },
+                {
+                  "const": "vertices",
+                  "description": "every vertex"
+                },
+                {
+                  "const": "bands",
+                  "description": "a level set's bands"
+                },
+                {
+                  "const": "tiles",
+                  "description": "the tiles of `level`"
+                }
+              ],
+              "default": "follow"
+            },
+            "level": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "the tower's level",
+              "default": 0
+            },
+            "reduce": {
+              "type": "string",
+              "description": "the reduction over a tile",
+              "oneOf": [
+                {
+                  "const": "mean",
+                  "description": "mean"
+                },
+                {
+                  "const": "max",
+                  "description": "maximum"
+                },
+                {
+                  "const": "rms",
+                  "description": "root mean square"
+                }
+              ],
+              "default": "mean"
+            }
+          },
+          "required": [],
+          "additionalProperties": false,
+          "default": {
+            "mode": "follow",
+            "level": 0,
+            "reduce": "mean"
+          }
+        },
+        "relief": {
+          "type": "boolean",
+          "description": "the tiles raised",
+          "default": false
+        },
+        "borders": {
+          "type": "boolean",
+          "description": "the tiles' borders drawn",
+          "default": false
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "surface_look": {
+      "type": "object",
+      "description": "how a manifold itself is drawn (the Background): its curvature",
+      "properties": {
+        "cmap": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "description": "a colormap's name, or a shared ramp's id"
+            }
+          ],
+          "description": "the curvature's colormap (null: the host's)",
+          "default": null
+        },
+        "tint": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "description": "a colour (#rrggbb)",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            }
+          ],
+          "description": "one colour (null: the curvature)",
+          "default": null
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "selection_look": {
+      "type": "object",
+      "description": "how a selection is drawn: its members as a region or dots",
+      "properties": {
+        "tint": {
+          "type": "string",
+          "description": "the region's colour (#rrggbb)",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "default": "#4c9be8"
+        },
+        "ink": {
+          "type": "string",
+          "description": "the outline's ink (#rrggbb)",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "default": "#000000"
+        },
+        "width": {
+          "type": "number",
+          "description": "the outline's width (px)",
+          "minimum": 0.0,
+          "default": 1
+        },
+        "fill": {
+          "type": "number",
+          "description": "the region's opacity (0 to 1)",
+          "minimum": 0.0,
+          "default": 0.5,
+          "maximum": 1.0
+        },
+        "dots": {
+          "type": "number",
+          "description": "a member point's size (px; 0: a region, no dots)",
+          "minimum": 0.0,
+          "default": 0
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "labelling_look": {
+      "type": "object",
+      "description": "how a labelling is drawn: one colour a label",
+      "properties": {
+        "scheme": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "description": "a scheme's id"
+            }
+          ],
+          "description": "the scheme (null: the labelling's own colours)",
+          "default": null
+        },
+        "opacity": {
+          "type": "number",
+          "description": "its opacity (0 to 1)",
+          "minimum": 0.0,
+          "default": 1,
+          "maximum": 1.0
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "grid_look": {
+      "type": "object",
+      "description": "how the grid's cells are drawn at the display layer's level",
+      "properties": {
+        "ink": {
+          "type": "string",
+          "description": "the borders' ink (#rrggbb)",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "default": "#000000"
+        },
+        "width": {
+          "type": "number",
+          "description": "the borders' width (px)",
+          "minimum": 0.0,
+          "default": 1
+        },
+        "neighbours": {
+          "type": "boolean",
+          "description": "the addressed cell's neighbours shown",
+          "default": true
+        },
+        "fill": {
+          "type": "number",
+          "description": "the addressed cell's fill opacity (0 to 1)",
+          "minimum": 0.0,
+          "default": 0.3,
+          "maximum": 1.0
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "address_look": {
+      "type": "object",
+      "description": "how the address is drawn: the addressed cell and its anchor vertex",
+      "properties": {
+        "ink": {
+          "type": "string",
+          "description": "its ink (#rrggbb)",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "default": "#ff3b30"
+        },
+        "size": {
+          "type": "number",
+          "description": "the anchor's size (px)",
+          "minimum": 0.0,
+          "default": 8
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "heading_look": {
+      "type": "object",
+      "description": "how the heading is drawn: the dial at the anchor, and what is traced from it",
+      "properties": {
+        "ink": {
+          "type": "string",
+          "description": "its ink (#rrggbb)",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "default": "#ff3b30"
+        },
+        "length": {
+          "type": "number",
+          "description": "the dial's length (mm)",
+          "minimum": 0.0,
+          "default": 10
+        },
+        "trace": {
+          "type": "string",
+          "description": "what is traced from the anchor",
+          "oneOf": [
+            {
+              "const": "none",
+              "description": "nothing"
+            },
+            {
+              "const": "geodesic",
+              "description": "the geodesic along the heading"
+            },
+            {
+              "const": "field",
+              "description": "the field preset's field line"
+            }
+          ],
+          "default": "none"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "display_layer": {
+      "type": "object",
+      "description": "a display layer: what the Stage draws (`shows`, by id) and how (its looks), shared by every copy",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "its id (a UUIDv7 made by the proposing copy)"
+        },
+        "shows": {
+          "type": "object",
+          "description": "what it draws",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "description": "what kind of thing",
+              "oneOf": [
+                {
+                  "const": "field",
+                  "description": "a field's forms: colour (scalar slot), arrows or streaks (vector slot)"
+                },
+                {
+                  "const": "selection",
+                  "description": "a selection's members"
+                },
+                {
+                  "const": "labelling",
+                  "description": "a labelling, one colour a label"
+                },
+                {
+                  "const": "grid",
+                  "description": "a manifold's grid cells at a level, the addressed one and its neighbours"
+                },
+                {
+                  "const": "address",
+                  "description": "the session's address"
+                },
+                {
+                  "const": "heading",
+                  "description": "the session's heading"
+                },
+                {
+                  "const": "surface",
+                  "description": "a manifold itself (the Background)"
+                }
+              ],
+              "default": "field"
+            },
+            "object": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "string",
+                  "description": "the field, selection or labelling drawn, by id"
+                }
+              ]
+            },
+            "manifold": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "string",
+                  "description": "grid, surface: the manifold, by id"
+                }
+              ]
+            },
+            "level": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "grid: the space level drawn"
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "object",
+            "manifold",
+            "level"
+          ],
+          "additionalProperties": false
+        },
+        "name": {
+          "type": "string",
+          "description": "its label in the stack"
+        },
+        "visible": {
+          "type": "boolean",
+          "description": "drawn"
+        },
+        "opacity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "its opacity in the stack (0 to 1)"
+        },
+        "mask": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "description": "a selection truncating it, by id"
+            }
+          ]
+        },
+        "slots": {
+          "type": "object",
+          "description": "which form of a field is drawn in each slot (null: none)",
+          "properties": {
+            "scalar": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/field_form"
+                }
+              ]
+            },
+            "vector": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/field_form"
+                }
+              ]
+            }
+          },
+          "required": [
+            "scalar",
+            "vector"
+          ],
+          "additionalProperties": false
+        },
+        "looks": {
+          "type": "object",
+          "description": "field: one look a form, by form id ($defs.look); every other kind: its one look under \"\" ($defs.<kind>_look)"
+        },
+        "params": {
+          "type": "object",
+          "description": "what made it, as parameters (a tool's centre, radius): free-form"
+        }
+      },
+      "required": [
+        "id",
+        "shows",
+        "name",
+        "visible",
+        "opacity",
+        "mask",
+        "slots",
+        "looks",
+        "params"
+      ],
+      "additionalProperties": false
+    },
+    "ramp": {
+      "type": "object",
+      "description": "a user's colour ramp, shared by every copy: stops piecewise linear in sRGB, banded when it has steps",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "its id (a UUIDv7 made by the proposing copy); a look's cmap names it"
+        },
+        "name": {
+          "type": "string",
+          "description": "its name"
+        },
+        "stops": {
+          "type": "array",
+          "minItems": 2,
+          "description": "the stops, `at` ascending from 0 to 1",
+          "items": {
+            "type": "object",
+            "description": "a stop",
+            "properties": {
+              "at": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "description": "where (0 to 1)"
+              },
+              "hex": {
+                "type": "string",
+                "description": "its colour (#rrggbb)",
+                "pattern": "^#[0-9a-fA-F]{6}$"
+              }
+            },
+            "required": [
+              "at",
+              "hex"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "steps": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "flat steps (0: continuous)"
+        },
+        "reverse": {
+          "type": "boolean",
+          "description": "read from 1 to 0"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "stops",
+        "steps",
+        "reverse"
+      ],
+      "additionalProperties": false
+    },
+    "camera": {
+      "type": "object",
+      "description": "LOCAL to each copy, never part of the shared state: the copy's view, which its screen preset reads (unit vectors, world coordinates; set by set_camera, read by Session::camera)",
+      "properties": {
+        "right": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "the screen's right [x, y, z]"
+        },
+        "up": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "the screen's up [x, y, z]"
+        },
+        "view": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "the viewing direction [x, y, z]"
+        }
+      },
+      "required": [
+        "right",
+        "up",
+        "view"
+      ],
+      "additionalProperties": false
+    },
     "session_operation": {
       "type": "object",
       "description": "one change to a session's state: proposed by a copy, numbered and applied (or refused) by the copy that orders them, logged",
@@ -749,8 +1788,19 @@
             "turn_left",
             "turn_right",
             "step_forward",
-            "step_backward"
-          ]
+            "step_backward",
+            "add_display_layer",
+            "remove_display_layer",
+            "update_display_layer",
+            "set_visible",
+            "move_display_layer",
+            "set_look",
+            "set_slot",
+            "set_active_display_layer",
+            "set_ramp",
+            "remove_ramp"
+          ],
+          "$comment": "set_camera is LOCAL: applied only by the copy that proposed it, never numbered, logged or sent to another copy (the camera is not shared state)"
         },
         "arguments": {
           "type": "object",
@@ -770,6 +1820,10 @@
         "note": {
           "type": "string",
           "description": "what an applied operation says beside its result (a navigation preset undefined where the move went, and the rule used instead); else empty"
+        },
+        "gesture": {
+          "type": "string",
+          "description": "the gesture it belongs to (one drag of a slider, one stroke): consecutive undoable operations with the same non-empty gesture are ONE undo step; empty: its own step"
         }
       },
       "required": [
@@ -779,7 +1833,8 @@
         "arguments",
         "arrays",
         "result",
-        "note"
+        "note",
+        "gesture"
       ],
       "additionalProperties": false
     },
@@ -981,45 +2036,30 @@
             }
           ]
         },
-        "camera": {
+        "display_layers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/display_layer"
+          },
+          "description": "the display layers, bottom to top: what the Stage draws and how (shared by every copy)"
+        },
+        "active_display_layer": {
           "oneOf": [
             {
               "type": "null"
             },
             {
-              "type": "object",
-              "description": "the copy's view, which the screen preset reads (unit vectors, world coordinates)",
-              "properties": {
-                "right": {
-                  "type": "array",
-                  "items": {
-                    "type": "number"
-                  },
-                  "description": "the screen's right [x, y, z]"
-                },
-                "up": {
-                  "type": "array",
-                  "items": {
-                    "type": "number"
-                  },
-                  "description": "the screen's up [x, y, z]"
-                },
-                "view": {
-                  "type": "array",
-                  "items": {
-                    "type": "number"
-                  },
-                  "description": "the viewing direction [x, y, z]"
-                }
-              },
-              "required": [
-                "right",
-                "up",
-                "view"
-              ],
-              "additionalProperties": false
+              "type": "string",
+              "description": "the active display layer's id (independent of the active selection)"
             }
           ]
+        },
+        "ramps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ramp"
+          },
+          "description": "the user's colour ramps, shared by every copy: a look's `cmap` naming a ramp's id draws it"
         },
         "clock": {
           "type": "object",
@@ -1098,10 +2138,12 @@
         "selections",
         "active_selection",
         "address",
-        "camera",
         "clock",
         "undo",
-        "redo"
+        "redo",
+        "display_layers",
+        "active_display_layer",
+        "ramps"
       ],
       "additionalProperties": false
     }

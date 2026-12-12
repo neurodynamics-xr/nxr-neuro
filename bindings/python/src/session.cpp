@@ -33,6 +33,7 @@ ss::Operation operation_of(const std::string& text) {
   op.arrays = j.value("arrays", std::vector<std::string>());
   op.result = j.value("result", std::string());
   op.note = j.value("note", std::string());
+  op.gesture = j.value("gesture", std::string());
   return op;
 }
 
@@ -47,6 +48,12 @@ void bind_session(nb::module_& m) {
       .def("apply", [](ss::Session& s, const std::string& op) { return s.apply(operation_of(op)).to_json().dump(); }, "operation"_a)
       .def("put_array", &ss::Session::put_array, "id"_a, "values"_a)
       .def("state", [](const ss::Session& s) { return s.state_json().dump(); })
+      .def("camera", [](const ss::Session& s) {   // this copy's camera (local, not in the state): {right, up, view} or null
+        const auto& c = s.camera();
+        if (!c) return Json().dump();
+        auto v = [](const Eigen::Vector3d& x) { return Json::array({x[0], x[1], x[2]}); };
+        return Json{{"right", v(c->right)}, {"up", v(c->up)}, {"view", v(c->view)}}.dump();
+      })
       .def("log", [](const ss::Session& s) {
         Json l = Json::array();
         for (const auto& op : s.log()) l.push_back(op.to_json());

@@ -18,18 +18,28 @@
 // THE OPERATIONS ($defs.session_operation): open_subject, close_subject, make_selection, combine_selections (union, intersection, difference: nxr-neuro's
 // selection algebra), select, store (written through `add selection` WITH its id, then adopted by its subject: the id never changes), set_address,
 // address_coarser, address_finer, address_move (to a neighbour), address_level, set_grid_mode, store_grid_tree, seek, set_rate, play, pause, set_loop, set_span,
-// set_clip_span, undo, redo; NAVIGATION (nxr/session/navigation.h): set_navigation_preset, set_heading, set_camera, turn_left, turn_right, step_forward,
+// set_clip_span, undo, redo; THE DISPLAY LAYERS (below): add_display_layer, remove_display_layer, update_display_layer, set_visible, move_display_layer,
+// set_look, set_slot, set_active_display_layer, set_ramp, remove_ramp; NAVIGATION (nxr/session/navigation.h): set_navigation_preset, set_heading, set_camera, turn_left, turn_right, step_forward,
 // step_backward. THE GRID'S MODE (nxr/grid/grid.h, GridMode: dyadic ratio 2, the starting one; dyadic ratio 4; uniform with a grid cell size) is
 // part of the state and switched by `set_grid_mode` at any time: the address keeps its anchors and moves to the nearest level of the new mode;
 // selections never depend on it. A result computed per cell records the mode (state `grid_mode`).
 // THE HEADING AND ITS PRESET are part of the address: a tangent direction at the anchor vertex (an angle in its tangent basis) and the preset that carries
 // it (screen, the starting one; anatomical; geodesic; field, with the field it follows). A move that changes the anchor carries the heading by the preset;
 // where the preset is undefined at the new anchor the heading is carried by the geodesic rule and the operation's NOTE says so. THE CAMERA (right, up,
-// view), which the screen preset reads, is the copy's own view, set by `set_camera`. Tracing is a query, not an operation: trace_geodesic (shot from the
+// view), which the screen preset reads, is LOCAL to each copy and not part of the shared state: `set_camera` is applied only by the copy that proposed
+// it (another copy's is refused), never numbered, logged or told to the subscribers (so never sent between copies); `camera()` reads it. Tracing is a query, not an operation: trace_geodesic (shot from the
 // anchor along the heading), trace_field (following the field preset's field), shortest_path (on a graph manifold).
 // Every operation is applied whole or REFUSED with its reason (the state unchanged; the refusal logged). Undo and redo restore whole past states of the
-// objects in play, the made objects, the selections and the active selection; the address, the grid's mode, the clock and storing are not undoable,
+// objects in play, the made objects, the selections and the active selection, the display layers, the active display layer and the ramps; ONE UNDO STEP
+// PER GESTURE: consecutive undoable operations carrying the same non-empty `gesture` (one drag, one stroke) are one step. The address, the grid's mode, the clock and storing are not undoable,
 // and a stored object stays stored whatever is undone.
+//
+// THE DISPLAY LAYERS ($defs.display_layer; ported from the Cortical Flow Studio's document): what the Stage draws, bottom to top, shared by every copy. Each
+// SHOWS one thing by id (a field's forms, a selection, a labelling, a manifold's grid cells at a level, the address, the heading, a manifold itself), with
+// its name, visibility, opacity, mask (a selection), slots (which form of a field is drawn as colour and which as arrows) and LOOKS (a field: one a form,
+// $defs.look; every other kind: one, under "", $defs.<kind>_look). The core stores and checks looks against the schema (keys, enums, ranges) and draws
+// nothing. The active display layer is independent of the active selection. A look's `cmap` names a colormap or a shared RAMP ($defs.ramp: the user's
+// stops, in the state, set_ramp / remove_ramp), so every copy resolves it alike.
 #pragma once
 #include <cstdint>
 #include <functional>
@@ -62,6 +72,7 @@ struct Operation {
   std::vector<std::string> arrays;    // the made objects whose arrays it needs
   std::string result;                 // "applied" or "refused: <why>" (empty while proposed)
   std::string note;                   // what an applied operation says beside its result (a navigation preset undefined where the move went); else empty
+  std::string gesture;                // the gesture it belongs to: consecutive undoable operations with one non-empty gesture are one undo step
   bool applied() const { return result == "applied"; }
   Json to_json() const;
 };
@@ -87,6 +98,20 @@ struct Clock {
   std::optional<std::pair<double, double>> span, clip_span;
 };
 
+/** a display layer ($defs.display_layer): what it shows, by id, and how */
+struct DisplayLayer {
+  std::string id;
+  Json shows;                         // {kind, object, manifold, level}
+  std::string name;
+  bool visible = true;
+  double opacity = 1;
+  std::optional<std::string> mask;    // a selection truncating it
+  Json slots = Json{{"scalar", nullptr}, {"vector", nullptr}};
+  Json looks = Json::object();        // form id (field) or "" (every other kind) -> its look, merged over the defaults
+  Json params = Json::object();
+  Json to_json() const;
+};
+
 struct State {
   struct Open { std::shared_ptr<io::classes::Subject> subject; std::string dataset; };
   std::vector<Open> subjects;
@@ -95,8 +120,10 @@ struct State {
   std::vector<std::string> made, selections;
   std::optional<std::string> active_selection;
   std::optional<Address> address;
-  std::optional<Camera> camera;       // the copy's view, which the screen preset reads
   Clock clock;
+  std::vector<DisplayLayer> display_layers;           // bottom to top
+  std::optional<std::string> active_display_layer;
+  std::map<std::string, Json> ramps;                  // the user's colour ramps by id ($defs.ramp)
 };
 
 class Session {
@@ -122,6 +149,8 @@ class Session {
   std::size_t redo_depth() const { return future_.size(); }
   const std::string& origin() const { return origin_; }
   const grid::GridMode& grid_mode() const { return grid_mode_; }
+  /** this copy's camera (LOCAL: not in the state, never sent), which its screen preset reads */
+  const std::optional<Camera>& camera() const { return camera_; }
 
   /** an object by id: in play, else a stored one of an open subject (nullptr: neither) */
   std::shared_ptr<io::classes::Instance> object(const std::string& id) const;
@@ -152,10 +181,14 @@ class Session {
     std::map<std::string, std::shared_ptr<io::classes::Instance>> objects;
     std::vector<std::string> order, made, selections;
     std::optional<std::string> active_selection;
+    std::vector<DisplayLayer> display_layers;
+    std::optional<std::string> active_display_layer;
+    std::map<std::string, Json> ramps;
   };
   Undoable undoable() const;
   void restore(const Undoable& u, State& s) const;
   bool dispatch(const Operation& op, State& next);   // true: undoable
+  std::optional<bool> display(const Operation& op, State& s);   // the display layers' and ramps' operations (nothing: not one of them; else undoable)
   std::shared_ptr<io::classes::Manifold> manifold(const std::string& id, const State& s) const;
   std::shared_ptr<const grid::ProductGrid> joint(const std::string& manifold_id, const State& s);
   void enter_made(State& s, const std::string& id, const std::shared_ptr<io::classes::Instance>& obj, selection::Selection value);
@@ -180,6 +213,8 @@ class Session {
   int next_token_ = 0;
   io::task::Handle* writer_ = nullptr;
   std::string note_;   // the operation being applied's note
+  std::optional<Camera> camera_;   // LOCAL
+  std::string gesture_;            // the gesture of the last undo step (empty: none open)
   std::map<const void*, std::pair<std::shared_ptr<const void>, std::shared_ptr<const SurfaceNavigation>>> navigations_;
   std::map<const void*, std::pair<std::shared_ptr<const void>, std::shared_ptr<const GraphNavigation>>> graph_navigations_;
   std::map<std::string, std::shared_ptr<const std::vector<double>>> fields_;
