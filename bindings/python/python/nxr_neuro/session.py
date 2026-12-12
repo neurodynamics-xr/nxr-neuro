@@ -62,8 +62,20 @@ class Session:
     def apply(self, operation: dict) -> dict:
         return json.loads(self._s.apply(json.dumps(operation)))
 
+    def resolve(self, operation: dict) -> list[dict]:
+        """the operations to send for one: a navigation move under the screen preset reads this copy's camera, so it becomes a `set_address` and a
+        `set_heading` that every copy applies alike; any other operation is returned as it is"""
+        return json.loads(self._s.resolve(json.dumps(operation)))
+
     def do(self, name: str, /, gesture: str = "", **arguments) -> dict:
-        return self.apply(self.propose(name, gesture=gesture, **arguments))
+        """propose, resolve and apply; the first operation applied (the move itself), or the one refused"""
+        first = None
+        for op in self.resolve(self.propose(name, gesture=gesture, **arguments)):
+            done = self.apply(op)
+            first = first or done
+            if done["result"] != "applied":
+                return done
+        return first
 
     def put_array(self, id: str, values) -> None:
         self._s.put_array(id, [int(v) for v in np.asarray(values).ravel()])
