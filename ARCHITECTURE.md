@@ -78,7 +78,9 @@ blocks**, the chunk service, and the PR checklist. Design a new pipeline as its 
   values on any manifold). A made object has a UUIDv7 id, no row, and MEMORY sources that hold the caller's buffer without a copy, in its own dtype.
 - **The other classes are made the same way**: a made Selection (`Selection::cells`, `labelling`, `spans`: its manifold and its one array), a made Operator
   (`Operator::made` dense, real or complex; `Operator::csr`), Measurements (`Measurements::made`: a measure, the members and one row of values a member; its
-  id is its key, selection / measure / field, the `selection_measurement` row's), made points (`Manifold::points`) and complex fields (`Field::made` keeps
+  id is its key, selection / measure / field, the `selection_measurement` row's; how it is declared and stored is its own, `MeasurementsStoring`: form,
+  description, producer, author, program, rows' manifold, replace and the size above which the store writes it in pieces, so the session's store writes
+  the rows `add measurements` writes), made points (`Manifold::points`) and complex fields (`Field::made` keeps
   complex64 / complex128; stored as their parts, read back as complex). Their maths lives where io and compute meet (`nxr/session/objects.h`): the
   selection algebra (union, intersection, difference, toggle) returning made selections, an operator's `linear()` (made from its sources, read from its
   row, or a mode form) and its application to a field (a made field on its target).

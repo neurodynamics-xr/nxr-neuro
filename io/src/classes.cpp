@@ -299,7 +299,7 @@ const Store& datastore_of(Subject& subject) {
     const fs::path folder = subject.dataset_instance()->folder();
     const std::string dpath = subject.dataset_instance()->row().value("path", std::string());
     fs::path root = folder;
-    for (auto it = fs::path(dpath).begin(); it != fs::path(dpath).end(); ++it) root = root.parent_path();
+    for ([[maybe_unused]] const auto& part : fs::path(dpath)) root = root.parent_path();   // one path iterated (two temporaries' iterators never meet: #352)
     i.datastore = std::make_shared<const DatastoreStore>(root, SmallFileOptions{kSmallFileThreshold, true});
   });
   return *i.datastore;
@@ -1390,7 +1390,8 @@ std::string Measurements::key(const std::string& selection_id, const std::string
 }
 
 std::shared_ptr<Measurements> Measurements::made(std::shared_ptr<Selection> of, const std::string& measure, std::shared_ptr<const ArraySource> members,
-                                                 std::shared_ptr<const ArraySource> values, const std::string& unit, std::shared_ptr<Field> field, const std::string& merge) {
+                                                 std::shared_ptr<const ArraySource> values, const std::string& unit, std::shared_ptr<Field> field, const std::string& merge,
+                                                 MeasurementsStoring storing) {
   if (!of || !members || !values) throw Error(code::invalid_argument, "measurements are made from their selection, members and values");
   if (measure.empty()) throw Error(code::invalid_argument, "measurements name their measure");
   if (!merge.empty() && merge != "sum" && merge != "max" && merge != "min" && merge != "mean" && merge != "none")
@@ -1409,12 +1410,16 @@ std::shared_ptr<Measurements> Measurements::made(std::shared_ptr<Selection> of, 
     if (!seen.insert(k).second) throw Error(code::invalid_argument, "member " + std::to_string(k) + " is measured twice");
   }
   if (field && of->holder() && field->holder() && field->holder() != of->holder()) throw Error(code::invalid_argument, "the field measured lies in another subject than the selection");
+  if (storing.rows_on && vs.size() < 2) throw Error(code::invalid_argument, "measurements '" + measure + "': rows_on names the manifold an array's rows lie on; the values are one a member");
+  if (storing.piece_bytes < 0) throw Error(code::invalid_argument, "measurements '" + measure + "': piece_bytes is a size in bytes (0: written whole)");
+  if (!storing.producer.is_null() && !storing.producer.is_object()) throw Error(code::invalid_argument, "measurements '" + measure + "': the producer record is an object");
   Json row{{"id", key(of->id(), measure, field ? field->id() : std::string())}, {"selection_id", of->id()}, {"measure", measure}, {"of_field_id", field ? Json(field->id()) : Json()},
            {"unit", unit.empty() ? Json() : Json(unit)}, {"subject_id", subject_id(of->holder())}};
   auto x = std::make_shared<Measurements>(std::move(row), of->holder());
   x->of_ = std::move(of);
   x->field_ = std::move(field);
   x->merge_ = merge;
+  x->storing_ = std::move(storing);
   x->sources_["members"] = std::move(members);
   x->sources_["values"] = std::move(values);
   x->stored_ = false;
@@ -1424,6 +1429,7 @@ std::shared_ptr<Measurements> Measurements::made(std::shared_ptr<Selection> of, 
 Related Measurements::relation(const std::string& name) const {
   if (name == "selection" && of_) return of_;
   if (name == "of_field" && field_) return field_;
+  if (name == "rows_on" && storing_.rows_on) return storing_.rows_on;
   return Node::relation(name);
 }
 
@@ -1485,7 +1491,8 @@ void Subject::adopt(const std::shared_ptr<Measurements>& made) const {
   if (!made) throw Error(code::invalid_argument, "adopt: no measurements");
   if (made->stored()) throw Error(code::invalid_argument, "adopt: measurements " + made->id() + " are stored already");
   if (made->holder() && made->holder()->id() != id()) throw Error(code::invalid_argument, "adopt: measurements " + made->id() + " lie in " + made->holder()->name());
-  if (auto held = live(impl_->measurements, made->id()); held && held != made) throw Error(code::ambiguous, "adopt: another instance of measurements " + made->id() + " is held");
+  if (auto held = live(impl_->measurements, made->id()); held && held != made && !made->storing().replace)   // a replacement takes the held one's place
+    throw Error(code::ambiguous, "adopt: another instance of measurements " + made->id() + " is held");
   const Related sr = made->relation("selection");
   const auto sel = std::get_if<std::shared_ptr<Selection>>(&sr);
   if (!sel || !*sel || !(*sel)->stored()) throw Error(code::not_found, "adopt: the measurements' selection is not stored (store it first)");
@@ -1621,6 +1628,17 @@ Json Subject::describe(const Instance& o) {
     if (ms->of_) made["selection"] = ms->of_->id();
     if (ms->field_) made["field"] = ms->field_->id();
     if (!ms->merge_.empty()) made["merge"] = ms->merge_;
+    const MeasurementsStoring& w = ms->storing_;
+    if (w.rows_on) made["rows_on"] = w.rows_on->id();
+    Json storing = Json::object();   // how it is declared and stored, carried to a copy
+    if (!w.form.empty()) storing["form"] = w.form;
+    if (!w.description.empty()) storing["description"] = w.description;
+    if (!w.by.empty()) storing["by"] = w.by;
+    if (!w.program.empty()) storing["program"] = w.program;
+    if (!w.producer.is_null()) storing["producer"] = w.producer;
+    if (w.replace) storing["replace"] = true;
+    if (w.piece_bytes) storing["piece_bytes"] = w.piece_bytes;
+    if (!storing.empty()) made["storing"] = storing;
   }
   if (!made.empty()) d["made"] = made;
   Json arrays = Json::object();
@@ -1689,6 +1707,15 @@ std::shared_ptr<Instance> Subject::made_from(const Json& d, std::map<std::string
     x->of_ = std::move(of);
     x->field_ = std::dynamic_pointer_cast<Field>(get("field"));
     x->merge_ = made.value("merge", std::string());
+    const Json w = made.value("storing", Json::object());
+    x->storing_.form = w.value("form", std::string());
+    x->storing_.description = w.value("description", std::string());
+    x->storing_.by = w.value("by", std::string());
+    x->storing_.program = w.value("program", std::string());
+    x->storing_.producer = w.value("producer", Json());
+    x->storing_.replace = w.value("replace", false);
+    x->storing_.piece_bytes = w.value("piece_bytes", std::int64_t{0});
+    x->storing_.rows_on = manifold("rows_on");
     out = x;
   } else {
     throw Error(code::invalid_argument, "made_from: no made " + cls);
