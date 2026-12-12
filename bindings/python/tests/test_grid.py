@@ -53,7 +53,7 @@ def test_manifold_grid(demo):
     assert isinstance(line, nn.LineGrid) and line.kind == "time" and line.levels == list(range(11)) and line.cells(3) == 125 and line.nyquist == pytest.approx(500)
     assert clock.grid() is line                                     # cached while the instance is held
     sphere = helmet.grid()
-    assert isinstance(sphere, nn.SurfaceGrid) and sphere.count == len(P) and sphere.levels == list(range(sphere.depth + 1))
+    assert isinstance(sphere, nn.SurfaceGrid) and sphere.count == len(P) and sphere.levels == list(range(sphere.depth + 2))
     direct = nn.SurfaceGrid(P, F)
     assert sphere.lambda_max == pytest.approx(direct.lambda_max) and np.array_equal(sphere.cell_of(2), direct.cell_of(2))
     lo, hi = sphere.band(2)
@@ -130,7 +130,7 @@ def test_modes_and_operations(demo):
     s = nn.open_dataset(ds).subject("S1")
     g, line = s.manifold("helmet").grid(), s.manifold("clock").grid()
     four, uniform = nn.GridMode(ratio=4), nn.GridMode("uniform", grid_cell_vertices=10, grid_cell_samples=100)
-    assert g.levels_in(four)[-1] == g.depth and len(g.levels_in(four)) == g.depth // 2 + 1
+    assert g.levels_in(four)[-1] == g.depth + 1 and len(g.levels_in(four)) == g.depth // 2 + 2
     assert line.levels_in(uniform) == [7] and len(g.levels_in(uniform)) == 1
     assert line.parent(3, 5) == (4, 2) and line.children(3, 5)[0] == 2 and list(line.children(3, 5)[1]) == [10, 11] and line.parent(10, 0) is None
     assert line.level_for(60.0) == 3 and line.level_for(60.0, four) == 4

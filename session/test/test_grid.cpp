@@ -106,17 +106,20 @@ int main() {
   }
   CHECK(sphere.weylLevels() == weylLevels(sphere.area(), sphere.lambdaMaxPowerIteration()));
   const int D = sphere.depth();
-  CHECK(D >= 3 && static_cast<int>(sphere.levels().size()) == D + 1 && sphere.levels().front() == 0 && sphere.levels().back() == D);
+  const int VL = sphere.vertexLevel();   // below the tree's leaves: one vertex a grid cell
+  CHECK(D >= 3 && VL == D + 1 && static_cast<int>(sphere.levels().size()) == D + 2 && sphere.levels().front() == 0 && sphere.levels().back() == VL);
   std::int64_t prev_occupied = 0;
   for (const int j : sphere.levels()) {
     const auto& of = sphere.cellsOf(j);
-    CHECK(sphere.cells(j) == (std::int64_t(2) << j));                      // the codes: two slots a piece, 2^(j+1) at level j
+    CHECK(sphere.cells(j) == (j == VL ? V : std::int64_t(2) << j));        // the codes: two slots a piece, 2^(j+1) at level j; a vertex each at the vertex level
     CHECK(sphere.occupied(j) <= sphere.cells(j) && sphere.occupied(j) >= prev_occupied);
     prev_occupied = sphere.occupied(j);
-    if (j > 0)
+    if (j == VL)
+      for (std::int64_t v = 0; v < V; ++v) CHECK(of[v] == v && sphere.parent(VL, v) == std::make_optional(std::make_pair(D, std::int64_t(sphere.cellsOf(D)[v]))));
+    else if (j > 0)
       for (std::int64_t v = 0; v < V; ++v) CHECK(of[v] >> 1 == sphere.cellsOf(j - 1)[v]);   // the cells nest: a tile's parent holds its vertices
     const auto band = sphere.band(j);
-    CHECK(band.first < band.second && band.second <= sphere.lambdaMax() && std::abs(band.second - std::min(4 * M_PI * sphere.occupied(j) / sphere.area(), sphere.lambdaMax())) < 1e-9);
+    CHECK((j == VL ? band.first <= band.second : band.first < band.second) && band.second <= sphere.lambdaMax() && std::abs(band.second - std::min(4 * M_PI * sphere.occupied(j) / sphere.area(), sphere.lambdaMax())) < 1e-9);
     if (j > 0) CHECK(std::abs(band.first - sphere.band(j - 1).second) < 1e-9 || sphere.band(j - 1).second == sphere.lambdaMax());
     // every occupied tile: its members are its vertices and its centre one of them
     std::set<std::int32_t> tiles(of.begin(), of.end());
@@ -126,10 +129,16 @@ int main() {
     }
   }
   CHECK(sphere.band(0).first == 0.0 && sphere.occupied(0) == 1);          // one piece: one of the two coarsest slots
-  CHECK(sphere.coarser(0) == std::nullopt && sphere.finer(0) == std::optional<int>(1) && !sphere.finer(D));
+  CHECK(sphere.coarser(0) == std::nullopt && sphere.finer(0) == std::optional<int>(1) && sphere.finer(D) == std::optional<int>(VL) && !sphere.finer(VL));
+  {  // a leaf's children are its vertices, in grid order
+    const auto leaf = sphere.cellOf(D, 0);
+    const auto kids = sphere.children(D, leaf);
+    CHECK(kids.level == VL && std::find(kids.codes.begin(), kids.codes.end(), 0) != kids.codes.end() && static_cast<std::int64_t>(kids.codes.size()) == sphere.range(D, leaf).second - sphere.range(D, leaf).first);
+    CHECK(std::abs(sphere.measure(VL, 0) - sphere.star0()(0)) < 1e-15);   // a vertex's dual cell
+  }
   CHECK(refused([&] { sphere.cellOf(0, V); }, "is not one of"));
   // ratio 4: every second level from the finest (four times the codes a level)
-  CHECK(sphere.levels(ratio4).back() == D && sphere.levels(ratio4).size() == static_cast<std::size_t>(D / 2 + 1) && !sphere.has(D - 1, ratio4));
+  CHECK(sphere.levels(ratio4).back() == VL && sphere.has(D, ratio4) && sphere.levels(ratio4).size() == static_cast<std::size_t>(D / 2 + 2) && !sphere.has(D - 1, ratio4));
   CHECK(sphere.timings().count("ladder_s") && sphere.timings().count("order_s") && sphere.timings().count("lambda_max_power_iteration_s"));
 
   // ---- THE ORDER: every cell of every level one contiguous range of positions, and the round trips ----
@@ -158,7 +167,7 @@ int main() {
     for (const auto k : kids.codes) CHECK(sphere.parent(3, k) == std::make_optional(std::make_pair(2, unit)));
     CHECK(sphere.children(2, unit, ratio4).level == (D % 2 ? 3 : 4) || !sphere.has(2, ratio4));
     CHECK(sphere.neighbours(2, unit) == nxr::select::neighbours(sphere.level(2), unit));
-    CHECK(sphere.levelFor(sphere.scale(2)) == 2 && sphere.levelFor(sphere.lambdaMax()) == D);
+    CHECK(sphere.levelFor(sphere.scale(2)) == 2 && sphere.scale(sphere.levelFor(sphere.lambdaMax())) == sphere.lambdaMax());
     const auto uniform = sphere.levels({"uniform", 2, 10, 0});
     CHECK(uniform.size() == 1 && std::abs(std::log(double(V) / sphere.occupied(uniform[0]) / 10)) <= std::log(2.0) + 1e-9);
 
