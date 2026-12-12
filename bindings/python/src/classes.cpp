@@ -89,6 +89,46 @@ std::shared_ptr<const cl::ArraySource> source_of(const AnyArray& a) {
   return cl::memory_source(std::move(owner), a.data(), dtype_text(a.dtype()), std::move(shape));
 }
 
+// THE GPU SOURCE from Python: an array on a device (a torch tensor on cuda or mps, a CuPy array: anything with __dlpack_device__ not on the CPU) becomes a
+// DEVICE source holding the array itself (no copy); a region is read to RAM through the array's own indexing and its `cpu()` (torch) or `get()` (CuPy).
+// shortcut: the read goes back through Python (an opaque owner and a read-to-RAM callback), not a native device copy; upgrade with nxr.device's readers.
+bool on_a_device(nb::handle values) {
+  if (!nb::hasattr(values, "__dlpack_device__")) return false;
+  const auto where = nb::cast<nb::tuple>(values.attr("__dlpack_device__")());
+  return nb::cast<int>(where[0]) != 1;   // kDLCPU
+}
+std::shared_ptr<const cl::ArraySource> device_source_of(nb::handle values) {
+  const auto where = nb::cast<nb::tuple>(values.attr("__dlpack_device__")());
+  const int type = nb::cast<int>(where[0]), index = nb::cast<int>(where[1]);
+  std::string device = type == 2 || type == 3 ? "cuda:" + std::to_string(index) : type == 8 ? "mps" : type == 10 ? "rocm:" + std::to_string(index) : "device " + std::to_string(type);
+  std::vector<std::int64_t> shape;
+  for (const auto d : nb::cast<nb::tuple>(values.attr("shape"))) shape.push_back(nb::cast<std::int64_t>(d));
+  std::string dtype = nb::cast<std::string>(nb::str(values.attr("dtype")));
+  if (const auto dot = dtype.rfind('.'); dot != std::string::npos) dtype = dtype.substr(dot + 1);   // torch.float32 -> float32
+  auto* ref = new nb::object(nb::borrow(values));
+  std::shared_ptr<const void> owner(ref, [](const void* p) {
+    nb::gil_scoped_acquire gil;
+    delete static_cast<const nb::object*>(p);
+  });
+  cl::DeviceBuffer b;
+  b.owner = owner;
+  b.device = device;
+  b.executor = "python";
+  b.read = [owner](const std::vector<std::int64_t>& start, const std::vector<std::int64_t>& stop) {
+    nb::gil_scoped_acquire gil;
+    const nb::object& held = *static_cast<const nb::object*>(owner.get());
+    nb::list index;
+    for (std::size_t k = 0; k < start.size(); ++k) index.append(nb::steal(PySlice_New(nb::int_(start[k]).ptr(), nb::int_(stop[k]).ptr(), nullptr)));
+    nb::object part = held[nb::tuple(index)];
+    part = nb::hasattr(part, "cpu") ? part.attr("cpu")() : part.attr("get")();
+    nb::object host = nb::module_::import_("numpy").attr("ascontiguousarray")(part);
+    const auto raw = nb::cast<nb::bytes>(host.attr("tobytes")());
+    const auto* data = static_cast<const std::uint8_t*>(static_cast<const void*>(raw.c_str()));
+    return std::vector<std::uint8_t>(data, data + raw.size());
+  };
+  return cl::device_source(std::move(b), dtype, std::move(shape));
+}
+
 nb::object numpy_of(const std::shared_ptr<const cl::ArraySource>& src, nb::handle holder) {
   const auto shape64 = src->shape();
   std::vector<std::size_t> shape(shape64.begin(), shape64.end());
@@ -173,8 +213,9 @@ void bind_classes(nb::module_& m) {
              const auto src = n.array(name);
              nb::dict d;
              d["shape"] = nb::cast(src->shape()); d["dtype"] = src->dtype(); d["in_memory"] = src->in_memory();
+             if (const auto* b = cl::device_buffer(*src)) { d["device"] = b->device; d["layout"] = b->layout; d["executor"] = b->executor; }
              return d;
-           }, "name"_a, "Where array `name` comes from, without reading it: {shape, dtype, in_memory}.");
+           }, "name"_a, "Where array `name` comes from, without reading it: {shape, dtype, in_memory} (and a device source's device, layout, executor).");
 
   auto dataset = nb::class_<cl::Dataset, cl::Instance>(m, "Dataset", "A dataset, read only: its properties are its row's; `subjects()` and `subject(name)` its subjects.");
   generated<cl::Dataset>(dataset, cl::Class::dataset);
@@ -219,11 +260,20 @@ void bind_classes(nb::module_& m) {
 
   auto field = nb::class_<cl::Field, cl::Node>(m, "Field", "A field: its properties and relations (the manifold it lies on, its lineage).");
   generated<cl::Field>(field, cl::Class::field);
-  field.def_static("made", [](const std::shared_ptr<cl::Manifold>& on, const AnyArray& values, const std::string& name, const std::string& value_type, const std::string& unit) {
-                     return cl::Field::made(on, source_of(values), name, value_type, unit);
+  field.def_static("made", [](const std::shared_ptr<cl::Manifold>& on, nb::handle values, const std::string& name, const std::string& value_type, const std::string& unit) {
+                     return cl::Field::made(on, on_a_device(values) ? device_source_of(values) : source_of(nb::cast<AnyArray>(values)), name, value_type, unit);
                    }, "manifold"_a, "values"_a, "name"_a = "field", "value_type"_a = "scalar", "unit"_a = "",
                    "A MADE field on any manifold from its values [n] or [n x components ...] (n its points; a product's, the first factor fastest), held without a copy in "
-                   "their own dtype.")
+                   "their own dtype. Values on a device (a torch tensor on cuda or mps) stay there: THE GPU SOURCE, read to RAM by region only when asked; "
+                   "`values_on(device)` gives the same tensor back, and a store copies it down once.")
+      .def("values_on", [](nb::handle self, const std::string& device) -> nb::object {
+             const auto src = nb::cast<const cl::Field&>(self).array("values");
+             const auto* d = cl::device_buffer(*src);
+             if (device == "cpu" && !d) return numpy_of(src, self);
+             if (!d || d->device != device || d->executor != "python")
+               throw std::invalid_argument("the values are on " + (d ? d->device : std::string("the host")) + ", not on " + device + " (nothing is moved here)");
+             return *static_cast<const nb::object*>(d->owner.get());
+           }, "device"_a, "Its values on `device` as the object that holds them (the same torch tensor it was made from; 'cpu': a host array), refused elsewhere.")
       .def_prop_ro("values", [](nb::handle self) { return numpy_of(nb::cast<const cl::Field&>(self).array("values"), self); },
                    "its values through its source (a made field's: a read-only view of its own buffer; a stored dense field's: read from the store; a complex field's as complex)")
       .def("time_line", &cl::Field::time_line, "a time-resolved field's (a recording's) time line, else None (rows only)")

@@ -9,10 +9,10 @@
 // THE ARRAYS ACROSS THE BOUNDARY (an array spec is { dtype, shape, bytes | heap | read }):
 //   in, `heap`: a HeapBuffer (js `alloc`: memory in the module's heap that JavaScript fills through a typed-array view): the memory source holds the buffer,
 //       NO COPY. `bytes`: a typed array JavaScript owns: ONE COPY into the heap (WebAssembly addresses only its own memory, so JS-owned memory cannot be viewed).
-//       `read`: an EXTERNAL source, its bytes elsewhere (a GPU buffer), read by region through the callback `read(start, stop) -> Uint8Array`; nothing
-//       is held here.
+//       `device`: a DEVICE source (the GPU source), its bytes in an executor's buffer (`owner`, a GPUBuffer), read by region through the callback
+//       `read(start, stop) -> Uint8Array`; nothing is copied when it is made.
 //   out: a memory source's bytes as a view INTO THE HEAP (no copy; valid while the object lives and until the heap grows: re-read after a call that may
-//       allocate); a stored or external source's bytes read (the store's read is the one copy) into a new Uint8Array.
+//       allocate); a stored or device source's bytes read (the store's read is the one copy) into a new Uint8Array.
 // Complex values (complex64, complex128) cross as their interleaved (re, im) parts; the dtype says so and the shape is the complex array's.
 #include <emscripten/bind.h>
 #include <emscripten/val.h>
@@ -109,31 +109,28 @@ struct HeapBuffer {
   val view() { return val(emscripten::typed_memory_view(bytes.size(), bytes.data())); }
 };
 
-/** an array whose bytes are elsewhere (a GPU buffer), read by region through a JavaScript callback `read(start, stop) -> Uint8Array` */
-class ExternalSource : public cl::ArraySource {
- public:
-  ExternalSource(val read, std::string dtype, std::vector<std::int64_t> shape) : read_(std::move(read)), dtype_(std::move(dtype)), shape_(std::move(shape)) {}
-  std::vector<std::int64_t> shape() const override { return shape_; }
-  std::string dtype() const override { return dtype_; }
-  bool in_memory() const override { return false; }
-  std::vector<std::uint8_t> read(const std::vector<std::int64_t>& start, const std::vector<std::int64_t>& stop) const override {
-    const val bytes = read_(js_ints(start), js_ints(stop));
+/** a DEVICE SOURCE (the GPU source; nxr/io/classes/classes.h `device_source`): the executor's buffer, held by the JavaScript object `owner` (a GPUBuffer),
+ *  read by region through `read(start, stop) -> Uint8Array` (C order; js/core.mjs `nxr.device` serves it from a region its `prepare` read back) */
+cl::DeviceBuffer device_buffer_of(const val& spec) {
+  cl::DeviceBuffer b;
+  b.device = spec["device"].as<std::string>();
+  b.executor = text_or(spec["executor"], "javascript");
+  b.layout = text_or(spec["layout"], "C");
+  b.owner = std::make_shared<val>(spec["owner"].isUndefined() ? val::null() : spec["owner"]);
+  b.read = [read = spec["read"]](const std::vector<std::int64_t>& start, const std::vector<std::int64_t>& stop) {
+    const val bytes = read(js_ints(start), js_ints(stop));
     std::vector<std::uint8_t> out(bytes["length"].as<std::size_t>());
     if (!out.empty()) val(emscripten::typed_memory_view(out.size(), out.data())).call<void>("set", bytes);
     return out;
-  }
-
- private:
-  val read_;
-  std::string dtype_;
-  std::vector<std::int64_t> shape_;
-};
+  };
+  return b;
+}
 
 std::shared_ptr<const cl::ArraySource> source_of(const val& spec) {
   if (spec.isUndefined() || spec.isNull()) throw std::invalid_argument("an array is { dtype, shape, bytes | heap | read }");
   const std::string dtype = spec["dtype"].as<std::string>();
   auto shape = ints_of(spec["shape"]);
-  if (!spec["read"].isUndefined()) return std::make_shared<ExternalSource>(spec["read"], dtype, std::move(shape));
+  if (!spec["device"].isUndefined()) return cl::device_source(device_buffer_of(spec), dtype, std::move(shape));
   if (!spec["heap"].isUndefined()) {   // no copy: the source holds the heap buffer
     auto heap = spec["heap"].as<std::shared_ptr<HeapBuffer>>();
     const void* data = heap->bytes.data();
@@ -404,6 +401,10 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
           const auto src = i.as<cl::Node>("node")->array(n);
           val o = val::object();
           o.set("shape", js_ints(src->shape())); o.set("dtype", src->dtype()); o.set("in_memory", src->in_memory());
+          if (const auto* d = cl::device_buffer(*src)) {   // the GPU source: its device, layout and the executor's own object back
+            o.set("device", d->device); o.set("layout", d->layout); o.set("executor", d->executor);
+            if (d->executor != "c++") o.set("owner", *std::static_pointer_cast<const val>(d->owner));
+          }
           return o;
         });
       })
@@ -675,6 +676,10 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
       .function("apply", +[](Session& s, const std::string& op) { return guard([&] { return s.s->apply(operation_of(op)).to_json().dump(); }); })
       .function("put_array", +[](Session& s, const std::string& id, val values) { guard([&] { s.s->put_array(id, ints_of(values)); }); })
       .function("put_made", +[](Session& s, const Instance& made) { guard([&] { s.s->put_made(made.p); }); })
+      .function("set_device_budget", +[](Session& s, const std::string& device, double bytes) {   // bytes < 0: no limit
+        guard([&] { s.s->set_device_budget(device, bytes < 0 ? std::nullopt : std::optional<std::int64_t>(static_cast<std::int64_t>(bytes))); });
+      })
+      .function("device_plan", +[](const Session& s) { return guard([&] { return s.s->device_plan().dump(); }); })
       .function("state", +[](const Session& s) { return guard([&] { return s.s->state_json().dump(); }); })
       .function("log", +[](const Session& s) {
         Json l = Json::array();

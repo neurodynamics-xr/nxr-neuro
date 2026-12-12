@@ -24,6 +24,15 @@ namespace cl = nxr::io::classes;
 namespace g = nxr::grid;
 
 namespace {
+// the bytes a node's arrays hold on each device (its device sources; host sources are not counted)
+std::map<std::string, std::int64_t> on_devices(const nxr::io::classes::Node& node) {
+  std::map<std::string, std::int64_t> out;
+  for (const auto& name : node.array_names()) {
+    const auto src = node.array(name);
+    if (const auto d = src->device(); !d.empty()) out[d] += src->bytes();
+  }
+  return out;
+}
 
 /** an operation refused as given: the state stays as it was, the reason is the result */
 struct Refused : std::runtime_error {
@@ -1257,7 +1266,41 @@ void Session::put_made(std::shared_ptr<cl::Instance> made) {
   if (!made) throw std::invalid_argument("put_made: no object");
   if (made->stored()) throw std::invalid_argument("put_made: " + made->name() + " is stored already");
   if (!std::dynamic_pointer_cast<cl::Node>(made)) throw std::invalid_argument("put_made: a made manifold, field, selection, operator or measurements");
+  const Json plan = device_plan();
+  if (made_objects_.count(made->id())) return;   // put already: counted once
+  for (const auto& [device, bytes] : on_devices(*std::dynamic_pointer_cast<cl::Node>(made))) {
+    const auto budget = device_budgets_.find(device);
+    if (budget == device_budgets_.end()) continue;
+    const std::int64_t resident = plan.contains(device) ? plan[device]["resident"].get<std::int64_t>() : 0;
+    if (resident + bytes > budget->second)
+      throw std::invalid_argument("put_made: " + made->name() + " holds " + std::to_string(bytes) + " bytes on " + device + ", which holds " + std::to_string(resident) +
+                                  " of its budget of " + std::to_string(budget->second) + ": over budget");
+  }
   made_objects_[made->id()] = std::move(made);
+}
+
+void Session::set_device_budget(const std::string& device, std::optional<std::int64_t> bytes) {
+  if (!bytes) { device_budgets_.erase(device); return; }
+  if (*bytes < 0) throw std::invalid_argument("a device budget of " + std::to_string(*bytes) + " bytes");
+  const Json plan = device_plan();
+  const std::int64_t resident = plan.contains(device) ? plan[device]["resident"].get<std::int64_t>() : 0;
+  if (resident > *bytes) throw std::invalid_argument(device + " holds " + std::to_string(resident) + " bytes of made objects: a budget of " + std::to_string(*bytes) + " is over budget");
+  device_budgets_[device] = *bytes;
+}
+
+Json Session::device_plan() const {
+  Json plan = Json::object();
+  for (const auto& [device, budget] : device_budgets_) plan[device] = {{"resident", 0}, {"budget", budget}, {"objects", Json::object()}};
+  for (const auto& [id, made] : made_objects_) {
+    const auto node = std::dynamic_pointer_cast<cl::Node>(made);
+    if (!node) continue;
+    for (const auto& [device, bytes] : on_devices(*node)) {
+      if (!plan.contains(device)) plan[device] = {{"resident", 0}, {"budget", nullptr}, {"objects", Json::object()}};
+      plan[device]["resident"] = plan[device]["resident"].get<std::int64_t>() + bytes;
+      plan[device]["objects"][id] = bytes;
+    }
+  }
+  return plan;
 }
 
 namespace {
@@ -1302,6 +1345,7 @@ std::vector<std::string> Session::keep_made(const std::shared_ptr<cl::Instance>&
     if (const auto& on = std::dynamic_pointer_cast<cl::Measurements>(made)->storing().rows_on) first(on);
   }
   const auto node = std::dynamic_pointer_cast<cl::Node>(made);
+  node->copy_down();   // a device buffer read to RAM once: the store writes those bytes and the copies are sent them (no second readback)
   Kept k{cl::Subject::describe(*made), {}};
   for (const auto& name : node->array_names()) k.arrays[name] = node->array(name);
   kept_.emplace(made->id(), std::move(k));

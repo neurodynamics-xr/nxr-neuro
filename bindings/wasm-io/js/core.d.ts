@@ -11,9 +11,16 @@ export type NxrArray<T extends Typed = Typed> = T & { readonly shape: number[]; 
 /** memory of the module's heap (nxr.alloc): held by the object it is given to, without a copy */
 export type HeapArray<T extends Typed = Typed> = NxrArray<T> & { readonly heap: unknown; view(): HeapArray<T> };
 /** bytes elsewhere (a GPU buffer), read by region: C order, little-endian */
-export interface ExternalArray { dtype: Dtype; shape: number[]; read(start: number[], stop: number[]): Uint8Array }
+/** THE GPU SOURCE: values in an executor's buffer on a device, read to RAM by region only when asked (an asynchronous readback prepared first) */
+export interface DeviceArray {
+  dtype: Dtype; shape: number[]; device: string; layout: 'C' | 'F'; executor: string; owner: unknown;
+  read(start: number[], stop: number[]): Uint8Array;
+  /** read a region back to RAM (no arguments: the whole array), so that `read` (synchronous) finds it */
+  prepare(start?: number[], stop?: number[]): Promise<Uint8Array>;
+  release(): void;
+}
 /** what an array argument may be */
-export type ArrayIn = Typed | { data: Typed; shape?: number[]; dtype?: Dtype } | HeapArray | ExternalArray;
+export type ArrayIn = Typed | { data: Typed; shape?: number[]; dtype?: Dtype } | HeapArray | DeviceArray;
 
 export declare class Instance {
   readonly id: string;
@@ -170,6 +177,9 @@ export declare class Session {
   run(name: SessionOperation['name'], args?: Record<string, unknown>, gesture?: string): Applied;
   /** a MADE object put in this copy: in play for its operations before it is stored */
   put_made<T extends Instance>(made: T): T;
+  /** the device memory plan: bytes a device may hold for this copy's made objects (null: no limit); over budget is refused */
+  set_device_budget(device: string, bytes: number | null): void;
+  readonly device_plan: Record<string, { resident: number; budget: number | null; objects: Record<string, number> }>;
   put_array(id: string, values: ArrayLike<number>): void;
   readonly origin: string;
   readonly grid_mode: GridMode;
@@ -277,6 +287,7 @@ export interface Core {
   array<T extends Typed>(data: T, shape?: number[], dtype?: Dtype): NxrArray<T>;
   /** memory of the module's heap, held by an object without a copy */
   alloc(dtype: Dtype, shape: number[]): HeapArray;
-  /** bytes elsewhere (a GPU buffer), read by region */
-  external(dtype: Dtype, shape: number[], read: (start: number[], stop: number[]) => Uint8Array): ExternalArray;
+  /** THE GPU SOURCE: values in an executor's buffer on `device`, read by region (`read`), or read back asynchronously (`readback`, then `prepare`) */
+  device(device: string, dtype: Dtype, shape: number[], options: { read?: (start: number[], stop: number[]) => Uint8Array;
+    readback?: (start: number[], stop: number[]) => Promise<Uint8Array>; owner?: unknown; layout?: 'C' | 'F'; executor?: string }): DeviceArray;
 }

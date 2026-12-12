@@ -211,17 +211,47 @@ test('made objects: arrays without a copy, the algebra, operators, measurements,
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('an external array: its bytes read by region through a callback (a GPU buffer as a source)', { skip }, async () => {
+test('the GPU source: a device array read by region, prepared when its readback is asynchronous, stored with one copy down', { skip }, async () => {
   const { nxr } = await load();
   const line = nxr.Manifold.line(8, 1, 's', 0, 'line');
   const data = Float32Array.from({ length: 8 }, (_, i) => i * i);
   const reads = [];
-  const f = nxr.Field.made(line, nxr.external('float32', [8], (start, stop) => { reads.push([start, stop]); return new Uint8Array(data.buffer, start[0] * 4, (stop[0] - start[0]) * 4).slice(); }), 'elsewhere');
-  assert.deepEqual(f.array_source('values'), { shape: [8], dtype: 'float32', in_memory: false });
+  const gpu = { label: 'a GPUBuffer' };   // the executor's own object, given back by array_source
+  const f = nxr.Field.made(line, nxr.device('webgpu', 'float32', [8], { owner: gpu, read: (start, stop) => { reads.push([start, stop]); return new Uint8Array(data.buffer, start[0] * 4, (stop[0] - start[0]) * 4).slice(); } }), 'elsewhere');
+  const where = f.array_source('values');
+  assert.deepEqual([where.device, where.layout, where.in_memory, where.owner], ['webgpu', 'C', false, gpu]);
   assert.deepEqual(Array.from(f.array('values', 2, 5)), [4, 9, 16]);
-  assert.deepEqual(reads.at(-1), [[2], [5]]);
+  assert.deepEqual(reads, [[[2], [5]]]);   // only the region crossed
   assert.equal(f.values.copied, true);
-  assert.deepEqual(Array.from(f.values), Array.from(data));
+
+  // an asynchronous readback (mapAsync): a read before prepare is refused; prepared, the whole array serves any region with no second readback
+  let readbacks = 0;
+  const lazy = nxr.device('webgpu', 'float32', [8], { owner: gpu, readback: async (start, stop) => { readbacks += 1; return new Uint8Array(data.buffer.slice(start[0] * 4, stop[0] * 4)); } });
+  const g = nxr.Field.made(line, lazy, 'read back');
+  assert.throws(() => g.values, /not prepared/);
+  await lazy.prepare();
+  assert.deepEqual(Array.from(g.array('values', 1, 3)), [1, 4]);
+  assert.deepEqual(Array.from(g.values), Array.from(data));
+  assert.equal(readbacks, 1);
+
+  // the device memory plan, and a store: one copy down under the same id, then out of the plan
+  const dir = scratch();
+  try {
+    const ds = join(dir, 'scratch');
+    await nxr.create.dataset({ dataset: ds });
+    await nxr.create.subject({ dataset: ds, name: 'S1' });
+    const s = new nxr.Session();
+    assert.equal(s.open_subject(ds, 'S1').result, 'applied');
+    s.set_device_budget('webgpu', 40);
+    s.put_made(g);
+    assert.deepEqual(s.device_plan.webgpu, { resident: 32, budget: 40, objects: { [g.id]: 32 } });
+    assert.throws(() => s.put_made(f), /over budget/);
+    assert.equal(s.store(g).result, 'applied');
+    assert.equal(readbacks, 1);   // the prepared bytes were written: no second readback
+    assert.equal(s.device_plan.webgpu.resident, 0);
+    assert.equal(g.array_source('values').device, undefined);
+    assert.deepEqual(Array.from(nxr.open_dataset(ds).subject('S1').field(g.id).values), Array.from(data));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('the session types are what the schema gives', { skip: false }, () => {

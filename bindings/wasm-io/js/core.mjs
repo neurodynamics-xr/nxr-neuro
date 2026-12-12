@@ -9,7 +9,7 @@
 // ONE OBJECT AN ID: an instance asked for twice while the first is held is the same JavaScript object (`a === b`), as in Python.
 // THE ARRAYS (src/core.cpp says where each copy happens): an array argument is a typed array (its `shape` and `dtype` read from it when set, else [length] and
 // its own type), `nxr.array(data, shape, dtype)`, memory of the module's heap from `nxr.alloc(dtype, shape)` (NO COPY: the object holds that memory), or
-// `nxr.external(dtype, shape, read)` (bytes elsewhere, read by region through `read(start, stop) -> Uint8Array`: a GPU buffer's). A typed array
+// `nxr.device(device, dtype, shape, {read | readback, owner})` (THE GPU SOURCE: values in an executor's buffer, read to RAM by region). A typed array
 // JavaScript owns is copied once into the heap. An array handed back is a typed array with `shape` and `dtype`: a made object's VIEWS its memory in the heap
 // (`copied` false; valid while the object lives and until the heap grows: read it again after a call that allocates), a stored one's is read (`copied` true).
 // Complex arrays (complex64, complex128) are Float32Array / Float64Array of interleaved (re, im) parts; `shape` is the complex array's.
@@ -50,10 +50,11 @@ export function coreApi(M, NxrError) {
   }
   /** an array argument as src/core.cpp takes it: { dtype, shape, heap | bytes | read } */
   function spec(value, what) {
-    if (value && value.read && value.dtype && value.shape && !ArrayBuffer.isView(value)) return { dtype: value.dtype, shape: Array.from(value.shape, Number), read: value.read };
+    if (value && value.device && value.dtype && value.shape && !ArrayBuffer.isView(value))
+      return { dtype: value.dtype, shape: Array.from(value.shape, Number), device: value.device, layout: value.layout, executor: value.executor, owner: value.owner, read: value.read };
     let data = value, shape = value?.shape, dtype = value?.dtype;
     if (value && !ArrayBuffer.isView(value) && ArrayBuffer.isView(value.data)) ({ data, shape, dtype } = value);
-    if (!ArrayBuffer.isView(data) || data instanceof DataView) throw invalid(`${what}: an array is a typed array, nxr.array(data, shape, dtype), nxr.alloc(dtype, shape) or nxr.external(dtype, shape, read)`);
+    if (!ArrayBuffer.isView(data) || data instanceof DataView) throw invalid(`${what}: an array is a typed array, nxr.array(data, shape, dtype), nxr.alloc(dtype, shape) or nxr.device(device, dtype, shape, {...})`);
     const own = DTYPE_OF.get(data.constructor);
     dtype = dtype ?? own;
     if (!dtype) throw invalid(`${what}: a ${data.constructor.name} needs its dtype`);
@@ -81,8 +82,51 @@ export function coreApi(M, NxrError) {
     Object.defineProperties(t, { shape: { value: shape }, dtype: { value: dtype }, heap: { value: heap }, view: { value: () => Object.defineProperties(make(), { shape: { value: shape }, dtype: { value: dtype }, heap: { value: heap } }) } });
     return own(t, heap);
   }
-  /** an array whose bytes are elsewhere (a GPU buffer), read by region: `read(start, stop)` returns the region's bytes, C order, little-endian */
-  function external(dtype, shape, read) { return { dtype, shape: Array.from(shape, Number), read: (a, b) => read(a, b) }; }
+  /** THE GPU SOURCE: an array whose values are in an executor's buffer on `device` ('webgpu', ...), held by `owner` (a GPUBuffer: kept alive while the
+   *  source is) and read to RAM by region only when asked. `read(start, stop)` gives the region's bytes, C order, little-endian, at once; an executor whose
+   *  readback is asynchronous (WebGPU's mapAsync) gives `readback(start, stop) -> Promise<Uint8Array>` instead, and the region is PREPARED first:
+   *  `await array.prepare(start, stop)` (no arguments: the whole array), after which a read of it (or of any region inside a whole prepared array)
+   *  is served from RAM; reading a region not prepared is refused with the reason. `layout`: the device's element order, 'C' or 'F' (recorded). */
+  function device(name, dtype, shape, { read, readback, owner = null, layout = 'C', executor = 'javascript' } = {}) {
+    shape = Array.from(shape, Number);
+    if (!read && !readback) throw invalid(`a device array on ${name} needs read or readback`);
+    const prepared = new Map();   // "start|stop" -> bytes; the whole array under "*"
+    const key = (a, b) => `${a}|${b}`;
+    const whole = (a, b) => a.every((x) => x === 0) && b.every((x, k) => x === shape[k]);
+    const item = (TYPED[dtype]?.BYTES_PER_ELEMENT ?? 1) * parts(dtype);
+    function served(start, stop) {
+      if (whole(start, stop) && prepared.has('*')) return prepared.get('*');
+      const hit = prepared.get(key(start, stop));
+      if (hit) return hit;
+      const all = prepared.get('*');
+      if (!all) throw new NxrError(`the ${name} array's region [${start}] .. [${stop}] is not prepared: await its prepare(start, stop) first (its readback is asynchronous)`, 'invalid_argument');
+      return region(all, shape, item, start, stop);
+    }
+    async function prepare(start, stop) {
+      start = start ? Array.from(start, Number) : shape.map(() => 0);
+      stop = stop ? Array.from(stop, Number) : shape.slice();
+      const bytes = readback ? await readback(start, stop) : read(start, stop);
+      prepared.set(whole(start, stop) ? '*' : key(start, stop), bytes);
+      return bytes;
+    }
+    return { dtype, shape, device: name, layout, executor, owner, prepare, read: read ?? served, release: () => prepared.clear() };
+  }
+  /** the C-order region [start, stop) of an array's bytes (`item` bytes a value) */
+  function region(bytes, shape, item, start, stop) {
+    const r = shape.length, sizes = stop.map((b, k) => b - start[k]), n = sizes.reduce((a, b) => a * b, 1);
+    const out = new Uint8Array(n * item);
+    if (!n) return out;
+    const strides = new Array(r).fill(item);
+    for (let k = r - 2; k >= 0; --k) strides[k] = strides[k + 1] * shape[k + 1];
+    const run = sizes[r - 1] * item, at = start.slice();
+    for (let o = 0; o < out.length; o += run) {
+      let offset = 0;
+      for (let k = 0; k < r; ++k) offset += at[k] * strides[k];
+      out.set(bytes.subarray(offset, offset + run), o);
+      for (let k = r - 2; k >= 0; --k) { if (++at[k] < stop[k]) break; at[k] = start[k]; }
+    }
+    return out;
+  }
 
   // ── the instances: one JavaScript object an id ──
   const live = new Map();   // id -> WeakRef(wrapper)
@@ -301,6 +345,9 @@ export function coreApi(M, NxrError) {
     }
     /** a MADE object (a manifold, a field, ...) put in this copy: in play for its operations before it is stored (`store` puts it too) */
     put_made(made) { call(() => this._s.put_made(unwrap(made, 'made'))); return made; }
+    /** THE DEVICE MEMORY PLAN: the bytes `device` may hold for this copy's made objects (null: no limit); a put or a budget over it is refused */
+    set_device_budget(device, bytes) { call(() => this._s.set_device_budget(device, bytes === null || bytes === undefined ? -1 : Number(bytes))); }
+    get device_plan() { return JSON.parse(call(() => this._s.device_plan())); }
     put_array(id, values) { call(() => this._s.put_array(id, Array.from(values, Number))); }
     // what it holds
     get origin() { return this._s.origin(); }
@@ -456,6 +503,6 @@ export function coreApi(M, NxrError) {
     product: (a, b) => call(() => wrap(M.product(unwrap(a, 'a'), unwrap(b, 'b')))),
     /** the factors of a manifold (selection) made by a product */
     factor: (made) => call(() => wrapAll(M.factor(unwrap(made, 'made')))),
-    array, alloc, external,
+    array, alloc, device,
   };
 }
