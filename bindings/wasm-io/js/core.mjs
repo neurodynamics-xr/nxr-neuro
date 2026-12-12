@@ -144,8 +144,11 @@ export function coreApi(M, NxrError) {
   class Manifold extends Node {
     /** A MADE line (no row, a new id): `count` points `spacing` apart from `origin`, in `unit`, along `dimension` */
     static line(count, spacing, unit = '', origin = 0, name = 'line', dimension = 'time') { return call(() => wrap(M.manifold_line(count, spacing, unit, origin, name, dimension))); }
-    /** A MADE surface from its mesh: positions [n x 3] (float32 or float64), faces [m x 3] (int32 or int64) */
-    static surface(positions, faces, name = 'surface') { return call(() => wrap(M.manifold_surface(spec(positions, 'positions'), spec(faces, 'faces'), name))); }
+    /** A MADE surface from its mesh: positions [n x 3] (float32 or float64), faces [m x 3] (int32 or int64); `tree` its grid tree made elsewhere
+     *  (`grid().tree()`: {codes, record}), so its grid is read from it rather than made here */
+    static surface(positions, faces, name = 'surface', tree = null) {
+      return call(() => wrap(M.manifold_surface(spec(positions, 'positions'), spec(faces, 'faces'), name, tree ? { codes: spec(tree.codes, 'tree codes'), record: tree.record } : null)));
+    }
     /** MADE points from their positions [n x 3] (or [n]) */
     static points(positions, name = 'points') { return call(() => wrap(M.manifold_points(spec(positions, 'positions'), name))); }
     /** {operation: 'product', of: [factors]} for a manifold made by a product, else null */
@@ -227,7 +230,7 @@ export function coreApi(M, NxrError) {
 
   // ── a manifold's grid and filterbank ──
   const FACTOR_METHODS = ['levels_in', 'has', 'cells', 'cell_of', 'range', 'parent', 'children', 'neighbours', 'measure', 'scale', 'level_for', 'coarser', 'finer',
-    'frequency', 'span', 'seconds', 'chunk_level', 'band', 'diameter', 'occupied', 'members', 'centre'];
+    'frequency', 'span', 'seconds', 'chunk_level', 'band', 'diameter', 'occupied', 'members', 'centre', 'tree'];
   const MODE_LAST = new Set(['levels_in', 'has', 'parent', 'children', 'level_for', 'coarser', 'finer', 'chunk_level', 'band']);   // the mode is optional, last
   class FactorGrid {
     constructor(h) { Object.defineProperty(this, '_h', { value: h }); handles.register(this, h); }

@@ -96,8 +96,24 @@ std::pair<std::vector<double>, std::vector<std::int32_t>> geometry_of(const cl::
 
 // a surface's (or graph manifold's) grid: a STORED tree is read (its codes only; the geometry read when a step first needs it, through the object);
 // with none stored (or a made surface), the tree is made from the geometry. That a recomputed tree equals the stored one is a test's check, not every open's.
+// a made surface's GIVEN tree (Manifold::surface's grid_tree): read as a stored one, refused when another method or version made it
+std::optional<Found> given_tree(const cl::Manifold& m) {
+  const auto src = m.made_grid_tree();
+  if (!src) return std::nullopt;
+  const Json& r = m.made_grid_tree_record();
+  if (r.value("method", std::string()) != grid::kTreeMethod || r.value("version", -1) != grid::kTreeVersion)
+    throw std::invalid_argument("'" + m.name() + "': its given grid tree was made by another method or version (" + r.value("method", std::string("?")) + ", version " +
+                                std::to_string(r.value("version", -1)) + "), not this library's (version " + std::to_string(grid::kTreeVersion) + ")");
+  Found f;
+  f.record = r;
+  io::task::CommandArray a;
+  a.name = "codes"; a.dtype = src->dtype(); a.shape = src->shape(); a.bytes = src->read();
+  for (const auto c : as_int64(a)) f.codes.push_back(static_cast<std::int32_t>(c));
+  return f;
+}
+
 std::shared_ptr<const grid::TreeGrid> tree_grid(const std::shared_ptr<cl::Manifold>& m, bool graph) {
-  const auto found = m->stored() ? find_tree(*m) : std::nullopt;   // a made surface has no stored tree
+  const auto found = m->stored() ? find_tree(*m) : graph ? std::nullopt : given_tree(*m);   // a made surface: its given tree, if any
   if (!found) {
     const auto [P, C] = geometry_of(*m, graph);
     if (graph) return std::make_shared<const grid::GraphGrid>(P, C, m->name());
@@ -125,7 +141,7 @@ std::shared_ptr<const grid::TreeGrid> tree_grid(const std::shared_ptr<cl::Manifo
   } else {
     g = std::make_shared<const grid::SurfaceGrid>(tree, measure.get<double>(), read, m->name());
   }
-  g->noteStoredTree(found->id);
+  if (!found->id.empty()) g->noteStoredTree(found->id);
   return g;
 }
 
