@@ -114,6 +114,13 @@ export declare class LinearOperator {
   static restriction(space: SpaceIn, members: ArrayLike<number>, selection: string): LinearOperator;
   static embedding(space: SpaceIn, members: ArrayLike<number>, selection: string): LinearOperator;
   /** the selection given by a labelling (a code per cell of the space) and the codes chosen: described with the codes bound once and the chosen code a uniform */
+  /** a sparse matrix [codomain x domain] in compressed rows: indptr [codomain size + 1], indices, values (real) */
+  static sparse(indptr: ArrayLike<number>, indices: ArrayLike<number>, values: ArrayIn, domain: SpaceIn, codomain: SpaceIn): LinearOperator;
+  /** U Vᴴ: U [codomain size x rank], V [domain size x rank], C order, real or complex */
+  static lowRank(U: ArrayIn, V: ArrayIn, domain: SpaceIn, codomain: SpaceIn): LinearOperator;
+  static verticalStack(parts: LinearOperator[]): LinearOperator;
+  static horizontalStack(parts: LinearOperator[]): LinearOperator;
+  static blockDiagonal(parts: LinearOperator[]): LinearOperator;
   static restrictionOfCodes(space: SpaceIn, labels: ArrayLike<number>, codes: ArrayLike<number>, selection: string): LinearOperator;
   static embeddingOfCodes(space: SpaceIn, labels: ArrayLike<number>, codes: ArrayLike<number>, selection: string): LinearOperator;
   static fourier(time: SpaceIn, frequency_line?: string, norm?: 'backward' | 'ortho' | 'forward'): LinearOperator;

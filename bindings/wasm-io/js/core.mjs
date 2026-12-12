@@ -285,6 +285,17 @@ export function coreApi(M, NxrError) {
     /** first ⊗ second on a product whose first factor varies fastest */
     static kronecker(first, second) { return linearOf(call(() => M.linear_kronecker(first._h, second._h))); }
     static sum(a, b) { return linearOf(call(() => M.linear_sum(a._h, b._h))); }
+    /** a sparse matrix [codomain x domain] in compressed rows: indptr [codomain size + 1], indices, values (real) */
+    static sparse(indptr, indices, values, domain, codomain) {
+      return linearOf(call(() => M.linear_sparse(Array.from(indptr, Number), Array.from(indices, Number), spec(values, 'values'), spaceOf(domain, 'domain'), spaceOf(codomain, 'codomain'))));
+    }
+    /** U Vᴴ: U [codomain size x rank], V [domain size x rank], C order, real or complex */
+    static lowRank(U, V, domain, codomain) { return linearOf(call(() => M.linear_low_rank(spec(U, 'U'), spec(V, 'V'), spaceOf(domain, 'domain'), spaceOf(codomain, 'codomain')))); }
+    /** one domain, the codomains stacked */
+    static verticalStack(parts) { return linearOf(call(() => M.linear_stack('vertical', parts.map((a) => a._h)))); }
+    /** one codomain, the domains stacked (the parts' results summed) */
+    static horizontalStack(parts) { return linearOf(call(() => M.linear_stack('horizontal', parts.map((a) => a._h)))); }
+    static blockDiagonal(parts) { return linearOf(call(() => M.linear_stack('block_diagonal', parts.map((a) => a._h)))); }
     static scaled(factor, a) { const [re, im] = typeof factor === 'number' ? [factor, 0] : factor; return linearOf(call(() => M.linear_scaled(re, im, a._h))); }
   }
   class Measurements extends Node {

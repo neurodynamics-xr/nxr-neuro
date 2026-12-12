@@ -653,6 +653,36 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
   });
   function("linear_kronecker", +[](const LinearOp& first, const LinearOp& second) { return guard([&] { return LinearOp{ops::kronecker(first.a, second.a)}; }); });
   function("linear_sum", +[](const LinearOp& a, const LinearOp& b) { return guard([&] { return LinearOp{ops::sum(a.a, b.a)}; }); });
+  // a sparse matrix [codomain x domain] in compressed rows (indptr [rows + 1], indices, values: real)
+  function("linear_sparse", +[](val indptr, val indices, val values, val domain, val codomain) {
+    return guard([&] {
+      const auto d = space_of(domain), c = space_of(codomain);
+      const auto p = ints_of(indptr), j = ints_of(indices);
+      const Eigen::VectorXd v = block_of(values).col(0).real();
+      if (static_cast<std::int64_t>(p.size()) != c.size + 1 || j.size() != static_cast<std::size_t>(v.size()) || p.back() != v.size())
+        throw std::invalid_argument("compressed rows: indptr of " + std::to_string(c.size + 1) + ", indices and values of indptr's last");
+      std::vector<Eigen::Triplet<double>> t;
+      for (std::int64_t r = 0; r < c.size; ++r) for (auto k = p[r]; k < p[r + 1]; ++k) t.emplace_back(r, j[k], v(k));
+      ops::Sparse m(c.size, d.size);
+      m.setFromTriplets(t.begin(), t.end());
+      return LinearOp{ops::sparse(std::move(m), d, c)};
+    });
+  });
+  // U Vᴴ: U [codomain x rank], V [domain x rank], C order, real or complex
+  function("linear_low_rank", +[](val U, val V, val domain, val codomain) {
+    return guard([&] { return LinearOp{ops::lowRank(Eigen::MatrixXcd(block_of(U)), Eigen::MatrixXcd(block_of(V)), space_of(domain), space_of(codomain))}; });
+  });
+  function("linear_stack", +[](const std::string& kind, val parts) {
+    return guard([&] {
+      std::vector<ops::LinearOperator> c;
+      const auto n = parts["length"].as<std::size_t>();
+      for (std::size_t k = 0; k < n; ++k) c.push_back(parts[k].as<LinearOp>().a);
+      if (kind == "vertical") return LinearOp{ops::verticalStack(c)};
+      if (kind == "horizontal") return LinearOp{ops::horizontalStack(c)};
+      if (kind == "block_diagonal") return LinearOp{ops::blockDiagonal(c)};
+      throw std::invalid_argument("a stack is vertical, horizontal or block_diagonal, not '" + kind + "'");
+    });
+  });
   function("linear_scaled", +[](double re, double im, const LinearOp& a) { return guard([&] { return LinearOp{ops::scaled({re, im}, a.a)}; }); });
   function("operator_linear", +[](const Instance& i) { return guard([&] { return LinearOp{nxr::session::linear(*i.as<cl::Operator>("operator"))}; }); });
 

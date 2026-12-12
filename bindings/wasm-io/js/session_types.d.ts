@@ -113,7 +113,7 @@ export interface LinearNode {
   codomain: LinearSpace;
   /** its declared structure tags (square, diagonal, orthogonal, ...) */
   structure: string[];
-  /** its words: a Fourier transform's kind (real, complex) and norm (backward, ortho, forward); a filter's shape (meyer, morlet); a restriction's selection; an algorithm's name (no executor form) */
+  /** its words: a Fourier transform's kind (real, complex) and norm (backward, ortho, forward); a filter's shape (meyer, morlet); a restriction's selection; a sparse matrix's layout (csr: values, inner the columns, outer each row's start); an algorithm's name (no executor form) */
   words: { [key: string]: string };
   /** its numbers: a Fourier transform's n; a filter's centre, width (octaves) and half_width; a restriction's full size; a scaled operator's factor_re, factor_im */
   numbers: { [key: string]: number };

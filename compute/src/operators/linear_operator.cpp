@@ -212,13 +212,13 @@ FormParts Form::parts() const {
   FormParts p;
   if (const auto* m = realMatrix()) p.real["matrix"] = *m;
   if (const auto* m = complexMatrix()) p.complex["matrix"] = *m;
-  if (const auto* m = sparseMatrix()) {   // compressed columns, as Eigen holds it
-    Sparse c = *m;
+  if (const auto* m = sparseMatrix()) {   // compressed ROWS (inner: the columns, outer: each row's start): an executor reads a row a thread, a gather
+    Eigen::SparseMatrix<double, Eigen::RowMajor> c = *m;
     c.makeCompressed();
     p.real["values"] = Eigen::Map<const Eigen::VectorXd>(c.valuePtr(), c.nonZeros());
     p.indices["inner"].assign(c.innerIndexPtr(), c.innerIndexPtr() + c.nonZeros());
     p.indices["outer"].assign(c.outerIndexPtr(), c.outerIndexPtr() + c.outerSize() + 1);
-    p.words["layout"] = "csc";
+    p.words["layout"] = "csr";
   }
   if (const auto* g = diagonalValues()) p.complex["gains"] = *g;
   return p;

@@ -300,6 +300,18 @@ test('the linear operator: tutorial 25 joint wavelet built, applied by the core,
   for (let k = 0; k < 50; ++k) Op.compose([stripes, Op.identity(time)]).apply(new Float64Array(N));
   assert.deepEqual(Array.from(Object.values(kept)[0], Number), labels);
 
+  // sparse (compressed rows), low rank, stacks: applied as their dense equivalents; a sparse matrix described in compressed rows
+  const sq = { manifold: 'q', size: 3 }, two = { manifold: 'p', size: 2 };
+  const sp = Op.sparse([0, 2, 3], [0, 2, 1], new Float64Array([1.5, -2, 4]), sq, two);
+  assert.deepEqual(Array.from(sp.apply(new Float64Array([1, 2, 3]))), [1.5 - 6, 8]);
+  const spd = sp.describe({}).document, spn = spd.operator;
+  assert.equal(spn.words.layout, 'csr');
+  assert.deepEqual(['values', 'inner', 'outer'].map((k) => spd.arrays[spn.arrays[k]].shape[0]), [3, 3, 3]);
+  const lr = Op.lowRank(new Float64Array([1, 2]), new Float64Array([1, 0, -1]), sq, two);   // [1 2]ᵀ [1 0 -1]
+  assert.deepEqual(Array.from(lr.apply(new Float64Array([1, 2, 3]))), [-2, -4]);
+  assert.equal(Op.verticalStack([sp, lr]).codomain.size, 4);
+  assert.deepEqual(Array.from(Op.horizontalStack([sp, sp]).apply(new Float64Array([1, 2, 3, 1, 2, 3]))), [2 * (1.5 - 6), 16]);
+
   // a made Operator's linear(): the same values as its apply
   const sensors = nxr.Manifold.points(nxr.array(new Float64Array(9), [3, 3]), 'three');
   const line = nxr.Manifold.line(2, 1, 's', 0, 'two');

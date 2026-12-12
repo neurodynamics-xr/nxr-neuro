@@ -2321,7 +2321,7 @@
           "additionalProperties": {
             "type": "string"
           },
-          "description": "its words: a Fourier transform's kind (real, complex) and norm (backward, ortho, forward); a filter's shape (meyer, morlet); a restriction's selection; an algorithm's name (no executor form)"
+          "description": "its words: a Fourier transform's kind (real, complex) and norm (backward, ortho, forward); a filter's shape (meyer, morlet); a restriction's selection; a sparse matrix's layout (csr: values, inner the columns, outer each row's start); an algorithm's name (no executor form)"
         },
         "numbers": {
           "type": "object",
