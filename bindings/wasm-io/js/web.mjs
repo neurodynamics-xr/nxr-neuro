@@ -21,56 +21,9 @@ import { NxrError } from './errors.mjs';
 
 export { NxrError };
 
-/** why this browser cannot write a folder (null: it can): writing needs File System Access (Chromium) */
-export function cannotWrite() {
-  if (typeof globalThis.showDirectoryPicker !== 'function') return 'writing to a folder needs a Chromium browser (Chrome or Edge 137+): this browser has no File System Access, so it reads only';
-  if (!globalThis.navigator?.locks) return 'writing to a folder needs the Web Locks API, which this browser lacks';
-  return null;
-}
-
-/** the core's session and classes in one module instance (one heap): load it once */
+/** the core's session and classes in one module instance (one heap): load it once. The granted folders (`grant`, the `_io` calls) are core.mjs's. */
 export async function nxrSession(options = {}) {
   const M = await createNxrSession(options);
-  const api = coreApi(M, NxrError);
-  const later = api._queue;
-  globalThis.__nxrPageToken ??= Math.random().toString(36).slice(2, 10);   // this page's lock host: browser:<token> (io/src/writer_lock.cpp)
-  let next = 1;
-
-  /** mount a granted folder (a FileSystemDirectoryHandle) at /granted/<n>: {root, mode, reason, release()}; `mode` 'write' takes the folder's Web Lock
-   *  (held: the grant is 'read', `reason` says why) */
-  async function grant(handle, { mode = 'write' } = {}) {
-    if (typeof handle?.getDirectoryHandle !== 'function') throw new NxrError('grant: a folder handle (FileSystemDirectoryHandle)', 'invalid_argument');
-    const name = String(next++);
-    (M.nxrGranted ??= new Map()).set(name, handle);
-    const root = `${await later(() => M.mount_granted())}/${name}`;
-    let release = async () => {}, reason = null;
-    if (mode === 'write') {
-      reason = handle.queryPermission && (await handle.queryPermission({ mode: 'readwrite' })) !== 'granted' ? 'write access to the folder was not granted' : null;
-      const unlock = reason ? null : await new Promise((resolve) => {
-        navigator.locks.request(`nxr-writer:${handle.name}`, { ifAvailable: true }, (lock) => (lock ? new Promise((done) => resolve(done)) : resolve(null)));
-      });
-      if (!reason && !unlock) reason = `another page of this site is writing ${handle.name}`;
-      if (unlock) {
-        release = async () => unlock();
-        try {   // a lock another page left (its page is gone: no live page of the origin holds the Web Lock now)
-          const left = JSON.parse(await (await (await handle.getFileHandle('.writer.lock')).getFile()).text());
-          if (String(left.host).startsWith('browser:') && left.host !== `browser:${globalThis.__nxrPageToken}`) await handle.removeEntry('.writer.lock');
-        } catch { /* none, or not a browser's: io decides */ }
-      }
-      if (reason) mode = 'read';
-    }
-    return { root, mode, reason, release };
-  }
-
-  return {
-    ...api, module: M, version: M.nxrVersion(), grant, cannotWrite,
-    /** a dataset (a catalogue of subject packages) at `folder` in a granted folder */
-    create_dataset: (folder) => later(async () => JSON.parse(await M.create_dataset_io(String(folder)))),
-    create_subject: (folder, name) => later(async () => JSON.parse(await M.create_subject_io(String(folder), String(name)))),
-    /** a dataset opened once: 'write' takes its writer lock until `close()`; `be_sequencer(handle)` stores through it */
-    open_handle: async (folder, mode = 'write') => {
-      const id = await later(() => M.open_handle_io(String(folder), mode));
-      return { _number: () => id, close: () => later(() => M.close_handle_io(id)) };
-    },
-  };
+  return { ...coreApi(M, NxrError), module: M, version: M.nxrVersion() };
 }
+export { cannotWrite } from './core.mjs';

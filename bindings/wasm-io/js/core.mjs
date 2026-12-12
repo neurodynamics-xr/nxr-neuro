@@ -23,6 +23,13 @@ const DTYPE_OF = new Map([[Float32Array, 'float32'], [Float64Array, 'float64'], 
 const parts = (dtype) => (dtype.startsWith('complex') ? 2 : 1);
 const count = (shape) => shape.reduce((n, d) => n * d, 1);
 
+/** why this browser cannot write a folder (null: it can): writing needs File System Access (Chromium) and the Web Locks API */
+export function cannotWrite() {
+  if (typeof globalThis.showDirectoryPicker !== 'function') return 'writing to a folder needs a Chromium browser (Chrome or Edge 137+): this browser has no File System Access, so it reads only';
+  if (!globalThis.navigator?.locks) return 'writing to a folder needs the Web Locks API, which this browser lacks';
+  return null;
+}
+
 export function coreApi(M, NxrError) {
   const refusal = (e) => {
     if (e instanceof NxrError) return e;
@@ -601,6 +608,49 @@ export function coreApi(M, NxrError) {
     get refusals() { return JSON.parse(this._r.refusals()); }
   }
 
+  // THE GRANTED FOLDERS (the browser module): a folder the user granted (File System Access) or navigator.storage.getDirectory(), mounted at
+  // /granted/<n> (js/granted.lib.js); io reads and writes it through the `_io` calls. A grant to write takes the Web Lock `nxr-writer:<folder name>`
+  // while it is held: one page of this origin writes a folder at a time (a second grant is read only, and says why); with it held, a `.writer.lock`
+  // another page left (its host `browser:...`) is removed. Native writers never take a browser's lock (its host matches no machine).
+  function granted() {
+    globalThis.__nxrPageToken ??= Math.random().toString(36).slice(2, 10);   // this page's lock host: browser:<token> (io/src/writer_lock.cpp)
+    let next = 1;
+    /** mount `handle` at /granted/<n>: {root, mode, reason, release()}; `mode` 'write' takes the folder's Web Lock (held elsewhere: 'read', `reason` says why) */
+    async function grant(handle, { mode = 'write' } = {}) {
+      if (typeof handle?.getDirectoryHandle !== 'function') throw invalid('grant: a folder handle (FileSystemDirectoryHandle)');
+      const name = String(next++);
+      (M.nxrGranted ??= new Map()).set(name, handle);
+      const root = `${await later(() => M.mount_granted())}/${name}`;
+      let release = async () => {}, reason = mode === 'write' && !globalThis.navigator?.locks ? 'writing to a folder needs the Web Locks API, which this browser lacks' : null;
+      if (mode === 'write' && !reason && handle.queryPermission && (await handle.queryPermission({ mode: 'readwrite' })) !== 'granted') reason = 'write access to the folder was not granted';
+      if (mode === 'write' && !reason) {
+        const unlock = await new Promise((resolve) => {
+          navigator.locks.request(`nxr-writer:${handle.name}`, { ifAvailable: true }, (lock) => (lock ? new Promise((done) => resolve(done)) : resolve(null)));
+        });
+        if (!unlock) reason = `another page of this site is writing ${handle.name}`;
+        else {
+          release = async () => unlock();
+          try {   // a lock another page left (its page is gone: no live page of the origin holds the Web Lock now)
+            const left = JSON.parse(await (await (await handle.getFileHandle('.writer.lock')).getFile()).text());
+            if (String(left.host).startsWith('browser:') && left.host !== `browser:${globalThis.__nxrPageToken}`) await handle.removeEntry('.writer.lock');
+          } catch { /* none, or not a browser's: io decides */ }
+        }
+      }
+      return { root, mode: reason ? 'read' : mode, reason, release };
+    }
+    return {
+      grant,
+      /** a dataset (a catalogue of subject packages) at `folder` in a granted folder */
+      create_dataset: (folder) => later(async () => JSON.parse(await M.create_dataset_io(String(folder)))),
+      create_subject: (folder, name) => later(async () => JSON.parse(await M.create_subject_io(String(folder), String(name)))),
+      /** a dataset opened once: 'write' takes its writer lock until `close()`; `Session.be_sequencer(handle)` stores through it */
+      open_handle: async (folder, mode = 'write') => {
+        const id = await later(() => M.open_handle_io(String(folder), mode));
+        return { _number: () => id, close: () => later(() => M.close_handle_io(id)) };
+      },
+    };
+  }
+
   return {
     Session, Replica, transport, loopback, message_port, Dataset, Subject, Manifold, Field, Selection, Operator, Measurements, Eigenmodes, FactorGrid, ProductGrid, Filterbank,
     LinearOperator,
@@ -613,7 +663,6 @@ export function coreApi(M, NxrError) {
     /** the factors of a manifold (selection) made by a product */
     factor: (made) => call(() => wrapAll(M.factor(unwrap(made, 'made')))),
     array, alloc, device,
-    /** the queue the asynchronous calls go through, one at a time (the browser face's own calls use it too) */
-    _queue: later,
+    ...(io ? granted() : {}),
   };
 }
