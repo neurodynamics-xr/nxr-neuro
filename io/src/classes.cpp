@@ -1385,8 +1385,8 @@ Related Operator::relation(const std::string& name) const {
 }
 
 // ── Measurements ──
-std::string Measurements::key(const std::string& selection_id, const std::string& measure, const std::string& field_id) {
-  return selection_id + "/" + measure + (field_id.empty() ? std::string() : "/" + field_id);
+std::string Measurements::key(const std::string& selection_id, const std::string& measure, const std::string& field_id, const std::string& rows_on_id) {
+  return selection_id + "/" + measure + (field_id.empty() ? std::string() : "/" + field_id) + (rows_on_id.empty() ? std::string() : "/" + rows_on_id);
 }
 
 std::shared_ptr<Measurements> Measurements::made(std::shared_ptr<Selection> of, const std::string& measure, std::shared_ptr<const ArraySource> members,
@@ -1413,7 +1413,7 @@ std::shared_ptr<Measurements> Measurements::made(std::shared_ptr<Selection> of, 
   if (storing.rows_on && vs.size() < 2) throw Error(code::invalid_argument, "measurements '" + measure + "': rows_on names the manifold an array's rows lie on; the values are one a member");
   if (storing.piece_bytes < 0) throw Error(code::invalid_argument, "measurements '" + measure + "': piece_bytes is a size in bytes (0: written whole)");
   if (!storing.producer.is_null() && !storing.producer.is_object()) throw Error(code::invalid_argument, "measurements '" + measure + "': the producer record is an object");
-  Json row{{"id", key(of->id(), measure, field ? field->id() : std::string())}, {"selection_id", of->id()}, {"measure", measure}, {"of_field_id", field ? Json(field->id()) : Json()},
+  Json row{{"id", key(of->id(), measure, field ? field->id() : std::string(), storing.rows_on ? storing.rows_on->id() : std::string())}, {"selection_id", of->id()}, {"measure", measure}, {"of_field_id", field ? Json(field->id()) : Json()},
            {"unit", unit.empty() ? Json() : Json(unit)}, {"subject_id", subject_id(of->holder())}};
   auto x = std::make_shared<Measurements>(std::move(row), of->holder());
   x->of_ = std::move(of);
@@ -1443,13 +1443,15 @@ std::optional<Json> Measurements::own_property(const std::string& name) const {
   return std::nullopt;
 }
 
-std::shared_ptr<Measurements> Subject::measurements(const std::shared_ptr<Selection>& selection, const std::string& measure, const std::shared_ptr<Field>& field) const {
+std::shared_ptr<Measurements> Subject::measurements(const std::shared_ptr<Selection>& selection, const std::string& measure, const std::shared_ptr<Field>& field,
+                                                   const std::shared_ptr<Manifold>& rows_on) const {
   if (!selection || !selection->holder() || selection->holder()->id() != id()) throw Error(code::invalid_argument, "measurements: the selection is not one of " + name() + "'s");
-  const std::string k = Measurements::key(selection->id(), measure, field ? field->id() : std::string());
+  const std::string k = Measurements::key(selection->id(), measure, field ? field->id() : std::string(), rows_on ? rows_on->id() : std::string());
   if (auto held = live(impl_->measurements, k)) return held;
   std::optional<records::SelectionMeasurementRow> found;
   for (const auto& r : impl_->rec().selections().measurements(selection->id(), false)) {
     if (r.measure != measure || r.of_field_id != (field ? std::optional<std::string>(field->id()) : std::nullopt) || r.of_statistic_id || r.within_selection_id) continue;
+    if (rows_on && r.rows_manifold_id != std::optional<std::string>(rows_on->id())) continue;   // the one on that manifold's rows
     if (found) throw Error(code::ambiguous, name() + ": '" + selection->name() + "' holds several measurements '" + measure + "' (on several manifolds' rows): read them through `read selection`");
     found = r;
   }
@@ -1499,7 +1501,7 @@ void Subject::adopt(const std::shared_ptr<Measurements>& made) const {
   const Related fr = made->relation("of_field");
   const auto* field = std::get_if<std::shared_ptr<Field>>(&fr);
   impl_->measurements.erase(made->id());
-  const auto stored = measurements(*sel, made->property("measure").get<std::string>(), field ? *field : nullptr);   // the stored row, read
+  const auto stored = measurements(*sel, made->property("measure").get<std::string>(), field ? *field : nullptr, made->storing().rows_on);   // the stored row, read
   impl_->measurements.erase(made->id());
   made->row_ = stored->row();
   made->subject_ = std::const_pointer_cast<Subject>(shared_from_this());

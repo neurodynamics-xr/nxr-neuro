@@ -194,8 +194,8 @@ void bind_classes(nb::module_& m) {
       .def("fields", &cl::Subject::fields)
       .def("selections", &cl::Subject::selections)
       .def("operators", &cl::Subject::operators)
-      .def("measurements", &cl::Subject::measurements, "selection"_a, "measure"_a, "field"_a = nullptr,
-           "The stored measurements of `measure` of a selection's members (of `field`, else of no field): one instance per key.");
+      .def("measurements", &cl::Subject::measurements, "selection"_a, "measure"_a, "field"_a = nullptr, "rows_on"_a = nullptr,
+           "The stored measurements of `measure` of a selection's members (of `field`, else of no field; on `rows_on`'s rows when one measure is stored on several manifolds' rows): one instance per key.");
 
   auto manifold = nb::class_<cl::Manifold, cl::Node>(m, "Manifold", "A manifold: its properties, its relations, how it was made (`made_by`).");
   generated<cl::Manifold>(manifold, cl::Class::manifold);
