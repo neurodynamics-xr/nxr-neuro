@@ -1068,13 +1068,21 @@ std::shared_ptr<Field> Field::made(std::shared_ptr<Manifold> on, std::shared_ptr
 
 namespace {
 
+// one subject whatever object holds it: two opens of a dataset give two Subject objects of the same subject (its id, in the dataset of the same id)
+bool same_subject(const std::shared_ptr<Subject>& a, const std::shared_ptr<Subject>& b) {
+  if (a == b) return true;
+  if (!a || !b || a->id() != b->id()) return false;
+  const auto da = a->dataset_instance(), db = b->dataset_instance();
+  return da == db || (da && db && da->id() == db->id());
+}
+
 template <class T>
 std::shared_ptr<Subject> one_subject(const std::vector<std::shared_ptr<T>>& factors, const char* what) {
   if (factors.size() < 2) throw Error(code::invalid_argument, std::string("a product takes two or more ") + what + "s");
   for (const auto& f : factors)
     if (!f) throw Error(code::invalid_argument, std::string("a factor of a product is no ") + what);
   for (const auto& f : factors)
-    if (f->holder() != factors[0]->holder())
+    if (!same_subject(f->holder(), factors[0]->holder()))
       throw Error(code::invalid_argument, std::string("the factors of a product lie in one subject: ") + f->name() + " is in " + f->holder()->name() + ", " +
                                              factors[0]->name() + " in " + factors[0]->holder()->name());
   return factors[0]->holder();
@@ -1117,7 +1125,7 @@ std::shared_ptr<Manifold> product(const std::vector<std::shared_ptr<Manifold>>& 
     if (f->made_by()) throw Error(code::invalid_argument, f->name() + " is made by a product: the factors of a product are not products themselves");
     all_stored = all_stored && f->stored();
     if (!f->holder()) continue;
-    if (s && f->holder() != s)
+    if (s && !same_subject(f->holder(), s))
       throw Error(code::invalid_argument, "the factors of a product lie in one subject: " + f->name() + " is in " + f->holder()->name() + ", another factor in " + s->name());
     s = f->holder();
   }
@@ -1207,7 +1215,7 @@ std::optional<std::int64_t> cells_of(const Manifold& m, const std::string& key) 
 }
 
 std::shared_ptr<Subject> holder_of(const std::shared_ptr<Manifold>& a, const std::shared_ptr<Manifold>& b) {
-  if (a->holder() && b->holder() && a->holder() != b->holder())
+  if (a->holder() && b->holder() && !same_subject(a->holder(), b->holder()))
     throw Error(code::invalid_argument, "an operator's manifolds lie in one subject: " + a->name() + " is in " + a->holder()->name() + ", " + b->name() + " in " + b->holder()->name());
   return a->holder() ? a->holder() : b->holder();
 }
@@ -1466,7 +1474,7 @@ std::shared_ptr<Measurements> Measurements::made(std::shared_ptr<Selection> of, 
       throw Error(code::invalid_argument, "member " + std::to_string(k) + " is not one of the " + (count.is_number_integer() ? std::to_string(count.get<std::int64_t>()) + " " : std::string()) + "members of '" + of->name() + "'");
     if (!seen.insert(k).second) throw Error(code::invalid_argument, "member " + std::to_string(k) + " is measured twice");
   }
-  if (field && of->holder() && field->holder() && field->holder() != of->holder()) throw Error(code::invalid_argument, "the field measured lies in another subject than the selection");
+  if (field && of->holder() && field->holder() && !same_subject(field->holder(), of->holder())) throw Error(code::invalid_argument, "the field measured lies in another subject than the selection");
   if (storing.rows_on && vs.size() < 2) throw Error(code::invalid_argument, "measurements '" + measure + "': rows_on names the manifold an array's rows lie on; the values are one a member");
   if (storing.piece_bytes < 0) throw Error(code::invalid_argument, "measurements '" + measure + "': piece_bytes is a size in bytes (0: written whole)");
   if (!storing.producer.is_null() && !storing.producer.is_object()) throw Error(code::invalid_argument, "measurements '" + measure + "': the producer record is an object");
