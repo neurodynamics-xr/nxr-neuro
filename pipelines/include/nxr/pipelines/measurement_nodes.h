@@ -3,11 +3,11 @@
 //
 //   field.form     chunk       a field's FORM (the Studio's fieldForms.ts, complex-extended): `magnitude` |z|, `power` |z|², `phase_current` Im(z̄ ∇z), `outer` z zᴴ
 //   reduce         accumulate  a field over the members of ANY selection (a time grid, a surface grid, a product of them, a span, a channel set): the additive ingredients, folded
-//                              block by block (nxr::measurement::reduce); the measures are read from them (measures.h); the only node that removes a factor
-//   reduce.members after       a measurement over a grid's members, over the members of another selection given on them (events over a grid): nxr::measurement::merge
-//   roll_up        after       a measurement's ingredients through a GRID's closed-form hierarchy (a coarser level, `whole`), or across subjects: nxr::measurement::roll_up
-//   summarize      after       a measurement's members to a statistic (mean, sd, median, mad, percentile, ...): nxr::measurement::summarize
-//   estimate       accumulate  a statistic from a partition of the stream (a segment mean, a histogram): nxr::measurement::SegmentMean, Histogram
+//                              block by block (nxr::selection::reduce); the measures are read from them (measures.h); the only node that removes a factor
+//   reduce.members after       a measurement over a grid's members, over the members of another selection given on them (events over a grid): nxr::selection::merge
+//   roll_up        after       a measurement's ingredients through a GRID's closed-form hierarchy (a coarser level, `whole`), or across subjects: nxr::selection::roll_up
+//   summarize      after       a measurement's members to a statistic (mean, sd, median, mad, percentile, ...): nxr::statistics::summarize
+//   estimate       accumulate  a statistic from a partition of the stream (a segment mean, a histogram): nxr::statistics::SegmentMean, Histogram
 //
 // Roll-ups exist in io's query AND here: each measure's merge rule is DATA in the measures registry, applied by io in SQL and by compute in memory.
 // A retired step name (measure, tile_max, reduce_cells, measure_events, magnitude, power, phase_current, summarize_measurements) is refused with the name of what replaces it
@@ -19,7 +19,7 @@
 
 #include "nxr/pipelines/registry.h"
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
 /** appends the measurement nodes to the steps `build()` made, taking the steps they replace out of `r` (their bodies are the nodes' parts) */
 void add_measurement_nodes(std::vector<StepSpec>& r);
@@ -35,4 +35,4 @@ StepSpec combine_by_param(const std::string& name, const std::string& param, std
 /** the step named `name` taken out of `r` (moved); refuses when it is not there */
 StepSpec take_step(std::vector<StepSpec>& r, const std::string& name);
 
-}  // namespace nxr::pipelines::graph
+}  // namespace nxr::pipelines::expression

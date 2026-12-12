@@ -42,7 +42,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`signal.flow_across_frequencies`](../nodes.md) | edges=edges, modes=modes, power=power, current_x=current_x, current_y=current_y, current_z=current_z, package=package, frequency=atoms |  | atom_pairs, dispersion |
+| before | [`spectral.flow_across_frequencies`](../nodes.md) | edges=edges, modes=modes, power=power, current_x=current_x, current_y=current_y, current_z=current_z, package=package, frequency=atoms |  | atom_pairs, dispersion |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 
@@ -59,8 +59,8 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 DOES THE FLOW MOVE AT THE SAME SPEED AND IN THE SAME DIRECTION ACROSS FREQUENCIES? (spec docs/specs/2026-11-24-bispectrum.md, "The flow across frequencies"): a readout of the sensor
 flow pipeline's own per-atom results, a statistic over the members of the atoms' level. It reads stored results, never the recording.
 
-THE GRAPH. before: the flow's stored per-atom sums (sensor_flow's <name>_flow_edges, <name>_flow_modes, <name>_flow_vertices: signal.spectral_flow's whole field) + the Hodge-Dirac
-package + the atoms they were read with --[signal.flow_across_frequencies]--> per pair of atoms the cosines of their flows (edges in the Hodge inner product, travel coefficients,
+THE GRAPH. before: the flow's stored per-atom sums (sensor_flow's <name>_flow_edges, <name>_flow_modes, <name>_flow_vertices: spectral.spectral_flow's whole field) + the Hodge-Dirac
+package + the atoms they were read with --[spectral.flow_across_frequencies]--> per pair of atoms the cosines of their flows (edges in the Hodge inner product, travel coefficients,
 rotation coefficients); per vertex the direction consistency across atoms (resultant length of the unit vertex phase currents) and the slope of log apparent speed against log
 frequency (0: the same speed; 1: the same wavelength).
 An event's flow is compared by the same node from the atoms' time cells within the event (graph in the spec; not wired here).

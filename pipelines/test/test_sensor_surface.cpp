@@ -250,7 +250,7 @@ int main() {
     std::printf("  a pick of another manifold: %s\n", b.substr(0, 140).c_str());
     CHECK(!b.empty());
   }
-  // sensor_mesh: the good channels of one sensor type chosen from the channels' type and quality labellings (meeg.good_channels_of_type), meshed as sensor_surface meshes
+  // sensor_mesh: the good channels of one sensor type chosen from the channels' type and quality labellings (instrument.good_channels_of_type), meshed as sensor_surface meshes
   {
     CHECK(!nxrtest::run_definition(ds, sub, "sensor_mesh", Json{{"channels", "sensors"}, {"sensor_type", "MEG"}}).empty());
     const nxr::pipelines::SurfaceInput H = nxr::pipelines::read_surface(sub, "sensors_MEG_surface", true);

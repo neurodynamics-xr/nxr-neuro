@@ -1,6 +1,6 @@
 // nxr-pipelines — a pipeline definition (definition.h): nxr's nxr/pipelines/definition.py `parse`, line for line.
 #include "nxr/pipelines/definition.h"
-#include "nxr/graph/node.h"
+#include "nxr/expression/node.h"
 
 #include <algorithm>
 #include <cmath>
@@ -17,11 +17,11 @@
 #include "nxr/io/yaml.h"
 #include "nxr/pipelines/registry.h"
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
 namespace {
 // nxr-neuro's own definitions (pipelines/definitions/*.yaml), compiled in: {name, text}
-struct Shipped { const char* name; const char* text; };
+struct Shipped { const char* name; const char* family; const char* text; };   // family: the method a definition belongs to ("" for the mathematics)
 const Shipped kShipped[] = {
 #include "gen/definitions.inc"
 };
@@ -324,8 +324,8 @@ Json expand_doc(const Json& doc, const Json& params, const std::string& where, J
     if (d["steps"].contains("chunks") && d["steps"]["chunks"].is_object() && d["steps"]["chunks"].contains("do"))
       d["steps"]["chunks"]["do"] = expand_steps(d["steps"]["chunks"]["do"], params, {}, where + ": steps.chunks.do");
   }
-  // `project: true` on a recording input (the pipeline projects its samples): written out as its steps. `before`: signal.projector on the recording's channels (the projectors the
-  // run chose, --projectors) makes `<input>_projector`; at the head of the chunk loop signal.project makes `<input>_projected`, which every later chunk step reads in its place.
+  // `project: true` on a recording input (the pipeline projects its samples): written out as its steps. `before`: operators.projector on the recording's channels (the projectors the
+  // run chose, --projectors) makes `<input>_projector`; at the head of the chunk loop operators.project makes `<input>_projected`, which every later chunk step reads in its place.
   // A composed field (a `chain:`) and a shape-only read have no samples to project: refused
   if (d.contains("inputs") && d["inputs"].is_object()) {
     const Json declared_inputs = d["inputs"];                              // a copy: the loop adds inputs to d
@@ -345,12 +345,12 @@ Json expand_doc(const Json& doc, const Json& params, const std::string& where, J
       if (!d.contains("steps") || !d["steps"].is_object() || !d["steps"].contains("chunks") || !d["steps"]["chunks"].contains("do")) err(where + ": inputs." + k, "project: the pipeline has no chunk loop to project in");
       Json& before = d["steps"]["before"];
       if (!before.is_array()) before = Json::array();
-      before.insert(before.begin(), Json{{"node", "signal.projector"}, {"in", Json{{"channels", channels}}}, {"out", projector}});
+      before.insert(before.begin(), Json{{"node", "operators.projector"}, {"in", Json{{"channels", channels}}}, {"out", projector}});
       Json& loop = d["steps"]["chunks"]["do"];
       for (auto& st : loop)
         if (st.is_object() && st.contains("in") && st["in"].is_object())
           for (auto& [port, t] : st["in"].items()) { (void)port; if (t.is_string() && t.get<std::string>() == k) t = projected; }
-      loop.insert(loop.begin(), Json{{"node", "signal.project"}, {"in", Json{{"x", k}, {"projector", projector}}}, {"out", projected}});
+      loop.insert(loop.begin(), Json{{"node", "operators.project"}, {"in", Json{{"x", k}, {"projector", projector}}}, {"out", projected}});
     }
   }
   return d;
@@ -507,7 +507,7 @@ Definition parse(const Json& written, const std::string& source, const std::stri
       if (mb.contains("span") && mb["span"] != "recording" && mb["span"] != "whole")
         err(w, "made_by: span is `recording` (the input's pipeline run over the whole recording EVERY run, its own cache deciding and replacing: the stored chunk FFT), `whole` (made over the whole recording only when none is stored, never replaced: a maker that needs a span) or absent");
     }
-    // `project: true` (a recording input): the pipeline projects its samples, as its own steps (signal.projector: the projectors the run chose, --projectors; signal.project at the
+    // `project: true` (a recording input): the pipeline projects its samples, as its own steps (operators.projector: the projectors the run chose, --projectors; operators.project at the
     // head of the chunk loop). Without it the samples are read as recorded
     if (spec.contains("project") && !(spec.contains("field") && spec["project"].is_boolean()))
       err(w, "project: true (the pipeline applies the projectors the run chose, as its own steps) or false; a recording input only");
@@ -558,14 +558,14 @@ Definition parse(const Json& written, const std::string& source, const std::stri
       for (const auto& k : keys(s)) if (!kStepKeys.count(k)) bad.push_back(k);
       std::sort(bad.begin(), bad.end());
       if (!bad.empty()) err(w, "unknown key(s) " + join(bad));
-      const StepSpec& st = step(s[use_key].get<std::string>());
+      const StepSpec& st = recorded_step(s[use_key].get<std::string>());
       w += " (" + st.name + ")";
       if (!allowed(sec, st.kind)) err(w, "a " + st.kind + " step cannot be in '" + section_label(sec) + "' (it belongs in " + home_of(st.kind) + ")");
       if (sec == "do" && st.kind == "accumulate") accumulates = true;
       const Json ins = s.contains("in") && !s["in"].is_null() ? s["in"] : Json::object();
       if (!ins.is_object()) err(w, "in: a mapping of port → thing");
       for (const auto& [port, thing] : ins.items()) {
-        const std::string base = nxr::graph::port_of_key(port);
+        const std::string base = nxr::expression::port_of_key(port);
         const bool listed = base != port && std::find(st.many.begin(), st.many.end(), base) != st.many.end();   // an element of a list port: `<port>.<index>`
         if (!listed && std::find(st.inputs.begin(), st.inputs.end(), port) == st.inputs.end()) err(w, "in: '" + port + "' is not one of its ports (" + join(st.inputs) + ")");
         if (!thing.is_string() || !known.count(thing.get<std::string>())) err(w, "in." + port + ": " + thing.dump() + " is neither an input nor an earlier step's output");
@@ -774,16 +774,16 @@ bool is_thing(const Definition& e, const std::string& t) {
 // the selection a FACTOR maker stores, and what it lies on (its input's manifold): the run's span on the time line, a set of elements on the space
 struct FactorKind { const char* type; const char* port; const char* on; };
 FactorKind factor_kind_of(const std::string& node, const std::string& w) {
-  if (node == "select.run_span") return {"spans", "line", ".manifold.0"};
-  if (node == "select.elements") return {"set", "space", ".manifold.0"};
-  if (node == "select.time_grid") return {"tiling", "line", ".manifold.0"};
-  err(w, "make.factors: '" + node + "' is not a factor maker (select.run_span, select.elements, select.time_grid), or give {input: NAME} for a selection the definition finds");
+  if (node == "selection.run_span") return {"spans", "line", ".manifold.0"};
+  if (node == "selection.elements") return {"set", "space", ".manifold.0"};
+  if (node == "grid.time_grid") return {"tiling", "line", ".manifold.0"};
+  err(w, "make.factors: '" + node + "' is not a factor maker (selection.run_span, selection.elements, grid.time_grid), or give {input: NAME} for a selection the definition finds");
 }
-// A PRODUCT made in the run (a product's factors are always Selections, made by makers and named as factors, never virtual): `make: {node: select.product, factors: [...]}`. A factor is
-// a maker, `{node: select.run_span | select.elements | select.time_grid, in: {line | space: THING}, with: {...}, name: "<template>"}`, stored get-or-create under `name`, or `{input: NAME}`, a selection the
+// A PRODUCT made in the run (a product's factors are always Selections, made by makers and named as factors, never virtual): `make: {node: grid.product, factors: [...]}`. A factor is
+// a maker, `{node: selection.run_span | selection.elements | grid.time_grid, in: {line | space: THING}, with: {...}, name: "<template>"}`, stored get-or-create under `name`, or `{input: NAME}`, a selection the
 // definition finds. The product's manifold and the product selection are outputs of the definition: factors, manifold, product.
 void compose_product(Definition& e, const std::string& input, const Json& make, const std::string& w) {
-  if (make["node"] != "select.product") err(w, "make.factors: only select.product takes factors");
+  if (current_step_name(make["node"].get<std::string>()) != "grid.product") err(w, "make.factors: only grid.product takes factors");
   for (const auto& [k, v] : make.items()) { (void)v; if (k != "node" && k != "factors" && k != "with" && k != "layout" && k != "name") err(w, "make: unknown key '" + k + "' with factors (node, factors, with, layout, name)"); }
   const Json& fs = make["factors"];
   if (!fs.is_array() || fs.size() < 2 || fs.size() > 4) err(w, "make.factors: two to four factors");
@@ -802,7 +802,7 @@ void compose_product(Definition& e, const std::string& input, const Json& make, 
       continue;
     }
     if (!f.contains("node") || !f["node"].is_string()) err(w, "make.factors: a factor is {node, in, with, name} or {input}");
-    const std::string node = f["node"].get<std::string>();
+    const std::string node = current_step_name(f["node"].get<std::string>());
     const FactorKind fk = factor_kind_of(node, w);
     const Json ins = f.contains("in") ? f["in"] : Json::object();
     if (!ins.is_object() || !ins.contains(fk.port) || !ins[fk.port].is_string() || !is_thing(e, ins[fk.port].get<std::string>()))
@@ -821,20 +821,20 @@ void compose_product(Definition& e, const std::string& input, const Json& make, 
   const std::string space = input + "_space";
   Json with = make.contains("with") ? make["with"] : Json::object();
   if (make.contains("layout")) with["layout"] = make["layout"];
-  e.before.push_back(StepUse{"select.product", prod_in, with, {space, input}, "before", Json()});
+  e.before.push_back(StepUse{"grid.product", prod_in, with, {space, input}, "before", Json()});
   if (e.outputs.contains(space) || e.outputs.contains(input)) err(w, "an output named '" + input + "' or '" + space + "' exists already");
   e.outputs[space] = Json{{"kind", "manifold"}, {"type", "product"}, {"factors", manifolds}};
   Json o = Json{{"kind", "selection"}, {"type", "product"}, {"on", space}, {"factors", selections}, {"get_or_create", true}};
   o["name"] = make.contains("name") ? make["name"] : Json(input);
   e.outputs[input] = o;
-  e.made.push_back(Json{{"input", input}, {"node", "select.product"}, {"factors", fs}, {"stored", true}});
+  e.made.push_back(Json{{"input", input}, {"node", "grid.product"}, {"factors", fs}, {"stored", true}});
 }
 void compose_make(Definition& e, const std::string& input, const Json& make, const std::string& where) {
   const std::string w = where + ": inputs." + input + " (make)";
   if (!make.is_object() || !make.contains("node") || !make["node"].is_string()) err(w, "make: {node: select.*, in: {port: thing}, with: {parameter: value}, store: {type, on, name}}");
   if (make.contains("factors")) { compose_product(e, input, make, w); return; }
-  for (const auto& [k, v] : make.items()) { (void)v; if (k != "node" && k != "in" && k != "with" && k != "store") err(w, "make: unknown key '" + k + "' (node, in, with, store, or factors for select.product)"); }
-  const StepSpec& st = step(make["node"].get<std::string>());
+  for (const auto& [k, v] : make.items()) { (void)v; if (k != "node" && k != "in" && k != "with" && k != "store") err(w, "make: unknown key '" + k + "' (node, in, with, store, or factors for grid.product)"); }
+  const StepSpec& st = recorded_step(make["node"].get<std::string>());
   const Json ins = make.contains("in") ? make["in"] : Json::object(), with = make.contains("with") ? make["with"] : Json::object();
   if (!ins.is_object() || !with.is_object()) err(w, "make: in and with are mappings");
   for (const auto& [port, thing] : ins.items()) {
@@ -935,4 +935,11 @@ std::vector<std::string> available() {
   return v;
 }
 
-}  // namespace nxr::pipelines::graph
+std::map<std::string, std::vector<std::string>> methods() {
+  std::map<std::string, std::vector<std::string>> m;
+  for (const auto& s : kShipped) if (*s.family) m[s.family].push_back(s.name);
+  for (auto& [family, names] : m) std::sort(names.begin(), names.end());
+  return m;
+}
+
+}  // namespace nxr::pipelines::expression

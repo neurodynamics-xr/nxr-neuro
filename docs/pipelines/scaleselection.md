@@ -38,7 +38,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`select.scale_selection`](../nodes.md) | recording=recording | spatial_scales=$spatial_scales, bands=$bands, source=$source, response=$response, min_link=$min_link, surface=$surface | events, scale, links |
+| before | [`grid.scale_selection`](../nodes.md) | recording=recording | spatial_scales=$spatial_scales, bands=$bands, source=$source, response=$response, min_link=$min_link, surface=$surface | events, scale, links |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 

@@ -2,15 +2,15 @@
 #include "nxr/geometry/mesh.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/operators/trivial_connection.h"
-#include "nxr/operators/factorization.h"
-#include "nxr/operators/dec.h"
-#include "nxr/operators/dirac.h"
-#include "nxr/operators/laplacians.h"
-#include "nxr/operators/eigen.h"
-#include "nxr/signal/hodge_decomposition.h"
-#include "nxr/operators/assembled.h"
-#include "nxr/synthesis/fields.h"
+#include "nxr/geometry/trivial_connection.h"
+#include "nxr/geometry/factorization.h"
+#include "nxr/geometry/dec.h"
+#include "nxr/geometry/dirac.h"
+#include "nxr/geometry/laplacians.h"
+#include "nxr/geometry/eigen.h"
+#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/geometry/assembled.h"
+#include "nxr/geometry/fields.h"
 #include <complex>
 #include <cmath>
 #include <iostream>
@@ -36,11 +36,11 @@ static void testLaplacianCotanGraph() {
     std::vector<double> V; std::vector<int32_t> F; icosphere(V, F);
     const auto m = surfaceOf(V.data(), 12, F.data(), 20);
 
-    const auto L = nxr::operators::cotanLaplacian(m);
+    const auto L = nxr::geometry::cotanLaplacian(m);
     EXPECT(L.rows() == 12 && L.cols() == 12, "cotan Laplacian [12,12]");
     // INDEPENDENT cache: requesting cotan did NOT build mass
 
-    const auto& G = nxr::operators::graphLaplacian(m);
+    const auto& G = nxr::geometry::graphLaplacian(m);
     EXPECT(G.rows() == 12, "graph Laplacian [12,12]");
     // graph Laplacian diagonal = vertex degree (>0)
     EXPECT(G.coeff(0,0) > 0.5, "graph Laplacian diagonal = degree");
@@ -54,22 +54,22 @@ static void testMassDecHodge() {
     std::vector<double> V; std::vector<int32_t> F; icosphere(V, F);
     const auto m = surfaceOf(V.data(), 12, F.data(), 20);
 
-    EXPECT(nxr::operators::vertexMass(m, nxr::operators::MassMatrixVariant::MixedVoronoi).rows() == 12, "mass.mixedVoronoi [12,12]");
-    EXPECT(nxr::operators::vertexMass(m, nxr::operators::MassMatrixVariant::MixedVoronoi).nonZeros() == 12, "mass.mixedVoronoi is diagonal (12 nnz)");
-    EXPECT(nxr::operators::vertexMass(m, nxr::operators::MassMatrixVariant::Galerkin).nonZeros() > 12, "mass.galerkin has off-diagonals");
+    EXPECT(nxr::geometry::vertexMass(m, nxr::geometry::MassMatrixVariant::MixedVoronoi).rows() == 12, "mass.mixedVoronoi [12,12]");
+    EXPECT(nxr::geometry::vertexMass(m, nxr::geometry::MassMatrixVariant::MixedVoronoi).nonZeros() == 12, "mass.mixedVoronoi is diagonal (12 nnz)");
+    EXPECT(nxr::geometry::vertexMass(m, nxr::geometry::MassMatrixVariant::Galerkin).nonZeros() > 12, "mass.galerkin has off-diagonals");
     // lumped mass sums to total area
-    double s = 0; auto Ml = nxr::operators::vertexMass(m, nxr::operators::MassMatrixVariant::MixedVoronoi);
+    double s = 0; auto Ml = nxr::geometry::vertexMass(m, nxr::geometry::MassMatrixVariant::MixedVoronoi);
     for (int k = 0; k < Ml.outerSize(); ++k)
         for (Eigen::SparseMatrix<double>::InnerIterator it(Ml,k); it; ++it) s += it.value();
     EXPECT(std::abs(s - nxr::geometry::meshGeometry(m).totalArea) < 1e-9, "lumped mass sums to total area");
 
-    const auto& dec = nxr::operators::assembleDECOperators(m);
+    const auto& dec = nxr::geometry::assembleDECOperators(m);
     EXPECT(dec.d0.rows() == 30 && dec.d0.cols() == 12, "dec.d0 [E,V] = [30,12]");
     EXPECT(dec.d1.rows() == 20 && dec.d1.cols() == 30, "dec.d1 [F,E] = [20,30]");
-    EXPECT(nxr::operators::hodge1(m).rows() == 30, "hodge.h1 [E,E] = [30,30]");
+    EXPECT(nxr::geometry::hodge1(m).rows() == 30, "hodge.h1 [E,E] = [30,30]");
     // requesting mass.mixedVoronoi only built the lumped slot, not galerkin (independent)
     const auto m2 = surfaceOf(V.data(), 12, F.data(), 20);
-    (void)nxr::operators::vertexMass(m2, nxr::operators::MassMatrixVariant::MixedVoronoi);
+    (void)nxr::geometry::vertexMass(m2, nxr::geometry::MassMatrixVariant::MixedVoronoi);
 }
 
 #include <Eigen/Eigenvalues>
@@ -84,26 +84,26 @@ static void testConnectionCovariant() {
     std::cout << "\n=== operators: connection + covariant (the connection as an argument) ===\n";
     std::vector<double> V; std::vector<int32_t> F; icosphere(V, F);
     const auto m = surfaceOf(V.data(), 12, F.data(), 20);     // LC active
-    namespace cl = nxr::operators::laplacian::connection;
+    namespace cl = nxr::geometry::laplacian::connection;
 
-    const auto& K = nxr::operators::vertexConnectionLaplacian(m);
+    const auto& K = nxr::geometry::vertexConnectionLaplacian(m);
     EXPECT(K.rows() == 12 && K.cols() == 12, "connection L [12,12] complex");
     auto herm = (K - Eigen::SparseMatrix<std::complex<double>>(K.adjoint())).norm();
     EXPECT(herm < 1e-9, "LC connection L Hermitian");
     EXPECT(minEigC(K) > -1e-9, "LC connection L PSD on icosphere (Delaunay)");
 
-    const auto& C = nxr::operators::covariantLaplacian(m, nxr::geometry::ConnectionType::LeviCivita, {}, cl::CovariantCoupling::Ambient);
+    const auto& C = nxr::geometry::covariantLaplacian(m, nxr::geometry::ConnectionType::LeviCivita, {}, cl::CovariantCoupling::Ambient);
     EXPECT(C.rows() == 36 && C.cols() == 36, "ambient covariant [3V,3V] = [36,36]");
     EXPECT((C - Eigen::SparseMatrix<double>(C.transpose())).norm() < 1e-9, "covariant symmetric");
 
     // active-gauge sensitivity: trivial gauge yields a different connection L
     std::map<int,double> sing{{0,1.0},{3,1.0}};
-    const auto& Kt = nxr::operators::vertexConnectionLaplacian(m, ConnectionType::Trivial, sing);
+    const auto& Kt = nxr::geometry::vertexConnectionLaplacian(m, ConnectionType::Trivial, sing);
     EXPECT((Kt - K).norm() > 1e-6, "trivial-gauge connection L differs from LC");
 
     // the connection is the argument: the same surface in the other connection gives the other matrix
-    Eigen::SparseMatrix<std::complex<double>> Klc = nxr::operators::vertexConnectionLaplacian(m); // LC
-    Eigen::SparseMatrix<std::complex<double>> Ktri = nxr::operators::vertexConnectionLaplacian(m, ConnectionType::Trivial, sing);
+    Eigen::SparseMatrix<std::complex<double>> Klc = nxr::geometry::vertexConnectionLaplacian(m); // LC
+    Eigen::SparseMatrix<std::complex<double>> Ktri = nxr::geometry::vertexConnectionLaplacian(m, ConnectionType::Trivial, sing);
     EXPECT((Ktri - Klc).norm() > 1e-6, "the trivial connection's Laplacian differs from Levi-Civita's on the same surface");
 }
 
@@ -111,28 +111,28 @@ static void testCovariantCouplingCacheKey() {
     std::cout << "\n=== operators: covariant cache keys on coupling ===\n";
     std::vector<double> V; std::vector<int32_t> F; icosphere(V, F);
     const auto m = surfaceOf(V.data(), 12, F.data(), 20);
-    namespace cl = nxr::operators::laplacian::connection;
+    namespace cl = nxr::geometry::laplacian::connection;
     // Request Product then Ambient on the SAME instance — must NOT alias.
-    Eigen::SparseMatrix<double> Cp = nxr::operators::covariantLaplacian(m, nxr::geometry::ConnectionType::LeviCivita, {}, cl::CovariantCoupling::Product);
-    Eigen::SparseMatrix<double> Ca = nxr::operators::covariantLaplacian(m, nxr::geometry::ConnectionType::LeviCivita, {}, cl::CovariantCoupling::Ambient);
+    Eigen::SparseMatrix<double> Cp = nxr::geometry::covariantLaplacian(m, nxr::geometry::ConnectionType::LeviCivita, {}, cl::CovariantCoupling::Product);
+    Eigen::SparseMatrix<double> Ca = nxr::geometry::covariantLaplacian(m, nxr::geometry::ConnectionType::LeviCivita, {}, cl::CovariantCoupling::Ambient);
     EXPECT((Cp - Ca).norm() > 1e-6, "product covariant != ambient covariant");
     // Re-requesting Product returns the Product matrix again (rebuild on mismatch).
-    Eigen::SparseMatrix<double> Cp2 = nxr::operators::covariantLaplacian(m, nxr::geometry::ConnectionType::LeviCivita, {}, cl::CovariantCoupling::Product);
+    Eigen::SparseMatrix<double> Cp2 = nxr::geometry::covariantLaplacian(m, nxr::geometry::ConnectionType::LeviCivita, {}, cl::CovariantCoupling::Product);
     EXPECT((Cp2 - Cp).norm() < 1e-12, "re-request of product coupling is stable");
 
     // Ambient is the default coupling (full 3D-frame embedded covariant).
     const auto md = surfaceOf(V.data(), 12, F.data(), 20);
-    Eigen::SparseMatrix<double> Cdef = nxr::operators::covariantLaplacian(md);   // no arg
-    Eigen::SparseMatrix<double> Camb = nxr::operators::covariantLaplacian(md, nxr::geometry::ConnectionType::LeviCivita, {}, cl::CovariantCoupling::Ambient);
+    Eigen::SparseMatrix<double> Cdef = nxr::geometry::covariantLaplacian(md);   // no arg
+    Eigen::SparseMatrix<double> Camb = nxr::geometry::covariantLaplacian(md, nxr::geometry::ConnectionType::LeviCivita, {}, cl::CovariantCoupling::Ambient);
     EXPECT((Cdef - Camb).norm() < 1e-12, "default covariant() == Ambient");
 
     // Ambient must NOT build the connection Laplacian K (it ignores it) — the
     // intrinsic connection assembly is skipped for the 3D-frame view.
     const auto ma = surfaceOf(V.data(), 12, F.data(), 20);
-    (void)nxr::operators::covariantLaplacian(ma, nxr::geometry::ConnectionType::LeviCivita, {}, cl::CovariantCoupling::Ambient);
+    (void)nxr::geometry::covariantLaplacian(ma, nxr::geometry::ConnectionType::LeviCivita, {}, cl::CovariantCoupling::Ambient);
     // Product DOES build K (it puts the intrinsic connection on the tangent block).
     const auto mp = surfaceOf(V.data(), 12, F.data(), 20);
-    (void)nxr::operators::covariantLaplacian(mp, nxr::geometry::ConnectionType::LeviCivita, {}, cl::CovariantCoupling::Product);
+    (void)nxr::geometry::covariantLaplacian(mp, nxr::geometry::ConnectionType::LeviCivita, {}, cl::CovariantCoupling::Product);
 }
 
 static double minEigReal(const Eigen::SparseMatrix<double>& K) {
@@ -148,7 +148,7 @@ static void testOperatorsUnderIntrinsicDelaunay() {
     std::vector<double>  V = {0,0,0,  2,0,0,  1,0.2,0,  1,-0.2,0};
     std::vector<int32_t> F = {0,2,1,  0,1,3};
     const auto mN = surfaceOf(V.data(), 4, F.data(), 2, /*intrinsicDelaunay=*/true);
-    const auto& L = nxr::operators::cotanLaplacian(mN);   // sources from operatorGeometry()
+    const auto& L = nxr::geometry::cotanLaplacian(mN);   // sources from operatorGeometry()
     EXPECT(L.rows() == 4, "normalized cotan operator [4,4]");
     EXPECT(minEigReal(L) > -1e-9, "cotanLaplacian is PSD under intrinsicDelaunay");
 }

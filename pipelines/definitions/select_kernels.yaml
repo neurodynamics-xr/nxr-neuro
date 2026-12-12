@@ -33,7 +33,7 @@ parameters:
 
 steps:
   before:
-    - {node: select.kernels, with: {quantity: $quantity, profile: $profile, chart: $chart, width: $width, width_rule: $width_rule, gain: $gain, half_width: $half_width, bands: $bands, centres: $centres, grid_from: $grid_from, grid_to: $grid_to, voices: $voices, names: $names}, out: kernels}
+    - {node: selection.kernels, with: {quantity: $quantity, profile: $profile, chart: $chart, width: $width, width_rule: $width_rule, gain: $gain, half_width: $half_width, bands: $bands, centres: $centres, grid_from: $grid_from, grid_to: $grid_to, voices: $voices, names: $names}, out: kernels}
 
 outputs:
   kernels: {kind: selection, type: kernels, name: $name, on: line}

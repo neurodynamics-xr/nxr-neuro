@@ -67,7 +67,7 @@ ScaleInputs read_scale_inputs(SubjectWriter& sub, const std::string& recording_i
   std::vector<Row> joints, labellings;
   joints = nxr::io::selection::set_rows_with_param(sub, "product");
   labellings = nxr::io::selection::set_rows_with_param(sub, "cells_of");
-  const graph::Bound bound(sub, nullptr);
+  const expression::Bound bound(sub, nullptr);
   const auto selection_of = [&](const std::string& id) { return bound.selection(id); };
   const auto manifold_of = [&](const std::string& id) { return bound.manifold(id); };
   const auto stats = statistics_of(sub, recording_id, std::string("amplitude"));

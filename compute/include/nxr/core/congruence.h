@@ -23,7 +23,7 @@ std::vector<std::complex<double>> congruence(const Eigen::MatrixXd& A, const Eig
 Eigen::MatrixXcd congruence(const Eigen::MatrixXd& A, const Eigen::MatrixXcd& M);
 
 /** BLOCKS on a pattern: A [b·n x m] holds b consecutive rows an element (a free-orientation kernel: x y z a source); out[p] is the b x b block
- *  (A M Aᴴ)(element u, element v) for pairs(p) = (u, v): the cross-spectrum of u's b components with v's (nxr::meeg::crossTensor's, batched).
+ *  (A M Aᴴ)(element u, element v) for pairs(p) = (u, v): the cross-spectrum of u's b components with v's (nxr::instrument::crossTensor's, batched).
  *  Throws std::invalid_argument on a shape mismatch or a pair outside [0, n). */
 std::vector<Eigen::MatrixXcd> blockCongruence(const Eigen::MatrixXd& A, const Eigen::MatrixXcd& M, const Pairs& pairs, int b);
 

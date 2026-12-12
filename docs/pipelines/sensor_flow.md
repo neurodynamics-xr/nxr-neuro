@@ -73,15 +73,15 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`signal.projector`](../nodes.md) | channels=recording_channels |  | projector |
-| before | [`signal.mode_analysis`](../nodes.md) | package=package, channel_map=channel_map | modes=exact_and_constant, normalisation=unit_mass | operator |
-| after | [`signal.apply_to_spectra`](../nodes.md) | spectra=channel_spectra, operator=operator, projector=projector |  | spectra |
-| after | [`signal.spectral_flow`](../nodes.md) | spectra=spectra, package=package, frequency=atoms, scale=bands | frequency_weighting=kernels, frequency_normalisation=$frequency_normalisation, support_floor=$support_floor | whole_vertices, whole_edges, whole_modes, pair_vertices, pair_edges, pair_modes |
-| after | [`signal.atom_time_cells`](../nodes.md) | spectra=spectra, package=package, frequency=atoms, scale=bands, grid=time_grid, product=time_atom_bands | frequency_normalisation=$frequency_normalisation, support_floor=$support_floor, cell_width=$cell_width | edge_cells, vertex_cells |
-| after | [`stats.sign_flip_consistency`](../nodes.md) | edge_cells=edge_cells, vertex_cells=vertex_cells | elements=$flip_elements, patterns=$patterns, seed=$seed, cells_per_flip=$cells_per_flip | consistency, consistency_summary, whole_consistency, whole_consistency_summary |
-| after | [`signal.sensor_power`](../nodes.md) | spectra=spectra, package=package |  | power |
-| after | [`stats.aperiodic_fit`](../nodes.md) | power=power | knee=false, fit_range=$aperiodic_range, iterations=3, threshold=2.0 | aperiodic_fit |
-| after | [`stats.aperiodic_fit`](../nodes.md) | power=power | knee=true, fit_range=$aperiodic_range, iterations=3, threshold=2.0 | aperiodic_fit_knee |
+| before | [`operators.projector`](../nodes.md) | channels=recording_channels |  | projector |
+| before | [`spectral.mode_analysis`](../nodes.md) | package=package, channel_map=channel_map | modes=exact_and_constant, normalisation=unit_mass | operator |
+| after | [`spectral.apply_to_spectra`](../nodes.md) | spectra=channel_spectra, operator=operator, projector=projector |  | spectra |
+| after | [`spectral.spectral_flow`](../nodes.md) | spectra=spectra, package=package, frequency=atoms, scale=bands | frequency_weighting=kernels, frequency_normalisation=$frequency_normalisation, support_floor=$support_floor | whole_vertices, whole_edges, whole_modes, pair_vertices, pair_edges, pair_modes |
+| after | [`spectral.atom_time_cells`](../nodes.md) | spectra=spectra, package=package, frequency=atoms, scale=bands, grid=time_grid, product=time_atom_bands | frequency_normalisation=$frequency_normalisation, support_floor=$support_floor, cell_width=$cell_width | edge_cells, vertex_cells |
+| after | [`statistics.sign_flip_consistency`](../nodes.md) | edge_cells=edge_cells, vertex_cells=vertex_cells | elements=$flip_elements, patterns=$patterns, seed=$seed, cells_per_flip=$cells_per_flip | consistency, consistency_summary, whole_consistency, whole_consistency_summary |
+| after | [`spectral.sensor_power`](../nodes.md) | spectra=spectra, package=package |  | power |
+| after | [`statistics.aperiodic_fit`](../nodes.md) | power=power | knee=false, fit_range=$aperiodic_range, iterations=3, threshold=2.0 | aperiodic_fit |
+| after | [`statistics.aperiodic_fit`](../nodes.md) | power=power | knee=true, fit_range=$aperiodic_range, iterations=3, threshold=2.0 | aperiodic_fit_knee |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 
@@ -109,16 +109,16 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 ```text
 THE SENSOR-SPACE FLOW ANALYSIS (spec docs/specs/2026-11-24-sensor-flow.md): the flow of the magnetic field on the sensor surface, per atom of the joint frequency x eigenvalue level.
 THE CHUNK FFT IS STORED ONCE (the pipeline `rfft`, on the recording's channels, `{recording}_rfft`): this run reads it, made first over the run's span when it is not
-stored for it (`made_by ... span: recording`: the recording's stored chunk FFT, full resolution, made once; this run reads its region: its chunks and the bins of frequency_span), and signal.apply_to_spectra reads it in the serving operator's rows bin
+stored for it (`made_by ... span: recording`: the recording's stored chunk FFT, full resolution, made once; this run reads its region: its chunks and the bins of frequency_span), and spectral.apply_to_spectra reads it in the serving operator's rows bin
 by bin (equal to the operator before the transform). The recording is read for its shape only. The chunk spectra below are made from it, never by transforming again.
 
-THE GRAPH. before: the sensor surface's Hodge-Dirac eigenvectors + its vertex-to-channel map --[signal.mode_analysis, modes exact_and_constant, unit_mass]--> the serving operator (the field's
+THE GRAPH. before: the sensor surface's Hodge-Dirac eigenvectors + its vertex-to-channel map --[spectral.mode_analysis, modes exact_and_constant, unit_mass]--> the serving operator (the field's
 coordinates: the constant and the exact modes), bound once.
-chunks: recording, each chunk with an overlap of half a chunk on each side (reflected at the recording's ends) --[signal.linear_map: the serving operator; signal.rfft: one transform of 2^16 samples, no window, no
-taper, no zero padding, the bins of [0, 60) Hz]--> the chunk's spectrum --[signal.chunk_spectra]--> the cross-spectrum in its factored form, stored.
-after: --[signal.spectral_flow: the atoms (Gaussians normalised by the sum of their squared gains) x the cos² eigenvalue bands and their pairs]--> power, phase current per edge and
-per vertex, Hodge-Dirac flow coefficients, potential and stream; --[signal.atom_time_cells]--> the same summed over each tile of the STORED time grid (measurements over grid x atoms x bands); --[stats.sign_flip_consistency]--> R1 per edge on those cells rolled up to each atom's own window;
-optional (aperiodic: true): --[signal.sensor_power]--> --[stats.aperiodic_fit]--> each sensor's aperiodic background.
+chunks: recording, each chunk with an overlap of half a chunk on each side (reflected at the recording's ends) --[operators.linear_map: the serving operator; spectral.rfft: one transform of 2^16 samples, no window, no
+taper, no zero padding, the bins of [0, 60) Hz]--> the chunk's spectrum --[spectral.chunk_spectra]--> the cross-spectrum in its factored form, stored.
+after: --[spectral.spectral_flow: the atoms (Gaussians normalised by the sum of their squared gains) x the cos² eigenvalue bands and their pairs]--> power, phase current per edge and
+per vertex, Hodge-Dirac flow coefficients, potential and stream; --[spectral.atom_time_cells]--> the same summed over each tile of the STORED time grid (measurements over grid x atoms x bands); --[statistics.sign_flip_consistency]--> R1 per edge on those cells rolled up to each atom's own window;
+optional (aperiodic: true): --[spectral.sensor_power]--> --[statistics.aperiodic_fit]--> each sensor's aperiodic background.
 Every value below is a stated choice of this definition (the nodes default nothing). The atoms and bands are kernel sets made first by `select_kernels` (nxr's flow analysis's atoms: centres
 4 x 2^(k/5) Hz, k = 0..16, gaussian, chart linear, width_rule proportional, width 0.19622 (FWHM = 2 sqrt(2 ln 2) / 12 x the centre: a standard deviation of centre / 12), gain 2;
 the bands: profile cos2_partition on the eigenvalue line, chart log2, centres as wavelengths).

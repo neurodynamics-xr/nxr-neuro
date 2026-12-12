@@ -9,7 +9,7 @@
 
 #include <Eigen/Dense>
 
-#include "nxr/signal/wavelet.h"
+#include "nxr/spectral/line/wavelet.h"
 
 #include "nxr/io/array_reader.h"
 #include "nxr/io/subject_reads.h"
@@ -83,9 +83,9 @@ inline std::optional<Eigen::MatrixXd> stored_map(nxr::io::SubjectWriter& sub, co
   return m;
 }
 
-/** the DIRECT value of the frames step (`signal.analytic_frames`): the band's (Morlet, [lo, hi] Hz) analytic signal of x [M x T] (floats, row-major) read at `pos` (samples, not whole) by wt, [M x J] complex, on the whole record as one block */
+/** the DIRECT value of the frames step (`spectral.analytic_frames`): the band's (Morlet, [lo, hi] Hz) analytic signal of x [M x T] (floats, row-major) read at `pos` (samples, not whole) by wt, [M x J] complex, on the whole record as one block */
 inline Eigen::MatrixXcd analytic_at_frames(const std::vector<float>& x, int M, int T, double fs, double lo, double hi, const std::vector<double>& pos) {
-  namespace tb = nxr::signal::timefilterbank;
+  namespace tb = nxr::spectral::timefilterbank;
   tb::Design d(tb::Family::Morlet, 2.0, tb::Sides::Analytic);
   d.bands = {{lo, hi}};
   d.edgeBins = tb::EdgeBins::Drop;
@@ -95,6 +95,6 @@ inline Eigen::MatrixXcd analytic_at_frames(const std::vector<float>& x, int M, i
   for (int c = 0; c < M; ++c) for (int t = 0; t < T; ++t) X(c, H + t) = x[static_cast<std::size_t>(c) * T + t];
   Eigen::VectorXd at(static_cast<long>(pos.size()));
   for (std::size_t j = 0; j < pos.size(); ++j) at(static_cast<long>(j)) = pos[j] + static_cast<double>(H);
-  return nxr::signal::wt(bank, 0, X, at);
+  return nxr::spectral::wt(bank, 0, X, at);
 }
 }  // namespace nxrtest

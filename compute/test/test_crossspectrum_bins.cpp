@@ -9,9 +9,9 @@
 #include <vector>
 
 #include "check.h"
-#include "nxr/signal/crossspectral.h"
+#include "nxr/spectral/line/crossspectral.h"
 
-using namespace nxr::signal;
+using namespace nxr::spectral;
 using namespace nxr::core;
 using cd = std::complex<double>;
 

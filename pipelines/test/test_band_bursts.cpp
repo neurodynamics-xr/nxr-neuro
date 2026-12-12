@@ -19,7 +19,7 @@
 #include "check.h"
 #include "store_at.h"
 #include "nxr/bst/entities.h"
-#include "nxr/signal/timefilterbank.h"
+#include "nxr/spectral/line/timefilterbank.h"
 #include "nxr/io.h"
 #include "nxr/io/measures.h"
 #include "nxr/io/task/task.h"
@@ -27,12 +27,12 @@
 #include "nxr/io/yaml.h"
 #include "nxr/pipelines/runner.h"
 #include "nxr/pipelines/run_shipped.h"
-#include "nxr/stats/summary.h"
-#include "nxr/signal/filters_fir.h"
+#include "nxr/statistics/summary.h"
+#include "nxr/spectral/line/filters_fir.h"
 #include "make_grids.h"
 
 using namespace nxr::io;
-namespace g = nxr::pipelines::graph;
+namespace g = nxr::pipelines::expression;
 namespace fs = std::filesystem;
 namespace tk = nxr::io::task;
 
@@ -141,9 +141,9 @@ int main() {
   CHECK(amp_mv.rows == M && amp_mv.members == TT && peak_mv.members == TT);
   const std::vector<double>& arr = amp_mv.values;
   {
-    const auto gain = [&](double f) { return nxr::signal::timefilterbank::morletBand(f, 8.0, 16.0); };
-    const auto h = nxr::signal::gainTaps(gain, sfreq, false), q = nxr::signal::gainTaps(gain, sfreq, true);
-    const auto re = nxr::signal::convolveRows(xf.data(), M, T, h, 0, T, false), im = nxr::signal::convolveRows(xf.data(), M, T, q, 0, T, true);
+    const auto gain = [&](double f) { return nxr::spectral::timefilterbank::morletBand(f, 8.0, 16.0); };
+    const auto h = nxr::spectral::gainTaps(gain, sfreq, false), q = nxr::spectral::gainTaps(gain, sfreq, true);
+    const auto re = nxr::spectral::convolveRows(xf.data(), M, T, h, 0, T, false), im = nxr::spectral::convolveRows(xf.data(), M, T, q, 0, T, true);
     double worst = 0, scale = 0;
     for (int c = 0; c < M; ++c)
       for (std::int64_t t = 0; t < T / W; ++t) {
@@ -169,7 +169,7 @@ int main() {
       // the baseline is the median and robust SD of the stored amplitude tiles (channel 2: no burst)
       std::vector<double> c2;
       for (std::int64_t t = 0; t < TT; ++t) { const double v = arr[static_cast<std::size_t>(2 * TT + t)]; if (std::isfinite(v)) c2.push_back(v); }
-      CHECK(std::abs(st.values[2 * 2] - nxr::stats::median(c2)) < 1e-12 && std::abs(st.values[2 * 2 + 1] - nxr::stats::mad(c2)) < 1e-12);
+      CHECK(std::abs(st.values[2 * 2] - nxr::statistics::median(c2)) < 1e-12 && std::abs(st.values[2 * 2 + 1] - nxr::statistics::mad(c2)) < 1e-12);
       // the same from the STORED amplitude by the verb (summarize a stored measurement): the run's baseline
       const auto vr = nxr::pipelines::run_shipped(ds, sub, "summarize", Json{{"over", lvl->name}, {"of", "rest"}, {"measure", "amplitude"}, {"summaries", Json::array({"median", "mad"})}, {"name", "rest_alpha_baseline"}}, false);
       const StoredStatistic vs = read_statistic(sub, "rest_alpha_baseline");
@@ -200,9 +200,9 @@ int main() {
   std::vector<double> dur_all;
   {
     const std::int64_t TW = W;
-    const auto gain = [&](double f) { return nxr::signal::timefilterbank::morletBand(f, 8.0, 16.0); };
-    const auto h = nxr::signal::gainTaps(gain, sfreq, false), q = nxr::signal::gainTaps(gain, sfreq, true);
-    const auto re = nxr::signal::convolveRows(xf.data(), M, T, h, 0, T, false), im = nxr::signal::convolveRows(xf.data(), M, T, q, 0, T, true);
+    const auto gain = [&](double f) { return nxr::spectral::timefilterbank::morletBand(f, 8.0, 16.0); };
+    const auto h = nxr::spectral::gainTaps(gain, sfreq, false), q = nxr::spectral::gainTaps(gain, sfreq, true);
+    const auto re = nxr::spectral::convolveRows(xf.data(), M, T, h, 0, T, false), im = nxr::spectral::convolveRows(xf.data(), M, T, q, 0, T, true);
     auto env = [&](int c, std::int64_t k) { const double a = re[static_cast<std::size_t>(c * T + k)], b = im[static_cast<std::size_t>(c * T + k)]; return static_cast<double>(static_cast<float>(std::sqrt(a * a + b * b))); };
     const auto evs = nxr::io::selection::spans_of(sub.db(), sub.store(), bs["id"].get<std::string>());
     const Json params = tsub.require_id(tk::Cls::selection, bs["id"].get<std::string>()).params;
@@ -264,10 +264,10 @@ int main() {
         double tot = 0; for (double v : d) tot += v;
         CHECK(std::abs(at(c, 2, 1) - tot) < 1e-5);
         if (d.empty()) { CHECK(std::isnan(at(c, 2, 2))); continue; }
-        CHECK(std::abs(at(c, 2, 2) - nxr::stats::median(d)) < 1e-5 && std::abs(at(c, 2, 3) - nxr::stats::mean(d)) < 1e-5);
-        CHECK(std::abs(at(c, 0, 2) - nxr::stats::median(amp_by[static_cast<std::size_t>(c)])) < 1e-5);
-        CHECK(std::abs(at(c, 1, 3) - nxr::stats::mean(peak_by[static_cast<std::size_t>(c)])) < 1e-5);
-        CHECK(std::abs(at(c, 0, 7) - nxr::stats::percentile(amp_by[static_cast<std::size_t>(c)], 90)) < 1e-5);
+        CHECK(std::abs(at(c, 2, 2) - nxr::statistics::median(d)) < 1e-5 && std::abs(at(c, 2, 3) - nxr::statistics::mean(d)) < 1e-5);
+        CHECK(std::abs(at(c, 0, 2) - nxr::statistics::median(amp_by[static_cast<std::size_t>(c)])) < 1e-5);
+        CHECK(std::abs(at(c, 1, 3) - nxr::statistics::mean(peak_by[static_cast<std::size_t>(c)])) < 1e-5);
+        CHECK(std::abs(at(c, 0, 7) - nxr::statistics::percentile(amp_by[static_cast<std::size_t>(c)], 90)) < 1e-5);
       }
       CHECK(at(0, 3, 0) == 1 && std::abs(at(0, 3, 1) - gap_by[0][0]) < 1e-4 && at(1, 3, 0) == 0 && at(2, 3, 0) == 0);   // one interval on channel 0; none on 1 and 2
       CHECK(text(ss.row, "partition_selection_id") == bs["id"].get<std::string>());
@@ -322,14 +322,14 @@ int main() {
         "inputs:\n  recording: {field: recording, each: true}\n  grid: {selection: any, manifold: recording.time, where: {name: \"{recording} time grid band 8-16 Hz\"}}\n"
         "  bad: {selection: spans, manifold: recording.time, where: {name: \"{recording}_bad_segments\"}, required: false}\n"
         "parameters:\n  band: {default: \"8-16 Hz\", meaning: test, unit: Hz}\nsteps:\n  chunks:\n    over: recording\n    do:\n"
-        "      - {node: signal.envelope, in: {x: recording}, with: {band: $band}, out: amp}\n"
-        "      - {node: measurement.reduce, in: {x: amp, over: grid, exclude: bad}, with: {measures: [median]}, out: [med, med_ingredients]}\n"
+        "      - {node: spectral.envelope, in: {x: recording}, with: {band: $band}, out: amp}\n"
+        "      - {node: selection.reduce, in: {x: amp, over: grid, exclude: bad}, with: {measures: [median]}, out: [med, med_ingredients]}\n"
         "outputs:\n  med: {kind: measurement, over: grid, of: recording}\n";
     const g::Definition dm = g::parse(parse_yaml(yaml, "test.yaml"), "test.yaml", yaml);
     const auto rm = g::run(ds, sub, dm, Json::object(), all);
-    const auto gain = [&](double f) { return nxr::signal::timefilterbank::morletBand(f, 8.0, 16.0); };
-    const auto h = nxr::signal::gainTaps(gain, sfreq, false), q = nxr::signal::gainTaps(gain, sfreq, true);
-    const auto re = nxr::signal::convolveRows(xf.data(), M, T, h, 0, T, false), im = nxr::signal::convolveRows(xf.data(), M, T, q, 0, T, true);
+    const auto gain = [&](double f) { return nxr::spectral::timefilterbank::morletBand(f, 8.0, 16.0); };
+    const auto h = nxr::spectral::gainTaps(gain, sfreq, false), q = nxr::spectral::gainTaps(gain, sfreq, true);
+    const auto re = nxr::spectral::convolveRows(xf.data(), M, T, h, 0, T, false), im = nxr::spectral::convolveRows(xf.data(), M, T, q, 0, T, true);
     auto env = [&](int c, std::int64_t k) { const double a = re[static_cast<std::size_t>(c * T + k)], b = im[static_cast<std::size_t>(c * T + k)]; return static_cast<double>(static_cast<float>(std::sqrt(a * a + b * b))); };
     std::vector<double> first;
     for (const char* rec : {"rest", "rest_b"}) {
@@ -345,7 +345,7 @@ int main() {
         for (std::int64_t t = 0; t < T / W; ++t) {
           std::vector<double> v;
           for (std::int64_t k = t * W; k < (t + 1) * W; ++k) v.push_back(env(c, k));
-          const double want = nxr::stats::median(v), got = a.values[static_cast<std::size_t>(c * a.members + t)];
+          const double want = nxr::statistics::median(v), got = a.values[static_cast<std::size_t>(c * a.members + t)];
           worst = std::max(worst, std::abs(got - want)); scale = std::max(scale, want);
         }
       std::printf("  median per tile (%s) vs the direct median of |z|: %.2e (of %.2e)\n", rec, worst, scale);

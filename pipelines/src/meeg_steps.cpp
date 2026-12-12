@@ -1,13 +1,13 @@
-// nxr-pipelines — THE M/EEG NODES: the source-imaging steps as pure nodes of nxr::graph::registry() (grouped names `meeg.*`), each the wrapper of the maths of
+// nxr-pipelines — THE M/EEG NODES: the source-imaging steps as pure nodes of nxr::expression::registry() (grouped names `meeg.*`), each the wrapper of the maths of
 // meeg/ (nxr::meeg): the same function a test calls directly. A node reads what it is handed (the streamed recording, stored arrays as constants, the facts of
 // its ports: a recording's channel types and quality) and describes what it made (`Array::meta["describe"]`); the definition says where it is stored.
 //
-//   meeg.noise_covariance  accumulate  x [channels x samples]  ->  channels (the good channels of the imaging types, indices), covariance [M x M] (a statistic)
-//   meeg.spherical_head_model  array   channels (sensor geometry) + sources + meg/eeg surfaces  ->  gain (an operator), grid (the source positions)
-//   meeg.minimum_norm      array       forward (a head model) + covariance (a statistic on a pick)  ->  kernel, channels, covariance, whitener
-//   meeg.lcmv              array       forward + data covariance + noise covariance + source surface  ->  kernel (fixed, scalar), channels, whitener, data whitener
-//   meeg.region_pca_basis  array       kernel (fixed) + the span's covariance + partition + source surface  ->  basis (each region's component and peak source as channel weights)
-//   meeg.region_pca        accumulate  x + basis  ->  map (regions x channels), channels: each component signed by the span's extremes (the offsets in its provenance)
+//   instrument.noise_covariance  accumulate  x [channels x samples]  ->  channels (the good channels of the imaging types, indices), covariance [M x M] (a statistic)
+//   instrument.spherical_head_model  array   channels (sensor geometry) + sources + meg/eeg surfaces  ->  gain (an operator), grid (the source positions)
+//   instrument.minimum_norm      array       forward (a head model) + covariance (a statistic on a pick)  ->  kernel, channels, covariance, whitener
+//   instrument.lcmv              array       forward + data covariance + noise covariance + source surface  ->  kernel (fixed, scalar), channels, whitener, data whitener
+//   statistics.region_pca_basis  array       kernel (fixed) + the span's covariance + partition + source surface  ->  basis (each region's component and peak source as channel weights)
+//   statistics.region_pca        accumulate  x + basis  ->  map (regions x channels), channels: each component signed by the span's extremes (the offsets in its provenance)
 #include "nxr/pipelines/meeg_steps.h"
 
 #include <tuple>
@@ -27,35 +27,35 @@
 
 #include <Eigen/Dense>
 
-#include "nxr/graph/node.h"
-#include "nxr/select/constant_q.h"
-#include "nxr/stats/covariance.h"
-#include "nxr/signal/filters.h"
-#include "nxr/signal/graphfilterbank.h"
-#include "nxr/operators/hodge_synthesis_weights.h"
-#include "nxr/signal/speedspectrum.h"
-#include "nxr/select/dyadic.h"
-#include "nxr/signal/phase_gradient.h"
-#include "nxr/measurement/measures.h"
-#include "nxr/measurement/reduce.h"
+#include "nxr/expression/node.h"
+#include "nxr/grid/constant_q.h"
+#include "nxr/statistics/covariance.h"
+#include "nxr/spectral/line/filters.h"
+#include "nxr/spectral/surface/graphfilterbank.h"
+#include "nxr/spectral/surface/hodge_synthesis_weights.h"
+#include "nxr/spectral/joint/speedspectrum.h"
+#include "nxr/grid/dyadic.h"
+#include "nxr/spectral/surface/phase_gradient.h"
+#include "nxr/selection/measures.h"
+#include "nxr/selection/reduce.h"
 #include "nxr/pipelines/spectral_record.h"
-#include "nxr/quantity/quantity.h"
-#include "nxr/signal/fourier.h"
-#include "nxr/signal/timefilterbank.h"
-#include "nxr/signal/wavelet.h"
-#include "nxr/meeg/inverse.h"
-#include "nxr/meeg/beamformer.h"
-#include "nxr/meeg/scouts.h"
+#include "nxr/core/quantity.h"
+#include "nxr/spectral/line/fourier.h"
+#include "nxr/spectral/line/timefilterbank.h"
+#include "nxr/spectral/line/wavelet.h"
+#include "nxr/instrument/inverse.h"
+#include "nxr/instrument/beamformer.h"
+#include "nxr/instrument/scouts.h"
 #include "nxr/geometry/frames.h"
-#include "nxr/meeg/forward.h"
-#include "nxr/meeg/sphere.h"
+#include "nxr/instrument/forward.h"
+#include "nxr/instrument/sphere.h"
 #include "nxr/bst/inverse.h"
 #include "nxr/bst/projectors.h"
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
-namespace ng = nxr::graph;
-using nxr::graph::Json;
+namespace ng = nxr::expression;
+using nxr::expression::Json;
 
 namespace {
 
@@ -97,12 +97,12 @@ std::vector<std::int32_t> good_channels(const ng::PortType& x, const Json& types
   return out;
 }
 
-// ── meeg.noise_covariance ───────────────────────────────────────────────────────────────────────────────────────
+// ── instrument.noise_covariance ───────────────────────────────────────────────────────────────────────────────────────
 // THE NOISE COVARIANCE IS A STATISTIC: the zero-lag second moment of the good channels of the imaging types over the span the caller states, [M x M]; the blocks are its
 // members (each with its own mean removed when remove_mean), the divisor its degrees of freedom. The whitener derived from it is an operator (made by the inverse).
 struct CovPrepared {
   std::vector<std::int32_t> channels;
-  nxr::stats::CovarianceOptions opt;
+  nxr::statistics::CovarianceOptions opt;
   std::int64_t block = 0;   // samples a block; 0: the span is one block
   double sfreq = 0;
   std::string divisor;
@@ -110,13 +110,13 @@ struct CovPrepared {
   std::string unit;
 };
 struct CovState {
-  std::optional<nxr::stats::CovarianceEstimate> acc;
+  std::optional<nxr::statistics::CovarianceEstimate> acc;
   std::int64_t in_block = 0, first = -1, samples = 0;
 };
 
 ng::NodeSpec noise_covariance() {
   ng::NodeSpec n;
-  n.name = "meeg.noise_covariance";
+  n.name = "instrument.noise_covariance";
   n.kind = ng::Kind::accumulate;
   n.inputs = {{"x", "the recording: channels x samples (streamed); its channels' types and quality are the port's facts", false}};
   n.outputs = {{"channels", "the channels covered, in order: the good ones of the types asked (an indices selection of the recording's channels)", false},
@@ -127,11 +127,11 @@ ng::NodeSpec noise_covariance() {
       {"remove_mean", Json(true), "remove each block's mean", "-", {}, false},
       {"divisor", Json("samples_minus_blocks"), "the divisor: samples_minus_blocks | samples | samples_minus_one", "-", {"samples_minus_blocks", "samples", "samples_minus_one"}, false}};
   n.traits = ng::node_traits(ng::TimeBehaviour::stateful, ng::Precision::float64, ng::OutputPrecision::float64, "the blocks' sums are carried across chunks in double");
-  n.matches = "MNE compute_raw_covariance (method empirical); Brainstorm's noise covariance (remove DC offset per file); meeg nxr::stats::CovarianceEstimate";
+  n.matches = "MNE compute_raw_covariance (method empirical); Brainstorm's noise covariance (remove DC offset per file); meeg nxr::statistics::CovarianceEstimate";
   n.description = "the noise covariance of a recording's good imaging channels over a span, as blocks with their own mean removed";
   n.plan = [](const ng::Types& in, const Json& p) {
-    const ng::PortType& x = streamed(in, "x", "meeg.noise_covariance");
-    good_channels(x, p.value("channel_types", Json::array()), "meeg.noise_covariance");
+    const ng::PortType& x = streamed(in, "x", "instrument.noise_covariance");
+    good_channels(x, p.value("channel_types", Json::array()), "instrument.noise_covariance");
     ng::Planned out;
     out.out["channels"] = constant_port("selection");
     out.out["covariance"] = constant_port("statistic");
@@ -141,13 +141,13 @@ ng::NodeSpec noise_covariance() {
     const ng::PortType& x = in.at("x");
     CovPrepared pr;
     pr.types = p.value("channel_types", Json::array());
-    pr.channels = good_channels(x, pr.types, "meeg.noise_covariance");
+    pr.channels = good_channels(x, pr.types, "instrument.noise_covariance");
     pr.sfreq = *x.sfreq;
     pr.unit = x.unit;
     pr.opt.removeMean = p.value("remove_mean", true);
     pr.divisor = p.value("divisor", std::string("samples_minus_blocks"));
-    pr.opt.divisor = pr.divisor == "samples" ? nxr::stats::CovarianceDivisor::Samples
-                     : pr.divisor == "samples_minus_one" ? nxr::stats::CovarianceDivisor::SamplesMinusOne : nxr::stats::CovarianceDivisor::SamplesMinusBlocks;
+    pr.opt.divisor = pr.divisor == "samples" ? nxr::statistics::CovarianceDivisor::Samples
+                     : pr.divisor == "samples_minus_one" ? nxr::statistics::CovarianceDivisor::SamplesMinusOne : nxr::statistics::CovarianceDivisor::SamplesMinusBlocks;
     if (p.contains("block_seconds") && !p["block_seconds"].is_null())
       pr.block = std::max<std::int64_t>(2, static_cast<std::int64_t>(std::llround(p["block_seconds"].get<double>() * pr.sfreq)));
     return std::any(std::move(pr));
@@ -176,11 +176,11 @@ ng::NodeSpec noise_covariance() {
   n.finish = [](const std::any& prepared, std::any state) {
     const CovPrepared& pr = std::any_cast<const CovPrepared&>(prepared);
     const CovState& s = std::any_cast<const CovState&>(state);
-    if (!s.acc || s.samples < 2) ng::refuse("meeg.noise_covariance: the span holds fewer than 2 samples");
+    if (!s.acc || s.samples < 2) ng::refuse("instrument.noise_covariance: the span holds fewer than 2 samples");
     const Eigen::MatrixXd C = s.acc->covariance();
     const std::int64_t M = C.rows(), N = s.acc->samples(), B = s.acc->blocks();
-    const std::int64_t dof = !pr.opt.removeMean || pr.opt.divisor != nxr::stats::CovarianceDivisor::SamplesMinusBlocks
-                                 ? (pr.opt.divisor == nxr::stats::CovarianceDivisor::Samples ? N : N - 1) : N - B;
+    const std::int64_t dof = !pr.opt.removeMean || pr.opt.divisor != nxr::statistics::CovarianceDivisor::SamplesMinusBlocks
+                                 ? (pr.opt.divisor == nxr::statistics::CovarianceDivisor::Samples ? N : N - 1) : N - B;
     ng::Array ch;
     ch.rows = M; ch.cols = 1;
     for (const auto c : pr.channels) ch.data.push_back(c);
@@ -205,16 +205,16 @@ ng::NodeSpec noise_covariance() {
 }
 
 
-// ── meeg.minimum_norm ───────────────────────────────────────────────────────────────────────────────────────────
+// ── instrument.minimum_norm ───────────────────────────────────────────────────────────────────────────────────────────
 // THE MINIMUM-NORM KERNEL (free orientation) from a head model's gain G [channels x 3N] and a noise covariance C on a pick of its channels: G restricted to the pick, the
-// average reference of EEG, sEEG and ECoG applied to both (G := A G, C := A C A^T, per family, unless average_reference is false), then nxr::meeg::unconstrainedKernel.
+// average reference of EEG, sEEG and ECoG applied to both (G := A G, C := A C A^T, per family, unless average_reference is false), then nxr::instrument::unconstrainedKernel.
 // Made: the kernel [3N x M] on the pick, the pick, the covariance it was computed with (re-referenced) and its symmetric whitener [M x M] (a PCA whitener is not stored).
 struct MinNormPrepared {
   Eigen::MatrixXd G, C;
   std::optional<Eigen::MatrixXd> right;      // MNE-Python: the projector the kernel ends with (inv['proj']), [M x M]
   std::vector<std::int32_t> channels;
   std::vector<std::string> types;
-  nxr::meeg::KernelOptions opt;
+  nxr::instrument::KernelOptions opt;
   bool averaged = false;
   std::string forward, covariance, conventions;
   Json projectors = Json::object();          // which projectors went where (the provenance)
@@ -259,8 +259,8 @@ MinNormInputs minimum_norm_inputs(const Eigen::MatrixXd& F, const Eigen::MatrixX
                                   const std::vector<nxr::bst::StoredProjector>& projectors, const std::vector<std::string>& covariance_projectors, const std::string& conventions,
                                   bool average_reference) {
   const Eigen::Index M = static_cast<Eigen::Index>(pick.size()), m = F.rows();
-  if (C.rows() != M || C.cols() != M || static_cast<Eigen::Index>(types.size()) != M) ng::refuse("meeg.minimum_norm: the covariance, its channels and their types do not agree");
-  for (const auto& q : projectors) if (static_cast<Eigen::Index>(q.m) != m) ng::refuse("meeg.minimum_norm: the projector " + q.name + " is on " + std::to_string(q.m) + " channels, the gain on " + std::to_string(m));
+  if (C.rows() != M || C.cols() != M || static_cast<Eigen::Index>(types.size()) != M) ng::refuse("instrument.minimum_norm: the covariance, its channels and their types do not agree");
+  for (const auto& q : projectors) if (static_cast<Eigen::Index>(q.m) != m) ng::refuse("instrument.minimum_norm: the projector " + q.name + " is on " + std::to_string(q.m) + " channels, the gain on " + std::to_string(m));
   MinNormInputs out;
   Json rec = Json::object();
   // the average reference's families among the pick (EEG, sEEG, ECoG with at least two channels)
@@ -345,16 +345,16 @@ MinNormInputs minimum_norm_inputs(const Eigen::MatrixXd& F, const Eigen::MatrixX
 
 namespace {
 
-nxr::meeg::KernelOptions kernel_options(const Json& p) {
-  using namespace nxr::meeg;
+nxr::instrument::KernelOptions kernel_options(const Json& p) {
+  using namespace nxr::instrument;
   const std::string conv = p.value("conventions", std::string("brainstorm"));
-  if (conv != "brainstorm" && conv != "mne") ng::refuse("meeg.minimum_norm: conventions is brainstorm or mne");
+  if (conv != "brainstorm" && conv != "mne") ng::refuse("instrument.minimum_norm: conventions is brainstorm or mne");
   KernelOptions k = conv == "mne" ? mneKernelOptions() : KernelOptions{};
   auto given = [&](const char* key) { return p.contains(key) && !p[key].is_null(); };
   auto pick = [&](const char* key, std::initializer_list<const char*> allowed) {
     const std::string v = p[key].get<std::string>();
     for (const char* a : allowed) if (v == a) return v;
-    ng::refuse(std::string("meeg.minimum_norm: ") + key + " is not one of its choices");
+    ng::refuse(std::string("instrument.minimum_norm: ") + key + " is not one of its choices");
   };
   if (given("depth")) k.depth.enabled = p["depth"].get<bool>();
   if (given("depth_exponent")) k.depth.exponent = p["depth_exponent"].get<double>();
@@ -376,8 +376,8 @@ nxr::meeg::KernelOptions kernel_options(const Json& p) {
   if (given("detect_diagonal")) k.whitener.detectDiagonal = p["detect_diagonal"].get<bool>();
   return k;
 }
-Json kernel_options_record(const nxr::meeg::KernelOptions& o) {
-  using namespace nxr::meeg;
+Json kernel_options_record(const nxr::instrument::KernelOptions& o) {
+  using namespace nxr::instrument;
   auto reg = [](Regularisation r) { return r == Regularisation::Ridge ? "ridge" : r == Regularisation::Diagonal ? "diagonal" : "none"; };
   return Json{{"whitener", Json{{"regularisation", reg(o.whitener.regularisation)}, {"ridge_fraction", o.whitener.ridgeFraction},
                                 {"rank_tolerance", o.whitener.rankTolerance == RankTolerance::SinglePrecision ? "single" : "double"},
@@ -391,7 +391,7 @@ Json kernel_options_record(const nxr::meeg::KernelOptions& o) {
 
 ng::NodeSpec minimum_norm() {
   ng::NodeSpec n;
-  n.name = "meeg.minimum_norm";
+  n.name = "instrument.minimum_norm";
   n.kind = ng::Kind::array;
   n.inputs = {{"forward", "the head model: a stored operator, its gain channels x 3 sources (x y z)", false},
               {"covariance", "the noise covariance: a stored statistic over a pick of the head model's channels", false}};
@@ -418,11 +418,11 @@ ng::NodeSpec minimum_norm() {
       {"ridge_over_rank", Json(), "the ridge's mean eigenvalue over the rank, not the channel count; null: the conventions'", "-", {}, true},
       {"detect_diagonal", Json(), "whiten a diagonal covariance by its diagonal; null: the conventions'", "-", {}, true}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64, "solved in double; the kernel is stored as float32 like every operator");
-  n.matches = "Brainstorm's minimum norm (bst_inverse_linear_2018, free orientation); MNE-Python make_inverse_operator + apply (MNE, loose 1); meeg nxr::meeg::unconstrainedKernel";
+  n.matches = "Brainstorm's minimum norm (bst_inverse_linear_2018, free orientation); MNE-Python make_inverse_operator + apply (MNE, loose 1); meeg nxr::instrument::unconstrainedKernel";
   n.description = "the free-orientation minimum-norm kernel from a head model and a noise covariance, with the whitener it used";
   n.plan = [](const ng::Types& in, const Json& p) {
-    if (!in.count("forward") || in.at("forward").cls != ng::PortClass::operator_) ng::refuse("meeg.minimum_norm: forward is a stored operator (a head model)");
-    if (!in.count("covariance")) ng::refuse("meeg.minimum_norm: covariance is a stored statistic");
+    if (!in.count("forward") || in.at("forward").cls != ng::PortClass::operator_) ng::refuse("instrument.minimum_norm: forward is a stored operator (a head model)");
+    if (!in.count("covariance")) ng::refuse("instrument.minimum_norm: covariance is a stored statistic");
     kernel_options(p);
     ng::Planned out;
     out.out["kernel"] = constant_port("operator");
@@ -435,20 +435,20 @@ ng::NodeSpec minimum_norm() {
     MinNormPrepared pr;
     const auto f = constants.find("forward"), c = constants.find("covariance");
     if (f == constants.end() || c == constants.end() || f->second.meta.value("placeholder", false) || c->second.meta.value("placeholder", false))
-      ng::refuse("meeg.minimum_norm: the head model and the covariance were not handed over");
+      ng::refuse("instrument.minimum_norm: the head model and the covariance were not handed over");
     const ng::Array& F = f->second;
     const ng::Array& S = c->second;
     pr.forward = F.meta.value("name", std::string());
     pr.covariance = S.meta.value("name", std::string());
     if (F.meta.value("to_manifold_id", std::string()) != S.meta.value("channels_manifold_id", std::string()))
-      ng::refuse("meeg.minimum_norm: " + pr.covariance + " is on other channels than " + pr.forward + " (a covariance of another channel set is matched to the head model's by name when it is prepared)");
-    if (F.cols % 3 != 0) ng::refuse("meeg.minimum_norm: " + pr.forward + ": the gain is not channels x 3N");
+      ng::refuse("instrument.minimum_norm: " + pr.covariance + " is on other channels than " + pr.forward + " (a covariance of another channel set is matched to the head model's by name when it is prepared)");
+    if (F.cols % 3 != 0) ng::refuse("instrument.minimum_norm: " + pr.forward + ": the gain is not channels x 3N");
     pr.channels = S.meta.value("channels", std::vector<std::int32_t>());
     pr.types = S.meta.value("channel_types", std::vector<std::string>());
     const std::int64_t M = static_cast<std::int64_t>(pr.channels.size());
-    if (M == 0 || S.rows != M || S.cols != M) ng::refuse("meeg.minimum_norm: " + pr.covariance + ": its array does not fit its channels");
+    if (M == 0 || S.rows != M || S.cols != M) ng::refuse("instrument.minimum_norm: " + pr.covariance + ": its array does not fit its channels");
     const Eigen::MatrixXd C = Eigen::Map<const Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>>(S.data.data(), M, M);
-    for (const std::int32_t ch : pr.channels) if (ch < 0 || ch >= F.rows) ng::refuse("meeg.minimum_norm: a channel of " + pr.covariance + " is outside the gain's channels");
+    for (const std::int32_t ch : pr.channels) if (ch < 0 || ch >= F.rows) ng::refuse("instrument.minimum_norm: a channel of " + pr.covariance + " is outside the gain's channels");
     const Eigen::MatrixXd Fall = Eigen::Map<const Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>>(F.data.data(), F.rows, F.cols);
     pr.opt = kernel_options(p);
     pr.conventions = p.value("conventions", std::string("brainstorm"));
@@ -461,7 +461,7 @@ ng::NodeSpec minimum_norm() {
   };
   n.run = [](const std::any& prepared, const ng::Arrays&) {
     const MinNormPrepared& pr = std::any_cast<const MinNormPrepared&>(prepared);
-    nxr::meeg::Kernel ker = nxr::meeg::unconstrainedKernel(pr.G, pr.C, pr.types, pr.opt);
+    nxr::instrument::Kernel ker = nxr::instrument::unconstrainedKernel(pr.G, pr.C, pr.types, pr.opt);
     if (pr.right) ker.K = ker.K * *pr.right;                            // MNE-Python's kernel ends with the projector (trans = eigen_fields . whitener . proj)
     const std::int64_t M = static_cast<std::int64_t>(pr.channels.size()), R = ker.K.rows(), N = R / 3;
     const Json options = kernel_options_record(pr.opt);
@@ -469,12 +469,12 @@ ng::NodeSpec minimum_norm() {
     // the producer record in the importer's keys (nxr::bst::inverse_method_of reads it the same), plus what a computed kernel adds
     Json producer = Json{{"method", "MNE"}, {"method_comment", "MN"}, {"units", "A.m"}, {"n_channels", M}, {"n_sources", R}, {"n_components", 3},
                          {"source_ori", "free"}, {"inverse_method", "minnorm"}, {"inverse_measure", "amplitude"}, {"source_orient", Json::array({"free"})},
-                         {"use_depth", pr.opt.depth.enabled}, {"noise_method", w.regularisation == nxr::meeg::Regularisation::Ridge ? "reg" : w.regularisation == nxr::meeg::Regularisation::Diagonal ? "diag" : "none"},
+                         {"use_depth", pr.opt.depth.enabled}, {"noise_method", w.regularisation == nxr::instrument::Regularisation::Ridge ? "reg" : w.regularisation == nxr::instrument::Regularisation::Diagonal ? "diag" : "none"},
                          {"snr_method", "fixed"}, {"snr_fixed", pr.opt.snr}, {"whitener_rank", ker.whitenerRank}, {"lambda", ker.lambda},
                          {"computed", Json{{"options", options}, {"conventions", pr.conventions}, {"average_reference", pr.averaged}, {"projectors", pr.projectors}, {"forward", pr.forward}, {"noise_cov", pr.covariance}, {"notes", ker.notes}}}};
     if (!pr.channels_matched.is_null()) producer["computed"]["noise_cov_channels"] = pr.channels_matched;
     if (pr.opt.depth.enabled) { producer["weight_exp"] = pr.opt.depth.exponent; producer["weight_limit"] = pr.opt.depth.limit; }
-    if (w.regularisation == nxr::meeg::Regularisation::Ridge) producer["noise_reg"] = w.ridgeFraction;
+    if (w.regularisation == nxr::instrument::Regularisation::Ridge) producer["noise_reg"] = w.ridgeFraction;
     const std::optional<Json> inverse = nxr::bst::inverse_method_of(producer);   // the importer's shape, so a computed kernel is found as an imported one is
     ng::Array K;
     K.rows = R; K.cols = M;
@@ -513,17 +513,17 @@ ng::NodeSpec minimum_norm() {
 }
 
 
-// ── meeg.spherical_head_model ───────────────────────────────────────────────────────────────────────────────────
+// ── instrument.spherical_head_model ───────────────────────────────────────────────────────────────────────────────────
 // THE HEAD MODEL (the gain, sources to channels) in spheres: MEG by Sarvas in one sphere fitted to the MEG surface (single_sphere) or one sphere a sensor (overlapping_spheres,
 // Brainstorm's default), EEG in three concentric shells fitted to the EEG surface (Berg-Scherg or the series). The sources are the vertices of the source surface (x y z
 // moments); the sensors are the channels' coils with their weights when stored, else one point a channel. Channels of no computed type keep zero rows.
 using MatRM = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
-Json sphere_record(const nxr::meeg::Sphere& s) { return Json{{"centre", Json::array({s.centre(0), s.centre(1), s.centre(2)})}, {"radius", s.radius}}; }
+Json sphere_record(const nxr::instrument::Sphere& s) { return Json{{"centre", Json::array({s.centre(0), s.centre(1), s.centre(2)})}, {"radius", s.radius}}; }
 Json minimiser_record(const nxr::optimisation::NelderMeadOptions& m) {
   return Json{{"reflection", m.reflection}, {"expansion", m.expansion}, {"contraction", m.contraction}, {"shrink", m.shrink}, {"relative_step", m.relativeStep}, {"zero_step", m.zeroStep},
               {"x_tolerance", m.xTolerance}, {"f_tolerance", m.fTolerance}, {"max_evaluations", m.maxEvaluations}};
 }
-Json fit_record(const nxr::meeg::SphereFitOptions& f) { return Json{{"cost", f.cost == nxr::meeg::SphereCost::Geometric ? "geometric" : "algebraic"}, {"minimiser", minimiser_record(f.minimiser)}}; }
+Json fit_record(const nxr::instrument::SphereFitOptions& f) { return Json{{"cost", f.cost == nxr::instrument::SphereCost::Geometric ? "geometric" : "algebraic"}, {"minimiser", minimiser_record(f.minimiser)}}; }
 Json vector_record(const Eigen::VectorXd& v) { return Json(std::vector<double>(v.data(), v.data() + v.size())); }
 
 struct HeadPrepared {
@@ -531,15 +531,15 @@ struct HeadPrepared {
   std::optional<ng::Array> meg_surface, eeg_surface;
   std::string meg = "overlapping_spheres";
   bool eeg = true, project = true;
-  nxr::meeg::SarvasOptions sarvas;
-  nxr::meeg::SphereFitOptions fit;
-  nxr::meeg::SensorSphereOptions sensor;
-  nxr::meeg::EegSphereOptions shells;
+  nxr::instrument::SarvasOptions sarvas;
+  nxr::instrument::SphereFitOptions fit;
+  nxr::instrument::SensorSphereOptions sensor;
+  nxr::instrument::EegSphereOptions shells;
 };
 
 ng::NodeSpec spherical_head_model() {
   ng::NodeSpec n;
-  n.name = "meeg.spherical_head_model";
+  n.name = "instrument.spherical_head_model";
   n.kind = ng::Kind::array;
   n.inputs = {{"channels", "the channels: a points manifold (positions, the 'type' of each, orientations and coils when stored)", false},
               {"sources", "the source surface: its vertices are the sources", false},
@@ -562,23 +562,23 @@ ng::NodeSpec spherical_head_model() {
       {"berg_terms", Json(), "the series terms the Berg-Scherg fit matches; null: the default", "-", {}, true},
       {"berg_starts", Json(), "the Berg-Scherg fit's simplex starts; null: the default", "-", {}, true}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64, "solved in double; the gain is stored as float32 like every operator");
-  n.matches = "Brainstorm's bst_headmodeler (os_meg, meg_sphere, eeg_3sphereberg); meeg nxr::meeg::sarvasGain, eegSphereGain";
+  n.matches = "Brainstorm's bst_headmodeler (os_meg, meg_sphere, eeg_3sphereberg); meeg nxr::instrument::sarvasGain, eegSphereGain";
   n.description = "the gain of a spherical head model (Sarvas MEG in one or overlapping spheres, three-shell EEG) on a source surface";
   n.plan = [](const ng::Types& in, const Json& p) {
-    for (const char* k : {"channels", "sources"}) if (!in.count(k)) ng::refuse(std::string("meeg.spherical_head_model: ") + k + " is not given");
+    for (const char* k : {"channels", "sources"}) if (!in.count(k)) ng::refuse(std::string("instrument.spherical_head_model: ") + k + " is not given");
     const bool meg = p.value("meg", std::string("overlapping_spheres")) != "none" && in.count("meg_surface"), eeg = p.value("eeg", true) && in.count("eeg_surface");
-    if (!meg && !eeg) ng::refuse("meeg.spherical_head_model: no model to compute: name the meg_surface (the inner skull) for MEG, the eeg_surface (the scalp) for EEG");
+    if (!meg && !eeg) ng::refuse("instrument.spherical_head_model: no model to compute: name the meg_surface (the inner skull) for MEG, the eeg_surface (the scalp) for EEG");
     ng::Planned out;
     out.out["gain"] = constant_port("operator");
     out.out["grid"] = constant_port("field");
     return out;
   };
   n.prepare = [](const ng::Types&, const ng::Arrays& c, const Json& p, ng::Shared&) {
-    using namespace nxr::meeg;
+    using namespace nxr::instrument;
     HeadPrepared pr;
     auto take = [&](const char* k) -> std::optional<ng::Array> { const auto it = c.find(k); if (it == c.end() || it->second.meta.value("placeholder", false)) return std::nullopt; return it->second; };
     const auto ch = take("channels"), src = take("sources");
-    if (!ch || !src) ng::refuse("meeg.spherical_head_model: the channels and the source surface were not handed over");
+    if (!ch || !src) ng::refuse("instrument.spherical_head_model: the channels and the source surface were not handed over");
     pr.channels = *ch; pr.sources = *src;
     pr.meg_surface = take("meg_surface"); pr.eeg_surface = take("eeg_surface");
     pr.meg = p.value("meg", std::string("overlapping_spheres"));
@@ -587,7 +587,7 @@ ng::NodeSpec spherical_head_model() {
     const std::string cs = pr.channels.meta.value("cs_id", std::string());
     for (const ng::Array* s : {&pr.sources, pr.meg_surface ? &*pr.meg_surface : nullptr, pr.eeg_surface ? &*pr.eeg_surface : nullptr})
       if (s && !cs.empty() && !s->meta.value("cs_id", std::string()).empty() && s->meta.value("cs_id", std::string()) != cs)
-        ng::refuse("meeg.spherical_head_model: " + s->meta.value("name", std::string()) + " and " + pr.channels.meta.value("name", std::string()) + " are not in the same coordinate system");
+        ng::refuse("instrument.spherical_head_model: " + s->meta.value("name", std::string()) + " and " + pr.channels.meta.value("name", std::string()) + " are not in the same coordinate system");
     const SphereCost cost = p.value("sphere_cost", std::string("geometric")) == "algebraic" ? SphereCost::Algebraic : SphereCost::Geometric;
     pr.fit.cost = cost; pr.sensor.fit.cost = cost;
     pr.sensor.weightExponent = p.value("sensor_weight_exponent", 4.0);
@@ -607,7 +607,7 @@ ng::NodeSpec spherical_head_model() {
     return std::any(std::move(pr));
   };
   n.run = [](const std::any& prepared, const ng::Arrays&) {
-    using namespace nxr::meeg;
+    using namespace nxr::instrument;
     const HeadPrepared& pr = std::any_cast<const HeadPrepared&>(prepared);
     const ng::Array& CH = pr.channels;
     const std::string chname = CH.meta.value("name", std::string());
@@ -632,7 +632,7 @@ ng::NodeSpec spherical_head_model() {
       else if (t == "EEG") eeg_ch.push_back(static_cast<int>(i));
     }
     const bool do_meg = pr.meg != "none" && pr.meg_surface && !meg_ch.empty(), do_eeg = pr.eeg && pr.eeg_surface && !eeg_ch.empty();
-    if (!do_meg && !do_eeg) ng::refuse("meeg.spherical_head_model: " + chname + ": no MEG or EEG channel to compute");
+    if (!do_meg && !do_eeg) ng::refuse("instrument.spherical_head_model: " + chname + ": no MEG or EEG channel to compute");
     auto points = [](const ng::Array& s) { return Eigen::MatrixXd(Eigen::Map<const MatRM>(s.data.data(), s.rows, 3)); };
     auto coils_of = [&](const std::vector<int>& chans, bool need_orientation) {
       Coils k;
@@ -659,7 +659,7 @@ ng::NodeSpec spherical_head_model() {
         if (need_orientation)
           for (std::size_t q = before; q < pos.size(); ++q)
             if (!ori[q].allFinite() || ori[q].norm() < 0.5)
-              ng::refuse("meeg.spherical_head_model: " + chname + ": channel " + std::to_string(ch) + " (" + types[static_cast<std::size_t>(ch)] +
+              ng::refuse("instrument.spherical_head_model: " + chname + ": channel " + std::to_string(ch) + " (" + types[static_cast<std::size_t>(ch)] +
                          ") has a sensor point with no orientation; the MEG model needs " + chname + "_orientation or " + chname + "_coils_orientation");
       }
       k.channels = static_cast<int>(chans.size());
@@ -712,7 +712,7 @@ ng::NodeSpec spherical_head_model() {
       if (pr.project)
         for (Eigen::Index q = 0; q < k.position.rows(); ++q) {
           const Eigen::Vector3d d = k.position.row(q).transpose() - s.centre;
-          if (d.norm() == 0) ng::refuse("meeg.spherical_head_model: an electrode sits at the centre of the fitted sphere");
+          if (d.norm() == 0) ng::refuse("instrument.spherical_head_model: an electrode sits at the centre of the fitted sphere");
           k.position.row(q) = (s.centre + s.radius * d.normalized()).transpose();
         }
       BergScherg used;
@@ -730,7 +730,7 @@ ng::NodeSpec spherical_head_model() {
         ej["berg_scherg"] = Json{{"eccentricity", vector_record(used.eccentricity)}, {"magnitude", vector_record(used.magnitude)}, {"residual", used.residual}};
       computed["eeg"] = ej;
     }
-    if (!gain.allFinite()) ng::refuse("meeg.spherical_head_model: the gain holds a NaN (a sensor point on a source?)");
+    if (!gain.allFinite()) ng::refuse("instrument.spherical_head_model: the gain holds a NaN (a sensor point on a source?)");
     const auto& el = pr.shells;
     const Json options = Json{{"meg", do_meg ? meg_name : "none"}, {"eeg", do_eeg ? "three shells" : "none"}, {"sarvas", Json{{"permeability", pr.sarvas.permeability}}},
                               {"sphere_fit", fit_record(pr.fit)}, {"sensor_sphere", Json{{"weight_exponent", pr.sensor.weightExponent}, {"fit", fit_record(pr.sensor.fit)}}},
@@ -773,15 +773,15 @@ std::vector<std::int32_t> channels_picked(const ng::PortType& x, const ng::Array
 // the banks of the bands, one per block width (a bank is designed on its block's grid): designed the first time a width is met, then reused for every block of it
 struct AnalyticBanks {
   std::mutex lock;
-  std::map<std::size_t, nxr::signal::timefilterbank::TimeFilterbank> byGrid;
+  std::map<std::size_t, nxr::spectral::timefilterbank::TimeFilterbank> byGrid;
 };
 struct AnalyticBands {
-  nxr::signal::timefilterbank::Design design{nxr::signal::timefilterbank::Family::Meyer, 2.0, nxr::signal::timefilterbank::Sides::Analytic};
+  nxr::spectral::timefilterbank::Design design{nxr::spectral::timefilterbank::Family::Meyer, 2.0, nxr::spectral::timefilterbank::Sides::Analytic};
   std::vector<std::int32_t> channels;
   double sfreq = 0;
   std::shared_ptr<AnalyticBanks> banks = std::make_shared<AnalyticBanks>();
-  const nxr::signal::timefilterbank::TimeFilterbank& bankFor(std::size_t width) const {
-    namespace tb = nxr::signal::timefilterbank;
+  const nxr::spectral::timefilterbank::TimeFilterbank& bankFor(std::size_t width) const {
+    namespace tb = nxr::spectral::timefilterbank;
     const std::size_t grid = tb::gridLength(width, tb::Padding::FastLen);
     std::lock_guard<std::mutex> guard(banks->lock);
     auto it = banks->byGrid.find(grid);
@@ -790,33 +790,33 @@ struct AnalyticBands {
   }
 };
 std::int64_t analytic_halo(const Json& p, double sfreq) {
-  nxr::signal::timefilterbank::Design d(nxr::signal::timefilterbank::Family::Meyer, 2.0, nxr::signal::timefilterbank::Sides::Analytic);
+  nxr::spectral::timefilterbank::Design d(nxr::spectral::timefilterbank::Family::Meyer, 2.0, nxr::spectral::timefilterbank::Sides::Analytic);
   for (const auto& b : p.value("bands", Json::array())) d.bands.push_back({b.value("lo", b.value("lo_hz", 0.0)), b.value("hi", b.value("hi_hz", 0.0))});
-  const nxr::signal::timefilterbank::TimeFilterbank bank = nxr::signal::timefilterbank::timeBank(d, std::size_t(1) << 15, sfreq);
+  const nxr::spectral::timefilterbank::TimeFilterbank bank = nxr::spectral::timefilterbank::timeBank(d, std::size_t(1) << 15, sfreq);
   std::size_t H = 0;
-  for (int m = 0; m < static_cast<int>(d.bands.size()); ++m) H = std::max(H, nxr::signal::timefilterbank::haloOfTaps(bank, m));
+  for (int m = 0; m < static_cast<int>(d.bands.size()); ++m) H = std::max(H, nxr::spectral::timefilterbank::haloOfTaps(bank, m));
   return static_cast<std::int64_t>(H);
 }
 ng::NodeSpec analytic_bands() {
   ng::NodeSpec n;
-  n.name = "signal.analytic_bands";
+  n.name = "spectral.analytic_bands";
   n.kind = ng::Kind::chunk;
   n.inputs = {{"x", "the recording: channels x samples (streamed)", false}, {"channels_of", "an operator whose channels are the ones kept, in order; absent: the good channels of channel_types", true}};
   n.outputs = {{"z", "the analytic signal of each band on the channels kept: bands x channels rows (band-major), complex, at the recording's rate", false}};
   n.parameters = {{"bands", Json::array(), "the bands: a list of {name, lo, hi} in Hz (a Meyer band each, gain 2)", "Hz", {}, false},
                   {"channel_types", Json::array({"MEG", "MEG MAG", "MEG GRAD", "EEG", "SEEG", "ECOG"}), "the channel types kept when channels_of is absent (good channels only)", "-", {}, false}};
   n.traits = ng::node_traits(ng::TimeBehaviour::windowed, ng::Precision::float64, ng::OutputPrecision::follows_input, "the block is transformed in double; the output block follows the input (float32 blocks)",
-                             "the halo is the length of the narrowest band's response (nxr::signal::timefilterbank::haloOf), samples on each side");
-  n.matches = "the Studio's Signal chain meyerBand (toolbox/wavelets/dyadicFrame.ts); compute nxr::signal::wtBlock";
+                             "the halo is the length of the narrowest band's response (nxr::spectral::timefilterbank::haloOf), samples on each side");
+  n.matches = "the Studio's Signal chain meyerBand (toolbox/wavelets/dyadicFrame.ts); compute nxr::spectral::wtBlock";
   n.description = "the analytic signal of each band (Meyer bands), with the halo the narrowest band needs";
   n.plan = [](const ng::Types& in, const Json& p) {
-    const ng::PortType& x = streamed(in, "x", "signal.analytic_bands");
+    const ng::PortType& x = streamed(in, "x", "spectral.analytic_bands");
     const Json bands = p.value("bands", Json::array());
-    if (!bands.is_array() || bands.empty()) ng::refuse("signal.analytic_bands: at least one band");
+    if (!bands.is_array() || bands.empty()) ng::refuse("spectral.analytic_bands: at least one band");
     for (const auto& b : bands) {
       const double lo = b.value("lo", b.value("lo_hz", 0.0)), hi = b.value("hi", b.value("hi_hz", 0.0));
-      if (!(hi > lo && lo > 0)) ng::refuse("signal.analytic_bands: band " + b.value("name", std::string()) + " needs 0 < lo < hi");
-      if (hi >= *x.sfreq / 2) ng::refuse("signal.analytic_bands: band " + b.value("name", std::string()) + " reaches past Nyquist");
+      if (!(hi > lo && lo > 0)) ng::refuse("spectral.analytic_bands: band " + b.value("name", std::string()) + " needs 0 < lo < hi");
+      if (hi >= *x.sfreq / 2) ng::refuse("spectral.analytic_bands: band " + b.value("name", std::string()) + " reaches past Nyquist");
     }
     ng::Planned out;
     ng::PortType z = x;
@@ -831,7 +831,7 @@ ng::NodeSpec analytic_bands() {
     AnalyticBands a;
     a.sfreq = *in.at("x").sfreq;
     for (const auto& b : p["bands"]) a.design.bands.push_back({b.value("lo", b.value("lo_hz", 0.0)), b.value("hi", b.value("hi_hz", 0.0))});
-    a.channels = channels_picked(in.at("x"), constants, p, "signal.analytic_bands");
+    a.channels = channels_picked(in.at("x"), constants, p, "spectral.analytic_bands");
     return std::any(std::move(a));
   };
   n.chunk = [](const std::any& prepared, const ng::Blocks& in, std::int64_t keep, const ng::Place&) {
@@ -842,7 +842,7 @@ ng::NodeSpec analytic_bands() {
     Eigen::MatrixXd block(M, b.width);
     for (std::int64_t i = 0; i < M; ++i) block.row(i) = all.row(a.channels[static_cast<std::size_t>(i)]).cast<double>();
     const std::int64_t left = b.left - keep, own = b.own() + 2 * keep;
-    const auto t = nxr::signal::wtBlock(a.bankFor(static_cast<std::size_t>(b.width)), block, static_cast<std::size_t>(left), static_cast<std::size_t>(own));
+    const auto t = nxr::spectral::wtBlock(a.bankFor(static_cast<std::size_t>(b.width)), block, static_cast<std::size_t>(left), static_cast<std::size_t>(own));
     const std::int64_t B = static_cast<std::int64_t>(t.own.size());
     ng::Block z;
     z.rows = B * M; z.width = own; z.left = keep; z.right = keep;
@@ -914,7 +914,7 @@ void reorder(StatBand& c, const std::vector<std::int32_t>& want, const char* who
 struct PhasePrepared { ng::Arrays c; Json band; std::string signal; Json finest; };
 ng::NodeSpec phase_gradient() {
   ng::NodeSpec n;
-  n.name = "meeg.phase_gradient";
+  n.name = "spectral.phase_gradient";
   n.kind = ng::Kind::array;
   n.inputs = {{"cross_spectrum", "the band cross-spectrum: a stored statistic (band x channel x channel, or one band's channel x channel)", false},
               {"kernel", "a free-orientation inverse kernel on the cross-spectrum's channels", false},
@@ -927,12 +927,12 @@ ng::NodeSpec phase_gradient() {
                   {"signal", Json(), "normal = the current along the surface's normal | ambient = each of its x y z components. NO DEFAULT (an orientation prior is never a default): the caller states it", "-", {"normal", "ambient"}, false},
                   {"finest", Json(), "the leaves measured, as a quantity (a tile diameter, an area, parts per hemisphere), resolved on the grid's measured level diameters; null: the grid's own depth", "-", {}, true}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64, "in double from a stored cross-spectrum (no time axis)");
-  n.matches = "nxr.detect.core_phase PhaseReader.read_out (grad phi = Im(conj z grad z) / |z|^2), power-weighted; meeg nxr::signal::phaseSums";
+  n.matches = "nxr.detect.core_phase PhaseReader.read_out (grad phi = Im(conj z grad z) / |z|^2), power-weighted; meeg nxr::spectral::phaseSums";
   n.description = "a band's phase gradient from its cross-spectrum through a free kernel, as the additive ingredients of the surface's leaves";
   n.plan = [](const ng::Types& in, const Json& p) {
-    for (const char* k : {"cross_spectrum", "kernel", "surface", "frames", "leaves"}) if (!in.count(k)) ng::refuse(std::string("meeg.phase_gradient: ") + k + " is not given");
+    for (const char* k : {"cross_spectrum", "kernel", "surface", "frames", "leaves"}) if (!in.count(k)) ng::refuse(std::string("spectral.phase_gradient: ") + k + " is not given");
     if (!p.contains("signal") || !p["signal"].is_string() || (p["signal"] != "normal" && p["signal"] != "ambient"))
-      ng::refuse("meeg.phase_gradient: signal is normal (the current along the surface's normal) or ambient (its x y z components): it has no default, the caller states it (an orientation prior is never a default)");
+      ng::refuse("spectral.phase_gradient: signal is normal (the current along the surface's normal) or ambient (its x y z components): it has no default, the caller states it (an orientation prior is never a default)");
     ng::Planned out;
     out.out["field"] = constant_port("field");
     ng::PortType m = constant_port("measurement");
@@ -945,12 +945,12 @@ ng::NodeSpec phase_gradient() {
     PhasePrepared pr;
     for (const char* k : {"cross_spectrum", "kernel", "surface", "frames", "leaves"}) {
       const auto it = c.find(k);
-      if (it == c.end() || it->second.meta.value("placeholder", false)) ng::refuse(std::string("meeg.phase_gradient: ") + k + " was not handed over");
+      if (it == c.end() || it->second.meta.value("placeholder", false)) ng::refuse(std::string("spectral.phase_gradient: ") + k + " was not handed over");
       pr.c[k] = it->second;
     }
     pr.band = p.contains("band") ? p["band"] : Json();
     if (!p.contains("signal") || !p["signal"].is_string() || (p["signal"] != "normal" && p["signal"] != "ambient"))
-      ng::refuse("meeg.phase_gradient: signal is normal or ambient (no default: the caller states it)");
+      ng::refuse("spectral.phase_gradient: signal is normal or ambient (no default: the caller states it)");
     pr.signal = p["signal"].get<std::string>();
     pr.finest = p.contains("finest") ? p["finest"] : Json();
     return std::any(std::move(pr));
@@ -961,22 +961,22 @@ ng::NodeSpec phase_gradient() {
     const ng::Array& SA = pr.c.at("surface");
     const ng::Array& FA = pr.c.at("frames");
     const ng::Array& LA = pr.c.at("leaves");
-    if (KA.meta.value("to_value_type", std::string("vector3")) == "scalar") ng::refuse("meeg.phase_gradient: a fixed-orientation kernel: the phase gradient reads the current's components");
+    if (KA.meta.value("to_value_type", std::string("vector3")) == "scalar") ng::refuse("spectral.phase_gradient: a fixed-orientation kernel: the phase gradient reads the current's components");
     const std::vector<std::int32_t> chans = KA.meta.value("channels", std::vector<std::int32_t>());
     const std::int64_t M = static_cast<std::int64_t>(chans.size()), N = KA.rows / 3;
-    if (KA.cols != M || KA.rows % 3 != 0) ng::refuse("meeg.phase_gradient: the kernel is not 3 sources x its channels");
-    if (SA.rows != N) ng::refuse("meeg.phase_gradient: the surface has " + std::to_string(SA.rows) + " vertices, the kernel " + std::to_string(N) + " sources");
+    if (KA.cols != M || KA.rows % 3 != 0) ng::refuse("spectral.phase_gradient: the kernel is not 3 sources x its channels");
+    if (SA.rows != N) ng::refuse("spectral.phase_gradient: the surface has " + std::to_string(SA.rows) + " vertices, the kernel " + std::to_string(N) + " sources");
     const std::string unit = SA.meta.value("unit", std::string());
-    if (unit != "m" && unit != "mm") ng::refuse("meeg.phase_gradient: the surface's coordinates are in '" + unit + "', not m or mm: the speed needs a length unit");
+    if (unit != "m" && unit != "mm") ng::refuse("spectral.phase_gradient: the surface's coordinates are in '" + unit + "', not m or mm: the speed needs a length unit");
     const double metres = unit == "mm" ? 1e-3 : 1.0;
-    StatBand C = band_of(pr.c.at("cross_spectrum"), pr.band, "meeg.phase_gradient");
-    reorder(C, chans, "meeg.phase_gradient");
+    StatBand C = band_of(pr.c.at("cross_spectrum"), pr.band, "spectral.phase_gradient");
+    reorder(C, chans, "spectral.phase_gradient");
     const std::vector<std::int32_t> faces = SA.meta.value("faces", std::vector<std::int32_t>());
-    const nxr::operators::RowMat3 P = Eigen::Map<const nxr::operators::RowMat3>(SA.data.data(), N, 3);
-    const nxr::operators::FaceMat F = Eigen::Map<const nxr::operators::FaceMat>(faces.data(), static_cast<Eigen::Index>(faces.size() / 3), 3);
-    const nxr::operators::FaceOperators ops(P, F, false);
+    const nxr::spectral::RowMat3 P = Eigen::Map<const nxr::spectral::RowMat3>(SA.data.data(), N, 3);
+    const nxr::spectral::FaceMat F = Eigen::Map<const nxr::spectral::FaceMat>(faces.data(), static_cast<Eigen::Index>(faces.size() / 3), 3);
+    const nxr::spectral::FaceOperators ops(P, F, false);
     const Eigen::MatrixXd K = Eigen::Map<const MatRM>(KA.data.data(), KA.rows, M);
-    nxr::signal::PhaseSums sums;
+    nxr::spectral::PhaseSums sums;
     auto add_signal = [&](const Eigen::MatrixXd& A) {
       Eigen::MatrixXd G[3];
       ops.meanFaceGradient(A, G);
@@ -984,8 +984,8 @@ ng::NodeSpec phase_gradient() {
         const Eigen::RowVectorXd dot = G[0].row(v) * ops.normals(v, 0) + G[1].row(v) * ops.normals(v, 1) + G[2].row(v) * ops.normals(v, 2);
         for (int d = 0; d < 3; ++d) G[d].row(v) -= dot * ops.normals(v, d);
       }
-      const nxr::signal::PhaseSums one = nxr::signal::phaseSums(A, G, C.S, C.Sq);
-      if (sums.power.size() == 0) sums = one; else nxr::signal::addPhaseSums(sums, one);
+      const nxr::spectral::PhaseSums one = nxr::spectral::phaseSums(A, G, C.S, C.Sq);
+      if (sums.power.size() == 0) sums = one; else nxr::spectral::addPhaseSums(sums, one);
     };
     if (pr.signal == "normal") {
       Eigen::MatrixXd A(N, M);
@@ -998,12 +998,12 @@ ng::NodeSpec phase_gradient() {
         add_signal(A);
       }
     }
-    if (static_cast<std::int64_t>(FA.data.size()) != N * 9) ng::refuse("meeg.phase_gradient: the frames hold " + std::to_string(FA.data.size()) + " values for " + std::to_string(N) + " vertices");
+    if (static_cast<std::int64_t>(FA.data.size()) != N * 9) ng::refuse("spectral.phase_gradient: the frames hold " + std::to_string(FA.data.size()) + " values for " + std::to_string(N) + " vertices");
     Eigen::MatrixXd e1(N, 3), e2(N, 3);
     for (std::int64_t i = 0; i < N; ++i) for (int k = 0; k < 3; ++k) { e1(i, k) = FA.data[static_cast<std::size_t>(i * 9 + k)]; e2(i, k) = FA.data[static_cast<std::size_t>(i * 9 + 3 + k)]; }
-    const nxr::signal::PhaseCurrentFrames jf = nxr::signal::phaseCurrentInFrames(sums.phase, e1, e2);
-    nxr::select::Mesh mesh; mesh.n = static_cast<int>(N); mesh.positions = SA.data; mesh.faces = faces;
-    const std::vector<double> area = nxr::select::vertexAreas(mesh);
+    const nxr::spectral::PhaseCurrentFrames jf = nxr::spectral::phaseCurrentInFrames(sums.phase, e1, e2);
+    nxr::grid::Mesh mesh; mesh.n = static_cast<int>(N); mesh.positions = SA.data; mesh.faces = faces;
+    const std::vector<double> area = nxr::grid::vertexAreas(mesh);
     std::vector<double> wv(static_cast<std::size_t>(N)), vp(wv.size()), vq(wv.size()), v1(wv.size()), v2(wv.size()), vm(wv.size());
     std::int64_t singular = 0;
     for (std::int64_t v = 0; v < N; ++v) {
@@ -1019,7 +1019,7 @@ ng::NodeSpec phase_gradient() {
     }
     std::vector<std::int32_t> codes;
     for (const double c : LA.data) codes.push_back(static_cast<std::int32_t>(c));
-    if (static_cast<std::int64_t>(codes.size()) != N) ng::refuse("meeg.phase_gradient: the leaves are not a partition of the surface's vertices (" + std::to_string(codes.size()) + " codes for " + std::to_string(N) + " vertices)");
+    if (static_cast<std::int64_t>(codes.size()) != N) ng::refuse("spectral.phase_gradient: the leaves are not a partition of the surface's vertices (" + std::to_string(codes.size()) + " codes for " + std::to_string(N) + " vertices)");
     Json finest_snapped = nullptr;
     int at_level = LA.meta.value("depth", -1);                              // the level of the grid the sums are at (the finest, or the one `finest` resolves to)
     int L = LA.meta.contains("n_members") ? LA.meta["n_members"].get<int>() : (codes.empty() ? 0 : *std::max_element(codes.begin(), codes.end()) + 1);
@@ -1028,7 +1028,7 @@ ng::NodeSpec phase_gradient() {
       const Json levels = LA.meta.value("levels", Json::array());
       const int depth = LA.meta.value("depth", -1);
       if (!levels.is_array() || levels.empty() || depth < 0 || static_cast<int>(levels.size()) != depth + 1)
-        ng::refuse("meeg.phase_gradient: finest " + pr.finest.dump() + " needs the grid's level dictionary (depth and each level's measured diameter); the leaves handed over record none");
+        ng::refuse("spectral.phase_gradient: finest " + pr.finest.dump() + " needs the grid's level dictionary (depth and each level's measured diameter); the leaves handed over record none");
       nxr::selection::Selection grid;
       grid.type = nxr::selection::Type::set;
       for (const auto& lj : levels) {
@@ -1037,8 +1037,8 @@ ng::NodeSpec phase_gradient() {
         if (lj.contains("lambda_min")) lv.band = std::make_pair(lj["lambda_min"].get<double>(), lj["lambda_max"].get<double>());
         grid.members.push_back(std::move(lv));
       }
-      const int level = nxr::pipelines::graph::level_of_quantity(grid, pr.finest, unit, "meeg.phase_gradient", finest_snapped);
-      if (level < 0 || level > depth) ng::refuse("meeg.phase_gradient: finest " + pr.finest.dump() + " is level " + std::to_string(level) + "; the grid has levels 0 .. " + std::to_string(depth));
+      const int level = nxr::pipelines::expression::level_of_quantity(grid, pr.finest, unit, "spectral.phase_gradient", finest_snapped);
+      if (level < 0 || level > depth) ng::refuse("spectral.phase_gradient: finest " + pr.finest.dump() + " is level " + std::to_string(level) + "; the grid has levels 0 .. " + std::to_string(depth));
       for (auto& c : codes) if (c >= 0) c >>= (depth - level);
       at_level = level;
       const std::int64_t slots = LA.meta.value("slots", std::int64_t(1));
@@ -1049,17 +1049,17 @@ ng::NodeSpec phase_gradient() {
     Mz.rows = L; Mz.cols = static_cast<std::int64_t>(cols.size());
     Mz.data.assign(static_cast<std::size_t>(L) * cols.size(), 0.0);
     {
-      // the leaves' sums: Σ a_v x_v over each leaf's vertices (the weights a_v the barycentric areas), the ONE reduction (nxr::measurement::reduce) over the leaves as the members of a surface grid
+      // the leaves' sums: Σ a_v x_v over each leaf's vertices (the weights a_v the barycentric areas), the ONE reduction (nxr::selection::reduce) over the leaves as the members of a surface grid
       nxr::selection::MemberOfElement leaves;
       leaves.member_of.assign(codes.begin(), codes.end());
       leaves.members = L;
-      nxr::measurement::Request req;
+      nxr::selection::Request req;
       req.measures = {"sum"};
-      req.weighting = nxr::measurement::Weighting::given;
+      req.weighting = nxr::selection::Weighting::given;
       for (std::size_t c = 0; c < cols.size(); ++c) {
-        nxr::measurement::Ingredients ing(1, L);
-        nxr::measurement::reduce(ing, cols[c].data(), 1, static_cast<std::int64_t>(codes.size()), leaves, wv.data(), req);   // one row (the sums), the vertices the elements
-        for (int l = 0; l < L; ++l) Mz.data[static_cast<std::size_t>(l) * cols.size() + c] = nxr::measurement::value(ing, 0, l, "sum");
+        nxr::selection::Ingredients ing(1, L);
+        nxr::selection::reduce(ing, cols[c].data(), 1, static_cast<std::int64_t>(codes.size()), leaves, wv.data(), req);   // one row (the sums), the vertices the elements
+        for (int l = 0; l < L; ++l) Mz.data[static_cast<std::size_t>(l) * cols.size() + c] = nxr::selection::value(ing, 0, l, "sum");
       }
     }
     const std::string per_hz = C.density ? "/Hz" : "";
@@ -1088,8 +1088,8 @@ ng::NodeSpec phase_gradient() {
 // BRAINSTORM'S FILTERS AS NODES (the hand-wired lowpass, highpass, bandpass, bandstop and notch they replace): a windowed chunk node, each block filtered with the halo the design
 // needs (look-behind, look-ahead), the record's ends padded as the option set says. A FIR filter with remove_mean subtracts the record's channel means first (a statistic made by
 // `filter.channel_mean` in its own run: a first pass) and adds them back when the filter has no high-pass part.
-nxr::signal::filters::FilterOptions filter_options(const Json& p, double sfreq) {
-  using namespace nxr::signal::filters;
+nxr::spectral::filters::FilterOptions filter_options(const Json& p, double sfreq) {
+  using namespace nxr::spectral::filters;
   FilterOptions o = brainstormFilterOptions(sfreq);
   const std::string kind = p.value("kind", std::string());
   o.kind = kind == "lowpass" ? Kind::Lowpass : kind == "highpass" ? Kind::Highpass : kind == "bandpass" ? Kind::Bandpass : kind == "bandstop" ? Kind::Bandstop : kind == "notch" ? Kind::Notch
@@ -1144,10 +1144,10 @@ const std::vector<ng::ParamSpec>& filter_parameters() {
 
 // (filter.channel_mean is retired: `reduce` measure mean over the run's span, the preset channel_span_mean of the definition measure)
 
-struct FilterPrepared { nxr::signal::filters::FilterOptions options; nxr::signal::filters::Design design; Eigen::VectorXd mean; std::int64_t halo = 0; bool span = false; };
+struct FilterPrepared { nxr::spectral::filters::FilterOptions options; nxr::spectral::filters::Design design; Eigen::VectorXd mean; std::int64_t halo = 0; bool span = false; };
 ng::NodeSpec filter_apply() {
   ng::NodeSpec n;
-  n.name = "signal.filter";
+  n.name = "spectral.filter";
   n.kind = ng::Kind::chunk;
   n.inputs = {{"x", "the recording: channels x samples (streamed)", false},
               {"mean", "the record's channel means (filter.channel_mean): needed by a FIR filter that removes the mean", true}};
@@ -1155,12 +1155,12 @@ ng::NodeSpec filter_apply() {
   n.parameters = filter_parameters();
   n.traits = ng::node_traits(ng::TimeBehaviour::windowed, ng::Precision::float64, ng::OutputPrecision::follows_input, "each block filtered in double; the output follows the input (float32 stored for float32 input)",
                              "the halo is the design's look-behind and look-ahead (the FIR's half length; the IIR's decayed response at `tolerance`), samples on each side");
-  n.matches = "Brainstorm's process_bandpass / process_notch (bst_bandpass_hfilter, kaiserord+fir1; filtfilt IIR); compute nxr::signal::filter";
+  n.matches = "Brainstorm's process_bandpass / process_notch (bst_bandpass_hfilter, kaiserord+fir1; filtfilt IIR); compute nxr::spectral::filter";
   n.description = "a zero-phase filter (lowpass, highpass, bandpass, bandstop, notch) on each block, with the halo its design needs";
   n.plan = [](const ng::Types& in, const Json& p) {
-    const ng::PortType& x = streamed(in, "x", "signal.filter");
-    nxr::signal::filters::Design d;
-    try { d = nxr::signal::filters::design(filter_options(p, *x.sfreq)); } catch (const std::invalid_argument& e) { ng::refuse(std::string("signal.filter: ") + e.what()); }
+    const ng::PortType& x = streamed(in, "x", "spectral.filter");
+    nxr::spectral::filters::Design d;
+    try { d = nxr::spectral::filters::design(filter_options(p, *x.sfreq)); } catch (const std::invalid_argument& e) { ng::refuse(std::string("spectral.filter: ") + e.what()); }
     ng::Planned out;
     ng::PortType y = x;
     y.facts.erase("channels");
@@ -1171,13 +1171,13 @@ ng::NodeSpec filter_apply() {
   n.prepare = [](const ng::Types& in, const ng::Arrays& c, const Json& p, ng::Shared&) {
     FilterPrepared pr;
     const ng::PortType& x = in.at("x");
-    const nxr::signal::filters::FilterOptions o = filter_options(p, *x.sfreq);
-    const nxr::signal::filters::Design d = nxr::signal::filters::design(o);
+    const nxr::spectral::filters::FilterOptions o = filter_options(p, *x.sfreq);
+    const nxr::spectral::filters::Design d = nxr::spectral::filters::design(o);
     Eigen::VectorXd mean;
-    if (d.method == nxr::signal::filters::Method::Fir && o.removeMean) {
+    if (d.method == nxr::spectral::filters::Method::Fir && o.removeMean) {
       const auto it = c.find("mean");
       if (it == c.end() || it->second.meta.value("placeholder", false))
-        ng::refuse("signal.filter: a FIR filter that removes the record's mean needs the channel means (`nxr-neuro run channel_mean` first), or remove_mean false");
+        ng::refuse("spectral.filter: a FIR filter that removes the record's mean needs the channel means (`nxr-neuro run channel_mean` first), or remove_mean false");
       mean = Eigen::Map<const Eigen::VectorXd>(it->second.data.data(), static_cast<Eigen::Index>(it->second.data.size()));
     }
     pr.options = o;
@@ -1185,7 +1185,7 @@ ng::NodeSpec filter_apply() {
     pr.mean = mean;
     pr.halo = static_cast<std::int64_t>(std::max(d.lookBehind, d.lookAhead));
     const std::string ends = p.value("ends", std::string("recording"));
-    if (ends != "recording" && ends != "span") ng::refuse("signal.filter: ends is recording or span, got '" + ends + "'");
+    if (ends != "recording" && ends != "span") ng::refuse("spectral.filter: ends is recording or span, got '" + ends + "'");
     pr.span = ends == "span";
     return std::any(std::move(pr));
   };
@@ -1199,7 +1199,7 @@ ng::NodeSpec filter_apply() {
     y.re.assign(static_cast<std::size_t>(b.rows * own), 0.0f);
     if (!pr.span) {
       const bool at_start = at.first - b.left == 0 && b.left < pr.halo + keep, at_end = b.right < pr.halo + keep;
-      const Eigen::MatrixXd yb = nxr::signal::filters::filter(all.cast<double>(), pr.options, pr.design, pr.mean, static_cast<std::size_t>(left), static_cast<std::size_t>(own), at_start, at_end);
+      const Eigen::MatrixXd yb = nxr::spectral::filters::filter(all.cast<double>(), pr.options, pr.design, pr.mean, static_cast<std::size_t>(left), static_cast<std::size_t>(own), at_start, at_end);
       for (std::int64_t r = 0; r < b.rows; ++r) for (std::int64_t c = 0; c < own; ++c) y.re[static_cast<std::size_t>(r * own + c)] = static_cast<float>(yb(r, c));
       return ng::Blocks{{"y", std::move(y)}};
     }
@@ -1208,7 +1208,7 @@ ng::NodeSpec filter_apply() {
     const std::int64_t c0 = std::clamp<std::int64_t>(at.origin - s0, 0, b.width), c1 = std::clamp<std::int64_t>(at.end - s0, 0, b.width);
     const std::int64_t r0 = std::max(left, c0), r1 = std::min(left + own, c1);           // the output columns inside the span
     if (r1 > r0) {
-      const Eigen::MatrixXd yb = nxr::signal::filters::filter(all.middleCols(c0, c1 - c0).cast<double>(), pr.options, pr.design, pr.mean, static_cast<std::size_t>(r0 - c0), static_cast<std::size_t>(r1 - r0),
+      const Eigen::MatrixXd yb = nxr::spectral::filters::filter(all.middleCols(c0, c1 - c0).cast<double>(), pr.options, pr.design, pr.mean, static_cast<std::size_t>(r0 - c0), static_cast<std::size_t>(r1 - r0),
                                                               at.origin >= s0, at.end <= s0 + b.width);
       for (std::int64_t r = 0; r < b.rows; ++r) for (std::int64_t c = r0; c < r1; ++c) y.re[static_cast<std::size_t>(r * own + (c - left))] = static_cast<float>(yb(r, c - r0));
     }
@@ -1218,24 +1218,32 @@ ng::NodeSpec filter_apply() {
 }
 
 
-// ── signal.filter_gain ──────────────────────────────────────────────────────────────────────────────────────────
+// ── spectral.filter_gain ──────────────────────────────────────────────────────────────────────────────────────────
 // A FILTER IN THE FREQUENCY DOMAIN, STORED AS ITS GAIN (2026-11-29: filters default to the frequency domain; the gain stored, applied on read): the zero-phase gain of the
-// design signal.filter applies in time (the same options, the same design), evaluated on the bins of a stored chunk FFT (the pipeline rfft): FIR, the delay-compensated
+// design spectral.filter applies in time (the same options, the same design), evaluated on the bins of a stored chunk FFT (the pipeline rfft): FIR, the delay-compensated
 // response H(f) (real); IIR forward-backward, |H(f)|^2. A reader multiplies the stored bins by it and inverts (bandSignal). Nothing of the FFT's values is read: only its
 // producer (rate, transform, first bin) and shape (the input is `read: shape`).
+// FROM THE FREQUENCY LINE ALONE (`gain_from: frequency_line`, default `stored_fft`): with no stored FFT handed over, the recording's sampling rate (its shape only: no sample is read) and
+// the chunk transform's parameters (transform_samples, overlap_samples, frequency_span: the bins the pipeline rfft would keep, every bin by default) give the same line, so the same
+// gain, and the same producer fields (sfreq, transform_samples, overlap_samples, first_bin, bins). No FFT is made or stored.
 // The chunk's transform is circular over its own samples and its overlap on each side, so the design's look-behind and look-ahead must fit inside the overlap: refused otherwise.
 ng::NodeSpec filter_gain() {
   ng::NodeSpec n;
-  n.name = "signal.filter_gain";
+  n.name = "spectral.filter_gain";
   n.kind = ng::Kind::array;
-  n.inputs = {{"spectra", "a stored chunk FFT (the pipeline rfft), its shape and producer only (`read: shape`)", false}};
+  n.inputs = {{"spectra", "a stored chunk FFT (the pipeline rfft), its shape and producer only (`read: shape`); absent with `recording`", true},
+              {"recording", "the recording, its shape only (`read: shape`): its sampling rate, when no stored FFT is given (gain_from frequency_line)", true}};
   n.outputs = {{"gain", "the filter's zero-phase gain on the stored FFT's bins [bins] (real)", false}};
   n.parameters = filter_parameters();
+  n.parameters.push_back({"overlap_samples", Json(), "from the frequency line (no stored FFT): the chunk transform's overlap on each side of a chunk, as the pipeline rfft's", "samples", {}, true});
+  n.parameters.push_back({"transform_samples", Json(), "from the frequency line (no stored FFT): the chunk transform's length, as the pipeline rfft's", "samples", {}, true});
+  n.parameters.push_back({"frequency_span", Json(), "from the frequency line (no stored FFT): [lo, hi) the bins kept, as the pipeline rfft's; null: every bin, 0 to Nyquist", "Hz", {}, true});
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64, "the design's response evaluated in double, once a run");
-  n.matches = "the frequency response of signal.filter's design (compute nxr::signal::filters::Design::response), on the rfft's frequency line";
+  n.matches = "the frequency response of spectral.filter's design (compute nxr::spectral::filters::Design::response), on the rfft's frequency line";
   n.description = "a zero-phase filter (lowpass, highpass, bandpass, bandstop, notch) as its gain on the bins of the stored chunk FFT, applied on read";
   n.plan = [](const ng::Types& in, const Json&) {
-    if (!in.count("spectra")) ng::refuse("signal.filter_gain: spectra is not given");
+    if (!in.count("spectra") && !in.count("recording")) ng::refuse("spectral.filter_gain: neither spectra (a stored chunk FFT) nor recording (gain_from frequency_line) is given");
+    if (in.count("spectra") && in.count("recording")) ng::refuse("spectral.filter_gain: spectra and recording are both given: the gain comes from the stored FFT or from the frequency line, not both");
     ng::Planned out;
     ng::PortType t;
     t.cls = ng::PortClass::constant;
@@ -1245,24 +1253,48 @@ ng::NodeSpec filter_gain() {
   };
   n.prepare = [](const ng::Types&, const ng::Arrays& c, const Json& p, ng::Shared&) {
     const auto it = c.find("spectra");
-    if (it == c.end() || it->second.meta.value("placeholder", false)) ng::refuse("signal.filter_gain: spectra was not handed over");
-    const Json& m = it->second.meta;
-    const Json pr = m.value("producer", Json::object());
-    const std::vector<std::int64_t> shape = m.value("shape", std::vector<std::int64_t>());
-    for (const char* k : {"sfreq", "transform_samples", "first_bin", "overlap_samples"})
-      if (!pr.contains(k)) ng::refuse(std::string("signal.filter_gain: the stored chunk FFT does not record ") + k + " (the pipeline rfft)");
-    if (shape.size() != 4 || shape[3] != 2) ng::refuse("signal.filter_gain: spectra are not [chunks x bins x channels x 2] (the pipeline rfft)");
+    const auto rec = c.find("recording");
+    Json pr, served;
+    std::int64_t bins = 0;
+    if (it != c.end() && !it->second.meta.value("placeholder", false)) {
+      const Json& m = it->second.meta;
+      pr = m.value("producer", Json::object());
+      const std::vector<std::int64_t> shape = m.value("shape", std::vector<std::int64_t>());
+      for (const char* k : {"sfreq", "transform_samples", "first_bin", "overlap_samples"})
+        if (!pr.contains(k)) ng::refuse(std::string("spectral.filter_gain: the stored chunk FFT does not record ") + k + " (the pipeline rfft)");
+      if (shape.size() != 4 || shape[3] != 2) ng::refuse("spectral.filter_gain: spectra are not [chunks x bins x channels x 2] (the pipeline rfft)");
+      bins = shape[1];
+      served = Json{{"spectra", m.value("name", std::string())}};
+    } else if (rec != c.end() && !rec->second.meta.value("placeholder", false)) {
+      // the frequency line alone: the recording's rate and the transform's parameters, as the pipeline rfft would take them
+      const double fs = rec->second.meta.value("sfreq", 0.0);
+      if (!(fs > 0)) ng::refuse("spectral.filter_gain: the recording has no sampling rate");
+      for (const char* k : {"transform_samples", "overlap_samples"})
+        if (!p.contains(k) || !p[k].is_number_integer()) ng::refuse(std::string("spectral.filter_gain: gain_from frequency_line needs ") + k + " (the chunk transform's, as the pipeline rfft's)");
+      const std::int64_t transform = p["transform_samples"].get<std::int64_t>(), overlap = p["overlap_samples"].get<std::int64_t>();
+      if (overlap < 0 || transform <= 2 * overlap) ng::refuse("spectral.filter_gain: 2 x overlap_samples < transform_samples");
+      const bool spanned = p.contains("frequency_span") && !p["frequency_span"].is_null();
+      if (spanned && (!p["frequency_span"].is_array() || p["frequency_span"].size() != 2)) ng::refuse("spectral.filter_gain: frequency_span is [lo, hi)");
+      std::int64_t first = 0;
+      try {
+        std::tie(first, bins) = nxr::spectral::rfftBinsIn(spanned ? p["frequency_span"][0].get<double>() : 0.0, spanned ? p["frequency_span"][1].get<double>() : fs, fs, transform);
+      } catch (const std::invalid_argument& e) { ng::refuse(std::string("spectral.filter_gain: ") + e.what()); }
+      pr = Json{{"sfreq", fs}, {"transform_samples", transform}, {"overlap_samples", overlap}, {"first_bin", first}};
+      served = Json{{"recording", rec->second.meta.value("name", std::string())}};
+    } else {
+      ng::refuse("spectral.filter_gain: neither the stored chunk FFT nor the recording was handed over");
+    }
     const double fs = pr["sfreq"].get<double>();
-    nxr::signal::filters::Design d;
-    try { d = nxr::signal::filters::design(filter_options(p, fs)); } catch (const std::invalid_argument& e) { ng::refuse(std::string("signal.filter_gain: ") + e.what()); }
+    nxr::spectral::filters::Design d;
+    try { d = nxr::spectral::filters::design(filter_options(p, fs)); } catch (const std::invalid_argument& e) { ng::refuse(std::string("spectral.filter_gain: ") + e.what()); }
     const std::int64_t overlap = pr["overlap_samples"].get<std::int64_t>(), reach = static_cast<std::int64_t>(std::max(d.lookBehind, d.lookAhead));
     if (reach > overlap)
-      ng::refuse("signal.filter_gain: the design reaches " + std::to_string(reach) + " samples on each side, more than the stored FFT's overlap of " + std::to_string(overlap) +
+      ng::refuse("spectral.filter_gain: the design reaches " + std::to_string(reach) + " samples on each side, more than the stored FFT's overlap of " + std::to_string(overlap) +
                  " (its circular transform would wrap into the chunk's own samples): store the FFT with a larger overlap, or use domain: time");
-    return std::any(std::make_tuple(d, pr, shape[1], m.value("name", std::string())));
+    return std::any(std::make_tuple(d, pr, bins, served));
   };
   n.run = [](const std::any& prepared, const ng::Arrays&) {
-    const auto& [d, pr, B, served] = std::any_cast<const std::tuple<nxr::signal::filters::Design, Json, std::int64_t, std::string>&>(prepared);
+    const auto& [d, pr, B, served] = std::any_cast<const std::tuple<nxr::spectral::filters::Design, Json, std::int64_t, Json>&>(prepared);
     const double fs = pr["sfreq"].get<double>(), N = pr["transform_samples"].get<double>(), df = fs / N;
     const std::int64_t first = pr["first_bin"].get<std::int64_t>();
     ng::Array g;
@@ -1271,9 +1303,9 @@ ng::NodeSpec filter_gain() {
     Json members = Json::array();
     for (std::int64_t k = 0; k < B; ++k) { g.data[static_cast<std::size_t>(k)] = d.response(static_cast<double>(first + k) * df, fs).real(); members.push_back(first + k); }
     Json producer = Json{{"sfreq", fs}, {"transform_samples", pr["transform_samples"]}, {"overlap_samples", pr["overlap_samples"]}, {"first_bin", first}, {"bins", B},
-                         {"method", d.method == nxr::signal::filters::Method::Fir ? "fir" : "iir"}, {"look_behind", d.lookBehind}, {"look_ahead", d.lookAhead},
-                         {"gain", d.method == nxr::signal::filters::Method::Fir ? "the FIR's delay-compensated response H(f) (zero phase)" : "the forward-backward IIR's |H(f)|^2 (zero phase)"},
-                         {"served_from", Json{{"spectra", served}}}};
+                         {"method", d.method == nxr::spectral::filters::Method::Fir ? "fir" : "iir"}, {"look_behind", d.lookBehind}, {"look_ahead", d.lookAhead},
+                         {"gain", d.method == nxr::spectral::filters::Method::Fir ? "the FIR's delay-compensated response H(f) (zero phase)" : "the forward-backward IIR's |H(f)|^2 (zero phase)"},
+                         {"served_from", served}};
     g.meta["shape"] = Json::array({B});
     g.meta["producer"] = producer;
     g.meta["describe"] = Json{{"measure", "filter_gain"}, {"method", "filter_gain"}, {"label", "filter_gain"}, {"precision", "float64"}, {"value_type", "scalar"}, {"shape", g.meta["shape"]}, {"unit", "-"},
@@ -1287,17 +1319,17 @@ ng::NodeSpec filter_gain() {
 }
 
 
-// ── signal.projector · signal.project ───────────────────────────────────────────────────────────────────────────
+// ── operators.projector · operators.project ───────────────────────────────────────────────────────────────────────────
 // PROJECTORS ARE A STEP OF THE PIPELINE (2026-11-29: "A pipeline applies the ssp. Why would a runner care about projectors?"): the runner reads the samples as recorded; a
-// pipeline that projects says so (`project: true` on its recording input) and these two steps do it. signal.projector composes the projectors the run chose (--projectors:
+// pipeline that projects says so (`project: true` on its recording input) and these two steps do it. operators.projector composes the projectors the run chose (--projectors:
 // active, the default, as Brainstorm's in_fread and MNE-Python read; none; or named ones), handed with the channels, by a stated rule (Brainstorm's BuildProjector: the statuses
 // used, the SSP vectors stacked and re-orthogonalised, singular values below 1 % dropped; ICA or a matrix-only projector applied as its matrix, in the file's order) into ONE
-// operator P [channels x channels]. signal.project applies it to every block, y = P x, the recording's type unchanged. A stored chunk FFT is projected the same way, bin by bin,
-// by its reader (signal.analytic_stored's `projector`).
+// operator P [channels x channels]. operators.project applies it to every block, y = P x, the recording's type unchanged. A stored chunk FFT is projected the same way, bin by bin,
+// by its reader (spectral.analytic_stored's `projector`).
 struct ProjectorMade { Eigen::MatrixXd P; std::vector<std::string> applied; Json choice; std::int64_t n = 0; };
 ng::NodeSpec projector() {
   ng::NodeSpec n;
-  n.name = "signal.projector";
+  n.name = "operators.projector";
   n.kind = ng::Kind::array;
   n.applies_projectors = true;
   n.inputs = {{"channels", "the recording's channels, with the projectors the run chose (handed by the runner: --projectors)", false}};
@@ -1310,7 +1342,7 @@ ng::NodeSpec projector() {
   n.matches = "Brainstorm in_fread's projection (process_ssp's BuildProjector); MNE-Python apply_proj; io nxr::bst::joint_projector";
   n.description = "the projectors the run chose, composed into one operator [channels x channels] (a step of the pipeline: the runner reads the samples as recorded)";
   n.plan = [](const ng::Types& in, const Json&) {
-    if (!in.count("channels")) ng::refuse("signal.projector: channels is not given");
+    if (!in.count("channels")) ng::refuse("operators.projector: channels is not given");
     ng::Planned out;
     ng::PortType t;
     t.cls = ng::PortClass::operator_;
@@ -1320,7 +1352,7 @@ ng::NodeSpec projector() {
   };
   n.prepare = [](const ng::Types&, const ng::Arrays& c, const Json& p, ng::Shared&) {
     const auto it = c.find("channels");
-    if (it == c.end() || it->second.meta.value("placeholder", false)) ng::refuse("signal.projector: the channels were not handed over");
+    if (it == c.end() || it->second.meta.value("placeholder", false)) ng::refuse("operators.projector: the channels were not handed over");
     ProjectorMade m;
     m.n = it->second.rows;
     m.choice = it->second.meta.value("projectors_choice", Json());
@@ -1353,18 +1385,18 @@ ng::NodeSpec projector() {
 struct ProjectPrepared { Eigen::MatrixXd P; bool identity = true; };
 ng::NodeSpec project() {
   ng::NodeSpec n;
-  n.name = "signal.project";
+  n.name = "operators.project";
   n.kind = ng::Kind::chunk;
-  n.inputs = {{"x", "the recording: channels x samples (streamed), as recorded", false}, {"projector", "the projector P (signal.projector)", false}};
+  n.inputs = {{"x", "the recording: channels x samples (streamed), as recorded", false}, {"projector", "the projector P (operators.projector)", false}};
   n.outputs = {{"y", "P x: the recording projected, its type unchanged", false}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::follows_input, "each sample mapped on its own, in double; the output follows the input (float32 input is stored float32)");
   n.linear_map = true;
   n.matches = "Brainstorm in_fread (F = Projector * F); MNE-Python apply_proj";
   n.description = "the recording's samples projected by the composed projector P (y = P x), every block";
   n.plan = [](const ng::Types& in, const Json&) {
-    const ng::PortType& x = streamed(in, "x", "signal.project");
-    if (x.value != ng::ValueType::real) ng::refuse("signal.project: x is the real recording");
-    if (!in.count("projector") || in.at("projector").cls != ng::PortClass::operator_) ng::refuse("signal.project: projector is an operator (signal.projector)");
+    const ng::PortType& x = streamed(in, "x", "operators.project");
+    if (x.value != ng::ValueType::real) ng::refuse("operators.project: x is the real recording");
+    if (!in.count("projector") || in.at("projector").cls != ng::PortClass::operator_) ng::refuse("operators.project: projector is an operator (operators.projector)");
     ng::Planned out;
     ng::PortType y = x;
     if (y.facts.contains("value") && y.facts["value"].is_object()) { y.facts["value"]["row"] = nullptr; if (y.facts["value"].contains("facts") && y.facts["value"]["facts"].is_object()) y.facts["value"]["facts"]["projected"] = true; }
@@ -1373,7 +1405,7 @@ ng::NodeSpec project() {
   };
   n.prepare = [](const ng::Types&, const ng::Arrays& c, const Json&, ng::Shared&) {
     const auto it = c.find("projector");
-    if (it == c.end() || it->second.meta.value("placeholder", false)) ng::refuse("signal.project: the projector was not handed over");
+    if (it == c.end() || it->second.meta.value("placeholder", false)) ng::refuse("operators.project: the projector was not handed over");
     ProjectPrepared p;
     p.identity = it->second.meta.value("identity", false);
     p.P = Eigen::Map<const Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>>(it->second.data.data(), it->second.rows, it->second.cols);
@@ -1386,7 +1418,7 @@ ng::NodeSpec project() {
     ng::Block y{b.rows, w, kl, kr, std::vector<float>(static_cast<std::size_t>(b.rows * w)), {}};
     const Eigen::Map<const RowMajorF> all(b.re.data(), b.rows, b.width);
     if (p.identity) { for (std::int64_t r = 0; r < b.rows; ++r) for (std::int64_t t = 0; t < w; ++t) y.re[static_cast<std::size_t>(r * w + t)] = all(r, c0 + t); return ng::Blocks{{"y", std::move(y)}}; }
-    if (p.P.rows() != b.rows) ng::refuse("signal.project: the projector is over " + std::to_string(p.P.rows()) + " channels, the recording has " + std::to_string(b.rows));
+    if (p.P.rows() != b.rows) ng::refuse("operators.project: the projector is over " + std::to_string(p.P.rows()) + " channels, the recording has " + std::to_string(b.rows));
     const Eigen::MatrixXd Y = p.P * all.middleCols(c0, w).cast<double>();
     for (std::int64_t r = 0; r < b.rows; ++r) for (std::int64_t t = 0; t < w; ++t) y.re[static_cast<std::size_t>(r * w + t)] = static_cast<float>(Y(r, t));
     return ng::Blocks{{"y", std::move(y)}};
@@ -1395,12 +1427,12 @@ ng::NodeSpec project() {
 }
 
 
-// ── signal.analytic_stored ──────────────────────────────────────────────────────────────────────────────────────
+// ── spectral.analytic_stored ──────────────────────────────────────────────────────────────────────────────────────
 // THE ANALYTIC SIGNAL OF A BAND (or a band set) FROM THE STORED CHUNK FFT (2026-11-29: the FFT is always stored; a filter is its gain, applied on read): the block's chunk is
 // read from the stored FFT (the pipeline rfft, the run's chunks and the bins of its frequency span), the projectors the run chose applied to its bins (a projector is a linear
-// map of the channels: on the coefficients, bin by bin, it equals applying it before the transform), the channels kept, each band's gain (signal.analytic's: Morlet or Meyer for
+// map of the channels: on the coefficients, bin by bin, it equals applying it before the transform), the channels kept, each band's gain (spectral.analytic's: Morlet or Meyer for
 // one band, Morlet or power_partition for a set; DC and Nyquist dropped as bandAnalytic drops them) and one inverse of the stored transform a band (bandSignal, one-sided x2).
-// The projector (signal.projector, the pipeline's step) is applied to the bins first.
+// The projector (operators.projector, the pipeline's step) is applied to the bins first.
 // No sample of the recording is read (`read: shape`) and no transform is computed: the context each side of the chunk is the FFT's overlap (circular over the transform).
 // a band given as a quantity ("8-16 Hz", as the definitions pass it) or as [lo, hi] Hz
 std::optional<std::pair<double, double>> band_hz(const Json& band, const char* who) {
@@ -1408,7 +1440,7 @@ std::optional<std::pair<double, double>> band_hz(const Json& band, const char* w
   if (band.is_array() && band.size() == 2 && band[0].is_number() && band[1].is_number()) return std::make_pair(band[0].get<double>(), band[1].get<double>());
   if (band.is_string()) {
     try {
-      const nxr::quantity::Quantity q = nxr::quantity::parse(band.get<std::string>());
+      const nxr::core::Quantity q = nxr::core::parse(band.get<std::string>());
       if (q.chart == "log10") return std::make_pair(std::pow(10.0, q.lo), std::pow(10.0, q.hi));
       if (q.unit == "Hz") return std::make_pair(q.lo, q.hi);
     } catch (const std::invalid_argument&) {}
@@ -1425,28 +1457,28 @@ struct AnalyticStored {
 };
 ng::NodeSpec analytic_stored() {
   ng::NodeSpec n;
-  n.name = "signal.analytic_stored";
+  n.name = "spectral.analytic_stored";
   n.kind = ng::Kind::chunk;
   n.inputs = {{"x", "the recording, its shape only (`read: shape`): the blocks' places", false},
               {"spectra", "the recording's stored chunk FFT (the pipeline rfft), the run's chunks and the bins of a span (`region: {chunks: run, frequency_span}`)", false},
               {"bands", "a band SET (spans on the Frequency line, `select_bands`); absent: one band (`band`)", true},
               {"channels_of", "an operator or a stored cross-spectrum whose channels are the ones kept, in order; absent: every channel", true},
-              {"projector", "the projector P (signal.projector) applied to the stored bins, bin by bin; absent: the coefficients as stored", true}};
+              {"projector", "the projector P (operators.projector) applied to the stored bins, bin by bin; absent: the coefficients as stored", true}};
   n.outputs = {{"z", "the analytic signal on the channels kept: one band [channels x samples], a set band-major [bands x channels] rows; complex", false}};
   n.parameters = {{"band", Json(), "ONE band [lo, hi] Hz; null with a band set", "Hz", {}, true},
                   {"shape", Json("morlet"), "the band's gain: morlet (a Gaussian, FWHM the band) | meyer (one band: Meyer edges, half_width octaves) | power_partition (a set: band powers add to broadband)", "-", {"morlet", "meyer", "power_partition"}, false},
                   {"half_width", Json(1.0 / 3.0), "meyer: the edges' half width", "octaves", {}, false}};
   n.traits = ng::node_traits(ng::TimeBehaviour::windowed, ng::Precision::float64, ng::OutputPrecision::follows_input, "the gains and the inverse in double; the output follows the stored float32 coefficients",
                              "none from the input: the stored FFT's overlap is the context (a block's keep must lie inside it)");
-  n.matches = "signal.analytic (a band set: bandAnalytic; one band: its taps) on the stored transform; compute nxr::signal::bandSignal, timefilterbank::bandGains / bandGain";
+  n.matches = "spectral.analytic (a band set: bandAnalytic; one band: its taps) on the stored transform; compute nxr::spectral::bandSignal, timefilterbank::bandGains / bandGain";
   n.description = "the analytic signal of a band or a band set, read from the stored chunk FFT (no sample read, no transform computed): gains on its bins, one inverse a band";
   n.plan = [](const ng::Types& in, const Json& p) {
     const ng::PortType& x = in.at("x");
-    if (!x.sfreq) ng::refuse("signal.analytic_stored: x is not a recording");
-    if (!in.count("spectra")) ng::refuse("signal.analytic_stored: spectra (the stored chunk FFT) is not given");
-    if (in.count("bands") == (p.contains("band") && !p["band"].is_null())) ng::refuse("signal.analytic_stored: one of band (one band) or bands (a band set)");
-    if (const auto b = band_hz(p.value("band", Json()), "signal.analytic_stored"); b && !(b->first >= 0 && b->first < b->second && b->second < *x.sfreq / 2))
-      ng::refuse("signal.analytic_stored: band [lo, hi] Hz needs 0 <= lo < hi below Nyquist");
+    if (!x.sfreq) ng::refuse("spectral.analytic_stored: x is not a recording");
+    if (!in.count("spectra")) ng::refuse("spectral.analytic_stored: spectra (the stored chunk FFT) is not given");
+    if (in.count("bands") == (p.contains("band") && !p["band"].is_null())) ng::refuse("spectral.analytic_stored: one of band (one band) or bands (a band set)");
+    if (const auto b = band_hz(p.value("band", Json()), "spectral.analytic_stored"); b && !(b->first >= 0 && b->first < b->second && b->second < *x.sfreq / 2))
+      ng::refuse("spectral.analytic_stored: band [lo, hi] Hz needs 0 <= lo < hi below Nyquist");
     ng::Planned out;
     ng::PortType z = x;
     z.value = ng::ValueType::complex;
@@ -1456,26 +1488,26 @@ ng::NodeSpec analytic_stored() {
       Json& v = z.facts["value"];
       v["complex"] = true;
       v["row"] = nullptr;
-      if (v.contains("facts") && v["facts"].is_object()) { v["facts"].erase("read"); v["facts"]["made_by"] = "signal.analytic_stored"; }
+      if (v.contains("facts") && v["facts"].is_object()) { v["facts"].erase("read"); v["facts"]["made_by"] = "spectral.analytic_stored"; }
     }
     out.out["z"] = z;
     out.halo = 0;
     return out;
   };
   n.prepare = [](const ng::Types&, const ng::Arrays& c, const Json& p, ng::Shared&) {
-    namespace tb = nxr::signal::timefilterbank;
+    namespace tb = nxr::spectral::timefilterbank;
     const auto it = c.find("spectra");
-    if (it == c.end() || it->second.meta.value("placeholder", false)) ng::refuse("signal.analytic_stored: spectra was not handed over");
+    if (it == c.end() || it->second.meta.value("placeholder", false)) ng::refuse("spectral.analytic_stored: spectra was not handed over");
     const ng::Array& S = it->second;
     const Json pr = S.meta.value("producer", Json::object());
     const std::vector<std::int64_t> shape = S.meta.value("shape", std::vector<std::int64_t>());
-    if (shape.size() != 4 || shape[3] != 2 || S.single.empty()) ng::refuse("signal.analytic_stored: spectra are not a stored chunk FFT [chunks x bins x channels x 2] read in float32 (the pipeline rfft)");
-    for (const char* k : {"sfreq", "transform_samples", "overlap_samples", "first_bin", "chunks"}) if (!pr.contains(k)) ng::refuse(std::string("signal.analytic_stored: the stored chunk FFT does not record ") + k);
+    if (shape.size() != 4 || shape[3] != 2 || S.single.empty()) ng::refuse("spectral.analytic_stored: spectra are not a stored chunk FFT [chunks x bins x channels x 2] read in float32 (the pipeline rfft)");
+    for (const char* k : {"sfreq", "transform_samples", "overlap_samples", "first_bin", "chunks"}) if (!pr.contains(k)) ng::refuse(std::string("spectral.analytic_stored: the stored chunk FFT does not record ") + k);
     AnalyticStored a;
     a.values = S.single; a.C = shape[0]; a.B = shape[1]; a.R = shape[2];
     a.first_bin = pr["first_bin"].get<std::int64_t>(); a.transform = pr["transform_samples"].get<std::int64_t>(); a.overlap = pr["overlap_samples"].get<std::int64_t>();
     for (const auto& ch : pr["chunks"]) { a.first.push_back(ch.value("first", std::int64_t(0))); a.samples.push_back(ch.value("samples", std::int64_t(0))); }
-    if (static_cast<std::int64_t>(a.first.size()) != a.C) ng::refuse("signal.analytic_stored: the stored chunk FFT's chunks do not match its values");
+    if (static_cast<std::int64_t>(a.first.size()) != a.C) ng::refuse("spectral.analytic_stored: the stored chunk FFT's chunks do not match its values");
     const double fs = pr["sfreq"].get<double>(), df = fs / static_cast<double>(a.transform);
     const std::int64_t nyquist = a.transform / 2;
     Eigen::VectorXd freqs(a.B);
@@ -1483,17 +1515,17 @@ ng::NodeSpec analytic_stored() {
     std::vector<std::pair<double, double>> bank;
     if (const auto b = c.find("bands"); b != c.end() && !b->second.meta.value("placeholder", false)) {
       for (const auto& sp : b->second.meta.value("spans", Json::array())) bank.push_back({sp[0].get<double>(), sp[1].get<double>()});
-      if (bank.empty()) ng::refuse("signal.analytic_stored: bands is a band set (spans on the Frequency line) with at least one member");
+      if (bank.empty()) ng::refuse("spectral.analytic_stored: bands is a band set (spans on the Frequency line) with at least one member");
       const std::string shape_name = p.value("shape", std::string("morlet"));
-      if (shape_name != "morlet" && shape_name != "power_partition") ng::refuse("signal.analytic_stored: a band set's shape is morlet or power_partition");
-      try { a.gains = tb::bandGains(freqs, bank, tb::bandFamilyOf(shape_name)); } catch (const std::invalid_argument& e) { ng::refuse(std::string("signal.analytic_stored: ") + e.what()); }
+      if (shape_name != "morlet" && shape_name != "power_partition") ng::refuse("spectral.analytic_stored: a band set's shape is morlet or power_partition");
+      try { a.gains = tb::bandGains(freqs, bank, tb::bandFamilyOf(shape_name)); } catch (const std::invalid_argument& e) { ng::refuse(std::string("spectral.analytic_stored: ") + e.what()); }
     } else {
       tb::BandShape bs;
       bs.family = p.value("shape", std::string("morlet"));
-      if (bs.family != "morlet" && bs.family != "meyer") ng::refuse("signal.analytic_stored: one band's shape is morlet or meyer");
-      const auto band = band_hz(p.value("band", Json()), "signal.analytic_stored");
+      if (bs.family != "morlet" && bs.family != "meyer") ng::refuse("spectral.analytic_stored: one band's shape is morlet or meyer");
+      const auto band = band_hz(p.value("band", Json()), "spectral.analytic_stored");
       bs.lo = band->first; bs.hi = band->second;
-      if (!(bs.lo >= 0 && bs.lo < bs.hi)) ng::refuse("signal.analytic_stored: band [lo, hi] Hz, lo < hi");
+      if (!(bs.lo >= 0 && bs.lo < bs.hi)) ng::refuse("spectral.analytic_stored: band [lo, hi] Hz, lo < hi");
       bs.halfWidth = p.value("half_width", 1.0 / 3.0);
       bank.push_back({bs.lo, bs.hi});
       const auto g = tb::bandGain(bs);
@@ -1504,19 +1536,19 @@ ng::NodeSpec analytic_stored() {
     // a band whose gain is still there at the last bin read (and the stored line goes on) would be cut: refused, naming the span to read
     for (Eigen::Index m = 0; m < a.gains.rows(); ++m) {
       const double peak = a.gains.row(m).cwiseAbs().maxCoeff(), edge = std::max(std::abs(a.gains(m, 0)) * (a.first_bin > 0), std::abs(a.gains(m, a.B - 1)) * (a.first_bin + a.B - 1 < nyquist));
-      if (!(peak > 0)) ng::refuse("signal.analytic_stored: band [" + std::to_string(bank[static_cast<std::size_t>(m)].first) + ", " + std::to_string(bank[static_cast<std::size_t>(m)].second) + ") Hz has no gain on the bins read");
+      if (!(peak > 0)) ng::refuse("spectral.analytic_stored: band [" + std::to_string(bank[static_cast<std::size_t>(m)].first) + ", " + std::to_string(bank[static_cast<std::size_t>(m)].second) + ") Hz has no gain on the bins read");
       if (edge > 1e-3 * peak)
-        ng::refuse("signal.analytic_stored: band [" + std::to_string(bank[static_cast<std::size_t>(m)].first) + ", " + std::to_string(bank[static_cast<std::size_t>(m)].second) + ") Hz still has " +
+        ng::refuse("spectral.analytic_stored: band [" + std::to_string(bank[static_cast<std::size_t>(m)].first) + ", " + std::to_string(bank[static_cast<std::size_t>(m)].second) + ") Hz still has " +
                    std::to_string(edge / peak) + " of its peak gain at the edge of the bins read (" + std::to_string(freqs(0)) + " to " + std::to_string(freqs(a.B - 1)) + " Hz): read a wider frequency_span");
     }
-    // the projector the pipeline made (signal.projector), applied to the stored bins
+    // the projector the pipeline made (operators.projector), applied to the stored bins
     if (const auto pj = c.find("projector"); pj != c.end() && !pj->second.meta.value("placeholder", false) && !pj->second.meta.value("identity", false)) {
-      if (pj->second.rows != a.R) ng::refuse("signal.analytic_stored: the projector is over " + std::to_string(pj->second.rows) + " channels, the stored FFT holds " + std::to_string(a.R));
+      if (pj->second.rows != a.R) ng::refuse("spectral.analytic_stored: the projector is over " + std::to_string(pj->second.rows) + " channels, the stored FFT holds " + std::to_string(a.R));
       a.projection = Eigen::Map<const Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>>(pj->second.data.data(), pj->second.rows, pj->second.cols);
     }
     if (const auto ch = c.find("channels_of"); ch != c.end() && !ch->second.meta.value("placeholder", false)) a.channels = ch->second.meta.value("channels", std::vector<std::int32_t>());
     if (a.channels.empty()) for (std::int64_t r = 0; r < a.R; ++r) a.channels.push_back(static_cast<std::int32_t>(r));
-    for (const std::int32_t ch : a.channels) if (ch < 0 || ch >= a.R) ng::refuse("signal.analytic_stored: channel " + std::to_string(ch) + " is not in the stored chunk FFT (" + std::to_string(a.R) + " channels)");
+    for (const std::int32_t ch : a.channels) if (ch < 0 || ch >= a.R) ng::refuse("spectral.analytic_stored: channel " + std::to_string(ch) + " is not in the stored chunk FFT (" + std::to_string(a.R) + " channels)");
     return std::any(std::move(a));
   };
   n.chunk = [](const std::any& prepared, const ng::Blocks& in, std::int64_t keep, const ng::Place& at) {
@@ -1525,10 +1557,10 @@ ng::NodeSpec analytic_stored() {
     const std::int64_t own = b.own(), s0 = at.first;
     std::int64_t k = -1;
     for (std::int64_t i = 0; i < a.C; ++i) if (s0 >= a.first[static_cast<std::size_t>(i)] && s0 < a.first[static_cast<std::size_t>(i)] + a.samples[static_cast<std::size_t>(i)]) k = i;
-    if (k < 0) ng::refuse("signal.analytic_stored: the block at sample " + std::to_string(s0) + " is in no chunk of the stored FFT read");
+    if (k < 0) ng::refuse("spectral.analytic_stored: the block at sample " + std::to_string(s0) + " is in no chunk of the stored FFT read");
     const std::int64_t off = s0 - a.first[static_cast<std::size_t>(k)], ns = a.samples[static_cast<std::size_t>(k)];
-    if (off + own > ns) ng::refuse("signal.analytic_stored: the block at sample " + std::to_string(s0) + " runs past its stored chunk (the run's blocks must lie inside the FFT's chunks)");
-    if (keep > a.overlap) ng::refuse("signal.analytic_stored: a context of " + std::to_string(keep) + " samples is asked, more than the stored FFT's overlap of " + std::to_string(a.overlap));
+    if (off + own > ns) ng::refuse("spectral.analytic_stored: the block at sample " + std::to_string(s0) + " runs past its stored chunk (the run's blocks must lie inside the FFT's chunks)");
+    if (keep > a.overlap) ng::refuse("spectral.analytic_stored: a context of " + std::to_string(keep) + " samples is asked, more than the stored FFT's overlap of " + std::to_string(a.overlap));
     const std::int64_t M = static_cast<std::int64_t>(a.channels.size()), NB = a.gains.rows(), w = own + 2 * keep;
     Eigen::MatrixXcd X(a.B, a.R);
     for (std::int64_t q = 0; q < a.B; ++q)
@@ -1543,7 +1575,7 @@ ng::NodeSpec analytic_stored() {
     z.rows = NB * M; z.width = w; z.left = keep; z.right = keep;
     z.re.resize(static_cast<std::size_t>(z.rows * w)); z.im.resize(z.re.size());
     for (std::int64_t m = 0; m < NB; ++m) {
-      const Eigen::MatrixXcd y = nxr::signal::bandSignal(Xk, a.first_bin, a.gains.row(m).transpose(), a.transform, a.overlap + off - keep, w, true);   // [M x w]
+      const Eigen::MatrixXcd y = nxr::spectral::bandSignal(Xk, a.first_bin, a.gains.row(m).transpose(), a.transform, a.overlap + off - keep, w, true);   // [M x w]
       for (std::int64_t i = 0; i < M; ++i)
         for (std::int64_t t = 0; t < w; ++t) {
           const std::size_t o = static_cast<std::size_t>((m * M + i) * w + t);
@@ -1560,8 +1592,8 @@ ng::NodeSpec analytic_stored() {
 // THE FUSED HODGE-DIRAC WEIGHTS B [2K x channels] (nxr.inverse.fused fused_weights; nxr-compute hodgeWeights): a free kernel carried onto the package's glued surface, then each
 // mode's coefficients a (normal-current, rows 0..K) and b (flow: an exact mode's divergence potential, a coexact mode's stream function, rows K..2K) as linear maps of the
 // channels. Handed on as an operator from the kernel's channels: a node that applies a kernel applies it (band power, cross-spectra of the modes).
-nxr::operators::Basis basis_of(const ng::Array& H, std::optional<std::int64_t> modes) {
-  nxr::operators::Basis b;
+nxr::spectral::Basis basis_of(const ng::Array& H, std::optional<std::int64_t> modes) {
+  nxr::spectral::Basis b;
   const std::int64_t Ktot = H.rows, Vg = H.cols, K = modes ? std::min(*modes, Ktot) : Ktot;
   b.P.resize(K, Vg);
   for (std::int64_t k = 0; k < K; ++k) for (std::int64_t v = 0; v < Vg; ++v) b.P(k, v) = H.data[static_cast<std::size_t>(k * Vg + v)];
@@ -1572,25 +1604,25 @@ nxr::operators::Basis basis_of(const ng::Array& H, std::optional<std::int64_t> m
   const std::vector<double> mass = H.meta.at("mass").get<std::vector<double>>();
   b.mass = Eigen::Map<const Eigen::VectorXd>(mass.data(), static_cast<Eigen::Index>(mass.size()));
   const std::vector<double> pos = H.meta.at("positions").get<std::vector<double>>();
-  b.positions = Eigen::Map<const nxr::operators::RowMat3>(pos.data(), Vg, 3);
+  b.positions = Eigen::Map<const nxr::spectral::RowMat3>(pos.data(), Vg, 3);
   const std::vector<std::int32_t> faces = H.meta.at("faces").get<std::vector<std::int32_t>>();
-  b.faces = Eigen::Map<const nxr::operators::FaceMat>(faces.data(), static_cast<Eigen::Index>(faces.size() / 3), 3);
+  b.faces = Eigen::Map<const nxr::spectral::FaceMat>(faces.data(), static_cast<Eigen::Index>(faces.size() / 3), 3);
   b.keep = H.meta.at("keep").get<std::vector<std::int64_t>>();
   return b;
 }
 struct WeightsPrepared { ng::Array K, H; std::optional<std::int64_t> modes; };
 ng::NodeSpec hodge_weights() {
   ng::NodeSpec n;
-  n.name = "operators.hodge_weights";
+  n.name = "spectral.hodge_weights";
   n.kind = ng::Kind::array;
   n.inputs = {{"kernel", "a free-orientation inverse kernel on the package's input surface", false}, {"package", "a Hodge-Dirac package (its eigenvectors, as the runner hands them over)", false}};
   n.outputs = {{"weights", "B [2K x the kernel's channels]: rows 0..K each mode's normal-current coefficient a, rows K..2K its flow coefficient b (an operator from the channels)", false}};
   n.parameters = {{"modes", Json(), "the first K modes of the package; null: all", "-", {}, true}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64, "solved in double, once a run");
-  n.matches = "nxr.inverse.fused fused_weights; compute nxr::operators::gluedKernel, hodgeWeights";
+  n.matches = "nxr.inverse.fused fused_weights; compute nxr::spectral::gluedKernel, hodgeWeights";
   n.description = "the fused Hodge-Dirac weights of a free kernel: each mode's normal-current and flow coefficients as linear maps of the channels";
   n.plan = [](const ng::Types& in, const Json&) {
-    for (const char* k : {"kernel", "package"}) if (!in.count(k)) ng::refuse(std::string("operators.hodge_weights: ") + k + " is not given");
+    for (const char* k : {"kernel", "package"}) if (!in.count(k)) ng::refuse(std::string("spectral.hodge_weights: ") + k + " is not given");
     ng::Planned out;
     ng::PortType t;
     t.cls = ng::PortClass::operator_;
@@ -1599,8 +1631,8 @@ ng::NodeSpec hodge_weights() {
     return out;
   };
   n.prepare = [](const ng::Types&, const ng::Arrays& c, const Json& p, ng::Shared&) {
-    for (const char* k : {"kernel", "package"}) if (!c.count(k) || c.at(k).meta.value("placeholder", false)) ng::refuse(std::string("operators.hodge_weights: ") + k + " was not handed over");
-    if (!c.at("package").meta.value("hodge", false)) ng::refuse("operators.hodge_weights: package is not a Hodge-Dirac package (an operator of kind eigenvectors, <stem>_eigenvectors)");
+    for (const char* k : {"kernel", "package"}) if (!c.count(k) || c.at(k).meta.value("placeholder", false)) ng::refuse(std::string("spectral.hodge_weights: ") + k + " was not handed over");
+    if (!c.at("package").meta.value("hodge", false)) ng::refuse("spectral.hodge_weights: package is not a Hodge-Dirac package (an operator of kind eigenvectors, <stem>_eigenvectors)");
     WeightsPrepared w{c.at("kernel"), c.at("package"), std::nullopt};
     if (p.contains("modes") && !p["modes"].is_null()) w.modes = p["modes"].get<std::int64_t>();
     return std::any(std::move(w));
@@ -1613,12 +1645,12 @@ ng::NodeSpec hodge_weights() {
     const std::vector<double> pin = w.H.meta.at("input_positions").get<std::vector<double>>();
     const std::int64_t Vin = static_cast<std::int64_t>(pin.size() / 3);
     if (KA.meta.value("to_value_type", std::string("vector3")) == "scalar" || KA.rows != 3 * Vin || KA.cols != M)
-      ng::refuse("operators.hodge_weights: " + KA.meta.value("name", std::string()) + " is not a free-orientation kernel of the package's input surface (" + std::to_string(KA.rows) + " rows for " + std::to_string(Vin) + " sources)");
-    const nxr::operators::Basis basis = basis_of(w.H, w.modes);
-    if (basis.mu.size() < 2) ng::refuse("operators.hodge_weights: at least 2 modes");
+      ng::refuse("spectral.hodge_weights: " + KA.meta.value("name", std::string()) + " is not a free-orientation kernel of the package's input surface (" + std::to_string(KA.rows) + " rows for " + std::to_string(Vin) + " sources)");
+    const nxr::spectral::Basis basis = basis_of(w.H, w.modes);
+    if (basis.mu.size() < 2) ng::refuse("spectral.hodge_weights: at least 2 modes");
     const Eigen::MatrixXd W = Eigen::Map<const MatRM>(KA.data.data(), KA.rows, M);
-    const Eigen::MatrixXd Wg = nxr::operators::gluedKernel(W, basis, Eigen::Map<const nxr::operators::RowMat3>(pin.data(), Vin, 3));
-    const Eigen::MatrixXd B = nxr::operators::hodgeWeights(basis, Wg);
+    const Eigen::MatrixXd Wg = nxr::spectral::gluedKernel(W, basis, Eigen::Map<const nxr::spectral::RowMat3>(pin.data(), Vin, 3));
+    const Eigen::MatrixXd B = nxr::spectral::hodgeWeights(basis, Wg);
     ng::Array a;
     a.rows = B.rows(); a.cols = B.cols();
     a.data.resize(static_cast<std::size_t>(a.rows * a.cols));
@@ -1644,9 +1676,9 @@ ng::NodeSpec hodge_weights() {
 struct SpeedPrepared { ng::Array spectra, weights; Json p; };
 ng::NodeSpec speed_spectrum() {
   ng::NodeSpec n;
-  n.name = "signal.speed_spectrum";
+  n.name = "spectral.speed_spectrum";
   n.kind = ng::Kind::array;
-  n.inputs = {{"spectra", "the modes' cross-spectra bin by bin (signal.mode_cross_spectra on the flow weights)", false}, {"weights", "the fused Hodge-Dirac weights (their modes' mu and kind)", false}};
+  n.inputs = {{"spectra", "the modes' cross-spectra bin by bin (spectral.mode_cross_spectra on the flow weights)", false}, {"weights", "the fused Hodge-Dirac weights (their modes' mu and kind)", false}};
   n.outputs = {{"energy", "per kind and tile, the energy", false}, {"tile_speed", "per kind and tile, its speed", false},
                {"quadrature", "per kind and tile, its quadrature fraction", false}, {"histogram", "per kind and graph member, the energy over the speed bins", false}};
   n.parameters = {
@@ -1668,29 +1700,29 @@ ng::NodeSpec speed_spectrum() {
       {"speed_min", Json(0.0), "the lowest speed; 0: from the spectrum", "length/s", {}, false},
       {"speed_max", Json(0.0), "the highest speed; 0: from the spectrum", "length/s", {}, false}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64, "from the accumulated cross-spectra, in double");
-  n.matches = "nxr.spectral speed spectrum; compute nxr::signal::speedspectrum::compute";
+  n.matches = "nxr.spectral speed spectrum; compute nxr::spectral::speedspectrum::compute";
   n.description = "the speed spectrum of the Hodge-Dirac modes: a joint (wavenumber x frequency) bank's tiles, their energy, speed and quadrature fraction";
   n.plan = [](const ng::Types& in, const Json& p) {
-    for (const char* k : {"spectra", "weights"}) if (!in.count(k)) ng::refuse(std::string("signal.speed_spectrum: ") + k + " is not given");
-    for (const char* k : {"graph_family", "family", "gain", "sides"}) if (!p.contains(k) || p[k].is_null()) ng::refuse(std::string("signal.speed_spectrum: ") + k + " has no default: name it");
+    for (const char* k : {"spectra", "weights"}) if (!in.count(k)) ng::refuse(std::string("spectral.speed_spectrum: ") + k + " is not given");
+    for (const char* k : {"graph_family", "family", "gain", "sides"}) if (!p.contains(k) || p[k].is_null()) ng::refuse(std::string("spectral.speed_spectrum: ") + k + " has no default: name it");
     ng::Planned out;
     for (const char* o : {"energy", "tile_speed", "quadrature", "histogram"}) out.out[o] = constant_port("statistic");
     return out;
   };
   n.prepare = [](const ng::Types&, const ng::Arrays& c, const Json& p, ng::Shared&) {
-    for (const char* k : {"spectra", "weights"}) if (!c.count(k) || c.at(k).meta.value("placeholder", false)) ng::refuse(std::string("signal.speed_spectrum: ") + k + " was not handed over");
+    for (const char* k : {"spectra", "weights"}) if (!c.count(k) || c.at(k).meta.value("placeholder", false)) ng::refuse(std::string("spectral.speed_spectrum: ") + k + " was not handed over");
     return std::any(SpeedPrepared{c.at("spectra"), c.at("weights"), p});
   };
   n.run = [](const std::any& prepared, const ng::Arrays&) {
-    namespace tb = nxr::signal::timefilterbank;
-    namespace fb = nxr::signal::graphfilterbank;
+    namespace tb = nxr::spectral::timefilterbank;
+    namespace fb = nxr::spectral::graphfilterbank;
     const SpeedPrepared& sp = std::any_cast<const SpeedPrepared&>(prepared);
     const Json& p = sp.p;
     const std::vector<double> mu_all = sp.weights.meta.at("mu").get<std::vector<double>>();
     const std::vector<int> kind = sp.weights.meta.at("kind").get<std::vector<int>>();
     const std::int64_t K = sp.spectra.meta.value("rows", std::int64_t(0));
-    if (K != static_cast<std::int64_t>(mu_all.size())) ng::refuse("signal.speed_spectrum: the spectra are of " + std::to_string(K) + " rows, the weights of " + std::to_string(mu_all.size()) + " modes (use the flow rows)");
-    nxr::signal::speedspectrum::ModeSpectra ms;
+    if (K != static_cast<std::int64_t>(mu_all.size())) ng::refuse("spectral.speed_spectrum: the spectra are of " + std::to_string(K) + " rows, the weights of " + std::to_string(mu_all.size()) + " modes (use the flow rows)");
+    nxr::spectral::speedspectrum::ModeSpectra ms;
     const std::vector<double> hz = sp.spectra.meta.at("frequencies").get<std::vector<double>>();
     ms.frequencies = Eigen::Map<const Eigen::VectorXd>(hz.data(), static_cast<Eigen::Index>(hz.size()));
     for (std::size_t g = 0; g < hz.size(); ++g) {
@@ -1712,13 +1744,13 @@ ng::NodeSpec speed_spectrum() {
     const Json prod = sp.spectra.meta.value("producer", Json::object());
     const std::size_t nfft = static_cast<std::size_t>(prod.value("segment_samples", std::int64_t(0)));
     const double fs = prod.value("sfreq", 0.0);
-    if (nfft < 2 || !(fs > 0)) ng::refuse("signal.speed_spectrum: the spectra do not record their segment and rate");
+    if (nfft < 2 || !(fs > 0)) ng::refuse("spectral.speed_spectrum: the spectra do not record their segment and rate");
     fb::DesignOptions dop; dop.voices = p.value("graph_voices", 3); dop.numFilters = p.value("graph_filters", 0);
     const fb::GraphFilterbank graph = fb::design(gfam, fb::Range::fromSpectrum(mu.array().square().matrix()), dop);
     tb::TimeFilterbank time;
-    try { time = tb::timeBank(d, nfft, fs); } catch (const std::invalid_argument& e) { ng::refuse(std::string("signal.speed_spectrum: the time bank: ") + e.what()); }
-    nxr::signal::speedspectrum::Options so; so.speedBins = p.value("speed_bins", 40); so.speedMin = p.value("speed_min", 0.0); so.speedMax = p.value("speed_max", 0.0);
-    const nxr::signal::speedspectrum::Result R = nxr::signal::speedspectrum::compute(graph, time, mu, std::vector<int>(kind.begin(), kind.begin() + K), ms, so);
+    try { time = tb::timeBank(d, nfft, fs); } catch (const std::invalid_argument& e) { ng::refuse(std::string("spectral.speed_spectrum: the time bank: ") + e.what()); }
+    nxr::spectral::speedspectrum::Options so; so.speedBins = p.value("speed_bins", 40); so.speedMin = p.value("speed_min", 0.0); so.speedMax = p.value("speed_max", 0.0);
+    const nxr::spectral::speedspectrum::Result R = nxr::spectral::speedspectrum::compute(graph, time, mu, std::vector<int>(kind.begin(), kind.begin() + K), ms, so);
     const std::int64_t P = static_cast<std::int64_t>(R.parts.size()), G = R.graphCentres.size(), T = R.timeCentres.size(), NB = R.speedCentres.size();
     auto vec = [](const Eigen::VectorXd& v) { return Json(std::vector<double>(v.data(), v.data() + v.size())); };
     Json kinds = Json::array();
@@ -1797,13 +1829,13 @@ Eigen::MatrixXd surface_normals(const ng::Array& S, const char* who, const std::
   return out;
 }
 
-// ── meeg.lcmv ──────────────────────────────────────────────────────────────────────────────────────────────────
+// ── instrument.lcmv ──────────────────────────────────────────────────────────────────────────────────────────────────
 // THE LCMV BEAMFORMER of a head model, from a DATA covariance (a statistic of the run: `run noisecov` on the recording itself, or on its band-passed copy) and a NOISE covariance (`run noisecov`
 // on the empty room), both over picks of the head model's channels; the kernel's channels are the data covariance's pick, the noise covariance is read on them in their order. Two conventions:
-//  - brainstorm (the default): Brainstorm process_inverse_2016 with LCMV, measure NAI, orientation fixed (nxr::meeg::lcmvKernel). The inputs are prepared as minimum_norm_inputs prepares them
+//  - brainstorm (the default): Brainstorm process_inverse_2016 with LCMV, measure NAI, orientation fixed (nxr::instrument::lcmvKernel). The inputs are prepared as minimum_norm_inputs prepares them
 //    under Brainstorm's conventions (the projectors of status 1 and 2 on the gain and both sides of each covariance, then the average reference per family); the sources are oriented along
 //    the source surface's vertex normals. Made: the kernel [N x M], its channels, the noise whitener (Brainstorm's `Whitener`) and the data whitener the kernel used.
-//  - mne: MNE-Python's make_lcmv (nxr::meeg::rankWhitener, nxr::meeg::mneLcmvKernel). The noise covariance is optional (none: MNE-Python's ad hoc identity covariance); minimum_norm_inputs
+//  - mne: MNE-Python's make_lcmv (nxr::instrument::rankWhitener, nxr::instrument::mneLcmvKernel). The noise covariance is optional (none: MNE-Python's ad hoc identity covariance); minimum_norm_inputs
 //    under MNE-Python's conventions gives the projected noise covariance (every projector of the data's recording, with the average reference of EEG, sEEG and ECoG, and the noise
 //    covariance's own), its whitener keeps per modality the rank 'info' (the channels less the projectors on them) or the rank given. Made: the kernel [N x M] or [3N x M] (free: x y z per
 //    source), its channels and the noise whitener the kernel ends with (none without a noise covariance: the whitener is then the projector); no data whitener.
@@ -1811,7 +1843,7 @@ struct LcmvPrepared {
   Eigen::MatrixXd G, Cd, Cn, orientations;
   std::vector<std::int32_t> channels;
   std::vector<std::string> types;
-  nxr::meeg::LcmvOptions opt;
+  nxr::instrument::LcmvOptions opt;
   bool averaged = false;
   std::string forward, data_cov, noise_cov, surface, regularisation;
   Json projectors = Json::object();
@@ -1819,71 +1851,71 @@ struct LcmvPrepared {
   Json channels_matched = Json::object();      // each covariance of another channel set matched to the head model's by name (the preparation's record)
   std::string conventions = "brainstorm";
   // mne
-  nxr::meeg::MneLcmvOptions mopt;
+  nxr::instrument::MneLcmvOptions mopt;
   Eigen::MatrixXd Wn;                          // the noise whitener (MNE-Python's filters['whitener'])
   int rank = 0;
   Json ranks = Json::object();                 // the rank kept per modality, and where it came from
 };
-nxr::meeg::LcmvOptions lcmv_options(const Json& p, std::string* name = nullptr) {
+nxr::instrument::LcmvOptions lcmv_options(const Json& p, std::string* name = nullptr) {
   const std::string r = p.value("regularisation", std::string("median"));
-  nxr::meeg::LcmvOptions o;
-  using R = nxr::meeg::TruncatedRegularisation;
+  nxr::instrument::LcmvOptions o;
+  using R = nxr::instrument::TruncatedRegularisation;
   if (r == "median") o.covariance.regularisation = R::Median;
   else if (r == "ridge") o.covariance.regularisation = R::Ridge;
   else if (r == "diagonal") o.covariance.regularisation = R::Diagonal;
   else if (r == "none") o.covariance.regularisation = R::None;
-  else ng::refuse("meeg.lcmv: regularisation is median, ridge, diagonal or none (not " + r + ")");
+  else ng::refuse("instrument.lcmv: regularisation is median, ridge, diagonal or none (not " + r + ")");
   o.covariance.ridgeFraction = p.value("ridge_fraction", 0.1);
-  if (!(o.covariance.ridgeFraction >= 0 && o.covariance.ridgeFraction <= 1)) ng::refuse("meeg.lcmv: ridge_fraction is in [0, 1]");
+  if (!(o.covariance.ridgeFraction >= 0 && o.covariance.ridgeFraction <= 1)) ng::refuse("instrument.lcmv: ridge_fraction is in [0, 1]");
   o.detectDiagonal = p.value("detect_diagonal", true);
   if (name) *name = r;
   return o;
 }
 std::string lcmv_conventions(const Json& p) {
   const std::string c = p.value("conventions", std::string("brainstorm"));
-  if (c != "brainstorm" && c != "mne") ng::refuse("meeg.lcmv: conventions is brainstorm or mne (not " + c + ")");
+  if (c != "brainstorm" && c != "mne") ng::refuse("instrument.lcmv: conventions is brainstorm or mne (not " + c + ")");
   // each convention's own options: the other's are refused when given, never silently ignored
   auto given = [&](const char* k) { return p.contains(k) && !p[k].is_null(); };
   if (c == "brainstorm") {
     for (const char* k : {"reg", "pick_ori", "weight_norm", "rank"})
-      if (given(k)) ng::refuse(std::string("meeg.lcmv: ") + k + " is an option of conventions mne (MNE-Python's make_lcmv)");
+      if (given(k)) ng::refuse(std::string("instrument.lcmv: ") + k + " is an option of conventions mne (MNE-Python's make_lcmv)");
   } else {
     if (p.value("regularisation", std::string("median")) != "median" || p.value("ridge_fraction", 0.1) != 0.1 || !p.value("detect_diagonal", true))
-      ng::refuse("meeg.lcmv: regularisation, ridge_fraction and detect_diagonal are options of conventions brainstorm; under mne the data covariance is loaded by reg");
+      ng::refuse("instrument.lcmv: regularisation, ridge_fraction and detect_diagonal are options of conventions brainstorm; under mne the data covariance is loaded by reg");
   }
   return c;
 }
 // MNE-Python's options: reg (0.05), pick_ori (free), weight_norm (unit-noise-gain-invariant); null: MNE-Python's default
-nxr::meeg::MneLcmvOptions mne_lcmv_options(const Json& p) {
-  nxr::meeg::MneLcmvOptions o;
+nxr::instrument::MneLcmvOptions mne_lcmv_options(const Json& p) {
+  nxr::instrument::MneLcmvOptions o;
   auto given = [&](const char* k) { return p.contains(k) && !p[k].is_null(); };
   if (given("reg")) {
-    if (!p["reg"].is_number() || !(p["reg"].get<double>() >= 0)) ng::refuse("meeg.lcmv: reg is a number >= 0 (a fraction of the mean singular value of the whitened data covariance)");
+    if (!p["reg"].is_number() || !(p["reg"].get<double>() >= 0)) ng::refuse("instrument.lcmv: reg is a number >= 0 (a fraction of the mean singular value of the whitened data covariance)");
     o.reg = p["reg"].get<double>();
   }
   if (given("pick_ori")) {
     const std::string v = p["pick_ori"].get<std::string>();
-    if (v == "free") o.orientation = nxr::meeg::LcmvOrientation::Free;
-    else if (v == "normal") o.orientation = nxr::meeg::LcmvOrientation::Normal;
-    else if (v == "max-power") o.orientation = nxr::meeg::LcmvOrientation::MaxPower;
-    else ng::refuse("meeg.lcmv: pick_ori is free, normal or max-power (not " + v + ")");
+    if (v == "free") o.orientation = nxr::instrument::LcmvOrientation::Free;
+    else if (v == "normal") o.orientation = nxr::instrument::LcmvOrientation::Normal;
+    else if (v == "max-power") o.orientation = nxr::instrument::LcmvOrientation::MaxPower;
+    else ng::refuse("instrument.lcmv: pick_ori is free, normal or max-power (not " + v + ")");
   }
   if (given("weight_norm")) {
     const std::string v = p["weight_norm"].get<std::string>();
-    using W = nxr::meeg::LcmvWeightNorm;
+    using W = nxr::instrument::LcmvWeightNorm;
     if (v == "none") o.weightNorm = W::None;
     else if (v == "unit-noise-gain") o.weightNorm = W::UnitNoiseGain;
     else if (v == "unit-noise-gain-invariant") o.weightNorm = W::UnitNoiseGainInvariant;
     else if (v == "nai") o.weightNorm = W::Nai;
-    else ng::refuse("meeg.lcmv: weight_norm is none, unit-noise-gain, unit-noise-gain-invariant or nai (not " + v + ")");
+    else ng::refuse("instrument.lcmv: weight_norm is none, unit-noise-gain, unit-noise-gain-invariant or nai (not " + v + ")");
   }
   if (given("rank") && !(p["rank"].is_string() && p["rank"].get<std::string>() == "info") && !(p["rank"].is_number_integer() && p["rank"].get<std::int64_t>() > 0))
-    ng::refuse("meeg.lcmv: rank is info (the channels less the projectors on them) or a positive integer");
+    ng::refuse("instrument.lcmv: rank is info (the channels less the projectors on them) or a positive integer");
   return o;
 }
-const char* orientation_name(nxr::meeg::LcmvOrientation o) { return o == nxr::meeg::LcmvOrientation::Free ? "free" : o == nxr::meeg::LcmvOrientation::Normal ? "normal" : "max-power"; }
-const char* weight_norm_name(nxr::meeg::LcmvWeightNorm w) {
-  using W = nxr::meeg::LcmvWeightNorm;
+const char* orientation_name(nxr::instrument::LcmvOrientation o) { return o == nxr::instrument::LcmvOrientation::Free ? "free" : o == nxr::instrument::LcmvOrientation::Normal ? "normal" : "max-power"; }
+const char* weight_norm_name(nxr::instrument::LcmvWeightNorm w) {
+  using W = nxr::instrument::LcmvWeightNorm;
   return w == W::None ? "none" : w == W::UnitNoiseGain ? "unit-noise-gain" : w == W::UnitNoiseGainInvariant ? "unit-noise-gain-invariant" : "nai";
 }
 const Json& mne_lcmv_references() {
@@ -1895,10 +1927,10 @@ const Json& mne_lcmv_references() {
   return r;
 }
 
-// Brainstorm's 2016 LCMV (nxr::meeg::lcmvKernel)
+// Brainstorm's 2016 LCMV (nxr::instrument::lcmvKernel)
 ng::Arrays lcmv_run_brainstorm(const LcmvPrepared& pr) {
-  nxr::meeg::LcmvKernel ker;
-  try { ker = nxr::meeg::lcmvKernel(pr.G, pr.orientations, pr.Cd, pr.Cn, pr.types, pr.opt); } catch (const std::invalid_argument& e) { ng::refuse(std::string("meeg.lcmv: ") + e.what()); }
+  nxr::instrument::LcmvKernel ker;
+  try { ker = nxr::instrument::lcmvKernel(pr.G, pr.orientations, pr.Cd, pr.Cn, pr.types, pr.opt); } catch (const std::invalid_argument& e) { ng::refuse(std::string("instrument.lcmv: ") + e.what()); }
   const std::int64_t M = static_cast<std::int64_t>(pr.channels.size()), N = ker.K.rows();
   const std::string rule = ker.applied == pr.opt.covariance.regularisation ? pr.regularisation : std::string("diagonal");   // the diagonal rule of a diagonal noise covariance
   // the producer record in the importer's keys (nxr::bst::inverse_method_of reads it the same: measure LCMV, solver lcmv, fixed), plus what a computed kernel adds
@@ -1931,27 +1963,27 @@ ng::Arrays lcmv_run_brainstorm(const LcmvPrepared& pr) {
   return ng::Arrays{{"kernel", std::move(K)}, {"channels", std::move(ch)}, {"whitener", std::move(W)}, {"data_whitener", std::move(D)}};
 }
 
-// MNE-Python's make_lcmv (nxr::meeg::mneLcmvKernel): the operator apply_lcmv applies to the channels as recorded, filters['weights'] x filters['whitener']
+// MNE-Python's make_lcmv (nxr::instrument::mneLcmvKernel): the operator apply_lcmv applies to the channels as recorded, filters['weights'] x filters['whitener']
 ng::Arrays lcmv_run_mne(const LcmvPrepared& pr) {
-  nxr::meeg::MneLcmvKernel ker;
-  try { ker = nxr::meeg::mneLcmvKernel(pr.G, pr.orientations, pr.Cd, pr.Wn, pr.rank, pr.mopt); } catch (const std::invalid_argument& e) { ng::refuse(std::string("meeg.lcmv: ") + e.what()); }
+  nxr::instrument::MneLcmvKernel ker;
+  try { ker = nxr::instrument::mneLcmvKernel(pr.G, pr.orientations, pr.Cd, pr.Wn, pr.rank, pr.mopt); } catch (const std::invalid_argument& e) { ng::refuse(std::string("instrument.lcmv: ") + e.what()); }
   const std::int64_t M = static_cast<std::int64_t>(pr.channels.size()), R = ker.K.rows();
-  const bool free = pr.mopt.orientation == nxr::meeg::LcmvOrientation::Free;
+  const bool free = pr.mopt.orientation == nxr::instrument::LcmvOrientation::Free;
   const std::int64_t N = free ? R / 3 : R;
   const std::string wn = weight_norm_name(pr.mopt.weightNorm), ori = orientation_name(pr.mopt.orientation);
-  const bool unit_gain = pr.mopt.weightNorm == nxr::meeg::LcmvWeightNorm::None;
+  const bool unit_gain = pr.mopt.weightNorm == nxr::instrument::LcmvWeightNorm::None;
   Json warnings = Json::array({"correlated sources partly cancel (the beamformer's blind spot)", "the diagonal loading (reg) trades spatial resolution for stability"});
   if (!unit_gain) warnings.push_back("weight-normalised (" + wn + "): an index in units of the projected noise, not a current; its scale depends on the data covariance's span");
-  if (free && pr.mopt.weightNorm == nxr::meeg::LcmvWeightNorm::UnitNoiseGain) warnings.push_back("unit-noise-gain with a free orientation depends on the frame of the x y z rows (the invariant form does not)");
+  if (free && pr.mopt.weightNorm == nxr::instrument::LcmvWeightNorm::UnitNoiseGain) warnings.push_back("unit-noise-gain with a free orientation depends on the frame of the x y z rows (the invariant form does not)");
   if (pr.noise_cov.empty()) warnings.push_back("no noise covariance: the channels are whitened by an identity covariance (MNE-Python's ad hoc), so their units must be comparable");
   Json computed{{"reference", "MNE-Python 1.13.2 mne.beamformer.make_lcmv (rank 'info', depth None, inversion 'matrix', reduce_rank False); the kernel is filters['weights'] @ filters['whitener']"},
                 {"options", Json{{"reg", pr.mopt.reg}, {"pick_ori", ori}, {"weight_norm", wn}, {"rank", pr.ranks}}},
                 {"loading", ker.loading}, {"rank", pr.rank}, {"average_reference", pr.averaged}, {"projectors", pr.projectors}, {"channels_matched", pr.channels_matched},
                 {"forward", pr.forward}, {"data_cov", pr.data_cov}, {"noise_cov", pr.noise_cov.empty() ? Json("none: an identity covariance on the projectors (MNE-Python's ad hoc)") : Json(pr.noise_cov)},
-                {"orientation", free ? std::string("free: x y z rows of the head model's frame") : pr.mopt.orientation == nxr::meeg::LcmvOrientation::Normal ? "the unit vertex normals of " + pr.surface
+                {"orientation", free ? std::string("free: x y z rows of the head model's frame") : pr.mopt.orientation == nxr::instrument::LcmvOrientation::Normal ? "the unit vertex normals of " + pr.surface
                                                                                                                                                               : "max-power, its sign along the unit vertex normals of " + pr.surface},
                 {"normals", pr.normals}, {"notes", ker.notes}, {"warnings", warnings}};
-  if (pr.mopt.weightNorm == nxr::meeg::LcmvWeightNorm::Nai) computed["noise_level"] = ker.noise;
+  if (pr.mopt.weightNorm == nxr::instrument::LcmvWeightNorm::Nai) computed["noise_level"] = ker.noise;
   Json producer = Json{{"method", "LCMV"}, {"method_comment", "LCMV (MNE-Python, " + wn + ")"}, {"units", unit_gain ? "A.m" : wn}, {"n_channels", M}, {"n_sources", R}, {"n_components", free ? 3 : 1},
                        {"source_ori", free ? "free" : "fixed"}, {"inverse_method", "lcmv"}, {"inverse_measure", wn}, {"source_orient", Json::array({free ? "free" : "fixed"})}, {"function", "make_lcmv"},
                        {"use_depth", false}, {"noise_method", "mne"}, {"noise_reg", pr.mopt.reg}, {"references", mne_lcmv_references()}, {"computed", computed}};
@@ -1980,7 +2012,7 @@ ng::Arrays lcmv_run_mne(const LcmvPrepared& pr) {
 
 ng::NodeSpec lcmv() {
   ng::NodeSpec n;
-  n.name = "meeg.lcmv";
+  n.name = "instrument.lcmv";
   n.kind = ng::Kind::array;
   n.inputs = {{"forward", "the head model: a stored operator, its gain channels x 3 sources (x y z)", false},
               {"data_covariance", "the data covariance: a stored statistic of the recording the kernel is for, over a pick of the head model's channels", false},
@@ -2002,14 +2034,14 @@ ng::NodeSpec lcmv() {
       {"average_reference", Json(true), "apply the average reference of EEG, sEEG and ECoG (brainstorm: to the gain and both covariances, per family; mne: as a projector)", "-", {}, false},
       {"normals", Json("brainstorm"), "the sources' orientations: brainstorm (the reference's VertNormals: minus the sum of the incident faces' unit normals, normalised) | corner_angle (geometry-central's corner-angle weighted normals)", "-", {"brainstorm", "corner_angle"}, false}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64, "solved in double; the kernel is stored as float32 like every operator");
-  n.matches = "Brainstorm's LCMV beamformer (process_inverse_2016 / bst_inverse_linear_2016, measure NAI, fixed orientation, the release of 2018-10-12), meeg nxr::meeg::lcmvKernel; "
-              "MNE-Python's mne.beamformer.make_lcmv (1.13.2), meeg nxr::meeg::rankWhitener + mneLcmvKernel";
+  n.matches = "Brainstorm's LCMV beamformer (process_inverse_2016 / bst_inverse_linear_2016, measure NAI, fixed orientation, the release of 2018-10-12), meeg nxr::instrument::lcmvKernel; "
+              "MNE-Python's mne.beamformer.make_lcmv (1.13.2), meeg nxr::instrument::rankWhitener + mneLcmvKernel";
   n.description = "the LCMV beamformer from a head model, a data covariance and a noise covariance: Brainstorm's 2016 pseudo neural activity index, or MNE-Python's make_lcmv";
   n.plan = [](const ng::Types& in, const Json& p) {
-    if (!in.count("forward") || in.at("forward").cls != ng::PortClass::operator_) ng::refuse("meeg.lcmv: forward is a stored operator (a head model)");
+    if (!in.count("forward") || in.at("forward").cls != ng::PortClass::operator_) ng::refuse("instrument.lcmv: forward is a stored operator (a head model)");
     const std::string conv = lcmv_conventions(p);
-    for (const char* c : {"data_covariance", "sources"}) if (!in.count(c)) ng::refuse(std::string("meeg.lcmv: ") + c + " is not given");
-    if (conv == "brainstorm" && !in.count("noise_covariance")) ng::refuse("meeg.lcmv: the noise covariance is required under conventions brainstorm (give noise_cov)");
+    for (const char* c : {"data_covariance", "sources"}) if (!in.count(c)) ng::refuse(std::string("instrument.lcmv: ") + c + " is not given");
+    if (conv == "brainstorm" && !in.count("noise_covariance")) ng::refuse("instrument.lcmv: the noise covariance is required under conventions brainstorm (give noise_cov)");
     if (conv == "brainstorm") lcmv_options(p); else mne_lcmv_options(p);
     ng::Planned out;
     out.out["kernel"] = constant_port("operator");
@@ -2019,7 +2051,7 @@ ng::NodeSpec lcmv() {
     return out;
   };
   n.prepare = [](const ng::Types&, const ng::Arrays& constants, const Json& p, ng::Shared&) {
-    const char* who = "meeg.lcmv";
+    const char* who = "instrument.lcmv";
     LcmvPrepared pr;
     pr.conventions = lcmv_conventions(p);
     const bool mne = pr.conventions == "mne";
@@ -2027,7 +2059,7 @@ ng::NodeSpec lcmv() {
     const ng::Array& Sd = handed(constants, "data_covariance", who, "the data covariance");
     const auto nit = constants.find("noise_covariance");
     const ng::Array* Sn = nit == constants.end() || nit->second.meta.value("placeholder", false) ? nullptr : &nit->second;
-    if (!Sn && !mne) ng::refuse("meeg.lcmv: the noise covariance is required under conventions brainstorm (give noise_cov)");
+    if (!Sn && !mne) ng::refuse("instrument.lcmv: the noise covariance is required under conventions brainstorm (give noise_cov)");
     const ng::Array& S = handed(constants, "sources", who, "the source surface");
     pr.forward = F.meta.value("name", std::string());
     pr.data_cov = Sd.meta.value("name", std::string());
@@ -2035,8 +2067,8 @@ ng::NodeSpec lcmv() {
     pr.surface = S.meta.value("name", std::string());
     for (const ng::Array* c : {&Sd, Sn})
       if (c && F.meta.value("to_manifold_id", std::string()) != c->meta.value("channels_manifold_id", std::string()))
-        ng::refuse("meeg.lcmv: " + c->meta.value("name", std::string()) + " is on other channels than " + pr.forward + " (a covariance of another channel set is matched to the head model's by name when it is prepared)");
-    if (F.cols % 3 != 0) ng::refuse("meeg.lcmv: " + pr.forward + ": the gain is not channels x 3N");
+        ng::refuse("instrument.lcmv: " + c->meta.value("name", std::string()) + " is on other channels than " + pr.forward + " (a covariance of another channel set is matched to the head model's by name when it is prepared)");
+    if (F.cols % 3 != 0) ng::refuse("instrument.lcmv: " + pr.forward + ": the gain is not channels x 3N");
     // the kernel's channels are the data covariance's pick (the good channels of the run); the noise covariance is read on them, in that order (Brainstorm indexes both by the run's good channels)
     pr.channels = Sd.meta.value("channels", std::vector<std::int32_t>());
     pr.types = Sd.meta.value("channel_types", std::vector<std::string>());
@@ -2044,8 +2076,8 @@ ng::NodeSpec lcmv() {
     const std::vector<std::int32_t> nch = Sn ? Sn->meta.value("channels", std::vector<std::int32_t>()) : std::vector<std::int32_t>();
     for (const ng::Array* c : {&Sd, Sn})
       if (c && (M == 0 || c->rows != c->cols || c->rows != static_cast<std::int64_t>(c == &Sd ? pr.channels.size() : nch.size())))
-        ng::refuse("meeg.lcmv: " + c->meta.value("name", std::string()) + ": its array does not fit its channels");
-    for (const std::int32_t ch : pr.channels) if (ch < 0 || ch >= F.rows) ng::refuse("meeg.lcmv: a channel of " + pr.data_cov + " is outside the gain's channels");
+        ng::refuse("instrument.lcmv: " + c->meta.value("name", std::string()) + ": its array does not fit its channels");
+    for (const std::int32_t ch : pr.channels) if (ch < 0 || ch >= F.rows) ng::refuse("instrument.lcmv: a channel of " + pr.data_cov + " is outside the gain's channels");
     Eigen::MatrixXd Cn = Eigen::MatrixXd::Identity(M, M);              // no noise covariance (mne only): MNE-Python's ad hoc covariance, an identity (std 1 for every type)
     if (Sn) {
       std::map<std::int32_t, Eigen::Index> in_noise;
@@ -2053,13 +2085,13 @@ ng::NodeSpec lcmv() {
       std::vector<Eigen::Index> at;
       for (const std::int32_t ch : pr.channels) {
         const auto it = in_noise.find(ch);
-        if (it == in_noise.end()) ng::refuse("meeg.lcmv: channel " + std::to_string(ch) + " of " + pr.data_cov + " is not covered by " + pr.noise_cov + " (both covariances are read on the run's good channels)");
+        if (it == in_noise.end()) ng::refuse("instrument.lcmv: channel " + std::to_string(ch) + " of " + pr.data_cov + " is not covered by " + pr.noise_cov + " (both covariances are read on the run's good channels)");
         at.push_back(it->second);
       }
       const Eigen::MatrixXd Snall = matrix_of(*Sn);
       for (Eigen::Index i = 0; i < M; ++i) for (Eigen::Index j = 0; j < M; ++j) Cn(i, j) = Snall(at[static_cast<std::size_t>(i)], at[static_cast<std::size_t>(j)]);
     }
-    if (S.rows != N) ng::refuse("meeg.lcmv: " + pr.surface + " has " + std::to_string(S.rows) + " vertices, the head model " + std::to_string(N) + " sources");
+    if (S.rows != N) ng::refuse("instrument.lcmv: " + pr.surface + " has " + std::to_string(S.rows) + " vertices, the head model " + std::to_string(N) + " sources");
     pr.normals = normals_choice(p, who);
     pr.orientations = surface_normals(S, who, pr.normals);
     const Eigen::MatrixXd Fall = matrix_of(F);
@@ -2082,15 +2114,15 @@ ng::NodeSpec lcmv() {
         for (const auto& t : pr.types) kinds.insert(t == "MEG GRAD" ? "grad" : t == "EEG" ? "eeg" : t.rfind("MEG", 0) == 0 ? "mag" : t);
         int sensor = 0;
         for (const char* k : {"mag", "grad", "eeg"}) sensor += static_cast<int>(kinds.count(k));
-        if (sensor > 1) ng::refuse("meeg.lcmv: several sensor types (magnetometers, gradiometers, EEG) need a noise covariance to be whitened (give noise_cov), as MNE-Python requires");
+        if (sensor > 1) ng::refuse("instrument.lcmv: several sensor types (magnetometers, gradiometers, EEG) need a noise covariance to be whitened (give noise_cov), as MNE-Python requires");
       }
       const MinNormInputs z = minimum_norm_inputs(Fall, Cn, pr.channels, pr.types, projectors_of(Sd.meta), Sn ? covariance_projectors_of(Sn->meta) : std::vector<std::string>(), "mne", avg);
       pr.G = z.G; pr.Cd = matrix_of(Sd); pr.Cn = z.C; pr.averaged = z.averaged;
       // the rank per modality: 'info' (its channels less the dimension of the info's projectors restricted to them, each vector renormalised: MNE-Python's make_projector), or the caller's
-      const auto blocks = nxr::meeg::modalityBlocks(pr.types);
+      const auto blocks = nxr::instrument::modalityBlocks(pr.types);
       std::vector<int> ranks;
       const bool given = p.contains("rank") && p["rank"].is_number_integer();
-      if (given && blocks.size() != 1) ng::refuse("meeg.lcmv: rank as an integer is for one modality; these channels have " + std::to_string(blocks.size()));
+      if (given && blocks.size() != 1) ng::refuse("instrument.lcmv: rank as an integer is for one modality; these channels have " + std::to_string(blocks.size()));
       for (const auto& idx : blocks) {
         const int n = static_cast<int>(idx.size());
         if (given) { ranks.push_back(static_cast<int>(p["rank"].get<std::int64_t>())); continue; }
@@ -2102,8 +2134,8 @@ ng::NodeSpec lcmv() {
         const std::vector<double> pv = nxr::bst::joint_projector(z.info_projectors, rule);
         ranks.push_back(pv.empty() ? n : static_cast<int>(std::lround(dense(pv, idx.size()).trace())));
       }
-      nxr::meeg::RankWhitening w;
-      try { w = nxr::meeg::rankWhitener(pr.Cn, pr.types, ranks); } catch (const std::invalid_argument& e) { ng::refuse(std::string("meeg.lcmv: ") + e.what()); }
+      nxr::instrument::RankWhitening w;
+      try { w = nxr::instrument::rankWhitener(pr.Cn, pr.types, ranks); } catch (const std::invalid_argument& e) { ng::refuse(std::string("instrument.lcmv: ") + e.what()); }
       pr.Wn = w.W;
       pr.rank = 0;
       for (std::size_t b = 0; b < ranks.size(); ++b) { pr.ranks[w.modalities[b]] = ranks[b]; pr.rank += ranks[b]; }
@@ -2124,7 +2156,7 @@ ng::NodeSpec lcmv() {
   return n;
 }
 
-// ── meeg.region_pca_basis ─────────────────────────────────────────────────────────────────────────────────────
+// ── statistics.region_pca_basis ─────────────────────────────────────────────────────────────────────────────────────
 // THE FIRST PRINCIPAL COMPONENT OF EACH REGION, from statistics made first (Brainstorm's scout function PCA with the sign flip, applied before the spectrum): the region's sources are the rows
 // of a fixed-orientation kernel K_R, their covariance over the span is K_R C K_R^T with C the channels' covariance over that span (a stored statistic: `run noisecov` over the span, one block,
 // its mean removed), never formed for the whole cortex. Each source's sign is flipped by its orientation (the source surface's normals) as the reference does. Made: a constant [2R x M] (the
@@ -2135,7 +2167,7 @@ struct RegionBasisPrepared {
 };
 ng::NodeSpec region_pca_basis() {
   ng::NodeSpec n;
-  n.name = "meeg.region_pca_basis";
+  n.name = "statistics.region_pca_basis";
   n.kind = ng::Kind::array;
   n.inputs = {{"kernel", "a fixed-orientation inverse kernel (one row a source), a stored operator", false},
               {"covariance", "the channels' covariance over the span the components are for (a statistic: one block, its mean removed), on a pick holding the kernel's channels", false},
@@ -2145,33 +2177,33 @@ ng::NodeSpec region_pca_basis() {
   n.parameters = {{"sign_flip", Json(true), "flip each source's sign by its orientation before the component, as the reference's scouts do (false: the series as the kernel gives them)", "-", {}, false},
                   {"normals", Json("brainstorm"), "the sources' orientations: brainstorm (the reference's VertNormals: minus the sum of the incident faces' unit normals, normalised) | corner_angle (geometry-central's corner-angle weighted normals)", "-", {"brainstorm", "corner_angle"}, false}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64, "a constant made once from stored statistics, in double");
-  n.matches = "Brainstorm's scout function PCA with the sign flip (bst_scout_value 'pca', isSignFlip, the release of 2018-10-12): its component from the region's covariance; meeg nxr::meeg::regionComponent";
+  n.matches = "Brainstorm's scout function PCA with the sign flip (bst_scout_value 'pca', isSignFlip, the release of 2018-10-12): its component from the region's covariance; meeg nxr::instrument::regionComponent";
   n.description = "each region's first principal component (a linear map of the channels) from a kernel, the channels' covariance over a span, a partition and the sources' normals";
   n.plan = [](const ng::Types& in, const Json&) {
-    if (!in.count("kernel") || in.at("kernel").cls != ng::PortClass::operator_) ng::refuse("meeg.region_pca_basis: kernel is a stored operator (an inverse kernel)");
-    for (const char* c : {"covariance", "partition", "sources"}) if (!in.count(c)) ng::refuse(std::string("meeg.region_pca_basis: ") + c + " is not given");
+    if (!in.count("kernel") || in.at("kernel").cls != ng::PortClass::operator_) ng::refuse("statistics.region_pca_basis: kernel is a stored operator (an inverse kernel)");
+    for (const char* c : {"covariance", "partition", "sources"}) if (!in.count(c)) ng::refuse(std::string("statistics.region_pca_basis: ") + c + " is not given");
     ng::Planned out;
     out.out["basis"] = constant_port("statistic");
     return out;
   };
   n.prepare = [](const ng::Types&, const ng::Arrays& constants, const Json& p, ng::Shared&) {
-    const char* who = "meeg.region_pca_basis";
+    const char* who = "statistics.region_pca_basis";
     const ng::Array& K = handed(constants, "kernel", who, "the kernel");
     const ng::Array& S = handed(constants, "covariance", who, "the covariance");
     const ng::Array& P = handed(constants, "partition", who, "the partition");
     const ng::Array& surf = handed(constants, "sources", who, "the source surface");
     const std::string kname = K.meta.value("name", std::string()), cname = S.meta.value("name", std::string()), pname = P.meta.value("name", std::string());
     if (K.meta.value("to_value_type", std::string("vector3")) != "scalar")
-      ng::refuse("meeg.region_pca_basis: " + kname + " is a free-orientation kernel: the reference's component is of a fixed-orientation kernel's sources (one row a source)");
+      ng::refuse("statistics.region_pca_basis: " + kname + " is a free-orientation kernel: the reference's component is of a fixed-orientation kernel's sources (one row a source)");
     const std::int64_t N = K.rows, M = K.cols;
-    if (P.rows != N) ng::refuse("meeg.region_pca_basis: " + pname + " covers " + std::to_string(P.rows) + " elements, " + kname + " has " + std::to_string(N) + " sources");
-    if (surf.rows != N) ng::refuse("meeg.region_pca_basis: the source surface has " + std::to_string(surf.rows) + " vertices, " + kname + " " + std::to_string(N) + " sources");
+    if (P.rows != N) ng::refuse("statistics.region_pca_basis: " + pname + " covers " + std::to_string(P.rows) + " elements, " + kname + " has " + std::to_string(N) + " sources");
+    if (surf.rows != N) ng::refuse("statistics.region_pca_basis: the source surface has " + std::to_string(surf.rows) + " vertices, " + kname + " " + std::to_string(N) + " sources");
     // the covariance: one block over the span, its mean removed (the component is of the centred series over the span)
     const Json prod = S.meta.value("producer", Json::object());
-    if (S.meta.value("measure", std::string()) != "covariance") ng::refuse("meeg.region_pca_basis: " + cname + " is not a covariance");
+    if (S.meta.value("measure", std::string()) != "covariance") ng::refuse("statistics.region_pca_basis: " + cname + " is not a covariance");
     if (prod.value("n_blocks", std::int64_t(1)) != 1)
-      ng::refuse("meeg.region_pca_basis: " + cname + " has " + std::to_string(prod.value("n_blocks", std::int64_t(1))) + " blocks: the component needs the span's covariance as ONE block (run noisecov without block_seconds)");
-    if (!prod.contains("start_sample") || !prod.contains("stop_sample")) ng::refuse("meeg.region_pca_basis: " + cname + " does not say its span (a covariance made by noisecov does)");
+      ng::refuse("statistics.region_pca_basis: " + cname + " has " + std::to_string(prod.value("n_blocks", std::int64_t(1))) + " blocks: the component needs the span's covariance as ONE block (run noisecov without block_seconds)");
+    if (!prod.contains("start_sample") || !prod.contains("stop_sample")) ng::refuse("statistics.region_pca_basis: " + cname + " does not say its span (a covariance made by noisecov does)");
     // the kernel's channels in the covariance's pick
     const std::vector<std::int32_t> kch = K.meta.value("channels", std::vector<std::int32_t>()), sch = S.meta.value("channels", std::vector<std::int32_t>());
     std::map<std::int32_t, Eigen::Index> at;
@@ -2179,10 +2211,10 @@ ng::NodeSpec region_pca_basis() {
     std::vector<Eigen::Index> pick;
     for (const auto c : kch) {
       const auto it = at.find(c);
-      if (it == at.end()) ng::refuse("meeg.region_pca_basis: channel " + std::to_string(c) + " of " + kname + " is not covered by " + cname);
+      if (it == at.end()) ng::refuse("statistics.region_pca_basis: channel " + std::to_string(c) + " of " + kname + " is not covered by " + cname);
       pick.push_back(it->second);
     }
-    if (static_cast<std::int64_t>(pick.size()) != M || S.rows != static_cast<std::int64_t>(sch.size())) ng::refuse("meeg.region_pca_basis: " + cname + ": its array does not fit its channels");
+    if (static_cast<std::int64_t>(pick.size()) != M || S.rows != static_cast<std::int64_t>(sch.size())) ng::refuse("statistics.region_pca_basis: " + cname + ": its array does not fit its channels");
     const Eigen::MatrixXd Call = matrix_of(S);
     Eigen::MatrixXd C(M, M);
     for (Eigen::Index i = 0; i < M; ++i) for (Eigen::Index j = 0; j < M; ++j) C(i, j) = Call(pick[static_cast<std::size_t>(i)], pick[static_cast<std::size_t>(j)]);
@@ -2191,11 +2223,11 @@ ng::NodeSpec region_pca_basis() {
     const bool flip_signs = p.value("sign_flip", true);
     // the regions: the partition's members in order (an element of no member is left out)
     const std::int64_t R = P.meta.value("n_members", std::int64_t(0));
-    if (R <= 0) ng::refuse("meeg.region_pca_basis: " + pname + " has no member");
+    if (R <= 0) ng::refuse("statistics.region_pca_basis: " + pname + " has no member");
     std::vector<std::vector<Eigen::Index>> members(static_cast<std::size_t>(R));
     for (std::int64_t v = 0; v < N; ++v) {
       const std::int64_t m = static_cast<std::int64_t>(P.data[static_cast<std::size_t>(v)]);
-      if (m >= R) ng::refuse("meeg.region_pca_basis: " + pname + ": element " + std::to_string(v) + " is in member " + std::to_string(m) + " of " + std::to_string(R));
+      if (m >= R) ng::refuse("statistics.region_pca_basis: " + pname + ": element " + std::to_string(v) + " is in member " + std::to_string(m) + " of " + std::to_string(R));
       if (m >= 0) members[static_cast<std::size_t>(m)].push_back(v);
     }
     const Json codes = P.meta.value("member_codes", Json::array());
@@ -2205,15 +2237,15 @@ ng::NodeSpec region_pca_basis() {
     for (std::int64_t r = 0; r < R; ++r) {
       const auto& iv = members[static_cast<std::size_t>(r)];
       const Json label = r < static_cast<std::int64_t>(codes.size()) ? codes[static_cast<std::size_t>(r)] : Json(r);
-      if (iv.empty()) ng::refuse("meeg.region_pca_basis: region " + label.dump() + " of " + pname + " holds no source");
+      if (iv.empty()) ng::refuse("statistics.region_pca_basis: region " + label.dump() + " of " + pname + " holds no source");
       Eigen::MatrixXd Kr(static_cast<Eigen::Index>(iv.size()), M), Or(static_cast<Eigen::Index>(iv.size()), 3);
       for (std::size_t i = 0; i < iv.size(); ++i) { Kr.row(static_cast<Eigen::Index>(i)) = Km.row(iv[i]); Or.row(static_cast<Eigen::Index>(i)) = normals.row(iv[i]); }
-      nxr::meeg::RegionComponent rc;
+      nxr::instrument::RegionComponent rc;
       Eigen::VectorXd flip;
       try {
-        flip = flip_signs ? nxr::meeg::scoutSignFlip(Or) : Eigen::VectorXd(Eigen::VectorXd::Ones(Kr.rows()));
-        rc = nxr::meeg::regionComponent(Kr, C, flip);
-      } catch (const std::invalid_argument& e) { ng::refuse("meeg.region_pca_basis: region " + label.dump() + ": " + e.what()); }
+        flip = flip_signs ? nxr::instrument::scoutSignFlip(Or) : Eigen::VectorXd(Eigen::VectorXd::Ones(Kr.rows()));
+        rc = nxr::instrument::regionComponent(Kr, C, flip);
+      } catch (const std::invalid_argument& e) { ng::refuse("statistics.region_pca_basis: region " + label.dump() + ": " + e.what()); }
       pr.basis.row(r) = rc.component;
       pr.basis.row(R + r) = rc.peak;
       regions.push_back(Json{{"member", r}, {"code", label}, {"n_sources", static_cast<std::int64_t>(iv.size())}, {"flipped", static_cast<std::int64_t>((flip.array() < 0).count())},
@@ -2232,9 +2264,9 @@ ng::NodeSpec region_pca_basis() {
   return n;
 }
 
-// ── meeg.region_pca ───────────────────────────────────────────────────────────────────────────────────────────
+// ── statistics.region_pca ───────────────────────────────────────────────────────────────────────────────────────────
 // THE SIGN OF EACH REGION'S COMPONENT, set by the data as the reference sets it, and the region map: the component z = w^T x and the peak source p of each region are measured over the span
-// (their maximum, minimum and mean: nxr::measurement::reduce over the span as one member of a time rule); then sign = nxr::meeg::regionComponentSign, and the region's signal is
+// (their maximum, minimum and mean: nxr::selection::reduce over the span as one member of a time rule); then sign = nxr::instrument::regionComponentSign, and the region's signal is
 // y = sign w^T x + (mean p - sign mean z): a linear map of the channels [R x M] (stored as an operator) and a constant per region (its `offset`, recorded per region in the map's provenance:
 // a value per member of the partition would be a measurement, and it changes only the signal's mean). The span is the covariance's: a run over another span is refused.
 struct RegionPcaPrepared {
@@ -2245,33 +2277,33 @@ struct RegionPcaPrepared {
   Json meta;
 };
 struct RegionPcaState {
-  nxr::measurement::Ingredients acc;
+  nxr::selection::Ingredients acc;
   std::int64_t first = -1, samples = 0;
 };
 ng::NodeSpec region_pca() {
   ng::NodeSpec n;
-  n.name = "meeg.region_pca";
+  n.name = "statistics.region_pca";
   n.kind = ng::Kind::accumulate;
   n.inputs = {{"x", "the recording: channels x samples (streamed), over the span the components were made for", false},
-              {"basis", "the regions' components and peak sources (meeg.region_pca_basis)", false}};
+              {"basis", "the regions' components and peak sources (statistics.region_pca_basis)", false}};
   n.outputs = {{"map", "each region's signal as channel weights: [regions x channels] (an operator from the channels to the regions)", false},
                {"channels", "the channels the map reads, in column order (the kernel's)", false},
                };
   n.parameters = {};
   n.traits = ng::node_traits(ng::TimeBehaviour::stateful, ng::Precision::float64, ng::OutputPrecision::float64,
                              "the components' maximum, minimum and mean over the span are measurement ingredients folded across chunks (max, min, sum), in double");
-  n.matches = "Brainstorm's scout function PCA (bst_scout_value 'pca' PcaFirstMode: the sign from the data's extremes, the peak source's mean added back), the release of 2018-10-12; meeg nxr::meeg::regionComponentSign";
+  n.matches = "Brainstorm's scout function PCA (bst_scout_value 'pca' PcaFirstMode: the sign from the data's extremes, the peak source's mean added back), the release of 2018-10-12; meeg nxr::instrument::regionComponentSign";
   n.description = "each region's first principal component signed by the data over the span: the region map (channels to regions), each region's offset in its provenance";
   n.plan = [](const ng::Types& in, const Json&) {
-    streamed(in, "x", "meeg.region_pca");
-    if (!in.count("basis")) ng::refuse("meeg.region_pca: basis is not given (meeg.region_pca_basis)");
+    streamed(in, "x", "statistics.region_pca");
+    if (!in.count("basis")) ng::refuse("statistics.region_pca: basis is not given (statistics.region_pca_basis)");
     ng::Planned out;
     out.out["map"] = constant_port("operator");
     out.out["channels"] = constant_port("selection");
     return out;
   };
   n.prepare = [](const ng::Types&, const ng::Arrays& constants, const Json&, ng::Shared&) {
-    const ng::Array& B = handed(constants, "basis", "meeg.region_pca", "the basis");
+    const ng::Array& B = handed(constants, "basis", "statistics.region_pca", "the basis");
     RegionPcaPrepared pr;
     pr.basis = matrix_of(B);
     pr.meta = B.meta;
@@ -2279,28 +2311,28 @@ ng::NodeSpec region_pca() {
     pr.R = B.meta.value("n_regions", std::int64_t(0));
     pr.start = B.meta.value("start_sample", std::int64_t(0));
     pr.stop = B.meta.value("stop_sample", std::int64_t(0));
-    if (pr.R <= 0 || pr.basis.rows() != 2 * pr.R || pr.basis.cols() != static_cast<Eigen::Index>(pr.channels.size())) ng::refuse("meeg.region_pca: the basis does not fit its regions and channels");
-    if (pr.stop <= pr.start) ng::refuse("meeg.region_pca: the basis's span is empty");
+    if (pr.R <= 0 || pr.basis.rows() != 2 * pr.R || pr.basis.cols() != static_cast<Eigen::Index>(pr.channels.size())) ng::refuse("statistics.region_pca: the basis does not fit its regions and channels");
+    if (pr.stop <= pr.start) ng::refuse("statistics.region_pca: the basis's span is empty");
     pr.span = nxr::selection::Rule{pr.start, pr.stop - pr.start, pr.stop - pr.start, 1, pr.stop};
     return std::any(std::move(pr));
   };
   n.start = [](const std::any& prepared) {
     const RegionPcaPrepared& pr = std::any_cast<const RegionPcaPrepared&>(prepared);
     RegionPcaState s;
-    s.acc = nxr::measurement::Ingredients(2 * pr.R, 1);
+    s.acc = nxr::selection::Ingredients(2 * pr.R, 1);
     return std::any(std::move(s));
   };
   n.step = [](const std::any& prepared, std::any state, const ng::Blocks& in, std::int64_t, const ng::Place& at) {
     const RegionPcaPrepared& pr = std::any_cast<const RegionPcaPrepared&>(prepared);
     RegionPcaState& s = std::any_cast<RegionPcaState&>(state);
     const ng::Block& b = in.at("x");
-    for (const auto c : pr.channels) if (c < 0 || c >= b.rows) ng::refuse("meeg.region_pca: channel " + std::to_string(c) + " of the basis is not in the recording");
+    for (const auto c : pr.channels) if (c < 0 || c >= b.rows) ng::refuse("statistics.region_pca: channel " + std::to_string(c) + " of the basis is not in the recording");
     const Eigen::MatrixXd x = own_rows(b, pr.channels);
     const Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor> z = pr.basis * x;   // [2R x samples], one row a series
-    nxr::measurement::Request req;
+    nxr::selection::Request req;
     req.measures = {"max", "min", "mean"};
     req.per_row = true;
-    nxr::measurement::reduce(s.acc, z.data(), z.rows(), z.cols(), at.first, pr.span, req);
+    nxr::selection::reduce(s.acc, z.data(), z.rows(), z.cols(), at.first, pr.span, req);
     if (s.first < 0) s.first = at.first;
     s.samples += x.cols();
     return std::make_pair(ng::Blocks{}, std::move(state));
@@ -2309,14 +2341,14 @@ ng::NodeSpec region_pca() {
     const RegionPcaPrepared& pr = std::any_cast<const RegionPcaPrepared&>(prepared);
     const RegionPcaState& s = std::any_cast<const RegionPcaState&>(state);
     if (s.first != pr.start || s.first + s.samples != pr.stop)
-      ng::refuse("meeg.region_pca: the components were made over samples [" + std::to_string(pr.start) + ", " + std::to_string(pr.stop) + ") (" + pr.meta.value("covariance", std::string()) +
+      ng::refuse("statistics.region_pca: the components were made over samples [" + std::to_string(pr.start) + ", " + std::to_string(pr.stop) + ") (" + pr.meta.value("covariance", std::string()) +
                  "), this run reads [" + std::to_string(s.first) + ", " + std::to_string(s.first + s.samples) + "): state the same span");
     const std::int64_t R = pr.R, M = pr.basis.cols();
     Eigen::MatrixXd W(R, M);
     Json regions = pr.meta.value("regions", Json::array());
     for (std::int64_t r = 0; r < R; ++r) {
-      auto v = [&](std::int64_t row, const char* m) { return nxr::measurement::value(s.acc, row, 0, m); };
-      const double sg = nxr::meeg::regionComponentSign(v(R + r, "max"), v(R + r, "min"), v(R + r, "mean"), v(r, "max"), v(r, "min"), v(r, "mean"));
+      auto v = [&](std::int64_t row, const char* m) { return nxr::selection::value(s.acc, row, 0, m); };
+      const double sg = nxr::instrument::regionComponentSign(v(R + r, "max"), v(R + r, "min"), v(R + r, "mean"), v(r, "max"), v(r, "min"), v(r, "mean"));
       W.row(r) = sg * pr.basis.row(r);
       if (r < static_cast<std::int64_t>(regions.size())) {
         regions[static_cast<std::size_t>(r)]["sign"] = sg;
@@ -2353,4 +2385,4 @@ void register_meeg_nodes() {
   register_quadrature_nodes();
 }
 
-}  // namespace nxr::pipelines::graph
+}  // namespace nxr::pipelines::expression

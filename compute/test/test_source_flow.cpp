@@ -11,18 +11,18 @@
 
 #include "mesh_helpers.h"
 #include "nxr/geometry/surface_arrays.h"
-#include "nxr/operators/dirac.h"
-#include "nxr/operators/eigen.h"
-#include "nxr/signal/intrinsic_forms.h"
-#include "nxr/signal/source_flow.h"
-#include "nxr/signal/spectral_flow.h"
+#include "nxr/geometry/dirac.h"
+#include "nxr/geometry/eigen.h"
+#include "nxr/spectral/surface/intrinsic_forms.h"
+#include "nxr/spectral/joint/source_flow.h"
+#include "nxr/spectral/joint/spectral_flow.h"
 
 static int failures = 0;
 #define EXPECT(cond, msg) do { if (cond) std::cout << "  [PASS] " << msg << "\n"; else { std::cout << "  [FAIL] " << msg << "\n"; ++failures; } } while (0)
 
 int main() {
   std::cout << "test_source_flow\n";
-  namespace ns = nxr::signal;
+  namespace ns = nxr::spectral;
   using cd = std::complex<double>;
   std::mt19937 rng(5);
   std::normal_distribution<double> nd(0, 1);
@@ -48,9 +48,9 @@ int main() {
   const int nV = static_cast<int>(Vx.size() / 3), nF = static_cast<int>(F.size() / 3);
   const auto surface = nxr::geometry::surfaceArrays(Vx.data(), nV, F.data(), nF);
   const ns::IntrinsicComplex c = ns::intrinsicComplex(surface);
-  const auto h = nxr::operators::hodgedirac::assemble(surface);
-  nxr::operators::HodgeSolveOptions so; so.limit = 60;
-  const ns::Modes md = ns::modesOf(nxr::operators::hodgeDiracModes(h, 120, false, so), h.nV, h.nE, h.nF);
+  const auto h = nxr::geometry::hodgedirac::assemble(surface);
+  nxr::geometry::HodgeSolveOptions so; so.limit = 60;
+  const ns::Modes md = ns::modesOf(nxr::geometry::hodgeDiracModes(h, 120, false, so), h.nV, h.nE, h.nF);
   // the field coordinates: the constant and the exact modes' vertex parts, each at unit mass norm
   std::vector<int> exact;
   for (Eigen::Index k = 0; k < md.mu.size(); ++k) if (md.kind[static_cast<std::size_t>(k)] == 0) exact.push_back(static_cast<int>(k));

@@ -1,6 +1,6 @@
 // THE SPATIAL EVENTS' THRESHOLD by its false-alarm rate (spec docs/specs/2026-11-14-spatial-events.md, decision 2, corrected 2026-11-14), on a synthetic sphere (never a real dataset): an identity kernel, WHITE NOISE
 // only (no plant), a window of "bursts". `run spatial_baseline`, `run spatial_threshold` (the relative power's distribution OUTSIDE the window), then `run spatial_events`:
-//   - the stored histogram equals `nxr::stats::histogram` of the DIRECT outside-frame relative power (taps, Kaiser-sinc at the frames, the dense exact hat, ÷ the baseline), counts to 0.1 % of the total
+//   - the stored histogram equals `nxr::statistics::histogram` of the DIRECT outside-frame relative power (taps, Kaiser-sinc at the frames, the dense exact hat, ÷ the baseline), counts to 0.1 % of the total
 //   - `threshold: percentile` (the default, 99): on pure noise the share of vertex-frames above the threshold inside the window (the home map's counts) is about 1 % (tolerance 0.5-1.6 %), and the derived threshold is in the provenance
 //   - `threshold: ratio` 2: the same share is about 13.5 % (a single frame's relative power is about exponential; tolerance 9-18 %)
 //   - the distribution and the events do not depend on the storage chunk (4096 against 1000) or the block of frames (100 against 256); a rerun is a hit
@@ -25,9 +25,9 @@
 #include "nxr/io.h"
 #include "nxr/io/task/task.h"
 #include "nxr/io/yaml.h"
-#include "nxr/signal/graphfilterbank.h"
-#include "nxr/stats/histogram.h"
-#include "nxr/signal/filters_fir.h"
+#include "nxr/spectral/surface/graphfilterbank.h"
+#include "nxr/statistics/histogram.h"
+#include "nxr/spectral/line/filters_fir.h"
 #include "nxr/pipelines/eigen.h"
 #include "run_definition.h"
 #include "nxr/pipelines/runner.h"
@@ -39,7 +39,7 @@ constexpr double kFramesPerCycle = 36.0;
 
 using namespace nxr::io;
 using namespace nxr::pipelines;
-namespace g = nxr::pipelines::graph;
+namespace g = nxr::pipelines::expression;
 namespace fs = std::filesystem;
 
 namespace {
@@ -181,15 +181,15 @@ int main() {
   double mx = 0;
   for (std::int64_t v = 0; v < Vg; ++v) for (std::size_t k = 0; k < range; ++k) { const double r = static_cast<double>(rel[static_cast<std::size_t>(v) * outside.size() + k]); if (r > mx) mx = r; }
 
-  const nxr::stats::histogram::LogBins lb = nxr::stats::histogram::logBinsFor(mx, 4096);
+  const nxr::statistics::histogram::LogBins lb = nxr::statistics::histogram::logBinsFor(mx, 4096);
   // the stored range is fixed from the run's first 3000 good frames; the frames read in blocks (with the band's full halo) are the whole-record direct value's to the float32 storage:
   // the direct histogram is binned over the STORED range, and the two ranges are compared
-  const nxr::stats::histogram::LogBins lbs{Hs.options["lo"].get<double>(), Hs.options["hi"].get<double>(), 4096};
-  const nxr::stats::histogram::Counts dc = histogramTiles(rel.data(), static_cast<std::size_t>(Vg), outside.size(), outside.size(), 1, lbs);
+  const nxr::statistics::histogram::LogBins lbs{Hs.options["lo"].get<double>(), Hs.options["hi"].get<double>(), 4096};
+  const nxr::statistics::histogram::Counts dc = histogramTiles(rel.data(), static_cast<std::size_t>(Vg), outside.size(), outside.size(), 1, lbs);
   double l1 = 0, total = 0;
   std::vector<std::int64_t> dcounts(4096);
   for (int k = 0; k < 4096; ++k) { dcounts[static_cast<std::size_t>(k)] = dc.counts[static_cast<std::size_t>(k)]; l1 += std::abs(Hs.values[static_cast<std::size_t>(k)] - dcounts[static_cast<std::size_t>(k)]); total += dcounts[static_cast<std::size_t>(k)]; }
-  const double p99 = nxr::stats::histogram::binnedPercentile(dcounts, lbs, 99.0);
+  const double p99 = nxr::statistics::histogram::binnedPercentile(dcounts, lbs, 99.0);
   std::printf("  %lld glued vertices, %zu outside frames; the stored histogram vs the direct one: L1 difference %.3g of %.0f counts (frames %lld), direct 99th percentile %.4f\n", static_cast<long long>(Vg), outside.size(), l1, total,
               static_cast<long long>(Hs.options["frames"].get<std::int64_t>()), p99);
   // a frame belongs to the window when its tile is in it: the two frames at the window's edges the direct computation (the sample the instant falls in) puts the other way

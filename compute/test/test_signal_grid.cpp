@@ -1,17 +1,17 @@
 // The windowed graph Fourier transform, jft / ijft, a bank on an operator's Chebyshev bound, TimeFilterbank kinds, xwt and wcoherence. Goldens from golden/gen_signal_grid_golden.py (NumPy applied to the
 // published formulas of Shuman et al. 2016, GSPBox's jft, Grinsted et al. 2004; synthetic data only).
-#include "nxr/signal/graphfilterbank.h"
-#include "nxr/signal/graphtransforms.h"
-#include "nxr/signal/jointtransforms.h"
-#include "nxr/signal/timefilterbank.h"
-#include "nxr/signal/wavelet_cross.h"
-#include "nxr/signal/windowed_graphtransforms.h"
+#include "nxr/spectral/surface/graphfilterbank.h"
+#include "nxr/spectral/surface/graphtransforms.h"
+#include "nxr/spectral/joint/jointtransforms.h"
+#include "nxr/spectral/line/timefilterbank.h"
+#include "nxr/spectral/line/wavelet_cross.h"
+#include "nxr/spectral/surface/windowed_graphtransforms.h"
 #include "golden_keyvalues.h"
 #include "mesh_helpers.h"
 #include <Eigen/Sparse>
-using namespace nxr::signal;
-namespace gfb = nxr::signal::graphfilterbank;
-namespace gt = nxr::signal::graphtransforms;
+using namespace nxr::spectral;
+namespace gfb = nxr::spectral::graphfilterbank;
+namespace gt = nxr::spectral::graphtransforms;
 
 static std::string sci(double v) { std::ostringstream s; s.precision(2); s << std::scientific << v; return s.str(); }
 template <class F> static bool throws(F f) { try { f(); } catch (const std::invalid_argument&) { return true; } return false; }

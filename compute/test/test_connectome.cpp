@@ -7,10 +7,10 @@
 
 #include "connectome_helpers.h"
 #include "nxr/core/congruence.h"
-#include "nxr/meeg/connectome.h"
+#include "nxr/geometry/connectome.h"
 #include "nxr/geometry/surface_maps.h"
 
-using namespace nxr::meeg;
+using namespace nxr::geometry;
 using Dense = Eigen::MatrixXd;
 
 static bool refused(const std::function<void()>& f) { try { f(); } catch (const std::invalid_argument&) { return true; } return false; }

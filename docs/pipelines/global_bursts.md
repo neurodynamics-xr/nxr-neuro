@@ -77,25 +77,25 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| chunks over `recording` | [`signal.field_form`](../nodes.md) | x=bursts_field | form=magnitude | mag |
-| chunks over `recording` | [`measurement.reduce`](../nodes.md) | x=mag, over=product, exclude=bad | measures=["amplitude", "envelope_max"], bad_segments=$bad_segments | cells, cells_ingredients |
-| chunks over `recording` | [`measurement.reduce`](../nodes.md) | x=mag, over=sample_product, exclude=bad | measures=["amplitude"], bad_segments=$bad_segments | sample_cells, sample_cells_ingredients |
-| after | [`measurement.roll_up`](../nodes.md) | x=cells_ingredients | to=$groups, measures=["envelope_max"] | trace_cells, trace_cells_ingredients |
-| after | [`measurement.summarize`](../nodes.md) | x=trace_cells | summaries=["median", "mad"], combine=$combine | baseline |
-| after | [`select.events.spans`](../nodes.md) | x=trace_cells, baseline=baseline | rule=detect, combine=$combine, enter_sd=$enter_sd, exit_sd=$exit_sd, merge_s=$merge_s, min_s=$min_s, max_s=$max_s, durations=$durations, merge_cycles=$merge_cycles, min_cycles=$min_cycles, max_cycles=$max_cycles | bursts |
-| after | [`measurement.roll_up`](../nodes.md) | x=sample_cells_ingredients | to=$groups, measures=["amplitude"], merge=max | samples, samples_ingredients |
-| after | [`select.risefall`](../nodes.md) | x=samples, events=bursts | model=$model, margin=$margin, smooth=$smooth, tau_max=$tau_max, min_r2=$min_r2, durations=$durations, margin_cycles=$margin_cycles, smooth_cycles=$smooth_cycles, tau_max_cycles=$tau_max_cycles | t_on, t_off, tau_rise, tau_fall, fit_baseline, fit_height, fit_r2, plateau_duration |
-| after | [`select.events.spans`](../nodes.md) | events=bursts, fit_r2=fit_r2 | rule=keep_where, min_r2=$gate_min_r2 | bursts_kept |
-| after | [`select.events.spans`](../nodes.md) | events=bursts, t_on=t_on, t_off=t_off, tau_rise=tau_rise, tau_fall=tau_fall, kept=bursts_kept | rule=stages | burst_onset, burst_within, burst_offset |
-| after | [`measurement.summarize`](../nodes.md) | x=tau_rise | summaries=$burst_summaries, combine=each | tau_rise_stats |
-| after | [`measurement.summarize`](../nodes.md) | x=tau_fall | summaries=$burst_summaries, combine=each | tau_fall_stats |
-| after | [`measurement.summarize`](../nodes.md) | x=fit_r2 | summaries=$burst_summaries, combine=each | fit_r2_stats |
-| after | [`measurement.reduce_members`](../nodes.md) | x=trace_cells_ingredients, over=bursts | measures=["amplitude", "envelope_max", "duration", "interval_next"] | burst_values, burst_values_ingredients |
-| after | [`measurement.summarize`](../nodes.md) | x=burst_values | summaries=$burst_summaries, combine=each | burst_stats |
-| after | [`measurement.summarize`](../nodes.md) | x=cells | summaries=["median", "mad"], combine=each, measure=amplitude, by_factor=0 | cell_baseline |
-| after | [`select.events.regions`](../nodes.md) | x=cells, baseline=cell_baseline, events=bursts | enter_sd=$extent_enter_sd, exit_sd=$extent_exit_sd, min_area=$min_area | extents |
-| after | [`measurement.reduce_members`](../nodes.md) | x=cells_ingredients, over=extents | measures=["n_cells", "n_tiles", "area", "amplitude", "envelope_max", "first_cell", "last_cell", "duration", "path_length", "centre"] | extent_values, extent_values_ingredients |
-| after | [`measurement.summarize`](../nodes.md) | x=extent_values | summaries=$burst_summaries, combine=each | extent_stats |
+| chunks over `recording` | [`spectral.field_form`](../nodes.md) | x=bursts_field | form=magnitude | mag |
+| chunks over `recording` | [`selection.reduce`](../nodes.md) | x=mag, over=product, exclude=bad | measures=["amplitude", "envelope_max"], bad_segments=$bad_segments | cells, cells_ingredients |
+| chunks over `recording` | [`selection.reduce`](../nodes.md) | x=mag, over=sample_product, exclude=bad | measures=["amplitude"], bad_segments=$bad_segments | sample_cells, sample_cells_ingredients |
+| after | [`selection.roll_up`](../nodes.md) | x=cells_ingredients | to=$groups, measures=["envelope_max"] | trace_cells, trace_cells_ingredients |
+| after | [`statistics.summarize`](../nodes.md) | x=trace_cells | summaries=["median", "mad"], combine=$combine | baseline |
+| after | [`selection.events.spans`](../nodes.md) | x=trace_cells, baseline=baseline | rule=detect, combine=$combine, enter_sd=$enter_sd, exit_sd=$exit_sd, merge_s=$merge_s, min_s=$min_s, max_s=$max_s, durations=$durations, merge_cycles=$merge_cycles, min_cycles=$min_cycles, max_cycles=$max_cycles | bursts |
+| after | [`selection.roll_up`](../nodes.md) | x=sample_cells_ingredients | to=$groups, measures=["amplitude"], merge=max | samples, samples_ingredients |
+| after | [`selection.risefall`](../nodes.md) | x=samples, events=bursts | model=$model, margin=$margin, smooth=$smooth, tau_max=$tau_max, min_r2=$min_r2, durations=$durations, margin_cycles=$margin_cycles, smooth_cycles=$smooth_cycles, tau_max_cycles=$tau_max_cycles | t_on, t_off, tau_rise, tau_fall, fit_baseline, fit_height, fit_r2, plateau_duration |
+| after | [`selection.events.spans`](../nodes.md) | events=bursts, fit_r2=fit_r2 | rule=keep_where, min_r2=$gate_min_r2 | bursts_kept |
+| after | [`selection.events.spans`](../nodes.md) | events=bursts, t_on=t_on, t_off=t_off, tau_rise=tau_rise, tau_fall=tau_fall, kept=bursts_kept | rule=stages | burst_onset, burst_within, burst_offset |
+| after | [`statistics.summarize`](../nodes.md) | x=tau_rise | summaries=$burst_summaries, combine=each | tau_rise_stats |
+| after | [`statistics.summarize`](../nodes.md) | x=tau_fall | summaries=$burst_summaries, combine=each | tau_fall_stats |
+| after | [`statistics.summarize`](../nodes.md) | x=fit_r2 | summaries=$burst_summaries, combine=each | fit_r2_stats |
+| after | [`selection.reduce_members`](../nodes.md) | x=trace_cells_ingredients, over=bursts | measures=["amplitude", "envelope_max", "duration", "interval_next"] | burst_values, burst_values_ingredients |
+| after | [`statistics.summarize`](../nodes.md) | x=burst_values | summaries=$burst_summaries, combine=each | burst_stats |
+| after | [`statistics.summarize`](../nodes.md) | x=cells | summaries=["median", "mad"], combine=each, measure=amplitude, by_factor=0 | cell_baseline |
+| after | [`selection.events.regions`](../nodes.md) | x=cells, baseline=cell_baseline, events=bursts | enter_sd=$extent_enter_sd, exit_sd=$extent_exit_sd, min_area=$min_area | extents |
+| after | [`selection.reduce_members`](../nodes.md) | x=cells_ingredients, over=extents | measures=["n_cells", "n_tiles", "area", "amplitude", "envelope_max", "first_cell", "last_cell", "duration", "path_length", "centre"] | extent_values, extent_values_ingredients |
+| after | [`statistics.summarize`](../nodes.md) | x=extent_values | summaries=$burst_summaries, combine=each | extent_stats |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 
@@ -134,8 +134,8 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 THE GLOBAL BURSTS of a band: WHEN the cortex is in one, and WHERE (spec docs/specs/2026-11-13-cortical-events.md; the chain of docs/specs/2026-11-17-consolidation.md section 9.1). THE GRAPH:
   recording -- the field chain `cortical_band` (composed: the band read on the cortex through the kernel, the SPATIAL band folded in, |z| per vertex) -->
   reduce {over: the coupled product (spatial tiles at the spatial scale x time tiles of the band), made by `select_product`}: amplitude and envelope_max per CELL -- roll_up {to: whole | pieces}
-  --> the TRACE (the largest |z| per time tile: envelope_max merges by max, over the whole brain or each connected piece) -- summarize --> the baseline -- select.events.spans (Rheome's 1.5 / 1.0 SD)
-  --> the global bursts (an irregular selection detected over the time grid; no channel) -- select.events.regions (the bursts' space x time EXTENT on the cells) -- reduce.members -- summarize.
+  --> the TRACE (the largest |z| per time tile: envelope_max merges by max, over the whole brain or each connected piece) -- summarize --> the baseline -- selection.events.spans (Rheome's 1.5 / 1.0 SD)
+  --> the global bursts (an irregular selection detected over the time grid; no channel) -- selection.events.regions (the bursts' space x time EXTENT on the cells) -- reduce.members -- summarize.
 Parameters are QUANTITIES: the band (Hz), the spatial scale (a tile diameter, a wavelength or a named scale: its level is resolved in closed form and recorded with the snapped quantity), the
 filters of the bursts (a gap to join and a duration range, in seconds or in cycles of the band's centre: "0.1 s", ">=3 cycles"), the extents' area (mm2).
 The cortex is the caller's choice: the kernel's surface (the two-hemisphere surface of record) or the glued surface made by `run glue` (the default computational manifold for
@@ -143,7 +143,7 @@ spatiotemporal patterns); the bursts and extents are reported on the original he
 
 SEVERAL (band x spatial scale) pairs: `--band` and `--spatial-scale` take LISTS; the runner makes one plan per pair, each cached on its own (this replaces `cortical_event_pairs`).
 THE EDGES ON SAMPLES (Rheome's rise and fall fit): the per-SAMPLE series of each burst's trace is the largest tile mean per sample, a measurement over the product of the spatial tiles and the one-sample time grid
-(`select_product` with the time grid of 4 ms tiles at 250 Hz, the line's samples), rolled over space with `merge: max` (the largest of the members' own values); `select.risefall` fits each burst on it, the fit gate
+(`select_product` with the time grid of 4 ms tiles at 250 Hz, the line's samples), rolled over space with `merge: max` (the largest of the members' own values); `selection.risefall` fits each burst on it, the fit gate
 keeps the bursts that fit well (`bursts_kept`: r2 >= gate_min_r2 and no time at its bound), and the stages (onset, within, offset) come from the stored fits. MEMORY: the sample product's cells, tiles x samples of the span.
 WHERE: each burst's space x time EXTENT on the cells of its own time tiles; each cell's amplitude standardised against its spatial tile's baseline over the run's time tiles; hysteresis regions
 (`extent_enter_sd` / `extent_exit_sd`) on the graph of touching tiles within a time tile and a tile with itself in the next; every region an EVENT linked to its burst, its measures by the exact

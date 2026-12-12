@@ -1,4 +1,4 @@
-// The minimum-norm kernel WITH THE RECORDING'S PROJECTORS (the node meeg.minimum_norm: minimum_norm_inputs, then nxr::meeg::unconstrainedKernel) against the kernels
+// The minimum-norm kernel WITH THE RECORDING'S PROJECTORS (the node instrument.minimum_norm: minimum_norm_inputs, then nxr::instrument::unconstrainedKernel) against the kernels
 // Brainstorm and MNE-Python compute from the same unprojected gain and noise covariance with one active SSP projector, each applying it its own way
 // (meeg/test/golden/gen_kernel_projectors_golden.py and .m; synthetic data only). The covariance is given as recorded and as of projected data. Error = max|a-b| / max|b|.
 #include <cstdio>
@@ -8,7 +8,7 @@
 #include <sstream>
 
 #include "check.h"
-#include "nxr/meeg/inverse.h"
+#include "nxr/instrument/inverse.h"
 #include "nxr/pipelines/meeg_steps.h"
 
 using Eigen::MatrixXd;
@@ -37,7 +37,7 @@ double rel(const MatrixXd& a, const MatrixXd& b) { return a.rows() != b.rows() |
 }  // namespace
 
 int main() {
-  namespace g = nxr::pipelines::graph;
+  namespace g = nxr::pipelines::expression;
   const auto gold = readGolden(std::string(NXR_TEST_GOLDEN_DIR) + "/kernel_projectors_golden.txt");
   const MatrixXd G = gold.at("G"), u = gold.at("u"), T = gold.at("types");
   const int M = static_cast<int>(G.rows());
@@ -52,9 +52,9 @@ int main() {
     const MatrixXd C = gold.at(std::string("C_") + k);
     const std::vector<std::string> cov_projs = std::string(k) == "proj" ? std::vector<std::string>{p.name} : std::vector<std::string>{};
     const g::MinNormInputs b = g::minimum_norm_inputs(G, C, pick, types, {p}, cov_projs, "brainstorm", true);
-    const double eb = rel(nxr::meeg::unconstrainedKernel(b.G, b.C, types).K, gold.at(std::string("K_bst_") + k));
+    const double eb = rel(nxr::instrument::unconstrainedKernel(b.G, b.C, types).K, gold.at(std::string("K_bst_") + k));
     const g::MinNormInputs m = g::minimum_norm_inputs(G, C, pick, types, {p}, cov_projs, "mne", true);
-    MatrixXd Km = nxr::meeg::unconstrainedKernel(m.G, m.C, types, nxr::meeg::mneKernelOptions()).K;
+    MatrixXd Km = nxr::instrument::unconstrainedKernel(m.G, m.C, types, nxr::instrument::mneKernelOptions()).K;
     CHECK(m.right.has_value());
     if (m.right) Km = Km * *m.right;
     const double em = rel(Km, gold.at(std::string("K_mne_") + k));

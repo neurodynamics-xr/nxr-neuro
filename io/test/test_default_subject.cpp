@@ -162,7 +162,12 @@ int main() {
       CHECK(codes.size() == 12 && e1 && text(*e1, "name") == "Cortex L" && e2 && text(*e2, "name") == "Cortex R");
     }
     const auto pos = stored<double>(ds.store(), join_key(store, "source/cortex_pial/vertices"));
-    CHECK(pos.size() == 36 && std::abs(pos[0] + 0.020) < 1e-12 && std::abs(pos[18] - 0.040) < 1e-12);
+    // in SCS (x anterior, y left, z up): RAS (-20, 0, 0) mm, the left octahedron's first vertex, is (0, 0.020, 0) m, on the left (+y); the right's, (40, 0, 0) mm,
+    // is (0, -0.040, 0) m
+    CHECK(pos.size() == 36 && std::abs(pos[0]) < 1e-12 && std::abs(pos[1] - 0.020) < 1e-12 && std::abs(pos[18]) < 1e-12 && std::abs(pos[19] + 0.040) < 1e-12);
+    const auto cs = ds.db().one("SELECT cs.name FROM manifold m JOIN geometry g ON g.id = m.geometry_id JOIN coordinate_system cs ON cs.id = g.coordinate_system_id "
+                                "WHERE m.subject_id = ? AND m.name = 'cortex_pial'", {V(text(*subj, "id"))});
+    CHECK(cs.has_value() && text(*cs, "name") == "scs");      // stored in SCS, never fsaverage's own frame
     const auto sp = stored<double>(ds.store(), join_key(store, "source/cortex_pial_sphere/vertices"));
     CHECK(sp.size() == 36 && sp[0] == 100.0);                // the sphere as stored, no unit change (nxr's default subject)
 

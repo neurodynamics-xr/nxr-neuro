@@ -15,11 +15,11 @@ namespace nxr::pipelines {
  *  Returns the run's reports ({pipeline, hit, stored, ...}, one per run). Errors are the runner's. */
 inline std::vector<nxr::io::Json> run_shipped(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const std::string& name, const nxr::io::Json& set, bool replace,
                                               const std::function<void(const nxr::io::Json&)>& progress = {}, const std::string& preset = std::string()) {
-  const graph::Definition d = graph::load(name);
-  graph::RunOptions o;
+  const expression::Definition d = expression::load(name);
+  expression::RunOptions o;
   o.replace = replace;
   o.preset = preset;                           // a named parameter set of the definition (`measure --set cortical_band_pyramid`): provenance only; the key is the resolved parameters
-  return graph::run(ds, sub, d, set, o, false, progress);
+  return expression::run(ds, sub, d, set, o, false, progress);
 }
 
 }  // namespace nxr::pipelines

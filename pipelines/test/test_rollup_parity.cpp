@@ -1,5 +1,5 @@
 // PARITY of the two roll-ups (roll-ups exist in io's query AND in compute, ONE definition of each measure's merge rule, as data in the measures registry).
-// io's SQL roll-up (nxr::io::query::members: member number `code >> shift`, the whole, across subjects) and compute's in-memory roll-up (nxr::measurement::roll_values over the groups of
+// io's SQL roll-up (nxr::io::query::members: member number `code >> shift`, the whole, across subjects) and compute's in-memory roll-up (nxr::selection::roll_values over the groups of
 // coarser_groups-style member sets) are run on the SAME synthetic members, with a registry built from io's table (measure_merge_table / measure_registry: what pipelines hand compute), and must give the
 // same numbers for every stored merge rule (sum, max, min, a weighted mean), at every level of the hierarchy, to the whole, and across subjects. A median (merge none) is refused by both.
 // Synthetic only: a time line with a tiling of 8 tiles, two subjects, unequal weights (so a mean that forgot its weights would be caught).
@@ -16,14 +16,14 @@
 #include "nxr/io.h"
 #include "nxr/io/measurement_query.h"
 #include "nxr/io/task/task.h"
-#include "nxr/measurement/measures.h"
-#include "nxr/measurement/roll_up.h"
+#include "nxr/selection/measures.h"
+#include "nxr/selection/roll_up.h"
 #include "nxr/pipelines/bound.h"
 #include "nxr/pipelines/dispatch.h"
 #include "nxr/pipelines/registry.h"
 
 using namespace nxr::io;
-namespace nm = nxr::measurement;
+namespace nm = nxr::selection;
 namespace fs = std::filesystem;
 
 namespace {
@@ -164,11 +164,11 @@ int main() {
     CHECK(sql.size() == 8 && mem.cols() == 8);
     for (std::size_t i = 0; i < sql.size() && static_cast<Eigen::Index>(i) < mem.cols(); ++i) { CHECK(near(sql[i]["value"].get<double>(), mem(0, static_cast<Eigen::Index>(i)))); ++compared; }
   }
-  // THE GROUP RUN's NODE (`measurement.roll_up` over the stack the runner makes: [subjects x measures x rows x members], each measure's rule as io holds it, a mean's weight measure stacked after it):
+  // THE GROUP RUN's NODE (`selection.roll_up` over the stack the runner makes: [subjects x measures x rows x members], each measure's rule as io holds it, a mean's weight measure stacked after it):
   // the same values as io's SQL across subjects, code for code, for every rule; a measure merged `none` is refused
-  namespace pg = nxr::pipelines::graph;
+  namespace pg = nxr::pipelines::expression;
   pg::Bound bound(sub1, &ds);
-  const pg::StepSpec& node = pg::step("measurement.roll_up");
+  const pg::StepSpec& node = pg::step("selection.roll_up");
   auto run_node = [&](const pg::Array& x) {
     pg::ExecContext ctx{bound, [](const Json&) {}, {}};
     const pg::Values planned;

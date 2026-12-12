@@ -317,6 +317,17 @@ std::optional<std::uint64_t> SmallFileStore::size(const std::string& key) const 
 
 bool SmallFileStore::exists(const std::string& key) const { return in_table(key) || files_->exists(key); }
 
+std::optional<bool> SmallFileStore::recorded(const std::string& key) const {
+  std::lock_guard<std::recursive_mutex> g(mu_);
+  check_store_key(key);
+  Db* d = db(false);
+  if (!d) return std::nullopt;
+  Stmt table(d->h, "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'key_digest'");
+  if (!table.row()) return std::nullopt;
+  Stmt s(d->h, "SELECT 1 FROM key_digest WHERE key = ?1");
+  return s.text(1, key).row();
+}
+
 bool SmallFileStore::exists_prefix(const std::string& prefix) const {
   {
     std::lock_guard<std::recursive_mutex> g(mu_);

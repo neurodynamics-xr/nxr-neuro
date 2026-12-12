@@ -3,7 +3,7 @@
 #pragma once
 #include <string>
 
-#include "nxr/signal/filters.h"
+#include "nxr/spectral/line/filters.h"
 #include "nxr/io.h"
 #include "nxr/pipelines/definition.h"
 #include "nxr/pipelines/run_shipped.h"
@@ -13,7 +13,7 @@ namespace nxrtest {
 
 struct FilterComputeOptions {
   std::string recording, name;
-  nxr::signal::filters::FilterOptions filter;
+  nxr::spectral::filters::FilterOptions filter;
   bool replace = false;
 };
 struct FilterComputeResult {
@@ -22,7 +22,7 @@ struct FilterComputeResult {
 };
 
 inline FilterComputeResult filter_compute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const FilterComputeOptions& o) {
-  using nxr::signal::filters::Kind;
+  using nxr::spectral::filters::Kind;
   const Kind k = o.filter.kind;
   const std::string def = k == Kind::Lowpass ? "lowpass" : k == Kind::Highpass ? "highpass" : k == Kind::Bandpass ? "bandpass" : k == Kind::Bandstop ? "bandstop" : "notch";
   nxr::io::Json set = nxr::io::Json{{"recording", o.recording}, {"domain", "time"}};   // the filter applied to the samples, written as a recording
@@ -31,21 +31,21 @@ inline FilterComputeResult filter_compute(nxr::io::DatasetWriter& ds, nxr::io::S
   if (k == Kind::Highpass || k == Kind::Bandpass || k == Kind::Bandstop) set["lower"] = o.filter.lowerEdge;
   if (k == Kind::Notch) set["frequencies"] = o.filter.frequencies;
   if (o.filter.notchBandwidth) set["notch_bandwidth"] = *o.filter.notchBandwidth;
-  if (o.filter.method == nxr::signal::filters::Method::Iir) set["method"] = "iir";
+  if (o.filter.method == nxr::spectral::filters::Method::Iir) set["method"] = "iir";
   set["remove_mean"] = o.filter.removeMean;
   // the method unset is the reference's: FIR, but IIR for bandstop and notch
-  const bool fir = o.filter.method ? *o.filter.method == nxr::signal::filters::Method::Fir : (k != Kind::Bandstop && k != Kind::Notch);
+  const bool fir = o.filter.method ? *o.filter.method == nxr::spectral::filters::Method::Fir : (k != Kind::Bandstop && k != Kind::Notch);
   const bool fir_mean = fir && o.filter.removeMean;
   if (fir_mean) {
-    nxr::pipelines::graph::RunOptions mo;
+    nxr::pipelines::expression::RunOptions mo;
     mo.chunks = "all";
     mo.preset = "channel_span_mean";
-    nxr::pipelines::graph::run(ds, sub, nxr::pipelines::graph::load("measure"), nxr::io::Json{{"field", o.recording}, {"recording", o.recording}}, mo);   // stored once; the same run again is a cache hit
+    nxr::pipelines::expression::run(ds, sub, nxr::pipelines::expression::load("measure"), nxr::io::Json{{"field", o.recording}, {"recording", o.recording}}, mo);   // stored once; the same run again is a cache hit
   }
-  nxr::pipelines::graph::RunOptions ro;
+  nxr::pipelines::expression::RunOptions ro;
   ro.chunks = "all";
   ro.replace = o.replace;
-  const auto runs = nxr::pipelines::graph::run(ds, sub, nxr::pipelines::graph::load(def), set, ro);
+  const auto runs = nxr::pipelines::expression::run(ds, sub, nxr::pipelines::expression::load(def), set, ro);
   FilterComputeResult r;
   r.hit = !runs.empty() && runs[0].value("hit", false);
   const std::string name = o.name.empty() ? o.recording + "_" + def : o.name;

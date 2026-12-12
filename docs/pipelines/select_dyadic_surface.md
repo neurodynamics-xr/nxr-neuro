@@ -40,7 +40,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`select.dyadic_surface`](../nodes.md) | surface=surface | rule=$rule, finest=$finest, resolution=$resolution, atlas_finest=$atlas_finest, frame_rate=$frame_rate, template_surface=$template_surface | grid |
+| before | [`grid.dyadic_surface`](../nodes.md) | surface=surface | rule=$rule, finest=$finest, resolution=$resolution, atlas_finest=$atlas_finest, frame_rate=$frame_rate, template_surface=$template_surface | grid |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 
@@ -53,7 +53,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 ## Notes from the definition
 
 ```text
-THE DYADIC TILES OF A SURFACE: ONE maker (the node `select.dyadic_surface`) for the three ways a surface gets its grid. A grid with closed-form levels (the Studio's `surfaceLadder`, nxr `geom.ladder`, Rheome
+THE DYADIC TILES OF A SURFACE: ONE maker (the node `grid.dyadic_surface`) for the three ways a surface gets its grid. A grid with closed-form levels (the Studio's `surfaceLadder`, nxr `geom.ladder`, Rheome
 `+geom/surfaceladder.m`): each tile halved by equal mass across its geodesic diameter, every tile ONE PIECE; level l has 2^l tiles per connected piece, paired with the band it adds by Weyl's law. The hierarchy is a
 closed form (member number >> (D - l)); no parent map is stored. The finest tile is a QUANTITY (a tile diameter in mm, a tile area in mm2, a wavelength in mm or parts per hemisphere), never a level index; the depth D
 is resolved from it, and the run records the stated quantity, its chart, the resolved level and the SNAPPED quantity (the level's measured mean tile diameter).

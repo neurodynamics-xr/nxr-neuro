@@ -86,7 +86,7 @@ Json add_derived_recording(nxr::io::SubjectWriter& sub, const std::string& sourc
 // is in `unsampled_types` (the EDF/BDF annotation channel Brainstorm lists): it is stored as zeros and named in the producer (`channels_without_samples`). The
 // file's rate and sample count must be the link's. Each channel's unit is the file's (`channel_units` in the producer), and each type's one unit `type_units`'.
 struct RawLinkOptions {
-  std::set<std::string> mixed_unit_types = {"Misc"};     // types whose channels may state different units (type_units)
+  std::set<std::string> mixed_unit_types = {"Misc", "ECG", "EOG", "EMG"};     // types whose channels may state different units (type_units): Misc and the auxiliary physiology
   std::set<std::string> unsampled_types = {"EDF", "BDF"}; // protocol channel types the file's reader may give no samples for: stored as zeros, recorded
 };
 // The reader format (`nxr::convert::open_recording`) of a raw link's Brainstorm format: "" for BST-BIN (Brainstorm's own binary, read by BstReader); an unknown format is refused.

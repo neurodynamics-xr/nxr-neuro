@@ -48,7 +48,7 @@ BUILD = Path(os.environ.get("NXR_BUILD_DIR", ROOT / "build"))
 RESULTS = ROOT / "test-results"
 STATUS = RESULTS / "status.json"
 CLI = BUILD / "cli" / "nxr-neuro"
-DATA = {"compute": ["compute/test/golden"], "meeg": ["meeg/test/golden"], "io": ["io/test/data", "io/formats/test/data", "io/formats/test/golden", "io/formats/data"], "pipelines": ["pipelines/test"]}
+DATA = {"compute": ["compute/test/golden"], "instrument": ["instrument/test/golden"], "io": ["io/test/data", "io/formats/test/data", "io/formats/test/golden", "io/formats/data"], "pipelines": ["pipelines/test"]}
 
 
 def sh(cmd: list[str], **kw) -> subprocess.CompletedProcess:
@@ -166,10 +166,9 @@ def out_of_date(regex: str | None, suite: bool) -> list[str]:
     if not suite and not tg:
         return []
     r = sh(["ninja", "-C", str(BUILD), "-n", *tg])
-    # the globbed-directory check (CMake's CONFIGURE_DEPENDS) is in every dry run and, unable to run it, ninja then lists a CMake re-run: neither is a build
-    # step of the targets (with them counted, every test read as out of date right after a build)
-    bookkeeping = ("Re-checking globbed directories", "Re-running CMake")
-    steps = [l for l in r.stdout.splitlines() if re.match(r"\[\d+/\d+\]", l) and not any(b in l for b in bookkeeping)]
+    # every step counts, "Re-running CMake" included: a dry run stops there, so what follows it is unknown and the targets are out of date. The build has no
+    # CONFIGURE_DEPENDS glob (whose check put a CMake re-run in every dry run): keep it so, or this check reads every test as out of date
+    steps = [l for l in r.stdout.splitlines() if re.match(r"\[\d+/\d+\]", l)]
     if not steps:
         return []
     return tg or ["all"]
@@ -230,7 +229,7 @@ def fingerprint(t: dict) -> str:
         for d in DATA.get(lib, []):
             tree_stamp(ROOT / d, h)
         src = next((ROOT / lib / "test" / f"{exe.name}.cpp" for _ in [0] if (ROOT / lib / "test" / f"{exe.name}.cpp").exists()), None)
-        if src is None:                                           # a test named apart from its source (meeg_test_x -> test_x.cpp)
+        if src is None:                                           # a test named apart from its source (instrument_test_x -> test_x.cpp)
             cand = list((ROOT / lib / "test").glob(f"{exe.name}.cpp")) if (ROOT / lib / "test").exists() else []
             src = cand[0] if cand else None
         if src is not None and "std::system(" in src.read_text(errors="ignore") and CLI.exists():

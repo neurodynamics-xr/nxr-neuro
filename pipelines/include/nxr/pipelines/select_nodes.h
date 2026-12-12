@@ -1,11 +1,11 @@
 // nxr-pipelines — THE FIVE SELECTION MAKERS AS NODES (docs/specs/2026-11-17-consolidation.md, section 1): compute creates, io stores.
 //
-//   select.dyadic_surface   setup   a surface -> its dyadic grid (rule subject | group | transfer); the finest tile is a QUANTITY (a diameter, an area, a wavelength, parts)
-//   select.time_grid        setup   a time line -> one rule family of members [origin + i hop, origin + i hop + width): tiles | band | frames | constant_q | segments | windows | chunks;
+//   grid.dyadic_surface   setup   a surface -> its dyadic grid (rule subject | group | transfer); the finest tile is a QUANTITY (a diameter, an area, a wavelength, parts)
+//   grid.time_grid        setup   a time line -> one rule family of members [origin + i hop, origin + i hop + width): tiles | band | frames | constant_q | segments | windows | chunks;
 //                                   frames per tile or per cycle and the frame ORIGIN (the line's start, a clock time, or an EVENT) are options of the node
-//   select.bands            array   a band set (spans on the Frequency or Eigenvalue line, with names): frequency | eigenvalue | wavelength | parts | levels
-//   select.product          array   the product of grids (Studio D100; D129 joint layout), levels per axis or COUPLED to a band (the Studio's fitLevelOf, Weyl's law)
-//   select.events.*         detection: spans (rules detect | keep_where | stages), regions, cores, tracks: irregular selections that record the grid they were found over
+//   grid.bands            array   a band set (spans on the Frequency or Eigenvalue line, with names): frequency | eigenvalue | wavelength | parts | levels
+//   grid.product          array   the product of grids (Studio D100; D129 joint layout), levels per axis or COUPLED to a band (the Studio's fitLevelOf, Weyl's law)
+//   selection.events.*         detection: spans (rules detect | keep_where | stages), regions, cores, tracks: irregular selections that record the grid they were found over
 //
 // Each maker reads no data: its inputs are manifolds and stored selections, its parameters are quantities (compute/include/nxr/quantity.h), and what it made is handed to the next
 // node through its typed edge. The level and the SNAPPED quantity (what the level actually is) are in the output's description. A retired name is refused with the name of
@@ -17,9 +17,9 @@
 
 #include "nxr/pipelines/registry.h"
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
-/** takes the old makers' steps out of `r` and appends the makers; registers the native makers (select.bands, select.product) in nxr::graph::registry() */
+/** takes the old makers' steps out of `r` and appends the makers; registers the native makers (grid.bands, grid.product) in nxr::expression::registry() */
 void add_select_nodes(std::vector<StepSpec>& r);
 /** registers the native makers; idempotent, called with the other native nodes before the registry of steps is first read */
 void register_select_nodes();
@@ -42,4 +42,4 @@ int level_of_surface(const Bound& bound, const SurfaceInput& surface, const Json
 /** the level a quantity (a scale) states among the levels a field already holds: resolved on the dictionary, then required to be one of `held` (refused naming them with their snapped quantities) */
 int level_among(const Json& dictionary, const std::string& unit, const Json& quantity, const std::vector<int>& held, const std::string& who, Json& snapped);
 
-}  // namespace nxr::pipelines::graph
+}  // namespace nxr::pipelines::expression

@@ -9,7 +9,9 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <complex>
 #include <cstring>
+#include <type_traits>
 #include <set>
 #include <sstream>
 
@@ -25,10 +27,10 @@
 #include "nxr/io/task/task.h"
 #include "nxr/io/default_subject.h"
 #include "nxr/io/selection_store.h"
-#include "nxr/measurement/roll_up.h"
-#include "nxr/measurement/measures.h"
+#include "nxr/selection/roll_up.h"
+#include "nxr/selection/measures.h"
 #include "nxr/pipelines/selection_bridge.h"
-#include "nxr/quantity/quantity.h"
+#include "nxr/core/quantity.h"
 #include "nxr/pipelines/definition.h"
 #include "nxr/pipelines/input.h"
 #include "nxr/pipelines/listing.h"
@@ -36,14 +38,16 @@
 #include "nxr/pipelines/reading.h"
 #include "nxr/pipelines/runner.h"
 #include "nxr/pipelines/step_nodes.h"
-#include "nxr/graph/type_json.h"
-#include "nxr/signal/spectral.h"
+#include "nxr/expression/type_json.h"
+#include "nxr/operators/linear_operator.h"
+#include "nxr/spectral/linear_forms.h"
+#include "nxr/spectral/line/spectral.h"
 
 namespace nxr::pipelines::face {
 
 using namespace nxr::io;
 namespace fs = std::filesystem;
-namespace g = nxr::pipelines::graph;
+namespace g = nxr::pipelines::expression;
 
 std::string stamp() { return std::string("nxr-neuro ") + NXR_NEURO_VERSION + " / C++17"; }
 
@@ -302,9 +306,9 @@ namespace {
 // ingredients of a measurement and the grid's closed form; compute's `roll_up` and `value` do the arithmetic (the merge rule of each measure is the registry's data, the same io applies in SQL).
 //   io:      Subject::measurement_ingredients({selectionId, ofFieldId?, measure}) -> {rows, members, unit, ingredients: {count, weight, sum, sum_sq, max, min, abs_max: [rows x members]},
 //            grid: {kind: dyadic | time | product, depth, level, factors?: [{name, kind, depth}], levels: [{level, diameter_mm?, area_m2?, seconds?, weyl_band_per_m2?}]}}
-//   compute: nxr::measurement::Ingredients {rows, members, count, weight, sum, sum_sq, max, min, abs_max}; Request {measures, weighting}; coarser_groups(grid, from, to); roll_up; across; value
-nxr::measurement::Ingredients ingredients_of(const Json& fine) {
-  nxr::measurement::Ingredients ing;
+//   compute: nxr::selection::Ingredients {rows, members, count, weight, sum, sum_sq, max, min, abs_max}; Request {measures, weighting}; coarser_groups(grid, from, to); roll_up; across; value
+nxr::selection::Ingredients ingredients_of(const Json& fine) {
+  nxr::selection::Ingredients ing;
   ing.rows = fine.at("rows").get<std::int64_t>();
   ing.members = fine.at("members").get<std::int64_t>();
   const Json& v = fine.at("ingredients");
@@ -350,7 +354,7 @@ Json measurement_ingredients_of(SubjectWriter& sub, const std::string& selection
 // first level whose tile lasts at least it; a wavelength = the Weyl level holding it; `whole` = -1. The snapped quantity (what the level really is) is returned with it.
 std::pair<int, Json> level_for(const std::string& to, const Json& grid) {
   if (to == "whole") return {-1, Json{{"whole", true}}};
-  const nxr::quantity::Quantity q = nxr::quantity::parse(to);
+  const nxr::core::Quantity q = nxr::core::parse(to);
   const Json levels = grid.value("levels", Json::array());
   for (const Json& L : levels) {
     const int l = L.at("level").get<int>();
@@ -520,7 +524,7 @@ static Json measurement_query_once(const fs::path& dataset, const std::string& s
       try {
         const Json fine = measurement_ingredients_of(sub, sel->id, field_id.empty() ? std::nullopt : std::optional<std::string>(field_id), q.measure);
         // a stored measure whose own ingredient the selection does not hold (a group's merged values: a mean stored beside a count) is read as stored, not derived from what is there
-        if (const auto* spec = nxr::measurement::Registry::standard().find(q.measure); spec && spec->derived_from.empty() && !spec->ingredient.empty()) {
+        if (const auto* spec = nxr::selection::Registry::standard().find(q.measure); spec && spec->derived_from.empty() && !spec->ingredient.empty()) {
           const std::string key = spec->ingredient == "sum_square" ? "sum_sq" : spec->ingredient;
           if (!fine["ingredients"].contains(key)) has_ingredients = false;
         }
@@ -569,11 +573,11 @@ static Json measurement_query_once(const fs::path& dataset, const std::string& s
           else if (const auto r = measure_spec(q.measure); r && r->contains("weight") && (*r)["weight"].is_string() && !(*r)["weight"].get<std::string>().empty()) wname = (*r)["weight"].get<std::string>();
         }
         weighting = rule != MergeRule::mean ? "" : wname ? *wname : "uniform";
-        nxr::measurement::MeasureSpec spec;
+        nxr::selection::MeasureSpec spec;
         spec.name = q.measure;
-        spec.merge = nxr::measurement::merge_from(merge);
+        spec.merge = nxr::selection::merge_from(merge);
         if (wname) spec.weight = *wname;
-        const nxr::measurement::Registry reg({spec});
+        const nxr::selection::Registry reg({spec});
         // the fine members' groups at the level asked (the stored level when only subjects are merged), then each subject's members side by side: coarse member j holds every subject's
         nxr::selection::Elements groups;
         if (q.to) {
@@ -588,9 +592,9 @@ static Json measurement_query_once(const fs::path& dataset, const std::string& s
               if (!q.factor->empty() && std::all_of(q.factor->begin(), q.factor->end(), [](char c) { return std::isdigit(static_cast<unsigned char>(c)) != 0; })) factor = std::stoul(*q.factor);
               if (factor >= grid_selection.factors.size())
                 refuse("measurement query: the product has no factor '" + *q.factor + "' (name it by its place, 0 to " + std::to_string(static_cast<long>(grid_selection.factors.size()) - 1) + ")");
-              groups = nxr::measurement::coarser_groups(grid_selection, factor, from_level, to_level);
+              groups = nxr::selection::coarser_groups(grid_selection, factor, from_level, to_level);
             } else {
-              groups = nxr::measurement::coarser_groups(grid_selection, from_level, to_level);
+              groups = nxr::selection::coarser_groups(grid_selection, from_level, to_level);
             }
           } catch (const std::invalid_argument& e) { refuse(std::string("measurement query: ") + e.what()); }
           if (groups.size != mv.members) refuse("measurement query: the grid's " + std::to_string(groups.size) + " members are not the " + std::to_string(mv.members) + " the measurement holds");
@@ -628,7 +632,7 @@ static Json measurement_query_once(const fs::path& dataset, const std::string& s
             for (std::int64_t j = groups.offsets[static_cast<std::size_t>(g)]; j < groups.offsets[static_cast<std::size_t>(g) + 1]; ++j) across.elements.push_back(groups.elements[static_cast<std::size_t>(j)] + k * M);
           across.offsets[static_cast<std::size_t>(g) + 1] = static_cast<std::int64_t>(across.elements.size());
         }
-        try { values = nxr::measurement::roll_values(reg, q.measure, all, &weights, across); }
+        try { values = nxr::selection::roll_values(reg, q.measure, all, &weights, across); }
         catch (const std::invalid_argument& e) { refuse(std::string("measurement query: ") + e.what()); }
       }
       std::vector<double> data(static_cast<std::size_t>(values.size()));
@@ -655,11 +659,11 @@ static Json measurement_query_once(const fs::path& dataset, const std::string& s
     if (q.of_field) { const auto f = ots.by_id_or_name(task::Cls::field, *q.of_field); if (!f) throw Error(code::no_such_row, "no field named '" + *q.of_field + "' in subject " + other); oq["ofFieldId"] = f->id; }
     fines.push_back(measurement_ingredients_of(osub, osel->id, oq.contains("ofFieldId") ? std::optional<std::string>(oq["ofFieldId"].get<std::string>()) : std::nullopt, q.measure));
   }
-  nxr::measurement::Request request;
+  nxr::selection::Request request;
   request.measures = {q.measure};
-  std::vector<nxr::measurement::Ingredients> all;
+  std::vector<nxr::selection::Ingredients> all;
   for (const Json& f : fines) all.push_back(ingredients_of(f));
-  nxr::measurement::Ingredients ing = all.size() == 1 ? all.front() : [&] { std::vector<const nxr::measurement::Ingredients*> ptrs; for (const auto& a : all) ptrs.push_back(&a); return nxr::measurement::across(ptrs, request); }();
+  nxr::selection::Ingredients ing = all.size() == 1 ? all.front() : [&] { std::vector<const nxr::selection::Ingredients*> ptrs; for (const auto& a : all) ptrs.push_back(&a); return nxr::selection::across(ptrs, request); }();
   const Json& grid = fines.front().at("grid");
   Json level_json = Json::object();
   if (q.to) {
@@ -667,14 +671,14 @@ static Json measurement_query_once(const fs::path& dataset, const std::string& s
     const int from_level = roll_grid_of(ts, *sel).value("level", 0);   // the level the selection is at (a time grid's own k), not the first of its dictionary
     const nxr::selection::Selection grid_selection = nxr::pipelines::made(nxr::io::selection::load(sub, sel->id).description);
     const nxr::selection::Elements groups = grid.value("kind", std::string()) == "product" && q.factor
-                                                ? nxr::measurement::coarser_groups(grid_selection, [&] { const Json fs = grid.value("factors", Json::array()); for (std::size_t i = 0; i < fs.size(); ++i) if (fs[i].value("name", std::string()) == *q.factor) return i; refuse("measurement query: the product has no factor '" + *q.factor + "'"); }(), from_level, to_level)
-                                                : nxr::measurement::coarser_groups(grid_selection, from_level, to_level);
-    ing = nxr::measurement::roll_up(ing, groups, request);
+                                                ? nxr::selection::coarser_groups(grid_selection, [&] { const Json fs = grid.value("factors", Json::array()); for (std::size_t i = 0; i < fs.size(); ++i) if (fs[i].value("name", std::string()) == *q.factor) return i; refuse("measurement query: the product has no factor '" + *q.factor + "'"); }(), from_level, to_level)
+                                                : nxr::selection::coarser_groups(grid_selection, from_level, to_level);
+    ing = nxr::selection::roll_up(ing, groups, request);
     level_json = Json{{"level", to_level}, {"snapped", snapped}};
   }
   std::vector<double> values;
   for (std::int64_t r = 0; r < ing.rows; ++r)
-    for (std::int64_t m = 0; m < ing.members; ++m) values.push_back(nxr::measurement::value(ing, r, m, q.measure));
+    for (std::int64_t m = 0; m < ing.members; ++m) values.push_back(nxr::selection::value(ing, r, m, q.measure));
   return Json{{"measure", q.measure}, {"selection", q.selection}, {"where", "compute"}, {"subjects", q.subjects.empty() ? Json::array({subject}) : Json(q.subjects)}, {"to", q.to ? Json(*q.to) : Json()},
               {"level", level_json}, {"rows", ing.rows}, {"members", ing.members}, {"values", Json{{"shape", Json::array({ing.rows, ing.members})}, {"data", values}}}, {"unit", fines.front().value("unit", Json())}};
 }
@@ -1251,6 +1255,13 @@ CommandResult read_class(const std::string& cls, const ReadNodeRequest& r) {
   const Stored st = read(r.dataset, r.subject, r.name, rq);
   CommandResult out;
   out.result = st.meta;
+  // THE ELEMENT ORDER: a stored array is in its manifold's stored order (no tag: stored, as every row written before the tag); any other is refused
+  for (const Json* p : {&out.result, out.result.contains("params") && out.result["params"].is_object() ? &out.result["params"] : nullptr}) {   // a selection keeps it in its params
+    if (!p || !p->contains("producer") || !(*p)["producer"].is_object()) continue;
+    const Json& prod = (*p)["producer"];
+    if (prod.contains("element_order") && prod["element_order"] != "stored")
+      throw task::Refused("'" + r.name + "' says its elements are in the order " + prod["element_order"].dump() + ": only the stored order is read");
+  }
   Json arrays = Json::array();
   for (const StoredArray& a : st.arrays) {
     arrays.push_back(Json{{"name", a.name}, {"dtype", a.dtype}, {"shape", a.shape}});
@@ -1279,6 +1290,113 @@ CommandResult read_class(const std::string& cls, const ReadNodeRequest& r) {
 CommandResult read_field(const ReadNodeRequest& request) { return read_class("field", request); }
 CommandResult read_statistic(const ReadNodeRequest& request) { return read_class("statistic", request); }
 CommandResult read_operator(const ReadNodeRequest& request) { return read_class("operator", request); }
+
+namespace {
+// a stored array's values as doubles (real) or complex doubles, from its dtype
+template <class T>
+std::vector<T> values_of(const StoredArray& a) {
+  const std::size_t n = a.bytes.size();
+  std::vector<T> out;
+  auto take = [&](auto tag) {
+    using S = decltype(tag);
+    out.resize(n / sizeof(S));
+    for (std::size_t i = 0; i < out.size(); ++i) {
+      S v;
+      std::memcpy(&v, a.bytes.data() + i * sizeof(S), sizeof(S));
+      if constexpr (std::is_same_v<T, std::complex<double>>) out[i] = std::complex<double>(v);
+      else if constexpr (std::is_same_v<S, std::complex<float>> || std::is_same_v<S, std::complex<double>>) out[i] = static_cast<T>(v.real());
+      else out[i] = static_cast<T>(v);
+    }
+  };
+  if (a.dtype == "float64") take(double{});
+  else if (a.dtype == "float32") take(float{});
+  else if (a.dtype == "int64") take(std::int64_t{});
+  else if (a.dtype == "int32") take(std::int32_t{});
+  else if (a.dtype == "complex128") take(std::complex<double>{});
+  else if (a.dtype == "complex64") take(std::complex<float>{});
+  else refuse("linear: the array '" + a.name + "' is " + a.dtype + " (float32, float64, complex64, complex128, int32 or int64)");
+  return out;
+}
+const StoredArray& array_of(const Stored& st, const std::string& name) {
+  for (const StoredArray& a : st.arrays)
+    if (a.name == name || (st.arrays.size() == 1 && name == "values")) return a;
+  refuse("linear: the operator has no array '" + name + "'");
+}
+}  // namespace
+
+nxr::operators::LinearOperator linear(const ReadNodeRequest& r) {
+  std::optional<task::Node> n;
+  std::string from_name, to_name;
+  {
+    task::Lease lease = task::open_reader(r.dataset, r.subject);
+    SubjectWriter sub = SubjectWriter::open(*lease, r.subject);
+    const task::Subject ts = task::Subject::of(sub);
+    n = ts.by_id_or_name(task::Cls::operator_, r.name);
+    if (!n) throw Error(code::no_such_row, "subject " + r.subject + " holds no operator named '" + r.name + "'");
+    auto name_of = [&](const std::optional<std::string>& id) {
+      const auto m = id ? ts.by_id(task::Cls::manifold, *id) : std::nullopt;
+      return m ? m->name : id.value_or("");
+    };
+    from_name = name_of(n->from_manifold_id);
+    to_name = name_of(n->to_manifold_id);
+  }
+  auto text = [&](const std::string& column, const std::string& otherwise) {
+    const Json v = n->fact(column);
+    return v.is_string() ? v.get<std::string>() : otherwise;
+  };
+  auto count = [&](const std::string& column) {
+    const Json v = n->fact(column);
+    if (!v.is_number_integer()) refuse("linear: operator '" + n->name + "' records no " + column);
+    return v.get<std::int64_t>();
+  };
+  auto end = [&](const std::string& which, const std::string& manifold, std::int64_t size) {
+    nxr::operators::Space s;
+    s.manifold = manifold;
+    s.cells = text(which + "_cell", "0");
+    s.value = text(which + "_value_type", "scalar").find("complex") != std::string::npos ? nxr::operators::ValueType::complex : nxr::operators::ValueType::real;
+    const Json within = n->fact(which + "_selection_id");
+    if (within.is_string()) s.within = within.get<std::string>();
+    s.size = size;
+    return s;
+  };
+  const std::int64_t rows = count("n_rows"), cols = count("n_cols");
+  const nxr::operators::Space from = end("from", from_name, cols), to = end("to", to_name, rows);
+  const std::string layout = text("layout", "dense");
+  if (layout == "analytic") {
+    const std::string method = n->method.value_or("");
+    if (method != "fft") refuse("linear: operator '" + n->name + "' is analytic by the method '" + method + "', which has no form yet (fft has)");
+    const nxr::operators::LinearOperator f = nxr::spectral::fourier(from, to_name);
+    if (f.codomain().size != rows) refuse("linear: operator '" + n->name + "' records " + std::to_string(rows) + " bins, its span gives " + std::to_string(f.codomain().size));
+    return f;
+  }
+  ReadRequest rq;
+  rq.cls = "operator";
+  const Stored st = read(r.dataset, r.subject, n->name, rq);
+  if (layout == "dense") {
+    const StoredArray& a = array_of(st, "values");
+    if (a.dtype.rfind("complex", 0) == 0) {
+      const std::vector<std::complex<double>> v = values_of<std::complex<double>>(a);
+      return nxr::operators::dense(Eigen::MatrixXcd(Eigen::Map<const Eigen::Matrix<std::complex<double>, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>>(v.data(), rows, cols)), from, to);
+    }
+    const std::vector<double> v = values_of<double>(a);
+    return nxr::operators::dense(Eigen::MatrixXd(Eigen::Map<const Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>>(v.data(), rows, cols)), from, to);
+  }
+  if (layout != "csr" && layout != "csc") refuse("linear: operator '" + n->name + "' has the layout '" + layout + "' (dense, csr, csc or analytic)");
+  const std::vector<double> data = values_of<double>(array_of(st, "data"));
+  const std::vector<std::int64_t> indices = values_of<std::int64_t>(array_of(st, "indices")), indptr = values_of<std::int64_t>(array_of(st, "indptr"));
+  const bool csr = layout == "csr";
+  std::vector<Eigen::Triplet<double>> t;
+  t.reserve(data.size());
+  for (std::size_t major = 0; major + 1 < indptr.size(); ++major)
+    for (std::int64_t k = indptr[major]; k < indptr[major + 1]; ++k) {
+      const auto i = static_cast<int>(csr ? static_cast<std::int64_t>(major) : indices[static_cast<std::size_t>(k)]);
+      const auto j = static_cast<int>(csr ? indices[static_cast<std::size_t>(k)] : static_cast<std::int64_t>(major));
+      t.emplace_back(i, j, data[static_cast<std::size_t>(k)]);
+    }
+  nxr::operators::Sparse m(rows, cols);
+  m.setFromTriplets(t.begin(), t.end());
+  return nxr::operators::sparse(std::move(m), from, to);
+}
 CommandResult read_selection(const ReadNodeRequest& request) { return read_class("selection", request); }
 CommandResult read_manifold(const ReadNodeRequest& request) { return read_class("manifold", request); }
 
@@ -1383,9 +1501,9 @@ task::NodeTyper node_typer() {
   return [](const std::string& cls, const nxr::io::finder::Value& v) -> Json {
     nxr::io::finder::Value x = v;
     if (cls == "field" && x.time && x.rate > 0) x.chunked = true;   // a time-resolved field is read as a stream, as the runner's input over the chunk loop is
-    const nxr::graph::PortType t = nxr::pipelines::graph::port_of(x);
-    if (cls == "manifold" && !t.domain.factors.empty()) return nxr::graph::to_json(t.domain.factors.front());   // a manifold's type is its term
-    return nxr::graph::to_json(t);
+    const nxr::expression::PortType t = nxr::pipelines::expression::port_of(x);
+    if (cls == "manifold" && !t.domain.factors.empty()) return nxr::expression::to_json(t.domain.factors.front());   // a manifold's type is its term
+    return nxr::expression::to_json(t);
   };
 }
 }  // namespace

@@ -2,28 +2,28 @@
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/transport.h"
 #include "nxr/geometry/parametrization.h"
-#include "nxr/signal/surface_calculus.h"
+#include "nxr/spectral/surface/surface_calculus.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/mesh.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/operators/trivial_connection.h"
-#include "nxr/operators/factorization.h"
-#include "nxr/operators/dec.h"
-#include "nxr/operators/dirac.h"
-#include "nxr/operators/laplacians.h"
-#include "nxr/operators/eigen.h"
-#include "nxr/signal/hodge_decomposition.h"
-#include "nxr/operators/assembled.h"
-#include "nxr/synthesis/fields.h"
+#include "nxr/geometry/trivial_connection.h"
+#include "nxr/geometry/factorization.h"
+#include "nxr/geometry/dec.h"
+#include "nxr/geometry/dirac.h"
+#include "nxr/geometry/laplacians.h"
+#include "nxr/geometry/eigen.h"
+#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/geometry/assembled.h"
+#include "nxr/geometry/fields.h"
 #include <Eigen/Eigenvalues>
 #include <iostream>
 #include <vector>
 #include <complex>
 #include "surface_of.h"
 
-namespace ops = nxr::operators;
-namespace cl  = nxr::operators::laplacian::connection;
+namespace ops = nxr::geometry;
+namespace cl  = nxr::geometry::laplacian::connection;
 
 static int g_failures = 0;
 #define EXPECT(cond, msg) do { if (!(cond)) { std::cerr << "  [FAIL] " << msg << "\n"; ++g_failures; } \
@@ -58,8 +58,8 @@ static void testRhombus() {
     EXPECT(!mRaw.triangulation.intrinsic(), "raw not normalized");
     EXPECT( mN.triangulation.intrinsic(),  "normalized flag set");
 
-    auto Lraw = nxr::operators::assembleManifoldOperators(mRaw).cotanLaplacian;
-    auto Ln   = nxr::operators::assembleManifoldOperators(mN).cotanLaplacian;
+    auto Lraw = nxr::geometry::assembleManifoldOperators(mRaw).cotanLaplacian;
+    auto Ln   = nxr::geometry::assembleManifoldOperators(mN).cotanLaplacian;
     EXPECT(Lraw.rows()==4 && Ln.rows()==4, "both cotan are 4x4 (same vertices)");
 
     // raw has a negative cotan weight (positive off-diagonal); normalized does not.
@@ -81,8 +81,8 @@ static void testIcosphereNoOp() {
         6,2,10, 8,6,7, 9,8,1};
     const auto mRaw = surfaceOf(V.data(), 12, F.data(), 20, false);
     const auto mN = surfaceOf(V.data(), 12, F.data(), 20, true);
-    auto Lraw = nxr::operators::assembleManifoldOperators(mRaw).cotanLaplacian;
-    auto Ln   = nxr::operators::assembleManifoldOperators(mN).cotanLaplacian;
+    auto Lraw = nxr::geometry::assembleManifoldOperators(mRaw).cotanLaplacian;
+    auto Ln   = nxr::geometry::assembleManifoldOperators(mN).cotanLaplacian;
     double diff = (Eigen::MatrixXd(Lraw) - Eigen::MatrixXd(Ln)).cwiseAbs().maxCoeff();
     EXPECT(diff < 1e-9, "icosphere already Delaunay: normalized cotan == raw cotan");
 }

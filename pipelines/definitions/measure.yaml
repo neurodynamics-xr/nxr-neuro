@@ -5,7 +5,7 @@
 # THE FIELD. Exactly one of `field` / `chain`: a stored field by name, or a field chain (`band_analytic`, `cortical_band`, `member_activation`, `band_outer`) composed into the run (nothing stored, its name and resolved
 # parameters in the cache key).
 # A STORED STATISTIC instead (`statistic`, schema 54): its first axis (the channels of a PSD) reduced over the members of `over`, the measurement OF the statistic (rows = its other axes, the frequencies); `channels`
-# names a stored cross-spectrum whose channel pick makes the members. Preset `psd_channel_mean`; nothing is streamed. THE SELECTION. Exactly one of `over` / `make`: a stored selection by name, or a maker (`select.dyadic_surface`, `select.time_grid`, `select.bands`, `select.product`, `select.events.*`)
+# names a stored cross-spectrum whose channel pick makes the members. Preset `psd_channel_mean`; nothing is streamed. THE SELECTION. Exactly one of `over` / `make`: a stored selection by name, or a maker (`grid.dyadic_surface`, `grid.time_grid`, `grid.bands`, `grid.product`, `selection.events.*`)
 # composed in; a maker composed in stores its selection get-or-create. Both given, or neither, is refused with the reason.
 #
 # THE FORM of the field each measure reads (magnitude, power, phase_current, outer, none) is the pointwise node `field.form`, inserted from the measures registry (`io/schema/measures.json`: the form, the ingredient, the
@@ -64,12 +64,12 @@ presets:
     chain: cortical_band
     chain_parameters: {recording: $recording, band: $band, spatial_scale: $spatial_scale}
     make:
-      node: select.product
+      node: grid.product
       name: "{field_recording} cells {band} {spatial_scale}"
       with: {couple: [{factor: 0, scale: $spatial_scale}]}
       factors:
         - {input: tiles}
-        - {node: select.time_grid, in: {line: line}, with: {rule: band, band: $band}, name: "{field_recording} time grid band {band}"}
+        - {node: grid.time_grid, in: {line: line}, with: {rule: band, band: $band}, name: "{field_recording} time grid band {band}"}
     form: magnitude
     measures: [amplitude, envelope_max]
     weight: barycentric
@@ -77,12 +77,12 @@ presets:
     chain: cortical_band
     chain_parameters: {recording: $recording, band: $band, spatial_scale: $spatial_scale}
     make:
-      node: select.product
+      node: grid.product
       name: "{field_recording} cells {band} {spatial_scale}"
       with: {couple: [{factor: 0, scale: $spatial_scale}]}
       factors:
         - {input: tiles}
-        - {node: select.time_grid, in: {line: line}, with: {rule: band, band: $band}, name: "{field_recording} time grid band {band}"}
+        - {node: grid.time_grid, in: {line: line}, with: {rule: band, band: $band}, name: "{field_recording} time grid band {band}"}
     form: power
     measures: [power]
     weight: barycentric
@@ -90,12 +90,12 @@ presets:
     chain: cortical_band
     chain_parameters: {recording: $recording, band: $band, spatial_scale: $spatial_scale}
     make:
-      node: select.product
+      node: grid.product
       name: "{field_recording} cells {band} {spatial_scale}"
       with: {couple: [{factor: 0, scale: $spatial_scale}]}
       factors:
         - {input: tiles}
-        - {node: select.time_grid, in: {line: line}, with: {rule: band, band: $band}, name: "{field_recording} time grid band {band}"}
+        - {node: grid.time_grid, in: {line: line}, with: {rule: band, band: $band}, name: "{field_recording} time grid band {band}"}
     form: phase_current
     measures: [phase_current]
     weight: barycentric
@@ -104,13 +104,13 @@ presets:
     chain: cortical_band
     chain_parameters: {recording: $recording, band: $band, spatial_scale: $spatial_scale}
     make:
-      node: select.product
+      node: grid.product
       layout: joint
       name: "{field_recording} atlas {band} {spatial_scale}"
       with: {couple: [{factor: 0, scale: $spatial_scale}]}
       factors:
         - {input: tiles}
-        - {node: select.time_grid, in: {line: line}, with: {rule: frames, band: $band}, name: "{field_recording} time grid frames {band}"}
+        - {node: grid.time_grid, in: {line: line}, with: {rule: frames, band: $band}, name: "{field_recording} time grid frames {band}"}
     form: power
     measures: [count, power]
     weight: barycentric
@@ -118,11 +118,11 @@ presets:
     chain: band_analytic
     chain_parameters: {recording: $recording, band: $band}
     make:
-      node: select.product
+      node: grid.product
       name: "{field_recording} sensor tiles {band}"
       factors:
-        - {node: select.time_grid, in: {line: line}, with: {rule: band, band: $band}, name: "{field_recording} time grid band {band}"}
-        - {node: select.elements, in: {space: space}, with: {as: members}, name: "{field_recording} channels"}
+        - {node: grid.time_grid, in: {line: line}, with: {rule: band, band: $band}, name: "{field_recording} time grid band {band}"}
+        - {node: selection.elements, in: {space: space}, with: {as: members}, name: "{field_recording} channels"}
     form: magnitude
     measures: [amplitude, envelope_max]
     weight: none
@@ -130,17 +130,17 @@ presets:
   analytic_cross_spectrum_tiles:
     chain: band_outer
     chain_parameters: {recording: $recording, band: $band, channels: $channels}
-    make: {node: select.time_grid, in: {line: line}, with: {rule: band, band: $band}, store: {type: tiling, on: line.manifold.0, name: "{field_recording} time grid band {band}"}}
+    make: {node: grid.time_grid, in: {line: line}, with: {rule: band, band: $band}, store: {type: tiling, on: line.manifold.0, name: "{field_recording} time grid band {band}"}}
     measures: [sum]
     weight: none
   # the mean of each channel over the whole run: a product of the run's span (ONE member) and the channels (each its own member), both Selections made by makers in the run and stored (--field is the recording)
   channel_span_mean:
     make:
-      node: select.product
+      node: grid.product
       name: "{field} run span x channels"
       factors:
-        - {node: select.run_span, in: {line: line}, name: "{field} run span"}
-        - {node: select.elements, in: {space: space}, with: {as: members}, name: "{field} channels"}
+        - {node: selection.run_span, in: {line: line}, name: "{field} run span"}
+        - {node: selection.elements, in: {space: space}, with: {as: members}, name: "{field} channels"}
     measures: [mean]
     weight: none
     name: "{field}_channel_mean"
@@ -149,11 +149,11 @@ presets:
     chain: band_analytic
     chain_parameters: {recording: $recording, band: $band, channels: $channels}
     make:
-      node: select.product
+      node: grid.product
       name: "{field_recording} envelope tiles {duration}"
       factors:
-        - {node: select.time_grid, in: {line: line}, with: {rule: tiles, duration: $duration}, name: "{field_recording} time grid tiles {duration}"}
-        - {node: select.elements, in: {space: space}, with: {as: one_member}, name: "{field_recording} channels one member"}
+        - {node: grid.time_grid, in: {line: line}, with: {rule: tiles, duration: $duration}, name: "{field_recording} time grid tiles {duration}"}
+        - {node: selection.elements, in: {space: space}, with: {as: one_member}, name: "{field_recording} channels one member"}
     form: power
     measures: [power]
     weight: none
@@ -161,11 +161,11 @@ presets:
   flow_max_amplitude:
     chain: member_activation
     make:
-      node: select.product
+      node: grid.product
       name: "{field_recording} run span x cortex"
       factors:
-        - {node: select.run_span, in: {line: line}, name: "{field_recording} run span"}
-        - {node: select.elements, in: {space: space}, with: {as: members}, name: "{field_recording} cortex"}
+        - {node: selection.run_span, in: {line: line}, name: "{field_recording} run span"}
+        - {node: selection.elements, in: {space: space}, with: {as: members}, name: "{field_recording} cortex"}
     form: magnitude
     measures: [envelope_max]
     weight: none
@@ -174,7 +174,7 @@ presets:
   # are the members (`channels` null: every channel of the PSD). What the lag-free surrogates shape their noise by (read by name, never computed inside the node).
   psd_channel_mean:
     make:
-      node: select.elements
+      node: selection.elements
       in: {space: statistic_space, channels_of: pick}
       with: {as: one_member}
       store: {type: set, on: statistic_space.manifold.0, name: "{statistic} channels {channels} one member"}
@@ -186,13 +186,13 @@ steps:
     when: "!$statistic"
     over: field
     do:
-      - {node: signal.field_form, in: {x: field}, with: {form: $form}, out: shaped, when: $form}
-      - {node: measurement.reduce, in: {x: shaped, over: over, exclude: bad, weights: weights}, with: {measures: $measures, weight: $weight, bad_segments: $bad_segments}, out: [values, ingredients], when: $form}
-      - {node: measurement.reduce, in: {x: field, over: over, exclude: bad, weights: weights}, with: {measures: $measures, weight: $weight, bad_segments: $bad_segments}, out: [values, ingredients], when: "!$form"}
+      - {node: spectral.field_form, in: {x: field}, with: {form: $form}, out: shaped, when: $form}
+      - {node: selection.reduce, in: {x: shaped, over: over, exclude: bad, weights: weights}, with: {measures: $measures, weight: $weight, bad_segments: $bad_segments}, out: [values, ingredients], when: $form}
+      - {node: selection.reduce, in: {x: field, over: over, exclude: bad, weights: weights}, with: {measures: $measures, weight: $weight, bad_segments: $bad_segments}, out: [values, ingredients], when: "!$form"}
   after:
-    - {node: measurement.reduce_statistic, in: {x: statistic, over: over}, with: {measures: $measures}, out: statistic_values, when: $statistic}
-    - {node: measurement.roll_up, in: {x: ingredients}, with: {to: $rolled_to}, out: [rolled, rolled_ingredients], when: $rolled_to}
-    - {node: measurement.summarize, in: {x: values}, with: {summaries: $summaries, combine: $combine}, out: statistics, when: $summaries}
+    - {node: statistics.reduce_statistic, in: {x: statistic, over: over}, with: {measures: $measures}, out: statistic_values, when: $statistic}
+    - {node: selection.roll_up, in: {x: ingredients}, with: {to: $rolled_to}, out: [rolled, rolled_ingredients], when: $rolled_to}
+    - {node: statistics.summarize, in: {x: values}, with: {summaries: $summaries, combine: $combine}, out: statistics, when: $summaries}
 
 outputs:
   values:     {kind: measurement, over: over, of: field, name: $name, when: "!$statistic"}

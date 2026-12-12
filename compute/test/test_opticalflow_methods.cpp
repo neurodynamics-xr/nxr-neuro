@@ -1,7 +1,7 @@
 // nxr::signal methods (opticalflow_methods.h), on synthetic icospheres:
 //  * pcg is the default method and equals direct to its tolerance (both preconditioners); iterations per frame; warm start helps
 //  * perscale separates two rotating patterns of different scale (opposite senses of rotation land in different members)
-//  * FlowEngine(direct) == opticalflowScalar bit for bit
+//  * OpticalFlowEngine(direct) == opticalflowScalar bit for bit
 // Set NXR_BENCH=1 for the per-frame timings on larger spheres.
 #include <chrono>
 #include <cmath>
@@ -10,14 +10,14 @@
 #include <random>
 
 #include "mesh_helpers.h"
-#include "nxr/signal/opticalflow_methods.h"
+#include "nxr/optimisation/opticalflow_methods.h"
 
-using namespace nxr::signal;
+using namespace nxr::spectral; using namespace nxr::optimisation;
 using Eigen::MatrixXd;
 using Eigen::VectorXd;
 
 struct Sphere {
-    RowMat3 P; nxr::operators::FaceMat F; RowMat3 N;
+    RowMat3 P; nxr::spectral::FaceMat F; RowMat3 N;
     VectorXd mass;
 };
 
@@ -26,7 +26,7 @@ static Sphere makeSphere(int level) {
     icosphere(level, V, Ff);
     Sphere s;
     s.P = Eigen::Map<RowMat3>(V.data(), V.size() / 3, 3);
-    s.F = Eigen::Map<nxr::operators::FaceMat>(Ff.data(), Ff.size() / 3, 3);
+    s.F = Eigen::Map<nxr::spectral::FaceMat>(Ff.data(), Ff.size() / 3, 3);
     s.N = rheomeVertexNormals(s.P, s.F);
     Eigen::SparseMatrix<double> L;
     embeddedLaplacian(s.P, s.F, L, s.mass);
@@ -58,7 +58,7 @@ static double rotationSense(const RowMat3& P, const VectorXd& v) {
     return num / std::max(den, 1e-300);
 }
 
-static std::vector<VectorXd> run(FlowEngine& e, const MatrixXd& A, std::vector<FlowStep>* steps = nullptr) {
+static std::vector<VectorXd> run(OpticalFlowEngine& e, const MatrixXd& A, std::vector<FlowStep>* steps = nullptr) {
     for (Eigen::Index t = 0; t < A.cols(); ++t) e.observe(A.col(t));
     std::vector<VectorXd> v;
     for (Eigen::Index t = 0; t + 1 < A.cols(); ++t) {
@@ -81,23 +81,23 @@ int main() {
         const Sphere s = makeSphere(3);
         const MatrixXd A = rotating(s.P, two, 0.3, 0.06, 5);
         const MatrixXd ref = opticalflowScalar(A, s.P, s.F, s.N, 0.05);
-        FlowEngine e(directOptions(), s.P, s.F, s.N, 0.05);
+        OpticalFlowEngine e(directOptions(), s.P, s.F, s.N, 0.05);
         const auto v = run(e, A);
         double d = 0;
         for (std::size_t t = 0; t < v.size(); ++t) d = std::max(d, (v[t] - ref.col(static_cast<Eigen::Index>(t))).cwiseAbs().maxCoeff());
-        EXPECT(d == 0.0, "FlowEngine(direct) equals opticalflowScalar exactly");
+        EXPECT(d == 0.0, "OpticalFlowEngine(direct) equals opticalflowScalar exactly");
     }
     // ---- pcg vs direct
     {
         const Sphere s = makeSphere(3);
         const int T = 8;
         const MatrixXd A = rotating(s.P, two, 0.3, 0.06, T);
-        FlowEngine d(directOptions(), s.P, s.F, s.N, 0.05);
+        OpticalFlowEngine d(directOptions(), s.P, s.F, s.N, 0.05);
         const auto vd = run(d, A);
         for (int pc = 0; pc < 2; ++pc) {
             FlowMethodOptions o; o.method = FlowMethod::Pcg;
             o.preconditioner = pc == 0 ? nxr::optimisation::PcgOptions::Preconditioner::Ldlt : nxr::optimisation::PcgOptions::Preconditioner::IncompleteCholesky;
-            FlowEngine e(o, s.P, s.F, s.N, 0.05);
+            OpticalFlowEngine e(o, s.P, s.F, s.N, 0.05);
             std::vector<FlowStep> st;
             const auto v = run(e, A, &st);
             double worst = 0;
@@ -121,7 +121,7 @@ int main() {
         const MatrixXd coarse = rotating(s.P, mid, 0.012, th, T, 0.0), fineA = rotating(s.P, fine, 0.0015, -th, T, 0.0);
         const MatrixXd A = coarse + fineA;
         FlowMethodOptions o; o.method = FlowMethod::Perscale; o.scaleFamily = "logitersine"; o.scaleVoices = 2;
-        FlowEngine e(o, s.P, s.F, s.N, 0.05);
+        OpticalFlowEngine e(o, s.P, s.F, s.N, 0.05);
         for (int t = 0; t < T; ++t) e.observe(A.col(t));
         const FlowStep st = e.step(A.col(1), A.col(2));
         const auto cw = e.seriesCentres();
@@ -152,7 +152,7 @@ int main() {
             o.preconditioner = nxr::optimisation::PcgOptions::Preconditioner::Ldlt;
             o.method = FlowMethod::Perscale; o.scaleFamily = "logitersine"; o.scaleVoices = 2; ms.push_back({"perscale", o});
             for (auto& [name, mo] : ms) {
-                FlowEngine e(mo, s.P, s.F, s.N, 0.05);
+                OpticalFlowEngine e(mo, s.P, s.F, s.N, 0.05);
                 std::vector<FlowStep> st;
                 const auto t0 = std::chrono::steady_clock::now();
                 run(e, A, &st);

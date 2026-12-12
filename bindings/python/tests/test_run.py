@@ -1,7 +1,7 @@
 """The pipeline level: `nn.run`, `nn.list` and `nn.read` on a synthetic dataset made in the test (the library's `synthetic_dataset`: a recording of known signals, one bad span).
 
 `run("psd", ...)` stores what `nxr-neuro run psd` stores (the C++ test `test_face` runs both on one dataset and compares them); here the stored PSD is checked against the pure
-function `nn.compute.signal.psd` on the stored samples, with the stored recording's bad span left out as the pipeline leaves it out."""
+function `nn.compute.spectral.psd` on the stored samples, with the stored recording's bad span left out as the pipeline leaves it out."""
 
 import numpy as np
 import pytest
@@ -43,12 +43,12 @@ def test_psd_is_the_pure_functions_result(dataset):
     assert got.arrays["values"].shape == (CHANNELS, 101) and got.arrays["values"].dtype == np.float32       # the stored precision (the recording's)
     x = _read(dataset, "field", "rest", all=True).arrays["values"]
     assert x.shape == (CHANNELS, int(SECONDS * SFREQ)) and x.dtype == np.float32
-    want = nn.compute.signal.psd(x, SFREQ, segment_samples=200, good=_good(x.shape[1]))     # scipy's set: hann (periodic), constant detrend, 50 % overlap, density
+    want = nn.compute.spectral.psd(x, SFREQ, segment_samples=200, good=_good(x.shape[1]))     # scipy's set: hann (periodic), constant detrend, 50 % overlap, density
     assert 0 < want.segments_skipped < want.segments + want.segments_skipped
     np.testing.assert_allclose(got.arrays["values"], want.psd, rtol=1e-6)
     # without the bad span left out: the plain PSD
     nn.run("psd", dataset, "S1", recording="rest", preset="scipy", segment_seconds=2.0, all=True, name="plain", bad_segments="ignore")
-    np.testing.assert_allclose(_read(dataset, "statistic", "plain").arrays["values"], nn.compute.signal.psd(x, SFREQ, segment_samples=200).psd, rtol=1e-6)
+    np.testing.assert_allclose(_read(dataset, "statistic", "plain").arrays["values"], nn.compute.spectral.psd(x, SFREQ, segment_samples=200).psd, rtol=1e-6)
 
 
 def test_lists(dataset, tmp_path):

@@ -23,18 +23,18 @@ steps:
   chunks:
     over: recording
     do:
-      - node: signal.band_filter
+      - node: spectral.band_filter
         in:   {x: recording}
         with: {band: $band, shape: $shape}
         out:  x_band
-      - node: meeg.apply_kernel
+      - node: operators.apply_kernel
         in:   {x: x_band, kernel: kernel}
         out:  sources
-      - node: signal.field_form
+      - node: spectral.field_form
         in:   {x: sources}
         with: {form: power}
         out:  source_power
-      - node: measurement.estimate
+      - node: statistics.estimate
         in:   {x: source_power, exclude: bad}
         with: {method: sample, bad_segments: $bad_segments}
         out:  band_power

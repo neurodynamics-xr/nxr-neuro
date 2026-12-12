@@ -9,25 +9,25 @@
 #include <random>
 
 #include "check.h"
-#include "nxr/signal/spectral.h"
+#include "nxr/spectral/line/spectral.h"
 #include "run_definition.h"
 #include "nxr/io/task/task.h"
 #include "golden_io.h"
 #include "chunked_feed.h"
 #include "nxr/bst/entities.h"
-#include "nxr/meeg/sources.h"
+#include "nxr/instrument/sources.h"
 #include "nxr/pipelines/meeg.h"
 #include "nxr/pipelines/measure.h"
 #include "nxr/io/measures.h"
-#include "nxr/signal/spectral.h"
+#include "nxr/spectral/line/spectral.h"
 
 using namespace nxr::io;
 using namespace nxr::pipelines;
 namespace fs = std::filesystem;
 using Eigen::MatrixXd;
 
-static std::vector<nxr::signal::spectral::BinGroup> groups_of(const std::vector<nxr::meeg::Band>& bands, double df, std::size_t bins, bool total) {
-  std::vector<nxr::signal::spectral::BinGroup> g;
+static std::vector<nxr::spectral::welch::BinGroup> groups_of(const std::vector<nxr::instrument::Band>& bands, double df, std::size_t bins, bool total) {
+  std::vector<nxr::spectral::welch::BinGroup> g;
   for (const auto& b : bands) g.push_back({static_cast<std::size_t>(std::ceil(b.lo / df - 1e-9)), static_cast<std::size_t>(std::min<double>(std::floor(b.hi / df + 1e-9), bins - 1)), true});
   if (total) g.push_back({0, bins - 1, false});
   return g;
@@ -46,21 +46,21 @@ int main() {
     CHECK(g.good());
     const double fs = g.mat("fs")(0, 0);
     const MatrixXd x = g.mat("x"), K = g.mat("K"), freqs = g.mat("freqs"), bst = g.mat("bands_bst"), rule = g.mat("bands_rule"), relb = g.mat("relative_bst");
-    auto wo = nxr::signal::spectral::brainstormPsdOptions(fs, 4.0);
+    auto wo = nxr::spectral::welch::brainstormPsdOptions(fs, 4.0);
     const std::size_t bins = wo.segmentSamples / 2 + 1;
     CHECK_EQ(static_cast<std::size_t>(freqs.cols()), bins);
-    nxr::signal::spectral::CrossWelch cw(static_cast<int>(x.rows()), wo, groups_of(bands, fs / wo.segmentSamples, bins, true));
+    nxr::spectral::welch::CrossWelch cw(static_cast<int>(x.rows()), wo, groups_of(bands, fs / wo.segmentSamples, bins, true));
     cw.add(x);
     const auto r = cw.result();
     std::vector<MatrixXd> S(r.S.begin(), r.S.begin() + 6);
-    const MatrixXd P = nxr::signal::spectral::psd(K, S, 3);
+    const MatrixXd P = nxr::spectral::welch::psd(K, S, 3);
     const MatrixXd Pb = sum3(bst);
     std::printf("  parity with Brainstorm bands (3 orientations summed): %.2e   (Brainstorm's band function vs its documented rule: %.1e)\n", rel(P, Pb), rel(bst, rule));
     CHECK(rel(P, Pb) < 1e-6);
     // relative power on a fixed-orientation kernel (each row a source, as Brainstorm normalises each row of the file): band mean / the sum of all bins
     const MatrixXd Kf = K.topRows(50);
-    const MatrixXd Pf = nxr::signal::spectral::psd(Kf, S, 1);
-    const MatrixXd Rf = nxr::pipelines::relativeToTotal(Pf, nxr::signal::spectral::psd(Kf, {r.S.back()}, 1).col(0));
+    const MatrixXd Pf = nxr::spectral::welch::psd(Kf, S, 1);
+    const MatrixXd Rf = nxr::pipelines::relativeToTotal(Pf, nxr::spectral::welch::psd(Kf, {r.S.back()}, 1).col(0));
     std::printf("  parity with Brainstorm relative power (fixed kernel): %.2e\n", rel(Rf, relb.topRows(50)));
     CHECK(rel(Rf, relb.topRows(50)) < 1e-6);
   }
@@ -75,19 +75,19 @@ int main() {
       for (auto& v : K.reshaped()) v = nd(rng);
       std::vector<std::uint8_t> good(T, 1);
       for (int i = static_cast<int>(5 * fs); i < static_cast<int>(6 * fs); ++i) good[i] = 0;
-      auto wo = nxr::signal::spectral::brainstormPsdOptions(fs, 4.0);
+      auto wo = nxr::spectral::welch::brainstormPsdOptions(fs, 4.0);
       const std::size_t bins = wo.segmentSamples / 2 + 1;
       const double df = fs / wo.segmentSamples;
       const auto gr = groups_of(bands, df, bins, true);
-      nxr::signal::spectral::CrossWelch cw(M, wo, gr);
+      nxr::spectral::welch::CrossWelch cw(M, wo, gr);
       nxrtest::feed_chunks(cw, x, &good, 333, static_cast<std::int64_t>(wo.segmentSamples) - 1);
       const auto r = cw.result();
-      const auto direct = nxr::signal::spectral::psd(Eigen::MatrixXd(K * x), wo, &good);
+      const auto direct = nxr::spectral::welch::psd(Eigen::MatrixXd(K * x), wo, &good);
       CHECK_EQ(r.segments, direct.segments);
       MatrixXd want(3 * N, gr.size());
       for (std::size_t b = 0; b < gr.size(); ++b)
         { if (gr[b].mean) want.col(b) = direct.psd.middleCols(gr[b].first, gr[b].last - gr[b].first + 1).rowwise().mean(); else want.col(b) = direct.psd.rowwise().sum(); }
-      const MatrixXd got = nxr::signal::spectral::psd(K, r.S, 1);
+      const MatrixXd got = nxr::spectral::welch::psd(K, r.S, 1);
       std::printf("  cross-spectrum vs Welch on K x, %g Hz, %lld segments (%lld skipped): %.2e\n", fs, static_cast<long long>(r.segments), static_cast<long long>(r.segmentsSkipped), rel(got, want));
       CHECK(rel(got, want) < 1e-10);
     }
@@ -164,7 +164,7 @@ int main() {
     SubjectWriter sub = SubjectWriter::open(ds, "S1");
     // the definition `sourcepsd` through the runner (what `nxr-neuro run sourcepsd` does): every chunk (stored 700 wide), against the whole-record reference; Brainstorm's exact 4 s segments
     const Json bands = Json::array({Json{{"name", "alpha"}, {"lo", 8}, {"hi", 12}}, Json{{"name", "beta"}, {"lo", 15}, {"hi", 29}}});
-    const std::vector<nxr::meeg::Band> bl = {{"alpha", 8, 12}, {"beta", 15, 29}};
+    const std::vector<nxr::instrument::Band> bl = {{"alpha", 8, 12}, {"beta", 15, 29}};
     const Json set = Json{{"recording", "rest"}, {"kernel", "kern"}, {"bands", bands}, {"segment_seconds", 4.0}};
     auto run = [&](const Json& st, bool replace) { return nxrtest::run_definition(ds, sub, "sourcepsd", st, replace); };
     auto stat_maps = [&](const std::string& name) {   // the statistic's values [N x bands]
@@ -177,8 +177,8 @@ int main() {
     const auto ra = run(bset, false);
     CHECK(!ra.empty() && !ra[0].value("hit", false));
     const MatrixXd amaps = stat_maps("rest_kern_psd");
-    auto wo = nxr::signal::spectral::brainstormPsdOptions(sfreq, 4.0);
-    const auto direct = nxr::signal::spectral::psd(Eigen::MatrixXd(K * X), wo);
+    auto wo = nxr::spectral::welch::brainstormPsdOptions(sfreq, 4.0);
+    const auto direct = nxr::spectral::welch::psd(Eigen::MatrixXd(K * X), wo);
     const double df = sfreq / wo.segmentSamples;
     const auto gr = groups_of(bl, df, wo.segmentSamples / 2 + 1, false);
     MatrixXd want(N, 2);

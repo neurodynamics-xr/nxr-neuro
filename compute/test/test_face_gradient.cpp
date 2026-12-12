@@ -1,20 +1,20 @@
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/transport.h"
-#include "nxr/signal/surface_calculus.h"
+#include "nxr/spectral/surface/surface_calculus.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/mesh.h"
 #include "nxr/geometry/curvature.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/operators/trivial_connection.h"
-#include "nxr/operators/factorization.h"
-#include "nxr/operators/dec.h"
-#include "nxr/operators/dirac.h"
-#include "nxr/operators/laplacians.h"
-#include "nxr/operators/eigen.h"
-#include "nxr/signal/hodge_decomposition.h"
-#include "nxr/operators/assembled.h"
-#include "nxr/synthesis/fields.h"
+#include "nxr/geometry/trivial_connection.h"
+#include "nxr/geometry/factorization.h"
+#include "nxr/geometry/dec.h"
+#include "nxr/geometry/dirac.h"
+#include "nxr/geometry/laplacians.h"
+#include "nxr/geometry/eigen.h"
+#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/geometry/assembled.h"
+#include "nxr/geometry/fields.h"
 #include "nxr/geometry/parametrization.h"
 #include "geometrycentral/surface/manifold_surface_mesh.h"
 #include "geometrycentral/surface/vertex_position_geometry.h"
@@ -68,7 +68,7 @@ static void testGradFace() {
     const auto m = surfaceOf(V.data(), 12, F.data(), 20);
     const int Fn = m.nF();   // 20
 
-    Eigen::SparseMatrix<double> G = nxr::operators::facegrad::gradient(m);
+    Eigen::SparseMatrix<double> G = nxr::geometry::facegrad::gradient(m);
     EXPECT(G.rows() == 3*Fn && G.cols() == Fn, "gradFace is [3F x F] = [60, 20]");
 
     Eigen::VectorXd ones = Eigen::VectorXd::Ones(Fn);
@@ -94,8 +94,8 @@ static void testLapFace() {
     const auto m = surfaceOf(V.data(), 12, F.data(), 20);
     const int Fn = m.nF();
 
-    Eigen::SparseMatrix<double> G = nxr::operators::facegrad::gradient(m);
-    Eigen::SparseMatrix<double> K = nxr::operators::facegrad::laplacian(m);
+    Eigen::SparseMatrix<double> G = nxr::geometry::facegrad::gradient(m);
+    Eigen::SparseMatrix<double> K = nxr::geometry::facegrad::laplacian(m);
     EXPECT(K.rows()==Fn && K.cols()==Fn, "lapFace is [F x F] = [20, 20]");
     EXPECT((K - Eigen::SparseMatrix<double>(K.transpose())).norm() < 1e-10, "lapFace symmetric");
 
@@ -127,10 +127,10 @@ static void testFacetAccessors() {
     std::cout << "\n=== facet accessors gradFace()/lapFace() (cached) ===\n";
     std::vector<double> V; std::vector<int32_t> F; icosphere(V, F);
     const auto m = surfaceOf(V.data(), 12, F.data(), 20);
-    const Eigen::SparseMatrix<double>& G1 = nxr::operators::facegrad::gradient(m);
-    const Eigen::SparseMatrix<double>& G2 = nxr::operators::facegrad::gradient(m);
+    const Eigen::SparseMatrix<double>& G1 = nxr::geometry::facegrad::gradient(m);
+    const Eigen::SparseMatrix<double>& G2 = nxr::geometry::facegrad::gradient(m);
     EXPECT((G1 - G2).norm() == 0.0, "gradFace() assembled twice is the same matrix");
-    EXPECT(nxr::operators::facegrad::laplacian(m).rows() == m.nF(), "lapFace() cached, [F x F]");
+    EXPECT(nxr::geometry::facegrad::laplacian(m).rows() == m.nF(), "lapFace() cached, [F x F]");
 }
 
 int main() {

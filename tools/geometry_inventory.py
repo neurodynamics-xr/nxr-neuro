@@ -111,7 +111,7 @@ def kind(path):
     if path.startswith("bindings/"): return "binding (" + path.split("/")[1] + ")"
     if path.startswith("cli/"): return "command line"
     if path.startswith("io/"): return "io"
-    if path.startswith("meeg/"): return "meeg"
+    if path.startswith("instrument/"): return "instrument"
     return "other"
 
 

@@ -7,6 +7,7 @@
 
 #include "nxr/io/layout.h"
 #include "nxr/io/writer.h"
+#include "nxr/io/value_types.h"
 #include "nxr/io/statistic.h"
 #include "nxr/io/measures.h"
 #include "nxr/io/selection_measurement.h"
@@ -192,6 +193,16 @@ FVector product_counts(const std::vector<Factor>& factors) {
   return r;
 }
 
+std::vector<std::int64_t> value_element_shape(const std::string& value_type) {
+  if (value_type == "scalar" || value_type == "integer") return {};
+  if (value_type == "complex" || value_type == "vector2") return {2};
+  if (value_type == "vector3") return {3};
+  if (value_type == "quaternion") return {4};
+  if (value_type == "matrix3") return {3, 3};
+  if (value_type == "hermitian3") return {3, 3, 2};
+  throw Error(code::invalid_argument, "'" + value_type + "' is not a value type (scalar, integer, complex, vector2, vector3, matrix3, quaternion, hermitian3)");
+}
+
 // ══ A SUBJECT — the composition ══════════════════════════════════════════════════════════════════════════════════
 namespace {
 using Color = std::array<int, 3>;
@@ -237,13 +248,9 @@ std::int64_t canonical_code(const std::string& family, const std::string& name) 
 }
 
 int n_components_of(const std::string& value_type) {
-  if (value_type == "scalar" || value_type == "integer") return 1;
-  if (value_type == "complex" || value_type == "vector2") return 2;
-  if (value_type == "vector3") return 3;
-  if (value_type == "matrix3") return 9;
-  if (value_type == "quaternion") return 4;
-  if (value_type == "hermitian3") return 18;                // a complex 3×3 Hermitian matrix a cell: [.., 3, 3, 2], real and imaginary parts
-  throw Error(code::no_such_row, value_type);
+  int n = 1;
+  for (const auto e : value_element_shape(value_type)) n *= static_cast<int>(e);
+  return n;
 }
 
 // The members of a partition: its distinct codes, a NEGATIVE code excluded (-1 is in no member: the partition arithmetic's rule, nxr::partition)
@@ -494,6 +501,30 @@ std::string SubjectWriter::geometry(const GeometrySpec& spec) {
   return gid;
 }
 
+Json extent_of(const double* p, std::int64_t n, int dims, const std::int32_t* faces, std::int64_t nF, std::int64_t from) {
+  Json lo = Json::array(), hi = Json::array();
+  for (int d = 0; d < dims; ++d) {
+    double a = n ? p[d] : 0, b = a;
+    for (std::int64_t i = 1; i < n; ++i) { a = std::min(a, p[i * dims + d]); b = std::max(b, p[i * dims + d]); }
+    lo.push_back(a);
+    hi.push_back(b);
+  }
+  Json measure;
+  if (faces && nF > 0 && dims == 3) {
+    double area = 0;
+    for (std::int64_t f = 0; f < nF; ++f) {
+      const double* a = p + 3 * (faces[3 * f] - from);
+      const double* b = p + 3 * (faces[3 * f + 1] - from);
+      const double* c = p + 3 * (faces[3 * f + 2] - from);
+      const double u[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, v[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+      const double x = u[1] * v[2] - u[2] * v[1], y = u[2] * v[0] - u[0] * v[2], z = u[0] * v[1] - u[1] * v[0];
+      area += 0.5 * std::sqrt(x * x + y * y + z * z);
+    }
+    measure = area;
+  }
+  return Json{{"measure", measure}, {"bounding_box", Json{{"min", lo}, {"max", hi}}}};
+}
+
 std::string SubjectWriter::manifold(ManifoldSpec spec) {
   const std::string mid = id_or_new(spec.id);
   Cols cols = acquired(spec.cols, spec.acquisition);
@@ -503,6 +534,12 @@ std::string SubjectWriter::manifold(ManifoldSpec spec) {
     Row r = {{"id", mid}, {"subject_id", id_}, {"name", spec.name}, {"path", V(spec.path)}, {"type", spec.type}, {"n_vertices", vint(spec.n_vertices)},
              {"topology_id", tid}, {"geometry_id", V(gid)}};
     merge(r, prov(spec.created_utc));
+    if (!spec.extent.is_null()) {   // the extent beside the producer's own record (metadata: the grid's structure is read from it, no array)
+      Json producer = Json::object();
+      if (const auto it = cols.find("producer_json"); it != cols.end() && std::holds_alternative<std::string>(it->second)) producer = Json::parse(std::get<std::string>(it->second));
+      producer["extent"] = spec.extent;
+      cols.json("producer_json", producer);
+    }
     merge(r, cols);
     db_->insert("manifold", r);
   };
@@ -523,7 +560,7 @@ std::optional<std::string> SubjectWriter::find_product(const std::vector<std::st
 }
 
 std::string SubjectWriter::product(const std::vector<std::string>& factors, const std::optional<std::string>& acquisition_id_in, bool inherit_acquisition,
-                                   const std::optional<std::string>& name) {
+                                   const std::optional<std::string>& name, const std::optional<std::string>& id) {
   if (const auto it = products_.find(factors); it != products_.end()) return it->second;
   if (const auto have = find_product(factors)) { products_[factors] = *have; return *have; }
   std::vector<Row> rows;
@@ -552,6 +589,7 @@ std::string SubjectWriter::product(const std::vector<std::string>& factors, cons
   else for (std::size_t i = 0; i < rows.size(); ++i) pname += (i ? " × " : "") + text(rows[i], "name");
   ManifoldSpec m;
   m.name = pname;
+  m.id = id;
   m.type = "product";
   m.n_vertices = counts.n_vertices.value_or(0);
   m.topology = {kind, counts.rank, static_cast<int>(ncomp), std::nullopt, {}};
@@ -642,12 +680,9 @@ std::string SubjectWriter::statistic(StatisticSpec spec) {
   if (spec.data.dtype != DType::Float32 && spec.data.dtype != DType::Float64) throw value_error(who + ": the values are float32 or float64");
   // each value's shape (as a field's), trailing the axes
   std::vector<std::int64_t> elem;
-  if (spec.value_type == "complex" || spec.value_type == "vector2") elem = {2};
-  else if (spec.value_type == "vector3") elem = {3};
-  else if (spec.value_type == "quaternion") elem = {4};
-  else if (spec.value_type == "matrix3") elem = {3, 3};
-  else if (spec.value_type == "hermitian3") elem = {3, 3, 2};
-  else if (spec.value_type != "scalar" && spec.value_type != "integer") throw value_error(who + ": value_type '" + spec.value_type + "' (scalar, integer, complex, vector2, vector3, matrix3, quaternion, hermitian3)");
+  try { elem = value_element_shape(spec.value_type); } catch (const Error&) {
+    throw value_error(who + ": value_type '" + spec.value_type + "' (scalar, integer, complex, vector2, vector3, matrix3, quaternion, hermitian3)");
+  }
   if (spec.data.shape.size() != spec.axes.size() + elem.size())
     throw value_error(who + ": " + std::to_string(spec.axes.size()) + " axes and a " + spec.value_type + " value make " + std::to_string(spec.axes.size() + elem.size()) + " dimensions; the values have " + std::to_string(spec.data.shape.size()));
   for (std::size_t j = 0; j < elem.size(); ++j)

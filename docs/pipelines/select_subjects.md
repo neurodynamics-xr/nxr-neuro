@@ -34,7 +34,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`select.subjects`](../nodes.md) | subjects=subjects_manifold | members=$subjects | group |
+| before | [`selection.subjects`](../nodes.md) | subjects=subjects_manifold | members=$subjects | group |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 
@@ -47,7 +47,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 ## Notes from the definition
 
 ```text
-A GROUP OF SUBJECTS: ONE set on the template's `subjects` manifold (the node `select.subjects`). The template names its subjects (format 56): `subjects` is a points manifold in its
+A GROUP OF SUBJECTS: ONE set on the template's `subjects` manifold (the node `selection.subjects`). The template names its subjects (format 56): `subjects` is a points manifold in its
 `subject` folder, one element a subject, no geometry and no coordinate system, its names dictionary naming each element. A run names its members there first, APPENDING the ones it lacks
 at the end, so a subject's code never changes and every group stored before stays valid.
 

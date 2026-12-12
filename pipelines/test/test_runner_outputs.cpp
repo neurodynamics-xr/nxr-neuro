@@ -13,15 +13,15 @@
 
 #include "check.h"
 #include "nxr/bst/entities.h"
-#include "nxr/graph/node.h"
+#include "nxr/expression/node.h"
 #include "nxr/io/array_reader.h"
 #include "nxr/io/yaml.h"
 #include "nxr/pipelines/runner.h"
 #include "nxr/pipelines/task.h"
 
 using namespace nxr::io;
-namespace g = nxr::pipelines::graph;
-namespace ng = nxr::graph;
+namespace g = nxr::pipelines::expression;
+namespace ng = nxr::expression;
 namespace fs = std::filesystem;
 namespace task = nxr::pipelines::task;
 

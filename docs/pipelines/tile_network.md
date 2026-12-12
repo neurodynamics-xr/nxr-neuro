@@ -41,11 +41,11 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`meeg.fiber_ends`](../nodes.md) | fibers=fibers | points_per_fiber=$points_per_fiber, precision=float64 | end_points |
-| before | [`meeg.nearest_vertex`](../nodes.md) | points=end_points, positions=surface |  | end_vertex, end_distance |
-| before | [`meeg.end_gate`](../nodes.md) | end_distance=end_distance | max_end_distance_mm=$max_end_distance | keep |
-| before | [`meeg.fiber_lengths`](../nodes.md) | fibers=fibers | points_per_fiber=$points_per_fiber | lengths |
-| before | [`meeg.tile_pairs`](../nodes.md) | end_vertex=end_vertex, keep=keep, lengths=lengths, tiles=tiles, surface=surface | scale=$scale, min_streamlines=$min_streamlines | tiles_table, pairs, graph, area, conductance, streamlines, median_length |
+| before | [`geometry.fiber_ends`](../nodes.md) | fibers=fibers | points_per_fiber=$points_per_fiber, precision=float64 | end_points |
+| before | [`geometry.nearest_vertex`](../nodes.md) | points=end_points, positions=surface |  | end_vertex, end_distance |
+| before | [`geometry.end_gate`](../nodes.md) | end_distance=end_distance | max_end_distance_mm=$max_end_distance | keep |
+| before | [`geometry.fiber_lengths`](../nodes.md) | fibers=fibers | points_per_fiber=$points_per_fiber | lengths |
+| before | [`geometry.tile_pairs`](../nodes.md) | end_vertex=end_vertex, keep=keep, lengths=lengths, tiles=tiles, surface=surface | scale=$scale, min_streamlines=$min_streamlines | tiles_table, pairs, graph, area, conductance, streamlines, median_length |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 
@@ -71,8 +71,8 @@ the network is stored as a GRAPH MANIFOLD (spec docs/specs/2026-11-26-graph-mani
 `min_streamlines` its edges (rank-1 cells), its metric as fields on its cells (the tiles' areas on the vertices, the edges' conductance = streamline count / median length). Its
 Hodge-Dirac modes are `run eigenmodes --graph <name>`'s (made once, on the first `connectome_flow` that reads them): this definition solves nothing.
 
-THE GRAPH. before: fibres --[meeg.fiber_ends, meeg.nearest_vertex, meeg.end_gate]--> each fibre's end vertices on the surface (the `connectome` definition's steps);
-fibres --[meeg.fiber_lengths]--> each fibre's length; ends + lengths + tiles + surface --[meeg.tile_pairs]--> the tiles, the pairs, the graph and its metric.
+THE GRAPH. before: fibres --[geometry.fiber_ends, geometry.nearest_vertex, geometry.end_gate]--> each fibre's end vertices on the surface (the `connectome` definition's steps);
+fibres --[geometry.fiber_lengths]--> each fibre's length; ends + lengths + tiles + surface --[geometry.tile_pairs]--> the tiles, the pairs, the graph and its metric.
 Every value below is a stated choice of this definition: nxr's flow through the fibres used 32 tiles a hemisphere (level 5, `--scale "parts 32"`) and 10 streamlines, its ends the nearest vertex
 with no distance gate (max_end_distance none).
 

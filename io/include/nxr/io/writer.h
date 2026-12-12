@@ -189,7 +189,12 @@ struct ManifoldSpec {
   std::optional<std::string> id;
   std::optional<std::string> created_utc;
   Cols cols;                                // any other column: n_edges · n_faces · n_volumes · is_primary · label · comment · source · producer_json · …
+  Json extent;                              // the manifold's EXTENT (extent_of): recorded in its producer record as `extent`; null: none given
 };
+/** a manifold's EXTENT from its positions [n x dims] row-major: {measure: its total measure (with faces [nF x 3]: the area, the sum of the
+ *  triangles'; without: null, a set of points has none), bounding_box: {min, max} per coordinate, in the positions' coordinate system and unit}.
+ *  `from`: the first vertex the faces count from (a component of a larger array). */
+Json extent_of(const double* positions, std::int64_t n, int dims, const std::int32_t* faces = nullptr, std::int64_t nF = 0, std::int64_t from = 0);
 
 struct ContributionSpec { double weight = 1; std::string subject_id; std::optional<std::string> source_field_id; };
 struct SparseArrays {                       // CSC / CSR (D160): a group at the node's path
@@ -321,6 +326,8 @@ class SubjectWriter {
   Store& datastore() const { return ds_->node_store(); }   // the store the nodes' keys are in (a dataset's, or a subject package's own)
   const std::string& prefix() const { return rel_; }
   Database& db() { return *db_; }
+  // The copies this composition's replacing writes moved aside (relative to the dataset's root): the unit's commit drops the superseded ones (replaced.h).
+  std::vector<std::string> moved_aside;
 
   // COMPLETE the composition: every node it made -> 'complete', then ONE drain.
   Drained complete();
@@ -337,7 +344,7 @@ class SubjectWriter {
   std::string manifold(ManifoldSpec spec);
   // The PRODUCT of manifolds, in array-dimension order (D37) — no node, a row its subject's root carries.
   std::string product(const std::vector<std::string>& factors, const std::optional<std::string>& acquisition_id = std::nullopt,
-                      bool inherit_acquisition = true, const std::optional<std::string>& name = std::nullopt);
+                      bool inherit_acquisition = true, const std::optional<std::string>& name = std::nullopt, const std::optional<std::string>& id = std::nullopt);
   // A FIELD node: its row (the array's layout from its meta), laid out, then populated.
   std::string field(FieldSpec spec);
   // An OPERATOR node: dense (an array), sparse (a group of indptr · indices · data), analytic (no bytes) or declared without its bytes.

@@ -1,7 +1,7 @@
-// nxr::signal::decimate on synthetic signals: the decimated blocks of a chunked signal, each read with its halo, laid end to end equal the whole signal decimated (any
+// nxr::spectral::decimate on synthetic signals: the decimated blocks of a chunked signal, each read with its halo, laid end to end equal the whole signal decimated (any
 // block size, float64 and float32); a band below the new Nyquist frequency passes with no delay (zero phase); a band above it is removed (no alias); q = 1 is the identity;
 // the refusals.
-#include "nxr/signal/decimation.h"
+#include "nxr/spectral/line/decimation.h"
 #include "mesh_helpers.h"
 
 #include <algorithm>
@@ -11,8 +11,8 @@
 using Eigen::Index;
 using Eigen::MatrixXd;
 using Eigen::MatrixXf;
-using nxr::signal::decimate;
-using nxr::signal::decimationHalo;
+using nxr::spectral::decimate;
+using nxr::spectral::decimationHalo;
 
 static constexpr double kPi = 3.14159265358979323846;
 template <class F> static bool throws(F&& f) { try { f(); } catch (const std::invalid_argument&) { return true; } return false; }

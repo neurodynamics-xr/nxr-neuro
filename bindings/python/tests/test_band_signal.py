@@ -1,7 +1,7 @@
 """bandSignal: the frequency-domain filter applied on read (the stored bins x the gain, one inverse transform, the chunk's own samples), against numpy"""
 import numpy as np
 
-import nxr_neuro.compute.signal as S
+import nxr_neuro.compute.spectral as S
 
 
 def test_a_gain_of_one_gives_the_chunk_back_and_a_cosine_its_exponential():

@@ -1,4 +1,4 @@
-// nxr-neuro noisecov · inverse — MEG/EEG source imaging (nxr_meeg through the pipelines).
+// nxr-neuro noisecov · inverse — MEG/EEG source imaging (nxr_instrument through the pipelines).
 //
 //   nxr-neuro noisecov compute --dataset D/N --subject S --recording R [--name N] [--chunks K|A-B|all | --start SEC --stop SEC] [--block-seconds SEC]
 //                              [--types "MEG MAG,MEG GRAD,EEG"] [--no-remove-mean] [--divisor samples-minus-blocks|samples|samples-minus-one] [--replace]
@@ -59,7 +59,7 @@
 //     --resolve bins (spec docs/specs/2026-11-15-band-resolved-cross-spectrum.md; Welch only): the same pass also stores, per band, the STATISTIC `<stem>_<band>_bins`, the band's
 //     cross-spectrum bin by bin (axes channel x channel x frequency in Hz, float64 [M x M x F x 2]); the band statistic is the mean of its bins. Default band: as before.
 //   nxr-neuro crossspectrum read --dataset D/N --subject S --name <stem>_<band>_bins (--pair A,B | --seed A) [--reading coherency|imag|phase|delay|psi] [--weights coherence|none]
-//     Derived at read from the stored bins (nxr::signal::coherency, phaseSlope, phase_slope_index), JSON out. A, B are recording channel indices of the statistic's channels. --pair: one
+//     Derived at read from the stored bins (nxr::spectral::coherency, phaseSlope, phase_slope_index), JSON out. A, B are recording channel indices of the statistic's channels. --pair: one
 //     pair (row A, column B); --seed: A against every channel. coherency (default): the coherency per bin (re, im, abs); imag: its imaginary part; phase: arg C_AB per bin (wrapped and
 //     unwrapped, rad); delay: the phase slope over f as a delay in ms and its residual; psi: Nolte's phase-slope index. Positive delay and psi: the row channel (A) leads.
 //
@@ -78,7 +78,7 @@
 //             lowpass: --fpass HZ · highpass: --fpass HZ · bandpass: --fpass LOW,HIGH · bandstop: --fstop LOW,HIGH · notch: --frequencies F1,F2,... | --line F [--harmonics N]
 //             [--bandwidth HZ (notch: the 3-dB bandwidth, 1)] [--order N (bandstop: Butterworth prototype order, 4)] [--ripple R (FIR deviation, 1e-3: 60 dB)] [--transition HZ]
 //             [--padding mean|zeros] [--transient-samples K] [--no-remove-mean] [--tolerance T]
-//     A temporal filter (MATLAB's names), zero phase and no delay, applied chunk by chunk (nxr/signal/filters.h); the defaults are Brainstorm's filters (a linear-phase Kaiser FIR for the
+//     A temporal filter (MATLAB's names), zero phase and no delay, applied chunk by chunk (nxr/spectral/line/filters.h); the defaults are Brainstorm's filters (a linear-phase Kaiser FIR for the
 //     first three, forward-backward IIR for the last two). Writes a NEW recording `<R>_<verb>` on the same channels and time line, stored as recordings are, with the source's channel flags,
 //     events, bad segments, projectors and CTF compensation carried over, and the verb, every option and the design in its producer_json.
 //     One command per verb (not `filter <kind>`): the verbs are MATLAB's own names and each takes its own edges, as `psd`, `noisecov` and `inverse` take theirs.
@@ -120,7 +120,7 @@ std::vector<double> numbers(const std::string& prog, const std::string& flag, co
 // option_set, welch, segment_seconds and segment_samples
 template <class Options>
 void welch_args(const std::string& prog, const cli::Args& a, Options& o) {
-  using namespace nxr::signal::spectral;
+  using namespace nxr::spectral::welch;
   const std::string set = a.maybe("--set").value_or("tiles");
   o.option_set = set;
   if (set == "tiles" || set == "brainstorm") o.welch = brainstormPsdOptions(1.0);   // tiles: Brainstorm's taper, overlap, detrend and density on 2^k-sample segments
@@ -156,8 +156,8 @@ void welch_args(const std::string& prog, const cli::Args& a, Options& o) {
 }
 
 // --bands name:lo-hi,name:lo-hi (Hz) into a list of bands
-std::vector<nxr::meeg::Band> bands_arg(const std::string& prog, const std::string& v) {
-  std::vector<nxr::meeg::Band> out;
+std::vector<nxr::instrument::Band> bands_arg(const std::string& prog, const std::string& v) {
+  std::vector<nxr::instrument::Band> out;
   for (const std::string& item : split(v, ',')) {
     const auto colon = item.find(':'), dash = item.find('-', colon == std::string::npos ? 0 : colon);
     if (colon == std::string::npos || dash == std::string::npos) usage(prog, "--bands is name:lo-hi,name:lo-hi (Hz), e.g. alpha:8-12");

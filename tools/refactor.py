@@ -14,7 +14,7 @@ import argparse, fnmatch, json, os, re, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FORWARDER_MARK = "// TEMPORARY FORWARDER (toolbox refactor): deleted at the end of batch B5, see tools/refactor.py forwarders."
-CODE_DIRS = ["compute", "meeg", "pipelines", "cli", "bindings"]
+CODE_DIRS = ["compute", "instrument", "pipelines", "cli", "bindings"]
 CODE_EXT = (".h", ".hpp", ".cpp", ".cc", ".cxx", ".inl")
 
 

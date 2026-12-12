@@ -1,20 +1,20 @@
 #include "nxr/geometry/curvature.h"
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/transport.h"
-#include "nxr/signal/surface_calculus.h"
+#include "nxr/spectral/surface/surface_calculus.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/mesh.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/operators/trivial_connection.h"
-#include "nxr/operators/factorization.h"
-#include "nxr/operators/dec.h"
-#include "nxr/operators/dirac.h"
-#include "nxr/operators/laplacians.h"
-#include "nxr/operators/eigen.h"
-#include "nxr/signal/hodge_decomposition.h"
-#include "nxr/operators/assembled.h"
-#include "nxr/synthesis/fields.h"
+#include "nxr/geometry/trivial_connection.h"
+#include "nxr/geometry/factorization.h"
+#include "nxr/geometry/dec.h"
+#include "nxr/geometry/dirac.h"
+#include "nxr/geometry/laplacians.h"
+#include "nxr/geometry/eigen.h"
+#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/geometry/assembled.h"
+#include "nxr/geometry/fields.h"
 #include "nxr/geometry/parametrization.h"
 #include "geometrycentral/surface/manifold_surface_mesh.h"
 #include "geometrycentral/surface/vertex_position_geometry.h"
@@ -44,7 +44,7 @@ static void testExtrinsicBlockFace() {
     const auto m = surfaceOf(V.data(), 12, F.data(), 20);
     const int Fn = m.nF();   // 20
 
-    Eigen::SparseMatrix<double> E = nxr::operators::dirac::extrinsicBlockFace(m);
+    Eigen::SparseMatrix<double> E = nxr::geometry::dirac::extrinsicBlockFace(m);
     EXPECT(E.rows() == 4*Fn && E.cols() == 4*Fn, "E~ is [4F, 4F] = [80, 80]");
 
     Eigen::SparseMatrix<double> asym = E - Eigen::SparseMatrix<double>(E.transpose());
@@ -89,16 +89,16 @@ static void testBoundaryThrows() {
     // diracFace is closed-mesh v1: an open boundary (open vertex stars) must throw,
     // not silently produce a degraded operator (CONTRIBUTING.md §6 fail-loud).
     bool threw = false;
-    try { nxr::operators::dirac::extrinsicBlockFace(m); } catch (const std::exception&) { threw = true; }
+    try { nxr::geometry::dirac::extrinsicBlockFace(m); } catch (const std::exception&) { threw = true; }
     EXPECT(threw, "extrinsicBlockFace throws on an open boundary");
     bool threwFamily = false;
-    try { nxr::operators::diracFaceFamily(m, 1.0); } catch (const std::exception&) { threwFamily = true; }
+    try { nxr::geometry::diracFaceFamily(m, 1.0); } catch (const std::exception&) { threwFamily = true; }
     EXPECT(threwFamily, "diracFace(τ>0) throws on an open boundary");
 }
 
 // K̃ = d₁ ⋆₁⁻¹ d₁ᵀ, the DEC 2-form Laplacian (independent oracle for the τ=0 anchor).
 static Eigen::SparseMatrix<double> twoFormLaplacian(const nxr::geometry::SurfaceArrays& m) {
-    const nxr::operators::DECOperators& dec = nxr::operators::assembleDECOperators(m);
+    const nxr::geometry::DECOperators& dec = nxr::geometry::assembleDECOperators(m);
     Eigen::SparseMatrix<double> d1t = dec.d1.transpose();
     return dec.d1 * dec.hodge1Inverse * d1t;     // [F×E][E×E][E×F] = [F×F]
 }
@@ -123,35 +123,35 @@ static void testDiracFaceFamily() {
     const auto m = surfaceOf(V.data(), 12, F.data(), 20);
     const int Fn = m.nF();
 
-    Eigen::SparseMatrix<double> L0 = nxr::operators::diracFaceFamily(m, 0.0);
+    Eigen::SparseMatrix<double> L0 = nxr::geometry::diracFaceFamily(m, 0.0);
     Eigen::SparseMatrix<double> anchor = kron4(twoFormLaplacian(m));
     EXPECT((L0 - anchor).norm() < 1e-12, "diracFace(0) == K~ kron I4 (intrinsic anchor)");
 
     for (double tau : {0.0, 0.25, 0.5, 0.75, 1.0}) {
-        Eigen::SparseMatrix<double> L = nxr::operators::diracFaceFamily(m, tau);
+        Eigen::SparseMatrix<double> L = nxr::geometry::diracFaceFamily(m, tau);
         bool shape = (L.rows() == 4*Fn && L.cols() == 4*Fn);
         Eigen::SparseMatrix<double> asym = L - Eigen::SparseMatrix<double>(L.transpose());
         EXPECT(shape && asym.norm() < 1e-10,
                std::string("diracFace(") + std::to_string(tau) + ") is [4F x 4F] symmetric");
     }
 
-    EXPECT((nxr::operators::diracFaceFamily(m, 1.0) - nxr::operators::dirac::extrinsicBlockFace(m)).norm() < 1e-12,
+    EXPECT((nxr::geometry::diracFaceFamily(m, 1.0) - nxr::geometry::dirac::extrinsicBlockFace(m)).norm() < 1e-12,
            "diracFace(1) == extrinsicBlockFace");
 
     double tau = 0.4;
     Eigen::SparseMatrix<double> blend =
-        (1.0 - tau) * nxr::operators::diracFaceFamily(m, 0.0) + tau * nxr::operators::diracFaceFamily(m, 1.0);
-    EXPECT((nxr::operators::diracFaceFamily(m, tau) - blend).norm() < 1e-12, "diracFace(τ) is the convex blend");
+        (1.0 - tau) * nxr::geometry::diracFaceFamily(m, 0.0) + tau * nxr::geometry::diracFaceFamily(m, 1.0);
+    EXPECT((nxr::geometry::diracFaceFamily(m, tau) - blend).norm() < 1e-12, "diracFace(τ) is the convex blend");
 
-    Eigen::MatrixXd dense(nxr::operators::diracFaceFamily(m, 0.5));
+    Eigen::MatrixXd dense(nxr::geometry::diracFaceFamily(m, 0.5));
     Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> es(dense);
     EXPECT(es.eigenvalues().minCoeff() > -1e-9, "diracFace(0.5) is PSD");
 
     bool threw = false;
-    try { nxr::operators::diracFaceFamily(m, 1.5); } catch (const std::exception&) { threw = true; }
+    try { nxr::geometry::diracFaceFamily(m, 1.5); } catch (const std::exception&) { threw = true; }
     EXPECT(threw, "diracFace(τ>1) throws");
     bool threwNeg = false;
-    try { nxr::operators::diracFaceFamily(m, -0.1); } catch (const std::exception&) { threwNeg = true; }
+    try { nxr::geometry::diracFaceFamily(m, -0.1); } catch (const std::exception&) { threwNeg = true; }
     EXPECT(threwNeg, "diracFace(τ<0) throws");
 }
 
@@ -160,8 +160,8 @@ static void testDiracFaceCache() {
     std::vector<double> V; std::vector<int32_t> F; icosphere(V, F);
     const auto m = surfaceOf(V.data(), 12, F.data(), 20);
 
-    nxr::operators::diracFaceFamily(m, 0.5);
-    nxr::operators::diracFaceFamily(m, 0.0);
+    nxr::geometry::diracFaceFamily(m, 0.5);
+    nxr::geometry::diracFaceFamily(m, 0.0);
 }
 
 static void testDiracFaceEigenbasis() {
@@ -171,7 +171,7 @@ static void testDiracFaceEigenbasis() {
     auto& geom = gcOf(m).embedded(); geom.requireFaceAreas();
     const int Fn = m.nF();
 
-    Eigen::SparseMatrix<double> L = nxr::operators::diracFaceFamily(m, 0.5);
+    Eigen::SparseMatrix<double> L = nxr::geometry::diracFaceFamily(m, 0.5);
     std::vector<Eigen::Triplet<double>> TB; TB.reserve(4*Fn);
     for (auto f : gcOf(m).inputMesh().faces())
         for (int c = 0; c < 4; ++c)
@@ -181,8 +181,8 @@ static void testDiracFaceEigenbasis() {
 
     // B-orthonormal face eigenbasis via the production solver (Spectra path).
     const int k = 8;
-    nxr::operators::EigenResult er = nxr::operators::eigen(L, B, k);
-    Eigen::MatrixXd Phi = nxr::operators::normalize(er.eigenvectors, B);
+    nxr::geometry::EigenResult er = nxr::geometry::eigen(L, B, k);
+    Eigen::MatrixXd Phi = nxr::geometry::normalize(er.eigenvectors, B);
     Eigen::MatrixXd gram = Phi.transpose() * (B * Phi);
     EXPECT((gram - Eigen::MatrixXd::Identity(gram.rows(), gram.cols())).cwiseAbs().maxCoeff() < 1e-9,
            "Phi^T B Phi ~ I (B-orthonormal face eigenbasis)");
@@ -230,14 +230,14 @@ static void testDiracMatrixFace() {
     const int N = m.nV();    // 12
     const int Fn = m.nF();   // 20
 
-    Eigen::SparseMatrix<double> D = nxr::operators::dirac::matrixFace(m);
+    Eigen::SparseMatrix<double> D = nxr::geometry::dirac::matrixFace(m);
     EXPECT(D.rows() == 4*N && D.cols() == 4*Fn, "D~ is [4V, 4F] = [48, 80]");
 
     // HEADLINE anchor: Ẽ = D̃ᵀW_V D̃ byte-matches the cached face extrinsic block.
     Eigen::SparseMatrix<double> W = vertexDualMass4(m);
     Eigen::SparseMatrix<double> Dt = D.transpose();
     Eigen::SparseMatrix<double> E_from_D = (Dt * W * D).pruned();
-    EXPECT((E_from_D - nxr::operators::dirac::extrinsicBlockFace(m)).norm() < 1e-12,
+    EXPECT((E_from_D - nxr::geometry::dirac::extrinsicBlockFace(m)).norm() < 1e-12,
            "D~ᵀW_V D~ == extrinsicBlockFace (Ẽ is D~'s Galerkin square)");
 
     // First-order property: D̃ annihilates a CONSTANT (per-face) quaternionic field
@@ -247,8 +247,8 @@ static void testDiracMatrixFace() {
         for (int c = 0; c < 4; ++c) U(4*f + c, c) = 1.0;
     EXPECT((D * U).cwiseAbs().maxCoeff() < 1e-10, "D~ kills constant face-quaternionic fields");
 
-    EXPECT((nxr::operators::dirac::matrixFace(m) - D).norm() < 1e-12,
-           "operators().diracFaceD() == nxr::operators::dirac::matrixFace");
+    EXPECT((nxr::geometry::dirac::matrixFace(m) - D).norm() < 1e-12,
+           "operators().diracFaceD() == nxr::geometry::dirac::matrixFace");
 }
 
 static void testDiracFaceMatrixCacheAndBoundary() {
@@ -256,13 +256,13 @@ static void testDiracFaceMatrixCacheAndBoundary() {
     std::vector<double> V; std::vector<int32_t> F; icosphere(V, F);
     const auto m = surfaceOf(V.data(), 12, F.data(), 20);
 
-    nxr::operators::dirac::matrixFace(m);
+    nxr::geometry::dirac::matrixFace(m);
 
     // Closed-mesh v1: diracFaceD() must fail loud on an open boundary (as diracFace).
     std::vector<double> Vb; std::vector<int32_t> Fb; borderedPatch(Vb, Fb);
     const auto mb = surfaceOf(Vb.data(), 7, Fb.data(), 6);
     bool threw = false;
-    try { nxr::operators::dirac::matrixFace(mb); } catch (const std::exception&) { threw = true; }
+    try { nxr::geometry::dirac::matrixFace(mb); } catch (const std::exception&) { threw = true; }
     EXPECT(threw, "diracFaceD() throws on an open boundary");
 }
 
@@ -273,7 +273,7 @@ static void testIntrinsicFaceDirac() {
     const int N = m.nV();   // 12
     const int Fn = m.nF();  // 20
 
-    const Eigen::SparseMatrix<double>& Dt = nxr::operators::dirac::matrixFaceIntrinsic(m);
+    const Eigen::SparseMatrix<double>& Dt = nxr::geometry::dirac::matrixFaceIntrinsic(m);
     EXPECT(Dt.rows() == 4*N && Dt.cols() == 4*Fn, "D~_int is [4V, 4F] = [48, 80]");
     EXPECT(Dt.norm() > 1e-6, "D~_int is nonzero on a curved mesh");
 
@@ -294,7 +294,7 @@ static void testIntrinsicFaceDirac() {
     EXPECT(coupled, "D~_int has genuine quaternionic coupling (non-scalar blocks)");
 
     // Nothing is cached: a second assembly is the same matrix.
-    EXPECT((nxr::operators::dirac::matrixFaceIntrinsic(m) - Dt).norm() == 0.0, "D~_int assembled again is the same matrix");
+    EXPECT((nxr::geometry::dirac::matrixFaceIntrinsic(m) - Dt).norm() == 0.0, "D~_int assembled again is the same matrix");
 }
 
 int main() {

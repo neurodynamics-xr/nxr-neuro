@@ -3,6 +3,7 @@
 //
 // Nothing here knows a column by heart: the column sets are read from the schema (`PRAGMA table_info`).
 #pragma once
+#include "nxr/io/uuid.h"
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -62,8 +63,7 @@ std::int64_t integer(const Row& r, const std::string& column, std::int64_t dflt 
 bool is_null(const Row& r, const std::string& column);
 std::optional<std::string> opt_text(const Row& r, const std::string& column);
 
-// A version-7 UUID, the primary key of every row (D16), and ISO 8601 UTC as JavaScript's toISOString writes it.
-std::string uuid7();
+// A version-7 UUID, the primary key of every row (D16: nxr/io/uuid.h), and ISO 8601 UTC as JavaScript's toISOString writes it.
 std::string now_utc(bool ms = true);
 
 class Database {

@@ -4,13 +4,13 @@
 #include <set>
 
 #include "nxr/pipelines/input.h"
-#include "nxr/operators/resample.h"
+#include "nxr/geometry/resample.h"
 
 namespace nxr::pipelines {
 
 using namespace nxr::io;
 namespace fs = std::filesystem;
-namespace reg = nxr::operators::registration;
+namespace reg = nxr::geometry::registration;
 
 namespace {
 

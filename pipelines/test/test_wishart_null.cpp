@@ -103,7 +103,7 @@ int main() {
     /* the constant-Q time grid is made by `select_time_grid` (rule constant_q) after the subject is reopened */
   }
   SubjectWriter sub = SubjectWriter::open(ds, "S1");
-  namespace g = nxr::pipelines::graph;
+  namespace g = nxr::pipelines::expression;
   nxrtest::run_psd(ds, sub, "rest", Json{{"segment_samples", 256}});
   const std::string windows = "rest time grid band 8-12 Hz";
   { g::RunOptions po; po.chunks = "all"; po.preset = "analytic_cross_spectrum_tiles";

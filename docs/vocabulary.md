@@ -27,6 +27,11 @@ vertex lists, which are also the boundary map; the discrete derivatives are its 
 | **coordinates** | Each vertex's position. **Stored per vertex** where irregular (a surface's positions, the eigenvalues). **Origin and spacing** where regular: vertex i is at origin + i x spacing. A level's resolution is its spacing: 2 Hz on a linear frequency level, 1/8 octave on a logarithmic one. |
 | **coordinate system** | What coordinates are measured in: its axes, linear or logarithmic, and its unit (metres, seconds, hertz). |
 | **tangent frame** | The two tangent directions at each vertex of a surface. |
+| **heading** | A tangent direction at a vertex of a surface: one angle in the vertex's tangent frame (counter-clockwise about the outward normal). The session's address holds one at its anchor vertex. |
+| **navigation preset** | How a heading is measured and carried from vertex to vertex: a frame and a connection, with the vertices where it is undefined. **screen** (the camera's up projected on each tangent plane; undefined edge-on), **anatomical** (the anterior axis projected; undefined where its projection is short), **geodesic** (the surface's parallel transport; defined everywhere), **field** (a vector field's direction; undefined where it vanishes). Where a preset is undefined, the heading is carried by the geodesic rule and the move says so. |
+| **display layer** | One entry of what is drawn, bottom to top, in a session's shared state: it shows one thing by id (a field's forms, a selection, a labelling, a manifold's grid cells at a level, the address, the heading, a manifold itself) with its visibility, opacity, mask, slots and looks. Always "display layer", never a bare "layer" (an architecture layer is another thing). |
+| **look** | How one form of a field (or the one thing another kind of display layer shows) is drawn: its colormap (a built-in one of the atlas, by name), range, arrows, isolines, gate. Stored and checked by the session; drawn by a host. |
+| **gesture** | One continuous act of a user (a slider's drag, a stroke): the operations it sends carry one gesture id and are one undo step. |
 
 ## The four classes
 
@@ -87,6 +92,10 @@ One name each, used the same way in the code, its docs and its outputs.
 | **chunk** | The unit a recording is loaded in: 2^15 samples (by construction, the cells of level 15 of the time line). |
 | **shard** | The unit a recording is stored in: 2^17 samples. |
 | **atom** | One cell of a joint level of frequency and eigenvalue: a wavelet on the frequency line times a band of eigenmodes on the eigenvalue line, applied as one gain on a spectrum in eigenmode coordinates. Its frequency gain is also its taper in time. An atom has no cross-spectrum of its own: it is a weighting of the cross-spectrum (eigenmode x eigenmode x frequency). |
+| **filter** | A gain over a spectral domain (frequency, eigenvalue, or both), applied to a field's spectrum: one member of a filterbank. |
+| **filterbank** | A set of filters covering a spectral domain: a **time filterbank** on the frequency line, a **graph filterbank** on a manifold's eigenvalue line (surfaces and graph manifolds alike), a **joint filterbank** on their product (its filters are atoms). Designed by the shared gain shapes; applied through the operator forms (analysis, synthesis, dual). A manifold's method designs one of the three from its grid: one filter per grid level. |
+| **band** | A range of frequencies or eigenvalues, in the bandpass sense (a bandwidth, a bandstop, a named band such as alpha). |
+| **coverage** | Of a filter applied through stored eigenmodes: the fraction of its gain energy over the domain that lies within the largest solved eigenvalue. A filter not covered is applied by its Chebyshev polynomial or refused, never dropped. |
 | **overlap** | The samples a chunk's transform takes in beyond the chunk, on each side, from the neighbouring chunks (mirrored at the recording's two ends), so that a kernel applied to the chunk is correct inside it; the overlapping samples are dropped from the chunk's results. Stated in samples. Neighbouring chunks' transforms then share samples, as overlapping segments do in Welch's estimate: with an overlap of half a chunk on each side the transform is two chunks long (a power of two) and every sample is taken in exactly twice. |
 
 ## Recordings
@@ -97,6 +106,16 @@ One name each, used the same way in the code, its docs and its outputs.
 | **subjects** | The template's manifold of its subjects: points, one element a subject (no geometry, no coordinate system), named by a dictionary; subjects are appended, never renumbered. A **group** of subjects is a set on it (each subject its own member). |
 | **sensor** | A physical detector with a position and an orientation (an MEG gradiometer or magnetometer, an EEG electrode). Geometry. A sensor surface's vertices are sensors; a selection says which channel records each. |
 
+## The library: the mathematics, then the methods
+
+| word | meaning |
+|---|---|
+| **the mathematics** | The compute library, grouped by the mathematics each function is: `core`, `operators`, `geometry`, `statistics`, `selection`, `spectral` (`line`, `surface`, `joint`), `grid`, `optimisation`, `instrument`. A **grouping** is one of them: a folder, a namespace `nxr::<grouping>`, a node prefix and a binding submodule. |
+| **method** | A composite written as definitions over the mathematics, for one purpose; a **method family** is `flow`, `opticalflow`, `bursts` or `sourceimaging`. The sleep detectors and the slow oscillations are presets of `bursts`. |
+| **expression** | A computation: steps (linear operators, pointwise functions, reductions over a selection's members, detections) composed. Its written form is a **definition** (the YAML). |
+| **graph** | A graph manifold only: vertices and edges, the topology under meshes and complexes. Never a computation. |
+| **optical flow** | The apparent motion of a map between frames (a variational solve), always named as such; it is not the phase or amplitude flow of a cross-spectrum. |
+
 ## Retired words and what they become
 
 | retired | becomes |
@@ -104,7 +123,6 @@ One name each, used the same way in the code, its docs and its outputs.
 | domain, target (in types) | manifold, rank, level; from / to for an operator's ends |
 | frame (on its own) | tangent frame; coordinate system; or a level of the time line |
 | tile | a cell of a coarser level |
-| band, sub-band | a cell of a level of a spectral line (frequency, eigenvalues). Names of particular cells stay ("the alpha band") |
 | partition, kernel set | a coarser level and its reduction operator (sharp, soft) |
 | separable / joint level | a product of levels / a level of a product manifold |
 | flow (alone, for the phase current), flow map, total flow, lag flow, lagged flow, phase-gradient flux | phase current; total phase current (with its span) |
@@ -114,7 +132,6 @@ One name each, used the same way in the code, its docs and its outputs.
 | voices per octave, cells per octave | a level's spacing on a logarithmic axis |
 | member, leaf, rung | a cell of a level, or a level |
 | pyramid, ladder (of levels), roll-up | the levels of a manifold and their reductions |
-| bank, filterbank, joint bank | the kernels of a soft reduction operator |
 | segment, window (as time units) | a cell of a level of the time line; overlapping ones (Welch's) are a soft level |
 | scale (as a noun for a level) | level |
 | halo | overlap |
@@ -122,3 +139,5 @@ One name each, used the same way in the code, its docs and its outputs.
 | cell (anything other than a manifold's cell) | the word above that fits |
 | group package (a package of kind `group`) | the dataset's **template**: a cohort's results are written into it (format 56) |
 | template reference (a subject naming its template) | none: a subject names no template; the template refers to its subjects (format 56) |
+| graph (of nodes), compute graph, pipeline graph, graph executor | an expression; its checker (`nxr_expression`, `pipelines/expression/`) |
+| toolbox `signal`, `select`, `measurement`, `stats`, `synthesis`, `quantity`; library `meeg` (`nxr_meeg`) | the grouping of the mathematics each function is (`spectral`, `grid` or `selection`, `selection` or `statistics`, `statistics`, `geometry` or `statistics`, `core`; `instrument`, `nxr_instrument`) |

@@ -1,16 +1,16 @@
 // nxr::select on synthetic cells only: the cell code round-trips for every (tile, time tile) of several layouts (a power of two and not), refuses a frame beyond the layout and a gap code; the joint graph's
 // edge count; standardize against a per-tile baseline (a tile with no spread left out); windowRegions on a path of tiles: an episode that moves one tile per time tile is ONE event (connected through the
-// time links), a static one elsewhere another, min cells and min area drop them, a NaN cell breaks one; the event measures (nxr::measurement::reduce over an event's cells: cells, the union area, the weighted mean, the peak),
+// time links), a static one elsewhere another, min cells and min area drop them, a NaN cell breaks one; the event measures (nxr::selection::reduce over an event's cells: cells, the union area, the weighted mean, the peak),
 // the area per time tile, the centres per time tile and the path length against direct.
 #include <cmath>
 #include <iostream>
 
-#include "nxr/select/extent.h"
-#include "nxr/measurement/reduce.h"
+#include "nxr/grid/extent.h"
+#include "nxr/selection/reduce.h"
 
 static int failures = 0;
 #define EXPECT(cond, msg) do { if (cond) std::cout << "  [PASS] " << msg << "\n"; else { std::cout << "  [FAIL] " << msg << "\n"; ++failures; } } while (0)
-using namespace nxr::select;
+using namespace nxr::selection; using namespace nxr::grid;
 
 template <class F> bool throws(F f) { try { f(); } catch (const std::invalid_argument&) { return true; } return false; }
 
@@ -94,7 +94,7 @@ int main() {
   const Eigen::VectorXd samples = Eigen::VectorXd::Constant(F, 100.0);
   Eigen::MatrixXd pk = a2.array() + 0.5;
   {   // THE EVENT MEASURES: reductions over the event's cells (the labelling is the partition): the cells' node numbers are the elements, the events the members
-    namespace ms = nxr::measurement;
+    namespace ms = nxr::selection;
     const int cellsN = S * F;
     nxr::selection::Elements byEvent;
     byEvent.size = cellsN;

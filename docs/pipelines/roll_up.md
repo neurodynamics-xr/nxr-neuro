@@ -34,7 +34,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| after | [`measurement.roll_up`](../nodes.md) | x=x |  | y, y_ingredients |
+| after | [`selection.roll_up`](../nodes.md) | x=x |  | y, y_ingredients |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 
@@ -47,7 +47,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 ## Notes from the definition
 
 ```text
-A ROLL-UP ACROSS A GROUP's subjects (the node `measurement.roll_up`; one implementation of each merge rule, compute's `nxr::measurement::roll_values`). The merge rule of every measure is DATA: the
+A ROLL-UP ACROSS A GROUP's subjects (the node `selection.roll_up`; one implementation of each merge rule, compute's `nxr::selection::roll_values`). The merge rule of every measure is DATA: the
 member's declaration, else the measures registry (sum, max, min, a mean through its weight measure, ratios derived at read; none: never merged), the rule io's query applies in SQL across subjects
 too, with a parity test between the two.
 

@@ -19,20 +19,20 @@
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/operators/trivial_connection.h"
+#include "nxr/geometry/trivial_connection.h"
 #include "nxr/geometry/transport.h"
 #include "nxr/geometry/parametrization.h"
-#include "nxr/operators/factorization.h"
-#include "nxr/operators/dec.h"
-#include "nxr/operators/dirac.h"
-#include "nxr/operators/laplacians.h"
-#include "nxr/operators/eigen.h"
-#include "nxr/signal/hodge_decomposition.h"
-#include "nxr/operators/assembled.h"
-#include "nxr/synthesis/fields.h"
-#include "nxr/signal/surface_calculus.h"
-#include "nxr/operators/registry/operator_registry.h"
-#include "nxr/operators/registry/field_registry.h"
+#include "nxr/geometry/factorization.h"
+#include "nxr/geometry/dec.h"
+#include "nxr/geometry/dirac.h"
+#include "nxr/geometry/laplacians.h"
+#include "nxr/geometry/eigen.h"
+#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/geometry/assembled.h"
+#include "nxr/geometry/fields.h"
+#include "nxr/spectral/surface/surface_calculus.h"
+#include "nxr/geometry/registry/operator_registry.h"
+#include "nxr/geometry/registry/field_registry.h"
 
 #include <atomic>
 #include <cstring>
@@ -42,12 +42,12 @@
 #include <vector>
 
 namespace geom = nxr::geometry;
-namespace ops = nxr::operators;
-namespace cl = nxr::operators::laplacian::connection;
-namespace syn = nxr::synthesis;
+namespace ops = nxr::geometry;
+namespace cl = nxr::geometry::laplacian::connection;
+namespace syn = nxr::geometry;
 using nxr::core::CancellationToken;
 using nxr::core::ProgressObserver;
-using nxr::operators::EigenResult;
+using nxr::geometry::EigenResult;
 
 // ─── Synchronous error translation ──────────────────────────
 //
@@ -651,7 +651,7 @@ static Napi::Object eigenResultToObject(Napi::Env env, const EigenResult& r, boo
 }
 
 // AsyncWorker for the eigensolve of a pre-assembled pencil (K, M): the caller's matrices are ingested on the JS thread (in EigenJS); this worker runs
-// operators::eigen (the scale-aware shift ladder when no sigma is given, a single fixed shift otherwise).
+// geometry::eigen (the scale-aware shift ladder when no sigma is given, a single fixed shift otherwise).
 class EigenWorker : public Napi::AsyncWorker {
 public:
     EigenWorker(Napi::Env env, Eigen::SparseMatrix<double> A, Eigen::SparseMatrix<double> B,
@@ -923,7 +923,7 @@ Napi::Value PoissonJS(const Napi::CallbackInfo& info) {
             throw nxr::core::Error(nxr::core::ErrorCode::InvalidInput, "operators.poisson(K, M, densityVertices: Int32Array, densityValues: Float64Array)");
         Eigen::SparseMatrix<double> K = cooToSparse(env, info[0].As<Napi::Object>(), "operators.poisson K");
         Eigen::SparseMatrix<double> M = cooToSparse(env, info[1].As<Napi::Object>(), "operators.poisson M");
-        const std::map<int, double> densityMap = vertexValueMap(info[2], info[3], "operators.poisson");
+        const std::map<int, double> densityMap = vertexValueMap(info[2], info[3], "geometry.poisson");
         const std::unique_ptr<ops::CholeskyFactor> factor = ops::laplacianFactor(K);
         return toFloat64Array(env, ops::poisson(K, M, *factor, densityMap));
     });
@@ -980,7 +980,7 @@ Napi::Value HodgeJS(const Napi::CallbackInfo& info) {
             omega = syn::randomOmega(static_cast<int>(dec.d0.rows()));
         }
 
-        nxr::signal::HodgeResult result = nxr::signal::hodge(surface, dec, *exact, *coexact, omega);
+        nxr::spectral::HodgeResult result = nxr::spectral::hodge(surface, dec, *exact, *coexact, omega);
 
         auto obj = Napi::Object::New(env);
         // Scalar potentials
@@ -1038,7 +1038,7 @@ Napi::Value WhitneyJS(const Napi::CallbackInfo& info) {
     return nxrSyncCall(env, [&]() -> Napi::Value {
         const geom::SurfaceArrays surface = surfaceArg(info);
         Eigen::VectorXd oneForm = vectorArg(info[1], "oneForm");
-        return matrixToFloat64Array(env, nxr::signal::whitney(surface, ops::assembleDECOperators(surface), oneForm));
+        return matrixToFloat64Array(env, nxr::spectral::whitney(surface, ops::assembleDECOperators(surface), oneForm));
     });
 }
 
@@ -1064,7 +1064,7 @@ Napi::Value IsolineJS(const Napi::CallbackInfo& info) {
         double minVal = info.Length() > 3 ? info[3].As<Napi::Number>().DoubleValue() : 0.0;
         double maxVal = info.Length() > 4 ? info[4].As<Napi::Number>().DoubleValue() : 0.0;
 
-        nxr::signal::IsolineResult result = nxr::signal::isoline(surface, scalars, numLevels, minVal, maxVal);
+        nxr::spectral::IsolineResult result = nxr::spectral::isoline(surface, scalars, numLevels, minVal, maxVal);
 
         auto obj = Napi::Object::New(env);
         obj.Set("positions", matrixToFloat64Array(env, result.positions));
@@ -1079,7 +1079,7 @@ Napi::Value TrivialJS(const Napi::CallbackInfo& info) {
     Napi::Env env = info.Env();
     return nxrSyncCall(env, [&]() -> Napi::Value {
         const geom::SurfaceArrays surface = surfaceArg(info);
-        const std::map<int, double> singMap = vertexValueMap(info[1], info[2], "operators.trivial");
+        const std::map<int, double> singMap = vertexValueMap(info[1], info[2], "geometry.trivial");
         const ops::DECOperators dec = ops::assembleDECOperators(surface);
         const std::unique_ptr<ops::CholeskyFactor> exact = ops::exactFormFactor(dec);
 
@@ -1107,7 +1107,7 @@ Napi::Value StreamlineJS(const Napi::CallbackInfo& info) {
         double stepCoef = info.Length() > 3 ? info[3].As<Napi::Number>().DoubleValue() : 0.15;
         int maxSteps = info.Length() > 4 ? info[4].As<Napi::Number>().Int32Value() : 1000;
 
-        nxr::signal::StreamlineResult result = nxr::signal::streamline(surface, faceField, numSeeds, stepCoef, maxSteps);
+        nxr::spectral::StreamlineResult result = nxr::spectral::streamline(surface, faceField, numSeeds, stepCoef, maxSteps);
 
         auto obj = Napi::Object::New(env);
         obj.Set("positions", matrixToFloat64Array(env, result.positions));
@@ -1123,7 +1123,7 @@ Napi::Value DeltaJS(const Napi::CallbackInfo& info) {
     return nxrSyncCall(env, [&]() -> Napi::Value {
         if (info.Length() < 3 || !info[0].IsNumber())
             throw nxr::core::Error(nxr::core::ErrorCode::InvalidInput, "synthesis.delta(nV: number, sourceVerts: Int32Array, sourceValues: Float64Array)");
-        return toFloat64Array(env, syn::delta(info[0].As<Napi::Number>().Int32Value(), vertexValueMap(info[1], info[2], "synthesis.delta")));
+        return toFloat64Array(env, syn::delta(info[0].As<Napi::Number>().Int32Value(), vertexValueMap(info[1], info[2], "geometry.delta")));
     });
 }
 
@@ -1158,7 +1158,7 @@ Napi::Value HeatDiffusionJS(const Napi::CallbackInfo& info) {
         if (info.Length() < 4 || !info[0].IsObject())
             throw nxr::core::Error(nxr::core::ErrorCode::InvalidInput, "synthesis.heatDiffusion(M, eig, u0: Float64Array, timesteps: Float64Array, alpha?: number)");
         Eigen::SparseMatrix<double> M = cooToSparse(env, info[0].As<Napi::Object>(), "synthesis.heatDiffusion M");
-        EigenResult eig = eigenArg(info[1], "synthesis.heatDiffusion");
+        EigenResult eig = eigenArg(info[1], "geometry.heatDiffusion");
         Eigen::VectorXd u0 = vectorArg(info[2], "u0");
         Eigen::VectorXd ts = vectorArg(info[3], "timesteps");
         const double alpha = info.Length() > 4 && info[4].IsNumber() ? info[4].As<Napi::Number>().DoubleValue() : 1.0;
@@ -1179,7 +1179,7 @@ Napi::Value HeatDiffusionJS(const Napi::CallbackInfo& info) {
 Napi::Value DampedWaveJS(const Napi::CallbackInfo& info) {
     Napi::Env env = info.Env();
     return nxrSyncCall(env, [&]() -> Napi::Value {
-        EigenResult eig = eigenArg(info[0], "synthesis.dampedWave");
+        EigenResult eig = eigenArg(info[0], "geometry.dampedWave");
         auto opts = info[1].As<Napi::Object>();
         auto modeIdxArr  = opts.Get("modeIndices").As<Napi::Int32Array>();
         auto ampsArr     = opts.Get("amplitudes").As<Napi::Float64Array>();
@@ -1415,7 +1415,7 @@ Napi::Value OperatorByIdJS(const Napi::CallbackInfo& info) {
             throw nxr::core::Error(nxr::core::ErrorCode::InvalidInput,
                 "operators.operatorById(id): id must be a string.");
         const std::string id = info[0].As<Napi::String>().Utf8Value();
-        using namespace nxr::operators::registry;
+        using namespace nxr::geometry::registry;
         const OperatorVariant* v = operatorById(id);
         if (!v) throw nxr::core::Error(nxr::core::ErrorCode::InvalidInput,
             "unknown operator id: " + id);
@@ -1454,7 +1454,7 @@ Napi::Value FieldByIdJS(const Napi::CallbackInfo& info) {
             throw nxr::core::Error(nxr::core::ErrorCode::InvalidInput,
                 "operators.fieldById(id): id must be a string.");
         const std::string id = info[0].As<Napi::String>().Utf8Value();
-        using namespace nxr::operators::registry;
+        using namespace nxr::geometry::registry;
         const FieldVariant* v = fieldById(id);
         if (!v) throw nxr::core::Error(nxr::core::ErrorCode::InvalidInput,
             "unknown field id: " + id);
@@ -1482,16 +1482,16 @@ Napi::Value FieldByIdJS(const Napi::CallbackInfo& info) {
 
 struct Renamed { const char* oldName; const char* newName; };
 static const Renamed kRenamed[] = {
-    {"assembleManifoldOperators", "operators.assembleManifoldOperators"}, {"assembleDECOperators", "operators.assembleDECOperators"},
-    {"assembleConnectionLaplacian", "operators.assembleConnectionLaplacian"}, {"solve", "operators.eigen"}, {"eigsPencil", "operators.eigen"},
-    {"eigs", "operators.eigenOperator"}, {"poisson", "operators.poisson"}, {"heat", "geometry.heat"}, {"tracePath", "geometry.tracePath"},
-    {"exactDistance", "geometry.exactDistance"}, {"hodge", "signal.hodge"}, {"curvatures", "geometry.curvatures"}, {"normals", "geometry.normals"},
-    {"whitney", "signal.whitney"}, {"gradient", "operators.gradient"}, {"isoline", "signal.isoline"}, {"trivial", "operators.trivial"},
-    {"streamline", "signal.streamline"}, {"heatDiffusion", "synthesis.heatDiffusion"}, {"dampedWave", "synthesis.dampedWave"},
+    {"assembleManifoldOperators", "geometry.assembleManifoldOperators"}, {"assembleDECOperators", "geometry.assembleDECOperators"},
+    {"assembleConnectionLaplacian", "geometry.assembleConnectionLaplacian"}, {"solve", "geometry.eigen"}, {"eigsPencil", "geometry.eigen"},
+    {"eigs", "geometry.eigenOperator"}, {"poisson", "geometry.poisson"}, {"heat", "geometry.heat"}, {"tracePath", "geometry.tracePath"},
+    {"exactDistance", "geometry.exactDistance"}, {"hodge", "spectral.hodge"}, {"curvatures", "geometry.curvatures"}, {"normals", "geometry.normals"},
+    {"whitney", "spectral.whitney"}, {"gradient", "geometry.gradient"}, {"isoline", "spectral.isoline"}, {"trivial", "geometry.trivial"},
+    {"streamline", "spectral.streamline"}, {"heatDiffusion", "geometry.heatDiffusion"}, {"dampedWave", "geometry.dampedWave"},
     {"parallel", "geometry.parallel"}, {"extendScalar", "geometry.extendScalar"}, {"logMap", "geometry.logMap"}, {"findCenter", "geometry.findCenter"},
     {"signedHeat", "geometry.signedHeat"}, {"smoothFace", "geometry.smoothFace"}, {"smoothVertex", "geometry.smoothVertex"},
     {"frames", "geometry.frames"}, {"vertexFrames", "geometry.vertexFrames"},
-    {"operatorInfo", "operators.operatorById"}, {"fieldInfo", "operators.fieldById"},
+    {"operatorInfo", "geometry.operatorById"}, {"fieldInfo", "geometry.fieldById"},
 };
 static const char* const kRemovedContext[] = {"createContext", "operators"};
 
@@ -1509,16 +1509,16 @@ Napi::Object Init(Napi::Env env, Napi::Object exports) {
     // the surface as data
     exports.Set("geometry.surfaceArrays", Napi::Function::New(env, SurfaceArraysJS));
     // operators
-    exports.Set("operators.assembleManifoldOperators", Napi::Function::New(env, AssembleManifoldOperatorsJS));
-    exports.Set("operators.assembleDECOperators", Napi::Function::New(env, AssembleDECOperatorsJS));
-    exports.Set("operators.assembleConnectionLaplacian", Napi::Function::New(env, AssembleConnectionLaplacianJS));
-    exports.Set("operators.eigen", Napi::Function::New(env, EigenJS));
-    exports.Set("operators.eigenOperator", Napi::Function::New(env, EigenOperatorJS));
-    exports.Set("operators.poisson", Napi::Function::New(env, PoissonJS));
-    exports.Set("operators.gradient", Napi::Function::New(env, GradientJS));
-    exports.Set("operators.trivial", Napi::Function::New(env, TrivialJS));
-    exports.Set("operators.operatorById", Napi::Function::New(env, OperatorByIdJS));
-    exports.Set("operators.fieldById", Napi::Function::New(env, FieldByIdJS));
+    exports.Set("geometry.assembleManifoldOperators", Napi::Function::New(env, AssembleManifoldOperatorsJS));
+    exports.Set("geometry.assembleDECOperators", Napi::Function::New(env, AssembleDECOperatorsJS));
+    exports.Set("geometry.assembleConnectionLaplacian", Napi::Function::New(env, AssembleConnectionLaplacianJS));
+    exports.Set("geometry.eigen", Napi::Function::New(env, EigenJS));
+    exports.Set("geometry.eigenOperator", Napi::Function::New(env, EigenOperatorJS));
+    exports.Set("geometry.poisson", Napi::Function::New(env, PoissonJS));
+    exports.Set("geometry.gradient", Napi::Function::New(env, GradientJS));
+    exports.Set("geometry.trivial", Napi::Function::New(env, TrivialJS));
+    exports.Set("geometry.operatorById", Napi::Function::New(env, OperatorByIdJS));
+    exports.Set("geometry.fieldById", Napi::Function::New(env, FieldByIdJS));
     // geometry
     exports.Set("geometry.heat", Napi::Function::New(env, HeatJS));
     exports.Set("geometry.tracePath", Napi::Function::New(env, TracePathJS));
@@ -1538,14 +1538,14 @@ Napi::Object Init(Napi::Env env, Napi::Object exports) {
     exports.Set("geometry.smoothFace",   Napi::Function::New(env, SmoothFaceJS));
     exports.Set("geometry.smoothVertex", Napi::Function::New(env, SmoothVertexJS));
     // signal
-    exports.Set("signal.hodge", Napi::Function::New(env, HodgeJS));
-    exports.Set("signal.whitney", Napi::Function::New(env, WhitneyJS));
-    exports.Set("signal.isoline", Napi::Function::New(env, IsolineJS));
-    exports.Set("signal.streamline", Napi::Function::New(env, StreamlineJS));
+    exports.Set("spectral.hodge", Napi::Function::New(env, HodgeJS));
+    exports.Set("spectral.whitney", Napi::Function::New(env, WhitneyJS));
+    exports.Set("spectral.isoline", Napi::Function::New(env, IsolineJS));
+    exports.Set("spectral.streamline", Napi::Function::New(env, StreamlineJS));
     // synthesis
-    exports.Set("synthesis.delta", Napi::Function::New(env, DeltaJS));
-    exports.Set("synthesis.heatDiffusion", Napi::Function::New(env, HeatDiffusionJS));
-    exports.Set("synthesis.dampedWave", Napi::Function::New(env, DampedWaveJS));
+    exports.Set("geometry.delta", Napi::Function::New(env, DeltaJS));
+    exports.Set("geometry.heatDiffusion", Napi::Function::New(env, HeatDiffusionJS));
+    exports.Set("geometry.dampedWave", Napi::Function::New(env, DampedWaveJS));
 
     // the old names, refused with the new (their messages live as long as the module)
     static std::vector<std::string> messages;

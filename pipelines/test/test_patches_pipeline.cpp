@@ -21,10 +21,10 @@
 #include "nxr/io/task/task.h"
 #include "nxr/io/testing/probe.h"
 #include "portable_random.h"
-#include "nxr/select/events.h"
+#include "nxr/selection/events.h"
 #include "nxr/io/measures.h"
 #include "nxr/io/statistic.h"
-#include "nxr/select/dyadic.h"
+#include "nxr/grid/dyadic.h"
 #include "make_grids.h"
 #include "run_definition.h"
 
@@ -126,8 +126,8 @@ int main() {
   }
   SubjectWriter sub = SubjectWriter::open(ds, "S");
   nxrtest::make_tiles(ds, sub);
-  nxr::select::Mesh lm; lm.positions = b.P; lm.faces = b.F; lm.n = nV;
-  const std::vector<double> va = nxr::select::vertexAreas(lm);
+  nxr::grid::Mesh lm; lm.positions = b.P; lm.faces = b.F; lm.n = nV;
+  const std::vector<double> va = nxr::grid::vertexAreas(lm);
   auto field_id = [&](const std::string& n) { return nxr::io::task::Subject::of(sub).require({.cls = nxr::io::task::Cls::field, .name = n, .any_status = true}, n).id; };
   auto sel_row = [&](const std::string& n) { return nxr::io::task::Subject::of(sub).find({.cls = nxr::io::task::Cls::selection, .name = n, .any_status = true}); };
   const int level = 5;                                   // 32 tiles a hemisphere, ~0.9 m² each; the band's wavelength 1.65 m (half of it 0.8: about a bump)
@@ -151,7 +151,7 @@ int main() {
     Eigen::VectorXd m(T);
     for (int t = 0; t < T; ++t) m(t) = (sgn == "negative" ? -1 : 1) * sx[t] / sw[t];
     if (sgn == "magnitude") m = m.cwiseAbs();
-    const double med = nxr::select::median(m), sd = nxr::select::mad(m);
+    const double med = nxr::selection::median(m), sd = nxr::selection::mad(m);
     std::vector<std::set<int>> nb(T);
     for (int f = 0; f < b.nF; ++f) for (int k = 0; k < 3; ++k) { const int a = tile5[b.F[3 * f + k]], c = tile5[b.F[3 * f + (k + 1) % 3]]; if (a != c) { nb[a].insert(c); nb[c].insert(a); } }
     std::vector<int> lab(T, -1), comp(T, -1);

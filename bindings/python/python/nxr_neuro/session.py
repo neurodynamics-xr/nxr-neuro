@@ -1,0 +1,359 @@
+"""THE SESSION (session/include/nxr/session/session.h): the state every copy holds alike and the operations that change it. Each method is one operation,
+proposed and applied (`apply(propose(name, arguments))`); it returns the operation as a dictionary: its `sequence`, `name`, `arguments` and `result`
+("applied", or "refused: " and why; a refused operation changes nothing).
+
+    s = nxr_neuro.Session()
+    s.open_subject(dataset, "sub-01")
+    a = s.make_selection(cortex, cells, name="front")          # cortex: a Manifold (or its id); the id is made now and kept when stored
+    s.set_address(recording.manifold, vertex=10, space_level=3, time_level=8)
+    s.set_grid_mode("dyadic", ratio=4)                          # the grid's mode, switched at any time (not undoable; the address moves to the nearest level)
+    s.coarser("space"); s.move("time", s.state["address"]["time_cell"] + 1); s.seek(150.0)
+    s.store(a["arguments"]["id"]); s.undo()
+
+NAVIGATION (session/include/nxr/session/navigation.h): the address holds a HEADING at its anchor vertex (an angle in the vertex's tangent basis) and the
+PRESET that carries it from vertex to vertex (screen, the starting one; anatomical; geodesic; field). A move whose preset is undefined where it lands is
+carried by the geodesic rule, and the operation's `note` says so.
+
+    s.set_camera(right=(1, 0, 0), up=(0, 0, 1), view=(0, 1, 0))  # the view the screen preset reads: LOCAL to this copy (s.camera), never sent
+    s.turn_left(); s.step_forward(); s.coarser("space"); s.step_forward()   # a step at the address's level: a vertex, or a grid cell
+    s.set_navigation_preset("field", field=flow)                 # follow a vector field (a Field on the surface, [vertices x 3])
+    s.trace_field(200); s.trace_geodesic(0.05)                   # queries: the field's curve from the anchor; the geodesic shot along the heading
+
+THE DISPLAY LAYERS (shared by every copy): what the Stage draws, bottom to top, each showing one thing by id, with its looks (checked against the
+schema's $defs.look and $defs.<kind>_look). The operations of one gesture (a slider's drag) carry one `gesture` and are one undo step.
+
+    d = s.add_display_layer("field", object=flow)["arguments"]["id"]   # slots by the field's type (complex: |v| as colour, v as arrows)
+    for k, mm in enumerate((4, 5, 6)): s.set_look(d, {"mm": mm}, form="v", gesture="drag-1")   # one undo step
+    s.set_look(d, {"cmap": "cividis"}, form="abs")               # a built-in colormap of the atlas, by name
+
+THE REPLICA PROTOCOL (session/include/nxr/session/replica.h; docs/specs/2026-12-12-replica-protocol.md): copies kept identical by messages over a
+transport. The kernel's copy orders (a sequencer); another copy (a browser's Stage, a worker) follows: its operations are proposed, numbered and echoed by the
+sequencer, and applied by every copy. A transport is the host's `send(structured, buffers)` and the messages it hands in (`receive`, `closed`).
+
+    kernel, stage = Session(), Session()
+    link = Loopback()                                            # in-process, for tests; a widget's comm is a Transport
+    Replica(kernel, "sequencer").connect(link.a)
+    Replica(stage, "follower").connect(link.b); link.pump()
+    t = Transport(lambda structured, buffers: comm.send(structured, buffers))   # comm.on_msg: t.receive(msg["content"]["data"], msg["buffers"])
+"""
+
+from __future__ import annotations
+
+import json
+
+import numpy as np
+
+from . import _core
+
+__all__ = ["Session", "Replica", "Transport", "Loopback"]
+
+
+def _id(x):
+    return x if x is None or isinstance(x, str) else x.id
+
+
+def _step(part, neighbour, field) -> dict:
+    return {k: v for k, v in dict(part=part, neighbour=None if neighbour is None else int(neighbour), field=_id(field)).items() if v is not None}
+
+
+class Session:
+    """A copy of the session. `state` (a dict, $defs.session_state), `log` (the operations), `object(id)` (the same instance every time),
+    `value(id)` (a selection's elements), `grid(manifold)`, `cell()`, `subscribe(callback)` (returns the call that unsubscribes)."""
+
+    def __init__(self, origin: str = "", grid_mode=None):
+        self._s = _core._Session(origin, grid_mode if grid_mode is not None else _core.GridMode())
+
+    # ── the operation format ──
+    def propose(self, name: str, /, gesture: str = "", **arguments) -> dict:
+        """an operation, not applied; `gesture`: the gesture it belongs to (consecutive undoable operations of one gesture are one undo step)"""
+        return {**json.loads(self._s.propose(name, json.dumps(arguments))), "gesture": gesture}
+
+    def apply(self, operation: dict) -> dict:
+        return json.loads(self._s.apply(json.dumps(operation)))
+
+    def resolve(self, operation: dict) -> list[dict]:
+        """the operations to send for one: a navigation move under the screen preset reads this copy's camera, so it becomes a `set_address` and a
+        `set_heading` that every copy applies alike; any other operation is returned as it is"""
+        return json.loads(self._s.resolve(json.dumps(operation)))
+
+    def do(self, name: str, /, gesture: str = "", **arguments) -> dict:
+        """propose, resolve and apply; the first operation applied (the move itself), or the one refused"""
+        first = None
+        for op in self.resolve(self.propose(name, gesture=gesture, **arguments)):
+            done = self.apply(op)
+            first = first or done
+            if done["result"] not in ("applied", "proposed"):
+                return done
+        return first
+
+    def put_made(self, made):
+        """a MADE object put in this copy: in play for its operations before it is stored (and counted in the device memory plan when it is on a device)"""
+        self._s.put_made(made)
+        return made
+
+    def set_device_budget(self, device: str, bytes: int | None) -> None:
+        """THE DEVICE MEMORY PLAN: the bytes `device` may hold for this copy's made objects on it (None: no limit); a put or a budget over it is refused"""
+        self._s.set_device_budget(device, None if bytes is None else int(bytes))
+
+    device_plan = property(lambda self: json.loads(self._s.device_plan()),
+                           doc="{device: {resident, budget, objects {id: bytes}}}: the made objects' bytes held on each device")
+
+    def put_array(self, id: str, values) -> None:
+        self._s.put_array(id, [int(v) for v in np.asarray(values).ravel()])
+
+    # ── what it holds ──
+    origin = property(lambda self: self._s.origin)
+    grid_mode = property(lambda self: self._s.grid_mode)
+    state = property(lambda self: json.loads(self._s.state()))
+    log = property(lambda self: json.loads(self._s.log()))
+    camera = property(lambda self: json.loads(self._s.camera()), doc="this copy's camera {right, up, view} (local: not in `state`, never sent), or None")
+
+    def object(self, id: str):
+        return self._s.object(id)
+
+    def value(self, id: str):
+        return self._s.value(id)
+
+    def grid(self, manifold, through=None):
+        """the joint grid (space x time, a missing factor a point) the address uses on `manifold`; points go `through=(surface, vertex_channel)`"""
+        return self._s.grid(_id(manifold), None if through is None else (through[0], [int(v) for v in np.asarray(through[1]).ravel()]))
+
+    def cell(self):
+        return self._s.cell()
+
+    def extent(self):
+        """the union (start, stop) (s) of the time lines in play, each with its own origin: the clock's span when none is set; None: no time line in play"""
+        return self._s.extent()
+
+    def cell_record(self, manifold) -> dict:
+        """what a result stored per grid unit of `manifold` records: {grid_tree: the stored tree's id (stored now if it is not yet), grid_mode}"""
+        return json.loads(self._s.cell_record(_id(manifold)))
+
+    def trace_geodesic(self, length: float) -> dict:
+        """the geodesic shot from the anchor along the heading for `length` (the surface's unit): positions [n x 3], each point's vertices and weights
+        on the mesh, its length and whether it hit the boundary"""
+        out = json.loads(self._s.trace_geodesic(float(length)))
+        return {**out, **{k: np.asarray(out[k]) for k in ("positions", "vertices", "weights")}}
+
+    def trace_field(self, steps: int = 1000, sense: int = 1) -> dict:
+        """the field preset's field followed from the anchor (sense -1: against it): the vertices, and why it stopped"""
+        out = json.loads(self._s.trace_field(int(steps), int(sense)))
+        return {**out, "vertices": np.asarray(out["vertices"], np.int64)}
+
+    def shortest_path(self, to: int) -> np.ndarray:
+        """on a graph manifold, "straight": the shortest path from the anchor to vertex `to`"""
+        return np.asarray(json.loads(self._s.shortest_path(int(to)))["vertices"], np.int64)
+
+    def subscribe(self, callback):
+        return self._s.subscribe(lambda text: callback(json.loads(text)))
+
+    def be_sequencer(self, handle=None):
+        """this copy orders the operations and writes through `handle` (nxr_neuro.open(dataset, mode="write")); None: each store opens its own writer"""
+        self._s.be_sequencer(None if handle is None else handle._through())
+
+    # ── the operations ──
+    def open_subject(self, dataset, subject: str) -> dict:
+        return self.do("open_subject", dataset=str(dataset), subject=subject)
+
+    def close_subject(self, subject: str) -> dict:
+        return self.do("close_subject", subject=subject)
+
+    def make_selection(self, manifold, cells, name: str | None = None, gesture: str = "") -> dict:
+        op = self.propose("make_selection", gesture=gesture, manifold=_id(manifold), **({} if name is None else {"name": name}))
+        self.put_array(op["arguments"]["id"], cells)
+        return self.apply(op)
+
+    def combine(self, how: str, first: str, second: str, name: str | None = None, gesture: str = "") -> dict:
+        return self.do("combine_selections", gesture=gesture, how=how, first=first, second=second, **({} if name is None else {"name": name}))
+
+    def select(self, id: str | None = None) -> dict:
+        return self.do("select", id=id)
+
+    def store(self, made, name: str | None = None, subject: str | None = None) -> dict:
+        """store a made object under its id: a selection made in the session (its id), or a MADE manifold or field (the object: a made product's made
+        factors and a made field's made manifold are stored with it); `subject`: the open subject to store it in (default: the subject its stored inputs
+        lie in, else the one open)"""
+        if not isinstance(made, str):
+            self._s.put_made(made)
+        given = dict(name=name, subject=subject)
+        return self.do("store", id=_id(made), **{k: v for k, v in given.items() if v is not None})
+
+    def set_address(self, manifold, vertex=None, space_level=None, time_level=None, time_cell=None) -> dict:
+        given = dict(vertex=vertex, space_level=space_level, time_level=time_level, time_cell=time_cell)
+        return self.do("set_address", manifold=_id(manifold), **{k: int(v) for k, v in given.items() if v is not None})
+
+    def set_grid_mode(self, kind: str = "dyadic", ratio: int = 2, grid_cell_vertices: int = 0, grid_cell_samples: int = 0) -> dict:
+        return self.do("set_grid_mode", kind=kind, ratio=int(ratio), grid_cell_vertices=int(grid_cell_vertices), grid_cell_samples=int(grid_cell_samples))
+
+    def store_grid_tree(self, manifold) -> dict:
+        return self.do("store_grid_tree", manifold=_id(manifold))
+
+    def coarser(self, part: str) -> dict:
+        return self.do("address_coarser", part=part)
+
+    def finer(self, part: str) -> dict:
+        return self.do("address_finer", part=part)
+
+    def move(self, part: str, cell: int) -> dict:
+        return self.do("address_move", part=part, cell=int(cell))
+
+    def level(self, part: str, level: int) -> dict:
+        return self.do("address_level", part=part, level=int(level))
+
+    def seek(self, time: float) -> dict:
+        return self.do("seek", time=float(time))
+
+    def set_rate(self, rate: float) -> dict:
+        return self.do("set_rate", rate=float(rate))
+
+    def play(self) -> dict:
+        return self.do("play")
+
+    def pause(self, time: float | None = None) -> dict:
+        return self.do("pause", **({} if time is None else {"time": float(time)}))
+
+    def set_loop(self, on: bool) -> dict:
+        return self.do("set_loop", on=bool(on))
+
+    def set_span(self, span=None) -> dict:
+        return self.do("set_span", span=None if span is None else [float(span[0]), float(span[1])])
+
+    def set_clip_span(self, span=None) -> dict:
+        return self.do("set_clip_span", span=None if span is None else [float(span[0]), float(span[1])])
+
+    def set_cell_span(self, span=None) -> dict:
+        """the selected cell (a window picked on a time ruler): the address reads its centre when the playhead is outside it; None: none"""
+        return self.do("set_cell_span", span=None if span is None else [float(span[0]), float(span[1])])
+
+    def set_navigation_preset(self, preset: str, field=None, threshold: float | None = None) -> dict:
+        """screen, anatomical, geodesic or field (`field`: a vector field on the surface, or its id); the heading is read from it at the anchor"""
+        return self.do("set_navigation_preset", preset=preset, **({} if field is None else {"field": _id(field)}),
+                       **({} if threshold is None else {"threshold": float(threshold)}))
+
+    def set_heading(self, angle: float) -> dict:
+        return self.do("set_heading", angle=float(angle))
+
+    def set_camera(self, right, up, view) -> dict:
+        return self.do("set_camera", right=[float(x) for x in right], up=[float(x) for x in up], view=[float(x) for x in view])
+
+    def turn_left(self) -> dict:
+        return self.do("turn_left")
+
+    def turn_right(self) -> dict:
+        return self.do("turn_right")
+
+    def step_forward(self, part: str | None = None, neighbour: int | None = None, field=None) -> dict:
+        """one step at the address's level along the heading (a line: along time; a graph manifold: to `neighbour` or along `field`'s steepest edge)"""
+        return self.do("step_forward", **_step(part, neighbour, field))
+
+    def step_backward(self, part: str | None = None, neighbour: int | None = None, field=None) -> dict:
+        return self.do("step_backward", **_step(part, neighbour, field))
+
+    # ── the display layers ──
+    def add_display_layer(self, kind: str, object=None, manifold=None, level: int | None = None, name: str | None = None, looks: dict | None = None,
+                          slots: dict | None = None, opacity: float | None = None, mask=None, index: int | None = None, params: dict | None = None,
+                          gesture: str = "") -> dict:
+        """kind field, selection, labelling (`object`), grid (`manifold`, `level`), surface (`manifold`), address or heading; on top unless `index`"""
+        given = dict(name=name, looks=looks, slots=slots, opacity=None if opacity is None else float(opacity), mask=_id(mask),
+                     index=None if index is None else int(index), params=params)
+        shows = dict(kind=kind, object=_id(object), manifold=_id(manifold), level=None if level is None else int(level))
+        return self.do("add_display_layer", gesture=gesture, shows=shows, **{k: v for k, v in given.items() if v is not None})
+
+    def remove_display_layer(self, id: str, gesture: str = "") -> dict:
+        return self.do("remove_display_layer", gesture=gesture, id=id)
+
+    def update_display_layer(self, id: str, gesture: str = "", **changes) -> dict:
+        """any of name, opacity, mask (None: none), shows (another object of the same kind: dict(kind=..., object=...))"""
+        return self.do("update_display_layer", gesture=gesture, id=id, **{k: _id(v) if k == "mask" else v for k, v in changes.items()})
+
+    def set_visible(self, id: str, visible: bool, gesture: str = "") -> dict:
+        return self.do("set_visible", gesture=gesture, id=id, visible=bool(visible))
+
+    def move_display_layer(self, id: str, index: int, gesture: str = "") -> dict:
+        return self.do("move_display_layer", gesture=gesture, id=id, index=int(index))
+
+    def set_look(self, id: str, look: dict, form: str | None = None, gesture: str = "") -> dict:
+        """merge `look`'s keys into the look of `form` (a field's form id; None for every other kind's one look)"""
+        return self.do("set_look", gesture=gesture, id=id, look=look, **({} if form is None else {"form": form}))
+
+    def set_slot(self, id: str, slot: str, form: str | None, gesture: str = "") -> dict:
+        return self.do("set_slot", gesture=gesture, id=id, slot=slot, form=form)
+
+    def set_active_display_layer(self, id: str | None = None) -> dict:
+        return self.do("set_active_display_layer", id=id)
+
+    @property
+    def history_limit(self) -> int:
+        """the undo steps kept (default 200; 0: no limit); a new step past it drops the oldest. Every copy of a session uses the same limit"""
+        return self._s.history_limit
+
+    @history_limit.setter
+    def history_limit(self, limit: int) -> None:
+        self._s.history_limit = limit
+
+    def undo(self, gesture: str = "") -> dict:
+        """`gesture`: the gesture the undo opens (later operations carrying it change the restored present in place and keep the redo)"""
+        return self.do("undo", gesture=gesture)
+
+    def redo(self, gesture: str = "") -> dict:
+        return self.do("redo", gesture=gesture)
+
+
+class Transport:
+    """A message transport for a Replica: `send(structured: dict, buffers: list[bytes])` is the host's (a widget's comm, a pipe); the host calls `receive`
+    for each message that arrives and `closed()` when the link goes down."""
+
+    def __init__(self, send):
+        self._t = _core._CallbackTransport(lambda text, buffers: send(json.loads(text), buffers))
+
+    def receive(self, structured, buffers=()) -> None:
+        self._t.receive(structured if isinstance(structured, str) else json.dumps(structured), [bytes(b) for b in buffers])
+
+    def closed(self) -> None:
+        self._t.closed()
+
+    open = property(lambda self: self._t.open)
+
+
+class Loopback:
+    """Two copies in one process (tests): ends `a` and `b`; `pump()` delivers what was sent, in order; `close()` takes the link down."""
+
+    def __init__(self):
+        self._l = _core._Loopback()
+        self.a, self.b = self._l.a, self._l.b
+
+    def pump(self) -> int:
+        return self._l.pump()
+
+    def close(self) -> None:
+        self._l.close()
+
+
+class Replica:
+    """`session` kept identical with the other copies: role "sequencer" (orders the operations, echoes them; the kernel) or "follower" (its operations are
+    proposed and applied when echoed; a follower's method returns the operation with result "proposed"). `diverged` is empty while the copies agree.
+    `datasets=False`: a follower that reads no dataset (a browser's copy): its sequencer sends it the rows of what comes into play, and it reads arrays
+    through the sequencer."""
+
+    def __init__(self, session: Session, role: str = "follower", datasets: bool = True):
+        self.session = session
+        self._r = _core._Replica(session._s, role, bool(datasets))
+
+    def connect(self, transport) -> None:
+        self._r.connect(getattr(transport, "_t", transport))
+
+    def read(self, object, name: str, done, start=(), stop=()) -> None:
+        """an array of an object (a region [start, stop)): a follower's read through the sequencer; a sequencer's of what a copy that joined made and holds
+        (a result computed on its device). `done(structured, buffers)`"""
+        self._r.read(_id(object), name, [int(v) for v in start], [int(v) for v in stop], lambda text, buffers: done(json.loads(text), buffers))
+
+    def read_cells(self, field, space_level: int, time_level: int, cells, done, name: str = "values") -> None:
+        """a field's values at joint grid cells [(space cell, time cell)], read by the sequencer: `done(structured, buffers)`, the elements of each cell in
+        the grid's order (structured["counts"] a cell), or a refusal"""
+        self._r.read_cells(_id(field), int(space_level), int(time_level), [(int(s), int(t)) for s, t in cells],
+                           lambda text, buffers: done(json.loads(text), buffers), name)
+
+    role = property(lambda self: self._r.role)
+    connected = property(lambda self: self._r.connected)
+    diverged = property(lambda self: self._r.diverged)
+    refusals = property(lambda self: json.loads(self._r.refusals))

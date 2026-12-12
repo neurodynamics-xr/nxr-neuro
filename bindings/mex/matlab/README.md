@@ -34,16 +34,16 @@ symbols; it exports only `mexFunction` and `mexfilerequiredapiversion`. SQLite (
 Conventions, once: signals are `[channels x samples]`; options are name=value (`segment_samples=512`, or `'segment_samples', 512`) with the wheel's names and defaults;
 **precision follows the input** (single in, single out; integers and logicals are computed as double); **indices are 1-based**, as everywhere in MATLAB (the wheel's are
 0-based): faces, bins, samples, channels, the gaps' first sample, and a GIFTI triangle's vertex indices. Errors carry identifiers: `nxr:invalidArgument`, `nxr:formatError`,
-`nxr:unsupported` (a valid file the reader refuses, with the reason), `nxr:io`, and the library's own (`nxr:...`). `help nxr.compute.signal.psd` gives each function's meaning,
+`nxr:unsupported` (a valid file the reader refuses, with the reason), `nxr:io`, and the library's own (`nxr:...`). `help nxr.compute.spectral.psd` gives each function's meaning,
 default and unit.
 
 | MATLAB | Python wheel | |
 |---|---|---|
-| `r = nxr.compute.signal.psd(x, sfreq, ...)` | `compute.signal.psd` | `r.frequencies`, `r.psd`, `r.segments`, `r.segments_skipped` |
-| `r = nxr.compute.signal.xpsd(x, sfreq, bins, ...)` | `compute.signal.xpsd` | `bins` is `[groups x 2]`, 1-based; `r.real`, `r.imag` are `[groups x channels x channels]` |
-| `y = nxr.compute.signal.lowpass(x, upper, sfreq, ...)`, `highpass(x, lower, sfreq)`, `bandpass(x, lower, upper, sfreq)`, `bandstop(...)`, `notch(x, frequencies, sfreq)` | `compute.signal.*` | |
-| `r = nxr.compute.stats.pca(x, scale="none")`, `y = nxr.compute.stats.reconstruct(scores, components, mean, scale, k)` | `compute.pca.*` | `r.components`, `r.singular_values`, ... as the wheel's fields; per-component lists are rows |
-| `r = nxr.compute.operators.eigen(vertices, faces, k, ...)` | `compute.operators.eigen` | faces 1-based; `r.eigenvalues` is a column |
+| `r = nxr.compute.spectral.psd(x, sfreq, ...)` | `compute.spectral.psd` | `r.frequencies`, `r.psd`, `r.segments`, `r.segments_skipped` |
+| `r = nxr.compute.spectral.xpsd(x, sfreq, bins, ...)` | `compute.spectral.xpsd` | `bins` is `[groups x 2]`, 1-based; `r.real`, `r.imag` are `[groups x channels x channels]` |
+| `y = nxr.compute.spectral.lowpass(x, upper, sfreq, ...)`, `highpass(x, lower, sfreq)`, `bandpass(x, lower, upper, sfreq)`, `bandstop(...)`, `notch(x, frequencies, sfreq)` | `compute.spectral.*` | |
+| `r = nxr.compute.statistics.pca(x, scale="none")`, `y = nxr.compute.statistics.reconstruct(scores, components, mean, scale, k)` | `compute.pca.*` | `r.components`, `r.singular_values`, ... as the wheel's fields; per-component lists are rows |
+| `r = nxr.compute.geometry.eigen(vertices, faces, k, ...)` | `compute.geometry.eigen` | faces 1-based; `r.eigenvalues` is a column |
 | `rec = nxr.io.open_edf(path)`, `open_bdf`, `open_brainvision`, `open_eeglab`, `open_fif` | `io.open_*` | a `nxr.io.Recording`: `rec.header` (struct), `rec.read(first, last)`, `rec.read_all()`, `rec.close()` |
 | `[x, header] = nxr.io.read_edf(path, first=1, last=1000)` (or `all=true`), `read_bdf`, `read_brainvision`, `read_eeglab`, `read_fif` | `io.read_*` | the span is always stated: `first` and `last` (inclusive), or `all=true` |
 | `[data, header] = nxr.io.read_nifti(path)`, `image = nxr.io.read_gifti(path)`, `[t, names] = nxr.io.read_tsv(path)` | `io.read_nifti`, `read_gifti`, `read_tsv` | |
@@ -52,8 +52,8 @@ default and unit.
 rec = nxr.io.open_fif("sub-01_raw.fif");
 rec.header.sampling_rate, rec.header.n_samples
 x = rec.read(1, 10000);                                  % [channels x samples], SI units
-y = nxr.compute.signal.bandpass(x, 8, 12, rec.header.sampling_rate);
-r = nxr.compute.signal.psd(y, rec.header.sampling_rate, segment_samples=512);
+y = nxr.compute.spectral.bandpass(x, 8, 12, rec.header.sampling_rate);
+r = nxr.compute.spectral.psd(y, rec.header.sampling_rate, segment_samples=512);
 plot(r.frequencies, r.psd(1, :))
 ```
 
@@ -109,13 +109,13 @@ its first argument and rebuilds the library's `SurfaceArrays` from it. A factori
 
 ```matlab
 S   = nxr_compute('geometry.surfaceArrays', V, F);          % once; opts: intrinsicDelaunay, mollify, flipEps, surface
-ops = nxr_compute('operators.assembleManifoldOperators', S);
-eig = nxr_compute('operators.eigen', ops.cotanLaplacian, ops.mass, 6, [], true, true);   % K, M, k, sigma ([] = shift ladder), normalize, removeDC
+ops = nxr_compute('geometry.assembleManifoldOperators', S);
+eig = nxr_compute('geometry.eigen', ops.cotanLaplacian, ops.mass, 6, [], true, true);   % K, M, k, sigma ([] = shift ladder), normalize, removeDC
 d   = nxr_compute('geometry.heat', S, 1);                   % geodesic distance; a cell array of source sets gives one column per set
-hd  = nxr_compute('signal.hodge', S, omega);                % omega: a 1-form on the operator (intrinsic triangulation) mesh's edges
+hd  = nxr_compute('spectral.hodge', S, omega);                % omega: a 1-form on the operator (intrinsic triangulation) mesh's edges
 cur = nxr_compute('geometry.curvatures', S);
-u0  = nxr_compute('synthesis.delta', ops.nV, 1, 1.0);
-hf  = nxr_compute('synthesis.heatDiffusion', ops.mass, eig, u0, 0:0.1:1, 1.0);
+u0  = nxr_compute('geometry.delta', ops.nV, 1, 1.0);
+hf  = nxr_compute('geometry.heatDiffusion', ops.mass, eig, u0, 0:0.1:1, 1.0);
 ```
 
 Commands (indices 1-based):
@@ -127,14 +127,14 @@ Commands (indices 1-based):
 - `synthesis.`: `delta`, `heatDiffusion`, `dampedWave`, `randomDecomposed1Form`.
 - Batch forms where the library has them: `geometry.heat` and `geometry.signedHeat` take a cell array of source sets (or curves), `geometry.parallel` cell arrays of
   sources and vectors, `geometry.logMap` a vector of sources (a struct array back).
-- A 1-form (`signal.hodge`, `signal.whitney`, `synthesis.randomDecomposed1Form`) is indexed by the operator (intrinsic triangulation) mesh's edges.
+- A 1-form (`spectral.hodge`, `spectral.whitney`, `geometry.randomDecomposed1Form`) is indexed by the operator (intrinsic triangulation) mesh's edges.
 
 **Old names are refused, never aliased.** `nxr_compute('heat', ...)` raises `nxr:renamed`: "The command "heat" was renamed: use "geometry.heat"" (likewise `solve`
-and `precompute`, now `operators.eigen` with its `normalize` and `removeDC` arguments; `hodge`, now `signal.hodge`; and so on). The former context commands
+and `precompute`, now `geometry.eigen` with its `normalize` and `removeDC` arguments; `hodge`, now `spectral.hodge`; and so on). The former context commands
 (`create`, `destroy`, `topology`, `geometry`, `gauge`, `bundle`, `operators`, `embedded`, `intrinsic`, `extrinsic`, `facets`) went with the surface class and
 are refused with the reason: the surface is now the data of `geometry.surfaceArrays`, passed to each command. `version` is unchanged.
 
-Errors: library errors carry their identifier (`nxr:invalidInput`, `nxr:cancelled`, ...); `operators.eigen` honours Ctrl-C.
+Errors: library errors carry their identifier (`nxr:invalidInput`, `nxr:cancelled`, ...); `geometry.eigen` honours Ctrl-C.
 
 ## Usage of the wrappers
 

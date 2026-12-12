@@ -15,10 +15,10 @@
 #include "nxr/geometry/charts.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/frames.h"
-#include "nxr/select/dyadic.h"
-#include "nxr/measurement/reduce.h"
+#include "nxr/grid/dyadic.h"
+#include "nxr/selection/reduce.h"
 
-using namespace nxr::select;
+using namespace nxr::selection; using namespace nxr::grid;
 using Eigen::MatrixXd;
 using Eigen::VectorXd;
 
@@ -37,9 +37,9 @@ static MatrixXd row(const VectorXd& v) { return v.transpose(); }
 template <class T> static MatrixXd rowOf(const std::vector<T>& v) { MatrixXd m(1, static_cast<Eigen::Index>(v.size())); for (size_t k = 0; k < v.size(); ++k) m(0, static_cast<Eigen::Index>(k)) = static_cast<double>(v[k]); return m; }
 static double wrap(double a) { return std::remainder(a, 2 * M_PI); }
 
-// THE TILE SUMMARIES are measures now: `nxr::measurement::reduce` over the tiles' vertices, area-weighted (the arithmetic nxr's measure.scalars.map_stats / measure.vectors.vector_stats and the
+// THE TILE SUMMARIES are measures now: `nxr::selection::reduce` over the tiles' vertices, area-weighted (the arithmetic nxr's measure.scalars.map_stats / measure.vectors.vector_stats and the
 // Levi-Civita resultant had). A vertex whose components are not finite is left out of the tiles (member -1), as the caller of the reduction does.
-namespace ms = nxr::measurement;
+namespace ms = nxr::selection;
 static ms::Ingredients overTiles(const std::vector<int32_t>& node, int nodes, const std::vector<double>& area, const double* x) {
     nxr::selection::MemberOfElement m; m.member_of = node; m.members = nodes;
     ms::Ingredients g(1, nodes);
@@ -59,7 +59,7 @@ static ScalarSummary scalarSummary(const std::vector<int32_t>& node, int nodes, 
     return s;
 }
 struct FrameSummary { VectorXd w, c1, c2, cn, c11, c22, c12, mag; };
-static FrameSummary frameSummary(const std::vector<int32_t>& node, int nodes, const std::vector<double>& area, const nxr::select::Mat3& e1, const nxr::select::Mat3& e2, const nxr::select::Mat3& normal, const nxr::select::Mat3& v) {
+static FrameSummary frameSummary(const std::vector<int32_t>& node, int nodes, const std::vector<double>& area, const nxr::grid::Mat3& e1, const nxr::grid::Mat3& e2, const nxr::grid::Mat3& normal, const nxr::grid::Mat3& v) {
     const size_t n = node.size();
     std::vector<int32_t> nd = node;
     std::vector<double> c1(n), c2(n), cn(n), c11(n), c22(n), c12(n), mag(n);
@@ -78,10 +78,10 @@ static FrameSummary frameSummary(const std::vector<int32_t>& node, int nodes, co
     return f;
 }
 // a tile's resultant: the sum of the vector map carried to the tile centre (carriedToCentre, pointwise) over the tile's vertices; weight and magnitude as the old resultant returned them
-static Eigen::VectorXcd lcResultant(const std::vector<int32_t>& node, int nodes, const std::vector<double>& area, const nxr::select::Mat3& e1, const nxr::select::Mat3& e2, const VectorXd& rho, const nxr::select::Mat3& v,
+static Eigen::VectorXcd lcResultant(const std::vector<int32_t>& node, int nodes, const std::vector<double>& area, const nxr::grid::Mat3& e1, const nxr::grid::Mat3& e2, const VectorXd& rho, const nxr::grid::Mat3& v,
                                     VectorXd* weight = nullptr, VectorXd* magnitude = nullptr) {
     std::vector<char> finite;
-    const Eigen::VectorXcd z = nxr::select::carriedToCentre(e1, e2, rho, v, &finite);
+    const Eigen::VectorXcd z = nxr::grid::carriedToCentre(e1, e2, rho, v, &finite);
     std::vector<int32_t> nd = node;
     std::vector<double> re(node.size()), im(node.size()), mg(node.size());
     for (size_t r = 0; r < node.size(); ++r) { if (!finite[r]) nd[r] = -1; re[r] = finite[r] ? z[static_cast<Eigen::Index>(r)].real() : 0.0; im[r] = finite[r] ? z[static_cast<Eigen::Index>(r)].imag() : 0.0; mg[r] = finite[r] ? std::abs(z[static_cast<Eigen::Index>(r)]) : 0.0; }
@@ -93,7 +93,7 @@ static Eigen::VectorXcd lcResultant(const std::vector<int32_t>& node, int nodes,
     return out;
 }
 struct VectorSummary { FrameSummary frame; Eigen::VectorXcd transported; VectorXd weight, resultantLength; };
-static VectorSummary vectorSummary(const std::vector<int32_t>& node, int nodes, const std::vector<double>& area, const nxr::select::Mat3& e1, const nxr::select::Mat3& e2, const nxr::select::Mat3& normal, const VectorXd& rho, const nxr::select::Mat3& v) {
+static VectorSummary vectorSummary(const std::vector<int32_t>& node, int nodes, const std::vector<double>& area, const nxr::grid::Mat3& e1, const nxr::grid::Mat3& e2, const nxr::grid::Mat3& normal, const VectorXd& rho, const nxr::grid::Mat3& v) {
     VectorSummary s;
     s.frame = frameSummary(node, nodes, area, e1, e2, normal, v);
     VectorXd mg;
@@ -160,7 +160,7 @@ static void meshParity(Golden& g) {
     // the vector field, its frame, and the Levi-Civita connection (the golden's meshes both carry them)
     const VectorXd alpha = g.mat("alpha").row(0).transpose();
     const MatrixXd E1 = g.mat("e1"), E2 = g.mat("e2"), NN = g.mat("nrm"), VV = g.mat("v");
-    nxr::select::Mat3 e1 = E1, e2 = E2, nrm = NN, v = VV;
+    nxr::grid::Mat3 e1 = E1, e2 = E2, nrm = NN, v = VV;
     nxr::geometry::ChartKit kit(mesh.positions.data(), n, mesh.faces.data(), nF);
     const VectorXd gauge = nxr::geometry::gaugeAngle(kit, e1);
     // the golden's e1 is the Studio's basis turned by alpha (the Studio's gauge); the gauge is geometry-central's now, so `gauge` (the angle of e1 in it) is NOT alpha. rho and Omega are the
@@ -227,12 +227,12 @@ static void treeParity(Golden& g) {
     bool same = true;
     for (int d = 0; d <= finest; ++d) {
         const MatrixXd codes = g.mat("codes" + std::to_string(d));
-        const Tree t = subjectTree(P.data(), n, F.data(), static_cast<int>(Fm.rows()), d);
+        const bisection::Tree t = subjectTree(P.data(), n, F.data(), static_cast<int>(Fm.rows()), d);
         const bool eqd = t.finest == finest && maxDiff(rowOf(t.codes), codes) == 0;
         if (!eqd) std::cout << "  depth " << d << " differs: finest " << t.finest << ", codes diff " << maxDiff(rowOf(t.codes), codes) << "\n";
         same = same && eqd;
     }
-    const Tree t = subjectTree(P.data(), n, F.data(), static_cast<int>(Fm.rows()));
+    const bisection::Tree t = subjectTree(P.data(), n, F.data(), static_cast<int>(Fm.rows()));
     std::cout << "  tree: finest " << t.finest << " (golden " << finest << "), depth " << t.depth << ", pieces " << t.runs.size() << "\n";
     EXPECT(same && t.depth == finest && t.runs.size() == 2, "two pieces: the subject tree's codes h 2^D + t equal the per-piece Studio ladders at every depth");
     const std::vector<int32_t> up = t.at(1);
@@ -286,7 +286,7 @@ static void foldedSheet() {
     const nxr::geometry::Mat3 nrm = nxr::geometry::vertexNormals(P.data(), n, F.data(), nF);
     nxr::geometry::ChartKit kit(P.data(), n, F.data(), nF);
     // the uniform flow: the unit tangent along the sheet's x direction (parallel along the whole sheet: the sheet is a cylinder, flat)
-    nxr::select::Mat3 v(n, 3), e1(n, 3), e2(n, 3);
+    nxr::grid::Mat3 v(n, 3), e1(n, 3), e2(n, 3);
     for (int j = 0; j < ny; ++j) for (int i = 0; i < nx; ++i) {
         const int q = id(i, j);
         const double x = Lx * i / (nx - 1), s = h * k * std::cos(k * x), nrmv = std::sqrt(1 + s * s);
@@ -330,7 +330,7 @@ static void sphereTransport() {
     icosphere(4, P, F, 1.0);
     const int n = static_cast<int>(P.size() / 3), nF = static_cast<int>(F.size() / 3);
     nxr::geometry::ChartKit kit(P.data(), n, F.data(), nF);
-    nxr::select::Mat3 e1(n, 3), e2(n, 3);
+    nxr::grid::Mat3 e1(n, 3), e2(n, 3);
     const Eigen::Vector3d z(0, 0, 1);
     for (int i = 0; i < n; ++i) {
         const Eigen::Vector3d q(P[3 * i], P[3 * i + 1], P[3 * i + 2]);

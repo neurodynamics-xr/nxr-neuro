@@ -32,7 +32,7 @@
 #include "nxr/pipelines/runner.h"
 
 using namespace nxr::io;
-namespace g = nxr::pipelines::graph;
+namespace g = nxr::pipelines::expression;
 
 namespace {
 [[noreturn]] void usage(const std::string& prog, const std::string& m) { throw cli::Usage(prog + ": error: " + m); }
@@ -130,7 +130,7 @@ int run_main(const std::vector<std::string>& rest) {
 //   DEFINITION     one of nxr-neuro's own (by name) or a .yaml path
 //   --dataset, --subject   the subject whose stored records type the inputs (read only; both or neither)
 //   --set          a parameter, NAME=VALUE with VALUE read as YAML; `--set NAME` alone chooses a preset (as `run`'s)
-//   --signatures   a JSON file of node signatures another program implements ({"nodes": [...]}; nxr/graph/type_json.h): checked with the rest, never run
+//   --signatures   a JSON file of node signatures another program implements ({"nodes": [...]}; nxr/expression/type_json.h): checked with the rest, never run
 //   --inputs       without a dataset: a JSON file of each input's type by name (the structured form or the printed form)
 int compile_main(const std::vector<std::string>& rest) {
   const std::string prog = "nxr-neuro compile";
@@ -162,5 +162,13 @@ int compile_main(const std::vector<std::string>& rest) {
   rq.signatures = json_file("--signatures");
   if (const Json in = json_file("--inputs"); !in.is_null()) rq.inputs = in;
   cli::emit_result(cli::call(prog, [&] { return nxr::pipelines::face::compile(rq); }).result);
+  return 0;
+}
+
+// nxr-neuro show types [--out FILE]: the type system as a JSON Schema (face.h `show_types`)
+int types_main(const std::vector<std::string>& rest) {
+  const std::string prog = "nxr-neuro show types";
+  const cli::Args a = cli::parse(prog, rest, {"--out"}, {}, {}, 0);
+  cli::emit_result(cli::call(prog, [&] { return nxr::pipelines::face::show_types({a.maybe("--out")}); }).result);
   return 0;
 }

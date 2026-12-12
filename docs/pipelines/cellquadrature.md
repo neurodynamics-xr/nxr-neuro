@@ -46,7 +46,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`measurement.cellquadrature`](../nodes.md) | cross_spectrum=cross_spectrum, recording=recording, kernel=kernel, joint=joint, bursts=bursts | spatial_scale=$spatial_scale, weights=$weights, tile_pairs=$tile_pairs, transform=$transform, modes=$modes, order=$order, tolerance=$tolerance | cells, cell_pairs, bursts_q, burst_pairs |
+| before | [`selection.cellquadrature`](../nodes.md) | cross_spectrum=cross_spectrum, recording=recording, kernel=kernel, joint=joint, bursts=bursts | spatial_scale=$spatial_scale, weights=$weights, tile_pairs=$tile_pairs, transform=$transform, modes=$modes, order=$order, tolerance=$tolerance | cells, cell_pairs, bursts_q, burst_pairs |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 
@@ -65,7 +65,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 QUADRATURE PER CELL AND PER BURST: travelling or standing? From a band's analytic cross-spectrum on time tiles (`nxr-neuro run measure --set analytic_cross_spectrum_tiles`), the kernel and the joint cells, per spatial tile
 of a level T = B C B^T (B the tile's rows of the kernel with the level's Weyl band, all components; C a time tile's cross-spectrum on the kernel's channels), stored as the two additive
 ingredients sum |T|^2 and sum |Im T|^2 (the quadrature fraction is derived at read): per time tile of the joint cells, and per burst (C summed over the burst's tiles first: products add). With
-tile_pairs also the cross-tile blocks of the level's touching tiles (nxr::select::tileAdjacency order): a wave running from one tile into the next is there, not in the within-tile blocks.
+tile_pairs also the cross-tile blocks of the level's touching tiles (nxr::grid::tileAdjacency order): a wave running from one tile into the next is there, not in the within-tile blocks.
 The tile level of the cross-spectrum must equal the joint cells' time level.
 
   nxr-neuro run cellquadrature --dataset <folder> --subject sub-01 --recording rest --cross-spectrum rest_crossspectrum_alpha_windows --joint "cortex tiles x frames (rest)" --spatial-scale "parts 8" --bursts "rest alpha bursts"

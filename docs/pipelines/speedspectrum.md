@@ -66,9 +66,9 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`operators.hodge_weights`](../nodes.md) | kernel=kernel, package=package | modes=$modes | weights |
-| chunks over `recording` | [`signal.mode_cross_spectra`](../nodes.md) | x=recording, weights=weights, exclude=bad | rows=flow, fmin=$fmin, fmax=$fmax, segment_seconds=$segment_seconds, segment_samples=$segment_samples, segment_rule=$segment_rule, overlap=$overlap, window=$window, periodic=$periodic, detrend=$detrend, scaling=$scaling, bad_segments=$bad_segments | spectra |
-| after | [`signal.speed_spectrum`](../nodes.md) | spectra=spectra, weights=weights | graph_family=$graph_family, graph_voices=$graph_voices, graph_filters=$graph_filters, family=$family, gain=$gain, sides=$sides, centres=$centres, cycles=$cycles, voices=$voices, anchor=$anchor, limits=$limits, half_width=$half_width, gamma=$gamma, time_bandwidth=$time_bandwidth, speed_bins=$speed_bins, speed_min=$speed_min, speed_max=$speed_max | energy, tile_speed, quadrature, histogram |
+| before | [`spectral.hodge_weights`](../nodes.md) | kernel=kernel, package=package | modes=$modes | weights |
+| chunks over `recording` | [`spectral.mode_cross_spectra`](../nodes.md) | x=recording, weights=weights, exclude=bad | rows=flow, fmin=$fmin, fmax=$fmax, segment_seconds=$segment_seconds, segment_samples=$segment_samples, segment_rule=$segment_rule, overlap=$overlap, window=$window, periodic=$periodic, detrend=$detrend, scaling=$scaling, bad_segments=$bad_segments | spectra |
+| after | [`spectral.speed_spectrum`](../nodes.md) | spectra=spectra, weights=weights | graph_family=$graph_family, graph_voices=$graph_voices, graph_filters=$graph_filters, family=$family, gain=$gain, sides=$sides, centres=$centres, cycles=$cycles, voices=$voices, anchor=$anchor, limits=$limits, half_width=$half_width, gamma=$gamma, time_bandwidth=$time_bandwidth, speed_bins=$speed_bins, speed_min=$speed_min, speed_max=$speed_max | energy, tile_speed, quadrature, histogram |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 

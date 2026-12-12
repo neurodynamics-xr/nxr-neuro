@@ -9,21 +9,21 @@
 
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/io/array_reader.h"
-#include "nxr/select/dyadic.h"
-#include "nxr/signal/graphwavelet.h"
-#include "nxr/signal/graphtransforms.h"
+#include "nxr/grid/dyadic.h"
+#include "nxr/spectral/surface/graphwavelet.h"
+#include "nxr/spectral/surface/graphtransforms.h"
 #include "nxr/pipelines/task.h"
-#include "nxr/signal/riesz.h"
-#include "nxr/signal/phase_gradient.h"
+#include "nxr/spectral/surface/riesz.h"
+#include "nxr/spectral/surface/phase_gradient.h"
 #include "nxr/pipelines/eigen.h"
 #include "nxr/pipelines/meeg_internal.h"
 
 namespace nxr::pipelines {
 
 using namespace nxr::io;
-namespace fb = nxr::signal::graphfilterbank;
-namespace gt = nxr::signal::graphtransforms;
-namespace lad = nxr::select;
+namespace fb = nxr::spectral::graphfilterbank;
+namespace gt = nxr::spectral::graphtransforms;
+namespace lad = nxr::selection;
 
 namespace {
 [[noreturn]] void invalid(const std::string& m) { throw Error(code::invalid_argument, m); }
@@ -64,7 +64,7 @@ SurfaceLevel read_surface_level(SubjectWriter& sub, const SurfaceInput& S, int l
     const std::vector<std::int32_t> a = read_array<std::int32_t>(sub, apath);
     for (std::size_t i = 0; i + 1 < a.size(); i += 2) L.pairs.emplace_back(a[i], a[i + 1]);
   } else {
-    for (const auto& e : lad::tileAdjacency(S.faces.data(), static_cast<int>(S.n_faces()), L.tile)) L.pairs.emplace_back(e.first, e.second);
+    for (const auto& e : nxr::grid::tileAdjacency(S.faces.data(), static_cast<int>(S.n_faces()), L.tile)) L.pairs.emplace_back(e.first, e.second);
   }
   L.piece_area = gp["area_m2"].get<double>() / std::max(1, gp["pieces"].get<int>());
   // the Weyl pairing: member l of the bank whose edges are the ladder's lambda(2^j, mean piece area) IS level l's band; checked against the level's own record
@@ -79,9 +79,9 @@ SurfaceLevel read_surface_level(SubjectWriter& sub, const SurfaceInput& S, int l
 
 namespace {
 // chebyshev | exact: the transforms of the input mesh itself, needing no subject
-// the mesh gradient of the Riesz part (nxr::signal::vertexGradient: the P1 faces' gradients averaged on the vertices), on the faces whose three vertices are all `kept` (empty: every face): a vertex
+// the mesh gradient of the Riesz part (nxr::spectral::vertexGradient: the P1 faces' gradients averaged on the vertices), on the faces whose three vertices are all `kept` (empty: every face): a vertex
 // at the edge of the cut medial wall has a one-sided gradient, never one across the wall's zero
-nxr::signal::Gradient riesz_gradient(const SurfaceInput& S, const std::vector<std::int32_t>& kept, std::int64_t* faces_used = nullptr) {
+nxr::spectral::Gradient riesz_gradient(const SurfaceInput& S, const std::vector<std::int32_t>& kept, std::int64_t* faces_used = nullptr) {
   const std::int64_t nV = S.n_vertices();
   std::vector<std::uint8_t> keep(static_cast<std::size_t>(nV), kept.empty() ? 1 : 0);
   for (const auto v : kept) keep[static_cast<std::size_t>(v)] = 1;
@@ -95,7 +95,7 @@ nxr::signal::Gradient riesz_gradient(const SurfaceInput& S, const std::vector<st
   Eigen::Matrix<std::int32_t, Eigen::Dynamic, 3, Eigen::RowMajor> F(static_cast<Eigen::Index>(faces.size() / 3), 3);
   for (std::size_t f = 0; f < faces.size() / 3; ++f) for (int s = 0; s < 3; ++s) F(static_cast<Eigen::Index>(f), s) = faces[3 * f + static_cast<std::size_t>(s)];
   if (faces_used) *faces_used = static_cast<std::int64_t>(faces.size() / 3);
-  return nxr::signal::vertexGradient(P, F);
+  return nxr::spectral::vertexGradient(P, F);
 }
 
 constexpr double kHatFloor = 1e-3;          // the hat's tail the eigen route may drop: the modes must reach where the gain falls under this
@@ -160,15 +160,15 @@ SpatialBand build_mesh_band(const SurfaceInput& S, const SurfaceLevel& L, const 
       for (Eigen::Index k = 0; k < gv0->size(); ++k) (*gv0)(k) = gain(T->lambda(k));
       out.apply = [T, gv0](const Eigen::MatrixXd& F) { return Eigen::MatrixXd(T->phi * (gv0->asDiagonal() * (T->phi.transpose() * (T->mass * F)))); };
     } else {
-      out.apply = [bank, l, T](const Eigen::MatrixXd& F) { return nxr::signal::gwt(bank, l, *T, F); };
+      out.apply = [bank, l, T](const Eigen::MatrixXd& F) { return nxr::spectral::gwt(bank, l, *T, F); };
     }
     if (opt.riesz) {
-      const auto G = std::make_shared<nxr::signal::Gradient>(riesz_gradient(S, {}));
-      const auto gR = nxr::signal::rieszGain(gain);
+      const auto G = std::make_shared<nxr::spectral::Gradient>(riesz_gradient(S, {}));
+      const auto gR = nxr::spectral::rieszGain(gain);
       auto gv = std::make_shared<Eigen::VectorXd>(T->lambda.size());
       for (Eigen::Index k = 0; k < gv->size(); ++k) (*gv)(k) = gR(T->lambda(k));
-      out.apply_riesz = [T, gv, G](const Eigen::MatrixXd& F) { return nxr::signal::rieszTransform(*G, Eigen::MatrixXd(T->phi * (gv->asDiagonal() * (T->phi.transpose() * (T->mass * F)))), 1); };
-      out.info["riesz"] = Json{{"gain", "g/sqrt(lambda), 0 at the constant mode"}, {"gradient", "P1 faces averaged on the vertices (nxr::signal::vertexGradient), the input mesh"}};
+      out.apply_riesz = [T, gv, G](const Eigen::MatrixXd& F) { return nxr::spectral::rieszTransform(*G, Eigen::MatrixXd(T->phi * (gv->asDiagonal() * (T->phi.transpose() * (T->mass * F)))), 1); };
+      out.info["riesz"] = Json{{"gain", "g/sqrt(lambda), 0 at the constant mode"}, {"gradient", "P1 faces averaged on the vertices (nxr::spectral::vertexGradient), the input mesh"}};
     }
     return out;
   }
@@ -186,10 +186,10 @@ SpatialBand build_mesh_band(const SurfaceInput& S, const SurfaceLevel& L, const 
   auto op = std::make_shared<gt::ChebyshevOperator>(Lap, M, lmax, order);
   out.info["order"] = order; out.info["series_error"] = err; out.info["lambda_top"] = lmax;
   if (is_hat(opt)) out.apply = [gain, op](const Eigen::MatrixXd& F) { return gt::chebyshev(*op, gain, F); };
-  else out.apply = [bank, l, op](const Eigen::MatrixXd& F) { return nxr::signal::gwt(bank, l, *op, F); };
+  else out.apply = [bank, l, op](const Eigen::MatrixXd& F) { return nxr::spectral::gwt(bank, l, *op, F); };
   if (opt.riesz) {
     // the series of g/√λ: it must follow ITS gain within the tolerance (a scaling member's gain is not 0 at λ = 0: g/√λ is singular and no series follows it, refused)
-    const gt::Gain gR = nxr::signal::rieszGain(gain);
+    const gt::Gain gR = nxr::spectral::rieszGain(gain);
     double peak = 0;
     for (int i = 0; i <= 4096; ++i) peak = std::max(peak, std::abs(gR(lmax * i / 4096)));
     int oR = order;
@@ -197,9 +197,9 @@ SpatialBand build_mesh_band(const SurfaceInput& S, const SurfaceLevel& L, const 
     for (; oR <= 5120; oR *= 2) { eR = peak > 0 ? gt::chebyshevError(gR, lmax, oR) / peak : 0.0; if (eR <= opt.tolerance) break; }
     if (oR > 5120) invalid("spatial band: no Chebyshev series up to degree 5120 follows the Riesz gain g/sqrt(lambda) of level " + std::to_string(l) + " to within " + std::to_string(opt.tolerance) + " of its peak (error " + std::to_string(eR) + "): raise the tolerance, or use eigenmodes (a scaling level's gain is not 0 at lambda = 0)");
     const auto opR = oR == order ? op : std::make_shared<gt::ChebyshevOperator>(Lap, M, lmax, oR);
-    const auto G = std::make_shared<nxr::signal::Gradient>(riesz_gradient(S, {}));
-    out.apply_riesz = [gR, opR, G](const Eigen::MatrixXd& F) { return nxr::signal::rieszTransform(*G, gt::chebyshev(*opR, gR, F), 1); };
-    out.info["riesz"] = Json{{"gain", "g/sqrt(lambda), 0 at the constant mode"}, {"order", oR}, {"series_error", eR}, {"gradient", "P1 faces averaged on the vertices (nxr::signal::vertexGradient), the input mesh"}};
+    const auto G = std::make_shared<nxr::spectral::Gradient>(riesz_gradient(S, {}));
+    out.apply_riesz = [gR, opR, G](const Eigen::MatrixXd& F) { return nxr::spectral::rieszTransform(*G, gt::chebyshev(*opR, gR, F), 1); };
+    out.info["riesz"] = Json{{"gain", "g/sqrt(lambda), 0 at the constant mode"}, {"order", oR}, {"series_error", eR}, {"gradient", "P1 faces averaged on the vertices (nxr::spectral::vertexGradient), the input mesh"}};
   }
   return out;
 }
@@ -388,8 +388,8 @@ SpatialBand make_spatial_band(DatasetWriter& ds, SubjectWriter& sub, const Surfa
   if (opt.riesz) {
     // R_l = G Φ diag(g/√λ) Φᵀ ⋆0 on the glued surface's kept vertices, the gradient on the input mesh's faces whose vertices are all kept (the wall's and the bridge's are not)
     std::int64_t faces_used = 0;
-    const auto G = std::make_shared<nxr::signal::Gradient>(riesz_gradient(S, modes->support, &faces_used));
-    const auto gRfn = nxr::signal::rieszGain(gain);
+    const auto G = std::make_shared<nxr::spectral::Gradient>(riesz_gradient(S, modes->support, &faces_used));
+    const auto gRfn = nxr::spectral::rieszGain(gain);
     auto gR = std::make_shared<Eigen::VectorXd>(k);
     for (Eigen::Index j = 0; j < k; ++j) (*gR)(j) = gRfn(modes->lambda(j));
     out.apply_riesz = [modes, gR, G, nV](const Eigen::MatrixXd& F) {
@@ -400,9 +400,9 @@ SpatialBand make_spatial_band(DatasetWriter& ds, SubjectWriter& sub, const Surfa
       const Eigen::MatrixXd Y = modes->phi * (gR->asDiagonal() * (modes->phi.transpose() * modes->mass.asDiagonal() * Xg));      // Δ^{-1/2} F_l f on the glued surface
       Eigen::MatrixXd Sx = Eigen::MatrixXd::Zero(nV, n);
       for (std::size_t i = 0; i < modes->support.size(); ++i) Sx.row(modes->support[i]) = Y.row(static_cast<Eigen::Index>(i));
-      return nxr::signal::rieszTransform(*G, Sx, 1);
+      return nxr::spectral::rieszTransform(*G, Sx, 1);
     };
-    out.info["riesz"] = Json{{"gain", "g/sqrt(lambda), 0 at the constant mode"}, {"gradient", "P1 faces averaged on the vertices (nxr::signal::vertexGradient), the input mesh's faces whose three vertices are kept"}, {"faces_used", faces_used}};
+    out.info["riesz"] = Json{{"gain", "g/sqrt(lambda), 0 at the constant mode"}, {"gradient", "P1 faces averaged on the vertices (nxr::spectral::vertexGradient), the input mesh's faces whose three vertices are kept"}, {"faces_used", faces_used}};
   }
   return out;
 }

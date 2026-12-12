@@ -206,7 +206,7 @@ fprintf('\n=== additional analyses ===\n');
 hctx_a = nxr_compute('geometry.surfaceArrays', V, F);   % the surface as data
 
 % DEC: gradient of the geodesic-distance field → a face-centered vector field
-M.field.gradient_of_distance = nxr_compute('operators.gradient', hctx_a, M.measure.distance);
+M.field.gradient_of_distance = nxr_compute('geometry.gradient', hctx_a, M.measure.distance);
 fprintf('  [OK]   %-26s %s\n', 'field.gradient_of_distance', describe(M.field.gradient_of_distance));
 
 % flip-out geodesic path between two vertices in the SAME hemisphere

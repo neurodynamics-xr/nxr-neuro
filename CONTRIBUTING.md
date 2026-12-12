@@ -36,17 +36,24 @@ accepted. `docs/reference.md` describes every verb and method, `docs/specs/` the
    - A method's limits go into `producer_json.warnings` and the method's section of `docs/reference.md` (e.g. optical flow: kinematic, aperture-limited, per frame).
    - Do not claim what the measurement cannot show.
 
-## Where a compute function goes, and what it is called (the toolboxes)
+## Where a compute function goes, and what it is called (the mathematics, then the methods)
 
-- A compute function lives in the toolbox of what it computes: `compute/include/nxr/<toolbox>/<header>.h` with its source in `compute/src/<toolbox>/`, namespace `nxr::<toolbox>`, flat in it (`nxr::signal::fft`).
-  A type whose name two headers of one toolbox share goes in a sub-namespace named after its header. No header at the top of `compute/include/nxr/`; there is no umbrella header.
-- Includes between toolboxes follow the table in ARCHITECTURE.md ("The toolboxes"). The test `layering_toolboxes_follow_the_dag` fails on a new include against the table.
-  The few that predate the cut are counted in `cmake/toolboxes_allow.txt`; a count may only fall.
-- A toolbox's sources, per-file flags and tests are in `compute/cmake/<toolbox>.cmake`.
-- **One word per thing across the layers.** The C++ function (`nxr::signal::lowpass`), the registered node (`signal.lowpass`: toolbox, dot, the function's word) and every binding entry
-  (MEX `compute.signal.lowpass`, the MATLAB package `+nxr/+compute/+signal/lowpass.m`, the Python module `nxr_neuro.compute.signal.lowpass` and its native `signal_lowpass`) use the same word.
+- A compute function lives in the grouping of the MATHEMATICS it is (ARCHITECTURE.md, "The toolboxes"): `core`, `operators`, `geometry`, `statistics`,
+  `selection`, `spectral` (`line`, `surface`, `joint`), `grid`, `optimisation`, `instrument`. Its header is `compute/include/nxr/<grouping>/<header>.h`
+  (`compute/include/nxr/spectral/<line|surface|joint>/<header>.h` for spectral), its source `compute/src/<grouping>/`, namespace `nxr::<grouping>`, flat in it
+  (`nxr::spectral::rfft`; spectral's sub-folders are folders, not namespaces). A type whose name two headers of one grouping share goes in a sub-namespace
+  named after its header. No header at the top of `compute/include/nxr/`; there is no umbrella header.
+- A method-specific piece of maths is written generally, in the grouping of its mathematics (a variational solve or a fit in `optimisation`, a detection in
+  `selection`); a METHOD is a family of definitions over the mathematics (`pipelines/definitions/<family>/`: `flow`, `opticalflow`, `bursts`,
+  `sourceimaging`), never a compute folder. "Graph" names a graph manifold only; a computation is an expression, written as a definition.
+- Includes between groupings follow the table in ARCHITECTURE.md. The test `layering_toolboxes_follow_the_dag` fails on a new include against the table.
+  The few that predate it are counted in `cmake/toolboxes_allow.txt`; a count may only fall.
+- A grouping's sources, per-file flags and tests are in `compute/cmake/<grouping>.cmake`.
+- **One word per thing across the layers.** The C++ function (`nxr::spectral::lowpass`), the registered node (`spectral.lowpass`: grouping, dot, the function's word) and every binding entry
+  (MEX `compute.spectral.lowpass`, the MATLAB package `+nxr/+compute/+spectral/lowpass.m`, the Python module `nxr_neuro.compute.spectral.lowpass` and its native `spectral_lowpass`) use the same word.
   Add each new entry to `pipelines/test/names.tsv`; the test `test_names_across_layers` fails on a mismatch, on an entry missing from the table and on a table row the sources do not have.
-  A renamed entry is refused under its old name with the new name in the message (`retired` rows), never kept as an alias.
+  A renamed binding entry is refused under its old name with the new name in the message (`retired` rows), never kept as an alias.
+  **Renames are recorded in `pipelines/renamed_nodes.tsv`, read only for old records and definitions; new code and definitions use new names** (`step` refuses an old name; `recorded_step` reads stored records and definitions written before the rename; the test `renamed_nodes`).
 - **Every function a user would call is bound.** Every function a user would call on data (a transform and its inverse, a bank's design, a detector, a fit, a measure, a statistic) is bound in every face: as a registered node, or directly while the generated bindings are not built. Only implementation helpers stay internal, each listed by name in the coverage test's exception list. A binding uses the C++ word verbatim (camelCase), in every face.
 
 ## Adding a node or a pipeline (inside the paramount architecture and its decided structure)
@@ -54,14 +61,14 @@ accepted. `docs/reference.md` describes every verb and method, `docs/specs/` the
 Every pipeline is a YAML definition of registered nodes (`ARCHITECTURE.md`, "Decided structure"). Do not write a new hand-wired `<x>_compute` C++
 pipeline, and do not extend an existing one: it is being converted into a definition.
 
-0. **First, the graph:** write the pipeline as its graph (nodes, typed ports, the inputs it is handed, the outputs it gives back) and place every
-   piece in its part (loading · preparation · graph · readback). If any piece does not fit, stop and ask the maintainers.
-1. **The maths** goes in `compute/` (or `meeg/`) as pure functions (matrices in, matrices out), with a unit test in `compute/test/test_<topic>.cpp`.
+0. **First, the expression:** write the pipeline as its expression (nodes, typed ports, the inputs it is handed, the outputs it gives back) and place every
+   piece in its part (loading · preparation · expression · readback). If any piece does not fit, stop and ask the maintainers.
+1. **The maths** goes in `compute/` (or `instrument/`) as pure functions (matrices in, matrices out), with a unit test in `compute/test/test_<topic>.cpp`.
 2. **The node:** register each function as a node with its typed ports, its parameters (one comment each: meaning, default, unit) and its traits
    (time behaviour, precision). It takes arrays and parameters only: no database, no file, no lookup of its own inputs (those are bound by the runner).
    A constant it needs beyond its inputs (a surface, a stored statistic, a manifold's type) is asked of `Bound` (`pipelines/include/nxr/pipelines/bound.h`), which the
    runner implements: a node file includes no io header and holds no subject (the test `layering_nodes_without_io` fails otherwise).
-   A node made of other nodes is a composite (a graph wrapped as a node).
+   A node made of other nodes is a composite (an expression wrapped as a node).
 3. **The pipeline:** a definition in `pipelines/definitions/<name>.yaml`: inputs (found by kind and relation, never by path), parameters (meaning,
    default, unit), steps wired port to port, outputs. Stored names and kinds follow the way the importer or nxr stores the same thing.
 4. **Data access:** only through io's task API (find, open, commit, cache, measurements). No SQL, no `database.h`, no `nxr/io/records/` header outside
@@ -94,10 +101,10 @@ is a PR of its own, on the latest main, with these parts in this order. Nothing 
    (a link: `recording.manifold.0`, `recording.time`), its name as a template (the verb's default name, `$name`), the names of its line and partition. What the values ARE (measure, method, axes with sizes and a closed-form
    line, the segment tiling, the scaling record, the unit, the options it resolved, the `producer` keys readers ask for) goes in the node's `describe`, never in the definition.
 3. **Nodes.** Move each piece of maths the verb holds into `compute/` as a pure function (matrices and parameters in, matrices out) with a unit test and a golden against its reference, then register it as a node
-   (grouped name, e.g. `signal.psd`; a file `pipelines/src/<topic>_steps.cpp`, which the layering test `layering_nodes_without_io` scans): ports (streamed input, optional `exclude` for the bad segments), parameters (each with
+   (grouped name, e.g. `spectral.psd`; a file `pipelines/src/<topic>_steps.cpp`, which the layering test `layering_nodes_without_io` scans): ports (streamed input, optional `exclude` for the bad segments), parameters (each with
    meaning, default and unit), traits (time behaviour: an accumulate node over segments carried across blocks is `stateful`; precision), `plan` on types only (its refusals say the port and the reason; `Planned::align` when
    the span must snap to a grid), `prepare`, `start`/`step`/`finish` (accumulate) or `chunk` (pointwise). A node reads no database, file or id: what it needs of a stored operator comes as an array from the runner. A node
-   chooses nothing by itself: a mode that changes the graph is another definition, not a switch.
+   chooses nothing by itself: a mode that changes the expression is another definition, not a switch.
 4. **Parameters and presets.** The verb's options become the definition's `parameters:` (long form: meaning, default, unit, choices) and the node's `with:`; each named option set the verb offered (`--set NAME`) becomes a
    preset that names only declared parameters (defaults, then the preset, then the caller's own value). Old flags map to parameters (`--no-x` to `--x ignore`, a pair of flags to a boolean), recorded in the PR.
 5. **Delete the hand-wired code**: the `<x>_compute` function and its options and result types, its CLI parser and its entry in `cli/command_table.cpp` (the definition's command `run <x>` is made from the definition), its
@@ -130,7 +137,7 @@ Every ctest test has exactly one kind, listed in `tests/kinds.tsv` (`name<TAB>ki
 
 | kind | what it is for |
 |---|---|
-| `unit` | one function or class on data made in the test (`compute/`, `meeg/`, `io/`, `io/formats/`, the graph executor in `pipelines/graph/`) |
+| `unit` | one function or class on data made in the test (`compute/`, `instrument/`, `io/`, `io/formats/`, the expression checker in `pipelines/expression/`) |
 | `golden` | a result against a stored reference: tests that read `*/test/golden`, and the `*golden*` and `*parity*` tests |
 | `integration` | a pipeline or the command run end to end (`pipelines/` definition and runner tests, `cli_*`) |
 | `guard` | a rule of the repository checked on its sources (`layering_*`, `test_names_across_layers`, the `check_*.cmake` scripts) |
@@ -159,6 +166,22 @@ CMake 3.20+, Ninja, C++17. Clone with `--recurse-submodules` (geometry-central).
     tools/tests.py show TEST            # a test's last result and what it printed
     tools/tests.py run --suite          # the full build and suite: once, at the end of a round, never during development
 
+**The Python module without a wheel.** While developing, the module is rebuilt in place in `build/` and imported from there; a wheel is made only at a
+release. `tools/python_dev.py` builds only `nxr_neuro_core` and prints a folder of links (the package's `.py` sources and the built `_core` module):
+
+    tools/python_dev.py                                                  # first time: turns NXR_NEURO_BUILD_PYTHON on in build/ and installs the pinned nanobind into build/_deps/ (under a minute)
+    PYTHONPATH=$(tools/python_dev.py --quiet) python -c "import nxr_neuro"   # after each C++ edit: rebuild and import, about 1-2 s
+
+An edit to a `.py` file of the package needs no rebuild (the folder holds links to the sources). The Python is the build folder's, or the first
+Python >= 3.12 found (`--python` to choose).
+
+**The WebAssembly module while developing.** A release links it at `-O3`, which takes about a minute a link; a development folder links at `-O1`
+(objects still compiled as in a release) and relinks in seconds. `tools/wasm_dev.py` configures `build-wasm-dev/` (or `NXR_WASM_BUILD_DIR`) once
+with Emscripten, builds `nxr_io_wasm` only and prints the module's folder. Packaging and CI keep their own `-O3` builds; never ship this folder's
+module. emcc needs Python >= 3.10: `EMSDK_PYTHON` when set, else the newest one on `PATH`.
+
+    tools/wasm_dev.py                    # first time a few minutes; after an edit, seconds
+
 **No waste: this is a hard rule, not a preference.** Building and testing cost real time and compute; a brute-force loop is a defect in how
 the work was done, whatever the change.
 - **Never build everything to test something.** Build the targets you changed (`--target`), never `all`. `tools/tests.py` requires a REGEX
@@ -170,6 +193,10 @@ the work was done, whatever the change.
 - **Slow tests are labelled `slow`** (`set_tests_properties(<test> PROPERTIES LABELS slow)`) and run only when the change reaches them.
 - **Header-wide renames go first and alone.** A change to a header included everywhere invalidates every build that includes it; land it
   before parallel work starts, never alongside it.
+- **`nxr/expression/types.h` stays out of public headers.** The type system's header is the most widely included one (139 of 1,155 compiled files
+  depend on it). Outside the expression library, whose headers define the types, a library's public headers do not include it: only its sources do, so
+  that its users do not recompile when the types change. (`pipelines/include/nxr/pipelines/registry.h` and `form_steps.h` predate this rule.)
+  A change to `types.h` is made first and alone, never batched with other work.
 - **The full suite and the full build run once, at the end of a round** (`tools/tests.py run --suite`), when the maintainers say so.
 
 - **The test record.** Results are kept in `test-results/` (in the repo, never in git): `status.json` holds every test's latest result
@@ -184,7 +211,7 @@ the work was done, whatever the change.
     changed. Branches merged into `develop` open no pull request and wait on no CI.
   - **A milestone pull request's first run (Linux and macOS)** runs the scoped selection of the whole pull request, slow tests left out. A changed test source (`*/test/<name>.cpp`) selects only that test; a changed library source selects that
     library's tests (every kind) plus the **integration** tests of the libraries that depend on it (not their unit or golden tests); the guards
-    (`^layering_`, kind `guard`) always run. Libraries (labels): `compute`, `meeg`, `io_formats`, `io`, `pipelines_graph`, `pipelines`, `cli`.
+    (`^layering_`, kind `guard`) always run. Libraries (labels): `compute`, `instrument`, `io_formats`, `io`, `pipelines_expression`, `pipelines`, `cli`.
     A shared build file (top-level `CMakeLists.txt`, `.gitmodules`, `cmake/`) selects everything; a change to `tools/` or to the workflows selects the guards only (except
     `tools/gen_record_rows.py`, which runs the io tests). Only the selected tests' executables are built (plus `nxr-neuro` for tests that call it); `all` is built only for a scope of all.
     Documentation-only pull requests run nothing.

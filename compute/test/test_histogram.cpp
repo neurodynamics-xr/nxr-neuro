@@ -1,4 +1,4 @@
-// nxr::stats::histogram and nxr::measurement::Histogram against their reference, nxr's `_core_threshold` (golden: test/golden/histogram_golden.txt, gen_histogram_golden.py; synthetic data): the
+// nxr::statistics::histogram and nxr::statistics::Histogram against their reference, nxr's `_core_threshold` (golden: test/golden/histogram_golden.txt, gen_histogram_golden.py; synthetic data): the
 // counts bin for bin, the percentiles to rounding; the fold is additive (any split into tiles sums to the same counts); median and MAD within one bin of
 // the exact values; negative and non-finite values counted and left out; refusals.
 #include <algorithm>
@@ -11,11 +11,11 @@
 #include <vector>
 
 #include "measurement_helpers.h"
-#include "nxr/stats/histogram.h"
+#include "nxr/statistics/histogram.h"
 
 static int failures = 0;
 #define EXPECT(cond, msg) do { if (cond) std::cout << "  [PASS] " << msg << "\n"; else { std::cout << "  [FAIL] " << msg << "\n"; ++failures; } } while (0)
-using namespace nxr::stats::histogram;
+using namespace nxr::statistics::histogram;
 
 int main() {
   std::cout << "test_histogram\n";

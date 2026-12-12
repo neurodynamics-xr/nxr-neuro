@@ -39,11 +39,11 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`meeg.fiber_ends`](../nodes.md) | fibers=fibers | points_per_fiber=$points_per_fiber | end_points |
-| before | [`meeg.nearest_vertex`](../nodes.md) | points=end_points, positions=surface |  | end_vertex, end_distance |
-| before | [`meeg.end_gate`](../nodes.md) | end_distance=end_distance | max_end_distance_mm=$max_end_distance | keep |
-| before | [`meeg.smooth_memberships`](../nodes.md) | label=partition, faces=surface | hops=$smooth_hops | memberships |
-| before | [`meeg.partition_counts`](../nodes.md) | end_vertex=end_vertex, keep=keep, memberships=memberships |  | counts |
+| before | [`geometry.fiber_ends`](../nodes.md) | fibers=fibers | points_per_fiber=$points_per_fiber | end_points |
+| before | [`geometry.nearest_vertex`](../nodes.md) | points=end_points, positions=surface |  | end_vertex, end_distance |
+| before | [`geometry.end_gate`](../nodes.md) | end_distance=end_distance | max_end_distance_mm=$max_end_distance | keep |
+| before | [`geometry.smooth_memberships`](../nodes.md) | label=partition, faces=surface | hops=$smooth_hops | memberships |
+| before | [`geometry.partition_counts`](../nodes.md) | end_vertex=end_vertex, keep=keep, memberships=memberships |  | counts |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 

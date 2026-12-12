@@ -20,11 +20,10 @@ import createNxrIo from './nxr_io.mjs';
 import { wrap as wrapCompute } from './compute.mjs';   // bindings/wasm/js/wrap.mjs: the geometry compute's public surface
 import { COMMANDS } from './commands.mjs';              // generated from cli/command_table.cpp (tools/command_table.mjs)
 import { ARRAY_OPTIONS, JSON_OPTIONS } from './arrays.mjs';
+import { coreApi } from './core.mjs';                // the core's objects and session (src/core.cpp)
 
-/** An Error carrying the library's code (`invalid_argument`, `no_such_row`, `already_exists`, `writer_lock_held`, `not_writable`, `schema_version`, ...) */
-export class NxrError extends Error {
-  constructor(message, code) { super(message); this.name = 'NxrError'; this.code = code; }
-}
+import { NxrError } from './errors.mjs';
+export { NxrError };
 
 const TYPED = {
   float32: Float32Array, float64: Float64Array, int8: Int8Array, int16: Int16Array, int32: Int32Array, int64: BigInt64Array,
@@ -175,6 +174,7 @@ function makeApi(M) {
       dataset: path,
       mode,
       run: runner(handleOf, path),
+      _number: handleOf,   // the handle's number, for the session's sequencer (core.mjs)
       /** close the open databases and release the writer lock; the handle's calls are refused afterwards (twice is not an error) */
       close() { if (!closed) { closed = true; unwrap(M.closeHandle(number)); } },
     });
@@ -182,7 +182,7 @@ function makeApi(M) {
     return handle;
   }
 
-  return { ...verbs(), run: runner(), open, compute: wrapCompute(M), module: M, version: M.nxrVersion() };
+  return { ...verbs(), run: runner(), open, compute: wrapCompute(M), ...coreApi(M, NxrError), module: M, version: M.nxrVersion() };
 }
 
 /**
@@ -198,3 +198,5 @@ export async function nxrNeuro(options = {}) {
 export function syntheticDataset(nxr, datastore, { name = 'demo', subject = 'S1', recording = 'rest', channels = 3, sfreq = 100, seconds = 40 } = {}) {
   return unwrap(nxr.module.syntheticDataset(datastore, name, subject, recording, channels, sfreq, seconds)).result;
 }
+
+export { nodeStorage, grantedStorage } from './storage.mjs';   // where io writes: a folder of the disk (Node); a granted folder in a browser (not built yet)

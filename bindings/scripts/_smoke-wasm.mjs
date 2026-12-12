@@ -49,7 +49,7 @@ const faces = new Int32Array([
 
 // ── Test 1: the surface as data (made once) and its sizes ───────────────────────
 const S = nxrCompute['geometry.surfaceArrays'](verts, faces, null)
-const ops0 = nxrCompute['operators.assembleManifoldOperators'](S, '')
+const ops0 = nxrCompute['geometry.assembleManifoldOperators'](S, '')
 const nV = ops0.nV, nF = ops0.nF, nE = ops0.nE
 console.log(`[smoke] surface: nV=${nV}, nF=${nF}, nE=${nE}`)
 
@@ -67,10 +67,10 @@ require(nE === 30, 'icosahedron has 30 edges')
 const t0 = performance.now()
 const Kc = ops0.cotanLaplacian, Mc = ops0.mass
 const eigen = (K, M, k, sigma, normalize, removeDC) =>
-  nxrCompute['operators.eigen'](K.row, K.col, K.data, M.row, M.col, M.data, K.rows, k, sigma, 0, 0, 0, normalize, removeDC)
+  nxrCompute['geometry.eigen'](K.row, K.col, K.data, M.row, M.col, M.data, K.rows, k, sigma, 0, 0, 0, normalize, removeDC)
 const data = {
   operators: ops0,
-  dec: nxrCompute['operators.assembleDECOperators'](S),
+  dec: nxrCompute['geometry.assembleDECOperators'](S),
   eigenmodes: eigen(Kc, Mc, 6, -1e-8, true, true),   // k=6 modes, normalized, DC removed
   frames: nxrCompute['geometry.frames'](S),
 }
@@ -175,7 +175,7 @@ console.log(`  M-orthonormality ✓ (off-diag max=${maxOffDiag.toExponential(2)}
 // ── Test 4: face-centered scalar gradient ─────────────────────
 const u_t = new Float64Array(nV).fill(0)
 u_t[0] = 1.0       // delta at vertex 0
-const grad = nxrCompute['operators.gradient'](S, u_t)
+const grad = nxrCompute['geometry.gradient'](S, u_t)
 require(grad.length === nF * 3, 'gradient length nF*3')
 let maxGradMag = 0
 for (let f = 0; f < nF; f++) {
@@ -223,8 +223,8 @@ console.log(`  exactDistance ✓ (antipodes ${exact03.toFixed(4)} <= flip-out ${
 
 // ── Test 7: heat diffusion (spectral generator) ───────────────
 const ts = Float64Array.from({ length: 5 }, (_, i) => i * 0.1)
-const u0 = nxrCompute['synthesis.delta'](nV, new Int32Array([0]), new Float64Array([1.0]))
-const heat = nxrCompute['synthesis.heatDiffusion'](
+const u0 = nxrCompute['geometry.delta'](nV, new Int32Array([0]), new Float64Array([1.0]))
+const heat = nxrCompute['geometry.heatDiffusion'](
   Mc,
   data.eigenmodes,
   u0,
@@ -329,7 +329,7 @@ console.log(`  heatDiffusion ✓ (T=${heat.T}, nV=${heat.nV})`)
     m && m.rows === r && m.cols === c &&
     m.row instanceof Int32Array && m.data instanceof Float64Array && m.nnz > 0
 
-  const cl = nxrCompute['operators.assembleConnectionLaplacian'](S, { format: 'complex' })
+  const cl = nxrCompute['geometry.assembleConnectionLaplacian'](S, { format: 'complex' })
   require(cl.K.rows === nV && cl.K.realData instanceof Float64Array &&
           cl.K.imagData instanceof Float64Array, 'the connection Laplacian is complex COO')
   const dec = data.dec
@@ -337,7 +337,7 @@ console.log(`  heatDiffusion ✓ (T=${heat.T}, nV=${heat.nV})`)
 
   // the wrapper refuses an old name with the new one (no alias)
   const wrapped = await wrappedModule()
-  for (const [old, now] of [['heat', 'geometry.heat'], ['solve', 'operators.eigen'], ['hodge', 'signal.hodge']]) {
+  for (const [old, now] of [['heat', 'geometry.heat'], ['solve', 'geometry.eigen'], ['hodge', 'spectral.hodge']]) {
     let msg = ''
     try { wrapped[old]() } catch (e) { msg = e.message }
     require(msg.includes(`'${old}' was renamed '${now}'`), `'${old}' is refused naming '${now}'`)
@@ -360,18 +360,18 @@ console.log(`  heatDiffusion ✓ (T=${heat.T}, nV=${heat.nV})`)
 // dense:true cross-checks on this small mesh.
 {
   // Scalar Laplace–Beltrami via the same entry point.
-  const lb = nxrCompute['operators.eigenOperator'](S, { operator: 'laplacian', subtype: 'cotan', k: 6 })
+  const lb = nxrCompute['geometry.eigenOperator'](S, { operator: 'laplacian', subtype: 'cotan', k: 6 })
   require(lb.eigenvalues.length === 6 && lb.blockSize === 1, 'eigs(cotan) k=6, blockSize 1')
   require(Math.abs(lb.eigenvalues[0]) < 1e-6, 'cotan lowest eigenvalue ≈ 0 (constant mode)')
 
   // Dirac eigensolve — eigenvectors are [4·nV × k] vMajor.
-  const d = nxrCompute['operators.eigenOperator'](S, { operator: 'dirac', tau: 0.5, k: 8 })
+  const d = nxrCompute['geometry.eigenOperator'](S, { operator: 'dirac', tau: 0.5, k: 8 })
   require(d.blockSize === 4, 'eigs(dirac) blockSize 4')
   require(d.eigenvalues.length === d.k, 'eigenvalues length == k')
   require(d.eigenvectors.length === 4 * nV * d.k, 'eigenvectors length 4·nV·k')
 
   // Exact 4-fold multiplets via ℍ-reconstruction.
-  const dm = nxrCompute['operators.eigenOperator'](S, { operator: 'dirac', tau: 0.5, k: 8, multiplets: true })
+  const dm = nxrCompute['geometry.eigenOperator'](S, { operator: 'dirac', tau: 0.5, k: 8, multiplets: true })
   require(dm.k % 4 === 0, 'multiplets: k rounded to a multiple of 4')
   const ev = Array.from(dm.eigenvalues)
   let maxSpread = 0
@@ -382,7 +382,7 @@ console.log(`  heatDiffusion ✓ (T=${heat.T}, nV=${heat.nV})`)
   require(maxSpread < 1e-8, `multiplets are exact 4-fold (spread ${maxSpread.toExponential(2)})`)
 
   // Dense exact solve agrees on the lowest 8.
-  const dd = nxrCompute['operators.eigenOperator'](S, { operator: 'dirac', tau: 0.5, k: 8, dense: true })
+  const dd = nxrCompute['geometry.eigenOperator'](S, { operator: 'dirac', tau: 0.5, k: 8, dense: true })
   let maxDiff = 0
   for (let i = 0; i < 8; i++) maxDiff = Math.max(maxDiff, Math.abs(dm.eigenvalues[i] - dd.eigenvalues[i]))
   require(maxDiff < 1e-6, `sparse-reconstruct == dense (lowest 8, Δ=${maxDiff.toExponential(2)})`)
@@ -390,12 +390,12 @@ console.log(`  heatDiffusion ✓ (T=${heat.T}, nV=${heat.nV})`)
           'dirac has a 4-fold zero (constant mode)')
 
   // diracFace eigensolve (closed mesh).
-  const df = nxrCompute['operators.eigenOperator'](S, { operator: 'diracFace', tau: 0.5, k: 8, multiplets: true })
+  const df = nxrCompute['geometry.eigenOperator'](S, { operator: 'diracFace', tau: 0.5, k: 8, multiplets: true })
   require(df.k % 4 === 0 && df.eigenvectors.length === 4 * nF * df.k, 'eigs(diracFace) shapes')
 
   // Missing k → throws.
   let threw = false
-  try { nxrCompute['operators.eigenOperator'](S, { operator: 'dirac', tau: 0.5 }) } catch { threw = true }
+  try { nxrCompute['geometry.eigenOperator'](S, { operator: 'dirac', tau: 0.5 }) } catch { threw = true }
   require(threw, 'eigs without k throws')
   console.log(`  eigs ✓ (dirac k=${dm.k} multiplets, dense Δ=${maxDiff.toExponential(2)}, ` +
               `cotan λ₁=${lb.eigenvalues[1].toFixed(4)})`)

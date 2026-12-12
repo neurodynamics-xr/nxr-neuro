@@ -26,8 +26,8 @@
 #include <vector>
 
 #include "nxr/geometry/charts.h"
-#include "nxr/select/grid.h"
-#include "nxr/select/independence.h"
+#include "nxr/grid/addresses.h"
+#include "nxr/grid/independence.h"
 #include "nxr/selection/combine.h"
 #include "nxr/selection/resolved.h"
 #include "nxr/selection/selection.h"
@@ -359,7 +359,7 @@ EMSCRIPTEN_BINDINGS(nxr_compute_wasm_selection) {
   function("select.dyadicGrid", +[](val codes, int depth, double slots, val levels) {
     return selection_out(sl::dyadic_grid(int32sIn(codes), depth, static_cast<std::int64_t>(slots), selections_in(levels)));
   });
-  function("select.product", +[](val factors) { return selection_out(sl::product(selections_in(factors))); });
+  function("grid.product", +[](val factors) { return selection_out(sl::product(selections_in(factors))); });
   function("select.joint", +[](val factors) { return selection_out(sl::joint(selections_in(factors))); });
   function("select.level", +[](val grid, int k) { return selection_out(sl::level(selection_in(grid), k)); });
 
@@ -418,10 +418,10 @@ EMSCRIPTEN_BINDINGS(nxr_compute_wasm_selection) {
   // ── the independence of an atom ──
   function("select.independentCount", +[](val gains) {
     const std::vector<double> g = doublesIn(gains);
-    return nxr::select::independent_count(Eigen::Map<const Eigen::VectorXd>(g.data(), static_cast<Eigen::Index>(g.size())));
+    return nxr::grid::independent_count(Eigen::Map<const Eigen::VectorXd>(g.data(), static_cast<Eigen::Index>(g.size())));
   });
   function("select.independentLevel", +[](val gains, int depth) {
     const std::vector<double> g = doublesIn(gains);
-    return nxr::select::independent_level(Eigen::Map<const Eigen::VectorXd>(g.data(), static_cast<Eigen::Index>(g.size())), depth);
+    return nxr::grid::independent_level(Eigen::Map<const Eigen::VectorXd>(g.data(), static_cast<Eigen::Index>(g.size())), depth);
   });
 }

@@ -8,14 +8,14 @@
 
 #include "connectome_helpers.h"
 #include "golden_io.h"
-#include "nxr/meeg/connectome.h"
+#include "nxr/geometry/connectome.h"
 #include "nxr/geometry/surface_maps.h"
 
 #ifndef NXR_TEST_GOLDEN_DIR
 #error "NXR_TEST_GOLDEN_DIR is not set"
 #endif
 
-using namespace nxr::meeg;
+using namespace nxr::geometry;
 using Dense = Eigen::MatrixXd;
 
 namespace {

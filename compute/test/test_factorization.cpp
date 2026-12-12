@@ -1,5 +1,5 @@
 /**
- * test_factorization.cpp — the factorizations are data products (nxr/operators/factorization.h), made once by the caller.
+ * test_factorization.cpp — the factorizations are data products (nxr/geometry/factorization.h), made once by the caller.
  *
  *   2. Each factor's solve is bit-for-bit identical to a freshly-built reference factor (the solvers the former cache held) — the contract that
  *      lets Poisson / Hodge / direction-field use them with confidence; the co-exact one is geometry-central's SquareSolver.
@@ -10,21 +10,21 @@
 #include "nxr/geometry/curvature.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/transport.h"
-#include "nxr/signal/surface_calculus.h"
+#include "nxr/spectral/surface/surface_calculus.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/mesh.h"
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/operators/trivial_connection.h"
+#include "nxr/geometry/trivial_connection.h"
 #include "nxr/geometry/parametrization.h"
-#include "nxr/operators/factorization.h"
-#include "nxr/operators/dec.h"
-#include "nxr/operators/dirac.h"
-#include "nxr/operators/laplacians.h"
-#include "nxr/operators/eigen.h"
-#include "nxr/signal/hodge_decomposition.h"
-#include "nxr/operators/assembled.h"
-#include "nxr/synthesis/fields.h"
+#include "nxr/geometry/factorization.h"
+#include "nxr/geometry/dec.h"
+#include "nxr/geometry/dirac.h"
+#include "nxr/geometry/laplacians.h"
+#include "nxr/geometry/eigen.h"
+#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/geometry/assembled.h"
+#include "nxr/geometry/fields.h"
 
 #include <Eigen/SparseCholesky>
 #include <Eigen/SparseLU>
@@ -37,19 +37,16 @@
 #include "surface_of.h"
 
 using namespace nxr::geometry;
-using namespace nxr::operators;
-using namespace nxr::operators;
-using namespace nxr::operators::laplacian::connection;
+using namespace nxr::geometry::laplacian::connection;
 using namespace nxr::geometry::transport;
 using namespace nxr::geometry::connection;
-using namespace nxr::operators::connection;
 using namespace nxr::geometry::parametrization;
 using namespace nxr::geometry;
 using namespace nxr::geometry::query;
-using namespace nxr::synthesis;
-using namespace nxr::signal;
-using namespace nxr::operators;
-using namespace nxr::signal;
+using namespace nxr::geometry;
+using namespace nxr::spectral;
+using namespace nxr::geometry;
+using namespace nxr::spectral;
 
 // Same icosahedron mesh used by test_eigen.cpp — small enough to keep
 // the test fast, large enough that the matrices are non-trivial.
@@ -152,8 +149,8 @@ int main() {
         const auto exactF = exactFormFactor(dec);
         const auto coexactS = coexactFormSolver(dec);
         auto omega = randomOmega(nxr::geometry::meshTopology(m).nE, 7);
-        auto h1 = nxr::signal::hodge(m, dec, *exactF, *coexactS, omega);
-        auto h2 = nxr::signal::hodge(m, dec, *exactF, *coexactS, omega);
+        auto h1 = nxr::spectral::hodge(m, dec, *exactF, *coexactS, omega);
+        auto h2 = nxr::spectral::hodge(m, dec, *exactF, *coexactS, omega);
         double dAlpha = (h1.dAlpha - h2.dAlpha).cwiseAbs().maxCoeff();
         double dBeta  = (h1.deltaBeta - h2.deltaBeta).cwiseAbs().maxCoeff();
         double dGamma = (h1.gamma - h2.gamma).cwiseAbs().maxCoeff();
@@ -169,8 +166,8 @@ int main() {
         const auto coexactS = coexactFormSolver(dec);
         auto omegaA = randomOmega(nxr::geometry::meshTopology(m).nE, 7);
         auto omegaB = randomOmega(nxr::geometry::meshTopology(m).nE, 8);
-        auto hA = nxr::signal::hodge(m, dec, *exactF, *coexactS, omegaA);
-        auto hB = nxr::signal::hodge(m, dec, *exactF, *coexactS, omegaB);
+        auto hA = nxr::spectral::hodge(m, dec, *exactF, *coexactS, omegaA);
+        auto hB = nxr::spectral::hodge(m, dec, *exactF, *coexactS, omegaB);
         double diff = (hA.dAlpha - hB.dAlpha).norm();
         REQUIRE(diff > 1e-6, "different ω must yield different dα");
         std::cout << "  [4] different ω yields different output (||Δdα||="

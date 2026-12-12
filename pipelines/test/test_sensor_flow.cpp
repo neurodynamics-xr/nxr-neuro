@@ -1,12 +1,12 @@
 // The sensor-flow nodes (pipelines/src/sensor_flow_steps.cpp) through the graph's dispatch point, on a synthetic sphere whose Hodge-Dirac modes are solved here (never a real dataset):
 //   a recording of three chunks made from a TRAVELLING wave on the sphere (phase growing from pole to pole) at one frequency, each vertex a channel;
-//   signal.linear_map + signal.rfft (with its overlap) + signal.chunk_spectra: each chunk's spectrum equals the operator, padReflect and rfft on the chunk and its overlap (the first reflected on its left, the last on its
+//   operators.linear_map + spectral.rfft (with its overlap) + spectral.chunk_spectra: each chunk's spectrum equals the operator, padReflect and rfft on the chunk and its overlap (the first reflected on its left, the last on its
 //     right), and the result does not depend on how the run is cut: the chunk spectra are the same whatever the block order of the neighbours;
-//   signal.spectral_flow: one Gaussian atom at the wave's frequency, two cos² bands: the whole field's flow is mostly exact (travel); the band pairs sum to the whole; the flow
+//   spectral.spectral_flow: one Gaussian atom at the wave's frequency, two cos² bands: the whole field's flow is mostly exact (travel); the band pairs sum to the whole; the flow
 //     coefficients add back to the phase current; every_bin gives one member per bin and the members' power sums to the atoms' unnormalised power where the gain is 1;
-//   signal.atom_time_cells: the sums over the tiles of a stored time grid (measurements over grid x atoms x bands; every tile summed = the whole run's); stats.sign_flip_consistency
+//   spectral.atom_time_cells: the sums over the tiles of a stored time grid (measurements over grid x atoms x bands; every tile summed = the whole run's); statistics.sign_flip_consistency
 //   on them rolled up to each atom's own window: the travelling wave is consistent (small family-wise p);
-//   signal.sensor_power and stats.aperiodic_fit run and give one fit per vertex; refusals with their reasons.
+//   spectral.sensor_power and statistics.aperiodic_fit run and give one fit per vertex; refusals with their reasons.
 #include <cmath>
 #include <complex>
 #include <cstdio>
@@ -15,20 +15,20 @@
 #include "check.h"
 #include "mesh_helpers.h"
 #include "nxr/geometry/surface_arrays.h"
-#include "nxr/graph/dispatch.h"
-#include "nxr/graph/node.h"
-#include "nxr/operators/dirac.h"
-#include "nxr/operators/eigen.h"
+#include "nxr/expression/dispatch.h"
+#include "nxr/expression/node.h"
+#include "nxr/geometry/dirac.h"
+#include "nxr/geometry/eigen.h"
 #include "nxr/pipelines/select_nodes.h"
 #include "nxr/pipelines/sensor_flow_steps.h"
 #include "nxr/pipelines/spectral_steps.h"
 #include "nxr/pipelines/welch_steps.h"
-#include "nxr/signal/fourier.h"
-#include "nxr/signal/intrinsic_forms.h"
-#include "nxr/signal/mode_spectrum.h"
-#include "nxr/signal/spectral_flow.h"
+#include "nxr/spectral/line/fourier.h"
+#include "nxr/spectral/surface/intrinsic_forms.h"
+#include "nxr/spectral/surface/mode_spectrum.h"
+#include "nxr/spectral/joint/spectral_flow.h"
 
-namespace ng = nxr::graph;
+namespace ng = nxr::expression;
 using ng::Json;
 
 namespace {
@@ -49,15 +49,15 @@ ng::Arrays run_array(const ng::NodeSpec& node, const ng::Arrays& c, const Json& 
 static Eigen::MatrixXcd overlappedReference(const Eigen::MatrixXd& op, const Eigen::MatrixXd& block, std::int64_t left, std::int64_t right, std::int64_t overlap, std::int64_t transform, std::int64_t bins) {
   const std::int64_t own = block.cols() - left - right, takeLeft = std::min(left, overlap), takeRight = std::min(right, transform - overlap - own);
   const Eigen::MatrixXd present = (op * block).middleCols(left - takeLeft, takeLeft + own + takeRight);
-  return nxr::signal::rfft(nxr::signal::padReflect(present, overlap - takeLeft, transform - overlap - own - takeRight), 1).leftCols(bins);
+  return nxr::spectral::rfft(nxr::spectral::padReflect(present, overlap - takeLeft, transform - overlap - own - takeRight), 1).leftCols(bins);
 }
 
 int main() {
-  nxr::pipelines::graph::register_sensor_flow_nodes();
-  nxr::pipelines::graph::register_select_nodes();
-  nxr::pipelines::graph::register_spectral_nodes();
-  nxr::pipelines::graph::register_welch_nodes();
-  for (const char* name : {"signal.linear_map", "signal.rfft", "signal.chunk_spectra", "signal.spectral_flow", "signal.atom_time_cells", "stats.sign_flip_consistency", "signal.sensor_power", "stats.aperiodic_fit"})
+  nxr::pipelines::expression::register_sensor_flow_nodes();
+  nxr::pipelines::expression::register_select_nodes();
+  nxr::pipelines::expression::register_spectral_nodes();
+  nxr::pipelines::expression::register_welch_nodes();
+  for (const char* name : {"operators.linear_map", "spectral.rfft", "spectral.chunk_spectra", "spectral.spectral_flow", "spectral.atom_time_cells", "statistics.sign_flip_consistency", "spectral.sensor_power", "statistics.aperiodic_fit"})
     CHECK(ng::registry().at(name).traits.declared());
 
   // ── the sphere, its modes, as a package is handed over ──
@@ -65,11 +65,11 @@ int main() {
   icosphere(2, V, F, 1.0);
   const int nV = static_cast<int>(V.size() / 3), nF = static_cast<int>(F.size() / 3);
   const auto surface = nxr::geometry::surfaceArrays(V.data(), nV, F.data(), nF);
-  const auto h = nxr::operators::hodgedirac::assemble(surface);
-  nxr::operators::HodgeSolveOptions so; so.limit = 40;
-  const auto r = nxr::operators::hodgeDiracModes(h, 80, false, so);
-  const nxr::signal::Modes md = nxr::signal::modesOf(r, h.nV, h.nE, h.nF);
-  const nxr::signal::IntrinsicComplex cx = nxr::signal::intrinsicComplex(surface);
+  const auto h = nxr::geometry::hodgedirac::assemble(surface);
+  nxr::geometry::HodgeSolveOptions so; so.limit = 40;
+  const auto r = nxr::geometry::hodgeDiracModes(h, 80, false, so);
+  const nxr::spectral::Modes md = nxr::spectral::modesOf(r, h.nV, h.nE, h.nF);
+  const nxr::spectral::IntrinsicComplex cx = nxr::spectral::intrinsicComplex(surface);
   const int K = static_cast<int>(md.mu.size());
   ng::Array H;
   H.rows = K; H.cols = nV;
@@ -90,7 +90,7 @@ int main() {
   ng::Array map;
   map.rows = nV; map.cols = 1;
   for (int v = 0; v < nV; ++v) map.data.push_back(v);
-  const ng::NodeSpec& analysis = ng::registry().at("signal.mode_analysis");
+  const ng::NodeSpec& analysis = ng::registry().at("spectral.mode_analysis");
   ng::Types ptypes;
   ng::PortType pk; ptypes["package"] = pk; ptypes["channel_map"] = pk;
   ng::Shared shared;
@@ -114,17 +114,17 @@ int main() {
   const Json sp = Json{{"overlap_samples", overlap}, {"transform_samples", transform}, {"frequency_span", Json::array({0.0, 40.0})}};
   ng::Types stypes;
   ng::PortType xt; xt.sfreq = fs; xt.axis = ng::Axis::samples; stypes["x"] = xt; stypes["operator"] = pk;
-  const ng::NodeSpec& serve = ng::registry().at("signal.linear_map");
-  const ng::NodeSpec& transformNode = ng::registry().at("signal.rfft");
+  const ng::NodeSpec& serve = ng::registry().at("operators.linear_map");
+  const ng::NodeSpec& transformNode = ng::registry().at("spectral.rfft");
   const ng::Arrays operatorInput{{"operator", O}};
   ng::NodeCall sprep = ng::NodeCall::prepare(stypes, operatorInput, Json::object(), shared);
   ng::dispatch(serve, sprep);
   ng::Types ttypes; ttypes["x"] = xt;
   ng::NodeCall tprep = ng::NodeCall::prepare(ttypes, ng::Arrays{}, sp, shared);
   ng::dispatch(transformNode, tprep);
-  const ng::NodeSpec& gather = ng::registry().at("signal.chunk_spectra");
+  const ng::NodeSpec& gather = ng::registry().at("spectral.chunk_spectra");
   ng::Types gtypes;
-  ng::PortType st; st.sfreq = fs; for (const auto& [k, v] : sp.items()) st.facts[k] = v; gtypes["spectrum"] = st;   // the spectrum carries how it was made (signal.rfft's plan)
+  ng::PortType st; st.sfreq = fs; for (const auto& [k, v] : sp.items()) st.facts[k] = v; gtypes["spectrum"] = st;   // the spectrum carries how it was made (spectral.rfft's plan)
   gtypes["operator"] = pk;
   ng::NodeCall gprep = ng::NodeCall::prepare(gtypes, operatorInput, sp, shared);
   ng::dispatch(gather, gprep);
@@ -168,7 +168,7 @@ int main() {
   const ng::Array spectra = gfin.made_arrays.at("spectra");
   CHECK(spectra.meta.at("shape")[0] == 3 && spectra.meta.at("shape")[2] == O.rows);
 
-  // ── the atoms and the bands as select.kernels stores them ──
+  // ── the atoms and the bands as selection.kernels stores them ──
   auto kernel_set = [](const Json& members) { ng::Array a; a.meta["params"] = Json{{"kernels", Json{{"members", members}}}}; a.meta["type"] = "set"; return a; };
   Json atoms = Json::array();
   for (const double c : {5.0, 10.0, 20.0})
@@ -177,7 +177,7 @@ int main() {
   for (const double c : {1.0, 4.0}) bands.push_back(Json{{"start", c}, {"stop", c}, {"family", "cos2_partition"}, {"chart", "log2"}, {"gain", 1.0}});
   const Json fp = Json{{"frequency_weighting", "kernels"}, {"frequency_normalisation", "sum_of_squared_gains"}, {"support_floor", 1e-3}};
   const ng::Arrays inputs{{"spectra", spectra}, {"package", H}, {"frequency", kernel_set(atoms)}, {"scale", kernel_set(bands)}};
-  const ng::Arrays flow = run_array(ng::registry().at("signal.spectral_flow"), inputs, fp);
+  const ng::Arrays flow = run_array(ng::registry().at("spectral.spectral_flow"), inputs, fp);
   const ng::Array& wm = flow.at("whole_modes"), &we = flow.at("whole_edges"), &pe = flow.at("pair_edges");
   // the 10 Hz atom (member 1): its flow mostly exact
   double exact = 0, all = 0;
@@ -193,12 +193,12 @@ int main() {
   }
   CHECK(pairError < 1e-8 * scale);
   // every bin: one member per bin
-  const ng::Arrays bins = run_array(ng::registry().at("signal.spectral_flow"), ng::Arrays{{"spectra", spectra}, {"package", H}}, Json{{"frequency_weighting", "every_bin"}});
+  const ng::Arrays bins = run_array(ng::registry().at("spectral.spectral_flow"), ng::Arrays{{"spectra", spectra}, {"package", H}}, Json{{"frequency_weighting", "every_bin"}});
   CHECK(bins.at("whole_edges").rows == cx.nE * spectra.meta.at("shape")[1].get<std::int64_t>());
   // no bands wired: the band-pair outputs are ABSENT (the runner stores none), never empty arrays; a frequency kernel set every_bin would ignore is refused
   CHECK(bins.at("pair_vertices").meta.value("absent", false) && bins.at("pair_edges").meta.value("absent", false) && bins.at("pair_modes").meta.value("absent", false));
   CHECK(!flow.at("pair_vertices").meta.value("absent", false));
-  CHECK(refused([&] { run_array(ng::registry().at("signal.spectral_flow"), inputs, Json{{"frequency_weighting", "every_bin"}}); }));
+  CHECK(refused([&] { run_array(ng::registry().at("spectral.spectral_flow"), inputs, Json{{"frequency_weighting", "every_bin"}}); }));
 
   // ── time cells on a stored grid (G7) and the sign-flip statistic on them ──
   // the grid: one level of the line's dyadic tiling (select_time_grid's record); the product grid x atoms x bands (select_product's record). The atoms' own windows (2 time sd):
@@ -219,7 +219,7 @@ int main() {
   ng::Arrays cellInputs = inputs;
   cellInputs["grid"] = time_grid(3); cellInputs["product"] = product_of(3);
   const Json cp = Json{{"frequency_weighting", "kernels"}, {"frequency_normalisation", "sum_of_squared_gains"}, {"support_floor", 1e-3}, {"cell_width", 2.0}};
-  const ng::Arrays cells = run_array(ng::registry().at("signal.atom_time_cells"), cellInputs, cp);
+  const ng::Arrays cells = run_array(ng::registry().at("spectral.atom_time_cells"), cellInputs, cp);
   const ng::Array& tce = cells.at("edge_cells");
   const ng::Array& tcv = cells.at("vertex_cells");
   const Json groups = tce.meta.at("describe").at("attributes").at("groups");
@@ -231,7 +231,7 @@ int main() {
     ng::Arrays wholeInputs = inputs;
     wholeInputs["grid"] = time_grid(10); wholeInputs["product"] = product_of(10);
     Json wide = cp; wide["cell_width"] = 256.0;
-    const ng::Arrays one = run_array(ng::registry().at("signal.atom_time_cells"), wholeInputs, wide);
+    const ng::Arrays one = run_array(ng::registry().at("spectral.atom_time_cells"), wholeInputs, wide);
     double worst = 0, scale = 0;
     const std::vector<double> tcvValues = tcv.values(), oneValues = one.at("vertex_cells").values();   // the cells are held in float32 (83522266): read through values()
     for (std::int64_t v = 0; v < nV; ++v) {
@@ -258,7 +258,7 @@ int main() {
     ng::dispatch(gather, fin1);
     ng::Arrays spanInputs = cellInputs;
     spanInputs["spectra"] = fin1.made_arrays.at("spectra");
-    const ng::Arrays spanCells = run_array(ng::registry().at("signal.atom_time_cells"), spanInputs, cp);
+    const ng::Arrays spanCells = run_array(ng::registry().at("spectral.atom_time_cells"), spanInputs, cp);
     const ng::Array& sce = spanCells.at("edge_cells");
     const ng::Array& scv = spanCells.at("vertex_cells");
     // ONLY THE SPAN'S TILES (issue #295): the arrays hold the span's 32 of the grid's 96 tiles x the 6 groups, so memory follows the span, not the line; they say which
@@ -287,7 +287,7 @@ int main() {
     std::printf("  a span (chunk 1) against the whole run on its tiles: %.2e of %.3g\n", worst, scale);
     CHECK(insideFinite && worst <= 1e-6 * scale);
     // the sign-flip test on the span's cells: only the cells of each atom's own window wholly inside the span (5 Hz: 32 samples, so 256 / 32 = 8 cells)
-    const ng::Arrays spanFlip = run_array(ng::registry().at("stats.sign_flip_consistency"), ng::Arrays{{"edge_cells", sce}, {"vertex_cells", scv}}, Json{{"elements", "edges"}, {"patterns", 200}, {"seed", 0}, {"cells_per_flip", 1}});
+    const ng::Arrays spanFlip = run_array(ng::registry().at("statistics.sign_flip_consistency"), ng::Arrays{{"edge_cells", sce}, {"vertex_cells", scv}}, Json{{"elements", "edges"}, {"patterns", 200}, {"seed", 0}, {"cells_per_flip", 1}});
     const ng::Array& sfs = spanFlip.at("consistency_summary");
     CHECK(sfs.rows == 6 && sfs.data[static_cast<std::size_t>(0 * 7 + 5)] == 8 && sfs.data[static_cast<std::size_t>(1 * 7 + 5)] == 16);   // cells: 5 Hz 8, 10 Hz 16
     bool finite = true;
@@ -297,12 +297,12 @@ int main() {
     ng::Arrays tooCoarse = spanInputs;
     tooCoarse["grid"] = time_grid(9); tooCoarse["product"] = product_of(9);
     Json wide = cp; wide["cell_width"] = 256.0;
-    CHECK(refused([&] { run_array(ng::registry().at("signal.atom_time_cells"), tooCoarse, wide); }));
+    CHECK(refused([&] { run_array(ng::registry().at("spectral.atom_time_cells"), tooCoarse, wide); }));
   }
   ng::Arrays coarse = inputs;
   coarse["grid"] = time_grid(4); coarse["product"] = product_of(4);
-  CHECK(refused([&] { run_array(ng::registry().at("signal.atom_time_cells"), coarse, cp); }));   // a grid coarser than the 20 Hz atom's own window
-  const ng::Arrays flip = run_array(ng::registry().at("stats.sign_flip_consistency"), ng::Arrays{{"edge_cells", tce}, {"vertex_cells", tcv}}, Json{{"elements", "edges"}, {"patterns", 200}, {"seed", 0}, {"cells_per_flip", 1}});
+  CHECK(refused([&] { run_array(ng::registry().at("spectral.atom_time_cells"), coarse, cp); }));   // a grid coarser than the 20 Hz atom's own window
+  const ng::Arrays flip = run_array(ng::registry().at("statistics.sign_flip_consistency"), ng::Arrays{{"edge_cells", tce}, {"vertex_cells", tcv}}, Json{{"elements", "edges"}, {"patterns", 200}, {"seed", 0}, {"cells_per_flip", 1}});
   const ng::Array& fc = flip.at("consistency");
   const ng::Array& fs_ = flip.at("consistency_summary");
   // measurements over the members atom x band (the groups' order): per element R1, p, family-wise p [E x 6 x 3]; the summary [1 x 6 x 7]
@@ -314,23 +314,23 @@ int main() {
   CHECK(median > 0.8 && medianP < 0.05);
 
   // ── the sensors' power and the aperiodic fit ──
-  const ng::Arrays power = run_array(ng::registry().at("signal.sensor_power"), ng::Arrays{{"spectra", spectra}, {"package", H}}, Json::object());
-  const ng::Arrays fit = run_array(ng::registry().at("stats.aperiodic_fit"), ng::Arrays{{"power", power.at("power")}},
+  const ng::Arrays power = run_array(ng::registry().at("spectral.sensor_power"), ng::Arrays{{"spectra", spectra}, {"package", H}}, Json::object());
+  const ng::Arrays fit = run_array(ng::registry().at("statistics.aperiodic_fit"), ng::Arrays{{"power", power.at("power")}},
                                    Json{{"knee", false}, {"fit_range", Json::array({1.0, 30.0})}, {"iterations", 3}, {"threshold", 2.0}});
   CHECK(fit.at("fit").rows == nV && fit.at("fit").cols == 5);
 
-  // ── select.kernels: a proportional width is stored as fwhm_per_centre (no flag); a Meyer band states its half-width; the width rule has no default ──
+  // ── selection.kernels: a proportional width is stored as fwhm_per_centre (no flag); a Meyer band states its half-width; the width rule has no default ──
   {
     const Json proportional = Json{{"quantity", "frequency"}, {"profile", "gaussian"}, {"chart", "linear"}, {"width", 0.25}, {"width_rule", "proportional"}, {"gain", 1.0},
                                    {"centres", Json::array({4.0, 8.0})}};
-    const ng::Arrays made = run_array(ng::registry().at("select.kernels"), ng::Arrays{}, proportional);
+    const ng::Arrays made = run_array(ng::registry().at("selection.kernels"), ng::Arrays{}, proportional);
     const Json member = made.at("kernels").meta["describe"]["kernels"][1];
     CHECK(member["params"].contains("fwhm_per_centre") && member["params"]["fwhm_per_centre"] == 0.25 && !member["params"].contains("width_rule") && member["start"] == 8.0);
     const Json meyer = Json{{"quantity", "frequency"}, {"profile", "meyer_band"}, {"chart", "log2"}, {"gain", 1.0}, {"bands", Json::array({Json::array({8.0, 12.0})})}};
-    CHECK(refused([&] { run_array(ng::registry().at("select.kernels"), ng::Arrays{}, meyer); }));
+    CHECK(refused([&] { run_array(ng::registry().at("selection.kernels"), ng::Arrays{}, meyer); }));
     Json noRule = proportional;
     noRule.erase("width_rule");
-    CHECK(refused([&] { run_array(ng::registry().at("select.kernels"), ng::Arrays{}, noRule); }));
+    CHECK(refused([&] { run_array(ng::registry().at("selection.kernels"), ng::Arrays{}, noRule); }));
   }
 
   // ── refusals ──
@@ -339,10 +339,10 @@ int main() {
     for (auto& member : old) { const double perCentre = member["params"]["fwhm_per_centre"]; member["params"] = Json{{"fwhm", perCentre}, {"width_rule", "proportional"}}; }
     ng::Arrays withOld = inputs;
     withOld["frequency"] = kernel_set(old);
-    CHECK(refused([&] { run_array(ng::registry().at("signal.spectral_flow"), withOld, fp); }));
+    CHECK(refused([&] { run_array(ng::registry().at("spectral.spectral_flow"), withOld, fp); }));
   }
-  CHECK(refused([&] { run_array(ng::registry().at("signal.spectral_flow"), inputs, Json{{"frequency_weighting", "kernels"}}); }));          // no normalisation named
-  CHECK(refused([&] { run_array(ng::registry().at("signal.atom_time_cells"), ng::Arrays{{"spectra", spectra}, {"package", H}, {"frequency", kernel_set(bands)}, {"scale", kernel_set(bands)}, {"grid", time_grid(3)}, {"product", product_of(3)}}, cp); }));   // not Gaussian atoms
+  CHECK(refused([&] { run_array(ng::registry().at("spectral.spectral_flow"), inputs, Json{{"frequency_weighting", "kernels"}}); }));          // no normalisation named
+  CHECK(refused([&] { run_array(ng::registry().at("spectral.atom_time_cells"), ng::Arrays{{"spectra", spectra}, {"package", H}, {"frequency", kernel_set(bands)}, {"scale", kernel_set(bands)}, {"grid", time_grid(3)}, {"product", product_of(3)}}, cp); }));   // not Gaussian atoms
   const Json overlapOnly = Json{{"overlap_samples", overlap}};
   CHECK(refused([&] { ng::NodeCall p2 = ng::NodeCall::prepare(ttypes, ng::Arrays{}, overlapOnly, shared); ng::dispatch(transformNode, p2); }));   // an overlap needs the transform's length
   CHECK(refused([&] { transformNode.plan(ttypes, overlapOnly); }));

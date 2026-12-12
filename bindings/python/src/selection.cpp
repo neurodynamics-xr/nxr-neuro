@@ -1,6 +1,6 @@
 // nxr::selection for Python (compute/include/nxr/selection/{selection,resolved,combine}.h; select/independence.h): the Selection class as a read-only value, its makers and
 // readers, the resolvers and their array forms, the combinations (union, intersection, difference) and the independence level of an atom. A face: arguments and results
-// converted, the library called, no maths and no rule of its own (nxr_neuro/compute/select/selection.py names and wraps these).
+// converted, the library called, no maths and no rule of its own (nxr_neuro/compute/selection/selection.py names and wraps these).
 #include <nanobind/eigen/dense.h>
 #include <nanobind/stl/map.h>
 #include <nanobind/stl/optional.h>
@@ -19,8 +19,8 @@
 
 #include "arrays.h"
 #include "nxr/geometry/charts.h"
-#include "nxr/select/grid.h"
-#include "nxr/select/independence.h"
+#include "nxr/grid/addresses.h"
+#include "nxr/grid/independence.h"
 #include "nxr/selection/combine.h"
 #include "nxr/selection/resolved.h"
 #include "nxr/selection/selection.h"
@@ -118,7 +118,7 @@ sl::Line line_in(const std::tuple<std::string, std::int64_t, double, double>& t)
 }
 using LineTuple = std::tuple<std::string, std::int64_t, double, double>;
 
-// a resolved form as ("rule" | "intervals" | "elements" | "member_of", fields...): nxr_neuro.compute.select.selection turns it into its named tuple
+// a resolved form as ("rule" | "intervals" | "elements" | "member_of", fields...): nxr_neuro.compute.selection.selection turns it into its named tuple
 nb::object form_out(const sl::Form& form) {
   if (const auto* r = std::get_if<sl::Rule>(&form)) return nb::make_tuple("rule", r->origin, r->width, r->hop, r->count, r->size);
   if (const auto* i = std::get_if<sl::Intervals>(&form)) return nb::make_tuple("intervals", i->size, np_out(i->offsets), np_out(i->start), np_out(i->stop));
@@ -173,8 +173,8 @@ void bind_selection(nb::module_& m) {
       .def_prop_ro("band", [](const sl::Selection& s) { return s.band; })
       .def_prop_ro("band_unit", [](const sl::Selection& s) { return s.band_unit; })
       .def_prop_ro("lookup", [](const sl::Selection& s) { return lookup_out(s.lookup); })
-      // the bridge to the store is in the package (nxr_neuro/compute/select/stored.py): the class only names it
-      .def_static("from_stored", [](nb::object result, bool ignore_weights) { return nb::module_::import_("nxr_neuro.compute.select.stored").attr("fromStored")(result, nb::arg("ignore_weights") = ignore_weights); },
+      // the bridge to the store is in the package (nxr_neuro/compute/selection/stored.py): the class only names it
+      .def_static("from_stored", [](nb::object result, bool ignore_weights) { return nb::module_::import_("nxr_neuro.compute.selection.stored").attr("fromStored")(result, nb::arg("ignore_weights") = ignore_weights); },
                   arg("result"), arg("ignore_weights") = false);
 
   // ── making ──
@@ -264,8 +264,8 @@ void bind_selection(nb::module_& m) {
   m.def("selection_difference_of", &sl::difference_of, arg("a"), arg("b"));
 
   // ── the independence of an atom ──
-  m.def("select_independent_count", [](const Doubles& gains) { return nxr::select::independent_count(to_vector(gains)); }, arg("gains"));
-  m.def("select_independent_level", [](const Doubles& gains, int depth) { return nxr::select::independent_level(to_vector(gains), depth); }, arg("gains"), arg("depth"));
+  m.def("grid_independent_count", [](const Doubles& gains) { return nxr::grid::independent_count(to_vector(gains)); }, arg("gains"));
+  m.def("grid_independent_level", [](const Doubles& gains, int depth) { return nxr::grid::independent_level(to_vector(gains), depth); }, arg("gains"), arg("depth"));
 }
 
 }  // namespace nxrpy

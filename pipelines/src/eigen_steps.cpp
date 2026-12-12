@@ -23,33 +23,33 @@
 #include <tuple>
 
 #include "nxr/geometry/curvature.h"
-#include "nxr/operators/factorization.h"
+#include "nxr/geometry/factorization.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/mesh.h"
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/operators/trivial_connection.h"
+#include "nxr/geometry/trivial_connection.h"
 #include "nxr/geometry/transport.h"
 #include "nxr/geometry/parametrization.h"
-#include "nxr/operators/dec.h"
-#include "nxr/operators/dirac.h"
-#include "nxr/operators/laplacians.h"
-#include "nxr/operators/eigen.h"
-#include "nxr/signal/hodge_decomposition.h"
-#include "nxr/operators/assembled.h"
-#include "nxr/synthesis/fields.h"
-#include "nxr/signal/surface_calculus.h"
+#include "nxr/geometry/dec.h"
+#include "nxr/geometry/dirac.h"
+#include "nxr/geometry/laplacians.h"
+#include "nxr/geometry/eigen.h"
+#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/geometry/assembled.h"
+#include "nxr/geometry/fields.h"
+#include "nxr/spectral/surface/surface_calculus.h"
 #include "nxr/geometry/surface_maps.h"
 #include "nxr/pipelines/cache.h"
 #include "nxr/pipelines/eigen.h"
 #include "nxr/pipelines/registry.h"
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
 namespace {
 
-namespace hs = nxr::operators;
+namespace hs = nxr::geometry;
 
 void need(bool ok, const std::string& msg) { if (!ok) refuse(msg); }
 
@@ -84,6 +84,7 @@ struct HodgeState {
   std::int64_t n_edges = 0;
   int modes = 3000;
   SolveMethod method;
+  std::string precision = "float32";   // of the stored eigenvectors; the solve is double either way
 };
 
 Json method_json(const SolveMethod& sm) {
@@ -235,11 +236,11 @@ std::pair<double, double> triangulation_options(const nxr::io::Row& row) {
 
 StepSpec hodge_dirac_step() {
   StepSpec s;
-  s.name = "operators.hodge_dirac";
+  s.name = "geometry.hodge_dirac";
   s.kind = "setup";
   s.inputs = {"surface", "intrinsic"};
   for (const char* o : kOutputs) s.outputs.push_back(o);
-  s.parameters = Json{{"modes", 3000}, {"shift", "absolute"}, {"sigma", nullptr}, {"slice", 0}, {"normalize", false}, {"star1_floor", nullptr}, {"dense_limit", 0}};
+  s.parameters = Json{{"modes", 3000}, {"shift", "absolute"}, {"sigma", nullptr}, {"slice", 0}, {"normalize", false}, {"star1_floor", nullptr}, {"dense_limit", 0}, {"precision", "float32"}};
   s.matches = "nxr.eigen.hodge_dirac.solve_hodge and nxr.pipelines.hodge.solved_package; Rheome rheome.eigen.hodge_dirac; the Studio's hodgeDirac.ts (the mixed forms, rows 0-forms · 1-forms · 2-forms)";
   s.description =
       "The Hodge-Dirac eigenmodes of a surface on its intrinsic triangulation (made first by `geometry.intrinsic`): the Laplace-Beltrami ladder (exact modes) and the 2-form ladder (coexact modes), cut at one lambda, "
@@ -252,6 +253,8 @@ StepSpec hodge_dirac_step() {
     need(ins.count("intrinsic") != 0 && ins.at("intrinsic").row, "hodge_dirac: the input `intrinsic` (the surface's intrinsic triangulation) is missing");
     need(p.value("modes", 3000) >= 2, "hodge_dirac: modes must be at least 2");
     method_of(p);                                                     // the options refused here, before anything is read
+    const std::string precision = p.value("precision", std::string("float32"));
+    need(precision == "float32" || precision == "float64", "hodge_dirac: precision is float32 or float64, not " + precision);
     triangulation_options(*ins.at("intrinsic").row);
     const auto& row = *ins.at("surface").row;
     const std::string name = nxr::io::text(row, "name"), stem = stem_of(name, nxr::io::integer(row, "is_primary") != 0);
@@ -277,6 +280,7 @@ StepSpec hodge_dirac_step() {
     st.n_edges = nxr::io::integer(*ins.at("intrinsic").row, "n_edges");
     st.modes = p.value("modes", 3000);
     st.method = method_of(p);
+    st.precision = p.value("precision", std::string("float32"));
     std::tie(st.method.mollify, st.method.flip_eps) = triangulation_options(*ins.at("intrinsic").row);   // the triangulation's own options: the solve is on it
     return std::any(std::move(st));
   };
@@ -334,22 +338,20 @@ StepSpec hodge_dirac_step() {
     out["kinds"] = made(K, 1, widened(h.kind), Json{{"entries", Json::array({"exact", "harmonic", "coexact"})},
                                                     {"description", "the kind of each mode: exact (label 0, a 0-form potential) or coexact (label 2, a 2-form potential); no mode is harmonic on a closed surface of genus 0"}});
     // THE EIGENVECTORS: ONE operator, the eigenvalue line -> the triangulation's cells 0+1+2, each mode's mixed form stacked rank by rank (the Studio's Hodge-Dirac order). Built mode-major per block, the
-    // solve's float parts released as they are copied (no second copy of all three held at once)
+    // solve's parts released as they are copied (no second copy of all three held at once)
     {
-      std::vector<double> stacked(static_cast<std::size_t>(N * K));
-      auto put = [&](std::vector<float>& part, std::int64_t r0, std::int64_t rows) {
-        for (std::int64_t r = 0; r < rows; ++r) for (std::int64_t k = 0; k < K; ++k) stacked[static_cast<std::size_t>((r0 + r) * K + k)] = part[static_cast<std::size_t>(r * K + k)];
-        std::vector<float>().swap(part);
-      };
-      put(h.eigenvectors, 0, V);
-      put(h.forms1, V, nE);
-      put(h.forms2, V + nE, nF);
+      std::vector<double> stacked;   // [N x K] row-major, as each part is: the parts appended in rank order (reserved, so its pages are touched only as they arrive)
+      stacked.reserve(static_cast<std::size_t>(N * K));
+      for (std::vector<double>* part : {&h.eigenvectors, &h.forms1, &h.forms2}) {
+        stacked.insert(stacked.end(), part->begin(), part->end());
+        std::vector<double>().swap(*part);
+      }
       const Json solve_params = Json{{"rows", "0-forms [0, " + std::to_string(V) + ") · 1-forms [" + std::to_string(V) + ", " + std::to_string(V + nE) + ") · 2-forms [" + std::to_string(V + nE) + ", " + std::to_string(N) + ")"},
                                      {"forms", "each mode's mixed form, orthonormal under the stars *0, *1, *2: the 0-form part psi/sqrt2 (0 on a coexact mode); the 1-form part d psi/(mu sqrt2) or *1^-1 d1^T *2 chi/(mu sqrt2) (*1-orthogonal, energy 1/2); the 2-form part chi/sqrt2 (0 on an exact mode). A coexact mode's stream function at the vertices is derived from its 2-form part (each vertex the mean over its faces of *2 chi/sqrt2), never stored"},
                                      {"solved", "K x = mu M x, d + delta on the intrinsic triangulation " + st.intrinsic + " of " + solved},
                                      {"analysis", "the line <- triangulation map is this operator's D106 pair (its M-adjoint), not stored"}};
-      out["eigenvectors"] = made(N, K, std::move(stacked), Json{{"precision", "float32"}, {"chunks", Json::array({V, 1})}, {"shards", Json::array({V, std::min<std::int64_t>(K, 64)})},
-                                 {"from_value_type", "scalar"}, {"to_value_type", "scalar"}, {"from_cell", "0"}, {"to_cell", "0+1+2"}, {"params", solve_params}, {"producer", prov},
+      out["eigenvectors"] = made(N, K, std::move(stacked), Json{{"precision", st.precision}, {"chunks", Json::array({V, 1})}, {"shards", Json::array({V, std::min<std::int64_t>(K, 64)})},
+                                 {"from_value_type", "scalar"}, {"to_value_type", "scalar"}, {"from_cell", "0"}, {"to_cell", "0+1+2"}, {"params", solve_params}, {"producer", [&] { Json j = prov; j["precision"] = st.precision; return j; }()},
                                  {"description", "Hodge-Dirac modes as mixed forms on " + st.intrinsic + ": rows 0-forms (the vertices), 1-forms (the edges), 2-forms (the faces), one column a mode"}});
     }
     return out;
@@ -357,7 +359,7 @@ StepSpec hodge_dirac_step() {
 
   s.record = [](const std::any& state) {
     const HodgeState& st = std::any_cast<const HodgeState&>(state);
-    return Json{{"modes", st.modes}, {"method", method_json(st.method)}};
+    return Json{{"modes", st.modes}, {"method", method_json(st.method)}, {"precision", st.precision}};
   };
   return s;
 }
@@ -466,4 +468,4 @@ StepSpec surface_glue_step() {
 
 void add_eigen_steps(std::vector<StepSpec>& r) { r.push_back(intrinsic_step()); r.push_back(hodge_dirac_step()); r.push_back(surface_glue_step()); }
 
-}  // namespace nxr::pipelines::graph
+}  // namespace nxr::pipelines::expression

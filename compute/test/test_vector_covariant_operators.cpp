@@ -8,22 +8,22 @@
  */
 
 #include "nxr/geometry/curvature.h"
-#include "nxr/signal/surface_calculus.h"
+#include "nxr/spectral/surface/surface_calculus.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/mesh.h"
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/operators/trivial_connection.h"
+#include "nxr/geometry/trivial_connection.h"
 #include "nxr/geometry/transport.h"
-#include "nxr/operators/factorization.h"
-#include "nxr/operators/dec.h"
-#include "nxr/operators/dirac.h"
-#include "nxr/operators/laplacians.h"
-#include "nxr/operators/eigen.h"
-#include "nxr/signal/hodge_decomposition.h"
-#include "nxr/operators/assembled.h"
-#include "nxr/synthesis/fields.h"
+#include "nxr/geometry/factorization.h"
+#include "nxr/geometry/dec.h"
+#include "nxr/geometry/dirac.h"
+#include "nxr/geometry/laplacians.h"
+#include "nxr/geometry/eigen.h"
+#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/geometry/assembled.h"
+#include "nxr/geometry/fields.h"
 #include "nxr/geometry/parametrization.h"
 
 #include <Eigen/Dense>
@@ -37,7 +37,7 @@
 #include <vector>
 #include "surface_of.h"
 
-using namespace nxr::operators::laplacian::connection;
+using namespace nxr::geometry::laplacian::connection;
 
 static int g_failures = 0;
 #define CHECK(c, m)                                                      \
@@ -190,9 +190,9 @@ static void test_cellD_extrinsic_weitzenbock() {
     const int N = m.nV();
 
     // (D1) Facet wiring + cache.
-    const Eigen::SparseMatrix<double>& W = nxr::operators::differential::assembleExtrinsicWeitzenbock(m);
+    const Eigen::SparseMatrix<double>& W = nxr::geometry::differential::assembleExtrinsicWeitzenbock(m);
     CHECK(W.rows() == 3 * N && W.cols() == 3 * N, "extrinsicWeitzenbock shape [3V×3V]");
-    const Eigen::SparseMatrix<double>& Wb = nxr::operators::differential::assembleExtrinsicWeitzenbock(m);
+    const Eigen::SparseMatrix<double>& Wb = nxr::geometry::differential::assembleExtrinsicWeitzenbock(m);
     CHECK((W - Wb).norm() == 0.0, "same matrix on a second assembly");
     std::cout << "  D1 facet/cache: [" << W.rows() << "×" << W.cols()
               << "] nnz=" << W.nonZeros() << "\n";
@@ -200,7 +200,7 @@ static void test_cellD_extrinsic_weitzenbock() {
     // (D2) Cross-bundle anchor — TAUTOLOGICAL BY CONSTRUCTION (W *is* this block).
     // Kept only as a wiring/round-trip check that the public squared-Dirac surface
     // and the operator agree; it proves nothing geometric on its own.
-    Eigen::SparseMatrix<double> S = nxr::operators::diracFamily(m, 0.5);
+    Eigen::SparseMatrix<double> S = nxr::geometry::diracFamily(m, 0.5);
     S = (2.0 * S).pruned();
     Eigen::SparseMatrix<double> Wref = imagBlock(S, N);
     double dCross = maxAbsDiffReal(W, Wref);
@@ -218,10 +218,10 @@ static void test_cellD_extrinsic_weitzenbock() {
     // Build kron(I₃, cotanL) directly from the cotan Laplacian (no Dirac path),
     // and separately confirm the imag block of dirac(0) equals it byte-wise
     // (the documented τ=0 anchor). Then W − flat is the pure extrinsic term.
-    Eigen::SparseMatrix<double> cotanL = nxr::operators::cotanLaplacian(m);
+    Eigen::SparseMatrix<double> cotanL = nxr::geometry::cotanLaplacian(m);
     Eigen::SparseMatrix<double> flatWorld = kronI3(cotanL, N);
     Eigen::SparseMatrix<double> imagDirac0 = imagBlock(
-        (Eigen::SparseMatrix<double>)nxr::operators::diracFamily(m, 0.0), N);
+        (Eigen::SparseMatrix<double>)nxr::geometry::diracFamily(m, 0.0), N);
     double dFlatAnchor = maxAbsDiffReal(imagDirac0, flatWorld);
     std::cout << "  D4 imag(dirac(0)) == kron(I₃,cotanL) maxAbsDiff = " << dFlatAnchor << "\n";
     CHECK(dFlatAnchor < 1e-12, "flat block byte-matches kron(I₃,cotanL)");
@@ -251,11 +251,11 @@ static void test_cellD_extrinsic_weitzenbock() {
     // covariant transformed local→world. If maxAbsDiff ≈ 0 the algebraic Gauss
     // shortcut coincides with the geometric squared-Dirac construction.
     Eigen::SparseMatrix<double> prodLocal =
-        nxr::operators::covariantLaplacian(m, 
-            nxr::geometry::ConnectionType::LeviCivita, {}, nxr::operators::laplacian::connection::CovariantCoupling::Product);
+        nxr::geometry::covariantLaplacian(m, 
+            nxr::geometry::ConnectionType::LeviCivita, {}, nxr::geometry::laplacian::connection::CovariantCoupling::Product);
     Eigen::SparseMatrix<double> ambLocal =
-        nxr::operators::covariantLaplacian(m, 
-            nxr::geometry::ConnectionType::LeviCivita, {}, nxr::operators::laplacian::connection::CovariantCoupling::Ambient);
+        nxr::geometry::covariantLaplacian(m, 
+            nxr::geometry::ConnectionType::LeviCivita, {}, nxr::geometry::laplacian::connection::CovariantCoupling::Ambient);
     Eigen::SparseMatrix<double> prodWorld = localToWorld(prodLocal, m);
     Eigen::SparseMatrix<double> ambWorld  = localToWorld(ambLocal, m);
     // Sanity: ambient covariant in world == kron(I₃,cotanL).
@@ -283,9 +283,9 @@ static void test_cellA_squares_to() {
         Eigen::SparseMatrix<std::complex<double>> D = assembleConnectionGradient(m, nSym);
 
         // ⋆₁ = diag(edgeCotanWeights) — the Hodge-1 star in real form.
-        // nxr::operators::hodge1(m) returns const SparseMatrix<double>&;
+        // nxr::geometry::hodge1(m) returns const SparseMatrix<double>&;
         // cast to complex for the Hermitian product.
-        Eigen::SparseMatrix<std::complex<double>> W = toComplex(nxr::operators::hodge1(m));
+        Eigen::SparseMatrix<std::complex<double>> W = toComplex(nxr::geometry::hodge1(m));
 
         // DᴴWD — squares the gradient to the connection Laplacian.
         Eigen::SparseMatrix<std::complex<double>> sq = (D.adjoint() * W * D).pruned();
@@ -355,18 +355,18 @@ static void test_cellA_facet_accessor() {
     const auto m = surfaceOf(V.data(), static_cast<int>(V.size()) / 3,
                               F.data(), static_cast<int>(F.size()) / 3);
 
-    const auto& G1 = nxr::operators::laplacian::connection::assembleConnectionGradient(m, 1);
+    const auto& G1 = nxr::geometry::laplacian::connection::assembleConnectionGradient(m, 1);
     CHECK(G1.rows() == nxr::geometry::meshTopology(m).nE && G1.cols() == m.nV(),
           "connectionGradient(1) shape [E×V]");
 
     // Second call must return the same object (pointer identity).
-    const auto& G1b = nxr::operators::laplacian::connection::assembleConnectionGradient(m, 1);
+    const auto& G1b = nxr::geometry::laplacian::connection::assembleConnectionGradient(m, 1);
     CHECK((G1 - G1b).norm() == 0.0, "same matrix for the same nSym");
 
     // Release + check no longer cached.
 
     // nSym=2 must produce a different (cached) matrix.
-    const auto& G2 = nxr::operators::laplacian::connection::assembleConnectionGradient(m, 2);
+    const auto& G2 = nxr::geometry::laplacian::connection::assembleConnectionGradient(m, 2);
     CHECK(G2.rows() == nxr::geometry::meshTopology(m).nE && G2.cols() == m.nV(),
           "connectionGradient(2) shape [E×V]");
     std::cout << "  Cell A2 facet accessor: OK (nV=" << m.nV()

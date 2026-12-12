@@ -123,6 +123,34 @@ int main() {
     CHECK(x == big[5000 * cols + 10]);
     CHECK(count_files(tmp / "sh") == 2);   // zarr.json and one shard
   }
+  // a shard of column chunks (inner [rows x 1], as a solve's modes are stored), some all fill: every region reads the stored values, the runs of
+  // chunks stored back to back read at once
+  {
+    const std::int64_t rows = 300, cols = 37;
+    std::vector<float> v(static_cast<std::size_t>(rows * cols));
+    for (std::int64_t i = 0; i < rows; ++i)
+      for (std::int64_t j = 0; j < cols; ++j) v[static_cast<std::size_t>(i * cols + j)] = (j % 5 == 2 || (i < 100 && j % 3 == 0)) ? 0.0f : static_cast<float>(i * 1000 + j + 1);
+    ArrayOptions o;
+    o.chunks = Shape{100, 1};
+    o.shards = Shape{100, 8};
+    layout_array(*fst, "cols", array_meta(DType::Float32, {rows, cols}, o));
+    populate_array(*fst, "cols", view(v, {rows, cols}));
+    const auto r = ArrayReader::open(fst, "cols");
+    const auto same = [&](std::vector<std::int64_t> a, std::vector<std::int64_t> b) {
+      const Bytes got = r.read(a, b);
+      std::vector<float> g(got.size() / 4);
+      std::memcpy(g.data(), got.data(), got.size());
+      bool ok = g.size() == static_cast<std::size_t>((b[0] - a[0]) * (b[1] - a[1]));
+      for (std::int64_t i = a[0]; ok && i < b[0]; ++i)
+        for (std::int64_t j = a[1]; j < b[1]; ++j) ok = ok && g[static_cast<std::size_t>((i - a[0]) * (b[1] - a[1]) + j - a[1])] == v[static_cast<std::size_t>(i * cols + j)];
+      return ok;
+    };
+    CHECK(same({0, 0}, {rows, cols}));       // whole
+    CHECK(same({100, 0}, {200, cols}));      // one row of shards
+    CHECK(same({94, 3}, {206, 30}));         // across shard rows and columns, partial at both ends
+    CHECK(same({0, 5}, {rows, 6}));          // one column
+    CHECK(same({250, 36}, {300, 37}));       // the last, partial shard
+  }
   // files and folders of the same array under the old and the new policy (the numbers the report quotes)
   {
     const std::int64_t rows = 25000, cols = 1000;   // 100 MB

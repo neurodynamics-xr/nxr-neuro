@@ -35,6 +35,14 @@ const char* const kPackageTables =
     "CREATE INDEX IF NOT EXISTS field_incomplete ON field (status) WHERE status <> 'complete';\n"
     "CREATE INDEX IF NOT EXISTS operator_incomplete ON operator (status) WHERE status <> 'complete';\n"
     "CREATE INDEX IF NOT EXISTS subject_incomplete ON subject (status) WHERE status <> 'complete';\n"
+    // a node of the subject by NAME, and a statistic by PATH (the other classes' paths are unique per subject already) (Subject::by_id_or_name, SubjectWriter::find and by_name, what every add asks before it writes: is the name taken, is the path
+    // taken): without these each add scanned every node of its class in the subject, so a template written with thousands of statistics paid a table scan a write
+    "CREATE INDEX IF NOT EXISTS statistic_subject_name ON statistic (subject_id, name);\n"
+    "CREATE INDEX IF NOT EXISTS statistic_subject_path ON statistic (subject_id, path);\n"
+    "CREATE INDEX IF NOT EXISTS field_subject_name ON field (subject_id, name);\n"
+    "CREATE INDEX IF NOT EXISTS operator_subject_name ON operator (subject_id, name);\n"
+    "CREATE INDEX IF NOT EXISTS manifold_subject_name ON manifold (subject_id, name);\n"
+    "CREATE INDEX IF NOT EXISTS selection_subject_name ON selection (subject_id, name);\n"
     // the output cache's lookup (producer_rows, Subject::cached): a node of the subject by its cache key's pipeline, the expression written as they write it
     "CREATE INDEX IF NOT EXISTS field_cache_pipeline ON field (subject_id, (CASE WHEN json_valid(producer_json) THEN json_extract(producer_json, '$.cache.pipeline') END)) WHERE status = 'complete';\n"
     "CREATE INDEX IF NOT EXISTS operator_cache_pipeline ON operator (subject_id, (CASE WHEN json_valid(producer_json) THEN json_extract(producer_json, '$.cache.pipeline') END)) WHERE status = 'complete';\n"
@@ -204,6 +212,7 @@ class DigestStore : public Store {
   bool exists_prefix(const std::string& p) const override { return inner_->exists_prefix(p); }
   Listing list(const std::string& p) const override { return inner_->list(p); }
   bool is_link(const std::string& p) const override { return inner_->is_link(p); }
+  std::optional<bool> recorded(const std::string& k) const override { return inner_->recorded(k); }
   void check_inside(const std::string& k) const override { inner_->check_inside(k); }
   using Store::set;
   void set(const std::string& key, const std::uint8_t* data, std::size_t n) override {
@@ -286,6 +295,11 @@ class PackageKeyStore : public Store {
     std::string r;
     if (const Store* o = routed(p, r)) return !r.empty() && o->is_link(r);
     return inside(p, r) && !r.empty() && digest_->is_link(r);
+  }
+  std::optional<bool> recorded(const std::string& k) const override {
+    std::string r;
+    if (const Store* o = routed(k, r)) return r.empty() ? std::nullopt : o->recorded(r);
+    return inside(k, r) && !r.empty() ? digest_->recorded(r) : std::nullopt;
   }
   void check_inside(const std::string& k) const override { std::string r; if (inside(k, r) && !r.empty()) digest_->check_inside(r); }
   using Store::set;

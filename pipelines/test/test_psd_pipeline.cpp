@@ -1,5 +1,5 @@
 // the `psd` and `rotary_psd` definitions, run by the runner on a small synthetic dataset built in a temp directory (no real data): 3 channels (one bad), a recording of known signals stored in 700-sample chunks with
-// projectors recorded in its provenance, and a bad span as the importer stores it (`<recording>_bad_segments`). Checks: the stored PSD equals nxr::signal::spectral on the same
+// projectors recorded in its provenance, and a bad span as the importer stores it (`<recording>_bad_segments`). Checks: the stored PSD equals nxr::spectral::welch on the same
 // samples with the same mask (float32), the segments across the bad span are left out, the result is identical for another chunk size, a cache hit, the refusal of a name
 // already stored and --replace, the PSD as a STATISTIC (power_density by welch, from the segment partition, axes channel x the frequency line), its provenance, and the command.
 #include <unistd.h>
@@ -16,9 +16,9 @@
 #include "nxr/bst/entities.h"
 #include "nxr/io/statistic.h"
 #include "psd_run.h"
-#include "nxr/signal/linear_map.h"
+#include "nxr/operators/linear_map.h"
 
-// the pair of rows (x, y) of a rotation plane as ONE complex weight row w = x + i y (the operator nxr::signal::linearMap applies)
+// the pair of rows (x, y) of a rotation plane as ONE complex weight row w = x + i y (the operator nxr::operators::linearMap applies)
 static Eigen::MatrixXcd pairWeights(const Eigen::MatrixXd& rows) {
     Eigen::MatrixXcd W(1, rows.cols());
     for (Eigen::Index c = 0; c < rows.cols(); ++c) W(0, c) = std::complex<double>(rows(0, c), rows(1, c));
@@ -141,18 +141,18 @@ int main() {
   }
   SubjectWriter sub = SubjectWriter::open(ds, "S1");
 
-  // the expected PSD: nxr::signal::spectral on the stored samples, the mask from the span
+  // the expected PSD: nxr::spectral::welch on the stored samples, the mask from the span
   std::vector<std::uint8_t> good(T, 1);
   for (int i = 0; i < T; ++i) { const double t = i / sfreq; if (t >= bad_start && t < bad_stop) good[static_cast<std::size_t>(i)] = 0; }
-  auto expect = nxr::signal::spectral::brainstormPsdOptions(sfreq, 2.0);
-  const nxr::signal::spectral::WelchResult want = nxr::signal::spectral::psd(X, expect, &good);
-  const nxr::signal::spectral::WelchResult unmasked = nxr::signal::spectral::psd(X, expect);
+  auto expect = nxr::spectral::welch::brainstormPsdOptions(sfreq, 2.0);
+  const nxr::spectral::welch::WelchResult want = nxr::spectral::welch::psd(X, expect, &good);
+  const nxr::spectral::welch::WelchResult unmasked = nxr::spectral::welch::psd(X, expect);
 
   const auto stat = [&](const std::string& n) { return read_statistic(sub, n); };
   const double tol = 1e-6;                                                                      // float32 storage
   const Json two_s = Json{{"segment_seconds", 2.0}};
 
-  // THE PRESET `brainstorm` (2 s = round(2 fs) samples from the span's start, a symmetric Hamming window): nxr::signal::spectral on the stored samples with the bad span's mask, to float32
+  // THE PRESET `brainstorm` (2 s = round(2 fs) samples from the span's start, a symmetric Hamming window): nxr::spectral::welch on the stored samples with the bad span's mask, to float32
   const nxrtest::PsdRun a = nxrtest::run_psd(ds, sub, "rest", two_s, "brainstorm");              // every chunk (stored 700 wide): the whole recording, read chunk by chunk
   CHECK(!a.hit);
   CHECK(want.segments < unmasked.segments && want.segmentsSkipped > 0);
@@ -225,13 +225,13 @@ int main() {
   }
   // the span is always stated: none is refused; "0" is the first chunk's samples (0..699: six 2-s segments at 50 % overlap); a chunk the recording lacks (it has 0..5), a malformed one,
   // half an explicit span, or both forms are refused; a span shorter than one segment is refused
-  auto with_span = [&](const std::string& name, const Json& set, const std::function<void(nxr::pipelines::graph::RunOptions&)>& tweak, const std::string& preset = "brainstorm") {
+  auto with_span = [&](const std::string& name, const Json& set, const std::function<void(nxr::pipelines::expression::RunOptions&)>& tweak, const std::string& preset = "brainstorm") {
     Json s2 = set;
     s2["recording"] = "rest"; s2["name"] = name;
-    nxr::pipelines::graph::RunOptions ro;
+    nxr::pipelines::expression::RunOptions ro;
     ro.preset = preset;
     tweak(ro);
-    return nxr::pipelines::graph::run(ds, sub, nxr::pipelines::graph::load("psd"), s2, ro);
+    return nxr::pipelines::expression::run(ds, sub, nxr::pipelines::expression::load("psd"), s2, ro);
   };
   CHECK(!refusal([&] { with_span("c0n", two_s, [](auto&) {}); }).empty());
   { const auto r = with_span("c0", two_s, [](auto& ro) { ro.chunks = "0"; }); CHECK(!r[0]["hit"].get<bool>()); CHECK_EQ(integer(stat("c0").row, "n_members"), static_cast<std::int64_t>(6)); }
@@ -249,8 +249,8 @@ int main() {
   {
     Eigen::MatrixXd A(2, 3);
     A << 0.5f, -0.2f, 0.1f, 0.3f, 0.8f, -0.05f;                                              // as stored (float32)
-    const Eigen::MatrixXcd z = nxr::signal::linearMap(pairWeights(A), X);
-    const nxr::signal::spectral::ComplexWelchResult rw = nxr::signal::spectral::psd(z, expect, &good);
+    const Eigen::MatrixXcd z = nxr::operators::linearMap(pairWeights(A), X);
+    const nxr::spectral::welch::ComplexWelchResult rw = nxr::spectral::welch::psd(z, expect, &good);
     const Json rset = Json{{"segment_seconds", 2.0}, {"operator", "plane"}};
     const nxrtest::PsdRun ra = nxrtest::run_definition("rotary_psd", ds, sub, "rest", rset, "brainstorm");
     CHECK(!ra.hit);
@@ -278,20 +278,20 @@ int main() {
     CHECK(nxrtest::psd_values(sub, ra) == nxrtest::psd_values(sub, rb));
     // the sense: fy negated is the mirror spectrum (P'(f) = P(-f)); +f is the operator's x -> y
     Eigen::MatrixXd Am = A; Am.row(1) *= -1;
-    const nxr::signal::spectral::ComplexWelchResult mw = nxr::signal::spectral::psd(nxr::signal::linearMap(pairWeights(Am), X), expect, &good);
+    const nxr::spectral::welch::ComplexWelchResult mw = nxr::spectral::welch::psd(nxr::operators::linearMap(pairWeights(Am), X), expect, &good);
     for (int k = 1; k < 200; ++k) CHECK(std::abs(mw.psd(0, k) / rw.psd(0, 200 - k) - 1) < 1e-9);
     CHECK(nxrtest::run_definition("rotary_psd", ds, sub, "rest", rset, "brainstorm").hit);
     CHECK(!refusal([&] { nxrtest::run_definition("rotary_psd", ds, sub, "rest", Json{{"segment_seconds", 2.0}, {"operator", "nope"}}, "brainstorm"); }).empty());
     CHECK(has(refusal([&] { nxrtest::run_definition("rotary_psd", ds, sub, "rest", Json{{"segment_seconds", 2.0}, {"operator", "not_a_pair"}, {"name", "x"}}, "brainstorm"); }), "two rows"));
   }
   // THE PRESET `tiles` (the default since 2026-11-13, the time-tile amendment): a segment of 2^k samples, k = round(log2(2 s x 100 Hz)) = 8 (256 samples), half overlapping, Brainstorm's taper,
-  // detrend and density: nxr::signal::spectral on 256-sample segments of the same samples and mask; a span in seconds snaps to level 8 ([3, 33) s = samples [300, 3300) -> [256, 3328)); the segment is stated in seconds or samples; an overlap that leaves the hop no tile is refused, as is segment_samples that is no power of two
+  // detrend and density: nxr::spectral::welch on 256-sample segments of the same samples and mask; a span in seconds snaps to level 8 ([3, 33) s = samples [300, 3300) -> [256, 3328)); the segment is stated in seconds or samples; an overlap that leaves the hop no tile is refused, as is segment_samples that is no power of two
   {
     const Json t = Json{{"segment_seconds", 2.0}, {"name", "tiles"}};
     const nxrtest::PsdRun r = nxrtest::run_psd(ds, sub, "rest", t);
-    auto eo = nxr::signal::spectral::brainstormPsdOptions(sfreq, 2.0);
+    auto eo = nxr::spectral::welch::brainstormPsdOptions(sfreq, 2.0);
     eo.segmentSamples = 256;
-    const nxr::signal::spectral::WelchResult tw = nxr::signal::spectral::psd(X, eo, &good);
+    const nxr::spectral::welch::WelchResult tw = nxr::spectral::welch::psd(X, eo, &good);
     const StoredStatistic st = stat("tiles");
     CHECK(st.options["segment_samples"] == 256 && st.options["segment_rule"] == "tile" && integer(st.row, "n_members") == tw.segments && st.shape == (std::vector<std::int64_t>{M, 129}));
     {

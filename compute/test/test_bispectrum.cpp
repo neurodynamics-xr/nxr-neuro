@@ -13,12 +13,12 @@
 #include <iostream>
 #include <random>
 
-#include "nxr/signal/bispectrum.h"
-#include "nxr/signal/flow_across_frequencies.h"
-#include "nxr/signal/fourier.h"
-#include "nxr/signal/spectral_flow.h"
+#include "nxr/spectral/line/bispectrum.h"
+#include "nxr/spectral/joint/flow_across_frequencies.h"
+#include "nxr/spectral/line/fourier.h"
+#include "nxr/spectral/joint/spectral_flow.h"
 
-// Gaussian gains on a frequency line, standard deviations in Hz, 0 at f <= 0: the test's own synthetic atoms (a kernel set's gains are nxr::signal::kernelGains)
+// Gaussian gains on a frequency line, standard deviations in Hz, 0 at f <= 0: the test's own synthetic atoms (a kernel set's gains are nxr::spectral::kernelGains)
 static Eigen::MatrixXd gaussianGains(const Eigen::VectorXd& frequencies, const std::vector<double>& centres, const std::vector<double>& standardDeviations, double gain) {
   Eigen::MatrixXd g = Eigen::MatrixXd::Zero(static_cast<Eigen::Index>(centres.size()), frequencies.size());
   for (std::size_t a = 0; a < centres.size(); ++a)
@@ -32,7 +32,7 @@ static Eigen::MatrixXd gaussianGains(const Eigen::VectorXd& frequencies, const s
 static int failures = 0;
 #define EXPECT(cond, msg) do { if (cond) std::cout << "  [PASS] " << msg << "\n"; else { std::cout << "  [FAIL] " << msg << "\n"; ++failures; } } while (0)
 
-namespace ns = nxr::signal;
+namespace ns = nxr::spectral;
 using cd = std::complex<double>;
 
 namespace {

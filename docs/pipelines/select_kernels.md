@@ -46,7 +46,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`select.kernels`](../nodes.md) |  | quantity=$quantity, profile=$profile, chart=$chart, width=$width, width_rule=$width_rule, gain=$gain, half_width=$half_width, bands=$bands, centres=$centres, grid_from=$grid_from, grid_to=$grid_to, voices=$voices, names=$names | kernels |
+| before | [`selection.kernels`](../nodes.md) |  | quantity=$quantity, profile=$profile, chart=$chart, width=$width, width_rule=$width_rule, gain=$gain, half_width=$half_width, bands=$bands, centres=$centres, grid_from=$grid_from, grid_to=$grid_to, voices=$voices, names=$names | kernels |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 

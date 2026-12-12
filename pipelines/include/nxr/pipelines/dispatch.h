@@ -13,7 +13,7 @@
 
 #include "nxr/pipelines/registry.h"
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
 /** where a node runs. Only the CPU exists. */
 enum class Backend { cpu };
@@ -64,4 +64,4 @@ struct NodeCall {
 /** THE ONE CALL PATH: runs `call` on `node` on the context's backend, after the trait checks. Throws invalid_argument (a refusal with its reason) when the node declared no traits or is `stateful` in a block-parallel context. */
 void dispatch(const StepSpec& node, NodeCall& call, const DispatchContext& context = {});
 
-}  // namespace nxr::pipelines::graph
+}  // namespace nxr::pipelines::expression

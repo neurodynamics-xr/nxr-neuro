@@ -203,7 +203,8 @@ def test_b_nxr_reads_it_and_the_layout_is_nxrs(solved):
     assert worst < 1e-3
 
 
-def test_c_other_k_or_other_mesh_misses(base, solved):
+def test_c_other_k_or_other_mesh_misses(base, solved, monkeypatch):
+    monkeypatch.setenv("NXR_KEEP_REPLACED", "1")
     ds = solved["io"]
     p, ls, _ = solve_io(ds, MODES + 8)                       # another K: a package made by another job is refused ...
     assert p.returncode == 1 and "pass --replace" in ls[-1]["message"]

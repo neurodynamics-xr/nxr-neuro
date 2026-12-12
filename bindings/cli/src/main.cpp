@@ -20,18 +20,18 @@
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/operators/trivial_connection.h"
+#include "nxr/geometry/trivial_connection.h"
 #include "nxr/geometry/transport.h"
 #include "nxr/geometry/parametrization.h"
-#include "nxr/operators/factorization.h"
-#include "nxr/operators/dec.h"
-#include "nxr/operators/dirac.h"
-#include "nxr/operators/laplacians.h"
-#include "nxr/operators/eigen.h"
-#include "nxr/signal/hodge_decomposition.h"
-#include "nxr/operators/assembled.h"
-#include "nxr/synthesis/fields.h"
-#include "nxr/signal/surface_calculus.h"
+#include "nxr/geometry/factorization.h"
+#include "nxr/geometry/dec.h"
+#include "nxr/geometry/dirac.h"
+#include "nxr/geometry/laplacians.h"
+#include "nxr/geometry/eigen.h"
+#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/geometry/assembled.h"
+#include "nxr/geometry/fields.h"
+#include "nxr/spectral/surface/surface_calculus.h"
 
 #include <atomic>
 #include <chrono>
@@ -104,9 +104,9 @@ int cmdSmoke() {
 
     auto t0 = std::chrono::steady_clock::now();
     const nxr::geometry::SurfaceArrays surface = nxr::geometry::surfaceArrays(verts, 12, faces, 20);
-    auto ops = nxr::operators::assembleManifoldOperators(surface);
-    auto eig = nxr::operators::eigen(
-        ops.cotanLaplacian, ops.mass, 6, nxr::operators::kShiftLadder,
+    auto ops = nxr::geometry::assembleManifoldOperators(surface);
+    auto eig = nxr::geometry::eigen(
+        ops.cotanLaplacian, ops.mass, 6, nxr::geometry::kShiftLadder,
         /*normalize=*/true, /*removeDC=*/true, ctrlCToken());
 
     // Touch the new vector / signed heat / smooth field surfaces so the

@@ -18,7 +18,7 @@
 
 #include "nxr/pipelines/registry.h"
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
 /** one attribute of the events: a measure's name and its values [events × comps] (comps 1, or 3 for a vector measure such as `centre`: stored as `centre_x`, `centre_y`, `centre_z`) */
 struct PointAttribute {
@@ -46,4 +46,4 @@ Value point_attribute_value(const Value& x, const std::string& measure, const st
 /** the same over the events of an `after` step's own set (see point_events_value_from) */
 Value point_attribute_value_from(const Value& events, const std::string& measure, const std::optional<std::string>& unit, const std::string& kind);
 
-}  // namespace nxr::pipelines::graph
+}  // namespace nxr::pipelines::expression

@@ -1,5 +1,5 @@
 // quadrature_compute (nxr-neuro quadrature compute) on a small synthetic dataset, for a FREE kernel (three orientation rows per source: vector3 pair maps) and a FIXED one: the fraction, the energy
-// map and the top pairs equal the maths of nxr/signal/crossspectral.h on the N x N cross-spectrum; one field per map; rows and arrays together; cache hit; replace.
+// map and the top pairs equal the maths of nxr/spectral/line/crossspectral.h on the N x N cross-spectrum; one field per map; rows and arrays together; cache hit; replace.
 #include <unistd.h>
 
 #include <cmath>
@@ -16,15 +16,15 @@
 #include "nxr/bst/entities.h"
 #include "nxr/pipelines/meeg.h"
 #include "nxr/core/algebra.h"
-#include "nxr/measurement/congruence_norms.h"
+#include "nxr/selection/congruence_norms.h"
 #include "nxr/geometry/mesh.h"
-#include "nxr/signal/complex_signal.h"
-#include "nxr/signal/crossspectral.h"
-#include "nxr/signal/crossspectral_decomposition.h"
-#include "nxr/signal/phase_gradient.h"
-#include "nxr/stats/circular.h"
-#include "nxr/measurement/congruence_norms.h"
-#include "nxr/signal/spectral.h"
+#include "nxr/spectral/line/complex_signal.h"
+#include "nxr/spectral/line/crossspectral.h"
+#include "nxr/spectral/line/crossspectral_decomposition.h"
+#include "nxr/spectral/surface/phase_gradient.h"
+#include "nxr/statistics/circular.h"
+#include "nxr/selection/congruence_norms.h"
+#include "nxr/spectral/line/spectral.h"
 #include "make_grids.h"
 
 using namespace nxr::io;
@@ -135,25 +135,25 @@ static void run() {
         a.pairs[b].push_back(std::move(pr));
       }
     }
-    // direct: the same cross-spectra, then the maths of nxr/signal/crossspectral.h on the N x N matrices
-    auto wo = nxr::signal::spectral::brainstormPsdOptions(sfreq, 4.0);
+    // direct: the same cross-spectra, then the maths of nxr/spectral/line/crossspectral.h on the N x N matrices
+    auto wo = nxr::spectral::welch::brainstormPsdOptions(sfreq, 4.0);
     const double df = sfreq / wo.segmentSamples;
-    std::vector<nxr::signal::spectral::BinGroup> gr;
+    std::vector<nxr::spectral::welch::BinGroup> gr;
     for (const auto& b : o.bands) gr.push_back({static_cast<std::size_t>(std::ceil(b.lo / df - 1e-9)), static_cast<std::size_t>(std::floor(b.hi / df + 1e-9)), true});
-    nxr::signal::spectral::CrossWelch cw(M, wo, gr, true);
+    nxr::spectral::welch::CrossWelch cw(M, wo, gr, true);
     cw.add(X);
     const auto cr = cw.result();
     for (int b = 0; b < 2; ++b) {
       using cd = std::complex<double>;
       const Eigen::MatrixXcd Sb = cr.S[b].cast<cd>() + cd(0, 1) * cr.Sq[b].cast<cd>();
       const Eigen::MatrixXcd C = K.cast<cd>() * Sb * K.transpose().cast<cd>();
-      const Eigen::MatrixXd Im = nxr::signal::quadspectrum(C);
+      const Eigen::MatrixXd Im = nxr::spectral::quadspectrum(C);
       Eigen::VectorXd rows = Im.array().square().matrix().rowwise().sum(), per(N);
       for (int s = 0; s < N; ++s) { per[s] = 0; for (int o_ = 0; o_ < o3; ++o_) per[s] += rows[o3 * s + o_]; }
-      std::printf("  band %d: quadratureFraction %.4f (direct %.4f); energy vs direct %.2e\n", b, a.fraction[b], nxr::signal::quadratureFraction(C), (a.energy.col(b) - per).cwiseAbs().maxCoeff() / per.cwiseAbs().maxCoeff());
-      CHECK(std::abs(a.fraction[b] - nxr::signal::quadratureFraction(C)) < 1e-6);
+      std::printf("  band %d: quadratureFraction %.4f (direct %.4f); energy vs direct %.2e\n", b, a.fraction[b], nxr::spectral::quadratureFraction(C), (a.energy.col(b) - per).cwiseAbs().maxCoeff() / per.cwiseAbs().maxCoeff());
+      CHECK(std::abs(a.fraction[b] - nxr::spectral::quadratureFraction(C)) < 1e-6);
       CHECK((a.energy.col(b) - per).cwiseAbs().maxCoeff() < 1e-6 * per.cwiseAbs().maxCoeff());
-      const auto ref = nxr::signal::planes(nxr::core::skewFactor(nxr::core::hermitianFactor(C)), 2);
+      const auto ref = nxr::spectral::planes(nxr::core::skewFactor(nxr::core::hermitianFactor(C)), 2);
       CHECK(!a.pairs[b].empty() && a.pairs[b].size() == ref.size());
       if (!ref.empty()) {
         CHECK(std::abs(a.pairs[b][0].sigma - ref[0].sigma) < 1e-6 * ref[0].sigma);

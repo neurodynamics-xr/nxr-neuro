@@ -1,4 +1,4 @@
-# A PRODUCT SELECTION on a product manifold: ONE maker (the node `select.product`), as the Studio's D100 `productSelection` and D129 joint partition. Two or more FACTORS (a grid level, a band set, an elements grid, or
+# A PRODUCT SELECTION on a product manifold: ONE maker (the node `grid.product`), as the Studio's D100 `productSelection` and D129 joint partition. Two or more FACTORS (a grid level, a band set, an elements grid, or
 # an irregular set), the code mixed radix FIRST factor fastest (`product_code`); `layout: joint` is the atlas layout, code (tile << bits) | frame, arrays [band x tile x frame]. A box is a multi-axis span.
 #
 # COUPLING (rule 5). A factor may be a grid whose level a band SETS: `{grid: <surface grid>, level_of: band}` (the Weyl level of the band's centre, `space_level_of_band`) or `{grid: <time grid>, level_of: band}` (the
@@ -47,13 +47,13 @@ parameters:
 
 steps:
   before:
-    - {node: select.product, in: {first: space, second: time, bands: bands}, with: {layout: $layout, couple: $couple}, out: [product_space, product], when: [{kernels: none}, "!$tiles"]}
-    - {node: select.product, in: {first: tiles, second: time, bands: bands}, with: {layout: $layout, couple: $couple}, out: [tiles_time_space, tiles_time], when: [{kernels: none}, "$tiles"]}
-    - {node: select.product, in: {first: time, second: tiles, third: bands}, with: {layout: product}, out: [time_tiles_bands_space, time_tiles_bands], when: [{kernels: bands}, "$time_grid", "$tiles"]}
-    - {node: select.product, in: {first: time, second: bands}, with: {layout: product}, out: [time_bands_space, time_bands], when: [{kernels: bands}, "$time_grid", "!$tiles"]}
-    - {node: select.product, in: {first: tiles, second: bands}, with: {layout: product}, out: [tiles_bands_space, tiles_bands], when: [{kernels: bands}, "!$time_grid", "$tiles"]}
-    - {node: select.product, in: {first: time, second: atoms}, with: {layout: product}, out: [time_atoms_space, time_atoms], when: {kernels: atoms}}
-    - {node: select.product, in: {first: time, second: atoms, third: scales}, with: {layout: product}, out: [time_atoms_scales_space, time_atoms_scales], when: {kernels: atoms_scales}}
+    - {node: grid.product, in: {first: space, second: time, bands: bands}, with: {layout: $layout, couple: $couple}, out: [product_space, product], when: [{kernels: none}, "!$tiles"]}
+    - {node: grid.product, in: {first: tiles, second: time, bands: bands}, with: {layout: $layout, couple: $couple}, out: [tiles_time_space, tiles_time], when: [{kernels: none}, "$tiles"]}
+    - {node: grid.product, in: {first: time, second: tiles, third: bands}, with: {layout: product}, out: [time_tiles_bands_space, time_tiles_bands], when: [{kernels: bands}, "$time_grid", "$tiles"]}
+    - {node: grid.product, in: {first: time, second: bands}, with: {layout: product}, out: [time_bands_space, time_bands], when: [{kernels: bands}, "$time_grid", "!$tiles"]}
+    - {node: grid.product, in: {first: tiles, second: bands}, with: {layout: product}, out: [tiles_bands_space, tiles_bands], when: [{kernels: bands}, "!$time_grid", "$tiles"]}
+    - {node: grid.product, in: {first: time, second: atoms}, with: {layout: product}, out: [time_atoms_space, time_atoms], when: {kernels: atoms}}
+    - {node: grid.product, in: {first: time, second: atoms, third: scales}, with: {layout: product}, out: [time_atoms_scales_space, time_atoms_scales], when: {kernels: atoms_scales}}
 
 outputs:
   product_space:

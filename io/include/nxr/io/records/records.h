@@ -80,6 +80,8 @@ class Manifolds {
   std::vector<ManifoldRow> list(const ManifoldWhere&) const;
   std::optional<ManifoldRow> find(const ManifoldWhere&) const;
   std::vector<GeometryDimensionRow> factors(std::string_view id) const;     // a manifold's geometry dimensions, by ordinal (a product's factor lines)
+  // The complete manifolds made by the product of exactly these factors, in this order (through the factor index of geometry_dimension).
+  std::vector<ManifoldRow> products_of(const std::vector<std::string>& factor_ids) const;
  private:
   const Database* db_;
 };
@@ -114,6 +116,9 @@ class Selections {
   std::vector<SelectionRow> members(std::string_view partition_id) const;
   std::optional<SelectionRow> member(std::string_view partition_id, std::int64_t ordinal) const;
   std::vector<SelectionSpanRow> spans(std::string_view selection_id) const;  // by ordinal
+  std::vector<SelectionFactorRow> factors(std::string_view selection_id) const;   // a product's factors (selection_factor), by ordinal; empty: not a product
+  // The complete selections made by the product of exactly these factors, in this order (any levels), through the factor index of selection_factor.
+  std::vector<SelectionRow> products_of(const std::vector<std::string>& factor_ids) const;
   std::vector<SelectionExtentRow> extents(std::string_view selection_id) const;   // a span's corners, by axis
   // what was measured on it: `own` = its own values (code null: area, a field's mean over the whole), else every row (its members' too)
   std::vector<SelectionMeasurementRow> measurements(std::string_view selection_id, bool own = true) const;

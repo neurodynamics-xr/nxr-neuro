@@ -1,6 +1,7 @@
 // nxr-io — read a Zarr v3 array exactly as nxr writes it: one chunk or a regular grid, optionally `sharding_indexed`
 // (an inner chunk is read through the shard's index, only those a region touches); codecs bytes · blosc · zstd · gzip ·
-// crc32c; a missing chunk is the fill value. Values come back as raw little-endian bytes in C order.
+// crc32c. A missing chunk is the fill value only when it was never written: one the store's
+// record holds (Store::recorded) is an error; with no record to tell, the fill is warned and noted (unrecorded_fills). Values come back as raw little-endian bytes in C order.
 #pragma once
 #include <cstdint>
 #include <string>
@@ -11,6 +12,13 @@
 #include "nxr/io/types.h"
 
 namespace nxr::io {
+
+// The arrays (store keys) this process filled a missing chunk of with no record saying it was never written, and how many such fills there were.
+// A unit notes them in its outputs' producer_json.
+std::vector<std::string> unrecorded_fills();
+std::uint64_t unrecorded_fill_count();
+// How many arrays this process has opened for reading (every array read opens one): what a check that reads metadata only counts.
+std::uint64_t arrays_opened();
 
 class ArrayReader {
  public:

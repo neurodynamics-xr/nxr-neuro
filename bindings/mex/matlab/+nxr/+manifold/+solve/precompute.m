@@ -5,9 +5,9 @@ function eig = precompute(mctx, k)
 %
 %   Equivalent to:
 %       e = nxr.manifold.solve.eigen(mctx, k);
-%       e.eigenvectors = nxr_compute('operators.normalize', e.eigenvectors, mctx.M);
-%       e = nxr_compute('operators.removeDC', e);
+%       e.eigenvectors = nxr_compute('geometry.normalize', e.eigenvectors, mctx.M);
+%       e = nxr_compute('geometry.removeDC', e);
 %
 %   One call of `operators.eigen` with its normalize and removeDC options.
-    eig = nxr_compute('operators.eigen', mctx.K, mctx.M, k, NaN, true, true);
+    eig = nxr_compute('geometry.eigen', mctx.K, mctx.M, k, NaN, true, true);
 end

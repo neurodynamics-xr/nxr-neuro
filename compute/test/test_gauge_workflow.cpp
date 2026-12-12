@@ -3,11 +3,11 @@
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/operators/trivial_connection.h"
-#include "nxr/operators/dec.h"
-#include "nxr/operators/laplacians.h"
-#include "nxr/operators/eigen.h"
-#include "nxr/operators/assembled.h"
+#include "nxr/geometry/trivial_connection.h"
+#include "nxr/geometry/dec.h"
+#include "nxr/geometry/laplacians.h"
+#include "nxr/geometry/eigen.h"
+#include "nxr/geometry/assembled.h"
 #include <cmath>
 #include <iostream>
 #include "surface_of.h"
@@ -60,7 +60,7 @@ static void testDefaultsAndValidation() {
 
     // the operators check the connection they are given
     threw = false;
-    try { (void)nxr::operators::vertexConnectionLaplacian(m, ConnectionType::Trivial, {{0,1.0}}); } catch (const Error&) { threw = true; }
+    try { (void)nxr::geometry::vertexConnectionLaplacian(m, ConnectionType::Trivial, {{0,1.0}}); } catch (const Error&) { threw = true; }
     EXPECT(threw, "the connection Laplacian validates Gauss-Bonnet");
 }
 
@@ -70,11 +70,11 @@ static void testGridRealization() {
     const auto m = surfaceOf(V.data(), 12, F.data(), 20);
 
     // Levi-Civita: grid == raw vertexGrid
-    EXPECT((nxr::operators::connectionGrid(m, ConnectionType::LeviCivita, {}) - nxr::geometry::vertexGrid(m)).cwiseAbs().maxCoeff() < 1e-12, "LC grid == vertexGrid");
+    EXPECT((nxr::geometry::connectionGrid(m, ConnectionType::LeviCivita, {}) - nxr::geometry::vertexGrid(m)).cwiseAbs().maxCoeff() < 1e-12, "LC grid == vertexGrid");
 
     // trivial
     std::map<int,double> sing{{0,1.0},{3,1.0}};
-    Eigen::MatrixXcd triGrid = nxr::operators::connectionGrid(m, ConnectionType::Trivial, sing);
+    Eigen::MatrixXcd triGrid = nxr::geometry::connectionGrid(m, ConnectionType::Trivial, sing);
     EXPECT(triGrid.rows() == 12 && triGrid.cols() == 3, "trivial grid [12,3]");
     // realized trivial frame stays unit-tangent (|c row| preserved vs LC up to rotation)
     EXPECT(std::abs(triGrid.row(0).norm() - nxr::geometry::vertexGrid(m).row(0).norm()) < 1e-9,
@@ -82,7 +82,7 @@ static void testGridRealization() {
 
     // the same request on the same surface gives the same value (nothing is held between calls)
     const auto m2 = surfaceOf(V.data(), 12, F.data(), 20);
-    EXPECT((nxr::operators::connectionGrid(m2, ConnectionType::Trivial, sing) - triGrid).cwiseAbs().maxCoeff() == 0.0,
+    EXPECT((nxr::geometry::connectionGrid(m2, ConnectionType::Trivial, sing) - triGrid).cwiseAbs().maxCoeff() == 0.0,
            "the trivial grid is a function of its arguments");
 }
 

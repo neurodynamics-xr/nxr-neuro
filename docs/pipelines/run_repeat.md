@@ -40,7 +40,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`select.run_repeat`](../nodes.md) | a=recording_a, b=recording_b, over=over | spatial_scale=$spatial_scale, stage=$stage, stage_name=$stage_name, min_crossings=$min_crossings | tiles, whole |
+| before | [`selection.run_repeat`](../nodes.md) | a=recording_a, b=recording_b, over=over | spatial_scale=$spatial_scale, stage=$stage, stage_name=$stage_name, min_crossings=$min_crossings | tiles, whole |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 

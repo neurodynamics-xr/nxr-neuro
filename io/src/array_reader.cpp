@@ -1,4 +1,8 @@
+#include <atomic>
 #include "nxr/io/array_reader.h"
+#include <iostream>
+#include <mutex>
+#include <set>
 
 #include <algorithm>
 #include <cmath>
@@ -17,6 +21,22 @@
 using nlohmann::json;
 
 namespace nxr::io {
+
+namespace {
+std::mutex& fills_mutex() { static std::mutex m; return m; }
+std::set<std::string>& fill_keys() { static std::set<std::string> k; return k; }
+std::uint64_t& fill_count() { static std::uint64_t n = 0; return n; }
+}  // namespace
+
+std::vector<std::string> unrecorded_fills() {
+  std::lock_guard<std::mutex> g(fills_mutex());
+  return {fill_keys().begin(), fill_keys().end()};
+}
+std::uint64_t unrecorded_fill_count() {
+  std::lock_guard<std::mutex> g(fills_mutex());
+  return fill_count();
+}
+
 
 using Bytes = std::vector<std::uint8_t>;
 using Dims = std::vector<std::int64_t>;
@@ -238,13 +258,24 @@ struct ArrayReader::Impl {
     return b;
   }
 
+  // No value at chunk key `p`. Chunks holding only the fill are not written (array_writer), so absence alone says nothing: the record does.
+  void missing(const std::string& p) const {
+    const auto chunk = store->recorded(p);
+    if (chunk == true) throw Error(code::io, key + ": chunk " + p + " was written and its file is gone");
+    if (chunk == false && store->recorded(join_key(key, "zarr.json")) == true) return;   // the record covers this array: never written
+    std::lock_guard<std::mutex> g(fills_mutex());
+    ++fill_count();
+    if (fill_keys().insert(key).second)
+      std::cerr << "nxr-neuro: warning: " << key << ": chunk " << p << " is not stored and no record says whether it was written; read as the fill value\n";
+  }
+
   void read_outer(const Dims& g, const Dims& start, const Dims& stop, Bytes& out) const {
     const std::size_t n = shape.size();
     std::string p = key_v2 ? std::string() : join_key(key, "c");
     for (std::size_t d = 0; d < g.size(); ++d) p += ((key_v2 && d == 0) ? "" : sep) + std::to_string(g[d]);
     if (key_v2) p = join_key(key, g.empty() ? "0" : p);
     const auto total = store->size(p);
-    if (!total) return;  // missing chunk: the fill value
+    if (!total) { missing(p); return; }  // the fill value, if the chunk was never written
     Dims org(n);
     for (std::size_t d = 0; d < n; ++d) org[d] = g[d] * grid[d];
     const StoredValue file(*store, p, *total);
@@ -270,6 +301,10 @@ struct ArrayReader::Impl {
       hi[d] = std::min<std::int64_t>(ngrid[d] - 1, (std::min({stop[d], org[d] + grid[d], shape[d]}) - 1 - org[d]) / inner[d]);
       if (hi[d] < lo[d]) return;
     }
+    // the touched inner chunks, in their order in the file; each run of chunks stored back to back is ONE read (a shard's chunks are written
+    // contiguously: a whole-shard region is one read, not one per chunk, which on a spinning disk is one seek each)
+    struct Piece { std::uint64_t off, len; Dims iorg; };
+    std::vector<Piece> pieces;
     Dims k = lo;
     while (true) {
       std::int64_t flat = 0;
@@ -280,7 +315,7 @@ struct ArrayReader::Impl {
       if (!(off == none && len == none)) {
         Dims iorg(n);
         for (std::size_t d = 0; d < n; ++d) iorg[d] = org[d] + k[d] * inner[d];
-        scatter(decode_chunk(inner_chain, file.read(off, len), inner), inner, iorg, start, stop, out);
+        pieces.push_back({off, len, std::move(iorg)});
       }
       std::size_t d = n;
       bool more = false;
@@ -290,6 +325,18 @@ struct ArrayReader::Impl {
         k[d] = lo[d];
       }
       if (!more) break;
+    }
+    std::sort(pieces.begin(), pieces.end(), [](const Piece& a, const Piece& b) { return a.off < b.off; });
+    for (std::size_t a = 0; a < pieces.size();) {
+      std::size_t b = a + 1;
+      while (b < pieces.size() && pieces[b].off == pieces[b - 1].off + pieces[b - 1].len) ++b;
+      const std::uint64_t first = pieces[a].off;
+      const Bytes run = file.read(first, pieces[b - 1].off + pieces[b - 1].len - first);
+      for (std::size_t i = a; i < b; ++i) {
+        const auto at = run.begin() + static_cast<std::ptrdiff_t>(pieces[i].off - first);
+        scatter(decode_chunk(inner_chain, Bytes(at, at + static_cast<std::ptrdiff_t>(pieces[i].len)), inner), inner, pieces[i].iorg, start, stop, out);
+      }
+      a = b;
     }
   }
 };
@@ -305,7 +352,11 @@ ArrayReader ArrayReader::open(std::shared_ptr<const Store> store, const std::str
   return r;
 }
 
+namespace { std::atomic<std::uint64_t> opened_{0}; }
+std::uint64_t arrays_opened() { return opened_.load(); }
+
 ArrayReader ArrayReader::open(const Store& store, const std::string& key) {
+  ++opened_;
   static const bool blosc_ready = [] { blosc_init(); return true; }();
   (void)blosc_ready;
   const auto doc = store.get(join_key(key, "zarr.json"));

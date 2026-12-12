@@ -4,7 +4,7 @@
 // (-> the triangulation's edges; absent in a solve made before the 1-form parts were stored) and `_forms2` (-> its faces); the triangulation with its own copy of the positions, d0 and d1 as stored
 // csr operators and the stars and signposts as fields. The new form: ONE eigenvectors operator (line -> triangulation, cell key '0+1+2', rows 0-forms · 1-forms · 2-forms, the same float32 numbers),
 // the kinds as a LABELLING selection of the line, the eigenvalues as a field of the new operator, no support (the glue's correspondence is derived), the triangulation sharing the surface's positions, d0, d1 and the stars as ANALYTIC rows (method
-// 'dec'), the lengths and signposts kept as fields. Absent 1-form parts are made from the stored parts and operators (`signal::oneFormFromParts`, the solve's own expression: no solve).
+// 'dec'), the lengths and signposts kept as fields. Absent 1-form parts are made from the stored parts and operators (`spectral::oneFormFromParts`, the solve's own expression: no solve).
 // One unit a stem (all of it or nothing); the replaced items are moved aside by io (their arrays kept in a `_replaced-*` folder, never deleted). Each new item records `migrated_from` (the old ids and
 // names, the date). Idempotent: a stem already in the new form is reported and left. A form it does not know (a missing part, shapes that do not fit, anything else lying on the triangulation) is refused.
 #include <algorithm>
@@ -22,7 +22,7 @@
 #include "nxr/pipelines/eigen_migrate.h"
 #include "nxr/pipelines/input.h"
 #include "nxr/selection/selection.h"
-#include "nxr/signal/intrinsic_forms.h"
+#include "nxr/spectral/surface/intrinsic_forms.h"
 
 namespace nxr::pipelines {
 
@@ -328,10 +328,10 @@ Json migrate_one(SubjectWriter& sub, const std::string& stem, const std::functio
       Eigen::MatrixXd zero = Eigen::MatrixXd::Zero(nV, 1), two = Eigen::MatrixXd::Zero(nF, 1);
       if (kind[static_cast<std::size_t>(k)] == 0) for (std::int64_t v = 0; v < nV; ++v) zero(v, 0) = stacked[static_cast<std::size_t>(v * K + k)] / mu[static_cast<std::size_t>(k)];
       else for (std::int64_t f = 0; f < nF; ++f) two(f, 0) = stacked[static_cast<std::size_t>((nV + nE + f) * K + k)] / mu[static_cast<std::size_t>(k)];
-      const Eigen::MatrixXd part = nxr::signal::oneFormFromParts(d0, d1, star1, star2, zero, two);
+      const Eigen::MatrixXd part = nxr::spectral::oneFormFromParts(d0, d1, star1, star2, zero, two);
       for (std::int64_t e = 0; e < nE; ++e) stacked[static_cast<std::size_t>((nV + e) * K + k)] = static_cast<float>(part(e, 0));
     }
-    forms1_made = "made from the stored 0- and 2-form parts with the stored d0, d1, star1, star2 (signal::oneFormFromParts; no solve)";
+    forms1_made = "made from the stored 0- and 2-form parts with the stored d0, d1, star1, star2 (spectral::oneFormFromParts; no solve)";
   }
   // a coexact mode's vertex rows held its stream function (the earlier form's vertex potential): its 0-form part is 0
   for (std::int64_t k = 0; k < K; ++k)

@@ -9,16 +9,16 @@
 
 #include "mesh_helpers.h"
 #include "nxr/geometry/surface_arrays.h"
-#include "nxr/signal/fourier.h"
-#include "nxr/signal/intrinsic_forms.h"
-#include "nxr/signal/mode_spectrum.h"
+#include "nxr/spectral/line/fourier.h"
+#include "nxr/spectral/surface/intrinsic_forms.h"
+#include "nxr/spectral/surface/mode_spectrum.h"
 
 static int failures = 0;
 #define EXPECT(cond, msg) do { if (cond) std::cout << "  [PASS] " << msg << "\n"; else { std::cout << "  [FAIL] " << msg << "\n"; ++failures; } } while (0)
 
 int main() {
   std::cout << "test_mode_spectrum\n";
-  namespace ns = nxr::signal;
+  namespace ns = nxr::spectral;
   std::mt19937 rng(7);
   std::normal_distribution<double> nd(0, 1);
   auto randn = [&](Eigen::Index r, Eigen::Index c) { Eigen::MatrixXd m(r, c); for (Eigen::Index i = 0; i < r; ++i) for (Eigen::Index j = 0; j < c; ++j) m(i, j) = nd(rng); return m; };

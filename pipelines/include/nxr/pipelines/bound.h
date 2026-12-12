@@ -32,7 +32,7 @@
 #include "nxr/pipelines/spatial_band.h"
 #include "nxr/pipelines/task.h"
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
 /** raised when a run's node asks for a spatial band whose eigenmodes are not stored and the plan says to compute them: the RUNNER makes them first, as their own run, and starts again
  *  (docs/specs/2026-11-17-compute-and-run.md, question 6). A node never stores anything. */
@@ -132,4 +132,4 @@ class Bound {
   std::shared_ptr<std::vector<MadeOperator>> offered_ = std::make_shared<std::vector<MadeOperator>>();   // shared by the copies of this binding, so what a node offers reaches the runner
 };
 
-}  // namespace nxr::pipelines::graph
+}  // namespace nxr::pipelines::expression

@@ -1,21 +1,21 @@
 #include "nxr/geometry/parametrization.h"
-#include "nxr/signal/surface_calculus.h"
+#include "nxr/spectral/surface/surface_calculus.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/mesh.h"
 #include "nxr/geometry/curvature.h"
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/operators/trivial_connection.h"
+#include "nxr/geometry/trivial_connection.h"
 #include "nxr/geometry/transport.h"
-#include "nxr/operators/factorization.h"
-#include "nxr/operators/dec.h"
-#include "nxr/operators/dirac.h"
-#include "nxr/operators/laplacians.h"
-#include "nxr/operators/eigen.h"
-#include "nxr/signal/hodge_decomposition.h"
-#include "nxr/operators/assembled.h"
-#include "nxr/synthesis/fields.h"
+#include "nxr/geometry/factorization.h"
+#include "nxr/geometry/dec.h"
+#include "nxr/geometry/dirac.h"
+#include "nxr/geometry/laplacians.h"
+#include "nxr/geometry/eigen.h"
+#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/geometry/assembled.h"
+#include "nxr/geometry/fields.h"
 #include <Eigen/Geometry>
 #include <Eigen/Eigenvalues>
 #include <iostream>
@@ -136,12 +136,12 @@ static void testTrivialGaugeRotations() {
     std::vector<double> V; std::vector<int32_t> F; makeIcosahedron(V, F);
     const auto m = surfaceOf(V.data(), 12, F.data(), 20);
 
-    auto dec   = nxr::operators::assembleDECOperators(m);
-    const auto exact = nxr::operators::exactFormFactor(dec);
+    auto dec   = nxr::geometry::assembleDECOperators(m);
+    const auto exact = nxr::geometry::exactFormFactor(dec);
     // χ(sphere) = 2: two index-1 singularities (Gauss-Bonnet satisfied).
     std::map<int, double> sing = {{0, 1.0}, {1, 1.0}};
 
-    auto g = nxr::operators::connection::integrateTrivialGaugeRotations(m, dec, *exact, sing);
+    auto g = nxr::geometry::connection::integrateTrivialGaugeRotations(m, dec, *exact, sing);
     EXPECT(g.vertex.size() == 12, "vertex rotation length == nV");
     EXPECT(g.face.size() == 20, "face rotation length == nF");
 
@@ -158,7 +158,7 @@ static void testTrivialGaugeRotations() {
     EXPECT(std::abs(g.face(0) - std::complex<double>(1.0, 0.0)) < 1e-15,
            "root face rotation is identity");
 
-    auto g2 = nxr::operators::connection::integrateTrivialGaugeRotations(m, dec, *exact, sing);
+    auto g2 = nxr::geometry::connection::integrateTrivialGaugeRotations(m, dec, *exact, sing);
     EXPECT((g.vertex - g2.vertex).cwiseAbs().maxCoeff() < 1e-15 &&
            (g.face - g2.face).cwiseAbs().maxCoeff() < 1e-15,
            "rotation fields deterministic");
@@ -167,7 +167,7 @@ static void testTrivialGaugeRotations() {
     // The stored rotation is the combing multiplier (conjugate of the
     // accumulated transport), so real(rotation .* grid) must equal the
     // direction field that propagateAngles{,Vertex} integrate from the same φ.
-    auto df = nxr::operators::connection::trivial(m, dec, *exact, sing);
+    auto df = nxr::geometry::connection::trivial(m, dec, *exact, sing);
     Eigen::MatrixXcd vg = nxr::geometry::vertexGrid(m);   // the trivial gauge combs geometry-central's frame
     double maxVErr = 0;
     for (int v = 0; v < 12; ++v) {
@@ -192,7 +192,7 @@ static void testGraphLaplacian() {
     std::vector<double> V; std::vector<int32_t> F; makeIcosahedron(V, F);
     const auto m = surfaceOf(V.data(), 12, F.data(), 20);
 
-    Eigen::SparseMatrix<double> L = nxr::operators::graphLaplacian(m);
+    Eigen::SparseMatrix<double> L = nxr::geometry::graphLaplacian(m);
     EXPECT(L.rows() == 12 && L.cols() == 12, "graphLaplacian is V×V");
 
     Eigen::SparseMatrix<double> asym = L - Eigen::SparseMatrix<double>(L.transpose());
@@ -216,12 +216,12 @@ static void testGraphLaplacian() {
 
 static void testCovariantLaplacian() {
     std::cout << "\n=== covariantLaplacian ===\n";
-    namespace cl = nxr::operators::laplacian::connection;
+    namespace cl = nxr::geometry::laplacian::connection;
     std::vector<double> V; std::vector<int32_t> F; makeIcosahedron(V, F);
     const auto m = surfaceOf(V.data(), 12, F.data(), 20);
     const int N = 12;
 
-    auto ops = nxr::operators::assembleManifoldOperators(m);   // cotanLaplacian
+    auto ops = nxr::geometry::assembleManifoldOperators(m);   // cotanLaplacian
     Eigen::SparseMatrix<double> L = ops.cotanLaplacian;
     Eigen::MatrixXcd grid = nxr::geometry::vertexGrid(m); // V×3 complex (LC frame)
 

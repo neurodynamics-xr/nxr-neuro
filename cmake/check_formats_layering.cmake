@@ -1,5 +1,5 @@
 # THE FORMATS LAYERING GUARD: io/formats/ holds pure readers and writers (bytes <-> plain objects). They never touch a store, a database, a
-# writer, a dataset, a subject or a package, and never the Brainstorm layer, compute, meeg or pipelines.
+# writer, a dataset, a subject or a package, and never the Brainstorm layer, compute, instrument or pipelines.
 # The one nxr/io header they may include is errors.h (the error type). Run as a test:
 #   cmake -DFORMATS_DIR=<repo>/io/formats -P cmake/check_formats_layering.cmake
 if(NOT FORMATS_DIR)
@@ -12,7 +12,7 @@ foreach(f ${files})
   set(i 0)
   foreach(l IN LISTS lines)
     math(EXPR i "${i} + 1")
-    if(l MATCHES "^[ \t]*#[ \t]*include[ \t]*[<\"]nxr/(io|bst|pipelines|compute|meeg)")
+    if(l MATCHES "^[ \t]*#[ \t]*include[ \t]*[<\"]nxr/(io|bst|pipelines|compute|instrument)")
       if(NOT l MATCHES "[<\"]nxr/io/errors\\.h[>\"]")
         string(APPEND bad "  ${f}:${i}: a pure format includes beyond nxr/io/errors.h: ${l}\n")
       endif()

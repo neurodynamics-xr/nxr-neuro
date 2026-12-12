@@ -15,14 +15,14 @@ Four parts (resident store → device plan → passes / compute nodes → readba
    Nothing is computed here.
 2. **Preparation and orchestration (host, `pipelines/`).** Select and match the inputs (e.g. the MEG channels a kernel uses, in its order); TYPE-CHECK
    everything before any data flows (field types ℝ/ℂ/ℍ, shapes, units, channels against kernel, surface against kernel, each node's output against the
-   next node's input: a mismatch is refused with its reason); build the graph from the caller's request; bind the constants once (kernel, mesh
+   next node's input: a mismatch is refused with its reason); build the expression from the caller's request; bind the constants once (kernel, mesh
    operators, normals).
-3. **The pipeline: a GRAPH of pure functions.** Each node is a pure function of matrices with typed input and output
-   ports (in `compute/`, `meeg/`; the same function a test calls directly). Edges carry data from one node's output to the next node's input; per block
-   the data flows through the graph. Nodes are POINTWISE: a reduction across time or space is never a node's own; it is a measurement over a
-   partition (the cardinal rule below). The graph knows nothing of files, chunks or subjects, and decides nothing about which data it is given.
+3. **The pipeline: an EXPRESSION of pure functions.** Each node is a pure function of matrices with typed input and output
+   ports (in `compute/`, `instrument/`; the same function a test calls directly). Edges carry data from one node's output to the next node's input; per block
+   the data flows through the expression. Nodes are POINTWISE: a reduction across time or space is never a node's own; it is a measurement over a
+   partition (the cardinal rule below). The expression knows nothing of files, chunks or subjects, and decides nothing about which data it is given.
 4. **Readback → io.** Outputs are gathered and either materialized (stored as Fields: frames, series, source maps) or reduced by the measurement
-   functions over partition Selections (time and/or space), and stored by io with their provenance (the graph and its inputs), or handed to the next
+   functions over partition Selections (time and/or space), and stored by io with their provenance (the expression and its inputs), or handed to the next
    analysis.
 
 **REDUCTIONS BELONG TO THE SELECTION SYSTEM.** This keeps the whole system modular and
@@ -40,8 +40,8 @@ composable.
   ratio itself.
 - **Names say what a function computes** (`phaseCurrent`, `power`, `phaseGradient`), never how the code is organised (`sums`, `readout`).
 - **One measurement system, no competing definitions** (`docs/specs/2026-11-17-consolidation.md`). Every selection is made by one of five maker nodes
-  (`select.dyadic_surface`, `select.time_grid`, `select.bands`, `select.product`, `select.events.*`); every reduction is one of four operations, each with ONE
-  implementation (`nxr::measurement`: `reduce`, `measurement.roll_up`, `summarize`, `estimate`); values over members live in one table (`selection_measurement`; `statistic`
+  (`grid.dyadic_surface`, `grid.time_grid`, `grid.bands`, `grid.product`, `selection.events.*`); every reduction is one of four operations, each with ONE
+  implementation (`nxr::selection`: `reduce`, `roll_up`; `nxr::statistics`: `summarize`, `estimate`); values over members live in one table (`selection_measurement`; `statistic`
   holds statistics, never a member axis); every measuring pipeline is the one `measure` definition fed by a field chain, its presets only named parameter sets.
   A retired name is refused with the name of what replaces it, never kept as an alias. Every selection parameter is a quantity with a unit in a named chart (a band
   in Hz, a tile in mm, a duration in s), never a bare level index; levels are resolved from quantities in closed form and recorded with the snapped quantity.
@@ -53,7 +53,7 @@ composable.
   in a process-wide cache.
 
 The detailed rules are below: the dependency table, **the architecture policy** (what each layer may decide), **pipelines as chains of passes over
-blocks**, the chunk service, and the PR checklist. Design a new pipeline as its graph first (nodes, ports, inputs, outputs), and only then write code.
+blocks**, the chunk service, and the PR checklist. Design a new pipeline as its expression first (nodes, ports, inputs, outputs), and only then write code.
 
 ## Storage: arrays are files, the database is rows; nothing but array I/O costs (never broken)
 
@@ -70,18 +70,57 @@ blocks**, the chunk service, and the PR checklist. Design a new pipeline as its 
   (`selection::spans_of(db, store, id)`, the task layer's `spans`) takes both forms. A bundle carries the rows of the old form only: a reader of an array-form
   set reads its array.
 
+## Objects are made from their properties; storing is optional (decided structure, 2026-12-11)
+
+- **A Manifold or a Field is its properties plus one array source per array it has** (`nxr/io/classes/classes.h`). Reading the store is one way to make one
+  (properties from its row, each array a STORE source read lazily and by region); the runtime constructors are the others: `Manifold::line` (count,
+  spacing, unit), `Manifold::surface` (its mesh), `product` (its factors: the stored product when there is one, else a made one), `Field::made` (its
+  values on any manifold). A made object has a UUIDv7 id, no row, and MEMORY sources that hold the caller's buffer without a copy, in its own dtype.
+- **The other classes are made the same way**: a made Selection (`Selection::cells`, `labelling`, `spans`: its manifold and its one array), a made Operator
+  (`Operator::made` dense, real or complex; `Operator::csr`), Measurements (`Measurements::made`: a measure, the members and one row of values a member; its
+  id is its key, selection / measure / field, the `selection_measurement` row's; how it is declared and stored is its own, `MeasurementsStoring`: form,
+  description, producer, author, program, rows' manifold, replace and the size above which the store writes it in pieces, so the session's store writes
+  the rows `add measurements` writes), made points (`Manifold::points`) and complex fields (`Field::made` keeps
+  complex64 / complex128; stored as their parts, read back as complex). Their maths lives where io and compute meet (`nxr/session/objects.h`): the
+  selection algebra (union, intersection, difference, toggle) returning made selections, an operator's `linear()` (made from its sources, read from its
+  row, or a mode form) and its application to a field (a made field on its target).
+- **The stored eigenmodes are one object** (`Manifold::eigenmodes()` → `Eigenmodes`): the eigenvectors operator, the eigenvalue line, the eigenvalues field,
+  the kinds labelling, the triangulation and the surface solved on, and the solve's parameters, from rows only; its synthesis and analysis are operators
+  whose `linear()` is compute's mode form (the constant, then the exact 0-form parts at unit vertex mass by default), built from the stored solve and its
+  vertex mass, never re-solved.
+- **A recording's rate, samples and channels are properties of its Field** (`rate`, `n_samples`, `n_channels`; `time_line()`, `channels()`), from the rows
+  of the manifold it lies on; no sample is read.
+- **Every consumer reads an array through the object** (`Node::array(name)`: shape, dtype, a region), never by a separate path for stored and made objects;
+  every metadata-based step (the grid's structure, `filterbank_of`, type checks) works on both.
+- **Storing a made object** (the session's `store`) writes its memory sources under its id, a product's factors and a field's manifold first, then switches
+  its sources to the store: the same instance, the same id.
+- **Copies of a session are kept identical by messages over a transport** (`nxr/session/replica.h`; docs/specs/2026-12-12-replica-protocol.md): one copy
+  orders (the sequencer, holding the write handle) and echoes every operation numbered; the others propose and apply the echoes; arrays travel once under
+  their id or are read by region or grid cell. The protocol knows no host: a host is a binding plus a transport (`send`, `receive`, `closed`).
+  Only the sequencer writes: a follower ADOPTS what a store wrote (a made object it makes from its description and arrays, sent once). A copy that reads
+  no dataset makes the objects in play from their ROWS, sent by its sequencer (`Subject::remote`, `Subject::describe`): an object is made from its
+  properties, and a file is one way to supply them.
+- **A stored grid tree is read, never recomputed**: a surface's grid with a stored tree reads its codes (one small integer array, through the tree
+  selection's own row) and the area from the manifold's row; the geometry is read through the object only when a step first needs it (levels' complexes,
+  centres, incidence). The tree is made from the geometry only when none is stored or the surface is made. That the method remakes the stored tree is a
+  test's check, not every open's.
+- **A filterbank with one member is a filter**: one grid level gives the all-pass filter of its kind (time, graph, joint), and the gains are evaluated for
+  the members asked only.
+
 ## The stored chunk FFT; filters in the frequency domain (decided structure)
 
 - **A recording's FFT is stored, at full resolution, and read.** The pipeline `rfft` stores each chunk's transform with its overlap, every bin from 0 to
   Nyquist, for the whole recording; a pipeline that needs the spectrum reads the chunks and bins it needs (`region:`), and one that finds none stored runs
   `rfft` first (`made_by … span: recording`). No pipeline computes a private FFT of the same samples.
 - **A filter defaults to the frequency domain.** `bandpass`, `bandstop`, `highpass`, `lowpass` and `notch` take `domain: frequency | time`. Frequency (the
-  default) stores the design's zero-phase gain on the stored FFT's bins (`signal.filter_gain`, the statistic `<name>_gain`) and writes no recording; a reader
+  default) stores the design's zero-phase gain on the stored FFT's bins (`spectral.filter_gain`, the statistic `<name>_gain`) and writes no recording; a reader
   applies it on read (the bins times the gain, one inverse: `bandSignal`). The design must reach no further than the FFT's overlap (refused otherwise).
+  `gain_from: frequency_line` (default `stored_fft`) makes the same gain from the recording's sampling rate and the chunk transform's `overlap_samples`, `transform_samples` and
+  `frequency_span` alone: no sample is read and no FFT is made or stored; the gain records the same producer fields.
   Time writes the filtered recording, as before.
 - **A band's analytic signal reads the stored FFT too.** `band_analytic` (and the chains composing it: `cortical_band`, `band_outer`, the `measure` presets) takes
   `domain: frequency | time`. Frequency (the default) reads the recording's stored chunk FFT for the run's chunks and the bins of `frequency_span`, applies the
-  projector of its `signal.projector` step to its bins, and inverts each band's gain (`signal.analytic_stored`): no
+  projector of its `operators.projector` step to its bins, and inverts each band's gain (`spectral.analytic_stored`): no
   sample is read and no transform computed. A band whose gain is still there at the edge of the bins read is refused. Time transforms each block with its halo.
 
 ## Inputs made first (decided structure)
@@ -97,10 +136,10 @@ blocks**, the chunk service, and the PR checklist. Design a new pipeline as its 
 ## Projectors are a step of the pipeline (decided structure)
 
 - **The runner reads the samples as recorded.** It applies no projector (SSP, ICA) on load; an FFT, a filter or any other node does only what it is named for.
-- **A pipeline that projects says so.** `project: true` on its recording input writes out two steps: `signal.projector` composes the projectors the run chose
+- **A pipeline that projects says so.** `project: true` on its recording input writes out two steps: `operators.projector` composes the projectors the run chose
   (`--projectors active | none | NAME,...`, default active, Brainstorm's rule: the status-1 SSP vectors stacked and re-orthogonalised) into one operator P
-  [channels x channels], and `signal.project` applies it at the head of the chunk loop (y = P x). A reader of the stored FFT applies P to the bins instead
-  (`signal.analytic_stored`'s `projector`) or composes it into its operator first (`signal.apply_to_spectra`: O P). What was applied is in the run's provenance
+  [channels x channels], and `operators.project` applies it at the head of the chunk loop (y = P x). A reader of the stored FFT applies P to the bins instead
+  (`spectral.analytic_stored`'s `projector`) or composes it into its operator first (`spectral.apply_to_spectra`: O P). What was applied is in the run's provenance
   (`run.projectors`) and its cache key.
 
 ## Compose first; never transform an outer product (never broken)
@@ -125,19 +164,20 @@ apply to vectors, applies two linear operators without composing them, or costs 
 |---|---|---|
 | `compute/` | `nxr_compute` | Eigen, Spectra, geometry-central, pocketfft (vendored). **No file I/O, never `io`.** Its own guide: `compute/CONTRIBUTING.md` |
 | `io/` (`io/formats/`: `nxr_io_formats`, pure file formats) | `nxr_io` | SQLite, zstd/blosc/zlib, matio, HDF5, nlohmann/json, rapidyaml (vendored; 2026-11-12). **Never `compute`** |
-| `core/` (`compute/include/nxr/core/`, `optimisation/`) | `nxr_core` | Eigen and the platform's threads only (added 2026-11-17): core types, errors, cancellation, progress, parallel, general algebra (congruence, row scaling) and the general solvers of optimisation. **No file I/O, never `compute`, `meeg` or `io`.** Linked by `nxr_compute` and `nxr_meeg` |
-| `meeg/` | `nxr_meeg` | Eigen and `nxr_core` (amended 2026-11-17). **No file I/O, never `compute` or `io`** (the pipelines hand it arrays) |
-| `pipelines/graph/` | `nxr_graph` | `compute`, `meeg`, Eigen, nlohmann/json (amended 2026-11-17). **No file I/O, never `io`**: the graph executor, which knows arrays and parameters only |
-| `pipelines/` | `nxr_pipelines` | `compute`, `io` (**only io's task API**, `nxr/io/task/`, plus the chunk service), `meeg`: **the only place they meet** |
+| `core/` (`compute/include/nxr/core/`, `optimisation/`) | `nxr_core` | Eigen and the platform's threads only (added 2026-11-17): core types, errors, cancellation, progress, parallel, general algebra (congruence, row scaling) and the general solvers of optimisation. **No file I/O, never `compute`, `instrument` or `io`.** Linked by `nxr_compute` and `nxr_instrument` |
+| `instrument/` | `nxr_instrument` | Eigen and `nxr_core` (amended 2026-11-17; renamed from `meeg/` 2026-12-11): the sensors and forward models of MEG and EEG and the inverse kernels made from them. **No file I/O, never `compute` or `io`** (the pipelines hand it arrays) |
+| `pipelines/expression/` | `nxr_expression` | `compute`, `instrument`, Eigen, nlohmann/json (amended 2026-11-17). **No file I/O, never `io`**: the expression checker and executor (a computation is an EXPRESSION of nodes; its written form is a definition), which knows arrays and parameters only |
+| `pipelines/` | `nxr_pipelines` | `compute`, `io` (**only io's task API**, `nxr/io/task/`, plus the chunk service), `instrument`: **the only place they meet**. Its definitions are the mathematics' own (`definitions/*.yaml`) and THE METHODS, by family (`definitions/<family>/`: `flow`, `opticalflow`, `bursts`, `sourceimaging`) |
+| `session/` | `nxr_session` | `compute` (whose `grid` grouping holds every manifold's grid, from its count and spacing; amended 2026-12-11: `nxr_grid` folded into it), io's classes and task API, the pipelines' face; above the pipelines like `cli/`, so compute and io still meet only in `pipelines/` (amended 2026-12-11) |
 | `cli/` | `nxr-neuro` | argument parsing and output only, with no maths and no SQL: each command parses, makes ONE call to its library function (`io/include/nxr/io/task/commands.h`, or `pipelines/include/nxr/pipelines/face.h` for a command that needs compute) and prints its result; the bindings call the same functions |
-| `bindings/` | MEX, Node, wasm, Python | every library (`compute`, `meeg`, `io`, `pipelines`), as `cli/` does: **faces only**. A binding converts arguments and results and calls the library, with no maths, no SQL and no logic of its own (amended 2026-11-17: the earlier "`compute` only" came from the old nxr-compute repository) |
+| `bindings/` | MEX, Node, wasm, Python | every library (`compute`, `instrument`, `io`, `pipelines`), as `cli/` does: **faces only**. A binding converts arguments and results and calls the library, with no maths, no SQL and no logic of its own (amended 2026-11-17: the earlier "`compute` only" came from the old nxr-compute repository) |
 
 ## The architecture policy: three layers, each knowing only its own job
 
 Code that needs to know another layer's business is in the wrong place. **Compute** transforms matrices, **data** loads and stores, **orchestration**
 composes what the caller asks for. The dependency table says what a library may import; this says what each layer may decide.
 
-1. **Compute (`compute/`, `meeg/`): functions of matrices.**
+1. **Compute (`compute/`, `instrument/`): functions of matrices.**
    - In: arrays and the parameters of the maths. Out: arrays. Nothing else.
    - A function never reads or writes a file or a row, never knows where an input came from (a recording, a stored cross-spectrum, a kernel, a
      synthetic array), never knows about chunks, spans or the run's time window, and never picks its own input.
@@ -165,10 +205,10 @@ composes what the caller asks for. The dependency table says what a library may 
    - Is every loop over samples or chunks, and every file access, inside io?
    - Is every choice of which data (signal, source, span) made by the caller, not inside a function?
 6. **Enforced by** the dependency table, the layering guard tests (`cmake/check_layering.cmake`: recordings read only by the chunk service; no io
-   include in `compute/` or `meeg/`; `layering_sql_only_in_io`: SQL, `database.h` and `nxr/io/records/` only inside io; `layering_nodes_without_io`: the registered nodes include no io header and hold no
-   database, subject, dataset or file: what a node needs beside its inputs is bound by the runner and handed over as data, `nxr::pipelines::graph::Bound`), and the checklist in each PR.
+   include in `compute/` or `instrument/`; `layering_sql_only_in_io`: SQL, `database.h` and `nxr/io/records/` only inside io; `layering_nodes_without_io`: the registered nodes include no io header and hold no
+   database, subject, dataset or file: what a node needs beside its inputs is bound by the runner and handed over as data, `nxr::pipelines::expression::Bound`), and the checklist in each PR.
 
-**Pipelines are chains of passes over blocks.** Design every pipeline as a device chain, so the same graph runs on a CPU or a GPU, in nxr-neuro or
+**Pipelines are chains of passes over blocks.** Design every pipeline as a device chain, so the same expression runs on a CPU or a GPU, in nxr-neuro or
 in a program that reads it, with no redesign.
 - **Host: loading and orchestration.** The chunk service (residency, the chunk loop, the halo) delivers blocks; the
   orchestration picks the chain from the caller's request and runs it block by block.
@@ -182,7 +222,7 @@ in a program that reads it, with no redesign.
   - State carried between blocks is an accumulator, as a device chain's is.
 - **Readback (gather):** the chain's outputs come back to the host, which stores them (io) or hands them to the next analysis.
 - A new pipeline is first written as its chain (stages, inputs, outputs) before any code.
-- The chain is a GRAPH of pure nodes with typed ports (the paramount architecture, top of this file); its executor is generic: it validates types,
+- The chain is an EXPRESSION of pure nodes with typed ports (the paramount architecture, top of this file); its executor is generic: it validates types,
   binds constants, runs the nodes over each block, folds reducing nodes and gathers outputs, with no analysis-specific code.
 
 **Recordings are read only by io's chunk service.**
@@ -192,7 +232,7 @@ in a program that reads it, with no redesign.
   A run that makes its own values from the sample index (a surrogate draw) declares the recording `read: shape`: the service hands the shape and the good samples, never a sample
   (`shape_source_of`); only a node that reads no sample (`reads_shape_only`) may take it.
   It never opens a recording's array, loops over its samples, or works out chunks.
-- Compute (`compute/`, `meeg/`) receives a data matrix and never knows its size or where it came from.
+- Compute (`compute/`, `instrument/`) receives a data matrix and never knows its size or where it came from.
 - Enforced by the test `layering_recordings_read_by_chunk_service` (`cmake/check_layering.cmake`). A new recording reader goes through the service, never around the guard.
 
 ## Decided structure (2026-11-17): data access, verbs, pipelines, faces
@@ -210,25 +250,25 @@ follows them from the start, and no change may move existing code further from t
 - The SQLite engine is always the pinned amalgamation built with the project, never the system's.
 
 **2. Two verbs, the same in every face** (spec `docs/specs/2026-11-17-compute-and-run.md`).
-- **`compute`** applies a NODE or a GRAPH of nodes to data handed to it: arrays in Python and MATLAB; files in and out on the command line (with a
+- **`compute`** applies a NODE or an EXPRESSION of nodes to data handed to it: arrays in Python and MATLAB; files in and out on the command line (with a
   provenance sidecar). It finds nothing and stores nothing in a dataset. What can be computed alone is exactly what can be chained in a definition: the
   list comes from the node registry.
 - **`run`** runs a PIPELINE on a subject: it finds the inputs, streams the stated time range chunk by chunk, and stores the outputs with provenance and
-  cache key. That is all it does: io around the graph.
+  cache key. That is all it does: io around the expression.
 - The command line, the Python wheel and the MATLAB binding have the same verbs and names (`nxr-neuro compute …` = `nxr.compute.…`; `nxr-neuro run …`
   = `nxr.run(…)`), plus `io` readers in the bindings.
 
 **3. Every pipeline is a definition.**
 - A pipeline is a YAML definition: its inputs, parameters (each with meaning, default and unit, from which `run <pipeline> --help` is generated),
   steps wired port to port, and outputs. Built-in pipelines ship as definitions in `pipelines/definitions/`; users write their own.
-- **List ports** (accepted 2026-11-20): a node input declared `many` (`nxr::graph::PortSpec::many`) takes a list of values in order, wired `<port>.0`, `<port>.1`, ... A definition writes
+- **List ports** (accepted 2026-11-20): a node input declared `many` (`nxr::expression::PortSpec::many`) takes a list of values in order, wired `<port>.0`, `<port>.1`, ... A definition writes
   it `in: {<port>: {for: {band: $band_names}, each: "spectrum_{band}"}}`, written out in the list's order before anything else reads the definition; the node reads them with
-  `nxr::graph::many_inputs`. It is how one node takes one value per member of a set whose size is a parameter (the bands' statistics of `fingerprint_features`).
+  `nxr::expression::many_inputs`. It is how one node takes one value per member of a set whose size is a parameter (the bands' statistics of `fingerprint_features`).
 - **No pipeline is a hand-wired C++ chain.** A new analysis is new nodes (pure functions, registered with their ports, parameters and traits) plus a
   definition. Never a `<x>_compute` function that finds its own inputs, loops and stores.
-- **A graph of pure functions is itself a pure function.** The graph executor (arrow and port checks, the halo composed from the nodes' traits, state
-  carried across chunks as (block, state) → (output, state)) is pure and io-free (`pipelines/graph/`). An accumulating node may declare a halo to the RIGHT (a segment family's n - 1 samples): the planner adds it to the loop's halo, the executor hands the block with it and the span's end (`Place`), and a segment belongs to the chunk that holds its start, so a Welch estimate carries no segment state between chunks. The runner only finds, streams and stores.
-- **A graph can be wrapped as a new node** (a composite, as TSL's `Fn` composes nodes), reusable in other graphs and by `compute`.
+- **An expression of pure functions is itself a pure function.** Its executor (arrow and port checks, the halo composed from the nodes' traits, state
+  carried across chunks as (block, state) → (output, state)) is pure and io-free (`pipelines/expression/`). An accumulating node may declare a halo to the RIGHT (a segment family's n - 1 samples): the planner adds it to the loop's halo, the executor hands the block with it and the span's end (`Place`), and a segment belongs to the chunk that holds its start, so a Welch estimate carries no segment state between chunks. The runner only finds, streams and stores.
+- **An expression can be wrapped as a new node** (a composite, as TSL's `Fn` composes nodes), reusable in other expressions and by `compute`.
 - A missing derived input the pipeline needs (e.g. a surface's eigenmodes) is made by its own run first, with a message saying what was made and why;
   never stored silently inside another run.
 
@@ -255,7 +295,7 @@ dispatches to the hand-wired verbs until they are converted.
 
 ## Backends and node traits
 
-Two cheap steps toward running the graph on a GPU. They change no result: the CPU is still the only backend, and every number is what it was.
+Two cheap steps toward running an expression on a GPU. They change no result: the CPU is still the only backend, and every number is what it was.
 
 **Every node declares its traits, where it is registered** (`NodeTraits`, `pipelines/include/nxr/pipelines/registry.h`):
 - **Time behaviour**, one of:
@@ -269,22 +309,31 @@ Two cheap steps toward running the graph on a GPU. They change no result: the CP
 **One dispatch point.** The executor never calls a node's functions itself. It describes the call (`NodeCall`: the phase, the node's prepared state, its inputs) and hands it to `dispatch` (`pipelines/include/nxr/pipelines/dispatch.h`, `pipelines/src/dispatch.cpp`), which checks the traits and runs the phase on the context's backend (`Backend::cpu`). A GPU backend is added in that one place, without touching a pipeline, a node or the runner. Enforced by the test `dispatch_is_the_only_call_path` (`cmake/check_dispatch.cmake`), which fails when any other file calls a node's `prepare`, `start`, `chunk`, `chunk_at`, `fold`, `finish` or `run` through a step.
 
 A new dependency, or a new modality folder (e.g. `pet/`), needs the maintainers' OK and a dated amendment in the table in `docs/reference.md`.
-Namespaces follow the folder: one namespace per toolbox, `nxr::<toolbox>` (`nxr::signal`, `nxr::geometry`, `nxr::operators`, …), `nxr::io`, `nxr::bst`, `nxr::meeg`, `nxr::pipelines`; functions are flat in their toolbox namespace (`nxr::signal::fft`), and a type whose name two headers of one toolbox share lives in a sub-namespace named after its header (`nxr::signal::timefilterbank::Family`).
+Namespaces follow the folder: one namespace per grouping, `nxr::<grouping>` (`nxr::spectral`, `nxr::geometry`, `nxr::operators`, …), `nxr::io`, `nxr::bst`, `nxr::instrument`, `nxr::pipelines`; functions are flat in their grouping's namespace (`nxr::spectral::rfft`: the sub-folders of `spectral`, `line`, `surface` and `joint`, are folders, not namespaces), and a type whose name two headers of one grouping share lives in a sub-namespace named after its header (`nxr::spectral::timefilterbank::Family`).
 
-## The toolboxes (compute is cut into ten folders; added 2026-11-17)
+## The toolboxes: the mathematics, then the methods (compute grouped by mathematics, 2026-12-11; first cut 2026-11-17)
 
-`compute/include/nxr/<toolbox>/` and `compute/src/<toolbox>/` hold one toolbox each; no header stays at the top of `compute/include/nxr/`, and there is no umbrella header. The includes between toolboxes run one way:
+The compute library is grouped by MATHEMATICS: `compute/include/nxr/<grouping>/` and `compute/src/<grouping>/` hold one grouping each (`spectral` in three
+sub-folders: `line`, time and frequency; `surface`, on eigenmodes; `joint`, their products); no header stays at the top of `compute/include/nxr/`, and there
+is no umbrella header. Each grouping is a namespace `nxr::<grouping>`, a Python submodule `nxr_neuro.compute.<grouping>` (and the MATLAB package
+`nxr.compute.<grouping>`, the Node and WebAssembly entries `<grouping>.<word>`) and a node prefix `<grouping>.`. The includes between groupings run one way:
 
-| toolbox | holds | may include |
+| grouping | holds | may include |
 |---|---|---|
-| `core` | types, errors, cancellation, progress, parallel, general matrix algebra (the Hermitian and antisymmetric factors, congruence, row scaling) | nothing (library `nxr_core`) |
-| `quantity`, `optimisation`, `stats`, `geometry` | quantities and units; general solvers (`fminsearch`); statistics (summary, histogram, circular, lag, null tests, PCA); the manifold, its intrinsic geometry, frames, charts, distances | `core` |
-| `operators` | the assembled and computed operators (Laplacians, DEC, Dirac family, eigenmodes, Hodge weights, the resample operator) | `core`, `geometry` |
-| `selection` | the Selection class and its resolution | `core`, `geometry` |
-| `measurement` | measures over selections, reductions, roll-ups | `core`, `stats`, `selection` |
-| `select` | the makers of selections (bands, grids, dyadic partitions, events, regions, cores, tracks) | `core`, `geometry`, `stats`, `selection`, `measurement` |
-| `signal` | transforms and filters of signals (Fourier, filters, windows, filter banks, wavelets, cross-spectral measures, phase gradient, optical flow) | `core`, `geometry`, `operators`, `stats`, `selection`, `measurement`, `optimisation` |
-| `synthesis` | generators of fields and surrogates | `core`, `geometry`, `operators`, `stats` |
-| `meeg` (`nxr_meeg`) | forward and inverse models, covariance, cross-spectra of sensors and sources | `core`, `optimisation` (never compute); the connectome and montage code that still needs geometry stays in `nxr_compute` under `nxr/meeg/` |
+| `core` | types, errors, cancellation, progress, parallel, general matrix algebra (the Hermitian and antisymmetric factors, congruence, row scaling), quantities with units | nothing (library `nxr_core`) |
+| `operators` | THE OPERATOR TYPE `LinearOperator` (`linear_operator.h`: spaces with their metrics, forms, combinators, fusion, the dot test; an adjoint is computed in the metrics, never stored; the transforms' forms are in `spectral/linear_forms.h`, a stored row's in the pipelines' face, `face::linear`) and the complex linear map of channels | `core` |
+| `geometry` | the spaces and their operators, no fields: meshes, the intrinsic triangulation, discrete exterior calculus, Laplacians, the Dirac family and the Hodge–Dirac pencil and its eigensolve, factorisations, frames, transport, charts, distances, the registration between spheres, generators of fields on a mesh, the structural connectome | `core`, `operators` |
+| `statistics` | summaries, histograms, estimates over a partition of the stream, covariance, principal components, circular statistics, lags, nulls and the lag-free surrogates | `core` |
+| `selection` | the Selection class and its resolution; labellings; the DETECTIONS that make selections (events, spans, peaks, regions, extrema and their tracks, edges, rise and fall); the REDUCTIONS over a selection's members (measures, `reduce`, `roll_up`) | `core`, `geometry`, `statistics` |
+| `spectral` | `line`: Fourier, time filterbanks and wavelets, the filters, Welch and the cross-spectra, decimation, the aperiodic fit; `surface`: mode analysis and synthesis, the modes' forms and the split into the gradient potential and the rotational stream function, graph filterbanks and wavelets, the monogenic signal, the surface calculus; `joint`: joint filterbanks and transforms, space–time kernels, and the flow of a cross-spectrum (its readout on sensors, sources and tiles, the speed spectrum) | `core`, `operators`, `geometry`, `statistics`, `selection` |
+| `grid` | THE GRID of a manifold (from its count and spacing, never stored), its levels and addresses, the dyadic ladder, the rule-made partitions and band sets, the constant-Q arithmetic, a selection read against the grid (an event's extent, scale selection) | `core`, `operators`, `geometry`, `statistics`, `selection`, `spectral` |
+| `optimisation` | the general solvers (`pcg`, `fminsearch`; library `nxr_core`), the optical flow's variational solve, the Gabor fit | `core`, `operators`, `geometry`, `spectral` |
+| `instrument` (`nxr_instrument`, `instrument/`) | the sensors and forward models of MEG and EEG and the inverse kernels made from them (whitener, depth weights, minimum norm, beamformer) | `core`, `optimisation` (never compute); the channel positions and the EEG montage, which need geometry, stay in `nxr_compute` under `nxr/instrument/` |
 
-Enforced by the test `layering_toolboxes_follow_the_dag` (`cmake/check_toolboxes.cmake`, with its WILL_FAIL twin `layering_toolboxes_catches`). A few includes that predate the cut and run against the table (the operators call two synthesis helpers) are counted in `cmake/toolboxes_allow.txt`: the count may only fall, and a new one fails the test. One word names a thing in every layer: the C++ function, the registered node (`<toolbox>.<function>`) and the binding entry (the test `names_across_layers`, `pipelines/test/names.tsv`).
+THE METHODS are not compute groupings: a method is a composite written as DEFINITIONS over the mathematics, shipped by family in
+`pipelines/definitions/<family>/` (`flow`, `opticalflow`, `bursts`, `sourceimaging`; `nxr::pipelines::expression::methods()`). The sleep detectors and the
+slow oscillations are presets of `bursts`, not a family. A method develops in nxr and moves here when it is settled and needed by more than one client.
+Old node names (before 2026-12-11: `signal.*`, `select.*`, `measurement.*`, `meeg.*`, `stats.*`, `synthesis.*`) are found through the registry's map of old
+names (the document `pipelines/renamed_nodes.tsv`, read only for stored records and definitions written before a rename), so those keep working; new code and definitions use the new names.
+
+Enforced by the test `layering_toolboxes_follow_the_dag` (`cmake/check_toolboxes.cmake`, with its WILL_FAIL twin `layering_toolboxes_catches`). A few includes that predate the grouping and run against the table (the Manifold's members call the surface calculus; the glue reads the ladder) are counted in `cmake/toolboxes_allow.txt`: the count may only fall, and a new one fails the test. One word names a thing in every layer: the C++ function, the registered node (`<grouping>.<function>`) and the binding entry (the test `names_across_layers`, `pipelines/test/names.tsv`).

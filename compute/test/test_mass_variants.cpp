@@ -22,22 +22,22 @@
 
 #include "nxr/geometry/curvature.h"
 #include "nxr/geometry/transport.h"
-#include "nxr/signal/surface_calculus.h"
+#include "nxr/spectral/surface/surface_calculus.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/mesh.h"
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/operators/trivial_connection.h"
+#include "nxr/geometry/trivial_connection.h"
 #include "nxr/geometry/parametrization.h"
-#include "nxr/operators/factorization.h"
-#include "nxr/operators/dec.h"
-#include "nxr/operators/dirac.h"
-#include "nxr/operators/laplacians.h"
-#include "nxr/operators/eigen.h"
-#include "nxr/signal/hodge_decomposition.h"
-#include "nxr/operators/assembled.h"
-#include "nxr/synthesis/fields.h"
+#include "nxr/geometry/factorization.h"
+#include "nxr/geometry/dec.h"
+#include "nxr/geometry/dirac.h"
+#include "nxr/geometry/laplacians.h"
+#include "nxr/geometry/eigen.h"
+#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/geometry/assembled.h"
+#include "nxr/geometry/fields.h"
 #include <iostream>
 #include <iomanip>
 #include <vector>
@@ -46,21 +46,18 @@
 #include "surface_of.h"
 
 using namespace nxr::geometry;
-using namespace nxr::operators;
-using namespace nxr::operators;
-using namespace nxr::operators::laplacian::connection;
+using namespace nxr::geometry::laplacian::connection;
 using namespace nxr::geometry::transport;
 using namespace nxr::geometry::connection;
-using namespace nxr::operators::connection;
 using namespace nxr::geometry::parametrization;
 using namespace nxr::geometry;
 using namespace nxr::geometry::query;
-using namespace nxr::synthesis;
-using namespace nxr::signal;
-using namespace nxr::operators;
-using namespace nxr::signal;
+using namespace nxr::geometry;
+using namespace nxr::spectral;
+using namespace nxr::geometry;
+using namespace nxr::spectral;
 
-using nxr::operators::MassMatrixVariant;
+using nxr::geometry::MassMatrixVariant;
 
 static void generateIcosphere(std::vector<double>& V, std::vector<int32_t>& F) {
     double t = (1.0 + std::sqrt(5.0)) / 2.0;
@@ -122,7 +119,7 @@ int main() {
     // the lumped run as the reference and require all variants match
     // it exactly (within float roundoff).
     const auto m = surfaceOf(V.data(), nV, F.data(), nF);
-    auto refOps = nxr::operators::assembleManifoldOperators(
+    auto refOps = nxr::geometry::assembleManifoldOperators(
         m, MassMatrixVariant::MixedVoronoi);
     const double refArea = refOps.totalArea;
     std::cout << "Reference surface area (mixedVoronoi) = "
@@ -140,7 +137,7 @@ int main() {
 
         // Fresh context per variant — avoid any state leak between runs.
         const auto localCtx = surfaceOf(V.data(), nV, F.data(), nF);
-        auto ops = nxr::operators::assembleManifoldOperators(localCtx, v);
+        auto ops = nxr::geometry::assembleManifoldOperators(localCtx, v);
 
         check(ops.massVariant == v,                       "ops.massVariant tag");
         check(ops.mass.rows() == nV && ops.mass.cols() == nV,
@@ -187,7 +184,7 @@ int main() {
         // Run the eigensolver. Smallest 6 modes; should converge cheaply
         // on 12 vertices.
         const int k = 6;
-        auto eig = nxr::operators::eigen(ops.cotanLaplacian, ops.mass, k);
+        auto eig = nxr::geometry::eigen(ops.cotanLaplacian, ops.mass, k);
         check(eig.k == k,                                 "k modes returned");
         check(eig.nConverged == k,                        "all modes converged");
 
@@ -215,8 +212,8 @@ int main() {
     auto& ev1 = evalsByVariant[2];   // Galerkin
     {
         const auto mm = surfaceOf(V.data(), nV, F.data(), nF);
-        const Eigen::SparseMatrix<double> a = nxr::operators::vertexMass(mm, MassMatrixVariant::MixedVoronoi);
-        const Eigen::SparseMatrix<double> b = nxr::operators::vertexMass(mm, MassMatrixVariant::Barycentric);
+        const Eigen::SparseMatrix<double> a = nxr::geometry::vertexMass(mm, MassMatrixVariant::MixedVoronoi);
+        const Eigen::SparseMatrix<double> b = nxr::geometry::vertexMass(mm, MassMatrixVariant::Barycentric);
         check((a - b).norm() < 1e-12 * a.norm(), "regular mesh: mixedVoronoi mass == barycentric mass");
         check((evalsByVariant[0] - evalsByVariant[1]).norm() < 1e-6, "regular mesh: mixedVoronoi == barycentric spectrum (multiplet noise only)");
     }
@@ -231,14 +228,14 @@ int main() {
 
     // Parser round-trip.
     std::cout << "\n── parseMassMatrixVariant() ─────────\n";
-    check(nxr::operators::parseMassMatrixVariant("mixedVoronoi") == MassMatrixVariant::MixedVoronoi, "mixedVoronoi");
-    check(nxr::operators::parseMassMatrixVariant("barycentric")  == MassMatrixVariant::Barycentric,  "barycentric");
-    check(nxr::operators::parseMassMatrixVariant("galerkin")     == MassMatrixVariant::Galerkin,     "galerkin");
+    check(nxr::geometry::parseMassMatrixVariant("mixedVoronoi") == MassMatrixVariant::MixedVoronoi, "mixedVoronoi");
+    check(nxr::geometry::parseMassMatrixVariant("barycentric")  == MassMatrixVariant::Barycentric,  "barycentric");
+    check(nxr::geometry::parseMassMatrixVariant("galerkin")     == MassMatrixVariant::Galerkin,     "galerkin");
 
     // Hard break: old names must throw.
     auto throwsOnName = [](const std::string& s) {
         try {
-            (void) nxr::operators::parseMassMatrixVariant(s);
+            (void) nxr::geometry::parseMassMatrixVariant(s);
         } catch (const nxr::core::Error&) {
             return true;
         }

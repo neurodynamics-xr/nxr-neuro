@@ -65,7 +65,9 @@ COMMANDS: list[tuple[str, str, str, str]] = [
     ("create", "subject", "", "dataset* kind name*"),
     ("list", "subjects", "", "dataset* subjects where"),
     ("show", "subject", "", "dataset* subject*"),
+    ("show", "types", "", "out"),
     ("delete", "subject", "", "by dataset* node of_field of_statistic rows_on subject*"),
+    ("delete", "replaced", "", "dataset* subject* yes!"),
     ("add", "surface", "file?", "by coordinate_system dataset* faces left_vertices name no_primary! primary! scale subject* vertices"),
     ("list", "recordings", "", "dataset* subject*"),
     ("list", "kernels", "", "dataset* subject*"),
@@ -436,7 +438,7 @@ def run(pipeline: str, dataset=None, subject: str | None = None, *, from_: float
 
 # ---- the handle ----
 
-_batches: dict[str, "Dataset"] = {}   # the datasets with a batch open in this process (canonical path -> its handle)
+_batches: dict[str, "Handle"] = {}   # the datasets with a batch open in this process (canonical path -> its handle)
 
 
 def _batch_handle(dataset):
@@ -458,7 +460,7 @@ class _Bound:
         return f"<{self.__name__}: {', '.join(n for n in vars(self) if not n.startswith('_'))}>"
 
 
-class Dataset:
+class Handle:
     """A dataset opened once (`nxr_neuro.open(dataset)`): its methods are the command functions with `dataset` bound (`d.show.dataset()`, `d.read.field(subject=...,
     name=..., all=True)`, `d.run("psd", subject=..., all=True)`). The library keeps the subject's database open between the handle's reading calls (read-only: it never migrates,
     recovers or locks). With mode="write" the dataset's writer lock is taken now and held until `close()` (or the end of a `with` block, or the process): every command through
@@ -527,12 +529,12 @@ class Dataset:
         self.close()
 
     def __repr__(self) -> str:
-        return f"<nxr_neuro.Dataset {self.dataset!r} mode={self.mode}{' closed' if self.closed else ''}>"
+        return f"<nxr_neuro.Handle {self.dataset!r} mode={self.mode}{' closed' if self.closed else ''}>"
 
 
-def open(dataset, mode: str = "read") -> Dataset:  # noqa: A001  (nxr_neuro.open, as the spec names it)
+def open(dataset, mode: str = "read") -> Handle:  # noqa: A001  (nxr_neuro.open, as the spec names it)
     """A handle on `dataset`: the command functions with the dataset bound; mode="write" holds the dataset's writer lock until `close()` (a context manager)."""
-    return Dataset(dataset, mode)
+    return Handle(dataset, mode)
 
 
 def install(package) -> None:

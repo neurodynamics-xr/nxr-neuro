@@ -17,7 +17,7 @@ R"TBL(verb run	Run a pipeline on a subject: a built-in (psd, crossspectrum, phas
 verb compute	Compute a node or a graph on arrays or files (reserved: not available yet; pipelines are run with `run`)
 verb compile	Compile a pipeline definition without running it: expand it, type-check every connection, print the compiled graph with every value's type
 verb list	List datasets, subjects, recordings, kernels, results or pipelines
-verb show	Show a dataset or a subject
+verb show	Show a dataset, a subject, or the type system as a schema
 verb edit	Edit what a subject holds without touching its arrays: a manifold's label, description and primary flag, a dictionary's entries, a projector's status
 verb read	Read stored arrays and derived readings: a stored field, statistic, operator, selection or manifold by name, as .npy files or JSON
 verb query	Query stored measurements
@@ -242,6 +242,9 @@ R"TBL(--min-area	M2	Smallest patch kept.	none	m^2
 --name@create dataset	NAME	Name of the new dataset.	the folder's name (required with --datastore)	-
 --name@create subject	NAME	Name of the new subject in the dataset.	required	-
 --name@delete dataset	NAME	Name of the dataset's folder to delete, inside the folder given by --datastore	required	-
+--subject@delete replaced	NAME	The subject whose kept copies are listed or dropped.	required	-
+--dataset@delete replaced	PATH	The dataset holding the subject.	required	-
+--yes@delete replaced		Drop the superseded copies; without it they are only listed (a dry run).	off	-
 --name@import covariance	NAME	Name of the stored statistic.	<condition>_noise_covariance or <condition>_data_covariance	-
 --kind@import covariance	noise|data	Which covariance of the study: its noise covariance (noisecov_*.mat) or its data covariance (ndatacov_*.mat).	noise	-
 --protocol@import covariance	PATH	The Brainstorm protocol's folder (the one holding data/ and anat/).	required	-
@@ -280,6 +283,7 @@ R"TBL(--no-small-files		Stop at the sharded layout; do not also move each subjec
 --out	PATH	Output file (convert scan: the scan result written as a file) or output folder (measure export: where the table is written, made if absent).	none (measure export: required)	-
 --out@export measurements	PATH	Folder the tables, the provenance file and the dictionary are written to (created if absent)	required	-
 --out@import scan	PATH	File to write the scanned protocol view to as JSON (writing it prints a one-line summary instead of the whole view).	none (the view is printed)	-
+--out@show types	FILE	Write the schema to this file (the form shipped as io/schema/nxr.types.schema.json) and print the result with the file's path.	none (the schema is printed)	-
 --out@read dataset	FILE	Write the bytes of the array (or of its --region) read with --array to this file, as little-endian values of its data type.	none	-
 --over	NAME	Name of the partition (stored selection) measured over: statistic: the partition whose members were measured; surrogate_lagfree_vortex_compare, repeat: the tile-level selection of the stored crossings; measure compute: the time tiling	statistic, measure compute: none (required); null, repeat: the one the recordings share	-
 --over@run surrogate_lagfree_vortex_compare	NAME	The tile level Selection the crossings were measured over	the one the recordings have	-
@@ -296,8 +300,8 @@ R"TBL(--no-small-files		Stop at the sharded layout; do not also move each subjec
 --prefer@import scan	protocol.mat|walk	Which reader to use for the protocol: its protocol.mat file or a walk of the folders.	automatic (protocol.mat when present)	-
 --primary		Mark the added mesh as the subject's primary surface	on	-
 --primary@add surface		Mark the added surface as the subject's primary surface (the one other commands use when no --surface is named).	on	-
---projectors	active|none|NAME,...	The recording's projectors (SSP, ICA) a pipeline's projector step applies (a pipeline that projects says so: its signal.projector and signal.project steps; the runner itself reads the samples as recorded): active composes its active projectors, as Brainstorm and MNE-Python do on reading; none applies none; NAME,... exactly the projectors named (their operator names on the channels), whatever their stored status, and refuses a name that is not one of them. Recorded in the provenance and the cache key.	active	-
---projectors@run	active|none|NAME,...	The channels' projectors, for the steps that apply them (the samples are always read as recorded): a pipeline's projector step (signal.projector, then signal.project on the samples or the projector composed into the operator read of a stored FFT) composes the active ones (active), none, or exactly the projectors named, whatever their stored status (an unknown name is refused, listing the valid ones). The same choice selects the projectors a node applies as its reference does (run inverse). Recorded in the run's provenance and cache key.	active	-
+--projectors	active|none|NAME,...	The recording's projectors (SSP, ICA) a pipeline's projector step applies (a pipeline that projects says so: its operators.projector and operators.project steps; the runner itself reads the samples as recorded): active composes its active projectors, as Brainstorm and MNE-Python do on reading; none applies none; NAME,... exactly the projectors named (their operator names on the channels), whatever their stored status, and refuses a name that is not one of them. Recorded in the provenance and the cache key.	active	-
+--projectors@run	active|none|NAME,...	The channels' projectors, for the steps that apply them (the samples are always read as recorded): a pipeline's projector step (operators.projector, then operators.project on the samples or the projector composed into the operator read of a stored FFT) composes the active ones (active), none, or exactly the projectors named, whatever their stored status (an unknown name is refused, listing the valid ones). The same choice selects the projectors a node applies as its reference does (run inverse). Recorded in the run's provenance and cache key.	active	-
 --provenance	FILE	A JSON file of provenance to store with the imported maps.	none	-
 --provenance@import map	FILE	A JSON file of provenance to store with each imported map.	none	-
 --psd	NAME	The recording's stored Welch spectrum, whose shape gives the band's effective bandwidth.	none (required)	-
@@ -325,7 +329,7 @@ R"TBL(--recipe	NAME	Name of the recipe (the recorded set of choices) the measure
 --region@read manifold	START:STOP,...	A part of the manifold: [START, STOP) along each leading axis of each array the read gives (a STOP past an array's extent is cut to it; the result's regions say what each array read).	the whole manifold	-
 --regularisation	ridge|diagonal|none	Regularisation of the noise covariance when whitening	ridge	-
 --regulariser	connection|ambient	Smoothness term of the flow: connection (connection Laplacian on the signpost gauge) or ambient (Dirichlet energy of the ambient 3-vector field, Lefevre and Baillet).	connection	-
---replace		Replace an existing result of the same name instead of refusing; the old one is moved aside, not deleted.	off	-
+--replace		Replace an existing result of the same name instead of refusing; the old copy is dropped once the new one reads (--keep-replaced keeps it).	off	-
 --resample	HZ	Resample the converted recordings to this sampling rate	none (keep the original rate)	Hz
 --resample@import condition	HZ	Resample the condition's recordings to this sampling rate (polyphase resampling) when they are imported.	none (the original rate is kept)	Hz
 --resample@import subject	HZ	Resample every recording of the subject to this sampling rate (polyphase resampling) when it is imported.	none (the original rate is kept)	Hz
@@ -974,6 +978,12 @@ alias: refused
 summary: Delete a subject, or one of its nodes (--node CLASS:NAME, or measurement:SELECTION:MEASURE), from a dataset.
 opts: --by --dataset* --node --of-field --of-statistic --rows-on --subject*
 )TBL",
+R"TBL(@ delete replaced
+old: subject replaced
+alias: refused
+summary: List the copies replacing writes kept (_replaced-<date>) and, with --yes, drop the superseded ones whose new node reads.
+opts: --dataset* --subject* --yes
+)TBL",
 R"TBL(@ add surface
 old: surface add
 alias: refused
@@ -1225,6 +1235,12 @@ old: measure export
 alias: refused
 summary: Export stored measurements as a table for statistics (a row per subject), with its dictionary and provenance.
 opts: --dataset* --exclude --fields* --keep-all --labelling* --layout --out* --recipe --scaling --statistics --subjects --table*
+)TBL",
+R"TBL(@ show types
+old: __types
+summary: Show nxr-neuro's type system as a JSON Schema (draft 2020-12), made from its definitions: the type every stored node and every compiled value carries, every enum with its meaning, and the vocabulary of quantities.
+example: nxr-neuro show types --out nxr.types.schema.json
+opts: --out
 )TBL",
 R"TBL(@ compile
 old: __compile

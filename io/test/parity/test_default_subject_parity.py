@@ -7,7 +7,7 @@ Needs the nxr-neuro build and nxr's environment:
 
 Synthetic data only: two octahedra (the hemispheres).
 
-(b) `dataset create --templates …` writes @default_subject with the surfaces nibabel reads (metres; the sphere as stored);
+(b) `dataset create --templates …` writes @default_subject with the surfaces nibabel reads, in SCS (metres; the sphere as stored);
 (d) its parcellations are nxr's.
 """
 from __future__ import annotations
@@ -152,7 +152,8 @@ def test_b_dataset_create_writes_the_default_subject(base, store_format):
     for name in ("pial", "white", "inflated"):
         (lv, _), (rv, _) = nfs.read_geometry(str(surf / f"lh.{name}")), nfs.read_geometry(str(surf / f"rh.{name}"))
         got = np.asarray(small_files.open_array(st / f"source/cortex_{name}/vertices", mode="r")[...])
-        assert np.array_equal(got, np.vstack([lv, rv]) / 1000.0), name
+        ras = np.vstack([lv, rv]) / 1000.0
+        assert np.array_equal(got, np.c_[ras[:, 1], -ras[:, 0], ras[:, 2]]), name          # FreeSurfer's surface RAS turned to SCS (x anterior, y left, z up)
     sl, _ = nfs.read_geometry(str(surf / "lh.sphere.reg"))
     sph = np.asarray(small_files.open_array(st / "source/cortex_pial_sphere/vertices", mode="r")[...])
     assert np.array_equal(sph[:6], sl)
@@ -330,7 +331,7 @@ def test_f_the_frames_and_the_levi_civita_connection(tmp_path, store_format):
     assert (nn * u).sum(1).min() > 0.9999
     assert np.allclose(e2[ok], np.cross(nn[ok], e1[ok]), atol=1e-6)
     an = json.loads(c.execute("SELECT producer_json FROM field WHERE name = 'cortex_pial_anatomical_angle'").fetchone()[0])
-    assert an["definition"] == "ras" and an["reference"] == "canonical frames"
+    assert an["definition"] == "scs" and an["reference"] == "canonical frames"      # the template is SCS, as every subject
     lad = c.execute("SELECT id, params_json FROM selection WHERE type = 'ladder'").fetchone()
     lc_levels = json.loads(lad[1])["atlas"]["lc_levels"]
     pos = np.r_[V * R + C["lh"], V * R + C["rh"]] / 1000.0

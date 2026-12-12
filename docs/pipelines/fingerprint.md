@@ -38,10 +38,10 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`stats.featureTable`](../nodes.md) | target=target, database=database | vector=$vector | table |
-| before | [`stats.identification`](../nodes.md) | table=table | self_identifiability=$self_identifiability | correlation, self, accuracy, edgewise |
-| before | [`stats.pca`](../nodes.md) | x=table | members=measurement, scale=none | components, scores, variance, centring |
-| before | [`stats.identificationCurve`](../nodes.md) | components=components, scores=scores, centring=centring | steps=$steps, self_identifiability=$self_identifiability | curve, reconstructed_self, reconstructed_edgewise |
+| before | [`statistics.featureTable`](../nodes.md) | target=target, database=database | vector=$vector | table |
+| before | [`statistics.identification`](../nodes.md) | table=table | self_identifiability=$self_identifiability | correlation, self, accuracy, edgewise |
+| before | [`statistics.pca`](../nodes.md) | x=table | members=measurement, scale=none | components, scores, variance, centring |
+| before | [`statistics.identificationCurve`](../nodes.md) | components=components, scores=scores, centring=centring | steps=$steps, self_identifiability=$self_identifiability | curve, reconstructed_self, reconstructed_edgewise |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 
@@ -72,13 +72,13 @@ Finn ES et al. (2015) Nat Neurosci 18:1664 and Amico E, Goni J (2018) Sci Rep 8:
 GROUP scope: each member's two stored features, the TARGET (the release's validation half) and the DATABASE (its training half), are found by name in every member (`--target`, `--database`:
 the names the caller gave the per-subject runs, the same in every member; a member missing either is refused by name; every member's feature has one shape and the same axes, else refused).
 The runner reads them into a members x features table (preparation, never a node). The graph:
-  stats.featureTable          the feature vectors: flatten (a region x bin spectrum, row-major, raw values) or upper-triangle (a connectome: per band the upper triangle WITH its diagonal,
+  statistics.featureTable          the feature vectors: flatten (a region x bin spectrum, row-major, raw values) or upper-triangle (a connectome: per band the upper triangle WITH its diagonal,
                               bands concatenated); [target; database] stacked, 2n x p
-  stats.identification        each vector z-scored across its features (ddof 0); the target x database Pearson matrix; the accuracy both ways (argmax per row, per column); D_self per member
+  statistics.identification        each vector z-scored across its features (ddof 0); the target x database Pearson matrix; the accuracy both ways (argmax per row, per column); D_self per member
                               (`all`: the notebook's, over all n entries; `others`: the paper's formula); the edgewise ICC(1,1), Finn's differential power and the group consistency
-  stats.pca                   the across-member PCA of the stacked table: an EXACT thin SVD of the centred table (the release's scikit-learn PCA(k) is randomised and unseeded at this size,
+  statistics.pca                   the across-member PCA of the stacked table: an EXACT thin SVD of the centred table (the release's scikit-learn PCA(k) is randomised and unseeded at this size,
                               so its numbers are matched only to that solver's tolerance)
-  stats.identificationCurve   reconstruction at each k with the mean, accuracy both ways and the mean D_self; the best k (largest mean D_self); the edgewise statistics and D_self at it
+  statistics.identificationCurve   reconstruction at each k with the mean, accuracy both ways and the mean D_self; the best k (largest mean D_self); the edgewise statistics and D_self at it
 Stored in the dataset's template (format 56: the template holds the cohort), each a statistic of method `fingerprint` (the PCA's of method `pca`), OF the first member's target
 (the members and each one's inputs are in the provenance), names `<name>_correlation`, `_self`, `_accuracy`, `_edgewise`, `_curve`, `_reconstructed_self`, `_reconstructed_edgewise`, `_pca*`.
 It cannot show: why the two measurements of a person are alike (anatomy, head position, the kernel, recurring artefacts and the day's noise are individual too); accuracy falls as the cohort

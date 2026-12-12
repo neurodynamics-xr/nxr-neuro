@@ -5,8 +5,8 @@ import numpy as np
 import pytest
 from scipy.spatial import Delaunay
 
-from nxr_neuro.compute import geometry, operators
-from nxr_neuro.compute import select as sel
+from nxr_neuro.compute import geometry
+from nxr_neuro.compute import grid
 
 
 @pytest.fixture(scope="module")
@@ -25,8 +25,8 @@ def helmet():
     flip = np.einsum("ij,ij->i", n, v[f].mean(axis=1)) < 0               # outward
     f[flip] = f[flip][:, [0, 2, 1]]
     s = geometry.surfaceArrays(v, f)
-    dec = operators.assembleDECOperators(s)
-    tree = sel.subjectTree(v, f)
+    dec = geometry.assembleDECOperators(s)
+    tree = grid.subjectTree(v, f)
     return v, f, dec, tree
 
 
@@ -53,7 +53,7 @@ def test_levels_are_quotients(helmet):
     Lf = D0.T @ np.diag(s1) @ D0
     F = np.random.default_rng(3).standard_normal(d0.shape[0])
     for l in range(tree["depth"] + 1):
-        L = sel.dyadicLevel(d0, s0, s1, tree["codes"], tree["depth"], tree["slots"], l, d1=d1)
+        L = grid.dyadicLevel(d0, s0, s1, tree["codes"], tree["depth"], tree["slots"], l, d1=d1)
         P = P_of(L, len(v))
         assert L.ladder == "dyadic" and L.level == l and L.cells == tree["slots"] << l
         np.testing.assert_allclose(D0 @ P, dense(L.crossing) @ dense(L.d0), atol=1e-12)        # the cochain map
@@ -77,12 +77,12 @@ def test_navigation_and_reductions(helmet):
     v, f, dec, tree = helmet
     d0, s0, s1, d1 = fine_of(dec)
     D = tree["depth"]
-    Lv = sel.vertexLevel(d0, s0, s1, d1=d1, codes=tree["codes"], depth=D, slots=tree["slots"])
-    L2 = sel.dyadicLevel(d0, s0, s1, tree["codes"], D, tree["slots"], 2, d1=d1)
-    L3 = sel.dyadicLevel(d0, s0, s1, tree["codes"], D, tree["slots"], 3, d1=d1)
-    assert Lv.level == sel.kVertexLevel and Lv.parent(5) == (D, int(tree["codes"][5]))
+    Lv = grid.vertexLevel(d0, s0, s1, d1=d1, codes=tree["codes"], depth=D, slots=tree["slots"])
+    L2 = grid.dyadicLevel(d0, s0, s1, tree["codes"], D, tree["slots"], 2, d1=d1)
+    L3 = grid.dyadicLevel(d0, s0, s1, tree["codes"], D, tree["slots"], 3, d1=d1)
+    assert Lv.level == grid.kVertexLevel and Lv.parent(5) == (D, int(tree["codes"][5]))
     assert L3.parent(6) == (2, 3) and L2.children(3) == (3, [6, 7])
-    assert sel.dyadicLevel(d0, s0, s1, tree["codes"], D, tree["slots"], 0).parent(0) is None
+    assert grid.dyadicLevel(d0, s0, s1, tree["codes"], D, tree["slots"], 0).parent(0) is None
     for c in range(L3.cells):
         for n in L3.neighbours(c):
             assert c in L3.neighbours(n)
@@ -105,13 +105,13 @@ def test_navigation_and_reductions(helmet):
 def test_time_line_and_product(helmet):
     v, f, dec, tree = helmet
     d0, s0, s1, d1 = fine_of(dec)
-    T = sel.lineLevel(37, 200.0, 2)
+    T = grid.lineLevel(37, 200.0, 2)
     assert T.ladder == "time" and T.cells == 10 and T.neighbours(5) == [4, 6] and T.parent(9) == (3, 4)
-    assert sel.lineLevel(37, 200.0, 3).children(4) == (2, [8, 9]) and T.children(9) == (1, [18])
+    assert grid.lineLevel(37, 200.0, 3).children(4) == (2, [8, 9]) and T.children(9) == (1, [18])
     np.testing.assert_allclose(T.star0[-1], 1 / 200.0)
     assert T.crossingEdge(0) == 3
-    S = sel.dyadicLevel(d0, s0, s1, tree["codes"], tree["depth"], tree["slots"], 3, d1=d1)
-    P = sel.productLevel(S, T)
+    S = grid.dyadicLevel(d0, s0, s1, tree["codes"], tree["depth"], tree["slots"], 3, d1=d1)
+    P = grid.productLevel(S, T)
     assert P.cells == S.cells * T.cells and P.coupling == "separable"
     for c in range(P.cells):
         (ls, cs), (lt, ct) = P.jointAddress(c)
@@ -121,16 +121,16 @@ def test_time_line_and_product(helmet):
     o = P.operators()
     assert o["d0"].shape == (S.edges.shape[0] * T.cells + S.cells * (T.cells - 1), P.cells)
     with pytest.raises(ValueError, match="dispersion"):
-        sel.productLevel(S, T, {"kind": "dispersion", "speed": 3.0})
+        grid.productLevel(S, T, {"kind": "dispersion", "speed": 3.0})
 
 
 def test_timeLevelOfBand():
     """the level a band sets (`timeLevelOfBand`): 4 cycles of the centre sqrt(lo hi), the first 2^k samples at least that, held at most max_level"""
-    assert sel.timeLevelOfBand(10.0, 10.0, 1000.0) == 9              # 400 samples -> 512
-    assert sel.timeLevelOfBand(8.0, 12.5, 1000.0) == 9               # centre 10 Hz
-    assert sel.timeLevelOfBand(10.0, 10.0, 1000.0, max_level=6) == 6
-    assert sel.timeLevelOfBand(10.0, 10.0, 1000.0, cycles=2.0) == 8  # 200 -> 256
-    assert sel.timeLevelOfBand(100.0, 100.0, 100.0, cycles=1.0) == 0  # one sample
+    assert grid.timeLevelOfBand(10.0, 10.0, 1000.0) == 9              # 400 samples -> 512
+    assert grid.timeLevelOfBand(8.0, 12.5, 1000.0) == 9               # centre 10 Hz
+    assert grid.timeLevelOfBand(10.0, 10.0, 1000.0, max_level=6) == 6
+    assert grid.timeLevelOfBand(10.0, 10.0, 1000.0, cycles=2.0) == 8  # 200 -> 256
+    assert grid.timeLevelOfBand(100.0, 100.0, 100.0, cycles=1.0) == 0  # one sample
     for bad in ((0.0, 1.0, 100.0), (2.0, 1.0, 100.0), (1.0, 2.0, 0.0)):
         with pytest.raises(ValueError, match="timeLevelOfBand"):
-            sel.timeLevelOfBand(*bad)
+            grid.timeLevelOfBand(*bad)

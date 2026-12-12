@@ -10,12 +10,12 @@
 #include <iostream>
 #include <map>
 
-#include "nxr/graph/compute.h"
+#include "nxr/expression/compute.h"
 #include "nxr/io/errors.h"
 #include "nxr/io/npy.h"
 
 namespace {
-namespace ng = nxr::graph;
+namespace ng = nxr::expression;
 using Json = ng::Json;
 
 std::vector<std::string> split(const std::string& s, char c) {
@@ -128,7 +128,7 @@ int compute_main(const std::vector<std::string>& args) {
     }
     std::vector<std::string> ports;
     for (const auto& [p, _] : inputs) ports.push_back(p);
-    const ng::Graph g = ng::graph_of_node(node, ports, with);
+    const ng::Expression g = ng::expression_of_node(node, ports, with);
     const ng::Checked checked = ng::check_arrays(g, inputs, Json::object(), reg);
     if (dry) { std::cout << checked.text(); return 0; }
     for (const auto& [port, path] : outs)

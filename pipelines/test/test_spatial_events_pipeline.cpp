@@ -20,7 +20,7 @@
 #include "hemispheres.h"
 #include "store_at.h"
 #include "nxr/bst/entities.h"
-#include "nxr/signal/graphfilterbank.h"
+#include "nxr/spectral/surface/graphfilterbank.h"
 #include "nxr/io.h"
 #include "nxr/io/task/task.h"
 #include "nxr/io/yaml.h"
@@ -28,7 +28,7 @@
 #include "run_definition.h"
 #include "nxr/pipelines/runner.h"
 #include "nxr/pipelines/spatial_band.h"
-#include "nxr/signal/filters_fir.h"
+#include "nxr/spectral/line/filters_fir.h"
 #include "make_grids.h"
 
 // the frames of the 8-12 Hz band: the definition `select_time_grid` rule frames gives 36 frames to a cycle of the band's centre (the geometric mean of its ends), exactly (not a power-of-two tile)
@@ -36,7 +36,7 @@ constexpr double kFramesPerCycle = 36.0;
 
 using namespace nxr::io;
 using namespace nxr::pipelines;
-namespace g = nxr::pipelines::graph;
+namespace g = nxr::pipelines::expression;
 namespace fs = std::filesystem;
 
 namespace {
@@ -207,12 +207,12 @@ int main() {
     return "pipeline: relative_check\ninputs:\n  recording: {field: recording, each: true, where: {name: rest}}\n  kernel: {operator: inverse kernel, from: recording.manifold.0}\n  tiles: {selection: ladder, manifold: kernel.to}\n  glued: {manifold: surface, where: {name: cortex_glued}}\n"
            "  tiling: {selection: spans, manifold: recording.time, where: {name: \"{recording} time grid frames 8-12 Hz 36 per cycle\"}}\n  bursts: {selection: spans, manifold: recording.time, where: {name: window}}\n"
            "  bad: {selection: spans, manifold: recording.time, where: {name: \"{recording}_bad_segments\"}, required: false}\n  baseline: {statistic: mean, where: {name: spatial_baseline.baseline.rest}}\n"
-           "steps:\n  chunks:\n    over: recording\n    do:\n      - {node: signal.analytic_frames, in: {x: recording, tiling: tiling, within: bursts}, with: {band: [8.0, 12.0], frames_per_cycle: 36}, out: zf}\n"
-           "      - {node: meeg.apply_kernel, in: {x: zf, kernel: kernel, tiles: tiles, glued: glued}, with: {spatial_scales: [\"index:2\", \"index:3\"], transform: exact" + extra + "}, out: j}\n      - {node: signal.field_form, in: {x: j}, with: {form: power}, out: p}\n" + x_step +
-           "      - {node: select.at_level, in: {x: r}, with: {scale: \"index:2\"}, out: r2}\n      - {node: select.at_level, in: {x: r}, with: {scale: \"index:3\"}, out: r3}\n"
-           "      - {node: measurement.estimate, in: {x: r2, exclude: bad}, with: {method: sample, bad_segments: exclude}, out: rel2}\n      - {node: measurement.estimate, in: {x: r3, exclude: bad}, with: {method: sample, bad_segments: exclude}, out: rel3}\noutputs:\n  rel2: {kind: statistic}\n  rel3: {kind: statistic}\n";
+           "steps:\n  chunks:\n    over: recording\n    do:\n      - {node: spectral.analytic_frames, in: {x: recording, tiling: tiling, within: bursts}, with: {band: [8.0, 12.0], frames_per_cycle: 36}, out: zf}\n"
+           "      - {node: operators.apply_kernel, in: {x: zf, kernel: kernel, tiles: tiles, glued: glued}, with: {spatial_scales: [\"index:2\", \"index:3\"], transform: exact" + extra + "}, out: j}\n      - {node: spectral.field_form, in: {x: j}, with: {form: power}, out: p}\n" + x_step +
+           "      - {node: grid.at_level, in: {x: r}, with: {scale: \"index:2\"}, out: r2}\n      - {node: grid.at_level, in: {x: r}, with: {scale: \"index:3\"}, out: r3}\n"
+           "      - {node: statistics.estimate, in: {x: r2, exclude: bad}, with: {method: sample, bad_segments: exclude}, out: rel2}\n      - {node: statistics.estimate, in: {x: r3, exclude: bad}, with: {method: sample, bad_segments: exclude}, out: rel3}\noutputs:\n  rel2: {kind: statistic}\n  rel3: {kind: statistic}\n";
   };
-  const std::string rel_step = "      - {node: measurement.relative, in: {x: p, baseline: baseline}, out: r}\n";
+  const std::string rel_step = "      - {node: selection.relative, in: {x: p, baseline: baseline}, out: r}\n";
   {
     const std::string t = def(rel_step, "");
     const auto r = g::run(ds, sub, g::parse(parse_yaml(t, "f.yaml"), "f.yaml", t), Json::object(), all);
@@ -229,7 +229,7 @@ int main() {
   // a baseline of another chain is no baseline of this one; a field that is no power is refused
   { const std::string t = def(rel_step, ", spatial_shape: meyer");
     CHECK(what_of([&] { g::run(ds, sub, g::parse(parse_yaml(t, "f.yaml"), "f.yaml", t), Json::object(), g::RunOptions{}); }).find("another spatial_band") != std::string::npos); }
-  { const std::string t = def("      - {node: measurement.relative, in: {x: j, baseline: baseline}, out: r}\n", "");
+  { const std::string t = def("      - {node: selection.relative, in: {x: j, baseline: baseline}, out: r}\n", "");
     CHECK(what_of([&] { g::run(ds, sub, g::parse(parse_yaml(t, "f.yaml"), "f.yaml", t), Json::object(), g::RunOptions{}); }).find("band's power") != std::string::npos); }
   return nxrtest::finish("test_spatial_events_pipeline") || g_failures ? 1 : 0;
 }

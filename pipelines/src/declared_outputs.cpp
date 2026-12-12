@@ -14,14 +14,14 @@
 #include "nxr/pipelines/input.h"
 #include "nxr/io/hash.h"
 #include "nxr/pipelines/bound.h"
-#include "nxr/graph/node.h"
-#include "nxr/graph/type_json.h"
+#include "nxr/expression/node.h"
+#include "nxr/expression/type_json.h"
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
 namespace {
 using nxr::io::text;
-namespace ng = nxr::graph;
+namespace ng = nxr::expression;
 
 [[noreturn]] void bad(const std::string& output, const std::string& what) { refuse("outputs." + output + ": " + what); }
 
@@ -1145,7 +1145,7 @@ Json store_declared(task::Unit& unit, nxr::io::SubjectWriter& sub, const Plan& P
         int fac_level = -1;
         Json fac_snapped;
         s.factor_ids.push_back(link(P, f.is_object() ? f.value("selection", std::string()) : f.get<std::string>(), &made, o));
-        // the level a node COUPLED (select.product `couple`: a band or a scale resolved in closed form at the run) is in the node's own record of the factor
+        // the level a node COUPLED (grid.product `couple`: a band or a scale resolved in closed form at the run) is in the node's own record of the factor
         const Json* nodes_product = d.contains("product") ? &d["product"] : (d.contains("params") && d["params"].is_object() && d["params"].contains("product") ? &d["params"]["product"] : nullptr);
         if (nodes_product && nodes_product->contains("factors") && fk < (*nodes_product)["factors"].size()) {
           const Json& rf = (*nodes_product)["factors"][fk];
@@ -1163,7 +1163,7 @@ Json store_declared(task::Unit& unit, nxr::io::SubjectWriter& sub, const Plan& P
       }
       if (d.contains("layout")) s.params["layout"] = d["layout"];
       if (d.contains("radices")) s.params["radices"] = d["radices"];
-      if (d.contains("params") && d["params"].is_object() && d["params"].contains("product")) {      // the node's own record (select.product): the layout and each factor's radix, the member count of its level
+      if (d.contains("params") && d["params"].is_object() && d["params"].contains("product")) {      // the node's own record (grid.product): the layout and each factor's radix, the member count of its level
         const Json& np = d["params"]["product"];
         if (!s.params.contains("layout") && np.contains("layout")) s.params["layout"] = np["layout"];
         if (!s.params.contains("radices") && np.contains("radices")) s.params["radices"] = np["radices"];
@@ -1361,4 +1361,4 @@ Json store_declared(task::Unit& unit, nxr::io::SubjectWriter& sub, const Plan& P
   return report;
 }
 
-}  // namespace nxr::pipelines::graph
+}  // namespace nxr::pipelines::expression

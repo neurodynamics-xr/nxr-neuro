@@ -6,7 +6,7 @@ verb `import` is `nxr_neuro.import_`, the option `--from` is `from_`), `nxr-neur
 here is a second implementation.
 
     import nxr_neuro as nn
-    freqs, psd, *_ = nn.compute.signal.psd(x, sfreq=1000.0)
+    freqs, psd, *_ = nn.compute.spectral.psd(x, sfreq=1000.0)
     nn.create.dataset(dataset="study/demo"); nn.create.subject(dataset="study/demo", name="sub-01")
     r = nn.run("psd", "study/demo", "sub-01", recording="rest", all=True)   # a pipeline on a subject: the command line's `run`
     psd = nn.read.statistic(dataset="study/demo", subject="sub-01", name="rest_psd_welch").arrays["values"]
@@ -18,7 +18,14 @@ import sys as _sys
 
 from . import compute, io
 from . import _commands
-from ._commands import Dataset, Result, open, run  # noqa: A004  (nxr_neuro.open: a handle on a dataset)
+from ._commands import Handle, Result, open, run  # noqa: A004  (nxr_neuro.open: a handle on a dataset, for the commands)
+from ._core import Dataset, Eigenmodes, Field, Manifold, Measurements, Operator, Subject, factor, open_dataset, product   # the classes
+from ._core import ChannelGrid, FactorGrid, GraphGrid, GridMode, GridOrder, JointCell, LatticeGrid, LineGrid, PointGrid, ProductGrid, SurfaceGrid, TreeGrid   # the grid of a manifold (Manifold.grid())
+from ._core import Filterbank   # a manifold's filterbank (Manifold.filterbank(), made or stored)
+from .grid import InGridOrder   # the grid's order at the manifold: Manifold.to_grid / from_grid / in_grid_order
+from .session import Loopback, Replica, Session, Transport   # the session: its state and the operations that change it; its copies kept identical
+from ._core import LinearOperator, Space   # the operator type of the compute library (Operator.linear() gives a stored one)
+from ._core import StoredSelection, StoredSelection as Selection   # the class of a stored selection: `_core.Selection` is the selection VALUE (nxr_neuro.compute.selection)
 from ._errors import (
     Ambiguous,
     AlreadyExists,
@@ -60,7 +67,39 @@ __all__ = [
     *sorted({_commands.py_name(c[0]) for c in _commands.COMMANDS}),
     "run",
     "open",
+    "Handle",
+    "open_dataset",
     "Dataset",
+    "Subject",
+    "Manifold",
+    "Field",
+    "Selection",
+    "StoredSelection",
+    "Measurements",
+    "Eigenmodes",
+    "Operator",
+    "LinearOperator",
+    "Space",
+    "product",
+    "factor",
+    "GraphGrid",
+    "GridMode",
+    "GridOrder",
+    "InGridOrder",
+    "FactorGrid",
+    "LatticeGrid",
+    "LineGrid",
+    "SurfaceGrid",
+    "TreeGrid",
+    "ChannelGrid",
+    "PointGrid",
+    "ProductGrid",
+    "JointCell",
+    "Filterbank",
+    "Session",
+    "Replica",
+    "Transport",
+    "Loopback",
     "Result",
     "Error",
     "FormatError",

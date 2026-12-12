@@ -22,22 +22,22 @@
 
 #include "nxr/geometry/curvature.h"
 #include "nxr/geometry/parametrization.h"
-#include "nxr/signal/surface_calculus.h"
+#include "nxr/spectral/surface/surface_calculus.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/mesh.h"
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/operators/trivial_connection.h"
+#include "nxr/geometry/trivial_connection.h"
 #include "nxr/geometry/transport.h"
-#include "nxr/operators/factorization.h"
-#include "nxr/operators/dec.h"
-#include "nxr/operators/dirac.h"
-#include "nxr/operators/laplacians.h"
-#include "nxr/operators/eigen.h"
-#include "nxr/signal/hodge_decomposition.h"
-#include "nxr/operators/assembled.h"
-#include "nxr/synthesis/fields.h"
+#include "nxr/geometry/factorization.h"
+#include "nxr/geometry/dec.h"
+#include "nxr/geometry/dirac.h"
+#include "nxr/geometry/laplacians.h"
+#include "nxr/geometry/eigen.h"
+#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/geometry/assembled.h"
+#include "nxr/geometry/fields.h"
 
 #include <complex>
 #include <iomanip>
@@ -47,23 +47,20 @@
 #include "surface_of.h"
 
 using namespace nxr::geometry;
-using namespace nxr::operators;
-using namespace nxr::operators;
-using namespace nxr::operators::laplacian::connection;
+using namespace nxr::geometry::laplacian::connection;
 using namespace nxr::geometry::transport;
 using namespace nxr::geometry::connection;
-using namespace nxr::operators::connection;
 using namespace nxr::geometry::parametrization;
 using namespace nxr::geometry;
 using namespace nxr::geometry::query;
-using namespace nxr::synthesis;
-using namespace nxr::signal;
-using namespace nxr::operators;
-using namespace nxr::signal;
+using namespace nxr::geometry;
+using namespace nxr::spectral;
+using namespace nxr::geometry;
+using namespace nxr::spectral;
 
-using nxr::operators::laplacian::connection::ConnectionDomain;
-using nxr::operators::laplacian::connection::ConnectionLaplacianFormat;
-using nxr::operators::laplacian::connection::ConnectionLaplacianOptions;
+using nxr::geometry::laplacian::connection::ConnectionDomain;
+using nxr::geometry::laplacian::connection::ConnectionLaplacianFormat;
+using nxr::geometry::laplacian::connection::ConnectionLaplacianOptions;
 
 static int failures = 0;
 
@@ -138,12 +135,12 @@ static void testTrivialConnectionLaplacian(const nxr::geometry::SurfaceArrays& m
     // Gauss-Bonnet: two index-1 singularities → Σσ = 2 = χ(sphere)
     std::map<int, double> singMap = {{0, 1.0}, {1, 1.0}};
 
-    auto dec = nxr::operators::assembleDECOperators(m);
-    const auto exact = nxr::operators::exactFormFactor(dec);   // the factor of (d0ᵀ⋆1d0 + εI), made once and passed in
+    auto dec = nxr::geometry::assembleDECOperators(m);
+    const auto exact = nxr::geometry::exactFormFactor(dec);   // the factor of (d0ᵀ⋆1d0 + εI), made once and passed in
 
     // ── Test 1: phi.size() == nEdges ─────────────────────────────────────
     {
-        Eigen::VectorXd phi = nxr::operators::connection::computeTrivialConnection(
+        Eigen::VectorXd phi = nxr::geometry::connection::computeTrivialConnection(
             m, dec, *exact, singMap);
         check(phi.size() == nxr::geometry::meshTopology(m).nE,
               "phi.size() == nEdges");
@@ -155,7 +152,7 @@ static void testTrivialConnectionLaplacian(const nxr::geometry::SurfaceArrays& m
         ConnectionLaplacianOptions opts;
         opts.format = ConnectionLaplacianFormat::Complex;
         opts.nSym   = 1;
-        auto cl = nxr::operators::laplacian::connection::assembleTrivialConnectionLaplacian(
+        auto cl = nxr::geometry::laplacian::connection::assembleTrivialConnectionLaplacian(
             m, singMap, dec, *exact, opts);
         check(cl.baseDim  == m.nV(), "TC complex: baseDim == nV");
         check(cl.outputDim == m.nV(), "TC complex: outputDim == nV");
@@ -169,7 +166,7 @@ static void testTrivialConnectionLaplacian(const nxr::geometry::SurfaceArrays& m
         ConnectionLaplacianOptions opts;
         opts.format = ConnectionLaplacianFormat::Real2N;
         opts.nSym   = 1;
-        auto cl = nxr::operators::laplacian::connection::assembleTrivialConnectionLaplacian(
+        auto cl = nxr::geometry::laplacian::connection::assembleTrivialConnectionLaplacian(
             m, singMap, dec, *exact, opts);
         check(cl.outputDim == 2 * m.nV(), "TC real2N: outputDim == 2*nV");
         const double symErr = realFrobeniusAsymmetry(cl.K_real);
@@ -203,7 +200,7 @@ static void testTrivialConnectionLaplacian(const nxr::geometry::SurfaceArrays& m
         ConnectionLaplacianOptions opts;
         opts.format = ConnectionLaplacianFormat::Complex;
         opts.nSym   = 1;
-        auto cl = nxr::operators::laplacian::connection::assembleTrivialConnectionLaplacian(
+        auto cl = nxr::geometry::laplacian::connection::assembleTrivialConnectionLaplacian(
             m, singMap, dec, *exact, opts);
         int N = cl.baseDim;
         check(cl.frameE1.rows() == N && cl.frameE1.cols() == 3,
@@ -228,7 +225,7 @@ static void testTrivialConnectionLaplacian(const nxr::geometry::SurfaceArrays& m
         opts.nSym   = 1;
         bool threw = false;
         try {
-            nxr::operators::laplacian::connection::assembleTrivialConnectionLaplacian(
+            nxr::geometry::laplacian::connection::assembleTrivialConnectionLaplacian(
                 m, singMap, dec, *exact, opts);
         } catch (const nxr::core::Error& e) {
             threw = (e.code() == nxr::core::ErrorCode::InvalidInput);
@@ -242,7 +239,7 @@ static void testTrivialConnectionLaplacian(const nxr::geometry::SurfaceArrays& m
         opts.nSym = 0;
         bool threw = false;
         try {
-            nxr::operators::laplacian::connection::assembleTrivialConnectionLaplacian(
+            nxr::geometry::laplacian::connection::assembleTrivialConnectionLaplacian(
                 m, singMap, dec, *exact, opts);
         } catch (const nxr::core::Error& e) {
             threw = (e.code() == nxr::core::ErrorCode::InvalidInput);
@@ -287,7 +284,7 @@ int main() {
             opts.format = ConnectionLaplacianFormat::Real2N;
             opts.regularization = 1e-8;
 
-            auto cl = nxr::operators::laplacian::connection::assembleConnectionLaplacian(m, opts);
+            auto cl = nxr::geometry::laplacian::connection::assembleConnectionLaplacian(m, opts);
 
             std::cout << "  nSym=" << nSym << " (real2N):\n";
 
@@ -305,7 +302,7 @@ int main() {
 
             // Complex form: test Hermitian property and complex dimension.
             opts.format = ConnectionLaplacianFormat::Complex;
-            auto clC = nxr::operators::laplacian::connection::assembleConnectionLaplacian(m, opts);
+            auto clC = nxr::geometry::laplacian::connection::assembleConnectionLaplacian(m, opts);
             check(clC.outputDim == baseDim,
                   "complex outputDim == N");
             check(clC.K_complex.rows() == baseDim &&
@@ -322,7 +319,7 @@ int main() {
             fo.domain = d;
             fo.nSym   = 1;
             fo.format = ConnectionLaplacianFormat::Complex;
-            auto clF = nxr::operators::laplacian::connection::assembleConnectionLaplacian(m, fo);
+            auto clF = nxr::geometry::laplacian::connection::assembleConnectionLaplacian(m, fo);
 
             check(clF.frameE1.rows() == baseDim && clF.frameE1.cols() == 3,
                   "frameE1 shape == [baseDim, 3]");
@@ -349,7 +346,7 @@ int main() {
             fo.domain = d;
             fo.nSym   = 1;
             fo.format = ConnectionLaplacianFormat::Complex;
-            auto clF = nxr::operators::laplacian::connection::assembleConnectionLaplacian(m, fo);
+            auto clF = nxr::geometry::laplacian::connection::assembleConnectionLaplacian(m, fo);
             check(clF.frameE1.rows() == 0, "frameE1 empty for EdgeCrouzeixRaviart");
             check(clF.frameE2.rows() == 0, "frameE2 empty for EdgeCrouzeixRaviart");
         }
@@ -370,8 +367,8 @@ int main() {
         o.nSym   = 4;
         o.format = ConnectionLaplacianFormat::Real2N;
 
-        auto a = nxr::operators::laplacian::connection::assembleConnectionLaplacian(m, o);
-        auto b = nxr::operators::laplacian::connection::assembleConnectionLaplacian(m, o);
+        auto a = nxr::geometry::laplacian::connection::assembleConnectionLaplacian(m, o);
+        auto b = nxr::geometry::laplacian::connection::assembleConnectionLaplacian(m, o);
 
         check(a.K_real.nonZeros() == b.K_real.nonZeros(),
               "same nnz on repeat assembly");
@@ -397,14 +394,14 @@ int main() {
         o.regularization = 1e-6;   // larger shift so smallest eigenvalue is comfortably > 0
         o.format         = ConnectionLaplacianFormat::Real2N;
 
-        auto cl = nxr::operators::laplacian::connection::assembleConnectionLaplacian(m, o);
+        auto cl = nxr::geometry::laplacian::connection::assembleConnectionLaplacian(m, o);
 
         // Mass: 2N × 2N identity (block-diagonal of I_V, I_V).
         Eigen::SparseMatrix<double> M(cl.outputDim, cl.outputDim);
         M.setIdentity();
 
         const int k = 6;
-        auto eig = nxr::operators::eigen(cl.K_real, M, k);
+        auto eig = nxr::geometry::eigen(cl.K_real, M, k);
 
         check(eig.k == k,                 "k modes returned");
         check(eig.nConverged == k,        "all modes converged");
@@ -434,23 +431,23 @@ int main() {
     // ── String parsers ────────────────────────────────────────
     {
         std::cout << "\n── parseConnectionDomain / parseConnectionLaplacianFormat ─────\n";
-        check(nxr::operators::laplacian::connection::parseConnectionDomain("vertex") == ConnectionDomain::Vertex,
+        check(nxr::geometry::laplacian::connection::parseConnectionDomain("vertex") == ConnectionDomain::Vertex,
               "'vertex'");
-        check(nxr::operators::laplacian::connection::parseConnectionDomain("face") == ConnectionDomain::Face,
+        check(nxr::geometry::laplacian::connection::parseConnectionDomain("face") == ConnectionDomain::Face,
               "'face'");
-        check(nxr::operators::laplacian::connection::parseConnectionDomain("edge") == ConnectionDomain::EdgeCrouzeixRaviart,
+        check(nxr::geometry::laplacian::connection::parseConnectionDomain("edge") == ConnectionDomain::EdgeCrouzeixRaviart,
               "'edge'");
 
         bool threw = false;
-        try { (void) nxr::operators::laplacian::connection::parseConnectionDomain("nope"); }
+        try { (void) nxr::geometry::laplacian::connection::parseConnectionDomain("nope"); }
         catch (const nxr::core::Error&) { threw = true; }
         check(threw, "unknown domain throws Error");
 
-        check(nxr::operators::laplacian::connection::parseConnectionLaplacianFormat("real2N")  == ConnectionLaplacianFormat::Real2N,  "'real2N'");
-        check(nxr::operators::laplacian::connection::parseConnectionLaplacianFormat("complex") == ConnectionLaplacianFormat::Complex, "'complex'");
+        check(nxr::geometry::laplacian::connection::parseConnectionLaplacianFormat("real2N")  == ConnectionLaplacianFormat::Real2N,  "'real2N'");
+        check(nxr::geometry::laplacian::connection::parseConnectionLaplacianFormat("complex") == ConnectionLaplacianFormat::Complex, "'complex'");
 
         threw = false;
-        try { (void) nxr::operators::laplacian::connection::parseConnectionLaplacianFormat("???"); }
+        try { (void) nxr::geometry::laplacian::connection::parseConnectionLaplacianFormat("???"); }
         catch (const nxr::core::Error&) { threw = true; }
         check(threw, "unknown format throws Error");
 
@@ -459,7 +456,7 @@ int main() {
         try {
             ConnectionLaplacianOptions bad;
             bad.nSym = 0;
-            (void) nxr::operators::laplacian::connection::assembleConnectionLaplacian(m, bad);
+            (void) nxr::geometry::laplacian::connection::assembleConnectionLaplacian(m, bad);
         } catch (const nxr::core::Error&) { threw = true; }
         check(threw, "nSym <= 0 throws Error");
     }

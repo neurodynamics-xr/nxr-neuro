@@ -221,8 +221,8 @@ int main() {
   const SurfaceInput cortex = read_surface(sub, "cortex"), skull = read_surface(sub, "innerskull"), scalp = read_surface(sub, "scalp");
   auto mat = [](const SurfaceInput& s) { MatrixXd P(s.n_vertices(), 3); for (int i = 0; i < s.n_vertices(); ++i) for (int k = 0; k < 3; ++k) P(i, k) = s.vertices[static_cast<std::size_t>(3 * i + k)]; return P; };
   const MatrixXd src = mat(cortex);
-  auto coils_for = [&](const std::vector<int>& chans, bool project, const nxr::meeg::Sphere& eeg_sphere) {
-    nxr::meeg::Coils k;
+  auto coils_for = [&](const std::vector<int>& chans, bool project, const nxr::instrument::Sphere& eeg_sphere) {
+    nxr::instrument::Coils k;
     std::vector<Vector3d> p, o;
     std::vector<double> w;
     for (std::size_t q = 0; q < chans.size(); ++q)
@@ -241,14 +241,14 @@ int main() {
     return k;
   };
   const std::vector<int> megc = {0, 1, 2, 3, 4}, eegc = {5, 6, 7, 8, 9};
-  const nxr::meeg::Sphere es = nxr::meeg::fitSphere(mat(scalp));
-  const nxr::meeg::Coils mk = coils_for(megc, false, es), ek = coils_for(eegc, true, es);
-  const auto os = nxr::meeg::sensorSpheres(mat(skull), mk.position, mk.weight, mk.channel, mk.channels);
+  const nxr::instrument::Sphere es = nxr::instrument::fitSphere(mat(scalp));
+  const nxr::instrument::Coils mk = coils_for(megc, false, es), ek = coils_for(eegc, true, es);
+  const auto os = nxr::instrument::sensorSpheres(mat(skull), mk.position, mk.weight, mk.channel, mk.channels);
   std::vector<Vector3d> centres;
   for (const auto& s : os) centres.push_back(s.centre);
   MatrixXd expect = MatrixXd::Zero(M, 3 * src.rows());
-  expect.topRows(5) = nxr::meeg::sarvasGain(src, mk, centres);
-  expect.bottomRows(5) = nxr::meeg::eegSphereGain(src, ek, es.centre);
+  expect.topRows(5) = nxr::instrument::sarvasGain(src, mk, centres);
+  expect.bottomRows(5) = nxr::instrument::eegSphereGain(src, ek, es.centre);
 
   HeadModelOptions ho;
   ho.name = "hm"; ho.meg_surface = "innerskull"; ho.eeg_surface = "scalp";   // (the surfaces are named by the caller: the definition has no default of its own)
@@ -279,18 +279,18 @@ int main() {
     HeadModelOptions hs = ho;
     hs.name = "hm_sigma"; hs.eeg_conductivities = std::vector<double>{0.66, 0.0084, 0.66};
     const HeadModelResult s = headmodel_compute(ds, sub, hs);
-    nxr::meeg::EegSphereOptions two = nxr::meeg::EegSphereOptions();
+    nxr::instrument::EegSphereOptions two = nxr::instrument::EegSphereOptions();
     two.conductivity = 2.0 * two.conductivity;
-    const MatrixXd e2 = nxr::meeg::eegSphereGain(src, ek, es.centre, two);
+    const MatrixXd e2 = nxr::instrument::eegSphereGain(src, ek, es.centre, two);
     CHECK(rel(s.gain.bottomRows(5), e2) < 1e-6);                                                // the gain of the doubled conductivities
     CHECK(std::abs((s.gain.bottomRows(5) - a.gain.bottomRows(5)).norm() / a.gain.bottomRows(5).norm() - 0.5) < 0.05);   // about half the default's: scaled by 1/2 (the fitted shell parameters differ from the recorded ones in the third digit)
     CHECK(rel(s.gain.topRows(5), a.gain.topRows(5)) < 1e-12);                                   // MEG: another model, untouched
     HeadModelOptions hr = ho;
     hr.name = "hm_radii"; hr.eeg_radii = std::vector<double>{0.80, 0.90, 1.0};
     const HeadModelResult r = headmodel_compute(ds, sub, hr);
-    nxr::meeg::EegSphereOptions thin = nxr::meeg::EegSphereOptions();
+    nxr::instrument::EegSphereOptions thin = nxr::instrument::EegSphereOptions();
     thin.radius = (Eigen::VectorXd(3) << 0.80, 0.90, 1.0).finished();
-    CHECK(rel(r.gain.bottomRows(5), nxr::meeg::eegSphereGain(src, ek, es.centre, thin)) < 1e-6);   // the gain of those radii
+    CHECK(rel(r.gain.bottomRows(5), nxr::instrument::eegSphereGain(src, ek, es.centre, thin)) < 1e-6);   // the gain of those radii
     CHECK((r.gain.bottomRows(5) - a.gain.bottomRows(5)).norm() > 1e-3 * a.gain.bottomRows(5).norm());   // and not the default's
   }
   ho.eeg = false;                                                         // another model under the same name: refused, then replaced
@@ -300,8 +300,8 @@ int main() {
   const HeadModelResult b = headmodel_compute(ds, sub, ho);
   CHECK(!b.hit && b.info["replaced"].get<bool>());
   {
-    const nxr::meeg::Sphere s = nxr::meeg::fitSphere(mat(skull));
-    CHECK(rel(b.gain.topRows(5), nxr::meeg::sarvasGain(src, mk, s.centre)) < 1e-6);
+    const nxr::instrument::Sphere s = nxr::instrument::fitSphere(mat(skull));
+    CHECK(rel(b.gain.topRows(5), nxr::instrument::sarvasGain(src, mk, s.centre)) < 1e-6);
     CHECK(b.gain.bottomRows(5).cwiseAbs().maxCoeff() == 0);                // no EEG asked for: zero rows
   }
   // refusals

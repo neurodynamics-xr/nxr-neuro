@@ -18,6 +18,7 @@
 #include "nxr/io/task/commands.h"
 #include "nxr/io/task/task.h"
 #include "nxr/io/writer.h"
+#include "nxr/io/value_types.h"
 
 namespace fs = std::filesystem;
 
@@ -70,15 +71,11 @@ Values as_f64(const Values& v) {
   return out;
 }
 
-// each value's own shape for a value type (the writer's: io/src/subject_writer.cpp)
+// each value's own shape for a value type (the one list: value_element_shape, nxr/io/writer.h)
 std::vector<std::int64_t> element_shape(const std::string& value_type) {
-  if (value_type == "scalar" || value_type == "integer") return {};
-  if (value_type == "complex" || value_type == "vector2") return {2};
-  if (value_type == "vector3") return {3};
-  if (value_type == "quaternion") return {4};
-  if (value_type == "matrix3") return {3, 3};
-  if (value_type == "hermitian3") return {3, 3, 2};
-  throw Refused("--value-type " + value_type + " is not a value type (scalar, integer, complex, vector2, vector3, matrix3, quaternion, hermitian3)");
+  try { return value_element_shape(value_type); } catch (const Error&) {
+    throw Refused("--value-type " + value_type + " is not a value type (scalar, integer, complex, vector2, vector3, matrix3, quaternion, hermitian3)");
+  }
 }
 
 // the subject opened for writing, one unit committed when `body` returns
@@ -120,6 +117,9 @@ Json maker_producer(const std::optional<std::string>& text) {
   Json j = json_of(*text, "--producer");
   for (const char* k : {"command", "program", "inputs", "output", "cache"})
     if (j.contains(k)) throw Refused(std::string("--producer: the key '") + k + "' is the command's own record; name the maker's facts under other keys");
+  // THE ELEMENT ORDER: a stored array is in its manifold's STORED order, always (absent: stored); an array in any other order (a grid's) is brought back first
+  if (j.is_object() && j.contains("element_order") && j["element_order"] != "stored")
+    throw Refused("--producer: element_order " + j["element_order"].dump() + ": an array is stored only in its manifold's stored order; bring it back (Manifold.from_grid) before writing");
   return j;
 }
 
@@ -237,6 +237,14 @@ void need_options(const std::vector<std::pair<const char*, const std::string&>>&
 }
 }  // namespace
 
+// an id the maker gave (the session's made objects keep theirs when stored): refused when the subject already holds a node with that id
+namespace {
+std::optional<std::string> given_id(const Subject& ts, Cls cls, const std::optional<std::string>& id) {
+  if (id && (id->empty() || ts.by_id_or_name(cls, *id))) throw Refused("id '" + *id + "' is " + (id->empty() ? "empty" : "in use in the subject: a stored node keeps its id"));
+  return id;
+}
+}  // namespace
+
 CommandResult add_field(const AddFieldRequest& rq, const Progress& progress) {
   if (rq.piece.active()) return pieces::field(rq, progress);
   need_options({{"--subject", rq.subject}, {"--name", rq.name}, {"--manifold", rq.manifold}}, rq.values, "add field");
@@ -301,6 +309,7 @@ CommandResult add_field(const AddFieldRequest& rq, const Progress& progress) {
     f.data.shape = shape;
     const std::string path = u.path_of(f);
     const std::string moved = clear_name(ts, u, Cls::field, rq.name, path, rq.replace);
+    f.id = given_id(ts, Cls::field, rq.id);
     const std::string id = u.field(f);
     Json out = stored("field", rq.name, id, path, moved);
     out["manifold"] = m.name;
@@ -394,6 +403,7 @@ CommandResult add_selection(const AddSelectionRequest& rq, const Progress& progr
     }
     const std::string path = u.path_of(s);
     const std::string moved = clear_name(ts, u, Cls::selection, rq.name, path, rq.replace);
+    s.id = given_id(ts, Cls::selection, rq.id);
     const std::string id = u.selection(s);
     Json out = stored("selection", rq.name, id, path, moved);
     out["manifold"] = m.name;
@@ -754,6 +764,7 @@ CommandResult add_operator(const AddOperatorRequest& rq, const Progress& progres
     }
     const std::string path = u.path_of(o);
     const std::string moved = clear_name(ts, u, Cls::operator_, rq.name, path, rq.replace);
+    o.id = given_id(ts, Cls::operator_, rq.id);
     const std::string id = u.operator_(o);
     Json out = stored("operator", rq.name, id, analytic ? std::string() : path, moved);
     out["layout"] = analytic ? "analytic" : sparse ? "csr" : "dense";
@@ -776,6 +787,7 @@ CommandResult add_points(const AddPointsRequest& rq, const Progress& progress) {
     p.cs_key = rq.coordinate_system.value_or(xyz ? "scs" : rq.name);
     p.description = rq.description;
     p.positions = as_f64(v);                            // io stores a manifold's coordinates in float64
+    p.id = given_id(ts, Cls::manifold, rq.id);
     const std::string path = u.path_of(p);
     const std::string moved = clear_name(ts, u, Cls::manifold, rq.name, path, rq.replace);
     const std::string id = u.points(p);
@@ -824,6 +836,8 @@ CommandResult add_line(const AddLineRequest& rq, const Progress& progress) {
   return in_unit(rq.dataset, rq.subject, author_of(rq), producer_of("add line", rq.created_by, inputs, std::nullopt), progress, [&](const Subject& ts, Unit& u) {
     LineOut l;
     l.name = rq.name;
+    l.id = given_id(ts, Cls::manifold, rq.id);
+    if (rq.id && rq.coordinates) throw Refused("a made line kept under its id is evenly spaced (--n and --spacing)");
     l.n = rq.n.value_or(0);
     l.spacing = rq.spacing.value_or(1);
     l.origin = rq.origin.value_or(0);
@@ -862,9 +876,11 @@ CommandResult add_product(const AddProductRequest& rq, const Progress& progress)
       names.push_back(m.name);
     }
     p.name = rq.name;
+    p.id = given_id(ts, Cls::manifold, rq.id);
     const std::string id = u.product(p);
     const auto made = ts.by_id(Cls::manifold, id);
     if (made && made->name != rq.name) throw Error(code::already_exists, "the factors already make the product '" + made->name + "'");
+    if (rq.id && id != *rq.id) throw Error(code::already_exists, "the factors already make a stored product (" + id + ")");
     Json out = stored("manifold", rq.name, id, std::string(), std::string());
     out["type"] = "product";
     out["factors"] = names;

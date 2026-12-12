@@ -133,6 +133,7 @@ struct FieldOut {
   struct Contribution { std::string subject_id; std::optional<std::string> source_field_id; double weight = 1; };
   std::vector<Contribution> contributions;
   Values data;                                     // [n_vertices] or [n_vertices x components]; empty: a field with no array (what measurements are of)
+  std::optional<std::string> id;                   // the row's id when the maker already gave it one (an object made before it is stored keeps its id); default: a new UUIDv7
 };
 // a Statistic: what it is (measure, method), of what, from which partition, along which axes
 struct StatisticOut {
@@ -159,6 +160,7 @@ struct OperatorOut {
   std::optional<std::string> from_selection_id, to_selection_id, derived_from_id, of_statistic_id, description, acquisition;   // of_statistic_id: the statistic it is derived from
   Json params;                                     // the operator's parameters (null: none)
   Json producer;
+  std::optional<std::string> id;                   // the row's id when the maker already gave it one (default: a new UUIDv7)
   std::optional<Json> cache_key;                   // the operator's OWN provenance key (the fused operator of a chain, a kernel's inputs): stored in its producer record, found by `Subject::stored_operator(key)`
                                                    // instead of being rebuilt or held in a process-wide cache (overrides the unit's key for this operator)
   std::optional<std::string> from_cell, to_cell;   // the cell keys of its two ends (D92): a differential operator maps within ONE manifold and changes the cell (d0: '0' -> '1')
@@ -276,6 +278,7 @@ struct SelectionOut {
   Json producer;
   Values weights;                                  // one weight a member, float32 or float64 (empty: none): stored beside the selection and named in its parameters (`weights`)
   std::vector<KernelOut> kernels;                  // kernels: one member a kernel (type `kernels`): stored as a set whose members are kernel selections
+  std::optional<std::string> id;                   // the row's id when the maker already gave it one (partition, set, indices, spans, kernels, tiling, cells; default: a new UUIDv7)
 };
 // a closed-form line (a frequency axis, a bin axis): n points of `spacing` from `origin`, in `unit`; found by name and reused when it fits
 struct LineOut {
@@ -289,6 +292,7 @@ struct LineOut {
   std::vector<double> coordinates;
   std::vector<std::int32_t> kinds;
   bool periodic = false;                           // a CYCLE (a phase over [0, 2 pi)): the last point joins the first (topology circle, n edges)
+  std::optional<std::string> id;                   // the row's id when the maker already gave it one (a made line stored by the session); a line of that name is then never reused
 };
 
 // a surface: vertices [n x 3] (in its coordinate system) and triangles [m x 3] from a node's arrays; found by name and reused when its arrays are the same
@@ -312,6 +316,7 @@ struct PointsOut {
   std::optional<std::string> derived_from_id, description;
   Values positions;                                // [n], float64
   Json producer;
+  std::optional<std::string> id;                   // the row's id when the maker already gave it one (made points stored by the session); never reuses stored points
 };
 // a CELL COMPLEX on a set of vertices: a surface manifold whose vertices, edges (1-cells, [nE x 2] tail, tip) and faces (2-cells, [nF x 3]) are STORED (two edges may join one
 // pair of vertices, so the incidence is read from the operators d0 and d1 beside it, never from vertex pairs); the cells' fields and operators lie on it
@@ -344,6 +349,7 @@ struct ProductOut {
   std::vector<std::string> factors;
   std::optional<std::string> acquisition_id;
   std::optional<std::string> name;                 // default: the factors' names joined by " × "
+  std::optional<std::string> id;                   // the row's id when the maker already gave it one (a made product stored by the session)
 };
 // a DICTIONARY of its own (scope dataset or subject): codes with their names and what goes with them; one that exists is refused
 struct DictionaryOut {
@@ -573,7 +579,7 @@ class Unit {
   std::string path_of(const ComplexOut&) const;
   std::string path_of(const GraphOut&) const;
   // a node of class `cls` already at `path`: refused (code already_exists, naming `what`) unless `replace`, then moved aside (its arrays to a dated
-  // `_replaced-*` folder, never deleted) and its row removed; returns where its arrays went (empty: nothing was there, or it had none)
+  // `_replaced-*` folder; a superseded copy is dropped at commit, replaced.h) and its row removed; returns where its arrays went (empty: nothing was there, or it had none)
   std::string replace(Cls cls, const std::string& path, bool replace, const std::string& what);
   void commit();
   void rollback() noexcept;

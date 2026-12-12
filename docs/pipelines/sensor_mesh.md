@@ -43,8 +43,8 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`meeg.good_channels_of_type`](../nodes.md) | type=type, quality=quality | sensor_type=$sensor_type | pick |
-| before | [`meeg.channel_positions`](../nodes.md) | channels=channels, pick=pick | position_rule=$position_rule, coil_points=$coil_points | positions, channel_index |
+| before | [`instrument.good_channels_of_type`](../nodes.md) | type=type, quality=quality | sensor_type=$sensor_type | pick |
+| before | [`instrument.channel_positions`](../nodes.md) | channels=channels, pick=pick | position_rule=$position_rule, coil_points=$coil_points | positions, channel_index |
 | before | [`geometry.point_set_mesh`](../nodes.md) | points=positions | cut=$cut, pole=$pole, orientation=$orientation, repair_passes=$repair_passes | faces |
 | before | [`geometry.surface_from_parts`](../nodes.md) | vertices=positions, faces=faces |  | surface |
 
@@ -66,8 +66,8 @@ THE SENSOR MESH: the good channels of one sensor type (MEG or EEG) as a surface,
 A manifold DERIVED from the channels: vertex i is the channel `<name>_map`[i] of the channels manifold, so a field on those channels is a field on the surface's vertices with
 no mapping, and the channels get what any surface has (the intrinsic complex and its operators, the Hodge-Dirac modes: `run eigenmodes --surface <name>`).
 
-THE GRAPH:  type, quality (the channels' labellings: a channel's type, e.g. MEG GRAD, and its quality, good or bad) --[meeg.good_channels_of_type]--> pick [m];
-            channels, pick --[meeg.channel_positions]--> positions [m x 3], channel_index [m];  positions --[geometry.point_set_mesh]--> faces [F x 3];
+THE GRAPH:  type, quality (the channels' labellings: a channel's type, e.g. MEG GRAD, and its quality, good or bad) --[instrument.good_channels_of_type]--> pick [m];
+            channels, pick --[instrument.channel_positions]--> positions [m x 3], channel_index [m];  positions --[geometry.point_set_mesh]--> faces [F x 3];
             positions, faces --[geometry.surface_from_parts]--> surface.
 Stored: the surface `<name>` (type surface, derived from the channels manifold; its producer records the sensor type, the labellings read, the position rule and the mesher's
 options and report), the map `<name>_map` (an integer field on the surface: each vertex's channel) and the pick `<name>_channels` (an indices selection of the channels: the

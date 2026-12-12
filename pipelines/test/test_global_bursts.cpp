@@ -29,7 +29,7 @@
 
 using namespace nxr::io;
 using namespace nxr::pipelines;
-namespace g = nxr::pipelines::graph;
+namespace g = nxr::pipelines::expression;
 namespace fs = std::filesystem;
 namespace tk = nxr::io::task;
 
@@ -136,7 +136,7 @@ int main() {
       w.field(std::move(rec));
     });
   }
-  // (the joint cells are no longer made by a verb: the definitions make their product themselves, `select.product` with the joint layout)
+  // (the joint cells are no longer made by a verb: the definitions make their product themselves, `grid.product` with the joint layout)
 
   nxrtest::make_time_grids(ds, sub, "band", Json{{"band", "8-16 Hz"}, {"recording", "rest"}});                              // the band's own time grid, found by its rule's name
   nxrtest::run_definition(ds, sub, "select_product", Json{{"recording", "rest"}, {"surface", "cortex"}, {"time_grid", "rest time grid band 8-16 Hz"}, {"couple", Json::array({Json{{"factor", 0}, {"scale", "parts 16"}}})}});   // the cells: level 4 (16 tiles a piece) x the band's tiles

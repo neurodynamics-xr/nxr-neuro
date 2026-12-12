@@ -16,20 +16,20 @@
 #include <Eigen/Dense>
 #include <Eigen/Sparse>
 
-#include "nxr/signal/graphfilterbank.h"
-#include "nxr/signal/graphtransforms.h"
-#include "nxr/signal/graphwavelet.h"
-#include "nxr/signal/jointfilterbank.h"
-#include "nxr/signal/jointwavelet.h"
-#include "nxr/signal/timefilterbank.h"
-#include "nxr/signal/wavelet.h"
+#include "nxr/spectral/surface/graphfilterbank.h"
+#include "nxr/spectral/surface/graphtransforms.h"
+#include "nxr/spectral/surface/graphwavelet.h"
+#include "nxr/spectral/joint/jointfilterbank.h"
+#include "nxr/spectral/joint/jointwavelet.h"
+#include "nxr/spectral/line/timefilterbank.h"
+#include "nxr/spectral/line/wavelet.h"
 
 namespace nxr::bindings {
 
-namespace tfb = nxr::signal::timefilterbank;
-namespace gfb = nxr::signal::graphfilterbank;
-namespace jfb = nxr::signal::jointfilterbank;
-namespace gt = nxr::signal::graphtransforms;
+namespace tfb = nxr::spectral::timefilterbank;
+namespace gfb = nxr::spectral::graphfilterbank;
+namespace jfb = nxr::spectral::jointfilterbank;
+namespace gt = nxr::spectral::graphtransforms;
 
 using Blocks = std::vector<Eigen::MatrixXcd>;
 
@@ -191,14 +191,14 @@ inline tfb::Family band_shape(const std::string& s) {
 inline Blocks bandAnalytic(const Eigen::MatrixXd& x, double fs, const std::vector<std::pair<double, double>>& bands, const std::string& shape, double half_width) {
   const Eigen::MatrixXd xt = x.transpose();
   Blocks out;
-  for (const Eigen::MatrixXcd& b : nxr::signal::bandAnalytic(xt, fs, bands, band_shape(shape), half_width)) out.push_back(b.transpose());
+  for (const Eigen::MatrixXcd& b : nxr::spectral::bandAnalytic(xt, fs, bands, band_shape(shape), half_width)) out.push_back(b.transpose());
   return out;
 }
 inline std::vector<Eigen::MatrixXd> bandEnvelope(const Eigen::MatrixXd& x, double fs, const std::vector<std::pair<double, double>>& bands, const std::string& shape,
                                                   double half_width) {
   const Eigen::MatrixXd xt = x.transpose();
   std::vector<Eigen::MatrixXd> out;
-  for (const Eigen::MatrixXd& b : nxr::signal::bandEnvelope(xt, fs, bands, band_shape(shape), half_width)) out.push_back(b.transpose());
+  for (const Eigen::MatrixXd& b : nxr::spectral::bandEnvelope(xt, fs, bands, band_shape(shape), half_width)) out.push_back(b.transpose());
   return out;
 }
 
@@ -225,9 +225,9 @@ inline Blocks wt(const Series& x, double fs, const TimeBankSettings& s) {
   tfb::Coefficients w;
   if (bank.sides == tfb::Sides::Analytic) {
     if (x.is_complex) throw std::invalid_argument("an analytic bank takes a real signal; use sides=\"two_sided\" for a complex one");
-    w = nxr::signal::wt(bank, Eigen::MatrixXd(x.real.transpose()));
+    w = nxr::spectral::wt(bank, Eigen::MatrixXd(x.real.transpose()));
   } else {
-    w = nxr::signal::wt(bank, Eigen::MatrixXcd(x.as_complex().transpose()));
+    w = nxr::spectral::wt(bank, Eigen::MatrixXcd(x.as_complex().transpose()));
   }
   Blocks out;
   for (const Eigen::MatrixXcd& b : w) out.push_back(b.transpose());
@@ -245,8 +245,8 @@ inline Series iwt(const Blocks& W, double fs, std::size_t n, const TimeBankSetti
   }
   if (static_cast<int>(w.size()) != bank.size()) throw std::invalid_argument("the coefficients hold one block per member of the bank");
   Series r;
-  if (bank.sides == tfb::Sides::Analytic) r.real = nxr::signal::iwt(bank, w, n, mode).transpose();
-  else { r.is_complex = true; r.complex = nxr::signal::iwtComplex(bank, w, n, mode).transpose(); }
+  if (bank.sides == tfb::Sides::Analytic) r.real = nxr::spectral::iwt(bank, w, n, mode).transpose();
+  else { r.is_complex = true; r.complex = nxr::spectral::iwtComplex(bank, w, n, mode).transpose(); }
   return r;
 }
 
@@ -293,11 +293,11 @@ inline std::optional<double> operator_bound(const gt::ChebyshevOperator& op) { r
 inline std::vector<Eigen::MatrixXd> gwt(const Eigen::MatrixXd& F, const GraphBankSettings& s, const TransformSettings& t) {
   if (t.eigen()) {
     const gt::EigenTransform e = eigen_transform(t, F.rows());
-    return nxr::signal::gwt(graph_bank(s, e.lambda), e, F);
+    return nxr::spectral::gwt(graph_bank(s, e.lambda), e, F);
   }
   if (t.series()) {
     const gt::ChebyshevOperator op = chebyshev_operator(t, F.rows());
-    return nxr::signal::gwt(graph_bank(s, std::nullopt, operator_bound(op)), op, F);
+    return nxr::spectral::gwt(graph_bank(s, std::nullopt, operator_bound(op)), op, F);
   }
   no_route();
 }
@@ -306,11 +306,11 @@ inline Eigen::MatrixXd igwt(const std::vector<Eigen::MatrixXd>& W, const GraphBa
   const gfb::Synthesis mode = parse_synthesis(synthesis);
   if (t.eigen()) {
     const gt::EigenTransform e = eigen_transform(t, W[0].rows());
-    return nxr::signal::igwt(graph_bank(s, e.lambda), e, W, mode);
+    return nxr::spectral::igwt(graph_bank(s, e.lambda), e, W, mode);
   }
   if (t.series()) {
     const gt::ChebyshevOperator op = chebyshev_operator(t, W[0].rows());
-    return nxr::signal::igwt(graph_bank(s, std::nullopt, operator_bound(op)), op, W, mode);
+    return nxr::spectral::igwt(graph_bank(s, std::nullopt, operator_bound(op)), op, W, mode);
   }
   no_route();
 }
@@ -333,10 +333,10 @@ inline JointResult jwt(const Series& F, double fs, const GraphBankSettings& g, c
   const std::size_t n = static_cast<std::size_t>(F.cols());
   const auto run = [&](const jfb::JointFilterbank& bank, const auto& domain) {
     const bool two = bank.time.sides == tfb::Sides::TwoSided;
-    return (F.is_complex || two) ? nxr::signal::jwt(bank, domain, F.as_complex()) : nxr::signal::jwt(bank, domain, F.real);
+    return (F.is_complex || two) ? nxr::spectral::jwt(bank, domain, F.as_complex()) : nxr::spectral::jwt(bank, domain, F.real);
   };
   JointResult r;
-  const auto take = [&](const jfb::JointFilterbank& bank, nxr::signal::JointCoefficients&& w) {
+  const auto take = [&](const jfb::JointFilterbank& bank, nxr::spectral::JointCoefficients&& w) {
     r.W = std::move(w);
     for (const jfb::Index& i : bank.index) r.index.push_back({i.g, i.t, i.k});
   };
@@ -368,8 +368,8 @@ inline Series ijwt(const Blocks& W, double fs, std::size_t n, const GraphBankSet
   const auto run = [&](const jfb::JointFilterbank& bank, const auto& domain) {
     if (static_cast<int>(W.size()) != bank.size()) throw std::invalid_argument("the coefficients hold one block per member of the joint bank");
     Series r;
-    if (bank.time.sides == tfb::Sides::Analytic) r.real = nxr::signal::ijwt(bank, domain, W, n, mode);
-    else { r.is_complex = true; r.complex = nxr::signal::ijwtComplex(bank, domain, W, n, mode); }
+    if (bank.time.sides == tfb::Sides::Analytic) r.real = nxr::spectral::ijwt(bank, domain, W, n, mode);
+    else { r.is_complex = true; r.complex = nxr::spectral::ijwtComplex(bank, domain, W, n, mode); }
     return r;
   };
   if (t.eigen()) {

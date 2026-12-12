@@ -1,5 +1,6 @@
 # Build outputs (glob catches scratch dirs like build2/, build-debug/, …)
 build*/
+build-wasm-dev
 build_wasm/
 build_node/
 *.node

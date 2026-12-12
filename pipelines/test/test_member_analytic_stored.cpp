@@ -1,4 +1,4 @@
-// The node `signal.member_analytic_stored` (pipelines/src/flow_steps.cpp): one filter-bank member's analytic signal at the frames of a frame grid, read from the recording's STORED chunk FFT
+// The node `spectral.member_analytic_stored` (pipelines/src/flow_steps.cpp): one filter-bank member's analytic signal at the frames of a frame grid, read from the recording's STORED chunk FFT
 // (no sample read, no transform computed), through the graph's dispatch point, on a synthetic recording whose chunk FFT is made here as the pipeline rfft stores it (each chunk with its overlap on each
 // side, reflected where the recording ends, one unscaled one-sided transform, the bins of [0, 60) Hz, float32):
 //   - at the frames away from the recording's ends (where rfft reflects and wt zero-pads) it equals the compute function wt(bank, member, record, instants) on the whole projected record;
@@ -14,22 +14,22 @@
 
 #include "check.h"
 #include "frames_wt_inputs.h"
-#include "nxr/graph/dispatch.h"
-#include "nxr/graph/node.h"
+#include "nxr/expression/dispatch.h"
+#include "nxr/expression/node.h"
 #include "nxr/pipelines/flow_steps.h"
-#include "nxr/signal/fourier.h"
-#include "nxr/signal/timefilterbank.h"
-#include "nxr/signal/wavelet.h"
+#include "nxr/spectral/line/fourier.h"
+#include "nxr/spectral/line/timefilterbank.h"
+#include "nxr/spectral/line/wavelet.h"
 
-namespace ng = nxr::graph;
-namespace tb = nxr::signal::timefilterbank;
+namespace ng = nxr::expression;
+namespace tb = nxr::spectral::timefilterbank;
 using ng::Json;
 
 namespace {
 // the recording's chunk FFT as the pipeline rfft stores it: [chunks x bins x channels x 2] float32, with its producer
 ng::Array stored_fft(const Eigen::MatrixXd& rec, double fs, std::int64_t chunk, std::int64_t overlap, double hi_hz) {
   const std::int64_t R = rec.rows(), N = rec.cols(), T = chunk + 2 * overlap;
-  const auto [first_bin, bins] = nxr::signal::rfftBinsIn(0.0, hi_hz, fs, T);
+  const auto [first_bin, bins] = nxr::spectral::rfftBinsIn(0.0, hi_hz, fs, T);
   std::vector<std::int64_t> firsts;
   for (std::int64_t f = 0; f < N; f += chunk) firsts.push_back(f);
   const std::int64_t C = static_cast<std::int64_t>(firsts.size());
@@ -40,8 +40,8 @@ ng::Array stored_fft(const Eigen::MatrixXd& rec, double fs, std::int64_t chunk, 
     const std::int64_t f = firsts[static_cast<std::size_t>(k)], own = std::min(chunk, N - f);
     const std::int64_t takeLeft = std::min(f, overlap), takeRight = std::min(N - f - own, T - overlap - own), width = takeLeft + own + takeRight;
     const Eigen::MatrixXd present = rec.middleCols(f - takeLeft, width);
-    const Eigen::MatrixXd x = nxr::signal::padReflect(present, overlap - takeLeft, T - overlap - own - takeRight);
-    const Eigen::MatrixXcd X = nxr::signal::rfft(x, 1);                                    // [channels x T/2 + 1]
+    const Eigen::MatrixXd x = nxr::spectral::padReflect(present, overlap - takeLeft, T - overlap - own - takeRight);
+    const Eigen::MatrixXcd X = nxr::spectral::rfft(x, 1);                                    // [channels x T/2 + 1]
     for (std::int64_t q = 0; q < bins; ++q)
       for (std::int64_t r = 0; r < R; ++r) {
         const std::size_t i = static_cast<std::size_t>(((k * bins + q) * R + r) * 2);
@@ -60,8 +60,8 @@ std::string refusal(const std::function<void()>& f) {
 }  // namespace
 
 int main() {
-  nxr::pipelines::graph::register_flow_nodes();
-  const ng::NodeSpec& node = ng::registry().at("signal.member_analytic_stored");
+  nxr::pipelines::expression::register_flow_nodes();
+  const ng::NodeSpec& node = ng::registry().at("spectral.member_analytic_stored");
   CHECK(node.traits.declared() && node.frame_place);
   const std::int64_t N = fwi::kN, R = fwi::kC, chunk = 1024;
   const std::int64_t count = static_cast<std::int64_t>(std::ceil(static_cast<double>(N) / fwi::kHop - 1e-9));
@@ -75,7 +75,7 @@ int main() {
 
   // the bank as the node designs it, and the member's reach to the node's tolerance: the stored FFT's overlap is made to hold it
   tb::Design d(tb::Family::Morlet, 2.0, tb::Sides::Analytic); d.centres = {10.0}; d.cycles = 6.0;
-  const tb::TimeFilterbank bank = tb::timeBank(d, nxr::signal::next_fast_len(static_cast<std::size_t>(std::ceil(fwi::kFs / 0.5)), true), fwi::kFs);
+  const tb::TimeFilterbank bank = tb::timeBank(d, nxr::spectral::next_fast_len(static_cast<std::size_t>(std::ceil(fwi::kFs / 0.5)), true), fwi::kFs);
   const std::int64_t reach = static_cast<std::int64_t>(tb::haloOf(bank, 0, 1e-6)), overlap = reach + 16;
   std::printf("  the member's reach %lld samples, the stored FFT's overlap %lld, transform %lld\n", static_cast<long long>(reach), static_cast<long long>(overlap), static_cast<long long>(chunk + 2 * overlap));
 
@@ -145,7 +145,7 @@ int main() {
   Eigen::MatrixXd picked(M, N);
   for (std::int64_t r = 0; r < M; ++r) picked.row(r) = projected.row(kept[static_cast<std::size_t>(r)]);
   Eigen::VectorXd at(count); for (std::int64_t j = 0; j < count; ++j) at(j) = static_cast<double>(j) * fwi::kHop;
-  const Eigen::MatrixXcd direct = nxr::signal::wt(bank, 0, picked, at);
+  const Eigen::MatrixXcd direct = nxr::spectral::wt(bank, 0, picked, at);
   double e0 = 0, e1 = 0, peak = 0;
   for (std::int64_t r = 0; r < M; ++r) for (std::int64_t j = 0; j < count; ++j) {
     const auto w = stored[static_cast<std::size_t>(r * count + j)];

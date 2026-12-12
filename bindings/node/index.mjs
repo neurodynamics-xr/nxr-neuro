@@ -119,14 +119,14 @@ function makeManifoldContext(rawCtx) {
   let _dec  = null
   let _mesh = null
   let _eig  = null
-  const dec  = () => (_dec  ??= addon['operators.assembleDECOperators'](rawCtx))
-  const mesh = () => (_mesh ??= addon['operators.assembleManifoldOperators'](rawCtx))
+  const dec  = () => (_dec  ??= addon['geometry.assembleDECOperators'](rawCtx))
+  const mesh = () => (_mesh ??= addon['geometry.assembleManifoldOperators'](rawCtx))
 
   // ── solve ─────────────────────────────────────────────────────
   const solve = {
     poisson(sourceVerts, sourceValues) {
       const m = mesh()
-      return addon['operators.poisson'](m.cotanLaplacian, m.mass, asI32(sourceVerts), asF64(sourceValues))
+      return addon['geometry.poisson'](m.cotanLaplacian, m.mass, asI32(sourceVerts), asF64(sourceValues))
     },
     /** Heat diffusion via spectral evolution. Requires `solve.eigen()`
      *  to have run at least once on this context — the shim keeps the
@@ -138,8 +138,8 @@ function makeManifoldContext(rawCtx) {
         throw err
       }
       const m = mesh()
-      const u0 = addon['synthesis.delta'](m.nV, asI32(sources), asF64(sourceValues))
-      return addon['synthesis.heatDiffusion'](m.mass, _eig, u0, asF64(timesteps), alpha)
+      const u0 = addon['geometry.delta'](m.nV, asI32(sources), asF64(sourceValues))
+      return addon['geometry.heatDiffusion'](m.mass, _eig, u0, asF64(timesteps), alpha)
     },
     /** Async — the addon runs the eigensolve in a libuv worker thread
      *  via Napi::AsyncWorker so the Node event loop stays free. The
@@ -152,7 +152,7 @@ function makeManifoldContext(rawCtx) {
       const m = mesh()
       const opts = { k, normalize: true, removeDC: true }
       if (Number.isFinite(sigma)) opts.sigma = sigma
-      const r = await addon['operators.eigen'](m.cotanLaplacian, m.mass, opts)
+      const r = await addon['geometry.eigen'](m.cotanLaplacian, m.mass, opts)
       _eig = r
       return {
         eigenvectors: r.eigenvectors,
@@ -164,7 +164,7 @@ function makeManifoldContext(rawCtx) {
     /** Provisional placement — Hodge–Helmholtz decomposition may be
      *  reclassified to `operator.hodgeDecomp` in a future round. */
     hodge(omega) {
-      return addon['signal.hodge'](rawCtx, asF64(omega))
+      return addon['spectral.hodge'](rawCtx, asF64(omega))
     },
   }
 
@@ -194,7 +194,7 @@ function makeManifoldContext(rawCtx) {
      *  bindings/wasm/js/index.d.ts ConnectionLaplacianOptions /
      *  ConnectionLaplacianResult for the option / return shapes. */
     connectionLaplacian: (options = {}) =>
-      addon['operators.assembleConnectionLaplacian'](rawCtx, options),
+      addon['geometry.assembleConnectionLaplacian'](rawCtx, options),
     /** Force a fresh assembly on next access (e.g. after geometry edit). */
     invalidateCache() { _dec = null; _mesh = null },
   }
@@ -208,7 +208,7 @@ function makeManifoldContext(rawCtx) {
     circle(v, r)  { return stubWarn('query.circle') },
     region(v, r)  { return stubWarn('query.region') },
     isoline(field, level) {
-      return addon['signal.isoline'](rawCtx, asF64(field), 1, level, level)
+      return addon['spectral.isoline'](rawCtx, asF64(field), 1, level, level)
     },
     center(sourceVerts, p = 2) {
       return addon['geometry.findCenter'](rawCtx, asI32(sourceVerts), p)
@@ -260,7 +260,7 @@ function makeManifoldContext(rawCtx) {
       return addon['geometry.extendScalar'](rawCtx, asI32(sourceVerts), asF64(sourceValues))
     },
     trivial(singVerts, singValues) {
-      return addon['operators.trivial'](rawCtx, asI32(singVerts), asF64(singValues))
+      return addon['geometry.trivial'](rawCtx, asI32(singVerts), asF64(singValues))
     },
     smoothFace(nSym = 4, alignToCurvature = false) {
       return addon['geometry.smoothFace'](rawCtx, nSym, alignToCurvature)
@@ -281,7 +281,7 @@ function makeManifoldContext(rawCtx) {
      *  opts: { operator, subtype?, tau?, mass?, k, sigma?, normalize?,
      *  multiplets?, dense? } → { eigenvectors, eigenvalues, k, nConverged,
      *  blockSize }. */
-    async eigs(opts) { return addon['operators.eigenOperator'](rawCtx, opts) },
+    async eigs(opts) { return addon['geometry.eigenOperator'](rawCtx, opts) },
 
     // Six-group nested namespace
     solve,
@@ -388,7 +388,7 @@ export async function initNxrCompute() {
 
 const api = {
   /** Flat surface: identical to the addon's raw exports, by toolbox name:
-   *  `nxr['operators.eigen'](K, M, { k })` etc. */
+   *  `nxr['geometry.eigen'](K, M, { k })` etc. */
   ...addon,
 
   /** Six-group nested namespace over the surface data (made once). */

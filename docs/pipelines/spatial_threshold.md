@@ -59,12 +59,12 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| chunks over `recording` | [`signal.analytic_frames`](../nodes.md) | x=recording, tiling=grid | band=$band, shape=$shape, frames_per_cycle=$frames_per_cycle, frames_per_tile=$frames_per_tile, origin=$origin | z_frames |
-| chunks over `recording` | [`meeg.apply_kernel`](../nodes.md) | x=z_frames, kernel=kernel, tiles=tiles, glued=glued | spatial_scales=$spatial_scales, transform=$transform, modes=$modes, order=$order, tolerance=$tolerance, spatial_shape=$spatial_shape | j |
-| chunks over `recording` | [`signal.field_form`](../nodes.md) | x=j | form=power | p |
-| chunks over `recording` | [`measurement.relative`](../nodes.md) | x=p, baseline=baseline |  | r |
-| chunks over `recording` | [`select.at_level`](../nodes.md) | x=r | scale=$reference_scale | r_ref |
-| chunks over `recording` | [`measurement.estimate`](../nodes.md) | x=r_ref, exclude=bad, outside=bursts | method=histogram, bins=$bins, range_frames=$range_frames, block_frames=$block_frames, bad_segments=$bad_segments | histogram |
+| chunks over `recording` | [`spectral.analytic_frames`](../nodes.md) | x=recording, tiling=grid | band=$band, shape=$shape, frames_per_cycle=$frames_per_cycle, frames_per_tile=$frames_per_tile, origin=$origin | z_frames |
+| chunks over `recording` | [`operators.apply_kernel`](../nodes.md) | x=z_frames, kernel=kernel, tiles=tiles, glued=glued | spatial_scales=$spatial_scales, transform=$transform, modes=$modes, order=$order, tolerance=$tolerance, spatial_shape=$spatial_shape | j |
+| chunks over `recording` | [`spectral.field_form`](../nodes.md) | x=j | form=power | p |
+| chunks over `recording` | [`selection.relative`](../nodes.md) | x=p, baseline=baseline |  | r |
+| chunks over `recording` | [`grid.at_level`](../nodes.md) | x=r | scale=$reference_scale | r_ref |
+| chunks over `recording` | [`statistics.estimate`](../nodes.md) | x=r_ref, exclude=bad, outside=bursts | method=histogram, bins=$bins, range_frames=$range_frames, block_frames=$block_frames, bad_segments=$bad_segments | histogram |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 

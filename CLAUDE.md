@@ -53,9 +53,9 @@ For compute functions, nodes and pipelines (not io, file formats or storage), in
 
 ## Before designing a node or a pipeline
 
-Write it as its graph first (nodes, typed ports, the inputs it is handed, the outputs it gives back), each piece in its part (loading · preparation ·
-graph · readback). The spec of the work says what it does; these five rules say how every node and pipeline is built. They make every graph typed,
-cheap and suited to a GPU, so the same graph runs on a CPU or a GPU, in nxr-neuro or in a client. Check the graph against each before writing code; if a piece fits none, stop and ask.
+Write it as its expression first (nodes, typed ports, the inputs it is handed, the outputs it gives back), each piece in its part (loading · preparation ·
+expression · readback). The spec of the work says what it does; these five rules say how every node and pipeline is built. They make every expression typed,
+cheap and suited to a GPU, so the same expression runs on a CPU or a GPU, in nxr-neuro or in a client. Check the expression against each before writing code; if a piece fits none, stop and ask.
 1. **The four classes, everywhere.** Every input, intermediate and output is a manifold, a field, an operator or a selection, with its full type
    (`docs/vocabulary.md`, *The four classes*). Nothing travels as an untyped array, a JSON attribute or a class of its own.
 2. **Spectral first.** Work in frequency and eigenmode coordinates for as much of the pipeline as possible: transform once (the chunk's Fourier
@@ -106,7 +106,7 @@ cheap and suited to a GPU, so the same graph runs on a CPU or a GPU, in nxr-neur
   the named tests and never reruns a green one; edit, build once, test once; the full build and suite only with `--suite`, at the end of a round.
 - io, orchestration and compute are separate. Only io writes SQL or touches the database; pipelines and the command line use io's task API.
 - Every pipeline is a YAML definition of registered nodes. Never write or extend a hand-wired C++ pipeline.
-- `compute` = a node or a graph on data handed to it; `run` = a pipeline on a subject (find, stream, store). The same verbs in the command line,
+- `compute` = a node or an expression on data handed to it; `run` = a pipeline on a subject (find, stream, store). The same verbs in the command line,
   Python and MATLAB. Bindings are faces: no maths, SQL or logic.
 - Reductions are measurements over partitions. Recordings are streamed one chunk at a time; the time range is always the caller's.
 - Native file formats in `io/formats/`; references only generate goldens; no GPL code.

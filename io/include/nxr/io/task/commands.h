@@ -206,6 +206,7 @@ struct AddSurfaceRequest {
   // the first `left_vertices` vertices the left, the rest the right, stored as the template importer stores them (`<name>_1`, `<name>_2`)
   std::optional<std::string> coordinate_system;
   std::optional<std::int64_t> left_vertices;
+  std::optional<std::string> id;           // the row's id when the maker already gave it one (no option: a face that makes an object before storing it, the session, passes it; it is kept); default: a new UUIDv7. An id the subject holds is refused
  
   std::optional<std::string> by;         // the author recorded as the node's created_by (`--by`); default: the program (`created_by`), which the producer record always names
   std::string created_by;
@@ -266,6 +267,7 @@ struct AddFieldRequest {
   std::optional<std::string> producer;     // JSON text: what the maker says of how it was made, added to the producer record
   bool replace = false;
   PieceOptions piece;                      // a write in pieces (`values` then is the region's, and absent at begin and commit)
+  std::optional<std::string> id;           // the row's id when the maker already gave it one (no option: a face that makes an object before storing it, the session, passes it; it is kept); default: a new UUIDv7. An id the subject holds is refused
  
   std::optional<std::string> by;         // the author recorded as the node's created_by (`--by`); default: the program (`created_by`), which the producer record always names
   std::string created_by;
@@ -281,6 +283,7 @@ struct AddSelectionRequest {
   std::optional<std::string> description;
   std::optional<std::string> of_field;     // the field (a recording) an indices selection belongs to, by name or id
   std::optional<ArrayInput> weights;       // one weight a member [members], float32 or float64
+  std::optional<std::string> id;           // the row's id when the maker already gave it one (no option: a face that makes an object before storing it, the session, passes it; it is kept); default: a new UUIDv7. An id the subject holds is refused
   std::optional<std::string> producer;     // JSON text, added to the producer record
   bool replace = false;
  
@@ -345,6 +348,7 @@ struct AddOperatorRequest {
   // `to_cell`: the CELLS of the to manifold its rows are, ranks joined by + in rank order ("0+1+2": vertices, then edges, then faces; an eigensolve's mixed forms,
   // as `eigenmodes` stores them); default "0" (its vertices)
   std::optional<std::string> to_cell;
+  std::optional<std::string> id;           // the row's id when the maker already gave it one (no option: a face that makes an object before storing it, the session, passes it; it is kept); default: a new UUIDv7. An id the subject holds is refused
   std::optional<std::string> producer;     // JSON text: what the maker says of how it was made, added to the producer record
   bool replace = false;
  
@@ -358,6 +362,7 @@ struct AddPointsRequest {
   std::string dataset, subject, name;
   ArrayInput positions;
   std::optional<std::string> coordinate_system, description;
+  std::optional<std::string> id;           // the row's id when the maker already gave it one (the session's made points); an id the subject holds is refused
   bool replace = false;
  
   std::optional<std::string> by;         // the author recorded as the node's created_by (`--by`); default: the program (`created_by`), which the producer record always names
@@ -374,6 +379,7 @@ struct AddLineRequest {
   std::optional<ArrayInput> coordinates;   // a line whose points are NOT evenly spaced: [n] float32 or float64, strictly increasing, in `unit`
   std::optional<ArrayInput> kinds;         // with `coordinates`: one integer code a point [n]
   bool replace = false;
+  std::optional<std::string> id;           // the row's id when the maker already gave it one (no option: a face that makes an object before storing it, the session, passes it; it is kept); default: a new UUIDv7. An id the subject holds is refused
  
   std::optional<std::string> by;         // the author recorded as the node's created_by (`--by`); default: the program (`created_by`), which the producer record always names
   std::string created_by;
@@ -384,6 +390,7 @@ CommandResult add_line(const AddLineRequest& request, const Progress& progress =
 struct AddProductRequest {
   std::string dataset, subject, name;
   std::vector<std::string> factors;        // the manifolds, by name or id, two or more (A,B on the command line)
+  std::optional<std::string> id;           // the row's id when the maker already gave it one (no option: a face that makes an object before storing it, the session, passes it; it is kept); default: a new UUIDv7. An id the subject holds is refused
  
   std::optional<std::string> by;         // the author recorded as the node's created_by (`--by`); default: the program (`created_by`), which the producer record always names
   std::string created_by;

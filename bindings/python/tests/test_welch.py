@@ -4,7 +4,7 @@ import scipy.signal as sps
 
 import nxr_neuro as nn
 
-sg = nn.compute.signal   # not `signal`: that is the fixture's name
+sg = nn.compute.spectral   # not `signal`: that is the fixture's name
 
 
 @pytest.mark.parametrize("scaling", ["density", "spectrum"])
@@ -105,6 +105,6 @@ def test_cross_spectrum_sum_versus_mean(signal):
 def test_ops_is_a_deprecated_alias_of_compute():
     with pytest.warns(DeprecationWarning, match="nxr_neuro.compute"):
         ops = nn.ops
-    assert ops.signal is nn.compute.signal
-    with pytest.raises(AttributeError, match="renamed: use nxr_neuro.compute.signal"):
+    assert ops.spectral is nn.compute.spectral
+    with pytest.raises(AttributeError, match="renamed: use nxr_neuro.compute.spectral"):
         nn.compute.welch

@@ -1,4 +1,4 @@
-// nxr-pipelines — THE PCA NODE: the principal components ACROSS the members of a table (members x features), as a pure node of nxr::graph::registry() (grouped name `statistic.pca`).
+// nxr-pipelines — THE PCA NODE: the principal components ACROSS the members of a table (members x features), as a pure node of nxr::expression::registry() (grouped name `statistic.pca`).
 // Spec docs/specs/2026-11-16-meg-fingerprinting.md, 4.4. The maths is `nxr::stats` (compute/include/nxr/pca.h: a thin SVD of the centred table, never the features x features
 // covariance); this node reads the stored statistic it is handed as a table (type-checked, refused with its reason), calls it and DESCRIBES the four statistics it made; the
 // definition (`pca.yaml`) says where they are stored.
@@ -21,13 +21,13 @@
 
 #include <Eigen/Dense>
 
-#include "nxr/graph/node.h"
-#include "nxr/stats/pca.h"
+#include "nxr/expression/node.h"
+#include "nxr/statistics/pca.h"
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
-namespace ng = nxr::graph;
-using nxr::graph::Json;
+namespace ng = nxr::expression;
+using nxr::expression::Json;
 
 namespace {
 
@@ -45,16 +45,16 @@ std::size_t members_axis(const Json& axes, const std::string& m, const std::stri
   char* end = nullptr;
   const long pos = std::strtol(m.c_str(), &end, 10);
   if (!m.empty() && end && *end == '\0') {
-    if (pos < 0 || static_cast<std::size_t>(pos) >= axes.size()) ng::refuse("stats.pca: members " + m + " is not an axis of '" + statistic + "': its axes are " + listing);
+    if (pos < 0 || static_cast<std::size_t>(pos) >= axes.size()) ng::refuse("statistics.pca: members " + m + " is not an axis of '" + statistic + "': its axes are " + listing);
     return static_cast<std::size_t>(pos);
   }
   std::size_t found = axes.size();
   for (std::size_t i = 0; i < axes.size(); ++i)
     if (axes[i].value("name", std::string()) == m) {
-      if (found != axes.size()) ng::refuse("stats.pca: members " + m + " names more than one axis of '" + statistic + "'; give its position: " + listing);
+      if (found != axes.size()) ng::refuse("statistics.pca: members " + m + " names more than one axis of '" + statistic + "'; give its position: " + listing);
       found = i;
     }
-  if (found == axes.size()) ng::refuse("stats.pca: '" + statistic + "' has no axis named " + m + ": its axes are " + listing);
+  if (found == axes.size()) ng::refuse("statistics.pca: '" + statistic + "' has no axis named " + m + ": its axes are " + listing);
   return found;
 }
 
@@ -73,7 +73,7 @@ Json axis_copy(const Json& ax, const std::string& name, std::int64_t size) {   /
 
 ng::NodeSpec statistic_pca() {
   ng::NodeSpec n;
-  n.name = "stats.pca";
+  n.name = "statistics.pca";
   n.kind = ng::Kind::array;
   n.inputs = {{"x", "a stored statistic of real values with two axes: the members (the observations) and the features", false}};
   n.outputs = {{"components", "the principal components: [component x feature], unit rows", false},
@@ -88,17 +88,17 @@ ng::NodeSpec statistic_pca() {
   n.description = "the principal components across the members of a table of measurements, by the thin SVD of the centred table";
   n.plan = [](const ng::Types& in, const Json& p) {
     const auto x = in.find("x");
-    if (x == in.end() || x->second.cls != ng::PortClass::constant) ng::refuse("stats.pca: x is a stored statistic");
-    if (!p.contains("members") || !p["members"].is_string() || p["members"].get<std::string>().empty()) ng::refuse("stats.pca: name the axis whose entries are the members (members: an axis name or position)");
+    if (x == in.end() || x->second.cls != ng::PortClass::constant) ng::refuse("statistics.pca: x is a stored statistic");
+    if (!p.contains("members") || !p["members"].is_string() || p["members"].get<std::string>().empty()) ng::refuse("statistics.pca: name the axis whose entries are the members (members: an axis name or position)");
     const std::string s = p.value("scale", std::string("none"));
-    if (s != "none" && s != "unit-variance") ng::refuse("stats.pca: scale is none or unit-variance (got '" + s + "')");
+    if (s != "none" && s != "unit-variance") ng::refuse("statistics.pca: scale is none or unit-variance (got '" + s + "')");
     ng::Planned out;
     for (const char* o : {"components", "scores", "variance", "centring"}) out.out[o] = statistic_out();
     return out;
   };
   n.prepare = [](const ng::Types&, const ng::Arrays& c, const Json& p, ng::Shared&) {
     const auto it = c.find("x");
-    if (it == c.end() || it->second.meta.value("placeholder", false)) ng::refuse("stats.pca: the statistic's values were not handed over");
+    if (it == c.end() || it->second.meta.value("placeholder", false)) ng::refuse("statistics.pca: the statistic's values were not handed over");
     ng::Arrays a{{"x", it->second}};
     a["x"].meta["members"] = p["members"];
     a["x"].meta["scale"] = p.value("scale", std::string("none"));
@@ -108,21 +108,21 @@ ng::NodeSpec statistic_pca() {
     const ng::Array& X = std::any_cast<const ng::Arrays&>(prepared).at("x");
     const std::string name = X.meta.value("name", std::string());
     if (X.meta.value("value_type", std::string("scalar")) != "scalar")
-      ng::refuse("stats.pca: '" + name + "' holds " + X.meta.value("value_type", std::string()) + " values; only real (scalar) values are decomposed: decompose its real and imaginary parts, or a derived real quantity, as separate tables");
+      ng::refuse("statistics.pca: '" + name + "' holds " + X.meta.value("value_type", std::string()) + " values; only real (scalar) values are decomposed: decompose its real and imaginary parts, or a derived real quantity, as separate tables");
     const Json axes = X.meta.value("axes", Json::array());
     const Json shape = X.meta.value("shape", Json::array());
-    if (!axes.is_array() || axes.size() != shape.size()) ng::refuse("stats.pca: '" + name + "' has " + std::to_string(shape.size()) + " array dimensions but " + std::to_string(axes.is_array() ? axes.size() : 0) + " axes");
-    if (axes.size() != 2) ng::refuse("stats.pca: '" + name + "' has " + std::to_string(axes.size()) + " axes: a table is the members and ONE feature axis (reduce the others first)");
+    if (!axes.is_array() || axes.size() != shape.size()) ng::refuse("statistics.pca: '" + name + "' has " + std::to_string(shape.size()) + " array dimensions but " + std::to_string(axes.is_array() ? axes.size() : 0) + " axes");
+    if (axes.size() != 2) ng::refuse("statistics.pca: '" + name + "' has " + std::to_string(axes.size()) + " axes: a table is the members and ONE feature axis (reduce the others first)");
     const std::size_t a = members_axis(axes, X.meta["members"].get<std::string>(), name), f = 1 - a;
     const std::int64_t n_members = shape[a].get<std::int64_t>(), p = shape[f].get<std::int64_t>();
     Eigen::MatrixXd T(n_members, p);                                       // [member x feature]; the stored values are C order over the axes
     for (std::int64_t i = 0; i < n_members; ++i)
       for (std::int64_t j = 0; j < p; ++j) T(i, j) = X.data[static_cast<std::size_t>(a == 0 ? i * p + j : j * n_members + i)];
     const bool unit_variance = X.meta["scale"].get<std::string>() == "unit-variance";
-    nxr::stats::PcaOptions po;
-    po.scale = unit_variance ? nxr::stats::Scale::UnitVariance : nxr::stats::Scale::None;
-    nxr::stats::PcaResult r;
-    try { r = nxr::stats::pca(T, po); } catch (const std::invalid_argument& e) { ng::refuse("pca of '" + name + "': " + e.what()); }
+    nxr::statistics::PcaOptions po;
+    po.scale = unit_variance ? nxr::statistics::Scale::UnitVariance : nxr::statistics::Scale::None;
+    nxr::statistics::PcaResult r;
+    try { r = nxr::statistics::pca(T, po); } catch (const std::invalid_argument& e) { ng::refuse("pca of '" + name + "': " + e.what()); }
     const std::int64_t k = r.rank;
     Json comp_values = Json::array();                                      // the component axis is its numbers, 1 .. k (the order of decreasing variance)
     for (std::int64_t c = 1; c <= k; ++c) comp_values.push_back(c);
@@ -169,4 +169,4 @@ void register_pca_nodes() {
   if (!r.find(n.name)) r.add(std::move(n));
 }
 
-}  // namespace nxr::pipelines::graph
+}  // namespace nxr::pipelines::expression

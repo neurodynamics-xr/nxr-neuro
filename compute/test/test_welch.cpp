@@ -1,21 +1,21 @@
 // nxr::welch: parity with scipy.signal.welch, nxr (qc.sensors.psd and spectral.chain._welch) and Brainstorm's bst_psd output (goldens from golden/gen_welch_golden.py
 // and .m, synthetic signals), chunk-size invariance (identical to the last bit), the known levels (a sine of amplitude A, white noise of variance s^2),
 // a bad span left out, and the refusals.
-#include "nxr/signal/spectral.h"
-#include "nxr/signal/linear_map.h"
+#include "nxr/spectral/line/spectral.h"
+#include "nxr/operators/linear_map.h"
 #include "golden_io.h"
 #include "chunked_feed.h"
 #include "mesh_helpers.h"
 #include <random>
 #include <optional>
 
-// the pair of rows (x, y) of a rotation plane as ONE complex weight row w = x + i y (the operator nxr::signal::linearMap applies)
+// the pair of rows (x, y) of a rotation plane as ONE complex weight row w = x + i y (the operator nxr::operators::linearMap applies)
 static Eigen::MatrixXcd pairWeights(const Eigen::MatrixXd& rows) {
     Eigen::MatrixXcd W(1, rows.cols());
     for (Eigen::Index c = 0; c < rows.cols(); ++c) W(0, c) = std::complex<double>(rows(0, c), rows(1, c));
     return W;
 }
-using namespace nxr::signal::spectral;
+using namespace nxr::spectral::welch;
 using Eigen::MatrixXd;
 using Eigen::VectorXd;
 static const std::string kDir = NXR_TEST_GOLDEN_DIR;
@@ -57,7 +57,7 @@ static void parity() {
     check("scipy_hamming_linear_n301_ov100", psd(x, o).psd, 1e-12);
     o = scipyWelchOptions(fs, 256); o.overlap = 64.0 / 256; o.window = Window::Blackman; o.detrend = Detrend::None; o.scaling = Scaling::Spectrum;
     check("scipy_blackman_none_spectrum_n256_ov64", psd(x, o).psd, 1e-12);
-    o = scipyWelchOptions(fs, nxr::signal::spectral::segmentSamplesFor(4.0, fs));
+    o = scipyWelchOptions(fs, nxr::spectral::welch::segmentSamplesFor(4.0, fs));
     check("nxr_qc_psd", psd(x, o).psd, 1e-12);
     // nxr.spectral.chain._welch (2 s segments, no detrend, per-bin chain scaling)
     o = nxrChainWelchOptions(fs, 2.0);
@@ -149,7 +149,7 @@ static void rotary() {
     EXPECT(g.good(), "rotary golden opens");
     const MatrixXd X = g.mat("X"), A = g.mat("A");
     const double fs = g.mat("fs")(0, 0);
-    const Eigen::MatrixXcd z = nxr::signal::linearMap(pairWeights(A), X);
+    const Eigen::MatrixXcd z = nxr::operators::linearMap(pairWeights(A), X);
     auto check = [&](const char* fname, const char* name, const ComplexWelchResult& r) {
         const MatrixXd f = g.mat(fname), want = g.mat(name);
         EXPECT((r.frequencies.transpose() - f.row(0)).cwiseAbs().maxCoeff() < 1e-9, std::string(fname) + " the signed frequencies");
@@ -168,11 +168,11 @@ static void rotary() {
         for (int t = 0; t < T; ++t) { const double ph = 2 * kPi * 10.0 * t / fs; P(0, t) = std::cos(ph); P(1, t) = std::sin(ph); }
         MatrixXd I = MatrixXd::Identity(2, 2);
         WelchOptions w = scipyWelchOptions(fs, 400);
-        const ComplexWelchResult fwd = psd(nxr::signal::linearMap(pairWeights(I), P), w);
+        const ComplexWelchResult fwd = psd(nxr::operators::linearMap(pairWeights(I), P), w);
         Eigen::Index k; fwd.psd.row(0).maxCoeff(&k);
         EXPECT(std::abs(fwd.frequencies[k] - 10.0) < 1e-9, "a forward-rotating pair peaks at +f");
         MatrixXd back = P; back.row(1) *= -1;
-        const ComplexWelchResult bwd = psd(nxr::signal::linearMap(pairWeights(I), back), w);
+        const ComplexWelchResult bwd = psd(nxr::operators::linearMap(pairWeights(I), back), w);
         bwd.psd.row(0).maxCoeff(&k);
         EXPECT(std::abs(bwd.frequencies[k] + 10.0) < 1e-9, "a backward-rotating pair peaks at -f");
         EXPECT(fwd.frequencies[0] == -fs / 2, "the signed line starts at -fs/2");
@@ -195,7 +195,7 @@ static void rotary() {
         const ComplexWelchResult clean = psd(z, w, &good), dirty = psd(junk, w, &good);
         EXPECT(clean.psd == dirty.psd && clean.segmentsSkipped >= 1 && clean.segments + clean.segmentsSkipped == whole.segments, "samples under the mask are never read");
     }
-    EXPECT(throws([&] { nxr::signal::linearMap(Eigen::MatrixXcd::Zero(1, 3), MatrixXd::Zero(4, 9)); }), "the rows act on the data's channels");
+    EXPECT(throws([&] { nxr::operators::linearMap(Eigen::MatrixXcd::Zero(1, 3), MatrixXd::Zero(4, 9)); }), "the rows act on the data's channels");
     EXPECT(throws([&] { ComplexWelch(1, [] { WelchOptions b = scipyWelchOptions(100.0, 100); b.overlap = 1.0; return b; }()); }), "overlap 1");
 }
 

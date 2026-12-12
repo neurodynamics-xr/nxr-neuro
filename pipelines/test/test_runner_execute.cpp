@@ -3,6 +3,7 @@
 // the same result from a recording stored in another chunk width (the halo makes each chunk exact); chunk 0 by default; the field stored on the kernel's
 // target with its provenance; a rerun a cache hit; another key refused, then replaced with --replace (moved aside); the analytic chain's power equal to
 // re² + im² of the band's even and odd taps; the phase current stored as a vector3 field; and the command.
+#include <cstdlib>
 #include <unistd.h>
 
 #include <cmath>
@@ -15,18 +16,18 @@
 #include "check.h"
 #include "store_at.h"
 #include "nxr/bst/entities.h"
-#include "nxr/signal/timefilterbank.h"
+#include "nxr/spectral/line/timefilterbank.h"
 #include "nxr/io/yaml.h"
 #include "nxr/pipelines/frames.h"
 #include "nxr/pipelines/runner.h"
-#include "nxr/signal/filters_fir.h"
+#include "nxr/spectral/line/filters_fir.h"
 #include "nxr/geometry/surface_arrays.h"
-#include "nxr/signal/intrinsic_forms.h"
+#include "nxr/spectral/surface/intrinsic_forms.h"
 #include "nxr/pipelines/registry.h"
 
 using namespace nxr::io;
 static const std::string kBandPower = std::string(NXR_TEST_DEFINITIONS_DIR) + "/band_power_test.yaml";   // the test fixture definition (not shipped)
-namespace g = nxr::pipelines::graph;
+namespace g = nxr::pipelines::expression;
 namespace fs = std::filesystem;
 
 namespace {
@@ -47,7 +48,7 @@ std::vector<float> read_statistic(const fs::path& p, std::vector<std::int64_t>* 
   std::memcpy(d.data(), raw.data(), d.size() * sizeof(double));
   return std::vector<float>(d.begin(), d.end());
 }
-// `signal.field_form power` of a vector keeps its components: a source's band power is the sum of its three components' (the direct computation's `per`)
+// `spectral.field_form power` of a vector keeps its components: a source's band power is the sum of its three components' (the direct computation's `per`)
 std::vector<float> per_source(const std::vector<float>& a, std::size_t n_sources) {
   if (a.size() != 3 * n_sources) return a;
   std::vector<float> s(n_sources, 0.0f);
@@ -63,6 +64,7 @@ double rel(const std::vector<float>& a_in, const std::vector<double>& b) {
 }  // namespace
 
 int main() {
+  setenv("NXR_KEEP_REPLACED", "1", 1);   // this test reads what a replace moved aside
   setvbuf(stdout, nullptr, _IONBF, 0);
   const char* tmp = std::getenv("TMPDIR");
   const fs::path root = fs::path(tmp ? tmp : fs::temp_directory_path().string()) / ("nxr_test_runner_execute_" + std::to_string(::getpid()));
@@ -131,10 +133,10 @@ int main() {
   // THE DIRECT COMPUTATION on the whole recording: the band's taps over every sample (reflected at the recording's ends), the kernel, |x|² summed over a
   // source's three rows, the mean over [s0, s1) without the bad samples
   auto direct = [&](const std::vector<float>& K, int rows, int per, double lo, double hi, std::int64_t s0, std::int64_t s1, bool analytic) {
-    const auto gain = [&](double f) { return nxr::signal::timefilterbank::morletBand(f, lo, hi); };
-    const auto h = nxr::signal::gainTaps(gain, sfreq, false), q = nxr::signal::gainTaps(gain, sfreq, true);
-    const auto re = nxr::signal::convolveRows(xf.data(), M, T, h, 0, T, false);
-    const auto im = analytic ? nxr::signal::convolveRows(xf.data(), M, T, q, 0, T, true) : std::vector<float>();
+    const auto gain = [&](double f) { return nxr::spectral::timefilterbank::morletBand(f, lo, hi); };
+    const auto h = nxr::spectral::gainTaps(gain, sfreq, false), q = nxr::spectral::gainTaps(gain, sfreq, true);
+    const auto re = nxr::spectral::convolveRows(xf.data(), M, T, h, 0, T, false);
+    const auto im = analytic ? nxr::spectral::convolveRows(xf.data(), M, T, q, 0, T, true) : std::vector<float>();
     std::vector<double> out(static_cast<std::size_t>(rows / per), 0.0);
     std::int64_t n = 0;
     for (std::int64_t t = s0; t < s1; ++t) {
@@ -203,10 +205,10 @@ steps:
   chunks:
     over: recording
     do:
-      - {node: signal.analytic, in: {x: recording}, with: {band: $band}, out: z}
-      - {node: meeg.apply_kernel, in: {x: z, kernel: kernel}, out: j}
-      - {node: signal.field_form, in: {x: j}, with: {form: power}, out: p}
-      - {node: measurement.estimate, in: {x: p}, with: {method: sample}, out: power}
+      - {node: spectral.analytic, in: {x: recording}, with: {band: $band}, out: z}
+      - {node: operators.apply_kernel, in: {x: z, kernel: kernel}, out: j}
+      - {node: spectral.field_form, in: {x: j}, with: {form: power}, out: p}
+      - {node: statistics.estimate, in: {x: p}, with: {method: sample}, out: power}
 outputs:
   power: {kind: statistic}
 )";
@@ -223,10 +225,10 @@ outputs:
   // field's stored surface, and per block gives Im(z̄_tail z_tip) on its edges back at the vertices by sharp (= the direct computation); a scalar field and a free current's three
   // components (summed) alike; the halo kept is the caller's
   {
-    const g::StepSpec& ff = g::step("signal.field_form");
+    const g::StepSpec& ff = g::step("spectral.field_form");
     g::Bound bound(sub, &ds);
     g::ExecContext ctx{bound, {}, {}, nullptr};
-    const auto cx = nxr::signal::intrinsicComplex(nxr::geometry::surfaceArrays(b.P.data(), N, b.F.data(), b.nF));
+    const auto cx = nxr::spectral::intrinsicComplex(nxr::geometry::surfaceArrays(b.P.data(), N, b.F.data(), b.nF));
     for (const int comps : {1, 3}) {
       g::Value x;
       x.cls = "field"; x.manifolds = {surf}; x.value_type = comps == 1 ? "scalar" : "vector3"; x.complex = true; x.chunked = true;
@@ -245,9 +247,9 @@ outputs:
       for (int a = 0; a < comps; ++a) {
         Eigen::MatrixXcd za(N, W - L - R);
         for (int v = 0; v < N; ++v) za.row(v) = Z.row(static_cast<Eigen::Index>(v) * comps + a).segment(L, W - L - R);
-        J += nxr::signal::phaseCurrent(cx, za);
+        J += nxr::spectral::phaseCurrent(cx, za);
       }
-      const Eigen::MatrixXd want = nxr::signal::sharp(cx, J);
+      const Eigen::MatrixXd want = nxr::spectral::sharp(cx, J);
       double worst = 0;
       CHECK(h.rows == 3 * N && h.left == 0 && h.right == 0 && h.width == W - L - R && !h.complex());
       if (h.rows == 3 * N && h.width == W - L - R)
@@ -265,11 +267,11 @@ steps:
   chunks:
     over: recording
     do:
-      - {node: signal.analytic, in: {x: recording}, with: {band: [8.0, 12.0]}, out: z}
-      - {node: meeg.apply_kernel, in: {x: z, kernel: kernel}, out: j}
-      - {node: signal.form, in: {x: j}, with: {form: nx}, out: n}
-      - {node: signal.field_form, in: {x: n}, with: {form: power}, out: p}
-      - {node: measurement.estimate, in: {x: p}, with: {method: sample}, out: power}
+      - {node: spectral.analytic, in: {x: recording}, with: {band: [8.0, 12.0]}, out: z}
+      - {node: operators.apply_kernel, in: {x: z, kernel: kernel}, out: j}
+      - {node: spectral.form, in: {x: j}, with: {form: nx}, out: n}
+      - {node: spectral.field_form, in: {x: n}, with: {form: power}, out: p}
+      - {node: statistics.estimate, in: {x: p}, with: {method: sample}, out: power}
 outputs:
   power: {kind: statistic}
 )";

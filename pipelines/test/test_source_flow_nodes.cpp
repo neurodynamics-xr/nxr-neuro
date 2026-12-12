@@ -3,10 +3,10 @@
 //   a sensor sheet of 42 channels with a complete, mass-orthonormal set of field coordinates (and a truncated one);
 //   a free-orientation kernel whose x current on the left hemisphere is cos(2 z) from channel 0 and sin(2 z) from channel 1 (small random rows elsewhere);
 //   a recording whose channels 0 and 1 carry cos(w t) and sin(w t), so the left hemisphere's current is cos(w t - 2 z): a wave TRAVELLING towards +z.
-// Checked: signal.mode_analysis selects each hemisphere's rows of the cortex kernel (and a glued-style package's bridge rows are zero); signal.source_mode_operator option B is
+// Checked: spectral.mode_analysis selects each hemisphere's rows of the cortex kernel (and a glued-style package's bridge rows are zero); spectral.source_mode_operator option B is
 // the mode operator itself and option A equals option B when the sensor basis is complete (nothing left out; the cortical flow identical), with a truncated basis what option A
-// leaves out is stated; signal.cortical_flow: the travelling source maps to an exact (travelling) flow with a small remainder, the band pairs add back to the whole field and the
-// complement band holds the kernel's content outside the kept modes; signal.cortical_time_cells (on a stored time grid, measurements over grid x atoms [x bands]) + stats.sign_flip_consistency: the travelling wave is consistent over the cells.
+// leaves out is stated; spectral.cortical_flow: the travelling source maps to an exact (travelling) flow with a small remainder, the band pairs add back to the whole field and the
+// complement band holds the kernel's content outside the kept modes; spectral.cortical_time_cells (on a stored time grid, measurements over grid x atoms [x bands]) + statistics.sign_flip_consistency: the travelling wave is consistent over the cells.
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -17,18 +17,18 @@
 #include "check.h"
 #include "mesh_helpers.h"
 #include "nxr/geometry/surface_arrays.h"
-#include "nxr/graph/dispatch.h"
-#include "nxr/graph/node.h"
-#include "nxr/operators/dirac.h"
-#include "nxr/operators/eigen.h"
+#include "nxr/expression/dispatch.h"
+#include "nxr/expression/node.h"
+#include "nxr/geometry/dirac.h"
+#include "nxr/geometry/eigen.h"
 #include "nxr/pipelines/sensor_flow_steps.h"
 #include "nxr/pipelines/source_flow_steps.h"
 #include "nxr/pipelines/spectral_steps.h"
-#include "nxr/signal/fourier.h"
-#include "nxr/signal/intrinsic_forms.h"
-#include "nxr/signal/spectral_flow.h"
+#include "nxr/spectral/line/fourier.h"
+#include "nxr/spectral/surface/intrinsic_forms.h"
+#include "nxr/spectral/joint/spectral_flow.h"
 
-namespace ng = nxr::graph;
+namespace ng = nxr::expression;
 using ng::Json;
 using RowMajor = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
 
@@ -52,17 +52,17 @@ double relative(const std::vector<float>& a, const std::vector<float>& b) {
   return a.size() == b.size() ? d / std::max(s, 1e-300) : 1e9;
 }
 // a sphere's Hodge-Dirac package as the runner hands it over
-struct Sphere { std::vector<double> positions; std::vector<std::int32_t> faces; nxr::signal::Modes modes; nxr::signal::IntrinsicComplex complex; ng::Array package; };
+struct Sphere { std::vector<double> positions; std::vector<std::int32_t> faces; nxr::spectral::Modes modes; nxr::spectral::IntrinsicComplex complex; ng::Array package; };
 Sphere sphere(int level, int modeCount, double xOffset) {
   Sphere s;
   icosphere(level, s.positions, s.faces, 1.0);
   for (std::size_t i = 0; i < s.positions.size(); i += 3) s.positions[i] += xOffset;     // the right hemisphere moved along x
   const int nV = static_cast<int>(s.positions.size() / 3), nF = static_cast<int>(s.faces.size() / 3);
   const auto surface = nxr::geometry::surfaceArrays(s.positions.data(), nV, s.faces.data(), nF);
-  const auto h = nxr::operators::hodgedirac::assemble(surface);
-  nxr::operators::HodgeSolveOptions so; so.limit = 40;
-  s.modes = nxr::signal::modesOf(nxr::operators::hodgeDiracModes(h, modeCount, false, so), h.nV, h.nE, h.nF);
-  s.complex = nxr::signal::intrinsicComplex(surface);
+  const auto h = nxr::geometry::hodgedirac::assemble(surface);
+  nxr::geometry::HodgeSolveOptions so; so.limit = 40;
+  s.modes = nxr::spectral::modesOf(nxr::geometry::hodgeDiracModes(h, modeCount, false, so), h.nV, h.nE, h.nF);
+  s.complex = nxr::spectral::intrinsicComplex(surface);
   const int K = static_cast<int>(s.modes.mu.size());
   ng::Array& H = s.package;
   H.rows = K; H.cols = nV;
@@ -84,10 +84,10 @@ Sphere sphere(int level, int modeCount, double xOffset) {
 }  // namespace
 
 int main() {
-  nxr::pipelines::graph::register_sensor_flow_nodes();
-  nxr::pipelines::graph::register_spectral_nodes();
-  nxr::pipelines::graph::register_source_flow_nodes();
-  for (const char* name : {"signal.source_mode_operator", "signal.cortical_flow", "signal.cortical_time_cells"}) CHECK(ng::registry().at(name).traits.declared());
+  nxr::pipelines::expression::register_sensor_flow_nodes();
+  nxr::pipelines::expression::register_spectral_nodes();
+  nxr::pipelines::expression::register_source_flow_nodes();
+  for (const char* name : {"spectral.source_mode_operator", "spectral.cortical_flow", "spectral.cortical_time_cells"}) CHECK(ng::registry().at(name).traits.declared());
   std::mt19937 rng(17);
   std::normal_distribution<double> normal(0, 1);
 
@@ -135,17 +135,17 @@ int main() {
   for (int c = 0; c < channels; ++c) kernelChannels[static_cast<std::size_t>(c)] = c;
   kernel.meta["channels"] = kernelChannels; kernel.meta["to_manifold_id"] = "cortex"; kernel.meta["to_value_type"] = "vector3"; kernel.meta["name"] = "synthetic_kernel";
 
-  // ── signal.mode_analysis: each hemisphere's rows of the cortex kernel ──
+  // ── spectral.mode_analysis: each hemisphere's rows of the cortex kernel ──
   const Json modeChoice = Json{{"modes", "exact_and_constant"}, {"normalisation", "unit_mass"}};
-  const ng::Array cortexLeft = run_array("signal.mode_analysis", ng::Arrays{{"package", left.package}, {"kernel", kernel}}, modeChoice).at("operator");
-  const ng::Array cortexRight = run_array("signal.mode_analysis", ng::Arrays{{"package", right.package}, {"kernel", kernel}}, modeChoice).at("operator");
+  const ng::Array cortexLeft = run_array("spectral.mode_analysis", ng::Arrays{{"package", left.package}, {"kernel", kernel}}, modeChoice).at("operator");
+  const ng::Array cortexRight = run_array("spectral.mode_analysis", ng::Arrays{{"package", right.package}, {"kernel", kernel}}, modeChoice).at("operator");
   {
     // the right hemisphere's operator from its own rows: the mode analysis of rows [3 nV, 6 nV) alone
     ng::Array alone = kernel;
     alone.rows = 3 * nV; alone.data.assign(kernel.data.begin() + 3 * nV * channels, kernel.data.end());
     alone.meta.erase("to_manifold_id");
     ng::Array own = right.package; own.meta.erase("input_from_index");
-    const ng::Array direct = run_array("signal.mode_analysis", ng::Arrays{{"package", own}, {"kernel", alone}}, modeChoice).at("operator");
+    const ng::Array direct = run_array("spectral.mode_analysis", ng::Arrays{{"package", own}, {"kernel", alone}}, modeChoice).at("operator");
     CHECK((matrix_of(direct) - matrix_of(cortexRight)).cwiseAbs().maxCoeff() == 0);
     // a glued-style package: its last 5 vertices are a bridge (keep -1), its input surface has 3 more (wall) vertices: the bridge rows are zero, never blended
     ng::Array glued = left.package;
@@ -155,17 +155,17 @@ int main() {
     std::vector<double> inputPositions(left.positions.begin(), left.positions.begin() + 3 * (nV - 2));
     glued.meta["input_positions"] = inputPositions;
     ng::Array wall = kernel; wall.rows = 3 * (nV - 2); wall.data.assign(kernel.data.begin(), kernel.data.begin() + 3 * (nV - 2) * channels); wall.meta.erase("to_manifold_id");
-    const ng::Array g = run_array("signal.mode_analysis", ng::Arrays{{"package", glued}, {"kernel", wall}}, modeChoice).at("operator");
+    const ng::Array g = run_array("spectral.mode_analysis", ng::Arrays{{"package", glued}, {"kernel", wall}}, modeChoice).at("operator");
     // its operator equals the analysis of the kernel with the bridge rows zero: compare with a kernel whose bridge-source rows (the wall's) are 1e6 — nothing changes
     ng::Array loud = wall;
     for (std::size_t i = static_cast<std::size_t>(3 * (nV - 5) * channels); i < loud.data.size(); ++i) loud.data[i] = 1e6;
-    const ng::Array g2 = run_array("signal.mode_analysis", ng::Arrays{{"package", glued}, {"kernel", loud}}, modeChoice).at("operator");
+    const ng::Array g2 = run_array("spectral.mode_analysis", ng::Arrays{{"package", glued}, {"kernel", loud}}, modeChoice).at("operator");
     CHECK((matrix_of(g) - matrix_of(g2)).cwiseAbs().maxCoeff() == 0);
     std::printf("  hemispheres selected by vertex range; a glued package's bridge rows zero (a wall at 1e6 changes nothing)\n");
-    CHECK(refused([&] { ng::Array bad = right.package; bad.meta["input_component_of"] = "other"; run_array("signal.mode_analysis", ng::Arrays{{"package", bad}, {"kernel", kernel}}, modeChoice); }));
+    CHECK(refused([&] { ng::Array bad = right.package; bad.meta["input_component_of"] = "other"; run_array("spectral.mode_analysis", ng::Arrays{{"package", bad}, {"kernel", kernel}}, modeChoice); }));
   }
 
-  // ── signal.source_mode_operator: options B and A ──
+  // ── spectral.source_mode_operator: options B and A ──
   auto sourceOperator = [&](const ng::Array& cortexOperator, const ng::Array& package, const char* columns, int coordinates) {
     ng::Arrays in{{"cortex_operator", cortexOperator}, {"kernel", kernel}, {"package", package}};
     if (std::string(columns) == "sensor_coordinates") {
@@ -181,7 +181,7 @@ int main() {
       mass.meta["mass"] = mv;
       in["sensor_package"] = mass;
     }
-    return run_array("signal.source_mode_operator", in, Json{{"columns", columns}});
+    return run_array("spectral.source_mode_operator", in, Json{{"columns", columns}});
   };
   const ng::Arrays optionB = sourceOperator(cortexLeft, left.package, "channels", channels);
   const ng::Arrays optionA = sourceOperator(cortexLeft, left.package, "sensor_coordinates", channels);
@@ -192,7 +192,7 @@ int main() {
   std::printf("  option A left out: complete sensor basis %.2e, truncated by 6 coordinates %.3f; operator %lld x %lld, rank %lld\n", leftOutComplete, leftOutTruncated,
               static_cast<long long>(optionA.at("operator").rows), static_cast<long long>(optionA.at("operator").cols), static_cast<long long>(optionA.at("operator").meta.at("rank").get<std::int64_t>()));
   CHECK(leftOutComplete < 1e-10 && leftOutTruncated > 1e-3);
-  CHECK(refused([&] { run_array("signal.source_mode_operator", ng::Arrays{{"cortex_operator", cortexLeft}, {"kernel", kernel}, {"package", left.package}}, Json{{"columns", "sensor_coordinates"}}); }));
+  CHECK(refused([&] { run_array("spectral.source_mode_operator", ng::Arrays{{"cortex_operator", cortexLeft}, {"kernel", kernel}, {"package", left.package}}, Json{{"columns", "sensor_coordinates"}}); }));
 
   // ── the recording: channels 0 and 1 carry cos(w t) and sin(w t) (+ noise), three chunks; the chunk spectra through each option's serving operator ──
   const double fs = 128.0, f0 = 10.0;
@@ -210,9 +210,9 @@ int main() {
     Json chunks = Json::array();
     for (std::int64_t k = 0; k < 3; ++k) {
       const std::int64_t leftSide = std::min(overlap, k * chunk), rightSide = std::min(overlap, total - (k + 1) * chunk);
-      // the chunk with its overlap through the serving operator, reflected where the recording ends, one rfft (as signal.linear_map and signal.rfft serve it)
+      // the chunk with its overlap through the serving operator, reflected where the recording ends, one rfft (as operators.linear_map and spectral.rfft serve it)
       const Eigen::MatrixXd present = op * byColumn.middleCols(k * chunk - leftSide, leftSide + chunk + rightSide);
-      const Eigen::MatrixXcd X = nxr::signal::rfft(nxr::signal::padReflect(present, overlap - leftSide, transform - overlap - chunk - rightSide), 1).leftCols(bins);
+      const Eigen::MatrixXcd X = nxr::spectral::rfft(nxr::spectral::padReflect(present, overlap - leftSide, transform - overlap - chunk - rightSide), 1).leftCols(bins);
       for (std::int64_t b = 0; b < bins; ++b) for (Eigen::Index r = 0; r < X.rows(); ++r) { a.single.push_back(static_cast<float>(X(r, b).real())); a.single.push_back(static_cast<float>(X(r, b).imag())); }
       chunks.push_back(Json{{"first", k * chunk}, {"samples", chunk}});
     }
@@ -223,7 +223,7 @@ int main() {
   };
   const ng::Array spectraB = spectra_through(optionB.at("serving")), spectraA = spectra_through(optionA.at("serving"));
 
-  // ── the atoms and the cortical bands as select.kernels stores them ──
+  // ── the atoms and the cortical bands as selection.kernels stores them ──
   auto kernel_set = [](const Json& members) { ng::Array a; a.meta["params"] = Json{{"kernels", Json{{"members", members}}}}; a.meta["type"] = "set"; return a; };
   Json atoms = Json::array();
   for (const double c : {5.0, 10.0, 20.0})
@@ -232,7 +232,7 @@ int main() {
   for (const double c : {1.5, 3.0, 5.0}) bands.push_back(Json{{"start", c}, {"stop", c}, {"family", "cos2_partition"}, {"chart", "log2"}, {"gain", 1.0}});
   const Json fp = Json{{"frequency_weighting", "kernels"}, {"frequency_normalisation", "sum_of_squared_gains"}, {"support_floor", 1e-3}};
   auto flow_of = [&](const ng::Arrays& source, const ng::Array& spectra) {
-    return run_array("signal.cortical_flow", ng::Arrays{{"spectra", spectra}, {"package", left.package}, {"operator", source.at("operator")}, {"kernel_columns", source.at("kernel_columns")},
+    return run_array("spectral.cortical_flow", ng::Arrays{{"spectra", spectra}, {"package", left.package}, {"operator", source.at("operator")}, {"kernel_columns", source.at("kernel_columns")},
                                                          {"frequency", kernel_set(atoms)}, {"scale", kernel_set(bands)}}, fp);
   };
   const ng::Arrays flowB = flow_of(optionB, spectraB), flowA = flow_of(optionA, spectraA);
@@ -300,7 +300,7 @@ int main() {
       return g;
     };
     auto time_cells = [&] {
-      return run_array("signal.cortical_time_cells", ng::Arrays{{"spectra", spectraB}, {"package", left.package}, {"operator", optionB.at("operator")}, {"kernel_columns", optionB.at("kernel_columns")},
+      return run_array("spectral.cortical_time_cells", ng::Arrays{{"spectra", spectraB}, {"package", left.package}, {"operator", optionB.at("operator")}, {"kernel_columns", optionB.at("kernel_columns")},
                                                                 {"frequency", kernel_set(atoms)}, {"scale", kernel_set(bands)}, {"grid", grid},
                                                                 {"whole_product", product_of(Json::array({total / 8, 3}))}, {"product", product_of(Json::array({total / 8, 3, 3}))}},
                        Json{{"frequency_weighting", "kernels"}, {"frequency_normalisation", "sum_of_squared_gains"}, {"support_floor", 1e-3}, {"cell_width", 2.0}});
@@ -322,7 +322,7 @@ int main() {
     // the whole field's cells over grid x atoms, the bands' over grid x atoms x bands; each atom's own window recorded
     CHECK(cells.at("whole_edge_cells").rows == left.complex.nE * (total / 8) * 3 && cells.at("edge_cells").rows == left.complex.nE * (total / 8) * 9);
     CHECK(cells.at("whole_vertex_cells").cols == 4 && cells.at("whole_edge_cells").meta["describe"]["attributes"]["groups"][1]["own_level"] == 4);
-    const ng::Arrays flip = run_array("stats.sign_flip_consistency", ng::Arrays{{"whole_edge_cells", cells.at("whole_edge_cells")}, {"whole_vertex_cells", cells.at("whole_vertex_cells")},
+    const ng::Arrays flip = run_array("statistics.sign_flip_consistency", ng::Arrays{{"whole_edge_cells", cells.at("whole_edge_cells")}, {"whole_vertex_cells", cells.at("whole_vertex_cells")},
                                                                                 {"edge_cells", cells.at("edge_cells")}, {"vertex_cells", cells.at("vertex_cells")}},
                                       Json{{"elements", "edges"}, {"patterns", 200}, {"seed", 0}, {"cells_per_flip", 1}});
     const std::int64_t E = left.complex.nE;

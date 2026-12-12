@@ -9,9 +9,9 @@
 
 #include "golden_io.h"
 #include "mesh_helpers.h"
-#include "nxr/signal/opticalflow.h"
+#include "nxr/optimisation/opticalflow.h"
 
-using namespace nxr::signal;
+using namespace nxr::spectral; using namespace nxr::optimisation;
 using Eigen::MatrixXd;
 
 static double rel(const MatrixXd& a, const MatrixXd& b) { return a.rows() != b.rows() || a.cols() != b.cols() ? 1e9 : (a - b).cwiseAbs().maxCoeff() / std::max(1e-300, b.cwiseAbs().maxCoeff()); }
@@ -22,7 +22,7 @@ int main() {
     const MatrixXd Vg = g.mat("positions"), Fg = g.mat("faces"), A = g.mat("A");
     const MatrixXd b1 = g.mat("bst_1_1"); g.mat("bst_1_2"); g.mat("bst_1_3");
     const RowMat3 pos = Vg;
-    const nxr::operators::FaceMat faces = Fg.cast<std::int32_t>();
+    const nxr::spectral::FaceMat faces = Fg.cast<std::int32_t>();
     const RowMat3 nrm = rheomeVertexNormals(pos, faces);
     const FlowForm lb{Regulariser::Ambient, DataFit::Triangle};
     {

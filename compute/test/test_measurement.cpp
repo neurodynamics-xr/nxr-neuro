@@ -11,17 +11,17 @@
 #include <stdexcept>
 
 #include "golden_io.h"
-#include "nxr/measurement/estimate.h"
-#include "nxr/measurement/reduce.h"
-#include "nxr/measurement/roll_up.h"
-#include "nxr/measurement/summarize.h"
-#include "nxr/select/partition.h"
+#include "nxr/statistics/estimate.h"
+#include "nxr/selection/reduce.h"
+#include "nxr/selection/roll_up.h"
+#include "nxr/statistics/summarize.h"
+#include "nxr/grid/partition.h"
 
 static const std::string kDir = NXR_TEST_GOLDEN_DIR;
 static int fails = 0;
 #define EXPECT(c, m) do { if (!(c)) { ++fails; std::cout << "  [FAIL] " << m << "\n"; } } while (0)
 
-namespace ms = nxr::measurement;
+namespace ms = nxr::selection;
 namespace sel = nxr::selection;
 
 static const std::vector<std::string> kMeasures = {"mean", "mean_square", "max", "min", "abs_max", "sum", "area", "n_elements"};
@@ -249,7 +249,7 @@ static void coarser_levels() {
   EXPECT(g.members() == 2 && g.offsets[1] == 4 && g.elements[4] == 4, "level 3 to level 1: tiles 0-3 and 4-7");
   EXPECT(ms::coarser_groups(grid, 3, ms::kWhole).members() == 1, "the whole is one group");
   // a dyadic time grid: tiles of 2^2 samples on 50 samples (13 tiles), to tiles of 2^4 (shift 2)
-  const sel::Selection t2 = nxr::select::time_grid(sel::Line{"s", 50, 0.0, 1.0}, 2);
+  const sel::Selection t2 = nxr::grid::time_grid(sel::Line{"s", 50, 0.0, 1.0}, 2);
   const sel::Elements gt = ms::coarser_groups(t2, 2, 4);
   EXPECT(gt.members() == 4 && gt.offsets[4] - gt.offsets[3] == 1, "13 tiles to 4 groups, the last holds the partial tile");
   // an irregular selection never rolls up
@@ -257,7 +257,7 @@ static void coarser_levels() {
   try { ms::coarser_groups(sel::set_of_spans({sel::SpanRow{0, 2, 0}, sel::SpanRow{1, 3, 1}}, "s"), 0, 1); } catch (const std::invalid_argument&) { refused = true; }
   EXPECT(refused, "an irregular selection's members never roll up (refused with the reason)");
   // one factor of a product: tiles (factor 0) x 3 elements
-  const sel::Selection prod = sel::product({nxr::select::time_grid(sel::Line{"s", 16, 0.0, 1.0}, 0), sel::elements_grid(3)});
+  const sel::Selection prod = sel::product({nxr::grid::time_grid(sel::Line{"s", 16, 0.0, 1.0}, 0), sel::elements_grid(3)});
   const sel::Elements gp = ms::coarser_groups(prod, 0, 0, 2);
   EXPECT(gp.members() == 4 * 3, "16 tiles to 4 (shift 2) x 3 elements: 12 coarse members");
 }
@@ -266,17 +266,17 @@ static void summarize_and_estimate() {
   std::cout << "=== summarize, SegmentMean and Histogram ===\n";
   Eigen::MatrixXd v(2, 5);
   v << 1, 2, 3, 4, std::numeric_limits<double>::quiet_NaN(), 10, 20, 30, 40, 50;
-  ms::Summaries s; s.names = {"mean", "count", "percentile:50"}; s.combine = ms::Combine::each;
+  nxr::statistics::Summaries s; s.names = {"mean", "count", "percentile:50"}; s.combine = nxr::statistics::Combine::each;
   std::vector<std::int64_t> used;
-  const Eigen::MatrixXd r = ms::summarize(v, s, &used);
+  const Eigen::MatrixXd r = nxr::statistics::summarize(v, s, &used);
   EXPECT(r.rows() == 2 && r(0, 0) == 2.5 && r(0, 1) == 4 && r(1, 0) == 30 && used[0] == 4 && used[1] == 5, "each row its own statistic; a NaN member skipped and counted");
-  s.combine = ms::Combine::pool;
-  EXPECT(ms::summarize(v, s).rows() == 1, "pool: one statistic");
+  s.combine = nxr::statistics::Combine::pool;
+  EXPECT(nxr::statistics::summarize(v, s).rows() == 1, "pool: one statistic");
   bool refused = false;
-  try { ms::Summaries bad; bad.names = {"nonsense"}; ms::summarize(v, bad); } catch (const std::invalid_argument&) { refused = true; }
+  try { nxr::statistics::Summaries bad; bad.names = {"nonsense"}; nxr::statistics::summarize(v, bad); } catch (const std::invalid_argument&) { refused = true; }
   EXPECT(refused, "an unknown summary is refused");
 
-  ms::SegmentMean sm;
+  nxr::statistics::SegmentMean sm;
   Eigen::MatrixXd a(1, 2), b(1, 2);
   a << 1, 2; b << 3, 6;
   sm.add_real(0, a); sm.add_real(2, b); sm.skip(1);
@@ -285,7 +285,7 @@ static void summarize_and_estimate() {
   try { sm.add_real(2, b); } catch (const std::invalid_argument&) { refused = true; }
   EXPECT(refused, "a segment added twice is refused");
 
-  ms::Histogram h;
+  nxr::statistics::Histogram h;
   h.edges = {1.0, 2.0, 4.0};
   const float vals[6] = {0.5f, 1.0f, 1.5f, 3.0f, 9.0f, std::numeric_limits<float>::infinity()};
   h.add(vals, 6);

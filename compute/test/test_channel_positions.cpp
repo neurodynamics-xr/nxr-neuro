@@ -1,7 +1,7 @@
-// nxr::meeg::channelPositions: Brainstorm's rule on synthetic channels (an axial gradiometer of eight points, a planar gradiometer of two, a magnetometer of one,
-// an electrode without coils, coils stored out of channel order) and the refusals; nxr::meeg::goodChannelsOfType: the good channels of one sensor type (MEG never
+// nxr::instrument::channelPositions: Brainstorm's rule on synthetic channels (an axial gradiometer of eight points, a planar gradiometer of two, a magnetometer of one,
+// an electrode without coils, coils stored out of channel order) and the refusals; nxr::instrument::goodChannelsOfType: the good channels of one sensor type (MEG never
 // takes a reference channel; MEG and EEG never together) and its refusals.
-#include "nxr/meeg/channels.h"
+#include "nxr/instrument/channels.h"
 
 #include <cmath>
 #include <functional>
@@ -25,25 +25,25 @@ int main() {
   const std::vector<double> points = {0, 0, 1, 10, 0, 0, 7, 7, 7, -1, -2, -3};
   const std::vector<std::int32_t> indptr = {0, 8, 10, 11, 11};
   std::vector<std::int32_t> indices = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
-  const auto P = nxr::meeg::channelPositions(points, coils, indptr, indices, 4);
+  const auto P = nxr::instrument::channelPositions(points, coils, indptr, indices, 4);
   EXPECT(std::abs(P[0] - 1.5) < 1e-12 && P[1] == 0 && std::abs(P[2] - 1) < 1e-12, "an axial gradiometer: the mean of its first four points (the pickup coil)");
   EXPECT(std::abs(P[3] - 11) < 1e-12, "a planar gradiometer: the mean of its two points");
   EXPECT(P[6] == 7 && P[7] == 7 && P[8] == 7, "a magnetometer: its one point");
   EXPECT(P[9] == -1 && P[10] == -2 && P[11] == -3, "a channel without coils keeps its stored point");
-  const auto all8 = nxr::meeg::channelPositions(points, coils, indptr, indices, 8);
+  const auto all8 = nxr::instrument::channelPositions(points, coils, indptr, indices, 8);
   EXPECT(std::abs(all8[2] - 3) < 1e-12, "coilPoints 8: the mean of all eight points");
   // coils stored in another order: channel 0's are listed through the indices
   std::vector<std::int32_t> shuffled = {7, 6, 5, 4, 0, 1, 2, 3, 8, 9, 10};
-  const auto S = nxr::meeg::channelPositions(points, coils, indptr, shuffled, 4);
+  const auto S = nxr::instrument::channelPositions(points, coils, indptr, shuffled, 4);
   EXPECT(std::abs(S[2] - 5) < 1e-12, "the first four coils are the CSR row's first four indices");
-  EXPECT(nxr::meeg::channelPositions(points, {}, {}, {}) == points, "no coils: every channel keeps its point");
-  EXPECT(refuses([&] { nxr::meeg::channelPositions(points, coils, {0, 8, 10}, indices); }), "an indptr of the wrong length is refused");
-  EXPECT(refuses([&] { nxr::meeg::channelPositions(points, coils, indptr, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 99}); }), "a coil index outside the coils is refused");
-  EXPECT(refuses([&] { nxr::meeg::channelPositions(points, coils, indptr, indices, 0); }), "coilPoints 0 is refused");
+  EXPECT(nxr::instrument::channelPositions(points, {}, {}, {}) == points, "no coils: every channel keeps its point");
+  EXPECT(refuses([&] { nxr::instrument::channelPositions(points, coils, {0, 8, 10}, indices); }), "an indptr of the wrong length is refused");
+  EXPECT(refuses([&] { nxr::instrument::channelPositions(points, coils, indptr, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 99}); }), "a coil index outside the coils is refused");
+  EXPECT(refuses([&] { nxr::instrument::channelPositions(points, coils, indptr, indices, 0); }), "coilPoints 0 is refused");
 
   // good_channels_of_type
   {
-    using nxr::meeg::goodChannelsOfType;
+    using nxr::instrument::goodChannelsOfType;
     const std::vector<std::string> types = {"MEG GRAD", "MEG GRAD", "MEG REF", "MEG GRAD", "EEG", "EOG", "MEG GRAD", "MEG GRAD", "EEG", "EEG", "EEG", "EEG"};
     std::vector<std::string> quality(types.size(), "good");
     quality[3] = "bad";

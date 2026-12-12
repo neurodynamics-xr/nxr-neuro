@@ -1,9 +1,10 @@
 // nxr-pipelines — `compile` (face.h): a pipeline definition expanded and type-checked without running it, the compiled graph handed back. Orchestration only: the definition is
 // read and expanded (definition.h), the inputs are found and typed by io's finder and the runner's plan (or given by the caller), the graph is checked by the executor's own
-// check (or by the signatures alone), and the result is written by nxr::graph::compiled_json. Nothing is read beyond metadata; nothing is written.
+// check (or by the signatures alone), and the result is written by nxr::expression::compiled_json. Nothing is read beyond metadata; nothing is written.
+#include <fstream>
 #include <set>
 
-#include "nxr/graph/type_json.h"
+#include "nxr/expression/type_json.h"
 #include "nxr/io/catalogue.h"
 #include "nxr/io/errors.h"
 #include "nxr/io/finder.h"
@@ -16,8 +17,8 @@
 
 using namespace nxr::io;
 namespace fs = std::filesystem;
-namespace g = nxr::pipelines::graph;
-namespace ng = nxr::graph;
+namespace g = nxr::pipelines::expression;
+namespace ng = nxr::expression;
 
 namespace nxr::pipelines::face {
 
@@ -103,8 +104,8 @@ CommandResult compile(const CompileRequest& rq) {
         for (const auto& k : missing) m += (m.empty() ? "" : ", ") + k;
         refuse("compile: the input(s) " + m + " of " + e.name + " have no type: give each its type (inputs), or compile against a dataset and a subject (their stored records type them)");
       }
-      const ng::Graph graph = refusing([&] { return g::graph_of(e, each, present); });
-      const ng::TypedGraph typed = refusing([&] { return ng::type_check(graph, types, Json::object(), signature_of); });
+      const ng::Expression graph = refusing([&] { return g::graph_of(e, each, present); });
+      const ng::TypedExpression typed = refusing([&] { return ng::type_check(graph, types, Json::object(), signature_of); });
       std::map<std::string, std::string> kinds;
       for (const auto& [o, spec] : e.outputs.items()) if (spec.is_object() && spec.contains("kind")) kinds[o] = spec["kind"].get<std::string>();
       refusing([&] { ng::check_output_kinds(typed.values, kinds); return 0; });
@@ -115,6 +116,19 @@ CommandResult compile(const CompileRequest& rq) {
   }
   CommandResult r;
   r.result = Json{{"definition", d.name + "@" + std::to_string(d.version)}, {"subject", rq.subject ? Json(*rq.subject) : Json()}, {"types", rq.dataset ? "stored" : "given"}, {"plans", plans}};
+  return r;
+}
+
+CommandResult show_types(const ShowTypesRequest& rq) {
+  const Json schema = ng::type_schema();
+  CommandResult r;
+  if (!rq.out) {
+    r.result = Json{{"version", ng::kTypeSchemaVersion}, {"schema", schema}};
+    return r;
+  }
+  std::ofstream f(*rq.out, std::ios::binary);
+  if (!(f << schema.dump(2) << "\n")) throw Error(code::io, "show types: cannot write " + *rq.out);
+  r.result = Json{{"version", ng::kTypeSchemaVersion}, {"file", *rq.out}};
   return r;
 }
 

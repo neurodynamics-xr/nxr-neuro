@@ -2,18 +2,18 @@
 # THE STORE: a subject's arrays and node documents are zarr KEYS read and written through nxr::io::Store only
 # (io/include/nxr/io/store.h; FolderStore is the one backend). Fails when the array reader, the array writer or the store-node removal use the filesystem
 # (`std::filesystem`, `fs::`, `fstream`), or when pipelines, cli or bindings reach a subject's folder (`sub.folder()`) instead of its store.
-# Fails when a file of pipelines/graph/ (the graph executor, nxr_graph) includes an io, bst or pipelines header.
+# Fails when a file of pipelines/expression/ (the expression checker, nxr_expression) includes an io, bst or pipelines header.
 # Fails when pipelines/ or cli/ (tests excluded) hold SQL text (a quoted SELECT, INSERT INTO, DELETE FROM, UPDATE .. SET, PRAGMA, json_extract) or call a database handle's `one`/`all`/`execute`/`query`/`insert`/`upsert`/`tx` directly: only io touches the database.
-# Fails when code outside io/ (pipelines, cli, compute, meeg, bindings; tests excluded) reads a recording's samples or works out chunks itself:
+# Fails when code outside io/ (pipelines, cli, compute, instrument, bindings; tests excluded) reads a recording's samples or works out chunks itself:
 #   a region read along a running sample index (`.read({..}, {.. + n})`), the chunk's arithmetic (`chunk_end`, `kChunk`, `chunk_span(`, `1 << 15`), the retired
 #   read size (`chunk_samples`, `--chunk-samples`), or the chunk service built anywhere but the one door, pipelines/src/reading.cpp
 #   (`span_of`, `source_of`: one `resolve_span(` and one `ChunkSource(`).
 file(GLOB_RECURSE files
   ${ROOT}/pipelines/src/*.cpp ${ROOT}/pipelines/include/*.h
-  ${ROOT}/pipelines/graph/src/*.cpp ${ROOT}/pipelines/graph/include/nxr/graph/*.h ${ROOT}/pipelines/graph/test/*.cpp
+  ${ROOT}/pipelines/expression/src/*.cpp ${ROOT}/pipelines/expression/include/nxr/expression/*.h ${ROOT}/pipelines/expression/test/*.cpp
   ${ROOT}/cli/*.cpp ${ROOT}/cli/*.h
   ${ROOT}/compute/src/*.cpp ${ROOT}/compute/include/*.h
-  ${ROOT}/meeg/src/*.cpp ${ROOT}/meeg/include/*.h
+  ${ROOT}/instrument/src/*.cpp ${ROOT}/instrument/include/*.h
   ${ROOT}/bindings/*.cpp ${ROOT}/bindings/*.h)
 # A source's LINES, one list element each, exactly: a CMake list splits at `;` unless an unbalanced `[` (a comment's half-open interval [start, stop)) or a `\`
 # escapes it, which merged every line after such a comment into one element (false alarms at the wrong line, real ones missed). So `;`, `[`, `]` and `\` are
@@ -61,11 +61,11 @@ foreach(f ${files})
     if(l MATCHES "\\.read\\(\\{[^}]*\\}, \\{[^}]*\\+ " OR l MATCHES "chunk_end|kChunk|chunk_span\\(|1 << 15|chunk_samples|--chunk-samples")
       string(APPEND bad "  ${f}:${i}: ${l}\n")
     endif()
-    if((f MATCHES "/compute/" OR f MATCHES "/meeg/") AND l MATCHES "#include *[<\"]nxr/(io|io/|bst/|pipelines/)")
+    if((f MATCHES "/compute/" OR f MATCHES "/instrument/") AND l MATCHES "#include *[<\"]nxr/(io|io/|bst/|pipelines/)")
       string(APPEND bad "  ${f}:${i}: compute includes io or pipelines (the architecture policy: compute is functions of matrices): ${l}\n")
     endif()
-    if(f MATCHES "/pipelines/graph/" AND l MATCHES "#include *[<\"]nxr/(io|io/|bst/|pipelines/)")
-      string(APPEND bad "  ${f}:${i}: the graph executor includes io or pipelines (nxr_graph depends on compute, meeg and nlohmann/json only): ${l}\n")
+    if(f MATCHES "/pipelines/expression/" AND l MATCHES "#include *[<\"]nxr/(io|io/|bst/|pipelines/)")
+      string(APPEND bad "  ${f}:${i}: the expression checker includes io or pipelines (nxr_expression depends on compute, instrument and nlohmann/json only): ${l}\n")
     endif()
     if((f MATCHES "/pipelines/" OR f MATCHES "/cli/") AND NOT f MATCHES "/test/" AND (l MATCHES "\"[^\"]*(SELECT |INSERT INTO|DELETE FROM|UPDATE [a-z_]+ SET|PRAGMA |json_extract)" OR l MATCHES "db(\\(\\))?\\.(one|all|execute|query|insert|upsert|tx)\\("))
       string(APPEND bad "  ${f}:${i}: SQL outside io (only io touches the database: use io's selection_store.h, selection_measurement.h, selection_reads.h, subject_reads.h or the task API): ${l}\n")

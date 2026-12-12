@@ -19,6 +19,8 @@
 #include "nxr/io/json_text.h"
 #include "nxr/io/task/commands.h"
 
+namespace nxr::operators { class LinearOperator; }
+
 namespace nxr::pipelines::face {
 
 using nxr::io::Json;
@@ -179,6 +181,11 @@ CommandResult read_statistic(const ReadNodeRequest& request);
 CommandResult read_operator(const ReadNodeRequest& request);
 CommandResult read_selection(const ReadNodeRequest& request);
 CommandResult read_manifold(const ReadNodeRequest& request);
+/** A STORED OPERATOR AS AN OPERATOR OF COMPUTE (the read-only classes' `Operator.linear()`; nxr/operators/linear_operator.h): its row's two ends as spaces (manifold by name,
+ *  cell, value type, selection; no metric, as the row stores none yet), its values read into the dense or sparse form ([to x from]: rows are the target's), an analytic
+ *  `fft` row as the Fourier form. An adjoint is never read or stored: it is computed. Another analytic method is refused, naming it. Here because only the pipelines
+ *  meet io and compute (the dependency rule): io's classes cannot return a compute type. */
+nxr::operators::LinearOperator linear(const ReadNodeRequest& request);
 
 /** `read subject` and `list <class>` (nxr/io/task/commands.h) with each node's TYPE (`type`: the JSON `compile` gives a value, a manifold's its term): io reads and pages the rows, the type
  *  system types them. The command line, Python and JavaScript call these. */
@@ -252,8 +259,8 @@ CommandResult export_measurements(const ExportMeasurementsRequest& request);
  *    (every node's plan and signature: the halo and the span grid are known); `bind` names the stored node each input that is not streamed is bound to, `streams` the recording read;
  *  - without them: each input's type is the caller's (`inputs`: name -> a type in the structured JSON form or the printed form; an optional input left out is absent) and the
  *    graph is checked by the node signatures alone (no node's plan runs: `halo` and `align` are null).
- *  `signatures` declares nodes nxr-neuro does not implement (nxr/graph/type_json.h `external_nodes`), checked with the rest; a node neither registered nor declared is refused.
- *  Result: {definition, subject (or null), types: "stored" | "given", plans: [{parameters, anchor, graph (nxr::graph::compiled_json), bind, streams}]}. A refusal is an Error
+ *  `signatures` declares nodes nxr-neuro does not implement (nxr/expression/type_json.h `external_nodes`), checked with the rest; a node neither registered nor declared is refused.
+ *  Result: {definition, subject (or null), types: "stored" | "given", plans: [{parameters, anchor, graph (nxr::expression::compiled_json), bind, streams}]}. A refusal is an Error
  *  invalid_argument carrying the checker's message. */
 struct CompileRequest {
   std::string definition;                  // a shipped definition's name or a .yaml path
@@ -264,5 +271,13 @@ struct CompileRequest {
   Json inputs = Json::object();            // without a dataset: each input's type by name
 };
 CommandResult compile(const CompileRequest& request);
+
+/** `show types`: nxr-neuro's type system as a JSON Schema (draft 2020-12; nxr/expression/type_json.h `type_schema`), made from its definitions: what the `type` of every stored node
+ *  and every compiled value holds, every enum with its meaning, the vocabulary of quantities. Result: {version, schema}; with `out`, the schema is written to that file instead
+ *  (the form shipped as io/schema/nxr.types.schema.json) and the result is {version, file}. */
+struct ShowTypesRequest {
+  std::optional<std::string> out;          // a file to write the schema to
+};
+CommandResult show_types(const ShowTypesRequest& request);
 
 }  // namespace nxr::pipelines::face

@@ -5,10 +5,10 @@
 #include <numeric>
 
 #include "connectome_helpers.h"
-#include "nxr/meeg/connectome.h"
+#include "nxr/geometry/connectome.h"
 #include "nxr/geometry/surface_maps.h"
 
-using namespace nxr::meeg;
+using namespace nxr::geometry;
 using Dense = Eigen::MatrixXd;
 
 static Dense directSum(const Dense& vertexMatrix, const std::vector<std::int32_t>& label, int nRegions) {

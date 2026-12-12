@@ -1,4 +1,6 @@
 // nxr-io — the task-level API (io/include/nxr/io/task/task.h) on the repositories and io's helpers. The only place orchestration's questions become SQL.
+#include <iostream>
+#include "nxr/io/replaced.h"
 #include "nxr/io/task/task.h"
 
 #include <algorithm>
@@ -508,8 +510,10 @@ bool Subject::has_measure(const std::string& selection_id, const std::string& me
 
 std::optional<Node> Subject::by_id_or_name(Cls cls, const std::string& key) const {
   const std::string t = to_string(cls);
-  const auto r = impl_->db->one("SELECT id FROM " + t + " WHERE subject_id = ? AND (id = ? OR name = ?) AND status = 'complete' ORDER BY (id = ?) DESC",
-                                {V(impl_->id), V(key), V(key), V(key)});
+  // the id first (the primary key), then the name (the subject's name index): one `id = ? OR name = ?` is answered by a scan of the subject's rows of the class, because SQLite
+  // does not take a name index through an OR; the id wins over a name, as it did (ORDER BY id = ? DESC)
+  auto r = impl_->db->one("SELECT id FROM " + t + " WHERE id = ? AND subject_id = ? AND status = 'complete'", {V(key), V(impl_->id)});
+  if (!r) r = impl_->db->one("SELECT id FROM " + t + " WHERE subject_id = ? AND name = ? AND status = 'complete'", {V(impl_->id), V(key)});
   if (!r) return std::nullopt;
   return by_id(cls, text(*r, "id"));
 }
@@ -612,10 +616,24 @@ void Unit::commit() {
     try { impl_->writer->abort(); } catch (...) {}
     throw;
   }
+  // drop on update (the CRUD rule): the new rows are committed, so each copy this unit moved aside goes once its new node reads. A failure here leaves the copy, never the unit.
+  SubjectWriter& w = *impl_->writer;
+  const std::vector<std::string> moved = std::move(w.moved_aside);
+  w.moved_aside.clear();
+  if (moved.empty() || keep_replaced()) return;
+  try {
+    const std::filesystem::path root = w.dataset().root();
+    std::vector<ReplacedCopy> copies;
+    for (const std::string& a : moved) copies.push_back(replaced_copy(root, a));
+    drop_replaced(root, copies, &w);
+  } catch (const std::exception& e) {
+    std::cerr << "nxr-neuro: the replaced copies were kept (nxr-neuro delete replaced): " << e.what() << "\n";
+  }
 }
 
 void Unit::rollback() noexcept {
   if (!open_) return;
+  impl_->writer->moved_aside.clear();
   open_ = false;
   try { impl_->writer->abort(); } catch (...) {}
   impl_->db->tx_rollback();
@@ -704,6 +722,7 @@ Json producer_of(const By& by, const std::string& output, const Json& own) {
   Json p = by.producer.is_object() ? by.producer : Json::object();
   if (!output.empty()) p["output"] = output;
   if (own.is_object()) for (const auto& [k, v] : own.items()) p[k] = v;
+  if (const auto filled = unrecorded_fills(); !filled.empty()) p["unrecorded_fills"] = filled;   // read with no record of the missing chunks (array_reader.h)
   return p;
 }
 void need_open(bool open) { if (!open) throw Error(code::not_writable, "unit: closed"); }
@@ -755,6 +774,7 @@ std::string Unit::replace(Cls cls, const std::string& path, bool replace, const 
     auto a = aside(n);
     while (ds.node_store().exists_prefix(join_key(a.first, loc))) a = aside(++n);
     sub.datastore().rename_prefix(join_key(sub.prefix(), loc), join_key(a.first, loc));
+    sub.moved_aside.push_back((std::filesystem::path(a.second) / loc).lexically_relative(ds.root()).generic_string());
     moved = a.second;
   };
   move_aside(cls == Cls::selection ? opt_text(*r, "array_path").value_or("") : opt_text(*r, "path").value_or(""));
@@ -782,6 +802,7 @@ std::string Unit::field(const FieldOut& f) {
   need_open(open_);
   FieldSpec fs;
   fs.name = f.name; fs.path = path_of(f); fs.kind = f.kind; fs.manifold_id = f.manifold_id; fs.value_type = f.value_type;
+  fs.id = f.id;
   if (!f.data.shape.empty()) fs.data = view_of(f.data, "field " + f.name);   // no data: a field with no array (its measurements carry the values)
   fs.array.compress = false;
   if (f.acquisition) fs.acquisition = *f.acquisition;
@@ -826,6 +847,7 @@ std::string Unit::operator_(const OperatorOut& o) {
   need_open(open_);
   OperatorSpec op;
   op.name = o.name; op.path = path_of(o); op.kind = o.kind; op.from_manifold_id = o.from_manifold_id;
+  op.id = o.id;
   if (o.analytic) {   // by its method: no array, no path (the schema's analytic layout)
     if (o.analytic->method.empty()) throw Error(code::invalid_argument, "operator " + o.name + ": an analytic operator names its method");
     if (o.sparse || !o.data.shape.empty()) throw Error(code::invalid_argument, "operator " + o.name + ": an analytic operator holds no array");
@@ -1131,6 +1153,7 @@ std::string Unit::selection(const SelectionOut& s) {
   if (s.of_field_id) at.of_field_id = *s.of_field_id;
   if (s.description) at.description = *s.description;
   if (s.label) at.label = *s.label;
+  at.id = s.id;
   // a Selection has no producer column: its producer record is in its parameters, the cache key under "cache" (the Studio's searchAtlas: params_json.search)
   const Json pj = producer_of(by_, s.output, s.producer);
   if (pj.contains("cache")) params["cache"] = pj["cache"];
@@ -1201,6 +1224,7 @@ std::string Unit::line(const LineOut& l) {
   auto named = [&](const std::string& n) { return db.one("SELECT m.id AS id FROM manifold m WHERE m.subject_id = ? AND m.name = ? AND m.type = 'line'", {V(impl_->id), V(n)}); };
   auto fits = [&](const std::string& lid) { return closed_form_line_fits(db, lid, l.n, l.spacing, l.origin); };
   std::string name = l.name;
+  if (l.id && named(name)) throw Error(code::already_exists, sub.name() + ": a line named " + name + " exists; a made line is stored under a name of its own");
   if (const auto r = named(name)) {
     if (fits(text(*r, "id"))) return text(*r, "id");
     if (l.alt.empty()) throw Error(code::already_exists, sub.name() + ": the line " + name + " exists with another grid; give another name");
@@ -1212,6 +1236,7 @@ std::string Unit::line(const LineOut& l) {
   }
   ManifoldSpec ms;
   ms.name = name;
+  ms.id = l.id;
   ms.path = folder_for("line", "", l.folder) + "/" + name;
   ms.type = "line";
   ms.n_vertices = l.n;
@@ -1299,7 +1324,8 @@ std::string Unit::surface(const SurfaceOut& o) {
   ms.type = "surface";
   ms.n_vertices = n;
   ms.topology = {"simplicial", 2, 1, std::string("ccw-outward"), {{2, path + "/faces"}}};
-  if (o.closed) { ms.topology.closed = *o.closed; ms.topology.orientable = *o.closed; }   // the maker's check: closed and consistently oriented together
+  if (o.closed) { ms.topology.closed = *o.closed; ms.topology.orientable = *o.closed; }
+  ms.extent = extent_of(o.vertices.f64.data(), n, 3, o.faces.data(), m);   // the maker's check: closed and consistently oriented together
   GeometrySpec g;
   g.form = "stored";
   g.cs_key = o.cs_key;
@@ -1327,6 +1353,7 @@ std::string Unit::points(const PointsOut& p) {
   if ((p.positions.shape.size() != 1 && !xyz) || p.positions.f64.empty() || p.positions.size() != p.positions.shape[0] * (xyz ? 3 : 1)) throw Error(code::invalid_argument, "points " + p.name + ": coordinates [n] or positions [n x 3] in float64");
   const std::int64_t n = p.positions.shape[0];
   const std::string path = path_of(p);
+  if (p.id && sub.find("manifold", path)) throw Error(code::already_exists, sub.name() + ": points at " + path + " exist; made points are stored under a name of their own");
   if (const auto r = sub.find("manifold", path)) {   // the same coordinates are the same axis; another one's is the caller's to replace first
     const Node have = node_of(Cls::manifold, rec::ManifoldRow::from_row(*r));
     if (have.n_vertices && *have.n_vertices == n) {
@@ -1341,10 +1368,12 @@ std::string Unit::points(const PointsOut& p) {
   ms.path = path;
   ms.type = "points";
   ms.n_vertices = n;
+  ms.id = p.id;
   ms.topology = {"none", 0, 1, std::nullopt, {}};
   GeometrySpec g;
   g.form = "stored";
   g.cs_key = p.cs_key;
+  if (!p.positions.f64.empty() && p.positions.shape.size() == 2) ms.extent = extent_of(p.positions.f64.data(), n, static_cast<int>(p.positions.shape[1]));
   g.positions_path = path;
   ms.geometry = g;
   if (p.derived_from_id) ms.cols.set("derived_from_id", *p.derived_from_id);
@@ -1460,6 +1489,16 @@ std::string Unit::graph(const GraphOut& o) {
   if (o.description) ms.cols.set("comment", *o.description);
   ms.cols.set("n_edges", nE);
   ms.cols.json("producer_json", producer_of(by_, o.output, o.producer));
+  ms.extent = extent_of(o.vertices.f64.data(), n, 3);
+  {   // a graph manifold's measure: its total length (the sum of its edges', each a vertex's half to its dual cell)
+    double length = 0;
+    for (std::int64_t e = 0; e < nE; ++e) {
+      const double* a = o.vertices.f64.data() + 3 * o.edges[static_cast<std::size_t>(2 * e)];
+      const double* b = o.vertices.f64.data() + 3 * o.edges[static_cast<std::size_t>(2 * e + 1)];
+      length += std::sqrt((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1]) + (b[2] - a[2]) * (b[2] - a[2]));
+    }
+    ms.extent["measure"] = length;
+  }
   const Values& v = o.vertices;
   const std::vector<std::int32_t>& e = o.edges;
   ms.populate = [&sub, &v, &e, path, n, nE](Store&, const std::string&) {
@@ -1472,7 +1511,7 @@ std::string Unit::graph(const GraphOut& o) {
 std::string Unit::product(const ProductOut& p) {
   need_open(open_);
   if (p.factors.size() < 2) throw Error(code::invalid_argument, "product: two factors or more");
-  return impl_->writer->product(p.factors, p.acquisition_id, true, p.name);
+  return impl_->writer->product(p.factors, p.acquisition_id, true, p.name, p.id);
 }
 
 // ---- dictionaries and edits ----

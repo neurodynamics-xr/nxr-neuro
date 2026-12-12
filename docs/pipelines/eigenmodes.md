@@ -40,13 +40,14 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | `normalize` | `--normalize` | false | - |  | make the modes orthonormal under the mass matrix after the solve (Cholesky whitening); the reference method does not |
 | `dense_limit` | `--dense-limit` | `3000` | vertices and faces |  | the complete solve of a small mesh: when the surface has at most this many vertices and faces and modes asks for every mode (at least vertices + faces - 2), both ladders are solved dense and whole (every exact and coexact mode, no lambda cut; about 5 x dense_limit^2 doubles, 360 MB at 3000); larger surfaces, or fewer modes asked, the iterative solve; 0: never |
 | `star1_floor` | `--star1-floor` | none | - |  | raise the edge cotan weights (the 1-form Hodge star) that fall below this up to it; null: no floor (nxr's; Rheome used 1e-6) |
+| `precision` | `--precision` | `float32` | - | float32, float64 | the stored eigenvectors' number type (the solve is double either way); float64 doubles their size, for checks tighter than float32's about 1e-7; a graph's modes are not affected |
 
 ## The chain of nodes
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`operators.hodge_dirac`](../nodes.md) | surface=surface, intrinsic=intrinsic | modes=$modes, shift=$shift, sigma=$sigma, slice=$slice, normalize=$normalize, star1_floor=$star1_floor, dense_limit=$dense_limit | modes, eigenvalues, kinds, eigenvectors |
-| before | [`meeg.graph_hodge_dirac`](../nodes.md) | graph=graph, area=area, conductance=conductance | null_tolerance=$null_tolerance | graph_modes, graph_eigenvalues, graph_kinds, graph_eigenvectors |
+| before | [`geometry.hodge_dirac`](../nodes.md) | surface=surface, intrinsic=intrinsic | modes=$modes, shift=$shift, sigma=$sigma, slice=$slice, normalize=$normalize, star1_floor=$star1_floor, dense_limit=$dense_limit, precision=$precision | modes, eigenvalues, kinds, eigenvectors |
+| before | [`geometry.graph_hodge_dirac`](../nodes.md) | graph=graph, area=area, conductance=conductance | null_tolerance=$null_tolerance | graph_modes, graph_eigenvalues, graph_kinds, graph_eigenvectors |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 
@@ -79,7 +80,7 @@ Stored (stem = `hodgeDirac`, or `hodgeDirac__<surface>` for a surface that is no
   <stem>                      the eigenvalue line: points, one per mode, coordinate mu = sqrt(lambda) > 0 ascending (the operator's eigenvalues)
   <stem>_eigenvalues          field on the line: lambda = mu^2 (of_operator: the eigenvectors)
   <stem>_kinds                selection (partition) of the line: exact (label 0) or coexact (label 2)
-  <stem>_eigenvectors         operator, the line (cell 0) -> the intrinsic triangulation (cell key 0+1+2) [(V + E + F) x K], float32: each mode's mixed form, rows 0-forms [0, V) (psi/sqrt2;
+  <stem>_eigenvectors         operator, the line (cell 0) -> the intrinsic triangulation (cell key 0+1+2) [(V + E + F) x K], float32 (`precision`: float64): each mode's mixed form, rows 0-forms [0, V) (psi/sqrt2;
                               0 for a coexact mode) · 1-forms [V, V+E) (d psi/(mu sqrt2) or *1^-1 d1^T *2 chi/(mu sqrt2)) · 2-forms [V+E, V+E+F) (chi/sqrt2; 0 for an exact mode), orthonormal under
                               the stars *0, *1, *2; synthesis (the line -> the triangulation); the analysis is its D106 pair, not stored. A coexact mode's stream function at the vertices is not
                               stored: a vertex reader derives it from the 2-form part (each vertex the mean over its faces of *2 chi/sqrt2, the reference's face-to-vertex operator)

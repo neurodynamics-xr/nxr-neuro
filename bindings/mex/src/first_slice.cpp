@@ -13,29 +13,29 @@
 #include "first_slice_internal.h"
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/transport.h"
-#include "nxr/signal/surface_calculus.h"
+#include "nxr/spectral/surface/surface_calculus.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/geometry/mesh.h"
 #include "nxr/geometry/curvature.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/operators/trivial_connection.h"
+#include "nxr/geometry/trivial_connection.h"
 #include "nxr/geometry/parametrization.h"
-#include "nxr/operators/factorization.h"
-#include "nxr/operators/dec.h"
-#include "nxr/operators/dirac.h"
-#include "nxr/operators/laplacians.h"
-#include "nxr/operators/eigen.h"
-#include "nxr/signal/hodge_decomposition.h"
-#include "nxr/operators/assembled.h"
-#include "nxr/synthesis/fields.h"
-#include "nxr/signal/filters.h"
+#include "nxr/geometry/factorization.h"
+#include "nxr/geometry/dec.h"
+#include "nxr/geometry/dirac.h"
+#include "nxr/geometry/laplacians.h"
+#include "nxr/geometry/eigen.h"
+#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/geometry/assembled.h"
+#include "nxr/geometry/fields.h"
+#include "nxr/spectral/line/filters.h"
 #ifdef NXR_MEX_WITH_IO
 #include "nxr/io/errors.h"
 #endif
-#include "nxr/stats/pca.h"
-#include "nxr/signal/spectral.h"
+#include "nxr/statistics/pca.h"
+#include "nxr/spectral/line/spectral.h"
 
 namespace nxr::mex {
 #ifdef NXR_MEX_WITH_IO
@@ -54,42 +54,42 @@ void need(int nrhs, int n, const char* cmd) {
   throw std::invalid_argument(std::string(what) + " '" + got + "' is not one of " + allowed);
 }
 
-nxr::signal::spectral::Window parse_window(const std::string& s) {
-  using nxr::signal::spectral::Window;
+nxr::spectral::welch::Window parse_window(const std::string& s) {
+  using nxr::spectral::welch::Window;
   if (s == "hann") return Window::Hann;
   if (s == "hamming") return Window::Hamming;
   if (s == "blackman") return Window::Blackman;
   if (s == "rectangular") return Window::Rectangular;
   bad_name("window", s, "hann, hamming, blackman, rectangular");
 }
-nxr::signal::spectral::Detrend parse_detrend(const std::string& s) {
-  using nxr::signal::spectral::Detrend;
+nxr::spectral::welch::Detrend parse_detrend(const std::string& s) {
+  using nxr::spectral::welch::Detrend;
   if (s == "none") return Detrend::None;
   if (s == "constant") return Detrend::Constant;
   if (s == "linear") return Detrend::Linear;
   bad_name("detrend", s, "none, constant, linear");
 }
-nxr::signal::spectral::Scaling parse_scaling(const std::string& s) {
-  using nxr::signal::spectral::Scaling;
+nxr::spectral::welch::Scaling parse_scaling(const std::string& s) {
+  using nxr::spectral::welch::Scaling;
   if (s == "density") return Scaling::Density;
   if (s == "spectrum") return Scaling::Spectrum;
   if (s == "chain") return Scaling::Chain;
   bad_name("scaling", s, "density, spectrum, chain");
 }
-nxr::signal::filters::Method parse_method(const std::string& s) {
-  if (s == "fir") return nxr::signal::filters::Method::Fir;
-  if (s == "iir") return nxr::signal::filters::Method::Iir;
+nxr::spectral::filters::Method parse_method(const std::string& s) {
+  if (s == "fir") return nxr::spectral::filters::Method::Fir;
+  if (s == "iir") return nxr::spectral::filters::Method::Iir;
   bad_name("method", s, "fir, iir");
 }
-nxr::signal::filters::Edge parse_edge(const std::string& s) {
-  if (s == "mean_of_transient") return nxr::signal::filters::Edge::MeanOfTransient;
-  if (s == "zeros") return nxr::signal::filters::Edge::Zeros;
+nxr::spectral::filters::Edge parse_edge(const std::string& s) {
+  if (s == "mean_of_transient") return nxr::spectral::filters::Edge::MeanOfTransient;
+  if (s == "zeros") return nxr::spectral::filters::Edge::Zeros;
   bad_name("edge", s, "mean_of_transient, zeros");
 }
 
 // the arguments of a Welch call from a[0]: sfreq, segment_samples, overlap, window, periodic, detrend, scaling
-nxr::signal::spectral::WelchOptions welch_options(const mxArray** a) {
-  nxr::signal::spectral::WelchOptions o;
+nxr::spectral::welch::WelchOptions welch_options(const mxArray** a) {
+  nxr::spectral::welch::WelchOptions o;
   o.sfreq = get_scalar(a[0], "sfreq");
   const double n = get_scalar(a[1], "segment_samples");
   if (n < 1 || n != std::floor(n)) throw std::invalid_argument("segment_samples must be a positive integer");
@@ -113,14 +113,14 @@ std::vector<std::uint8_t> get_good(const mxArray* a, Eigen::Index samples, bool&
   return g;
 }
 
-// [frequencies, psd, segments, segments_skipped] = compute.signal.psd(x, sfreq, segment_samples, overlap, window, periodic, detrend, scaling, good)
+// [frequencies, psd, segments, segments_skipped] = compute.spectral.psd(x, sfreq, segment_samples, overlap, window, periodic, detrend, scaling, good)
 void welchPsd(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
-  need(nrhs, 9, "compute.signal.psd");
+  need(nrhs, 9, "compute.spectral.psd");
   const Matrix x = get_matrix(prhs[1], "x");
   const auto opt = welch_options(prhs + 2);
   bool given = false;
   const auto good = get_good(prhs[9], x.m.cols(), given);
-  nxr::signal::spectral::WelchResult r = nxr::signal::spectral::psd(x.m, opt, given ? &good : nullptr);
+  nxr::spectral::welch::WelchResult r = nxr::spectral::welch::psd(x.m, opt, given ? &good : nullptr);
   plhs[0] = give_vector(r.frequencies, false, true);
   plhs[1] = give(r.psd, x.single);
   plhs[2] = give_scalar(static_cast<double>(r.segments));
@@ -143,23 +143,23 @@ mxArray* give_stack(const std::vector<Eigen::MatrixXd>& stack, std::size_t rows,
   return a;
 }
 
-// [frequencies, real, imag, segments, segments_skipped] = compute.signal.xpsd(x, sfreq, segment_samples, overlap, window, periodic, detrend, scaling,
+// [frequencies, real, imag, segments, segments_skipped] = compute.spectral.xpsd(x, sfreq, segment_samples, overlap, window, periodic, detrend, scaling,
 //                                                                                 bins, mean, quadrature, good)       bins: [G x 2], 1-based
 void welchCross(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
-  need(nrhs, 12, "compute.signal.xpsd");
+  need(nrhs, 12, "compute.spectral.xpsd");
   const Matrix x = get_matrix(prhs[1], "x");
   const auto opt = welch_options(prhs + 2);
   const Matrix b = get_matrix(prhs[9], "bins");
   if (b.m.cols() != 2) throw std::invalid_argument("bins is [groups, 2]: first and last bin of each group");
   const bool mean = get_bool(prhs[10], "mean"), quadrature = get_bool(prhs[11], "quadrature");
-  std::vector<nxr::signal::spectral::BinGroup> groups;
+  std::vector<nxr::spectral::welch::BinGroup> groups;
   for (Eigen::Index g = 0; g < b.m.rows(); ++g) {
     if (b.m(g, 0) < 1 || b.m(g, 1) < b.m(g, 0)) throw std::invalid_argument("each bin group runs from first to last, 1-based (bin 1 is DC)");
     groups.push_back({static_cast<std::size_t>(b.m(g, 0)) - 1, static_cast<std::size_t>(b.m(g, 1)) - 1, mean});
   }
   bool given = false;
   const auto good = get_good(prhs[12], x.m.cols(), given);
-  nxr::signal::spectral::CrossWelchResult r = nxr::signal::spectral::xpsd(x.m, opt, groups, quadrature, given ? &good : nullptr);
+  nxr::spectral::welch::CrossWelchResult r = nxr::spectral::welch::xpsd(x.m, opt, groups, quadrature, given ? &good : nullptr);
   const std::size_t c = static_cast<std::size_t>(x.m.rows());
   plhs[0] = give_vector(r.frequencies, false, true);
   plhs[1] = give_stack(r.S, c, c, x.single);
@@ -168,12 +168,12 @@ void welchCross(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
   plhs[4] = give_scalar(static_cast<double>(r.segmentsSkipped));
 }
 
-// y = compute.signal.<kind>(x, sfreq, lower, upper, frequencies, method, ripple, transition_bandwidth, edge, transient_energy, transient_samples, remove_mean,
+// y = compute.spectral.<kind>(x, sfreq, lower, upper, frequencies, method, ripple, transition_bandwidth, edge, transient_energy, transient_samples, remove_mean,
 //                       notch_bandwidth, bandstop_order); the kind is the command's last part. [] stands for an option not given.
 void filterApply(const std::string& kind, int, mxArray** plhs, int nrhs, const mxArray** prhs) {
-  need(nrhs, 14, "compute.signal.*");
+  need(nrhs, 14, "compute.spectral.*");
   const Matrix x = get_matrix(prhs[1], "x");
-  nxr::signal::filters::FilterOptions o = nxr::signal::filters::brainstormFilterOptions(get_scalar(prhs[2], "sfreq"));
+  nxr::spectral::filters::FilterOptions o = nxr::spectral::filters::brainstormFilterOptions(get_scalar(prhs[2], "sfreq"));
   const double lower = get_scalar(prhs[3], "lower"), upper = get_scalar(prhs[4], "upper");
   const Eigen::VectorXd freqs = get_vector(prhs[5], "frequencies");
   if (!is_unset(prhs[6])) o.method = parse_method(get_string(prhs[6], "method"));
@@ -190,25 +190,25 @@ void filterApply(const std::string& kind, int, mxArray** plhs, int nrhs, const m
   if (!is_unset(prhs[13])) o.notchBandwidth = get_scalar(prhs[13], "notch_bandwidth");
   o.bandstopOrder = static_cast<int>(get_scalar(prhs[14], "bandstop_order"));
   Eigen::MatrixXd y;
-  if (kind == "lowpass") y = nxr::signal::filters::lowpass(x.m, upper, o);
-  else if (kind == "highpass") y = nxr::signal::filters::highpass(x.m, lower, o);
-  else if (kind == "bandpass") y = nxr::signal::filters::bandpass(x.m, lower, upper, o);
-  else if (kind == "bandstop") y = nxr::signal::filters::bandstop(x.m, lower, upper, o);
-  else if (kind == "notch") y = nxr::signal::filters::notch(x.m, std::vector<double>(freqs.data(), freqs.data() + freqs.size()), o);
+  if (kind == "lowpass") y = nxr::spectral::filters::lowpass(x.m, upper, o);
+  else if (kind == "highpass") y = nxr::spectral::filters::highpass(x.m, lower, o);
+  else if (kind == "bandpass") y = nxr::spectral::filters::bandpass(x.m, lower, upper, o);
+  else if (kind == "bandstop") y = nxr::spectral::filters::bandstop(x.m, lower, upper, o);
+  else if (kind == "notch") y = nxr::spectral::filters::notch(x.m, std::vector<double>(freqs.data(), freqs.data() + freqs.size()), o);
   else throw std::invalid_argument("filter kind '" + kind + "' is not one of lowpass, highpass, bandpass, bandstop, notch");
   plhs[0] = give(y, x.single);
 }
 
-// [components, singular_values, explained_variance, explained_variance_ratio, scores, mean, scale, rank] = compute.stats.pca(x, scale)
+// [components, singular_values, explained_variance, explained_variance_ratio, scores, mean, scale, rank] = compute.statistics.pca(x, scale)
 void pcaFit(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
-  need(nrhs, 2, "compute.stats.pca");
+  need(nrhs, 2, "compute.statistics.pca");
   const Matrix x = get_matrix(prhs[1], "x");
-  nxr::stats::PcaOptions o;
+  nxr::statistics::PcaOptions o;
   const std::string s = get_string(prhs[2], "scale");
-  if (s == "none") o.scale = nxr::stats::Scale::None;
-  else if (s == "unit_variance") o.scale = nxr::stats::Scale::UnitVariance;
+  if (s == "none") o.scale = nxr::statistics::Scale::None;
+  else if (s == "unit_variance") o.scale = nxr::statistics::Scale::UnitVariance;
   else bad_name("scale", s, "none, unit_variance");
-  nxr::stats::PcaResult r = nxr::stats::pca(x.m, o);
+  nxr::statistics::PcaResult r = nxr::statistics::pca(x.m, o);
   plhs[0] = give(r.components, x.single);
   plhs[1] = give_vector(r.singularValues, x.single, true);
   plhs[2] = give_vector(r.explainedVariance, x.single, true);
@@ -219,9 +219,9 @@ void pcaFit(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
   plhs[7] = give_scalar(static_cast<double>(r.rank));
 }
 
-// y = compute.stats.reconstruct(scores, components, mean, scale, k)
+// y = compute.statistics.reconstruct(scores, components, mean, scale, k)
 void pcaReconstruct(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
-  need(nrhs, 5, "compute.stats.reconstruct");
+  need(nrhs, 5, "compute.statistics.reconstruct");
   const Matrix scores = get_matrix(prhs[1], "scores"), comps = get_matrix(prhs[2], "components");
   const Eigen::VectorXd mean = get_vector(prhs[3], "mean"), scale = get_vector(prhs[4], "scale");
   const double kd = get_scalar(prhs[5], "k");
@@ -229,12 +229,12 @@ void pcaReconstruct(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
   if (kd < 0 || kd != std::floor(kd) || k > comps.m.rows() || k > scores.m.cols()) throw std::invalid_argument("k is from 0 to the number of components held");
   if (comps.m.cols() != mean.size() || mean.size() != scale.size()) throw std::invalid_argument("mean and scale hold one value per feature");
   if (scores.m.cols() != comps.m.rows()) throw std::invalid_argument("scores and components hold the same number of components");
-  plhs[0] = give(nxr::stats::reconstruct(scores.m, comps.m, mean, scale, static_cast<int>(k)), scores.single);
+  plhs[0] = give(nxr::statistics::reconstruct(scores.m, comps.m, mean, scale, static_cast<int>(k)), scores.single);
 }
 
-// [eigenvalues, eigenvectors, n_converged] = compute.operators.eigen(vertices, faces, k, sigma, normalize, remove_dc, intrinsic_delaunay); faces 1-based
+// [eigenvalues, eigenvectors, n_converged] = compute.geometry.eigen(vertices, faces, k, sigma, normalize, remove_dc, intrinsic_delaunay); faces 1-based
 void manifoldEigenmodes(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
-  need(nrhs, 7, "compute.operators.eigen");
+  need(nrhs, 7, "compute.geometry.eigen");
   const Matrix v = get_matrix(prhs[1], "vertices");
   const Matrix f = get_matrix(prhs[2], "faces");
   if (v.m.cols() != 3 || f.m.cols() != 3) throw std::invalid_argument("vertices and faces are [n, 3]");
@@ -254,8 +254,8 @@ void manifoldEigenmodes(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
   const double sigma = hasSigma ? get_scalar(prhs[4], "sigma") : 0.0;
   const bool normalize = get_bool(prhs[5], "normalize"), removeDc = get_bool(prhs[6], "remove_dc"), delaunay = get_bool(prhs[7], "intrinsic_delaunay");
   const nxr::geometry::SurfaceArrays surface = nxr::geometry::surfaceArrays(xyz.data(), nV, tri.data(), nF, nxr::geometry::intrinsicOptions(delaunay));
-  auto ops = nxr::operators::assembleManifoldOperators(surface);
-  auto r = nxr::operators::eigen(ops.cotanLaplacian, ops.mass, k, hasSigma ? sigma : nxr::operators::kShiftLadder, normalize, removeDc);
+  auto ops = nxr::geometry::assembleManifoldOperators(surface);
+  auto r = nxr::geometry::eigen(ops.cotanLaplacian, ops.mass, k, hasSigma ? sigma : nxr::geometry::kShiftLadder, normalize, removeDc);
   plhs[0] = give_vector(r.eigenvalues, false, false);
   plhs[1] = give(r.eigenvectors, false);
   plhs[2] = give_scalar(static_cast<double>(r.nConverged));
@@ -264,17 +264,64 @@ void manifoldEigenmodes(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
 // The commands renamed to the toolbox words (one word per thing across the C++ function, the node and the bindings; the test names_across_layers reads this table):
 // an old string is REFUSED with the new name, never answered as an alias.
 const char* const kRetiredCommands[][2] = {
-    {"compute.welch.psd", "compute.signal.psd"},
-    {"compute.welch.cross_spectrum", "compute.signal.xpsd"},
-    {"compute.pca.pca", "compute.stats.pca"},
-    {"compute.pca.reconstruct", "compute.stats.reconstruct"},
-    {"compute.manifold.eigenmodes", "compute.operators.eigen"},
+    // the library grouped by mathematics (2026-12-11): the commands under their grouping's name
+    {"compute.operators.eigen", "compute.geometry.eigen"},
+    {"compute.select.crossings", "compute.selection.crossings"},
+    {"compute.select.detectBursts", "compute.selection.detectBursts"},
+    {"compute.select.keepSpans", "compute.selection.keepSpans"},
+    {"compute.select.mad", "compute.selection.mad"},
+    {"compute.select.median", "compute.selection.median"},
+    {"compute.select.mergeSpans", "compute.selection.mergeSpans"},
+    {"compute.select.risefall", "compute.selection.risefall"},
+    {"compute.select.stagesOf", "compute.selection.stagesOf"},
+    {"compute.signal.bandAnalytic", "compute.spectral.bandAnalytic"},
+    {"compute.signal.bandEnvelope", "compute.spectral.bandEnvelope"},
+    {"compute.signal.graphBank", "compute.spectral.graphBank"},
+    {"compute.signal.gwt", "compute.spectral.gwt"},
+    {"compute.signal.igwt", "compute.spectral.igwt"},
+    {"compute.signal.ijwt", "compute.spectral.ijwt"},
+    {"compute.signal.iwt", "compute.spectral.iwt"},
+    {"compute.signal.jwt", "compute.spectral.jwt"},
+    {"compute.signal.psd", "compute.spectral.psd"},
+    {"compute.signal.timeBank", "compute.spectral.timeBank"},
+    {"compute.signal.wt", "compute.spectral.wt"},
+    {"compute.signal.xpsd", "compute.spectral.xpsd"},
+    {"compute.stats.pca", "compute.statistics.pca"},
+    {"compute.stats.reconstruct", "compute.statistics.reconstruct"},
+    {"operators.assembleConnectionLaplacian", "geometry.assembleConnectionLaplacian"},
+    {"operators.assembleDECOperators", "geometry.assembleDECOperators"},
+    {"operators.assembleManifoldOperators", "geometry.assembleManifoldOperators"},
+    {"operators.assembleTrivialConnectionLaplacian", "geometry.assembleTrivialConnectionLaplacian"},
+    {"operators.eigen", "geometry.eigen"},
+    {"operators.fieldById", "geometry.fieldById"},
+    {"operators.frameTransport", "geometry.frameTransport"},
+    {"operators.gradient", "geometry.gradient"},
+    {"operators.liftToFrame", "geometry.liftToFrame"},
+    {"operators.liftToWorld", "geometry.liftToWorld"},
+    {"operators.normalize", "geometry.normalize"},
+    {"operators.operatorById", "geometry.operatorById"},
+    {"operators.poisson", "geometry.poisson"},
+    {"operators.removeDC", "geometry.removeDC"},
+    {"operators.trivial", "geometry.trivial"},
+    {"signal.hodge", "spectral.hodge"},
+    {"signal.isoline", "spectral.isoline"},
+    {"signal.streamline", "spectral.streamline"},
+    {"signal.whitney", "spectral.whitney"},
+    {"synthesis.dampedWave", "geometry.dampedWave"},
+    {"synthesis.delta", "geometry.delta"},
+    {"synthesis.heatDiffusion", "geometry.heatDiffusion"},
+    {"synthesis.randomDecomposed1Form", "geometry.randomDecomposed1Form"},
+    {"compute.welch.psd", "compute.spectral.psd"},
+    {"compute.welch.cross_spectrum", "compute.spectral.xpsd"},
+    {"compute.pca.pca", "compute.statistics.pca"},
+    {"compute.pca.reconstruct", "compute.statistics.reconstruct"},
+    {"compute.manifold.eigenmodes", "compute.geometry.eigen"},
     // the commands of the former surface class, now the library's functions by toolbox name (array-based: the surface is the data of `geometry.surfaceArrays`)
-    {"assembleManifoldOperators", "operators.assembleManifoldOperators"},
-    {"solve", "operators.eigen"},
-    {"precompute", "operators.eigen"},
-    {"normalize", "operators.normalize"},
-    {"removeDC", "operators.removeDC"},
+    {"assembleManifoldOperators", "geometry.assembleManifoldOperators"},
+    {"solve", "geometry.eigen"},
+    {"precompute", "geometry.eigen"},
+    {"normalize", "geometry.normalize"},
+    {"removeDC", "geometry.removeDC"},
     {"fixDelaunay", "geometry.fixDelaunay"},
     {"parallel", "geometry.parallel"},
     {"extendScalar", "geometry.extendScalar"},
@@ -284,68 +331,68 @@ const char* const kRetiredCommands[][2] = {
     {"heat", "geometry.heat"},
     {"smoothFace", "geometry.smoothFace"},
     {"smoothVertex", "geometry.smoothVertex"},
-    {"assembleDECOperators", "operators.assembleDECOperators"},
-    {"assembleConnectionLaplacian", "operators.assembleConnectionLaplacian"},
-    {"trivialConnectionLaplacian", "operators.assembleTrivialConnectionLaplacian"},
+    {"assembleDECOperators", "geometry.assembleDECOperators"},
+    {"assembleConnectionLaplacian", "geometry.assembleConnectionLaplacian"},
+    {"trivialConnectionLaplacian", "geometry.assembleTrivialConnectionLaplacian"},
     {"frames", "geometry.frames"},
     {"vertexFrames", "geometry.vertexFrames"},
     {"normals", "geometry.normals"},
-    {"poisson", "operators.poisson"},
+    {"poisson", "geometry.poisson"},
     {"tracePath", "geometry.tracePath"},
-    {"hodge", "signal.hodge"},
+    {"hodge", "spectral.hodge"},
     {"curvatures", "geometry.curvatures"},
     {"bff", "geometry.bff"},
-    {"isoline", "signal.isoline"},
-    {"directionField", "operators.trivial"},
-    {"trivial", "operators.trivial"},
-    {"streamline", "signal.streamline"},
-    {"whitney", "signal.whitney"},
-    {"gradient", "operators.gradient"},
-    {"heatDiffusion", "synthesis.heatDiffusion"},
-    {"dampedWave", "synthesis.dampedWave"},
-    {"randomDecomposed1Form", "synthesis.randomDecomposed1Form"},
-    {"frameTransport", "operators.frameTransport"},
-    {"liftToWorld", "operators.liftToWorld"},
-    {"liftToFrame", "operators.liftToFrame"},
-    {"operatorInfo", "operators.operatorById"},
-    {"fieldInfo", "operators.fieldById"},
+    {"isoline", "spectral.isoline"},
+    {"directionField", "geometry.trivial"},
+    {"trivial", "geometry.trivial"},
+    {"streamline", "spectral.streamline"},
+    {"whitney", "spectral.whitney"},
+    {"gradient", "geometry.gradient"},
+    {"heatDiffusion", "geometry.heatDiffusion"},
+    {"dampedWave", "geometry.dampedWave"},
+    {"randomDecomposed1Form", "geometry.randomDecomposed1Form"},
+    {"frameTransport", "geometry.frameTransport"},
+    {"liftToWorld", "geometry.liftToWorld"},
+    {"liftToFrame", "geometry.liftToFrame"},
+    {"operatorInfo", "geometry.operatorById"},
+    {"fieldInfo", "geometry.fieldById"},
 };
 // The context of the surface class is gone with the class (the surface is data, `geometry.surfaceArrays`, passed to each command): these commands are removed, not renamed.
 const char* const kRemovedContextCommands[] = {"create", "destroy", "topology", "geometry", "gauge", "bundle", "operators", "embedded", "intrinsic", "extrinsic", "facets"};
 // The stripe-pattern commands are removed (geometry-central\'s stripe patterns are not reproducible run to run and read out of bounds), not renamed.
 const char* const kRemovedStripeCommands[] = {"compute", "computeFreq", "geometry.compute", "geometry.computeFreq", "uv.stripe", "uv.stripeFreq"};
-// "compute.filter.<kind>" became "compute.signal.<kind>"
+// "compute.filter.<kind>" became "compute.spectral.<kind>"
 bool retired(const std::string& cmd, std::string& renamed) {
   for (const auto& r : kRetiredCommands) if (cmd == r[0]) { renamed = r[1]; return true; }
-  if (cmd.rfind("compute.filter.", 0) == 0) { renamed = "compute.signal." + cmd.substr(15); return true; }
+  if (cmd.rfind("compute.filter.", 0) == 0) { renamed = "compute.spectral." + cmd.substr(15); return true; }
   return false;
 }
 
 bool dispatchOps(const std::string& cmd, int nlhs, mxArray** plhs, int nrhs, const mxArray** prhs) {
-  if (cmd == "compute.signal.psd") welchPsd(nlhs, plhs, nrhs, prhs);
-  else if (cmd == "compute.signal.xpsd") welchCross(nlhs, plhs, nrhs, prhs);
-  else if (cmd == "compute.signal.bandAnalytic") access::signalBandAnalytic(nlhs, plhs, nrhs, prhs);
-  else if (cmd == "compute.signal.bandEnvelope") access::signalBandEnvelope(nlhs, plhs, nrhs, prhs);
-  else if (cmd == "compute.signal.timeBank") access::signalTimeBank(nlhs, plhs, nrhs, prhs);
-  else if (cmd == "compute.signal.wt") access::signalWt(nlhs, plhs, nrhs, prhs);
-  else if (cmd == "compute.signal.iwt") access::signalIwt(nlhs, plhs, nrhs, prhs);
-  else if (cmd == "compute.signal.graphBank") access::signalGraphBank(nlhs, plhs, nrhs, prhs);
-  else if (cmd == "compute.signal.gwt") access::signalGwt(nlhs, plhs, nrhs, prhs);
-  else if (cmd == "compute.signal.igwt") access::signalIgwt(nlhs, plhs, nrhs, prhs);
-  else if (cmd == "compute.signal.jwt") access::signalJwt(nlhs, plhs, nrhs, prhs);
-  else if (cmd == "compute.signal.ijwt") access::signalIjwt(nlhs, plhs, nrhs, prhs);
-  else if (cmd == "compute.select.median") access::selectMedian(nlhs, plhs, nrhs, prhs);
-  else if (cmd == "compute.select.mad") access::selectMad(nlhs, plhs, nrhs, prhs);
-  else if (cmd == "compute.select.crossings") access::selectCrossings(nlhs, plhs, nrhs, prhs);
-  else if (cmd == "compute.select.mergeSpans") access::selectMergeSpans(nlhs, plhs, nrhs, prhs);
-  else if (cmd == "compute.select.keepSpans") access::selectKeepSpans(nlhs, plhs, nrhs, prhs);
-  else if (cmd == "compute.select.detectBursts") access::selectDetectBursts(nlhs, plhs, nrhs, prhs);
-  else if (cmd == "compute.select.risefall") access::selectRisefall(nlhs, plhs, nrhs, prhs);
-  else if (cmd == "compute.select.stagesOf") access::selectStages(nlhs, plhs, nrhs, prhs);
-  else if (cmd.rfind("compute.signal.", 0) == 0) filterApply(cmd.substr(15), nlhs, plhs, nrhs, prhs);
-  else if (cmd == "compute.stats.pca") pcaFit(nlhs, plhs, nrhs, prhs);
-  else if (cmd == "compute.stats.reconstruct") pcaReconstruct(nlhs, plhs, nrhs, prhs);
-  else if (cmd == "compute.operators.eigen") manifoldEigenmodes(nlhs, plhs, nrhs, prhs);
+  if (cmd == "compute.spectral.psd") welchPsd(nlhs, plhs, nrhs, prhs);
+  else if (cmd == "compute.spectral.xpsd") welchCross(nlhs, plhs, nrhs, prhs);
+  else if (cmd == "compute.spectral.bandAnalytic") access::signalBandAnalytic(nlhs, plhs, nrhs, prhs);
+  else if (cmd == "compute.spectral.bandEnvelope") access::signalBandEnvelope(nlhs, plhs, nrhs, prhs);
+  else if (cmd == "compute.spectral.timeBank") access::signalTimeBank(nlhs, plhs, nrhs, prhs);
+  else if (cmd == "compute.spectral.wt") access::signalWt(nlhs, plhs, nrhs, prhs);
+  else if (cmd == "compute.spectral.iwt") access::signalIwt(nlhs, plhs, nrhs, prhs);
+  else if (cmd == "compute.spectral.graphBank") access::signalGraphBank(nlhs, plhs, nrhs, prhs);
+  else if (cmd == "compute.spectral.gwt") access::signalGwt(nlhs, plhs, nrhs, prhs);
+  else if (cmd == "compute.spectral.igwt") access::signalIgwt(nlhs, plhs, nrhs, prhs);
+  else if (cmd == "compute.spectral.jwt") access::signalJwt(nlhs, plhs, nrhs, prhs);
+  else if (cmd == "compute.spectral.ijwt") access::signalIjwt(nlhs, plhs, nrhs, prhs);
+  else if (cmd == "compute.selection.median") access::selectMedian(nlhs, plhs, nrhs, prhs);
+  else if (cmd == "compute.selection.mad") access::selectMad(nlhs, plhs, nrhs, prhs);
+  else if (cmd == "compute.selection.crossings") access::selectCrossings(nlhs, plhs, nrhs, prhs);
+  else if (cmd == "compute.selection.mergeSpans") access::selectMergeSpans(nlhs, plhs, nrhs, prhs);
+  else if (cmd == "compute.selection.keepSpans") access::selectKeepSpans(nlhs, plhs, nrhs, prhs);
+  else if (cmd == "compute.selection.detectBursts") access::selectDetectBursts(nlhs, plhs, nrhs, prhs);
+  else if (cmd == "compute.selection.risefall") access::selectRisefall(nlhs, plhs, nrhs, prhs);
+  else if (cmd == "compute.selection.stagesOf") access::selectStages(nlhs, plhs, nrhs, prhs);
+  else if (cmd.rfind("compute.spectral.", 0) == 0) filterApply(cmd.substr(std::string("compute.spectral.").size()), nlhs, plhs, nrhs, prhs);
+  else if (cmd == "compute.statistics.pca") pcaFit(nlhs, plhs, nrhs, prhs);
+  else if (cmd == "compute.statistics.reconstruct") pcaReconstruct(nlhs, plhs, nrhs, prhs);
+  else if (cmd == "compute.geometry.eigen") manifoldEigenmodes(nlhs, plhs, nrhs, prhs);
   else return false;
   return true;
 }

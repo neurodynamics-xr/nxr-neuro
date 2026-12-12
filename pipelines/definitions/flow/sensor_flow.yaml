@@ -1,0 +1,107 @@
+# THE SENSOR-SPACE FLOW ANALYSIS (spec docs/specs/2026-11-24-sensor-flow.md): the flow of the magnetic field on the sensor surface, per atom of the joint frequency x eigenvalue level.
+# THE CHUNK FFT IS STORED ONCE (the pipeline `rfft`, on the recording's channels, `{recording}_rfft`): this run reads it, made first over the run's span when it is not
+# stored for it (`made_by ... span: recording`: the recording's stored chunk FFT, full resolution, made once; this run reads its region: its chunks and the bins of frequency_span), and spectral.apply_to_spectra reads it in the serving operator's rows bin
+# by bin (equal to the operator before the transform). The recording is read for its shape only. The chunk spectra below are made from it, never by transforming again.
+#
+# THE GRAPH. before: the sensor surface's Hodge-Dirac eigenvectors + its vertex-to-channel map --[spectral.mode_analysis, modes exact_and_constant, unit_mass]--> the serving operator (the field's
+# coordinates: the constant and the exact modes), bound once.
+# chunks: recording, each chunk with an overlap of half a chunk on each side (reflected at the recording's ends) --[operators.linear_map: the serving operator; spectral.rfft: one transform of 2^16 samples, no window, no
+# taper, no zero padding, the bins of [0, 60) Hz]--> the chunk's spectrum --[spectral.chunk_spectra]--> the cross-spectrum in its factored form, stored.
+# after: --[spectral.spectral_flow: the atoms (Gaussians normalised by the sum of their squared gains) x the cos² eigenvalue bands and their pairs]--> power, phase current per edge and
+# per vertex, Hodge-Dirac flow coefficients, potential and stream; --[spectral.atom_time_cells]--> the same summed over each tile of the STORED time grid (measurements over grid x atoms x bands); --[statistics.sign_flip_consistency]--> R1 per edge on those cells rolled up to each atom's own window;
+# optional (aperiodic: true): --[spectral.sensor_power]--> --[statistics.aperiodic_fit]--> each sensor's aperiodic background.
+# Every value below is a stated choice of this definition (the nodes default nothing). The atoms and bands are kernel sets made first by `select_kernels` (nxr's flow analysis's atoms: centres
+# 4 x 2^(k/5) Hz, k = 0..16, gaussian, chart linear, width_rule proportional, width 0.19622 (FWHM = 2 sqrt(2 ln 2) / 12 x the centre: a standard deviation of centre / 12), gain 2;
+# the bands: profile cos2_partition on the eigenvalue line, chart log2, centres as wavelengths).
+#
+# What it cannot resolve: the field on the helmet only (no source, no field spread); patterns shorter than about two sensor spacings; a whole-run cross-spectrum keeps the net
+# quadrature only (the time cells test it); the apparent speed derived at read is an upper bound; an incomplete eigensolve leaves coordinates and flow modes out (stated).
+#
+# THE SPAN (issue #291): the run reads the span the caller names (--chunks K | A-B | all, or --start/--stop, snapped to whole tiles); the stored time grid always covers the whole
+# line and is RESTRICTED to the span's tiles (the same codes: a tile outside the span is NaN in the cells), never made again; the span is in the run's producer (run.span, and the
+# cells' grid.span) and in its cache key, so a span run is never read as the whole recording's. A one-chunk canary: --chunks 0.
+#
+#   nxr-neuro run sensor_flow --dataset D --subject S --recording REC --all --package hodgeDirac__SURFACE --channel-map SURFACE_map --atoms "ATOMS" --bands "BANDS"
+pipeline: sensor_flow
+version: 1
+description: the flow of the field on the sensor surface per atom of the joint frequency x eigenvalue level - chunk spectra with overlap, power, phase currents, Hodge-Dirac flow, band pairs, time cells and their sign-flip test
+scope: subject
+
+inputs:
+  recording:   {field: recording, each: true, where: {name: $recording}, read: shape}
+  recording_channels: {manifold: any, is: recording.manifold.0, hint: "the recording's channels: their stored projectors (the projector step reads them)"}
+  channel_spectra: {statistic: any, where: {name: "${recording}_rfft"}, made_by: {pipeline: rfft, with: {recording: $recording, overlap_samples: $overlap_samples, transform_samples: $transform_samples}, span: recording}, region: {chunks: run, frequency_span: $frequency_span}, hint: "the recording's chunk FFT on its channels (`nxr-neuro run rfft`): found, or made first over this run's span when it is not stored for it"}
+  channel_map: {field: any, where: {name: $channel_map}, made_by: {pipeline: sensor_surface, with: {channels: "{recording_channels}", pick: $pick, name: $surface}}, hint: "the sensor surface's vertex-to-channel map: found, or made first by `sensor_surface` on the channels picked (--pick)"}
+  package:     {operator: eigenvectors, where: {name: "${package}_eigenvectors"}, made_by: {pipeline: eigenmodes, with: {surface: $surface, modes: $package_modes, star1_floor: $package_star1_floor}}, hint: "the sensor surface's Hodge-Dirac solve: found, or made first by `eigenmodes --surface $surface`"}
+  atoms:       {selection: any, where: {name: $atoms}, made_by: {pipeline: select_kernels, with: {line: "{recording}_time_freq_L16", quantity: frequency, profile: gaussian, chart: linear, width: $atoms_width, width_rule: proportional, gain: 2, centres: $atoms_centres, name: $atoms}}, hint: "the frequency atoms, a kernel set: found, or made first by `select_kernels` on the stored FFT's frequency line"}
+  bands:       {selection: any, where: {name: $bands}, made_by: {pipeline: select_kernels, with: {line: $package, quantity: wavelength, profile: cos2_partition, chart: log2, centres: $bands_centres, name: $bands}}, hint: "the eigenvalue bands, a kernel set on the solve's eigenvalue line: found, or made first by `select_kernels`"}
+  pairs:       {selection: any, where: {name: $pairs}, made_by: {pipeline: select_kernel_product, with: {factors: 3, first: $atoms, second: $bands, third: $bands, name: $pairs}}, hint: "the band pairs' members: atoms x bands x bands, found or made first"}
+  atom_bands:  {selection: any, where: {name: $atom_bands}, made_by: {pipeline: select_kernel_product, with: {factors: 2, first: $atoms, second: $bands, name: $atom_bands}}, hint: "the sign-flip test's members: atoms x bands, found or made first"}
+  time_grid:   {selection: any, manifold: recording.time, where: {name: $time_grid}, when: {time_cells: true}, made_by: {pipeline: select_time_grid, with: {recording: "{recording}", rule: tiles, duration: $time_cell_duration, name: $time_grid}, span: whole}, hint: "the recording's time grid, whose tiles are the time cells: found, or made first by `select_time_grid --rule tiles`"}
+  time_atom_bands: {selection: any, where: {name: $time_atom_bands}, when: {time_cells: true}, made_by: {pipeline: select_product, with: {recording: "{recording}", time_grid: $time_grid, kernels: atoms_scales, atoms: $atoms, scales: $bands, name: $time_atom_bands}, span: whole}, hint: "the time grid x the atoms x the bands, found or made first"}
+
+parameters:
+  recording: {default: none, meaning: "the recording's name, or none: every recording of the subject, one run each", unit: "-"}
+  package: {default: "hodgeDirac__${surface}", meaning: "the Hodge-Dirac solve's stem (its eigenvectors are <package>_eigenvectors); default: the solve of `surface`", unit: "-"}
+  channel_map: {default: "${surface}_map", meaning: "the sensor surface's vertex-to-channel map's name; default: the map of `surface`", unit: "-"}
+  surface: {default: null, meaning: "the sensor surface the solve is made on when none is stored (`nxr-neuro run eigenmodes --surface`): its solve is hodgeDirac__<surface>, so package is that stem", unit: "-"}
+  pick: {default: null, meaning: "the channels the sensor surface is made on: an indices selection of the recording's channels by name (only when the surface is made here)", unit: "-"}
+  package_star1_floor: {default: 0.000001, meaning: "the solve's floor on the edge cotan weights when it is made here (a sensor helmet's boundary triangles can be obtuse; the stored sensor solves used 1e-6)", unit: "-"}
+  atoms_centres: {default: [4, 4.59479341998814, 5.278031643091577, 6.062866266041592, 6.964404506368993, 8, 9.189586839976279, 10.556063286183154, 12.125732532083186, 13.928809012737986, 16, 18.37917367995256, 21.112126572366307, 24.25146506416637, 27.85761802547597, 32, 36.75834735990512], meaning: "the frequency atoms' centres when they are made here (nxr's flow analysis: 4 an octave, 4 to 37 Hz)", unit: Hz}
+  atoms_width: {default: 0.19622, meaning: "the frequency atoms' width when they are made here, proportional to the centre (nxr's flow analysis)", unit: "-"}
+  bands_centres: {default: [0.4, 0.283, 0.2, 0.141, 0.1, 0.071], meaning: "the eigenvalue bands' centre wavelengths when they are made here (six half-octaves)", unit: m}
+  time_cell_duration: {default: "0.10666666666666667 s", meaning: "with time_cells: the tiles of the time grid made here (one level of the dyadic tiling)", unit: s}
+  package_modes: {default: 3000, meaning: "the modes eigenmodes keeps when the solve is made here (eigenmodes' own default; on a sensor surface of a few hundred vertices it is every mode: the complete solve)", unit: modes}
+  atoms: {default: "{recording} atoms q12", meaning: "the frequency atoms' kernel set by name (made first with atoms_centres and atoms_width when not stored)", unit: "-"}
+  bands: {default: "${surface} bands 6", meaning: "the eigenvalue bands' kernel set by name (made first with bands_centres when not stored)", unit: "-"}
+  pairs: {default: "{recording} atoms q12 x ${surface} bands 6 pairs", meaning: "the product atoms x bands x bands by name (made first when not stored): the band pairs are measured over its members", unit: "-"}
+  atom_bands: {default: "{recording} atoms q12 x ${surface} bands 6", meaning: "the product atoms x bands by name (made first when not stored): the sign-flip test is measured over its members", unit: "-"}
+  overlap_samples: {default: 16384, meaning: "the overlap on each side of a chunk: half a chunk (the chunk 2^15 samples), so each transform is 2^16 samples of data and every sample is taken in twice", unit: samples}
+  transform_samples: {default: 65536, meaning: "each chunk's one transform: the chunk and its two overlaps (a part chunk at the recording's end reflected to the same length: one frequency line)", unit: samples}
+  frequency_span: {default: [0, 60], meaning: "[lo, hi) the bins kept of each chunk's transform (the physiological bands)", unit: Hz}
+  frequency_normalisation: {default: sum_of_squared_gains, meaning: "the atoms divided at each bin by the square root of their squared gains' sum (they add back to the whole span) | none (nxr's flow analysis's gains as they are)", unit: "-", choices: [sum_of_squared_gains, none]}
+  support_floor: {default: 0.001, meaning: "a bin whose atoms' squared gains sum to less than this fraction of their largest sum lies outside the atoms (gain 0)", unit: "-"}
+  time_cells: {default: true, meaning: "also sum each atom and band over the stored time grid's tiles and test them (sign flip); false: the whole-run flow only, no time grid needed", unit: "-"}
+  time_grid: {default: "{recording} time grid tiles", meaning: "with time_cells: the recording's time grid by name (made first with time_cell_duration when not stored)", unit: "-"}
+  time_atom_bands: {default: "{recording} time cells q12 x ${surface} bands 6", meaning: "with time_cells: the product time grid x atoms x bands by name (made first when not stored)", unit: "-"}
+  cell_width: {default: 2.0, meaning: "each atom's own window for the sign-flip test (a box): this many of the atom's time standard deviations (1 / (2 pi sigma_f)), snapped to the nearest dyadic level of the grid's tiling (not finer than the grid)", unit: "-"}
+  flip_elements: {default: edges, meaning: "the sign-flip test's elements: edges (the edge phase current) | vertices (the vertex phase current, three components)", unit: "-", choices: [edges, vertices]}
+  patterns: {default: 2000, meaning: "the sign-flip test's random patterns (nxr's flow analysis's maps: 2000)", unit: "-"}
+  seed: {default: 0, meaning: "the seed of numpy's default_rng for the sign patterns (nxr's flow analysis: 0)", unit: "-"}
+  cells_per_flip: {default: 1, meaning: "consecutive time cells one sign flips together (1: each cell its own; the measured correlation of neighbouring cells is stored with the result as the check)", unit: cells}
+  aperiodic: {default: false, meaning: "also fit each sensor's aperiodic background (a control)", unit: "-"}
+  aperiodic_fixed: {default: true, meaning: "with aperiodic: fit the model without a knee (offset - exponent log10 f), stored as {name}_aperiodic", unit: "-"}
+  aperiodic_knee: {default: false, meaning: "with aperiodic: also fit the model with a knee (offset - log10(knee + f^exponent)), stored as {name}_aperiodic_knee: both models in one run, from the one stored power (nxr's flow analysis ran both)", unit: "-"}
+  aperiodic_range: {default: [1, 45], meaning: "[low, high] the frequencies the aperiodic fit reads (nxr's flow analysis')", unit: Hz}
+  name: {default: "{recording}_{package}", meaning: "the stem of the stored names", unit: "-"}
+
+steps:
+  before:
+    - {node: operators.projector, in: {channels: recording_channels}, out: projector}   # the projectors the run chose (--projectors), composed into the serving operator
+    - {node: spectral.mode_analysis, in: {package: package, channel_map: channel_map}, with: {modes: exact_and_constant, normalisation: unit_mass}, out: operator}
+  after:
+    - {node: spectral.apply_to_spectra, in: {spectra: channel_spectra, operator: operator, projector: projector}, out: spectra}
+    - {node: spectral.spectral_flow, in: {spectra: spectra, package: package, frequency: atoms, scale: bands}, with: {frequency_weighting: kernels, frequency_normalisation: $frequency_normalisation, support_floor: $support_floor}, out: [whole_vertices, whole_edges, whole_modes, pair_vertices, pair_edges, pair_modes]}
+    - {node: spectral.atom_time_cells, in: {spectra: spectra, package: package, frequency: atoms, scale: bands, grid: time_grid, product: time_atom_bands}, with: {frequency_normalisation: $frequency_normalisation, support_floor: $support_floor, cell_width: $cell_width}, out: [edge_cells, vertex_cells], when: {time_cells: true}}
+    - {node: statistics.sign_flip_consistency, in: {edge_cells: edge_cells, vertex_cells: vertex_cells}, with: {elements: $flip_elements, patterns: $patterns, seed: $seed, cells_per_flip: $cells_per_flip}, out: [consistency, consistency_summary, whole_consistency, whole_consistency_summary], when: {time_cells: true}}
+    - {node: spectral.sensor_power, in: {spectra: spectra, package: package}, out: power, when: $aperiodic}
+    - {node: statistics.aperiodic_fit, in: {power: power}, with: {knee: false, fit_range: $aperiodic_range, iterations: 3, threshold: 2.0}, out: aperiodic_fit, when: {aperiodic: true, aperiodic_fixed: true}}
+    - {node: statistics.aperiodic_fit, in: {power: power}, with: {knee: true, fit_range: $aperiodic_range, iterations: 3, threshold: 2.0}, out: aperiodic_fit_knee, when: {aperiodic: true, aperiodic_knee: true}}
+
+outputs:
+  spectra:        {kind: statistic, name: "{name}_chunk_spectra", of: recording, axes: [{name: chunk, on: recording.time}, {name: frequency, line: "{recording}_freq_overlapped", of_time: recording.time}, {name: coordinate, on: package.from}]}
+  whole_vertices: {kind: measurement, rows: package.to, over: atoms, of: recording}
+  whole_edges:    {kind: measurement, rows: package.to, over: atoms, of: recording}
+  whole_modes:    {kind: measurement, rows: package.from, over: atoms, of: recording}
+  pair_vertices:  {kind: measurement, rows: package.to, over: pairs, of: recording}
+  pair_edges:     {kind: measurement, rows: package.to, over: pairs, of: recording}
+  pair_modes:     {kind: measurement, rows: package.from, over: pairs, of: recording}
+  # THE TIME CELLS (G7, spec docs/specs/2026-11-26-graph-manifold-and-time-cells.md): the sums per tile of the stored time grid, over grid x atoms x bands (declared sum: a coarser level rolls up at read)
+  edge_cells:     {kind: measurement, rows: package.to, over: time_atom_bands, of: recording, when: {time_cells: true}}
+  vertex_cells:   {kind: measurement, rows: package.to, over: time_atom_bands, of: recording, when: {time_cells: true}}
+  consistency:    {kind: measurement, rows: package.to, over: atom_bands, of: recording, when: {time_cells: true}}
+  consistency_summary: {kind: measurement, rows: package.to, over: atom_bands, of: recording, when: {time_cells: true}}
+  # (whole_consistency, whole_consistency_summary: the sensor chain's time cells are per band only, so the node makes them absent; not stored)
+  power:          {kind: statistic, name: "{name}_sensor_power", of: recording, when: $aperiodic}
+  aperiodic_fit:  {kind: statistic, name: "{name}_aperiodic", of: recording, when: {aperiodic: true, aperiodic_fixed: true}}
+  aperiodic_fit_knee: {kind: statistic, name: "{name}_aperiodic_knee", of: recording, when: {aperiodic: true, aperiodic_knee: true}}

@@ -1,7 +1,7 @@
 // The registered steps as the executor's nodes (include/nxr/pipelines/step_nodes.h). A node here is a thin shell: its functions are the step's own, called with the
 // description of the inputs a step plans on and the runner's `Bound`. The executor calls these shells through ITS dispatch point; no step is called from anywhere else.
 #include "nxr/pipelines/step_nodes.h"
-#include "nxr/graph/type_json.h"
+#include "nxr/expression/type_json.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/pipelines/welch_steps.h"
 #include "nxr/pipelines/meeg_steps.h"
@@ -10,15 +10,15 @@
 #include <cmath>
 #include <variant>
 
-#include "nxr/quantity/quantity.h"
+#include "nxr/core/quantity.h"
 
 #include "nxr/io/errors.h"
 
-namespace nxr::pipelines::graph {
+namespace nxr::pipelines::expression {
 
 namespace {
 
-namespace ng = nxr::graph;
+namespace ng = nxr::expression;
 
 Json row_json(const nxr::io::Row& r) {
   Json o = Json::object();
@@ -68,7 +68,7 @@ Json band_normalized(const Json& params) {
   if (!params.is_object() || !params.contains("band") || !params["band"].is_string()) return params;
   Json p = params;
   try {
-    const nxr::quantity::Quantity q = nxr::quantity::parse(params["band"].get<std::string>());
+    const nxr::core::Quantity q = nxr::core::parse(params["band"].get<std::string>());
     if (q.unit == "Hz" || q.chart == "log10") p["band"] = q.chart == "log10" ? Json::array({std::pow(10.0, q.lo), std::pow(10.0, q.hi)}) : Json::array({q.lo, q.hi});
   } catch (const std::invalid_argument&) {}                                 // left as given: the step refuses it with its own message
   return p;
@@ -322,10 +322,10 @@ ng::Registry node_registry(const std::shared_ptr<Binding>& binding) {
   register_meeg_nodes();
   register_partition_nodes();
   for (const auto& st : registry()) if (!st.native) r.add(node_of(st, binding));
-  for (const auto& name : nxr::graph::registry().names()) r.add(nxr::graph::registry().at(name));   // the native nodes (grouped names): pure, run as they are
+  for (const auto& name : nxr::expression::registry().names()) r.add(nxr::expression::registry().at(name));   // the native nodes (grouped names): pure, run as they are
   if (const ExternalNodes* x = ExternalNodes::current())                        // the nodes a caller declared by signature (compile only): checked as the others, never run
     for (const auto& n : x->nodes()) r.add(n);
   return r;
 }
 
-}  // namespace nxr::pipelines::graph
+}  // namespace nxr::pipelines::expression

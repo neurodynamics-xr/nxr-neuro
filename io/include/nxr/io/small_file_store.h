@@ -72,6 +72,8 @@ class SmallFileStore : public Store {
   bool exists_prefix(const std::string& prefix) const override;
   Listing list(const std::string& prefix) const override;
   bool is_link(const std::string& prefix) const override;
+  // from `key_digest`, when the database has one (a subject package's)
+  std::optional<bool> recorded(const std::string& key) const override;
   void check_inside(const std::string& key) const override;
   using Store::set;
   void set(const std::string& key, const std::uint8_t* data, std::size_t n) override;

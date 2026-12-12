@@ -39,7 +39,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| after | [`measurement.summarize`](../nodes.md) | x=x | summaries=$summaries, combine=$combine, ddof=$ddof | statistic |
+| after | [`statistics.summarize`](../nodes.md) | x=x | summaries=$summaries, combine=$combine, ddof=$ddof | statistic |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 
@@ -52,7 +52,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 ## Notes from the definition
 
 ```text
-THE `summarize` OPERATION (was `statistic`): the values of a stored MEASUREMENT over a selection's members summarised into a STATISTIC, members -> statistic (one implementation, `nxr::measurement::summarize`; its
+THE `summarize` OPERATION (was `statistic`): the values of a stored MEASUREMENT over a selection's members summarised into a STATISTIC, members -> statistic (one implementation, `nxr::statistics::summarize`; its
 arithmetic is `stats.h`). The measure's values over the members (of a field; or the members' own: area, n_elements, when `of` is not given) are summarised per row (each), pooled, or as
 the mean of the rows' summaries: mean, sd, median, mad, percentiles, min, max, skewness, kurtosis, peak, count (NaN members skipped and counted). Across an irregular set it is a `summary` statistic; never of a field.
 The statistic is OF the field `of` and computed from the selection `over`; its axes are the row and the summaries, never the members (a per-member value is a measurement).

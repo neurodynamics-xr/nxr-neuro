@@ -1,4 +1,4 @@
-// nxr::geometry (levi_civita, frames, compare), nxr::core::blockCongruence and nxr::operators::transportLaplacian, synthetic only:
+// nxr::geometry (levi_civita, frames, compare), nxr::core::blockCongruence and nxr::geometry::transportLaplacian, synthetic only:
 //   the rotations: R n_v = n_u, orthogonal with det 1 (an antiparallel pair too); frames' R e1_v = e1_u; the blocks equal A M Aᴴ's;
 //   A FOLDED SURFACE (z = A sin(2π x / Λ), walls up to 72° steep) carrying a current NORMAL to it with a travelling lag φ(x): the world-frame comparison
 //   tr ⟨J_u J_vᴴ⟩ is off by π for pairs across a fold (normals pointing apart), the transported one tr(T R ᵀ) recovers every lag exactly (strength 1);
@@ -13,8 +13,8 @@
 #include <set>
 
 #include "nxr/core/congruence.h"
-#include "nxr/operators/laplacians.h"
-#include "nxr/operators/eigen.h"
+#include "nxr/geometry/laplacians.h"
+#include "nxr/geometry/eigen.h"
 #include "nxr/geometry/transport.h"
 
 using C = std::complex<double>;
@@ -123,8 +123,8 @@ int main() {
     const Eigen::VectorXd ones = Eigen::VectorXd::Ones(E.rows());
     const auto c = nxr::geometry::compare(T, R, ones, ones);
     std::vector<Eigen::MatrixXd> Rx(R.begin(), R.end());
-    const auto L = nxr::operators::transportLaplacian(n, E, ones, c.lag, Rx, nxr::operators::Normalise::None);
-    const auto ep = nxr::operators::hermitianEigs(L, 4);
+    const auto L = nxr::geometry::transportLaplacian(n, E, ones, c.lag, Rx, nxr::geometry::Normalise::None);
+    const auto ep = nxr::geometry::hermitianEigs(L, 4);
     // a developable sheet has THREE parallel fields (normal, along and across the folds): λ₁ = λ₂ = λ₃ = 0, and each null vector's normal component
     // carries the current's lags (the phase map is determined; the vector's direction within the parallel fields is not, by this operator alone)
     double lagErr = 0;
@@ -169,7 +169,7 @@ int main() {
     const auto R = nxr::geometry::leviCivita(Ns, E);
     const Eigen::VectorXd ones = Eigen::VectorXd::Ones(E.rows());
     const auto c = nxr::geometry::compare(T, R, ones, ones);
-    const auto ep = nxr::operators::hermitianEigs(nxr::operators::transportLaplacian(ns, E, ones, c.lag, std::vector<Eigen::MatrixXd>(R.begin(), R.end()), nxr::operators::Normalise::None), 2);
+    const auto ep = nxr::geometry::hermitianEigs(nxr::geometry::transportLaplacian(ns, E, ones, c.lag, std::vector<Eigen::MatrixXd>(R.begin(), R.end()), nxr::geometry::Normalise::None), 2);
     const Eigen::VectorXcd x = ep.vectors.col(0);
     double offNormal = 0, lagErr = 0;
     for (int v = 0; v < ns; ++v) {
@@ -190,7 +190,7 @@ int main() {
     nxr::geometry::Edges E(1, 2);
     E << 0, 0;
     bool a = false, b = false, c2 = false;
-    try { nxr::operators::transportLaplacian(2, E, Eigen::VectorXd::Ones(1), Eigen::VectorXd::Zero(1), {Eigen::MatrixXd::Identity(3, 3)}, nxr::operators::Normalise::None); } catch (const std::invalid_argument&) { a = true; }
+    try { nxr::geometry::transportLaplacian(2, E, Eigen::VectorXd::Ones(1), Eigen::VectorXd::Zero(1), {Eigen::MatrixXd::Identity(3, 3)}, nxr::geometry::Normalise::None); } catch (const std::invalid_argument&) { a = true; }
     try { nxr::geometry::transportOf("parallel"); } catch (const std::invalid_argument&) { b = true; }
     try { nxr::geometry::compare({Eigen::MatrixXcd::Zero(2, 2)}, {Eigen::Matrix3d::Identity()}, Eigen::VectorXd::Ones(1), Eigen::VectorXd::Ones(1)); } catch (const std::invalid_argument&) { c2 = true; }
     EXPECT(a && b && c2, "a self-loop, an unknown transport and a block that is not 3 x 3 refused");

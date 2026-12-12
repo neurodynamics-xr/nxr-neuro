@@ -1,4 +1,4 @@
-// nxr-pipelines — the surrogate comparisons (surrogate_compare.h). Orchestration only: the draws are runs of typed definitions, read through io; the maths are nxr::stats and nxr::select::track_crossings.
+// nxr-pipelines — the surrogate comparisons (surrogate_compare.h). Orchestration only: the draws are runs of typed definitions, read through io; the maths are nxr::stats and nxr::selection::track_crossings.
 #include "nxr/pipelines/surrogate_compare.h"
 
 #include "nxr/pipelines/task.h"
@@ -8,11 +8,11 @@
 #include <limits>
 #include <set>
 
-#include "nxr/select/track_crossings.h"
+#include "nxr/selection/track_crossings.h"
 #include "nxr/io/hash.h"
 #include "nxr/io/measures.h"
 #include "nxr/io/statistic.h"
-#include "nxr/stats/nulltest.h"
+#include "nxr/statistics/nulltest.h"
 #include "nxr/pipelines/cache.h"
 #include "nxr/pipelines/definition.h"
 #include "nxr/pipelines/run_repeat.h"
@@ -25,7 +25,7 @@ using nxr::io::Json;
 using nxr::io::Row;
 using nxr::io::text;
 using nxr::io::V;
-namespace nt = nxr::stats;
+namespace nt = nxr::statistics;
 
 namespace {
 // the recipes an input's rows record, the release written after each left out (recorded, never part of a key)
@@ -41,8 +41,8 @@ const double kNaN = std::numeric_limits<double>::quiet_NaN();
 constexpr std::int64_t kSeedStride = 100000;   // run k's draw i is seed i + k * stride
 
 // THE GENERATOR a draw must come from: the draw definition the comparison runs (its name and its text's hash, from the draw's producer record). A draw made by another definition is refused.
-Json generator_of(const graph::Definition& d) { return Json{{"pipeline", d.name}, {"version", d.version}, {"sha256", nxr::io::sha256_hex(d.text)}}; }
-void same_generator(const nxr::io::StoredStatistic& D, const graph::Definition& d, const std::string& what) {
+Json generator_of(const expression::Definition& d) { return Json{{"pipeline", d.name}, {"version", d.version}, {"sha256", nxr::io::sha256_hex(d.text)}}; }
+void same_generator(const nxr::io::StoredStatistic& D, const expression::Definition& d, const std::string& what) {
   const Json pl = D.producer.value("pipeline", Json::object());
   std::string name = pl.value("name", std::string());
   const std::string sha = pl.value("sha256", std::string());
@@ -58,8 +58,8 @@ Json seeds_of(std::int64_t draws, int batch, bool two) {
 }
 
 // ── the vortex chain ──
-// the pooled senses of stage `stage` from [rows x members x 4] values (x y z count), the bridge member (the last) left out: a selection of the stored array's rows, then nxr::select::track_crossings::poolSenses
-nxr::select::track_crossings::Pooled pooled_of(const std::vector<double>& v, std::int64_t members, int stage) {
+// the pooled senses of stage `stage` from [rows x members x 4] values (x y z count), the bridge member (the last) left out: a selection of the stored array's rows, then nxr::selection::track_crossings::poolSenses
+nxr::selection::track_crossings::Pooled pooled_of(const std::vector<double>& v, std::int64_t members, int stage) {
   const std::int64_t tiles = members - 1;
   Eigen::MatrixXd plus(tiles, 3), minus(tiles, 3);
   Eigen::VectorXd np(tiles), nm(tiles);
@@ -68,7 +68,7 @@ nxr::select::track_crossings::Pooled pooled_of(const std::vector<double>& v, std
     plus.row(t) << v[a], v[a + 1], v[a + 2]; np[t] = v[a + 3];
     minus.row(t) << v[b], v[b + 1], v[b + 2]; nm[t] = v[b + 3];
   }
-  return nxr::select::track_crossings::poolSenses(plus, np, minus, nm);
+  return nxr::selection::track_crossings::poolSenses(plus, np, minus, nm);
 }
 struct Run {
   std::string name, field_id;
@@ -77,7 +77,7 @@ struct Run {
   std::vector<double> data;                  // [rows x members x 4] interleaved (x y z count), as a draw's statistic
   std::vector<std::string> computed_by;
   int stage = 0;
-  nxr::select::track_crossings::Pooled pooled;
+  nxr::selection::track_crossings::Pooled pooled;
   Eigen::VectorXd cons;                      // the data's unbiased rho2 per tile
   nt::Tally consistency, counts, rx, ry, rz; // the draws' rho2 against the data's; their crossing counts; their mean resultants' components
 };
@@ -112,7 +112,7 @@ SurrogateCompareResult surrogate_lagfree_vortex_compare(nxr::io::DatasetWriter& 
   if (opt.batch < 1 || opt.min_draws < 1 || opt.max_draws < opt.min_draws || opt.h < 1 || opt.min_crossings < 1) invalid(who + ": --batch, --min-draws (<= --max-draws), --h and --min-crossings are whole numbers >= 1");
   if (opt.max_draws > kSeedStride) invalid(who + ": --max-draws is at most 100000 (the two runs' seeds are 100000 apart)");
   if (opt.stage < 0) invalid(who + ": --stage is a stage's name or a whole number >= 0");
-  const graph::Definition ddraw = graph::load("surrogate_lagfree_vortex");
+  const expression::Definition ddraw = expression::load("surrogate_lagfree_vortex");
   std::vector<Run> runs(opt.recording_b ? 2 : 1);
   runs[0].name = opt.recording_a;
   if (opt.recording_b) runs[1].name = *opt.recording_b;
@@ -179,12 +179,12 @@ SurrogateCompareResult surrogate_lagfree_vortex_compare(nxr::io::DatasetWriter& 
       say(Json{{"stage", "cache"}, {"hit", true}});
       return res;
     }
-  // THE DRAWS, in batches, until every tile is decided (the stopping rule: nxr::stats::undecidedMembers)
+  // THE DRAWS, in batches, until every tile is decided (the stopping rule: nxr::statistics::undecidedMembers)
   Eigen::VectorXd dot_data = none;
   Eigen::VectorXd cos_data = Eigen::VectorXd::Constant(1, kNaN);
-  if (two) { const auto rp = nxr::select::track_crossings::repeat(runs[0].pooled, runs[1].pooled, opt.min_crossings); dot_data = rp.dot; cos_data[0] = rp.cosine; }
+  if (two) { const auto rp = nxr::selection::track_crossings::repeat(runs[0].pooled, runs[1].pooled, opt.min_crossings); dot_data = rp.dot; cos_data[0] = rp.cosine; }
   nt::Tally dot_tally = nt::emptyTally(tiles), cos_tally = nt::emptyTally(1);
-  graph::RunOptions ro;
+  expression::RunOptions ro;
   ro.chunks = opt.chunks;
   ro.start = opt.start; ro.stop = opt.stop;
   ro.replace = opt.replace;                    // a draw stored with other parameters is moved aside (never deleted); a draw that is the same is a hit
@@ -193,13 +193,13 @@ SurrogateCompareResult surrogate_lagfree_vortex_compare(nxr::io::DatasetWriter& 
   while (nd < opt.max_draws) {
     const std::int64_t upto = std::min<std::int64_t>(nd + opt.batch, opt.max_draws);
     for (std::int64_t i = nd; i < upto; ++i) {
-      std::vector<nxr::select::track_crossings::Pooled> draw;
+      std::vector<nxr::selection::track_crossings::Pooled> draw;
       for (std::size_t k = 0; k < runs.size(); ++k) {
         Run& r = runs[k];
         const std::int64_t seed = i + static_cast<std::int64_t>(k) * kSeedStride;     // the two runs' draws are independent: the white noise is a function of the seed, so run B's seeds are offset
         Json set = opt.set;
         set["recording"] = r.name; set["seed"] = seed;
-        const auto out = graph::run(ds, sub, ddraw, set, ro);
+        const auto out = expression::run(ds, sub, ddraw, set, ro);
         if (out.empty()) invalid(who + ": the draw " + std::to_string(i) + " of " + r.name + " made no run");
         const std::string dname = ddraw.name + ".draw" + std::to_string(seed) + ".null_crossings." + r.name;
         const nxr::io::StoredStatistic D = nxr::io::read_statistic(sub, dname);
@@ -211,14 +211,14 @@ SurrogateCompareResult surrogate_lagfree_vortex_compare(nxr::io::DatasetWriter& 
         if (D.shape.size() != 3 || D.shape[1] != r.members || D.shape[2] != 4 || D.shape[0] < 2 * static_cast<std::int64_t>(r.stage) + 2)
           invalid(who + ": the draw " + dname + " is not [stage x sense, " + std::to_string(r.members) + " members, 4] with the data's stage " + std::to_string(r.stage));
         draw.push_back(pooled_of(D.values, r.members, r.stage));
-        const nxr::select::track_crossings::Pooled& P = draw.back();
+        const nxr::selection::track_crossings::Pooled& P = draw.back();
         r.consistency = nt::tallyDraw(r.consistency, r.cons, nt::unbiasedConsistency(P.sum, P.n, 2));
         r.counts = nt::tallyDraw(r.counts, none, P.n);
         const Eigen::MatrixXd mr = nt::meanResultants(P.sum, P.n);
         r.rx = nt::tallyDraw(r.rx, none, mr.col(0)); r.ry = nt::tallyDraw(r.ry, none, mr.col(1)); r.rz = nt::tallyDraw(r.rz, none, mr.col(2));
       }
       if (two) {
-        const auto rp = nxr::select::track_crossings::repeat(draw[0], draw[1], opt.min_crossings);
+        const auto rp = nxr::selection::track_crossings::repeat(draw[0], draw[1], opt.min_crossings);
         dot_tally = nt::tallyDraw(dot_tally, dot_data, rp.dot);
         cos_tally = nt::tallyDraw(cos_tally, cos_data, Eigen::VectorXd::Constant(1, rp.cosine));
       }
@@ -314,7 +314,7 @@ SurrogateCompareResult surrogate_lagfree_spatial_events_compare(nxr::io::Dataset
   const std::string who = "surrogate_lagfree_spatial_events_compare";
   if (opt.recording.empty()) invalid(who + ": name the recording (--recording)");
   if (opt.batch < 1 || opt.min_draws < 1 || opt.max_draws < opt.min_draws || opt.h < 1) invalid(who + ": --batch, --min-draws (<= --max-draws) and --h are whole numbers >= 1");
-  const graph::Definition ddraw = graph::load("surrogate_lagfree_spatial_events");
+  const expression::Definition ddraw = expression::load("surrogate_lagfree_spatial_events");
   const task::Subject subj = task::Subject::of(sub);
   const auto f = subj.find({.cls = task::Cls::field, .name = opt.recording});
   if (!f) throw Error(nxr::io::code::no_such_row, sub.name() + ": no recording (Field) named '" + opt.recording + "'");
@@ -338,7 +338,7 @@ SurrogateCompareResult surrogate_lagfree_spatial_events_compare(nxr::io::Dataset
   SurrogateCompareResult res;
   if (!opt.replace)
     if (const auto hit = subj.cached(task::Cls::statistic, key.json(), p_home)) { res.hit = true; res.info = Json{{"cache", "hit"}, {"home_p", base + ".home_p"}}; say(Json{{"stage", "cache"}, {"hit", true}}); return res; }
-  graph::RunOptions ro;
+  expression::RunOptions ro;
   ro.chunks = opt.chunks; ro.start = opt.start; ro.stop = opt.stop; ro.replace = opt.replace;
   nt::Tally home = nt::emptyTally(V0), size = nt::emptyTally(NE);
   std::int64_t nd = 0;
@@ -348,7 +348,7 @@ SurrogateCompareResult surrogate_lagfree_spatial_events_compare(nxr::io::Dataset
     for (std::int64_t i = nd; i < upto; ++i) {
       Json set = opt.set;
       set["recording"] = opt.recording; set["seed"] = i;
-      if (graph::run(ds, sub, ddraw, set, ro).empty()) invalid(who + ": the draw " + std::to_string(i) + " made no run");
+      if (expression::run(ds, sub, ddraw, set, ro).empty()) invalid(who + ": the draw " + std::to_string(i) + " made no run");
       const std::string hname = ddraw.name + ".draw" + std::to_string(i) + ".home." + opt.recording, sname = ddraw.name + ".draw" + std::to_string(i) + ".summary." + opt.recording;
       const nxr::io::StoredStatistic Hd = nxr::io::read_statistic(sub, hname), Sd = nxr::io::read_statistic(sub, sname);
       // THE SAME SELECTION and the same generator (spec section 7): the home map on the data's surface and vertices, the summary with the data's entries

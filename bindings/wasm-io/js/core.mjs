@@ -1,0 +1,669 @@
+// nxr-neuro in WebAssembly, THE CORE'S OBJECTS AND SESSION: the same classes, operations and names as the Python face (nxr_neuro: Session, Manifold, Field,
+// Selection (Python's StoredSelection), Operator, Measurements, Dataset, Subject, Eigenmodes, product, factor, open_dataset), over src/core.cpp.
+//
+//   const nxr = await nxrNeuro()
+//   const sphere = nxr.Manifold.surface(nxr.array(positions, [n, 3]), nxr.array(faces, [m, 3]), 'sphere')   // a MADE surface (no row, a new UUIDv7 id)
+//   sphere.grid().levels; sphere.filterbank().gains([mu])                                                    // its grid and filterbank from its properties
+//   const s = new nxr.Session(); s.open_subject(dataset, 'S1'); s.make_selection(cortex, cells, 'front'); s.undo(); s.state
+//
+// ONE OBJECT AN ID: an instance asked for twice while the first is held is the same JavaScript object (`a === b`), as in Python.
+// THE ARRAYS (src/core.cpp says where each copy happens): an array argument is a typed array (its `shape` and `dtype` read from it when set, else [length] and
+// its own type), `nxr.array(data, shape, dtype)`, memory of the module's heap from `nxr.alloc(dtype, shape)` (NO COPY: the object holds that memory), or
+// `nxr.device(device, dtype, shape, {read | readback, owner})` (THE GPU SOURCE: values in an executor's buffer, read to RAM by region). A typed array
+// JavaScript owns is copied once into the heap. An array handed back is a typed array with `shape` and `dtype`: a made object's VIEWS its memory in the heap
+// (`copied` false; valid while the object lives and until the heap grows: read it again after a call that allocates), a stored one's is read (`copied` true).
+// Complex arrays (complex64, complex128) are Float32Array / Float64Array of interleaved (re, im) parts; `shape` is the complex array's.
+
+const TYPED = {
+  float32: Float32Array, float64: Float64Array, int8: Int8Array, int16: Int16Array, int32: Int32Array, int64: BigInt64Array,
+  uint8: Uint8Array, uint16: Uint16Array, uint32: Uint32Array, uint64: BigUint64Array, bool: Uint8Array, complex64: Float32Array, complex128: Float64Array,
+};
+const DTYPE_OF = new Map([[Float32Array, 'float32'], [Float64Array, 'float64'], [Int8Array, 'int8'], [Int16Array, 'int16'], [Int32Array, 'int32'], [BigInt64Array, 'int64'],
+  [Uint8Array, 'uint8'], [Uint16Array, 'uint16'], [Uint32Array, 'uint32'], [BigUint64Array, 'uint64']]);
+const parts = (dtype) => (dtype.startsWith('complex') ? 2 : 1);
+const count = (shape) => shape.reduce((n, d) => n * d, 1);
+
+/** why this browser cannot write a folder (null: it can): writing needs File System Access (Chromium) and the Web Locks API */
+export function cannotWrite() {
+  if (typeof globalThis.showDirectoryPicker !== 'function') return 'writing to a folder needs a Chromium browser (Chrome or Edge 137+): this browser has no File System Access, so it reads only';
+  if (!globalThis.navigator?.locks) return 'writing to a folder needs the Web Locks API, which this browser lacks';
+  return null;
+}
+
+export function coreApi(M, NxrError) {
+  const refusal = (e) => {
+    if (e instanceof NxrError) return e;
+    if (e?.name === 'SuspendError') return new NxrError('this call reads or writes a granted folder: use its `_io` form (a Promise)', 'unsupported');
+    if (e instanceof Error && typeof e.code === 'string') return new NxrError(e.message, e.code);
+    if (typeof M.getExceptionMessage === 'function' && !(e instanceof Error)) {
+      try { const [type, message] = M.getExceptionMessage(e); return new NxrError(message || type, 'internal'); } catch { /* not a C++ exception */ }
+    }
+    return e;
+  };
+  const call = (f) => { try { return f(); } catch (e) { throw refusal(e); } };
+  const invalid = (m) => new NxrError(m, 'invalid_argument');
+
+  // every handle of the module (an instance, a grid, a filterbank, a heap buffer) is deleted when its JavaScript owner is collected
+  // In the browser module (`io`: a granted folder may be open) an instance or a session is first dropped inside an asynchronous call: the last object holding
+  // a granted folder's database closes it, which only such a call may do.
+  const io = typeof M.session_apply_io === 'function';
+  const remove = (h) => { try { h.delete(); } catch { /* deleted already */ } };
+  const handles = new FinalizationRegistry((h) => {
+    const drop = io && (h instanceof M.Instance ? M.drop_io : h instanceof M.Session ? M.session_drop_io : null);
+    // shortcut: a grid, filterbank or eigenmodes handle holding the last reference to a granted subject is still deleted synchronously; drop it too if that happens
+    if (drop) later(() => drop(h)).finally(() => remove(h)); else remove(h);
+  });
+  const own = (owner, h) => { handles.register(owner, h); return owner; };
+
+  // ── arrays ──
+  function typedOf(a) {
+    const T = TYPED[a.dtype];
+    if (!T) throw new NxrError(`an array of dtype ${a.dtype} is not returned as a typed array`, 'unsupported');
+    let bytes = a.bytes;
+    if (bytes.byteOffset % T.BYTES_PER_ELEMENT) bytes = bytes.slice();   // a view not on its element boundary: copied
+    const t = new T(bytes.buffer, bytes.byteOffset, bytes.byteLength / T.BYTES_PER_ELEMENT);
+    return Object.defineProperties(t, { shape: { value: a.shape }, dtype: { value: a.dtype }, copied: { value: a.copied } });
+  }
+  /** an array argument as src/core.cpp takes it: { dtype, shape, heap | bytes | read } */
+  function spec(value, what) {
+    if (value && value.device && value.dtype && value.shape && !ArrayBuffer.isView(value))
+      return { dtype: value.dtype, shape: Array.from(value.shape, Number), device: value.device, layout: value.layout, executor: value.executor, owner: value.owner, read: value.read };
+    let data = value, shape = value?.shape, dtype = value?.dtype;
+    if (value && !ArrayBuffer.isView(value) && ArrayBuffer.isView(value.data)) ({ data, shape, dtype } = value);
+    if (!ArrayBuffer.isView(data) || data instanceof DataView) throw invalid(`${what}: an array is a typed array, nxr.array(data, shape, dtype), nxr.alloc(dtype, shape) or nxr.device(device, dtype, shape, {...})`);
+    const own = DTYPE_OF.get(data.constructor);
+    dtype = dtype ?? own;
+    if (!dtype) throw invalid(`${what}: a ${data.constructor.name} needs its dtype`);
+    if (TYPED[dtype] !== data.constructor && !(dtype === 'bool' && own === 'uint8')) throw invalid(`${what}: dtype ${dtype} does not match its ${data.constructor.name}`);
+    shape = shape ? Array.from(shape, Number) : [data.length / parts(dtype)];
+    if (count(shape) * parts(dtype) !== data.length) throw invalid(`${what}: shape [${shape}] is not its ${data.length} values`);
+    if (data.heap) return { dtype, shape, heap: data.heap };   // nxr.alloc's memory: no copy
+    return { dtype, shape, bytes: new Uint8Array(data.buffer, data.byteOffset, data.byteLength) };   // copied once into the heap
+  }
+  /** a typed array with its shape and dtype (no copy): `nxr.array(positions, [n, 3])`, `nxr.array(z, [n], 'complex64')` */
+  function array(data, shape, dtype) {
+    return Object.defineProperties(data, { shape: { value: shape ? Array.from(shape, Number) : undefined, configurable: true },
+      dtype: { value: dtype ?? DTYPE_OF.get(data.constructor), configurable: true } });
+  }
+  /** memory in the module's heap (a typed array over it): fill it, then hand it to a constructor, which holds it WITHOUT A COPY. Fill it before the next call
+   *  into the module (the view is detached when the heap grows; `.view()` makes a new one over the same memory). */
+  function alloc(dtype, shape) {
+    const T = TYPED[dtype];
+    if (!T) throw invalid(`no dtype ${dtype}`);
+    shape = Array.from(shape, Number);
+    const n = count(shape) * parts(dtype);
+    const heap = call(() => new M.HeapBuffer(n * T.BYTES_PER_ELEMENT));
+    const make = () => { const b = heap.view(); return new T(b.buffer, b.byteOffset, n); };
+    const t = make();
+    Object.defineProperties(t, { shape: { value: shape }, dtype: { value: dtype }, heap: { value: heap }, view: { value: () => Object.defineProperties(make(), { shape: { value: shape }, dtype: { value: dtype }, heap: { value: heap } }) } });
+    return own(t, heap);
+  }
+  /** THE GPU SOURCE: an array whose values are in an executor's buffer on `device` ('webgpu', ...), held by `owner` (a GPUBuffer: kept alive while the
+   *  source is) and read to RAM by region only when asked. `read(start, stop)` gives the region's bytes, C order, little-endian, at once; an executor whose
+   *  readback is asynchronous (WebGPU's mapAsync) gives `readback(start, stop) -> Promise<Uint8Array>` instead, and the region is PREPARED first:
+   *  `await array.prepare(start, stop)` (no arguments: the whole array), after which a read of it (or of any region inside a whole prepared array)
+   *  is served from RAM; reading a region not prepared is refused with the reason. `layout`: the device's element order, 'C' or 'F' (recorded). */
+  function device(name, dtype, shape, { read, readback, owner = null, layout = 'C', executor = 'javascript' } = {}) {
+    shape = Array.from(shape, Number);
+    if (!read && !readback) throw invalid(`a device array on ${name} needs read or readback`);
+    const prepared = new Map();   // "start|stop" -> bytes; the whole array under "*"
+    const key = (a, b) => `${a}|${b}`;
+    const whole = (a, b) => a.every((x) => x === 0) && b.every((x, k) => x === shape[k]);
+    const item = (TYPED[dtype]?.BYTES_PER_ELEMENT ?? 1) * parts(dtype);
+    function served(start, stop) {
+      if (whole(start, stop) && prepared.has('*')) return prepared.get('*');
+      const hit = prepared.get(key(start, stop));
+      if (hit) return hit;
+      const all = prepared.get('*');
+      if (!all) throw new NxrError(`the ${name} array's region [${start}] .. [${stop}] is not prepared: await its prepare(start, stop) first (its readback is asynchronous)`, 'invalid_argument');
+      return region(all, shape, item, start, stop);
+    }
+    async function prepare(start, stop) {
+      start = start ? Array.from(start, Number) : shape.map(() => 0);
+      stop = stop ? Array.from(stop, Number) : shape.slice();
+      const bytes = readback ? await readback(start, stop) : read(start, stop);
+      prepared.set(whole(start, stop) ? '*' : key(start, stop), bytes);
+      return bytes;
+    }
+    return { dtype, shape, device: name, layout, executor, owner, prepare, read: read ?? served, release: () => prepared.clear() };
+  }
+  /** the C-order region [start, stop) of an array's bytes (`item` bytes a value) */
+  function region(bytes, shape, item, start, stop) {
+    const r = shape.length, sizes = stop.map((b, k) => b - start[k]), n = sizes.reduce((a, b) => a * b, 1);
+    const out = new Uint8Array(n * item);
+    if (!n) return out;
+    const strides = new Array(r).fill(item);
+    for (let k = r - 2; k >= 0; --k) strides[k] = strides[k + 1] * shape[k + 1];
+    const run = sizes[r - 1] * item, at = start.slice();
+    for (let o = 0; o < out.length; o += run) {
+      let offset = 0;
+      for (let k = 0; k < r; ++k) offset += at[k] * strides[k];
+      out.set(bytes.subarray(offset, offset + run), o);
+      for (let k = r - 2; k >= 0; --k) { if (++at[k] < stop[k]) break; at[k] = start[k]; }
+    }
+    return out;
+  }
+
+  // ── the instances: one JavaScript object an id ──
+  const live = new Map();   // id -> WeakRef(wrapper)
+  const CLASSES = {};
+  function wrap(h) {
+    if (h === null || h === undefined) return null;
+    if (!(h instanceof M.Instance)) return h?.row ?? h;   // a relation to a table with no class: its row
+    const id = h.id();
+    const seen = live.get(id)?.deref();
+    if (seen && h.same(seen._h)) { h.delete(); return seen; }
+    const C = CLASSES[h.class_name()];
+    const w = new C(h);
+    live.set(id, new WeakRef(w));
+    return own(w, h);
+  }
+  const wrapAll = (list) => list.map(wrap);
+  const unwrap = (x, what) => {
+    if (x === null || x === undefined) return null;
+    if (!(x instanceof Instance)) throw invalid(`${what}: an instance of the core's classes`);
+    return x._h;
+  };
+  const idOf = (x) => (x === null || x === undefined || typeof x === 'string' ? x : x.id);
+
+  class Instance {
+    constructor(h) { Object.defineProperty(this, '_h', { value: h }); }
+    get id() { return this._h.id(); }
+    get class_name() { return this._h.class_name(); }
+    get stored() { return this._h.stored(); }
+    /** the row as stored, keyed by column name */
+    get row() { return call(() => this._h.row()); }
+    properties() { return call(() => this._h.properties()); }
+    relations() { return Object.fromEntries(M.class_relation_names(this.class_name).map((r) => [r, this[r]])); }
+    toString() { return `<nxr_neuro ${this.class_name} ${this.name} ${this.id}>`; }
+  }
+  class Node extends Instance {
+    array_names() { return call(() => this._h.array_names()); }
+    /** one of its arrays through its source: a made object's memory as a view (no copy), a stored one's read; `start`/`stop` (a number along the first axis,
+     *  or one per axis): only that region (a stored array's touched chunks only) */
+    array(name, start, stop) { return call(() => typedOf(this._h.array(name, start ?? null, stop ?? null))); }
+    /** where array `name` comes from, without reading it: {shape, dtype, in_memory} */
+    array_source(name) { return call(() => this._h.array_source(name)); }
+  }
+  class Dataset extends Instance {
+    get folder() { return call(() => this._h.folder()); }
+    subjects() { return call(() => wrapAll(this._h.subjects())); }
+    subject(name_or_id) { return call(() => wrap(this._h.subject(name_or_id))); }
+  }
+  class Subject extends Instance {
+    manifold(n) { return call(() => wrap(this._h.manifold(n))); }
+    field(n) { return call(() => wrap(this._h.field(n))); }
+    selection(n) { return call(() => wrap(this._h.selection(n))); }
+    operator(n) { return call(() => wrap(this._h.operator(n))); }
+    manifolds() { return call(() => wrapAll(this._h.manifolds())); }
+    fields() { return call(() => wrapAll(this._h.fields())); }
+    selections() { return call(() => wrapAll(this._h.selections())); }
+    operators() { return call(() => wrapAll(this._h.operators())); }
+    measurements(selection, measure, field = null) { return call(() => wrap(this._h.measurements(unwrap(selection, 'selection'), measure, unwrap(field, 'field')))); }
+  }
+  class Manifold extends Node {
+    /** A MADE line (no row, a new id): `count` points `spacing` apart from `origin`, in `unit`, along `dimension` */
+    static line(count, spacing, unit = '', origin = 0, name = 'line', dimension = 'time') { return call(() => wrap(M.manifold_line(count, spacing, unit, origin, name, dimension))); }
+    /** A MADE surface from its mesh: positions [n x 3] (float32 or float64), faces [m x 3] (int32 or int64); `tree` its grid tree made elsewhere
+     *  (`grid().tree()`: {codes, record}), so its grid is read from it rather than made here */
+    static surface(positions, faces, name = 'surface', tree = null) {
+      return call(() => wrap(M.manifold_surface(spec(positions, 'positions'), spec(faces, 'faces'), name, tree ? { codes: spec(tree.codes, 'tree codes'), record: tree.record } : null)));
+    }
+    /** MADE points from their positions [n x 3] (or [n]) */
+    static points(positions, name = 'points') { return call(() => wrap(M.manifold_points(spec(positions, 'positions'), name))); }
+    /** {operation: 'product', of: [factors]} for a manifold made by a product, else null */
+    get made_by() { return call(() => { const m = this._h.made_by(); return m && { ...m, of: wrapAll(m.of) }; }); }
+    cells(rank) { return call(() => this._h.cells(rank)); }
+    eigenmodes() { return call(() => new Eigenmodes(this._h.eigenmodes())); }
+    /** the manifold's grid (a LineGrid, SurfaceGrid, PointGrid, ... as a FactorGrid; a product's a ProductGrid); points go `through` [surface, vertex_channel] */
+    grid(through = null) { return call(() => gridOf(this._h.grid(through ? unwrap(through[0], 'through') : null, through ? Array.from(through[1], Number) : []))); }
+    /** the grid's structure from the rows alone (levels with their grid cells, sizes and scales; the measure; lambda_max; where each came from) */
+    grid_structure(mode = null) { return call(() => this._h.grid_structure(mode)); }
+    /** the manifold's filterbank on its own domain: one filter per grid level of the mode (a product's: the joint filterbank of its factors') */
+    filterbank(mode = null, half_width = 1 / 3) { return call(() => new Filterbank(this._h.filterbank(mode, half_width))); }
+  }
+  class Field extends Node {
+    /** A MADE field on any manifold from its values [n] or [n x components ...]; complex values (complex64, complex128) are kept as given */
+    static made(manifold, values, name = 'field', value_type = 'scalar', unit = '') { return call(() => wrap(M.field_made(unwrap(manifold, 'manifold'), spec(values, 'values'), name, value_type, unit))); }
+    get values() { return this.array('values'); }
+    time_line() { return call(() => wrap(this._h.time_line())); }
+    channels() { return call(() => wrap(this._h.channels())); }
+  }
+  class Selection extends Node {
+    /** A MADE selection of cells [k] (int32 or int64) of a rank of a manifold */
+    static cells(manifold, cells, rank = 0, name = 'selection') { return call(() => wrap(M.selection_cells(unwrap(manifold, 'manifold'), spec(cells, 'cells'), rank, name))); }
+    /** A MADE labelling: a code a cell [n] (int32 or int64, -1 none) and the codes' names */
+    static labelling(manifold, codes, names = [], rank = 0, name = 'labelling') { return call(() => wrap(M.selection_labelling(unwrap(manifold, 'manifold'), spec(codes, 'codes'), names, rank, name))); }
+    /** MADE spans on a line: [k x 2] (start, stop) or [k x 3] (with a code), float32 or float64, in the line's unit */
+    static spans(line, spans, names = [], name = 'spans') { return call(() => wrap(M.selection_spans(unwrap(line, 'line'), spec(spans, 'spans'), names, name))); }
+    get made_by() { return call(() => { const m = this._h.made_by(); return m && { ...m, of: wrapAll(m.of) }; }); }
+    measurements(measure, field = null) { return call(() => wrap(this._h.measurements(measure, measure, unwrap(field, 'field')))); }   // the binding's one function: (measure, -, field) for a selection
+    // the selection algebra (Python's | & - ^): a made selection on the same manifold
+    union(other, name = '') { return call(() => wrap(this._h.combine('union', unwrap(other, 'other'), name))); }
+    intersection(other, name = '') { return call(() => wrap(this._h.combine('intersection', unwrap(other, 'other'), name))); }
+    difference(other, name = '') { return call(() => wrap(this._h.combine('difference', unwrap(other, 'other'), name))); }
+    toggle(other, name = '') { return call(() => wrap(this._h.combine('toggle', unwrap(other, 'other'), name))); }
+  }
+  class Operator extends Node {
+    /** A MADE operator from `source` to `target`: a dense matrix [target cells (x 3) x source cells], real or complex */
+    static made(source, target, matrix, name = 'operator', to_value_type = 'scalar') { return call(() => wrap(M.operator_made(unwrap(source, 'source'), unwrap(target, 'target'), spec(matrix, 'matrix'), name, to_value_type))); }
+    /** A MADE sparse operator from CSR arrays (rows the target's cells) */
+    static csr(source, target, data, indices, indptr, name = 'operator', to_value_type = 'scalar') {
+      return call(() => wrap(M.operator_csr(unwrap(source, 'source'), unwrap(target, 'target'), spec(data, 'data'), spec(indices, 'indices'), spec(indptr, 'indptr'), name, to_value_type)));
+    }
+    /** the operator applied to a field on its source: a made field on its target */
+    apply(field, name = '') { return call(() => wrap(this._h.apply(unwrap(field, 'field'), name))); }
+    /** the operator as a LinearOperator: a made one's matrix (dense or sparse), a stored one's values, stored eigenmodes' synthesis or analysis as the mode form */
+    linear() { return linearOf(call(() => M.operator_linear(this._h))); }
+  }
+
+  // ── THE LINEAR OPERATOR (nxr/operators/linear_operator.h): built from its forms, applied by the core, DESCRIBED for another executor (WebGPU) ──
+  const spaceOf = (s, what) => {
+    if (s && s.of) return { of: s.of, side: s.side };   // an operator's own space (its metric kept)
+    if (!s || s.manifold === undefined || s.size === undefined) throw invalid(`${what}: a space is { manifold, size, cells, value, within }`);
+    return { manifold: String(s.manifold), size: Number(s.size), cells: s.cells ?? '0', value: s.value ?? 'real', within: s.within ?? null };
+  };
+  const linearOf = (h) => own(new LinearOperator(h), h);
+  class LinearOperator {
+    constructor(h) { this._h = h; }
+    get form() { return this._h.form(); }
+    /** its spaces (with a hidden handle, so that a space given back keeps its metric) */
+    get domain() { return Object.defineProperties(this._h.domain(), { of: { value: this._h }, side: { value: 'domain' } }); }
+    get codomain() { return Object.defineProperties(this._h.codomain(), { of: { value: this._h }, side: { value: 'codomain' } }); }
+    get structure() { return this._h.structure(); }
+    /** its declared inverse, or null */
+    inverse() { const i = call(() => this._h.inverse()); return i ? linearOf(i) : null; }
+    get H() { return linearOf(this._h.adjoint()); }
+    /** applied by the core to a vector [domain size] or a block [domain size x columns], C order: float64 on a real codomain, complex128 otherwise */
+    apply(x) { return typedOf(call(() => this._h.apply(spec(x, 'x')))); }
+    /** THE SERIALISED OPERATOR ($defs.linear_description): {document, arrays: {id: typed array (shape, dtype; a matrix column-major as the document says)}}.
+     *  `input`: the field it will be applied to, checked against the domain on its properties (nothing read); `tolerance` relative to the result's peak */
+    describe({ input = null, result_name, result_id, tolerance, computed_where, precision } = {}) {
+      const options = { input: unwrap(input, 'input'), result_name, result_id, tolerance, computed_where, precision };
+      const r = call(() => this._h.describe(Object.fromEntries(Object.entries(options).filter(([, v]) => v !== undefined))));
+      return { document: r.document, arrays: Object.fromEntries(Object.entries(r.arrays).map(([id, a]) => [id, typedOf(a)])) };
+    }
+    static identity(space) { return linearOf(call(() => M.linear_identity(spaceOf(space, 'space')))); }
+    /** a matrix [codomain size x domain size], C order, real or complex */
+    static dense(matrix, domain, codomain) { return linearOf(call(() => M.linear_dense(spec(matrix, 'matrix'), spaceOf(domain, 'domain'), spaceOf(codomain, 'codomain')))); }
+    static diagonal(gains, space) { return linearOf(call(() => M.linear_diagonal(spec(gains, 'gains'), spaceOf(space, 'space')))); }
+    /** a FILTER: a band shape (meyer, morlet) at the space's coordinates, its band from its centre and width (octaves); centre and width are uniforms */
+    static filter(space, coordinates, shape, centre, width, half_width = 0.5) {
+      return linearOf(call(() => M.linear_filter(spaceOf(space, 'space'), spec(coordinates, 'coordinates'), shape, centre, width, half_width)));
+    }
+    static restriction(space, members, selection) { return linearOf(call(() => M.linear_restriction(spaceOf(space, 'space'), Array.from(members, Number), selection))); }
+    static embedding(space, members, selection) { return linearOf(call(() => M.linear_embedding(spaceOf(space, 'space'), Array.from(members, Number), selection))); }
+    static restrictionOfCodes(space, labels, codes, selection) { return linearOf(call(() => M.linear_restriction_of_codes(spaceOf(space, 'space'), Array.from(labels, Number), Array.from(codes, Number), selection))); }
+    static embeddingOfCodes(space, labels, codes, selection) { return linearOf(call(() => M.linear_embedding_of_codes(spaceOf(space, 'space'), Array.from(labels, Number), Array.from(codes, Number), selection))); }
+    static fourier(time, frequency_line = 'frequency', norm = 'backward') { return linearOf(call(() => M.linear_fourier(spaceOf(time, 'time'), frequency_line, norm))); }
+    /** a chain, outermost first */
+    static compose(chain) { return linearOf(call(() => M.linear_compose(chain.map((a) => a._h)))); }
+    /** first ⊗ second on a product whose first factor varies fastest */
+    static kronecker(first, second) { return linearOf(call(() => M.linear_kronecker(first._h, second._h))); }
+    static sum(a, b) { return linearOf(call(() => M.linear_sum(a._h, b._h))); }
+    /** a sparse matrix [codomain x domain] in compressed rows: indptr [codomain size + 1], indices, values (real) */
+    static sparse(indptr, indices, values, domain, codomain) {
+      return linearOf(call(() => M.linear_sparse(Array.from(indptr, Number), Array.from(indices, Number), spec(values, 'values'), spaceOf(domain, 'domain'), spaceOf(codomain, 'codomain'))));
+    }
+    /** U Vᴴ: U [codomain size x rank], V [domain size x rank], C order, real or complex */
+    static lowRank(U, V, domain, codomain) { return linearOf(call(() => M.linear_low_rank(spec(U, 'U'), spec(V, 'V'), spaceOf(domain, 'domain'), spaceOf(codomain, 'codomain')))); }
+    /** one domain, the codomains stacked */
+    static verticalStack(parts) { return linearOf(call(() => M.linear_stack('vertical', parts.map((a) => a._h)))); }
+    /** one codomain, the domains stacked (the parts' results summed) */
+    static horizontalStack(parts) { return linearOf(call(() => M.linear_stack('horizontal', parts.map((a) => a._h)))); }
+    static blockDiagonal(parts) { return linearOf(call(() => M.linear_stack('block_diagonal', parts.map((a) => a._h)))); }
+    static scaled(factor, a) { const [re, im] = typeof factor === 'number' ? [factor, 0] : factor; return linearOf(call(() => M.linear_scaled(re, im, a._h))); }
+  }
+  class Measurements extends Node {
+    /** MADE measurements: `members` [k] and one row of `values` a member; `merge` (sum, max, min, mean, none) declares a measure the registry does not know */
+    static made(selection, measure, members, values, unit = '', field = null, merge = '') {
+      return call(() => wrap(M.measurements_made(unwrap(selection, 'selection'), measure, spec(members, 'members'), spec(values, 'values'), unit, unwrap(field, 'field'), merge)));
+    }
+    get members() { return this.array('members'); }
+    get values() { return this.array('values'); }
+  }
+
+  Object.assign(CLASSES, { dataset: Dataset, subject: Subject, manifold: Manifold, field: Field, selection: Selection, operator: Operator, selection_measurement: Measurements });
+  // the generated properties and relations (the schema's columns and foreign keys, class_schema.h) as getters, as the Python face makes them
+  for (const [table, C] of Object.entries(CLASSES)) {
+    for (const name of M.class_property_names(table))
+      if (!(name in C.prototype)) Object.defineProperty(C.prototype, name, { get() { return call(() => this._h.property(name)); } });
+    for (const name of M.class_relation_names(table))
+      if (!(name in C.prototype)) Object.defineProperty(C.prototype, name, { get() { return call(() => wrap(this._h.relation(name))); } });
+  }
+
+  // THE BROWSER MODULE'S ASYNCHRONOUS CALLS (web.mjs, a granted folder): the module was linked with them (src/core.cpp NXR_WEB_STORE). Only these may read or
+  // write a granted folder (/granted/...): each returns a Promise while the module waits on the browser's file calls; every other call stays synchronous.
+  // one at a time: while a call waits on the browser, the module's stack is suspended and no other call may change what it is changing (an operation applied
+  // meanwhile is refused, `busy`); reads stay allowed
+  let tail = Promise.resolve(), busy = 0;
+  const later = (f) => {
+    const run = tail.then(async () => { ++busy; try { return await f(); } catch (e) { throw refusal(e); } finally { --busy; } });
+    tail = run.catch(() => {});
+    return run;
+  };
+  const idle = () => { if (busy) throw new NxrError('a call to a granted folder is in progress: await it first', 'busy'); };
+  if (io) {
+    Dataset.prototype.subject_io = function (name_or_id) { return later(async () => wrap(await M.subject_io(this._h, name_or_id))); };
+    for (const cls of ['manifold', 'field', 'selection', 'operator'])
+      Subject.prototype[`${cls}_io`] = function (n) { return later(async () => wrap(await M.node_io(this._h, cls, n))); };
+    Subject.prototype.measurements_io = function (selection, measure) { return later(async () => wrap(await M.measurements_io(this._h, unwrap(selection, 'selection'), measure))); };
+    Node.prototype.array_io = function (name, start, stop) { return later(async () => typedOf(await M.array_io(this._h, name, start ?? null, stop ?? null))); };
+  }
+
+  class Eigenmodes {
+    constructor(h) { Object.defineProperty(this, '_h', { value: h }); handles.register(this, h); }
+    get stem() { return this._h.stem(); }
+    get of() { return wrap(this._h.of()); }
+    get eigenvectors() { return call(() => wrap(this._h.eigenvectors())); }
+    get line() { return call(() => wrap(this._h.line())); }
+    get triangulation() { return call(() => wrap(this._h.triangulation())); }
+    get surface() { return call(() => wrap(this._h.surface())); }
+    get eigenvalues() { return call(() => wrap(this._h.eigenvalues())); }
+    get kinds() { return call(() => wrap(this._h.kinds())); }
+    get largest_eigenvalue() { return call(() => this._h.largest_eigenvalue()); }
+    properties() { return call(() => this._h.properties()); }
+    synthesis(kinds = 'exact_and_constant', normalisation = 'unit_mass') { return call(() => wrap(this._h.synthesis(kinds, normalisation))); }
+    analysis(kinds = 'exact_and_constant', normalisation = 'unit_mass') { return call(() => wrap(this._h.analysis(kinds, normalisation))); }
+  }
+
+  // ── a manifold's grid and filterbank ──
+  const FACTOR_METHODS = ['levels_in', 'has', 'cells', 'cell_of', 'range', 'parent', 'children', 'neighbours', 'measure', 'scale', 'level_for', 'coarser', 'finer',
+    'frequency', 'span', 'seconds', 'chunk_level', 'band', 'diameter', 'occupied', 'members', 'centre', 'tree'];
+  const MODE_LAST = new Set(['levels_in', 'has', 'parent', 'children', 'level_for', 'coarser', 'finer', 'chunk_level', 'band']);   // the mode is optional, last
+  class FactorGrid {
+    constructor(h) { Object.defineProperty(this, '_h', { value: h }); handles.register(this, h); }
+    get kind() { return this._h.kind(); }
+    get name() { return this._h.name(); }
+    get elements() { return this._h.elements(); }
+    /** every level of the tree (the dyadic mode, ratio 2) */
+    get levels() { return this.levels_in(); }
+    /** {count, identity, order, rank}: position k holds the stored element order[k] */
+    get order() { return call(() => this._h.order()); }
+  }
+  for (const name of FACTOR_METHODS) {
+    const arity = { levels_in: 0, has: 1, parent: 2, children: 2, level_for: 1, coarser: 1, finer: 1, chunk_level: 1, band: 1, cell_of: 1 }[name];
+    FactorGrid.prototype[name] = function (...args) {
+      if (MODE_LAST.has(name)) while (args.length <= arity) args.push(null);   // the mode (null: the starting one)
+      if (name === 'cell_of' && args.length < 2) args.push(null);             // no element: every element's cell
+      return call(() => this._h[name](...args));
+    };
+  }
+  class ProductGrid {
+    constructor(h) { Object.defineProperty(this, '_h', { value: h }); handles.register(this, h); }
+    get space() { return gridOf(this._h.space()); }
+    get time() { return gridOf(this._h.time()); }
+    get name() { return this._h.name(); }
+    cells(space_level, time_level) { return call(() => this._h.cells(space_level, time_level)); }
+    code(cell) { return call(() => this._h.code(cell)); }
+    neighbours(cell) { return call(() => this._h.neighbours(cell)); }
+  }
+  const gridOf = (h) => (h instanceof M.ProductGrid ? new ProductGrid(h) : new FactorGrid(h));
+
+  class Filterbank {
+    constructor(h) { Object.defineProperty(this, '_h', { value: h }); handles.register(this, h); }
+    get size() { return this._h.size(); }
+    /** each factor: its domain, its bank (graph or time) and filters */
+    get factors() { return call(() => this._h.factors()); }
+    /** the gains of the filters wanted (`members`: their indices; default every filter) on the product of the factors' points: [points x members] row-major */
+    gains(coordinates, members = null) {
+      return call(() => { const g = this._h.gains(coordinates, members === null ? null : Array.from(members.indices ?? members, Number)); return Object.defineProperties(g.data, { shape: { value: g.shape }, dtype: { value: 'float64' } }); });
+    }
+    coverage(solved_top) { return call(() => this._h.coverage(solved_top)); }
+    filters_of(atom) { return call(() => this._h.filters_of(atom)); }
+    levels_of(atom) { return call(() => this._h.levels_of(atom)); }
+    atom_of(filters) { return call(() => this._h.atom_of(filters)); }
+    atoms_at(levels) { return call(() => this._h.atoms_at(levels)); }
+  }
+
+  // ── the session ──
+  const step = (part, neighbour, field) => Object.fromEntries(Object.entries({ part, neighbour, field: idOf(field) }).filter(([, v]) => v !== undefined && v !== null));
+  const given = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null));
+  class Session {
+    /** a copy of the session: `origin` its identity (a new UUIDv7 when empty), `grid_mode` {kind, ratio, grid_cell_vertices, grid_cell_samples} */
+    constructor(origin = '', grid_mode = null) { Object.defineProperty(this, '_s', { value: call(() => new M.Session(origin, grid_mode)) }); handles.register(this, this._s); }
+    // the operation format
+    /** an operation, not applied; `gesture`: the gesture it belongs to (consecutive undoable operations of one gesture are one undo step) */
+    propose(name, args = {}, gesture = '') { return { ...JSON.parse(call(() => this._s.propose(name, JSON.stringify(args)))), gesture }; }
+    apply(operation) { idle(); return JSON.parse(call(() => this._s.apply(JSON.stringify(operation)))); }
+    /** the operations to send for one: a move under the screen preset becomes a set_address and a set_heading every copy applies alike */
+    resolve(operation) { return JSON.parse(call(() => this._s.resolve(JSON.stringify(operation)))); }
+    /** propose, resolve and apply (Python's `do`, C++'s `run`): the first operation applied, or the one refused */
+    run(name, args = {}, gesture = '') {
+      let first = null;
+      for (const op of this.resolve(this.propose(name, args, gesture))) {
+        const done = this.apply(op);
+        first = first ?? done;
+        if (done.result !== 'applied' && done.result !== 'proposed') return done;   // a follower's operations are proposed, applied when echoed
+      }
+      return first;
+    }
+    /** a MADE object (a manifold, a field, ...) put in this copy: in play for its operations before it is stored (`store` puts it too) */
+    put_made(made) { call(() => this._s.put_made(unwrap(made, 'made'))); return made; }
+    /** THE DEVICE MEMORY PLAN: the bytes `device` may hold for this copy's made objects (null: no limit); a put or a budget over it is refused */
+    set_device_budget(device, bytes) { call(() => this._s.set_device_budget(device, bytes === null || bytes === undefined ? -1 : Number(bytes))); }
+    get device_plan() { return JSON.parse(call(() => this._s.device_plan())); }
+    put_array(id, values) { call(() => this._s.put_array(id, Array.from(values, Number))); }
+    // what it holds
+    get origin() { return this._s.origin(); }
+    get grid_mode() { return this._s.grid_mode(); }
+    /** the state ($defs.session_state) */
+    get state() { return JSON.parse(call(() => this._s.state())); }
+    get log() { return JSON.parse(this._s.log()); }
+    /** this copy's camera {right, up, view} (local: not in `state`, never sent), or null */
+    get camera() { return JSON.parse(this._s.camera()); }
+    object(id) { return call(() => wrap(this._s.object(id))); }
+    /** a selection's elements in play (an Int32Array), or null */
+    value(id) { return call(() => this._s.value(id)); }
+    /** the joint grid (space x time, a missing factor a point) the address uses on `manifold`; points go `through` [surface, vertex_channel] */
+    grid(manifold, through = null) { return call(() => new ProductGrid(this._s.grid(idOf(manifold), through ? unwrap(through[0], 'through') : null, through ? Array.from(through[1], Number) : []))); }
+    cell() { return call(() => this._s.cell()); }
+    /** the union [start, stop) (s) of the time lines in play, each with its own origin (the clock's span when none is set); null: none */
+    extent() { return JSON.parse(call(() => this._s.extent())); }
+    cell_record(manifold) { return JSON.parse(call(() => this._s.cell_record(idOf(manifold)))); }
+    trace_geodesic(length) { return JSON.parse(call(() => this._s.trace_geodesic(length))); }
+    trace_field(steps = 1000, sense = 1) { return JSON.parse(call(() => this._s.trace_field(steps, sense))); }
+    shortest_path(to) { return Int32Array.from(JSON.parse(call(() => this._s.shortest_path(to))).vertices); }
+    /** every applied or refused operation, after it is logged; returns the function that unsubscribes */
+    subscribe(callback) { const t = this._s.subscribe((text) => callback(JSON.parse(text))); return () => this._s.unsubscribe(t); }
+    /** this copy orders the operations and writes through `handle` (nxr.open(dataset, 'write')); null: each store opens its own writer */
+    be_sequencer(handle = null) { call(() => this._s.be_sequencer(handle ? handle._number() : 0)); }
+    // the operations
+    open_subject(dataset, subject) { return this.run('open_subject', { dataset: String(dataset), subject }); }
+    // the browser module, a granted folder: the operations that read or write it, awaited (`apply_io` is `apply` bound async)
+    async apply_io(operation) { return JSON.parse(await later(() => M.session_apply_io(this._s, JSON.stringify(operation)))); }
+    async run_io(name, args = {}, gesture = '') {
+      if (!io) throw new NxrError('this module has no asynchronous calls: run() writes its disk directly', 'unsupported');
+      let first = null;
+      for (const op of this.resolve(this.propose(name, args, gesture))) {
+        const done = await this.apply_io(op);
+        first = first ?? done;
+        if (done.result !== 'applied' && done.result !== 'proposed') return done;
+      }
+      return first;
+    }
+    open_subject_io(dataset, subject) { return this.run_io('open_subject', { dataset: String(dataset), subject }); }
+    store_io(made, name = null, subject = null) {
+      if (typeof made !== 'string') call(() => this._s.put_made(unwrap(made, 'made')));
+      return this.run_io('store', given({ id: idOf(made), name, subject }));
+    }
+    close_subject(subject) { return this.run('close_subject', { subject }); }
+    make_selection(manifold, cells, name = null, gesture = '') {
+      const op = this.propose('make_selection', given({ manifold: idOf(manifold), name }), gesture);
+      this.put_array(op.arguments.id, cells);
+      return this.apply(op);
+    }
+    combine(how, first, second, name = null, gesture = '') { return this.run('combine_selections', given({ how, first, second, name }), gesture); }
+    select(id = null) { return this.run('select', { id }); }
+    /** store a made object under its id: a selection made in the session (its id), or a MADE object (its made inputs stored with it first) */
+    store(made, name = null, subject = null) {
+      if (typeof made !== 'string') call(() => this._s.put_made(unwrap(made, 'made')));
+      return this.run('store', given({ id: idOf(made), name, subject }));
+    }
+    set_address(manifold, { vertex, space_level, time_level, time_cell } = {}) { return this.run('set_address', given({ manifold: idOf(manifold), vertex, space_level, time_level, time_cell })); }
+    set_grid_mode(kind = 'dyadic', ratio = 2, grid_cell_vertices = 0, grid_cell_samples = 0) { return this.run('set_grid_mode', { kind, ratio, grid_cell_vertices, grid_cell_samples }); }
+    store_grid_tree(manifold) { return this.run('store_grid_tree', { manifold: idOf(manifold) }); }
+    coarser(part) { return this.run('address_coarser', { part }); }
+    finer(part) { return this.run('address_finer', { part }); }
+    move(part, cell) { return this.run('address_move', { part, cell }); }
+    level(part, level) { return this.run('address_level', { part, level }); }
+    seek(time) { return this.run('seek', { time }); }
+    set_rate(rate) { return this.run('set_rate', { rate }); }
+    play() { return this.run('play'); }
+    pause(time = null) { return this.run('pause', given({ time })); }
+    set_loop(on) { return this.run('set_loop', { on: !!on }); }
+    set_span(span = null) { return this.run('set_span', { span }); }
+    set_clip_span(span = null) { return this.run('set_clip_span', { span }); }
+    /** the selected cell (a window picked on a time ruler); the address reads its centre when the playhead is outside it; null: none */
+    set_cell_span(span = null) { return this.run('set_cell_span', { span }); }
+    set_navigation_preset(preset, field = null, threshold = null) { return this.run('set_navigation_preset', given({ preset, field: idOf(field), threshold })); }
+    set_heading(angle) { return this.run('set_heading', { angle }); }
+    set_camera(right, up, view) { return this.run('set_camera', { right: Array.from(right, Number), up: Array.from(up, Number), view: Array.from(view, Number) }); }
+    turn_left() { return this.run('turn_left'); }
+    turn_right() { return this.run('turn_right'); }
+    step_forward(part = null, neighbour = null, field = null) { return this.run('step_forward', step(part, neighbour, field)); }
+    step_backward(part = null, neighbour = null, field = null) { return this.run('step_backward', step(part, neighbour, field)); }
+    // the display layers
+    /** kind field, selection, labelling (`object`), grid (`manifold`, `level`), surface (`manifold`), address or heading; on top unless `index` */
+    add_display_layer(kind, { object = null, manifold = null, level = null, name, looks, slots, opacity, mask, index, params, gesture = '' } = {}) {
+      return this.run('add_display_layer', { shows: { kind, object: idOf(object), manifold: idOf(manifold), level }, ...given({ name, looks, slots, opacity, mask: idOf(mask), index, params }) }, gesture);
+    }
+    remove_display_layer(id, gesture = '') { return this.run('remove_display_layer', { id }, gesture); }
+    /** any of name, opacity, mask (null: none), shows */
+    update_display_layer(id, changes = {}, gesture = '') { return this.run('update_display_layer', { id, ...Object.fromEntries(Object.entries(changes).map(([k, v]) => [k, k === 'mask' ? idOf(v) : v])) }, gesture); }
+    set_visible(id, visible, gesture = '') { return this.run('set_visible', { id, visible: !!visible }, gesture); }
+    move_display_layer(id, index, gesture = '') { return this.run('move_display_layer', { id, index }, gesture); }
+    /** merge `look`'s keys into the look of `form` (a field's form id; null for every other kind's one look) */
+    set_look(id, look, form = null, gesture = '') { return this.run('set_look', given({ id, look, form }), gesture); }
+    set_slot(id, slot, form, gesture = '') { return this.run('set_slot', { id, slot, form }, gesture); }
+    set_active_display_layer(id = null) { return this.run('set_active_display_layer', { id }); }
+    /** `gesture`: the gesture the undo opens — later operations carrying it change the restored present in place and keep the redo */
+    undo(gesture = '') { return this.run('undo', {}, gesture); }
+    redo(gesture = '') { return this.run('redo', {}, gesture); }
+    /** the undo steps kept (default 200; 0: no limit); a new step past it drops the oldest. Every copy of a session uses the same limit */
+    get history_limit() { return this._s.history_limit(); }
+    set history_limit(limit) { call(() => this._s.set_history_limit(limit)); }
+  }
+
+  // ── THE REPLICA PROTOCOL (src/core.cpp over nxr/session/replica.h; docs/specs/2026-12-12-replica-protocol.md): copies of a session kept identical by
+  // messages over a transport. A transport is `send(structured, buffers)` and the messages it hands in; nothing here knows what carries them. ──
+  /** a transport from the host's `send(structured: object, buffers: Uint8Array[])`; the host calls `receive(structured, buffers)` for each message that
+   *  arrives and `closed()` when the link goes down */
+  function transport(send) {
+    const t = call(() => M.transport((text, buffers) => send(JSON.parse(text), buffers)));
+    return own(face(t), t);
+  }
+  const face = (t) => ({
+    _t: t,
+    receive(structured, buffers = []) { call(() => t.receive(typeof structured === 'string' ? structured : JSON.stringify(structured), buffers)); },
+    closed() { call(() => t.closed()); },
+    get open() { return t.open(); },
+  });
+  /** two ends in one JavaScript realm (tests): what one end sends waits until `pump()` delivers it, in order, at the other */
+  function loopback() {
+    const l = call(() => M.loopback());
+    const a = l.a(), b = l.b();
+    return own({ a: own(face(a), a), b: own(face(b), b), pump: () => call(() => l.pump()), close: () => call(() => l.close()) }, l);
+  }
+  /** a MessagePort (a worker's, a MessageChannel's, a window's through a channel) as a transport: the buffers are TRANSFERRED (each message's own copies) */
+  function message_port(port) {
+    const t = transport((structured, buffers) => port.postMessage({ structured, buffers }, buffers.map((b) => b.buffer)));
+    port.onmessage = (e) => t.receive(e.data.structured, e.data.buffers);
+    port.addEventListener?.('close', () => t.closed());
+    return t;
+  }
+  /** what a reply's buffer holds, as a typed array with its shape and dtype (the follower's memory: nxr.array) */
+  function reply_array(structured, buffers) {
+    const T = TYPED[structured.dtype];
+    const b = buffers[0];
+    return array(new T(b.buffer, b.byteOffset, b.byteLength / T.BYTES_PER_ELEMENT), structured.shape, structured.dtype);
+  }
+  class Replica {
+    /** `session` kept identical with the other copies: role 'sequencer' (orders and echoes the operations) or 'follower' (its operations are proposed and
+     *  applied when echoed: its methods return the operation with result 'proposed'). `datasets: false`: a follower that reads no dataset (a browser
+     *  with no folder): its sequencer sends it the rows of what comes into play; its arrays are read through the sequencer */
+    constructor(session, role = 'follower', { datasets = true } = {}) {
+      if (role !== 'sequencer' && role !== 'follower') throw invalid(`a replica is a sequencer or a follower, not '${role}'`);
+      Object.defineProperty(this, '_r', { value: call(() => new M.Replica(session._s, role, !!datasets)) });
+      Object.defineProperty(this, 'session', { value: session });
+      own(this, this._r);
+    }
+    connect(transport) { call(() => this._r.connect(transport._t)); }
+    /** an object's array (a region [start, stop) per axis): a follower's through its sequencer; a sequencer's of what a copy that joined made and holds
+     *  (a result computed on its device): {structured, buffers, array} */
+    read(object, name, { start = [], stop = [] } = {}) { return this.#ask((done) => this._r.read(idOf(object), name, start, stop, done)); }
+    /** a follower: a field's values at joint grid cells [[space cell, time cell], ...] of the levels given, each cell's elements in the grid's order (`counts`) */
+    read_cells(field, space_level, time_level, cells, name = 'values') { return this.#ask((done) => this._r.read_cells(idOf(field), space_level, time_level, cells, done, name)); }
+    #ask(send) {
+      return new Promise((resolve, reject) => call(() => send((text, buffers) => {
+        const structured = JSON.parse(text);
+        if (structured.kind === 'refused') reject(new NxrError(structured.reason, 'refused'));
+        else resolve({ structured, buffers, array: reply_array(structured, buffers) });
+      })));
+    }
+    get role() { return this._r.role(); }
+    get connected() { return this._r.connected(); }
+    /** '' while this copy agrees with its sequencer; else what differed */
+    get diverged() { return this._r.diverged(); }
+    get refusals() { return JSON.parse(this._r.refusals()); }
+  }
+
+  // THE GRANTED FOLDERS (the browser module): a folder the user granted (File System Access) or navigator.storage.getDirectory(), mounted at
+  // /granted/<n> (js/granted.lib.js); io reads and writes it through the `_io` calls. A grant to write takes the Web Lock `nxr-writer:<folder name>`
+  // while it is held: one page of this origin writes a folder at a time (a second grant is read only, and says why); with it held, a `.writer.lock`
+  // another page left (its host `browser:...`) is removed. Native writers never take a browser's lock (its host matches no machine).
+  function granted() {
+    globalThis.__nxrPageToken ??= Math.random().toString(36).slice(2, 10);   // this page's lock host: browser:<token> (io/src/writer_lock.cpp)
+    let next = 1;
+    /** mount `handle` at /granted/<n>: {root, mode, reason, release()}; `mode` 'write' takes the folder's Web Lock (held elsewhere: 'read', `reason` says why) */
+    async function grant(handle, { mode = 'write' } = {}) {
+      if (typeof handle?.getDirectoryHandle !== 'function') throw invalid('grant: a folder handle (FileSystemDirectoryHandle)');
+      const name = String(next++);
+      (M.nxrGranted ??= new Map()).set(name, handle);
+      const root = `${await later(() => M.mount_granted())}/${name}`;
+      let release = async () => {}, reason = mode === 'write' && !globalThis.navigator?.locks ? 'writing to a folder needs the Web Locks API, which this browser lacks' : null;
+      if (mode === 'write' && !reason && handle.queryPermission && (await handle.queryPermission({ mode: 'readwrite' })) !== 'granted') reason = 'write access to the folder was not granted';
+      if (mode === 'write' && !reason) {
+        const unlock = await new Promise((resolve) => {
+          navigator.locks.request(`nxr-writer:${handle.name}`, { ifAvailable: true }, (lock) => (lock ? new Promise((done) => resolve(done)) : resolve(null)));
+        });
+        if (!unlock) reason = `another page of this site is writing ${handle.name}`;
+        else {
+          release = async () => unlock();
+          try {   // a lock another page left (its page is gone: no live page of the origin holds the Web Lock now)
+            const left = JSON.parse(await (await (await handle.getFileHandle('.writer.lock')).getFile()).text());
+            if (String(left.host).startsWith('browser:') && left.host !== `browser:${globalThis.__nxrPageToken}`) await handle.removeEntry('.writer.lock');
+          } catch { /* none, or not a browser's: io decides */ }
+        }
+      }
+      return { root, mode: reason ? 'read' : mode, reason, release };
+    }
+    return {
+      grant,
+      /** a dataset (a catalogue of subject packages) at `folder` in a granted folder */
+      create_dataset: (folder) => later(async () => JSON.parse(await M.create_dataset_io(String(folder)))),
+      create_subject: (folder, name) => later(async () => JSON.parse(await M.create_subject_io(String(folder), String(name)))),
+      /** a dataset opened once: 'write' takes its writer lock until `close()`; `Session.be_sequencer(handle)` stores through it */
+      open_handle: async (folder, mode = 'write') => {
+        const id = await later(() => M.open_handle_io(String(folder), mode));
+        return { _number: () => id, close: () => later(() => M.close_handle_io(id)) };
+      },
+    };
+  }
+
+  return {
+    Session, Replica, transport, loopback, message_port, Dataset, Subject, Manifold, Field, Selection, Operator, Measurements, Eigenmodes, FactorGrid, ProductGrid, Filterbank,
+    LinearOperator,
+    /** open a dataset read only (no lock, nothing written): a Dataset */
+    open_dataset: (folder) => call(() => wrap(M.open_dataset(String(folder)))),
+    /** the browser module: open a dataset in a granted folder read only (a Promise) */
+    open_dataset_io: (folder) => later(async () => wrap(await M.open_dataset_io(String(folder)))),
+    /** the manifold (or stored selection) made by the product a x b: the stored one when the stored factors have one, else a MADE product */
+    product: (a, b) => call(() => wrap(M.product(unwrap(a, 'a'), unwrap(b, 'b')))),
+    /** the factors of a manifold (selection) made by a product */
+    factor: (made) => call(() => wrapAll(M.factor(unwrap(made, 'made')))),
+    array, alloc, device,
+    cannotWrite,
+    ...(io ? granted() : {}),
+  };
+}

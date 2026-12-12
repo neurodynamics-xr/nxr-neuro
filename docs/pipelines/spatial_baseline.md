@@ -53,10 +53,10 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| chunks over `recording` | [`signal.analytic_frames`](../nodes.md) | x=recording, tiling=grid | band=$band, shape=$shape, frames_per_cycle=$frames_per_cycle, frames_per_tile=$frames_per_tile, origin=$origin | z_frames |
-| chunks over `recording` | [`meeg.apply_kernel`](../nodes.md) | x=z_frames, kernel=kernel, tiles=tiles, glued=glued | spatial_scales=$spatial_scales, transform=$transform, modes=$modes, order=$order, tolerance=$tolerance, spatial_shape=$spatial_shape | j |
-| chunks over `recording` | [`signal.field_form`](../nodes.md) | x=j | form=power | p |
-| chunks over `recording` | [`measurement.estimate`](../nodes.md) | x=p, exclude=bad, outside=bursts | method=sample, bad_segments=$bad_segments | baseline |
+| chunks over `recording` | [`spectral.analytic_frames`](../nodes.md) | x=recording, tiling=grid | band=$band, shape=$shape, frames_per_cycle=$frames_per_cycle, frames_per_tile=$frames_per_tile, origin=$origin | z_frames |
+| chunks over `recording` | [`operators.apply_kernel`](../nodes.md) | x=z_frames, kernel=kernel, tiles=tiles, glued=glued | spatial_scales=$spatial_scales, transform=$transform, modes=$modes, order=$order, tolerance=$tolerance, spatial_shape=$spatial_shape | j |
+| chunks over `recording` | [`spectral.field_form`](../nodes.md) | x=j | form=power | p |
+| chunks over `recording` | [`statistics.estimate`](../nodes.md) | x=p, exclude=bad, outside=bursts | method=sample, bad_segments=$bad_segments | baseline |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 

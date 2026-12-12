@@ -7,18 +7,18 @@
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/operators/trivial_connection.h"
+#include "nxr/geometry/trivial_connection.h"
 #include "nxr/geometry/transport.h"
 #include "nxr/geometry/parametrization.h"
-#include "nxr/operators/factorization.h"
-#include "nxr/operators/dec.h"
-#include "nxr/operators/dirac.h"
-#include "nxr/operators/laplacians.h"
-#include "nxr/operators/eigen.h"
-#include "nxr/signal/hodge_decomposition.h"
-#include "nxr/operators/assembled.h"
-#include "nxr/synthesis/fields.h"
-#include "nxr/signal/surface_calculus.h"
+#include "nxr/geometry/factorization.h"
+#include "nxr/geometry/dec.h"
+#include "nxr/geometry/dirac.h"
+#include "nxr/geometry/laplacians.h"
+#include "nxr/geometry/eigen.h"
+#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/geometry/assembled.h"
+#include "nxr/geometry/fields.h"
+#include "nxr/spectral/surface/surface_calculus.h"
 #include "mesh_helpers.h"
 #include <algorithm>
 #include <cstdlib>
@@ -75,15 +75,15 @@ int main() {
         const auto m = surfaceOf(P.data(), nV, Fi.data(), nF);
 
         // Crane's Dirac D (Gauss map) and the edge-vector Dirac: matrices
-        EXPECT(rel(nxr::operators::dirac::matrix(m), coo(eb + "/exports/export/diracD", 4 * nF, 4 * nV)) < 1e-9, "diracD matrix == cortical-flow export (rel Frobenius " + num(rel(nxr::operators::dirac::matrix(m), coo(eb + "/exports/export/diracD", 4 * nF, 4 * nV))) + ")");
-        EXPECT(rel(nxr::operators::dirac::matrixIntrinsic(m), coo(eb + "/exports/export/diracIntrinsicD", 4 * nF, 4 * nV)) < 1e-9, "diracIntrinsicD matrix == export");
+        EXPECT(rel(nxr::geometry::dirac::matrix(m), coo(eb + "/exports/export/diracD", 4 * nF, 4 * nV)) < 1e-9, "diracD matrix == cortical-flow export (rel Frobenius " + num(rel(nxr::geometry::dirac::matrix(m), coo(eb + "/exports/export/diracD", 4 * nF, 4 * nV))) + ")");
+        EXPECT(rel(nxr::geometry::dirac::matrixIntrinsic(m), coo(eb + "/exports/export/diracIntrinsicD", 4 * nF, 4 * nV)) < 1e-9, "diracIntrinsicD matrix == export");
 
         // Crane spectrum: sqrt of the eigenvalues of E u = mu^2 M_V u, M_V = barycentric (lumped) x I4
         {
-            SM E = nxr::operators::dirac::extrinsicBlock(m);
+            SM E = nxr::geometry::dirac::extrinsicBlock(m);
             (void)E;
-            nxr::operators::EigenOperatorSpec crane{nxr::operators::EigenOperator::Dirac, 1.0, nxr::operators::MassMatrixVariant::Barycentric};   // tau = 1: E, mass barycentric x I4
-            auto r = nxr::operators::eigenOperator(m, crane, 12, nxr::operators::kShiftLadder, true, /*multiplets=*/true);
+            nxr::geometry::EigenOperatorSpec crane{nxr::geometry::EigenOperator::Dirac, 1.0, nxr::geometry::MassMatrixVariant::Barycentric};   // tau = 1: E, mass barycentric x I4
+            auto r = nxr::geometry::eigenOperator(m, crane, 12, nxr::geometry::kShiftLadder, true, /*multiplets=*/true);
             auto ref = readNpy(eb + "/diracD_mu.npy");
             double d = 0; int cnt = 0;
             for (int i = 0; i < r.k && cnt < 8; ++i) if (r.eigenvalues(i) > 1.0) { d = std::max(d, std::abs(std::sqrt(r.eigenvalues(i)) - ref[4 + cnt]) / ref[4 + cnt]); ++cnt; }
@@ -91,17 +91,17 @@ int main() {
         }
 
         // spin Diracs
-        auto ex = nxr::operators::spin::assemble(m, nxr::operators::spin::Kind::Extrinsic), hy = nxr::operators::spin::assemble(m, nxr::operators::spin::Kind::IntrinsicHY), ye = nxr::operators::spin::assemble(m, nxr::operators::spin::Kind::IntrinsicYe);
+        auto ex = nxr::geometry::spin::assemble(m, nxr::geometry::spin::Kind::Extrinsic), hy = nxr::geometry::spin::assemble(m, nxr::geometry::spin::Kind::IntrinsicHY), ye = nxr::geometry::spin::assemble(m, nxr::geometry::spin::Kind::IntrinsicYe);
         const std::string es = eb + "/exports/export-spin/bunny";
         EXPECT(rel(ex.D, csr(es + ".extrinsic", 4 * nF, 4 * nF)) < 1e-12, "spin extrinsic == export (rel " + num(rel(ex.D, csr(es + ".extrinsic", 4 * nF, 4 * nF))) + ")");
         EXPECT(rel(hy.D, csr(es + ".intrinsicHY", 4 * nF, 4 * nF)) < 1e-12, "spin intrinsicHY == export (rel " + num(rel(hy.D, csr(es + ".intrinsicHY", 4 * nF, 4 * nF))) + ")");
         EXPECT(rel(ye.D, csr(es + ".intrinsicYe", 4 * nF, 4 * nF)) < 1e-12, "spin intrinsicYe == export (rel " + num(rel(ye.D, csr(es + ".intrinsicYe", 4 * nF, 4 * nF))) + ")");
-        EXPECT(rel(nxr::operators::spin::vertexToFace(m, true), csr(es + ".Acov", 4 * nF, 4 * nV)) < 1e-9, "vertexToFace covariant == export Acov");
-        EXPECT(rel(nxr::operators::spin::vertexToFace(m, false), csr(es + ".Aplain", 4 * nF, 4 * nV)) < 1e-12, "vertexToFace plain == export Aplain");
+        EXPECT(rel(nxr::geometry::spin::vertexToFace(m, true), csr(es + ".Acov", 4 * nF, 4 * nV)) < 1e-9, "vertexToFace covariant == export Acov");
+        EXPECT(rel(nxr::geometry::spin::vertexToFace(m, false), csr(es + ".Aplain", 4 * nF, 4 * nV)) < 1e-12, "vertexToFace plain == export Aplain");
         auto H = readBin<double>(es + ".H.f64"); double dH = 0; for (int f = 0; f < nF; ++f) dH = std::max(dH, std::abs(H[f] - ex.H(f)));
         EXPECT(dH < 1e-12, "H per face == export (max diff " + num(dH) + ")");
-        for (auto [name, kind] : {std::pair<const char*, nxr::operators::spin::Kind>{"intrinsicHY", nxr::operators::spin::Kind::IntrinsicHY}, {"extrinsic", nxr::operators::spin::Kind::Extrinsic}}) {
-            auto r = nxr::operators::eigenSpin(m, kind, 24);
+        for (auto [name, kind] : {std::pair<const char*, nxr::geometry::spin::Kind>{"intrinsicHY", nxr::geometry::spin::Kind::IntrinsicHY}, {"extrinsic", nxr::geometry::spin::Kind::Extrinsic}}) {
+            auto r = nxr::geometry::eigenSpin(m, kind, 24);
             auto ref = readNpy(eb + "/spin_" + std::string(name) + "_mu.npy");
             std::vector<double> a(r.eigenvalues.data(), r.eigenvalues.data() + r.k), b(ref);
             std::sort(b.begin(), b.end(), [](double x, double y) { return std::abs(x) < std::abs(y); });
@@ -114,7 +114,7 @@ int main() {
 
         // Hodge-Dirac
         {
-            auto h = nxr::operators::hodgedirac::assemble(m);
+            auto h = nxr::geometry::hodgedirac::assemble(m);
             const std::string eh = eb + "/exports/export";
             auto mass = readBin<double>(eh + "/hodge.mass.f64");
             EXPECT(h.nV == nV && h.nF == nF && (int)mass.size() == h.K.rows(), "Hodge N = V+E+F = " + std::to_string(h.K.rows()));
@@ -126,7 +126,7 @@ int main() {
             double d1 = 0, d2 = 0; for (size_t i = 0; i < s1.size(); ++i) d1 = std::max(d1, std::abs(s1[i] - m1[i]) / s1[i]); for (size_t i = 0; i < s2.size(); ++i) d2 = std::max(d2, std::abs(s2[i] - m2[i]) / s2[i]);
             EXPECT(d1 < 1e-8 && d2 < 1e-8, "star1, star2 (sorted) == export, max rel " + num(d1) + ", " + num(d2));
             auto ref = positives(readNpy(eb + "/hodge_mu.npy"), 60);
-            auto r = nxr::operators::hodgeDiracModes(h, 60, false, [] { nxr::operators::HodgeSolveOptions o; o.limit = 60; return o; }());
+            auto r = nxr::geometry::hodgeDiracModes(h, 60, false, [] { nxr::geometry::HodgeSolveOptions o; o.limit = 60; return o; }());
             double d = 0; for (int i = 0; i < 60; ++i) d = std::max(d, std::abs(r.eigenvalues(i) - ref[i]) / ref[i]);
             EXPECT(d < 1e-6, "lowest 60 +mu == export hodge_mu.npy, max rel " + num(d));
         }
@@ -137,20 +137,20 @@ int main() {
             const int cV = (int)Pc.size() / 3, cF = (int)Fc.size() / 3;
             std::cout << "\n=== glued sub-0002 cortex: " << cV << " V, " << cF << " F ===\n";
             const auto g = surfaceOf(Pc.data(), cV, Fc.data(), cF);
-            const double rc = rel(nxr::operators::dirac::matrixIntrinsic(g), coo(xc + ".crane", 4 * cF, 4 * cV));
+            const double rc = rel(nxr::geometry::dirac::matrixIntrinsic(g), coo(xc + ".crane", 4 * cF, 4 * cV));
             EXPECT(rc < 1e-9, "glued: diracIntrinsicD matrix (export crane) == export, rel " + num(rc));
-            auto hy = nxr::operators::spin::assemble(g, nxr::operators::spin::Kind::IntrinsicHY);
+            auto hy = nxr::geometry::spin::assemble(g, nxr::geometry::spin::Kind::IntrinsicHY);
             const double rh = rel(hy.D, csr(xc + ".intrinsicHY", 4 * cF, 4 * cF));
             // 8 of 1.9 M entries differ by up to 6e-7 (rel 1e-8): fold-back faces, where tan(theta/2) = sin/(1+cos) amplifies the rounding of cos
             EXPECT(rh < 1e-7, "glued: spin intrinsicHY == export (fold-back rounding aside), rel " + num(rh));
-            auto h = nxr::operators::hodgedirac::assemble(g);
+            auto h = nxr::geometry::hodgedirac::assemble(g);
             auto mass = readBin<double>(xc + ".hodge.mass.f64");
             std::cout << "  Hodge N " << h.K.rows() << " vs export " << mass.size() << "; star1 clamped " << h.star1Clamped << "\n";
             EXPECT((int)mass.size() == h.K.rows(), "glued: Hodge N == export");
             double d0 = 0; for (int v = 0; v < cV; ++v) d0 = std::max(d0, std::abs(h.star0(v) - mass[v]) / mass[v]);
             EXPECT(d0 < 1e-8, "glued: star0 == export, max rel " + num(d0));
             auto ref = positives(readNpy(ec + "/glued_hodge_mu.npy"), 50);
-            auto r = nxr::operators::hodgeDiracModes(h, 50, false, [] { nxr::operators::HodgeSolveOptions o; o.limit = 50; return o; }());
+            auto r = nxr::geometry::hodgeDiracModes(h, 50, false, [] { nxr::geometry::HodgeSolveOptions o; o.limit = 50; return o; }());
             double d = 0; for (int i = 0; i < 50; ++i) d = std::max(d, std::abs(r.eigenvalues(i) - ref[i]) / ref[i]);
             EXPECT(d < 1e-6, "glued: lowest 50 +mu == export glued_hodge_mu.npy, max rel " + num(d));
         }

@@ -27,21 +27,21 @@
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/operators/trivial_connection.h"
+#include "nxr/geometry/trivial_connection.h"
 #include "nxr/geometry/transport.h"
 #include "nxr/geometry/parametrization.h"
-#include "nxr/operators/factorization.h"
-#include "nxr/operators/dec.h"
-#include "nxr/operators/dirac.h"
-#include "nxr/operators/laplacians.h"
-#include "nxr/operators/eigen.h"
-#include "nxr/signal/hodge_decomposition.h"
-#include "nxr/operators/assembled.h"
-#include "nxr/synthesis/fields.h"
-#include "nxr/signal/surface_calculus.h"
-#include "nxr/signal/fourier.h"
-#include "nxr/operators/registry/operator_registry.h"
-#include "nxr/operators/registry/field_registry.h"
+#include "nxr/geometry/factorization.h"
+#include "nxr/geometry/dec.h"
+#include "nxr/geometry/dirac.h"
+#include "nxr/geometry/laplacians.h"
+#include "nxr/geometry/eigen.h"
+#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/geometry/assembled.h"
+#include "nxr/geometry/fields.h"
+#include "nxr/spectral/surface/surface_calculus.h"
+#include "nxr/spectral/line/fourier.h"
+#include "nxr/geometry/registry/operator_registry.h"
+#include "nxr/geometry/registry/field_registry.h"
 
 #include "values.h"
 
@@ -178,10 +178,10 @@ std::vector<double> valToDoubleVector(const val& jsArr) {
 namespace {
 
 namespace geom = nxr::geometry;
-namespace ops = nxr::operators;
-namespace cl = nxr::operators::laplacian::connection;
-namespace syn = nxr::synthesis;
-using nxr::operators::EigenResult;
+namespace ops = nxr::geometry;
+namespace cl = nxr::geometry::laplacian::connection;
+namespace syn = nxr::geometry;
+using nxr::geometry::EigenResult;
 
 // Run a body and re-throw an nxr::core::Error as the "[CODE] msg | hint: ..." JS error.
 template <typename Fn>
@@ -565,7 +565,7 @@ val eigenJS(
 }
 
 // operators.eigenOperator: named-operator eigensolve — assembles the operator AND its natural generalized mass C++-side (no JS-side ⊗I₄, one boundary crossing)
-// and eigensolves via the shared operators::eigenOperator (single source of truth).
+// and eigensolves via the shared geometry::eigenOperator (single source of truth).
 // opts: { operator: 'laplacian'|'cotan'|'graph'|'dirac'|'diracFace'|'hodgeDirac'|'spinExtrinsic'|'spinIntrinsicHY'|'spinIntrinsicYe',
 //         subtype?: 'cotan'|'graph',           // when operator === 'laplacian'
 //         tau?: number,                        // dirac / diracFace blend ∈ [0,1]
@@ -646,7 +646,7 @@ val poissonJS(val Kcoo, val Mcoo, val sourceVertsArr, val sourceValuesArr) {
     return guarded([&] {
         Eigen::SparseMatrix<double> K = valToSparse(Kcoo, "operators.poisson K");
         Eigen::SparseMatrix<double> M = valToSparse(Mcoo, "operators.poisson M");
-        const std::map<int, double> srcMap = vertexValueMap(sourceVertsArr, sourceValuesArr, "operators.poisson");
+        const std::map<int, double> srcMap = vertexValueMap(sourceVertsArr, sourceValuesArr, "geometry.poisson");
         const std::unique_ptr<ops::CholeskyFactor> factor = ops::laplacianFactor(K);
         return eigenVectorToVal(ops::poisson(K, M, *factor, srcMap));
     });
@@ -660,7 +660,7 @@ val gradientJS(val surfaceVal, val scalarArr) {
 val trivialJS(val surfaceVal, val singVertsArr, val singValuesArr) {
     return guarded([&] {
         const geom::SurfaceArrays surface = valToSurface(surfaceVal);
-        const std::map<int, double> singMap = vertexValueMap(singVertsArr, singValuesArr, "operators.trivial");
+        const std::map<int, double> singMap = vertexValueMap(singVertsArr, singValuesArr, "geometry.trivial");
         const ops::DECOperators dec = ops::assembleDECOperators(surface);
         const std::unique_ptr<ops::CholeskyFactor> exact = ops::exactFormFactor(dec);
         ops::connection::DirectionFieldResult r = ops::connection::trivial(surface, dec, *exact, singMap);
@@ -684,7 +684,7 @@ val hodgeJS(val surfaceVal, val omegaArr) {
         const ops::DECOperators dec = ops::assembleDECOperators(surface);
         const std::unique_ptr<ops::CholeskyFactor> exact = ops::exactFormFactor(dec);
         const std::unique_ptr<ops::SquareSolver> coexact = ops::coexactFormSolver(dec);
-        nxr::signal::HodgeResult h = nxr::signal::hodge(surface, dec, *exact, *coexact, omega);
+        nxr::spectral::HodgeResult h = nxr::spectral::hodge(surface, dec, *exact, *coexact, omega);
         val o = val::object();
         o.set("exactPotential",     eigenVectorToVal(h.exactPotential));
         o.set("coExactPotentialV",  eigenVectorToVal(h.coExactPotentialV));
@@ -702,7 +702,7 @@ val hodgeJS(val surfaceVal, val omegaArr) {
 
 val isolineJS(val surfaceVal, val scalarsArr, int numLevels, double minVal, double maxVal) {
     return guarded([&] {
-        nxr::signal::IsolineResult r = nxr::signal::isoline(valToSurface(surfaceVal), valToEigenVector(scalarsArr), numLevels, minVal, maxVal);
+        nxr::spectral::IsolineResult r = nxr::spectral::isoline(valToSurface(surfaceVal), valToEigenVector(scalarsArr), numLevels, minVal, maxVal);
         val out = val::object();
         out.set("positions",    eigenMatrixToVal(r.positions));
         out.set("segmentCount", r.segmentCount);
@@ -714,7 +714,7 @@ val streamlineJS(val surfaceVal, val faceFieldArr, int numSeeds, double stepCoef
     return guarded([&] {
         const geom::SurfaceArrays surface = valToSurface(surfaceVal);
         Eigen::MatrixXd faceField = valToMatrix(faceFieldArr, surface.nF(), 3, "faceField");
-        nxr::signal::StreamlineResult r = nxr::signal::streamline(surface, faceField, numSeeds, stepCoef, maxSteps);
+        nxr::spectral::StreamlineResult r = nxr::spectral::streamline(surface, faceField, numSeeds, stepCoef, maxSteps);
         val o = val::object();
         o.set("positions",    eigenMatrixToVal(r.positions));
         o.set("segmentCount", r.segmentCount);
@@ -726,7 +726,7 @@ val streamlineJS(val surfaceVal, val faceFieldArr, int numSeeds, double stepCoef
 val whitneyJS(val surfaceVal, val oneFormArr) {
     return guarded([&] {
         const geom::SurfaceArrays surface = valToSurface(surfaceVal);
-        return eigenMatrixToVal(nxr::signal::whitney(surface, ops::assembleDECOperators(surface), valToEigenVector(oneFormArr)));
+        return eigenMatrixToVal(nxr::spectral::whitney(surface, ops::assembleDECOperators(surface), valToEigenVector(oneFormArr)));
     });
 }
 
@@ -819,7 +819,7 @@ double exactDistanceJS(val surfaceVal, int vStart, int vEnd) {
     return guarded([&] { return geom::query::exactDistance(valToSurface(surfaceVal), vStart, vEnd); });
 }
 
-// signal.rfft(values, rows, cols, axis): numpy.fft.rfft of a real row-major [rows × cols] matrix along `axis` (0: down the rows, 1: along each
+// spectral.rfft(values, rows, cols, axis): numpy.fft.rfft of a real row-major [rows × cols] matrix along `axis` (0: down the rows, 1: along each
 // row), backward norm. → { re, im: Float64Array, rows, cols } row-major, the transformed axis holding n/2 + 1 bins.
 val rfftJS(val values, int rows, int cols, int axis) {
     return guarded([&] {
@@ -827,7 +827,7 @@ val rfftJS(val values, int rows, int cols, int axis) {
         if (rows <= 0 || cols <= 0 || x.size() != static_cast<std::size_t>(rows) * static_cast<std::size_t>(cols)) invalidInput("rfft: values must hold rows × cols numbers");
         if (axis != 0 && axis != 1) invalidInput("rfft: axis must be 0 or 1");
         const Eigen::MatrixXd m = Eigen::Map<const Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>>(x.data(), rows, cols);
-        const Eigen::MatrixXcd X = nxr::signal::rfft(m, axis);
+        const Eigen::MatrixXcd X = nxr::spectral::rfft(m, axis);
         val out = val::object();
         out.set("re", eigenMatrixToVal(X.real()));
         out.set("im", eigenMatrixToVal(X.imag()));
@@ -956,7 +956,7 @@ val smoothVertexJS(val surfaceVal, int nSym, bool alignToCurvature) {
 
 // synthesis.delta(nV, sourceVerts, sourceValues) → Float64Array [nV]: zero except at the sources.
 val deltaJS(int nV, val sourceVertsArr, val sourceValuesArr) {
-    return guarded([&] { return eigenVectorToVal(syn::delta(nV, vertexValueMap(sourceVertsArr, sourceValuesArr, "synthesis.delta"))); });
+    return guarded([&] { return eigenVectorToVal(syn::delta(nV, vertexValueMap(sourceVertsArr, sourceValuesArr, "geometry.delta"))); });
 }
 
 // synthesis.heatDiffusion(M (COO), eig, u0, timesteps, alpha) → { data: Float32Array [T*nV], T, nV }; eig: the result of an eigensolve (M-orthonormal modes).
@@ -1015,7 +1015,7 @@ std::string getVersion() {
 // names match the MEX struct fields exactly so downstream consumers work
 // identically against either binding.
 emscripten::val operatorByIdJS(std::string id) {
-    using namespace nxr::operators::registry;
+    using namespace nxr::geometry::registry;
     const OperatorVariant* v = operatorById(id);
     if (!v) {
         try {
@@ -1055,7 +1055,7 @@ emscripten::val operatorByIdJS(std::string id) {
 // names match the MEX struct fields exactly so downstream consumers work
 // identically against either binding.
 emscripten::val fieldByIdJS(std::string id) {
-    using namespace nxr::operators::registry;
+    using namespace nxr::geometry::registry;
     const FieldVariant* v = fieldById(id);
     if (!v) {
         try {
@@ -1087,23 +1087,23 @@ EMSCRIPTEN_BINDINGS(nxr_compute_wasm) {
     // the surface as data
     emscripten::function("geometry.surfaceArrays", &surfaceArraysJS);
     // operators
-    emscripten::function("operators.assembleManifoldOperators", &assembleManifoldOperatorsJS);
-    emscripten::function("operators.assembleDECOperators", &assembleDECOperatorsJS);
-    emscripten::function("operators.assembleConnectionLaplacian", &assembleConnectionLaplacianJS);
-    emscripten::function("operators.eigen", &eigenJS);
-    emscripten::function("operators.eigenOperator", &eigenOperatorJS);
-    emscripten::function("operators.normalize", &normalizeJS);
-    emscripten::function("operators.removeDC", &removeDCJS);
-    emscripten::function("operators.poisson", &poissonJS);
-    emscripten::function("operators.gradient", &gradientJS);
-    emscripten::function("operators.trivial", &trivialJS);
-    emscripten::function("operators.operatorById", &operatorByIdJS);
-    emscripten::function("operators.fieldById", &fieldByIdJS);
+    emscripten::function("geometry.assembleManifoldOperators", &assembleManifoldOperatorsJS);
+    emscripten::function("geometry.assembleDECOperators", &assembleDECOperatorsJS);
+    emscripten::function("geometry.assembleConnectionLaplacian", &assembleConnectionLaplacianJS);
+    emscripten::function("geometry.eigen", &eigenJS);
+    emscripten::function("geometry.eigenOperator", &eigenOperatorJS);
+    emscripten::function("geometry.normalize", &normalizeJS);
+    emscripten::function("geometry.removeDC", &removeDCJS);
+    emscripten::function("geometry.poisson", &poissonJS);
+    emscripten::function("geometry.gradient", &gradientJS);
+    emscripten::function("geometry.trivial", &trivialJS);
+    emscripten::function("geometry.operatorById", &operatorByIdJS);
+    emscripten::function("geometry.fieldById", &fieldByIdJS);
     // signal
-    emscripten::function("signal.hodge", &hodgeJS);
-    emscripten::function("signal.isoline", &isolineJS);
-    emscripten::function("signal.streamline", &streamlineJS);
-    emscripten::function("signal.whitney", &whitneyJS);
+    emscripten::function("spectral.hodge", &hodgeJS);
+    emscripten::function("spectral.isoline", &isolineJS);
+    emscripten::function("spectral.streamline", &streamlineJS);
+    emscripten::function("spectral.whitney", &whitneyJS);
     // geometry
     emscripten::function("geometry.curvatures", &curvaturesJS);
     emscripten::function("geometry.bff", &bffJS);
@@ -1114,7 +1114,7 @@ EMSCRIPTEN_BINDINGS(nxr_compute_wasm) {
     emscripten::function("geometry.tracePath", &tracePathJS);
     emscripten::function("geometry.exactDistance", &exactDistanceJS);
     emscripten::function("geometry.exactFromPoint", &exactFromPointJS);
-    emscripten::function("signal.rfft", &rfftJS);
+    emscripten::function("spectral.rfft", &rfftJS);
     emscripten::function("geometry.parallel", &parallelJS);
     emscripten::function("geometry.extendScalar", &extendScalarJS);
     emscripten::function("geometry.logMap", &logMapJS);
@@ -1123,10 +1123,10 @@ EMSCRIPTEN_BINDINGS(nxr_compute_wasm) {
     emscripten::function("geometry.smoothFace", &smoothFaceJS);
     emscripten::function("geometry.smoothVertex", &smoothVertexJS);
     // synthesis
-    emscripten::function("synthesis.delta", &deltaJS);
-    emscripten::function("synthesis.heatDiffusion", &heatDiffusionJS);
-    emscripten::function("synthesis.dampedWave", &dampedWaveJS);
-    emscripten::function("synthesis.randomDecomposed1Form", &randomDecomposed1FormJS);
+    emscripten::function("geometry.delta", &deltaJS);
+    emscripten::function("geometry.heatDiffusion", &heatDiffusionJS);
+    emscripten::function("geometry.dampedWave", &dampedWaveJS);
+    emscripten::function("geometry.randomDecomposed1Form", &randomDecomposed1FormJS);
 
     emscripten::function("version", &getVersion);
 }

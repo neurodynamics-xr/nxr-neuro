@@ -20,13 +20,14 @@
 #include "nxr/io/task/task.h"
 #include "nxr/io/selection_store.h"
 #include "nxr/io/subject_api.h"
-#include "nxr/operators/dirac.h"
+#include "nxr/geometry/dirac.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/surface_maps.h"
 #include "nxr/pipelines/eigen.h"
 #include "nxr/pipelines/input.h"
 #include "nxr/pipelines/face.h"
 #include "nxr/io/task/commands.h"
+#include "nxr/io/replaced.h"
 
 using namespace nxr::io;
 using namespace nxr::pipelines;
@@ -113,8 +114,37 @@ int main() {
   CHECK(!c.hit);
   CHECK(c.info["replaced"].get<bool>());
   CHECK(c.modes.n_modes() > a.modes.n_modes());
-  CHECK(fs::exists(ds.root() / ("_replaced-" + now_utc(false).substr(0, 10))));
+  CHECK(!fs::exists(ds.root() / ("_replaced-" + now_utc(false).substr(0, 10))));   // the superseded copy is dropped once the new one reads
   CHECK(eigen_solve(ds, sub, opt).hit);
+  CHECK(list_replaced(ds.root()).empty());
+
+  {   // precision: float64 stores the solve's doubles (float32, the default, is their narrowing), and the producer says which
+    SubjectWriter s5 = SubjectWriter::create(ds, "S5");
+    s5.compose([&] { add_surface(s5, {.name = "cortex"}, V, F); });
+    auto stored = [&](const Json& set, bool replace) {
+      nxrtest::run_definition(ds, s5, "eigenmodes", set, replace);
+      const StoredEigensolve e = stored_eigensolve(s5, "hodgeDirac");
+      ArrayReader r = ArrayReader::open(s5.store(), text(e.eigenvectors, "path"));
+      const std::vector<std::uint8_t> raw = r.read();
+      const bool wide = r.dtype() == DType::Float64;
+      std::vector<double> x(raw.size() / (wide ? 8 : 4));
+      if (wide) std::memcpy(x.data(), raw.data(), raw.size());
+      else { std::vector<float> f(x.size()); std::memcpy(f.data(), raw.data(), raw.size()); x.assign(f.begin(), f.end()); }
+      CHECK_EQ(Json::parse(text(e.eigenvectors, "producer_json"))["precision"].get<std::string>(), std::string(wide ? "float64" : "float32"));
+      return std::make_pair(wide, x);
+    };
+    const auto narrow = stored(Json{{"surface", "cortex"}, {"modes", 20}}, false);
+    const auto wide = stored(Json{{"surface", "cortex"}, {"modes", 20}, {"precision", "float64"}}, true);
+    CHECK(!narrow.first && wide.first && narrow.second.size() == wide.second.size());
+    double off = 0, finer = 0;
+    for (std::size_t i = 0; i < wide.second.size() && i < narrow.second.size(); ++i) {
+      off = std::max(off, std::abs(wide.second[i] - narrow.second[i]));
+      finer = std::max(finer, std::abs(wide.second[i] - static_cast<double>(static_cast<float>(wide.second[i]))));
+    }
+    CHECK(off < 1e-4);        // the same modes
+    CHECK(finer > 0);         // and doubles float32 does not hold
+    CHECK(!([&] { try { nxrtest::run_definition(ds, s5, "eigenmodes", Json{{"surface", "cortex"}, {"precision", "float16"}}, true); } catch (const std::exception&) { return std::string("refused"); } return std::string(); })().empty());
+  }
 
   // a surface of TWO pieces: two spheres 0.2 m apart, each with a cap facing the other as its medial wall
   std::vector<double> W = V;
@@ -249,7 +279,7 @@ int main() {
     const SurfaceInput glued = read_surface(s3, std::string("cortex_glued"));
     nxr::geometry::DelaunayOptions dopt;
     const nxr::geometry::SurfaceArrays sa = nxr::geometry::surfaceArrays(glued.vertices.data(), static_cast<int>(Vg), glued.faces.data(), static_cast<int>(glued.n_faces()), nxr::geometry::intrinsicOptions(true, dopt));
-    const nxr::operators::hodgedirac::HodgeDirac hd = nxr::operators::hodgedirac::assemble(sa, 1e-9, 1e-6, 1e-6);
+    const nxr::geometry::hodgedirac::HodgeDirac hd = nxr::geometry::hodgedirac::assemble(sa, 1e-9, 1e-6, 1e-6);
     CHECK(hd.nE == nE && hd.nF == nF);
     {
       const std::vector<std::uint8_t> raw = ArrayReader::open(s3.store(), text(*im, "path") + "/faces").read();   // its stored faces are the construction's

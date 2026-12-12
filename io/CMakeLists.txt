@@ -112,7 +112,7 @@ if(NXR_IO_WASM)
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/convert/manifest/template_sources.json)
   add_library(nxr_io
     src/codec_zstd.cpp src/codec_pipeline.cpp src/dtype.cpp src/metadata.cpp src/chunking.cpp src/zarr_store.cpp src/sparse.cpp src/schema.cpp
-    src/dataset.cpp src/array_reader.cpp src/json_text.cpp src/database.cpp src/records.cpp src/selection.cpp src/selection_store.cpp src/selection_measurement.cpp src/task.cpp src/task_dataset.cpp src/named_paths.cpp src/layout.cpp src/writer_lock.cpp src/array_writer.cpp src/compact.cpp
+    src/dataset.cpp src/array_reader.cpp src/json_text.cpp src/database.cpp src/records.cpp src/selection.cpp src/selection_store.cpp src/selection_measurement.cpp src/task.cpp src/replaced.cpp src/task_dataset.cpp src/named_paths.cpp src/layout.cpp src/writer_lock.cpp src/array_writer.cpp src/compact.cpp
     src/writer.cpp src/subject_writer.cpp src/mesh.cpp src/surface.cpp src/npy.cpp src/default_subject.cpp src/bundle.cpp src/cells.cpp src/measures.cpp src/selection_measurement_rows.cpp src/selection_reads.cpp src/subject_reads.cpp src/subject_api.cpp src/spatial_bands.cpp src/rollup.cpp src/measurement_query.cpp src/statistic.cpp src/yaml.cpp src/finder.cpp src/hash.cpp
     src/bst_mat.cpp src/bst_protocol.cpp src/bst_subject.cpp src/bst_entities.cpp src/bst_sensors.cpp src/bst_projectors.cpp src/bst_mri.cpp src/bst_naming.cpp
     src/bst_session.cpp src/bst_recording.cpp src/bst_events.cpp src/bst_resample.cpp src/bst_frequency.cpp src/bst_inverse.cpp src/bst_covariance.cpp src/bst_maps.cpp src/bst_timefreq.cpp
@@ -143,6 +143,8 @@ if(NXR_IO_WASM)
   target_compile_definitions(nxr_sqlite3 PRIVATE SQLITE_THREADSAFE=0 SQLITE_OMIT_LOAD_EXTENSION=1 SQLITE_ENABLE_MATH_FUNCTIONS=1 SQLITE_DEFAULT_FOREIGN_KEYS=0)
   target_compile_options(nxr_sqlite3 PRIVATE -w -fwasm-exceptions)
   target_link_libraries(nxr_io PUBLIC nxr_io_formats nlohmann_json nxr_sqlite3 PRIVATE blosc_static matio)
+  add_library(nxr_io_classes STATIC src/classes.cpp)   # the classes, for the session in the module (bindings/wasm-io/src/core.cpp)
+  target_link_libraries(nxr_io_classes PUBLIC nxr_io)
   return()
 endif()
 
@@ -258,6 +260,7 @@ add_library(nxr_io
   src/selection_store.cpp
   src/selection_measurement.cpp
   src/task.cpp
+  src/replaced.cpp
   src/task_dataset.cpp
   src/commands.cpp
   src/commands_add.cpp
@@ -364,6 +367,11 @@ endif()
 add_library(nxr_io_testing STATIC testing/probe.cpp)
 target_link_libraries(nxr_io_testing PUBLIC nxr_io)
 
+# The classes (io/include/nxr/io/classes/classes.h): Dataset, Subject, Manifold, Field, Selection, Operator over the stored rows, read only; their property lists are
+# generated from schema/model.sql (tools/gen_class_schema.py)
+add_library(nxr_io_classes STATIC src/classes.cpp)
+target_link_libraries(nxr_io_classes PUBLIC nxr_io)
+
 # The conformance scenario written through the API (test/parity compares it with nxr's Python).
 add_executable(nxr-neuro-scenario test/scenario_driver.cpp)
 target_link_libraries(nxr-neuro-scenario PRIVATE nxr_io)
@@ -378,7 +386,7 @@ target_link_libraries(nxr-neuro-bst-compare PRIVATE nxr_io)
 
 # --- tests (hand-written + ctest) ---
 if(NXR_IO_BUILD_TESTS)
-  set(NXR_IO_TESTS import_covariance export_gifti export_tsv export_fif export_bids import_recording import_fif_objects import_nifti import_surfaces import_cifti import_numpy import_regional_table import_subject_table import_megqc import_bids synthetic records task codec codec_pipeline dtype array_io groups read_existing crud sparse schema writer bst default_subject value_types chunk_loop constant_q measures statistic store small_file_store rollup measurement_query measure_declarations schema53 schema54 schema55 schema56 migrate_measurement chunk_separator compact format52 subject_package subject_filter catalogue vocabulary_codes migrate templates template_import import_skip_v73 import_catalogue fibers schema51 split_groups template_links task_dataset bst_binary import_replace_recording migrate_frame)
+  set(NXR_IO_TESTS import_covariance export_gifti export_tsv export_fif export_bids import_recording import_fif_objects import_nifti import_surfaces import_cifti import_numpy import_regional_table import_subject_table import_megqc import_bids synthetic records task codec codec_pipeline dtype array_io groups read_existing crud sparse schema writer bst default_subject value_types chunk_loop constant_q measures statistic store small_file_store rollup measurement_query measure_declarations schema53 schema54 schema55 schema56 migrate_measurement chunk_separator compact format52 subject_package subject_filter catalogue vocabulary_codes migrate templates template_import import_skip_v73 import_catalogue fibers schema51 split_groups template_links task_dataset bst_binary import_replace_recording migrate_frame replaced)
   foreach(t ${NXR_IO_TESTS})
     add_executable(test_${t} test/test_${t}.cpp)
     target_link_libraries(test_${t} PRIVATE nxr_io nxr_io_testing)
@@ -388,10 +396,16 @@ if(NXR_IO_BUILD_TESTS)
       NXR_IO_SCHEMA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/schema")
     add_test(NAME test_${t} COMMAND test_${t})
   endforeach()
+  # the classes (their own library)
+  add_executable(test_classes test/test_classes.cpp)
+  target_link_libraries(test_classes PRIVATE nxr_io_classes nxr_io_testing)
+  target_include_directories(test_classes PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/test)
+  add_test(NAME test_classes COMMAND test_classes)
   # the generated row structs are current with schema/model.sql (tools/gen_record_rows.py)
   find_package(Python3 COMPONENTS Interpreter)
   if(Python3_Interpreter_FOUND)
     add_test(NAME records_rows_current COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../tools/gen_record_rows.py --check)
+    add_test(NAME class_schema_current COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../tools/gen_class_schema.py --check)
   endif()
   # v7.3 smoke: files MATLAB wrote with -v7.3 read as their -v7 twins (synthetic, test/data/mat-v73; regenerate with make_v73_smoke.m)
   set(NXR_V73_DIR ${CMAKE_CURRENT_SOURCE_DIR}/test/data/mat-v73)

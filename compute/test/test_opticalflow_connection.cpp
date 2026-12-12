@@ -11,23 +11,23 @@
 
 #include "golden_io.h"
 #include "mesh_helpers.h"
-#include "nxr/signal/opticalflow_connection.h"
-#include "nxr/signal/opticalflow_methods.h"
+#include "nxr/optimisation/opticalflow_connection.h"
+#include "nxr/optimisation/opticalflow_methods.h"
 
-using namespace nxr::signal;
+using namespace nxr::spectral; using namespace nxr::optimisation;
 using Eigen::MatrixXd;
 using Eigen::VectorXd;
-namespace cn = nxr::signal::connection;
+namespace cn = nxr::optimisation::connection;
 
 static double maxAbs(const VectorXd& a) { return a.size() ? a.cwiseAbs().maxCoeff() : 0; }
 static double relMax(const VectorXd& a, const VectorXd& b) { return a.size() != b.size() ? 1e9 : maxAbs(a - b) / std::max(1e-300, maxAbs(b)); }
 
-struct Mesh { RowMat3 P; nxr::operators::FaceMat F; };
+struct Mesh { RowMat3 P; nxr::spectral::FaceMat F; };
 static Mesh sphere(int sub, double R) {
     std::vector<double> V; std::vector<int32_t> F;
     icosphere(sub, V, F, R);
     Mesh m; m.P = Eigen::Map<const RowMat3>(V.data(), static_cast<Eigen::Index>(V.size() / 3), 3);
-    m.F = Eigen::Map<const nxr::operators::FaceMat>(F.data(), static_cast<Eigen::Index>(F.size() / 3), 3);
+    m.F = Eigen::Map<const nxr::spectral::FaceMat>(F.data(), static_cast<Eigen::Index>(F.size() / 3), 3);
     return m;
 }
 // the travelling bump of the Studio test (MATLAB's optical_flow_validate): a Gaussian of geodesic width sigma = 0.2 R whose centre turns about y at omega0
@@ -79,7 +79,7 @@ int main() {
             const int n = static_cast<int>(g.num()), nT = static_cast<int>(g.num());
             const double alpha = g.num(), peak = g.num();
             const RowMat3 P = g.mat("positions");
-            const nxr::operators::FaceMat F = g.mat("faces").cast<std::int32_t>();
+            const nxr::spectral::FaceMat F = g.mat("faces").cast<std::int32_t>();
             const MatrixXd I = g.mat("I"), Ct = g.mat("C"), Mg = g.mat("M"), Ng = g.mat("normals"), gg = g.mat("g"), zg = g.mat("z"), zvg = g.mat("zv"), vg = g.mat("velocity");
             (void)Ng;
             cn::ConnectionFlow flow(P, F, alpha, peak);
@@ -229,7 +229,7 @@ int main() {
         EXPECT(refused, "connection with another data term is refused");
         const Mesh T = sphere(3, R);
         const VectorXd a = bumpAt(T.P, 0, R), b = bumpAt(T.P, 1, R);
-        FlowEngine ed(d, T.P, T.F, rheomeVertexNormals(T.P, T.F), 0.05), ep(p, T.P, T.F, rheomeVertexNormals(T.P, T.F), 0.05);
+        OpticalFlowEngine ed(d, T.P, T.F, rheomeVertexNormals(T.P, T.F), 0.05), ep(p, T.P, T.F, rheomeVertexNormals(T.P, T.F), 0.05);
         ed.observe(a); ed.observe(b); ep.observe(a); ep.observe(b);
         const FlowStep sd = ed.step(a, b), sp = ep.step(a, b);
         const double e = relMax(sp.velocity[0], sd.velocity[0]);

@@ -19,20 +19,20 @@
 #include "hemispheres.h"
 #include "store_at.h"
 #include "nxr/bst/entities.h"
-#include "nxr/signal/forms.h"
+#include "nxr/spectral/surface/forms.h"
 #include "nxr/io.h"
 #include "nxr/io/task/task.h"
 #include "nxr/io/yaml.h"
 #include "nxr/pipelines/eigen.h"
 #include "nxr/pipelines/runner.h"
 #include "nxr/pipelines/spatial_band.h"
-#include "nxr/signal/timefilterbank.h"
-#include "nxr/signal/filters_fir.h"
+#include "nxr/spectral/line/timefilterbank.h"
+#include "nxr/spectral/line/filters_fir.h"
 #include "make_grids.h"
 
 using namespace nxr::io;
 using namespace nxr::pipelines;
-namespace g = nxr::pipelines::graph;
+namespace g = nxr::pipelines::expression;
 namespace fs = std::filesystem;
 
 namespace {
@@ -46,12 +46,12 @@ std::vector<float> read_floats(const fs::path& p) {
 }
 std::string def(const std::string& form, const std::string& levels, bool glued, const std::vector<int>& read) {
   std::string t = "pipeline: levels_run\ninputs:\n  recording: {field: recording, each: true, where: {name: rest}}\n  kernel: {operator: inverse kernel, from: recording.manifold.0, where: {name: free}}\n"
-                  "  tiles: {selection: ladder, manifold: kernel.to}\n" + std::string(glued ? "  glued: {manifold: surface, where: {name: cortex_glued}}\n" : "") + "steps:\n  chunks:\n    over: recording\n    do:\n      - {node: signal.analytic, in: {x: recording}, with: {band: [8.0, 12.0], shape: morlet}, out: z}\n"
-                  "      - {node: meeg.apply_kernel, in: {x: z, kernel: kernel, tiles: tiles" + std::string(glued ? ", glued: glued" : "") + "}, with: {" + levels + ", transform: exact, spatial_shape: mexhat, form: " + form + "}, out: j}\n"
-                  "      - {node: signal.field_form, in: {x: j}, with: {form: power}, out: p}\n";
+                  "  tiles: {selection: ladder, manifold: kernel.to}\n" + std::string(glued ? "  glued: {manifold: surface, where: {name: cortex_glued}}\n" : "") + "steps:\n  chunks:\n    over: recording\n    do:\n      - {node: spectral.analytic, in: {x: recording}, with: {band: [8.0, 12.0], shape: morlet}, out: z}\n"
+                  "      - {node: operators.apply_kernel, in: {x: z, kernel: kernel, tiles: tiles" + std::string(glued ? ", glued: glued" : "") + "}, with: {" + levels + ", transform: exact, spatial_shape: mexhat, form: " + form + "}, out: j}\n"
+                  "      - {node: spectral.field_form, in: {x: j}, with: {form: power}, out: p}\n";
   std::string outs = "outputs:\n";
   for (const int l : read) {
-    t += "      - {node: select.at_level, in: {x: p}, with: {scale: \"index:" + std::to_string(l) + "\"}, out: p" + std::to_string(l) + "}\n      - {node: measurement.estimate, in: {x: p" + std::to_string(l) + "}, with: {method: sample}, out: power" + std::to_string(l) + "}\n";
+    t += "      - {node: grid.at_level, in: {x: p}, with: {scale: \"index:" + std::to_string(l) + "\"}, out: p" + std::to_string(l) + "}\n      - {node: statistics.estimate, in: {x: p" + std::to_string(l) + "}, with: {method: sample}, out: power" + std::to_string(l) + "}\n";
     outs += "  power" + std::to_string(l) + ": {kind: statistic}\n";
   }
   return t + outs;
@@ -136,14 +136,14 @@ int main() {
   const SpatialBand sband = make_spatial_band(ds, sub, S, SL, sbo);
   const std::int64_t Vg = sband.glued_vertices;
   CHECK(Vg > N && sband.glued_surface == "cortex_glued");
-  const auto gain = [&](double f) { return nxr::signal::timefilterbank::morletBand(f, 8.0, 12.0); };
-  const auto h = nxr::signal::gainTaps(gain, sfreq, false), q = nxr::signal::gainTaps(gain, sfreq, true);
-  const auto re = nxr::signal::convolveRows(xf.data(), M, T, h, 0, T, false), im = nxr::signal::convolveRows(xf.data(), M, T, q, 0, T, true);
+  const auto gain = [&](double f) { return nxr::spectral::timefilterbank::morletBand(f, 8.0, 12.0); };
+  const auto h = nxr::spectral::gainTaps(gain, sfreq, false), q = nxr::spectral::gainTaps(gain, sfreq, true);
+  const auto re = nxr::spectral::convolveRows(xf.data(), M, T, h, 0, T, false), im = nxr::spectral::convolveRows(xf.data(), M, T, q, 0, T, true);
   Eigen::MatrixXd Re(M, T), Im(M, T);
   for (int c = 0; c < M; ++c) for (int t = 0; t < T; ++t) { Re(c, t) = re[static_cast<std::size_t>(c) * T + t]; Im(c, t) = im[static_cast<std::size_t>(c) * T + t]; }
   const SurfaceInput S32 = read_surface(sub, std::string("cortex"));
   std::vector<float> P32(S32.vertices.begin(), S32.vertices.end());
-  const auto op = nxr::signal::assembleFaceGradient(P32.data(), S32.faces.data(), static_cast<int>(S32.n_vertices()), static_cast<int>(S32.n_faces()));
+  const auto op = nxr::spectral::assembleFaceGradient(P32.data(), S32.faces.data(), static_cast<int>(S32.n_vertices()), static_cast<int>(S32.n_faces()));
   Eigen::MatrixXd Kfree(3 * N, M);
   for (int r = 0; r < 3 * N; ++r) for (int c = 0; c < M; ++c) Kfree(r, c) = kfree[static_cast<std::size_t>(r) * M + c];
   auto direct = [&](const Eigen::MatrixXd& Mop) {
@@ -157,7 +157,7 @@ int main() {
     for (std::size_t i = 0; i < want.size(); ++i) { top = std::max(top, want[i]); w = std::max(w, std::abs(got[i] - want[i])); }
     return got.size() == want.size() ? w / top : 1e9;
   };
-  using nxr::signal::Form;
+  using nxr::spectral::Form;
   const SurfaceLevel SL2 = read_surface_level(sub, S, 2);
   const SpatialBand sband2 = make_spatial_band(ds, sub, S, SL2, sbo);
   CHECK(sband2.glued_vertices == Vg);
@@ -175,7 +175,7 @@ int main() {
     const auto r = run_def(def("curl_tan", "spatial_scales: [\"index:2\", \"index:3\"]", false, lvs));
     CHECK(r.size() == 1 && r[0]["stored"].size() >= 2);
     for (std::size_t k = 0; k < lvs.size(); ++k) {
-      const Eigen::MatrixXd Mop = bands[k]->apply_glued(nxr::signal::formOfFreeColumns(Form::curl_tan, Kfree, op));
+      const Eigen::MatrixXd Mop = bands[k]->apply_glued(nxr::spectral::formOfFreeColumns(Form::curl_tan, Kfree, op));
       wants.push_back(direct(Mop));
       const std::vector<float> got = stored_power(r[0], lvs[k]);
       const double e = worst(got, wants.back());
@@ -189,7 +189,7 @@ int main() {
     CHECK(prov.dump().find("\"levels\":[2,3]") != std::string::npos);            // the provenance names them
     // one level of the list equals the same level asked alone
     std::string one = def("curl_tan", "spatial_scale: \"index:3\"", false, {});
-    one.replace(one.find("      - {node: signal.field_form"), std::string("      - {node: signal.field_form, in: {x: j}, with: {form: power}, out: p}\n").size(), "      - {node: signal.field_form, in: {x: j}, with: {form: power}, out: p}\n      - {node: measurement.estimate, in: {x: p}, with: {method: sample}, out: power3}\n");
+    one.replace(one.find("      - {node: spectral.field_form"), std::string("      - {node: spectral.field_form, in: {x: j}, with: {form: power}, out: p}\n").size(), "      - {node: spectral.field_form, in: {x: j}, with: {form: power}, out: p}\n      - {node: statistics.estimate, in: {x: p}, with: {method: sample}, out: power3}\n");
     one.replace(one.find("outputs:\n"), 9, "outputs:\n  power3: {kind: statistic}\n");
     const auto r1 = run_def(one);
     const std::vector<float> a = stored_power(r1[0], 3), bb = stored_power(r[0], 3);
@@ -227,7 +227,7 @@ int main() {
   { std::string t = def("none", "spatial_scale: \"index:3\"", true, {});
     t.replace(t.find("transform: exact"), 16, "transform: exact");
     CHECK(refused("pipeline: x\ninputs:\n  recording: {field: recording, each: true, where: {name: rest}}\n  kernel: {operator: inverse kernel, from: recording.manifold.0, where: {name: free}}\n  glued: {manifold: surface, where: {name: cortex_glued}}\nsteps:\n  chunks:\n    over: recording\n    do:\n"
-                  "      - {node: signal.analytic, in: {x: recording}, with: {band: [8.0, 12.0]}, out: z}\n      - {node: meeg.apply_kernel, in: {x: z, kernel: kernel, glued: glued}, with: {transform: exact}, out: j}\n      - {node: signal.field_form, in: {x: j}, with: {form: power}, out: p}\n"
-                  "      - {node: measurement.estimate, in: {x: p}, with: {method: sample}, out: power}\noutputs:\n  power: {kind: statistic}\n").find("needs `tiles`") != std::string::npos); }
+                  "      - {node: spectral.analytic, in: {x: recording}, with: {band: [8.0, 12.0]}, out: z}\n      - {node: operators.apply_kernel, in: {x: z, kernel: kernel, glued: glued}, with: {transform: exact}, out: j}\n      - {node: spectral.field_form, in: {x: j}, with: {form: power}, out: p}\n"
+                  "      - {node: statistics.estimate, in: {x: p}, with: {method: sample}, out: power}\noutputs:\n  power: {kind: statistic}\n").find("needs `tiles`") != std::string::npos); }
   return nxrtest::finish("test_apply_kernel_levels") || g_failures ? 1 : 0;
 }

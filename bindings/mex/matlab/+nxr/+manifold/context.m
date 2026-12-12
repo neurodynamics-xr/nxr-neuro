@@ -42,7 +42,7 @@ function mctx = context(V, F)
     validateattributes(F, {'int32'}, {'2d', 'ncols', 3}, 'context', 'F');
 
     surface = nxr_compute('geometry.surfaceArrays', V, F);
-    ops = nxr_compute('operators.assembleManifoldOperators', surface);
+    ops = nxr_compute('geometry.assembleManifoldOperators', surface);
 
     mctx        = struct();
     mctx.V      = V;
