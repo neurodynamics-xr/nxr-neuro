@@ -13,6 +13,7 @@
 #include "nxr/geometry/dirac.h"
 #include "nxr/geometry/eigen.h"
 #include "nxr/geometry/factorization.h"
+#include "nxr/spectral/surface/hodge_atoms.h"
 #include "nxr/spectral/surface/intrinsic_forms.h"
 #include "nxr/spectral/surface/phase_gradient.h"
 #include "surface.h"
@@ -259,6 +260,17 @@ nb::dict current_dipoles(const nb::dict& complex) {
   return out;
 }
 
+Eigen::MatrixXd hodge_atoms(const Eigen::MatrixXd& P, const Eigen::VectorXd& kind, const Eigen::VectorXd& mass, const Eigen::VectorXd& gains,
+                            const std::vector<int>& vertices, const std::string& type) {
+  nxr::spectral::AtomType t;
+  if (type == "normal") t = nxr::spectral::AtomType::Normal;
+  else if (type == "exact") t = nxr::spectral::AtomType::Exact;
+  else if (type == "coexact") t = nxr::spectral::AtomType::Coexact;
+  else throw std::invalid_argument("hodgeAtoms: type '" + type + "' (normal, exact or coexact)");
+  nb::gil_scoped_release release;
+  return nxr::spectral::hodgeAtoms(P, kind, mass, gains, vertices, t);
+}
+
 Eigen::MatrixXd flat(const nb::dict& complex, const Eigen::MatrixXd& J) {
   const nxr::spectral::IntrinsicComplex c = intrinsic_complex_in(complex);
   if (J.rows() != 3 * c.nV) throw std::invalid_argument("the vector field has " + std::to_string(J.rows()) + " rows; expected 3 per vertex (" + std::to_string(3 * c.nV) + ")");
@@ -394,6 +406,7 @@ void bind_operators(nb::module_& m) {
   m.def("spectral_sharp", &sharp, arg("complex"), arg("w"));
   m.def("spectral_flat", &flat, arg("complex"), arg("J"));
   m.def("spectral_currentDipoles", &current_dipoles, arg("complex"));
+  m.def("spectral_hodgeAtoms", &hodge_atoms, arg("P"), arg("kind"), arg("mass"), arg("gains"), arg("vertices"), arg("type"));
   m.def("spectral_modesOf", &modes_of, arg("eigenvectors"), arg("eigenvalues"), arg("kind"), arg("nV"), arg("nE"), arg("nF"));
   m.def("spectral_projectOneForm", &project_one_form, arg("complex"), arg("modes"), arg("w"));
   m.def("spectral_synthesizeOneForm", &synthesize_one_form, arg("complex"), arg("modes"), arg("coef"));
