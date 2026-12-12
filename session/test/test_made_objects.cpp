@@ -1,0 +1,124 @@
+// OBJECTS MADE FROM THEIR PROPERTIES (nxr/io/classes/classes.h, the runtime constructors; nxr/session/session.h, `store` of a made object), synthetic only:
+//   1. a made line, surface (an icosphere) and product: their properties, no row, `stored()` false; their arrays through the one interface (`array`): a made
+//      surface's memory sources read in place (no copy, its own dtype), a region read;
+//   2. their grid's structure and filterbank from the properties: nothing read from a store for the line and the product of the made line (`arrays_opened`);
+//   3. stored by the session under their ids (the product with its factors, a field on the product with its manifold), adopted (the same instances, `stored()`
+//      true, their arrays now store sources) and read back from a fresh open with the same ids and properties;
+//   4. the stored equivalents give the same grid structure and the same filterbank gains as the made ones.
+#include <unistd.h>
+
+#include <cmath>
+#include <cstring>
+#include <filesystem>
+
+#include "check.h"
+#include "mesh_helpers.h"
+#include "nxr/io/array_reader.h"
+#include "nxr/io/classes/classes.h"
+#include "nxr/io/task/commands.h"
+#include "nxr/session/grid_of.h"
+#include "nxr/session/session.h"
+
+namespace cl = nxr::io::classes;
+namespace ss = nxr::session;
+namespace fs = std::filesystem;
+using nxr::io::Json;
+
+namespace {
+Json without_ids(Json p) {   // the properties that do not depend on where the object lies (stored rows add paths, dates, authors)
+  Json out = Json::object();
+  for (const char* k : {"name", "kind", "n_vertices", "n_faces", "rank", "form", "origin", "spacing", "unit", "measure"}) out[k] = p.value(k, Json());
+  return out;
+}
+double max_difference(const Eigen::MatrixXd& a, const Eigen::MatrixXd& b) { return a.rows() == b.rows() && a.cols() == b.cols() ? (a - b).cwiseAbs().maxCoeff() : 1e300; }
+}  // namespace
+
+int main() {
+  const char* tmp = std::getenv("TMPDIR");
+  const fs::path root = fs::path(tmp ? tmp : fs::temp_directory_path().string()) / ("nxr_test_made_objects_" + std::to_string(::getpid()));
+  fs::remove_all(root);
+  struct Cleanup { fs::path p; ~Cleanup() { fs::remove_all(p); } } cleanup{root};
+  const std::string ds = (root / "scratch").string();
+  nxr::io::task::create_dataset({.dataset = ds, .created_by = "test_made_objects"});
+  nxr::io::task::create_subject({.dataset = ds, .name = "S1", .created_by = "test_made_objects"});
+
+  // 1. made: a line, a surface (float32 positions kept float32, no copy), their product, a field on the product
+  auto line = cl::Manifold::line(1024, 1.0 / 250, "s", 0.0, "clock");
+  CHECK(!line->stored() && line->id().size() == 36 && line->id()[14] == '7' && !line->holder());
+  CHECK(line->kind() == std::optional<std::string>("line") && line->property("spacing") == 1.0 / 250 && line->property("n_vertices") == 1024);
+  CHECK(std::abs(line->property("measure").get<double>() - 1024.0 / 250) < 1e-12 && line->array_names().empty());
+  std::vector<double> V;
+  std::vector<std::int32_t> F;
+  icosphere(3, V, F);
+  std::vector<float> V32(V.begin(), V.end());
+  const auto nv = static_cast<std::int64_t>(V.size() / 3), nf = static_cast<std::int64_t>(F.size() / 3);
+  const float* buffer = V32.data();
+  auto sphere = cl::Manifold::surface(cl::memory_source(std::move(V32), {nv, 3}), cl::memory_source(std::move(F), {nf, 3}), "sphere");
+  CHECK(sphere->kind() == std::optional<std::string>("surface") && sphere->cells(0) == nv && sphere->cells(2) == nf);
+  CHECK(std::abs(sphere->property("measure").get<double>() - 4 * M_PI) < 0.1);   // a subdivided icosahedron's area, a little under the sphere's
+  const auto positions = sphere->array("positions");
+  CHECK(positions->in_memory() && positions->data() == buffer && positions->dtype() == "float32" && positions->shape() == (std::vector<std::int64_t>{nv, 3}));
+  {
+    const auto bytes = positions->read({1, 0}, {2, 3});   // one row
+    float row[3];
+    std::memcpy(row, bytes.data(), sizeof row);
+    CHECK(bytes.size() == 12 && row[0] == buffer[3] && row[2] == buffer[5]);
+  }
+  auto sphere_time = cl::product({sphere, line});
+  CHECK(!sphere_time->stored() && !sphere_time->kind() && sphere_time->made_by()->of == (std::vector<std::shared_ptr<cl::Manifold>>{sphere, line}));
+  CHECK(sphere_time->property("n_vertices") == nv * 1024 && cl::factor(sphere_time)[1] == line);
+  std::vector<double> values(static_cast<std::size_t>(nv * 1024));
+  for (std::size_t i = 0; i < values.size(); ++i) values[i] = std::sin(0.001 * static_cast<double>(i));
+  auto wave = cl::Field::made(sphere_time, cl::memory_source(values, {nv * 1024}), "wave");
+  CHECK(!wave->stored() && std::get<std::shared_ptr<cl::Manifold>>(wave->relation("manifold")) == sphere_time && wave->property("data_type") == "float64");
+  bool refused = false;
+  try { cl::Field::made(line, cl::memory_source(std::vector<double>(7), {7})); } catch (const nxr::io::Error&) { refused = true; }
+  CHECK(refused);   // 7 values on a line of 1024 points
+
+  // 2. their grid's structure and filterbank from the properties; the line and a product of made lines read nothing from any store
+  const std::uint64_t opened = nxr::io::arrays_opened();
+  const Json line_structure = ss::structure_of(line);
+  const ss::Filterbank line_bank = ss::filterbank_of(line);
+  const Json sphere_structure = ss::structure_of(sphere);   // its tree from the mesh in memory
+  const ss::Filterbank joint = ss::filterbank_of(sphere_time);
+  CHECK(nxr::io::arrays_opened() == opened);
+  CHECK(line_structure["source"] == "rows" && line_bank.time && line_bank.size() == static_cast<std::int64_t>(line_structure["levels"].size()));
+  CHECK(joint.joint && joint.size() == joint.graph->size() * joint.time->size());
+
+  // 3. stored by the session under their ids: the field first stores its manifold, the product its factors
+  ss::Session session;
+  CHECK(session.run("open_subject", {{"dataset", ds}, {"subject", "S1"}}).applied());
+  session.put_made(wave);
+  const auto stored = session.run("store", {{"id", wave->id()}, {"name", "wave"}});
+  CHECK(stored.applied());
+  if (!stored.applied()) std::printf("  %s\n", stored.result.c_str());
+  CHECK(wave->stored() && sphere_time->stored() && sphere->stored() && line->stored());
+  CHECK(!wave->array("values")->in_memory() && !sphere->array("positions")->in_memory());   // the sources switched to the store
+  {
+    const auto back = wave->array("values")->read({5}, {8});
+    double v[3];
+    std::memcpy(v, back.data(), sizeof v);
+    CHECK(v[0] == values[5] && v[2] == values[7]);
+  }
+  auto again = cl::Dataset::open(ds)->subject("S1");
+  auto line_back = again->manifold(line->id());
+  auto sphere_back = again->manifold(sphere->id());
+  auto product_back = again->manifold(sphere_time->id());
+  CHECK(again->field(wave->id())->name() == "wave");
+  CHECK(without_ids(line_back->properties()) == without_ids(line->properties()));
+  CHECK(sphere_back->cells(0) == nv && std::abs(sphere_back->property("measure").get<double>() - sphere->property("measure").get<double>()) < 1e-9);
+  CHECK(product_back->made_by() && product_back->made_by()->of[0] == sphere_back && product_back->made_by()->of[1] == line_back);
+  CHECK(sphere_back->array("positions")->shape() == (std::vector<std::int64_t>{nv, 3}));   // (io's add surface stores positions as float64, as before)
+
+  // 4. the stored equivalents: the same structure and the same filterbank gains
+  CHECK(ss::structure_of(line_back)["levels"] == line_structure["levels"]);
+  CHECK(ss::structure_of(sphere_back)["levels"] == sphere_structure["levels"]);
+  const Eigen::VectorXd lambda = Eigen::VectorXd::LinSpaced(50, 0, 2 * joint.domains[0].top), f = Eigen::VectorXd::LinSpaced(40, 0, 125);
+  const ss::Filterbank joint_back = ss::filterbank_of(product_back);
+  CHECK(max_difference(ss::filterbank_gains(joint, {lambda, f}), ss::filterbank_gains(joint_back, {lambda, f})) == 0);
+  CHECK(max_difference(ss::filterbank_gains(line_bank, {f}), ss::filterbank_gains(ss::filterbank_of(line_back), {f})) == 0);
+  // gains for chosen filters: the corresponding columns of every filter's
+  const Eigen::MatrixXd all = ss::filterbank_gains(joint, {lambda, f}), some = ss::filterbank_gains(joint, {lambda, f}, std::vector<std::int64_t>{7, 2});
+  CHECK(some.cols() == 2 && max_difference(some.col(0), all.col(7)) == 0 && max_difference(some.col(1), all.col(2)) == 0);
+  return nxrtest::finish("test_made_objects");
+}

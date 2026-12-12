@@ -1,10 +1,11 @@
 // A MANIFOLD'S FILTERBANK (nxr/session/grid_of.h, filterbank_on): the three filterbanks with their edges from the grid, on synthetic domains and an icosphere:
 //   1. one filter per grid level in each mode (ratio 2, ratio 4, uniform), the top filter open-ended above the next coarser level's scale; a line's is
-//      the time filterbank's Meyer frame, an eigenvalue factor's the graph filterbank's; nothing to split refused;
+//      the time filterbank's Meyer frame, an eigenvalue factor's the graph filterbank's; a level at the domain's top: one all-pass filter;
 //   2. a tight frame (sum of g^2 = 1) on [0, 2 top], also where neighbouring levels are closer than two half-widths (each edge its own half-width);
 //   3. on an icosphere whose modes are truncated at lambda_K: each filter's coverage; a filter within the modes applied by them (gwt) equals the exact
 //      result (the full eigensolve of the small mesh); a filter beyond, by its Chebyshev series (gwt), within its stated gain error;
-//   4. a product's bank is the joint filterbank: its atoms' gains the products of the factors', the atom -> level and level -> atom lookups.
+//   4. a product's bank is the joint filterbank: its atoms' gains the products of the factors', the atom -> level and level -> atom lookups;
+//   5. one grid level gives a one-member bank (a filter) of each kind; gains for chosen filters equal those columns of every filter's.
 #include <cmath>
 #include <cstdio>
 #include <random>
@@ -67,7 +68,8 @@ int main() {
     CHECK(two.levels[0].back() == 0 && two.time->members.back().lo == 62.5);   // the top filter: above the next coarser level
     CHECK(four.time->members[1].lo == 125.0 / 1024 && four.time->members[1].hi == 125.0 / 256);   // a ratio-4 filter spans two octaves
     CHECK(uniform.size() == 2 && uniform.levels[0] == (std::vector<int>{5, -1}) && uniform.time->members[0].hi == 125.0 / 32);
-    CHECK(refused(line("uniform", 0, 0)));   // the level at the top: nothing to split
+    const mf::Filterbank atTop = mf::filterbank_on({line("uniform", 0, 0)});   // the level at the top: one filter, the all-pass
+    CHECK(atTop.size() == 1 && atTop.levels[0] == (std::vector<int>{0}));
     mf::FilterDomain bad = line("dyadic", 2);
     std::swap(bad.scales[0], bad.scales[1]);
     CHECK(refused(bad));
@@ -161,6 +163,29 @@ int main() {
     bool twoLines = false;
     try { mf::filterbank_on({line("dyadic", 2), line("dyadic", 4)}); } catch (const std::invalid_argument&) { twoLines = true; }
     CHECK(twoLines);
+  }
+  // 5. a filterbank with one member is a filter: one grid level gives the all-pass filter, in each kind; and gains for chosen filters only
+  {
+    mf::FilterDomain oneLine = line("dyadic", 2), oneSurface = surface(4 * M_PI);
+    oneLine.levels = {3}; oneLine.scales = {125.0 / 8};
+    oneSurface.levels = {8}; oneSurface.scales = {oneSurface.top};
+    const mf::Filterbank t = mf::filterbank_on({oneLine}), g = mf::filterbank_on({oneSurface}), j = mf::filterbank_on({oneSurface, oneLine});
+    CHECK(t.size() == 1 && g.size() == 1 && j.size() == 1 && j.joint && j.levelsOf(0) == (std::vector<int>{8, 3}));
+    const Eigen::VectorXd f = spaced(0.5, 124.5, 9), lambda = spaced(0, 300, 11);
+    CHECK((mf::filterbank_gains(t, {f}).array() - 1).abs().maxCoeff() < 1e-15);   // all-pass over (0, Nyquist)
+    CHECK((mf::filterbank_gains(g, {lambda}).array() - 1).abs().maxCoeff() < 1e-15);
+    CHECK((mf::filterbank_gains(j, {lambda, f}).array() - 1).abs().maxCoeff() < 1e-15);
+    CHECK(tightness(t) < 1e-12 && tightness(g) < 1e-12);
+    CHECK(fb::dyadic({}).size() == 1);   // the graph filterbank itself
+    const mf::Filterbank joint = mf::filterbank_on({surface(4 * M_PI), line("dyadic", 4)});
+    const Eigen::MatrixXd all = mf::filterbank_gains(joint, {lambda, f}), two = mf::filterbank_gains(joint, {lambda, f}, std::vector<std::int64_t>{5, 0});
+    CHECK(two.cols() == 2 && (two.col(0) - all.col(5)).cwiseAbs().maxCoeff() == 0 && (two.col(1) - all.col(0)).cwiseAbs().maxCoeff() == 0);
+    const mf::Filterbank space = mf::filterbank_on({surface(4 * M_PI)});
+    const Eigen::MatrixXd spaceAll = mf::filterbank_gains(space, {lambda}), spaceOne = mf::filterbank_gains(space, {lambda}, std::vector<std::int64_t>{3});
+    CHECK((spaceOne.col(0) - spaceAll.col(3)).cwiseAbs().maxCoeff() == 0);
+    bool outside = false;
+    try { mf::filterbank_gains(space, {lambda}, std::vector<std::int64_t>{99}); } catch (const std::invalid_argument&) { outside = true; }
+    CHECK(outside);
   }
   return nxrtest::finish("test_filterbank_of");
 }

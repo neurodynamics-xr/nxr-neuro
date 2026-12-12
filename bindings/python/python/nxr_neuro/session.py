@@ -143,8 +143,14 @@ class Session:
     def select(self, id: str | None = None) -> dict:
         return self.do("select", id=id)
 
-    def store(self, id: str, name: str | None = None) -> dict:
-        return self.do("store", id=id, **({} if name is None else {"name": name}))
+    def store(self, made, name: str | None = None, subject: str | None = None) -> dict:
+        """store a made object under its id: a selection made in the session (its id), or a MADE manifold or field (the object: a made product's made
+        factors and a made field's made manifold are stored with it); `subject`: the open subject to store it in (default: the subject its stored inputs
+        lie in, else the one open)"""
+        if not isinstance(made, str):
+            self._s.put_made(made)
+        given = dict(name=name, subject=subject)
+        return self.do("store", id=_id(made), **{k: v for k, v in given.items() if v is not None})
 
     def set_address(self, manifold, vertex=None, space_level=None, time_level=None, time_cell=None) -> dict:
         given = dict(vertex=vertex, space_level=space_level, time_level=time_level, time_cell=time_cell)

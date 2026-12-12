@@ -282,22 +282,35 @@ def test_filterbank_from_rows(demo):
     assert cover[0] == 1 and cover[-1] < 1
 
 
-def test_filterbank_on_given_domains(demo):
-    """a made manifold's filterbank from its domains: a stored manifold's domains give back its own bank; a made line's from its count and rate"""
+def test_made_manifolds_filterbank(demo, tmp_path):
+    """a MADE line, surface and product: their filterbank from their properties equals the stored equivalents'; their arrays held without a copy;
+    stored by the session under the same ids"""
     ds, P, F = demo
     s = nn.open_dataset(ds).subject("S1")
     helmet, product = s.manifold("helmet"), s.manifold("helmet x clock")
+    clock = s.manifold("clock")
+    line = nn.Manifold.line(clock.n_vertices, clock.spacing, clock.unit, name="made clock")
+    assert not line.stored and line.filterbank().size == clock.filterbank().size
+    freq = np.linspace(0, 1 / (2 * clock.spacing), 65)
+    assert np.array_equal(line.filterbank().gains([freq]), clock.filterbank().gains([freq]))
+    faces = np.ascontiguousarray(helmet.array("faces"))
+    single = np.ascontiguousarray(P, dtype=np.float32)   # float32 stays float32, held without a copy
+    held = nn.Manifold.surface(single, faces).array("positions")
+    assert held.dtype == np.float32 and np.shares_memory(held, single) and not held.flags.writeable
+    positions = np.ascontiguousarray(helmet.array("positions"))   # the stored helmet's precision, for an equal tree
+    surface = nn.Manifold.surface(positions, faces, name="made helmet")
+    joint = nn.product(surface, line)
     stored = product.filterbank()
-    given = nn.filterbank_on([f["domain"] for f in stored.factors])
-    lam, freq = np.linspace(0, 2 * stored.factors[0]["domain"]["top"], 101), np.linspace(0, 500, 65)
-    assert given.size == stored.size and np.array_equal(given.gains([lam, freq]), stored.gains([lam, freq]))
-    assert given.factors[0]["domain"]["source"] == stored.factors[0]["domain"]["source"]
-    line = nn.LineGrid(256, 1 / 1000)                                  # made: its count and spacing, no row
-    levels = sorted(line.levels, key=line.scale)
-    made = nn.filterbank_on([{"kind": "line", "coordinate": "frequency", "top": line.nyquist, "count": 256, "levels": levels, "scales": [line.scale(k) for k in levels]}])
-    assert made.factors[0]["domain"]["source"] == "given" and len(made.factors[0]["filters"]) == len(levels)
-    assert np.allclose((made.gains([np.linspace(1, 499, 50)]) ** 2).sum(axis=1), 1, atol=1e-12)
-    joint = nn.filterbank_on([helmet.filterbank().factors[0]["domain"], made.factors[0]["domain"]])
-    assert joint.size == len(helmet.filterbank().factors[0]["filters"]) * len(levels)
-    with pytest.raises(ValueError, match="no 'rate'"):
-        nn.filterbank_on([{"kind": "line", "rate": 1000.0}])
+    lam = np.linspace(0, 2 * stored.factors[0]["domain"]["top"], 101)
+    made = joint.filterbank()
+    assert made.size == stored.size
+    assert np.array_equal(made.gains([lam, freq]), stored.gains([lam, freq]))
+    chosen = made.gains([lam, freq], members=[3, 0])
+    assert np.array_equal(chosen, made.gains([lam, freq])[:, [3, 0]])
+    nn.create.dataset(dataset=str(tmp_path / "scratch"), name="scratch")
+    nn.create.subject(dataset=str(tmp_path / "scratch"), name="S1")
+    session = nn.Session()
+    session.open_subject(str(tmp_path / "scratch"), "S1")
+    assert session.store(joint)["result"] == "applied" and joint.stored and line.stored and surface.stored
+    back = nn.open_dataset(tmp_path / "scratch").subject("S1").manifold(joint.id)
+    assert back.made_by["of"][0].id == surface.id and back.made_by["of"][1].id == line.id

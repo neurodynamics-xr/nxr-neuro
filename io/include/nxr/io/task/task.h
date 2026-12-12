@@ -292,6 +292,7 @@ struct LineOut {
   std::vector<double> coordinates;
   std::vector<std::int32_t> kinds;
   bool periodic = false;                           // a CYCLE (a phase over [0, 2 pi)): the last point joins the first (topology circle, n edges)
+  std::optional<std::string> id;                   // the row's id when the maker already gave it one (a made line stored by the session); a line of that name is then never reused
 };
 
 // a surface: vertices [n x 3] (in its coordinate system) and triangles [m x 3] from a node's arrays; found by name and reused when its arrays are the same
@@ -347,6 +348,7 @@ struct ProductOut {
   std::vector<std::string> factors;
   std::optional<std::string> acquisition_id;
   std::optional<std::string> name;                 // default: the factors' names joined by " × "
+  std::optional<std::string> id;                   // the row's id when the maker already gave it one (a made product stored by the session)
 };
 // a DICTIONARY of its own (scope dataset or subject): codes with their names and what goes with them; one that exists is refused
 struct DictionaryOut {

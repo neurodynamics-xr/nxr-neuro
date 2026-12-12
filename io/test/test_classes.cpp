@@ -117,7 +117,9 @@ int main() {
   CHECK(made && made->operation == "product" && made->of.size() == 2 && made->of[0] == sensors && made->of[1] == clock);
   CHECK(product({sensors, clock}) == both);
   CHECK((factor(both) == std::vector<std::shared_ptr<Manifold>>{sensors, clock}));
-  CHECK_EQ(code_of([&] { product({clock, sensors}); }), std::string(code::not_found));   // the order is the product's
+  auto reversed = product({clock, sensors});   // the order is the product's: none is stored in this order, so a MADE product
+  CHECK(!reversed->stored() && reversed != both && reversed->made_by()->of[0] == clock && reversed->property("n_vertices") == 40);
+  CHECK(sensors->array("positions")->shape() == (std::vector<std::int64_t>{4, 3}) && !sensors->array("positions")->in_memory());   // a store source
   CHECK_EQ(code_of([&] { product({sensors}); }), std::string(code::invalid_argument));
 
   // ---- Field ----
@@ -129,6 +131,25 @@ int main() {
   CHECK(gain->property("value_type") == "scalar" && gain->property("layout") == "dense" && gain->property("unit") == "1");
   CHECK(gain->properties().contains("chunk_shape") && !gain->properties().contains("chunk_shape_json"));
   CHECK(s->field(gain->id()) == gain);
+  {   // a stored field's values through its store source, by region
+    const auto src = gain->array("values");
+    const auto bytes = src->read({1}, {3});
+    double v[2];
+    std::memcpy(v, bytes.data(), sizeof v);
+    CHECK(src->dtype() == "float64" && v[0] == 2 && v[1] == 3);
+    CHECK_EQ(code_of([&] { gain->array("faces"); }), std::string(code::not_found));
+  }
+  {   // MADE objects: a line, a field on a stored manifold (its subject the manifold's), a memory source read in place
+    auto made_line = Manifold::line(8, 0.5, "s", 1.0, "made");
+    CHECK(!made_line->stored() && made_line->property("measure") == 4.0 && made_line->property("bounding_box")["max"][0] == 4.5);
+    std::vector<float> values{1, 2, 3, 4};
+    const float* buffer = values.data();
+    auto made = Field::made(sensors, memory_source(std::move(values), {4}), "made");
+    CHECK(made->holder() == s && as<Manifold>(made->relation("manifold")) == sensors && made->array("values")->data() == buffer);
+    CHECK(made->property("data_type") == "float32" && made->array_names() == std::vector<std::string>{"values"});
+    CHECK_EQ(code_of([&] { Field::made(sensors, memory_source(std::vector<double>(3), {3})); }), std::string(code::invalid_argument));
+    CHECK_EQ(code_of([&] { Manifold::line(0, 1.0); }), std::string(code::invalid_argument));
+  }
 
   // ---- Selection ----
   auto halves = s->selection("halves");

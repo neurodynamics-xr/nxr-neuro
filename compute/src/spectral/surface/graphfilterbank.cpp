@@ -159,7 +159,6 @@ GraphFilterbank dyadic(const std::vector<double>& edges, double h) {
 }
 
 GraphFilterbank dyadic(const std::vector<double>& edges, const std::vector<double>& halfWidths) {
-    if (edges.empty()) throw std::invalid_argument("filterbank::dyadic: no edges");
     if (halfWidths.size() != edges.size()) throw std::invalid_argument("filterbank::dyadic: one half-width an edge");
     for (const double w : halfWidths)
         if (!(w > 0)) throw std::invalid_argument("filterbank::dyadic: halfWidth must be positive");
@@ -176,6 +175,10 @@ GraphFilterbank dyadic(const std::vector<double>& edges, const std::vector<doubl
         m.gain = [=](double x) { return timefilterbank::meyerBand(x, lo, inf, rise) * timefilterbank::meyerBand(x, 0.0, hi, fall); };
         b.members.push_back(std::move(m));
     };
+    if (edges.empty()) {   // no edge: a one-member bank, the all-pass filter [0, inf) (a filterbank with one member is a filter)
+        add(Role::Top, 0.0, inf, 1.0, 1.0, 0);
+        return b;
+    }
     add(Role::Scaling, 0.0, edges[0], 1.0, halfWidths[0], 0);
     for (std::size_t k = 1; k < edges.size(); ++k) add(Role::Wavelet, edges[k - 1], edges[k], halfWidths[k - 1], halfWidths[k], static_cast<double>(k));
     add(Role::Top, edges.back(), inf, halfWidths.back(), 1.0, static_cast<double>(edges.size()));

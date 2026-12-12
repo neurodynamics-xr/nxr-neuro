@@ -838,6 +838,8 @@ CommandResult add_line(const AddLineRequest& rq, const Progress& progress) {
   return in_unit(rq.dataset, rq.subject, author_of(rq), producer_of("add line", rq.created_by, inputs, std::nullopt), progress, [&](const Subject& ts, Unit& u) {
     LineOut l;
     l.name = rq.name;
+    l.id = given_id(ts, Cls::manifold, rq.id);
+    if (rq.id && rq.coordinates) throw Refused("a made line kept under its id is evenly spaced (--n and --spacing)");
     l.n = rq.n.value_or(0);
     l.spacing = rq.spacing.value_or(1);
     l.origin = rq.origin.value_or(0);
@@ -876,9 +878,11 @@ CommandResult add_product(const AddProductRequest& rq, const Progress& progress)
       names.push_back(m.name);
     }
     p.name = rq.name;
+    p.id = given_id(ts, Cls::manifold, rq.id);
     const std::string id = u.product(p);
     const auto made = ts.by_id(Cls::manifold, id);
     if (made && made->name != rq.name) throw Error(code::already_exists, "the factors already make the product '" + made->name + "'");
+    if (rq.id && id != *rq.id) throw Error(code::already_exists, "the factors already make a stored product (" + id + ")");
     Json out = stored("manifold", rq.name, id, std::string(), std::string());
     out["type"] = "product";
     out["factors"] = names;

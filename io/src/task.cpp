@@ -1224,6 +1224,7 @@ std::string Unit::line(const LineOut& l) {
   auto named = [&](const std::string& n) { return db.one("SELECT m.id AS id FROM manifold m WHERE m.subject_id = ? AND m.name = ? AND m.type = 'line'", {V(impl_->id), V(n)}); };
   auto fits = [&](const std::string& lid) { return closed_form_line_fits(db, lid, l.n, l.spacing, l.origin); };
   std::string name = l.name;
+  if (l.id && named(name)) throw Error(code::already_exists, sub.name() + ": a line named " + name + " exists; a made line is stored under a name of its own");
   if (const auto r = named(name)) {
     if (fits(text(*r, "id"))) return text(*r, "id");
     if (l.alt.empty()) throw Error(code::already_exists, sub.name() + ": the line " + name + " exists with another grid; give another name");
@@ -1235,6 +1236,7 @@ std::string Unit::line(const LineOut& l) {
   }
   ManifoldSpec ms;
   ms.name = name;
+  ms.id = l.id;
   ms.path = folder_for("line", "", l.folder) + "/" + name;
   ms.type = "line";
   ms.n_vertices = l.n;
@@ -1507,7 +1509,7 @@ std::string Unit::graph(const GraphOut& o) {
 std::string Unit::product(const ProductOut& p) {
   need_open(open_);
   if (p.factors.size() < 2) throw Error(code::invalid_argument, "product: two factors or more");
-  return impl_->writer->product(p.factors, p.acquisition_id, true, p.name);
+  return impl_->writer->product(p.factors, p.acquisition_id, true, p.name, p.id);
 }
 
 // ---- dictionaries and edits ----

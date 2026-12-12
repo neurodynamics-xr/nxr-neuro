@@ -70,6 +70,19 @@ blocks**, the chunk service, and the PR checklist. Design a new pipeline as its 
   (`selection::spans_of(db, store, id)`, the task layer's `spans`) takes both forms. A bundle carries the rows of the old form only: a reader of an array-form
   set reads its array.
 
+## Objects are made from their properties; storing is optional (decided structure, 2026-12-11)
+
+- **A Manifold or a Field is its properties plus one array source per array it has** (`nxr/io/classes/classes.h`). Reading the store is one way to make one
+  (properties from its row, each array a STORE source read lazily and by region); the runtime constructors are the others: `Manifold::line` (count,
+  spacing, unit), `Manifold::surface` (its mesh), `product` (its factors: the stored product when there is one, else a made one), `Field::made` (its
+  values on any manifold). A made object has a UUIDv7 id, no row, and MEMORY sources that hold the caller's buffer without a copy, in its own dtype.
+- **Every consumer reads an array through the object** (`Node::array(name)`: shape, dtype, a region), never by a separate path for stored and made objects;
+  every metadata-based step (the grid's structure, `filterbank_of`, type checks) works on both.
+- **Storing a made object** (the session's `store`) writes its memory sources under its id, a product's factors and a field's manifold first, then switches
+  its sources to the store: the same instance, the same id.
+- **A filterbank with one member is a filter**: one grid level gives the all-pass filter of its kind (time, graph, joint), and the gains are evaluated for
+  the members asked only.
+
 ## The stored chunk FFT; filters in the frequency domain (decided structure)
 
 - **A recording's FFT is stored, at full resolution, and read.** The pipeline `rfft` stores each chunk's transform with its overlap, every bin from 0 to

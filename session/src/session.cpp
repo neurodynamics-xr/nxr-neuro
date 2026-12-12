@@ -393,6 +393,24 @@ bool Session::dispatch(const Operation& op, State& s) {
     s.active_selection = id;
     return true;
   }
+  if (n == "store" && made_objects_.count(text_of(a, "id"))) {   // a made manifold or field: written under its id, then adopted
+    const std::string id = text_of(a, "id");
+    const auto obj = made_objects_.at(id);
+    std::shared_ptr<cl::Subject> subject = std::dynamic_pointer_cast<cl::Node>(obj)->holder();
+    if (a.contains("subject") && a["subject"].is_string()) {
+      const std::string key = a["subject"].get<std::string>();
+      subject = nullptr;
+      for (const auto& o : s.subjects) if (o.subject->id() == key || o.subject->name() == key) subject = o.subject;
+      if (!subject) throw Refused(key + " is not an open subject");
+    } else if (!subject) {
+      if (s.subjects.size() != 1) throw Refused("store a made object into which subject? name one (`subject`): " + std::to_string(s.subjects.size()) + " are open");
+      subject = s.subjects.front().subject;
+    }
+    store_made(obj, subject, a.contains("name") && a["name"].is_string() ? a["name"].get<std::string>() : std::string());
+    made_objects_.erase(id);
+    if (!s.objects.count(id)) { s.objects[id] = obj; s.order.push_back(id); }
+    return false;
+  }
   if (n == "store") {
     const std::string id = text_of(a, "id");
     if (std::find(s.made.begin(), s.made.end(), id) == s.made.end()) throw Refused(id + " is not a made, unstored object");
@@ -1025,6 +1043,71 @@ Json Session::shortest_path(std::int64_t to) {
   if (!graph) throw std::invalid_argument("a shortest path is a graph manifold's straight line (on a surface: trace_geodesic)");
   if (to < 0 || to >= graph->elements()) throw std::invalid_argument("vertex " + std::to_string(to) + " is not one of the " + std::to_string(graph->elements()));
   return Json{{"vertices", graph_navigation(graph)->shortest_path(a.vertex, to)}};
+}
+
+void Session::put_made(std::shared_ptr<cl::Instance> made) {
+  if (!made) throw std::invalid_argument("put_made: no object");
+  if (made->stored()) throw std::invalid_argument("put_made: " + made->name() + " is stored already");
+  if (!std::dynamic_pointer_cast<cl::Manifold>(made) && !std::dynamic_pointer_cast<cl::Field>(made))
+    throw std::invalid_argument("put_made: a made manifold or field (a made selection is made by make_selection)");
+  made_objects_[made->id()] = std::move(made);
+}
+
+namespace {
+io::task::ArrayInput memory_input(const cl::ArraySource& src, const std::string& name) {   // the bytes io writes (a write is a copy anyway)
+  return io::task::ArrayInput::memory(name + ".npy", src.dtype(), src.shape(), src.read());
+}
+}  // namespace
+
+void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::shared_ptr<cl::Subject>& subject, const std::string& name) {
+  const auto node = std::dynamic_pointer_cast<cl::Node>(made);
+  if (made->stored()) {
+    if (node->holder() != subject) throw Refused("'" + made->name() + "' is stored in " + node->holder()->name() + ", not in " + subject->name());
+    return;
+  }
+  const std::string folder = subject->dataset_instance()->folder().string();
+  const std::string stored_as = name.empty() ? stored_name(made->name()) : name;
+  io::task::HandleScope use(writer_);
+  if (const auto m = std::dynamic_pointer_cast<cl::Manifold>(made)) {
+    if (const auto by = m->made_by()) {   // a product: its factors first
+      io::task::AddProductRequest rq;
+      for (const auto& f : by->of) { store_made(f, subject, ""); rq.factors.push_back(f->id()); }
+      rq.dataset = folder; rq.subject = subject->name(); rq.name = stored_as; rq.id = m->id(); rq.created_by = "nxr-neuro session";
+      io::task::add_product(rq);
+    } else if (m->kind() == std::optional<std::string>("line")) {
+      const Json dims = m->property("dimensions");
+      io::task::AddLineRequest rq;
+      rq.dataset = folder; rq.subject = subject->name(); rq.name = stored_as; rq.id = m->id(); rq.created_by = "nxr-neuro session";
+      rq.n = m->property("n_vertices").get<std::int64_t>();
+      rq.spacing = m->property("spacing").get<double>();
+      rq.origin = m->property("origin").get<double>();
+      rq.unit = m->property("unit").is_string() ? m->property("unit").get<std::string>() : std::string();
+      rq.dimension = dims.is_array() && !dims.empty() && dims[0]["name"].is_string() ? dims[0]["name"].get<std::string>() : std::string("time");
+      io::task::add_line(rq);
+    } else if (m->kind() == std::optional<std::string>("surface")) {
+      io::task::AddSurfaceRequest rq;
+      rq.dataset = folder; rq.subject = subject->name(); rq.name = stored_as; rq.id = m->id(); rq.created_by = "nxr-neuro session";
+      rq.vertices = memory_input(*m->array("positions"), "positions");
+      rq.faces = memory_input(*m->array("faces"), "faces");
+      rq.no_primary = true;
+      io::task::add_surface(rq);
+    } else {
+      throw Refused("'" + m->name() + "': a made line, surface or product is stored, not a " + m->kind().value_or("manifold of no kind"));
+    }
+    subject->adopt(m);
+    return;
+  }
+  const auto f = std::dynamic_pointer_cast<cl::Field>(made);
+  const auto on = std::get<std::shared_ptr<cl::Manifold>>(f->relation("manifold"));
+  store_made(on, subject, "");
+  io::task::AddFieldRequest rq;
+  rq.dataset = folder; rq.subject = subject->name(); rq.name = stored_as; rq.id = f->id(); rq.created_by = "nxr-neuro session";
+  rq.manifold = on->id();
+  rq.values = memory_input(*f->array("values"), "values");
+  rq.value_type = f->property("value_type").get<std::string>();
+  if (f->property("unit").is_string()) rq.unit = f->property("unit").get<std::string>();
+  io::task::add_field(rq);
+  subject->adopt(f);
 }
 
 }  // namespace nxr::session

@@ -91,7 +91,8 @@ double meyerNu(double x);
 double mexicanHat(double lambda, double centre);
 /** The λ above the peak where the hat's gain falls to `floor` (default 1e-3): how far the modes must reach for the eigen route to stand for the hat within `floor`. */
 double mexicanHatReach(double centre, double floor = 1e-3);
-/** The Studio's / nxr's DYADIC (Meyer) frame over ascending edges: scaling [0,e₀], a wavelet per [e_{k−1},e_k], top [e_last,∞); Σ g² = 1. */
+/** The Studio's / nxr's DYADIC (Meyer) frame over ascending edges: scaling [0,e₀], a wavelet per [e_{k−1},e_k], top [e_last,∞); Σ g² = 1. No edge: the one-member bank, the all-pass filter
+ *  [0,∞) (a filterbank with one member is a filter). */
 GraphFilterbank dyadic(const std::vector<double>& edges, double halfWidth = 1.0 / 3.0);
 /** The same frame with each edge's own transition half-width (octaves): edges closer than two stated half-widths take narrower ones there and the frame
  *  stays tight (the filterbank of a manifold, whose grid levels need not be an octave apart). Refused where two neighbouring transitions overlap. */

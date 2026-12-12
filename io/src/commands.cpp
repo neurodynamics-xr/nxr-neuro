@@ -350,6 +350,10 @@ CommandResult add_surface(const AddSurfaceRequest& rq, const Progress& progress)
   for (auto& x : mesh.vertices) x *= rq.scale;
   SurfaceOptions so;
   so.name = name;
+  if (rq.id) {   // a made surface kept under its id: refused when the subject holds that id
+    if (rq.id->empty() || sub.db().read("manifold", *rq.id)) throw Refused("id '" + *rq.id + "' is " + (rq.id->empty() ? "empty" : "in use in the subject: a stored node keeps its id"));
+    so.id = rq.id;
+  }
   so.source = arrays ? rq.vertices->label() + ", " + rq.faces->label() : fs::path(rq.file).filename().string();
   so.primary = !rq.no_primary;
   if (rq.coordinate_system) so.cs_key = *rq.coordinate_system;
