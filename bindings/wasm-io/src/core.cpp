@@ -31,6 +31,7 @@
 #include "nxr/io/task/handle.h"
 #include "nxr/session/grid_of.h"
 #include "nxr/session/objects.h"
+#include "nxr/session/replica.h"
 #include "nxr/session/session.h"
 
 namespace nxr_wasm {
@@ -342,6 +343,40 @@ struct Session {
   std::map<int, std::function<void()>> unsubscribe;
   int next = 1;
 };
+
+// ── THE REPLICA PROTOCOL (nxr/session/replica.h): a message crosses as its structured part (JSON text) and its buffers (Uint8Array copies) ──
+struct Transport { std::shared_ptr<ss::Transport> t; };
+struct Loopback { std::shared_ptr<ss::Loopback> l; };
+struct Replica {
+  Replica(Session& s, const std::string& role)
+      : r(std::make_unique<ss::Replica>(*s.s, role == "sequencer" ? ss::Replica::Role::sequencer : ss::Replica::Role::follower)) {
+    if (role != "sequencer" && role != "follower") throw std::invalid_argument("a replica is a sequencer or a follower, not '" + role + "'");
+  }
+  std::unique_ptr<ss::Replica> r;
+};
+val buffers_js(const ss::Message& m) {
+  val out = val::array();
+  for (const auto& b : m.buffers) {
+    val u = val::global("Uint8Array").new_(b.size());
+    if (!b.empty()) u.call<void>("set", val(emscripten::typed_memory_view(b.size(), b.data())));
+    out.call<void>("push", u);
+  }
+  return out;
+}
+ss::Message message_in(const std::string& structured, val buffers) {
+  ss::Message m;
+  m.structured = Json::parse(structured);
+  if (!buffers.isUndefined() && !buffers.isNull())
+    for (unsigned i = 0, n = buffers["length"].as<unsigned>(); i < n; ++i) {
+      val b = buffers[i];
+      if (b.instanceof(val::global("ArrayBuffer"))) b = val::global("Uint8Array").new_(b);
+      m.buffers.push_back(emscripten::convertJSArrayToNumberVector<std::uint8_t>(val::global("Uint8Array").new_(b["buffer"], b["byteOffset"], b["byteLength"])));
+    }
+  return m;
+}
+std::function<void(const ss::Message&)> callback_js(val f) {
+  return [f](const ss::Message& m) { f(m.structured.dump(), buffers_js(m)); };
+}
 
 }  // namespace
 
@@ -667,4 +702,35 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
         s.unsubscribe.erase(it);
       })
       .function("be_sequencer", +[](Session& s, int handle) { guard([&] { s.s->be_sequencer(nxr_wasm::handle_of(handle)); }); });
+
+  class_<Transport>("Transport")
+      .function("receive", +[](Transport& t, const std::string& structured, val buffers) { guard([&] { t.t->receive(message_in(structured, buffers)); }); })
+      .function("send", +[](Transport& t, const std::string& structured, val buffers) { guard([&] { t.t->send(message_in(structured, buffers)); }); })
+      .function("closed", +[](Transport& t) { guard([&] { t.t->closed(); }); })
+      .function("open", +[](const Transport& t) { return t.t->open(); });
+  function("transport", +[](val send) { return Transport{std::make_shared<ss::CallbackTransport>(callback_js(send))}; });
+  class_<Loopback>("Loopback")
+      .function("a", +[](const Loopback& l) { return Transport{l.l->a}; })
+      .function("b", +[](const Loopback& l) { return Transport{l.l->b}; })
+      .function("pump", +[](Loopback& l) { return guard([&] { return static_cast<double>(l.l->pump()); }); })
+      .function("close", +[](Loopback& l) { guard([&] { l.l->close(); }); });
+  function("loopback", +[]() { return Loopback{std::make_shared<ss::Loopback>()}; });
+  class_<Replica>("Replica")
+      .constructor<Session&, std::string>()
+      .function("connect", +[](Replica& r, const Transport& t) { guard([&] { r.r->connect(t.t); }); })
+      .function("read", +[](Replica& r, const std::string& object, const std::string& name, val start, val stop, val done) {
+        guard([&] { r.r->read(object, name, ints_of(start), ints_of(stop), callback_js(done)); });
+      })
+      .function("read_cells", +[](Replica& r, const std::string& field, int space_level, int time_level, val cells, val done, const std::string& name) {
+        guard([&] {
+          std::vector<std::pair<std::int64_t, std::int64_t>> c;
+          for (unsigned i = 0, n = cells["length"].as<unsigned>(); i < n; ++i)
+            c.emplace_back(static_cast<std::int64_t>(cells[i][0].as<double>()), static_cast<std::int64_t>(cells[i][1].as<double>()));
+          r.r->read_cells(field, space_level, time_level, c, callback_js(done), name);
+        });
+      })
+      .function("role", +[](const Replica& r) { return std::string(r.r->role() == ss::Replica::Role::sequencer ? "sequencer" : "follower"); })
+      .function("connected", +[](const Replica& r) { return r.r->connected(); })
+      .function("diverged", +[](const Replica& r) { return r.r->diverged(); })
+      .function("refusals", +[](const Replica& r) { return Json(r.r->refusals()).dump(); });
 }

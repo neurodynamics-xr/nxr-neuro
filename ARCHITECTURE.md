@@ -92,6 +92,9 @@ blocks**, the chunk service, and the PR checklist. Design a new pipeline as its 
   every metadata-based step (the grid's structure, `filterbank_of`, type checks) works on both.
 - **Storing a made object** (the session's `store`) writes its memory sources under its id, a product's factors and a field's manifold first, then switches
   its sources to the store: the same instance, the same id.
+- **Copies of a session are kept identical by messages over a transport** (`nxr/session/replica.h`; docs/specs/2026-12-12-replica-protocol.md): one copy
+  orders (the sequencer, holding the write handle) and echoes every operation numbered; the others propose and apply the echoes; arrays travel once under
+  their id or are read by region or grid cell. The protocol knows no host: a host is a binding plus a transport (`send`, `receive`, `closed`).
 - **A stored grid tree is read, never recomputed**: a surface's grid with a stored tree reads its codes (one small integer array, through the tree
   selection's own row) and the area from the manifold's row; the geometry is read through the object only when a step first needs it (levels' complexes,
   centres, incidence). The tree is made from the geometry only when none is stored or the surface is made. That the method remakes the stored tree is a

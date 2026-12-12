@@ -1,6 +1,6 @@
 // The core's objects and session (core.mjs): the same classes, operations and names as the Python face. The session's JSON (state, operations, display layers,
 // grid mode) is typed by session_types.d.ts, GENERATED from the type schema (tools/session_types.mjs).
-import type { DisplayLayer, GridMode, SessionOperation, SessionState } from './session_types';
+import type { DisplayLayer, GridMode, ReplicaMessage as ReplicaMessageType, SessionOperation, SessionState } from './session_types';
 
 export type { DisplayLayer, GridMode, SessionOperation, SessionState };
 
@@ -219,8 +219,38 @@ export declare class Session {
   redo(): Applied;
 }
 
+/** THE REPLICA PROTOCOL (docs/specs/2026-12-12-replica-protocol.md): a message is its structured part ($defs.replica_message) and its binary buffers */
+export type ReplicaMessage = ReplicaMessageType;
+/** a transport: the host's send, and what it hands in (receive, closed) */
+export interface Transport {
+  receive(structured: ReplicaMessage | string, buffers?: (Uint8Array | ArrayBuffer)[]): void;
+  closed(): void;
+  readonly open: boolean;
+}
+export interface ReplicaReply { structured: ReplicaMessage; buffers: Uint8Array[]; array: NxrArray }
+export declare class Replica {
+  constructor(session: Session, role?: 'sequencer' | 'follower');
+  readonly session: Session;
+  connect(transport: Transport): void;
+  read(object: Instance | string, name: string, region?: { start?: number[]; stop?: number[] }): Promise<ReplicaReply>;
+  read_cells(field: Field | string, space_level: number, time_level: number, cells: [number, number][], name?: string): Promise<ReplicaReply>;
+  readonly role: 'sequencer' | 'follower';
+  readonly connected: boolean;
+  readonly diverged: string;
+  readonly refusals: ReplicaMessage[];
+}
+/** what a MessagePort-like end needs */
+export interface PortLike { postMessage(message: unknown, transfer?: ArrayBuffer[]): void; onmessage: ((e: { data: any }) => void) | null; addEventListener?(type: string, f: () => void): void }
+
 export interface Core {
-  Session: typeof Session; Dataset: typeof Dataset; Subject: typeof Subject; Manifold: typeof Manifold; Field: typeof Field; Selection: typeof Selection;
+  Session: typeof Session;
+  Replica: typeof Replica;
+  /** a transport from the host's send(structured, buffers) */
+  transport(send: (structured: ReplicaMessage, buffers: Uint8Array[]) => void): Transport;
+  /** two ends in one realm (tests): pump() delivers what was sent, in order */
+  loopback(): { a: Transport; b: Transport; pump(): number; close(): void };
+  /** a MessagePort (worker, window through a channel) as a transport; buffers are transferred */
+  message_port(port: PortLike): Transport; Dataset: typeof Dataset; Subject: typeof Subject; Manifold: typeof Manifold; Field: typeof Field; Selection: typeof Selection;
   Operator: typeof Operator; Measurements: typeof Measurements; Eigenmodes: typeof Eigenmodes; FactorGrid: typeof FactorGrid; ProductGrid: typeof ProductGrid; Filterbank: typeof Filterbank;
   open_dataset(folder: string): Dataset;
   product(a: Manifold, b: Manifold): Manifold;

@@ -45,6 +45,52 @@ export interface GridMode {
   grid_cell_samples: number;
 }
 
+/** one message of the replica protocol (docs/specs/2026-12-12-replica-protocol.md; nxr/session/replica.h): its structured part, beside its binary buffers (C order, little-endian). Kinds: propose (follower -> sequencer: an operation, not numbered), echo (sequencer -> every copy that joined: the operation numbered, applied or refused), array (one array's bytes in one buffer: an operation's elements once under their id, or a reply), read and region (a follower asks for an array's region, or a field's values at grid cells), hello and state (a copy joins or rejoins: the operations it missed and the state to check against), refused (a message that could not be taken, to its sender only) */
+export interface ReplicaMessage {
+  /** what the message is */
+  kind: "propose" | "echo" | "array" | "read" | "region" | "hello" | "state" | "refused";
+  /** the message's id (a UUIDv7 made by its sender); a proposal's id makes it idempotent: a proposal sent again is not applied again */
+  id: string;
+  /** the sending copy (its session's origin) */
+  copy: string;
+  /** array, state, refused: the id of the message answered */
+  reply_to?: string | null;
+  /** propose, echo: the operation (a proposal's sequence 0 and result empty) */
+  operation?: SessionOperation;
+  /** echo: the operation's number; hello: the last number the copy applied (0: none); state: the sequencer's last number */
+  sequence?: number;
+  /** echo: the id of the proposal it answers (null: the sequencer's own operation) */
+  proposal?: string | null;
+  /** hello: the protocol's version (1) */
+  protocol?: number;
+  /** state: the sequencer's state after its last operation, which the joining copy checks once it has applied the operations it missed */
+  state?: SessionState;
+  /** state: the operations numbered after the copy's last, in order (their arrays asked for by read) */
+  operations?: SessionOperation[];
+  /** array, read, region: the object's id (an operation's elements: the id they are put under) */
+  object?: string;
+  /** array, read, region: the array's name ("elements": an operation's elements; "values": a field's values) */
+  name?: string;
+  /** array: the buffer's element type (complex as interleaved parts) */
+  dtype?: "bool" | "int8" | "uint8" | "int16" | "uint16" | "int32" | "uint32" | "int64" | "uint64" | "float32" | "float64" | "complex64" | "complex128";
+  /** array: the buffer's shape (a region reply: [the elements of every cell, the field's trailing axes...]) */
+  shape?: number[];
+  /** read, array: the region's first index an axis (absent: the whole array) */
+  start?: number[];
+  /** read, array: the region's end an axis, exclusive */
+  stop?: number[];
+  /** region: the level of the space grid's cells */
+  space_level?: number;
+  /** region: the level of the time grid's cells (0 for a field with no time) */
+  time_level?: number;
+  /** region: the joint cells [space cell, time cell] read; the reply's elements are each cell's in turn, in the grid's order (time positions, then the space positions of each) */
+  cells?: number[][];
+  /** array (a region reply): the elements of each cell */
+  counts?: number[];
+  /** refused: why */
+  reason?: string;
+}
+
 /** one change to a session's state: proposed by a copy, numbered and applied (or refused) by the copy that orders them, logged */
 export interface SessionOperation {
   /** its number in the session's order (0 while only proposed) */
@@ -57,7 +103,7 @@ export interface SessionOperation {
   arguments: { [key: string]: unknown };
   /** the made objects whose arrays it needs (make_selection) */
   arrays: string[];
-  /** "applied", or "refused: " and why (a refused operation changes nothing) */
+  /** "applied", or "refused: " and why (a refused operation changes nothing); "proposed" for a follower's own operation until its sequencer echoes it (nxr/session/replica.h) */
   result: string;
   /** what an applied operation says beside its result (a navigation preset undefined where the move went, and the rule used instead); else empty */
   note: string;

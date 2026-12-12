@@ -292,7 +292,7 @@ export function coreApi(M, NxrError) {
       for (const op of this.resolve(this.propose(name, args, gesture))) {
         const done = this.apply(op);
         first = first ?? done;
-        if (done.result !== 'applied') return done;
+        if (done.result !== 'applied' && done.result !== 'proposed') return done;   // a follower's operations are proposed, applied when echoed
       }
       return first;
     }
@@ -373,8 +373,69 @@ export function coreApi(M, NxrError) {
     redo() { return this.run('redo'); }
   }
 
+  // ── THE REPLICA PROTOCOL (src/core.cpp over nxr/session/replica.h; docs/specs/2026-12-12-replica-protocol.md): copies of a session kept identical by
+  // messages over a transport. A transport is `send(structured, buffers)` and the messages it hands in; nothing here knows what carries them. ──
+  /** a transport from the host's `send(structured: object, buffers: Uint8Array[])`; the host calls `receive(structured, buffers)` for each message that
+   *  arrives and `closed()` when the link goes down */
+  function transport(send) {
+    const t = call(() => M.transport((text, buffers) => send(JSON.parse(text), buffers)));
+    return own(face(t), t);
+  }
+  const face = (t) => ({
+    _t: t,
+    receive(structured, buffers = []) { call(() => t.receive(typeof structured === 'string' ? structured : JSON.stringify(structured), buffers)); },
+    closed() { call(() => t.closed()); },
+    get open() { return t.open(); },
+  });
+  /** two ends in one JavaScript realm (tests): what one end sends waits until `pump()` delivers it, in order, at the other */
+  function loopback() {
+    const l = call(() => M.loopback());
+    const a = l.a(), b = l.b();
+    return own({ a: own(face(a), a), b: own(face(b), b), pump: () => call(() => l.pump()), close: () => call(() => l.close()) }, l);
+  }
+  /** a MessagePort (a worker's, a MessageChannel's, a window's through a channel) as a transport: the buffers are TRANSFERRED (each message's own copies) */
+  function message_port(port) {
+    const t = transport((structured, buffers) => port.postMessage({ structured, buffers }, buffers.map((b) => b.buffer)));
+    port.onmessage = (e) => t.receive(e.data.structured, e.data.buffers);
+    port.addEventListener?.('close', () => t.closed());
+    return t;
+  }
+  /** what a reply's buffer holds, as a typed array with its shape and dtype (the follower's memory: nxr.array) */
+  function reply_array(structured, buffers) {
+    const T = TYPED[structured.dtype];
+    const b = buffers[0];
+    return array(new T(b.buffer, b.byteOffset, b.byteLength / T.BYTES_PER_ELEMENT), structured.shape, structured.dtype);
+  }
+  class Replica {
+    /** `session` kept identical with the other copies: role 'sequencer' (orders and echoes the operations) or 'follower' (its operations are proposed and
+     *  applied when echoed: its methods return the operation with result 'proposed') */
+    constructor(session, role = 'follower') {
+      if (role !== 'sequencer' && role !== 'follower') throw invalid(`a replica is a sequencer or a follower, not '${role}'`);
+      Object.defineProperty(this, '_r', { value: call(() => new M.Replica(session._s, role)) });
+      Object.defineProperty(this, 'session', { value: session });
+      own(this, this._r);
+    }
+    connect(transport) { call(() => this._r.connect(transport._t)); }
+    /** a follower: an object's array (a region [start, stop) per axis), read by the sequencer: {structured, buffers, array} */
+    read(object, name, { start = [], stop = [] } = {}) { return this.#ask((done) => this._r.read(idOf(object), name, start, stop, done)); }
+    /** a follower: a field's values at joint grid cells [[space cell, time cell], ...] of the levels given, each cell's elements in the grid's order (`counts`) */
+    read_cells(field, space_level, time_level, cells, name = 'values') { return this.#ask((done) => this._r.read_cells(idOf(field), space_level, time_level, cells, done, name)); }
+    #ask(send) {
+      return new Promise((resolve, reject) => call(() => send((text, buffers) => {
+        const structured = JSON.parse(text);
+        if (structured.kind === 'refused') reject(new NxrError(structured.reason, 'refused'));
+        else resolve({ structured, buffers, array: reply_array(structured, buffers) });
+      })));
+    }
+    get role() { return this._r.role(); }
+    get connected() { return this._r.connected(); }
+    /** '' while this copy agrees with its sequencer; else what differed */
+    get diverged() { return this._r.diverged(); }
+    get refusals() { return JSON.parse(this._r.refusals()); }
+  }
+
   return {
-    Session, Dataset, Subject, Manifold, Field, Selection, Operator, Measurements, Eigenmodes, FactorGrid, ProductGrid, Filterbank,
+    Session, Replica, transport, loopback, message_port, Dataset, Subject, Manifold, Field, Selection, Operator, Measurements, Eigenmodes, FactorGrid, ProductGrid, Filterbank,
     /** open a dataset read only (no lock, nothing written): a Dataset */
     open_dataset: (folder) => call(() => wrap(M.open_dataset(String(folder)))),
     /** the manifold (or stored selection) made by the product a x b: the stored one when the stored factors have one, else a MADE product */
