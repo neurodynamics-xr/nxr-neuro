@@ -402,13 +402,16 @@ class Bench:
             objs = {o["id"]: o for o in st["objects"]}
             name = lambda i: objs[i]["name"] if i in objs else i   # noqa: E731
             rows = [dict(row="origin (this copy)", value=st["origin"]),
-                    dict(row="grid type", value=json.dumps(st["grid_type"])),
+                    dict(row="grid mode", value=json.dumps(st["grid_mode"])),
                     dict(row="subjects open", value=", ".join(f"{x['name']} ({x['dataset']})" for x in st["subjects"])),
                     dict(row="objects in play (identity map)", value=", ".join(f"{o['name']} [{o['id'][:8]}…{' stored' if o['stored'] else ' made'}]" for o in st["objects"]) or "—"),
                     dict(row="made, not stored", value=", ".join(name(i) for i in st["made"]) or "—"),
                     dict(row="selections in play", value=", ".join(f"{name(i)} ({len(s.value(i)) if s.value(i) is not None else '?'} elements)" for i in st["selections"]) or "—"),
                     dict(row="active selection", value=name(st["active_selection"]) if st["active_selection"] else "—")]
             a, g = st["address"], held["grid"]
+            if g is not None:
+                mode = nn.GridMode(**st["grid_mode"])
+                rows.append(dict(row="levels in this mode", value=f"space {g.space.levels_in(mode)}; time {g.time.levels_in(mode)}"))
             if a and g is not None:
                 space = f"level {a['space_level']}, tile {a['space_cell']} of {g.space.cells(a['space_level'])} codes (anchor vertex {a['vertex']})"
                 time_ = f"level {a['time_level']}, cell {a['time_cell']} of {g.time.cells(a['time_level'])}"
@@ -525,9 +528,18 @@ class Bench:
                 s.store(made[-1])
 
         vertex = w.BoundedIntText(value=0, min=0, max=10**9, description="vertex", layout=w.Layout(width="180px"))
+        mode = w.Dropdown(options=[("dyadic, ratio 2", "dyadic 2"), ("dyadic, ratio 4", "dyadic 4"), ("uniform", "uniform")], value="dyadic 2", description="grid mode",
+                          layout=w.Layout(width="260px"))
+        grid_cell_vertices = w.BoundedIntText(value=8, min=1, max=10**9, description="grid cell vertices", layout=w.Layout(width="170px"))
+        grid_cell_samples = w.BoundedIntText(value=4096, min=1, max=10**12, description="grid_cell_samples", layout=w.Layout(width="190px"))
+
+        def set_mode():
+            kind, _, ratio = mode.value.partition(" ")
+            s.set_grid_mode(kind, ratio=int(ratio or 2), grid_cell_vertices=grid_cell_vertices.value if kind == "uniform" else 0, grid_cell_samples=grid_cell_samples.value if kind == "uniform" else 0)
         seek = w.FloatText(value=0.0, description="seek (s)", layout=w.Layout(width="180px"))
         controls = w.VBox([
             w.HBox([on, button("use", use, "primary")]), through,
+            w.HBox([w.HTML("<b>grid</b>"), mode, grid_cell_vertices, grid_cell_samples, button("set mode", set_mode)]),
             w.HBox([w.HTML("<b>space</b>"), button("coarser", lambda: s.coarser("space")), button("finer", lambda: s.finer("space")),
                     button("next neighbour", lambda: _neighbour("space")), vertex, button("set vertex", lambda: s.set_address(held["manifold"], vertex=vertex.value))]),
             w.HBox([w.HTML("<b>time</b>"), button("coarser", lambda: s.coarser("time")), button("finer", lambda: s.finer("time")),
