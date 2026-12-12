@@ -1448,6 +1448,13 @@
       "required": [],
       "additionalProperties": false
     },
+    "group_look": {
+      "type": "object",
+      "description": "how a group is drawn: as its members are",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
     "heading_look": {
       "type": "object",
       "description": "how the heading is drawn: the dial at the anchor, and what is traced from it",
@@ -1530,6 +1537,10 @@
                 {
                   "const": "surface",
                   "description": "a manifold itself (the Background)"
+                },
+                {
+                  "const": "group",
+                  "description": "a group of display layers (its members name it as their `group`), drawn as they are"
                 }
               ],
               "default": "field"
@@ -1640,6 +1651,35 @@
         "params": {
           "type": "object",
           "description": "what made it, as parameters (a tool's centre, radius): free-form"
+        },
+        "made_by": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "description": "what made what it shows: the tool or operation (an atom, a paint stroke, an effect, a mask mode's output); absent or null: a stored object shown as it is"
+            }
+          ]
+        },
+        "derived_from": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "the display layers it was derived from, by id (an effect's source, a mask mode's field and selection); absent: none"
+        },
+        "group": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "description": "the group display layer it belongs to, by id; absent or null: the stack's top level"
+            }
+          ]
         }
       },
       "required": [

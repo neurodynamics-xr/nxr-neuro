@@ -7,7 +7,7 @@ export interface DisplayLayer {
   /** what it draws */
   shows: {
     /** what kind of thing */
-    kind: "field" | "selection" | "labelling" | "grid" | "address" | "heading" | "surface";
+    kind: "field" | "selection" | "labelling" | "grid" | "address" | "heading" | "surface" | "group";
     object: null | string;
     manifold: null | string;
     level: null | number;
@@ -28,6 +28,10 @@ export interface DisplayLayer {
   looks: { [key: string]: unknown };
   /** what made it, as parameters (a tool's centre, radius): free-form */
   params: { [key: string]: unknown };
+  made_by?: null | string;
+  /** the display layers it was derived from, by id (an effect's source, a mask mode's field and selection); absent: none */
+  derived_from?: string[];
+  group?: null | string;
 }
 
 /** a form of a field: a read of it drawn in a display layer's slot (real: f; complex: |v|, the divergences and curls, v, Jv; quaternion: |x_t|, |q|, n.x, w, the divergences and curls, x_t, x) */

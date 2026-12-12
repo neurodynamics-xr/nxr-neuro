@@ -446,13 +446,37 @@ int main() {
     for (auto it = want.begin(); it != want.end(); ++it) CHECK(st.contains(it.key()));
     CHECK(st["address"].size() == schema["$defs"]["session_state"]["properties"]["address"]["oneOf"][1]["properties"].size());
     CHECK(!st.contains("camera") && st["display_layers"].size() == 2);   // the camera is not shared state
-    for (const auto& l : st["display_layers"]) CHECK(l.size() == schema["$defs"]["display_layer"]["properties"].size());
+    for (const auto& l : st["display_layers"]) {   // every required key; the optional ones (provenance) only when set
+      CHECK(l.size() >= schema["$defs"]["display_layer"]["required"].size() && l.size() <= schema["$defs"]["display_layer"]["properties"].size());
+      for (const auto& k : schema["$defs"]["display_layer"]["required"]) CHECK(l.contains(k.get<std::string>()));
+    }
     const auto names = schema["$defs"]["session_operation"]["properties"]["name"]["enum"];
     for (const auto& op : log) {
       CHECK(op.to_json().size() == schema["$defs"]["session_operation"]["properties"].size());
       CHECK(std::find(names.begin(), names.end(), Json(op.name)) != names.end());
     }
     CHECK(refusal(ss.run("no such"), "no operation"));
+  }
+
+  // ---- A DISPLAY LAYER's PROVENANCE: what made it, what it was derived from, its group (the Studio's madeBy, derivedFrom, groups) ----
+  {
+    auto applied = [&](const Operation& op) { if (!op.applied()) std::printf("  refused: %s %s\n", op.name.c_str(), op.result.c_str()); return op.applied(); };
+    auto refusal = [&](const Operation& op, const std::string& part) { if (op.result.find(part) == std::string::npos) std::printf("  result: %s %s\n", op.name.c_str(), op.result.c_str()); return op.result.find(part) != std::string::npos; };
+    Session p("copy-p");
+    const std::string grp = p.run("add_display_layer", {{"shows", {{"kind", "group"}}}, {"name", "atoms"}}).arguments["id"];
+    const std::string src = p.run("add_display_layer", {{"shows", {{"kind", "address"}}}}).arguments["id"];
+    const auto made = p.run("add_display_layer", {{"shows", {{"kind", "heading"}}}, {"made_by", "Feather"}, {"derived_from", {src}}, {"group", grp}});
+    CHECK(applied(made));
+    const std::string mid = made.arguments["id"];
+    const Json j = p.state().display_layers.back().to_json();
+    CHECK(j["made_by"] == "Feather" && j["derived_from"] == Json::array({src}) && j["group"] == grp && p.state().display_layers.front().looks.contains(""));
+    CHECK(!p.state().display_layers[1].to_json().contains("made_by"));   // none given: no key (a stored object as it is)
+    CHECK(refusal(p.run("add_display_layer", {{"shows", {{"kind", "address"}}}, {"group", src}}), "no group display layer"));
+    CHECK(refusal(p.run("add_display_layer", {{"shows", {{"kind", "address"}}}, {"derived_from", {"nobody"}}}), "no display layer"));
+    CHECK(applied(p.run("update_display_layer", {{"id", mid}, {"made_by", nullptr}, {"group", nullptr}})) && !p.state().display_layers.back().made_by && !p.state().display_layers.back().group);
+    CHECK(applied(p.run("update_display_layer", {{"id", mid}, {"group", grp}})));
+    CHECK(applied(p.run("remove_display_layer", {{"id", grp}})) && !p.state().display_layers.back().group);   // a removed group's members: the top level
+    CHECK(applied(p.run("remove_display_layer", {{"id", src}})) && p.state().display_layers.back().derived_from.empty());
   }
 
   // ---- THE STORED TREE: stored once (explicitly, or when a result per cell first needs it), reused by another session, a mismatch refused ----
