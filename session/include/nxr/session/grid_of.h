@@ -13,11 +13,14 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "nxr/grid/grid.h"
 #include "nxr/io/classes/classes.h"
-#include "nxr/spectral/manifold_filterbank.h"
+#include "nxr/spectral/joint/jointfilterbank.h"
+#include "nxr/spectral/line/timefilterbank.h"
+#include "nxr/spectral/surface/graphfilterbank.h"
 
 namespace nxr::session {
 
@@ -47,12 +50,45 @@ io::Json structure_of(const std::shared_ptr<io::classes::Manifold>& manifold, co
 std::string tree_name(const std::string& surface);
 std::string order_name(const std::string& surface);
 
-/** THE FILTERBANK OF A STORED MANIFOLD (nxr/spectral/manifold_filterbank.h), designed from its grid's structure (structure_of: the rows alone, no array
- *  read when the rows hold the measure and the stored tree): a line's frequency domain [0, Nyquist], a surface's eigenvalue domain [0, 4 pi n / measure]
- *  (Weyl), a graph manifold's [0, Gershgorin's bound]; one band per grid level of the mode; a product's, the product of its factors' banks. Each
- *  factor's domain carries the structure's `source` (what was computed when the rows lacked it). */
-spectral::manifoldfilterbank::Filterbank filterbank_of(const std::shared_ptr<io::classes::Manifold>& manifold, const grid::GridMode& mode = {},
-                                                       const spectral::manifoldfilterbank::Options& options = {});
+/** A MANIFOLD'S FILTERBANK: one of the three filterbanks (graph, time, joint), its arguments read from the manifold's grid. Nothing is designed here.
+ *  A factor's DOMAIN: a line's frequency [0, Nyquist]; a surface's eigenvalue of the pencil (L, star0), [0, 4 pi n / measure] (Weyl); a graph
+ *  manifold's, [0, Gershgorin's bound]; its grid's levels in a mode with each level's scale (the top of the band it stands for), ascending.
+ *  ONE FILTER PER GRID LEVEL: the Meyer frame's edges are the levels' scales but the finest's (the finest level's filter is the open-ended top member);
+ *  a uniform mode's level j: edges {s_j}, its filter and the top filter (level -1) above it; a level whose scale is the top leaves nothing to split
+ *  (refused). An eigenvalue factor: graphfilterbank::dyadic(edges, each edge's half-width the stated one or half the narrower neighbouring span, so
+ *  the frame stays tight when levels are closer than an octave); a line: the time filterbank's Meyer frame on its own grid (nfft its count, fs twice
+ *  its Nyquist); a product of an eigenvalue factor and a line: jointfilterbank::make of the two. Applied by the existing transforms (gwt, wt, jwt);
+ *  coverage by truncated modes is graphfilterbank::coverage. */
+struct FilterDomain {
+  std::string kind;                 // line | surface | graph
+  std::string coordinate;           // frequency (Hz) | eigenvalue
+  double top = 0;                   // the domain is [0, top]
+  std::int64_t count = 0;           // a line's samples (its time bank's grid)
+  std::string mode = "dyadic";      // dyadic | uniform
+  std::vector<int> levels;          // the grid's levels in the mode, by ascending scale
+  std::vector<double> scales;       // each level's scale, ascending (> 0)
+  std::string source = "rows";      // where the structure came from: "rows", or what was computed
+};
+struct Filterbank {
+  std::vector<FilterDomain> domains;
+  std::vector<std::vector<int>> levels;   // each factor's filters' grid levels, in its bank's member order (-1: above the uniform mode's level)
+  std::optional<spectral::graphfilterbank::GraphFilterbank> graph;
+  std::optional<spectral::timefilterbank::TimeFilterbank> time;
+  std::optional<spectral::jointfilterbank::JointFilterbank> joint;   // a product's: an atom a (graph, time) pair, the graph member fastest
+  int graphFactor = -1, timeFactor = -1;  // which factor each bank is (-1: none)
+  std::int64_t size() const;
+  std::vector<int> filtersOf(std::int64_t atom) const;               // an atom's filter in each factor
+  std::vector<int> levelsOf(std::int64_t atom) const;                // an atom's grid level in each factor
+  std::int64_t atomOf(const std::vector<int>& filters) const;        // the atom of one filter in each factor
+  std::vector<std::int64_t> atomsAt(const std::vector<int>& levels) const;   // the atoms of one grid level in each factor, ascending
+};
+/** the banks on given domains (one factor, or an eigenvalue factor and a line); std::invalid_argument with the reason */
+Filterbank filterbank_on(const std::vector<FilterDomain>& domains, double halfWidth = 1.0 / 3.0);
+/** every atom's gain on the product of the factors' points: [prod points x atoms], the first factor fastest on the points */
+Eigen::MatrixXd filterbank_gains(const Filterbank& bank, const std::vector<Eigen::VectorXd>& coordinates);
+/** THE FILTERBANK OF A STORED MANIFOLD: filterbank_on its grid's structure (structure_of: the rows alone, no array read when they hold the measure and the
+ *  stored tree); each factor's domain carries the structure's `source`. */
+Filterbank filterbank_of(const std::shared_ptr<io::classes::Manifold>& manifold, const grid::GridMode& mode = {}, double halfWidth = 1.0 / 3.0);
 
 /** the grid of a stored manifold, every mode's levels and its order (cached by id while the instance is held: asking again gives the same grid objects) */
 grid::Grid grid_of(const std::shared_ptr<io::classes::Manifold>& manifold, const std::optional<Through>& through = std::nullopt);

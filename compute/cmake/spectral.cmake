@@ -37,7 +37,6 @@ target_sources(nxr_compute PRIVATE
   src/spectral/line/wavelet.cpp
   src/spectral/line/wavelet_cross.cpp
   src/spectral/linear_forms.cpp
-  src/spectral/manifold_filterbank.cpp
   src/spectral/surface/forms.cpp
   src/spectral/surface/graphfilterbank.cpp
   src/spectral/surface/graphtransforms.cpp
@@ -112,9 +111,6 @@ if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
   target_link_libraries(test_filterbank PRIVATE nxr_compute)
   target_compile_definitions(test_filterbank PRIVATE NXR_TEST_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden")
   add_test(NAME test_filterbank COMMAND test_filterbank)
-  add_executable(test_manifold_filterbank test/test_manifold_filterbank.cpp)
-  target_link_libraries(test_manifold_filterbank PRIVATE nxr_compute)
-  add_test(NAME test_manifold_filterbank COMMAND test_manifold_filterbank)
   add_executable(test_eigenspectrum test/test_eigenspectrum.cpp)
   target_link_libraries(test_eigenspectrum PRIVATE nxr_compute)
   add_test(NAME test_eigenspectrum COMMAND test_eigenspectrum)
