@@ -51,7 +51,7 @@ struct IntrinsicComplex {
 };
 
 /** The embedding of the signposts from the INPUT mesh (`positions` [3 nV], `inputFaces` [3 nF_in], the same vertices; its own signposts, the input left
- *  as it is): normals (area-weighted) and, per vertex, its input edges' angles and directions. An intrinsic edge's direction is then interpolated between
+ *  as it is): normals (geometry-central's, corner-angle weighted) and, per vertex, its input edges' angles and directions. An intrinsic edge's direction is then interpolated between
  *  the two input edges whose angles bracket its own (exact on every input edge; no rescaling of the cone angle, which distorts on a rough mesh). */
 void attachEmbedding(IntrinsicComplex& c, const double* positions, const std::int32_t* inputFaces, int nFin);
 
@@ -60,7 +60,7 @@ void attachEmbedding(IntrinsicComplex& c, const double* positions, const std::in
 void attachEmbedding(IntrinsicComplex& c, nxr::geometry::IntrinsicSurface& surface);
 
 /** The complex of a surface's arrays (geometry-central's intrinsic Delaunay triangulation, with signposts): its edges, lengths, d0, d1, the stars (⋆0 the mesh's recorded mass, ⋆1 the
- *  cotan weights, ⋆2 = 1 / area), the signposts, and the embedding (`positions` [3 nV], the INPUT `faces` [3 nF_in] for the area-weighted vertex normals).
+ *  cotan weights, ⋆2 = 1 / area), the signposts, and the embedding (`positions` [3 nV], the INPUT `faces` [3 nF_in] for the vertex normals, corner-angle weighted).
  *  What `eigen solve` stores, built in memory (tests; a caller with no stored package). */
 IntrinsicComplex intrinsicComplex(const nxr::geometry::SurfaceArrays& surface, double star1Floor = 0.0);
 // ⋆1 is the modes' (geometry::hodgedirac::raiseStar1 with `star1Floor`, the same as hodgedirac::assemble's): the forms read the modes with the weights they were
@@ -76,6 +76,20 @@ Eigen::MatrixXd flat(const IntrinsicComplex& c, const Eigen::MatrixXd& J);
 Eigen::SparseMatrix<double> sharpOperator(const IntrinsicComplex& c);
 /** sharpOperator(c) w. */
 Eigen::MatrixXd sharp(const IntrinsicComplex& c, const Eigen::MatrixXd& w);
+
+/** THE DIPOLE MOMENTS OF A SURFACE CURRENT given by its forms, as a head model takes them: [3V x m], x y z a vertex, the vertex's mass ⋆0_v times the current density at v
+ *  (units: the complex's area times the forms' density, e.g. m² × A·m/m² = A·m). Two sparse operators (local and linear: no synthesis on the vertices is formed):
+ *  - `normal` [3V x nF]: the NORMAL current, a 2-form σ (its flux through each face, positive along the outward normal) -> ⋆0_v vertexDensity(σ)_v n_v, n_v the complex's
+ *    unit outward vertex normal (`normals`, whose tangent plane the sharp is in);
+ *  - `tangential` [3V x nE]: the TANGENT current, a 1-form w (its flow along each edge, positive tail -> tip) -> ⋆0_v ♯(w)_v (`sharpOperator`).
+ *  A Hodge–Dirac solve's modes are the currents' bases as the forms split them (docs/specs/2026-11-13-cycle-pattern.md): the normal current in the coexact modes'
+ *  2-form parts, the tangent current in every mode's 1-form part, each part √2 times the stored one (unit norm of the density: Σ ⋆2 X2² = Σ ⋆1 φ² = 1/2). The dipoles of
+ *  coefficients a (coexact modes) and c (every mode) are normal √2 X2 a + tangential √2 φ c, φ the modes' 1-form parts (`oneFormParts`, or the solve's stored edge rows). */
+struct CurrentDipoles {
+    Eigen::SparseMatrix<double> normal;        // [3V x nF]
+    Eigen::SparseMatrix<double> tangential;    // [3V x nE]
+};
+CurrentDipoles currentDipoles(const IntrinsicComplex& c);
 
 /** THE POINTWISE FORMS of the exact tile integrals of a 1-form on the complex (the discrete Stokes and divergence theorems, additive up the tile tree). A tile's value is the SUM of these over
  *  its vertices: the measures `outflow` and `circulation`, `nxr::selection::reduce` with measure sum over the tile's vertices (a reduction is never a function here).

@@ -157,6 +157,23 @@ def test_sharp_and_flat_on_a_flat_disc():
     assert S.sharp(ic, W).shape == (len(v), 3, 2) and S.flat(ic, np.stack([J, J], axis=2)).shape == (len(c["edges"]), 2)
 
 
+def test_vertex_normals_and_current_dipoles(sphere):
+    # the normals are the complex's (one definition); the dipole operators are star0 vertexDensity n and star0 sharp, sparse
+    v, f, s = sphere
+    ic = S.intrinsicComplex(s)
+    n = G.vertexNormals(v, f)
+    np.testing.assert_allclose(n, ic["normals"], atol=1e-12)
+    assert np.all(np.sum(n * v, axis=1) > 0)                               # outward on the sphere
+    d = S.currentDipoles(ic)
+    nV, nE, nF = ic["nV"], ic["nE"], ic["nF"]
+    assert d["normal"].shape == (3 * nV, nF) and d["tangential"].shape == (3 * nV, nE)
+    sigma = 1.0 / np.asarray(ic["star2"])                                  # a unit normal density: its flux through each face is the face's area
+    m = (d["normal"] @ sigma).reshape(nV, 3)
+    np.testing.assert_allclose(m, np.asarray(ic["star0"])[:, None] * n, atol=1e-12)
+    w = np.random.default_rng(1).standard_normal(nE)
+    np.testing.assert_allclose((d["tangential"] @ w).reshape(nV, 3), np.asarray(ic["star0"])[:, None] * S.sharp(ic, w), atol=1e-12)
+
+
 def test_forms_on_the_modes(sphere):
     v, _, s = sphere
     h = O.hodgedirac.assemble(s)

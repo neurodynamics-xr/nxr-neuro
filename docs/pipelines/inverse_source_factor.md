@@ -51,7 +51,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`instrument.minimum_norm_factors`](../nodes.md) | forward=forward, covariance=covariance | conventions=$conventions, average_reference=$average_reference, depth=$depth_weighting, depth_exponent=$depth_exponent, depth_limit=$depth_limit, depth_norm=$depth_norm, depth_limit_on=$depth_limit_on, depth_channels=$depth_channels, snr=$snr, snr_normalisation=$snr_normalisation, regularisation=$regularisation, ridge_fraction=$ridge_fraction, whitener_form=$whitener_form, rank_tolerance=$rank_tolerance, joint_types=$joint_types, ridge_over_rank=$ridge_over_rank, detect_diagonal=$detect_diagonal | source, source_channels, remainder, remainder_channels |
+| before | [`instrument.minimum_norm_factors`](../nodes.md) | forward=forward, covariance=covariance | conventions=$conventions, average_reference=$average_reference, depth=$depth_weighting, depth_exponent=$depth_exponent, depth_limit=$depth_limit, depth_norm=$depth_norm, depth_limit_on=$depth_limit_on, depth_channels=$depth_channels, snr=$snr, snr_normalisation=$snr_normalisation, regularisation=$regularisation, ridge_fraction=$ridge_fraction, whitener_form=$whitener_form, rank_tolerance=$rank_tolerance, joint_types=$joint_types, ridge_over_rank=$ridge_over_rank, detect_diagonal=$detect_diagonal | source, source_channels, remainder, remainder_channels, whitener |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 

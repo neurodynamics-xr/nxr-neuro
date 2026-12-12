@@ -85,6 +85,26 @@ int main() {
     const Eigen::MatrixXd one = Eigen::MatrixXd::Ones(nV, 1);
     const Eigen::MatrixXd s = nxr::spectral::area2form(c, one), back = nxr::spectral::vertexDensity(c, s);
     EXPECT(std::abs(s.sum() - c.star2.cwiseInverse().sum()) < 1e-9 && (back.array() - 1).abs().maxCoeff() < 1e-12, "a constant density: integrates to the area, comes back constant");
+    {   // THE CURRENT DIPOLES: the normal operator is ⋆0 vertexDensity n, the tangential ⋆0 sharp; a unit outward normal current on the closed sphere has moments
+        // ⋆0_v n_v (outward: along the position), summing to ~0 (a closed surface's normals); a tangent current's moments are tangent
+        const nxr::spectral::CurrentDipoles dip = nxr::spectral::currentDipoles(c);
+        const Eigen::MatrixXd normalMoments = dip.normal * s, tangentMoments = dip.tangential * w;
+        const Eigen::MatrixXd sharpened = nxr::spectral::sharp(c, w.replicate(1, 1));
+        double gapN = 0, gapT = 0, along = 1, tangency = 0;
+        Eigen::Vector3d total = Eigen::Vector3d::Zero();
+        for (int v = 0; v < nV; ++v) {
+            const Eigen::Vector3d n = c.normals.row(v), mN = normalMoments.middleRows(3 * v, 3), mT = tangentMoments.middleRows(3 * v, 3);
+            gapN = std::max(gapN, (mN - c.star0(v) * n).norm() / c.star0(v));
+            gapT = std::max(gapT, (mT - c.star0(v) * Eigen::Vector3d(sharpened.middleRows(3 * v, 3))).norm() / c.star0(v));
+            along = std::min(along, n.dot(c.positions.row(v).normalized()));
+            tangency = std::max(tangency, std::abs(mT.dot(n)) / std::max(mT.norm(), 1e-300));
+            total += mN;
+        }
+        EXPECT(dip.normal.rows() == 3 * nV && dip.normal.cols() == c.nF && dip.tangential.cols() == c.nE && gapN < 1e-12 && gapT < 1e-12,
+               "currentDipoles: normal = ⋆0 vertexDensity n (gap " << gapN << "), tangential = ⋆0 sharp (gap " << gapT << ")");
+        EXPECT(along > 0.99 && total.norm() < 1e-3 * c.star0.sum(), "a unit normal current on the sphere: outward moments (worst cos " << along << "), summing to ~0 (" << total.norm() << ")");
+        EXPECT(tangency < 1e-12, "a tangent current's moments are tangent (worst |n . m| / |m| " << tangency << ")");
+    }
     // THE WEIGHTED POTENTIAL FITS: a smooth potential's exact edge differences, with large errors on 5 % of the edges weighted down: both fits recover it;
     // weighting every edge alike does not. The modes fit on a smaller sphere whose exact modes (the intrinsic Laplacian's) are solved densely here.
     {

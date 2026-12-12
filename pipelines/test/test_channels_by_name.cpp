@@ -234,6 +234,9 @@ int main() {
       const double e = rel(S * Mall, K);
       std::printf("  factored%-5s S M vs the kernel %.2e\n", tag.c_str(), e);
       CHECK(e < 1e-5);                                                     // S and K stored as float32
+      const double ew = rel(matrix("M_all" + tag + "_whitener"), matrix("K_def" + tag + "_whitener"));   // every channel good: the remainder's whitener is the kernel's
+      std::printf("  factored%-5s the remainder's whitener vs the kernel's %.2e\n", tag.c_str(), ew);
+      CHECK(ew < 1e-12);
     }
     Json r = common; r["name"] = "M_good"; r["depth_weighting"] = false; r["good_channels"] = Json::array({0, 1, 2, 4, 5, 6, 8, 9});
     nxrtest::run_definition(ds, sub, "inverse_remainder", r);

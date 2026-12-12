@@ -247,6 +247,18 @@ Eigen::MatrixXd sharp(const nb::dict& complex, const Eigen::MatrixXd& w) {
   return nxr::spectral::sharp(c, w);
 }
 
+nb::dict current_dipoles(const nb::dict& complex) {
+  const nxr::spectral::IntrinsicComplex c = intrinsic_complex_in(complex);
+  nxr::spectral::CurrentDipoles d;
+  {
+    nb::gil_scoped_release release;
+    d = nxr::spectral::currentDipoles(c);
+  }
+  nb::dict out;
+  out["normal"] = std::move(d.normal); out["tangential"] = std::move(d.tangential);
+  return out;
+}
+
 Eigen::MatrixXd flat(const nb::dict& complex, const Eigen::MatrixXd& J) {
   const nxr::spectral::IntrinsicComplex c = intrinsic_complex_in(complex);
   if (J.rows() != 3 * c.nV) throw std::invalid_argument("the vector field has " + std::to_string(J.rows()) + " rows; expected 3 per vertex (" + std::to_string(3 * c.nV) + ")");
@@ -381,6 +393,7 @@ void bind_operators(nb::module_& m) {
   m.def("spectral_intrinsicComplex", &intrinsic_complex, arg("surface"), arg("star1_floor"));
   m.def("spectral_sharp", &sharp, arg("complex"), arg("w"));
   m.def("spectral_flat", &flat, arg("complex"), arg("J"));
+  m.def("spectral_currentDipoles", &current_dipoles, arg("complex"));
   m.def("spectral_modesOf", &modes_of, arg("eigenvectors"), arg("eigenvalues"), arg("kind"), arg("nV"), arg("nE"), arg("nF"));
   m.def("spectral_projectOneForm", &project_one_form, arg("complex"), arg("modes"), arg("w"));
   m.def("spectral_synthesizeOneForm", &synthesize_one_form, arg("complex"), arg("modes"), arg("coef"));

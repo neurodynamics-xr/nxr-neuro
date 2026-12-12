@@ -538,7 +538,8 @@ ng::NodeSpec minimum_norm_factors() {
   n.outputs = {{"source", "the source factor S = R G^T, 3 rows a source x the covariance's channels (R the depth weights squared): the kernel is S M", false},
                {"source_channels", "the channels of the source factor's columns (the covariance's pick)", false},
                {"remainder", "the remainder M [the pick's channels x the good channels]: whitener, regularisation, SNR, projectors; S M is the kernel of the good channels", false},
-               {"remainder_channels", "the good channels, the remainder's columns, in order", false}};
+               {"remainder_channels", "the good channels, the remainder's columns, in order", false},
+               {"whitener", "the symmetric whitener W of the good channels' prepared noise covariance [good x good] (absent for a PCA whitener): M = T^T W^T (...) W, T the conventions' preparation of the gain's rows", true}};
   n.parameters.push_back({"good_channels", Json(), "the good channels the remainder is made on: their indices on the head model's channels (a subset of the covariance's pick); null: the whole pick", "-", {}, true});
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64, "solved in double; the source factor stored as float32 like every kernel, the remainder in double");
   n.matches = "the kernel of instrument.minimum_norm, factored: compute nxr::instrument::sourceFactor, kernelRemainder";
@@ -551,6 +552,7 @@ ng::NodeSpec minimum_norm_factors() {
     out.out["source_channels"] = constant_port("selection");
     out.out["remainder"] = constant_port("operator");
     out.out["remainder_channels"] = constant_port("selection");
+    out.out["whitener"] = constant_port("operator");
     return out;
   };
   n.prepare = [](const ng::Types&, const ng::Arrays& constants, const Json& p, ng::Shared&) {
@@ -607,8 +609,17 @@ ng::NodeSpec minimum_norm_factors() {
                                       {"producer", Json{{"factor", "remainder"}, {"computed", record}, {"lambda", rem.lambda}, {"whitener_rank", rem.whitenerRank}, {"notes", rem.notes},
                                                         {"good_channels", n_good}, {"channels", n_all}, {"prior", "the depth weights of all the channels, held"}}},
                                       {"description", "the remainder M of the minimum-norm kernel on " + std::to_string(n_good) + " good channels (whitener, regularisation, SNR, projectors): K = S M"}};
+    ng::Array whitener;
+    if (rem.W.rows() == n_good && rem.W.cols() == n_good) {
+      whitener = dense(rem.W);
+      whitener.meta["describe"] = Json{{"from_value_type", "scalar"}, {"to_value_type", "scalar"}, {"precision", "float64"}, {"producer", Json{{"rank", rem.whitenerRank}, {"computed", record}}},
+                                       {"description", "the symmetric whitener of the remainder's noise covariance on its " + std::to_string(n_good) + " good channels (prepared as the conventions state)"}};
+    } else {
+      whitener.meta["absent"] = true;                                    // a PCA whitener is not stored, as instrument.minimum_norm's
+    }
     return ng::Arrays{{"source", std::move(source)}, {"source_channels", indices(pr.channels, "the source factor's channels, in column order")},
-                      {"remainder", std::move(remainder)}, {"remainder_channels", indices(fp.good, "the good channels, the remainder's columns")}};
+                      {"remainder", std::move(remainder)}, {"remainder_channels", indices(fp.good, "the good channels, the remainder's columns")},
+                      {"whitener", std::move(whitener)}};
   };
   return n;
 }

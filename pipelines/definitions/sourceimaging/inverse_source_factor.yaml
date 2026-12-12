@@ -42,7 +42,7 @@ steps:
     - node: instrument.minimum_norm_factors
       in: {forward: forward, covariance: covariance}
       with: {conventions: $conventions, average_reference: $average_reference, depth: $depth_weighting, depth_exponent: $depth_exponent, depth_limit: $depth_limit, depth_norm: $depth_norm, depth_limit_on: $depth_limit_on, depth_channels: $depth_channels, snr: $snr, snr_normalisation: $snr_normalisation, regularisation: $regularisation, ridge_fraction: $ridge_fraction, whitener_form: $whitener_form, rank_tolerance: $rank_tolerance, joint_types: $joint_types, ridge_over_rank: $ridge_over_rank, detect_diagonal: $detect_diagonal}
-      out: [source, source_channels, remainder, remainder_channels]
+      out: [source, source_channels, remainder, remainder_channels, whitener]
 
 outputs:
   source:

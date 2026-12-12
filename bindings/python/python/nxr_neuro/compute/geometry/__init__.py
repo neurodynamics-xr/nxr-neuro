@@ -115,6 +115,13 @@ def vertexFrames(surface: dict) -> dict:
     return _core.geometry_vertexFrames(_contiguous(surface))
 
 
+def vertexNormals(vertices, faces) -> np.ndarray:
+    """The outward unit vertex normals [nV, 3] of a mesh, corner-angle weighted (geometry-central's): the intrinsic complex's ``normals`` (whose tangent
+    plane the sharp is in) and a forward model's ``normals: corner_angle``. Cheap (one pass over the faces): computed, not stored. A vertex in no face
+    has a zero normal."""
+    return np.asarray(_core.geometry_vertexNormals(np.ascontiguousarray(vertices, dtype=np.float64), np.ascontiguousarray(faces, dtype=np.int32)))
+
+
 def frames(surface: dict) -> dict:
     """The tangent frame of each INPUT face: ``e1``, ``e2`` = n x e1, ``normals``, each [nF, 3]."""
     return _core.geometry_frames(_contiguous(surface))
