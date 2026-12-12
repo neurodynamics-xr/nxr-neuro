@@ -78,6 +78,8 @@ void bind_session(nb::module_& m) {
       .def("put_array", &ss::Session::put_array, "id"_a, "values"_a)
       .def_prop_rw("history_limit", &ss::Session::history_limit, &ss::Session::set_history_limit)
       .def("put_made", &ss::Session::put_made, "made"_a)
+      .def("set_device_budget", &ss::Session::set_device_budget, "device"_a, "bytes"_a.none())
+      .def("device_plan", [](const ss::Session& s) { return s.device_plan().dump(); })
       .def("state", [](const ss::Session& s) { return s.state_json().dump(); })
       .def("camera", [](const ss::Session& s) {   // this copy's camera (local, not in the state): {right, up, view} or null
         const auto& c = s.camera();

@@ -86,6 +86,18 @@ class Session:
                 return done
         return first
 
+    def put_made(self, made):
+        """a MADE object put in this copy: in play for its operations before it is stored (and counted in the device memory plan when it is on a device)"""
+        self._s.put_made(made)
+        return made
+
+    def set_device_budget(self, device: str, bytes: int | None) -> None:
+        """THE DEVICE MEMORY PLAN: the bytes `device` may hold for this copy's made objects on it (None: no limit); a put or a budget over it is refused"""
+        self._s.set_device_budget(device, None if bytes is None else int(bytes))
+
+    device_plan = property(lambda self: json.loads(self._s.device_plan()),
+                           doc="{device: {resident, budget, objects {id: bytes}}}: the made objects' bytes held on each device")
+
     def put_array(self, id: str, values) -> None:
         self._s.put_array(id, [int(v) for v in np.asarray(values).ravel()])
 

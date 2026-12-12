@@ -22,10 +22,11 @@
 // object needs: io's reader (Subject::manifold, Subject::field) is one constructor, properties from the rows and arrays read lazily by whoever needs them, as before;
 // the RUNTIME constructors (Manifold::line, Manifold::surface, product, Field::made) take the properties, and a made surface its mesh, a made field its values, in memory.
 // THE ARRAYS, ONE WAY: an object holds an ARRAY SOURCE per array it has (a surface's `positions` and `faces`, a field's `values`) and every consumer reads through
-// `array(name)`, whatever made the object. Two kinds behind the one interface (ArraySource: shape, dtype, reads of a region): a STORE source (the array's key in
+// `array(name)`, whatever made the object. Three kinds behind the one interface (ArraySource: shape, dtype, reads of a region): a STORE source (the array's key in
 // the subject's Zarr tree, opened lazily on the first read and read by region through io: nothing is read when the object is made) and a MEMORY source (a buffer
-// the object holds: moved in from C++, or a NumPy array wrapped without a copy, in its own dtype). Storing a made object writes its memory sources to the store
-// and switches them to store sources (same id).
+// the object holds: moved in from C++, or a NumPy array wrapped without a copy, in its own dtype) and a DEVICE source (THE GPU SOURCE: a buffer an executor
+// holds on a device, read to RAM by region only when asked: `device_source`). Storing a made object copies its device sources down once, writes its
+// arrays to the store and switches them to store sources (same id).
 // A made object has a new UUIDv7 id, no row and `stored()` false; everything that works from properties (the grid's structure, a manifold's filterbank) works on it
 // unchanged. Storing is optional: the session's `store` writes it under its id and its subject ADOPTS it (Subject::adopt): the same instance, `stored()` true.
 //
@@ -93,7 +94,25 @@ class ArraySource {
   virtual const void* data() const { return nullptr; }
   virtual bool in_memory() const = 0;
   std::int64_t size() const;                // its count of values
+  std::int64_t bytes() const;               // its count of bytes (size x the dtype's)
+  // THE DEVICE its values are on: empty for a memory or a store source (the host), else the executor's device ("webgpu", "cuda:0", "mps")
+  virtual std::string device() const { return {}; }
 };
+// A DEVICE BUFFER (THE GPU SOURCE, the third kind): values held by an EXECUTOR in a buffer on a device (a WebGPU buffer, a CUDA or MPS tensor). The source
+// holds the executor's reference (`owner`: the buffer lives while the source does) and the metadata; nothing is copied when it is made. A read copies ONLY
+// the region asked to RAM, through the executor's `read` (C order on the host, whatever the device's `layout`: "C" row-major, "F" the first axis fastest).
+// `executor` names who made the owner ("python", "webgpu", "c++"), so a face can give its own object back (Field.values_on). An executor whose readback is
+// asynchronous (WebGPU's mapAsync) prepares the region first (its face's `prepare`), so that `read` finds it; a read of a region not prepared is refused there.
+struct DeviceBuffer {
+  std::shared_ptr<const void> owner;
+  std::string device;
+  std::string executor;
+  std::string layout = "C";
+  std::function<std::vector<std::uint8_t>(const std::vector<std::int64_t>& start, const std::vector<std::int64_t>& stop)> read;
+};
+std::shared_ptr<const ArraySource> device_source(DeviceBuffer buffer, std::string dtype, std::vector<std::int64_t> shape);
+// the buffer of a device source (nullptr: a host source)
+const DeviceBuffer* device_buffer(const ArraySource& source);
 // A MEMORY SOURCE over `data` (C order, `dtype`), kept alive by `owner` (a NumPy array's reference, a moved buffer): no copy.
 std::shared_ptr<const ArraySource> memory_source(std::shared_ptr<const void> owner, const void* data, std::string dtype, std::vector<std::int64_t> shape);
 // A memory source owning `buffer` (moved in): float, double, int32 or int64 values.
@@ -229,6 +248,10 @@ class Node : public Instance {
   // THE ONE WAY TO ITS ARRAYS: the source of array `name` (memory for a made object, the store for a stored one; nothing is read here).
   // Error(not_found) for an array it does not have.
   virtual std::shared_ptr<const ArraySource> array(const std::string& name) const;
+  // COPY DOWN: every array of this object held on a device is read to RAM ONCE (the whole array) and held as a memory source from then on (same id, same
+  // properties); its device buffer is released with the source. What a store does before it writes; nothing for a stored object or a host source.
+  // The count of arrays copied.
+  int copy_down() const;
 
  protected:
   friend class Subject;

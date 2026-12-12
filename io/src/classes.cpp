@@ -291,6 +291,33 @@ class MemorySource final : public ArraySource {
   std::size_t item_;
 };
 
+// a device source: the executor's buffer, read by region through its callback (only the region asked crosses to RAM)
+class DeviceSource final : public ArraySource {
+ public:
+  DeviceSource(DeviceBuffer buffer, std::string dtype, std::vector<std::int64_t> shape) : buffer_(std::move(buffer)), dtype_(std::move(dtype)), shape_(std::move(shape)) {}
+  std::vector<std::int64_t> shape() const override { return shape_; }
+  std::string dtype() const override { return dtype_; }
+  std::vector<std::uint8_t> read(const std::vector<std::int64_t>& start, const std::vector<std::int64_t>& stop) const override {
+    if (start.size() != shape_.size() || stop.size() != shape_.size()) throw Error(code::invalid_argument, "a region names a start and a stop on each of the array's " + std::to_string(shape_.size()) + " axes");
+    for (std::size_t k = 0; k < shape_.size(); ++k)
+      if (start[k] < 0 || stop[k] > shape_[k] || start[k] > stop[k]) throw Error(code::invalid_argument, "a region outside the array on axis " + std::to_string(k));
+    auto out = buffer_.read(start, stop);
+    std::int64_t n = 1;
+    for (std::size_t k = 0; k < shape_.size(); ++k) n *= stop[k] - start[k];
+    if (static_cast<std::int64_t>(out.size()) != n * static_cast<std::int64_t>(dtype_size(dtype_from_string(dtype_))))
+      throw Error(code::io, "the " + buffer_.device + " executor read " + std::to_string(out.size()) + " bytes for a region of " + std::to_string(n) + " " + dtype_ + " values");
+    return out;
+  }
+  bool in_memory() const override { return false; }
+  std::string device() const override { return buffer_.device; }
+  const DeviceBuffer& buffer() const { return buffer_; }
+
+ private:
+  DeviceBuffer buffer_;
+  std::string dtype_;
+  std::vector<std::int64_t> shape_;
+};
+
 // an array of a stored object: its key in the subject's store, opened on the first use (nothing read before), read by region through io's reader
 // a one-database dataset's datastore, opened read-only on the first read (its keys: the subject's prefix, then the row's path)
 const Store& datastore_of(Subject& subject) {
@@ -426,6 +453,22 @@ std::shared_ptr<const ArraySource> memory_source(std::shared_ptr<const void> own
   return std::make_shared<const MemorySource>(std::move(owner), data, std::move(dtype), std::move(shape));
 }
 
+std::shared_ptr<const ArraySource> device_source(DeviceBuffer buffer, std::string dtype, std::vector<std::int64_t> shape) {
+  (void)dtype_from_string(dtype);   // refused: a dtype the store does not name
+  if (buffer.device.empty()) throw Error(code::invalid_argument, "a device source names its device (\"webgpu\", \"cuda:0\", \"mps\")");
+  if (!buffer.read) throw Error(code::invalid_argument, "a device source on " + buffer.device + " needs its executor's read");
+  if (buffer.layout != "C" && buffer.layout != "F") throw Error(code::invalid_argument, "a device buffer's layout is \"C\" or \"F\", not " + buffer.layout);
+  for (const auto d : shape) if (d < 0) throw Error(code::invalid_argument, "a negative extent in a device source's shape");
+  return std::make_shared<const DeviceSource>(std::move(buffer), std::move(dtype), std::move(shape));
+}
+
+const DeviceBuffer* device_buffer(const ArraySource& source) {
+  const auto* d = dynamic_cast<const DeviceSource*>(&source);
+  return d ? &d->buffer() : nullptr;
+}
+
+std::int64_t ArraySource::bytes() const { return size() * static_cast<std::int64_t>(dtype_size(dtype_from_string(dtype()))); }
+
 template <class T>
 std::shared_ptr<const ArraySource> memory_source(std::vector<T> buffer, std::vector<std::int64_t> shape) {
   auto held = std::make_shared<const std::vector<T>>(std::move(buffer));
@@ -461,6 +504,18 @@ std::shared_ptr<const ArraySource> Node::array(const std::string& name) const {
   const std::string key = stored() && subject_ ? array_key(name) : std::string();
   if (key.empty()) throw Error(code::not_found, "'" + this->name() + "' has no array `" + name + "`");
   return sources_[name] = std::make_shared<const StoreSource>(subject_, key);
+}
+
+int Node::copy_down() const {
+  int copied = 0;
+  for (auto& [name, src] : sources_) {
+    if (src->device().empty()) continue;
+    auto held = std::make_shared<const std::vector<std::uint8_t>>(src->read());   // the one copy down
+    const void* data = held->data();
+    src = memory_source(std::move(held), data, src->dtype(), src->shape());
+    ++copied;
+  }
+  return copied;
 }
 
 std::string Manifold::array_key(const std::string& name) const {

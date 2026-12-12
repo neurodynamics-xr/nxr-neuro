@@ -166,6 +166,13 @@ class Session {
    *  display layer on it: a copy with no dataset makes its manifolds); other copies learn of it when it is stored. Refused: an object stored already, or of
    *  another class (std::invalid_argument). */
   void put_made(std::shared_ptr<io::classes::Instance> made);
+  /** THE DEVICE MEMORY PLAN: the bytes each device may hold for this copy's made objects whose arrays are on it (device sources: a WebGPU buffer, a CUDA or
+   *  MPS tensor); none: no limit. `put_made` refuses an object that would take a device over its budget, and a budget below what the device holds already
+   *  is refused (std::invalid_argument, the bytes said): nothing is moved or freed to make room. A stored object's arrays are on the host (a store copies
+   *  them down once), so they leave the plan. */
+  void set_device_budget(const std::string& device, std::optional<std::int64_t> bytes);
+  /** {device: {resident (bytes held on it), budget (bytes, null: none), objects {id: bytes}}} for every device with a budget or a made object on it */
+  Json device_plan() const;
 
   const State& state() const { return state_; }
   /** the union [start, stop) (s) of the time lines in play (the objects in play, the made objects put in this copy, the address's manifold; a recording's
@@ -258,6 +265,7 @@ class Session {
   std::int64_t sequence_ = 0;
   std::map<std::string, std::vector<std::int64_t>> arrays_;
   std::map<std::string, std::shared_ptr<io::classes::Instance>> made_objects_;   // made manifolds and fields put for storing, by id
+  std::map<std::string, std::int64_t> device_budgets_;   // the device memory plan's budgets (bytes), by device
   // the made objects a store took, kept for the other copies (their description and array sources, sent once under their id); keep_made lists them, needs first
   struct Kept { Json description; std::map<std::string, std::shared_ptr<const io::classes::ArraySource>> arrays; };
   std::map<std::string, Kept> kept_;

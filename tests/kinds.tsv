@@ -177,6 +177,7 @@ test_spectral_flow	unit
 test_kernel_gains	unit
 test_linear_operator	unit
 test_filterbank_of	unit
+test_device_source	unit
 test_made_objects	unit
 test_bispectrum	unit
 test_tile_flow	unit
