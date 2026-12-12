@@ -16,6 +16,7 @@ target_sources(nxr_compute PRIVATE
   src/operators/graph_laplacian.cpp
   src/operators/hodge_dirac.cpp
   src/operators/hodge_weights.cpp
+  src/operators/linear_operator.cpp
   src/operators/magnetic.cpp
   src/operators/mesh_operators.cpp
   src/operators/normalize.cpp
