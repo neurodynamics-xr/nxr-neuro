@@ -237,6 +237,53 @@ export function coreApi(M, NxrError) {
     }
     /** the operator applied to a field on its source: a made field on its target */
     apply(field, name = '') { return call(() => wrap(this._h.apply(unwrap(field, 'field'), name))); }
+    /** the operator as a LinearOperator: a made one's matrix (dense or sparse), a stored one's values, stored eigenmodes' synthesis or analysis as the mode form */
+    linear() { return linearOf(call(() => M.operator_linear(this._h))); }
+  }
+
+  // ── THE LINEAR OPERATOR (nxr/operators/linear_operator.h): built from its forms, applied by the core, DESCRIBED for another executor (WebGPU) ──
+  const spaceOf = (s, what) => {
+    if (s && s.of) return { of: s.of, side: s.side };   // an operator's own space (its metric kept)
+    if (!s || s.manifold === undefined || s.size === undefined) throw invalid(`${what}: a space is { manifold, size, cells, value, within }`);
+    return { manifold: String(s.manifold), size: Number(s.size), cells: s.cells ?? '0', value: s.value ?? 'real', within: s.within ?? null };
+  };
+  const linearOf = (h) => own(new LinearOperator(h), h);
+  class LinearOperator {
+    constructor(h) { this._h = h; }
+    get form() { return this._h.form(); }
+    /** its spaces (with a hidden handle, so that a space given back keeps its metric) */
+    get domain() { return Object.defineProperties(this._h.domain(), { of: { value: this._h }, side: { value: 'domain' } }); }
+    get codomain() { return Object.defineProperties(this._h.codomain(), { of: { value: this._h }, side: { value: 'codomain' } }); }
+    get structure() { return this._h.structure(); }
+    /** its declared inverse, or null */
+    inverse() { const i = call(() => this._h.inverse()); return i ? linearOf(i) : null; }
+    get H() { return linearOf(this._h.adjoint()); }
+    /** applied by the core to a vector [domain size] or a block [domain size x columns], C order: float64 on a real codomain, complex128 otherwise */
+    apply(x) { return typedOf(call(() => this._h.apply(spec(x, 'x')))); }
+    /** THE SERIALISED OPERATOR ($defs.linear_description): {document, arrays: {id: typed array (shape, dtype; a matrix column-major as the document says)}}.
+     *  `input`: the field it will be applied to, checked against the domain on its properties (nothing read); `tolerance` relative to the result's peak */
+    describe({ input = null, result_name, result_id, tolerance, computed_where, precision } = {}) {
+      const options = { input: unwrap(input, 'input'), result_name, result_id, tolerance, computed_where, precision };
+      const r = call(() => this._h.describe(Object.fromEntries(Object.entries(options).filter(([, v]) => v !== undefined))));
+      return { document: r.document, arrays: Object.fromEntries(Object.entries(r.arrays).map(([id, a]) => [id, typedOf(a)])) };
+    }
+    static identity(space) { return linearOf(call(() => M.linear_identity(spaceOf(space, 'space')))); }
+    /** a matrix [codomain size x domain size], C order, real or complex */
+    static dense(matrix, domain, codomain) { return linearOf(call(() => M.linear_dense(spec(matrix, 'matrix'), spaceOf(domain, 'domain'), spaceOf(codomain, 'codomain')))); }
+    static diagonal(gains, space) { return linearOf(call(() => M.linear_diagonal(spec(gains, 'gains'), spaceOf(space, 'space')))); }
+    /** a FILTER: a band shape (meyer, morlet) at the space's coordinates, its band from its centre and width (octaves); centre and width are uniforms */
+    static filter(space, coordinates, shape, centre, width, half_width = 0.5) {
+      return linearOf(call(() => M.linear_filter(spaceOf(space, 'space'), spec(coordinates, 'coordinates'), shape, centre, width, half_width)));
+    }
+    static restriction(space, members, selection) { return linearOf(call(() => M.linear_restriction(spaceOf(space, 'space'), Array.from(members, Number), selection))); }
+    static embedding(space, members, selection) { return linearOf(call(() => M.linear_embedding(spaceOf(space, 'space'), Array.from(members, Number), selection))); }
+    static fourier(time, frequency_line = 'frequency', norm = 'backward') { return linearOf(call(() => M.linear_fourier(spaceOf(time, 'time'), frequency_line, norm))); }
+    /** a chain, outermost first */
+    static compose(chain) { return linearOf(call(() => M.linear_compose(chain.map((a) => a._h)))); }
+    /** first ⊗ second on a product whose first factor varies fastest */
+    static kronecker(first, second) { return linearOf(call(() => M.linear_kronecker(first._h, second._h))); }
+    static sum(a, b) { return linearOf(call(() => M.linear_sum(a._h, b._h))); }
+    static scaled(factor, a) { const [re, im] = typeof factor === 'number' ? [factor, 0] : factor; return linearOf(call(() => M.linear_scaled(re, im, a._h))); }
   }
   class Measurements extends Node {
     /** MADE measurements: `members` [k] and one row of `values` a member; `merge` (sum, max, min, mean, none) declares a measure the registry does not know */
@@ -497,6 +544,7 @@ export function coreApi(M, NxrError) {
 
   return {
     Session, Replica, transport, loopback, message_port, Dataset, Subject, Manifold, Field, Selection, Operator, Measurements, Eigenmodes, FactorGrid, ProductGrid, Filterbank,
+    LinearOperator,
     /** open a dataset read only (no lock, nothing written): a Dataset */
     open_dataset: (folder) => call(() => wrap(M.open_dataset(String(folder)))),
     /** the manifold (or stored selection) made by the product a x b: the stored one when the stored factors have one, else a MADE product */

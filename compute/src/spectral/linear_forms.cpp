@@ -15,6 +15,7 @@ namespace {
 using operators::Block;
 using operators::Cost;
 using operators::Form;
+using operators::FormParts;
 using operators::LinearOperator;
 using operators::Metric;
 using operators::Space;
@@ -45,6 +46,13 @@ struct FourierForm : Form {
   Norm norm = Norm::Backward;
   Eigen::VectorXd weights;   // real: the one-sided weights
   std::string name() const override { return inverse ? "inverse_fourier" : "fourier"; }
+  FormParts parts() const override {
+    FormParts p;
+    p.numbers["n"] = static_cast<double>(n);
+    p.words["kind"] = real ? "real" : "complex";
+    p.words["norm"] = norm == Norm::Backward ? "backward" : norm == Norm::Ortho ? "ortho" : "forward";
+    return p;
+  }
   Block apply(const Block& x) const override {
     if (!inverse) return real ? rfft(Eigen::MatrixXd(x.real()), 0, norm) : fft(x, 0, norm);
     return real ? Block(irfft(x, static_cast<std::size_t>(n), 0, norm).cast<cd>()) : ifft(x, 0, norm);
@@ -79,6 +87,7 @@ struct FilterbankForm : Form {
   Eigen::MatrixXd gains;   // [bins x members]: the analysis' gains, or the synthesis' (own or dual)
   bool analysis = true;
   std::string name() const override { return analysis ? "filterbank_analysis" : "filterbank_synthesis"; }
+  FormParts parts() const override { FormParts p; p.real["gains"] = gains; p.numbers["grid"] = static_cast<double>(grid()); return p; }
   Eigen::Index grid() const { return static_cast<Eigen::Index>(bank->nfft); }
   // spectrum [bins x C] -> coefficients [members nfft x C], each member's gains then one inverse FFT on the grid (scaled by `scale`)
   Block analyse(const Block& s, double scale) const {
@@ -154,6 +163,7 @@ struct PolynomialForm : Form {
   graphtransforms::Gain gain;
   operators::MetricRef mass;
   std::string name() const override { return "polynomial"; }
+  FormParts parts() const override { FormParts p; p.words["algorithm"] = "a Chebyshev series of an operator"; return p; }
   Block apply(const Block& x) const override { return graphtransforms::chebyshev(*chebyshev, gain, x); }
   // g(M⁻¹L) is self-adjoint in M: its Euclidean transpose is M g(M⁻¹L) M⁻¹
   Block transposeApply(const Block& y) const override { return operators::metricApply(mass, apply(operators::metricSolve(mass, y))); }
@@ -162,6 +172,29 @@ struct PolynomialForm : Form {
     // shortcut: the recurrence's work is counted as order x rows (the stiffness' nonzeros are not exposed by the Chebyshev operator)
     return {static_cast<double>(chebyshev->order()) * static_cast<double>(chebyshev->rows()), 3 * kComplexBytes * static_cast<double>(s.domain().size)};
   }
+};
+
+// a filter: gains of a band shape at the space's coordinates, its band from its centre and width (the parameters an executor binds as uniforms)
+struct FilterForm : Form {
+  Eigen::VectorXd coordinates;
+  std::string shape;
+  double centre = 0, width = 0, halfWidth = 0;
+  Eigen::VectorXcd gains;
+  std::string name() const override { return "filter"; }
+  FormParts parts() const override {
+    FormParts p;
+    p.real["coordinates"] = coordinates;
+    p.words["shape"] = shape;
+    p.numbers["centre"] = centre;
+    p.numbers["width"] = width;
+    p.numbers["half_width"] = halfWidth;
+    p.parameters = {"centre", "width"};
+    return p;
+  }
+  Block apply(const Block& x) const override { return gains.asDiagonal() * x; }
+  Block transposeApply(const Block& y) const override { return gains.conjugate().asDiagonal() * y; }
+  Cost cost(const LinearOperator& s) const override { return {6.0, kComplexBytes * static_cast<double>(2 * s.domain().size)}; }
+  const Eigen::VectorXcd* diagonalValues() const override { return &gains; }
 };
 
 }  // namespace
@@ -268,6 +301,28 @@ LinearOperator polynomial(std::shared_ptr<const graphtransforms::ChebyshevOperat
   f->gain = std::move(gain);
   f->mass = space.metric;
   return LinearOperator(f, space, space, Structure::polynomial | Structure::self_adjoint | Structure::algorithm);
+}
+
+LinearOperator filter(const Space& space, const Eigen::VectorXd& coordinates, const std::string& shape, double centre, double width, double halfWidth) {
+  need(coordinates.size() == space.size, "a filter's coordinates are its space's: " + std::to_string(coordinates.size()) + " for a space of " + std::to_string(space.size));
+  need(centre > 0 && width > 0, "a filter's centre and width (octaves) are above 0");
+  need(shape == "meyer" || shape == "morlet", "a filter's shape is meyer or morlet, not " + shape);
+  auto f = std::make_shared<FilterForm>();
+  f->coordinates = coordinates;
+  f->shape = shape;
+  f->centre = centre;
+  f->width = width;
+  f->halfWidth = halfWidth;
+  const double lo = centre * std::exp2(-width / 2), hi = centre * std::exp2(width / 2);
+  timefilterbank::BandShape band;
+  band.family = shape;
+  band.lo = lo;
+  band.hi = hi;
+  if (shape == "meyer") band.halfWidth = halfWidth;
+  const auto gain = timefilterbank::bandGain(band);
+  f->gains.resize(coordinates.size());
+  for (Eigen::Index k = 0; k < coordinates.size(); ++k) f->gains[k] = gain(std::fabs(coordinates[k]));
+  return LinearOperator(f, space, space, static_cast<Structures>(Structure::diagonal) | Structure::square);
 }
 
 }  // namespace nxr::spectral
