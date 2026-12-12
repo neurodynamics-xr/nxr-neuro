@@ -1,0 +1,102 @@
+# The replica protocol: copies of one session kept identical by messages over a transport (2026-12-12)
+
+**Status:** built (`session/include/nxr/session/replica.h`, `session/src/replica.cpp`; the Python face `nxr_neuro.Replica`, `Transport`, `Loopback`; the
+JavaScript face `nxr.Replica`, `nxr.transport`, `nxr.loopback`, `nxr.message_port`). The message is typed by the type schema
+(`io/schema/nxr.types.schema.json`, `$defs.replica_message`; TypeScript `ReplicaMessage` in `bindings/wasm-io/js/session_types.d.ts`, generated).
+
+**Searched first** (`tools/what_exists.py`): "replica", "transport", "sequencer", "follower", "loopback", "message_port". Found: the session
+(`nxr/session/session.h`: `propose`, `resolve`, `apply`, `subscribe`, `put_array`, `be_sequencer`, numbered operations, a refusal leaves the state unchanged) and,
+under the name, only the geometry's parallel transport (`nxr::geometry::Transport`), which is unrelated: here a transport carries messages.
+
+## 1. What it is for
+
+A session has copies: a notebook's kernel, a browser's Stage, a worker, later a MATLAB figure or an Electron window. Every copy holds the same state (the
+subjects open, the objects in play, the made selections, the address, the clock, the display layers, the undo history) and changes it only by operations.
+One copy ORDERS the operations (the **sequencer**: the copy holding the dataset's write handle; with a kernel, the kernel; a standalone browser's own copy
+otherwise); every other copy is a **follower**. The protocol is MESSAGES plus a TRANSPORT INTERFACE: nothing in it knows what carries the messages, so each
+host is a binding plus a transport (a Jupyter comm, a MessagePort, a pipe, a socket, the in-process loopback).
+
+## 2. A message
+
+A structured part (JSON, `$defs.replica_message`) and zero or more binary buffers (C order, little-endian; complex values as interleaved parts). Every
+message carries `kind`, `id` (a UUIDv7 made by its sender) and `copy` (the sender's origin).
+
+| kind | from → to | structured part | buffers |
+|---|---|---|---|
+| `propose` | follower → sequencer | `operation` (sequence 0, result empty) | none |
+| `echo` | sequencer → every copy that joined | `sequence`, `operation` (numbered; result `applied` or `refused: <why>`, with its note), `proposal` (the proposal's id; null for the sequencer's own) | none |
+| `array` | either way | `object` (the id), `name`, `dtype`, `shape`; a reply's `reply_to`; a region reply's `space_level`, `time_level`, `cells`, `counts`; a read's `start`, `stop` | one: the bytes |
+| `read` | follower → sequencer | `object`, `name`, optional `start`, `stop` (a region per axis) | none |
+| `region` | follower → sequencer | `object` (a field), `name` (default `values`), `space_level`, `time_level`, `cells` ([space cell, time cell] each) | none |
+| `hello` | follower → sequencer | `protocol` (1), `sequence` (the last number this copy applied; 0: none) | none |
+| `state` | sequencer → the copy that said hello | `reply_to`, `sequence` (the sequencer's last), `operations` (every operation numbered after the copy's last, in order), `state` (`$defs.session_state`) | none |
+| `refused` | to the sender only | `reply_to`, `reason` | none |
+
+An operation is never refused by a `refused` message: a refusal of an operation is an `echo` whose result says why, numbered and logged by every copy
+alike. `refused` answers a message that could not be taken (malformed, a kind the receiver does not take, a read of something absent, a proposal never
+numbered: another copy's camera).
+
+## 3. Ordering, numbers, ids
+
+- **One order.** The sequencer numbers every operation it applies or refuses (1, 2, ...) and echoes it to every copy that joined. A follower applies echoes
+  strictly in number order; an echo it has (number at or below its last) is ignored; a gap (a number beyond its last + 1) makes it say `hello` again.
+- **A follower never applies its own operation before the echo.** Its `apply` (and every method that applies: `make_selection`, `seek`, ...) SENDS the
+  operation and returns it with result `proposed`; it is applied when echoed, like anyone's. Subscribers hear the echoed operation.
+- **Resolved before it is sent.** A move under the screen preset reads the proposing copy's camera, so the proposer resolves it (`Session::resolve`: a
+  `set_address` and a `set_heading`) and proposes those; every copy applies the same camera-free operations.
+- **The camera is local.** `set_camera` is applied by its own copy only, never proposed, numbered or sent.
+- **Ids.** The proposer makes a created object's id (a made selection, a combination, a display layer: UUIDv7) in `propose`, so every copy uses it. A
+  proposal's message id makes it idempotent: the sequencer applies a proposal id once and answers a repeat with the same echo, to that copy only.
+
+## 4. Arrays: once under their id
+
+- **An operation's elements** (`make_selection`'s cells) travel as one `array` message, name `elements`, dtype int64, BEFORE the proposal that names them
+  (`operation.arrays` lists the ids). The sequencer relays them to every other copy before the echo, once a copy; a copy that already has them (the
+  proposer) is not sent them again. A copy missing an operation's elements (it joined later) asks with `read` (`name: elements`) and applies the operation
+  when they arrive.
+- **Stored and made objects' arrays are not pushed.** A copy reads what it needs: `read` (an array's region, per axis) or `region` (below). The reply is an
+  `array` message with `reply_to`; its one buffer holds the bytes.
+- **Arrays by grid cell.** `region` names a field and joint cells of the grid of the manifold it lies on (the session's grid: the same mode and levels on
+  every copy). The sequencer reads each cell with ONE region read through the field's array source (a field on a manifold: the span of rows that holds the
+  cell, the first factor fastest; a time-resolved field [vertices x samples ...]: the box of the cell's vertices and samples, its time cells the time line's
+  grid) and gathers the cell's elements in the grid's order: its time positions in turn, the space positions of each. The reply's `shape` is [the elements
+  of every cell, the field's trailing axes ...] and `counts` gives each cell's share. A follower holds the bytes as an array of its own (C++: the reply's
+  buffer; Python: bytes; JavaScript: a typed array, `nxr.array`), ready to be a memory source.
+
+## 5. Joining, disconnect, rejoin
+
+- **A copy joins** by connecting a transport: it sends `hello` with the last number it applied; the sequencer answers `state` (the operations after that
+  number, the state now) and echoes to it from then on. The joining copy applies the operations in order (asking for missing elements by `read`), then
+  checks its state against the sequencer's: any difference (or an echo whose result it could not reproduce) is reported by `diverged()` (the copy stays
+  as it is; nothing is silently corrected).
+- **A disconnect** (the transport's `closed`): the sequencer stops echoing to it; the follower keeps its state and queues its proposals (each with its id
+  and elements).
+- **Rejoin**: a new transport, `hello` with its last number, the operations it missed; then its queued proposals are sent again with their elements. A
+  proposal the sequencer had applied before the link dropped is not applied twice (its id).
+- **A copy whose last number is past the sequencer's** (the sequencer was restarted) is refused: it starts as a new copy.
+- **Store.** Only the sequencer writes: an echoed `store` makes a follower ADOPT the object from the dataset (it reads the row the sequencer wrote under the
+  same id). A follower that cannot read the dataset (a browser with no folder) needs the row in the echo: see section 7.
+
+## 6. The transport interface
+
+| | C++ (`nxr/session/replica.h`) | Python (`nxr_neuro`) | JavaScript (`nxr`) |
+|---|---|---|---|
+| a transport | `class Transport { virtual void send(const Message&); void receive(Message); void closed(); }` | `Transport(send)`, `.receive(structured, buffers)`, `.closed()` | `nxr.transport(send)`, `.receive(structured, buffers)`, `.closed()` |
+| the host's send | override `send` / `CallbackTransport(fn)` | `send(structured: dict, buffers: list[bytes])` | `send(structured: object, buffers: Uint8Array[])` |
+| in-process | `Loopback` (`a`, `b`, `pump()`, `close()`) | `Loopback()` | `nxr.loopback()` |
+| a port | | | `nxr.message_port(port)`: `postMessage({structured, buffers}, transfer)`; `onmessage`; `close` |
+| a copy | `Replica(session, Role::sequencer \| follower)`, `connect(transport)` | `Replica(session, "sequencer" \| "follower")` | `new nxr.Replica(session, 'sequencer' \| 'follower')` |
+| reads | `read(...)`, `read_cells(field, space_level, time_level, cells, done)` | `read(...)`, `read_cells(..., done)` | `read(...)`, `read_cells(...)`: promises |
+| agreement | `diverged()`, `refusals()` | `.diverged`, `.refusals` | `.diverged`, `.refusals` |
+
+A sequencer connects to any number of transports; a follower to one (a new one replaces the old). A transport delivers in order while open; a message
+that arrives before the replica is attached waits. Messages are delivered whole (the structured part and its buffers together).
+
+## 7. Not yet (each a later step, named so nothing assumes it)
+
+- **Made manifolds and fields** put for storing (`put_made`) are not sent: their properties and arrays will travel as an `array` per array plus their
+  properties, under their id. A follower's echoed `store` of one is reported by `diverged()` until then.
+- **A follower without the dataset** (the standalone Studio's worker, a remote browser): `open_subject` and `store` need the rows from the sequencer
+  (objects made from their properties: the rows in the echo or in `state`, arrays by `read`).
+- **The notebook widget's transport** (nxr, after the move of nxr onto the core's objects): a `Transport` whose send is the comm's `send(data, buffers)`
+  and whose `receive` is called from the comm's message handler.
