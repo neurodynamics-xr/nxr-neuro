@@ -2,6 +2,8 @@
 // The per-command options and the verbs are generated from cli/command_table.cpp (commands.d.ts).
 import type { Verbs } from './commands.js';
 export type * from './commands.js';
+export type * from './core.js';
+import type { Core } from './core.js';
 
 /** An Error carrying the library's code: `invalid_argument`, `no_such_row`, `ambiguous`, `already_exists`, `not_found`, `writer_lock_held`, `not_writable`, `schema_version`, ... */
 export declare class NxrError extends Error { readonly code: string; constructor(message: string, code: string); }
@@ -38,11 +40,14 @@ export type Handle = {
   readonly dataset: string;
   readonly mode: 'read' | 'write';
   readonly closed: boolean;
+  /** the handle's number (the session's sequencer takes it) */
+  _number(): number;
   run(pipeline: string, options?: Omit<RunOptions, 'dataset'>): Promise<Result>;
   close(): void;
 } & { [V in keyof Verbs]: Verbs[V] };
 
-export type Nxr = Verbs & {
+/** the verbs, `run`, `open`, `compute` and the core's objects and session (core.d.ts: Session, Manifold, Field, Selection, ...) */
+export type Nxr = Verbs & Core & {
   /** `nxr-neuro run PIPELINE`: a pipeline on a subject (or a group) */
   run(pipeline: string, options: RunOptions): Promise<Result>;
   /** a handle on a dataset: the verbs with `dataset` bound; mode 'write' takes the writer lock now and holds it until `close()` */
@@ -58,3 +63,8 @@ export type Nxr = Verbs & {
 export declare function nxrNeuro(options?: Record<string, unknown>): Promise<Nxr>;
 /** A small synthetic dataset for tests and demos in the datastore folder; returns its folder. */
 export declare function syntheticDataset(nxr: Nxr, datastore: string, options?: { name?: string; subject?: string; recording?: string; channels?: number; sfreq?: number; seconds?: number }): string;
+
+/** where io writes: a folder of the disk (Node); a folder the user grants in a browser (not built yet: storage.mjs) */
+export interface Storage { kind: string; root: string; close(): Promise<void> }
+export declare function nodeStorage(folder: string): Storage;
+export declare function grantedStorage(directoryHandle: unknown): Promise<Storage>;

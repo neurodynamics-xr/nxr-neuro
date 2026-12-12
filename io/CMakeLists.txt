@@ -143,6 +143,8 @@ if(NXR_IO_WASM)
   target_compile_definitions(nxr_sqlite3 PRIVATE SQLITE_THREADSAFE=0 SQLITE_OMIT_LOAD_EXTENSION=1 SQLITE_ENABLE_MATH_FUNCTIONS=1 SQLITE_DEFAULT_FOREIGN_KEYS=0)
   target_compile_options(nxr_sqlite3 PRIVATE -w -fwasm-exceptions)
   target_link_libraries(nxr_io PUBLIC nxr_io_formats nlohmann_json nxr_sqlite3 PRIVATE blosc_static matio)
+  add_library(nxr_io_classes STATIC src/classes.cpp)   # the classes, for the session in the module (bindings/wasm-io/src/core.cpp)
+  target_link_libraries(nxr_io_classes PUBLIC nxr_io)
   return()
 endif()
 

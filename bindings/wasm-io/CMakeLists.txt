@@ -11,12 +11,13 @@ if(NOT TARGET nxr_pipelines)   # an io-only configure (the smoke test above): th
   message(STATUS "nxr-io WebAssembly: the module is skipped (the pipelines are not built); the smoke test only")
   return()
 endif()
-add_executable(nxr_io_wasm src/binding.cpp)
+# the core's objects and session (src/core.cpp, js/core.mjs): the session, the classes made or stored, a manifold's grid and filterbank
+add_executable(nxr_io_wasm src/binding.cpp src/core.cpp)
 target_compile_definitions(nxr_io_wasm PRIVATE NXR_NEURO_VERSION="${PROJECT_VERSION}")
 target_include_directories(nxr_io_wasm PRIVATE ${PROJECT_SOURCE_DIR}/bindings/common)
 set_target_properties(nxr_io_wasm PROPERTIES OUTPUT_NAME nxr_io SUFFIX ".mjs")
 if(TARGET nxr_pipelines)   # compute, instrument and the pipelines: `run`, `compile`, the reads that compute (read crossspectrum, query measurements)
-  target_link_libraries(nxr_io_wasm PRIVATE nxr_pipelines)
+  target_link_libraries(nxr_io_wasm PRIVATE nxr_pipelines nxr_session)
   # the GEOMETRY COMPUTE on a mesh in memory (the toolbox functions `<toolbox>.<function>` on the surface as data: operators, eigenmodes, frames, geodesics, ...) - the compute binding's Embind, in the same module
   target_sources(nxr_io_wasm PRIVATE ${PROJECT_SOURCE_DIR}/bindings/wasm/src/nxr_compute_wasm.cpp ${PROJECT_SOURCE_DIR}/bindings/wasm/src/selection.cpp ${PROJECT_SOURCE_DIR}/bindings/wasm/src/levels.cpp)
 endif()
@@ -28,5 +29,5 @@ target_link_options(nxr_io_wasm PRIVATE -lembind -sMODULARIZE=1 -sEXPORT_ES6=1 -
   "-sEXPORTED_FUNCTIONS=['_malloc','_free']")
 # the client next to the module, so the build folder is a loadable package (index.mjs imports ./nxr_io.mjs)
 add_custom_command(TARGET nxr_io_wasm POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/js/index.mjs ${CMAKE_CURRENT_SOURCE_DIR}/js/index.d.ts ${CMAKE_CURRENT_SOURCE_DIR}/js/commands.mjs ${CMAKE_CURRENT_SOURCE_DIR}/js/commands.d.ts ${CMAKE_CURRENT_SOURCE_DIR}/js/arrays.mjs $<TARGET_FILE_DIR:nxr_io_wasm>
+  COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/js/index.mjs ${CMAKE_CURRENT_SOURCE_DIR}/js/index.d.ts ${CMAKE_CURRENT_SOURCE_DIR}/js/commands.mjs ${CMAKE_CURRENT_SOURCE_DIR}/js/commands.d.ts ${CMAKE_CURRENT_SOURCE_DIR}/js/arrays.mjs ${CMAKE_CURRENT_SOURCE_DIR}/js/core.mjs ${CMAKE_CURRENT_SOURCE_DIR}/js/core.d.ts ${CMAKE_CURRENT_SOURCE_DIR}/js/storage.mjs ${CMAKE_CURRENT_SOURCE_DIR}/js/session_types.d.ts $<TARGET_FILE_DIR:nxr_io_wasm>
   COMMAND ${CMAKE_COMMAND} -E copy ${PROJECT_SOURCE_DIR}/bindings/wasm/js/wrap.mjs $<TARGET_FILE_DIR:nxr_io_wasm>/compute.mjs)
