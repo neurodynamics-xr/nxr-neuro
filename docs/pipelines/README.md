@@ -65,6 +65,7 @@ The definitions of the MATHEMATICS come first (transforms, makers of grids and s
 | [`sensor_flow_bins`](sensor_flow_bins.md) | the whole-recording flow of the field on the sensor surface per frequency bin (or per sharp group of bins) - power, phase currents, Hodge-Dirac flow, optionally band pairs; no wavelets |
 | [`source_flow`](source_flow.md) | the flow of the cortical current per atom of the joint frequency x cortical eigenvalue level - a minimum-norm kernel projected onto the cortex's eigenmodes (options A and B, per hemisphere or glued), power, phase currents, Hodge-Dirac flow, band pairs, time cells and their sign-flip test |
 | [`source_flow_bins`](source_flow_bins.md) | the whole-recording flow of the cortical current per frequency bin (or per sharp group of bins) - a minimum-norm kernel projected onto the cortex's eigenmodes, power, phase currents, Hodge-Dirac flow, optionally cortical band pairs; no wavelets |
+| [`source_pair_operators`](source_pair_operators.md) | the kernel composed onto the modes - a cell's sensor cross-spectrum, packed over the channel pairs, to the source flow's coefficients on a surface's Hodge-Dirac modes (edge phase current, standing part, source power) |
 | [`speedspectrum`](speedspectrum.md) | the speed spectrum of the Hodge-Dirac modes of a recording's sources (joint wavenumber x frequency bank) |
 | [`surrogate_lagfree_vortex`](surrogate_lagfree_vortex.md) | one draw of the lag-free surrogate of the vortex chain (the same graph on a lag-free surrogate of the recording), its tile crossings over the level's tiles as a statistic |
 | [`tile_network`](tile_network.md) | the fibre network on the tiles of a surface's dyadic grid - streamline counts, median lengths and distances per pair of tiles, and the network as a graph manifold with its metric |
@@ -101,6 +102,8 @@ The definitions of the MATHEMATICS come first (transforms, makers of grids and s
 | [`headmodel`](headmodel.md) | the gain of a spherical head model (MEG by Sarvas, three-shell EEG) on a source surface |
 | [`hodgepower`](hodgepower.md) | the band power of the Hodge-Dirac mode weights (normal-current and flow parts) of a recording's sources |
 | [`inverse`](inverse.md) | the free-orientation minimum-norm kernel of a head model and a noise covariance |
+| [`inverse_remainder`](inverse_remainder.md) | the minimum-norm kernel's remainder M on a recording's good channels: the kernel of those channels is S M |
+| [`inverse_source_factor`](inverse_source_factor.md) | the minimum-norm kernel's source factor S = R G^T (head model and depth prior): the kernel is S M |
 | [`lcmv`](lcmv.md) | the LCMV beamformer of a head model, a data covariance and a noise covariance (Brainstorm 2016 or MNE-Python make_lcmv conventions) |
 | [`noisecov`](noisecov.md) | the noise covariance of a recording's good imaging channels over a span |
 | [`pointspread`](pointspread.md) | the instrument's blur at sampled vertices, read by the spatial events' chain |

@@ -475,6 +475,8 @@ A failure is a message on stderr (a `"stage": "error"` object, with its `code`, 
 |---|---|---|
 | `nxr-neuro run noisecov` | The noise covariance of a recording's good channels. | `noisecov compute` |
 | `nxr-neuro run inverse` | The depth-weighted minimum-norm inverse kernel, from a noise covariance and a head model. | `inverse compute` |
+| `nxr-neuro run inverse_source_factor` | The minimum-norm kernel factored, K = S M: its source factor S = R G^T (the head model and the depth prior), once a subject and head model; `source_pair_operators --kernel <it>` composes it onto the modes. | (the definition) |
+| `nxr-neuro run inverse_remainder` | The remainder M of the factored kernel on a recording's good channels (`--good-channels`; the whitener, regularisation, SNR and projectors, the depth prior held): S M is the minimum-norm kernel of those channels. | (the definition) |
 | `nxr-neuro run lcmv` | The LCMV beamformer from a head model, a data covariance and a noise covariance: Brainstorm's 2016 pseudo neural activity index (fixed orientation, the default), or MNE-Python's `make_lcmv` (`--conventions mne`: free, normal or max-power orientation; none, unit-noise-gain, unit-noise-gain-invariant or nai weight normalisation). | (the definition) |
 | `nxr-neuro run region_pca` | Each region's signal as the first principal component of its sources over a span (Brainstorm's scout PCA with the sign flip): a region map of the channels and its offsets. | (the definition) |
 | `nxr-neuro run fingerprint_band` | One band of a person over a span (MEG fingerprinting, steps 17 and 19): the region spectrum (Brainstorm 2018's Welch) and the amplitude envelope correlation of the region signals. | (the definition) |

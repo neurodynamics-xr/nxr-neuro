@@ -16,6 +16,9 @@
 
 #include "check.h"
 #include "meeg_runs.h"
+#include "run_definition.h"
+#include "nxr/instrument/inverse.h"
+#include "nxr/pipelines/meeg_steps.h"
 #include "nxr/bst/entities.h"
 #include "nxr/bst/projectors.h"
 #include "nxr/io/task/commands.h"
@@ -210,6 +213,54 @@ int main() {
     const std::string why = thrown([&] { kernel(sub, ds, "cov_short", "K_short", false, Projectors::active); });
     std::printf("  missing: %s\n", why.c_str());
     CHECK(has(why, "does not hold 1 channel(s) of sensors") && has(why, ": C3"));
+  });
+
+  // THE FACTORED KERNEL (inverse_source_factor, inverse_remainder): with every channel good, S M is `inverse`'s kernel; on the good channels (C3 and C7 bad), with the depth
+  // prior off, S M is the minimum-norm kernel of the good channels with the run's projectors applied as Brainstorm does (minimum_norm_inputs, then the kernel), here made directly
+  with([&](DatasetWriter& ds, SubjectWriter& sub) {
+    const Json common{{"noise_cov", "cov_er"}};
+    auto matrix = [&](const std::string& name) { return read_matrix(sub, text(*sub.by_name("operator", name), "path")); };
+    for (const bool depth : {true, false}) {
+      Json set = common;
+      if (!depth) set["depth_weighting"] = false;
+      const std::string tag = depth ? "" : "_flat";
+      Json k = set; k["name"] = "K_def" + tag;
+      nxrtest::run_definition(ds, sub, "inverse", k);
+      Json f = set; f["name"] = "S" + tag;
+      nxrtest::run_definition(ds, sub, "inverse_source_factor", f);
+      Json r = set; r["name"] = "M_all" + tag;
+      nxrtest::run_definition(ds, sub, "inverse_remainder", r);
+      const MatrixXd K = matrix("K_def" + tag), S = matrix("S" + tag), Mall = matrix("M_all" + tag);
+      const double e = rel(S * Mall, K);
+      std::printf("  factored%-5s S M vs the kernel %.2e\n", tag.c_str(), e);
+      CHECK(e < 1e-5);                                                     // S and K stored as float32
+    }
+    Json r = common; r["name"] = "M_good"; r["depth_weighting"] = false; r["good_channels"] = Json::array({0, 1, 2, 4, 5, 6, 8, 9});
+    nxrtest::run_definition(ds, sub, "inverse_remainder", r);
+    const MatrixXd S = matrix("S_flat"), Mg = matrix("M_good");
+    CHECK_EQ(Mg.rows(), M);
+    CHECK_EQ(Mg.cols(), Eigen::Index(8));
+    // the direct kernel of the good channels: the empty room's covariance matched by name to the run's channels, the run's three projectors (status 1), Brainstorm's preparation
+    const std::vector<std::int32_t> good{0, 1, 2, 4, 5, 6, 8, 9};
+    const StoredStatistic er = read_statistic(sub, "cov_er");               // as recorded on the empty room's channels, matched to the run's by name
+    auto er_at = [&](int run) { return static_cast<std::size_t>(std::find(er_names.begin(), er_names.end(), run_names[static_cast<std::size_t>(run)]) - er_names.begin()); };
+    MatrixXd Cg(8, 8);
+    for (int i = 0; i < 8; ++i) for (int j = 0; j < 8; ++j) Cg(i, j) = er.values[er_at(good[static_cast<std::size_t>(i)]) * er_names.size() + er_at(good[static_cast<std::size_t>(j)])];
+    std::vector<nxr::bst::StoredProjector> sp;
+    for (int k = 0; k < 3; ++k) {
+      nxr::bst::StoredProjector p;
+      p.name = projs[static_cast<std::size_t>(k)]; p.kind = "ssp"; p.method = "SSP"; p.order = k + 1; p.status = 1; p.m = static_cast<std::size_t>(M);
+      p.vectors.push_back(std::vector<double>(u[static_cast<std::size_t>(k)].data(), u[static_cast<std::size_t>(k)].data() + M));
+      sp.push_back(p);
+    }
+    MatrixXd G32 = gain.cast<float>().cast<double>();
+    const auto in = nxr::pipelines::expression::minimum_norm_inputs(G32, Cg, good, std::vector<std::string>(8, "MEG MAG"), sp, {}, "brainstorm", true);
+    nxr::instrument::KernelOptions flat;
+    flat.depth.enabled = false;
+    const MatrixXd Kg = nxr::instrument::unconstrainedKernel(in.G, in.C, std::vector<std::string>(8, "MEG MAG"), flat).K;
+    const double eg = rel(S * Mg, Kg);
+    std::printf("  factored good channels: S M vs the direct kernel %.2e\n", eg);
+    CHECK(eg < 1e-5);
   });
 
   fs::remove_all(root);

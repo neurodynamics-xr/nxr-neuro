@@ -99,6 +99,22 @@ Eigen::VectorXd depthWeights(const Eigen::MatrixXd& G, const std::vector<std::st
 // The kernel from the gain G [M x 3N] and the noise covariance C [M x M], with one type string per channel ("MEG MAG", "MEG GRAD", "MEG", "EEG", "SEEG", "ECOG").
 Kernel unconstrainedKernel(const Eigen::MatrixXd& G, const Eigen::MatrixXd& C, const std::vector<std::string>& types, const KernelOptions& opt = {});
 
+// THE FACTORED KERNEL (the source flow's factored inverse): K = S M, with the source factor S = R G^T [3N x M] (R = diag(alpha^2 x 1_3), the depth weights: the source
+// prior; anatomy and the channels it was weighed on) and the remainder M = Lambda W^T V diag(g) V^T W [M x M] (the whitener, the regularisation, the SNR: the noise and the
+// channels). For the same G, C, types and options, diag(alpha^2 x 1_3) G^T kernelRemainder(...).M equals unconstrainedKernel(...).K. `depthWeights` [N] is given (the prior
+// fixed once a subject), so a remainder made on a subset of the channels (a recording's good channels) keeps the prior of the whole set.
+struct KernelRemainder {
+  Eigen::MatrixXd M;                       // [M x M], the channels' order
+  Eigen::MatrixXd W;                       // the whitener used
+  double lambda = 0;
+  int whitenerRank = 0;
+  std::vector<std::string> notes;
+};
+KernelRemainder kernelRemainder(const Eigen::MatrixXd& G, const Eigen::VectorXd& depthWeights, const Eigen::MatrixXd& C, const std::vector<std::string>& types,
+                                const KernelOptions& opt = {});
+// The source factor S = diag(alpha^2 x 1_3) G^T [3N x M] of the gain G [M x 3N] and the depth weights alpha [N].
+Eigen::MatrixXd sourceFactor(const Eigen::MatrixXd& G, const Eigen::VectorXd& depthWeights);
+
 // The spacing of the single-precision floats at x > 0 (2^(floor(log2 x) - 23)), the reference's rank unit; 0 for x = 0.
 double ulp32(double x);
 
