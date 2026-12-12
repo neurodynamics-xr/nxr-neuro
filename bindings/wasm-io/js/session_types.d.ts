@@ -108,7 +108,7 @@ export interface SessionOperation {
   /** the copy that proposed it (a UUIDv7 a copy) */
   origin: string;
   /** the operation */
-  name: "open_subject" | "close_subject" | "make_selection" | "combine_selections" | "select" | "store" | "set_address" | "address_coarser" | "address_finer" | "address_move" | "address_level" | "set_grid_mode" | "store_grid_tree" | "seek" | "set_rate" | "play" | "pause" | "set_loop" | "set_span" | "set_clip_span" | "undo" | "redo" | "set_navigation_preset" | "set_heading" | "set_camera" | "turn_left" | "turn_right" | "step_forward" | "step_backward" | "add_display_layer" | "remove_display_layer" | "update_display_layer" | "set_visible" | "move_display_layer" | "set_look" | "set_slot" | "set_active_display_layer";
+  name: "open_subject" | "close_subject" | "make_selection" | "combine_selections" | "select" | "store" | "set_address" | "address_coarser" | "address_finer" | "address_move" | "address_level" | "set_grid_mode" | "store_grid_tree" | "seek" | "set_rate" | "play" | "pause" | "set_loop" | "set_span" | "set_clip_span" | "set_cell_span" | "undo" | "redo" | "set_navigation_preset" | "set_heading" | "set_camera" | "turn_left" | "turn_right" | "step_forward" | "step_backward" | "add_display_layer" | "remove_display_layer" | "update_display_layer" | "set_visible" | "move_display_layer" | "set_look" | "set_slot" | "set_active_display_layer";
   /** its arguments by name: ids as text, numbers, names; never an array of values (arrays travel once, under their object's id) */
   arguments: { [key: string]: unknown };
   /** the made objects whose arrays it needs (make_selection) */
@@ -165,9 +165,8 @@ export interface SessionState {
     vertex: number;
     /** the time level */
     time_level: number;
-    /** the cell at that level */
-    time_cell: number;
-    /** the anchor: the sample the cell holds */
+    time_cell: null | number;
+    /** the anchor: the sample of the address's line that holds the time (outside the line when there is no time cell) */
     sample: number;
     /** a tangent direction at the anchor vertex: its angle (radians) in the vertex's tangent basis, e1 towards e2 */
     heading: number;
@@ -192,6 +191,7 @@ export interface SessionState {
     loop: boolean;
     span: null | number[];
     clip_span: null | number[];
+    cell_span: null | number[];
   };
   /** the states undo can restore */
   undo: number;

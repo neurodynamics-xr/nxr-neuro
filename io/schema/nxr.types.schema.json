@@ -1724,6 +1724,7 @@
             "set_loop",
             "set_span",
             "set_clip_span",
+            "set_cell_span",
             "undo",
             "redo",
             "set_navigation_preset",
@@ -1923,12 +1924,19 @@
                   "description": "the time level"
                 },
                 "time_cell": {
-                  "type": "integer",
-                  "description": "the cell at that level"
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "integer",
+                      "description": "the cell at that level; null when the clock's time is outside the address's line"
+                    }
+                  ]
                 },
                 "sample": {
                   "type": "integer",
-                  "description": "the anchor: the sample the cell holds"
+                  "description": "the anchor: the sample of the address's line that holds the time (outside the line when there is no time cell)"
                 },
                 "heading": {
                   "type": "number",
@@ -2043,6 +2051,20 @@
                   "description": "the selected clip's span [start, stop] (s)"
                 }
               ]
+            },
+            "cell_span": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "description": "the selected cell's span [start, stop] (s): a window picked on a time ruler; the address reads its centre when the playhead is outside it"
+                }
+              ]
             }
           },
           "required": [
@@ -2051,7 +2073,8 @@
             "rate",
             "loop",
             "span",
-            "clip_span"
+            "clip_span",
+            "cell_span"
           ],
           "additionalProperties": false
         },

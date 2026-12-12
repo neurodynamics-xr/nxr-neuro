@@ -39,6 +39,30 @@ std::optional<std::int64_t> whole_of(const Json& args, const char* key) {
   if (!args[key].is_number_integer()) throw Refused(std::string("`") + key + "` is a whole number");
   return args[key].get<std::int64_t>();
 }
+constexpr const char* kNoTimeCell = "no time cell: the clock's time is outside the address's line";
+/** the sample of a line that holds time t (absolute s): the line's origin honoured; outside [0, count) when t is outside the line */
+std::int64_t sample_at(const g::LineGrid& line, double t) { return static_cast<std::int64_t>(std::floor((t - line.origin()) / line.spacing() + 1e-9)); }
+/** the time the address reads: the playhead, unless a cell is selected that does not hold it (then the cell's centre) */
+double addressed_time(const Clock& c) {
+  if (c.cell_span && !(c.time >= c.cell_span->first && c.time < c.cell_span->second)) return (c.cell_span->first + c.cell_span->second) / 2;
+  return c.time;
+}
+/** the time cell holding a sample at a level; -1 (none) for a sample outside the line */
+std::int64_t time_cell_of(const g::FactorGrid& time, int level, std::int64_t sample) { return sample >= 0 && sample < time.elements() ? time.cellOf(level, sample) : -1; }
+/** a time line's [start, stop) (s) from its properties, no grid built (a product: its time factor's); none for anything else */
+std::optional<std::pair<double, double>> line_extent(const std::shared_ptr<cl::Manifold>& m) {
+  if (!m) return std::nullopt;
+  if (const auto made = m->made_by(); made && made->operation == "product") {
+    for (const auto& f : made->of) if (auto e = line_extent(f)) return e;
+    return std::nullopt;
+  }
+  if (m->kind().value_or("") != "line") return std::nullopt;
+  const Json dims = m->property("dimensions"), n = m->property("n_vertices"), spacing = m->property("spacing"), origin = m->property("origin");
+  const bool time = !dims.is_array() || dims.empty() || dims[0].value("name", std::string("time")) == "time";   // a frequency line is no time line
+  if (!time || !n.is_number_integer() || !spacing.is_number()) return std::nullopt;
+  const double o = origin.is_number() ? origin.get<double>() : 0.0;
+  return std::make_pair(o, o + static_cast<double>(n.get<std::int64_t>()) * spacing.get<double>());
+}
 std::optional<std::pair<double, double>> span_of(const Json& args) {
   if (!args.contains("span") || args["span"].is_null()) return std::nullopt;
   const Json& s = args["span"];
@@ -127,7 +151,7 @@ std::vector<Operation> Session::resolve(Operation op) {
   heading.gesture = op.gesture;
   heading.note = "resolved from " + op.name + " " + op.arguments.dump() + " (the screen preset reads the proposing copy's camera)";
   if (op.name == "set_navigation_preset") return {op, heading};
-  Operation move = propose("set_address", {{"manifold", to.manifold}, {"vertex", to.vertex}, {"space_level", to.space_level}, {"time_level", to.time_level}, {"time_cell", to.time_cell}});
+  Operation move = propose("set_address", {{"manifold", to.manifold}, {"vertex", to.vertex}, {"space_level", to.space_level}, {"time_level", to.time_level}, {"time_cell", op.name == "set_address" ? op.arguments.value("time_cell", Json()) : to.time_cell < 0 ? Json() : Json(to.time_cell)}});   // a set_address's own time: its cell given, else the clock's
   move.gesture = op.gesture;
   return {move, heading};
 }
@@ -272,9 +296,32 @@ Json Session::cell_record(const std::string& manifold_id) {
   }
   return Json{{"grid_tree", tree}, {"grid_mode", Json{{"kind", grid_mode_.kind}, {"ratio", grid_mode_.ratio}, {"grid_cell_vertices", grid_mode_.grid_cell_vertices}, {"grid_cell_samples", grid_mode_.grid_cell_samples}}}};
 }
+void Session::follow_clock(State& s) {
+  if (!s.address) return;
+  const auto line = std::dynamic_pointer_cast<const g::LineGrid>(joint(s.address->manifold, s)->timePtr());
+  if (!line) return;   // a manifold with no time line: no time cell to follow
+  const double t = addressed_time(s.clock);   // the time cell follows the playhead (or the selected cell), read from the address's line by its origin and spacing
+  s.address->sample = sample_at(*line, t);
+  s.address->time_cell = time_cell_of(*line, s.address->time_level, s.address->sample);
+  if (s.address->time_cell < 0)
+    note_ = "time " + std::to_string(t) + " s is outside the address's line [" + std::to_string(line->origin()) + ", " + std::to_string(line->origin() + line->duration()) + ") s: no time cell";
+}
+std::optional<std::pair<double, double>> Session::extent() const {
+  std::optional<std::pair<double, double>> out;
+  auto take = [&](const std::shared_ptr<cl::Instance>& o) {
+    std::shared_ptr<cl::Manifold> m = std::dynamic_pointer_cast<cl::Manifold>(o);
+    if (!m) if (const auto f = std::dynamic_pointer_cast<cl::Field>(o)) try { m = f->time_line(); } catch (const std::exception&) {}
+    if (const auto e = line_extent(m)) out = out ? std::make_pair(std::min(out->first, e->first), std::max(out->second, e->second)) : *e;
+  };
+  for (const auto& [id, o] : state_.objects) take(o);
+  for (const auto& [id, o] : made_objects_) take(o);
+  if (state_.address) try { take(manifold(state_.address->manifold, state_)); } catch (const std::exception&) {}
+  return out;
+}
 g::JointCell Session::cell() const {
   if (!state_.address) throw std::invalid_argument("no address yet");
   const Address& a = *state_.address;
+  if (a.time_cell < 0) throw std::invalid_argument(kNoTimeCell);
   return g::JointCell{a.space_level, a.space_cell, a.time_level, a.time_cell};
 }
 
@@ -506,9 +553,9 @@ bool Session::dispatch(const Operation& op, State& s) {
     if (cell < 0) throw Refused("vertex " + std::to_string(vertex) + " is in no tile at level " + std::to_string(sl));
     const auto line = std::dynamic_pointer_cast<const g::LineGrid>(j->timePtr());
     const auto tc = whole_of(a, "time_cell");
-    const std::int64_t sample = tc ? (*tc << tl) : prev ? prev->sample : line ? std::llround(s.clock.time / line->spacing()) : 0;
+    const std::int64_t sample = tc ? (*tc << tl) : prev && prev->manifold == mid ? prev->sample : line ? sample_at(*line, addressed_time(s.clock)) : 0;
     const auto holder = manifold(mid, s)->holder();   // none for a manifold made in this copy
-    Address next{mid, holder ? holder->id() : std::string(), sl, cell, prev ? prev->vertex : vertex, tl, time.cellOf(tl, std::clamp<std::int64_t>(sample, 0, time.elements() - 1)), sample};
+    Address next{mid, holder ? holder->id() : std::string(), sl, cell, prev ? prev->vertex : vertex, tl, time_cell_of(time, tl, sample), sample};
     const auto sf = surface_of(*j);
     if (prev && prev->manifold == mid) {   // the same manifold: the preset kept, the heading carried to the new anchor
       next.heading = prev->heading;
@@ -540,22 +587,24 @@ bool Session::dispatch(const Operation& op, State& s) {
     const bool sp = part == "space";
     int& level = sp ? ad.space_level : ad.time_level;
     std::int64_t& cell = sp ? ad.space_cell : ad.time_cell;
-    const std::int64_t anchor = sp ? ad.vertex : std::clamp<std::int64_t>(ad.sample, 0, f.elements() - 1);
+    const std::int64_t anchor = sp ? ad.vertex : ad.sample;
+    auto cell_at = [&](int l) { return sp ? f.cellOf(l, anchor) : time_cell_of(f, l, anchor); };
     if (n == "address_coarser" || n == "address_finer") {
       const auto to = n == "address_coarser" ? f.coarser(level, grid_mode_) : f.finer(level, grid_mode_);
       if (!to) throw Refused("the " + part + " part is at the " + (n == "address_coarser" ? "coarsest" : "finest") + " level");
       level = *to;
-      cell = f.cellOf(level, anchor);   // the cell that holds the anchor: the parent, or the child holding it
+      cell = cell_at(level);   // the cell that holds the anchor: the parent, or the child holding it (none: the time outside the line)
       return false;
     }
     if (n == "address_level") {
       const auto to = whole_of(a, "level");
       if (!to || !f.has(static_cast<int>(*to), grid_mode_)) throw Refused("no " + part + " level " + (to ? std::to_string(*to) : std::string("given")));
       level = static_cast<int>(*to);
-      cell = f.cellOf(level, anchor);
+      cell = cell_at(level);
       return false;
     }
     const auto to = whole_of(a, "cell");
+    if (cell < 0) throw Refused(kNoTimeCell);
     const auto nb = grid::neighbours(f.level(level), cell);
     if (!to || std::find(nb.begin(), nb.end(), *to) == nb.end())
       throw Refused(part + " cell " + (to ? std::to_string(*to) : std::string("(none)")) + " is not a neighbour of " + std::to_string(cell) + " at level " + std::to_string(level));
@@ -616,6 +665,7 @@ bool Session::dispatch(const Operation& op, State& s) {
     if (part == "time" || point) {   // a line: forward or backward along it, at the time level
       if (part != "time") throw Refused("'" + j->name() + "' has one point in space: its moves are along time");
       if (turn) throw Refused("a line has no turns: step forward or backward");
+      if (ad.time_cell < 0) throw Refused(kNoTimeCell);
       const std::int64_t to = ad.time_cell + sense;
       if (to < 0 || to >= j->time().cells(ad.time_level)) throw Refused("the time line ends here (cell " + std::to_string(ad.time_cell) + " of " + std::to_string(j->time().cells(ad.time_level)) + ")");
       ad.time_cell = to;
@@ -704,7 +754,7 @@ bool Session::dispatch(const Operation& op, State& s) {
       ad.space_level = nearest(j->space(), ad.space_level);
       ad.space_cell = j->space().cellOf(ad.space_level, ad.vertex);
       ad.time_level = nearest(j->time(), ad.time_level);
-      ad.time_cell = j->time().cellOf(ad.time_level, std::clamp<std::int64_t>(ad.sample, 0, j->time().elements() - 1));
+      ad.time_cell = time_cell_of(j->time(), ad.time_level, ad.sample);
       s.address = ad;
     }
     grid_mode_ = m;   // applied with the state (dispatch runs on a copy; a refusal above leaves the mode as it was)
@@ -724,15 +774,10 @@ bool Session::dispatch(const Operation& op, State& s) {
     if (n == "pause") s.clock.playing = false;
     if (n == "pause" && (!a.contains("time") || a["time"].is_null())) return false;
     if (!a.contains("time") || !a["time"].is_number()) throw Refused("`time` (s) is required");
-    double t = a["time"].get<double>();
-    std::shared_ptr<const g::LineGrid> line;
-    if (s.address) line = std::dynamic_pointer_cast<const g::LineGrid>(joint(s.address->manifold, s)->timePtr());
-    if (line) t = std::clamp(t, 0.0, line->duration());
+    const double t = a["time"].get<double>();   // absolute: never clamped to a line (decision "the session's clock is absolute time over every line in play")
+    if (!std::isfinite(t)) throw Refused("`time` (s) is a finite number");
     s.clock.time = t;
-    if (s.address && line) {   // the time cell follows the playhead
-      s.address->sample = std::llround(t / line->spacing());
-      s.address->time_cell = line->cellOf(s.address->time_level, s.address->sample);
-    }
+    follow_clock(s);
     return false;
   }
   if (n == "set_rate") {
@@ -748,6 +793,7 @@ bool Session::dispatch(const Operation& op, State& s) {
   }
   if (n == "set_span") { s.clock.span = span_of(a); return false; }
   if (n == "set_clip_span") { s.clock.clip_span = span_of(a); return false; }
+  if (n == "set_cell_span") { s.clock.cell_span = span_of(a); follow_clock(s); return false; }
 
   // ── undo, redo: whole states of the undoable rows ──
   if (n == "undo" || n == "redo") {
@@ -1043,7 +1089,7 @@ Json Session::state_json() const {
   if (s.address) {
     const Address& a = *s.address;
     address = Json{{"manifold", a.manifold}, {"subject", a.subject}, {"space_level", a.space_level}, {"space_cell", a.space_cell}, {"vertex", a.vertex},
-                   {"time_level", a.time_level}, {"time_cell", a.time_cell}, {"sample", a.sample},
+                   {"time_level", a.time_level}, {"time_cell", a.time_cell < 0 ? Json() : Json(a.time_cell)}, {"sample", a.sample},
                    {"heading", a.heading}, {"preset", a.preset}, {"preset_field", a.preset_field.empty() ? Json() : Json(a.preset_field)}, {"preset_threshold", a.preset_threshold}};
   }
   Json display_layers = Json::array();
@@ -1057,7 +1103,7 @@ Json Session::state_json() const {
               {"selections", s.selections},
               {"active_selection", s.active_selection ? Json(*s.active_selection) : Json()},
               {"address", address},
-              {"clock", Json{{"time", s.clock.time}, {"playing", s.clock.playing}, {"rate", s.clock.rate}, {"loop", s.clock.loop}, {"span", span(s.clock.span)}, {"clip_span", span(s.clock.clip_span)}}},
+              {"clock", Json{{"time", s.clock.time}, {"playing", s.clock.playing}, {"rate", s.clock.rate}, {"loop", s.clock.loop}, {"span", span(s.clock.span)}, {"clip_span", span(s.clock.clip_span)}, {"cell_span", span(s.clock.cell_span)}}},
               {"undo", static_cast<std::int64_t>(past_.size())},
               {"redo", static_cast<std::int64_t>(future_.size())},
               {"display_layers", display_layers},

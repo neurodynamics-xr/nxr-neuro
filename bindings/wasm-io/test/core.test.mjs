@@ -109,6 +109,9 @@ test("a session's operations: the native state and log", { skip }, async () => {
     stop();
     s.play();
     assert.equal(seen.length, s.log.length - 1);
+    assert.deepEqual(s.extent(), [0, 1]);                                     // the time lines in play: the address's
+    s.seek(9);                                                                // absolute time, never clamped: outside the line, no time cell
+    assert.ok(s.state.clock.time === 9 && s.state.address.time_cell === null);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

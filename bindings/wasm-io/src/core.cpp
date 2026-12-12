@@ -686,6 +686,7 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
         });
       })
       .function("cell", +[](const Session& s) { return guard([&] { return cell_js(s.s->cell()); }); })
+      .function("extent", +[](const Session& s) { return guard([&] { const auto e = s.s->extent(); return e ? Json::array({e->first, e->second}).dump() : std::string("null"); }); })
       .function("cell_record", +[](Session& s, const std::string& m) { return guard([&] { return s.s->cell_record(m).dump(); }); })
       .function("trace_geodesic", +[](Session& s, double length) { return guard([&] { return s.s->trace_geodesic(length).dump(); }); })
       .function("trace_field", +[](Session& s, int steps, int sense) { return guard([&] { return s.s->trace_field(steps, sense).dump(); }); })

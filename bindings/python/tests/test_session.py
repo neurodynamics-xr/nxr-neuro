@@ -44,6 +44,10 @@ def test_session_store_keeps_the_id(tmp_path):
     s.seek(0.5)
     assert s.state["address"]["sample"] == 500 and s.state["clock"]["time"] == 0.5
     assert tuple(s.cell()) == (1, s.state["address"]["space_cell"], 6, 500 >> 6)
+    assert s.extent() == (0.0, 1.0)                                          # the time lines in play: the address's
+    s.seek(9.0)                                                              # absolute time, never clamped: outside the line, no time cell
+    assert s.state["clock"]["time"] == 9.0 and s.state["address"]["time_cell"] is None and "outside the address's line" in s.log[-1]["note"]
+    s.seek(0.5)
     assert s.undo()["result"] == "applied" and len(s.state["selections"]) == 2 and s.redo()["result"] == "applied"
     log = s.log
     assert [op["sequence"] for op in log] == list(range(1, len(log) + 1)) and seen == [op["name"] for op in log]

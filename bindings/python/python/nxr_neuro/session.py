@@ -109,6 +109,10 @@ class Session:
     def cell(self):
         return self._s.cell()
 
+    def extent(self):
+        """the union (start, stop) (s) of the time lines in play, each with its own origin: the clock's span when none is set; None: no time line in play"""
+        return self._s.extent()
+
     def cell_record(self, manifold) -> dict:
         """what a result stored per grid unit of `manifold` records: {grid_tree: the stored tree's id (stored now if it is not yet), grid_mode}"""
         return json.loads(self._s.cell_record(_id(manifold)))
@@ -204,6 +208,10 @@ class Session:
 
     def set_clip_span(self, span=None) -> dict:
         return self.do("set_clip_span", span=None if span is None else [float(span[0]), float(span[1])])
+
+    def set_cell_span(self, span=None) -> dict:
+        """the selected cell (a window picked on a time ruler): the address reads its centre when the playhead is outside it; None: none"""
+        return self.do("set_cell_span", span=None if span is None else [float(span[0]), float(span[1])])
 
     def set_navigation_preset(self, preset: str, field=None, threshold: float | None = None) -> dict:
         """screen, anatomical, geodesic or field (`field`: a vector field on the surface, or its id); the heading is read from it at the anchor"""

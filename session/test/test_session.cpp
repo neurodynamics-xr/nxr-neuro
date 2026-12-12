@@ -174,6 +174,7 @@ int main() {
 
     // the address: a joint cell of helmet x clock, moved coarser, finer, to a neighbour, to a level; the clock
     const auto hc = s->manifold("helmet x clock");
+    CHECK(applied(ss.run("seek", {{"time", 2.0}})));   // the clock's line starts at 2 s (its origin): the time is absolute
     CHECK(applied(ss.run("set_address", {{"manifold", hc->id()}, {"vertex", 10}, {"space_level", 3}, {"time_level", 6}})));
     const auto j = ss.grid(hc->id());
     auto at = [&] { return *ss.state().address; };
@@ -207,11 +208,29 @@ int main() {
       CHECK(applied(ss.run("set_grid_mode", {})) && ss.grid_mode() == nxr::grid::GridMode{} && applied(ss.run("address_level", {{"part", "time"}, {"level", 9}})));
       CHECK(applied(ss.run("address_level", {{"part", "space"}, {"level", 3}})));
     }
-    CHECK(applied(ss.run("seek", {{"time", 0.75}})) && at().sample == 750 && at().time_cell == 1 && ss.state().clock.time == 0.75);
-    CHECK(applied(ss.run("seek", {{"time", 9.0}})) && ss.state().clock.time == 1.0);               // clamped to the line
+    CHECK(applied(ss.run("seek", {{"time", 2.75}})) && at().sample == 750 && at().time_cell == 1 && ss.state().clock.time == 2.75);
+    // the clock's time is absolute, never clamped to a line: outside the address's line the address has no time cell (stated in the note)
+    const auto outside = ss.run("seek", {{"time", 9.0}});
+    CHECK(applied(outside) && ss.state().clock.time == 9.0 && at().time_cell == -1 && at().sample == 7000 && outside.note.find("outside the address's line") != std::string::npos);
+    CHECK(ss.state_json()["address"]["time_cell"].is_null() && refusal(ss.run("address_move", {{"part", "time"}, {"cell", 0}}), "no time cell"));
+    CHECK(refused([&] { ss.cell(); }, "no time cell") && applied(ss.run("address_level", {{"part", "time"}, {"level", 8}})) && at().time_cell == -1);
+    CHECK(ss.extent() == std::make_pair(2.0, 3.0));                                                 // the lines in play: the address's
+    {   // a second line, made with its own origin: the extent is the union; the address's cell is read from its line by origin and spacing
+      const auto late = nxr::io::classes::Manifold::line(100, 0.01, "s", 5.0, "late");
+      ss.put_made(late);
+      CHECK(ss.extent() == std::make_pair(2.0, 6.0));
+      CHECK(applied(ss.run("set_address", {{"manifold", late->id()}, {"vertex", 0}, {"time_level", 2}})) && at().sample == 400 && at().time_cell == -1);   // 9 s: past its end
+      CHECK(applied(ss.run("seek", {{"time", 5.5}})) && at().sample == 50 && at().time_cell == 50 >> 2);
+      CHECK(applied(ss.run("seek", {{"time", 0.5}})) && at().time_cell == -1 && at().sample == -450);          // before its origin
+      // the selected cell: the address reads its centre while the playhead is outside it, the playhead inside it
+      CHECK(applied(ss.run("set_cell_span", {{"span", {5.2, 5.6}}})) && at().sample == 40 && ss.state().clock.cell_span == std::make_pair(5.2, 5.6));
+      CHECK(applied(ss.run("seek", {{"time", 5.3}})) && at().sample == 30 && applied(ss.run("set_cell_span", {{"span", nullptr}})) && at().sample == 30);
+      CHECK(applied(ss.run("seek", {{"time", 2.5}})) && at().time_cell == -1);
+      CHECK(applied(ss.run("set_address", {{"manifold", hc->id()}, {"vertex", 10}, {"space_level", 3}, {"time_level", 9}})) && at().sample == 500 && at().time_cell == j->time().cellOf(9, 500));
+    }
     CHECK(applied(ss.run("set_rate", {{"rate", 2.0}})) && refusal(ss.run("set_rate", {{"rate", 0}}), "above 0"));
     CHECK(applied(ss.run("set_span", {{"span", {0.25, 0.5}}})) && ss.state().clock.span == std::make_pair(0.25, 0.5));
-    CHECK(applied(ss.run("play")) && ss.state().clock.playing && applied(ss.run("pause", {{"time", 0.5}})) && !ss.state().clock.playing && ss.state().clock.time == 0.5);
+    CHECK(applied(ss.run("play")) && ss.state().clock.playing && applied(ss.run("pause", {{"time", 2.5}})) && !ss.state().clock.playing && ss.state().clock.time == 2.5);
     CHECK(applied(ss.run("set_loop", {{"on", true}})) && ss.state().clock.loop);
     CHECK(ss.undo_depth() == 5);                                                            // the address and the clock are not undoable
     CHECK(refusal(ss.run("close_subject", {{"subject", "S1"}}), "the address is on it"));
