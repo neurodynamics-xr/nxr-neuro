@@ -146,13 +146,13 @@ class Session:
     def close_subject(self, subject: str) -> dict:
         return self.do("close_subject", subject=subject)
 
-    def make_selection(self, manifold, cells, name: str | None = None) -> dict:
-        op = self.propose("make_selection", manifold=_id(manifold), **({} if name is None else {"name": name}))
+    def make_selection(self, manifold, cells, name: str | None = None, gesture: str = "") -> dict:
+        op = self.propose("make_selection", gesture=gesture, manifold=_id(manifold), **({} if name is None else {"name": name}))
         self.put_array(op["arguments"]["id"], cells)
         return self.apply(op)
 
-    def combine(self, how: str, first: str, second: str, name: str | None = None) -> dict:
-        return self.do("combine_selections", how=how, first=first, second=second, **({} if name is None else {"name": name}))
+    def combine(self, how: str, first: str, second: str, name: str | None = None, gesture: str = "") -> dict:
+        return self.do("combine_selections", gesture=gesture, how=how, first=first, second=second, **({} if name is None else {"name": name}))
 
     def select(self, id: str | None = None) -> dict:
         return self.do("select", id=id)

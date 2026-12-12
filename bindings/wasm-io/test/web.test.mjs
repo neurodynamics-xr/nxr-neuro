@@ -39,6 +39,9 @@ test('the browser module alone: made objects, a standalone sequencer, a store re
   s.make_selection(line, [5], 'one more');
   assert.equal(s.state.undo, 1); assert.equal(s.state.steps, steps + 1);
   s.history_limit = 200;
+  // a selection made and combined under one gesture: one undo step
+  const d0 = s.state.undo, g1 = s.make_selection(line, [7], 'g', 'one-gesture'), g2 = s.combine('union', g1.arguments.id, front.arguments.id, 'g+', 'one-gesture');
+  assert.equal(g2.result, 'applied'); assert.equal(s.state.undo, d0 + 1);
   assert.match(s.store(front.arguments.id, 'front').result, /^refused/);
   assert.throws(() => nxr.open_dataset('/nowhere'));      // no disk
 });

@@ -329,12 +329,12 @@ export function coreApi(M, NxrError) {
     // the operations
     open_subject(dataset, subject) { return this.run('open_subject', { dataset: String(dataset), subject }); }
     close_subject(subject) { return this.run('close_subject', { subject }); }
-    make_selection(manifold, cells, name = null) {
-      const op = this.propose('make_selection', given({ manifold: idOf(manifold), name }));
+    make_selection(manifold, cells, name = null, gesture = '') {
+      const op = this.propose('make_selection', given({ manifold: idOf(manifold), name }), gesture);
       this.put_array(op.arguments.id, cells);
       return this.apply(op);
     }
-    combine(how, first, second, name = null) { return this.run('combine_selections', given({ how, first, second, name })); }
+    combine(how, first, second, name = null, gesture = '') { return this.run('combine_selections', given({ how, first, second, name }), gesture); }
     select(id = null) { return this.run('select', { id }); }
     /** store a made object under its id: a selection made in the session (its id), or a MADE object (its made inputs stored with it first) */
     store(made, name = null, subject = null) {
