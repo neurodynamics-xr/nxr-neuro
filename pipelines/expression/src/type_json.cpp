@@ -776,6 +776,7 @@ Json type_schema() {
                                      {"neighbours", with_default(flag("the addressed cell's neighbours shown"), true)}, {"fill", bounded("the addressed cell's fill opacity (0 to 1)", 0, 1.0, 0.3)}});
   defs["address_look"] = open_look("how the address is drawn: the addressed cell and its anchor vertex",
                                    Json{{"ink", colour("its ink", "#ff3b30")}, {"size", bounded("the anchor's size (px)", 0, std::nullopt, 8)}});
+  defs["group_look"] = open_look("how a group is drawn: as its members are", Json::object());
   defs["heading_look"] = open_look("how the heading is drawn: the dial at the anchor, and what is traced from it",
                                    Json{{"ink", colour("its ink", "#ff3b30")}, {"length", bounded("the dial's length (mm)", 0, std::nullopt, 10)},
                                         {"trace", choice("what is traced from the anchor", {{"none", "nothing"}, {"geodesic", "the geodesic along the heading"}, {"field", "the field preset's field line"}}, "none")}});
@@ -785,7 +786,8 @@ Json type_schema() {
            {"shows", object("what it draws",
                             Json{{"kind", choice("what kind of thing", {{"field", "a field's forms: colour (scalar slot), arrows or streaks (vector slot)"}, {"selection", "a selection's members"},
                                                                         {"labelling", "a labelling, one colour a label"}, {"grid", "a manifold's grid cells at a level, the addressed one and its neighbours"},
-                                                                        {"address", "the session's address"}, {"heading", "the session's heading"}, {"surface", "a manifold itself (the Background)"}}, "field")},
+                                                                        {"address", "the session's address"}, {"heading", "the session's heading"}, {"surface", "a manifold itself (the Background)"},
+                                                                        {"group", "a group of display layers (its members name it as their `group`), drawn as they are"}}, "field")},
                                  {"object", nullable(text("the field, selection or labelling drawn, by id"))},
                                  {"manifold", nullable(text("grid, surface: the manifold, by id"))},
                                  {"level", nullable(Json{{"type", "integer"}, {"minimum", 0}, {"description", "grid: the space level drawn"}})}},
@@ -796,7 +798,10 @@ Json type_schema() {
            {"mask", nullable(text("a selection truncating it, by id"))},
            {"slots", object("which form of a field is drawn in each slot (null: none)", Json{{"scalar", nullable(ref("field_form"))}, {"vector", nullable(ref("field_form"))}}, Json::array({"scalar", "vector"}))},
            {"looks", Json{{"type", "object"}, {"description", "field: one look a form, by form id ($defs.look); every other kind: its one look under \"\" ($defs.<kind>_look)"}}},
-           {"params", Json{{"type", "object"}, {"description", "what made it, as parameters (a tool's centre, radius): free-form"}}}},
+           {"params", Json{{"type", "object"}, {"description", "what made it, as parameters (a tool's centre, radius): free-form"}}},
+           {"made_by", nullable(text("what made what it shows: the tool or operation (an atom, a paint stroke, an effect, a mask mode's output); absent or null: a stored object shown as it is"))},
+           {"derived_from", Json{{"type", "array"}, {"items", Json{{"type", "string"}}}, {"description", "the display layers it was derived from, by id (an effect's source, a mask mode's field and selection); absent: none"}}},
+           {"group", nullable(text("the group display layer it belongs to, by id; absent or null: the stack's top level"))}},
       Json::array({"id", "shows", "name", "visible", "opacity", "mask", "slots", "looks", "params"}));
   defs["camera"] = object("LOCAL to each copy, never part of the shared state: the copy's view, which its screen preset reads (unit vectors, world coordinates; "
                           "set by set_camera, read by Session::camera)",

@@ -913,8 +913,12 @@ const Form* form_named(const std::vector<Form>& forms, const std::string& id) {
 }  // namespace
 
 Json DisplayLayer::to_json() const {
-  return Json{{"id", id}, {"shows", shows}, {"name", name}, {"visible", visible}, {"opacity", opacity}, {"mask", mask ? Json(*mask) : Json()},
+  Json j{{"id", id}, {"shows", shows}, {"name", name}, {"visible", visible}, {"opacity", opacity}, {"mask", mask ? Json(*mask) : Json()},
               {"slots", slots}, {"looks", looks}, {"params", params}};
+  if (made_by) j["made_by"] = *made_by;   // the provenance keys only when set (a layer showing a stored object as it is has none)
+  if (!derived_from.empty()) j["derived_from"] = derived_from;
+  if (group) j["group"] = *group;
+  return j;
 }
 
 std::optional<bool> Session::display(const Operation& op, State& s) {
@@ -952,6 +956,33 @@ std::optional<bool> Session::display(const Operation& op, State& s) {
       manifold(w["manifold"].get<std::string>(), s);
     }
     return w;
+  };
+  // made_by (text or null), derived_from (display layers' ids), group (a group display layer's id or null), each only when given
+  auto provenance = [&](DisplayLayer& l, const Json& a) {
+    if (a.contains("made_by")) {
+      if (!a["made_by"].is_null() && !a["made_by"].is_string()) throw Refused("`made_by` is text or null");
+      l.made_by = a["made_by"].is_null() ? std::nullopt : std::optional<std::string>(a["made_by"].get<std::string>());
+    }
+    if (a.contains("derived_from")) {
+      if (!a["derived_from"].is_array()) throw Refused("`derived_from` is a list of display layers' ids");
+      std::vector<std::string> ids;
+      for (const auto& x : a["derived_from"]) {
+        if (!x.is_string()) throw Refused("`derived_from` is a list of display layers' ids");
+        if (std::none_of(s.display_layers.begin(), s.display_layers.end(), [&](const DisplayLayer& d) { return d.id == x.get<std::string>(); }))
+          throw Refused("`derived_from` names " + x.get<std::string>() + ", no display layer");
+        ids.push_back(x);
+      }
+      l.derived_from = std::move(ids);
+    }
+    if (a.contains("group")) {
+      if (a["group"].is_null()) { l.group.reset(); return; }
+      if (!a["group"].is_string()) throw Refused("`group` is a group display layer's id or null");
+      const std::string g = a["group"];
+      const auto it = std::find_if(s.display_layers.begin(), s.display_layers.end(), [&](const DisplayLayer& d) { return d.id == g; });
+      if (it == s.display_layers.end() || it->shows["kind"] != "group") throw Refused("`group` names " + g + ", no group display layer");
+      if (g == l.id) throw Refused("a group is not its own member");
+      l.group = g;
+    }
   };
   auto set_look = [&](DisplayLayer& l, const std::string& form, const Json& keys) {
     const std::string kind = l.shows["kind"], def = look_def(kind);
@@ -1007,6 +1038,7 @@ std::optional<bool> Session::display(const Operation& op, State& s) {
       for (auto it = a["looks"].begin(); it != a["looks"].end(); ++it) set_look(l, it.key(), it.value());
     }
     if (a.contains("params") && !a["params"].is_null()) { if (!a["params"].is_object()) throw Refused("`params` is an object"); l.params = a["params"]; }
+    provenance(l, a);
     const auto index = whole_of(a, "index").value_or(static_cast<std::int64_t>(s.display_layers.size()));
     if (index < 0 || index > static_cast<std::int64_t>(s.display_layers.size())) throw Refused("index " + std::to_string(index) + " is outside 0.." + std::to_string(s.display_layers.size()));
     s.display_layers.insert(s.display_layers.begin() + index, l);
@@ -1017,6 +1049,10 @@ std::optional<bool> Session::display(const Operation& op, State& s) {
     const auto it = at(text_of(a, "id"));
     const std::string id = it->id;
     s.display_layers.erase(it);
+    for (auto& d : s.display_layers) {   // what named it: a removed group's members go to the top level; a removed source leaves the derived list
+      if (d.group == id) d.group.reset();
+      d.derived_from.erase(std::remove(d.derived_from.begin(), d.derived_from.end(), id), d.derived_from.end());
+    }
     if (s.active_display_layer == id) s.active_display_layer = s.display_layers.empty() ? std::nullopt : std::optional<std::string>(s.display_layers.front().id);
     return true;
   }
@@ -1029,6 +1065,7 @@ std::optional<bool> Session::display(const Operation& op, State& s) {
       if (k.key() == "name") { if (!k.value().is_string()) throw Refused("`name` is text"); it->name = k.value(); }
       else if (k.key() == "opacity") it->opacity = opacity_of(k.value());
       else if (k.key() == "mask") it->mask = mask_of(k.value());
+      else if (k.key() == "made_by" || k.key() == "derived_from" || k.key() == "group") provenance(*it, Json{{k.key(), k.value()}});
       else if (k.key() == "shows") {
         const Json w = shows_of(k.value());
         if (w["kind"] != it->shows["kind"]) throw Refused("a display layer's kind does not change (" + it->shows["kind"].get<std::string>() + "): add another display layer");
@@ -1039,7 +1076,7 @@ std::optional<bool> Session::display(const Operation& op, State& s) {
           const auto forms = forms_of(value_type(*it));
           for (auto l = it->looks.begin(); l != it->looks.end();) l = form_named(forms, l.key()) ? std::next(l) : it->looks.erase(l);
         }
-      } else throw Refused("`" + k.key() + "` is not changed by update_display_layer (name, opacity, mask, shows; set_visible, set_look, set_slot, move_display_layer)");
+      } else throw Refused("`" + k.key() + "` is not changed by update_display_layer (name, opacity, mask, shows, made_by, derived_from, group; set_visible, set_look, set_slot, move_display_layer)");
     }
     if (!any) throw Refused("nothing to change");
     return true;

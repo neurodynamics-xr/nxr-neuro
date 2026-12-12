@@ -119,6 +119,9 @@ struct DisplayLayer {
   Json slots = Json{{"scalar", nullptr}, {"vector", nullptr}};
   Json looks = Json::object();        // form id (field) or "" (every other kind) -> its look, merged over the defaults
   Json params = Json::object();
+  std::optional<std::string> made_by;      // what made what it shows (a tool or operation); none: a stored object as it is
+  std::vector<std::string> derived_from;   // the display layers it was derived from, by id
+  std::optional<std::string> group;        // the group display layer it belongs to
   Json to_json() const;
 };
 
