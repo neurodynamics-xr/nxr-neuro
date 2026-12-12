@@ -503,6 +503,10 @@ add_executable(test_sensor_bispectrum test/test_sensor_bispectrum.cpp)   # the b
   target_link_libraries(test_sensor_bispectrum PRIVATE nxr_pipelines)
   target_include_directories(test_sensor_bispectrum PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/compute/test)
   add_test(NAME test_sensor_bispectrum COMMAND test_sensor_bispectrum)
+add_executable(test_source_pair_operators test/test_source_pair_operators.cpp)   # the kernel composed onto the modes through the runner; synthetic
+  target_link_libraries(test_source_pair_operators PRIVATE nxr_pipelines)
+  target_include_directories(test_source_pair_operators PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/compute/test)
+  add_test(NAME test_source_pair_operators COMMAND test_source_pair_operators)
 add_executable(test_source_flow_nodes test/test_source_flow_nodes.cpp)   # the source-flow nodes: the MNE kernel projected onto the cortex's eigenmodes, options A and B, per hemisphere and glued; synthetic
   target_link_libraries(test_source_flow_nodes PRIVATE nxr_pipelines)
   target_include_directories(test_source_flow_nodes PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/compute/test)

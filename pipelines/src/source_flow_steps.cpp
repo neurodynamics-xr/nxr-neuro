@@ -31,6 +31,8 @@
 #include "nxr/spectral/surface/intrinsic_forms.h"
 #include "nxr/spectral/joint/flow_readout.h"
 #include "nxr/spectral/joint/source_flow.h"
+#include "nxr/spectral/surface/mode_spectrum.h"
+#include "nxr/geometry/surface_arrays.h"
 #include "nxr/spectral/joint/spectral_flow.h"
 #include "source_flow_readers.h"
 
@@ -561,11 +563,115 @@ ng::NodeSpec cortical_time_cells() {
   return n;
 }
 
+// ── spectral.source_pair_operators ──────────────────────────────────────────────────────────────────────────────────
+// THE KERNEL COMPOSED ONTO THE MODES (compute nxr::spectral::sourcePairOperators): a free kernel's rows selected onto a Hodge-Dirac package's surface (the glued cortex: the kept
+// vertices' rows, the bridge zero, the medial wall dropped) and the package's modes -> the three operators from a cell's sensor cross-spectrum, packed over the pairs of ALL the
+// kernel's channels, to the source flow's coefficients: the edge phase current's (current), the standing part's (standing) and the source power's on the vertex modes (power).
+const char* const kPairs = "spectral.source_pair_operators";
+struct PairsPrepared { ng::Array kernel, package; std::int64_t batch_bytes = 0; };
+
+ng::NodeSpec source_pair_operators() {
+  ng::NodeSpec n;
+  n.name = kPairs;
+  n.kind = ng::Kind::array;
+  n.reads_package_forms = true;
+  n.inputs = {{"kernel", "a free-orientation inverse kernel (channels -> vertices, x y z) on the package's input surface", false},
+              {"package", "the surface's Hodge-Dirac package (the glued cortex's eigenvectors); the runner binds its 2-form parts and its complex's options with it", false}};
+  n.outputs = {{"current", "Q [K x n(n-1)/2]: the lagged cross-spectrum's channel pairs i<j -> the edge phase current's coefficients on the modes", false},
+               {"standing", "R [K x n(n+1)/2]: the real part's channel pairs i<=j -> the standing part's coefficients on the modes", false},
+               {"power", "[K0 x n(n+1)/2]: the real part's channel pairs i<=j -> the source power's coefficients on the vertex modes (the constant and the exact modes, unit mass)", false}};
+  n.parameters = {{"batch_bytes", Json(), "the memory a batch of edges (or vertices) may hold: its pair products and mode weights in double (no default: the definition states it)", "bytes", {}, false}};
+  n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::follows_input, "composed in double, once a kernel and surface; stored in the kernel's precision");
+  n.matches = "nxr.flow.source mode_operator / standing_operator (moved here); compute nxr::spectral::sourcePairOperators, selectVertexRows, modeAnalysis";
+  n.description = "the kernel composed onto the modes: a cell's sensor cross-spectrum, packed over the channel pairs, to the source flow's mode coefficients (current, standing, power)";
+  n.plan = [](const ng::Types& in, const Json& p) {
+    for (const char* k : {"kernel", "package"}) if (!in.count(k)) ng::refuse(std::string(kPairs) + ": " + k + " is not given");
+    if (!p.contains("batch_bytes") || !p["batch_bytes"].is_number_integer() || p["batch_bytes"].get<std::int64_t>() < 1) ng::refuse(std::string(kPairs) + ": batch_bytes has no default: state it (bytes)");
+    ng::Planned out;
+    for (const char* o : {"current", "standing", "power"}) out.out[o] = operator_port();
+    return out;
+  };
+  n.prepare = [](const ng::Types&, const ng::Arrays& c, const Json& p, ng::Shared&) {
+    PairsPrepared pr{constant_input(c, "kernel", kPairs), constant_input(c, "package", kPairs), p["batch_bytes"].get<std::int64_t>()};
+    if (!pr.package.meta.value("hodge", false)) ng::refuse(std::string(kPairs) + ": package is not a Hodge-Dirac package (an operator of kind eigenvectors, <stem>_eigenvectors)");
+    if (!pr.package.meta.contains("forms2") || !pr.package.meta.contains("complex")) ng::refuse(std::string(kPairs) + ": the package's 2-form parts were not bound");
+    return std::any(std::move(pr));
+  };
+  n.run = [](const std::any& prepared, const ng::Arrays&) {
+    const PairsPrepared& pr = std::any_cast<const PairsPrepared&>(prepared);
+    const ng::Array& H = pr.package;
+    const std::int64_t K = H.rows, V = H.cols;
+    // the complex the modes were solved on, rebuilt from the package's surface as the forms' nodes bind it (bind_package)
+    const std::vector<double> pos = H.meta.at("positions").get<std::vector<double>>();
+    const std::vector<std::int32_t> faces = H.meta.at("faces").get<std::vector<std::int32_t>>();
+    if (static_cast<std::int64_t>(pos.size()) != 3 * V) ng::refuse(std::string(kPairs) + ": the package's surface is not its eigenvectors' vertices");
+    const Json& o = H.meta.at("complex");
+    nxr::geometry::IntrinsicOptions io;
+    io.mollify = o.value("mollify", io.mollify);
+    io.flipEps = o.value("flip_eps", io.flipEps);
+    const nxr::spectral::IntrinsicComplex cx = nxr::spectral::intrinsicComplex(
+        nxr::geometry::surfaceArrays(pos.data(), static_cast<int>(V), faces.data(), static_cast<int>(faces.size() / 3), io), o.value("star1_floor", 0.0));
+    const std::vector<std::int64_t> shape = H.meta.at("forms2_shape").get<std::vector<std::int64_t>>();
+    const auto& bin = H.meta.at("forms2").get_binary();
+    if (shape.size() != 2 || shape[0] != cx.nF || shape[1] != K || bin.size() != static_cast<std::size_t>(shape[0] * shape[1]) * sizeof(float))
+      ng::refuse(std::string(kPairs) + ": the package's 2-form parts are not [faces x modes] of the complex rebuilt from its surface");
+    Eigen::MatrixXf X2(cx.nF, K);                                                               // stored row-major [F x K], float32
+    {
+      Eigen::Map<const Eigen::Matrix<float, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>> stored(reinterpret_cast<const float*>(bin.data()), cx.nF, K);
+      X2 = stored;
+    }
+    if (H.data.size() != static_cast<std::size_t>(K * V)) ng::refuse(std::string(kPairs) + ": the package's 0-form parts were not bound in double");
+    const Eigen::Map<const Eigen::MatrixXd> P(H.data.data(), V, K);                              // bound [K x V] row-major = [V x K]
+    const std::vector<double> muv = H.meta.at("mu").get<std::vector<double>>();
+    const Eigen::VectorXd mu = Eigen::Map<const Eigen::VectorXd>(muv.data(), K);
+    const std::vector<int> kind = H.meta.at("kind").get<std::vector<int>>();
+    const std::vector<double> mass = H.meta.at("mass").get<std::vector<double>>();
+    const nxr::spectral::ModeAnalysis vertexModes = nxr::spectral::modeAnalysis(Eigen::MatrixXd(P), Eigen::Map<const Eigen::VectorXd>(mass.data(), static_cast<Eigen::Index>(mass.size())),
+                                                                                kind, nxr::spectral::ModeKinds::exact_and_constant, nxr::spectral::ModeNormalisation::unit_mass);
+    const KernelSelection selection = kernel_rows_for_package(pr.kernel, H, kPairs);
+    const Eigen::MatrixXd rows = nxr::spectral::selectVertexRows(matrix_of(pr.kernel), selection.source_vertex, 3);   // [3 V x channels]
+    nxr::spectral::SourcePairOperators made = nxr::spectral::sourcePairOperators(cx, P, X2, mu, kind, rows, vertexModes.rows, pr.batch_bytes);
+    const bool single = true;                                                                   // the runner hands a stored kernel read in float32 (operator_constant): stored in float32
+    const std::vector<std::int32_t> channels = pr.kernel.meta.value("channels", std::vector<std::int32_t>());
+    const Json kernelRecord{{"name", pr.kernel.meta.value("name", std::string())}, {"id", pr.kernel.meta.value("id", std::string())}, {"channels", channels.size()}, {"rows", selection.description}};
+    const Json solveRecord{{"name", H.meta.value("name", std::string())}, {"id", H.meta.value("id", std::string())}, {"modes", K}, {"vertices", V}, {"edges", cx.nE}, {"complex", o}};
+    auto stored = [&](Eigen::MatrixXd& m, const char* what, const char* pairs, const Json& extra) {
+      ng::Array a;
+      a.rows = m.rows(); a.cols = m.cols();
+      const Eigen::Map<const Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic>> values(m.data(), m.rows(), m.cols());
+      if (single) {
+        a.single.resize(static_cast<std::size_t>(a.rows * a.cols));
+        Eigen::Map<Eigen::Matrix<float, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>>(a.single.data(), a.rows, a.cols) = values.cast<float>();
+      } else {
+        a.data.resize(static_cast<std::size_t>(a.rows * a.cols));
+        Eigen::Map<RowMajor>(a.data.data(), a.rows, a.cols) = values;
+      }
+      m.resize(0, 0);                                                                           // the double copy freed before the next is converted
+      a.meta["channels"] = channels;
+      Json params{{"columns", std::string("the channel pairs ") + pairs + " of the kernel's columns, row-major upper triangle (numpy triu_indices" + (std::string(pairs) == "i<j" ? ", k=1" : "") + ")"},
+                  {"kernel", kernelRecord}, {"solve", solveRecord}, {"batch_bytes", pr.batch_bytes}, {"composed_in", "float64"}};
+      for (const auto& [k, v] : extra.items()) params[k] = v;
+      a.meta["describe"] = Json{{"description", std::string(what)}, {"precision", single ? "float32" : "float64"}, {"from_value_type", "scalar"}, {"to_value_type", "scalar"},
+                                {"params", params}};
+      return a;
+    };
+    ng::Arrays out;
+    out["current"] = stored(made.current, "Q: Im C over the channel pairs i<j -> the edge phase current's coefficients on the Hodge-Dirac modes, c = Q Im C_{i<j}", "i<j",
+                            Json{{"rows", "the package's modes"}, {"sign", "a pair read as (j, i) is negated"}});
+    out["standing"] = stored(made.standing, "R: Re C over the channel pairs i<=j -> the standing part's coefficients on the Hodge-Dirac modes, g = R Re C_{i<=j}", "i<=j",
+                             Json{{"rows", "the package's modes"}, {"off_diagonal", "counted twice"}});
+    out["power"] = stored(made.power, "the source power: Re C over the channel pairs i<=j -> the power's coefficients on the vertex modes (the constant, then the exact modes, at unit vertex-mass norm)",
+                          "i<=j", Json{{"rows", "the constant (-1), then the package's exact modes, at unit vertex-mass norm"}, {"modes", vertexModes.modes}, {"off_diagonal", "counted twice"}});
+    return out;
+  };
+  return n;
+}
+
 }  // namespace
 
 void register_source_flow_nodes() {
   ng::Registry& r = ng::registry();
-  for (ng::NodeSpec n : {source_mode_operator(), cortical_flow(), cortical_time_cells()})
+  for (ng::NodeSpec n : {source_mode_operator(), source_pair_operators(), cortical_flow(), cortical_time_cells()})
     if (!r.find(n.name)) r.add(std::move(n));
 }
 

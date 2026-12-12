@@ -84,6 +84,61 @@ int main() {
     EXPECT(relative(bands[2].middleRows(0, nV), lastOwn + outside) < 1e-10, "the last band = its own gain + the content outside the modes");
   }
 
+  // ── sourcePairOperators ──
+  {
+    const int n = 5;
+    const Eigen::MatrixXd kernel = randn(3 * nV, n);
+    const Eigen::MatrixXcd w = crandn(n, 9);
+    const Eigen::MatrixXcd C = w * w.adjoint();                                    // a cell's cross-spectrum, Hermitian
+    const Eigen::Index K = md.mu.size();
+    const ns::SourcePairOperators ops = ns::sourcePairOperators(c, md, kernel, analysis, std::int64_t(1) << 30, 1);
+    // the source quantities written out: the edge phase current, the source power
+    Eigen::VectorXd J(c.nE), p(nV);
+    for (int v = 0; v < nV; ++v) { double s = 0; for (int comp = 0; comp < 3; ++comp) { const Eigen::VectorXd k = kernel.row(3 * v + comp).transpose(); s += k.dot(C.real() * k); } p(v) = s; }
+    Eigen::VectorXd G(c.nE);
+    for (int e = 0; e < c.nE; ++e) {
+      const int tail = c.edges[static_cast<std::size_t>(2 * e)], tip = c.edges[static_cast<std::size_t>(2 * e + 1)];
+      cd s = 0;
+      for (int comp = 0; comp < 3; ++comp) s += (kernel.row(3 * tail + comp).cast<cd>() * C * kernel.row(3 * tip + comp).transpose().cast<cd>())(0, 0);
+      J(e) = s.imag(); G(e) = 0.5 * (p(tip) - p(tail));
+    }
+    const Eigen::MatrixXd projectedJ = ns::projectOneForm(c, md, J), projectedG = ns::projectOneForm(c, md, G);
+    Eigen::VectorXd lagged(n * (n - 1) / 2), real(n * (n + 1) / 2);
+    for (int i = 0, q = 0, r = 0; i < n; ++i) for (int j = i; j < n; ++j) { real(r++) = C(i, j).real(); if (j > i) lagged(q++) = C(i, j).imag(); }
+    EXPECT(ops.current.rows() == K && relative(ops.current * lagged, projectedJ) < 1e-10, "Q: the edge phase current's coefficients");
+    EXPECT(relative(ops.standing * real, projectedG) < 1e-10, "R: the standing part's coefficients");
+    EXPECT(ops.power.rows() == analysis.rows() && relative(ops.power * real, analysis * p) < 1e-10, "the power operator: the source power analysed");
+    // batches and threads: bit-identical
+    const std::int64_t small = 8 * (n * (n - 1) / 2 + K + analysis.rows()) * 7;
+    const ns::SourcePairOperators many = ns::sourcePairOperators(c, md, kernel, analysis, small, 3);
+    const ns::SourcePairOperators one = ns::sourcePairOperators(c, md, kernel, analysis, small, 1);
+    EXPECT((many.current - one.current).cwiseAbs().maxCoeff() == 0 && (many.standing - one.standing).cwiseAbs().maxCoeff() == 0 && (many.power - one.power).cwiseAbs().maxCoeff() == 0,
+           "in many batches: the same on one thread or three, to the bit");
+    EXPECT(relative(many.current, ops.current) < 1e-12 && relative(many.standing, ops.standing) < 1e-12, "in many batches: the same operators");
+    // the float 2-form parts (as a package stores them): the same to float precision
+    const Eigen::MatrixXf X2f = md.X2.cast<float>();
+    const ns::SourcePairOperators single = ns::sourcePairOperators(c, md.P, X2f, md.mu, md.kind, kernel, analysis, std::int64_t(1) << 30, 1);
+    EXPECT(relative(single.current, ops.current) < 1e-5 && relative(single.power, ops.power) == 0, "float 2-form parts: the same to float precision");
+    // a subset of the sensors (2, 0, 4) reads its pairs' columns; the swapped pair (2, 0) flips Q's sign
+    const std::vector<int> pick = {2, 0, 4};
+    Eigen::MatrixXd sub(3 * nV, 3);
+    for (int a = 0; a < 3; ++a) sub.col(a) = kernel.col(pick[static_cast<std::size_t>(a)]);
+    const ns::SourcePairOperators part = ns::sourcePairOperators(c, md, sub, analysis, std::int64_t(1) << 30, 1);
+    auto upperIndex = [&](int i, int j) { return i * n - i * (i - 1) / 2 + (j - i); };          // i <= j
+    auto laggedIndex = [&](int i, int j) { return i * (n - 1) - i * (i - 1) / 2 + (j - i - 1); }; // i < j
+    double worst = 0;
+    for (int a = 0, q = 0, r = 0; a < 3; ++a) for (int b = a; b < 3; ++b) {
+      const int i = pick[static_cast<std::size_t>(a)], j = pick[static_cast<std::size_t>(b)];
+      worst = std::max(worst, (part.standing.col(r) - ops.standing.col(upperIndex(std::min(i, j), std::max(i, j)))).cwiseAbs().maxCoeff());
+      ++r;
+      if (b > a) { worst = std::max(worst, (part.current.col(q) - (i < j ? 1.0 : -1.0) * ops.current.col(laggedIndex(std::min(i, j), std::max(i, j)))).cwiseAbs().maxCoeff()); ++q; }
+    }
+    EXPECT(worst < 1e-12 * ops.current.cwiseAbs().maxCoeff(), "a subset of the sensors: its pairs' columns (a swapped pair's Q negated)");
+    bool refused = false;
+    try { ns::sourcePairOperators(c, md, kernel.topRows(3), analysis, std::int64_t(1) << 30, 1); } catch (const std::invalid_argument&) { refused = true; }
+    EXPECT(refused, "refused: a kernel not on the surface's vertices");
+  }
+
 
   std::cout << (failures ? "FAILED " : "OK ") << failures << "\n";
   return failures ? 1 : 0;

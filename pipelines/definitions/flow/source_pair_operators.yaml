@@ -1,0 +1,36 @@
+# THE KERNEL COMPOSED ONTO THE MODES (a precompute of the source flow, once a subject x inverse kernel x surface solve): the flow is quadratic in the source signal and the
+# source signal is linear in the sensors, so every source quantity of a cell is a fixed operator on the cell's SENSOR cross-spectrum C. Three operators, each packed over the
+# pairs of ALL the kernel's channels (a recording reads its good channels' pairs by index, never composing again; a pair read as (j, i) negates the current's column):
+#   current   Q [K x n(n-1)/2]: Im C over the pairs i<j -> the edge phase current's coefficients on the Hodge-Dirac modes, Q_{m,ij} = sum_e a_e(m) ((G_e)_ji - (G_e)_ij),
+#             G_e = sum_c k_tip,c k_tail,c^T, a_e(m) = 2 *1_e phi_e(m) (the modes' 1-form parts from their 0- and 2-form parts, as oneFormParts makes them);
+#   standing  R [K x n(n+1)/2]: Re C over the pairs i<=j -> the standing part's coefficients, G_e = (p_tip - p_tail) / 2 of the source power p_v = sum_c k_v,c^T Re C k_v,c;
+#   power     [K0 x n(n+1)/2]: Re C over the pairs i<=j -> the source power's coefficients on the vertex modes (the constant, then the exact modes, at unit vertex-mass norm).
+# The kernel's rows are SELECTED onto the solve's surface (the glued cortex: a kept vertex its own rows, a bridge vertex zero, the medial wall dropped), never blended.
+# Composed in double, edges then vertices in batches of at most batch_bytes (never [edges x n x n]); stored in the kernel's precision. Cost K E n^2 / 2 + (K + K0) V n^2 / 2;
+# largest buffer: the three operators in double (on a cortex of 19,288 vertices, 57,858 edges, 2,941 modes and 268 channels: 2.1 GB) and one batch.
+# A changed kernel or solve is another cache key: a new store, never a stored one reused.
+#
+#   nxr-neuro run source_pair_operators --dataset D --subject S --kernel KERNEL --glued hodgeDirac__<cortex>_glued
+# stored as <kernel>__in__<the solve's eigenvectors>_current, _standing and _power (the names source_flow gives its mode operator)
+pipeline: source_pair_operators
+version: 1
+description: the kernel composed onto the modes - a cell's sensor cross-spectrum, packed over the channel pairs, to the source flow's coefficients on a surface's Hodge-Dirac modes (edge phase current, standing part, source power)
+scope: subject
+
+inputs:
+  kernel: {operator: inverse kernel, where: {name: $kernel}, hint: "a free-orientation minimum-norm kernel (`nxr-neuro run inverse` first, or imported)"}
+  glued:  {operator: eigenvectors, where: {name: "${glued}_eigenvectors"}, hint: "the surface's Hodge-Dirac solve (the glued cortex's: `nxr-neuro run glue`, then `eigenmodes`)"}
+
+parameters:
+  kernel: {default: null, meaning: "the free-orientation inverse kernel's name", unit: "-"}
+  glued: {default: null, meaning: "the Hodge-Dirac solve's stem (its eigenvectors are <glued>_eigenvectors), usually the glued cortex's", unit: "-"}
+  batch_bytes: {default: 268435456, meaning: "the memory a batch of edges (or vertices) may hold for its pair products and mode weights, in double", unit: bytes}
+
+steps:
+  before:
+    - {node: spectral.source_pair_operators, in: {kernel: kernel, package: glued}, with: {batch_bytes: $batch_bytes}, out: [current, standing, power]}
+
+outputs:
+  current:  {kind: operator, operator_kind: source_pair_current, name: "{kernel}__in__{glued}_current", from: kernel.from, to: glued.from, derived_from: kernel}
+  standing: {kind: operator, operator_kind: source_pair_standing, name: "{kernel}__in__{glued}_standing", from: kernel.from, to: glued.from, derived_from: kernel}
+  power:    {kind: operator, operator_kind: source_pair_power, name: "{kernel}__in__{glued}_power", from: kernel.from, to: glued.from, derived_from: kernel}
