@@ -41,6 +41,21 @@ foreach(_family "" ${NXR_METHOD_FAMILIES})
 endforeach()
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/gen/definitions.inc "${_defs}")
 
+# the map of old node names (renamed_nodes.tsv: old, new, date), compiled in as {old, new} rows, like the definitions (registry.cpp `renamed_steps`)
+set(_renamed_tsv ${CMAKE_CURRENT_SOURCE_DIR}/renamed_nodes.tsv)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_renamed_tsv})
+file(STRINGS ${_renamed_tsv} _renamed_lines)
+set(_renamed "")
+foreach(_l ${_renamed_lines})
+  if(NOT _l MATCHES "^#" AND NOT _l STREQUAL "")
+    string(REPLACE "\t" ";" _cols "${_l}")
+    list(GET _cols 0 _old)
+    list(GET _cols 1 _new)
+    string(APPEND _renamed "{\"${_old}\", \"${_new}\"},\n")
+  endif()
+endforeach()
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/gen/renamed_nodes.inc "${_renamed}")
+
 add_library(nxr_pipelines
   src/cache.cpp
   src/definition.cpp
@@ -440,6 +455,11 @@ if(NXR_NEURO_BUILD_TESTS)
   target_include_directories(test_names_across_layers PRIVATE ${CMAKE_SOURCE_DIR}/io/test)
   target_compile_definitions(test_names_across_layers PRIVATE NXR_REPO_ROOT="${CMAKE_SOURCE_DIR}")
   add_test(NAME test_names_across_layers COMMAND test_names_across_layers)
+  add_executable(test_renamed_nodes test/test_renamed_nodes.cpp)   # old node names appear only in renamed_nodes.tsv; a stored record naming one still reads
+  target_link_libraries(test_renamed_nodes PRIVATE nxr_pipelines)
+  target_include_directories(test_renamed_nodes PRIVATE ${CMAKE_SOURCE_DIR}/io/test)
+  target_compile_definitions(test_renamed_nodes PRIVATE NXR_REPO_ROOT="${CMAKE_SOURCE_DIR}")
+  add_test(NAME test_renamed_nodes COMMAND test_renamed_nodes)
   add_test(NAME test_names_across_layers_catches COMMAND test_names_across_layers ${CMAKE_CURRENT_SOURCE_DIR}/test/names_bad.tsv)
   set_tests_properties(test_names_across_layers_catches PROPERTIES WILL_FAIL TRUE)
   add_executable(test_node_traits test/test_node_traits.cpp)

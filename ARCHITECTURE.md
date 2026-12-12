@@ -297,6 +297,6 @@ THE METHODS are not compute groupings: a method is a composite written as DEFINI
 `pipelines/definitions/<family>/` (`flow`, `opticalflow`, `bursts`, `sourceimaging`; `nxr::pipelines::expression::methods()`). The sleep detectors and the
 slow oscillations are presets of `bursts`, not a family. A method develops in nxr and moves here when it is settled and needed by more than one client.
 Old node names (before 2026-12-11: `signal.*`, `select.*`, `measurement.*`, `meeg.*`, `stats.*`, `synthesis.*`) are found through the registry's map of old
-names (`renamed_steps`), so stored data and definitions keep working; stored data keep the names they were written with.
+names (the document `pipelines/renamed_nodes.tsv`, read only for stored records and definitions written before a rename), so those keep working; new code and definitions use the new names.
 
 Enforced by the test `layering_toolboxes_follow_the_dag` (`cmake/check_toolboxes.cmake`, with its WILL_FAIL twin `layering_toolboxes_catches`). A few includes that predate the grouping and run against the table (the Manifold's members call the surface calculus; the glue reads the ladder) are counted in `cmake/toolboxes_allow.txt`: the count may only fall, and a new one fails the test. One word names a thing in every layer: the C++ function, the registered node (`<grouping>.<function>`) and the binding entry (the test `names_across_layers`, `pipelines/test/names.tsv`).

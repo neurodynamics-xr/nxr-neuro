@@ -357,3 +357,4 @@ class_schema_current	guard
 test_classes	unit
 test_grid	unit
 test_session	unit
+test_renamed_nodes	guard
