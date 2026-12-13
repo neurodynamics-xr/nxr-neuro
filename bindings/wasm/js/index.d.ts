@@ -155,6 +155,24 @@ export interface PrecomputeResult {
   frames: FaceFrames
 }
 
+/** the intrinsic complex made by `spectral.intrinsicComplex` (data: pass it on, do not edit it); arrays row-major */
+export interface IntrinsicComplex {
+  nV: number; nE: number; nF: number
+  edges: Int32Array            // [nE x 2] (tail, tip)
+  length: Float64Array
+  d0: SparseMatrixCOO; d1: SparseMatrixCOO
+  star0: Float64Array; star1: Float64Array; star2: Float64Array
+  angleTail: Float64Array; angleTip: Float64Array; coneAngle: Float64Array
+  reference: Int32Array
+  positions: Float64Array; normals: Float64Array   // [nV x 3]
+  fanStart: Float64Array; fanAngle: Float64Array; fanDirection: Float64Array
+}
+
+/** a Hodge–Dirac solve's modes as the forms read them (`spectral.modesOf`): P [nV x K], X2 [nF x K] row-major, mu [K], kind [K] (0 exact, 2 coexact) */
+export interface HodgeModes {
+  P: Float64Array; X2: Float64Array; mu: Float64Array; kind: Int32Array
+}
+
 export interface HodgeResult {
   /** Per-vertex exact (gradient) potential α */
   exactPotential:    Float64Array
@@ -443,6 +461,24 @@ export interface NxrCompute {
   'spectral.isoline'(surface: Surface, scalars: Float64Array, numLevels?: number, minVal?: number, maxVal?: number): SegmentsResult
   'spectral.streamline'(surface: Surface, faceField: Float64Array, numSeeds?: number, stepCoef?: number, maxSteps?: number): SegmentsResult
   'spectral.whitney'(surface: Surface, oneForm: Float64Array): Float64Array
+
+  // the forms of the intrinsic complex: the complex and the modes are data made once (pass them on); every matrix is row-major, its columns the length over its rows
+  'spectral.intrinsicComplex'(surface: Surface, star1Floor?: number): IntrinsicComplex
+  /** a Hodge–Dirac solve's eigenvectors [(nV + nE + nF) x K] (rows vertices | edges | faces), eigenvalues [K] and kinds [K] (0 exact, 2 coexact) */
+  'spectral.modesOf'(eigenvectors: Float64Array, eigenvalues: Float64Array, kind: Int32Array, nV: number, nE: number, nF: number): HodgeModes
+  /** w [nE x m] -> its coefficients on the modes [K x m] */
+  'spectral.projectOneForm'(complex: IntrinsicComplex, modes: HodgeModes, w: Float64Array): Float64Array
+  /** coefficients [K x m] -> the 1-form [nE x m] */
+  'spectral.synthesizeOneForm'(complex: IntrinsicComplex, modes: HodgeModes, coef: Float64Array): Float64Array
+  /** coefficients [K x m] -> the gradient potential [nV x m] */
+  'spectral.exactPotential'(modes: HodgeModes, coef: Float64Array): Float64Array
+  /** coefficients [K x m] -> the rotational stream function [nV x m] */
+  'spectral.coexactStream'(complex: IntrinsicComplex, modes: HodgeModes, coef: Float64Array): Float64Array
+  /** w [nE x m] -> its star-1 energy gathered at the vertices [nV x m] */
+  'spectral.vertexEnergy'(complex: IntrinsicComplex, w: Float64Array): Float64Array
+  /** w [nE x m] -> tangent vectors [3 nV x m], rows (vertex, x | y | z) */
+  'spectral.sharp'(complex: IntrinsicComplex, w: Float64Array): Float64Array
+  'spectral.currentDipoles'(complex: IntrinsicComplex): { normal: SparseMatrixCOO; tangential: SparseMatrixCOO }
 
   'geometry.curvatures'(surface: Surface): CurvatureResult
   /** Boundary First Flattening: throws on closed meshes */

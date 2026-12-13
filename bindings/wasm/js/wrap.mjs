@@ -154,6 +154,9 @@ function selectFunctions(mod) {
 
 /** Builds the public surface from the raw Embind module. */
 export function wrap(mod) {
+  const call = (name, ...args) => {   // a refusal of the library as an Error carrying its message
+    try { return mod[name](...args) } catch (thrown) { throw refusal(mod, thrown) }
+  }
   const api = {
     /** @returns {string} the nxr-compute version string, e.g. "nxr-compute 0.1.0" */
     version: () => mod.version(),
@@ -226,6 +229,17 @@ export function wrap(mod) {
     'spectral.streamline': (surface, faceField, numSeeds = 15, stepCoef = 0.15, maxSteps = 1000) =>
       mod['spectral.streamline'](surface, asF64(faceField), numSeeds, stepCoef, maxSteps),
     'spectral.whitney': (surface, oneForm) => mod['spectral.whitney'](surface, asF64(oneForm)),
+
+    // ── the forms of the intrinsic complex (the Python module's spectral.* forms): the complex and the modes are data made once; matrices row-major ──
+    'spectral.intrinsicComplex': (surface, star1Floor = 0) => call('spectral.intrinsicComplex', surface, star1Floor),
+    'spectral.modesOf': (eigenvectors, eigenvalues, kind, nV, nE, nF) => call('spectral.modesOf', asF64(eigenvectors), asF64(eigenvalues), asI32(kind), nV, nE, nF),
+    'spectral.projectOneForm': (complex, modes, w) => call('spectral.projectOneForm', complex, modes, asF64(w)),
+    'spectral.synthesizeOneForm': (complex, modes, coef) => call('spectral.synthesizeOneForm', complex, modes, asF64(coef)),
+    'spectral.exactPotential': (modes, coef) => call('spectral.exactPotential', modes, asF64(coef)),
+    'spectral.coexactStream': (complex, modes, coef) => call('spectral.coexactStream', complex, modes, asF64(coef)),
+    'spectral.vertexEnergy': (complex, w) => call('spectral.vertexEnergy', complex, asF64(w)),
+    'spectral.sharp': (complex, w) => call('spectral.sharp', complex, asF64(w)),
+    'spectral.currentDipoles': (complex) => call('spectral.currentDipoles', complex),
 
     // ── geometry ─────────────────────────────────────────────────
     'geometry.curvatures': (surface) => mod['geometry.curvatures'](surface),
