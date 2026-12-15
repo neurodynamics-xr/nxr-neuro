@@ -490,3 +490,8 @@ retired	synthesis.dampedWave	mex	geometry.dampedWave
 retired	synthesis.delta	mex	geometry.delta
 retired	synthesis.heatDiffusion	mex	geometry.heatDiffusion
 retired	synthesis.randomDecomposed1Form	mex	geometry.randomDecomposed1Form
+node	instrument.minimum_norm_factors	-	composite
+node	spectral.source_pair_operators	-	composite
+python	geometry_vertexNormals	nxr::geometry::vertexNormals	ok
+python	spectral_currentDipoles	nxr::spectral::currentDipoles	ok
+python	spectral_hodgeAtoms	nxr::spectral::hodgeAtoms	ok
