@@ -3,8 +3,6 @@
 // (tight reconstruction, DC and Nyquist identical across gain, two-sided rotation sense, refusals). Synthetic data only.
 #include "nxr/spectral/line/timefilterbank.h"
 #include "nxr/spectral/line/wavelet.h"
-#include "nxr/spectral/line/decimation.h"
-using nxr::spectral::downsample;
 #include "nxr/selection/band_energy.h"
 using nxr::spectral::wt; using nxr::spectral::iwt; using nxr::spectral::iwtComplex;
 #include "golden_io.h"
@@ -287,20 +285,6 @@ static void laws() {
             }
         }
         EXPECT(worstA < 1e-9 && worstT < 1e-9 && count == 18, "a tone of amplitude A in a member's passband gives |c| = (gain/2) A, in all six families at gains 1, 2, 3 (worst rel " + sci(worstA) + "); a complex tone, two-sided, gives gain A (" + sci(worstT) + ")");
-    }
-    // DECIMATION of a band's analytic signal: the kept columns are every d-th from the offset; Σ z zᴴ decimated, × d, is the full-rate sum (alpha
-    // [8, 12] Hz at 1200 Hz, d = 4: 300 Hz, far above the band); the factor and offset are checked
-    {
-        const size_t n = 12000; const double fs = 1200;
-        Design d = D(Family::Meyer, 2.0, Sides::Analytic); d.bands = {{8.0, 12.0}};
-        const TimeFilterbank b = timeBank(d, n, fs);
-        const MatrixXcd Z = wt(b, noise(n, 3, 9))[0].transpose();          // [3 x n]
-        const MatrixXcd Zd = downsample(Z, 4, 1);
-        bool cols = Zd.cols() == static_cast<Eigen::Index>((n - 1 + 3) / 4) && Zd.col(5) == Z.col(1 + 20);
-        const MatrixXcd full = Z * Z.adjoint(), dec = 4.0 * (Zd * Zd.adjoint());
-        const double rel = (dec - full).norm() / full.norm();
-        EXPECT(cols && rel < 1e-3, "downsample keeps every d-th column from the offset; Σ z zᴴ × d equals the full-rate sum (alpha at 1200 → 300 Hz: rel " + sci(rel) + ")");
-        EXPECT(throws([&] { downsample(Z, 0, 0); }) && throws([&] { downsample(Z, 4, 4); }), "a factor below 1 or an offset outside [0, d) is refused");
     }
     // Chebyshev-free sanity: scalogram / energies shapes and cwt dual
     {

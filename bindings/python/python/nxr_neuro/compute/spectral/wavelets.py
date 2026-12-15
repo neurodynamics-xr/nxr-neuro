@@ -24,15 +24,6 @@ class TimeBank(NamedTuple):
     frame_bounds: tuple                # (A, B): the minimum and maximum of the frame operator sum g^2 on the interior bins
 
 
-def _bands(bands) -> np.ndarray:
-    b = np.ascontiguousarray(bands, dtype=np.float64)
-    if b.ndim == 1 and b.size == 2:
-        b = b.reshape(1, 2)
-    if b.ndim != 2 or b.shape[1] != 2:
-        raise ValueError("bands is [bands, 2]: the low and high edge of each, Hz")
-    return b
-
-
 def kernelGains(family: str, chart: str, anchors, params: dict, gain: float, line):
     """The gains of a kernel set's members at the points of a line (`nxr::spectral::kernelGains`, the one evaluator of the selection system's kernels): real
     [members, points]. Nothing is stored: `select_kernels` stores the same set when a band of it is measured.
@@ -44,23 +35,6 @@ def kernelGains(family: str, chart: str, anchors, params: dict, gain: float, lin
     """
     return _core.spectral_kernelGains(family, chart, np.ascontiguousarray(np.asarray(anchors, float).reshape(-1, 2)), {k: float(v) for k, v in params.items()},
                                     float(gain), np.ascontiguousarray(np.asarray(line, float)))
-
-
-def bandAnalytic(x, sfreq: float, bands, shape: str = "morlet", half_width: float = 1 / 3):
-    """The analytic signal of bands (`nxr::spectral::bandAnalytic`): complex [bands, channels, samples].
-
-    One member per band [lo, hi] Hz of `shape` ("morlet": a Gaussian of full width at half maximum hi - lo; "meyer": Meyer edges, `half_width` octaves;
-    "power_partition": squared gains adding to 1), gain 2 (the one-sided analytic signal), DC and Nyquist dropped, designed on x's own length: x is the window
-    the caller hands in (periodic on it; the caller's halo holds the edge effect).
-
-    x : array [channels, samples], real. bands : [bands, 2] (low, high) in Hz.
-    """
-    return _core.spectral_bandAnalytic(x, float(sfreq), _bands(bands), shape, float(half_width))
-
-
-def bandEnvelope(x, sfreq: float, bands, shape: str = "morlet", half_width: float = 1 / 3):
-    """The envelopes of bands, |bandAnalytic| (`nxr::spectral::bandEnvelope`): real [bands, channels, samples], in the input's precision. Arguments as `bandAnalytic`."""
-    return _core.spectral_bandEnvelope(x, float(sfreq), _bands(bands), shape, float(half_width))
 
 
 def timeBank(

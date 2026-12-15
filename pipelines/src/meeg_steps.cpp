@@ -872,104 +872,6 @@ ng::NodeSpec spherical_head_model() {
 }
 
 
-// ── timebank.analytic_bands · analytic.tile_cross_spectrum ─────────────────────────────────────────────────────
-// THE ANALYTIC CROSS-SPECTRUM (the hand-wired `crossspectrum --estimator analytic` it replaces; spec docs/specs/2026-11-13-cycle-pattern.md, stage 1, the time tiles): each band's
-// analytic signal (a Meyer band, gain 2; a chunk node with the band's halo), then per band: decimated by the constant-Q ladder's stride ON THE LINE's grid and z z^H summed per
-// tile of `level` (an accumulate node). A tile is kept when it is whole for every band and free of bad samples.
-std::vector<std::int32_t> channels_picked(const ng::PortType& x, const ng::Arrays& constants, const Json& p, const char* who) {
-  if (const auto it = constants.find("channels_of"); it != constants.end() && !it->second.meta.value("placeholder", false))
-    return it->second.meta.value("channels", std::vector<std::int32_t>());
-  return good_channels(x, p.value("channel_types", Json::array()), who);
-}
-// the banks of the bands, one per block width (a bank is designed on its block's grid): designed the first time a width is met, then reused for every block of it
-struct AnalyticBanks {
-  std::mutex lock;
-  std::map<std::size_t, nxr::spectral::timefilterbank::TimeFilterbank> byGrid;
-};
-struct AnalyticBands {
-  nxr::spectral::timefilterbank::Design design{nxr::spectral::timefilterbank::Family::Meyer, 2.0, nxr::spectral::timefilterbank::Sides::Analytic};
-  std::vector<std::int32_t> channels;
-  double sfreq = 0;
-  std::shared_ptr<AnalyticBanks> banks = std::make_shared<AnalyticBanks>();
-  const nxr::spectral::timefilterbank::TimeFilterbank& bankFor(std::size_t width) const {
-    namespace tb = nxr::spectral::timefilterbank;
-    const std::size_t grid = tb::gridLength(width, tb::Padding::FastLen);
-    std::lock_guard<std::mutex> guard(banks->lock);
-    auto it = banks->byGrid.find(grid);
-    if (it == banks->byGrid.end()) it = banks->byGrid.emplace(grid, tb::timeBank(design, grid, sfreq)).first;
-    return it->second;   // std::map never moves its elements: the reference stays valid while other widths are added
-  }
-};
-std::int64_t analytic_halo(const Json& p, double sfreq) {
-  nxr::spectral::timefilterbank::Design d(nxr::spectral::timefilterbank::Family::Meyer, 2.0, nxr::spectral::timefilterbank::Sides::Analytic);
-  for (const auto& b : p.value("bands", Json::array())) d.bands.push_back({b.value("lo", b.value("lo_hz", 0.0)), b.value("hi", b.value("hi_hz", 0.0))});
-  const nxr::spectral::timefilterbank::TimeFilterbank bank = nxr::spectral::timefilterbank::timeBank(d, std::size_t(1) << 15, sfreq);
-  std::size_t H = 0;
-  for (int m = 0; m < static_cast<int>(d.bands.size()); ++m) H = std::max(H, nxr::spectral::timefilterbank::haloOfTaps(bank, m));
-  return static_cast<std::int64_t>(H);
-}
-ng::NodeSpec analytic_bands() {
-  ng::NodeSpec n;
-  n.name = "spectral.analytic_bands";
-  n.kind = ng::Kind::chunk;
-  n.inputs = {{"x", "the recording: channels x samples (streamed)", false}, {"channels_of", "an operator whose channels are the ones kept, in order; absent: the good channels of channel_types", true}};
-  n.outputs = {{"z", "the analytic signal of each band on the channels kept: bands x channels rows (band-major), complex, at the recording's rate", false}};
-  n.parameters = {{"bands", Json::array(), "the bands: a list of {name, lo, hi} in Hz (a Meyer band each, gain 2)", "Hz", {}, false},
-                  {"channel_types", Json::array({"MEG", "MEG MAG", "MEG GRAD", "EEG", "SEEG", "ECOG"}), "the channel types kept when channels_of is absent (good channels only)", "-", {}, false}};
-  n.traits = ng::node_traits(ng::TimeBehaviour::windowed, ng::Precision::float64, ng::OutputPrecision::follows_input, "the block is transformed in double; the output block follows the input (float32 blocks)",
-                             "the halo is the length of the narrowest band's response (nxr::spectral::timefilterbank::haloOf), samples on each side");
-  n.matches = "the Studio's Signal chain meyerBand (toolbox/wavelets/dyadicFrame.ts); compute nxr::spectral::wtBlock";
-  n.description = "the analytic signal of each band (Meyer bands), with the halo the narrowest band needs";
-  n.plan = [](const ng::Types& in, const Json& p) {
-    const ng::PortType& x = streamed(in, "x", "spectral.analytic_bands");
-    const Json bands = p.value("bands", Json::array());
-    if (!bands.is_array() || bands.empty()) ng::refuse("spectral.analytic_bands: at least one band");
-    for (const auto& b : bands) {
-      const double lo = b.value("lo", b.value("lo_hz", 0.0)), hi = b.value("hi", b.value("hi_hz", 0.0));
-      if (!(hi > lo && lo > 0)) ng::refuse("spectral.analytic_bands: band " + b.value("name", std::string()) + " needs 0 < lo < hi");
-      if (hi >= *x.sfreq / 2) ng::refuse("spectral.analytic_bands: band " + b.value("name", std::string()) + " reaches past Nyquist");
-    }
-    ng::Planned out;
-    ng::PortType z = x;
-    z.value = ng::ValueType::complex;
-    z.rows = 0;
-    z.facts.erase("channels");
-    out.out["z"] = z;
-    out.halo = analytic_halo(p, *x.sfreq);
-    return out;
-  };
-  n.prepare = [](const ng::Types& in, const ng::Arrays& constants, const Json& p, ng::Shared&) {
-    AnalyticBands a;
-    a.sfreq = *in.at("x").sfreq;
-    for (const auto& b : p["bands"]) a.design.bands.push_back({b.value("lo", b.value("lo_hz", 0.0)), b.value("hi", b.value("hi_hz", 0.0))});
-    a.channels = channels_picked(in.at("x"), constants, p, "spectral.analytic_bands");
-    return std::any(std::move(a));
-  };
-  n.chunk = [](const std::any& prepared, const ng::Blocks& in, std::int64_t keep, const ng::Place&) {
-    const AnalyticBands& a = std::any_cast<const AnalyticBands&>(prepared);
-    const ng::Block& b = in.at("x");
-    const Eigen::Map<const RowMajorF> all(b.re.data(), b.rows, b.width);
-    const std::int64_t M = static_cast<std::int64_t>(a.channels.size());
-    Eigen::MatrixXd block(M, b.width);
-    for (std::int64_t i = 0; i < M; ++i) block.row(i) = all.row(a.channels[static_cast<std::size_t>(i)]).cast<double>();
-    const std::int64_t left = b.left - keep, own = b.own() + 2 * keep;
-    const auto t = nxr::spectral::wtBlock(a.bankFor(static_cast<std::size_t>(b.width)), block, static_cast<std::size_t>(left), static_cast<std::size_t>(own));
-    const std::int64_t B = static_cast<std::int64_t>(t.own.size());
-    ng::Block z;
-    z.rows = B * M; z.width = own; z.left = keep; z.right = keep;
-    z.re.resize(static_cast<std::size_t>(z.rows * own)); z.im.resize(z.re.size());
-    for (std::int64_t k = 0; k < B; ++k)
-      for (std::int64_t i = 0; i < M; ++i)
-        for (std::int64_t c = 0; c < own; ++c) {
-          const std::complex<double> v = t.own[static_cast<std::size_t>(k)](i, c);
-          const std::size_t at = static_cast<std::size_t>((k * M + i) * own + c);
-          z.re[at] = static_cast<float>(v.real()); z.im[at] = static_cast<float>(v.imag());
-        }
-    return ng::Blocks{{"z", std::move(z)}};
-  };
-  return n;
-}
-
 // (analytic.tile_cross_spectrum is retired: `reduce` of the `outer` form of field.form over a time grid of the band, the preset analytic_cross_spectrum_tiles of the definition measure)
 
 struct StatBand { Eigen::MatrixXd S, Sq; std::vector<std::int32_t> channels; std::string name; double lo = 0, hi = 0; bool density = true; };
@@ -2490,7 +2392,7 @@ ng::NodeSpec region_pca() {
 
 void register_meeg_nodes() {
   ng::Registry& r = ng::registry();
-  for (ng::NodeSpec n : {noise_covariance(), minimum_norm(), minimum_norm_factors(), spherical_head_model(), analytic_bands(), phase_gradient(), filter_apply(), filter_gain(), analytic_stored(), projector(), project(), hodge_weights(), speed_spectrum(),
+  for (ng::NodeSpec n : {noise_covariance(), minimum_norm(), minimum_norm_factors(), spherical_head_model(), phase_gradient(), filter_apply(), filter_gain(), analytic_stored(), projector(), project(), hodge_weights(), speed_spectrum(),
                          lcmv(), region_pca_basis(), region_pca()})
     if (!r.find(n.name)) r.add(std::move(n));
   register_quadrature_nodes();

@@ -1680,7 +1680,6 @@ const std::map<std::string, std::string>& retired_steps() {
       {"surrogate.lagfree", "statistics.lagfree"},
       {"surrogate.lagfree_mixing", "statistics.lagfree_mixing"},
       {"surrogate.lagfree_pairs", "statistics.lagfree_pairs"},
-      {"timebank.analytic_bands", "spectral.analytic_bands"},
       {"timebank.member_analytic", "spectral.member_analytic"},
       {"welch.complex_psd", "spectral.psd"},
       {"welch.cross_spectrum", "spectral.xpsd"},

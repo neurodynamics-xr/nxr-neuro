@@ -105,41 +105,6 @@ int main() {
         EXPECT(along > 0.99 && total.norm() < 1e-3 * c.star0.sum(), "a unit normal current on the sphere: outward moments (worst cos " << along << "), summing to ~0 (" << total.norm() << ")");
         EXPECT(tangency < 1e-12, "a tangent current's moments are tangent (worst |n . m| / |m| " << tangency << ")");
     }
-    // THE WEIGHTED POTENTIAL FITS: a smooth potential's exact edge differences, with large errors on 5 % of the edges weighted down: both fits recover it;
-    // weighting every edge alike does not. The modes fit on a smaller sphere whose exact modes (the intrinsic Laplacian's) are solved densely here.
-    {
-        std::vector<double> V3; std::vector<int32_t> F3;
-        icosphere(3, V3, F3, 1.0);
-        const int n3 = static_cast<int>(V3.size() / 3);
-        for (int v = 0; v < n3; ++v) {
-            Eigen::Vector3d p(V3[3 * v], V3[3 * v + 1], V3[3 * v + 2]);
-            p += Eigen::Vector3d(nd(rng), nd(rng), nd(rng)) * 0.06; p.normalize();
-            for (int k = 0; k < 3; ++k) V3[3 * v + k] = p(k);
-        }
-        nxr::geometry::IntrinsicSurface m3(V3.data(), n3, F3.data(), static_cast<int>(F3.size() / 3));
-        const nxr::spectral::IntrinsicComplex c3 = nxr::spectral::intrinsicComplex(nxr::geometry::surfaceArrays(V3.data(), n3, F3.data(), static_cast<int>(F3.size() / 3)));
-        const Eigen::MatrixXd Lap = Eigen::MatrixXd(c3.d0.transpose() * c3.star1.asDiagonal() * c3.d0);
-        Eigen::GeneralizedSelfAdjointEigenSolver<Eigen::MatrixXd> ges(Lap, Eigen::MatrixXd(c3.star0.asDiagonal()));
-        const int K = 40;
-        nxr::spectral::Modes md;
-        md.P = ges.eigenvectors().middleCols(1, K) / std::sqrt(2.0);          // ψ/√2, the constant left out
-        md.X2 = Eigen::MatrixXd::Zero(c3.nF, K);
-        md.mu = ges.eigenvalues().segment(1, K).cwiseSqrt();
-        md.kind.assign(K, 0);
-        Eigen::VectorXd a = Eigen::VectorXd::Zero(K);
-        for (int k = 0; k < 12; ++k) a(k) = nd(rng);
-        const Eigen::VectorXd f0 = md.P * a;
-        Eigen::VectorXd om = c3.d0 * f0, wgt = Eigen::VectorXd::Ones(c3.nE);
-        std::uniform_real_distribution<double> ud(0, 1);
-        for (int e = 0; e < c3.nE; ++e) if (ud(rng) < 0.05) { om(e) += 3.0 * nd(rng) / 0.15; wgt(e) = 1e-4; }
-        auto corr = [&](const Eigen::VectorXd& x) { const Eigen::VectorXd p = x.array() - x.mean(), q = f0.array() - f0.mean(); return p.dot(q) / (p.norm() * q.norm()); };
-        const double rMesh = corr(nxr::spectral::weightedPotentialMesh(c3, wgt, om));
-        const double rModes = corr(nxr::spectral::weightedPotentialModes(c3, md, std::vector<char>(K, 1), wgt, om));
-        const double rEqual = corr(nxr::spectral::weightedPotentialMesh(c3, Eigen::VectorXd::Ones(c3.nE), om));
-        std::printf("  weighted fits with 5 %% of edges corrupted and weighted down: mesh r %.5f, modes r %.5f; every edge alike r %.3f\n", rMesh, rModes, rEqual);
-        EXPECT(rMesh > 0.9999 && rModes > 0.9999, "the weighted fits recover the potential (mesh " << rMesh << ", modes " << rModes << ")");
-        EXPECT(rEqual < 0.99, "weighting every edge alike does not (" << rEqual << ")");
-    }
     // patternFields on a small sphere's intrinsic Laplacian modes (solved densely here): a coexact mode's tangent coefficient c gives S = c P_k / μ_k, an
     // exact one's gives A, a normal coefficient gives its density; a normal row of an exact mode is refused
     {
