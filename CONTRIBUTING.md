@@ -81,6 +81,10 @@ pipeline, and do not extend an existing one: it is being converted into a defini
 8. Larger designs first get a spec in `docs/specs/YYYY-MM-DD-<topic>.md`. A read-only comparison against the references goes in
    `docs/audits/YYYY-MM-DD-<topic>.md`.
 
+## Time-domain filters: the filterbank is the default
+
+Every operation on a recording in time (a band, a high-pass, a notch, an analytic signal, a rate change) has a spectral form: gains on the recording's stored spectrum, read through the shared filterbank analysis (the stored `rfft` with the gain nodes, `domain: frequency`, `spectral.filter_gain`, `analytic_stored`). The time-domain form (FIR or IIR on samples, convolution by taps, a Hilbert transform of samples, resampling of samples) is kept for parity with published methods, but it lives in one home, `compute/*/nxr/spectral/line/filters*`, and anywhere else is used only by name with a stated reason: the line ends with a comment `time-domain: <reason>`, and a reason that starts with `debt:` marks a use that has a spectral form to move to. `cmake/check_time_filters.cmake` (the test `layering_time_filters_by_name_only`) fails on any other call.
+
 ## Quantities, never level indices (inside the paramount architecture)
 
 Every selection parameter of a definition, preset or command is a QUANTITY: a number (or range, open-ended as `>=0.4 s`) with a unit in a named chart of the space it lies in (`8-12 Hz`,

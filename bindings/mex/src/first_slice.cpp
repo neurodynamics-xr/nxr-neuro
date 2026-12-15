@@ -173,7 +173,7 @@ void welchCross(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
 void filterApply(const std::string& kind, int, mxArray** plhs, int nrhs, const mxArray** prhs) {
   need(nrhs, 14, "compute.spectral.*");
   const Matrix x = get_matrix(prhs[1], "x");
-  nxr::spectral::filters::FilterOptions o = nxr::spectral::filters::brainstormFilterOptions(get_scalar(prhs[2], "sfreq"));
+  nxr::spectral::filters::FilterOptions o = nxr::spectral::filters::brainstormFilterOptions(get_scalar(prhs[2], "sfreq"));  // time-domain: kept: the MATLAB binding of the Brainstorm-parity filters (the same as spectral.filter)
   const double lower = get_scalar(prhs[3], "lower"), upper = get_scalar(prhs[4], "upper");
   const Eigen::VectorXd freqs = get_vector(prhs[5], "frequencies");
   if (!is_unset(prhs[6])) o.method = parse_method(get_string(prhs[6], "method"));
@@ -190,11 +190,11 @@ void filterApply(const std::string& kind, int, mxArray** plhs, int nrhs, const m
   if (!is_unset(prhs[13])) o.notchBandwidth = get_scalar(prhs[13], "notch_bandwidth");
   o.bandstopOrder = static_cast<int>(get_scalar(prhs[14], "bandstop_order"));
   Eigen::MatrixXd y;
-  if (kind == "lowpass") y = nxr::spectral::filters::lowpass(x.m, upper, o);
-  else if (kind == "highpass") y = nxr::spectral::filters::highpass(x.m, lower, o);
-  else if (kind == "bandpass") y = nxr::spectral::filters::bandpass(x.m, lower, upper, o);
-  else if (kind == "bandstop") y = nxr::spectral::filters::bandstop(x.m, lower, upper, o);
-  else if (kind == "notch") y = nxr::spectral::filters::notch(x.m, std::vector<double>(freqs.data(), freqs.data() + freqs.size()), o);
+  if (kind == "lowpass") y = nxr::spectral::filters::lowpass(x.m, upper, o);  // time-domain: kept: MATLAB binding, Brainstorm-parity filter
+  else if (kind == "highpass") y = nxr::spectral::filters::highpass(x.m, lower, o);  // time-domain: kept: MATLAB binding, Brainstorm-parity filter
+  else if (kind == "bandpass") y = nxr::spectral::filters::bandpass(x.m, lower, upper, o);  // time-domain: kept: MATLAB binding, Brainstorm-parity filter
+  else if (kind == "bandstop") y = nxr::spectral::filters::bandstop(x.m, lower, upper, o);  // time-domain: kept: MATLAB binding, Brainstorm-parity filter
+  else if (kind == "notch") y = nxr::spectral::filters::notch(x.m, std::vector<double>(freqs.data(), freqs.data() + freqs.size()), o);  // time-domain: kept: MATLAB binding, Brainstorm-parity filter
   else throw std::invalid_argument("filter kind '" + kind + "' is not one of lowpass, highpass, bandpass, bandstop, notch");
   plhs[0] = give(y, x.single);
 }

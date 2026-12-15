@@ -736,7 +736,7 @@ Block crop(const Block& b, std::int64_t keep) {
 std::vector<float> convolve(const Block& b, const std::vector<float>& taps, std::int64_t keep, bool odd, std::int64_t& kl, std::int64_t& kr) {
   kl = std::min(keep, b.left);
   kr = std::min(keep, b.right);
-  return nxr::spectral::convolveRows(b.re.data(), static_cast<std::size_t>(b.rows), static_cast<std::size_t>(b.width), taps, static_cast<std::size_t>(b.left - kl),
+  return nxr::spectral::convolveRows(b.re.data(), static_cast<std::size_t>(b.rows), static_cast<std::size_t>(b.width), taps, static_cast<std::size_t>(b.left - kl),  // time-domain: debt: band filter by taps convolved over samples; the stored-spectrum gain route (domain: frequency) is the default
                                  static_cast<std::size_t>(b.own() + kl + kr), odd);
 }
 // a band's gain: shape morlet or meyer (the Studio's
@@ -870,7 +870,7 @@ void bind_execution(std::vector<StepSpec>& r) {
   auto taps_halo = [](const std::any& st) { return static_cast<std::int64_t>(std::any_cast<const std::vector<float>&>(st).size()) - 1; };
 
   StepSpec& bf = at("spectral.band_filter");
-  bf.prepare = [](const Values& ins, const Json& p, ExecContext&) { return std::any(nxr::spectral::gainTaps(band_gain(p), ins.at("x").rate)); };
+  bf.prepare = [](const Values& ins, const Json& p, ExecContext&) { return std::any(nxr::spectral::gainTaps(band_gain(p), ins.at("x").rate)); };  // time-domain: debt: band filter by taps of a gain, convolved over samples; use the stored-spectrum gain route
   bf.halo = taps_halo;
   bf.chunk = [](const std::any& st, const Blocks& ins, std::int64_t keep) {
     const Block& b = ins.at("x");
@@ -891,7 +891,7 @@ void bind_execution(std::vector<StepSpec>& r) {
       return std::any(std::move(a));
     }
     const auto g = band_gain(p);
-    return std::any(AnalyticTaps{nxr::spectral::gainTaps(g, ins.at("x").rate, false), nxr::spectral::gainTaps(g, ins.at("x").rate, true)});
+    return std::any(AnalyticTaps{nxr::spectral::gainTaps(g, ins.at("x").rate, false), nxr::spectral::gainTaps(g, ins.at("x").rate, true)});  // time-domain: debt: analytic signal by taps; use analytic_stored
   };
   auto analytic_halo = [](const std::any& st) -> std::int64_t {
     if (st.type() == typeid(BandAnalytic)) return std::any_cast<const BandAnalytic&>(st).halo;
@@ -948,7 +948,7 @@ void bind_execution(std::vector<StepSpec>& r) {
   at("spectral.analytic").halo_at_plan = [](const Values& ins, const Json& p) -> std::int64_t {
     if (ins.count("bands")) return static_cast<std::int64_t>(std::ceil(p["halo_seconds"].get<double>() * ins.at("x").rate));
     const auto g = band_gain(p);
-    return static_cast<std::int64_t>(std::max(nxr::spectral::gainTaps(g, ins.at("x").rate, false).size(), nxr::spectral::gainTaps(g, ins.at("x").rate, true).size())) - 1;
+    return static_cast<std::int64_t>(std::max(nxr::spectral::gainTaps(g, ins.at("x").rate, false).size(), nxr::spectral::gainTaps(g, ins.at("x").rate, true).size())) - 1;  // time-domain: debt: the halo of the taps route; the spectral route needs none
   };
   // the frame tiling: the band's analytic signal of the chunk's block read (wt) at the frames inside its own samples
   // THE FRAME GRID is the time grid the maker `grid.time_grid` (rule frames) made: frame j starts at sample origin + j hop (a closed-form Rule on the line, no tower, no day anchor); its time is the frame's START

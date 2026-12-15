@@ -369,3 +369,5 @@ test_replica	unit
 test_renamed_nodes	guard
 test_cells	unit
 test_cells	unit
+layering_time_filters_by_name_only	guard
+layering_time_filters_catches	guard

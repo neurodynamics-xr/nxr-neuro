@@ -494,7 +494,7 @@ std::unique_ptr<RawSamples> raw_samples(const Value& sfile, const fs::path& bst_
   if (resample && *resample != rs->sfreq) {
     std::int64_t n_new = 0;
     const std::int64_t n_t = rs->n_t;
-    rs->resampled = resample_rows([&](std::int64_t c0, std::int64_t c1) {
+    rs->resampled = resample_rows([&](std::int64_t c0, std::int64_t c1) {  // time-domain: kept: Brainstorm-parity resampling at import, a rate change of samples made once when a recording is imported
       std::vector<float> b;
       rs->read(0, n_t, c0, c1, b);
       return std::vector<double>(b.begin(), b.end());
@@ -732,7 +732,7 @@ Json export_timeseries(SubjectWriter& sub, const std::string& name, const fs::pa
   if (resample && *resample != sfreq) {
     producer["resample"] = Json{{"from", sfreq}, {"to", *resample}, {"method", "resample_poly"}};
     std::int64_t n_new = 0;
-    resampled = resample_rows([&](std::int64_t c0, std::int64_t c1) {
+    resampled = resample_rows([&](std::int64_t c0, std::int64_t c1) {  // time-domain: kept: Brainstorm-parity resampling at import
       std::vector<float> all;
       mf.read_columns_f32("F", 0, static_cast<std::size_t>(n_t), all);   // an excerpt: the .mat holds at most 2 GB
       return std::vector<double>(all.begin() + c0 * n_t, all.begin() + c1 * n_t);
@@ -784,7 +784,7 @@ Json add_resampled(SubjectWriter& sub, const std::string& recording, double to, 
   const auto reader = nxr::io::ArrayReader::open(sub.store(), nxr::io::text(*rec, "path"));
   const std::int64_t n_chan = reader.shape().at(0), n_t = reader.shape().at(1);
   std::int64_t n_new = 0;
-  std::vector<float> x = resample_rows([&](std::int64_t c0, std::int64_t c1) {
+  std::vector<float> x = resample_rows([&](std::int64_t c0, std::int64_t c1) {  // time-domain: kept: Brainstorm-parity resampling at import
     const auto bytes = reader.read({c0, 0}, {c1, n_t});
     std::vector<float> f(bytes.size() / 4);
     std::memcpy(f.data(), bytes.data(), bytes.size());

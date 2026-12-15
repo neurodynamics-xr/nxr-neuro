@@ -1103,7 +1103,7 @@ ng::NodeSpec phase_gradient() {
 // `filter.channel_mean` in its own run: a first pass) and adds them back when the filter has no high-pass part.
 nxr::spectral::filters::FilterOptions filter_options(const Json& p, double sfreq) {
   using namespace nxr::spectral::filters;
-  FilterOptions o = brainstormFilterOptions(sfreq);
+  FilterOptions o = brainstormFilterOptions(sfreq);  // time-domain: kept: spectral.filter is the Brainstorm-parity filter, its spectral twin is spectral.filter_gain
   const std::string kind = p.value("kind", std::string());
   o.kind = kind == "lowpass" ? Kind::Lowpass : kind == "highpass" ? Kind::Highpass : kind == "bandpass" ? Kind::Bandpass : kind == "bandstop" ? Kind::Bandstop : kind == "notch" ? Kind::Notch
            : (ng::refuse("filter: kind is lowpass, highpass, bandpass, bandstop or notch"), Kind::Lowpass);
@@ -1173,7 +1173,7 @@ ng::NodeSpec filter_apply() {
   n.plan = [](const ng::Types& in, const Json& p) {
     const ng::PortType& x = streamed(in, "x", "spectral.filter");
     nxr::spectral::filters::Design d;
-    try { d = nxr::spectral::filters::design(filter_options(p, *x.sfreq)); } catch (const std::invalid_argument& e) { ng::refuse(std::string("spectral.filter: ") + e.what()); }
+    try { d = nxr::spectral::filters::design(filter_options(p, *x.sfreq)); } catch (const std::invalid_argument& e) { ng::refuse(std::string("spectral.filter: ") + e.what()); }  // time-domain: kept: spectral.filter, Brainstorm parity
     ng::Planned out;
     ng::PortType y = x;
     y.facts.erase("channels");
@@ -1185,7 +1185,7 @@ ng::NodeSpec filter_apply() {
     FilterPrepared pr;
     const ng::PortType& x = in.at("x");
     const nxr::spectral::filters::FilterOptions o = filter_options(p, *x.sfreq);
-    const nxr::spectral::filters::Design d = nxr::spectral::filters::design(o);
+    const nxr::spectral::filters::Design d = nxr::spectral::filters::design(o);  // time-domain: kept: spectral.filter, Brainstorm parity
     Eigen::VectorXd mean;
     if (d.method == nxr::spectral::filters::Method::Fir && o.removeMean) {
       const auto it = c.find("mean");
@@ -1212,7 +1212,7 @@ ng::NodeSpec filter_apply() {
     y.re.assign(static_cast<std::size_t>(b.rows * own), 0.0f);
     if (!pr.span) {
       const bool at_start = at.first - b.left == 0 && b.left < pr.halo + keep, at_end = b.right < pr.halo + keep;
-      const Eigen::MatrixXd yb = nxr::spectral::filters::filter(all.cast<double>(), pr.options, pr.design, pr.mean, static_cast<std::size_t>(left), static_cast<std::size_t>(own), at_start, at_end);
+      const Eigen::MatrixXd yb = nxr::spectral::filters::filter(all.cast<double>(), pr.options, pr.design, pr.mean, static_cast<std::size_t>(left), static_cast<std::size_t>(own), at_start, at_end);  // time-domain: kept: spectral.filter, Brainstorm parity
       for (std::int64_t r = 0; r < b.rows; ++r) for (std::int64_t c = 0; c < own; ++c) y.re[static_cast<std::size_t>(r * own + c)] = static_cast<float>(yb(r, c));
       return ng::Blocks{{"y", std::move(y)}};
     }
@@ -1221,7 +1221,7 @@ ng::NodeSpec filter_apply() {
     const std::int64_t c0 = std::clamp<std::int64_t>(at.origin - s0, 0, b.width), c1 = std::clamp<std::int64_t>(at.end - s0, 0, b.width);
     const std::int64_t r0 = std::max(left, c0), r1 = std::min(left + own, c1);           // the output columns inside the span
     if (r1 > r0) {
-      const Eigen::MatrixXd yb = nxr::spectral::filters::filter(all.middleCols(c0, c1 - c0).cast<double>(), pr.options, pr.design, pr.mean, static_cast<std::size_t>(r0 - c0), static_cast<std::size_t>(r1 - r0),
+      const Eigen::MatrixXd yb = nxr::spectral::filters::filter(all.middleCols(c0, c1 - c0).cast<double>(), pr.options, pr.design, pr.mean, static_cast<std::size_t>(r0 - c0), static_cast<std::size_t>(r1 - r0),  // time-domain: kept: spectral.filter, Brainstorm parity
                                                               at.origin >= s0, at.end <= s0 + b.width);
       for (std::int64_t r = 0; r < b.rows; ++r) for (std::int64_t c = r0; c < r1; ++c) y.re[static_cast<std::size_t>(r * own + (c - left))] = static_cast<float>(yb(r, c - r0));
     }
@@ -1299,7 +1299,7 @@ ng::NodeSpec filter_gain() {
     }
     const double fs = pr["sfreq"].get<double>();
     nxr::spectral::filters::Design d;
-    try { d = nxr::spectral::filters::design(filter_options(p, fs)); } catch (const std::invalid_argument& e) { ng::refuse(std::string("spectral.filter_gain: ") + e.what()); }
+    try { d = nxr::spectral::filters::design(filter_options(p, fs)); } catch (const std::invalid_argument& e) { ng::refuse(std::string("spectral.filter_gain: ") + e.what()); }  // time-domain: kept: spectral.filter_gain reads the design's frequency response (the spectral form of spectral.filter)
     const std::int64_t overlap = pr["overlap_samples"].get<std::int64_t>(), reach = static_cast<std::int64_t>(std::max(d.lookBehind, d.lookAhead));
     if (reach > overlap)
       ng::refuse("spectral.filter_gain: the design reaches " + std::to_string(reach) + " samples on each side, more than the stored FFT's overlap of " + std::to_string(overlap) +

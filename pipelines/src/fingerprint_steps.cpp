@@ -120,7 +120,7 @@ std::size_t hilbert_half_length(double sfreq, double lowest, double beta) {
   return static_cast<std::size_t>(std::ceil((A - 7.95) / (2.285 * dw) / 2));
 }
 struct HilbertPrepared { std::size_t half = 0; double beta = 8; bool envelope = false; };
-ng::NodeSpec hilbert() {
+ng::NodeSpec hilbert() {  // time-domain: kept: the fingerprint's analytic-signal node, MATLAB hilbert / Brainstorm parity
   ng::NodeSpec n;
   n.name = "spectral.hilbert";
   n.kind = ng::Kind::chunk;
@@ -163,7 +163,7 @@ ng::NodeSpec hilbert() {
     Eigen::MatrixXd X = Eigen::MatrixXd::Zero(b.rows, W + 2 * L);                       // zeros where the block holds nothing (the recording's ends)
     const std::int64_t a = std::max<std::int64_t>(0, first), e = std::min<std::int64_t>(b.width, first + W + 2 * L);
     if (e > a) X.middleCols(a - first, e - a) = all.middleCols(a, e - a).cast<double>();
-    const Eigen::MatrixXcd Z = nxr::optimisation::hilbert(X, nxr::optimisation::HilbertMethod::Fir, pr.half, pr.beta);
+    const Eigen::MatrixXcd Z = nxr::optimisation::hilbert(X, nxr::optimisation::HilbertMethod::Fir, pr.half, pr.beta);  // time-domain: debt: the analytic signal by FIR taps of samples; the spectral form is analytic_stored
     ng::Block z{b.rows, W, keep, keep, std::vector<float>(static_cast<std::size_t>(b.rows * W)), pr.envelope ? std::vector<float>() : std::vector<float>(static_cast<std::size_t>(b.rows * W))};
     for (std::int64_t r = 0; r < b.rows; ++r)
       for (std::int64_t t = 0; t < W; ++t) {
@@ -414,7 +414,7 @@ ng::NodeSpec connectome_feature() {
 
 void register_fingerprint_feature_nodes() {
   ng::Registry& r = ng::registry();
-  for (ng::NodeSpec n : {hilbert(), cov(), correlation(), spectral_feature(), connectome_feature()})
+  for (ng::NodeSpec n : {hilbert(), cov(), correlation(), spectral_feature(), connectome_feature()})  // time-domain: kept: registers the Brainstorm-parity Hilbert node
     if (!r.find(n.name)) r.add(std::move(n));
 }
 
