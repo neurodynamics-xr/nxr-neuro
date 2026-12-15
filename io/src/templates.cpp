@@ -59,31 +59,37 @@ std::map<std::string, std::pair<std::int64_t, std::string>> digests_under(const 
 
 std::string item_label(const PackageItem& i) { return i.table + " " + i.path; }
 
-Json manifest_of(const Database& db) {
-  const PackageRecord rec = read_package_record(db);
-  // a source named by its row's name in this package; an anchor row of another package keeps its id
-  auto name_of = [&](const char* table, const std::string& id) -> Json {
-    const auto r = db.one(std::string("SELECT name, subject_id FROM ") + table + " WHERE id = ?", {id});
-    return r && text(*r, "subject_id") == rec.subject_id ? Json(text(*r, "name")) : Json{{"id", id}};
-  };
-  // per table: (column, key in the manifest, table the column names)
-  const std::map<std::string, std::vector<std::array<const char*, 3>>> sources = {
+// what an item is made from, by the schema's source columns: (key in the manifest, table, id)
+struct Source { std::string key, table, id; };
+std::vector<Source> sources_of(const Database& db, const PackageItem& it) {
+  static const std::map<std::string, std::vector<std::array<const char*, 3>>> columns = {
       {"manifold", {{"derived_from_id", "derived_from", "manifold"}, {"component_of_id", "component_of", "manifold"}}},
       {"field", {{"manifold_id", "on", "manifold"}, {"derived_from_id", "derived_from", "field"}}},
       {"operator", {{"from_manifold_id", "from", "manifold"}, {"to_manifold_id", "to", "manifold"}, {"derived_from_id", "derived_from", "operator"}}},
       {"selection", {{"manifold_id", "on", "manifold"}}},
       {"statistic", {}}};
+  std::vector<Source> out;
+  const auto& cs = columns.at(it.table);
+  if (cs.empty()) return out;
+  std::string cols;
+  for (const auto& c : cs) cols += std::string(cols.empty() ? "" : ", ") + c[0];
+  const auto row = db.one("SELECT " + cols + " FROM " + it.table + " WHERE id = ?", {it.id});
+  for (const auto& c : cs) if (const auto v = opt_text(*row, c[0])) out.push_back({c[1], c[2], *v});
+  return out;
+}
+
+Json manifest_of(const Database& db) {
+  const PackageRecord rec = read_package_record(db);
+  // a source named by its row's name in this package; an anchor row of another package keeps its id
+  auto name_of = [&](const std::string& table, const std::string& id) -> Json {
+    const auto r = db.one("SELECT name, subject_id FROM " + table + " WHERE id = ?", {id});
+    return r && text(*r, "subject_id") == rec.subject_id ? Json(text(*r, "name")) : Json{{"id", id}};
+  };
   Json forms = Json::array();
   for (const auto& it : package_items(db)) {
     Json f{{"table", it.table}, {"name", it.name}, {"path", it.path}};
-    std::string cols;
-    for (const auto& c : sources.at(it.table)) cols += std::string(cols.empty() ? "" : ", ") + c[0];
-    if (it.table == "manifold") cols += ", n_vertices";
-    if (!cols.empty()) {
-      const auto row = db.one("SELECT " + cols + " FROM " + it.table + " WHERE id = ?", {it.id});
-      for (const auto& c : sources.at(it.table)) if (const auto v = opt_text(*row, c[0])) f[c[1]] = name_of(c[2], *v);
-      if (it.table == "manifold") f["n_vertices"] = integer(*row, "n_vertices");
-    }
+    for (const auto& src : sources_of(db, it)) f[src.key] = name_of(src.table, src.id);
+    if (it.table == "manifold") f["n_vertices"] = integer(*db.one("SELECT n_vertices FROM manifold WHERE id = ?", {it.id}), "n_vertices");
     std::string keys;
     for (const auto& [k, d] : digests_under(db, it.path)) keys += k + " " + std::to_string(d.first) + " " + d.second + "\n";
     f["sha256"] = sha256_hex(keys);
@@ -102,6 +108,71 @@ void write_manifest_beside(const fs::path& released, const Json& release) {
 Json template_manifest(const fs::path& package) {
   SubjectPackage p = SubjectPackage::open(package);
   return manifest_of(p.db());
+}
+
+OriginCompletion complete_origins(const fs::path& package, const std::map<std::string, OriginRecord>& roots, bool dry_run) {
+  OriginCompletion out;
+  std::map<std::string, OriginRecord> given;                        // "table:id" -> the origin this completion sets
+  std::vector<PackageItem> todo;
+  std::map<std::string, std::string> label;                          // "table:id" -> "table name"
+  {
+    SubjectPackage p = SubjectPackage::open(package);
+    if (p.record().kind != "template") throw refuse(package.string() + ": origins are completed for a template package, not a package of kind '" + p.record().kind + "'");
+    const Database& db = p.db();
+    for (const auto& it : package_items(db)) label[it.table + ":" + it.id] = it.table + " " + it.name;
+    std::set<std::string> used;
+    for (const auto& it : items_without_origin(db)) {
+      if (const auto r = roots.find(it.name); r != roots.end()) { given[it.table + ":" + it.id] = r->second; used.insert(it.name); out.set.push_back({{"item", item_label(it)}, {"from", "stated"}}); }
+      else todo.push_back(it);
+    }
+    for (const auto& [name, o] : roots) if (!used.count(name)) throw refuse("the stated origin of '" + name + "' names no item of the package without an origin record");
+    auto origin = [&](const Source& s) -> std::optional<OriginRecord> {
+      if (const auto g = given.find(s.table + ":" + s.id); g != given.end()) return g->second;
+      return origin_of(db, s.table, s.id);
+    };
+    // an item inherits its sources' terms (as a pipeline's outputs inherit its inputs'): repeated until nothing more is settled
+    for (bool progress = true; progress && !todo.empty();) {
+      progress = false;
+      std::vector<PackageItem> left;
+      for (const auto& it : todo) {
+        const auto srcs = sources_of(db, it);
+        std::vector<std::string> from, licences, attributions;
+        bool redistributable = true, complete = !srcs.empty();
+        auto add_unique = [](std::vector<std::string>& v, const std::string& x) { if (!x.empty() && std::find(v.begin(), v.end(), x) == v.end()) v.push_back(x); };
+        for (const auto& s : srcs) {
+          const auto o = origin(s);
+          if (!o) { complete = false; break; }
+          const auto l = label.find(s.table + ":" + s.id);
+          from.push_back(l != label.end() ? l->second : s.table + " " + s.id);
+          add_unique(licences, o->licence); add_unique(attributions, o->attribution);
+          redistributable = redistributable && o->redistributable;
+        }
+        if (!complete) { left.push_back(it); continue; }
+        auto join = [](const std::vector<std::string>& v) { std::string r; for (const auto& x : v) r += (r.empty() ? "" : "; ") + x; return r; };
+        given[it.table + ":" + it.id] = OriginRecord{"made in the template from " + join(from), join(licences), join(attributions), redistributable};
+        out.set.push_back({{"item", item_label(it)}, {"from", from}});
+        progress = true;
+      }
+      todo = std::move(left);
+    }
+    for (const auto& it : todo) {
+      Json missing = Json::array();
+      for (const auto& s : sources_of(db, it)) if (!origin(s)) { const auto l = label.find(s.table + ":" + s.id); missing.push_back(l != label.end() ? l->second : s.table + " " + s.id); }
+      out.unresolved.push_back({{"item", item_label(it)}, {"sources_without_origin", missing}});
+    }
+  }
+  if (dry_run) return out;
+  if (!out.unresolved.empty()) {
+    std::string list;
+    for (std::size_t i = 0; i < out.unresolved.size() && i < 10; ++i) list += (list.empty() ? "" : ", ") + out.unresolved[i]["item"].get<std::string>();
+    throw refuse(package.string() + ": " + std::to_string(out.unresolved.size()) + " item(s) have no origin record and no source that has one; state theirs (or their sources'): " + list +
+                 (out.unresolved.size() > 10 ? ", ..." : "") + " (nothing was written)");
+  }
+  DatasetWriter w = open_package_writer(package);
+  for (const auto& [key, o] : given) { const auto c = key.find(':'); set_origin(w.db(), key.substr(0, c), key.substr(c + 1), o); }
+  w.close();
+  out.written = true;
+  return out;
 }
 
 Json TemplateRef::to_json() const {

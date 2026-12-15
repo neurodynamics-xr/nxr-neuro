@@ -21,11 +21,15 @@
 //                            [--max-end-distance MM] [--hcp-points N]] [--accept-unlisted-sources] [--home-dataset N]
 //   package registration-create --package P --name N --from NAME@VERSION --to NAME@VERSION --from-sphere S --to-sphere S [--method shepard|nearest|barycentric]
 //                               [--neighbours K] [--one-direction] [--templates DIR ...] [--home-dataset N] [--source TEXT --licence TEXT --attribution TEXT --redistributable yes|no]
+#include <fstream>
+#include <map>
+
 #include "cli.h"
 #include "nxr/io/catalogue.h"
 #include "nxr/io/migrate.h"
 #include "nxr/io/migrate_frame.h"
 #include "nxr/io/subject_package.h"
+#include "nxr/io/templates.h"
 #ifdef NXR_NEURO_WITH_PIPELINES
 #include "nxr/pipelines/face.h"
 #include "nxr/pipelines/eigen_migrate.h"
@@ -154,6 +158,17 @@ int package_main(const std::vector<std::string>& argv) {
   } else if (action == "release") {
     const Args a = parse(prog, rest, {"--package", "--name", "--template-version", "--released-by", "--into"}, {}, {"--package", "--name", "--template-version", "--released-by", "--into"});
     emit_result(task::release_template({a.get("--package"), a.get("--name"), a.get("--template-version"), a.get("--released-by"), a.get("--into")}).result);
+  } else if (action == "origins") {
+    const Args a = parse(prog, rest, {"--package", "--roots"}, {"--dry-run"}, {"--package"});
+    std::map<std::string, OriginRecord> roots;
+    if (const auto f = a.maybe("--roots")) {
+      std::ifstream in(*f);
+      if (!in) throw Error(code::not_found, *f + ": cannot read the stated origins");
+      for (const auto& [name, o] : Json::parse(in).items())
+        roots[name] = OriginRecord{o.at("source").get<std::string>(), o.at("licence").get<std::string>(), o.at("attribution").get<std::string>(), o.at("redistributable").get<bool>()};
+    }
+    const OriginCompletion c = complete_origins(a.get("--package"), roots, a.flag.count("--dry-run") > 0);
+    emit_result(Json{{"set", c.set}, {"unresolved", c.unresolved}, {"written", c.written}});
   } else if (action == "release-redistributable") {
     const Args a = parse(prog, rest, {"--package", "--into", "--released-by"}, {}, {"--package", "--into", "--released-by"});
     emit_result(task::release_redistributable({a.get("--package"), a.get("--into"), a.get("--released-by")}).result);
@@ -219,7 +234,7 @@ int package_main(const std::vector<std::string>& argv) {
 #endif
   } else {
     throw Usage("nxr-neuro package: error: argument action: invalid choice: '" + action +
-                "' (choose from 'create', 'verify', 'show', 'register', 'status', 'select', 'index', 'participants-import', 'participants-export', 'split', 'join', 'migrate-selections', 'migrate-template-links', 'migrate-measurements', 'migrate-eigensolve', 'migrate-glue', 'release', 'release-redistributable', 'templates', 'registration-create', 'template-create')");
+                "' (choose from 'create', 'verify', 'show', 'register', 'status', 'select', 'index', 'participants-import', 'participants-export', 'split', 'join', 'migrate-selections', 'migrate-template-links', 'migrate-measurements', 'migrate-eigensolve', 'migrate-glue', 'origins', 'release', 'release-redistributable', 'templates', 'registration-create', 'template-create')");
   }
   return 0;
 }

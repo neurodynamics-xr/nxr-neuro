@@ -102,6 +102,24 @@ int main() {
     CHECK(!fs::exists(shelf / "bare@1.0.nxr.zarr"));
   }
 
+  // COMPLETE ORIGINS: a root is stated, what is made from it inherits its terms; a dry run writes nothing; an unstated root refuses
+  {
+    const fs::path c = make_template(root / "work" / "C.nxr.zarr", "C", false);
+    const OriginCompletion dry = complete_origins(c, {}, true);
+    CHECK(!dry.written && dry.set.empty() && dry.unresolved.size() == 3);   // the sphere has no source; the map and the tiles wait on it
+    CHECK(has(what_of([&] { complete_origins(c, {}, false); }), "no source that has one"));
+    CHECK_EQ(items_without_origin(SubjectPackage::open(c).db()).size(), std::size_t(3));                       // nothing written
+    CHECK(has(what_of([&] { complete_origins(c, {{"nothing", OriginRecord{"s", "l", "a", true}}}, false); }), "names no item"));
+    const OriginCompletion done = complete_origins(c, {{"sphere", OriginRecord{"a synthetic sphere", "CC0", "the test authors", true}}}, false);
+    CHECK(done.written && done.set.size() == 3 && done.unresolved.empty());
+    CHECK(items_without_origin(SubjectPackage::open(c).db()).empty());
+    const SubjectPackage cp = SubjectPackage::open(c);
+    for (const auto& it : package_items(cp.db())) if (it.name == "reference_map") {
+      const auto o = origin_of(cp.db(), it.table, it.id);
+      CHECK(o && o->licence == "CC0" && o->redistributable && has(o->source, "manifold sphere"));
+    }
+  }
+
   // RELEASE: a frozen copy in the shelf, the same content hash
   const fs::path work = make_template(root / "work" / "A.nxr.zarr", "A");
   const std::string work_hash = hash_of(work);
