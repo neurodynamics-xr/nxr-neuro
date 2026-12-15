@@ -1341,12 +1341,15 @@ std::string Unit::surface(const SurfaceOut& o) {
   if (o.acquisition_id) ms.cols.set("acquisition_id", *o.acquisition_id);
   if (o.derived_from_id) ms.cols.set("derived_from_id", *o.derived_from_id);
   if (o.description) ms.cols.set("comment", *o.description);
-  ms.cols.json("producer_json", producer_of(by_, o.output, o.producer));
+  Json producer = producer_of(by_, o.output, o.producer);
+  const std::optional<ManifoldGrid> grid = grid_for("surface", o.vertices.f64, o.faces, o.name, path, producer);   // the grid belongs to the manifold
+  ms.cols.json("producer_json", producer);
   const Values& v = o.vertices;
   const std::vector<std::int32_t>& f = o.faces;
-  ms.populate = [&sub, &v, &f, path, n, m](Store&, const std::string&) {
+  ms.populate = [&sub, &v, &f, &grid, path, n, m](Store&, const std::string&) {
     sub.write_array(path + "/vertices", view(v.f64, {n, 3}));
     sub.write_array(path + "/faces", view(f, {m, 3}));
+    if (grid) write_grid(sub, path, *grid);
   };
   return sub.manifold(std::move(ms));
 }
@@ -1494,7 +1497,9 @@ std::string Unit::graph(const GraphOut& o) {
   if (o.derived_from_id) ms.cols.set("derived_from_id", *o.derived_from_id);
   if (o.description) ms.cols.set("comment", *o.description);
   ms.cols.set("n_edges", nE);
-  ms.cols.json("producer_json", producer_of(by_, o.output, o.producer));
+  Json producer = producer_of(by_, o.output, o.producer);
+  const std::optional<ManifoldGrid> grid = grid_for("graph", o.vertices.f64, o.edges, o.name, path, producer);   // the grid belongs to the manifold
+  ms.cols.json("producer_json", producer);
   ms.extent = extent_of(o.vertices.f64.data(), n, 3);
   {   // a graph manifold's measure: its total length (the sum of its edges', each a vertex's half to its dual cell)
     double length = 0;
@@ -1507,9 +1512,10 @@ std::string Unit::graph(const GraphOut& o) {
   }
   const Values& v = o.vertices;
   const std::vector<std::int32_t>& e = o.edges;
-  ms.populate = [&sub, &v, &e, path, n, nE](Store&, const std::string&) {
+  ms.populate = [&sub, &v, &e, &grid, path, n, nE](Store&, const std::string&) {
     sub.write_array(path + "/vertices", view(v.f64, {n, 3}));
     if (nE) sub.write_array(path + "/edges", view(e, {nE, 2}));
+    if (grid) write_grid(sub, path, *grid);
   };
   return sub.manifold(std::move(ms));
 }
@@ -1635,6 +1641,22 @@ void Unit::edit_manifold_producer(const std::string& manifold_id, const std::str
   const std::string now = now_utc(false);
   producer["edits"].push_back(Json{{"edit", key}, {"utc", now}, {"tool", by_.tool}, {"note", note}});
   db.execute("UPDATE manifold SET producer_json = ?, modified_utc = ?, modified_by = ? WHERE id = ?", {V(jdump(producer)), V(now), V(by_.tool), V(manifold_id)});
+}
+
+Json Unit::grid(const std::string& manifold_id, const ManifoldGrid& grid) {
+  need_open(open_);
+  const auto m = impl_->db->one("SELECT name, type, path, n_vertices, producer_json FROM manifold WHERE id = ?", {V(manifold_id)});
+  if (!m) throw Error(code::no_such_row, "manifold " + manifold_id + ": no such row");
+  const std::string name = text(*m, "name"), type = text(*m, "type");
+  if (type != "surface" && type != "graph") throw Error(code::invalid_argument, "'" + name + "' is a " + type + ": only a surface's or a graph manifold's grid is stored (a line's or a lattice's is its rows)");
+  if (is_null(*m, "path")) throw Error(code::invalid_argument, "'" + name + "' has no node to hold its grid");
+  const Json producer = Json::parse(opt_text(*m, "producer_json").value_or("{}"), nullptr, false);
+  if (producer.is_object() && producer.contains("grid") && producer["grid"].is_object() && producer["grid"].contains("codes"))
+    throw Error(code::already_exists, "'" + name + "' has its grid");
+  if (static_cast<std::int64_t>(grid.codes.size()) != integer(*m, "n_vertices")) throw Error(code::invalid_argument, "'" + name + "': a grid of another vertex count");
+  const Json record = write_grid(*impl_->writer, text(*m, "path"), grid);
+  edit_manifold_producer(manifold_id, "grid", record, "its grid, added to a manifold stored before grids were stored with it");
+  return record;
 }
 
 Json Unit::edit_projector_status(const std::string& operator_id, int status, const std::optional<std::string>& note, const std::optional<std::string>& by) {

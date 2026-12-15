@@ -100,9 +100,11 @@ blocks**, the chunk service, and the PR checklist. Design a new pipeline as its 
   Only the sequencer writes: a follower ADOPTS what a store wrote (a made object it makes from its description and arrays, sent once). A copy that reads
   no dataset makes the objects in play from their ROWS, sent by its sequencer (`Subject::remote`, `Subject::describe`): an object is made from its
   properties, and a file is one way to supply them.
-- **A stored grid tree is read, never recomputed**: a surface's grid with a stored tree reads its codes (one small integer array, through the tree
-  selection's own row) and the area from the manifold's row; the geometry is read through the object only when a step first needs it (levels' complexes,
-  centres, incidence). The tree is made from the geometry only when none is stored or the surface is made. That the method remakes the stored tree is a
+- **The grid belongs to the manifold**: a line's or a lattice's grid is closed form, from its rows; a surface's (a graph manifold's) tree is stored ON
+  the manifold, made by the writer when the manifold is stored: its codes and order beside the positions in the manifold's node, its record (method,
+  version, depth, slots, pieces, occupied cells of each level, measure) in the manifold's row. Its structure (levels, scales) is read from the row
+  alone on any copy; its grid reads the codes (one small integer array) and the geometry only when a step first needs it. A manifold stored before
+  grids were stored with it gets its grid once (io's `add_grid`, the session's `store_grid_tree`). That the method remakes the stored tree is a
   test's check, not every open's.
 - **A filterbank with one member is a filter**: one grid level gives the all-pass filter of its kind (time, graph, joint), and the gains are evaluated for
   the members asked only.

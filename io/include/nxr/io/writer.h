@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "nxr/io/array_writer.h"
+#include "nxr/io/manifold_grid.h"
 #include "nxr/io/database.h"
 #include "nxr/io/small_file_store.h"
 #include "nxr/io/store.h"
@@ -195,6 +196,20 @@ struct ManifoldSpec {
  *  triangles'; without: null, a set of points has none), bounding_box: {min, max} per coordinate, in the positions' coordinate system and unit}.
  *  `from`: the first vertex the faces count from (a component of a larger array). */
 Json extent_of(const double* positions, std::int64_t n, int dims, const std::int32_t* faces = nullptr, std::int64_t nF = 0, std::int64_t from = 0);
+class SubjectWriter;
+/** THE MAKER of a manifold's grid from its positions [n x 3] and its cells (a surface's faces [m x 3], a graph manifold's edges [e x 2]), for `kind`
+ *  "surface" or "graph". io computes nothing: the library that computes grids installs it (nxr_pipelines does, when it is linked), and every writer of
+ *  a surface or a graph manifold then stores the manifold's grid with it. With none installed, a manifold is stored without its grid (`add_grid` adds it). */
+using GridMaker = std::function<ManifoldGrid(const std::string& kind, const std::vector<double>& positions, const std::vector<std::int32_t>& cells, const std::string& name)>;
+void set_grid_maker(GridMaker maker);
+const GridMaker& grid_maker();
+/** writes a grid's two arrays under the manifold's node `path` and returns its record as the manifold's row keeps it (the arrays' paths added) */
+Json write_grid(SubjectWriter& sub, const std::string& path, const ManifoldGrid& grid);
+/** a writer's step for a manifold it is about to store at `path`: its grid made by the installed maker (none installed: nothing), its record put in
+ *  `producer["grid"]` with the arrays' paths; a mesh the maker refuses is stored without a grid, the reason kept as `producer["grid"]` {refused}.
+ *  The arrays are written by write_grid when the manifold's own are. */
+std::optional<ManifoldGrid> grid_for(const std::string& kind, const std::vector<double>& positions, const std::vector<std::int32_t>& cells, const std::string& name,
+                                     const std::string& path, Json& producer);
 
 struct ContributionSpec { double weight = 1; std::string subject_id; std::optional<std::string> source_field_id; };
 struct SparseArrays {                       // CSC / CSR (D160): a group at the node's path

@@ -209,8 +209,8 @@ class Session {
   std::shared_ptr<const grid::ProductGrid> grid(const std::string& manifold_id, const std::optional<Through>& through = std::nullopt);
   /** the addressed joint cell (std::invalid_argument: no address yet) */
   grid::JointCell cell() const;
-  /** what a result stored per grid cell of a manifold records: {grid_tree: the stored tree's id (stored now if it is not yet; null for a line, its own
-   *  order), grid_mode}; through this copy's writer when it orders the operations */
+  /** what a result stored per grid cell of a manifold records: {grid_tree: the id of the manifold whose stored grid it is (its grid added now if it has none; null for a
+   *  line, its own order), grid_mode}; through this copy's writer when it orders the operations */
   Json cell_record(const std::string& manifold_id);
   /** THE GEODESIC shot from the anchor along the heading for `length` (the surface's unit; nxr::geometry::query::traceGeodesic): {positions [[x, y, z]],
    *  vertices, weights (each point's place on the mesh), length, hit_boundary}; std::invalid_argument when the address is not on a surface */

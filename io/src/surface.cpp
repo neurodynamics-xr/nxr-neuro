@@ -180,6 +180,7 @@ SurfaceInfo add_surface(SubjectWriter& sub, const SurfaceOptions& opt, const std
   producer["mesh_health"] = health.as_attrs();
   if (!flipped.empty()) producer["flipped"] = flipped;
   if (opt.producer) for (auto it = opt.producer->begin(); it != opt.producer->end(); ++it) producer[it.key()] = it.value();
+  const std::optional<ManifoldGrid> grid = grid_for("surface", vertices, faces, name, path, producer);   // THE GRID belongs to the manifold: made with it
   const bool primary = opt.primary && folder == folder_for("surface", "cortex") && !has_primary(sub);
   m.cols.set("n_faces", nf).set("is_primary", primary ? 1 : 0);
   if (opt.comment) m.cols.set("comment", *opt.comment); else m.cols.null("comment");
@@ -190,6 +191,7 @@ SurfaceInfo add_surface(SubjectWriter& sub, const SurfaceOptions& opt, const std
   m.populate = [&](Store&, const std::string&) {
     sub.write_array(path + "/vertices", view(vertices, {nv, 3}));
     sub.write_array(path + "/faces", view(faces, {nf, 3}));
+    if (grid) write_grid(sub, path, *grid);
   };
   SurfaceInfo info;
   info.id = sub.manifold(std::move(m));

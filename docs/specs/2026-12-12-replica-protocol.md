@@ -116,7 +116,7 @@ that arrives before the replica is attached waits. Messages are delivered whole 
   stored object the operation names, or the state and the operations missed name, and what it relates to, first; each described once a link). The copy
   makes a REMOTE SUBJECT from a subject's description (`Subject::remote`: no database; its stored objects made from the descriptions it is given) and
   `open_subject` opens it in place of the dataset; a store is adopted from the rows in the echo. Arrays still come only by request: before an operation
-  that names a manifold is applied, the copy asks (`read`, whole) for the arrays its grid reads (the manifold's, its factors', its stored grid tree's;
+  that names a manifold is applied, the copy asks (`read`, whole) for the arrays its grid reads (the manifold's, its stored grid's among them, and its factors';
   a field preset's field), and applies it when they are here; any other array is read by `read` or `read_cells`.
 - **The browser module** (`bindings/wasm-io`, target `nxr_session_web`; `web.mjs`, `nxrSession()`): the session and classes alone, for a page, a worker or
   Node, with no disk (its file system is in memory and empty). It is such a copy, or a standalone sequencer whose store is refused (storage in a browser

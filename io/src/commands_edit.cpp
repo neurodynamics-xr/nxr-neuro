@@ -201,6 +201,14 @@ CommandResult edit_manifold(const EditManifoldRequest& rq, const Progress& progr
   });
 }
 
+CommandResult add_grid(const AddGridRequest& rq, const Progress& progress) {
+  return in_unit_of(rq.dataset, rq.subject, rq.created_by, producer_for("add grid", rq.created_by), progress, [&](const Subject& ts, Unit& u, SubjectWriter&) {
+    const auto m = ts.by_id_or_name(Cls::manifold, rq.manifold);
+    if (!m) throw Error(code::no_such_row, "the subject holds no manifold named '" + rq.manifold + "'");
+    return Json{{"class", "manifold"}, {"name", m->name}, {"id", m->id}, {"grid", u.grid(m->id, rq.grid)}};
+  });
+}
+
 CommandResult edit_operator(const EditOperatorRequest& rq, const Progress& progress) {
   if (!rq.status) throw Refused("nothing to change: give --status 0|1 (a projector's status: 0 inactive, 1 active)");
   if (*rq.status != "0" && *rq.status != "1") throw Refused("--status " + *rq.status + " (0 inactive or 1 active)");

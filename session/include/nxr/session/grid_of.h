@@ -30,25 +30,19 @@ struct Through {
   std::vector<std::int64_t> vertex_channel;
 };
 
-/** THE STORED TREE of a surface (the rule: stored order is canonical; the tree is stored ONCE a manifold, when something stored per grid cell first needs
- *  it, or when asked): two selections of the surface, made through `add selection`, element order "stored":
- *    `<surface> grid tree`   a partition: each vertex's finest tree code (h 2^depth + t); its producer `grid_tree` {method, version, depth, slots,
- *                            pieces [[first position, positions] ...], order}: the cells of level l are code >> (depth - l), their positions the runs of
- *                            the order (the cells' starts are that closed form, not stored)
- *    `<surface> grid order`  an indices selection: the vertices in grid order (`order`)
- *  A grid is made from the stored tree when there is one: under the same method version the tree is also recomputed and must equal it (codes and order),
- *  else refused with the reason, so a change of the method never reinterprets a stored cell number silently; under another version the stored tree is used.
- *  store_tree finds it or stores it and returns its id; results stored per grid cell record that id and the grid's mode (Session::cell_record). */
+/** THE GRID BELONGS TO THE MANIFOLD: a surface's (a graph manifold's) tree is stored on the manifold itself (nxr/io/manifold_grid.h: its codes and order in
+ *  the manifold's node, its record {method, version, depth, slots, pieces, occupied, measure[, lambda_max]} in its row), made by the writer when the
+ *  manifold is stored. A grid is read from it when there is one (its codes only; the geometry when a step first needs it); under the same method version a
+ *  test checks that the method remakes it. store_tree adds the grid to a manifold stored before grids were stored with it (io's add_grid) and returns
+ *  the manifold's id (the grid's holder; nothing is added when it has one): what results stored per grid cell record (Session::cell_record). */
 std::string store_tree(const std::shared_ptr<io::classes::Manifold>& surface);
 
 /** THE GRID'S STRUCTURE FROM THE ROWS ALONE (no array read): {kind, levels: [{level, grid_cells, size, scale}], measure, lambda_max, source} in a mode;
- *  a product: {factors: [...]}. A line's from its count, spacing and origin; a surface's from its row (n_vertices, the extent's measure) and its stored
- *  tree's row (depth, the occupied grid cells of each level), then the vertex level (one vertex a grid cell). Scales: a line's level its frequency (Hz),
+ *  a product: {factors: [...]}. A line's from its count, spacing and origin; a surface's from its row (n_vertices, the extent's measure) and its grid's
+ *  record (depth, the occupied grid cells of each level), then the vertex level (one vertex a grid cell). Scales: a line's level its frequency (Hz),
  *  a surface's the top of its Weyl band, min(4 pi grid_cells / measure, lambda_max), lambda_max = 4 pi n / measure. When the rows lack the measure or the
  *  tree (a manifold added before them, a tree not stored yet), it is computed from the arrays and `source` says what was computed. */
 io::Json structure_of(const std::shared_ptr<io::classes::Manifold>& manifold, const grid::GridMode& mode = {});
-std::string tree_name(const std::string& surface);
-std::string order_name(const std::string& surface);
 
 /** A MANIFOLD'S FILTERBANK: one of the three filterbanks (graph, time, joint), its arguments read from the manifold's grid. Nothing is designed here.
  *  A factor's DOMAIN: a line's frequency [0, Nyquist]; a surface's eigenvalue of the pencil (L, star0), [0, 4 pi n / measure] (Weyl); a graph

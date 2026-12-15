@@ -261,6 +261,7 @@ export declare class Session {
   store_io(made: Instance | string, name?: string | null, subject?: string | null): Promise<Applied>;
   set_address(manifold: Manifold | string, at?: { vertex?: number; space_level?: number; time_level?: number; time_cell?: number }): Applied;
   set_grid_mode(kind?: 'dyadic' | 'uniform', ratio?: number, grid_cell_vertices?: number, grid_cell_samples?: number): Applied;
+  /** the grid of a surface (a graph manifold) stored before grids were stored with it, added to it (io's add_grid); nothing when it has one */
   store_grid_tree(manifold: Manifold | string): Applied;
   coarser(part: 'space' | 'time'): Applied;
   finer(part: 'space' | 'time'): Applied;

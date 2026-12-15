@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "nxr/io/finder.h"
+#include "nxr/io/manifold_grid.h"
 #include "nxr/io/json_text.h"
 #include "nxr/io/writer.h"
 
@@ -217,6 +218,16 @@ struct AddSurfaceRequest {
   std::string created_by;
 };
 CommandResult add_surface(const AddSurfaceRequest& request, const Progress& progress = {});
+
+/** `add grid`: A MANIFOLD'S GRID added to a surface or a graph manifold stored before grids were stored with it (Unit::grid; writer.h, ManifoldGrid): the grid is the
+ *  caller's, made by the library that computes grids (the session's `store_grid_tree`). One unit: the arrays and the record, or nothing. */
+struct AddGridRequest {
+  std::string dataset, subject;
+  std::string manifold;                    // by id or name
+  ManifoldGrid grid;
+  std::string created_by;
+};
+CommandResult add_grid(const AddGridRequest& request, const Progress& progress = {});
 
 /** `add fibres`: a FIBRE BUNDLE computed elsewhere (a tractography, a synthetic bundle), stored exactly as the template importers store one (nxr::io::fibers::store_bundle: the
  *  `curve` manifold `<name>` at `fibre/<name>`, fibre-major points in the subject's SCS in metres, its producer record naming the points per fibre, the precision and the origin),
