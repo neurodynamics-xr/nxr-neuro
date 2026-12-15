@@ -143,7 +143,7 @@ def test_modes_and_operations(demo):
     assert session.set_grid_mode("dyadic", ratio=3)["result"].startswith("refused") and session.grid_mode == four
     # the grid belongs to the manifold: stored with it when it was added (its record a property from its row), what a result per grid unit records
     helmet = nn.open_dataset(ds).subject("S1").manifold("helmet")
-    assert helmet.grid_record["version"] == 1 and {"grid_codes", "grid_order"} <= set(helmet.array_names)
+    assert helmet.grid_record["version"] == 1 and {"grid_codes", "grid_order"} <= set(helmet.array_names())
     assert session.store_grid_tree(s.manifold("helmet"))["result"] == "applied"   # it has its grid: nothing added
     assert session.cell_record(s.manifold("helmet x clock")) == {"grid_tree": helmet.id, "grid_mode": {"kind": "dyadic", "ratio": 4, "grid_cell_vertices": 0, "grid_cell_samples": 0}}
     again = nn.open_dataset(ds).subject("S1").manifold("helmet").grid()
