@@ -82,7 +82,7 @@ std::string Instance::name() const { return row_.contains("name") && row_["name"
 const std::vector<std::string>& Instance::own_property_names(Class c) {
   static const std::vector<std::string> manifold = {"kind", "topology_kind", "rank", "n_components", "closed", "orientable", "winding",
                                                     "form", "coordinate_system", "origin", "spacing", "unit", "measure", "bounding_box",
-                                                    "dimensions", "rate", "names"};
+                                                    "dimensions", "grid_record", "rate", "names"};
   static const std::vector<std::string> field = {"rate", "n_samples", "n_channels"};
   static const std::vector<std::string> selection = {"names"};
   static const std::vector<std::string> measurement = {"id", "merge", "n_members"};
@@ -640,6 +640,20 @@ std::shared_ptr<Manifold> make_manifold(const Records& rec, const std::string& i
   const Json extent = producer.is_object() ? producer.value("extent", Json()) : Json();
   own["measure"] = extent.is_object() ? extent.value("measure", Json()) : Json();
   own["bounding_box"] = extent.is_object() ? extent.value("bounding_box", Json()) : Json();
+  // ITS GRID (a surface's, a graph manifold's): the record from its row, the two arrays in its node (writer.h, ManifoldGrid); a manifold stored before grids
+  // were stored with it has none (Unit::grid adds it), and its measure from the grid's record when the row has no extent
+  Json grid = producer.is_object() ? producer.value("grid", Json()) : Json();
+  if (grid.is_object() && grid.contains("codes") && grid.contains("order")) {
+    keys["grid_codes"] = grid["codes"];
+    keys["grid_order"] = grid["order"];
+    own["arrays_"] = keys;
+    grid.erase("codes");
+    grid.erase("order");
+    if (own["measure"].is_null() && grid.contains("measure")) own["measure"] = grid["measure"];
+  } else {
+    grid = Json();
+  }
+  own["grid_record"] = grid;
   // a closed-form geometry (a line, an image, a volume: the product of its lines): its axes, and its extent from them
   Json dims = Json::array();
   bool closed = m->geometry && m->geometry->form == "closed_form" && !m->dimensions.empty();
@@ -924,6 +938,7 @@ std::optional<Json> Manifold::own_property(const std::string& name) const {
     for (const auto label : members.element_labels()) out.push_back(label < 0 ? std::string() : members.name_of(label));
     return out;
   }
+  if (name == "grid_record") return own_.value("grid_record", Json());   // a made manifold's: none (its grid is made from its properties)
   if (name == "factors_" || name == "arrays_" || !own_.contains(name)) return std::nullopt;
   return own_[name];
 }

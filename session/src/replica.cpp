@@ -315,8 +315,6 @@ void Replica::describe(Link& link, const std::shared_ptr<cl::Instance>& o, Json&
   try {
     if (const auto m = std::dynamic_pointer_cast<cl::Manifold>(o)) {
       if (const auto by = m->made_by()) for (const auto& f : by->of) describe(link, f, objects);
-      if (m->holder() && m->kind() != std::optional<std::string>("line"))   // a surface's stored grid tree, which its grid reads
-        try { describe(link, m->holder()->selection(tree_name(m->name())), objects); } catch (const std::exception&) {}
     } else if (const auto sl = std::dynamic_pointer_cast<cl::Selection>(o)) {
       if (const auto by = sl->made_by()) for (const auto& f : by->of) describe(link, f, objects);
     }
@@ -650,7 +648,6 @@ bool Replica::fetched(const Operation& op) {
       add(m);
       try {
         if (const auto by = m->made_by()) for (const auto& f : by->of) add(f);
-        if (m->holder() && m->kind() != std::optional<std::string>("line")) add(m->holder()->selection(tree_name(m->name())));
       } catch (const std::exception&) {}
     } else if (const auto f = std::dynamic_pointer_cast<cl::Field>(o); f && op.name == "set_navigation_preset") {
       add(f);   // the field the preset follows

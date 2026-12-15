@@ -126,7 +126,7 @@ class Session:
         return self._s.extent()
 
     def cell_record(self, manifold) -> dict:
-        """what a result stored per grid unit of `manifold` records: {grid_tree: the stored tree's id (stored now if it is not yet), grid_mode}"""
+        """what a result stored per grid unit of `manifold` records: {grid_tree: the id of the manifold whose stored grid it is (added now if it has none), grid_mode}"""
         return json.loads(self._s.cell_record(_id(manifold)))
 
     def trace_geodesic(self, length: float) -> dict:
@@ -186,6 +186,7 @@ class Session:
         return self.do("set_grid_mode", kind=kind, ratio=int(ratio), grid_cell_vertices=int(grid_cell_vertices), grid_cell_samples=int(grid_cell_samples))
 
     def store_grid_tree(self, manifold) -> dict:
+        """the grid of a surface (a graph manifold) stored before grids were stored with it, added to it (io's add_grid: its arrays in its node, its record in its row); nothing when it has one"""
         return self.do("store_grid_tree", manifold=_id(manifold))
 
     def coarser(self, part: str) -> dict:

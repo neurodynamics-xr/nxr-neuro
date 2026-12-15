@@ -20,6 +20,7 @@
 
 #include "nxr/io/chunk_loop.h"
 #include "nxr/io/finder.h"
+#include "nxr/io/manifold_grid.h"
 #include "nxr/io/json_text.h"
 #include "nxr/io/measurement_query.h"
 #include "nxr/io/selection_store.h"
@@ -561,6 +562,10 @@ class Unit {
   // one entry of a manifold's provenance record (`producer_json[key]`) set to `value`, with an edit entry appended (`producer_json.edits`: the key, who, when, the note): what a migration adds to a
   // record made by an earlier version (the glue's relation); the manifold's arrays are not touched
   void edit_manifold_producer(const std::string& manifold_id, const std::string& key, const Json& value, const std::string& note);
+  // A MANIFOLD'S GRID added to a manifold stored before grids were stored with it (writer.h, ManifoldGrid): its two arrays written in the manifold's node, its record
+  // set as `producer_json.grid` (an edit entry appended). Refused for a manifold that has its grid, a kind with no stored grid (a surface's or a graph manifold's only),
+  // or a grid of another vertex count. Returns the record as stored.
+  Json grid(const std::string& manifold_id, const ManifoldGrid& grid);
   struct EntryEdit { std::optional<std::string> name, label, description; std::optional<std::array<int, 3>> colour; Json params; };
   void edit_dictionary_entry(const std::string& dictionary_id, std::int64_t code, const EntryEdit& edit);
   void replace_dictionary_entries(const std::string& dictionary_id, const std::vector<DictionaryOut::Entry>& entries);

@@ -501,6 +501,40 @@ std::string SubjectWriter::geometry(const GeometrySpec& spec) {
   return gid;
 }
 
+GridMaker& grid_maker_slot() {
+  static GridMaker maker;
+  return maker;
+}
+void set_grid_maker(GridMaker maker) { grid_maker_slot() = std::move(maker); }
+const GridMaker& grid_maker() { return grid_maker_slot(); }
+
+std::optional<ManifoldGrid> grid_for(const std::string& kind, const std::vector<double>& positions, const std::vector<std::int32_t>& cells, const std::string& name,
+                                     const std::string& path, Json& producer) {
+  const auto& make = grid_maker();
+  if (!make) return std::nullopt;
+  try {
+    ManifoldGrid g = make(kind, positions, cells, name);
+    producer["grid"] = g.record;
+    producer["grid"]["codes"] = path + "/grid_codes";
+    producer["grid"]["order"] = path + "/grid_order";
+    return g;
+  } catch (const std::exception& e) {
+    producer["grid"] = Json{{"refused", e.what()}};
+    return std::nullopt;
+  }
+}
+
+Json write_grid(SubjectWriter& sub, const std::string& path, const ManifoldGrid& grid) {
+  const auto n = static_cast<std::int64_t>(grid.codes.size());
+  if (n < 1 || static_cast<std::int64_t>(grid.order.size()) != n) throw Error(code::invalid_argument, path + ": a grid's codes and order are one value a vertex each");
+  Json record = grid.record;
+  record["codes"] = path + "/grid_codes";
+  record["order"] = path + "/grid_order";
+  sub.write_array(record["codes"].get<std::string>(), view(grid.codes, {n}));
+  sub.write_array(record["order"].get<std::string>(), view(grid.order, {n}));
+  return record;
+}
+
 Json extent_of(const double* p, std::int64_t n, int dims, const std::int32_t* faces, std::int64_t nF, std::int64_t from) {
   Json lo = Json::array(), hi = Json::array();
   for (int d = 0; d < dims; ++d) {
