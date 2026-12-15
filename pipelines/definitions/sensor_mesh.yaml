@@ -1,7 +1,7 @@
 # THE SENSOR MESH: the good channels of one sensor type (MEG or EEG) as a surface, a triangulated helmet (MEG) or cap (EEG) whose vertices ARE those channels. The same surface as
 # `sensor_surface` makes, with the channels chosen from the channels' own labellings instead of a pick named by hand, so that importing a subject can make it with no hand step.
 # A manifold DERIVED from the channels: vertex i is the channel `<name>_map`[i] of the channels manifold, so a field on those channels is a field on the surface's vertices with
-# no mapping, and the channels get what any surface has (the intrinsic complex and its operators, the Hodge-Dirac modes: `run eigenmodes --surface <name>`).
+# no mapping, and the channels get what any surface has (the intrinsic complex and its operators, the Hodge-Dirac modes: `run eigensolve --surface <name>`).
 #
 # THE GRAPH:  type, quality (the channels' labellings: a channel's type, e.g. MEG GRAD, and its quality, good or bad) --[meeg.good_channels_of_type]--> pick [m];
 #             channels, pick --[meeg.channel_positions]--> positions [m x 3], channel_index [m];  positions --[geometry.point_set_mesh]--> faces [F x 3];

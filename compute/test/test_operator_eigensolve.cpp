@@ -1,4 +1,4 @@
-// Named-operator eigensolve: eigenProblemFor / eigenOperator + ℍ-multiplet
+// Named-operator eigensolve: eigenProblemFor / operatorEigensolve + ℍ-multiplet
 // reconstruction + dense verification path.
 #include "nxr/geometry/curvature.h"
 #include "nxr/geometry/frames.h"
@@ -7,7 +7,7 @@
 #include "nxr/geometry/trivial_connection.h"
 #include "nxr/geometry/transport.h"
 #include "nxr/geometry/dirac.h"
-#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/spectral/surface/hodge_split.h"
 #include "nxr/spectral/surface/surface_calculus.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/mesh.h"
@@ -77,22 +77,22 @@ static void testBlockKronAndProblem() {
 }
 
 static void testCotanMatchesDirect() {
-    std::cout << "\n=== eigenOperator(cotan): the shift ladder vs the dense solve (and the old fixed σ = -1e-8) ===\n";
+    std::cout << "\n=== operatorEigensolve(cotan): the shift ladder vs the dense solve (and the old fixed σ = -1e-8) ===\n";
     std::vector<double> V; std::vector<int32_t> F; icosphere(V, F);
     const auto m = surfaceOf(V.data(), 12, F.data(), 20);
 
     /* THE DEFAULT (no σ) is the scale-aware shift ladder; the truth is the dense generalized solve */
-    nxr::geometry::EigenResult a = nxr::geometry::eigenOperator(m, {nxr::geometry::EigenOperator::LaplacianCotan}, 6);
-    nxr::geometry::EigenResult d = nxr::geometry::eigenOperator(m, {nxr::geometry::EigenOperator::LaplacianCotan}, 6,
+    nxr::geometry::EigenResult a = nxr::geometry::operatorEigensolve(m, {nxr::geometry::EigenOperator::LaplacianCotan}, 6);
+    nxr::geometry::EigenResult d = nxr::geometry::operatorEigensolve(m, {nxr::geometry::EigenOperator::LaplacianCotan}, 6,
                                                 nxr::geometry::kShiftLadder, true, false, /*dense=*/true);
-    nxr::geometry::EigenResult f = nxr::geometry::eigen(nxr::geometry::cotanLaplacian(m),
+    nxr::geometry::EigenResult f = nxr::geometry::eigensolve(nxr::geometry::cotanLaplacian(m),
                                         nxr::geometry::vertexMass(m, nxr::geometry::MassMatrixVariant::MixedVoronoi), 6, -1e-8, true);
     const double eLadder = (a.eigenvalues - d.eigenvalues).cwiseAbs().maxCoeff();
     const double eFixed  = (f.eigenvalues - d.eigenvalues).cwiseAbs().maxCoeff();
     std::cout << "  max |λ − λ_dense|: ladder " << eLadder << " · fixed σ=-1e-8 " << eFixed << "\n";
     EXPECT(eLadder < 1e-9, "named-operator cotan eigenvalues (the shift ladder) match the dense solve");
     /* an explicit σ is still honoured as a fixed shift: the result is the direct shift-invert's, whatever it gives */
-    nxr::geometry::EigenResult g = nxr::geometry::eigenOperator(m, {nxr::geometry::EigenOperator::LaplacianCotan}, 6, -1e-8);
+    nxr::geometry::EigenResult g = nxr::geometry::operatorEigensolve(m, {nxr::geometry::EigenOperator::LaplacianCotan}, 6, -1e-8);
     EXPECT((g.eigenvalues - f.eigenvalues).cwiseAbs().maxCoeff() < 1e-12, "an explicit sigma is still a fixed shift");
 }
 
@@ -107,14 +107,14 @@ static double maxMultipletSpread(const Eigen::VectorXd& ev) {
 }
 
 static void testDiracMultipletsAndDense() {
-    std::cout << "\n=== eigenOperator(dirac): ℍ-reconstruction vs dense ===\n";
+    std::cout << "\n=== operatorEigensolve(dirac): ℍ-reconstruction vs dense ===\n";
     std::vector<double> V; std::vector<int32_t> F; icosphere(V, F);
     const auto m = surfaceOf(V.data(), 12, F.data(), 20);
 
     nxr::geometry::EigenProblem p = nxr::geometry::eigenProblemFor(m, {nxr::geometry::EigenOperator::Dirac, 0.5});
 
     // Reconstructed multiplets: M-orthonormal, exactly 4-fold, ascending.
-    nxr::geometry::EigenResult rec = nxr::geometry::eigenOperator(
+    nxr::geometry::EigenResult rec = nxr::geometry::operatorEigensolve(
         m, {nxr::geometry::EigenOperator::Dirac, 0.5}, 8,
         -1e-8, /*normalize=*/true, /*reconstructMultiplets=*/true);
     EXPECT(rec.k % 4 == 0 && rec.k >= 8, "reconstructed count is a multiple of 4 (>=8)");
@@ -124,7 +124,7 @@ static void testDiracMultipletsAndDense() {
     EXPECT(maxMultipletSpread(rec.eigenvalues) < 1e-9, "reconstructed eigenvalues are exact 4-fold multiplets");
 
     // Dense exact solve agrees with the reconstructed spectrum on the lowest 8.
-    nxr::geometry::EigenResult dns = nxr::geometry::eigenOperator(
+    nxr::geometry::EigenResult dns = nxr::geometry::operatorEigensolve(
         m, {nxr::geometry::EigenOperator::Dirac, 0.5}, 8,
         -1e-8, /*normalize=*/true, /*reconstructMultiplets=*/false, /*dense=*/true);
     EXPECT(dns.eigenvalues.size() == 8, "dense returns the lowest 8");
@@ -137,17 +137,17 @@ static void testDiracMultipletsAndDense() {
 }
 
 static void testDiracFaceEigensolve() {
-    std::cout << "\n=== eigenOperator(diracFace) ===\n";
+    std::cout << "\n=== operatorEigensolve(diracFace) ===\n";
     std::vector<double> V; std::vector<int32_t> F; icosphere(V, F);
     const auto m = surfaceOf(V.data(), 12, F.data(), 20);
 
-    nxr::geometry::EigenResult rec = nxr::geometry::eigenOperator(
+    nxr::geometry::EigenResult rec = nxr::geometry::operatorEigensolve(
         m, {nxr::geometry::EigenOperator::DiracFace, 0.5}, 8,
         -1e-8, true, /*reconstructMultiplets=*/true);
     EXPECT(rec.k % 4 == 0, "diracFace reconstructed count divisible by 4");
     EXPECT(maxMultipletSpread(rec.eigenvalues) < 1e-9, "diracFace exact 4-fold multiplets");
 
-    nxr::geometry::EigenResult dns = nxr::geometry::eigenOperator(
+    nxr::geometry::EigenResult dns = nxr::geometry::operatorEigensolve(
         m, {nxr::geometry::EigenOperator::DiracFace, 0.5}, 8, -1e-8, true, false, /*dense=*/true);
     EXPECT((rec.eigenvalues.head(8) - dns.eigenvalues.head(8)).cwiseAbs().maxCoeff() < 1e-6,
            "diracFace reconstructed == dense (lowest 8)");

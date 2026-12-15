@@ -1,4 +1,4 @@
-// nxr_neuro._core, the pure functions: Welch's PSD and cross-spectrum, PCA, the Laplace-Beltrami eigenmodes. Each is one call into nxr_compute
+// nxr_neuro._core, the pure functions: Welch's PSD and cross-spectrum, PCA, the Laplace-Beltrami eigensolve. Each is one call into nxr_compute
 // on arrays; the maths is the library's. Strings name the library's enums (the option names are the library's, as on the command line).
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/pair.h>
@@ -29,7 +29,7 @@
 #include "nxr/geometry/dirac.h"
 #include "nxr/geometry/laplacians.h"
 #include "nxr/geometry/eigen.h"
-#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/spectral/surface/hodge_split.h"
 #include "nxr/geometry/assembled.h"
 #include "nxr/geometry/fields.h"
 #include "nxr/statistics/pca.h"
@@ -174,7 +174,7 @@ nb::tuple manifold_eigenmodes(const Array2<double>& vertices, const Array2<int32
     const nxr::geometry::SurfaceArrays surface =
         nxr::geometry::surfaceArrays(vertices.data(), static_cast<int>(nV), f, static_cast<int>(nF), nxr::geometry::intrinsicOptions(intrinsic_delaunay));
     auto ops = nxr::geometry::assembleManifoldOperators(surface);
-    r = nxr::geometry::eigen(ops.cotanLaplacian, ops.mass, k, sigma ? *sigma : nxr::geometry::kShiftLadder, normalize, remove_dc);
+    r = nxr::geometry::eigensolve(ops.cotanLaplacian, ops.mass, k, sigma ? *sigma : nxr::geometry::kShiftLadder, normalize, remove_dc);
   }
   return nb::make_tuple(hand_over(std::move(r.eigenvalues)), hand_over(std::move(r.eigenvectors)), r.nConverged);
 }
@@ -213,7 +213,7 @@ void bind_compute(nb::module_& m) {
   m.def("spectral_bandSignal", &band_signal, arg("re"), arg("im"), arg("first_bin"), arg("gain"), arg("transform"), arg("overlap"), arg("samples"), arg("analytic"));
   def_both(m, "statistics_pca", &pca_fit<double>, &pca_fit<float>, arg("x"), arg("scale"));
   def_both(m, "statistics_reconstruct", &pca_reconstruct<double>, &pca_reconstruct<float>, arg("scores"), arg("components"), arg("mean"), arg("scale"), arg("k"));
-  m.def("geometry_eigen", &manifold_eigenmodes, arg("vertices"), arg("faces"), arg("k"), arg("sigma").none(), arg("normalize"), arg("remove_dc"),
+  m.def("geometry_eigensolve", &manifold_eigenmodes, arg("vertices"), arg("faces"), arg("k"), arg("sigma").none(), arg("normalize"), arg("remove_dc"),
         arg("intrinsic_delaunay"));
 }
 

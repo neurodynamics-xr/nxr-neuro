@@ -318,7 +318,7 @@ the GIL while it runs. Errors are `nxr_neuro.Error` (with `.code`) and its subcl
 | `compute.spectral.psd(x, sfreq, segment_samples=256, overlap=0.5, window="hann", periodic=True, detrend="constant", scaling="density", good=None)` | `nxr::spectral::welch::Welch` | Welch's PSD; with those defaults equal to `scipy.signal.welch(nperseg=256)`; `good` leaves out segments touching a bad sample |
 | `compute.spectral.xpsd(x, sfreq, bins, ..., mean=True, quadrature=False)` | `nxr::spectral::welch::CrossWelch` | the cross-spectral density between channels, per group of bins; optionally its imaginary part |
 | `compute.statistics.pca(x, scale="none")`, `compute.statistics.reconstruct(...)` | `nxr::stats` | principal components of observations x features (scikit-learn's `svd_solver="full"`, sign convention fixed) and the rank-k reconstruction |
-| `compute.geometry.eigen(vertices, faces, k, ...)` | `nxr::geometry::solve::eigen` | the Laplace-Beltrami eigenpairs of a triangle mesh (cotangent Laplacian, mixed-Voronoi mass; the shift ladder by default) |
+| `compute.geometry.eigensolve(vertices, faces, k, ...)` | `nxr::geometry::eigensolve` | the Laplace-Beltrami eigenpairs of a triangle mesh (cotangent Laplacian, mixed-Voronoi mass; the shift ladder by default) |
 | `compute.geometry.surfaceArrays(vertices, faces, intrinsic_delaunay=True, mollify=1e-6, flip_eps=1e-6, surface="")` | `nxr::geometry::surfaceArrays` | the surface as data, made once: the input mesh and its intrinsic mollified Delaunay triangulation (with its record: ε, flips, boundary vertices), a dict of arrays passed to every surface function below (nothing is cached; no function flips again) |
 | `compute.geometry.complex(surface)` | `nxr::geometry::IntrinsicSurface::complex` | the operator mesh in the face-corner layout: intrinsic faces, edges (tail → tip), signed face edges, lengths, signpost angles, cone angles |
 | `compute.geometry.meshTopology(surface)`, `eulerCharacteristic(surface)` | `nxr::geometry::meshTopology`, `eulerCharacteristic` | the input's halfedge topology as arrays (boundary edges and vertices from `heIsInterior`), and χ |
@@ -329,8 +329,8 @@ the GIL while it runs. Errors are `nxr_neuro.Error` (with `.code`) and its subcl
 | `compute.geometry.assembleManifoldOperators(surface, mass="mixedVoronoi")` | `nxr::geometry::assembleManifoldOperators` | the cotan Laplacian, the mass, the dual areas and the vertex normals of the operator mesh (sparse matrices as `scipy.sparse`) |
 | `compute.geometry.assembleDECOperators(surface)` | `nxr::geometry::assembleDECOperators` | d0, d1, ⋆0, ⋆1 (raw, not floored), ⋆2 and ⋆1⁻¹ of the operator mesh; d0's rows are `complex`'s edges |
 | `compute.geometry.hodgedirac.assemble(surface, star1_floor=0.0, mollify=1e-6, flip_eps=1e-6)` | `nxr::geometry::hodgedirac::assemble` | the Hodge–Dirac pencil (K, M) with d0, d1, the stars, the complex, the construction's record, the topology (χ, boundary loops, genus) and the ⋆1 counts (`star1Clamped`, `star1Negative`: boundary edges opposite an obtuse angle) |
-| `compute.geometry.hodgeDiracModes(pencil, count, both_signs=False, **solve options)` | `nxr::geometry::hodgeDiracModes` | the modes by the exact/coexact split: μ, the vectors (0-, 1-, 2-form rows), kind (0 exact, 2 coexact). Refused on a mesh other than a closed genus-0 surface or a disc (no harmonic 1-forms are built), and on genuinely negative ⋆1 unless a floor was named |
-| `compute.geometry.hodgeLadders(L0, M0, S2, M2, count, **solve options)` | `nxr::geometry::hodgeLadders` | the exact and coexact ladders separately, the λ cut and the merge by μ |
+| `compute.geometry.hodgeDiracEigensolve(pencil, count, both_signs=False, **solve options)` | `nxr::geometry::hodgeDiracEigensolve` | the modes by the exact/coexact split: μ, the vectors (0-, 1-, 2-form rows), kind (0 exact, 2 coexact). Refused on a mesh other than a closed genus-0 surface or a disc (no harmonic 1-forms are built), and on genuinely negative ⋆1 unless a floor was named |
+| `compute.geometry.hodgeDiracLaddersEigensolve(L0, M0, S2, M2, count, **solve options)` | `nxr::geometry::hodgeDiracLaddersEigensolve` | the exact and coexact ladders separately, the λ cut and the merge by μ |
 | `compute.geometry.poisson(K, M, density_vertices, density_values)` | `nxr::geometry::poisson` | K φ = −M (ρ − ρ̄) |
 | `compute.spectral.intrinsicComplex(surface)` | `nxr::spectral::intrinsicComplex` | the intrinsic triangulation as a cell complex (edges tail → tip, faces, lengths, d0, d1, the three stars, the signposts placing its edges in R³), built once and passed to every function below |
 | `compute.spectral.sharp(complex, w)`, `flat(complex, J)` | `nxr::spectral::sharp`, `flat` | a 1-form on the intrinsic edges ↔ a tangent vector field at the vertices (in R³), through the signposts' embedding; exact for a constant field on a flat mesh, the boundary included |
@@ -368,7 +368,7 @@ refusing another process.
 ## The MATLAB face (`+nxr`, `bindings/mex`; spec `docs/specs/2026-11-17-interoperability.md`)
 
 The same first slice as the Python wheel, **with the same names and options**, under the `+nxr` package: `nxr.compute.spectral.psd`, `cross_spectrum`;
-`nxr.compute.spectral.lowpass`, `highpass`, `bandpass`, `bandstop`, `notch`; `nxr.compute.statistics.pca`, `reconstruct`; `nxr.compute.geometry.eigen`; `nxr.compute.selection.{median, mad, crossings, mergeSpans, keepSpans, detectBursts, risefall, stagesOf}` and `nxr.compute.spectral.{bandAnalytic, bandEnvelope, timeBank, wt, iwt, graphBank, gwt, igwt, jwt, ijwt}` (the C++ word verbatim, camelCase, in every face; the options keep their snake_case names; a bank is a struct of the design fields; spans are structs of columns with 1-based `start` and `peak` and `stop` the last sample, inclusive: the wheel's 0-based, stop-exclusive arrays converted at the boundary; the member index of `jwt` is 1-based); `nxr.io.open_edf` / `open_bdf` /
+`nxr.compute.spectral.lowpass`, `highpass`, `bandpass`, `bandstop`, `notch`; `nxr.compute.statistics.pca`, `reconstruct`; `nxr.compute.geometry.eigensolve`; `nxr.compute.selection.{median, mad, crossings, mergeSpans, keepSpans, detectBursts, risefall, stagesOf}` and `nxr.compute.spectral.{bandAnalytic, bandEnvelope, timeBank, wt, iwt, graphBank, gwt, igwt, jwt, ijwt}` (the C++ word verbatim, camelCase, in every face; the options keep their snake_case names; a bank is a struct of the design fields; spans are structs of columns with 1-based `start` and `peak` and `stop` the last sample, inclusive: the wheel's 0-based, stop-exclusive arrays converted at the boundary; the member index of `jwt` is 1-based); `nxr.io.open_edf` / `open_bdf` /
 `open_brainvision` / `open_eeglab` / `open_fif` (a `nxr.io.Recording`: `header` as a struct, `read(first, last)`, `read_all`), `read_<format>` (header and block in one call, the span
 stated), `read_nifti`, `read_gifti`, `read_tsv`. FIF raw (`io/formats/fif.h`: MNE's raw reader, split files, skips, annotations, the whole `info`) is in both faces (`nn.io.open_fif` / `read_fif`).
 A binding only binds: each function is one command of the one `nxr_compute` mexFunction (`compute.*` and `io.*` commands, `bindings/mex/src/first_slice*.cpp`) into the library; the
@@ -490,7 +490,7 @@ A failure is a message on stderr (a `"stage": "error"` object, with its `code`, 
 | `nxr-neuro run fingerprint_features` | A person's two features over a span (steps 18 and 19): the bands' region spectra cut to their bands side by side (68 x 301 by default), and their envelope correlations on a band axis. | (the definition) |
 | `nxr-neuro run headmodel` | The sphere head model (gain matrix) for a subject's cortex, MEG and EEG. | `headmodel compute` |
 | `nxr-neuro run pointspread` | The inverse's point spread: unit currents at sample vertices through the head model and inverse kernel. | `pointspread compute` |
-| `nxr-neuro run eigenmodes` | The Hodge-Dirac eigenmodes of a stored surface on its intrinsic triangulation (made first when missing), or of a stored graph (`--graph`: exact and cycle modes under its area and conductance): the eigenvalue line, the kinds, and each mode's mixed form as one operator (cached). | `eigen solve` |
+| `nxr-neuro run eigensolve` | The Hodge-Dirac eigensolve of a stored surface on its intrinsic triangulation (made first when missing), or of a stored graph (`--graph`: exact and cycle modes under its area and conductance): the eigenvalue line, the kinds, and each mode's mixed form as one operator (cached). | `eigen solve` |
 | `nxr-neuro run intrinsic` | The intrinsic Delaunay triangulation of a stored surface: its own cells on the surface's positions, d0, d1 and the Hodge stars as analytic operators, the lengths and signposts as fields. | - |
 | `nxr-neuro migrate frame` | A subject's positions and vector values turned in place into another frame by a fixed rotation (`ras-to-scs`): nothing resampled or solved. | `package migrate-frame` |
 | `nxr-neuro migrate eigensolve` | A stored eigensolve of the earlier form (`_eigenvectors`, `_forms1`, `_forms2`, a kind field) converted in place to the four classes, with no solve. | `package migrate-eigensolve` |
@@ -500,7 +500,7 @@ A failure is a message on stderr (a `"stage": "error"` object, with its `code`, 
 | `nxr-neuro run select_bands` | A band set on the Frequency or Eigenvalue line, each band a quantity. | `run pyramid_bands`, `run spatial_bands` |
 | `nxr-neuro run select_product` | A product of grids and band sets (a box, cells, the joint partition), levels coupled to a band. | `joint compute`, `run select_product` |
 | `nxr-neuro run select_subjects` | A group of subjects as one set on the template's `subjects` manifold (points, one element a subject, no geometry, in the `subject` folder; a run names its members there, appending the new ones so no code changes): each subject its own member in the order given, labelled by its code; chosen by a list or a participants filter (`--where`, stored as the resolved list, the filter in the provenance); the members' content hashes in the provenance, their names the cache key (scope group). `roll_up --subjects NAME` takes a stored group's members. | (new) |
-| `nxr-neuro run glue` | The two hemispheres of a cortex (read from the caller's hemisphere labelling) glued by a bridge after exactly their medial walls are cut: a derived manifold with its hemispheres labelling. | `--glued` of `run eigenmodes` |
+| `nxr-neuro run glue` | The two hemispheres of a cortex (read from the caller's hemisphere labelling) glued by a bridge after exactly their medial walls are cut: a derived manifold with its hemispheres labelling. | `--glued` of `run eigensolve` |
 | `nxr-neuro migrate glue` | A glued cortex of an earlier form (a map field and a bridge selection, or kept vertices beside the labelling) converted in place to the hemispheres labelling alone; a glue that removed more than the medial wall is refused (re-run glue). | `package migrate-glue` |
 | `nxr-neuro run sensor_surface` | The channels as a surface: a triangulated helmet whose vertices are the picked channels, a derived manifold with its vertex-to-channel map. | (new) |
 | `nxr-neuro run sensor_mesh` | The good channels of one sensor type (MEG or EEG) as a surface, chosen from the channels' type and quality labellings; made by `import subject` for every channels manifold. | (new) |
@@ -967,8 +967,8 @@ A dataset has one template, its own copy of an average anatomy (Brainstorm's `@d
 neither): a subject `@default_subject` of kind `template`, written as any subject is, holding fsaverage5's `cortex_pial` (primary, with its hemispheres and `sphere.reg`), `cortex_white` and
 `cortex_inflated` in metres (`--default` picks another resolution), and the pial's parcellations: the selection set `source/cortex_pial_atlases` with Structures, Desikan-Killiany
 (`label/{lh,rh}.aparc.annot`) and Destrieux (`aparc.a2009s`), each a partition (a code per vertex) whose app-scope dictionary names "<region> L|R" with FreeSurfer's colours, as nxr's default
-subject writes them. `--modes K` (with the pipelines built) also SOLVES the pial's Hodge–Dirac basis with `run eigenmodes`'s pipeline (about K modes; the glued surface, its bridge, the eigen axis and the eigenvectors, stored as below); without it,
-run `nxr-neuro run eigenmodes --dataset D/N --subject @default_subject --surface cortex_pial` on the default subject. io never solves: the basis is compute's, so it is made by the pipelines.
+subject writes them. `--modes K` (with the pipelines built) also SOLVES the pial's Hodge–Dirac basis with `run eigensolve`'s pipeline (about K modes; the glued surface, its bridge, the eigen axis and the eigenvectors, stored as below); without it,
+run `nxr-neuro run eigensolve --dataset D/N --subject @default_subject --surface cortex_pial` on the default subject. io never solves: the basis is compute's, so it is made by the pipelines.
 With the pipelines built it also writes the pial's **frames** (`run surface_frames` on the default subject: the canonical frames, north / west from its registered sphere, and its
 anatomical frame from FreeSurfer's RAS axes, the template every subject's anatomical frame is carried from) and the **group tree**: the dyadic ladder of the default pial (`cortex_pial tiles`, Selection type `ladder`, decision D85; its levels
 `cortex_pial tiles L0 … L<finest>` are partitions, one tile code `h·2^l + t` per vertex), as `run select_dyadic_surface` writes any grid but with `tree: "group"` (`run select_dyadic_surface --rule group`, a definition: `dataset create` runs it) and the dataset's default atlas
@@ -1218,9 +1218,9 @@ name such as `band power`) are stored as before. A `node:` use (grouped names su
 A statistic's `describe` may carry `producer`, what its readers ask of the provenance beside the run's own record (a spectrum's `frequency_resolution_hz` and `sfreq`, its segments, the share of samples left out, the scaling
 record). A native node that applies a stored dense Operator (`operators.linear_map`) is handed its matrix and the channels it lies over by the runner (`meta.channels`); it reads no store.
 
-## The Hodge-Dirac eigenmodes (`run eigenmodes`, the step `hodge_dirac`; `run intrinsic`, the step `geometry.intrinsic`; spec `docs/specs/2026-11-17-eigenmodes-as-definition.md`)
+## The Hodge-Dirac eigensolve (`run eigensolve`, the step `geometry.hodge_dirac_eigensolve`; `run intrinsic`, the step `geometry.intrinsic`; spec `docs/specs/2026-11-17-eigenmodes-as-definition.md`)
 
-`run eigenmodes --surface NAME [--modes K]` solves the Hodge-Dirac modes of a stored surface of one closed piece on its INTRINSIC TRIANGULATION (the split solve: the Laplace-Beltrami ladder gives the exact
+`run eigensolve --surface NAME [--modes K]` solves the Hodge-Dirac modes of a stored surface of one closed piece on its INTRINSIC TRIANGULATION (the split solve: the Laplace-Beltrami ladder gives the exact
 modes, the 2-form ladder the coexact modes; one lambda cut, the constants out). Default: the reference method of nxr and Rheome; the other methods are named options (`--shift`, `--sigma`, `--slice`, `--normalize`,
 `--star1-floor`), all in the provenance and the cache key. A cortex of two hemispheres is glued first (`run glue`) and the glued surface named. Eigenmodes come first: a spatial band that needs modes that are not
 stored has the runner make them with this run, said in a message. What it cannot resolve: a mode above the mesh's resolution is not a property of the cortex, and the bridge is not cortex.
@@ -1248,9 +1248,9 @@ one whose 2-form part is zero exact), the old labelling checked against them. A 
 per entry. No support is stored: the input's vertex under each solved vertex is the
 glue's correspondence (the glued cortex's hemispheres labelling and the input's medial wall), or every vertex when the input itself was solved; `migrate eigensolve` moves a stored `<stem>_support` aside.
 
-**On a graph** (2026-11-26, G1): `run eigenmodes --graph NAME` (one of `--surface` or `--graph`) solves a stored graph manifold's Hodge-Dirac modes under its node weights
+**On a graph** (2026-11-26, G1): `run eigensolve --graph NAME` (one of `--surface` or `--graph`) solves a stored graph manifold's Hodge-Dirac modes under its node weights
 `<graph>_area` (⋆0) and edge weights `<graph>_conductance` (⋆1): the exact modes and the harmonic (cycle) modes, all of them, stored in the same four classes (stem
-`hodgeDirac__<graph>`; kinds exact 0 and harmonic 1; the eigenvectors operator to the graph's cells `0+1`). The node `geometry.graph_hodge_dirac`; compute `nxr::spectral::graphHodgeDirac`.
+`hodgeDirac__<graph>`; kinds exact 0 and harmonic 1; the eigenvectors operator to the graph's cells `0+1`). The node `geometry.graph_hodge_dirac_eigensolve`; compute `nxr::spectral::graphHodgeDirac`.
 A definition that reads them names them with `made_by: eigenmodes` (`connectome_flow`): the runner makes inputs under `when:` only when the run's own parameters keep them.
 
 ## The sensor surface (`run sensor_surface`; the nodes `meeg.channel_positions`, `geometry.point_set_mesh`, `geometry.surface_from_parts`)
@@ -1265,7 +1265,7 @@ GetChannelPositions: the mean of a channel's first `--coil-points` 4 coil points
 from their centroid, the planar Delaunay, triangles with an edge of `--cut` (2) x the median edge or longer removed, pinched rim vertices and inner holes repaired
 (at most `--repair-passes` 20), every triangle turned outward (`--orientation outward | as_triangulated`); a point in no triangle is refused. The producer records
 the pick, the rule and the mesher's options and report (boundary loops, Euler characteristic, triangles cut and added). The Hodge-Dirac modes of the helmet are
-`run eigenmodes --surface <name> --modes K --star1-floor F`: the helmet is an open disc, whose rim triangles usually have obtuse angles opposite boundary edges
+`run eigensolve --surface <name> --modes K --star1-floor F`: the helmet is an open disc, whose rim triangles usually have obtuse angles opposite boundary edges
 (negative cotan weights), refused unless a floor is named. What it cannot resolve: the surface is a triangulation of the sensors' layout, not a physical
 surface; its resolution is the sensor spacing (no pattern shorter than about two spacings), a field on it is the sensors' measurement (lead fields, not cortical
 currents), and on ragged layouts the repair's choices (which fan is dropped at a pinch) can depend on ties. Tests: `test_point_set_mesh`, `test_channel_positions`,
@@ -1305,7 +1305,7 @@ Phi], stored in the gain's own layout (columns 3k+c: mode k, component c), an op
 channels. The coexact modes' vertex rows are zero, and so are their columns. Checked on a 42-vertex sphere whose gain reads x, y, z of source v at sensor v as 1, 2, 3:
 G Phi's columns are those multiples of the stored vertex rows.
 
-The graph Laplacian's eigenvectors need no solve or store of their own: the graph Hodge-Dirac solve (`geometry.graph_hodge_dirac`) IS the generalized eigensolve of
+The graph Laplacian's eigenvectors need no solve or store of their own: the graph Hodge-Dirac solve (`geometry.graph_hodge_dirac_eigensolve`) IS the generalized eigensolve of
 L = Bᵀ ⋆1 B in ⋆0, and each exact mode's 0-form rows times sqrt 2 are its eigenvectors (eigenvalue mu²); with the constant (one per component, left out of the solve)
 they complete the vertex space; the cycle modes' vertex rows are zero. Test: `test_graph_laplacian_modes` (synthetic).
 
@@ -1412,7 +1412,7 @@ phase current|, an upper bound) against log frequency: 0 the same speed at every
 the same node from the atoms' time cells measured over the event: the graph is in the spec); one run gives descriptions, not a test. Tests: `test_bispectrum`,
 `test_sensor_bispectrum` (waves at two frequencies with the same wavelength: slope 1; the same speed: slope 0).
 
-## The flow through the fibre network (`run tile_network`, `run connectome_flow`; the nodes `geometry.fiber_lengths`, `geometry.tile_pairs`, `geometry.graph_hodge_dirac`, `spectral.tile_operator`, `spectral.tile_flow`, `spectral.tile_time_cells`, `spectral.network_flow`; compute `nxr/spectral/joint/tile_network.h`, `nxr/spectral/joint/tile_flow.h`; spec `docs/specs/2026-11-24-connectome-flow.md`)
+## The flow through the fibre network (`run tile_network`, `run connectome_flow`; the nodes `geometry.fiber_lengths`, `geometry.tile_pairs`, `geometry.graph_hodge_dirac_eigensolve`, `spectral.tile_operator`, `spectral.tile_flow`, `spectral.tile_time_cells`, `spectral.network_flow`; compute `nxr/spectral/joint/tile_network.h`, `nxr/spectral/joint/tile_flow.h`; spec `docs/specs/2026-11-24-connectome-flow.md`)
 
 Why: the surface flow moves between neighbouring vertices; whether part of the coordination between distant regions travels ALONG the white-matter fibres (a lag specific to
 joined regions, growing with the bundle, repeatable) needs the fibre network. The reference is nxr's flow through the fibre network. `tile_network` (no recording): the
@@ -1424,8 +1424,8 @@ their median length, the centroids' distance, across the hemispheres). **The net
 `--min-streamlines` (nxr 10) as STORED rank-1 cells (topology kind `graph`, its connected components counted); its metric as fields on its cells, stated in its producer:
 `<name>_area` (each tile's area, the sum of its vertices' barycentric areas: the node weight ⋆0) and `<name>_conductance` (streamline count / median length: the edge weight ⋆1),
 with `<name>_streamlines` and `<name>_median_length` beside them; the statistics `<name>_tiles` and `<name>_pairs` (every pair, joined or not: the control reads the not-joined
-ones) as before. The network solves no Laplacian (`meeg.laplacian_eigenmodes` and `<name>_eigenmodes` are gone): **its Hodge-Dirac modes are `run eigenmodes --graph <name>`'s**
-(`geometry.graph_hodge_dirac`): the exact (gradient) modes of Bᵀ⋆1 B ψ = λ ⋆0 ψ (one dense generalized solve; the constants, one per component, out, `--null-tolerance`) and the
+ones) as before. The network solves no Laplacian (`meeg.laplacian_eigenmodes` and `<name>_eigenmodes` are gone): **its Hodge-Dirac modes are `run eigensolve --graph <name>`'s**
+(`geometry.graph_hodge_dirac_eigensolve`): the exact (gradient) modes of Bᵀ⋆1 B ψ = λ ⋆0 ψ (one dense generalized solve; the constants, one per component, out, `--null-tolerance`) and the
 harmonic (cycle) modes, the kernel of Bᵀ⋆1 (E - V + components of them; no coexact mode on a graph), stored in the surfaces' four classes: the line `hodgeDirac__<name>` (μ, the
 cycle modes at 0 first), `_eigenvalues`, `_kinds` (exact 0, harmonic 1), ONE operator `_eigenvectors` to the graph's cells `0+1` ([(V + E) x K]: exact [ψ/√2 ; Bψ/(μ√2)], cycle
 [0 ; h]; orthonormal under diag(⋆0, ⋆1)). `connectome_flow` names them with `made_by`, so they are solved once, as their own run, the first time a flow reads them, and read after. `connectome_flow` reads the sensor flow's stored chunk spectra (never the
@@ -1973,7 +1973,7 @@ Hodge–Dirac package holds that spectrum (its exact modes); the series only app
     surface's modes, fills them (exactly nxr `Cortex.coords` → the gain → `P.T`, read at every glued vertex, where nxr's `hat_operator` reads only the kept ones). Still ONE linear operator bound in preparation, now
     [glued vertices × channels]. The output's surface is the glued one (a cortex of two hemispheres; the surface itself for one closed piece). **Eigenmode first, Chebyshev second, announced:** the stored glued
     eigenmodes (`hodgeDirac_eigenvectors`, mapped to the kept vertices by the glue's correspondence) when they reach where the hat's gain falls under 1e-3; else the Chebyshev series of the GLUED mesh (never the native mesh: it
-    has no bridge), with a warning in the progress and the provenance; `exact` is the dense modes of the glued mesh. The glued surface must be stored (`nxr-neuro run eigenmodes`; the run is refused, saying so, when it is not).
+    has no bridge), with a warning in the progress and the provenance; `exact` is the dense modes of the glued mesh. The glued surface must be stored (`nxr-neuro run eigensolve`; the run is refused, saying so, when it is not).
     Without `tiles` there is no band and the form stays on the kernel's own vertices. The Riesz part is not built on the glued surface.
 - **`levels` and `glued` (; spatial-events spec, piece 3): the scale space as ONE operator.** `levels: [4, 5, 6, 7, 8]` (instead of `level`) binds one operator a hat level in preparation and stacks them: the output is
   [vertex × level] per component, row = (vertex · levels + level) · components + component (`facts.levels` names them; `grid.at_level` reads one back). Each level's band is the single-level step's (same `transform`, `modes`, `spatial_shape`,
@@ -1992,11 +1992,11 @@ Hodge–Dirac package holds that spectrum (its exact modes); the series only app
     vertices; a level beyond the modes falls back announced; one closed piece is its own glued domain) and (`test_apply_kernel_form`: the run's band power on every glued vertex equals the direct operator
     `F_l · form(K)` for the three forms (5e-8); the order against the form after the hat).
 - **`transform` = `auto` (the default).**
-  1. **Stored modes reach the band**: the package of the surface (`hodgeDirac[__<surface>]`, as `run eigenmodes` stores it) has an exact-mode eigenvalue λ_max at or above the band's top *with its Meyer edge* (`hi · 2^(1/3)`).
+  1. **Stored modes reach the band**: the package of the surface (`hodgeDirac[__<surface>]`, as `run eigensolve` stores it) has an exact-mode eigenvalue λ_max at or above the band's top *with its Meyer edge* (`hi · 2^(1/3)`).
      F_l = Φ g(λ) Φᵀ ⋆0 on the package's exact modes (those with a non-zero gain; the constant is added exactly for the level-0 scaling member, which no package stores), g the level's Weyl member, Φ unit-norm in the glued mesh's vertex mass
      (read off the stored potentials ψ/√2).
-  2. **No package**: the modes are COMPUTED (`eigen_solve`, enough by Weyl's law: exact modes ≥ 1.25 · A · reach / 4π + 16, A the surface's area; package size = `--modes`, default max(3000, 2 × that), so a later `run eigenmodes` of the standard size is a hit),
-     STORED as `run eigenmodes` stores them, and SAID: `eigenmodes computed and stored: N modes (n exact), largest exact eigenvalue λ 1/m^2, name hodgeDirac` in the progress (`{"stage": "spatial_band", "message": …}`), in the
+  2. **No package**: the modes are COMPUTED (`eigen_solve`, enough by Weyl's law: exact modes ≥ 1.25 · A · reach / 4π + 16, A the surface's area; package size = `--modes`, default max(3000, 2 × that), so a later `run eigensolve` of the standard size is a hit),
+     STORED as `run eigensolve` stores them, and SAID: `eigenmodes computed and stored: N modes (n exact), largest exact eigenvalue λ 1/m^2, name hodgeDirac` in the progress (`{"stage": "spatial_band", "message": …}`), in the
      result's `messages`, and in the provenance (`spatial_band.messages`, `spatial_band.package.computed`).
   3. **Stored modes that do not reach the band** (a fine level), or modes that cannot be computed (a cortex of two pieces with no Desikan–Killiany medial wall, more than two pieces, a package above `max_modes` = 8000): **Chebyshev, ANNOUNCED**:
      a warning in the progress, the report's `warnings`, and the stored `producer_json.warnings`, e.g. `spatial band of level 6 of cortex: CHEBYSHEV fallback, not eigenmodes: the stored eigenmodes (hodgeDirac: 51 Laplace-Beltrami modes, largest
@@ -2012,7 +2012,7 @@ Hodge–Dirac package holds that spectrum (its exact modes); the series only app
 - **Cost, for later.** The solve is the package's (the standard 3000 modes on a 20k-vertex cortex: minutes to hours, memory of the eigenvectors V × K × 4 bytes ≈ 240 MB); a level needs about 1.6 · 2^l · pieces exact modes (two hemispheres: level 5: ~100, level 8: ~800, level 9: ~1600), so a 3000-mode
   package (about 1500 exact) reaches level 9, not 10. Reading a package reads the whole eigenvector file once per band (the columns of the band are kept); a column-wise read would avoid it. The package is the subject's: computing it here stores it for every later user.
 - **Cannot resolve / limits.** Modes are the glued surface's (above). A band whose λ range exceeds the package is the series (announced), never extrapolated. Eigenvalues come from the package's own solve (its mollified intrinsic Delaunay mesh), the series from the unmollified one: they agree to the solver's tolerance, not bit for bit.
-- **Tested** (`test_spatial_band`, synthetic): no stored modes → computed, stored (`run eigenmodes`'s rows), the message in the progress, the result and the provenance, the band equal to the dense exact one (7e-8); stored modes → used with no computation and no message, the same key and result; a level beyond the
+- **Tested** (`test_spatial_band`, synthetic): no stored modes → computed, stored (`run eigensolve`'s rows), the message in the progress, the result and the provenance, the band equal to the dense exact one (7e-8); stored modes → used with no computation and no message, the same key and result; a level beyond the
   stored modes → the series with the warning (level, both λ, the degree), forced `eigen` refused; too few modes asked, over the cap, or a two-piece surface with no atlas → the announced fallback, forced `eigen` refused, forced `chebyshev` silent and writing nothing; a two-hemisphere cortex glued by anatomy → the stored
   modes on the glued surface equal the dense glued band, the wall carries 0; the plan's key differs by transform; `test_cortical_cells` and `test_patches_pipeline` check the announced fallback of the default run.
 
@@ -2818,10 +2818,10 @@ and λ₁ the frustration: the misfit no single map removes. The pointwise phase
 
 - `magneticLaplacian(n, edges, W, normalise)`: L = D − W from the edges' complex weights W_uv (Hermitian; D_uu = Σ|W_uv|); `normalise` none or
   symmetric (Singer's). The Laplacian does not know what W is made of: that is the caller's.
-- `hermitianEigs(L, k)`: the lowest k eigenpairs, Spectra 1.2.0's `HermEigsSolver` with shift-invert through Eigen's complex LDLᵀ, then the clusters
+- `hermitianEigensolve(L, k)`: the lowest k eigenpairs, Spectra 1.2.0's `HermEigsSolver` with shift-invert through Eigen's complex LDLᵀ, then the clusters
   CLOSED: what was found is deflated (Woodbury on the same factorisation) and the solve repeated until no eigenvalue below the k-th turns up (Lanczos
   misses partners of exactly degenerate clusters: on the icosphere's graph, without it, the lowest 25 are wrong by 0.53; with it they equal the dense
-  oracle to 2e-14). Each eigenvector of unit norm, its largest component real and positive. `hermitianEigsDense` is the test oracle.
+  oracle to 2e-14). Each eigenvector of unit norm, its largest component real and positive. `hermitianDenseEigensolve` is the test oracle.
 - `winding(x, faces)`: the winding number of arg x round each face (±1 at a vortex core).
 - `nxr::core::congruence(A, M, pairs)`: A M Aᴴ at the pairs asked for only (general algebra; a source cross-spectrum on the mesh's edges is K C Kᴴ
   on the edge pattern).
@@ -2901,7 +2901,7 @@ The methods used before are **named options, never defaults**, the same names in
 | option | values | |
 |---|---|---|
 | `--shift` (`shift`) | `absolute` (default; `--sigma`, default −1e-3) · `relative` | `relative` = `eigenSmallest`: σ = −1e-7·λmax, then −1e-4·λmax, then a Cholesky last resort. One such solve can lose members of a multiplet (measured on the 642-vertex sphere); the absolute shift does not |
-| `--slice N` (`slice`) | none (default) · window size | spectrum slicing (`eigenSliced`); the windows use their own shifts |
+| `--slice N` (`slice`) | none (default) · window size | spectrum slicing (`slicedEigensolve`); the windows use their own shifts |
 | `--normalize` (`normalize`) | off (default) · on | Cholesky whitening afterwards |
 | `--star1-floor F` (`star1Floor`) | off (default) · F > 0 | **nxr has no ⋆1 floor and is the reference: ⋆1 is the raw intrinsic cotan weight.** Rheome's old default of 1e-6 is being changed to match. With a floor, its value and the number of clamped edges are recorded |
 
@@ -2916,7 +2916,7 @@ Hodge–Dirac); the embedded mesh (`intrinsicDelaunay: false`) and the Galerkin 
 
 Every option is recorded in the stored result's provenance (`producer_json.solve.options`, `star1_clamped`, `lambda_top`, `tolerance`) and is part of the cache key: another option, another
 cached result. Parity with nxr on the same mesh: `io/test/parity/test_hodge_reference_parity.py` (numbers in the pull request). The Delaunay construction itself is tested against the Studio's `intrinsicDelaunay.ts` and nxr's `prepare` by
-`compute/test/parity/test_delaunay_parity.py` (stretched sphere, exactly cocircular lattice with the flip order deciding, slivers needing mollification; faces after the flips, twins, lengths, mass, flip count, signposts). The general Laplace–Beltrami solve (`eigenOperator(LaplacianCotan)`)
+`compute/test/parity/test_delaunay_parity.py` (stretched sphere, exactly cocircular lattice with the flip order deciding, slivers needing mollification; faces after the flips, twins, lengths, mass, flip count, signposts). The general Laplace–Beltrami solve (`operatorEigensolve(LaplacianCotan)`)
 is not changed: Rheome's `eigen.modes` is a different method and the pipeline has no LB step.
 
 ## Tests

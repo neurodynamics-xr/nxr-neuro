@@ -152,7 +152,7 @@ function makeManifoldContext(rawCtx) {
       const m = mesh()
       const opts = { k, normalize: true, removeDC: true }
       if (Number.isFinite(sigma)) opts.sigma = sigma
-      const r = await addon['geometry.eigen'](m.cotanLaplacian, m.mass, opts)
+      const r = await addon['geometry.eigensolve'](m.cotanLaplacian, m.mass, opts)
       _eig = r
       return {
         eigenvectors: r.eigenvectors,
@@ -281,7 +281,7 @@ function makeManifoldContext(rawCtx) {
      *  opts: { operator, subtype?, tau?, mass?, k, sigma?, normalize?,
      *  multiplets?, dense? } → { eigenvectors, eigenvalues, k, nConverged,
      *  blockSize }. */
-    async eigs(opts) { return addon['geometry.eigenOperator'](rawCtx, opts) },
+    async eigs(opts) { return addon['geometry.operatorEigensolve'](rawCtx, opts) },
 
     // Six-group nested namespace
     solve,
@@ -388,7 +388,7 @@ export async function initNxrCompute() {
 
 const api = {
   /** Flat surface: identical to the addon's raw exports, by toolbox name:
-   *  `nxr['geometry.eigen'](K, M, { k })` etc. */
+   *  `nxr['geometry.eigensolve'](K, M, { k })` etc. */
   ...addon,
 
   /** Six-group nested namespace over the surface data (made once). */

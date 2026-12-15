@@ -1,5 +1,5 @@
-// The Hodge decomposition of a field: see nxr/spectral/surface/hodge_decomposition.h.
-#include "nxr/spectral/surface/hodge_decomposition.h"
+// The Hodge split of a field: see nxr/spectral/surface/hodge_split.h.
+#include "nxr/spectral/surface/hodge_split.h"
 #include "nxr/spectral/surface/surface_calculus.h"
 
 #include <iostream>

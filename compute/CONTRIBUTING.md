@@ -109,7 +109,7 @@ coordinate system for MEG leadfield analysis (design:
 | `nxr_compute('frameTransport', h, i, j)` | `3×3` orthogonal `Fⱼᵀ Fᵢ` — flat full-frame transport between any two vertex frames (1-based `i,j`) |
 | `nxr_compute('liftToWorld', h, Lloc)` / `('liftToFrame', h, Lworld)` | `[nV×3]` local↔Cartesian frame lift (inverse of `G·cᵀ`) |
 
-**Named-operator eigensolve (`solve::eigenProblemFor` / `solve::eigenOperator`).**
+**Named-operator eigensolve (`solve::eigenProblemFor` / `solve::operatorEigensolve`).**
 Single source of truth for "named operator → generalized eigenproblem `(K, M, σ)`":
 each operator's *natural* generalized mass (the metric its eigenproblem is posed
 against) lives in the library, not in every consumer. `eigenProblemFor(m, spec)`
@@ -117,7 +117,7 @@ returns `{K, M, σ, blockSize}` for `LaplacianCotan` (`(cotanL, mass)`),
 `LaplacianGraph` (`(graphL, I)`), `Dirac` (`(dirac(τ), M_galerkin ⊗ I₄)`), and
 `DiracFace` (`(diracFace(τ), diag(faceArea) ⊗ I₄)`) — masses built via
 `blockKron(M, b)` = interleaved `kron(M, I_b)` matching the Dirac 4v+c storage.
-`eigenOperator(m, spec, k, σ, normalize, reconstructMultiplets, dense)` assembles
+`operatorEigensolve(m, spec, k, σ, normalize, reconstructMultiplets, dense)` assembles
 + eigensolves: with `reconstructMultiplets` on a blockSize-4 operator it closes
 each eigenvalue cluster under **right-quaternion multiplication** to recover exact
 4-fold multiplets (Spectra miscounts the degenerate clusters — this fixes both the
@@ -710,8 +710,8 @@ correctness program.
 
 ## Eigenmode solvers added 2026-10-23 (Hodge–Dirac, spin Diracs, graph Laplacian)
 
-`ops::hodgedirac::assemble`, `solve::hodgeDiracModes` / `eigenSliced` / `classifyHodgeModes`, `ops::spin::{assemble,vertexToFace}` and
-`solve::eigenSpin`, `EigenOperator::{HodgeDirac,SpinExtrinsic,SpinIntrinsicHY,SpinIntrinsicYe}`, `EigenOperatorSpec::graphDegreeMass`; registry ids
+`ops::hodgedirac::assemble`, `solve::hodgeDiracEigensolve` / `slicedEigensolve` / `classifyHodgeModes`, `ops::spin::{assemble,vertexToFace}` and
+`solve::spinEigensolve`, `EigenOperator::{HodgeDirac,SpinExtrinsic,SpinIntrinsicHY,SpinIntrinsicYe}`, `EigenOperatorSpec::graphDegreeMass`; registry ids
 `hodgeDirac`, `spin*Dirac`, `graphLaplacianDegreeMass`; `eigs({operator: 'hodgeDirac'|'spinExtrinsic'|'spinIntrinsicHY'|'spinIntrinsicYe'})` in the
 Node and WASM bindings. nxr-cortical-flow is the reference where implementations differ; parity: `test/test_cf_parity.cpp`
 (`NXR_CF_FIXTURES`, `NXR_CF_CORTEX=1`). Map, parity table and limits: `../docs/archive/compute/eigenmode-solvers.md` (historical).

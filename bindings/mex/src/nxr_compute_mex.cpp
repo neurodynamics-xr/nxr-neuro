@@ -39,7 +39,7 @@
 #include "nxr/geometry/dirac.h"
 #include "nxr/geometry/laplacians.h"
 #include "nxr/geometry/eigen.h"
-#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/spectral/surface/hodge_split.h"
 #include "nxr/geometry/assembled.h"
 #include "nxr/geometry/fields.h"
 #include "nxr/spectral/surface/surface_calculus.h"
@@ -261,7 +261,7 @@ void cmdAssembleManifoldOperators(int /*nlhs*/, mxArray** plhs, int nrhs, const 
 // ── operators.eigen(K, M, k[, sigma[, normalize[, removeDC]]]) → struct ─
 
 void cmdEigen(int /*nlhs*/, mxArray** plhs, int nrhs, const mxArray** prhs) {
-    argCount("geometry.eigen", nrhs, 3, 6, "K, M, k[, sigma[, normalize[, removeDC]]]  (sigma = [] for the shift ladder)");
+    argCount("geometry.eigensolve", nrhs, 3, 6, "K, M, k[, sigma[, normalize[, removeDC]]]  (sigma = [] for the shift ladder)");
     auto K = mxToEigenSparse(prhs[1]);
     auto M = mxToEigenSparse(prhs[2]);
     int k = getIntArg(prhs[3]);
@@ -270,7 +270,7 @@ void cmdEigen(int /*nlhs*/, mxArray** plhs, int nrhs, const mxArray** prhs) {
     bool removeDC  = (nrhs >= 7) ? flagArg(prhs[6]) : false;
 
     // Ctrl-C polling lives entirely in the token; nxr-compute doesn't know about MATLAB.
-    auto result = ops::eigen(K, M, k, sigma, normalize, removeDC, makeCtrlCToken());
+    auto result = ops::eigensolve(K, M, k, sigma, normalize, removeDC, makeCtrlCToken());
     plhs[0] = eigenResultToStruct(result);
 }
 
@@ -806,7 +806,7 @@ void mexFunction(int nlhs, mxArray** plhs, int nrhs, const mxArray** prhs) {
 
         if      (cmd == "geometry.surfaceArrays")                      cmdSurfaceArrays(nlhs, plhs, nrhs, prhs);
         else if (cmd == "geometry.assembleManifoldOperators")         cmdAssembleManifoldOperators(nlhs, plhs, nrhs, prhs);
-        else if (cmd == "geometry.eigen")                             cmdEigen(nlhs, plhs, nrhs, prhs);
+        else if (cmd == "geometry.eigensolve")                             cmdEigen(nlhs, plhs, nrhs, prhs);
         else if (cmd == "geometry.normalize")                         cmdNormalize(nlhs, plhs, nrhs, prhs);
         else if (cmd == "geometry.fixDelaunay")                        cmdFixDelaunay(nlhs, plhs, nrhs, prhs);
         else if (cmd == "geometry.removeDC")                          cmdRemoveDC(nlhs, plhs, nrhs, prhs);

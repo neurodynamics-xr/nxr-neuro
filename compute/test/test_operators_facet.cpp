@@ -8,7 +8,7 @@
 #include "nxr/geometry/dirac.h"
 #include "nxr/geometry/laplacians.h"
 #include "nxr/geometry/eigen.h"
-#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/spectral/surface/hodge_split.h"
 #include "nxr/geometry/assembled.h"
 #include "nxr/geometry/fields.h"
 #include <complex>

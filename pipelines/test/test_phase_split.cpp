@@ -41,7 +41,7 @@ int main() {
   const auto s = nxr::geometry::surfaceArrays(V.data(), nV, F.data(), nF);
   const auto h = nxr::geometry::hodgedirac::assemble(s);
   nxr::geometry::HodgeSolveOptions o; o.limit = 30;
-  const auto r = nxr::geometry::hodgeDiracModes(h, 40, false, o);
+  const auto r = nxr::geometry::hodgeDiracEigensolve(h, 40, false, o);
   const nxr::spectral::Modes md = nxr::spectral::modesOf(r, h.nV, h.nE, h.nF);
   const nxr::spectral::IntrinsicComplex cx = nxr::spectral::intrinsicComplex(s);
   const int K = static_cast<int>(md.mu.size());

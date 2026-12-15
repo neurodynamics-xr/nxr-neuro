@@ -133,7 +133,7 @@
    "operators/dirac.h",
    "operators/eigen.h",
    "operators/facets.h",
-   "operators/hodge_decomposition.h",
+   "operators/hodge_split.h",
    "operators/hodge_synthesis_weights.h",
    "operators/laplacians.h",
    "operators/resample.h",

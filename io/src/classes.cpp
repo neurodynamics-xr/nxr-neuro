@@ -1717,7 +1717,7 @@ std::shared_ptr<Eigenmodes> Manifold::eigenmodes() const {
     auto e = std::make_shared<Eigenmodes>("hodgeDirac", op, self);
     if (e->surface()->id() == id()) return e;
   }
-  throw Error(code::not_found, subject_->name() + ": no stored eigenmodes of '" + name() + "' (make them with `nxr-neuro run eigenmodes --surface " + name() + "`)");
+  throw Error(code::not_found, subject_->name() + ": no stored eigenmodes of '" + name() + "' (make them with `nxr-neuro run eigensolve --surface " + name() + "`)");
 }
 
 

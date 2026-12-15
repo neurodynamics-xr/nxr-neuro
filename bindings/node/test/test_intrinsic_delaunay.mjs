@@ -43,7 +43,7 @@ const blocked = (A) => {
 const lowest = async (ctx) => {
   const CL = nxr['geometry.assembleConnectionLaplacian'](ctx, { domain: 'vertex', nSym: 1 })
   const M = nxr['geometry.assembleManifoldOperators'](ctx, 'mixedVoronoi').mass
-  const r = await nxr['geometry.eigen'](CL.K, blocked(M), { k: 10, normalize: true })
+  const r = await nxr['geometry.eigensolve'](CL.K, blocked(M), { k: 10, normalize: true })
   return { lam: Array.from(r.eigenvalues), CL, M }
 }
 const raw = nxr['geometry.surfaceArrays'](verts, faces, { intrinsicDelaunay: false })   // the named option "embedded" (the default is the intrinsic mesh)

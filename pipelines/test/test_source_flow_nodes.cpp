@@ -61,7 +61,7 @@ Sphere sphere(int level, int modeCount, double xOffset) {
   const auto surface = nxr::geometry::surfaceArrays(s.positions.data(), nV, s.faces.data(), nF);
   const auto h = nxr::geometry::hodgedirac::assemble(surface);
   nxr::geometry::HodgeSolveOptions so; so.limit = 40;
-  s.modes = nxr::spectral::modesOf(nxr::geometry::hodgeDiracModes(h, modeCount, false, so), h.nV, h.nE, h.nF);
+  s.modes = nxr::spectral::modesOf(nxr::geometry::hodgeDiracEigensolve(h, modeCount, false, so), h.nV, h.nE, h.nF);
   s.complex = nxr::spectral::intrinsicComplex(surface);
   const int K = static_cast<int>(s.modes.mu.size());
   ng::Array& H = s.package;

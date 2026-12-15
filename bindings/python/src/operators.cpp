@@ -144,7 +144,7 @@ nb::dict hodge_dirac_modes(const nb::dict& pencil, int count, bool both_signs, c
   ops::EigenResult r;
   {
     nb::gil_scoped_release release;
-    r = ops::hodgeDiracModes(h, count, both_signs, opt);
+    r = ops::hodgeDiracEigensolve(h, count, both_signs, opt);
   }
   return eigen_out(std::move(r));
 }
@@ -154,7 +154,7 @@ nb::dict hodge_ladders(const Sparse& L0, const Sparse& M0, const Sparse& S2, con
   ops::HodgeLadders lad;
   {
     nb::gil_scoped_release release;
-    lad = ops::hodgeLadders(L0, M0, S2, M2, count, opt);
+    lad = ops::hodgeDiracLaddersEigensolve(L0, M0, S2, M2, count, opt);
   }
   Eigen::VectorXd mu(lad.modes.size());
   Eigen::VectorXi kind(lad.modes.size()), col(lad.modes.size());

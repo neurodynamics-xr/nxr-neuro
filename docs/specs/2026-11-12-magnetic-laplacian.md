@@ -66,7 +66,7 @@ same partition. It needs the runner's measurement outputs (rows instead of Field
 - `congruence(A, M, pattern)`: (A M Aᴴ) on the pairs in `pattern` only, A [n × m] real, M [m × m] complex Hermitian: O(|pattern| m²), never the n × n
   product. General algebra, its own function (the architecture policy).
 - `magneticLaplacian(edges, S, P, options)`: the Hermitian sparse L (or L_n) from the edge values and the diagonal, by the edge option.
-- `hermitianEigs(L, k, sigma)`: the lowest k eigenpairs of a sparse Hermitian matrix: Spectra 1.2.0's `HermEigsSolver` with shift-invert through
+- `hermitianEigensolve(L, k, sigma)`: the lowest k eigenpairs of a sparse Hermitian matrix: Spectra 1.2.0's `HermEigsSolver` with shift-invert through
   Eigen's complex `SimplicialLDLT` (the scratch check, PR #90: a 20,000-vertex ring with flux, within 7.5e-9 of the exact spectrum, natively and in
   WebAssembly). Degenerate clusters closed under the solver's known miscount as the Dirac solve does; a dense oracle (Eigen's
   `SelfAdjointEigenSolver<MatrixXcd>`) for small meshes, for tests only.
@@ -84,7 +84,7 @@ same partition. It needs the runner's measurement outputs (rows instead of Field
 ## Tests (synthetic only; scoped)
 
 - `congruence` against the dense A M Aᴴ on random small matrices;
-- `hermitianEigs`: the ring with flux α (exact λ_k = 2 − 2cos(2π(k + α)/n)); random sparse Hermitian matrices against the dense oracle; parity with
+- `hermitianEigensolve`: the ring with flux α (exact λ_k = 2 − 2cos(2π(k + α)/n)); random sparse Hermitian matrices against the dense oracle; parity with
   scipy's `eigsh` (ARPACK, complex Hermitian) through nxr's environment (`*/test/parity/`);
 - the method: a plane wave on a sphere (its exact lags on the edges): the lowest mode's phase is the wave's phase up to a constant, λ₁ ≈ 0, the
   magnitude uniform; a rotating wave (a lag that winds round the sphere): λ₁ > 0 and the winding finds the cores; two waves mixed: λ₁ grows with the
@@ -108,7 +108,7 @@ same partition. It needs the runner's measurement outputs (rows instead of Field
 
 ## Order of PRs
 
-1. `congruence` and `hermitianEigs` (compute, with their tests and the scipy parity).
+1. `congruence` and `hermitianEigensolve` (compute, with their tests and the scipy parity).
 2. `magneticLaplacian` and `winding` (compute), with the plane-wave and rotating-wave tests.
 3. The steps (`edge_cross_spectrum`, `magnetic_laplacian`, `hermitian_eigs`, `winding`), the storage of complex eigenmodes, the shipped definition
    (`magnetic_phase_map`), `docs/reference.md` section.

@@ -3,7 +3,7 @@
 
 namespace nxr::pipelines::expression {
 
-/** registers geometry.fiber_lengths, geometry.tile_pairs, geometry.graph_hodge_dirac, spectral.tile_operator, spectral.tile_flow, spectral.tile_time_cells and
+/** registers geometry.fiber_lengths, geometry.tile_pairs, geometry.graph_hodge_dirac_eigensolve, spectral.tile_operator, spectral.tile_flow, spectral.tile_time_cells and
  *  spectral.network_flow when they are not there yet; called by `register_partition_nodes` with the other grouped nodes */
 void register_connectome_flow_nodes();
 

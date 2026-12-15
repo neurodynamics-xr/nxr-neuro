@@ -35,7 +35,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | `recording` | `--recording` | `none` | - |  | the recording's name, or none: every recording of the subject, one run each |
 | `package` | `--package` | none | - |  | the Hodge-Dirac solve's stem |
 | `channel_map` | `--channel-map` | none | - |  | the sensor surface's vertex-to-channel map's name |
-| `surface` | `--surface` | none | - |  | the sensor surface the solve is made on when none is stored (`nxr-neuro run eigenmodes --surface`): its solve is hodgeDirac__<surface>, so package is that stem |
+| `surface` | `--surface` | none | - |  | the sensor surface the solve is made on when none is stored (`nxr-neuro run eigensolve --surface`): its solve is hodgeDirac__<surface>, so package is that stem |
 | `package_modes` | `--package-modes` | `3000` | modes |  | the modes eigenmodes keeps when the solve is made here (eigenmodes' own default; on a sensor surface of a few hundred vertices it is every mode: the complete solve) |
 | `groups` | `--groups` | none | - |  | sharp groups of bins by name (with frequency_weighting kernels) |
 | `pairs` | `--pairs` | none | - |  | with frequency_weighting kernels and bands named: the product groups x bands x bands by name (the band pairs are measured over its members) |

@@ -13,7 +13,7 @@ scope: subject
 
 inputs:
   forward: {operator: forward, where: {name: $forward}}
-  modes:   {operator: eigenvectors, where: {name: "${package}_eigenvectors"}, hint: "the source surface's Hodge-Dirac solve (`nxr-neuro run eigenmodes --surface <the gain's source surface>`)"}
+  modes:   {operator: eigenvectors, where: {name: "${package}_eigenvectors"}, hint: "the source surface's Hodge-Dirac solve (`nxr-neuro run eigensolve --surface <the gain's source surface>`)"}
 
 parameters:
   forward: {default: none, meaning: "the head model's name, or none: the subject's one head model", unit: "-"}

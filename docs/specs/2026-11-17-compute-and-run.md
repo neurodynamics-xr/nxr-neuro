@@ -374,7 +374,7 @@ Examples:
 
 ```
 nxr-neuro run psd --dataset store/demo --subject S1 --recording rest --from 0:10 --to 1:10
-nxr-neuro run eigenmodes --dataset store/demo --subject S1 --surface pial --modes 200
+nxr-neuro run eigensolve --dataset store/demo --subject S1 --surface pial --modes 200
 nxr-neuro run global_bursts --dataset store/demo --subject S1 --all --band '[15,29]' --space-level 5
 nxr-neuro run ./my_pipeline.yaml --dataset store/demo --subject S1 --all --dry-run
 nxr-neuro run global_bursts --help
@@ -401,7 +401,7 @@ Callers outside the repository to change:
   (`eigen solve`, `frames compute`, `psd compute`, …) that the WebAssembly module's command line runs. Each becomes `run <what>`; the route keeps its
   name. Changed with the Studio's next update to nxr-neuro, together with its test that calls `eigen solve` through the route.
 
-Inside the repository (each in the PR that switches it): the release smoke test (`.github/smoke/smoke.sh`: `compute eigenmodes` → `run eigenmodes`,
+Inside the repository (each in the PR that switches it): the release smoke test (`.github/smoke/smoke.sh`: `compute eigenmodes` → `run eigensolve`,
 `compute --help` → `run --help`), `.github/release/README.txt`, `README.md`, `docs/reference.md`, the comments at the top of each shipped definition, the
 CLI tests, the MATLAB and WebAssembly smoke and parity scripts that call the command line.
 

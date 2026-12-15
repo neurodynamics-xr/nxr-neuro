@@ -1,10 +1,10 @@
-function r = eigen(vertices, faces, k, opts)
-%NXR.COMPUTE.GEOMETRY.EIGEN  The Laplace-Beltrami eigenmodes of a triangle mesh (nxr::geometry).
-%   r = nxr.compute.geometry.eigen(vertices, faces, k)
-%   r = nxr.compute.geometry.eigen(vertices, faces, k, normalize=true, remove_dc=true)
+function r = eigensolve(vertices, faces, k, opts)
+%NXR.COMPUTE.GEOMETRY.EIGENSOLVE  The Laplace-Beltrami eigensolve of a triangle mesh (nxr::geometry).
+%   r = nxr.compute.geometry.eigensolve(vertices, faces, k)
+%   r = nxr.compute.geometry.eigensolve(vertices, faces, k, normalize=true, remove_dc=true)
 %
 %   The k smallest eigenpairs of K phi = lambda M phi on a mesh (the cotangent Laplacian K and the mixed-Voronoi mass M of the operator mesh).
-%   (The command 'geometry.eigen' of nxr_compute takes K and M themselves; this function takes the mesh.)
+%   (The command 'geometry.eigensolve' of nxr_compute takes K and M themselves; this function takes the mesh.)
 %
 %   Inputs
 %     vertices   [n_vertices x 3]  Positions (double; other types are converted).
@@ -31,6 +31,6 @@ function r = eigen(vertices, faces, k, opts)
         opts.remove_dc (1,1) logical = false
         opts.intrinsic_delaunay (1,1) logical = true
     end
-    [ev, evec, n] = nxr_compute('compute.geometry.eigen', vertices, faces, k, opts.sigma, opts.normalize, opts.remove_dc, opts.intrinsic_delaunay);
+    [ev, evec, n] = nxr_compute('compute.geometry.eigensolve', vertices, faces, k, opts.sigma, opts.normalize, opts.remove_dc, opts.intrinsic_delaunay);
     r = struct('eigenvalues', ev, 'eigenvectors', evec, 'n_converged', n);
 end

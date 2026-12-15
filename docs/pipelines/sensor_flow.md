@@ -38,7 +38,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | `recording` | `--recording` | `none` | - |  | the recording's name, or none: every recording of the subject, one run each |
 | `package` | `--package` | `hodgeDirac__${surface}` | - |  | the Hodge-Dirac solve's stem (its eigenvectors are <package>_eigenvectors); default: the solve of `surface` |
 | `channel_map` | `--channel-map` | `${surface}_map` | - |  | the sensor surface's vertex-to-channel map's name; default: the map of `surface` |
-| `surface` | `--surface` | none | - |  | the sensor surface the solve is made on when none is stored (`nxr-neuro run eigenmodes --surface`): its solve is hodgeDirac__<surface>, so package is that stem |
+| `surface` | `--surface` | none | - |  | the sensor surface the solve is made on when none is stored (`nxr-neuro run eigensolve --surface`): its solve is hodgeDirac__<surface>, so package is that stem |
 | `pick` | `--pick` | none | - |  | the channels the sensor surface is made on: an indices selection of the recording's channels by name (only when the surface is made here) |
 | `package_star1_floor` | `--package-star1-floor` | `1e-06` | - |  | the solve's floor on the edge cotan weights when it is made here (a sensor helmet's boundary triangles can be obtuse; the stored sensor solves used 1e-6) |
 | `atoms_centres` | `--atoms-centres` | `[4, 4.59479341998814, 5.278031643091577, 6.062866266041592, 6.964404506368993, 8, 9.189586839976279, 10.556063286183154, 12.125732532083186, 13.928809012737986, 16, 18.37917367995256, 21.112126572366307, 24.25146506416637, 27.85761802547597, 32, 36.75834735990512]` | Hz |  | the frequency atoms' centres when they are made here (nxr's flow analysis: 4 an octave, 4 to 37 Hz) |

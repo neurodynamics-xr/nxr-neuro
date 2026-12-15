@@ -33,7 +33,7 @@
 #include "nxr/geometry/dirac.h"
 #include "nxr/geometry/laplacians.h"
 #include "nxr/geometry/eigen.h"
-#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/spectral/surface/hodge_split.h"
 #include "nxr/geometry/assembled.h"
 #include "nxr/geometry/fields.h"
 
@@ -132,7 +132,7 @@ int main() {
     // ── 3. Eigenmode field: extract column k ─────────────────
     {
         // Solve a few eigenmodes so we have something to extract from.
-        auto eig = nxr::geometry::eigen(ops.cotanLaplacian, ops.mass, 6);
+        auto eig = nxr::geometry::eigensolve(ops.cotanLaplacian, ops.mass, 6);
         auto phi3 = eigenmodeField(eig, 3);
         REQUIRE(phi3.size() == nV, "eigenmode field has nV entries");
         REQUIRE((phi3 - eig.eigenvectors.col(3)).cwiseAbs().maxCoeff() == 0.0,
@@ -231,7 +231,7 @@ int main() {
 
     // ── Solve eigenmodes for the time-varying tests ──────────
     // Pipeline: solve → M-orthonormalize → removeDC. Same as the addon.
-    auto eigRaw = nxr::geometry::eigen(ops.cotanLaplacian, ops.mass, 6);
+    auto eigRaw = nxr::geometry::eigensolve(ops.cotanLaplacian, ops.mass, 6);
     eigRaw.eigenvectors = nxr::geometry::normalize(eigRaw.eigenvectors, ops.mass);
     auto eig = removeDC(eigRaw);
     int K = eig.k;

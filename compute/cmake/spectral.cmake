@@ -42,7 +42,7 @@ target_sources(nxr_compute PRIVATE
   src/spectral/surface/graphtransforms.cpp
   src/spectral/surface/graphwavelet.cpp
   src/spectral/surface/hodge_atoms.cpp
-  src/spectral/surface/hodge_decomposition.cpp
+  src/spectral/surface/hodge_split.cpp
   src/spectral/surface/hodge_weights.cpp
   src/spectral/surface/intrinsic_forms.cpp
   src/spectral/surface/isolines.cpp

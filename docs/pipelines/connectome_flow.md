@@ -26,7 +26,7 @@ nxr-neuro run connectome_flow --dataset D --subject S --spectra REC_chunk_spectr
 | `pairs` | statistic any, where {"name": "${network}_pairs"} (the fibre network's tile pairs (`nxr-neuro run tile_network` first)) | yes |
 | `network` | manifold graph, where {"name": "$network"} (the fibre network, a graph manifold (`nxr-neuro run tile_network` first)) | yes |
 | `conductance` | field any, where {"name": "${network}_conductance"} (the network's edge weights (`nxr-neuro run tile_network` stores them)) | yes |
-| `modes` | operator eigenvectors, where {"name": "hodgeDirac__${network}_eigenvectors"}, made_by {"pipeline": "eigenmodes", "with": {"graph": "$network"}} (the network's Hodge-Dirac modes (`nxr-neuro run eigenmodes --graph NETWORK`; made first when not stored)) | yes |
+| `modes` | operator eigenvectors, where {"name": "hodgeDirac__${network}_eigenvectors"}, made_by {"pipeline": "eigenmodes", "with": {"graph": "$network"}} (the network's Hodge-Dirac modes (`nxr-neuro run eigensolve --graph NETWORK`; made first when not stored)) | yes |
 | `eigenvalues` | field any, where {"name": "hodgeDirac__${network}_eigenvalues"} (the network's Hodge-Dirac eigenvalues (with its modes)) | yes |
 | `time_grid` | selection any, where {"name": "$time_grid"} (the recording's stored time grid, whose tiles are the time cells (`nxr-neuro run select_time_grid --rule tiles --duration D` first)) | yes |
 | `time_atoms` | selection any, where {"name": "$time_atoms"} (the product the time cells are measured over: the time grid x the atoms (`nxr-neuro run select_product --time-grid GRID --atoms ATOMS` first)) | yes |
@@ -93,7 +93,7 @@ with (as `sensor_flow` binds it); kernel + tiles + serving operator --[spectral.
 three components, composed with the synthesis of the coordinates back to the kernel's channels); spectra + operator + atoms --[spectral.tile_flow]--> per atom the whole run's tile
 cross-spectrum (the sensor chain's whole-run form, for comparison); --[spectral.tile_time_cells]--> the sums per tile of the STORED time grid (measurements over grid x atoms) --[statistics.network_sign_flip]--> nxr's nulls on those cells rolled up to each atom's own window:
 per pair the mean edge flow, its sign-flip p and family-wise p, the distance-matched control pairs, the phase; the network (a graph manifold) + its conductance + its STORED Hodge-Dirac modes
-(`run eigenmodes --graph`: made first, once, when not stored) + the mean edge flow --[spectral.network_flow]--> per atom divergence, graph potential, the flow's coefficient on every mode.
+(`run eigensolve --graph`: made first, once, when not stored) + the mean edge flow --[spectral.network_flow]--> per atom divergence, graph potential, the flow's coefficient on every mode.
 Derived at read: the edge flow Im S_ij / sqrt(S_ii S_jj), the lag -arg S_ij / (2 pi f), the speed (median length / |lag|), the gradient share, the counts over the edges and over the
 distance-matched not-joined pairs. Every value below is a stated choice of this definition; the atoms are the sensor flow's (`select_kernels`), the kernel is the caller's.
 

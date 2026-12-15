@@ -1725,7 +1725,7 @@ const std::map<std::string, std::string>& retired_steps() {
       {"summarize", "statistics.summarize"},
       {"relative", "selection.relative"},
       {"collect", "selection.collect"},
-      {"hodge_dirac", "geometry.hodge_dirac"},
+      {"hodge_dirac", "geometry.hodge_dirac_eigensolve"},
       {"surface_frames", "geometry.surface_frames"}};
   return m;
 }

@@ -17,7 +17,7 @@ meeg.end_connectome	geometry.end_connectome	2026-12-11
 meeg.end_gate	geometry.end_gate	2026-12-11
 meeg.fiber_ends	geometry.fiber_ends	2026-12-11
 meeg.fiber_lengths	geometry.fiber_lengths	2026-12-11
-meeg.graph_hodge_dirac	geometry.graph_hodge_dirac	2026-12-11
+meeg.graph_hodge_dirac	geometry.graph_hodge_dirac_eigensolve	2026-12-11
 meeg.largest_component	geometry.largest_component	2026-12-11
 meeg.nearest_vertex	geometry.nearest_vertex	2026-12-11
 meeg.network_flow	spectral.network_flow	2026-12-11
@@ -32,7 +32,7 @@ meeg.source_band_power	spectral.source_band_power	2026-12-11
 meeg.source_bins	spectral.source_bins	2026-12-11
 meeg.source_tensor	spectral.source_tensor	2026-12-11
 meeg.tile_pairs	geometry.tile_pairs	2026-12-11
-operators.hodge_dirac	geometry.hodge_dirac	2026-12-11
+operators.hodge_dirac	geometry.hodge_dirac_eigensolve	2026-12-11
 operators.hodge_one_form_parts	spectral.hodge_one_form_parts	2026-12-11
 operators.hodge_weights	spectral.hodge_weights	2026-12-11
 select.at_level	grid.at_level	2026-12-11
@@ -130,3 +130,5 @@ instrument.lcmv	meeg.lcmv	2026-12-15
 instrument.noise_covariance	meeg.noise_covariance	2026-12-15
 instrument.positions_transition	meeg.positions_transition	2026-12-15
 instrument.pointspread	meeg.pointspread	2026-12-15
+geometry.hodge_dirac	geometry.hodge_dirac_eigensolve	2026-12-15
+geometry.graph_hodge_dirac	geometry.graph_hodge_dirac_eigensolve	2026-12-15

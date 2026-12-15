@@ -1,7 +1,7 @@
 #pragma once
-// The Hodge decomposition of a FIELD (a 1-form on the edges): a pure function of the operators' matrices (the DEC) and their factorizations, made by
-// the caller (operators/factorization.h) and passed in. The operators (assembly, potentials' systems) are the operators toolbox's; the decomposition
-// of a field is signal's.
+// THE HODGE SPLIT of a FIELD (its exact, coexact and harmonic parts; called the split, not a decomposition, to keep it apart from the eigensolve) (a 1-form on the edges): a pure function of the operators' matrices (the DEC) and their factorizations, made by
+// the caller (operators/factorization.h) and passed in. The operators (assembly, potentials' systems) are the operators toolbox's; the split
+// of a field is spectral's.
 #include <Eigen/Core>
 #include <Eigen/Sparse>
 #include "nxr/geometry/surface_arrays.h"

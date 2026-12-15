@@ -43,7 +43,7 @@ Export it to look at it:
 Whatever the inverse produces, spatial patterns on this cortex can only be resolved as far as the surface and its mesh go. The Hodge-Dirac eigenmodes are the patterns the geometry
 allows; the pipelines that measure spatial bands and flow read in this basis.
 
-    nxr-neuro run eigenmodes --dataset study --subject sub-01 --surface cortex --modes 40
+    nxr-neuro run eigensolve --dataset study --subject sub-01 --surface cortex --modes 40
 
     [normalize] M-orthonormality verified: ||U'MU - I||_F = 2.03733e-15
     {"stage": "solved", "exact": 21, "coexact": 15, "seconds": 0.0}

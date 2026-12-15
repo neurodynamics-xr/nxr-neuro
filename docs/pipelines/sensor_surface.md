@@ -58,7 +58,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 ```text
 THE SENSOR SURFACE: the channels given a geometry, a triangulated helmet whose vertices ARE the channels. A manifold DERIVED from the channels by its own definition (as `glue`
 makes the glued cortex): vertex i is the channel `<name>_map`[i] of the channels manifold, so a field on those channels is a field on the surface's vertices with no mapping, and the
-channels get what any surface has: the intrinsic complex and its operators, the Hodge-Dirac modes (`run eigenmodes --surface <name>`; the helmet is an open disc), the heat distance,
+channels get what any surface has: the intrinsic complex and its operators, the Hodge-Dirac modes (`run eigensolve --surface <name>`; the helmet is an open disc), the heat distance,
 and neighbourhood selections, before any inverse model.
 
 THE GRAPH:  channels (a points manifold, coils when stored), pick (an indices selection of it) --[meeg.channel_positions]--> positions [n x 3], channel_index [n];

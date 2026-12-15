@@ -29,7 +29,7 @@ namespace nxr::geometry {
 
 struct EigenResult {
     Eigen::MatrixXd eigenvectors;  // [nV, k] columns are eigenvectors
-    Eigen::VectorXd eigenvalues;   // [k] sorted ascending (hodgeDiracModes with bothSigns: ascending in signed μ)
+    Eigen::VectorXd eigenvalues;   // [k] sorted ascending (hodgeDiracEigensolve with bothSigns: ascending in signed μ)
     int k;
     int nConverged;
     Eigen::VectorXi kind;          // Hodge–Dirac only: per mode 0 exact · 1 harmonic · 2 coexact (empty otherwise)
@@ -78,7 +78,7 @@ struct EigenControls {
  * Throws Error(Cancelled)          on cancel.requested().
  * Throws Error(EigensolveNotConverged) on Spectra failure with no partial result.
  */
-EigenResult eigen(
+EigenResult eigensolve(
     const Eigen::SparseMatrix<double>& K,
     const Eigen::SparseMatrix<double>& M,
     int k,
@@ -95,7 +95,7 @@ EigenResult eigen(
  * (A, B) with B SPD, ported from Brainstorm's bst_eigs_smallest: estimate the
  * spectrum scale lmax (largest-magnitude, Cholesky mode on B), then a relative
  * shift ladder — σ=-1e-7·lmax → σ=-1e-4·lmax → last-resort Cholesky-mode
- * SmallestMagn. Returns M-orthonormal (if normalize), ascending. Reuses eigen()
+ * SmallestMagn. Returns M-orthonormal (if normalize), ascending. Reuses eigensolve()
  * per shift rung; the last resort factors only the SPD B (never the singular A).
  *
  * Throws Error(EigensolveInvalidK) on k < 1 or k > N-1.
@@ -113,7 +113,7 @@ EigenResult eigenSmallest(
 /**
  * M-orthonormalize an eigenvector basis: U' * M * U = I.
  * Cholesky-whitening fast path with eigen-decomposition fallback.
- * Typically called via `eigen(..., normalize=true)`; this standalone
+ * Typically called via `eigensolve(..., normalize=true)`; this standalone
  * entry point is for transforming pre-computed bases (e.g. arriving
  * from MATLAB / Python).
  */
@@ -128,7 +128,7 @@ Eigen::MatrixXd normalize(
  * for the relative Dirac. If no mode is that small (a window away from zero) nothing is removed. `kind`, when present, is kept
  * in step. `*nRemoved` (optional) receives how many modes were removed.
  * Caveat: the tolerance is relative to the largest |λ| in the result, so a result holding only near-zero values keeps them.
- * Typically called via `eigen(..., removeDC=true)`; this standalone entry point strips a pre-computed EigenResult.
+ * Typically called via `eigensolve(..., removeDC=true)`; this standalone entry point strips a pre-computed EigenResult.
  */
 EigenResult removeDC(const EigenResult& result, int* nRemoved = nullptr, double relTol = 1e-8);
 
@@ -138,7 +138,7 @@ EigenResult removeDC(const EigenResult& result, int* nRemoved = nullptr, double 
 // Single source of truth for "named operator → generalized eigenproblem".
 // Each operator has a NATURAL generalized mass (the metric its eigenproblem is
 // posed against); that pairing is library knowledge, not something every
-// consumer should re-derive. `eigenProblemFor` centralizes it; `eigenOperator`
+// consumer should re-derive. `eigenProblemFor` centralizes it; `operatorEigensolve`
 // assembles + eigensolves (+ optional ℍ-multiplet reconstruction / dense path).
 // Design: docs/archive/compute/superpowers/specs/2026-06-15-operator-eigensolve-design.md.
 
@@ -188,7 +188,7 @@ Eigen::SparseMatrix<double> blockKron(const Eigen::SparseMatrix<double>& M, int 
 // degenerate clusters). With dense=true, uses Eigen's dense generalized solver
 // (exact eigenvalues + multiplicities; small meshes / verification only — throws
 // EigensolveInvalidK if the dense size exceeds the cap unless the mesh is small).
-EigenResult eigenOperator(
+EigenResult operatorEigensolve(
     const geometry::SurfaceArrays& surface,
     const EigenOperatorSpec& spec,
     int k,
@@ -204,9 +204,9 @@ EigenResult eigenOperator(
 // shift-invert solves, so thousands of modes need only a (slice)-column Krylov basis. The first window is the ladder
 // solve (eigenSmallest); each next window is centred at the top of the covered range and keeps the eigenvalues above it.
 // Throws EigensolveInvalidK when count ≥ N.
-// eigenLargestMagn: the k largest-|λ| generalized eigenpairs (Cholesky mode, B SPD, A symmetric) — the inverse-spectrum solve of the spin quotient.
-EigenResult eigenLargestMagn(const Eigen::SparseMatrix<double>& A, const Eigen::SparseMatrix<double>& B, int k, bool normalize = true);
-EigenResult eigenSliced(const Eigen::SparseMatrix<double>& A, const Eigen::SparseMatrix<double>& B,
+// largestEigensolve: the k largest-|λ| generalized eigenpairs (Cholesky mode, B SPD, A symmetric) — the inverse-spectrum solve of the spin quotient.
+EigenResult largestEigensolve(const Eigen::SparseMatrix<double>& A, const Eigen::SparseMatrix<double>& B, int k, bool normalize = true);
+EigenResult slicedEigensolve(const Eigen::SparseMatrix<double>& A, const Eigen::SparseMatrix<double>& B,
                         int count, int slice = 400, bool normalize = true,
                         const CancellationToken& cancel = {}, const ProgressObserver& progress = {});
 
@@ -227,7 +227,7 @@ Eigen::VectorXi classifyHodgeModes(const geometry::hodgedirac::HodgeDirac& h, co
 //     modes with μ ≤ 1e-6 · max μ left out.
 // The methods this library used before stay as named options (never defaults):
 //   shift     Absolute (σ, default −1e-3)  |  RelativeLadder (eigenSmallest: σ = −1e-7·λmax, then −1e-4·λmax, then a Cholesky last resort)
-//   slice     0 = none (one solve per ladder)  |  a window size (spectrum slicing, eigenSliced; the windows use their own shifts)
+//   slice     0 = none (one solve per ladder)  |  a window size (spectrum slicing, slicedEigensolve; the windows use their own shifts)
 //   normalize false  |  true (Cholesky whitening: M-orthonormalise afterwards)
 // The options are recorded in the stored result's provenance (nxr-pipelines), and a different option is a different cached result.
 enum class HodgeShift { Absolute, RelativeLadder };
@@ -240,7 +240,7 @@ struct HodgeSolveOptions {
     double tol = 1e-14;        // Absolute, no slice: Spectra's tolerance (ARPACK's tol = 0 is machine precision; Spectra measures it relative to the Ritz value)
     int ncv = 0;               // Absolute, no slice: Krylov dimension, 0 = min(max(2k+1, 20), n) (SciPy's eigsh default)
     int maxit = 100000;        // Absolute, no slice: restarts allowed (generous: a large k converges in one solve)
-    int limit = 0;             // hodgeDiracModes only: keep at most this many of the lowest modes (0 = all under the λ cut, about `count`, as the reference)
+    int limit = 0;             // hodgeDiracEigensolve only: keep at most this many of the lowest modes (0 = all under the λ cut, about `count`, as the reference)
     // THE COMPLETE SOLVE of a small mesh (0 = never). When both ladders are at most this size (nV and nF) AND `count` asks for every mode (count >= nV + nF − 2, the
     // complete count of a closed surface), each ladder is solved DENSE (a generalised symmetric eigendecomposition of the whole ladder, every eigenpair, M-orthonormal),
     // the constants dropped (a dense null rule: λ ≤ 10 n eps max λ, the solve's backward error) and NO λ cut: every exact mode and every coexact mode, so the exact vertex rows and the constant are a basis of the
@@ -251,7 +251,7 @@ struct HodgeSolveOptions {
 };
 
 // One ladder: the k smallest eigenpairs of (S, M), ascending, λ clamped to ≥ 0, by the options' method.
-EigenResult hodgeLadder(const Eigen::SparseMatrix<double>& S, const Eigen::SparseMatrix<double>& M, int k, const HodgeSolveOptions& opt = {},
+EigenResult hodgeDiracLadderEigensolve(const Eigen::SparseMatrix<double>& S, const Eigen::SparseMatrix<double>& M, int k, const HodgeSolveOptions& opt = {},
                         const CancellationToken& cancel = {}, const ProgressObserver& progress = {});
 
 struct HodgeLadders {
@@ -265,7 +265,7 @@ struct HodgeLadders {
 
 // The reference split: both ladders (`count` as above), the null cut, the single λ cut and the merge. S2 = (⋆2d1)⋆1⁻¹(⋆2d1)ᵀ.
 // With options.denseLimit and a small mesh asked for every mode: the complete dense solve instead (see HodgeSolveOptions::denseLimit).
-HodgeLadders hodgeLadders(const Eigen::SparseMatrix<double>& L0, const Eigen::SparseMatrix<double>& M0,
+HodgeLadders hodgeDiracLaddersEigensolve(const Eigen::SparseMatrix<double>& L0, const Eigen::SparseMatrix<double>& M0,
                           const Eigen::SparseMatrix<double>& S2, const Eigen::SparseMatrix<double>& M2,
                           int count, const HodgeSolveOptions& opt = {},
                           const CancellationToken& cancel = {}, const ProgressObserver& progress = {});
@@ -277,7 +277,7 @@ HodgeLadders hodgeLadders(const Eigen::SparseMatrix<double>& L0, const Eigen::Sp
 // The result holds ABOUT `count` modes (all under the single λ cut; options.limit keeps at most that many of the lowest).
 // bothSigns adds the −μ mirror (1-form block negated). Result: eigenvalues μ ascending (signed if bothSigns:
 // −μ_max … −μ_min, then +μ_min … +μ_max), eigenvectors [N×k] (M-orthonormal when the solve is), kind per column.
-EigenResult hodgeDiracModes(const geometry::hodgedirac::HodgeDirac& h, int count, bool bothSigns = false,
+EigenResult hodgeDiracEigensolve(const geometry::hodgedirac::HodgeDirac& h, int count, bool bothSigns = false,
                             const HodgeSolveOptions& options = {}, const CancellationToken& cancel = {},
                             const ProgressObserver& progress = {});
 
@@ -288,7 +288,7 @@ EigenResult reconstructDiracMultiplets(const EigenResult& r, const Eigen::Sparse
 // The k spin-Dirac eigenpairs nearest 0 as Ye et al. (dirac_eigen.m): on vertex spinors ψ, AᵀDM⁻¹DAψ = μ AᵀDAψ,
 // solved as AᵀDAψ = ν (AᵀDM⁻¹DA + ε AᵀMA) ψ for the k largest |ν|, μ = 1/ν. M = area ⊗ I₄. Returns μ ascending (signed),
 // ψ [4V×k] normalised to ψᵀ AᵀMA ψ = 1. A = covariant vertexToFace for the intrinsic kinds, plain for the extrinsic.
-EigenResult eigenSpin(const geometry::SurfaceArrays& surface, geometry::spin::Kind kind, int k,
+EigenResult spinEigensolve(const geometry::SurfaceArrays& surface, geometry::spin::Kind kind, int k,
                       const CancellationToken& cancel = {}, const ProgressObserver& progress = {});
 
 
@@ -339,7 +339,7 @@ struct Eigenpairs {
 
 /** the lowest k eigenpairs: shift-invert at `sigma` (below the spectrum: L − σI positive definite for a PSD L), `tol` the solver's relative tolerance.
  *  Throws nxr::core::Error (EigensolveInvalidK) for k outside [1, n − 1], (EigensolveNotConverged) when fewer than k converge. */
-Eigenpairs hermitianEigs(const Hermitian& L, int k, double sigma = -1e-6, double tol = 1e-10);
+Eigenpairs hermitianEigensolve(const Hermitian& L, int k, double sigma = -1e-6, double tol = 1e-10);
 /** the dense oracle (n ≤ 4096) */
-Eigenpairs hermitianEigsDense(const Hermitian& L, int k);
+Eigenpairs hermitianDenseEigensolve(const Hermitian& L, int k);
 }  // namespace nxr::geometry

@@ -28,7 +28,7 @@ node	statistics.estimate	-	composite
 node	geometry.fiber_ends	-	composite
 node	geometry.fiber_lengths	-	composite
 node	geometry.tile_pairs	-	composite
-node	geometry.graph_hodge_dirac	-	composite
+node	geometry.graph_hodge_dirac_eigensolve	-	composite
 node	spectral.network_flow	-	composite
 node	spectral.field_form	-	composite
 node	spectral.form	-	composite
@@ -39,7 +39,7 @@ node	geometry.frame_rotate	-	composite
 node	geometry.glue	-	composite
 node	geometry.intrinsic	-	composite
 node	spectral.gradient_power	-	composite
-node	geometry.hodge_dirac	-	composite
+node	geometry.hodge_dirac_eigensolve	-	composite
 node	spectral.hodge_one_form_parts	-	composite
 node	geometry.largest_component	-	composite
 node	meeg.lcmv	-	composite
@@ -156,8 +156,8 @@ addon	geometry.vertexFrames	nxr::geometry::vertexFrames	ok
 addon	geometry.assembleConnectionLaplacian	nxr::geometry::laplacian::connection::assembleConnectionLaplacian	ok
 addon	geometry.assembleDECOperators	nxr::geometry::assembleDECOperators	ok
 addon	geometry.assembleManifoldOperators	nxr::geometry::assembleManifoldOperators	ok
-addon	geometry.eigen	nxr::geometry::eigen	ok
-addon	geometry.eigenOperator	nxr::geometry::eigenOperator	ok
+addon	geometry.eigensolve	nxr::geometry::eigensolve	ok
+addon	geometry.operatorEigensolve	nxr::geometry::operatorEigensolve	ok
 addon	geometry.fieldById	nxr::geometry::registry::fieldById	ok
 addon	geometry.gradient	nxr::geometry::gradient	ok
 addon	geometry.operatorById	nxr::geometry::registry::operatorById	ok
@@ -170,7 +170,7 @@ addon	spectral.whitney	nxr::spectral::whitney	ok
 addon	geometry.dampedWave	nxr::geometry::dampedWave	ok
 addon	geometry.delta	nxr::geometry::delta	ok
 addon	geometry.heatDiffusion	nxr::geometry::heatDiffusion	ok
-matlab	compute.geometry.eigen	nxr::geometry::eigen	ok
+matlab	compute.geometry.eigensolve	nxr::geometry::eigensolve	ok
 matlab	compute.spectral.bandpass	nxr::spectral::bandpass	ok
 matlab	compute.spectral.bandstop	nxr::spectral::bandstop	ok
 matlab	compute.spectral.highpass	nxr::spectral::highpass	ok
@@ -180,7 +180,7 @@ matlab	compute.spectral.psd	nxr::spectral::psd	ok
 matlab	compute.spectral.xpsd	nxr::spectral::xpsd	ok
 matlab	compute.statistics.pca	nxr::statistics::pca	ok
 matlab	compute.statistics.reconstruct	nxr::statistics::reconstruct	ok
-mex	compute.geometry.eigen	nxr::geometry::eigen	ok
+mex	compute.geometry.eigensolve	nxr::geometry::eigensolve	ok
 mex	compute.spectral.psd	nxr::spectral::psd	ok
 mex	compute.spectral.xpsd	nxr::spectral::xpsd	ok
 mex	compute.statistics.pca	nxr::statistics::pca	ok
@@ -205,7 +205,7 @@ mex	geometry.assembleConnectionLaplacian	nxr::geometry::laplacian::connection::a
 mex	geometry.assembleDECOperators	nxr::geometry::assembleDECOperators	ok
 mex	geometry.assembleManifoldOperators	nxr::geometry::assembleManifoldOperators	ok
 mex	geometry.assembleTrivialConnectionLaplacian	nxr::geometry::laplacian::connection::assembleTrivialConnectionLaplacian	ok
-mex	geometry.eigen	nxr::geometry::eigen	ok
+mex	geometry.eigensolve	nxr::geometry::eigensolve	ok
 mex	geometry.fieldById	nxr::geometry::registry::fieldById	ok
 mex	geometry.frameTransport	nxr::geometry::differential::frameTransport	ok
 mex	geometry.gradient	nxr::geometry::gradient	ok
@@ -232,7 +232,7 @@ python	grid_lineLevel	nxr::grid::lineLevel	ok
 python	grid_productLevel	nxr::grid::productLevel	ok
 python	grid_timeLevelOfBand	nxr::grid::timeLevelOfBand	ok
 python	grid_subjectTree	nxr::grid::subjectTree	ok
-python	geometry_eigen	nxr::geometry::eigen	ok
+python	geometry_eigensolve	nxr::geometry::eigensolve	ok
 python	geometry_surfaceArrays	nxr::geometry::surfaceArrays	ok
 python	geometry_complex	nxr::geometry::complex	ok
 python	geometry_meshTopology	nxr::geometry::meshTopology	ok
@@ -244,8 +244,8 @@ python	geometry_logMap	nxr::geometry::transport::logMap	ok
 python	geometry_assembleManifoldOperators	nxr::geometry::assembleManifoldOperators	ok
 python	geometry_assembleDECOperators	nxr::geometry::assembleDECOperators	ok
 python	geometry_assemble	nxr::geometry::hodgedirac::assemble	ok
-python	geometry_hodgeDiracModes	nxr::geometry::hodgeDiracModes	ok
-python	geometry_hodgeLadders	nxr::geometry::hodgeLadders	ok
+python	geometry_hodgeDiracModes	nxr::geometry::hodgeDiracEigensolve	ok
+python	geometry_hodgeLadders	nxr::geometry::hodgeDiracLaddersEigensolve	ok
 python	geometry_poisson	nxr::geometry::poisson	ok
 python	spectral_intrinsicComplex	nxr::spectral::intrinsicComplex	ok
 python	spectral_sharp	nxr::spectral::sharp	ok
@@ -342,8 +342,8 @@ wasm	geometry.vertexFrames	nxr::geometry::vertexFrames	ok
 wasm	geometry.assembleConnectionLaplacian	nxr::geometry::laplacian::connection::assembleConnectionLaplacian	ok
 wasm	geometry.assembleDECOperators	nxr::geometry::assembleDECOperators	ok
 wasm	geometry.assembleManifoldOperators	nxr::geometry::assembleManifoldOperators	ok
-wasm	geometry.eigen	nxr::geometry::eigen	ok
-wasm	geometry.eigenOperator	nxr::geometry::eigenOperator	ok
+wasm	geometry.eigensolve	nxr::geometry::eigensolve	ok
+wasm	geometry.operatorEigensolve	nxr::geometry::operatorEigensolve	ok
 wasm	geometry.fieldById	nxr::geometry::registry::fieldById	ok
 wasm	geometry.gradient	nxr::geometry::gradient	ok
 wasm	geometry.normalize	nxr::geometry::normalize	ok
@@ -377,7 +377,7 @@ retired	compute.welch.psd	mex	compute.spectral.psd
 retired	compute.welch.cross_spectrum	mex	compute.spectral.xpsd
 retired	compute.pca.pca	mex	compute.statistics.pca
 retired	compute.pca.reconstruct	mex	compute.statistics.reconstruct
-retired	compute.manifold.eigenmodes	mex	compute.geometry.eigen
+retired	compute.manifold.eigenmodes	mex	compute.geometry.eigensolve
 retired	fft.spectrum	node	spectral.rfft
 retired	filter.apply	node	spectral.filter
 retired	flow.activation	node	optimisation.optical_flow_activation
@@ -409,8 +409,8 @@ retired	welch.source_band_power	node	spectral.source_band_power
 retired	welch.source_bins	node	spectral.source_bins
 retired	welch.source_tensor	node	spectral.source_tensor
 retired	assembleManifoldOperators	mex	geometry.assembleManifoldOperators
-retired	solve	mex	geometry.eigen
-retired	precompute	mex	geometry.eigen
+retired	solve	mex	geometry.eigensolve
+retired	precompute	mex	geometry.eigensolve
 retired	normalize	mex	geometry.normalize
 retired	removeDC	mex	geometry.removeDC
 retired	fixDelaunay	mex	geometry.fixDelaunay
@@ -447,7 +447,7 @@ retired	liftToWorld	mex	geometry.liftToWorld
 retired	liftToFrame	mex	geometry.liftToFrame
 retired	operatorInfo	mex	geometry.operatorById
 retired	fieldInfo	mex	geometry.fieldById
-retired	compute.operators.eigen	mex	compute.geometry.eigen
+retired	compute.operators.eigen	mex	compute.geometry.eigensolve
 retired	compute.select.crossings	mex	compute.selection.crossings
 retired	compute.select.detectBursts	mex	compute.selection.detectBursts
 retired	compute.select.keepSpans	mex	compute.selection.keepSpans
@@ -474,7 +474,7 @@ retired	operators.assembleConnectionLaplacian	mex	geometry.assembleConnectionLap
 retired	operators.assembleDECOperators	mex	geometry.assembleDECOperators
 retired	operators.assembleManifoldOperators	mex	geometry.assembleManifoldOperators
 retired	operators.assembleTrivialConnectionLaplacian	mex	geometry.assembleTrivialConnectionLaplacian
-retired	operators.eigen	mex	geometry.eigen
+retired	operators.eigen	mex	geometry.eigensolve
 retired	operators.fieldById	mex	geometry.fieldById
 retired	operators.frameTransport	mex	geometry.frameTransport
 retired	operators.gradient	mex	geometry.gradient
@@ -498,3 +498,5 @@ node	spectral.source_pair_operators	-	composite
 python	geometry_vertexNormals	nxr::geometry::vertexNormals	ok
 python	spectral_currentDipoles	nxr::spectral::currentDipoles	ok
 python	spectral_hodgeAtoms	nxr::spectral::hodgeAtoms	ok
+retired	compute.geometry.eigen	mex	compute.geometry.eigensolve
+retired	geometry.eigen	mex	geometry.eigensolve

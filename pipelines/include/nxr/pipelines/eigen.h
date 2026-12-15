@@ -1,6 +1,6 @@
 // nxr-pipelines — a subject's Hodge–Dirac eigensolve, stored in the four classes (Manifold, Field, Selection, Operator) on the schema's chain-complex design (D92, D93).
-// THE VERBS ARE DEFINITIONS: `nxr-neuro run intrinsic` (definitions/intrinsic.yaml, the step `geometry.intrinsic`) makes a surface's INTRINSIC TRIANGULATION, and `nxr-neuro run eigenmodes`
-// (definitions/eigenmodes.yaml, the step `geometry.hodge_dirac`) solves on it (the runner makes the triangulation first when it is not stored). What stays here: the pure functions the steps
+// THE VERBS ARE DEFINITIONS: `nxr-neuro run intrinsic` (definitions/intrinsic.yaml, the step `geometry.intrinsic`) makes a surface's INTRINSIC TRIANGULATION, and `nxr-neuro run eigensolve`
+// (definitions/eigensolve.yaml, the step `geometry.hodge_dirac_eigensolve`) solves on it (the runner makes the triangulation first when it is not stored). What stays here: the pure functions the steps
 // call (`intrinsic_triangulation`, `solve_hodge_dirac`, which tests call too) and `eigen_solve`, the library's thin caller of the definitions.
 // The twin of `nxr eigen solve` (nxr.pipelines.hodge) for a surface of one closed piece (a cortex of two hemispheres is glued first by `run glue`, and the glued surface named): intrinsic Delaunay,
 // the split solve (the Laplace–Beltrami ladder d0^T *1 d0 with *0: exact modes; the 2-form ladder *2 d1 *1^-1 d1^T *2 with *2: coexact modes), cut at ONE lambda, the constants out.
@@ -45,7 +45,7 @@
 #include "nxr/geometry/dirac.h"
 #include "nxr/geometry/laplacians.h"
 #include "nxr/geometry/eigen.h"
-#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/spectral/surface/hodge_split.h"
 #include "nxr/geometry/assembled.h"
 #include "nxr/geometry/fields.h"
 #include "nxr/spectral/surface/surface_calculus.h"

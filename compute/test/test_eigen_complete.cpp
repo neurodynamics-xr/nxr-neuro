@@ -17,7 +17,7 @@
 #include "nxr/geometry/factorization.h"
 #include "nxr/geometry/dec.h"
 #include "nxr/geometry/dirac.h"
-#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/spectral/surface/hodge_split.h"
 #include "nxr/geometry/assembled.h"
 #include "nxr/geometry/fields.h"
 #include "nxr/spectral/surface/surface_calculus.h"
@@ -36,7 +36,7 @@ int main() {
   Eigen::SparseMatrix<double> K(n, n), M(n, n);
   for (int i = 0; i < n; ++i) { K.insert(i, i) = ev[i]; M.insert(i, i) = 1.0; }
   for (int k : {2, 4, 5, 9, 10, 16, 20, 25, 30, 40, 49}) {
-    const auto r = nxr::geometry::eigen(K, M, k, nxr::geometry::kShiftLadder, false, false);
+    const auto r = nxr::geometry::eigensolve(K, M, k, nxr::geometry::kShiftLadder, false, false);
     double worst = 0;
     for (int i = 0; i < k; ++i) worst = std::max(worst, std::abs(r.eigenvalues(i) - ev[i]));
     Eigen::MatrixXd X = r.eigenvectors;

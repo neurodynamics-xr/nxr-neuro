@@ -28,7 +28,7 @@
 #include "nxr/geometry/dirac.h"
 #include "nxr/geometry/laplacians.h"
 #include "nxr/geometry/eigen.h"
-#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/spectral/surface/hodge_split.h"
 #include "nxr/geometry/assembled.h"
 #include "nxr/geometry/fields.h"
 #include "nxr/spectral/surface/surface_calculus.h"
@@ -105,7 +105,7 @@ int cmdSmoke() {
     auto t0 = std::chrono::steady_clock::now();
     const nxr::geometry::SurfaceArrays surface = nxr::geometry::surfaceArrays(verts, 12, faces, 20);
     auto ops = nxr::geometry::assembleManifoldOperators(surface);
-    auto eig = nxr::geometry::eigen(
+    auto eig = nxr::geometry::eigensolve(
         ops.cotanLaplacian, ops.mass, 6, nxr::geometry::kShiftLadder,
         /*normalize=*/true, /*removeDC=*/true, ctrlCToken());
 

@@ -139,8 +139,8 @@ int main() {
   const std::string first = vectors->id;
   CHECK(!refusal([&] { nxrtest::run_definition(ds, sub, "connectome_flow", Json{{"spectra", "none_stored"}, {"package", "none"}, {"channel_map", "none"}, {"atoms", "none"}, {"kernel", "none"}, {"tiles", "cortex tiles"}, {"network", "net"}, {"time_grid", "none"}, {"time_atoms", "none"}}); }).empty());
   CHECK(ts.find({.cls = tk::Cls::operator_, .name = "hodgeDirac__net_eigenvectors"})->id == first);
-  const auto again = nxrtest::run_definition(ds, sub, "eigenmodes", Json{{"graph", "net"}});
+  const auto again = nxrtest::run_definition(ds, sub, "eigensolve", Json{{"graph", "net"}});
   CHECK(again.size() == 1 && again[0].value("hit", false));                         // eigenmodes --graph run again: a cache hit
-  CHECK(!refusal([&] { nxrtest::run_definition(ds, sub, "eigenmodes", Json{{"graph", "net"}, {"surface", "cortex"}}); }).empty());   // one of surface or graph
+  CHECK(!refusal([&] { nxrtest::run_definition(ds, sub, "eigensolve", Json{{"graph", "net"}, {"surface", "cortex"}}); }).empty());   // one of surface or graph
   return nxrtest::finish("test_graph_network");
 }

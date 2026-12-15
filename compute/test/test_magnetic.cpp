@@ -1,6 +1,6 @@
 // nxr::core::congruence and nxr::operators (the magnetic Laplacian, its eigenpairs, the winding of a complex field), on synthetic data only:
 //   congruence           against the dense A M Aᴴ;
-//   hermitianEigs        a ring with flux α (exact λ_k = 2 − 2cos(2π(k + α)/n)), with α = 0 too (doubly degenerate pairs); a random graph with random
+//   hermitianEigensolve        a ring with flux α (exact λ_k = 2 − 2cos(2π(k + α)/n)), with α = 0 too (doubly degenerate pairs); a random graph with random
 //                        lags against scipy's eigsh (golden: gen_magnetic_golden.py) and against the dense oracle;
 //   the method           on an icosphere: a plane wave's own lags are fitted exactly (λ₁ ≈ 0, the mode's phase differences the lags, |x| uniform);
 //                        a rotating wave (the phase winds round the z axis): λ₁ ≈ 0 and the winding finds its two cores (+1 and −1);
@@ -83,7 +83,7 @@ int main() {
     std::vector<C> W(n);
     for (int v = 0; v < n; ++v) { E(v, 0) = v; E(v, 1) = (v + 1) % n; W[static_cast<std::size_t>(v)] = std::polar(1.0, 2 * M_PI * alpha / n); }
     const Hermitian L = magneticLaplacian(n, E, W, Normalise::None);
-    const Eigenpairs ep = hermitianEigs(L, k);
+    const Eigenpairs ep = hermitianEigensolve(L, k);
     std::vector<double> want;
     for (int j = -k; j <= k; ++j) want.push_back(2 - 2 * std::cos(2 * M_PI * (j + alpha) / n));
     std::sort(want.begin(), want.end());
@@ -103,7 +103,7 @@ int main() {
     icosphere(2, Vs, Fs);
     const Edges Es = edgesOf(Fs);
     const Hermitian L = magneticLaplacian(static_cast<int>(Vs.size() / 3), Es, std::vector<C>(static_cast<std::size_t>(Es.rows()), C(1, 0)), Normalise::None);
-    const Eigenpairs it = hermitianEigs(L, 25), dense = hermitianEigsDense(L, 25);
+    const Eigenpairs it = hermitianEigensolve(L, 25), dense = hermitianDenseEigensolve(L, 25);
     const double worst = (it.values - dense.values).cwiseAbs().maxCoeff();
     double resid = 0;
     for (int i = 0; i < 25; ++i) resid = std::max(resid, (L * it.vectors.col(i) - it.values(i) * it.vectors.col(i)).norm());
@@ -124,7 +124,7 @@ int main() {
     for (int j = 0; j < k; ++j) for (int i = 0; i < n; ++i) { double re, im; in >> re >> im; vref(i, j) = C(re, im); }
     EXPECT(in.good() && n == 400 && k == 8, "the scipy golden read (" << n << " vertices, " << m << " edges, " << k << " eigenpairs)");
     const Hermitian L = magneticLaplacian(n, E, W, Normalise::None);
-    const Eigenpairs ep = hermitianEigs(L, k), dense = hermitianEigsDense(L, k);
+    const Eigenpairs ep = hermitianEigensolve(L, k), dense = hermitianDenseEigensolve(L, k);
     const double vs_scipy = (ep.values - ref).cwiseAbs().maxCoeff(), vs_dense = (ep.values - dense.values).cwiseAbs().maxCoeff();
     double overlap = 1;                                    // |<ours, scipy's>| per eigenvector: 1 when the same up to the global phase
     for (int j = 0; j < k; ++j) overlap = std::min(overlap, std::abs(ep.vectors.col(j).dot(vref.col(j))) / vref.col(j).norm());
@@ -146,7 +146,7 @@ int main() {
   const std::vector<C> plane = field([](const double* x) { return 2.0 * x[0] + 1.0 * x[1]; });
   const std::vector<C> Wp = lagsOf(E, plane);
   for (const Normalise nm : {Normalise::None, Normalise::Symmetric}) {
-    const Eigenpairs ep = hermitianEigs(magneticLaplacian(n, E, Wp, nm), 3);
+    const Eigenpairs ep = hermitianEigensolve(magneticLaplacian(n, E, Wp, nm), 3);
     const Eigen::VectorXd a = ep.vectors.col(0).cwiseAbs();
     EXPECT(std::abs(ep.values(0)) < 1e-9 && ep.values(1) > 1e-4 && lagMisfit(E, ep.vectors.col(0), Wp) < 1e-6 && (nm == Normalise::Symmetric || a.maxCoeff() - a.minCoeff() < 1e-8),
            "plane wave (" << (nm == Normalise::None ? "none" : "symmetric") << "): λ₁ " << ep.values(0) << ", λ₂ " << ep.values(1) << ", the mode's lags == the wave's (worst "
@@ -156,7 +156,7 @@ int main() {
   {
     const std::vector<C> rot = field([](const double* x) { return std::atan2(x[1], x[0]); });
     const std::vector<C> Wr = lagsOf(E, rot);
-    const Eigenpairs ep = hermitianEigs(magneticLaplacian(n, E, Wr, Normalise::None), 2);
+    const Eigenpairs ep = hermitianEigensolve(magneticLaplacian(n, E, Wr, Normalise::None), 2);
     const std::vector<int> w = winding(ep.vectors.col(0), Fm);
     int plus = 0, minus = 0;
     for (std::size_t f = 0; f < w.size(); ++f) {
@@ -176,7 +176,7 @@ int main() {
       std::normal_distribution<double> e(0.0, 1.0);
       std::vector<C> W(Wp.size());
       for (std::size_t i = 0; i < W.size(); ++i) W[i] = Wp[i] * std::polar(1.0, noise * e(g));
-      lam.push_back(hermitianEigs(magneticLaplacian(n, E, W, Normalise::Symmetric), 1).values(0));
+      lam.push_back(hermitianEigensolve(magneticLaplacian(n, E, W, Normalise::Symmetric), 1).values(0));
     }
     EXPECT(lam[0] < 1e-9 && lam[1] > 1e-4 && lam[2] > lam[1] && lam[3] > lam[2],
            "noisy lags (0 · 0.1 · 0.3 · 0.6 rad): λ₁ " << lam[0] << " < " << lam[1] << " < " << lam[2] << " < " << lam[3]);
@@ -228,7 +228,7 @@ int main() {
     for (int v = 0; v < ns; ++v) { a[v] = Eigen::Vector3d(z(g), z(g), z(g)).normalized(); ph[v] = 2.0 * Vs[3 * v] - 1.5 * Vs[3 * v + 2]; }
     std::vector<Eigen::MatrixXcd> blk(static_cast<std::size_t>(Es.rows()));
     for (Eigen::Index e = 0; e < Es.rows(); ++e) blk[e] = (a[Es(e, 0)] * a[Es(e, 1)].transpose()).cast<C>() * std::polar(1.0, -(ph[Es(e, 0)] - ph[Es(e, 1)]));
-    const auto ep = hermitianEigs(blockMagneticLaplacian(ns, Es, blk, Normalise::None), 2);
+    const auto ep = hermitianEigensolve(blockMagneticLaplacian(ns, Es, blk, Normalise::None), 2);
     Eigen::VectorXcd truth(3 * ns);
     for (int v = 0; v < ns; ++v) truth.segment<3>(3 * v) = a[v].cast<C>() * std::polar(1.0, -ph[v]);
     truth.normalize();
@@ -246,7 +246,7 @@ int main() {
     EXPECT(throws([&] { magneticLaplacian(3, e1, {C(1, 0)}, Normalise::None); }), "a self-loop refused");
     EXPECT(throws([&] { magneticLaplacian(3, e2, {C(1, 0), C(1, 0)}, Normalise::None); }), "an edge given twice refused");
     EXPECT(throws([&] { magneticLaplacian(3, e3, {C(NAN, 0)}, Normalise::None); }), "a non-finite weight refused");
-    EXPECT(throws([&] { hermitianEigs(magneticLaplacian(3, e3, {C(1, 0)}, Normalise::None), 3); }), "k out of range refused");
+    EXPECT(throws([&] { hermitianEigensolve(magneticLaplacian(3, e3, {C(1, 0)}, Normalise::None), 3); }), "k out of range refused");
     EXPECT(throws([] { normaliseOf("l2"); }), "an unknown normalisation refused");
   }
   std::cout << (g_failures ? "FAIL" : "PASS") << " test_magnetic (" << g_failures << " failures)\n";
