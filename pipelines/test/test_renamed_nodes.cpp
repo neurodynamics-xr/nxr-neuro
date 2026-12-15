@@ -79,7 +79,8 @@ int main() {
     const std::string text = slurp(it->path());
     ++scanned;
     for (const auto& [old_name, re] : olds)
-      if (std::regex_search(text, re)) { std::printf("  old node name '%s' in %s\n", old_name.c_str(), fs::relative(it->path(), root).c_str()); ++hits; }
+      // the plain search first: std::regex over every file takes minutes
+      if (text.find(old_name) != std::string::npos && std::regex_search(text, re)) { std::printf("  old node name '%s' in %s\n", old_name.c_str(), fs::relative(it->path(), root).c_str()); ++hits; }
   }
   std::printf("  renamed %zu; scanned %d files; old names found %d\n", renamed.size(), scanned, hits);
   CHECK(scanned > 100);
