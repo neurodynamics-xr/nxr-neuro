@@ -9,6 +9,7 @@
 
 #include <Eigen/Dense>
 
+#include "nxr/operators/resolution.h"
 #include "nxr/selection/cores.h"
 #include "nxr/spectral/line/timefilterbank.h"
 #include "nxr/statistics/lagfree.h"
@@ -179,7 +180,7 @@ StepSpec pointspread_step() {
     out.data.assign(static_cast<std::size_t>(NS) * 18, std::nan(""));
     for (int si = 0; si < NS; ++si) {
       for (int o = 0; o < 3; ++o) {
-        const Eigen::VectorXd shat = K * G.col(3 * static_cast<std::int64_t>(sample[static_cast<std::size_t>(si)]) + o);   // the resolution matrix's column of the unit current
+        const Eigen::VectorXd shat = nxr::operators::pointSpread(K, G, {3 * static_cast<Eigen::Index>(sample[static_cast<std::size_t>(si)]) + o}).col(0);   // the resolution matrix's column of the unit current
         Eigen::MatrixXd P = Eigen::MatrixXd::Zero(Vg * NL, 1);
         for (std::int64_t li = 0; li < NL; ++li)
           for (int c = 0; c < 3; ++c) {
