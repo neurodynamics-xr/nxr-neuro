@@ -4,6 +4,7 @@
 
 #include <cstdlib>
 #include <filesystem>
+#include <map>
 #include <fstream>
 
 #include "check.h"
@@ -112,6 +113,23 @@ int main() {
   CHECK(SubjectPackage::open(rel.folder).verify().ok);
   CHECK(SubjectPackage::open(rel.folder).record().release.value("version", "") == "1.0");
   CHECK(!SubjectPackage::open(work).record().release.is_object());                         // the working package is not the release
+  {
+    // THE MANIFEST: every form, what it derives from by name, its bytes' digest; in the release and beside it
+    const Json m = SubjectPackage::open(rel.folder).record().release["manifest"];
+    CHECK_EQ(m.value("content_hash", ""), work_hash);
+    CHECK_EQ(m["forms"].size(), std::size_t(3));
+    std::map<std::string, Json> by;
+    for (const auto& f : m["forms"]) by[f.value("name", "")] = f;
+    CHECK(by["sphere"].value("table", "") == "manifold" && by["sphere"].value("n_vertices", 0) == 4);
+    CHECK(by["reference_map"].value("on", "") == "sphere" && by["tiles"].value("on", "") == "sphere");
+    CHECK_EQ(by["reference_map"].value("sha256", "").size(), std::size_t(64));
+    CHECK(by["reference_map"].value("sha256", "") != by["sphere"].value("sha256", ""));
+    std::ifstream beside(shelf / "A@1.0.manifest.json");
+    CHECK(beside.good());
+    const Json b = Json::parse(beside);
+    CHECK(b.value("version", "") == "1.0" && b["forms"] == m["forms"]);
+    CHECK(template_manifest(work)["forms"] == m["forms"]);                  // the working package's manifest is the release's
+  }
   CHECK_EQ(code_of([&] { open_package_writer(rel.folder); }), std::string(code::not_writable));   // frozen
   CHECK_EQ(code_of([&] { release_package(rel.folder, ReleaseOptions{"A", "2.0", "test", shelf}); }), std::string(code::invalid_argument));   // already released
   CHECK_EQ(release_package(work, ReleaseOptions{"A", "1.0", "test", shelf}).content_hash, work_hash);   // the same release again is the same

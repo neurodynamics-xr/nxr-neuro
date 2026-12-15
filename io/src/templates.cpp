@@ -1,11 +1,14 @@
 #include "nxr/io/templates.h"
 
 #include <algorithm>
+#include <array>
+#include <map>
 #include <cstdlib>
 #include <fstream>
 #include <set>
 #include <sstream>
 
+#include "nxr/io/hash.h"
 #include "nxr/io/statistic.h"
 #include "nxr/io/writer.h"
 
@@ -55,7 +58,51 @@ std::map<std::string, std::pair<std::int64_t, std::string>> digests_under(const 
 }
 
 std::string item_label(const PackageItem& i) { return i.table + " " + i.path; }
+
+Json manifest_of(const Database& db) {
+  const PackageRecord rec = read_package_record(db);
+  // a source named by its row's name in this package; an anchor row of another package keeps its id
+  auto name_of = [&](const char* table, const std::string& id) -> Json {
+    const auto r = db.one(std::string("SELECT name, subject_id FROM ") + table + " WHERE id = ?", {id});
+    return r && text(*r, "subject_id") == rec.subject_id ? Json(text(*r, "name")) : Json{{"id", id}};
+  };
+  // per table: (column, key in the manifest, table the column names)
+  const std::map<std::string, std::vector<std::array<const char*, 3>>> sources = {
+      {"manifold", {{"derived_from_id", "derived_from", "manifold"}, {"component_of_id", "component_of", "manifold"}}},
+      {"field", {{"manifold_id", "on", "manifold"}, {"derived_from_id", "derived_from", "field"}}},
+      {"operator", {{"from_manifold_id", "from", "manifold"}, {"to_manifold_id", "to", "manifold"}, {"derived_from_id", "derived_from", "operator"}}},
+      {"selection", {{"manifold_id", "on", "manifold"}}},
+      {"statistic", {}}};
+  Json forms = Json::array();
+  for (const auto& it : package_items(db)) {
+    Json f{{"table", it.table}, {"name", it.name}, {"path", it.path}};
+    std::string cols;
+    for (const auto& c : sources.at(it.table)) cols += std::string(cols.empty() ? "" : ", ") + c[0];
+    if (it.table == "manifold") cols += ", n_vertices";
+    if (!cols.empty()) {
+      const auto row = db.one("SELECT " + cols + " FROM " + it.table + " WHERE id = ?", {it.id});
+      for (const auto& c : sources.at(it.table)) if (const auto v = opt_text(*row, c[0])) f[c[1]] = name_of(c[2], *v);
+      if (it.table == "manifold") f["n_vertices"] = integer(*row, "n_vertices");
+    }
+    std::string keys;
+    for (const auto& [k, d] : digests_under(db, it.path)) keys += k + " " + std::to_string(d.first) + " " + d.second + "\n";
+    f["sha256"] = sha256_hex(keys);
+    forms.push_back(std::move(f));
+  }
+  return Json{{"subject", rec.name}, {"kind", rec.kind}, {"forms", forms}};
+}
+
+void write_manifest_beside(const fs::path& released, const Json& release) {
+  Json m = release["manifest"];
+  for (const char* k : {"name", "edition", "version", "released_by", "released_utc", "program"}) if (release.contains(k)) m[k] = release[k];
+  std::ofstream(released.parent_path() / (released.filename().string().substr(0, released.filename().string().size() - std::string(kPackageSuffix).size()) + ".manifest.json")) << m.dump(2) << "\n";
+}
 }  // namespace
+
+Json template_manifest(const fs::path& package) {
+  SubjectPackage p = SubjectPackage::open(package);
+  return manifest_of(p.db());
+}
 
 Json TemplateRef::to_json() const {
   Json j = Json{{"name", name}, {"edition", edition}, {"version", version}, {"content_hash", content_hash}};
@@ -221,6 +268,11 @@ ReleaseReport release_package(const fs::path& package_in, const ReleaseOptions& 
       r.release = Json{{"name", opt.name}, {"edition", "full"}, {"version", opt.version}, {"released_by", opt.released_by}, {"released_utc", now_utc()}, {"program", "nxr-io"}};
       r.content_hash = rec.content_hash; r.hashed_generation = r.generation; r.hashed_utc = now_utc();   // a released package carries its current content hash
     });
+    {
+      Json manifest = template_manifest(tmp);
+      manifest["content_hash"] = rec.content_hash;
+      set_record(tmp, [&](PackageRecord& r) { r.release["manifest"] = manifest; });
+    }
     SubjectPackage copy = SubjectPackage::open(tmp);
     const VerifyReport v = copy.verify();
     if (!v.ok || v.content_hash != rec.content_hash) throw Error(code::hash_mismatch, tmp.string() + ": the released copy does not verify against the package it was made from");
@@ -229,6 +281,7 @@ ReleaseReport release_package(const fs::path& package_in, const ReleaseOptions& 
     throw;
   }
   fs::rename(tmp, final_dir);
+  write_manifest_beside(final_dir, SubjectPackage::open(final_dir).record().release);
   return {final_dir, rec.content_hash, Json::array()};
 }
 
@@ -288,12 +341,17 @@ ReleaseReport release_redistributable(const fs::path& full_in, const fs::path& i
     const VerifyReport v = SubjectPackage::open(tmp).verify();
     if (!v.ok) throw Error(code::hash_mismatch, tmp.string() + ": the redistributable edition does not verify");
     set_record(tmp, [&](PackageRecord& r) { r.content_hash = v.content_hash; r.hashed_generation = r.generation; r.hashed_utc = now_utc(); });   // its current content hash
+    Json manifest = template_manifest(tmp);
+    manifest["content_hash"] = v.content_hash;
+    set_record(tmp, [&](PackageRecord& r) { r.release["manifest"] = manifest; });
   } catch (...) {
     fs::remove_all(tmp, ec);
     throw;
   }
   fs::rename(tmp, final_dir);
-  return {final_dir, SubjectPackage::open(final_dir).record().content_hash, left_out};
+  const PackageRecord done = SubjectPackage::open(final_dir).record();
+  write_manifest_beside(final_dir, done.release);
+  return {final_dir, done.content_hash, left_out};
 }
 
 // ══ a subject and its template ══════════════════════════════════════════════════════════════════════════════════
