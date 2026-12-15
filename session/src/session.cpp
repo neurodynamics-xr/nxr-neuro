@@ -378,6 +378,33 @@ void Session::follow_clock(State& s) {
   if (s.address->time_cell < 0)
     note_ = "time " + std::to_string(t) + " s is outside the address's line [" + std::to_string(line->origin()) + ", " + std::to_string(line->origin() + line->duration()) + ") s: no time cell";
 }
+Json Session::chunk(const std::string& id, const std::string& name, std::optional<std::int64_t> index) const {
+  const auto field = std::dynamic_pointer_cast<cl::Field>(object(id));
+  if (!field) throw std::invalid_argument(id + " is no field in play or stored in the subjects open");
+  std::shared_ptr<cl::Manifold> line;
+  try { line = field->time_line(); } catch (const std::exception&) {}
+  const auto extent = line_extent(line);
+  if (!extent) throw std::invalid_argument(field->name() + ": no time line, so no time chunks");
+  const std::int64_t samples = line->property("n_vertices").get<std::int64_t>();
+  const double spacing = line->property("spacing").get<double>();
+  const auto shape = field->array(name)->shape();   // an attribute of the source: nothing read
+  // the time axis: the second of a field [elements x samples ...] (a recording), else the first
+  const std::size_t axis = shape.size() >= 2 && shape[1] == samples ? 1 : !shape.empty() && shape[0] == samples ? 0 : shape.size();
+  if (axis == shape.size()) throw std::invalid_argument(field->name() + ": no axis of its " + name + " holds its time line's " + std::to_string(samples) + " samples");
+  const Json stated = field->property("chunk_shape");
+  const std::int64_t width = stated.is_array() && stated.size() == shape.size() && stated[axis].is_number_integer() ? stated[axis].get<std::int64_t>() : samples;
+  const std::int64_t chunks = (samples + width - 1) / width;
+  if (!index) {   // the playhead's chunk
+    const std::int64_t sample = static_cast<std::int64_t>(std::floor((state_.clock.time - extent->first) / spacing + 1e-9));
+    if (sample >= 0 && sample < samples) index = sample / width;
+  } else if (*index < 0 || *index >= chunks) {
+    throw std::invalid_argument(field->name() + ": chunk " + std::to_string(*index) + " is not one of its " + std::to_string(chunks));
+  }
+  std::vector<std::int64_t> start(shape.size(), 0), stop = shape;
+  if (index) { start[axis] = *index * width; stop[axis] = std::min(samples, start[axis] + width); }
+  return Json{{"axis", axis}, {"chunk_samples", width}, {"chunks", chunks}, {"index", index ? Json(*index) : Json()}, {"start", start}, {"stop", stop}};
+}
+
 std::optional<std::pair<double, double>> Session::extent() const {
   std::optional<std::pair<double, double>> out;
   auto take = [&](const std::shared_ptr<cl::Instance>& o) {

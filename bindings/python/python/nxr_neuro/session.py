@@ -125,6 +125,11 @@ class Session:
         """the union (start, stop) (s) of the time lines in play, each with its own origin: the clock's span when none is set; None: no time line in play"""
         return self._s.extent()
 
+    def chunk(self, field, name: str = "values", index: int | None = None) -> dict:
+        """the time chunk of a time-resolved field's array by the array's own chunking: `index`, or the one holding the clock's time (attributes only):
+        {axis, chunk_samples, chunks, index (None: the time is outside the line), start, stop}"""
+        return json.loads(self._s.chunk(_id(field), name, index))
+
     def cell_record(self, manifold) -> dict:
         """what a result stored per grid unit of `manifold` records: {grid_tree: the id of the manifold whose stored grid it is (added now if it has none), grid_mode}"""
         return json.loads(self._s.cell_record(_id(manifold)))
@@ -354,6 +359,13 @@ class Replica:
         self._r.read_cells(_id(field), int(space_level), int(time_level), [(int(s), int(t)) for s, t in cells],
                            lambda text, buffers: done(json.loads(text), buffers), name)
 
+    def read_chunk(self, field, done, index: int, name: str = "values") -> None:
+        """a follower: time chunk `index` of a field's array (Session.chunk), read through the sequencer, which keeps the last chunks read resident:
+        `done(structured, buffers)`, structured["start"], ["stop"], ["resident"]"""
+        self._r.read_chunk(_id(field), name, int(index), lambda text, buffers: done(json.loads(text), buffers))
+
+    resident_chunks = property(lambda self: self._r.resident_chunks, lambda self, n: setattr(self._r, "resident_chunks", int(n)),
+                               doc="a sequencer: the chunks it keeps resident (default 4; 0: none)")
     role = property(lambda self: self._r.role)
     connected = property(lambda self: self._r.connected)
     diverged = property(lambda self: self._r.diverged)

@@ -246,6 +246,8 @@ export declare class Session {
   cell(): JointCell;
   /** the union [start, stop) (s) of the time lines in play, each with its own origin: the clock's span when none is set; null when no time line is in play */
   extent(): [number, number] | null;
+  /** the time chunk of a time-resolved field's array by the array's own chunking: `index`, or the one holding the clock's time (attributes only) */
+  chunk(field: Instance | string, name?: string, index?: number | null): { axis: number; chunk_samples: number; chunks: number; index: number | null; start: number[]; stop: number[] };
   cell_record(manifold: Manifold | string): { grid_tree: string | null; grid_mode: GridMode };
   trace_geodesic(length: number): { positions: number[][]; vertices: number[][]; weights: number[][]; length: number; hit_boundary: boolean };
   trace_field(steps?: number, sense?: number): { vertices: number[]; stopped: string };
@@ -319,6 +321,10 @@ export declare class Replica {
   readonly session: Session;
   connect(transport: Transport): void;
   read(object: Instance | string, name: string, region?: { start?: number[]; stop?: number[] }): Promise<ReplicaReply>;
+  /** a follower: time chunk `index` of a field's array, read through the sequencer (which keeps the last chunks read resident) */
+  read_chunk(field: Instance | string, index: number, name?: string): Promise<ReplicaReply>;
+  /** a sequencer: the chunks it keeps resident (default 4; 0: none) */
+  resident_chunks: number;
   read_cells(field: Field | string, space_level: number, time_level: number, cells: [number, number][], name?: string): Promise<ReplicaReply>;
   /** a follower: this copy holds a stored object's array in a device buffer (the GPU source); dtype and shape as described; counted in the device plan */
   hold(object: Instance | string, name: string, source: ArrayIn): void;

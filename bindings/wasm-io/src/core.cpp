@@ -926,6 +926,9 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
         });
       })
       .function("cell", +[](const Session& s) { return guard([&] { return cell_js(s.s->cell()); }); })
+      .function("chunk", +[](const Session& s, const std::string& field, const std::string& name, val index) {
+        return guard([&] { return s.s->chunk(field, name, index.isNull() || index.isUndefined() ? std::nullopt : std::optional<std::int64_t>(static_cast<std::int64_t>(index.as<double>()))).dump(); });
+      })
       .function("extent", +[](const Session& s) { return guard([&] { const auto e = s.s->extent(); return e ? Json::array({e->first, e->second}).dump() : std::string("null"); }); })
       .function("cell_record", +[](Session& s, const std::string& m) { return guard([&] { return s.s->cell_record(m).dump(); }); })
       .function("trace_geodesic", +[](Session& s, double length) { return guard([&] { return s.s->trace_geodesic(length).dump(); }); })
@@ -970,6 +973,11 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
           r.r->read_cells(field, space_level, time_level, c, callback_js(done), name);
         });
       })
+      .function("read_chunk", +[](Replica& r, const std::string& field, const std::string& name, double index, val done) {
+        guard([&] { r.r->read_chunk(field, name, static_cast<std::int64_t>(index), callback_js(done)); });
+      })
+      .function("resident_chunks", +[](const Replica& r) { return static_cast<double>(r.r->resident_chunks()); })
+      .function("set_resident_chunks", +[](Replica& r, double n) { guard([&] { r.r->set_resident_chunks(static_cast<std::size_t>(n)); }); })
       .function("hold", +[](Replica& r, const std::string& object, const std::string& name, val source) { guard([&] { r.r->hold(object, name, source_of(source)); }); })
       .function("role", +[](const Replica& r) { return std::string(r.r->role() == ss::Replica::Role::sequencer ? "sequencer" : "follower"); })
       .function("connected", +[](const Replica& r) { return r.r->connected(); })

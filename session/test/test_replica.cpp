@@ -305,6 +305,37 @@ int main() {
   follows.read(pair->id(), "values", {2, 0}, {4, 2}, [&](const Message& m) { reply = m; });
   link->pump();
   CHECK(reply && reply->buffers.size() == 1 && reply->buffers[0] == pair->array("values")->read({2, 0}, {4, 2}));
+  // THE TIME CHUNK under the playhead (Session::chunk, attributes only), read by its index through the sequencer, then served again from its resident chunks
+  {
+    const Json at = stage.chunk(rec->id());
+    CHECK(at["axis"] == 1 && at["index"] == 0 && at["start"] == Json::array({0, 0}) && at["stop"][0] == V);
+    const std::int64_t width = at["chunk_samples"], chunks = at["chunks"];
+    CHECK(chunks == (64 + width - 1) / width && at["stop"][1] == std::min<std::int64_t>(64, width));
+    const auto last = stage.chunk(rec->id(), "values", chunks - 1);
+    CHECK(last["stop"][1] == 64 && last["start"][1] == (chunks - 1) * width);
+    bool refused = false;
+    try { stage.chunk(rec->id(), "values", chunks); } catch (const std::invalid_argument&) { refused = true; }
+    CHECK(refused);
+    for (const bool again : {false, true}) {
+      reply.reset();
+      follows.read_chunk(rec->id(), "values", chunks - 1, [&](const Message& m) { reply = m; });
+      link->pump();
+      CHECK(reply && reply->structured["kind"] == "array" && reply->structured["resident"] == again && reply->structured["start"] == last["start"]);
+      if (reply && reply->structured["kind"] == "array")
+        CHECK(reply->buffers[0] == rec->array("values")->read(last["start"].get<std::vector<std::int64_t>>(), last["stop"].get<std::vector<std::int64_t>>()));
+    }
+    orders.set_resident_chunks(0);   // none kept: read from the store again
+    reply.reset();
+    follows.read_chunk(rec->id(), "values", chunks - 1, [&](const Message& m) { reply = m; });
+    link->pump();
+    CHECK(reply && reply->structured["resident"] == false);
+    orders.set_resident_chunks(4);
+    CHECK(kernel.run("seek", {{"time", 5.0}}).applied());   // past the line's 0.64 s: no chunk
+    link->pump();
+    CHECK(stage.chunk(rec->id())["index"].is_null());
+    CHECK(kernel.run("seek", {{"time", 0.0}}).applied());
+    link->pump();
+  }
   reply.reset();
   follows.read_cells("no such field", level, 0, cells, [&](const Message& m) { reply = m; });
   link->pump();

@@ -25,8 +25,8 @@ message carries `kind`, `id` (a UUIDv7 made by its sender) and `copy` (the sende
 |---|---|---|---|
 | `propose` | follower → sequencer | `operation` (sequence 0, result empty) | none |
 | `echo` | sequencer → every copy that joined | `sequence`, `operation` (numbered; result `applied` or `refused: <why>`, with its note), `proposal` (the proposal's id; null for the sequencer's own) | none |
-| `array` | either way | `object` (the id), `name`, `dtype`, `shape`; a reply's `reply_to`; a region reply's `space_level`, `time_level`, `cells`, `counts`; a read's `start`, `stop` | one: the bytes |
-| `read` | follower → sequencer; sequencer → the copies that joined (what a copy made and holds) | `object`, `name`, optional `start`, `stop` (a region per axis) | none |
+| `array` | either way | `object` (the id), `name`, `dtype`, `shape`; a reply's `reply_to`; a region reply's `space_level`, `time_level`, `cells`, `counts`; a read's `start`, `stop`; a chunk's `chunk`, `resident` | one: the bytes |
+| `read` | follower → sequencer; sequencer → the copies that joined (what a copy made and holds) | `object`, `name`, optional `start`, `stop` (a region per axis), or `chunk` (a time chunk of a time-resolved field, by the array's own chunking) | none |
 | `region` | follower → sequencer | `object` (a field), `name` (default `values`), `space_level`, `time_level`, `cells` ([space cell, time cell] each) | none |
 | `made` | sequencer → a copy; follower → sequencer (its made objects, before the proposal naming them) | `object` (the id), `description` (the made object's properties, `Subject::describe`), `arrays` (their names, in buffer order); a reply's `reply_to` | one an array |
 | `hello` | follower → sequencer | `protocol` (1), `sequence` (the last number this copy applied; 0: none), `datasets` (false: this copy reads no dataset) | none |
@@ -57,6 +57,10 @@ numbered: another copy's camera).
   when they arrive.
 - **Stored and made objects' arrays are not pushed.** A copy reads what it needs: `read` (an array's region, per axis) or `region` (below). The reply is an
   `array` message with `reply_to`; its one buffer holds the bytes.
+- **Time chunks.** A follower that draws a time-resolved field (a recording) asks for the chunk under the playhead: `Session::chunk` (no `index`) says
+  which, from the clock and the field's attributes (its time line's origin and spacing, its array's `chunk_shape`; no array read), and `read_chunk`
+  sends a `read` with `chunk`. The sequencer reads that chunk's region (every other axis whole) and keeps the last chunks read RESIDENT
+  (`set_resident_chunks`, default 4); a chunk asked again is served from memory (`resident` true in the reply).
 - **What a copy made and holds** (a result an executor computed on a browser's GPU, a made field over its device buffer) is read by the SEQUENCER the
   same way: `read` sent to every copy that joined; the copy that holds the object answers with an `array` (its source read: a device source's prepared
   bytes), the others refuse; the first `array` answers the read, and a refusal answers it only when every copy refused.
@@ -93,7 +97,7 @@ numbered: another copy's camera).
 | in-process | `Loopback` (`a`, `b`, `pump()`, `close()`) | `Loopback()` | `nxr.loopback()` |
 | a port | | | `nxr.message_port(port)`: `postMessage({structured, buffers}, transfer)`; `onmessage`; `close` |
 | a copy | `Replica(session, Role::sequencer \| follower)`, `connect(transport)` | `Replica(session, "sequencer" \| "follower")` | `new nxr.Replica(session, 'sequencer' \| 'follower')` |
-| reads | `read(...)`, `read_cells(field, space_level, time_level, cells, done)` | `read(...)`, `read_cells(..., done)` | `read(...)`, `read_cells(...)`: promises |
+| reads | `read(...)`, `read_cells(field, space_level, time_level, cells, done)`, `read_chunk(field, name, index, done)` | `read(...)`, `read_cells(..., done)`, `read_chunk(...)` | `read(...)`, `read_cells(...)`, `read_chunk(...)`: promises |
 | agreement | `diverged()`, `refusals()` | `.diverged`, `.refusals` | `.diverged`, `.refusals` |
 
 A sequencer connects to any number of transports; a follower to one (a new one replaces the old). A transport delivers in order while open; a message
