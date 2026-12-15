@@ -479,6 +479,7 @@ A failure is a message on stderr (a `"stage": "error"` object, with its `code`, 
 |---|---|---|
 | `nxr-neuro run noisecov` | The noise covariance of a recording's good channels. | `noisecov compute` |
 | `nxr-neuro run inverse` | The depth-weighted minimum-norm inverse kernel, from a noise covariance and a head model. | `inverse compute` |
+| `nxr-neuro run forward_modes` | The forward model in modes, G Phi: the head model's gain composed with the source surface's Hodge-Dirac eigenvectors' vertex rows (`operators.compose`), each component of a free orientation: an operator from the eigenvalue line (vector3) to the channels. | (the definition) |
 | `nxr-neuro run inverse_source_factor` | The minimum-norm kernel factored, K = S M: its source factor S = R G^T (the head model and the depth prior), once a subject and head model; `source_pair_operators --kernel <it>` composes it onto the modes. | (the definition) |
 | `nxr-neuro run inverse_remainder` | The remainder M of the factored kernel on a recording's good channels (`--good-channels`; the whitener, regularisation, SNR and projectors, the depth prior held): S M is the minimum-norm kernel of those channels. | (the definition) |
 | `nxr-neuro run lcmv` | The LCMV beamformer from a head model, a data covariance and a noise covariance: Brainstorm's 2016 pseudo neural activity index (fixed orientation, the default), or MNE-Python's `make_lcmv` (`--conventions mne`: free, normal or max-power orientation; none, unit-noise-gain, unit-noise-gain-invariant or nai weight normalisation). | (the definition) |
@@ -1283,6 +1284,28 @@ skips the step). Tests: `test_channel_positions`, `test_sensor_surface`, `test_f
 the sensor surface's vertex-to-channel map: the operator that serves a recording in the modes' coordinates (compute `modeAnalysis`, `modeAnalysisOfComponents`). The
 flow definitions read it; the flow itself is `flow_readout.h` (`pairFlow`, `timeCellPairFlow`, `flowSplit`). (The tile chain `run spectral_coefficients` /
 `run flowmap` was retired: its tiles had no overlap and its maps synthesised every cell's field; the flow definitions replace it.)
+
+## Composing operators (the node `operators.compose`; compute `nxr/operators/linear_operator.h`: `compose`, `fuse`; the definition `run forward_modes`)
+
+`operators.compose` takes two operators, `first` (A -> B, applied first) and `second` (B -> C), and gives one operator A -> C, `second ∘ first`. Its plan reads the two
+operators' attributes only (no array): the first's target (manifold and cells) must be the second's source, else it is refused naming both; the composed operator's
+ends are the outer pair (the first's source, the second's target, their cells) and its value types follow the product rule: equal at the meeting point, or a scalar
+first under a vector3 second, which then acts on each component (first ⊗ I3, never formed) and makes an operator that reads vector3. Complex operators are refused (the
+operators handed to a node are real). A restriction of the first to the cells of one rank is a selection of its rows, never a copy: `first_cells 0` reads an
+eigenvectors operator's vertex rows (as the runner hands a Hodge-Dirac solve) on the surface the solve was made on, matched to the second's source by ids at preparation
+(the package's input surface, the surface it is a component of, or its own glued surface; a bridge vertex reads none). The product is formed once by compute's operator
+algebra (`fuse`: the dense product when it is cheaper a column than its factors, `m n <= m k + k n`); its sizes ([C x B]·[B x A]), its multiplications (C·B·A, three
+times that for a component lift), the upper bound of its rank, the order and the fusion rule applied are in its provenance (`params.sizes`, `params.fusion`), with
+its two factors in application order (`params.factors`). Test: `test_operators_compose` (synthetic).
+
+`run forward_modes` composes the head model's gain G [channels x 3 sources] with the eigenvectors' vertex rows Phi [sources x modes]: G Phi = [G_x Phi | G_y Phi | G_z
+Phi], stored in the gain's own layout (columns 3k+c: mode k, component c), an operator of kind `forward in modes` from the eigenvalue line (vector3, cells 0) to the
+channels. The coexact modes' vertex rows are zero, and so are their columns. Checked on a 42-vertex sphere whose gain reads x, y, z of source v at sensor v as 1, 2, 3:
+G Phi's columns are those multiples of the stored vertex rows.
+
+The graph Laplacian's eigenvectors need no solve or store of their own: the graph Hodge-Dirac solve (`geometry.graph_hodge_dirac`) IS the generalized eigensolve of
+L = Bᵀ ⋆1 B in ⋆0, and each exact mode's 0-form rows times sqrt 2 are its eigenvectors (eigenvalue mu²); with the constant (one per component, left out of the solve)
+they complete the vertex space; the cycle modes' vertex rows are zero. Test: `test_graph_laplacian_modes` (synthetic).
 
 ## The sensor-space flow analysis (`run sensor_flow`; the nodes `operators.linear_map`, `spectral.rfft`, `spectral.chunk_spectra`, `spectral.spectral_flow`, `spectral.atom_time_cells`, `statistics.sign_flip_consistency`, `spectral.sensor_power`, `statistics.aperiodic_fit`; compute `nxr/spectral/joint/spectral_flow.h`, `nxr/spectral/line/aperiodic.h`, `nxr/statistics/sign_flip.h`; spec `docs/specs/2026-11-24-sensor-flow.md`)
 

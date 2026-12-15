@@ -17,6 +17,7 @@
 #include "nxr/pipelines/source_flow_steps.h"
 #include "nxr/pipelines/spectral_steps.h"
 #include "nxr/pipelines/identification_steps.h"
+#include "nxr/pipelines/operator_steps.h"
 #include "nxr/pipelines/pca_steps.h"
 #include "nxr/selection/selection.h"
 
@@ -92,6 +93,7 @@ void register_partition_nodes() {
   register_spectral_nodes();
   register_bispectrum_nodes();
   register_connectome_flow_nodes();
+  register_operator_nodes();
 }
 
 }  // namespace nxr::pipelines::expression

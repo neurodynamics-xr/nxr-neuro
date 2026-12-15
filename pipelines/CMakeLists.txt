@@ -75,6 +75,7 @@ add_library(nxr_pipelines
   src/bispectrum_steps.cpp
   src/connectome_flow_steps.cpp
   src/source_flow_steps.cpp
+  src/operator_steps.cpp
   src/spectral_steps.cpp
   src/verb_steps.cpp
   src/steps_measure.cpp
@@ -357,6 +358,10 @@ if(NXR_NEURO_BUILD_TESTS)
   target_link_libraries(test_plan_attributes PRIVATE nxr_pipelines)
   target_include_directories(test_plan_attributes PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/compute/test)
   add_test(NAME test_plan_attributes COMMAND test_plan_attributes)
+  add_executable(test_operators_compose test/test_operators_compose.cpp)   # operators.compose from attributes, its realisation, and run forward_modes (G Phi) on a sphere
+  target_link_libraries(test_operators_compose PRIVATE nxr_pipelines)
+  target_include_directories(test_operators_compose PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/compute/test)
+  add_test(NAME test_operators_compose COMMAND test_operators_compose)
 
   add_executable(test_apply_kernel_form test/test_apply_kernel_form.cpp)
   target_link_libraries(test_apply_kernel_form PRIVATE nxr_pipelines)

@@ -185,6 +185,7 @@ test_made_objects	unit
 test_bispectrum	unit
 test_tile_flow	unit
 test_tile_network	unit
+test_graph_laplacian_modes	unit
 test_network_flip	golden
 test_flow_readout	unit
 test_source_flow	unit
@@ -347,6 +348,7 @@ test_wt_at	unit
 test_bst_binary	unit
 test_component_surface	unit
 test_plan_attributes	integration
+test_operators_compose	integration
 test_derived_origin	integration
 test_glue_onto	integration
 test_import_covariance	integration

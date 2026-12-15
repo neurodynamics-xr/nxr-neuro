@@ -114,6 +114,7 @@ node	spectral.member_analytic	-	composite
 node	spectral.member_analytic_stored	-	composite
 node	spectral.mode_cross_spectra	-	composite
 node	operators.linear_map	-	composite
+node	operators.compose	nxr::operators::compose	ok
 node	spectral.psd	nxr::spectral::psd	ok
 node	spectral.rfft	nxr::spectral::rfft	ok
 node	spectral.apply_to_spectra	-	composite

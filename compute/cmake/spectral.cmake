@@ -205,4 +205,7 @@ if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
   add_executable(test_tile_network test/test_tile_network.cpp)   # the fibre network on tiles: lengths, pairs, the connectome Laplacian's eigenmodes, the potential against a direct solve
   target_link_libraries(test_tile_network PRIVATE nxr_compute)
   add_test(NAME test_tile_network COMMAND test_tile_network)
+  add_executable(test_graph_laplacian_modes test/test_graph_laplacian_modes.cpp)   # the graph Laplacian's eigenvectors are the stored graph Hodge-Dirac modes' vertex rows, with the constant
+  target_link_libraries(test_graph_laplacian_modes PRIVATE nxr_compute)
+  add_test(NAME test_graph_laplacian_modes COMMAND test_graph_laplacian_modes)
 endif()

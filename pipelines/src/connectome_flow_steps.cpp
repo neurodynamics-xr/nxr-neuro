@@ -424,7 +424,8 @@ ng::NodeSpec graph_hodge_dirac() {
   n.parameters = {{"null_tolerance", Json(), "an eigenvalue at most this fraction of the largest is a constant (one per connected component), left out (no default)", "-", {}, false}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64, "once: one dense generalized symmetric eigensolve of V x V and a rank-revealing QR of E x V");
   n.matches = "the surfaces' Hodge-Dirac solve (geometry.hodge_dirac: the mixed forms, rows by rank, orthonormal under the stars) on a 1-complex; nxr flownet's connectome eigenmodes are the unit-weight node part; compute nxr::spectral::graphHodgeDirac";
-  n.description = "the Hodge-Dirac modes of a graph under its node and edge weights: the exact (gradient) modes and the harmonic (cycle) modes, stored as the surfaces' solve is";
+  n.description = "the Hodge-Dirac modes of a graph under its node and edge weights: the exact (gradient) modes and the harmonic (cycle) modes, stored as the surfaces' solve is; "
+                  "the graph Laplacian's modes are read from them (each exact mode's vertex rows times sqrt 2, eigenvalue mu^2, with the constant left out of the solve), not solved again";
   n.plan = [](const ng::Types& in, const Json& p) {
     for (const char* k : {"graph", "area", "conductance"}) if (!in.count(k)) ng::refuse(std::string(kGraphModes) + ": " + k + " is not given");
     number_param(p, "null_tolerance", kGraphModes);
