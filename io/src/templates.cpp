@@ -8,6 +8,7 @@
 #include <set>
 #include <sstream>
 
+#include "nxr/io/catalogue.h"
 #include "nxr/io/hash.h"
 #include "nxr/io/statistic.h"
 #include "nxr/io/writer.h"
@@ -432,6 +433,103 @@ std::string template_manifold_id(const ResolvedTemplate& t, const std::string& m
   const auto r = p.db().one("SELECT id FROM manifold WHERE subject_id = ? AND name = ? AND status = 'complete'", {t.record.subject_id, manifold_name});
   if (!r) throw Error(code::no_such_row, "template " + t.record.release.value("name", "") + "@" + t.record.release.value("version", "") + " has no manifold '" + manifold_name + "'");
   return text(*r, "id");
+}
+
+// ══ a dataset's template: fetched from a release, compared with one ═════════════════════════════════════════════
+
+ResolvedTemplate find_release(const TemplateRef& ref, const TemplateSearch& search) {
+  if (!ref.content_hash.empty()) return resolve_template(ref, search);
+  std::vector<TemplateListing> found;
+  for (const auto& l : list_templates(search))
+    if (l.name == ref.name && l.version == ref.version && l.edition == ref.edition) found.push_back(l);
+  std::set<std::string> hashes;
+  for (const auto& l : found) hashes.insert(l.content_hash);
+  if (hashes.empty()) {
+    std::string where;
+    for (const auto& d : template_search_path(search)) where += (where.empty() ? "" : ", ") + d.string();
+    throw Error(code::not_found, "no released template " + ref.name + "@" + ref.version + (ref.edition == "full" ? "" : ":" + ref.edition) + " on the template search path (" +
+                                     (where.empty() ? "empty: name --templates, set NXR_TEMPLATE_PATH or the user setting template_path" : where) + ")");
+  }
+  if (hashes.size() > 1) {
+    std::string list;
+    for (const auto& l : found) list += "\n  " + l.folder.string() + ": " + l.content_hash;
+    throw refuse("two releases of " + ref.name + "@" + ref.version + " with different content hashes: name the hash" + list);
+  }
+  TemplateRef pinned = ref;
+  pinned.content_hash = *hashes.begin();
+  return resolve_template(pinned, search);
+}
+
+Json fetch_template(const fs::path& dataset_folder, const TemplateRef& ref, const TemplateSearch& search, const std::string& registered_by) {
+  if (!is_catalogue_dataset(dataset_folder)) throw refuse(dataset_folder.string() + ": a template is fetched into a catalogue dataset (`create dataset --dataset PATH`)");
+  try {
+    const CatalogueEntry have = dataset_template(dataset_folder);
+    throw refuse(dataset_folder.string() + ": the dataset already has a template, '" + have.name + "' (a dataset has one; `migrate template` compares it with a release)");
+  } catch (const Error& e) {
+    if (std::string(e.code()) != code::not_found) throw;
+  }
+  const ResolvedTemplate rel = find_release(ref, search);
+  if (rel.record.kind != "template") throw refuse(rel.folder.string() + ": a package of kind '" + rel.record.kind + "' is not a template");
+  const fs::path target = absolute_of(dataset_folder) / (rel.record.name + kPackageSuffix);
+  if (fs::exists(target)) throw refuse(target.string() + ": already there (not registered as the template): move it away first");
+  const fs::path tmp = target.string() + ".fetching";
+  std::error_code ec;
+  fs::remove_all(tmp, ec);
+  fs::copy(rel.folder, tmp, fs::copy_options::recursive);
+  try {
+    Json copy_of = Json{{"name", rel.record.release.value("name", "")}, {"edition", rel.record.release.value("edition", "full")},
+                        {"version", rel.record.release.value("version", "")}, {"content_hash", rel.record.content_hash}};
+    set_record(tmp, [&](PackageRecord& r) { r.release = nullptr; r.copy_of = copy_of; });
+    fs::rename(tmp, target);
+  } catch (...) {
+    fs::remove_all(tmp, ec);
+    throw;
+  }
+  const auto reg = register_packages(dataset_folder, {target}, RegisterOptions{false, registered_by, false});
+  if (reg.empty() || reg[0].outcome == "refused") throw refuse(target.string() + ": not registered: " + (reg.empty() ? std::string("no result") : reg[0].reason));
+  return Json{{"template", rel.record.name}, {"package", target.string()}, {"copy_of", SubjectPackage::open(target).record().copy_of}, {"from", rel.folder.string()}};
+}
+
+Json compare_template(const fs::path& dataset_folder, const ResolvedTemplate& rel) {
+  const CatalogueEntry entry = dataset_template(dataset_folder);
+  const SubjectPackage mine = open_dataset_template(dataset_folder);
+  const PackageRecord rec = mine.record();
+  const Json released = rel.record.release.contains("manifest") ? rel.record.release["manifest"] : manifest_of(SubjectPackage::open(rel.folder).db());
+  const Json ours = manifest_of(mine.db());
+  std::map<std::string, std::string> theirs_by, ours_by;
+  for (const auto& f : released["forms"]) theirs_by[f["table"].get<std::string>() + " " + f["name"].get<std::string>()] = f["sha256"].get<std::string>();
+  for (const auto& f : ours["forms"]) ours_by[f["table"].get<std::string>() + " " + f["name"].get<std::string>()] = f["sha256"].get<std::string>();
+  Json same = Json::array(), differ = Json::array(), missing = Json::array(), extra = Json::array();
+  for (const auto& [k, h] : theirs_by) {
+    const auto o = ours_by.find(k);
+    if (o == ours_by.end()) missing.push_back(k);
+    else (o->second == h ? same : differ).push_back(k);
+  }
+  for (const auto& [k, h] : ours_by) if (!theirs_by.count(k)) extra.push_back(k);
+  // the members' rows anchored on the template (the template's subject id): what re-pointing would touch
+  Json members = Json::array();
+  const Catalogue cat = Catalogue::open(dataset_folder);
+  for (const auto& e : cat.entries()) {
+    if (e.status == "replaced" || e.kind == "template") continue;
+    const fs::path pkg = fs::path(e.path).is_absolute() ? fs::path(e.path) : cat.folder() / e.path;
+    if (!fs::is_regular_file(pkg / kPackageDatabaseFile)) continue;
+    std::int64_t rows = 0;
+    try {
+      const SubjectPackage p = SubjectPackage::open(pkg);
+      for (const char* t : {"manifold", "field", "operator", "selection", "statistic"})
+        if (p.db().one("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", {std::string(t)}))
+          rows += integer(*p.db().one(std::string("SELECT count(*) AS n FROM ") + t + " WHERE subject_id = ?", {rec.subject_id}), "n");
+    } catch (const Error& err) {
+      members.push_back({{"subject", e.name}, {"error", err.what()}});
+      continue;
+    }
+    if (rows > 0) members.push_back({{"subject", e.name}, {"rows", rows}});
+  }
+  const bool copy_matches = rec.copy_of.is_object() && rec.copy_of.value("content_hash", "") == rel.record.content_hash;
+  return Json{{"dataset", absolute_of(dataset_folder).string()}, {"template", entry.name}, {"copy_of", rec.copy_of}, {"copy_of_matches", copy_matches},
+              {"release", Json{{"name", rel.record.release.value("name", "")}, {"version", rel.record.release.value("version", "")}, {"content_hash", rel.record.content_hash}, {"folder", rel.folder.string()}}},
+              {"standard", copy_matches && differ.empty() && missing.empty()},
+              {"same", same.size()}, {"differ", differ}, {"missing", missing}, {"extra", extra}, {"members", members}};
 }
 
 // ══ a registration between two templates ═══════════════════════════════════════════════════════════════════════

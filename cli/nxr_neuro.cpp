@@ -64,8 +64,11 @@ int dataset_main(const std::vector<std::string>& argv) {
   const std::vector<std::string> rest(argv.begin() + 1, argv.end());
   const std::string prog = "nxr-neuro dataset " + action;
   if (action == "create") {
-    const Args a = parse(prog, rest, {"--dataset", "--datastore", "--name", "--source-tool", "--source-protocol", "--source-path", "--templates", "--default", "--modes", "--atlas-finest", "--lc-scales", "--store-format"}, {}, {});
+    const Args a = parse(prog, rest, {"--dataset", "--datastore", "--name", "--source-tool", "--source-protocol", "--source-path", "--templates", "--default", "--modes", "--atlas-finest", "--lc-scales", "--store-format", "--template", "--template-hash"}, {}, {}, 0, {"--template-path"});
     task::CreateDatasetRequest rq;
+    rq.template_ref = a.maybe("--template");
+    rq.template_hash = a.maybe("--template-hash");
+    rq.template_path = values_of(a, "--template-path");
     rq.dataset = a.maybe("--dataset");
     rq.datastore = a.maybe("--datastore");
     rq.name = a.maybe("--name");

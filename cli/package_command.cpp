@@ -158,6 +158,9 @@ int package_main(const std::vector<std::string>& argv) {
   } else if (action == "release") {
     const Args a = parse(prog, rest, {"--package", "--name", "--template-version", "--released-by", "--into"}, {}, {"--package", "--name", "--template-version", "--released-by", "--into"});
     emit_result(task::release_template({a.get("--package"), a.get("--name"), a.get("--template-version"), a.get("--released-by"), a.get("--into")}).result);
+  } else if (action == "migrate-template") {
+    const Args a = parse(prog, rest, {"--dataset", "--to", "--template-hash"}, {"--dry-run"}, {"--dataset", "--to"}, 0, {"--template-path"});
+    emit_result(task::migrate_template({a.get("--dataset"), a.get("--to"), a.maybe("--template-hash"), values_of(a, "--template-path"), a.flag.count("--dry-run") > 0}).result);
   } else if (action == "origins") {
     const Args a = parse(prog, rest, {"--package", "--roots"}, {"--dry-run"}, {"--package"});
     std::map<std::string, OriginRecord> roots;
@@ -235,7 +238,7 @@ int package_main(const std::vector<std::string>& argv) {
 #endif
   } else {
     throw Usage("nxr-neuro package: error: argument action: invalid choice: '" + action +
-                "' (choose from 'create', 'verify', 'show', 'register', 'status', 'select', 'index', 'participants-import', 'participants-export', 'split', 'join', 'migrate-selections', 'migrate-template-links', 'migrate-measurements', 'migrate-eigensolve', 'migrate-glue', 'origins', 'release', 'release-redistributable', 'templates', 'registration-create', 'template-create')");
+                "' (choose from 'create', 'verify', 'show', 'register', 'status', 'select', 'index', 'participants-import', 'participants-export', 'split', 'join', 'migrate-selections', 'migrate-template-links', 'migrate-measurements', 'migrate-eigensolve', 'migrate-glue', 'migrate-template', 'origins', 'release', 'release-redistributable', 'templates', 'registration-create', 'template-create')");
   }
   return 0;
 }
