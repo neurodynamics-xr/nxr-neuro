@@ -910,6 +910,10 @@ std::optional<Json> Manifold::own_property(const std::string& name) const {
   }
   if (name == "names") {   // its elements' names (a channels manifold's channels): its `<name>_names` labelling, as `read manifold` gives them; null when none is stored
     if (!stored() || !subject_) return Json();
+    if (subject_->remote()) {   // as described (a copy with no database)
+      const auto d = subject_->impl().described.find(id());
+      return d == subject_->impl().described.end() ? Json() : d->second.value("names", Json());
+    }
     Subject::Impl& i = subject_->impl();
     const auto row = io::selection::find_on_manifold_ending(*i.db, id(), "_names");
     if (!row || row->name != Node::name() + "_names") return Json();
@@ -1686,6 +1690,7 @@ Json Subject::describe(const Instance& o) {
   std::vector<std::string> names = n->array_names();
   if (const auto* m = dynamic_cast<const Manifold*>(&o)) {
     d["own"] = m->own_;
+    d["names"] = m->property("names");
     if (!m->factors_.empty()) {
       Json f = Json::array();
       for (const auto& x : m->factors_) f.push_back(x->id());

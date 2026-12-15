@@ -365,6 +365,51 @@ int main() {
 
   CHECK(follows.diverged().empty() && joins.diverged().empty());
   if (!follows.diverged().empty()) std::printf("  diverged: %s\n", follows.diverged().c_str());
+  // ── a surface shown on a copy that reads no dataset: it comes into play by its rows, NOTHING fetched; the page reads its positions once and HOLDS them on
+  //    a device (the GPU source): read back by region from there, counted in the device memory plan ──
+  {
+    Session k2, page;
+    Replica seq(k2, Replica::Role::sequencer), fol(page, Replica::Role::follower, false);
+    Loopback l;
+    seq.connect(l.a);
+    fol.connect(l.b);
+    l.pump();
+    CHECK(k2.run("open_subject", {{"dataset", ds}, {"subject", "S1"}}).applied());
+    CHECK(k2.run("add_display_layer", {{"shows", {{"kind", "surface"}, {"manifold", helmet}}}}).applied());
+    std::size_t delivered = l.pump();
+    const auto m = std::dynamic_pointer_cast<cl::Manifold>(page.object(helmet));
+    CHECK(m && m->property("kind") == "surface" && m->property("n_vertices") == V);   // from its row
+    CHECK(m && !m->array("positions")->in_memory() && !m->array("faces")->in_memory());   // nothing fetched
+    CHECK(delivered == 2);   // the echoes of the two operations, no read and no array
+    CHECK(m && m->properties().is_object());   // every property answered from the rows (a manifold's names as described)
+    const auto stored = subject->manifold("helmet")->array("positions");
+    std::optional<Message> got;
+    fol.read(helmet, "positions", {}, {}, [&](const Message& r) { got = r; });   // the drawer's one read
+    l.pump();
+    CHECK(got && got->structured["kind"] == "array" && got->buffers[0] == stored->read());
+    auto bytes = std::make_shared<std::vector<std::uint8_t>>(got ? got->buffers[0] : std::vector<std::uint8_t>());
+    int readbacks = 0;
+    cl::DeviceBuffer buffer{bytes, "webgpu", "test", "C", [&, bytes](const std::vector<std::int64_t>& start, const std::vector<std::int64_t>& stop) {
+                              ++readbacks;
+                              const std::size_t row = 3 * sizeof(double);
+                              return std::vector<std::uint8_t>(bytes->begin() + start[0] * row, bytes->begin() + stop[0] * row);
+                            }};
+    bool refused = false;
+    try { fol.hold(helmet, "positions", cl::device_source(buffer, "float32", stored->shape())); } catch (const std::invalid_argument&) { refused = true; }
+    CHECK(refused);   // not the dtype described
+    page.set_device_budget("webgpu", 8);
+    refused = false;
+    try { fol.hold(helmet, "positions", cl::device_source(buffer, "float64", stored->shape())); } catch (const std::invalid_argument&) { refused = true; }
+    CHECK(refused);   // over the device's budget
+    page.set_device_budget("webgpu", std::nullopt);
+    fol.hold(helmet, "positions", cl::device_source(buffer, "float64", stored->shape()));
+    const auto held = m->array("positions");
+    CHECK(held->device() == "webgpu" && !held->in_memory());
+    CHECK(held->read({1, 0}, {3, 3}) == stored->read({1, 0}, {3, 3}) && readbacks == 1);
+    CHECK(page.device_plan()["webgpu"]["objects"][helmet] == stored->bytes());
+    CHECK(fol.refusals().empty() && fol.diverged().empty());
+  }
+
   fs::remove_all(root);
   std::printf(failures ? "test_replica: %d FAILED\n" : "test_replica: ok\n", failures);
   return failures ? 1 : 0;
