@@ -13,7 +13,7 @@ happens as an event with an extent. Its pattern measures are taken over the whol
 - **A cortex-wide decomposition cannot show locality.** On the fixture (2026-11-14, joint eigenmode × frequency plane, levels 4-8), the share of energy
   at the finest scale rises with frequency, from 0.25 below 20 Hz to 0.55 at 45 Hz. But the empty room's share is flat (≈ 1.05), and the energy above
   the empty room sits at the same coarse scale (mean level ≈ 5.1) at every frequency. The rise is the noise floor taking over as brain power falls, not
-  locality. A local patch spreads over all cortex-wide modes, and the instrument's blur sets their shape.
+  locality. A local patch spreads over all cortex-wide modes, and the inverse's point spread sets their shape.
 - **A cortex-wide pattern measure cancels local patterns.** The plane asks whether the whole cortex shares one lag direction. Beta looked weak there
   (R 1.2-1.5 in its own band) and clear at local rotation centres in right sensorimotor cortex (R 2-3). Two consistent local patterns in different
   regions partly cancel in a cortex-wide measure.
@@ -80,7 +80,7 @@ derived at read: spatial cycles = diameter / local wavelength (wavelength from t
 - **Size against frequency** (the maintainers' trend: faster is more local): the distribution of characteristic size per band, over events, as a statistic.
   Compared with the lag-free null (piece 10 of the vortex-cores spec), which keeps the data's spatial covariance: an extent beyond the null's is beyond
   what mixing alone produces.
-- **The instrument's blur is a separate measurement,** never built into a tool: the same chain run on simulated point sources through the forward model
+- **The inverse's point spread is a separate measurement,** never built into a tool: the same chain run on simulated point sources through the forward model
   (`headmodel_surf_os_meg` and the kernel), stored as a reference statistic that a reader may compare with. The empty room is not a reference through a
   kernel whose noise covariance came from it.
 - **Home maps across runs:** the correlation of two runs' home maps (the run-repeat statistic's pattern), with BH over regions where regional.

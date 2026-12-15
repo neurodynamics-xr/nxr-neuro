@@ -50,7 +50,7 @@ int main() {
   const ns::IntrinsicComplex c = ns::intrinsicComplex(surface);
   const auto h = nxr::geometry::hodgedirac::assemble(surface);
   nxr::geometry::HodgeSolveOptions so; so.limit = 60;
-  const ns::Modes md = ns::modesOf(nxr::geometry::hodgeDiracModes(h, 120, false, so), h.nV, h.nE, h.nF);
+  const ns::Modes md = ns::modesOf(nxr::geometry::hodgeDiracEigensolve(h, 120, false, so), h.nV, h.nE, h.nF);
   // the field coordinates: the constant and the exact modes' vertex parts, each at unit mass norm
   std::vector<int> exact;
   for (Eigen::Index k = 0; k < md.mu.size(); ++k) if (md.kind[static_cast<std::size_t>(k)] == 0) exact.push_back(static_cast<int>(k));

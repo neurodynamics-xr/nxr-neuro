@@ -804,7 +804,7 @@ Signature s_array_node(const std::vector<std::string>& ins, const std::vector<st
 const std::map<std::string, Signature>& table() {
   static const std::map<std::string, Signature> t = [] {
     std::map<std::string, Signature> m;
-    m["instrument.positions_transition"] = s_positions_transition();
+    m["meeg.positions_transition"] = s_positions_transition();
     m["spectral.analytic"] = s_analytic();
     m["spectral.envelope"] = s_envelope();
     m["spectral.analytic_frames"] = s_analytic_frames();

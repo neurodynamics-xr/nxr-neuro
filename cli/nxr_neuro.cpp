@@ -13,7 +13,7 @@
 //   nxr-neuro subject delete --dataset D/N --subject S [--node PATH]
 //   nxr-neuro surface add    --dataset D/N --subject S FILE [--name N] [--scale F] [--primary | --no-primary]
 //   nxr-neuro convert list|scan|subject|surface ...            (Brainstorm: convert_command.cpp)
-//   nxr-neuro run eigenmodes --dataset D/N --subject S --surface N [--modes K] [--glued] [--replace]     (a definition)
+//   nxr-neuro run eigensolve --dataset D/N --subject S --surface N [--modes K] [--glued] [--replace]     (a definition)
 //   nxr-neuro headmodel compute | noisecov compute | inverse compute | psd compute ...                                           (cli/meeg_command.cpp)
 //   nxr-neuro read <dataset folder> [--array <subject> <path> [--region a:b,c:d] [--out FILE]]
 //
@@ -88,7 +88,7 @@ int dataset_main(const std::vector<std::string>& argv) {
         rq.lc_scales->push_back(x);
       }
     }
-    if (const auto v = a.maybe("--modes")) {        // the number of Hodge–Dirac modes to solve (as `run eigenmodes --modes`)
+    if (const auto v = a.maybe("--modes")) {        // the number of Hodge–Dirac modes to solve (as `run eigensolve --modes`)
       try { rq.modes = std::stoi(*v); } catch (...) { throw Usage(prog + ": error: --modes is a whole number (the number of modes to solve), not '" + *v + "'"); }
     }
 #ifdef NXR_NEURO_WITH_PIPELINES

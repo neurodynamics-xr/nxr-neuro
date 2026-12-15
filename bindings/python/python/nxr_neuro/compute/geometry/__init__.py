@@ -196,4 +196,4 @@ def logMap(surface: dict, source, strategy: str = "affine_local", t_coef: float 
 
 # the surface's operators (the DEC, the eigensolves, the Hodge-Dirac pencil): after _contiguous, which they use
 from . import hodgedirac  # noqa: E402
-from .operators import Eigenmodes, assembleDECOperators, assembleManifoldOperators, eigen, hodgeDiracModes, hodgeLadders, poisson  # noqa: E402
+from .operators import Eigenmodes, assembleDECOperators, assembleManifoldOperators, eigensolve, hodgeDiracEigensolve, hodgeDiracLaddersEigensolve, poisson  # noqa: E402

@@ -1,7 +1,7 @@
 """The pure functions: arrays in, arrays out. No file, no dataset, no recording: a function never knows where its input came from.
 
 One word names a function in every layer: the grouping of the mathematics (`geometry`, `spectral`, `grid`, `selection`, `statistics`) and the C++ function
-(`eigen`, `psd`, `xpsd`, `pca`).
+(`eigensolve`, `psd`, `xpsd`, `pca`).
 Signals are NumPy arrays of shape [channels, samples]. A float32 or float64 input is computed in float64 by the library and the result comes back in the
 input's precision (float64 results are handed over without a copy and may be Fortran-ordered).
 """
@@ -14,11 +14,11 @@ __all__ = ["geometry", "grid", "selection", "spectral", "statistics"]
 _RENAMED = {
     "welch": "spectral (psd, xpsd)",
     "pca": "statistics (pca, reconstruct)",
-    "manifold": "geometry (eigen)",
+    "manifold": "geometry (eigensolve)",
     # the library grouped by mathematics (2026-12-11)
     "signal": "spectral",
     "stats": "statistics",
-    "operators": "geometry (eigen, assembleDECOperators, hodgeDiracModes, poisson; the linear operator type is nxr_neuro.LinearOperator)",
+    "operators": "geometry (eigensolve, assembleDECOperators, hodgeDiracEigensolve, poisson; the linear operator type is nxr_neuro.LinearOperator)",
     "select": "selection (the events, spans, risefall and the selection class) and grid (the levels of a manifold)",
 }
 

@@ -23,7 +23,7 @@ inputs:
   recording:   {field: recording, each: true, where: {name: $recording}, read: shape}
   recording_channels: {manifold: any, is: recording.manifold.0, hint: "the recording's channels: their stored projectors (the projector step reads them)"}
   channel_spectra: {statistic: any, where: {name: "${recording}_rfft"}, made_by: {pipeline: rfft, with: {recording: $recording, overlap_samples: $overlap_samples, transform_samples: $transform_samples}, span: recording}, region: {chunks: run, frequency_span: $frequency_span}, hint: "the recording's chunk FFT on its channels (`nxr-neuro run rfft`): found, or made first over this run's span when it is not stored for it"}
-  package:     {operator: eigenvectors, where: {name: "${package}_eigenvectors"}, made_by: {pipeline: eigenmodes, with: {surface: $surface, modes: $package_modes}}, hint: "the sensor surface's Hodge-Dirac solve: found, or made first by `eigenmodes --surface $surface` when none is stored"}
+  package:     {operator: eigenvectors, where: {name: "${package}_eigenvectors"}, made_by: {pipeline: eigensolve, with: {surface: $surface, modes: $package_modes}}, hint: "the sensor surface's Hodge-Dirac solve: found, or made first by `eigenmodes --surface $surface` when none is stored"}
   channel_map: {field: any, where: {name: $channel_map}, hint: "the sensor surface's vertex-to-channel map (`nxr-neuro run sensor_surface` first)"}
   groups:      {selection: any, where: {name: $groups}, required: false, hint: "sharp groups of bins: a kernel set of boxes on the frequency line (`nxr-neuro run select_kernels --profile box --chart linear`)"}
   pairs:       {selection: any, where: {name: $pairs}, required: false, hint: "with frequency_weighting kernels and bands: the product groups x bands x bands (`nxr-neuro run select_kernel_product --factors 3`), the band pairs' members"}
@@ -33,7 +33,7 @@ parameters:
   recording: {default: none, meaning: "the recording's name, or none: every recording of the subject, one run each", unit: "-"}
   package: {default: null, meaning: "the Hodge-Dirac solve's stem", unit: "-"}
   channel_map: {default: null, meaning: "the sensor surface's vertex-to-channel map's name", unit: "-"}
-  surface: {default: null, meaning: "the sensor surface the solve is made on when none is stored (`nxr-neuro run eigenmodes --surface`): its solve is hodgeDirac__<surface>, so package is that stem", unit: "-"}
+  surface: {default: null, meaning: "the sensor surface the solve is made on when none is stored (`nxr-neuro run eigensolve --surface`): its solve is hodgeDirac__<surface>, so package is that stem", unit: "-"}
   package_modes: {default: 3000, meaning: "the modes eigenmodes keeps when the solve is made here (eigenmodes' own default; on a sensor surface of a few hundred vertices it is every mode: the complete solve)", unit: modes}
   groups: {default: null, meaning: "sharp groups of bins by name (with frequency_weighting kernels)", unit: "-"}
   pairs: {default: null, meaning: "with frequency_weighting kernels and bands named: the product groups x bands x bands by name (the band pairs are measured over its members)", unit: "-"}

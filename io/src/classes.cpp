@@ -83,7 +83,7 @@ std::string Instance::name() const { return row_.contains("name") && row_["name"
 const std::vector<std::string>& Instance::own_property_names(Class c) {
   static const std::vector<std::string> manifold = {"kind", "topology_kind", "rank", "n_components", "closed", "orientable", "winding",
                                                     "form", "coordinate_system", "origin", "spacing", "unit", "measure", "bounding_box",
-                                                    "dimensions", "grid_record", "rate", "names"};
+                                                    "dimensions", "grid_record", "rate", "names", "factors"};
   static const std::vector<std::string> field = {"rate", "n_samples", "n_channels", "cells", "n_values"};
   static const std::vector<std::string> selection = {"names", "cell_parts"};   // (`cells` is Selection's maker)
   static const std::vector<std::string> operator_ = {"from_cells", "to_cells", "n_from_values", "n_to_values"};
@@ -920,6 +920,13 @@ std::optional<std::string> Manifold::kind() const {
 }
 
 std::optional<Json> Manifold::own_property(const std::string& name) const {
+  if (name == "factors") {   // a product's factors by id, in axis order (made_by's, so an attribute reader sees them); null for any other manifold
+    const auto m = made_by();
+    if (!m) return Json();
+    Json ids = Json::array();
+    for (const auto& f : m->of) ids.push_back(f->id());
+    return ids;
+  }
   if (name == "rate") {   // a time line's samples per second
     const Json& d = own_.value("dimensions", Json());
     const bool time = d.is_array() && d.size() == 1 && d[0].value("name", Json()) == "time" && d[0]["spacing"].is_number() && d[0]["spacing"].get<double>() > 0;
@@ -1717,7 +1724,7 @@ std::shared_ptr<Eigenmodes> Manifold::eigenmodes() const {
     auto e = std::make_shared<Eigenmodes>("hodgeDirac", op, self);
     if (e->surface()->id() == id()) return e;
   }
-  throw Error(code::not_found, subject_->name() + ": no stored eigenmodes of '" + name() + "' (make them with `nxr-neuro run eigenmodes --surface " + name() + "`)");
+  throw Error(code::not_found, subject_->name() + ": no stored eigenmodes of '" + name() + "' (make them with `nxr-neuro run eigensolve --surface " + name() + "`)");
 }
 
 

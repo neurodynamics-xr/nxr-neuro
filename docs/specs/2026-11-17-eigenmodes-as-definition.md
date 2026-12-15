@@ -1,7 +1,7 @@
 # The Hodge-Dirac eigenmodes as a definition: `eigenmodes` (spec, 2026-11-17)
 
 Status: **written** (not yet built; compile errors are fixed in the compile round). It replaces the hand-wired `eigen_solve` and the command `eigen solve`. The maths is unchanged (nxr-compute's
-`hodgeLadders`, the Studio's glue and intrinsic Delaunay); what changes is who stores: the step describes, the definition places, io writes.
+`hodgeDiracLaddersEigensolve`, the Studio's glue and intrinsic Delaunay); what changes is who stores: the step describes, the definition places, io writes.
 
 ## The graph (written first; the Studio's chain: `glue.ts` glueMesh -> `intrinsicDelaunay.ts` -> the Laplace-Beltrami and 2-form ladders -> the package)
 
@@ -19,8 +19,8 @@ surface ──[hodge_dirac, setup]──▶ glued, bridge        (only with `glu
 | piece | where | rule |
 |---|---|---|
 | medial wall, surface | the runner (`Bound::surface`, `Bound::medial_wall`) | the step reads no row and no file |
-| glue, Delaunay, ladders, the potentials | `hodge_dirac` calls `nxr::glue::glueMesh` and `solve_hodge_dirac` (nxr-compute's `hodgeLadders`) | arrays in, arrays out; no loop over data |
-| what is stored | io's `Unit` through the declared outputs (`eigenmodes.yaml`) | `points`, `complex`, sparse `operator`, `field` with a `cell` |
+| glue, Delaunay, ladders, the potentials | `hodge_dirac` calls `nxr::glue::glueMesh` and `solve_hodge_dirac` (nxr-compute's `hodgeDiracLaddersEigensolve`) | arrays in, arrays out; no loop over data |
+| what is stored | io's `Unit` through the declared outputs (`eigensolve.yaml`) | `points`, `complex`, sparse `operator`, `field` with a `cell` |
 | the cache | the runner's key: definition, parameters, inputs, and what the step RESOLVES (`resolve`: the surface's mesh key and positions, the medial wall's hash) | a rerun with all the same is a hit |
 
 Eigenmode first (the maintainers' rule) is unchanged: a spatial band whose eigenmodes are not stored has the runner make them first, as this run, with a message; Chebyshev stays the announced fallback.

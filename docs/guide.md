@@ -1,7 +1,7 @@
 # User's guide
 
 nxr-neuro measures the **spatiotemporal patterns of cortical activity** (travelling, rotating and standing patterns) from MEG and EEG, in physical units, at declared
-scales, and it says what the instrument cannot resolve. Two things make that hard to do reliably: the instrument (sensors and source estimation) can manufacture apparent
+scales, and it says what limits the measurement. Two things make that hard to do reliably: the measurement (sensors and source estimation) can manufacture apparent
 patterns, and results are hard to compare because scales and units are rarely stated. So nxr-neuro keeps every measurement together with the data it was made from, the exact
 options that produced it and the time range it covered, and it refuses to guess the choices that belong to you (which recording, which span, which band).
 

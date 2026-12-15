@@ -116,7 +116,7 @@ assert(max(vecnorm(gr, 2, 2)) > 0, 'gradient nontrivial');
 fprintf('  gradient ✓\n');
 
 % ── Group F: time-varying generators (need eigenmodes) ───────
-eig = nxr_compute('geometry.eigen', ops.cotanLaplacian, ops.mass, 6, [], true, true);
+eig = nxr_compute('geometry.eigensolve', ops.cotanLaplacian, ops.mass, 6, [], true, true);
 
 ts = (0:4) * 0.1;
 hdif = nxr_compute('geometry.heatDiffusion', ops.mass, eig, nxr_compute('geometry.delta', nV, 1, 1.0), ts, 1.0);

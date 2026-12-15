@@ -779,7 +779,7 @@ StoredEigensolve stored_eigensolve(SubjectWriter& sub, const std::string& stem) 
   StoredEigensolve e;
   e.stem = stem;
   const auto opr = find_operator(sub.db(), sub.id(), "eigenvectors", stem + "_eigenvectors");
-  if (!opr) missing(sub.name() + ": no stored Hodge-Dirac eigensolve '" + stem + "' (nxr-neuro run eigenmodes)");
+  if (!opr) missing(sub.name() + ": no stored Hodge-Dirac eigensolve '" + stem + "' (nxr-neuro run eigensolve)");
   if (opt_text(*opr, "to_cell").value_or("0") != "0+1+2")
     invalid(stem + "_eigenvectors maps to cell '" + opt_text(*opr, "to_cell").value_or("0") + "': a solve stored in the earlier form (three operators _eigenvectors, _forms1, _forms2); convert it in place with `nxr-neuro migrate eigensolve`");
   const auto line = sub.db().read("manifold", text(*opr, "from_manifold_id"));
@@ -1011,7 +1011,7 @@ GluedDomain glued_domain(SubjectWriter& sub, const SurfaceInput& S) {
     for (std::int64_t i = 0; i < S.n_vertices(); ++i) d.support[static_cast<std::size_t>(i)] = static_cast<std::int32_t>(i);
     return d;
   }
-  d.why = S.name + " is a cortex of several pieces and no glued surface is stored: run `nxr-neuro run glue --surface " + S.name + "` (it glues the hemispheres by anatomy and stores the glued surface), then `run eigenmodes` on it";
+  d.why = S.name + " is a cortex of several pieces and no glued surface is stored: run `nxr-neuro run glue --surface " + S.name + "` (it glues the hemispheres by anatomy and stores the glued surface), then `run eigensolve` on it";
   return d;
 }
 

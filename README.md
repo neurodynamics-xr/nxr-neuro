@@ -7,13 +7,13 @@ standing patterns, in physical units, at declared scales, on each person's own c
 
 Brain activity is organised in space, time and scale: patterns move across the cortex as waves, rotate around cores and stand in place. These patterns are
 proposed to underlie perception, memory, action and cognition, and to change with development, ageing and disease. The field cannot yet measure them
-reliably. Patterns often lack physical units and are hard to detect in single events; the measuring instrument (sensors, source estimation) can manufacture
+reliably. Patterns often lack physical units and are hard to detect in single events; the measurement (sensors, source estimation) can manufacture
 apparent waves; ground truth is rare; scales do not link; and results are hard to compare across people.
 
 nxr-neuro is a measurement toolkit for that problem. It measures size, direction, speed, path, divergence and rotation in physical units at declared scales,
 places every measurement on a shared space-time atlas, and stores each result with its full provenance. Every method has a named reference implementation it
 reproduces (nxr in Python, the Cortical Flow Studio, Brainstorm, MNE-Python, SciPy) and a test that proves the match on synthetic data. The toolkit says what
-the instrument cannot resolve; it does not claim more than it measures.
+what limits the measurement; it does not claim more than it measures.
 
 ## What is in it
 
@@ -21,7 +21,7 @@ the instrument cannot resolve; it does not claim more than it measures.
 |---|---|---|
 | `compute/` | `nxr_compute` | the maths on a cortical surface: operators, eigenmodes, filterbanks, flow, events (Eigen, Spectra, geometry-central, pocketfft; no file I/O) |
 | `io/` | `nxr_io` | the nxr dataset format (SQLite rows plus Zarr v3 arrays; a subject is a self-contained package, store format 53, a dataset a catalogue of packages, and a template a released, versioned package found on a search path), a chunked recording reader, and a Brainstorm protocol importer |
-| `meeg/` | `nxr_instrument` | MEG/EEG source imaging: head models, noise covariance, minimum-norm kernels |
+| `meeg/` | `nxr_meeg` | MEG/EEG source imaging: head models, noise covariance, minimum-norm kernels |
 | `pipelines/` | `nxr_pipelines` | the glue: read with `io`, compute with `compute` and `meeg`, write with `io`, cached |
 | `cli/` | `nxr-neuro` | the command |
 | `bindings/` | | MATLAB MEX, Node and WebAssembly bindings of `compute` |

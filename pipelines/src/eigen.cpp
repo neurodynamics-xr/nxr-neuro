@@ -26,7 +26,7 @@
 #include "nxr/geometry/dirac.h"
 #include "nxr/geometry/laplacians.h"
 #include "nxr/geometry/eigen.h"
-#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/spectral/surface/hodge_split.h"
 #include "nxr/geometry/assembled.h"
 #include "nxr/geometry/fields.h"
 
@@ -136,8 +136,8 @@ HodgeDirac solve_hodge_dirac(const std::vector<double>& vertices, const std::vec
   const Eigen::SparseMatrix<double> B2 = star2 * hd.d1;
   const Eigen::SparseMatrix<double> S2 = B2 * s1_inv.asDiagonal() * B2.transpose();
 
-  // both ladders, the constants out, ONE lambda cut, merged by mu: nxr-compute's hodgeLadders (the reference rule)
-  const nxr::geometry::HodgeLadders lad = nxr::geometry::hodgeLadders(L0, M0, S2, star2, modes, method.solve);
+  // both ladders, the constants out, ONE lambda cut, merged by mu: nxr-compute's hodgeDiracLaddersEigensolve (the reference rule)
+  const nxr::geometry::HodgeLadders lad = nxr::geometry::hodgeDiracLaddersEigensolve(L0, M0, S2, star2, modes, method.solve);
   const Eigen::MatrixXd& psi = lad.exact.eigenvectors;
   const Eigen::MatrixXd& chi = lad.coexact.eigenvectors;
 
@@ -199,8 +199,8 @@ HodgeDirac solve_hodge_dirac(const std::vector<double>& vertices, const std::vec
   return out;
 }
 
-// THE VERB IS A DEFINITION NOW (pipelines/definitions/eigenmodes.yaml, the step `hodge_dirac` in eigen_steps.cpp): this is the library's thin caller of it (the spatial bands make missing
-// eigenmodes, `dataset create --modes` makes the default subject's): a cortex of two pieces is glued first by the definition `glue` (the glued surface is a manifold of its own, named as the input), then runs the definition as `nxr-neuro run eigenmodes` does (the same plan, run,
+// THE VERB IS A DEFINITION NOW (pipelines/definitions/eigensolve.yaml, the step `hodge_dirac` in eigen_steps.cpp): this is the library's thin caller of it (the spatial bands make missing
+// eigenmodes, `dataset create --modes` makes the default subject's): a cortex of two pieces is glued first by the definition `glue` (the glued surface is a manifold of its own, named as the input), then runs the definition as `nxr-neuro run eigensolve` does (the same plan, run,
 // store, cache and --replace) and reads the stored package back for its caller.
 EigenSolveResult eigen_solve(DatasetWriter& ds, SubjectWriter& sub, const EigenSolveOptions& opt, const std::function<void(const Json&)>& progress) {
   if (opt.modes < 2) throw Error(code::invalid_argument, "eigen_solve: modes must be at least 2");
@@ -224,7 +224,7 @@ EigenSolveResult eigen_solve(DatasetWriter& ds, SubjectWriter& sub, const EigenS
                   {"shift", sm.solve.shift == nxr::geometry::HodgeShift::Absolute ? "absolute" : "relative"}, {"slice", sm.solve.slice}, {"normalize", sm.solve.normalize}};
   if (sm.solve.sigma != dflt.sigma) set["sigma"] = sm.solve.sigma;       // a default stays unset, as on the command line: the same run, the same cache key
   if (sm.star1_floor) set["star1_floor"] = *sm.star1_floor;
-  const std::vector<Json> reports = run_shipped(ds, sub, "eigenmodes", set, opt.replace, progress);
+  const std::vector<Json> reports = run_shipped(ds, sub, "eigensolve", set, opt.replace, progress);
   if (reports.empty()) throw Error(code::no_such_row, "eigen_solve: the run made no report");
   const Json& rep = reports.front();
 

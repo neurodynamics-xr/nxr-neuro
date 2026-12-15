@@ -97,7 +97,7 @@ static void bands() {
   EXPECT(sel::count(oct) == 6 && oct.family == sel::Family::grid, "the octave bank: six bands, adjacent with one ratio: a grid");
   const sel::Selection named = nxr::grid::bands_by_frequency({{"alpha", 8, 12}, {"beta", 13, 30}});
   EXPECT(named.family == sel::Family::irregular && sel::count(named) == 2 && named.lookup.size() == 2 && named.lookup[0].name == "alpha", "named bands with a gap: irregular, named through the lookup");
-  {   // the preset equals the old table (instrument::brainstormBands, removed): the same names and edges, as a labelled band set
+  {   // the preset equals the old table (meeg::brainstormBands, removed): the same names and edges, as a labelled band set
     const std::vector<nxr::grid::BandSpec>& bs = nxr::grid::band_preset("brainstorm");
     const double want[6][2] = {{2, 4}, {5, 7}, {8, 12}, {15, 29}, {30, 59}, {60, 90}};
     const char* names[6] = {"delta", "theta", "alpha", "beta", "gamma1", "gamma2"};

@@ -29,7 +29,7 @@ struct ShiftInvert {
     Hermitian I(n, n);
     I.setIdentity();
     factor.compute(L - Complex(sigma) * I);
-    if (factor.info() != Eigen::Success) throw Error(ErrorCode::InternalError, "hermitianEigs: L − σI could not be factorised (σ is not below the spectrum?)");
+    if (factor.info() != Eigen::Success) throw Error(ErrorCode::InternalError, "hermitianEigensolve: L − σI could not be factorised (σ is not below the spectrum?)");
   }
   Eigen::Index rows() const { return n; }
   Eigen::Index cols() const { return n; }
@@ -82,7 +82,7 @@ void fixPhase(Eigen::MatrixXcd& V) {
   }
 }
 void checkK(Eigen::Index n, int k) {
-  if (k < 1 || k >= n) throw Error(ErrorCode::EigensolveInvalidK, "hermitianEigs: k = " + std::to_string(k) + " outside [1, " + std::to_string(n - 1) + "]");
+  if (k < 1 || k >= n) throw Error(ErrorCode::EigensolveInvalidK, "hermitianEigensolve: k = " + std::to_string(k) + " outside [1, " + std::to_string(n - 1) + "]");
 }
 }  // namespace
 
@@ -199,13 +199,13 @@ Hermitian blockMagneticLaplacian(int n, const Edges& edges, const std::vector<Ei
   return L;
 }
 
-Eigenpairs hermitianEigs(const Hermitian& L, int k, double sigma, double tol) {
+Eigenpairs hermitianEigensolve(const Hermitian& L, int k, double sigma, double tol) {
   const Eigen::Index n = L.rows();
   checkK(n, k);
   ShiftInvert op(L, sigma);
   int nconv = 0;
   auto [lam, V] = lowest(op, n, k, sigma, tol, nconv);
-  if (nconv < k) throw Error(ErrorCode::EigensolveNotConverged, "hermitianEigs: " + std::to_string(nconv) + " of " + std::to_string(k) + " eigenpairs converged");
+  if (nconv < k) throw Error(ErrorCode::EigensolveNotConverged, "hermitianEigensolve: " + std::to_string(nconv) + " of " + std::to_string(k) + " eigenpairs converged");
   // CLOSE THE CLUSTERS: deflate what was found and solve again; an eigenvalue below the k-th found is one the first solve missed (a degenerate
   // partner): kept, and again, until none is (at most k rounds)
   for (int round = 0; round < k; ++round) {
@@ -247,10 +247,10 @@ Eigenpairs hermitianEigs(const Hermitian& L, int k, double sigma, double tol) {
   return out;
 }
 
-Eigenpairs hermitianEigsDense(const Hermitian& L, int k) {
+Eigenpairs hermitianDenseEigensolve(const Hermitian& L, int k) {
   const Eigen::Index n = L.rows();
   checkK(n, k);
-  if (n > 4096) throw Error(ErrorCode::InvalidInput, "hermitianEigsDense: a test oracle, n ≤ 4096 (n = " + std::to_string(n) + ")");
+  if (n > 4096) throw Error(ErrorCode::InvalidInput, "hermitianDenseEigensolve: a test oracle, n ≤ 4096 (n = " + std::to_string(n) + ")");
   const Eigen::MatrixXcd A = Eigen::MatrixXcd(L);
   Eigen::SelfAdjointEigenSolver<Eigen::MatrixXcd> es(A);
   Eigenpairs out;

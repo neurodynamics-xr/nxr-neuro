@@ -31,7 +31,7 @@
 #include "nxr/geometry/dirac.h"
 #include "nxr/geometry/laplacians.h"
 #include "nxr/geometry/eigen.h"
-#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/spectral/surface/hodge_split.h"
 #include "nxr/geometry/assembled.h"
 #include "nxr/geometry/fields.h"
 
@@ -113,7 +113,7 @@ int main() {
     // ── 1. solve on a graph Laplacian ────────────────
     std::cout << "[1] solve on path graph L\n";
     int k = 6;
-    auto eigRaw = nxr::geometry::eigen(g.L, g.M, k);
+    auto eigRaw = nxr::geometry::eigensolve(g.L, g.M, k);
     EXPECT(eigRaw.k == k);
     EXPECT(eigRaw.eigenvectors.rows() == n);
     EXPECT(eigRaw.eigenvalues.size() == k);

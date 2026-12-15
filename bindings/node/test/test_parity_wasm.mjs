@@ -102,7 +102,7 @@ for (const f of ['e1', 'e2', 'normals']) {
   check(maxErr < 1e-12, `frames ${f}: addon == wasm (maxErr ${maxErr.toExponential(2)})`)
 }
 
-// ── eigenOperator (spectrum only — eigenvectors are sign/gauge-ambiguous) ──
+// ── operatorEigensolve (spectrum only — eigenvectors are sign/gauge-ambiguous) ──
 // dense: true — use Eigen's exact GeneralizedSelfAdjointEigenSolver rather than
 // Spectra's IRAM. On the highly symmetric icosahedron, Spectra's iterative
 // convergence is sensitive to the random starting vector and platform FP, and
@@ -117,12 +117,12 @@ for (const spec of [
   { operator: 'dirac', tau: 0.5, k: 8, dense: true },
   { operator: 'diracFace', tau: 0.5, k: 8, dense: true },
 ]) {
-  const ea = await nxr['geometry.eigenOperator'](SA, spec)
-  const eb = wasm['geometry.eigenOperator'](SB, spec)   // WASM is synchronous
-  check(ea.k === eb.k && ea.blockSize === eb.blockSize, `eigenOperator ${spec.operator}: k/blockSize match`)
+  const ea = await nxr['geometry.operatorEigensolve'](SA, spec)
+  const eb = wasm['geometry.operatorEigensolve'](SB, spec)   // WASM is synchronous
+  check(ea.k === eb.k && ea.blockSize === eb.blockSize, `operatorEigensolve ${spec.operator}: k/blockSize match`)
   let maxErr = 0
   for (let i = 0; i < ea.eigenvalues.length; i++) maxErr = Math.max(maxErr, Math.abs(ea.eigenvalues[i] - eb.eigenvalues[i]))
-  check(maxErr < 1e-9, `eigenOperator ${spec.operator}: eigenvalues match (maxErr ${maxErr.toExponential(2)})`)
+  check(maxErr < 1e-9, `operatorEigensolve ${spec.operator}: eigenvalues match (maxErr ${maxErr.toExponential(2)})`)
 }
 
 // ── operatorById / fieldById string parity ──

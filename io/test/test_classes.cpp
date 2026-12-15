@@ -116,6 +116,8 @@ int main() {
   const auto made = both->made_by();
   CHECK(made && made->operation == "product" && made->of.size() == 2 && made->of[0] == sensors && made->of[1] == clock);
   CHECK(product({sensors, clock}) == both);
+  CHECK((both->property("factors") == Json::array({sensors->id(), clock->id()})) && both->properties().contains("factors"));   // the factors are an attribute
+  CHECK(sensors->property("factors").is_null() && clock->properties()["factors"].is_null());
   CHECK((factor(both) == std::vector<std::shared_ptr<Manifold>>{sensors, clock}));
   auto reversed = product({clock, sensors});   // the order is the product's: none is stored in this order, so a MADE product
   CHECK(!reversed->stored() && reversed != both && reversed->made_by()->of[0] == clock && reversed->property("n_vertices") == 40);

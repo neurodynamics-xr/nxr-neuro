@@ -13,7 +13,7 @@
 #include "mesh_helpers.h"
 #include "nxr/geometry/curvature.h"
 #include "nxr/geometry/frames.h"
-#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/spectral/surface/hodge_split.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/mesh.h"
 #include "nxr/geometry/geodesics.h"

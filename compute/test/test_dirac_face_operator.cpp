@@ -12,7 +12,7 @@
 #include "nxr/geometry/dirac.h"
 #include "nxr/geometry/laplacians.h"
 #include "nxr/geometry/eigen.h"
-#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/spectral/surface/hodge_split.h"
 #include "nxr/geometry/assembled.h"
 #include "nxr/geometry/fields.h"
 #include "nxr/geometry/parametrization.h"
@@ -181,7 +181,7 @@ static void testDiracFaceEigenbasis() {
 
     // B-orthonormal face eigenbasis via the production solver (Spectra path).
     const int k = 8;
-    nxr::geometry::EigenResult er = nxr::geometry::eigen(L, B, k);
+    nxr::geometry::EigenResult er = nxr::geometry::eigensolve(L, B, k);
     Eigen::MatrixXd Phi = nxr::geometry::normalize(er.eigenvectors, B);
     Eigen::MatrixXd gram = Phi.transpose() * (B * Phi);
     EXPECT((gram - Eigen::MatrixXd::Identity(gram.rows(), gram.cols())).cwiseAbs().maxCoeff() < 1e-9,

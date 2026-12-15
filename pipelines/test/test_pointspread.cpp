@@ -1,4 +1,4 @@
-// THE INSTRUMENT'S BLUR (`pointspread compute`, pipelines/include/nxr/pipelines/pointspread.h; spec docs/specs/2026-11-14-spatial-events.md, "Statistics and nulls") on a synthetic sphere (never a real dataset). The head model is a SMOOTHING gain:
+// THE INVERSE'S POINT SPREAD (`pointspread compute`, pipelines/include/nxr/pipelines/pointspread.h; spec docs/specs/2026-11-14-spatial-events.md, "Statistics and nulls") on a synthetic sphere (never a real dataset). The head model is a SMOOTHING gain:
 // sensor m (one at each vertex) reads a source at vertex u with weight exp(-d(m, u)^2 / (2 sigma^2)), the same for the three orientations; the kernel hands each sensor back to its own vertex (all three components). So the resolution matrix's column of a
 // unit current at u is a Gaussian blob of KNOWN width sigma, centred on u. Shown:
 //   - the peak is at the source (distance 0) for every sampled vertex and orientation

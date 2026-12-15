@@ -17,7 +17,7 @@
 #include "check.h"
 #include "meeg_runs.h"
 #include "run_definition.h"
-#include "nxr/instrument/inverse.h"
+#include "nxr/meeg/kernels/inverse.h"
 #include "nxr/pipelines/meeg_steps.h"
 #include "nxr/bst/entities.h"
 #include "nxr/bst/projectors.h"
@@ -258,9 +258,9 @@ int main() {
     }
     MatrixXd G32 = gain.cast<float>().cast<double>();
     const auto in = nxr::pipelines::expression::minimum_norm_inputs(G32, Cg, good, std::vector<std::string>(8, "MEG MAG"), sp, {}, "brainstorm", true);
-    nxr::instrument::KernelOptions flat;
+    nxr::meeg::KernelOptions flat;
     flat.depth.enabled = false;
-    const MatrixXd Kg = nxr::instrument::unconstrainedKernel(in.G, in.C, std::vector<std::string>(8, "MEG MAG"), flat).K;
+    const MatrixXd Kg = nxr::meeg::unconstrainedKernel(in.G, in.C, std::vector<std::string>(8, "MEG MAG"), flat).K;
     const double eg = rel(S * Mg, Kg);
     std::printf("  factored good channels: S M vs the direct kernel %.2e\n", eg);
     CHECK(eg < 1e-5);

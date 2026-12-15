@@ -18,7 +18,7 @@ Four parts (resident store → device plan → passes / compute nodes → readba
    next node's input: a mismatch is refused with its reason); build the expression from the caller's request; bind the constants once (kernel, mesh
    operators, normals).
 3. **The pipeline: an EXPRESSION of pure functions.** Each node is a pure function of matrices with typed input and output
-   ports (in `compute/`, `instrument/`; the same function a test calls directly). Edges carry data from one node's output to the next node's input; per block
+   ports (in `compute/`, `meeg/`; the same function a test calls directly). Edges carry data from one node's output to the next node's input; per block
    the data flows through the expression. Nodes are POINTWISE: a reduction across time or space is never a node's own; it is a measurement over a
    partition (the cardinal rule below). The expression knows nothing of files, chunks or subjects, and decides nothing about which data it is given.
 4. **Readback → io.** Outputs are gathered and either materialized (stored as Fields: frames, series, source maps) or reduced by the measurement
@@ -166,20 +166,20 @@ apply to vectors, applies two linear operators without composing them, or costs 
 |---|---|---|
 | `compute/` | `nxr_compute` | Eigen, Spectra, geometry-central, pocketfft (vendored). **No file I/O, never `io`.** Its own guide: `compute/CONTRIBUTING.md` |
 | `io/` (`io/formats/`: `nxr_io_formats`, pure file formats) | `nxr_io` | SQLite, zstd/blosc/zlib, matio, HDF5, nlohmann/json, rapidyaml (vendored; 2026-11-12). **Never `compute`** |
-| `core/` (`compute/include/nxr/core/`, `optimisation/`) | `nxr_core` | Eigen and the platform's threads only (added 2026-11-17): core types, errors, cancellation, progress, parallel, general algebra (congruence, row scaling) and the general solvers of optimisation. **No file I/O, never `compute`, `instrument` or `io`.** Linked by `nxr_compute` and `nxr_instrument` |
-| `instrument/` | `nxr_instrument` | Eigen and `nxr_core` (amended 2026-11-17; renamed from `meeg/` 2026-12-11): the sensors and forward models of MEG and EEG and the inverse kernels made from them. **No file I/O, never `compute` or `io`** (the pipelines hand it arrays) |
-| `pipelines/expression/` | `nxr_expression` | `compute`, `instrument`, Eigen, nlohmann/json (amended 2026-11-17). **No file I/O, never `io`**: the expression checker and executor (a computation is an EXPRESSION of nodes; its written form is a definition), which knows arrays and parameters only |
-| `pipelines/` | `nxr_pipelines` | `compute`, `io` (**only io's task API**, `nxr/io/task/`, plus the chunk service), `instrument`: **the only place they meet**. Its definitions are the mathematics' own (`definitions/*.yaml`) and THE METHODS, by family (`definitions/<family>/`: `flow`, `opticalflow`, `bursts`, `sourceimaging`) |
+| `core/` (`compute/include/nxr/core/`, `optimisation/`) | `nxr_core` | Eigen and the platform's threads only (added 2026-11-17): core types, errors, cancellation, progress, parallel, general algebra (congruence, row scaling) and the general solvers of optimisation. **No file I/O, never `compute`, `meeg` or `io`.** Linked by `nxr_compute` and `nxr_meeg` |
+| `meeg/` | `nxr_meeg` | Eigen and `nxr_core` (amended 2026-11-17): the MEG and EEG toolbox (layer 2) in its parts, one header folder each: `kernels/` (head and forward models, whitening, depth weighting, minimum norm, LCMV), `mapping/` (a kernel applied to sensor data), `analysis/` (analysis of source maps: scouts); its sensor space (`sensors/`: channel positions, the EEG montage) needs geometry and is compiled in `nxr_compute` under `nxr/meeg/sensors/`. Mathematics is never written here: a covariance, a resolution of a linear map, a fit come from the mathematics layer, called with the toolbox's arrays. **No file I/O, never `compute` or `io`** (the pipelines hand it arrays) |
+| `pipelines/expression/` | `nxr_expression` | `compute`, `meeg`, Eigen, nlohmann/json (amended 2026-11-17). **No file I/O, never `io`**: the expression checker and executor (a computation is an EXPRESSION of nodes; its written form is a definition), which knows arrays and parameters only |
+| `pipelines/` | `nxr_pipelines` | `compute`, `io` (**only io's task API**, `nxr/io/task/`, plus the chunk service), `meeg`: **the only place they meet**. Its definitions are the mathematics' own (`definitions/*.yaml`) and THE METHODS, by family (`definitions/<family>/`: `flow`, `opticalflow`, `bursts`, `meeg`) |
 | `session/` | `nxr_session` | `compute` (whose `grid` grouping holds every manifold's grid, from its count and spacing; amended 2026-12-11: `nxr_grid` folded into it), io's classes and task API, the pipelines' face; above the pipelines like `cli/`, so compute and io still meet only in `pipelines/` (amended 2026-12-11) |
 | `cli/` | `nxr-neuro` | argument parsing and output only, with no maths and no SQL: each command parses, makes ONE call to its library function (`io/include/nxr/io/task/commands.h`, or `pipelines/include/nxr/pipelines/face.h` for a command that needs compute) and prints its result; the bindings call the same functions |
-| `bindings/` | MEX, Node, wasm, Python | every library (`compute`, `instrument`, `io`, `pipelines`), as `cli/` does: **faces only**. A binding converts arguments and results and calls the library, with no maths, no SQL and no logic of its own (amended 2026-11-17: the earlier "`compute` only" came from the old nxr-compute repository) |
+| `bindings/` | MEX, Node, wasm, Python | every library (`compute`, `meeg`, `io`, `pipelines`), as `cli/` does: **faces only**. A binding converts arguments and results and calls the library, with no maths, no SQL and no logic of its own (amended 2026-11-17: the earlier "`compute` only" came from the old nxr-compute repository) |
 
 ## The architecture policy: three layers, each knowing only its own job
 
 Code that needs to know another layer's business is in the wrong place. **Compute** transforms matrices, **data** loads and stores, **orchestration**
 composes what the caller asks for. The dependency table says what a library may import; this says what each layer may decide.
 
-1. **Compute (`compute/`, `instrument/`): functions of matrices.**
+1. **Compute (`compute/`, `meeg/`): functions of matrices.**
    - In: arrays and the parameters of the maths. Out: arrays. Nothing else.
    - A function never reads or writes a file or a row, never knows where an input came from (a recording, a stored cross-spectrum, a kernel, a
      synthetic array), never knows about chunks, spans or the run's time window, and never picks its own input.
@@ -207,7 +207,7 @@ composes what the caller asks for. The dependency table says what a library may 
    - Is every loop over samples or chunks, and every file access, inside io?
    - Is every choice of which data (signal, source, span) made by the caller, not inside a function?
 6. **Enforced by** the dependency table, the layering guard tests (`cmake/check_layering.cmake`: recordings read only by the chunk service; no io
-   include in `compute/` or `instrument/`; `layering_sql_only_in_io`: SQL, `database.h` and `nxr/io/records/` only inside io; `layering_nodes_without_io`: the registered nodes include no io header and hold no
+   include in `compute/` or `meeg/`; `layering_sql_only_in_io`: SQL, `database.h` and `nxr/io/records/` only inside io; `layering_nodes_without_io`: the registered nodes include no io header and hold no
    database, subject, dataset or file: what a node needs beside its inputs is bound by the runner and handed over as data, `nxr::pipelines::expression::Bound`), and the checklist in each PR.
 
 **Pipelines are chains of passes over blocks.** Design every pipeline as a device chain, so the same expression runs on a CPU or a GPU, in nxr-neuro or
@@ -234,7 +234,7 @@ in a program that reads it, with no redesign.
   A run that makes its own values from the sample index (a surrogate draw) declares the recording `read: shape`: the service hands the shape and the good samples, never a sample
   (`shape_source_of`); only a node that reads no sample (`reads_shape_only`) may take it.
   It never opens a recording's array, loops over its samples, or works out chunks.
-- Compute (`compute/`, `instrument/`) receives a data matrix and never knows its size or where it came from.
+- Compute (`compute/`, `meeg/`) receives a data matrix and never knows its size or where it came from.
 - Enforced by the test `layering_recordings_read_by_chunk_service` (`cmake/check_layering.cmake`). A new recording reader goes through the service, never around the guard.
 
 ## Decided structure (2026-11-17): data access, verbs, pipelines, faces
@@ -311,7 +311,7 @@ Two cheap steps toward running an expression on a GPU. They change no result: th
 **One dispatch point.** The executor never calls a node's functions itself. It describes the call (`NodeCall`: the phase, the node's prepared state, its inputs) and hands it to `dispatch` (`pipelines/include/nxr/pipelines/dispatch.h`, `pipelines/src/dispatch.cpp`), which checks the traits and runs the phase on the context's backend (`Backend::cpu`). A GPU backend is added in that one place, without touching a pipeline, a node or the runner. Enforced by the test `dispatch_is_the_only_call_path` (`cmake/check_dispatch.cmake`), which fails when any other file calls a node's `prepare`, `start`, `chunk`, `chunk_at`, `fold`, `finish` or `run` through a step.
 
 A new dependency, or a new modality folder (e.g. `pet/`), needs the maintainers' OK and a dated amendment in the table in `docs/reference.md`.
-Namespaces follow the folder: one namespace per grouping, `nxr::<grouping>` (`nxr::spectral`, `nxr::geometry`, `nxr::operators`, …), `nxr::io`, `nxr::bst`, `nxr::instrument`, `nxr::pipelines`; functions are flat in their grouping's namespace (`nxr::spectral::rfft`: the sub-folders of `spectral`, `line`, `surface` and `joint`, are folders, not namespaces), and a type whose name two headers of one grouping share lives in a sub-namespace named after its header (`nxr::spectral::timefilterbank::Family`).
+Namespaces follow the folder: one namespace per grouping, `nxr::<grouping>` (`nxr::spectral`, `nxr::geometry`, `nxr::operators`, …), `nxr::io`, `nxr::bst`, `nxr::meeg`, `nxr::pipelines`; functions are flat in their grouping's namespace (`nxr::spectral::rfft`: the sub-folders of `spectral`, `line`, `surface` and `joint`, are folders, not namespaces), and a type whose name two headers of one grouping share lives in a sub-namespace named after its header (`nxr::spectral::timefilterbank::Family`).
 
 ## The toolboxes: the mathematics, then the methods (compute grouped by mathematics, 2026-12-11; first cut 2026-11-17)
 
@@ -330,10 +330,10 @@ is no umbrella header. Each grouping is a namespace `nxr::<grouping>`, a Python 
 | `spectral` | `line`: Fourier, time filterbanks and wavelets, the filters, Welch and the cross-spectra, decimation, the aperiodic fit; `surface`: mode analysis and synthesis, the modes' forms and the split into the gradient potential and the rotational stream function, graph filterbanks and wavelets, the monogenic signal, the surface calculus; `joint`: joint filterbanks and transforms, space–time kernels, and the flow of a cross-spectrum (its readout on sensors, sources and tiles, the speed spectrum) | `core`, `operators`, `geometry`, `statistics`, `selection` |
 | `grid` | THE GRID of a manifold (from its count and spacing, never stored), its levels and addresses, the dyadic ladder, the rule-made partitions and band sets, the constant-Q arithmetic, a selection read against the grid (an event's extent, scale selection) | `core`, `operators`, `geometry`, `statistics`, `selection`, `spectral` |
 | `optimisation` | the general solvers (`pcg`, `fminsearch`; library `nxr_core`), the optical flow's variational solve, the Gabor fit | `core`, `operators`, `geometry`, `spectral` |
-| `instrument` (`nxr_instrument`, `instrument/`) | the sensors and forward models of MEG and EEG and the inverse kernels made from them (whitener, depth weights, minimum norm, beamformer) | `core`, `optimisation` (never compute); the channel positions and the EEG montage, which need geometry, stay in `nxr_compute` under `nxr/instrument/` |
+| `meeg` (`nxr_meeg`, `meeg/`) | the sensors and forward models of MEG and EEG and the inverse kernels made from them (whitener, depth weights, minimum norm, beamformer) | `core`, `optimisation` (never compute); the channel positions and the EEG montage, which need geometry, stay in `nxr_compute` under `nxr/meeg/` |
 
 THE METHODS are not compute groupings: a method is a composite written as DEFINITIONS over the mathematics, shipped by family in
-`pipelines/definitions/<family>/` (`flow`, `opticalflow`, `bursts`, `sourceimaging`; `nxr::pipelines::expression::methods()`). The sleep detectors and the
+`pipelines/definitions/<family>/` (`flow`, `opticalflow`, `bursts`, `meeg`; `nxr::pipelines::expression::methods()`). The sleep detectors and the
 slow oscillations are presets of `bursts`, not a family. A method develops in nxr and moves here when it is settled and needed by more than one client.
 Old node names (before 2026-12-11: `signal.*`, `select.*`, `measurement.*`, `meeg.*`, `stats.*`, `synthesis.*`) are found through the registry's map of old
 names (the document `pipelines/renamed_nodes.tsv`, read only for stored records and definitions written before a rename), so those keep working; new code and definitions use the new names.

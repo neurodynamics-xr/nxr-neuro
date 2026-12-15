@@ -22,7 +22,7 @@
 #include "nxr/geometry/dirac.h"
 #include "nxr/geometry/laplacians.h"
 #include "nxr/geometry/eigen.h"
-#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/spectral/surface/hodge_split.h"
 #include "nxr/geometry/assembled.h"
 #include "nxr/geometry/fields.h"
 #include "nxr/spectral/surface/surface_calculus.h"
@@ -100,7 +100,7 @@ int main() {
     // ── Test 3: Eigensolver ──────────────────────────────────
     std::cout << "\n[Test 3] Eigensolver" << std::endl;
     int k = 6;
-    auto result = nxr::geometry::eigen(ops.cotanLaplacian, ops.mass, k);
+    auto result = nxr::geometry::eigensolve(ops.cotanLaplacian, ops.mass, k);
     std::cout << "  Eigenvalues:" << std::endl;
     for (int i = 0; i < result.k; i++) {
         std::cout << "    λ_" << i << " = " << std::setprecision(6) << result.eigenvalues(i) << std::endl;

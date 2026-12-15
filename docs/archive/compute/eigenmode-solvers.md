@@ -40,7 +40,7 @@ Added 2026-10-23: eigenmode solvers for the Hodge–Dirac, the extrinsic spin-tr
 
 Unit tests: `test_hodge_dirac` (structure, ±μ, D² = Hodge Laplacians, split = dense pencil, slicing, indefinite shift), `test_spin_dirac` (round-sphere spectra: intrinsic ±1 ×4, extrinsic 1 ×8 and −2 ×4), `test_graph_eigen` (icosahedron D − A spectrum 0, 5∓√5, 6; degree mass).
 
-## Limits (say what the instrument cannot resolve)
+## Limits (say what limits the measurement)
 
 - Harmonic 1-forms (μ = 0) are not in the split; use the pencil solve near σ = 0⁺ (σ exactly 0 is singular).
 - Spin eigenmodes are on vertex spinors; the face-spinor pencil itself has spurious small eigenvalues (the cell doubling) and is not offered as an eigenproblem (`eigenProblemFor` throws).

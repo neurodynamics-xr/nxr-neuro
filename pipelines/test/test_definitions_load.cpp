@@ -77,13 +77,13 @@ int main() {
   // THE METHODS: the shipped families are the method folders, and each holds exactly its folder's definitions
   {
     const auto shipped = nxr::pipelines::expression::methods();
-    const std::set<std::string> want = {"bursts", "flow", "opticalflow", "sourceimaging"};
+    const std::set<std::string> want = {"bursts", "flow", "opticalflow", "meeg"};
     std::set<std::string> got;
     for (const auto& [family, names] : shipped) {
       got.insert(family);
       if (std::set<std::string>(names.begin(), names.end()) != families[family]) { std::printf("  the family %s does not ship its folder's definitions\n", family.c_str()); ++failures; }
     }
-    if (got != want) { std::printf("  the method families are not flow, opticalflow, bursts, sourceimaging\n"); ++failures; }
+    if (got != want) { std::printf("  the method families are not flow, opticalflow, bursts, meeg\n"); ++failures; }
   }
   std::printf("  %d definitions load, %d do not\n", loaded, failures);
   std::printf("%s test_definitions_load\n", failures ? "FAIL" : "PASS");

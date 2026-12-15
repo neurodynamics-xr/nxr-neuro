@@ -84,7 +84,7 @@ def test_made_objects_algebra_operators_and_store(demo):
 
 
 def test_stored_eigenmodes_one_object(demo):
-    nn.run("eigenmodes", demo, "S1", surface="sphere", modes=24)
+    nn.run("eigensolve", demo, "S1", surface="sphere", modes=24)
     sphere = nn.open_dataset(demo).subject("S1").manifold("sphere")
     modes = sphere.eigenmodes()
     p = modes.properties()
@@ -100,7 +100,7 @@ def test_stored_eigenmodes_one_object(demo):
 
 def test_stored_eigenmodes_read_in_the_stored_precision(demo):
     # a float64 solve's synthesis and analysis are float64-exact: the rows are read in the store's precision (#351)
-    nn.run("eigenmodes", demo, "S1", surface="sphere", modes=24, precision="float64")
+    nn.run("eigensolve", demo, "S1", surface="sphere", modes=24, precision="float64")
     modes = nn.open_dataset(demo).subject("S1").manifold("sphere").eigenmodes()
     syn, ana = modes.synthesis().linear(), modes.analysis().linear()
     k = syn.domain.size

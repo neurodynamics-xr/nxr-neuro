@@ -99,7 +99,7 @@ const blocked = (A) => {
 }
 /* k = 30 closes three whole levels (6 + 10 + 14). NOTE: a k that cuts INSIDE a degenerate cluster (k = 16 here) returns
    part of that cluster and then modes from the NEXT level — measured: 5 of the ten at 5, then five at 11. Ask for a margin. */
-const eig = await nxr['geometry.eigen'](CL.K, blocked(M), { k: 30, normalize: true })
+const eig = await nxr['geometry.eigensolve'](CL.K, blocked(M), { k: 30, normalize: true })
 const lam = Array.from(eig.eigenvalues)
 const near = (c, tol) => lam.filter((x) => Math.abs(x - c) < tol).length
 check(near(1, 1e-2) === 6, `eigsPencil(K, mixedVoronoi ⊗ I₂): six modes at l(l+1) − 1 = 1 (${lam.slice(0, 6).map((x) => x.toFixed(3)).join(' ')})`)

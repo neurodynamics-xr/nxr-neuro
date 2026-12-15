@@ -3,7 +3,7 @@
 // only the operator mesh's DEC satisfies d0' * star1 * d0 == the cotan Laplacian of the operator mesh. A binding that takes the wrong one fails here.
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/geometry/dec.h"
-#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/spectral/surface/hodge_split.h"
 #include "nxr/geometry/factorization.h"
 
 #include <iostream>
