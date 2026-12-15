@@ -26,7 +26,7 @@ nxr-neuro run connectome_flow --dataset D --subject S --spectra REC_chunk_spectr
 | `pairs` | statistic any, where {"name": "${network}_pairs"} (the fibre network's tile pairs (`nxr-neuro run tile_network` first)) | yes |
 | `network` | manifold graph, where {"name": "$network"} (the fibre network, a graph manifold (`nxr-neuro run tile_network` first)) | yes |
 | `conductance` | field any, where {"name": "${network}_conductance"} (the network's edge weights (`nxr-neuro run tile_network` stores them)) | yes |
-| `modes` | operator eigenvectors, where {"name": "hodgeDirac__${network}_eigenvectors"}, made_by {"pipeline": "eigenmodes", "with": {"graph": "$network"}} (the network's Hodge-Dirac modes (`nxr-neuro run eigensolve --graph NETWORK`; made first when not stored)) | yes |
+| `modes` | operator eigenvectors, where {"name": "hodgeDirac__${network}_eigenvectors"}, made_by {"pipeline": "eigensolve", "with": {"graph": "$network"}} (the network's Hodge-Dirac modes (`nxr-neuro run eigensolve --graph NETWORK`; made first when not stored)) | yes |
 | `eigenvalues` | field any, where {"name": "hodgeDirac__${network}_eigenvalues"} (the network's Hodge-Dirac eigenvalues (with its modes)) | yes |
 | `time_grid` | selection any, where {"name": "$time_grid"} (the recording's stored time grid, whose tiles are the time cells (`nxr-neuro run select_time_grid --rule tiles --duration D` first)) | yes |
 | `time_atoms` | selection any, where {"name": "$time_atoms"} (the product the time cells are measured over: the time grid x the atoms (`nxr-neuro run select_product --time-grid GRID --atoms ATOMS` first)) | yes |

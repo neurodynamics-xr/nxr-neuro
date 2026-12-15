@@ -17,7 +17,7 @@ The definitions of the MATHEMATICS come first (transforms, makers of grids and s
 | [`connectome`](connectome.md) | the fiber counts between the regions of a partition of the end surface (a measurement over the partition), from a fiber bundle's ends |
 | [`connectome_vertices`](connectome_vertices.md) | the connection weights between the vertices of the end surface, from a fiber bundle's ends, with the largest connected component |
 | [`crossspectrum`](crossspectrum.md) | the sensor cross-spectral density per band (Welch), on a kernel's channels or the good imaging channels |
-| [`eigenmodes`](eigenmodes.md) | the Hodge-Dirac eigenmodes of a stored surface on its intrinsic triangulation, or of a stored graph under its node and edge weights, each mode's mixed form one column of one operator |
+| [`eigensolve`](eigensolve.md) | the Hodge-Dirac eigensolve of a stored surface on its intrinsic triangulation, or of a stored graph under its node and edge weights, each mode's mixed form one column of one operator |
 | [`fingerprint`](fingerprint.md) | the identification of individuals across a cohort from two stored measurements each (brain fingerprinting), with the correlation, accuracy, self-identifiability, edgewise reliability and the PCA reconstruction curve |
 | [`fingerprint_band`](fingerprint_band.md) | one band's features of a person over a span (MEG fingerprinting, steps 17 and 19), the region spectrum and the amplitude envelope correlation of its region signals |
 | [`fingerprint_features`](fingerprint_features.md) | a person's spectral and connectome features over a span (MEG fingerprinting, steps 18 and 19), assembled from the bands' stored spectra and envelope correlations |
@@ -99,6 +99,7 @@ The definitions of the MATHEMATICS come first (transforms, makers of grids and s
 | pipeline | what it does |
 |---|---|
 | [`cortical_band`](cortical_band.md) | a recording's band read on the cortex through the inverse kernel with the spatial band folded in, a pointwise complex field cortex x bands x time |
+| [`forward_modes`](forward_modes.md) | the forward model in modes, G Phi: the gain composed with the eigenvectors' vertex rows (each component of a free orientation) |
 | [`headmodel`](headmodel.md) | the gain of a spherical head model (MEG by Sarvas, three-shell EEG) on a source surface |
 | [`hodgepower`](hodgepower.md) | the band power of the Hodge-Dirac mode weights (normal-current and flow parts) of a recording's sources |
 | [`inverse`](inverse.md) | the free-orientation minimum-norm kernel of a head model and a noise covariance |
