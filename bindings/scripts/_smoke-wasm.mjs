@@ -67,7 +67,7 @@ require(nE === 30, 'icosahedron has 30 edges')
 const t0 = performance.now()
 const Kc = ops0.cotanLaplacian, Mc = ops0.mass
 const eigen = (K, M, k, sigma, normalize, removeDC) =>
-  nxrCompute['geometry.eigen'](K.row, K.col, K.data, M.row, M.col, M.data, K.rows, k, sigma, 0, 0, 0, normalize, removeDC)
+  nxrCompute['geometry.eigensolve'](K.row, K.col, K.data, M.row, M.col, M.data, K.rows, k, sigma, 0, 0, 0, normalize, removeDC)
 const data = {
   operators: ops0,
   dec: nxrCompute['geometry.assembleDECOperators'](S),
@@ -337,7 +337,7 @@ console.log(`  heatDiffusion ✓ (T=${heat.T}, nV=${heat.nV})`)
 
   // the wrapper refuses an old name with the new one (no alias)
   const wrapped = await wrappedModule()
-  for (const [old, now] of [['heat', 'geometry.heat'], ['solve', 'geometry.eigen'], ['hodge', 'spectral.hodge']]) {
+  for (const [old, now] of [['heat', 'geometry.heat'], ['solve', 'geometry.eigensolve'], ['hodge', 'spectral.hodge']]) {
     let msg = ''
     try { wrapped[old]() } catch (e) { msg = e.message }
     require(msg.includes(`'${old}' was renamed '${now}'`), `'${old}' is refused naming '${now}'`)
@@ -360,18 +360,18 @@ console.log(`  heatDiffusion ✓ (T=${heat.T}, nV=${heat.nV})`)
 // dense:true cross-checks on this small mesh.
 {
   // Scalar Laplace–Beltrami via the same entry point.
-  const lb = nxrCompute['geometry.eigenOperator'](S, { operator: 'laplacian', subtype: 'cotan', k: 6 })
+  const lb = nxrCompute['geometry.operatorEigensolve'](S, { operator: 'laplacian', subtype: 'cotan', k: 6 })
   require(lb.eigenvalues.length === 6 && lb.blockSize === 1, 'eigs(cotan) k=6, blockSize 1')
   require(Math.abs(lb.eigenvalues[0]) < 1e-6, 'cotan lowest eigenvalue ≈ 0 (constant mode)')
 
   // Dirac eigensolve — eigenvectors are [4·nV × k] vMajor.
-  const d = nxrCompute['geometry.eigenOperator'](S, { operator: 'dirac', tau: 0.5, k: 8 })
+  const d = nxrCompute['geometry.operatorEigensolve'](S, { operator: 'dirac', tau: 0.5, k: 8 })
   require(d.blockSize === 4, 'eigs(dirac) blockSize 4')
   require(d.eigenvalues.length === d.k, 'eigenvalues length == k')
   require(d.eigenvectors.length === 4 * nV * d.k, 'eigenvectors length 4·nV·k')
 
   // Exact 4-fold multiplets via ℍ-reconstruction.
-  const dm = nxrCompute['geometry.eigenOperator'](S, { operator: 'dirac', tau: 0.5, k: 8, multiplets: true })
+  const dm = nxrCompute['geometry.operatorEigensolve'](S, { operator: 'dirac', tau: 0.5, k: 8, multiplets: true })
   require(dm.k % 4 === 0, 'multiplets: k rounded to a multiple of 4')
   const ev = Array.from(dm.eigenvalues)
   let maxSpread = 0
@@ -382,7 +382,7 @@ console.log(`  heatDiffusion ✓ (T=${heat.T}, nV=${heat.nV})`)
   require(maxSpread < 1e-8, `multiplets are exact 4-fold (spread ${maxSpread.toExponential(2)})`)
 
   // Dense exact solve agrees on the lowest 8.
-  const dd = nxrCompute['geometry.eigenOperator'](S, { operator: 'dirac', tau: 0.5, k: 8, dense: true })
+  const dd = nxrCompute['geometry.operatorEigensolve'](S, { operator: 'dirac', tau: 0.5, k: 8, dense: true })
   let maxDiff = 0
   for (let i = 0; i < 8; i++) maxDiff = Math.max(maxDiff, Math.abs(dm.eigenvalues[i] - dd.eigenvalues[i]))
   require(maxDiff < 1e-6, `sparse-reconstruct == dense (lowest 8, Δ=${maxDiff.toExponential(2)})`)
@@ -390,12 +390,12 @@ console.log(`  heatDiffusion ✓ (T=${heat.T}, nV=${heat.nV})`)
           'dirac has a 4-fold zero (constant mode)')
 
   // diracFace eigensolve (closed mesh).
-  const df = nxrCompute['geometry.eigenOperator'](S, { operator: 'diracFace', tau: 0.5, k: 8, multiplets: true })
+  const df = nxrCompute['geometry.operatorEigensolve'](S, { operator: 'diracFace', tau: 0.5, k: 8, multiplets: true })
   require(df.k % 4 === 0 && df.eigenvectors.length === 4 * nF * df.k, 'eigs(diracFace) shapes')
 
   // Missing k → throws.
   let threw = false
-  try { nxrCompute['geometry.eigenOperator'](S, { operator: 'dirac', tau: 0.5 }) } catch { threw = true }
+  try { nxrCompute['geometry.operatorEigensolve'](S, { operator: 'dirac', tau: 0.5 }) } catch { threw = true }
   require(threw, 'eigs without k throws')
   console.log(`  eigs ✓ (dirac k=${dm.k} multiplets, dense Δ=${maxDiff.toExponential(2)}, ` +
               `cotan λ₁=${lb.eigenvalues[1].toFixed(4)})`)

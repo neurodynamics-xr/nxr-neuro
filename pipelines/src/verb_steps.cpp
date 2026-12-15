@@ -2,13 +2,14 @@
 // ladders, spatial bands, glued domains; nothing else of the store) and hand back described arrays the definition stores. One step a verb, its maths the pure functions of
 // compute/ and meeg/; the YAML definitions in pipelines/definitions/ are the verbs.
 //
-//   pointspread   setup  forward + kernel (+ the recording it is of)  ->  spread: the instrument's blur at sampled vertices (a statistic)
+//   pointspread   setup  forward + kernel (+ the recording it is of)  ->  spread: the inverse's point spread at sampled vertices (a statistic)
 //   surrogate.lagfree_pairs  setup  recording + bursts + psd (+ the analytic windows by name)  ->  per_burst, run: the lagged share against lag-free Wishart draws
 #include <algorithm>
 #include <cmath>
 
 #include <Eigen/Dense>
 
+#include "nxr/operators/resolution.h"
 #include "nxr/selection/cores.h"
 #include "nxr/spectral/line/timefilterbank.h"
 #include "nxr/statistics/lagfree.h"
@@ -57,21 +58,21 @@ Eigen::VectorXd channel_mean_spectrum(const std::vector<double>& values, std::in
 Value statistic_value() { Value v; v.cls = "statistic"; return v; }
 
 // ── pointspread ─────────────────────────────────────────────────────────────────────────────────────────────────
-// THE INSTRUMENT'S BLUR (the hand-wired `pointspread compute` it replaces): a unit current at each sampled vertex (x, y and z separately) through the head model's gain and the
+// THE INVERSE'S POINT SPREAD (the hand-wired `pointspread compute` it replaces): a unit current at each sampled vertex (x, y and z separately) through the head model's gain and the
 // kernel (the resolution matrix's column), read by the spatial events' chain: its power at each level of the surface's ladder (the spatial bands, on the glued domain), the peak of
 // the reference level, the patch around it cut at a fraction of the peak, and the characteristic level of its centre. Per source and orientation: the peak's distance from the
 // source, the patch's equal-area diameter and area, the characteristic level and its size, the peak power.
 struct SpreadState { Value forward, kernel; Json p; };
 StepSpec pointspread_step() {
   StepSpec s;
-  s.name = "instrument.pointspread";
+  s.name = "meeg.pointspread";
   s.kind = "setup";
   s.inputs = {"forward", "kernel"};
   s.outputs = {"spread"};
   s.parameters = Json{{"spatial_scales", nullptr}, {"reference_scale", nullptr}, {"fraction", 0.5}, {"vertices", 64}, {"list", Json::array()}, {"transform", "auto"}, {"modes", nullptr},
                       {"order", nullptr}, {"tolerance", nullptr}, {"spatial_shape", "mexhat"}};
   s.matches = "the spatial events' chain on a planted point source (nxr.detect spatial events); meeg resolution matrix K G";
-  s.description = "the instrument's blur: a unit current at sampled vertices through the head model and the kernel, read by the spatial events' chain";
+  s.description = "the inverse's point spread: a unit current at sampled vertices through the head model and the kernel, read by the spatial events' chain";
   s.traits = NodeTraits{};
   s.traits = nxr::expression::node_traits(nxr::expression::TimeBehaviour::pointwise, nxr::expression::Precision::float64, nxr::expression::OutputPrecision::float64, "in double, once a run");
   s.plan = [](const Values& ins, const Json& p, const PlanContext&) {
@@ -179,7 +180,7 @@ StepSpec pointspread_step() {
     out.data.assign(static_cast<std::size_t>(NS) * 18, std::nan(""));
     for (int si = 0; si < NS; ++si) {
       for (int o = 0; o < 3; ++o) {
-        const Eigen::VectorXd shat = K * G.col(3 * static_cast<std::int64_t>(sample[static_cast<std::size_t>(si)]) + o);   // the resolution matrix's column of the unit current
+        const Eigen::VectorXd shat = nxr::operators::pointSpread(K, G, {3 * static_cast<Eigen::Index>(sample[static_cast<std::size_t>(si)]) + o}).col(0);   // the resolution matrix's column of the unit current
         Eigen::MatrixXd P = Eigen::MatrixXd::Zero(Vg * NL, 1);
         for (std::int64_t li = 0; li < NL; ++li)
           for (int c = 0; c < 3; ++c) {
@@ -225,7 +226,7 @@ StepSpec pointspread_step() {
         {"producer", Json{{"warnings", Json::array({"the blur of THIS head model and kernel (their noise model and regularisation) for a source ALONE: many sources blur together differently",
                                                     "sizes are octave-spaced levels; the patch is cut at a fraction of the peak (a point source has no noise floor), not at the events' false-alarm threshold",
                                                     "a source is planted along each Cartesian axis, no orientation is assumed; a vertex the sample misses is not measured"})}}},
-        {"description", "the instrument's blur: a unit current at each sampled vertex (x, y and z separately) through " + text(fwd, "name") + " and " + kname + ", read by the spatial events' chain"}};
+        {"description", "the inverse's point spread: a unit current at each sampled vertex (x, y and z separately) through " + text(fwd, "name") + " and " + kname + ", read by the spatial events' chain"}};
     return Arrays{{"spread", std::move(out)}};
   };
   return s;

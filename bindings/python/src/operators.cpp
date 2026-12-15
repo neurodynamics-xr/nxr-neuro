@@ -144,7 +144,7 @@ nb::dict hodge_dirac_modes(const nb::dict& pencil, int count, bool both_signs, c
   ops::EigenResult r;
   {
     nb::gil_scoped_release release;
-    r = ops::hodgeDiracModes(h, count, both_signs, opt);
+    r = ops::hodgeDiracEigensolve(h, count, both_signs, opt);
   }
   return eigen_out(std::move(r));
 }
@@ -154,7 +154,7 @@ nb::dict hodge_ladders(const Sparse& L0, const Sparse& M0, const Sparse& S2, con
   ops::HodgeLadders lad;
   {
     nb::gil_scoped_release release;
-    lad = ops::hodgeLadders(L0, M0, S2, M2, count, opt);
+    lad = ops::hodgeDiracLaddersEigensolve(L0, M0, S2, M2, count, opt);
   }
   Eigen::VectorXd mu(lad.modes.size());
   Eigen::VectorXi kind(lad.modes.size()), col(lad.modes.size());
@@ -399,8 +399,8 @@ void bind_operators(nb::module_& m) {
   m.def("geometry_assembleDECOperators", &dec_operators, arg("surface"));
   // operators_assemble = nxr::geometry::hodgedirac::assemble (the native names are <toolbox>_<word>; the package calls it operators.hodgedirac.assemble)
   m.def("geometry_assemble", &hodge_dirac_assemble, arg("surface"), arg("star1_floor"), arg("mollify"), arg("flip_eps"));
-  m.def("geometry_hodgeDiracModes", &hodge_dirac_modes, arg("pencil"), arg("count"), arg("both_signs"), arg("options"));
-  m.def("geometry_hodgeLadders", &hodge_ladders, arg("L0"), arg("M0"), arg("S2"), arg("M2"), arg("count"), arg("options"));
+  m.def("geometry_hodgeDiracEigensolve", &hodge_dirac_modes, arg("pencil"), arg("count"), arg("both_signs"), arg("options"));
+  m.def("geometry_hodgeDiracLaddersEigensolve", &hodge_ladders, arg("L0"), arg("M0"), arg("S2"), arg("M2"), arg("count"), arg("options"));
   m.def("geometry_poisson", &poisson, arg("K"), arg("M"), arg("density_vertices"), arg("density_values"));
   m.def("spectral_intrinsicComplex", &intrinsic_complex, arg("surface"), arg("star1_floor"));
   m.def("spectral_sharp", &sharp, arg("complex"), arg("w"));

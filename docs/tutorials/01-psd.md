@@ -40,7 +40,7 @@ chunk and a result line whose end says what was stored:
        "stored": [{"output": "psd", "kind": "statistic", "name": "task-rest_psd_welch", ...}]}
 
 The result is a **statistic** `task-rest_psd_welch` (power per hertz, per channel) plus the segments it averaged. Its options, meanings and units are in the
-[psd page](../pipelines/psd.md). The defaults matter for the instrument: by default a Welch segment is a *tile* of 2^k samples (here 1024 samples, 4.096 s, so the
+[psd page](../pipelines/psd.md). The defaults matter for the measurement: by default a Welch segment is a *tile* of 2^k samples (here 1024 samples, 4.096 s, so the
 frequency step is 250/1024 = 0.244 Hz), with 50 % overlap and a Hamming window.
 
 Run it again:
@@ -77,7 +77,7 @@ print(sorted(mean, key=mean.get, reverse=True)[:3])
     [20.01953125, 10.009765625, 19.775390625]
 
 The two planted rhythms, 20 Hz and 10 Hz, are the two largest peaks, each within one bin (0.24 Hz) of the truth; the third value is the neighbouring bin of the 20 Hz line, the
-window's leakage. That is the instrument's frequency resolution made visible: a line is spread over about 0.33 Hz here, and two rhythms closer than that could not be told apart
+window's leakage. That is the Welch tile's frequency resolution made visible: a line is spread over about 0.33 Hz here, and two rhythms closer than that could not be told apart
 at this segment length.
 
 ## 4. Ask for another reference's spectrum

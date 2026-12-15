@@ -2,7 +2,7 @@
 
 **What this answers.** A pattern of activity lives on the cortex, but a recording is made at the scalp. To say *where* a rhythm is, and later how it moves, you need
 three things the toolkit makes explicit instead of hiding: a **head model** (how a source on the cortex shows at each sensor), the **noise** of the recording (what
-the sensors see that is not signal) and an **inverse kernel** (the minimum-norm map from sensors back to the cortex). The instrument has a resolution: a source estimate
+the sensors see that is not signal) and an **inverse kernel** (the minimum-norm map from sensors back to the cortex). The measurement has a resolution: a source estimate
 blurs each source over its neighbours, and the cortex's own geometry limits which spatial patterns can be told apart at all (its eigenmodes). The tutorial prepares each of these on
 synthetic data and stops where this build of the command cannot continue; it says so at that point.
 
@@ -43,7 +43,7 @@ Export it to look at it:
 Whatever the inverse produces, spatial patterns on this cortex can only be resolved as far as the surface and its mesh go. The Hodge-Dirac eigenmodes are the patterns the geometry
 allows; the pipelines that measure spatial bands and flow read in this basis.
 
-    nxr-neuro run eigenmodes --dataset study --subject sub-01 --surface cortex --modes 40
+    nxr-neuro run eigensolve --dataset study --subject sub-01 --surface cortex --modes 40
 
     [normalize] M-orthonormality verified: ||U'MU - I||_F = 2.03733e-15
     {"stage": "solved", "exact": 21, "coexact": 15, "seconds": 0.0}

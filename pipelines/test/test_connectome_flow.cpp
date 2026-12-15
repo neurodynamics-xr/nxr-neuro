@@ -1,6 +1,6 @@
 // The flow through the fibre network (pipelines/src/connectome_flow_steps.cpp) through the graph's dispatch point, on hand-made arrays (never a dataset): four tiles on two pieces,
 // one vertex each; the kernel the identity on twelve channels (three components a tile); the spectra served through a random complete serving operator; tile 1 follows tile 0
-// by a planted lag. Checked: the pairs (counts, medians, across), the network as a graph (its edges, its metric: tile areas and conductance) and its Hodge-Dirac modes (geometry.graph_hodge_dirac:
+// by a planted lag. Checked: the pairs (counts, medians, across), the network as a graph (its edges, its metric: tile areas and conductance) and its Hodge-Dirac modes (geometry.graph_hodge_dirac_eigensolve:
 // the constants out, orthonormal under the stars), the tile operator (the served coordinates back to the tiles), the
 // whole run's tile cross-spectrum (the planted lag back, the reference's sign), the time cells on a stored grid (their tiles roll up to the whole run's sums) and the reference's
 // sign-flip test and control on them rolled up to the atom's own window (the lagged pair consistent),
@@ -44,7 +44,7 @@ double at(const ng::Array& a, std::int64_t r, std::int64_t c) { return a.at(stat
 int main() {
   nxr::pipelines::expression::register_sensor_flow_nodes();
   nxr::pipelines::expression::register_connectome_flow_nodes();
-  for (const char* name : {"statistics.network_sign_flip", "statistics.run_replication", "geometry.fiber_lengths", "geometry.tile_pairs", "geometry.graph_hodge_dirac", "spectral.tile_operator", "spectral.tile_flow", "spectral.tile_time_cells", "spectral.network_flow"})
+  for (const char* name : {"statistics.network_sign_flip", "statistics.run_replication", "geometry.fiber_lengths", "geometry.tile_pairs", "geometry.graph_hodge_dirac_eigensolve", "spectral.tile_operator", "spectral.tile_flow", "spectral.tile_time_cells", "spectral.network_flow"})
     CHECK(ng::registry().at(name).traits.declared());
 
   // ── the surface (four vertices, two triangles), its grid (two pieces, depth 1: codes 2 piece + tile), the fibres ──
@@ -81,7 +81,7 @@ int main() {
   CHECK(std::abs(areas - 0.5 * 0.1 * 0.01 - 0.5 * 0.1 * 0.01) < 1e-12);                     // the two triangles' areas, shared out to the tiles
   ng::Array stored = g;                                                                         // as the runner hands a stored graph back
   stored.meta = Json{{"type", "graph"}, {"name", "net"}, {"edges", g.meta["describe"]["edges"]}, {"components", 2}, {"producer", g.meta["describe"]["producer"]}};
-  const auto modes = run_array("geometry.graph_hodge_dirac", {{"graph", stored}, {"area", net.at("area")}, {"conductance", conductance}}, Json{{"null_tolerance", 1e-10}});
+  const auto modes = run_array("geometry.graph_hodge_dirac_eigensolve", {{"graph", stored}, {"area", net.at("area")}, {"conductance", conductance}}, Json{{"null_tolerance", 1e-10}});
   const ng::Array& Phi = modes.at("eigenvectors");
   CHECK(Phi.rows == 6 && Phi.cols == 2 && modes.at("modes").rows == 2);                       // V - components = 2 exact modes, no cycle (a forest)
   {
@@ -93,7 +93,7 @@ int main() {
     CHECK((m.transpose() * stars.asDiagonal() * m - Eigen::MatrixXd::Identity(2, 2)).norm() < 1e-9);   // orthonormal under the stars
   }
   ng::Array zeroArea = net.at("area"); zeroArea.data[0] = 0;
-  CHECK(refused([&] { run_array("geometry.graph_hodge_dirac", {{"graph", stored}, {"area", zeroArea}, {"conductance", conductance}}, Json{{"null_tolerance", 1e-10}}); }));   // a weight that is not positive
+  CHECK(refused([&] { run_array("geometry.graph_hodge_dirac_eigensolve", {{"graph", stored}, {"area", zeroArea}, {"conductance", conductance}}, Json{{"null_tolerance", 1e-10}}); }));   // a weight that is not positive
 
   // ── the recording: twelve channels (tile t component c = channel 3 t + c), tile 1's x follows tile 0's x by tau; served through a random complete operator ──
   const int C = 12;

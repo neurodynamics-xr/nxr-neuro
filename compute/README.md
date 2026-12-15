@@ -339,7 +339,7 @@ The groupings of the mathematics (ARCHITECTURE.md, "The toolboxes"; namespace `n
 | `spectral` | `line/`: `fft`, filters, windows, the time filterbank, wavelets, Welch and cross-spectral measures (`cospectrum`, `quadspectrum`, `lagged_share`, `planes`); `surface/`: mode analysis, forms, phase gradient, graph filterbanks and wavelets, Hodge weights; `joint/`: joint filterbanks and transforms, space–time kernels, the flow of a cross-spectrum |
 | `grid` | the grid of a manifold, its levels and addresses, the dyadic ladder, partitions, band sets, constant Q, independence, an event's extent, scale selection |
 | `optimisation` | general solvers (`fminsearch`, `pcg`; in `nxr_core`); the optical flow's variational solve; the Gabor fit |
-| `instrument` | channel positions and the EEG montage (compiled here: they use geometry); the forward models and inverse kernels are the `nxr_instrument` library (`../instrument/`) |
+| `meeg` | channel positions and the EEG montage (compiled here: they use geometry); the forward models and inverse kernels are the `nxr_meeg` library (`../meeg/`) |
 
 The includes between groupings run one way, checked by the test `layering_toolboxes_follow_the_dag` (`cmake/check_toolboxes.cmake`).
 Top-level headers still present until the behaviour batch deletes them: `pyramid.h`, `rotary.h` (`integrals.h` and `region.h` are gone: the tile flux and circulation are `operators/weak_forms.h` summed over a tile by `selection::reduce`).

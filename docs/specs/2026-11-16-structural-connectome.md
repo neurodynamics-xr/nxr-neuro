@@ -192,7 +192,7 @@ surface (computing on the template itself).
 For template fibers the distance is that of the end to the template's end surface, before the registration; the registration's own displacement is not
 gated. The gate is part of the cache key.
 
-### 5.3 What the instrument cannot resolve
+### 5.3 What what limits the measurement
 
 Written into the provenance's `warnings` and the method's section in `docs/reference.md`: tractography ends are not the fibers' cortical terminations
 (streamlines stop at the grey/white boundary); an end's vertex is a location on the chosen surface, not a depth; smoothing spreads ends over the mesh

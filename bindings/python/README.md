@@ -56,7 +56,7 @@ s = nn.compute.geometry.surfaceArrays(V, F)          # made once: the intrinsic 
 c = nn.compute.geometry.complex(s)                   # intrinsic faces, edges (tail -> tip), signed face edges, lengths
 dec = nn.compute.geometry.assembleDECOperators(s)   # d0, d1, hodge0..2, hodge1Inverse (scipy.sparse)
 h = nn.compute.geometry.hodgedirac.assemble(s)      # the pencil (K, M), the topology, the star1 counts
-m = nn.compute.geometry.hodgeDiracModes(h, 60)      # mu, vectors (0-, 1-, 2-form rows), kind
+m = nn.compute.geometry.hodgeDiracEigensolve(h, 60)      # mu, vectors (0-, 1-, 2-form rows), kind
 ic = nn.compute.spectral.intrinsicComplex(s)          # the intrinsic complex, built once, passed to the forms
 v = nn.compute.spectral.sharp(ic, w)                   # a 1-form on the intrinsic edges -> tangent vectors at the vertices
 

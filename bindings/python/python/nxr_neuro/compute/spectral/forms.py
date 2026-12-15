@@ -156,7 +156,7 @@ def phaseGradient(a, b) -> np.ndarray:
 
 
 def modesOf(modes: dict, pencil: dict) -> dict:
-    """The modes of a Hodge–Dirac solve (`operators.hodgeDiracModes(pencil, ...)`, without both signs) as the forms read them: ``P`` [nV, K] the
+    """The modes of a Hodge–Dirac solve (`operators.hodgeDiracEigensolve(pencil, ...)`, without both signs) as the forms read them: ``P`` [nV, K] the
     0-form parts psi / sqrt 2, ``X2`` [nF, K] the 2-form parts chi / sqrt 2, ``mu`` [K], ``kind`` [K] (0 exact, 2 coexact)."""
     return _core.spectral_modesOf(np.asarray(modes["eigenvectors"], dtype=np.float64), np.asarray(modes["eigenvalues"], dtype=np.float64),
                                 np.asarray(modes["kind"], dtype=np.int32), int(pencil["nV"]), int(pencil["nE"]), int(pencil["nF"]))

@@ -89,7 +89,7 @@ private:
 
 } // namespace
 
-EigenResult eigen(
+EigenResult eigensolve(
     const Eigen::SparseMatrix<double>& K,
     const Eigen::SparseMatrix<double>& M,
     int k,
@@ -302,7 +302,7 @@ double estimateLmax(const Eigen::SparseMatrix<double>& A,
 }
 
 // Last-resort smallest-magnitude solve via Cholesky mode (no A factorization).
-// Mirrors eigen()'s sort-ascending + optional M-normalize extraction.
+// Mirrors eigensolve()'s sort-ascending + optional M-normalize extraction.
 EigenResult eigenCholesky(const Eigen::SparseMatrix<double>& A,
                           const Eigen::SparseMatrix<double>& B,
                           int k, bool normalize, Spectra::SortRule rule) {
@@ -343,7 +343,7 @@ EigenResult eigenCholesky(const Eigen::SparseMatrix<double>& A,
 
 } // namespace
 
-EigenResult eigenLargestMagn(const Eigen::SparseMatrix<double>& A, const Eigen::SparseMatrix<double>& B,
+EigenResult largestEigensolve(const Eigen::SparseMatrix<double>& A, const Eigen::SparseMatrix<double>& B,
                              int k, bool normalize) {
     return eigenCholesky(A, B, k, normalize, Spectra::SortRule::LargestMagn);
 }
@@ -370,7 +370,7 @@ EigenResult eigenSmallest(
                 // The window is solved, completed and polished on the solver's own vectors; `normalize` is applied once, to the final result.
                 // (Normalising before the polish changed which basis of a multiple eigenvalue the polish started from, and an eigenvalue of the
                 // cut multiplet came back 6.5e-8 off: the result must not depend on the flag.)
-                EigenResult r = completeLowest(A, B, eigen(A, B, k, sigma, /*normalize=*/false, /*removeDC=*/false, cancel, progress), sigma, cancel);
+                EigenResult r = completeLowest(A, B, eigensolve(A, B, k, sigma, /*normalize=*/false, /*removeDC=*/false, cancel, progress), sigma, cancel);
                 if (normalize) r.eigenvectors = ::nxr::geometry::normalize(r.eigenvectors, B);
                 return r;
             } catch (const Error& e) {
@@ -631,12 +631,12 @@ static EigenResult completeLowest(const Eigen::SparseMatrix<double>& A, const Ei
 //      nothing new inside it, so missing multiplet members appear, exactly M-orthogonal to the rest;
 //  (3) the next shift is put in a gap of the spectrum near the top of the ball (never on an eigenvalue).
 // The result is always M-orthonormal (windows are M-normalised internally whatever `normalize` says).
-EigenResult eigenSliced(const Eigen::SparseMatrix<double>& A, const Eigen::SparseMatrix<double>& B,
+EigenResult slicedEigensolve(const Eigen::SparseMatrix<double>& A, const Eigen::SparseMatrix<double>& B,
                         int count, int slice, bool normalize,
                         const CancellationToken& cancel, const ProgressObserver& progress) {
     const int n = static_cast<int>(A.rows());
     if (count < 1 || count > n - 1)
-        throw Error(ErrorCode::EigensolveInvalidK, "eigenSliced: count must be in [1, N-1]");
+        throw Error(ErrorCode::EigensolveInvalidK, "slicedEigensolve: count must be in [1, N-1]");
     slice = std::max(2, std::min(slice, n - 1));
     EigenResult first = eigenSmallest(A, B, std::min(count, slice), normalize, cancel, progress);
     if (count <= slice) return first;
@@ -670,7 +670,7 @@ EigenResult eigenSliced(const Eigen::SparseMatrix<double>& A, const Eigen::Spars
         solver.init();
         solver.compute(Spectra::SortRule::LargestMagn, 1000, 1e-10);
         if (solver.info() != Spectra::CompInfo::Successful && solver.info() != Spectra::CompInfo::NotConverging)
-            throw Error(ErrorCode::EigensolveNotConverged, "eigenSliced: window solve failed");
+            throw Error(ErrorCode::EigensolveNotConverged, "slicedEigensolve: window solve failed");
         EigenResult w;
         w.eigenvalues = solver.eigenvalues();
         w.eigenvectors = solver.eigenvectors();
@@ -750,7 +750,7 @@ EigenResult eigenSliced(const Eigen::SparseMatrix<double>& A, const Eigen::Spars
         const double before = covered;
         takeWindow(w, sg, inner, sg);
         if (covered > before) stalled = 0;
-        else if (++stalled >= 3) throw Error(ErrorCode::EigensolveNotConverged, "eigenSliced: window did not advance");
+        else if (++stalled >= 3) throw Error(ErrorCode::EigensolveNotConverged, "slicedEigensolve: window did not advance");
         else nextSigma = covered + 1e-6 * (1 + std::abs(covered)) * std::pow(10.0, stalled);   // a window narrower than the overlap: shift to the edge of what is covered
     }
     const int k = std::min(count, static_cast<int>(lam.size()));

@@ -40,7 +40,7 @@ export interface ConnectionLaplacianOptions {
 /** Connection Laplacian on a chosen domain.
  *  - For `format: 'real2N'`, `K` is a 2N×2N symmetric real COO matrix
  *    (each complex entry a + bi lowered to the 2×2 block [[a,-b],[b,a]]).
- *    Drops directly into `geometry.eigen` with a
+ *    Drops directly into `geometry.eigensolve` with a
  *    block-diagonal real mass matrix `blkdiag(M, M)`.
  *  - For `format: 'complex'`, `K` is an N×N complex Hermitian COO
  *    matrix with parallel `realData` / `imagData` value arrays. */
@@ -107,7 +107,7 @@ export interface EigenResult {
   nConverged:   number
 }
 
-/** Options for `geometry.eigenOperator` — the named-operator eigensolve. */
+/** Options for `geometry.operatorEigensolve` — the named-operator eigensolve. */
 export interface EigsOptions {
   /** Which operator to eigensolve. 'laplacian' pairs with `subtype`; 'cotan'/
    *  'graph' are convenience aliases; 'dirac'/'diracFace' are the [4·domain]
@@ -132,7 +132,7 @@ export interface EigsOptions {
   dense?:      boolean
 }
 
-/** Result of `geometry.eigenOperator` — EigenResult plus the operator's block size
+/** Result of `geometry.operatorEigensolve` — EigenResult plus the operator's block size
  *  (1 scalar / 4 Dirac), so consumers can reshape the n·k eigenvector buffer
  *  (n = blockSize · domainSize). */
 export interface EigsResult extends EigenResult {
@@ -444,9 +444,9 @@ export interface NxrCompute {
   'geometry.assembleDECOperators'(surface: Surface): DECOperators
   'geometry.assembleConnectionLaplacian'(surface: Surface, options?: ConnectionLaplacianOptions): ConnectionLaplacianResult
   /** K phi = lambda M phi for K, M as COO sparse matrices (from `assembleManifoldOperators` or any other Laplacian). */
-  'geometry.eigen'(K: SparseMatrixCOO, M: SparseMatrixCOO, options: EigenOptions): EigenResult
+  'geometry.eigensolve'(K: SparseMatrixCOO, M: SparseMatrixCOO, options: EigenOptions): EigenResult
   /** a named operator's eigenproblem, assembled C++-side on the surface */
-  'geometry.eigenOperator'(surface: Surface, opts: EigsOptions): EigsResult
+  'geometry.operatorEigensolve'(surface: Surface, opts: EigsOptions): EigsResult
   'geometry.normalize'(U: Float64Array, rows: number, cols: number, M: SparseMatrixCOO): Float64Array
   'geometry.removeDC'(eig: EigenResult): EigenResult
   'geometry.poisson'(K: SparseMatrixCOO, M: SparseMatrixCOO, sourceVerts: Ints, sourceValues: Floats): Float64Array

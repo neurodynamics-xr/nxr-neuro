@@ -80,7 +80,7 @@ int main() {
 
   // REFUSED AT PLAN, from the rows
   CHECK(refused_with(dry("intrinsic", Json{{"surface", "pair"}}), "pair is 2 pieces"));
-  CHECK(refused_with(dry("eigenmodes", Json{{"surface", "pair"}, {"modes", 10}}), "made first by `intrinsic`, which refuses: steps: before[0] geometry.intrinsic: pair is 2 pieces"));
+  CHECK(refused_with(dry("eigensolve", Json{{"surface", "pair"}, {"modes", 10}}), "made first by `intrinsic`, which refuses: steps: before[0] geometry.intrinsic: pair is 2 pieces"));
   CHECK(refused_with(dry("glue", Json{{"surface", "ball"}, {"hemispheres", "Structures"}}), "two pieces"));
   CHECK(refused_with(dry("surface_frames", Json{{"surface", "ball"}, {"template", "S1"}}), "ball_sphere"));
   CHECK(refused_with(dry("select_dyadic_surface", Json{{"surface", "ball"}, {"rule", "transfer"}}), "ball_sphere"));
@@ -109,7 +109,7 @@ int main() {
 
   // MADE_BY PLANNED: eigenmodes on the ball, its triangulation not stored
   {
-    const auto r = dry("eigenmodes", Json{{"surface", "ball"}, {"modes", 10}});
+    const auto r = dry("eigensolve", Json{{"surface", "ball"}, {"modes", 10}});
     if (!r.empty() && r[0].contains("refused")) std::printf("  refused: %s\n", r[0]["refused"].dump().c_str());
     CHECK(r.size() == 1 && !r[0].contains("refused"));
     CHECK(r[0].contains("made_first") && r[0]["made_first"].size() == 1 && r[0]["made_first"][0]["pipeline"] == "intrinsic" && r[0]["made_first"][0]["input"] == "intrinsic");
@@ -129,7 +129,7 @@ int main() {
     int found = 0, total = 0;
     for (const Json& x : r.at(0)["outputs"]) { ++total; if (x["found"] == true && x["id"].is_string()) ++found; }
     CHECK(total == 11 && found == total);
-    const auto e = g::run(ds, again, g::load("eigenmodes"), Json{{"surface", "ball"}, {"modes", 10}}, o, true);
+    const auto e = g::run(ds, again, g::load("eigensolve"), Json{{"surface", "ball"}, {"modes", 10}}, o, true);
     CHECK(e.size() == 1 && !e[0].contains("refused") && !e[0].contains("made_first") && e[0]["inputs"].contains("intrinsic"));
     const Json* ev = output(e[0], "eigenvectors");
     CHECK(ev && (*ev)["found"] == false && (*ev)["to_manifold"] == "ball_intrinsic");

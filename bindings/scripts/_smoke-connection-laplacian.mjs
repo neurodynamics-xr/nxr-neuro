@@ -120,7 +120,7 @@ for (const domain of ['vertex', 'face', 'edge']) {
 
   // Raw embind function takes positional args. The friendly (K, M, options)
   // signature lives on the JS wrapper from `initNxrCompute()`.
-  const eig = nxr['geometry.eigen'](
+  const eig = nxr['geometry.eigensolve'](
     cl.K.row, cl.K.col, cl.K.data,
     Mrows,    Mcols,    Mvals,
     N, k, -1e-8,

@@ -68,7 +68,7 @@ assert(abs(sum(massDiag) - ops.totalArea) < 1e-9, 'mass diagonal sum vs totalAre
 
 % ── 2. solve ───────────────────────────────────────
 K = 6;
-result = nxr_compute('geometry.eigen', ops.cotanLaplacian, ops.mass, K);
+result = nxr_compute('geometry.eigensolve', ops.cotanLaplacian, ops.mass, K);
 fprintf('  [2] solve ✓ (k=%d, nConverged=%d)\n', ...
     result.k, result.nConverged);
 assert(result.k == K, 'wrong k returned');
@@ -103,7 +103,7 @@ assert(size(trimmed.eigenvectors, 2) == trimmed.k, 'trimmed eigenvectors width')
 assert(numel(trimmed.eigenvalues) == trimmed.k, 'trimmed eigenvalues length');
 
 % ── 5. operators.eigen with normalize and removeDC (one call) ────────────────────────
-oneShot = nxr_compute('geometry.eigen', ops.cotanLaplacian, ops.mass, K, [], true, true);
+oneShot = nxr_compute('geometry.eigensolve', ops.cotanLaplacian, ops.mass, K, [], true, true);
 fprintf('  [5] eigen + normalize + removeDC (one call) ✓ (k=%d)\n', oneShot.k);
 assert(oneShot.k == trimmed.k, ...
     'one-shot pipeline should match step-by-step (k mismatch)');

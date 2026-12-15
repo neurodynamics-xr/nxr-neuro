@@ -6,7 +6,7 @@ G1 (issue #281, the network as the third space) and G7 (issue #282, the time cel
 **Searched first** (`tools/what_exists.py`): "graph manifold eigenmodes", "graph laplacian weighted", "hodge decomposition graph cycle harmonic", "write manifold graph
 edges", "time cells stored measurement", "box window time grid", "vertex area barycentric", "roll up product factor". Found and REUSED: the schema's manifold type
 `graph` and topology kind `graph` (`model.sql`), io's manifold writer (`ManifoldSpec`, `TopologySpec` with rank-1 cells: `writer.h`), the cell complex writer
-(`task::ComplexOut`, the pattern a graph follows), `nxr::select::bisection::vertexAreas` (the tile areas), `run eigenmodes` and its four-class output form, the runner's
+(`task::ComplexOut`, the pattern a graph follows), `nxr::select::bisection::vertexAreas` (the tile areas), `run eigensolve` and its four-class output form, the runner's
 store-on-miss (`made_by`), `select_time_grid --rule tiles`, `select.product` (a time grid and kernel sets are both factors it takes), the compute roll-up of one product
 factor (`nxr::measurement::coarser_groups`) and io's (`rollup::product_factor`), the declared measures (`flow_measures.h`). Nothing found writes a graph manifold, solves
 a graph's Hodge–Dirac modes with node and edge weights, or stores a flow's time cells.
@@ -26,7 +26,7 @@ a graph's Hodge–Dirac modes with node and edge weights, or stores a flow's tim
 The metric (area on the nodes, conductance on the edges) is stated in the graph's producer (`metric`). The statistic `<name>_eigenmodes` and the node
 `meeg.laplacian_eigenmodes` are removed: the network solves no Laplacian of its own.
 
-### The graph Hodge–Dirac modes (`run eigenmodes --graph NAME`)
+### The graph Hodge–Dirac modes (`run eigensolve --graph NAME`)
 
 A graph is a 1-complex: d0 = B (`[E x V]`, -1 at the tail, +1 at the tip), ⋆0 = diag(area), ⋆1 = diag(conductance), no 2-cells. The Hodge–Dirac operator d + δ on it
 has two parts, solved once by one dense generalized symmetric eigensolve (the graph is small: tens to hundreds of tiles):
@@ -40,7 +40,7 @@ Stored in the SAME four-class form as the surface solve (stem `hodgeDirac__<grap
 (cell key `0+1`): `[(V + E) x K]`, rows 0-forms [0, V) · 1-forms [V, V + E). Store on miss only: `connectome_flow` names the modes with `made_by: eigenmodes`, so the
 runner solves them once, as its own run, when they are not stored; a stored solve is read, never solved again.
 
-Graph: `graph (vertices, rank-1 cells) + area + conductance --[meeg.graph_hodge_dirac]--> line, eigenvalues, kinds, eigenvectors`. `eigenmodes.yaml` takes one of
+Graph: `graph (vertices, rank-1 cells) + area + conductance --[meeg.graph_hodge_dirac]--> line, eigenvalues, kinds, eigenvectors`. `eigensolve.yaml` takes one of
 `--surface` (the surfaces' step, unchanged) or `--graph` (`one_of`).
 
 ### What reads it

@@ -84,7 +84,7 @@ def make_res4(chs, comps, nsamp, sfreq, *, pre_trig=0, nave=1, no_trials=1, date
     w.i4(0); w.align(4)
     w.i4(1)
     w.i4(0)
-    w.s("run-0001", 32); w.s("synthetic run title", 256); w.s("instrument", 32); w.s("descriptor", 32); w.s("SYNTH-001", 32); w.s("OperatorX", 32)
+    w.s("run-0001", 32); w.s("synthetic run title", 256); w.s("instrument", 32); w.s("descriptor", 32);   # nf_run_name, nf_run_title, nf_instruments (the CTF field), nf_collect_descriptor w.s("SYNTH-001", 32); w.s("OperatorX", 32)
     w.s("sensor.file", 60); w.align(4)
     w.i4(len(run_desc))
     w.seek_pad(FUNNY_POS)

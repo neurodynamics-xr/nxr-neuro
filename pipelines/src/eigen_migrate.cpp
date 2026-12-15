@@ -1,6 +1,6 @@
 // nxr-pipelines — `nxr-neuro migrate eigensolve`: a stored Hodge–Dirac eigensolve of the earlier form converted IN PLACE to the four classes (eigen.h), with no solve.
 //
-// The earlier form (what `run eigenmodes` stored before): the eigenvalue line; a kind FIELD on it; three operators from it, `_eigenvectors` (-> the surface, cell 0: the vertex potentials), `_forms1`
+// The earlier form (what `run eigensolve` stored before): the eigenvalue line; a kind FIELD on it; three operators from it, `_eigenvectors` (-> the surface, cell 0: the vertex potentials), `_forms1`
 // (-> the triangulation's edges; absent in a solve made before the 1-form parts were stored) and `_forms2` (-> its faces); the triangulation with its own copy of the positions, d0 and d1 as stored
 // csr operators and the stars and signposts as fields. The new form: ONE eigenvectors operator (line -> triangulation, cell key '0+1+2', rows 0-forms · 1-forms · 2-forms, the same float32 numbers),
 // the kinds as a LABELLING selection of the line, the eigenvalues as a field of the new operator, no support (the glue's correspondence is derived), the triangulation sharing the surface's positions, d0, d1 and the stars as ANALYTIC rows (method

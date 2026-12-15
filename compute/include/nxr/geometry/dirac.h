@@ -90,7 +90,7 @@ struct HodgeDirac {
 // Uses the surface's operator mesh (the arrays' intrinsic triangulation).
 HodgeDirac assemble(const geometry::SurfaceArrays& surface, double star1Floor = 0.0, double mollify = 1e-6, double flipEps = 1e-6);
 Eigen::SparseMatrix<double> massMatrix(const HodgeDirac& h);   // diag(M)
-// The checks every Hodge–Dirac mode solve makes before it runs (hodgeDiracModes; the `eigen solve` pipeline's preparation). Throws core::Error:
+// The checks every Hodge–Dirac mode solve makes before it runs (hodgeDiracEigensolve; the `eigen solve` pipeline's preparation). Throws core::Error:
 //  * ClosedMeshRequired unless the mesh is a closed genus-0 surface or a disc (genus 0, one boundary loop): the exact/coexact split builds no harmonic
 //    1-forms, which a surface with b > 1 boundary loops (b − 1 of them) or genus g > 0 (2g) has; their modes would be silently incomplete;
 //  * GeometryDegenerate when ⋆1 has genuinely negative weights (`star1Negative` > 0) and the caller named no floor (`h.star1Floor` = 0): raised to the
@@ -110,7 +110,7 @@ namespace nxr::geometry::spin {
 //   Extrinsic   D_f = ½ Σ_j E_ij − H_i      (spin transformations; kills the constants)
 //   IntrinsicHY D   = ½ Σ_j E_ij            (= D_f + H)
 //   IntrinsicYe D   = ½ Σ_j cos(θ/2) E_ij   (edge lengths only)
-// The eigenproblem is D φ = μ (area ⊗ I₄) φ, solved on VERTEX spinors through vertexToFace (see geometry::eigenSpin).
+// The eigenproblem is D φ = μ (area ⊗ I₄) φ, solved on VERTEX spinors through vertexToFace (see geometry::spinEigensolve).
 enum class Kind { Extrinsic, IntrinsicHY, IntrinsicYe };
 struct SpinDirac {
     Eigen::SparseMatrix<double> D;   // [4F×4F]

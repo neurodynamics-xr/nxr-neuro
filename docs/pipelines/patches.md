@@ -32,7 +32,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | `sign` | `--sign` | `positive` | - | positive, negative, magnitude | positive (bumps: high values) \| negative (dips) \| magnitude (\|x\|): applied to the tile means before the thresholds |
 | `enter_sd` | `--enter-sd` | `1.5` | SD |  | a region must reach median + enter_sd robust SDs (Rheome's hiSD, as band_bursts) |
 | `exit_sd` | `--exit-sd` | `1.0` | SD |  | and extends over tiles at median + exit_sd robust SDs (loSD) |
-| `min_area` | `--min-area` | none | mm2 |  | the smallest patch kept, as an area; null: none (the caller's size, never an instrument's) |
+| `min_area` | `--min-area` | none | mm2 |  | the smallest patch kept, as an area; null: none (the caller's size, never a resolution limit) |
 | `max_area` | `--max-area` | none | mm2 |  | the largest patch kept, as an area; null: none |
 | `transform` | `--transform` | `auto` | - |  | the spatial band's transform: auto (eigenmodes first, chebyshev an announced fallback) \| eigen \| chebyshev \| exact |
 | `modes` | `--modes` | none | - |  | the eigenmodes made when the package is computed; null: the standard |
@@ -70,7 +70,7 @@ PATCHES ON A STATIC CORTICAL MAP: where a scalar map on a surface has regions ab
 mean (area-weighted by the vertices' barycentric areas), max, min and abs_max are measured per tile of the level; the median and the robust SD (1.4826 MAD) of the tile means are the baseline;
 the regions of the signed tile means reaching median + enter_sd SDs, extended over the tiles at median + exit_sd SDs (hysteresis over the tile graph: tiles joined by a mesh edge, hemispheres never
 touch) are the patches (a set selection on the surface: code = the patch's ordinal, by its lowest tile); the band's values over the patches, the patches' own measures (area, tiles, centre vertex)
-and the summaries across the patches of area, tiles, mean and peak follow. It builds no instrument limit into the detection (min_area and max_area are the caller's, named) and it does not merge
+and the summaries across the patches of area, tiles, mean and peak follow. It builds no resolution limit into the detection (min_area and max_area are the caller's, named) and it does not merge
 patches that do not touch. The surface's ladder comes first (`nxr-neuro run select_dyadic_surface`).
 
   nxr-neuro run patches --dataset <folder> --subject sub-01 --map rest_alpha_power --spatial-scale "wavelength 40 mm" --sign positive

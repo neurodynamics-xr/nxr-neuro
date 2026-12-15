@@ -26,7 +26,7 @@ const surface = nxr['geometry.surfaceArrays'](vertices, faces)
 const complex = nxr['spectral.intrinsicComplex'](surface, 0)
 const { nV, nE, nF } = complex
 // a dense Hodge–Dirac solve, exact and coexact modes; modesOf takes their magnitudes (the tests read the forms' definitions, not the solve's signs)
-const solve = nxr['geometry.eigenOperator'](surface, { operator: 'hodgeDirac', k: 30, dense: true, bothSigns: true })
+const solve = nxr['geometry.operatorEigensolve'](surface, { operator: 'hodgeDirac', k: 30, dense: true, bothSigns: true })
 const modes = nxr['spectral.modesOf'](solve.eigenvectors, solve.eigenvalues.map(Math.abs), Int32Array.from(solve.kind), nV, nE, nF)
 const K = modes.mu.length
 

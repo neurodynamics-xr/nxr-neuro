@@ -209,7 +209,7 @@ def nodes_page(nodes):
     return "\n".join(o)
 
 
-FAMILIES = ["flow", "opticalflow", "bursts", "sourceimaging"]   # THE METHODS, one folder a family (pipelines/definitions/<family>/)
+FAMILIES = ["flow", "opticalflow", "bursts", "meeg"]   # THE METHODS, one folder a family (pipelines/definitions/<family>/)
 
 
 def index_page(rows):
@@ -217,8 +217,8 @@ def index_page(rows):
          "# Pipelines\n",
          "Every pipeline `nxr-neuro run <name>` knows, one page each: what it measures, its inputs, every parameter with its meaning, default and unit, its presets, "
          "the chain of nodes it runs and what it stores. The nodes are described in [../nodes.md](../nodes.md); the method behind each is in [../reference.md](../reference.md).\n",
-         "The definitions of the MATHEMATICS come first (transforms, makers of grids and selections, reductions, the instrument and the geometry); then THE METHODS, "
-         "the definitions that compose them, by family: `flow`, `opticalflow`, `bursts` (the sleep detectors and slow oscillations are its presets), `sourceimaging`.\n"]
+         "The definitions of the MATHEMATICS come first (transforms, makers of grids and selections, reductions, MEG and EEG and the geometry); then THE METHODS, "
+         "the definitions that compose them, by family: `flow`, `opticalflow`, `bursts` (the sleep detectors and slow oscillations are its presets), `meeg`.\n"]
     for family in [""] + FAMILIES:
         o.append("## %s\n" % ("The mathematics" if not family else "The methods: `%s`" % family))
         o.append("| pipeline | what it does |\n|---|---|")

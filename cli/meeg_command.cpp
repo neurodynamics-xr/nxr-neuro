@@ -1,4 +1,4 @@
-// nxr-neuro noisecov · inverse — MEG/EEG source imaging (nxr_instrument through the pipelines).
+// nxr-neuro noisecov · inverse — MEG/EEG source imaging (nxr_meeg through the pipelines).
 //
 //   nxr-neuro noisecov compute --dataset D/N --subject S --recording R [--name N] [--chunks K|A-B|all | --start SEC --stop SEC] [--block-seconds SEC]
 //                              [--types "MEG MAG,MEG GRAD,EEG"] [--no-remove-mean] [--divisor samples-minus-blocks|samples|samples-minus-one] [--replace]
@@ -83,7 +83,7 @@
 //     events, bad segments, projectors and CTF compensation carried over, and the verb, every option and the design in its producer_json.
 //     One command per verb (not `filter <kind>`): the verbs are MATLAB's own names and each takes its own edges, as `psd`, `noisecov` and `inverse` take theirs.
 //
-// JSON lines out, as `nxr-neuro run eigenmodes`; the result line adds "cache": "hit" | "miss".
+// JSON lines out, as `nxr-neuro run eigensolve`; the result line adds "cache": "hit" | "miss".
 #include <iostream>
 #include <map>
 #include <sstream>
@@ -156,8 +156,8 @@ void welch_args(const std::string& prog, const cli::Args& a, Options& o) {
 }
 
 // --bands name:lo-hi,name:lo-hi (Hz) into a list of bands
-std::vector<nxr::instrument::Band> bands_arg(const std::string& prog, const std::string& v) {
-  std::vector<nxr::instrument::Band> out;
+std::vector<nxr::meeg::Band> bands_arg(const std::string& prog, const std::string& v) {
+  std::vector<nxr::meeg::Band> out;
   for (const std::string& item : split(v, ',')) {
     const auto colon = item.find(':'), dash = item.find('-', colon == std::string::npos ? 0 : colon);
     if (colon == std::string::npos || dash == std::string::npos) usage(prog, "--bands is name:lo-hi,name:lo-hi (Hz), e.g. alpha:8-12");

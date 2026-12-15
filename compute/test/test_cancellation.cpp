@@ -29,7 +29,7 @@
 #include "nxr/geometry/dirac.h"
 #include "nxr/geometry/laplacians.h"
 #include "nxr/geometry/eigen.h"
-#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/spectral/surface/hodge_split.h"
 #include "nxr/geometry/assembled.h"
 #include "nxr/geometry/fields.h"
 
@@ -175,7 +175,7 @@ void test_SolveCancelledBeforeFactorization() {
     bool threw = false;
     nxr::core::ErrorCode code = nxr::core::ErrorCode::InternalError;
     try {
-        nxr::geometry::eigen(ops.cotanLaplacian, ops.mass, 6, -1e-8, /*normalize=*/false, /*removeDC=*/false, tok);
+        nxr::geometry::eigensolve(ops.cotanLaplacian, ops.mass, 6, -1e-8, /*normalize=*/false, /*removeDC=*/false, tok);
     } catch (const nxr::core::Error& e) {
         threw = true;
         code = e.code();
@@ -208,7 +208,7 @@ void test_SolveCancelledMidIteration() {
     bool threw = false;
     nxr::core::ErrorCode code = nxr::core::ErrorCode::InternalError;
     try {
-        nxr::geometry::eigen(ops.cotanLaplacian, ops.mass, 20, -1e-8, /*normalize=*/false, /*removeDC=*/false, tok);
+        nxr::geometry::eigensolve(ops.cotanLaplacian, ops.mass, 20, -1e-8, /*normalize=*/false, /*removeDC=*/false, tok);
     } catch (const nxr::core::Error& e) {
         threw = true;
         code = e.code();
@@ -232,7 +232,7 @@ void test_SolveSucceedsWithIdleToken() {
 
     bool ok = false;
     try {
-        auto result = nxr::geometry::eigen(ops.cotanLaplacian, ops.mass, 6, -1e-8, /*normalize=*/false, /*removeDC=*/false, tok);
+        auto result = nxr::geometry::eigensolve(ops.cotanLaplacian, ops.mass, 6, -1e-8, /*normalize=*/false, /*removeDC=*/false, tok);
         ok = (result.k > 0);
     } catch (const nxr::core::Error&) {
         ok = false;

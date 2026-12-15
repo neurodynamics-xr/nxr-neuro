@@ -106,7 +106,7 @@ int main() {
     eo.modes = 16;
     nxr::pipelines::eigen_solve(w, sub, eo, {});
     CHECK(!nxrtest::run_definition(w, sub, "sensor_mesh", Json{{"channels", "sensors"}, {"sensor_type", "MEG"}, {"name", "helmet"}}).empty());
-    CHECK(!nxrtest::run_definition(w, sub, "eigenmodes", Json{{"surface", "helmet"}, {"modes", 12}, {"star1_floor", 1e-6}}).empty());
+    CHECK(!nxrtest::run_definition(w, sub, "eigensolve", Json{{"surface", "helmet"}, {"modes", 12}, {"star1_floor", 1e-6}}).empty());
     sphere_stem = stem_of(sub, "sphere");
     helmet_stem = stem_of(sub, "helmet");
     const auto es = nxr::pipelines::stored_eigensolve(sub, sphere_stem);
@@ -188,7 +188,7 @@ int main() {
     }
     CHECK(!nxr::pipelines::stored_vertex_potentials(sub, eh, nxr::pipelines::read_surface(sub, "helmet")).empty());
     // the same runs asked again on B: cache hits, nothing solved
-    const auto again = nxrtest::run_definition(w, sub, "eigenmodes", Json{{"surface", "helmet"}, {"modes", 12}, {"star1_floor", 1e-6}});
+    const auto again = nxrtest::run_definition(w, sub, "eigensolve", Json{{"surface", "helmet"}, {"modes", 12}, {"star1_floor", 1e-6}});
     CHECK(!again.empty() && again[0].value("hit", false));
     nxr::pipelines::EigenSolveOptions eo;
     eo.surface = "sphere";

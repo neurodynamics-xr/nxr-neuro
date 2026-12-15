@@ -292,7 +292,7 @@ class Manifold : public Node, public std::enable_shared_from_this<Manifold> {
   // The count of its cells of a rank (0 vertices, 1 edges, 2 faces, 3 volumes) as stored; nothing when the store does not record it.
   std::optional<std::int64_t> cells(int rank) const;
   // THE STORED HODGE-DIRAC EIGENMODES of this surface (`hodgeDirac__<name>`, or `hodgeDirac` when solved on it): one object, read from the rows only.
-  // Error(not_found) when none is stored (they are made by `run eigenmodes`, never here).
+  // Error(not_found) when none is stored (they are made by `run eigensolve`, never here).
   std::shared_ptr<Eigenmodes> eigenmodes() const;
 
  protected:
