@@ -1,4 +1,5 @@
 #include "nxr/spectral/surface/intrinsic_forms.h"
+#include "nxr/spectral/shapes.h"
 #include "nxr/geometry/dec.h"
 #include "nxr/geometry/dirac.h"
 #include "geometrycentral/surface/intrinsic_geometry_interface.h"
@@ -332,10 +333,14 @@ MatrixXd synthesizeTwoForm(const IntrinsicComplex& c, const Modes& m, const Matr
     return m.X2 * cc;
 }
 
+double hodgePotentialGain(const Modes& m, Eigen::Index k, int kind) {
+    return shapes::kindIndicator(m.kind[static_cast<std::size_t>(k)], kind) * shapes::diracInverse(m.mu(k));
+}
+
 MatrixXd exactPotential(const Modes& m, const MatrixXd& coef) {
     if (coef.rows() != m.mu.size()) throw std::invalid_argument("exactPotential: one coefficient row a mode");
     MatrixXd ce = MatrixXd::Zero(coef.rows(), coef.cols());
-    for (Eigen::Index k = 0; k < m.mu.size(); ++k) if (m.kind[static_cast<std::size_t>(k)] == 0) ce.row(k) = coef.row(k) / m.mu(k);
+    for (Eigen::Index k = 0; k < m.mu.size(); ++k) ce.row(k) = hodgePotentialGain(m, k, 0) * coef.row(k);
     return m.P * ce;
 }
 
@@ -343,7 +348,7 @@ MatrixXd coexactStream(const IntrinsicComplex& c, const Modes& m, const MatrixXd
     checkModes(c, m);
     if (coef.rows() != m.mu.size()) throw std::invalid_argument("coexactStream: one coefficient row a mode");
     MatrixXd cs = MatrixXd::Zero(coef.rows(), coef.cols());
-    for (Eigen::Index k = 0; k < m.mu.size(); ++k) if (m.kind[static_cast<std::size_t>(k)] == 2) cs.row(k) = coef.row(k) / m.mu(k);
+    for (Eigen::Index k = 0; k < m.mu.size(); ++k) cs.row(k) = hodgePotentialGain(m, k, 2) * coef.row(k);
     return vertexDensity(c, m.X2 * cs);
 }
 

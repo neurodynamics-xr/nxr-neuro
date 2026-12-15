@@ -105,8 +105,8 @@ int main() {
     for (std::size_t b = 0; b < bands.size(); ++b)
       for (Eigen::Index i = 0; i < frequency.size(); ++i) {
         const double f = frequency(i);
-        const double wantMorlet = f > 0 ? 2.0 * ns::timefilterbank::morletBand(f, bands[b].start, bands[b].stop) : 0.0;
-        const double wantMeyer = f > 0 ? 2.0 * ns::timefilterbank::meyerBand(f, bands[b].start, bands[b].stop, 1.0 / 3.0) : 0.0;
+        const double wantMorlet = f > 0 ? 2.0 * ns::shapes::morletBand(f, bands[b].start, bands[b].stop) : 0.0;
+        const double wantMeyer = f > 0 ? 2.0 * ns::shapes::meyerBand(f, bands[b].start, bands[b].stop, 1.0 / 3.0) : 0.0;
         same = same && morlet.gains(static_cast<Eigen::Index>(b), i) == wantMorlet && meyer.gains(static_cast<Eigen::Index>(b), i) == wantMeyer;
       }
     EXPECT(same, "bank_families: morlet_band and meyer_band are the time bank's own band shapes times the gain");
@@ -114,7 +114,7 @@ int main() {
     const auto hat = ns::kernelGains(kernelSet("mexican_hat", "linear", at({0.2, 0.8}), {}), mu, zero);
     bool hatSame = true;
     for (Eigen::Index i = 0; i < mu.size(); ++i)
-      for (Eigen::Index m = 0; m < 2; ++m) hatSame = hatSame && hat.gains(m, i) == (mu(i) > 0 ? ns::graphfilterbank::mexicanHat(mu(i), m == 0 ? 0.2 : 0.8) : 0.0);
+      for (Eigen::Index m = 0; m < 2; ++m) hatSame = hatSame && hat.gains(m, i) == (mu(i) > 0 ? ns::shapes::mexicanHat(mu(i), m == 0 ? 0.2 : 0.8) : 0.0);
     EXPECT(hatSame, "bank_families: mexican_hat is the graph bank's own hat");
   }
   {  // zero_and_negative_coordinates

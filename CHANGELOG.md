@@ -1,0 +1,25 @@
+# Changelog
+
+## Unreleased (0.5.26)
+
+### Added
+- `nxr/spectral/shapes.h` (`nxr::spectral::shapes`): the gain library. Every shape a filter or bank member is made of is written once, by family:
+  diffusion (`heat`, `resolvent`), propagators (`wave`, `waveVelocity`, `dampedWave`, `kleinGordon`, `schrodinger`), Green's functions (`green`, `screened`,
+  `fractional`, `diracInverse`), derivatives (`derivative`, `integral`, `delay`, `quadrature`, `leakyIntegrator`, `dirac`), windows (`gaussian`, `box`,
+  `meyerNu`, `meyerBand`, `morletBand`, `mexicanHat`, `mexicanHatReach`, `mexhatScale`, `gspScaling`, `itersine`, `morse`, `amor`, `bump`,
+  `gaborUnitEnergy`, `raisedCosineBand`, `temporalBandpass`, `kindIndicator`) and joint shapes (`gaborPacket`, `travellingWave`, `resonator`, `matern`);
+  by name: `gain`, `gainOf`, `gainShapes`, `shape`. Python: `compute.spectral.gain`, `gainShapes`.
+- `graphfilterbank::shapeBank(shape, members)`: a graph bank of one shape at several parameter sets; one member is a filter. `Member` records its
+  `shape` and `parameters`.
+- `graphtransforms::impulses` (the analysis of impulses: an atom) and `graphtransforms::denseEigenTransform` (the one dense generalised eigensolve of a
+  small operator, the `exact` transform's).
+- `nxr::spectral::hodgePotentialGain`: the Hodge split as a gain (kind indicator times 1/mu) on the stored modes.
+- `nxr::session::filterbank_analysis`, `filterbank_synthesis` (Python `Filterbank.analysis`, `.synthesis`; the web session's the same): a manifold's
+  bank applied to spectral coefficients; the synthesis by the canonical duals.
+
+### Removed or moved
+- `timefilterbank::meyerBand`, `timefilterbank::morletBand` moved to `shapes::meyerBand`, `shapes::morletBand`.
+- `graphfilterbank::meyerNu`, `mexicanHat`, `mexicanHatReach` moved to `shapes::`.
+- `nxr/spectral/joint/kernels.h`: `enum class Variant` and the `Variant` overloads of `wave`, `dampedwave`, `kleingordon` (the Chebyshev-angle
+  convention) are removed: one convention a name, the continuum `cos(t c sqrt(lambda))`.
+- `hodgeAtoms` is the analysis of impulses times the kind indicator and the member's gains; its output is unchanged.

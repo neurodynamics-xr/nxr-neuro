@@ -12,7 +12,7 @@
 #include <string>
 #include "nxr/spectral/line/timefilterbank.h"
 using namespace nxr::spectral::graphfilterbank;
-using nxr::spectral::timefilterbank::meyerBand;
+using nxr::spectral::shapes::meyerBand;
 using namespace nxr::spectral::graphtransforms;
 using Eigen::MatrixXd;
 using Eigen::VectorXd;

@@ -6,9 +6,8 @@
 #include <stdexcept>
 #include <vector>
 
-#include "nxr/spectral/surface/graphfilterbank.h"
+#include "nxr/spectral/shapes.h"
 #include "nxr/spectral/joint/spectral_flow.h"
-#include "nxr/spectral/line/timefilterbank.h"
 
 namespace nxr::spectral {
 namespace {
@@ -104,19 +103,19 @@ KernelGains kernelGains(const nxr::selection::Selection& kernelSet, const Eigen:
       const double x = line(i);
       if (!(x > 0)) continue;   // the edge rule: a coordinate <= 0 has gain 0
       if (family == "gaussian" || family == "box") {
-        const double u = logChart ? std::log2(x) - std::log2(centre) : x - centre;
+        const double at = logChart ? std::log2(x) : x, c = logChart ? std::log2(centre) : centre;   // the chart's coordinate
         if (family == "gaussian") {
           const double sd = fwhm / (2.0 * std::sqrt(2.0 * std::log(2.0)));
-          out.gains(k, i) = gain * std::exp(-u * u / (2.0 * sd * sd));
+          out.gains(k, i) = gain * shapes::gaussian(at, c, sd);
         } else {
-          out.gains(k, i) = std::abs(u) <= fwhm / 2.0 ? gain : 0.0;
+          out.gains(k, i) = gain * shapes::box(at, c, fwhm);
         }
       } else if (family == "morlet_band") {
-        out.gains(k, i) = gain * timefilterbank::morletBand(x, lo, hi);
+        out.gains(k, i) = gain * shapes::morletBand(x, lo, hi);
       } else if (family == "meyer_band") {
-        out.gains(k, i) = gain * timefilterbank::meyerBand(x, lo, hi, halfWidth);
+        out.gains(k, i) = gain * shapes::meyerBand(x, lo, hi, halfWidth);
       } else {   // mexican_hat
-        out.gains(k, i) = gain * graphfilterbank::mexicanHat(x, centre);
+        out.gains(k, i) = gain * shapes::mexicanHat(x, centre);
       }
     }
   }

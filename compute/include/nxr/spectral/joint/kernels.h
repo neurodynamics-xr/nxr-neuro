@@ -6,7 +6,7 @@
 // timebank/fft's fftfreq. Outputs are [K × N]: modes by frequencies (or lags). Units are PHYSICAL: λ in 1/length², c in length/s, t in s, f in Hz.
 // A (λ, f) kernel multiplies a joint spectrum. A (λ, t) kernel (diffusion, wave, dampedwave, kleingordon, schrodinger) acts on a time LAG — the response to
 // an impulse as time goes by — and CANNOT multiply a joint (λ, f) spectrum; it must be transformed along time first. The joint bank refuses it
-// (jointbank::LagKernel) and says why. The propagators are the CONTINUUM forms; the Chebyshev-angle form is the named Variant::Chebyshev.
+// (jointbank::LagKernel) and says why. The propagators are the CONTINUUM forms (one convention per name). Every kernel here is a shape of the gain library (nxr/spectral/shapes.h) on a grid.
 // The ambiguities found in Rheome's definitions and how they were ruled are in docs/specs/2026-11-10-filterbanks.md (§ kernels: RESOLVED).
 #include "nxr/spectral/surface/graphfilterbank.h"
 #include "nxr/spectral/surface/graphtransforms.h"
@@ -44,22 +44,14 @@ VectorXd temporalBandpass(const VectorXd& f, double f0, double bw);
 VectorXd raisedCosineBand(const VectorXd& f, double f1, double f2, double width);
 
 // ── (λ, t): time-LAG propagators, physical units ───────────────────────────────────────────────────────────────────────────
-/** Which form of the wave family: Continuum (the definition: ω = c√λ, ω² = c²λ + m², in physical units, nothing normalised by λmax) or Chebyshev (the earlier
- *  discrete-time form: θ = acos(1 − 2λ/λmax), "frequency" c·θ bounded and relative to λmax; for Klein–Gordon the mass shifts λ inside the acos). Never the default. */
-enum class Variant { Continuum, Chebyshev };
 /** exp(−D·λ·|t|): λ in 1/length², D (diffusivity) in length²/s, t in s. Not normalised by λmax. */
 MatrixXd diffusion(const VectorXd& lambda, const VectorXd& t, double D);
 /** cos(t·c·√λ) — each mode at ω = c√λ rad/s (c in length/s). On the unit sphere of radius R: ω_l = c√(l(l+1))/R. */
 MatrixXd wave(const VectorXd& lambda, const VectorXd& t, double c);
-/** Chebyshev variant: cos(c·t·θ_k), θ_k = acos(clamp(1 − 2λ/λmax)); λmax ≤ 0 → max λ (the earlier Rheome `wave(λ, t, α, lmax)`, numbers unchanged). */
-MatrixXd wave(const VectorXd& lambda, const VectorXd& t, double c, Variant variant, double lmax);
 /** exp(−β|t|)·cos(t·c·√λ): β (1/s) is a given amplitude decay rate. */
 MatrixXd dampedwave(const VectorXd& lambda, const VectorXd& t, double c, double beta);
-MatrixXd dampedwave(const VectorXd& lambda, const VectorXd& t, double c, double beta, Variant variant, double lmax);   // exp(−β|t|)·cos(c·t·θ_k)
 /** cos(t·√(c²λ + m²)): m the rest frequency (rad/s); m enters only through ω², even the λ = 0 mode rings at m. */
 MatrixXd kleingordon(const VectorXd& lambda, const VectorXd& t, double c, double m);
-/** Chebyshev variant: cos(c·t·acos(clamp(1 − 2(λ + μ)/λmax))) with μ the mass shift in eigenvalue units (a shifted Laplacian, not a mass term). */
-MatrixXd kleingordon(const VectorXd& lambda, const VectorXd& t, double c, double mu, Variant variant, double lmax);
 /** The free propagator exp(−i λ t / ħ): unitary, |G| = 1 (complex); each mode turns at λ/ħ rad/s. Not normalised by λmax. */
 MatrixXcd schrodinger(const VectorXd& lambda, const VectorXd& t, double hbar);
 

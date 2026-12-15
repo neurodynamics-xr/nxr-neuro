@@ -8,6 +8,7 @@
 #include <complex>
 #include <functional>
 #include <memory>
+#include <vector>
 
 namespace nxr::spectral::graphtransforms {
 
@@ -29,6 +30,15 @@ Eigen::MatrixXd gft(const EigenTransform& t, const Eigen::MatrixXd& F);
 Eigen::MatrixXcd gft(const EigenTransform& t, const Eigen::MatrixXcd& F);
 Eigen::MatrixXd igft(const EigenTransform& t, const Eigen::MatrixXd& C);
 Eigen::MatrixXcd igft(const EigenTransform& t, const Eigen::MatrixXcd& C);
+
+/** THE ANALYSIS OF UNIT IMPULSES on the modes, without forming them: column j is the coefficients of the delta at `vertices[j]`, Φᵀ B δ_v = P(:, v) · m_v,
+ *  with `modeRows` = Φᵀ [K × n] (mode-major, one row a mode) and `mass` the diagonal of B [n]. An ATOM of a bank member is this, weighted by the member's gains
+ *  (the analysis of an impulse; its synthesis Φ (g ⊙ ·) is the atom on the cells). Throws std::invalid_argument on sizes that disagree or a vertex outside [0, n). */
+Eigen::MatrixXd impulses(const Eigen::MatrixXd& modeRows, const Eigen::VectorXd& mass, const std::vector<int>& vertices);
+
+/** THE COMPLETE MODES OF A SMALL OPERATOR by a dense generalized eigensolve of (L, M) (λ clamped at 0): the exact spectral form where no modes are stored and the
+ *  operator is small (a test's reference; at most `maxRows` rows, 4096 by default: refused above, naming the size). A stored package is read, never this. */
+EigenTransform denseEigenTransform(const Eigen::SparseMatrix<double>& L, const Eigen::SparseMatrix<double>& mass, Eigen::Index maxRows = 4096);
 
 /** POLYNOMIAL: g(L) as a Chebyshev series in M⁻¹L on [0, λmax] by Clenshaw recursion; no eigenvectors. Factors the mass once. */
 class ChebyshevOperator {

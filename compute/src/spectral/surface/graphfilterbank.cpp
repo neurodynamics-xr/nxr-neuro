@@ -2,6 +2,7 @@
 // Ported line for line from Rheome (@graphfilterbank/private/designbank.m, +graphtransform/{eigen,chebyshev}.m,
 // +filters/frame_{gains,bounds,analysis,synthesis}.m) and checked against nxr's filters.frames and the Studio's dyadicFrame.ts.
 #include "nxr/spectral/surface/graphfilterbank.h"
+#include "nxr/spectral/shapes.h"
 #include "nxr/spectral/line/timefilterbank.h"
 
 #include <Eigen/Cholesky>
@@ -30,9 +31,9 @@ std::vector<double> logspace(double a, double b, int n) {
 }
 
 Member plain(Role role, double t, graphtransforms::Gain g) { Member m; m.role = role; m.scale = t; m.gain = std::move(g); return m; }
-
-double itersineWindow(double u) {   // sin(π/2 cos²(πu/2)) on |u| ≤ 1
-    return std::abs(u) <= 1 ? std::sin(0.5 * kPi * std::pow(std::cos(0.5 * kPi * u), 2)) : 0.0;
+// a member that IS a library shape at its parameters: its gain evaluates the shape, and the member names it
+Member named(Role role, double t, const std::string& shape, const shapes::Parameters& parameters) {
+    Member m = plain(role, t, shapes::gainOf(shape, parameters)); m.shape = shape; m.parameters = parameters; return m;
 }
 
 }  // namespace
@@ -84,7 +85,7 @@ GraphFilterbank design(Family family, const Range& range, const DesignOptions& o
         b.kind = "itersine";
         const int Nf = o.numFilters ? o.numFilters : 8;
         const double overlap = 2, scale = lmax / (Nf - overlap + 1) * overlap;
-        auto kf = [](double x) { return (x >= -0.5 && x <= 0.5) ? std::sin(0.5 * kPi * std::pow(std::cos(kPi * x), 2)) : 0.0; };
+        auto kf = [](double x) { return shapes::itersine(2 * x); };   // the itersine window on |x| ≤ 1/2
         for (int ii = 1; ii <= Nf; ++ii)
             b.members.push_back(plain(Role::Member, kNaN, [=](double l) { return kf(l / scale - (ii - overlap / 2) / overlap) / std::sqrt(overlap) * std::sqrt(2.0); }));
         b.total = 1.0;   // exact on [0, λmax]: neighbours half a window apart, sin² + cos² = 1
@@ -95,7 +96,7 @@ GraphFilterbank design(Family family, const Range& range, const DesignOptions& o
         const double kTop = std::sqrt(lmax), kMin = std::sqrt(std::max(lminEff, kEps));
         const int J = std::max(1, static_cast<int>(std::floor(V * std::log2(kTop / kMin))));
         auto xi = [=](double l) { return V * std::log2(std::max(std::sqrt(l), std::numeric_limits<double>::min()) / kTop); };
-        auto w = [](double u) { return itersineWindow(u); };
+        auto w = [](double u) { return shapes::itersine(u); };
         b.members.resize(static_cast<std::size_t>(J) + 2);
         b.members[0] = plain(Role::Scaling, kNaN, [=](double l) { const double x = xi(l); const double ww = w(x + J);
             return x < -J ? std::sqrt(std::max(1 - ww * ww, 0.0)) : 0.0; });   // 1 at λ = 0 (ξ → −∞)
@@ -112,8 +113,8 @@ GraphFilterbank design(Family family, const Range& range, const DesignOptions& o
         const int Nf = o.numFilters ? o.numFilters : std::max(2, static_cast<int>(std::round(V * std::log2(std::sqrt(tmax / tmin)))) + 1);
         const auto tw = logspace(tmin, tmax, Nf);
         // GSPBox's scaling function: quartic roll-off at 1.2x the wavelet peak
-        b.members.push_back(plain(Role::Scaling, kNaN, [=](double l) { return (1.2 * std::exp(-1.0)) * std::exp(-std::pow(l / (0.4 * lminEff), 4)); }));
-        for (double t : tw) b.members.push_back(plain(Role::Wavelet, t, [=](double l) { const double x = l * t; return x * std::exp(-x); }));
+        b.members.push_back(named(Role::Scaling, kNaN, "gsp_scaling", {{"lmin", lminEff}}));
+        for (double t : tw) b.members.push_back(named(Role::Wavelet, t, "mexhat_scale", {{"t", t}}));
         break;
     }
     case Family::Heat: {
@@ -122,7 +123,7 @@ GraphFilterbank design(Family family, const Range& range, const DesignOptions& o
         const double tTop = 2 * tmax;
         const int n = o.numFilters ? o.numFilters : std::max(2, static_cast<int>(std::round(V * std::log2(std::sqrt(tTop / tmin)))) + 1);
         const auto tw = logspace(tTop, tmin, n);
-        for (double t : tw) b.members.push_back(plain(Role::Member, t, [=](double l) { return std::exp(-(l * t)); }));
+        for (double t : tw) b.members.push_back(named(Role::Member, t, "heat", {{"t", t}}));
         break;
     }
     }
@@ -130,26 +131,6 @@ GraphFilterbank design(Family family, const Range& range, const DesignOptions& o
 }
 
 // ── Meyer's dyadic frame (the Studio, nxr) ───────────────────────────────────────────────────────────────────────────────
-
-double meyerNu(double x) {
-    if (x <= 0) return 0;
-    if (x >= 1) return 1;
-    return std::pow(x, 4) * (35 - 84 * x + 70 * x * x - 20 * std::pow(x, 3));
-}
-
-double mexicanHat(double lambda, double centre) {
-    if (!(centre > 0)) throw std::invalid_argument("filterbank::mexicanHat: the centre is above 0");
-    const double x = lambda / centre;
-    return x <= 0 ? 0.0 : x * std::exp(1.0 - x);
-}
-
-double mexicanHatReach(double centre, double floor) {
-    if (!(centre > 0) || !(floor > 0 && floor < 1)) throw std::invalid_argument("filterbank::mexicanHatReach: a centre above 0 and a floor in (0, 1)");
-    double lo = 1.0, hi = 2.0;                                  // x e^(1-x) falls from 1 at x = 1: bracket then bisect
-    while (hi * std::exp(1.0 - hi) > floor) { lo = hi; hi *= 2; }
-    for (int i = 0; i < 100; ++i) { const double m = 0.5 * (lo + hi); (m * std::exp(1.0 - m) > floor ? lo : hi) = m; }
-    return centre * hi;
-}
 
 GraphFilterbank dyadic(const std::vector<double>& edges, double h) {
     if (!(h > 0)) throw std::invalid_argument("filterbank::dyadic: halfWidth must be positive");
@@ -172,7 +153,10 @@ GraphFilterbank dyadic(const std::vector<double>& edges, const std::vector<doubl
     auto add = [&](Role r, double lo, double hi, double rise, double fall, double level) {
         Member m; m.role = r; m.lo = lo; m.hi = hi; m.level = level;
         // a rise at lo and a fall at hi, each with its own edge's half-width (equal half-widths: meyerBand(x, lo, hi, h))
-        m.gain = [=](double x) { return timefilterbank::meyerBand(x, lo, inf, rise) * timefilterbank::meyerBand(x, 0.0, hi, fall); };
+        m.gain = [=](double x) { return shapes::meyerBand(x, lo, inf, rise) * shapes::meyerBand(x, 0.0, hi, fall); };
+        if (rise == fall || lo <= 0 || !std::isfinite(hi)) {   // one half-width where both edges are: the library's meyer_band
+            m.shape = "meyer_band"; m.parameters = {{"lo", lo}, {"hi", hi}, {"half_width", lo <= 0 ? fall : rise}};
+        }
         b.members.push_back(std::move(m));
     };
     if (edges.empty()) {   // no edge: a one-member bank, the all-pass filter [0, inf) (a filterbank with one member is a filter)
@@ -182,6 +166,16 @@ GraphFilterbank dyadic(const std::vector<double>& edges, const std::vector<doubl
     add(Role::Scaling, 0.0, edges[0], 1.0, halfWidths[0], 0);
     for (std::size_t k = 1; k < edges.size(); ++k) add(Role::Wavelet, edges[k - 1], edges[k], halfWidths[k - 1], halfWidths[k], static_cast<double>(k));
     add(Role::Top, edges.back(), inf, halfWidths.back(), 1.0, static_cast<double>(edges.size()));
+    return b;
+}
+
+GraphFilterbank shapeBank(const std::string& shape, const std::vector<shapes::Parameters>& members) {
+    if (members.empty()) throw std::invalid_argument("filterbank::shapeBank: at least one member (one member: a filter)");
+    GraphFilterbank b; b.kind = shape;
+    for (const auto& p : members) {
+        const auto t = p.find("t");
+        b.members.push_back(named(Role::Member, t == p.end() ? kNaN : t->second, shape, p));
+    }
     return b;
 }
 

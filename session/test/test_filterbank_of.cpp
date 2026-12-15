@@ -186,6 +186,17 @@ int main() {
     bool outside = false;
     try { mf::filterbank_gains(space, {lambda}, std::vector<std::int64_t>{99}); } catch (const std::invalid_argument&) { outside = true; }
     CHECK(outside);
+    // the spectral form's analysis and synthesis: a field's coefficients at the points, analysed by every filter and synthesised by the duals, come back
+    // where the bank covers (a tight Meyer frame: everywhere); the joint bank on the product's points the same; one filter wanted is the filter
+    for (const auto* b : {&space, &joint}) {
+      const std::vector<Eigen::VectorXd> at = b == &space ? std::vector<Eigen::VectorXd>{lambda} : std::vector<Eigen::VectorXd>{lambda, f};
+      const Eigen::Index points = b == &space ? lambda.size() : lambda.size() * f.size();
+      const Eigen::MatrixXcd C = Eigen::MatrixXcd::Random(points, 3);
+      const auto W = mf::filterbank_analysis(*b, at, C);
+      CHECK(static_cast<std::int64_t>(W.size()) == b->size() && (mf::filterbank_synthesis(*b, at, W) - C).cwiseAbs().maxCoeff() < 1e-12);
+      const auto one = mf::filterbank_analysis(*b, at, C, std::vector<std::int64_t>{1});
+      CHECK(one.size() == 1 && (one[0] - W[1]).cwiseAbs().maxCoeff() == 0);
+    }
   }
   return nxrtest::finish("test_filterbank_of");
 }

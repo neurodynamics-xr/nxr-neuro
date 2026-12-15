@@ -162,6 +162,30 @@ Eigen::MatrixXd filterbank_gains(const Filterbank& bank, const std::vector<Eigen
   return G;
 }
 
+std::vector<Eigen::MatrixXcd> filterbank_analysis(const Filterbank& bank, const std::vector<Eigen::VectorXd>& coordinates, const Eigen::MatrixXcd& coefficients,
+                                                  const std::optional<std::vector<std::int64_t>>& members) {
+  const Eigen::MatrixXd G = filterbank_gains(bank, coordinates, members);
+  if (coefficients.rows() != G.rows()) throw std::invalid_argument("filterbank analysis: the coefficients have " + std::to_string(coefficients.rows()) + " rows, the factors' points are " + std::to_string(G.rows()));
+  std::vector<Eigen::MatrixXcd> W;
+  for (Eigen::Index m = 0; m < G.cols(); ++m) W.emplace_back(Eigen::VectorXcd(G.col(m).cast<std::complex<double>>()).asDiagonal() * coefficients);
+  return W;
+}
+
+Eigen::MatrixXcd filterbank_synthesis(const Filterbank& bank, const std::vector<Eigen::VectorXd>& coordinates, const std::vector<Eigen::MatrixXcd>& blocks) {
+  const Eigen::MatrixXd G = filterbank_gains(bank, coordinates);
+  if (static_cast<Eigen::Index>(blocks.size()) != G.cols()) throw std::invalid_argument("filterbank synthesis: one block a filter (" + std::to_string(G.cols()) + " filters, " + std::to_string(blocks.size()) + " blocks)");
+  const Eigen::VectorXd S = G.rowwise().squaredNorm();                 // the frame operator at each point
+  const double floor = 1e-12 * (S.size() ? S.maxCoeff() : 0.0);
+  Eigen::MatrixXcd C = Eigen::MatrixXcd::Zero(G.rows(), blocks.empty() ? 0 : blocks[0].cols());
+  for (Eigen::Index m = 0; m < G.cols(); ++m) {
+    const Eigen::MatrixXcd& w = blocks[static_cast<std::size_t>(m)];
+    if (w.rows() != C.rows() || w.cols() != C.cols()) throw std::invalid_argument("filterbank synthesis: every block is [points x columns]");
+    const Eigen::VectorXd dual = (S.array() > floor).select(G.col(m).array() / S.array(), 0.0);
+    C += Eigen::VectorXcd(dual.cast<std::complex<double>>()).asDiagonal() * w;
+  }
+  return C;
+}
+
 namespace {
 FilterDomain domain_of(const Json& st, const grid::GridMode& mode) {
   FilterDomain d;

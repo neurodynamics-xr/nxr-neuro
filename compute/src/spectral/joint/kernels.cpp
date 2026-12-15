@@ -1,5 +1,6 @@
 // nxr::spectral — see include/nxr/spacetime_kernels.h. Ported from rheome/+rheome/+filters.
 #include "nxr/spectral/joint/kernels.h"
+#include "nxr/spectral/shapes.h"
 #include "nxr/spectral/surface/graphtransforms.h"
 #include <algorithm>
 #include <cmath>
@@ -21,141 +22,65 @@ VectorXd signedFrequencies(const VectorXd& w, Half half) {
     return s;
 }
 
-MatrixXd gabor(const VectorXd& lambda, const VectorXd& f, double k0, double f0, double sf) {
-    const double sk = std::max(k0 / 3, kEps);
-    MatrixXd G(lambda.size(), f.size());
-    for (Eigen::Index i = 0; i < lambda.size(); ++i) {
-        const double k = std::sqrt(std::max(lambda(i), 0.0));
-        const double sl = std::exp(-std::pow(k - k0, 2) / (2 * sk * sk));
-        for (Eigen::Index j = 0; j < f.size(); ++j)
-            G(i, j) = sl * (std::exp(-std::pow(f(j) - f0, 2) / (2 * sf * sf)) + std::exp(-std::pow(f(j) + f0, 2) / (2 * sf * sf)));
-    }
+// Every (λ, f), (λ, t) and λ kernel below is a shape of the gain library (nxr/spectral/shapes.h) evaluated on a grid: the formula is written there once.
+template <class Shape> static MatrixXd onGrid(const VectorXd& a, const VectorXd& b, Shape shape) {
+    MatrixXd G(a.size(), b.size());
+    for (Eigen::Index i = 0; i < a.size(); ++i) for (Eigen::Index j = 0; j < b.size(); ++j) G(i, j) = shape(a(i), b(j));
     return G;
+}
+
+MatrixXd gabor(const VectorXd& lambda, const VectorXd& f, double k0, double f0, double sf) {
+    return onGrid(lambda, f, [&](double l, double w) { return shapes::gaborPacket(l, w, k0, f0, sf); });
 }
 
 MatrixXd travwave(const VectorXd& lambda, const VectorXd& f, double c, double width, int sense) {
     if (sense < -1 || sense > 1) throw std::invalid_argument("travwave: sense is +1, -1 or 0");
-    const double w = std::max(width, kEps);
-    MatrixXd G(lambda.size(), f.size());
-    for (Eigen::Index i = 0; i < lambda.size(); ++i) {
-        const double fr = c * std::sqrt(std::max(lambda(i), 0.0)) / (2 * kPi);
-        for (Eigen::Index j = 0; j < f.size(); ++j) G(i, j) = std::exp(-std::pow((sense == 0 ? std::abs(f(j)) : f(j)) - (sense == 0 ? fr : sense * fr), 2) / (2 * w * w));
-    }
-    return G;
+    return onGrid(lambda, f, [&](double l, double w) { return shapes::travellingWave(l, w, c, width, sense); });
 }
 
 MatrixXcd resonator(const VectorXd& lambda, const VectorXd& f, double f0, double Q) {
-    f0 = std::max(f0, kEps); Q = std::max(Q, kEps);
     MatrixXcd G(lambda.size(), f.size());
-    for (Eigen::Index j = 0; j < f.size(); ++j) {
-        const cd H = (f0 * f0) / (cd(f0 * f0 - f(j) * f(j), f(j) * (f0 / Q)));
-        for (Eigen::Index i = 0; i < lambda.size(); ++i) G(i, j) = H;
-    }
+    for (Eigen::Index j = 0; j < f.size(); ++j) { const cd H = shapes::resonator(f(j), f0, Q); for (Eigen::Index i = 0; i < lambda.size(); ++i) G(i, j) = H; }
     return G;
 }
 
 MatrixXd stmatern(const VectorXd& lambda, const VectorXd& f, double kappa, double nu, double v) {
-    MatrixXd G(lambda.size(), f.size());
-    for (Eigen::Index i = 0; i < lambda.size(); ++i)
-        for (Eigen::Index j = 0; j < f.size(); ++j) G(i, j) = std::pow(kappa * kappa + lambda(i) + std::pow(f(j) / v, 2), -nu);
-    return G;
+    return onGrid(lambda, f, [&](double l, double w) { return shapes::matern(l, w, kappa, nu, v); });
 }
 
-VectorXd temporalBandpass(const VectorXd& f, double f0, double bw) {
-    const double b = std::max(bw, kEps);
-    VectorXd g(f.size());
-    for (Eigen::Index j = 0; j < f.size(); ++j) g(j) = std::exp(-std::pow(std::abs(f(j)) - f0, 2) / (2 * b * b));
-    return g;
-}
+VectorXd temporalBandpass(const VectorXd& f, double f0, double bw) { return f.unaryExpr([&](double w) { return shapes::temporalBandpass(w, f0, bw); }); }
 
 VectorXd raisedCosineBand(const VectorXd& f, double f1, double f2, double width) {
-    const double bw = f2 - f1;
-    if (!(bw > 0)) throw std::invalid_argument("raisedCosineBand: the band must increase");
-    width = std::max(0.0, std::min(width, bw / 2));
-    VectorXd g(f.size());
-    for (Eigen::Index j = 0; j < f.size(); ++j) {
-        const double x = f(j);
-        double v = (x > f1 && x < f2) ? 1.0 : 0.0;
-        if (width > 0) {
-            if (x > f1 && x < f1 + width) v = 0.5 * (1 - std::cos(kPi * (x - f1) / width));
-            if (x > f2 - width && x < f2) v = 0.5 * (1 + std::cos(kPi * (x - (f2 - width)) / width));
-        }
-        if (x == f1 || x == f2) v = 0.0;
-        g(j) = std::max(v, 0.0);
-    }
-    return g;
+    if (!(f2 - f1 > 0)) throw std::invalid_argument("raisedCosineBand: the band must increase");
+    return f.unaryExpr([&](double w) { return shapes::raisedCosineBand(w, f1, f2, width); });
 }
-
-static double lmaxOf(const VectorXd& lambda, double lmax) { return lmax > 0 ? lmax : lambda.maxCoeff(); }
 
 MatrixXd diffusion(const VectorXd& lambda, const VectorXd& t, double D) {
-    MatrixXd G(lambda.size(), t.size());
-    for (Eigen::Index i = 0; i < lambda.size(); ++i) for (Eigen::Index j = 0; j < t.size(); ++j) G(i, j) = std::exp(-D * lambda(i) * std::abs(t(j)));
-    return G;
+    return onGrid(lambda, t, [&](double l, double s) { return shapes::heat(D * l, std::abs(s)); });
 }
-
-// θ_k = acos(clamp(1 − 2(λ + shift)/λmax)): the Chebyshev change of variable
-static VectorXd theta(const VectorXd& lambda, double lmax, double shift) {
-    const double sc = 2 / std::max(lmax, kEps);
-    VectorXd th(lambda.size());
-    for (Eigen::Index i = 0; i < lambda.size(); ++i) th(i) = std::acos(std::max(std::min(1 - sc * (lambda(i) + shift), 1.0), -1.0));
-    return th;
+MatrixXd wave(const VectorXd& lambda, const VectorXd& t, double c) { return onGrid(lambda, t, [&](double l, double s) { return shapes::wave(l, s, c); }); }
+MatrixXd dampedwave(const VectorXd& lambda, const VectorXd& t, double c, double beta) {
+    return onGrid(lambda, t, [&](double l, double s) { return shapes::dampedWave(l, s, c, beta); });
 }
-
-MatrixXd wave(const VectorXd& lambda, const VectorXd& t, double c) {
-    MatrixXd G(lambda.size(), t.size());
-    for (Eigen::Index i = 0; i < lambda.size(); ++i) { const double om = c * std::sqrt(std::max(lambda(i), 0.0)); for (Eigen::Index j = 0; j < t.size(); ++j) G(i, j) = std::cos(om * t(j)); }
-    return G;
-}
-
-MatrixXd wave(const VectorXd& lambda, const VectorXd& t, double c, Variant variant, double lmax) {
-    if (variant == Variant::Continuum) return wave(lambda, t, c);
-    const VectorXd th = theta(lambda, lmaxOf(lambda, lmax), 0.0);
-    MatrixXd G(lambda.size(), t.size());
-    for (Eigen::Index i = 0; i < lambda.size(); ++i) for (Eigen::Index j = 0; j < t.size(); ++j) G(i, j) = std::cos(c * (th(i) * t(j)));
-    return G;
-}
-
-MatrixXd dampedwave(const VectorXd& lambda, const VectorXd& t, double c, double beta, Variant variant, double lmax) {
-    MatrixXd G = wave(lambda, t, c, variant, lmax);
-    for (Eigen::Index j = 0; j < t.size(); ++j) G.col(j) *= std::exp(-beta * std::abs(t(j)));
-    return G;
-}
-MatrixXd dampedwave(const VectorXd& lambda, const VectorXd& t, double c, double beta) { return dampedwave(lambda, t, c, beta, Variant::Continuum, 0.0); }
-
 MatrixXd kleingordon(const VectorXd& lambda, const VectorXd& t, double c, double m) {
-    MatrixXd G(lambda.size(), t.size());
-    for (Eigen::Index i = 0; i < lambda.size(); ++i) { const double om = std::sqrt(c * c * std::max(lambda(i), 0.0) + m * m); for (Eigen::Index j = 0; j < t.size(); ++j) G(i, j) = std::cos(om * t(j)); }
-    return G;
-}
-
-MatrixXd kleingordon(const VectorXd& lambda, const VectorXd& t, double c, double mu, Variant variant, double lmax) {
-    if (variant == Variant::Continuum) return kleingordon(lambda, t, c, mu);
-    const VectorXd th = theta(lambda, lmaxOf(lambda, lmax), mu);
-    MatrixXd G(lambda.size(), t.size());
-    for (Eigen::Index i = 0; i < lambda.size(); ++i) for (Eigen::Index j = 0; j < t.size(); ++j) G(i, j) = std::cos(c * (th(i) * t(j)));
-    return G;
+    return onGrid(lambda, t, [&](double l, double s) { return shapes::kleinGordon(l, s, c, m); });
 }
 
 MatrixXcd schrodinger(const VectorXd& lambda, const VectorXd& t, double hbar) {
     if (hbar == 0) throw std::invalid_argument("schrodinger: hbar must be nonzero");
     MatrixXcd G(lambda.size(), t.size());
-    for (Eigen::Index i = 0; i < lambda.size(); ++i) for (Eigen::Index j = 0; j < t.size(); ++j) G(i, j) = std::exp(cd(0, -lambda(i) * t(j) / hbar));
+    for (Eigen::Index i = 0; i < lambda.size(); ++i) for (Eigen::Index j = 0; j < t.size(); ++j) G(i, j) = shapes::schrodinger(lambda(i), t(j), hbar);
     return G;
 }
 
 MatrixXd heat(const VectorXd& lambda, const VectorXd& t, double lmax) {
     if ((t.array() < 0).any()) throw std::invalid_argument("heat: t >= 0");
-    MatrixXd G(lambda.size(), t.size());
-    for (Eigen::Index i = 0; i < lambda.size(); ++i) for (Eigen::Index j = 0; j < t.size(); ++j) G(i, j) = std::exp(-(lmax > 0 ? lambda(i) / lmax : lambda(i)) * t(j));
-    return G;
+    return onGrid(lambda, t, [&](double l, double s) { return shapes::heat(lmax > 0 ? l / lmax : l, s); });
 }
 
 MatrixXd mexhat(const VectorXd& lambda, const VectorXd& t) {
     if ((t.array() < 0).any()) throw std::invalid_argument("mexhat: t >= 0");
-    MatrixXd G(lambda.size(), t.size());
-    for (Eigen::Index i = 0; i < lambda.size(); ++i) for (Eigen::Index j = 0; j < t.size(); ++j) { const double tl = lambda(i) * t(j); G(i, j) = tl * std::exp(-tl); }
-    return G;
+    return onGrid(lambda, t, [](double l, double s) { return shapes::mexhatScale(l, s); });
 }
 
 MatrixXd diffgauss(const VectorXd& lambda, const VectorXd& t1, const VectorXd& t2) {
@@ -163,7 +88,7 @@ MatrixXd diffgauss(const VectorXd& lambda, const VectorXd& t1, const VectorXd& t
     if ((t1.array() < 0).any()) throw std::invalid_argument("diffgauss: t1 >= 0");
     if ((t1.array() >= t2.array()).any()) throw std::invalid_argument("diffgauss: t1 < t2 (a band-pass with non-negative gain)");
     MatrixXd G(lambda.size(), t1.size());
-    for (Eigen::Index i = 0; i < lambda.size(); ++i) for (Eigen::Index j = 0; j < t1.size(); ++j) G(i, j) = std::exp(-lambda(i) * t1(j)) - std::exp(-lambda(i) * t2(j));
+    for (Eigen::Index i = 0; i < lambda.size(); ++i) for (Eigen::Index j = 0; j < t1.size(); ++j) G(i, j) = shapes::heat(lambda(i), t1(j)) - shapes::heat(lambda(i), t2(j));
     return G;
 }
 
