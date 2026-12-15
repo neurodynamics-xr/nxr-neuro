@@ -56,7 +56,7 @@ std::string coordinate_unit_of(nxr::io::SubjectWriter& sub, const std::string& m
 struct HodgePackageData {
   nxr::spectral::Basis basis;
   std::vector<double> input_positions;    // [V_in x 3] the kernel's sources
-  std::string input_surface_id, stem, axis_id, id;
+  std::string input_surface_id, surface_id, stem, axis_id, id;   // surface_id: the surface the solve is on (the glued surface, or the input itself)
 };
 HodgePackageData hodge_package_data(nxr::io::SubjectWriter& sub, const std::string& eigenvectors_name, const std::optional<std::int64_t>& modes);
 /** the package's FULL forms beyond its eigenvectors: the 2-form parts χ/√2 of its first `K` modes on the intrinsic faces (`<stem>_forms2`, [nF x K], float32 as stored, row-major) and the

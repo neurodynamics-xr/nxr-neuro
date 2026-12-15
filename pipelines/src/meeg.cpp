@@ -946,6 +946,7 @@ HodgePackageData hodge_package_data(SubjectWriter& sub, const std::string& eigen
   d.basis = load_hodge_basis(sub, pk);
   d.input_positions = pk.in.vertices;
   d.input_surface_id = pk.in.id;
+  d.surface_id = text(e.surface, "id");
   d.stem = stem;
   d.axis_id = pk.axis_id;
   d.id = text(pk.opr, "id");

@@ -161,6 +161,16 @@ int main() {
     for (std::size_t i = static_cast<std::size_t>(3 * (nV - 5) * channels); i < loud.data.size(); ++i) loud.data[i] = 1e6;
     const ng::Array g2 = run_array("spectral.mode_analysis", ng::Arrays{{"package", glued}, {"kernel", loud}}, modeChoice).at("operator");
     CHECK((matrix_of(g) - matrix_of(g2)).cwiseAbs().maxCoeff() == 0);
+    // a kernel on the glued package's OWN surface (bridge rows included, as stored): taken as it is, row v for vertex v
+    {
+      ng::Array own = left.package; own.meta["surface_id"] = "glued"; own.meta.erase("input_from_index"); own.meta.erase("input_component_of");
+      ng::Array onGlued = kernel; onGlued.rows = 3 * nV; onGlued.data.assign(kernel.data.begin(), kernel.data.begin() + 3 * nV * channels); onGlued.meta["to_manifold_id"] = "glued";
+      const ng::Array direct = run_array("spectral.mode_analysis", ng::Arrays{{"package", own}, {"kernel", onGlued}}, modeChoice).at("operator");
+      CHECK((matrix_of(direct) - matrix_of(cortexLeft)).cwiseAbs().maxCoeff() == 0);
+      onGlued.meta["to_manifold_id"] = "elsewhere";
+      own.meta["input_positions"] = std::vector<double>(left.positions.begin(), left.positions.begin() + 3 * (nV - 2));
+      CHECK(refused([&] { run_array("spectral.mode_analysis", ng::Arrays{{"package", own}, {"kernel", onGlued}}, modeChoice); }));
+    }
     std::printf("  hemispheres selected by vertex range; a glued package's bridge rows zero (a wall at 1e6 changes nothing)\n");
     CHECK(refused([&] { ng::Array bad = right.package; bad.meta["input_component_of"] = "other"; run_array("spectral.mode_analysis", ng::Arrays{{"package", bad}, {"kernel", kernel}}, modeChoice); }));
   }

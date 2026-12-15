@@ -54,6 +54,11 @@ KernelSelection kernel_rows_for_package(const ng::Array& kernel, const ng::Array
   KernelSelection s;
   std::int64_t first = 0;
   if (kernelVertices == inputVertices) s.description = "the package's input surface";
+  else if (kernel.meta.contains("to_manifold_id") && kernel.meta["to_manifold_id"] == package.meta.value("surface_id", std::string("\x01")) && kernelVertices == static_cast<std::int64_t>(keep.size())) {
+    for (std::int64_t v = 0; v < kernelVertices; ++v) s.source_vertex.push_back(v);   // the kernel is on the package's own (glued) surface: row v is vertex v, bridge rows included
+    s.description = "the package's own glued surface: its rows as they are (the bridge vertices' rows are the kernel's own)";
+    return s;
+  }
   else if (package.meta.contains("input_from_index") && kernel.meta.value("to_manifold_id", std::string()) == package.meta.value("input_component_of", std::string()) &&
            package.meta["input_from_index"].get<std::int64_t>() + inputVertices <= kernelVertices) {
     first = package.meta["input_from_index"].get<std::int64_t>();
