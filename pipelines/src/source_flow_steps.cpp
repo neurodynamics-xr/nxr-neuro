@@ -51,21 +51,33 @@ KernelSelection kernel_rows_for_package(const ng::Array& kernel, const ng::Array
   const std::int64_t kernelVertices = kernel.rows / 3;
   const std::int64_t inputVertices = static_cast<std::int64_t>(package.meta.at("input_positions").size() / 3);
   const std::vector<std::int64_t> keep = package.meta.at("keep").get<std::vector<std::int64_t>>();
+  // surfaces are related by ids only, never by vertex counts (2026-12-15): the kernel's to_manifold_id names its surface; after an id match the counts are
+  // assertions (a mismatch is a corrupt store, refused as such)
+  const std::string on = kernel.meta.value("to_manifold_id", std::string());
+  const std::string inputId = package.meta.value("input_surface_id", std::string()), ownId = package.meta.value("surface_id", std::string()),
+                    componentOf = package.meta.value("input_component_of", std::string());
+  if (on.empty()) ng::refuse(std::string(who) + ": " + name + " records no surface (its to_manifold_id is empty): a kernel is related to a package by ids only");
+  const auto corrupt = [&](const std::string& what, std::int64_t expected) {
+    ng::refuse(std::string(who) + ": " + name + " is on " + what + " (" + on + ") by id but has " + std::to_string(kernelVertices) + " vertices, not " +
+               std::to_string(expected) + ": a corrupt store");
+  };
   KernelSelection s;
   std::int64_t first = 0;
-  if (kernelVertices == inputVertices) s.description = "the package's input surface";
-  else if (kernel.meta.contains("to_manifold_id") && kernel.meta["to_manifold_id"] == package.meta.value("surface_id", std::string("\x01")) && kernelVertices == static_cast<std::int64_t>(keep.size())) {
+  if (!inputId.empty() && on == inputId) {
+    if (kernelVertices != inputVertices) corrupt("the package's input surface", inputVertices);
+    s.description = "the package's input surface";
+  } else if (!ownId.empty() && on == ownId) {
+    if (kernelVertices != static_cast<std::int64_t>(keep.size())) corrupt("the package's own (glued) surface", static_cast<std::int64_t>(keep.size()));
     for (std::int64_t v = 0; v < kernelVertices; ++v) s.source_vertex.push_back(v);   // the kernel is on the package's own (glued) surface: row v is vertex v, bridge rows included
     s.description = "the package's own glued surface: its rows as they are (the bridge vertices' rows are the kernel's own)";
     return s;
-  }
-  else if (package.meta.contains("input_from_index") && kernel.meta.value("to_manifold_id", std::string()) == package.meta.value("input_component_of", std::string()) &&
-           package.meta["input_from_index"].get<std::int64_t>() + inputVertices <= kernelVertices) {
+  } else if (!componentOf.empty() && on == componentOf && package.meta.contains("input_from_index")) {
     first = package.meta["input_from_index"].get<std::int64_t>();
+    if (first + inputVertices > kernelVertices) corrupt("the surface the package's input is a component of", first + inputVertices);
     s.description = "a component of the kernel's surface (a hemisphere): its vertices [" + std::to_string(first) + ", " + std::to_string(first + inputVertices) + ")";
   } else
-    ng::refuse(std::string(who) + ": " + name + " (" + std::to_string(kernelVertices) + " vertices) is on neither the package's input surface (" + std::to_string(inputVertices) +
-               " vertices) nor the surface that surface is a component of");
+    ng::refuse(std::string(who) + ": " + name + " is on surface " + on + ", which is neither the package's input surface (" + inputId + "), its own surface (" + ownId +
+               ") nor the surface its input is a component of (" + componentOf + ")");
   for (const std::int64_t v : keep) {
     if (v >= inputVertices) ng::refuse(std::string(who) + ": the package keeps a vertex outside its input surface");
     s.source_vertex.push_back(v < 0 ? -1 : first + v);

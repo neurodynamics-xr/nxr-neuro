@@ -161,6 +161,12 @@ int main() {
       SurfaceOut broken = so;
       broken.name = "broken"; broken.faces = {0, 1, 9};
       CHECK_EQ(code_of([&] { u.surface(broken); }), std::string(code::invalid_argument));
+      SurfaceOut sourceless = so;                                        // a made surface records the manifold it is made from, by id
+      sourceless.name = "sourceless"; sourceless.derived_from_id.reset();
+      CHECK_EQ(code_of([&] { u.surface(sourceless); }), std::string(code::invalid_argument));
+      OperatorOut aimless = op;                                          // an operator records the manifolds it maps between (only a transition may lack a target)
+      aimless.name = "aimless"; aimless.to_manifold_id.clear();
+      CHECK_EQ(code_of([&] { u.operator_(aimless); }), std::string(code::invalid_argument));
       CHECK_EQ(code_of([&] { u.product(ProductOut{{mesh_id}, std::nullopt}); }), std::string(code::invalid_argument));
       const std::string prod_id = u.product(ProductOut{{mesh_id, line_id}, std::nullopt});   // a factor made in this unit
       CHECK(!prod_id.empty());

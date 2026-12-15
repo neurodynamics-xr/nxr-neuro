@@ -729,6 +729,12 @@ std::string SubjectWriter::statistic(StatisticSpec spec) {
 std::string SubjectWriter::operator_(OperatorSpec spec) {
   const std::string oid = id_or_new(spec.id);
   Cols cols = acquired(spec.cols, spec.acquisition);
+  // an inverse kernel records the surface its rows lie on: readers relate it to a solve by that id, never by its vertex count
+  if (spec.kind == "inverse kernel" || cols.count("inverts_id")) {
+    const auto to = cols.find("to_manifold_id");
+    if (to == cols.end() || !std::holds_alternative<std::string>(to->second) || std::get<std::string>(to->second).empty())
+      throw Error(code::invalid_argument, "operator " + spec.name + ": an inverse kernel records the surface it lies on (to_manifold_id)");
+  }
   std::optional<ArrayMeta> meta = spec.meta;
   if (spec.data && !meta) meta = array_meta(spec.data->dtype, spec.data->shape, spec.array);
   for (const char* end : {"from_value_type", "to_value_type"})

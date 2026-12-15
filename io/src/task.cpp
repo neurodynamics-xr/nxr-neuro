@@ -845,6 +845,9 @@ std::string Unit::statistic(const StatisticOut& s) {
 
 std::string Unit::operator_(const OperatorOut& o) {
   need_open(open_);
+  // an operator names the manifolds it maps between, by id; only a transition between coordinate systems may have no target manifold
+  if (o.from_manifold_id.empty()) throw Error(code::invalid_argument, "operator " + o.name + ": records no source manifold (from_manifold_id)");
+  if (o.to_manifold_id.empty() && !o.to_coordinate_system_id) throw Error(code::invalid_argument, "operator " + o.name + ": records no target manifold (to_manifold_id) and is no transition");
   OperatorSpec op;
   op.name = o.name; op.path = path_of(o); op.kind = o.kind; op.from_manifold_id = o.from_manifold_id;
   op.id = o.id;
@@ -1306,6 +1309,8 @@ std::string Unit::frequency_line(const std::string& time_line_id, std::int64_t n
 
 std::string Unit::surface(const SurfaceOut& o) {
   need_open(open_);
+  // a surface a pipeline makes is made FROM another manifold (glue, sensor meshes, transitions): it records which, by id, so readers relate surfaces by ids, never by vertex counts
+  if (!o.derived_from_id || o.derived_from_id->empty()) throw Error(code::invalid_argument, "surface " + o.name + ": records no manifold it is made from (derived_from_id)");
   SubjectWriter& sub = *impl_->writer;
   if (o.vertices.shape.size() != 2 || o.vertices.shape[1] != 3 || o.vertices.f64.empty()) throw Error(code::invalid_argument, "surface " + o.name + ": vertices [n x 3] in float64");
   if (o.vertices.size() != o.vertices.shape[0] * 3) throw Error(code::invalid_argument, "surface " + o.name + ": vertices hold " + std::to_string(o.vertices.size()) + " values, not n x 3");
@@ -1387,6 +1392,7 @@ std::string Unit::points(const PointsOut& p) {
 
 std::string Unit::cell_complex(const ComplexOut& o) {
   need_open(open_);
+  if (!o.derived_from_id || o.derived_from_id->empty()) throw Error(code::invalid_argument, "complex " + o.name + ": records no manifold it is made from (derived_from_id)");
   SubjectWriter& sub = *impl_->writer;
   // `geometry_of`: the positions of another manifold (an intrinsic triangulation is its surface's geometry with its own topology). A geometry constructs ONE manifold (UNIQUE geometry_id),
   // so it gets its own geometry row reading the SAME positions array (no copy)
