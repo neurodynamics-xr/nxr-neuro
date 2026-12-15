@@ -18,6 +18,7 @@
 #pragma once
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -77,7 +78,22 @@ struct ReleaseReport {
   std::string content_hash;
   Json left_out = Json::array();                      // the redistributable edition: what it does not keep, "<table> <path>"
 };
-// Release a template (or a registration) package: a frozen copy in `into`. The working package is not changed.
+// THE MANIFEST of a template: every form it holds (its subject's complete nodes), each with what it derives from, by NAME (a manifold's `derived_from` and
+// `component_of`, a field's or selection's `on`, an operator's `from` and `to`, a field's or operator's `derived_from`) and a digest of its bytes (the SHA-256 of
+// its keys' stored digests: rows only, no array is read). Written into the release (`release.manifest`) and beside the released package
+// (`<name>@<version>.manifest.json`), so a dataset that holds a copy can be compared with the standard by reading rows.
+Json template_manifest(const std::filesystem::path& package);
+// COMPLETE A TEMPLATE'S ORIGIN RECORDS before its release: every item without one takes the origin `roots` states for it (by the item's name), else inherits
+// its sources' terms (the schema's source columns, as `template_manifest` reads them: licences and attributions joined, redistributable only when every source
+// is), repeated until nothing more is settled. An item with no source that has an origin is `unresolved`: then nothing is written (refused, naming them),
+// unless `dry_run`, which only reports. A stated origin that names no item without one is refused.
+struct OriginCompletion {
+  Json set = Json::array();          // [{item, from}]: "stated", or the items it inherited from
+  Json unresolved = Json::array();   // [{item, sources_without_origin}]
+  bool written = false;
+};
+OriginCompletion complete_origins(const std::filesystem::path& package, const std::map<std::string, OriginRecord>& roots, bool dry_run);
+// Release a template (or a registration) package: a frozen copy in `into`, with its manifest. The working package is not changed.
 ReleaseReport release_package(const std::filesystem::path& package, const ReleaseOptions& opt);
 // The redistributable edition of a released full edition, in `into` (the same name and version).
 ReleaseReport release_redistributable(const std::filesystem::path& full_edition, const std::filesystem::path& into, const std::string& released_by);

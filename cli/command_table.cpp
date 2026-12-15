@@ -32,6 +32,7 @@ verb add	Add to a subject what was computed elsewhere: a surface, a field, a sel
 verb register	Register subject packages in a dataset's catalogue
 verb split	Split a one-database dataset into subject packages with a catalogue
 verb join	Join subject packages back into a one-database dataset
+verb complete	Complete what a template must record before its release: the origin of every item
 verb release	Release a template or registration as a frozen, versioned package
 verb verify	Verify a subject package against the hashes it records
 verb migrate	Migrate a dataset's stored layout in place
@@ -489,6 +490,9 @@ R"TBL(--transform	auto|eigen|chebyshev|exact	How the spatial band is applied: au
 --package@verify package	PATH	The folder of the subject package to verify.	required	-
 --rehash@verify package		Also write the package's record anew from its rows and digests (after a change made outside a writer).	off	-
 --package@show package	PATH	The folder of the subject package to show.	required	-
+--package@complete origins	PATH	The folder of the template package whose items without an origin record are completed.	required	-
+--roots@complete origins	FILE	A JSON object {item name: {source, licence, attribution, redistributable}}: the stated origin of each item that has no source with one.	none (only inheritance)	-
+--dry-run@complete origins		Report what would be set and what is unresolved, without writing anything.	off	-
 --package@release template	PATH	The folder of the template or registration package to release; it is left as it was.	required	-
 --name@release template	NAME	Name the template is released under.	required	-
 --template-version@release template	VERSION	Version string of the release (e.g. 1.0); name@version must be new, a released version is frozen.	required	-
@@ -927,6 +931,12 @@ old: package release
 alias: no
 summary: Release a template (or registration) package as a frozen, versioned copy; refuses an item with no origin record.
 opts: --into* --name* --package* --released-by* --template-version*
+)TBL",
+R"TBL(@ complete origins
+old: package origins
+alias: no
+summary: Complete a template's origin records before its release: stated ones for its roots, the others inherited from their sources; dry run reports only.
+opts: --dry-run --package* --roots
 )TBL",
 R"TBL(@ release redistributable
 old: package release-redistributable
