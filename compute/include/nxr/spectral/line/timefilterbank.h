@@ -35,6 +35,7 @@
 //   interior gain / √2, i.e. S = G/2 there — a bin that stands for itself, not for itself and a mirror — so the bank is exactly invertible and Parseval
 //   holds for the whole record; Drop gives them gain 0 (Rheome's timefilterbank: the bank excludes them, Σ‖w‖² = Σx² "up to the DC and Nyquist bins").
 //   Nothing is ever doubled.
+#include "nxr/spectral/shapes.h"
 #include "nxr/spectral/line/fourier.h"
 #include "nxr/spectral/surface/graphfilterbank.h"
 #include <complex>
@@ -102,12 +103,7 @@ struct TimeFilterbank {
 };
 
 // ── THE BAND SHAPES (one band [lo, hi], a gain of the coordinate x: Hz on the time line; the graph bank's Meyer frame uses meyerBand on λ too) ──
-/** A band with Meyer edges: sin of the rise at `lo`, cos of the fall at `hi`, each over ±halfWidth octaves. lo ≤ 0: no rise; hi = ∞: no fall. */
-double meyerBand(double x, double lo, double hi, double halfWidth);   // the half-width is always stated
-/** A band's MORLET gain: a Gaussian in frequency, UNIT peak, centred on the
- *  band's ARITHMETIC centre (lo + hi)/2, the band's width hi − lo its FULL WIDTH AT HALF MAXIMUM, so σ = (hi − lo)/(2√(2 ln 2)). Even in x (the real band; the analytic signal's
- *  one-sided gain is twice it, as the taps route's odd taps give). Not a tight frame: neighbouring bands overlap and do not add up (Meyer's do). lo < hi required. */
-double morletBand(double x, double lo, double hi);
+// The band shapes meyerBand and morletBand are the gain library's (nxr/spectral/shapes.h).
 
 /** The family named "morlet" | "power_partition" (the node parameter `shape`); throws std::invalid_argument naming both. */
 Family bandFamilyOf(const std::string& name);

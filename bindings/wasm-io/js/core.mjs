@@ -409,6 +409,12 @@ export function coreApi(M, NxrError) {
     gains(coordinates, members = null) {
       return call(() => { const g = this._h.gains(coordinates, members === null ? null : Array.from(members.indices ?? members, Number)); return Object.defineProperties(g.data, { shape: { value: g.shape }, dtype: { value: 'float64' } }); });
     }
+    /** the analysis in the spectral form: coefficients {re, im?, shape: [points, columns]} at the factors' points times each filter's gains; one block a filter wanted */
+    analysis(coordinates, coefficients, members = null) {
+      return call(() => this._h.analysis(coordinates, coefficients, members === null ? null : Array.from(members.indices ?? members, Number)));
+    }
+    /** the synthesis in the spectral form: the sum of every filter's block times its canonical dual g / sum g^2 */
+    synthesis(coordinates, blocks) { return call(() => this._h.synthesis(coordinates, blocks)); }
     coverage(solved_top) { return call(() => this._h.coverage(solved_top)); }
     filters_of(atom) { return call(() => this._h.filters_of(atom)); }
     levels_of(atom) { return call(() => this._h.levels_of(atom)); }

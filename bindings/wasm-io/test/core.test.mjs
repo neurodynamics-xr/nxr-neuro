@@ -59,6 +59,13 @@ test('a made surface: its grid and filterbank are the native ones', { skip }, as
   assert.deepEqual(gains.shape, [GOLDEN.filterbank.at.length, b.size]);
   close(Array.from(gains), GOLDEN.filterbank.gains.flat(), 'gains');
   close(Array.from(b.gains([GOLDEN.filterbank.at], [2, 0])), GOLDEN.filterbank.gains.flatMap((row) => [row[2], row[0]]), 'gains of two filters');
+  {   // the spectral form: analysis by every filter, synthesis by the duals, back where the bank covers
+    const at = GOLDEN.filterbank.at, n = at.length, re = Float64Array.from({ length: n }, (_, k) => Math.cos(k)), im = Float64Array.from({ length: n }, (_, k) => Math.sin(2 * k));
+    const blocks = b.analysis([at], { re, im, shape: [n, 1] }), back = b.synthesis([at], blocks), cover = b.gains([at]);
+    const covered = (k) => { let s = 0; for (let m = 0; m < b.size; ++m) s += cover[k * b.size + m] ** 2; return s > 1e-12; };
+    assert.equal(blocks.length, b.size);
+    for (let k = 0; k < n; ++k) if (covered(k)) { assert.ok(Math.abs(back.re[k] - re[k]) < 1e-12 && Math.abs(back.im[k] - im[k]) < 1e-12, 'analysis then synthesis is the identity where the bank covers'); }
+  }
 });
 
 test("a made surface given its grid tree (made elsewhere, e.g. a worker's copy of the module): its grid is read from it, the same cells", { skip }, async () => {

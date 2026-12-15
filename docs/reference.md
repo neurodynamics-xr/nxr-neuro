@@ -346,6 +346,8 @@ the GIL while it runs. Errors are `nxr_neuro.Error` (with `.code`) and its subcl
 | `compute.selection.crossings(x, entry, exit)`, `mergeSpans(spans, gap)`, `keepSpans(spans, min_length, max_length)` | `nxr::selection::crossings`, `mergeSpans`, `keepSpans` | spans where a series is above a hysteresis threshold, joined across short gaps, kept by length (samples); a span is `start, stop, peak, value` arrays (0-based, stop exclusive) |
 | `compute.selection.detectBursts(amplitude, step, enter_sd=1.5, exit_sd=1.0, merge_s=0.1, min_s=0.4, max_s=inf, baseline=None)` | `nxr::selection::detectBursts` | the bursts of an amplitude series: robust baseline, hysteresis, merge, length; the spans with the baseline, levels and durations used |
 | `compute.selection.risefall(amplitude, sfreq, t0, t1, model="linear", margin=1.0, smooth=0.1, tau_max=1.0, min_r2=None)`, `stagesOf(t_on, t_off, tau_rise, tau_fall)` | `nxr::selection::risefall`, `stagesOf` | the double-sigmoid fit of an episode's switch-on and switch-off (`kept` is the fit gate when `min_r2` is given), and its onset, plateau and offset stages |
+| `compute.spectral.gain(name, x, y=None, **parameters)`, `gainShapes()` | `nxr::spectral::shapes::gain`, `gainShapes` | THE GAIN LIBRARY: one shape by name at points (every parameter named; `y` the frequency of a joint shape), complex for the complex shapes; the catalogue of every shape with its family (diffusion, propagators, green, derivatives, windows, joint), coordinate, parameters and formula. Every bank member, kernel-set profile and spectral filter evaluates its gain here |
+| `Manifold.filterbank(...).analysis(coordinates, coefficients, members=None)`, `.synthesis(coordinates, blocks)` | `nxr::session::filterbank_analysis`, `filterbank_synthesis` | a manifold's bank applied in the spectral form: the field's coefficients at the factors' spectral points times each filter's gains (one filter wanted: the filter); the synthesis by the canonical duals g / sum g^2, exact where the bank covers. The cell forms are the banks' own transforms (`gwt` with a Chebyshev operator, `wt` with taps) |
 | `compute.spectral.timeBank(sfreq, n, family, sides, gain, ...)` | `nxr::spectral::timefilterbank::timeBank` | a time filterbank for inspection (family, sides and gain are required, no default): bins, gains `[members, bins]`, centre frequencies, frame bounds |
 | `compute.spectral.wt(x, sfreq, bank)`, `iwt(W, sfreq, n, bank, synthesis="dual")` | `nxr::spectral::wt`, `iwt` | the wavelet transform of a signal by a time bank (a dict of the design fields, designed on x's own n samples) and its inverse; complex `[members, channels, samples]` |
 | `compute.spectral.graphBank(family, eigenvalues=None, lmax=None, ...)` | `nxr::spectral::graphfilterbank::graphBank` | a graph filterbank (mexhat, heat, itersine, logitersine, meyer, weyl, rank) for inspection: gains at the eigenvalues, roles, scales, centre wavenumbers, frame bounds |
@@ -1946,7 +1948,7 @@ Hodge–Dirac package holds that spectrum (its exact modes); the series only app
 
 - **`spatial_shape`: a spatial level is the hat peaked at its band's centre.** `operators.apply_kernel` with `tiles`/`level` takes `spatial_shape`:
   - **`mexhat` (the DEFAULT of the step and of the definitions that use it)**: g(λ) = λs²·e^(−λs²/2) / max with s² = 2/c, i.e. g = (λ/c)·e^(1−λ/c): unit peak at λ = c, 0 at 0
-    (`filterbank::mexicanHat`; nxr `vortex_cores.hat_operator`). **c is the GEOMETRIC centre sqrt(λ_min · λ_max) of the level's Weyl band** as the ladder records it (nxr's 4π·2^(l−0.5)/A;
+    (`shapes::mexicanHat`, the gain library's `mexican_hat`; nxr `vortex_cores.hat_operator`). **c is the GEOMETRIC centre sqrt(λ_min · λ_max) of the level's Weyl band** as the ladder records it (nxr's 4π·2^(l−0.5)/A;
     level 0, whose band starts at 0: λ_max/√2, as if it began one octave below). The record keeps the centre, the floor and the reach (`spatial_shape`, `hat_centre_lambda`,
     `hat_gain_floor`, `hat_reach_lambda`), and the plan's cache key carries the shape and the centre.
   - **`meyer` (named)**: the level IS its Weyl band (compact edges, the frame: levels add up). Hats overlap and do not add up, so every analysis that splits power across levels or
@@ -2693,7 +2695,7 @@ ports them.
 known halo is what makes that exact.
 - **The reference:** nxr's `filters/taps.py` (`gain_taps`, `convolve_rows`), which is the Studio's `gainTaps` and `convolveRows` (`deviceChain.ts`).
   Ported line for line, numpy's pairwise sums included.
-  - A real gain G(f) (a Morlet band, `filterbank::morletBand`, nxr's `morlet_gain`/2, the pipelines' default; or a Meyer band, `filterbank::meyerBand`, nxr's `meyer_band`) is taken to the time domain once: the inverse FFT on a 2^14 grid,
+  - A real gain G(f) (a Morlet band, `shapes::morletBand`, nxr's `morlet_gain`/2, the pipelines' default; or a Meyer band, `shapes::meyerBand`, nxr's `meyer_band`) is taken to the time domain once: the inverse FFT on a 2^14 grid,
     truncated where the tail holds under 10⁻⁶ of the energy (at most 1,024 taps a side), the DC restored.
   - Every row is then convolved with the taps, an index past the block's end reflected evenly.
 - **The analytic signal** is the same gain's odd taps (its Hilbert transform) on the same rows: re from the even taps, im from the odd ones. A tone the

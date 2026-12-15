@@ -20,9 +20,11 @@
 #include <vector>
 
 #include "access.h"
+#include <nanobind/eigen/dense.h>
 #include "arrays.h"
 #include "nxr/selection/selection.h"
 #include "nxr/spectral/line/kernel_gains.h"
+#include "nxr/spectral/shapes.h"
 #include "nxr/selection/events.h"
 #include "nxr/selection/risefall.h"
 
@@ -286,6 +288,21 @@ nb::object signal_kernelGains(const std::string& family, const std::string& char
   return hand_over(std::move(g.gains));
 }
 
+// THE GAIN LIBRARY (nxr/spectral/shapes.h): one shape by name at points, every parameter stated; and the list of shapes
+Eigen::VectorXcd signal_gain(const std::string& name, const Eigen::VectorXd& x, const std::map<std::string, double>& parameters, const std::optional<Eigen::VectorXd>& y) {
+  return nxr::spectral::shapes::gain(name, x, parameters, y.value_or(Eigen::VectorXd()));
+}
+nb::list signal_gainShapes() {
+  nb::list out;
+  for (const auto& s : nxr::spectral::shapes::gainShapes()) {
+    nb::dict d;
+    d["name"] = s.name; d["family"] = s.family; d["coordinate"] = s.coordinate; d["parameters"] = s.parameters; d["formula"] = s.formula;
+    d["complex"] = s.complex; d["joint"] = s.joint;
+    out.append(d);
+  }
+  return out;
+}
+
 nb::tuple signal_timeBank(double sfreq, size_t n, const nb::dict& bank) {
   const auto s = time_settings(bank);
   nb_::TimeBankReport r;
@@ -399,6 +416,8 @@ void bind_access(nb::module_& m) {
         arg("min_r2").none());
   m.def("selection_stagesOf", &select_stagesOf, arg("t_on"), arg("t_off"), arg("tau_rise"), arg("tau_fall"));
   m.def("spectral_kernelGains", &signal_kernelGains, arg("family"), arg("chart"), arg("anchors"), arg("params"), arg("gain"), arg("line"));
+  m.def("spectral_gain", &signal_gain, arg("name"), arg("x"), arg("parameters"), arg("y").none());
+  m.def("spectral_gainShapes", &signal_gainShapes);
   m.def("spectral_timeBank", &signal_timeBank, arg("sfreq"), arg("n"), arg("bank"));
   m.def("spectral_wt", &signal_wt, arg("x"), arg("sfreq"), arg("bank"));
   m.def("spectral_iwt", &signal_iwt, arg("w"), arg("sfreq"), arg("n"), arg("bank"), arg("synthesis"));

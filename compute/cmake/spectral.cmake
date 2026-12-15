@@ -35,6 +35,7 @@ target_sources(nxr_compute PRIVATE
   src/spectral/line/timefilterbank_kinds.cpp
   src/spectral/line/wavelet.cpp
   src/spectral/line/wavelet_cross.cpp
+  src/spectral/shapes.cpp
   src/spectral/linear_forms.cpp
   src/spectral/surface/forms.cpp
   src/spectral/surface/graphfilterbank.cpp
@@ -73,6 +74,9 @@ if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
   add_executable(test_spectral_flow test/test_spectral_flow.cpp)
   target_link_libraries(test_spectral_flow PRIVATE nxr_compute)
   add_test(NAME test_spectral_flow COMMAND test_spectral_flow)
+  add_executable(test_shapes test/test_shapes.cpp)   # the gain library: every family's shapes, by name, refusals; a bank of one shape; the atom as an impulse's analysis
+  target_link_libraries(test_shapes PRIVATE nxr_compute)
+  add_test(NAME test_shapes COMMAND test_shapes)
   add_executable(test_kernel_gains test/test_kernel_gains.cpp)   # kernelGains: the one evaluator of a kernel set; the flow's old gains bit for bit, the banks' own shapes
   target_link_libraries(test_kernel_gains PRIVATE nxr_compute)
   add_test(NAME test_kernel_gains COMMAND test_kernel_gains)

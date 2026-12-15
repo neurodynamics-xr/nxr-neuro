@@ -203,12 +203,17 @@ export declare class ProductGrid {
   code(cell: JointCell): number;
   neighbours(cell: JointCell): JointCell[];
 }
+export interface ComplexBlock { re: ArrayLike<number>; im?: ArrayLike<number>; shape: [number, number] }
 export interface FilterDomain { kind: string; coordinate: string; top: number; count: number; mode: string; levels: number[]; scales: number[]; source: string }
 export declare class Filterbank {
   readonly size: number;
   readonly factors: { domain: FilterDomain; bank: 'graph' | 'time'; edges?: number[]; half_widths?: number[]; filters: { level: number; lo: number; hi: number }[] }[];
   /** [points x members], row-major */
   gains(coordinates: ArrayLike<number>[], members?: ArrayLike<number> | { indices: ArrayLike<number> } | null): NxrArray<Float64Array>;
+  /** the spectral form: one complex block a filter wanted, each [points x columns] row-major */
+  analysis(coordinates: ArrayLike<number>[], coefficients: ComplexBlock, members?: ArrayLike<number> | { indices: ArrayLike<number> } | null): ComplexBlock[];
+  /** the sum of every filter's block times its canonical dual */
+  synthesis(coordinates: ArrayLike<number>[], blocks: ComplexBlock[]): ComplexBlock;
   coverage(solved_top: number): number[];
   filters_of(atom: number): number[];
   levels_of(atom: number): number[];

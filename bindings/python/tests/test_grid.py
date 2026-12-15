@@ -281,6 +281,11 @@ def test_filterbank_from_rows(demo):
     assert len(a) == 1 and joint.levels_of(a[0]) == [surface["filters"][2]["level"], line["filters"][4]["level"]]
     cover = banks["helmet"].coverage(st["lambda_max"] / 4)
     assert cover[0] == 1 and cover[-1] < 1
+    coefficients = np.random.default_rng(0).standard_normal((lam.size, 2)) + 0j   # the spectral form: analysis by every filter, synthesis by the duals
+    blocks = banks["helmet"].analysis([lam], coefficients)
+    assert len(blocks) == banks["helmet"].size and np.allclose(banks["helmet"].synthesis([lam], blocks), coefficients, atol=1e-12)
+    assert np.allclose(nn.compute.spectral.gain("heat", lam, t=0.01), np.exp(-lam * 0.01))   # the gain library by name
+    assert {"heat", "wave", "meyer_band", "kind_indicator"} <= {s["name"] for s in nn.compute.spectral.gainShapes()}
 
 
 def test_made_manifolds_filterbank(demo, tmp_path):

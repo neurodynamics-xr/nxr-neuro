@@ -153,6 +153,7 @@ test_expression_types	unit
 test_expression_type_json	unit
 test_group_tree	golden
 test_groups	unit
+test_shapes	unit
 test_hat	golden
 test_headmodel	integration
 test_sensor_surface	integration
