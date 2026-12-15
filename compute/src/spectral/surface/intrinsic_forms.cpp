@@ -381,32 +381,6 @@ Modes modesOf(const nxr::geometry::EigenResult& r, int nV, int nE, int nF) {
     return m;
 }
 
-Eigen::VectorXd weightedPotentialMesh(const IntrinsicComplex& c, const VectorXd& w, const VectorXd& omega) {
-    if (w.size() != c.nE || omega.size() != c.nE) throw std::invalid_argument("intrinsic::weightedPotentialMesh: weights and the 1-form on the " + std::to_string(c.nE) + " edges");
-    const VectorXd W = c.star1.cwiseProduct(w);
-    Eigen::SparseMatrix<double> L = c.d0.transpose() * W.asDiagonal() * c.d0;
-    const double eps = 1e-10 * L.diagonal().mean() / c.star0.mean();
-    for (int v = 0; v < c.nV; ++v) L.coeffRef(v, v) += eps * c.star0(v);
-    Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>> ldlt(L);
-    if (ldlt.info() != Eigen::Success) throw std::runtime_error("intrinsic::weightedPotentialMesh: the weighted Laplacian could not be factored");
-    const VectorXd phi = ldlt.solve(c.d0.transpose() * W.cwiseProduct(omega));
-    return phi.array() - phi.dot(c.star0) / c.star0.sum();
-}
-
-Eigen::VectorXd weightedPotentialModes(const IntrinsicComplex& c, const Modes& m, const std::vector<char>& use, const VectorXd& w, const VectorXd& omega) {
-    std::vector<int> ks;
-    for (Eigen::Index k = 0; k < m.mu.size(); ++k) if (use[static_cast<std::size_t>(k)] && m.kind[static_cast<std::size_t>(k)] == 0) ks.push_back(static_cast<int>(k));
-    if (ks.empty()) return VectorXd::Zero(c.nV);
-    MatrixXd Pu(c.nV, static_cast<Eigen::Index>(ks.size()));
-    for (std::size_t j = 0; j < ks.size(); ++j) Pu.col(static_cast<Eigen::Index>(j)) = m.P.col(ks[j]);
-    const MatrixXd A = c.d0 * Pu;                                       // [nE x n_use]
-    const VectorXd W = c.star1.cwiseProduct(w);
-    MatrixXd G = A.transpose() * W.asDiagonal() * A;
-    G.diagonal().array() += 1e-12 * G.trace() / static_cast<double>(ks.size());
-    const VectorXd a = G.ldlt().solve(A.transpose() * W.cwiseProduct(omega));
-    return Pu * a;
-}
-
 PatternFields patternFields(const IntrinsicComplex& c, const Modes& m, const std::vector<std::pair<int, int>>& rows, const Eigen::VectorXcd& coef) {
   const Eigen::Index K = m.mu.size();
   if (static_cast<Eigen::Index>(rows.size()) != coef.size()) throw std::invalid_argument("patternFields: one coefficient a row");

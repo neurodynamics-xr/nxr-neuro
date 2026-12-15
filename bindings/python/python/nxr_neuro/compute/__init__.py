@@ -1,7 +1,7 @@
 """The pure functions: arrays in, arrays out. No file, no dataset, no recording: a function never knows where its input came from.
 
 One word names a function in every layer: the grouping of the mathematics (`geometry`, `spectral`, `grid`, `selection`, `statistics`) and the C++ function
-(`eigen`, `psd`, `xpsd`, `lowpass`, `pca`).
+(`eigen`, `psd`, `xpsd`, `pca`).
 Signals are NumPy arrays of shape [channels, samples]. A float32 or float64 input is computed in float64 by the library and the result comes back in the
 input's precision (float64 results are handed over without a copy and may be Fortran-ordered).
 """
@@ -13,7 +13,6 @@ __all__ = ["geometry", "grid", "selection", "spectral", "statistics"]
 # the modules renamed to the toolbox words: an old name is refused with the new one (no alias)
 _RENAMED = {
     "welch": "spectral (psd, xpsd)",
-    "filter": "spectral (lowpass, highpass, bandpass, bandstop, notch)",
     "pca": "statistics (pca, reconstruct)",
     "manifold": "geometry (eigen)",
     # the library grouped by mathematics (2026-12-11)

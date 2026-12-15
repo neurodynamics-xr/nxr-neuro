@@ -54,20 +54,6 @@ def test_risefall_and_stages():
         sel.risefall(a, fs, 6.0, 14.0, model="posterior")
 
 
-def test_bandEnvelope_of_a_sine_is_flat_inside():
-    fs = 256.0
-    t = np.arange(2048) / fs
-    x = np.sin(2 * np.pi * 10 * t)[None, :]
-    e = sg.bandEnvelope(x, fs, [(8, 12), (20, 30)])
-    assert e.shape == (2, 1, 2048) and e.dtype == np.float64
-    inner = e[0, 0, 256:-256]
-    assert inner.std() / inner.mean() < 0.02 and inner.mean() == pytest.approx(1.0, rel=0.1)
-    assert e[1, 0, 256:-256].max() < 0.05 * inner.mean()
-    z = sg.bandAnalytic(x, fs, np.array([[8.0, 12.0]]), shape="meyer")
-    assert z.shape == (1, 1, 2048) and np.iscomplexobj(z)
-    assert sg.bandEnvelope(x.astype(np.float32), fs, [(8, 12)]).dtype == np.float32
-
-
 def test_timeBank_describes_the_bank():
     b = sg.timeBank(256.0, 1024, "meyer", sides="analytic", gain=1.0)
     assert b.gains.shape == (len(b.centre_frequencies), len(b.frequencies)) and len(b.frequencies) == 513
@@ -154,8 +140,6 @@ def test_names_the_library_refuses_are_value_errors():
     x = np.zeros((1, 256))
     with pytest.raises(ValueError, match="oblique"):
         sg.iwt(sg.wt(x, 256.0, {"family": "meyer"}), 256.0, 256, {"family": "meyer"}, synthesis="oblique")
-    with pytest.raises(ValueError, match="shape"):
-        sg.bandEnvelope(x, 256.0, [(8, 12)], shape="triangle")
     with pytest.raises(ValueError, match="no setting"):
         sg.wt(x, 256.0, {"family": "meyer", "colour": 3})
 

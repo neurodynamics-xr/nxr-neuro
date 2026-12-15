@@ -72,7 +72,6 @@ select.subjects	selection.subjects	2026-12-11
 select.tile_crossings	selection.tile_crossings	2026-12-11
 select.time_grid	grid.time_grid	2026-12-11
 signal.analytic	spectral.analytic	2026-12-11
-signal.analytic_bands	spectral.analytic_bands	2026-12-11
 signal.analytic_frames	spectral.analytic_frames	2026-12-11
 signal.analytic_stored	spectral.analytic_stored	2026-12-11
 signal.apply_to_spectra	spectral.apply_to_spectra	2026-12-11

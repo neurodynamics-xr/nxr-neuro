@@ -67,7 +67,7 @@ int main() {
     return -1;
   };
   namespace tb = nxr::spectral::timefilterbank;
-  std::map<std::size_t, tb::TimeFilterbank> banks;                 // one bank per block width, designed once (as spectral.analytic_bands does)
+  std::map<std::size_t, tb::TimeFilterbank> banks;                 // one bank per block width, designed once
   auto bankFor = [&](const tb::Design& design, Eigen::Index width) -> const tb::TimeFilterbank& {
     const std::size_t grid = tb::gridLength(static_cast<std::size_t>(width), tb::Padding::FastLen);
     auto it = banks.find(grid);

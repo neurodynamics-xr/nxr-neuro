@@ -85,7 +85,6 @@ node	grid.product	-	composite
 node	selection.subjects	-	composite
 node	selection.run_span	-	composite
 node	grid.time_grid	-	composite
-node	spectral.analytic_bands	-	composite
 node	spectral.filter	nxr::spectral::filter	ok
 node	optimisation.optical_flow_activation	-	composite
 node	optimisation.optical_flow_modes	-	composite
@@ -265,7 +264,6 @@ python	spectral_splitPhase	nxr::spectral::splitPhase	ok
 python	spectral_vertexEnergy	nxr::spectral::vertexEnergy	ok
 python	spectral_psd	nxr::spectral::psd	ok
 python	spectral_xpsd	nxr::spectral::xpsd	ok
-python	spectral_filter	nxr::spectral::filter	ok
 python	statistics_pca	nxr::statistics::pca	ok
 python	statistics_reconstruct	nxr::statistics::reconstruct	ok
 mex	compute.selection.median	nxr::selection::median	ok
@@ -318,8 +316,6 @@ python	spectral_gwt	nxr::spectral::gwt	ok
 python	spectral_igwt	nxr::spectral::igwt	ok
 python	spectral_jwt	nxr::spectral::jwt	ok
 python	spectral_ijwt	nxr::spectral::ijwt	ok
-python	spectral_bandAnalytic	nxr::spectral::bandAnalytic	ok
-python	spectral_bandEnvelope	nxr::spectral::bandEnvelope	ok
 python	spectral_kernelGains	nxr::spectral::kernelGains	ok
 python	spectral_timeBank	nxr::spectral::timefilterbank::timeBank	ok
 python	spectral_graphBank	nxr::spectral::graphfilterbank::graphBank	ok
@@ -401,7 +397,6 @@ retired	surrogate.lagfree	node	statistics.lagfree
 retired	signal.frames	node	spectral.analytic_frames
 retired	surrogate.lagfree_mixing	node	statistics.lagfree_mixing
 retired	surrogate.lagfree_pairs	node	statistics.lagfree_pairs
-retired	timebank.analytic_bands	node	spectral.analytic_bands
 retired	timebank.member_analytic	node	spectral.member_analytic
 retired	welch.complex_psd	node	spectral.psd
 retired	welch.cross_spectrum	node	spectral.xpsd
@@ -495,5 +490,8 @@ retired	synthesis.dampedWave	mex	geometry.dampedWave
 retired	synthesis.delta	mex	geometry.delta
 retired	synthesis.heatDiffusion	mex	geometry.heatDiffusion
 retired	synthesis.randomDecomposed1Form	mex	geometry.randomDecomposed1Form
-python	spectral_decimate	nxr::spectral::decimate	ok
-python	spectral_decimationHalo	nxr::spectral::decimationHalo	ok
+node	instrument.minimum_norm_factors	-	composite
+node	spectral.source_pair_operators	-	composite
+python	geometry_vertexNormals	nxr::geometry::vertexNormals	ok
+python	spectral_currentDipoles	nxr::spectral::currentDipoles	ok
+python	spectral_hodgeAtoms	nxr::spectral::hodgeAtoms	ok

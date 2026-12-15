@@ -140,14 +140,6 @@ Eigen::MatrixXd streamFunctionAtVertices(int nV, const std::vector<std::int32_t>
  *  Throws std::invalid_argument on a result whose rows are not nV + nE + nF, a negative μ (a `bothSigns` solve) or a harmonic mode. */
 Modes modesOf(const nxr::geometry::EigenResult& r, int nV, int nE, int nF);
 
-/** THE WEIGHTED POTENTIAL FIT of a 1-form ω on the intrinsic edges (the linearised magnetic Laplacian: each edge's lag counted by its weight):
- *  φ minimising Σ_e ⋆1_e w_e (φ_tip − φ_tail − ω_e)², w [nE] ≥ 0 (e.g. each edge's cross-power, or coherence).
- *  On the whole complex: the sparse solve (d0ᵀ W d0) φ = d0ᵀ W ω, W = ⋆1 w, its constant fixed by a ridge ε ⋆0 (ε = 1e-10 × the mean diagonal / the mean
- *  ⋆0: φ's mean over the mass is ~0). Returns φ [nV]. */
-Eigen::VectorXd weightedPotentialMesh(const IntrinsicComplex& c, const Eigen::VectorXd& w, const Eigen::VectorXd& omega);
-/** The same fit restricted to EXACT modes: φ = Σ_k a_k P_k over the modes with `use[k]` (exact ones only), the normal equations (Aᵀ W A) a = Aᵀ W ω with
- *  A = d0 P_use [nE x n_use], dense. A band-limited potential. Returns φ [nV]. */
-Eigen::VectorXd weightedPotentialModes(const IntrinsicComplex& c, const Modes& m, const std::vector<char>& use, const Eigen::VectorXd& w, const Eigen::VectorXd& omega);
 /** A PATTERN in a band's coefficients on the cortex (spec docs/specs/2026-11-13-cycle-pattern.md). `rows` names each coefficient: (mode k, part), part 2 the
  *  normal current's 2-form coefficient (a coexact mode), part 1 the tangent current's 1-form coefficient (any mode); `m` [rows] complex. Returns three
  *  complex vertex fields [V]: S, the stream function of the tangent part's divergence-free (coexact) piece, Σ (c_k / μ_k) P_k; A, the potential of its

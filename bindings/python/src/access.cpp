@@ -1,7 +1,7 @@
 // nxr_neuro._core, the temporal events and the wavelet and filterbank functions: median, mad, crossings, mergeSpans, keepSpans, detectBursts, risefall and stagesOf
-// (`nxr/select`), and the band, time, graph and joint transforms (`nxr/signal`: bandAnalytic, bandEnvelope, timeBank, wt, iwt, graphBank, gwt, igwt, jwt, ijwt).
+// (`nxr/select`), and the band, time, graph and joint transforms (`nxr/signal`: timeBank, wt, iwt, graphBank, gwt, igwt, jwt, ijwt).
 // Each is one call into nxr_compute on arrays; the maths is the library's. A bank arrives as a dict of the library's design fields (bindings/common/access.h turns it
-// into the library's settings), spans as four arrays. Complex results are complex128; real ones are float64, except bandEnvelope, which follows the input's precision.
+// into the library's settings), spans as four arrays. Complex results are complex128; real ones are float64.
 #include <nanobind/stl/complex.h>
 #include <nanobind/stl/map.h>
 #include <nanobind/stl/optional.h>
@@ -39,7 +39,6 @@ using Index64 = Array1<std::int64_t>;
 
 // ---- arrays ----
 
-Eigen::MatrixXd real_matrix(const Array2<double>& a) { return to_matrix<double>(a); }
 
 /** A [rows, cols] array of float64 or complex128 as a series. */
 nb_::Series series(const nb::ndarray<nb::numpy, nb::ndim<2>, nb::c_contig>& a) {
@@ -94,13 +93,6 @@ nb::object give_series(nb_::Series&& s) {
   std::vector<cd> v(r * c);
   Eigen::Map<Eigen::Matrix<cd, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>>(v.data(), r, c) = s.complex;
   return own_array<cd>(std::move(v), {r, c});
-}
-
-std::vector<std::pair<double, double>> band_list(const Array2<double>& bands) {
-  if (bands.shape(1) != 2) throw std::invalid_argument("bands is [bands, 2]: the low and high edge of each, Hz");
-  std::vector<std::pair<double, double>> out;
-  for (size_t i = 0; i < bands.shape(0); ++i) out.emplace_back(bands.data()[2 * i], bands.data()[2 * i + 1]);
-  return out;
 }
 
 // ---- spans ----
@@ -294,27 +286,6 @@ nb::object signal_kernelGains(const std::string& family, const std::string& char
   return hand_over(std::move(g.gains));
 }
 
-nb::object signal_bandAnalytic(const Array2<double>& x, double sfreq, const Array2<double>& bands, const std::string& shape, double half_width) {
-  const Eigen::MatrixXd X = real_matrix(x);
-  const auto b = band_list(bands);
-  nb_::Blocks out;
-  {
-    nb::gil_scoped_release release;
-    out = nb_::bandAnalytic(X, sfreq, b, shape, half_width);
-  }
-  return complex_stack(out);
-}
-template <class T>
-nb::object signal_bandEnvelope(const Array2<T>& x, double sfreq, const Array2<double>& bands, const std::string& shape, double half_width) {
-  const Eigen::MatrixXd X = to_matrix<T>(x);
-  const auto b = band_list(bands);
-  std::vector<Eigen::MatrixXd> out;
-  {
-    nb::gil_scoped_release release;
-    out = nb_::bandEnvelope(X, sfreq, b, shape, half_width);
-  }
-  return give_stack<T>(out, out.empty() ? 0 : out[0].rows(), out.empty() ? 0 : out[0].cols());
-}
 nb::tuple signal_timeBank(double sfreq, size_t n, const nb::dict& bank) {
   const auto s = time_settings(bank);
   nb_::TimeBankReport r;
@@ -427,10 +398,7 @@ void bind_access(nb::module_& m) {
   m.def("selection_risefall", &select_risefall, arg("amplitude"), arg("sfreq"), arg("t0"), arg("t1"), arg("model"), arg("margin"), arg("smooth"), arg("tau_max"),
         arg("min_r2").none());
   m.def("selection_stagesOf", &select_stagesOf, arg("t_on"), arg("t_off"), arg("tau_rise"), arg("tau_fall"));
-  m.def("spectral_bandAnalytic", &signal_bandAnalytic, arg("x"), arg("sfreq"), arg("bands"), arg("shape"), arg("half_width"));
   m.def("spectral_kernelGains", &signal_kernelGains, arg("family"), arg("chart"), arg("anchors"), arg("params"), arg("gain"), arg("line"));
-  m.def("spectral_bandEnvelope", &signal_bandEnvelope<double>, arg("x"), arg("sfreq"), arg("bands"), arg("shape"), arg("half_width"));
-  m.def("spectral_bandEnvelope", &signal_bandEnvelope<float>, arg("x"), arg("sfreq"), arg("bands"), arg("shape"), arg("half_width"));
   m.def("spectral_timeBank", &signal_timeBank, arg("sfreq"), arg("n"), arg("bank"));
   m.def("spectral_wt", &signal_wt, arg("x"), arg("sfreq"), arg("bank"));
   m.def("spectral_iwt", &signal_iwt, arg("w"), arg("sfreq"), arg("n"), arg("bank"), arg("synthesis"));
