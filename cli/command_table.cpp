@@ -423,6 +423,14 @@ R"TBL(--stage	NAME|INDEX	Stage of the stored crossings to use, by name (burst, o
 --template	SUBJECT	Template subject whose anatomical frame is carried over through the registered spheres.	none (the surface's own axes)	-
 --template-surface	NAME	Surface of the template subject whose frame is carried over	the template's primary surface	-
 --templates	DIR	A folder of released templates to look in (repeatable), before NXR_TEMPLATE_PATH and the user setting template_path; read only when a template's arrays are used.	none (the environment variable and the user setting only)	-
+--template@create dataset	NAME@VERSION	A released template fetched into the new dataset as its template (copied whole, recording the release it is a copy of); nothing is built.	none (no template)	-
+--template-hash@create dataset	HASH	The content hash of the release --template names (needed when two releases of that name and version are found).	the one release found	-
+--template-path@create dataset	DIR	A folder of released templates, searched before NXR_TEMPLATE_PATH and the user setting template_path; repeat for several.	none	-
+--dataset@migrate template	PATH	The catalogue dataset whose template is compared.	required	-
+--to@migrate template	NAME@VERSION	The released template it is compared with.	required	-
+--template-hash@migrate template	HASH	The content hash of that release, when two are found.	the one release found	-
+--template-path@migrate template	DIR	A folder of released templates, searched first; repeat for several.	none	-
+--dry-run@migrate template		Compare and report, writing nothing (the only form offered).	required in effect	-
 --templates@create dataset	DIR	A FreeSurfer subjects folder; the dataset is created together with its default subject (surfaces, parcellations, frames, group tree) read from it.	none (no default subject is written)	-
 --threads	N	Workers for the kernel products; the result is identical for every count (0 = the machine's performance cores, 1 = serial).	0	threads
 --through	NAME	Name of a stored 2-row operator (a rotation plane) over the channels: compute the two-sided rotary spectrum of its complex signal	none	-
@@ -780,7 +788,7 @@ R"TBL(@ create dataset
 old: dataset create
 alias: refused
 summary: Create a dataset: a folder holding a catalogue of subject packages (the default form). --datastore makes the old one-database form.
-opts: --atlas-finest --dataset --datastore --default --lc-scales --modes --name --source-path --source-protocol --source-tool --store-format --templates
+opts: --atlas-finest --dataset --datastore --default --lc-scales --modes --name --source-path --source-protocol --source-tool --store-format --template --template-hash --template-path+ --templates
 )TBL",
 R"TBL(@ list datasets
 old: dataset list
@@ -893,6 +901,13 @@ alias: no
 summary: Turn a subject's positions into another frame in place by a fixed rotation: the positions of the named systems' geometries and of the named manifolds (each array once), and every vector3, matrix3 (rows) and hermitian3 value on them; scalars, operators (eigensolves), selections and the registered sphere unchanged; nothing resampled or solved. The geometries are put in --to; every turned item records the turn in its producer (frame_turn). Idempotent. Back the package up first.
 opts: --dataset --subject --package --rotation* --to --system+ --manifold+ --description --dry-run
 example: nxr-neuro migrate frame --package @default_subject.nxr.zarr --rotation ras-to-scs --system fsaverage --to scs
+)TBL",
+R"TBL(@ migrate template
+old: package migrate-template
+alias: no
+summary: Compare a dataset's template with a released template, by their manifests: forms the same, differing, missing and extra, whether it records being a copy of that release, and the members' rows anchored on it. Only the dry run: nothing is written.
+opts: --dataset* --dry-run --template-hash --template-path+ --to*
+example: nxr-neuro migrate template --dataset D --to nxr-template@1 --dry-run
 )TBL",
 R"TBL(@ migrate glue
 old: package migrate-glue

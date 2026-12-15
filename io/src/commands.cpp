@@ -58,15 +58,37 @@ CommandResult create_dataset(const CreateDatasetRequest& rq, const Progress& pro
     co.source_path = rq.source_path;
     co.created_by = rq.created_by;
     co.built_by = rq.created_by;
+    if (rq.template_hash && !rq.template_ref) throw Refused("--template-hash pins the release --template names: give --template");
+    TemplateSearch search;
+    for (const auto& p : rq.template_path) search.command_paths.push_back(p);
+    std::optional<TemplateRef> ref;
+    if (rq.template_ref) {                     // checked before anything is made: the release must be there
+      ref = parse_template_ref(*rq.template_ref);
+      if (rq.template_hash) ref->content_hash = *rq.template_hash;
+      find_release(*ref, search);
+    }
     const Catalogue c = create_catalogue(*rq.dataset, co);
     r.result = Json{{"dataset", text(c.dataset_row(), "name")}, {"id", text(c.dataset_row(), "id")}, {"folder", c.folder().string()}, {"form", "catalogue"}};
+    if (ref) r.result["template"] = fetch_template(c.folder(), *ref, search, rq.created_by);
     return r;
   }
+  if (rq.template_ref) throw Refused("--template fetches a released template into a catalogue dataset (--dataset), not the one-database form");
   const CreateOptions o = one_database_options(rq, progress);
   if (rq.templates) throw Refused("--templates writes the default subject with its frames and group tree, and needs the pipelines (-DNXR_NEURO_BUILD_PIPELINES=ON)");
   DatasetWriter ds = nxr::io::create_dataset(*rq.datastore, *rq.name, o);
   r.result = Json{{"dataset", text(ds.row(), "name")}, {"id", ds.id()}, {"database", (ds.folder() / kDatasetFile).string()}};
   ds.close();
+  return r;
+}
+
+CommandResult migrate_template(const MigrateTemplateRequest& rq) {
+  if (!rq.dry_run) throw Refused("migrate template: only the dry run (--dry-run) is offered: it compares the dataset's template with the release and writes nothing");
+  TemplateSearch search;
+  for (const auto& p : rq.template_path) search.command_paths.push_back(p);
+  TemplateRef ref = parse_template_ref(rq.to);
+  if (rq.template_hash) ref.content_hash = *rq.template_hash;
+  CommandResult r;
+  r.result = compare_template(rq.dataset, find_release(ref, search));
   return r;
 }
 

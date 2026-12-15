@@ -98,6 +98,21 @@ ReleaseReport release_package(const std::filesystem::path& package, const Releas
 // The redistributable edition of a released full edition, in `into` (the same name and version).
 ReleaseReport release_redistributable(const std::filesystem::path& full_edition, const std::filesystem::path& into, const std::string& released_by);
 
+// THE RELEASE a reference names: with its content hash, `resolve_template`; without one, the one release of that name, version and edition on the search path
+// (two with different hashes: refused, naming both; none: refused, naming where it looked).
+ResolvedTemplate find_release(const TemplateRef& ref, const TemplateSearch& search);
+
+// FETCH a released template into a catalogue dataset as its template: the release copied in whole (`<subject>.nxr.zarr`), its record naming what it is a copy of
+// (`copy_of`: name, edition, version, content hash; no longer frozen: the dataset may ADD forms the release lacks), registered. Refused when the dataset already
+// has a template. Nothing is built: a template is the release, or nothing.
+Json fetch_template(const std::filesystem::path& dataset_folder, const TemplateRef& ref, const TemplateSearch& search, const std::string& registered_by);
+
+// A DATASET'S TEMPLATE COMPARED WITH A RELEASE, by their manifests (rows only, no array read): forms `same` (name and bytes), `differ` (same name, other
+// bytes), `missing` (the release's, not in the dataset's), `extra` (the dataset's own additions), whether the template records it is a copy of this
+// release (`copy_of_matches`), and each member subject's rows that are anchored on the template (`members`: [{subject, rows}]), which a migration must
+// re-point. Writes nothing. What `migrate template --dry-run` reports and the template check reads.
+Json compare_template(const std::filesystem::path& dataset_folder, const ResolvedTemplate& release);
+
 // The id of a manifold of a released template, by name.
 std::string template_manifold_id(const ResolvedTemplate& tmpl, const std::string& manifold_name);
 

@@ -84,9 +84,14 @@ struct CreateDatasetRequest {
   std::optional<std::vector<std::string>> lc_scales;               // quantities ("parts 16", "20 mm")
   std::optional<int> modes;
   std::optional<std::string> store_format;                         // "51" | "52"
+  std::optional<std::string> template_ref, template_hash;          // a catalogue's template, fetched from a release: NAME@VERSION[:edition] and, optionally, its content hash
+  std::vector<std::string> template_path;                          // where to look for it before NXR_TEMPLATE_PATH and the user setting
   std::string created_by;                                           // the producer stamp
 };
 CommandResult create_dataset(const CreateDatasetRequest& request, const Progress& progress = {});
+// a dataset's template compared with a release (`migrate template`): the dry run only; applying it is not offered
+struct MigrateTemplateRequest { std::string dataset, to; std::optional<std::string> template_hash; std::vector<std::string> template_path; bool dry_run = true; };
+CommandResult migrate_template(const MigrateTemplateRequest& request);
 /** the one-database form's checks (a name; the default subject's options need `templates`; the store format) and its options: shared by create_dataset and the face's
  *  templated form (`datastore` given, `dataset` not) */
 CreateOptions one_database_options(const CreateDatasetRequest& request, const Progress& progress = {});
