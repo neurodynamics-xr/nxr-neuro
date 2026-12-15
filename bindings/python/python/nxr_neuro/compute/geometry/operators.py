@@ -119,7 +119,7 @@ def hodgeDiracEigensolve(pencil: dict, count: int, both_signs: bool = False, **o
         ``eigenvalues`` mu [k] ascending, ``eigenvectors`` [nV + nE + nF, k] (rows: 0-forms, 1-forms, 2-forms), ``kind`` [k] (0 exact, 2 coexact),
         ``k``, ``nConverged``.
     """
-    return _core.geometry_hodgeDiracModes(pencil, int(count), bool(both_signs), _solve_options(options))
+    return _core.geometry_hodgeDiracEigensolve(pencil, int(count), bool(both_signs), _solve_options(options))
 
 
 def hodgeDiracLaddersEigensolve(L0, M0, S2, M2, count: int, **options) -> dict:
@@ -132,7 +132,7 @@ def hodgeDiracLaddersEigensolve(L0, M0, S2, M2, count: int, **options) -> dict:
     """
     import scipy.sparse as sp
     m = [sp.csc_matrix(a, dtype=np.float64) for a in (L0, M0, S2, M2)]
-    return _core.geometry_hodgeLadders(*m, int(count), _solve_options(options))
+    return _core.geometry_hodgeDiracLaddersEigensolve(*m, int(count), _solve_options(options))
 
 
 def poisson(K, M, density_vertices, density_values) -> np.ndarray:

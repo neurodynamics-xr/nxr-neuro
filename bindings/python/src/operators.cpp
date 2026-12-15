@@ -399,8 +399,8 @@ void bind_operators(nb::module_& m) {
   m.def("geometry_assembleDECOperators", &dec_operators, arg("surface"));
   // operators_assemble = nxr::geometry::hodgedirac::assemble (the native names are <toolbox>_<word>; the package calls it operators.hodgedirac.assemble)
   m.def("geometry_assemble", &hodge_dirac_assemble, arg("surface"), arg("star1_floor"), arg("mollify"), arg("flip_eps"));
-  m.def("geometry_hodgeDiracModes", &hodge_dirac_modes, arg("pencil"), arg("count"), arg("both_signs"), arg("options"));
-  m.def("geometry_hodgeLadders", &hodge_ladders, arg("L0"), arg("M0"), arg("S2"), arg("M2"), arg("count"), arg("options"));
+  m.def("geometry_hodgeDiracEigensolve", &hodge_dirac_modes, arg("pencil"), arg("count"), arg("both_signs"), arg("options"));
+  m.def("geometry_hodgeDiracLaddersEigensolve", &hodge_ladders, arg("L0"), arg("M0"), arg("S2"), arg("M2"), arg("count"), arg("options"));
   m.def("geometry_poisson", &poisson, arg("K"), arg("M"), arg("density_vertices"), arg("density_values"));
   m.def("spectral_intrinsicComplex", &intrinsic_complex, arg("surface"), arg("star1_floor"));
   m.def("spectral_sharp", &sharp, arg("complex"), arg("w"));

@@ -244,8 +244,8 @@ python	geometry_logMap	nxr::geometry::transport::logMap	ok
 python	geometry_assembleManifoldOperators	nxr::geometry::assembleManifoldOperators	ok
 python	geometry_assembleDECOperators	nxr::geometry::assembleDECOperators	ok
 python	geometry_assemble	nxr::geometry::hodgedirac::assemble	ok
-python	geometry_hodgeDiracModes	nxr::geometry::hodgeDiracEigensolve	ok
-python	geometry_hodgeLadders	nxr::geometry::hodgeDiracLaddersEigensolve	ok
+python	geometry_hodgeDiracEigensolve	nxr::geometry::hodgeDiracEigensolve	ok
+python	geometry_hodgeDiracLaddersEigensolve	nxr::geometry::hodgeDiracLaddersEigensolve	ok
 python	geometry_poisson	nxr::geometry::poisson	ok
 python	spectral_intrinsicComplex	nxr::spectral::intrinsicComplex	ok
 python	spectral_sharp	nxr::spectral::sharp	ok
