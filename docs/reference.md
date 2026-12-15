@@ -276,6 +276,13 @@ the GIL while it runs. Errors are `nxr_neuro.Error` (with `.code`) and its subcl
   The GIL is released while the library runs.
 - **`nn.run(pipeline, dataset, subject, *, from_=, to= | all=True, replace=, dry_run=, preset=, **parameters)`**: the time range is required (seconds); a group definition
   takes `subjects=[...]` and `into=`. Returns {pipeline, subject, cache, stored, runs, seconds}; read what was stored with `nn.read.<class>`.
+  `dry_run=True` plans only, reading rows, never arrays: each `runs[].info` holds the text `plan`, the `inputs` found and `outputs`, one entry an output
+  `{port, class, name, manifold, from_manifold, to_manifold, cells, from_cells, to_cells, value_type, found, id}` (a new manifold also its `kind` and the counts its maker
+  knows; cells by io's keys: `d0` 0 → 1, `star1` 1 → 1*, the eigenvectors 0 → 0+1+2); `found` is whether it is stored, with its id. An input declared `made_by` and not
+  stored is planned first (`made_first`: its maker's dry run). A plan's refusal is reported, not raised: `runs[0].cache` is `refused` and `info.refused` the reason (a run
+  that executes raises it). The geometry steps refuse from their inputs' rows: `intrinsic` and `eigenmodes` a surface of more than one piece (`n_components`), `eigenmodes` a
+  triangulation of another surface (`intrinsic_of`), `glue` a surface that is not two pieces, `surface_frames` with a template and `select_dyadic_surface` rule transfer
+  without the registered sphere `<surface>_sphere`.
 - **`nn.open(dataset, mode="read")`**: a handle whose methods are the same functions with the dataset bound (`d.read.field(subject=..., name=..., all=True)`,
   `d.run("psd", "S1", all=True)`, `d.compile(...)`). `mode="write"` takes the dataset folder's writer lock now and holds it until `close()` (a context manager; released at
   exit): the handle's commands borrow it (io's handshake `NXR_WRITER_LOCK_HELD`, lent by the library's `task::Handle`), another process's write is refused (`WriterLockHeld`),

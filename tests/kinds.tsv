@@ -347,6 +347,7 @@ test_writer	unit
 test_wt_at	unit
 test_bst_binary	unit
 test_component_surface	unit
+test_plan_attributes	integration
 test_derived_origin	integration
 test_glue_onto	integration
 test_import_covariance	integration

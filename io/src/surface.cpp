@@ -129,6 +129,18 @@ MeshHealth check_mesh(const std::vector<double>& v, const std::vector<std::int32
 }
 
 namespace {
+// the face-connected pieces of a mesh (a vertex in no face is no piece)
+int face_pieces(const std::vector<std::int32_t>& f, std::int64_t nv) {
+  std::vector<std::int32_t> parent(static_cast<std::size_t>(nv));
+  for (std::int64_t i = 0; i < nv; ++i) parent[static_cast<std::size_t>(i)] = static_cast<std::int32_t>(i);
+  auto find = [&](std::int32_t x) { while (parent[x] != x) x = parent[x] = parent[parent[x]]; return x; };
+  for (std::size_t i = 0; i + 2 < f.size(); i += 3) { parent[find(f[i])] = find(f[i + 1]); parent[find(f[i + 1])] = find(f[i + 2]); }
+  std::vector<bool> used(static_cast<std::size_t>(nv), false), root(static_cast<std::size_t>(nv), false);
+  for (const auto i : f) used[i] = true;
+  int n = 0;
+  for (std::int64_t i = 0; i < nv; ++i) if (used[i] && !root[find(static_cast<std::int32_t>(i))]) { root[find(static_cast<std::int32_t>(i))] = true; ++n; }
+  return n;
+}
 bool has_primary(SubjectWriter& sub) {
   return integer(*sub.db().one("SELECT count(*) AS n FROM manifold WHERE subject_id = ? AND type = 'surface' AND is_primary = 1", {sub.id()}), "n") > 0;
 }
@@ -170,7 +182,9 @@ SurfaceInfo add_surface(SubjectWriter& sub, const SurfaceOptions& opt, const std
   m.path = path;
   m.type = "surface";
   m.n_vertices = nv;
-  m.topology = {"simplicial", 2, opt.hemispheres.empty() ? 1 : static_cast<int>(opt.hemispheres.size()), std::string("ccw-outward"), {{2, path + "/faces"}}};
+  // its pieces and whether it is closed, MEASURED here (a plan refuses from them, reading no array): the hemispheres named, else the face-connected pieces counted
+  m.topology = {"simplicial", 2, opt.hemispheres.empty() ? face_pieces(faces, nv) : static_cast<int>(opt.hemispheres.size()), std::string("ccw-outward"), {{2, path + "/faces"}}};
+  m.topology.closed = health.boundary_edges == 0 && health.non_manifold_edges == 0;
   GeometrySpec g;
   g.form = "stored";
   g.cs_key = opt.cs_key;

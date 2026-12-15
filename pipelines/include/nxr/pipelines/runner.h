@@ -115,12 +115,16 @@ struct GroupMember {
  *  were chosen (a list, a filter, a stored group), recorded in the provenance. */
 std::vector<Json> run_group(nxr::io::DatasetWriter& group_ds, nxr::io::SubjectWriter& group_sub, const std::vector<GroupMember>& members, const Definition& d, const Json& set, const RunOptions& opt,
                             bool dry_run = false, const std::function<void(const Json&)>& progress = {}, const Json& chosen = Json());
-/** `d` on the subject: every run planned first (a refusal stops all before any data is read), then each executed; `dry_run` plans only */
+/** `d` on the subject: every run planned first (a refusal stops all before any data is read), then each executed. `dry_run` plans only: each run's report carries its `outputs`
+ *  (planned_outputs) and the `made_by` inputs it plans first (`made_first`); a refusal is RETURNED as one report {pipeline, refused: reason} (a run that executes throws it) */
 std::vector<Json> run(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Definition& d, const Json& set, const RunOptions& opt, bool dry_run = false,
                       const std::function<void(const Json&)>& progress = {});
 
-/** every run of `d` on the subject planned (one per anchor match), none executed */
-std::vector<Plan> plan_runs(const Definition& d, const nxr::io::Database& db, const std::string& subject_id, const Json& set, const std::string& preset = std::string(), const ChannelFacts& channels = nullptr);
+/** every run of `d` on the subject planned (one per anchor match), none executed. `planned`: inputs not stored that a dry run plans first (`made_by`), handed in as described values (no row) */
+std::vector<Plan> plan_runs(const Definition& d, const nxr::io::Database& db, const std::string& subject_id, const Json& set, const std::string& preset = std::string(), const ChannelFacts& channels = nullptr,
+                            const Values& planned = Values());
+/** what each output of a plan IS and whether it is stored (a dry run's report): [{port, class, name, manifold, from_manifold, to_manifold, cells, from_cells, to_cells, value_type, kind, counts, found, id}] */
+Json planned_outputs(const Plan& P, const nxr::io::Database& db, const std::string& subject_id);
 /** the same on an open subject, its channel facts read from it: what `compile` and a caller outside the runner use (the database handle stays in the runner) */
 std::vector<Plan> plan_runs(const Definition& d, nxr::io::SubjectWriter& sub, const Json& set, const std::string& preset = std::string());
 

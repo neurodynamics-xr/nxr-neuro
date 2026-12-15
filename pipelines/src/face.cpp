@@ -170,7 +170,7 @@ Json run(const fs::path& dataset, const std::string& subject, const RunRequest& 
     for (const Json& r : g::run(ds, sub, d, params, o, rq.dry_run, say)) {
       const bool hit = r.value("hit", false);
       all_hit = all_hit && hit;
-      runs.push_back(Json{{"cache", rq.dry_run ? "planned" : hit ? "hit" : "computed"}, {"info", r}});
+      runs.push_back(Json{{"cache", r.contains("refused") ? "refused" : rq.dry_run ? "planned" : hit ? "hit" : "computed"}, {"info", r}});
       if (r.contains("stored"))
         for (const Json& s : r["stored"]) {   // the stored thing's own name: a statistic, a selection or a field by its record; a measurement by what it is over
           std::string name = s.value("statistic", s.value("selection", s.value("name", std::string())));

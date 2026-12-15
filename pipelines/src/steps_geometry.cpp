@@ -47,16 +47,24 @@ StepSpec frames_step() {
   s.matches = "Rheome sphereframe (canonical frames); nxr coords.py anatomical frame; compute nxr::geometry";
   s.description = "a surface's canonical frames (from its registered sphere) and its anatomical frame";
   s.traits = nxr::expression::node_traits(nxr::expression::TimeBehaviour::pointwise, nxr::expression::Precision::float64, nxr::expression::OutputPrecision::float64, "positions in double, as stored");
-  s.plan = [](const Values& ins, const Json& p, const PlanContext&) {
+  s.plan = [](const Values& ins, const Json& p, const PlanContext& ctx) {
     if (!ins.count("surface")) refuse("frames: surface is its input");
     const double mp = p.value("min_projection", 0.34);
     if (!(mp > 0 && mp < 1)) refuse("frames: min_projection is in (0, 1)");
     const std::string side = p.value("side", std::string("auto"));
     if (side != "auto" && side != "left" && side != "right") refuse("frames: side is auto, left or right");
+    // a template's anatomical frame is carried through the surface's registered sphere `<surface>_sphere`: refused here from the rows when it is not stored
+    if (p["template"].is_string() && ins.at("surface").row) {
+      const std::string name = text(*ins.at("surface").row, "name");
+      if (!ctx.bound.manifold_named(name + "_sphere")) refuse("frames: " + name + " has no registered sphere (" + name + "_sphere) to carry the template's frame through");
+    }
     Values v;
     for (const char* o : {"canonical", "gauge_angle", "angle", "second", "handed"}) v[o] = of_cls("field");
     for (const char* o : {"singular", "reliable"}) v[o] = of_cls("selection");
-    for (auto& [k, x] : v) x.manifolds = ins.at("surface").manifolds;
+    for (auto& [k, x] : v) { x.manifolds = ins.at("surface").manifolds; x.facts["attributes"] = Json{{"cells", "0"}}; }
+    for (const char* o : {"gauge_angle", "angle"}) v[o].facts["attributes"]["value_type"] = "scalar";
+    for (const char* o : {"second", "handed"}) v[o].facts["attributes"]["value_type"] = "integer";
+    v["canonical"].facts["attributes"]["value_type"] = "matrix3";
     return v;
   };
   s.prepare = [](const Values& ins, const Json& p, ExecContext&) {

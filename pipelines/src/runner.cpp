@@ -72,6 +72,13 @@ std::string on(const nxr::io::Database& db, const Value& v) {
 std::string type_of(const Value& v) {
   return std::string(v.complex ? "ℂ " : "") + v.value_type + (v.unit ? ", " + *v.unit : "");
 }
+// the cells a planned output lies on (a field, a selection) or maps between (an operator), as its step's plan states them (io's keys, cells.h)
+std::string cells_of(const Value& v) {
+  const Json a = v.facts.value("attributes", Json::object());
+  if (a.contains("from_cells")) return ", cells " + a["from_cells"].get<std::string>() + " → " + a["to_cells"].get<std::string>();
+  if (a.contains("cells")) return ", cells " + a["cells"].get<std::string>();
+  return "";
+}
 }  // namespace
 
 std::vector<const Planned*> Plan::section(const std::string& sec) const {
@@ -90,6 +97,7 @@ std::string Plan::text(const nxr::io::Database& db) const {
   for (const auto& [k, _] : d.inputs.items()) {
     if (!found.count(k)) { L << "  input  " << k << "  (absent: optional)\n"; continue; }
     const Value& v = found.at(k);
+    if (!v.row) { L << "  input  " << k << "  " << v.cls << " '" << v.facts.value("name", std::string()) << "' (planned: made first by `" << v.facts.value("made_by", std::string()) << "`)\n"; continue; }
     const auto& r = *v.row;
     L << "  input  " << k << "  " << v.cls << " '" << nxr::io::text(r, "name") << "' (" << (r.count("kind") ? nxr::io::text(r, "kind") : r.count("type") ? nxr::io::text(r, "type") : nxr::io::text(r, "method")) << ") "
       << (v.cls == "operator" ? "from " + manifold_name(db, v.manifolds[0]) + " to " + manifold_name(db, v.manifolds[1]) : v.cls == "statistic" ? std::string("(stored, read by name)") : "on " + on(db, v)) << "\n";
@@ -101,7 +109,7 @@ std::string Plan::text(const nxr::io::Database& db) const {
     std::string outs;
     for (const auto& [k, n] : p.outs) {
       const Value& v = values.at(n);
-      outs += (outs.empty() ? "" : ", ") + n + " [" + type_of(v) + " on " + on(db, v) + "]";
+      outs += (outs.empty() ? "" : ", ") + n + " [" + v.cls + " " + type_of(v) + " on " + on(db, v) + cells_of(v) + "]";
     }
     L << "  [" << label(p.use.section) << "] " << p.step->name << " (" << p.step->kind << ") in " << ins.dump() << " with " << p.params.dump() << " → " << outs << "\n";
   }
@@ -301,7 +309,8 @@ Json resolve_origins(const Definition& d, const Json& params, const nxr::io::Dat
   return out;
 }
 
-std::vector<Plan> plan_runs(const Definition& d, const nxr::io::Database& db, const std::string& subject_id, const Json& set, const std::string& preset, const ChannelFacts& channels) {
+std::vector<Plan> plan_runs(const Definition& d, const nxr::io::Database& db, const std::string& subject_id, const Json& set, const std::string& preset, const ChannelFacts& channels,
+                            const Values& planned) {
   const Json base = parameters_of(d, set, preset);
   std::vector<Plan> out;
   for (const Json& each : plan_parameter_sets(d, base)) {
@@ -311,9 +320,67 @@ std::vector<Plan> plan_runs(const Definition& d, const nxr::io::Database& db, co
       if (!params.contains(e.draw) || !params[e.draw].is_number_integer() || params[e.draw].get<std::int64_t>() < 0) refuse(d.name + ": the parameter `" + e.draw + "` (draw) is a whole number >= 0");
       e.name += ".draw" + std::to_string(params[e.draw].get<std::int64_t>());
     }
-    for (const auto& found : nxr::io::finder::resolve(db, subject_id, e.inputs, params)) out.push_back(plan(e, found, params, db, subject_id, channels));   // every run planned before any is executed
+    Json inputs = e.inputs;
+    for (const auto& [k, _] : planned) inputs.erase(k);                     // an input a dry run plans first (`made_by`): handed as planned, not looked for
+    for (auto found : nxr::io::finder::resolve(db, subject_id, inputs, params)) {
+      for (const auto& [k, v] : planned) if (e.inputs.contains(k)) found[k] = v;
+      out.push_back(plan(e, found, params, db, subject_id, channels));     // every run planned before any is executed
+    }
   }
   for (auto& P : out) P.preset = preset;
+  return out;
+}
+
+namespace {
+// the stored name of the manifold a declared link names: an output of this run (its declared name), a found input's manifold (its row's name), a shared line (`default.X`); the first alternative that resolves
+Json link_name(const Plan& P, const nxr::io::Database& db, const std::string& ref) {
+  for (std::size_t from = 0; from <= ref.size();) {
+    std::size_t bar = ref.find('|', from);
+    if (bar == std::string::npos) bar = ref.size();
+    const std::string part = ref.substr(from, bar - from);
+    from = bar + 1;
+    if (part.rfind("default.", 0) == 0) return part.substr(8);
+    if (P.definition.outputs.contains(part) && !P.found.count(part)) { try { return declared_name(P, part); } catch (const std::exception&) { continue; } }
+    if (P.found.count(part) && P.found.at(part).row) return nxr::io::text(*P.found.at(part).row, "name");
+    try { return manifold_name(db, nxr::io::finder::relation(part, P.found, "outputs")); } catch (const std::exception&) {}
+  }
+  return Json();
+}
+}  // namespace
+
+Json planned_outputs(const Plan& P, const nxr::io::Database& db, const std::string& subject_id) {
+  const task::Subject subject = task::Subject::of(db, subject_id);
+  Json out = Json::array();
+  for (const auto& [o, spec] : P.definition.outputs.items()) {
+    if (!P.values.count(o)) continue;
+    const Value& v = P.values.at(o);
+    const Json a = v.facts.value("attributes", Json::object());
+    const std::string k = spec.value("kind", std::string());
+    const std::string cls = k == "manifold" || k == "operator" || k == "field" || k == "selection" || k == "statistic" || k == "measurement" ? k : k == "spans" || k == "labelling" ? "selection" : v.cls;
+    std::string name;
+    if (is_declared(spec)) { try { name = declared_name(P, o); } catch (const std::exception&) {} }
+    auto at = [&](const char* key) { return spec.contains(key) && spec[key].is_string() ? link_name(P, db, spec[key].get<std::string>()) : Json(); };
+    Json e = Json{{"port", o}, {"class", cls}, {"name", name.empty() ? Json() : Json(name)}, {"manifold", Json()}, {"from_manifold", Json()}, {"to_manifold", Json()},
+                  {"cells", a.value("cells", Json())}, {"from_cells", a.value("from_cells", Json())}, {"to_cells", a.value("to_cells", Json())},
+                  {"value_type", a.contains("value_type") ? a["value_type"] : cls == "field" || cls == "operator" ? Json(v.value_type) : Json()}, {"found", false}, {"id", Json()}};
+    if (cls == "operator") { e["from_manifold"] = at("from"); e["to_manifold"] = at("to"); }
+    else if (cls == "manifold") {                                            // a NEW manifold: its kind, and the counts its maker knows from its inputs
+      e["kind"] = a.value("kind", spec.value("type", Json()));
+      for (const auto& [ak, av] : a.items()) if (ak != "kind") e[ak] = av;
+    } else {
+      e["manifold"] = at("on");
+      if (e["manifold"].is_null() && !v.manifolds.empty()) e["manifold"] = manifold_name(db, v.manifolds[0]);
+    }
+    // FOUND: stored already under its name, of its class (complete); else to make
+    const std::optional<task::Cls> c = cls == "manifold" ? std::optional(task::Cls::manifold) : cls == "field" ? std::optional(task::Cls::field) : cls == "operator" ? std::optional(task::Cls::operator_)
+                                     : cls == "selection" ? std::optional(task::Cls::selection) : cls == "statistic" ? std::optional(task::Cls::statistic) : std::nullopt;
+    if (c && !name.empty()) {
+      task::Want w{.cls = *c};
+      w.name = name;
+      try { if (const auto n = subject.find(w)) { e["found"] = true; e["id"] = n->id; } } catch (const nxr::io::Error&) {}   // several of that name: not one found
+    }
+    out.push_back(std::move(e));
+  }
   return out;
 }
 
@@ -2042,16 +2109,66 @@ class JobCapture {
 };
 }  // namespace
 
+namespace {
+// an input a dry run plans first (`made_by`), as the planned run of its maker describes it: the maker's output of the input's class whose name the input looks for (else its only one of that class)
+Value planned_input(const Json& spec, const Json& params, const std::string& pipeline, const std::vector<Json>& reports) {
+  std::string cls;
+  for (const char* c : {"manifold", "field", "operator", "selection"}) if (spec.contains(c)) { cls = c; break; }
+  std::string want = spec.contains("where") && spec["where"].is_object() && spec["where"].contains("name") && spec["where"]["name"].is_string() ? spec["where"]["name"].get<std::string>() : std::string();
+  for (const auto& [k, v] : params.items()) {                               // `${p}` and a whole `$p`: the run's parameters
+    const std::string val = v.is_string() ? v.get<std::string>() : v.dump();
+    for (std::size_t a; (a = want.find("${" + k + "}")) != std::string::npos;) want.replace(a, k.size() + 3, val);
+    if (want == "$" + k) want = val;
+  }
+  Json chosen;
+  int of_class = 0;
+  for (const Json& r : reports)
+    for (const Json& o : r.value("outputs", Json::array())) {
+      if (o.value("class", std::string()) != cls) continue;
+      ++of_class;
+      if (chosen.is_null() || o.value("name", Json()) == want) chosen = o;
+    }
+  if (chosen.is_null() || (of_class > 1 && chosen.value("name", Json()) != want)) refuse("the input made first by `" + pipeline + "` is not among what its plan makes (" + (want.empty() ? cls : want) + ")");
+  Value v;
+  v.cls = cls;
+  const std::string name = chosen.value("name", std::string());
+  v.manifolds = cls == "operator" ? std::vector<std::string>{chosen.value("from_manifold", std::string()), chosen.value("to_manifold", std::string())}
+                                  : std::vector<std::string>{cls == "manifold" ? name : chosen.value("manifold", std::string())};
+  v.facts = Json{{"planned", true}, {"made_by", pipeline}, {"name", name}, {"attributes", chosen}};
+  return v;
+}
+// a dry run's refusal, as the run reports it
+bool is_refusal(const std::exception& e) {
+  if (const auto* io = dynamic_cast<const nxr::io::Error*>(&e)) return io->code() == nxr::io::code::invalid_argument;
+  return dynamic_cast<const std::invalid_argument*>(&e) != nullptr;
+}
+std::vector<Json> run_or_plan(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Definition& d, const Json& set, const RunOptions& opt, bool dry_run,
+                              const std::function<void(const Json&)>& progress);
+}  // namespace
+
 std::vector<Json> run(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Definition& d, const Json& set, const RunOptions& opt, bool dry_run,
                       const std::function<void(const Json&)>& progress) {
+  if (!dry_run) return run_or_plan(ds, sub, d, set, opt, false, progress);
+  try {
+    return run_or_plan(ds, sub, d, set, opt, true, progress);
+  } catch (const std::exception& e) {
+    if (!is_refusal(e)) throw;
+    return {Json{{"pipeline", d.name + "@" + std::to_string(d.version)}, {"refused", e.what()}}};   // a dry run REPORTS its refusal: what a caller checking a graph reads
+  }
+}
+
+namespace {
+std::vector<Json> run_or_plan(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Definition& d, const Json& set, const RunOptions& opt, bool dry_run,
+                              const std::function<void(const Json&)>& progress) {
   if (d.outputs.empty()) refuse("run " + d.name + ": the definition stores nothing (its steps end in sink nodes): compile it instead; run has nothing to store");
   // AN INPUT MADE FIRST (`made_by`: the eigensolve's intrinsic triangulation, made by its own definition on the surface): when nothing matches, the runner runs that shipped definition as its OWN
   // run (its own provenance and cache key), says what it made and why, and finds again. Nothing is made hidden inside this run.
   Json made_first_inputs = Json::array();
+  Values planned;                                                         // a dry run: the inputs it plans first, handed to the plan as described values
   // (the inputs as THIS run writes them out: an input under `when:` is made only when the run's parameters keep it, e.g. eigenmodes' triangulation for a surface, not for a graph)
   const Json made_params = parameters_of(d, set, opt.preset);
   const Json run_inputs = d.inputs.is_object() ? expand(d, made_params).inputs : Json::object();
-  if (!dry_run && run_inputs.is_object())
+  if (run_inputs.is_object())
     for (const auto& [port, spec] : run_inputs.items()) {
       if (!spec.is_object() || !spec.contains("made_by")) continue;
       const Json& params = made_params;
@@ -2088,7 +2205,7 @@ std::vector<Json> run(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, c
       // stored with other parameters, made again and replaced; none stored, made. A reader takes its region (`region`: the run's chunks, the bins it needs)
       const bool over_span = spec["made_by"].value("span", std::string()) == "recording";
       const bool whole_when_missing = spec["made_by"].value("span", std::string()) == "whole";   // made over the whole recording, only when none is stored, never replaced
-      if (found && !over_span) continue;
+      if (found && (!over_span || dry_run)) continue;                         // a dry run reads what is stored, never makes it again
       const std::string pipeline = spec["made_by"]["pipeline"].get<std::string>();
       const Json with_named = spec["made_by"].contains("with") ? with_value(spec["made_by"]["with"], params) : Json::object();
       // a value naming input X of this run (`{X}`, alone or inside a name: "{recording} atoms q12"; a composed chain's recording: the consumer's input) has X's name put in, the
@@ -2176,6 +2293,16 @@ std::vector<Json> run(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, c
       mo.requested_by = opt.requested_by;
       if (over_span) { mo.chunks = std::string("all"); mo.replace = true; mo.projectors = opt.projectors; }
       if (whole_when_missing) mo.chunks = std::string("all");
+      if (dry_run) {                                                         // PLANNED FIRST, never made: its maker's plan, then this plan on what it would make
+        const std::vector<Json> reps = run(ds, sub, md, with, mo, true, progress);
+        const Json entry = Json{{"input", port}, {"pipeline", pipeline}, {"with", with}, {"why", why}, {"runs", reps}};
+        for (const Json& r : reps)
+          if (r.contains("refused"))
+            refuse(d.name + ": its input `" + port + "` is made first by `" + pipeline + "`, which refuses: " + r["refused"].get<std::string>());
+        made_first_inputs.push_back(entry);
+        if (!planned.count(port)) planned[port] = planned_input(spec, params, pipeline, reps);
+        continue;
+      }
       const std::vector<Json> reps = run(ds, sub, md, with, mo, false, progress);
       bool hit = !reps.empty();
       for (const auto& r : reps) hit = hit && r.value("hit", false);
@@ -2184,11 +2311,13 @@ std::vector<Json> run(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, c
       made_first_inputs.push_back(Json{{"input", port}, {"pipeline", pipeline}, {"with", with}, {"why", why}, {"runs", static_cast<std::int64_t>(reps.size())}});
       }
     }
-  const auto plans = plan_runs(d, sub.db(), sub.id(), set, opt.preset, [&sub](const std::string& recording) { return nxr::pipelines::channel_facts(sub, recording); });     // every run planned before any is executed
+  const auto plans = plan_runs(d, sub.db(), sub.id(), set, opt.preset, [&sub](const std::string& recording) { return nxr::pipelines::channel_facts(sub, recording); }, planned);     // every run planned before any is executed
   std::vector<Json> out;
   for (const auto& P : plans) {
     if (dry_run) {
-      Json r = Json{{"pipeline", d.name + "@" + std::to_string(d.version)}, {"plan", P.text(sub.db())}, {"inputs", nxr::io::finder::describe(P.found)}, {"parameters", P.parameters}};
+      Json r = Json{{"pipeline", d.name + "@" + std::to_string(d.version)}, {"plan", P.text(sub.db())}, {"inputs", nxr::io::finder::describe(P.found)}, {"parameters", P.parameters},
+                    {"outputs", planned_outputs(P, sub.db(), sub.id())}};
+      if (!made_first_inputs.empty()) r["made_first"] = made_first_inputs;   // the inputs this run would make first, each its maker's planned run
       if (const auto a = d.anchor()) r["anchor"] = text(*P.found.at(*a).row, "name");
       out.push_back(r);
     } else {
@@ -2205,7 +2334,6 @@ std::vector<Json> run(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, c
   return out;
 }
 
-namespace {
 // the grid a member's selection records (`template`, else `grid_key`, in its parameters); null when it records none
 Json grid_recorded(const nxr::io::Row& r) {
   const Json pj = Json::parse(nxr::io::opt_text(r, "params_json").value_or("{}"), nullptr, false);
