@@ -134,7 +134,7 @@ int main() {
   {   // the parsed cell key and its count are properties: no array is read
     const auto cells = gain->property("cells");
     CHECK(cells["key"] == "0" && cells["stacked"] == false && cells["parts"].size() == 1 && cells["parts"][0]["rank"] == 0 && cells["parts"][0]["dual"] == false);
-    CHECK(gain->property("n_values") == 4 && s->selection("halves")->property("cells")["key"] == "0");
+    CHECK(gain->property("n_values") == 4 && s->selection("halves")->property("cell_parts")["key"] == "0");
     auto mixer = s->operator_("mix");
     CHECK(mixer->property("from_cells")["key"] == "0" && mixer->property("n_to_values") == 4 && mixer->properties().contains("n_from_values"));
   }

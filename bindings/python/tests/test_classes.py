@@ -82,3 +82,11 @@ def test_two_opens_are_one_subject(demo, tmp_path):
     nn.add.line(dataset=other, subject="S2", name="clock", n=10, spacing=0.01, unit="s")
     with pytest.raises(nn.InvalidArgumentError, match="lie in one subject"):
         nn.Operator.made(sensors, nn.open_dataset(other).subject("S2").manifold("clock"), np.ones((10, 4), np.float32), "spread")
+
+
+def test_cell_keys_are_properties(demo):
+    s = nn.open_dataset(demo).subject("S1")
+    gain, mix = s.field("gain"), s.operator("mix")
+    assert gain.cells == {"key": "0", "parts": [{"rank": 0, "dual": False}], "stacked": False} and gain.n_values == 4
+    assert s.selection("halves").cell_parts["key"] == "0"
+    assert mix.from_cells["stacked"] is False and mix.n_from_values == 4 and mix.n_to_values == 4

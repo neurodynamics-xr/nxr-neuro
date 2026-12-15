@@ -85,7 +85,7 @@ const std::vector<std::string>& Instance::own_property_names(Class c) {
                                                     "form", "coordinate_system", "origin", "spacing", "unit", "measure", "bounding_box",
                                                     "dimensions", "grid_record", "rate", "names"};
   static const std::vector<std::string> field = {"rate", "n_samples", "n_channels", "cells", "n_values"};
-  static const std::vector<std::string> selection = {"names", "cells"};
+  static const std::vector<std::string> selection = {"names", "cell_parts"};   // (`cells` is Selection's maker)
   static const std::vector<std::string> operator_ = {"from_cells", "to_cells", "n_from_values", "n_to_values"};
   static const std::vector<std::string> measurement = {"id", "merge", "n_members"};
   static const std::vector<std::string> none;
@@ -1397,7 +1397,7 @@ Related Selection::relation(const std::string& name) const {
   return Node::relation(name);
 }
 std::optional<Json> Selection::own_property(const std::string& name) const {
-  if (name == "cells") return cell_json(row().value("cell", std::string()));
+  if (name == "cell_parts") return cell_json(row().value("cell", std::string()));
   if (name != "names") return std::nullopt;
   if (!names_.is_null() || !stored() || !subject_) return names_;
   if (subject_->remote()) {   // as described
