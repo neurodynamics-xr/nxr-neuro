@@ -86,7 +86,7 @@ THE NOISE REFERENCE OF THE SPATIAL EVENTS (spec docs/specs/2026-11-14-spatial-ev
 named bursts (and outside the bad segments), stored as a STATISTIC beside the recording, so a reader compares a band's patches inside the bursts with the patches the same threshold finds where no burst is on. The chain, the stored baseline and the stored threshold are `run spatial_events`':
 `frames` without `within`, and `patches` with `outside` the bursts instead of `bursts` (the run leaves them out), `events: false` (outside the bursts the threshold, a percentile of the relative power there, makes patches on about 1 % of the vertices of every frame: they are counted, never stored as events).
 Both runs store `summary` (`spatial_events.summary.<recording>`: inside; `spatial_events_outside.summary.<recording>`: outside), the same layout: area_bin_0..31, level_<l>, per_frame_0..16, frames, patches. Inside and outside are compared per frame (the frames differ in number).
-WHAT IT CANNOT SAY: the reference is the band outside the bursts under the same instrument (the inverse's spread, volume conduction); it says what the threshold finds on non-burst frames, not that the patches inside the bursts are anything else than larger or more numerous than that.
+WHAT IT CANNOT SAY: the reference is the band outside the bursts under the same sensors and inverse (the inverse's spread, volume conduction); it says what the threshold finds on non-burst frames, not that the patches inside the bursts are anything else than larger or more numerous than that.
 
   nxr-neuro run spatial_events_outside --dataset <folder> --subject sub-01 --bursts '<bursts>' --all
 ```

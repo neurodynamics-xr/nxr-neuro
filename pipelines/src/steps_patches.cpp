@@ -118,7 +118,7 @@ StepSpec run_repeat_step() {
                " needs rows " + std::to_string(2 * sg) + " and " + std::to_string(2 * sg + 1));
     const nxr::selection::track_crossings::Pooled pa = pooled_of(A, sa, tiles), pb = pooled_of(B, sb, tiles);
     const nxr::selection::track_crossings::Repeat rep = nxr::selection::track_crossings::repeat(pa, pb, min_crossings);
-    const Json warnings = Json::array({"a repeat is two runs of one subject agreeing: they share the cortex, the kernel and the instrument's leakage, so it is evidence only against the lag-free null (piece 10), whose p-value this statistic waits for",
+    const Json warnings = Json::array({"a repeat is two runs of one subject agreeing: they share the cortex, the kernel and the inverse's leakage, so it is evidence only against the lag-free null (piece 10), whose p-value this statistic waits for",
                                        "a tile counts only with at least min_crossings crossings in both runs (the senses pooled); the whole recording's cosine is the count-weighted mean over those tiles"});
     Json pj = Json{{"warnings", warnings}, {"reference", "nxr vortex_cores.repeat, tile_dot (NMIN_TILE 10)"}};
     pj["rows"] = std::string("stage ") + (stage_name ? *stage_name : std::to_string(stage)) + ": rows " + std::to_string(2 * sa) + "/" + std::to_string(2 * sa + 1) + " of " + name_a + ", " + std::to_string(2 * sb) + "/" + std::to_string(2 * sb + 1) + " of " + name_b + " (sense +1 and -1, pooled)";
@@ -384,7 +384,7 @@ StepSpec cellquadrature_step() {
 // PATCHES ON A STATIC CORTICAL MAP (the hand-wired `patches compute` it replaces; spec docs/specs/2026-11-13-cortical-events.md, phase 1): the map filtered to a level's Weyl band (the band, a field), the band's
 // mean / max / min / abs_max per tile of the level (barycentric weights), the median and robust SD of the tile means (the baseline), the regions of the signed tile means that reach median + enter_sd SDs and
 // extend over tiles at median + exit_sd SDs (hysteresis over the tile graph: the patches, a set Selection), the band's values over the patches, the patches' own measures (area, tiles, centre), and the
-// summaries across the patches of each. It builds no instrument limit into the detection: the caller's min_area, named. It does not merge patches that do not touch.
+// summaries across the patches of each. It builds no resolution limit into the detection: the caller's min_area, named. It does not merge patches that do not touch.
 struct PatchState { Value map, tiles; Json p; };
 StepSpec patches_step() {
   StepSpec s;

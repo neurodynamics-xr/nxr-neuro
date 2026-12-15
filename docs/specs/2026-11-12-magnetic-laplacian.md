@@ -23,7 +23,7 @@ What the eigenpairs give:
   One number per subject, band (and window);
 - **higher modes:** further phase-consistent patterns, orthogonal to the first: a basis for complex cortical data that follows the measured flow.
 
-**Scope:** the method knows only its input, the averaged edge lags. Nothing in it knows the instrument, the kernel or where the phase
+**Scope:** the method knows only its input, the averaged edge lags. Nothing in it knows the sensors, the kernel or where the phase
 came from; the choice of edge weight is an OPTION a pipeline sets ("we are building a toolbox").
 
 ## The maths

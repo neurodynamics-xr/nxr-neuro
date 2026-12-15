@@ -480,7 +480,7 @@ void add_spatial_events_steps(std::vector<StepSpec>& r) {
                        {"levels", sc.facts["scale"]["levels"]}, {"size_cm", st.size_cm}, {"size_rule", "2*pi/sqrt(lambda_c), lambda_c the hat's geometric centre of the level's Weyl band (level 0: hi/sqrt2), in cm"},
                        {"diameter_rule", "2*sqrt(area/pi), cm"}, {"reference", "nxr::selection::corePatches (nxr vortex._core_patches) on relative power"},
                        {"warnings", Json::array({"a patch is a connected region of band power above the threshold (a percentile of the relative power outside the bursts, or a multiple of the baseline) inside a burst: it describes where the band is strong, not that a local generator is there (volume conduction and the inverse spread power over the cortex)",
-                                                 "the size is the hat level of the largest L2-normalised response at the patch's centre: octave-spaced, one level per patch, the instrument's blur inside it"})}};
+                                                 "the size is the hat level of the largest L2-normalised response at the patch's centre: octave-spaced, one level per patch, the inverse's point spread inside it"})}};
       for (auto it = rule.begin(); it != rule.end(); ++it) st.record[it.key()] = it.value();
       return std::any(std::make_shared<PatchState>(std::move(st)));
     };

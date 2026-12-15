@@ -541,7 +541,7 @@ MNE-Python, scipy or `eeg_positions`. Each golden sits next to its generator in 
 - **Q8. Slow-wave thresholds in absolute volts.**
   - **Recommendation:** the parameters in V (−80e-6 V, 140e-6 V) on EEG channels (the `type` Selection) by default, with the reference
     preparation explicit and recorded.
-  - Refuse nothing (tools, not instrument limits).
+  - Refuse nothing (tools, not resolution limits).
   - Record in the method's section that the counts depend on the reference.
   - A relative threshold (nxr's 20th percentile of N3 troughs) is a later named option and needs imported stages.
 - **Q9. A slow-wave event's extent.**

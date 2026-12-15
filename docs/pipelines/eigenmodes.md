@@ -67,7 +67,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 ## Notes from the definition
 
 ```text
-THE HODGE-DIRAC EIGENMODES OF A SURFACE: the patterns the cortex's own geometry allows, the basis every spatial band, flow and cycle pattern is read in (the instrument's spatial resolution: a
+THE HODGE-DIRAC EIGENMODES OF A SURFACE: the patterns the cortex's own geometry allows, the basis every spatial band, flow and cycle pattern is read in (the sensors' and the inverse's spatial resolution: a
 mode is resolved only as far as the mesh and the solve go). Solved on the surface's INTRINSIC TRIANGULATION (made by its own definition `intrinsic`; the runner makes it first when it is not stored)
 by the split solve (the Laplace-Beltrami ladder d0^T *1 d0 with *0: exact modes; the 2-form ladder *2 d1 *1^-1 d1^T *2 with *2: coexact modes), cut at ONE lambda, the constants out. By default the
 REFERENCE method of nxr (`nxr.eigen.hodge_dirac.solve_hodge`) and Rheome (`rheome.eigen.hodge_dirac`); the methods used before are named options (shift, slice, normalize, the *1 floor), every

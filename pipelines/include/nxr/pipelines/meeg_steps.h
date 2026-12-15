@@ -11,7 +11,7 @@
 
 namespace nxr::pipelines::expression {
 
-/** THE MINIMUM-NORM KERNEL'S INPUTS WITH THE RECORDING'S PROJECTORS, as each reference prepares them (the node `instrument.minimum_norm`):
+/** THE MINIMUM-NORM KERNEL'S INPUTS WITH THE RECORDING'S PROJECTORS, as each reference prepares them (the node `meeg.minimum_norm`):
  *  F [channels x 3N] the gain on all the channels; C [M x M] the noise covariance on the pick (channel indices into F's rows) with the pick's types; `projectors` the projector
  *  Operators on those channels; `covariance_projectors` the names of those the covariance's recording was read with.
  *  brainstorm: P (status 1 and 2, all channels) on the gain and both sides of C, then the average reference per family (process_inverse_2018).

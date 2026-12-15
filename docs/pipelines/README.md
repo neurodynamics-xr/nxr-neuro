@@ -4,7 +4,7 @@
 
 Every pipeline `nxr-neuro run <name>` knows, one page each: what it measures, its inputs, every parameter with its meaning, default and unit, its presets, the chain of nodes it runs and what it stores. The nodes are described in [../nodes.md](../nodes.md); the method behind each is in [../reference.md](../reference.md).
 
-The definitions of the MATHEMATICS come first (transforms, makers of grids and selections, reductions, the instrument and the geometry); then THE METHODS, the definitions that compose them, by family: `flow`, `opticalflow`, `bursts` (the sleep detectors and slow oscillations are its presets), `sourceimaging`.
+The definitions of the MATHEMATICS come first (transforms, makers of grids and selections, reductions, MEG and EEG and the geometry); then THE METHODS, the definitions that compose them, by family: `flow`, `opticalflow`, `bursts` (the sleep detectors and slow oscillations are its presets), `meeg`.
 
 ## The mathematics
 
@@ -94,7 +94,7 @@ The definitions of the MATHEMATICS come first (transforms, makers of grids and s
 | [`surrogate_lagfree_pairs`](surrogate_lagfree_pairs.md) | per burst, the lagged share of its sensors' second moment against lag-free Wishart draws of its own zero-lag second moment |
 | [`surrogate_lagfree_spatial_events`](surrogate_lagfree_spatial_events.md) | one draw of the lag-free surrogate of the spatial events (the same graph on a lag-free surrogate of the recording), its home map and patch summary as statistics |
 
-## The methods: `sourceimaging`
+## The methods: `meeg`
 
 | pipeline | what it does |
 |---|---|
@@ -106,7 +106,7 @@ The definitions of the MATHEMATICS come first (transforms, makers of grids and s
 | [`inverse_source_factor`](inverse_source_factor.md) | the minimum-norm kernel's source factor S = R G^T (head model and depth prior): the kernel is S M |
 | [`lcmv`](lcmv.md) | the LCMV beamformer of a head model, a data covariance and a noise covariance (Brainstorm 2016 or MNE-Python make_lcmv conventions) |
 | [`noisecov`](noisecov.md) | the noise covariance of a recording's good imaging channels over a span |
-| [`pointspread`](pointspread.md) | the instrument's blur at sampled vertices, read by the spatial events' chain |
+| [`pointspread`](pointspread.md) | the inverse's point spread at sampled vertices, read by the spatial events' chain |
 | [`region_pca`](region_pca.md) | each region's signal as the first principal component of its sources over a span (a linear map of the channels), signed as the reference signs it |
 | [`sourcepsd`](sourcepsd.md) | the band power of a recording's sources through an inverse kernel, per band |
 | [`sourcepsd_bins`](sourcepsd_bins.md) | the power of a recording's sources at every Welch bin of a band, through an inverse kernel |

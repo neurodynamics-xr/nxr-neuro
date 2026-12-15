@@ -3,7 +3,7 @@
 //   - the strongest event of each burst frame is at the planted blob (the narrow one in the first half of the window, the wide one in the second), inside the window; 2 513 of 2 520 frames
 //   - the SIZE ORDER: the wide blob's events have the larger characteristic size (size_cm: the level's centre wavelength) and the larger diameter than the narrow blob's
 //   - the HOME MAP: each planted vertex lies in a patch in about the half of the burst frames its blob is on
-//   (the sphere is small: its finest hat is 18.6 cm, so a patch is wider than the blob; on the cortex, levels reach 1 cm. What the test fixes is the chain's agreement with the plant, not the instrument's resolution.)
+//   (the sphere is small: its finest hat is 18.6 cm, so a patch is wider than the blob; on the cortex, levels reach 1 cm. What the test fixes is the chain's agreement with the plant, not the resolution of the measurement.)
 //   - stored as point events (a spans Selection of type patch, a member per patch on its frame, the attributes as measurements over it) and a home map statistic [vertex x (frames in a patch, frames)]
 //   - the result does not depend on the storage chunk (4096 against 1000) or the block of frames (100 against 256); a rerun is a hit
 //   - the DEFAULT threshold (percentile 99 of the relative power outside the window, `run spatial_threshold`) still finds the blobs
