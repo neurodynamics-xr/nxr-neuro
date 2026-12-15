@@ -24,6 +24,7 @@
 #include <utility>
 #include <vector>
 
+#include "nxr/spectral/shapes.h"
 #include "nxr/spectral/surface/graphtransforms.h"
 
 namespace nxr::spectral::graphfilterbank {
@@ -65,6 +66,8 @@ struct Member {
     double hi = std::numeric_limits<double>::quiet_NaN();
     double level = std::numeric_limits<double>::quiet_NaN();   // Meyer: the tiling level (Weyl: j)
     graphtransforms::Gain gain;
+    std::string shape;                   // the gain library's shape the member IS (nxr/spectral/shapes.h), with its parameters; empty where the gain is a
+    shapes::Parameters parameters;        // shape on a warped coordinate (itersine, logitersine) or a Meyer band with two edge half-widths
 };
 
 struct GraphFilterbank {
@@ -84,13 +87,11 @@ struct GraphFilterbank {
 /** Rheome's `designbank` on a range: Family::MexHat · Heat · Itersine · LogItersine. Throws on a signed or empty range. */
 GraphFilterbank design(Family family, const Range& range, const DesignOptions& options = {});
 
-/** Meyer's auxiliary ν: 0 → 1 on [0, 1], ν(x) + ν(1 − x) = 1, four derivatives flat at the ends. */
-double meyerNu(double x);
-/** The MEXICAN HAT of a spatial level: g(λ) = λs²·e^(−λs²/2) / max with s² = 2/centre, i.e. g = (λ/c)·e^(1 − λ/c): UNIT peak at λ = `centre`
- *  (> 0), 0 at λ = 0, a long tail e^(−λ/c) (no compact support: neighbouring levels overlap and do not add up; Meyer's do). It is the same shape as the bank's MexHat family tλe^(−tλ), t = 1/c, normalised. */
-double mexicanHat(double lambda, double centre);
-/** The λ above the peak where the hat's gain falls to `floor` (default 1e-3): how far the modes must reach for the eigen route to stand for the hat within `floor`. */
-double mexicanHatReach(double centre, double floor = 1e-3);
+// The shapes (meyerNu, mexicanHat, mexicanHatReach, meyerBand, heat, mexhat_scale, ...) are the gain library's: nxr/spectral/shapes.h.
+/** A BANK OF LIBRARY SHAPES: one member a parameter set of the shape `shape` (nxr/spectral/shapes.h, real, of one coordinate), its gain that shape there.
+ *  One member is a filter (heat at t, the wave at t, the Green's function, a spatial band's Mexican hat); a ladder of times is a bank (heat over the t_j).
+ *  Applied as any bank: gwt (one member: the filter; every member: the analysis), igwt (the synthesis), on the stored modes or by the Chebyshev series. */
+GraphFilterbank shapeBank(const std::string& shape, const std::vector<shapes::Parameters>& members);
 /** The Studio's / nxr's DYADIC (Meyer) frame over ascending edges: scaling [0,e₀], a wavelet per [e_{k−1},e_k], top [e_last,∞); Σ g² = 1. No edge: the one-member bank, the all-pass filter
  *  [0,∞) (a filterbank with one member is a filter). */
 GraphFilterbank dyadic(const std::vector<double>& edges, double halfWidth = 1.0 / 3.0);

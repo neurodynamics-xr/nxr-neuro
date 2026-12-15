@@ -282,6 +282,20 @@ void bind_grid(nb::module_& m) {
            }, "coordinates"_a, "members"_a = nb::none(),
            "The gains of the filters wanted (`members`: their indices, or a Selection of the bank's members; default every filter) on the product of the factors' "
            "points: [points x members], the first factor fastest on the points. Only those filters are evaluated.")
+      .def("analysis", [](const mf::Filterbank& b, const std::vector<Eigen::VectorXd>& coordinates, const Eigen::MatrixXcd& coefficients, nb::handle members) {
+             std::optional<std::vector<std::int64_t>> chosen;
+             if (!members.is_none()) {
+               nb::object list = nb::hasattr(members, "indices") ? nb::object(members.attr("indices")) : nb::borrow(members);
+               chosen.emplace();
+               for (nb::handle x : nb::iter(list)) chosen->push_back(nb::cast<std::int64_t>(nb::int_(x)));
+             }
+             return mf::filterbank_analysis(b, coordinates, coefficients, chosen);
+           }, "coordinates"_a, "coefficients"_a, "members"_a = nb::none(),
+           "THE ANALYSIS in the spectral form: a field's coefficients on the factors' spectral points (stored modes, stored FFT bins; [points x columns]) times each "
+           "filter's gains, one block a filter wanted (one filter: the FILTER).")
+      .def("synthesis", &mf::filterbank_synthesis, "coordinates"_a, "blocks"_a,
+           "THE SYNTHESIS in the spectral form: the sum over every filter of its block times its canonical dual g / sum g^2 (0 where no filter covers the point); "
+           "the inverse of the analysis where the bank covers.")
       .def("coverage", [](const mf::Filterbank& b, double solved_top) {
              if (!b.graph) throw std::invalid_argument("coverage is of an eigenvalue factor's filters");
              return nxr::spectral::graphfilterbank::coverage(*b.graph, b.domains[static_cast<std::size_t>(b.graphFactor)].top, solved_top);

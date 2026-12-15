@@ -3,7 +3,8 @@
 //
 //   hodgeAtoms(P, kind, mass, gains, vertices, type)  ->  C [K x J]: column j = gains ⊙ P(:, v_j) · mass(v_j) on the modes of the type's kind, 0 on the others.
 //
-// The delta at v (a unit density there) analysed onto the modes, weighted by one member's gain g(μ²): the scalar graph wavelet's analysis, kept to the modes of one kind.
+// The ANALYSIS OF AN IMPULSE (graphtransforms::impulses: the delta at v, a unit density there, on the modes), weighted by one member's gain g(μ²) and by the Hodge split's gain
+// (shapes::kindIndicator: the modes of one kind): the scalar graph wavelet's analysis, kept to the modes of one kind.
 //   Exact:   the exact modes (kind 0): a tangent current up the gradient of a bump at v (the 1-form parts of the coefficients).
 //   Coexact: the coexact modes (kind 2): a tangent current rotating round v (the 1-form parts).
 //   Normal:  the coexact modes (kind 2) too: the normal current through the 2-form parts, as currentDipoles and hodgeWeights read it (intrinsic_forms.h:

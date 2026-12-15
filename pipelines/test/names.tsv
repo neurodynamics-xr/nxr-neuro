@@ -317,6 +317,8 @@ python	spectral_igwt	nxr::spectral::igwt	ok
 python	spectral_jwt	nxr::spectral::jwt	ok
 python	spectral_ijwt	nxr::spectral::ijwt	ok
 python	spectral_kernelGains	nxr::spectral::kernelGains	ok
+python	spectral_gain	nxr::spectral::shapes::gain	ok
+python	spectral_gainShapes	nxr::spectral::shapes::gainShapes	ok
 python	spectral_timeBank	nxr::spectral::timefilterbank::timeBank	ok
 python	spectral_graphBank	nxr::spectral::graphfilterbank::graphBank	ok
 wasm	geometry.bff	nxr::geometry::parametrization::bff	ok

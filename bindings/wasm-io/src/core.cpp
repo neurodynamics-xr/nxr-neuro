@@ -294,6 +294,39 @@ val factor_js(const std::shared_ptr<const g::FactorGrid>& f) { return val(Factor
 struct Filterbank {
   ss::Filterbank b;
 };
+std::vector<Eigen::VectorXd> coordinates_of(val coordinates) {
+  std::vector<Eigen::VectorXd> coords;
+  for (unsigned i = 0, n = coordinates["length"].as<unsigned>(); i < n; ++i) {
+    const auto v = emscripten::vecFromJSArray<double>(val::global("Array").call<val>("from", coordinates[i]));
+    coords.push_back(Eigen::Map<const Eigen::VectorXd>(v.data(), static_cast<Eigen::Index>(v.size())));
+  }
+  return coords;
+}
+// a complex block {re, im (optional), shape: [rows, cols]} (row-major Float64Arrays) <-> Eigen
+Eigen::MatrixXcd complex_block(val block) {
+  const auto shape = emscripten::vecFromJSArray<double>(block["shape"]);
+  if (shape.size() != 2) throw std::invalid_argument("a block is {re, im, shape: [rows, cols]}");
+  const auto rows = static_cast<Eigen::Index>(shape[0]), cols = static_cast<Eigen::Index>(shape[1]);
+  const auto re = emscripten::vecFromJSArray<double>(val::global("Array").call<val>("from", block["re"]));
+  const bool hasIm = !block["im"].isUndefined() && !block["im"].isNull();
+  const auto im = hasIm ? emscripten::vecFromJSArray<double>(val::global("Array").call<val>("from", block["im"])) : std::vector<double>(re.size(), 0.0);
+  if (static_cast<Eigen::Index>(re.size()) != rows * cols || im.size() != re.size()) throw std::invalid_argument("a block's re and im hold rows x cols values");
+  Eigen::MatrixXcd M(rows, cols);
+  for (Eigen::Index r = 0; r < rows; ++r) for (Eigen::Index c = 0; c < cols; ++c) M(r, c) = {re[static_cast<std::size_t>(r * cols + c)], im[static_cast<std::size_t>(r * cols + c)]};
+  return M;
+}
+val complex_js(const Eigen::MatrixXcd& M) {
+  const auto n = static_cast<std::size_t>(M.size());
+  std::vector<double> re(n), im(n);
+  for (Eigen::Index r = 0; r < M.rows(); ++r) for (Eigen::Index c = 0; c < M.cols(); ++c) {
+    re[static_cast<std::size_t>(r * M.cols() + c)] = M(r, c).real(); im[static_cast<std::size_t>(r * M.cols() + c)] = M(r, c).imag();
+  }
+  val o = val::object();
+  val vr = val::global("Float64Array").new_(n), vi = val::global("Float64Array").new_(n);
+  if (n) { vr.call<void>("set", val(emscripten::typed_memory_view(n, re.data()))); vi.call<void>("set", val(emscripten::typed_memory_view(n, im.data()))); }
+  o.set("re", vr); o.set("im", vi); o.set("shape", js_ints({M.rows(), M.cols()}));
+  return o;
+}
 val bank_factors(const ss::Filterbank& b) {
   val out = val::array();
   for (std::size_t i = 0; i < b.domains.size(); ++i) {
@@ -815,6 +848,22 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
           o.set("data", data);
           o.set("shape", js_ints({R.rows(), R.cols()}));
           return o;
+        });
+      })
+      .function("analysis", +[](const Filterbank& b, val coordinates, val coefficients, val members) {   // one {re, im, shape} block a filter wanted
+        return guard([&] {
+          std::optional<std::vector<std::int64_t>> chosen;
+          if (!members.isUndefined() && !members.isNull()) chosen = ints_of(members);
+          val out = val::array();
+          for (const auto& w : ss::filterbank_analysis(b.b, coordinates_of(coordinates), complex_block(coefficients), chosen)) out.call<void>("push", complex_js(w));
+          return out;
+        });
+      })
+      .function("synthesis", +[](const Filterbank& b, val coordinates, val blocks) {   // the sum of every filter's block times its canonical dual
+        return guard([&] {
+          std::vector<Eigen::MatrixXcd> W;
+          for (unsigned i = 0, n = blocks["length"].as<unsigned>(); i < n; ++i) W.push_back(complex_block(blocks[i]));
+          return complex_js(ss::filterbank_synthesis(b.b, coordinates_of(coordinates), W));
         });
       })
       .function("coverage", +[](const Filterbank& b, double solved_top) {

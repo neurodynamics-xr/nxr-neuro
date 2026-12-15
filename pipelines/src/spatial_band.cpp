@@ -108,16 +108,16 @@ double hat_centre(const SurfaceLevel& L) {
   const fb::Member& m = L.bank.members[static_cast<std::size_t>(L.l)];
   return m.lo > 0 ? std::sqrt(m.lo * m.hi) : m.hi / std::sqrt(2.0);
 }
-// the level's gain: its Weyl member's (Meyer) or its Mexican hat
-gt::Gain level_gain(const SurfaceLevel& L, const SpatialBandOptions& o) {
-  if (!is_hat(o)) return L.bank.members[static_cast<std::size_t>(L.l)].gain;
-  const double c = hat_centre(L);
-  return [c](double lam) { return fb::mexicanHat(lam, c); };
+// the level's filter, a one-member bank of the gain library's shapes: its Weyl member (a Meyer band) or its Mexican hat
+fb::GraphFilterbank level_bank(const SurfaceLevel& L, const SpatialBandOptions& o) {
+  if (!is_hat(o)) { fb::GraphFilterbank b = L.bank; b.members = {L.bank.members[static_cast<std::size_t>(L.l)]}; return b; }
+  return fb::shapeBank("mexican_hat", {{{"centre", hat_centre(L)}}});
 }
+gt::Gain level_gain(const SurfaceLevel& L, const SpatialBandOptions& o) { return level_bank(L, o).members[0].gain; }
 // how far the modes must reach: the band's top with its Meyer edge (the gain is 0 above hi * 2^halfWidth), or where the hat is under kHatFloor
 double band_reach(const SurfaceLevel& L, const SpatialBandOptions& o) {
   const fb::Member& m = L.bank.members[static_cast<std::size_t>(L.l)];
-  if (is_hat(o)) return fb::mexicanHatReach(hat_centre(L), kHatFloor);
+  if (is_hat(o)) return nxr::spectral::shapes::mexicanHatReach(hat_centre(L), kHatFloor);
   const double h = std::isfinite(L.bank.halfWidth) ? L.bank.halfWidth : 1.0 / 3.0;
   return m.hi * std::pow(2.0, h);
 }
@@ -146,22 +146,12 @@ SpatialBand build_mesh_band(const SurfaceInput& S, const SurfaceLevel& L, const 
   out.info = Json{{"level", l}, {"member", l}, {"role", member.role == fb::Role::Scaling ? "scaling" : "wavelet"}, {"lambda_min", member.lo}, {"lambda_max", member.hi},
                   {"wavelength_m", L.record.value("wavelength_m", std::nan(""))}, {"half_width_octaves", 1.0 / 3.0}, {"weyl_area_m2", L.piece_area}, {"transform", opt.transform}};
   { const Json si = shape_info(L, opt); for (const auto& [k, v] : si.items()) out.info[k] = v; }
-  const fb::GraphFilterbank bank = L.bank;
+  const fb::GraphFilterbank bank = level_bank(L, opt);      // one member: the level's filter, applied by the bank's transforms (spectral form or the Chebyshev cell form)
   if (opt.transform == "exact") {
     if (nV > 4096) invalid("spatial band: the exact transform is the dense eigen-decomposition: at most 4096 vertices, this surface has " + std::to_string(nV) + "; use chebyshev");
-    Eigen::MatrixXd Ld(Lap), Md = Eigen::MatrixXd::Zero(nV, nV);
-    for (std::int64_t i = 0; i < nV; ++i) Md(i, i) = mass[static_cast<std::size_t>(i)];
-    Eigen::GeneralizedSelfAdjointEigenSolver<Eigen::MatrixXd> es(Ld, Md);
-    auto T = std::make_shared<gt::EigenTransform>();
-    T->phi = es.eigenvectors(); T->lambda = es.eigenvalues().cwiseMax(0.0); T->mass = M;
+    const auto T = std::make_shared<gt::EigenTransform>(gt::denseEigenTransform(Lap, M));
     out.info["modes"] = static_cast<std::int64_t>(T->lambda.size());
-    if (is_hat(opt)) {
-      auto gv0 = std::make_shared<Eigen::VectorXd>(T->lambda.size());
-      for (Eigen::Index k = 0; k < gv0->size(); ++k) (*gv0)(k) = gain(T->lambda(k));
-      out.apply = [T, gv0](const Eigen::MatrixXd& F) { return Eigen::MatrixXd(T->phi * (gv0->asDiagonal() * (T->phi.transpose() * (T->mass * F)))); };
-    } else {
-      out.apply = [bank, l, T](const Eigen::MatrixXd& F) { return nxr::spectral::gwt(bank, l, *T, F); };
-    }
+    out.apply = [bank, T](const Eigen::MatrixXd& F) { return nxr::spectral::gwt(bank, 0, *T, F); };
     if (opt.riesz) {
       const auto G = std::make_shared<nxr::spectral::Gradient>(riesz_gradient(S, {}));
       const auto gR = nxr::spectral::rieszGain(gain);
@@ -185,8 +175,7 @@ SpatialBand build_mesh_band(const SurfaceInput& S, const SurfaceLevel& L, const 
   }
   auto op = std::make_shared<gt::ChebyshevOperator>(Lap, M, lmax, order);
   out.info["order"] = order; out.info["series_error"] = err; out.info["lambda_top"] = lmax;
-  if (is_hat(opt)) out.apply = [gain, op](const Eigen::MatrixXd& F) { return gt::chebyshev(*op, gain, F); };
-  else out.apply = [bank, l, op](const Eigen::MatrixXd& F) { return nxr::spectral::gwt(bank, l, *op, F); };
+  out.apply = [bank, op](const Eigen::MatrixXd& F) { return nxr::spectral::gwt(bank, 0, *op, F); };
   if (opt.riesz) {
     // the series of g/√λ: it must follow ITS gain within the tolerance (a scaling member's gain is not 0 at λ = 0: g/√λ is singular and no series follows it, refused)
     const gt::Gain gR = nxr::spectral::rieszGain(gain);

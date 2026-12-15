@@ -59,7 +59,7 @@ int main() {
   const auto graph_filter = sp::filter(modes, lam, "meyer", 900.0, 2.0, 0.5);
   const Eigen::VectorXcd* g = graph_filter.form().diagonalValues();
   bool gains_ok = g && g->size() == K;
-  for (std::int64_t k = 0; gains_ok && k < K; ++k) gains_ok = std::abs((*g)[k].real() - sp::timefilterbank::meyerBand(lam[k], 450.0, 1800.0, 0.5)) < 1e-15 && (*g)[k].imag() == 0;
+  for (std::int64_t k = 0; gains_ok && k < K; ++k) gains_ok = std::abs((*g)[k].real() - sp::shapes::meyerBand(lam[k], 450.0, 1800.0, 0.5)) < 1e-15 && (*g)[k].imag() == 0;
   CHECK(gains_ok && graph_filter.form().name() == "filter");
 
   // tutorial 25's joint wavelet: (syn F_g ana) ⊗ (ifft F_t fft), localized by (e_v ⊗ e_t) and read on a run of the time line

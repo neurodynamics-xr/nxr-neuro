@@ -1,5 +1,6 @@
 // nxr::spectral::timefilterbank — see include/nxr/timebank.h and docs/specs/2026-11-10-filterbanks.md.
 #include "nxr/spectral/line/timefilterbank.h"
+#include "nxr/spectral/shapes.h"
 #include "nxr/spectral/surface/graphtransforms.h"
 #include "nxr/spectral/line/filters_fir.h"
 #include "nxr/spectral/line/fourier.h"
@@ -16,24 +17,6 @@ using Eigen::VectorXd;
 namespace fb = nxr::spectral::graphfilterbank;
 namespace gt = nxr::spectral::graphtransforms;
 static constexpr double kPi = 3.14159265358979323846;
-
-namespace {
-double angle(double x, double e, double h) { return (kPi / 2) * fb::meyerNu((std::log2(x / e) + h) / (2 * h)); }
-}
-
-double meyerBand(double x, double lo, double hi, double h) {
-    if (!(x > 0)) return lo > 0 ? 0.0 : 1.0;
-    const double rise = lo > 0 ? std::sin(angle(x, lo, h)) : 1.0;
-    const double fall = std::isfinite(hi) ? std::cos(angle(x, hi, h)) : 1.0;
-    return rise * fall;
-}
-
-double morletBand(double x, double lo, double hi) {
-    if (!(hi > lo)) throw std::invalid_argument("timefilterbank::morletBand: needs lo < hi");
-    const double f0 = (lo + hi) / 2, sigma = (hi - lo) / (2 * std::sqrt(2 * std::log(2.0)));
-    const double z = (std::fabs(x) - f0) / sigma;
-    return std::exp(-0.5 * z * z);
-}
 
 static constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
 
@@ -68,7 +51,7 @@ MatrixXd bandGains(const VectorXd& freqs, const std::vector<std::pair<double, do
   for (const auto& b : bands) if (!(b.second > b.first) || !(b.first > 0)) throw std::invalid_argument("a band needs 0 < lo < hi");
   if (family == Family::Morlet) {
     for (Eigen::Index b = 0; b < nb; ++b)
-      for (Eigen::Index k = 0; k < nf; ++k) g(b, k) = freqs(k) == 0 ? 0.0 : morletBand(std::abs(freqs(k)), bands[b].first, bands[b].second);
+      for (Eigen::Index k = 0; k < nf; ++k) g(b, k) = freqs(k) == 0 ? 0.0 : shapes::morletBand(std::abs(freqs(k)), bands[b].first, bands[b].second);
     return g;
   }
   // nxr band_gains: edges in log2 f, a cos/sin crossover half an octave wide centred on each shared edge, the outer edges taper to zero the same way
@@ -139,11 +122,11 @@ GaborGrid gaborGrid(double sigmaMin, double sigmaMax, int perOctave, double fMin
 Gain1 bandGain(const BandShape& shape) {
     const double lo = shape.lo, hi = shape.hi;
     if (!(hi > lo)) throw std::invalid_argument("bandGain: a band is [lo, hi] with lo < hi");
-    if (shape.family == "morlet") return [lo, hi](double f) { return morletBand(f, lo, hi); };
+    if (shape.family == "morlet") return [lo, hi](double f) { return shapes::morletBand(f, lo, hi); };
     if (shape.family == "meyer") {
         if (!shape.halfWidth) throw std::invalid_argument("bandGain: a meyer band states its half-width (octaves)");
         const double halfWidth = *shape.halfWidth;
-        return [lo, hi, halfWidth](double f) { return meyerBand(f, lo, hi, halfWidth); };
+        return [lo, hi, halfWidth](double f) { return shapes::meyerBand(f, lo, hi, halfWidth); };
     }
     if (shape.family == "morlet_ladder") {
         if (!shape.ladderMinimum || !shape.ladderMaximum || !shape.voices) throw std::invalid_argument("bandGain: a morlet_ladder band states its ladder's minimum, maximum and voices");
@@ -194,24 +177,6 @@ std::vector<double> windowEdges(std::size_t nfft, double fs, const std::optional
     return edges;
 }
 
-namespace {
-
-double itersine(double u) { return std::abs(u) <= 1 ? std::sin(0.5 * kPi * std::pow(std::cos(0.5 * kPi * u), 2)) : 0.0; }
-
-// the three continuous-wavelet mothers in frequency, peak 2 (cwtfilterbank's bandpass normalisation); x = ω_peak · f / fc
-double morse(double x, double beta, double gamma) {
-    if (!(x > 0)) return 0.0;
-    const double loga = std::log(2.0) + (beta / gamma) * (1.0 + std::log(gamma / beta));
-    return std::exp(loga + beta * std::log(x) - std::pow(x, gamma));
-}
-double amor(double x) { return x > 0 ? 2.0 * std::exp(-0.5 * (x - 6) * (x - 6)) : 0.0; }
-double bump(double x) {
-    const double u = (x - 5.0) / 0.6;
-    return std::abs(u) < 1 ? 2.0 * std::exp(1.0 - 1.0 / (1.0 - u * u)) : 0.0;
-}
-
-}  // namespace
-
 TimeFilterbank timeBank(const Design& d, std::size_t nfft, double fs) {
     if (nfft < 2 || !(fs > 0)) throw std::invalid_argument("timebank::design: nfft >= 2 and fs > 0");
     if (!(d.gain > 0) || !std::isfinite(d.gain)) throw std::invalid_argument("timebank::design: the gain is the peak in-band response, a positive number");
@@ -261,12 +226,12 @@ TimeFilterbank timeBank(const Design& d, std::size_t nfft, double fs) {
         auto xi = [V, a](double af) { return V * std::log2(std::max(af, std::numeric_limits<double>::min()) / a); };
         const double K0 = kLo, KE = kHi;
         addLow(Role::Lowpass, 0.0, a * std::pow(2.0, K0 / V),
-                  [=](double af) { const double x = xi(af); return x < K0 ? sc * std::sqrt(std::max(1.0 - std::pow(itersine(x - K0), 2), 0.0)) : 0.0; });
+                  [=](double af) { const double x = xi(af); return x < K0 ? sc * std::sqrt(std::max(1.0 - std::pow(shapes::itersine(x - K0), 2), 0.0)) : 0.0; });
         for (int k = kLo; k <= kHi; ++k)
             add(Role::Band, a * std::pow(2.0, static_cast<double>(k) / V), a * std::pow(2.0, (k - 1.0) / V), a * std::pow(2.0, (k + 1.0) / V),
-                [=](double af) { return sc * itersine(xi(af) - k); });
+                [=](double af) { return sc * shapes::itersine(xi(af) - k); });
         add(Role::Highpass, kNaN, a * std::pow(2.0, KE / V), fs / 2,
-            [=](double af) { const double x = xi(af); return x > KE ? sc * std::sqrt(std::max(1.0 - std::pow(itersine(x - KE), 2), 0.0)) : 0.0; });
+            [=](double af) { const double x = xi(af); return x > KE ? sc * std::sqrt(std::max(1.0 - std::pow(shapes::itersine(x - KE), 2), 0.0)) : 0.0; });
         b.total = G * G;
         break;
     }
@@ -275,7 +240,7 @@ TimeFilterbank timeBank(const Design& d, std::size_t nfft, double fs) {
             for (const auto& [lo, hi] : d.bands) {
                 if (!(lo >= 0 && hi > lo)) throw std::invalid_argument("timebank::design: a Meyer band is [lo, hi] Hz, 0 <= lo < hi");
                 const double hw = d.halfWidth;
-                add(Role::Band, std::sqrt(std::max(lo, 1e-12) * hi), lo, hi, [sc, lo, hi, hw](double af) { return sc * meyerBand(af, lo, hi, hw); });
+                add(Role::Band, std::sqrt(std::max(lo, 1e-12) * hi), lo, hi, [sc, lo, hi, hw](double af) { return sc * shapes::meyerBand(af, lo, hi, hw); });
             }
             b.total = kNaN;
             break;
@@ -317,9 +282,9 @@ TimeFilterbank timeBank(const Design& d, std::size_t nfft, double fs) {
         if (d.atoms.empty()) throw std::invalid_argument("timebank::design: Gabor needs atoms (see gaborGrid)");
         for (const auto& [s, f] : d.atoms) {
             if (!(s > 0) || !(f > 0)) throw std::invalid_argument("timebank::design: a Gabor atom needs σ > 0 and f > 0");
-            const double c = G * std::pow(kPi * s * s, -0.25) * std::sqrt(2 * kPi) * s, sf = 1.0 / (2 * kPi * s);
+            const double sf = 1.0 / (2 * kPi * s);
             Member m; m.role = Role::Band; m.sign = +1; m.fc = f; m.lo = std::max(0.0, f - sf); m.hi = f + sf; m.width = s;
-            m.gain = [c, s, f](double nu) { return nu > 0 ? c * std::exp(-2 * kPi * kPi * s * s * (nu - f) * (nu - f)) : 0.0; };
+            m.gain = [G, s, f](double nu) { return G * shapes::gaborUnitEnergy(nu, s, f); };
             b.members.push_back(std::move(m));
         }
         b.total = kNaN;
@@ -329,7 +294,7 @@ TimeFilterbank timeBank(const Design& d, std::size_t nfft, double fs) {
         if (d.family == Family::Morlet && !d.bands.empty()) {   // the fixed-band Morlet: one member a band
             for (const auto& [lo, hi] : d.bands) {
                 if (!(lo > 0 && hi > lo)) throw std::invalid_argument("timebank::design: a band needs 0 < lo < hi");
-                add(Role::Band, 0.5 * (lo + hi), lo, hi, [sc, lo, hi](double af) { return sc * morletBand(af, lo, hi); });
+                add(Role::Band, 0.5 * (lo + hi), lo, hi, [sc, lo, hi](double af) { return sc * shapes::morletBand(af, lo, hi); });
             }
             b.total = kNaN;
             break;
@@ -343,19 +308,19 @@ TimeFilterbank timeBank(const Design& d, std::size_t nfft, double fs) {
                 if (!analytic) {   // nxr's joint.morlet: a Gaussian about the SIGNED centre ±fc over the whole two-sided axis (its tail across f = 0 is e^(−cycles²/2), kept)
                     for (int sgn : {+1, -1}) {
                         Member m; m.role = Role::Band; m.sign = sgn; m.fc = fc;
-                        m.gain = [G, fc, w, sgn](double f) { return G * std::exp(-0.5 * std::pow((f - sgn * fc) / w, 2)); };
+                        m.gain = [G, fc, w, sgn](double f) { return G * shapes::gaussian(f, sgn * fc, w); };
                         b.members.push_back(std::move(m));
                     }
                     continue;
                 }
-                onAbs = [G, fc, w](double af) { return G * std::exp(-0.5 * std::pow((af - fc) / w, 2)); };
+                onAbs = [G, fc, w](double af) { return G * shapes::gaussian(af, fc, w); };
             } else if (d.family == Family::Morse) {
                 const double gam = d.gamma, beta = d.timeBandwidth / d.gamma, wp = std::pow(beta / gam, 1.0 / gam);
-                onAbs = [G, fc, gam, beta, wp](double af) { return 0.5 * G * morse(wp * af / fc, beta, gam); };
+                onAbs = [G, fc, gam, beta, wp](double af) { return 0.5 * G * shapes::morse(wp * af / fc, beta, gam); };
             } else if (d.family == Family::Amor) {
-                onAbs = [G, fc](double af) { return 0.5 * G * amor(6.0 * af / fc); };
+                onAbs = [G, fc](double af) { return 0.5 * G * shapes::amor(6.0 * af / fc); };
             } else {
-                onAbs = [G, fc](double af) { return 0.5 * G * bump(5.0 * af / fc); };
+                onAbs = [G, fc](double af) { return 0.5 * G * shapes::bump(5.0 * af / fc); };
             }
             add(Role::Band, fc, kNaN, kNaN, onAbs);
         }

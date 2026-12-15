@@ -82,6 +82,15 @@ Filterbank filterbank_on(const std::vector<FilterDomain>& domains, double halfWi
  *  the first factor fastest on the points; only those filters are evaluated */
 Eigen::MatrixXd filterbank_gains(const Filterbank& bank, const std::vector<Eigen::VectorXd>& coordinates,
                                  const std::optional<std::vector<std::int64_t>>& members = std::nullopt);
+/** FILTER, ANALYSIS AND SYNTHESIS IN THE SPECTRAL FORM (the default): a field's coefficients on the factors' spectral points (a surface's stored modes at their
+ *  eigenvalues, a line's stored FFT bins at their frequencies; a product's points the first factor fastest), [points x columns], real or complex.
+ *  filterbank_analysis: one block a filter wanted (default: every one), W_m = g_m ⊙ C, the bank's members an axis; one filter is a FILTER.
+ *  filterbank_synthesis: C = Σ_m d_m ⊙ W_m over EVERY filter, d_m = g_m / Σ_m' g_m'² the canonical dual (0 where no filter covers the point): exact where the
+ *  bank covers, so filterbank_synthesis(filterbank_analysis(C)) = C there. The cell forms (the Chebyshev series in the operator, taps in time) are the
+ *  banks' own transforms (gwt, igwt; wt, iwt) on the bank's members. std::invalid_argument on sizes that disagree. */
+std::vector<Eigen::MatrixXcd> filterbank_analysis(const Filterbank& bank, const std::vector<Eigen::VectorXd>& coordinates, const Eigen::MatrixXcd& coefficients,
+                                                  const std::optional<std::vector<std::int64_t>>& members = std::nullopt);
+Eigen::MatrixXcd filterbank_synthesis(const Filterbank& bank, const std::vector<Eigen::VectorXd>& coordinates, const std::vector<Eigen::MatrixXcd>& blocks);
 /** THE FILTERBANK OF A MANIFOLD, made or stored: filterbank_on its grid's structure (structure_of: the rows alone, no array read when they hold the measure and the
  *  stored tree); each factor's domain carries the structure's `source`. */
 Filterbank filterbank_of(const std::shared_ptr<io::classes::Manifold>& manifold, const grid::GridMode& mode = {}, double halfWidth = 1.0 / 3.0);

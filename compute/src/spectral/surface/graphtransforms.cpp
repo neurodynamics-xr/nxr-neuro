@@ -8,6 +8,7 @@
 #include <cmath>
 #include <random>
 #include <stdexcept>
+#include <string>
 
 namespace nxr::spectral::graphtransforms {
 namespace {
@@ -153,6 +154,26 @@ double chebyshevError(const Gain& g, double lmax, int order, int samples) {
         worst = std::max(worst, std::abs(g(l) - chebyshevEval(c, lmax, l)));
     }
     return worst;
+}
+
+Eigen::MatrixXd impulses(const Eigen::MatrixXd& modeRows, const Eigen::VectorXd& mass, const std::vector<int>& vertices) {
+    const Eigen::Index n = modeRows.cols();
+    if (mass.size() != n) throw std::invalid_argument("impulses: the modes have " + std::to_string(n) + " cells; mass has " + std::to_string(mass.size()));
+    for (const int v : vertices)
+        if (v < 0 || v >= n) throw std::invalid_argument("impulses: vertex " + std::to_string(v) + " outside [0, " + std::to_string(n) + ")");
+    Eigen::VectorXd colMass(static_cast<Eigen::Index>(vertices.size()));
+    for (Eigen::Index j = 0; j < colMass.size(); ++j) colMass(j) = mass(vertices[static_cast<std::size_t>(j)]);
+    return modeRows(Eigen::all, vertices) * colMass.asDiagonal();     // one gather, scaled by the cells' mass
+}
+
+EigenTransform denseEigenTransform(const Eigen::SparseMatrix<double>& L, const Eigen::SparseMatrix<double>& mass, Eigen::Index maxRows) {
+    const Eigen::Index n = L.rows();
+    if (n > maxRows) throw std::invalid_argument("denseEigenTransform: the dense eigen-decomposition takes at most " + std::to_string(maxRows) + " rows, this operator has " + std::to_string(n) + "; read the stored modes or use the Chebyshev series");
+    if (mass.rows() != n || L.cols() != n) throw std::invalid_argument("denseEigenTransform: L and the mass are square and of one size");
+    Eigen::GeneralizedSelfAdjointEigenSolver<Eigen::MatrixXd> es{Eigen::MatrixXd(L), Eigen::MatrixXd(mass)};
+    EigenTransform T;
+    T.phi = es.eigenvectors(); T.lambda = es.eigenvalues().cwiseMax(0.0); T.mass = mass;
+    return T;
 }
 
 }  // namespace nxr::spectral::graphtransforms

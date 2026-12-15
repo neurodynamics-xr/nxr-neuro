@@ -130,6 +130,10 @@ Eigen::MatrixXd projectOneForm(const IntrinsicComplex& c, const Modes& m, const 
 Eigen::MatrixXd synthesizeOneForm(const IntrinsicComplex& c, const Modes& m, const Eigen::MatrixXd& coef);   // [nE x m]
 Eigen::MatrixXd projectTwoForm(const IntrinsicComplex& c, const Modes& m, const Eigen::MatrixXd& sigma);   // [K x m]; 0 on exact modes
 Eigen::MatrixXd synthesizeTwoForm(const IntrinsicComplex& c, const Modes& m, const Eigen::MatrixXd& coef);   // [nF x m]
+/** THE HODGE SPLIT AS A GAIN on the stored Hodge–Dirac modes (spectral form; the Poisson solves of hodge_decomposition.h are its cell form): mode k's gain toward
+ *  the potential of the parts of kind `kind`, the kind's indicator times 1/μ_k (nxr/spectral/shapes.h: kindIndicator, diracInverse). The gradient potential α is
+ *  Σ_k g_k(0) c_k P_k (exactPotential), the rotational stream function ψ the coexact modes' 2-form parts read the same way (coexactStream). */
+double hodgePotentialGain(const Modes& m, Eigen::Index k, int kind);
 Eigen::MatrixXd exactPotential(const Modes& m, const Eigen::MatrixXd& coef);                  // [V x m] Σ_exact c_k P_k / μ_k
 Eigen::MatrixXd coexactStream(const IntrinsicComplex& c, const Modes& m, const Eigen::MatrixXd& coef);  // [V x m] vertexDensity(Σ_coexact c_k X2_k / μ_k)
 /** THE STREAM FUNCTION AT THE VERTICES of 2-form parts `twoForm` [nF x m] on a triangulation of `nV` vertices (`faces` [3 nF] its faces' corners, `star2` [nF] its ⋆2 = 1 / area):

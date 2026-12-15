@@ -133,7 +133,7 @@ int main() {
   // THE DIRECT COMPUTATION on the whole recording: the band's taps over every sample (reflected at the recording's ends), the kernel, |x|² summed over a
   // source's three rows, the mean over [s0, s1) without the bad samples
   auto direct = [&](const std::vector<float>& K, int rows, int per, double lo, double hi, std::int64_t s0, std::int64_t s1, bool analytic) {
-    const auto gain = [&](double f) { return nxr::spectral::timefilterbank::morletBand(f, lo, hi); };
+    const auto gain = [&](double f) { return nxr::spectral::shapes::morletBand(f, lo, hi); };
     const auto h = nxr::spectral::gainTaps(gain, sfreq, false), q = nxr::spectral::gainTaps(gain, sfreq, true);
     const auto re = nxr::spectral::convolveRows(xf.data(), M, T, h, 0, T, false);
     const auto im = analytic ? nxr::spectral::convolveRows(xf.data(), M, T, q, 0, T, true) : std::vector<float>();

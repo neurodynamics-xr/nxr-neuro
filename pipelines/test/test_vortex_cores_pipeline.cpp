@@ -220,7 +220,7 @@ int main() {
   SpatialBandOptions sbo; sbo.transform = "exact"; sbo.spatial_shape = "mexhat"; sbo.glued = true;
   const SpatialBand sband = make_spatial_band(ds, sub, S, SL, sbo);
   const std::int64_t Vg = sband.glued_vertices;
-  const auto gain = [&](double f) { return nxr::spectral::timefilterbank::morletBand(f, 8.0, 12.0); };
+  const auto gain = [&](double f) { return nxr::spectral::shapes::morletBand(f, 8.0, 12.0); };
   const auto h = nxr::spectral::gainTaps(gain, sfreq, false);
   const auto re = nxr::spectral::convolveRows(xf.data(), M, T, h, 0, T, false);
   Eigen::MatrixXd Re(M, T);                                                      // the band-passed real signal (taps), for the power check below
