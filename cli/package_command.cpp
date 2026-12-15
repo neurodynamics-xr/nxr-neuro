@@ -164,7 +164,8 @@ int package_main(const std::vector<std::string>& argv) {
     if (const auto f = a.maybe("--roots")) {
       std::ifstream in(*f);
       if (!in) throw Error(code::not_found, *f + ": cannot read the stated origins");
-      for (const auto& [name, o] : Json::parse(in).items())
+      const Json stated = Json::parse(in);   // kept: a range over a temporary's items() would dangle
+      for (const auto& [name, o] : stated.items())
         roots[name] = OriginRecord{o.at("source").get<std::string>(), o.at("licence").get<std::string>(), o.at("attribution").get<std::string>(), o.at("redistributable").get<bool>()};
     }
     const OriginCompletion c = complete_origins(a.get("--package"), roots, a.flag.count("--dry-run") > 0);
