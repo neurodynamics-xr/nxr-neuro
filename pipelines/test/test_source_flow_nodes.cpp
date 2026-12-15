@@ -94,8 +94,8 @@ int main() {
   // ── the cortex: two spheres as hemispheres of one surface ──
   Sphere left = sphere(2, 80, 0.0), right = sphere(2, 80, 3.0);
   const int nV = static_cast<int>(left.positions.size() / 3);
-  left.package.meta["input_component_of"] = "cortex"; left.package.meta["input_from_index"] = 0; left.package.meta["name"] = "left";
-  right.package.meta["input_component_of"] = "cortex"; right.package.meta["input_from_index"] = nV; right.package.meta["name"] = "right";
+  left.package.meta["input_component_of"] = "cortex"; left.package.meta["input_from_index"] = 0; left.package.meta["name"] = "left"; left.package.meta["input_surface_id"] = "left_input";
+  right.package.meta["input_component_of"] = "cortex"; right.package.meta["input_from_index"] = nV; right.package.meta["name"] = "right"; right.package.meta["input_surface_id"] = "right_input";
 
   // ── the sensor sheet: 42 channels, a complete mass-orthonormal coordinate set (synthesis Psi = mass^-1/2 x an orthogonal matrix), the constant first ──
   const int channels = 42;
@@ -143,7 +143,7 @@ int main() {
     // the right hemisphere's operator from its own rows: the mode analysis of rows [3 nV, 6 nV) alone
     ng::Array alone = kernel;
     alone.rows = 3 * nV; alone.data.assign(kernel.data.begin() + 3 * nV * channels, kernel.data.end());
-    alone.meta.erase("to_manifold_id");
+    alone.meta["to_manifold_id"] = "right_input";
     ng::Array own = right.package; own.meta.erase("input_from_index");
     const ng::Array direct = run_array("spectral.mode_analysis", ng::Arrays{{"package", own}, {"kernel", alone}}, modeChoice).at("operator");
     CHECK((matrix_of(direct) - matrix_of(cortexRight)).cwiseAbs().maxCoeff() == 0);
@@ -154,7 +154,7 @@ int main() {
     glued.meta["keep"] = keep; glued.meta.erase("input_from_index");
     std::vector<double> inputPositions(left.positions.begin(), left.positions.begin() + 3 * (nV - 2));
     glued.meta["input_positions"] = inputPositions;
-    ng::Array wall = kernel; wall.rows = 3 * (nV - 2); wall.data.assign(kernel.data.begin(), kernel.data.begin() + 3 * (nV - 2) * channels); wall.meta.erase("to_manifold_id");
+    ng::Array wall = kernel; wall.rows = 3 * (nV - 2); wall.data.assign(kernel.data.begin(), kernel.data.begin() + 3 * (nV - 2) * channels); wall.meta["to_manifold_id"] = "left_input";
     const ng::Array g = run_array("spectral.mode_analysis", ng::Arrays{{"package", glued}, {"kernel", wall}}, modeChoice).at("operator");
     // its operator equals the analysis of the kernel with the bridge rows zero: compare with a kernel whose bridge-source rows (the wall's) are 1e6 — nothing changes
     ng::Array loud = wall;
@@ -170,6 +170,16 @@ int main() {
       onGlued.meta["to_manifold_id"] = "elsewhere";
       own.meta["input_positions"] = std::vector<double>(left.positions.begin(), left.positions.begin() + 3 * (nV - 2));
       CHECK(refused([&] { run_array("spectral.mode_analysis", ng::Arrays{{"package", own}, {"kernel", onGlued}}, modeChoice); }));
+    }
+    // surfaces are related by ids only: a kernel with the input surface's vertex count but another surface's id is refused; so is one recording no surface;
+    // an id match with the wrong vertex count is a corrupt store, refused
+    {
+      ng::Array other = alone; other.meta["to_manifold_id"] = "another_surface";
+      CHECK(refused([&] { run_array("spectral.mode_analysis", ng::Arrays{{"package", own}, {"kernel", other}}, modeChoice); }));
+      ng::Array none = alone; none.meta.erase("to_manifold_id");
+      CHECK(refused([&] { run_array("spectral.mode_analysis", ng::Arrays{{"package", own}, {"kernel", none}}, modeChoice); }));
+      ng::Array shorter = alone; shorter.rows = 3 * (nV - 1); shorter.data.resize(static_cast<std::size_t>(3 * (nV - 1) * channels));
+      CHECK(refused([&] { run_array("spectral.mode_analysis", ng::Arrays{{"package", own}, {"kernel", shorter}}, modeChoice); }));
     }
     std::printf("  hemispheres selected by vertex range; a glued package's bridge rows zero (a wall at 1e6 changes nothing)\n");
     CHECK(refused([&] { ng::Array bad = right.package; bad.meta["input_component_of"] = "other"; run_array("spectral.mode_analysis", ng::Arrays{{"package", bad}, {"kernel", kernel}}, modeChoice); }));

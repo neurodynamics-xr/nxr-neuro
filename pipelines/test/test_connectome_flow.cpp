@@ -140,6 +140,13 @@ int main() {
   }
   ng::Array wrongKernel = Kr; wrongKernel.meta["channels"] = std::vector<std::int32_t>(12, 99);
   CHECK(refused([&] { run_array("spectral.tile_operator", {{"kernel", wrongKernel}, {"tiles", grid}, {"serving", S}}, tp); }));
+  {   // the kernel and the tiles are related by their surface's id: the same vertex count on another surface is refused
+    ng::Array onCortex = grid; onCortex.meta["manifold_id"] = "cortex";
+    ng::Array same = Kr; same.meta["to_manifold_id"] = "cortex";
+    CHECK(!run_array("spectral.tile_operator", {{"kernel", same}, {"tiles", onCortex}, {"serving", S}}, tp).at("operator").data.empty());
+    ng::Array elsewhere = Kr; elsewhere.meta["to_manifold_id"] = "cortex_glued";
+    CHECK(refused([&] { run_array("spectral.tile_operator", {{"kernel", elsewhere}, {"tiles", onCortex}, {"serving", S}}, tp); }));
+  }
 
   ng::Array atoms;
   const double fwhm = 2.0 * std::sqrt(2.0 * std::log(2.0)) / 12.0;                           // standard deviation centre / 12

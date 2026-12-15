@@ -506,6 +506,9 @@ ng::NodeSpec tile_operator() {
     const Tiles t = tiles_of(handed(c, "tiles", kOperator), p, kOperator);
     const std::string name = kernel.meta.value("name", std::string());
     if (kernel.meta.value("to_value_type", std::string("vector3")) == "scalar" || kernel.rows % 3 != 0) ng::refuse(std::string(kOperator) + ": " + name + " is not a free-orientation kernel (x y z rows per vertex)");
+    // the kernel and the tiles are related by their surface's id (never by vertex counts); the count after it is an assertion
+    if (const std::string on = handed(c, "tiles", kOperator).meta.value("manifold_id", std::string()); !on.empty() && kernel.meta.value("to_manifold_id", std::string()) != on)
+      ng::refuse(std::string(kOperator) + ": " + name + " is on surface '" + kernel.meta.value("to_manifold_id", std::string()) + "', the tiles on '" + on + "'");
     if (kernel.rows / 3 != static_cast<std::int64_t>(t.codes.size())) ng::refuse(std::string(kOperator) + ": " + name + " has " + std::to_string(kernel.rows / 3) + " vertices, the tiles' surface " + std::to_string(t.codes.size()));
     const std::vector<std::int32_t> kernelChannels = kernel.meta.value("channels", std::vector<std::int32_t>()), servingChannels = serving.meta.value("channels", std::vector<std::int32_t>());
     if (static_cast<std::int64_t>(kernelChannels.size()) != kernel.cols || static_cast<std::int64_t>(servingChannels.size()) != serving.cols) ng::refuse(std::string(kOperator) + ": an operator's columns are not its channels");

@@ -1399,6 +1399,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
             a.rows = static_cast<std::int64_t>(a.data.size()); a.cols = 1;
             a.meta["levels"] = lv;
             a.meta["depth"] = static_cast<int>(levels.size()) - 1;
+            a.meta["manifold_id"] = nxr::io::opt_text(row, "manifold_id").value_or("");   // the surface the tiles lie on: a kernel is related to them by this id
             const Json g = a.meta["params"].is_object() && a.meta["params"].contains("grid") ? a.meta["params"]["grid"] : Json::object();
             a.meta["slots"] = g.is_object() ? g.value("slots", std::int64_t(1)) : std::int64_t(1);
           }
