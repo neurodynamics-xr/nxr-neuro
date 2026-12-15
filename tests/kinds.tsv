@@ -367,3 +367,5 @@ test_grid	unit
 test_session	unit
 test_replica	unit
 test_renamed_nodes	guard
+test_cells	unit
+test_cells	unit

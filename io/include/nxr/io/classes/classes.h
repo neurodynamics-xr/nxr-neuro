@@ -328,7 +328,8 @@ class Field : public Node, public std::enable_shared_from_this<Field> {
   std::shared_ptr<const ArraySource> array(const std::string& name) const override;
 
  protected:
-  // rate (1 / the time line's spacing), n_samples, n_channels: null for a field that is not time-resolved
+  // rate (1 / the time line's spacing), n_samples, n_channels: null for a field that is not time-resolved;
+  // cells (its cell key parsed: {key, parts: [{rank, dual}], stacked}) and n_values (the cells it sits on, from its manifold's f-vector rows: no array read; null when not recorded)
   std::optional<Json> own_property(const std::string& name) const override;
 
  private:
@@ -397,6 +398,8 @@ class Operator : public Node, public std::enable_shared_from_this<Operator> {
                                        const std::string& from_cell = "0", const std::string& to_cell = "0", const std::string& to_value_type = "scalar");
   // its two manifolds: a made operator's own, else the stored row's
   Related relation(const std::string& name) const override;
+  // from_cells / to_cells (the two ends' cell keys parsed, as a Field's `cells`) and n_from_values / n_to_values (their counts, from the manifolds' f-vector rows; null when not recorded)
+  std::optional<Json> own_property(const std::string& name) const override;
   // the eigenmodes whose synthesis or analysis it is (Eigenmodes::synthesis, ::analysis), else nothing
   std::shared_ptr<const Eigenmodes> modes() const { return modes_; }
 

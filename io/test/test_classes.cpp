@@ -131,6 +131,13 @@ int main() {
   CHECK(gain->property("value_type") == "scalar" && gain->property("layout") == "dense" && gain->property("unit") == "1");
   CHECK(gain->properties().contains("chunk_shape") && !gain->properties().contains("chunk_shape_json"));
   CHECK(s->field(gain->id()) == gain);
+  {   // the parsed cell key and its count are properties: no array is read
+    const auto cells = gain->property("cells");
+    CHECK(cells["key"] == "0" && cells["stacked"] == false && cells["parts"].size() == 1 && cells["parts"][0]["rank"] == 0 && cells["parts"][0]["dual"] == false);
+    CHECK(gain->property("n_values") == 4 && s->selection("halves")->property("cells")["key"] == "0");
+    auto mixer = s->operator_("mix");
+    CHECK(mixer->property("from_cells")["key"] == "0" && mixer->property("n_to_values") == 4 && mixer->properties().contains("n_from_values"));
+  }
   {   // a stored field's values through its store source, by region
     const auto src = gain->array("values");
     const auto bytes = src->read({1}, {3});

@@ -10,6 +10,7 @@
 
 #include "nxr/io/array_reader.h"
 #include "nxr/io/catalogue.h"
+#include "nxr/io/cells.h"
 #include "nxr/io/small_file_store.h"
 #include "nxr/io/types.h"
 #include "nxr/io/database.h"
@@ -83,8 +84,9 @@ const std::vector<std::string>& Instance::own_property_names(Class c) {
   static const std::vector<std::string> manifold = {"kind", "topology_kind", "rank", "n_components", "closed", "orientable", "winding",
                                                     "form", "coordinate_system", "origin", "spacing", "unit", "measure", "bounding_box",
                                                     "dimensions", "grid_record", "rate", "names"};
-  static const std::vector<std::string> field = {"rate", "n_samples", "n_channels"};
-  static const std::vector<std::string> selection = {"names"};
+  static const std::vector<std::string> field = {"rate", "n_samples", "n_channels", "cells", "n_values"};
+  static const std::vector<std::string> selection = {"names", "cells"};
+  static const std::vector<std::string> operator_ = {"from_cells", "to_cells", "n_from_values", "n_to_values"};
   static const std::vector<std::string> measurement = {"id", "merge", "n_members"};
   static const std::vector<std::string> none;
   switch (c) {
@@ -92,6 +94,7 @@ const std::vector<std::string>& Instance::own_property_names(Class c) {
     case Class::field: return field;
     case Class::selection: return selection;
     case Class::measurement: return measurement;
+    case Class::operator_: return operator_;
     default: return none;
   }
 }
@@ -1226,21 +1229,37 @@ std::vector<std::int64_t> integers(const ArraySource& a, const std::string& what
 bool is_real(const std::string& dt) { return dt == "float32" || dt == "float64"; }
 bool is_complex(const std::string& dt) { return dt == "complex64" || dt == "complex128"; }
 
-// the count of a manifold's cells of a cell key ("0", "1", "2", or ranks joined by '+'); nothing when a count is not recorded
+// the count of a manifold's cells of a cell key (cells.h: "0".."3", a dual "1*", ranks joined by '+'); nothing when a count is not recorded or the key is a
+// product's on a manifold that is not a product's.  shortcut: a product's count is answered for its vertices ('0', '0,0') only, other parts need its factors' rows.
 std::optional<std::int64_t> cells_of(const Manifold& m, const std::string& key) {
+  const auto parts = io::parse_cell(key);
+  if (!m.kind()) {   // a product (it has no kind of its own)
+    for (const auto& p : parts) if (p.rank != 0 || p.dual) return std::nullopt;
+    return m.cells(0);
+  }
+  if (parts.size() > 1 && !io::cell_stacked(key)) return std::nullopt;
+  const Json top = m.property("rank");
   std::int64_t n = 0;
-  std::size_t at = 0;
-  while (at <= key.size()) {
-    const std::size_t plus = key.find('+', at);
-    const std::string part = key.substr(at, plus == std::string::npos ? std::string::npos : plus - at);
-    if (part.size() != 1 || part[0] < '0' || part[0] > '3') throw Error(code::invalid_argument, "a cell key is a rank 0 to 3, or ranks joined by '+' (got '" + key + "')");
-    const auto c = m.cells(part[0] - '0');
+  for (const auto& p : parts) {
+    if (p.dual && !top.is_number_integer()) return std::nullopt;
+    const int rank = p.dual ? top.get<int>() - p.rank : p.rank;
+    const auto c = rank >= 0 && rank <= 3 ? m.cells(rank) : std::nullopt;
     if (!c) return std::nullopt;
     n += *c;
-    if (plus == std::string::npos) break;
-    at = plus + 1;
   }
   return n;
+}
+// a cell key as a property: {key, parts: [{rank, dual}], stacked}; a stacked key's parts are its ranks
+Json cell_json(const std::string& key) {
+  Json parts = Json::array();
+  for (const auto& p : io::parse_cell(key)) parts.push_back(Json{{"rank", p.rank}, {"dual", p.dual}});
+  return Json{{"key", key}, {"parts", parts}, {"stacked", io::cell_stacked(key)}};
+}
+Json count_json(const Related& on, const std::string& key) {
+  const auto* m = std::get_if<std::shared_ptr<Manifold>>(&on);
+  if (!m || !*m) return Json();
+  const auto n = cells_of(**m, key);
+  return n ? Json(*n) : Json();
 }
 
 std::shared_ptr<Subject> holder_of(const std::shared_ptr<Manifold>& a, const std::shared_ptr<Manifold>& b) {
@@ -1293,6 +1312,8 @@ std::shared_ptr<Manifold> Field::channels() const {
   return rest.size() == 1 ? rest.front() : product(rest);
 }
 std::optional<Json> Field::own_property(const std::string& name) const {
+  if (name == "cells") return cell_json(row().value("cell", std::string()));
+  if (name == "n_values") return count_json(relation("manifold"), row().value("cell", std::string()));
   if (name != "rate" && name != "n_samples" && name != "n_channels") return std::nullopt;
   const auto time = time_line();
   if (!time) return Json();
@@ -1376,6 +1397,7 @@ Related Selection::relation(const std::string& name) const {
   return Node::relation(name);
 }
 std::optional<Json> Selection::own_property(const std::string& name) const {
+  if (name == "cells") return cell_json(row().value("cell", std::string()));
   if (name != "names") return std::nullopt;
   if (!names_.is_null() || !stored() || !subject_) return names_;
   if (subject_->remote()) {   // as described
@@ -1470,6 +1492,14 @@ std::shared_ptr<Operator> Operator::assemble(Json row, std::shared_ptr<Manifold>
   op->sources_ = std::move(sources);
   op->stored_ = false;
   return op;
+}
+
+std::optional<Json> Operator::own_property(const std::string& name) const {
+  const bool from = name == "from_cells" || name == "n_from_values";
+  if (!from && name != "to_cells" && name != "n_to_values") return std::nullopt;
+  const std::string key = row().value(from ? "from_cell" : "to_cell", std::string());
+  if (name == "from_cells" || name == "to_cells") return cell_json(key);
+  return count_json(relation(from ? "from_manifold" : "to_manifold"), key);
 }
 
 Related Operator::relation(const std::string& name) const {
