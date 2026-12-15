@@ -594,6 +594,9 @@ export function coreApi(M, NxrError) {
     read(object, name, { start = [], stop = [] } = {}) { return this.#ask((done) => this._r.read(idOf(object), name, start, stop, done)); }
     /** a follower: a field's values at joint grid cells [[space cell, time cell], ...] of the levels given, each cell's elements in the grid's order (`counts`) */
     read_cells(field, space_level, time_level, cells, name = 'values') { return this.#ask((done) => this._r.read_cells(idOf(field), space_level, time_level, cells, done, name)); }
+    /** a follower: this copy HOLDS a stored object's array in `source`, the GPU source (nxr.device(...): the buffer an executor filled with what `read`
+     *  gave). Its dtype and shape are the ones described; from then on the array reads back from there, by region, and the device plan counts it */
+    hold(object, name, source) { call(() => this._r.hold(idOf(object), name, spec(source, 'source'))); }
     #ask(send) {
       return new Promise((resolve, reject) => call(() => send((text, buffers) => {
         const structured = JSON.parse(text);

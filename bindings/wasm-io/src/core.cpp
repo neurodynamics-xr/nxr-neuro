@@ -921,6 +921,7 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
           r.r->read_cells(field, space_level, time_level, c, callback_js(done), name);
         });
       })
+      .function("hold", +[](Replica& r, const std::string& object, const std::string& name, val source) { guard([&] { r.r->hold(object, name, source_of(source)); }); })
       .function("role", +[](const Replica& r) { return std::string(r.r->role() == ss::Replica::Role::sequencer ? "sequencer" : "follower"); })
       .function("connected", +[](const Replica& r) { return r.r->connected(); })
       .function("diverged", +[](const Replica& r) { return r.r->diverged(); })

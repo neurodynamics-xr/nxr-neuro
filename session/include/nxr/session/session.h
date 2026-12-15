@@ -266,7 +266,8 @@ class Session {
   std::int64_t sequence_ = 0;
   std::map<std::string, std::vector<std::int64_t>> arrays_;
   std::map<std::string, std::shared_ptr<io::classes::Instance>> made_objects_;   // made manifolds and fields put for storing, by id
-  std::map<std::string, std::int64_t> device_budgets_;   // the device memory plan's budgets (bytes), by device
+  std::map<std::string, std::int64_t> device_budgets_;
+  std::map<std::string, std::shared_ptr<io::classes::Node>> held_;   // stored objects with an array a replica holds on a device (Replica::hold), by id   // the device memory plan's budgets (bytes), by device
   // the made objects a store took, kept for the other copies (their description and array sources, sent once under their id); keep_made lists them, needs first
   struct Kept { Json description; std::map<std::string, std::shared_ptr<const io::classes::ArraySource>> arrays; };
   std::map<std::string, Kept> kept_;

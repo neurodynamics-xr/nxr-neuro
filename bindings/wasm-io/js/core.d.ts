@@ -314,6 +314,8 @@ export declare class Replica {
   connect(transport: Transport): void;
   read(object: Instance | string, name: string, region?: { start?: number[]; stop?: number[] }): Promise<ReplicaReply>;
   read_cells(field: Field | string, space_level: number, time_level: number, cells: [number, number][], name?: string): Promise<ReplicaReply>;
+  /** a follower: this copy holds a stored object's array in a device buffer (the GPU source); dtype and shape as described; counted in the device plan */
+  hold(object: Instance | string, name: string, source: ArrayIn): void;
   readonly role: 'sequencer' | 'follower';
   readonly connected: boolean;
   readonly diverged: string;

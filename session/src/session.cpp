@@ -1307,9 +1307,10 @@ void Session::set_device_budget(const std::string& device, std::optional<std::in
 Json Session::device_plan() const {
   Json plan = Json::object();
   for (const auto& [device, budget] : device_budgets_) plan[device] = {{"resident", 0}, {"budget", budget}, {"objects", Json::object()}};
-  for (const auto& [id, made] : made_objects_) {
-    const auto node = std::dynamic_pointer_cast<cl::Node>(made);
-    if (!node) continue;
+  std::vector<std::pair<std::string, std::shared_ptr<cl::Node>>> nodes;
+  for (const auto& [id, made] : made_objects_) if (auto node = std::dynamic_pointer_cast<cl::Node>(made)) nodes.emplace_back(id, std::move(node));
+  for (const auto& [id, node] : held_) nodes.emplace_back(id, node);   // stored objects whose arrays a replica holds on a device (Replica::hold)
+  for (const auto& [id, node] : nodes) {
     for (const auto& [device, bytes] : on_devices(*node)) {
       if (!plan.contains(device)) plan[device] = {{"resident", 0}, {"budget", nullptr}, {"objects", Json::object()}};
       plan[device]["resident"] = plan[device]["resident"].get<std::int64_t>() + bytes;
