@@ -491,6 +491,8 @@ R"TBL(--transform	auto|eigen|chebyshev|exact	How the spatial band is applied: au
 --manifold@migrate frame	NAME	A manifold to turn whatever system it claims (positions stored under a wrong name: a template's fibres); repeat the option for several.	none	-
 --description@migrate frame	TEXT	What the turn is, in words; recorded in every turned item's producer (frame_turn).	none	-
 --dry-run@migrate frame		Report the positions, manifolds, fields and statistics that would turn, without changing anything.	off	-
+--package@migrate transitions	PATH	The folder of a subject package to repair in place (a template bundle outside any dataset); instead of --dataset and --subject.	none	-
+--dry-run@migrate transitions		Report the transitions that would be repaired (their units, and whether a voxel is added), without changing anything.	off	-
 --name@migrate eigensolve	STEM	The stem of the stored eigensolve to convert (hodgeDirac, hodgeDirac__<surface>).	every stored eigensolve of the subject	-
 --dry-run@migrate selections		Report, per subject, the selections that would be converted to the member form, without changing anything.	off	-
 --dry-run@migrate measurements		Report, per subject, the statistics that would become measurements, the products and tilings that would be rewritten, and the conflicts, without changing anything.	off	-
@@ -904,6 +906,13 @@ alias: no
 summary: Turn a subject's positions into another frame in place by a fixed rotation: the positions of the named systems' geometries and of the named manifolds (each array once), and every vector3, matrix3 (rows) and hermitian3 value on them; scalars, operators (eigensolves), selections and the registered sphere unchanged; nothing resampled or solved. The geometries are put in --to; every turned item records the turn in its producer (frame_turn). Idempotent. Back the package up first.
 opts: --dataset --subject --package --rotation* --to --system+ --manifold+ --description --dry-run
 example: nxr-neuro migrate frame --package @default_subject.nxr.zarr --rotation ras-to-scs --system fsaverage --to scs
+)TBL",
+R"TBL(@ migrate transitions
+old: package migrate-transitions
+alias: no
+summary: Make a subject's transitions what the importers write now: numbers in the target coordinate system's unit over voxel indices counted from 0. Brainstorm's T1 frames written before gain the voxel they missed (Brainstorm counts from 1) and SCS's metres; a transition whose producer states another output unit is scaled to its target's. Arrays rewritten in place, the repair recorded in the producer; idempotent. Back the package up first.
+opts: --dataset --subject --package --dry-run
+example: nxr-neuro migrate transitions --dataset D --subject sub-01 --dry-run
 )TBL",
 R"TBL(@ migrate template
 old: package migrate-template

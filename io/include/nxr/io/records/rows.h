@@ -485,13 +485,14 @@ struct CoordinateSystemRow {
   std::string space_id;
   std::string name;
   std::optional<std::string> unit;
+  std::optional<std::string> axes;
   std::int64_t is_reference;
   std::string transition;
   Json transition_json;
   std::optional<std::string> description;
   static constexpr const char* kTable = "coordinate_system";
   static const std::vector<std::string>& columns() {
-    static const std::vector<std::string> c = {"id", "space_id", "name", "unit", "is_reference", "transition", "transition_json", "description"};
+    static const std::vector<std::string> c = {"id", "space_id", "name", "unit", "axes", "is_reference", "transition", "transition_json", "description"};
     return c;
   }
   static CoordinateSystemRow from_row(const Row& r) {
@@ -500,6 +501,7 @@ struct CoordinateSystemRow {
     x.space_id = detail::take<std::string>(r, "space_id");
     x.name = detail::take<std::string>(r, "name");
     x.unit = detail::take_opt<std::string>(r, "unit");
+    x.axes = detail::take_opt<std::string>(r, "axes");
     x.is_reference = detail::take<std::int64_t>(r, "is_reference");
     x.transition = detail::take<std::string>(r, "transition");
     x.transition_json = detail::take_json(r, "transition_json");
@@ -512,6 +514,7 @@ struct CoordinateSystemRow {
     x.space_id = detail::get<std::string>(j, "space_id");
     x.name = detail::get<std::string>(j, "name");
     x.unit = detail::get_opt<std::string>(j, "unit");
+    x.axes = detail::get_opt<std::string>(j, "axes");
     x.is_reference = detail::get<std::int64_t>(j, "is_reference");
     x.transition = detail::get<std::string>(j, "transition");
     x.transition_json = detail::get_json(j, "transition_json");
@@ -524,6 +527,7 @@ struct CoordinateSystemRow {
     detail::put(j, "space_id", space_id);
     detail::put(j, "name", name);
     detail::put(j, "unit", unit);
+    detail::put(j, "axes", axes);
     detail::put(j, "is_reference", is_reference);
     detail::put(j, "transition", transition);
     detail::put_json(j, "transition_json", transition_json);

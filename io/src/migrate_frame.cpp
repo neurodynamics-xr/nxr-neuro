@@ -10,6 +10,7 @@
 #include "nxr/io/array_reader.h"
 #include "nxr/io/array_writer.h"
 #include "nxr/io/catalogue.h"
+#include "nxr/io/coordinate_axes.h"
 #include "nxr/io/errors.h"
 #include "nxr/io/subject_package.h"
 
@@ -277,6 +278,84 @@ Json migrate_frame_at(const std::optional<std::string>& package, const std::opti
   DatasetWriter w = is_catalogue_dataset(*dataset) ? open_subject_package(*dataset, *subject) : open_writer(*dataset);
   SubjectWriter sub = SubjectWriter::open(w, *subject);
   return migrate_frame(sub, turn, say);
+}
+
+namespace {
+double metres_of(const std::string& unit) {
+  if (unit == "m") return 1.0;
+  if (unit == "mm") return 1e-3;
+  if (unit == "cm") return 1e-2;
+  return 0.0;   // not a length
+}
+}  // namespace
+
+Json migrate_transitions(SubjectWriter& sub, const TransitionRepair& repair, const std::function<void(const Json&)>& say) {
+  Database& db = sub.db();
+  struct Fix { Row row; std::string from_unit, to_unit; bool voxel_from_one; double factor; };
+  std::vector<Fix> fixes;
+  for (const Row& r : db.all("SELECT o.id AS id, o.name AS name, o.path AS path, o.producer_json AS producer_json, cs.unit AS to_unit, cs.name AS to_name FROM operator o "
+                             "JOIN coordinate_system cs ON cs.id = o.to_coordinate_system_id WHERE o.kind = 'transition' AND o.subject_id = ?", {V(sub.id())})) {
+    const Json p = producer_of(r);
+    const std::string convention = p.value("convention", std::string());
+    const bool brainstorm = convention == "scs_mm = R @ (voxel * voxsize) + T" || convention == "ncs_mm = R @ (voxel * voxsize) + T";
+    const std::string from_unit = brainstorm ? std::string("mm") : (p.contains("output_unit") && p["output_unit"].is_string() ? p["output_unit"].get<std::string>() : std::string());
+    const std::string to_unit = opt_text(r, "to_unit").value_or("");
+    if (from_unit.empty() || is_null(r, "path")) continue;   // states nothing to repair by
+    const double a = metres_of(from_unit), b = metres_of(to_unit);
+    if (a == 0 || b == 0) continue;                         // not lengths: nothing this repair knows
+    if (!brainstorm && from_unit == to_unit) continue;      // already right
+    fixes.push_back({r, from_unit, to_unit, brainstorm, a / b});
+  }
+  Json report{{"transitions", Json::array()}, {"dry_run", repair.dry_run}};
+  for (const Fix& f : fixes)
+    report["transitions"].push_back(Json{{"name", text(f.row, "name")}, {"from_unit", f.from_unit}, {"to_unit", f.to_unit}, {"voxel_from_one", f.voxel_from_one}});
+  if (repair.dry_run || fixes.empty()) return report;
+
+  ensure_coordinate_axes(db);
+  Store& store = sub.store();
+  for (const Fix& f : fixes) {
+    const std::string path = text(f.row, "path");
+    Loaded a = load(store, path);
+    if (a.v.size() != 12) refuse(text(f.row, "name") + ": a transition is one affine [3 x 4]");
+    for (int r = 0; r < 3; ++r) {
+      if (f.voxel_from_one) a.v[r * 4 + 3] += a.v[r * 4] + a.v[r * 4 + 1] + a.v[r * 4 + 2];   // the voxel Brainstorm counts from 1: index + 1
+      for (int c = 0; c < 4; ++c) a.v[r * 4 + c] *= f.factor;
+    }
+    store_back(store, path, a);
+    if (say) say(Json{{"stage", "transition"}, {"name", text(f.row, "name")}});
+  }
+  const std::string now = now_utc();
+  sub.update([&] {
+    for (const Fix& f : fixes) {
+      Json p = producer_of(f.row);
+      if (f.voxel_from_one) {
+        const std::string frame = p["convention"].get<std::string>().substr(0, 3);
+        p["convention"] = frame == "scs" ? frame + "_m = (R @ ((index + 1) * voxsize) + T) / 1000, index from 0 (Brainstorm's voxel = index + 1)"
+                                         : frame + "_mm = R @ ((index + 1) * voxsize) + T, index from 0 (Brainstorm's voxel = index + 1)";
+      }
+      p["output_unit"] = f.to_unit;
+      p["repaired"] = Json{{"what", std::string(f.voxel_from_one ? "voxels counted from 0 (Brainstorm's from 1); " : "") + f.from_unit + " -> " + f.to_unit + ", the target system's unit"},
+                           {"date", now}, {"by", repair.by}};
+      db.execute("UPDATE operator SET producer_json = ?, modified_utc = ?, modified_by = ? WHERE id = ?", {V(jdump(p)), V(now), V(repair.by), V(text(f.row, "id"))});
+    }
+  });
+  return report;
+}
+
+Json migrate_transitions_at(const std::optional<std::string>& package, const std::optional<std::string>& dataset, const std::optional<std::string>& subject,
+                            const TransitionRepair& repair, const std::function<void(const Json&)>& say) {
+  if (package && dataset) refuse("name a package or a dataset, not both");
+  if (package) {
+    DatasetWriter w = open_package_writer(*package);
+    const auto row = w.db().one("SELECT name FROM subject");
+    if (!row) refuse(*package + " holds no subject");
+    SubjectWriter sub = SubjectWriter::open(w, text(*row, "name"));
+    return migrate_transitions(sub, repair, say);
+  }
+  if (!dataset || !subject) refuse("name a package, or a dataset and a subject");
+  DatasetWriter w = is_catalogue_dataset(*dataset) ? open_subject_package(*dataset, *subject) : open_writer(*dataset);
+  SubjectWriter sub = SubjectWriter::open(w, *subject);
+  return migrate_transitions(sub, repair, say);
 }
 
 }  // namespace nxr::io

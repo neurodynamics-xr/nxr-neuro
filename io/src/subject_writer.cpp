@@ -8,6 +8,7 @@
 #include "nxr/io/layout.h"
 #include "nxr/io/writer.h"
 #include "nxr/io/value_types.h"
+#include "nxr/io/coordinate_axes.h"
 #include "nxr/io/statistic.h"
 #include "nxr/io/measures.h"
 #include "nxr/io/selection_measurement.h"
@@ -123,6 +124,7 @@ std::string coordinate_system(Database& db, const std::string& subject_id, const
   if (!want) throw value_error("coordinate_system: " + key);
   const auto sp = db.one("SELECT id FROM space WHERE subject_id = ? AND name = ?", {subject_id, sp_spec.space});
   std::string sid;
+  ensure_coordinate_axes(db);   // a database made before the column has it added first
   db.tx([&] {
     if (!sp) {
       sid = uuid7();
@@ -136,7 +138,7 @@ std::string coordinate_system(Database& db, const std::string& subject_id, const
     else { todo.push_back(&sp_spec.systems[0]); todo.push_back(want); }
     for (const Sys* s : todo) {
       if (!db.one("SELECT id FROM coordinate_system WHERE space_id = ? AND name = ?", {sid, s->name})) {
-        db.insert("coordinate_system", {{"id", uuid7()}, {"space_id", sid}, {"name", s->name}, {"unit", vopt(s->unit)}, {"is_reference", V(s->reference ? 1 : 0)},
+        db.insert("coordinate_system", {{"id", uuid7()}, {"space_id", sid}, {"name", s->name}, {"unit", vopt(s->unit)}, {"axes", vopt(known_axes(s->name))}, {"is_reference", V(s->reference ? 1 : 0)},
                                         {"transition", s->reference ? std::string("identity") : s->transition},
                                         {"transition_json", s->params ? Value(jdump(*s->params)) : Value(std::monostate{})}, {"description", vopt(s->description)}});
       }
@@ -428,6 +430,7 @@ std::string SubjectWriter::cs(const std::string& key) { return coordinate_system
 
 std::string SubjectWriter::frame(const FrameSpec& f) {
   std::string cid;
+  ensure_coordinate_axes(*db_);
   db_->tx([&] {
     if (f.space == "head") coordinate_system(*db_, id_, "scs");   // the head space and its reference
     std::string sid;
@@ -444,7 +447,7 @@ std::string SubjectWriter::frame(const FrameSpec& f) {
     }
     const bool reference = !db_->one("SELECT id FROM coordinate_system WHERE space_id = ? AND is_reference = 1", {sid});
     cid = uuid7();
-    db_->insert("coordinate_system", {{"id", cid}, {"space_id", sid}, {"name", f.name}, {"unit", vopt(f.unit)}, {"is_reference", V(reference ? 1 : 0)},
+    db_->insert("coordinate_system", {{"id", cid}, {"space_id", sid}, {"name", f.name}, {"unit", vopt(f.unit)}, {"axes", vopt(known_axes(f.name))}, {"is_reference", V(reference ? 1 : 0)},
                                       {"transition", reference ? std::string("identity") : std::string("operator")}, {"transition_json", std::monostate{}},
                                       {"description", vopt(f.description)}});
   });

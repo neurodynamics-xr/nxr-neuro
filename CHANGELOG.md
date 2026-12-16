@@ -3,6 +3,11 @@
 ## Unreleased (0.5.26)
 
 ### Added
+- A stored volume states its conventions (`coordinate_system.axes`, `nxr/io/coordinate_axes.h`): the directions of a head frame's axes (SCS ALS; the scanner,
+  NCS, MNI, Talairach and FreeSurfer surface frames RAS), exposed with a manifold's coordinate system, an operator's ends (with the unit) and a space's
+  systems; added in place to older databases, and answered by name for a read-only older package. Every transition's numbers are in its target system's
+  unit over indices counted from 0: the Brainstorm T1 frames gain the voxel they missed (Brainstorm counts from 1) and `T1_scs` is in metres; the NIfTI
+  transition into `scanner-ras` is in metres. `nxr-neuro migrate transitions` repairs a package written before. Version 0.5.33.
 - Volumes and surface measures (`nxr/geometry/lattice.h`, `volume_registration.h`, `surface_measures.h`; Python `nn.compute.geometry`): a field on a
   lattice read at points or resampled onto another lattice through composed transitions (trilinear or nearest, border or fill outside); the head of a
   volume (what the dark voxels, below a share of its 99.9th percentile, connected to its border cannot reach); a volume registered affinely to a template (1 - NCC, Adam on the analytic

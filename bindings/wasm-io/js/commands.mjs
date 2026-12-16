@@ -21,6 +21,7 @@ export const COMMANDS = [
   ["migrate", "measurements", "", "dataset* dry_run! remove_statistics!"],
   ["migrate", "eigensolve", "", "dataset* name subject*"],
   ["migrate", "frame", "", "dataset description dry_run! manifold+ package rotation* subject system+ to"],
+  ["migrate", "transitions", "", "dataset dry_run! package subject"],
   ["migrate", "glue", "", "dataset* hemispheres left name right subject*"],
   ["join", "dataset", "", "dataset*"],
   ["copy", "nodes", "", "dataset* dry_run! from* manifold*+ subject*"],

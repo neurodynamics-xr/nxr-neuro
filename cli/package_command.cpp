@@ -12,6 +12,7 @@
 //   package participants-import --dataset D --tsv TSV [--sidecar JSON]    package participants-export --dataset D --tsv TSV [--sidecar JSON]
 //   package split   --dataset D --registered-by WHO [--dry-run]            package join --dataset D
 //   package migrate-selections --dataset D [--dry-run]                     package migrate-measurements --dataset D [--dry-run] [--remove-statistics]
+//   package migrate-transitions (--package P | --dataset D --subject S) [--dry-run]
 //   package migrate-frame (--package P | --dataset D --subject S) --rotation R [--to scs] [--system NAME ...] [--manifold NAME ...] [--dry-run]
 //   package migrate-eigensolve --dataset D --subject S [--name STEM]      package migrate-glue --dataset D --subject S [--name GLUED] [--hemispheres L] [--left E] [--right E]
 //   package release --package P --name N --template-version V --released-by WHO --into DIR    package release-redistributable --package P --into DIR --released-by WHO
@@ -131,6 +132,13 @@ int package_main(const std::vector<std::string>& argv) {
     t.by = stamp();
     t.dry_run = a.flag.count("--dry-run") > 0;
     emit_result(call(prog, [&] { return migrate_frame_at(a.maybe("--package"), a.maybe("--dataset"), a.maybe("--subject"), t, [](const Json& j) { emit(j); }); }));
+  } else if (action == "migrate-transitions") {
+    // TRANSITIONS made what the importers write now (io/migrate_frame.h): the target system's unit, indices from 0 (Brainstorm's T1 frames gain the voxel they missed)
+    const Args a = parse(prog, rest, {"--dataset", "--subject", "--package"}, {"--dry-run"}, {});
+    TransitionRepair t;
+    t.by = stamp();
+    t.dry_run = a.flag.count("--dry-run") > 0;
+    emit_result(call(prog, [&] { return migrate_transitions_at(a.maybe("--package"), a.maybe("--dataset"), a.maybe("--subject"), t, [](const Json& j) { emit(j); }); }));
   } else if (action == "migrate-eigensolve") {
 #ifdef NXR_NEURO_WITH_PIPELINES
     // THE HODGE-DIRAC EIGENSOLVE in the four classes (pipelines/eigen_migrate.h): a stored solve of the earlier form converted in place, no solve, idempotent
