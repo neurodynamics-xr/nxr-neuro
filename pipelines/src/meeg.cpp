@@ -792,7 +792,9 @@ StoredEigensolve stored_eigensolve(SubjectWriter& sub, const std::string& stem) 
   if (!kinds) missing(sub.name() + ": the stored eigensolve '" + stem + "' has no kinds labelling (" + stem + "_kinds)");
   e.eigenvectors = *opr; e.line = *line; e.triangulation = *tri; e.surface = *surf;
   e.V = integer(*tri, "n_vertices"); e.E = integer(*tri, "n_edges"); e.F = integer(*tri, "n_faces");
-  e.mu = read_all<double>(sub.store(), text(*line, "path"));
+  // the line's values are where its geometry says (`positions_path`: the line's own path as the eigensolve writes it, `<path>/coordinates` as `add line` does)
+  const auto line_geometry = manifold_with_geometry(sub.db(), text(*line, "id"));
+  e.mu = read_all<double>(sub.store(), line_geometry && opt_text(*line_geometry, "positions_path") ? text(*line_geometry, "positions_path") : text(*line, "path"));
   e.K = static_cast<std::int64_t>(e.mu.size());
   if (integer(*opr, "n_rows") != e.V + e.E + e.F || integer(*opr, "n_cols") != e.K)
     invalid(stem + "_eigenvectors is [" + std::to_string(integer(*opr, "n_rows")) + " x " + std::to_string(integer(*opr, "n_cols")) + "], not [V + E + F = " + std::to_string(e.V + e.E + e.F) + " x " + std::to_string(e.K) + "] of its triangulation and line");
