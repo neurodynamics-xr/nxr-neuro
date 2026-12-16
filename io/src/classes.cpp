@@ -1055,7 +1055,7 @@ std::vector<T> as_vector(const ArraySource& a, const char* what) {   // a small 
 }  // namespace
 
 std::shared_ptr<Manifold> Manifold::surface(std::shared_ptr<const ArraySource> positions, std::shared_ptr<const ArraySource> faces, const std::string& name,
-                                            std::shared_ptr<const ArraySource> grid_tree, Json grid_tree_record, Json coordinate_system) {
+                                            std::shared_ptr<const ArraySource> grid_tree, Json grid_tree_record, Json coordinate_system, const std::string& id) {
   if (!positions || !faces) throw Error(code::invalid_argument, "a surface is made from its positions and faces");
   const auto ps = positions->shape(), fs_ = faces->shape();
   if (ps.size() != 2 || ps[1] != 3 || ps[0] < 1) throw Error(code::invalid_argument, "a surface's positions are [n x 3]");
@@ -1070,7 +1070,7 @@ std::shared_ptr<Manifold> Manifold::surface(std::shared_ptr<const ArraySource> p
   for (const double x : P)
     if (!std::isfinite(x)) throw Error(code::invalid_argument, "a surface's positions are finite");
   const Json extent = extent_of(P.data(), nv, 3, F.data(), nf);
-  Json row{{"id", uuid7()}, {"name", name}, {"type", "surface"}, {"n_vertices", nv}, {"n_faces", nf}, {"is_primary", 0}};
+  Json row{{"id", id.empty() ? uuid7() : id}, {"name", name}, {"type", "surface"}, {"n_vertices", nv}, {"n_faces", nf}, {"is_primary", 0}};
   Json own{{"kind", "surface"}, {"topology_kind", "simplicial"}, {"rank", 2}, {"n_components", 1}, {"closed", no_value()}, {"orientable", no_value()},
            {"winding", no_value()}, {"form", "stored"}, {"coordinate_system", made_coordinate_system(coordinate_system)}, {"origin", no_value()}, {"spacing", no_value()}, {"unit", no_value()},
            {"measure", extent.value("measure", Json())}, {"bounding_box", extent.value("bounding_box", Json())}, {"dimensions", no_value()}, {"factors_", Json::array()}};
@@ -1092,7 +1092,7 @@ std::shared_ptr<Manifold> Manifold::surface(std::shared_ptr<const ArraySource> p
 }
 
 std::shared_ptr<Field> Field::made(std::shared_ptr<Manifold> on, std::shared_ptr<const ArraySource> values, const std::string& name, const std::string& value_type,
-                                   const std::string& unit) {
+                                   const std::string& unit, const std::string& id) {
   if (!on) throw Error(code::invalid_argument, "a field lies on a manifold");
   if (!values) throw Error(code::invalid_argument, "a field is made from its values");
   const auto shape = values->shape();
@@ -1106,7 +1106,7 @@ std::shared_ptr<Field> Field::made(std::shared_ptr<Manifold> on, std::shared_ptr
   const bool complex_values = dt == "complex64" || dt == "complex128";
   if (complex_values && value_type != "scalar" && value_type != "complex") throw Error(code::invalid_argument, "complex values are a scalar (complex) field, not " + value_type);
   value_element_shape(value_type);   // the store's value types only: a made field never carries a name its store would refuse
-  Json row{{"id", uuid7()}, {"name", name}, {"kind", "made"}, {"cell", "0"}, {"value_type", complex_values ? std::string("complex") : value_type}, {"n_components", components}, {"unit", unit.empty() ? Json() : Json(unit)},
+  Json row{{"id", id.empty() ? uuid7() : id}, {"name", name}, {"kind", "made"}, {"cell", "0"}, {"value_type", complex_values ? std::string("complex") : value_type}, {"n_components", components}, {"unit", unit.empty() ? Json() : Json(unit)},
            {"data_type", values->dtype()}, {"layout", "dense"}, {"manifold_id", on->id()}, {"subject_id", on->holder() ? Json(on->holder()->id()) : Json()}};
   auto f = std::make_shared<Field>(std::move(row), on->holder());
   f->on_ = std::move(on);
@@ -1292,14 +1292,14 @@ Json subject_id(const std::shared_ptr<Subject>& s) { return s ? Json(s->id()) : 
 }  // namespace
 
 // ── Manifold::points ──
-std::shared_ptr<Manifold> Manifold::points(std::shared_ptr<const ArraySource> positions, const std::string& name, Json coordinate_system) {
+std::shared_ptr<Manifold> Manifold::points(std::shared_ptr<const ArraySource> positions, const std::string& name, Json coordinate_system, const std::string& id) {
   if (!positions) throw Error(code::invalid_argument, "points are made from their positions");
   const auto ps = positions->shape();
   if (ps.empty() || ps[0] < 1 || (ps.size() == 2 && ps[1] != 3) || ps.size() > 2) throw Error(code::invalid_argument, "points' positions are [n x 3] (in space) or [n] (one coordinate each)");
   if (!is_real(positions->dtype())) throw Error(code::invalid_argument, "points' positions are float32 or float64");
   for (const double x : as_vector<double>(*positions, "positions"))
     if (!std::isfinite(x)) throw Error(code::invalid_argument, "points' positions are finite");
-  Json row{{"id", uuid7()}, {"name", name}, {"type", "points"}, {"n_vertices", ps[0]}, {"is_primary", 0}};
+  Json row{{"id", id.empty() ? uuid7() : id}, {"name", name}, {"type", "points"}, {"n_vertices", ps[0]}, {"is_primary", 0}};
   Json own{{"kind", "points"}, {"topology_kind", "none"}, {"rank", 0}, {"n_components", Json()}, {"closed", Json()}, {"orientable", Json()}, {"winding", Json()},
            {"form", "stored"}, {"coordinate_system", made_coordinate_system(coordinate_system)}, {"origin", Json()}, {"spacing", Json()}, {"unit", Json()}, {"measure", Json()}, {"bounding_box", Json()},
            {"dimensions", Json()}, {"factors_", Json::array()}};
@@ -1468,7 +1468,7 @@ void check_rows_cols(const Manifold& from, const Manifold& to, const std::string
 }  // namespace
 
 std::shared_ptr<Operator> Operator::made(std::shared_ptr<Manifold> from, std::shared_ptr<Manifold> to, std::shared_ptr<const ArraySource> values, const std::string& name,
-                                         const std::string& from_cell, const std::string& to_cell, const std::string& to_value_type) {
+                                         const std::string& from_cell, const std::string& to_cell, const std::string& to_value_type, const std::string& id) {
   if (!from || !to || !values) throw Error(code::invalid_argument, "an operator is made from its two manifolds and its matrix");
   const auto sh = values->shape();
   if (sh.size() != 2) throw Error(code::invalid_argument, "a dense operator's values are [target rows x source columns]");
@@ -1476,7 +1476,7 @@ std::shared_ptr<Operator> Operator::made(std::shared_ptr<Manifold> from, std::sh
   if (!is_real(dt) && !is_complex(dt)) throw Error(code::invalid_argument, "a dense operator's values are float32, float64, complex64 or complex128, not " + dt);
   check_rows_cols(*from, *to, from_cell, to_cell, components_of(to_value_type), sh[0], sh[1]);
   const bool cx = is_complex(dt);
-  Json row{{"id", uuid7()}, {"name", name}, {"kind", "made"}, {"layout", "dense"}, {"n_rows", sh[0]}, {"n_cols", sh[1]}, {"data_type", dt}, {"from_cell", from_cell}, {"to_cell", to_cell},
+  Json row{{"id", id.empty() ? uuid7() : id}, {"name", name}, {"kind", "made"}, {"layout", "dense"}, {"n_rows", sh[0]}, {"n_cols", sh[1]}, {"data_type", dt}, {"from_cell", from_cell}, {"to_cell", to_cell},
            {"from_value_type", cx ? "complex" : "scalar"}, {"to_value_type", cx && to_value_type == "scalar" ? std::string("complex") : to_value_type},
            {"from_manifold_id", from->id()}, {"to_manifold_id", to->id()}, {"subject_id", subject_id(holder_of(from, to))}};
   return assemble(std::move(row), from, to, {{"values", std::move(values)}});
@@ -1484,7 +1484,7 @@ std::shared_ptr<Operator> Operator::made(std::shared_ptr<Manifold> from, std::sh
 
 std::shared_ptr<Operator> Operator::csr(std::shared_ptr<Manifold> from, std::shared_ptr<Manifold> to, std::shared_ptr<const ArraySource> data, std::shared_ptr<const ArraySource> indices,
                                         std::shared_ptr<const ArraySource> indptr, const std::string& name, const std::string& from_cell, const std::string& to_cell,
-                                        const std::string& to_value_type) {
+                                        const std::string& to_value_type, const std::string& id) {
   if (!from || !to || !data || !indices || !indptr) throw Error(code::invalid_argument, "a CSR operator is made from its two manifolds, data, indices and indptr");
   if (!is_real(data->dtype())) throw Error(code::invalid_argument, "a CSR operator's data are float32 or float64");
   const auto ptr = integers(*indptr, "a CSR operator's indptr"), idx = integers(*indices, "a CSR operator's indices");
@@ -1497,7 +1497,7 @@ std::shared_ptr<Operator> Operator::csr(std::shared_ptr<Manifold> from, std::sha
   for (const auto j : idx) if (j < 0 || j >= *cols) throw Error(code::invalid_argument, "a CSR operator's column " + std::to_string(j) + " is not one of the " + std::to_string(*cols));
   const auto rows = static_cast<std::int64_t>(ptr.size()) - 1;
   check_rows_cols(*from, *to, from_cell, to_cell, components_of(to_value_type), rows, *cols);
-  Json row{{"id", uuid7()}, {"name", name}, {"kind", "made"}, {"layout", "csr"}, {"n_rows", rows}, {"n_cols", *cols}, {"nnz", nnz}, {"data_type", data->dtype()},
+  Json row{{"id", id.empty() ? uuid7() : id}, {"name", name}, {"kind", "made"}, {"layout", "csr"}, {"n_rows", rows}, {"n_cols", *cols}, {"nnz", nnz}, {"data_type", data->dtype()},
            {"from_cell", from_cell}, {"to_cell", to_cell}, {"from_value_type", "scalar"}, {"to_value_type", to_value_type}, {"from_manifold_id", from->id()},
            {"to_manifold_id", to->id()}, {"subject_id", subject_id(holder_of(from, to))}};
   return assemble(std::move(row), from, to, {{"data", std::move(data)}, {"indices", std::move(indices)}, {"indptr", std::move(indptr)}});

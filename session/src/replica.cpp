@@ -1,4 +1,5 @@
 #include "nxr/session/replica.h"
+#include "makes.h"
 
 #include <algorithm>
 #include <cstring>
@@ -668,6 +669,7 @@ bool Replica::fetched(const Operation& op) {
   static const std::set<std::string> display{"add_display_layer", "remove_display_layer", "update_display_layer", "set_visible", "move_display_layer",
                                              "set_look", "set_slot", "set_active_display_layer"};
   if (display.count(op.name)) return true;
+  if (!makes::roles(op.name, op.arguments).empty()) return true;   // an operation that makes operators: its made objects arrive whole (Replica::build_made), nothing is read here
   std::vector<std::shared_ptr<cl::Node>> need;
   auto add = [&](const std::shared_ptr<cl::Node>& n) {
     if (n && n->stored() && n->holder() && n->holder()->remote()) need.push_back(n);

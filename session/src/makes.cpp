@@ -1,0 +1,143 @@
+// nxr::session — the session's operations that make operators (makes.h).
+#include "makes.h"
+
+#include <cmath>
+#include <cstring>
+#include <stdexcept>
+
+#include "nxr/pipelines/eigen.h"
+
+namespace nxr::session::makes {
+
+namespace cl = io::classes;
+
+namespace {
+
+// an array source's values widened to double / narrowed to int32 (a mesh's positions and faces; both read whole, once)
+std::vector<double> doubles_of(const cl::ArraySource& src) {
+  const auto bytes = src.read();
+  std::vector<double> out(static_cast<std::size_t>(src.size()));
+  const std::string dt = src.dtype();
+  for (std::size_t k = 0; k < out.size(); ++k) {
+    if (dt == "float64") std::memcpy(&out[k], bytes.data() + 8 * k, 8);
+    else if (dt == "float32") { float f; std::memcpy(&f, bytes.data() + 4 * k, 4); out[k] = f; }
+    else throw std::invalid_argument("values of dtype " + dt + " where float32 or float64 are read");
+  }
+  return out;
+}
+std::vector<std::int32_t> ints_of(const cl::ArraySource& src) {
+  const auto bytes = src.read();
+  std::vector<std::int32_t> out(static_cast<std::size_t>(src.size()));
+  const std::string dt = src.dtype();
+  for (std::size_t k = 0; k < out.size(); ++k) {
+    if (dt == "int32") std::memcpy(&out[k], bytes.data() + 4 * k, 4);
+    else if (dt == "int64") { std::int64_t v; std::memcpy(&v, bytes.data() + 8 * k, 8); out[k] = static_cast<std::int32_t>(v); }
+    else throw std::invalid_argument("indices of dtype " + dt + " where int32 or int64 are read");
+  }
+  return out;
+}
+std::string id_of(const Json& arguments, const std::string& role) {
+  const Json made = arguments.value("made", Json::object());
+  if (!made.contains(role) || !made[role].is_string()) throw std::invalid_argument("the made object '" + role + "' has no id (propose the operation first)");
+  return made[role].get<std::string>();
+}
+Json parsed(const Json& j) { return j.is_string() ? Json::parse(j.get<std::string>(), nullptr, false) : j; }
+
+// THE SOLVE'S OPTIONS, named as eigensolve.yaml states them, with its defaults
+pipelines::SolveMethod method_of(const Json& a) {
+  pipelines::SolveMethod sm;
+  const std::string shift = a.value("shift", std::string("absolute"));
+  if (shift != "absolute" && shift != "relative") throw std::invalid_argument("eigensolve: shift is absolute or relative, not " + shift);
+  sm.solve.shift = shift == "absolute" ? geometry::HodgeShift::Absolute : geometry::HodgeShift::RelativeLadder;
+  if (a.contains("sigma") && a["sigma"].is_number()) sm.solve.sigma = a["sigma"].get<double>();
+  if (a.contains("slice") && !a["slice"].is_null()) sm.solve.slice = a["slice"].get<int>();
+  sm.solve.normalize = a.value("normalize", false);
+  if (a.contains("star1_floor") && a["star1_floor"].is_number() && a["star1_floor"].get<double>() > 0) sm.star1_floor = a["star1_floor"].get<double>();
+  const Json dense = a.value("dense_limit", Json(3000));
+  if (!dense.is_number_integer() || dense.get<int>() < 0) throw std::invalid_argument("eigensolve: dense_limit is a whole number of vertices and faces (0: never the dense solve)");
+  sm.solve.denseLimit = dense.get<int>();
+  sm.mollify = a.value("mollify", 1e-6);
+  sm.flip_eps = a.value("flip_eps", 1e-6);
+  if (sm.mollify < 0 || sm.flip_eps < 0) throw std::invalid_argument("eigensolve: mollify and flip_eps are >= 0");
+  return sm;
+}
+
+}  // namespace
+
+std::vector<std::string> roles(const std::string& operation, const Json& arguments) {
+  if (operation == "eigensolve") {
+    std::vector<std::string> r{"line", "eigenvalues", "kinds"};
+    if (!arguments.contains("intrinsic") || arguments["intrinsic"].is_null()) r.push_back("triangulation");
+    r.push_back("eigenvectors");
+    return r;
+  }
+  return {};
+}
+
+Made eigensolve(const std::shared_ptr<cl::Manifold>& surface, const std::shared_ptr<cl::Manifold>& intrinsic, const Json& a) {
+  if (!surface || surface->kind() != std::optional<std::string>("surface")) throw std::invalid_argument("eigensolve: `surface` is a surface manifold");
+  const int modes = a.value("modes", 3000);
+  if (modes < 2) throw std::invalid_argument("eigensolve: modes must be at least 2");
+  const std::string precision = a.value("precision", std::string("float32"));
+  if (precision != "float32" && precision != "float64") throw std::invalid_argument("eigensolve: precision is float32 or float64, not " + precision);
+  pipelines::SolveMethod method = method_of(a);
+  if (intrinsic) {   // the triangulation's own construction options: the solve is on it
+    const Json pj = parsed(intrinsic->row().value("producer_json", Json()));
+    if (!pj.is_object() || !pj.contains("delaunay") || !pj["delaunay"].contains("mollify") || !pj["delaunay"].contains("flip_eps"))
+      throw std::invalid_argument("eigensolve: " + intrinsic->name() + " records no construction options (made by `run intrinsic`)");
+    if (pj.value("intrinsic_of", std::string()) != surface->name())
+      throw std::invalid_argument("eigensolve: " + intrinsic->name() + " is not the intrinsic triangulation of " + surface->name());
+    method.mollify = pj["delaunay"]["mollify"].get<double>();
+    method.flip_eps = pj["delaunay"]["flip_eps"].get<double>();
+  }
+  const auto positions = surface->array("positions");
+  const std::vector<double> P = doubles_of(*positions);
+  const std::vector<std::int32_t> F = ints_of(*surface->array("faces"));
+  const std::int64_t V = static_cast<std::int64_t>(P.size() / 3);
+  const int pieces = pipelines::connected_pieces(F, V);
+  if (pieces != 1)
+    throw std::invalid_argument("eigensolve: " + surface->name() + " is " + std::to_string(pieces) + " pieces: the Hodge-Dirac eigensolve takes a surface of one closed piece (glue a cortex's two hemispheres first)");
+
+  pipelines::HodgeDirac h = pipelines::solve_hodge_dirac(P, F, modes, method);
+
+  const std::int64_t K = h.n_modes(), nE = static_cast<std::int64_t>(h.lengths.size()), nF = static_cast<std::int64_t>(h.faces.size() / 3), N = V + nE + nF;
+  if (intrinsic && (ints_of(*intrinsic->array("faces")) != h.faces || intrinsic->cells(1).value_or(nE) != nE))
+    throw std::invalid_argument("eigensolve: " + intrinsic->name() + " is not the intrinsic triangulation the construction makes from " + surface->name() + " with its recorded options");
+  const bool primary = surface->row().value("is_primary", Json(0)) == Json(1);
+  const std::string stem = primary ? "hodgeDirac" : "hodgeDirac__" + surface->name();
+  const Json cs = surface->property("coordinate_system");
+  const std::string unit = cs.is_object() && cs.contains("unit") && cs["unit"].is_string() ? cs["unit"].get<std::string>() : std::string();
+
+  Made made;
+  auto line = cl::Manifold::points(cl::memory_source(h.mu, {K}), stem, Json(), id_of(a, "line"));
+  made.push_back(line);
+  std::vector<double> lambda(h.mu.size());
+  for (std::size_t i = 0; i < lambda.size(); ++i) lambda[i] = h.mu[i] * h.mu[i];
+  made.push_back(cl::Field::made(line, cl::memory_source(std::move(lambda), {K}), stem + "_eigenvalues", "scalar", unit.empty() ? std::string() : "1/" + unit + "^2",
+                                 id_of(a, "eigenvalues")));
+  std::vector<std::int32_t> kinds(h.kind.begin(), h.kind.end());
+  made.push_back(cl::Selection::labelling(line, cl::memory_source(std::move(kinds), {K}), {"exact", "harmonic", "coexact"}, 0, stem + "_kinds", id_of(a, "kinds")));
+  std::shared_ptr<cl::Manifold> to = intrinsic;
+  if (!to) {   // the triangulation: the surface's positions (the same array), the solve's own faces
+    to = cl::Manifold::surface(positions, cl::memory_source(h.faces, {nF, 3}), surface->name() + "_intrinsic", nullptr, Json(),
+                               cs.is_object() && cs.contains("name") ? cs : Json(), id_of(a, "triangulation"));
+    made.push_back(to);
+  }
+  // each mode's mixed form, rows 0-forms [0, V) · 1-forms [V, V+E) · 2-forms [V+E, N), one column a mode (row-major [N x K], as the solve gives each part)
+  std::shared_ptr<const cl::ArraySource> values;
+  if (precision == "float64") {
+    std::vector<double> stacked;
+    stacked.reserve(static_cast<std::size_t>(N * K));
+    for (std::vector<double>* part : {&h.eigenvectors, &h.forms1, &h.forms2}) { stacked.insert(stacked.end(), part->begin(), part->end()); std::vector<double>().swap(*part); }
+    values = cl::memory_source(std::move(stacked), {N, K});
+  } else {
+    std::vector<float> stacked;
+    stacked.reserve(static_cast<std::size_t>(N * K));
+    for (std::vector<double>* part : {&h.eigenvectors, &h.forms1, &h.forms2}) { for (const double x : *part) stacked.push_back(static_cast<float>(x)); std::vector<double>().swap(*part); }
+    values = cl::memory_source(std::move(stacked), {N, K});
+  }
+  made.push_back(cl::Operator::made(line, to, std::move(values), stem + "_eigenvectors", "0", "0+1+2", "scalar", id_of(a, "eigenvectors")));
+  return made;
+}
+
+}  // namespace nxr::session::makes

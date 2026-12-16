@@ -27,7 +27,7 @@
 // the object holds: moved in from C++, or a NumPy array wrapped without a copy, in its own dtype) and a DEVICE source (THE GPU SOURCE: a buffer an executor
 // holds on a device, read to RAM by region only when asked: `device_source`). Storing a made object copies its device sources down once, writes its
 // arrays to the store and switches them to store sources (same id).
-// A made object has a new UUIDv7 id, no row and `stored()` false; everything that works from properties (the grid's structure, a manifold's filterbank) works on it
+// A made object has a new UUIDv7 id (or the one its constructor is given: a session's operation names its made objects' ids when it is proposed), no row and `stored()` false; everything that works from properties (the grid's structure, a manifold's filterbank) works on it
 // unchanged. Storing is optional: the session's `store` writes it under its id and its subject ADOPTS it (Subject::adopt): the same instance, `stored()` true.
 //
 // THE OTHER CLASSES MADE THE SAME WAY (2026-12-12): a made SELECTION (`Selection::cells`, `labelling`, `spans`: its manifold and its one array, the cells, the
@@ -279,13 +279,15 @@ class Manifold : public Node, public std::enable_shared_from_this<Manifold> {
   // Its COORDINATE SYSTEM (the frame its positions are in) may be given, as a stored one reads: {name, unit, ...} (`name` required; `unit` "m", "mm" or none);
   // a copy of another manifold's (`coordinate_system` property) inherits that frame. Without one it has none, and is layered with nothing.
   static std::shared_ptr<Manifold> surface(std::shared_ptr<const ArraySource> positions, std::shared_ptr<const ArraySource> faces, const std::string& name = "surface",
-                                           std::shared_ptr<const ArraySource> grid_tree = nullptr, Json grid_tree_record = Json(), Json coordinate_system = Json());
+                                           std::shared_ptr<const ArraySource> grid_tree = nullptr, Json grid_tree_record = Json(), Json coordinate_system = Json(),
+                                           const std::string& id = "");
   // a made surface's given grid tree (its codes and record; null and an empty record when none was given)
   std::shared_ptr<const ArraySource> made_grid_tree() const { return grid_tree_; }
   const Json& made_grid_tree_record() const { return grid_tree_record_; }
   // POINTS from their positions [n x 3] (in space) or [n] (one coordinate each), float32 or float64, held as a memory source: sensors, landmarks.
   // Its coordinate system as a surface's (above).
-  static std::shared_ptr<Manifold> points(std::shared_ptr<const ArraySource> positions, const std::string& name = "points", Json coordinate_system = Json());
+  static std::shared_ptr<Manifold> points(std::shared_ptr<const ArraySource> positions, const std::string& name = "points", Json coordinate_system = Json(),
+                                          const std::string& id = "");
   // The kind the store gives (surface, points, line, ...); nothing for a manifold made by a product (the product is how it was made, not a kind).
   std::optional<std::string> kind() const;
   // How it was made: a product of its factors (read from the geometry's factor dimensions), else nothing.
@@ -318,7 +320,7 @@ class Field : public Node, public std::enable_shared_from_this<Field> {
   // vertices (a product's: its points, the first factor fastest). Its subject is the manifold's. Error(invalid_argument) when the values do not fit the manifold.
   // Complex values (complex64, complex128) are kept as given; the field's value type is "complex".
   static std::shared_ptr<Field> made(std::shared_ptr<Manifold> on, std::shared_ptr<const ArraySource> values, const std::string& name = "field",
-                                     const std::string& value_type = "scalar", const std::string& unit = "");
+                                     const std::string& value_type = "scalar", const std::string& unit = "", const std::string& id = "");
   // The manifold it lies on: a made field's own, else the stored row's.
   Related relation(const std::string& name) const override;
   // A TIME-RESOLVED field (a recording): the time line among its manifold's factors (or its manifold, a line along time), and the rest (the channels: one
@@ -393,10 +395,11 @@ class Operator : public Node, public std::enable_shared_from_this<Operator> {
   // Error(invalid_argument) when the shape is not [to cells (x 3) x from cells].
   static std::shared_ptr<Operator> made(std::shared_ptr<Manifold> from, std::shared_ptr<Manifold> to, std::shared_ptr<const ArraySource> values,
                                         const std::string& name = "operator", const std::string& from_cell = "0", const std::string& to_cell = "0",
-                                        const std::string& to_value_type = "scalar");
+                                        const std::string& to_value_type = "scalar", const std::string& id = "");
   static std::shared_ptr<Operator> csr(std::shared_ptr<Manifold> from, std::shared_ptr<Manifold> to, std::shared_ptr<const ArraySource> data,
                                        std::shared_ptr<const ArraySource> indices, std::shared_ptr<const ArraySource> indptr, const std::string& name = "operator",
-                                       const std::string& from_cell = "0", const std::string& to_cell = "0", const std::string& to_value_type = "scalar");
+                                       const std::string& from_cell = "0", const std::string& to_cell = "0", const std::string& to_value_type = "scalar",
+                                       const std::string& id = "");
   // its two manifolds: a made operator's own, else the stored row's
   Related relation(const std::string& name) const override;
   // from_cells / to_cells (the two ends' cell keys parsed, as a Field's `cells`) and n_from_values / n_to_values (their counts, from the manifolds' f-vector rows; null when not recorded)

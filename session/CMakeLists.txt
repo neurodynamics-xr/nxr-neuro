@@ -1,6 +1,6 @@
 # session/: the session (nxr_session: the grid of a stored manifold, io's classes and task API, the pipelines' face). The grid itself is compute's (the grid grouping).
 # Above compute and io, as the command line and the bindings are (ARCHITECTURE.md, the dependency table, amended 2026-12-11).
-add_library(nxr_session STATIC src/grid_of.cpp src/filterbank_of.cpp src/session.cpp src/navigation.cpp src/objects.cpp src/replica.cpp src/describe.cpp)
+add_library(nxr_session STATIC src/grid_of.cpp src/filterbank_of.cpp src/session.cpp src/navigation.cpp src/objects.cpp src/replica.cpp src/describe.cpp src/makes.cpp)
 target_include_directories(nxr_session PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(nxr_session PUBLIC nxr_compute nxr_io_classes PRIVATE nxr_pipelines)
 
@@ -40,4 +40,7 @@ if(NXR_NEURO_BUILD_TESTS)
   target_include_directories(test_apply_over_time PRIVATE ${CMAKE_SOURCE_DIR}/compute/test)
   target_link_libraries(test_apply_over_time PRIVATE nxr_session nxr_pipelines)
   add_test(NAME test_apply_over_time COMMAND test_apply_over_time)
+  add_executable(test_make_operators test/test_make_operators.cpp)
+  target_link_libraries(test_make_operators PRIVATE nxr_session nxr_pipelines)
+  add_test(NAME test_make_operators COMMAND test_make_operators)
 endif()

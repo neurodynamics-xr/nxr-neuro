@@ -267,6 +267,8 @@ export declare class Session {
   close_subject(subject: string): Applied;
   /** `gesture`: the gesture it belongs to (with a host's display-layer change, one undo step) */
   make_selection(manifold: Manifold | string, cells: ArrayLike<number>, name?: string | null, gesture?: string): Applied;
+  /** the Hodge-Dirac eigensolve of a surface, made in the session: the made objects' ids in `arguments.made` */
+  eigensolve(surface: Manifold | string, options?: { intrinsic?: Manifold | string; modes?: number; shift?: "absolute" | "relative"; sigma?: number; slice?: number; normalize?: boolean; star1_floor?: number; dense_limit?: number; precision?: "float32" | "float64"; mollify?: number; flip_eps?: number }): Applied;
   combine(how: 'union' | 'intersection' | 'difference', first: string, second: string, name?: string | null, gesture?: string): Applied;
   select(id?: string | null): Applied;
   store(made: Instance | string, name?: string | null, subject?: string | null): Applied;

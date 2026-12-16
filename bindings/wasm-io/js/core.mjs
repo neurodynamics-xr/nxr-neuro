@@ -515,6 +515,9 @@ export function coreApi(M, NxrError) {
       this.put_array(op.arguments.id, cells);
       return this.apply(op);
     }
+    /** the Hodge-Dirac eigensolve of a surface of one closed piece, made in the session: the made objects' ids in the result's arguments.made
+     *  (line, eigenvalues, kinds, triangulation when no stored intrinsic is named, eigenvectors); options as the eigensolve definition states them */
+    eigensolve(surface, options = {}) { return this.run('eigensolve', given({ surface: idOf(surface), ...options, intrinsic: options.intrinsic ? idOf(options.intrinsic) : null })); }
     combine(how, first, second, name = null, gesture = '') { return this.run('combine_selections', given({ how, first, second, name }), gesture); }
     select(id = null) { return this.run('select', { id }); }
     /** store a made object under its id: a selection made in the session (its id), or a MADE object (its made inputs stored with it first) */

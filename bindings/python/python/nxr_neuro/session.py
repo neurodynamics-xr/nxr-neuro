@@ -173,6 +173,14 @@ class Session:
         self.put_array(op["arguments"]["id"], cells)
         return self.apply(op)
 
+    def eigensolve(self, surface, intrinsic=None, **options) -> dict:
+        """THE HODGE-DIRAC EIGENSOLVE of a surface of one closed piece (a Manifold or its id), made in the session: its made objects' ids are
+        `result["arguments"]["made"]` (line, eigenvalues, kinds, triangulation when no stored `intrinsic` is named, eigenvectors), each read with
+        `object(id)` and stored with `store(id)`. `options` as the eigensolve definition states them: modes (3000), shift (absolute), sigma, slice (0),
+        normalize (False), star1_floor, dense_limit (3000), precision (float32), mollify and flip_eps (1e-6, without `intrinsic`)"""
+        given = {"surface": _id(surface), **({} if intrinsic is None else {"intrinsic": _id(intrinsic)}), **options}
+        return self.do("eigensolve", **given)
+
     def combine(self, how: str, first: str, second: str, name: str | None = None, gesture: str = "") -> dict:
         return self.do("combine_selections", gesture=gesture, how=how, first=first, second=second, **({} if name is None else {"name": name}))
 
