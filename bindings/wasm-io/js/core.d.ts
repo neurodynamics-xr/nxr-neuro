@@ -31,6 +31,8 @@ export declare class Instance {
   readonly row: Record<string, unknown>;
   properties(): Record<string, unknown>;
   relations(): Record<string, unknown>;
+  /** the browser module: `relations()` of an object of a granted folder (a Promise) */
+  relations_io?(): Promise<Record<string, unknown>>;
   /** the generated properties and relations (the schema's columns and foreign keys) */
   readonly [property: string]: unknown;
 }
@@ -47,6 +49,7 @@ export declare class Dataset extends Instance {
   subject(name_or_id: string): Subject;
   /** the browser module: `subject` of a dataset in a granted folder */
   subject_io?(name_or_id: string): Promise<Subject>;
+  subjects_io?(): Promise<Subject[]>;
 }
 export declare class Subject extends Instance {
   manifold(name_or_id: string): Manifold;
@@ -64,6 +67,10 @@ export declare class Subject extends Instance {
   selection_io?(name_or_id: string): Promise<Selection>;
   operator_io?(name_or_id: string): Promise<Operator>;
   measurements_io?(selection: Selection, measure: string): Promise<Measurements>;
+  manifolds_io?(): Promise<Manifold[]>;
+  fields_io?(): Promise<Field[]>;
+  selections_io?(): Promise<Selection[]>;
+  operators_io?(): Promise<Operator[]>;
 }
 export interface MadeBy<T> { operation: string; of: T[]; levels?: (number | null)[] }
 export declare class Manifold extends Node {
@@ -313,6 +320,8 @@ export type ReplicaMessage = ReplicaMessageType;
 /** a transport: the host's send, and what it hands in (receive, closed) */
 export interface Transport {
   receive(structured: ReplicaMessage | string, buffers?: (Uint8Array | ArrayBuffer)[]): void;
+  /** the browser module with a granted folder: `receive` where answering may read the folder (a sequencer in a worker serving its copies); in order with the other `_io` calls */
+  receive_io?(structured: ReplicaMessage | string, buffers?: (Uint8Array | ArrayBuffer)[]): Promise<void>;
   closed(): void;
   readonly open: boolean;
 }

@@ -347,6 +347,17 @@ export function coreApi(M, NxrError) {
     Dataset.prototype.subject_io = function (name_or_id) { return later(async () => wrap(await M.subject_io(this._h, name_or_id))); };
     for (const cls of ['manifold', 'field', 'selection', 'operator'])
       Subject.prototype[`${cls}_io`] = function (n) { return later(async () => wrap(await M.node_io(this._h, cls, n))); };
+    /** `relations()` of an object of a granted folder: a relation (a coordinate system, a manifold, ...) may be read from it */
+    Instance.prototype.relations_io = function () {
+      return later(async () => {
+        const out = {};
+        for (const r of M.class_relation_names(this.class_name)) { const v = await M.relation_io(this._h, r); out[r] = wrap(v); }
+        return out;
+      });
+    };
+    Dataset.prototype.subjects_io = function () { return later(async () => wrapAll(await M.list_io(this._h, 'subjects'))); };
+    for (const what of ['manifolds', 'fields', 'selections', 'operators'])
+      Subject.prototype[`${what}_io`] = function () { return later(async () => wrapAll(await M.list_io(this._h, what))); };
     Subject.prototype.measurements_io = function (selection, measure) { return later(async () => wrap(await M.measurements_io(this._h, unwrap(selection, 'selection'), measure))); };
     Node.prototype.array_io = function (name, start, stop) { return later(async () => typedOf(await M.array_io(this._h, name, start ?? null, stop ?? null))); };
   }
@@ -567,6 +578,8 @@ export function coreApi(M, NxrError) {
   const face = (t) => ({
     _t: t,
     receive(structured, buffers = []) { call(() => t.receive(typeof structured === 'string' ? structured : JSON.stringify(structured), buffers)); },
+    /** the browser module with a granted folder: `receive` where answering may read the folder (a Promise, in order with the other `_io` calls) */
+    receive_io(structured, buffers = []) { return later(() => M.transport_receive_io(t, typeof structured === 'string' ? structured : JSON.stringify(structured), buffers)); },
     closed() { call(() => t.closed()); },
     get open() { return t.open(); },
   });
@@ -579,7 +592,8 @@ export function coreApi(M, NxrError) {
   /** a MessagePort (a worker's, a MessageChannel's, a window's through a channel) as a transport: the buffers are TRANSFERRED (each message's own copies) */
   function message_port(port) {
     const t = transport((structured, buffers) => port.postMessage({ structured, buffers }, buffers.map((b) => b.buffer)));
-    port.onmessage = (e) => t.receive(e.data.structured, e.data.buffers);
+    // with a folder granted, answering may read it: handed in through the asynchronous call, one message at a time in arrival order (`later`)
+    port.onmessage = (e) => (io && M.nxrGranted?.size ? t.receive_io(e.data.structured, e.data.buffers) : t.receive(e.data.structured, e.data.buffers));
     port.addEventListener?.('close', () => t.closed());
     return t;
   }

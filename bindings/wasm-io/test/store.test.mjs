@@ -36,3 +36,31 @@ test('a selection made on a made manifold is stored in the subject its manifold 
   assert.equal((await s.store_io(sel)).result, 'applied');
   await g.release();
 });
+
+test('a sequencer on a granted folder serves a copy that reads no dataset over a MessageChannel (a worker and its page)', { skip }, async () => {
+  const { P, F } = await import('./store_scenario.mjs');
+  const worker = (await loadWeb()).nxr, page = (await loadWeb()).nxr;
+  const g = await worker.grant(new MemoryFolder('d'));
+  await worker.create_dataset(g.root); await worker.create_subject(g.root, 'S1');
+  const s = new worker.Session(); const orders = new worker.Replica(s, 'sequencer');
+  assert.equal((await s.open_subject_io(g.root, 'S1')).result, 'applied');
+  const m = worker.Manifold.surface(worker.array(P, [6, 3]), worker.array(F, [8, 3]), 'stage');
+  assert.equal((await s.store_io(m)).result, 'applied');
+  assert.equal((await s.run_io('add_display_layer', { shows: { kind: 'surface', manifold: m.id } })).result, 'applied');
+  const S1 = (await (await worker.open_dataset_io(g.root)).subjects_io()).find((x) => x.name === 'S1');   // the listings, read from the folder
+  assert.deepEqual((await S1.manifolds_io()).map((x) => x.id), [m.id]);
+  assert.deepEqual(await S1.operators_io(), []);
+  assert.equal((await (await S1.manifold_io(m.id)).relations_io()).subject.id, S1.id);   // a relation read from the folder
+  const channel = new MessageChannel();
+  orders.connect(worker.message_port(channel.port1));
+  const copy = new page.Session(), follows = new page.Replica(copy, 'follower', { datasets: false });
+  follows.connect(page.message_port(channel.port2));
+  for (let i = 0; i < 60; ++i) await new Promise((r) => setImmediate(r));
+  assert.equal(copy.state.display_layers.length, 1);
+  assert.equal(copy.object(m.id).n_vertices, 6);                       // the row came with the state: attributes, no array read
+  const read = await follows.read(m.id, 'positions');                  // answered by the sequencer from the folder (its asynchronous receive)
+  assert.deepEqual(Array.from(read.array), Array.from(P));
+  assert.equal(follows.diverged, '');
+  channel.port1.close(); channel.port2.close();
+  await g.release();
+});

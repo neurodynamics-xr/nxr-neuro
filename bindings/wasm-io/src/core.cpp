@@ -1001,6 +1001,18 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
       throw std::invalid_argument("a node is a manifold, field, selection or operator (got '" + cls + "')");
     });
   }, emscripten::async());
+  function("relation_io", +[](const Instance& i, const std::string& n) { return guard([&] { return related(i.p->relation(n)); }); }, emscripten::async());
+  function("list_io", +[](const Instance& i, const std::string& what) {   // a dataset's subjects, or a subject's manifolds, fields, selections or operators
+    return guard([&] {
+      if (what == "subjects") return js_list(i.as<cl::Dataset>("dataset")->subjects());
+      const auto s = i.as<cl::Subject>("subject");
+      if (what == "manifolds") return js_list(s->manifolds());
+      if (what == "fields") return js_list(s->fields());
+      if (what == "selections") return js_list(s->selections());
+      if (what == "operators") return js_list(s->operators());
+      throw std::invalid_argument("a list is of subjects, manifolds, fields, selections or operators (got '" + what + "')");
+    });
+  }, emscripten::async());
   function("measurements_io", +[](const Instance& subject, const Instance& selection, const std::string& measure) {
     return guard([&] { return js_instance(subject.as<cl::Subject>("subject")->measurements(selection.as<cl::Selection>("selection"), measure, nullptr)); });
   }, emscripten::async());
@@ -1008,6 +1020,9 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
   // collected object through it before deleting its handle
   function("drop_io", +[](Instance& i) { i.p.reset(); }, emscripten::async());
   function("session_drop_io", +[](Session& s) { s.s.reset(); }, emscripten::async());
+  // a message handed in by a transport, where answering it may read the granted folder (a sequencer serving a copy's read, the rows of what comes into play)
+  function("transport_receive_io", +[](Transport& t, const std::string& structured, val buffers) { guard([&] { t.t->receive(message_in(structured, buffers)); }); },
+           emscripten::async());
   function("array_io", +[](const Instance& i, const std::string& n, val start, val stop) { return guard([&] { return array_js(i.as<cl::Node>("node")->array(n), start, stop); }); },
            emscripten::async());
 #endif
