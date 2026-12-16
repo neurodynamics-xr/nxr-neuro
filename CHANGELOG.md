@@ -9,6 +9,14 @@
   gradient coarse to fine, a search of starting pitches and rises; refused when the template's brain falls outside the head); the closest point on a
   surface with its normal (angle-weighted at a vertex, so a point's side is exact on a closed surface), the cortex's thickness, the points outside a surface, self-intersecting faces and the distance between two surfaces; the
   head frame from landmarks (`scsFromLandmarks`). Version 0.5.31 (develop wheel; 0.5.30 averaged the faces' normals at a vertex alike, which can give the wrong side at a saddle; 0.5.29 took the head's level from the maximum, which one bright voxel set).
+- Surface repair (`nxr/geometry/surface_repair.h`; Python `nn.compute.geometry.removeSelfIntersections`, `repairWhitePial`): a surface's
+  self-intersections removed by local averaging (the crossing faces' vertices and their rings, each place reaching one more ring while it
+  persists, at most 4; only faces touching a moved vertex tested again), and a white and pial pair put on the right sides of each other (each
+  white vertex outside the pial moved along the pial's normal until it lies a gap inside, each pial vertex inside the white until it lies a gap
+  outside, by the signed distance, so neighbours sharing a closest point are not collapsed onto it). Closest points and self-intersections run on
+  the process's threads.
+  `selfIntersections(positions, faces, active)` tests only the pairs with an active face. `outside()` documents that its side is exact only on
+  a surface that does not cross itself. Version 0.5.32 (develop wheel).
 - `add surface --sphere FILE.npy --atlas-codes FILE.npy --atlases JSON` (Python `sphere=`, `atlas_codes=`, `atlases=`): a reconstruction made elsewhere
   stores its registration sphere (the sibling `<name>_sphere`) and its parcellations (the set `<name>_atlases`) as a Brainstorm import stores them, so glue
   and eigensolve run on it. Version 0.5.28 (develop wheel).

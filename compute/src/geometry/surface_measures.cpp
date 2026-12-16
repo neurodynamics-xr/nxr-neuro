@@ -1,13 +1,17 @@
 // nxr::geometry::surface_measures — see nxr/geometry/surface_measures.h.
 #include "nxr/geometry/surface_measures.h"
 
+#include "nxr/core/parallel.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
+#include <mutex>
 #include <random>
 #include <stdexcept>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace nxr::geometry::surface_measures {
 
@@ -62,7 +66,8 @@ V3 faceNormal(const std::vector<double>& P, const std::vector<std::int32_t>& F, 
 // a uniform grid of the faces' bounding boxes
 class FaceGrid {
  public:
-  FaceGrid(const std::vector<double>& P, const std::vector<std::int32_t>& F) {
+  // with `active` [f], only the cells an active face's box covers are filled (what a test of the pairs with an active face reads)
+  FaceGrid(const std::vector<double>& P, const std::vector<std::int32_t>& F, const std::vector<std::uint8_t>* active = nullptr) {
     const std::int64_t nf = static_cast<std::int64_t>(F.size() / 3);
     lo_ = {std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
     V3 hi{-lo_[0], -lo_[1], -lo_[2]};
@@ -87,9 +92,24 @@ class FaceGrid {
         b[static_cast<std::size_t>(3 + x)] = cellOf(mx, x);
       }
       box_[static_cast<std::size_t>(f)] = b;
+    }
+    std::unordered_set<std::int64_t> wanted;
+    if (active)
+      for (std::int64_t f = 0; f < nf; ++f)
+        if ((*active)[static_cast<std::size_t>(f)]) {
+          const auto& b = box_[static_cast<std::size_t>(f)];
+          for (std::int64_t i = b[0]; i <= b[3]; ++i)
+            for (std::int64_t j = b[1]; j <= b[4]; ++j)
+              for (std::int64_t k = b[2]; k <= b[5]; ++k) wanted.insert(key(i, j, k));
+        }
+    for (std::int64_t f = 0; f < nf; ++f) {
+      const auto& b = box_[static_cast<std::size_t>(f)];
       for (std::int64_t i = b[0]; i <= b[3]; ++i)
         for (std::int64_t j = b[1]; j <= b[4]; ++j)
-          for (std::int64_t k = b[2]; k <= b[5]; ++k) cells_[key(i, j, k)].push_back(static_cast<std::int32_t>(f));
+          for (std::int64_t k = b[2]; k <= b[5]; ++k) {
+            const std::int64_t c = key(i, j, k);
+            if (!active || wanted.count(c)) cells_[c].push_back(static_cast<std::int32_t>(f));
+          }
     }
   }
   std::int64_t cellOf(double v, int x) const { return std::clamp<std::int64_t>(static_cast<std::int64_t>(std::floor((v - lo_[x]) / h_)), 0, n_[x] - 1); }
@@ -171,10 +191,12 @@ Closest closestPoints(const std::vector<double>& P, const std::vector<std::int32
   out.point.resize(3 * m);
   out.face.resize(m);
   out.normal.resize(3 * m);
+  const auto& n = grid.n();
+  // each query is independent: ranges of queries on the process's threads, each with its own scratch (the results are the serial loop's)
+  nxr::core::forRanges(static_cast<std::int64_t>(m), nxr::core::processThreads(), [&](std::int64_t begin, std::int64_t end) {
   std::vector<std::int64_t> stamp(static_cast<std::size_t>(nf), -1);
   std::vector<std::pair<std::int32_t, double>> seen;
-  const auto& n = grid.n();
-  for (std::size_t q = 0; q < m; ++q) {
+  for (std::size_t q = static_cast<std::size_t>(begin); q < static_cast<std::size_t>(end); ++q) {
     const V3 p = at(query, static_cast<std::int64_t>(q));
     const std::int64_t c[3] = {grid.cellOf(p[0], 0), grid.cellOf(p[1], 1), grid.cellOf(p[2], 2)};
     double best = std::numeric_limits<double>::infinity();
@@ -223,6 +245,7 @@ Closest closestPoints(const std::vector<double>& P, const std::vector<std::int32
     out.face[q] = bestFace;
     for (int x = 0; x < 3; ++x) { out.point[3 * q + x] = bestPoint[x]; out.normal[3 * q + x] = normal[x]; }
   }
+  });
   return out;
 }
 
@@ -284,17 +307,30 @@ std::vector<std::uint8_t> outside(const std::vector<double>& points, const std::
   return out;
 }
 
-std::vector<std::uint8_t> selfIntersections(const std::vector<double>& P, const std::vector<std::int32_t>& F) {
+namespace {
+std::vector<std::uint8_t> crossingFaces(const std::vector<double>& P, const std::vector<std::int32_t>& F, const std::vector<std::uint8_t>* active) {
   check(P, F);
-  const FaceGrid grid(P, F);
   const std::size_t nf = F.size() / 3;
+  if (active && active->size() != nf) throw std::invalid_argument("selfIntersections: `active` has one entry a face");
+  // a pair with an active face is tested in the first cell both boxes share, which lies in the active face's box: a filled cell
+  const FaceGrid grid(P, F, active);
   std::vector<std::uint8_t> bad(nf, 0);
-  for (const auto& [key, faces] : grid.cells()) {
+  // the cells on the process's threads; each range keeps its crossing faces and sets them at its end (setting a flag twice is harmless)
+  std::vector<const std::pair<const std::int64_t, std::vector<std::int32_t>>*> cells;
+  cells.reserve(grid.cells().size());
+  for (const auto& c : grid.cells()) cells.push_back(&c);
+  std::mutex merge;
+  nxr::core::forRanges(static_cast<std::int64_t>(cells.size()), nxr::core::processThreads(), [&](std::int64_t begin, std::int64_t end) {
+  std::vector<std::int32_t> crossing;
+  for (std::int64_t c = begin; c < end; ++c) {
+    const std::int64_t key = cells[static_cast<std::size_t>(c)]->first;
+    const auto& faces = cells[static_cast<std::size_t>(c)]->second;
     const auto& n = grid.n();
     const std::int64_t ck = key % n[2], cj = (key / n[2]) % n[1], ci = key / (n[1] * n[2]);
     for (std::size_t s = 0; s < faces.size(); ++s)
       for (std::size_t t = s + 1; t < faces.size(); ++t) {
         const std::int32_t f = faces[s], g = faces[t];
+        if (active && !(*active)[static_cast<std::size_t>(f)] && !(*active)[static_cast<std::size_t>(g)]) continue;
         const auto& bf = grid.box(f);
         const auto& bg = grid.box(g);
         // each pair once: in the first cell both boxes share
@@ -309,10 +345,20 @@ std::vector<std::uint8_t> selfIntersections(const std::vector<double>& P, const 
         bool hit = false;
         for (int k = 0; k < 3 && !hit; ++k)
           hit = segmentCrosses(x[k], x[(k + 1) % 3], y[0], y[1], y[2]) || segmentCrosses(y[k], y[(k + 1) % 3], x[0], x[1], x[2]);
-        if (hit) bad[static_cast<std::size_t>(f)] = bad[static_cast<std::size_t>(g)] = 1;
+        if (hit) { crossing.push_back(f); crossing.push_back(g); }
       }
   }
+  const std::lock_guard<std::mutex> lock(merge);
+  for (std::int32_t f : crossing) bad[static_cast<std::size_t>(f)] = 1;
+  });
   return bad;
+}
+}  // namespace
+
+std::vector<std::uint8_t> selfIntersections(const std::vector<double>& P, const std::vector<std::int32_t>& F) { return crossingFaces(P, F, nullptr); }
+
+std::vector<std::uint8_t> selfIntersections(const std::vector<double>& P, const std::vector<std::int32_t>& F, const std::vector<std::uint8_t>& active) {
+  return crossingFaces(P, F, &active);
 }
 
 SurfaceDistance surfaceDistance(const std::vector<double>& aP, const std::vector<std::int32_t>& aF, const std::vector<double>& bP,
