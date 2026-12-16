@@ -407,6 +407,10 @@ int main() {
     const std::int64_t width = chunk_width(ra.fact("chunk_shape_json"));
     const ArrayReader arr = ArrayReader::open(b.store(), *rb.path);                // laid out (shape, type), holding no samples
     CHECK(arr.shape() == ArrayReader::open(a.store(), *ra.path).shape());
+    {   // an inner chunk is a whole time tile (every channel), so a tile is one contiguous read
+      const Json shape = ra.fact("chunk_shape_json");
+      CHECK(shape.is_array() && shape[0] == ArrayReader::open(a.store(), *ra.path).shape()[0] && shape[1] == width);
+    }
     const ChunkSource sa(a.store(), *ra.path, width, 1.0, 0.0), sl(b.store(), *rb.path, width, 1.0, 0.0, {}, std::nullopt, cv::open_linked(link));
     CHECK_EQ(sa.count(), sl.count());
     for (std::int64_t k = 0; k < sa.count(); ++k) {
