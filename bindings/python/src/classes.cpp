@@ -16,6 +16,17 @@
 #include "nxr/session/objects.h"
 #include "nxr/pipelines/face.h"
 
+namespace {
+// Operator.apply is deprecated (2026-12-16): a computation is the core's operator, checked on attributes, described and run by an engine; warned once per process
+void warn_apply() {
+  static bool warned = false;
+  if (warned) return;
+  warned = true;
+  PyErr_WarnEx(PyExc_DeprecationWarning, "Operator.apply is deprecated: it computes on the CPU outside the description. A computation is the core's operator, checked "
+               "on attributes (check_fits), described (describe) and run by an engine.", 1);
+}
+}  // namespace
+
 namespace nb = nanobind;
 using namespace nb::literals;
 namespace cl = nxr::io::classes;
@@ -328,9 +339,9 @@ void bind_classes(nb::module_& m) {
                     return cl::Operator::csr(from, to, source_of(data), source_of(indices), source_of(indptr), name, "0", "0", to_value_type);
                   }, "source"_a, "target"_a, "data"_a, "indices"_a, "indptr"_a, "name"_a = "operator", "to_value_type"_a = "scalar",
                   "A MADE sparse operator from scipy.sparse.csr_matrix's arrays (rows the target's cells).")
-      .def("apply", [](const cl::Operator& o, const cl::Field& f, const std::string& name) { return nxr::session::apply(o, f, name); }, "field"_a, "name"_a = "",
-           "The operator applied to a field on its source: a made field on its target.")
-      .def("__matmul__", [](const cl::Operator& o, const cl::Field& f) { return nxr::session::apply(o, f); });
+      .def("apply", [](const cl::Operator& o, const cl::Field& f, const std::string& name) { warn_apply(); return nxr::session::apply(o, f, name); }, "field"_a, "name"_a = "",
+           "DEPRECATED: the operator applied to a field on the CPU, outside the description. Describe the operator (LinearOperator.describe) and run it on an engine.")
+      .def("__matmul__", [](const cl::Operator& o, const cl::Field& f) { warn_apply(); return nxr::session::apply(o, f); });
 
   using Over = nxr::session::ApplyOverTime;
   auto chunk_of = [](const Over::Chunk& c) {
