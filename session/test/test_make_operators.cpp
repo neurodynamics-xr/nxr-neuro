@@ -7,6 +7,10 @@
 #include <cstring>
 #include <map>
 
+#include <Eigen/Sparse>
+
+#include "nxr/geometry/dec.h"
+#include "nxr/geometry/surface_arrays.h"
 #include "nxr/io/classes/classes.h"
 #include "nxr/pipelines/eigen.h"
 #include "nxr/session/grid_of.h"
@@ -87,6 +91,7 @@ int main() {
       CHECK(vectors->row()["from_cell"] == "0" && vectors->row()["to_cell"] == "0+1+2" && vectors->row()["n_rows"] == N && vectors->row()["n_cols"] == K);
       CHECK(vectors->row()["from_manifold_id"] == line->id() && vectors->row()["to_manifold_id"] == tri->id() && vectors->row()["data_type"] == "float32");
       CHECK(tri->property("n_faces") == nF && tri->array("positions") == surface->array("positions"));   // the surface's positions, the same array
+      CHECK(tri->cells(1) == std::optional<std::int64_t>(nE));   // the triangulation names its edges, so the 1-form rows are cells it has
       // the values: mu, lambda = mu^2, the kinds, each mode's mixed form (float32 of the solve's)
       const auto mu = values_of<double>(*line->array("positions"));
       const auto lam = values_of<double>(*lambda->array("values"));
@@ -111,6 +116,46 @@ int main() {
                   static_cast<long long>(N), static_cast<long long>(K));
     }
     CHECK(s.undo_depth() == 0);   // a computation, not an undo step
+
+    // ── exterior_calculus: the DEC of the operator mesh, as sparse operators on the made triangulation ──
+    {
+      const Operation dec_op = s.run("exterior_calculus", {{"surface", surface->id()}});
+      CHECK(dec_op.applied() && dec_op.arguments["made"].size() == 7);
+      if (!dec_op.applied()) std::printf("  %s\n", dec_op.result.c_str());
+      const auto& ids = dec_op.arguments["made"];
+      const auto mesh = std::dynamic_pointer_cast<cl::Manifold>(s.object(ids["triangulation"]));
+      CHECK(mesh && mesh->cells(0) == std::optional<std::int64_t>(V) && mesh->cells(1) == std::optional<std::int64_t>(nE) && mesh->cells(2) == std::optional<std::int64_t>(nF));
+      auto matrix = [&](const char* role) {   // a made operator back as a sparse matrix [to cells x from cells]
+        const auto op = std::dynamic_pointer_cast<cl::Operator>(s.object(ids[role]));
+        Eigen::SparseMatrix<double, Eigen::RowMajor> m;
+        if (!op || op->row()["from_manifold_id"] != mesh->id() || op->row()["to_manifold_id"] != mesh->id()) return m;
+        const auto data = values_of<double>(*op->array("data"));
+        const auto idx = values_of<std::int64_t>(*op->array("indices"));
+        const auto ptr = values_of<std::int64_t>(*op->array("indptr"));
+        const auto rows = static_cast<Eigen::Index>(ptr.size() - 1);
+        const auto cols = static_cast<Eigen::Index>(*mesh->cells(std::stoi(op->row()["from_cell"].get<std::string>())));
+        std::vector<Eigen::Triplet<double>> t;
+        for (Eigen::Index r = 0; r < rows; ++r)
+          for (auto k = ptr[static_cast<std::size_t>(r)]; k < ptr[static_cast<std::size_t>(r) + 1]; ++k) t.emplace_back(r, idx[static_cast<std::size_t>(k)], data[static_cast<std::size_t>(k)]);
+        m.resize(rows, cols);
+        m.setFromTriplets(t.begin(), t.end());
+        return m;
+      };
+      const auto d0 = matrix("d0"), d1 = matrix("d1"), h1 = matrix("hodge1");
+      CHECK(d0.rows() == nE && d0.cols() == V && d1.rows() == nF && d1.cols() == nE && h1.rows() == nE);
+      const auto ends = values_of<std::int32_t>(*mesh->array("edges"));
+      bool oriented = static_cast<std::int64_t>(ends.size()) == 2 * nE;
+      for (Eigen::Index e = 0; oriented && e < d0.rows(); ++e)
+        for (decltype(d0)::InnerIterator it(d0, e); it; ++it) oriented = oriented && it.col() == ends[static_cast<std::size_t>(2 * e + (it.value() > 0 ? 1 : 0))];
+      CHECK(oriented);
+      CHECK(Eigen::SparseMatrix<double>(d1 * d0).norm() == 0);   // d d = 0
+      CHECK(matrix("hodge0").nonZeros() == V && matrix("hodge2").nonZeros() == nF && h1.nonZeros() == nE);
+      const Eigen::SparseMatrix<double> L = nxr::geometry::cotanLaplacian(nxr::geometry::surfaceArrays(P.data(), static_cast<int>(V), F.data(), static_cast<int>(nF)));
+      const Eigen::SparseMatrix<double> built = Eigen::SparseMatrix<double>(d0.transpose()) * Eigen::SparseMatrix<double>(h1) * Eigen::SparseMatrix<double>(d0);
+      CHECK((built - L).norm() < 1e-12 * L.norm());
+      std::printf("exterior_calculus: d0 [%lld x %lld], d1 [%lld x %lld], d1 d0 = 0, d0^T hodge1 d0 = the cotan Laplacian\n", static_cast<long long>(d0.rows()),
+                  static_cast<long long>(d0.cols()), static_cast<long long>(d1.rows()), static_cast<long long>(d1.cols()));
+    }
 
     // ── filterbank_design: a time line's bank on a frequency line; then the product surface x time on the eigenvalues x the frequency line ──
     const auto time = cl::Manifold::line(512, 1.0 / 250, "s", 0, "recording time", "time");

@@ -1055,7 +1055,7 @@ std::vector<T> as_vector(const ArraySource& a, const char* what) {   // a small 
 }  // namespace
 
 std::shared_ptr<Manifold> Manifold::surface(std::shared_ptr<const ArraySource> positions, std::shared_ptr<const ArraySource> faces, const std::string& name,
-                                            std::shared_ptr<const ArraySource> grid_tree, Json grid_tree_record, Json coordinate_system, const std::string& id) {
+                                            std::shared_ptr<const ArraySource> grid_tree, Json grid_tree_record, Json coordinate_system, const std::string& id, std::shared_ptr<const ArraySource> edges) {
   if (!positions || !faces) throw Error(code::invalid_argument, "a surface is made from its positions and faces");
   const auto ps = positions->shape(), fs_ = faces->shape();
   if (ps.size() != 2 || ps[1] != 3 || ps[0] < 1) throw Error(code::invalid_argument, "a surface's positions are [n x 3]");
@@ -1074,9 +1074,17 @@ std::shared_ptr<Manifold> Manifold::surface(std::shared_ptr<const ArraySource> p
   Json own{{"kind", "surface"}, {"topology_kind", "simplicial"}, {"rank", 2}, {"n_components", 1}, {"closed", no_value()}, {"orientable", no_value()},
            {"winding", no_value()}, {"form", "stored"}, {"coordinate_system", made_coordinate_system(coordinate_system)}, {"origin", no_value()}, {"spacing", no_value()}, {"unit", no_value()},
            {"measure", extent.value("measure", Json())}, {"bounding_box", extent.value("bounding_box", Json())}, {"dimensions", no_value()}, {"factors_", Json::array()}};
+  if (edges) {
+    const auto es = edges->shape();
+    if (es.size() != 2 || es[1] != 2 || (edges->dtype() != "int32" && edges->dtype() != "int64")) throw Error(code::invalid_argument, "a surface's edges are [n x 2] (tail, tip), int32 or int64");
+    for (const auto i : as_vector<std::int64_t>(*edges, "edges"))
+      if (i < 0 || i >= nv) throw Error(code::invalid_argument, "an edge names vertex " + std::to_string(i) + ", not one of the " + std::to_string(nv));
+    row["n_edges"] = es[0];
+  }
   auto m = std::make_shared<Manifold>(std::move(row), std::move(own), nullptr);
   m->sources_["positions"] = std::move(positions);
   m->sources_["faces"] = std::move(faces);
+  if (edges) m->sources_["edges"] = std::move(edges);
   if (grid_tree) {
     const auto ts = grid_tree->shape();
     if (ts.size() != 1 || ts[0] != nv || (grid_tree->dtype() != "int32" && grid_tree->dtype() != "int64"))

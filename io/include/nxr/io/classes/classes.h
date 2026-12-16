@@ -278,9 +278,11 @@ class Manifold : public Node, public std::enable_shared_from_this<Manifold> {
   // grid_of refuses a method or version other than its own). Without one the grid makes its tree from the mesh.
   // Its COORDINATE SYSTEM (the frame its positions are in) may be given, as a stored one reads: {name, unit, ...} (`name` required; `unit` "m", "mm" or none);
   // a copy of another manifold's (`coordinate_system` property) inherits that frame. Without one it has none, and is layered with nothing.
+  // Its EDGES may be given, [nE x 2] (tail, tip; int32 or int64), when its 1-cells are named by an operator (a triangulation whose two edges may join one
+  // pair of vertices, so the count is not read from the faces): `n_edges` is then their count and `edges` an array of it.
   static std::shared_ptr<Manifold> surface(std::shared_ptr<const ArraySource> positions, std::shared_ptr<const ArraySource> faces, const std::string& name = "surface",
                                            std::shared_ptr<const ArraySource> grid_tree = nullptr, Json grid_tree_record = Json(), Json coordinate_system = Json(),
-                                           const std::string& id = "");
+                                           const std::string& id = "", std::shared_ptr<const ArraySource> edges = nullptr);
   // a made surface's given grid tree (its codes and record; null and an empty record when none was given)
   std::shared_ptr<const ArraySource> made_grid_tree() const { return grid_tree_; }
   const Json& made_grid_tree_record() const { return grid_tree_record_; }

@@ -554,6 +554,15 @@ bool Session::dispatch(const Operation& op, State& s) {
     return false;
   }
 
+  if (n == "exterior_calculus") {
+    const Json ids = a.value("made", Json::object());
+    if (ids.empty()) throw Refused("exterior_calculus: its made objects have no ids (propose it)");
+    bool held = true;
+    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
+    if (held) return false;
+    for (auto& m : makes::exterior_calculus(manifold(text_of(a, "surface"), s), a)) put_made(std::move(m));
+    return false;
+  }
   if (n == "filterbank_design") {
     const Json ids = a.value("made", Json::object());
     if (ids.empty()) throw Refused("filterbank_design: its made objects have no ids (propose it naming its members, or a manifold this copy holds)");

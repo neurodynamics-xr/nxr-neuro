@@ -35,4 +35,10 @@ Made eigensolve(const std::shared_ptr<io::classes::Manifold>& surface, const std
  *  uniform, `ratio`, `grid_cell_vertices`, `grid_cell_samples`) and `half_width` (1/3). std::invalid_argument with the reason. */
 Made filterbank_design(const std::shared_ptr<io::classes::Manifold>& manifold, const std::vector<std::shared_ptr<io::classes::Instance>>& lines, const Json& arguments);
 
+/** THE EXTERIOR CALCULUS of a surface (nxr::geometry::assembleDECOperators on its operator mesh: the intrinsic Delaunay triangulation by default, the
+ *  input itself with `mesh` "embedded"; `mollify`, `flip_eps` as the construction takes them). Made: the triangulation (the surface's positions, the operator
+ *  mesh's faces and edges) and on it, as sparse operators, d0 (cells 0 -> 1), d1 (1 -> 2), the Hodge stars hodge0, hodge1, hodge2 (diagonal, on their
+ *  cells; hodge1 the raw cotan weight, not floored) and hodge1Inverse. std::invalid_argument with the reason. */
+Made exterior_calculus(const std::shared_ptr<io::classes::Manifold>& surface, const Json& arguments);
+
 }  // namespace nxr::session::makes

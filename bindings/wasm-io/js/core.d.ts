@@ -267,6 +267,8 @@ export declare class Session {
   close_subject(subject: string): Applied;
   /** `gesture`: the gesture it belongs to (with a host's display-layer change, one undo step) */
   make_selection(manifold: Manifold | string, cells: ArrayLike<number>, name?: string | null, gesture?: string): Applied;
+  /** the exterior calculus of a surface, made in the session: its operator mesh and d0, d1, the Hodge stars; ids in `arguments.made` */
+  exterior_calculus(surface: Manifold | string, options?: { mesh?: "intrinsic" | "embedded"; mollify?: number; flip_eps?: number }): Applied;
   /** a manifold's filterbank design, made in the session: each member's gains a diagonal operator on the spectral points; ids in `arguments.made` */
   filterbank_design(manifold: Manifold | string, lines: Array<Manifold | Field | string>, options?: { members?: number[]; mode?: "dyadic" | "uniform"; ratio?: number; grid_cell_vertices?: number; grid_cell_samples?: number; half_width?: number }): Applied;
   /** the Hodge-Dirac eigensolve of a surface, made in the session: the made objects' ids in `arguments.made` */

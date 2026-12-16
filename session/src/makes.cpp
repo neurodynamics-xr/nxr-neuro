@@ -6,6 +6,8 @@
 #include <cstring>
 #include <stdexcept>
 
+#include "nxr/geometry/dec.h"
+#include "nxr/geometry/surface_arrays.h"
 #include "nxr/pipelines/eigen.h"
 #include "nxr/session/grid_of.h"
 
@@ -98,6 +100,7 @@ std::vector<std::string> roles(const std::string& operation, const Json& argumen
     for (const auto k : members) r.push_back("filter_" + std::to_string(k));
     return r;
   }
+  if (operation == "exterior_calculus") return {"triangulation", "d0", "d1", "hodge0", "hodge1", "hodge2", "hodge1Inverse"};
   if (operation == "eigensolve") {
     std::vector<std::string> r{"line", "eigenvalues", "kinds"};
     if (!arguments.contains("intrinsic") || arguments["intrinsic"].is_null()) r.push_back("triangulation");
@@ -153,7 +156,7 @@ Made eigensolve(const std::shared_ptr<cl::Manifold>& surface, const std::shared_
   std::shared_ptr<cl::Manifold> to = intrinsic;
   if (!to) {   // the triangulation: the surface's positions (the same array), the solve's own faces
     to = cl::Manifold::surface(positions, cl::memory_source(h.faces, {nF, 3}), surface->name() + "_intrinsic", nullptr, Json(),
-                               cs.is_object() && cs.contains("name") ? cs : Json(), id_of(a, "triangulation"));
+                               cs.is_object() && cs.contains("name") ? cs : Json(), id_of(a, "triangulation"), cl::memory_source(h.edges, {nE, 2}));
     made.push_back(to);
   }
   // each mode's mixed form, rows 0-forms [0, V) · 1-forms [V, V+E) · 2-forms [V+E, N), one column a mode (row-major [N x K], as the solve gives each part)
@@ -224,6 +227,66 @@ Made filterbank_design(const std::shared_ptr<cl::Manifold>& manifold, const std:
     made.push_back(cl::Operator::csr(points, points, cl::memory_source(std::move(gains), {n}), cl::memory_source(diagonal, {n}), cl::memory_source(pointer, {n + 1}),
                                      manifold->name() + " filter " + std::to_string(members[j]), "0", "0", "scalar", id_of(a, "filter_" + std::to_string(members[j]))));
   }
+  return made;
+}
+
+Made exterior_calculus(const std::shared_ptr<cl::Manifold>& surface, const Json& a) {
+  if (!surface || surface->kind() != std::optional<std::string>("surface")) throw std::invalid_argument("exterior_calculus: `surface` is a surface manifold");
+  const std::string mesh = a.value("mesh", std::string("intrinsic"));
+  if (mesh != "intrinsic" && mesh != "embedded") throw std::invalid_argument("exterior_calculus: mesh is intrinsic or embedded, not " + mesh);
+  geometry::IntrinsicOptions options;
+  options.intrinsic = mesh == "intrinsic";
+  options.mollify = a.value("mollify", 1e-6);
+  options.flipEps = a.value("flip_eps", 1e-6);
+  const auto positions = surface->array("positions");
+  const std::vector<double> P = doubles_of(*positions);
+  const std::vector<std::int32_t> F = ints_of(*surface->array("faces"));
+  const int V = static_cast<int>(P.size() / 3), nF = static_cast<int>(F.size() / 3);
+  const geometry::SurfaceArrays arrays = geometry::surfaceArrays(P.data(), V, F.data(), nF, options);
+  const geometry::DECOperators dec = geometry::assembleDECOperators(arrays);
+
+  // the operator mesh as the DEC numbers it: edge e is halfedge 2e (tail -> tip, d0's orientation); face f's corners from its first halfedge
+  const auto nE = static_cast<std::int64_t>(dec.d0.rows());
+  std::vector<std::int32_t> edges(static_cast<std::size_t>(2 * nE)), faces(static_cast<std::size_t>(3 * nF));
+  if (options.intrinsic) {
+    const auto& t = arrays.triangulation;
+    for (std::int64_t e = 0; e < nE; ++e) {
+      edges[static_cast<std::size_t>(2 * e)] = static_cast<std::int32_t>(t.halfedgeVertex[static_cast<std::size_t>(2 * e)]);
+      edges[static_cast<std::size_t>(2 * e + 1)] = static_cast<std::int32_t>(t.halfedgeVertex[static_cast<std::size_t>(2 * e + 1)]);
+    }
+    for (int f = 0; f < nF; ++f) {
+      auto h = t.faceHalfedge[static_cast<std::size_t>(f)];
+      for (int k = 0; k < 3; ++k, h = t.halfedgeNext[static_cast<std::size_t>(h)]) faces[static_cast<std::size_t>(3 * f + k)] = static_cast<std::int32_t>(t.halfedgeVertex[static_cast<std::size_t>(h)]);
+    }
+  } else {   // the input itself: d0's rows give each edge's ends (-1 at the tail, +1 at the tip)
+    faces = F;
+    const Eigen::SparseMatrix<double, Eigen::RowMajor> d0 = dec.d0;
+    for (std::int64_t e = 0; e < nE; ++e)
+      for (Eigen::SparseMatrix<double, Eigen::RowMajor>::InnerIterator it(d0, static_cast<Eigen::Index>(e)); it; ++it)
+        edges[static_cast<std::size_t>(2 * e + (it.value() > 0 ? 1 : 0))] = static_cast<std::int32_t>(it.col());
+  }
+  const Json cs = surface->property("coordinate_system");
+  Made made;
+  auto triangulation = cl::Manifold::surface(positions, cl::memory_source(std::move(faces), {nF, 3}), surface->name() + (options.intrinsic ? "_intrinsic" : "_mesh"), nullptr,
+                                             Json(), cs.is_object() && cs.contains("name") ? cs : Json(), id_of(a, "triangulation"),
+                                             cl::memory_source(std::move(edges), {nE, 2}));
+  made.push_back(triangulation);
+  auto sparse = [&](const Eigen::SparseMatrix<double>& m, const std::string& role, const char* from_cell, const char* to_cell) {
+    Eigen::SparseMatrix<double, Eigen::RowMajor> r = m;   // [to cells x from cells], CSR
+    r.makeCompressed();
+    const auto nnz = static_cast<std::int64_t>(r.nonZeros());
+    std::vector<double> data(r.valuePtr(), r.valuePtr() + nnz);
+    std::vector<std::int64_t> indices(r.innerIndexPtr(), r.innerIndexPtr() + nnz), pointer(r.outerIndexPtr(), r.outerIndexPtr() + r.rows() + 1);
+    made.push_back(cl::Operator::csr(triangulation, triangulation, cl::memory_source(std::move(data), {nnz}), cl::memory_source(std::move(indices), {nnz}),
+                                     cl::memory_source(std::move(pointer), {static_cast<std::int64_t>(r.rows()) + 1}), surface->name() + "_" + role, from_cell, to_cell,
+                                     "scalar", id_of(a, role)));
+  };
+  sparse(dec.d0, "d0", "0", "1");
+  sparse(dec.d1, "d1", "1", "2");
+  sparse(dec.hodge0, "hodge0", "0", "0");
+  sparse(dec.hodge1, "hodge1", "1", "1");
+  sparse(dec.hodge2, "hodge2", "2", "2");
+  sparse(dec.hodge1Inverse, "hodge1Inverse", "1", "1");
   return made;
 }
 

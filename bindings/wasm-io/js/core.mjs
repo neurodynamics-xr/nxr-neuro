@@ -518,6 +518,8 @@ export function coreApi(M, NxrError) {
     /** the Hodge-Dirac eigensolve of a surface of one closed piece, made in the session: the made objects' ids in the result's arguments.made
      *  (line, eigenvalues, kinds, triangulation when no stored intrinsic is named, eigenvectors); options as the eigensolve definition states them */
     eigensolve(surface, options = {}) { return this.run('eigensolve', given({ surface: idOf(surface), ...options, intrinsic: options.intrinsic ? idOf(options.intrinsic) : null })); }
+    /** the exterior calculus of a surface made in the session: its operator mesh and d0, d1, the Hodge stars as sparse operators (ids in arguments.made) */
+    exterior_calculus(surface, options = {}) { return this.run('exterior_calculus', given({ surface: idOf(surface), ...options })); }
     /** a manifold's filterbank design made in the session: each member's gains a diagonal operator on the spectral points (`lines`: an eigenvalues field
      *  or a frequency line a factor); the filters' ids in the result's arguments.made (filter_<member>; a product's points: on) */
     filterbank_design(manifold, lines, options = {}) { return this.run('filterbank_design', given({ manifold: idOf(manifold), lines: lines.map(idOf), ...options })); }
