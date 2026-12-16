@@ -26,6 +26,9 @@ vertex lists, which are also the boundary map; the discrete derivatives are its 
 |---|---|
 | **coordinates** | Each vertex's position. **Stored per vertex** where irregular (a surface's positions, the eigenvalues). **Origin and spacing** where regular: vertex i is at origin + i x spacing. A level's resolution is its spacing: 2 Hz on a linear frequency level, 1/8 octave on a logarithmic one. |
 | **coordinate system** | What coordinates are measured in: its axes, linear or logarithmic, and its unit (metres, seconds, hertz). |
+| **transition** | An operator of kind transition: an affine map from one coordinate system of a space to another (voxel index to scanner millimetres, scanner millimetres to the head frame). Positions are moved by it; nothing is assumed about a system without one. |
+| **resample** | Read a field onto the cells of another manifold through a chain of transitions: trilinear or nearest on a lattice; the cells outside the source take a stated fill value or the border's. The chain is composed first and the source read once. |
+| **register** | Bring a subject's data to a template: find the transition between them (an affine registration of a volume to a template volume; the sphere registration of a surface) and read the subject's data through it. |
 | **tangent frame** | The two tangent directions at each vertex of a surface. |
 | **heading** | A tangent direction at a vertex of a surface: one angle in the vertex's tangent frame (counter-clockwise about the outward normal). The session's address holds one at its anchor vertex. |
 | **navigation preset** | How a heading is measured and carried from vertex to vertex: a frame and a connection, with the vertices where it is undefined. **screen** (the camera's up projected on each tangent plane; undefined edge-on), **anatomical** (the anterior axis projected; undefined where its projection is short), **geodesic** (the surface's parallel transport; defined everywhere), **field** (a vector field's direction; undefined where it vanishes). Where a preset is undefined, the heading is carried by the geodesic rule and the move says so. |
@@ -58,6 +61,8 @@ vertex lists, which are also the boundary map; the discrete derivatives are its 
 | **components** | How many numbers each cell holds: 1 (a scalar), 2 (a tangent vector), 3 (a vector in a coordinate system). |
 | **quantity** | What the values are: power, current, phase current (the words of the flow analysis: *Phase and amplitude*, above). |
 | **unit** | The values' unit: T, nA·m, m/s. |
+| **thickness** | The cortex's thickness at a vertex: the mean of the distance from the white surface to the closest point of the pial and from the pial to the closest point of the white, capped (5 mm by default). A field on the pial, in mm. |
+| **self-intersection** | A face of a surface that crosses another face it shares no vertex with. Counted in a surface's mesh health. |
 
 ## Phase and amplitude: the words of the flow analysis
 
