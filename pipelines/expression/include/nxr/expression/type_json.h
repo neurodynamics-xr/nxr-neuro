@@ -1,3 +1,6 @@
+// DEPRECATED (2026-12-16): the expression checker and executor are no longer the route for computation. Computation is the session's
+// (session/): its operations on the four classes, checked from the objects' attributes, their arrays held where they live (the GPU source).
+// Kept until the session's operations replace what calls it; nothing new is built on it.
 // nxr-expression — THE TYPES AS DATA: the structured JSON form of a type (both directions), node signatures given as JSON (external nodes, compile only), and a checked
 // expression as JSON (the COMPILED EXPRESSION). The JSON form is for programs that build on nxr-neuro's types (a renderer, a notebook); the printed form (types.h `print`,
 // `parse_type`) stays the one people read, and the two say the same thing: `print(port_type_from_json(to_json(t))) == print(t)` (test_expression_type_json).
