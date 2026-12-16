@@ -73,8 +73,11 @@ std::vector<double> resample(const std::vector<double>& values, std::array<std::
 
 std::vector<bool> head(const std::vector<double>& values, std::array<std::int64_t, 3> n, double level) {
   check(values, n);
-  const double top = *std::max_element(values.begin(), values.end());
-  const double dark = level * top;
+  // the level is a share of the 99.9th percentile (a robust maximum: FreeSurfer's conform scales there), so one bright voxel does not set it
+  std::vector<double> sorted(values);
+  const auto rank = static_cast<std::ptrdiff_t>(0.999 * static_cast<double>(sorted.size() - 1));
+  std::nth_element(sorted.begin(), sorted.begin() + rank, sorted.end());
+  const double dark = level * sorted[static_cast<std::size_t>(rank)];
   const std::size_t total = values.size();
   std::vector<bool> reached(total, false);
   std::vector<std::int64_t> todo;

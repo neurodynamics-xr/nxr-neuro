@@ -109,6 +109,20 @@ void head_keeps_enclosed_dark() {
   CHECK(!head[0]);                          // the dark outside
 }
 
+// one very bright voxel (a vessel, an artefact) does not set the level: a dim shell (0.04 of that voxel, but the bulk of the head) stays head,
+// since the level is a share of the 99.9th percentile, not of the maximum
+void head_level_ignores_one_bright_voxel() {
+  const std::array<std::int64_t, 3> n{21, 21, 21};
+  auto values = fill(n, [](double i, double j, double k) {
+    const double r = std::sqrt((i - 10) * (i - 10) + (j - 10) * (j - 10) + (k - 10) * (k - 10));
+    return r <= 8 ? 1.0 : 0.0;
+  });
+  values[(10 * 21 + 10) * 21 + 10] = 25.0;
+  const auto head = lat::head(values, n, 0.05);
+  CHECK(head[(10 * 21 + 10) * 21 + 17]);    // the dim shell
+  CHECK(!head[0]);
+}
+
 }  // namespace
 
 int main() {
@@ -118,5 +132,6 @@ int main() {
   resample_by_a_shift();
   resample_oblique_anisotropic();
   head_keeps_enclosed_dark();
+  head_level_ignores_one_bright_voxel();
   return nxrtest::finish("test_lattice");
 }

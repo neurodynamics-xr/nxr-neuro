@@ -23,7 +23,7 @@ std::vector<double> sample(const std::vector<double>& values, std::array<std::in
 std::vector<double> resample(const std::vector<double>& values, std::array<std::int64_t, 3> counts, std::array<std::int64_t, 3> target_counts,
                              const std::array<double, 16>& target_to_source, Interpolation interpolation, Outside outside, double fill);
 
-/** the head of a volume: every voxel that the dark voxels (values <= level x the volume's maximum) connected to the lattice's border cannot reach
+/** the head of a volume: every voxel that the dark voxels (values <= level x the volume's 99.9th percentile, a robust maximum) connected to the lattice's border cannot reach
  *  (6-connected); dark fluid enclosed by the head is part of it */
 std::vector<bool> head(const std::vector<double>& values, std::array<std::int64_t, 3> counts, double level);
 

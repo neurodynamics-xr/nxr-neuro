@@ -5,10 +5,10 @@
 ### Added
 - Volumes and surface measures (`nxr/geometry/lattice.h`, `volume_registration.h`, `surface_measures.h`; Python `nn.compute.geometry`): a field on a
   lattice read at points or resampled onto another lattice through composed transitions (trilinear or nearest, border or fill outside); the head of a
-  volume (what the dark voxels connected to its border cannot reach); a volume registered affinely to a template (1 - NCC, Adam on the analytic
+  volume (what the dark voxels, below a share of its 99.9th percentile, connected to its border cannot reach); a volume registered affinely to a template (1 - NCC, Adam on the analytic
   gradient coarse to fine, a search of starting pitches and rises; refused when the template's brain falls outside the head); the closest point on a
   surface with its normal, the cortex's thickness, the points outside a surface, self-intersecting faces and the distance between two surfaces; the
-  head frame from landmarks (`scsFromLandmarks`). Version 0.5.29 (develop wheel).
+  head frame from landmarks (`scsFromLandmarks`). Version 0.5.30 (develop wheel; 0.5.29 took the head's level from the maximum, which one bright voxel set).
 - `add surface --sphere FILE.npy --atlas-codes FILE.npy --atlases JSON` (Python `sphere=`, `atlas_codes=`, `atlases=`): a reconstruction made elsewhere
   stores its registration sphere (the sibling `<name>_sphere`) and its parcellations (the set `<name>_atlases`) as a Brainstorm import stores them, so glue
   and eigensolve run on it. Version 0.5.28 (develop wheel).

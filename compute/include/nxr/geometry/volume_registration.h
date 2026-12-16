@@ -27,7 +27,7 @@ struct AffineOptions {
   double foreground = 0.05;                      // the template's points read: values above this share of its maximum
   std::vector<double> start_pitches{-30, -15, 0, 15, 30};   // degrees about the left-right axis
   std::vector<double> start_rises{0, 20, 40};               // mm along the third axis above the centroids' offset
-  double head_level = 0.05;                      // the moving volume's dark voxels for its head: at most this share of its maximum
+  double head_level = 0.05;                      // the moving volume's dark voxels for its head: at most this share of its 99.9th percentile
   double max_cut = 0.01;                         // refused above this share of the template's brain outside the moving volume's head
 };
 

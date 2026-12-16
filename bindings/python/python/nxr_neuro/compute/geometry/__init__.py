@@ -227,7 +227,7 @@ def resample(values, target_counts, target_to_source, interpolation: str = "tril
 
 
 def head(values, level: float = 0.05) -> np.ndarray:
-    """The head of a volume (bool [n0, n1, n2]): every voxel the dark voxels (at most ``level`` x the maximum) connected to the border cannot reach."""
+    """The head of a volume (bool [n0, n1, n2]): every voxel the dark voxels (at most ``level`` x the 99.9th percentile, a robust maximum) connected to the border cannot reach."""
     flat, counts = _lattice(values)
     return _core.geometry_head(flat, counts, float(level)).astype(bool)
 
