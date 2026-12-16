@@ -267,6 +267,12 @@ export declare class Session {
   close_subject(subject: string): Applied;
   /** `gesture`: the gesture it belongs to (with a host's display-layer change, one undo step) */
   make_selection(manifold: Manifold | string, cells: ArrayLike<number>, name?: string | null, gesture?: string): Applied;
+  /** the exterior calculus of a surface, made in the session: its operator mesh and d0, d1, the Hodge stars; ids in `arguments.made` */
+  exterior_calculus(surface: Manifold | string, options?: { mesh?: "intrinsic" | "embedded"; mollify?: number; flip_eps?: number }): Applied;
+  /** a manifold's filterbank design, made in the session: each member's gains a diagonal operator on the spectral points; ids in `arguments.made` */
+  filterbank_design(manifold: Manifold | string, lines: Array<Manifold | Field | string>, options?: { members?: number[]; mode?: "dyadic" | "uniform"; ratio?: number; grid_cell_vertices?: number; grid_cell_samples?: number; half_width?: number }): Applied;
+  /** the Hodge-Dirac eigensolve of a surface, made in the session: the made objects' ids in `arguments.made` */
+  eigensolve(surface: Manifold | string, options?: { intrinsic?: Manifold | string; modes?: number; shift?: "absolute" | "relative"; sigma?: number; slice?: number; normalize?: boolean; star1_floor?: number; dense_limit?: number; precision?: "float32" | "float64"; mollify?: number; flip_eps?: number }): Applied;
   combine(how: 'union' | 'intersection' | 'difference', first: string, second: string, name?: string | null, gesture?: string): Applied;
   select(id?: string | null): Applied;
   store(made: Instance | string, name?: string | null, subject?: string | null): Applied;

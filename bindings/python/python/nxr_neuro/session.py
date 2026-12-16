@@ -173,6 +173,28 @@ class Session:
         self.put_array(op["arguments"]["id"], cells)
         return self.apply(op)
 
+    def eigensolve(self, surface, intrinsic=None, **options) -> dict:
+        """THE HODGE-DIRAC EIGENSOLVE of a surface of one closed piece (a Manifold or its id), made in the session: its made objects' ids are
+        `result["arguments"]["made"]` (line, eigenvalues, kinds, triangulation when no stored `intrinsic` is named, eigenvectors), each read with
+        `object(id)` and stored with `store(id)`. `options` as the eigensolve definition states them: modes (3000), shift (absolute), sigma, slice (0),
+        normalize (False), star1_floor, dense_limit (3000), precision (float32), mollify and flip_eps (1e-6, without `intrinsic`)"""
+        given = {"surface": _id(surface), **({} if intrinsic is None else {"intrinsic": _id(intrinsic)}), **options}
+        return self.do("eigensolve", **given)
+
+    def exterior_calculus(self, surface, **options) -> dict:
+        """THE EXTERIOR CALCULUS of a surface made in the session: its operator mesh (the intrinsic Delaunay triangulation; `mesh="embedded"` the input
+        itself) and on it d0, d1, hodge0, hodge1, hodge2, hodge1Inverse as sparse operators; their ids in `result["arguments"]["made"]`. Options: mesh,
+        mollify, flip_eps (1e-6)"""
+        return self.do("exterior_calculus", surface=_id(surface), **options)
+
+    def filterbank_design(self, manifold, lines, members=None, **options) -> dict:
+        """THE FILTERBANK DESIGN of a manifold (its graph, time or joint filterbank, Manifold.filterbank()) made in the session: each member's gains a
+        diagonal operator on the spectral points. `lines`: one a factor, an eigenvalue factor's eigenvalues Field (lambda), a frequency factor's frequency
+        line; a product's gains lie on the product of the lines (`result["arguments"]["made"]["on"]`). The filters' ids: `made["filter_<member>"]`.
+        `members` (default every one); options: mode, ratio, grid_cell_vertices, grid_cell_samples, half_width"""
+        given = {"manifold": _id(manifold), "lines": [_id(l) for l in lines], **({} if members is None else {"members": [int(m) for m in members]}), **options}
+        return self.do("filterbank_design", **given)
+
     def combine(self, how: str, first: str, second: str, name: str | None = None, gesture: str = "") -> dict:
         return self.do("combine_selections", gesture=gesture, how=how, first=first, second=second, **({} if name is None else {"name": name}))
 

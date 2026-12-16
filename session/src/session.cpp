@@ -1,5 +1,6 @@
 // nxr::session — the session, first cut (nxr/session/session.h): ported from the Python prototype's behaviour.
 #include "nxr/session/session.h"
+#include "makes.h"
 
 #include <set>
 #include <algorithm>
@@ -142,6 +143,11 @@ Operation Session::propose(std::string name, Json arguments) const {
   op.arguments = arguments.is_object() ? std::move(arguments) : Json::object();
   if ((op.name == "make_selection" || op.name == "combine_selections" || op.name == "add_display_layer") && !op.arguments.contains("id")) op.arguments["id"] = io::uuid7();
   if (op.name == "make_selection") op.arrays = {op.arguments["id"].is_string() ? op.arguments["id"].get<std::string>() : std::string()};
+  // an operation that makes operators (makes.h): its made objects' ids, made here so every copy uses the same ones
+  if (const auto roles = makes::roles(op.name, op.arguments, [this](const std::string& id) { return object(id); }); !roles.empty() && !op.arguments.contains("made")) {
+    op.arguments["made"] = Json::object();
+    for (const auto& r : roles) op.arguments["made"][r] = io::uuid7();
+  }
   return op;
 }
 
@@ -232,6 +238,12 @@ Operation Session::apply(Operation op) {
   try {
     const bool undo_entry = dispatch(op, next);
     state_ = std::move(next);
+    // the made objects an operation that makes operators made here: listed (needs first) and kept, so the echo carries each once under its id
+    if (!following() && !makes::roles(op.name, op.arguments).empty())
+      for (const auto& [role, id] : op.arguments.value("made", Json::object()).items())
+        if (const auto it = made_objects_.find(id.get<std::string>()); it != made_objects_.end())
+          for (auto& k : keep_made(it->second))
+            if (std::find(op.arrays.begin(), op.arrays.end(), k) == op.arrays.end()) op.arrays.push_back(k);
     if (undo_entry) {
       // one undo step per gesture: a gesture's later operations join its step and change the present in place, keeping the redo (a gesture an undo or a
       // redo opened, joined: the redo stays); any other operation is a new step, drops the redo and, past the limit, the oldest step
@@ -526,6 +538,44 @@ bool Session::dispatch(const Operation& op, State& s) {
     if (it == s.subjects.end()) throw Refused(key + " is not open");
     if (s.address && s.address->subject == it->subject->id()) throw Refused("the address is on it");
     s.subjects.erase(it);
+    return false;
+  }
+
+  // ── operations that make operators (makes.h): the made objects are held by this copy (put_made), never in the undo state; storing them is `store` ──
+  if (n == "eigensolve") {
+    const Json ids = a.value("made", Json::object());
+    if (ids.empty()) throw Refused("eigensolve: its made objects have no ids (propose it first)");
+    bool held = true;   // a copy told by its sequencer: the made objects arrived before the echo, nothing is computed again
+    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
+    if (held) return false;
+    const auto surface = manifold(text_of(a, "surface"), s);
+    const auto intrinsic = a.contains("intrinsic") && a["intrinsic"].is_string() ? manifold(a["intrinsic"].get<std::string>(), s) : nullptr;
+    for (auto& m : makes::eigensolve(surface, intrinsic, a)) put_made(std::move(m));
+    return false;
+  }
+
+  if (n == "exterior_calculus") {
+    const Json ids = a.value("made", Json::object());
+    if (ids.empty()) throw Refused("exterior_calculus: its made objects have no ids (propose it)");
+    bool held = true;
+    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
+    if (held) return false;
+    for (auto& m : makes::exterior_calculus(manifold(text_of(a, "surface"), s), a)) put_made(std::move(m));
+    return false;
+  }
+  if (n == "filterbank_design") {
+    const Json ids = a.value("made", Json::object());
+    if (ids.empty()) throw Refused("filterbank_design: its made objects have no ids (propose it naming its members, or a manifold this copy holds)");
+    bool held = true;
+    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
+    if (held) return false;
+    std::vector<std::shared_ptr<cl::Instance>> lines;
+    for (const auto& l : a.value("lines", Json::array())) {
+      auto o = l.is_string() ? object(l.get<std::string>()) : nullptr;
+      if (!o) throw Refused("filterbank_design: no object " + l.dump() + " (a spectral line or an eigenvalues field) in this copy");
+      lines.push_back(std::move(o));
+    }
+    for (auto& m : makes::filterbank_design(manifold(text_of(a, "manifold"), s), lines, a)) put_made(std::move(m));
     return false;
   }
 
