@@ -26,11 +26,14 @@ Closest closestPoints(const std::vector<double>& positions, const std::vector<st
  *  does): a walk to the nearest vertex (at most 64 steps), then the faces around the vertex reached and its neighbours. */
 std::vector<double> thickness(const std::vector<double>& white, const std::vector<double>& pial, const std::vector<std::int32_t>& faces, double cap = 5.0);
 
-/** 1 where a point lies outside the surface: on the side of its outward normal at the closest point */
+/** 1 where a point lies outside the surface: on the side of its outward normal at the closest point. Exact on a closed surface that does not
+ *  cross itself; near a self-intersection the closest point can lie on a part folded through, and the side is then wrong (surface_repair first). */
 std::vector<std::uint8_t> outside(const std::vector<double>& points, const std::vector<double>& positions, const std::vector<std::int32_t>& faces);
 
 /** 1 for each face that crosses a face it shares no vertex with (an edge of one through the other, either way; coplanar overlaps are not counted) */
 std::vector<std::uint8_t> selfIntersections(const std::vector<double>& positions, const std::vector<std::int32_t>& faces);
+/** the same, testing only the pairs with a face marked in `active` [f] (a pair of unmarked faces is not tested and not reported) */
+std::vector<std::uint8_t> selfIntersections(const std::vector<double>& positions, const std::vector<std::int32_t>& faces, const std::vector<std::uint8_t>& active);
 
 /** the distance between two surfaces from `points` points sampled by area on each (seeded): the mean of the two directions' mean distances (ASSD)
  *  and the larger of the two 90th percentiles (HD90) */

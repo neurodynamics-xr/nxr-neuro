@@ -260,13 +260,32 @@ def thickness(white, pial, faces, cap: float = 5.0) -> np.ndarray:
 
 
 def outside(points, positions, faces) -> np.ndarray:
-    """bool [m]: the points on the side of the surface's outward normal at their closest point."""
+    """bool [m]: the points on the side of the surface's outward normal at their closest point. Exact on a closed surface that does not cross
+    itself; near a self-intersection the closest point can lie on a part folded through and the side is then wrong (``removeSelfIntersections``)."""
     return _core.geometry_outside(_f64(np.reshape(points, (-1, 3))), _f64(positions), _i32(faces)).astype(bool)
 
 
 def selfIntersections(positions, faces) -> np.ndarray:
     """bool [f]: the faces crossing a face they share no vertex with."""
     return _core.geometry_selfIntersections(_f64(positions), _i32(faces)).astype(bool)
+
+
+def removeSelfIntersections(positions, faces, max_rounds: int = 100) -> dict:
+    """The surface with its self-intersections removed by local averaging (FreeSurfer's way: the crossing faces' vertices and their rings move
+    half way to their neighbours' mean, each place reaching one more ring every 5 rounds it persists, at most 4; vertices away from every crossing
+    never move): ``positions`` [n, 3], ``rounds``, ``crossing_before`` and ``crossing_after`` (faces), ``moved`` (vertices)."""
+    return _core.geometry_removeSelfIntersections(_f64(positions), _i32(faces), int(max_rounds))
+
+
+def repairWhitePial(white, pial, faces, gap: float = 0.1, max_rounds: int = 100, max_passes: int = 4) -> dict:
+    """A white and pial pair sharing ``faces`` repaired in passes (until one moves nothing, at most ``max_passes``): each surface's
+    self-intersections removed (``removeSelfIntersections``), then each white vertex outside the pial moved along the pial's normal at its
+    closest point until it lies ``gap`` inside, and each pial vertex inside the white until it lies ``gap`` outside (by the signed distance; a
+    vertex keeps its offset across the normal, so neighbours sharing a closest point stay apart; ``gap`` in the positions' unit: 0.1 is 0.1 mm
+    for surfaces in mm). Returns ``white``, ``pial`` [n, 3], ``passes`` (each: ``white_crossing``, ``pial_crossing`` faces
+    before its averaging, ``white_outside``, ``pial_inside`` vertices moved) and what is left: ``white_crossing_after``, ``pial_crossing_after``,
+    ``white_outside_after``, ``pial_inside_after``."""
+    return _core.geometry_repairWhitePial(_f64(white), _f64(pial), _i32(faces), float(gap), int(max_rounds), int(max_passes))
 
 
 def surfaceDistance(a_positions, a_faces, b_positions, b_faces, points: int = 100_000, seed: int = 0) -> dict:

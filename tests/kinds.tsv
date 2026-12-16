@@ -381,3 +381,4 @@ layering_no_vague_toolbox_word_catches	guard
 test_lattice	unit
 test_volume_registration	unit
 test_surface_measures	unit
+test_surface_repair	unit

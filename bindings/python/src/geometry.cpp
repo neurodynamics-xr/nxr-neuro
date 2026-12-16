@@ -19,6 +19,7 @@
 #include "nxr/formats/geometry.h"
 #include "nxr/geometry/lattice.h"
 #include "nxr/geometry/surface_measures.h"
+#include "nxr/geometry/surface_repair.h"
 #include "nxr/geometry/volume_registration.h"
 
 namespace nxrpy {
@@ -305,6 +306,48 @@ nb::dict surface_distance(const Array2<double>& a, const Array2<int32_t>& af, co
   return out;
 }
 
+namespace sr = nxr::geometry::surface_repair;
+nb::dict remove_self_intersections(const Array2<double>& positions, const Array2<int32_t>& faces, std::int64_t max_rounds) {
+  check3(positions, faces);
+  sr::Untangled u;
+  { nb::gil_scoped_release release; u = sr::removeSelfIntersections(flat(positions), flat(faces), max_rounds); }
+  const size_t n = u.positions.size() / 3;
+  nb::dict out;
+  out["positions"] = own_array(std::move(u.positions), {n, 3});
+  out["rounds"] = u.rounds;
+  out["crossing_before"] = u.crossingBefore;
+  out["crossing_after"] = u.crossingAfter;
+  out["moved"] = u.moved;
+  return out;
+}
+
+nb::dict repair_white_pial(const Array2<double>& white, const Array2<double>& pial, const Array2<int32_t>& faces, double gap, std::int64_t max_rounds,
+                           std::int64_t max_passes) {
+  check3(white, faces);
+  check3(pial, faces);
+  sr::RepairedPair r;
+  { nb::gil_scoped_release release; r = sr::repairWhitePial(flat(white), flat(pial), flat(faces), gap, max_rounds, max_passes); }
+  const size_t n = r.white.size() / 3;
+  nb::list passes;
+  for (const auto& p : r.passes) {
+    nb::dict d;
+    d["white_crossing"] = p.whiteCrossing;
+    d["pial_crossing"] = p.pialCrossing;
+    d["white_outside"] = p.whiteOutside;
+    d["pial_inside"] = p.pialInside;
+    passes.append(d);
+  }
+  nb::dict out;
+  out["white"] = own_array(std::move(r.white), {n, 3});
+  out["pial"] = own_array(std::move(r.pial), {n, 3});
+  out["passes"] = passes;
+  out["white_crossing_after"] = r.whiteCrossingAfter;
+  out["pial_crossing_after"] = r.pialCrossingAfter;
+  out["white_outside_after"] = r.whiteOutsideAfter;
+  out["pial_inside_after"] = r.pialInsideAfter;
+  return out;
+}
+
 nb::object scs_from_landmarks(const std::vector<double>& nas, const std::vector<double>& lpa, const std::vector<double>& rpa) {
   if (nas.size() != 3 || lpa.size() != 3 || rpa.size() != 3) throw std::invalid_argument("each landmark is three coordinates");
   const auto m = nxr::formats::geom::scs_from_landmarks({nas[0], nas[1], nas[2]}, {lpa[0], lpa[1], lpa[2]}, {rpa[0], rpa[1], rpa[2]});
@@ -335,6 +378,8 @@ void bind_geometry(nb::module_& m) {
   m.def("geometry_outside", &outside_of_surface, arg("points"), arg("positions"), arg("faces"));
   m.def("geometry_selfIntersections", &self_intersections, arg("positions"), arg("faces"));
   m.def("geometry_surfaceDistance", &surface_distance, arg("a_positions"), arg("a_faces"), arg("b_positions"), arg("b_faces"), arg("points"), arg("seed"));
+  m.def("geometry_removeSelfIntersections", &remove_self_intersections, arg("positions"), arg("faces"), arg("max_rounds"));
+  m.def("geometry_repairWhitePial", &repair_white_pial, arg("white"), arg("pial"), arg("faces"), arg("gap"), arg("max_rounds"), arg("max_passes"));
   m.def("geometry_scsFromLandmarks", &scs_from_landmarks, arg("nas"), arg("lpa"), arg("rpa"));
 }
 

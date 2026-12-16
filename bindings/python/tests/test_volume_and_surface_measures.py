@@ -99,6 +99,18 @@ def test_self_intersections():
     assert G.selfIntersections(v, np.array([[0, 1, 2], [3, 4, 5]])).all()
 
 
+def test_repairs():
+    v, f = sphere(10.0)
+    v[np.argmax(v[:, 2]), 2] = -12.0                # a vertex pushed through the far side
+    u = G.removeSelfIntersections(v, f)
+    assert u["crossing_before"] > 0 and u["crossing_after"] == 0 and not G.selfIntersections(u["positions"], f).any()
+    w, _ = sphere(10.0)
+    p, _ = sphere(12.0)
+    w[[0, 9]] *= 1.3                                # white through the pial
+    r = G.repairWhitePial(w, p, f, gap=0.1)
+    assert not G.outside(r["white"], r["pial"], f).any() and r["passes"][0]["white_outside"] == 2 and r["white_outside_after"] == 0
+
+
 def test_big_endian_and_float32_inputs():
     w, f = sphere(10.0)
     p, _ = sphere(12.5)
