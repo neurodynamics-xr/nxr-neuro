@@ -128,6 +128,11 @@ void sizes_refused() {
   bool refused = false;
   try { sr::repairWhitePial(white.V, pial.V, white.F, 0.1); } catch (const std::invalid_argument&) { refused = true; }
   CHECK(refused);
+  // a gap of 0 would leave a moved pial vertex ON the white, which counts as inside: the passes would never settle
+  const Mesh same = scaled(icosphere(3), 12);
+  bool zeroGap = false;
+  try { sr::repairWhitePial(white.V, same.V, white.F, 0.0); } catch (const std::invalid_argument&) { zeroGap = true; }
+  CHECK(zeroGap);
 }
 
 }  // namespace

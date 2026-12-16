@@ -38,7 +38,7 @@ struct RepairedPair {
  *  self-intersections removed; then each white vertex outside the pial moved along the pial's normal at its closest point until it lies `gap`
  *  inside, and each pial vertex inside the white along the white's normal until it lies `gap` outside (by its signed distance, the side exact
  *  once the surface does not cross itself; a vertex keeps its offset across the normal, so neighbours sharing a closest point stay apart).
- *  `gap` is in the positions' unit. */
+ *  `gap` (> 0) is in the positions' unit. */
 RepairedPair repairWhitePial(const std::vector<double>& white, const std::vector<double>& pial, const std::vector<std::int32_t>& faces, double gap,
                              std::int64_t maxRounds = 100, std::int64_t maxPasses = 4);
 

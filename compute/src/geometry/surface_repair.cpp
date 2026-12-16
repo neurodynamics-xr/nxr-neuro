@@ -143,7 +143,8 @@ RepairedPair repairWhitePial(const std::vector<double>& white, const std::vector
   check(white, faces);
   check(pial, faces);
   if (white.size() != pial.size()) throw std::invalid_argument("repairWhitePial: the white and the pial have different vertex counts");
-  if (!(gap >= 0)) throw std::invalid_argument("repairWhitePial: `gap` is a distance (>= 0)");
+  // > 0: a vertex moved to signed distance 0 counts as on the wrong side (outside is s > 0), so a gap of 0 never settles
+  if (!(gap > 0)) throw std::invalid_argument("repairWhitePial: `gap` is a positive distance");
   if (maxPasses < 1) throw std::invalid_argument("repairWhitePial: at least one pass");
   const Neighbours nb = neighbours(static_cast<std::int64_t>(white.size() / 3), faces);
   RepairedPair out;
