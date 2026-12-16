@@ -319,6 +319,11 @@ void Session::restore(const Undoable& u, State& s) const {
   s.active_display_layer = u.active_display_layer;
 }
 
+std::shared_ptr<cl::Subject> Session::subject(const std::string& id_or_name) const {
+  for (const auto& o : state_.subjects) if (o.subject->id() == id_or_name || o.subject->name() == id_or_name) return o.subject;
+  return nullptr;
+}
+
 std::shared_ptr<cl::Instance> Session::object(const std::string& id) const {
   if (const auto it = state_.objects.find(id); it != state_.objects.end()) return it->second;
   if (const auto it = made_objects_.find(id); it != made_objects_.end()) return it->second;
@@ -603,7 +608,7 @@ bool Session::dispatch(const Operation& op, State& s) {
       if (s.subjects.size() != 1) throw Refused("store a made object into which subject? name one (`subject`): " + std::to_string(s.subjects.size()) + " are open");
       subject = s.subjects.front().subject;
     }
-    store_made(obj, subject, a.contains("name") && a["name"].is_string() ? a["name"].get<std::string>() : std::string());
+    store_made(obj, subject, a.contains("name") && a["name"].is_string() ? a["name"].get<std::string>() : std::string(), a);
     made_objects_.erase(id);
     if (!s.objects.count(id)) { s.objects[id] = obj; s.order.push_back(id); }
     return false;
@@ -1402,7 +1407,7 @@ std::vector<std::string> Session::keep_made(const std::shared_ptr<cl::Instance>&
   return once;
 }
 
-void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::shared_ptr<cl::Subject>& subject, const std::string& name) {
+void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::shared_ptr<cl::Subject>& subject, const std::string& name, const Json& options) {
   const auto node = std::dynamic_pointer_cast<cl::Node>(made);
   if (made->stored()) {
     if (node->holder()->id() != subject->id()) throw Refused("'" + made->name() + "' is stored in " + node->holder()->name() + ", not in " + subject->name());
@@ -1435,7 +1440,33 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
       rq.dataset = folder; rq.subject = subject->name(); rq.name = stored_as; rq.id = m->id(); rq.created_by = "nxr-neuro session";
       rq.vertices = memory_input(*m->array("positions"), "positions");
       rq.faces = memory_input(*m->array("faces"), "faces");
-      rq.no_primary = true;
+      // the store's options for a surface (the store operation's arguments, as `add surface` takes them): primary, left_vertices, by; its registration
+      // SPHERE (a made surface put in this copy, by id: its positions, vertex for vertex) and its parcellations (atlas_codes: an array put in this copy
+      // by id, [atlases x n] row by row; atlases: their list {family, levels, colours})
+      rq.primary = options.value("primary", false);
+      rq.no_primary = !rq.primary;
+      if (options.contains("left_vertices") && options["left_vertices"].is_number_integer()) rq.left_vertices = options["left_vertices"].get<std::int64_t>();
+      if (options.contains("by") && options["by"].is_string()) rq.by = options["by"].get<std::string>();
+      const std::int64_t n = m->array("positions")->shape().front();
+      if (options.contains("sphere") && options["sphere"].is_string()) {
+        const auto it = made_objects_.find(options["sphere"].get<std::string>());
+        const auto sphere = it == made_objects_.end() ? nullptr : std::dynamic_pointer_cast<cl::Manifold>(it->second);
+        if (!sphere || !sphere->array("positions") || sphere->array("positions")->shape().front() != n)
+          throw Refused("the sphere of '" + m->name() + "' must be a made surface put in this copy with its " + std::to_string(n) + " vertices");
+        rq.sphere = memory_input(*sphere->array("positions"), "sphere");
+      }
+      if (options.contains("atlas_codes") && options["atlas_codes"].is_string()) {
+        const auto it = arrays_.find(options["atlas_codes"].get<std::string>());
+        if (it == arrays_.end() || n == 0 || it->second.size() % static_cast<std::size_t>(n) != 0 || !options.contains("atlases"))
+          throw Refused("the atlas codes of '" + m->name() + "' must be an array put in this copy, [atlases x " + std::to_string(n) + "], with `atlases`");
+        std::vector<std::uint8_t> bytes(it->second.size() * sizeof(std::int32_t));
+        for (std::size_t k = 0; k < it->second.size(); ++k) {
+          const auto v = static_cast<std::int32_t>(it->second[k]);
+          std::memcpy(bytes.data() + 4 * k, &v, 4);
+        }
+        rq.atlas_codes = io::task::ArrayInput::memory("atlas_codes.npy", "int32", {static_cast<std::int64_t>(it->second.size()) / n, n}, std::move(bytes));
+        rq.atlases = options["atlases"].is_string() ? options["atlases"].get<std::string>() : options["atlases"].dump();
+      }
       if (const Json cs = m->property("coordinate_system"); cs.is_object()) rq.coordinate_system = cs.value("name", std::string());   // its frame, by name
       if (!following()) io::task::add_surface(rq);
     } else if (m->kind() == std::optional<std::string>("points")) {
@@ -1575,6 +1606,8 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
   rq.values = memory_input(*f->array("values"), "values");
   rq.value_type = f->property("value_type").get<std::string>();
   if (f->property("unit").is_string()) rq.unit = f->property("unit").get<std::string>();
+  for (const auto& [key, into] : std::initializer_list<std::pair<const char*, std::optional<std::string>*>>{{"description", &rq.description}, {"producer", &rq.producer}, {"by", &rq.by}})   // the store operation's, for a field
+    if (options.contains(key) && options[key].is_string()) *into = options[key].get<std::string>();
   if (!following()) io::task::add_field(rq);
   subject->adopt(f);
 }
