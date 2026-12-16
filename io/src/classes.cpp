@@ -83,7 +83,7 @@ std::string Instance::name() const { return row_.contains("name") && row_["name"
 const std::vector<std::string>& Instance::own_property_names(Class c) {
   static const std::vector<std::string> manifold = {"kind", "topology_kind", "rank", "n_components", "closed", "orientable", "winding",
                                                     "form", "coordinate_system", "origin", "spacing", "unit", "measure", "bounding_box",
-                                                    "dimensions", "grid_record", "rate", "names"};
+                                                    "dimensions", "grid_record", "rate", "names", "units", "factors"};
   static const std::vector<std::string> field = {"rate", "n_samples", "n_channels", "cells", "n_values"};
   static const std::vector<std::string> selection = {"names", "cell_parts"};   // (`cells` is Selection's maker)
   static const std::vector<std::string> operator_ = {"from_cells", "to_cells", "n_from_values", "n_to_values"};
@@ -920,23 +920,37 @@ std::optional<std::string> Manifold::kind() const {
 }
 
 std::optional<Json> Manifold::own_property(const std::string& name) const {
+  if (name == "factors") {   // a product's factors by id, in axis order (made_by's, so an attribute reader sees them); null for any other manifold
+    const auto m = made_by();
+    if (!m) return Json();
+    Json ids = Json::array();
+    for (const auto& f : m->of) ids.push_back(f->id());
+    return ids;
+  }
   if (name == "rate") {   // a time line's samples per second
     const Json& d = own_.value("dimensions", Json());
     const bool time = d.is_array() && d.size() == 1 && d[0].value("name", Json()) == "time" && d[0]["spacing"].is_number() && d[0]["spacing"].get<double>() > 0;
     return time ? Json(1.0 / d[0]["spacing"].get<double>()) : Json();
   }
-  if (name == "names") {   // its elements' names (a channels manifold's channels): its `<name>_names` labelling, as `read manifold` gives them; null when none is stored
+  if (name == "names" || name == "units") {   // its elements' names (its `<name>_names` labelling, as `read manifold` gives them) or their units (the `unit`
+    // family of its `<name>_labels` set: a channels manifold's channels each in its own unit, "" when unknown); null when none is stored
     if (!stored() || !subject_) return Json();
     if (subject_->remote()) {   // as described (a copy with no database)
       const auto d = subject_->impl().described.find(id());
-      return d == subject_->impl().described.end() ? Json() : d->second.value("names", Json());
+      return d == subject_->impl().described.end() ? Json() : d->second.value(name, Json());
     }
     Subject::Impl& i = subject_->impl();
-    const auto row = io::selection::find_on_manifold_ending(*i.db, id(), "_names");
-    if (!row || row->name != Node::name() + "_names") return Json();
+    const auto row = io::selection::find_on_manifold_ending(*i.db, id(), name == "names" ? "_names" : "_labels");
+    if (!row || row->name != Node::name() + (name == "names" ? "_names" : "_labels")) return Json();
+    std::string labelling = row->id;
+    if (name == "units") {
+      const auto member = io::selection::member_row(*i.db, row->id, "unit");
+      if (!member) return Json();
+      labelling = std::get<std::string>(member->at("id"));
+    }
     std::unique_ptr<PrefixStore> prefixed;
     if (!i.store) prefixed = std::make_unique<PrefixStore>(const_cast<Store&>(datastore_of(*subject_)), i.prefix);
-    const auto members = io::selection::read_element_members(*i.db, i.store ? *i.store : *prefixed, row->id);
+    const auto members = io::selection::read_element_members(*i.db, i.store ? *i.store : *prefixed, labelling);
     Json out = Json::array();
     for (const auto label : members.element_labels()) out.push_back(label < 0 ? std::string() : members.name_of(label));
     return out;
@@ -1717,7 +1731,7 @@ std::shared_ptr<Eigenmodes> Manifold::eigenmodes() const {
     auto e = std::make_shared<Eigenmodes>("hodgeDirac", op, self);
     if (e->surface()->id() == id()) return e;
   }
-  throw Error(code::not_found, subject_->name() + ": no stored eigenmodes of '" + name() + "' (make them with `nxr-neuro run eigenmodes --surface " + name() + "`)");
+  throw Error(code::not_found, subject_->name() + ": no stored eigenmodes of '" + name() + "' (make them with `nxr-neuro run eigensolve --surface " + name() + "`)");
 }
 
 
@@ -1736,6 +1750,7 @@ Json Subject::describe(const Instance& o) {
   if (const auto* m = dynamic_cast<const Manifold*>(&o)) {
     d["own"] = m->own_;
     d["names"] = m->property("names");
+    d["units"] = m->property("units");
     if (!m->factors_.empty()) {
       Json f = Json::array();
       for (const auto& x : m->factors_) f.push_back(x->id());

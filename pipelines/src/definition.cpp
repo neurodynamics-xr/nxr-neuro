@@ -923,6 +923,7 @@ Definition load(const std::string& name_or_path) {
     ss << f.rdbuf();
     return parse(nxr::io::parse_yaml(ss.str(), p.string()), p.string(), ss.str());
   }
+  if (name_or_path == "eigenmodes") refuse("the pipeline 'eigenmodes' was renamed: use eigensolve (an eigensolve is called an eigensolve, 2026-12-15)");
   for (const auto& s : kShipped)
     if (name_or_path == s.name) return parse(nxr::io::parse_yaml(s.text, std::string(s.name) + ".yaml"), std::string(s.name) + ".yaml", s.text);
   refuse("no pipeline '" + name_or_path + "' (nxr-neuro's: " + (available().empty() ? std::string("none") : join(available())) + "; or give a .yaml path)");

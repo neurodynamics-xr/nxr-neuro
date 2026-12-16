@@ -135,10 +135,10 @@ Eigen::SparseMatrix<double> vertexToFace(const geometry::SurfaceArrays& surface,
 
 namespace nxr::geometry {
 
-EigenResult eigenSpin(const geometry::SurfaceArrays& surface, nxr::geometry::spin::Kind kind, int k, const CancellationToken&, const ProgressObserver&) {
+EigenResult spinEigensolve(const geometry::SurfaceArrays& surface, nxr::geometry::spin::Kind kind, int k, const CancellationToken&, const ProgressObserver&) {
     using SM = Eigen::SparseMatrix<double>;
     const int nV = surface.nV(), nF = surface.nF();
-    if (k < 1 || k > 4 * nV - 1) throw Error(ErrorCode::EigensolveInvalidK, "eigenSpin: k out of range");
+    if (k < 1 || k > 4 * nV - 1) throw Error(ErrorCode::EigensolveInvalidK, "spinEigensolve: k out of range");
     nxr::geometry::spin::SpinDirac sd = nxr::geometry::spin::assemble(surface, kind);
     SM A = nxr::geometry::spin::vertexToFace(surface, kind != nxr::geometry::spin::Kind::Extrinsic);
     Eigen::VectorXd a4(4 * nF);
@@ -157,7 +157,7 @@ EigenResult eigenSpin(const geometry::SurfaceArrays& surface, nxr::geometry::spi
     // K2 ψ = ν (K1+εG) ψ, the k largest |ν| = the k nearest μ = 0. Right-ℍ multiplication commutes with D and A, so every
     // eigenvalue is a multiple of 4 — Lanczos from one start vector under-counts them: ask a quartet more, close the clusters.
     const int kReq = std::min(((k + 3) / 4) * 4 + 4, 4 * nV - 1);
-    EigenResult r0 = eigenLargestMagn(K2, B, kReq, false);
+    EigenResult r0 = largestEigensolve(K2, B, kReq, false);
     for (int c = 0; c < r0.k; ++c) r0.eigenvalues(c) = 1.0 / r0.eigenvalues(c);   // μ
     {   // ascending μ for the cluster pass
         std::vector<int> o(r0.k); std::iota(o.begin(), o.end(), 0);

@@ -122,7 +122,7 @@ int main() {
     SubjectWriter s5 = SubjectWriter::create(ds, "S5");
     s5.compose([&] { add_surface(s5, {.name = "cortex"}, V, F); });
     auto stored = [&](const Json& set, bool replace) {
-      nxrtest::run_definition(ds, s5, "eigenmodes", set, replace);
+      nxrtest::run_definition(ds, s5, "eigensolve", set, replace);
       const StoredEigensolve e = stored_eigensolve(s5, "hodgeDirac");
       ArrayReader r = ArrayReader::open(s5.store(), text(e.eigenvectors, "path"));
       const std::vector<std::uint8_t> raw = r.read();
@@ -143,7 +143,7 @@ int main() {
     }
     CHECK(off < 1e-4);        // the same modes
     CHECK(finer > 0);         // and doubles float32 does not hold
-    CHECK(!([&] { try { nxrtest::run_definition(ds, s5, "eigenmodes", Json{{"surface", "cortex"}, {"precision", "float16"}}, true); } catch (const std::exception&) { return std::string("refused"); } return std::string(); })().empty());
+    CHECK(!([&] { try { nxrtest::run_definition(ds, s5, "eigensolve", Json{{"surface", "cortex"}, {"precision", "float16"}}, true); } catch (const std::exception&) { return std::string("refused"); } return std::string(); })().empty());
   }
 
   // a surface of TWO pieces: two spheres 0.2 m apart, each with a cap facing the other as its medial wall

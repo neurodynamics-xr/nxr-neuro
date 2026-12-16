@@ -12,7 +12,7 @@
 #include "nxr/geometry/dirac.h"
 #include "nxr/geometry/laplacians.h"
 #include "nxr/geometry/eigen.h"
-#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/spectral/surface/hodge_split.h"
 #include "nxr/geometry/assembled.h"
 #include "nxr/geometry/fields.h"
 #include "nxr/geometry/parametrization.h"
@@ -156,7 +156,7 @@ static void testDiracEigenbasis() {
     Eigen::SparseMatrix<double> L = nxr::geometry::diracFamily(m, 0.5);
     Eigen::SparseMatrix<double> B = kron4(nxr::geometry::vertexMass(m, nxr::geometry::MassMatrixVariant::Galerkin));   // M_Galerkin ⊗ I₄
     const int k = 8;
-    nxr::geometry::EigenResult er = nxr::geometry::eigen(L, B, k);
+    nxr::geometry::EigenResult er = nxr::geometry::eigensolve(L, B, k);
     Eigen::MatrixXd Phi = nxr::geometry::normalize(er.eigenvectors, B);
 
     Eigen::MatrixXd gram = Phi.transpose() * (B * Phi);

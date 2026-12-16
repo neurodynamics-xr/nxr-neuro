@@ -105,6 +105,8 @@ void bind_session(nb::module_& m) {
       }, "manifold"_a, "through"_a = nb::none())
       .def("cell", &ss::Session::cell)
       .def("extent", &ss::Session::extent)
+      .def("chunk", [](const ss::Session& s, const std::string& field, const std::string& name, std::optional<std::int64_t> index) { return s.chunk(field, name, index).dump(); },
+           "field"_a, "name"_a = "values", "index"_a = nb::none())
       .def("trace_geodesic", [](ss::Session& s, double length) { return s.trace_geodesic(length).dump(); }, "length"_a)
       .def("trace_field", [](ss::Session& s, int steps, int sense) { return s.trace_field(steps, sense).dump(); }, "steps"_a, "sense"_a = 1)
       .def("shortest_path", [](ss::Session& s, std::int64_t to) { return s.shortest_path(to).dump(); }, "to"_a)
@@ -144,6 +146,10 @@ void bind_session(nb::module_& m) {
       .def("read_cells", [](ss::Replica& r, const std::string& field, int space_level, int time_level, const std::vector<std::pair<std::int64_t, std::int64_t>>& cells,
                             nb::callable done, const std::string& name) { r.read_cells(field, space_level, time_level, cells, callback_of(std::move(done)), name); },
            "field"_a, "space_level"_a, "time_level"_a, "cells"_a, "done"_a, "name"_a = "values")
+      .def("read_chunk", [](ss::Replica& r, const std::string& field, const std::string& name, std::int64_t index, nb::callable done) {
+        r.read_chunk(field, name, index, callback_of(std::move(done)));
+      }, "field"_a, "name"_a, "index"_a, "done"_a)
+      .def_prop_rw("resident_chunks", &ss::Replica::resident_chunks, &ss::Replica::set_resident_chunks)
       .def_prop_ro("role", [](const ss::Replica& r) { return std::string(r.role() == ss::Replica::Role::sequencer ? "sequencer" : "follower"); })
       .def_prop_ro("connected", &ss::Replica::connected)
       .def_prop_ro("diverged", &ss::Replica::diverged)

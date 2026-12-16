@@ -50,7 +50,7 @@ std::vector<Row> read_table(const std::string& path) {
   return rows;
 }
 const std::set<std::string>& toolboxes() {
-  static const std::set<std::string> s = {"core", "operators", "geometry", "spectral", "grid", "selection", "statistics", "optimisation", "instrument"};   // the mathematics (2026-12-11)
+  static const std::set<std::string> s = {"core", "operators", "geometry", "spectral", "grid", "selection", "statistics", "optimisation", "meeg"};   // the mathematics and the MEG and EEG toolbox (2026-12-11; meeg 2026-12-15)
   return s;
 }
 std::string last_word(const std::string& s) {
@@ -66,7 +66,7 @@ std::string toolbox_of(const std::string& fn) {
 // the text of every header of a toolbox (compute and meeg)
 std::string headers_of(const std::string& root, const std::string& tb) {
   std::string all;
-  for (const std::string& dir : {root + "/compute/include/nxr/" + tb, root + "/instrument/include/nxr/" + tb}) {
+  for (const std::string& dir : {root + "/compute/include/nxr/" + tb, root + "/meeg/include/nxr/" + tb}) {
     if (!fs::exists(dir)) continue;
     for (const auto& e : fs::recursive_directory_iterator(dir)) if (e.path().extension() == ".h") all += slurp(e.path().string());
   }

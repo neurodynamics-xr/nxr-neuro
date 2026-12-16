@@ -35,7 +35,7 @@
 #include "nxr/geometry/dirac.h"
 #include "nxr/geometry/laplacians.h"
 #include "nxr/geometry/eigen.h"
-#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/spectral/surface/hodge_split.h"
 #include "nxr/spectral/surface/intrinsic_forms.h"
 #include "nxr/geometry/assembled.h"
 #include "nxr/geometry/fields.h"
@@ -562,11 +562,11 @@ val eigenJS(
         progress.residualMicro   = &base[2];
     }
 
-    return guarded([&] { return eigenResultToVal(ops::eigen(K, M, k, sigma, normalize, removeDC, cancel, progress)); });
+    return guarded([&] { return eigenResultToVal(ops::eigensolve(K, M, k, sigma, normalize, removeDC, cancel, progress)); });
 }
 
-// operators.eigenOperator: named-operator eigensolve — assembles the operator AND its natural generalized mass C++-side (no JS-side ⊗I₄, one boundary crossing)
-// and eigensolves via the shared geometry::eigenOperator (single source of truth).
+// operators.operatorEigensolve: named-operator eigensolve — assembles the operator AND its natural generalized mass C++-side (no JS-side ⊗I₄, one boundary crossing)
+// and eigensolves via the shared geometry::operatorEigensolve (single source of truth).
 // opts: { operator: 'laplacian'|'cotan'|'graph'|'dirac'|'diracFace'|'hodgeDirac'|'spinExtrinsic'|'spinIntrinsicHY'|'spinIntrinsicYe',
 //         subtype?: 'cotan'|'graph',           // when operator === 'laplacian'
 //         tau?: number,                        // dirac / diracFace blend ∈ [0,1]
@@ -577,8 +577,8 @@ val eigenJS(
 //         multiplets?: boolean (= false),      // Dirac: exact 4-fold ℍ-reconstruction
 //         dense?: boolean (= false) }          // exact small-mesh verification
 // Returns { eigenvectors (vMajor, n·k), eigenvalues, k, nConverged, blockSize }.
-val eigenOperatorJS(val surfaceVal, val opts) {
-    if (isMissing(opts) || opts["operator"].isUndefined()) throw std::runtime_error("[INVALID_INPUT] operators.eigenOperator: expected { operator, k, ... }.");
+val operatorEigensolveJS(val surfaceVal, val opts) {
+    if (isMissing(opts) || opts["operator"].isUndefined()) throw std::runtime_error("[INVALID_INPUT] operators.operatorEigensolve: expected { operator, k, ... }.");
     return guarded([&] {
         const geom::SurfaceArrays surface = valToSurface(surfaceVal);
         ops::EigenOperatorSpec spec;
@@ -588,7 +588,7 @@ val eigenOperatorJS(val surfaceVal, val opts) {
             const std::string sub = opts["subtype"].isUndefined() ? "" : opts["subtype"].as<std::string>();
             if      (sub == "cotan") spec.op = ops::EigenOperator::LaplacianCotan;
             else if (sub == "graph") spec.op = ops::EigenOperator::LaplacianGraph;
-            else invalidInput("operators.eigenOperator laplacian: subtype must be cotan|graph.");
+            else invalidInput("operators.operatorEigensolve laplacian: subtype must be cotan|graph.");
         } else if (op == "cotan") {
             spec.op = ops::EigenOperator::LaplacianCotan;
         } else if (op == "graph") {
@@ -606,7 +606,7 @@ val eigenOperatorJS(val surfaceVal, val opts) {
         } else if (op == "spinIntrinsicYe") {
             spec.op = ops::EigenOperator::SpinIntrinsicYe; blockSize = 4;
         } else {
-            invalidInput("operators.eigenOperator: operator must be laplacian|cotan|graph|dirac|diracFace|hodgeDirac|spinExtrinsic|spinIntrinsicHY|spinIntrinsicYe.");
+            invalidInput("operators.operatorEigensolve: operator must be laplacian|cotan|graph|dirac|diracFace|hodgeDirac|spinExtrinsic|spinIntrinsicHY|spinIntrinsicYe.");
         }
         if (!opts["graphMass"].isUndefined()) spec.graphDegreeMass = opts["graphMass"].as<std::string>() == "degree";
         if (!opts["star1Floor"].isUndefined()) spec.star1Floor = opts["star1Floor"].as<double>();
@@ -614,7 +614,7 @@ val eigenOperatorJS(val surfaceVal, val opts) {
         if (!opts["bothSigns"].isUndefined())  spec.bothSigns  = opts["bothSigns"].as<bool>();
         if (!opts["tau"].isUndefined())  spec.tau  = opts["tau"].as<double>();
         if (!opts["mass"].isUndefined()) spec.mass = ops::parseMassMatrixVariant(opts["mass"].as<std::string>());
-        if (opts["k"].isUndefined()) invalidInput("operators.eigenOperator: k is required.");
+        if (opts["k"].isUndefined()) invalidInput("operators.operatorEigensolve: k is required.");
 
         const int    k          = opts["k"].as<int>();
         const double sigma      = opts["sigma"].isUndefined()      ? ops::kShiftLadder : opts["sigma"].as<double>();
@@ -622,7 +622,7 @@ val eigenOperatorJS(val surfaceVal, val opts) {
         const bool   multiplets = opts["multiplets"].isUndefined() ? false : opts["multiplets"].as<bool>();
         const bool   dense      = opts["dense"].isUndefined()      ? false : opts["dense"].as<bool>();
 
-        EigenResult r = ops::eigenOperator(surface, spec, k, sigma, normalize, multiplets, dense);
+        EigenResult r = ops::operatorEigensolve(surface, spec, k, sigma, normalize, multiplets, dense);
         val out = eigenResultToVal(r);
         out.set("blockSize", blockSize);
         return out;
@@ -1091,8 +1091,8 @@ EMSCRIPTEN_BINDINGS(nxr_compute_wasm) {
     emscripten::function("geometry.assembleManifoldOperators", &assembleManifoldOperatorsJS);
     emscripten::function("geometry.assembleDECOperators", &assembleDECOperatorsJS);
     emscripten::function("geometry.assembleConnectionLaplacian", &assembleConnectionLaplacianJS);
-    emscripten::function("geometry.eigen", &eigenJS);
-    emscripten::function("geometry.eigenOperator", &eigenOperatorJS);
+    emscripten::function("geometry.eigensolve", &eigenJS);
+    emscripten::function("geometry.operatorEigensolve", &operatorEigensolveJS);
     emscripten::function("geometry.normalize", &normalizeJS);
     emscripten::function("geometry.removeDC", &removeDCJS);
     emscripten::function("geometry.poisson", &poissonJS);

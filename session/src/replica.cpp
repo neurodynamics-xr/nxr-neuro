@@ -343,11 +343,31 @@ Message Replica::answer_read(const Json& s) {
   std::vector<std::int64_t> start = s.value("start", std::vector<std::int64_t>()), stop = s.value("stop", std::vector<std::int64_t>());
   if (start.empty()) start.assign(shape.size(), 0);
   if (stop.empty()) stop = shape;
+  std::optional<std::int64_t> chunk;
+  bool resident = false;
+  std::vector<std::uint8_t> bytes;
+  if (s.contains("chunk")) {   // a time chunk by the array's own chunking: served from the resident chunks, else read and kept
+    chunk = s.at("chunk").get<std::int64_t>();
+    const Json c = session_.chunk(object, name, chunk);
+    start = c.at("start").get<std::vector<std::int64_t>>(); stop = c.at("stop").get<std::vector<std::int64_t>>();
+    const std::string key = object + "/" + name + "/" + std::to_string(*chunk);
+    const auto it = std::find_if(resident_.begin(), resident_.end(), [&](const auto& r) { return r.first == key; });
+    if ((resident = it != resident_.end())) {
+      auto kept = std::move(*it);
+      resident_.erase(it);
+      resident_.push_back(std::move(kept));
+    } else {
+      resident_.emplace_back(key, src->read(start, stop));
+    }
+    bytes = resident_.back().second;
+    while (resident_.size() > resident_limit_) resident_.pop_front();   // after the copy: a limit of 0 keeps none
+  }
   if (start.size() != shape.size() || stop.size() != shape.size()) throw std::invalid_argument("start and stop have one entry an axis");
   for (std::size_t k = 0; k < shape.size(); ++k) shape[k] = stop[k] - start[k];
   Message r = message("array");
   r.structured.update(Json{{"object", object}, {"name", name}, {"dtype", src->dtype()}, {"shape", shape}, {"start", start}, {"stop", stop}});
-  r.buffers.push_back(src->read(start, stop));
+  if (chunk) { r.structured["chunk"] = *chunk; r.structured["resident"] = resident; }
+  r.buffers.push_back(chunk ? std::move(bytes) : src->read(start, stop));
   return r;
 }
 
@@ -534,6 +554,19 @@ void Replica::read(const std::string& object, const std::string& name, std::vect
   if (!connected()) throw std::invalid_argument("a follower connected to its sequencer reads through it");
   reads_[id] = std::move(done);
   send(*links_.front(), std::move(m));
+}
+
+void Replica::read_chunk(const std::string& field, const std::string& name, std::int64_t index, std::function<void(const Message&)> done) {
+  if (role_ != Role::follower || !connected()) throw std::invalid_argument("a follower connected to its sequencer reads through it");
+  Message m = message("read");
+  m.structured.update(Json{{"object", field}, {"name", name}, {"chunk", index}});
+  reads_[m.structured["id"].get<std::string>()] = std::move(done);
+  send(*links_.front(), std::move(m));
+}
+
+void Replica::set_resident_chunks(std::size_t chunks) {
+  resident_limit_ = chunks;
+  while (resident_.size() > resident_limit_) resident_.pop_front();
 }
 
 void Replica::read_cells(const std::string& field, int space_level, int time_level, const std::vector<std::pair<std::int64_t, std::int64_t>>& cells,

@@ -138,7 +138,7 @@ EigenProblem eigenProblemFor(const geometry::SurfaceArrays& surface, const Eigen
         case EigenOperator::SpinIntrinsicYe:
             throw Error(ErrorCode::InvalidInput,
                 "eigenProblemFor: the spin Diracs are solved on vertex spinors by a quotient, not as a (K, M) pencil",
-                "use eigenOperator(), or nxr::geometry::spin::assemble for the 4F×4F face operator");
+                "use operatorEigensolve(), or nxr::geometry::spin::assemble for the 4F×4F face operator");
     }
     return p;
 }
@@ -237,12 +237,12 @@ EigenResult denseEigen(const EigenProblem& p, int k) {
     const int n = static_cast<int>(p.K.rows());
     if (n > kDenseSizeCap)
         throw Error(ErrorCode::EigensolveInvalidK,
-            "eigenOperator: dense solve size " + std::to_string(n) +
+            "operatorEigensolve: dense solve size " + std::to_string(n) +
             " exceeds cap " + std::to_string(kDenseSizeCap),
             "dense=true is verification-only; use the (default) sparse path on large meshes.");
     if (k < 1 || k > n)
         throw Error(ErrorCode::EigensolveInvalidK,
-            "eigenOperator(dense): k=" + std::to_string(k) + " out of range [1, " +
+            "operatorEigensolve(dense): k=" + std::to_string(k) + " out of range [1, " +
             std::to_string(n) + "].");
 
     Eigen::MatrixXd Kd = Eigen::MatrixXd(p.K);
@@ -250,7 +250,7 @@ EigenResult denseEigen(const EigenProblem& p, int k) {
     Eigen::GeneralizedSelfAdjointEigenSolver<Eigen::MatrixXd> ges(Kd, Md);
     if (ges.info() != Eigen::Success)
         throw Error(ErrorCode::EigensolveNotConverged,
-            "eigenOperator(dense): GeneralizedSelfAdjointEigenSolver failed.");
+            "operatorEigensolve(dense): GeneralizedSelfAdjointEigenSolver failed.");
 
     EigenResult r;
     r.eigenvalues  = ges.eigenvalues().head(k);             // ascending
@@ -262,34 +262,34 @@ EigenResult denseEigen(const EigenProblem& p, int k) {
 
 } // namespace
 
-EigenResult eigenOperator(const geometry::SurfaceArrays& surface, const EigenOperatorSpec& spec, int k,
+EigenResult operatorEigensolve(const geometry::SurfaceArrays& surface, const EigenOperatorSpec& spec, int k,
                           double sigma, bool normalize, bool reconstructMultiplets,
                           bool dense, const CancellationToken& cancel,
                           const ProgressObserver& progress) {
     using nxr::geometry::spin::Kind;
     if (spec.op == EigenOperator::SpinExtrinsic || spec.op == EigenOperator::SpinIntrinsicHY ||
         spec.op == EigenOperator::SpinIntrinsicYe) {
-        if (dense) throw Error(ErrorCode::InvalidInput, "eigenOperator: dense is not defined for the spin quotient");
-        return eigenSpin(surface, spec.op == EigenOperator::SpinExtrinsic ? Kind::Extrinsic
+        if (dense) throw Error(ErrorCode::InvalidInput, "operatorEigensolve: dense is not defined for the spin quotient");
+        return spinEigensolve(surface, spec.op == EigenOperator::SpinExtrinsic ? Kind::Extrinsic
                          : spec.op == EigenOperator::SpinIntrinsicHY ? Kind::IntrinsicHY : Kind::IntrinsicYe,
                          k, cancel, progress);
     }
     if (spec.op == EigenOperator::HodgeDirac) {
         const auto h = nxr::geometry::hodgedirac::assemble(surface, spec.star1Floor, spec.mollify, spec.flipEps);
         if (std::isnan(sigma) && !dense)   // default: the k lowest +μ by the exact/coexact split (+ mirror)
-        {   // the reference method (nxr, Rheome) holds ABOUT `count` modes; eigenOperator's contract is k eigenpairs: the k lowest of it
+        {   // the reference method (nxr, Rheome) holds ABOUT `count` modes; operatorEigensolve's contract is k eigenpairs: the k lowest of it
             HodgeSolveOptions ho;
             ho.limit = k;
             const int per = spec.bothSigns ? 2 : 1;
-            EigenResult r = hodgeDiracModes(h, k, spec.bothSigns, ho, cancel, progress);
+            EigenResult r = hodgeDiracEigensolve(h, k, spec.bothSigns, ho, cancel, progress);
             for (int count = 2 * k + 8; r.k < per * k && count < 64 * k + 64; count *= 2)   // fewer than k under the single λ cut: ask for more
-                r = hodgeDiracModes(h, count, spec.bothSigns, ho, cancel, progress);
+                r = hodgeDiracEigensolve(h, count, spec.bothSigns, ho, cancel, progress);
             return r;
         }
         EigenProblem hp;
         hp.K = h.K; hp.M = nxr::geometry::hodgedirac::massMatrix(h); hp.blockSize = 1; hp.sigma = sigma;
         EigenResult r = dense ? denseEigen(hp, k)
-                              : eigen(hp.K, hp.M, k, sigma, normalize, /*removeDC=*/false, cancel, progress);
+                              : eigensolve(hp.K, hp.M, k, sigma, normalize, /*removeDC=*/false, cancel, progress);
         r.kind = classifyHodgeModes(h, r.eigenvectors, r.eigenvalues);
         return r;
     }
@@ -306,12 +306,12 @@ EigenResult eigenOperator(const geometry::SurfaceArrays& surface, const EigenOpe
         int kReq = ((k + 3) / 4) * 4;
         const int n = static_cast<int>(p.K.rows());
         if (kReq > n - 1) kReq = n - 1;
-        EigenResult raw = eigen(p.K, p.M, kReq, sigma, /*normalize=*/false,
+        EigenResult raw = eigensolve(p.K, p.M, kReq, sigma, /*normalize=*/false,
                                 /*removeDC=*/false, cancel, progress);
         return reconstructDiracMultiplets(raw, p.M);
     }
 
-    return eigen(p.K, p.M, k, sigma, normalize, /*removeDC=*/false, cancel, progress);
+    return eigensolve(p.K, p.M, k, sigma, normalize, /*removeDC=*/false, cancel, progress);
 }
 
 } // namespace nxr::geometry

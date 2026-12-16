@@ -173,6 +173,10 @@ export interface ReplicaMessage {
   start?: number[];
   /** read, array: the region's end an axis, exclusive */
   stop?: number[];
+  /** read, array: a time chunk of a time-resolved field's array, by the array's own chunking along its time axis (Session::chunk), in place of start and stop; the reply carries the chunk's start and stop */
+  chunk?: number;
+  /** array (a chunk's reply): the sequencer served it from the chunks it keeps resident, not from the store */
+  resident?: boolean;
   /** region: the level of the space grid's cells */
   space_level?: number;
   /** region: the level of the time grid's cells (0 for a field with no time) */

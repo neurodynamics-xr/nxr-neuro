@@ -13,7 +13,7 @@
 #include "nxr/io.h"
 #include "nxr/io/array_reader.h"
 #include "nxr/statistics/covariance.h"
-#include "nxr/instrument/inverse.h"
+#include "nxr/meeg/kernels/inverse.h"
 #include "nxr/pipelines/definition.h"
 #include "nxr/pipelines/runner.h"
 
@@ -50,7 +50,7 @@ struct NoiseCovResult {
 };
 struct InverseComputeOptions {
   std::string forward, noise_cov, name;
-  nxr::instrument::KernelOptions kernel;
+  nxr::meeg::KernelOptions kernel;
   std::optional<double> snr;                // the amplitude signal-to-noise ratio; none: the conventions'
   bool mne_conventions = false;
   bool replace = false;

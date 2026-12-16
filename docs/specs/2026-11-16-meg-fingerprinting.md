@@ -56,7 +56,7 @@ gives three numbers for that, all on one footing:
 
 **What it measures and what it cannot show.** It measures whether two recordings are more similar within a person than between people. It does not
 say *why*: anatomy (head size and shape, cortical folding, the head's position in the helmet), the inverse kernel built from that anatomy, recurring
-artefacts (muscle, heart, eyes) and the day's instrument noise are all individual and all enter the spectra (section 8). It is a reliability
+artefacts (muscle, heart, eyes) and the day's sensor noise are all individual and all enter the spectra (section 8). It is a reliability
 measurement, not a finding about brain function by itself.
 
 ## 2. The graph, in one view

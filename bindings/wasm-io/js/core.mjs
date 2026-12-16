@@ -466,6 +466,9 @@ export function coreApi(M, NxrError) {
     cell() { return call(() => this._s.cell()); }
     /** the union [start, stop) (s) of the time lines in play, each with its own origin (the clock's span when none is set); null: none */
     extent() { return JSON.parse(call(() => this._s.extent())); }
+    /** the time chunk of a time-resolved field's array by the array's own chunking: `index`, or the one holding the clock's time (attributes only):
+     *  {axis, chunk_samples, chunks, index (null: the time is outside the line), start, stop} */
+    chunk(field, name = 'values', index = null) { return JSON.parse(call(() => this._s.chunk(idOf(field), name, index))); }
     cell_record(manifold) { return JSON.parse(call(() => this._s.cell_record(idOf(manifold)))); }
     trace_geodesic(length) { return JSON.parse(call(() => this._s.trace_geodesic(length))); }
     trace_field(steps = 1000, sense = 1) { return JSON.parse(call(() => this._s.trace_field(steps, sense))); }
@@ -600,6 +603,12 @@ export function coreApi(M, NxrError) {
     read(object, name, { start = [], stop = [] } = {}) { return this.#ask((done) => this._r.read(idOf(object), name, start, stop, done)); }
     /** a follower: a field's values at joint grid cells [[space cell, time cell], ...] of the levels given, each cell's elements in the grid's order (`counts`) */
     read_cells(field, space_level, time_level, cells, name = 'values') { return this.#ask((done) => this._r.read_cells(idOf(field), space_level, time_level, cells, done, name)); }
+    /** a follower: time chunk `index` of a field's array (Session.chunk), read through the sequencer, which keeps the last chunks read resident:
+     *  {structured (start, stop, chunk, resident), buffers, array} */
+    read_chunk(field, index, name = 'values') { return this.#ask((done) => this._r.read_chunk(idOf(field), name, index, done)); }
+    /** a sequencer: the chunks it keeps resident (default 4; 0: none) */
+    get resident_chunks() { return this._r.resident_chunks(); }
+    set resident_chunks(n) { call(() => this._r.set_resident_chunks(n)); }
     /** a follower: this copy HOLDS a stored object's array in `source`, the GPU source (nxr.device(...): the buffer an executor filled with what `read`
      *  gave). Its dtype and shape are the ones described; from then on the array reads back from there, by region, and the device plan counts it */
     hold(object, name, source) { call(() => this._r.hold(idOf(object), name, spec(source, 'source'))); }

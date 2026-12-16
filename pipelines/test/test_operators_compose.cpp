@@ -165,7 +165,7 @@ int main() {
     });
   }
   SubjectWriter sub = SubjectWriter::open(ds, "S1");
-  CHECK(!nxrtest::run_definition(ds, sub, "eigenmodes", Json{{"surface", "cortex"}, {"modes", 12}}).empty());
+  CHECK(!nxrtest::run_definition(ds, sub, "eigensolve", Json{{"surface", "cortex"}, {"modes", 12}}).empty());
   const Json set{{"forward", "headmodel"}, {"package", "hodgeDirac__cortex"}};
   {   // the dry run: what it IS, from attributes
     SubjectWriter again = SubjectWriter::open(ds, "S1");

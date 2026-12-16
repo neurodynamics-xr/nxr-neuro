@@ -124,7 +124,7 @@ int main() {
     const auto c = nxr::geometry::compare(T, R, ones, ones);
     std::vector<Eigen::MatrixXd> Rx(R.begin(), R.end());
     const auto L = nxr::geometry::transportLaplacian(n, E, ones, c.lag, Rx, nxr::geometry::Normalise::None);
-    const auto ep = nxr::geometry::hermitianEigs(L, 4);
+    const auto ep = nxr::geometry::hermitianEigensolve(L, 4);
     // a developable sheet has THREE parallel fields (normal, along and across the folds): λ₁ = λ₂ = λ₃ = 0, and each null vector's normal component
     // carries the current's lags (the phase map is determined; the vector's direction within the parallel fields is not, by this operator alone)
     double lagErr = 0;
@@ -169,7 +169,7 @@ int main() {
     const auto R = nxr::geometry::leviCivita(Ns, E);
     const Eigen::VectorXd ones = Eigen::VectorXd::Ones(E.rows());
     const auto c = nxr::geometry::compare(T, R, ones, ones);
-    const auto ep = nxr::geometry::hermitianEigs(nxr::geometry::transportLaplacian(ns, E, ones, c.lag, std::vector<Eigen::MatrixXd>(R.begin(), R.end()), nxr::geometry::Normalise::None), 2);
+    const auto ep = nxr::geometry::hermitianEigensolve(nxr::geometry::transportLaplacian(ns, E, ones, c.lag, std::vector<Eigen::MatrixXd>(R.begin(), R.end()), nxr::geometry::Normalise::None), 2);
     const Eigen::VectorXcd x = ep.vectors.col(0);
     double offNormal = 0, lagErr = 0;
     for (int v = 0; v < ns; ++v) {

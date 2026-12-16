@@ -21,7 +21,7 @@
 //   coexactStream   the coexact part's stream function: the 2-form potential Σ_coexact c_k X2_k / μ_k at the vertices (vertexDensity)
 //   streamFunctionAtVertices  a 2-form part brought to the vertices as the solve's reference does (nxr.pipelines.hodge._W): each vertex the mean, over the faces round it, of
 //                the dual 0-form ⋆2 X2 (one face one vote). How a coexact mode is drawn on the vertices: the mode's own 0-form part is 0
-//   modesOf      the Hodge–Dirac mode solve's result (geometry::hodgeDiracModes: rows 0-forms · 1-forms · 2-forms) as Modes
+//   modesOf      the Hodge–Dirac mode solve's result (geometry::hodgeDiracEigensolve: rows 0-forms · 1-forms · 2-forms) as Modes
 //   phaseCurrent  the phase current Im(z̄ dz) on the edges, J_e = Im(conj(z_tail) z_tip); phaseGradient: the phase step dφ on the edges. The same quantities as
 //                 phase_gradient.h's (vectors at the vertices, by a vertex gradient): the discretisation is the operator the caller passes, never the function's
 #include <Eigen/Dense>
@@ -130,7 +130,7 @@ Eigen::MatrixXd projectOneForm(const IntrinsicComplex& c, const Modes& m, const 
 Eigen::MatrixXd synthesizeOneForm(const IntrinsicComplex& c, const Modes& m, const Eigen::MatrixXd& coef);   // [nE x m]
 Eigen::MatrixXd projectTwoForm(const IntrinsicComplex& c, const Modes& m, const Eigen::MatrixXd& sigma);   // [K x m]; 0 on exact modes
 Eigen::MatrixXd synthesizeTwoForm(const IntrinsicComplex& c, const Modes& m, const Eigen::MatrixXd& coef);   // [nF x m]
-/** THE HODGE SPLIT AS A GAIN on the stored Hodge–Dirac modes (spectral form; the Poisson solves of hodge_decomposition.h are its cell form): mode k's gain toward
+/** THE HODGE SPLIT AS A GAIN on the stored Hodge–Dirac modes (spectral form; the Poisson solves of hodge_split.h are its cell form): mode k's gain toward
  *  the potential of the parts of kind `kind`, the kind's indicator times 1/μ_k (nxr/spectral/shapes.h: kindIndicator, diracInverse). The gradient potential α is
  *  Σ_k g_k(0) c_k P_k (exactPotential), the rotational stream function ψ the coexact modes' 2-form parts read the same way (coexactStream). */
 double hodgePotentialGain(const Modes& m, Eigen::Index k, int kind);

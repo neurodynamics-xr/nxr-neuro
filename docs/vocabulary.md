@@ -110,8 +110,8 @@ One name each, used the same way in the code, its docs and its outputs.
 
 | word | meaning |
 |---|---|
-| **the mathematics** | The compute library, grouped by the mathematics each function is: `core`, `operators`, `geometry`, `statistics`, `selection`, `spectral` (`line`, `surface`, `joint`), `grid`, `optimisation`, `instrument`. A **grouping** is one of them: a folder, a namespace `nxr::<grouping>`, a node prefix and a binding submodule. |
-| **method** | A composite written as definitions over the mathematics, for one purpose; a **method family** is `flow`, `opticalflow`, `bursts` or `sourceimaging`. The sleep detectors and the slow oscillations are presets of `bursts`. |
+| **the mathematics** | The compute library, grouped by the mathematics each function is: `core`, `operators`, `geometry`, `statistics`, `selection`, `spectral` (`line`, `surface`, `joint`), `grid`, `optimisation`, `meeg`. A **grouping** is one of them: a folder, a namespace `nxr::<grouping>`, a node prefix and a binding submodule. |
+| **method** | A composite written as definitions over the mathematics, for one purpose; a **method family** is `flow`, `opticalflow`, `bursts` or `meeg`. The sleep detectors and the slow oscillations are presets of `bursts`. |
 | **expression** | A computation: steps (linear operators, pointwise functions, reductions over a selection's members, detections) composed. Its written form is a **definition** (the YAML). |
 | **graph** | A graph manifold only: vertices and edges, the topology under meshes and complexes. Never a computation. |
 | **optical flow** | The apparent motion of a map between frames (a variational solve), always named as such; it is not the phase or amplitude flow of a cross-spectrum. |
@@ -140,4 +140,4 @@ One name each, used the same way in the code, its docs and its outputs.
 | group package (a package of kind `group`) | the dataset's **template**: a cohort's results are written into it (format 56) |
 | template reference (a subject naming its template) | none: a subject names no template; the template refers to its subjects (format 56) |
 | graph (of nodes), compute graph, pipeline graph, graph executor | an expression; its checker (`nxr_expression`, `pipelines/expression/`) |
-| toolbox `signal`, `select`, `measurement`, `stats`, `synthesis`, `quantity`; library `meeg` (`nxr_meeg`) | the grouping of the mathematics each function is (`spectral`, `grid` or `selection`, `selection` or `statistics`, `statistics`, `geometry` or `statistics`, `core`; `instrument`, `nxr_instrument`) |
+| toolbox `signal`, `select`, `measurement`, `stats`, `synthesis`, `quantity`; library `meeg` (`nxr_meeg`) | the grouping of the mathematics each function is (`spectral`, `grid` or `selection`, `selection` or `statistics`, `statistics`, `geometry` or `statistics`, `core`; `meeg`, `nxr_meeg`) |

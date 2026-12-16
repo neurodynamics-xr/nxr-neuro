@@ -1,5 +1,5 @@
 // `run source_flow` STORES its results (issue #292), end to end on a tiny synthetic subject: two 42-vertex spheres stored as one cortex with two hemispheres, each
-// hemisphere's Hodge-Dirac modes solved by `run eigenmodes`, a random free-orientation kernel on 20 channels, a 10 Hz recording of 2048 samples in chunks of 256.
+// hemisphere's Hodge-Dirac modes solved by `run eigensolve`, a random free-orientation kernel on 20 channels, a 10 Hz recording of 2048 samples in chunks of 256.
 //   1. option B per hemisphere, reading the recording, with time cells: the run's own chunk spectra are stored as a statistic whose axes name what they run along (the chunks on
 //      the time line, the bins on the overlapped transform's frequency line, the coordinates on the channels), and cortical_flow's single-precision outputs are stored as
 //      measurements (they were refused as "gives 0 values"): per atom and per band pair, on each hemisphere (the rows' manifold in the key), the time cells and the sign-flip test;
@@ -116,7 +116,7 @@ int main() {
   });
 
   // ── each hemisphere's modes, the frequency line of the overlapped transform (512 samples), the atoms, the bands, their products, the time grid ──
-  for (const char* h : {"cortex_1", "cortex_2"}) CHECK(!nxrtest::run_definition(ds, sub, "eigenmodes", Json{{"surface", h}, {"modes", 24}}).empty());
+  for (const char* h : {"cortex_1", "cortex_2"}) CHECK(!nxrtest::run_definition(ds, sub, "eigensolve", Json{{"surface", h}, {"modes", 24}}).empty());
   sub.compose([&] {   // the line the run's chunk spectra lie on (found by its name: the 257 bins of a 512-sample transform at 256 Hz), for the atoms made before the run
     ManifoldSpec fl;
     fl.name = "rest_freq_overlapped"; fl.path = "spectral/rest_freq_overlapped"; fl.type = "line"; fl.n_vertices = 257;

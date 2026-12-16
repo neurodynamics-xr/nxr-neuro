@@ -181,6 +181,11 @@ class Session {
    *  absolute and never clamped: outside the address's line the address has no time cell (time_cell -1, null in the state). Not in the state: a made
    *  object put here is this copy's own. */
   std::optional<std::pair<double, double>> extent() const;
+  /** THE CHUNK of a time-resolved field's array along its time axis, by the array's own chunking (its `chunk_shape`; one chunk the whole axis when it
+   *  has none, a made field): `index` given, that chunk; none, THE ONE HOLDING THE CLOCK'S TIME (the playhead, on the field's time line by its origin and
+   *  spacing). {axis, chunk_samples, chunks (along the axis), index (null: the time is outside the line), start, stop (the region: every other axis
+   *  whole)}. Attributes only: no array is read. std::invalid_argument: no such field, no time line, an index outside [0, chunks). */
+  Json chunk(const std::string& field, const std::string& name = "values", std::optional<std::int64_t> index = std::nullopt) const;
   /** the state as $defs.session_state */
   Json state_json() const;
   const std::vector<Operation>& log() const { return log_; }

@@ -4,7 +4,7 @@
 //   3. made measurements of a labelling's members (given out of order);
 //   4. all stored by the session under their ids, adopted, and read back from a fresh open with the same ids and values;
 //   5. a recording's rate, samples and channels from the rows only (no array opened);
-//   6. the stored eigenmodes as one object (`run eigenmodes` on an icosphere): properties from rows only; the synthesis and analysis as the mode form, which
+//   6. the stored eigenmodes as one object (`run eigensolve` on an icosphere): properties from rows only; the synthesis and analysis as the mode form, which
 //      matches the stored eigenvectors' exact 0-form parts at unit vertex mass, with the constant first.
 #include <unistd.h>
 
@@ -201,7 +201,7 @@ int main() {
   {
     nxr::io::task::Lease lease = nxr::io::task::open_writing(ds, std::string("S1"));
     nxr::io::SubjectWriter sub = nxr::io::SubjectWriter::open(*lease, "S1");
-    CHECK(!nxrtest::run_definition(*lease, sub, "eigenmodes", Json{{"surface", sphere->name()}, {"modes", 24}}).empty());
+    CHECK(!nxrtest::run_definition(*lease, sub, "eigensolve", Json{{"surface", sphere->name()}, {"modes", 24}}).empty());
   }
   auto fresh = cl::Dataset::open(ds)->subject("S1");
   const std::uint64_t before = nxr::io::arrays_opened();

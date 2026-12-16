@@ -2,7 +2,7 @@
 // four round the pickup coil, the other four 5 cm further out: the reference coil) and 6 electrodes, stored as the importer stores channels (the point = the first coil; the coils
 // manifold and the csr coil weights). The pick is the gradiometers in a shuffled order. Checks: the surface is a manifold derived from the channels, its vertices the picked
 // channels in the pick's order at Brainstorm's positions (the pickup coil's centre), its map the pick, its faces nxr::geometry::pointset::pointSetMesh of those positions (a disc,
-// outward); position_rule stored gives the first coils; the refusals (no pick, a pick of another manifold's size); then `run eigenmodes` on the surface (an open disc) with the
+// outward); position_rule stored gives the first coils; the refusals (no pick, a pick of another manifold's size); then `run eigensolve` on the surface (an open disc) with the
 // *1 floor named: the mode axis, both kinds of modes, the 0-, 1- and 2-form parts. `run sensor_mesh`: the good gradiometers (one flagged bad) chosen from the type and
 // quality labellings, the surface, its map and its stored channels, a cache hit on a second run, and the refusals (no sensor type; three good electrodes). `run sensor_flow` end to end
 // on the helmet, then on A SPAN (issue #291): a one-chunk canary (`--chunks 1`) on the same stored time grid equals the whole run on its tiles (NaN outside), is never a hit on the whole
@@ -250,7 +250,7 @@ int main() {
     std::printf("  a pick of another manifold: %s\n", b.substr(0, 140).c_str());
     CHECK(!b.empty());
   }
-  // sensor_mesh: the good channels of one sensor type chosen from the channels' type and quality labellings (instrument.good_channels_of_type), meshed as sensor_surface meshes
+  // sensor_mesh: the good channels of one sensor type chosen from the channels' type and quality labellings (meeg.good_channels_of_type), meshed as sensor_surface meshes
   {
     CHECK(!nxrtest::run_definition(ds, sub, "sensor_mesh", Json{{"channels", "sensors"}, {"sensor_type", "MEG"}}).empty());
     const nxr::pipelines::SurfaceInput H = nxr::pipelines::read_surface(sub, "sensors_MEG_surface", true);
@@ -278,7 +278,7 @@ int main() {
   }
   // the Hodge-Dirac modes of the helmet (an open disc) through `eigenmodes`, the *1 floor named
   {
-    const auto er = nxrtest::run_definition(ds, sub, "eigenmodes", Json{{"surface", "helmet"}, {"modes", 40}, {"star1_floor", 1e-6}});
+    const auto er = nxrtest::run_definition(ds, sub, "eigensolve", Json{{"surface", "helmet"}, {"modes", 40}, {"star1_floor", 1e-6}});
     CHECK(!er.empty());
     const nxr::pipelines::StoredEigensolve e = nxr::pipelines::stored_eigensolve(sub, "hodgeDirac__helmet");   // the line, the kinds labelling, the one eigenvectors operator to the triangulation
     int exact = 0, coexact = 0;
@@ -287,7 +287,7 @@ int main() {
     CHECK(exact > 0 && coexact > 0 && exact + coexact == static_cast<int>(e.kind.size()));
     CHECK(text(e.surface, "id") == S.id && text(e.triangulation, "name") == "helmet_intrinsic");
     CHECK_EQ(integer(e.eigenvectors, "n_rows"), e.V + e.E + e.F);
-    const std::string nofloor = refusal([&] { nxrtest::run_definition(ds, sub, "eigenmodes", Json{{"surface", "helmet"}, {"modes", 40}}, true); });
+    const std::string nofloor = refusal([&] { nxrtest::run_definition(ds, sub, "eigensolve", Json{{"surface", "helmet"}, {"modes", 40}}, true); });
     std::printf("  without a *1 floor: %s\n", nofloor.empty() ? "solved (no negative rim weight)" : nofloor.substr(0, 160).c_str());
   }
   // ── THE SENSOR FLOW on that solve, end to end: its per-member results stored as MEASUREMENTS over the kernel sets' members (the flow consolidation) ──

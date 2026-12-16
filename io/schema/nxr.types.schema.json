@@ -2659,6 +2659,14 @@
           },
           "description": "read, array: the region's end an axis, exclusive"
         },
+        "chunk": {
+          "type": "integer",
+          "description": "read, array: a time chunk of a time-resolved field's array, by the array's own chunking along its time axis (Session::chunk), in place of start and stop; the reply carries the chunk's start and stop"
+        },
+        "resident": {
+          "type": "boolean",
+          "description": "array (a chunk's reply): the sequencer served it from the chunks it keeps resident, not from the store"
+        },
         "space_level": {
           "type": "integer",
           "description": "region: the level of the space grid's cells"

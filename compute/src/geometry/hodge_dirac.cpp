@@ -152,17 +152,17 @@ Eigen::VectorXi classifyHodgeModes(const HodgeDirac& h, const Eigen::MatrixXd& X
     return kind;
 }
 
-EigenResult hodgeLadder(const Eigen::SparseMatrix<double>& S, const Eigen::SparseMatrix<double>& M, int k, const HodgeSolveOptions& opt,
+EigenResult hodgeDiracLadderEigensolve(const Eigen::SparseMatrix<double>& S, const Eigen::SparseMatrix<double>& M, int k, const HodgeSolveOptions& opt,
                         const CancellationToken& cancel, const ProgressObserver& progress) {
     EigenResult r;
     if (opt.slice > 0) {
-        r = eigenSliced(S, M, k, opt.slice, opt.normalize, cancel, progress);
+        r = slicedEigensolve(S, M, k, opt.slice, opt.normalize, cancel, progress);
     } else if (opt.shift == HodgeShift::RelativeLadder) {
         r = eigenSmallest(S, M, k, opt.normalize, cancel, progress);
     } else {
         EigenControls ctl;
         ctl.ncv = opt.ncv; ctl.maxit = opt.maxit; ctl.tol = opt.tol; ctl.requireAll = true;
-        r = eigen(S, M, k, opt.sigma, opt.normalize, /*removeDC=*/false, cancel, progress, ctl);
+        r = eigensolve(S, M, k, opt.sigma, opt.normalize, /*removeDC=*/false, cancel, progress, ctl);
     }
     for (Eigen::Index i = 0; i < r.eigenvalues.size(); ++i) r.eigenvalues(i) = std::max(r.eigenvalues(i), 0.0);
     return r;
@@ -172,7 +172,7 @@ EigenResult hodgeLadder(const Eigen::SparseMatrix<double>& S, const Eigen::Spars
 static EigenResult denseLadder(const Eigen::SparseMatrix<double>& S, const Eigen::SparseMatrix<double>& M) {
     const Eigen::MatrixXd A(S), B(M);
     Eigen::GeneralizedSelfAdjointEigenSolver<Eigen::MatrixXd> solver(A, B, Eigen::ComputeEigenvectors | Eigen::Ax_lBx);
-    if (solver.info() != Eigen::Success) throw Error(ErrorCode::EigensolveInvalidK, "hodgeLadders: the dense solve of a ladder did not converge");
+    if (solver.info() != Eigen::Success) throw Error(ErrorCode::EigensolveInvalidK, "hodgeDiracLaddersEigensolve: the dense solve of a ladder did not converge");
     EigenResult r;
     r.eigenvalues = solver.eigenvalues().cwiseMax(0.0);
     r.eigenvectors = solver.eigenvectors();
@@ -181,23 +181,23 @@ static EigenResult denseLadder(const Eigen::SparseMatrix<double>& S, const Eigen
     return r;
 }
 
-HodgeLadders hodgeLadders(const Eigen::SparseMatrix<double>& L0, const Eigen::SparseMatrix<double>& M0,
+HodgeLadders hodgeDiracLaddersEigensolve(const Eigen::SparseMatrix<double>& L0, const Eigen::SparseMatrix<double>& M0,
                           const Eigen::SparseMatrix<double>& S2, const Eigen::SparseMatrix<double>& M2,
                           int count, const HodgeSolveOptions& opt, const CancellationToken& cancel, const ProgressObserver& progress) {
-    if (count < 1) throw Error(ErrorCode::EigensolveInvalidK, "hodgeLadders: count must be >= 1");
+    if (count < 1) throw Error(ErrorCode::EigensolveInvalidK, "hodgeDiracLaddersEigensolve: count must be >= 1");
     const int nV = static_cast<int>(M0.rows()), nF = static_cast<int>(M2.rows());
     HodgeLadders out;
     out.dense = opt.denseLimit > 0 && nV <= opt.denseLimit && nF <= opt.denseLimit && count >= nV + nF - 2;
     if (out.dense) {                                             // the complete solve of a small mesh: every eigenpair of each ladder
-        if (nV < 2 || nF < 1) throw Error(ErrorCode::EigensolveInvalidK, "hodgeLadders: the surface is too small for the solve");
+        if (nV < 2 || nF < 1) throw Error(ErrorCode::EigensolveInvalidK, "hodgeDiracLaddersEigensolve: the surface is too small for the solve");
         out.exact = denseLadder(L0, M0);
         out.coexact = denseLadder(S2, M2);
     } else {
         const int want = count / 2 + 1;
         const int k0 = std::min(want + 1, nV - 2), k2 = std::min(want + 1, nF - 2);
-        if (k0 < 1 || k2 < 1) throw Error(ErrorCode::EigensolveInvalidK, "hodgeLadders: the surface is too small for the solve");
-        out.exact = hodgeLadder(L0, M0, k0, opt, cancel, progress);
-        out.coexact = hodgeLadder(S2, M2, k2, opt, cancel, progress);
+        if (k0 < 1 || k2 < 1) throw Error(ErrorCode::EigensolveInvalidK, "hodgeDiracLaddersEigensolve: the surface is too small for the solve");
+        out.exact = hodgeDiracLadderEigensolve(L0, M0, k0, opt, cancel, progress);
+        out.coexact = hodgeDiracLadderEigensolve(S2, M2, k2, opt, cancel, progress);
     }
     const Eigen::VectorXd& l0 = out.exact.eigenvalues;
     const Eigen::VectorXd& l2 = out.coexact.eigenvalues;
@@ -209,7 +209,7 @@ HodgeLadders hodgeLadders(const Eigen::SparseMatrix<double>& L0, const Eigen::Sp
     std::vector<int> i0, i2;
     for (int i = 0; i < l0.size(); ++i) if (l0(i) > c0) i0.push_back(i);
     for (int i = 0; i < l2.size(); ++i) if (l2(i) > c2) i2.push_back(i);
-    if (i0.empty() || i2.empty()) throw Error(ErrorCode::EigensolveInvalidK, "hodgeLadders: a ladder has no positive mode (the surface is too small for the solve)");
+    if (i0.empty() || i2.empty()) throw Error(ErrorCode::EigensolveInvalidK, "hodgeDiracLaddersEigensolve: a ladder has no positive mode (the surface is too small for the solve)");
     double m0 = 0, m2 = 0;
     for (int i : i0) m0 = std::max(m0, l0(i));
     for (int i : i2) m2 = std::max(m2, l2(i));
@@ -226,9 +226,9 @@ HodgeLadders hodgeLadders(const Eigen::SparseMatrix<double>& L0, const Eigen::Sp
     return out;
 }
 
-EigenResult hodgeDiracModes(const HodgeDirac& h, int count, bool bothSigns, const HodgeSolveOptions& opt,
+EigenResult hodgeDiracEigensolve(const HodgeDirac& h, int count, bool bothSigns, const HodgeSolveOptions& opt,
                             const CancellationToken& cancel, const ProgressObserver& progress) {
-    if (count < 1) throw Error(ErrorCode::EigensolveInvalidK, "hodgeDiracModes: count must be >= 1");
+    if (count < 1) throw Error(ErrorCode::EigensolveInvalidK, "hodgeDiracEigensolve: count must be >= 1");
     hodgedirac::requireComplete(h);
     const int nV = h.nV, nE = h.nE, nF = h.nF, N = nV + nE + nF;
     Eigen::SparseMatrix<double> s1(nE, nE), s1inv(nE, nE);
@@ -241,7 +241,7 @@ EigenResult hodgeDiracModes(const HodgeDirac& h, int count, bool bothSigns, cons
     Eigen::SparseMatrix<double> M0(nV, nV), M2(nF, nF);
     M0 = h.star0.asDiagonal(); M2 = h.star2.asDiagonal();
 
-    HodgeLadders lad = hodgeLadders(L0, M0, S2, M2, count, opt, cancel, progress);
+    HodgeLadders lad = hodgeDiracLaddersEigensolve(L0, M0, S2, M2, count, opt, cancel, progress);
     const EigenResult& r0 = lad.exact;
     const EigenResult& r2 = lad.coexact;
     std::vector<HodgeLadders::Mode> cand = lad.modes;

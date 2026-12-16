@@ -69,7 +69,7 @@ THE FIBRE NETWORK ON THE TILES OF A SURFACE, AND ITS CONNECTOME EIGENMODES (spec
 tiles is an element, with the streamlines whose two ends lie in the two tiles, their median length, the tiles' centroid distance and whether they lie on different hemispheres;
 the network is stored as a GRAPH MANIFOLD (spec docs/specs/2026-11-26-graph-manifold-and-time-cells.md, G1): the tiles its vertices (at their centroids), the pairs joined by at least
 `min_streamlines` its edges (rank-1 cells), its metric as fields on its cells (the tiles' areas on the vertices, the edges' conductance = streamline count / median length). Its
-Hodge-Dirac modes are `run eigenmodes --graph <name>`'s (made once, on the first `connectome_flow` that reads them): this definition solves nothing.
+Hodge-Dirac modes are `run eigensolve --graph <name>`'s (made once, on the first `connectome_flow` that reads them): this definition solves nothing.
 
 THE GRAPH. before: fibres --[geometry.fiber_ends, geometry.nearest_vertex, geometry.end_gate]--> each fibre's end vertices on the surface (the `connectome` definition's steps);
 fibres --[geometry.fiber_lengths]--> each fibre's length; ends + lengths + tiles + surface --[geometry.tile_pairs]--> the tiles, the pairs, the graph and its metric.

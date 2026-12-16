@@ -35,7 +35,7 @@
 #include "nxr/geometry/dirac.h"
 #include "nxr/geometry/laplacians.h"
 #include "nxr/geometry/eigen.h"
-#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/spectral/surface/hodge_split.h"
 #include "nxr/geometry/assembled.h"
 #include "nxr/geometry/fields.h"
 #include <iostream>
@@ -184,7 +184,7 @@ int main() {
         // Run the eigensolver. Smallest 6 modes; should converge cheaply
         // on 12 vertices.
         const int k = 6;
-        auto eig = nxr::geometry::eigen(ops.cotanLaplacian, ops.mass, k);
+        auto eig = nxr::geometry::eigensolve(ops.cotanLaplacian, ops.mass, k);
         check(eig.k == k,                                 "k modes returned");
         check(eig.nConverged == k,                        "all modes converged");
 

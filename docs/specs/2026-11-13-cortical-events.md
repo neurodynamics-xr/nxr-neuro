@@ -19,7 +19,7 @@ The time design it mirrors: `docs/specs/2026-11-13-time-events.md`, `2026-11-13-
   two tiles of a level are neighbours when a mesh edge joins them: the graph already exists, `nxr::tileAdjacency` (`compute/include/nxr/ladder.h`, nxr's
   `tile_adjacency`; it is the mesh's vertex graph, the Laplacian's pattern, contracted by tile). Hemispheres never touch.
 - **Channels are another manifold** (sensor space): in `band_bursts` each channel is an independent series. They have no counterpart on the cortex.
-- **Tools, not instrument limits:** no resolution limit, warning or refusal is built into a block or a generic pipeline; such a limit is a named option
+- **Tools, not resolution limits:** no resolution limit, warning or refusal is built into a block or a generic pipeline; such a limit is a named option
   of a specific detection pipeline, when the maintainers ask for it.
 
 ## Phase 1: patches on a static map (first)

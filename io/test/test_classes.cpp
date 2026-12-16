@@ -6,6 +6,7 @@
 #include <filesystem>
 
 #include "check.h"
+#include "nxr/convert/synthetic.h"
 #include "nxr/io/catalogue.h"
 #include "nxr/io/classes/classes.h"
 #include "nxr/io/selection_store.h"
@@ -116,6 +117,8 @@ int main() {
   const auto made = both->made_by();
   CHECK(made && made->operation == "product" && made->of.size() == 2 && made->of[0] == sensors && made->of[1] == clock);
   CHECK(product({sensors, clock}) == both);
+  CHECK((both->property("factors") == Json::array({sensors->id(), clock->id()})) && both->properties().contains("factors"));   // the factors are an attribute
+  CHECK(sensors->property("factors").is_null() && clock->properties()["factors"].is_null());
   CHECK((factor(both) == std::vector<std::shared_ptr<Manifold>>{sensors, clock}));
   auto reversed = product({clock, sensors});   // the order is the product's: none is stored in this order, so a MADE product
   CHECK(!reversed->stored() && reversed != both && reversed->made_by()->of[0] == clock && reversed->property("n_vertices") == 40);
@@ -202,5 +205,25 @@ int main() {
   d.reset(); s.reset();
   CHECK(as<Subject>(kept->relation("subject")) != nullptr && kept->holder()->dataset_instance() != nullptr);
 
+  // a recording's channels carry their names and units as attributes: the units are the `unit` family of the channels' labels set, read from rows
+  {
+    task::create_subject({.dataset = ds, .name = "S2", .created_by = by});
+    {
+      DatasetWriter w = open_subject_package(ds, "S2");
+      SubjectWriter sub = SubjectWriter::open(w, "S2");
+      nxr::convert::SyntheticRecording o;
+      o.n_channels = 3; o.duration = 1;
+      nxr::convert::create_synthetic(w, sub, o);
+    }
+    std::shared_ptr<Field> rec;
+    for (const auto& f : Dataset::open(ds)->subject("S2")->fields()) if (f->property("n_channels") == 3) rec = f;
+    CHECK(rec != nullptr);
+    if (rec) {
+      const auto channels = rec->channels();
+      CHECK(channels->property("names").size() == 3);
+      CHECK((channels->property("units") == Json::array({"V", "V", "V"})) && channels->properties().contains("units"));   // EEG in volts, one a channel
+      CHECK(sensors->property("units").is_null());   // no labels stored: none
+    }
+  }
   return nxrtest::finish("test_classes");
 }

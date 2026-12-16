@@ -14,7 +14,7 @@
 #include "nxr/geometry/curvature.h"
 #include "nxr/geometry/parametrization.h"
 #include "nxr/geometry/factorization.h"
-#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/spectral/surface/hodge_split.h"
 #include "nxr/geometry/assembled.h"
 #include "nxr/spectral/surface/surface_calculus.h"
 #include "nxr/geometry/charts.h"

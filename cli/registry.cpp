@@ -57,7 +57,7 @@ const std::vector<std::pair<std::vector<std::string>, std::string>>& converted_s
   // quantities (a band in Hz, a tile in mm, a duration in s), never level indices: see `nxr-neuro run <name> --help`.
   static const std::vector<std::pair<std::vector<std::string>, std::string>> v = {
       {{"psd", "compute"}, "run psd"},
-      {{"eigen", "solve"}, "run eigenmodes (a cortex of two hemispheres: `run glue` first, then the glued surface by name)"},
+      {{"eigen", "solve"}, "run eigensolve (a cortex of two hemispheres: `run glue` first, then the glued surface by name)"},
       {{"tiles", "compute"}, "run select_dyadic_surface"},
       {{"run", "tiles"}, "run select_dyadic_surface --rule subject"},
       {{"run", "group_tree"}, "run select_dyadic_surface --rule group"},

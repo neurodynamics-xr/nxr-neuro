@@ -3,13 +3,13 @@
 # FFT of samples, resampling of samples) is kept, in ONE home: compute/{include,src}/nxr/spectral/line/filters*.{h,cpp} (and io/src/bst_resample.cpp, the import's resampler, and optimisation/opticalflow.{h,cpp}, the Hilbert transform: both to move into the home), and is
 # used elsewhere only by name with a stated reason: the line carries `time-domain: <reason>` in a comment. A reason that starts with `debt:` names a use that has a spectral form to
 # move to. Run as a test: cmake -DROOT=<repo> -P cmake/check_time_filters.cmake.
-# Fails on a call of those functions in compute, pipelines, instrument, io, cli and bindings (tests excluded) outside the home, unless the line carries the marker.
+# Fails on a call of those functions in compute, pipelines, meeg, io, cli and bindings (tests excluded) outside the home, unless the line carries the marker.
 file(GLOB_RECURSE files
   ${ROOT}/pipelines/src/*.cpp ${ROOT}/pipelines/include/*.h
   ${ROOT}/cli/*.cpp ${ROOT}/cli/*.h
   ${ROOT}/io/src/*.cpp ${ROOT}/io/include/*.h ${ROOT}/io/convert/*.cpp
   ${ROOT}/compute/src/*.cpp ${ROOT}/compute/include/*.h
-  ${ROOT}/instrument/src/*.cpp ${ROOT}/instrument/include/*.h
+  ${ROOT}/meeg/src/*.cpp ${ROOT}/meeg/include/*.h
   ${ROOT}/bindings/*.cpp ${ROOT}/bindings/*.h ${ROOT}/bindings/*.mm)
 # the same line reader as check_layering.cmake (a `;`, `[`, `]` or `\` in a line must not split the list)
 macro(read_lines file out)

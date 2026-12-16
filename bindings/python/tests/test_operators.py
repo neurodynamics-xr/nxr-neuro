@@ -46,8 +46,8 @@ def test_manifold_operators(sphere):
     np.testing.assert_allclose(M.diagonal().sum(), o["totalArea"], rtol=1e-10)
     np.testing.assert_allclose(M.diagonal(), s["triangulation"]["mass"], rtol=1e-12)
     assert o["vertexNormals"].shape == (len(v), 3)
-    # the same pencil as operators.eigen's
-    r = O.eigen(v, f, 10)
+    # the same pencil as geometry.eigensolve's
+    r = O.eigensolve(v, f, 10)
     phi = r.eigenvectors[:, 4]
     np.testing.assert_allclose(K @ phi, r.eigenvalues[4] * (M @ phi), atol=1e-8 * np.abs(K @ phi).max())
 
@@ -72,7 +72,7 @@ def test_hodge_dirac_sphere(sphere):
     assert (h["eulerCharacteristic"], h["boundaryLoops"], h["genus"], h["star1Negative"]) == (2, 0, 0, 0)
     N = h["nV"] + h["nE"] + h["nF"]
     assert h["K"].shape == (N, N) and h["M"].shape == (N,)
-    m = O.hodgeDiracModes(h, 20, limit=6)
+    m = O.hodgeDiracEigensolve(h, 20, limit=6)
     assert m["eigenvectors"].shape == (N, 6) and set(m["kind"]) <= {0, 2}
     np.testing.assert_allclose(m["eigenvalues"][0] ** 2, 2.0, rtol=0.02)     # l(l+1), l = 1
     # each mode solves the pencil: K x = mu M x
@@ -85,12 +85,12 @@ def test_hodge_dirac_disc_and_ladders():
     s = G.surfaceArrays(v, f)
     h = O.hodgedirac.assemble(s)
     assert (h["eulerCharacteristic"], h["boundaryLoops"], h["genus"]) == (1, 1, 0)
-    m = O.hodgeDiracModes(h, 24)
+    m = O.hodgeDiracEigensolve(h, 24)
     # the ladders give the same modes: Neumann exact (a zero mode, dropped), Dirichlet coexact (no zero mode)
     import scipy.sparse as sp
     s1 = sp.diags(h["star1"])
     B = sp.diags(h["star2"]) @ h["d1"]
-    lad = O.hodgeLadders(h["d0"].T @ s1 @ h["d0"], sp.diags(h["star0"]), B @ sp.diags(1 / h["star1"]) @ B.T, sp.diags(h["star2"]), 24)
+    lad = O.hodgeDiracLaddersEigensolve(h["d0"].T @ s1 @ h["d0"], sp.diags(h["star0"]), B @ sp.diags(1 / h["star1"]) @ B.T, sp.diags(h["star2"]), 24)
     assert abs(lad["exact"]["eigenvalues"][0]) < 1e-8 and lad["coexact"]["eigenvalues"][0] > 1.0
     np.testing.assert_allclose(lad["mu"], m["eigenvalues"], rtol=1e-8)
     np.testing.assert_array_equal(lad["kind"], m["kind"])
@@ -101,13 +101,13 @@ def test_hodge_dirac_refusals():
     h = O.hodgedirac.assemble(G.surfaceArrays(v, f))
     assert h["boundaryLoops"] == 2
     with pytest.raises(nn.Error, match="harmonic"):
-        O.hodgeDiracModes(h, 10)
+        O.hodgeDiracEigensolve(h, 10)
     t = O.hodgedirac.assemble(G.surfaceArrays(np.array([[0, 0, 0], [2, 0, 0], [1, 0.2, 0]], float), np.array([[0, 1, 2]])))
     assert t["star1Negative"] == 1
     with pytest.raises(nn.Error, match="negative cotan weight"):
-        O.hodgeDiracModes(t, 1)
+        O.hodgeDiracEigensolve(t, 1)
     with pytest.raises(TypeError):
-        O.hodgeDiracModes(h, 10, sigmaa=1.0)
+        O.hodgeDiracEigensolve(h, 10, sigmaa=1.0)
 
 
 def test_poisson(sphere):
@@ -177,7 +177,7 @@ def test_vertex_normals_and_current_dipoles(sphere):
 def test_hodge_atoms(sphere):
     # the vector wavelet atom on a solve's modes: gains 1 give the delta's analysis P[:, v] m_v on the type's modes; normal and coexact share coefficients
     v, _, s = sphere
-    md = S.modesOf(O.hodgeDiracModes(O.hodgedirac.assemble(s), 40, limit=30), O.hodgedirac.assemble(s))
+    md = S.modesOf(O.hodgeDiracEigensolve(O.hodgedirac.assemble(s), 40, limit=30), O.hodgedirac.assemble(s))
     rng = np.random.default_rng(2)
     P, kind, mass = rng.standard_normal((30, len(v))), np.asarray(md["kind"], float), rng.random(len(v)) + 0.5
     at = [0, 5, 9]
@@ -192,7 +192,7 @@ def test_hodge_atoms(sphere):
 def test_forms_on_the_modes(sphere):
     v, _, s = sphere
     h = O.hodgedirac.assemble(s)
-    md = S.modesOf(O.hodgeDiracModes(h, 40, limit=30), h)
+    md = S.modesOf(O.hodgeDiracEigensolve(h, 40, limit=30), h)
     ic = S.intrinsicComplex(s)
     assert ic["nE"] == len(G.complex(s)["edges"]) and ic["fanStart"].shape == (len(v) + 1,)
     assert md["P"].shape == (len(v), 30) and set(md["kind"]) == {0, 2}
@@ -236,7 +236,7 @@ def test_plane_wave_on_a_disc_is_timing():
     phase = 2.0 * v[:, 0] + 1.0 * v[:, 1]
     w = S.phaseGradient(ic, np.exp(1j * phase))
     for count in (40, 80):
-        sp = S.splitPhase(ic, S.modesOf(O.hodgeDiracModes(h, count), h), w)
+        sp = S.splitPhase(ic, S.modesOf(O.hodgeDiracEigensolve(h, count), h), w)
         energy, timing, rotation = S.vertexEnergy(ic, np.stack([w, sp["exact"], sp["coexact"]], axis=1)).sum(axis=0)   # the sums over the whole disc
         assert rotation / energy < 1e-12 and 0.9 < timing / energy < 1
         assert np.corrcoef(sp["potential"], phase)[0, 1] > 0.997

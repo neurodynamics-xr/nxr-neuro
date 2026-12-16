@@ -141,7 +141,7 @@ int main() {
         const auto s2 = nxr::geometry::surfaceArrays(V2.data(), n2, F2.data(), f2);
         const auto h = nxr::geometry::hodgedirac::assemble(s2);
         nxr::geometry::HodgeSolveOptions o; o.limit = 30;
-        const auto r = nxr::geometry::hodgeDiracModes(h, 40, false, o);
+        const auto r = nxr::geometry::hodgeDiracEigensolve(h, 40, false, o);
         const nxr::spectral::Modes md = nxr::spectral::modesOf(r, h.nV, h.nE, h.nF);
         const nxr::spectral::IntrinsicComplex c2 = nxr::spectral::intrinsicComplex(s2);
         EXPECT((c2.star1 - h.star1).cwiseAbs().maxCoeff() == 0.0, "the complex's star1 is the pencil's");
@@ -211,7 +211,7 @@ int main() {
             EXPECT(badParts, "stored parts of another triangulation are refused");
         }
         bool refused = false;
-        try { (void)nxr::spectral::modesOf(nxr::geometry::hodgeDiracModes(h, 40, true, o), h.nV, h.nE, h.nF); } catch (const std::invalid_argument&) { refused = true; }
+        try { (void)nxr::spectral::modesOf(nxr::geometry::hodgeDiracEigensolve(h, 40, true, o), h.nV, h.nE, h.nF); } catch (const std::invalid_argument&) { refused = true; }
         EXPECT(refused, "modesOf refuses a both-signs solve (negative mu)");
         std::vector<double> V1; std::vector<int32_t> F1;
         icosphere(1, V1, F1, 1.0);

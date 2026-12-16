@@ -7,9 +7,9 @@
 //
 // THE GRAPH (written first, docs/specs/2026-11-17-eigenmodes-as-definition.md; the Studio's chain: glue.ts glueMesh -> intrinsicDelaunay.ts -> hodgeDirac.ts dec(m) -> the two ladders):
 //   surface ──[intrinsic Delaunay: mollify, flip]──> the intrinsic triangulation (cells 0, 1, 2) with d0, d1, the stars (analytic), the lengths and signposts      (`run intrinsic`)
-//   surface + triangulation ──[split solve: LB ladder (exact modes) + 2-form ladder (coexact modes), one lambda cut, the constants out]──> mu, the kinds, each mode's mixed form   (`run eigenmodes`)
+//   surface + triangulation ──[split solve: LB ladder (exact modes) + 2-form ladder (coexact modes), one lambda cut, the constants out]──> mu, the kinds, each mode's mixed form   (`run eigensolve`)
 // The steps read no file and no row: the surfaces are read by the runner (Bound) and handed over; everything they make is DESCRIBED (meta.describe) and stored by io from the definitions' declared
-// outputs (intrinsic.yaml, eigenmodes.yaml). The eigensolve checks that the triangulation it is handed is the one the construction makes from the surface with the triangulation's recorded options.
+// outputs (intrinsic.yaml, eigensolve.yaml). The eigensolve checks that the triangulation it is handed is the one the construction makes from the surface with the triangulation's recorded options.
 //
 // The method rule: the default is the REFERENCE method of nxr and Rheome (see eigen.h: SolveMethod); the other methods are named options, every option is in the run's provenance and cache key.
 // What it cannot resolve: the modes are the discrete operator's on the intrinsic triangulation (mollified, flipped to Delaunay): a mode above the mesh's resolution is not a property of the cortex;
@@ -36,7 +36,7 @@
 #include "nxr/geometry/dirac.h"
 #include "nxr/geometry/laplacians.h"
 #include "nxr/geometry/eigen.h"
-#include "nxr/spectral/surface/hodge_decomposition.h"
+#include "nxr/spectral/surface/hodge_split.h"
 #include "nxr/geometry/assembled.h"
 #include "nxr/geometry/fields.h"
 #include "nxr/spectral/surface/surface_calculus.h"
@@ -269,14 +269,14 @@ std::pair<double, double> triangulation_options(const nxr::io::Row& row) {
 
 StepSpec hodge_dirac_step() {
   StepSpec s;
-  s.name = "geometry.hodge_dirac";
+  s.name = "geometry.hodge_dirac_eigensolve";
   s.kind = "setup";
   s.inputs = {"surface", "intrinsic"};
   for (const char* o : kOutputs) s.outputs.push_back(o);
   s.parameters = Json{{"modes", 3000}, {"shift", "absolute"}, {"sigma", nullptr}, {"slice", 0}, {"normalize", false}, {"star1_floor", nullptr}, {"dense_limit", 0}, {"precision", "float32"}};
   s.matches = "nxr.eigen.hodge_dirac.solve_hodge and nxr.pipelines.hodge.solved_package; Rheome rheome.eigen.hodge_dirac; the Studio's hodgeDirac.ts (the mixed forms, rows 0-forms · 1-forms · 2-forms)";
   s.description =
-      "The Hodge-Dirac eigenmodes of a surface on its intrinsic triangulation (made first by `geometry.intrinsic`): the Laplace-Beltrami ladder (exact modes) and the 2-form ladder (coexact modes), cut at one lambda, "
+      "The Hodge-Dirac eigensolve of a surface on its intrinsic triangulation (made first by `geometry.intrinsic`): the Laplace-Beltrami ladder (exact modes) and the 2-form ladder (coexact modes), cut at one lambda, "
       "the constants out. Makes the eigenvalue line (mu, ascending), the eigenvalues, the kinds labelling (exact, coexact) and ONE eigenvectors operator from the line to the triangulation's cells "
       "0, 1 and 2: each mode's mixed form (the vertex potential, the 1-form part, the 2-form part), rows stacked rank by rank.";
   s.traits = node_traits(TimeBehaviour::pointwise, Precision::float64, OutputPrecision::float64, "runs once on the surface: positions as the Studio receives them (float32 widened), double");

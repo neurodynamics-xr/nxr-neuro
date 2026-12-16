@@ -53,7 +53,7 @@ CommandResult create_dataset(const nxr::io::task::CreateDatasetRequest& rq, cons
   if (rq.default_) w.subject.default_resolution = *rq.default_;
   if (rq.atlas_finest) w.atlas_finest = *rq.atlas_finest;     // a quantity (parts per hemisphere, a tile diameter, a tile area): parsed where the grid is made
   if (rq.lc_scales) w.lc_scales = *rq.lc_scales;              // the tile scales of the Levi-Civita measurement ("parts 16", "parts 64")
-  if (rq.modes) {                                              // the number of Hodge–Dirac modes to solve (as `run eigenmodes --modes`)
+  if (rq.modes) {                                              // the number of Hodge–Dirac modes to solve (as `run eigensolve --modes`)
     if (*rq.modes < 1) throw Refused("--modes is a whole number of at least 1");
     w.modes = *rq.modes;
   }

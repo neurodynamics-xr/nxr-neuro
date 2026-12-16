@@ -46,7 +46,7 @@ int main() {
   const ns::IntrinsicComplex complex = ns::intrinsicComplex(surface);
   const auto hodgeDirac = nxr::geometry::hodgedirac::assemble(surface);
   nxr::geometry::HodgeSolveOptions solveOptions; solveOptions.limit = 60;
-  const ns::Modes modes = ns::modesOf(nxr::geometry::hodgeDiracModes(hodgeDirac, 120, false, solveOptions), hodgeDirac.nV, hodgeDirac.nE, hodgeDirac.nF);
+  const ns::Modes modes = ns::modesOf(nxr::geometry::hodgeDiracEigensolve(hodgeDirac, 120, false, solveOptions), hodgeDirac.nV, hodgeDirac.nE, hodgeDirac.nF);
   const Eigen::SparseMatrix<double> sharpWeights = ns::sharpOperator(complex);
 
   // ── flowSplit ──
