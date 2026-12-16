@@ -1711,6 +1711,12 @@ std::shared_ptr<Operator> Eigenmodes::form(const std::string& which, const std::
   op->modes_ = shared_from_this();
   return op;
 }
+std::shared_ptr<const void> Eigenmodes::kept(const std::string& key, const std::function<std::shared_ptr<const void>()>& make) const {
+  std::lock_guard<std::mutex> hold(kept_lock_);
+  auto& v = kept_[key];
+  if (!v) v = make();
+  return v;
+}
 std::shared_ptr<Operator> Eigenmodes::synthesis(const std::string& kinds, const std::string& normalisation) const { return form("synthesis", kinds, normalisation); }
 std::shared_ptr<Operator> Eigenmodes::analysis(const std::string& kinds, const std::string& normalisation) const { return form("analysis", kinds, normalisation); }
 

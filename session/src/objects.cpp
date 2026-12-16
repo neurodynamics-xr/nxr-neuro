@@ -136,13 +136,18 @@ nxr::operators::LinearOperator mode_form(const cl::Operator& op, const cl::Eigen
   const Json params = op.row().value("params", Json::object());
   const std::string kinds = params.value("kinds", std::string("exact_and_constant")), norm = params.value("normalisation", std::string("unit_mass"));
   const auto holder = modes.eigenvectors()->holder();
-  nxr::pipelines::HodgePackageData package;
+  // the basis: read once for these modes (the analysis and the synthesis share it); the exact and constant forms read no coexact stream function
+  const bool coexact = kinds == "coexact" || kinds == "all";
+  const auto basis = std::static_pointer_cast<const nxr::pipelines::HodgePackageData>(modes.kept(coexact ? "basis all" : "basis exact", [&]() -> std::shared_ptr<const void> {
+  auto package = std::make_shared<nxr::pipelines::HodgePackageData>();
   {
     nxr::io::task::Lease lease = nxr::io::task::open_reader(holder->dataset_instance()->folder().string(), holder->name());
     nxr::io::SubjectWriter sub = nxr::io::SubjectWriter::open(*lease, holder->name());
-    package = nxr::pipelines::hodge_package_data(sub, modes.eigenvectors()->name(), std::nullopt);
+    *package = nxr::pipelines::hodge_package_data(sub, modes.eigenvectors()->name(), std::nullopt, coexact);
   }
-  const auto& b = package.basis;
+  return package;
+  }));
+  const auto& b = basis->basis;
   const nxr::spectral::ModeKinds k = kinds == "exact" ? nxr::spectral::ModeKinds::exact : kinds == "coexact" ? nxr::spectral::ModeKinds::coexact
                                      : kinds == "all" ? nxr::spectral::ModeKinds::all : nxr::spectral::ModeKinds::exact_and_constant;
   const nxr::spectral::ModeNormalisation n = norm == "as_stored" ? nxr::spectral::ModeNormalisation::as_stored : nxr::spectral::ModeNormalisation::unit_mass;

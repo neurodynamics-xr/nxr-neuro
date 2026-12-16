@@ -48,6 +48,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <mutex>
 #include <memory>
 #include <optional>
 #include <string>
@@ -483,12 +484,16 @@ class Eigenmodes : public std::enable_shared_from_this<Eigenmodes> {
   // unit_mass or as_stored. Nothing is read here.
   std::shared_ptr<Operator> synthesis(const std::string& kinds = "exact_and_constant", const std::string& normalisation = "unit_mass") const;
   std::shared_ptr<Operator> analysis(const std::string& kinds = "exact_and_constant", const std::string& normalisation = "unit_mass") const;
+  // What a reader made once from these modes (the basis a mode form reads), kept as long as this object, under the reader's key: made on the first ask
+  std::shared_ptr<const void> kept(const std::string& key, const std::function<std::shared_ptr<const void>()>& make) const;
 
  private:
   std::shared_ptr<Operator> form(const std::string& which, const std::string& kinds, const std::string& normalisation) const;
   std::string stem_;
   std::shared_ptr<Operator> eigenvectors_;
   std::shared_ptr<Manifold> of_;
+  mutable std::mutex kept_lock_;
+  mutable std::map<std::string, std::shared_ptr<const void>> kept_;
 };
 
 // THE PRODUCT, an operation: the stored manifold of the factors' subject made by the product of the stored factors, in this order; when none is stored, or a factor

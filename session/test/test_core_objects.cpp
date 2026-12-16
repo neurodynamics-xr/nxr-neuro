@@ -212,6 +212,11 @@ int main() {
   CHECK(refused([&] { fresh->manifold(sensors->id())->eigenmodes(); }));
   CHECK(modes->largest_eigenvalue() > 1);
   const auto syn = ss::linear(*modes->synthesis()), ana = ss::linear(*modes->analysis());
+  {   // the basis is read once for these modes: a second form opens no array
+    const std::uint64_t opened = nxr::io::arrays_opened();
+    ss::linear(*modes->analysis());
+    CHECK(nxr::io::arrays_opened() == opened);
+  }
   const Eigen::Index K = syn.domain().size;
   const Eigen::MatrixXcd I = ana.apply(syn.apply(Eigen::MatrixXcd::Identity(K, K)));
   CHECK(K > 1 && syn.codomain().size == nv && (I - Eigen::MatrixXcd::Identity(K, K)).cwiseAbs().maxCoeff() < 1e-8);

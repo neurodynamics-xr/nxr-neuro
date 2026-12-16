@@ -825,7 +825,7 @@ std::vector<float> stored_eigensolve_rows(SubjectWriter& sub, const StoredEigens
 // by the reference solve's face-to-vertex operator (compute's streamFunctionAtVertices: each vertex the mean over its faces of the dual 0-form *2 chi/sqrt2). The operator's vertex rows of a coexact
 // mode are its 0-form part, 0. The triangulation's faces and *2 are those of the intrinsic triangulation the construction makes from the solved surface with the solve's options (checked against the
 // stored faces). The face rows are read 64 modes at a time (a shard's width): memory [V x K] double out, [F x 64] read. Read in double: precision follows the store (a float64 solve stays exact).
-std::vector<double> stored_vertex_potentials(SubjectWriter& sub, const StoredEigensolve& e, const SurfaceInput& solved, std::int64_t K, nxr::geometry::IntrinsicSurface* triangulation) {
+std::vector<double> stored_vertex_potentials(SubjectWriter& sub, const StoredEigensolve& e, const SurfaceInput& solved, std::int64_t K, nxr::geometry::IntrinsicSurface* triangulation, bool with_coexact) {
   if (K < 0 || K > e.K) K = e.K;
   if (solved.n_vertices() != e.V) invalid(e.stem + ": its triangulation has " + std::to_string(e.V) + " vertices, " + solved.name + " " + std::to_string(solved.n_vertices()));
   const std::string path = text(e.eigenvectors, "path");
@@ -836,7 +836,7 @@ std::vector<double> stored_vertex_potentials(SubjectWriter& sub, const StoredEig
   }
   std::vector<std::int64_t> coexact;
   for (std::int64_t k = 0; k < K; ++k) if (e.kind[static_cast<std::size_t>(k)] == 2) coexact.push_back(k);
-  if (coexact.empty()) return out;
+  if (coexact.empty() || !with_coexact) return out;   // without the coexact modes: their columns stay the 0-form rows (0)
   std::unique_ptr<nxr::geometry::IntrinsicSurface> own;
   if (!triangulation) {
     nxr::geometry::IntrinsicOptions io;
@@ -905,7 +905,7 @@ HodgePackage resolve_hodge_package(SubjectWriter& sub, const Row& smf, const std
 
 // The basis of the first pk.K modes: the VERTEX POTENTIALS (stored_vertex_potentials: an exact mode's 0-form rows, a coexact mode's stream function derived from its 2-form rows), the vertex mass of
 // the glued mesh as the solve took it; one intrinsic construction for both.
-nxr::spectral::Basis load_hodge_basis(SubjectWriter& sub, const HodgePackage& pk) {
+nxr::spectral::Basis load_hodge_basis(SubjectWriter& sub, const HodgePackage& pk, bool coexact = true) {
   const std::int64_t Vg = pk.Vg, K = pk.K, kept = pk.kept;
   const SurfaceInput& glued = pk.glued;
   const std::vector<std::int32_t>& support = pk.support;
@@ -914,7 +914,7 @@ nxr::spectral::Basis load_hodge_basis(SubjectWriter& sub, const HodgePackage& pk
   nxr::geometry::IntrinsicOptions io;                                     // the solve's construction (its provenance's mollify and flip_eps): the mollified input's mixed-Voronoi mass, its faces and *2
   io.mollify = pk.stored.mollify; io.flipEps = pk.stored.flip_eps;
   nxr::geometry::IntrinsicSurface isurf(glued.vertices.data(), static_cast<int>(Vg), glued.faces.data(), static_cast<int>(glued.n_faces()), io);
-  const std::vector<double> ev = stored_vertex_potentials(sub, pk.stored, glued, K, &isurf);
+  const std::vector<double> ev = stored_vertex_potentials(sub, pk.stored, glued, K, &isurf, coexact);
   nxr::spectral::Basis basis;
   basis.P.resize(K, Vg);
   for (std::int64_t v = 0; v < Vg; ++v) for (std::int64_t k = 0; k < K; ++k) basis.P(k, v) = ev[static_cast<std::size_t>(v * K + k)];
@@ -933,7 +933,7 @@ nxr::spectral::Basis load_hodge_basis(SubjectWriter& sub, const HodgePackage& pk
 
 // A HODGE-DIRAC EIGENSOLVE as a node reads it (the runner hands it over: a node reads no store): the basis of its first `modes` modes (all: null), the input surface's
 // positions (the kernel's sources) and the solve's identity
-HodgePackageData hodge_package_data(SubjectWriter& sub, const std::string& eigenvectors_name, const std::optional<std::int64_t>& modes) {
+HodgePackageData hodge_package_data(SubjectWriter& sub, const std::string& eigenvectors_name, const std::optional<std::int64_t>& modes, bool coexact) {
   const std::string suffix = "_eigenvectors";
   if (eigenvectors_name.size() <= suffix.size() || eigenvectors_name.compare(eigenvectors_name.size() - suffix.size(), suffix.size(), suffix) != 0)
     invalid(eigenvectors_name + ": not a Hodge-Dirac eigensolve's eigenvectors (<stem>_eigenvectors)");
@@ -945,7 +945,7 @@ HodgePackageData hodge_package_data(SubjectWriter& sub, const std::string& eigen
   if (!smf) missing(stem + ": its input surface '" + input + "' is not stored");
   const HodgePackage pk = resolve_hodge_package(sub, *smf, stem, modes, "hodge eigensolve");
   HodgePackageData d;
-  d.basis = load_hodge_basis(sub, pk);
+  d.basis = load_hodge_basis(sub, pk, coexact);
   d.input_positions = pk.in.vertices;
   d.input_surface_id = pk.in.id;
   d.surface_id = text(e.surface, "id");
