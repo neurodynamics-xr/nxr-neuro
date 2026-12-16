@@ -246,6 +246,18 @@ WGSL in a page, never mixed). The result is a field whose array is held where th
 other route is deprecated and warns: the expression checker and executor (`pipelines/expression`), and `Operator.apply` (computed on the CPU outside the
 description). A layering test (`layering_expression_users`) refuses new users of `pipelines/expression`.
 
+## Decided structure (2026-12-16): the operations library is declared in code
+
+Every operation of the library that this repository realises is DECLARED with the operator attributes (`compute/include/nxr/operators/operation.h`,
+the list in `compute/src/operators/operation_library.cpp`): its library id (`L-...`), name, ONE family (what it changes), its HOME toolbox and that
+toolbox's layer (0 mathematics: linear algebra, signal processing, statistics, optimisation; 1 spaces: geometry, exterior calculus, spectral geometry,
+grids and selections; 2 domain compositions: anatomy, MEG and EEG; 3 analyses), tags from a controlled list, its two ends (manifold kind, cells, value
+type), linear or not, its forms per basis (the cell form and the spectral form, each with where it is exact and the functions that realise it; the cell
+form is never a duplicate of the spectral one) and its realisations per engine (C++ here with the function and its file; other engines by name). The
+library's table is written from the declarations (`libraryTable`), and the bindings read the same list (`nxr_neuro.operations`; WebAssembly
+`operations.list` / `operations.get`). A new operation, or a new realisation of one, adds or extends its declaration in the same change; the test
+`test_operation_library` keeps the declarations consistent (controlled lists, layers, every named function present in its file).
+
 ## Decided structure (2026-11-17): data access, verbs, pipelines, faces
 
 These rules complete the three layers above. Some of the code is still being migrated to them (see "Transition" at the end of this section); new code
