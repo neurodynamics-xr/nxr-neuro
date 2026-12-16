@@ -332,6 +332,33 @@ void bind_classes(nb::module_& m) {
            "The operator applied to a field on its source: a made field on its target.")
       .def("__matmul__", [](const cl::Operator& o, const cl::Field& f) { return nxr::session::apply(o, f); });
 
+  using Over = nxr::session::ApplyOverTime;
+  auto chunk_of = [](const Over::Chunk& c) {
+    nb::dict d;
+    d["index"] = c.index; d["first_sample"] = c.first_sample; d["samples"] = c.samples; d["output"] = c.output; d["norm"] = c.norm;
+    return d;
+  };
+  nb::class_<Over>(m, "ApplyOverTime",
+                   "An operator applied to a time-resolved field chunk by chunk (with an inverse kernel: source mapping), compiled from the objects' attributes: refused at "
+                   "construction when they do not meet; the selection of channels composed into the operator once; each chunk one product. Nothing is stored.")
+      .def(nb::init<std::shared_ptr<cl::Operator>, std::shared_ptr<cl::Field>, std::shared_ptr<cl::Selection>, std::int64_t, std::int64_t>(), "operator"_a, "field"_a, "channels"_a,
+           "samples_a_chunk"_a = 1024, "budget_bytes"_a = std::int64_t(1) << 30)
+      .def_prop_ro("plan", [](const Over& o) { return py(o.plan()); }, "the compiled graph: its nodes with what each makes, the composition's record, the memory plan")
+      .def_prop_ro("chunks", &Over::chunks)
+      .def_prop_ro("samples_a_chunk", &Over::samples_a_chunk)
+      .def_prop_ro("chunks_a_batch", &Over::chunks_a_batch)
+      .def("chunk_at", &Over::chunk_at, "sample"_a, "the chunk holding a sample of the time line")
+      .def("batch", [chunk_of](const Over& o, std::int64_t first, std::int64_t count) {
+             std::vector<Over::Chunk> chunks;
+             { nb::gil_scoped_release free; chunks = o.batch(first, count); }
+             nb::list out;
+             for (const auto& c : chunks) out.append(chunk_of(c));
+             return out;
+           }, "first"_a, "count"_a = 1, "the chunks [first, first + count) (at most chunks_a_batch): one read, one product; each {index, first_sample, samples, output, norm}")
+      .def("walk", [chunk_of](const Over& o, std::int64_t first, std::int64_t stop, nb::callable each) {
+             o.walk(first, stop, [&](const Over::Chunk& c) { each(chunk_of(c)); });
+           }, "first"_a, "stop"_a, "each"_a, "every chunk of [first, stop) in batches; `each(chunk)` gets each");
+
   auto measurements = nb::class_<cl::Measurements, cl::Node>(m, "Measurements", "Measurements: a measure of a selection's members (arrays `members`, `values`), made or stored.");
   generated<cl::Measurements>(measurements, cl::Class::measurement);
   measurements.def_static("made", [](const std::shared_ptr<cl::Selection>& of, const std::string& measure, const AnyArray& members, const AnyArray& values, const std::string& unit,
