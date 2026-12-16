@@ -3,6 +3,15 @@
 // for usage patterns.
 
 /** Sparse matrix in COO triplet form. Always real double. */
+/** a declared operation of the library (compute/include/nxr/operators/operation.h), read only */
+export interface OperationEnd { manifold: string; cells: string; value: string }
+export interface OperationDeclaration {
+  id: string; name: string; family: string; layer: number; toolbox: string; tags: string[]
+  from: OperationEnd; to: OperationEnd; linear: boolean; part_of: string
+  forms: { basis: "cells" | "spectral"; exact: string; functions: { function: string; file: string }[] }[]
+  realisations: { engine: string; function: string; file: string }[]
+}
+
 export interface SparseMatrixCOO {
   row:  Int32Array
   col:  Int32Array
@@ -508,6 +517,14 @@ export interface NxrCompute {
   'geometry.heatDiffusion'(M: SparseMatrixCOO, eig: EigenResult, u0: Float64Array, timesteps: Floats, alpha?: number): TimeSeriesField
   'geometry.dampedWave'(eig: EigenResult, modeIndices: Ints, amplitudes: Floats, dampings: Floats, phases: Floats, timesteps: Floats): TimeSeriesField
   'geometry.randomDecomposed1Form'(surface: Surface, alphaStrength: number, betaStrength: number, gammaStrength: number, seed?: number): Float64Array
+
+  // ── the operations library (read only) ──
+  /** every declared operation, in the library's order */
+  'operators.operationLibrary'(): OperationDeclaration[]
+  /** the declaration with this library id (L-...), or null */
+  'operators.findOperation'(id: string): OperationDeclaration | null
+  /** the library's table (CSV) written from the declarations */
+  'operators.libraryTable'(): string
 
   // ── the selection system and the levels of one manifold ──
   // making (a lookup is a list of { code, name, color })

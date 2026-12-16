@@ -180,6 +180,7 @@ test_spectral_flow	unit
 test_kernel_gains	unit
 test_linear_operator	unit
 test_resolution	unit
+test_operation_library	guard
 test_filterbank_of	unit
 test_describe	unit
 test_device_source	unit
