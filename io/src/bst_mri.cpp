@@ -177,14 +177,20 @@ Json frame_key(const std::map<std::string, std::vector<double>>& scs) {
   return Json{{"r", scs.at("R")}, {"t", scs.at("T")}};
 }
 
-// `scs_mm = R @ (voxel * voxsize) + T` as ONE 3x4 matrix over voxel INDEX, row after row
-std::vector<double> affine(const std::map<std::string, std::vector<double>>& tf, const std::array<double, 3>& voxsize) {
+// Brainstorm's `frame_mm = R @ (voxel * voxsize) + T` counts voxels from 1 (cs_convert: the first voxel's centre is (1, 1, 1)); the stored array counts them from 0.
+// As ONE 3x4 matrix over the stored INDEX i (voxel = i + 1), row after row, in the target system's unit (`per_mm`: 1e-3 into SCS, metres; 1 into NCS, mm):
+//   frame = per_mm * (R @ ((i + 1) * voxsize) + T)
+std::vector<double> affine(const std::map<std::string, std::vector<double>>& tf, const std::array<double, 3>& voxsize, double per_mm) {
   const auto& R = tf.at("R");
   const auto& T = tf.at("T");
   std::vector<double> m(12);
   for (int r = 0; r < 3; ++r) {
-    for (int c = 0; c < 3; ++c) m[r * 4 + c] = R[r * 3 + c] * voxsize[c];
-    m[r * 4 + 3] = T[r];
+    double one_voxel = 0;
+    for (int c = 0; c < 3; ++c) {
+      m[r * 4 + c] = per_mm * R[r * 3 + c] * voxsize[c];
+      one_voxel += R[r * 3 + c] * voxsize[c];
+    }
+    m[r * 4 + 3] = per_mm * (T[r] + one_voxel);
   }
   return m;
 }
@@ -368,7 +374,8 @@ std::string write_mri(SubjectWriter& sub, const Mri& img) {
     for (const Frame& fr : {Frame{"scs", &img.scs, {"NAS", "LPA", "RPA", "Origin"}}, Frame{"ncs", &img.ncs, {"AC", "PC", "IH"}}}) {
       if (fr.tf->empty() || !fr.tf->count("R") || !fr.tf->count("T")) continue;
       const std::string frame = fr.key, up = frame == "scs" ? "SCS" : "NCS";
-      const std::vector<double> mat = affine(*fr.tf, img.voxsize);
+      const double per_mm = frame == "scs" ? 1e-3 : 1.0;   // the target system's unit: scs metres, ncs millimetres
+      const std::vector<double> mat = affine(*fr.tf, img.voxsize, per_mm);
       nxr::io::OperatorSpec op;
       op.name = img.name + "_" + frame;
       op.path = op.name;
@@ -379,8 +386,10 @@ std::string write_mri(SubjectWriter& sub, const Mri& img) {
       op.n_rows = 3;
       op.n_cols = 4;
       op.data = view(mat, {3, 4});
-      op.cols.set("description", "voxel index \xe2\x86\x92 " + up + " millimetres (3x4 affine)");
-      Json prod = Json{{"convention", frame + "_mm = R @ (voxel * voxsize) + T"}};
+      op.cols.set("description", "voxel index (from 0) \xe2\x86\x92 " + up + (frame == "scs" ? " metres" : " millimetres") + " (3x4 affine)");
+      Json prod = Json{{"convention", frame + (frame == "scs" ? "_m = (R @ ((index + 1) * voxsize) + T) / 1000" : "_mm = R @ ((index + 1) * voxsize) + T") +
+                                          ", index from 0 (Brainstorm's voxel = index + 1)"},
+                       {"output_unit", frame == "scs" ? "m" : "mm"}};
       if (frame == "scs") prod["axes"] = axes;
       for (const char* k : fr.extra) {
         std::string lower = k;

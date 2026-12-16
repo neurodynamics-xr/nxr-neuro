@@ -310,11 +310,14 @@ CREATE TABLE space (
 -- exists its parameters sit here in `transition_json`; they move to `transition_operator_id`
 -- then, so they have one home. A system that is not an isometry (log, power) presents the
 -- space in other numbers; it does not change any manifold's metric.
+-- A TRANSITION operator's numbers are in its target system's unit, over the source system's numbers (a lattice's indices count from 0).
 CREATE TABLE coordinate_system (
   id              TEXT PRIMARY KEY,      -- UUID
   space_id        TEXT NOT NULL REFERENCES space (id) ON DELETE CASCADE,
   name            TEXT NOT NULL,         -- 'scs' · 'ncs' · 'voxel:T1_volume' · 'clock' · 'linear' · 'log10' · 'eigenvalue' · 'wavelength' · 'scene'
   unit            TEXT,                  -- of this system's numbers: 'm' · 'mm' · 'voxel' · 's' · 'Hz'
+  axes            TEXT CHECK (axes IS NULL OR axes GLOB '[RLAPSI][RLAPSI][RLAPSI]'),
+                                         -- a frame of the head: the positive direction of x, y, z ('ALS': SCS; 'RAS': scanner, NCS, MNI); NULL for indices, lines, spectra
   is_reference    INTEGER NOT NULL DEFAULT 0 CHECK (is_reference IN (0, 1)),
   transition      TEXT NOT NULL DEFAULT 'identity'
                     CHECK (transition IN ('identity', 'affine', 'log', 'power', 'operator')),
