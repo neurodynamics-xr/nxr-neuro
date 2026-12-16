@@ -420,6 +420,38 @@ CommandResult add_surface(const AddSurfaceRequest& rq, const Progress& progress)
     }
     so.hemispheres = {{"left", 0, nl}, {"right", nl, n - nl}};
   }
+  const std::int64_t nv = static_cast<std::int64_t>(mesh.vertices.size() / 3);
+  if (rq.sphere) {
+    const std::vector<std::int64_t> shape = array_shape(*rq.sphere);
+    if (shape.size() != 2 || shape[0] != nv || shape[1] != 3) throw Refused("--sphere " + rq.sphere->label() + ": the registration sphere is [" + std::to_string(nv) + " x 3], vertex i of the sphere vertex i of the surface");
+    so.sphere = array_all<double>(*rq.sphere);
+  }
+  if (rq.atlas_codes.has_value() != rq.atlases.has_value()) throw Refused("--atlas-codes and --atlases go together: the codes [atlases x n] and each atlas's family, levels and colours");
+  if (rq.atlases) {
+    const Json list = Json::parse(*rq.atlases, nullptr, false);
+    if (list.is_discarded() || !list.is_array() || list.empty()) throw Refused("--atlases: a JSON list of {family, levels, colours}");
+    const std::vector<std::int64_t> shape = array_shape(*rq.atlas_codes);
+    const std::string adtype = array_dtype(*rq.atlas_codes);
+    if (adtype.rfind("int", 0) != 0 && adtype.rfind("uint", 0) != 0) throw Refused("--atlas-codes " + rq.atlas_codes->label() + ": level numbers are integers (" + adtype + " given)");
+    if (shape.size() != 2 || shape[0] != static_cast<std::int64_t>(list.size()) || shape[1] != nv)
+      throw Refused("--atlas-codes " + rq.atlas_codes->label() + ": the codes are [" + std::to_string(list.size()) + " atlases x " + std::to_string(nv) + " vertices]");
+    const std::vector<std::int64_t> all = array_all<std::int64_t>(*rq.atlas_codes);
+    for (std::size_t k = 0; k < list.size(); ++k) {
+      const Json& e = list[k];
+      if (!e.is_object() || !e.contains("family") || !e.contains("levels") || !e.contains("colours")) throw Refused("--atlases: atlas " + std::to_string(k) + " is {family, levels, colours}");
+      AtlasMember a;
+      a.family = e["family"].get<std::string>();
+      a.levels = e["levels"].get<std::vector<std::string>>();
+      for (const auto& c : e["colours"]) a.colors.push_back({c.at(0).get<int>(), c.at(1).get<int>(), c.at(2).get<int>()});
+      if (a.colors.size() != a.levels.size()) throw Refused("--atlases: " + a.family + " has " + std::to_string(a.levels.size()) + " levels and " + std::to_string(a.colors.size()) + " colours");
+      for (std::int64_t i = 0; i < nv; ++i) {
+        const std::int64_t c = all[k * nv + i];
+        if (c < 0 || c >= static_cast<std::int64_t>(a.levels.size())) throw Refused("--atlas-codes: " + a.family + " vertex " + std::to_string(i) + " has level " + std::to_string(c) + ", not one of its " + std::to_string(a.levels.size()));
+        a.codes.push_back(static_cast<std::int32_t>(c));
+      }
+      so.atlases.push_back(std::move(a));
+    }
+  }
   SurfaceInfo info;
   sub.compose([&] { info = nxr::io::add_surface(sub, so, mesh.vertices, mesh.faces); });
   CommandResult r;

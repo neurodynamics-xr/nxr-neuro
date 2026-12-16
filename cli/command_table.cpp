@@ -347,6 +347,9 @@ R"TBL(--recipe	NAME	Name of the recipe (the recorded set of choices) the measure
 --scale@add surface	X	Factor multiplied into every vertex coordinate of the mesh file to bring it to metres.	1	-
 --coordinate-system@add surface	KEY	The coordinate system the positions are in (scs, mri, ...).	scs	-
 --left-vertices@add surface	N	The surface is two hemispheres: the first N vertices the left, the rest the right (no face joining them), stored as its components <name>_1 and <name>_2, as the template importer stores them.	none	-
+--sphere@add surface	FILE.npy	The registration sphere [n x 3], vertex i of the sphere vertex i of the surface, stored as the sibling <name>_sphere (coordinate system freesurfer-sphere).	none	-
+--atlas-codes@add surface	FILE.npy	The parcellations' level numbers [atlases x n], one row an atlas (with --atlases).	none	-
+--atlases@add surface	JSON	The parcellations, a list of {family, levels, colours}: the level names (level 0 first, the unassigned) and an [r, g, b] colour a level; stored as the set <name>_atlases.	none	-
 --scaling	density|spectrum|chain	How the spectrum is scaled: power per Hz, power per bin, or the chain scaling (measure export: stored|density|power|amplitude|amplitude-density|db|db-density, applied to the stored values).	density (measure export: stored)	-
 --scaling@export measurements	NAME	Scaling applied to the values at read: stored, density, power, amplitude, amplitude-density, db or db-density (needs the Field's recorded spectral scaling)	stored	-
 --seed	N	crossspectrum read: the channel index to read against every channel (alternative to --pair); surrogate_lagfree_pairs: seed of the random draws	surrogate_lagfree_pairs: 0; crossspectrum read: none	-
@@ -1015,7 +1018,7 @@ alias: refused
 summary: Add a surface to a subject: a mesh file (OBJ, PLY or STL), or its vertices and faces as .npy files.
 pos: FILE?
 example: nxr-neuro add surface bunny.obj --dataset /data/study --subject sub-01
-opts: --by --coordinate-system --dataset* --faces --left-vertices --name --no-primary --primary --scale --subject* --vertices
+opts: --atlas-codes --atlases --by --coordinate-system --dataset* --faces --left-vertices --name --no-primary --primary --scale --sphere --subject* --vertices
 )TBL",
 R"TBL(@ list recordings
 old: __list recordings
