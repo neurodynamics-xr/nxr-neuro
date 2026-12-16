@@ -31,6 +31,7 @@ target_sources(nxr_compute PRIVATE
   src/geometry/intrinsic_surface.cpp
   src/geometry/magnetic.cpp
   src/geometry/lattice.cpp
+  src/geometry/volume_registration.cpp
   src/geometry/mesh_operators.cpp
   src/geometry/nearest.cpp
   src/geometry/normalize.cpp
@@ -222,6 +223,9 @@ if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
   add_executable(test_lattice test/test_lattice.cpp)
   target_link_libraries(test_lattice PRIVATE nxr_compute)
   add_test(NAME test_lattice COMMAND test_lattice)
+  add_executable(test_volume_registration test/test_volume_registration.cpp)
+  target_link_libraries(test_volume_registration PRIVATE nxr_compute)
+  add_test(NAME test_volume_registration COMMAND test_volume_registration)
   add_executable(test_connectome_registration test/test_connectome_registration.cpp)
   target_link_libraries(test_connectome_registration PRIVATE nxr_compute)
   add_test(NAME test_connectome_registration COMMAND test_connectome_registration)
