@@ -194,17 +194,18 @@ Operation Session::apply(Operation op) {
     }
     return op;
   }
+  // the made objects an operation names (a made manifold, a made field a display layer shows ...): listed, needs first, and kept, so their properties and
+  // arrays travel once under their id before the operation (Replica): a follower's before its proposal, the sequencer's before its echo; the other copies
+  // adopt them under the same id
+  std::function<void(const Json&)> named = [&](const Json& j) {
+    if (j.is_structured()) { for (const auto& v : j) named(v); return; }
+    if (!j.is_string()) return;
+    const auto it = made_objects_.find(j.get<std::string>());
+    if (it == made_objects_.end()) return;
+    for (auto& id : keep_made(it->second))
+      if (std::find(op.arrays.begin(), op.arrays.end(), id) == op.arrays.end()) op.arrays.push_back(id);
+  };
   if (follow_.propose && op.sequence == 0) {   // a follower's own proposal: sent; applied when its sequencer echoes it
-    // the made objects it names (a made manifold, a made field a display layer shows ...): listed, needs first, and kept, so their properties and arrays
-    // travel once under their id before the proposal (Replica); the sequencer adopts them under the same id
-    std::function<void(const Json&)> named = [&](const Json& j) {
-      if (j.is_structured()) { for (const auto& v : j) named(v); return; }
-      if (!j.is_string()) return;
-      const auto it = made_objects_.find(j.get<std::string>());
-      if (it == made_objects_.end()) return;
-      for (auto& id : keep_made(it->second))
-        if (std::find(op.arrays.begin(), op.arrays.end(), id) == op.arrays.end()) op.arrays.push_back(id);
-    };
     named(op.arguments);
     follow_.propose(op);
     op.result = "proposed";
@@ -222,6 +223,8 @@ Operation Session::apply(Operation op) {
   sequence_ = op.sequence;
   if (op.name == "store" && !following() && op.arguments.contains("id") && op.arguments["id"].is_string()) {   // made objects: listed, kept for the copies
     if (const auto it = made_objects_.find(op.arguments["id"].get<std::string>()); it != made_objects_.end()) op.arrays = keep_made(it->second);
+  } else if (!following() && op.arrays.empty() && op.name != "make_selection") {   // the sequencer's own operation naming a made object (a display layer over it)
+    named(op.arguments);
   }
   const Undoable before = undoable();
   State next = state_;                                            // applied on a copy: a refusal leaves the state as it was

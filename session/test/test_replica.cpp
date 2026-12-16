@@ -377,6 +377,23 @@ int main() {
     if (!joins.diverged().empty()) std::printf("  third diverged: %s\n", joins.diverged().c_str());
   }
 
+  // ── the SEQUENCER's made objects named by its own operation (a display layer over a surface it made): sent with their properties and arrays, once under
+  // their id, before the echo; every copy applies the layer over the same object ──
+  {
+    const auto made_surface = cl::Manifold::surface(cl::memory_source(std::vector<double>{0, 0, 0, 3, 0, 0, 0, 3, 0, 0, 0, 3}, {4, 3}),
+                                                    cl::memory_source(std::vector<std::int32_t>{0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3}, {4, 3}), "kernel surface");
+    kernel.put_made(made_surface);
+    const Operation shown = kernel.run("add_display_layer", {{"shows", {{"kind", "surface"}, {"manifold", made_surface->id()}}}});
+    CHECK(shown.applied() && shown.arrays == std::vector<std::string>({made_surface->id()}));
+    link->pump(); link3.pump(); link4.pump();
+    for (Session* copy : {&stage, &third, &far}) {
+      const auto m = std::dynamic_pointer_cast<cl::Manifold>(copy->object(made_surface->id()));
+      CHECK(m && !m->stored() && m->array("positions")->read() == made_surface->array("positions")->read());
+      CHECK(copy->log().back().name == "add_display_layer" && copy->log().back().applied());
+    }
+    CHECK(shared(stage) == shared(kernel) && shared(third) == shared(kernel) && shared(far) == shared(kernel));
+  }
+
   // ── the sequencer reads what a copy made and holds (a result an executor computed there): asked of the copies that joined, answered by the holder ──
   const auto result_line = cl::Manifold::line(6, 1.0, "", 0, "result cells");
   const auto result = cl::Field::made(result_line, cl::memory_source(std::vector<float>{1.5f, -2, 3, 0.25f, 7, -1}, {6}), "a result");
