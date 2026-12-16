@@ -1,3 +1,6 @@
+// DEPRECATED (2026-12-16): the expression checker and executor are no longer the route for computation. Computation is the session's
+// (session/): its operations on the four classes, checked from the objects' attributes, their arrays held where they live (the GPU source).
+// Kept until the session's operations replace what calls it; nothing new is built on it.
 // nxr-expression — THE DISPATCH POINT: the one place an expression node's computation is called. The executor never calls a node's functions itself; it describes the
 // call (`NodeCall`: the phase, the node's prepared state, its inputs) and hands it to `dispatch`, which checks the node's declared traits and runs the phase on the
 // context's backend. Today the only backend is the CPU; a GPU backend is added in `dispatch.cpp` without touching a node or the executor.

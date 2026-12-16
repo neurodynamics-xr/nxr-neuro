@@ -1,3 +1,6 @@
+// DEPRECATED (2026-12-16): the expression checker and executor are no longer the route for computation. Computation is the session's
+// (session/): its operations on the four classes, checked from the objects' attributes, their arrays held where they live (the GPU source).
+// Kept until the session's operations replace what calls it; nothing new is built on it.
 // nxr-expression — RUNNING A CHECKED EXPRESSION. The spec: docs/specs/2026-11-17-compute-and-run.md, section 3.4.
 //
 // The execution is the function (block_k, S_k) -> (output_k, S_k+1), S the states of the stateful and accumulate nodes; `Execution` holds S between calls so a

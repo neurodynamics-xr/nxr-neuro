@@ -1,3 +1,6 @@
+// DEPRECATED (2026-12-16): the expression checker and executor are no longer the route for computation. Computation is the session's
+// (session/): its operations on the four classes, checked from the objects' attributes, their arrays held where they live (the GPU source).
+// Kept until the session's operations replace what calls it; nothing new is built on it.
 // nxr-expression — A NODE: one pure function of matrices with typed ports, parameters with defaults, declared traits, and the reference it is held equal to.
 // The spec: docs/specs/2026-11-17-compute-and-run.md, sections 2 and 3.2. A node's functions are called only through `dispatch` (dispatch.h).
 //

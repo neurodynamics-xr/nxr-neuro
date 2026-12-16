@@ -1,3 +1,6 @@
+// DEPRECATED (2026-12-16): the expression checker and executor are no longer the route for computation. Computation is the session's
+// (session/): its operations on the four classes, checked from the objects' attributes, their arrays held where they live (the GPU source).
+// Kept until the session's operations replace what calls it; nothing new is built on it.
 // nxr-expression — VALUES AND TYPES: what flows along the arrows of an expression of pure nodes, and what is known about it before any data flows.
 // The spec: docs/specs/2026-11-17-compute-and-run.md, section 3.1. This library (`nxr_expression`, pipelines/expression/) knows arrays and parameters only: no file, no
 // subject, no database, never `io` (the layering guard). The runner (pipelines/) finds and stores; the executor here computes.
