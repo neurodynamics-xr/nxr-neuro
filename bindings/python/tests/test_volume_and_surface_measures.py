@@ -1,0 +1,111 @@
+"""nn.compute.geometry: the volume operations (sample, resample, head, registerAffine) and the surface measures (closestPoints, thickness, outside,
+selfIntersections, surfaceDistance), and the head frame from landmarks. Synthetic data only."""
+
+import numpy as np
+
+import nxr_neuro as nn
+
+from test_manifold import icosphere
+
+G = nn.compute.geometry
+
+
+def linear(i, j, k):
+    return 2 * i - j + 0.5 * k + 3
+
+
+def lattice(shape):
+    i, j, k = np.meshgrid(*[np.arange(n, dtype=float) for n in shape], indexing="ij")
+    return linear(i, j, k)
+
+
+def test_sample_reproduces_a_linear_field():
+    values = lattice((7, 8, 9))
+    points = np.random.default_rng(0).uniform(0, 6, size=(50, 3))
+    got = G.sample(values, points)
+    assert np.allclose(got, linear(*points.T), atol=1e-12)
+    assert G.sample(values, [[-3.0, 1, 1]], outside="fill", fill=-7)[0] == -7
+
+
+def test_resample_by_a_shift():
+    values = lattice((10, 10, 10))
+    shift = np.eye(4)
+    shift[:3, 3] = [1.5, 0, -2]
+    got = G.resample(values, (5, 6, 4), shift)
+    assert got.shape == (5, 6, 4)
+    i, j, k = np.meshgrid(np.arange(5.0), np.arange(6.0), np.arange(2.0, 4.0), indexing="ij")
+    assert np.allclose(got[:, :, 2:], linear(i + 1.5, j, k - 2), atol=1e-12)
+
+
+def test_head_keeps_enclosed_dark():
+    i, j, k = np.meshgrid(*[np.arange(21.0)] * 3, indexing="ij")
+    r = np.sqrt((i - 10) ** 2 + (j - 10) ** 2 + (k - 10) ** 2)
+    head = G.head(((r >= 6) & (r <= 8)).astype(float), level=0.05)
+    assert head.dtype == bool and head[10, 10, 10] and not head[0, 0, 0]
+
+
+def ellipsoids(points):
+    centres = np.array([[0.0, 0, 0], [25, 10, -5], [-20, -15, 15]])
+    radii = np.array([[45.0, 35, 30], [12, 8, 10], [10, 14, 8]])
+    out = np.zeros(len(points))
+    for c, rad, level in zip(centres, radii, [1.0, 2.0, 0.5]):
+        out += level / (1 + np.exp((np.linalg.norm((points - c) / rad, axis=1) - 1) * 12))
+    return out
+
+
+def volume(shape, origin, inverse=np.eye(4)):
+    A = np.diag([2.0, 2, 2, 1])
+    A[:3, 3] = origin
+    ijk = np.stack(np.meshgrid(*[np.arange(n) for n in shape], indexing="ij"), -1).reshape(-1, 3)
+    mm = ijk @ A[:3, :3].T + A[:3, 3]
+    return ellipsoids(mm @ inverse[:3, :3].T + inverse[:3, 3]).reshape(shape), A
+
+
+def test_register_affine_recovers_a_shift():
+    truth = np.eye(4)
+    truth[:3, 3] = [6, -4, 9]
+    template, At = volume((48, 48, 48), [-47, -47, -47])
+    moving, Am = volume((52, 52, 52), [-50, -52, -49], np.linalg.inv(truth))
+    r = G.registerAffine(moving, Am, template, At, template > 0.5)
+    assert set(r) >= {"template_to_moving", "loss", "start_pitch", "start_rise", "cut_fraction"}
+    assert np.abs(r["template_to_moving"] - truth).max() < 0.05
+    assert r["cut_fraction"] < 0.01
+
+
+def sphere(radius, dx=0.0):
+    v, f = icosphere(3)
+    v = v / np.linalg.norm(v, axis=1, keepdims=True) * radius
+    v[:, 0] += dx
+    return v, f.astype(np.int32)
+
+
+def test_closest_points_on_a_sphere():
+    v, f = sphere(10.0)
+    c = G.closestPoints(v, f, [[0, 0, 13.0]])
+    assert abs(c["distance"][0] - 3) < 0.1 and c["normal"][0, 2] > 0.99 and c["point"].shape == (1, 3)
+
+
+def test_thickness_outside_and_distance():
+    w, f = sphere(10.0)
+    p, _ = sphere(12.5)
+    assert abs(G.thickness(w, p, f).mean() - 2.5) < 0.1
+    assert not G.outside(w, p, f).any() and G.outside(p, w, f).all()
+    d = G.surfaceDistance(w, f, *sphere(10.0, 0.1), points=20000)
+    assert abs(d["assd"] - 0.05) < 0.02
+
+
+def test_self_intersections():
+    v = np.array([[0, 0, 0], [2, 0, 0], [0, 2, 0], [0.5, 0.5, -1], [0.5, 0.5, 1], [1.5, -1, 0]], float)
+    assert G.selfIntersections(v, np.array([[0, 1, 2], [3, 4, 5]])).all()
+
+
+def test_big_endian_and_float32_inputs():
+    w, f = sphere(10.0)
+    p, _ = sphere(12.5)
+    t = G.thickness(w.astype(">f8"), p.astype(np.float32), f.astype(">i4"))
+    assert t.dtype == np.float64 and abs(t.mean() - 2.5) < 0.1
+
+
+def test_scs_from_landmarks():
+    A = G.scsFromLandmarks([0, 90, 0], [-70, 0, 0], [70, 0, 0])
+    assert np.allclose(A @ [0, 90, 0, 1], [90, 0, 0, 1]) and np.allclose(A @ [-70, 0, 0, 1], [0, 70, 0, 1])

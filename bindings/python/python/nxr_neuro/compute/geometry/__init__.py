@@ -194,6 +194,92 @@ def logMap(surface: dict, source, strategy: str = "affine_local", t_coef: float 
     return out[0] if single else out
 
 
+
+# ── volumes on a lattice and measures of surfaces in space (any float dtype and byte order in: native float64 / int32 at the call) ──
+
+def _f64(a) -> np.ndarray:
+    return np.ascontiguousarray(a, dtype=np.float64)
+
+
+def _i32(a) -> np.ndarray:
+    return np.ascontiguousarray(a, dtype=np.int32)
+
+
+def _lattice(values) -> tuple[np.ndarray, list[int]]:
+    v = np.asarray(values)
+    if v.ndim != 3:
+        raise ValueError("a lattice's values are [n0, n1, n2]")
+    return _f64(v).ravel(), [int(n) for n in v.shape]
+
+
+def sample(values, points, interpolation: str = "trilinear", outside: str = "border", fill: float = 0.0) -> np.ndarray:
+    """The lattice's values [n0, n1, n2] read at points [m, 3] given as voxel indices (index i the centre of voxel i): trilinear or nearest; a point
+    outside [0, n - 1] on an axis reads the border voxel (``outside="border"``) or gives ``fill`` (``outside="fill"``)."""
+    flat, counts = _lattice(values)
+    return _core.geometry_sample(flat, counts, _f64(np.reshape(points, (-1, 3))), str(interpolation), str(outside), float(fill))
+
+
+def resample(values, target_counts, target_to_source, interpolation: str = "trilinear", outside: str = "fill", fill: float = 0.0) -> np.ndarray:
+    """The lattice's values read at every voxel of a target lattice of ``target_counts``: target voxel -> source voxel by ``target_to_source`` [4, 4]
+    (the transitions composed into one affine first). Returns [t0, t1, t2]."""
+    flat, counts = _lattice(values)
+    return _core.geometry_resample(flat, counts, [int(n) for n in target_counts], _f64(target_to_source), str(interpolation), str(outside), float(fill))
+
+
+def head(values, level: float = 0.05) -> np.ndarray:
+    """The head of a volume (bool [n0, n1, n2]): every voxel the dark voxels (at most ``level`` x the maximum) connected to the border cannot reach."""
+    flat, counts = _lattice(values)
+    return _core.geometry_head(flat, counts, float(level)).astype(bool)
+
+
+def registerAffine(moving, moving_to_mm, template, template_to_mm, template_brain, *, levels=(4, 2, 1), iterations=(200, 100, 50),
+                   learning_rate: float = 1e-2, foreground: float = 0.05, start_pitches=(-30.0, -15.0, 0.0, 15.0, 30.0), start_rises=(0.0, 20.0, 40.0),
+                   head_level: float = 0.05, max_cut: float = 0.01) -> dict:
+    """A volume registered affinely (12 parameters) to a template: 1 - NCC at the template's foreground points (values above ``foreground`` x its
+    maximum), Adam coarse to fine over block sizes ``levels``, every (pitch in degrees about left-right, rise in mm) start solved at the coarsest
+    level and the best kept. Returns ``template_to_moving`` [4, 4] (template mm -> moving mm), ``loss``, ``start_pitch``, ``start_rise`` and
+    ``cut_fraction`` (the share of ``template_brain`` outside the moving volume's head); refused above ``max_cut``."""
+    m, mc = _lattice(moving)
+    t, tc = _lattice(template)
+    brain = np.ascontiguousarray(np.asarray(template_brain, dtype=bool).ravel(), dtype=np.uint8)
+    return _core.geometry_registerAffine(m, mc, _f64(moving_to_mm), t, tc, _f64(template_to_mm), brain, [int(x) for x in levels],
+                                         [int(x) for x in iterations], float(learning_rate), float(foreground), [float(x) for x in start_pitches],
+                                         [float(x) for x in start_rises], float(head_level), float(max_cut))
+
+
+def closestPoints(positions, faces, query) -> dict:
+    """For each query point [m, 3], the closest point on the surface: ``distance`` [m], ``point`` [m, 3], ``face`` [m] and the surface's unit
+    ``normal`` there [m, 3] (the mean unit normal of the faces at the minimum)."""
+    return _core.geometry_closestPoints(_f64(positions), _i32(faces), _f64(np.reshape(query, (-1, 3))))
+
+
+def thickness(white, pial, faces, cap: float = 5.0) -> np.ndarray:
+    """The cortex's thickness at each vertex of two surfaces sharing ``faces``: the mean of the white->pial and pial->white closest distances, each
+    searched from the corresponding vertex, capped at ``cap`` (in the positions' unit)."""
+    return _core.geometry_thickness(_f64(white), _f64(pial), _i32(faces), float(cap))
+
+
+def outside(points, positions, faces) -> np.ndarray:
+    """bool [m]: the points on the side of the surface's outward normal at their closest point."""
+    return _core.geometry_outside(_f64(np.reshape(points, (-1, 3))), _f64(positions), _i32(faces)).astype(bool)
+
+
+def selfIntersections(positions, faces) -> np.ndarray:
+    """bool [f]: the faces crossing a face they share no vertex with."""
+    return _core.geometry_selfIntersections(_f64(positions), _i32(faces)).astype(bool)
+
+
+def surfaceDistance(a_positions, a_faces, b_positions, b_faces, points: int = 100_000, seed: int = 0) -> dict:
+    """``assd`` (the mean of the two directions' mean closest distances) and ``hd90`` (the larger 90th percentile), from ``points`` points sampled
+    by area on each surface."""
+    return _core.geometry_surfaceDistance(_f64(a_positions), _i32(a_faces), _f64(b_positions), _i32(b_faces), int(points), int(seed))
+
+
+def scsFromLandmarks(nas, lpa, rpa) -> np.ndarray:
+    """The head frame (SCS) from the nasion and the left and right preauricular points: [4, 4], the landmarks' unit in and out (origin the ears'
+    midpoint, x to the nasion, y to the left ear, z up)."""
+    return _core.geometry_scsFromLandmarks([float(x) for x in nas], [float(x) for x in lpa], [float(x) for x in rpa])
+
 # the surface's operators (the DEC, the eigensolves, the Hodge-Dirac pencil): after _contiguous, which they use
 from . import hodgedirac  # noqa: E402
 from .operators import Eigenmodes, assembleDECOperators, assembleManifoldOperators, eigensolve, hodgeDiracEigensolve, hodgeDiracLaddersEigensolve, poisson  # noqa: E402

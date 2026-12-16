@@ -8,6 +8,7 @@
 //                                "halfedgeNext", "halfedgeVertex", "halfedgeFace", "vertexHalfedge", "faceHalfedge": int64 [n] (geometry-central's ids),
 //                                "boundaryLoops": int}}
 #include <nanobind/eigen/dense.h>
+#include <nanobind/stl/string.h>
 #include <nanobind/stl/vector.h>
 
 #include "nxr/geometry/frames.h"
@@ -15,6 +16,10 @@
 #include "nxr/geometry/mesh.h"
 #include "nxr/geometry/transport.h"
 #include "surface.h"
+#include "nxr/formats/geometry.h"
+#include "nxr/geometry/lattice.h"
+#include "nxr/geometry/surface_measures.h"
+#include "nxr/geometry/volume_registration.h"
 
 namespace nxrpy {
 
@@ -179,6 +184,133 @@ nb::list log_map(const nb::dict& surface, const std::vector<int>& sources, const
   return out;
 }
 
+
+// ── volumes and surface measures (nxr/geometry/lattice.h, volume_registration.h, surface_measures.h) ──
+std::array<std::int64_t, 3> counts3(const std::vector<std::int64_t>& c) {
+  if (c.size() != 3) throw std::invalid_argument("a lattice has three counts");
+  return {c[0], c[1], c[2]};
+}
+std::vector<double> flat(const Array1<double>& a) { return std::vector<double>(a.data(), a.data() + a.shape(0)); }
+std::vector<double> flat(const Array2<double>& a) { return std::vector<double>(a.data(), a.data() + a.shape(0) * a.shape(1)); }
+std::vector<std::int32_t> flat(const Array2<int32_t>& a) { return std::vector<std::int32_t>(a.data(), a.data() + a.shape(0) * a.shape(1)); }
+std::array<double, 16> affine16(const Array2<double>& a) {
+  if (a.shape(0) != 4 || a.shape(1) != 4) throw std::invalid_argument("an affine is [4, 4]");
+  std::array<double, 16> m{};
+  std::copy(a.data(), a.data() + 16, m.begin());
+  return m;
+}
+nb::object affine_out(const std::array<double, 16>& m) { return own_array(std::vector<double>(m.begin(), m.end()), {4, 4}); }
+namespace la = nxr::geometry::lattice;
+la::Interpolation interpolation_of(const std::string& s) {
+  if (s == "trilinear") return la::Interpolation::trilinear;
+  if (s == "nearest") return la::Interpolation::nearest;
+  throw std::invalid_argument("interpolation is trilinear or nearest, not " + s);
+}
+la::Outside outside_of(const std::string& s) {
+  if (s == "border") return la::Outside::border;
+  if (s == "fill") return la::Outside::fill;
+  throw std::invalid_argument("outside is border or fill, not " + s);
+}
+
+nb::object lattice_sample(const Array1<double>& values, const std::vector<std::int64_t>& counts, const Array2<double>& points, const std::string& interpolation,
+                          const std::string& outside, double fill) {
+  if (points.shape(1) != 3) throw std::invalid_argument("points are [m, 3]");
+  std::vector<double> out;
+  { nb::gil_scoped_release release; out = la::sample(flat(values), counts3(counts), flat(points), interpolation_of(interpolation), outside_of(outside), fill); }
+  return own_array(std::move(out), {out.size()});
+}
+
+nb::object lattice_resample(const Array1<double>& values, const std::vector<std::int64_t>& counts, const std::vector<std::int64_t>& target, const Array2<double>& target_to_source,
+                            const std::string& interpolation, const std::string& outside, double fill) {
+  const auto m = counts3(target);
+  std::vector<double> out;
+  { nb::gil_scoped_release release; out = la::resample(flat(values), counts3(counts), m, affine16(target_to_source), interpolation_of(interpolation), outside_of(outside), fill); }
+  return own_array(std::move(out), {static_cast<size_t>(m[0]), static_cast<size_t>(m[1]), static_cast<size_t>(m[2])});
+}
+
+nb::object lattice_head(const Array1<double>& values, const std::vector<std::int64_t>& counts, double level) {
+  const auto c = counts3(counts);
+  std::vector<bool> head;
+  { nb::gil_scoped_release release; head = la::head(flat(values), c, level); }
+  std::vector<std::uint8_t> out(head.begin(), head.end());
+  return own_array(std::move(out), {static_cast<size_t>(c[0]), static_cast<size_t>(c[1]), static_cast<size_t>(c[2])});
+}
+
+nb::dict register_affine(const Array1<double>& moving, const std::vector<std::int64_t>& moving_counts, const Array2<double>& moving_to_mm, const Array1<double>& templ,
+                         const std::vector<std::int64_t>& template_counts, const Array2<double>& template_to_mm, const Array1<std::uint8_t>& brain,
+                         const std::vector<int>& levels, const std::vector<int>& iterations, double learning_rate, double foreground,
+                         const std::vector<double>& start_pitches, const std::vector<double>& start_rises, double head_level, double max_cut) {
+  nxr::geometry::Volume m{flat(moving), counts3(moving_counts), affine16(moving_to_mm)}, t{flat(templ), counts3(template_counts), affine16(template_to_mm)};
+  std::vector<bool> b(brain.data(), brain.data() + brain.shape(0));
+  nxr::geometry::AffineOptions o;
+  o.levels = levels; o.iterations = iterations; o.learning_rate = learning_rate; o.foreground = foreground;
+  o.start_pitches = start_pitches; o.start_rises = start_rises; o.head_level = head_level; o.max_cut = max_cut;
+  nxr::geometry::AffineResult r;
+  { nb::gil_scoped_release release; r = nxr::geometry::registerAffine(m, t, b, o); }
+  nb::dict out;
+  out["template_to_moving"] = affine_out(r.template_to_moving);
+  out["loss"] = r.loss; out["start_pitch"] = r.start_pitch; out["start_rise"] = r.start_rise; out["cut_fraction"] = r.cut_fraction;
+  return out;
+}
+
+namespace sm = nxr::geometry::surface_measures;
+void check3(const Array2<double>& a, const Array2<int32_t>& f) {
+  if (a.shape(1) != 3 || f.shape(1) != 3) throw std::invalid_argument("positions and faces are [n, 3]");
+}
+
+nb::dict closest_points(const Array2<double>& positions, const Array2<int32_t>& faces, const Array2<double>& query) {
+  check3(positions, faces);
+  if (query.shape(1) != 3) throw std::invalid_argument("query points are [m, 3]");
+  sm::Closest c;
+  { nb::gil_scoped_release release; c = sm::closestPoints(flat(positions), flat(faces), flat(query)); }
+  const size_t m = c.distance.size();
+  nb::dict out;
+  out["distance"] = own_array(std::move(c.distance), {m});
+  out["point"] = own_array(std::move(c.point), {m, 3});
+  out["face"] = own_array(std::move(c.face), {m});
+  out["normal"] = own_array(std::move(c.normal), {m, 3});
+  return out;
+}
+
+nb::object thickness_of(const Array2<double>& white, const Array2<double>& pial, const Array2<int32_t>& faces, double cap) {
+  check3(white, faces);
+  check3(pial, faces);
+  std::vector<double> t;
+  { nb::gil_scoped_release release; t = sm::thickness(flat(white), flat(pial), flat(faces), cap); }
+  return own_array(std::move(t), {t.size()});
+}
+
+nb::object outside_of_surface(const Array2<double>& points, const Array2<double>& positions, const Array2<int32_t>& faces) {
+  check3(positions, faces);
+  std::vector<std::uint8_t> o;
+  { nb::gil_scoped_release release; o = sm::outside(flat(points), flat(positions), flat(faces)); }
+  return own_array(std::move(o), {o.size()});
+}
+
+nb::object self_intersections(const Array2<double>& positions, const Array2<int32_t>& faces) {
+  check3(positions, faces);
+  std::vector<std::uint8_t> o;
+  { nb::gil_scoped_release release; o = sm::selfIntersections(flat(positions), flat(faces)); }
+  return own_array(std::move(o), {o.size()});
+}
+
+nb::dict surface_distance(const Array2<double>& a, const Array2<int32_t>& af, const Array2<double>& b, const Array2<int32_t>& bf, std::int64_t points, std::uint64_t seed) {
+  check3(a, af);
+  check3(b, bf);
+  sm::SurfaceDistance d;
+  { nb::gil_scoped_release release; d = sm::surfaceDistance(flat(a), flat(af), flat(b), flat(bf), points, seed); }
+  nb::dict out;
+  out["assd"] = d.assd;
+  out["hd90"] = d.hd90;
+  return out;
+}
+
+nb::object scs_from_landmarks(const std::vector<double>& nas, const std::vector<double>& lpa, const std::vector<double>& rpa) {
+  if (nas.size() != 3 || lpa.size() != 3 || rpa.size() != 3) throw std::invalid_argument("each landmark is three coordinates");
+  const auto m = nxr::formats::geom::scs_from_landmarks({nas[0], nas[1], nas[2]}, {lpa[0], lpa[1], lpa[2]}, {rpa[0], rpa[1], rpa[2]});
+  return affine_out(m);
+}
+
 }  // namespace
 
 void bind_geometry(nb::module_& m) {
@@ -192,6 +324,18 @@ void bind_geometry(nb::module_& m) {
   m.def("geometry_frames", &face_frames, arg("surface"));
   m.def("geometry_logMap", &log_map, arg("surface"), arg("sources"), arg("faces"), arg("barycentrics"), arg("strategy"), arg("t_coef"));
   m.def("geometry_heat", &heat, arg("surface"), arg("source_sets"), arg("t_coef"), arg("mesh"));
+  m.def("geometry_sample", &lattice_sample, arg("values"), arg("counts"), arg("points"), arg("interpolation"), arg("outside"), arg("fill"));
+  m.def("geometry_resample", &lattice_resample, arg("values"), arg("counts"), arg("target_counts"), arg("target_to_source"), arg("interpolation"), arg("outside"), arg("fill"));
+  m.def("geometry_head", &lattice_head, arg("values"), arg("counts"), arg("level"));
+  m.def("geometry_registerAffine", &register_affine, arg("moving"), arg("moving_counts"), arg("moving_to_mm"), arg("template"), arg("template_counts"),
+        arg("template_to_mm"), arg("brain"), arg("levels"), arg("iterations"), arg("learning_rate"), arg("foreground"), arg("start_pitches"), arg("start_rises"),
+        arg("head_level"), arg("max_cut"));
+  m.def("geometry_closestPoints", &closest_points, arg("positions"), arg("faces"), arg("query"));
+  m.def("geometry_thickness", &thickness_of, arg("white"), arg("pial"), arg("faces"), arg("cap"));
+  m.def("geometry_outside", &outside_of_surface, arg("points"), arg("positions"), arg("faces"));
+  m.def("geometry_selfIntersections", &self_intersections, arg("positions"), arg("faces"));
+  m.def("geometry_surfaceDistance", &surface_distance, arg("a_positions"), arg("a_faces"), arg("b_positions"), arg("b_faces"), arg("points"), arg("seed"));
+  m.def("geometry_scsFromLandmarks", &scs_from_landmarks, arg("nas"), arg("lpa"), arg("rpa"));
 }
 
 }  // namespace nxrpy
