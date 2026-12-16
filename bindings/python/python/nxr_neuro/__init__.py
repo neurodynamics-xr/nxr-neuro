@@ -16,7 +16,7 @@ from importlib import metadata as _metadata
 
 import sys as _sys
 
-from . import compute, io
+from . import compute, io, operations
 from . import _commands
 from ._commands import Handle, Result, open, run  # noqa: A004  (nxr_neuro.open: a handle on a dataset, for the commands)
 from ._core import ApplyOverTime, Dataset, Eigenmodes, Field, Manifold, Measurements, Operator, Subject, factor, open_dataset, product   # the classes
@@ -64,6 +64,7 @@ except _metadata.PackageNotFoundError:  # a source tree that is not installed
 __all__ = [
     "io",
     "compute",
+    "operations",
     *sorted({_commands.py_name(c[0]) for c in _commands.COMMANDS}),
     "run",
     "open",

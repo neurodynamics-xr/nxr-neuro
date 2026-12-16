@@ -255,7 +255,7 @@ grids and selections; 2 domain compositions: anatomy, MEG and EEG; 3 analyses), 
 type), linear or not, its forms per basis (the cell form and the spectral form, each with where it is exact and the functions that realise it; the cell
 form is never a duplicate of the spectral one) and its realisations per engine (C++ here with the function and its file; other engines by name). The
 library's table is written from the declarations (`libraryTable`), and the bindings read the same list (`nxr_neuro.operations`; WebAssembly
-`operations.list` / `operations.get`). A new operation, or a new realisation of one, adds or extends its declaration in the same change; the test
+`operators.operationLibrary` / `operators.findOperation` / `operators.libraryTable`). A new operation, or a new realisation of one, adds or extends its declaration in the same change; the test
 `test_operation_library` keeps the declarations consistent (controlled lists, layers, every named function present in its file).
 
 ## Decided structure (2026-11-17): data access, verbs, pipelines, faces

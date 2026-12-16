@@ -15,6 +15,7 @@ namespace nxrpy {
 void bind_compute(nb::module_& m);
 void bind_geometry(nb::module_& m);
 void bind_operators(nb::module_& m);
+void bind_operations(nb::module_& m);
 void bind_levels(nb::module_& m);
 void bind_selection(nb::module_& m);
 void bind_access(nb::module_& m);
@@ -57,6 +58,7 @@ NB_MODULE(_core, m) {
   nxrpy::bind_compute(m);
   nxrpy::bind_geometry(m);
   nxrpy::bind_operators(m);
+  nxrpy::bind_operations(m);
   nxrpy::bind_levels(m);
   nxrpy::bind_selection(m);
   nxrpy::bind_access(m);
