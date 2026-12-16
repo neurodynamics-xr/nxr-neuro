@@ -426,7 +426,7 @@ if(NXR_IO_BUILD_TESTS)
   target_link_libraries(test_import_catalogue PRIVATE matio)   # writes its synthetic protocol with matio
   target_link_libraries(test_import_covariance PRIVATE matio)   # writes its synthetic protocol with matio
   target_link_libraries(test_import_replace_recording PRIVATE matio)   # writes its synthetic protocol with matio
-  target_link_libraries(test_volume_conventions PRIVATE matio)   # writes its synthetic subjectimage with matio
+  target_link_libraries(test_volume_conventions PRIVATE matio nxr_io_classes)   # writes its synthetic subjectimage with matio; reads an operator as an object
   target_link_libraries(test_statistic PRIVATE matio)
 
   # Optional Eigen interop (header-only). The core library never needs Eigen.
