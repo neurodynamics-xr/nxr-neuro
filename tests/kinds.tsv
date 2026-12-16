@@ -378,3 +378,4 @@ layering_time_filters_catches	guard
 test_apply_over_time	unit
 layering_no_vague_toolbox_word	guard
 layering_no_vague_toolbox_word_catches	guard
+test_lattice	unit
