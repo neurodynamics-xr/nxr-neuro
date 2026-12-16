@@ -40,11 +40,12 @@ operators::LinearOperator filterbankAnalysis(std::shared_ptr<const timefilterban
 operators::LinearOperator filterbankSynthesis(std::shared_ptr<const timefilterbank::TimeFilterbank> bank, const operators::Space& spectrum, const std::string& coefficients,
                                               bool dual);
 
-/** `surface`: the surface's space (its metric ⋆0); `eigenvalueLine`: the coefficients' line. `normalisation` as the rows were made: unit_mass declares the inverses */
+/** `surface`: the surface's space (its metric ⋆0); `eigenvalueLine`: the coefficients' line. `normalisation` as the rows were made: unit_mass declares the inverses.
+ *  `within`: which of the line's modes the coefficients are, in order (the coefficient space's `within`), when they are not all of them */
 operators::LinearOperator modeAnalysis(std::shared_ptr<const ModeAnalysis> modes, const operators::Space& surface, const std::string& eigenvalueLine,
-                                       ModeNormalisation normalisation);
+                                       ModeNormalisation normalisation, const std::optional<std::string>& within = std::nullopt);
 operators::LinearOperator modeSynthesis(std::shared_ptr<const ModeAnalysis> modes, const operators::Space& surface, const std::string& eigenvalueLine,
-                                        ModeNormalisation normalisation);
+                                        ModeNormalisation normalisation, const std::optional<std::string>& within = std::nullopt);
 
 /** g(M⁻¹L) of a Chebyshev operator; `space`'s metric is the operator's mass M (none: identity) */
 operators::LinearOperator polynomial(std::shared_ptr<const graphtransforms::ChebyshevOperator> chebyshev, graphtransforms::Gain gain, const operators::Space& space);

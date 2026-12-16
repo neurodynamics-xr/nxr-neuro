@@ -263,7 +263,7 @@ LinearOperator filterbankSynthesis(std::shared_ptr<const timefilterbank::TimeFil
 
 namespace {
 std::pair<LinearOperator, LinearOperator> modePair(std::shared_ptr<const ModeAnalysis> modes, const Space& surface, const std::string& eigenvalueLine,
-                                                   ModeNormalisation normalisation) {
+                                                   ModeNormalisation normalisation, const std::optional<std::string>& within) {
   need(modes != nullptr, "a mode operator has modes");
   need(modes->rows.cols() == surface.size && modes->synthesis.rows() == surface.size,
        "the modes are on " + std::to_string(modes->rows.cols()) + " vertices, the surface is " + surface.describe());
@@ -271,6 +271,7 @@ std::pair<LinearOperator, LinearOperator> modePair(std::shared_ptr<const ModeAna
   line.manifold = eigenvalueLine;
   line.value = surface.value;
   line.size = modes->rows.rows();
+  line.within = within;
   auto a = std::make_shared<ModeForm>();
   a->modes = modes;
   a->analysis = true;
@@ -287,11 +288,13 @@ std::pair<LinearOperator, LinearOperator> modePair(std::shared_ptr<const ModeAna
 }
 }  // namespace
 
-LinearOperator modeAnalysis(std::shared_ptr<const ModeAnalysis> modes, const Space& surface, const std::string& eigenvalueLine, ModeNormalisation normalisation) {
-  return modePair(std::move(modes), surface, eigenvalueLine, normalisation).first;
+LinearOperator modeAnalysis(std::shared_ptr<const ModeAnalysis> modes, const Space& surface, const std::string& eigenvalueLine, ModeNormalisation normalisation,
+                            const std::optional<std::string>& within) {
+  return modePair(std::move(modes), surface, eigenvalueLine, normalisation, within).first;
 }
-LinearOperator modeSynthesis(std::shared_ptr<const ModeAnalysis> modes, const Space& surface, const std::string& eigenvalueLine, ModeNormalisation normalisation) {
-  return modePair(std::move(modes), surface, eigenvalueLine, normalisation).second;
+LinearOperator modeSynthesis(std::shared_ptr<const ModeAnalysis> modes, const Space& surface, const std::string& eigenvalueLine, ModeNormalisation normalisation,
+                             const std::optional<std::string>& within) {
+  return modePair(std::move(modes), surface, eigenvalueLine, normalisation, within).second;
 }
 
 LinearOperator polynomial(std::shared_ptr<const graphtransforms::ChebyshevOperator> chebyshev, graphtransforms::Gain gain, const Space& space) {

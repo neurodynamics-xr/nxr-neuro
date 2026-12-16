@@ -217,6 +217,7 @@ int main() {
     ss::linear(*modes->analysis());
     CHECK(nxr::io::arrays_opened() == opened);
   }
+  CHECK(ana.codomain().within == std::optional<std::string>("constant + " + modes->kinds()->name() + " exact") && syn.domain().within == ana.codomain().within);
   const Eigen::Index K = syn.domain().size;
   const Eigen::MatrixXcd I = ana.apply(syn.apply(Eigen::MatrixXcd::Identity(K, K)));
   CHECK(K > 1 && syn.codomain().size == nv && (I - Eigen::MatrixXcd::Identity(K, K)).cwiseAbs().maxCoeff() < 1e-8);

@@ -157,7 +157,11 @@ nxr::operators::LinearOperator mode_form(const cl::Operator& op, const cl::Eigen
   nxr::operators::Space s;
   s.manifold = surface;
   s.size = b.mass.size();
-  return synthesis ? nxr::spectral::modeSynthesis(analysis, s, line, n) : nxr::spectral::modeAnalysis(analysis, s, line, n);
+  // which modes the coefficients are: the kinds labelling's members of the kind asked, the constant first for a surface field's coordinates (all: every mode, no within)
+  const std::string labelling = modes.kinds()->name();
+  const std::optional<std::string> within = kinds == "all" ? std::nullopt
+                                          : std::optional<std::string>(kinds == "exact_and_constant" ? "constant + " + labelling + " exact" : labelling + " " + kinds);
+  return synthesis ? nxr::spectral::modeSynthesis(analysis, s, line, n, within) : nxr::spectral::modeAnalysis(analysis, s, line, n, within);
 }
 
 }  // namespace
