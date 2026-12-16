@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(nxr_neuro VERSION 0.5.35 LANGUAGES CXX)
+project(nxr_neuro VERSION 0.5.36 LANGUAGES CXX)
 
 # nxr-neuro: the project's combined C++ toolkit. One build, separate libraries:
 #   compute/    nxr_compute    pure maths (geometry-central + Eigen + Spectra); no file I/O
@@ -72,6 +72,7 @@ if(NXR_NEURO_BUILD_TESTS)
   set_tests_properties(layering_recordings_read_by_chunk_service_brackets_catches PROPERTIES WILL_FAIL TRUE)
   # the records guard: only io writes SQL or holds the database handle (cmake/check_records_layering.cmake, docs/specs/2026-11-17-io-record-api.md); it reads the allowlist of files not yet migrated
   add_test(NAME layering_sql_only_in_io COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_SOURCE_DIR} -P ${CMAKE_SOURCE_DIR}/cmake/check_records_layering.cmake)
+  add_test(NAME layering_expression_users COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_SOURCE_DIR} -P ${CMAKE_SOURCE_DIR}/cmake/check_expression_users.cmake)
   add_test(NAME layering_sql_only_in_io_catches COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_SOURCE_DIR}/cmake/records_layering_bad -DALLOW=NONE -P ${CMAKE_SOURCE_DIR}/cmake/check_records_layering.cmake)
   set_tests_properties(layering_sql_only_in_io_catches PROPERTIES WILL_FAIL TRUE)
   # the filterbank is the default: a time-domain filter, taps, Hilbert transform or sample resampler is used outside its home only by name with a stated reason (cmake/check_time_filters.cmake)

@@ -568,6 +568,8 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
       })
       // an operator
       .function("apply", +[](const Instance& i, const Instance& field, const std::string& name) {
+        static bool warned = false;   // deprecated (2026-12-16): computes on the CPU outside the description; warned once per page
+        if (!warned) { warned = true; val::global("console").call<void>("warn", std::string("Operator.apply is deprecated: it computes on the CPU outside the description. A computation is the core's operator, checked on attributes (check_fits), described (describe) and run by an engine.")); }
         return guard([&] { return js_instance(ss::apply(*i.as<cl::Operator>("operator"), *field.as<cl::Field>("field"), name)); });
       });
 

@@ -237,6 +237,15 @@ in a program that reads it, with no redesign.
 - Compute (`compute/`, `meeg/`) receives a data matrix and never knows its size or where it came from.
 - Enforced by the test `layering_recordings_read_by_chunk_service` (`cmake/check_layering.cmake`). A new recording reader goes through the service, never around the guard.
 
+## Decided structure (2026-12-16): one way to compute, from the objects to a drawn result
+
+A computation is the core's operator: a stored Operator or a written function, linear or not, typed by its spaces (manifold, cells, value type, selection,
+size). It is checked on attributes only (`session/include/nxr/session/describe.h`, `check_fits`: nothing is read, wherever the values are), described
+(`describe`: the form tree, each array once by id, the uniforms an engine binds and never builds in) and run by an engine (C++ here; PyTorch; TSL or
+WGSL in a page, never mixed). The result is a field whose array is held where the engine wrote it (its GPU source), read back only when asked. Every
+other route is deprecated and warns: the expression checker and executor (`pipelines/expression`), and `Operator.apply` (computed on the CPU outside the
+description). A layering test (`layering_expression_users`) refuses new users of `pipelines/expression`.
+
 ## Decided structure (2026-11-17): data access, verbs, pipelines, faces
 
 These rules complete the three layers above. Some of the code is still being migrated to them (see "Transition" at the end of this section); new code

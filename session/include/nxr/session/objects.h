@@ -27,6 +27,8 @@ std::shared_ptr<io::classes::Selection> toggle(const std::shared_ptr<io::classes
 // synthesis or analysis of stored eigenmodes as compute's mode form (the solve's 0-form parts and its vertex mass ⋆0, read once; nothing solved).
 nxr::operators::LinearOperator linear(const io::classes::Operator& op);
 
+// DEPRECATED (2026-12-16): computes on the CPU outside the description (describe.h); the bindings warn. A computation is the operator checked on attributes
+// (check_fits), described (describe) and run by an engine. Kept until its callers move.
 // THE OPERATOR APPLIED TO A FIELD on its source manifold: a made field on its target manifold, [target cells] or [target cells x columns] (a field's
 // components or samples are the columns), real when the operator and the field are real, else complex128. Error(invalid_argument) when the field does not
 // lie on the operator's source or its count of values does not match.
