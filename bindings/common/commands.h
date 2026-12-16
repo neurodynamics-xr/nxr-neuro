@@ -859,6 +859,12 @@ inline task::CommandResult command(const std::string& verb, const std::string& n
     t.by = created_by;
     const auto package = o.maybe("package"), dataset = o.maybe("dataset"), subject = o.maybe("subject");
     call([&] { task::CommandResult x; x.result = nxr::io::migrate_frame_at(package, dataset, subject, t); return x; });
+  } else if (c == "migrate transitions") {
+    nxr::io::TransitionRepair t;
+    t.dry_run = o.flag("dry_run");
+    t.by = created_by;
+    const auto package = o.maybe("package"), dataset = o.maybe("dataset"), subject = o.maybe("subject");
+    call([&] { task::CommandResult x; x.result = nxr::io::migrate_transitions_at(package, dataset, subject, t); return x; });
   } else if (c == "copy nodes") {
     task::CopyNodesRequest q;
     q.dataset = o.str("dataset");

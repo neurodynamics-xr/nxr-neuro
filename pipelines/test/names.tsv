@@ -235,6 +235,18 @@ python	grid_subjectTree	nxr::grid::subjectTree	ok
 python	geometry_eigensolve	nxr::geometry::eigensolve	ok
 python	geometry_surfaceArrays	nxr::geometry::surfaceArrays	ok
 python	geometry_complex	nxr::geometry::complex	ok
+python	geometry_closestPoints	nxr::geometry::closestPoints	ok
+python	geometry_head	nxr::geometry::lattice::head	ok
+python	geometry_outside	nxr::geometry::outside	ok
+python	geometry_registerAffine	nxr::geometry::registerAffine	ok
+python	geometry_removeSelfIntersections	nxr::geometry::removeSelfIntersections	ok
+python	geometry_repairWhitePial	nxr::geometry::repairWhitePial	ok
+python	geometry_resample	nxr::geometry::lattice::resample	ok
+python	geometry_sample	nxr::geometry::lattice::sample	ok
+python	geometry_scsFromLandmarks	nxr::formats::geom::scs_from_landmarks	pending names: the head frame from landmarks lives in formats (geom), not yet a geometry toolbox function
+python	geometry_selfIntersections	nxr::geometry::selfIntersections	ok
+python	geometry_surfaceDistance	nxr::geometry::surfaceDistance	ok
+python	geometry_thickness	nxr::geometry::thickness	ok
 python	geometry_meshTopology	nxr::geometry::meshTopology	ok
 python	geometry_eulerCharacteristic	nxr::geometry::eulerCharacteristic	ok
 python	geometry_vertexFrames	nxr::geometry::vertexFrames	ok

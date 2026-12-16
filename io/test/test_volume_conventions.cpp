@@ -14,6 +14,8 @@ extern "C" {
 #include "check.h"
 #include "nxr/bst/mri.h"
 #include "nxr/io/array_reader.h"
+#include "nxr/io/array_writer.h"
+#include "nxr/io/migrate_frame.h"
 #include "nxr/io/subject_package.h"
 
 using namespace nxr::io;
@@ -118,5 +120,38 @@ int main() {
   CHECK_EQ(system_column(p, "ncs", "unit").value_or(""), std::string("mm"));
   CHECK_EQ(system_column(p, "ncs", "axes").value_or(""), std::string("RAS"));
   CHECK(!system_column(p, "voxel:T1_volume", "axes").has_value());
+
+  // A PACKAGE IMPORTED BEFORE (Brainstorm's voxels from 1, T1_scs in millimetres): `migrate transitions` makes it what the importer writes now
+  const fs::path old = root / "old.nxr.zarr";
+  fs::copy(pkg, old, fs::copy_options::recursive);
+  {
+    DatasetWriter w = open_package_writer(old);
+    SubjectWriter sub = SubjectWriter::open(w, "S");
+    for (const char* name : {"T1_scs", "T1_ncs"}) {
+      const Row r = *sub.db().one("SELECT id, path, producer_json FROM operator WHERE name = ?", {V(std::string(name))});
+      const bool scs_frame = std::string(name) == "T1_scs";
+      std::vector<double> m = numbers(SubjectPackage::open(old), text(r, "path"), {3, 4});
+      for (int row = 0; row < 3; ++row) {   // the old numbers: millimetres, one voxel short
+        if (scs_frame) for (int c = 0; c < 4; ++c) m[row * 4 + c] *= 1000;
+        m[row * 4 + 3] -= m[row * 4] + m[row * 4 + 1] + m[row * 4 + 2];
+      }
+      erase_chunks(sub.store(), text(r, "path"));
+      populate_array(sub.store(), text(r, "path"), view(m, {3, 4}));
+      const std::string frame = scs_frame ? "scs" : "ncs";
+      sub.update([&] { sub.db().execute("UPDATE operator SET producer_json = ? WHERE id = ?", {V(Json{{"convention", frame + "_mm = R @ (voxel * voxsize) + T"}}.dump()), V(text(r, "id"))}); });
+    }
+  }
+  const Json plan = migrate_transitions_at(old.string(), std::nullopt, std::nullopt, TransitionRepair{"test", true});
+  CHECK_EQ(plan["transitions"].size(), std::size_t(2));
+  CHECK(apply(numbers(SubjectPackage::open(old), text(*scs, "path"), {3, 4}), {0, 0, 0})[0] != scs_m({0, 0, 0})[0]);   // a dry run changes nothing
+  const Json done = migrate_transitions_at(old.string(), std::nullopt, std::nullopt, TransitionRepair{"test", false});
+  CHECK_EQ(done["transitions"].size(), std::size_t(2));
+  {
+    const SubjectPackage o = SubjectPackage::open(old);
+    CHECK(near(apply(numbers(o, text(*scs, "path"), {3, 4}), {3, 4, 5}), scs_m({3, 4, 5}), 1e-9));
+    CHECK(near(apply(numbers(o, text(*ncs, "path"), {3, 4}), {3, 4, 5}), {8 - 100, 5 - 120, 6 - 80}, 1e-9));
+    CHECK(o.verify().ok);
+  }
+  CHECK_EQ(migrate_transitions_at(old.string(), std::nullopt, std::nullopt, TransitionRepair{"test", false})["transitions"].size(), std::size_t(0));   // once
   return nxrtest::finish("volume_conventions");
 }
