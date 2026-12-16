@@ -1,0 +1,42 @@
+// nxr::geometry::surface_measures: measures of triangle surfaces in space: the closest point on a surface, the cortex's thickness, the points
+// outside a surface, self-intersections and the distance between two surfaces.
+//
+// Positions are [n x 3] (any unit: the results are in it), faces [f x 3] counter-clockwise seen from outside (the outward normal). Candidates come
+// from a uniform grid of the faces' bounding boxes (cells of twice the mean edge), searched in growing shells until no nearer face can remain.
+#pragma once
+
+#include <cstdint>
+#include <vector>
+
+namespace nxr::geometry::surface_measures {
+
+/** for each query point: the distance to the surface, the closest point [3], its face, and the surface's unit normal there (the mean unit normal of
+ *  the faces at the minimum: a face's own inside it, the two faces' mean on an edge, the faces' mean at a vertex) */
+struct Closest {
+  std::vector<double> distance;
+  std::vector<double> point;
+  std::vector<std::int32_t> face;
+  std::vector<double> normal;
+};
+Closest closestPoints(const std::vector<double>& positions, const std::vector<std::int32_t>& faces, const std::vector<double>& query);
+
+/** the cortex's thickness at each vertex of two surfaces of one topology (white and pial share `faces`): the mean of the distance from the white
+ *  vertex to the pial and from the pial vertex to the white, capped at `cap`. Each distance is searched from the corresponding vertex (as FreeSurfer
+ *  does): a walk to the nearest vertex (at most 64 steps), then the faces around the vertex reached and its neighbours. */
+std::vector<double> thickness(const std::vector<double>& white, const std::vector<double>& pial, const std::vector<std::int32_t>& faces, double cap = 5.0);
+
+/** 1 where a point lies outside the surface: on the side of its outward normal at the closest point */
+std::vector<std::uint8_t> outside(const std::vector<double>& points, const std::vector<double>& positions, const std::vector<std::int32_t>& faces);
+
+/** 1 for each face that crosses a face it shares no vertex with (an edge of one through the other, either way; coplanar overlaps are not counted) */
+std::vector<std::uint8_t> selfIntersections(const std::vector<double>& positions, const std::vector<std::int32_t>& faces);
+
+/** the distance between two surfaces from `points` points sampled by area on each (seeded): the mean of the two directions' mean distances (ASSD)
+ *  and the larger of the two 90th percentiles (HD90) */
+struct SurfaceDistance {
+  double assd = 0, hd90 = 0;
+};
+SurfaceDistance surfaceDistance(const std::vector<double>& a_positions, const std::vector<std::int32_t>& a_faces, const std::vector<double>& b_positions,
+                                const std::vector<std::int32_t>& b_faces, std::int64_t points = 100000, std::uint64_t seed = 0);
+
+}  // namespace nxr::geometry::surface_measures

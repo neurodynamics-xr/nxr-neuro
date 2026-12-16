@@ -62,7 +62,7 @@ vertex lists, which are also the boundary map; the discrete derivatives are its 
 | **quantity** | What the values are: power, current, phase current (the words of the flow analysis: *Phase and amplitude*, above). |
 | **unit** | The values' unit: T, nA·m, m/s. |
 | **thickness** | The cortex's thickness at a vertex: the mean of the distance from the white surface to the closest point of the pial and from the pial to the closest point of the white, capped (5 mm by default). A field on the pial, in mm. |
-| **self-intersection** | A face of a surface that crosses another face it shares no vertex with. Counted in a surface's mesh health. |
+| **self-intersection** | A face of a surface that crosses another face it shares no vertex with. Measured on request (the surface measures), stored as a selection of the faces. |
 
 ## Phase and amplitude: the words of the flow analysis
 

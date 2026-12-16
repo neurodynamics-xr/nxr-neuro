@@ -1,0 +1,323 @@
+// nxr::geometry::surface_measures — see nxr/geometry/surface_measures.h.
+#include "nxr/geometry/surface_measures.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
+#include <random>
+#include <stdexcept>
+#include <unordered_map>
+
+namespace nxr::geometry::surface_measures {
+
+namespace {
+
+using V3 = std::array<double, 3>;
+
+V3 at(const std::vector<double>& p, std::int64_t i) { return {p[static_cast<std::size_t>(3 * i)], p[static_cast<std::size_t>(3 * i + 1)], p[static_cast<std::size_t>(3 * i + 2)]}; }
+V3 sub(const V3& a, const V3& b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2]}; }
+V3 add(const V3& a, const V3& b) { return {a[0] + b[0], a[1] + b[1], a[2] + b[2]}; }
+V3 scale(const V3& a, double s) { return {a[0] * s, a[1] * s, a[2] * s}; }
+double dot(const V3& a, const V3& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+V3 cross(const V3& a, const V3& b) { return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; }
+double norm(const V3& a) { return std::sqrt(dot(a, a)); }
+
+void check(const std::vector<double>& positions, const std::vector<std::int32_t>& faces) {
+  if (positions.size() % 3 != 0 || faces.size() % 3 != 0) throw std::invalid_argument("surface_measures: positions and faces are [n x 3]");
+  if (faces.empty()) throw std::invalid_argument("surface_measures: a surface with no face");
+  const auto n = static_cast<std::int32_t>(positions.size() / 3);
+  for (std::int32_t f : faces)
+    if (f < 0 || f >= n) throw std::invalid_argument("surface_measures: a face names a vertex the positions do not have");
+}
+
+// the closest point to p on the triangle (a, b, c) (Ericson, Real-Time Collision Detection, 5.1.5)
+V3 closestOnTriangle(const V3& p, const V3& a, const V3& b, const V3& c) {
+  const V3 ab = sub(b, a), ac = sub(c, a), ap = sub(p, a);
+  const double d1 = dot(ab, ap), d2 = dot(ac, ap);
+  if (d1 <= 0 && d2 <= 0) return a;
+  const V3 bp = sub(p, b);
+  const double d3 = dot(ab, bp), d4 = dot(ac, bp);
+  if (d3 >= 0 && d4 <= d3) return b;
+  const double vc = d1 * d4 - d3 * d2;
+  if (vc <= 0 && d1 >= 0 && d3 <= 0) return add(a, scale(ab, d1 / (d1 - d3)));
+  const V3 cp = sub(p, c);
+  const double d5 = dot(ab, cp), d6 = dot(ac, cp);
+  if (d6 >= 0 && d5 <= d6) return c;
+  const double vb = d5 * d2 - d1 * d6;
+  if (vb <= 0 && d2 >= 0 && d6 <= 0) return add(a, scale(ac, d2 / (d2 - d6)));
+  const double va = d3 * d6 - d5 * d4;
+  if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) return add(b, scale(sub(c, b), (d4 - d3) / ((d4 - d3) + (d5 - d6))));
+  const double denom = 1 / (va + vb + vc);
+  return add(a, add(scale(ab, vb * denom), scale(ac, vc * denom)));
+}
+
+V3 faceNormal(const std::vector<double>& P, const std::vector<std::int32_t>& F, std::int64_t f) {
+  const V3 a = at(P, F[static_cast<std::size_t>(3 * f)]), b = at(P, F[static_cast<std::size_t>(3 * f + 1)]), c = at(P, F[static_cast<std::size_t>(3 * f + 2)]);
+  const V3 n = cross(sub(b, a), sub(c, a));
+  const double l = norm(n);
+  return l > 0 ? scale(n, 1 / l) : V3{0, 0, 0};
+}
+
+// a uniform grid of the faces' bounding boxes
+class FaceGrid {
+ public:
+  FaceGrid(const std::vector<double>& P, const std::vector<std::int32_t>& F) {
+    const std::int64_t nf = static_cast<std::int64_t>(F.size() / 3);
+    lo_ = {std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
+    V3 hi{-lo_[0], -lo_[1], -lo_[2]};
+    double edges = 0;
+    for (std::int64_t f = 0; f < nf; ++f)
+      for (int k = 0; k < 3; ++k) {
+        const V3 a = at(P, F[static_cast<std::size_t>(3 * f + k)]), b = at(P, F[static_cast<std::size_t>(3 * f + (k + 1) % 3)]);
+        edges += norm(sub(a, b));
+        for (int x = 0; x < 3; ++x) { lo_[x] = std::min(lo_[x], a[x]); hi[x] = std::max(hi[x], a[x]); }
+      }
+    const double extent = std::max({hi[0] - lo_[0], hi[1] - lo_[1], hi[2] - lo_[2]});
+    h_ = std::max(2 * edges / double(3 * nf), extent / 512);   // never more than 512 cells along the longest axis
+    if (!(h_ > 0)) h_ = 1;
+    for (int x = 0; x < 3; ++x) n_[x] = std::max<std::int64_t>(1, static_cast<std::int64_t>(std::floor((hi[x] - lo_[x]) / h_)) + 1);
+    box_.resize(static_cast<std::size_t>(nf));
+    for (std::int64_t f = 0; f < nf; ++f) {
+      std::array<std::int64_t, 6> b{};
+      for (int x = 0; x < 3; ++x) {
+        double mn = std::numeric_limits<double>::infinity(), mx = -mn;
+        for (int k = 0; k < 3; ++k) { const double v = P[static_cast<std::size_t>(3 * F[static_cast<std::size_t>(3 * f + k)] + x)]; mn = std::min(mn, v); mx = std::max(mx, v); }
+        b[static_cast<std::size_t>(x)] = cellOf(mn, x);
+        b[static_cast<std::size_t>(3 + x)] = cellOf(mx, x);
+      }
+      box_[static_cast<std::size_t>(f)] = b;
+      for (std::int64_t i = b[0]; i <= b[3]; ++i)
+        for (std::int64_t j = b[1]; j <= b[4]; ++j)
+          for (std::int64_t k = b[2]; k <= b[5]; ++k) cells_[key(i, j, k)].push_back(static_cast<std::int32_t>(f));
+    }
+  }
+  std::int64_t cellOf(double v, int x) const { return std::clamp<std::int64_t>(static_cast<std::int64_t>(std::floor((v - lo_[x]) / h_)), 0, n_[x] - 1); }
+  std::int64_t key(std::int64_t i, std::int64_t j, std::int64_t k) const { return (i * n_[1] + j) * n_[2] + k; }
+  const std::vector<std::int32_t>* cell(std::int64_t i, std::int64_t j, std::int64_t k) const {
+    const auto it = cells_.find(key(i, j, k));
+    return it == cells_.end() ? nullptr : &it->second;
+  }
+  double h() const { return h_; }
+  const std::array<std::int64_t, 3>& n() const { return n_; }
+  const std::array<std::int64_t, 6>& box(std::int64_t f) const { return box_[static_cast<std::size_t>(f)]; }
+  const std::unordered_map<std::int64_t, std::vector<std::int32_t>>& cells() const { return cells_; }
+
+ private:
+  V3 lo_{};
+  double h_ = 1;
+  std::array<std::int64_t, 3> n_{1, 1, 1};
+  std::vector<std::array<std::int64_t, 6>> box_;
+  std::unordered_map<std::int64_t, std::vector<std::int32_t>> cells_;
+};
+
+// a sorted vector's q-quantile with linear interpolation (numpy's default)
+double quantile(std::vector<double> v, double q) {
+  std::sort(v.begin(), v.end());
+  const double x = q * double(v.size() - 1);
+  const auto i = static_cast<std::size_t>(std::floor(x));
+  const std::size_t j = std::min(i + 1, v.size() - 1);
+  return v[i] + (v[j] - v[i]) * (x - double(i));
+}
+
+std::vector<double> sampleByArea(const std::vector<double>& P, const std::vector<std::int32_t>& F, std::int64_t n, std::mt19937_64& rng) {
+  const std::size_t nf = F.size() / 3;
+  std::vector<double> cum(nf);
+  double total = 0;
+  for (std::size_t f = 0; f < nf; ++f) {
+    const V3 a = at(P, F[3 * f]), b = at(P, F[3 * f + 1]), c = at(P, F[3 * f + 2]);
+    total += 0.5 * norm(cross(sub(b, a), sub(c, a)));
+    cum[f] = total;
+  }
+  auto u01 = [&] { return (double(rng() >> 11) + 0.5) / 9007199254740992.0; };
+  std::vector<double> out;
+  out.reserve(static_cast<std::size_t>(3 * n));
+  for (std::int64_t s = 0; s < n; ++s) {
+    const auto f = static_cast<std::size_t>(std::lower_bound(cum.begin(), cum.end(), u01() * total) - cum.begin());
+    const std::size_t g = std::min(f, nf - 1);
+    const V3 a = at(P, F[3 * g]), b = at(P, F[3 * g + 1]), c = at(P, F[3 * g + 2]);
+    const double r1 = std::sqrt(u01()), r2 = u01();
+    for (int x = 0; x < 3; ++x) out.push_back((1 - r1) * a[x] + r1 * (1 - r2) * b[x] + r1 * r2 * c[x]);
+  }
+  return out;
+}
+
+// the segment p0 -> p1 crosses the triangle (a, b, c) (Moller-Trumbore with t in [0, 1]); a segment in the triangle's plane does not
+bool segmentCrosses(const V3& p0, const V3& p1, const V3& a, const V3& b, const V3& c) {
+  const V3 d = sub(p1, p0), e1 = sub(b, a), e2 = sub(c, a), h = cross(d, e2);
+  const double det = dot(e1, h);
+  if (std::abs(det) <= 1e-12) return false;
+  const double inv = 1 / det;
+  const V3 s = sub(p0, a);
+  const double u = inv * dot(s, h);
+  if (u < 0 || u > 1) return false;
+  const V3 q = cross(s, e1);
+  const double w = inv * dot(d, q);
+  if (w < 0 || u + w > 1) return false;
+  const double t = inv * dot(e2, q);
+  return t >= 0 && t <= 1;
+}
+
+}  // namespace
+
+Closest closestPoints(const std::vector<double>& P, const std::vector<std::int32_t>& F, const std::vector<double>& query) {
+  check(P, F);
+  if (query.size() % 3 != 0) throw std::invalid_argument("closestPoints: the query points are [m x 3]");
+  const FaceGrid grid(P, F);
+  const auto nf = static_cast<std::int64_t>(F.size() / 3);
+  const std::size_t m = query.size() / 3;
+  Closest out;
+  out.distance.resize(m);
+  out.point.resize(3 * m);
+  out.face.resize(m);
+  out.normal.resize(3 * m);
+  std::vector<std::int64_t> stamp(static_cast<std::size_t>(nf), -1);
+  std::vector<std::pair<std::int32_t, double>> seen;
+  const auto& n = grid.n();
+  for (std::size_t q = 0; q < m; ++q) {
+    const V3 p = at(query, static_cast<std::int64_t>(q));
+    const std::int64_t c[3] = {grid.cellOf(p[0], 0), grid.cellOf(p[1], 1), grid.cellOf(p[2], 2)};
+    double best = std::numeric_limits<double>::infinity();
+    V3 bestPoint{};
+    std::int32_t bestFace = -1;
+    seen.clear();
+    const std::int64_t reach = std::max({n[0], n[1], n[2]});
+    for (std::int64_t r = 0; r <= reach; ++r) {
+      // a cell at index distance r + 1 lies at least r cells away: stop when the best is nearer than that
+      for (std::int64_t i = std::max<std::int64_t>(0, c[0] - r); i <= std::min(n[0] - 1, c[0] + r); ++i)
+        for (std::int64_t j = std::max<std::int64_t>(0, c[1] - r); j <= std::min(n[1] - 1, c[1] + r); ++j)
+          for (std::int64_t k = std::max<std::int64_t>(0, c[2] - r); k <= std::min(n[2] - 1, c[2] + r); ++k) {
+            if (std::max({std::abs(i - c[0]), std::abs(j - c[1]), std::abs(k - c[2])}) != r) continue;   // the shell only
+            const auto* faces = grid.cell(i, j, k);
+            if (!faces) continue;
+            for (std::int32_t f : *faces) {
+              if (stamp[static_cast<std::size_t>(f)] == static_cast<std::int64_t>(q)) continue;
+              stamp[static_cast<std::size_t>(f)] = static_cast<std::int64_t>(q);
+              const V3 x = closestOnTriangle(p, at(P, F[static_cast<std::size_t>(3 * f)]), at(P, F[static_cast<std::size_t>(3 * f + 1)]),
+                                             at(P, F[static_cast<std::size_t>(3 * f + 2)]));
+              const double d = norm(sub(p, x));
+              seen.emplace_back(f, d);
+              if (d < best) { best = d; bestPoint = x; bestFace = f; }
+            }
+          }
+      if (best <= double(r) * grid.h()) break;
+    }
+    V3 normal{0, 0, 0};
+    for (const auto& [f, d] : seen)
+      if (d <= best + 1e-9 * (1 + best)) normal = add(normal, faceNormal(P, F, f));
+    const double l = norm(normal);
+    if (l > 0) normal = scale(normal, 1 / l);
+    out.distance[q] = best;
+    out.face[q] = bestFace;
+    for (int x = 0; x < 3; ++x) { out.point[3 * q + x] = bestPoint[x]; out.normal[3 * q + x] = normal[x]; }
+  }
+  return out;
+}
+
+std::vector<double> thickness(const std::vector<double>& white, const std::vector<double>& pial, const std::vector<std::int32_t>& F, double cap) {
+  check(white, F);
+  check(pial, F);
+  if (white.size() != pial.size()) throw std::invalid_argument("thickness: the white and pial surfaces have different vertex counts");
+  const std::size_t nv = white.size() / 3;
+  std::vector<std::vector<std::int32_t>> neighbours(nv), around(nv);
+  for (std::size_t f = 0; f < F.size() / 3; ++f)
+    for (int k = 0; k < 3; ++k) {
+      const auto a = static_cast<std::size_t>(F[3 * f + k]);
+      around[a].push_back(static_cast<std::int32_t>(f));
+      for (int l = 1; l < 3; ++l) neighbours[a].push_back(F[3 * f + (k + l) % 3]);
+    }
+  for (auto& n : neighbours) { std::sort(n.begin(), n.end()); n.erase(std::unique(n.begin(), n.end()), n.end()); }
+  // from each point i (corresponding to vertex i of `to`) the distance to the surface `to`
+  auto distance = [&](const std::vector<double>& from, const std::vector<double>& to) {
+    std::vector<double> d(nv);
+    for (std::size_t i = 0; i < nv; ++i) {
+      const V3 p = at(from, static_cast<std::int64_t>(i));
+      auto here = static_cast<std::int32_t>(i);
+      double dh = norm(sub(at(to, here), p));
+      for (int step = 0; step < 64; ++step) {
+        std::int32_t next = here;
+        for (std::int32_t v : neighbours[static_cast<std::size_t>(here)]) {
+          const double dv = norm(sub(at(to, v), p));
+          if (dv < dh) { dh = dv; next = v; }
+        }
+        if (next == here) break;
+        here = next;
+      }
+      double best = std::numeric_limits<double>::infinity();
+      auto faces = [&](std::int32_t v) {
+        for (std::int32_t f : around[static_cast<std::size_t>(v)])
+          best = std::min(best, norm(sub(p, closestOnTriangle(p, at(to, F[static_cast<std::size_t>(3 * f)]), at(to, F[static_cast<std::size_t>(3 * f + 1)]),
+                                                               at(to, F[static_cast<std::size_t>(3 * f + 2)])))));
+      };
+      faces(here);
+      for (std::int32_t v : neighbours[static_cast<std::size_t>(here)]) faces(v);
+      d[i] = best;
+    }
+    return d;
+  };
+  const auto a = distance(white, pial), b = distance(pial, white);
+  std::vector<double> t(nv);
+  for (std::size_t i = 0; i < nv; ++i) t[i] = std::min(cap, 0.5 * (a[i] + b[i]));
+  return t;
+}
+
+std::vector<std::uint8_t> outside(const std::vector<double>& points, const std::vector<double>& P, const std::vector<std::int32_t>& F) {
+  const Closest c = closestPoints(P, F, points);
+  std::vector<std::uint8_t> out(c.distance.size());
+  for (std::size_t q = 0; q < out.size(); ++q) {
+    double s = 0;
+    for (int x = 0; x < 3; ++x) s += (points[3 * q + x] - c.point[3 * q + x]) * c.normal[3 * q + x];
+    out[q] = s > 0 ? 1 : 0;
+  }
+  return out;
+}
+
+std::vector<std::uint8_t> selfIntersections(const std::vector<double>& P, const std::vector<std::int32_t>& F) {
+  check(P, F);
+  const FaceGrid grid(P, F);
+  const std::size_t nf = F.size() / 3;
+  std::vector<std::uint8_t> bad(nf, 0);
+  for (const auto& [key, faces] : grid.cells()) {
+    const auto& n = grid.n();
+    const std::int64_t ck = key % n[2], cj = (key / n[2]) % n[1], ci = key / (n[1] * n[2]);
+    for (std::size_t s = 0; s < faces.size(); ++s)
+      for (std::size_t t = s + 1; t < faces.size(); ++t) {
+        const std::int32_t f = faces[s], g = faces[t];
+        const auto& bf = grid.box(f);
+        const auto& bg = grid.box(g);
+        // each pair once: in the first cell both boxes share
+        if (ci != std::max(bf[0], bg[0]) || cj != std::max(bf[1], bg[1]) || ck != std::max(bf[2], bg[2])) continue;
+        bool shared = false;
+        for (int a = 0; a < 3 && !shared; ++a)
+          for (int b = 0; b < 3; ++b)
+            if (F[3 * static_cast<std::size_t>(f) + a] == F[3 * static_cast<std::size_t>(g) + b]) { shared = true; break; }
+        if (shared) continue;
+        V3 x[3], y[3];
+        for (int k = 0; k < 3; ++k) { x[k] = at(P, F[3 * static_cast<std::size_t>(f) + k]); y[k] = at(P, F[3 * static_cast<std::size_t>(g) + k]); }
+        bool hit = false;
+        for (int k = 0; k < 3 && !hit; ++k)
+          hit = segmentCrosses(x[k], x[(k + 1) % 3], y[0], y[1], y[2]) || segmentCrosses(y[k], y[(k + 1) % 3], x[0], x[1], x[2]);
+        if (hit) bad[static_cast<std::size_t>(f)] = bad[static_cast<std::size_t>(g)] = 1;
+      }
+  }
+  return bad;
+}
+
+SurfaceDistance surfaceDistance(const std::vector<double>& aP, const std::vector<std::int32_t>& aF, const std::vector<double>& bP,
+                                const std::vector<std::int32_t>& bF, std::int64_t points, std::uint64_t seed) {
+  check(aP, aF);
+  check(bP, bF);
+  if (points < 1) throw std::invalid_argument("surfaceDistance: at least one point");
+  std::mt19937_64 rng(seed);
+  const auto ab = closestPoints(bP, bF, sampleByArea(aP, aF, points, rng)).distance;
+  const auto ba = closestPoints(aP, aF, sampleByArea(bP, bF, points, rng)).distance;
+  double ma = 0, mb = 0;
+  for (double d : ab) ma += d;
+  for (double d : ba) mb += d;
+  SurfaceDistance out;
+  out.assd = 0.5 * (ma / double(ab.size()) + mb / double(ba.size()));
+  out.hd90 = std::max(quantile(ab, 0.9), quantile(ba, 0.9));
+  return out;
+}
+
+}  // namespace nxr::geometry::surface_measures
