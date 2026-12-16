@@ -15,6 +15,9 @@ extern "C" {
 #include "nxr/bst/mri.h"
 #include "nxr/io/array_reader.h"
 #include "nxr/io/array_writer.h"
+#include "nxr/io/catalogue.h"
+#include "nxr/io/classes/classes.h"
+#include "nxr/io/task/commands.h"
 #include "nxr/io/migrate_frame.h"
 #include "nxr/io/subject_package.h"
 
@@ -120,6 +123,24 @@ int main() {
   CHECK_EQ(system_column(p, "ncs", "unit").value_or(""), std::string("mm"));
   CHECK_EQ(system_column(p, "ncs", "axes").value_or(""), std::string("RAS"));
   CHECK(!system_column(p, "voxel:T1_volume", "axes").has_value());
+
+  // THE OPERATOR STATES ITS ENDS: read as an object, the transition's target system carries its unit and axes, also in a dataset whose database
+  // predates the axes column (the axes known by the system's name)
+  {
+    const std::string ds = (root / "demo").string();
+    task::create_dataset({.dataset = ds, .created_by = "test"});
+    task::create_subject({.dataset = ds, .name = "S", .created_by = "test"});
+    {
+      DatasetWriter w = open_subject_package(ds, "S");
+      SubjectWriter sub = SubjectWriter::open(w, "S");
+      sub.compose([&] { nxr::bst::import_subjectimages(sub, root / "anat" / "S", std::nullopt, {}); });
+      sub.update([&] { sub.db().execute("ALTER TABLE coordinate_system DROP COLUMN axes"); });
+    }
+    const auto op = classes::Dataset::open(ds)->subject("S")->operator_("T1_scs");
+    const auto to = std::get<Json>(op->relation("to_coordinate_system"));
+    CHECK_EQ(to.value("unit", std::string()), std::string("m"));
+    CHECK_EQ(to.value("axes", std::string()), std::string("ALS"));
+  }
 
   // A PACKAGE IMPORTED BEFORE (Brainstorm's voxels from 1, T1_scs in millimetres): `migrate transitions` makes it what the importer writes now
   const fs::path old = root / "old.nxr.zarr";

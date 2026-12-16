@@ -1,4 +1,5 @@
 // nxr-io — the classes, step 1 (nxr/io/classes/classes.h): instances over the rows the record API reads, read-only.
+#include "nxr/io/coordinate_axes.h"
 #include "nxr/io/classes/classes.h"
 
 #include <cmath>
@@ -892,7 +893,11 @@ Related Subject::resolve(const std::string& table, const std::string& id) const 
   }
   if (table == "dataset" && id == i.dataset->id()) return i.dataset;
   const auto r = i.db->read(table, id);
-  return r ? Related(row_json(*r)) : Related(missing(table, id));
+  if (!r) return Related(missing(table, id));
+  Json row = row_json(*r);
+  if (table == "coordinate_system" && (!row.contains("axes") || row["axes"].is_null()))   // a package made before the column: the axes known by the system's name
+    if (const auto axes = known_axes(row.value("name", std::string()))) row["axes"] = *axes;
+  return Related(std::move(row));
 }
 
 Related Subject::relation(const std::string& name) const {
