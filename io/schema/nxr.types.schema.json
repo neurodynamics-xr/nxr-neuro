@@ -3,7 +3,7 @@
   "$id": "https://nxr.dev/schema/nxr.types.schema.json",
   "title": "nxr-neuro's type system",
   "description": "The structured form of a type (what a port carries, and the `type` of every stored node `list` and `read subject` give: a manifold's is its term). Made from nxr-neuro's definitions (nxr/expression/types.h, type_json.h) by `nxr-neuro show types`; do not edit by hand. A change to the types changes `version`.",
-  "version": "1.4",
+  "version": "1.5",
   "oneOf": [
     {
       "$ref": "#/$defs/type"
@@ -295,6 +295,10 @@
         "unit": {
           "type": "string",
           "description": "the unit of a coordinate (m, s, Hz)"
+        },
+        "axes": {
+          "type": "string",
+          "description": "a frame of the head: the directions of x, y and z, three of R/L, A/P, S/I (ALS: SCS; RAS: scanner, NCS, MNI)"
         }
       },
       "required": [

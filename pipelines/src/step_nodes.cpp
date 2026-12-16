@@ -175,7 +175,7 @@ std::optional<ng::ManifoldRef> stored_manifold(const Value& v, const std::string
   if (id.empty() || !v.manifold_facts.contains(id)) return std::nullopt;
   const Json& f = v.manifold_facts[id];
   std::optional<ng::CoordinateSystem> cs;
-  if (f.contains("cs")) cs = ng::CoordinateSystem{f["cs"].value("space", std::string()), f["cs"].value("name", std::string()), f["cs"].value("unit", std::string())};
+  if (f.contains("cs")) cs = ng::CoordinateSystem{f["cs"].value("space", std::string()), f["cs"].value("name", std::string()), f["cs"].value("unit", std::string()), f["cs"].value("axes", std::string())};
   // a line's topology comes from the stored topology's kind (io's facts): a rank-1 lattice is a regular path, a path is a path, a circle is a cycle
   const std::string tk = f.value("topology", std::string());
   const ng::Topology topology = f.value("type", std::string()) != "line" ? ng::Topology::none : tk == "circle" ? ng::Topology::cycle : (tk == "lattice" || tk == "path") ? ng::Topology::path : ng::Topology::none;
@@ -218,7 +218,7 @@ void typed_from_rows(ng::PortType& t, const Value& v) {
     t.target.cells = nxr::io::opt_text(r, "to_cell").value_or("0");
     t.quantity = nxr::io::opt_text(r, "kind").value_or("");
     if (v.facts.contains("transition") && v.facts["transition"].contains("from") && v.facts["transition"].contains("to")) {   // T5: a transition's two systems
-      auto cs_of = [](const Json& c) { return ng::CoordinateSystem{c.value("space", std::string()), c.value("name", std::string()), c.value("unit", std::string())}; };
+      auto cs_of = [](const Json& c) { return ng::CoordinateSystem{c.value("space", std::string()), c.value("name", std::string()), c.value("unit", std::string()), c.value("axes", std::string())}; };
       t.transition = std::make_pair(cs_of(v.facts["transition"]["from"]), cs_of(v.facts["transition"]["to"]));
     }
     const std::string fv = nxr::io::opt_text(r, "from_value_type").value_or("scalar");

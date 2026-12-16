@@ -56,6 +56,7 @@ const char* to_string(Topology t);
  *  Two manifolds are comparable in position only when their systems are of one space. */
 struct CoordinateSystem {
   std::string space, name, unit;
+  std::string axes;   // a frame of the head: the directions of x, y, z ("ALS": SCS; "RAS": scanner, NCS, MNI); "" for indices, lines, spectra. Fixed by the system (not compared)
   bool operator==(const CoordinateSystem& o) const { return space == o.space && name == o.name && unit == o.unit; }
 };
 
