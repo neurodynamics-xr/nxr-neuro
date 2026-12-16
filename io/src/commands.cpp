@@ -176,15 +176,47 @@ CommandResult recover_dataset(const RecoverDatasetRequest& rq) {
 CommandResult compact_dataset(const CompactDatasetRequest& rq) {
   // FORMAT 50 -> 51 -> 52, array by array (io/include/nxr/io/compact.h): the new layout beside the old, every value compared byte for byte, then swapped; resumable and
   // idempotent. The writer lock is taken (a dataset another writer holds is refused); nothing is recovered. A dry run reports the files and folders before and after.
-  OpenOptions o;
-  o.recover = false;
-  DatasetWriter ds = open_one_database(rq.dataset, "compact dataset", o);
   CompactOptions co;
   co.subject = rq.subject;
   co.dry_run = rq.dry_run;
   co.shard = !rq.no_shard;
   co.small_files = !rq.no_small_files;
   CommandResult r;
+  if (is_catalogue_dataset(rq.dataset)) {
+    // a catalogue: each member's package in turn (or the one named), under its own writer; a package that changed gets its key digests and record
+    // recomputed (the full hash, as this is a request that rewrote arrays) and is registered again, so the catalogue's entry follows it
+    const Catalogue cat = Catalogue::open(rq.dataset);
+    CompactOptions one = co;
+    one.subject.reset();
+    Json members = Json::array();
+    std::int64_t compacted = 0;
+    bool found = !rq.subject;
+    for (const auto& e : cat.entries()) {
+      if (e.status == "replaced" || (rq.subject && e.name != *rq.subject && e.subject_id != *rq.subject)) continue;
+      found = true;
+      const fs::path pkg = cat.package_path(e);
+      DatasetWriter w = open_package_writer(pkg);
+      Json report = nxr::io::compact_dataset(w, one);
+      report.erase("stage");
+      const std::int64_t n = report.value("compacted", static_cast<std::int64_t>(0));
+      if (!rq.dry_run && n > 0) {
+        FolderStore files(pkg);                                   // the digests are of the package's own keys (relative to its folder), as the migration makes them
+        SmallFileStore small(files, w.db(), SmallFileOptions{});
+        rebuild_key_digests(w.db(), small);
+        refresh_package_record(w.db());
+      }
+      w.close();
+      if (!rq.dry_run && n > 0) register_member(rq.dataset, pkg, e.name, "compact dataset");
+      compacted += n;
+      members.push_back(Json{{"subject", e.name}, {"report", report}});
+    }
+    if (!found) throw Error(code::no_such_row, "compact dataset: " + rq.dataset + " has no member " + *rq.subject);
+    r.result = Json{{"catalogue", true}, {"compacted", compacted}, {"members", members}};
+    return r;
+  }
+  OpenOptions o;
+  o.recover = false;
+  DatasetWriter ds = open_one_database(rq.dataset, "compact dataset", o);
   r.result = nxr::io::compact_dataset(ds, co);
   r.result.erase("stage");   // the report's own result marker: the command line adds it
   ds.close();

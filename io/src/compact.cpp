@@ -394,7 +394,7 @@ bool has_table(const Database& db, const std::string& t) {
 
 Json compact_dataset(DatasetWriter& ds, const CompactOptions& opt) {
   Database& db = ds.db();
-  Store& store = ds.store();
+  Store& store = ds.node_store();   // a dataset's store, or a subject package's own
   const Work w{ds, opt, store};
   std::vector<Row> subjects = db.all("SELECT id, name FROM subject WHERE dataset_id = ? ORDER BY name", {ds.id()});
   if (opt.subject) {
@@ -447,7 +447,7 @@ Json compact_dataset(DatasetWriter& ds, const CompactOptions& opt) {
     }
     // format 52: the small keys into the subject's table
     SmallMove sm;
-    if (opt.small_files) sm = move_small_keys(w, base, opt.dry_run);
+    if (opt.small_files && !ds.is_package()) sm = move_small_keys(w, base, opt.dry_run);   // a package's small keys are its own business
     const Counts da = opt.dry_run ? Counts{db_.files - sm.keys + (sm.keys > 0 && !fs::exists(ds.root() / base / kSmallFilesFile) ? 1 : 0), 0} : disk_counts(ds.root() / base);
     small_moved += sm.keys;
     disk_before += db_;
@@ -464,7 +464,7 @@ Json compact_dataset(DatasetWriter& ds, const CompactOptions& opt) {
                                    {"files_on_disk_before", db_.files}, {"folders_on_disk_before", db_.folders}, {"files_on_disk_after", da.files}, {"folders_on_disk_after", opt.dry_run ? Json() : Json(da.folders)}});
   }
   // meta.store_format: set when no array of the dataset is left in format 50 (every subject, not only the ones this run named)
-  bool all51 = !opt.dry_run;
+  bool all51 = !opt.dry_run && !ds.is_package();   // a subject package keeps its own store format (no dataset format to stamp)
   if (all51) {
     for (const Row& s : db.all("SELECT id FROM subject WHERE dataset_id = ?", {ds.id()})) {
       std::vector<std::string> arrays, links;
