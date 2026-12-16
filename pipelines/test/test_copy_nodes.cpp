@@ -141,6 +141,11 @@ int main() {
     DatasetWriter w = open_package_writer(B);
     SubjectWriter sub = SubjectWriter::open(w, "S1");
     sphere_b = id_of(sub, "sphere");
+    {   // the target stored more under its surface's folder (a grid of its own): the surface is still the same
+      const auto at = text(*find_manifold(sub, "sphere"), "path");
+      const std::vector<std::int64_t> order = {0, 1, 2};
+      sub.write_array(at + "/grid_order", view(order, {3}));
+    }
     const std::string before = SubjectPackage::open(B).content_hash();
     CopyNodesOptions dry;
     dry.manifolds = {"sphere", "helmet"};

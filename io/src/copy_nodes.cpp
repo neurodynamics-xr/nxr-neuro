@@ -130,10 +130,13 @@ std::optional<std::string> same_in_target(Plan& p, const std::string& table, con
       refuse(what(table, src) + " is in the target and differs from the source's (" + c + "): delete it there first (`delete subject --node " + table + ":" + text(src, "name") + "`)");
   }
   std::vector<std::string> arrays;
-  if (path) arrays.push_back(*path);
   if (table == "manifold") {
+    // a manifold is the same when its geometry and topology are: the target may hold more in its folder (a grid it stored, its attributes' document)
     if (const auto g = p.s->one("SELECT positions_path FROM geometry WHERE id = ?", {V(opt_text(src, "geometry_id"))}); g && opt_text(*g, "positions_path")) arrays.push_back(text(*g, "positions_path"));
     for (const Row& c : p.s->all("SELECT path FROM topology_cell WHERE topology_id = ?", {text(src, "topology_id")})) arrays.push_back(text(c, "path"));
+    if (arrays.empty() && path) arrays.push_back(*path);
+  } else if (path) {
+    arrays.push_back(*path);
   }
   for (const auto& a : arrays)
     if (digests_under(*p.s, a) != digests_under(*p.t, a))
