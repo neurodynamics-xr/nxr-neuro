@@ -206,6 +206,9 @@ class Session {
   /** this copy's camera (LOCAL: not in the state, never sent), which its screen preset reads */
   const std::optional<Camera>& camera() const { return camera_; }
 
+  /** THE OPEN SUBJECT by id or name: the very Subject this copy holds (its objects are this session's instances; nullptr: not open here). A host finds
+   *  its objects through it (by name, kind, relation: rows only) and reads their arrays through them; it never opens the dataset beside the session. */
+  std::shared_ptr<io::classes::Subject> subject(const std::string& id_or_name) const;
   /** an object by id: in play, else a stored one of an open subject (nullptr: neither) */
   std::shared_ptr<io::classes::Instance> object(const std::string& id) const;
   /** a selection's value in play (made ones; nothing for a stored one not loaded) */
@@ -279,7 +282,8 @@ class Session {
   std::vector<std::string> keep_made(const std::shared_ptr<io::classes::Instance>& made);
   // a copy with no dataset (Replica): the subjects its sequencer described, by "<dataset>\n<subject name or id>", opened by open_subject in place of the dataset
   std::map<std::string, std::shared_ptr<io::classes::Subject>> remote_subjects_;
-  void store_made(const std::shared_ptr<io::classes::Instance>& made, const std::shared_ptr<io::classes::Subject>& subject, const std::string& name);
+  void store_made(const std::shared_ptr<io::classes::Instance>& made, const std::shared_ptr<io::classes::Subject>& subject, const std::string& name,
+                  const Json& options = Json::object());
   std::map<std::string, selection::Selection> values_;   // by id; a value never changes, so undo needs no copy of it
   std::map<std::string, std::shared_ptr<const grid::ProductGrid>> grids_;
   std::vector<std::pair<int, std::function<void(const Operation&)>>> subscribers_;

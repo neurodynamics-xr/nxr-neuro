@@ -137,6 +137,42 @@ int main() {
   CHECK(product_back->made_by() && product_back->made_by()->of[0] == sphere_back && product_back->made_by()->of[1] == line_back);
   CHECK(sphere_back->array("positions")->shape() == (std::vector<std::int64_t>{nv, 3}));   // (io's add surface stores positions as float64, as before)
 
+  {   // 3b. THE OPEN SUBJECT as the session holds it (by name or id: the same instance, its objects the session's); a made surface stored with `add surface`'s
+      // options (primary, its two hemispheres, its registration sphere, its parcellations) and a made field with its description, all through `store`
+    const auto held = session.subject("S1");
+    CHECK(held && session.subject(held->id()) == held && !session.subject("nobody"));
+    CHECK(held->manifold(sphere->id()) == sphere);   // the instance the store adopted: one object a thing
+    std::vector<double> W;
+    std::vector<std::int32_t> G;
+    icosphere(2, W, G);   // two hemispheres: the icosphere and its copy moved along x, the copy's faces on its own vertices
+    const auto half = static_cast<std::int32_t>(W.size() / 3);
+    for (std::size_t k = 0, end = W.size(); k < end; k += 3) W.insert(W.end(), {W[k] + 3.0, W[k + 1], W[k + 2]});
+    for (std::size_t k = 0, end = G.size(); k < end; ++k) G.push_back(G[k] + half);
+    const std::vector<double> S = W;
+    const std::vector<std::int32_t> H = G;
+    const auto n = static_cast<std::int64_t>(W.size() / 3), m = static_cast<std::int64_t>(G.size() / 3);
+    auto cortex = cl::Manifold::surface(cl::memory_source(W, {n, 3}), cl::memory_source(G, {m, 3}), "cortex", nullptr, Json(), Json{{"name", "scs"}, {"unit", "mm"}});
+    auto registration = cl::Manifold::surface(cl::memory_source(S, {n, 3}), cl::memory_source(H, {m, 3}), "cortex sphere");
+    std::vector<std::int64_t> codes(static_cast<std::size_t>(n));
+    for (std::int64_t k = 0; k < n; ++k) codes[static_cast<std::size_t>(k)] = k < n / 2 ? 1 : 2;
+    const Json atlases = Json::array({Json{{"family", "Structures"}, {"levels", {"unassigned", "L", "R"}}, {"colours", {{0, 0, 0}, {200, 0, 0}, {0, 0, 200}}}}});
+    session.put_made(cortex);
+    session.put_made(registration);
+    session.put_array("cortex codes", codes);
+    bool refused_sphere = !session.run("store", {{"id", cortex->id()}, {"sphere", line->id()}}).applied();   // not a surface of its vertices: nothing written
+    CHECK(refused_sphere && !cortex->stored());
+    const auto done = session.run("store", {{"id", cortex->id()}, {"primary", true}, {"left_vertices", n / 2}, {"sphere", registration->id()},
+                                            {"atlas_codes", "cortex codes"}, {"atlases", atlases}});
+    CHECK(done.applied() && cortex->stored() && held->manifold("cortex") == cortex);
+    if (!done.applied()) std::printf("  %s\n", done.result.c_str());
+    auto thickness = cl::Field::made(cortex, cl::memory_source(std::vector<float>(static_cast<std::size_t>(n), 2.5f), {n}), "thickness", "scalar", "mm");
+    session.put_made(thickness);
+    CHECK(session.run("store", {{"id", thickness->id()}, {"description", "a constant"}}).applied() && thickness->stored());
+    auto fresh = cl::Dataset::open(ds)->subject("S1");
+    CHECK(fresh->manifold("cortex")->property("is_primary") == 1 && fresh->manifold("cortex_sphere") && fresh->manifold("cortex_1") && fresh->manifold("cortex_2"));
+    CHECK(fresh->field(thickness->id())->property("description") == "a constant");
+  }
+
   // 4. the stored equivalents: the same structure and the same filterbank gains
   CHECK(ss::structure_of(line_back)["levels"] == line_structure["levels"]);
   CHECK(ss::structure_of(sphere_back)["levels"] == sphere_structure["levels"]);

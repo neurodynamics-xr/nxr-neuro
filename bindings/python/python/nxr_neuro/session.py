@@ -108,6 +108,11 @@ class Session:
     log = property(lambda self: json.loads(self._s.log()))
     camera = property(lambda self: json.loads(self._s.camera()), doc="this copy's camera {right, up, view} (local: not in `state`, never sent), or None")
 
+    def subject(self, subject: str):
+        """THE OPEN SUBJECT (by id or name) as this session holds it: its objects are the session's instances, one each; None when it is not open here.
+        A host finds its objects through it (rows only) and reads their arrays through them, never by opening the dataset beside the session."""
+        return self._s.subject(subject)
+
     def object(self, id: str):
         return self._s.object(id)
 
@@ -174,13 +179,24 @@ class Session:
     def select(self, id: str | None = None) -> dict:
         return self.do("select", id=id)
 
-    def store(self, made, name: str | None = None, subject: str | None = None) -> dict:
+    def store(self, made, name: str | None = None, subject: str | None = None, *, primary: bool | None = None, left_vertices: int | None = None,
+              sphere=None, atlas_codes=None, atlases=None, description: str | None = None, producer: str | None = None, by: str | None = None) -> dict:
         """store a made object under its id: a selection made in the session (its id), or a MADE manifold or field (the object: a made product's made
         factors and a made field's made manifold are stored with it); `subject`: the open subject to store it in (default: the subject its stored inputs
-        lie in, else the one open)"""
+        lie in, else the one open). A made SURFACE's options, as `add surface` takes them: `primary`, `left_vertices`, `sphere` (a made surface, vertex for
+        vertex: its registration sphere), `atlas_codes` [atlases x n] (ints) with `atlases` (their list {family, levels, colours}); a made FIELD's:
+        `description`, `producer` (JSON text); either's `by` (the author)"""
         if not isinstance(made, str):
             self._s.put_made(made)
-        given = dict(name=name, subject=subject)
+        if sphere is not None:
+            self._s.put_made(sphere)
+            sphere = sphere.id
+        if atlas_codes is not None:
+            key = f"{_id(made)}:atlas_codes"
+            self.put_array(key, atlas_codes)
+            atlas_codes, atlases = key, json.dumps(atlases) if not isinstance(atlases, str) else atlases
+        given = dict(name=name, subject=subject, primary=primary, left_vertices=None if left_vertices is None else int(left_vertices), sphere=sphere,
+                     atlas_codes=atlas_codes, atlases=atlases, description=description, producer=producer, by=by)
         return self.do("store", id=_id(made), **{k: v for k, v in given.items() if v is not None})
 
     def set_address(self, manifold, vertex=None, space_level=None, time_level=None, time_cell=None) -> dict:

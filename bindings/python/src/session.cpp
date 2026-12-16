@@ -92,6 +92,7 @@ void bind_session(nb::module_& m) {
         for (const auto& op : s.log()) l.push_back(op.to_json());
         return l.dump();
       })
+      .def("subject", &ss::Session::subject, "subject"_a)
       .def("object", [](const ss::Session& s, const std::string& id) { return s.object(id); }, "id"_a)
       .def("value", [](const ss::Session& s, const std::string& id) -> std::optional<Eigen::Matrix<std::int32_t, Eigen::Dynamic, 1>> {
         const auto v = s.value(id);

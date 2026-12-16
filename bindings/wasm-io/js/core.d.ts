@@ -240,6 +240,8 @@ export declare class Session {
   readonly state: SessionState;
   readonly log: Applied[];
   readonly camera: { right: number[]; up: number[]; view: number[] } | null;
+  /** the open subject (by id or name) as this session holds it: its objects are this session's instances (null: not open here) */
+  subject(key: string): Instance | null;
   object(id: string): Instance | null;
   value(id: string): Int32Array | null;
   grid(manifold: Manifold | string, through?: [Manifold, ArrayLike<number>] | null): ProductGrid;

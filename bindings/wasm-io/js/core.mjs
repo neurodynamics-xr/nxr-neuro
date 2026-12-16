@@ -458,6 +458,8 @@ export function coreApi(M, NxrError) {
     get log() { return JSON.parse(this._s.log()); }
     /** this copy's camera {right, up, view} (local: not in `state`, never sent), or null */
     get camera() { return JSON.parse(this._s.camera()); }
+    /** the open subject (by id or name) as this session holds it: its objects are this session's instances (null: not open here) */
+    subject(key) { return call(() => wrap(this._s.subject(key))); }
     object(id) { return call(() => wrap(this._s.object(id))); }
     /** a selection's elements in play (an Int32Array), or null */
     value(id) { return call(() => this._s.value(id)); }

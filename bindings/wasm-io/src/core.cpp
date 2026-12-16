@@ -910,6 +910,7 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
         auto v = [](const Eigen::Vector3d& x) { return Json::array({x[0], x[1], x[2]}); };
         return Json{{"right", v(c->right)}, {"up", v(c->up)}, {"view", v(c->view)}}.dump();
       })
+      .function("subject", +[](const Session& s, const std::string& key) { return guard([&] { return js_instance(s.s->subject(key)); }); })
       .function("object", +[](const Session& s, const std::string& id) { return guard([&] { return js_instance(s.s->object(id)); }); })
       .function("value", +[](const Session& s, const std::string& id) {
         return guard([&] {
