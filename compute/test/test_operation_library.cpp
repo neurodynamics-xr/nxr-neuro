@@ -38,14 +38,15 @@ std::string readFile(const std::string& path) {
   return s.str();
 }
 
-// a function is present in its file when its whole name is (a binding's "spectral.isoline", "query::point"), or its last part as a word
+// a function is present in its file: a registered node or a binding entry ("spectral.isoline") as a whole quoted name, a bound method
+// ("LinearOperator.compose") by its class and its quoted method; a C++ name (with its namespace, "query::point", or not) by its last part as a word
 bool namedIn(const std::string& function, const std::string& source) {
+  if (const auto dot = function.find('.'); dot != std::string::npos)
+    return source.find("\"" + function + "\"") != std::string::npos ||
+           (source.find(function.substr(0, dot)) != std::string::npos && source.find("\"" + function.substr(dot + 1) + "\"") != std::string::npos);
   if (source.find(function) != std::string::npos) return true;
-  std::string last = function;
-  for (const char* sep : {"::", "."}) {
-    const auto at = last.rfind(sep);
-    if (at != std::string::npos) last = last.substr(at + std::string(sep).size());
-  }
+  const auto at = function.rfind("::");
+  const std::string last = at == std::string::npos ? function : function.substr(at + 2);
   return std::regex_search(source, std::regex("\\b" + last + "\\b"));
 }
 
