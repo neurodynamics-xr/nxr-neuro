@@ -248,9 +248,9 @@ Face/Edge connection domains and the extrinsic Dirac E. The bindings' 1-form com
 
 **A surface is plain data (C++).** `geometry::SurfaceArrays` holds the positions, the faces and the intrinsic triangulation (made once by `geometry::surfaceArrays`); every
 geometry and operator function takes it and builds geometry-central's objects inside, holding nothing between calls (`nxr/geometry/surface_arrays.h`). The connection is an
-argument (`vertexConnectionLaplacian(surface, type, singularities)`, `covariantLaplacian(...)`), not a state. `include/nxr/geometry/assembled.h` assembles on demand, by value
-(`diracFamily(τ)`, `diracFaceFamily(τ)`, `connectionGrid`); the cotan Laplacian, the masses, the DEC and the first-order Diracs are assembly functions of `operators/dec.h` and
-`operators/dirac.h`; whoever reuses a matrix (the pipeline executor, a binding, a test) holds it, and the factorisations are the caller's (`operators/factorization.h`). Charts
+argument (`vertexConnectionLaplacian(surface, type, singularities)`, `covariantLaplacian(...)`), not a state. `include/nxr/exterior_calculus/assembled.h` assembles on demand, by value
+(`diracFamily(τ)`, `diracFaceFamily(τ)`, `connectionGrid`); the cotan Laplacian, the masses, the DEC and the first-order Diracs are assembly functions of `exterior_calculus/dec.h` and
+`spectral_geometry/dirac.h`; whoever reuses a matrix (the pipeline executor, a binding, a test) holds it, and the factorisations are the caller's (`exterior_calculus/factorization.h`). Charts
 (`geometry/charts.h`) are data too: heat distance, transport, log maps and discs are batch functions that build one solver per component per call.
 
 **Operator registry (C++).** `include/nxr/operator_registry.h` /

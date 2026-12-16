@@ -1,6 +1,6 @@
 # THE FILTERBANK IS THE DEFAULT. Every operation on a recording in time has a spectral form (gains on the stored spectrum, read by the shared filterbank analysis: the stored rfft
 # with the gain nodes (`domain: frequency`, spectral.filter_gain, analytic_stored)). The time-domain form (convolution of samples, FIR / IIR, a Hilbert transform by taps or by the
-# FFT of samples, resampling of samples) is kept, in ONE home: compute/{include,src}/nxr/spectral/line/filters*.{h,cpp} (and io/src/bst_resample.cpp, the import's resampler, and optimisation/opticalflow.{h,cpp}, the Hilbert transform: both to move into the home), and is
+# FFT of samples, resampling of samples) is kept, in ONE home: compute/{include/nxr,src}/signal/filters*.{h,cpp} (and io/src/bst_resample.cpp, the import's resampler, and spectral_geometry/opticalflow.{h,cpp}, the Hilbert transform: both to move into the home), and is
 # used elsewhere only by name with a stated reason: the line carries `time-domain: <reason>` in a comment. A reason that starts with `debt:` names a use that has a spectral form to
 # move to. Run as a test: cmake -DROOT=<repo> -P cmake/check_time_filters.cmake.
 # Fails on a call of those functions in compute, pipelines, meeg, io, cli and bindings (tests excluded) outside the home, unless the line carries the marker.
@@ -30,7 +30,7 @@ endmacro()
 set(call "(^|[^A-Za-z0-9_])(lowpass|highpass|bandpass|bandstop|notch|gainTaps|convolveRows|butter|butterSos|butterZpk|zpkToSos|fir1|kaiserord|brainstormFilterOptions|hilbert[A-Za-z]*|resample_rows|resample_poly_row|decimate[A-Za-z]*|filtfilt|sosfilt[A-Za-z]*|filters::filter|filters::design)[(]")
 set(bad "")
 foreach(f ${files})
-  if(f MATCHES "/deps/|/spectral/line/filters[a-z_]*\\.(h|cpp)$|/io/src/bst_resample\\.cpp$|/optimisation/opticalflow\\.(h|cpp)$|/test/|/tests/")
+  if(f MATCHES "/deps/|/signal/filters[a-z_]*\\.(h|cpp)$|/io/src/bst_resample\\.cpp$|/spectral_geometry/opticalflow\\.(h|cpp)$|/test/|/tests/")
     continue()
   endif()
   read_lines(${f} lines)

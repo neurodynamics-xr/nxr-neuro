@@ -1,1 +1,1 @@
-#include "nxr/geometry/bad.h"
+#include "nxr/signal/bad.h"

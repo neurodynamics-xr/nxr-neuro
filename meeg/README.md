@@ -7,7 +7,7 @@ This library computes, from arrays (the source-imaging METHOD that applies them 
 - the **unconstrained minimum-norm kernel** (imaging kernel, `unconstrainedKernel`): K [3N x M], Ĵ = K b, depth-weighted, with the SNR as Λ,
 - (the sample covariance is `nxr::statistics::cov` / `CovarianceEstimate`, in `compute/include/nxr/statistics/covariance.h`: an estimate, not meeg.)
 
-- (the cross-spectral readings that were here moved to compute: `coherency`, `phase_slope_index` in `spectral/line/crossspectral.h`; the phase-gradient sums and readout in `signal/phase_gradient.h`; `stokes` in `signal/polarisation.h`; the K C K^T blocks `sourceTensor`, `crossTensor` in `core/congruence.h`; their tests moved with them.)
+- (the cross-spectral readings that were here moved to compute: `coherency`, `phase_slope_index` in `signal/crossspectral.h`; the phase-gradient sums and readout in `signal/phase_gradient.h`; `stokes` in `signal/polarisation.h`; the K C K^T blocks `sourceTensor`, `crossTensor` in `linear_algebra/congruence.h`; their tests moved with them.)
 - the **forward model** of sphere head models (`forward.h`, `sphere.h`; the simplex is `nxr::optimisation::fminsearch`, `nxr/optimisation/fminsearch.h`): MEG by Sarvas in one sphere or overlapping spheres, EEG by the three-shell Berg-Scherg sphere, the sphere fits, a Nelder-Mead simplex, the CTF reference correction (spec section 8).
 
 Headers: `include/nxr/meeg/kernels/inverse.h` (with `frameKernel`), `forward.h`, `sphere.h`, `sources.h`. Maths, options and reference behaviour: `../docs/specs/2026-11-10-neuro-forward-inverse.md`.

@@ -38,7 +38,7 @@ Each library keeps its include paths and namespaces: compute's headers are `nxr/
 
 | library | may depend on |
 |---|---|
-| `compute` | Eigen, Spectra (v1.2.0 since 2026-11-12: its complex Hermitian solver, `HermEigsSolver`, for the magnetic Laplacian), geometry-central, pocketfft (header-only, vendored; amended 2026-11-10, see `compute/CONTRIBUTING.md`). No file I/O. (Welch's PSD, `nxr/spectral/line/spectral.h`, is here.) Never includes `io`. |
+| `compute` | Eigen, Spectra (v1.2.0 since 2026-11-12: its complex Hermitian solver, `HermEigsSolver`, for the magnetic Laplacian), geometry-central, pocketfft (header-only, vendored; amended 2026-11-10, see `compute/CONTRIBUTING.md`). No file I/O. (Welch's PSD, `nxr/signal/spectral.h`, is here.) Never includes `io`. |
 | `io` | SQLite, the Zarr codecs (zstd, blosc, zlib), matio, HDF5, nlohmann/json, rapidyaml (single header, vendored in `io/extern/ryml`, v0.15.2, MIT; amended 2026-11-12, the maintainers' decision 1 of the chain-graph spec: pipeline definitions are nxr's YAML). Never includes `compute`. |
 | `pipelines/expression` (`nxr_expression`) | `compute`, `meeg`, Eigen and nlohmann/json (a header; amended 2026-11-17, question 1 of the compute-and-run spec: the graph executor, nodes with typed ports, a graph checked on types and run block by block). **Never `io`**: no file, subject or database; the layering guard fails on an `io`, `bst` or `pipelines` include there, and the dispatch guard on a node called outside `pipelines/expression/src/dispatch.cpp`. Not yet used by the runner (spec steps C4 and C5). |
 | `pipelines` | `compute`, `io` and `meeg`; the only place they meet. |
@@ -1281,14 +1281,14 @@ exactly them); the position rule and the mesher's options are `sensor_surface`'s
 sensor type among its channels, and lists in the result's `sensor_meshes` what it made and in `skipped` what was refused, with the reason (`--no-sensor-mesh`
 skips the step). Tests: `test_channel_positions`, `test_sensor_surface`, `test_face` (synthetic).
 
-## The mode analysis (the node `spectral.mode_analysis`; compute `nxr/spectral/surface/mode_spectrum.h`)
+## The mode analysis (the node `spectral.mode_analysis`; compute `nxr/spectral_geometry/mode_spectrum.h`)
 
 `spectral.mode_analysis` composes a surface's Hodge-Dirac modes (exact, coexact, all, or the exact modes and the constant; normalised as stated) with a free kernel or
 the sensor surface's vertex-to-channel map: the operator that serves a recording in the modes' coordinates (compute `modeAnalysis`, `modeAnalysisOfComponents`). The
 flow definitions read it; the flow itself is `flow_readout.h` (`pairFlow`, `timeCellPairFlow`, `flowSplit`). (The tile chain `run spectral_coefficients` /
 `run flowmap` was retired: its tiles had no overlap and its maps synthesised every cell's field; the flow definitions replace it.)
 
-## Composing operators (the node `operators.compose`; compute `nxr/operators/linear_operator.h`: `compose`, `fuse`; the definition `run forward_modes`)
+## Composing operators (the node `operators.compose`; compute `nxr/linear_algebra/linear_operator.h`: `compose`, `fuse`; the definition `run forward_modes`)
 
 `operators.compose` takes two operators, `first` (A -> B, applied first) and `second` (B -> C), and gives one operator A -> C, `second ∘ first`. Its plan reads the two
 operators' attributes only (no array): the first's target (manifold and cells) must be the second's source, else it is refused naming both; the composed operator's
@@ -1310,7 +1310,7 @@ The graph Laplacian's eigenvectors need no solve or store of their own: the grap
 L = Bᵀ ⋆1 B in ⋆0, and each exact mode's 0-form rows times sqrt 2 are its eigenvectors (eigenvalue mu²); with the constant (one per component, left out of the solve)
 they complete the vertex space; the cycle modes' vertex rows are zero. Test: `test_graph_laplacian_modes` (synthetic).
 
-## The sensor-space flow analysis (`run sensor_flow`; the nodes `operators.linear_map`, `spectral.rfft`, `spectral.chunk_spectra`, `spectral.spectral_flow`, `spectral.atom_time_cells`, `statistics.sign_flip_consistency`, `spectral.sensor_power`, `statistics.aperiodic_fit`; compute `nxr/spectral/joint/spectral_flow.h`, `nxr/spectral/line/aperiodic.h`, `nxr/statistics/sign_flip.h`; spec `docs/specs/2026-11-24-sensor-flow.md`)
+## The sensor-space flow analysis (`run sensor_flow`; the nodes `operators.linear_map`, `spectral.rfft`, `spectral.chunk_spectra`, `spectral.spectral_flow`, `spectral.atom_time_cells`, `statistics.sign_flip_consistency`, `spectral.sensor_power`, `statistics.aperiodic_fit`; compute `nxr/signal/spectral_flow.h`, `nxr/signal/aperiodic.h`, `nxr/statistics/sign_flip.h`; spec `docs/specs/2026-11-24-sensor-flow.md`)
 
 **How the flow results are stored (all flow pipelines).** A flow result per member of the frequency atoms is a MEASUREMENT over them (a value over a selection's
 members is a measurement): the whole field's power, phase currents, potential, stream and flow coefficients over the atoms; the band pairs over the product atoms x bands
@@ -1376,7 +1376,7 @@ helmet; a one-chunk canary `--chunks 1` equal to the whole run on its tiles, its
 read equal to the whole run's sums, refused without `--replace` over the whole run's measurements, a cache hit when asked again; then `add fibres`, `tile_network` and `connectome_flow`
 on the canary's chunk spectra, their outputs stored (the cells the span's tiles alone), a cache hit when run again (#297), the network typed a graph in `list manifolds` (#298)).
 
-## The bispectrum in eigenmode coordinates (`run sensor_bispectrum`; the node `spectral.bispectrum`; compute `nxr/spectral/line/bispectrum.h`; spec `docs/specs/2026-11-24-bispectrum.md`)
+## The bispectrum in eigenmode coordinates (`run sensor_bispectrum`; the node `spectral.bispectrum`; compute `nxr/signal/bispectrum.h`; spec `docs/specs/2026-11-24-bispectrum.md`)
 
 Why: the relations between frequencies that survive a sum over a run are triple products (a cross-spectrum holds none). One pipeline reads them from the SAME stored chunk
 spectra the sensor flow serves (each chunk's spectrum in the sensor surface's field coordinates; never the recording again). Per triple of frequency atoms (one gain per axis:
@@ -1402,7 +1402,7 @@ overlaps; each element with itself only (no coupling between coordinates or vert
 `test_bispectrum` (against the direct sums for both groupings; synthetic coupling, sawtooth and waves with sharp peaks; Gaussian noise), `test_sensor_bispectrum` (the node on
 chunk spectra served on a synthetic sphere).
 
-## The flow across frequencies (`run sensor_flow_across_frequencies`; the node `spectral.flow_across_frequencies`; compute `nxr/spectral/joint/flow_across_frequencies.h`; spec `docs/specs/2026-11-24-bispectrum.md`)
+## The flow across frequencies (`run sensor_flow_across_frequencies`; the node `spectral.flow_across_frequencies`; compute `nxr/spectral_geometry/flow_across_frequencies.h`; spec `docs/specs/2026-11-24-bispectrum.md`)
 
 Why: whether a flow moves at the same speed and in the same direction at every frequency is a READOUT of the flow pipeline's own per-atom results, a statistic over the
 members of the atoms' level: it reads `sensor_flow`'s stored measurements of the recording over the atoms (`phase_current`, `flow_coefficient`, `power`, `vertex_phase_current_x/_y/_z`), never the recording. Per pair of atoms: the cosine of
@@ -1413,7 +1413,7 @@ phase current|, an upper bound) against log frequency: 0 the same speed at every
 the same node from the atoms' time cells measured over the event: the graph is in the spec); one run gives descriptions, not a test. Tests: `test_bispectrum`,
 `test_sensor_bispectrum` (waves at two frequencies with the same wavelength: slope 1; the same speed: slope 0).
 
-## The flow through the fibre network (`run tile_network`, `run connectome_flow`; the nodes `geometry.fiber_lengths`, `geometry.tile_pairs`, `geometry.graph_hodge_dirac_eigensolve`, `spectral.tile_operator`, `spectral.tile_flow`, `spectral.tile_time_cells`, `spectral.network_flow`; compute `nxr/spectral/joint/tile_network.h`, `nxr/spectral/joint/tile_flow.h`; spec `docs/specs/2026-11-24-connectome-flow.md`)
+## The flow through the fibre network (`run tile_network`, `run connectome_flow`; the nodes `geometry.fiber_lengths`, `geometry.tile_pairs`, `geometry.graph_hodge_dirac_eigensolve`, `spectral.tile_operator`, `spectral.tile_flow`, `spectral.tile_time_cells`, `spectral.network_flow`; compute `nxr/spectral_geometry/tile_network.h`, `nxr/spectral_geometry/tile_flow.h`; spec `docs/specs/2026-11-24-connectome-flow.md`)
 
 Why: the surface flow moves between neighbouring vertices; whether part of the coordination between distant regions travels ALONG the white-matter fibres (a lag specific to
 joined regions, growing with the bundle, repeatable) needs the fibre network. The reference is nxr's flow through the fibre network. `tile_network` (no recording): the
@@ -1456,7 +1456,7 @@ cache hit, issue #297). Every output of `connectome_flow` is a measurement of th
 statistic) made by the run's key, as it finds a measurement `of:` a field by (selection, field); before #297 a rerun was refused (`already exists; pass --replace`). Read them back by the statistic: `read selection --name atoms --measure mean_edge_flow --of-statistic
 <chunk spectra>` (one array of the joined pairs a member). The network is
 typed a graph (its port type's kind `graph`, as its row's; before #298 `list manifolds` printed `points`).
-## The source mapping of the flow (`run source_flow`, `run source_flow_bins`; the nodes `spectral.source_mode_operator`, `spectral.cortical_flow`, `spectral.cortical_time_cells`; compute `nxr/spectral/joint/source_flow.h`; spec `docs/specs/2026-11-24-source-flow.md`)
+## The source mapping of the flow (`run source_flow`, `run source_flow_bins`; the nodes `spectral.source_mode_operator`, `spectral.cortical_flow`, `spectral.cortical_time_cells`; compute `nxr/spectral_geometry/source_flow.h`; spec `docs/specs/2026-11-24-source-flow.md`)
 
 Why: the sensor-space flow describes the field on the helmet only. The source step carries the same cross-spectrum onto the cortex through an EXISTING minimum-norm kernel
 written in the cortex's eigenmode coordinates: a change of coordinates, composed once, with no inverse derived here and no prior over modes. Graph: `spectral.mode_analysis`
@@ -1626,7 +1626,7 @@ from lo to hi inclusive).
   `--resolve band` is the default, its output and cache key are those of before. With `bins` the run ALSO stores, per band, the STATISTIC `<stem>_<band>_bins` (measure `cross_spectral_density`, method `welch`, OF the
   recording, from `<stem>_segments`), axes channel × channel × frequency (the bins' centres in Hz and `bins: [first, last]`, the PSD's frequency line), complex float64 [M × M × F × 2], Hermitian in the
   first two axes at every bin; `resolve: bins` and every Welch option are in its options, its producer and the cache key. The band statistic is the mean of its bins (tested to 1e-13, and equal to a
-  `--resolve band` run's). Size: M² · F · 16 bytes a band (alpha at 4 s, 268 channels: ~20 MB). Read: `crossspectrum_bins_read` (io only), then the pure functions of `meeg/include/nxr/spectral/line/crossspectral.h`:
+  `--resolve band` run's). Size: M² · F · 16 bytes a band (alpha at 4 s, 268 channels: ~20 MB). Read: `crossspectrum_bins_read` (io only), then the pure functions of `meeg/include/nxr/signal/crossspectral.h`:
   `coherency` (C_ab / √(C_aa C_bb) per bin), `phaseSlope` (weighted least squares of the phase, unwrapped by adjacent bins, on f: a delay τ = (1/2π) dφ/df in ms and the fit's rms residual; `weights`
   `coherence` (|coherency|²) or `none`) and `phase_slope_index` (Nolte et al. 2008, PRL 100, 234101: Ψ = Im Σ conj(𝒞(f)) 𝒞(f + δf), written from the paper; not normalised by its jackknife standard
   deviation, which needs the segments' C). Sign: arg C_ab > 0 when a LEADS b, so τ > 0 and Ψ > 0 when the row channel leads the column channel (if a leads b by d, C_ab = |X_a|² e^{+i2πfd}, so τ = +d). `nxr-neuro crossspectrum read --name <stem>_<band>_bins
@@ -1640,7 +1640,7 @@ from lo to hi inclusive).
   (`nxr.detect.core_phase`, `PhaseReader.read_out`: ∇φ = Im(z̄ ∇z)/|z|², no unwrapping; velocity u = −ω ∇φ/|∇φ|²) in its spectral form, read from a
   stored band cross-spectrum (`--cross-spectrum`, the first reader of `run crossspectrum`) through a free kernel and the mesh's P1 gradient (the area-weighted mean of the
   face gradients, projected on the tangent plane): with z_v = a_v X the signal at v and g_v its tangent gradient, the sums P = ⟨|z|²⟩ = a S aᵀ,
-  H = Im⟨z̄ g⟩ = B Sq aᵀ and Q = ⟨|g|²⟩ = tr(B S Bᵀ) (`nxr/spectral/surface/phase_gradient.h`) are power-weighted over the band's segments and bins and add over regions. The
+  H = Im⟨z̄ g⟩ = B Sq aᵀ and Q = ⟨|g|²⟩ = tr(B S Bᵀ) (`nxr/grids/phase_gradient.h`) are power-weighted over the band's segments and bins and add over regions. The
   signal is the full current as the inverse gives it, the x y z components summed (`--signal ambient`, default) or `--signal normal`, the normal current n·J.
   **Stored as measurements over the dyadic tile grid** (spec `docs/specs/2026-11-14-measurement-pyramid.md`: a reduction over space is a measurement over a partition, never a
   per-vertex ratio; the earlier per-vertex Fields broke the cardinal rule and are no longer written; those already in a dataset are untouched):
@@ -2113,7 +2113,7 @@ crossings per tile (piece 7) are made of their steps, and so a reader can look.
 **Why.** Does the direction cores move in agree, tile by tile, more than chance? The project's population work (2026-10-29/30) found this, the path consistency of the cores' crossings and its repeat across two runs, one of the few robust results; speeds and lifetimes were null. A
 tile's crossings are counted so that places with many tracks do not outvote places with few.
 - **A crossing** is ONE TRACK'S STEPS inside ONE TILE of the surface ladder at `space_level` (one sense). A step is a core after the first of a stored track, from the previous core's centre; it sits at the surface vertex NEAREST its start (that vertex's tile and normal), its
-  displacement is projected on the tangent plane there, and the unit vector is **carried to the tile's centre** along the surface by the vector heat method (the Levi-Civita form of `nxr/grid/dyadic.h`: the number c1 + i c2 in the vertex's frame turned by e^(−i ρ), the arithmetic of
+  displacement is projected on the tangent plane there, and the unit vector is **carried to the tile's centre** along the surface by the vector heat method (the Levi-Civita form of `nxr/grids/dyadic.h`: the number c1 + i c2 in the vertex's frame turned by e^(−i ρ), the arithmetic of
   `ladder::lcResultant`; nxr `Tiles.crossings`, `Pooling.carry`): vectors at different places of a fold are never added in 3-D. One track's carried steps in a tile are ADDED and made a unit vector (a track that crosses a tile in many steps is one crossing); the crossings of
   a tile and sense are then added and counted. **`nxr::selection::track_crossings::crossings`** is that, a pure function of arrays (the steps, the surface's per-vertex frames, ρ and tile; `embedAtCentres` reads the sums back as 3-D tangent vectors at the centres; a k-d tree finds the nearest vertex).
 - **Stored: ONE measurement `selection.tile_crossings` over the level's tiles** (the level Selection `<surface> tiles L<l>`, of the recording), array-backed **[rows × members × 4]**, the vector-measurement convention of #139: components 0-2 the summed vector (`crossing_sum_x/y/z`), component 3 the
@@ -2461,7 +2461,7 @@ is a STATISTIC: "field -> selection/measurements -> statistic. the statistic is 
 - **Next** (the spec's order): the other spectral producers, the histogram, Brainstorm's sensor-level timefreq on import. (`run psd`'s PSD is a statistic since 2026-11-13; checked
   against the code 2026-11-14: the `<recording>_psd_welch` Field of the spec's table is already gone.)
 
-## Kernel sets: bands, scale bands and atoms (`run select_kernels`; `compute/include/nxr/spectral/line/kernel_gains.h`)
+## Kernel sets: bands, scale bands and atoms (`run select_kernels`; `compute/include/nxr/grids/kernel_gains.h`)
 
 A kernel set is ONE stored selection on a line (a frequency line in Hz, or an eigenvalue line in mu) whose members are kernels: an anchor, a profile (its family and
 numbers), a chart and a peak gain. `select_kernels` makes it; every node that uses one evaluates it with `nxr::spectral::kernelGains`, the one evaluator, which
@@ -2607,7 +2607,7 @@ retired name is refused with the name of what replaces it (`nxr-neuro run tiles`
 - **Tests.** `test_select_makers` (the maker definitions, the quantity refusal, the glued cortex); the CLI test refuses every retired spelling naming its replacement.
 
 
-## The levels of one manifold: addressing and navigation at every level (`compute/include/nxr/grid/levels.h`, `run level_complex`; spec `docs/specs/2026-11-26-levels-of-one-manifold.md`)
+## The levels of one manifold: addressing and navigation at every level (`compute/include/nxr/grids/levels.h`, `run level_complex`; spec `docs/specs/2026-11-26-levels-of-one-manifold.md`)
 
 **Why.** A measurement is stored at the level it is computed at and rolled up at read; navigating it (a tile's neighbours, the boundary between two tiles, a step to the next time tile, the
 level's operators) needs every level to be a cell complex in its own right. A level is never a manifold row and never a name of its own: the stored manifold is the finest (a surface's
@@ -2897,7 +2897,7 @@ The medial wall is part of the cache key (another atlas, another glued surface).
 it is. **What the glue cannot resolve:** the bridge is a construction, not tissue. Modes and flows defined on the glued surface continue across it, so a pattern read on the bridge, or a
 flow passing through it, is the basis's, not the cortex's: mask the bridge when reading cortex (the selection above).
 
-The methods used before are **named options, never defaults**, the same names in the library (`HodgeSolveOptions`, `nxr/geometry/eigen.h`) and the command:
+The methods used before are **named options, never defaults**, the same names in the library (`HodgeSolveOptions`, `nxr/spectral_geometry/eigen.h`) and the command:
 
 | option | values | |
 |---|---|---|
