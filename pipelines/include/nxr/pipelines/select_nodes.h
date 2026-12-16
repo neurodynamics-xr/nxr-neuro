@@ -13,7 +13,7 @@
 #pragma once
 #include <vector>
 
-#include "nxr/selection/selection.h"
+#include "nxr/grids/selection.h"
 
 #include "nxr/pipelines/registry.h"
 

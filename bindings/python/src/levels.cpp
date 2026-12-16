@@ -13,9 +13,9 @@
 #include <tuple>
 
 #include "arrays.h"
-#include "nxr/grid/dyadic.h"
-#include "nxr/grid/addresses.h"
-#include "nxr/grid/levels.h"
+#include "nxr/grids/dyadic.h"
+#include "nxr/grids/addresses.h"
+#include "nxr/grids/levels.h"
 
 namespace nxrpy {
 

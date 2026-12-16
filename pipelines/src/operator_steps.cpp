@@ -16,7 +16,7 @@
 #include <Eigen/Dense>
 
 #include "nxr/expression/node.h"
-#include "nxr/operators/linear_operator.h"
+#include "nxr/linear_algebra/linear_operator.h"
 #include "source_flow_readers.h"
 
 namespace nxr::pipelines::expression {

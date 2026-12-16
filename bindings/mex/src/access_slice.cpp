@@ -15,8 +15,8 @@
 
 #include "access.h"
 #include "first_slice_internal.h"
-#include "nxr/selection/events.h"
-#include "nxr/selection/risefall.h"
+#include "nxr/statistics/events.h"
+#include "nxr/grids/risefall.h"
 
 namespace nxr::mex::access {
 

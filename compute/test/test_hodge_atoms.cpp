@@ -7,7 +7,7 @@
 #include <stdexcept>
 
 #include "mesh_helpers.h"
-#include "nxr/spectral/surface/hodge_atoms.h"
+#include "nxr/spectral_geometry/hodge_atoms.h"
 
 static int failures = 0;
 #define EXPECT(cond, msg) do { if (cond) std::cout << "  [PASS] " << msg << "\n"; else { std::cout << "  [FAIL] " << msg << "\n"; ++failures; } } while (0)

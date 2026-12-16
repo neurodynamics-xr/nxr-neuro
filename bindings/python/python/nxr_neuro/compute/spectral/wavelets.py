@@ -1,4 +1,4 @@
-"""The wavelet transforms of a signal in time (`nxr/spectral/line/wavelet.h`, `nxr/spectral/line/timefilterbank.h`): the analytic signal and envelope of bands, the time filterbank
+"""The wavelet transforms of a signal in time (`nxr/signal/wavelet.h`, `nxr/signal/timefilterbank.h`): the analytic signal and envelope of bands, the time filterbank
 for inspection, and `wt` / `iwt` of a bank.
 
 A time bank is a dict of the library's design fields: `family` ("itersine", "meyer", "morlet", "morse", "amor", "bump", "power_partition"), `sides` ("analytic" for a

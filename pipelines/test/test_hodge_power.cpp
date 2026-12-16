@@ -15,13 +15,13 @@
 #include "mesh_helpers.h"
 #include "nxr/bst/entities.h"
 #include "nxr/geometry/intrinsic_surface.h"
-#include "nxr/spectral/surface/hodge_synthesis_weights.h"
+#include "nxr/spectral_geometry/hodge_synthesis_weights.h"
 #include "nxr/pipelines/eigen.h"
 #include "nxr/pipelines/input.h"
 #include "nxr/pipelines/meeg.h"
 #include "nxr/pipelines/runner.h"
 #include "nxr/io/yaml.h"
-#include "nxr/spectral/line/spectral.h"
+#include "nxr/signal/spectral.h"
 #include "make_grids.h"
 
 using namespace nxr::io;

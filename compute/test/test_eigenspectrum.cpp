@@ -1,5 +1,5 @@
 // The eigenspectrum (filterbank::forward / inverse, Rheome's graphtransform.eigen): round trip, Parseval, projection, complex fields.
-#include "nxr/spectral/surface/graphfilterbank.h"
+#include "nxr/signal/graphfilterbank.h"
 
 #include <Eigen/Eigenvalues>
 

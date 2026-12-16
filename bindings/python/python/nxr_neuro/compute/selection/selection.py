@@ -1,4 +1,4 @@
-"""The selection class of nxr-neuro, from Python (`nxr/selection/selection.h`, `resolved.h`, `combine.h`; `nxr/grid/independence.h`).
+"""The selection class of nxr-neuro, from Python (`nxr/grids/selection.h`, `resolved.h`, `combine.h`; `nxr/grids/independence.h`).
 
 A `Selection` is a set of cells of one manifold: picking only (`docs/vocabulary.md`). Its five types are `point`, `span`, `distance`, `indices` and `set`; a set is a
 grid (a partition of the manifold made before any data) or irregular (made by detection). The functions below make selections, read them, resolve them to the

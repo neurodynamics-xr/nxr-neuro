@@ -19,7 +19,7 @@
 #include "check.h"
 #include "store_at.h"
 #include "nxr/bst/entities.h"
-#include "nxr/spectral/line/timefilterbank.h"
+#include "nxr/signal/timefilterbank.h"
 #include "nxr/io.h"
 #include "nxr/io/measures.h"
 #include "nxr/io/task/task.h"
@@ -28,7 +28,7 @@
 #include "nxr/pipelines/runner.h"
 #include "nxr/pipelines/run_shipped.h"
 #include "nxr/statistics/summary.h"
-#include "nxr/spectral/line/filters_fir.h"
+#include "nxr/signal/filters_fir.h"
 #include "make_grids.h"
 
 using namespace nxr::io;

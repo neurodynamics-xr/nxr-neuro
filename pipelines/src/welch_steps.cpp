@@ -27,14 +27,14 @@
 #include <cstdio>
 #include <limits>
 #include "nxr/meeg/mapping/sources.h"
-#include "nxr/operators/linear_map.h"
+#include "nxr/linear_algebra/linear_map.h"
 #include "nxr/pipelines/meeg.h"
-#include "nxr/core/congruence.h"
-#include "nxr/spectral/line/polarisation.h"
-#include "nxr/spectral/line/spectral.h"
-#include "nxr/spectral/line/fourier.h"
-#include "nxr/grid/addresses.h"
-#include "nxr/selection/selection.h"
+#include "nxr/linear_algebra/congruence.h"
+#include "nxr/signal/polarisation.h"
+#include "nxr/signal/spectral.h"
+#include "nxr/signal/fourier.h"
+#include "nxr/grids/addresses.h"
+#include "nxr/grids/selection.h"
 
 namespace nxr::pipelines::expression {
 

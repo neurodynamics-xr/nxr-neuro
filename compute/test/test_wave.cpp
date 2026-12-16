@@ -6,7 +6,7 @@
 #include <random>
 
 #include "check.h"
-#include "nxr/spectral/surface/phase_gradient.h"
+#include "nxr/grids/phase_gradient.h"
 
 using namespace nxr::spectral;
 using namespace nxr::core;

@@ -9,7 +9,7 @@
 #include "nxr/expression/execution.h"
 #include "nxr/expression/expression.h"
 #include "nxr/pipelines/welch_steps.h"
-#include "nxr/spectral/line/spectral.h"
+#include "nxr/signal/spectral.h"
 
 namespace g = nxr::expression;
 namespace sp = nxr::spectral::welch;

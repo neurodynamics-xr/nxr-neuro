@@ -20,7 +20,7 @@
 #include "hemispheres.h"
 #include "store_at.h"
 #include "nxr/bst/entities.h"
-#include "nxr/spectral/surface/graphfilterbank.h"
+#include "nxr/signal/graphfilterbank.h"
 #include "nxr/io.h"
 #include "nxr/io/task/task.h"
 #include "nxr/io/yaml.h"
@@ -28,7 +28,7 @@
 #include "run_definition.h"
 #include "nxr/pipelines/runner.h"
 #include "nxr/pipelines/spatial_band.h"
-#include "nxr/spectral/line/filters_fir.h"
+#include "nxr/signal/filters_fir.h"
 #include "make_grids.h"
 
 // the frames of the 8-12 Hz band: the definition `select_time_grid` rule frames gives 36 frames to a cycle of the band's centre (the geometric mean of its ends), exactly (not a power-of-two tile)

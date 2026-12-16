@@ -9,7 +9,7 @@
 
 #include <Eigen/Sparse>
 
-#include "nxr/geometry/dec.h"
+#include "nxr/exterior_calculus/dec.h"
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/io/classes/classes.h"
 #include "nxr/pipelines/eigen.h"

@@ -1,4 +1,4 @@
-// nxr::operators' operations library for WebAssembly (compute/include/nxr/operators/operation.h): the declarations, read only, as plain objects with the
+// nxr::operators' operations library for WebAssembly (compute/include/nxr/core/operation.h): the declarations, read only, as plain objects with the
 // same fields as the Python module's dicts (bindings/python/src/operations.cpp), under the toolbox name `operators.<function>`.
 //
 //   OperationDeclaration { id, name, family, layer, toolbox, tags: string[], from, to: { manifold, cells, value }, linear, part_of,
@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-#include "nxr/operators/operation.h"
+#include "nxr/core/operation.h"
 
 namespace {
 

@@ -9,20 +9,20 @@
 
 #include <Eigen/Dense>
 
-#include "nxr/operators/resolution.h"
-#include "nxr/selection/cores.h"
-#include "nxr/spectral/line/timefilterbank.h"
+#include "nxr/linear_algebra/resolution.h"
+#include "nxr/geometry/cores.h"
+#include "nxr/signal/timefilterbank.h"
 #include "nxr/statistics/lagfree.h"
 #include "nxr/statistics/nulltest.h"
 #include <limits>
 #include <map>
-#include "nxr/grid/dyadic.h"
+#include "nxr/grids/dyadic.h"
 #include "nxr/pipelines/registry.h"
-#include "nxr/selection/resolved.h"
-#include "nxr/selection/reduce.h"
+#include "nxr/grids/resolved.h"
+#include "nxr/grids/reduce.h"
 #include "nxr/pipelines/select_nodes.h"
 #include "nxr/pipelines/spatial_band.h"
-#include "nxr/grid/scale_selection.h"
+#include "nxr/grids/scale_selection.h"
 #include "nxr/statistics/summary.h"
 
 namespace nxr::pipelines::expression {

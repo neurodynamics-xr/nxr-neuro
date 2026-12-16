@@ -48,7 +48,7 @@ if(NOT NXR_GC_RC EQUAL 0 OR NXR_GC_COMMIT STREQUAL "")
 endif()
 add_library(nxr_compute STATIC)
 # the toolboxes (compute/cmake/<toolbox>.cmake): each lists its sources, their per-file flags and its tests; the layering between them is cmake/check_toolboxes.cmake
-set(NXR_COMPUTE_TOOLBOXES core operators geometry statistics selection spectral grid optimisation meeg pending_b6)
+set(NXR_COMPUTE_TOOLBOXES core linear_algebra statistics signal optimisation geometry exterior_calculus spectral_geometry grids anatomy meeg)
 foreach(tb IN LISTS NXR_COMPUTE_TOOLBOXES)
   if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/cmake/${tb}.cmake)
     include(cmake/${tb}.cmake)

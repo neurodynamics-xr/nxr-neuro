@@ -1,11 +1,11 @@
 // The windowed graph Fourier transform, jft / ijft, a bank on an operator's Chebyshev bound, TimeFilterbank kinds, xwt and wcoherence. Goldens from golden/gen_signal_grid_golden.py (NumPy applied to the
 // published formulas of Shuman et al. 2016, GSPBox's jft, Grinsted et al. 2004; synthetic data only).
-#include "nxr/spectral/surface/graphfilterbank.h"
-#include "nxr/spectral/surface/graphtransforms.h"
-#include "nxr/spectral/joint/jointtransforms.h"
-#include "nxr/spectral/line/timefilterbank.h"
-#include "nxr/spectral/line/wavelet_cross.h"
-#include "nxr/spectral/surface/windowed_graphtransforms.h"
+#include "nxr/signal/graphfilterbank.h"
+#include "nxr/signal/graphtransforms.h"
+#include "nxr/spectral_geometry/jointtransforms.h"
+#include "nxr/signal/timefilterbank.h"
+#include "nxr/signal/wavelet_cross.h"
+#include "nxr/spectral_geometry/windowed_graphtransforms.h"
 #include "golden_keyvalues.h"
 #include "mesh_helpers.h"
 #include <Eigen/Sparse>

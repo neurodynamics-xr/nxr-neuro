@@ -1,4 +1,4 @@
-// nxr::select levels for WebAssembly (compute/include/nxr/grid/levels.h; spec docs/specs/2026-11-26-levels-of-one-manifold.md): the same functions and names as the Python
+// nxr::select levels for WebAssembly (compute/include/nxr/grids/levels.h; spec docs/specs/2026-11-26-levels-of-one-manifold.md): the same functions and names as the Python
 // module (bindings/python/src/levels.cpp), under the toolbox name `select.<function>`. Nothing is kept between calls: a LEVEL IS DATA, as the surface is, a plain object with
 // every field of the library's Level (pass it on, do not edit it), and each navigation function rebuilds the library's Level from it. To visit many cells, read the CSR
 // adjacency (`adjacencyOffsets`, `adjacencyCells`, `adjacencyEdges`) and the arrays directly instead of calling once a cell.
@@ -17,9 +17,9 @@
 #include <string>
 #include <vector>
 
-#include "nxr/grid/dyadic.h"
-#include "nxr/grid/addresses.h"
-#include "nxr/grid/levels.h"
+#include "nxr/grids/dyadic.h"
+#include "nxr/grids/addresses.h"
+#include "nxr/grids/levels.h"
 #include "values.h"
 
 namespace {

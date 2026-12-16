@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-#include "nxr/selection/cores.h"
+#include "nxr/geometry/cores.h"
 #include "measurement_helpers.h"
 #include "nxr/statistics/histogram.h"
 

@@ -6,7 +6,7 @@
 #include <cstring>
 #include <stdexcept>
 
-#include "nxr/geometry/dec.h"
+#include "nxr/exterior_calculus/dec.h"
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/pipelines/eigen.h"
 #include "nxr/session/grid_of.h"

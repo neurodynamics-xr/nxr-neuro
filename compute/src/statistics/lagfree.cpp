@@ -2,7 +2,7 @@
 #include "nxr/statistics/lagfree.h"
 #include "nxr/statistics/bandwidth.h"
 
-#include "nxr/core/algebra.h"
+#include "nxr/linear_algebra/algebra.h"
 #include <algorithm>
 #include <cmath>
 #include <complex>

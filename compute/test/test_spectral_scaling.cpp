@@ -3,14 +3,14 @@
 //   normaliser, an unknown name); units;
 //   WHITE NOISE three ways: Welch density (scipy scaling), Welch spectrum (÷ the window's ENBW per bin) and the analytic signal's band power (÷ its noise
 //   bandwidth) all read as the same density, σ² / (fs / 2).
-#include "nxr/spectral/line/wavelet.h"
+#include "nxr/signal/wavelet.h"
 #include <cmath>
 #include <iostream>
 #include <random>
 
-#include "nxr/spectral/line/spectral_scaling.h"
-#include "nxr/spectral/line/timefilterbank.h"
-#include "nxr/spectral/line/spectral.h"
+#include "nxr/signal/spectral_scaling.h"
+#include "nxr/signal/timefilterbank.h"
+#include "nxr/signal/spectral.h"
 
 static int failures = 0;
 #define EXPECT(cond, msg) do { if (cond) std::cout << "  [PASS] " << msg << "\n"; else { std::cout << "  [FAIL] " << msg << "\n"; ++failures; } } while (0)

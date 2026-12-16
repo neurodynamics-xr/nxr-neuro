@@ -1,4 +1,4 @@
-"""The wavelets of a field on a graph (`nxr/spectral/surface/graphfilterbank.h`, `nxr/spectral/surface/graphwavelet.h`): the graph bank for inspection, and `gwt` / `igwt`.
+"""The wavelets of a field on a graph (`nxr/signal/graphfilterbank.h`, `nxr/spectral_geometry/graphwavelet.h`): the graph bank for inspection, and `gwt` / `igwt`.
 
 A graph bank is a dict of the library's design fields: `family` ("mexhat", "heat", "itersine", "logitersine" designed on a spectral range; "meyer" on `edges`; "weyl" on
 `area` and `levels`; "rank" on `levels`) and `lmax`, `lmin`, `num_filters`, `voices`, `lp_factor`, `fine_limit` ("basis" or "usable"), `scale_limits`, `half_width`. A bank

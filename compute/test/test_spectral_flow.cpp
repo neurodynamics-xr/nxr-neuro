@@ -11,10 +11,10 @@
 
 #include "mesh_helpers.h"
 #include "nxr/geometry/surface_arrays.h"
-#include "nxr/spectral/line/fourier.h"
-#include "nxr/spectral/surface/intrinsic_forms.h"
-#include "nxr/spectral/joint/flow_readout.h"
-#include "nxr/spectral/joint/spectral_flow.h"
+#include "nxr/signal/fourier.h"
+#include "nxr/spectral_geometry/intrinsic_forms.h"
+#include "nxr/spectral_geometry/flow_readout.h"
+#include "nxr/signal/spectral_flow.h"
 
 // Gaussian gains on a frequency line, standard deviations in Hz, 0 at f <= 0: the test's own synthetic atoms (a kernel set's gains are nxr::spectral::kernelGains)
 static Eigen::MatrixXd gaussianGains(const Eigen::VectorXd& frequencies, const std::vector<double>& centres, const std::vector<double>& standardDeviations, double gain) {

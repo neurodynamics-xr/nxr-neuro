@@ -3,8 +3,8 @@
 //   whole-sample instants equal the full-rate wt of the same window (the bank designed on the window's grid);
 //   wtFromBins on a stored chunk's bins (a chunk with an overlap of the member's reach on each side, only the bins around the member kept) equals wt on the whole record at the chunk's instants;
 //   wtFromBins refuses bins that cut the member's gain.
-#include "nxr/spectral/line/wavelet.h"
-#include "nxr/spectral/line/fourier.h"
+#include "nxr/signal/wavelet.h"
+#include "nxr/signal/fourier.h"
 #include <cmath>
 #include "mesh_helpers.h"
 #include <random>

@@ -17,7 +17,7 @@
 #include <map>
 #include <memory>
 
-#include "nxr/spectral/line/timefilterbank.h"
+#include "nxr/signal/timefilterbank.h"
 #include "nxr/pipelines/meeg.h"
 #include "nxr/pipelines/registry.h"
 #include "nxr/statistics/lagfree.h"

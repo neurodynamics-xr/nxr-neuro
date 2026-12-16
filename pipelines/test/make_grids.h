@@ -9,7 +9,7 @@
 
 #include <Eigen/Dense>
 
-#include "nxr/spectral/line/wavelet.h"
+#include "nxr/signal/wavelet.h"
 
 #include "nxr/io/array_reader.h"
 #include "nxr/io/subject_reads.h"

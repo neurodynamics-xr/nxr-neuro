@@ -1,5 +1,5 @@
 #pragma once
-// THE SERIALISED LINEAR OPERATOR: the core's composed operator (nxr/operators/linear_operator.h) written as a document another executor runs (the Cortical
+// THE SERIALISED LINEAR OPERATOR: the core's composed operator (nxr/linear_algebra/linear_operator.h) written as a document another executor runs (the Cortical
 // Flow Studio's WebGPU executor), typed by the type schema (io/schema/nxr.types.schema.json, $defs.linear_description; TypeScript `LinearDescription`).
 //
 //   operator   the form tree: each node its form's name, its domain and codomain (Spaces: manifold, cells, value type, the selection it is within, size), its
@@ -23,7 +23,7 @@
 
 #include "nxr/io/classes/classes.h"
 #include "nxr/io/json_text.h"
-#include "nxr/operators/linear_operator.h"
+#include "nxr/linear_algebra/linear_operator.h"
 
 namespace nxr::session {
 

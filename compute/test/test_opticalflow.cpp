@@ -7,7 +7,7 @@
 
 #include "golden_io.h"
 #include "mesh_helpers.h"
-#include "nxr/optimisation/opticalflow.h"
+#include "nxr/spectral_geometry/opticalflow.h"
 
 using namespace nxr::spectral; using namespace nxr::optimisation;
 using Eigen::MatrixXd;

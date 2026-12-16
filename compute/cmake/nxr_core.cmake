@@ -1,15 +1,15 @@
 # nxr_core: the small library under nxr_compute and nxr_meeg (dated amendment 2026-11-17, ARCHITECTURE.md dependency table): core types and errors,
-# cancellation, progress, parallel, general algebra (congruence) and optimisation's general solvers. Eigen and the platform's threads only.
-# Included once, by compute/cmake/core.cmake or meeg/CMakeLists.txt, whichever comes first. The sources of the core and optimisation toolboxes.
+# cancellation, progress, parallel, general algebra (congruence, the conjugate-gradient solve) and optimisation's fminsearch. Eigen and the platform's threads only.
+# Included once, by compute/cmake/core.cmake or meeg/CMakeLists.txt, whichever comes first. Its sources sit in the core, linear_algebra and optimisation toolboxes.
 if(NOT TARGET nxr_core)
   add_library(nxr_core STATIC
-    ${CMAKE_CURRENT_LIST_DIR}/../src/core/algebra.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/../src/core/congruence.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../src/linear_algebra/algebra.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../src/linear_algebra/congruence.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../src/core/parallel.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../src/optimisation/fminsearch.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/../src/optimisation/pcg.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../src/linear_algebra/pcg.cpp
   )
-  # the headers are in compute/include/nxr/{core,optimisation}/
+  # the headers are in compute/include/nxr/{core,linear_algebra,optimisation}/
   target_include_directories(nxr_core PUBLIC ${CMAKE_CURRENT_LIST_DIR}/../include)
   target_compile_features(nxr_core PUBLIC cxx_std_17)
   target_link_libraries(nxr_core PUBLIC Eigen3::Eigen)

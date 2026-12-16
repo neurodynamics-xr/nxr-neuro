@@ -27,22 +27,22 @@
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/geometry/trivial_connection.h"
+#include "nxr/exterior_calculus/trivial_connection.h"
 #include "nxr/geometry/transport.h"
 #include "nxr/geometry/parametrization.h"
-#include "nxr/geometry/factorization.h"
-#include "nxr/geometry/dec.h"
-#include "nxr/geometry/dirac.h"
-#include "nxr/geometry/laplacians.h"
-#include "nxr/geometry/eigen.h"
-#include "nxr/spectral/surface/hodge_split.h"
-#include "nxr/spectral/surface/intrinsic_forms.h"
-#include "nxr/geometry/assembled.h"
-#include "nxr/geometry/fields.h"
-#include "nxr/spectral/surface/surface_calculus.h"
-#include "nxr/spectral/line/fourier.h"
-#include "nxr/geometry/registry/operator_registry.h"
-#include "nxr/geometry/registry/field_registry.h"
+#include "nxr/exterior_calculus/factorization.h"
+#include "nxr/exterior_calculus/dec.h"
+#include "nxr/spectral_geometry/dirac.h"
+#include "nxr/exterior_calculus/laplacians.h"
+#include "nxr/spectral_geometry/eigen.h"
+#include "nxr/exterior_calculus/hodge_split.h"
+#include "nxr/spectral_geometry/intrinsic_forms.h"
+#include "nxr/exterior_calculus/assembled.h"
+#include "nxr/spectral_geometry/fields.h"
+#include "nxr/exterior_calculus/surface_calculus.h"
+#include "nxr/signal/fourier.h"
+#include "nxr/spectral_geometry/registry/operator_registry.h"
+#include "nxr/spectral_geometry/registry/field_registry.h"
 
 #include "values.h"
 
@@ -1132,7 +1132,7 @@ EMSCRIPTEN_BINDINGS(nxr_compute_wasm) {
     emscripten::function("version", &getVersion);
 }
 
-// ── The forms of the intrinsic complex (nxr/spectral/surface/intrinsic_forms.h): the same functions and names as the Python module (bindings/python/src/operators.cpp).
+// ── The forms of the intrinsic complex (nxr/spectral_geometry/intrinsic_forms.h): the same functions and names as the Python module (bindings/python/src/operators.cpp).
 // The complex is DATA, as the surface is: `spectral.intrinsicComplex(surface, star1Floor)` makes it once, a plain object with the Python dict's keys (pass it on, do not
 // edit it), and every form rebuilds the library's IntrinsicComplex from it. The modes are `spectral.modesOf(...)`'s object { P [V x K], X2 [F x K], mu [K], kind [K] }.
 // Every matrix crosses ROW-MAJOR as a flat Float64Array (the binding's layout rule); a form's column count is the array's length over the rows the complex implies.

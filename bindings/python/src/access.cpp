@@ -22,11 +22,11 @@
 #include "access.h"
 #include <nanobind/eigen/dense.h>
 #include "arrays.h"
-#include "nxr/selection/selection.h"
-#include "nxr/spectral/line/kernel_gains.h"
-#include "nxr/spectral/shapes.h"
-#include "nxr/selection/events.h"
-#include "nxr/selection/risefall.h"
+#include "nxr/grids/selection.h"
+#include "nxr/grids/kernel_gains.h"
+#include "nxr/signal/shapes.h"
+#include "nxr/statistics/events.h"
+#include "nxr/grids/risefall.h"
 
 namespace nxrpy {
 
@@ -288,7 +288,7 @@ nb::object signal_kernelGains(const std::string& family, const std::string& char
   return hand_over(std::move(g.gains));
 }
 
-// THE GAIN LIBRARY (nxr/spectral/shapes.h): one shape by name at points, every parameter stated; and the list of shapes
+// THE GAIN LIBRARY (nxr/signal/shapes.h): one shape by name at points, every parameter stated; and the list of shapes
 Eigen::VectorXcd signal_gain(const std::string& name, const Eigen::VectorXd& x, const std::map<std::string, double>& parameters, const std::optional<Eigen::VectorXd>& y) {
   return nxr::spectral::shapes::gain(name, x, parameters, y.value_or(Eigen::VectorXd()));
 }

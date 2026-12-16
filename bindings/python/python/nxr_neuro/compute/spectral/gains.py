@@ -1,4 +1,4 @@
-"""The gain library (`nxr/spectral/shapes.h`): every shape a filter or a filterbank member is made of, written once, by family (diffusion, propagators,
+"""The gain library (`nxr/signal/shapes.h`): every shape a filter or a filterbank member is made of, written once, by family (diffusion, propagators,
 Green's functions, derivatives, windows, joint), each a function of one coordinate (omega or f in time; lambda or mu in space; both for a joint shape)
 and named parameters. A filter is one shape (a one-member bank); a bank names its members' shapes. `gainShapes()` lists them with their formulas.
 """

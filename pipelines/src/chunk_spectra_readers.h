@@ -13,9 +13,9 @@
 #include <Eigen/Sparse>
 
 #include "nxr/expression/node.h"
-#include "nxr/selection/selection.h"
-#include "nxr/spectral/surface/intrinsic_forms.h"
-#include "nxr/spectral/line/kernel_gains.h"
+#include "nxr/grids/selection.h"
+#include "nxr/spectral_geometry/intrinsic_forms.h"
+#include "nxr/grids/kernel_gains.h"
 
 namespace nxr::pipelines::expression::spectra_readers {
 

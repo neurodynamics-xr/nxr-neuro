@@ -22,7 +22,7 @@
 #include <Eigen/Dense>
 
 #include "nxr/expression/node.h"
-#include "nxr/optimisation/opticalflow.h"
+#include "nxr/spectral_geometry/opticalflow.h"
 #include "nxr/statistics/covariance.h"
 #include "nxr/statistics/identification.h"
 

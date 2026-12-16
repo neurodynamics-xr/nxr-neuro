@@ -14,13 +14,13 @@
 #include <cmath>
 #include <memory>
 
-#include "nxr/selection/cores.h"
+#include "nxr/geometry/cores.h"
 #include "nxr/statistics/histogram.h"
-#include "nxr/grid/dyadic.h"
+#include "nxr/grids/dyadic.h"
 #include "nxr/pipelines/point_events.h"
 #include "nxr/pipelines/select_nodes.h"
-#include "nxr/core/algebra.h"
-#include "nxr/grid/scale_selection.h"
+#include "nxr/linear_algebra/algebra.h"
+#include "nxr/grids/scale_selection.h"
 #include "nxr/pipelines/input.h"
 #include "nxr/pipelines/spatial_band.h"
 #include "nxr/pipelines/registry.h"

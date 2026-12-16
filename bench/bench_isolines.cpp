@@ -1,6 +1,6 @@
 // isolines of a scalar field on a 642-vertex sphere (icosphere level 3), 20 levels, the default method. Synthetic data, fixed field.
 #include "bench.h"
-#include "nxr/spectral/surface/surface_calculus.h"
+#include "nxr/exterior_calculus/surface_calculus.h"
 #include "synthetic_meshes.h"
 #include <cmath>
 

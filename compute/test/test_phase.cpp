@@ -7,7 +7,7 @@
 //               does not leak into the phase: d·∇d = 0);
 //   POINTWISE   every value depends on its own frame only (a frame computed alone equals it computed with others);
 // the phase current lies on the tangent plane; refusals.
-#include "nxr/spectral/surface/phase_gradient.h"
+#include "nxr/grids/phase_gradient.h"
 
 #include <algorithm>
 #include <cmath>

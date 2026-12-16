@@ -4,7 +4,7 @@
 //   - the surrogate is LAG-FREE: its cross-spectrum's imaginary part is zero within its sampling error, where the same noise with one channel delayed has a large one (the test has teeth)
 //   - the scale is pointwise: a doubled scale in a stretch doubles the samples there and nowhere else
 //   - the series interpolation, the effective bandwidth (a flat spectrum of width B gives B), the Wishart draw (mean Re Q0, no lag, its degrees of freedom), the sequential p and Benjamini-Hochberg; refusals
-#include "nxr/core/algebra.h"
+#include "nxr/linear_algebra/algebra.h"
 #include <algorithm>
 #include <cmath>
 #include <complex>

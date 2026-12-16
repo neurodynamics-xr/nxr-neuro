@@ -257,7 +257,7 @@ export function coreApi(M, NxrError) {
     linear() { return linearOf(call(() => M.operator_linear(this._h))); }
   }
 
-  // ── THE LINEAR OPERATOR (nxr/operators/linear_operator.h): built from its forms, applied by the core, DESCRIBED for another executor (WebGPU) ──
+  // ── THE LINEAR OPERATOR (nxr/linear_algebra/linear_operator.h): built from its forms, applied by the core, DESCRIBED for another executor (WebGPU) ──
   const spaceOf = (s, what) => {
     if (s && s.of) return { of: s.of, side: s.side };   // an operator's own space (its metric kept)
     if (!s || s.manifold === undefined || s.size === undefined) throw invalid(`${what}: a space is { manifold, size, cells, value, within }`);

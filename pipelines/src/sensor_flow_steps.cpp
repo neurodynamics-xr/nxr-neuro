@@ -32,12 +32,12 @@
 #include "flow_measures.h"
 #include "nxr/pipelines/form_steps.h"
 #include "chunk_spectra_readers.h"
-#include "nxr/selection/roll_up.h"
-#include "nxr/spectral/line/aperiodic.h"
-#include "nxr/spectral/joint/flow_readout.h"
-#include "nxr/spectral/line/fourier.h"
-#include "nxr/spectral/surface/intrinsic_forms.h"
-#include "nxr/spectral/joint/spectral_flow.h"
+#include "nxr/grids/roll_up.h"
+#include "nxr/signal/aperiodic.h"
+#include "nxr/spectral_geometry/flow_readout.h"
+#include "nxr/signal/fourier.h"
+#include "nxr/spectral_geometry/intrinsic_forms.h"
+#include "nxr/signal/spectral_flow.h"
 #include "nxr/statistics/sign_flip.h"
 
 namespace nxr::pipelines::expression {

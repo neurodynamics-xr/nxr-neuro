@@ -4,8 +4,8 @@
 #include <limits>
 #include <memory>
 
-#include "nxr/grid/extent.h"
-#include "nxr/grid/dyadic.h"
+#include "nxr/grids/extent.h"
+#include "nxr/grids/dyadic.h"
 #include "nxr/pipelines/input.h"
 #include "nxr/pipelines/registry.h"
 #include "nxr/pipelines/spatial_band.h"

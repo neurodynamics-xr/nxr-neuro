@@ -1,4 +1,4 @@
-// nxr_neuro._core, THE GRID OF A MANIFOLD (session/include/nxr/grid/grid.h, nxr/session/grid_of.h): the grid's mode, its order, each factor's grid, the
+// nxr_neuro._core, THE GRID OF A MANIFOLD (session/include/nxr/grids/grid.h, nxr/session/grid_of.h): the grid's mode, its order, each factor's grid, the
 // product's, and `Manifold.grid()`. A face: arguments and results converted, the library called, no maths (the package's nxr_neuro/grid.py makes the
 // boundary, Manifold.to_grid / from_grid, from these).
 #include <nanobind/eigen/dense.h>
@@ -15,7 +15,7 @@
 #include <memory>
 #include <optional>
 
-#include "nxr/grid/grid.h"
+#include "nxr/grids/grid.h"
 #include "nxr/io/array_reader.h"
 #include "nxr/session/grid_of.h"
 

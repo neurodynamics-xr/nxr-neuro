@@ -187,7 +187,7 @@ CommandResult read_statistic(const ReadNodeRequest& request);
 CommandResult read_operator(const ReadNodeRequest& request);
 CommandResult read_selection(const ReadNodeRequest& request);
 CommandResult read_manifold(const ReadNodeRequest& request);
-/** A STORED OPERATOR AS AN OPERATOR OF COMPUTE (the read-only classes' `Operator.linear()`; nxr/operators/linear_operator.h): its row's two ends as spaces (manifold by name,
+/** A STORED OPERATOR AS AN OPERATOR OF COMPUTE (the read-only classes' `Operator.linear()`; nxr/linear_algebra/linear_operator.h): its row's two ends as spaces (manifold by name,
  *  cell, value type, selection; no metric, as the row stores none yet), its values read into the dense or sparse form ([to x from]: rows are the target's), an analytic
  *  `fft` row as the Fourier form. An adjoint is never read or stored: it is computed. Another analytic method is refused, naming it. Here because only the pipelines
  *  meet io and compute (the dependency rule): io's classes cannot return a compute type. */

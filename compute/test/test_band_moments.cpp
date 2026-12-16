@@ -3,8 +3,8 @@
 //   tight bank (the Meyer octave frame by Weyl) and a non-tight one (MexHat); a tight bank's band powers add up to the field's power; C_m = G_m C G_m is
 //   Hermitian, its trace the power; a field with no lags (a real pattern times one complex phase) gives real C_m, a travelling pattern does not;
 //   bandPower(diag C) == bandMoments(C).power; the unweighted memberEnergy is Rheome's (it differs on an uneven mesh); shape refusals.
-#include "nxr/spectral/surface/graphwavelet.h"
-#include "nxr/selection/band_energy.h"
+#include "nxr/spectral_geometry/graphwavelet.h"
+#include "nxr/signal/band_energy.h"
 #include <Eigen/Dense>
 #include <cmath>
 #include <iostream>
@@ -13,24 +13,24 @@
 #include "mesh_helpers.h"
 #include "nxr/geometry/curvature.h"
 #include "nxr/geometry/frames.h"
-#include "nxr/spectral/surface/hodge_split.h"
+#include "nxr/exterior_calculus/hodge_split.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/mesh.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/geometry/trivial_connection.h"
+#include "nxr/exterior_calculus/trivial_connection.h"
 #include "nxr/geometry/transport.h"
-#include "nxr/geometry/factorization.h"
-#include "nxr/geometry/dec.h"
-#include "nxr/geometry/dirac.h"
-#include "nxr/geometry/laplacians.h"
-#include "nxr/geometry/eigen.h"
-#include "nxr/geometry/assembled.h"
-#include "nxr/geometry/fields.h"
-#include "nxr/spectral/surface/surface_calculus.h"
+#include "nxr/exterior_calculus/factorization.h"
+#include "nxr/exterior_calculus/dec.h"
+#include "nxr/spectral_geometry/dirac.h"
+#include "nxr/exterior_calculus/laplacians.h"
+#include "nxr/spectral_geometry/eigen.h"
+#include "nxr/exterior_calculus/assembled.h"
+#include "nxr/spectral_geometry/fields.h"
+#include "nxr/exterior_calculus/surface_calculus.h"
 #include "nxr/geometry/parametrization.h"
-#include "nxr/spectral/surface/graphfilterbank.h"
-#include "nxr/spectral/surface/graphtransforms.h"
+#include "nxr/signal/graphfilterbank.h"
+#include "nxr/signal/graphtransforms.h"
 #include "surface_of.h"
 
 namespace fb = nxr::spectral::graphfilterbank;

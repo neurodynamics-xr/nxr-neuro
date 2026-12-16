@@ -16,14 +16,14 @@
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/expression/dispatch.h"
 #include "nxr/expression/node.h"
-#include "nxr/geometry/dirac.h"
-#include "nxr/geometry/eigen.h"
+#include "nxr/spectral_geometry/dirac.h"
+#include "nxr/spectral_geometry/eigen.h"
 #include "nxr/pipelines/bispectrum_steps.h"
 #include "nxr/pipelines/sensor_flow_steps.h"
 #include "nxr/pipelines/spectral_steps.h"
 #include "nxr/pipelines/welch_steps.h"
-#include "nxr/spectral/surface/intrinsic_forms.h"
-#include "nxr/spectral/surface/mode_spectrum.h"
+#include "nxr/spectral_geometry/intrinsic_forms.h"
+#include "nxr/spectral_geometry/mode_spectrum.h"
 
 namespace ng = nxr::expression;
 using ng::Json;

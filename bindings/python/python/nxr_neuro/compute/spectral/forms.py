@@ -1,4 +1,4 @@
-"""Forms on the intrinsic complex (`nxr/spectral/surface/intrinsic_forms.h`, `nxr::signal`): 1-forms <-> tangent vectors (sharp, flat), the phase 1-forms of a
+"""Forms on the intrinsic complex (`nxr/spectral_geometry/intrinsic_forms.h`, `nxr::signal`): 1-forms <-> tangent vectors (sharp, flat), the phase 1-forms of a
 complex field (phaseCurrent, phaseGradient: on the edges with the intrinsic complex, at the vertices with a vertex gradient), and the Hodge–Dirac modes' reading of forms (modesOf, projectOneForm / synthesizeOneForm, projectTwoForm /
 synthesizeTwoForm, exactPotential, coexactStream, splitPhase, vertexEnergy, hodgeAtoms).
 

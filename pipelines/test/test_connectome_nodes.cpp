@@ -9,7 +9,7 @@
 
 #include "check.h"
 #include "connectome_helpers.h"
-#include "nxr/geometry/connectome.h"
+#include "nxr/anatomy/connectome.h"
 #include "nxr/io/subject_package.h"
 #include "nxr/geometry/surface_maps.h"
 #include "nxr/pipelines/dispatch.h"

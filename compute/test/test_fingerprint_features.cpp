@@ -12,9 +12,9 @@
 #include <vector>
 
 #include "golden_io.h"
-#include "nxr/spectral/line/filters.h"
-#include "nxr/optimisation/opticalflow.h"
-#include "nxr/spectral/line/spectral.h"
+#include "nxr/signal/filters.h"
+#include "nxr/spectral_geometry/opticalflow.h"
+#include "nxr/signal/spectral.h"
 #include "nxr/statistics/covariance.h"
 #include "nxr/statistics/identification.h"
 

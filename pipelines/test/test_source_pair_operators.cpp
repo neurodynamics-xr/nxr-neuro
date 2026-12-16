@@ -17,9 +17,9 @@
 #include "nxr/pipelines/eigen.h"
 #include "nxr/pipelines/face.h"
 #include "nxr/pipelines/input.h"
-#include "nxr/spectral/joint/source_flow.h"
-#include "nxr/spectral/surface/intrinsic_forms.h"
-#include "nxr/spectral/surface/mode_spectrum.h"
+#include "nxr/spectral_geometry/source_flow.h"
+#include "nxr/spectral_geometry/intrinsic_forms.h"
+#include "nxr/spectral_geometry/mode_spectrum.h"
 
 using namespace nxr::io;
 using namespace nxr::pipelines;

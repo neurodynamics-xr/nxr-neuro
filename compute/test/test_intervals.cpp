@@ -5,8 +5,8 @@
 #include <limits>
 #include <random>
 
-#include "nxr/selection/events.h"
-#include "nxr/selection/roll_up.h"
+#include "nxr/statistics/events.h"
+#include "nxr/grids/roll_up.h"
 
 static int failures = 0;
 #define EXPECT(cond, msg) do { if (cond) std::cout << "  [PASS] " << msg << "\n"; else { std::cout << "  [FAIL] " << msg << "\n"; ++failures; } } while (0)

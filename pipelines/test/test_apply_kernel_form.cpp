@@ -18,15 +18,15 @@
 #include "hemispheres.h"
 #include "store_at.h"
 #include "nxr/bst/entities.h"
-#include "nxr/spectral/surface/forms.h"
+#include "nxr/exterior_calculus/forms.h"
 #include "nxr/io.h"
 #include "nxr/io/task/task.h"
 #include "nxr/io/yaml.h"
 #include "nxr/pipelines/eigen.h"
 #include "nxr/pipelines/runner.h"
 #include "nxr/pipelines/spatial_band.h"
-#include "nxr/spectral/line/timefilterbank.h"
-#include "nxr/spectral/line/filters_fir.h"
+#include "nxr/signal/timefilterbank.h"
+#include "nxr/signal/filters_fir.h"
 #include "make_grids.h"
 
 using namespace nxr::io;

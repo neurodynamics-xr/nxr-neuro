@@ -1,5 +1,5 @@
-// nxr_neuro.LinearOperator and nxr_neuro.Space: the operator type of the compute library (nxr/operators/linear_operator.h, the transforms' forms in
-// nxr/spectral/linear_forms.h), and a stored Operator's `linear()` (nxr/pipelines/face.h). A face: arrays converted (dense as NumPy, sparse as SciPy), the library
+// nxr_neuro.LinearOperator and nxr_neuro.Space: the operator type of the compute library (nxr/linear_algebra/linear_operator.h, the transforms' forms in
+// nxr/spectral_geometry/linear_forms.h), and a stored Operator's `linear()` (nxr/pipelines/face.h). A face: arrays converted (dense as NumPy, sparse as SciPy), the library
 // called, no maths. `A @ B` composes, `A @ x` applies, `A.H` is the adjoint in the spaces' metrics, `A.T` the plain transpose, `A + B`, `c * A`.
 #include <nanobind/eigen/dense.h>
 #include <nanobind/eigen/sparse.h>
@@ -20,12 +20,12 @@
 
 #include "access.h"
 #include "nxr/io/classes/classes.h"
-#include "nxr/operators/linear_operator.h"
+#include "nxr/linear_algebra/linear_operator.h"
 #include "nxr/pipelines/face.h"
 #include "nxr/session/describe.h"
 #include "nxr/session/objects.h"
-#include "nxr/spectral/linear_forms.h"
-#include "nxr/spectral/linear_forms.h"
+#include "nxr/spectral_geometry/linear_forms.h"
+#include "nxr/spectral_geometry/linear_forms.h"
 
 namespace nb = nanobind;
 using namespace nb::literals;

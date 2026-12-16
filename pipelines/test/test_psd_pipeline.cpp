@@ -16,7 +16,7 @@
 #include "nxr/bst/entities.h"
 #include "nxr/io/statistic.h"
 #include "psd_run.h"
-#include "nxr/operators/linear_map.h"
+#include "nxr/linear_algebra/linear_map.h"
 
 // the pair of rows (x, y) of a rotation plane as ONE complex weight row w = x + i y (the operator nxr::operators::linearMap applies)
 static Eigen::MatrixXcd pairWeights(const Eigen::MatrixXd& rows) {

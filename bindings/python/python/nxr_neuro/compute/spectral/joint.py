@@ -1,4 +1,4 @@
-"""The joint time-vertex wavelet transform (`nxr/spectral/joint/jointfilterbank.h`, `nxr/spectral/joint/jointwavelet.h`): `jwt` and `ijwt`.
+"""The joint time-vertex wavelet transform (`nxr/signal/jointfilterbank.h`, `nxr/spectral_geometry/jointwavelet.h`): `jwt` and `ijwt`.
 
 A member is the product of a graph-bank member, a time-bank member and (optionally) a joint kernel K(lambda, f): the members run over all combinations, the graph
 index fastest. `graph_bank` and `time_bank` are the dicts of `graph.py` and `wavelets.py`. The time bank is designed on the field's own number of samples, at `sfreq`.

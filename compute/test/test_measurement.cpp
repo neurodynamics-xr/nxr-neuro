@@ -12,10 +12,10 @@
 
 #include "golden_io.h"
 #include "nxr/statistics/estimate.h"
-#include "nxr/selection/reduce.h"
-#include "nxr/selection/roll_up.h"
+#include "nxr/grids/reduce.h"
+#include "nxr/grids/roll_up.h"
 #include "nxr/statistics/summarize.h"
-#include "nxr/grid/partition.h"
+#include "nxr/grids/partition.h"
 
 static const std::string kDir = NXR_TEST_GOLDEN_DIR;
 static int fails = 0;

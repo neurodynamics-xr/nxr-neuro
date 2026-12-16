@@ -125,7 +125,7 @@ export interface LinearNode {
   children: LinearNode[];
 }
 
-/** what an operator acts on (nxr/operators/linear_operator.h, Space): the manifold (its id or name; a product's factors joined by ","), its cell key, value type, the selection whose members it is (null: all of the manifold's cells) and its size */
+/** what an operator acts on (nxr/linear_algebra/linear_operator.h, Space): the manifold (its id or name; a product's factors joined by ","), its cell key, value type, the selection whose members it is (null: all of the manifold's cells) and its size */
 export interface LinearSpace {
   /** the manifold's id or name; a product's factors joined by "," (the first factor varies fastest) */
   manifold: string;

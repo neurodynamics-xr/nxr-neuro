@@ -5,8 +5,8 @@
 #include <iostream>
 #include <random>
 
-#include "nxr/selection/events.h"
-#include "nxr/selection/regions.h"
+#include "nxr/statistics/events.h"
+#include "nxr/geometry/regions.h"
 
 static int failures = 0;
 #define EXPECT(cond, msg) do { if (cond) std::cout << "  [PASS] " << msg << "\n"; else { std::cout << "  [FAIL] " << msg << "\n"; ++failures; } } while (0)

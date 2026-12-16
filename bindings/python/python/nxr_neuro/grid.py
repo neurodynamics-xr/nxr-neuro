@@ -1,4 +1,4 @@
-"""THE GRID'S ORDER AT THE MANIFOLD (session/include/nxr/grid/grid.h, Order): the one boundary between the STORED order and the grid's order.
+"""THE GRID'S ORDER AT THE MANIFOLD (compute/include/nxr/grids/grid.h, Order): the one boundary between the STORED order and the grid's order.
 
 STORED ORDER IS CANONICAL. Everything written to a dataset, and every construction that makes stored data (the intrinsic triangulation, the Laplacian,
 the stars, the eigensolve, kernels), works in the stored order: vertices, edges and faces are never renumbered for storage, and readers give the

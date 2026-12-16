@@ -17,7 +17,7 @@
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/expression/type_json.h"
 #include "nxr/pipelines/face.h"
-#include "nxr/selection/combine.h"
+#include "nxr/grids/combine.h"
 
 namespace nxr::session {
 

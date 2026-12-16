@@ -78,7 +78,7 @@
 //             lowpass: --fpass HZ · highpass: --fpass HZ · bandpass: --fpass LOW,HIGH · bandstop: --fstop LOW,HIGH · notch: --frequencies F1,F2,... | --line F [--harmonics N]
 //             [--bandwidth HZ (notch: the 3-dB bandwidth, 1)] [--order N (bandstop: Butterworth prototype order, 4)] [--ripple R (FIR deviation, 1e-3: 60 dB)] [--transition HZ]
 //             [--padding mean|zeros] [--transient-samples K] [--no-remove-mean] [--tolerance T]
-//     A temporal filter (MATLAB's names), zero phase and no delay, applied chunk by chunk (nxr/spectral/line/filters.h); the defaults are Brainstorm's filters (a linear-phase Kaiser FIR for the
+//     A temporal filter (MATLAB's names), zero phase and no delay, applied chunk by chunk (nxr/signal/filters.h); the defaults are Brainstorm's filters (a linear-phase Kaiser FIR for the
 //     first three, forward-backward IIR for the last two). Writes a NEW recording `<R>_<verb>` on the same channels and time line, stored as recordings are, with the source's channel flags,
 //     events, bad segments, projectors and CTF compensation carried over, and the verb, every option and the design in its producer_json.
 //     One command per verb (not `filter <kind>`): the verbs are MATLAB's own names and each takes its own edges, as `psd`, `noisecov` and `inverse` take theirs.

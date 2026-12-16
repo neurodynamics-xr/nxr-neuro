@@ -12,9 +12,9 @@
 #include <map>
 #include <set>
 
-#include "nxr/core/congruence.h"
-#include "nxr/geometry/laplacians.h"
-#include "nxr/geometry/eigen.h"
+#include "nxr/linear_algebra/congruence.h"
+#include "nxr/exterior_calculus/laplacians.h"
+#include "nxr/spectral_geometry/eigen.h"
 #include "nxr/geometry/transport.h"
 
 using C = std::complex<double>;

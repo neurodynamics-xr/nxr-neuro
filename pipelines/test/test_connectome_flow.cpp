@@ -16,10 +16,10 @@
 #include "check.h"
 #include "nxr/expression/dispatch.h"
 #include "nxr/expression/node.h"
-#include "nxr/spectral/joint/tile_network.h"
+#include "nxr/spectral_geometry/tile_network.h"
 #include "nxr/pipelines/connectome_flow_steps.h"
 #include "nxr/pipelines/sensor_flow_steps.h"
-#include "nxr/spectral/line/fourier.h"
+#include "nxr/signal/fourier.h"
 
 namespace ng = nxr::expression;
 using ng::Json;

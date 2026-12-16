@@ -3,11 +3,11 @@
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/geometry/trivial_connection.h"
-#include "nxr/geometry/dec.h"
-#include "nxr/geometry/laplacians.h"
-#include "nxr/geometry/eigen.h"
-#include "nxr/geometry/assembled.h"
+#include "nxr/exterior_calculus/trivial_connection.h"
+#include "nxr/exterior_calculus/dec.h"
+#include "nxr/exterior_calculus/laplacians.h"
+#include "nxr/spectral_geometry/eigen.h"
+#include "nxr/exterior_calculus/assembled.h"
 #include <cmath>
 #include <iostream>
 #include "surface_of.h"

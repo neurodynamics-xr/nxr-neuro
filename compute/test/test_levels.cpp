@@ -10,10 +10,10 @@
 
 #include "nxr/geometry/point_set_mesh.h"
 #include "nxr/geometry/surface_arrays.h"
-#include "nxr/geometry/dec.h"
-#include "nxr/grid/dyadic.h"
-#include "nxr/grid/extent.h"
-#include "nxr/grid/levels.h"
+#include "nxr/exterior_calculus/dec.h"
+#include "nxr/grids/dyadic.h"
+#include "nxr/grids/extent.h"
+#include "nxr/grids/levels.h"
 
 static int failures = 0;
 #define EXPECT(cond, msg) do { if (cond) std::cout << "  [PASS] " << msg << "\n"; else { std::cout << "  [FAIL] " << msg << "\n"; ++failures; } } while (0)

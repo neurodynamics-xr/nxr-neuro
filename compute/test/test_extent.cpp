@@ -5,8 +5,8 @@
 #include <cmath>
 #include <iostream>
 
-#include "nxr/grid/extent.h"
-#include "nxr/selection/reduce.h"
+#include "nxr/grids/extent.h"
+#include "nxr/grids/reduce.h"
 
 static int failures = 0;
 #define EXPECT(cond, msg) do { if (cond) std::cout << "  [PASS] " << msg << "\n"; else { std::cout << "  [FAIL] " << msg << "\n"; ++failures; } } while (0)

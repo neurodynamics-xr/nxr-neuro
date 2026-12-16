@@ -1,10 +1,10 @@
 // fir1, butter, mscohere, xcorr and istft against SciPy (goldens from golden/gen_signal_design_golden.py: scipy.signal.firwin / butter / coherence / correlate / istft on synthetic data).
-#include "nxr/spectral/line/correlation.h"
-#include "nxr/spectral/line/filters.h"
-#include "nxr/spectral/line/filters_fir_design.h"
-#include "nxr/spectral/line/filters_iir.h"
-#include "nxr/spectral/line/istft.h"
-#include "nxr/spectral/line/spectral.h"
+#include "nxr/signal/correlation.h"
+#include "nxr/signal/filters.h"
+#include "nxr/signal/filters_fir_design.h"
+#include "nxr/signal/filters_iir.h"
+#include "nxr/signal/istft.h"
+#include "nxr/signal/spectral.h"
 #include "golden_keyvalues.h"
 #include "mesh_helpers.h"
 using namespace nxr::spectral;

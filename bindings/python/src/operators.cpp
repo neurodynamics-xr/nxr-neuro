@@ -9,13 +9,13 @@
 #include <map>
 #include <optional>
 
-#include "nxr/geometry/dec.h"
-#include "nxr/geometry/dirac.h"
-#include "nxr/geometry/eigen.h"
-#include "nxr/geometry/factorization.h"
-#include "nxr/spectral/surface/hodge_atoms.h"
-#include "nxr/spectral/surface/intrinsic_forms.h"
-#include "nxr/spectral/surface/phase_gradient.h"
+#include "nxr/exterior_calculus/dec.h"
+#include "nxr/spectral_geometry/dirac.h"
+#include "nxr/spectral_geometry/eigen.h"
+#include "nxr/exterior_calculus/factorization.h"
+#include "nxr/spectral_geometry/hodge_atoms.h"
+#include "nxr/spectral_geometry/intrinsic_forms.h"
+#include "nxr/grids/phase_gradient.h"
 #include "surface.h"
 
 namespace nxrpy {
@@ -240,7 +240,7 @@ nb::dict intrinsic_complex(const nb::dict& surface, double star1_floor) {
   return intrinsic_complex_out(std::move(c));
 }
 
-// the 1-forms of the intrinsic complex (nxr/spectral/surface/intrinsic_forms.h) <-> tangent vectors
+// the 1-forms of the intrinsic complex (nxr/spectral_geometry/intrinsic_forms.h) <-> tangent vectors
 Eigen::MatrixXd sharp(const nb::dict& complex, const Eigen::MatrixXd& w) {
   const nxr::spectral::IntrinsicComplex c = intrinsic_complex_in(complex);
   if (w.rows() != c.nE) throw std::invalid_argument("the 1-form has " + std::to_string(w.rows()) + " rows; the intrinsic complex has " + std::to_string(c.nE) + " edges");
@@ -343,7 +343,7 @@ Eigen::MatrixXd phase_gradient_edges(const nb::dict& complex, const Eigen::Matri
   return on_complex(complex, [&](const nxr::spectral::IntrinsicComplex& c) { return nxr::spectral::phaseGradient(c, x); });
 }
 
-// the vertex discretisation (nxr/spectral/surface/phase_gradient.h, the reference): the mesh's vertex gradient, the current and the gradient as vectors at the vertices
+// the vertex discretisation (nxr/grids/phase_gradient.h, the reference): the mesh's vertex gradient, the current and the gradient as vectors at the vertices
 nb::tuple vertex_gradient(const Array2<double>& positions, const Array2<int32_t>& faces) {
   if (positions.shape(1) != 3 || faces.shape(1) != 3) throw std::invalid_argument("positions and faces are [n, 3]");
   const Eigen::MatrixXd P = to_matrix<double>(positions);

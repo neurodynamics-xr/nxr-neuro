@@ -1,4 +1,4 @@
-"""THE OPERATIONS LIBRARY (compute/include/nxr/operators/operation.h): every operation of the library that nxr-neuro realises, declared with the operator
+"""THE OPERATIONS LIBRARY (compute/include/nxr/core/operation.h): every operation of the library that nxr-neuro realises, declared with the operator
 attributes, read only. Look an operation up by its library id, or list a family, a toolbox or a tag:
 
     from nxr_neuro import operations

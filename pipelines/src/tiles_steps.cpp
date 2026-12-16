@@ -24,13 +24,13 @@
 
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/frames.h"
-#include "nxr/grid/dyadic.h"
-#include "nxr/selection/reduce.h"
+#include "nxr/grids/dyadic.h"
+#include "nxr/grids/reduce.h"
 #include "nxr/pipelines/registry.h"
 #include "nxr/pipelines/select_nodes.h"
 #include "nxr/core/quantity.h"
-#include "nxr/grid/addresses.h"
-#include "nxr/grid/partition.h"
+#include "nxr/grids/addresses.h"
+#include "nxr/grids/partition.h"
 
 namespace nxr::pipelines::expression {
 

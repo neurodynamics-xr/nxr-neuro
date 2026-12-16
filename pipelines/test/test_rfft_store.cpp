@@ -26,8 +26,8 @@
 #include "nxr/io/subject_api.h"
 #include "nxr/io/task/task.h"
 #include "nxr/io/testing/probe.h"
-#include "nxr/spectral/line/filters.h"
-#include "nxr/spectral/line/fourier.h"
+#include "nxr/signal/filters.h"
+#include "nxr/signal/fourier.h"
 #include "run_definition.h"
 
 using namespace nxr::io;

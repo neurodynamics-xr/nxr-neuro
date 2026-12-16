@@ -30,14 +30,14 @@
 
 #include <Eigen/Dense>
 
-#include "nxr/spectral/line/fourier.h"
+#include "nxr/signal/fourier.h"
 #include "nxr/expression/node.h"
-#include "nxr/spectral/surface/hodge_synthesis_weights.h"
+#include "nxr/spectral_geometry/hodge_synthesis_weights.h"
 #include "nxr/meeg/mapping/sources.h"
-#include "nxr/optimisation/opticalflow.h"
-#include "nxr/optimisation/opticalflow_methods.h"
-#include "nxr/spectral/line/timefilterbank.h"
-#include "nxr/spectral/line/wavelet.h"
+#include "nxr/spectral_geometry/opticalflow.h"
+#include "nxr/spectral_geometry/opticalflow_methods.h"
+#include "nxr/signal/timefilterbank.h"
+#include "nxr/signal/wavelet.h"
 
 namespace nxr::pipelines::expression {
 

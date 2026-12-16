@@ -20,13 +20,13 @@
 #include "nxr/pipelines/measurement_nodes.h"
 #include "nxr/pipelines/registry.h"
 #include "nxr/core/quantity.h"
-#include "nxr/selection/edges.h"
-#include "nxr/selection/events.h"
-#include "nxr/selection/peaks.h"
-#include "nxr/spectral/line/fourier.h"
+#include "nxr/grids/edges.h"
+#include "nxr/statistics/events.h"
+#include "nxr/grids/peaks.h"
+#include "nxr/signal/fourier.h"
 #include "nxr/optimisation/gabor.h"
-#include "nxr/spectral/line/timefilterbank.h"
-#include "nxr/spectral/line/wavelet.h"
+#include "nxr/signal/timefilterbank.h"
+#include "nxr/signal/wavelet.h"
 
 namespace nxr::pipelines::expression {
 

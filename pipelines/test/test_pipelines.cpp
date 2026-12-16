@@ -20,7 +20,7 @@
 #include "nxr/io/task/task.h"
 #include "nxr/io/selection_store.h"
 #include "nxr/io/subject_api.h"
-#include "nxr/geometry/dirac.h"
+#include "nxr/spectral_geometry/dirac.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/surface_maps.h"
 #include "nxr/pipelines/eigen.h"

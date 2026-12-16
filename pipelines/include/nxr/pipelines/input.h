@@ -1,7 +1,7 @@
 // nxr-pipelines — what a pipeline reads from a subject's rows, with nxr-io: a stored surface (its row, positions and faces).
 #pragma once
 
-#include "nxr/spectral/surface/hodge_synthesis_weights.h"
+#include "nxr/spectral_geometry/hodge_synthesis_weights.h"
 #include <cstdint>
 #include <optional>
 #include <string>

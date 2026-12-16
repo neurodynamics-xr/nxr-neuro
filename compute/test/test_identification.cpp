@@ -14,7 +14,7 @@
 
 #include "golden_io.h"
 #include "nxr/statistics/identification.h"
-#include "nxr/statistics/pca.h"
+#include "nxr/linear_algebra/pca.h"
 
 static int failures = 0;
 #define EXPECT(cond, msg) do { if (cond) std::cout << "  [PASS] " << msg << "\n"; else { std::cout << "  [FAIL] " << msg << "\n"; ++failures; } } while (0)

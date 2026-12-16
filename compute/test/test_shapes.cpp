@@ -6,10 +6,10 @@
 #include <iostream>
 #include <stdexcept>
 
-#include "nxr/spectral/shapes.h"
-#include "nxr/spectral/surface/graphfilterbank.h"
-#include "nxr/spectral/surface/graphtransforms.h"
-#include "nxr/spectral/surface/graphwavelet.h"
+#include "nxr/signal/shapes.h"
+#include "nxr/signal/graphfilterbank.h"
+#include "nxr/signal/graphtransforms.h"
+#include "nxr/spectral_geometry/graphwavelet.h"
 
 static int failures = 0;
 #define EXPECT(cond, msg) do { if (cond) std::cout << "  [PASS] " << msg << "\n"; else { std::cout << "  [FAIL] " << msg << "\n"; ++failures; } } while (0)

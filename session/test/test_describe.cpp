@@ -12,8 +12,8 @@
 #include "check.h"
 #include "nxr/io/classes/classes.h"
 #include "nxr/session/describe.h"
-#include "nxr/spectral/line/timefilterbank.h"
-#include "nxr/spectral/linear_forms.h"
+#include "nxr/signal/timefilterbank.h"
+#include "nxr/spectral_geometry/linear_forms.h"
 
 namespace cl = nxr::io::classes;
 namespace op = nxr::operators;

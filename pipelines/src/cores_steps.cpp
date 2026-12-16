@@ -13,10 +13,10 @@
 #include <limits>
 #include <memory>
 
-#include "nxr/selection/cores.h"
+#include "nxr/geometry/cores.h"
 #include "nxr/statistics/histogram.h"
 #include "nxr/statistics/estimate.h"
-#include "nxr/grid/dyadic.h"
+#include "nxr/grids/dyadic.h"
 #include "nxr/pipelines/input.h"
 #include "nxr/pipelines/point_events.h"
 #include "nxr/pipelines/registry.h"

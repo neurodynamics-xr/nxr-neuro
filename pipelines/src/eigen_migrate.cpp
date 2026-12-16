@@ -21,8 +21,8 @@
 #include "nxr/pipelines/eigen.h"
 #include "nxr/pipelines/eigen_migrate.h"
 #include "nxr/pipelines/input.h"
-#include "nxr/selection/selection.h"
-#include "nxr/spectral/surface/intrinsic_forms.h"
+#include "nxr/grids/selection.h"
+#include "nxr/spectral_geometry/intrinsic_forms.h"
 
 namespace nxr::pipelines {
 

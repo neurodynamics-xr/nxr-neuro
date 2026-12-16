@@ -31,7 +31,7 @@
 #include "nxr/io/task/handle.h"
 #include "nxr/session/describe.h"
 #include "nxr/session/grid_of.h"
-#include "nxr/spectral/linear_forms.h"
+#include "nxr/spectral_geometry/linear_forms.h"
 #include "nxr/session/objects.h"
 #include "nxr/session/replica.h"
 #include "nxr/session/session.h"
@@ -412,7 +412,7 @@ std::function<void(const ss::Message&)> callback_js(val f) {
 
 }  // namespace
 
-// ── THE LINEAR OPERATOR (nxr/operators/linear_operator.h; the transforms' forms nxr/spectral/linear_forms.h): built, applied, described for another executor ──
+// ── THE LINEAR OPERATOR (nxr/linear_algebra/linear_operator.h; the transforms' forms nxr/spectral_geometry/linear_forms.h): built, applied, described for another executor ──
 namespace ops = nxr::operators;
 /** one operator (a handle to its form: cheap to copy) */
 struct LinearOp {

@@ -4,7 +4,7 @@
 //     power-partition bank on the whole record in one block (parity up to nxr's float32); the frame of a sample is the golden's (the frame grid is a selection, its tiles one of the inputs);
 //   - the result does not depend on the block size or on how the record is cut into blocks (sums add, maxima merge);
 //   - the power partition's band powers add to the broadband power; the Morlet shape chunked with a halo matches the same filter over the whole record.
-#include "nxr/spectral/line/wavelet.h"
+#include "nxr/signal/wavelet.h"
 #include <cmath>
 #include <limits>
 #include <fstream>
@@ -16,12 +16,12 @@
 
 #include <algorithm>
 #include <complex>
-#include "nxr/grid/dyadic.h"
-#include "nxr/selection/reduce.h"
-#include "nxr/spectral/line/timefilterbank.h"
+#include "nxr/grids/dyadic.h"
+#include "nxr/grids/reduce.h"
+#include "nxr/signal/timefilterbank.h"
 #include "nxr/meeg/kernels/inverse.h"
-#include "nxr/grid/bands.h"
-#include "nxr/selection/resolved.h"
+#include "nxr/grids/bands.h"
+#include "nxr/grids/resolved.h"
 
 static int fails = 0;
 #define EXPECT(c, m) do { if (!(c)) { ++fails; std::cout << "  [FAIL] " << m << "\n"; } } while (0)

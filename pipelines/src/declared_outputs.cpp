@@ -6,7 +6,7 @@
 #include "nxr/bst/frequency.h"
 #include "nxr/io/errors.h"
 #include "nxr/io/spatial_bands.h"
-#include "nxr/selection/selection.h"
+#include "nxr/grids/selection.h"
 #include "nxr/io/fibers.h"
 #include "nxr/io/finder.h"
 #include "nxr/io/layout.h"

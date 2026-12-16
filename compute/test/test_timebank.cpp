@@ -1,9 +1,9 @@
 // nxr::timebank: parity with Rheome's @timefilterbank (goldens/gen_timebank_golden.m) and MATLAB's cwtfilterbank (Morse · Amor · Bump), with nxr's frames.py /
 // kernels.py / joint.py / rotary.py (gen_timebank_nxr.py) and the Studio's windowFrame / chain.ts (gen_timebank_studio.mts), and the frame's own laws
 // (tight reconstruction, DC and Nyquist identical across gain, two-sided rotation sense, refusals). Synthetic data only.
-#include "nxr/spectral/line/timefilterbank.h"
-#include "nxr/spectral/line/wavelet.h"
-#include "nxr/selection/band_energy.h"
+#include "nxr/signal/timefilterbank.h"
+#include "nxr/signal/wavelet.h"
+#include "nxr/signal/band_energy.h"
 using nxr::spectral::wt; using nxr::spectral::iwt; using nxr::spectral::iwtComplex;
 #include "golden_io.h"
 #include "mesh_helpers.h"

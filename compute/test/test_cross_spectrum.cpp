@@ -4,7 +4,7 @@
 //   wtBlock    chunks with the band's halo (haloOf: its taps' length) transformed one by one give, on their own columns, what the whole record transformed at once
 //                      gives (a Meyer band [8, 12] Hz); the FFT route equals the taps route (the same Meyer gain: even and odd taps) away from the
 //                      record's ends; a Morlet member returns a tone's amplitude (gain 2: |c| = A); the own columns' shape.
-#include "nxr/spectral/line/wavelet.h"
+#include "nxr/signal/wavelet.h"
 #include <Eigen/Dense>
 #include <cmath>
 #include <map>
@@ -12,10 +12,10 @@
 #include <iostream>
 #include <random>
 
-#include "nxr/spectral/surface/graphfilterbank.h"
+#include "nxr/signal/graphfilterbank.h"
 #include "measurement_helpers.h"
-#include "nxr/spectral/line/filters_fir.h"
-#include "nxr/spectral/line/timefilterbank.h"
+#include "nxr/signal/filters_fir.h"
+#include "nxr/signal/timefilterbank.h"
 
 using C = std::complex<double>;
 static int failures = 0;

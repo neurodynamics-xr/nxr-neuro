@@ -13,14 +13,14 @@
 // per-subject maps, which keep one instance per id; the session holds strong references to what is in play); the made objects not stored yet (a made
 // selection is a classes instance with `stored()` false and its value, nxr-neuro's selection value); the selections in play and the active one; THE
 // ADDRESS, one cell of a manifold's grid with its levels (space: a tile of a level and its anchor vertex; time: a cell of a level and its anchor sample;
-// nxr/grid/grid.h); the clock (time, playing, rate, loop, span, clip span); the undo and redo histories; the log.
+// nxr/grids/grid.h); the clock (time, playing, rate, loop, span, clip span); the undo and redo histories; the log.
 //
 // THE OPERATIONS ($defs.session_operation): open_subject, close_subject, make_selection, combine_selections (union, intersection, difference: nxr-neuro's
 // selection algebra), select, store (written through `add selection` WITH its id, then adopted by its subject: the id never changes), set_address,
 // address_coarser, address_finer, address_move (to a neighbour), address_level, set_grid_mode, store_grid_tree, seek, set_rate, play, pause, set_loop, set_span,
 // set_clip_span, set_cell_span, undo, redo; THE DISPLAY LAYERS (below): add_display_layer, remove_display_layer, update_display_layer, set_visible, move_display_layer,
 // set_look, set_slot, set_active_display_layer; NAVIGATION (nxr/session/navigation.h): set_navigation_preset, set_heading, set_camera, turn_left, turn_right, step_forward,
-// step_backward. THE GRID'S MODE (nxr/grid/grid.h, GridMode: dyadic ratio 2, the starting one; dyadic ratio 4; uniform with a grid cell size) is
+// step_backward. THE GRID'S MODE (nxr/grids/grid.h, GridMode: dyadic ratio 2, the starting one; dyadic ratio 4; uniform with a grid cell size) is
 // part of the state and switched by `set_grid_mode` at any time: the address keeps its anchors and moves to the nearest level of the new mode;
 // selections never depend on it. A result computed per cell records the mode (state `grid_mode`).
 // THE HEADING AND ITS PRESET are part of the address: a tangent direction at the anchor vertex (an angle in its tangent basis) and the preset that carries
@@ -52,10 +52,10 @@
 #include <utility>
 #include <vector>
 
-#include "nxr/grid/grid.h"
+#include "nxr/grids/grid.h"
 #include "nxr/io/classes/classes.h"
 #include "nxr/io/json_text.h"
-#include "nxr/selection/selection.h"
+#include "nxr/grids/selection.h"
 #include "nxr/session/grid_of.h"
 #include "nxr/session/navigation.h"
 

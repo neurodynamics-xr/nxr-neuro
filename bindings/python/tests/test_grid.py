@@ -1,4 +1,4 @@
-"""The grid of a manifold through the binding (session/include/nxr/grid/grid.h): `Manifold.grid()` on a synthetic dataset (a sphere, its channels, a
+"""The grid of a manifold through the binding (compute/include/nxr/grids/grid.h): `Manifold.grid()` on a synthetic dataset (a sphere, its channels, a
 line, their products), the modes, the order and the boundary (Manifold.to_grid / from_grid), the degenerate cases. The numbers themselves are the C++ tests' (test_grid, test_session)."""
 
 import numpy as np

@@ -14,7 +14,7 @@
 #include "nxr/pipelines/measure.h"
 #include "nxr/pipelines/meeg.h"
 #include "nxr/pipelines/registration.h"
-#include "nxr/spectral/line/crossspectral.h"
+#include "nxr/signal/crossspectral.h"
 
 using namespace nxr::io;
 namespace fs = std::filesystem;

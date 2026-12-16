@@ -1,4 +1,4 @@
-# nxr_compute: the MEG and EEG toolbox's sensor space (channel positions, the EEG montage; the forward models and inverse kernels are the nxr_meeg library, meeg/).
+# nxr_compute: the MEG and EEG toolbox's sensor space, layer 2 (channel positions, the EEG montage; the forward models and inverse kernels are the nxr_meeg library, meeg/).
 # Its headers are compute/include/nxr/meeg/sensors/, its sources compute/src/meeg/sensors/: the sources, their per-file flags and the tests. Included by compute/CMakeLists.txt.
 # Paths are relative to compute/.
 

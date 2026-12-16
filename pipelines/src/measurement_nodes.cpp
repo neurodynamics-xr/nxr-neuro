@@ -19,18 +19,18 @@
 #include <set>
 
 #include "nxr/geometry/intrinsic_surface.h"
-#include "nxr/grid/dyadic.h"
+#include "nxr/grids/dyadic.h"
 #include "nxr/statistics/estimate.h"
-#include "nxr/selection/measures.h"
-#include "nxr/selection/reduce.h"
-#include "nxr/selection/roll_up.h"
+#include "nxr/grids/measures.h"
+#include "nxr/grids/reduce.h"
+#include "nxr/grids/roll_up.h"
 #include "nxr/statistics/summarize.h"
 #include "nxr/core/quantity.h"
-#include "nxr/selection/events.h"
-#include "nxr/grid/addresses.h"
-#include "nxr/grid/partition.h"
-#include "nxr/selection/resolved.h"
-#include "nxr/selection/selection.h"
+#include "nxr/statistics/events.h"
+#include "nxr/grids/addresses.h"
+#include "nxr/grids/partition.h"
+#include "nxr/grids/resolved.h"
+#include "nxr/grids/selection.h"
 
 namespace nxr::pipelines::expression {
 

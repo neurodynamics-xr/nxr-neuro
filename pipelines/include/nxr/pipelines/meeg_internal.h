@@ -13,7 +13,7 @@
 
 #include "nxr/pipelines/input.h"
 #include "nxr/pipelines/meeg.h"
-#include "nxr/spectral/joint/speedspectrum.h"
+#include "nxr/signal/speedspectrum.h"
 
 namespace nxr::pipelines::internal {
 

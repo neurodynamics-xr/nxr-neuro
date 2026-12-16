@@ -14,10 +14,10 @@
 
 #include "check.h"
 #include "mesh_helpers.h"
-#include "nxr/geometry/dec.h"
+#include "nxr/exterior_calculus/dec.h"
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/session/grid_of.h"
-#include "nxr/spectral/surface/graphwavelet.h"
+#include "nxr/spectral_geometry/graphwavelet.h"
 
 namespace mf = nxr::session;
 namespace fb = nxr::spectral::graphfilterbank;

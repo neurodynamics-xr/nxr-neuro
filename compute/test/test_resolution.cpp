@@ -1,10 +1,10 @@
-// THE RESOLUTION OF A LINEAR ESTIMATE (nxr/operators/resolution.h), on random synthetic maps: the point spreads are R's columns and the cross-talk R's rows (R = K G formed here only to
+// THE RESOLUTION OF A LINEAR ESTIMATE (nxr/linear_algebra/resolution.h), on random synthetic maps: the point spreads are R's columns and the cross-talk R's rows (R = K G formed here only to
 // check); a minimum-norm read-back of a full-rank G in the noiseless limit resolves every source (R = I); wrong sizes and indices are refused.
 #include <random>
 #include <stdexcept>
 
 #include "check.h"
-#include "nxr/operators/resolution.h"
+#include "nxr/linear_algebra/resolution.h"
 
 int main() {
   std::mt19937 rng(3);

@@ -11,11 +11,11 @@
 #include <Eigen/Dense>
 
 #include "nxr/io/classes/classes.h"
-#include "nxr/operators/linear_operator.h"
+#include "nxr/linear_algebra/linear_operator.h"
 
 namespace nxr::session {
 
-// THE SELECTION ALGEBRA (compute's nxr/selection/combine.h): two selections of one manifold, both cells (indices) or both spans on a line; the result a made
+// THE SELECTION ALGEBRA (compute's nxr/grids/combine.h): two selections of one manifold, both cells (indices) or both spans on a line; the result a made
 // selection of the same kind on the same manifold. `toggle` flips the cells (or the stretches) of `b` in `a`: (a − b) ∪ (b − a). A labelling is refused (pick
 // its members as cells first). `name` empty: one written from the operands' names.
 std::shared_ptr<io::classes::Selection> union_of(const std::shared_ptr<io::classes::Selection>& a, const std::shared_ptr<io::classes::Selection>& b, const std::string& name = "");

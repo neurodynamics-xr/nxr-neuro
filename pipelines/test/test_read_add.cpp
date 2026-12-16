@@ -21,7 +21,7 @@
 #include "nxr/io/measures.h"
 #include "nxr/io/task/handle.h"
 #include "nxr/io/task/task.h"
-#include "nxr/operators/linear_operator.h"
+#include "nxr/linear_algebra/linear_operator.h"
 #include "nxr/pipelines/face.h"
 
 using namespace nxr::io;

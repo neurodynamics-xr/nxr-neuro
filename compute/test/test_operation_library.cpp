@@ -1,4 +1,4 @@
-// THE OPERATIONS LIBRARY IN CODE (nxr/operators/operation.h):
+// THE OPERATIONS LIBRARY IN CODE (nxr/core/operation.h):
 //   1. the declarations are complete and consistent: ids unique; family, toolbox, layer, tags, manifold kinds and value types from the controlled lists;
 //      every form realised by at least one function, which is also a C++ realisation; every named C++ function present in its file;
 //   2. the lookups (by id, family, toolbox, tag) and the table written from the declarations;
@@ -16,7 +16,7 @@
 #include <vector>
 
 #include "check.h"
-#include "nxr/operators/operation.h"
+#include "nxr/core/operation.h"
 
 namespace ops = nxr::operators;
 

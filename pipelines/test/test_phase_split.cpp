@@ -16,11 +16,11 @@
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/expression/dispatch.h"
 #include "nxr/expression/node.h"
-#include "nxr/selection/measures.h"
-#include "nxr/geometry/dirac.h"
-#include "nxr/geometry/eigen.h"
+#include "nxr/grids/measures.h"
+#include "nxr/spectral_geometry/dirac.h"
+#include "nxr/spectral_geometry/eigen.h"
 #include "nxr/pipelines/form_steps.h"
-#include "nxr/spectral/surface/intrinsic_forms.h"
+#include "nxr/spectral_geometry/intrinsic_forms.h"
 
 namespace ng = nxr::expression;
 using ng::Json;

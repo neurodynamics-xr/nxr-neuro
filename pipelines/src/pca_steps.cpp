@@ -22,7 +22,7 @@
 #include <Eigen/Dense>
 
 #include "nxr/expression/node.h"
-#include "nxr/statistics/pca.h"
+#include "nxr/linear_algebra/pca.h"
 
 namespace nxr::pipelines::expression {
 

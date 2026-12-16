@@ -9,7 +9,7 @@
 #include <Eigen/Dense>
 
 #include "check.h"
-#include "nxr/spectral/joint/tile_network.h"
+#include "nxr/spectral_geometry/tile_network.h"
 
 using namespace nxr::spectral;
 

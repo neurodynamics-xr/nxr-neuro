@@ -17,12 +17,12 @@
 #include "run_definition.h"
 #include "nxr/io/task/task.h"
 #include "nxr/bst/entities.h"
-#include "nxr/spectral/line/crossspectral.h"
-#include "nxr/core/congruence.h"
-#include "nxr/spectral/line/polarisation.h"
+#include "nxr/signal/crossspectral.h"
+#include "nxr/linear_algebra/congruence.h"
+#include "nxr/signal/polarisation.h"
 #include "nxr/pipelines/frames.h"
 #include "nxr/pipelines/meeg.h"
-#include "nxr/spectral/line/timefilterbank.h"
+#include "nxr/signal/timefilterbank.h"
 
 using namespace nxr::io;
 using namespace nxr::pipelines;

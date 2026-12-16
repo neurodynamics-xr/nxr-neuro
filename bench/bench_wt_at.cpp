@@ -1,6 +1,6 @@
 // wt at frame instants: one band's analytic signal of a 2^15-sample chunk (64 channels) read at 512 fractional instants. Synthetic data, fixed seed.
 #include "bench.h"
-#include "nxr/spectral/line/wavelet.h"
+#include "nxr/signal/wavelet.h"
 #include <random>
 
 int main() {

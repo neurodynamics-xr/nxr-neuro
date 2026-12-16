@@ -29,7 +29,7 @@
 #include <vector>
 
 #include "nxr/geometry/frames.h"
-#include "nxr/grid/grid.h"
+#include "nxr/grids/grid.h"
 
 namespace nxr::session {
 

@@ -3,7 +3,7 @@
 // for usage patterns.
 
 /** Sparse matrix in COO triplet form. Always real double. */
-/** a declared operation of the library (compute/include/nxr/operators/operation.h), read only */
+/** a declared operation of the library (compute/include/nxr/core/operation.h), read only */
 export interface OperationEnd { manifold: string; cells: string; value: string }
 export interface OperationDeclaration {
   id: string; name: string; family: string; layer: number; toolbox: string; tags: string[]

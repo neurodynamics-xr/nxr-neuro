@@ -1,5 +1,5 @@
 /**
- * test_factorization.cpp — the factorizations are data products (nxr/geometry/factorization.h), made once by the caller.
+ * test_factorization.cpp — the factorizations are data products (nxr/exterior_calculus/factorization.h), made once by the caller.
  *
  *   2. Each factor's solve is bit-for-bit identical to a freshly-built reference factor (the solvers the former cache held) — the contract that
  *      lets Poisson / Hodge / direction-field use them with confidence; the co-exact one is geometry-central's SquareSolver.
@@ -10,21 +10,21 @@
 #include "nxr/geometry/curvature.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/transport.h"
-#include "nxr/spectral/surface/surface_calculus.h"
+#include "nxr/exterior_calculus/surface_calculus.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/mesh.h"
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/geometry/trivial_connection.h"
+#include "nxr/exterior_calculus/trivial_connection.h"
 #include "nxr/geometry/parametrization.h"
-#include "nxr/geometry/factorization.h"
-#include "nxr/geometry/dec.h"
-#include "nxr/geometry/dirac.h"
-#include "nxr/geometry/laplacians.h"
-#include "nxr/geometry/eigen.h"
-#include "nxr/spectral/surface/hodge_split.h"
-#include "nxr/geometry/assembled.h"
-#include "nxr/geometry/fields.h"
+#include "nxr/exterior_calculus/factorization.h"
+#include "nxr/exterior_calculus/dec.h"
+#include "nxr/spectral_geometry/dirac.h"
+#include "nxr/exterior_calculus/laplacians.h"
+#include "nxr/spectral_geometry/eigen.h"
+#include "nxr/exterior_calculus/hodge_split.h"
+#include "nxr/exterior_calculus/assembled.h"
+#include "nxr/spectral_geometry/fields.h"
 
 #include <Eigen/SparseCholesky>
 #include <Eigen/SparseLU>

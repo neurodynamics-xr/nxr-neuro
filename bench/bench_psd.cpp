@@ -1,6 +1,6 @@
 // psd of a 64-channel chunk (2^15 samples at 1000 Hz), Brainstorm's default options. Synthetic data, fixed seed.
 #include "bench.h"
-#include "nxr/spectral/line/spectral.h"
+#include "nxr/signal/spectral.h"
 #include <random>
 
 int main() {

@@ -9,7 +9,7 @@
 #include <random>
 
 #include "check.h"
-#include "nxr/spectral/line/spectral.h"
+#include "nxr/signal/spectral.h"
 #include "run_definition.h"
 #include "nxr/io/task/task.h"
 #include "golden_io.h"
@@ -19,7 +19,7 @@
 #include "nxr/pipelines/meeg.h"
 #include "nxr/pipelines/measure.h"
 #include "nxr/io/measures.h"
-#include "nxr/spectral/line/spectral.h"
+#include "nxr/signal/spectral.h"
 
 using namespace nxr::io;
 using namespace nxr::pipelines;

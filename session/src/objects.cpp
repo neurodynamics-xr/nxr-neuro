@@ -16,9 +16,9 @@
 #include "nxr/expression/node.h"
 #include "nxr/pipelines/input.h"
 #include "nxr/pipelines/operator_steps.h"
-#include "nxr/selection/combine.h"
-#include "nxr/spectral/linear_forms.h"
-#include "nxr/spectral/surface/mode_spectrum.h"
+#include "nxr/grids/combine.h"
+#include "nxr/spectral_geometry/linear_forms.h"
+#include "nxr/spectral_geometry/mode_spectrum.h"
 
 namespace nxr::session {
 

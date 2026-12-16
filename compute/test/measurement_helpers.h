@@ -8,7 +8,7 @@
 
 #include "nxr/statistics/histogram.h"
 #include "nxr/statistics/estimate.h"
-#include "nxr/selection/reduce.h"
+#include "nxr/grids/reduce.h"
 
 struct CrossSpectrumTiles {
   std::vector<Eigen::MatrixXcd> sum;      // [tiles], each [channels x channels]

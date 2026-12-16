@@ -1,11 +1,11 @@
 // nxr::jointbank: parity with Rheome (@jointfilterbank + +jtv, goldens/gen_jointbank_golden.m) on a synthetic sphere spectrum, with nxr's ridge_filter
 // (gen_timebank_nxr.py), and the joint frame's own laws (separable bounds are products, exact and polynomial transforms, rotation sense on a ridge,
 // refusals). Synthetic data only.
-#include "nxr/spectral/joint/jointwavelet.h"
-#include "nxr/spectral/line/wavelet.h"
-#include "nxr/spectral/surface/graphtransforms.h"
-#include "nxr/selection/band_energy.h"
-#include "nxr/spectral/joint/jointfilterbank.h"
+#include "nxr/spectral_geometry/jointwavelet.h"
+#include "nxr/signal/wavelet.h"
+#include "nxr/signal/graphtransforms.h"
+#include "nxr/signal/band_energy.h"
+#include "nxr/signal/jointfilterbank.h"
 #include "golden_io.h"
 #include "mesh_helpers.h"
 #include <random>

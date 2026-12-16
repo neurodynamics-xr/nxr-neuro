@@ -16,7 +16,7 @@
 #include "check.h"
 #include "hemispheres.h"
 #include "mesh_helpers.h"
-#include "nxr/spectral/surface/forms.h"
+#include "nxr/exterior_calculus/forms.h"
 #include "nxr/io.h"
 #include "nxr/pipelines/eigen.h"
 #include "nxr/pipelines/meeg_internal.h"

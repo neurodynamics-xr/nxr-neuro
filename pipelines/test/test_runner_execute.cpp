@@ -16,13 +16,13 @@
 #include "check.h"
 #include "store_at.h"
 #include "nxr/bst/entities.h"
-#include "nxr/spectral/line/timefilterbank.h"
+#include "nxr/signal/timefilterbank.h"
 #include "nxr/io/yaml.h"
 #include "nxr/pipelines/frames.h"
 #include "nxr/pipelines/runner.h"
-#include "nxr/spectral/line/filters_fir.h"
+#include "nxr/signal/filters_fir.h"
 #include "nxr/geometry/surface_arrays.h"
-#include "nxr/spectral/surface/intrinsic_forms.h"
+#include "nxr/spectral_geometry/intrinsic_forms.h"
 #include "nxr/pipelines/registry.h"
 
 using namespace nxr::io;

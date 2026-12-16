@@ -11,11 +11,11 @@
 #include <string>
 #include <vector>
 
-#include "nxr/selection/selection.h"
-#include "nxr/spectral/surface/graphfilterbank.h"
-#include "nxr/spectral/line/kernel_gains.h"
-#include "nxr/spectral/joint/spectral_flow.h"
-#include "nxr/spectral/line/timefilterbank.h"
+#include "nxr/grids/selection.h"
+#include "nxr/signal/graphfilterbank.h"
+#include "nxr/grids/kernel_gains.h"
+#include "nxr/signal/spectral_flow.h"
+#include "nxr/signal/timefilterbank.h"
 
 static int failures = 0;
 #define EXPECT(cond, msg) do { if (cond) std::cout << "  [PASS] " << msg << "\n"; else { std::cout << "  [FAIL] " << msg << "\n"; ++failures; } } while (0)

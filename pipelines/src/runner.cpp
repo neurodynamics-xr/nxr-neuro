@@ -23,7 +23,7 @@
 #include <sstream>
 
 #include "nxr/io/array_reader.h"
-#include "nxr/spectral/line/fourier.h"
+#include "nxr/signal/fourier.h"
 #include "nxr/io/chunk_loop.h"
 #include "nxr/io/hash.h"
 #include "nxr/io/subject_api.h"

@@ -19,7 +19,7 @@
 
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/io/measures.h"
-#include "nxr/grid/dyadic.h"
+#include "nxr/grids/dyadic.h"
 #include "nxr/pipelines/frames.h"
 #include "nxr/pipelines/input.h"
 #include "nxr/pipelines/meeg_internal.h"

@@ -12,7 +12,7 @@
 
 #include <tuple>
 #include "nxr/pipelines/select_nodes.h"
-#include "nxr/selection/selection.h"
+#include "nxr/grids/selection.h"
 
 #include <memory>
 #include <mutex>
@@ -28,21 +28,21 @@
 #include <Eigen/Dense>
 
 #include "nxr/expression/node.h"
-#include "nxr/grid/constant_q.h"
+#include "nxr/grids/constant_q.h"
 #include "nxr/statistics/covariance.h"
-#include "nxr/spectral/line/filters.h"
-#include "nxr/spectral/surface/graphfilterbank.h"
-#include "nxr/spectral/surface/hodge_synthesis_weights.h"
-#include "nxr/spectral/joint/speedspectrum.h"
-#include "nxr/grid/dyadic.h"
-#include "nxr/spectral/surface/phase_gradient.h"
-#include "nxr/selection/measures.h"
-#include "nxr/selection/reduce.h"
+#include "nxr/signal/filters.h"
+#include "nxr/signal/graphfilterbank.h"
+#include "nxr/spectral_geometry/hodge_synthesis_weights.h"
+#include "nxr/signal/speedspectrum.h"
+#include "nxr/grids/dyadic.h"
+#include "nxr/grids/phase_gradient.h"
+#include "nxr/grids/measures.h"
+#include "nxr/grids/reduce.h"
 #include "nxr/pipelines/spectral_record.h"
 #include "nxr/core/quantity.h"
-#include "nxr/spectral/line/fourier.h"
-#include "nxr/spectral/line/timefilterbank.h"
-#include "nxr/spectral/line/wavelet.h"
+#include "nxr/signal/fourier.h"
+#include "nxr/signal/timefilterbank.h"
+#include "nxr/signal/wavelet.h"
 #include "nxr/meeg/kernels/inverse.h"
 #include "nxr/meeg/kernels/beamformer.h"
 #include "nxr/meeg/analysis/scouts.h"

@@ -1,4 +1,4 @@
-// nxr::session — THE GRID OF A MANIFOLD, MADE OR STORED (nxr/grid/grid.h; a made surface from its mesh in memory) from the classes' instance: computed from its metadata (a line's count, spacing and origin;
+// nxr::session — THE GRID OF A MANIFOLD, MADE OR STORED (nxr/grids/grid.h; a made surface from its mesh in memory) from the classes' instance: computed from its metadata (a line's count, spacing and origin;
 // a product's factors) and, for a surface, from its positions and faces (the cheap lambda_max pass and the ladder), cached while the instance is held,
 // the tree of a surface stored once (store_tree) and checked on every load. A field's grid is its manifold's.
 //
@@ -16,11 +16,11 @@
 #include <string>
 #include <vector>
 
-#include "nxr/grid/grid.h"
+#include "nxr/grids/grid.h"
 #include "nxr/io/classes/classes.h"
-#include "nxr/spectral/joint/jointfilterbank.h"
-#include "nxr/spectral/line/timefilterbank.h"
-#include "nxr/spectral/surface/graphfilterbank.h"
+#include "nxr/signal/jointfilterbank.h"
+#include "nxr/signal/timefilterbank.h"
+#include "nxr/signal/graphfilterbank.h"
 
 namespace nxr::session {
 

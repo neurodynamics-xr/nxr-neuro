@@ -42,22 +42,22 @@
 #include <map>
 #include <optional>
 
-#include "nxr/spectral/surface/graphfilterbank.h"
-#include "nxr/spectral/surface/forms.h"
-#include "nxr/selection/events.h"
+#include "nxr/signal/graphfilterbank.h"
+#include "nxr/exterior_calculus/forms.h"
+#include "nxr/statistics/events.h"
 #include "nxr/statistics/summary.h"
-#include "nxr/spectral/surface/phase_gradient.h"
-#include "nxr/spectral/surface/intrinsic_forms.h"
+#include "nxr/grids/phase_gradient.h"
+#include "nxr/spectral_geometry/intrinsic_forms.h"
 #include "nxr/geometry/surface_arrays.h"
-#include "nxr/spectral/line/timefilterbank.h"
-#include "nxr/spectral/line/wavelet.h"
-#include "nxr/selection/risefall.h"
-#include "nxr/grid/dyadic.h"
+#include "nxr/signal/timefilterbank.h"
+#include "nxr/signal/wavelet.h"
+#include "nxr/grids/risefall.h"
+#include "nxr/grids/dyadic.h"
 #include "nxr/pipelines/input.h"
-#include "nxr/spectral/surface/riesz.h"
+#include "nxr/geometry/riesz.h"
 #include "nxr/pipelines/spatial_band.h"
 #include "nxr/pipelines/meeg_internal.h"
-#include "nxr/spectral/line/filters_fir.h"
+#include "nxr/signal/filters_fir.h"
 
 namespace nxr::pipelines::expression {
 

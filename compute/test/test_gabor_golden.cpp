@@ -7,11 +7,11 @@
 #include <vector>
 
 #include "golden_io.h"
-#include "nxr/selection/edges.h"
-#include "nxr/selection/peaks.h"
+#include "nxr/grids/edges.h"
+#include "nxr/grids/peaks.h"
 #include "nxr/optimisation/gabor.h"
-#include "nxr/spectral/line/timefilterbank.h"
-#include "nxr/spectral/line/wavelet.h"
+#include "nxr/signal/timefilterbank.h"
+#include "nxr/signal/wavelet.h"
 
 static int failures = 0;
 #define EXPECT(cond, msg) do { if (cond) std::cout << "  [PASS] " << msg << "\n"; else { std::cout << "  [FAIL] " << msg << "\n"; ++failures; } } while (0)

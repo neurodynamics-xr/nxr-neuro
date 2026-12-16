@@ -5,9 +5,9 @@
 #include <random>
 
 #include "golden_io.h"
-#include "nxr/spectral/surface/hodge_synthesis_weights.h"
-#include "nxr/spectral/surface/mode_power.h"
-#include "nxr/spectral/line/spectral.h"
+#include "nxr/spectral_geometry/hodge_synthesis_weights.h"
+#include "nxr/signal/mode_power.h"
+#include "nxr/signal/spectral.h"
 
 using namespace nxr::spectral;
 using Eigen::MatrixXd;

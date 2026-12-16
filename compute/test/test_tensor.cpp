@@ -8,9 +8,9 @@
 
 #include "check.h"
 #include "nxr/meeg/mapping/sources.h"
-#include "nxr/spectral/line/spectral.h"
-#include "nxr/core/congruence.h"
-#include "nxr/spectral/line/polarisation.h"
+#include "nxr/signal/spectral.h"
+#include "nxr/linear_algebra/congruence.h"
+#include "nxr/signal/polarisation.h"
 
 using namespace nxr::meeg;
 using namespace nxr::spectral;

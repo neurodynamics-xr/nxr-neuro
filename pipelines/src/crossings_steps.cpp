@@ -18,9 +18,9 @@
 
 #include "nxr/geometry/charts.h"
 #include "nxr/geometry/intrinsic_surface.h"
-#include "nxr/selection/track_crossings.h"
+#include "nxr/geometry/track_crossings.h"
 #include "nxr/geometry/frames.h"
-#include "nxr/grid/dyadic.h"
+#include "nxr/grids/dyadic.h"
 #include "nxr/pipelines/frames.h"
 #include "nxr/pipelines/input.h"
 #include "nxr/pipelines/meeg_internal.h"

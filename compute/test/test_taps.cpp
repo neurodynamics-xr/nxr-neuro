@@ -4,7 +4,7 @@
 // THE HALO (a chunk convolved with K samples of context on each side equals the whole recording's result on its columns, to the bit); THE ANALYTIC SIGNAL
 // (a 10 Hz cosine through the alpha band's even and odd taps is e^{iωt}: a constant amplitude and a phase advancing 2π·10/fs a sample); Σ h = G(0) = 0 for
 // a band-pass; refusals.
-#include "nxr/spectral/line/filters_fir.h"
+#include "nxr/signal/filters_fir.h"
 
 #include <cmath>
 #include <complex>
@@ -18,7 +18,7 @@
 #include <string>
 #include <vector>
 
-#include "nxr/spectral/line/timefilterbank.h"
+#include "nxr/signal/timefilterbank.h"
 
 static const std::string kDir = NXR_TEST_GOLDEN_DIR;
 static int fails = 0;

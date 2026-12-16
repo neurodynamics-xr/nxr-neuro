@@ -1,8 +1,8 @@
 // nxr::speedspectrum on synthetic mode series (no data): a travelling wave (a degenerate mode pair in quadrature at f, wavenumber mu) puts the speed
 // histogram's peak at 2 pi f / mu and its tile's quadrature fraction high; a standing oscillation (the same modes in phase) has the same tile energy
 // and quadrature fraction ~0; the tiles of a tight bank sum to the power. The mode series go through the real CrossWelch (one-bin groups).
-#include "nxr/spectral/joint/speedspectrum.h"
-#include "nxr/spectral/line/spectral.h"
+#include "nxr/signal/speedspectrum.h"
+#include "nxr/signal/spectral.h"
 #include "mesh_helpers.h"
 #include <random>
 namespace ss = nxr::spectral::speedspectrum;

@@ -16,13 +16,13 @@
 #include <Eigen/Dense>
 #include <Eigen/Sparse>
 
-#include "nxr/spectral/surface/graphfilterbank.h"
-#include "nxr/spectral/surface/graphtransforms.h"
-#include "nxr/spectral/surface/graphwavelet.h"
-#include "nxr/spectral/joint/jointfilterbank.h"
-#include "nxr/spectral/joint/jointwavelet.h"
-#include "nxr/spectral/line/timefilterbank.h"
-#include "nxr/spectral/line/wavelet.h"
+#include "nxr/signal/graphfilterbank.h"
+#include "nxr/signal/graphtransforms.h"
+#include "nxr/spectral_geometry/graphwavelet.h"
+#include "nxr/signal/jointfilterbank.h"
+#include "nxr/spectral_geometry/jointwavelet.h"
+#include "nxr/signal/timefilterbank.h"
+#include "nxr/signal/wavelet.h"
 
 namespace nxr::bindings {
 

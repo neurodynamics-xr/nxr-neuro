@@ -14,7 +14,7 @@
 #include <string>
 #include <vector>
 
-#include "nxr/selection/reduce.h"
+#include "nxr/grids/reduce.h"
 
 static const std::string kDir = NXR_TEST_GOLDEN_DIR;
 static int fails = 0;

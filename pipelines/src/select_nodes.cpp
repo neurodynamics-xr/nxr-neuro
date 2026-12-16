@@ -24,9 +24,9 @@
 #include "nxr/expression/node.h"
 #include "nxr/pipelines/measurement_nodes.h"
 #include "nxr/core/quantity.h"
-#include "nxr/grid/addresses.h"
-#include "nxr/grid/partition.h"
-#include "nxr/selection/selection.h"
+#include "nxr/grids/addresses.h"
+#include "nxr/grids/partition.h"
+#include "nxr/grids/selection.h"
 
 namespace nxr::pipelines::expression {
 

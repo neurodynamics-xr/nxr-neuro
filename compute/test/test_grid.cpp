@@ -12,8 +12,8 @@
 #include <stdexcept>
 
 #include "nxr/geometry/surface_arrays.h"
-#include "nxr/grid/grid.h"
-#include "nxr/geometry/dec.h"
+#include "nxr/grids/grid.h"
+#include "nxr/exterior_calculus/dec.h"
 
 using namespace nxr::grid;
 

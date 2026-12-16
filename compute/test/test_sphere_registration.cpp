@@ -1,5 +1,5 @@
 // nxr::geometry::registration on synthetic spheres (subdivided icosahedra): the three methods, the weights' rules, the pieces, the precision, the refusals.
-#include "nxr/geometry/resample.h"
+#include "nxr/anatomy/resample.h"
 
 #include <cmath>
 #include <iostream>

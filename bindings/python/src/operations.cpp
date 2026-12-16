@@ -1,9 +1,9 @@
-// nxr::operators' operations library for Python (compute/include/nxr/operators/operation.h): the declarations, read only, as plain dicts; the lookups
+// nxr::operators' operations library for Python (compute/include/nxr/core/operation.h): the declarations, read only, as plain dicts; the lookups
 // are in nxr_neuro/operations.py. A face: the library called, no logic.
 #include <nanobind/nanobind.h>
 #include <nanobind/stl/string.h>
 
-#include "nxr/operators/operation.h"
+#include "nxr/core/operation.h"
 
 namespace nb = nanobind;
 

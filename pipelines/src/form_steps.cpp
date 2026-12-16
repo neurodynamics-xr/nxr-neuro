@@ -20,10 +20,10 @@
 
 #include "nxr/geometry/surface_arrays.h"
 #include "chunk_spectra_readers.h"
-#include "nxr/spectral/line/kernel_gains.h"
+#include "nxr/grids/kernel_gains.h"
 #include "nxr/expression/node.h"
-#include "nxr/spectral/surface/intrinsic_forms.h"
-#include "nxr/spectral/surface/mode_spectrum.h"
+#include "nxr/spectral_geometry/intrinsic_forms.h"
+#include "nxr/spectral_geometry/mode_spectrum.h"
 #include <tuple>
 
 namespace nxr::pipelines::expression {

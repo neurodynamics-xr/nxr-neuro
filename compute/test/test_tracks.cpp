@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-#include "nxr/selection/tracks.h"
+#include "nxr/grids/tracks.h"
 
 static int fails = 0;
 #define EXPECT(c, m) do { if (!(c)) { ++fails; std::cout << "  [FAIL] " << m << "\n"; } } while (0)

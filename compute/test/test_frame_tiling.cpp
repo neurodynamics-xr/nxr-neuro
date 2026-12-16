@@ -10,8 +10,8 @@
 #include <stdexcept>
 #include <vector>
 
-#include "nxr/grid/addresses.h"
-#include "nxr/grid/partition.h"
+#include "nxr/grids/addresses.h"
+#include "nxr/grids/partition.h"
 
 static int fails = 0;
 #define EXPECT(c, m) do { if (!(c)) { ++fails; std::cout << "  [FAIL] " << m << "\n"; } } while (0)

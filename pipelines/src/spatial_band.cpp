@@ -9,12 +9,12 @@
 
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/io/array_reader.h"
-#include "nxr/grid/dyadic.h"
-#include "nxr/spectral/surface/graphwavelet.h"
-#include "nxr/spectral/surface/graphtransforms.h"
+#include "nxr/grids/dyadic.h"
+#include "nxr/spectral_geometry/graphwavelet.h"
+#include "nxr/signal/graphtransforms.h"
 #include "nxr/pipelines/task.h"
-#include "nxr/spectral/surface/riesz.h"
-#include "nxr/spectral/surface/phase_gradient.h"
+#include "nxr/geometry/riesz.h"
+#include "nxr/grids/phase_gradient.h"
 #include "nxr/pipelines/eigen.h"
 #include "nxr/pipelines/meeg_internal.h"
 

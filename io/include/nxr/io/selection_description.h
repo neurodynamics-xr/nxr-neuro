@@ -1,5 +1,5 @@
 // nxr-io — A SELECTION'S DESCRIPTION: what a selection is, as the toolbox holds it in memory. io's own struct (io never includes compute), a field-for-field MIRROR of
-// compute's `nxr::selection::Selection` (compute/include/nxr/selection/selection.h; its Type, Extent, Tiling, Entry and Lookup). A selection compute makes and one io
+// compute's `nxr::selection::Selection` (compute/include/nxr/grids/selection.h; its Type, Extent, Tiling, Entry and Lookup). A selection compute makes and one io
 // loads from file are the same description and follow the same rules; the pipelines (the only place compute and io meet) convert between the two structs field by field
 // (pipelines/include/nxr/pipelines/selection_bridge.h). Spec: docs/specs/2026-11-17-selection-module.md, section 0.
 //

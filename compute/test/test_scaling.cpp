@@ -2,7 +2,7 @@
 #include <iostream>
 #include <random>
 
-#include "nxr/core/algebra.h"
+#include "nxr/linear_algebra/algebra.h"
 
 static int failures = 0;
 #define EXPECT(cond, msg) do { if (cond) std::cout << "  [PASS] " << msg << "\n"; else { std::cout << "  [FAIL] " << msg << "\n"; ++failures; } } while (0)

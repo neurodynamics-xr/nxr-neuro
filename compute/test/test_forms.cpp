@@ -3,7 +3,7 @@
 // and EVERY form of every type equal the Studio's, value by value (float32, to the bit). Then the complex extension: a linear form of re + i·im is
 // form(re) + i·form(im); abs / absq give the envelope over every real and imaginary component; a type without the form, or a length that is not whole
 // frames, is refused.
-#include "nxr/spectral/surface/forms.h"
+#include "nxr/exterior_calculus/forms.h"
 
 #include <cmath>
 #include <cstdio>

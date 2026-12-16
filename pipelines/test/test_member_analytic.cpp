@@ -11,9 +11,9 @@
 #include "nxr/expression/dispatch.h"
 #include "nxr/expression/node.h"
 #include "nxr/pipelines/flow_steps.h"
-#include "nxr/spectral/line/fourier.h"
-#include "nxr/spectral/line/timefilterbank.h"
-#include "nxr/spectral/line/wavelet.h"
+#include "nxr/signal/fourier.h"
+#include "nxr/signal/timefilterbank.h"
+#include "nxr/signal/wavelet.h"
 
 namespace ng = nxr::expression;
 namespace tb = nxr::spectral::timefilterbank;

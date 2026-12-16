@@ -1,4 +1,4 @@
-"""Spans of a series and the bursts of an amplitude series (`nxr/selection/events.h`).
+"""Spans of a series and the bursts of an amplitude series (`nxr/statistics/events.h`).
 
 A span is [start, stop) in samples of the series given (0-based, stop exclusive), with the sample and value of the extreme inside. The series is ANY series
 (a sensor channel, a source or region signal, an amplitude): the functions never know which. Span-wide thresholds (a median, a percentile) are the caller's.

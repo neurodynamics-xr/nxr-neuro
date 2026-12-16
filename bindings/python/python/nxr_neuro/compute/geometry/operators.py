@@ -1,4 +1,4 @@
-"""The operators of a surface (`nxr/geometry/dec.h`, `dirac.h`, `eigen.h`; `nxr::geometry`).
+"""The operators of a surface (`nxr/exterior_calculus/dec.h`, `dirac.h`, `eigen.h`; `nxr::geometry`).
 
 The surface is the dict made by `geometry.surfaceArrays` (the operator mesh: the intrinsic Delaunay triangulation by default). Sparse matrices come back as
 `scipy.sparse` CSC matrices; their edges and faces are the operator mesh's (`geometry.complex`), vertices the input's. `hodgedirac.assemble` and

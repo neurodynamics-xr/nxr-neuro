@@ -1,10 +1,10 @@
-// union_of, intersection_of, difference_of (selection/combine.h) on synthetic selections: elements (indices, point) as masks, spans on one line as interval algebra,
+// union_of, intersection_of, difference_of (grids/combine.h) on synthetic selections: elements (indices, point) as masks, spans on one line as interval algebra,
 // the complement as a difference from the whole, and every refusal with its reason.
 #include <cmath>
 #include <iostream>
 #include <string>
 
-#include "nxr/selection/combine.h"
+#include "nxr/grids/combine.h"
 
 static int failures = 0;
 #define EXPECT(cond, msg) do { if (cond) std::cout << "  [PASS] " << msg << "\n"; else { std::cout << "  [FAIL] " << msg << "\n"; ++failures; } } while (0)

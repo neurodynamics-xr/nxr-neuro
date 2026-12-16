@@ -13,10 +13,10 @@
 
 #include "mesh_helpers.h"
 #include "nxr/geometry/intrinsic_surface.h"
-#include "nxr/selection/measures.h"
-#include "nxr/spectral/surface/intrinsic_forms.h"
-#include "nxr/geometry/dirac.h"
-#include "nxr/geometry/eigen.h"
+#include "nxr/grids/measures.h"
+#include "nxr/spectral_geometry/intrinsic_forms.h"
+#include "nxr/spectral_geometry/dirac.h"
+#include "nxr/spectral_geometry/eigen.h"
 
 static int failures = 0;
 #define EXPECT(cond, msg) do { if (cond) std::cout << "  [PASS] " << msg << "\n"; else { std::cout << "  [FAIL] " << msg << "\n"; ++failures; } } while (0)

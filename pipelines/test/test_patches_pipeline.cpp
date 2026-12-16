@@ -21,10 +21,10 @@
 #include "nxr/io/task/task.h"
 #include "nxr/io/testing/probe.h"
 #include "portable_random.h"
-#include "nxr/selection/events.h"
+#include "nxr/statistics/events.h"
 #include "nxr/io/measures.h"
 #include "nxr/io/statistic.h"
-#include "nxr/grid/dyadic.h"
+#include "nxr/grids/dyadic.h"
 #include "make_grids.h"
 #include "run_definition.h"
 

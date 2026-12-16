@@ -1,16 +1,16 @@
 // nxr::filterbank: parity with Rheome (@graphfilterbank + +graphtransform, goldens from golden/gen_filterbank_golden.m on a synthetic
 // icosphere), with the Studio's dyadic frame (golden/gen_meyer_golden.mts), and the frame's own laws (tightness, reconstruction,
 // eigenbasis vs Chebyshev). Synthetic data only.
-#include "nxr/spectral/surface/graphwavelet.h"
-#include "nxr/selection/band_energy.h"
-#include "nxr/spectral/surface/graphfilterbank.h"
+#include "nxr/spectral_geometry/graphwavelet.h"
+#include "nxr/signal/band_energy.h"
+#include "nxr/signal/graphfilterbank.h"
 #include "mesh_helpers.h"
 #include <cstdlib>
 #include <fstream>
 #include <map>
 #include <sstream>
 #include <string>
-#include "nxr/spectral/line/timefilterbank.h"
+#include "nxr/signal/timefilterbank.h"
 using namespace nxr::spectral::graphfilterbank;
 using nxr::spectral::shapes::meyerBand;
 using namespace nxr::spectral::graphtransforms;

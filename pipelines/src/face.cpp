@@ -18,7 +18,7 @@
 #include "nxr/bst/entities.h"
 #include "nxr/io.h"
 #include "nxr/io/catalogue.h"
-#include "nxr/grid/grid.h"
+#include "nxr/grids/grid.h"
 #include "nxr/io/errors.h"
 #include "nxr/io/finder.h"
 #include "nxr/io/npy.h"
@@ -28,8 +28,8 @@
 #include "nxr/io/task/task.h"
 #include "nxr/io/default_subject.h"
 #include "nxr/io/selection_store.h"
-#include "nxr/selection/roll_up.h"
-#include "nxr/selection/measures.h"
+#include "nxr/grids/roll_up.h"
+#include "nxr/grids/measures.h"
 #include "nxr/pipelines/selection_bridge.h"
 #include "nxr/core/quantity.h"
 #include "nxr/pipelines/definition.h"
@@ -40,9 +40,9 @@
 #include "nxr/pipelines/runner.h"
 #include "nxr/pipelines/step_nodes.h"
 #include "nxr/expression/type_json.h"
-#include "nxr/operators/linear_operator.h"
-#include "nxr/spectral/linear_forms.h"
-#include "nxr/spectral/line/spectral.h"
+#include "nxr/linear_algebra/linear_operator.h"
+#include "nxr/spectral_geometry/linear_forms.h"
+#include "nxr/signal/spectral.h"
 
 namespace nxr::pipelines::face {
 

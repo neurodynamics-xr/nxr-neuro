@@ -13,8 +13,8 @@
 #include <string>
 #include <vector>
 
-#include "nxr/spectral/line/timefilterbank.h"
-#include "nxr/spectral/line/filters_fir.h"
+#include "nxr/signal/timefilterbank.h"
+#include "nxr/signal/filters_fir.h"
 
 static const std::string kDir = NXR_TEST_GOLDEN_DIR;
 static int fails = 0;

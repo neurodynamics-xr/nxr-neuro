@@ -14,7 +14,7 @@
 #include "nxr/io/subject_package.h"
 #include "nxr/pipelines/dispatch.h"
 #include "nxr/pipelines/registry.h"
-#include "nxr/spectral/line/wavelet.h"
+#include "nxr/signal/wavelet.h"
 
 namespace g = nxr::pipelines::expression;
 using nxr::io::Json;

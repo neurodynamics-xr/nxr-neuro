@@ -6,7 +6,7 @@
 #include <stdexcept>
 #include <string>
 
-#include "nxr/statistics/pca.h"
+#include "nxr/linear_algebra/pca.h"
 
 namespace nxr::statistics {
 

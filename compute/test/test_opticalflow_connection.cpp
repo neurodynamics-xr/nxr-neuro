@@ -11,8 +11,8 @@
 
 #include "golden_io.h"
 #include "mesh_helpers.h"
-#include "nxr/optimisation/opticalflow_connection.h"
-#include "nxr/optimisation/opticalflow_methods.h"
+#include "nxr/spectral_geometry/opticalflow_connection.h"
+#include "nxr/spectral_geometry/opticalflow_methods.h"
 
 using namespace nxr::spectral; using namespace nxr::optimisation;
 using Eigen::MatrixXd;

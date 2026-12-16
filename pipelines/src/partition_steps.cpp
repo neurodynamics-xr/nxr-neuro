@@ -19,7 +19,7 @@
 #include "nxr/pipelines/identification_steps.h"
 #include "nxr/pipelines/operator_steps.h"
 #include "nxr/pipelines/pca_steps.h"
-#include "nxr/selection/selection.h"
+#include "nxr/grids/selection.h"
 
 namespace nxr::pipelines::expression {
 

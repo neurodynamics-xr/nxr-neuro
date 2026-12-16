@@ -15,10 +15,10 @@
 #include <stdexcept>
 
 #include "mesh_helpers.h"
-#include "nxr/core/congruence.h"
+#include "nxr/linear_algebra/congruence.h"
 #include "nxr/core/errors.h"
-#include "nxr/geometry/laplacians.h"
-#include "nxr/geometry/eigen.h"
+#include "nxr/exterior_calculus/laplacians.h"
+#include "nxr/spectral_geometry/eigen.h"
 
 using namespace nxr::geometry;
 using C = std::complex<double>;
