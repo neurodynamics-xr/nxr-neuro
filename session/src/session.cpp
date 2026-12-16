@@ -144,7 +144,7 @@ Operation Session::propose(std::string name, Json arguments) const {
   if ((op.name == "make_selection" || op.name == "combine_selections" || op.name == "add_display_layer") && !op.arguments.contains("id")) op.arguments["id"] = io::uuid7();
   if (op.name == "make_selection") op.arrays = {op.arguments["id"].is_string() ? op.arguments["id"].get<std::string>() : std::string()};
   // an operation that makes operators (makes.h): its made objects' ids, made here so every copy uses the same ones
-  if (const auto roles = makes::roles(op.name, op.arguments); !roles.empty() && !op.arguments.contains("made")) {
+  if (const auto roles = makes::roles(op.name, op.arguments, [this](const std::string& id) { return object(id); }); !roles.empty() && !op.arguments.contains("made")) {
     op.arguments["made"] = Json::object();
     for (const auto& r : roles) op.arguments["made"][r] = io::uuid7();
   }
@@ -551,6 +551,22 @@ bool Session::dispatch(const Operation& op, State& s) {
     const auto surface = manifold(text_of(a, "surface"), s);
     const auto intrinsic = a.contains("intrinsic") && a["intrinsic"].is_string() ? manifold(a["intrinsic"].get<std::string>(), s) : nullptr;
     for (auto& m : makes::eigensolve(surface, intrinsic, a)) put_made(std::move(m));
+    return false;
+  }
+
+  if (n == "filterbank_design") {
+    const Json ids = a.value("made", Json::object());
+    if (ids.empty()) throw Refused("filterbank_design: its made objects have no ids (propose it naming its members, or a manifold this copy holds)");
+    bool held = true;
+    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
+    if (held) return false;
+    std::vector<std::shared_ptr<cl::Instance>> lines;
+    for (const auto& l : a.value("lines", Json::array())) {
+      auto o = l.is_string() ? object(l.get<std::string>()) : nullptr;
+      if (!o) throw Refused("filterbank_design: no object " + l.dump() + " (a spectral line or an eigenvalues field) in this copy");
+      lines.push_back(std::move(o));
+    }
+    for (auto& m : makes::filterbank_design(manifold(text_of(a, "manifold"), s), lines, a)) put_made(std::move(m));
     return false;
   }
 

@@ -181,6 +181,14 @@ class Session:
         given = {"surface": _id(surface), **({} if intrinsic is None else {"intrinsic": _id(intrinsic)}), **options}
         return self.do("eigensolve", **given)
 
+    def filterbank_design(self, manifold, lines, members=None, **options) -> dict:
+        """THE FILTERBANK DESIGN of a manifold (its graph, time or joint filterbank, Manifold.filterbank()) made in the session: each member's gains a
+        diagonal operator on the spectral points. `lines`: one a factor, an eigenvalue factor's eigenvalues Field (lambda), a frequency factor's frequency
+        line; a product's gains lie on the product of the lines (`result["arguments"]["made"]["on"]`). The filters' ids: `made["filter_<member>"]`.
+        `members` (default every one); options: mode, ratio, grid_cell_vertices, grid_cell_samples, half_width"""
+        given = {"manifold": _id(manifold), "lines": [_id(l) for l in lines], **({} if members is None else {"members": [int(m) for m in members]}), **options}
+        return self.do("filterbank_design", **given)
+
     def combine(self, how: str, first: str, second: str, name: str | None = None, gesture: str = "") -> dict:
         return self.do("combine_selections", gesture=gesture, how=how, first=first, second=second, **({} if name is None else {"name": name}))
 

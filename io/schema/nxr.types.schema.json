@@ -1861,9 +1861,10 @@
             "set_look",
             "set_slot",
             "set_active_display_layer",
-            "eigensolve"
+            "eigensolve",
+            "filterbank_design"
           ],
-          "$comment": "eigensolve MAKES OPERATORS (a manifold operation, family manifold-op): its proposal names its made objects' ids in arguments.made ({role: id}); the copy that orders the operations computes them and lists them in `arrays`, so every other copy receives them whole and computes nothing. set_camera is LOCAL: applied only by the copy that proposed it, never numbered, logged or sent to another copy (the camera is not shared state)"
+          "$comment": "eigensolve and filterbank_design MAKE OPERATORS (manifold operations, family manifold-op): its proposal names its made objects' ids in arguments.made ({role: id}); the copy that orders the operations computes them and lists them in `arrays`, so every other copy receives them whole and computes nothing. set_camera is LOCAL: applied only by the copy that proposed it, never numbered, logged or sent to another copy (the camera is not shared state)"
         },
         "arguments": {
           "type": "object",

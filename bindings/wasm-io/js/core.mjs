@@ -518,6 +518,9 @@ export function coreApi(M, NxrError) {
     /** the Hodge-Dirac eigensolve of a surface of one closed piece, made in the session: the made objects' ids in the result's arguments.made
      *  (line, eigenvalues, kinds, triangulation when no stored intrinsic is named, eigenvectors); options as the eigensolve definition states them */
     eigensolve(surface, options = {}) { return this.run('eigensolve', given({ surface: idOf(surface), ...options, intrinsic: options.intrinsic ? idOf(options.intrinsic) : null })); }
+    /** a manifold's filterbank design made in the session: each member's gains a diagonal operator on the spectral points (`lines`: an eigenvalues field
+     *  or a frequency line a factor); the filters' ids in the result's arguments.made (filter_<member>; a product's points: on) */
+    filterbank_design(manifold, lines, options = {}) { return this.run('filterbank_design', given({ manifold: idOf(manifold), lines: lines.map(idOf), ...options })); }
     combine(how, first, second, name = null, gesture = '') { return this.run('combine_selections', given({ how, first, second, name }), gesture); }
     select(id = null) { return this.run('select', { id }); }
     /** store a made object under its id: a selection made in the session (its id), or a MADE object (its made inputs stored with it first) */

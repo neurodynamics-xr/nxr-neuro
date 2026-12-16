@@ -2,6 +2,7 @@
 // (numbers, names), calls the existing computation and returns the MADE objects, needs first, with the ids the operation's proposal gave them
 // (`arguments.made`, {role: id}). Made or stored, the same objects with the same attributes; storing them is the session's `store`.
 #pragma once
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -15,8 +16,10 @@ using Json = io::Json;
 using Made = std::vector<std::shared_ptr<io::classes::Instance>>;
 
 /** the made objects' roles of an operation that makes operators, in the order they are made (empty: not such an operation). `arguments` decides the optional
- *  ones (eigensolve: the triangulation when no stored one is named) */
-std::vector<std::string> roles(const std::string& operation, const Json& arguments);
+ *  ones (eigensolve: the triangulation when no stored one is named; filterbank_design: one filter a member, every member of the manifold's bank when none
+ *  is named, its size read from the manifold `find` gives, attributes only) */
+using Find = std::function<std::shared_ptr<io::classes::Instance>(const std::string& id)>;
+std::vector<std::string> roles(const std::string& operation, const Json& arguments, const Find& find = {});
 
 /** THE HODGE-DIRAC EIGENSOLVE of a surface of one closed piece (nxr::pipelines::solve_hodge_dirac, the step geometry.hodge_dirac_eigensolve's
  *  computation) on its intrinsic triangulation: `intrinsic` the stored one (its recorded construction options; refused when the solve's is another), or
@@ -24,5 +27,12 @@ std::vector<std::string> roles(const std::string& operation, const Json& argumen
  *  (lambda = mu^2), the kinds labelling (0 exact, 1 harmonic, 2 coexact), the triangulation (when none was given) and the eigenvectors operator, the
  *  line (cell 0) -> the triangulation (cells 0+1+2), each mode's mixed form. std::invalid_argument with the reason for inputs or options that do not fit. */
 Made eigensolve(const std::shared_ptr<io::classes::Manifold>& surface, const std::shared_ptr<io::classes::Manifold>& intrinsic, const Json& arguments);
+
+/** THE FILTERBANK DESIGN of a manifold (nxr::session::filterbank_of: the graph, time or joint filterbank on its own domain, from its grid's structure) and
+ *  each member's GAINS on its spectral points (filterbank_gains), made as a DIAGONAL operator on them: `lines`, one a factor of the manifold in its order,
+ *  an eigenvalue factor's eigenvalues FIELD (lambda, on its eigenvalue line) or a frequency factor's frequency LINE (its points origin + k spacing); a
+ *  product's gains on the product of those lines (the first factor fastest). Options: `members` (default every one), the grid mode (`mode` dyadic |
+ *  uniform, `ratio`, `grid_cell_vertices`, `grid_cell_samples`) and `half_width` (1/3). std::invalid_argument with the reason. */
+Made filterbank_design(const std::shared_ptr<io::classes::Manifold>& manifold, const std::vector<std::shared_ptr<io::classes::Instance>>& lines, const Json& arguments);
 
 }  // namespace nxr::session::makes

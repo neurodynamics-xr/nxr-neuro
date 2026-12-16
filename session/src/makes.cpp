@@ -2,10 +2,12 @@
 #include "makes.h"
 
 #include <cmath>
+#include <limits>
 #include <cstring>
 #include <stdexcept>
 
 #include "nxr/pipelines/eigen.h"
+#include "nxr/session/grid_of.h"
 
 namespace nxr::session::makes {
 
@@ -62,9 +64,40 @@ pipelines::SolveMethod method_of(const Json& a) {
   return sm;
 }
 
+grid::GridMode mode_of(const Json& a) {
+  grid::GridMode m;
+  m.kind = a.value("mode", std::string("dyadic"));
+  m.ratio = a.value("ratio", 2);
+  m.grid_cell_vertices = a.value("grid_cell_vertices", std::int64_t{0});
+  m.grid_cell_samples = a.value("grid_cell_samples", std::int64_t{0});
+  grid::check(m);
+  return m;
+}
+std::vector<std::int64_t> members_of(const Json& a, std::int64_t size) {
+  std::vector<std::int64_t> m;
+  if (a.contains("members") && a["members"].is_array()) for (const auto& x : a["members"]) m.push_back(x.get<std::int64_t>());
+  else for (std::int64_t k = 0; k < size; ++k) m.push_back(k);
+  for (const auto k : m) if (k < 0 || k >= size) throw std::invalid_argument("filterbank_design: no filter " + std::to_string(k) + " (" + std::to_string(size) + " filters)");
+  return m;
+}
+
 }  // namespace
 
-std::vector<std::string> roles(const std::string& operation, const Json& arguments) {
+std::vector<std::string> roles(const std::string& operation, const Json& arguments, const Find& find) {
+  if (operation == "filterbank_design") {
+    std::vector<std::int64_t> members;
+    if (arguments.contains("members") && arguments["members"].is_array()) members = members_of(arguments, std::numeric_limits<std::int64_t>::max());
+    else if (find && arguments.contains("manifold") && arguments["manifold"].is_string()) {   // every member: the bank's size, from the manifold's attributes
+      try {
+        const auto m = std::dynamic_pointer_cast<cl::Manifold>(find(arguments["manifold"].get<std::string>()));
+        if (m) members = members_of(arguments, filterbank_of(m, mode_of(arguments), arguments.value("half_width", 1.0 / 3.0)).size());
+      } catch (const std::exception&) {}   // refused when applied, with the reason
+    }
+    std::vector<std::string> r;
+    if (arguments.value("lines", Json::array()).size() > 1) r.push_back("on");   // a product's spectral points: the product of the lines
+    for (const auto k : members) r.push_back("filter_" + std::to_string(k));
+    return r;
+  }
   if (operation == "eigensolve") {
     std::vector<std::string> r{"line", "eigenvalues", "kinds"};
     if (!arguments.contains("intrinsic") || arguments["intrinsic"].is_null()) r.push_back("triangulation");
@@ -137,6 +170,60 @@ Made eigensolve(const std::shared_ptr<cl::Manifold>& surface, const std::shared_
     values = cl::memory_source(std::move(stacked), {N, K});
   }
   made.push_back(cl::Operator::made(line, to, std::move(values), stem + "_eigenvectors", "0", "0+1+2", "scalar", id_of(a, "eigenvectors")));
+  return made;
+}
+
+Made filterbank_design(const std::shared_ptr<cl::Manifold>& manifold, const std::vector<std::shared_ptr<cl::Instance>>& lines, const Json& a) {
+  if (!manifold) throw std::invalid_argument("filterbank_design: `manifold` is a manifold");
+  const Filterbank bank = filterbank_of(manifold, mode_of(a), a.value("half_width", 1.0 / 3.0));
+  if (lines.size() != bank.domains.size())
+    throw std::invalid_argument("filterbank_design: `lines` names one spectral line a factor of the bank (" + std::to_string(bank.domains.size()) + "), not " + std::to_string(lines.size()));
+  // each factor's spectral points: an eigenvalue factor's eigenvalues (lambda, a field on its line), a frequency factor's line (closed form)
+  std::vector<Eigen::VectorXd> coordinates;
+  std::vector<std::shared_ptr<cl::Manifold>> on;
+  for (std::size_t i = 0; i < lines.size(); ++i) {
+    const FilterDomain& d = bank.domains[i];
+    if (d.coordinate == "eigenvalue") {
+      const auto f = std::dynamic_pointer_cast<cl::Field>(lines[i]);
+      if (!f) throw std::invalid_argument("filterbank_design: factor " + std::to_string(i) + " is an eigenvalue domain: name its eigenvalues field (lambda on its eigenvalue line)");
+      const auto v = doubles_of(*f->array("values"));
+      coordinates.push_back(Eigen::Map<const Eigen::VectorXd>(v.data(), static_cast<Eigen::Index>(v.size())));
+      on.push_back(std::get<std::shared_ptr<cl::Manifold>>(f->relation("manifold")));
+    } else {
+      const auto l = std::dynamic_pointer_cast<cl::Manifold>(lines[i]);
+      if (!l || l->kind() != std::optional<std::string>("line"))
+        throw std::invalid_argument("filterbank_design: factor " + std::to_string(i) + " is a frequency domain: name its frequency line (a line manifold, its points in Hz)");
+      const std::int64_t n = l->property("n_vertices").get<std::int64_t>();
+      const double origin = l->property("origin").is_number() ? l->property("origin").get<double>() : 0, spacing = l->property("spacing").get<double>();
+      coordinates.push_back(Eigen::VectorXd::LinSpaced(static_cast<Eigen::Index>(n), origin, origin + spacing * static_cast<double>(n - 1)));
+      on.push_back(l);
+    }
+  }
+  const std::vector<std::int64_t> members = members_of(a, bank.size());
+  const Eigen::MatrixXd G = filterbank_gains(bank, coordinates, members);   // [points x members], the first factor fastest
+  Made made;
+  std::shared_ptr<cl::Manifold> points = on.front();
+  if (on.size() > 1) {   // the product of the spectral lines: a stored one when it is stored, else made under the operation's id
+    points = cl::product(on);
+    if (!points->stored()) {   // a runtime product: the same object under the id the proposal gave it (its description, made again)
+      Json d = cl::Subject::describe(*points);
+      d["id"] = d["row"]["id"] = id_of(a, "on");
+      points = std::dynamic_pointer_cast<cl::Manifold>(cl::Subject::made_from(d, {}, [&](const std::string& id) -> std::shared_ptr<cl::Instance> {
+        for (const auto& f : on) if (f->id() == id) return f;
+        return nullptr;
+      }));
+      made.push_back(points);
+    }
+  }
+  const auto n = G.rows();
+  std::vector<std::int64_t> diagonal(static_cast<std::size_t>(n)), pointer(static_cast<std::size_t>(n + 1));
+  for (Eigen::Index k = 0; k < n; ++k) { diagonal[static_cast<std::size_t>(k)] = k; pointer[static_cast<std::size_t>(k)] = k; }
+  pointer.back() = n;
+  for (std::size_t j = 0; j < members.size(); ++j) {
+    std::vector<double> gains(G.col(static_cast<Eigen::Index>(j)).data(), G.col(static_cast<Eigen::Index>(j)).data() + n);
+    made.push_back(cl::Operator::csr(points, points, cl::memory_source(std::move(gains), {n}), cl::memory_source(diagonal, {n}), cl::memory_source(pointer, {n + 1}),
+                                     manifold->name() + " filter " + std::to_string(members[j]), "0", "0", "scalar", id_of(a, "filter_" + std::to_string(members[j]))));
+  }
   return made;
 }
 
