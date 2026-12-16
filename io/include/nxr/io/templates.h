@@ -104,8 +104,10 @@ ResolvedTemplate find_release(const TemplateRef& ref, const TemplateSearch& sear
 
 // FETCH a released template into a catalogue dataset as its template: the release copied in whole (`<subject>.nxr.zarr`), its record naming what it is a copy of
 // (`copy_of`: name, edition, version, content hash; no longer frozen: the dataset may ADD forms the release lacks), registered. Refused when the dataset already
-// has a template. Nothing is built: a template is the release, or nothing.
-Json fetch_template(const std::filesystem::path& dataset_folder, const TemplateRef& ref, const TemplateSearch& search, const std::string& registered_by);
+// has a template, unless `replace`: then the template it has (registered or not) is moved aside as `<package>.replaced` (kept) and its entry marked replaced; the
+// members are untouched (a package holds no link to its template, format 56). Nothing is built: a template is the release, or nothing.
+Json fetch_template(const std::filesystem::path& dataset_folder, const TemplateRef& ref, const TemplateSearch& search, const std::string& registered_by,
+                    bool replace = false);
 
 // A DATASET'S TEMPLATE COMPARED WITH A RELEASE, by their manifests (rows only, no array read): forms `same` (name and bytes), `differ` (same name, other
 // bytes), `missing` (the release's, not in the dataset's), `extra` (the dataset's own additions), whether the template records it is a copy of this

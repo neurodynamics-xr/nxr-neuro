@@ -173,6 +173,18 @@ int main() {
     c = compare_template(ds, find_release(a, here));
     CHECK(c["extra"].size() == 1 && c["extra"][0] == "manifold sphere2" && c["standard"].get<bool>());   // an addition the release lacks: still the standard
     CHECK_EQ(code_of([&] { find_release(parse_template_ref("A@9.9"), here); }), std::string(code::not_found));
+    // REPLACE: another release of the template (another subject id) takes its place; the old package is kept aside, its entry marked replaced
+    const std::string old_id = dataset_template(ds).subject_id;
+    const fs::path work2 = make_template(root / "work" / "A2" / "A.nxr.zarr", "A");
+    const fs::path shelf2 = root / "shelf2";   // its own shelf: the listings below count the first shelf's releases
+    release_package(work2, ReleaseOptions{"A", "1.1", "test", shelf2});
+    TemplateSearch there;
+    there.command_paths = {shelf2};
+    there.use_environment = false;
+    const Json f2 = fetch_template(ds, parse_template_ref("A@1.1"), there, "test", true);
+    CHECK(SubjectPackage::open(f2["package"].get<std::string>()).record().copy_of.value("version", "") == "1.1");
+    CHECK(dataset_template(ds).subject_id != old_id && dataset_template(ds).status == "registered");
+    CHECK(fs::is_regular_file(ds / ("A" + std::string(kPackageSuffix) + ".replaced") / kPackageDatabaseFile));
   }
   CHECK_EQ(code_of([&] { open_package_writer(rel.folder); }), std::string(code::not_writable));   // frozen
   CHECK_EQ(code_of([&] { release_package(rel.folder, ReleaseOptions{"A", "2.0", "test", shelf}); }), std::string(code::invalid_argument));   // already released

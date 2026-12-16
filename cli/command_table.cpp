@@ -426,11 +426,11 @@ R"TBL(--stage	NAME|INDEX	Stage of the stored crossings to use, by name (burst, o
 --template@create dataset	NAME@VERSION	A released template fetched into the new dataset as its template (copied whole, recording the release it is a copy of); nothing is built.	none (no template)	-
 --template-hash@create dataset	HASH	The content hash of the release --template names (needed when two releases of that name and version are found).	the one release found	-
 --template-path@create dataset	DIR	A folder of released templates, searched before NXR_TEMPLATE_PATH and the user setting template_path; repeat for several.	none	-
---dataset@migrate template	PATH	The catalogue dataset whose template is compared.	required	-
---to@migrate template	NAME@VERSION	The released template it is compared with.	required	-
+--dataset@migrate template	PATH	The catalogue dataset whose template is compared, or replaced.	required	-
+--to@migrate template	NAME@VERSION	The released template it is compared with, or replaced by.	required	-
 --template-hash@migrate template	HASH	The content hash of that release, when two are found.	the one release found	-
 --template-path@migrate template	DIR	A folder of released templates, searched first; repeat for several.	none	-
---dry-run@migrate template		Compare and report, writing nothing (the only form offered).	required in effect	-
+--dry-run@migrate template		Compare and report, writing nothing; without it the release REPLACES the template (the old one kept aside as <package>.replaced).	off	-
 --templates@create dataset	DIR	A FreeSurfer subjects folder; the dataset is created together with its default subject (surfaces, parcellations, frames, group tree) read from it.	none (no default subject is written)	-
 --threads	N	Workers for the kernel products; the result is identical for every count (0 = the machine's performance cores, 1 = serial).	0	threads
 --through	NAME	Name of a stored 2-row operator (a rotation plane) over the channels: compute the two-sided rotary spectrum of its complex signal	none	-

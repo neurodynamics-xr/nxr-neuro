@@ -460,18 +460,23 @@ ResolvedTemplate find_release(const TemplateRef& ref, const TemplateSearch& sear
   return resolve_template(pinned, search);
 }
 
-Json fetch_template(const fs::path& dataset_folder, const TemplateRef& ref, const TemplateSearch& search, const std::string& registered_by) {
+Json fetch_template(const fs::path& dataset_folder, const TemplateRef& ref, const TemplateSearch& search, const std::string& registered_by, bool replace) {
   if (!is_catalogue_dataset(dataset_folder)) throw refuse(dataset_folder.string() + ": a template is fetched into a catalogue dataset (`create dataset --dataset PATH`)");
-  try {
-    const CatalogueEntry have = dataset_template(dataset_folder);
-    throw refuse(dataset_folder.string() + ": the dataset already has a template, '" + have.name + "' (a dataset has one; `migrate template` compares it with a release)");
-  } catch (const Error& e) {
-    if (std::string(e.code()) != code::not_found) throw;
-  }
+  std::optional<CatalogueEntry> have;
+  for (const CatalogueEntry& e : Catalogue::open(dataset_folder).entries()) if (e.kind == "template" && e.status != "replaced") have = e;
+  if (have && !replace)
+    throw refuse(dataset_folder.string() + ": the dataset already has a template, '" + have->name + "' (a dataset has one; `migrate template --to` replaces it by a release)");
   const ResolvedTemplate rel = find_release(ref, search);
   if (rel.record.kind != "template") throw refuse(rel.folder.string() + ": a package of kind '" + rel.record.kind + "' is not a template");
   const fs::path target = absolute_of(dataset_folder) / (rel.record.name + kPackageSuffix);
-  if (fs::exists(target)) throw refuse(target.string() + ": already there (not registered as the template): move it away first");
+  if (have && have->name != rel.record.name) throw refuse(dataset_folder.string() + ": its template is '" + have->name + "', the release's is '" + rel.record.name + "': a template is replaced by one of its name");
+  if (fs::exists(target)) {
+    if (!have) throw refuse(target.string() + ": already there (not registered as the template): move it away first");
+    // the template replaced: kept aside under the path the catalogue then records for it (register's `replace`: `<path>.replaced`)
+    const fs::path aside = target.string() + ".replaced";
+    if (fs::exists(aside)) throw refuse(aside.string() + ": a template replaced before is still there: move it away first");
+    fs::rename(target, aside);
+  }
   const fs::path tmp = target.string() + ".fetching";
   std::error_code ec;
   fs::remove_all(tmp, ec);
@@ -485,7 +490,7 @@ Json fetch_template(const fs::path& dataset_folder, const TemplateRef& ref, cons
     fs::remove_all(tmp, ec);
     throw;
   }
-  const auto reg = register_packages(dataset_folder, {target}, RegisterOptions{false, registered_by, false});
+  const auto reg = register_packages(dataset_folder, {target}, RegisterOptions{replace && have.has_value(), registered_by, replace && have.has_value()});
   if (reg.empty() || reg[0].outcome == "refused") throw refuse(target.string() + ": not registered: " + (reg.empty() ? std::string("no result") : reg[0].reason));
   return Json{{"template", rel.record.name}, {"package", target.string()}, {"copy_of", SubjectPackage::open(target).record().copy_of}, {"from", rel.folder.string()}};
 }

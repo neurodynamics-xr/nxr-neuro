@@ -82,13 +82,13 @@ CommandResult create_dataset(const CreateDatasetRequest& rq, const Progress& pro
 }
 
 CommandResult migrate_template(const MigrateTemplateRequest& rq) {
-  if (!rq.dry_run) throw Refused("migrate template: only the dry run (--dry-run) is offered: it compares the dataset's template with the release and writes nothing");
+  // --dry-run compares the dataset's template with the release and writes nothing; without it the release replaces the template (fetch_template, `replace`)
   TemplateSearch search;
   for (const auto& p : rq.template_path) search.command_paths.push_back(p);
   TemplateRef ref = parse_template_ref(rq.to);
   if (rq.template_hash) ref.content_hash = *rq.template_hash;
   CommandResult r;
-  r.result = compare_template(rq.dataset, find_release(ref, search));
+  r.result = rq.dry_run ? compare_template(rq.dataset, find_release(ref, search)) : fetch_template(rq.dataset, ref, search, "nxr-neuro migrate template", true);
   return r;
 }
 
