@@ -68,7 +68,7 @@ COMMANDS: list[tuple[str, str, str, str]] = [
     ("show", "types", "", "out"),
     ("delete", "subject", "", "by dataset* node of_field of_statistic rows_on subject*"),
     ("delete", "replaced", "", "dataset* subject* yes!"),
-    ("add", "surface", "file?", "by coordinate_system dataset* faces left_vertices name no_primary! primary! scale subject* vertices"),
+    ("add", "surface", "file?", "atlas_codes atlases by coordinate_system dataset* faces left_vertices name no_primary! primary! scale sphere subject* vertices"),
     ("list", "recordings", "", "dataset* subject*"),
     ("list", "kernels", "", "dataset* subject*"),
     ("list", "results", "", "dataset* subject*"),
@@ -156,6 +156,7 @@ JSON_OPTIONS = {
     ("add", "fibres"): {"origin", "producer"},
     ("add", "dictionary"): {"entries"},
     ("edit", "dictionary"): {"params", "entries"},
+    ("add", "surface"): {"atlases"},
 }
 
 # the options that take an array: handed to the library in memory (or as a .npy path) (`add measurements --measure NAME=FILE.npy`: a dict of arrays)
@@ -168,7 +169,7 @@ ARRAY_OPTIONS = {
     ("add", "points"): {"positions"},
     ("add", "fibres"): {"points"},
     ("add", "line"): {"coordinates", "kinds"},
-    ("add", "surface"): {"vertices", "faces"},
+    ("add", "surface"): {"vertices", "faces", "sphere", "atlas_codes"},
 }
 
 

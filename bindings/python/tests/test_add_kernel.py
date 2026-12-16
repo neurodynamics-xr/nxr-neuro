@@ -37,6 +37,24 @@ def test_a_source_space_of_two_hemispheres_in_its_coordinate_system(demo):
         nn.add.surface(dataset=demo, subject="S1", name="bad", vertices=V, faces=G, no_primary=True, left_vertices=6)
 
 
+
+def test_a_surface_with_its_registration_sphere_and_parcellations(demo):
+    """a reconstruction made elsewhere: the registration sphere (vertex i of the sphere is vertex i) and the parcellations, stored as a Brainstorm import stores them"""
+    V, F = two_hemispheres()
+    sphere = V / np.linalg.norm(V, axis=1, keepdims=True)
+    codes = np.array([[0, 1, 1, 2, 2, 0, 0, 3, 3, 4, 4, 0]], np.int32)
+    atlases = [{"family": "Desikan-Killiany", "levels": ["unassigned", "a L", "b L", "a R", "b R"],
+                "colours": [[0, 0, 0], [10, 20, 30], [40, 50, 60], [10, 20, 30], [40, 50, 60]]}]
+    out = nn.add.surface(dataset=demo, subject="S1", name="cortex", vertices=V, faces=F, left_vertices=6, coordinate_system="scs",
+                         sphere=sphere, atlas_codes=codes, atlases=atlases)
+    assert out["registration"] and out["atlases"] == 1
+    assert {"cortex_sphere"} <= {m["name"] for m in nn.list.manifolds(dataset=demo, subject="S1")["rows"]}
+    assert np.allclose(nn.read.manifold(dataset=demo, subject="S1", name="cortex_sphere").arrays["positions"], sphere)
+    with pytest.raises(nn.InvalidArgumentError, match="atlas-codes"):
+        nn.add.surface(dataset=demo, subject="S1", name="bad", vertices=V, faces=F, no_primary=True, atlas_codes=codes[:, :5], atlases=atlases)
+    with pytest.raises(nn.InvalidArgumentError, match="sphere"):
+        nn.add.surface(dataset=demo, subject="S1", name="bad2", vertices=V, faces=F, no_primary=True, sphere=sphere[:5])
+
 def test_a_free_kernel_on_its_pick_with_its_inverse_acquisition_forward_and_noise(demo):
     V, F = two_hemispheres()
     nn.add.surface(dataset=demo, subject="S1", name="src", vertices=V, faces=F, no_primary=True, left_vertices=6)

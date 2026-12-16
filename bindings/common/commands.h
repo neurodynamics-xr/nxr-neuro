@@ -383,6 +383,9 @@ inline task::CommandResult command(const std::string& verb, const std::string& n
     q.no_primary = o.flag("no_primary");
     q.coordinate_system = o.maybe("coordinate_system");
     if (const auto v = o.number("left_vertices")) q.left_vertices = static_cast<std::int64_t>(*v);
+    q.sphere = o.array("sphere");
+    q.atlas_codes = o.array("atlas_codes");
+    q.atlases = o.maybe("atlases");
     q.by = o.maybe("by");
     q.created_by = created_by;
     call([&] { return task::add_surface(q, progress); });

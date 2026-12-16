@@ -3,6 +3,9 @@
 ## Unreleased (0.5.26)
 
 ### Added
+- `add surface --sphere FILE.npy --atlas-codes FILE.npy --atlases JSON` (Python `sphere=`, `atlas_codes=`, `atlases=`): a reconstruction made elsewhere
+  stores its registration sphere (the sibling `<name>_sphere`) and its parcellations (the set `<name>_atlases`) as a Brainstorm import stores them, so glue
+  and eigensolve run on it. Version 0.5.28 (develop wheel).
 - `nxr/spectral/shapes.h` (`nxr::spectral::shapes`): the gain library. Every shape a filter or bank member is made of is written once, by family:
   diffusion (`heat`, `resolvent`), propagators (`wave`, `waveVelocity`, `dampedWave`, `kleinGordon`, `schrodinger`), Green's functions (`green`, `screened`,
   `fractional`, `diracInverse`), derivatives (`derivative`, `integral`, `delay`, `quadrature`, `leakyIntegrator`, `dirac`), windows (`gaussian`, `box`,

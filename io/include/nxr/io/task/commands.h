@@ -212,6 +212,11 @@ struct AddSurfaceRequest {
   // the first `left_vertices` vertices the left, the rest the right, stored as the template importer stores them (`<name>_1`, `<name>_2`)
   std::optional<std::string> coordinate_system;
   std::optional<std::int64_t> left_vertices;
+  // a reconstruction's registration sphere and parcellations, stored as a Brainstorm import stores them (SurfaceOptions.sphere, .atlases): the sphere
+  // [n x 3] (vertex i of the sphere is vertex i: the sibling `<name>_sphere`); the parcellations' codes [atlases x n] (a level number a vertex) with
+  // `atlases`, a JSON list of {family, levels: [names, level 0 first], colours: [[r, g, b] a level]} (the set `<name>_atlases`)
+  std::optional<ArrayInput> sphere, atlas_codes;
+  std::optional<std::string> atlases;
   std::optional<std::string> id;           // the row's id when the maker already gave it one (no option: a face that makes an object before storing it, the session, passes it; it is kept); default: a new UUIDv7. An id the subject holds is refused
  
   std::optional<std::string> by;         // the author recorded as the node's created_by (`--by`); default: the program (`created_by`), which the producer record always names
