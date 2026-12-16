@@ -809,7 +809,13 @@ DatasetWriter open_package_writer(const fs::path& folder_in, const OpenOptions& 
     // a released package is frozen to a writer; a reader reads it
     if (!read_only && read_package_record(*db).release.is_object())
       throw Error(code::not_writable, folder.string() + ": a released package is frozen: a change is a new version (a new package)");
-    if (!read_only) db->exec_script(std::string(kPackageTables) + path_ref_sql());   // a package made before a table of the package format existed gets it (a reader reads it as it is: origin_of answers none)
+    if (!read_only) db->exec_script(std::string(kPackageTables) + path_ref_sql());
+    // a writable open migrates the database in place to this schema (database.cpp); the record says so too, or a reader comparing records (copy nodes)
+    // refuses a package whose database is already current
+    if (!read_only) {
+      PackageRecord rec = read_package_record(*db);
+      if (rec.schema_version < schema_version()) { rec.schema_version = schema_version(); write_package_record(*db, rec); }
+    }   // a package made before a table of the package format existed gets it (a reader reads it as it is: origin_of answers none)
   } catch (...) {
     db.reset();
     held.release();

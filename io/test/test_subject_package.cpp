@@ -339,5 +339,19 @@ int main() {
     }
   }
   fs::remove_all(root);
+  // a package whose record names an older schema (its database migrated in place by a writable open) gets its record brought to the schema at that open
+  {
+    const fs::path old = root / "old.nxr.zarr";
+    {
+      DatasetWriter w = create_package(old, "O", opt);
+      PackageRecord rec = read_package_record(w.db());
+      rec.schema_version = 54;
+      write_package_record(w.db(), rec);
+    }
+    CHECK_EQ(SubjectPackage::open(old).record().schema_version, 54);
+    { DatasetWriter w = open_package_writer(old); }
+    CHECK_EQ(SubjectPackage::open(old).record().schema_version, schema_version());
+  }
+
   return nxrtest::finish("subject_package");
 }
