@@ -16,6 +16,10 @@
 // by the caller with the WRITER LOCK (a dataset another writer holds is refused by `open_writer`); `meta.store_format` is set when no array of the dataset
 // is left in format 50, and 52 when, besides, no subject has a small key left as a file.
 //
+// A RECORDING stored one channel an inner chunk in shards of every channel (imports before 2026-12-15) is re-laid a whole time tile an inner chunk (every
+// channel x the same samples: a tile is one contiguous read), the shards unchanged: written beside and verified as above, then a key at a time the old shard
+// file moves to `<array>/.relayout-old/` (KEPT: compact never deletes it) and the new one in, then zarr.json (the commit); a second run leaves it.
+//
 // FORMAT 52 (/15: about 100 files a subject): after a subject's arrays, `compact` moves every small key of its folder tree (every `zarr.json`, every
 // chunk or shard under 1 MiB) into the subject's `small_files.sqlite`, a batch at a time: the batch is written, read back and compared with its files BYTE FOR BYTE,
 // and only then are its files removed; the empty folders go last. A crash leaves a key in both places (the same bytes; the table is read first), and the next
