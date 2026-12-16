@@ -10,8 +10,9 @@
 
 namespace nxr::geometry::surface_measures {
 
-/** for each query point: the distance to the surface, the closest point [3], its face, and the surface's unit normal there (the mean unit normal of
- *  the faces at the minimum: a face's own inside it, the two faces' mean on an edge, the faces' mean at a vertex) */
+/** for each query point: the distance to the surface, the closest point [3], its face, and the surface's unit normal there (the angle-weighted
+ *  pseudo-normal, whose side is exact on a closed surface: a face's own inside it, the two faces' mean on an edge, at a vertex its faces each
+ *  weighted by its angle there) */
 struct Closest {
   std::vector<double> distance;
   std::vector<double> point;

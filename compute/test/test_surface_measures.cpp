@@ -108,6 +108,20 @@ void white_inside_pial() {
   CHECK(std::count(swapped.begin(), swapped.end(), 1) == p.nV());
 }
 
+// a closed fan of 10 uneven faces around one vertex, capped by a cone: the point's closest point is that vertex, and only the angle-weighted
+// normal (each face by its angle there) gives the right side; the faces' plain mean puts this outside point inside
+void outside_at_a_vertex_weighs_angles() {
+  const std::vector<double> V{0.552663, 1.446891, 0.894228, 0.040514, 0.603131, 0.792575, 0.0, 0.524774, 0.849102, 0.566533, 0.350137, 0.91667,
+                              0.576569, 1.2406, 0.83676, 0.777853, 0.48074, 0.297113, 0.527917, 0.831669, 0.119134, 0.493582, 0.798633, 0.0,
+                              0.0, 0.329524, 0.0, -0.062756, 0.486627, 0.280386, -0.147528, 0.386232, 0.238705, 0.010209, -0.751517, -0.152962};
+  const std::vector<std::int32_t> F{0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5, 0, 5, 6, 0, 6, 7, 0, 7, 8, 0, 8, 9, 0, 9, 10, 0, 10, 1,
+                                    11, 2, 1, 11, 3, 2, 11, 4, 3, 11, 5, 4, 11, 6, 5, 11, 7, 6, 11, 8, 7, 11, 9, 8, 11, 10, 9, 11, 1, 10};
+  const std::vector<double> point{0.594211, 1.450186, 1.004447};   // outside: the surface's winding number there is 0
+  const auto c = sm::closestPoints(V, F, point);
+  CHECK(std::abs(c.point[0] - V[0]) + std::abs(c.point[1] - V[1]) + std::abs(c.point[2] - V[2]) < 1e-12);   // the vertex
+  CHECK(sm::outside(point, V, F)[0] == 1);
+}
+
 }  // namespace
 
 int main() {
@@ -121,5 +135,6 @@ int main() {
   sphere_has_none();
   pushed_in_vertex();
   white_inside_pial();
+  outside_at_a_vertex_weighs_angles();
   return nxrtest::finish("test_surface_measures");
 }

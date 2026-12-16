@@ -202,9 +202,21 @@ Closest closestPoints(const std::vector<double>& P, const std::vector<std::int32
           }
       if (best <= double(r) * grid.h()) break;
     }
+    // the angle-weighted pseudo-normal (Baerentzen & Aanaes 2005), whose side is exact on a closed surface: at a vertex each face weighs its angle
+    // there (a plain mean can point to the wrong side at a saddle); on an edge the two faces weigh alike; inside a face, the face's own
     V3 normal{0, 0, 0};
-    for (const auto& [f, d] : seen)
-      if (d <= best + 1e-9 * (1 + best)) normal = add(normal, faceNormal(P, F, f));
+    for (const auto& [f, d] : seen) {
+      if (d > best + 1e-9 * (1 + best)) continue;
+      double weight = 1.0;
+      for (int corner = 0; corner < 3; ++corner) {
+        const V3 v = at(P, F[static_cast<std::size_t>(3 * f + corner)]);
+        if (norm(sub(bestPoint, v)) > 1e-12 * (1 + norm(v))) continue;
+        const V3 e1 = sub(at(P, F[static_cast<std::size_t>(3 * f + (corner + 1) % 3)]), v);
+        const V3 e2 = sub(at(P, F[static_cast<std::size_t>(3 * f + (corner + 2) % 3)]), v);
+        weight = std::acos(std::clamp(dot(e1, e2) / (norm(e1) * norm(e2)), -1.0, 1.0));
+      }
+      normal = add(normal, scale(faceNormal(P, F, f), weight));
+    }
     const double l = norm(normal);
     if (l > 0) normal = scale(normal, 1 / l);
     out.distance[q] = best;

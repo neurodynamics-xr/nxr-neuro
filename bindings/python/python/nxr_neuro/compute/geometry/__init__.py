@@ -249,7 +249,7 @@ def registerAffine(moving, moving_to_mm, template, template_to_mm, template_brai
 
 def closestPoints(positions, faces, query) -> dict:
     """For each query point [m, 3], the closest point on the surface: ``distance`` [m], ``point`` [m, 3], ``face`` [m] and the surface's unit
-    ``normal`` there [m, 3] (the mean unit normal of the faces at the minimum)."""
+    ``normal`` there [m, 3] (the angle-weighted pseudo-normal: at a vertex each face weighs its angle there, so the side is exact on a closed surface)."""
     return _core.geometry_closestPoints(_f64(positions), _i32(faces), _f64(np.reshape(query, (-1, 3))))
 
 
