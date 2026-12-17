@@ -1,4 +1,5 @@
 #include "nxr/io/store_from_56.h"
+#include "nxr/io/classes/made_objects.h"
 
 #include <algorithm>
 #include <cmath>
@@ -49,17 +50,7 @@ std::string zarr_dtype(const fs::path& folder, const std::string& path) {
   return Json::parse(s.str()).value("data_type", std::string());
 }
 // schema 56's value types as the store's coefficient structure
-void value_type_into(Json& type, const std::string& vt, std::int64_t n_components) {
-  static const std::map<std::string, std::tuple<const char*, const char*, int>> table{
-      {"scalar", {"ordered_vector_space", "real", 1}}, {"integer", {"ordered_group", "integer", 1}}, {"complex", {"vector_space", "complex", 1}},
-      {"vector2", {"vector_space", "real", 2}},       {"vector3", {"vector_space", "real", 3}},     {"quaternion", {"group", "real", 4}},
-      {"matrix3", {"vector_space", "real", 9}},       {"hermitian3", {"vector_space", "complex", 9}}};
-  const auto it = table.find(vt);
-  if (it == table.end()) throw Error(code::invalid_argument, "schema 56 value type '" + vt + "' has no place in the store");
-  type["value_structure"] = std::get<0>(it->second);
-  type["number_system"] = std::get<1>(it->second);
-  type["n_components"] = std::max<std::int64_t>(n_components, std::get<2>(it->second));
-}
+void value_type_into(Json& type, const std::string& vt, std::int64_t n_components) { classes::coefficients_into(type, vt, n_components); }
 // a cell array's rows (its first axis), from its zarr.json; and a surface's edges counted from its faces (a conversion reads the faces once)
 std::int64_t cell_rows(const fs::path& folder, const std::string& path) {
   const FolderStore store(folder);

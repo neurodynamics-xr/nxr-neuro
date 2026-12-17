@@ -82,6 +82,13 @@ ObjectStore ObjectStore::create(const fs::path& file) {
   return ObjectStore(std::move(db), true);
 }
 
+ObjectStore ObjectStore::memory() {
+  Database db = Database::open_plain(":memory:", true);
+  db.exec_script(store_sql());
+  db.execute("INSERT INTO meta (key, value) VALUES ('format', ?), ('created_utc', ?)", {std::to_string(kStoreFormat), now_utc()});
+  return ObjectStore(std::move(db), true);
+}
+
 ObjectRecord library_operator(const std::string& library_id) {
   const auto& library = operations_library();
   for (const auto& op : library.operations)

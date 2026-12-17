@@ -399,3 +399,4 @@ test_store_kept_by_writers	integration
 test_store_query	unit
 test_store_statistics	integration
 test_delete_spaces	integration
+test_made_rows	unit

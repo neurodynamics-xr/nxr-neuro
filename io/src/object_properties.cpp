@@ -112,6 +112,13 @@ std::optional<Json> manifold_properties(const Database& db, const std::string& i
   p["grid_depth"] = g ? Json(g->depth) : Json();
   p["grid_parameters"] = grid_parameters;
   p["measure"] = or_null(real_of(member(grid_parameters, "measure")));
+  p["bounding_box"] = member(grid_parameters, "bounding_box");
+  // a regular line's extent, from its count, origin and spacing (its samples' dual cells): no array read
+  if (kind == "line" && spacing.is_number() && n[0].is_number_integer()) {
+    const double h = spacing.get<double>(), o = origin.is_number() ? origin.get<double>() : 0.0, count = static_cast<double>(n[0].get<std::int64_t>());
+    if (p["measure"].is_null()) p["measure"] = count * h;
+    if (p["bounding_box"].is_null()) p["bounding_box"] = Json{{"min", Json::array({o})}, {"max", Json::array({o + (count - 1) * h})}};
+  }
   p["coordinate_system"] = coordinate_system;
   p["unit"] = unit;
   p["origin"] = origin;

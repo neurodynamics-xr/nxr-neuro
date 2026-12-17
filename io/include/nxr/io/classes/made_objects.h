@@ -1,0 +1,59 @@
+#pragma once
+// MADE OBJECTS ARE ROWS TOO (design §8c, one layer): an object made in memory (a line, a surface, points, a volume, a product, a field from values, a
+// selection, an operator) is kept as its rows in the process's MEMORY STORE (ObjectStore::memory), so it answers its attributes through the same rows
+// and the same function as a stored one (properties_of). Its id is the one it was made with (a UUIDv7 unless given); what it is made of in another
+// store (a stored manifold a made field lies on) is copied in as that object's rows, its home named, so every reference is a row of the same store.
+// Its arrays stay where they are (memory sources); the rows describe them (part, dtype, shape, a path "memory:<id>/<part>").
+#include <cstdint>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "nxr/io/json_text.h"
+#include "nxr/io/object_store.h"
+
+namespace nxr::io::classes {
+
+// the memory store, and the lock every reader and writer of it holds
+ObjectStore& memory_store();
+std::mutex& memory_lock();
+
+// an array a made object holds, as its rows describe it
+struct MadeArray {
+  std::string part, dtype;
+  std::vector<std::int64_t> shape;
+};
+
+// A frame given by name (a coordinate system {name, unit, ...}): the frame object of that name in the memory store (one a name); null: none
+std::optional<std::string> keep_frame(const Json& coordinate_system);
+
+// THE MAKERS: each keeps the object's rows (and its positions field, for a manifold with positions) and returns nothing; the object's id is `id`
+void keep_line(const std::string& id, std::int64_t count, double spacing, const std::string& unit, double origin, const std::string& dimension);
+void keep_surface(const std::string& id, std::int64_t n_vertices, std::int64_t n_edges, std::int64_t n_faces, const MadeArray& positions, const MadeArray& faces,
+                  const std::optional<MadeArray>& edges, const Json& coordinate_system, const Json& extent, const std::optional<MadeArray>& grid_codes,
+                  const Json& grid_record);
+void keep_points(const std::string& id, const MadeArray& positions, const Json& coordinate_system);
+void keep_volume(const std::string& id, const std::vector<std::int64_t>& shape, const std::vector<double>& voxel_to_mm, const std::vector<std::string>& axes,
+                 const Json& coordinate_system);
+// a product of manifolds (L-S04): its id is the derivation's, so the same factors give the same product; returns it
+std::string keep_product(const std::vector<std::string>& factor_ids);
+// a field from values on a manifold's cells: `factors` [{manifold_id, degree, dual}] (a product's factors, in order)
+void keep_field(const std::string& id, const std::vector<Json>& factors, const std::string& value_type, const std::string& unit, const MadeArray& values);
+// a selection: `kind` cells (a pick of `cells` on its manifold), spans (on a line); its array's description
+void keep_selection(const std::string& id, const std::string& kind, const std::string& manifold_id, std::int64_t degree, const MadeArray& array);
+// an operator between two manifolds: `form` (dense, sparse, or a declared form), linearity and library id from its declaration (empty: none);
+// its ends' cells (degree, dual) and value structures; its arrays
+void keep_operator(const std::string& id, const std::string& form, const std::string& library_id, const std::string& linearity, const std::string& in_manifold,
+                   std::int64_t in_degree, bool in_dual, const std::string& in_value_structure, const std::string& out_manifold, std::int64_t out_degree,
+                   bool out_dual, const std::string& out_value_structure, const std::vector<MadeArray>& arrays, const Json& parameters);
+
+// AN OBJECT OF ANOTHER STORE named by a made one (a stored manifold a made field lies on): its object, type and cells rows copied in, its home `home`
+// (the package that holds its arrays), so the memory store's references resolve. Nothing when it is there already.
+void copy_in(const ObjectStore& from, const std::string& id, const std::string& home);
+
+// a value type's coefficients as the store keeps them, into `type`: value_structure, number_system, n_components (at least the value type's; complex
+// values make the number system complex). Refused: a value type the store has no place for.
+void coefficients_into(Json& type, const std::string& value_type, std::int64_t n_components, const std::string& dtype = "");
+
+}  // namespace nxr::io::classes
