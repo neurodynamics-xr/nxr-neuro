@@ -120,6 +120,18 @@ std::vector<double> grid_laplacian(const Json& manifold, const std::vector<doubl
   return out;
 }
 
+// s(c) = 1[f(c) in A]: A an interval [low, high) (a missing end is open) or a set of codes
+std::vector<double> threshold_values(const std::vector<double>& x, const Json& p) {
+  const double lo = p.contains("low") ? p["low"].get<double>() : -std::numeric_limits<double>::infinity();
+  const double hi = p.contains("high") ? p["high"].get<double>() : std::numeric_limits<double>::infinity();
+  std::set<double> codes;
+  if (p.contains("codes"))
+    for (const auto& c : p["codes"]) codes.insert(c.get<double>());
+  std::vector<double> y(x.size());
+  for (std::size_t k = 0; k < y.size(); ++k) y[k] = p.contains("codes") ? double(codes.count(x[k]) > 0) : double(x[k] >= lo && x[k] < hi);
+  return y;
+}
+
 }  // namespace
 
 std::map<std::string, std::shared_ptr<cl::Instance>> execute(const Composition& composition) {
@@ -177,12 +189,7 @@ std::map<std::string, std::shared_ptr<cl::Instance>> execute(const Composition& 
       const std::vector<double>& x = field_values(x_id);
       const std::int64_t x_channels = field_doc.at(x_id).at("channels");
       if (form == "threshold") {
-        const double lo = p.contains("low") ? p["low"].get<double>() : -std::numeric_limits<double>::infinity();
-        const double hi = p.contains("high") ? p["high"].get<double>() : std::numeric_limits<double>::infinity();
-        std::set<double> codes;
-        if (p.contains("codes"))
-          for (const auto& c : p["codes"]) codes.insert(c.get<double>());
-        for (std::size_t k = 0; k < y.size(); ++k) y[k] = p.contains("codes") ? double(codes.count(x[k]) > 0) : double(x[k] >= lo && x[k] < hi);
+        y = threshold_values(x, p);
         binary.insert(out_id);
       } else if (form == "laplacian") {
         y = grid_laplacian(out_doc.at("manifold"), x, channels);
