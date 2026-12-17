@@ -981,6 +981,20 @@ Related Subject::resolve(const std::string& table, const std::string& id) const 
   return Related(std::move(row));
 }
 
+std::shared_ptr<Instance> Subject::made_by(const std::string& derivation_id, const std::string& output) const {
+  if (impl_->remote) return nullptr;
+  const ObjectStore* o = objects_of(*impl_);
+  if (!o) return nullptr;
+  const auto id = o->find(derivation_id, output);
+  if (!id) return nullptr;
+  const auto kept = o->object(*id);
+  if (!kept) return nullptr;
+  if (kept->cls == "manifold") return manifold(*id);
+  if (kept->cls == "field") return field(*id);
+  if (kept->cls == "selection") return selection(*id);
+  return operator_(*id);
+}
+
 Related Subject::relation(const std::string& name) const {
   const auto id = column_text(name);
   if (!id) return std::monostate{};

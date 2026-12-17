@@ -39,11 +39,12 @@ CommandResult keep_object(const KeepObjectRequest& rq, const Progress& progress)
     a["shape"] = in->second.shape;
     written.push_back(path);
   }
+  ObjectStore store = ObjectStore::open(file);
+  // what it names with arrays in memory must be kept already (kept earlier in the same run: its rows there, its arrays written): never rows naming no bytes
   for (std::size_t k = 0; k + 1 < records.size(); ++k)
     for (const auto& a : records[k].arrays)
-      if (a.value("path", std::string()).rfind("memory:", 0) == 0)
+      if (a.value("path", std::string()).rfind("memory:", 0) == 0 && !store.object(records[k].id()))
         throw Refused("keep object '" + rq.name + "': it names an object with arrays the store does not hold (" + records[k].id() + "): store that one first");
-  ObjectStore store = ObjectStore::open(file);
   for (const auto& r : records) store.keep(r);
   store.set_ref(RefScope{sub.id(), ""}, rq.name, rq.id);
   store.close();

@@ -3,6 +3,11 @@
 ## Unreleased (0.5.26 to 0.5.39)
 
 ### Added
+- The session runs pipelines (`nxr::session::run_pipeline`): it reads the definition, finds the inputs through the subject's objects (an input
+  `made_by` another pipeline is made first), looks each step's outputs up by their derivation in the subject's store before computing, and keeps
+  the declared outputs there with their derivations and names. A second run with the same inputs and parameters computes nothing. In this step it
+  runs pipelines whose steps it realises (the Hodge-Dirac eigensolve) and that have no chunk loop; the others still run on the runner.
+  `Subject::made_by(derivation, output)` finds what a derivation made.
 - SEARCHING THE OPERATIONS LIBRARY (`nxr/core/operation.h`: `searchOperations` by words, ends, linearity, engine, layer and toolbox;
   `operationCoverage`, `operationEngines`): `nxr-neuro list operations`, Python `operations.search` / `coverage` / `engines`, WebAssembly
   `operators.searchOperations` / `operationCoverage`. `tools/what_exists.py` finds the declared operations (kind `operation`) and the pipelines in the

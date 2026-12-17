@@ -215,6 +215,11 @@ class Subject : public Instance, public std::enable_shared_from_this<Subject> {
   // A made operator (its manifolds stored first), the same way.
   void adopt(const std::shared_ptr<Operator>& made) const;
 
+  // THE OBJECT A DERIVATION MADE, when the subject's store keeps it: output `output` of `derivation_id` (nxr/io/object_store.h, Derivation::id()), the
+  // store's own cache (the same operation on the same inputs with the same parameters and code is the same object). Null: not made yet, or a subject with
+  // no store (a remote copy, a one-database dataset).
+  std::shared_ptr<Instance> made_by(const std::string& derivation_id, const std::string& output) const;
+
   // THE STORED MEASUREMENTS of `measure` of a selection's parts (of `field` when one is named; else of no field; their rows on `rows_on`, else the one
   // there is): a FIELD on the parts (and the rows' manifold), its id the measurement's key (measurement_key). Error(not_found) when the selection holds
   // none; Error(ambiguous) when several manifolds' rows hold one and `rows_on` is not named.
