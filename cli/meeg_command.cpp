@@ -106,14 +106,6 @@ std::vector<std::string> split(const std::string& s, char sep) {
 [[noreturn]] void usage(const std::string& prog, const std::string& m) { throw cli::Usage(prog + ": error: " + m); }
 
 
-std::vector<double> numbers(const std::string& prog, const std::string& flag, const std::string& v) {
-  std::vector<double> out;
-  for (const auto& t : split(v, ',')) {
-    try { out.push_back(std::stod(t)); } catch (...) { usage(prog, flag + " needs comma-separated numbers"); }
-  }
-  return out;
-}
-
 }  // namespace
 
 // the Welch options of `psd compute` and `sourcepsd compute` (--set, --segment-*, --overlap, --window, --periodic|--symmetric, --detrend, --scaling) into any options struct that has

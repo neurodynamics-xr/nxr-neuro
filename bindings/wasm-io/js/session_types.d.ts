@@ -36,8 +36,6 @@ export interface Description {
     linear: boolean;
     /** its arguments are in the store */
     stored: boolean;
-    /** run by the CPU engine only (a sparse operator): refused on a GPU device */
-    cpu_only?: boolean;
     /** the manifold it acts from (id) */
     from: string;
     /** the manifold its output lies on (id) */
@@ -47,6 +45,8 @@ export interface Description {
     /** its numbers (a dense one's over: channels or cells) */
     params: { [key: string]: unknown };
     output: string;
+    /** run by the CPU engine only (a sparse operator): refused on a GPU device */
+    cpu_only?: boolean;
   }>;
   /** what was composed first */
   composed: Array<{

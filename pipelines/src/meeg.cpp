@@ -253,50 +253,6 @@ std::string acquisition_label(SubjectWriter& sub, const std::optional<std::strin
   return nxr::io::acquisition_label_of(sub.db(), *id);
 }
 
-// THE CHUNK SERVICE's side of a pipeline (nxr/io/chunk_loop.h): a pipeline DECLARES what it reads (the recording, its rows, its span) and folds each chunk
-// handed to it; it never opens a recording's array or loops over its samples.
-nxr::io::Span span_of(const RecordingInput& rec, const std::optional<std::string>& chunks, const std::optional<double>& start, const std::optional<double>& stop, int level = 0) {
-  return nxr::pipelines::span_of(rec.field, rec.n_samples, rec.sfreq, rec.t0, chunks, start, stop, level);   // the one door (reading.h)
-}
-// THE WELCH SEGMENT (the time-tile amendment of docs/specs/2026-11-13-cycle-pattern.md, §3). Under the default set `tiles` a segment is a TILE: 2^k samples of
-// the recording's line, k = `level`, or log2 of `samples` (a power of two), or round(log2(seconds · fs)) (seconds snap to the nearest level, as constantq's
-// anchorsFor rounds; default 4 s: level 12 at 1200 Hz), and the hop must be a tile too (overlap 0, ½, ¾, ...); the span then snaps to level k, so segments
-// start on the line's grid. Every other set keeps its reference's rule (brainstorm: round(seconds · fs) from the span's start; nxr-chain: even). Returns the
-// level the span snaps to (0 for the other sets: no snap).
-int welch_segment(const std::string& who, const std::string& set, const std::optional<std::int64_t>& samples, const std::optional<double>& seconds, const std::optional<int>& level,
-                  double sfreq, nxr::spectral::welch::WelchOptions& wo) {
-  namespace cq = nxr::io::constantq;
-  if (set != "tiles") {
-    if (level) invalid(who + ": --segment-level applies to --set tiles (the " + set + " set states its segment in seconds or samples)");
-    if (samples) wo.segmentSamples = static_cast<std::size_t>(*samples);
-    else if (seconds) wo.segmentSamples = nxr::spectral::welch::segmentSamplesFor(*seconds, sfreq, set == "nxr-chain");
-    return 0;
-  }
-  if (level && samples) invalid(who + ": --segment-level and --segment-samples are alternatives");
-  int k = 0;
-  if (level) k = *level;
-  else if (samples) {
-    k = cq::levelOfWidth(*samples);
-    if (k < 0) invalid(who + ": under --set tiles a segment is a tile of 2^k samples (got " + std::to_string(*samples) + "): give --segment-level k, or --set brainstorm|scipy|nxr-chain");
-  } else {
-    if (seconds && !(*seconds > 0)) invalid(who + ": --segment-seconds is a positive duration");
-    k = cq::levelOf(seconds.value_or(4.0), sfreq);
-  }
-  if (k < 1 || k > 24) invalid(who + ": a segment's tile level is 1 to 24 (got " + std::to_string(k) + ")");
-  const std::int64_t n = std::int64_t(1) << k, hop = n - static_cast<std::int64_t>(std::floor(static_cast<double>(n) * wo.overlap));
-  if (cq::levelOfWidth(hop) < 0)
-    invalid(who + ": under --set tiles the hop must be a tile too (" + std::to_string(hop) + " samples at overlap " + std::to_string(wo.overlap) + "): overlap 0, 0.5, 0.75, 0.875, ...");
-  wo.segmentSamples = static_cast<std::size_t>(n);
-  return k;
-}
-nxr::io::ChunkSource source_of(SubjectWriter& sub, const RecordingInput& rec, std::vector<std::int32_t> rows, const std::optional<std::vector<std::pair<double, double>>>& bad) {
-  return nxr::pipelines::source_of(sub, rec.field, rec.sfreq, rec.t0, std::move(rows), bad);
-}
-// a chunk handed over, as the matrix the computation takes [rows x n]
-Eigen::MatrixXd matrix_of(const nxr::io::Chunk& c, std::int64_t rows) {
-  return Eigen::Map<const Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>>(c.data.data(), rows, c.n);
-}
-
 }  // namespace
 
 // ── the noise covariance ─────────────────────────────────────────────────────────────────────────────────────────
@@ -316,31 +272,6 @@ const char* detrend_name(nxr::spectral::welch::Detrend d) {
 const char* scaling_name(nxr::spectral::welch::Scaling s) {
   using nxr::spectral::welch::Scaling;
   return s == Scaling::Density ? "density" : s == Scaling::Spectrum ? "spectrum" : "chain";
-}
-
-// The bad spans [start, stop) in seconds of the recording's `<name>_bad_segments` Selection (none: no such Selection)
-std::optional<std::vector<std::pair<double, double>>> bad_spans(SubjectWriter& sub, const RecordingInput& rec) {
-  const auto sel = nxr::io::selection::named_row(sub.db(), sub.id(), rec.name + "_bad_segments", "spans");
-  if (!sel) return std::nullopt;
-  return nxr::io::selection::span_bounds(sub.db(), sub.store(), text(*sel, "id"));
-}
-
-
-// what the recording's provenance says about projectors (nxr 1.13 / D168): the entries as recorded, and which are in the samples
-Json projector_record(const Row& field) {
-  Json out = Json{{"projectors", Json::array()}, {"applied_in_samples", Json::array()}, {"not_applied", Json::array()}, {"ctf_compensation", Json()}};
-  const Json pj = Json::parse(opt_text(field, "producer_json").value_or("{}"), nullptr, false);
-  if (!pj.is_object()) return out;
-  if (pj.contains("projectors") && pj["projectors"].is_array()) {
-    out["projectors"] = pj["projectors"];
-    for (const Json& p : pj["projectors"]) {
-      const int status = p.value("status", 0);
-      const std::string who = p.value("operator", std::string());
-      (status == 1 || status == 2 ? out["applied_in_samples"] : out["not_applied"]).push_back(who);
-    }
-  }
-  if (pj.contains("ctf_compensation")) out["ctf_compensation"] = pj["ctf_compensation"];
-  return out;
 }
 
 }  // namespace
