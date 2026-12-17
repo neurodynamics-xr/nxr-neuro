@@ -73,39 +73,51 @@ int main() {
   CHECK(domain(thickness) == "surface" && domain(slice) == "image" && domain(mri) == "volume" && domain(recording) == "product");
   CHECK(orm::field_attributes_of(db, mri)->n_factors == 3);
 
-  // selections by their convenience kind: a stored members array (indices), a made one (its maker's type, though it has an analytic members row), a member of a map field
+  // selections: a threshold on a field, kept by its value side. A stored pick (cells), a cut around centres at extents (centres), a field's value set
+  // with its code read in a lookup table (values); a manifold's grid; a factor read at a grid level
   {
     ObjectRecord picked;
     picked.cls = "selection";
     picked.source = ImportSource{"picked", 1, 1, "test", "1"};
     picked.factors = {Json{{"position", 0}, {"manifold_id", pts}, {"degree", 0}}};
     picked.arrays = {Json{{"part", "members"}, {"layout", "dense"}, {"dtype", "int64"}, {"shape", {2}}, {"path", "picked"}}};
-    ObjectRecord tiles;
-    tiles.cls = "selection";
-    tiles.derivation = Derivation{*s.resolve(RefScope{"", ""}, "L-S04"), {{"on", {t}}}, Json{{"type", "spans"}, {"n_members", 3}}, "test"};
-    tiles.output = "selection";
-    tiles.factors = {Json{{"position", 0}, {"manifold_id", t}, {"degree", 1}}};
-    tiles.arrays = {Json{{"part", "members"}, {"layout", "analytic"}, {"shape", {3}}}};
-    ObjectRecord regions;
-    regions.cls = "manifold";
-    regions.source = ImportSource{"regions", 1, 1, "test", "1"};
-    regions.type = Json{{"n0", 2}};
-    regions.labels = {Json{{"point", 0}, {"code", 7}, {"name", "left"}}, Json{{"point", 1}, {"code", 9}, {"name", "right"}, {"colour", {1, 0, 0}}}};
-    const std::string regions_id = s.keep(regions);
-    const std::string sides = s.keep(field("sides", {pts}, Json{{"values_in", regions_id}}));
+    ObjectRecord around;
+    around.cls = "selection";
+    around.derivation = Derivation{*s.resolve(RefScope{"", ""}, "L-S05"), {{"on", {t}}},
+                                   Json{{"function", "distance"}, {"centres", {1.5, 4.0}}, {"extents", {0.5, 0.25}}, {"unit", "s"}}, "test"};
+    around.output = "selection";
+    around.factors = {Json{{"position", 0}, {"manifold_id", t}, {"degree", 1}, {"level", 2}}};
+    ObjectRecord lookup;
+    lookup.cls = "manifold";
+    lookup.source = ImportSource{"lookup", 1, 1, "test", "1"};
+    lookup.type = Json{{"n0", 2}};
+    lookup.labels = {Json{{"point", 0}, {"code", 7}, {"name", "left"}}, Json{{"point", 1}, {"code", 9}, {"name", "right"}, {"colour", {1, 0, 0}}}};
+    const std::string lookup_id = s.keep(lookup);
+    const std::string sides = s.keep(field("sides", {pts}, Json{{"values_in", lookup_id}}));
     ObjectRecord right;
     right.cls = "selection";
-    right.source = ImportSource{"sides#right", 1, 1, "test", "1"};
+    right.derivation = Derivation{*s.resolve(RefScope{"", ""}, "L-S05"), {{"field", {sides}}}, Json{{"values", {9}}}, "test"};
+    right.output = "selection";
     right.factors = {Json{{"position", 0}, {"manifold_id", pts}, {"degree", 0}}};
-    right.type = Json{{"map_field", sides}, {"point", 1}};
+    right.type = Json{{"code", 9}, {"lookup", lookup_id}};
     const auto sel = [&](const std::string& id) { return *orm::selection_attributes_of(db, id); };
-    CHECK(sel(s.keep(picked)).kind == std::optional<std::string>("indices") && sel(picked.id()).n_elements == 2);
-    CHECK(sel(s.keep(tiles)).kind == std::optional<std::string>("spans") && sel(tiles.id()).n_members == 3 && sel(tiles.id()).degree == 1);
-    CHECK(sel(s.keep(right)).kind == std::optional<std::string>("member") && sel(right.id()).map_field == std::optional<std::string>(sides));
-    // a region by its name; the labels come back with the manifold
+    CHECK(sel(s.keep(picked)).kind == std::optional<std::string>("cells") && sel(picked.id()).n_elements == 2);
+    CHECK(sel(s.keep(around)).kind == std::optional<std::string>("centres") && sel(around.id()).n_centres == 2 && sel(around.id()).level == 2);
+    CHECK(sel(s.keep(right)).kind == std::optional<std::string>("values") && sel(right.id()).code == 9);
+    // the selections of a category, through its lookup table; a code by its name
+    const auto coded = orm::selection_code(db, std::optional<std::string>(lookup_id), std::optional<std::int64_t>(9));
+    CHECK(coded.size() == 1 && coded[0].object_id == right.id());
     const auto found = orm::point_label_name(db, std::string("right"));
-    CHECK(found.size() == 1 && found[0].manifold_id == regions_id && found[0].point == 1 && found[0].code == 9);
-    CHECK(s.object(regions_id)->labels.size() == 2 && s.object(regions_id)->labels[1]["colour"] == Json::array({1, 0, 0}));
+    CHECK(found.size() == 1 && found[0].manifold_id == lookup_id && found[0].point == 1 && found[0].code == 9);
+    CHECK(s.object(lookup_id)->labels.size() == 2 && s.object(lookup_id)->labels[1]["colour"] == Json::array({1, 0, 0}));
+    // a grid on a manifold, read back with it
+    ObjectRecord tiled;
+    tiled.cls = "manifold";
+    tiled.source = ImportSource{"tiled", 1, 1, "test", "1"};
+    tiled.type = Json{{"n0", 8}};
+    tiled.grid = Json{{"kind", "dyadic"}, {"depth", 3}, {"parameters", Json{{"pieces", 1}}}};
+    const std::string tiled_id = s.keep(tiled);
+    CHECK(s.object(tiled_id)->grid["depth"] == 3 && s.object(tiled_id)->grid["parameters"]["pieces"] == 1);
   }
 
   // the operations library is in every store: an operator per row, found by its library id, with its toolbox's layer

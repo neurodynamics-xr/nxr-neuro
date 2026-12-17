@@ -222,6 +222,10 @@ void ObjectStore::write(const ObjectRecord& r, const std::string& id) {
     for (const auto& a : r.arrays) insert(db_, "array", "object_id", id, a);
     if (!r.labels.empty() && r.cls != "manifold") throw Error(code::invalid_argument, "only manifolds have named points");
     for (const auto& l : r.labels) insert(db_, "point_label", "manifold_id", id, l);
+    if (!r.grid.is_null()) {
+      if (r.cls != "manifold") throw Error(code::invalid_argument, "only manifolds have a grid");
+      insert(db_, "grid", "manifold_id", id, r.grid);
+    }
   }
 }
 
@@ -269,6 +273,11 @@ std::optional<KeptObject> ObjectStore::object(const std::string& id) const {
     j.erase("manifold_id");
     if (j.contains("colour") && j["colour"].is_string()) j["colour"] = Json::parse(j["colour"].get<std::string>());
     k.labels.push_back(j);
+  }
+  if (const auto g = orm::grid_key(db_, id)) {
+    k.grid = type_json(g);
+    k.grid.erase("manifold_id");
+    if (k.grid["parameters"].is_string()) k.grid["parameters"] = Json::parse(k.grid["parameters"].get<std::string>());
   }
   return k;
 }

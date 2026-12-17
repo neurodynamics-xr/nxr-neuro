@@ -184,6 +184,15 @@ CREATE INDEX field_values_in ON field_type (values_in) WHERE values_in IS NOT NU
 
 -- the domain of a field or a selection: one factor a manifold, its degree in it and whether on the dual cells (the factors are the operands of the
 -- product; the product complex is never stored)
+-- A MANIFOLD'S GRID: the cells that exist at each level, coarsest 0. A line's is closed form (level l: blocks of 2^(depth - l) samples from its first);
+-- a surface's or a graph's is dyadic, its finest tile codes and vertex order the manifold's arrays `grid_codes` and `grid_order` (level l: code >> (depth - l)).
+CREATE TABLE grid (
+  manifold_id TEXT PRIMARY KEY REFERENCES object (id),
+  kind        TEXT NOT NULL CHECK (kind IN ('time', 'dyadic')),
+  depth       INTEGER NOT NULL CHECK (depth >= 0),      -- the finest level
+  parameters  TEXT NOT NULL DEFAULT '{}'                -- JSON: the rule's numbers (pieces, measure, the method's)
+) STRICT;
+
 -- a manifold's named points: a regions manifold's labels (a labelling's code, name and colour a region), the vocabulary a dictionary held; searched by name
 CREATE TABLE point_label (
   manifold_id TEXT NOT NULL REFERENCES object (id),
@@ -193,7 +202,7 @@ CREATE TABLE point_label (
   colour      TEXT,                                     -- JSON [r, g, b] or [r, g, b, a], as the source gave it
   PRIMARY KEY (manifold_id, point)
 ) STRICT, WITHOUT ROWID;
-CREATE INDEX point_label_name ON point_label (name, manifold_id);   -- a region by its name
+CREATE INDEX point_label_name ON point_label (name, manifold_id);   -- a code by its name
 
 CREATE TABLE factor (
   object_id   TEXT NOT NULL REFERENCES object (id),
@@ -201,18 +210,24 @@ CREATE TABLE factor (
   manifold_id TEXT NOT NULL REFERENCES object (id),
   degree      INTEGER NOT NULL CHECK (degree BETWEEN 0 AND 3),
   dual        INTEGER NOT NULL DEFAULT 0 CHECK (dual IN (0, 1)),
+  level       INTEGER CHECK (level IS NULL OR level >= 0),   -- a level of the manifold's grid (its tiles); NULL: the cells themselves
   PRIMARY KEY (object_id, position)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX factor_on ON factor (manifold_id, degree, dual);   -- what lives on a manifold
 
 -- a selection: a chain (members with coefficients, the array 'members'), or the preimage of one point under a map field
+-- A SELECTION is a threshold on a field: a binary labelling of a grid level's cells (design §8b). What it stores is the value side: the field it
+-- thresholds or the function made at its centres, and its centres and extents or value set, as its derivation's parameters (or output arrays when a
+-- detector found them); its binary field is recomputed when read. A hand pick is the one stored binary field (a `members` array). A CODE makes it a
+-- category, read in a lookup table (a points manifold whose points are the codes, named through point_label).
 CREATE TABLE selection_type (
   object_id TEXT PRIMARY KEY REFERENCES object (id),
   oriented  INTEGER NOT NULL DEFAULT 0 CHECK (oriented IN (0, 1)),
-  map_field TEXT REFERENCES object (id),
-  point     INTEGER,
-  CHECK ((map_field IS NULL) = (point IS NULL))
+  code      INTEGER,                                    -- its category
+  lookup    TEXT REFERENCES object (id),                -- the lookup table its code is read in
+  CHECK (lookup IS NULL OR code IS NOT NULL)
 ) STRICT;
+CREATE INDEX selection_code ON selection_type (lookup, code);   -- the selections of a category
 
 -- an operator: a function with typed slots; a general operator (a library row) carries what it is, a bound one is a derivation of it
 CREATE TABLE operator_type (
@@ -310,20 +325,21 @@ SELECT o.object_id AS object_id, o.library_id AS library_id, o.name AS name, o.f
        t.layer AS layer, o.linearity AS linearity
 FROM operator_type o LEFT JOIN toolbox t ON t.name = o.toolbox;
 
--- a selection's attributes: its kind by the convenience name (indices: a members array; member: one value of a map field; a made selection: the
--- `type` its maker was given: spans, ladder, kernel, point, span, distance, extent, product), its cells' degree on its first factor, its size
+-- a selection's attributes: how it is cut (cells: a stored pick; centres: a function made at centres, cut at extents; values: a stored field's value
+-- set), its category, the grid level of its first factor, its size
 CREATE VIEW selection_attributes AS
 SELECT s.object_id AS object_id,
-       CAST(CASE WHEN s.map_field IS NOT NULL THEN 'member'
-                 WHEN a.layout <> 'analytic' THEN 'indices'
-                 WHEN d.id IS NOT NULL THEN coalesce(json_extract(d.parameters, '$.type'), 'made')
+       CAST(CASE WHEN a.object_id IS NOT NULL THEN 'cells'
+                 WHEN json_extract(d.parameters, '$.centres') IS NOT NULL THEN 'centres'
+                 WHEN d.id IS NOT NULL THEN 'values'
                  ELSE 'selection' END AS TEXT) AS kind,
-       f.manifold_id AS manifold_id, f.degree AS degree, f.dual AS dual, s.map_field AS map_field, s.point AS point,
-       CAST(CASE WHEN a.layout <> 'analytic' THEN json_extract(a.shape, '$[0]') ELSE json_extract(d.parameters, '$.n_elements') END AS INTEGER) AS n_elements,
-       CAST(json_extract(d.parameters, '$.n_members') AS INTEGER) AS n_members
+       s.code AS code, s.lookup AS lookup,
+       f.manifold_id AS manifold_id, f.degree AS degree, f.dual AS dual, f.level AS level,
+       CAST(json_extract(a.shape, '$[0]') AS INTEGER) AS n_elements,
+       CAST(json_array_length(json_extract(d.parameters, '$.centres')) AS INTEGER) AS n_centres
 FROM selection_type s
 JOIN object o ON o.id = s.object_id
-LEFT JOIN array a ON a.object_id = s.object_id AND a.part = 'members'
+LEFT JOIN array a ON a.object_id = s.object_id AND a.part = 'members' AND a.layout <> 'analytic'
 LEFT JOIN derivation d ON d.id = o.derivation_id
 LEFT JOIN factor f ON f.object_id = s.object_id AND f.position = 0;
 

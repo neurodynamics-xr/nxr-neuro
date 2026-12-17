@@ -34,6 +34,10 @@ Json properties_of(const Database& db, const std::string& id) {
     p["n_edges"] = js(m.n1);
     p["n_faces"] = js(m.n2);
     p["n_volumes"] = js(m.n3);
+    if (const auto g = orm::grid_key(db, id)) {   // the cells its grid has at each level
+      p["grid"] = g->kind;
+      p["grid_depth"] = g->depth;
+    }
     return p;
   }
   if (o->class_ == "field") {
@@ -66,15 +70,20 @@ Json properties_of(const Database& db, const std::string& id) {
   for (const auto& x : orm::factor_key(db, id)) factors.push_back(x.manifold_id);
   if (o->class_ == "selection") {
     const auto s = *orm::selection_attributes_of(db, id);
-    p["kind"] = js(s.kind);
-    p["type"] = js(s.kind);   // schema 56's word for it
+    p["kind"] = js(s.kind);   // cells (a stored pick), centres (cut at extents around them), values (a field's value set)
     p["manifold"] = js(s.manifold_id);
     p["factors"] = factors;
     p["cell"] = cell_text(s.degree.value_or(0), s.dual.value_or(0));
-    p["map_field"] = js(s.map_field);
-    p["code"] = js(s.point);
+    p["level"] = js(s.level);
+    p["code"] = js(s.code);
+    p["lookup"] = js(s.lookup);
     p["n_elements"] = js(s.n_elements);
-    p["n_members"] = js(s.n_members);
+    p["n_centres"] = js(s.n_centres);
+    if (o->derivation_id) {   // its value side: the derivation's parameters, and the field it thresholds
+      const Json q = Json::parse(orm::derivation_key(db, *o->derivation_id)->parameters);
+      for (const char* k : {"function", "centres", "extents", "unit", "values", "codes"}) if (q.contains(k)) p[k] = q[k];
+      for (const auto& in : orm::derivation_input_key(db, *o->derivation_id, std::string("field"))) p["field"] = in.object_id;
+    }
     return p;
   }
   if (o->class_ == "operator") {

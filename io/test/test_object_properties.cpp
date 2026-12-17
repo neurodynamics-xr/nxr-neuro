@@ -84,18 +84,18 @@ int main() {
       CHECK(same);
     }
   }
-  // a selection: an indices chain; a partition is an integer field whose values lie in its regions, and its members are preimages of their codes
+  // a selection: a stored pick; a partition is an integer field whose values lie in its lookup table (a selection of its codes is their threshold)
   {
     const auto sel = subject->selection("front");
     const Json now = properties_of(store.database(), mapped.ids.at(sel->id()));
-    CHECK(now["kind"] == "indices" && now["cell"] == "0" && now["n_elements"] == 2);
+    CHECK(now["kind"] == "cells" && now["cell"] == "0" && now["n_elements"] == 2);
     CHECK(now["n_elements"] == sel->property("n_elements") && now["cell"] == sel->property("cell"));
     CHECK(now["manifold"] == mapped.ids.at(subject->manifold("sensors")->id()));
     const Json sides = properties_of(store.database(), mapped.ids.at(subject->selection("sides")->id()));
     CHECK(sides["class"] == "field" && sides["value_structure"].is_null() && !sides["values_in"].is_null());
     const auto regions = properties_of(store.database(), sides["values_in"].get<std::string>());
     CHECK(regions["kind"] == "points" && regions["n_vertices"] == 2);
-    // its members are the regions' points (a member as a selection is the preimage of one, made when asked for)
+    CHECK(store.object(sides["values_in"].get<std::string>())->labels.size() == 2);
   }
   // operators: the matrix's layout and size and the two ends, as schema 56 reads them; the kind names the library row
   for (const char* name : {"mix", "pick"}) {

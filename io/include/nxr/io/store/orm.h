@@ -491,6 +491,31 @@ struct FieldType {
   }
 };
 
+// the table `grid`
+struct Grid {
+  static constexpr const char* table = "grid";
+  std::string manifold_id{};
+  std::string kind{};
+  std::int64_t depth{};
+  std::string parameters{};
+  static Grid from_row(const Row& r) {
+    Grid x;
+    x.manifold_id = text(r, "manifold_id");
+    x.kind = text(r, "kind");
+    x.depth = integer(r, "depth");
+    x.parameters = text(r, "parameters");
+    return x;
+  }
+  Json to_json() const {
+    Json j = Json::object();
+    j["manifold_id"] = manifold_id;
+    j["kind"] = kind;
+    j["depth"] = depth;
+    j["parameters"] = parameters;
+    return j;
+  }
+};
+
 // the table `point_label`
 struct PointLabel {
   static constexpr const char* table = "point_label";
@@ -527,6 +552,7 @@ struct Factor {
   std::string manifold_id{};
   std::int64_t degree{};
   std::int64_t dual{};
+  std::optional<std::int64_t> level;
   static Factor from_row(const Row& r) {
     Factor x;
     x.object_id = text(r, "object_id");
@@ -534,6 +560,7 @@ struct Factor {
     x.manifold_id = text(r, "manifold_id");
     x.degree = integer(r, "degree");
     x.dual = integer(r, "dual");
+    x.level = is_null(r, "level") ? std::nullopt : std::optional<std::int64_t>(integer(r, "level"));
     return x;
   }
   Json to_json() const {
@@ -543,6 +570,7 @@ struct Factor {
     j["manifold_id"] = manifold_id;
     j["degree"] = degree;
     j["dual"] = dual;
+    j["level"] = level ? Json(*level) : Json();
     return j;
   }
 };
@@ -552,22 +580,22 @@ struct SelectionType {
   static constexpr const char* table = "selection_type";
   std::string object_id{};
   std::int64_t oriented{};
-  std::optional<std::string> map_field;
-  std::optional<std::int64_t> point;
+  std::optional<std::int64_t> code;
+  std::optional<std::string> lookup;
   static SelectionType from_row(const Row& r) {
     SelectionType x;
     x.object_id = text(r, "object_id");
     x.oriented = integer(r, "oriented");
-    x.map_field = opt_text(r, "map_field");
-    x.point = is_null(r, "point") ? std::nullopt : std::optional<std::int64_t>(integer(r, "point"));
+    x.code = is_null(r, "code") ? std::nullopt : std::optional<std::int64_t>(integer(r, "code"));
+    x.lookup = opt_text(r, "lookup");
     return x;
   }
   Json to_json() const {
     Json j = Json::object();
     j["object_id"] = object_id;
     j["oriented"] = oriented;
-    j["map_field"] = map_field ? Json(*map_field) : Json();
-    j["point"] = point ? Json(*point) : Json();
+    j["code"] = code ? Json(*code) : Json();
+    j["lookup"] = lookup ? Json(*lookup) : Json();
     return j;
   }
 };
@@ -851,37 +879,40 @@ struct SelectionAttributes {
   static constexpr const char* table = "selection_attributes";
   std::string object_id{};
   std::optional<std::string> kind;
+  std::optional<std::int64_t> code;
+  std::optional<std::string> lookup;
   std::optional<std::string> manifold_id;
   std::optional<std::int64_t> degree;
   std::optional<std::int64_t> dual;
-  std::optional<std::string> map_field;
-  std::optional<std::int64_t> point;
+  std::optional<std::int64_t> level;
   std::optional<std::int64_t> n_elements;
-  std::optional<std::int64_t> n_members;
+  std::optional<std::int64_t> n_centres;
   static SelectionAttributes from_row(const Row& r) {
     SelectionAttributes x;
     x.object_id = text(r, "object_id");
     x.kind = opt_text(r, "kind");
+    x.code = is_null(r, "code") ? std::nullopt : std::optional<std::int64_t>(integer(r, "code"));
+    x.lookup = opt_text(r, "lookup");
     x.manifold_id = opt_text(r, "manifold_id");
     x.degree = is_null(r, "degree") ? std::nullopt : std::optional<std::int64_t>(integer(r, "degree"));
     x.dual = is_null(r, "dual") ? std::nullopt : std::optional<std::int64_t>(integer(r, "dual"));
-    x.map_field = opt_text(r, "map_field");
-    x.point = is_null(r, "point") ? std::nullopt : std::optional<std::int64_t>(integer(r, "point"));
+    x.level = is_null(r, "level") ? std::nullopt : std::optional<std::int64_t>(integer(r, "level"));
     x.n_elements = is_null(r, "n_elements") ? std::nullopt : std::optional<std::int64_t>(integer(r, "n_elements"));
-    x.n_members = is_null(r, "n_members") ? std::nullopt : std::optional<std::int64_t>(integer(r, "n_members"));
+    x.n_centres = is_null(r, "n_centres") ? std::nullopt : std::optional<std::int64_t>(integer(r, "n_centres"));
     return x;
   }
   Json to_json() const {
     Json j = Json::object();
     j["object_id"] = object_id;
     j["kind"] = kind ? Json(*kind) : Json();
+    j["code"] = code ? Json(*code) : Json();
+    j["lookup"] = lookup ? Json(*lookup) : Json();
     j["manifold_id"] = manifold_id ? Json(*manifold_id) : Json();
     j["degree"] = degree ? Json(*degree) : Json();
     j["dual"] = dual ? Json(*dual) : Json();
-    j["map_field"] = map_field ? Json(*map_field) : Json();
-    j["point"] = point ? Json(*point) : Json();
+    j["level"] = level ? Json(*level) : Json();
     j["n_elements"] = n_elements ? Json(*n_elements) : Json();
-    j["n_members"] = n_members ? Json(*n_members) : Json();
+    j["n_centres"] = n_centres ? Json(*n_centres) : Json();
     return j;
   }
 };
@@ -986,6 +1017,10 @@ inline std::optional<ManifoldType> manifold_type_key(const Database& db, const s
 inline std::optional<FieldType> field_type_key(const Database& db, const std::string& object_id) {
   const auto r = db.one("SELECT * FROM field_type WHERE object_id = ?", {V(object_id)});
   return r ? std::optional<FieldType>(FieldType::from_row(*r)) : std::nullopt;
+}
+inline std::optional<Grid> grid_key(const Database& db, const std::string& manifold_id) {
+  const auto r = db.one("SELECT * FROM grid WHERE manifold_id = ?", {V(manifold_id)});
+  return r ? std::optional<Grid>(Grid::from_row(*r)) : std::nullopt;
 }
 inline std::optional<PointLabel> point_label_key(const Database& db, const std::string& manifold_id, const std::int64_t& point) {
   const auto r = db.one("SELECT * FROM point_label WHERE manifold_id = ? AND point = ?", {V(manifold_id), V(point)});
@@ -1110,6 +1145,16 @@ inline std::vector<Factor> factor_on(const Database& db, const std::string& mani
   for (const auto& r : db.all("SELECT * FROM factor WHERE manifold_id = ?", {V(manifold_id)})) out.push_back(Factor::from_row(r));
   return out;
 }
+inline std::vector<SelectionType> selection_code(const Database& db, const std::optional<std::string>& lookup, const std::optional<std::int64_t>& code) {
+  std::vector<SelectionType> out;
+  for (const auto& r : db.all("SELECT * FROM selection_type WHERE lookup IS ? AND code IS ?", {V(lookup), V(code)})) out.push_back(SelectionType::from_row(r));
+  return out;
+}
+inline std::vector<SelectionType> selection_code(const Database& db, const std::optional<std::string>& lookup) {
+  std::vector<SelectionType> out;
+  for (const auto& r : db.all("SELECT * FROM selection_type WHERE lookup IS ?", {V(lookup)})) out.push_back(SelectionType::from_row(r));
+  return out;
+}
 inline std::vector<OperatorType> operator_library(const Database& db, const std::optional<std::string>& library_id) {
   std::vector<OperatorType> out;
   for (const auto& r : db.all("SELECT * FROM operator_type WHERE library_id IS ? AND (library_id IS NOT NULL)", {V(library_id)})) out.push_back(OperatorType::from_row(r));
@@ -1154,6 +1199,7 @@ inline const std::vector<Lookup>& lookups() {
       {"ref_key/1", "SELECT * FROM ref WHERE subject_id = ?", 1},
       {"manifold_type_key/1", "SELECT * FROM manifold_type WHERE object_id = ?", 1},
       {"field_type_key/1", "SELECT * FROM field_type WHERE object_id = ?", 1},
+      {"grid_key/1", "SELECT * FROM grid WHERE manifold_id = ?", 1},
       {"point_label_key/2", "SELECT * FROM point_label WHERE manifold_id = ? AND point = ?", 2},
       {"point_label_key/1", "SELECT * FROM point_label WHERE manifold_id = ?", 1},
       {"factor_key/2", "SELECT * FROM factor WHERE object_id = ? AND position = ?", 2},
@@ -1181,6 +1227,8 @@ inline const std::vector<Lookup>& lookups() {
       {"factor_on/3", "SELECT * FROM factor WHERE manifold_id = ? AND degree = ? AND dual = ?", 3},
       {"factor_on/2", "SELECT * FROM factor WHERE manifold_id = ? AND degree = ?", 2},
       {"factor_on/1", "SELECT * FROM factor WHERE manifold_id = ?", 1},
+      {"selection_code/2", "SELECT * FROM selection_type WHERE lookup IS ? AND code IS ?", 2},
+      {"selection_code/1", "SELECT * FROM selection_type WHERE lookup IS ?", 1},
       {"operator_library/1", "SELECT * FROM operator_type WHERE library_id IS ? AND (library_id IS NOT NULL)", 1},
       {"slot_on/2", "SELECT * FROM slot WHERE direction = ? AND manifold_id IS ?", 2},
       {"slot_on/1", "SELECT * FROM slot WHERE direction = ?", 1},
