@@ -47,7 +47,7 @@ describe('labelBorderPaths', () => {
 
 import { BufferGeometry, BufferAttribute } from 'three/webgpu'
 import { Axes } from './Axes'
-import { meshDomain } from './domain/meshDomain'
+import { meshPlacement } from './placement/meshPlacement'
 
 describe('axes.pathLines and axes.labelling', () => {
   const fake = () => { const self: any = { figure: { requestRender() {} }, addDrawable: (d: any) => d }; self.pathLines = (Axes.prototype as any).pathLines; return self }
@@ -56,7 +56,7 @@ describe('axes.pathLines and axes.labelling', () => {
     expect((d as any)._material.worldUnits).toBe(true)
     expect((d as any)._lines.geometry.attributes.instanceStart.count).toBe(2)
   })
-  it('labelling draws a mesh domain\'s borders as ONE ribbon mesh, from the domain\'s packed positions (not a padded attribute)', () => {
+  it('labelling draws a mesh placement\'s borders as ONE ribbon mesh, from the placement\'s packed positions (not a padded attribute)', () => {
     const g = new BufferGeometry()
     const padded = new Float32Array(6 * 4).fill(NaN)                    // what three leaves in the attribute: never read
     g.setAttribute('position', new BufferAttribute(padded, 4)); g.setIndex(new BufferAttribute(new Uint32Array(F), 1))

@@ -37,7 +37,7 @@ export const POLE_LIMIT = Math.PI / 2 - 1e-3
  * view as "put the eye over there" rather than as two angles whose meaning depends on
  * which axis is up. `dir` need not be normalised and its magnitude is ignored.
  *
- * DOMAIN-FREE, and that is the boundary: this knows axes, not anatomy. A caller that
+ * PLACEMENT-FREE, and that is the boundary: this knows axes, not anatomy. A caller that
  * means "superior" or "lateral" owns the mapping from that word to a direction — those
  * are facts about a subject's coordinate frame, and one of them (lateral) is not even
  * a fixed direction.

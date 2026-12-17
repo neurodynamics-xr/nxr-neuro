@@ -5,7 +5,7 @@
                   surface reads slice `sample - first` (setTimepoint), so the playhead colours it with a uniform write
    Ported from the notebook's recording view (nxr-hosts jupyter/page/src/recordingView.ts: drawSeries' lanes, toTimeMajor); the chunk, the window and
    the playhead are the caller's (a session's clock and its served chunk). */
-import { rowIndexBuffer } from '../Line'
+import { rowIndexBuffer } from '../Traces'
 
 export interface RecordingChunk {
   data: Float32Array      // [channels × samples], channel-major
@@ -28,7 +28,7 @@ export function recordingLanes(axes: any, chunk: RecordingChunk, opts: { rows: n
   const { rows, names, rate, amplitude } = opts
   const from = Math.max(chunk.first, opts.window[0]), to = Math.min(chunk.first + chunk.samples, opts.window[1])
   const spacing = 2.2 * amplitude, lanes = [...rows].reverse()          // the first row is the top lane
-  const line = axes.line(chunk.data, lanes.length, to - from, {
+  const line = axes.traces(chunk.data, lanes.length, to - from, {
     channelSpacing: spacing, gain: 1, totalSamples: chunk.samples, sampleDt: 1 / rate, scroll: from - chunk.first, sampleOffset: chunk.first,
     rowMap: rowIndexBuffer(lanes), timepoint: 0, color: opts.color ?? '#333333',
   })

@@ -5,7 +5,7 @@ import { attributeArray } from 'three/tsl'
 import { assertWebGPU, hasWebGPU } from './testing/gpu'
 import { ChartSession } from './ChartSession'
 import { createFigure } from './Figure'
-import { gridDomain } from './domain/gridDomain'
+import { gridPlacement } from './placement/gridPlacement'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -92,7 +92,7 @@ describe('rendering', () => {
     const R = 16, C = 16
     const values = new Float32Array(R * C)
     for (let i = 0; i < values.length; i++) values[i] = i / (values.length - 1)
-    ax.image(attributeArray(values, 'float'), gridDomain({ nx: C, ny: R, x: [0, C], y: [0, R] }), { clim: [0, 1] })
+    ax.image(attributeArray(values, 'float'), gridPlacement({ nx: C, ny: R, x: [0, C], y: [0, R] }), { clim: [0, 1] })
 
     const { coverage, peak } = await draw(ax)
     /* ~0.24, and identical on Metal and SwiftShader — the render target is what

@@ -5,7 +5,7 @@ export type ClockListener = () => void
 
 /**
  * Clock — the Figure-owned temporal source of truth for animation. Holds the
- * playback position and exposes a `frameUniform` (the integer current frame) that
+ * playback position and exposes a `cellUniform` (the integer current frame) that
  * time-varying drawables read, so they animate in LOCK-STEP. The Figure's render
  * loop calls `advance(dt)` each frame, so playback is framerate-INDEPENDENT
  * (wall-clock × fps × speed, not per-frame). Discrete changes (play/pause/speed/
@@ -15,13 +15,13 @@ export class Clock {
   /**
    * The position bounds, in AN ABSTRACT UNIT THIS CLASS DOES NOT NAME.
    *
-   * The engine is domain-free — its drawables know a buffer, a domain and a
+   * The engine is placement-free — its drawables know a buffer, a placement and a
    * colormap, never a recording — so the clock may not learn what a second is. The
    * host sets the range and the rate in whatever unit it chose, and this class only
    * ever increments an opaque number by `dt x rate`. An app host means SECONDS on a
    * recording axis; a bench means frames. Neither is visible here.
    *
-   * This replaced `frameCount`, which in the consuming app was the RESIDENT PAGE's
+   * This replaced `cellCount`, which in the consuming app was the RESIDENT PAGE's
    * sample count — the thing that made the clock a page-local coordinate.
    */
   min = 0
@@ -29,8 +29,8 @@ export class Clock {
   /**
    * WHICH KIND OF RANGE IS IN PLAY, set by whichever setter was called.
    *
-   * `'frames'` — `setFrameCount`, a discrete grid where the position IS a buffer
-   * column, so `frameUniform` means something.
+   * `'frames'` — `setCellCount`, a discrete grid where the position IS a buffer
+   * column, so `cellUniform` means something.
    *
    * `'continuous'` — `setRange`, where the host chose the unit. A column cannot be
    * derived from it here (see `syncUniform`).
@@ -77,7 +77,7 @@ export class Clock {
    * place that knows which happened.
    *
    * **Cleared by every transition INTO playing, and by every reposition** —
-   * `play`, `toggle`, `seek`, `setFrameCount`. `pause` neither sets nor clears it.
+   * `play`, `toggle`, `seek`, `setCellCount`. `pause` neither sets nor clears it.
    * `toggle` is the one the UI actually uses (`TransportBar`'s play button), and it
    * was missed on the first cut: a latched `ended` survived a resume, so the host's
    * end-of-play subscriber could fire on the NEXT unrelated notification and page
@@ -88,10 +88,10 @@ export class Clock {
   ended = false
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  readonly frameUniform: any = (uniform as any)(0)
+  readonly cellUniform: any = (uniform as any)(0)
   /** The CONTINUOUS position (fractional frame) as a live uniform — for drawables that
    *  INTERPOLATE between frames instead of snapping, e.g. arc-length particle advection
-   *  (smooth motion at any framerate). Frame-indexed drawables keep using `frameUniform`. */
+   *  (smooth motion at any framerate). Frame-indexed drawables keep using `cellUniform`. */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   readonly timeUniform: any = (uniform as any)(0)
   private _position = 0        // fractional position ∈ [min, min + period)
@@ -99,7 +99,7 @@ export class Clock {
   private readonly _listeners = new Set<ClockListener>()
 
   get position(): number { return this._position }
-  get frame(): number { return Math.floor(this._position) }
+  get cell(): number { return Math.floor(this._position) }
   get playing(): boolean { return this._playing }
 
   play(): void { this.ended = false; if (!this._playing) { this._playing = true; this.emit() } }
@@ -112,7 +112,7 @@ export class Clock {
 
   /**
    * Set the CONTINUOUS position bounds. `max` is inclusive; the wrap period is
-   * `max - min` (see `_period` for why that differs from `setFrameCount`).
+   * `max - min` (see `_period` for why that differs from `setCellCount`).
    */
   setRange(min: number, max: number): void {
     this.ended = false
@@ -129,7 +129,7 @@ export class Clock {
    * Frame-count alias, retained for figures with no host time model — a synthetic
    * field, a bench. DISCRETE, so the period is `n` and not `max - min`.
    */
-  setFrameCount(n: number): void {
+  setCellCount(n: number): void {
     this.ended = false
     this.rangeMode = 'frames'
     const count = Math.max(1, Math.floor(n))
@@ -141,7 +141,7 @@ export class Clock {
   }
 
   /** The discrete frame count implied by the current period. */
-  get frameCount(): number { return Math.max(1, Math.round(this._period)) }
+  get cellCount(): number { return Math.max(1, Math.round(this._period)) }
 
   /** Seek to a (possibly fractional) position; clamps into `[min, max]`. */
   seek(position: number): void {
@@ -180,7 +180,7 @@ export class Clock {
    * unit -> column needs the source grid and the resident window, which the host owns.
    * Such a host drives the drawables' `timepoint` itself.
    *
-   * SO IN CONTINUOUS MODE `frameUniform` IS PARKED AT -1, and that is the point. It
+   * SO IN CONTINUOUS MODE `cellUniform` IS PARKED AT -1, and that is the point. It
    * used to keep publishing `floor(position)`, which under a seconds range is a
    * number in `[0, 600)` handed to a shader as an index into a 32768-column page.
    * Every drawable defaults `timepoint` to this uniform, so a call site that simply
@@ -188,11 +188,11 @@ export class Clock {
    *
    * -1 reads out of bounds, so a forgetful drawable renders visibly nothing instead.
    * A sentinel rather than a throw because all seven drawables evaluate the fallback
-   * at CONSTRUCTION — including the windowed `Line`, which never reads it.
+   * at CONSTRUCTION — including the windowed `Traces`, which never reads it.
    */
   private syncUniform(): void {
     const i = this._position - this.min
-    this.frameUniform.value = this.rangeMode === 'continuous' ? -1 : Math.floor(i) % this._period
+    this.cellUniform.value = this.rangeMode === 'continuous' ? -1 : Math.floor(i) % this._period
     this.timeUniform.value = i
   }
   private emit(): void { for (const fn of this._listeners) fn() }

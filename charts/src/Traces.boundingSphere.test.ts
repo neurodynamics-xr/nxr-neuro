@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { Vector3 } from 'three/webgpu'
 
-import { buildGeometry } from './Line'
+import { buildGeometry } from './Traces'
 
 /**
  * A LINE'S GEOMETRY MUST CARRY ITS BOUNDING SPHERE, OR THE RENDERER WALKS 4.4 M ZEROS.
@@ -15,7 +15,7 @@ import { buildGeometry } from './Line'
  *     if (this.sortObjects === true) {
  *       if (geometry.boundingSphere === null) geometry.computeBoundingSphere()
  *
- * Two things about that condition are why this went unfound for so long. `Line`
+ * Two things about that condition are why this went unfound for so long. `Traces`
  * ALREADY sets `mesh.frustumCulled = false` — and that flag does not protect this
  * call, because the sphere is wanted for the renderer's object SORTING, which is a
  * separate concern and defaults on. And the geometry is REBUILT whenever the envelope's

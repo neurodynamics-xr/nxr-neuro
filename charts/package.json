@@ -15,10 +15,13 @@
     "test:gpu": "vitest run -c vitest.gpu.config.ts"
   },
   "devDependencies": {
-    "vitest": "^3.2.1",
+    "@types/node": "^26.6.12",
     "@vitest/browser": "^3.2.7",
+    "@webgpu/types": "^0.1.74",
     "playwright": "^1.64.1",
-    "three": "^0.183.0"
+    "three": "^0.183.0",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.1"
   },
   "peerDependencies": {
     "three": "^0.183.0"

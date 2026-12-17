@@ -8,7 +8,7 @@ import { assertWebGPU, hasWebGPU } from './testing/gpu'
  * not reported, so a caller stacking 28 channels had to pass a matching `yExtent`
  * by hand and the axes framed a single trace's worth of space.
  */
-describe('Line — the channel stack and its extent', () => {
+describe('Traces — the channel stack and its extent', () => {
   let session: ChartSession
   let container: HTMLElement
 
@@ -27,7 +27,7 @@ describe('Line — the channel stack and its extent', () => {
     const fig = await createFigure({ container, session })
     const ax = fig.axes()
     const C = 8, S = 32
-    const line = ax.line(new Float32Array(C * S), C, S, {
+    const line = ax.traces(new Float32Array(C * S), C, S, {
       channelSpacing, yExtent: [0, 1], xExtent: [0, 1],
     })
     return { fig, ax, line, C }

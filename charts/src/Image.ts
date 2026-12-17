@@ -9,8 +9,8 @@ import type { Limits, Bounds } from './limits'
 import { colormapRowOrNull, createColormapSampler } from './colormap-node'
 import { zeroCrossingMask } from './contour-node'
 import { createVertexMask, type MaskSource, type VertexMask } from './vertex-mask'
-import { gridDomain } from './domain/gridDomain'
-import { isParametric, type ParametricDomain } from './domain/Domain'
+import { gridPlacement } from './placement/gridPlacement'
+import { isParametric, type ParametricPlacement } from './placement/Placement'
 import { resolveField, type FieldSource, type ResolvedField , type Timepoint } from './field/source'
 import { touch } from './GraphicsObject'
 
@@ -22,14 +22,14 @@ const DEFAULT_MASK_EDGE_WIDTH = 1.5
 /**
  * An `nu × nv` grid of quads with UVs spanning (0,0)→(1,1).
  *
- * **The UVs ARE the domain's parameters**, which is what makes this work: the
+ * **The UVs ARE the placement's parameters**, which is what makes this work: the
  * vertex shader positions each vertex at `positionAtUV(uv.x, uv.y)` and the
  * fragment shader samples the raster at the same `uv`. One attribute, two jobs,
  * and no second coordinate to keep in step.
  *
  * At `nu = nv = 1` this is the two-triangle quad a raster has always been, and on
- * an affine domain that is EXACT — subdividing a straight-to-straight map changes
- * nothing. It is only a curved domain that needs the subdivision, because its
+ * an affine placement that is EXACT — subdividing a straight-to-straight map changes
+ * nothing. It is only a curved placement that needs the subdivision, because its
  * edges are arcs and four corners describe a bowtie rather than a ring segment.
  */
 function buildRasterGrid(nu: number, nv: number): BufferGeometry {
@@ -87,10 +87,10 @@ export interface ImageMask {
 
 export interface ImageOptions {
   /**
-   * Subdivisions per axis when covering the domain. Default 1 on an AFFINE domain
+   * Subdivisions per axis when covering the placement. Default 1 on an AFFINE placement
    * (a plain lattice), where one quad is exact, and 64 otherwise — a curved
-   * domain's edges are arcs, so four corners would draw a bowtie. Raise it if a
-   * strongly curved domain still shows facets.
+   * placement's edges are arcs, so four corners would draw a bowtie. Raise it if a
+   * strongly curved placement still shows facets.
    */
   tessellation?: number
   /**
@@ -100,7 +100,7 @@ export interface ImageOptions {
    * It is a named option rather than two positional numbers because the same two
    * counts also describe the lattice, where they are ordered fastest-axis-first —
    * `[cols, rows]`. Both are correct for different things, and positionally they
-   * are indistinguishable. Passing a `GridDomain` instead says it the lattice's
+   * are indistinguishable. Passing a `GridPlacement` instead says it the lattice's
    * way; this says it the array's way; neither can be read as the other.
    */
   shape?: readonly [rows: number, cols: number]
@@ -114,7 +114,7 @@ export interface ImageOptions {
   /** Value range the buffer's floats span (for the colorbar). Default [0,1]. */
   clim?: Limits
   /** Which slice of the stacked buffer to read. Defaults to the Figure clock's
-   *  shared `frameUniform`, so drawables animate in lock-step. Pass a NUMBER for a
+   *  shared `cellUniform`, so drawables animate in lock-step. Pass a NUMBER for a
    *  static image (a spectrogram, a template) that must not follow the clock. */
   timepoint?: Timepoint
   /** Dim the raster where a same-shaped mask is low — see `ImageMask`. Declare it
@@ -137,7 +137,7 @@ export class Image extends Drawable {
   /** The lattice this raster's cells address. Pass it to a glyph layer and the
    *  arrows sit on exactly these cells rather than on a second lattice that agrees
    *  by coincidence. */
-  readonly domain: ParametricDomain
+  readonly placement: ParametricPlacement
   /** The values, however they arrived — a `Float32Array` we copied and own, or a
    *  GPU node someone else produced. `resolveField` is the only place that
    *  difference is decided. */
@@ -160,53 +160,53 @@ export class Image extends Drawable {
   } | null = null
 
   /**
-   * `rows`/`cols` OR a `GridDomain` — the same lattice, said two ways.
+   * `rows`/`cols` OR a `GridPlacement` — the same lattice, said two ways.
    *
-   * The domain form is what lets an image and a quiver drawn over it be placed on
+   * The placement form is what lets an image and a quiver drawn over it be placed on
    * ONE lattice instead of two that merely happen to agree. Declared separately,
    * `xExtent`/`yExtent` can drift between the layers and the arrows quietly stop
    * sitting on the cells they sample.
    *
-   * Shape alone is unambiguous for a raster, so `rows`/`cols` INFERS a domain
+   * Shape alone is unambiguous for a raster, so `rows`/`cols` INFERS a placement
    * rather than requiring one — the rule FOUNDATIONS records for the rectilinear
-   * case. Note the axis order: a `GridDomain` is first-axis-fastest and an image is
+   * case. Note the axis order: a `GridPlacement` is first-axis-fastest and an image is
    * row-major, so its shape is `[cols, rows]`.
    */
   constructor(axes: Axes, values: FieldSource, opts: ImageOptions & { shape: readonly [number, number] })
-  constructor(axes: Axes, values: FieldSource, domain: ParametricDomain, opts?: ImageOptions)
+  constructor(axes: Axes, values: FieldSource, placement: ParametricPlacement, opts?: ImageOptions)
   constructor(
     axes: Axes,
     values: FieldSource,
-    a: ParametricDomain | (ImageOptions & { shape: readonly [number, number] }),
+    a: ParametricPlacement | (ImageOptions & { shape: readonly [number, number] }),
     b?: ImageOptions,
   ) {
-    const fromDomain = 'positionAt' in a
-    const opts: ImageOptions = (fromDomain ? b : a as ImageOptions) ?? {}
-    /* ANY parametric domain, not a `GridDomain` specifically. A raster reads `u` as
-       its column and `v` as its row, and a domain that can be addressed
+    const fromPlacement = 'positionAt' in a
+    const opts: ImageOptions = (fromPlacement ? b : a as ImageOptions) ?? {}
+    /* ANY parametric placement, not a `GridPlacement` specifically. A raster reads `u` as
+       its column and `v` as its row, and a placement that can be addressed
        continuously supplies both — so the same drawable covers a lattice, a polar
        lattice, or a contributed warped grid. Reading `.extents` here is what tied
-       it to one implementation, and a polar domain has no such field. */
-    const g = a as ParametricDomain & { shape?: readonly number[] }
-    const [rows, cols] = fromDomain
+       it to one implementation, and a polar placement has no such field. */
+    const g = a as ParametricPlacement & { shape?: readonly number[] }
+    const [rows, cols] = fromPlacement
       ? [g.shape?.[1] ?? 1, g.shape?.[0] ?? 1]
       : opts.shape!
-    const domain = fromDomain
+    const placement = fromPlacement
       ? g
-      : gridDomain({
+      : gridPlacement({
           nx: cols, ny: rows,
           x: opts.xExtent ?? [0, cols], y: opts.yExtent ?? [0, rows],
         })
-    if (!isParametric(domain)) {
-      throw new Error('Image: needs a domain that can be addressed between its samples.')
+    if (!isParametric(placement)) {
+      throw new Error('Image: needs a placement that can be addressed between its samples.')
     }
     const material = new MeshBasicNodeMaterial({ side: DoubleSide })
     material.depthTest = false; material.depthWrite = false
-    /* An affine domain needs no subdivision — one quad is exact. Anything else
-       does, and the default is safe rather than fast, because a domain that does
+    /* An affine placement needs no subdivision — one quad is exact. Anything else
+       does, and the default is safe rather than fast, because a placement that does
        not declare itself affine is treated as curved. */
     const tess = Math.max(1, Math.round(
-      opts.tessellation ?? (domain.affine && opts.logX !== true ? 1 : 64),
+      opts.tessellation ?? (placement.affine && opts.logX !== true ? 1 : 64),
     ))
     const mesh = new Mesh(buildRasterGrid(tess, tess), material)
     /* The `position` attribute is a placeholder — every vertex is placed by the
@@ -217,23 +217,23 @@ export class Image extends Drawable {
     mesh.frustumCulled = false
     super(axes, mesh)
 
-    /* Every vertex is placed by the DOMAIN, through the same `uv` the fragment
+    /* Every vertex is placed by the PLACEMENT, through the same `uv` the fragment
        samples with. On a lattice this reproduces the axis-aligned quad exactly; on
-       a polar domain the identical drawable becomes a radial heatmap — which is the
-       point of asking the domain rather than computing corners here.
+       a polar placement the identical drawable becomes a radial heatmap — which is the
+       point of asking the placement rather than computing corners here.
 
        In the CONSTRUCTOR, not `onUpdate`: placement has nothing to do with the
        colormap, and `onUpdate` early-outs when the colormap is unchanged. Putting
        it there tied the geometry to a guard that exists for the colour node.  */
     material.positionNode = (Fn as any)(() => {
       const u = uv() as any
-      const p = domain.positionAtUV(u.x, u.y) as any
+      const p = placement.positionAtUV(u.x, u.y) as any
       return opts.logX === true ? vec3(max(p.x, float(opts.logXFloor ?? 1e-300)).log().div(Math.LN10), p.y, p.z) : p
     })()
     this._material = material
     this._field = this.own(resolveField(values, 'float'))
     this._rows = rows; this._cols = cols
-    this.domain = domain
+    this.placement = placement
     this._clim = opts.clim ?? [0, 1]
     this._climU = (uniform as any)(new Vector2())
     this._rowU = (uniform as any)(0)
@@ -241,7 +241,7 @@ export class Image extends Drawable {
     // Read the shared Figure clock's frame uniform (or an explicit override).
     this._tp = typeof opts.timepoint === 'number'
       ? (uniform as any)(opts.timepoint)          // static: a fixed slice, off the clock
-      : (opts.timepoint ?? axes.figure.clock.frameUniform)
+      : (opts.timepoint ?? axes.figure.clock.cellUniform)
     if (opts.mask) {
       const n = rows * cols
       this._mask = {
@@ -257,7 +257,7 @@ export class Image extends Drawable {
     this.invalidate()
   }
 
-  dataBounds(): Bounds { return this.domain.bounds() }
+  dataBounds(): Bounds { return this.placement.bounds() }
 
   /** A LIVE uniform, like `Surface.setClim` — a write, never a rebuild. A zero span reads as 1. */
   protected onClimChanged(): void { this._climU.value.set(this._clim[0], this._clim[1] - this._clim[0] || 1) }
@@ -310,7 +310,7 @@ export class Image extends Drawable {
       const col = clamp(floor(u.x.mul(cols)), float(0), float(cols - 1))
       const rw = clamp(floor(u.y.mul(rows)), float(0), float(rows - 1))
       const flat = tp.mul(rows * cols).add(rw.mul(cols)).add(col)
-      // Normalize the value through the DOMAIN before sampling. Without this the
+      // Normalize the value through the PLACEMENT before sampling. Without this the
       // colormap is indexed by the raw datum, so any field that isn't already in
       // [0,1] renders as two flat colours — everything below 0 at one end,
       // everything above 1 at the other.

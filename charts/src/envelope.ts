@@ -1,7 +1,7 @@
 /**
  * envelope.ts — the arithmetic of drawing a signal as min/max per bucket.
  *
- * Pure and `three`-free on purpose: `Line` implements the vertex formula in TSL,
+ * Pure and `three`-free on purpose: `Traces` implements the vertex formula in TSL,
  * `attachTimeScroll` chooses the bucket size, and the app's reduce kernel produces
  * the buffer — three consumers that must agree exactly. `envelopeVertexXY` is the
  * CPU mirror of the shader, in the shape the FIR oracle established (`fir.oracle.ts`, gone with the class views): the shader
@@ -65,7 +65,7 @@ export function envelopeVertexCount(channels: number, buckets: number): number {
 }
 
 /**
- * Where vertex `v` of an envelope sits — the CPU mirror of `Line`'s envelope
+ * Where vertex `v` of an envelope sits — the CPU mirror of `Traces`'s envelope
  * `positionNode`. `values` is `[channels × buckets × 2]`, min at even indices.
  *
  * Both values of a bucket share an x (the bucket's CENTRE), which is what makes
@@ -94,7 +94,7 @@ export function envelopeVertexXY(
 
 /**
  * The first DRAWN slot for a view centred on `centreSample` — the whole of what
- * `Line.setViewCentre` computes, in one pure function so it can be tested.
+ * `Traces.setViewCentre` computes, in one pure function so it can be tested.
  *
  * ONE FORMULA FOR BOTH MODES, and that is the point rather than a tidy-up. It used
  * to be two branches in `attachTimeScroll`, selected by the plan's `mode` and
@@ -127,8 +127,8 @@ export function scrollSlotFor(
   return Math.max(0, Math.min(first, Math.max(0, total - span)))
 }
 
-/** What a `Line` should be drawing right now — see `drawPlanFor`. */
-export type LineDrawPlan =
+/** What a `Traces` should be drawing right now — see `drawPlanFor`. */
+export type TracesDrawPlan =
   | { mode: 'samples'; span: number }
   /** `buckets` is the geometry WINDOW; the buffer covers more so panning is free. */
   | { mode: 'envelope'; bucket: number; buckets: number }
@@ -177,7 +177,7 @@ export function drawPlanFor(
   plotPx: number,
   bufferSamples: number,
   opts: { maxBucket?: number; envelopeSamples?: number } = {},
-): LineDrawPlan {
+): TracesDrawPlan {
   const { maxBucket = 4096, envelopeSamples = bufferSamples } = opts
   const spp = plotPx > 0 ? visibleSamples / plotPx : 0
   if (!Number.isFinite(spp) || spp < ENVELOPE_MIN_SPP) {

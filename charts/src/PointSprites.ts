@@ -6,7 +6,7 @@ import { Fn, uniform, vec4, float, instanceIndex, step, abs, max, mix, positionG
 import { Drawable } from './Drawable'
 import type { Axes } from './Axes'
 import type { Bounds } from './limits'
-import type { Domain } from './domain/Domain'
+import type { Placement } from './placement/Placement'
 
 /** One sprite: a centre in the drawable's local frame, a radius in SCREEN PIXELS, a core colour and a casing colour (rgba, 0..1). */
 export interface PointSpriteSpec {
@@ -42,7 +42,7 @@ export function packSprites(specs: readonly PointSpriteSpec[], capacity: number)
 /**
  * PointSprites — points drawn as constant-PIXEL-size discs that always face the camera, each with a core colour and a thin casing ring
  * (so one sprite reads on a light and a dark field), depth-tested, pulled toward the camera by its own radius. One instanced quad; per-point position, size and colours
- * are storage buffers `set()` rewrites. Given the `domain` of the points it draws (a points manifold: `domainOf`), it frames them by that domain's
+ * are storage buffers `set()` rewrites. Given the `placement` of the points it draws (a points manifold: `placementOf`), it frames them by that placement's
  * bounds, so points alone frame themselves; without one it is chrome: `dataBounds()` is null and it never re-frames the camera.
  */
 export class PointSprites extends Drawable {
@@ -64,10 +64,10 @@ export class PointSprites extends Drawable {
   override setPixelScale(k: number): void { this._px.value = Math.max(0.01, k); this.invalidate() }
 
   /** `front`: drawn over everything, surfaces and arrows included, with no depth test (marks that must stay visible inside folds of an opaque surface); default: depth-tested */
-  /** the points' domain, when they draw a points manifold: their extent frames the axes */
-  readonly domain: Domain | null
+  /** the points' placement, when they draw a points manifold: their extent frames the axes */
+  readonly placement: Placement | null
 
-  constructor(axes: Axes, opts: { capacity?: number; front?: boolean; domain?: Domain } = {}) {
+  constructor(axes: Axes, opts: { capacity?: number; front?: boolean; placement?: Placement } = {}) {
     const capacity = Math.max(1, Math.floor(opts.capacity ?? 64))
     const material = new MeshBasicNodeMaterial()
     material.depthTest = !opts.front; material.depthWrite = false; material.transparent = true
@@ -76,7 +76,7 @@ export class PointSprites extends Drawable {
     mesh.renderOrder = opts.front ? 1000 : 3
     super(axes, mesh)
     this._mesh = mesh; this._material = material; this._capacity = capacity
-    this.domain = opts.domain ?? null
+    this.placement = opts.placement ?? null
     this._posArr = new Float32Array(capacity * 4); this._coreArr = new Float32Array(capacity * 4); this._casingArr = new Float32Array(capacity * 4); this._dimsArr = new Float32Array(capacity * 4)
     this._posBuf = (attributeArray as any)(this._posArr, 'vec4')
     this._coreBuf = (attributeArray as any)(this._coreArr, 'vec4')
@@ -136,7 +136,7 @@ export class PointSprites extends Drawable {
   }
 
   clear(): void { this.set([]) }
-  dataBounds(): Bounds | null { return this.domain?.bounds() ?? null }
+  dataBounds(): Bounds | null { return this.placement?.bounds() ?? null }
   protected onUpdate(): void { /* live buffers */ }
   dispose(): void { this._mesh.geometry.dispose(); this._material.dispose(); super.dispose() }
 }

@@ -4,27 +4,27 @@ import { Fn, attribute, uniform, vec3, vec4, float, int, clamp } from 'three/tsl
 import { Drawable } from './Drawable'
 import type { Axes } from './Axes'
 import type { Bounds, Limits } from './limits'
-import { isParametric, type Domain, type ParametricDomain } from './domain/Domain'
+import { isParametric, type Placement, type ParametricPlacement } from './placement/Placement'
 import { colormapRowOrNull, createColormapSampler } from './colormap-node'
 import { resolveField, resolveFieldOrNull, type FieldSource, type Timepoint } from './field/source'
 import type { GlyphLayout } from './Glyphs'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-export interface BandOptions {
+export interface FillOptions {
   /** The lower boundary — a field, or a constant. Default 0. */
   lower?: FieldSource | number
   /**
-   * The range the boundary values span, mapped onto the domain's second
+   * The range the boundary values span, mapped onto the placement's second
    * parameter. Default `[0, 1]` — i.e. values are already normalised.
    *
-   * It does NOT default to the domain's y extent, which was the first attempt and
+   * It does NOT default to the placement's y extent, which was the first attempt and
    * was wrong: `positionAtUV` takes NORMALISED parameters, and "the second
-   * parameter" is only the y axis on a Cartesian domain. On a polar domain it is
+   * parameter" is only the y axis on a Cartesian placement. On a polar placement it is
    * the RADIUS, whose relation to the bounding box's y extent is nothing — a full
    * disc of radius 1 has `ylim [-1, 1]`, so a boundary of 0 mapped to the middle
    * of that range and the rose came out with a hole punched through it. Guessing
-   * the mapping from the bounding box only works for the one domain shape that
+   * the mapping from the bounding box only works for the one placement shape that
    * needs no guess.
    */
   valueRange?: Limits
@@ -38,15 +38,15 @@ export interface BandOptions {
 }
 
 /**
- * Band — the region between two boundary fields over a domain.
+ * Fill — the region between two boundary fields over a placement.
  *
  * One primitive behind four charts: an AREA is a band from a baseline to a curve,
  * a RIDGELINE FILL is one per channel, a STREAMGRAPH is a stack of them with
  * moving baselines, a VIOLIN is a band between ±density. What they share is the
  * only thing that matters — a region bounded by two functions of one parameter.
  *
- * **Fixed topology, placed by fields — not a derived domain.** R10 files "a region
- * whose boundary the data chooses" under derived domains, the expensive case where
+ * **Fixed topology, placed by fields — not a derived placement.** R10 files "a region
+ * whose boundary the data chooses" under derived placements, the expensive case where
  * a mesh must be recomputed from values. A band is not that. It is a triangle
  * strip of `2N` vertices whose CONNECTIVITY never changes; only the positions
  * depend on the data. So it is an ordinary `place` drawable (§1.4): built once,
@@ -54,26 +54,26 @@ export interface BandOptions {
  * need R10's machinery, because there the topology genuinely depends on the
  * values; areas never did.
  *
- * **It asks the DOMAIN where its boundaries sit**, which is why the same primitive
- * on a polar domain is a filled radar chart or a rose diagram rather than new
- * code. That requires continuous placement, so the domain must be parametric —
+ * **It asks the PLACEMENT where its boundaries sit**, which is why the same primitive
+ * on a polar placement is a filled radar chart or a rose diagram rather than new
+ * code. That requires continuous placement, so the placement must be parametric —
  * a mesh is rejected at construction rather than silently mis-drawn.
  */
-export class Band extends Drawable {
+export class Fill extends Drawable {
   private readonly _material: MeshBasicNodeMaterial
-  private readonly _domain: ParametricDomain
+  private readonly _placement: ParametricPlacement
   /** Live slice being read — set `.value` to animate without a rebuild. */
   readonly timepoint: any
 
-  constructor(axes: Axes, domain: Domain, upper: FieldSource, opts: BandOptions = {}) {
-    if (!isParametric(domain)) {
+  constructor(axes: Axes, placement: Placement, upper: FieldSource, opts: FillOptions = {}) {
+    if (!isParametric(placement)) {
       throw new Error(
-        'Band: this domain cannot be addressed between its samples, so a boundary ' +
-        'has nowhere to sit. Lattice and polar domains can; a mesh cannot.',
+        'Fill: this placement cannot be addressed between its samples, so a boundary ' +
+        'has nowhere to sit. Lattice and polar placements can; a mesh cannot.',
       )
     }
-    const N = domain.count
-    if (N < 2) throw new Error(`Band: needs at least 2 samples, got ${N}`)
+    const N = placement.count
+    if (N < 2) throw new Error(`Fill: needs at least 2 samples, got ${N}`)
 
     const material = new MeshBasicNodeMaterial({ side: DoubleSide })
     const opacity = opts.opacity ?? 1
@@ -82,13 +82,13 @@ export class Band extends Drawable {
 
     super(axes, new Mesh(buildStrip(N), material))
     this._material = material
-    this._domain = domain
+    this._placement = placement
     this._clim = opts.clim ?? [0, 1]
 
     const frames = Math.max(1, opts.frames ?? 1)
     const tp: any = typeof opts.timepoint === 'number'
       ? (uniform as any)(opts.timepoint)
-      : (opts.timepoint ?? axes.figure.clock.frameUniform)
+      : (opts.timepoint ?? axes.figure.clock.cellUniform)
     this.timepoint = tp
 
     const at = opts.layout === 'row-major'
@@ -101,7 +101,7 @@ export class Band extends Drawable {
       : resolveFieldOrNull(opts.lower, 'float'))
     const lowerConst = float(typeof opts.lower === 'number' ? opts.lower : 0)
 
-    // Map a boundary VALUE onto the domain's second parameter, normalised.
+    // Map a boundary VALUE onto the placement's second parameter, normalised.
     const [r0, r1] = opts.valueRange ?? [0, 1]
     const rSpan = r1 - r0 || 1
 
@@ -115,7 +115,7 @@ export class Band extends Drawable {
       const hi: any = float((upperF.node as any).element(at(i)))
       const value: any = lo.add(hi.sub(lo).mul(side))   // side picks the boundary
       const v: any = value.sub(float(r0)).div(float(rSpan))
-      return this._domain.positionAtUV(u, v)
+      return this._placement.positionAtUV(u, v)
     })()
 
     const solid = opts.color != null ? new Color(opts.color as any) : null
@@ -140,9 +140,9 @@ export class Band extends Drawable {
     this.invalidate()
   }
 
-  dataBounds(): Bounds { return this._domain.bounds() }
+  dataBounds(): Bounds { return this._placement.bounds() }
 
-  get domain(): ParametricDomain { return this._domain }
+  get placement(): ParametricPlacement { return this._placement }
 
   protected onClimChanged(): void { /* baked into the colour node */ }
 

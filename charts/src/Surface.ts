@@ -24,7 +24,7 @@ import {
   ZERO_HALF_WIDTH_FRACTION,
 } from './contour-node'
 import { createVertexMask, type MaskSource, type VertexMask } from './vertex-mask'
-import { meshDomain, vertexNormals, type MeshDomain } from './domain/meshDomain'
+import { meshPlacement, vertexNormals, type MeshPlacement } from './placement/meshPlacement'
 import { resolveField, type FieldSource, type ResolvedField, type Timepoint } from './field/source'
 import { touch } from './GraphicsObject'
 
@@ -393,7 +393,7 @@ function buildThreshold(spec: SurfaceThreshold): ThresholdNodes {
 export interface SurfaceCategorical {
   /* A `CategoricalScheme` (`categorical.ts`) satisfies this shape exactly, and is what
      a caller should build — it carries the same texture plus the id, colours and names
-     a legend needs, and it is the same object `Line`, `Particles` and `Quiver` take. */
+     a legend needs, and it is the same object `Traces`, `Particles` and `Quiver` take. */
   /** 1-row RGBA texture, `NearestFilter`, width = label count. */
   lut: Texture
   /** Texel count — the scalar `id` samples at `(id + 0.5) / width`, the texel centre. */
@@ -408,14 +408,14 @@ export interface SurfaceOptions {
    */
   ownsGeometry?: boolean
   /**
-   * Set by `Axes.surface(domain, …)`: share that domain (not for callers: pass the domain to `axes.surface`).
+   * Set by `Axes.surface(placement, …)`: share that placement (not for callers: pass the placement to `axes.surface`).
    *
-   * Pass the same domain to the glyph layers that sit on this surface and they all
-   * read one set of vertices: `domain.setPositions` then moves the surface and its
+   * Pass the same placement to the glyph layers that sit on this surface and they all
+   * read one set of vertices: `placement.setPositions` then moves the surface and its
    * glyphs in a single call. Omit and the surface builds its own from the geometry,
-   * which is still shareable through `surface.domain`.
+   * which is still shareable through `surface.placement`.
    */
-  domain?: MeshDomain
+  placement?: MeshPlacement
   /**
    * Clip this surface with its own planes, leaving its siblings whole.
    *
@@ -630,7 +630,7 @@ export interface SurfaceLegendSpec {
  *    is. Inside the primitive it cannot be forgotten, which is the whole reason this exists.
  * 4. **A bounding sphere**, so `Axes.syncFrame()` can frame it.
  *
- * ⚠ TYPED ARRAYS, NEVER A DOMAIN TYPE. Positions and faces are geometry; a `Mesh` belongs to
+ * ⚠ TYPED ARRAYS, NEVER A PLACEMENT TYPE. Positions and faces are geometry; a `Mesh` belongs to
  * whoever read it off disk. `@nxr/charts` peers only on `three`, and taking a model type here
  * would make a storage library a dependency of the renderer.
  */
@@ -688,22 +688,22 @@ export class Surface extends Drawable {
   private readonly _ownsGeometry: boolean
   private readonly _V: number
   /**
-   * The mesh this surface is drawn on, as a domain.
+   * The mesh this surface is drawn on, as a placement.
    *
-   * Public because it is the handle a glyph layer needs: `ax.quiver(v, { domain:
-   * surface.domain })` puts arrows on exactly these vertices, framed by exactly this
+   * Public because it is the handle a glyph layer needs: `ax.quiver(v, { placement:
+   * surface.placement })` puts arrows on exactly these vertices, framed by exactly this
    * extent, moving with exactly this mesh.
    */
-  readonly domain: MeshDomain
+  readonly placement: MeshPlacement
   /**
-   * Whether this drawable MADE its domain, and so whether it may free it.
+   * Whether this drawable MADE its placement, and so whether it may free it.
    *
    * The same rule the geometry already follows — "geometry is the caller's". A
-   * domain handed in is shared, by construction: the whole reason to pass one is
+   * placement handed in is shared, by construction: the whole reason to pass one is
    * that a surface and its glyph layers read the same vertices, so freeing it on
    * this drawable's disposal would pull the buffer out from under the others.
    */
-  private readonly _ownsDomain: boolean
+  private readonly _ownsPlacement: boolean
   /** The clim as a LIVE uniform. `setClim` writes it, so retargeting the colormap
    *  range — which an auto-clim does every time the time cursor moves — is a buffer
    *  write and not a shader rebuild. */
@@ -723,7 +723,7 @@ export class Surface extends Drawable {
   /** A categorical LUT, or null for the ordinary continuous colormap. */
   private readonly _categorical: SurfaceCategorical | null
   /** domain colouring: the weight field (read-only node) and the colour's options, or null */
-  private readonly _domain: ({ weight: any } & DomainColourOptions) | null
+  private readonly _placement: ({ weight: any } & DomainColourOptions) | null
   private _wire: Mesh | null = null
   private _wireMat: MeshBasicNodeMaterial | null = null
   private _wireColor: string = DEFAULT_WIREFRAME_COLOR
@@ -777,12 +777,12 @@ export class Surface extends Drawable {
        `_mesh` stays the mesh, which is what every method below reaches for. */
     super(axes, withClipping(mesh, opts.clip, opts.clipIntersection))
 
-    this._ownsDomain = opts.domain == null
+    this._ownsPlacement = opts.placement == null
     /* A geometry this surface BUILT is a geometry it must free. One given by the caller is
        not — that caller may still be holding it, and two disposals of one buffer is a
        use-after-free the renderer reports as a destroyed-resource error, not as a leak. */
     this._ownsGeometry = opts.ownsGeometry === true
-    this.domain = opts.domain ?? meshDomain(geometry)
+    this.placement = opts.placement ?? meshPlacement(geometry)
     this.upAxis = opts.upAxis ?? 'y'
     this.legend = opts.legend ? { title: opts.legend.title ?? '', unit: opts.legend.unit ?? '' } : null
     if (opts.vertexPositions != null) {
@@ -803,14 +803,14 @@ export class Surface extends Drawable {
     this._colors = this._colorsField ? this._colorsField.node : null
     this._tp = typeof opts.timepoint === 'number'
       ? (uniform as any)(opts.timepoint)          // one-slice buffer, off the clock
-      : (opts.timepoint ?? axes.figure.clock.frameUniform)
+      : (opts.timepoint ?? axes.figure.clock.cellUniform)
     this._solidColor = new Color(opts.color ?? DEFAULT_SURFACE_COLOR)
     this._paintU = (uniform as any)(1)
     this._shading = opts.shading ?? 'smooth'
     /* Read once at construction: the colour node consults it, and a LUT that could
        change would mean rebuilding that node anyway. */
     this._categorical = opts.categorical ?? null
-    this._domain = opts.domainColour ? { ...opts.domainColour, weight: resolveField(opts.domainColour.weight, 'float').node } : null
+    this._placement = opts.domainColour ? { ...opts.domainColour, weight: resolveField(opts.domainColour.weight, 'float').node } : null
     this.opacity = opacityU
     this._wash = opts.wash ? { color: (uniform as any)(new Color(opts.wash.color)), amount: (uniform as any)(opts.wash.amount) } : null
 
@@ -868,9 +868,9 @@ export class Surface extends Drawable {
   /** The FULL geometry extent, masked or not — hiding a hemisphere deliberately does not
    *  re-frame the axes, since a camera that jumps on a visibility toggle is worse than
    *  one that holds still. */
-  /** The mesh's extent — the domain's, so a surface and the glyphs anchored on it
+  /** The mesh's extent — the placement's, so a surface and the glyphs anchored on it
    *  always frame identically instead of each measuring the mesh separately. */
-  dataBounds(): Bounds | null { return this.domain.measured === false ? null : this.domain.bounds() }   // an unmeasured mesh frames nothing until its positions land
+  dataBounds(): Bounds | null { return this.placement.measured === false ? null : this.placement.bounds() }   // an unmeasured mesh frames nothing until its positions land
 
   /**
    * Move the rendered vertices — a DISPLAY transform (mesh smoothing / inflation).
@@ -892,12 +892,12 @@ export class Surface extends Drawable {
    * appear to breathe rather than to inflate.
    */
   setPositions(p: Float32Array): void {
-    /* The DOMAIN owns the vertices, so this one call also moves every glyph layer
+    /* The PLACEMENT owns the vertices, so this one call also moves every glyph layer
        sharing it — which is what stops arrows being left behind at the folded
        position. Normals and the bounding sphere stay here: they are this drawable's
-       rendering concerns, and a point cloud on the same domain has no normals. */
-    this.domain.setPositions(p)
-    /* From `p`, never from the position attribute: three's WebGPU backend may have re-laid it out (see meshDomain.setPositions). */
+       rendering concerns, and a point cloud on the same placement has no normals. */
+    this.placement.setPositions(p)
+    /* From `p`, never from the position attribute: three's WebGPU backend may have re-laid it out (see meshPlacement.setPositions). */
     const index = this._geometry.index
     if (index) {
       const normals = vertexNormals(p, index.array)
@@ -1485,7 +1485,7 @@ export class Surface extends Drawable {
       : null
 
     /* DOMAIN COLOURING: the phase as a (cos, sin) pair (a cyclic value does not interpolate as a number), the weight beside it */
-    const dm = this._domain
+    const dm = this._placement
     const vCos = scalar && dm ? (varying as any)(cos(scalar.element(int(this._tp).mul(this._V).add(vertexIndex)))) : null
     const vSin = scalar && dm ? (varying as any)(sin(scalar.element(int(this._tp).mul(this._V).add(vertexIndex)))) : null
     const vWeight = scalar && dm ? (varying as any)(dm.weight.element(int(this._tp).mul(this._V).add(vertexIndex))) : null
@@ -1689,11 +1689,11 @@ export class Surface extends Drawable {
     if (this._hull) { this._mesh.remove(this._hull.mesh); this._hull.mat.dispose() }
     this._lit.dispose()
     this._unlit?.dispose()
-    if (this._ownsDomain) this.domain.dispose()
+    if (this._ownsPlacement) this.placement.dispose()
     if (this._ownsGeometry) this._geometry.dispose()
     this._mask?.dispose(this.axes.figure.renderer)
     this._selection?.mask.dispose(this.axes.figure.renderer)
     this._shade?.mask.dispose(this.axes.figure.renderer)
-    super.dispose()   // geometry is the caller's; so is a domain it handed us
+    super.dispose()   // geometry is the caller's; so is a placement it handed us
   }
 }

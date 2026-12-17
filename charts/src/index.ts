@@ -45,28 +45,28 @@ export type {
  *  when it must not retract the producer's write access. See its own doc. */
 export { asReadOnly } from './storage-access'
 
-/* ── Domains: what a field is defined on — see docs/FOUNDATIONS.md §1.1 ─────────
+/* ── Placements: what a field is defined on — see docs/FOUNDATIONS.md §1.1 ─────────
    Rectilinear, curvilinear and unstructured geometries differ ONLY in
    `positionAt`, which is why a new coordinate system needs no new chart type. */
-export type { Domain, MovableDomain, ParametricDomain } from './domain/Domain'
-export { isMovable, isParametric } from './domain/Domain'
-export { gridDomain } from './domain/gridDomain'
-export type { GridDomain } from './domain/gridDomain'
-export { meshDomain } from './domain/meshDomain'
-export type { MeshDomain } from './domain/meshDomain'
-export { pointsDomain } from './domain/pointsDomain'
-export type { PointsDomain } from './domain/pointsDomain'
-export { lineDomain } from './domain/lineDomain'
-export type { LineDomain, LineSpec } from './domain/lineDomain'
-export { domainOf, latticeToWorld } from './domain/domainOf'
-export type { AnyDomain, ProductDomain, DomainArrays } from './domain/domainOf'
-/* the objects' descriptions, in the attribute names of manifolds, fields, selections and operators: what a host sends, what `domainOf` reads */
+export type { Placement, MovablePlacement, ParametricPlacement } from './placement/Placement'
+export { isMovable, isParametric } from './placement/Placement'
+export { gridPlacement } from './placement/gridPlacement'
+export type { GridPlacement } from './placement/gridPlacement'
+export { meshPlacement } from './placement/meshPlacement'
+export type { MeshPlacement } from './placement/meshPlacement'
+export { pointsPlacement } from './placement/pointsPlacement'
+export type { PointsPlacement } from './placement/pointsPlacement'
+export { linePlacement } from './placement/linePlacement'
+export type { LinePlacement, LineSpec } from './placement/linePlacement'
+export { placementOf, latticeToWorld } from './placement/placementOf'
+export type { AnyPlacement, ProductPlacement, PlacementArrays } from './placement/placementOf'
+/* the objects' descriptions, in the attribute names of manifolds, fields, selections and operators: what a host sends, what `placementOf` reads */
 export { checkManifold, checkField, cellCount, fieldElem } from './objects/describe'
 export type { ManifoldDescription, FieldDescription, SelectionDescription, OperatorDescription, Description, ManifoldKind, CellCount, CoordinateSystem } from './objects/describe'
 
 /* ── Drawables ───────────────────────────────────────────────────────────────── */
-export { Band } from './Band'
-export type { BandOptions } from './Band'
+export { Fill } from './Fill'
+export type { FillOptions } from './Fill'
 export { Glyphs } from './Glyphs'
 export type { GlyphsOptions, GlyphSizeMode, GlyphLayout } from './Glyphs'
 export { Image } from './Image'
@@ -81,10 +81,10 @@ export type {
    reads like API: building a Line's per-channel colour index is something the
    caller currently has to do itself. That is a gap worth closing rather than a
    helper worth documenting — when Line can derive it, this goes. */
-export { Line, colorIndexBuffer } from './Line'
-export type { LineOptions, LineSource } from './Line'
+export { Traces, colorIndexBuffer } from './Traces'
+export type { TracesOptions, TracesSource } from './Traces'
 export { drawPlanFor } from './envelope'
-export type { LineDrawPlan } from './envelope'
+export type { TracesDrawPlan } from './envelope'
 export { Fibers } from './Fibers'
 /* the chevrons are made by `axes.fiberChevrons`: only their TYPE is public (chevronSegments stays internal) */
 export type { FiberChevrons } from './Fibers'
@@ -96,9 +96,9 @@ export { Lic } from './Lic'
 export type { LicOptions } from './Lic'
 export type { QuiverOptions, QuiverColorBy } from './Quiver'
 export {
-  buildTraceMesh, traceGeodesic, traceFromVertex, buildSurfaceArrows, surfaceArrowPath, arrowPieces, ribbon, flatHead, trimPath, vertexNormals,
+  buildTraceMesh, traceGeodesic, traceFromVertex, buildSurfaceArrows, surfaceArrowPath, arrowMeshes, ribbon, flatHead, trimPath, vertexNormals,
 } from './surfaceArrows'
-export type { TraceMesh, Geodesic, SurfaceArrow, SurfaceArrowGeometry, Path, Piece } from './surfaceArrows'
+export type { TraceMesh, Geodesic, SurfaceArrow, SurfaceArrowGeometry, Path, ArrowMesh } from './surfaceArrows'
 export { Particles } from './Particles'
 export type { ParticlesOptions } from './Particles'
 export { ARROW, arrowGeometry } from './arrowShape'

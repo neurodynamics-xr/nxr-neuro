@@ -6,7 +6,7 @@ import type { LegendEntry } from './AxesLegend'
 import type { ResolvedField } from './field/source'
 
 /**
- * Drawable — base for the data primitives (`Image`, `Line`, …). A subtype of
+ * Drawable — base for the data primitives (`Image`, `Traces`, …). A subtype of
  * `GraphicsObject`, parented to an `Axes`, holding data in DATA coordinates. Its
  * `dataBounds()` feeds the axes' `auto` limits.
  */
@@ -105,7 +105,7 @@ export abstract class Drawable extends GraphicsObject {
 
   /* ── The colormapped-field concern ──────────────────────────────────────────
      Eight drawables carried their own copy of this: a `_clim`, a `clim()`, a
-     `setClim` whose body was byte-identical between `Line` and `Particles`, and a
+     `setClim` whose body was byte-identical between `Traces` and `Particles`, and a
      `legend`. It lives here because `Drawable` already owns the other half — the
      `colormap` override above — and splitting one concern across two levels is
      what let `Volume` and `Fibers` end up with a range nothing could retarget. */
@@ -138,7 +138,7 @@ export abstract class Drawable extends GraphicsObject {
    * signal by clearing their `_lastColormap` guard. A range held in a UNIFORM is a
    * buffer write and must NOT rebuild: that is what lets a clim follow the time
    * cursor at no cost, and it is why `Surface` and `Slice` differ from `Image` and
-   * `Line` here rather than by accident.
+   * `Traces` here rather than by accident.
    *
    * The default does neither, which is right for a drawable whose colours do not
    * depend on the range at all.

@@ -3,7 +3,7 @@ import { RenderTarget } from 'three/webgpu'
 import { assertWebGPU, hasWebGPU } from '../testing/gpu'
 import { ChartSession } from '../ChartSession'
 import { createFigure } from '../Figure'
-import { gridDomain } from '../domain/gridDomain'
+import { gridPlacement } from '../placement/gridPlacement'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -68,7 +68,7 @@ describe('a chart from a plain typed array', () => {
     const fig = await createFigure({ container, session })
     const ax = fig.axes()
     ax.colormap = 'viridis'
-    ax.image(ramp(32 * 32), gridDomain({ nx: 32, ny: 32, x: [0, 32], y: [0, 32] }), { clim: [0, 1] })
+    ax.image(ramp(32 * 32), gridPlacement({ nx: 32, ny: 32, x: [0, 32], y: [0, 32] }), { clim: [0, 1] })
     /* Measured 0.0764 against 0.0000 for the empty control. Lower than the
        render smoke test's figure because a LINEAR ramp puts half its values in
        viridis's dark end, under the 8/255 ink cutoff — the threshold is set from
@@ -86,7 +86,7 @@ describe('a chart from a plain typed array', () => {
     const fig = await createFigure({ container, session })
     const ax = fig.axes()
     const mine = ramp(16 * 16)
-    const img = ax.image(mine, gridDomain({ nx: 16, ny: 16, x: [0, 16], y: [0, 16] }), { clim: [0, 1] })
+    const img = ax.image(mine, gridPlacement({ nx: 16, ny: 16, x: [0, 16], y: [0, 16] }), { clim: [0, 1] })
     mine.fill(0)                                  // vandalise the caller's copy
     expect(await coverage(ax)).toBeGreaterThan(0.04)   // the chart is unaffected
     expect(img.ownsData).toBe(true)
@@ -96,7 +96,7 @@ describe('a chart from a plain typed array', () => {
   it('lets an owner rewrite the values in place', async () => {
     const fig = await createFigure({ container, session })
     const ax = fig.axes()
-    const img = ax.image(new Float32Array(16 * 16), gridDomain({ nx: 16, ny: 16, x: [0, 16], y: [0, 16] }), { clim: [0, 1] })
+    const img = ax.image(new Float32Array(16 * 16), gridPlacement({ nx: 16, ny: 16, x: [0, 16], y: [0, 16] }), { clim: [0, 1] })
     img.setData(ramp(16 * 16))
     expect(await coverage(ax)).toBeGreaterThan(0.04)
     fig.dispose()
@@ -107,7 +107,7 @@ describe('a chart from a plain typed array', () => {
     const { attributeArray } = await import('three/tsl') as any
     const fig = await createFigure({ container, session })
     const ax = fig.axes()
-    const img = ax.image(attributeArray(ramp(64), 'float'), gridDomain({ nx: 8, ny: 8, x: [0, 8], y: [0, 8] }))
+    const img = ax.image(attributeArray(ramp(64), 'float'), gridPlacement({ nx: 8, ny: 8, x: [0, 8], y: [0, 8] }))
     expect(img.ownsData).toBe(false)
     expect(() => img.setData(new Float32Array(64))).toThrow(/externally owned/)
     fig.dispose()

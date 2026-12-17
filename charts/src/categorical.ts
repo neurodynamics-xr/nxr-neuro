@@ -13,7 +13,7 @@ import { buildCategoricalLut } from './categoricalLut'
  * nothing is interpolated at either end.
  *
  * WHY THIS EXISTS AT ALL. Three drawables independently reached the same workaround
- * before it did: `Line.colorIndex` (a `t` per channel into a categorical colormap row,
+ * before it did: `Traces.colorIndex` (a `t` per channel into a categorical colormap row,
  * plus `setColorGain` to darken the result for a light theme), `AnatomyChart`'s sensor
  * montage (the same `t`, through `Particles.values`), and `Surface`, which got a real
  * per-label LUT but privately, as an option of its own. A label forced through a
@@ -90,7 +90,7 @@ export function schemeU(id: number, width: number): number {
 /**
  * label node → RGBA node. The one place a label becomes a colour.
  *
- * NO DOMAIN NORMALISATION — there is nothing continuous to normalise. `(id + 0.5)/width`
+ * NO PLACEMENT NORMALISATION — there is nothing continuous to normalise. `(id + 0.5)/width`
  * is the centre of texel `id` and `NearestFilter` does the rest. Routing a label through
  * a [lo, hi] clim is what puts every label on a band EDGE, where rounding hands ~7% of
  * them their neighbour's colour.

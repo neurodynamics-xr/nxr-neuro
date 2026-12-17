@@ -18,7 +18,7 @@ vi.mock('./colormap-node', () => ({
 
 const { Volume } = await import('./Volume')
 
-const axesWith = (colormap: string) => ({ colormap, figure: { clock: { frameUniform: { value: 0 } } } }) as never
+const axesWith = (colormap: string) => ({ colormap, figure: { clock: { cellUniform: { value: 0 } } } }) as never
 
 describe('Volume — colormap and range are live', () => {
   beforeEach(() => { Object.assign(rows, { viridis: 0, magma: 3, balance: 13 }); atlas = true })

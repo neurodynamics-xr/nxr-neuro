@@ -11,7 +11,7 @@ import { colormapRowOrNull, createColormapSampler } from './colormap-node'
 import { categoricalColor, type CategoricalScheme } from './categorical'
 import { asReadOnly } from './storage-access'
 import { createVertexMask, type MaskSource, type VertexMask } from './vertex-mask'
-import { isMovable, type Domain, type MovableDomain } from './domain/Domain'
+import { isMovable, type Placement, type MovablePlacement } from './placement/Placement'
 import { resolveField, resolveFieldOrNull, type FieldSource, type ResolvedField, type Timepoint } from './field/source'
 import { touch } from './GraphicsObject'
 
@@ -65,8 +65,8 @@ export interface ParticlesOptions {
    *  pinned to fixed vertices whose COLOR/SIZE is driven by time (the app's point model). */
   positionsStatic?: boolean
   /**
-   * The DOMAIN these points sit on — a `Surface`'s mesh, a point set. Implies
-   * `positionsStatic`: a domain describes fixed addresses, so the points are read
+   * The PLACEMENT these points sit on — a `Surface`'s mesh, a point set. Implies
+   * `positionsStatic`: a placement describes fixed addresses, so the points are read
    * at `instanceIndex` with no frame index while `values`/`sizes` still animate.
    *
    * Preferred over passing positions as `buffer`, and it supplies what that cannot:
@@ -74,12 +74,12 @@ export interface ParticlesOptions {
    * SHARED buffer, so one `setPositions` moves the surface and every glyph layer on
    * it together instead of three copies kept in step by hand.
    */
-  domain?: Domain
+  placement?: Placement
   /**
    * Read `values`/`sizes` out of a CHANNEL-MAJOR buffer instead of a frame-major one:
    * point `i` reads `rowMap[i] · totalSamples + frame`.
    *
-   * This is `Line`'s seam, and it exists for the same reason — so a second drawable
+   * This is `Traces`'s seam, and it exists for the same reason — so a second drawable
    * can animate from the resident recording page WITHOUT a copy. The page is
    * `[channels × totalSamples]`, one row per channel; a frame-major read would need
    * that transposed into `[frames × count]`, which is a buffer and a compute pass per
@@ -226,8 +226,8 @@ export class Particles extends Drawable {
   private readonly _xExtent: Limits
   private readonly _yExtent: Limits
   private readonly _zExtent: Limits | null
-  /** The domain these points sit on, when there is one. */
-  private readonly _domain: Domain | null
+  /** The placement these points sit on, when there is one. */
+  private readonly _placement: Placement | null
   private readonly _boundsUnknown: boolean
   /** Read `values` as labels through this scheme, or null → a continuous ramp. */
   private _categorical: CategoricalScheme | null
@@ -264,7 +264,7 @@ export class Particles extends Drawable {
     const xExtent = opts.xExtent ?? [0, 1]
     const yExtent = opts.yExtent ?? [0, 1]
     const P = count
-    const tp: any = opts.timepoint ?? axes.figure.clock.frameUniform
+    const tp: any = opts.timepoint ?? axes.figure.clock.cellUniform
     /*
      * A **Float32Array** position buffer is copied into a buffer this drawable OWNS,
      * and `setPositions` can then rewrite it — which is what lets a cloud follow a
@@ -275,8 +275,8 @@ export class Particles extends Drawable {
      * cannot be handed write access to one.
      */
     /* `vec3`, matching the shader's per-instance read. Note this is the ONE place
-       the flat-float layout `pointsDomain` uses is not applied — a positions buffer
-       reached through a domain gets that safer path, and this legacy entry keeps the
+       the flat-float layout `pointsPlacement` uses is not applied — a positions buffer
+       reached through a placement gets that safer path, and this legacy entry keeps the
        element type its callers already upload. */
     const field = resolveField(positions, 'vec3')
     const buf: any = field.node
@@ -351,8 +351,8 @@ export class Particles extends Drawable {
     const lumU = (uniform as any)(Math.max(0, opts.luminance ?? 0))
     const speedU = (uniform as any)(opts.advect?.speed ?? 0)
     const dims = opts.dims ?? 2
-    // A domain describes FIXED addresses, so it implies static positions.
-    const posStatic = opts.domain != null || (opts.positionsStatic ?? false)
+    // A placement describes FIXED addresses, so it implies static positions.
+    const posStatic = opts.placement != null || (opts.positionsStatic ?? false)
     /* Declared before the vertex nodes, which close over it. */
     const maskNode: VertexMask | null = opts.mask != null ? createVertexMask(opts.mask, P) : null
 
@@ -407,10 +407,10 @@ export class Particles extends Drawable {
       // VIEW space and project. This keeps the disc square-on to the camera at any orbit
       // angle. `vertexNode` fully replaces the transform (needed to offset in view space).
       material.vertexNode = (Fn as any)(() => {
-        // A domain answers "where is address i" the same way for every drawable on
+        // A placement answers "where is address i" the same way for every drawable on
         // it; without one, the position comes from this drawable's own buffer.
-        const raw: any = opts.domain
-          ? opts.domain.positionAt(instanceIndex)
+        const raw: any = opts.placement
+          ? opts.placement.positionAt(instanceIndex)
           : buf.element(posStatic ? instanceIndex : idxOf(instanceIndex))
         // Masked ⇒ a zero-area quad, which produces no fragments. See `mask`.
         const s0: any = quadHalf(sizesBuf, instanceIndex)
@@ -499,10 +499,10 @@ export class Particles extends Drawable {
     this._zExtent = dims === 3 ? (opts.zExtent ?? [-1, 1]) : null
     // Vertex-anchored 3D points (no explicit extents) can't know their spread from a
     // GPU buffer handle → contribute no auto-bounds (defer to the Surface they sit on).
-    this._domain = opts.domain ?? null
-    // Unknowable only without a domain AND without extents: a buffer handle the
+    this._placement = opts.placement ?? null
+    // Unknowable only without a placement AND without extents: a buffer handle the
     // host never described cannot be measured from here.
-    this._boundsUnknown = !opts.domain && dims === 3 && !(opts.xExtent && opts.yExtent && opts.zExtent)
+    this._boundsUnknown = !opts.placement && dims === 3 && !(opts.xExtent && opts.yExtent && opts.zExtent)
     this._clim = opts.clim ?? [0, 1]
     this.onClimChanged()
     this._categorical = opts.categorical ?? null
@@ -556,15 +556,15 @@ export class Particles extends Drawable {
    * and the same reason as `Quiver.setAnchors`.
    */
   setPositions(p: Float32Array): void {
-    /* A domain owns the positions when there is one, and writing THROUGH it is the
-       point: the surface and every other glyph layer sharing that domain move in the
+    /* A placement owns the positions when there is one, and writing THROUGH it is the
+       point: the surface and every other glyph layer sharing that placement move in the
        same call. Three private copies kept in step by hand is what this replaces, and
        a layer left behind floats off the moved surface. */
-    if (this._domain) {
-      if (!isMovable(this._domain)) {
-        throw new Error('Particles: the domain does not own its positions and cannot be moved')
+    if (this._placement) {
+      if (!isMovable(this._placement)) {
+        throw new Error('Particles: the placement does not own its positions and cannot be moved')
       }
-      ;(this._domain as MovableDomain).setPositions(p)
+      ;(this._placement as MovablePlacement).setPositions(p)
       this.invalidate()
       return
     }
@@ -574,11 +574,11 @@ export class Particles extends Drawable {
 
   /** Whether the positions can be moved, and so whether `setPositions` will work. */
   get ownsPositions(): boolean {
-    return this._domain ? isMovable(this._domain) : this._field.owned
+    return this._placement ? isMovable(this._placement) : this._field.owned
   }
 
-  /** The domain these points sit on, when there is one. */
-  get domain(): Domain | null { return this._domain }
+  /** The placement these points sit on, when there is one. */
+  get placement(): Placement | null { return this._placement }
 
   /** Rewrite the per-point visibility mask. Values only — nothing rebuilds. */
   setMask(m: Uint8Array | Float32Array): void {
@@ -589,7 +589,7 @@ export class Particles extends Drawable {
   /** A LIVE uniform. A zero span reads as 1 — a flat clim gives the ramp's floor, never NaN. */
   protected onClimChanged(): void { this._climU.value.set(this._clim[0], this._clim[1] - this._clim[0] || 1) }
   dataBounds(): Bounds | null {
-    if (this._domain) return this._domain.bounds()
+    if (this._placement) return this._placement.bounds()
     if (this._boundsUnknown) return null
     return this._zExtent
       ? { xlim: this._xExtent, ylim: this._yExtent, zlim: this._zExtent }

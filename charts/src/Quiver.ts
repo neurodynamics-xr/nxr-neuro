@@ -33,9 +33,9 @@ import { normalNode, wheelNode, type DirectionColour } from './direction'
 import { categoricalColor, type CategoricalScheme } from './categorical'
 import { asReadOnly } from './storage-access'
 import { createVertexMask, type MaskSource, type VertexMask } from './vertex-mask'
-import { isMovable, type Domain, type MovableDomain } from './domain/Domain'
-import { pointsDomain } from './domain/pointsDomain'
-import { gridDomain } from './domain/gridDomain'
+import { isMovable, type Placement, type MovablePlacement } from './placement/Placement'
+import { pointsPlacement } from './placement/pointsPlacement'
+import { gridPlacement } from './placement/gridPlacement'
 import { resolveField, resolveFieldOrNull, type FieldSource, type Timepoint } from './field/source'
 import { touch } from './GraphicsObject'
 
@@ -226,7 +226,7 @@ export interface QuiverOptions {
    */
   positions?: Float32Array | unknown
   /**
-   * The DOMAIN these arrows are anchored on — a `Surface`'s mesh, a point set.
+   * The PLACEMENT these arrows are anchored on — a `Surface`'s mesh, a point set.
    *
    * Preferred over `positions`, and it supplies three things that option cannot:
    * the anchor COUNT (so a mismatch with the vector buffer is a structural error
@@ -236,7 +236,7 @@ export interface QuiverOptions {
    * moves all of them and there is no way to leave a layer behind at the folded
    * position.
    */
-  domain?: Domain
+  placement?: Placement
   /** Which slice of the vector buffer to read. Defaults to the Figure clock's
    *  shared uniform. Pass a NUMBER when the buffer holds ONE timepoint (the host
    *  re-solves it per frame) or is static. */
@@ -308,18 +308,18 @@ export class Quiver extends Drawable {
   private readonly _categorical: CategoricalScheme | null
   private _colorBy: QuiverColorBy
   private _dirColour: 'abs' | DirectionColour
-  /** The anchors' domain, when there is one. Answers `dataBounds`, and is what
+  /** The anchors' placement, when there is one. Answers `dataBounds`, and is what
    *  `setAnchors` writes through so a surface and its glyphs move together. */
-  private readonly _anchorDomain: Domain | null
-  /** Whether this drawable MADE its domain (from a `Float32Array`), and so whether
-   *  it may free it. A domain handed in is shared and is the caller's. */
-  private readonly _ownsDomain: boolean
+  private readonly _anchorPlacement: Placement | null
+  /** Whether this drawable MADE its placement (from a `Float32Array`), and so whether
+   *  it may free it. A placement handed in is shared and is the caller's. */
+  private readonly _ownsPlacement: boolean
   /** True only where the extent CANNOT be known: an external buffer handle with no
    *  extents declared. Not "deferred to the surface" — nothing to defer to. */
   private readonly _boundsUnknown: boolean
   /** The colour node's STRUCTURAL key — never the colormap name or a range (those are uniforms). */
   private _lastColormap = ''
-  /** `(d0, span)` of the magnitude clim and of the value domain, and the atlas row — live, so retargeting is a write. */
+  /** `(d0, span)` of the magnitude clim and of the value placement, and the atlas row — live, so retargeting is a write. */
   private readonly _climU: any = (uniform as any)(new Vector2(0, 1))
   private readonly _valU: any = (uniform as any)(new Vector2(0, 1))
   private readonly _rowU: any = (uniform as any)(0)
@@ -374,7 +374,7 @@ export class Quiver extends Drawable {
     const zExtent = opts.zExtent ?? [0, 1]
     const tp: any = typeof opts.timepoint === 'number'
       ? (uniform as any)(opts.timepoint)          // static: a one-slice buffer, off the clock
-      : (opts.timepoint ?? axes.figure.clock.frameUniform)
+      : (opts.timepoint ?? axes.figure.clock.cellUniform)
     /* `vec3` for a 3-D field, `vec2` for the 2-D lattice — the element layout the
        shader reads, decided here so a caller never has to name it. */
     const vecF = resolveField(vectors, (opts.dims ?? 2) === 3 ? 'vec3' : 'vec2')
@@ -454,35 +454,35 @@ export class Quiver extends Drawable {
     const dSpan = d1 - d0
     const dSpanU: any = (uniform as any)(dSpan > 0 ? dSpan : 1e-8)
     const dMinU: any = (uniform as any)(d0)
-    /* The anchors' DOMAIN — supplied, or built from values handed over. Building
+    /* The anchors' PLACEMENT — supplied, or built from values handed over. Building
        one is what makes those values framable: a bare `Float32Array` of anchors used
        to contribute no auto-bounds at all, because nothing measured it. Scanning
        `[N × 3]` floats once is cheap beside uploading them. */
-    const anchorDomain: Domain | null = opts.domain
-      ?? (opts.positions instanceof Float32Array ? pointsDomain(opts.positions) : null)
+    const anchorPlacement: Placement | null = opts.placement
+      ?? (opts.positions instanceof Float32Array ? pointsPlacement(opts.positions) : null)
     /* Genuinely UNKNOWABLE, which is a different claim from the "defer framing to the
        surface" this used to make: an external storage node is a buffer handle the host
        never described, so its extent cannot be measured from here and explicit extents
        are the only way to state it. */
-    const boundsUnknown = !anchorDomain && !!opts.positions && dims === 3
+    const boundsUnknown = !anchorPlacement && !!opts.positions && dims === 3
       && !(opts.xExtent && opts.yExtent && opts.zExtent)
 
-    if (dims === 3 && (anchorDomain || opts.positions)) {
+    if (dims === 3 && (anchorPlacement || opts.positions)) {
       // ANCHOR mode: N arrows at explicit STATIC positions (surface VERTICES), oriented
       // by the vector buffer read at `frame·N + i` — so the direction/length ANIMATE with
       // the clock while the anchor stays pinned (a static field is the frame-0 case, so
-      // frameCount ≤ 1 leaves it static). The app's per-vertex vector-glyph model.
-      const N = anchorDomain ? anchorDomain.count : Math.max(1, rows * cols)
-      if (anchorDomain && rows * cols > 1 && rows * cols !== N) {
-        throw new Error(`Quiver: domain has ${N} addresses but ${rows * cols} were requested`)
+      // cellCount ≤ 1 leaves it static). The app's per-vertex vector-glyph model.
+      const N = anchorPlacement ? anchorPlacement.count : Math.max(1, rows * cols)
+      if (anchorPlacement && rows * cols > 1 && rows * cols !== N) {
+        throw new Error(`Quiver: placement has ${N} addresses but ${rows * cols} were requested`)
       }
       count = N
-      /* Where an arrow sits. A domain answers it — and answers it the same way for
-         every drawable on that domain, which is the point. The remaining branch is
+      /* Where an arrow sits. A placement answers it — and answers it the same way for
+         every drawable on that placement, which is the point. The remaining branch is
          the external-node path, where the host owns a `[N × 3]` vec3 buffer we only
          read. */
-      const anchorAt = anchorDomain
-        ? (i: any): any => anchorDomain.positionAt(i)
+      const anchorAt = anchorPlacement
+        ? (i: any): any => anchorPlacement.positionAt(i)
         : ((posBuf: any) => (i: any): any => posBuf.element(i))(asReadOnly(opts.positions))
       if (opts.mask != null) mask = createVertexMask(opts.mask, N)
       scaleU = (uniform as any)(opts.scale ?? 1)
@@ -545,10 +545,10 @@ export class Quiver extends Drawable {
       count = N
       scaleU = (uniform as any)(opts.scale ?? ((xExtent[1] - xExtent[0]) / AX) * 0.8)
       const cellIdx = (i: any) => int(tp).mul(int(N)).add(i)   // one vector per lattice cell
-      // The lattice is a DOMAIN: the same cell-centre arithmetic this branch used to
+      // The lattice is a PLACEMENT: the same cell-centre arithmetic this branch used to
       // spell out, now stated once and shared with every other drawable placed on a
-      // grid. Nothing is allocated — a rectilinear domain computes from strides.
-      const lattice = gridDomain({ nx: AX, ny: AY, nz: AZ, x: xExtent, y: yExtent, z: zExtent })
+      // grid. Nothing is allocated — a rectilinear placement computes from strides.
+      const lattice = gridPlacement({ nx: AX, ny: AY, nz: AZ, x: xExtent, y: yExtent, z: zExtent })
       material.positionNode = (Fn as any)(() => {
         const i: any = instanceIndex
         const base: any = lattice.positionAt(i)
@@ -589,7 +589,7 @@ export class Quiver extends Drawable {
         return int(tp).mul(int(N)).add(int(fr.mul(cols).add(fc)))
       }
       // Same lattice, same arithmetic, one statement of it — see the 3-D branch.
-      const lattice = gridDomain({ nx: AX, ny: AY, x: xExtent, y: yExtent })
+      const lattice = gridPlacement({ nx: AX, ny: AY, x: xExtent, y: yExtent })
       material.positionNode = (Fn as any)(() => {
         const i: any = instanceIndex
         const base: any = lattice.positionAt(i)                           // data base position
@@ -653,8 +653,8 @@ export class Quiver extends Drawable {
     // caller says otherwise. Without it, ‖vector‖ as always.
     this._colorBy = opts.colorBy ?? (valuesBuf ? 'value' : 'magnitude')
     this._dirColour = opts.directionColour ?? 'abs'
-    this._anchorDomain = anchorDomain
-    this._ownsDomain = opts.domain == null && anchorDomain != null
+    this._anchorPlacement = anchorPlacement
+    this._ownsPlacement = opts.placement == null && anchorPlacement != null
     this._boundsUnknown = boundsUnknown
     this.scale = scaleU
     this.byLength = byLenU
@@ -693,25 +693,25 @@ export class Quiver extends Drawable {
    * a host that expected its glyphs to follow a moving surface should hear about it.
    */
   setAnchors(p: Float32Array): void {
-    const d = this._anchorDomain
+    const d = this._anchorPlacement
     if (!d || !isMovable(d)) {
-      throw new Error('Quiver: anchors are externally owned — pass a Float32Array or a movable domain')
+      throw new Error('Quiver: anchors are externally owned — pass a Float32Array or a movable placement')
     }
-    /* Writes the DOMAIN, not a private copy — so a surface and every other glyph
+    /* Writes the PLACEMENT, not a private copy — so a surface and every other glyph
        layer sharing it move in the same call. That is the whole reason this is not
        a local buffer any more: three separate copies had to be kept in step by
        hand, and a layer left behind floats off the moved surface. */
-    ;(d as MovableDomain).setPositions(p)
+    ;(d as MovablePlacement).setPositions(p)
     this.invalidate()
   }
 
   /** Whether the anchors can be moved, and so whether `setAnchors` will work. */
   get ownsAnchors(): boolean {
-    return this._anchorDomain != null && isMovable(this._anchorDomain)
+    return this._anchorPlacement != null && isMovable(this._anchorPlacement)
   }
 
-  /** The domain these arrows are anchored on, when there is one. */
-  get domain(): Domain | null { return this._anchorDomain }
+  /** The placement these arrows are anchored on, when there is one. */
+  get placement(): Placement | null { return this._anchorPlacement }
 
   /** How this layer describes itself in the legend, or null. MUTABLE: a host that
    *  relabels the field relabels the key in the same frame. */
@@ -777,8 +777,8 @@ export class Quiver extends Drawable {
     this._climU.value.set(this._clim[0], this._clim[1] - this._clim[0] || 1)
   }
   dataBounds(): Bounds | null {
-    // The domain knows where its addresses are; that is what it is for.
-    if (this._anchorDomain) return this._anchorDomain.bounds()
+    // The placement knows where its addresses are; that is what it is for.
+    if (this._anchorPlacement) return this._anchorPlacement.bounds()
     if (this._boundsUnknown) return null
     return this._zExtent
       ? { xlim: this._xExtent, ylim: this._yExtent, zlim: this._zExtent }
@@ -939,7 +939,7 @@ export class Quiver extends Drawable {
     this._mask?.dispose(this.axes.figure.renderer)
     this._material.dispose()
     ;(this._mesh.geometry as { dispose(): void }).dispose()
-    if (this._ownsDomain) (this._anchorDomain as { dispose?: () => void })?.dispose?.()
+    if (this._ownsPlacement) (this._anchorPlacement as { dispose?: () => void })?.dispose?.()
     super.dispose()
   }
 }

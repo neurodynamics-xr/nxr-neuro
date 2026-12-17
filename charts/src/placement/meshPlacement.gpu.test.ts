@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { BufferGeometry, BufferAttribute } from 'three/webgpu'
 import { gpuHarness, hasWebGPU, readback, type GpuHarness } from '../testing/gpu'
-import { meshDomain } from './meshDomain'
+import { meshPlacement } from './meshPlacement'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -26,7 +26,7 @@ function geom(v: Float32Array = VERTS): BufferGeometry {
  * and the whole reason this suite exists is that the second question is the one
  * that has never been askable.
  */
-async function evalPositions(h: GpuHarness, d: ReturnType<typeof meshDomain>): Promise<Float32Array> {
+async function evalPositions(h: GpuHarness, d: ReturnType<typeof meshPlacement>): Promise<Float32Array> {
   const { attributeArray, Fn, instanceIndex, uint, int, If } = await import('three/tsl') as any
   const out = attributeArray(new Float32Array(d.count * 3), 'float')
   const kernel = Fn(() => {
@@ -42,7 +42,7 @@ async function evalPositions(h: GpuHarness, d: ReturnType<typeof meshDomain>): P
   return readback(h, out, d.count * 3)
 }
 
-describe('meshDomain', () => {
+describe('meshPlacement', () => {
   let h: GpuHarness
   beforeAll(async () => {
     expect(await hasWebGPU()).toBe(true)
@@ -51,19 +51,19 @@ describe('meshDomain', () => {
   afterAll(() => h?.dispose())
 
   it('reports the geometry extent as its bounds', () => {
-    const d = meshDomain(geom())
+    const d = meshPlacement(geom())
     expect(d.count).toBe(4)
     expect(d.bounds()).toEqual({ xlim: [0, 1], ylim: [0, 2], zlim: [-4, 0] })
   })
 
   it('evaluates positionAt to the actual vertex coordinates', async () => {
-    const d = meshDomain(geom())
+    const d = meshPlacement(geom())
     expect(Array.from(await evalPositions(h, d))).toEqual(Array.from(VERTS))
     d.dispose()
   })
 
   it('follows setPositions — one write, every reader', async () => {
-    const d = meshDomain(geom())
+    const d = meshPlacement(geom())
     await evalPositions(h, d)                      // force the buffer to exist
     const moved = VERTS.map((v) => v * 2)
     d.setPositions(moved)
@@ -79,22 +79,22 @@ describe('meshDomain', () => {
    * would be reintroducing that.
    */
   it('does NOT re-derive bounds when positions move', () => {
-    const d = meshDomain(geom())
+    const d = meshPlacement(geom())
     const before = d.bounds()
     d.setPositions(VERTS.map((v) => v * 10))
     expect(d.bounds()).toEqual(before)
   })
 
   it('rejects a position array of the wrong length', () => {
-    const d = meshDomain(geom())
+    const d = meshPlacement(geom())
     expect(() => d.setPositions(new Float32Array(9))).toThrow(/3 vertices != 4/)
   })
 })
 
-describe('pointsDomain', () => {
+describe('pointsPlacement', () => {
   it('measures its own extent, so anchors handed over as values are framable', async () => {
-    const { pointsDomain } = await import('./pointsDomain')
-    const d = pointsDomain(VERTS)
+    const { pointsPlacement } = await import('./pointsPlacement')
+    const d = pointsPlacement(VERTS)
     expect(d.count).toBe(4)
     // The case that used to return null from dataBounds(): a bare Float32Array of
     // anchors. Measuring [N × 3] floats once is cheap beside uploading them.
@@ -102,7 +102,7 @@ describe('pointsDomain', () => {
   })
 
   it('rejects a length that is not whole xyz triples', async () => {
-    const { pointsDomain } = await import('./pointsDomain')
-    expect(() => pointsDomain(new Float32Array(7))).toThrow(/whole number of xyz triples/)
+    const { pointsPlacement } = await import('./pointsPlacement')
+    expect(() => pointsPlacement(new Float32Array(7))).toThrow(/whole number of xyz triples/)
   })
 })

@@ -4,11 +4,11 @@ import { attributeArray } from 'three/tsl'
 import { assertWebGPU, hasWebGPU } from '../testing/gpu'
 import { ChartSession } from '../ChartSession'
 import { createFigure } from '../Figure'
-import { gridDomain } from './gridDomain'
+import { gridPlacement } from './gridPlacement'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-describe('Image on a grid domain', () => {
+describe('Image on a grid placement', () => {
   let session: ChartSession
   let container: HTMLElement
 
@@ -37,8 +37,8 @@ describe('Image on a grid domain', () => {
     /* The LATTICE is fastest-axis-first, so it reads [cols, rows]. Both orders are
        correct for different things, and keeping them in separate, named forms is
        what stops a caller having to know which one a bare pair means. */
-    expect((img.domain as any).shape).toEqual([3, 4])
-    // The domain answers, so a 2-D lattice's degenerate z comes with it.
+    expect((img.placement as any).shape).toEqual([3, 4])
+    // The placement answers, so a 2-D lattice's degenerate z comes with it.
     expect(img.dataBounds()).toEqual({ xlim: [0, 6], ylim: [-1, 1], zlim: [0, 0] })
     f.dispose()
   })
@@ -52,21 +52,21 @@ describe('Image on a grid domain', () => {
   })
 
   /**
-   * The reason the domain form exists. An image and the glyphs drawn over it used
+   * The reason the placement form exists. An image and the glyphs drawn over it used
    * to declare their extents SEPARATELY — two lattices that agreed only because
    * someone typed the same four numbers twice, and drifted the moment one changed.
    */
   it('shares one lattice with a quiver drawn over it', async () => {
     const { f, ax } = await fig()
-    const grid = gridDomain({ nx: 3, ny: 4, x: [0, 6], y: [-1, 1] })
+    const grid = gridPlacement({ nx: 3, ny: 4, x: [0, 6], y: [-1, 1] })
     const values = attributeArray(new Float32Array(4 * 3), 'float')
     const vectors = attributeArray(new Float32Array(grid.count * 3), 'vec3')
 
     const img = ax.image(values, grid)
-    const q = ax.quiver(vectors, grid.count, 1, { dims: 3, domain: grid })
+    const q = ax.quiver(vectors, grid.count, 1, { dims: 3, placement: grid })
 
-    expect(img.domain).toBe(grid)
-    expect(q.domain).toBe(grid)
+    expect(img.placement).toBe(grid)
+    expect(q.placement).toBe(grid)
     expect(q.dataBounds()!.xlim).toEqual(img.dataBounds().xlim)
     f.dispose()
   })

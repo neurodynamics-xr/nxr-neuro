@@ -20,11 +20,11 @@ vi.mock('three/tsl', () => ({ uniform: (v: number) => ({ value: v }) }))
 const { Clock } = await import('./Clock')
 
 /** A clock wound to the frame BEFORE the end, so one `advance` crosses it. */
-function atLastFrame(frameCount = 10) {
+function atLastFrame(cellCount = 10) {
   const c = new Clock()
-  c.setFrameCount(frameCount)
+  c.setCellCount(cellCount)
   c.fps = 1; c.speed = 1; c.speedScale = 1; c.maxRate = Infinity
-  c.seek(frameCount - 1)
+  c.seek(cellCount - 1)
   c.play()
   return c
 }
@@ -113,9 +113,9 @@ describe('Clock — every entry point that clears `ended`', () => {
     expect(c.ended).toBe(false)
   })
 
-  it('setFrameCount', () => {
+  it('setCellCount', () => {
     const c = parked()
-    c.setFrameCount(20)
+    c.setCellCount(20)
     expect(c.ended).toBe(false)
   })
 
@@ -182,24 +182,24 @@ describe('Clock — every entry point that clears `ended`', () => {
 describe('Clock — rate and clamping', () => {
   it('`maxRate` caps the advance', () => {
     const c = new Clock()
-    c.setFrameCount(1000)
+    c.setCellCount(1000)
     c.fps = 100; c.speed = 10; c.speedScale = 1; c.maxRate = 50
     c.play()
     c.advance(1)
     expect(c.position).toBeCloseTo(50)   // not 1000
   })
 
-  it('`setFrameCount` clamps a position past the new end', () => {
+  it('`setCellCount` clamps a position past the new end', () => {
     const c = new Clock()
-    c.setFrameCount(100)
+    c.setCellCount(100)
     c.seek(99)
-    c.setFrameCount(10)
+    c.setCellCount(10)
     expect(c.position).toBe(9)
   })
 
   it('`seek` clamps into range and never ends', () => {
     const c = new Clock()
-    c.setFrameCount(10)
+    c.setCellCount(10)
     c.seek(1e6); expect(c.position).toBe(9)
     c.seek(-5); expect(c.position).toBe(0)
     expect(c.ended).toBe(false)
@@ -207,7 +207,7 @@ describe('Clock — rate and clamping', () => {
 
   it('a single-frame clock never advances (nothing to page, nothing to wrap)', () => {
     const c = new Clock()
-    c.setFrameCount(1)
+    c.setCellCount(1)
     c.loop = false
     c.play()
     c.advance(100)
@@ -271,7 +271,7 @@ describe('Clock — the abstract range', () => {
      and the last frame would never be shown. */
   it('a frame count keeps its EXCLUSIVE period — the last frame gets its full duration', () => {
     const c = new Clock()
-    c.setFrameCount(10)
+    c.setCellCount(10)
     c.loop = true
     c.fps = 1; c.speed = 1; c.speedScale = 1; c.maxRate = Infinity
     c.seek(9)
@@ -280,30 +280,30 @@ describe('Clock — the abstract range', () => {
     expect(c.position).toBeCloseTo(1, 10)
   })
 
-  it('setFrameCount survives as an alias for non-recording figures', () => {
+  it('setCellCount survives as an alias for non-recording figures', () => {
     const c = new Clock()
-    c.setFrameCount(10)
+    c.setCellCount(10)
     expect(c.rangeMode).toBe('frames')
     expect(c.min).toBe(0)
     expect(c.max).toBe(9)
-    expect(c.frameCount).toBe(10)
+    expect(c.cellCount).toBe(10)
   })
 
-  it('parks frameUniform at -1 in CONTINUOUS mode — a column cannot be derived here', () => {
+  it('parks cellUniform at -1 in CONTINUOUS mode — a column cannot be derived here', () => {
     const c = new Clock()
     c.setRange(100, 110)
     c.seek(103.25)
     expect(c.rangeMode).toBe('continuous')
-    expect(c.frameUniform.value).toBe(-1)
+    expect(c.cellUniform.value).toBe(-1)
     expect(c.timeUniform.value).toBeCloseTo(3.25, 10)
   })
 
   it('still derives a BUFFER INDEX in FRAMES mode — the standalone figure path', () => {
     const c = new Clock()
-    c.setFrameCount(8)
+    c.setCellCount(8)
     c.seek(3.75)
     expect(c.rangeMode).toBe('frames')
-    expect(c.frameUniform.value).toBe(3)
+    expect(c.cellUniform.value).toBe(3)
     expect(c.timeUniform.value).toBeCloseTo(3.75, 10)
   })
 })

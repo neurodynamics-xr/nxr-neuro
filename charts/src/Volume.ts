@@ -5,7 +5,7 @@ import { Fn, float, int, vec3, vec4, uint, uniform, mat3, floor, clamp, min, max
 
 import { Drawable } from './Drawable'
 import type { Axes } from './Axes'
-import { gridDomain, type GridDomain } from './domain/gridDomain'
+import { gridPlacement, type GridPlacement } from './placement/gridPlacement'
 import { resolveField, type FieldSource, type ResolvedField , type Timepoint } from './field/source'
 import type { Limits, Bounds } from './limits'
 import { colormapRowOrNull, createColormapSampler } from './colormap-node'
@@ -18,7 +18,7 @@ export type { VolumeSeams, VolumeGrid } from './volumeSample'
  *   mip       the ray's MAXIMUM, colormapped — what is brightest along it, opaque where anything is above the range's floor
  *   iso       ISOSURFACES: where the ray CROSSES a threshold, a shaded shell in the colormap's colour for that value; up to
  *             four nested, composited front to back at `opacity` (1: the first shell hit is all that shows)
- *   slices    THREE PLANES, one across each axis of the lattice at `slices` (the domain's coordinates; live, so a plane moves with a write):
+ *   slices    THREE PLANES, one across each axis of the lattice at `slices` (the placement's coordinates; live, so a plane moves with a write):
  *             the nearest plane the ray meets inside the box, its voxel read whole and colormapped, OPAQUE and at its own depth, so a
  *             surface in the same axes is hidden behind a plane and shows in front of it. A plane outside the box is not drawn, nor a
  *             value below the range's floor (see-through: the planes behind show there).
@@ -51,7 +51,7 @@ export interface VolumeOptions {
   /** Raymarch step count — a LIVE uniform (`volume.steps.value`). Default 96 (≤192). */
   steps?: number
   /** Frame-index uniform — which volume of the stacked buffer to read. Defaults to the
-   *  Figure clock's shared `frameUniform`, so it animates in lock-step. */
+   *  Figure clock's shared `cellUniform`, so it animates in lock-step. */
   timepoint?: Timepoint
   /** How a ray becomes a pixel (default `density`). Structural: a change rebuilds the raymarch. */
   style?: VolumeStyle
@@ -63,7 +63,7 @@ export interface VolumeOptions {
   /** Voxel indices along an axis that are NOT neighbours (`volumeSample.ts`): an interpolated read never crosses one — the plane
    *  between two components of a union axis. Structural. */
   seams?: VolumeSeams
-  /** `slices` style: the three planes' places, [x, y, z] in the domain's coordinates (default the box's centre) — a live uniform (`setSlices`). */
+  /** `slices` style: the three planes' places, [x, y, z] in the placement's coordinates (default the box's centre) — a live uniform (`setSlices`). */
   slices?: readonly [number, number, number]
 }
 
@@ -86,8 +86,8 @@ export class Volume extends Drawable {
   private readonly _mesh: Mesh
   /** The voxel lattice. Share it with anything drawn in the same volume — a slice,
    *  a glyph field — so they address ONE grid rather than two that agree by hand. */
-  readonly domain: GridDomain
-  /** the inverse of the domain's placement as a uniform: the ray in the domain's coordinates */
+  readonly placement: GridPlacement
+  /** the inverse of the placement's placement as a uniform: the ray in the placement's coordinates */
   private readonly _fromWorld: any
   private readonly _field: ResolvedField
   private readonly _W: number
@@ -114,33 +114,33 @@ export class Volume extends Drawable {
   readonly density: any
   /** Live raymarch step-count uniform (≤ STEPS_MAX). */
   readonly steps: any
-  /** `slices` style: the three planes' places in the domain's coordinates (x, y, z), a live uniform */
+  /** `slices` style: the three planes' places in the placement's coordinates (x, y, z), a live uniform */
   readonly slices: any
   private readonly _toWorldU: any
 
-  /** `W`/`H`/`D` OR a `GridDomain` — the voxel lattice, said two ways. Shape alone
+  /** `W`/`H`/`D` OR a `GridPlacement` — the voxel lattice, said two ways. Shape alone
    *  is unambiguous for a volume, so the dimensions INFER a lattice. */
   constructor(axes: Axes, values: FieldSource, opts: VolumeOptions & { shape: readonly [number, number, number] })
-  constructor(axes: Axes, values: FieldSource, domain: GridDomain, opts?: VolumeOptions)
+  constructor(axes: Axes, values: FieldSource, placement: GridPlacement, opts?: VolumeOptions)
   constructor(
     axes: Axes,
     values: FieldSource,
-    a: GridDomain | (VolumeOptions & { shape: readonly [number, number, number] }),
+    a: GridPlacement | (VolumeOptions & { shape: readonly [number, number, number] }),
     b?: VolumeOptions,
   ) {
-    const fromDomain = 'positionAt' in a
-    const opts: VolumeOptions = (fromDomain ? b : a as VolumeOptions) ?? {}
-    const g = a as GridDomain
+    const fromPlacement = 'positionAt' in a
+    const opts: VolumeOptions = (fromPlacement ? b : a as VolumeOptions) ?? {}
+    const g = a as GridPlacement
     // A lattice is fastest-first (nx, ny, nz); the data is [depth, height, width].
-    const [W, H, D] = fromDomain
+    const [W, H, D] = fromPlacement
       ? [g.shape[0], g.shape[1], g.shape[2]]
       : [opts.shape![2], opts.shape![1], opts.shape![0]]
-    const xExtent = fromDomain ? g.extents[0] : (opts.xExtent ?? [0, W])
-    const yExtent = fromDomain ? g.extents[1] : (opts.yExtent ?? [0, H])
-    const zExtent = fromDomain ? g.extents[2] : (opts.zExtent ?? [0, D])
-    const domain = fromDomain
+    const xExtent = fromPlacement ? g.extents[0] : (opts.xExtent ?? [0, W])
+    const yExtent = fromPlacement ? g.extents[1] : (opts.yExtent ?? [0, H])
+    const zExtent = fromPlacement ? g.extents[2] : (opts.zExtent ?? [0, D])
+    const placement = fromPlacement
       ? g
-      : gridDomain({ nx: W, ny: H, nz: D, x: xExtent, y: yExtent, z: zExtent })
+      : gridPlacement({ nx: W, ny: H, nz: D, x: xExtent, y: yExtent, z: zExtent })
     const [x0, x1] = xExtent, [y0, y1] = yExtent, [z0, z1] = zExtent
 
     const material = new NodeMaterial()
@@ -155,8 +155,8 @@ export class Volume extends Drawable {
     // maps it into world space, so `positionWorld` is the true data-space entry point.
     const geo = new BoxGeometry(x1 - x0, y1 - y0, z1 - z0)
     const mesh = new Mesh(geo, material)
-    const toWorld = new Matrix4()     // where the domain places the lattice (`GridDomain.toWorld`, made by `latticeToWorld`); else the domain's coordinates are the world's
-    if (domain.toWorld) toWorld.set(...(domain.toWorld as [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number]))
+    const toWorld = new Matrix4()     // where the placement places the lattice (`GridPlacement.toWorld`, made by `latticeToWorld`); else the placement's coordinates are the world's
+    if (placement.toWorld) toWorld.set(...(placement.toWorld as [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number]))
     mesh.matrixAutoUpdate = false
     mesh.matrix.copy(toWorld).multiply(new Matrix4().makeTranslation((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2))
     mesh.matrixWorldNeedsUpdate = true
@@ -169,13 +169,13 @@ export class Volume extends Drawable {
     this._toWorldU = (uniform as any)(toWorld.clone())
     const centre: [number, number, number] = [(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2]
     this.slices = (uniform as any)(new Vector3(...(opts.slices ?? centre)))
-    this.domain = domain
+    this.placement = placement
     this._clim = opts.clim ?? [0, 1]
     this._field = this.own(resolveField(values, 'float'))
     this._W = W; this._H = H; this._D = D
     this._tp = typeof opts.timepoint === 'number'
       ? (uniform as any)(opts.timepoint)          // static: a fixed volume, off the clock (as every drawable takes it)
-      : (opts.timepoint ?? axes.figure.clock.frameUniform)
+      : (opts.timepoint ?? axes.figure.clock.cellUniform)
     this.density = (uniform as any)(opts.density ?? 0.14)
     this.steps = (uniform as any)(opts.steps ?? 96)
     this._climU = (uniform as any)(new Vector2(this._clim[0], this._clim[1]))
@@ -190,7 +190,7 @@ export class Volume extends Drawable {
     this.invalidate()
   }
 
-  dataBounds(): Bounds { return this.domain.bounds() }   // the lattice's box where its domain places it
+  dataBounds(): Bounds { return this.placement.bounds() }   // the lattice's box where its placement places it
 
   /** The range is a uniform — a write, never a rebuild (`Drawable.onClimChanged`). */
   protected onClimChanged(): void { this._climU.value.set(this._clim[0], this._clim[1]) }
@@ -205,7 +205,7 @@ export class Volume extends Drawable {
     const v = this._isoU.value as Vector4
     return { thresholds: [v.x, v.y, v.z, v.w].slice(0, this._isoN.value), opacity: this._isoA.value }
   }
-  /** `slices` style: move the planes (the domain's coordinates; one outside the box is hidden) — a uniform write, never a rebuild. */
+  /** `slices` style: move the planes (the placement's coordinates; one outside the box is hidden) — a uniform write, never a rebuild. */
   setSlices(at: readonly [number, number, number]): void { (this.slices.value as Vector3).set(at[0], at[1], at[2]) }
   /** How a ray becomes a pixel — structural: the raymarch is rebuilt. */
   setStyle(style: VolumeStyle): void { if (style !== this._style) { this._style = style; this.invalidate() } }
@@ -228,7 +228,7 @@ export class Volume extends Drawable {
     const seams = this._seams
     const buf = this._field.node as any
     const W = this._W, H = this._H, D = this._D, tp = this._tp
-    const e = this.domain.extents
+    const e = this.placement.extents
     const [x0, x1] = e[0], [y0, y1] = e[1], [z0, z1] = e[2]
     const density = this.density, uSteps = this.steps, fromWorld = this._fromWorld, toWorldU = this._toWorldU, slicesU = this.slices
     const opaque = style === 'slices'
@@ -255,7 +255,7 @@ export class Volume extends Drawable {
       return { ro, rd, tN: max(max(max(tmin.x, tmin.y), tmin.z), float(0)), tF: min(min(tmax.x, tmax.y), tmax.z) }
     }
 
-    /** THE READ at a point of the domain (made in the stage that calls it) */
+    /** THE READ at a point of the placement (made in the stage that calls it) */
     const readerOf = () => {
       const bmin: any = vec3(x0, y0, z0)
       const bmax: any = vec3(x1, y1, z1)
@@ -290,7 +290,7 @@ export class Volume extends Drawable {
     this._material.colorNode = (Fn as any)(() => {
       const bmin: any = vec3(x0, y0, z0)
       const bmax: any = vec3(x1, y1, z1)
-      // the ray in the DOMAIN's coordinates: the camera and the box's far face carried back by the inverse of toWorld
+      // the ray in the PLACEMENT's coordinates: the camera and the box's far face carried back by the inverse of toWorld
       const ro: any = fromWorld.mul(vec4(cameraPosition, 1)).xyz.toVar()
       const rd: any = normalize(mat3(fromWorld).mul(positionWorld.sub(cameraPosition))).toVar()
 

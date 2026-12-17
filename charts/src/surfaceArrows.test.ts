@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  buildTraceMesh, traceGeodesic, traceFromVertex, ribbon, flatHead, pathLength, arrowPieces, buildSurfaceArrows, vertexNormals, arrowLength, solidVertexColors, type Path, type V3,
+  buildTraceMesh, traceGeodesic, traceFromVertex, ribbon, flatHead, pathLength, arrowMeshes, buildSurfaceArrows, vertexNormals, arrowLength, solidVertexColors, type Path, type V3,
 } from './surfaceArrows'
 
 const close = (a: ArrayLike<number>, b: number[]) => b.forEach((x, i) => expect(a[i]).toBeCloseTo(x, 5))
@@ -68,7 +68,7 @@ describe('flatHead', () => {
     expect(Math.hypot(h.positions[3] - h.positions[6], h.positions[4] - h.positions[7])).toBeCloseTo(0.6, 6)
   })
   it('leaves no gap: the ribbon stops exactly at the head base', () => {
-    const [shaft, head] = arrowPieces(bent, { lineWidth: 0.1, headWidth: 0.4, headLength: 1.5 })
+    const [shaft, head] = arrowMeshes(bent, { lineWidth: 0.1, headWidth: 0.4, headLength: 1.5 })
     const n = shaft.positions.length / 3, end = [0, 1, 2].map((k) => (shaft.positions[3 * (n - 2) + k] + shaft.positions[3 * (n - 1) + k]) / 2)
     const bm = [0, 1, 2].map((k) => (head.positions[3 + k] + head.positions[6 + k]) / 2)
     close(end, bm)
@@ -79,16 +79,16 @@ describe('extra heads', () => {
   const g = { lineWidth: 0.1, headWidth: 0.4, headLength: 1 }
   it('by spacing: every D by arc length from the tip, each with a head-length behind it', () => {
     // length 10: heads at 10 (tip), 7, 4 ; 1 is not > headLength
-    expect(arrowPieces(straightPath(11), { ...g, headEvery: 3 }).length).toBe(1 + 3)
+    expect(arrowMeshes(straightPath(11), { ...g, headEvery: 3 }).length).toBe(1 + 3)
   })
   it('by segment: at the end of every k-th segment, with a head-length behind it', () => {
     // 11 points: ends at points 8, 6, 4, 2 for k = 2 (point 2 has length 2 > 1 behind it)
-    expect(arrowPieces(straightPath(11), { ...g, headEverySegments: 2 }).length).toBe(1 + 1 + 4)
-    const heads = arrowPieces(straightPath(11), { ...g, headEverySegments: 2 }).slice(2)
+    expect(arrowMeshes(straightPath(11), { ...g, headEverySegments: 2 }).length).toBe(1 + 1 + 4)
+    const heads = arrowMeshes(straightPath(11), { ...g, headEverySegments: 2 }).slice(2)
     expect(heads.map((p) => p.positions[0])).toEqual([8, 6, 4, 2])
   })
   it('an arrow too short for a second head gets one', () => {
-    expect(arrowPieces(straightPath(2), { ...g, headEvery: 0.6 }).length).toBe(2)   // shaft + tip head; L = 1, head 0.5, next at 0.4 < 0.5
+    expect(arrowMeshes(straightPath(2), { ...g, headEvery: 0.6 }).length).toBe(2)   // shaft + tip head; L = 1, head 0.5, next at 0.4 < 0.5
   })
 })
 
@@ -110,19 +110,19 @@ const wid = (p: { positions: number[] }, i: number, j: number) => Math.hypot(...
 describe("the Quiver's head rule", () => {
   const g = { lineWidth: 0.1, headWidth: 0.4, headLength: 1 }
   it('a long arrow keeps its full head and widths', () => {
-    const [shaft, head] = arrowPieces(straightPath(4), g)   // L = 3
+    const [shaft, head] = arrowMeshes(straightPath(4), g)   // L = 3
     expect(wid(head, 1, 2)).toBeCloseTo(0.4, 6); expect(wid(shaft, 0, 1)).toBeCloseTo(0.1, 6)
     expect(head.positions[0] - head.positions[3]).toBeCloseTo(1, 6)
   })
   it('an arrow shorter than twice the head: head half the arrow, widths by k = h / headLength', () => {
-    const [shaft, head] = arrowPieces({ points: [[0, 0, 0], [1, 0, 0]], normals: [[0, 0, 1], [0, 0, 1]] }, g)   // L = 1, h = 0.5, k = 0.5
+    const [shaft, head] = arrowMeshes({ points: [[0, 0, 0], [1, 0, 0]], normals: [[0, 0, 1], [0, 0, 1]] }, g)   // L = 1, h = 0.5, k = 0.5
     expect(head.positions[0] - head.positions[3]).toBeCloseTo(0.5, 6)
     expect(wid(head, 1, 2)).toBeCloseTo(0.2, 6); expect(wid(shaft, 0, 1)).toBeCloseTo(0.05, 6)
-    const only = arrowPieces({ points: [[0, 0, 0], [0.2, 0, 0]], normals: [[0, 0, 1], [0, 0, 1]] }, g)   // k = 0.1
+    const only = arrowMeshes({ points: [[0, 0, 0], [0.2, 0, 0]], normals: [[0, 0, 1], [0, 0, 1]] }, g)   // k = 0.1
     expect(wid(only[1], 1, 2)).toBeCloseTo(0.04, 6)
   })
   it('extra heads use the same h and k', () => {
-    const p = arrowPieces(straightPath(2), { ...g, headEvery: 0.3 })
+    const p = arrowMeshes(straightPath(2), { ...g, headEvery: 0.3 })
     expect(p.length).toBe(3)   // L = 1, h = 0.5: shaft, tip head, one extra head at 0.7 (> h); the next, at 0.4, is not
     expect(wid(p[2], 1, 2)).toBeCloseTo(0.2, 6); expect(p[2].positions[0] - p[2].positions[3]).toBeCloseTo(0.5, 6)
   })

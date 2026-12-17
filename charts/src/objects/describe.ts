@@ -2,7 +2,7 @@
  * THE DESCRIPTIONS of the objects a chart draws: a manifold, a field on it, a selection of its cells, an operator between manifolds.
  *
  * A host sends each object's description once, in these attribute names (the names a core of manifolds, fields, selections and operators
- * uses for them), and the chart builds its domains and field sources from it (`domainOf`). Nothing between the store and the drawing learns
+ * uses for them), and the chart builds its placements and field sources from it (`placementOf`). Nothing between the store and the drawing learns
  * a count, a shape, a kind or a number type from an array: they are here. This module is types and their check only; it imports no core.
  */
 import type { FieldElem } from '../field/source'
@@ -79,7 +79,7 @@ const KINDS: readonly ManifoldKind[] = ['points', 'line', 'surface', 'volume', '
 const fail = (what: string, why: string): never => { throw new Error(`description of ${what}: ${why}`) }
 const isNumber = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x)
 
-/** Check a manifold's description: what a domain is built from must be there. Throws, naming the object and the missing attribute. */
+/** Check a manifold's description: what a placement is built from must be there. Throws, naming the object and the missing attribute. */
 export function checkManifold(d: ManifoldDescription): ManifoldDescription {
   const what = `manifold ${d?.name ?? d?.id ?? '?'}`
   if (typeof d?.id !== 'string' || !d.id) fail(what, 'no id')

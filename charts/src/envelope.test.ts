@@ -158,7 +158,7 @@ describe('envelopeVertexXY — the recording offset', () => {
  * The window's position used to be computed by `attachTimeScroll`, in units chosen
  * from the plan it had just DECIDED, and written onto a drawable still bound to the
  * source it was last GIVEN — a host round trip and a GPU reduce behind. This is the
- * one formula both modes share now, tested here because `Line` needs a WebGPU device
+ * one formula both modes share now, tested here because `Traces` needs a WebGPU device
  * and cannot be constructed in a unit test.
  */
 describe('scrollSlotFor', () => {

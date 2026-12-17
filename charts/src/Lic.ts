@@ -19,7 +19,7 @@ import { vec4, ivec2, positionLocal, screenCoordinate, textureLoad, uniform, max
 import { Drawable } from './Drawable'
 import type { Axes } from './Axes'
 import type { Bounds } from './limits'
-import { extentOf } from './domain/meshDomain'
+import { extentOf } from './placement/meshPlacement'
 import type { LegendEntry } from './AxesLegend'
 import { colormapRow, getColormapLibrary } from './colormap-node'
 

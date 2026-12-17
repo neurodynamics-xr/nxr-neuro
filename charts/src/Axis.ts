@@ -41,7 +41,7 @@ export function logTicks([lo, hi]: Limits): number[] {
 /** How an axis maps data to its ruler. `log` means the axis LIMITS and the
  *  positions drawables plot at are `log10(value)`; the axis labels them back as
  *  values, and drawables that read raw buffers apply the log themselves (see
- *  `Line`'s `logY`). Non-positive values have no place on a log axis. */
+ *  `Traces`'s `logY`). Non-positive values have no place on a log axis. */
 export type AxisScale = 'linear' | 'log'
 
 /**

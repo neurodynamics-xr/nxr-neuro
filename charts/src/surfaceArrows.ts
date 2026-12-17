@@ -152,10 +152,10 @@ export function trimPath(path: Path, keep: number): Path {
 }
 
 /** A mesh piece: positions `[n × 3]`, triangle indices. */
-export interface Piece { positions: number[]; faces: number[] }
+export interface ArrowMesh { positions: number[]; faces: number[] }
 
 /** A flat RIBBON along the path, ± `halfWidth` in the tangent plane: two vertices a point (+ side first), shared by both segments. */
-export function ribbon(path: Path, halfWidth: number): Piece {
+export function ribbon(path: Path, halfWidth: number): ArrowMesh {
   const { points: P, normals: N } = path, n = P.length, positions: number[] = [], faces: number[] = []
   for (let i = 0; i < n; i++) {
     const t = unit(sub(P[Math.min(n - 1, i + 1)], P[Math.max(0, i - 1)])), side = mul(unit(cross(N[i], t)), halfWidth)
@@ -167,7 +167,7 @@ export function ribbon(path: Path, halfWidth: number): Piece {
 
 /** A flat HEAD: tip at the path's end, base one `length` back along the path (the whole path if shorter), `halfWidth` each side.
  *  Vertices: tip, base + side, base − side. */
-export function flatHead(path: Path, length: number, halfWidth: number): Piece {
+export function flatHead(path: Path, length: number, halfWidth: number): ArrowMesh {
   const L = pathLength(path.points), n = path.points.length
   const base = L > length ? trimPath(path, L - length) : { points: [path.points[0]], normals: [path.normals[0]] }
   const b = base.points[base.points.length - 1], tip = path.points[n - 1]
@@ -229,9 +229,9 @@ export function surfaceArrowPath(m: TraceMesh, normals: ArrayLike<number>, a: Pi
 }
 
 /** All the pieces of one arrow's path: the shaft ribbon (stopping where the head begins), the head, any extra heads. */
-export function arrowPieces(path: Path, g: SurfaceArrowGeometry): Piece[] {
+export function arrowMeshes(path: Path, g: SurfaceArrowGeometry): ArrowMesh[] {
   // the Quiver's head rule: an arrow shorter than twice the head gets a head of half its length, and head width and line width shrink with it
-  const L = pathLength(path.points), out: Piece[] = [], hl = Math.min(g.headLength, L / 2), k = g.headLength > 0 ? hl / g.headLength : 1, hw = g.headWidth * k / 2
+  const L = pathLength(path.points), out: ArrowMesh[] = [], hl = Math.min(g.headLength, L / 2), k = g.headLength > 0 ? hl / g.headLength : 1, hw = g.headWidth * k / 2
   if (L > hl) out.push(ribbon(trimPath(path, L - hl), g.lineWidth * k / 2))
   out.push(flatHead(path, hl, hw))
   const behind = (sub: Path) => pathLength(sub.points) > hl   // an extra head needs a head-length of path behind it
@@ -270,7 +270,7 @@ export function buildSurfaceArrows(
     if (!(length > 0)) continue
     const path = surfaceArrowPath(m, nrm, a, length, geometry.lift ?? 0)
     if (!path) continue
-    for (const piece of arrowPieces(path, geometry)) {
+    for (const piece of arrowMeshes(path, geometry)) {
       const o = P.length / 3
       for (const x of piece.positions) P.push(x)
       for (const f of piece.faces) F.push(o + f)

@@ -4,7 +4,7 @@ import { Fn, instanceIndex, positionGeometry, uniform, vec3, vec4, float, int, c
 import { Drawable } from './Drawable'
 import type { Axes } from './Axes'
 import type { Bounds, Limits } from './limits'
-import { isParametric, type Domain, type ParametricDomain } from './domain/Domain'
+import { isParametric, type Placement, type ParametricPlacement } from './placement/Placement'
 import { colormapRowOrNull, createColormapSampler } from './colormap-node'
 import { resolveFieldOrNull, type FieldSource, type Timepoint } from './field/source'
 
@@ -20,7 +20,7 @@ export type GlyphSizeMode = 'xyz' | 'x' | 'y' | 'z'
  * animation wants and what every other drawable here assumes.
  *
  * `row-major` (`i·frames + t`) keeps ONE ADDRESS's whole history contiguous,
- * which is how a recording is stored and what scrubbing wants. `Line`'s windowed
+ * which is how a recording is stored and what scrubbing wants. `Traces`'s windowed
  * mode already takes this form; `Glyphs` takes it because a caller with a
  * `[rows × time]` array should not have to transpose a large buffer to plot it.
  */
@@ -29,7 +29,7 @@ export type GlyphLayout = 'frame-major' | 'row-major'
 export interface GlyphsOptions {
   /**
    * Where each glyph's ORIGIN sits along the size axis, as a normalised `v` in
-   * `[0, 1]` across the domain's second extent. A field, or one constant.
+   * `[0, 1]` across the placement's second extent. A field, or one constant.
    *
    * **Its presence switches how a glyph is placed, and that is the point.** Without
    * it a glyph sits at its ADDRESS — right for a marker, a scatter point, a quiver
@@ -42,7 +42,7 @@ export interface GlyphsOptions {
    *
    * In this mode `size` is in the same normalised `v` units, so `baseline: 0,
    * size: 0.7` is a bar covering seven-tenths of the extent. It also requires a
-   * PARAMETRIC domain, because a value between samples is where the glyph goes.
+   * PARAMETRIC placement, because a value between samples is where the glyph goes.
    */
   baseline?: FieldSource | number
   /** Per-address magnitude — a bar's height, a marker's radius. */
@@ -69,7 +69,7 @@ export interface GlyphsOptions {
 }
 
 /**
- * Glyphs — one copy of a geometry at every address of a domain, scaled and
+ * Glyphs — one copy of a geometry at every address of a placement, scaled and
  * coloured by fields.
  *
  * **The general form of a mark**, and the one primitive the library was missing.
@@ -79,7 +79,7 @@ export interface GlyphsOptions {
  * and the colour node from scratch to do it. With this, a bar chart is a unit quad,
  * a box plot is a rectangle, a scatter is a disc, and none of them is new code.
  *
- * This is `place` + `paint` in the sense of FOUNDATIONS §1.4: the domain says
+ * This is `place` + `paint` in the sense of FOUNDATIONS §1.4: the placement says
  * WHERE each glyph goes, a field says HOW BIG, another says WHAT COLOUR, and the
  * geometry itself is fixed. Nothing is rebuilt when the data changes — advancing
  * `timepoint` moves every glyph, which is why a time-varying bar chart costs one
@@ -93,7 +93,7 @@ export interface GlyphsOptions {
  */
 export class Glyphs extends Drawable {
   private readonly _material: MeshBasicNodeMaterial
-  private readonly _domain: Domain
+  private readonly _placement: Placement
   /** Live constant scale — set `.value` to resize every glyph without a rebuild. */
   readonly scale: any
   /**
@@ -106,24 +106,24 @@ export class Glyphs extends Drawable {
    */
   readonly timepoint: any
 
-  constructor(axes: Axes, geometry: BufferGeometry, domain: Domain, opts: GlyphsOptions = {}) {
+  constructor(axes: Axes, geometry: BufferGeometry, placement: Placement, opts: GlyphsOptions = {}) {
     const material = new MeshBasicNodeMaterial({ side: DoubleSide })
     const opacity = opts.opacity ?? 1
     if (opacity < 1) { material.transparent = true; material.depthWrite = false }
 
-    const mesh = new InstancedMesh(geometry, material, Math.max(1, domain.count))
+    const mesh = new InstancedMesh(geometry, material, Math.max(1, placement.count))
     mesh.frustumCulled = false
     super(axes, mesh)
 
     this._material = material
-    this._domain = domain
+    this._placement = placement
     this.scale = (uniform as any)(opts.scale ?? 1)
 
-    const N = domain.count
+    const N = placement.count
     const frames = Math.max(1, opts.frames ?? 1)
     const tp: any = typeof opts.timepoint === 'number'
       ? (uniform as any)(opts.timepoint)
-      : (opts.timepoint ?? axes.figure.clock.frameUniform)
+      : (opts.timepoint ?? axes.figure.clock.cellUniform)
     this.timepoint = tp
 
     /* The index formula IS the layout, and it is the whole reason `layout` exists:
@@ -138,10 +138,10 @@ export class Glyphs extends Drawable {
     const mode = opts.sizeMode ?? 'xyz'
 
     const hasBaseline = opts.baseline != null
-    if (hasBaseline && !isParametric(domain)) {
+    if (hasBaseline && !isParametric(placement)) {
       throw new Error(
-        'Glyphs: `baseline` places a glyph at a VALUE, which needs a domain that ' +
-        'can be addressed between its samples. Lattice and polar domains can; a mesh cannot.',
+        'Glyphs: `baseline` places a glyph at a VALUE, which needs a placement that ' +
+        'can be addressed between its samples. Lattice and polar placements can; a mesh cannot.',
       )
     }
     const baseF = this.own(typeof opts.baseline === 'number' || opts.baseline == null
@@ -159,16 +159,16 @@ export class Glyphs extends Drawable {
       if (hasBaseline) {
         /* VALUE placement. The glyph's x spans its slot (geometry x is a fraction
            of one) and its y runs from the baseline through `size`, both in the
-           domain's own parameters — so on a polar domain a "bar" becomes a radial
+           placement's own parameters — so on a polar placement a "bar" becomes a radial
            wedge without a line of extra code. */
         const b: any = baseF ? float((baseF.node as any).element(at(i))) : baseConst
         const u: any = float(i).add(float(0.5)).add(p.x).div(float(N))
         const v: any = b.add(p.y.mul(s))
-        return (this._domain as ParametricDomain).positionAtUV(u, v)
+        return (this._placement as ParametricPlacement).positionAtUV(u, v)
       }
 
       // ADDRESS placement — right for a marker, a scatter point, a quiver anchor.
-      const base: any = this._domain.positionAt(i)
+      const base: any = this._placement.positionAt(i)
       const sx: any = mode === 'xyz' || mode === 'x' ? s : float(1)
       const sy: any = mode === 'xyz' || mode === 'y' ? s : float(1)
       const sz: any = mode === 'xyz' || mode === 'z' ? s : float(1)
@@ -197,12 +197,12 @@ export class Glyphs extends Drawable {
     this.invalidate()
   }
 
-  /** The domain's extent. A glyph layer does not measure its own — see the
+  /** The placement's extent. A glyph layer does not measure its own — see the
    *  `Surface`/glyph pairing this mirrors. */
-  dataBounds(): Bounds { return this._domain.bounds() }
+  dataBounds(): Bounds { return this._placement.bounds() }
 
-  /** The domain these glyphs sit on. */
-  get domain(): Domain { return this._domain }
+  /** The placement these glyphs sit on. */
+  get placement(): Placement { return this._placement }
 
   protected onClimChanged(): void { /* baked into the colour node */ }
 

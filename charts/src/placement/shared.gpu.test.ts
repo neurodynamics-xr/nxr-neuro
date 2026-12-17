@@ -5,7 +5,7 @@ import { attributeArray } from 'three/tsl'
 import { assertWebGPU, hasWebGPU } from '../testing/gpu'
 import { ChartSession } from '../ChartSession'
 import { createFigure } from '../Figure'
-import { meshDomain } from './meshDomain'
+import { meshPlacement } from './meshPlacement'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -22,14 +22,14 @@ function mesh(): BufferGeometry {
 
 /**
  * The defect this whole slice exists for, exercised through the real object graph
- * rather than against the domain in isolation.
+ * rather than against the placement in isolation.
  *
  * `Quiver` and `Particles` both carried a `_boundsNull` flag, commented "defer
  * framing to the surface" — a relationship the code could describe but not name,
  * so it was implemented as a `null` and the axes simply could not see those
- * layers. Sharing a domain gives them something to defer TO.
+ * layers. Sharing a placement gives them something to defer TO.
  */
-describe('a surface and its glyphs sharing one domain', () => {
+describe('a surface and its glyphs sharing one placement', () => {
   let session: ChartSession
   let container: HTMLElement
 
@@ -50,28 +50,28 @@ describe('a surface and its glyphs sharing one domain', () => {
     const fig = await createFigure({ container, session })
     const ax = fig.axes({ projection: '3d' })
     const geometry = mesh()
-    const domain = meshDomain(geometry)
-    return { fig, ax, geometry, domain }
+    const placement = meshPlacement(geometry)
+    return { fig, ax, geometry, placement }
   }
 
   it('lets a quiver report the bounds it could not know before', async () => {
-    const { fig, ax, geometry, domain } = await build()
-    ax.surface(domain)
+    const { fig, ax, geometry, placement } = await build()
+    ax.surface(placement)
     const vectors = attributeArray(new Float32Array(V * 3), 'vec3')
-    const q = ax.quiver(vectors, V, 1, { dims: 3, domain })
+    const q = ax.quiver(vectors, V, 1, { dims: 3, placement })
 
     // Previously null: "anchor mode → defer framing to the surface".
     expect(q.dataBounds()).not.toBeNull()
-    expect(q.dataBounds()).toEqual(domain.bounds())
+    expect(q.dataBounds()).toEqual(placement.bounds())
     fig.dispose()
   })
 
   it('frames the axes from layers that used to contribute nothing', async () => {
-    const { fig, ax, domain } = await build()
+    const { fig, ax, placement } = await build()
     const vectors = attributeArray(new Float32Array(V * 3), 'vec3')
     // The quiver ALONE — no surface. Before, this axes had nothing to frame on and
     // fell back to its default [0,1] limits, so the arrows drew off-screen.
-    ax.quiver(vectors, V, 1, { dims: 3, domain })
+    ax.quiver(vectors, V, 1, { dims: 3, placement })
     ax.syncFrame()
 
     expect(ax.xlim).toEqual([0, 1])
@@ -81,10 +81,10 @@ describe('a surface and its glyphs sharing one domain', () => {
   })
 
   it('moves the surface and its glyphs in one call', async () => {
-    const { fig, ax, geometry, domain } = await build()
-    const surf = ax.surface(domain)
+    const { fig, ax, geometry, placement } = await build()
+    const surf = ax.surface(placement)
     const vectors = attributeArray(new Float32Array(V * 3), 'vec3')
-    const q = ax.quiver(vectors, V, 1, { dims: 3, domain })
+    const q = ax.quiver(vectors, V, 1, { dims: 3, placement })
 
     const moved = VERTS.map((v) => v * 3)
     surf.setPositions(moved)
@@ -98,12 +98,12 @@ describe('a surface and its glyphs sharing one domain', () => {
     fig.dispose()
   })
 
-  it('points a surface at another field in place, keeping the drawable and its domain', async () => {
-    const { fig, ax, domain } = await build()
-    const surf = ax.surface(domain, { scalar: new Float32Array(V).fill(0.1), clim: [0, 1] })
+  it('points a surface at another field in place, keeping the drawable and its placement', async () => {
+    const { fig, ax, placement } = await build()
+    const surf = ax.surface(placement, { scalar: new Float32Array(V).fill(0.1), clim: [0, 1] })
     surf.setScalar(new Float32Array(V).fill(5), [0, 10])
     expect(ax.drawables).toContain(surf)
-    expect(surf.domain).toBe(domain)
+    expect(surf.placement).toBe(placement)
     expect(surf.clim()).toEqual([0, 10])
     fig.dispose()
   })
@@ -111,34 +111,34 @@ describe('a surface and its glyphs sharing one domain', () => {
   /**
    * The dangerous direction of the ownership rule.
    *
-   * A shared domain exists so several drawables read ONE set of vertices. If
+   * A shared placement exists so several drawables read ONE set of vertices. If
    * disposing any one of them freed it, the others would be left reading a
    * released buffer — and the symptom would appear in a layer nobody touched.
    */
   it('survives one of its drawables being disposed', async () => {
-    const { fig, ax, geometry, domain } = await build()
-    const surf = ax.surface(domain)
+    const { fig, ax, geometry, placement } = await build()
+    const surf = ax.surface(placement)
     const vectors = attributeArray(new Float32Array(V * 3), 'vec3')
-    const q = ax.quiver(vectors, V, 1, { dims: 3, domain })
+    const q = ax.quiver(vectors, V, 1, { dims: 3, placement })
 
     ax.removeDrawable(surf)
 
-    // The domain outlives it: still addressable, still framing the quiver.
-    expect(domain.count).toBe(V)
-    expect(q.dataBounds()).toEqual(domain.bounds())
+    // The placement outlives it: still addressable, still framing the quiver.
+    expect(placement.count).toBe(V)
+    expect(q.dataBounds()).toEqual(placement.bounds())
     // And still writable, which is what proves its buffer was not released.
     const moved = VERTS.map((v) => v * 5)
-    domain.setPositions(moved)
+    placement.setPositions(moved)
     expect(Array.from(geometry.attributes.position.array as Float32Array))
       .toEqual(Array.from(moved))
     fig.dispose()
   })
 
-  it('rejects a vector count that disagrees with the domain', async () => {
-    const { fig, ax, domain } = await build()
+  it('rejects a vector count that disagrees with the placement', async () => {
+    const { fig, ax, placement } = await build()
     const vectors = attributeArray(new Float32Array(V * 3), 'vec3')
     // Structural now, where it used to be a runtime throw comparing two arrays.
-    expect(() => ax.quiver(vectors, V + 1, 1, { dims: 3, domain })).toThrow(/domain has 4 addresses/)
+    expect(() => ax.quiver(vectors, V + 1, 1, { dims: 3, placement })).toThrow(/placement has 4 addresses/)
     fig.dispose()
   })
 })

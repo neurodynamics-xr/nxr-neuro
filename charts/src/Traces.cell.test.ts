@@ -1,17 +1,17 @@
 /**
- * A Line's CELLS (D94): values on the Line's vertices join as a polyline; values on its EDGES are a
+ * A Traces drawable's CELLS (D94): values on the Line's vertices join as a polyline; values on its EDGES are a
  * STEP — flat across their cell, a riser between. Pinned on the geometry, which is what decides it
  * (a shader cannot be unit-tested; the x arithmetic reads the `aX` slots these carry).
  */
 import { describe, it, expect } from 'vitest'
-import { buildGeometry } from './Line'
+import { buildGeometry } from './Traces'
 
 const attrs = (g: ReturnType<typeof buildGeometry>) => ({
   idx: Array.from(g.getAttribute('aIdx').array as Float32Array),
   x: Array.from(g.getAttribute('aX').array as Float32Array),
 })
 
-describe('Line geometry by cell', () => {
+describe('Traces geometry by cell', () => {
   it("'0' — vertices: a polyline, each vertex at its own sample (unchanged)", () => {
     const { idx, x } = attrs(buildGeometry(2, 3, '0'))
     expect(idx).toEqual([0, 1, 1, 2, 3, 4, 4, 5])

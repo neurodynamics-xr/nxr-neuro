@@ -1,18 +1,18 @@
 import type { BufferGeometry } from 'three/webgpu'
 import type { Bounds } from '../limits'
-import type { Domain } from './Domain'
-import { pointsDomain, type PointsDomain } from './pointsDomain'
+import type { Placement } from './Placement'
+import { pointsPlacement, type PointsPlacement } from './pointsPlacement'
 
-/** A mesh domain — `pointsDomain`'s addressing, plus the geometry whose index
+/** A mesh placement — `pointsPlacement`'s addressing, plus the geometry whose index
  *  buffer carries the topology. */
-export interface MeshDomain extends Domain {
+export interface MeshPlacement extends Placement {
   readonly geometry: BufferGeometry
   /** The positions, packed [n x 3] on the CPU: what to read back, never the position attribute (three may have re-laid it out as vec4). */
   readonly values: Float32Array
   /**
    * Move every vertex — the shared half of a display morph (smoothing, inflation).
    *
-   * ONE write that every drawable on this domain follows, which is the correctness
+   * ONE write that every drawable on this placement follows, which is the correctness
    * this type exists for. Before it, inflating a cortex meant calling
    * `Surface.setPositions`, `Quiver.setAnchors` and `Particles.setPositions` in
    * step, because each held its own copy of the same vertices; miss one and its
@@ -21,20 +21,20 @@ export interface MeshDomain extends Domain {
    * Writes the geometry's own attribute too, so the surface and the glyphs move
    * together. NORMALS are not recomputed here — a lit `Surface` must reshade, but
    * that is a rendering concern of the drawable and a point cloud on the same
-   * domain has no normals at all. `Surface.setPositions` handles it.
+   * placement has no normals at all. `Surface.setPositions` handles it.
    */
   setPositions(p: Float32Array): void
   dispose(): void
-  /** False while a domain made `unmeasured` waits for its first positions: it has no extent yet, so it frames nothing. */
+  /** False while a placement made `unmeasured` waits for its first positions: it has no extent yet, so it frames nothing. */
   readonly measured: boolean
 }
 
-/** `meshDomain`'s options. `unmeasured`: the geometry is SIZED but its positions are not written yet (a chart made from an object's attributes, its
+/** `meshPlacement`'s options. `unmeasured`: the geometry is SIZED but its positions are not written yet (a chart made from an object's attributes, its
  *  arrays still on the way): the extent is measured from the FIRST `setPositions`, not from the empty buffer, and from then on held as always. */
-export interface MeshDomainOptions { unmeasured?: boolean }
+export interface MeshPlacementOptions { unmeasured?: boolean }
 
 /**
- * The domain of a triangulated mesh.
+ * The placement of a triangulated mesh.
  *
  * **The extent is fixed at construction and `setPositions` does NOT re-derive
  * it.** Deliberate, and inherited from `Surface.setPositions`, whose own note
@@ -66,11 +66,11 @@ export function vertexNormals(p: ArrayLike<number>, index: ArrayLike<number>): F
   return n
 }
 
-export function meshDomain(geometry: BufferGeometry, opts: MeshDomainOptions = {}): MeshDomain {
+export function meshPlacement(geometry: BufferGeometry, opts: MeshPlacementOptions = {}): MeshPlacement {
   const attr = geometry.attributes.position
-  if (!attr) throw new Error('meshDomain: geometry has no position attribute')
+  if (!attr) throw new Error('meshPlacement: geometry has no position attribute')
 
-  const points: PointsDomain = pointsDomain(attr.array as Float32Array)
+  const points: PointsPlacement = pointsPlacement(attr.array as Float32Array)
 
   let measured = !opts.unmeasured
   let extent: Bounds = { xlim: [0, 0], ylim: [0, 0], zlim: [0, 0] }
@@ -91,7 +91,7 @@ export function meshDomain(geometry: BufferGeometry, opts: MeshDomainOptions = {
 
     setPositions(p: Float32Array): void {
       if (p.length !== points.count * 3) {
-        throw new Error(`meshDomain.setPositions: ${p.length / 3} vertices != ${points.count}`)
+        throw new Error(`meshPlacement.setPositions: ${p.length / 3} vertices != ${points.count}`)
       }
       points.setPositions(p)
       /* ALWAYS PACKED, vec3 a vertex. three's WebGPU backend re-lays a vec3 storage attribute out as vec4 at its first upload (array and itemSize
@@ -100,7 +100,7 @@ export function meshDomain(geometry: BufferGeometry, opts: MeshDomainOptions = {
          So nothing derived here or in a drawable reads the attribute back: the extent, normals and bounding sphere come from `p` (vertexNormals). */
       ;(attr.array as Float32Array).set(p)
       attr.needsUpdate = true
-      if (!measured) { extent = extentOf(p); measured = true }   // an unmeasured domain's first positions: its extent, once
+      if (!measured) { extent = extentOf(p); measured = true }   // an unmeasured placement's first positions: its extent, once
     },
 
     dispose: () => points.dispose(),

@@ -112,7 +112,7 @@ export interface FibersOptions {
  * pass) evolves ON it, read per fiber (`storage.element(frame·nFibers + aFiberId)`) →
  * colormap, animated by the shared clock with zero re-upload. (Direction/curvature-style
  * *structural* coloring is a separate concern — a property of the geometry, not a field —
- * and isn't a color mode here.) The `[nFibers × nPoints × 3]` points are `Line`'s
+ * and isn't a color mode here.) The `[nFibers × nPoints × 3]` points are `Traces`'s
  * channels×samples; density is a pure index-stride subsample. Drop it in a `projection:'3d'`
  * (orbit) axes.
  */
@@ -201,7 +201,7 @@ export class Fibers extends Drawable {
     this._nPoints = nPoints; this._nFibers = nFibers
     this._scalar = opts.scalar ? new StorageBufferAttribute(opts.scalar, 1) : null
     this._scalarFrames = Math.max(1, opts.scalarFrames ?? 1)
-    this._tp = opts.timepoint ?? axes.figure.clock.frameUniform
+    this._tp = opts.timepoint ?? axes.figure.clock.cellUniform
     this._clim = opts.clim ?? [0, 1]
     this._climU = [(uniform as any)(this._clim[0]), (uniform as any)(this._clim[1])]
     this._density = opts.density ?? 1

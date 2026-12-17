@@ -1,25 +1,25 @@
 // @ts-ignore — three/tsl runtime types are looser than the build-time export
 import { float, int, vec3 } from 'three/tsl'
 import type { Bounds, Limits } from '../limits'
-import type { ParametricDomain } from './Domain'
+import type { ParametricPlacement } from './Placement'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-/** A RECTILINEAR domain: a regular lattice over an axis-aligned box. */
-export interface GridDomain extends ParametricDomain {
+/** A RECTILINEAR placement: a regular lattice over an axis-aligned box. */
+export interface GridPlacement extends ParametricPlacement {
   /** Samples per axis, FIRST AXIS FASTEST — `[nx, ny]` or `[nx, ny, nz]`. */
   readonly shape: readonly number[]
   /** The box each axis spans. */
   readonly extents: readonly Limits[]
-  /** Where the lattice is in the world: a row-major 4 x 4 affine from the domain's coordinates to the world's (a T1's voxels, oblique in the head);
-   *  absent, the domain's coordinates are the world's. Made from a volume's `voxel_to_mm` by `latticeToWorld`, the one place that converts it. */
+  /** Where the lattice is in the world: a row-major 4 x 4 affine from the placement's coordinates to the world's (a T1's voxels, oblique in the head);
+   *  absent, the placement's coordinates are the world's. Made from a volume's `voxel_to_mm` by `latticeToWorld`, the one place that converts it. */
   readonly toWorld?: readonly number[]
 }
 
 /**
  * The rectilinear case — and the one where the array shape IS the addressing.
  *
- * Nothing is stored. Where an unstructured domain reads a position out of a
+ * Nothing is stored. Where an unstructured placement reads a position out of a
  * buffer, this one COMPUTES it from strides, which is the single difference
  * FOUNDATIONS R2 says separates the categories. That it needs no allocation at all
  * is the practical proof: a grid of ten million cells costs three uniforms.
@@ -39,7 +39,7 @@ export interface GridSpec {
   x?: Limits
   y?: Limits
   z?: Limits
-  /** the lattice's placement in the world (`GridDomain.toWorld`) */
+  /** the lattice's placement in the world (`GridPlacement.toWorld`) */
   toWorld?: readonly number[]
 }
 
@@ -62,13 +62,13 @@ function placedBox(b: Bounds, m: readonly number[]): Bounds {
  * positional form makes them indistinguishable at the call site. That produced
  * exactly one transposition bug per reader. `{ nx, ny }` has no order to get wrong.
  */
-export function gridDomain(spec: GridSpec): GridDomain {
+export function gridPlacement(spec: GridSpec): GridPlacement {
   const { nx, ny, nz } = spec
   const shape: number[] = nz == null ? [nx, ny] : [nx, ny, nz]
   if (shape.some((n) => !Number.isInteger(n) || n < 1)) {
-    throw new Error(`gridDomain: counts must be positive integers, got [${shape.join(', ')}]`)
+    throw new Error(`gridPlacement: counts must be positive integers, got [${shape.join(', ')}]`)
   }
-  if (spec.toWorld && spec.toWorld.length !== 16) throw new Error(`gridDomain: toWorld is a row-major 4 x 4 affine (16 numbers), got ${spec.toWorld.length}`)
+  if (spec.toWorld && spec.toWorld.length !== 16) throw new Error(`gridPlacement: toWorld is a row-major 4 x 4 affine (16 numbers), got ${spec.toWorld.length}`)
   const extents: Limits[] = nz == null
     ? [spec.x ?? [0, nx], spec.y ?? [0, ny]]
     : [spec.x ?? [0, nx], spec.y ?? [0, ny], spec.z ?? [0, nz]]

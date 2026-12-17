@@ -18,8 +18,8 @@ const PUBLIC_API = [
   // object tree
   'Axes', 'Axis', 'ChartSession', 'Clock', 'Drawable', 'Figure', 'GraphicsObject',
   'createFigure', 'logTicks', 'niceTicks', 'REQUIRED_STORAGE_BUFFERS',
-  // domains
-  'gridDomain', 'isMovable', 'isParametric', 'meshDomain', 'pointsDomain', 'lineDomain', 'domainOf', 'latticeToWorld',
+  // placements
+  'gridPlacement', 'isMovable', 'isParametric', 'meshPlacement', 'pointsPlacement', 'linePlacement', 'placementOf', 'latticeToWorld',
   // the objects' descriptions
   'checkManifold', 'checkField', 'cellCount', 'fieldElem',
   // a field on cells of a rank (vertices, edges, faces)
@@ -27,7 +27,7 @@ const PUBLIC_API = [
   // field data + what a third-party drawable needs to accept it
   'resolveField', 'resolveFieldOrNull', 'asReadOnly',
   // drawables
-  'Band', 'Fibers', 'Glyphs', 'Image', 'Label', 'Lic', 'Line', 'Particles', 'Quiver', 'SignMarkers', 'Surface',
+  'Fill', 'Fibers', 'Glyphs', 'Image', 'Label', 'Lic', 'Traces', 'Particles', 'Quiver', 'SignMarkers', 'Surface',
   'VertexMarkers', 'Volume', 'PointSprites', 'packSprites', 'PathLines', 'segmentPairs', 'ARROW', 'arrowGeometry', 'colorIndexBuffer', 'drawPlanFor',
   // illustrations
   'AxesLegend', 'ScaleBar', 'formatScale', 'pickScaleValue',
@@ -45,7 +45,7 @@ const PUBLIC_API = [
   // geometry utilities
   'movePlaneTo', 'planeThrough', 'withClipping',
   // surface geometry: flat arrows lying in a surface, and a labelling's borders as flat ribbons (the one border drawable)
-  'arrowPieces', 'buildSurfaceArrows', 'buildTraceMesh', 'flatHead', 'ribbon', 'segmentColors', 'surfaceArrowPath', 'traceFromVertex', 'traceGeodesic',
+  'arrowMeshes', 'buildSurfaceArrows', 'buildTraceMesh', 'flatHead', 'ribbon', 'segmentColors', 'surfaceArrowPath', 'traceFromVertex', 'traceGeodesic',
   'trimPath', 'vertexNormals', 'labelBorderPaths', 'labelBorderRibbons', 'smoothPath',
   // layout, coordinates, capture
   'captureFrames', 'dataToScreen', 'downloadBlob', 'nextFrames', 'padLimits',
@@ -60,6 +60,6 @@ describe('public API', () => {
   /** Types are erased at runtime, so the list above cannot cover them. This at
    *  least pins that the entry has not become a re-export of everything. */
   it('stays small enough to be a boundary rather than a dump', () => {
-    expect(Object.keys(api).length).toBeLessThan(107)   // 106 with the objects' descriptions and domainOf (lineDomain, latticeToWorld) and the cell-field helpers listed (2026-12-17); 98 with the surface geometry (arrows lying in a surface, border ribbons) and Label (2026-12-15); 81 with Volume restored (its CPU sampler is Volume.sample, not an export); 83 with domain colouring's key and CPU twin (2026-11-15)
+    expect(Object.keys(api).length).toBeLessThan(107)   // 106 with the objects' descriptions and placementOf (linePlacement, latticeToWorld) and the cell-field helpers listed (2026-12-17); 98 with the surface geometry (arrows lying in a surface, border ribbons) and Label (2026-12-15); 81 with Volume restored (its CPU sampler is Volume.sample, not an export); 83 with domain colouring's key and CPU twin (2026-11-15)
   })
 })

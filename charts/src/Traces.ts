@@ -13,12 +13,12 @@ import type { LegendEntry } from './AxesLegend'
 import { categoricalColor, type CategoricalScheme } from './categorical'
 import { scrollSlotFor, envelopeColumnSeconds } from './envelope'
 import { touch } from './GraphicsObject'
-import type { LineDomain } from './domain/lineDomain'
+import type { LinePlacement } from './placement/linePlacement'
 
-export interface LineOptions {
-  /** The line the series lies along (`lineDomain`): x of sample s is its coordinate, origin + s × spacing; its count must be `samples`.
+export interface TracesOptions {
+  /** The line the series lies along (`linePlacement`): x of sample s is its coordinate, origin + s × spacing; its count must be `samples`.
    *  A field on a line is drawn along its own line, with no axis of its own. Given with `xExtent`, refused. */
-  domain?: LineDomain
+  placement?: LinePlacement
   /** X-axis range the `samples` map across (sample s → x). Default `[0, samples-1]`. */
   xExtent?: Limits
   /** Y (value) range, for the axes' auto-limits. Default `[0, 1]`. */
@@ -46,7 +46,7 @@ export interface LineOptions {
    *  uniform — set `line.gain.value` to stretch every trace instantly. Default 1. */
   gain?: number
   /** Which slice of the stacked buffer to read. Defaults to the Figure clock's
-   *  shared `frameUniform`, so lines animate in lock-step. Pass a NUMBER for a
+   *  shared `cellUniform`, so lines animate in lock-step. Pass a NUMBER for a
    *  static line (a spectrum, a template — a 1-slice buffer that must not follow
    *  the clock), or your own uniform to drive it yourself. */
   timepoint?: Timepoint
@@ -191,8 +191,8 @@ export interface LineOptions {
   logFloor?: number
 }
 
-/** What a `Line` is currently reading — see `Line.setSource`. */
-export type LineSource =
+/** What a `Traces` is currently reading — see `Traces.setSource`. */
+export type TracesSource =
   | {
       kind: 'samples'; buffer: FieldSource; samples: number; sampleOffset?: number
       /** Seconds per sample of THIS buffer. Omit to keep the current one. */
@@ -233,7 +233,7 @@ export function rowIndexBuffer(rows: ArrayLike<number>): unknown {
 }
 
 /**
- * A `[channels]` COLOUR-position buffer for `LineOptions.colorIndex` — `t` in [0,1] per
+ * A `[channels]` COLOUR-position buffer for `TracesOptions.colorIndex` — `t` in [0,1] per
  * drawn channel, looked up in the axes colormap.
  *
  * Identical in shape to `rowIndexBuffer` and deliberately not the same function: one
@@ -257,7 +257,7 @@ export function colorIndexBuffer(t: ArrayLike<number>): StorageNode {
  *          `samples` values span `samples + 1` slots. Joining interval values by slanted segments
  *          would draw a value between two windows that no window computed.
  */
-/** Which cells of its Line a `Line`'s values sit on (D94): `'0'` vertices, `'1'` edges. */
+/** Which cells of its Line a `Traces`'s values sit on (D94): `'0'` vertices, `'1'` edges. */
 export type LineCell = '0' | '1'
 
 export function buildGeometry(channels: number, samples: number, cell: LineCell = '0'): BufferGeometry {
@@ -297,7 +297,7 @@ export function buildGeometry(channels: number, samples: number, cell: LineCell 
    * Precomputing it is EXACTLY equivalent, not a trade: `position` above is all zeros
    * (the real positions come from `positionNode` in the shader), so the walk always
    * derived this same sphere — origin, radius 0 — from millions of zeros.
-   * `Line.boundingSphere.test.ts` pins that equality by recomputing and comparing,
+   * `Traces.boundingSphere.test.ts` pins that equality by recomputing and comparing,
    * rather than trusting this comment.
    *
    * It follows that the sphere must NOT be treated as the drawn extent by anything
@@ -308,7 +308,7 @@ export function buildGeometry(channels: number, samples: number, cell: LineCell 
 }
 
 /**
- * Line — a batch of polylines drawn from a `[frames × channels × samples]` scalar
+ * Traces — a batch of polylines drawn from a `[frames × channels × samples]` scalar
  * (y) field in an EXTERNAL GPU storage buffer (arrangement 1). One `LineSegments`
  * for all channels: the vertex `positionNode` decodes `(channel, sample)` from a
  * per-vertex index, maps the sample to `x` on a regular grid, and reads `y` from the
@@ -317,7 +317,7 @@ export function buildGeometry(channels: number, samples: number, cell: LineCell 
  * re-upload. Plain 1px (WebGPU ignores linewidth), so it's clipped by the axes'
  * ClippingGroup + camera-panned exactly like Image. A static line = a 1-slice buffer.
  */
-export class Line extends Drawable {
+export class Traces extends Drawable {
   private readonly _material: LineBasicNodeMaterial
   private readonly _mesh: LineSegments
   /** Which cells the values are on (D94) — decides the geometry's joins and the x slots. */
@@ -328,7 +328,7 @@ export class Line extends Drawable {
     return attribute('aIdx')
   }
   private _field: ResolvedField
-  private readonly _opts: LineOptions
+  private readonly _opts: TracesOptions
   private _channels: number
   /** Slots per channel in the GEOMETRY: `samples` normally, `2·buckets` in
    *  envelope mode. Mutable because `setSource` swaps between the two. */
@@ -340,10 +340,10 @@ export class Line extends Drawable {
   private _rowMap: unknown | null
   /** Null in sample mode. */
   private _envelope: { buckets: number; bucket: number; totalBuckets: number } | null
-  /** Where this buffer starts in the recording. x only — see `LineOptions`. */
+  /** Where this buffer starts in the recording. x only — see `TracesOptions`. */
   private _sampleOffset: number
   /** The drawn buffer's seconds-per-sample. Mutable because `setSource` may swap a
-   *  buffer at a different rate — see `LineSource.sampleDt`. */
+   *  buffer at a different rate — see `TracesSource.sampleDt`. */
   private _sampleDt: number
   /**
    * The drawn buffer's per-channel length — its ROW STRIDE — or null when the line is
@@ -351,7 +351,7 @@ export class Line extends Drawable {
    *
    * Mutable for the same reason `_sampleDt` is, and it was `_opts.totalSamples` (fixed
    * at construction) until a host bound a buffer of a different width: see
-   * `LineSource.totalSamples` for what that draws.
+   * `TracesSource.totalSamples` for what that draws.
    */
   private _totalSamples: number | null
   private _colorIndex: unknown | null
@@ -392,7 +392,7 @@ export class Line extends Drawable {
   /** The timepoint node — a fixed uniform, the caller's, or the figure clock's. */
   private readonly _tp: any
 
-  constructor(axes: Axes, values: FieldSource, channels: number, samples: number, opts: LineOptions = {}) {
+  constructor(axes: Axes, values: FieldSource, channels: number, samples: number, opts: TracesOptions = {}) {
     const material = new LineBasicNodeMaterial()
     material.depthTest = false; material.depthWrite = false
     // In envelope mode the geometry holds 2 values a bucket, not `samples` of them.
@@ -407,9 +407,9 @@ export class Line extends Drawable {
     const dims = opts.dims ?? 2
     this._channels = channels; this._samples = nSlots
     /* `samples` values span `samples − 1` gaps as vertices, `samples` cells as edges. */
-    if (opts.domain && opts.xExtent) throw new Error('Line: a domain places the samples; an xExtent as well is a second axis')
-    if (opts.domain && opts.domain.count !== samples) throw new Error(`Line: the line has ${opts.domain.count} samples, the series ${samples}`)
-    this._xExtent = opts.domain ? [opts.domain.origin, opts.domain.end] : opts.xExtent ?? [0, Math.max(1, cell === '1' ? samples : samples - 1)]
+    if (opts.placement && opts.xExtent) throw new Error('Traces: a placement places the samples; an xExtent as well is a second axis')
+    if (opts.placement && opts.placement.count !== samples) throw new Error(`Traces: the line has ${opts.placement.count} samples, the series ${samples}`)
+    this._xExtent = opts.placement ? [opts.placement.origin, opts.placement.end] : opts.xExtent ?? [0, Math.max(1, cell === '1' ? samples : samples - 1)]
     this._yExtent = opts.yExtent ?? [0, 1]
     this._zExtent = dims === 3 ? (opts.zExtent ?? [-1, 1]) : null
     this._color = opts.color ?? null
@@ -435,7 +435,7 @@ export class Line extends Drawable {
     this.spacing = (uniform as any)(opts.channelSpacing ?? 0)
     this._tp = typeof opts.timepoint === 'number'
       ? (uniform as any)(opts.timepoint)          // static: a fixed slice, off the clock
-      : (opts.timepoint ?? axes.figure.clock.frameUniform)
+      : (opts.timepoint ?? axes.figure.clock.cellUniform)
 
     material.transparent = this._opacity < 1
     this._buildPosition()
@@ -641,7 +641,7 @@ export class Line extends Drawable {
    * window in the new units — see `setViewCentre` for the artefact that came of
    * carrying the number across.
    */
-  setSource(src: LineSource): void {
+  setSource(src: TracesSource): void {
     const slots = src.kind === 'envelope' ? 2 * src.buckets : src.samples
     this.release(this._field)
     this._field = this.own(resolveField(src.buffer, 'float'))
@@ -704,7 +704,7 @@ export class Line extends Drawable {
     this.invalidate()
   }
 
-  /** Colour each row by its LABEL through `scheme` (see `LineOptions.rowCodes`), or `null` for the ramp again. Live. */
+  /** Colour each row by its LABEL through `scheme` (see `TracesOptions.rowCodes`), or `null` for the ramp again. Live. */
   setRowCodes(codes: unknown | null, scheme: CategoricalScheme | null): void {
     this._rowCodes = codes
     if (!this._values) this._categorical = scheme
@@ -712,7 +712,7 @@ export class Line extends Drawable {
     this.invalidate()
   }
 
-  /** Swap the per-row colormap-position buffer (see `LineOptions.colorIndex`). Live. */
+  /** Swap the per-row colormap-position buffer (see `TracesOptions.colorIndex`). Live. */
   setColorIndex(colorIndex: unknown | null): void {
     this._colorIndex = colorIndex
     this._lastColormap = ''
@@ -734,7 +734,7 @@ export class Line extends Drawable {
   }
 
   /**
-   * Swap the per-vertex VALUE buffer — the second channel (see `LineOptions.values`).
+   * Swap the per-vertex VALUE buffer — the second channel (see `TracesOptions.values`).
    * Pass `null` to fall back to per-row colour. Live: rebuilds only the colour node.
    */
   setValues(values: unknown | null): void {

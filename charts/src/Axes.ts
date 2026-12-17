@@ -8,8 +8,8 @@ import type { Figure, AxesLike } from './Figure'
 import type { Drawable } from './Drawable'
 import { Image, type ImageOptions } from './Image'
 import { Glyphs, type GlyphsOptions } from './Glyphs'
-import { Band, type BandOptions } from './Band'
-import type { Domain, ParametricDomain } from './domain/Domain'
+import { Fill, type FillOptions } from './Fill'
+import type { Placement, ParametricPlacement } from './placement/Placement'
 import type { FieldSource } from './field/source'
 import { Surface, geometryFrom, type SurfaceOptions } from './Surface'
 import { Quiver, type QuiverOptions } from './Quiver'
@@ -17,12 +17,12 @@ import { Lic, type LicOptions } from './Lic'
 import { buildSurfaceArrows, solidVertexColors, type SurfaceArrow, type SurfaceArrowGeometry } from './surfaceArrows'
 import type { LegendEntry } from './AxesLegend'
 import { Particles, type ParticlesOptions } from './Particles'
-import { Line, type LineOptions } from './Line'
+import { Traces, type TracesOptions } from './Traces'
 import { Fibers, FiberChevrons, type FibersOptions, type ChevronOptions } from './Fibers'
 import { Volume, type VolumeOptions } from './Volume'
-import type { GridDomain } from './domain/gridDomain'
+import type { GridPlacement } from './placement/gridPlacement'
 import { unionBounds, expandForMargins, type Limits, type Bounds } from './limits'
-import { vertexNormals, type MeshDomain } from './domain/meshDomain'
+import { vertexNormals, type MeshPlacement } from './placement/meshPlacement'
 import { PathLines, type PathLinesOptions } from './PathLines'
 import { Label, type LabelOptions } from './Label'
 import { labelBorderRibbons } from './labelBorders'
@@ -333,16 +333,16 @@ export class Axes extends GraphicsObject implements AxesLike {
    *  A `[frames × rows × cols]` stack; the current slice is read at `opts.timepoint`
    *  (defaults to the Figure clock). A static image is a 1-slice buffer. */
   image(values: FieldSource, opts: ImageOptions & { shape: readonly [number, number] }): Image
-  image(values: FieldSource, domain: ParametricDomain, opts?: ImageOptions): Image
-  image(values: FieldSource, a: ParametricDomain | (ImageOptions & { shape: readonly [number, number] }), b?: ImageOptions): Image {
+  image(values: FieldSource, placement: ParametricPlacement, opts?: ImageOptions): Image
+  image(values: FieldSource, a: ParametricPlacement | (ImageOptions & { shape: readonly [number, number] }), b?: ImageOptions): Image {
     return this.addDrawable(
       'positionAt' in a
-        ? new Image(this, values, a as ParametricDomain, b)
+        ? new Image(this, values, a as ParametricPlacement, b)
         : new Image(this, values, a as ImageOptions & { shape: readonly [number, number] }),
     )
   }
   /**
-   * On a mesh domain (the chart manifold: made once, shared by every drawable on it), or FROM VERTICES AND FACES — in which case the surface
+   * On a mesh placement (the chart manifold: made once, shared by every drawable on it), or FROM VERTICES AND FACES — in which case the surface
    * builds its own (`geometryFrom`) and disposes it.
    *
    * The array form exists because every call site was assembling the same four steps, one of
@@ -350,21 +350,21 @@ export class Axes extends GraphicsObject implements AxesLike {
    * and a hand-built geometry that forgets `computeVertexNormals()` lights inside-out — which
    * reads as a rendering bug rather than as the omission it is.
    */
-  surface(domain: MeshDomain, opts?: Omit<SurfaceOptions, 'domain'>): Surface
+  surface(placement: MeshPlacement, opts?: Omit<SurfaceOptions, 'placement'>): Surface
   surface(
     positions: Float64Array | Float32Array,
     faces: Int32Array | Uint32Array,
     opts?: SurfaceOptions,
   ): Surface
   surface(
-    a: MeshDomain | Float64Array | Float32Array,
-    b?: Omit<SurfaceOptions, 'domain'> | Int32Array | Uint32Array,
+    a: MeshPlacement | Float64Array | Float32Array,
+    b?: Omit<SurfaceOptions, 'placement'> | Int32Array | Uint32Array,
     c?: SurfaceOptions,
   ): Surface {
     const fromArrays = ArrayBuffer.isView(a)
     const s = this.addDrawable(fromArrays
       ? new Surface(this, geometryFrom(a as Float64Array | Float32Array, b as Int32Array | Uint32Array), { ...c, ownsGeometry: true })
-      : new Surface(this, (a as MeshDomain).geometry, { ...(b as SurfaceOptions | undefined), domain: a as MeshDomain }))
+      : new Surface(this, (a as MeshPlacement).geometry, { ...(b as SurfaceOptions | undefined), placement: a as MeshPlacement }))
     // ADOPT the mesh's frame. A surface is this axes' coordinate system, so it is
     // the authority on which way is up, and saying it once on the geometry beats
     // making every call site remember to configure the camera to match its data.
@@ -417,17 +417,17 @@ export class Axes extends GraphicsObject implements AxesLike {
     return d
   }
   /**
-   * The BORDERS of a labelling (one label per vertex of `domain`'s mesh: an atlas, a grid level, a selection's 0/1 mask) as FLAT RIBBONS lying in the surface, in one
+   * The BORDERS of a labelling (one label per vertex of `placement`'s mesh: an atlas, a grid level, a selection's 0/1 mask) as FLAT RIBBONS lying in the surface, in one
    * call (`labelBorderRibbons`: chained, smoothed along their length, junctions held). `width` in the mesh's units (default 0.2% of its extent diagonal: 0.4 mm on a
    * human cortex), so it prints at its size; `lift` off the surface along its vertex normals (default 0.15% of the diagonal); `smooth` Taubin rounds (default 12,
-   * 0 off); `dash` [on, off, offset] in the mesh's units. Positions and normals are read from the domain's packed copy.
+   * 0 off); `dash` [on, off, offset] in the mesh's units. Positions and normals are read from the placement's packed copy.
    */
-  labelling(domain: MeshDomain, labels: ArrayLike<number>, opts: { color?: string; width?: number; lift?: number; smooth?: number; dash?: readonly [number, number, number?]; offset?: number } = {}): Surface {
-    const g = domain.geometry
+  labelling(placement: MeshPlacement, labels: ArrayLike<number>, opts: { color?: string; width?: number; lift?: number; smooth?: number; dash?: readonly [number, number, number?]; offset?: number } = {}): Surface {
+    const g = placement.geometry
     if (!g.index) throw new Error('labelling: the mesh has no index buffer')
-    const positions = domain.values                                    // packed, from the domain: never the attribute three may have re-laid out
+    const positions = placement.values                                    // packed, from the placement: never the attribute three may have re-laid out
     const normals = vertexNormals(positions, g.index.array)
-    const b = domain.bounds()
+    const b = placement.bounds()
     const diagonal = Math.hypot(b.xlim[1] - b.xlim[0], b.ylim[1] - b.ylim[0], (b.zlim?.[1] ?? 0) - (b.zlim?.[0] ?? 0))
     const mesh = labelBorderRibbons(positions, g.index.array as ArrayLike<number>, labels, {
       normals, stride: 3, normalStride: 3,
@@ -485,11 +485,11 @@ export class Axes extends GraphicsObject implements AxesLike {
    *  read at `opts.timepoint` (defaults to the Figure clock). Use in a `projection:'3d'`
    *  axes. */
   volume(values: FieldSource, opts: VolumeOptions & { shape: readonly [number, number, number] }): Volume
-  volume(values: FieldSource, domain: GridDomain, opts?: VolumeOptions): Volume
-  volume(values: FieldSource, a: GridDomain | (VolumeOptions & { shape: readonly [number, number, number] }), b?: VolumeOptions): Volume {
+  volume(values: FieldSource, placement: GridPlacement, opts?: VolumeOptions): Volume
+  volume(values: FieldSource, a: GridPlacement | (VolumeOptions & { shape: readonly [number, number, number] }), b?: VolumeOptions): Volume {
     return this.addDrawable(
       'positionAt' in a
-        ? new Volume(this, values, a as GridDomain, b)
+        ? new Volume(this, values, a as GridPlacement, b)
         : new Volume(this, values, a as VolumeOptions & { shape: readonly [number, number, number] }),
     )
   }
@@ -506,30 +506,30 @@ export class Axes extends GraphicsObject implements AxesLike {
     return this.addDrawable(new Particles(this, positions, count, opts))
   }
   /**
-   * One copy of `geometry` at every address of `domain`, scaled and coloured by
+   * One copy of `geometry` at every address of `placement`, scaled and coloured by
    * fields — the general form of a mark. A unit quad makes a bar chart; a disc
    * makes a scatter; a box makes a box plot.
    */
-  glyphs(geometry: BufferGeometry, domain: Domain, opts?: GlyphsOptions): Glyphs {
-    return this.addDrawable(new Glyphs(this, geometry, domain, opts))
+  glyphs(geometry: BufferGeometry, placement: Placement, opts?: GlyphsOptions): Glyphs {
+    return this.addDrawable(new Glyphs(this, geometry, placement, opts))
   }
 
   /**
    * The region between two boundary fields — an area, a violin, one layer of a
-   * streamgraph, one channel's ridgeline fill. Needs a domain that can be
+   * streamgraph, one channel's ridgeline fill. Needs a placement that can be
    * addressed between its samples; a mesh cannot and is rejected.
    */
-  band(domain: Domain, upper: FieldSource, opts?: BandOptions): Band {
-    return this.addDrawable(new Band(this, domain, upper, opts))
+  fill(placement: Placement, upper: FieldSource, opts?: FillOptions): Fill {
+    return this.addDrawable(new Fill(this, placement, upper, opts))
   }
 
-  /** Add a Line (fat polyline) to this axes. */
+  /** Add a Traces drawable (fat polyline) to this axes. */
   /** Add a batch of polylines backed by an external GPU storage buffer. A
    *  `[frames × channels × samples]` y-field; each channel is a line, the current
    *  slice is read at `opts.timepoint` (defaults to the Figure clock). */
   /** Log-scale a ruler: `axes.setScale('y', 'log')`. The axis LIMITS and any
    *  drawable's plotted positions are then `log10(value)` — drawables reading a
-   *  raw buffer take a flag for it (`Line`'s `logY`); the ruler labels the ticks
+   *  raw buffer take a flag for it (`Traces`'s `logY`); the ruler labels the ticks
    *  back as values. */
   setScale(dim: 'x' | 'y', scale: AxisScale): this {
     ;(dim === 'x' ? this.xAxis : this.yAxis).scale = scale
@@ -537,8 +537,8 @@ export class Axes extends GraphicsObject implements AxesLike {
     return this
   }
 
-  line(values: FieldSource, channels: number, samples: number, opts?: LineOptions): Line {
-    return this.addDrawable(new Line(this, values, channels, samples, opts))
+  traces(values: FieldSource, channels: number, samples: number, opts?: TracesOptions): Traces {
+    return this.addDrawable(new Traces(this, values, channels, samples, opts))
   }
 
   /** CSS-px viewport rect within the figure container (origin top-left). The container's size is the figure's, read

@@ -2,13 +2,13 @@
 import { attributeArray, vec3, int } from 'three/tsl'
 import { asReadOnly } from '../storage-access'
 import type { Bounds, Limits } from '../limits'
-import type { Domain } from './Domain'
+import type { Placement } from './Placement'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-/** A domain whose positions this module owns and can rewrite. */
-export interface PointsDomain extends Domain {
-  /** Move every point. ONE write that every drawable on this domain follows. */
+/** A placement whose positions this module owns and can rewrite. */
+export interface PointsPlacement extends Placement {
+  /** Move every point. ONE write that every drawable on this placement follows. */
   setPositions(p: Float32Array): void
   /** The CPU-side positions, so a host can keep picking consistent with what is
    *  drawn without a second copy of its own. */
@@ -33,10 +33,10 @@ function extentOf(v: Float32Array): Bounds {
 }
 
 /**
- * An UNSTRUCTURED domain: `N` addresses at explicit positions, no topology.
+ * An UNSTRUCTURED placement: `N` addresses at explicit positions, no topology.
  *
  * The addressing a scattered point cloud, a set of sensors, or a mesh's vertices
- * all share. `meshDomain` is this plus a geometry whose index buffer supplies the
+ * all share. `meshPlacement` is this plus a geometry whose index buffer supplies the
  * topology — which nothing in the three-member contract needs yet, and which is
  * why the position handling lives here rather than there.
  *
@@ -47,14 +47,14 @@ function extentOf(v: Float32Array): Bounds {
  * cheap next to uploading them. Only an EXTERNAL storage node is genuinely
  * unmeasurable from the host, and that case still needs explicit extents.
  *
- * **The buffer uploads lazily**, on the first `positionAt` — a domain nothing
+ * **The buffer uploads lazily**, on the first `positionAt` — a placement nothing
  * plots glyphs on should not allocate a GPU copy of its points.
  *
- * `setPositions` does NOT re-derive the extent; see `meshDomain` for why.
+ * `setPositions` does NOT re-derive the extent; see `meshPlacement` for why.
  */
-export function pointsDomain(positions: Float32Array): PointsDomain {
+export function pointsPlacement(positions: Float32Array): PointsPlacement {
   if (positions.length % 3 !== 0) {
-    throw new Error(`pointsDomain: ${positions.length} floats is not a whole number of xyz triples`)
+    throw new Error(`pointsPlacement: ${positions.length} floats is not a whole number of xyz triples`)
   }
   const count = positions.length / 3
   const values = Float32Array.from(positions)

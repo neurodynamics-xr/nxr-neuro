@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { PlaneGeometry, RenderTarget } from 'three/webgpu'
-import { ChartSession, createFigure, gridDomain } from './index'
+import { ChartSession, createFigure, gridPlacement } from './index'
 import { assertWebGPU, hasWebGPU } from './testing/gpu'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -58,12 +58,12 @@ describe('Glyphs — the general mark', () => {
 
     const fig = await createFigure({ container, session })
     const ax = fig.axes()
-    const bars = ax.glyphs(barGeometry(), gridDomain({ nx: R, ny: 1, x: [0, R], y: [0, 1] }), {
+    const bars = ax.glyphs(barGeometry(), gridPlacement({ nx: R, ny: 1, x: [0, R], y: [0, 1] }), {
       baseline: 0, size: v, frames: T, layout: 'row-major',
       values: v, clim: [0, 1], timepoint: 0,
     })
 
-    expect(bars.domain.count).toBe(R)
+    expect(bars.placement.count).toBe(R)
     const first = await coverage(ax)
     expect(first).toBeGreaterThan(0.02)
 
@@ -87,7 +87,7 @@ describe('Glyphs — the general mark', () => {
 
     const fig = await createFigure({ container, session })
     const ax = fig.axes()
-    const bars = ax.glyphs(barGeometry(), gridDomain({ nx: R, ny: 1, x: [0, R], y: [0, 1] }), {
+    const bars = ax.glyphs(barGeometry(), gridPlacement({ nx: R, ny: 1, x: [0, R], y: [0, 1] }), {
       baseline: 0, size: v, frames: T, layout: 'row-major', color: 0xffffff, timepoint: 0,
     })
 
@@ -113,7 +113,7 @@ describe('Glyphs — the general mark', () => {
   it('sits on a baseline rather than on the cell centre', async () => {
     const R = 8
     const v = new Float32Array(R).fill(0.9)
-    const g = () => gridDomain({ nx: R, ny: 1, x: [0, R], y: [0, 1] })
+    const g = () => gridPlacement({ nx: R, ny: 1, x: [0, R], y: [0, 1] })
 
     const fig = await createFigure({ container, session })
     const ax = fig.axes()
@@ -131,16 +131,16 @@ describe('Glyphs — the general mark', () => {
   })
 
   /** `baseline` places at a VALUE, which a mesh has no way to express. */
-  it('refuses a baseline on a domain it cannot address continuously', async () => {
+  it('refuses a baseline on a placement it cannot address continuously', async () => {
     const { BufferGeometry, BufferAttribute } = await import('three/webgpu')
-    const { meshDomain } = await import('./index')
+    const { meshPlacement } = await import('./index')
     const geom = new BufferGeometry()
     geom.setAttribute('position', new BufferAttribute(new Float32Array(9), 3))
 
     const fig = await createFigure({ container, session })
     const ax = fig.axes()
-    expect(() => ax.glyphs(barGeometry(), meshDomain(geom), { baseline: 0 }))
-      .toThrow(/needs a domain that can be addressed between its samples/)
+    expect(() => ax.glyphs(barGeometry(), meshPlacement(geom), { baseline: 0 }))
+      .toThrow(/needs a placement that can be addressed between its samples/)
     fig.dispose()
   })
 })

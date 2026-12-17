@@ -1,13 +1,13 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { BufferGeometry, BufferAttribute, RenderTarget } from 'three/webgpu'
-import { ChartSession, createFigure, gridDomain, meshDomain, isParametric } from './index'
+import { ChartSession, createFigure, gridPlacement, meshPlacement, isParametric } from './index'
 import { assertWebGPU, hasWebGPU } from './testing/gpu'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 const W = 160, H = 160
 
-describe('Band — a region between two boundaries', () => {
+describe('Fill — a region between two boundaries', () => {
   let session: ChartSession
   let container: HTMLElement
   let target: RenderTarget
@@ -44,8 +44,8 @@ describe('Band — a region between two boundaries', () => {
     const N = 64
     const fig = await createFigure({ container, session })
     const ax = fig.axes()
-    const g = gridDomain({ nx: N, ny: 1, x: [0, 1], y: [0, 1] })
-    ax.band(g, ramp(N, (t) => 0.2 + 0.7 * Math.sin(t * Math.PI)), { color: 0xffffff })
+    const g = gridPlacement({ nx: N, ny: 1, x: [0, 1], y: [0, 1] })
+    ax.fill(g, ramp(N, (t) => 0.2 + 0.7 * Math.sin(t * Math.PI)), { color: 0xffffff })
     // A half-sine over a unit box fills roughly half of the plot area.
     const c = await coverage(ax)
     expect(c).toBeGreaterThan(0.15)
@@ -58,7 +58,7 @@ describe('Band — a region between two boundaries', () => {
     const build = async (h: number) => {
       const fig = await createFigure({ container, session })
       const ax = fig.axes()
-      ax.band(gridDomain({ nx: N, ny: 1, x: [0, 1], y: [0, 1] }),
+      ax.fill(gridPlacement({ nx: N, ny: 1, x: [0, 1], y: [0, 1] }),
         new Float32Array(N).fill(h), { color: 0xffffff })
       const c = await coverage(ax)
       fig.dispose()
@@ -73,17 +73,17 @@ describe('Band — a region between two boundaries', () => {
    * set has no meaning — there is no "between" two arbitrary vertices — so this
    * must be refused rather than drawn as something plausible-looking and wrong.
    */
-  it('refuses a domain that cannot be addressed between its samples', async () => {
+  it('refuses a placement that cannot be addressed between its samples', async () => {
     const geom = new BufferGeometry()
     geom.setAttribute('position', new BufferAttribute(new Float32Array([0,0,0, 1,0,0, 0,1,0]), 3))
-    const mesh = meshDomain(geom)
+    const mesh = meshPlacement(geom)
 
     expect(isParametric(mesh)).toBe(false)
-    expect(isParametric(gridDomain({ nx: 4, ny: 4 }))).toBe(true)
+    expect(isParametric(gridPlacement({ nx: 4, ny: 4 }))).toBe(true)
 
     const fig = await createFigure({ container, session })
     const ax = fig.axes()
-    expect(() => ax.band(mesh, new Float32Array(3)))
+    expect(() => ax.fill(mesh, new Float32Array(3)))
       .toThrow(/cannot be addressed between its samples/)
     fig.dispose()
   })
@@ -91,11 +91,11 @@ describe('Band — a region between two boundaries', () => {
   /**
    * Pins the defaulting decision, and it is a decision rather than a detail.
    *
-   * `valueRange` defaults to `[0, 1]` — normalised — NOT to the domain's y extent.
-   * Deriving it from the bounding box works only for Cartesian domains: a polar
+   * `valueRange` defaults to `[0, 1]` — normalised — NOT to the placement's y extent.
+   * Deriving it from the bounding box works only for Cartesian placements: a polar
    * disc of radius 1 has `ylim [-1, 1]`, so a boundary of 0 landed at v = 0.5 and
    * the fill started halfway out, leaving a hole. A default that is right for one
-   * domain shape and silently wrong for another is worse than no default.
+   * placement shape and silently wrong for another is worse than no default.
    */
   it('maps boundary values through a NORMALISED range, not the y extent', async () => {
     const N = 16
@@ -103,14 +103,14 @@ describe('Band — a region between two boundaries', () => {
     const ax = fig.axes()
     // y extent is [-1, 1]; a constant boundary of 1 must fill the TOP half, not
     // the whole box — which is what it would do if 1 were read against [-1, 1].
-    const g = gridDomain({ nx: N, ny: 1, x: [0, 1], y: [-1, 1] })
-    ax.band(g, new Float32Array(N).fill(1), { lower: 0, color: 0xffffff })
+    const g = gridPlacement({ nx: N, ny: 1, x: [0, 1], y: [-1, 1] })
+    ax.fill(g, new Float32Array(N).fill(1), { lower: 0, color: 0xffffff })
     const half = await coverage(ax)
 
     fig.dispose()
     const fig2 = await createFigure({ container, session })
     const ax2 = fig2.axes()
-    ax2.band(gridDomain({ nx: N, ny: 1, x: [0, 1], y: [-1, 1] }),
+    ax2.fill(gridPlacement({ nx: N, ny: 1, x: [0, 1], y: [-1, 1] }),
       new Float32Array(N).fill(0.5), { lower: 0, color: 0xffffff })
     const quarter = await coverage(ax2)
 
