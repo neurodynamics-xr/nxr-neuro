@@ -45,6 +45,13 @@ vertex lists, which are also the boundary map; the discrete derivatives are its 
 | **field** | Values on the cells of a manifold. | **Manifold** (with its factors), **rank** (one per factor), **level**; then the **number type**, the **components** per cell, what geometric components are expressed in (**a tangent frame or a coordinate system**), the **unit** and the **quantity**. |
 | **operator** | A linear map from the cells of one (manifold, rank, level) to the cells of another: across manifolds (an inverse kernel, the eigenvectors), across ranks (d0, d1), across levels (**reduction**, **expansion**). | **From:** manifold, rank, level. **To:** manifold, rank, level. Its number type, its components per cell at each end, its unit in and out. |
 | **selection** | A set of cells: picking only. | The manifold, rank and level of the cells it holds. |
+| **labelling** | A **field** of integer codes, one a cell (-1: none), whose values lie in a **lookup table**: a parcellation, sleep stages, the kinds of the eigenmodes. Not a selection: picking the cells of one code is a selection made from it. | Its manifold and rank, as a field's; its values in its lookup table. |
+| **lookup table** | A points manifold whose point k is code k, each point named (and optionally coloured): the **parts** of the labellings that use it. Its identity is its content, so labellings with the same codes and names share one. | Its points and their names. |
+| **parts** | The cells a labelling or a tiling divides its manifold into, as a manifold of their own: a labelling's lookup table, a tiling's tiles. A **measurement** of a selection is a field on its parts. | A manifold. |
+
+Every object, stored or made, is its **rows**: a stored object's in its subject's **object store** (`store.sqlite`, beside its arrays), a made object's in the
+process's memory store, with the same columns. An object's attributes (a manifold's kind and cell counts, a field's unit and the manifold it lies on, an
+operator's two ends) are read from those rows; arrays are files of the subject's Zarr tree, read only when their values are needed.
 
 ## Level operators and measurements
 

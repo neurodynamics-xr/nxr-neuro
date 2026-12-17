@@ -75,17 +75,20 @@ blocks**, the chunk service, and the PR checklist. Design a new pipeline as its 
 - **A Manifold or a Field is its properties plus one array source per array it has** (`nxr/io/classes/classes.h`). Reading the store is one way to make one
   (properties from its row, each array a STORE source read lazily and by region); the runtime constructors are the others: `Manifold::line` (count,
   spacing, unit), `Manifold::surface` (its mesh), `product` (its factors: the stored product when there is one, else a made one), `Field::made` (its
-  values on any manifold). A made object has a UUIDv7 id, no row, and MEMORY sources that hold the caller's buffer without a copy, in its own dtype.
-- **The other classes are made the same way**: a made Selection (`Selection::cells`, `labelling`, `spans`: its manifold and its one array), a made Operator
-  (`Operator::made` dense, real or complex; `Operator::csr`), Measurements (`Measurements::made`: a measure, the members and one row of values a member; its
-  id is its key, selection / measure / field, the `selection_measurement` row's; how it is declared and stored is its own, `MeasurementsStoring`: form,
-  description, producer, author, program, rows' manifold, replace and the size above which the store writes it in pieces, so the session's store writes
-  the rows `add measurements` writes), made points (`Manifold::points`) and complex fields (`Field::made` keeps
+  values on any manifold). A made object has a UUIDv7 id (or a derivation's id), its rows in the process's memory store (the same rows a package's
+  store keeps, so a made and a stored object answer their attributes the same way), and MEMORY sources that hold the caller's buffer without a copy, in
+  its own dtype.
+- **The other classes are made the same way**: a made Selection (`Selection::cells`, `spans`: its manifold and its one array), a made LABELLING
+  (`Field::labelling`: an integer field, a code a cell, into its lookup table; the table is its PARTS, `Field::parts`, a points manifold whose point k
+  is code k, its id the table's content), a made Operator (`Operator::made` dense, real or complex; `Operator::csr`; `Operator::function` of a declared
+  form). MEASUREMENTS of a selection's parts are FIELDS on those parts (and on the rows' manifold when a part has a row of values): stored by `add
+  measurements` or by the session (`keep_object`), read by `Subject::measurements` under the measurement's key (selection / measure / field / rows'
+  manifold). Made points (`Manifold::points`) and complex fields (`Field::made` keeps
   complex64 / complex128; stored as their parts, read back as complex). Their maths lives where io and compute meet (`nxr/session/objects.h`): the
   selection algebra (union, intersection, difference, toggle) returning made selections, an operator's `linear()` (made from its sources, read from its
   row, or a mode form) and its application to a field (a made field on its target).
 - **The stored eigenmodes are one object** (`Manifold::eigenmodes()` → `Eigenmodes`): the eigenvectors operator, the eigenvalue line, the eigenvalues field,
-  the kinds labelling, the triangulation and the surface solved on, and the solve's parameters, from rows only; its synthesis and analysis are operators
+  the kinds labelling (an integer field: exact, harmonic, coexact), the triangulation and the surface solved on, and the solve's parameters, from rows only; its synthesis and analysis are operators
   whose `linear()` is compute's mode form (the constant, then the exact 0-form parts at unit vertex mass by default), built from the stored solve and its
   vertex mass, never re-solved.
 - **A recording's rate, samples and channels are properties of its Field** (`rate`, `n_samples`, `n_channels`; `time_line()`, `channels()`), from the rows
