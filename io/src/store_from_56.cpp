@@ -162,14 +162,21 @@ void map_selections(const Database& db, const fs::path& folder, const std::map<s
   const auto is_group = [&](const std::string& id) {
     return type_of(id) == "set" && !opt_text(*by_id.at(id), "array_path") && !products.count(id) && !is_bank(id);
   };
+  std::map<std::string, std::size_t> at;   // each record's place by its id (places stay valid as the vector grows)
+  for (std::size_t k = 0; k < out.records.size(); ++k) at.emplace(out.records[k].id(), k);
   const auto record_of = [&](const std::string& object_id) -> ObjectRecord* {
-    for (auto& rec : out.records) if (rec.id() == object_id) return &rec;
-    return nullptr;
+    const auto k = at.find(object_id);
+    return k == at.end() ? nullptr : &out.records[k->second];
+  };
+  const auto push = [&](ObjectRecord rec) {
+    const std::string id = rec.id();
+    at.emplace(id, out.records.size());
+    out.records.push_back(std::move(rec));
+    return id;
   };
   const auto keep = [&](const Row& r, const std::string& name, ObjectRecord rec) {
     if (rec.type.is_null()) rec.type = Json::object();
-    const std::string id = rec.id();
-    out.records.push_back(std::move(rec));
+    const std::string id = push(std::move(rec));
     out.ids[text(r, "id")] = id;
     Row named = r;
     named["name"] = name;
@@ -232,7 +239,7 @@ void map_selections(const Database& db, const fs::path& folder, const std::map<s
       lookup.type = Json{{"n0", n}};
       lookup.labels = labels;
       const std::string lookup_id = lookup.id();
-      if (!record_of(lookup_id)) out.records.push_back(lookup);
+      if (!record_of(lookup_id)) push(lookup);
       const FolderStore store(folder);
       ObjectRecord map;
       map.cls = "field";
@@ -266,8 +273,7 @@ void map_selections(const Database& db, const fs::path& folder, const std::map<s
       bank_members.source = imported(text(r, "name") + "#members");
       bank_members.type = Json{{"n0", static_cast<std::int64_t>(members.size())}};
       bank_members.labels = labels;
-      const std::string members_id = bank_members.id();
-      out.records.push_back(bank_members);
+      const std::string members_id = push(bank_members);
       ObjectRecord gains;
       gains.cls = "field";
       gains.derivation = Derivation{library.at("L-M13"), on_inputs, Json{{"bank", params56}, {"kernels", kernels}}, "schema 56"};
@@ -293,7 +299,36 @@ void map_selections(const Database& db, const fs::path& folder, const std::map<s
     rec.cls = "selection";
     rec.factors = *on;
     rec.type = Json::object();
-    if (type == "indices" && path) {   // a stored pick
+    if (type == "spans" && params56.contains("spans_path")) {   // events found from data: their [start, stop, code] rows, onset and offset as stored
+      const std::string spans = params56["spans_path"].get<std::string>();
+      const FolderStore store(folder);
+      const auto shape = ArrayReader::open(store, spans).shape();
+      rec.source = imported(spans);
+      rec.arrays = {Json{{"part", "spans"}, {"layout", "dense"}, {"dtype", zarr_dtype(folder, spans)}, {"shape", shape}, {"path", spans}}};
+      ObjectRecord events;   // the events as parts, for what is measured per event
+      events.cls = "manifold";
+      events.source = imported(spans + "#events");
+      events.type = Json{{"n0", shape.empty() ? 0 : static_cast<std::int64_t>(shape[0])}};
+      out.ids[id56 + "#parts"] = push(events);
+      if (const auto dictionary = opt_text(r, "dictionary_id")) {   // what the codes mean
+        std::vector<Json> labels;
+        for (const auto& e : db.all("SELECT code, name, color_json FROM dictionary_entry WHERE dictionary_id = ? ORDER BY code", {*dictionary})) {
+          Json label{{"point", static_cast<std::int64_t>(labels.size())}, {"code", *number(e, "code")}, {"name", text(e, "name")}};
+          if (const auto c = parsed(e, "color_json"); !c.is_null()) label["colour"] = c;
+          labels.push_back(label);
+        }
+        ObjectRecord lookup;
+        lookup.cls = "manifold";
+        lookup.source = imported("lookup table " + sha256_hex(canonical_json(Json(labels))));
+        lookup.type = Json{{"n0", static_cast<std::int64_t>(labels.size())}};
+        lookup.labels = labels;
+        const std::string lookup_id = lookup.id();
+        if (!record_of(lookup_id)) push(lookup);
+        Row named = r;
+        named["name"] = name + "/codes";
+        ref(named, lookup_id);
+      }
+    } else if (type == "indices" && path) {   // a stored pick
       const FolderStore store(folder);
       rec.source = imported(*path);
       rec.arrays = {Json{{"part", "members"}, {"layout", "dense"}, {"dtype", zarr_dtype(folder, *path)}, {"shape", ArrayReader::open(store, *path).shape()}, {"path", *path}}};
@@ -331,6 +366,7 @@ void map_selections(const Database& db, const fs::path& folder, const std::map<s
         out.notes.push_back(name + ": a " + type + " selection with nothing to map; left out");
         continue;
       }
+      if (centres.empty()) { out.notes.push_back(name + ": a " + type + " selection with no centres; left out"); continue; }
       Json params{{"function", type == "span" ? "box distance" : "distance"}, {"centres", centres}, {"extents", extents}};
       if (const auto u = opt_text(r, "unit")) params["unit"] = *u;
       if (!codes.empty() && std::any_of(codes.begin(), codes.end(), [](const Json& c) { return !c.is_null(); })) params["codes"] = codes;
@@ -341,6 +377,90 @@ void map_selections(const Database& db, const fs::path& folder, const std::map<s
     keep(r, name, rec);
   }
   if (products_left) out.notes.push_back(std::to_string(products_left) + " products of selections: the joint cells are the product of their factors' parts, no object");
+}
+
+// RESULTS PER PART (§8b): a schema-56 measurement is an array [rows, parts, components] on a selection's members; it becomes a field on the parts it
+// was measured over: a tiling's tiles, a bank's members, a partition's lookup table, and for a product each factor's parts, the last factor first (the
+// flat product code takes the first factor fastest, so this order is the stored one). Its rows are the rows manifold, or the measured field's sensors.
+void map_measurements(const Database& db, const fs::path& folder, const Imported& imported, const Named& ref, Mapped56& out) {
+  std::map<std::string, std::vector<std::string>> factors;
+  for (const auto& f : db.all("SELECT selection_id, factor_selection_id FROM selection_factor ORDER BY selection_id, ordinal"))
+    factors[text(f, "selection_id")].push_back(text(f, "factor_selection_id"));
+  std::map<std::string, const ObjectRecord*> record;   // each record by its id, computed once
+  for (const auto& rec : out.records) record.emplace(rec.id(), &rec);
+  const auto value_in = [&](const std::string& object_id) -> std::optional<std::string> {   // a partition's lookup table
+    const auto r = record.find(object_id);
+    if (r != record.end() && r->second->cls == "field" && r->second->type.contains("values_in")) return r->second->type["values_in"].get<std::string>();
+    return std::nullopt;
+  };
+  std::function<bool(const std::string&, std::vector<std::string>&)> parts_of = [&](const std::string& id56, std::vector<std::string>& parts) {
+    if (factors.count(id56)) {
+      for (const auto& f : factors[id56]) if (!parts_of(f, parts)) return false;
+      return true;
+    }
+    if (out.ids.count(id56 + "#parts")) { parts.push_back(out.ids[id56 + "#parts"]); return true; }
+    if (out.ids.count(id56)) if (const auto lookup = value_in(out.ids[id56])) { parts.push_back(*lookup); return true; }
+    return false;
+  };
+  const FolderStore store(folder);
+  std::map<std::string, std::vector<std::string>> products;   // a product manifold that is no object, by its node name -> its factors
+  for (const auto& [product56, ids] : out.factors)
+    if (const auto prod = db.one("SELECT name FROM manifold WHERE id = ?", {product56})) {
+      std::string n = text(*prod, "name");
+      for (std::size_t k = 0; (k = n.find(" x ", k)) != std::string::npos;) n.replace(k, 3, "_x_");
+      std::replace(n.begin(), n.end(), ' ', '_');
+      products[n] = ids;
+    }
+  std::vector<ObjectRecord> results;   // appended after the loop: `record` points into out.records
+  std::size_t flat = 0, left = 0;
+  for (const auto& m : db.all("SELECT sm.*, s.name AS selection_name, s.acquisition_id AS acquisition_id FROM selection_measurement sm "
+                              "JOIN selection s ON s.id = sm.selection_id WHERE sm.array_path IS NOT NULL ORDER BY sm.computed_utc, sm.selection_id, sm.measure")) {
+    const std::string path = text(m, "array_path"), name = text(m, "selection_name") + "/" + text(m, "measure");
+    std::vector<std::string> parts;
+    if (!parts_of(text(m, "selection_id"), parts)) { ++left; out.notes.push_back(name + ": its selection has no parts object; left out"); continue; }
+    const auto shape = ArrayReader::open(store, path).shape();
+    std::vector<Json> on;
+    if (shape.size() == 3 && shape[0] != 1) {   // rows: the rows manifold, else the measured field's first factor of that size
+      std::optional<std::string> rows;
+      if (const auto r = opt_text(m, "rows_manifold_id"); r && out.ids.count(*r)) rows = out.ids[*r];
+      else if (const auto f = opt_text(m, "of_field_id"); f && out.ids.count(*f) && record.count(out.ids[*f]))
+        for (const auto& x : record.at(out.ids[*f])->factors) {
+          const auto man = record.find(x["manifold_id"].get<std::string>());
+          if (!rows && man != record.end() && man->second->type.value("n0", std::int64_t(-1)) == static_cast<std::int64_t>(shape[0])) rows = man->first;
+        }
+      std::vector<std::string> row_factors;
+      if (rows) row_factors = {*rows};
+      else {
+        // rows on a product that is no object (every pair of sensors): the product its folder names, by its factors
+        if (const auto p = products.find(fs::path(path).parent_path().filename().string()); p != products.end()) row_factors = p->second;
+        std::int64_t parts_size = 1;   // rows over the parts themselves (region by region)
+        for (const auto& p : parts) parts_size *= record.count(p) ? record.at(p)->type.value("n0", std::int64_t(0)) : 0;
+        if (row_factors.empty() && static_cast<std::int64_t>(shape[0]) == parts_size) row_factors.assign(parts.rbegin(), parts.rend());
+      }
+      if (row_factors.empty()) { ++left; out.notes.push_back(name + ": its rows are not a mapped manifold; left out"); continue; }
+      for (const auto& f : row_factors) on.push_back(Json{{"position", static_cast<std::int64_t>(on.size())}, {"manifold_id", f}, {"degree", 0}, {"dual", 0}});
+    }
+    for (auto p = parts.rbegin(); p != parts.rend(); ++p)
+      on.push_back(Json{{"position", static_cast<std::int64_t>(on.size())}, {"manifold_id", *p}, {"degree", 0}, {"dual", 0}});
+    if (parts.size() > 1) ++flat;
+    const std::string dtype = zarr_dtype(folder, path);
+    ObjectRecord rec;
+    rec.cls = "field";
+    rec.source = imported(path);
+    rec.type = Json{{"value_structure", "ordered_vector_space"}, {"number_system", dtype.rfind("complex", 0) == 0 ? "complex" : "real"},
+                    {"n_components", shape.empty() ? 1 : static_cast<std::int64_t>(shape.back())}, {"unit", opt_text(m, "unit").value_or("")}};
+    if (rec.type["number_system"] == "complex") rec.type["value_structure"] = "vector_space";
+    rec.factors = on;
+    rec.arrays = {Json{{"part", "values"}, {"layout", "dense"}, {"dtype", dtype}, {"shape", shape}, {"path", path}}};
+    const std::string id = rec.id();
+    results.push_back(std::move(rec));
+    Row named;
+    named["name"] = name;
+    if (const auto a = opt_text(m, "acquisition_id")) named["acquisition_id"] = *a;
+    ref(named, id);
+  }
+  for (auto& r : results) out.records.push_back(std::move(r));
+  if (flat) out.notes.push_back(std::to_string(flat) + " results on products: stored flat over the parts (first factor fastest), the field's factors last first");
 }
 
 // OPERATORS (§8a): a stored matrix is an import of a linear operator; one stated by its method (analytic) is made by the library's operator for its
@@ -587,6 +707,7 @@ Mapped56 map_package_56(const Database& db, const fs::path& folder, const std::s
     ref(r, id);
   }
   map_selections(db, folder, library, imported, ref, out);
+  map_measurements(db, folder, imported, ref, out);
   map_operators(db, folder, library, imported, ref, out);
   return out;
 }

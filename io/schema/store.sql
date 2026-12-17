@@ -325,21 +325,22 @@ SELECT o.object_id AS object_id, o.library_id AS library_id, o.name AS name, o.f
        t.layer AS layer, o.linearity AS linearity
 FROM operator_type o LEFT JOIN toolbox t ON t.name = o.toolbox;
 
--- a selection's attributes: how it is cut (cells: a stored pick; centres: a function made at centres, cut at extents; values: a stored field's value
--- set), its category, the grid level of its first factor, its size
+-- a selection's attributes: how it is cut (cells: a stored pick; centres: cut at extents around centres, given or found as [start, stop, code] spans;
+-- values: a stored field's value set), its category, the grid level of its first factor, its size
 CREATE VIEW selection_attributes AS
 SELECT s.object_id AS object_id,
        CAST(CASE WHEN a.object_id IS NOT NULL THEN 'cells'
-                 WHEN json_extract(d.parameters, '$.centres') IS NOT NULL THEN 'centres'
+                 WHEN e.object_id IS NOT NULL OR json_extract(d.parameters, '$.centres') IS NOT NULL THEN 'centres'
                  WHEN d.id IS NOT NULL THEN 'values'
                  ELSE 'selection' END AS TEXT) AS kind,
        s.code AS code, s.lookup AS lookup,
        f.manifold_id AS manifold_id, f.degree AS degree, f.dual AS dual, f.level AS level,
        CAST(json_extract(a.shape, '$[0]') AS INTEGER) AS n_elements,
-       CAST(json_array_length(json_extract(d.parameters, '$.centres')) AS INTEGER) AS n_centres
+       CAST(coalesce(json_extract(e.shape, '$[0]'), json_array_length(json_extract(d.parameters, '$.centres'))) AS INTEGER) AS n_centres
 FROM selection_type s
 JOIN object o ON o.id = s.object_id
 LEFT JOIN array a ON a.object_id = s.object_id AND a.part = 'members' AND a.layout <> 'analytic'
+LEFT JOIN array e ON e.object_id = s.object_id AND e.part = 'spans'
 LEFT JOIN derivation d ON d.id = o.derivation_id
 LEFT JOIN factor f ON f.object_id = s.object_id AND f.position = 0;
 

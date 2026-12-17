@@ -50,6 +50,10 @@ int main() {
     r.indices = i64("front.npy", {2}, {0, 1}); task::add_selection(r); }
   { task::AddSelectionRequest r; r.dataset = ds; r.subject = "S1"; r.name = "sides"; r.manifold = "sensors"; r.type = "partition"; r.created_by = by;
     r.members = i64("sides.npy", {4}, {0, 0, 1, 1}); r.entries = {"left", "right"}; task::add_selection(r); }
+  { task::AddSelectionRequest r; r.dataset = ds; r.subject = "S1"; r.name = "events"; r.manifold = "clock"; r.type = "spans"; r.created_by = by;
+    r.spans = f64("events.npy", {2, 3}, {0.01, 0.03, 1, 0.05, 0.08, 2}); task::add_selection(r); }
+  { task::AddMeasurementsRequest r; r.dataset = ds; r.subject = "S1"; r.selection = "sides"; r.created_by = by;
+    r.measure_arrays = {{"power", f64("power.npy", {2}, {3, 7})}}; task::add_measurements(r); }
   { task::AddOperatorRequest r; r.dataset = ds; r.subject = "S1"; r.name = "mix"; r.kind = "projector"; r.from_manifold = "sensors"; r.to_manifold = "sensors";
     r.created_by = by; r.values = f64("mix.npy", {4, 4}, std::vector<double>(16, 0.25)); task::add_operator(r); }
   { task::AddOperatorRequest r; r.dataset = ds; r.subject = "S1"; r.name = "pick"; r.kind = "registration"; r.from_manifold = "sensors"; r.to_manifold = "sensors";
@@ -96,6 +100,17 @@ int main() {
     const auto regions = properties_of(store.database(), sides["values_in"].get<std::string>());
     CHECK(regions["kind"] == "points" && regions["n_vertices"] == 2);
     CHECK(store.object(sides["values_in"].get<std::string>())->labels.size() == 2);
+    // events found from data: a selection kept by its [start, stop, code] rows (cut around centres)
+    const Json events = properties_of(store.database(), mapped.ids.at(subject->selection("events")->id()));
+    CHECK(events["kind"] == "centres" && events["n_centres"] == 2);
+    // a result per part is a field on the parts (here the lookup table): one value a code
+    std::optional<std::string> power;
+    for (const auto& [scope, name, id] : mapped.refs) if (name == "sides/power") power = id;
+    CHECK(power.has_value());
+    if (power) {
+      const auto kept = store.object(*power);
+      CHECK(kept->cls == "field" && kept->factors.size() == 1 && kept->factors[0]["manifold_id"] == sides["values_in"]);
+    }
   }
   // operators: the matrix's layout and size and the two ends, as schema 56 reads them; the kind names the library row
   for (const char* name : {"mix", "pick"}) {
