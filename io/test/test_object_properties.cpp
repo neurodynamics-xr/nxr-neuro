@@ -64,7 +64,7 @@ int main() {
   fs::path pkg;
   for (const auto& e : fs::directory_iterator(ds)) if (e.path().extension() == ".zarr") pkg = e.path();
   Database db = Database::open_plain(pkg / kPackageDatabaseFile, false);
-  const Mapped56 mapped = map_package_56(db, pkg, "state");
+  const Mapped56 mapped = map_package_56(db, pkg);
   ObjectStore store = ObjectStore::create(root / "store.sqlite");
   store.add_subject(mapped.subject_id, "S1");
   for (const auto& r : mapped.records) store.keep(r);
@@ -146,7 +146,7 @@ int main() {
       if (e.path().extension() == ".zarr" && e.path().filename().string()[0] != '@' && (first.empty() || e.path() < first)) first = e.path();
     if (!first.empty()) {
       Database real = Database::open_plain(first / kPackageDatabaseFile, false, true);
-      const Mapped56 m = map_package_56(real, first, "fixture");
+      const Mapped56 m = map_package_56(real, first);
       ObjectStore s = ObjectStore::create(root / "fixture.sqlite");
       s.add_subject(m.subject_id, "fixture");
       std::map<std::string, int> by_class;

@@ -542,12 +542,27 @@ void map_operators(const Database& db, const fs::path& folder, const std::map<st
 }
 }  // namespace
 
-Mapped56 map_package_56(const Database& db, const fs::path& folder, const std::string& version) {
+Mapped56 map_package_56(const Database& db, const fs::path& folder) {
   Mapped56 out;
   const auto subject = db.one("SELECT id FROM subject LIMIT 1");
   if (!subject) throw Error(code::not_found, folder.string() + ": no subject row");
   out.subject_id = text(*subject, "id");
-  const auto imported = [&](const std::string& path) { return ImportSource{path, 0, 0, "schema 56", version}; };
+  // AN IMPORT IS ITS NODE: its path and the time its row was written (the row that owns the path: the path itself, else its nearest folder), never the
+  // package's state, so a later write to the package leaves every other object's id as it was. A content-named source (a lookup table) has no row.
+  std::map<std::string, std::string> written;
+  for (const char* table : {"manifold", "field", "selection", "operator", "statistic"})
+    for (const auto& r : db.all(std::string("SELECT path, ") + (std::string(table) == "manifold" ? "coalesce(modified_utc, created_utc)" : "created_utc") +
+                                " AS t FROM " + table + " WHERE path IS NOT NULL"))
+      written[text(r, "path")] = opt_text(r, "t").value_or("");
+  const auto imported = [&](const std::string& path) {
+    std::string key = path.substr(0, path.find('#'));
+    for (;;) {
+      if (const auto it = written.find(key); it != written.end()) return ImportSource{path, 0, 0, "schema 56", "store 1 " + it->second};
+      const auto slash = key.rfind('/');
+      if (slash == std::string::npos) return ImportSource{path, 0, 0, "schema 56", "store 1"};
+      key.resize(slash);
+    }
+  };
   const auto ref = [&](const Row& r, const std::string& id) {
     if (const auto name = opt_text(r, "name"); name && !name->empty())
       out.refs.emplace_back(RefScope{out.subject_id, opt_text(r, "acquisition_id").value_or("")}, *name, id);
@@ -717,9 +732,7 @@ Json migrate_one(const fs::path& package, const StoreMigration& options) {
   const fs::path file = package / "store.sqlite", building = package / "store.sqlite.building";
   if (fs::exists(file) && !options.replace && !options.dry_run) return Json{{"package", package.string()}, {"status", "has a store"}};
   Database db = Database::open_plain(package / kPackageDatabaseFile, false, true);
-  const auto meta = db.one("SELECT value FROM meta WHERE key = 'package_json'");
-  const std::string version = meta ? PackageRecord::from_json(Json::parse(text(*meta, "value"))).state() : std::string("unrecorded");
-  const Mapped56 m = map_package_56(db, package, version);
+  const Mapped56 m = map_package_56(db, package);
   Json report{{"package", package.string()}, {"records", m.records.size()}, {"names", m.refs.size()}, {"rows", m.ids.size()}, {"notes", m.notes}};
   // a dry run builds and checks the store in a temporary folder, so it refuses what a write would, and leaves the package untouched
   const fs::path target = options.dry_run ? fs::temp_directory_path() / ("nxr-store-dry-run-" + uuid7() + ".sqlite") : building;

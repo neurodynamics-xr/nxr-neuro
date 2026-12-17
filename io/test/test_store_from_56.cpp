@@ -52,9 +52,26 @@ int main() {
   }
   const fs::path pkg = root / "S.nxr.zarr";
   Database db = Database::open_plain(pkg / kPackageDatabaseFile, false);
-  const Mapped56 one = map_package_56(db, pkg, "state-1");
-  const Mapped56 two = map_package_56(db, pkg, "state-1");
+  const Mapped56 one = map_package_56(db, pkg);
+  const Mapped56 two = map_package_56(db, pkg);
   CHECK(one.ids == two.ids);   // the same package state gives the same ids
+  {   // a later write to the package leaves the ids of what was already there unchanged (an import is its node, not the package's state)
+    DatasetWriter w = open_package_writer(pkg);
+    SubjectWriter sub = SubjectWriter::open(w, "S");
+    const std::vector<float> b(4, 3.0f);
+    FieldSpec fb;
+    fb.name = "later"; fb.path = "source/later"; fb.kind = "map"; fb.manifold_id = one.ids.begin()->first; fb.data = view(b, {4});
+    for (const auto& [id56, oid] : one.ids)
+      if (db.one("SELECT 1 FROM manifold WHERE id = ?", {id56})) fb.manifold_id = id56;
+    sub.field(fb);
+    sub.complete();
+  }
+  {
+    Database again = Database::open_plain(pkg / kPackageDatabaseFile, false);
+    const Mapped56 three = map_package_56(again, pkg);
+    for (const auto& [id56, oid] : one.ids) CHECK(three.ids.count(id56) && three.ids.at(id56) == oid);
+    CHECK(three.ids.size() == one.ids.size() + 1);
+  }
 
   const auto find = [&](const std::string& name) -> const ObjectRecord* {
     for (const auto& [scope, n, id] : one.refs)

@@ -24,12 +24,12 @@ struct Mapped56 {
   std::string subject_id;                                     // the package's subject
 };
 
-// the package at `folder` (its subject.sqlite opened by the caller as `db`); `version` names the package's state (its content hash)
-Mapped56 map_package_56(const Database& db, const std::filesystem::path& folder, const std::string& version);
+// the package at `folder` (its subject.sqlite opened by the caller as `db`); an import's id is its node's path and the time its row was written
+Mapped56 map_package_56(const Database& db, const std::filesystem::path& folder);
 
 // THE CONVERSION (`migrate store`): each package's objects written to its own store, `<package>/store.sqlite`, from its schema-56 rows (read only, never
 // changed). Written as `store.sqlite.building`, checked (every mapped object kept, every name resolves to its object), then renamed. A package whose store
-// exists is left as it is unless `replace`. The package's state (its content hash and change count) versions its imports.
+// exists is left as it is unless `replace`.
 struct StoreMigration {
   bool dry_run = false;    // map and report; write nothing
   bool replace = false;    // write a package's store again when it has one (the old one renamed store.sqlite.replaced)
