@@ -67,7 +67,7 @@ export function coreApi(M, NxrError) {
   /** an array argument as src/core.cpp takes it: { dtype, shape, heap | bytes | read } */
   function spec(value, what) {
     if (value && value.device && value.dtype && value.shape && !ArrayBuffer.isView(value))
-      return { dtype: value.dtype, shape: Array.from(value.shape, Number), device: value.device, layout: value.layout, executor: value.executor, owner: value.owner, read: value.read };
+      return { dtype: value.dtype, shape: Array.from(value.shape, Number), device: value.device, layout: value.layout, executor: value.executor, owner: value.owner, read: value.read, free: value.free };
     let data = value, shape = value?.shape, dtype = value?.dtype;
     if (value && !ArrayBuffer.isView(value) && ArrayBuffer.isView(value.data)) ({ data, shape, dtype } = value);
     if (!ArrayBuffer.isView(data) || data instanceof DataView) throw invalid(`${what}: an array is a typed array, nxr.array(data, shape, dtype), nxr.alloc(dtype, shape) or nxr.device(device, dtype, shape, {...})`);
@@ -102,8 +102,10 @@ export function coreApi(M, NxrError) {
    *  source is) and read to RAM by region only when asked. `read(start, stop)` gives the region's bytes, C order, little-endian, at once; an executor whose
    *  readback is asynchronous (WebGPU's mapAsync) gives `readback(start, stop) -> Promise<Uint8Array>` instead, and the region is PREPARED first:
    *  `await array.prepare(start, stop)` (no arguments: the whole array), after which a read of it (or of any region inside a whole prepared array)
-   *  is served from RAM; reading a region not prepared is refused with the reason. `layout`: the device's element order, 'C' or 'F' (recorded). */
-  function device(name, dtype, shape, { read, readback, owner = null, layout = 'C', executor = 'javascript' } = {}) {
+   *  is served from RAM; reading a region not prepared is refused with the reason. `layout`: the device's element order, 'C' or 'F' (recorded).
+   *  `free()` (optional): the engine's free step (the TSL engine removes the attribute from its renderer's table, the WGSL device destroys its buffer),
+   *  run once when the session releases the object (`release`, the history limit), never while a display layer draws it. */
+  function device(name, dtype, shape, { read, readback, owner = null, layout = 'C', executor = 'javascript', free = null } = {}) {
     shape = Array.from(shape, Number);
     if (!read && !readback) throw invalid(`a device array on ${name} needs read or readback`);
     const prepared = new Map();   // "start|stop" -> bytes; the whole array under "*"
@@ -125,7 +127,7 @@ export function coreApi(M, NxrError) {
       prepared.set(whole(start, stop) ? '*' : key(start, stop), bytes);
       return bytes;
     }
-    return { dtype, shape, device: name, layout, executor, owner, prepare, read: read ?? served, release: () => prepared.clear() };
+    return { dtype, shape, device: name, layout, executor, owner, prepare, read: read ?? served, release: () => prepared.clear(), free: free ? () => { prepared.clear(); free(); } : null };
   }
   /** the C-order region [start, stop) of an array's bytes (`item` bytes a value) */
   function region(bytes, shape, item, start, stop) {
@@ -210,6 +212,11 @@ export function coreApi(M, NxrError) {
       return call(() => wrap(M.manifold_surface(spec(positions, 'positions'), spec(faces, 'faces'), name, tree ? { codes: spec(tree.codes, 'tree codes'), record: tree.record } : null)));
     }
     /** MADE points from their positions [n x 3] (or [n]) */
+    /** a MADE VOLUME: a lattice of voxels [i, j, k] (the last fastest) with its voxel-to-mm transform (16 numbers, row major; default the identity) and its
+     *  axes' names; a field on it is [i*j*k] or [i*j*k x channels]. Its properties (shape, axes, voxel_to_mm, dimensions) are a stored volume's. */
+    static volume(shape, { voxel_to_mm = null, axes = ['i', 'j', 'k'], name = 'volume' } = {}) {
+      return call(() => wrap(M.manifold_volume({ shape: Array.from(shape, Number), voxel_to_mm: voxel_to_mm ? Array.from(voxel_to_mm, Number) : null, axes, name })));
+    }
     static points(positions, name = 'points') { return call(() => wrap(M.manifold_points(spec(positions, 'positions'), name))); }
     /** {operation: 'product', of: [factors]} for a manifold made by a product, else null */
     get made_by() { return call(() => { const m = this._h.made_by(); return m && { ...m, of: wrapAll(m.of) }; }); }
@@ -460,6 +467,10 @@ export function coreApi(M, NxrError) {
     /** THE DEVICE MEMORY PLAN: the bytes `device` may hold for this copy's made objects (null: no limit); a put or a budget over it is refused */
     set_device_budget(device, bytes) { call(() => this._s.set_device_budget(device, bytes === null || bytes === undefined ? -1 : Number(bytes))); }
     get device_plan() { return JSON.parse(call(() => this._s.device_plan())); }
+    /** RELEASE a made object (or its id): out of the session, the state and every undo and redo step (not undoable); its device arrays' free steps run */
+    release(made) { return this.run('release', { id: typeof made === 'string' ? made : made.id }); }
+    /** a compute graph's run admitted on `device` before anything is uploaded (its description's bytes against the budget): {device, resident, budget, peak} */
+    admit_run(device, description) { return call(() => this._s.admit_run(device, description)); }
     put_array(id, values) { call(() => this._s.put_array(id, Array.from(values, Number))); }
     // what it holds
     get origin() { return this._s.origin(); }
@@ -705,6 +716,8 @@ export function coreApi(M, NxrError) {
     /** the factors of a manifold (selection) made by a product */
     factor: (made) => call(() => wrapAll(M.factor(unwrap(made, 'made')))),
     array, alloc, device,
+    /** A COMPOSITION OF DECLARED OPERATIONS ($defs.compute_graph): its fields checked from attributes (check), or its document with library ids and bytes */
+    compute_graph: { check: (composition) => call(() => M.session_check_graph(composition)), describe: (composition) => call(() => M.session_describe_graph(composition)) },
     cannotWrite,
     ...(io ? granted() : {}),
   };

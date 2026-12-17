@@ -6,15 +6,22 @@ attributes, read only. Look an operation up by its library id, or list a family,
     operations.of_toolbox("exterior calculus")
     operations.tagged("eigensolve")
     print(operations.table())               # the library's table, written from the declarations (CSV)
+
+A COMPOSITION of declared operations, linear or not (each node's `form` is a form an engine runs by name), is checked on attributes and described by
+the session (session/include/nxr/session/describe.h) as the compute graph document an engine runs:
+
+    fields = operations.check_fits(composition)    # the inputs' and every node's output fields; ValueError naming the node that does not fit
+    document = operations.describe(composition)    # {kind: "compute_graph", version: 0, arrays, fields, nodes (with library ids), held}
 """
 
 from __future__ import annotations
 
+import json
 from functools import cache
 
 from . import _core
 
-__all__ = ["all", "get", "of_family", "of_toolbox", "tagged", "lists", "table"]
+__all__ = ["all", "get", "of_family", "of_toolbox", "tagged", "lists", "table", "check_fits", "describe"]
 
 
 @cache
@@ -57,3 +64,13 @@ def lists() -> dict:
 def table() -> str:
     """the library's table (CSV), written from the declarations"""
     return _core.operators_libraryTable()
+
+
+def check_fits(composition: dict) -> list[dict]:
+    """the fields of a composition of declared operations (the inputs, then each node's output), checked on attributes; nothing is read"""
+    return json.loads(_core.session_check_graph(json.dumps(composition)))
+
+
+def describe(composition: dict) -> dict:
+    """a composition of declared operations as the compute graph document an engine runs ($defs.compute_graph, version 0)"""
+    return json.loads(_core.session_describe_graph(json.dumps(composition)))

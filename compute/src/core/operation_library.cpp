@@ -73,7 +73,8 @@ const std::vector<OperationDeclaration> kLibrary = {
    {"filterbank", "signal processing", "exterior calculus", "flow"},
    {"any", "any", "any"}, {"any", "any", "any"}, true, "",
    {{"cells", "taps: to their length; Chebyshev: the gain to degree K on the whole complex; solves: exact", {{"chebyshev", "compute/include/nxr/signal/graphtransforms.h"}, {"polynomial", "compute/include/nxr/spectral_geometry/linear_forms.h"}, {"poisson", "compute/include/nxr/spectral_geometry/eigen.h"}, {"hodge", "compute/include/nxr/exterior_calculus/hodge_split.h"}, {"filter", "compute/include/nxr/signal/filters.h"}, {"spectral.hilbert", "pipelines/src/fingerprint_steps.cpp"}}},
-    {"spectral", "exact within the stored bins / modes", {{"diffusion", "compute/include/nxr/signal/kernels.h"}, {"wave", "compute/include/nxr/signal/kernels.h"}, {"dampedwave", "compute/include/nxr/signal/kernels.h"}, {"kleingordon", "compute/include/nxr/signal/kernels.h"}, {"schrodinger", "compute/include/nxr/signal/kernels.h"}, {"modeAnalysis", "compute/include/nxr/spectral_geometry/linear_forms.h"}, {"filter", "compute/include/nxr/spectral_geometry/linear_forms.h"}, {"modeSynthesis", "compute/include/nxr/spectral_geometry/linear_forms.h"}, {"splitPhase", "compute/include/nxr/spectral_geometry/intrinsic_forms.h"}, {"spectral.filter_gain", "pipelines/src/meeg_steps.cpp"}, {"spectral.analytic_stored", "pipelines/src/meeg_steps.cpp"}, {"spectral.member_analytic_stored", "pipelines/src/flow_steps.cpp"}}}},
+    {"spectral", "exact within the stored bins / modes", {{"diffusion", "compute/include/nxr/signal/kernels.h"}, {"wave", "compute/include/nxr/signal/kernels.h"}, {"dampedwave", "compute/include/nxr/signal/kernels.h"}, {"kleingordon", "compute/include/nxr/signal/kernels.h"}, {"schrodinger", "compute/include/nxr/signal/kernels.h"}, {"modeAnalysis", "compute/include/nxr/spectral_geometry/linear_forms.h"}, {"filter", "compute/include/nxr/spectral_geometry/linear_forms.h"}, {"modeSynthesis", "compute/include/nxr/spectral_geometry/linear_forms.h"}, {"splitPhase", "compute/include/nxr/spectral_geometry/intrinsic_forms.h"}, {"spectral.filter_gain", "pipelines/src/meeg_steps.cpp"}, {"spectral.analytic_stored", "pipelines/src/meeg_steps.cpp"}, {"spectral.member_analytic_stored", "pipelines/src/flow_steps.cpp"}}},
+    {"cells", "a voxel grid: exact (taps [out, in, k, k, k], stride and padding; with a stride it also changes the grid level, L-M15); transposed (params.transpose) the adjoint of the strided form", {}, "convolution"}},
    {{"C++", "modeSynthesis", "compute/include/nxr/spectral_geometry/linear_forms.h"},
     {"C++", "modeAnalysis", "compute/include/nxr/spectral_geometry/linear_forms.h"},
     {"C++", "schrodinger", "compute/include/nxr/signal/kernels.h"},
@@ -145,7 +146,9 @@ const std::vector<OperationDeclaration> kLibrary = {
     {"C++", "spectral.envelope", "pipelines/src/registry.cpp"},
     {"C++", "band_analytic", "pipelines/definitions/band_analytic.yaml"},
     {"C++", "activation", "compute/include/nxr/spectral_geometry/opticalflow.h"},
-    {"C++", "hilbert", "compute/include/nxr/spectral_geometry/opticalflow.h"}}},
+    {"C++", "hilbert", "compute/include/nxr/spectral_geometry/opticalflow.h"},
+    {"TSL", "convolution", ""},
+    {"torch", "torch.nn.functional.conv3d / conv_transpose3d (the reconstruction network's U-Net)", ""}}},
   {"L-F03", "ANALYSIS: a field to coefficients per member (the members become an axis); an atom is the analysis of an impulse; a point read is analysis at scattered points", "basis", 1, "spectral geometry",
    {"filterbank", "time-frequency"},
    {"any", "any", "any"}, {"product", "any", "complex"}, true, "",
@@ -391,6 +394,16 @@ const std::vector<OperationDeclaration> kLibrary = {
     {"WebGPU", "complexPart", ""},
     {"WebGPU", "DeviceForms (scope forms)", ""},
     {"WebGPU", "PolarPoints / ReferencePhase / ModeBandPower / ModeBandAmplitude", ""}}},
+  {"L-P02", "elementwise arithmetic (sum, product, maximum, ratio, sign, square, comparison)", "pointwise", 0, "linear algebra",
+   {},
+   {"any", "any", "any"}, {"any", "any", "any"}, false, "",
+   {{"cells", "exact: with a field of the same cells, an array over the channels, the cells or every value, or a constant", {}, "add"},
+    {"cells", "exact (as add)", {}, "multiply"},
+    {"cells", "exact (as add); the rectifier (ReLU) is the maximum with the constant 0", {}, "maximum"}},
+   {{"TSL", "add", ""},
+    {"TSL", "multiply", ""},
+    {"TSL", "maximum", ""},
+    {"torch", "torch.add / torch.mul / torch.relu (the reconstruction network)", ""}}},
   {"L-P04", "cross-spectral normalisations: coherency, coherence, imaginary coherence, phase, delay, co/quad spectrum", "pointwise", 0, "signal processing",
    {"time-frequency"},
    {"product", "0", "complex"}, {"product", "0", "complex"}, false, "",
@@ -588,6 +601,12 @@ const std::vector<OperationDeclaration> kLibrary = {
     {"TS CPU", "upload (projector)", ""},
     {"TS CPU", "referenceMap / applyMap", ""},
     {"numpy", "spectral.nuisance.project_out / design / weights", ""}}},
+  {"L-E12", "neighbour sum: the adjacency applied, (A x)_v = sum of x over the neighbours of v, from a table of each vertex's neighbours (A = D - L, beside L-E02)", "endomorphism", 1, "grids and selections",
+   {"graphs"},
+   {"graph", "0", "any"}, {"graph", "0", "any"}, true, "",
+   {{"cells", "exact on the whole graph: a table [V, K] int32, -1 pads", {}, "neighbour_sum"}},
+   {{"TSL", "neighbour_sum", ""},
+    {"torch", "SparseGraphConv's neighbour aggregation (the reconstruction network)", ""}}},
   {"L-T01", "band filter in time (low, high, band-pass, band-stop, notch; zero phase)", "endomorphism", 0, "signal processing",
    {"time-frequency"},
    {"line", "0", "real"}, {"line", "0", "real"}, true, "L-F02",
@@ -643,7 +662,7 @@ const std::vector<OperationDeclaration> kLibrary = {
     {"TS CPU", "bitReversalPermutation", ""},
     {"WebGPU", "ChunkFft", ""},
     {"WebGPU", "fourier / inverse_fourier forms", ""},
-    {"WebGPU", "signal.rfft (node RFFT)", ""},
+    {"WebGPU", "the RFFT node of the Studio's signal chain", ""},
     {"torch", "spectral.power.prepare / power_density / analytic_gains / analytic_signal(s) / filtered_signals / band_signals / spectrogram", ""},
     {"C++", "spectral.rfft", "bindings/wasm/src/nxr_compute_wasm.cpp"},
     {"C++", "linear_fourier", "bindings/wasm-io/src/core.cpp"}}},
@@ -1161,7 +1180,6 @@ const std::vector<OperationDeclaration> kLibrary = {
     {"C++", "montage", "pipelines/definitions/montage.yaml"},
     {"WebGPU", "TopoGather", ""},
     {"WebGPU", "composeMaps", ""},
-    {"WebGPU", "sampleVolume", ""},
     {"WebGPU", "fibreGather / targetGather", ""}}},
   {"L-M24", "surrogates and null draws: circular shift, phase randomisation, lag-free draw, standing surrogate, shaped noise, time reversal", "map", 0, "statistics",
    {"nulls"},
@@ -1179,6 +1197,13 @@ const std::vector<OperationDeclaration> kLibrary = {
     {"TS CPU", "phaseSurrogate", ""},
     {"numpy", "generate.time.reversible_surrogate / reversal_control / reverse", ""},
     {"torch", "spectral.poincare.random_phase_null / shift_null", ""}}},
+  {"L-M25", "read a grid field at points: trilinear on a voxel grid (corners aligned, borders clamped); the volume reads of L-M23", "map", 1, "grids and selections",
+   {"anatomy", "MEG and EEG"},
+   {"volume", "3", "any"}, {"points", "0", "any"}, true, "",
+   {{"cells", "exact for trilinear interpolation: points [3, V] in [-1, 1], x along the grid's last axis", {}, "sample_at_points"}},
+   {{"TSL", "sample_at_points", ""},
+    {"torch", "torch.nn.functional.grid_sample (align_corners, border; the reconstruction network)", ""},
+    {"WebGPU", "sampleVolume", ""}}},
   {"L-ME01", "reduce a field over a selection's members (sum, mean, rule; levels; roll-up across levels or subjects)", "measure", 1, "grids and selections",
    {"measure"},
    {"any", "any", "any"}, {"points", "0", "measurements"}, true, "",
@@ -1640,7 +1665,8 @@ const std::vector<OperationDeclaration> kLibrary = {
   {"L-O01", "operator forms and apply (identity, diagonal, dense, sparse, low rank; matvec / matmul)", "other", 0, "linear algebra",
    {},
    {"any", "any", "any"}, {"any", "any", "any"}, true, "",
-   {{"cells", "exact", {{"LinearOperator::apply", "compute/include/nxr/linear_algebra/linear_operator.h"}}}},
+   {{"cells", "exact", {{"LinearOperator::apply", "compute/include/nxr/linear_algebra/linear_operator.h"}}},
+    {"cells", "exact: a matrix [out, in] over the channels at every cell", {}, "dense"}},
    {{"C++", "LinearOperator::apply", "compute/include/nxr/linear_algebra/linear_operator.h"},
     {"C++", "identity", "compute/include/nxr/linear_algebra/linear_operator.h"},
     {"C++", "dense", "compute/include/nxr/linear_algebra/linear_operator.h"},
@@ -1667,7 +1693,9 @@ const std::vector<OperationDeclaration> kLibrary = {
     {"C++", "dense", "bindings/wasm-io/src/core.cpp"},
     {"C++", "diagonal", "bindings/wasm-io/src/core.cpp"},
     {"C++", "sparse", "bindings/wasm-io/src/core.cpp"},
-    {"C++", "low_rank", "bindings/wasm-io/src/core.cpp"}}},
+    {"C++", "low_rank", "bindings/wasm-io/src/core.cpp"},
+    {"TSL", "dense", ""},
+    {"torch", "torch.nn.functional.linear (the reconstruction network's graph layers)", ""}}},
   {"L-O02", "operator algebra: compose, sum, scale, stacks, block diagonal, Kronecker, fuse", "other", 0, "linear algebra",
    {},
    {"any", "any", "operator"}, {"any", "any", "operator"}, true, "",
@@ -1802,6 +1830,13 @@ const std::vector<OperationDeclaration>& operationLibrary() { return kLibrary; }
 const OperationDeclaration* findOperation(std::string_view id) {
   for (const auto& d : kLibrary)
     if (d.id == id) return &d;
+  return nullptr;
+}
+
+const OperationDeclaration* findOperationOfForm(std::string_view form) {
+  for (const auto& d : kLibrary)
+    for (const auto& f : d.forms)
+      if (!f.name.empty() && f.name == form) return &d;
   return nullptr;
 }
 

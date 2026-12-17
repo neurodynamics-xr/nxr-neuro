@@ -1,6 +1,6 @@
 # session/: the session (nxr_session: the grid of a stored manifold, io's classes and task API, the pipelines' face). The grid itself is compute's (the grid grouping).
 # Above compute and io, as the command line and the bindings are (ARCHITECTURE.md, the dependency table, amended 2026-12-11).
-add_library(nxr_session STATIC src/grid_of.cpp src/filterbank_of.cpp src/session.cpp src/navigation.cpp src/objects.cpp src/replica.cpp src/describe.cpp src/makes.cpp)
+add_library(nxr_session STATIC src/grid_of.cpp src/filterbank_of.cpp src/session.cpp src/navigation.cpp src/objects.cpp src/replica.cpp src/describe.cpp src/compute_graph.cpp src/makes.cpp)
 target_include_directories(nxr_session PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(nxr_session PUBLIC nxr_compute nxr_io_classes PRIVATE nxr_pipelines)
 
@@ -33,6 +33,16 @@ if(NXR_NEURO_BUILD_TESTS)
   target_link_libraries(test_describe PRIVATE nxr_session nxr_pipelines)
   target_compile_definitions(test_describe PRIVATE NXR_TYPES_SCHEMA_FILE="${CMAKE_SOURCE_DIR}/io/schema/nxr.types.schema.json")
   add_test(NAME test_describe COMMAND test_describe)
+  add_executable(test_describe_graph test/test_describe_graph.cpp)
+  target_include_directories(test_describe_graph PRIVATE ${CMAKE_SOURCE_DIR}/compute/test)
+  target_link_libraries(test_describe_graph PRIVATE nxr_session nxr_pipelines)
+  target_compile_definitions(test_describe_graph PRIVATE NXR_TYPES_SCHEMA_FILE="${CMAKE_SOURCE_DIR}/io/schema/nxr.types.schema.json"
+                                                         NXR_GRAPH_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/test/data/compute_graph_two_levels.json")
+  add_test(NAME test_describe_graph COMMAND test_describe_graph)
+  add_executable(test_release test/test_release.cpp)
+  target_include_directories(test_release PRIVATE ${CMAKE_SOURCE_DIR}/compute/test)
+  target_link_libraries(test_release PRIVATE nxr_session nxr_pipelines)
+  add_test(NAME test_release COMMAND test_release)
   add_executable(test_replica test/test_replica.cpp)
   target_link_libraries(test_replica PRIVATE nxr_session nxr_pipelines)
   add_test(NAME test_replica COMMAND test_replica)

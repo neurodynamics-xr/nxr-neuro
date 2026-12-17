@@ -326,8 +326,10 @@ outputs:
       CHECK(d.outputs.empty());
       nxr::io::DatasetWriter ds = nxr::io::open_writer(folder);
       nxr::io::SubjectWriter sub = nxr::io::SubjectWriter::open(ds, "S1");
-      const std::string w = refusal([&] { expression::run(ds, sub, d, Json{{"map", "pet_suvr"}, {"surface", "cortex"}}, expression::RunOptions{}, true); });
-      if (!has(w, "stores nothing")) { std::printf("  run refusal: %s\n", w.c_str()); CHECK(false); }
+      std::vector<Json> planned;   // a dry run REPORTS its refusal (`refused`) rather than throwing it
+      const std::string w = refusal([&] { planned = expression::run(ds, sub, d, Json{{"map", "pet_suvr"}, {"surface", "cortex"}}, expression::RunOptions{}, true); });
+      const std::string reported = !planned.empty() && planned[0].contains("refused") ? planned[0]["refused"].get<std::string>() : std::string();
+      if (!has(w + reported, "stores nothing")) { std::printf("  run refusal: %s%s\n", w.c_str(), reported.c_str()); CHECK(false); }
     }
     // without a sink, a definition with no output is still refused
     write(root / "no_output.yaml", std::string(kSinkOnlyDefinition).substr(0, std::string(kSinkOnlyDefinition).find("steps:")) + "steps:\n  before: []\n");

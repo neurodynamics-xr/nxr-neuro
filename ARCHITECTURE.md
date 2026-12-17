@@ -246,6 +246,12 @@ WGSL in a page, never mixed). The result is a field whose array is held where th
 other route is deprecated and warns: the expression checker and executor (`pipelines/expression`), and `Operator.apply` (computed on the CPU outside the
 description). A layering test (`layering_expression_users`) refuses new users of `pipelines/expression`.
 
+A COMPOSITION of declared operations, linear or not (a network: convolutions on a voxel grid, dense products of channels, the neighbour sum, reads of
+a grid field at points, elementwise steps), goes the same route: `check_fits(composition)` checks every node on attributes (its form declared, its
+inputs present, its manifold kind the declaration's, its shapes) and returns the output fields; `describe(composition)` writes the compute graph
+document an engine runs (`$defs.compute_graph`, version 0: arrays by id, fields, nodes each naming its form and library id, the fields held). A form an
+engine runs by name is declared as a named form (`OperationForm::name`) of its operation (`findOperationOfForm`).
+
 ## Decided structure (2026-12-16): the operations library is declared in code
 
 Every operation of the library that this repository realises is DECLARED with the operator attributes (`compute/include/nxr/core/operation.h`,

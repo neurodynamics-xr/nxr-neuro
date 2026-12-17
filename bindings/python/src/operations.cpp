@@ -4,8 +4,10 @@
 #include <nanobind/stl/string.h>
 
 #include "nxr/core/operation.h"
+#include "nxr/session/describe.h"
 
 namespace nb = nanobind;
+using namespace nb::literals;
 
 namespace nxrpy {
 
@@ -44,6 +46,7 @@ nb::dict declaration(const op::OperationDeclaration& d) {
     nb::dict form;
     form["basis"] = f.basis;
     form["exact"] = f.exact;
+    form["name"] = f.name;
     nb::list functions;
     for (const auto& fn : f.functions) {
       nb::dict x;
@@ -92,6 +95,11 @@ void bind_operations(nb::module_& m) {
   m.def("operators_operationLibrary", &operations, "every declared operation of the library, as dicts (read only)");
   m.def("operators_operationLists", &lists, "the controlled lists: families, toolboxes with their layers, tags, manifold kinds, value types");
   m.def("operators_libraryTable", &op::libraryTable, "the library's table (CSV) written from the declarations");
+  // the session's check and description of a composition of declared operations (JSON text in and out; refused: ValueError naming the node)
+  m.def("session_check_graph", [](const std::string& composition) { return nxr::session::check_fits(nxr::io::Json::parse(composition)).dump(); }, "composition"_a,
+        "the fields of a composition of declared operations (inputs, then each node's output), checked on attributes; JSON text");
+  m.def("session_describe_graph", [](const std::string& composition) { return nxr::session::describe(nxr::io::Json::parse(composition)).dump(); }, "composition"_a,
+        "a composition of declared operations as the compute graph document an engine runs ($defs.compute_graph); JSON text");
 }
 
 }  // namespace nxrpy

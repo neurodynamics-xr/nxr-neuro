@@ -183,6 +183,8 @@ test_resolution	unit
 test_operation_library	guard
 test_filterbank_of	unit
 test_describe	unit
+test_describe_graph	unit
+test_release	unit
 test_device_source	unit
 test_made_objects	unit
 test_bispectrum	unit

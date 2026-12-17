@@ -98,6 +98,15 @@ class Session:
     device_plan = property(lambda self: json.loads(self._s.device_plan()),
                            doc="{device: {resident, budget, objects {id: bytes}}}: the made objects' bytes held on each device")
 
+    def release(self, made) -> dict:
+        """RELEASE a made object (or its id): out of the session, the state and every undo and redo step (not undoable); every array it holds on a
+        device is freed by its engine (a tensor: its last reference dropped). Refused while a display layer draws it."""
+        return self.do("release", id=_id(made))
+
+    def admit_run(self, device: str, description: dict) -> dict:
+        """a compute graph's run admitted on `device` before anything is uploaded: {device, resident, budget, peak}; ValueError over the budget"""
+        return json.loads(self._s.admit_run(device, json.dumps(description)))
+
     def put_array(self, id: str, values) -> None:
         self._s.put_array(id, [int(v) for v in np.asarray(values).ravel()])
 

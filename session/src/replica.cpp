@@ -664,7 +664,7 @@ void Replica::take(const Json& s) {
 }
 
 bool Replica::fetched(const Operation& op) {
-  if (remote_.empty() || !op.applied() || op.name == "store") return true;   // a store grids nothing (its made objects arrive whole)
+  if (remote_.empty() || !op.applied() || op.name == "store" || op.name == "release") return true;   // a store grids nothing (its made objects arrive whole); a release reads nothing
   // a display operation reads no grid and no array: what it shows comes into play by its rows; its arrays are read by whoever draws it (read, hold)
   static const std::set<std::string> display{"add_display_layer", "remove_display_layer", "update_display_layer", "set_visible", "move_display_layer",
                                              "set_look", "set_slot", "set_active_display_layer"};

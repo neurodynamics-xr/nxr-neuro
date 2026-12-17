@@ -110,10 +110,17 @@ struct DeviceBuffer {
   std::string executor;
   std::string layout = "C";
   std::function<std::vector<std::uint8_t>(const std::vector<std::int64_t>& start, const std::vector<std::int64_t>& stop)> read;
+  // THE ENGINE'S FREE STEP (none: dropping the references frees it, a PyTorch tensor): the TSL engine removes the attribute from its renderer's table, the
+  // WGSL device destroys the buffer. Run once by `release_device` when the session releases the object holding it.
+  std::function<void()> free;
 };
 std::shared_ptr<const ArraySource> device_source(DeviceBuffer buffer, std::string dtype, std::vector<std::int64_t> shape);
 // the buffer of a device source (nullptr: a host source)
 const DeviceBuffer* device_buffer(const ArraySource& source);
+// RELEASE a device source: its engine's free step once, then its references (owner, read) dropped; a read after it is refused. Nothing for a host source.
+void release_device(const ArraySource& source);
+// whether a device source has been released
+bool released(const ArraySource& source);
 // A MEMORY SOURCE over `data` (C order, `dtype`), kept alive by `owner` (a NumPy array's reference, a moved buffer): no copy.
 std::shared_ptr<const ArraySource> memory_source(std::shared_ptr<const void> owner, const void* data, std::string dtype, std::vector<std::int64_t> shape);
 // A memory source owning `buffer` (moved in): float, double, int32 or int64 values.
@@ -290,6 +297,12 @@ class Manifold : public Node, public std::enable_shared_from_this<Manifold> {
   // Its coordinate system as a surface's (above).
   static std::shared_ptr<Manifold> points(std::shared_ptr<const ArraySource> positions, const std::string& name = "points", Json coordinate_system = Json(),
                                           const std::string& id = "");
+  // A VOLUME: a lattice of voxels, shape (i, j, k), the last axis fastest (a voxel is a point of the lattice: `n_vertices` = i j k, so a field on it is
+  // [i j k] or [i j k x channels]), with its voxel-to-mm transform (4 x 4 row-major, world_mm = M [i, j, k, 1]; empty: the identity) and its axes' names.
+  // Its properties are a stored volume's (the NIfTI importer's): kind volume, lattice topology, rank 3, the lattice's edges, faces and volumes, one
+  // dimension an axis (its spacing the length of the transform's column, mm), and `shape`, `axes`, `voxel_to_mm`. It holds no array.
+  static std::shared_ptr<Manifold> volume(std::vector<std::int64_t> shape, std::vector<double> voxel_to_mm = {}, std::vector<std::string> axes = {"i", "j", "k"},
+                                          const std::string& name = "volume", Json coordinate_system = Json(), const std::string& id = "");
   // The kind the store gives (surface, points, line, ...); nothing for a manifold made by a product (the product is how it was made, not a kind).
   std::optional<std::string> kind() const;
   // How it was made: a product of its factors (read from the geometry's factor dimensions), else nothing.

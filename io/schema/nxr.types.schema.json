@@ -1861,6 +1861,7 @@
             "set_look",
             "set_slot",
             "set_active_display_layer",
+            "release",
             "eigensolve",
             "filterbank_design",
             "exterior_calculus"
@@ -2553,6 +2554,152 @@
         "computed_where"
       ],
       "additionalProperties": false
+    },
+    "compute_graph": {
+      "type": "object",
+      "description": "THE COMPUTE GRAPH (nxr/session/describe.h, check_fits and describe of a composition): declared operations, linear or not, as the document an engine runs (the TSL engine reads it as it is). Fields are [channels, cells]; the bytes of the arrays and the input fields travel by id, beside it",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "compute_graph"
+          ]
+        },
+        "version": {
+          "type": "integer",
+          "description": "the document's version (0)"
+        },
+        "arrays": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "dtype": {
+                "type": "string",
+                "enum": [
+                  "float32",
+                  "int32"
+                ]
+              },
+              "shape": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                }
+              }
+            },
+            "required": [
+              "id",
+              "dtype",
+              "shape"
+            ]
+          },
+          "description": "the arrays the nodes read (weights, tables), by id"
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "manifold": {
+                "type": "object",
+                "description": "{kind: lattice, shape: [D, H, W]} (a voxel grid, W fastest) or {kind: points, count}"
+              },
+              "channels": {
+                "type": "integer"
+              },
+              "value_type": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "manifold",
+              "channels",
+              "value_type"
+            ]
+          },
+          "description": "the input fields, then each node's output, in order"
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "form": {
+                "type": "string",
+                "enum": [
+                  "convolution",
+                  "sample_at_points",
+                  "neighbour_sum",
+                  "dense",
+                  "add",
+                  "multiply",
+                  "maximum"
+                ],
+                "description": "the declared form an engine runs"
+              },
+              "library": {
+                "type": "string",
+                "description": "the operation's library id (L-...)"
+              },
+              "inputs": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "role -> field or array id"
+              },
+              "params": {
+                "type": "object"
+              },
+              "output": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "form",
+              "library",
+              "inputs",
+              "params",
+              "output"
+            ]
+          }
+        },
+        "held": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "the fields kept on the device (drawn by a chart)"
+        },
+        "bytes": {
+          "type": "object",
+          "description": "the device bytes a run takes (4 a value): arrays, inputs, held, workspace (the most intermediate fields alive at once, no fusion: an upper bound), peak (their sum)"
+        }
+      },
+      "required": [
+        "kind",
+        "version",
+        "arrays",
+        "fields",
+        "nodes",
+        "held"
+      ]
     },
     "replica_message": {
       "type": "object",

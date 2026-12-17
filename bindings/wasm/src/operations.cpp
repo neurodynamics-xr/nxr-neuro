@@ -2,7 +2,7 @@
 // same fields as the Python module's dicts (bindings/python/src/operations.cpp), under the toolbox name `operators.<function>`.
 //
 //   OperationDeclaration { id, name, family, layer, toolbox, tags: string[], from, to: { manifold, cells, value }, linear, part_of,
-//                          forms: { basis, exact, functions: { function, file }[] }[], realisations: { engine, function, file }[] }
+//                          forms: { basis, exact, name, functions: { function, file }[] }[], realisations: { engine, function, file }[] }
 #include <emscripten/bind.h>
 #include <emscripten/val.h>
 
@@ -47,6 +47,7 @@ val declaration(const op::OperationDeclaration& d) {
     val form = val::object();
     form.set("basis", f.basis);
     form.set("exact", f.exact);
+    form.set("name", f.name);
     val functions = val::array();
     for (const auto& fn : f.functions) {
       val x = val::object();

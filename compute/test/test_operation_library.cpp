@@ -1,7 +1,7 @@
 // THE OPERATIONS LIBRARY IN CODE (nxr/core/operation.h):
 //   1. the declarations are complete and consistent: ids unique; family, toolbox, layer, tags, manifold kinds and value types from the controlled lists;
 //      every form realised by at least one function, which is also a C++ realisation; every named C++ function present in its file;
-//   2. the lookups (by id, family, toolbox, tag) and the table written from the declarations;
+//   2. the lookups (by id, family, toolbox, tag, a form's name) and the table written from the declarations;
 //   3. with NXR_OPERATIONS_LIBRARY set to a table of the library (CSV with the columns op_id, family, layer, home_toolbox, canonical_cell,
 //      canonical_spectral), every disagreement is REPORTED (a row realised here with no declaration; a declaration the table lacks; a different family,
 //      layer or toolbox). A report, not a failure: the table is reconciled by its maintainers. Skipped when the variable is unset.
@@ -94,7 +94,11 @@ void checkDeclarations() {
     CHECK(!d.forms.empty());
     for (const auto& f : d.forms) {
       CHECK(f.basis == "cells" || f.basis == "spectral");
-      CHECK(!f.functions.empty());
+      // a form is realised by functions here, or (a named form an engine runs from a description) by another engine under its name
+      bool namedElsewhere = false;
+      for (const auto& r : d.realisations) namedElsewhere = namedElsewhere || (!f.name.empty() && r.engine != "C++" && r.function == f.name);
+      if (f.functions.empty() && !namedElsewhere) fail("  %sa form with no function here and no engine realising it by name\n", at.c_str());
+      if (!f.name.empty() && ops::findOperationOfForm(f.name) != &d) fail("  %sthe form name %s is declared twice\n", at.c_str(), f.name.c_str());
       for (const auto& fn : f.functions) {
         bool realised = false;
         for (const auto& r : d.realisations) realised = realised || (r.engine == "C++" && r.function == fn.function && r.file == fn.file);
@@ -119,6 +123,14 @@ void checkLookupsAndTable() {
   CHECK(d0 && d0->family == "differential" && d0->toolbox == "exterior calculus" && d0->linear);
   CHECK(d0 && d0->from.cells == "0" && d0->to.cells == "1");
   CHECK(ops::findOperation("L-none") == nullptr);
+  // the forms an engine runs by name (a compute graph's node forms), each under its declared operation
+  for (const auto& [form, id] : std::vector<std::pair<std::string, std::string>>{{"convolution", "L-F02"}, {"dense", "L-O01"}, {"add", "L-P02"},
+                                                                                   {"multiply", "L-P02"}, {"maximum", "L-P02"}, {"neighbour_sum", "L-E12"},
+                                                                                   {"sample_at_points", "L-M25"}}) {
+    const auto* d = ops::findOperationOfForm(form);
+    CHECK(d && d->id == id);
+  }
+  CHECK(ops::findOperationOfForm("") == nullptr && ops::findOperationOfForm("no such form") == nullptr);
   for (const auto* d : ops::operationsOfFamily("differential")) CHECK(d->family == "differential");
   CHECK(!ops::operationsOfToolbox("exterior calculus").empty());
   CHECK(!ops::operationsTagged("eigensolve").empty());

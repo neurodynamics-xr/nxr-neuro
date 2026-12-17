@@ -112,6 +112,7 @@ struct HeapBuffer {
 };
 
 /** a DEVICE SOURCE (the GPU source; nxr/io/classes/classes.h `device_source`): the executor's buffer, held by the JavaScript object `owner` (a GPUBuffer),
+ *  freed by `free()` (optional: the TSL engine removes the attribute from its renderer's table, the WGSL device destroys its buffer) when the session releases it,
  *  read by region through `read(start, stop) -> Uint8Array` (C order; js/core.mjs `nxr.device` serves it from a region its `prepare` read back) */
 cl::DeviceBuffer device_buffer_of(const val& spec) {
   cl::DeviceBuffer b;
@@ -119,6 +120,7 @@ cl::DeviceBuffer device_buffer_of(const val& spec) {
   b.executor = text_or(spec["executor"], "javascript");
   b.layout = text_or(spec["layout"], "C");
   b.owner = std::make_shared<val>(spec["owner"].isUndefined() ? val::null() : spec["owner"]);
+  if (!spec["free"].isUndefined() && !spec["free"].isNull()) b.free = [free = spec["free"]] { free(); };   // the engine's free step, run once when the session releases it
   b.read = [read = spec["read"]](const std::vector<std::int64_t>& start, const std::vector<std::int64_t>& stop) {
     const val bytes = read(js_ints(start), js_ints(stop));
     std::vector<std::uint8_t> out(bytes["length"].as<std::size_t>());
@@ -585,6 +587,14 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
       return js_instance(cl::Manifold::surface(source_of(positions), source_of(faces), name, source_of(tree["codes"]), std::move(record)));
     });
   });
+  function("manifold_volume", +[](val spec) {   // {shape: [i, j, k], voxel_to_mm?: 16 numbers row-major, axes?: [3 names], name?}
+    return guard([&] {
+      const Json j = json_of(spec);
+      std::vector<double> m = j.contains("voxel_to_mm") && !j["voxel_to_mm"].is_null() ? j["voxel_to_mm"].get<std::vector<double>>() : std::vector<double>{};
+      std::vector<std::string> axes = j.contains("axes") ? j["axes"].get<std::vector<std::string>>() : std::vector<std::string>{"i", "j", "k"};
+      return js_instance(cl::Manifold::volume(j.at("shape").get<std::vector<std::int64_t>>(), m, axes, j.value("name", std::string("volume"))));
+    });
+  });
   function("manifold_points", +[](val positions, const std::string& name) { return guard([&] { return js_instance(cl::Manifold::points(source_of(positions), name)); }); });
   function("field_made", +[](const Instance& on, val values, const std::string& name, const std::string& value_type, const std::string& unit) {
     return guard([&] { return js_instance(cl::Field::made(on.as<cl::Manifold>("manifold"), source_of(values), name, value_type, unit)); });
@@ -656,6 +666,9 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
           return r;
         });
       });
+  // THE COMPUTE GRAPH (nxr/session/describe.h): a composition of declared operations checked on attributes, and described as the document an engine runs
+  function("session_check_graph", +[](val composition) { return guard([&] { return js_json(nxr::session::check_fits(json_of(composition))); }); });
+  function("session_describe_graph", +[](val composition) { return guard([&] { return js_json(nxr::session::describe(json_of(composition))); }); });
   function("linear_identity", +[](val space) { return guard([&] { return LinearOp{ops::identity(space_of(space))}; }); });
   function("linear_dense", +[](val matrix, val domain, val codomain) {
     return guard([&] {
@@ -900,6 +913,7 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
         guard([&] { s.s->set_device_budget(device, bytes < 0 ? std::nullopt : std::optional<std::int64_t>(static_cast<std::int64_t>(bytes))); });
       })
       .function("device_plan", +[](const Session& s) { return guard([&] { return s.s->device_plan().dump(); }); })
+      .function("admit_run", +[](const Session& s, const std::string& device, val description) { return guard([&] { return js_json(s.s->admit_run(device, json_of(description))); }); })
       .function("state", +[](const Session& s) { return guard([&] { return s.s->state_json().dump(); }); })
       .function("log", +[](const Session& s) {
         Json l = Json::array();

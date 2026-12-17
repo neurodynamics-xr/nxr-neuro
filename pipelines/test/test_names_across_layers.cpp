@@ -63,12 +63,18 @@ std::string toolbox_of(const std::string& fn) {
   std::smatch m;
   return std::regex_search(fn, m, rx) ? m[1].str() : "";
 }
-// the text of every header of a toolbox (compute and meeg)
+// the text of every header that opens the toolbox's namespace (nxr::<toolbox>), in compute and meeg: the folders follow the operations library's toolboxes
+// (2026-12-16), so one namespace may span several folders (nxr::spectral in signal and spectral_geometry)
 std::string headers_of(const std::string& root, const std::string& tb) {
   std::string all;
-  for (const std::string& dir : {root + "/compute/include/nxr/" + tb, root + "/meeg/include/nxr/" + tb}) {
+  const std::regex opens("namespace\\s+(nxr::)?" + tb + "(::[a-z_]+)*\\s*\\{");
+  for (const std::string& dir : {root + "/compute/include/nxr", root + "/meeg/include/nxr"}) {
     if (!fs::exists(dir)) continue;
-    for (const auto& e : fs::recursive_directory_iterator(dir)) if (e.path().extension() == ".h") all += slurp(e.path().string());
+    for (const auto& e : fs::recursive_directory_iterator(dir)) {
+      if (e.path().extension() != ".h") continue;
+      const std::string text = slurp(e.path().string());
+      if (std::regex_search(text, opens)) all += text;
+    }
   }
   return all;
 }

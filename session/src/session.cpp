@@ -314,8 +314,14 @@ void Session::release(const std::vector<Undoable>& leaving) {
   if (state_.address) reached.insert(state_.address->manifold);
   for (const auto& id : left) {
     if (reached.count(id)) continue;
+    // its device arrays freed by their engine (nothing reaches it: no state, step or display layer), unless a made manifold, which stays
+    for (const auto& u : leaving)
+      if (const auto o = u.objects.find(id); o != u.objects.end() && !std::dynamic_pointer_cast<cl::Manifold>(o->second)) free_device_arrays(*o->second);
     // a made manifold stays: other made objects and the copy's grids lie on it (it is small beside the fields on it)
-    if (const auto it = made_objects_.find(id); it != made_objects_.end() && !std::dynamic_pointer_cast<cl::Manifold>(it->second)) made_objects_.erase(it);
+    if (const auto it = made_objects_.find(id); it != made_objects_.end() && !std::dynamic_pointer_cast<cl::Manifold>(it->second)) {
+      free_device_arrays(*it->second);
+      made_objects_.erase(it);
+    }
     values_.erase(id);
     fields_.erase(id);
   }
@@ -638,6 +644,35 @@ bool Session::dispatch(const Operation& op, State& s) {
     if (std::find(s.selections.begin(), s.selections.end(), id) == s.selections.end()) throw Refused(id + " is not a selection in play");
     s.active_selection = id;
     return true;
+  }
+  if (n == "release") {   // a made object leaves the session (not undoable): out of the made objects, the state and every step; its device arrays freed
+    const std::string id = text_of(a, "id");
+    std::shared_ptr<cl::Instance> obj;
+    if (const auto it = made_objects_.find(id); it != made_objects_.end()) obj = it->second;
+    else if (std::find(s.made.begin(), s.made.end(), id) != s.made.end() && s.objects.count(id)) obj = s.objects.at(id);
+    if (!obj) throw Refused(id + " is not a made object of this session (a stored object is never released)");
+    bool shown = false;
+    named_by({}, {}, {}, std::nullopt, s.display_layers, [&](const std::string& named) { shown = shown || named == id; });
+    if (shown) throw Refused(obj->name() + " is drawn by a display layer: remove the layer first");
+    if (s.address && s.address->manifold == id) throw Refused(obj->name() + " holds the address");
+    if (std::dynamic_pointer_cast<cl::Manifold>(obj)) {
+      auto lies_on = [&](const std::shared_ptr<cl::Instance>& o) { return o && o->id() != id && o->row().value("manifold_id", Json()) == id; };
+      for (const auto& [other, o] : made_objects_) if (lies_on(o)) throw Refused(o->name() + " lies on " + obj->name() + ": release it first");
+      for (const auto& [other, o] : s.objects) if (lies_on(o)) throw Refused(o->name() + " lies on " + obj->name() + ": release it first");
+    }
+    auto drop = [&](auto& u) {
+      u.objects.erase(id);
+      for (auto* v : {&u.order, &u.made, &u.selections}) v->erase(std::remove(v->begin(), v->end(), id), v->end());
+      if (u.active_selection == id) u.active_selection.reset();
+    };
+    drop(s);
+    for (auto& u : past_) drop(u);
+    for (auto& u : future_) drop(u);
+    made_objects_.erase(id);
+    values_.erase(id);
+    fields_.erase(id);
+    free_device_arrays(*obj);
+    return false;
   }
   if (n == "store" && made_objects_.count(text_of(a, "id"))) {   // a made manifold or field: written under its id, then adopted
     const std::string id = text_of(a, "id");
@@ -1389,6 +1424,18 @@ void Session::set_device_budget(const std::string& device, std::optional<std::in
   device_budgets_[device] = *bytes;
 }
 
+Json Session::admit_run(const std::string& device, const Json& description) const {
+  if (!description.contains("bytes") || !description["bytes"].contains("peak")) throw std::invalid_argument("admit_run: a compute graph's description (its bytes)");
+  const std::int64_t peak = description["bytes"]["peak"].get<std::int64_t>();
+  const Json plan = device_plan();
+  const std::int64_t resident = plan.contains(device) ? plan[device]["resident"].get<std::int64_t>() : 0;
+  const auto budget = device_budgets_.find(device);
+  if (budget != device_budgets_.end() && resident + peak > budget->second)
+    throw std::invalid_argument("admit_run: the run takes " + std::to_string(peak) + " bytes on " + device + ", which holds " + std::to_string(resident) + " of its budget of " +
+                                std::to_string(budget->second) + ": over budget");
+  return Json{{"device", device}, {"resident", resident}, {"budget", budget == device_budgets_.end() ? Json() : Json(budget->second)}, {"peak", peak}};
+}
+
 Json Session::device_plan() const {
   Json plan = Json::object();
   for (const auto& [device, budget] : device_budgets_) plan[device] = {{"resident", 0}, {"budget", budget}, {"objects", Json::object()}};
@@ -1447,6 +1494,8 @@ std::vector<std::string> Session::keep_made(const std::shared_ptr<cl::Instance>&
     if (const auto& on = std::dynamic_pointer_cast<cl::Measurements>(made)->storing().rows_on) first(on);
   }
   const auto node = std::dynamic_pointer_cast<cl::Node>(made);
+  for (const auto& name : node->array_names())   // its device sources kept until the session releases it (a display layer may draw them)
+    if (const auto src = node->array(name); !src->device().empty()) copied_from_device_[made->id()].push_back(src);
   node->copy_down();   // a device buffer read to RAM once: the store writes those bytes and the copies are sent them (no second readback)
   Kept k{cl::Subject::describe(*made), {}};
   for (const auto& name : node->array_names()) k.arrays[name] = node->array(name);
@@ -1455,6 +1504,15 @@ std::vector<std::string> Session::keep_made(const std::shared_ptr<cl::Instance>&
   std::vector<std::string> once;   // a factor named twice is kept once
   for (auto& id : ids) if (std::find(once.begin(), once.end(), id) == once.end()) once.push_back(id);
   return once;
+}
+
+void Session::free_device_arrays(const cl::Instance& made) {
+  if (const auto* node = dynamic_cast<const cl::Node*>(&made); node && !made.stored())
+    for (const auto& name : node->array_names()) cl::release_device(*node->array(name));
+  if (const auto it = copied_from_device_.find(made.id()); it != copied_from_device_.end()) {
+    for (const auto& src : it->second) cl::release_device(*src);
+    copied_from_device_.erase(it);
+  }
 }
 
 void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::shared_ptr<cl::Subject>& subject, const std::string& name, const Json& options) {

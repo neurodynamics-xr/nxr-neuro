@@ -284,6 +284,17 @@ void bind_classes(nb::module_& m) {
              return cl::Manifold::points(source_of(positions), name, frame_of(coordinate_system));
            }, "positions"_a, "name"_a = "points", "coordinate_system"_a = nb::none(),
                   "MADE points from their positions [n x 3] (or [n], one coordinate each), float32 or float64, held without a copy; `coordinate_system` as a surface's.")
+      .def_static("volume", [](const std::vector<std::int64_t>& shape, nb::handle voxel_to_mm, const std::vector<std::string>& axes, const std::string& name,
+                               nb::handle coordinate_system) {
+             std::vector<double> m;
+             if (!voxel_to_mm.is_none()) {
+               nb::object flat = nb::module_::import_("numpy").attr("asarray")(voxel_to_mm, "dtype"_a = "float64").attr("ravel")();
+               for (const auto v : flat) m.push_back(nb::cast<double>(v));
+             }
+             return cl::Manifold::volume(shape, m, axes, name, frame_of(coordinate_system));
+           }, "shape"_a, "voxel_to_mm"_a = nb::none(), "axes"_a = std::vector<std::string>{"i", "j", "k"}, "name"_a = "volume", "coordinate_system"_a = nb::none(),
+                  "A MADE VOLUME: a lattice of voxels (i, j, k), the last axis fastest, with its voxel-to-mm transform (4 x 4, world_mm = M [i, j, k, 1]; none: the "
+                  "identity) and its axes' names; a field on it is [i j k] or [i j k x channels] (Field.made). Its properties are a stored volume's.")
       .def("eigenmodes", &cl::Manifold::eigenmodes, "The stored Hodge-Dirac eigenmodes of this surface, one object (rows only; never solved here).");
 
   auto field = nb::class_<cl::Field, cl::Node>(m, "Field", "A field: its properties and relations (the manifold it lies on, its lineage).");

@@ -49,4 +49,24 @@ Description describe(const operators::LinearOperator& op, const DescribeOptions&
  *  std::invalid_argument naming what does not fit. */
 void check_fits(const io::classes::Field& field, const operators::Space& space);
 
+// THE COMPUTE GRAPH: a composition of DECLARED operations, linear or not (nxr/core/operation.h: each node's `form` is a form an engine runs by name, under its
+// library id), checked and described as the document an engine runs ($defs.compute_graph; the TSL engine's compute graph, version 0, read as it is).
+//
+//   composition  {arrays: [{id, dtype, shape}], fields: [the input fields: {id, name, manifold: {kind: "lattice", shape: [D, H, W]} | {kind: "points",
+//                count}, channels, value_type}], nodes: [{id, form, inputs: {role: field or array id}, params, output}], held: [field ids]}.
+//                A field's values are [channels, cells]. Output fields may be given: they must be what the session makes. A node's `library`, when
+//                given, must be its form's declared id. The bytes of the arrays and the input fields stay with the caller, by id.
+//   forms        convolution (L-F02 on a voxel grid; transposed by params.transpose), dense (L-O01), add / multiply / maximum (L-P02), neighbour_sum
+//                (L-E12), sample_at_points (L-M25); the shape rules are compute_graph.cpp's.
+
+/** THE CHECK of a composition, on attributes only (nothing read): every node's form declared, its inputs present, its manifold kind the declaration's,
+ *  its shapes fitting. Returns the document's fields: the inputs, then each node's output in order (the output attributes, known before anything runs).
+ *  std::invalid_argument naming the node: "node 'ID' (form, L-...): why". */
+io::Json check_fits(const io::Json& composition);
+
+/** the composition as the document an engine runs: {kind: "compute_graph", version: 0, arrays, fields (check_fits's), nodes (each with its declared
+ *  library id), held, bytes {arrays, inputs, held, workspace, peak}}: 4 bytes a value; the workspace the most intermediate fields alive at once (made to
+ *  last read, no fusion: an upper bound of the engine's pool). Refused as check_fits refuses. */
+io::Json describe(const io::Json& composition);
+
 }  // namespace nxr::session

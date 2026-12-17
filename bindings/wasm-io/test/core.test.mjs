@@ -335,3 +335,25 @@ test('the session types are what the schema gives', { skip: false }, () => {
   const state = types.slice(types.indexOf('export interface SessionState'));
   for (const key of Object.keys(schema.session_state.properties)) assert.match(state, new RegExp(`\\n  ${key}\\??:`), `SessionState.${key}`);
 });
+
+test('a made volume, a device field on it released through the session, a compute graph admitted on its bytes', { skip }, async () => {
+  const { nxr } = await load();
+  const vol = nxr.Manifold.volume([4, 3, 2], { voxel_to_mm: [2, 0, 0, -10, 0, 2, 0, -20, 0, 0, 3, 5, 0, 0, 0, 1], name: 'grid' });
+  assert.deepEqual([vol.kind, vol.shape, vol.axes, vol.voxel_to_mm[0][3]], ['volume', [4, 3, 2], ['i', 'j', 'k'], -10]);
+  let freed = 0;
+  const data = new Float32Array(24 * 3);
+  const f = nxr.Field.made(vol, nxr.device('webgpu', 'float32', [24, 3], { owner: {}, read: (a, b) => new Uint8Array(data.buffer).slice(0, (b[0] - a[0]) * 12), free: () => { freed += 1; } }), 'tissue');
+  const s = new nxr.Session();
+  s.put_made(vol);
+  s.put_made(f);
+  assert.equal(s.device_plan.webgpu.resident, 24 * 3 * 4);
+  assert.equal(s.release(f).result, 'applied');
+  assert.equal(freed, 1);
+  assert.equal(s.release(vol).result, 'applied');
+  const d = nxr.compute_graph.describe({ arrays: [], fields: [{ id: 'x', name: 'x', manifold: { kind: 'points', count: 4 }, channels: 1, value_type: 'scalar' }],
+    nodes: [{ id: 'y', form: 'maximum', inputs: { x: 'x' }, params: { c: 0 }, output: 'y' }], held: ['y'] });
+  assert.equal(d.nodes[0].library, 'L-P02');
+  assert.equal(d.bytes.peak, 32);
+  s.set_device_budget('webgpu', 16);
+  assert.throws(() => s.admit_run('webgpu', d), /over budget/);
+});

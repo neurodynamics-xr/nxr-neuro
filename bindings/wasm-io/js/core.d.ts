@@ -1,6 +1,6 @@
 // The core's objects and session (core.mjs): the same classes, operations and names as the Python face. The session's JSON (state, operations, display layers,
 // grid mode) is typed by session_types.d.ts, GENERATED from the type schema (tools/session_types.mjs).
-import type { DisplayLayer, GridMode, LinearDescription, LinearSpace, ReplicaMessage as ReplicaMessageType, SessionOperation, SessionState } from './session_types';
+import type { ComputeGraph, DisplayLayer, GridMode, LinearDescription, LinearSpace, ReplicaMessage as ReplicaMessageType, SessionOperation, SessionState } from './session_types';
 
 export type { DisplayLayer, GridMode, SessionOperation, SessionState };
 
@@ -18,6 +18,8 @@ export interface DeviceArray {
   /** read a region back to RAM (no arguments: the whole array), so that `read` (synchronous) finds it */
   prepare(start?: number[], stop?: number[]): Promise<Uint8Array>;
   release(): void;
+  /** the engine's free step, run once when the session releases the object holding it (null: none) */
+  free: (() => void) | null;
 }
 /** what an array argument may be */
 export type ArrayIn = Typed | { data: Typed; shape?: number[]; dtype?: Dtype } | HeapArray | DeviceArray;
@@ -78,6 +80,8 @@ export declare class Manifold extends Node {
   /** `tree`: its grid tree made elsewhere (`grid().tree()`, e.g. in a worker by the same module), so its grid is read from it, not made here */
   static surface(positions: ArrayIn, faces: ArrayIn, name?: string, tree?: GridTree | null): Manifold;
   static points(positions: ArrayIn, name?: string): Manifold;
+  /** a MADE VOLUME: a lattice of voxels [i, j, k] with its voxel-to-mm transform (16 numbers, row major) and axes' names */
+  static volume(shape: [number, number, number], options?: { voxel_to_mm?: ArrayLike<number> | null; axes?: [string, string, string]; name?: string }): Manifold;
   readonly made_by: MadeBy<Manifold> | null;
   cells(rank: number): number | null;
   eigenmodes(): Eigenmodes;
@@ -242,6 +246,10 @@ export declare class Session {
   set_device_budget(device: string, bytes: number | null): void;
   readonly device_plan: Record<string, { resident: number; budget: number | null; objects: Record<string, number> }>;
   put_array(id: string, values: ArrayLike<number>): void;
+  /** RELEASE a made object: out of the session and every undo step (not undoable); its device arrays' free steps run. Refused while a display layer draws it */
+  release(made: Instance | string): SessionOperation;
+  /** a compute graph's run admitted on `device` before anything is uploaded; refused over the budget */
+  admit_run(device: string, description: ComputeGraph): { device: string; resident: number; budget: number | null; peak: number };
   readonly origin: string;
   readonly grid_mode: GridMode;
   readonly state: SessionState;
@@ -390,5 +398,7 @@ export interface Core {
   alloc(dtype: Dtype, shape: number[]): HeapArray;
   /** THE GPU SOURCE: values in an executor's buffer on `device`, read by region (`read`), or read back asynchronously (`readback`, then `prepare`) */
   device(device: string, dtype: Dtype, shape: number[], options: { read?: (start: number[], stop: number[]) => Uint8Array;
-    readback?: (start: number[], stop: number[]) => Promise<Uint8Array>; owner?: unknown; layout?: 'C' | 'F'; executor?: string }): DeviceArray;
+    readback?: (start: number[], stop: number[]) => Promise<Uint8Array>; owner?: unknown; layout?: 'C' | 'F'; executor?: string; free?: (() => void) | null }): DeviceArray;
+  /** a composition of declared operations ($defs.compute_graph): checked from attributes, or described (library ids, bytes) */
+  compute_graph: { check(composition: Omit<ComputeGraph, 'kind' | 'version' | 'bytes'>): ComputeGraph['fields']; describe(composition: Omit<ComputeGraph, 'kind' | 'version' | 'bytes'>): ComputeGraph };
 }

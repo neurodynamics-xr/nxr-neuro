@@ -84,7 +84,8 @@ std::string Instance::name() const { return row_.contains("name") && row_["name"
 const std::vector<std::string>& Instance::own_property_names(Class c) {
   static const std::vector<std::string> manifold = {"kind", "topology_kind", "rank", "n_components", "closed", "orientable", "winding",
                                                     "form", "coordinate_system", "origin", "spacing", "unit", "measure", "bounding_box",
-                                                    "dimensions", "grid_record", "rate", "names", "units", "factors"};
+                                                    "dimensions", "grid_record", "rate", "names", "units", "factors",
+                                                    "shape", "axes", "voxel_to_mm"};   // a made volume's (Manifold::volume); null otherwise
   static const std::vector<std::string> field = {"rate", "n_samples", "n_channels", "cells", "n_values"};
   static const std::vector<std::string> selection = {"names", "cell_parts"};   // (`cells` is Selection's maker)
   static const std::vector<std::string> operator_ = {"from_cells", "to_cells", "n_from_values", "n_to_values"};
@@ -316,9 +317,23 @@ class DeviceSource final : public ArraySource {
   bool in_memory() const override { return false; }
   std::string device() const override { return buffer_.device; }
   const DeviceBuffer& buffer() const { return buffer_; }
+  void release() const {
+    if (released_) return;
+    released_ = true;
+    auto free = std::move(buffer_.free);
+    const std::string device = buffer_.device;
+    buffer_.read = [device](const std::vector<std::int64_t>&, const std::vector<std::int64_t>&) -> std::vector<std::uint8_t> {
+      throw Error(code::invalid_argument, "this array on " + device + " has been released");
+    };
+    buffer_.owner.reset();
+    buffer_.free = nullptr;
+    if (free) free();
+  }
+  bool released() const { return released_; }
 
  private:
-  DeviceBuffer buffer_;
+  mutable DeviceBuffer buffer_;
+  mutable bool released_ = false;
   std::string dtype_;
   std::vector<std::int64_t> shape_;
 };
@@ -470,6 +485,15 @@ std::shared_ptr<const ArraySource> device_source(DeviceBuffer buffer, std::strin
 const DeviceBuffer* device_buffer(const ArraySource& source) {
   const auto* d = dynamic_cast<const DeviceSource*>(&source);
   return d ? &d->buffer() : nullptr;
+}
+
+void release_device(const ArraySource& source) {
+  if (const auto* d = dynamic_cast<const DeviceSource*>(&source)) d->release();
+}
+
+bool released(const ArraySource& source) {
+  const auto* d = dynamic_cast<const DeviceSource*>(&source);
+  return d && d->released();
 }
 
 std::int64_t ArraySource::bytes() const { return size() * static_cast<std::int64_t>(dtype_size(dtype_from_string(dtype()))); }
@@ -961,6 +985,7 @@ std::optional<Json> Manifold::own_property(const std::string& name) const {
     return out;
   }
   if (name == "grid_record") return own_.value("grid_record", Json());   // a made manifold's: none (its grid is made from its properties)
+  if (name == "shape" || name == "axes" || name == "voxel_to_mm") return own_.value(name, Json());   // a made volume's lattice; null for any other manifold
   if (name == "factors_" || name == "arrays_" || !own_.contains(name)) return std::nullopt;
   return own_[name];
 }
@@ -1298,6 +1323,42 @@ std::shared_ptr<Subject> holder_of(const std::shared_ptr<Manifold>& a, const std
 Json subject_id(const std::shared_ptr<Subject>& s) { return s ? Json(s->id()) : Json(); }
 
 }  // namespace
+
+// ── Manifold::volume ──
+std::shared_ptr<Manifold> Manifold::volume(std::vector<std::int64_t> shape, std::vector<double> voxel_to_mm, std::vector<std::string> axes, const std::string& name,
+                                           Json coordinate_system, const std::string& id) {
+  if (shape.size() != 3) throw Error(code::invalid_argument, "a volume's shape is (i, j, k)");
+  for (const auto d : shape)
+    if (d < 1) throw Error(code::invalid_argument, "a volume has at least one voxel along each axis");
+  if (axes.size() != 3) throw Error(code::invalid_argument, "a volume names its three axes");
+  if (voxel_to_mm.empty()) voxel_to_mm = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  if (voxel_to_mm.size() != 16) throw Error(code::invalid_argument, "a volume's voxel-to-mm transform is 4 x 4 (16 numbers, row-major)");
+  for (const double x : voxel_to_mm)
+    if (!std::isfinite(x)) throw Error(code::invalid_argument, "a volume's voxel-to-mm transform is finite");
+  const std::int64_t ni = shape[0], nj = shape[1], nk = shape[2];
+  const std::int64_t n = ni * nj * nk;
+  // the lattice's cells: edges along each axis, faces in each pair of axes, the voxels' cubes
+  const std::int64_t edges = (ni - 1) * nj * nk + ni * (nj - 1) * nk + ni * nj * (nk - 1);
+  const std::int64_t faces = (ni - 1) * (nj - 1) * nk + (ni - 1) * nj * (nk - 1) + ni * (nj - 1) * (nk - 1);
+  const std::int64_t cubes = (ni - 1) * (nj - 1) * (nk - 1);
+  Json dimensions = Json::array(), transform = Json::array();
+  double measure = 1;
+  for (int d = 0; d < 3; ++d) {
+    const double spacing = std::sqrt(voxel_to_mm[d] * voxel_to_mm[d] + voxel_to_mm[4 + d] * voxel_to_mm[4 + d] + voxel_to_mm[8 + d] * voxel_to_mm[8 + d]);
+    if (!(spacing > 0)) throw Error(code::invalid_argument, "a volume's voxel-to-mm transform has a zero column (axis " + axes[static_cast<std::size_t>(d)] + ")");
+    dimensions.push_back(Json{{"name", axes[static_cast<std::size_t>(d)]}, {"n", shape[static_cast<std::size_t>(d)]}, {"spacing", spacing}, {"origin", 0}, {"unit", "mm"}});
+    measure *= spacing * static_cast<double>(shape[static_cast<std::size_t>(d)]);
+  }
+  for (int r = 0; r < 4; ++r) transform.push_back(Json::array({voxel_to_mm[4 * r], voxel_to_mm[4 * r + 1], voxel_to_mm[4 * r + 2], voxel_to_mm[4 * r + 3]}));
+  Json row{{"id", id.empty() ? uuid7() : id}, {"name", name}, {"type", "volume"}, {"n_vertices", n}, {"n_edges", edges}, {"n_faces", faces}, {"n_volumes", cubes}, {"is_primary", 0}};
+  Json own{{"kind", "volume"}, {"topology_kind", "lattice"}, {"rank", 3}, {"n_components", 1}, {"closed", false}, {"orientable", true}, {"winding", Json()},
+           {"form", "closed_form"}, {"coordinate_system", made_coordinate_system(coordinate_system)}, {"origin", Json()}, {"spacing", Json()}, {"unit", "mm"},
+           {"measure", measure}, {"bounding_box", Json()}, {"dimensions", dimensions}, {"factors_", Json::array()},
+           {"shape", Json(shape)}, {"axes", Json(axes)}, {"voxel_to_mm", transform}};
+  auto m = std::make_shared<Manifold>(std::move(row), std::move(own), nullptr);
+  m->stored_ = false;
+  return m;
+}
 
 // ── Manifold::points ──
 std::shared_ptr<Manifold> Manifold::points(std::shared_ptr<const ArraySource> positions, const std::string& name, Json coordinate_system, const std::string& id) {

@@ -41,11 +41,14 @@ struct OperationFunction {
   std::string file;   // relative to the repository's root
 };
 
-/** an operation's form in one basis: "cells" (the manifold's cells) or "spectral" (gains on a basis), where it is exact, and what realises it here */
+/** an operation's form in one basis: "cells" (the manifold's cells) or "spectral" (gains on a basis), where it is exact, and what realises it here.
+ *  `name`: the name an engine runs the form by from a description (a compute graph's node form: "convolution", "dense", "add"); empty for a form called
+ *  only through its functions. A named form may have no function here: it is then realised by other engines only, under its name. */
 struct OperationForm {
   std::string basis;
   std::string exact;
   std::vector<OperationFunction> functions;
+  std::string name;
 };
 
 /** one implementation: the engine ("C++" here; "PyTorch", "TSL", "WGSL", "numpy", "TS CPU", "WebGPU"... elsewhere), the function, and its file (C++ only) */
@@ -74,6 +77,8 @@ struct OperationDeclaration {
 const std::vector<OperationDeclaration>& operationLibrary();
 /** the operation with this id, or null */
 const OperationDeclaration* findOperation(std::string_view id);
+/** the operation with a form of this name (OperationForm::name), or null */
+const OperationDeclaration* findOperationOfForm(std::string_view form);
 /** the operations of a family, a home toolbox, or carrying a tag (the home toolbox counts as a tag) */
 std::vector<const OperationDeclaration*> operationsOfFamily(std::string_view family);
 std::vector<const OperationDeclaration*> operationsOfToolbox(std::string_view toolbox);

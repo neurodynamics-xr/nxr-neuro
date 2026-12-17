@@ -80,6 +80,8 @@ void bind_session(nb::module_& m) {
       .def("put_made", &ss::Session::put_made, "made"_a)
       .def("set_device_budget", &ss::Session::set_device_budget, "device"_a, "bytes"_a.none())
       .def("device_plan", [](const ss::Session& s) { return s.device_plan().dump(); })
+      .def("admit_run", [](const ss::Session& s, const std::string& device, const std::string& description) { return s.admit_run(device, nxr::io::Json::parse(description)).dump(); },
+           "device"_a, "description"_a)
       .def("state", [](const ss::Session& s) { return s.state_json().dump(); })
       .def("camera", [](const ss::Session& s) {   // this copy's camera (local, not in the state): {right, up, view} or null
         const auto& c = s.camera();
