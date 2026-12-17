@@ -525,6 +525,11 @@ export interface NxrCompute {
   'operators.findOperation'(id: string): OperationDeclaration | null
   /** the library's table (CSV) written from the declarations */
   'operators.libraryTable'(): string
+  /** the operations a query finds, best first; every filter given must hold, an empty end part matches any */
+  'operators.searchOperations'(query: { words?: string | string[]; from?: Partial<OperationEnd>; to?: Partial<OperationEnd>; linear?: boolean;
+    engine?: string; lacksEngine?: string; layer?: number; toolbox?: string }): OperationDeclaration[]
+  /** one row an operation: which engines realise it, and whether an engine runs it from a description */
+  'operators.operationCoverage'(): { id: string; name: string; toolbox: string; namedForm: boolean; engines: string[] }[]
 
   // ── the selection system and the levels of one manifold ──
   // making (a lookup is a list of { code, name, color })

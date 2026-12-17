@@ -356,6 +356,22 @@ export interface ListResultsOptions {
   /** receives each progress line the command prints, as an object */
   progress?: (line: Record<string, unknown>) => void;
 }
+export interface ListOperationsOptions {
+  coverage?: boolean;
+  engine?: string | number;
+  from?: string | number;
+  id?: string | number;
+  lacks_engine?: string | number;
+  layer?: string | number;
+  linear?: boolean;
+  nonlinear?: boolean;
+  table?: boolean;
+  to?: string | number;
+  toolbox?: string | number;
+  words?: string | number;
+  /** receives each progress line the command prints, as an object */
+  progress?: (line: Record<string, unknown>) => void;
+}
 export interface ListPipelinesOptions {
   /** receives each progress line the command prints, as an object */
   progress?: (line: Record<string, unknown>) => void;
@@ -1231,6 +1247,7 @@ export interface Verbs {
     recordings: (options: ListRecordingsOptions) => Promise<Result>;
     kernels: (options: ListKernelsOptions) => Promise<Result>;
     results: (options: ListResultsOptions) => Promise<Result>;
+    operations: (options?: ListOperationsOptions) => Promise<Result>;
     pipelines: (options?: { progress?: (line: Record<string, unknown>) => void }) => Promise<Result>;
     manifolds: (options: ListManifoldsOptions) => Promise<Result>;
     fields: (options: ListFieldsOptions) => Promise<Result>;

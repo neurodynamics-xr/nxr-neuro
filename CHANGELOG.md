@@ -3,6 +3,10 @@
 ## Unreleased (0.5.26 to 0.5.39)
 
 ### Added
+- SEARCHING THE OPERATIONS LIBRARY (`nxr/core/operation.h`: `searchOperations` by words, ends, linearity, engine, layer and toolbox;
+  `operationCoverage`, `operationEngines`): `nxr-neuro list operations`, Python `operations.search` / `coverage` / `engines`, WebAssembly
+  `operators.searchOperations` / `operationCoverage`. `tools/what_exists.py` finds the declared operations (kind `operation`) and the pipelines in the
+  family folders of `pipelines/definitions/`, which it missed.
 - THE ONE OPERATOR CLASS (`Operator`, `io/include/nxr/io/classes/classes.h`): stored, made or a function of a declared form (`Operator::function`;
   Python `Operator.function`, wasm `Operator.function`), with its form, its arrays by role, its numbers and its attributes (`form`, `library`,
   `linear`) copied from the operation that declares the form; an undeclared form or a manifold whose kind does not fit is refused. Only linear

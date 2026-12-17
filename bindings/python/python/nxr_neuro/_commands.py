@@ -87,6 +87,7 @@ COMMANDS: list[tuple[str, str, str, str]] = [
     ("list", "jobs", "", "after columns dataset* kind limit subject"),
     ("read", "subject", "", "classes dataset* related! subject*"),
     ("list", "pipelines", "", ""),
+    ("list", "operations", "", "coverage! engine from id lacks_engine layer linear! nonlinear! table! to toolbox words"),
     # reading and querying
     ("read", "dataset", "folder", "array+ out region"),
     ("read", "crossspectrum", "", "dataset* name* pair reading seed subject* weights"),

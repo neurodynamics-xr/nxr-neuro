@@ -44,6 +44,7 @@ export const COMMANDS = [
   ["list", "recordings", "", "dataset* subject*"],
   ["list", "kernels", "", "dataset* subject*"],
   ["list", "results", "", "dataset* subject*"],
+  ["list", "operations", "", "coverage! engine from id lacks_engine layer linear! nonlinear! table! to toolbox words"],
   ["list", "pipelines", "", ""],
   ["import", "list", "protocol", ""],
   ["import", "scan", "protocol", "out prefer summary!"],

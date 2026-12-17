@@ -423,6 +423,18 @@ R"TBL(--stage	NAME|INDEX	Stage of the stored crossings to use, by name (burst, o
 --symmetric		Use the symmetric form of the taper window instead of the periodic one	off (the window form follows --set)	-
 --table	NAME	Name of the exported table.	none (required)	-
 --table@export measurements	NAME	Name of the table; it names the data_table and the output files	required	-
+--id@list operations	ID	One operation's whole declaration, by its library id (L-...).	none	-
+--words@list operations	WORDS	Words to search for, each a whole word or its start, in the id, name, family, toolbox, tags, form and function names (several in one quoted argument).	none	-
+--from@list operations	KIND:CELLS:VALUE	The operation's input end: manifold kind, cells and value type, an empty part for any (graph:0: for a graph's vertices).	any	-
+--to@list operations	KIND:CELLS:VALUE	The operation's output end, as --from.	any	-
+--engine@list operations	ENGINE	Only operations an engine realises (C++, torch, numpy, TS CPU, WebGPU, TSL).	any	-
+--lacks-engine@list operations	ENGINE	Only operations an engine does not realise.	none	-
+--layer@list operations	N	Only operations of one layer (0 mathematics, 1 spaces, 2 domain compositions, 3 analyses).	any	-
+--toolbox@list operations	NAME	Only operations of one home toolbox.	any	-
+--linear@list operations		Only linear operations.	off	-
+--nonlinear@list operations		Only operations that are not linear.	off	-
+--coverage@list operations		Which engines realise each operation, and whether an engine runs it from a description.	off	-
+--table@list operations		The library's table (CSV), written from the declarations.	off	-
 --template	SUBJECT	Template subject whose anatomical frame is carried over through the registered spheres.	none (the surface's own axes)	-
 --template-surface	NAME	Surface of the template subject whose frame is carried over	the template's primary surface	-
 --templates	DIR	A folder of released templates to look in (repeatable), before NXR_TEMPLATE_PATH and the user setting template_path; read only when a template's arrays are used.	none (the environment variable and the user setting only)	-
@@ -1054,6 +1066,14 @@ R"TBL(@ list results
 old: __list results
 summary: List the fields and statistics the computations stored for a subject.
 opts: --dataset* --subject*
+)TBL",
+R"TBL(@ list operations
+old: __list operations
+alias: no
+summary: List the operations of the library: a search by words, ends, linearity, engine, layer or toolbox; one by id; which engines realise each; the table.
+unprobed: yes
+opts: --id --words --from --to --engine --lacks-engine --layer --toolbox --linear --nonlinear --coverage --table
+example: nxr-neuro list operations --words laplacian --from graph:0:
 )TBL",
 R"TBL(@ list pipelines
 old: run --list

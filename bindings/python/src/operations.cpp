@@ -112,7 +112,51 @@ nxr::session::Composition composition_of(const nb::dict& c) {
 
 }  // namespace
 
+op::OperationEnd end_of(const nb::object& o) {
+  op::OperationEnd e;
+  if (o.is_none()) return e;
+  const nb::dict d = nb::cast<nb::dict>(o);
+  if (d.contains("manifold")) e.manifold = nb::cast<std::string>(d["manifold"]);
+  if (d.contains("cells")) e.cells = nb::cast<std::string>(d["cells"]);
+  if (d.contains("value")) e.value = nb::cast<std::string>(d["value"]);
+  return e;
+}
+
+nb::list search(const std::vector<std::string>& words, const nb::object& from, const nb::object& to, int linear, const std::string& engine,
+                const std::string& lacks_engine, int layer, const std::string& toolbox) {
+  op::OperationQuery q;
+  q.words = words;
+  q.from = end_of(from);
+  q.to = end_of(to);
+  q.linear = linear;
+  q.engine = engine;
+  q.lacks_engine = lacks_engine;
+  q.layer = layer;
+  q.toolbox = toolbox;
+  nb::list out;
+  for (const auto* d : op::searchOperations(q)) out.append(declaration(*d));
+  return out;
+}
+
+nb::list coverage() {
+  nb::list out;
+  for (const auto& r : op::operationCoverage()) {
+    nb::dict row;
+    row["id"] = r.id;
+    row["name"] = r.name;
+    row["toolbox"] = r.toolbox;
+    row["named_form"] = r.named_form;
+    row["engines"] = strings(r.engines);
+    out.append(row);
+  }
+  return out;
+}
+
 void bind_operations(nb::module_& m) {
+  m.def("operators_searchOperations", &search, "words"_a, "from_"_a.none(), "to"_a.none(), "linear"_a, "engine"_a, "lacks_engine"_a, "layer"_a, "toolbox"_a,
+        "the operations a query finds, best first (nxr/core/operation.h, searchOperations)");
+  m.def("operators_operationCoverage", &coverage, "one row an operation: which engines realise it, and whether an engine runs it from a description");
+  m.def("operators_operationEngines", [] { return strings(op::operationEngines()); }, "every engine named in the declarations, C++ first");
   // the names are the library's (nxr::operators::<word> -> operators_<word>); the controlled lists are one dict
   m.def("operators_operationLibrary", &operations, "every declared operation of the library, as dicts (read only)");
   m.def("operators_operationLists", &lists, "the controlled lists: families, toolboxes with their layers, tags, manifold kinds, value types");

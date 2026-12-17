@@ -38,3 +38,18 @@ def test_execute_runs_a_formula_and_a_threshold_on_a_made_line():
     made = ops.execute({"steps": [{"operator": square, "output": "y"}, {"operator": above, "inputs": {"x": "y"}, "output": "s"}], "held": ["y", "s"]})
     assert np.allclose(np.asarray(made["y"].array("values")).ravel(), [0, 0.25, 1, 2.25, 4])
     assert list(np.asarray(made["s"].array("values"))) == [2, 3, 4]
+
+
+def test_search_and_coverage():
+    found = operations.search("laplacian")
+    assert found and found[0]["id"] == "L-E02"
+    assert all(d["linear"] for d in operations.search(linear=True))
+    on_graph = operations.search(from_="graph:0:", to="graph:0:")
+    assert "L-E02" in [d["id"] for d in on_graph]
+    assert operations.search("zzzz_no_such_word") == []
+    rows = operations.coverage()
+    assert len(rows) == len(operations.all())
+    assert operations.engines()[0] == "C++"
+    lacking = operations.search(lacks_engine="C++")
+    on = operations.search(engine="C++")
+    assert len(lacking) + len(on) == len(operations.all())

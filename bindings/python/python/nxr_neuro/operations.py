@@ -24,7 +24,7 @@ from functools import cache
 
 from . import _core
 
-__all__ = ["all", "get", "of_family", "of_toolbox", "tagged", "lists", "table", "check_fits", "describe", "execute", "compose"]
+__all__ = ["all", "get", "of_family", "of_toolbox", "tagged", "search", "coverage", "engines", "lists", "table", "check_fits", "describe", "execute", "compose"]
 
 
 @cache
@@ -57,6 +57,34 @@ def of_toolbox(toolbox: str) -> list[dict]:
 def tagged(tag: str) -> list[dict]:
     """the operations carrying this tag (the home toolbox counts as one)"""
     return [d for d in _declarations() if d["toolbox"] == tag or tag in d["tags"]]
+
+
+def _end(end):
+    """an end as a dict (manifold, cells, value: each optional) or a text "kind:cells:value" (an empty part for any)"""
+    if end is None or isinstance(end, dict):
+        return end
+    parts = (str(end).split(":") + ["", ""])[:3]
+    return {"manifold": parts[0], "cells": parts[1], "value": parts[2]}
+
+
+def search(words: str | list[str] = "", *, from_=None, to=None, linear: bool | None = None, engine: str = "", lacks_engine: str = "",
+           layer: int | None = None, toolbox: str = "") -> list[dict]:
+    """the operations a query finds, best first: words (a whole word or its start, in the id, name, family, toolbox, tags, form and function names),
+    the two ends (`from_`, `to`: "kind:cells:value" or a dict, an empty part for any), linear or not, an engine that realises it or one that does
+    not, a layer, a home toolbox; every filter given must hold"""
+    words = words.split() if isinstance(words, str) else list(words)
+    return list(_core.operators_searchOperations(words, _end(from_), _end(to), -1 if linear is None else int(bool(linear)), engine, lacks_engine,
+                                                 -1 if layer is None else int(layer), toolbox))
+
+
+def coverage() -> list[dict]:
+    """one row an operation: id, name, toolbox, `named_form` (an engine runs it from a description) and the engines that realise it"""
+    return list(_core.operators_operationCoverage())
+
+
+def engines() -> list[str]:
+    """every engine named in the declarations, C++ first"""
+    return list(_core.operators_operationEngines())
 
 
 def lists() -> dict:

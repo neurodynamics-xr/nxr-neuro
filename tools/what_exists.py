@@ -2,12 +2,12 @@
 """What already exists: search the compute functions, the registered nodes and the pipeline definitions before building anything new.
 
     tools/what_exists.py mexican hat            every function, node and definition whose name or description holds all the words
-    tools/what_exists.py --kind node bank       only nodes (kinds: function, type, node, definition)
+    tools/what_exists.py --kind node bank       only nodes (kinds: function, type, node, definition, operation)
     tools/what_exists.py --all filterbank       no limit on the number of results (default 25)
 
 It reads the source tree, so it is never stale: the public declarations of `compute/include` and `meeg/include` with the first sentence of their
-doc comment, the nodes registered in `pipelines/src` (name, description, parameters) and the definitions in `pipelines/definitions` (their header
-comment and parameters). Words match a whole word or the start of one, in any case; a name is split at `_`, `.`, `::` and camelCase, so `mexican hat`
+doc comment, the nodes registered in `pipelines/src` (name, description, parameters), the pipelines in `pipelines/definitions` and its family folders (their header
+comment and parameters), and the operations library's declarations (`compute/src/core/operation_library.cpp`). Words match a whole word or the start of one, in any case; a name is split at `_`, `.`, `::` and camelCase, so `mexican hat`
 finds `mexicanHat`. Prints `kind  name  file:line  first sentence`, the best matches first (words in the name count more than words in the text).
 Run it before writing a compute function, a node, a node option or a pipeline, and name in the commit what it found (CLAUDE.md)."""
 from __future__ import annotations
@@ -121,12 +121,28 @@ def index_nodes(entries: list[dict]) -> None:
 
 
 def index_definitions(entries: list[dict]) -> None:
-    for path in sorted((ROOT / "pipelines/definitions").glob("*.yaml")):
+    for path in sorted((ROOT / "pipelines/definitions").rglob("*.yaml")):
         lines = path.read_text(errors="ignore").splitlines()
         header = " ".join(l.lstrip("#").strip() for l in lines if l.startswith("#"))
         meanings = " ".join(re.findall(r'meaning:\s*"([^"]*)"', "\n".join(lines)))
-        entries.append({"kind": "definition", "name": path.stem, "file": f"{path.relative_to(ROOT)}:1", "doc": first_sentence(header),
+        entries.append({"kind": "definition", "name": str(path.relative_to(ROOT / "pipelines/definitions").with_suffix("")), "file": f"{path.relative_to(ROOT)}:1", "doc": first_sentence(header),
                         "text": header + " " + meanings})
+
+
+OPERATION = re.compile(r'^\s*\{"(L-[A-Z]+\d+)",\s*"((?:[^"\\]|\\.)*)",\s*"([^"]*)",\s*(\d+),\s*"([^"]*)",')
+
+
+def index_operations(entries: list[dict]) -> None:
+    """the operations library's declarations (compute/src/core/operation_library.cpp): id, name, family, layer, home toolbox, the rest of the entry"""
+    path = ROOT / "compute/src/core/operation_library.cpp"
+    lines = path.read_text(errors="ignore").splitlines()
+    starts = [(i, m) for i, line in enumerate(lines) if (m := OPERATION.match(line))]
+    for k, (i, m) in enumerate(starts):
+        end = starts[k + 1][0] if k + 1 < len(starts) else len(lines)
+        body = " ".join(re.findall(r'"([^"]*)"', " ".join(lines[i + 1:end])))
+        op_id, name, family, layer, toolbox = m.groups()
+        entries.append({"kind": "operation", "name": f"{op_id} {name}", "file": f"{path.relative_to(ROOT)}:{i + 1}",
+                        "doc": f"{family}, layer {layer}, {toolbox}", "text": f"{family} {toolbox} {body}"})
 
 
 def matches(entry: dict, query: list[str]) -> int:
@@ -145,7 +161,7 @@ def matches(entry: dict, query: list[str]) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("words", nargs="+", help="what you are about to build, in words (all must match)")
-    parser.add_argument("--kind", choices=["function", "type", "node", "definition"], help="only this kind")
+    parser.add_argument("--kind", choices=["function", "type", "node", "definition", "operation"], help="only this kind")
     parser.add_argument("--all", action="store_true", help="every match, not the best 25")
     args = parser.parse_args()
     query = [w for word in args.words for w in words_of(word)] or [w.lower() for w in args.words]
@@ -153,10 +169,11 @@ def main() -> int:
     index_headers(entries)
     index_nodes(entries)
     index_definitions(entries)
+    index_operations(entries)
     found = sorted(((matches(e, query), e) for e in entries if not args.kind or e["kind"] == args.kind), key=lambda p: (-p[0], p[1]["name"]))
     found = [(s, e) for s, e in found if s > 0]
     if not found:
-        print(f"nothing found for: {' '.join(args.words)} (searched {len(entries)} functions, types, nodes and definitions)")
+        print(f"nothing found for: {' '.join(args.words)} (searched {len(entries)} functions, types, nodes, definitions and operations)")
         return 1
     shown = found if args.all else found[:25]
     for _, e in shown:

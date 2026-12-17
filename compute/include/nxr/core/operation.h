@@ -95,6 +95,37 @@ const std::vector<std::string>& operationTags();
 const std::vector<std::string>& operationManifoldKinds();
 const std::vector<std::string>& operationValueTypes();
 
+/** A SEARCH OF THE LIBRARY: every filter given must hold (an empty or unset one matches any).
+ *  `words`: each word matches a whole word or the start of one, in any case, in the id, name, family, toolbox, tags, a form's name or a realising
+ *  function's name (split at `_`, `.`, `::` and camelCase); words found in the name or id rank first. `from`, `to`: an end's manifold kind, cells and
+ *  value type, each empty for any (a declaration whose end is "any" matches every value asked). `linear`: -1 any, 0 not linear, 1 linear.
+ *  `engine` / `lacks_engine`: has, or has no, realisation on that engine ("C++", "torch", "numpy", "TS CPU", "WebGPU", "TSL"). `layer` -1 for any. */
+struct OperationQuery {
+  std::vector<std::string> words;
+  OperationEnd from;
+  OperationEnd to;
+  int linear = -1;
+  std::string engine;
+  std::string lacks_engine;
+  int layer = -1;
+  std::string toolbox;
+};
+/** the operations a query finds, best first (then in the library's order) */
+std::vector<const OperationDeclaration*> searchOperations(const OperationQuery& query);
+
+/** WHICH ENGINE REALISES WHAT: one row an operation: its id, name, home toolbox, whether a form has a NAME an engine runs from a description, and the
+ *  engines with a realisation (every engine named anywhere in the declarations, in `operationEngines()` order) */
+struct OperationCoverage {
+  std::string id;
+  std::string name;
+  std::string toolbox;
+  bool named_form = false;
+  std::vector<std::string> engines;
+};
+std::vector<OperationCoverage> operationCoverage();
+/** every engine named in the declarations' realisations, "C++" first, then by first appearance */
+std::vector<std::string> operationEngines();
+
 /** the library's table written from the declarations: CSV, one row an operation, columns op_id, name, family, layer, home_toolbox, tags, from, to, linear,
  *  part_of, canonical_cell, cell_form_exact, canonical_spectral, spectral_form_exact, realisations (an end as kind:cells:value; lists joined by "; ",
  *  engines by " || ") */

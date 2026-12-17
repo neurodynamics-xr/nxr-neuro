@@ -183,11 +183,58 @@ void compareWithTable() {
   std::printf("  comparison with %s: %d disagreement(s)\n", path, disagreements);
 }
 
+/** 4. THE SEARCH AND THE COVERAGE (searchOperations, operationCoverage): words, ends, linearity, engines */
+void checkSearch() {
+  auto ids = [](const std::vector<const ops::OperationDeclaration*>& found) {
+    std::vector<std::string> out;
+    for (const auto* d : found) out.push_back(d->id);
+    return out;
+  };
+  auto has = [](const std::vector<std::string>& v, const char* id) { return std::find(v.begin(), v.end(), id) != v.end(); };
+  ops::OperationQuery byWord;
+  byWord.words = {"laplacian"};
+  const auto laplacian = ids(ops::searchOperations(byWord));
+  if (!has(laplacian, "L-E02")) fail("  search: 'laplacian' does not find L-E02\n");
+  if (!laplacian.empty() && laplacian.front() != "L-E02" && ops::findOperation(laplacian.front())->name.find("aplacian") == std::string::npos)
+    fail("  search: a word in the name does not rank first (%s first)\n", laplacian.front().c_str());
+  ops::OperationQuery nothing;
+  nothing.words = {"zzzz_no_such_word"};
+  if (!ops::searchOperations(nothing).empty()) fail("  search: a word no declaration holds finds something\n");
+  if (ops::searchOperations(ops::OperationQuery{}).size() != ops::operationLibrary().size()) fail("  search: an empty query does not find every operation\n");
+  ops::OperationQuery linearOnes;
+  linearOnes.linear = 1;
+  for (const auto* d : ops::searchOperations(linearOnes))
+    if (!d->linear) fail("  search: linear=1 finds the non-linear %s\n", d->id.c_str());
+  const auto* e02 = ops::findOperation("L-E02");
+  ops::OperationQuery byEnds;
+  byEnds.from = e02->from;
+  byEnds.to = e02->to;
+  if (!has(ids(ops::searchOperations(byEnds)), "L-E02")) fail("  search: L-E02's own ends do not find it\n");
+  const auto engines = ops::operationEngines();
+  if (engines.empty() || engines.front() != "C++") fail("  engines: C++ is not first\n");
+  for (const auto& engine : engines) {
+    ops::OperationQuery on, lacking;
+    on.engine = engine;
+    lacking.lacks_engine = engine;
+    if (ops::searchOperations(on).size() + ops::searchOperations(lacking).size() != ops::operationLibrary().size())
+      fail("  search: on %s and lacking %s do not split the library\n", engine.c_str(), engine.c_str());
+  }
+  const auto coverage = ops::operationCoverage();
+  if (coverage.size() != ops::operationLibrary().size()) fail("  coverage: not one row an operation\n");
+  for (std::size_t i = 0; i < coverage.size(); ++i) {
+    const auto& d = ops::operationLibrary()[i];
+    for (const auto& r : d.realisations)
+      if (std::find(coverage[i].engines.begin(), coverage[i].engines.end(), r.engine) == coverage[i].engines.end())
+        fail("  coverage: %s lacks its engine %s\n", d.id.c_str(), r.engine.c_str());
+  }
+}
+
 }  // namespace
 
 int main() {
   checkDeclarations();
   checkLookupsAndTable();
+  checkSearch();
   compareWithTable();
   return nxrtest::finish("test_operation_library");
 }

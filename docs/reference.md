@@ -601,6 +601,7 @@ A refusal is the checker's message (`<use> -> <output>: port <port>: <why> (<val
 | `nxr-neuro list results` | List the fields and statistics the computations stored for a subject. |  |
 | `nxr-neuro list manifolds` · `fields` · `selections` · `operators` · `statistics` · `dictionaries` · `spaces` · `acquisitions` · `jobs` | The nodes of one class of a subject, one description each (or only the columns asked for), filtered and paged by a cursor (below). | |
 | `nxr-neuro list pipelines` | List the pipelines `run` takes (the hand-wired ones and the definitions) and the steps the definitions are made of. | (`run --list`, refused) |
+| `nxr-neuro list operations` | The operations library: a search by words (`--words`), ends (`--from`, `--to`: kind:cells:value, an empty part for any), linearity, engine (`--engine`, `--lacks-engine`), layer or toolbox; one declaration (`--id`); which engines realise each (`--coverage`); the table (`--table`). Python `nxr_neuro.operations.search`, `.coverage`, `.engines`; WebAssembly `operators.searchOperations`, `operators.operationCoverage`. | (new) |
 
 ### `show`: Show a dataset, a subject, or the type system
 
