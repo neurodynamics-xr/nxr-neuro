@@ -1,6 +1,7 @@
 #include "nxr/io/store_from_56.h"
 
 #include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <functional>
 #include <set>
@@ -464,23 +465,23 @@ void map_selections(const Database& db, const fs::path& folder, const std::map<s
 // RESULTS PER PART (§8b): a schema-56 measurement is an array [rows, parts, components] on a selection's members; it becomes a field on the parts it
 // was measured over: a tiling's tiles, a bank's members, a partition's lookup table, and for a product each factor's parts, the last factor first (the
 // flat product code takes the first factor fastest, so this order is the stored one). Its rows are the rows manifold, or the measured field's sensors.
+// a selection's parts, in its factors' order: a tiling's tiles, a bank's members, a partition's lookup table, events; false when it has none
+bool selection_parts(const Database& db, Known& known, const std::string& id56, std::vector<std::string>& parts) {
+  const auto factors = db.all("SELECT factor_selection_id FROM selection_factor WHERE selection_id = ? ORDER BY ordinal", {V(id56)});
+  if (!factors.empty()) {
+    for (const auto& f : factors) if (!selection_parts(db, known, text(f, "factor_selection_id"), parts)) return false;
+    return true;
+  }
+  if (const auto p = known.id(id56 + "#parts")) { parts.push_back(*p); return true; }
+  if (const auto i = known.id(id56)) {   // a partition: its lookup table
+    const ObjectRecord* r = known.record(*i);
+    if (r && r->cls == "field" && r->type.contains("values_in") && r->type["values_in"].is_string()) { parts.push_back(r->type["values_in"].get<std::string>()); return true; }
+  }
+  return false;
+}
 void map_measurements(const Database& db, const fs::path& folder, const Imported& imported, const Named& ref, Known& known) {
   Mapped56& out = known.out;
-  const auto value_in = [&](const std::string& object_id) -> std::optional<std::string> {   // a partition's lookup table
-    const ObjectRecord* r = known.record(object_id);
-    if (r && r->cls == "field" && r->type.contains("values_in") && r->type["values_in"].is_string()) return r->type["values_in"].get<std::string>();
-    return std::nullopt;
-  };
-  std::function<bool(const std::string&, std::vector<std::string>&)> parts_of = [&](const std::string& id56, std::vector<std::string>& parts) {
-    const auto factors = db.all("SELECT factor_selection_id FROM selection_factor WHERE selection_id = ? ORDER BY ordinal", {V(id56)});
-    if (!factors.empty()) {
-      for (const auto& f : factors) if (!parts_of(text(f, "factor_selection_id"), parts)) return false;
-      return true;
-    }
-    if (const auto p = known.id(id56 + "#parts")) { parts.push_back(*p); return true; }
-    if (const auto i = known.id(id56)) if (const auto lookup = value_in(*i)) { parts.push_back(*lookup); return true; }
-    return false;
-  };
+  const auto parts_of = [&](const std::string& id56, std::vector<std::string>& parts) { return selection_parts(db, known, id56, parts); };
   const FolderStore store(folder);
   std::optional<std::map<std::string, std::vector<std::string>>> products;   // a product manifold that is no object, by its node name -> its factors
   const auto product_named = [&](const std::string& folder_name) -> const std::vector<std::string>* {
@@ -556,6 +557,238 @@ void map_measurements(const Database& db, const fs::path& folder, const Imported
     ref(named, id);
   }
   if (flat) out.notes.push_back(std::to_string(flat) + " results on products: stored flat over the parts (first factor fastest), the field's factors last first");
+}
+
+// STATISTICS ARE FIELDS (§8f): a schema-56 statistic's values are a field on the product of the spaces its axes are, in the axes' order: the axes are
+// the array's axes in C order, and the store lays a field on a product out with factor 0 slowest, so the stored array is read as it is. Each axis is
+// a space of the four classes, in this order:
+//   a manifold of its size                      that manifold
+//   a selection                                 its parts (as a measurement's); a stored pick's members (L-M14, restriction to the selection)
+//   a stated part of a manifold (a member list  a Selection of that range (L-S05), once per range, and the field on its members (L-M14)
+//     or a first index, of another size)
+//   chunks of a line (listed spans)             the tiles of the line's tiling with those spans (the schema-56 tiling when one states them, L-S04)
+//   the last axis, named values or as many      the field's channels (its components)
+//     as the components
+//   listed values                               a line when regularly spaced (origin, spacing, count, unit), else points named by the values
+//   an index (no values)                        an index line (origin 0, spacing 1), one per axis name and size
+//   a manifold the package does not hold        nothing to put it on: the statistic is left out with a note
+// An axis of size 1 drops out. The statistic is kept only when its axes' sizes times its components are the array's elements. Each space made is
+// content-keyed (its source or its derivation is its content), so equal axes are one object, named "<statistic>/<axis>". The field stays imported:
+// what its row said of how it was made is its import_source's `made_as`.
+void map_statistics(const Database& db, const fs::path& folder, const std::map<std::string, std::string>& library, const Imported& imported,
+                    const Named& ref, Known& known) {
+  Mapped56& out = known.out;
+  if (!db.one("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'statistic'")) return;   // a package made before the table
+  const FolderStore store(folder);
+  std::set<std::pair<std::string, std::string>> given;   // the names given so far in this mapping (scope's acquisition, name)
+  for (const auto& [scope, n, id] : out.refs) given.emplace(scope.acquisition_id, n);
+  const auto store_id = [&](const Row& r, const std::string& c) -> Json {
+    const auto id56 = opt_text(r, c);
+    const auto id = id56 ? known.id(*id56) : std::nullopt;
+    return id ? Json(*id) : Json(nullptr);
+  };
+  // the spaces an axis is, each content-keyed: a made object's id is its derivation, an imported one's its source
+  const auto members_of = [&](const std::string& selection, std::int64_t n, bool line) {   // a selection's members as points (L-M14)
+    ObjectRecord parts;
+    parts.cls = "manifold";
+    parts.derivation = Derivation{library.at("L-M14"), {{"selection", {selection}}}, Json::object(), "schema 56"};
+    parts.output = "members";
+    parts.type = Json{{"n0", n}};
+    if (line) parts.type["n1"] = std::max<std::int64_t>(n - 1, 0);
+    return known.push(std::move(parts));
+  };
+  const auto range_of = [&](const std::string& manifold, std::int64_t first, std::int64_t count) {   // consecutive points of a manifold (L-S05)
+    ObjectRecord sel;
+    sel.cls = "selection";
+    sel.derivation = Derivation{library.at("L-S05"), {{"on", {manifold}}}, Json{{"function", "index range"}, {"first", first}, {"count", count}}, "schema 56"};
+    sel.output = "selection";
+    sel.factors = {Json{{"position", 0}, {"manifold_id", manifold}, {"degree", 0}, {"dual", 0}}};
+    return known.push(std::move(sel));
+  };
+  const auto line_of = [&](double origin, double spacing, std::int64_t n, const std::string& unit, const std::string& what) {   // and its positions
+    ObjectRecord line;
+    line.cls = "manifold";
+    line.source = imported(what + " " + Json{origin, spacing, n, unit}.dump());
+    line.type = Json{{"n0", n}, {"n1", std::max<std::int64_t>(n - 1, 0)}};
+    const std::string id = known.push(std::move(line));
+    ObjectRecord pos;
+    pos.cls = "field";
+    pos.derivation = Derivation{library.at("L-M23"), {{"on", {id}}}, Json{{"type", "regular grid"}, {"origin", origin}, {"spacing", spacing}, {"unit", unit}}, "schema 56"};
+    pos.output = "positions";
+    pos.type = Json{{"value_structure", "torsor"}, {"number_system", "real"}, {"unit", unit}};
+    pos.factors = {Json{{"position", 0}, {"manifold_id", id}, {"degree", 0}}};
+    pos.arrays = {Json{{"part", "values"}, {"layout", "analytic"}, {"shape", {n}}}};
+    known.push(std::move(pos));
+    return id;
+  };
+  const auto points_of = [&](const Json& values) {   // points named by their values
+    // shortcut: the values are the points' names (JSON text unless a string), no positions field; a numeric positions array when one is needed
+    ObjectRecord points;
+    points.cls = "manifold";
+    points.source = imported("listed values " + sha256_hex(canonical_json(values)));
+    points.type = Json{{"n0", static_cast<std::int64_t>(values.size())}};
+    for (std::size_t j = 0; j < values.size(); ++j)
+      points.labels.push_back(Json{{"point", static_cast<std::int64_t>(j)}, {"name", values[j].is_string() ? values[j].get<std::string>() : values[j].dump()}});
+    return known.push(std::move(points));
+  };
+  const auto chunks_of = [&](const Json& values) -> std::optional<std::string> {   // the tiles of a line, as its schema-56 tiling states them or made
+    const Json& m56 = values[0]["manifold_id"];
+    for (const auto& v : values) if (v["manifold_id"] != m56) return std::nullopt;
+    const auto line = m56.is_string() ? known.id(m56.get<std::string>()) : std::nullopt;
+    if (!line) return std::nullopt;
+    const double origin = values[0]["span"][0].get<double>(), width = values[0]["span"][1].get<double>() - origin;
+    const double hop = values.size() > 1 ? values[1]["span"][0].get<double>() - origin : width, end = values.back()["span"][1].get<double>();
+    const auto near = [](double x, double y) { return std::abs(x - y) <= 1e-9 * std::max(1.0, std::abs(y)); };
+    const std::int64_t count = static_cast<std::int64_t>(values.size());
+    for (const auto& t : db.all("SELECT id, params_json FROM selection WHERE manifold_id = ? AND type = 'spans' AND status = 'complete'", {V(m56.get<std::string>())})) {
+      const Json p = parsed(t, "params_json");
+      if (!p.contains("tiling")) continue;
+      const Json& g = p["tiling"];
+      if (g.value("count", std::int64_t(-1)) == count && near(g.value("origin", 0.0), origin) && near(g.value("width", 0.0), width) && near(g.value("hop", 0.0), hop) &&
+          (!p.contains("end") || !p["end"].is_number() || near(p["end"].get<double>(), end)))
+        if (const auto tiles = known.id(text(t, "id") + "#parts")) return tiles;
+    }
+    ObjectRecord tiles;
+    tiles.cls = "manifold";
+    tiles.derivation = Derivation{library.at("L-S04"), {{"on", {*line}}},
+                                  Json{{"tiling", Json{{"origin", origin}, {"width", width}, {"hop", hop}, {"count", count}}}, {"end", end}}, "schema 56"};
+    tiles.output = "tiles";
+    tiles.type = Json{{"n0", count}};
+    return known.push(std::move(tiles));
+  };
+  for (const auto& r : rows_to_map(db, known, "SELECT * FROM statistic WHERE status = 'complete' AND path IS NOT NULL", "id", "created_utc, id")) {
+    const std::string name = text(r, "name"), path = text(r, "path");
+    const Json axes = parsed(r, "axes_json");
+    std::vector<Json> on;
+    std::vector<std::pair<std::string, std::string>> axis_names;   // (axis name, space) of the spaces made for it, named after the field
+    std::int64_t components = number(r, "n_components").value_or(1), elements = components;
+    Json component_names;
+    std::string unplaced;
+    for (std::size_t k = 0; k < axes.size(); ++k) {
+      const Json& a = axes[k];
+      const std::int64_t size = a.value("size", std::int64_t(1));
+      const std::string axis = a.value("name", std::string("?"));
+      const auto leave = [&](const std::string& why) { unplaced += (unplaced.empty() ? "" : ", ") + axis + " (" + why + ")"; };
+      const auto factor = [&](const std::string& space) {
+        on.push_back(Json{{"position", static_cast<std::int64_t>(on.size())}, {"manifold_id", space}, {"degree", 0}, {"dual", 0}});
+      };
+      const auto made = [&](const std::string& space) { factor(space); axis_names.emplace_back(axis, space); elements *= size; };
+      const Json values = a.contains("values") && a["values"].is_array() ? a["values"] : Json();
+      if (a.contains("selection_id") && a["selection_id"].is_string()) {   // a selection: its parts, else a stored pick's members
+        const std::string sel56 = a["selection_id"].get<std::string>();
+        std::vector<std::string> parts;
+        std::int64_t n = 1;
+        if (selection_parts(db, known, sel56, parts)) {
+          for (const auto& p : parts) n *= known.record(p) ? known.record(p)->type.value("n0", std::int64_t(0)) : 0;
+          if (n != size) { leave("its selection's parts are not its size"); continue; }
+          for (auto p = parts.rbegin(); p != parts.rend(); ++p) factor(*p);   // a product's flat code takes the first factor fastest
+          elements *= size;
+        } else if (const auto s = known.id(sel56); s && known.record(*s) && known.record(*s)->cls == "selection") {
+          made(members_of(*s, size, false));
+        } else {
+          leave("its selection is not mapped");
+        }
+        continue;
+      }
+      if (a.contains("manifold_id") && a["manifold_id"].is_string()) {
+        const std::string m56 = a["manifold_id"].get<std::string>();
+        const auto m = known.id(m56);
+        const ObjectRecord* mr = m ? known.record(*m) : nullptr;
+        if (!mr) { leave(db.one("SELECT 1 FROM manifold WHERE id = ?", {V(m56)}) ? "its manifold is not mapped" : "its manifold is not in the package"); continue; }
+        if (mr->type.value("n0", std::int64_t(-1)) == size) { factor(*m); elements *= size; continue; }
+        if (size == 1) continue;   // one point of it: no axis
+        // a part of the manifold the row states: a member list of consecutive points, or a first point
+        std::optional<std::int64_t> first;
+        if (a.contains("members") && a["members"].is_array() && static_cast<std::int64_t>(a["members"].size()) == size && size > 0) {
+          const Json& members = a["members"];
+          bool consecutive = true;
+          for (std::size_t j = 0; j < members.size() && consecutive; ++j)
+            consecutive = members[j].is_number_integer() && members[j].get<std::int64_t>() == members[0].get<std::int64_t>() + static_cast<std::int64_t>(j);
+          if (!consecutive) { leave("its stated members are not consecutive points of its manifold"); continue; }
+          first = members[0].get<std::int64_t>();
+        } else {
+          for (const char* c : {"first", "offset"}) if (!first && a.contains(c) && a[c].is_number_integer()) first = a[c].get<std::int64_t>();
+        }
+        if (!first) { leave("its size is not its manifold's and the row does not state which part"); continue; }
+        if (*first < 0 || *first + size > mr->type.value("n0", std::int64_t(0))) { leave("its stated part is outside its manifold"); continue; }
+        const bool line = mr->type.contains("n1") && !mr->type.contains("n2");
+        made(members_of(range_of(*m, *first, size), size, line));
+        continue;
+      }
+      if (size == 1) continue;
+      if (values.is_array() && !values.empty() && std::all_of(values.begin(), values.end(), [](const Json& v) {
+            return v.is_object() && v.contains("span") && v["span"].is_array() && v["span"].size() == 2 && v.contains("manifold_id");
+          })) {   // chunks: the tiles of the line they tile
+        if (const auto tiles = chunks_of(values)) made(*tiles);
+        else leave("its chunks are not on one mapped line");
+        continue;
+      }
+      const bool named_values = values.is_array() && std::all_of(values.begin(), values.end(), [](const Json& v) { return v.is_string(); });
+      if (k + 1 == axes.size() && ((named_values && components == 1) || size == components)) {   // the field's channels
+        if (named_values) component_names = values;
+        if (components != size) { elements *= size; components = size; }
+        continue;
+      }
+      if (values.is_array() && static_cast<std::int64_t>(values.size()) != size) { leave("its listed values are not its size"); continue; }
+      const bool numbers = values.is_array() && std::all_of(values.begin(), values.end(), [](const Json& v) { return v.is_number(); });
+      const auto regular = [&]() -> std::optional<std::pair<double, double>> {   // origin and spacing of evenly spaced values
+        if (a.contains("origin") && a.contains("spacing") && a["origin"].is_number() && a["spacing"].is_number()) return std::make_pair(a["origin"].get<double>(), a["spacing"].get<double>());
+        if (!numbers) return std::nullopt;
+        const double o = values[0].get<double>(), d = values[1].get<double>() - o;
+        for (std::size_t j = 2; j < values.size(); ++j)
+          if (std::abs(values[j].get<double>() - (o + d * static_cast<double>(j))) > 1e-9 * std::max(1.0, std::abs(values[j].get<double>()))) return std::nullopt;
+        return std::make_pair(o, d);
+      }();
+      if (regular) made(line_of(regular->first, regular->second, size, a.value("unit", std::string()), "line"));
+      else if (values.is_array()) made(points_of(values));
+      else made(line_of(0, 1, size, "", "index line " + axis));
+    }
+    if (!unplaced.empty()) { out.notes.push_back(name + ": a statistic with axes that are no space (" + unplaced + "); left out"); continue; }
+    if (on.empty()) { out.notes.push_back(name + ": a statistic with no axis on a space; left out"); continue; }
+    const auto shape = ArrayReader::open(store, path).shape();
+    std::int64_t held = 1;
+    for (const auto n : shape) held *= n;
+    if (held != elements) {
+      out.notes.push_back(name + ": a statistic whose array (" + Json(shape).dump() + ") is not its axes' manifolds times its components; left out");
+      continue;
+    }
+    const std::string dtype = zarr_dtype(folder, path);
+    ObjectRecord rec;
+    rec.cls = "field";
+    rec.source = imported(path);
+    rec.source->made_as = Json{{"measure", text(r, "measure")}, {"method", text(r, "method")}, {"description", opt_text(r, "description") ? Json(*opt_text(r, "description")) : Json(nullptr)},
+                               {"of_field", store_id(r, "of_field_id")}, {"of_statistic", store_id(r, "of_statistic_id")}, {"over", store_id(r, "partition_selection_id")},
+                               {"span", parsed(r, "span_json")}, {"n_members", number(r, "n_members") ? Json(*number(r, "n_members")) : Json(nullptr)},
+                               {"members_skipped", number(r, "members_skipped") ? Json(*number(r, "members_skipped")) : Json(nullptr)},
+                               {"dof", real(r, "dof") ? Json(*real(r, "dof")) : Json(nullptr)}, {"scaling", parsed(r, "scaling_json")},
+                               {"options", parsed(r, "options_json")}, {"producer", parsed(r, "producer_json")}};
+    if (!component_names.is_null()) rec.source->made_as["components"] = component_names;
+    Json t{{"unit", opt_text(r, "unit").value_or("")}};
+    value_type_into(t, opt_text(r, "value_type").value_or("scalar"), components);
+    if (dtype.rfind("complex", 0) == 0) {
+      t["number_system"] = "complex";
+      if (t["value_structure"] == "ordered_vector_space") t["value_structure"] = "vector_space";
+    }
+    rec.type = t;
+    rec.factors = on;
+    rec.arrays = {Json{{"part", "values"}, {"layout", "dense"}, {"dtype", dtype}, {"shape", shape}, {"path", path}}};
+    const std::string id = out.ids[text(r, "id")] = known.push(std::move(rec));
+    // schema 56 keeps names per class: a statistic named as another object of its scope (a manifold) leaves that name where it is
+    const std::string acquisition = opt_text(r, "acquisition_id").value_or("");
+    const auto kept_as = known.kept ? known.kept->resolve(RefScope{out.subject_id, acquisition}, name) : std::nullopt;
+    if (given.count({acquisition, name}) || (kept_as && *kept_as != id)) {
+      out.notes.push_back(name + ": a statistic named as another object; named '" + name + " (statistic)'");
+      Row renamed = r;
+      renamed["name"] = name + " (statistic)";
+      ref(renamed, id);
+    } else {
+      ref(r, id);
+    }
+    for (const auto& [axis, space] : axis_names) {   // each space made for an axis, named by it
+      out.refs.emplace_back(RefScope{out.subject_id, acquisition}, name + "/" + axis, space);
+      out.ref_rows.push_back(text(r, "id"));
+    }
+  }
 }
 
 // OPERATORS (§8a): a stored matrix is an import of a linear operator; one stated by its method (analytic) is made by the library's operator for its
@@ -742,12 +975,51 @@ void map_56(const Database& db, const fs::path& folder, Known& known) {
       rec.arrays.push_back(Json{{"part", "cells_" + std::to_string(number(c, "rank").value_or(0))}, {"layout", "dense"}, {"dtype", zarr_dtype(folder, text(c, "path"))},
                                 {"shape", cells.shape()}, {"path", text(c, "path")}});
     }
+    // ONE MANIFOLD PER CONTENT: a manifold equal to one mapped before (its counts, its frame or unit, its positions' and cells' bytes, or its regular
+    // grid) is that object, named twice; so is its positions field. Its key is a row of from_56 ("content <key>"), so a writer's later mapping finds
+    // the object kept before by one indexed read. A manifold with no geometry is not compared (nothing says two such are the same space).
+    const auto cs = opt_text(m, "coordinate_system_id");
+    const auto ladders = [&](const std::string& row) {   // a ladder laid on it is its grid (mapped with the selections): two manifolds with different grids are not one
+      std::string k;
+      for (const auto& l : db.all("SELECT params_json FROM selection WHERE manifold_id = ? AND type = 'ladder' AND status = 'complete' ORDER BY id", {V(row)}))
+        k += "|ladder " + opt_text(l, "params_json").value_or("");
+      return k;
+    };
+    std::optional<std::string> content;
+    if (!home) {
+      const FolderStore store(folder);
+      const auto bytes_of = [&](const std::string& path) {
+        const ArrayReader a = ArrayReader::open(store, path);
+        const std::vector<std::int64_t> start(a.shape().size(), 0);
+        const std::vector<std::uint8_t> b = a.read(start, a.shape());
+        return zarr_dtype(folder, path) + Json(a.shape()).dump() + sha256_hex(std::string(b.begin(), b.end()));
+      };
+      std::string key = rec.type.dump() + "|" + (cs ? known.id(*cs).value_or(unit_of(*cs).value_or("")) : std::string()) + "|";
+      if (opt_text(m, "geometry_form") == std::optional<std::string>("stored")) {
+        key += bytes_of(text(m, "positions_path"));
+        for (const auto& a : rec.arrays) key += "|" + a["part"].get<std::string>() + bytes_of(a["path"].get<std::string>());
+        key += ladders(id56);
+        content = "content " + sha256_hex(key);
+      } else if (opt_text(m, "geometry_form") == std::optional<std::string>("closed_form")) {
+        if (const auto d = db.one("SELECT origin, spacing, unit FROM geometry_dimension WHERE geometry_id = ? ORDER BY ordinal LIMIT 1", {text(m, "geometry_id")}))
+          content = "content " + sha256_hex(key + ladders(id56) + "grid " + Json{real(*d, "origin").value_or(0), real(*d, "spacing").value_or(1), opt_text(*d, "unit").value_or("")}.dump());
+      }
+    }
+    if (const auto same = content ? known.id(*content) : std::nullopt) {
+      out.ids[id56] = *same;
+      ref(m, *same);
+      if (const auto pos = known.id(*content + " positions")) {
+        out.refs.emplace_back(RefScope{out.subject_id, ""}, text(m, "name") + " positions", *pos);
+        out.ref_rows.push_back(id56);
+      }
+      continue;
+    }
     const std::string id = out.ids[id56] = known.push(rec);
+    if (content) out.ids[*content] = id;
     ref(m, id);
     if (home) continue;
 
     // its geometry: stored positions, or a regular grid made from origin and spacing
-    const auto cs = opt_text(m, "coordinate_system_id");
     if (opt_text(m, "geometry_form") == std::optional<std::string>("stored")) {
       const std::string path = text(m, "positions_path");
       ObjectRecord pos;
@@ -758,7 +1030,9 @@ void map_56(const Database& db, const fs::path& folder, Known& known) {
       else if (const auto unit = cs ? unit_of(*cs) : std::nullopt; unit && !unit->empty()) pos.type["unit"] = *unit;
       pos.factors = {Json{{"position", 0}, {"manifold_id", id}, {"degree", 0}}};
       pos.arrays = {Json{{"part", "values"}, {"layout", "dense"}, {"dtype", zarr_dtype(folder, path)}, {"shape", {n0, 3}}, {"path", path}}};
-      { out.refs.emplace_back(RefScope{out.subject_id, ""}, text(m, "name") + " positions", known.push(pos)); out.ref_rows.push_back(id56); }
+      const std::string pos_id = known.push(pos);
+      if (content) out.ids[*content + " positions"] = pos_id;
+      { out.refs.emplace_back(RefScope{out.subject_id, ""}, text(m, "name") + " positions", pos_id); out.ref_rows.push_back(id56); }
     } else if (opt_text(m, "geometry_form") == std::optional<std::string>("closed_form")) {
       const auto d = db.one("SELECT * FROM geometry_dimension WHERE geometry_id = ? ORDER BY ordinal LIMIT 1", {text(m, "geometry_id")});
       if (d) {
@@ -772,7 +1046,9 @@ void map_56(const Database& db, const fs::path& folder, Known& known) {
         pos.type = Json{{"value_structure", "torsor"}, {"number_system", "real"}, {"unit", unit}};
         pos.factors = {Json{{"position", 0}, {"manifold_id", id}, {"degree", 0}}};
         pos.arrays = {Json{{"part", "values"}, {"layout", "analytic"}, {"shape", {n0}}}};
-        { out.refs.emplace_back(RefScope{out.subject_id, ""}, text(m, "name") + " positions", known.push(pos)); out.ref_rows.push_back(id56); }
+        const std::string pos_id = known.push(pos);
+        if (content) out.ids[*content + " positions"] = pos_id;
+        { out.refs.emplace_back(RefScope{out.subject_id, ""}, text(m, "name") + " positions", pos_id); out.ref_rows.push_back(id56); }
       }
     }
   }
@@ -837,6 +1113,7 @@ void map_56(const Database& db, const fs::path& folder, Known& known) {
   }
   map_selections(db, folder, library, imported, ref, known);
   map_measurements(db, folder, imported, ref, known);
+  map_statistics(db, folder, library, imported, ref, known);
   map_operators(db, folder, library, imported, ref, known);
 }
 }  // namespace

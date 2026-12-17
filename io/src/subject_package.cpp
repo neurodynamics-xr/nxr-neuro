@@ -703,7 +703,9 @@ bool counts_as_content(const char* table) {
 // rows it deleted lose their names there. A package with no store yet is left to `migrate store`.
 // a node row stands for itself (its id); a measurement, span or extent row for its selection (its selection_id), read before the row changes, so a
 // deleted row is seen too
-bool is_node_table(const std::string& t) { return t == "manifold" || t == "field" || t == "selection" || t == "operator" || t == "coordinate_system"; }
+bool is_node_table(const std::string& t) {
+  return t == "manifold" || t == "field" || t == "selection" || t == "operator" || t == "coordinate_system" || t == "statistic";
+}
 struct Written {
   bool changed = false;
   std::set<std::pair<std::string, std::string>> rows;   // (table, the id the row stands for)
@@ -746,11 +748,12 @@ void keep_written_objects(DatasetWriter& w, const std::set<std::pair<std::string
 std::function<void(DatasetWriter&)> close_hook(const Database& opened) {
   if (opened.read_only()) return [](DatasetWriter&) {};
   auto written = std::make_shared<Written>();
-  for (const char* t : {"manifold", "field", "selection", "operator", "coordinate_system", "selection_measurement", "selection_span", "selection_extent"}) {
+  for (const char* t : {"manifold", "field", "selection", "operator", "coordinate_system", "statistic", "selection_measurement", "selection_span", "selection_extent"}) {
     const std::string want = is_node_table(t) ? "id" : "selection_id";
     for (const auto& c : opened.all(std::string("PRAGMA table_info(") + t + ")"))
       if (text(c, "name") == want) written->id_column[t] = static_cast<int>(integer(c, "cid"));
   }
+  written->id_column.emplace("statistic", 0);   // a package made before the table: the first statistic adds it (ensure_statistics), its id first
   sqlite3_preupdate_hook(static_cast<sqlite3*>(opened.handle()), &on_row_change, written.get());
   return [written](DatasetWriter& w) {
     Database& db = w.db();

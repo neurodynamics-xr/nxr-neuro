@@ -33,6 +33,7 @@ struct ImportSource {
   std::int64_t mtime_ns = 0;
   std::string importer;
   std::string importer_version;
+  Json made_as;   // what the importer was told of how it was made (a schema-56 statistic's row), kept in import_source; not part of the id
   std::string id() const { return import_id(path, size, mtime_ns, importer, importer_version); }
 };
 
