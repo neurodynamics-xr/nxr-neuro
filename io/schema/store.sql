@@ -138,6 +138,7 @@ CREATE TABLE ref (
   PRIMARY KEY (subject_id, acquisition_id, name)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX ref_object ON ref (object_id);   -- the names an object has
+CREATE INDEX ref_name ON ref (subject_id, name);   -- a name in a subject, whatever acquisition scopes it
 
 -- TRANSITIONAL, removed with schema 56: the schema-56 row each kept object was mapped from (a product or an image manifold, which is no object, keeps
 -- its factors), so that a writer keeps only the objects of the rows it wrote and resolves the rows they name here

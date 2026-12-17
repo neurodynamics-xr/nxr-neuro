@@ -35,7 +35,8 @@ struct ImportSource {
   std::string importer_version;
   Json made_as;   // what the importer was told of how it was made (a schema-56 statistic's row), kept in import_source; not part of the id
   // AN OBJECT CONVERTED FROM A SCHEMA-56 ROW KEEPS THAT ROW'S ID (kept in import_source as `row_id`), so every id held outside the store (a session's
-  // made object stored under its id, a client's cache, a record elsewhere) still names it; every other import is identified by the hash of its source
+  // made object stored under its id, a client's cache, a record elsewhere) still names it; so does an object made in memory from given values (the id
+  // it was made with: its values are never hashed); every other import is identified by the hash of its source
   std::string row_id;
   std::string id() const { return row_id.empty() ? import_id(path, size, mtime_ns, importer, importer_version) : row_id; }
 };
@@ -94,6 +95,9 @@ class ObjectStore {
  public:
   static ObjectStore create(const std::filesystem::path& file);   // a new store (refuses an existing file)
   static ObjectStore open(const std::filesystem::path& file, bool read_only = false);   // refuses another format with the reason
+  // A STORE IN MEMORY: no file; where a process keeps the rows of the objects it makes (the classes' made objects), so that a made object answers
+  // its attributes through the same rows and functions as a stored one
+  static ObjectStore memory();
 
   // keep an object whole; returns its id; an object already kept is returned as it is (nothing written)
   std::string keep(const ObjectRecord& record);
