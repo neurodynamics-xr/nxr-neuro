@@ -392,3 +392,5 @@ test_identity	unit
 test_object_store	unit
 test_store_from_56	unit
 test_object_properties	unit
+test_store_orm	unit
+store_orm_current	guard

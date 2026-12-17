@@ -48,12 +48,11 @@ int main() {
   ObjectStore store = ObjectStore::create(root / "store.sqlite");
   store.add_subject(mapped.subject_id, "S1");
   for (const auto& r : mapped.records) store.keep(r);
-  const Lookup lookup = [&](const std::string& id) { return store.object(id); };
   const auto kept = [&](const std::string& old_id) { return *store.object(mapped.ids.at(old_id)); };
 
   for (const char* name : {"sensors", "clock"}) {
     const auto m = subject->manifold(name);
-    const Json now = properties_of(kept(m->id()), lookup);
+    const Json now = properties_of(store.database(), mapped.ids.at(m->id()));
     for (const char* key : {"kind", "n_vertices", "n_edges", "n_faces", "n_volumes"}) {
       const bool same = now[key] == m->property(key);
       if (!same) std::fprintf(stderr, "%s.%s: store %s, schema 56 %s\n", name, key, now[key].dump().c_str(), m->property(key).dump().c_str());
@@ -62,7 +61,7 @@ int main() {
   }
   for (const char* name : {"gain", "recording"}) {
     const auto f = subject->field(name);
-    const Json now = properties_of(kept(f->id()), lookup);
+    const Json now = properties_of(store.database(), mapped.ids.at(f->id()));
     for (const char* key : {"value_type", "n_components", "unit", "data_type", "cell"}) {
       const bool same = now[key] == f->property(key);
       if (!same) std::fprintf(stderr, "%s.%s: store %s, schema 56 %s\n", name, key, now[key].dump().c_str(), f->property(key).dump().c_str());
@@ -70,7 +69,7 @@ int main() {
     }
   }
   // the recording's factors: the sensors, then the clock (the product is not an object)
-  const Json rec = properties_of(kept(subject->field("recording")->id()), lookup);
+  const Json rec = properties_of(store.database(), mapped.ids.at(subject->field("recording")->id()));
   CHECK(rec["factors"] == Json::array({mapped.ids.at(subject->manifold("sensors")->id()), mapped.ids.at(subject->manifold("clock")->id())}));
   // the array row says what the file holds: a field on a product schema 56 wrote flat stays flat, and the converter is told
   CHECK(kept(subject->field("recording")->id()).arrays[0]["shape"] == Json::array({40}));

@@ -1,0 +1,83 @@
+// The object store's ORM (nxr/io/store/orm.h, generated from store.sql): every lookup uses its index (no scan); typed rows read back what was kept;
+// the derived attributes (a manifold's kind, a field's domain) come from the schema's views. Synthetic only.
+#include <unistd.h>
+
+#include <cstdio>
+#include <filesystem>
+
+#include "check.h"
+#include "nxr/io/object_store.h"
+#include "nxr/io/store/orm.h"
+
+using namespace nxr::io;
+namespace fs = std::filesystem;
+
+namespace {
+ObjectRecord manifold(const std::string& path, Json type, std::vector<Json> arrays = {}) {
+  ObjectRecord r;
+  r.cls = "manifold";
+  r.source = ImportSource{path, 1, 1, "test", "1"};
+  r.type = std::move(type);
+  r.arrays = std::move(arrays);
+  return r;
+}
+ObjectRecord field(const std::string& path, std::vector<std::string> on, Json type = Json{{"value_structure", "ordered_vector_space"}, {"number_system", "real"}}) {
+  ObjectRecord r;
+  r.cls = "field";
+  r.source = ImportSource{path, 1, 1, "test", "1"};
+  r.type = std::move(type);
+  for (std::size_t k = 0; k < on.size(); ++k) r.factors.push_back(Json{{"position", static_cast<std::int64_t>(k)}, {"manifold_id", on[k]}, {"degree", 0}});
+  return r;
+}
+}  // namespace
+
+int main() {
+  const fs::path dir = fs::temp_directory_path() / ("nxr_store_orm_" + std::to_string(::getpid()));
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  ObjectStore s = ObjectStore::create(dir / "store.sqlite");
+  const Database& db = s.database();
+
+  // every generated lookup uses an index or a primary key: none scans a table
+  for (const auto& l : orm::lookups()) {
+    std::vector<Value> params(static_cast<std::size_t>(l.n_params), Value(std::string("x")));
+    bool scans = false;
+    for (const auto& row : db.all(std::string("EXPLAIN QUERY PLAN ") + l.sql, params)) {
+      const std::string detail = text(row, "detail");
+      if (detail.rfind("SCAN", 0) == 0) { std::printf("  %s scans: %s\n", l.name, detail.c_str()); scans = true; }
+    }
+    CHECK(!scans);
+  }
+
+  // kinds: points, line, curve, graph, surface, tetrahedral
+  const std::string pts = s.keep(manifold("pts", Json{{"n0", 4}}));
+  const std::string t = s.keep(manifold("t", Json{{"n0", 10}, {"n1", 9}}));
+  const std::string x = s.keep(manifold("x", Json{{"n0", 5}, {"n1", 4}})), y = s.keep(manifold("y", Json{{"n0", 6}, {"n1", 5}})),
+                    z = s.keep(manifold("z", Json{{"n0", 7}, {"n1", 6}}));
+  const std::string fibre = s.keep(manifold("fibre", Json{{"n0", 3}, {"n1", 2}}));
+  s.keep(field("fibre positions", {fibre}, Json{{"value_structure", "torsor"}, {"number_system", "real"}, {"n_components", 3}}));
+  const std::string net = s.keep(manifold("net", Json{{"n0", 3}, {"n1", 3}},
+                                          {Json{{"part", "cells_1"}, {"layout", "dense"}, {"dtype", "int32"}, {"shape", {3, 2}}, {"path", "net/edges"}}}));
+  const std::string cortex = s.keep(manifold("cortex", Json{{"n0", 4}, {"n1", 5}, {"n2", 2}}));
+  const std::string tet = s.keep(manifold("tet", Json{{"n0", 4}, {"n1", 6}, {"n2", 4}, {"n3", 1}}));
+  const auto kind = [&](const std::string& id) { return orm::manifold_attributes_of(db, id)->kind.value_or(""); };
+  CHECK(kind(pts) == "points" && kind(t) == "line" && kind(fibre) == "curve" && kind(net) == "graph" && kind(cortex) == "surface" && kind(tet) == "tetrahedral");
+  CHECK(orm::manifold_attributes_of(db, cortex)->rank == 2);
+
+  // domains: one factor (its kind), image, volume, product
+  const auto domain = [&](const std::string& id) { return orm::field_attributes_of(db, id)->domain.value_or(""); };
+  const std::string thickness = s.keep(field("thickness", {cortex}));
+  const std::string slice = s.keep(field("slice", {x, y}));
+  const std::string mri = s.keep(field("mri", {x, y, z}));
+  const std::string recording = s.keep(field("recording", {pts, t}));
+  CHECK(domain(thickness) == "surface" && domain(slice) == "image" && domain(mri) == "volume" && domain(recording) == "product");
+  CHECK(orm::field_attributes_of(db, mri)->n_factors == 3);
+
+  // typed rows and lookups: what lives on a manifold, the object's row, a ref
+  CHECK(orm::factor_on(db, cortex).size() == 1 && orm::factor_on(db, cortex)[0].object_id == thickness);
+  CHECK(orm::object_key(db, mri)->class_ == "field");
+  CHECK(orm::manifold_type_key(db, t)->n1 == 9);
+  s.close();
+  fs::remove_all(dir);
+  return nxrtest::finish("test_store_orm");
+}

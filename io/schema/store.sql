@@ -154,7 +154,8 @@ CREATE TABLE manifold_type (
   n0        INTEGER NOT NULL CHECK (n0 >= 0),
   n1        INTEGER CHECK (n1 IS NULL OR n1 >= 0),
   n2        INTEGER CHECK (n2 IS NULL OR (n1 IS NOT NULL AND n2 >= 0)),
-  n3        INTEGER CHECK (n3 IS NULL OR (n2 IS NOT NULL AND n3 >= 0))
+  n3        INTEGER CHECK (n3 IS NULL OR (n2 IS NOT NULL AND n3 >= 0)),
+  rank      INTEGER GENERATED ALWAYS AS (CASE WHEN n3 IS NOT NULL THEN 3 WHEN n2 IS NOT NULL THEN 2 WHEN n1 IS NOT NULL THEN 1 ELSE 0 END) VIRTUAL   -- derived
 ) STRICT;
 
 -- a field: a cochain with values in a coefficient structure, or a map into a manifold (values_in)
@@ -258,3 +259,33 @@ CREATE TABLE array (
   CHECK ((layout = 'analytic') = (dtype IS NULL)),
   CHECK ((layout IN ('csr', 'csc')) = (nnz IS NOT NULL))
 ) STRICT, WITHOUT ROWID;
+
+-- ── DERIVED ATTRIBUTES: computed from the stored ones, never stored (one definition, read by every host) ─────────────────────────────────────────
+-- a manifold's KIND, the convenience name every caller uses, from its rank and what is stored with it:
+--   points (rank 0) · line (rank 1 in consecutive order: time, frequency, an axis) · curve (a line with positions in space: a fibre)
+--   · graph (rank 1 with its edges stored) · surface (rank 2) · tetrahedral (rank 3)
+CREATE VIEW manifold_attributes AS
+SELECT m.object_id AS object_id, m.n0 AS n0, m.n1 AS n1, m.n2 AS n2, m.n3 AS n3, m.rank AS rank,
+       CAST(CASE m.rank WHEN 3 THEN 'tetrahedral' WHEN 2 THEN 'surface'
+            WHEN 1 THEN (CASE
+              WHEN EXISTS (SELECT 1 FROM array a WHERE a.object_id = m.object_id AND a.part = 'cells_1') THEN 'graph'
+              WHEN EXISTS (SELECT 1 FROM factor x JOIN field_type p ON p.object_id = x.object_id
+                           WHERE x.manifold_id = m.object_id AND x.degree = 0 AND p.value_structure = 'torsor' AND p.n_components >= 2) THEN 'curve'
+              ELSE 'line' END)
+            ELSE 'points' END AS TEXT) AS kind
+FROM manifold_type m;
+
+-- a field's DOMAIN: its factors' count and total degree, and its convenience name: the factor's kind for one factor; image (two lines) and
+-- volume (three lines) for a grid, which is a product of lines and not an object of its own; product otherwise
+CREATE VIEW field_attributes AS
+SELECT f.object_id AS object_id, f.value_structure AS value_structure, f.number_system AS number_system, f.n_components AS n_components,
+       f.unit AS unit, f.values_in AS values_in,
+       CAST((SELECT count(*) FROM factor x WHERE x.object_id = f.object_id) AS INTEGER) AS n_factors,
+       CAST((SELECT coalesce(sum(x.degree), 0) FROM factor x WHERE x.object_id = f.object_id) AS INTEGER) AS degree,
+       CAST((SELECT CASE
+                WHEN count(*) = 1 THEN max(k.kind)
+                WHEN count(*) = sum(k.kind = 'line') AND count(*) = 2 THEN 'image'
+                WHEN count(*) = sum(k.kind = 'line') AND count(*) = 3 THEN 'volume'
+                ELSE 'product' END
+             FROM factor x JOIN manifold_attributes k ON k.object_id = x.manifold_id WHERE x.object_id = f.object_id) AS TEXT) AS domain
+FROM field_type f;
