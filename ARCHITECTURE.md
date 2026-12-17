@@ -41,8 +41,8 @@ composable.
 - **Names say what a function computes** (`phaseCurrent`, `power`, `phaseGradient`), never how the code is organised (`sums`, `readout`).
 - **One measurement system, no competing definitions** (`docs/specs/2026-11-17-consolidation.md`). Every selection is made by one of five maker nodes
   (`grid.dyadic_surface`, `grid.time_grid`, `grid.bands`, `grid.product`, `selection.events.*`); every reduction is one of four operations, each with ONE
-  implementation (`nxr::selection`: `reduce`, `roll_up`; `nxr::statistics`: `summarize`, `estimate`); values over members live in one table (`selection_measurement`; `statistic`
-  holds statistics, never a member axis); every measuring pipeline is the one `measure` definition fed by a field chain, its presets only named parameter sets.
+  implementation (`nxr::selection`: `reduce`, `roll_up`; `nxr::statistics`: `summarize`, `estimate`); values over members live in one table (`selection_measurement`; a statistic is a
+  Field on the spaces its axes are, in the object store below; schema 56's `statistic` table, never a member axis, is read by the conversion until the class switch); every measuring pipeline is the one `measure` definition fed by a field chain, its presets only named parameter sets.
   A retired name is refused with the name of what replaces it, never kept as an alias. Every selection parameter is a quantity with a unit in a named chart (a band
   in Hz, a tile in mm, a duration in s), never a bare level index; levels are resolved from quantities in closed form and recorded with the snapped quantity.
   **Roll-ups exist in io's query AND in compute**: each measure's merge rule (sum, max, min, mean via sum and count, ratios derived at read) is DATA in the measures
@@ -270,6 +270,36 @@ form is never a duplicate of the spectral one) and its realisations per engine (
 library's table is written from the declarations (`libraryTable`), and the bindings read the same list (`nxr_neuro.operations`; WebAssembly
 `operators.operationLibrary` / `operators.findOperation` / `operators.libraryTable`). A new operation, or a new realisation of one, adds or extends its declaration in the same change; the test
 `test_operation_library` keeps the declarations consistent (controlled lists, layers, every named function present in its file).
+
+## Decided structure (2026-12-17): the object store; four classes and nothing else
+
+Each subject package holds an OBJECT STORE beside its schema-56 database (`store.sqlite`, `io/schema/store.sql`, format 103;
+`io/include/nxr/io/object_store.h`). Schema 56 stays the primary record until the class switch; the writers keep the store when they close
+(`subject_package.cpp`), and `nxr-neuro migrate store` makes or remakes it for a package written before. A store that cannot follow a write
+is set aside (`store.sqlite.stale`), never deleted.
+- **Four classes, one base.** Every row of `object` is a Manifold, Field, Selection or Operator, and is either MADE (the Operator that made it, its
+  `input` rows by slot, its `parameters`, `code_version` and `output`) or IMPORTED (`import_source`): exactly one, enforced by CHECKs. How an object
+  was made is part of the object; there is no separate derivation or realisation table. Names are `ref` rows (subject, acquisition, name);
+  an object of another package is named with its `home`.
+- **Cells are rows.** `cells(manifold_id, degree, dual, n)` lists a manifold's cells; the `factor` rows (a product's factors, and the cells a Field lives on), an Operator's ends (`in_` and
+  `out_` manifold, degree, dual, value structure) reference them by a composite key, so a degree or a dual a manifold does not
+  have cannot be named. Every other table is a controlled list (value structures, number systems, bundles, families, toolboxes, layouts, dtypes).
+- **A statistic is a Field** on the product of the spaces its axes are, made by the Operator that estimated it; there is no statistic class.
+  The conversion places each schema-56 axis: a manifold of the axis's size; a selection's parts (a pick's members, made by restriction); a stated
+  consecutive range of another manifold (a Selection, the Field on its members); listed chunk windows (the tiles of the line's tiling); a last axis
+  of named components (the Field's channels); listed values (a line when evenly spaced, else points); an index axis (an index line). What
+  cannot be placed is left out with its reason. A converted statistic keeps how schema 56 described it (`import_source.made_as`).
+- **One object per content.** Manifolds of equal content are one object (content-keyed), so axes repeated by many statistics are stored once.
+- **Queries read rows through indexes** (`io/include/nxr/io/store/`: `column.h`, `query.h`, `orm.h`): `orm::query<Class>(db).filter(...)`; an
+  object's properties come from its rows (`properties_of`), never from its arrays.
+- **Fields from formulas.** The form `expression` (L-P11) makes a Field from a formula in its manifold's coordinates: a line's dimension (`time`),
+  a volume's `i j k` and `x y z` (millimetres, through `voxel_to_mm`), points' `x y z`; a coordinate the manifold does not have is refused by
+  `check_fits`. With `threshold` (L-S05: the cells with values in `[low, high)`, or in a set of codes) and `laplacian` (L-E02: `D - A` of a line's or
+  a lattice's grid graph), a field is defined, operated on and selected from in one composition, run by the C++ engine
+  (`session/src/cpu_engine.cpp`) and reached from Python as `nxr_neuro.operations.execute(composition)`.
+- **Drawing reads the same attributes.** A chart receives each object's description once, in these attribute names (kind, rank, cells, coordinate
+  system, unit, a line's origin and spacing, a volume's shape and `voxel_to_mm`, a product's factors; a Field's cells, value type and components),
+  and builds what it draws on from it; nothing between the store and the chart re-derives an attribute from an array.
 
 ## Decided structure (2026-11-17): data access, verbs, pipelines, faces
 
