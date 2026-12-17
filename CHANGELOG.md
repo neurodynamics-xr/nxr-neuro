@@ -12,7 +12,15 @@
   (`Session::set_engine`): admitted on its bytes, its held outputs put back as made objects. The operations library's declarations are their own
   library (`nxr_operations`), linked by io's classes. Version 0.5.38.
 
+### Changed
+- A LABELLING IS AN INTEGER FIELD into its lookup table (`Field::labelling`, its parts `Field::parts`; Python `Field.labelling`, `.parts`; wasm
+  `Field.labelling`, `.parts`), and the MEASUREMENTS of a selection's parts are FIELDS on those parts: `Subject::measurements` returns the field kept
+  under the measurement's key (`measurement_key`); the session stores a field on a lookup table with `keep_object`. A lookup table's id is its
+  content's. A made sparse operator keeps its layout, a made volume is of kind `volume`. Version 0.5.39.
+
 ### Removed
+- `Measurements` (C++, Python, wasm) and `Selection::labelling` (Python `StoredSelection.labelling`, wasm `Selection.labelling`): a labelling is a
+  field and a measurement is a field on its parts (above).
 - `LinearOperator` and `Space` from the bindings (Python `nn.LinearOperator`, `Operator.linear()`; wasm `LinearOperator`, `Operator.linear()`): the
   C++ engine's linear forms stay internal behind the one Operator. `describe(LinearOperator)`, `describe(Json)`, `check_fits(Json)`,
   `check_fits(Field, Space)`, `$defs.linear_description`, `$defs.linear_space`, `$defs.linear_node` and `$defs.compute_graph` (version 0).
