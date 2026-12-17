@@ -17,6 +17,8 @@ import { Lic, type LicOptions } from './Lic'
 import { buildSurfaceArrows, solidVertexColors, type SurfaceArrow, type SurfaceArrowGeometry } from './surfaceArrows'
 import type { LegendEntry } from './AxesLegend'
 import { Particles, type ParticlesOptions } from './Particles'
+import { draw as drawObject, drawAsync as drawObjectAsync, type DrawOptions } from './objects/draw'
+import type { Field, Manifold, Selection } from './objects/core'
 import { Traces, type TracesOptions } from './Traces'
 import { Fibers, FiberChevrons, type FibersOptions, type ChevronOptions } from './Fibers'
 import { Volume, type VolumeOptions } from './Volume'
@@ -521,6 +523,20 @@ export class Axes extends GraphicsObject implements AxesLike {
    */
   fill(placement: Placement, upper: FieldSource, opts?: FillOptions): Fill {
     return this.addDrawable(new Fill(this, placement, upper, opts))
+  }
+
+  /**
+   * DRAW a core object, the drawable chosen from its attributes (see `objects/draw.ts` for the table): a Field on a surface, a volume, points or a product
+   * of points and a line; a Selection as a mask on its manifold's drawable; a Manifold alone as its geometry. A Field or Selection lies on a manifold the
+   * object does not hold: hand it beside, `draw(field, { on: manifold })` (refused when the ids differ). A combination with no drawing throws, naming it.
+   * Colour map, range, opacity and visibility are `options`: the chart's.
+   */
+  draw(object: Manifold | Field | Selection, options?: DrawOptions): Drawable {
+    return drawObject(this, object, options)
+  }
+  /** `draw`, reading back first the values of a field held in a device buffer the chart does not share (the slow path) */
+  drawAsync(object: Manifold | Field | Selection, options?: DrawOptions): Promise<Drawable> {
+    return drawObjectAsync(this, object, options)
   }
 
   /** Add a Traces drawable (fat polyline) to this axes. */

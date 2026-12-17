@@ -20,8 +20,6 @@ const PUBLIC_API = [
   'createFigure', 'logTicks', 'niceTicks', 'REQUIRED_STORAGE_BUFFERS',
   // placements
   'gridPlacement', 'isMovable', 'isParametric', 'meshPlacement', 'pointsPlacement', 'linePlacement', 'placementOf', 'latticeToWorld',
-  // the objects' descriptions
-  'checkManifold', 'checkField', 'cellCount', 'fieldElem',
   // a field on cells of a rank (vertices, edges, faces)
   'primalRankOf', 'faceCellMesh', 'edgeCellMesh',
   // field data + what a third-party drawable needs to accept it

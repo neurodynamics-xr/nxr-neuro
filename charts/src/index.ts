@@ -45,9 +45,8 @@ export type {
  *  when it must not retract the producer's write access. See its own doc. */
 export { asReadOnly } from './storage-access'
 
-/* ── Placements: what a field is defined on — see docs/FOUNDATIONS.md §1.1 ─────────
-   Rectilinear, curvilinear and unstructured geometries differ ONLY in
-   `positionAt`, which is why a new coordinate system needs no new chart type. */
+/* ── Placements: where each address of a drawable sits (internal to the drawables; a drawable is handed a core Manifold, which `placementOf` turns into one) ──
+   Rectilinear, curvilinear and unstructured geometries differ ONLY in `positionAt`, which is why a new coordinate system needs no new drawable. */
 export type { Placement, MovablePlacement, ParametricPlacement } from './placement/Placement'
 export { isMovable, isParametric } from './placement/Placement'
 export { gridPlacement } from './placement/gridPlacement'
@@ -58,11 +57,13 @@ export { pointsPlacement } from './placement/pointsPlacement'
 export type { PointsPlacement } from './placement/pointsPlacement'
 export { linePlacement } from './placement/linePlacement'
 export type { LinePlacement, LineSpec } from './placement/linePlacement'
-export { placementOf, latticeToWorld } from './placement/placementOf'
-export type { AnyPlacement, ProductPlacement, PlacementArrays } from './placement/placementOf'
-/* the objects' descriptions, in the attribute names of manifolds, fields, selections and operators: what a host sends, what `placementOf` reads */
-export { checkManifold, checkField, cellCount, fieldElem } from './objects/describe'
-export type { ManifoldDescription, FieldDescription, SelectionDescription, OperatorDescription, Description, ManifoldKind, CellCount, CoordinateSystem } from './objects/describe'
+
+/* ── The core's objects: `axes.draw(manifold | field | selection, options)`, from attributes ─────────────────────────────────────────────────────────
+   Typed against the core's classes (`objects/core.ts`, types only: the page loads the WebAssembly module and hands its objects in). */
+export { placementOf, latticeToWorld } from './objects/fromManifold'
+export type { AnyPlacement, ProductPlacement, PlacementOptions } from './objects/fromManifold'
+export type { DrawOptions } from './objects/draw'
+export type { Manifold, Field, Selection, Operator, DeviceArray } from './objects/core'
 
 /* ── Drawables ───────────────────────────────────────────────────────────────── */
 export { Fill } from './Fill'

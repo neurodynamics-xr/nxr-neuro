@@ -6,15 +6,17 @@ animation `Clock`, a self-contained colormap atlas (`public/colormaps`) and a re
 compute and storage buffers live outside it). `src/engine/tsl/describedOperator.ts` runs a described operator through three's TSL on the renderer the
 charts draw with.
 
-The package is being refactored onto nxr-neuro's four classes (Manifold, Field, Selection, Operator): a chart reads the same objects and the same
-buffers as the core, instead of keeping classes of its own. Until that is done, parts of the object model here (`src/domain`, `src/objects`,
-`src/field`, `src/selection`) carry their own names and are being mapped onto the four classes.
+The package is typed against nxr-neuro's four classes (Manifold, Field, Selection, Operator; `src/objects/core.ts` re-exports the types of
+`bindings/wasm-io/js/core.d.ts`, type only: the page loads the WebAssembly module and hands its objects in). `axes.draw(object, options)` chooses the
+drawable from the object's attributes (a Field on a surface, a volume, points or a product of points and a line; a Selection; a Manifold alone) and
+refuses a combination with no drawing, naming it. `src/objects/fromManifold.ts` is the one place a Manifold becomes what a drawable needs on the GPU
+(a `Placement`: where each address sits). Colour map, range, opacity and visibility are options of the chart.
 
 ## Tests
 
 Install once: `npm install` in this folder (three is a peer dependency and a dev dependency).
 
-- Unit tests: `npx vitest run`
+- Unit tests: `npx vitest run`; types: `npx tsc --noEmit -p .`
 - GPU tests (`*.gpu.test.ts`): `npx vitest run -c vitest.gpu.config.ts <file>`, e.g. `src/engine/tsl/chartReadsResult.gpu.test.ts`.
   They run in headless Chrome with WebGPU through Playwright (installed Google Chrome, channel `chrome`; a real adapter, Metal on a Mac). Run one file at
   a time.
