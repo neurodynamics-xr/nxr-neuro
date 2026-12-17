@@ -56,7 +56,7 @@ int main() {
   d.execute("INSERT INTO array (object_id, part, layout, dtype, shape, path) VALUES ('f', 'values', 'dense', 'float32', '[3]', 'source/f')");
   // an operator and a field made by it: the derivation names both
   d.execute("INSERT INTO object (id, class, import_source, created_utc) VALUES ('op', 'operator', '{\"library\":\"L-E01\"}', ?)", {V(now)});
-  d.execute("INSERT INTO operator_type (object_id, library_id, form, family, toolbox, linearity) VALUES ('op', 'L-E01', 'sparse', 'endomorphism', 'exterior calculus', 'linear')");
+  d.execute("INSERT INTO operator_type (object_id, library_id, form, linearity) VALUES ('op', 'L-E01', 'sparse', 'linear')");
   d.execute("INSERT INTO slot (operator_id, direction, position, name, class, manifold_id, degree) VALUES ('op', 'in', 0, 'x', 'field', 'm', 0)");
   d.execute("INSERT INTO slot (operator_id, direction, position, name, class, manifold_id, degree) VALUES ('op', 'out', 0, 'y', 'field', 'm', 0)");
   d.tx_begin();

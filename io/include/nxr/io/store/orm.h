@@ -652,46 +652,22 @@ struct OperatorType {
   static constexpr const char* table = "operator_type";
   std::string object_id{};
   std::optional<std::string> library_id;
-  std::optional<std::string> name;
-  std::optional<std::string> signature;
   std::string form{};
-  std::optional<std::string> family;
-  std::optional<std::string> toolbox;
   std::string linearity{};
-  std::optional<std::string> maths;
-  std::optional<std::string> cell_form;
-  std::optional<std::string> spectral_form;
-  std::optional<std::string> tags;
   static OperatorType from_row(const Row& r) {
     OperatorType x;
     x.object_id = text(r, "object_id");
     x.library_id = opt_text(r, "library_id");
-    x.name = opt_text(r, "name");
-    x.signature = opt_text(r, "signature");
     x.form = text(r, "form");
-    x.family = opt_text(r, "family");
-    x.toolbox = opt_text(r, "toolbox");
     x.linearity = text(r, "linearity");
-    x.maths = opt_text(r, "maths");
-    x.cell_form = opt_text(r, "cell_form");
-    x.spectral_form = opt_text(r, "spectral_form");
-    x.tags = opt_text(r, "tags");
     return x;
   }
   Json to_json() const {
     Json j = Json::object();
     j["object_id"] = object_id;
     j["library_id"] = library_id ? Json(*library_id) : Json();
-    j["name"] = name ? Json(*name) : Json();
-    j["signature"] = signature ? Json(*signature) : Json();
     j["form"] = form;
-    j["family"] = family ? Json(*family) : Json();
-    j["toolbox"] = toolbox ? Json(*toolbox) : Json();
     j["linearity"] = linearity;
-    j["maths"] = maths ? Json(*maths) : Json();
-    j["cell_form"] = cell_form ? Json(*cell_form) : Json();
-    j["spectral_form"] = spectral_form ? Json(*spectral_form) : Json();
-    j["tags"] = tags ? Json(*tags) : Json();
     return j;
   }
 };
@@ -806,6 +782,52 @@ struct Array {
     j["fill_value"] = fill_value ? Json(*fill_value) : Json();
     j["nnz"] = nnz ? Json(*nnz) : Json();
     j["path"] = path ? Json(*path) : Json();
+    return j;
+  }
+};
+
+// the table `operation`
+struct Operation {
+  static constexpr const char* table = "operation";
+  std::string library_id{};
+  std::optional<std::string> name;
+  std::optional<std::string> signature;
+  std::optional<std::string> form;
+  std::optional<std::string> family;
+  std::optional<std::string> toolbox;
+  std::optional<std::string> linearity;
+  std::optional<std::string> maths;
+  std::optional<std::string> cell_form;
+  std::optional<std::string> spectral_form;
+  std::optional<std::string> tags;
+  static Operation from_row(const Row& r) {
+    Operation x;
+    x.library_id = text(r, "library_id");
+    x.name = opt_text(r, "name");
+    x.signature = opt_text(r, "signature");
+    x.form = opt_text(r, "form");
+    x.family = opt_text(r, "family");
+    x.toolbox = opt_text(r, "toolbox");
+    x.linearity = opt_text(r, "linearity");
+    x.maths = opt_text(r, "maths");
+    x.cell_form = opt_text(r, "cell_form");
+    x.spectral_form = opt_text(r, "spectral_form");
+    x.tags = opt_text(r, "tags");
+    return x;
+  }
+  Json to_json() const {
+    Json j = Json::object();
+    j["library_id"] = library_id;
+    j["name"] = name ? Json(*name) : Json();
+    j["signature"] = signature ? Json(*signature) : Json();
+    j["form"] = form ? Json(*form) : Json();
+    j["family"] = family ? Json(*family) : Json();
+    j["toolbox"] = toolbox ? Json(*toolbox) : Json();
+    j["linearity"] = linearity ? Json(*linearity) : Json();
+    j["maths"] = maths ? Json(*maths) : Json();
+    j["cell_form"] = cell_form ? Json(*cell_form) : Json();
+    j["spectral_form"] = spectral_form ? Json(*spectral_form) : Json();
+    j["tags"] = tags ? Json(*tags) : Json();
     return j;
   }
 };
@@ -992,6 +1014,7 @@ struct OperatorAttributes {
   std::optional<std::string> family;
   std::optional<std::string> toolbox;
   std::optional<std::int64_t> layer;
+  std::optional<std::string> maths;
   std::optional<std::string> linearity;
   std::optional<std::string> linear;
   std::optional<std::string> from_manifold;
@@ -1015,6 +1038,7 @@ struct OperatorAttributes {
     x.family = opt_text(r, "family");
     x.toolbox = opt_text(r, "toolbox");
     x.layer = is_null(r, "layer") ? std::nullopt : std::optional<std::int64_t>(integer(r, "layer"));
+    x.maths = opt_text(r, "maths");
     x.linearity = opt_text(r, "linearity");
     x.linear = opt_text(r, "linear");
     x.from_manifold = opt_text(r, "from_manifold");
@@ -1040,6 +1064,7 @@ struct OperatorAttributes {
     j["family"] = family ? Json(*family) : Json();
     j["toolbox"] = toolbox ? Json(*toolbox) : Json();
     j["layer"] = layer ? Json(*layer) : Json();
+    j["maths"] = maths ? Json(*maths) : Json();
     j["linearity"] = linearity ? Json(*linearity) : Json();
     j["linear"] = linear ? Json(*linear) : Json();
     j["from_manifold"] = from_manifold ? Json(*from_manifold) : Json();
@@ -1305,6 +1330,10 @@ inline std::vector<Array> array_key(const Database& db, const std::string& objec
   for (const auto& r : db.all("SELECT * FROM array WHERE object_id = ?", {V(object_id)})) out.push_back(Array::from_row(r));
   return out;
 }
+inline std::optional<Operation> operation_key(const Database& db, const std::string& library_id) {
+  const auto r = db.one("SELECT * FROM operation WHERE library_id = ?", {V(library_id)});
+  return r ? std::optional<Operation>(Operation::from_row(*r)) : std::nullopt;
+}
 inline std::optional<ManifoldAttributes> manifold_attributes_of(const Database& db, const std::string& object_id) {
   const auto r = db.one("SELECT * FROM manifold_attributes WHERE object_id = ?", {V(object_id)});
   return r ? std::optional<ManifoldAttributes>(ManifoldAttributes::from_row(*r)) : std::nullopt;
@@ -1447,6 +1476,7 @@ inline const std::vector<Lookup>& lookups() {
       {"realisation_key/1", "SELECT * FROM realisation WHERE operator_id = ?", 1},
       {"array_key/2", "SELECT * FROM array WHERE object_id = ? AND part = ?", 2},
       {"array_key/1", "SELECT * FROM array WHERE object_id = ?", 1},
+      {"operation_key/1", "SELECT * FROM operation WHERE library_id = ?", 1},
       {"manifold_attributes_of/1", "SELECT * FROM manifold_attributes WHERE object_id = ?", 1},
       {"field_attributes_of/1", "SELECT * FROM field_attributes WHERE object_id = ?", 1},
       {"operator_attributes_of/1", "SELECT * FROM operator_attributes WHERE object_id = ?", 1},

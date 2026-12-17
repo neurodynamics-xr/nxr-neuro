@@ -25,8 +25,28 @@ std::string store_tables_sql() {
 }
 void make_views(const Database& db) {
   std::string views = std::string(store_sql()).substr(std::string(store_sql()).find(kViewsHeading));
-  for (std::size_t at = 0; (at = views.find("CREATE VIEW ", at)) != std::string::npos; at += 17) views.replace(at, 12, "CREATE TEMP VIEW ");
+  for (const char* what : {"VIEW ", "TABLE "})
+    for (std::size_t at = 0; (at = views.find(std::string("CREATE ") + what, at)) != std::string::npos; at += 12) views.replace(at, 7, "CREATE TEMP ");
   db.exec_script(views);
+  // the operations library's declarations
+  for (const auto& op : operations_library().operations) {
+    std::vector<Value> values;
+    for (const char* c : {"library_id", "name", "signature", "form", "family", "toolbox", "linearity", "maths", "cell_form", "spectral_form", "tags"})
+      values.push_back(op.at(c).is_null() ? Value(std::monostate{}) : Value(op.at(c).get<std::string>()));
+    db.execute("INSERT INTO temp.operation VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", values);
+  }
+}
+// the operator objects of the library's declarations, by object id (a derivation names one; `write` keeps it with the first object it made)
+const std::map<std::string, ObjectRecord>& library_operators_by_id() {
+  static const std::map<std::string, ObjectRecord> by_id = [] {
+    std::map<std::string, ObjectRecord> m;
+    for (const auto& op : operations_library().operations) {
+      ObjectRecord r = library_operator(op.at("library_id").get<std::string>());
+      m.emplace(r.id(), std::move(r));
+    }
+    return m;
+  }();
+  return by_id;
 }
 const char* type_table(const std::string& cls) {
   if (cls == "manifold") return "manifold_type";
@@ -80,27 +100,24 @@ ObjectStore ObjectStore::create(const fs::path& file) {
   db.exec_script(store_tables_sql());
   make_views(db);
   db.execute("INSERT INTO meta (key, value) VALUES ('format', ?), ('created_utc', ?)", {std::to_string(kStoreFormat), now_utc()});
-  ObjectStore store(std::move(db), true);
-  // every store holds the operations library: one operator object per row, named by its id in the store's own scope
-  const auto library = operations_library();
-  store.db_.execute("BEGIN IMMEDIATE");
-  try {
-    store.db_.execute("INSERT INTO meta (key, value) VALUES ('operations_version', ?)", {library.version});
-    for (const auto& op : library.operators) {
-      const std::string id = op.id();
-      store.write(op, id);
-      store.db_.execute("INSERT INTO ref (subject_id, acquisition_id, name, object_id, set_utc) VALUES ('', '', ?, ?, ?)",
-                        {op.type.at("library_id").get<std::string>(), id, now_utc()});
-    }
-    store.db_.execute("COMMIT");
-  } catch (...) {
-    store.db_.execute("ROLLBACK");
-    throw;
-  }
-  return store;
+  return ObjectStore(std::move(db), true);
 }
 
-OperationsLibrary operations_library() {
+ObjectRecord library_operator(const std::string& library_id) {
+  const auto& library = operations_library();
+  for (const auto& op : library.operations)
+    if (op.at("library_id") == library_id) {
+      ObjectRecord r;
+      r.cls = "operator";
+      r.source = ImportSource{library_id, 0, 0, "operations library", library.version};
+      r.type = Json{{"library_id", library_id}, {"form", "operation"}, {"linearity", op.at("linearity").is_null() ? Json("general") : op.at("linearity")}};
+      return r;
+    }
+  throw Error(code::not_found, "the operations library has no row " + library_id);
+}
+
+const OperationsLibrary& operations_library() {
+  static const OperationsLibrary library = [] {
   static const std::string csv =
 #include "gen/operations_csv.inc"
       ;
@@ -150,15 +167,13 @@ OperationsLibrary operations_library() {
   for (std::size_t k = 1; k < rows.size(); ++k) {
     const auto& r = rows[k];
     if (r.size() != head.size()) throw Error(code::invalid_argument, "the operations library's row " + std::to_string(k) + " has " + std::to_string(r.size()) + " fields");
-    ObjectRecord op;
-    op.cls = "operator";
-    op.source = ImportSource{col(r, "id").get<std::string>(), 0, 0, "operations library", out.version};
-    op.type = Json{{"library_id", col(r, "id")}, {"name", col(r, "name")}, {"signature", col(r, "signature")}, {"form", "operation"},
-                   {"family", col(r, "family")}, {"toolbox", col(r, "toolbox")}, {"linearity", col(r, "linearity")}, {"maths", col(r, "maths")},
-                   {"cell_form", col(r, "cell_form")}, {"spectral_form", col(r, "spectral_form")}, {"tags", col(r, "tags")}};
-    out.operators.push_back(std::move(op));
+    out.operations.push_back(Json{{"library_id", col(r, "id")}, {"name", col(r, "name")}, {"signature", col(r, "signature")}, {"form", "operation"},
+                                  {"family", col(r, "family")}, {"toolbox", col(r, "toolbox")}, {"linearity", col(r, "linearity")}, {"maths", col(r, "maths")},
+                                  {"cell_form", col(r, "cell_form")}, {"spectral_form", col(r, "spectral_form")}, {"tags", col(r, "tags")}});
   }
   return out;
+  }();
+  return library;
 }
 
 ObjectStore ObjectStore::open(const fs::path& file, bool read_only) {
@@ -210,6 +225,11 @@ void ObjectStore::write(const ObjectRecord& r, const std::string& id) {
   const char* table = type_table(r.cls);
   {
     if (r.derivation) {
+      // the operator it was made by is kept with it: a library operation's object, written here the first time an object made by it is kept
+      if (!orm::object_key(db_, r.derivation->operator_id)) {
+        const auto& library = library_operators_by_id();
+        if (const auto op = library.find(r.derivation->operator_id); op != library.end()) write(op->second, op->first);
+      }
       const std::string did = r.derivation->id();
       if (!orm::derivation_key(db_, did)) {
         db_.execute("INSERT INTO derivation (id, operator_id, parameters, code_version) VALUES (?, ?, ?, ?)",

@@ -72,11 +72,16 @@ struct KeptObject {
 };
 
 // the operations library shipped with nxr-neuro (io/schema/operations.csv): every operation as a general operator object, and its version
+// THE OPERATIONS LIBRARY: the code's declarations (abstract: no object id), one JSON a row {library_id, name, signature, form, family, toolbox,
+// linearity, maths, cell_form, spectral_form, tags}
 struct OperationsLibrary {
   std::string version;
-  std::vector<ObjectRecord> operators;
+  std::vector<Json> operations;
 };
-OperationsLibrary operations_library();
+const OperationsLibrary& operations_library();
+// THE OPERATOR OBJECT of a declaration with nothing bound (what a derivation by that operation names); a store keeps it only when an object it keeps
+// was made by it. Error(not_found) for an id the library lacks.
+ObjectRecord library_operator(const std::string& library_id);
 
 class ObjectStore {
  public:

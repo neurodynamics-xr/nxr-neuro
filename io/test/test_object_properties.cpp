@@ -129,8 +129,7 @@ int main() {
   CHECK(properties_of(store.database(), mapped.ids.at(subject->operator_("mix")->id()))["linear"] == true);
   CHECK(properties_of(store.database(), mapped.ids.at(subject->field("recording")->id()))["shape"] == Json::array({40}));
   CHECK(properties_of(store.database(), mapped.ids.at(subject->operator_("mix")->id()))["library_id"] == "L-E11");
-  CHECK(properties_of(store.database(), mapped.ids.at(subject->operator_("pick")->id()))["toolbox"] ==
-        properties_of(store.database(), store.resolve(RefScope{"", ""}, "L-M19").value())["toolbox"]);
+  CHECK(properties_of(store.database(), mapped.ids.at(subject->operator_("pick")->id()))["toolbox"] == "anatomy");   // its declaration's (L-M19)
 
   // the recording's factors: the sensors, then the clock (the product is not an object)
   const Json rec = properties_of(store.database(), mapped.ids.at(subject->field("recording")->id()));
@@ -177,7 +176,7 @@ int main() {
         for (const auto& r : kept.database().all("SELECT id FROM object WHERE class IN ('manifold', 'field', 'selection', 'operator')")) {
           const Json p = properties_of(kept.database(), text(r, "id"));
           ++read;
-          if (!p["rate"].is_null()) ++timed;
+          if (p.contains("rate") && !p.at("rate").is_null()) ++timed;   // operators and selections have no rate
         }
         const auto t6 = std::chrono::steady_clock::now();
         CHECK(timed > 0);   // the recordings and their time lines

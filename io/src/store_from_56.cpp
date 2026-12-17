@@ -569,11 +569,6 @@ void map_operators(const Database& db, const fs::path& folder, const std::map<st
       {"registration", "L-M19"}, {"gradient", "L-D07"}, {"transform", "L-M23"}, {"transition", "L-M23"}, {"coil weights", "L-M23"},
       {"fibre ends", "L-M23"}, {"flow mode factors", "L-M18"}, {"source_pair_current", "L-M18"}, {"source_pair_power", "L-M18"},
       {"source_pair_standing", "L-M18"}};
-  const auto rows_of = [&](const std::string& library_id) {
-    for (const auto& op : operations_library().operators)
-      if (op.type.at("library_id") == library_id) return op.type;
-    return Json();
-  };
   bool dropped = false;
   for (const auto& r : rows_to_map(db, known, "SELECT * FROM operator WHERE status = 'complete'", "id", "created_utc, id")) {
     const std::string kind = text(r, "kind"), layout = opt_text(r, "layout").value_or("dense");
@@ -584,9 +579,7 @@ void map_operators(const Database& db, const fs::path& folder, const std::map<st
     rec.cls = "operator";
     Json t{{"form", kind}, {"linearity", "linear"}};   // every schema-56 operator is a matrix: linear
     if (!library_id.empty()) {
-      const Json row = rows_of(library_id);
-      t["library_id"] = library_id;
-      for (const char* c : {"family", "toolbox", "maths"}) if (row.contains(c) && !row[c].is_null()) t[c] = row[c];
+      t["library_id"] = library_id;   // what it is: the declaration's (family, toolbox, maths), read through the view
     } else {
       out.notes.push_back(text(r, "name") + ": kind '" + kind + "' has no library row");
     }
@@ -695,9 +688,12 @@ void map_56(const Database& db, const fs::path& folder, Known& known) {
     rec.type = Json{{"n0", opt_text(c, "axes") ? 3 : 1}};
     out.ids[text(c, "id")] = known.push(rec);
   }
-  // the library's operators, by their row id (every store holds them: ObjectStore::create)
+  // the library's operators' objects, by their row id (a store keeps one when an object made by it is kept)
   std::map<std::string, std::string> library;
-  for (const auto& op : operations_library().operators) library[op.type.at("library_id").get<std::string>()] = op.id();
+  for (const auto& op : operations_library().operations) {
+    const std::string lid = op.at("library_id").get<std::string>();
+    library[lid] = library_operator(lid).id();
+  }
   const std::string grid_id = library.at("L-M23");   // a regular grid's positions: point sampling and positions
 
   // manifolds; products and images are not objects: their factors are kept for the fields on them

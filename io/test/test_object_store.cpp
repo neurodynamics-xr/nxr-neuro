@@ -35,7 +35,7 @@ ObjectRecord laplacian(const std::string& on) {
   ObjectRecord r;
   r.cls = "operator";
   r.source = ImportSource{"library", 0, 0, "operations", "L-E01"};
-  r.type = Json{{"library_id", "L-E01"}, {"form", "sparse"}, {"family", "endomorphism"}, {"toolbox", "exterior calculus"}, {"linearity", "linear"}};
+  r.type = Json{{"library_id", "L-E01"}, {"form", "sparse"}, {"linearity", "linear"}};
   r.slots = {Json{{"direction", "in"}, {"position", 0}, {"name", "x"}, {"class", "field"}, {"manifold_id", on}, {"degree", 0}},
              Json{{"direction", "out"}, {"position", 0}, {"name", "y"}, {"class", "field"}, {"manifold_id", on}, {"degree", 0}}};
   r.realisations = {Json{{"engine", "cpp"}, {"code", "nxr::dec::laplacian"}, {"code_version", "0.5.38"}}};

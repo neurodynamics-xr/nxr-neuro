@@ -250,18 +250,10 @@ CREATE INDEX selection_code ON selection_type (lookup, code);   -- the selection
 
 -- an operator: a function with typed slots; a general operator (a library row) carries what it is, a bound one is a derivation of it
 CREATE TABLE operator_type (
-  object_id     TEXT PRIMARY KEY REFERENCES object (id),
-  library_id    TEXT,                                   -- the operations library's row (L-...)
-  name          TEXT,                                   -- the library row's name (what the operation is)
-  signature     TEXT,                                   -- what it takes and gives, in words
-  form          TEXT NOT NULL,                          -- the declared form an engine realises
-  family        TEXT REFERENCES family (name),
-  toolbox       TEXT REFERENCES toolbox (name),
-  linearity     TEXT NOT NULL REFERENCES linearity (name),
-  maths         TEXT,
-  cell_form     TEXT,
-  spectral_form TEXT,
-  tags          TEXT
+  object_id  TEXT PRIMARY KEY REFERENCES object (id),
+  library_id TEXT,                                      -- the declaration it is an instance of (the operations library's row, L-...; NULL: none)
+  form       TEXT NOT NULL,                             -- the form an engine realises this one by
+  linearity  TEXT NOT NULL REFERENCES linearity (name)
 ) STRICT;
 CREATE INDEX operator_library ON operator_type (library_id) WHERE library_id IS NOT NULL;
 
@@ -310,6 +302,23 @@ CREATE TABLE array (
 
 -- THE CLASSES' ATTRIBUTES (design §8c, one layer): each view's row is its class's attributes, every column named as the class names it; the generator
 -- writes the classes' accessors from these columns, and nothing renames or computes an attribute elsewhere.
+-- Everything from here on is the CODE's, made by every connection when it opens a store (temporary), never kept in a store file.
+
+-- THE OPERATIONS LIBRARY: the abstract declarations runtime operators are made from (what each operation is), with no object id; filled from the
+-- code's library (io/operations/library.csv). A store holds an operator object only when an object it keeps was made by it.
+CREATE TABLE operation (
+  library_id    TEXT PRIMARY KEY,
+  name          TEXT,
+  signature     TEXT,
+  form          TEXT,
+  family        TEXT,
+  toolbox       TEXT,
+  linearity     TEXT,
+  maths         TEXT,
+  cell_form     TEXT,
+  spectral_form TEXT,
+  tags          TEXT
+) STRICT;
 
 -- a manifold's POSITIONS: its degree-0 torsor field, with the frame, the unit and (a regular grid's) origin and spacing it was made with
 CREATE VIEW manifold_positions AS
@@ -386,14 +395,14 @@ FROM field_type f LEFT JOIN array a ON a.object_id = f.object_id AND a.part = 'v
 
 -- an operator: its place in the library (its toolbox's layer: 0 mathematics, 1 spaces, 2 domain compositions, 3 analyses), its two ends, its matrix
 CREATE VIEW operator_attributes AS
-SELECT o.object_id AS object_id, o.library_id AS library_id, o.name AS name, o.form AS form, o.form AS kind, o.family AS family,
-       o.toolbox AS toolbox, t.layer AS layer, o.linearity AS linearity, CASE WHEN o.linearity = 'linear' THEN 'true' ELSE 'false' END AS linear,
+SELECT o.object_id AS object_id, o.library_id AS library_id, d.name AS name, o.form AS form, o.form AS kind, d.family AS family,
+       d.toolbox AS toolbox, t.layer AS layer, d.maths AS maths, o.linearity AS linearity, CASE WHEN o.linearity = 'linear' THEN 'true' ELSE 'false' END AS linear,
        i.manifold_id AS from_manifold, CAST(i.degree || CASE WHEN i.dual THEN '*' ELSE '' END AS TEXT) AS from_cell, i.value_structure AS from_value_structure,
        u.manifold_id AS to_manifold, CAST(u.degree || CASE WHEN u.dual THEN '*' ELSE '' END AS TEXT) AS to_cell, u.value_structure AS to_value_structure,
        a.layout AS layout, a.dtype AS data_type, a.nnz AS nnz,
        CAST(CASE WHEN a.part = 'values' AND json_array_length(a.shape) = 2 THEN json_extract(a.shape, '$[0]') END AS INTEGER) AS n_rows,
        CAST(CASE WHEN a.part = 'values' AND json_array_length(a.shape) = 2 THEN json_extract(a.shape, '$[1]') END AS INTEGER) AS n_cols
-FROM operator_type o LEFT JOIN toolbox t ON t.name = o.toolbox
+FROM operator_type o LEFT JOIN operation d ON d.library_id = o.library_id LEFT JOIN toolbox t ON t.name = d.toolbox
 LEFT JOIN slot i ON i.operator_id = o.object_id AND i.direction = 'in' AND i.position = 0
 LEFT JOIN slot u ON u.operator_id = o.object_id AND u.direction = 'out' AND u.position = 0
 LEFT JOIN array a ON a.object_id = o.object_id AND a.part IN ('values', 'data');

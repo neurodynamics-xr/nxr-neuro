@@ -83,7 +83,7 @@ int main() {
     picked.arrays = {Json{{"part", "members"}, {"layout", "dense"}, {"dtype", "int64"}, {"shape", {2}}, {"path", "picked"}}};
     ObjectRecord around;
     around.cls = "selection";
-    around.derivation = Derivation{*s.resolve(RefScope{"", ""}, "L-S05"), {{"on", {t}}},
+    around.derivation = Derivation{library_operator("L-S05").id(), {{"on", {t}}},
                                    Json{{"function", "distance"}, {"centres", {1.5, 4.0}}, {"extents", {0.5, 0.25}}, {"unit", "s"}}, "test"};
     around.output = "selection";
     around.factors = {Json{{"position", 0}, {"manifold_id", t}, {"degree", 1}, {"level", 2}}};
@@ -96,7 +96,7 @@ int main() {
     const std::string sides = s.keep(field("sides", {pts}, Json{{"values_in", lookup_id}}));
     ObjectRecord right;
     right.cls = "selection";
-    right.derivation = Derivation{*s.resolve(RefScope{"", ""}, "L-S05"), {{"field", {sides}}}, Json{{"values", {9}}}, "test"};
+    right.derivation = Derivation{library_operator("L-S05").id(), {{"field", {sides}}}, Json{{"values", {9}}}, "test"};
     right.output = "selection";
     right.factors = {Json{{"position", 0}, {"manifold_id", pts}, {"degree", 0}}};
     right.type = Json{{"code", 9}, {"lookup", lookup_id}};
@@ -120,19 +120,18 @@ int main() {
     CHECK(s.object(tiled_id)->grid["depth"] == 3 && s.object(tiled_id)->grid["parameters"]["pieces"] == 1);
   }
 
-  // the operations library is in every store: an operator per row, found by its library id, with its toolbox's layer
-  const auto laplacian = orm::operator_library(db, std::string("L-E01"));
-  CHECK(laplacian.size() == 1 && laplacian[0].linearity == "linear" && laplacian[0].toolbox == std::optional<std::string>("exterior calculus"));
-  const auto placed = orm::operator_attributes_of(db, laplacian[0].object_id);
-  CHECK(placed && placed->layer == 1 && placed->family == std::optional<std::string>("endomorphism"));
-  CHECK(s.resolve(RefScope{"", ""}, "L-B01").has_value());
-  CHECK_EQ(integer(*db.one("SELECT count(*) AS n FROM operator_type WHERE library_id IS NOT NULL"), "n"),
-           static_cast<std::int64_t>(operations_library().operators.size()));
-  CHECK(operations_library().operators.size() > 100);
-  // the same library gives the same operator ids in every store
+  // THE OPERATIONS LIBRARY is the code's: every connection reads its declarations (no object id); a store holds an operator only when an object it
+  // keeps was made by it (the selections above, by L-S05), never the whole library
+  CHECK_EQ(integer(*db.one("SELECT count(*) AS n FROM operation"), "n"), static_cast<std::int64_t>(operations_library().operations.size()));
+  CHECK(operations_library().operations.size() > 100);
+  const auto threshold = orm::operator_library(db, std::string("L-S05"));
+  CHECK(threshold.size() == 1 && threshold[0].object_id == library_operator("L-S05").id());
+  const auto placed = orm::operator_attributes_of(db, threshold[0].object_id);
+  CHECK(placed && placed->toolbox == std::optional<std::string>("grids and selections") && placed->layer == 1);
+  CHECK(orm::operator_library(db, std::string("L-E01")).empty());   // no object here was made by it
   {
-    ObjectStore other = ObjectStore::create(dir / "other.sqlite");
-    CHECK(orm::operator_library(other.database(), std::string("L-E01"))[0].object_id == laplacian[0].object_id);
+    ObjectStore other = ObjectStore::create(dir / "other.sqlite");   // a new store holds no operator at all
+    CHECK_EQ(integer(*other.database().one("SELECT count(*) AS n FROM object WHERE class = 'operator'"), "n"), std::int64_t(0));
     other.close();
   }
 
