@@ -170,7 +170,7 @@ int main() {
         CHECK_EQ(incremental.records.size(), std::size_t(1));
         CHECK(kept.object(incremental.records[0].id()).has_value());   // the same object the conversion kept
         std::fprintf(stderr, "fixture: one row mapped against the kept store in %.1f ms\n", 1000 * std::chrono::duration<double>(t4 - t3).count());
-        // every object's attributes, read through the views (rows only)
+        // every object's attributes, computed from its rows (properties_of)
         std::size_t read = 0, timed = 0;
         const auto t5 = std::chrono::steady_clock::now();
         for (const auto& r : kept.database().all("SELECT id FROM object WHERE class IN ('manifold', 'field', 'selection', 'operator')")) {

@@ -16,26 +16,6 @@ const char* store_sql() {
 }
 
 namespace {
-// THE VIEWS are the code's, never a file's: every connection makes the classes' attribute views (store.sql from its attributes heading on) as
-// temporary views when it opens a store, so a store made by an older build reads with today's rules, and a read-only connection can read them
-const char* const kViewsHeading = "-- THE CLASSES' ATTRIBUTES";
-std::string store_tables_sql() {
-  const std::string sql = store_sql();
-  return sql.substr(0, sql.find(kViewsHeading));
-}
-void make_views(const Database& db) {
-  std::string views = std::string(store_sql()).substr(std::string(store_sql()).find(kViewsHeading));
-  for (const char* what : {"VIEW ", "TABLE "})
-    for (std::size_t at = 0; (at = views.find(std::string("CREATE ") + what, at)) != std::string::npos; at += 12) views.replace(at, 7, "CREATE TEMP ");
-  db.exec_script(views);
-  // the operations library's declarations
-  for (const auto& op : operations_library().operations) {
-    std::vector<Value> values;
-    for (const char* c : {"library_id", "name", "signature", "form", "family", "toolbox", "linearity", "maths", "cell_form", "spectral_form", "tags"})
-      values.push_back(op.at(c).is_null() ? Value(std::monostate{}) : Value(op.at(c).get<std::string>()));
-    db.execute("INSERT INTO temp.operation VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", values);
-  }
-}
 // the operator objects of the library's declarations, by object id (a derivation names one; `write` keeps it with the first object it made)
 const std::map<std::string, ObjectRecord>& library_operators_by_id() {
   static const std::map<std::string, ObjectRecord> by_id = [] {
@@ -97,8 +77,7 @@ ObjectStore ObjectStore::create(const fs::path& file) {
   if (fs::exists(file)) throw Error(code::already_exists, file.string() + ": a store is made on a new file");
   Database db = Database::open_plain(file, true);
   db.value("PRAGMA journal_mode = WAL");   // readers never wait on a writer
-  db.exec_script(store_tables_sql());
-  make_views(db);
+  db.exec_script(store_sql());
   db.execute("INSERT INTO meta (key, value) VALUES ('format', ?), ('created_utc', ?)", {std::to_string(kStoreFormat), now_utc()});
   return ObjectStore(std::move(db), true);
 }
@@ -183,7 +162,6 @@ ObjectStore ObjectStore::open(const fs::path& file, bool read_only) {
     throw Error(code::schema_version, file.string() + ": format " + std::to_string(version) + ", not the object store's " + std::to_string(kStoreFormat) +
                                           (version > 0 && version < kStoreFormat ? " (convert it first: nxr-neuro migrate store)" : ""));
   if (!read_only) db.value("PRAGMA journal_mode = WAL");
-  make_views(db);
   return ObjectStore(std::move(db), !read_only);
 }
 

@@ -9,6 +9,7 @@
 
 #include "nxr/io/database.h"
 #include "nxr/io/json_text.h"
+#include "nxr/io/store/column.h"
 
 namespace nxr::io::orm {
 
@@ -17,6 +18,11 @@ struct Meta {
   static constexpr const char* table = "meta";
   std::string key{};
   std::string value{};
+  // its columns, for conditions (query.h): `Meta::col::key`
+  struct col {
+    static constexpr Column<std::string> key{"meta", "key"};
+    static constexpr Column<std::string> value{"meta", "value"};
+  };
   static Meta from_row(const Row& r) {
     Meta x;
     x.key = text(r, "key");
@@ -40,6 +46,15 @@ struct ValueStructure {
   std::int64_t has_order{};
   std::int64_t has_scaling{};
   std::string meaning{};
+  // its columns, for conditions (query.h): `ValueStructure::col::name`
+  struct col {
+    static constexpr Column<std::string> name{"value_structure", "name"};
+    static constexpr Column<std::int64_t> has_difference{"value_structure", "has_difference"};
+    static constexpr Column<std::int64_t> has_sum{"value_structure", "has_sum"};
+    static constexpr Column<std::int64_t> has_order{"value_structure", "has_order"};
+    static constexpr Column<std::int64_t> has_scaling{"value_structure", "has_scaling"};
+    static constexpr Column<std::string> meaning{"value_structure", "meaning"};
+  };
   static ValueStructure from_row(const Row& r) {
     ValueStructure x;
     x.name = text(r, "name");
@@ -67,6 +82,11 @@ struct NumberSystem {
   static constexpr const char* table = "number_system";
   std::string name{};
   std::int64_t components{};
+  // its columns, for conditions (query.h): `NumberSystem::col::name`
+  struct col {
+    static constexpr Column<std::string> name{"number_system", "name"};
+    static constexpr Column<std::int64_t> components{"number_system", "components"};
+  };
   static NumberSystem from_row(const Row& r) {
     NumberSystem x;
     x.name = text(r, "name");
@@ -86,6 +106,11 @@ struct Bundle {
   static constexpr const char* table = "bundle";
   std::string name{};
   std::string meaning{};
+  // its columns, for conditions (query.h): `Bundle::col::name`
+  struct col {
+    static constexpr Column<std::string> name{"bundle", "name"};
+    static constexpr Column<std::string> meaning{"bundle", "meaning"};
+  };
   static Bundle from_row(const Row& r) {
     Bundle x;
     x.name = text(r, "name");
@@ -104,6 +129,10 @@ struct Bundle {
 struct TensorSymmetry {
   static constexpr const char* table = "tensor_symmetry";
   std::string name{};
+  // its columns, for conditions (query.h): `TensorSymmetry::col::name`
+  struct col {
+    static constexpr Column<std::string> name{"tensor_symmetry", "name"};
+  };
   static TensorSymmetry from_row(const Row& r) {
     TensorSymmetry x;
     x.name = text(r, "name");
@@ -120,6 +149,10 @@ struct TensorSymmetry {
 struct ObjectClass {
   static constexpr const char* table = "object_class";
   std::string name{};
+  // its columns, for conditions (query.h): `ObjectClass::col::name`
+  struct col {
+    static constexpr Column<std::string> name{"object_class", "name"};
+  };
   static ObjectClass from_row(const Row& r) {
     ObjectClass x;
     x.name = text(r, "name");
@@ -136,6 +169,10 @@ struct ObjectClass {
 struct Family {
   static constexpr const char* table = "family";
   std::string name{};
+  // its columns, for conditions (query.h): `Family::col::name`
+  struct col {
+    static constexpr Column<std::string> name{"family", "name"};
+  };
   static Family from_row(const Row& r) {
     Family x;
     x.name = text(r, "name");
@@ -153,6 +190,11 @@ struct Toolbox {
   static constexpr const char* table = "toolbox";
   std::string name{};
   std::optional<std::int64_t> layer;
+  // its columns, for conditions (query.h): `Toolbox::col::name`
+  struct col {
+    static constexpr Column<std::string> name{"toolbox", "name"};
+    static constexpr Column<std::int64_t> layer{"toolbox", "layer"};
+  };
   static Toolbox from_row(const Row& r) {
     Toolbox x;
     x.name = text(r, "name");
@@ -172,6 +214,11 @@ struct Linearity {
   static constexpr const char* table = "linearity";
   std::string name{};
   std::string meaning{};
+  // its columns, for conditions (query.h): `Linearity::col::name`
+  struct col {
+    static constexpr Column<std::string> name{"linearity", "name"};
+    static constexpr Column<std::string> meaning{"linearity", "meaning"};
+  };
   static Linearity from_row(const Row& r) {
     Linearity x;
     x.name = text(r, "name");
@@ -191,6 +238,11 @@ struct Layout {
   static constexpr const char* table = "layout";
   std::string name{};
   std::string meaning{};
+  // its columns, for conditions (query.h): `Layout::col::name`
+  struct col {
+    static constexpr Column<std::string> name{"layout", "name"};
+    static constexpr Column<std::string> meaning{"layout", "meaning"};
+  };
   static Layout from_row(const Row& r) {
     Layout x;
     x.name = text(r, "name");
@@ -210,6 +262,11 @@ struct Dtype {
   static constexpr const char* table = "dtype";
   std::string name{};
   std::int64_t bytes{};
+  // its columns, for conditions (query.h): `Dtype::col::name`
+  struct col {
+    static constexpr Column<std::string> name{"dtype", "name"};
+    static constexpr Column<std::int64_t> bytes{"dtype", "bytes"};
+  };
   static Dtype from_row(const Row& r) {
     Dtype x;
     x.name = text(r, "name");
@@ -229,6 +286,11 @@ struct Engine {
   static constexpr const char* table = "engine";
   std::string name{};
   std::string meaning{};
+  // its columns, for conditions (query.h): `Engine::col::name`
+  struct col {
+    static constexpr Column<std::string> name{"engine", "name"};
+    static constexpr Column<std::string> meaning{"engine", "meaning"};
+  };
   static Engine from_row(const Row& r) {
     Engine x;
     x.name = text(r, "name");
@@ -249,6 +311,12 @@ struct Subject {
   std::string id{};
   std::string name{};
   std::string kind{};
+  // its columns, for conditions (query.h): `Subject::col::id`
+  struct col {
+    static constexpr Column<std::string> id{"subject", "id"};
+    static constexpr Column<std::string> name{"subject", "name"};
+    static constexpr Column<std::string> kind{"subject", "kind"};
+  };
   static Subject from_row(const Row& r) {
     Subject x;
     x.id = text(r, "id");
@@ -272,6 +340,13 @@ struct Acquisition {
   std::string subject_id{};
   std::string label{};
   std::string entities{};
+  // its columns, for conditions (query.h): `Acquisition::col::id`
+  struct col {
+    static constexpr Column<std::string> id{"acquisition", "id"};
+    static constexpr Column<std::string> subject_id{"acquisition", "subject_id"};
+    static constexpr Column<std::string> label{"acquisition", "label"};
+    static constexpr Column<std::string> entities{"acquisition", "entities"};
+  };
   static Acquisition from_row(const Row& r) {
     Acquisition x;
     x.id = text(r, "id");
@@ -297,6 +372,13 @@ struct Derivation {
   std::string operator_id{};
   std::string parameters{};
   std::string code_version{};
+  // its columns, for conditions (query.h): `Derivation::col::id`
+  struct col {
+    static constexpr Column<std::string> id{"derivation", "id"};
+    static constexpr Column<std::string> operator_id{"derivation", "operator_id"};
+    static constexpr Column<std::string> parameters{"derivation", "parameters"};
+    static constexpr Column<std::string> code_version{"derivation", "code_version"};
+  };
   static Derivation from_row(const Row& r) {
     Derivation x;
     x.id = text(r, "id");
@@ -322,6 +404,13 @@ struct DerivationInput {
   std::string slot{};
   std::int64_t position{};
   std::string object_id{};
+  // its columns, for conditions (query.h): `DerivationInput::col::derivation_id`
+  struct col {
+    static constexpr Column<std::string> derivation_id{"derivation_input", "derivation_id"};
+    static constexpr Column<std::string> slot{"derivation_input", "slot"};
+    static constexpr Column<std::int64_t> position{"derivation_input", "position"};
+    static constexpr Column<std::string> object_id{"derivation_input", "object_id"};
+  };
   static DerivationInput from_row(const Row& r) {
     DerivationInput x;
     x.derivation_id = text(r, "derivation_id");
@@ -350,6 +439,16 @@ struct Object {
   std::optional<std::string> import_source;
   std::optional<std::string> home;
   std::string created_utc{};
+  // its columns, for conditions (query.h): `Object::col::id`
+  struct col {
+    static constexpr Column<std::string> id{"object", "id"};
+    static constexpr Column<std::string> class_{"object", "class"};
+    static constexpr Column<std::string> derivation_id{"object", "derivation_id"};
+    static constexpr Column<std::string> output{"object", "output"};
+    static constexpr Column<std::string> import_source{"object", "import_source"};
+    static constexpr Column<std::string> home{"object", "home"};
+    static constexpr Column<std::string> created_utc{"object", "created_utc"};
+  };
   static Object from_row(const Row& r) {
     Object x;
     x.id = text(r, "id");
@@ -382,6 +481,14 @@ struct Ref {
   std::string name{};
   std::string object_id{};
   std::string set_utc{};
+  // its columns, for conditions (query.h): `Ref::col::subject_id`
+  struct col {
+    static constexpr Column<std::string> subject_id{"ref", "subject_id"};
+    static constexpr Column<std::string> acquisition_id{"ref", "acquisition_id"};
+    static constexpr Column<std::string> name{"ref", "name"};
+    static constexpr Column<std::string> object_id{"ref", "object_id"};
+    static constexpr Column<std::string> set_utc{"ref", "set_utc"};
+  };
   static Ref from_row(const Row& r) {
     Ref x;
     x.subject_id = text(r, "subject_id");
@@ -408,6 +515,12 @@ struct From56 {
   std::string row_id{};
   std::optional<std::string> object_id;
   std::optional<std::string> factors;
+  // its columns, for conditions (query.h): `From56::col::row_id`
+  struct col {
+    static constexpr Column<std::string> row_id{"from_56", "row_id"};
+    static constexpr Column<std::string> object_id{"from_56", "object_id"};
+    static constexpr Column<std::string> factors{"from_56", "factors"};
+  };
   static From56 from_row(const Row& r) {
     From56 x;
     x.row_id = text(r, "row_id");
@@ -431,6 +544,13 @@ struct From56Name {
   std::string acquisition_id{};
   std::string name{};
   std::string row_id{};
+  // its columns, for conditions (query.h): `From56Name::col::subject_id`
+  struct col {
+    static constexpr Column<std::string> subject_id{"from_56_name", "subject_id"};
+    static constexpr Column<std::string> acquisition_id{"from_56_name", "acquisition_id"};
+    static constexpr Column<std::string> name{"from_56_name", "name"};
+    static constexpr Column<std::string> row_id{"from_56_name", "row_id"};
+  };
   static From56Name from_row(const Row& r) {
     From56Name x;
     x.subject_id = text(r, "subject_id");
@@ -458,6 +578,15 @@ struct Manifold {
   std::optional<std::int64_t> n2;
   std::optional<std::int64_t> n3;
   std::optional<std::int64_t> rank;
+  // its columns, for conditions (query.h): `Manifold::col::object_id`
+  struct col {
+    static constexpr Column<std::string> object_id{"manifold", "object_id"};
+    static constexpr Column<std::int64_t> n0{"manifold", "n0"};
+    static constexpr Column<std::int64_t> n1{"manifold", "n1"};
+    static constexpr Column<std::int64_t> n2{"manifold", "n2"};
+    static constexpr Column<std::int64_t> n3{"manifold", "n3"};
+    static constexpr Column<std::int64_t> rank{"manifold", "rank"};
+  };
   static Manifold from_row(const Row& r) {
     Manifold x;
     x.object_id = text(r, "object_id");
@@ -498,6 +627,24 @@ struct Field {
   std::string unit{};
   std::optional<double> lower_bound;
   std::optional<double> upper_bound;
+  // its columns, for conditions (query.h): `Field::col::object_id`
+  struct col {
+    static constexpr Column<std::string> object_id{"field", "object_id"};
+    static constexpr Column<std::string> value_structure{"field", "value_structure"};
+    static constexpr Column<std::string> number_system{"field", "number_system"};
+    static constexpr Column<std::int64_t> n_components{"field", "n_components"};
+    static constexpr Column<std::string> values_in{"field", "values_in"};
+    static constexpr Column<std::string> bundle{"field", "bundle"};
+    static constexpr Column<std::string> coordinate_system{"field", "coordinate_system"};
+    static constexpr Column<std::string> connection_from{"field", "connection_from"};
+    static constexpr Column<std::int64_t> upper_order{"field", "upper_order"};
+    static constexpr Column<std::int64_t> lower_order{"field", "lower_order"};
+    static constexpr Column<std::string> tensor_symmetry{"field", "tensor_symmetry"};
+    static constexpr Column<std::int64_t> twisted{"field", "twisted"};
+    static constexpr Column<std::string> unit{"field", "unit"};
+    static constexpr Column<double> lower_bound{"field", "lower_bound"};
+    static constexpr Column<double> upper_bound{"field", "upper_bound"};
+  };
   static Field from_row(const Row& r) {
     Field x;
     x.object_id = text(r, "object_id");
@@ -545,6 +692,13 @@ struct Grid {
   std::string kind{};
   std::int64_t depth{};
   std::string parameters{};
+  // its columns, for conditions (query.h): `Grid::col::manifold_id`
+  struct col {
+    static constexpr Column<std::string> manifold_id{"grid", "manifold_id"};
+    static constexpr Column<std::string> kind{"grid", "kind"};
+    static constexpr Column<std::int64_t> depth{"grid", "depth"};
+    static constexpr Column<std::string> parameters{"grid", "parameters"};
+  };
   static Grid from_row(const Row& r) {
     Grid x;
     x.manifold_id = text(r, "manifold_id");
@@ -571,6 +725,14 @@ struct PointLabel {
   std::optional<std::int64_t> code;
   std::string name{};
   std::optional<std::string> colour;
+  // its columns, for conditions (query.h): `PointLabel::col::manifold_id`
+  struct col {
+    static constexpr Column<std::string> manifold_id{"point_label", "manifold_id"};
+    static constexpr Column<std::int64_t> point{"point_label", "point"};
+    static constexpr Column<std::int64_t> code{"point_label", "code"};
+    static constexpr Column<std::string> name{"point_label", "name"};
+    static constexpr Column<std::string> colour{"point_label", "colour"};
+  };
   static PointLabel from_row(const Row& r) {
     PointLabel x;
     x.manifold_id = text(r, "manifold_id");
@@ -600,6 +762,15 @@ struct Factor {
   std::int64_t degree{};
   std::int64_t dual{};
   std::optional<std::int64_t> level;
+  // its columns, for conditions (query.h): `Factor::col::object_id`
+  struct col {
+    static constexpr Column<std::string> object_id{"factor", "object_id"};
+    static constexpr Column<std::int64_t> position{"factor", "position"};
+    static constexpr Column<std::string> manifold_id{"factor", "manifold_id"};
+    static constexpr Column<std::int64_t> degree{"factor", "degree"};
+    static constexpr Column<std::int64_t> dual{"factor", "dual"};
+    static constexpr Column<std::int64_t> level{"factor", "level"};
+  };
   static Factor from_row(const Row& r) {
     Factor x;
     x.object_id = text(r, "object_id");
@@ -629,6 +800,13 @@ struct Selection {
   std::int64_t oriented{};
   std::optional<std::int64_t> code;
   std::optional<std::string> lookup;
+  // its columns, for conditions (query.h): `Selection::col::object_id`
+  struct col {
+    static constexpr Column<std::string> object_id{"selection", "object_id"};
+    static constexpr Column<std::int64_t> oriented{"selection", "oriented"};
+    static constexpr Column<std::int64_t> code{"selection", "code"};
+    static constexpr Column<std::string> lookup{"selection", "lookup"};
+  };
   static Selection from_row(const Row& r) {
     Selection x;
     x.object_id = text(r, "object_id");
@@ -654,6 +832,13 @@ struct Operator {
   std::optional<std::string> library_id;
   std::string form{};
   std::string linearity{};
+  // its columns, for conditions (query.h): `Operator::col::object_id`
+  struct col {
+    static constexpr Column<std::string> object_id{"operator", "object_id"};
+    static constexpr Column<std::string> library_id{"operator", "library_id"};
+    static constexpr Column<std::string> form{"operator", "form"};
+    static constexpr Column<std::string> linearity{"operator", "linearity"};
+  };
   static Operator from_row(const Row& r) {
     Operator x;
     x.object_id = text(r, "object_id");
@@ -686,6 +871,20 @@ struct Slot {
   std::optional<std::string> value_structure;
   std::optional<std::string> unit_rule;
   std::optional<std::int64_t> acts_on_factor;
+  // its columns, for conditions (query.h): `Slot::col::operator_id`
+  struct col {
+    static constexpr Column<std::string> operator_id{"slot", "operator_id"};
+    static constexpr Column<std::string> direction{"slot", "direction"};
+    static constexpr Column<std::int64_t> position{"slot", "position"};
+    static constexpr Column<std::string> name{"slot", "name"};
+    static constexpr Column<std::string> class_{"slot", "class"};
+    static constexpr Column<std::string> manifold_id{"slot", "manifold_id"};
+    static constexpr Column<std::int64_t> degree{"slot", "degree"};
+    static constexpr Column<std::int64_t> dual{"slot", "dual"};
+    static constexpr Column<std::string> value_structure{"slot", "value_structure"};
+    static constexpr Column<std::string> unit_rule{"slot", "unit_rule"};
+    static constexpr Column<std::int64_t> acts_on_factor{"slot", "acts_on_factor"};
+  };
   static Slot from_row(const Row& r) {
     Slot x;
     x.operator_id = text(r, "operator_id");
@@ -725,6 +924,13 @@ struct Realisation {
   std::string engine{};
   std::string code{};
   std::string code_version{};
+  // its columns, for conditions (query.h): `Realisation::col::operator_id`
+  struct col {
+    static constexpr Column<std::string> operator_id{"realisation", "operator_id"};
+    static constexpr Column<std::string> engine{"realisation", "engine"};
+    static constexpr Column<std::string> code{"realisation", "code"};
+    static constexpr Column<std::string> code_version{"realisation", "code_version"};
+  };
   static Realisation from_row(const Row& r) {
     Realisation x;
     x.operator_id = text(r, "operator_id");
@@ -756,6 +962,19 @@ struct Array {
   std::optional<std::string> fill_value;
   std::optional<std::int64_t> nnz;
   std::optional<std::string> path;
+  // its columns, for conditions (query.h): `Array::col::object_id`
+  struct col {
+    static constexpr Column<std::string> object_id{"array", "object_id"};
+    static constexpr Column<std::string> part{"array", "part"};
+    static constexpr Column<std::string> layout{"array", "layout"};
+    static constexpr Column<std::string> dtype{"array", "dtype"};
+    static constexpr Column<std::string> shape{"array", "shape"};
+    static constexpr Column<std::string> chunks{"array", "chunks"};
+    static constexpr Column<std::string> codecs{"array", "codecs"};
+    static constexpr Column<std::string> fill_value{"array", "fill_value"};
+    static constexpr Column<std::int64_t> nnz{"array", "nnz"};
+    static constexpr Column<std::string> path{"array", "path"};
+  };
   static Array from_row(const Row& r) {
     Array x;
     x.object_id = text(r, "object_id");
@@ -782,369 +1001,6 @@ struct Array {
     j["fill_value"] = fill_value ? Json(*fill_value) : Json();
     j["nnz"] = nnz ? Json(*nnz) : Json();
     j["path"] = path ? Json(*path) : Json();
-    return j;
-  }
-};
-
-// the table `operation`
-struct Operation {
-  static constexpr const char* table = "operation";
-  std::string library_id{};
-  std::optional<std::string> name;
-  std::optional<std::string> signature;
-  std::optional<std::string> form;
-  std::optional<std::string> family;
-  std::optional<std::string> toolbox;
-  std::optional<std::string> linearity;
-  std::optional<std::string> maths;
-  std::optional<std::string> cell_form;
-  std::optional<std::string> spectral_form;
-  std::optional<std::string> tags;
-  static Operation from_row(const Row& r) {
-    Operation x;
-    x.library_id = text(r, "library_id");
-    x.name = opt_text(r, "name");
-    x.signature = opt_text(r, "signature");
-    x.form = opt_text(r, "form");
-    x.family = opt_text(r, "family");
-    x.toolbox = opt_text(r, "toolbox");
-    x.linearity = opt_text(r, "linearity");
-    x.maths = opt_text(r, "maths");
-    x.cell_form = opt_text(r, "cell_form");
-    x.spectral_form = opt_text(r, "spectral_form");
-    x.tags = opt_text(r, "tags");
-    return x;
-  }
-  Json to_json() const {
-    Json j = Json::object();
-    j["library_id"] = library_id;
-    j["name"] = name ? Json(*name) : Json();
-    j["signature"] = signature ? Json(*signature) : Json();
-    j["form"] = form ? Json(*form) : Json();
-    j["family"] = family ? Json(*family) : Json();
-    j["toolbox"] = toolbox ? Json(*toolbox) : Json();
-    j["linearity"] = linearity ? Json(*linearity) : Json();
-    j["maths"] = maths ? Json(*maths) : Json();
-    j["cell_form"] = cell_form ? Json(*cell_form) : Json();
-    j["spectral_form"] = spectral_form ? Json(*spectral_form) : Json();
-    j["tags"] = tags ? Json(*tags) : Json();
-    return j;
-  }
-};
-
-// the view `manifold_positions`
-struct ManifoldPositions {
-  static constexpr const char* table = "manifold_positions";
-  std::optional<std::string> manifold_id;
-  std::optional<std::string> field_id;
-  std::optional<std::string> coordinate_system;
-  std::optional<std::string> unit;
-  std::optional<double> origin;
-  std::optional<double> spacing;
-  static ManifoldPositions from_row(const Row& r) {
-    ManifoldPositions x;
-    x.manifold_id = opt_text(r, "manifold_id");
-    x.field_id = opt_text(r, "field_id");
-    x.coordinate_system = opt_text(r, "coordinate_system");
-    x.unit = opt_text(r, "unit");
-    x.origin = is_null(r, "origin") ? std::nullopt : std::optional<double>(std::get<double>(r.at("origin")));
-    x.spacing = is_null(r, "spacing") ? std::nullopt : std::optional<double>(std::get<double>(r.at("spacing")));
-    return x;
-  }
-  Json to_json() const {
-    Json j = Json::object();
-    j["manifold_id"] = manifold_id ? Json(*manifold_id) : Json();
-    j["field_id"] = field_id ? Json(*field_id) : Json();
-    j["coordinate_system"] = coordinate_system ? Json(*coordinate_system) : Json();
-    j["unit"] = unit ? Json(*unit) : Json();
-    j["origin"] = origin ? Json(*origin) : Json();
-    j["spacing"] = spacing ? Json(*spacing) : Json();
-    return j;
-  }
-};
-
-// the view `manifold_attributes`
-struct ManifoldAttributes {
-  static constexpr const char* table = "manifold_attributes";
-  std::string object_id{};
-  std::optional<std::string> kind;
-  std::optional<std::int64_t> rank;
-  std::optional<std::int64_t> n_vertices;
-  std::optional<std::int64_t> n_edges;
-  std::optional<std::int64_t> n_faces;
-  std::optional<std::int64_t> n_volumes;
-  std::optional<std::string> grid;
-  std::optional<std::int64_t> grid_depth;
-  std::optional<std::string> grid_parameters;
-  std::optional<double> measure;
-  std::optional<std::string> coordinate_system;
-  std::optional<std::string> unit;
-  std::optional<double> origin;
-  std::optional<double> spacing;
-  std::optional<double> rate;
-  std::optional<std::string> names;
-  static ManifoldAttributes from_row(const Row& r) {
-    ManifoldAttributes x;
-    x.object_id = text(r, "object_id");
-    x.kind = opt_text(r, "kind");
-    x.rank = is_null(r, "rank") ? std::nullopt : std::optional<std::int64_t>(integer(r, "rank"));
-    x.n_vertices = is_null(r, "n_vertices") ? std::nullopt : std::optional<std::int64_t>(integer(r, "n_vertices"));
-    x.n_edges = is_null(r, "n_edges") ? std::nullopt : std::optional<std::int64_t>(integer(r, "n_edges"));
-    x.n_faces = is_null(r, "n_faces") ? std::nullopt : std::optional<std::int64_t>(integer(r, "n_faces"));
-    x.n_volumes = is_null(r, "n_volumes") ? std::nullopt : std::optional<std::int64_t>(integer(r, "n_volumes"));
-    x.grid = opt_text(r, "grid");
-    x.grid_depth = is_null(r, "grid_depth") ? std::nullopt : std::optional<std::int64_t>(integer(r, "grid_depth"));
-    x.grid_parameters = opt_text(r, "grid_parameters");
-    x.measure = is_null(r, "measure") ? std::nullopt : std::optional<double>(std::get<double>(r.at("measure")));
-    x.coordinate_system = opt_text(r, "coordinate_system");
-    x.unit = opt_text(r, "unit");
-    x.origin = is_null(r, "origin") ? std::nullopt : std::optional<double>(std::get<double>(r.at("origin")));
-    x.spacing = is_null(r, "spacing") ? std::nullopt : std::optional<double>(std::get<double>(r.at("spacing")));
-    x.rate = is_null(r, "rate") ? std::nullopt : std::optional<double>(std::get<double>(r.at("rate")));
-    x.names = opt_text(r, "names");
-    return x;
-  }
-  Json to_json() const {
-    Json j = Json::object();
-    j["object_id"] = object_id;
-    j["kind"] = kind ? Json(*kind) : Json();
-    j["rank"] = rank ? Json(*rank) : Json();
-    j["n_vertices"] = n_vertices ? Json(*n_vertices) : Json();
-    j["n_edges"] = n_edges ? Json(*n_edges) : Json();
-    j["n_faces"] = n_faces ? Json(*n_faces) : Json();
-    j["n_volumes"] = n_volumes ? Json(*n_volumes) : Json();
-    j["grid"] = grid ? Json(*grid) : Json();
-    j["grid_depth"] = grid_depth ? Json(*grid_depth) : Json();
-    j["grid_parameters"] = grid_parameters ? Json(*grid_parameters) : Json();
-    j["measure"] = measure ? Json(*measure) : Json();
-    j["coordinate_system"] = coordinate_system ? Json(*coordinate_system) : Json();
-    j["unit"] = unit ? Json(*unit) : Json();
-    j["origin"] = origin ? Json(*origin) : Json();
-    j["spacing"] = spacing ? Json(*spacing) : Json();
-    j["rate"] = rate ? Json(*rate) : Json();
-    j["names"] = names ? Json(*names) : Json();
-    return j;
-  }
-};
-
-// the view `field_attributes`
-struct FieldAttributes {
-  static constexpr const char* table = "field_attributes";
-  std::string object_id{};
-  std::optional<std::string> value_structure;
-  std::optional<std::string> number_system;
-  std::optional<std::int64_t> n_components;
-  std::optional<std::string> unit;
-  std::optional<std::string> values_in;
-  std::optional<std::string> coordinate_system;
-  std::optional<std::string> value_type;
-  std::optional<std::int64_t> n_factors;
-  std::optional<std::int64_t> degree;
-  std::optional<std::string> domain;
-  std::optional<std::string> factors;
-  std::optional<std::string> cell;
-  std::optional<std::string> data_type;
-  std::optional<std::string> layout;
-  std::optional<std::int64_t> nnz;
-  std::optional<std::string> shape;
-  std::optional<double> rate;
-  std::optional<std::int64_t> n_samples;
-  std::optional<std::int64_t> n_channels;
-  std::optional<std::string> names;
-  static FieldAttributes from_row(const Row& r) {
-    FieldAttributes x;
-    x.object_id = text(r, "object_id");
-    x.value_structure = opt_text(r, "value_structure");
-    x.number_system = opt_text(r, "number_system");
-    x.n_components = is_null(r, "n_components") ? std::nullopt : std::optional<std::int64_t>(integer(r, "n_components"));
-    x.unit = opt_text(r, "unit");
-    x.values_in = opt_text(r, "values_in");
-    x.coordinate_system = opt_text(r, "coordinate_system");
-    x.value_type = opt_text(r, "value_type");
-    x.n_factors = is_null(r, "n_factors") ? std::nullopt : std::optional<std::int64_t>(integer(r, "n_factors"));
-    x.degree = is_null(r, "degree") ? std::nullopt : std::optional<std::int64_t>(integer(r, "degree"));
-    x.domain = opt_text(r, "domain");
-    x.factors = opt_text(r, "factors");
-    x.cell = opt_text(r, "cell");
-    x.data_type = opt_text(r, "data_type");
-    x.layout = opt_text(r, "layout");
-    x.nnz = is_null(r, "nnz") ? std::nullopt : std::optional<std::int64_t>(integer(r, "nnz"));
-    x.shape = opt_text(r, "shape");
-    x.rate = is_null(r, "rate") ? std::nullopt : std::optional<double>(std::get<double>(r.at("rate")));
-    x.n_samples = is_null(r, "n_samples") ? std::nullopt : std::optional<std::int64_t>(integer(r, "n_samples"));
-    x.n_channels = is_null(r, "n_channels") ? std::nullopt : std::optional<std::int64_t>(integer(r, "n_channels"));
-    x.names = opt_text(r, "names");
-    return x;
-  }
-  Json to_json() const {
-    Json j = Json::object();
-    j["object_id"] = object_id;
-    j["value_structure"] = value_structure ? Json(*value_structure) : Json();
-    j["number_system"] = number_system ? Json(*number_system) : Json();
-    j["n_components"] = n_components ? Json(*n_components) : Json();
-    j["unit"] = unit ? Json(*unit) : Json();
-    j["values_in"] = values_in ? Json(*values_in) : Json();
-    j["coordinate_system"] = coordinate_system ? Json(*coordinate_system) : Json();
-    j["value_type"] = value_type ? Json(*value_type) : Json();
-    j["n_factors"] = n_factors ? Json(*n_factors) : Json();
-    j["degree"] = degree ? Json(*degree) : Json();
-    j["domain"] = domain ? Json(*domain) : Json();
-    j["factors"] = factors ? Json(*factors) : Json();
-    j["cell"] = cell ? Json(*cell) : Json();
-    j["data_type"] = data_type ? Json(*data_type) : Json();
-    j["layout"] = layout ? Json(*layout) : Json();
-    j["nnz"] = nnz ? Json(*nnz) : Json();
-    j["shape"] = shape ? Json(*shape) : Json();
-    j["rate"] = rate ? Json(*rate) : Json();
-    j["n_samples"] = n_samples ? Json(*n_samples) : Json();
-    j["n_channels"] = n_channels ? Json(*n_channels) : Json();
-    j["names"] = names ? Json(*names) : Json();
-    return j;
-  }
-};
-
-// the view `operator_attributes`
-struct OperatorAttributes {
-  static constexpr const char* table = "operator_attributes";
-  std::string object_id{};
-  std::optional<std::string> library_id;
-  std::optional<std::string> name;
-  std::optional<std::string> form;
-  std::optional<std::string> kind;
-  std::optional<std::string> family;
-  std::optional<std::string> toolbox;
-  std::optional<std::int64_t> layer;
-  std::optional<std::string> maths;
-  std::optional<std::string> linearity;
-  std::optional<std::string> linear;
-  std::optional<std::string> from_manifold;
-  std::optional<std::string> from_cell;
-  std::optional<std::string> from_value_structure;
-  std::optional<std::string> to_manifold;
-  std::optional<std::string> to_cell;
-  std::optional<std::string> to_value_structure;
-  std::optional<std::string> layout;
-  std::optional<std::string> data_type;
-  std::optional<std::int64_t> nnz;
-  std::optional<std::int64_t> n_rows;
-  std::optional<std::int64_t> n_cols;
-  static OperatorAttributes from_row(const Row& r) {
-    OperatorAttributes x;
-    x.object_id = text(r, "object_id");
-    x.library_id = opt_text(r, "library_id");
-    x.name = opt_text(r, "name");
-    x.form = opt_text(r, "form");
-    x.kind = opt_text(r, "kind");
-    x.family = opt_text(r, "family");
-    x.toolbox = opt_text(r, "toolbox");
-    x.layer = is_null(r, "layer") ? std::nullopt : std::optional<std::int64_t>(integer(r, "layer"));
-    x.maths = opt_text(r, "maths");
-    x.linearity = opt_text(r, "linearity");
-    x.linear = opt_text(r, "linear");
-    x.from_manifold = opt_text(r, "from_manifold");
-    x.from_cell = opt_text(r, "from_cell");
-    x.from_value_structure = opt_text(r, "from_value_structure");
-    x.to_manifold = opt_text(r, "to_manifold");
-    x.to_cell = opt_text(r, "to_cell");
-    x.to_value_structure = opt_text(r, "to_value_structure");
-    x.layout = opt_text(r, "layout");
-    x.data_type = opt_text(r, "data_type");
-    x.nnz = is_null(r, "nnz") ? std::nullopt : std::optional<std::int64_t>(integer(r, "nnz"));
-    x.n_rows = is_null(r, "n_rows") ? std::nullopt : std::optional<std::int64_t>(integer(r, "n_rows"));
-    x.n_cols = is_null(r, "n_cols") ? std::nullopt : std::optional<std::int64_t>(integer(r, "n_cols"));
-    return x;
-  }
-  Json to_json() const {
-    Json j = Json::object();
-    j["object_id"] = object_id;
-    j["library_id"] = library_id ? Json(*library_id) : Json();
-    j["name"] = name ? Json(*name) : Json();
-    j["form"] = form ? Json(*form) : Json();
-    j["kind"] = kind ? Json(*kind) : Json();
-    j["family"] = family ? Json(*family) : Json();
-    j["toolbox"] = toolbox ? Json(*toolbox) : Json();
-    j["layer"] = layer ? Json(*layer) : Json();
-    j["maths"] = maths ? Json(*maths) : Json();
-    j["linearity"] = linearity ? Json(*linearity) : Json();
-    j["linear"] = linear ? Json(*linear) : Json();
-    j["from_manifold"] = from_manifold ? Json(*from_manifold) : Json();
-    j["from_cell"] = from_cell ? Json(*from_cell) : Json();
-    j["from_value_structure"] = from_value_structure ? Json(*from_value_structure) : Json();
-    j["to_manifold"] = to_manifold ? Json(*to_manifold) : Json();
-    j["to_cell"] = to_cell ? Json(*to_cell) : Json();
-    j["to_value_structure"] = to_value_structure ? Json(*to_value_structure) : Json();
-    j["layout"] = layout ? Json(*layout) : Json();
-    j["data_type"] = data_type ? Json(*data_type) : Json();
-    j["nnz"] = nnz ? Json(*nnz) : Json();
-    j["n_rows"] = n_rows ? Json(*n_rows) : Json();
-    j["n_cols"] = n_cols ? Json(*n_cols) : Json();
-    return j;
-  }
-};
-
-// the view `selection_attributes`
-struct SelectionAttributes {
-  static constexpr const char* table = "selection_attributes";
-  std::string object_id{};
-  std::optional<std::string> kind;
-  std::optional<std::int64_t> code;
-  std::optional<std::string> lookup;
-  std::optional<std::string> manifold;
-  std::optional<std::int64_t> degree;
-  std::optional<std::int64_t> dual;
-  std::optional<std::int64_t> level;
-  std::optional<std::string> cell;
-  std::optional<std::string> factors;
-  std::optional<std::int64_t> n_elements;
-  std::optional<std::int64_t> n_centres;
-  std::optional<std::string> function;
-  std::optional<std::string> centres;
-  std::optional<std::string> extents;
-  std::optional<std::string> values;
-  std::optional<std::string> unit;
-  std::optional<std::string> field;
-  static SelectionAttributes from_row(const Row& r) {
-    SelectionAttributes x;
-    x.object_id = text(r, "object_id");
-    x.kind = opt_text(r, "kind");
-    x.code = is_null(r, "code") ? std::nullopt : std::optional<std::int64_t>(integer(r, "code"));
-    x.lookup = opt_text(r, "lookup");
-    x.manifold = opt_text(r, "manifold");
-    x.degree = is_null(r, "degree") ? std::nullopt : std::optional<std::int64_t>(integer(r, "degree"));
-    x.dual = is_null(r, "dual") ? std::nullopt : std::optional<std::int64_t>(integer(r, "dual"));
-    x.level = is_null(r, "level") ? std::nullopt : std::optional<std::int64_t>(integer(r, "level"));
-    x.cell = opt_text(r, "cell");
-    x.factors = opt_text(r, "factors");
-    x.n_elements = is_null(r, "n_elements") ? std::nullopt : std::optional<std::int64_t>(integer(r, "n_elements"));
-    x.n_centres = is_null(r, "n_centres") ? std::nullopt : std::optional<std::int64_t>(integer(r, "n_centres"));
-    x.function = opt_text(r, "function");
-    x.centres = opt_text(r, "centres");
-    x.extents = opt_text(r, "extents");
-    x.values = opt_text(r, "values");
-    x.unit = opt_text(r, "unit");
-    x.field = opt_text(r, "field");
-    return x;
-  }
-  Json to_json() const {
-    Json j = Json::object();
-    j["object_id"] = object_id;
-    j["kind"] = kind ? Json(*kind) : Json();
-    j["code"] = code ? Json(*code) : Json();
-    j["lookup"] = lookup ? Json(*lookup) : Json();
-    j["manifold"] = manifold ? Json(*manifold) : Json();
-    j["degree"] = degree ? Json(*degree) : Json();
-    j["dual"] = dual ? Json(*dual) : Json();
-    j["level"] = level ? Json(*level) : Json();
-    j["cell"] = cell ? Json(*cell) : Json();
-    j["factors"] = factors ? Json(*factors) : Json();
-    j["n_elements"] = n_elements ? Json(*n_elements) : Json();
-    j["n_centres"] = n_centres ? Json(*n_centres) : Json();
-    j["function"] = function ? Json(*function) : Json();
-    j["centres"] = centres ? Json(*centres) : Json();
-    j["extents"] = extents ? Json(*extents) : Json();
-    j["values"] = values ? Json(*values) : Json();
-    j["unit"] = unit ? Json(*unit) : Json();
-    j["field"] = field ? Json(*field) : Json();
     return j;
   }
 };
@@ -1330,26 +1186,6 @@ inline std::vector<Array> array_key(const Database& db, const std::string& objec
   for (const auto& r : db.all("SELECT * FROM array WHERE object_id = ?", {V(object_id)})) out.push_back(Array::from_row(r));
   return out;
 }
-inline std::optional<Operation> operation_key(const Database& db, const std::string& library_id) {
-  const auto r = db.one("SELECT * FROM operation WHERE library_id = ?", {V(library_id)});
-  return r ? std::optional<Operation>(Operation::from_row(*r)) : std::nullopt;
-}
-inline std::optional<ManifoldAttributes> manifold_attributes_of(const Database& db, const std::string& object_id) {
-  const auto r = db.one("SELECT * FROM manifold_attributes WHERE object_id = ?", {V(object_id)});
-  return r ? std::optional<ManifoldAttributes>(ManifoldAttributes::from_row(*r)) : std::nullopt;
-}
-inline std::optional<FieldAttributes> field_attributes_of(const Database& db, const std::string& object_id) {
-  const auto r = db.one("SELECT * FROM field_attributes WHERE object_id = ?", {V(object_id)});
-  return r ? std::optional<FieldAttributes>(FieldAttributes::from_row(*r)) : std::nullopt;
-}
-inline std::optional<OperatorAttributes> operator_attributes_of(const Database& db, const std::string& object_id) {
-  const auto r = db.one("SELECT * FROM operator_attributes WHERE object_id = ?", {V(object_id)});
-  return r ? std::optional<OperatorAttributes>(OperatorAttributes::from_row(*r)) : std::nullopt;
-}
-inline std::optional<SelectionAttributes> selection_attributes_of(const Database& db, const std::string& object_id) {
-  const auto r = db.one("SELECT * FROM selection_attributes WHERE object_id = ?", {V(object_id)});
-  return r ? std::optional<SelectionAttributes>(SelectionAttributes::from_row(*r)) : std::nullopt;
-}
 inline std::vector<DerivationInput> derivation_input_object(const Database& db, const std::string& object_id) {
   std::vector<DerivationInput> out;
   for (const auto& r : db.all("SELECT * FROM derivation_input WHERE object_id = ?", {V(object_id)})) out.push_back(DerivationInput::from_row(r));
@@ -1476,11 +1312,6 @@ inline const std::vector<Lookup>& lookups() {
       {"realisation_key/1", "SELECT * FROM realisation WHERE operator_id = ?", 1},
       {"array_key/2", "SELECT * FROM array WHERE object_id = ? AND part = ?", 2},
       {"array_key/1", "SELECT * FROM array WHERE object_id = ?", 1},
-      {"operation_key/1", "SELECT * FROM operation WHERE library_id = ?", 1},
-      {"manifold_attributes_of/1", "SELECT * FROM manifold_attributes WHERE object_id = ?", 1},
-      {"field_attributes_of/1", "SELECT * FROM field_attributes WHERE object_id = ?", 1},
-      {"operator_attributes_of/1", "SELECT * FROM operator_attributes WHERE object_id = ?", 1},
-      {"selection_attributes_of/1", "SELECT * FROM selection_attributes WHERE object_id = ?", 1},
       {"derivation_input_object/1", "SELECT * FROM derivation_input WHERE object_id = ?", 1},
       {"object_made/2", "SELECT * FROM object WHERE derivation_id IS ? AND output IS ? AND (derivation_id IS NOT NULL)", 2},
       {"object_made/1", "SELECT * FROM object WHERE derivation_id IS ? AND (derivation_id IS NOT NULL)", 1},

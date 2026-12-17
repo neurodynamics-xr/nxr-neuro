@@ -1,11 +1,12 @@
 // The object store's ORM (nxr/io/store/orm.h, generated from store.sql): every lookup uses its index (no scan); typed rows read back what was kept;
-// the derived attributes (a manifold's kind, a field's domain) come from the schema's views. Synthetic only.
+// the derived attributes (a manifold's kind, a field's domain) are the classes' computed properties (properties_of). Synthetic only.
 #include <unistd.h>
 
 #include <cstdio>
 #include <filesystem>
 
 #include "check.h"
+#include "nxr/io/classes/object_properties.h"
 #include "nxr/io/object_store.h"
 #include "nxr/io/store/orm.h"
 
@@ -60,18 +61,18 @@ int main() {
                                           {Json{{"part", "cells_1"}, {"layout", "dense"}, {"dtype", "int32"}, {"shape", {3, 2}}, {"path", "net/edges"}}}));
   const std::string cortex = s.keep(manifold("cortex", Json{{"n0", 4}, {"n1", 5}, {"n2", 2}}));
   const std::string tet = s.keep(manifold("tet", Json{{"n0", 4}, {"n1", 6}, {"n2", 4}, {"n3", 1}}));
-  const auto kind = [&](const std::string& id) { return orm::manifold_attributes_of(db, id)->kind.value_or(""); };
+  const auto kind = [&](const std::string& id) { return classes::properties_of(db, id)["kind"].get<std::string>(); };
   CHECK(kind(pts) == "points" && kind(t) == "line" && kind(fibre) == "curve" && kind(net) == "graph" && kind(cortex) == "surface" && kind(tet) == "tetrahedral");
-  CHECK(orm::manifold_attributes_of(db, cortex)->rank == 2);
+  CHECK(classes::properties_of(db, cortex)["rank"] == 2);
 
   // domains: one factor (its kind), image, volume, product
-  const auto domain = [&](const std::string& id) { return orm::field_attributes_of(db, id)->domain.value_or(""); };
+  const auto domain = [&](const std::string& id) { return classes::properties_of(db, id)["domain"].get<std::string>(); };
   const std::string thickness = s.keep(field("thickness", {cortex}));
   const std::string slice = s.keep(field("slice", {x, y}));
   const std::string mri = s.keep(field("mri", {x, y, z}));
   const std::string recording = s.keep(field("recording", {pts, t}));
   CHECK(domain(thickness) == "surface" && domain(slice) == "image" && domain(mri) == "volume" && domain(recording) == "product");
-  CHECK(orm::field_attributes_of(db, mri)->n_factors == 3);
+  CHECK(classes::properties_of(db, mri)["n_factors"] == 3);
 
   // selections: a threshold on a field, kept by its value side. A stored pick (cells), a cut around centres at extents (centres), a field's value set
   // with its code read in a lookup table (values); a manifold's grid; a factor read at a grid level
@@ -100,10 +101,10 @@ int main() {
     right.output = "selection";
     right.factors = {Json{{"position", 0}, {"manifold_id", pts}, {"degree", 0}}};
     right.type = Json{{"code", 9}, {"lookup", lookup_id}};
-    const auto sel = [&](const std::string& id) { return *orm::selection_attributes_of(db, id); };
-    CHECK(sel(s.keep(picked)).kind == std::optional<std::string>("cells") && sel(picked.id()).n_elements == 2);
-    CHECK(sel(s.keep(around)).kind == std::optional<std::string>("centres") && sel(around.id()).n_centres == 2 && sel(around.id()).level == 2);
-    CHECK(sel(s.keep(right)).kind == std::optional<std::string>("values") && sel(right.id()).code == 9);
+    const auto sel = [&](const std::string& id) { return classes::properties_of(db, id); };
+    CHECK(sel(s.keep(picked))["kind"] == "cells" && sel(picked.id())["n_elements"] == 2);
+    CHECK(sel(s.keep(around))["kind"] == "centres" && sel(around.id())["n_centres"] == 2 && sel(around.id())["level"] == 2);
+    CHECK(sel(s.keep(right))["kind"] == "values" && sel(right.id())["code"] == 9);
     // the selections of a category, through its lookup table; a code by its name
     const auto coded = orm::selection_code(db, std::optional<std::string>(lookup_id), std::optional<std::int64_t>(9));
     CHECK(coded.size() == 1 && coded[0].object_id == right.id());
@@ -122,12 +123,11 @@ int main() {
 
   // THE OPERATIONS LIBRARY is the code's: every connection reads its declarations (no object id); a store holds an operator only when an object it
   // keeps was made by it (the selections above, by L-S05), never the whole library
-  CHECK_EQ(integer(*db.one("SELECT count(*) AS n FROM operation"), "n"), static_cast<std::int64_t>(operations_library().operations.size()));
   CHECK(operations_library().operations.size() > 100);
   const auto threshold = orm::operator_library(db, std::string("L-S05"));
   CHECK(threshold.size() == 1 && threshold[0].object_id == library_operator("L-S05").id());
-  const auto placed = orm::operator_attributes_of(db, threshold[0].object_id);
-  CHECK(placed && placed->toolbox == std::optional<std::string>("grids and selections") && placed->layer == 1);
+  const Json placed = classes::properties_of(db, threshold[0].object_id);
+  CHECK(placed["toolbox"] == "grids and selections" && placed["layer"] == 1 && placed["library_id"] == "L-S05");
   CHECK(orm::operator_library(db, std::string("L-E01")).empty());   // no object here was made by it
   {
     ObjectStore other = ObjectStore::create(dir / "other.sqlite");   // a new store holds no operator at all
