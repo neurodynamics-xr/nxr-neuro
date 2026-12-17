@@ -19,7 +19,7 @@
 // selection algebra), select, store (written through `add selection` WITH its id, then adopted by its subject: the id never changes), set_address,
 // address_coarser, address_finer, address_move (to a neighbour), address_level, set_grid_mode, store_grid_tree, seek, set_rate, play, pause, set_loop, set_span,
 // set_clip_span, set_cell_span, undo, redo; THE DISPLAY LAYERS (below): add_display_layer, remove_display_layer, update_display_layer, set_visible, move_display_layer,
-// set_look, set_slot, set_active_display_layer; RELEASE (`release` {id}: a made object leaves the session, out of the made objects, the state and every
+// set_look, set_slot, set_active_display_layer; RUN (`run` {description, device}: a description run on a device by the copy with an engine for it, set_engine); RELEASE (`release` {id}: a made object leaves the session, out of the made objects, the state and every
 // undo and redo step, not undoable; refused for a stored object, one a display layer draws or the address is on, a made manifold another lies on; every
 // device source it holds is released: its engine's free step, nxr/io/classes/classes.h `release_device`); NAVIGATION (nxr/session/navigation.h): set_navigation_preset, set_heading, set_camera, turn_left, turn_right, step_forward,
 // step_backward. THE GRID'S MODE (nxr/grids/grid.h, GridMode: dyadic ratio 2, the starting one; dyadic ratio 4; uniform with a grid cell size) is
@@ -179,6 +179,13 @@ class Session {
   /** A RUN ADMITTED before anything is uploaded: a compute graph's description (describe(composition): its `bytes.peak`, arrays, inputs, held fields and
    *  workspace) on `device` with what the device holds already. {device, resident, budget, peak}; std::invalid_argument (the bytes said) over budget. */
   Json admit_run(const std::string& device, const Json& description) const;
+  /** AN ENGINE of this copy for `device` (the TSL page, PyTorch, the C++ CPU): it runs a description (nxr/session/describe.h, $defs.description) whose
+   *  arrays and input fields it holds, and returns the held output fields, made under the description's held ids, their values device sources with their
+   *  free step. The `run` operation ({description, device}) is applied by the copy that has an engine for its device: `admit_run` first (refused over
+   *  budget before anything is uploaded), then the engine, then each output put (`put_made`); a copy with no engine for the device records it. An empty
+   *  engine removes it. */
+  using Engine = std::function<std::vector<std::shared_ptr<io::classes::Field>>(const Json& description)>;
+  void set_engine(const std::string& device, Engine engine);
 
   const State& state() const { return state_; }
   /** the union [start, stop) (s) of the time lines in play (the objects in play, the made objects put in this copy, the address's manifold; a recording's
@@ -280,6 +287,7 @@ class Session {
   std::map<std::string, std::vector<std::int64_t>> arrays_;
   std::map<std::string, std::shared_ptr<io::classes::Instance>> made_objects_;   // made manifolds and fields put for storing, by id
   std::map<std::string, std::int64_t> device_budgets_;
+  std::map<std::string, Engine> engines_;   // this copy's engines, by device (set_engine)
   std::map<std::string, std::shared_ptr<io::classes::Node>> held_;   // stored objects with an array a replica holds on a device (Replica::hold), by id   // the device memory plan's budgets (bytes), by device
   // the made objects a store took, kept for the other copies (their description and array sources, sent once under their id); keep_made lists them, needs first
   struct Kept { Json description; std::map<std::string, std::shared_ptr<const io::classes::ArraySource>> arrays; };

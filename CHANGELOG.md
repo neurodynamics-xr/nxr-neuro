@@ -3,6 +3,20 @@
 ## Unreleased (0.5.26)
 
 ### Added
+- THE ONE OPERATOR CLASS (`Operator`, `io/include/nxr/io/classes/classes.h`): stored, made or a function of a declared form (`Operator::function`;
+  Python `Operator.function`, wasm `Operator.function`), with its form, its arrays by role, its numbers and its attributes (`form`, `library`,
+  `linear`) copied from the operation that declares the form; an undeclared form or a manifold whose kind does not fit is refused. Only linear
+  Operators compose (`nxr::session::compose`; Python `operations.compose`), into one Operator. ONE `check_fits` and ONE `describe` over the session's
+  objects (Operators applied to Fields by id); the document is `$defs.description` (version 1: `operators`, consecutive linear ones composed first and
+  recorded under `composed`). The session's `run` operation (a description and a device), applied by the copy that holds an engine for the device
+  (`Session::set_engine`): admitted on its bytes, its held outputs put back as made objects. The operations library's declarations are their own
+  library (`nxr_operations`), linked by io's classes. Version 0.5.38.
+
+### Removed
+- `LinearOperator` and `Space` from the bindings (Python `nn.LinearOperator`, `Operator.linear()`; wasm `LinearOperator`, `Operator.linear()`): the
+  C++ engine's linear forms stay internal behind the one Operator. `describe(LinearOperator)`, `describe(Json)`, `check_fits(Json)`,
+  `check_fits(Field, Space)`, `$defs.linear_description`, `$defs.linear_space`, `$defs.linear_node` and `$defs.compute_graph` (version 0).
+
 - A stored volume states its conventions (`coordinate_system.axes`, `nxr/io/coordinate_axes.h`): the directions of a head frame's axes (SCS ALS; the scanner,
   NCS, MNI, Talairach and FreeSurfer surface frames RAS), exposed with a manifold's coordinate system, an operator's ends (with the unit) and a space's
   systems; added in place to older databases, and answered by name for a read-only older package. Every transition's numbers are in its target system's

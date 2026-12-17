@@ -18,7 +18,7 @@ _RENAMED = {
     # the library grouped by mathematics (2026-12-11)
     "signal": "spectral",
     "stats": "statistics",
-    "operators": "geometry (eigensolve, assembleDECOperators, hodgeDiracEigensolve, poisson; the linear operator type is nxr_neuro.LinearOperator)",
+    "operators": "geometry (eigensolve, assembleDECOperators, hodgeDiracEigensolve, poisson; every operation is an nxr_neuro.Operator)",
     "select": "selection (the events, spans, risefall and the selection class) and grid (the levels of a manifold)",
 }
 

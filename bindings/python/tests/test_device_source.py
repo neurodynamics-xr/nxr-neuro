@@ -86,9 +86,10 @@ def test_a_volume_field_on_a_device_is_released_through_the_session():
     gc.collect()
     assert gone() is None                                           # the session and the field hold the tensor no more
     assert s.release(vol)["result"] == "applied"
-    description = nn.operations.describe({"arrays": [], "fields": [{"id": "x", "name": "x", "manifold": {"kind": "points", "count": 4}, "channels": 1,
-                                                                    "value_type": "scalar"}],
-                                          "nodes": [{"id": "y", "form": "maximum", "inputs": {"x": "x"}, "params": {"c": 0.0}, "output": "y"}], "held": ["y"]})
+    points = nn.Manifold.points(np.zeros((4, 3), np.float32), name="four points")
+    x = nn.Field.made(points, np.zeros(4, np.float32), name="x")
+    relu = nn.Operator.function("maximum", points, points, {"c": 0.0})
+    description, _ = nn.operations.describe({"fields": [x], "steps": [{"operator": relu, "inputs": {"x": x.id}, "output": "y"}], "held": ["y"]})
     assert description["bytes"]["peak"] == 32
     s.set_device_budget("mps", 16)
     with pytest.raises(ValueError, match="over budget"):

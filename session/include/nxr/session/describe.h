@@ -1,72 +1,60 @@
 #pragma once
-// THE SERIALISED LINEAR OPERATOR: the core's composed operator (nxr/linear_algebra/linear_operator.h) written as a document another executor runs (the Cortical
-// Flow Studio's WebGPU executor), typed by the type schema (io/schema/nxr.types.schema.json, $defs.linear_description; TypeScript `LinearDescription`).
+// THE DESCRIPTION: the ONE way a computation reaches an engine (C++, PyTorch, TSL, WGSL), linear or not. Its input is the session's own objects; its output
+// is the document an engine runs (io/schema/nxr.types.schema.json, $defs.description, version 1). JSON is never its input.
 //
-//   operator   the form tree: each node its form's name, its domain and codomain (Spaces: manifold, cells, value type, the selection it is within, size), its
-//              structure tags, its words and numbers (Form::parts), its arrays BY ID, its uniforms by name, and its children (a combinator's operators).
-//   arrays     every array once, by id: {dtype, shape, layout}; the bytes are the Description's sources (memory sources, sent once under their id). A matrix is
-//              column-major as the core holds it (layout "F"); a complex array complex128 (interleaved parts); a complex array whose imaginary parts are all 0
-//              is written real. Indices int64.
-//   uniforms   what an executor BINDS, never bakes in: an operator's own parameters (a filter's centre and width) and the selections it reads when they are
-//              compact (a restriction or an embedding whose members are a contiguous RUN: its start, the run's length fixed by its space; one member is a
-//              POINT), or made from a LABELLING (restrictionOfCodes / embeddingOfCodes): the labelling's codes are an array bound once ("labels"),
-//              the chosen code a uniform of kind "code" (several codes below 32: kind "codes", the table code -> chosen as the bits of its value), with
-//              `count` the members (fixed: a new code must choose as many cells) and `full` the space's size; its members are not sent.
-//              One selection read by several forms (a restriction and its embedding) is one uniform. Changing a uniform reruns the pass: nothing is
-//              rebuilt or uploaded again.
-//   input      the field it is applied to (by id; its properties checked against the domain BEFORE dispatch, wherever its values are: nothing is read)
-//   result     the field id the result comes back under, its size and value type; `precision` (float32 on WebGPU), the `tolerance` the executor states
-//              relative to the result's peak, and `computed_where`, recorded on the result.
+//   A COMPOSITION is Operators (io::classes::Operator, THE ONE OPERATOR CLASS: stored, made, or a function of a declared form) applied to Fields, by id: its
+//   input Fields, and its steps, each an Operator, the fields it reads by role ("x"; and "y", "points", "add" where a form reads a second field) and the id
+//   of the field it makes, which lies on the Operator's `to` manifold.
+//   check_fits   ATTRIBUTES ONLY (no array is read): every Operator has a declared form; its `x` is a field given or made before it and lies on the
+//                Operator's `from` manifold; the form's shape rules; its output on the `to` manifold (a convolution's lattice must be the `to` volume's
+//                shape). Returns the fields' attributes, the inputs then each output in order. std::invalid_argument naming the operator:
+//                "operator 'ID' (form, L-...): why".
+//   describe     COMPOSE FIRST: a dense step whose output only the next dense step reads (not held), both over the same axis and their matrices in
+//                memory, is composed with it into ONE Operator (`compose`), recorded in `composed`. Then the document {kind: "description", version: 1,
+//                arrays [{id, dtype, shape}] (each Operator's arrays as "<operator id>/<role>"), fields [{id, name, manifold {id, kind lattice | points |
+//                line | surface, shape [D, H, W] | count}, channels, value_type}] (a field's values [cells x channels], channels fastest, as io holds
+//                them), operators [{id, name, form, library, linear, stored, from, to, inputs {role: field or array id}, params, output}], composed
+//                [{operator, of, rules}], held, bytes {arrays, inputs, held, workspace, peak}}, with every array's and input field's source by id.
+//   compose      outer ∘ inner as ONE Operator: only when both are declared LINEAR. Dense after dense is the matrices' product; any other pair of
+//                matrices (sparse) through the C++ engine (nxr::session::linear). Refused (std::invalid_argument): a nonlinear Operator, ends that do not
+//                meet, a form whose composition has no declared form yet.
 #include <map>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "nxr/io/classes/classes.h"
 #include "nxr/io/json_text.h"
-#include "nxr/linear_algebra/linear_operator.h"
 
 namespace nxr::session {
 
-struct DescribeOptions {
-  std::shared_ptr<io::classes::Field> input;   // the field it will be applied to (checked against the domain), or none
-  std::string result_name = "result";
-  std::string result_id;                       // empty: a new UUIDv7
-  double tolerance = 1e-5;                     // relative to the result's peak
-  std::string precision = "float32";
-  std::string computed_where = "webgpu";
+/** one step: an Operator applied to the fields it reads (role -> field id), making the field `output` (empty: a new UUIDv7) on the Operator's `to` manifold */
+struct Step {
+  std::shared_ptr<io::classes::Operator> op;
+  std::map<std::string, std::string> inputs;
+  std::string output;
+  std::string name;   // the output field's name (empty: its id)
+};
+
+struct Composition {
+  std::vector<std::shared_ptr<io::classes::Field>> fields;   // the input fields
+  std::vector<Step> steps;
+  std::vector<std::string> held;                              // the output fields that outlive the run (empty: the last step's)
 };
 
 struct Description {
-  io::Json document;                                                                  // $defs.linear_description
-  std::map<std::string, std::shared_ptr<const io::classes::ArraySource>> arrays;     // by id: the bytes, sent once
+  io::Json document;                                                                  // $defs.description
+  std::map<std::string, std::shared_ptr<const io::classes::ArraySource>> arrays;     // by id: the Operators' arrays and the input fields' values
 };
 
-/** the operator as a document an executor runs, with its arrays by id. Refused (std::invalid_argument): an input field that does not fit the domain */
-Description describe(const operators::LinearOperator& op, const DescribeOptions& options = {});
+/** the composition checked on attributes only; its fields' attributes (inputs, then each output in order) */
+io::Json check_fits(const Composition& composition);
 
-/** THE CHECK BEFORE DISPATCH, on properties only (nothing is read, wherever the values are: memory, store or a device): the field's manifold is the space's
- *  (by id or name; a product's factors joined by ","), its count of values the space's size, and a complex field is not given to a real space.
- *  std::invalid_argument naming what does not fit. */
-void check_fits(const io::classes::Field& field, const operators::Space& space);
+/** the composition, composed first, as the document an engine runs, with its arrays' sources by id */
+Description describe(const Composition& composition);
 
-// THE COMPUTE GRAPH: a composition of DECLARED operations, linear or not (nxr/core/operation.h: each node's `form` is a form an engine runs by name, under its
-// library id), checked and described as the document an engine runs ($defs.compute_graph; the TSL engine's compute graph, version 0, read as it is).
-//
-//   composition  {arrays: [{id, dtype, shape}], fields: [the input fields: {id, name, manifold: {kind: "lattice", shape: [D, H, W]} | {kind: "points",
-//                count}, channels, value_type}], nodes: [{id, form, inputs: {role: field or array id}, params, output}], held: [field ids]}.
-//                A field's values are [channels, cells]. Output fields may be given: they must be what the session makes. A node's `library`, when
-//                given, must be its form's declared id. The bytes of the arrays and the input fields stay with the caller, by id.
-//   forms        convolution (L-F02 on a voxel grid; transposed by params.transpose), dense (L-O01), add / multiply / maximum (L-P02), neighbour_sum
-//                (L-E12), sample_at_points (L-M25); the shape rules are compute_graph.cpp's.
-
-/** THE CHECK of a composition, on attributes only (nothing read): every node's form declared, its inputs present, its manifold kind the declaration's,
- *  its shapes fitting. Returns the document's fields: the inputs, then each node's output in order (the output attributes, known before anything runs).
- *  std::invalid_argument naming the node: "node 'ID' (form, L-...): why". */
-io::Json check_fits(const io::Json& composition);
-
-/** the composition as the document an engine runs: {kind: "compute_graph", version: 0, arrays, fields (check_fits's), nodes (each with its declared
- *  library id), held, bytes {arrays, inputs, held, workspace, peak}}: 4 bytes a value; the workspace the most intermediate fields alive at once (made to
- *  last read, no fusion: an upper bound of the engine's pool). Refused as check_fits refuses. */
-io::Json describe(const io::Json& composition);
+/** outer ∘ inner as one Operator (made: not stored, `id` or a new UUIDv7); refused unless both are linear */
+std::shared_ptr<io::classes::Operator> compose(const std::shared_ptr<io::classes::Operator>& outer, const std::shared_ptr<io::classes::Operator>& inner,
+                                               const std::string& name = "", const std::string& id = "");
 
 }  // namespace nxr::session

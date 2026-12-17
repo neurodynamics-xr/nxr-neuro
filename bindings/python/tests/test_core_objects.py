@@ -1,5 +1,5 @@
 """The other classes made from their properties, through the binding (io/include/nxr/io/classes/classes.h, session/include/nxr/session/objects.h): made
-points, complex fields, selections (cells, labellings, spans) and their algebra, operators (dense, sparse) with `linear()` and `@`, measurements; stored by
+points, complex fields, selections (cells, labellings, spans) and their algebra, operators (dense, sparse) with `@`, measurements; stored by
 the session under their ids and read back; region reads; a recording's rate from rows; the stored eigenmodes as one object. The sequences are the C++
 test's (test_core_objects)."""
 
@@ -51,7 +51,7 @@ def test_made_objects_algebra_operators_and_store(demo):
     source = nn.Field.made(sphere, x, name="source")
     y = forward @ source
     assert y.manifold is sensors and np.allclose(y.values, lead @ x)
-    assert np.allclose(forward.linear().apply(x[:, None].astype(complex))[:, 0].real, lead @ x)
+    assert forward.form == "dense" and forward.library == "L-O01" and forward.linear is True
     import scipy.sparse as sp
     m = sp.random(4, nv, density=0.1, format="csr", random_state=0)
     pick = nn.Operator.csr(sphere, sensors, m.data, m.indices.astype(np.int64), m.indptr.astype(np.int64), name="pick")
@@ -74,7 +74,7 @@ def test_made_objects_algebra_operators_and_store(demo):
     assert again.manifold(sensors.id).names == ["C3", "C2", "C1", "C0"]           # a stored points manifold's element names: its `<name>_names` labelling                     # a stored one's names: its dictionary's entries, name at code
     measures = again.measurements(again.selection(lobes.id), "test_area")
     assert measures.id == area.id and measures.values.tolist() == [10.0, 20.0, 30.0] and measures.members.tolist() == [0, 1, 2]
-    assert np.allclose(again.operator(forward.id).linear().apply(x[:, None].astype(complex))[:, 0].real, lead @ x)
+    assert np.allclose((again.operator(forward.id) @ source).values, lead @ x)
 
     rec = nn.Field.made(nn.product(sensors, nn.Manifold.line(64, 1 / 128, "s", name="rec clock")), np.ones(4 * 64, np.float32), name="rec")
     assert s.store(rec)["result"] == "applied"
@@ -90,11 +90,14 @@ def test_stored_eigenmodes_one_object(demo):
     p = modes.properties()
     assert p["modes"] == modes.line.n_vertices and p["n_vertices"] == sphere.n_vertices and modes.surface is sphere
     assert modes.eigenvalues.name == modes.stem + "_eigenvalues" and modes.largest_eigenvalue > 1
-    syn, ana = modes.synthesis().linear(), modes.analysis().linear()
-    k = syn.domain.size
+    syn, ana = modes.synthesis(), modes.analysis()
+    chosen = syn.from_manifold                                  # the modes of the kinds asked: the operators' mode end, shared by both
+    assert ana.to_manifold is chosen and chosen.n_vertices < modes.line.n_vertices
+    k = chosen.n_vertices
+    identity = nn.Field.made(chosen, np.eye(k), name="identity")
     # the default store is float32 (about 1e-7); the float64 store's exactness is the next test's
-    assert np.allclose(ana.apply(syn.apply(np.eye(k, dtype=complex))), np.eye(k), atol=1e-6)
-    constant = syn.apply(np.eye(k, dtype=complex)[:, :1])[:, 0].real
+    assert np.allclose((ana @ (syn @ identity)).values, np.eye(k), atol=1e-6)
+    constant = (syn @ identity).values[:, 0]
     assert np.ptp(constant) < 1e-6
 
 
@@ -102,9 +105,10 @@ def test_stored_eigenmodes_read_in_the_stored_precision(demo):
     # a float64 solve's synthesis and analysis are float64-exact: the rows are read in the store's precision (#351)
     nn.run("eigensolve", demo, "S1", surface="sphere", modes=24, precision="float64")
     modes = nn.open_dataset(demo).subject("S1").manifold("sphere").eigenmodes()
-    syn, ana = modes.synthesis().linear(), modes.analysis().linear()
-    k = syn.domain.size
-    assert np.abs(ana.apply(syn.apply(np.eye(k, dtype=complex))) - np.eye(k)).max() < 1e-12
+    syn, ana = modes.synthesis(), modes.analysis()
+    k = syn.from_manifold.n_vertices
+    identity = nn.Field.made(syn.from_manifold, np.eye(k), name="identity")
+    assert np.abs((ana @ (syn @ identity)).values - np.eye(k)).max() < 1e-12
 
 
 def test_made_manifold_coordinate_system(demo):

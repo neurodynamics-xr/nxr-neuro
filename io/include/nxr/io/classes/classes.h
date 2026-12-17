@@ -401,9 +401,24 @@ class Selection : public Node {
   Json names_;                                      // a made selection's names of its codes
 };
 
+// THE ONE OPERATOR CLASS (2026-12-16): every operation is an Operator, linear or not, stored, made or a function. An Operator is its FORM (the name an engine
+// runs it by: dense, sparse, convolution, add, multiply, maximum, neighbour_sum, sample_at_points; a named form of the operations library, nxr/core/operation.h),
+// its BOUND ARGUMENTS (arrays by role: a dense one's `values`, a sparse one's `data` `indices` `indptr`, a convolution's `weights` and `bias`, a neighbour
+// sum's `table`, an elementwise `y`; numbers in `params`: the constant `c` of a rectifier, a convolution's `kernel` `stride` `pad` `transpose`, a dense one's
+// `over`) and its ATTRIBUTES, read as properties and COPIED from its form's declaration, never given: `form`, `library` (the declaration's id), `linear`,
+// `params`, with the two manifolds, their cells and value types. A stored row's form follows its layout (dense -> dense over the cells, csr / csc -> sparse,
+// function -> its row's form); a layout with no named form (the eigenmodes' analytic synthesis and analysis) has a null form, library and linear.
+// Only linear Operators compose (nxr::session::compose); the C++ engine realises the linear forms (nxr::session::linear, compute's LinearOperator).
 class Operator : public Node, public std::enable_shared_from_this<Operator> {
  public:
   Operator(Json row, std::shared_ptr<Subject> subject) : Node(Class::operator_, std::move(row), std::move(subject)) {}
+  // A FUNCTION OPERATOR of a declared form, from the values on `from` (cells `from_cell`) to the values on `to` (`to_cell`), with its numbers `params` and
+  // its arrays by role (held without a copy). Its library id and linearity are its declaration's. Error(invalid_argument): a form no operation declares, a
+  // manifold whose kind does not fit the declaration's ends (a volume is the voxel grid; points fit points and a graph; a surface fits a surface and a graph),
+  // an array without a source. Row: layout "function", form, library, linear, params.
+  static std::shared_ptr<Operator> function(const std::string& form, std::shared_ptr<Manifold> from, std::shared_ptr<Manifold> to, Json params = Json::object(),
+                                            std::map<std::string, std::shared_ptr<const ArraySource>> arrays = {}, const std::string& name = "",
+                                            const std::string& from_cell = "0", const std::string& to_cell = "0", const std::string& id = "");
   // A MADE OPERATOR from the values on `from` (its cells `from_cell`) to the values on `to` (`to_cell`): DENSE, `values` [to rows x from columns] (float32,
   // float64, complex64 or complex128: a complex matrix maps complex values), or CSR, `data` [nnz] (real), `indices` [nnz] and `indptr` [to rows + 1] (int32
   // or int64) with `n_cols`. `to_value_type` "vector3" gives three rows a target cell (x y z, cell-major: a free-orientation kernel). Held without a copy.
@@ -417,8 +432,11 @@ class Operator : public Node, public std::enable_shared_from_this<Operator> {
                                        const std::string& id = "");
   // its two manifolds: a made operator's own, else the stored row's
   Related relation(const std::string& name) const override;
-  // from_cells / to_cells (the two ends' cell keys parsed, as a Field's `cells`) and n_from_values / n_to_values (their counts, from the manifolds' f-vector rows; null when not recorded)
+  // from_cells / to_cells (the two ends' cell keys parsed, as a Field's `cells`) and n_from_values / n_to_values (their counts, from the manifolds' f-vector rows; null when not recorded);
+  // form, library, linear (its form's declaration; null without a named form) and params (its numbers; a dense one's `over`: "cells" for a matrix between manifolds)
   std::optional<Json> own_property(const std::string& name) const override;
+  // its form ("" when its layout has none)
+  std::string form() const;
   // the eigenmodes whose synthesis or analysis it is (Eigenmodes::synthesis, ::analysis), else nothing
   std::shared_ptr<const Eigenmodes> modes() const { return modes_; }
 
@@ -491,7 +509,9 @@ class Eigenmodes : public std::enable_shared_from_this<Eigenmodes> {
   std::shared_ptr<Manifold> triangulation() const;                         // the intrinsic triangulation the solve is on
   std::shared_ptr<Manifold> surface() const;                               // the surface it was made from (a cortex's glued surface)
   std::shared_ptr<Field> eigenvalues() const;                              // `<stem>_eigenvalues` on the line (lambda = mu^2)
-  std::shared_ptr<Selection> kinds() const;                                // `<stem>_kinds`: 0 exact, 2 coexact, a code a mode
+  std::shared_ptr<Selection> kinds() const;
+  std::shared_ptr<Manifold> chosen_modes(const std::string& kinds) const;   // the line of the modes of `kinds` (not "all"), kept: the mode end of a synthesis or analysis of those kinds
+  std::vector<std::int64_t> kinds_codes() const;                           // the kinds labelling's code of each mode                                // `<stem>_kinds`: 0 exact, 2 coexact, a code a mode
   // {stem, modes (K), n_vertices, n_edges, n_faces, parameters (the solve's), options (its complex's: mollify, flip_eps, star1_floor), eigenvectors (id)}:
   // rows only
   Json properties() const;

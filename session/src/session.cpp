@@ -547,6 +547,27 @@ bool Session::dispatch(const Operation& op, State& s) {
     return false;
   }
 
+  if (n == "run") {   // a description run on a device: by the copy with an engine for it (set_engine); the others record it
+    const std::string device = text_of(a, "device");
+    if (!a.contains("description") || !a["description"].is_object() || a["description"].value("kind", std::string()) != "description" ||
+        a["description"].value("version", 0) != 1)
+      throw Refused("run: a description of version 1 (describe)");
+    const Json& d = a["description"];
+    const auto engine = engines_.find(device);
+    if (engine == engines_.end()) { note_ = "run on " + device + " by the copy that holds its buffers"; return false; }
+    bool done = true;   // echoed to the copy that ran it: its outputs are held already
+    for (const auto& h : d.value("held", Json::array())) done = done && h.is_string() && made_objects_.count(h.get<std::string>());
+    if (done) return false;
+    try { admit_run(device, d); } catch (const std::invalid_argument& e) { throw Refused(e.what()); }
+    std::vector<std::shared_ptr<cl::Field>> outputs = engine->second(d);
+    for (const auto& h : d.value("held", Json::array())) {
+      const auto it = std::find_if(outputs.begin(), outputs.end(), [&](const auto& f) { return f && f->id() == h.get<std::string>(); });
+      if (it == outputs.end()) throw Refused("run: the engine on " + device + " gave no field " + h.get<std::string>());
+      put_made(*it);
+    }
+    return false;
+  }
+
   // ── operations that make operators (makes.h): the made objects are held by this copy (put_made), never in the undo state; storing them is `store` ──
   if (n == "eigensolve") {
     const Json ids = a.value("made", Json::object());
@@ -1424,8 +1445,13 @@ void Session::set_device_budget(const std::string& device, std::optional<std::in
   device_budgets_[device] = *bytes;
 }
 
+void Session::set_engine(const std::string& device, Engine engine) {
+  if (engine) engines_[device] = std::move(engine);
+  else engines_.erase(device);
+}
+
 Json Session::admit_run(const std::string& device, const Json& description) const {
-  if (!description.contains("bytes") || !description["bytes"].contains("peak")) throw std::invalid_argument("admit_run: a compute graph's description (its bytes)");
+  if (!description.contains("bytes") || !description["bytes"].contains("peak")) throw std::invalid_argument("admit_run: a description (its bytes)");
   const std::int64_t peak = description["bytes"]["peak"].get<std::int64_t>();
   const Json plan = device_plan();
   const std::int64_t resident = plan.contains(device) ? plan[device]["resident"].get<std::int64_t>() : 0;

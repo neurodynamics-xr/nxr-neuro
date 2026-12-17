@@ -4,7 +4,7 @@
 //   2. a made field whose values are on a device (a device source with its engine's free step) is put in the session and counted by the device plan;
 //      while a display layer draws it, `release` is refused and nothing is freed; once the layer is removed, `release` runs the free step once, the
 //      plan no longer counts it, a read is refused; its manifold is released after it (refused before);
-//   3. a compute graph's description states its bytes, and admit_run refuses a run over the device's budget before anything is uploaded.
+//   3. a description states its bytes, and admit_run refuses a run over the device's budget before anything is uploaded.
 #include <stdexcept>
 #include <string>
 
@@ -74,14 +74,13 @@ int main() {
   CHECK(s.run("release", {{"id", vol->id()}}).applied());
   CHECK(refused(s.run("release", {{"id", map->id()}}), "not a made object"));
 
-  // 3. a run admitted on its bytes: a dense product [2, 3] of a field [3 channels, 4 points] (8 + 6 floats in, 8 out, held)
-  const Json composition = {
-      {"arrays", Json::array({{{"id", "a"}, {"dtype", "float32"}, {"shape", {2, 3}}}})},
-      {"fields", Json::array({{{"id", "x"}, {"name", "x"}, {"manifold", {{"kind", "points"}, {"count", 4}}}, {"channels", 3}, {"value_type", "scalar"}}})},
-      {"nodes", Json::array({{{"id", "y"}, {"form", "dense"}, {"inputs", {{"a", "a"}, {"b", "x"}}}, {"params", Json::object()}, {"output", "y"}},
-                             {{"id", "z"}, {"form", "maximum"}, {"inputs", {{"x", "y"}}}, {"params", {{"c", 0.0}}}, {"output", "z"}}})},
-      {"held", Json::array({"z"})}};
-  const Json d = nxr::session::describe(composition);
+  // 3. a run admitted on its bytes: a dense product [2, 3] over the channels of a field [4 points, 3 channels], then a rectifier (8 + 6 floats in, 8 out, held)
+  const auto points = cl::Manifold::points(cl::memory_source(std::vector<double>(12, 0.0), {4, 3}), "points");
+  const auto x = cl::Field::made(points, cl::memory_source(std::vector<float>(12, 0.0f), {4, 3}), "x");
+  const auto mix = cl::Operator::function("dense", points, points, {{"over", "channels"}}, {{"values", cl::memory_source(std::vector<float>(6, 0.0f), {2, 3})}}, "mix");
+  const auto relu = cl::Operator::function("maximum", points, points, {{"c", 0.0}}, {}, "relu");
+  nxr::session::Composition composition{{x}, {{mix, {{"x", x->id()}}, "y", ""}, {relu, {{"x", "y"}}, "z", ""}}, {"z"}};
+  const Json d = nxr::session::describe(composition).document;
   CHECK(d["bytes"]["arrays"] == 24 && d["bytes"]["inputs"] == 48 && d["bytes"]["held"] == 32 && d["bytes"]["workspace"] == 32 && d["bytes"]["peak"] == 136);
   s.set_device_budget("webgpu", 100);
   bool over = false;

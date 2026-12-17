@@ -143,8 +143,9 @@ if(NXR_IO_WASM)
   target_compile_definitions(nxr_sqlite3 PRIVATE SQLITE_THREADSAFE=0 SQLITE_OMIT_LOAD_EXTENSION=1 SQLITE_ENABLE_MATH_FUNCTIONS=1 SQLITE_DEFAULT_FOREIGN_KEYS=0)
   target_compile_options(nxr_sqlite3 PRIVATE -w -fwasm-exceptions)
   target_link_libraries(nxr_io PUBLIC nxr_io_formats nlohmann_json nxr_sqlite3 PRIVATE blosc_static matio)
+  include(${CMAKE_CURRENT_SOURCE_DIR}/../compute/cmake/nxr_operations.cmake)   # the declarations an Operator copies its attributes from
   add_library(nxr_io_classes STATIC src/classes.cpp)   # the classes, for the session in the module (bindings/wasm-io/src/core.cpp)
-  target_link_libraries(nxr_io_classes PUBLIC nxr_io)
+  target_link_libraries(nxr_io_classes PUBLIC nxr_io nxr_operations)
   return()
 endif()
 
@@ -370,8 +371,9 @@ target_link_libraries(nxr_io_testing PUBLIC nxr_io)
 
 # The classes (io/include/nxr/io/classes/classes.h): Dataset, Subject, Manifold, Field, Selection, Operator over the stored rows, read only; their property lists are
 # generated from schema/model.sql (tools/gen_class_schema.py)
+include(${CMAKE_CURRENT_SOURCE_DIR}/../compute/cmake/nxr_operations.cmake)   # the declarations an Operator copies its attributes from
 add_library(nxr_io_classes STATIC src/classes.cpp)
-target_link_libraries(nxr_io_classes PUBLIC nxr_io)
+target_link_libraries(nxr_io_classes PUBLIC nxr_io nxr_operations)
 
 # The conformance scenario written through the API (test/parity compares it with nxr's Python).
 add_executable(nxr-neuro-scenario test/scenario_driver.cpp)

@@ -4,6 +4,7 @@
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
 #include <nanobind/stl/filesystem.h>
+#include <nanobind/stl/map.h>
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/shared_ptr.h>
 #include <nanobind/stl/string.h>
@@ -350,8 +351,18 @@ void bind_classes(nb::module_& m) {
                     return cl::Operator::csr(from, to, source_of(data), source_of(indices), source_of(indptr), name, "0", "0", to_value_type);
                   }, "source"_a, "target"_a, "data"_a, "indices"_a, "indptr"_a, "name"_a = "operator", "to_value_type"_a = "scalar",
                   "A MADE sparse operator from scipy.sparse.csr_matrix's arrays (rows the target's cells).")
+      .def_static("function", [](const std::string& form, const std::shared_ptr<cl::Manifold>& from, const std::shared_ptr<cl::Manifold>& to, nb::handle params,
+                                 const nb::dict& arrays, const std::string& name, const std::string& id) {
+                    std::map<std::string, std::shared_ptr<const cl::ArraySource>> sources;
+                    for (auto [role, values] : arrays) sources[nb::cast<std::string>(role)] = source_of(nb::cast<AnyArray>(values));
+                    const auto p = params.is_none() ? nxr::io::Json::object() : nxr::io::Json::parse(nb::cast<std::string>(nb::module_::import_("json").attr("dumps")(params)));
+                    return cl::Operator::function(form, from, to, p, std::move(sources), name, "0", "0", id);
+                  }, "form"_a, "source"_a, "target"_a, "params"_a = nb::none(), "arrays"_a = nb::dict(), "name"_a = "", "id"_a = "",
+                  "AN OPERATOR OF A DECLARED FORM (convolution, dense, add, multiply, maximum, neighbour_sum, sample_at_points, ...): its numbers `params` and its "
+                  "arrays by role, held without a copy; its library id and linearity are its declaration's (`library`, `linear`). ValueError: a form no operation "
+                  "declares, a manifold whose kind does not fit.")
       .def("apply", [](const cl::Operator& o, const cl::Field& f, const std::string& name) { warn_apply(); return nxr::session::apply(o, f, name); }, "field"_a, "name"_a = "",
-           "DEPRECATED: the operator applied to a field on the CPU, outside the description. Describe the operator (LinearOperator.describe) and run it on an engine.")
+           "DEPRECATED: the operator applied to a field on the CPU, outside the description. Describe it (operations.describe) and run it on an engine.")
       .def("__matmul__", [](const cl::Operator& o, const cl::Field& f) { warn_apply(); return nxr::session::apply(o, f); });
 
   using Over = nxr::session::ApplyOverTime;
@@ -416,9 +427,9 @@ void bind_classes(nb::module_& m) {
       .def("properties", [](const cl::Eigenmodes& e) { return py(e.properties()); }, "stem, modes, the triangulation's counts, the solve's parameters and options (rows only)")
       .def_prop_ro("largest_eigenvalue", &cl::Eigenmodes::largest_eigenvalue, "the largest eigenvalue mu^2 (two values read)")
       .def("synthesis", &cl::Eigenmodes::synthesis, "kinds"_a = "exact_and_constant", "normalisation"_a = "unit_mass",
-           "the synthesis (coefficients -> the surface) as an operator; its linear() is the mode form")
+           "the synthesis (coefficients -> the surface) as an operator")
       .def("analysis", &cl::Eigenmodes::analysis, "kinds"_a = "exact_and_constant", "normalisation"_a = "unit_mass",
-           "the analysis (the surface -> coefficients) as an operator; its linear() is the mode form")
+           "the analysis (the surface -> coefficients) as an operator")
       .def("__repr__", [](const cl::Eigenmodes& e) { return "<nxr_neuro eigenmodes " + e.stem() + ">"; });
 
   m.def("product", [](const std::shared_ptr<cl::Manifold>& a, const std::shared_ptr<cl::Manifold>& b) { return cl::product(std::vector{a, b}); }, nb::arg("a"), nb::arg("b"),

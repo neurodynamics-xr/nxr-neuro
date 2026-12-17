@@ -1,9 +1,13 @@
 // nxr::operators' operations library for Python (compute/include/nxr/core/operation.h): the declarations, read only, as plain dicts; the lookups
 // are in nxr_neuro/operations.py. A face: the library called, no logic.
 #include <nanobind/nanobind.h>
+#include <nanobind/stl/map.h>
+#include <nanobind/stl/shared_ptr.h>
 #include <nanobind/stl/string.h>
+#include <nanobind/stl/vector.h>
 
 #include "nxr/core/operation.h"
+#include "nxr/io/classes/classes.h"
 #include "nxr/session/describe.h"
 
 namespace nb = nanobind;
@@ -88,6 +92,24 @@ nb::dict lists() {
   return out;
 }
 
+namespace cl = nxr::io::classes;
+
+nxr::session::Composition composition_of(const nb::dict& c) {
+  nxr::session::Composition out;
+  if (c.contains("fields")) for (nb::handle f : nb::cast<nb::list>(c["fields"])) out.fields.push_back(nb::cast<std::shared_ptr<cl::Field>>(f));
+  for (nb::handle h : nb::cast<nb::list>(c["steps"])) {
+    const nb::dict s = nb::cast<nb::dict>(h);
+    nxr::session::Step step;
+    step.op = nb::cast<std::shared_ptr<cl::Operator>>(s["operator"]);
+    if (s.contains("inputs")) step.inputs = nb::cast<std::map<std::string, std::string>>(s["inputs"]);
+    if (s.contains("output")) step.output = nb::cast<std::string>(s["output"]);
+    if (s.contains("name")) step.name = nb::cast<std::string>(s["name"]);
+    out.steps.push_back(std::move(step));
+  }
+  if (c.contains("held")) out.held = nb::cast<std::vector<std::string>>(c["held"]);
+  return out;
+}
+
 }  // namespace
 
 void bind_operations(nb::module_& m) {
@@ -95,11 +117,24 @@ void bind_operations(nb::module_& m) {
   m.def("operators_operationLibrary", &operations, "every declared operation of the library, as dicts (read only)");
   m.def("operators_operationLists", &lists, "the controlled lists: families, toolboxes with their layers, tags, manifold kinds, value types");
   m.def("operators_libraryTable", &op::libraryTable, "the library's table (CSV) written from the declarations");
-  // the session's check and description of a composition of declared operations (JSON text in and out; refused: ValueError naming the node)
-  m.def("session_check_graph", [](const std::string& composition) { return nxr::session::check_fits(nxr::io::Json::parse(composition)).dump(); }, "composition"_a,
-        "the fields of a composition of declared operations (inputs, then each node's output), checked on attributes; JSON text");
-  m.def("session_describe_graph", [](const std::string& composition) { return nxr::session::describe(nxr::io::Json::parse(composition)).dump(); }, "composition"_a,
-        "a composition of declared operations as the compute graph document an engine runs ($defs.compute_graph); JSON text");
+  // THE ONE DESCRIPTION over the session's objects (nxr/session/describe.h): a composition {fields: [Field], steps: [{operator, inputs, output, name}], held};
+  // refused: ValueError naming the operator
+  m.def("session_check_fits", [](nb::dict composition) { return nxr::session::check_fits(composition_of(composition)).dump(); }, "composition"_a,
+        "the fields of a composition of Operators applied to Fields (inputs, then each output), checked on attributes; JSON text");
+  m.def("session_describe", [](nb::dict composition) {
+          const auto d = nxr::session::describe(composition_of(composition));
+          nb::module_ np = nb::module_::import_("numpy");
+          nb::dict arrays;
+          for (const auto& [id, src] : d.arrays) {   // host arrays by id; an array on a device stays there (None: its engine holds it)
+            if (cl::device_buffer(*src)) { arrays[id.c_str()] = nb::none(); continue; }
+            const auto bytes = src->read();
+            nb::object flat = np.attr("frombuffer")(nb::bytes(reinterpret_cast<const char*>(bytes.data()), bytes.size()), src->dtype()).attr("copy")();
+            arrays[id.c_str()] = flat.attr("reshape")(nb::cast(src->shape()));
+          }
+          return nb::make_tuple(d.document.dump(), arrays);
+        }, "composition"_a, "the composition, composed first, as the document an engine runs ($defs.description, version 1; JSON text) and its host arrays by id");
+  m.def("session_compose", &nxr::session::compose, "outer"_a, "inner"_a, "name"_a = "", "id"_a = "",
+        "outer after inner as ONE Operator; only linear Operators compose (ValueError otherwise)");
 }
 
 }  // namespace nxrpy

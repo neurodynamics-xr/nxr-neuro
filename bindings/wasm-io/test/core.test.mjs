@@ -261,71 +261,17 @@ test('the GPU source: a device array read by region, prepared when its readback 
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('the linear operator: tutorial 25 joint wavelet built, applied by the core, described with its uniforms; Operator.linear()', { skip }, async () => {
+test('the one Operator class: a declared form made with its attributes, an undeclared one refused, two dense composed into one', { skip }, async () => {
   const { nxr } = await load();
-  const Op = nxr.LinearOperator;
-  const V = 12, K = 6, N = 32, rate = 64;
-  const modes = { manifold: 'eigenvalue', size: K }, vertices = { manifold: 'sensors', size: V }, time = { manifold: 'time', size: N };
-  // orthonormal columns by Gram-Schmidt (C order [V x K])
-  const syn = new Float64Array(V * K);
-  for (let k = 0; k < K; ++k) {
-    const col = Array.from({ length: V }, (_, i) => Math.sin(0.7 * (i + 1) * (k + 1)) + 0.1 * (i === k));
-    for (let j = 0; j < k; ++j) { const d = col.reduce((a, x, i) => a + x * syn[i * K + j], 0); col.forEach((_, i) => { col[i] -= d * syn[i * K + j]; }); }
-    const n = Math.hypot(...col);
-    col.forEach((x, i) => { syn[i * K + k] = x / n; });
-  }
-  const ana = new Float64Array(K * V);
-  for (let i = 0; i < V; ++i) for (let k = 0; k < K; ++k) ana[k * V + i] = syn[i * K + k];
-  const lam = Float64Array.from({ length: K }, (_, k) => 100 * k * k), freq = Float64Array.from({ length: N / 2 + 1 }, (_, f) => (rate * f) / N);
-  const fourier = Op.fourier(time, 'frequency');
-  const spatial = Op.compose([Op.dense(nxr.array(syn, [V, K]), modes, vertices), Op.filter(modes, lam, 'meyer', 900, 2), Op.dense(nxr.array(ana, [K, V]), vertices, modes)]);
-  const temporal = Op.compose([fourier.inverse(), Op.filter(fourier.codomain, freq, 'meyer', 8, 1), fourier]);
-  const wavelet = Op.compose([Op.kronecker(spatial, Op.compose([Op.restriction(time, [8, 9, 10, 11, 12, 13, 14, 15], 'time cell'), temporal])),
-    Op.kronecker(Op.embedding(vertices, [3], 'centre vertex'), Op.embedding(time, [10], 'centre sample'))]);
-  assert.deepEqual([wavelet.domain.size, wavelet.codomain.size, wavelet.form], [1, V * 8, 'composition']);
-  const u = wavelet.apply(new Float64Array([1]));
-  assert.equal(u.dtype, 'float64');
-  assert.ok(u.length === V * 8 && Math.max(...u.map(Math.abs)) > 0);
-  const { document, arrays } = wavelet.describe({ result_name: 'joint wavelet' });
-  assert.deepEqual(Object.keys(arrays).sort(), Object.keys(document.arrays).sort());
-  assert.equal(document.uniforms['frequency.centre'].value, 8);
-  assert.deepEqual(document.uniforms['centre vertex.start'], { kind: 'point', value: 3, count: 1, full: V });
-  const matrix = Object.entries(document.arrays).find(([, a]) => a.shape[0] === V && a.shape[1] === K);
-  assert.equal(matrix[1].layout, 'F');
-  assert.equal(arrays[matrix[0]][3 * V + 5], syn[5 * K + 3]);   // column-major: element (5, 3)
-
-  // a selection made from a labelling: the codes bound once, the chosen code a uniform (one for the restriction and its embedding)
-  const labels = Array.from({ length: N }, (_, i) => (i * 7) % 4);
-  const stripes = Op.compose([Op.embeddingOfCodes(time, labels, [2], 'stripes'), Op.restrictionOfCodes(time, labels, [2], 'stripes')]);
-  const masked = stripes.apply(Float64Array.from({ length: N }, (_, i) => i + 1));
-  assert.deepEqual(Array.from(masked), labels.map((c, i) => (c === 2 ? i + 1 : 0)));
-  const coded = stripes.describe({}).document;
-  assert.deepEqual(coded.uniforms, { 'stripes.code': { kind: 'code', value: 2, count: N / 4, full: N } });
-  assert.equal(Object.keys(coded.arrays).length, 1);   // the labelling once, no members
-  // the arrays are the description's own copies: values intact after more work in the module (they were views of freed memory)
-  const kept = stripes.describe({}).arrays;
-  for (let k = 0; k < 50; ++k) Op.compose([stripes, Op.identity(time)]).apply(new Float64Array(N));
-  assert.deepEqual(Array.from(Object.values(kept)[0], Number), labels);
-
-  // sparse (compressed rows), low rank, stacks: applied as their dense equivalents; a sparse matrix described in compressed rows
-  const sq = { manifold: 'q', size: 3 }, two = { manifold: 'p', size: 2 };
-  const sp = Op.sparse([0, 2, 3], [0, 2, 1], new Float64Array([1.5, -2, 4]), sq, two);
-  assert.deepEqual(Array.from(sp.apply(new Float64Array([1, 2, 3]))), [1.5 - 6, 8]);
-  const spd = sp.describe({}).document, spn = spd.operator;
-  assert.equal(spn.words.layout, 'csr');
-  assert.deepEqual(['values', 'inner', 'outer'].map((k) => spd.arrays[spn.arrays[k]].shape[0]), [3, 3, 3]);
-  const lr = Op.lowRank(new Float64Array([1, 2]), new Float64Array([1, 0, -1]), sq, two);   // [1 2]ᵀ [1 0 -1]
-  assert.deepEqual(Array.from(lr.apply(new Float64Array([1, 2, 3]))), [-2, -4]);
-  assert.equal(Op.verticalStack([sp, lr]).codomain.size, 4);
-  assert.deepEqual(Array.from(Op.horizontalStack([sp, sp]).apply(new Float64Array([1, 2, 3, 1, 2, 3]))), [2 * (1.5 - 6), 16]);
-
-  // a made Operator's linear(): the same values as its apply
-  const sensors = nxr.Manifold.points(nxr.array(new Float64Array(9), [3, 3]), 'three');
-  const line = nxr.Manifold.line(2, 1, 's', 0, 'two');
-  const made = nxr.Operator.made(line, sensors, nxr.array(new Float64Array([1, 2, 3, 4, 5, 6]), [3, 2]), 'm');
-  const lin = made.linear();
-  assert.deepEqual([lin.form, lin.domain.size, lin.codomain.size], ['dense', 2, 3]);
-  assert.deepEqual(Array.from(lin.apply(new Float64Array([1, -1]))), [-1, -1, -1]);
+  const pts = nxr.Manifold.points({ data: new Float64Array([0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, -1]), shape: [4, 3] }, 'points');
+  const relu = nxr.Operator.function('maximum', pts, pts, { c: 0 });
+  assert.deepEqual([relu.property('form'), relu.property('library'), relu.property('linear')], ['maximum', 'L-P02', false]);
+  assert.throws(() => nxr.Operator.function('softmax', pts, pts), /declares the form 'softmax'/);
+  const a = nxr.Operator.function('dense', pts, pts, { over: 'channels' }, { values: { dtype: 'float64', shape: [2, 3], data: new Float64Array([1, 0, 0, 0, 1, 0]) } });
+  const b = nxr.Operator.function('dense', pts, pts, { over: 'channels' }, { values: { dtype: 'float64', shape: [1, 2], data: new Float64Array([2, 3]) } });
+  const ab = nxr.operations.compose(b, a);
+  assert.deepEqual(Array.from(ab.array('values')), [2, 3, 0]);
+  assert.throws(() => nxr.operations.compose(relu, a), /not linear/);
 });
 
 test('the session types are what the schema gives', { skip: false }, () => {
@@ -336,7 +282,7 @@ test('the session types are what the schema gives', { skip: false }, () => {
   for (const key of Object.keys(schema.session_state.properties)) assert.match(state, new RegExp(`\\n  ${key}\\??:`), `SessionState.${key}`);
 });
 
-test('a made volume, a device field on it released through the session, a compute graph admitted on its bytes', { skip }, async () => {
+test('a made volume, a device field on it released through the session, a description admitted on its bytes', { skip }, async () => {
   const { nxr } = await load();
   const vol = nxr.Manifold.volume([4, 3, 2], { voxel_to_mm: [2, 0, 0, -10, 0, 2, 0, -20, 0, 0, 3, 5, 0, 0, 0, 1], name: 'grid' });
   assert.deepEqual([vol.kind, vol.shape, vol.axes, vol.voxel_to_mm[0][3]], ['volume', [4, 3, 2], ['i', 'j', 'k'], -10]);
@@ -350,9 +296,12 @@ test('a made volume, a device field on it released through the session, a comput
   assert.equal(s.release(f).result, 'applied');
   assert.equal(freed, 1);
   assert.equal(s.release(vol).result, 'applied');
-  const d = nxr.compute_graph.describe({ arrays: [], fields: [{ id: 'x', name: 'x', manifold: { kind: 'points', count: 4 }, channels: 1, value_type: 'scalar' }],
-    nodes: [{ id: 'y', form: 'maximum', inputs: { x: 'x' }, params: { c: 0 }, output: 'y' }], held: ['y'] });
-  assert.equal(d.nodes[0].library, 'L-P02');
+  const pts = nxr.Manifold.points({ data: new Float64Array([0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, -1]), shape: [4, 3] }, 'points');
+  const x = nxr.Field.made(pts, new Float32Array(4), 'x');
+  const relu = nxr.Operator.function('maximum', pts, pts, { c: 0 });
+  const d = nxr.operations.describe({ fields: [x], steps: [{ operator: relu, inputs: { x: x.id }, output: 'y' }], held: ['y'] });
+  assert.equal(d.kind, 'description');
+  assert.equal(d.operators[0].library, 'L-P02');
   assert.equal(d.bytes.peak, 32);
   s.set_device_budget('webgpu', 16);
   assert.throws(() => s.admit_run('webgpu', d), /over budget/);

@@ -165,7 +165,7 @@ apply to vectors, applies two linear operators without composing them, or costs 
 | folder | library | may depend on |
 |---|---|---|
 | `compute/` | `nxr_compute` | Eigen, Spectra, geometry-central, pocketfft (vendored). **No file I/O, never `io`.** Its own guide: `compute/CONTRIBUTING.md` |
-| `io/` (`io/formats/`: `nxr_io_formats`, pure file formats) | `nxr_io` | SQLite, zstd/blosc/zlib, matio, HDF5, nlohmann/json, rapidyaml (vendored; 2026-11-12). **Never `compute`** |
+| `io/` (`io/formats/`: `nxr_io_formats`, pure file formats) | `nxr_io` | SQLite, zstd/blosc/zlib, matio, HDF5, nlohmann/json, rapidyaml (vendored; 2026-11-12). **Never `compute`**, except the operations library's declarations (`nxr_operations`: `compute/include/nxr/core/operation.h` and its list, data only, no maths), linked by io's classes so that an Operator copies its attributes from its declaration (amended 2026-12-16; `layering_` checks io includes nothing else of compute) |
 | `core/` (`compute/src/core/parallel.cpp`, `linear_algebra/` algebra, congruence and pcg, `optimisation/fminsearch.cpp`) | `nxr_core` | Eigen and the platform's threads only (added 2026-11-17): core types, errors, cancellation, progress, parallel, general algebra (congruence, row scaling) and the general solvers of optimisation. **No file I/O, never `compute`, `meeg` or `io`.** Linked by `nxr_compute` and `nxr_meeg` |
 | `meeg/` | `nxr_meeg` | Eigen and `nxr_core` (amended 2026-11-17): the MEG and EEG toolbox (layer 2) in its parts, one header folder each: `kernels/` (head and forward models, whitening, depth weighting, minimum norm, LCMV), `mapping/` (a kernel applied to sensor data), `analysis/` (analysis of source maps: scouts); its sensor space (`sensors/`: channel positions, the EEG montage) needs geometry and is compiled in `nxr_compute` under `nxr/meeg/sensors/`. Mathematics is never written here: a covariance, a resolution of a linear map, a fit come from the mathematics layer, called with the toolbox's arrays. **No file I/O, never `compute` or `io`** (the pipelines hand it arrays) |
 | `pipelines/expression/` | `nxr_expression` | **Deprecated (2026-12-16): computation is the session's (`session/`); nothing new is built on this library, kept until the session's operations replace its callers.** `compute`, `meeg`, Eigen, nlohmann/json (amended 2026-11-17). **No file I/O, never `io`**: the expression checker and executor (a computation is an EXPRESSION of nodes; its written form is a definition), which knows arrays and parameters only |
@@ -239,18 +239,25 @@ in a program that reads it, with no redesign.
 
 ## Decided structure (2026-12-16): one way to compute, from the objects to a drawn result
 
-A computation is the core's operator: a stored Operator or a written function, linear or not, typed by its spaces (manifold, cells, value type, selection,
-size). It is checked on attributes only (`session/include/nxr/session/describe.h`, `check_fits`: nothing is read, wherever the values are), described
-(`describe`: the form tree, each array once by id, the uniforms an engine binds and never builds in) and run by an engine (C++ here; PyTorch; TSL or
-WGSL in a page, never mixed). The result is a field whose array is held where the engine wrote it (its GPU source), read back only when asked. Every
-other route is deprecated and warns: the expression checker and executor (`pipelines/expression`), and `Operator.apply` (computed on the CPU outside the
-description). A layering test (`layering_expression_users`) refuses new users of `pipelines/expression`.
+A computation is made of OPERATORS, all of ONE class (`io/include/nxr/io/classes/classes.h`, `Operator`), stored, made or a function alike. An
+Operator is its FORM (the program each engine runs by name: `dense`, `sparse`, `convolution`, `add`, `multiply`, `maximum`, `neighbour_sum`,
+`sample_at_points`, ...), its BOUND ARGUMENTS (arrays by role; numbers in its params) and its ATTRIBUTES (library id, linear or not, from and to
+manifold and cells, value types), copied from the declaration of the operation that names the form (`findOperationOfForm`), never typed by hand.
+Making an Operator of a form no operation declares, or on manifolds whose kind does not fit the declaration, is refused. Only linear Operators
+compose (`nxr::session::compose`), and their composition is an Operator. The C++ engine's realisation of the linear forms (compute's
+`nxr::operators::LinearOperator`, reached through `nxr::session::linear`) is internal: compute never sees io's classes, so the class with attributes
+lives in io and the engine's forms stay behind it; no binding exposes the engine's type.
 
-A COMPOSITION of declared operations, linear or not (a network: convolutions on a voxel grid, dense products of channels, the neighbour sum, reads of
-a grid field at points, elementwise steps), goes the same route: `check_fits(composition)` checks every node on attributes (its form declared, its
-inputs present, its manifold kind the declaration's, its shapes) and returns the output fields; `describe(composition)` writes the compute graph
-document an engine runs (`$defs.compute_graph`, version 0: arrays by id, fields, nodes each naming its form and library id, the fields held). A form an
-engine runs by name is declared as a named form (`OperationForm::name`) of its operation (`findOperationOfForm`).
+A COMPOSITION is Operators applied to Fields by id (`session/include/nxr/session/describe.h`). There is ONE `check_fits` and ONE `describe`, both over
+the session's objects: `check_fits` checks every Operator on attributes (its form declared, its inputs present and on its from manifold, its manifold
+kind the declaration's, its shapes, its result on its to manifold; nothing is read, wherever the values are) and returns the fields; `describe`
+composes consecutive linear Operators first (recorded under `composed`) and writes THE document an engine runs (`$defs.description`, version 1:
+arrays by id, fields, operators each with its form, library id, linearity and whether it is stored, the fields held, the bytes). A field's values are
+[cells x channels]. The session's `run` operation (a description and a device) is proposed, sequenced and logged like any operation; the copy that
+holds an engine for the device (`set_engine`) applies it: `admit_run` first (its bytes against the device's budget), then the held outputs are put
+back as made objects. The result is a field whose array is held where the engine wrote it (its GPU source), read back only when asked. Every other
+route is deprecated and warns: the expression checker and executor (`pipelines/expression`), and `Operator.apply` (computed on the CPU outside the
+description). A layering test (`layering_expression_users`) refuses new users of `pipelines/expression`.
 
 ## Decided structure (2026-12-16): the operations library is declared in code
 

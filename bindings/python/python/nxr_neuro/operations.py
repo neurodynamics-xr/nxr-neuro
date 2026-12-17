@@ -7,11 +7,14 @@ attributes, read only. Look an operation up by its library id, or list a family,
     operations.tagged("eigensolve")
     print(operations.table())               # the library's table, written from the declarations (CSV)
 
-A COMPOSITION of declared operations, linear or not (each node's `form` is a form an engine runs by name), is checked on attributes and described by
-the session (session/include/nxr/session/describe.h) as the compute graph document an engine runs:
+EVERY OPERATION IS AN OPERATOR (nxr_neuro.Operator: stored, made, or a function of a declared form, linear or not). A COMPOSITION is Operators
+applied to Fields by id, checked on attributes and described by the session (session/include/nxr/session/describe.h) as THE document an engine runs:
 
-    fields = operations.check_fits(composition)    # the inputs' and every node's output fields; ValueError naming the node that does not fit
-    document = operations.describe(composition)    # {kind: "compute_graph", version: 0, arrays, fields, nodes (with library ids), held}
+    relu = Operator.function("maximum", points, points, {"c": 0.0})
+    composition = {"fields": [x], "steps": [{"operator": relu, "inputs": {"x": x.id}, "output": "y"}], "held": ["y"]}
+    fields = operations.check_fits(composition)            # the inputs' and every output's attributes; ValueError naming the operator that does not fit
+    document, arrays = operations.describe(composition)    # {kind: "description", version: 1, arrays, fields, operators, composed, held, bytes}
+    one = operations.compose(outer, inner)                 # two LINEAR Operators as one
 """
 
 from __future__ import annotations
@@ -21,7 +24,7 @@ from functools import cache
 
 from . import _core
 
-__all__ = ["all", "get", "of_family", "of_toolbox", "tagged", "lists", "table", "check_fits", "describe"]
+__all__ = ["all", "get", "of_family", "of_toolbox", "tagged", "lists", "table", "check_fits", "describe", "compose"]
 
 
 @cache
@@ -67,10 +70,17 @@ def table() -> str:
 
 
 def check_fits(composition: dict) -> list[dict]:
-    """the fields of a composition of declared operations (the inputs, then each node's output), checked on attributes; nothing is read"""
-    return json.loads(_core.session_check_graph(json.dumps(composition)))
+    """the fields of a composition (``{fields: [Field], steps: [{operator, inputs, output, name}], held}``: Operators applied to Fields by id),
+    the inputs then each output, checked on attributes; nothing is read"""
+    return json.loads(_core.session_check_fits(composition))
 
 
-def describe(composition: dict) -> dict:
-    """a composition of declared operations as the compute graph document an engine runs ($defs.compute_graph, version 0)"""
-    return json.loads(_core.session_describe_graph(json.dumps(composition)))
+def describe(composition: dict) -> tuple[dict, dict]:
+    """the composition, composed first, as the document an engine runs ($defs.description, version 1) and its host arrays by id"""
+    text, arrays = _core.session_describe(composition)
+    return json.loads(text), arrays
+
+
+def compose(outer, inner, name: str = "", id: str = ""):
+    """outer after inner as ONE Operator; only linear Operators compose (ValueError otherwise)"""
+    return _core.session_compose(outer, inner, name, id)

@@ -3,10 +3,10 @@
 # Paths are relative to compute/.
 
 include(${CMAKE_CURRENT_LIST_DIR}/nxr_core.cmake)
-target_link_libraries(nxr_compute PUBLIC nxr_core)
+include(${CMAKE_CURRENT_LIST_DIR}/nxr_operations.cmake)
+target_link_libraries(nxr_compute PUBLIC nxr_core nxr_operations)
 
 target_sources(nxr_compute PRIVATE
-  src/core/operation_library.cpp
   src/core/quantity.cpp
 )
 

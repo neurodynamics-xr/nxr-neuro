@@ -1,6 +1,7 @@
 // nxr-io — the classes, step 1 (nxr/io/classes/classes.h): instances over the rows the record API reads, read-only.
 #include "nxr/io/coordinate_axes.h"
 #include "nxr/io/classes/classes.h"
+#include "nxr/core/operation.h"
 
 #include <cmath>
 #include <cstring>
@@ -88,7 +89,7 @@ const std::vector<std::string>& Instance::own_property_names(Class c) {
                                                     "shape", "axes", "voxel_to_mm"};   // a made volume's (Manifold::volume); null otherwise
   static const std::vector<std::string> field = {"rate", "n_samples", "n_channels", "cells", "n_values"};
   static const std::vector<std::string> selection = {"names", "cell_parts"};   // (`cells` is Selection's maker)
-  static const std::vector<std::string> operator_ = {"from_cells", "to_cells", "n_from_values", "n_to_values"};
+  static const std::vector<std::string> operator_ = {"from_cells", "to_cells", "n_from_values", "n_to_values", "form", "library", "linear"};
   static const std::vector<std::string> measurement = {"id", "merge", "n_members"};
   static const std::vector<std::string> none;
   switch (c) {
@@ -1572,6 +1573,42 @@ std::shared_ptr<Operator> Operator::csr(std::shared_ptr<Manifold> from, std::sha
   return assemble(std::move(row), from, to, {{"data", std::move(data)}, {"indices", std::move(indices)}, {"indptr", std::move(indptr)}});
 }
 
+namespace {
+// a manifold's kind as the declarations name their ends: a volume is the voxel grid; points are points or a graph's vertices; a surface a surface or a graph
+bool kind_fits(const Manifold& m, const std::string& declared) {
+  if (declared == "any") return true;
+  const auto k = m.kind();
+  if (!k) return declared == "product" && m.made_by().has_value();
+  if (*k == declared) return true;
+  return declared == "graph" && (*k == "points" || *k == "surface");
+}
+}  // namespace
+
+std::shared_ptr<Operator> Operator::function(const std::string& form, std::shared_ptr<Manifold> from, std::shared_ptr<Manifold> to, Json params,
+                                             std::map<std::string, std::shared_ptr<const ArraySource>> arrays, const std::string& name, const std::string& from_cell,
+                                             const std::string& to_cell, const std::string& id) {
+  if (!from || !to) throw Error(code::invalid_argument, "an operator is made from its two manifolds");
+  const auto* d = nxr::operators::findOperationOfForm(form);
+  if (!d) throw Error(code::invalid_argument, "no operation of the library declares the form '" + form + "'");
+  const std::string where = "the form '" + form + "' (" + d->id + ") ";
+  if (!kind_fits(*from, d->from.manifold)) throw Error(code::invalid_argument, where + "acts from a " + d->from.manifold + ", not '" + from->name() + "' (" + from->kind().value_or("product") + ")");
+  if (!kind_fits(*to, d->to.manifold)) throw Error(code::invalid_argument, where + "acts to a " + d->to.manifold + ", not '" + to->name() + "' (" + to->kind().value_or("product") + ")");
+  for (const auto& [role, src] : arrays) if (!src) throw Error(code::invalid_argument, where + "has no source for its array '" + role + "'");
+  if (!params.is_null() && !params.is_object()) throw Error(code::invalid_argument, where + "takes its numbers as an object");
+  Json row{{"id", id.empty() ? uuid7() : id}, {"name", name.empty() ? form : name}, {"kind", "made"}, {"layout", "function"}, {"form", form},
+           {"params_json", params.is_object() ? std::move(params) : Json::object()}, {"n_rows", 0}, {"n_cols", 0}, {"from_cell", from_cell}, {"to_cell", to_cell},
+           {"from_value_type", "any"}, {"to_value_type", "any"}, {"from_manifold_id", from->id()}, {"to_manifold_id", to->id()}, {"subject_id", subject_id(holder_of(from, to))}};
+  return assemble(std::move(row), std::move(from), std::move(to), std::move(arrays));
+}
+
+std::string Operator::form() const {
+  const std::string layout = row().value("layout", std::string());
+  if (layout == "dense") return "dense";
+  if (layout == "csr" || layout == "csc") return "sparse";
+  if (layout == "function") return row().value("form", std::string());
+  return {};
+}
+
 std::shared_ptr<Operator> Operator::assemble(Json row, std::shared_ptr<Manifold> from, std::shared_ptr<Manifold> to,
                                              std::map<std::string, std::shared_ptr<const ArraySource>> sources) {
   auto op = std::make_shared<Operator>(std::move(row), holder_of(from, to));
@@ -1583,6 +1620,12 @@ std::shared_ptr<Operator> Operator::assemble(Json row, std::shared_ptr<Manifold>
 }
 
 std::optional<Json> Operator::own_property(const std::string& name) const {
+  if (name == "form" || name == "library" || name == "linear") {   // its form's declaration's, never typed on the row
+    const std::string f = form();
+    const auto* d = f.empty() ? nullptr : nxr::operators::findOperationOfForm(f);
+    if (!d) return Json();
+    return name == "form" ? Json(f) : name == "library" ? Json(d->id) : Json(d->linear);
+  }
   const bool from = name == "from_cells" || name == "n_from_values";
   if (!from && name != "to_cells" && name != "n_to_values") return std::nullopt;
   const std::string key = row().value(from ? "from_cell" : "to_cell", std::string());
@@ -1773,7 +1816,8 @@ double Eigenmodes::largest_eigenvalue() const {
 std::shared_ptr<Operator> Eigenmodes::form(const std::string& which, const std::string& kinds, const std::string& normalisation) const {
   if (kinds != "exact" && kinds != "coexact" && kinds != "all" && kinds != "exact_and_constant") throw Error(code::invalid_argument, "the mode kinds: exact, coexact, all or exact_and_constant, not " + kinds);
   if (normalisation != "unit_mass" && normalisation != "as_stored") throw Error(code::invalid_argument, "the normalisation: unit_mass or as_stored, not " + normalisation);
-  const auto ln = line(), sf = surface();
+  const auto sf = surface();
+  const auto ln = kinds == "all" ? line() : chosen_modes(kinds);   // a subset of kinds: the line of those modes, the operators' true mode end
   const bool synthesis = which == "synthesis";
   const auto& from = synthesis ? ln : sf;
   const auto& to = synthesis ? sf : ln;
@@ -1790,6 +1834,24 @@ std::shared_ptr<const void> Eigenmodes::kept(const std::string& key, const std::
   auto& v = kept_[key];
   if (!v) v = make();
   return v;
+}
+// THE MODES OF SOME KINDS as their own line (a subset of the eigenvalue line: exact, coexact, or the constant and the exact), made once per kind set
+// and kept, so a synthesis and an analysis of the same kinds meet on one manifold; its count from the kinds labelling (0 exact, 2 coexact)
+std::shared_ptr<Manifold> Eigenmodes::chosen_modes(const std::string& kinds) const {
+  return std::const_pointer_cast<Manifold>(std::static_pointer_cast<const Manifold>(kept("modes " + kinds, [&]() -> std::shared_ptr<const void> {
+    const auto codes = kinds_codes();
+    std::int64_t n = kinds == "exact_and_constant" ? 1 : 0;
+    for (const auto c : codes) n += (kinds == "coexact" ? c == 2 : c == 0);
+    return Manifold::line(n, 1.0, "", 0, stem_ + " modes (" + kinds + ")");
+  })));
+}
+std::vector<std::int64_t> Eigenmodes::kinds_codes() const {
+  const auto a = kinds()->array("values");
+  const auto bytes = a->read();
+  std::vector<std::int64_t> out(static_cast<std::size_t>(a->size()));
+  if (a->dtype() == "int64") std::memcpy(out.data(), bytes.data(), bytes.size());
+  else for (std::size_t i = 0; i < out.size(); ++i) { std::int32_t v; std::memcpy(&v, bytes.data() + 4 * i, 4); out[i] = v; }
+  return out;
 }
 std::shared_ptr<Operator> Eigenmodes::synthesis(const std::string& kinds, const std::string& normalisation) const { return form("synthesis", kinds, normalisation); }
 std::shared_ptr<Operator> Eigenmodes::analysis(const std::string& kinds, const std::string& normalisation) const { return form("analysis", kinds, normalisation); }

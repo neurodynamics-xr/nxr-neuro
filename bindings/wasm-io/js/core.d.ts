@@ -1,6 +1,6 @@
 // The core's objects and session (core.mjs): the same classes, operations and names as the Python face. The session's JSON (state, operations, display layers,
 // grid mode) is typed by session_types.d.ts, GENERATED from the type schema (tools/session_types.mjs).
-import type { ComputeGraph, DisplayLayer, GridMode, LinearDescription, LinearSpace, ReplicaMessage as ReplicaMessageType, SessionOperation, SessionState } from './session_types';
+import type { Description, DisplayLayer, GridMode, ReplicaMessage as ReplicaMessageType, SessionOperation, SessionState } from './session_types';
 
 export type { DisplayLayer, GridMode, SessionOperation, SessionState };
 
@@ -110,46 +110,11 @@ export declare class Operator extends Node {
   static made(source: Manifold, target: Manifold, matrix: ArrayIn, name?: string, to_value_type?: string): Operator;
   static csr(source: Manifold, target: Manifold, data: ArrayIn, indices: ArrayIn, indptr: ArrayIn, name?: string, to_value_type?: string): Operator;
   apply(field: Field, name?: string): Field;
-  /** the operator as a LinearOperator */
-  linear(): LinearOperator;
+  /** an operator of a declared form, its numbers and its arrays by role; its library id and linearity are its declaration's */
+  static function(form: string, source: Manifold, target: Manifold, params?: Record<string, unknown>, arrays?: Record<string, ArrayIn>, name?: string): Operator;
 }
-/** a space as the constructors take it (no metric: the identity) */
-export type SpaceIn = { manifold: string; size: number; cells?: string; value?: 'real' | 'complex'; within?: string | null };
-/** THE LINEAR OPERATOR: built from its forms, applied by the core, described for another executor */
-export declare class LinearOperator {
-  readonly form: string;
-  readonly domain: LinearSpace;
-  readonly codomain: LinearSpace;
-  readonly structure: string[];
-  readonly H: LinearOperator;
-  inverse(): LinearOperator | null;
-  /** applied by the core: float64 on a real codomain, complex128 (interleaved) otherwise */
-  apply(x: ArrayIn): NxrArray;
-  /** the serialised operator and its arrays by id */
-  describe(options?: { input?: Field | null; result_name?: string; result_id?: string; tolerance?: number; computed_where?: string; precision?: 'float32' | 'float64' }):
-    { document: LinearDescription; arrays: Record<string, NxrArray> };
-  static identity(space: SpaceIn): LinearOperator;
-  static dense(matrix: ArrayIn, domain: SpaceIn, codomain: SpaceIn): LinearOperator;
-  static diagonal(gains: ArrayIn, space: SpaceIn): LinearOperator;
-  static filter(space: SpaceIn, coordinates: ArrayIn, shape: 'meyer' | 'morlet', centre: number, width: number, half_width?: number): LinearOperator;
-  static restriction(space: SpaceIn, members: ArrayLike<number>, selection: string): LinearOperator;
-  static embedding(space: SpaceIn, members: ArrayLike<number>, selection: string): LinearOperator;
-  /** the selection given by a labelling (a code per cell of the space) and the codes chosen: described with the codes bound once and the chosen code a uniform */
-  /** a sparse matrix [codomain x domain] in compressed rows: indptr [codomain size + 1], indices, values (real) */
-  static sparse(indptr: ArrayLike<number>, indices: ArrayLike<number>, values: ArrayIn, domain: SpaceIn, codomain: SpaceIn): LinearOperator;
-  /** U Vᴴ: U [codomain size x rank], V [domain size x rank], C order, real or complex */
-  static lowRank(U: ArrayIn, V: ArrayIn, domain: SpaceIn, codomain: SpaceIn): LinearOperator;
-  static verticalStack(parts: LinearOperator[]): LinearOperator;
-  static horizontalStack(parts: LinearOperator[]): LinearOperator;
-  static blockDiagonal(parts: LinearOperator[]): LinearOperator;
-  static restrictionOfCodes(space: SpaceIn, labels: ArrayLike<number>, codes: ArrayLike<number>, selection: string): LinearOperator;
-  static embeddingOfCodes(space: SpaceIn, labels: ArrayLike<number>, codes: ArrayLike<number>, selection: string): LinearOperator;
-  static fourier(time: SpaceIn, frequency_line?: string, norm?: 'backward' | 'ortho' | 'forward'): LinearOperator;
-  static compose(chain: LinearOperator[]): LinearOperator;
-  static kronecker(first: LinearOperator, second: LinearOperator): LinearOperator;
-  static sum(a: LinearOperator, b: LinearOperator): LinearOperator;
-  static scaled(factor: number | [number, number], a: LinearOperator): LinearOperator;
-}
+/** a composition of Operators applied to Fields by id (nxr/session/describe.h) */
+export type Composition = { fields?: Field[]; steps: { operator: Operator; inputs?: Record<string, string>; output?: string; name?: string }[]; held?: string[] };
 export declare class Measurements extends Node {
   static made(selection: Selection, measure: string, members: ArrayIn, values: ArrayIn, unit?: string, field?: Field | null, merge?: string): Measurements;
   readonly members: NxrArray;
@@ -375,7 +340,7 @@ export interface Core {
   loopback(): { a: Transport; b: Transport; pump(): number; close(): void };
   /** a MessagePort (worker, window through a channel) as a transport; buffers are transferred */
   message_port(port: PortLike): Transport; Dataset: typeof Dataset; Subject: typeof Subject; Manifold: typeof Manifold; Field: typeof Field; Selection: typeof Selection;
-  Operator: typeof Operator; LinearOperator: typeof LinearOperator; Measurements: typeof Measurements; Eigenmodes: typeof Eigenmodes; FactorGrid: typeof FactorGrid; ProductGrid: typeof ProductGrid; Filterbank: typeof Filterbank;
+  Operator: typeof Operator; Measurements: typeof Measurements; Eigenmodes: typeof Eigenmodes; FactorGrid: typeof FactorGrid; ProductGrid: typeof ProductGrid; Filterbank: typeof Filterbank;
   open_dataset(folder: string): Dataset;
   /** the browser module: a dataset in a granted folder, opened read only */
   open_dataset_io?(folder: string): Promise<Dataset>;
@@ -399,6 +364,6 @@ export interface Core {
   /** THE GPU SOURCE: values in an executor's buffer on `device`, read by region (`read`), or read back asynchronously (`readback`, then `prepare`) */
   device(device: string, dtype: Dtype, shape: number[], options: { read?: (start: number[], stop: number[]) => Uint8Array;
     readback?: (start: number[], stop: number[]) => Promise<Uint8Array>; owner?: unknown; layout?: 'C' | 'F'; executor?: string; free?: (() => void) | null }): DeviceArray;
-  /** a composition of declared operations ($defs.compute_graph): checked from attributes, or described (library ids, bytes) */
-  compute_graph: { check(composition: Omit<ComputeGraph, 'kind' | 'version' | 'bytes'>): ComputeGraph['fields']; describe(composition: Omit<ComputeGraph, 'kind' | 'version' | 'bytes'>): ComputeGraph };
+  /** THE ONE DESCRIPTION ($defs.description): a composition checked from attributes, or described; two linear Operators as one */
+  operations: { check_fits(composition: Composition): Description['fields']; describe(composition: Composition): Description; compose(outer: Operator, inner: Operator, name?: string): Operator };
 }
