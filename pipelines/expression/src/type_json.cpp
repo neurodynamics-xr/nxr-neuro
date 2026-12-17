@@ -814,12 +814,6 @@ Json type_schema() {
            {"derived_from", Json{{"type", "array"}, {"items", Json{{"type", "string"}}}, {"description", "the display layers it was derived from, by id (an effect's source, a mask mode's field and selection); absent: none"}}},
            {"group", nullable(text("the group display layer it belongs to, by id; absent or null: the stack's top level"))}},
       Json::array({"id", "shows", "name", "visible", "opacity", "mask", "slots", "looks", "params"}));
-  defs["camera"] = object("LOCAL to each copy, never part of the shared state: the copy's view, which its screen preset reads (unit vectors, world coordinates; "
-                          "set by set_camera, read by Session::camera)",
-                                      Json{{"right", Json{{"type", "array"}, {"items", Json{{"type", "number"}}}, {"description", "the screen's right [x, y, z]"}}},
-                                           {"up", Json{{"type", "array"}, {"items", Json{{"type", "number"}}}, {"description", "the screen's up [x, y, z]"}}},
-                                           {"view", Json{{"type", "array"}, {"items", Json{{"type", "number"}}}, {"description", "the viewing direction [x, y, z]"}}}},
-                                      Json::array({"right", "up", "view"}));
   defs["session_operation"] = object(
       "one change to a session's state: proposed by a copy, numbered and applied (or refused) by the copy that orders them, logged",
       Json{{"sequence", whole("its number in the session's order (0 while only proposed)")},
@@ -827,10 +821,10 @@ Json type_schema() {
            {"name", Json{{"type", "string"}, {"description", "the operation"},
                          {"enum", Json::array({"open_subject", "close_subject", "make_selection", "combine_selections", "select", "store", "set_address", "address_coarser",
                                                "address_finer", "address_move", "address_level", "set_grid_mode", "store_grid_tree", "seek", "set_rate", "play", "pause", "set_loop", "set_span", "set_clip_span", "set_cell_span",
-                                               "undo", "redo", "set_navigation_preset", "set_heading", "set_camera", "turn_left", "turn_right", "step_forward", "step_backward",
+                                               "undo", "redo", "set_navigation_preset", "set_heading", "turn_left", "turn_right", "step_forward", "step_backward",
                                                "add_display_layer", "remove_display_layer", "update_display_layer", "set_visible", "move_display_layer", "set_look", "set_slot",
                                                "set_active_display_layer", "release", "eigensolve", "filterbank_design", "exterior_calculus", "run"})},
-                         {"$comment", "eigensolve, filterbank_design and exterior_calculus MAKE OPERATORS (manifold operations, family manifold-op): its proposal names its made objects' ids in arguments.made ({role: id}); the copy that orders the operations computes them and lists them in `arrays`, so every other copy receives them whole and computes nothing. run ({description, device}: a description, $defs.description) is applied by the copy with an engine for the device, which puts the held outputs as made fields; the others record it. set_camera is LOCAL: applied only by the copy that proposed it, never numbered, logged or sent to another copy (the camera is not shared state)"}}},
+                         {"$comment", "eigensolve, filterbank_design and exterior_calculus MAKE OPERATORS (manifold operations, family manifold-op): its proposal names its made objects' ids in arguments.made ({role: id}); the copy that orders the operations computes them and lists them in `arrays`, so every other copy receives them whole and computes nothing. run ({description, device}: a description, $defs.description) is applied by the copy with an engine for the device, which puts the held outputs as made fields; the others record it. A move under the screen preset (set_address, address_coarser, address_finer, address_move, address_level, set_navigation_preset, step_forward, step_backward) may be given the screen's directions in its arguments (right, up, view: three 3-vectors, the host's camera, which the session does not hold); it is sent to the other copies resolved (a set_address and a set_heading), without them; a change TO the screen preset keeps the directions it was given"}}},
            {"arguments", Json{{"type", "object"}, {"description", "its arguments by name: ids as text, numbers, names; never an array of values (arrays travel once, under their object's id)"}}},
            {"arrays", texts("the made objects whose arrays it needs (make_selection)")},
            {"result", text("\"applied\", or \"refused: \" and why (a refused operation changes nothing); \"proposed\" for a follower's own operation until its sequencer echoes it (nxr/session/replica.h)")},

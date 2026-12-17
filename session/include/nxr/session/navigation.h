@@ -7,7 +7,7 @@
 //
 // A PRESET is a frame (what the heading is measured against at each vertex) and a connection (how it is carried from vertex to vertex), with the
 // set of vertices where it is undefined:
-//   screen      the camera's up projected on each tangent plane; the heading keeps its angle to it        undefined where the surface is edge-on
+//   screen      the screen's up projected on each tangent plane; the heading keeps its angle to it        undefined where the surface is edge-on
 //               (the STARTING preset)                                                                      (the projection shorter than a threshold)
 //   anatomical  the anterior axis projected on each tangent plane (nxr::geometry::anatomicalProjection,   undefined where not `reliable` (the
 //               the surface's own coordinates, SCS: anterior +x); the heading keeps its angle to it        frontal and occipital poles)
@@ -38,12 +38,13 @@ enum class Preset { screen, anatomical, geodesic, field };
 const char* name_of(Preset p);
 Preset preset_named(const std::string& name);
 
-/** a view: its right, up and viewing directions (world coordinates; the view looks along `view`) */
-struct Camera {
+/** the screen's right, up and viewing directions (world coordinates; the view looks along `view`): what a move under the screen preset is given
+ *  by the host that sends it (a session holds no camera) */
+struct ScreenDirections {
   Eigen::Vector3d right{1, 0, 0}, up{0, 0, 1}, view{0, 1, 0};
 };
 
-/** the screen preset's default threshold: undefined where the camera's up, projected on the tangent plane, is shorter than this (the surface
+/** the screen preset's default threshold: undefined where the screen's up, projected on the tangent plane, is shorter than this (the surface
  *  within about 11.5 degrees of edge-on) */
 inline constexpr double kScreenEdgeOn = 0.2;
 /** the field preset's default threshold, a fraction of the field's largest magnitude */
@@ -96,8 +97,8 @@ class SurfaceNavigation {
 
 /** the direction a preset reads at a vertex (3D, tangent), or nothing where the preset is undefined there; an empty function is the geodesic preset */
 using Forward = std::function<std::optional<Eigen::Vector3d>(std::int64_t vertex)>;
-/** screen: the camera's up projected on v's tangent plane, undefined where it is shorter than `threshold` (the camera's up is a unit vector) */
-Forward screen_forward(const SurfaceNavigation& nav, const Camera& camera, double threshold = kScreenEdgeOn);
+/** screen: the screen's up projected on v's tangent plane, undefined where it is shorter than `threshold` (the screen's up is a unit vector) */
+Forward screen_forward(const SurfaceNavigation& nav, const ScreenDirections& screen, double threshold = kScreenEdgeOn);
 /** anatomical: the anterior axis projected, undefined where not reliable */
 Forward anatomical_forward(const SurfaceNavigation& nav);
 /** field: the field [V x 3] (row-major, world coordinates) projected on v's tangent plane, undefined where shorter than `threshold` */

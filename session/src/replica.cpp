@@ -428,7 +428,7 @@ void Replica::sequencer_receive(Link& link, const Message& m) {
     proposal_ = id;
     const Operation done = session_.apply(op);
     proposal_.clear();
-    if (done.sequence == 0) {   // not numbered (a camera is local to each copy): refused to its sender only
+    if (done.sequence == 0) {   // not numbered: refused to its sender only
       Message r = message("refused");
       r.structured["reply_to"] = id;
       r.structured["reason"] = done.result;

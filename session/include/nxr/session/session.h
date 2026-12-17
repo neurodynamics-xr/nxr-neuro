@@ -21,16 +21,16 @@
 // set_clip_span, set_cell_span, undo, redo; THE DISPLAY LAYERS (below): add_display_layer, remove_display_layer, update_display_layer, set_visible, move_display_layer,
 // set_look, set_slot, set_active_display_layer; RUN (`run` {description, device}: a description run on a device by the copy with an engine for it, set_engine); RELEASE (`release` {id}: a made object leaves the session, out of the made objects, the state and every
 // undo and redo step, not undoable; refused for a stored object, one a display layer draws or the address is on, a made manifold another lies on; every
-// device source it holds is released: its engine's free step, nxr/io/classes/classes.h `release_device`); NAVIGATION (nxr/session/navigation.h): set_navigation_preset, set_heading, set_camera, turn_left, turn_right, step_forward,
+// device source it holds is released: its engine's free step, nxr/io/classes/classes.h `release_device`); NAVIGATION (nxr/session/navigation.h): set_navigation_preset, set_heading, turn_left, turn_right, step_forward,
 // step_backward. THE GRID'S MODE (nxr/grids/grid.h, GridMode: dyadic ratio 2, the starting one; dyadic ratio 4; uniform with a grid cell size) is
 // part of the state and switched by `set_grid_mode` at any time: the address keeps its anchors and moves to the nearest level of the new mode;
 // selections never depend on it. A result computed per cell records the mode (state `grid_mode`).
 // THE HEADING AND ITS PRESET are part of the address: a tangent direction at the anchor vertex (an angle in its tangent basis) and the preset that carries
 // it (screen, the starting one; anatomical; geodesic; field, with the field it follows). A move that changes the anchor carries the heading by the preset;
-// where the preset is undefined at the new anchor the heading is carried by the geodesic rule and the operation's NOTE says so. THE CAMERA (right, up,
-// view), which the screen preset reads, is LOCAL to each copy and not part of the shared state: `set_camera` is applied only by the copy that proposed
-// it (another copy's is refused), never numbered, logged or told to the subscribers (so never sent between copies); `camera()` reads it. A move that
-// reads it is therefore sent RESOLVED (`resolve`): set_address (vertex, levels) then set_heading (angle), so every copy reaches the same state. Tracing is a query, not an operation: trace_geodesic (shot from the
+// where the preset is undefined at the new anchor the heading is carried by the geodesic rule and the operation's NOTE says so. THE SCREEN'S DIRECTIONS (right, up,
+// view), which the screen preset reads, are not held by the session (a camera belongs to the chart that draws): a move under the screen preset is GIVEN them
+// as arguments (`right`, `up`, `view`: three 3-vectors) by the host that sends it. A move that reads them is therefore sent RESOLVED (`resolve`), without
+// them: set_address (vertex, levels) then set_heading (angle), so every copy reaches the same state (a change to the screen preset keeps the directions it was given). Tracing is a query, not an operation: trace_geodesic (shot from the
 // anchor along the heading), trace_field (following the field preset's field), shortest_path (on a graph manifold).
 // Every operation is applied whole or REFUSED with its reason (the state unchanged; the refusal logged). Undo and redo restore whole past states of the
 // objects in play, the made objects, the selections and the active selection, the display layers and the active display layer; ONE UNDO STEP
@@ -82,8 +82,8 @@ struct Operation {
   static Operation from_json(const Json& j);
 };
 
-/** A FOLLOWER's link to the copy that orders the operations (set by nxr::session::Replica, nxr/session/replica.h): this copy's own proposals (sequence 0;
- *  never set_camera, which stays local) and the arrays put for them are SENT through it, not applied (`apply` returns the operation with result "proposed");
+/** A FOLLOWER's link to the copy that orders the operations (set by nxr::session::Replica, nxr/session/replica.h): this copy's own proposals (sequence 0)
+ *  and the arrays put for them are SENT through it, not applied (`apply` returns the operation with result "proposed");
  *  the sequencer's echoes (numbered) are applied; an echoed `store` is ADOPTED from the dataset, never written again (the sequencer wrote it). */
 struct Follow {
   std::function<void(const Operation&)> propose;
@@ -154,7 +154,7 @@ class Session {
   /** number it (when the copy orders the operations; an echoed one keeps its number), apply it or refuse it, log it, tell the subscribers. An operation
    *  that arrives REFUSED (an echo of the sequencer's refusal) is logged and told as it is, never applied. A follower's own proposal is sent (Follow). */
   Operation apply(Operation op);
-  /** what a copy sends for `op`: a navigation move under the screen preset reads THIS copy's camera, so it is RESOLVED into camera-free operations
+  /** what a copy sends for `op`: a navigation move under the screen preset reads the screen directions its arguments give, so it is RESOLVED into operations that read none (set_address, set_heading; a change TO the screen preset keeps the directions it was given)
    *  (a set_address to the vertex and levels it reached, then a set_heading with the angle it carried; the intent in the heading's note); any other
    *  operation, and a refused one, is returned as it is. Apply the operations in order. */
   std::vector<Operation> resolve(Operation op);
@@ -216,8 +216,6 @@ class Session {
   }
   const std::string& origin() const { return origin_; }
   const grid::GridMode& grid_mode() const { return grid_mode_; }
-  /** this copy's camera (LOCAL: not in the state, never sent), which its screen preset reads */
-  const std::optional<Camera>& camera() const { return camera_; }
 
   /** THE OPEN SUBJECT by id or name: the very Subject this copy holds (its objects are this session's instances; nullptr: not open here). A host finds
    *  its objects through it (by name, kind, relation: rows only) and reads their arrays through them; it never opens the dataset beside the session. */
@@ -310,7 +308,7 @@ class Session {
   Follow follow_;
   friend class Replica;   // puts the arrays a sequencer relays without sending them back
   std::string note_;   // the operation being applied's note
-  std::optional<Camera> camera_;   // LOCAL
+  std::optional<ScreenDirections> screen_;   // the directions the operation being applied gives (transient: set and cleared by `dispatch`)
   std::string gesture_;            // the open gesture: the last undo step's, or the last undo's or redo's (empty: none open)
   std::size_t history_limit_ = 200;
   std::int64_t steps_ = 0;         // the undo steps made so far (a step the limit dropped still counted): a host tells a new step from a joined one

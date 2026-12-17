@@ -388,6 +388,8 @@ export function coreApi(M, NxrError) {
   }
 
   // ── the session ──
+  /** the screen's directions a move under the screen preset is given ({right, up, view}: three 3-vectors; the session holds no camera) */
+  const screenDirections = (screen) => (screen ? { right: Array.from(screen.right, Number), up: Array.from(screen.up, Number), view: Array.from(screen.view, Number) } : {});
   const step = (part, neighbour, field) => Object.fromEntries(Object.entries({ part, neighbour, field: idOf(field) }).filter(([, v]) => v !== undefined && v !== null));
   const given = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null));
   class Session {
@@ -425,8 +427,6 @@ export function coreApi(M, NxrError) {
     /** the state ($defs.session_state) */
     get state() { return JSON.parse(call(() => this._s.state())); }
     get log() { return JSON.parse(this._s.log()); }
-    /** this copy's camera {right, up, view} (local: not in `state`, never sent), or null */
-    get camera() { return JSON.parse(this._s.camera()); }
     /** the open subject (by id or name) as this session holds it: its objects are this session's instances (null: not open here) */
     subject(key) { return call(() => wrap(this._s.subject(key))); }
     object(id) { return call(() => wrap(this._s.object(id))); }
@@ -504,13 +504,12 @@ export function coreApi(M, NxrError) {
     set_clip_span(span = null) { return this.run('set_clip_span', { span }); }
     /** the selected cell (a window picked on a time ruler); the address reads its centre when the playhead is outside it; null: none */
     set_cell_span(span = null) { return this.run('set_cell_span', { span }); }
-    set_navigation_preset(preset, field = null, threshold = null) { return this.run('set_navigation_preset', given({ preset, field: idOf(field), threshold })); }
+    set_navigation_preset(preset, field = null, threshold = null, screen = null) { return this.run('set_navigation_preset', given({ preset, field: idOf(field), threshold, ...screenDirections(screen) })); }
     set_heading(angle) { return this.run('set_heading', { angle }); }
-    set_camera(right, up, view) { return this.run('set_camera', { right: Array.from(right, Number), up: Array.from(up, Number), view: Array.from(view, Number) }); }
-    turn_left() { return this.run('turn_left'); }
-    turn_right() { return this.run('turn_right'); }
-    step_forward(part = null, neighbour = null, field = null) { return this.run('step_forward', step(part, neighbour, field)); }
-    step_backward(part = null, neighbour = null, field = null) { return this.run('step_backward', step(part, neighbour, field)); }
+    turn_left(screen = null) { return this.run('turn_left', screenDirections(screen)); }
+    turn_right(screen = null) { return this.run('turn_right', screenDirections(screen)); }
+    step_forward(part = null, neighbour = null, field = null, screen = null) { return this.run('step_forward', { ...step(part, neighbour, field), ...screenDirections(screen) }); }
+    step_backward(part = null, neighbour = null, field = null, screen = null) { return this.run('step_backward', { ...step(part, neighbour, field), ...screenDirections(screen) }); }
     // the display layers
     /** kind field, selection, labelling (`object`), grid (`manifold`, `level`), surface (`manifold`), address or heading; on top unless `index` */
     add_display_layer(kind, { object = null, manifold = null, level = null, name, looks, slots, opacity, mask, index, params, gesture = '' } = {}) {

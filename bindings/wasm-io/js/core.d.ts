@@ -193,6 +193,8 @@ export declare class Filterbank {
   atoms_at(levels: number[]): number[];
 }
 
+/** the screen's right, up and viewing directions (world coordinates): what a move under the screen preset is given by the host (its camera) */
+export interface ScreenDirections { right: ArrayLike<number>; up: ArrayLike<number>; view: ArrayLike<number> }
 export type Applied = SessionOperation & { gesture?: string };
 export declare class Session {
   constructor(origin?: string, grid_mode?: Partial<GridMode> | null);
@@ -215,7 +217,6 @@ export declare class Session {
   readonly grid_mode: GridMode;
   readonly state: SessionState;
   readonly log: Applied[];
-  readonly camera: { right: number[]; up: number[]; view: number[] } | null;
   /** the open subject (by id or name) as this session holds it: its objects are this session's instances (null: not open here) */
   subject(key: string): Instance | null;
   object(id: string): Instance | null;
@@ -267,13 +268,14 @@ export declare class Session {
   set_clip_span(span?: [number, number] | null): Applied;
   /** the selected cell (a window picked on a time ruler): the address reads its centre when the playhead is outside it; null: none */
   set_cell_span(span?: readonly [number, number] | null): Applied;
-  set_navigation_preset(preset: 'screen' | 'anatomical' | 'geodesic' | 'field', field?: Field | string | null, threshold?: number | null): Applied;
+  /** `screen`: the directions the screen preset reads (the chart's camera: the session holds none) */
+  set_navigation_preset(preset: 'screen' | 'anatomical' | 'geodesic' | 'field', field?: Field | string | null, threshold?: number | null, screen?: ScreenDirections | null): Applied;
   set_heading(angle: number): Applied;
-  set_camera(right: ArrayLike<number>, up: ArrayLike<number>, view: ArrayLike<number>): Applied;
-  turn_left(): Applied;
-  turn_right(): Applied;
-  step_forward(part?: string | null, neighbour?: number | null, field?: Field | string | null): Applied;
-  step_backward(part?: string | null, neighbour?: number | null, field?: Field | string | null): Applied;
+  turn_left(screen?: ScreenDirections | null): Applied;
+  turn_right(screen?: ScreenDirections | null): Applied;
+  /** under the screen preset `screen` is what the heading is read from (the host's camera); the operations sent to other copies carry none */
+  step_forward(part?: string | null, neighbour?: number | null, field?: Field | string | null, screen?: ScreenDirections | null): Applied;
+  step_backward(part?: string | null, neighbour?: number | null, field?: Field | string | null, screen?: ScreenDirections | null): Applied;
   add_display_layer(kind: DisplayLayer['shows']['kind'], options?: { object?: Instance | string | null; manifold?: Manifold | string | null; level?: number | null; name?: string;
     looks?: Record<string, unknown>; slots?: Partial<DisplayLayer['slots']>; opacity?: number; mask?: Selection | string | null; index?: number; params?: Record<string, unknown>; gesture?: string }): Applied;
   remove_display_layer(id: string, gesture?: string): Applied;

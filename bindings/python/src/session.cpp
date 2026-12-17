@@ -83,12 +83,6 @@ void bind_session(nb::module_& m) {
       .def("admit_run", [](const ss::Session& s, const std::string& device, const std::string& description) { return s.admit_run(device, nxr::io::Json::parse(description)).dump(); },
            "device"_a, "description"_a)
       .def("state", [](const ss::Session& s) { return s.state_json().dump(); })
-      .def("camera", [](const ss::Session& s) {   // this copy's camera (local, not in the state): {right, up, view} or null
-        const auto& c = s.camera();
-        if (!c) return Json().dump();
-        auto v = [](const Eigen::Vector3d& x) { return Json::array({x[0], x[1], x[2]}); };
-        return Json{{"right", v(c->right)}, {"up", v(c->up)}, {"view", v(c->view)}}.dump();
-      })
       .def("log", [](const ss::Session& s) {
         Json l = Json::array();
         for (const auto& op : s.log()) l.push_back(op.to_json());

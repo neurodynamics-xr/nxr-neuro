@@ -35,7 +35,7 @@ message carries `kind`, `id` (a UUIDv7 made by its sender) and `copy` (the sende
 
 An operation is never refused by a `refused` message: a refusal of an operation is an `echo` whose result says why, numbered and logged by every copy
 alike. `refused` answers a message that could not be taken (malformed, a kind the receiver does not take, a read of something absent, a proposal never
-numbered: another copy's camera).
+numbered).
 
 ## 3. Ordering, numbers, ids
 
@@ -43,9 +43,9 @@ numbered: another copy's camera).
   strictly in number order; an echo it has (number at or below its last) is ignored; a gap (a number beyond its last + 1) makes it say `hello` again.
 - **A follower never applies its own operation before the echo.** Its `apply` (and every method that applies: `make_selection`, `seek`, ...) SENDS the
   operation and returns it with result `proposed`; it is applied when echoed, like anyone's. Subscribers hear the echoed operation.
-- **Resolved before it is sent.** A move under the screen preset reads the proposing copy's camera, so the proposer resolves it (`Session::resolve`: a
-  `set_address` and a `set_heading`) and proposes those; every copy applies the same camera-free operations.
-- **The camera is local.** `set_camera` is applied by its own copy only, never proposed, numbered or sent.
+- **Resolved before it is sent.** A move under the screen preset is given the screen's directions (`right`, `up`, `view`: the host's camera, which no
+  session holds) in its arguments, so the proposer resolves it (`Session::resolve`: a `set_address` and a `set_heading`) and proposes those; every copy
+  applies the same operations, which carry no screen directions (a change to the screen preset keeps those it was given, which it reads).
 - **Ids.** The proposer makes a created object's id (a made selection, a combination, a display layer: UUIDv7) in `propose`, so every copy uses it. A
   proposal's message id makes it idempotent: the sequencer applies a proposal id once and answers a repeat with the same echo, to that copy only.
 

@@ -154,20 +154,25 @@ Operation Session::propose(std::string name, Json arguments) const {
 
 std::vector<Operation> Session::resolve(Operation op) {
   static const std::set<std::string> moves{"set_address", "address_coarser", "address_finer", "address_move", "address_level", "set_navigation_preset", "step_forward", "step_backward"};
-  if (!moves.count(op.name)) return {op};
-  State next = state_;   // a dry run on a copy: what this copy's camera makes of it
+  const auto camera_free = [](Operation o) {   // what is sent carries no screen directions (but the preset's change, below): every copy applies the same operations
+    for (const char* key : {"right", "up", "view"}) o.arguments.erase(key);
+    return o;
+  };
+  const Operation sent = camera_free(op);
+  if (!moves.count(op.name)) return {sent};   // (a turn reads no preset: it is sent as it is)
+  State next = state_;   // a dry run on a copy: what the screen directions given make of it
   note_.clear();
   try { dispatch(op, next); } catch (const std::exception&) { return {op}; }   // refused: sent as it is, so the refusal is logged with its reason
-  if (!next.address || next.address->preset != "screen") return {op};
+  if (!next.address || next.address->preset != "screen") return {sent};
   const Address& to = *next.address;
   const Address* from = state_.address ? &*state_.address : nullptr;
   const bool moved = !from || from->manifold != to.manifold || from->vertex != to.vertex;
-  if (!moved && op.name != "set_navigation_preset") return {op};
+  if (!moved && op.name != "set_navigation_preset") return {sent};
   Operation heading = propose("set_heading", {{"angle", to.heading}});
   heading.gesture = op.gesture;
-  heading.note = "resolved from " + op.name + " " + op.arguments.dump() + " (the screen preset reads the proposing copy's camera)";
-  if (op.name == "set_navigation_preset") return {op, heading};
-  Operation move = propose("set_address", {{"manifold", to.manifold}, {"vertex", to.vertex}, {"space_level", to.space_level}, {"time_level", to.time_level}, {"time_cell", op.name == "set_address" ? op.arguments.value("time_cell", Json()) : to.time_cell < 0 ? Json() : Json(to.time_cell)}});   // a set_address's own time: its cell given, else the clock's
+  heading.note = "resolved from " + op.name + " " + sent.arguments.dump() + " (the screen preset reads the screen directions the move was given)";
+  if (op.name == "set_navigation_preset") return {op, heading};   // the preset reads the directions it was given (its heading is then the one sent): it keeps them, every copy reads the same
+  Operation move = propose("set_address", {{"manifold", to.manifold}, {"vertex", to.vertex}, {"space_level", to.space_level}, {"time_level", to.time_level}, {"heading_follows", true}, {"time_cell", op.name == "set_address" ? op.arguments.value("time_cell", Json()) : to.time_cell < 0 ? Json() : Json(to.time_cell)}});   // a set_address's own time: its cell given, else the clock's
   move.gesture = op.gesture;
   return {move, heading};
 }
@@ -189,18 +194,6 @@ void Session::put_array(const std::string& id, std::vector<std::int64_t> values)
 }
 
 Operation Session::apply(Operation op) {
-  if (op.name == "set_camera") {   // LOCAL to this copy: not numbered, not logged, not told to the subscribers (so never sent to another copy)
-    op.sequence = 0;
-    try {
-      if (op.origin != origin_) throw Refused("the camera is local to each copy: another copy's set_camera is never applied");
-      const Json& a = op.arguments;
-      camera_ = Camera{vector_of(a, "right").normalized(), vector_of(a, "up").normalized(), vector_of(a, "view").normalized()};
-      op.result = "applied";
-    } catch (const std::exception& e) {
-      op.result = std::string("refused: ") + e.what();
-    }
-    return op;
-  }
   // the made objects an operation names (a made manifold, a made field a display layer shows ...): listed, needs first, and kept, so their properties and
   // arrays travel once under their id before the operation (Replica): a follower's before its proposal, the sequencer's before its echo; the other copies
   // adopt them under the same id
@@ -507,8 +500,8 @@ Forward Session::forward(const Address& a, const SurfaceNavigation& nav, const S
     case Preset::geodesic: return {};
     case Preset::anatomical: return anatomical_forward(nav);
     case Preset::screen:
-      if (!camera_) return [](std::int64_t) -> std::optional<Eigen::Vector3d> { return std::nullopt; };   // no camera set: undefined everywhere
-      return screen_forward(nav, *camera_, a.preset_threshold);
+      if (!screen_) return [](std::int64_t) -> std::optional<Eigen::Vector3d> { return std::nullopt; };   // no screen directions given: undefined everywhere
+      return screen_forward(nav, *screen_, a.preset_threshold);
     case Preset::field: return field_forward(nav, field_values(a.preset_field, "", 3, nav.vertices(), s), a.preset_threshold);
   }
   return {};
@@ -518,7 +511,7 @@ void Session::reanchor(Address& a, std::int64_t vertex, const State& s) {
   const auto sf = surface_of(*joint(a.manifold, s));
   if (sf) {
     const auto nav = navigation(sf);
-    const Carried c = carry(*nav, a.vertex, vertex, a.heading, forward(a, *nav, s), a.preset + (a.preset == "screen" && !camera_ ? " (no camera set)" : ""));
+    const Carried c = carry(*nav, a.vertex, vertex, a.heading, forward(a, *nav, s), a.preset + (a.preset == "screen" && !screen_ ? " (no screen directions given)" : ""));
     a.heading = c.heading;
     note_ = c.note;
   }
@@ -528,6 +521,13 @@ void Session::reanchor(Address& a, std::int64_t vertex, const State& s) {
 bool Session::dispatch(const Operation& op, State& s) {
   const Json& a = op.arguments;
   const std::string& n = op.name;
+  // the screen directions a move is given (right, up, view: the host's), read by the screen preset while this operation is applied
+  struct ScreenScope {
+    std::optional<ScreenDirections>& slot;
+    ~ScreenScope() { slot.reset(); }
+  } screen_scope{screen_};
+  if (a.contains("right") || a.contains("up") || a.contains("view"))
+    screen_ = ScreenDirections{vector_of(a, "right").normalized(), vector_of(a, "up").normalized(), vector_of(a, "view").normalized()};
 
   // ── subjects ──
   if (n == "open_subject") {
@@ -789,12 +789,13 @@ bool Session::dispatch(const Operation& op, State& s) {
       if (prev && prev->preset == "field") note_ = "the field preset's field is on the previous manifold: the preset is screen";
       if (sf) {
         const auto nav = navigation(sf);
-        const Carried c = heading_at(*nav, vertex, forward(next, *nav, s), next.preset + (next.preset == "screen" && !camera_ ? " (no camera set)" : ""));
+        const Carried c = heading_at(*nav, vertex, forward(next, *nav, s), next.preset + (next.preset == "screen" && !screen_ ? " (no screen directions given)" : ""));
         next.heading = c.heading;
         if (!c.note.empty()) note_ = note_.empty() ? c.note : note_ + "; " + c.note;
       }
     }
     s.address = next;
+    if (a.value("heading_follows", false)) note_.clear();   // a resolved move: the set_heading sent after it gives the heading (its note says why)
     return false;
   }
   if (n == "address_coarser" || n == "address_finer" || n == "address_move" || n == "address_level") {
@@ -846,7 +847,7 @@ bool Session::dispatch(const Operation& op, State& s) {
     const auto sf = surface_of(*j);
     const auto graph = std::dynamic_pointer_cast<const g::GraphGrid>(j->spacePtr());
     const bool point = j->space().kind() == g::FactorGrid::Kind::point;
-    const std::string label = ad.preset + (ad.preset == "screen" && !camera_ ? " (no camera set)" : "");
+    const std::string label = ad.preset + (ad.preset == "screen" && !screen_ ? " (no screen directions given)" : "");
     if (n == "set_heading") {
       const auto angle = number_of(a, "angle");
       if (!angle) throw Refused("`angle` (radians, in the anchor's tangent basis) is required");
@@ -872,7 +873,7 @@ bool Session::dispatch(const Operation& op, State& s) {
       } else {
         next.preset_threshold = threshold.value_or(p == Preset::screen ? kScreenEdgeOn : 0.0);
       }
-      const Carried c = heading_at(*nav, ad.vertex, forward(next, *nav, s), next.preset + (p == Preset::screen && !camera_ ? " (no camera set)" : ""), ad.heading);
+      const Carried c = heading_at(*nav, ad.vertex, forward(next, *nav, s), next.preset + (p == Preset::screen && !screen_ ? " (no screen directions given)" : ""), ad.heading);
       next.heading = c.heading;
       note_ = c.note;
       ad = next;

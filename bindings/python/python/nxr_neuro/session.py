@@ -14,8 +14,8 @@ NAVIGATION (session/include/nxr/session/navigation.h): the address holds a HEADI
 PRESET that carries it from vertex to vertex (screen, the starting one; anatomical; geodesic; field). A move whose preset is undefined where it lands is
 carried by the geodesic rule, and the operation's `note` says so.
 
-    s.set_camera(right=(1, 0, 0), up=(0, 0, 1), view=(0, 1, 0))  # the view the screen preset reads: LOCAL to this copy (s.camera), never sent
-    s.turn_left(); s.step_forward(); s.coarser("space"); s.step_forward()   # a step at the address's level: a vertex, or a grid cell
+    view = dict(right=(1, 0, 0), up=(0, 0, 1), view=(0, 1, 0))   # the chart's camera: the session holds none, a move under the screen preset is GIVEN it
+    s.turn_left(); s.step_forward(screen=view); s.coarser("space"); s.step_forward(screen=view)   # a step at the address's level: a vertex, or a grid cell
     s.set_navigation_preset("field", field=flow)                 # follow a vector field (a Field on the surface, [vertices x 3])
     s.trace_field(200); s.trace_geodesic(0.05)                   # queries: the field's curve from the anchor; the geodesic shot along the heading
 
@@ -56,6 +56,13 @@ def _step(part, neighbour, field) -> dict:
     return {k: v for k, v in dict(part=part, neighbour=None if neighbour is None else int(neighbour), field=_id(field)).items() if v is not None}
 
 
+def _screen(screen) -> dict:
+    """the screen's directions a move under the screen preset is given: {right, up, view}, three 3-vectors (the host's camera; the session holds none)"""
+    if screen is None:
+        return {}
+    return {k: [float(x) for x in screen[k]] for k in ("right", "up", "view")}
+
+
 class Session:
     """A copy of the session. `state` (a dict, $defs.session_state), `log` (the operations), `object(id)` (the same instance every time),
     `value(id)` (a selection's elements), `grid(manifold)`, `cell()`, `subscribe(callback)` (returns the call that unsubscribes)."""
@@ -72,7 +79,7 @@ class Session:
         return json.loads(self._s.apply(json.dumps(operation)))
 
     def resolve(self, operation: dict) -> list[dict]:
-        """the operations to send for one: a navigation move under the screen preset reads this copy's camera, so it becomes a `set_address` and a
+        """the operations to send for one: a navigation move under the screen preset reads the screen directions the move was given, so it becomes a `set_address` and a
         `set_heading` that every copy applies alike; any other operation is returned as it is"""
         return json.loads(self._s.resolve(json.dumps(operation)))
 
@@ -115,7 +122,6 @@ class Session:
     grid_mode = property(lambda self: self._s.grid_mode)
     state = property(lambda self: json.loads(self._s.state()))
     log = property(lambda self: json.loads(self._s.log()))
-    camera = property(lambda self: json.loads(self._s.camera()), doc="this copy's camera {right, up, view} (local: not in `state`, never sent), or None")
 
     def subject(self, subject: str):
         """THE OPEN SUBJECT (by id or name) as this session holds it: its objects are the session's instances, one each; None when it is not open here.
@@ -278,29 +284,28 @@ class Session:
         """the selected cell (a window picked on a time ruler): the address reads its centre when the playhead is outside it; None: none"""
         return self.do("set_cell_span", span=None if span is None else [float(span[0]), float(span[1])])
 
-    def set_navigation_preset(self, preset: str, field=None, threshold: float | None = None) -> dict:
-        """screen, anatomical, geodesic or field (`field`: a vector field on the surface, or its id); the heading is read from it at the anchor"""
+    def set_navigation_preset(self, preset: str, field=None, threshold: float | None = None, screen=None) -> dict:
+        """screen, anatomical, geodesic or field (`field`: a vector field on the surface, or its id); the heading is read from it at the anchor.
+        `screen` ({right, up, view}: three 3-vectors, the host's) is what the screen preset reads"""
         return self.do("set_navigation_preset", preset=preset, **({} if field is None else {"field": _id(field)}),
-                       **({} if threshold is None else {"threshold": float(threshold)}))
+                       **({} if threshold is None else {"threshold": float(threshold)}), **_screen(screen))
 
     def set_heading(self, angle: float) -> dict:
         return self.do("set_heading", angle=float(angle))
 
-    def set_camera(self, right, up, view) -> dict:
-        return self.do("set_camera", right=[float(x) for x in right], up=[float(x) for x in up], view=[float(x) for x in view])
+    def turn_left(self, screen=None) -> dict:
+        return self.do("turn_left", **_screen(screen))
 
-    def turn_left(self) -> dict:
-        return self.do("turn_left")
+    def turn_right(self, screen=None) -> dict:
+        return self.do("turn_right", **_screen(screen))
 
-    def turn_right(self) -> dict:
-        return self.do("turn_right")
+    def step_forward(self, part: str | None = None, neighbour: int | None = None, field=None, screen=None) -> dict:
+        """one step at the address's level along the heading (a line: along time; a graph manifold: to `neighbour` or along `field`'s steepest edge);
+        under the screen preset `screen` ({right, up, view}: three 3-vectors, the host's) is what the heading is read from"""
+        return self.do("step_forward", **_step(part, neighbour, field), **_screen(screen))
 
-    def step_forward(self, part: str | None = None, neighbour: int | None = None, field=None) -> dict:
-        """one step at the address's level along the heading (a line: along time; a graph manifold: to `neighbour` or along `field`'s steepest edge)"""
-        return self.do("step_forward", **_step(part, neighbour, field))
-
-    def step_backward(self, part: str | None = None, neighbour: int | None = None, field=None) -> dict:
-        return self.do("step_backward", **_step(part, neighbour, field))
+    def step_backward(self, part: str | None = None, neighbour: int | None = None, field=None, screen=None) -> dict:
+        return self.do("step_backward", **_step(part, neighbour, field), **_screen(screen))
 
     # ── the display layers ──
     def add_display_layer(self, kind: str, object=None, manifold=None, level: int | None = None, name: str | None = None, looks: dict | None = None,

@@ -214,7 +214,7 @@ def test_lattice_grid():
 
 
 def test_session_navigation(demo):
-    """the heading and its preset through the binding: the camera, turning, stepping, a traced geodesic, a field followed (the numbers: test_navigation, test_session)"""
+    """the heading and its preset through the binding: the screen directions, turning, stepping, a traced geodesic, a field followed (the numbers: test_navigation, test_session)"""
     ds, P, F = demo
     spin = np.cross([0, 0, 1], P)   # a rotation about z
     nn.add.field(dataset=ds, subject="S1", name="spin", manifold="helmet", values=spin, value_type="vector3")
@@ -224,14 +224,14 @@ def test_session_navigation(demo):
     session = nn.Session()
     session.open_subject(ds, "S1")
     first = session.set_address(s.manifold("helmet x clock"), vertex=side, space_level=helmet.grid().levels[-1], time_level=3)
-    assert first["result"] == "applied" and "no camera set" in first["note"] and session.state["address"]["preset"] == "screen"
-    assert session.set_camera(right=(-1, 0, 0), up=(0, 0, 1), view=(0, -1, 0))["result"] == "applied" and session.camera["up"] == [0, 0, 1]
-    assert "camera" not in session.state and not any(op["name"] == "set_camera" for op in session.log)   # local to the copy: not shared, not logged
-    assert session.set_navigation_preset("screen")["note"] == ""
-    step = session.step_forward()
+    assert first["result"] == "applied" and first["note"] == "" and session.state["address"]["preset"] == "screen"
+    looking = dict(right=(-1, 0, 0), up=(0, 0, 1), view=(0, -1, 0))   # the host's camera: the session holds none, the move is given it
+    assert "camera" not in session.state and not any("up" in op["arguments"] for op in session.log)
+    assert session.set_navigation_preset("screen", screen=looking)["note"] == ""
+    step = session.step_forward(screen=looking)
     assert step["result"] == "applied" and P[session.state["address"]["vertex"], 2] > P[side, 2]
     ahead = session.state["address"]["vertex"]
-    assert session.step_backward()["result"] == "applied" and P[session.state["address"]["vertex"], 2] < P[ahead, 2]
+    assert session.step_backward(screen=looking)["result"] == "applied" and P[session.state["address"]["vertex"], 2] < P[ahead, 2]
     assert session.turn_left()["result"] == "applied"
     left = session.state["address"]["heading"]   # on an edge's direction now: left then right comes back to it
     assert session.turn_left()["result"] == "applied" and session.turn_right()["result"] == "applied" and session.state["address"]["heading"] == pytest.approx(left)

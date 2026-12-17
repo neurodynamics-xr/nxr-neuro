@@ -421,7 +421,7 @@ class Bench:
                 rows += [dict(row="address: space", value=space), dict(row="address: time", value=time_), dict(row="address: joint code", value=g.code(s.cell())),
                          dict(row="heading", value=f"{a['heading'] * 180 / 3.141592653589793:.1f} degrees in vertex {a['vertex']}'s tangent basis; preset {a['preset']}"
                                                    + (f" (threshold {a['preset_threshold']:.3g})" if a["preset_threshold"] else "")),
-                         dict(row="camera", value=json.dumps(s.camera) if s.camera else "not set (the screen preset falls back to geodesic)"),
+                         dict(row="camera", value=json.dumps(held.get("camera")) if held.get("camera") else "not set (the screen preset falls back to geodesic)"),
                          dict(row="the last move's note", value=held["note"] or "—")]
             c = st["clock"]
             rows += [dict(row="clock", value=f"t = {c['time']:.3f} s, rate {c['rate']}, {'playing' if c['playing'] else 'paused'}, loop {c['loop']}, span {c['span']}"),
@@ -514,10 +514,10 @@ class Bench:
             self.save(session_manifold=on.value)
             if held["grid"] is not None:
                 s.set_address(m, vertex=0)
-                if s.camera is None:
+                if held.get("camera") is None:
                     set_camera()
                 if held["surface"] is not None:
-                    s.set_navigation_preset(preset.value)   # the heading read from the preset now the camera is set
+                    s.set_navigation_preset(preset.value, screen=held.get("camera"))   # the heading read from the preset now the camera is set
             refresh()
 
         def tile_selection(where=None):
@@ -597,8 +597,8 @@ class Bench:
         def set_camera():
             import numpy as np
             look, up = (np.asarray(x, float) for x in views[view.value])
-            s.set_camera(right=np.cross(look, up), up=up, view=look)
-            refresh()   # the camera is local: no subscriber is told of it
+            held["camera"] = dict(right=np.cross(look, up).tolist(), up=up.tolist(), view=look.tolist())   # the page's camera: the session holds none, a move is given it
+            refresh()
         preset = w.Dropdown(options=["screen", "anatomical", "geodesic", "field"], description="preset", layout=w.Layout(width="220px"))
         follow = w.Dropdown(options=[("none", None)], description="field", layout=w.Layout(width="320px"))
 
@@ -611,8 +611,8 @@ class Bench:
 
         def set_preset():
             fields_on_surface()
-            s.set_navigation_preset(preset.value, field=follow.value if preset.value == "field" else None)
-        navigation = w.HBox([w.HTML("<b>navigate</b>"), button("forward", s.step_forward, "info"), button("backward", s.step_backward), button("left", s.turn_left),
+            s.set_navigation_preset(preset.value, field=follow.value if preset.value == "field" else None, screen=held.get("camera"))
+        navigation = w.HBox([w.HTML("<b>navigate</b>"), button("forward", lambda: s.step_forward(screen=held.get("camera")), "info"), button("backward", lambda: s.step_backward(screen=held.get("camera"))), button("left", s.turn_left),
                              button("right", s.turn_right), button("coarser step", lambda: s.coarser("space")), button("finer step", lambda: s.finer("space"))])
         presets = w.HBox([w.HTML("<b>preset</b>"), preset, follow, button("set preset", set_preset), view, button("set camera", set_camera)])
         controls.children = (*controls.children, navigation, presets)

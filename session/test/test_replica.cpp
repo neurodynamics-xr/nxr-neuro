@@ -1,5 +1,5 @@
 // THE REPLICA PROTOCOL (nxr/session/replica.h) between native copies over the in-process loopback, on a synthetic dataset: a sequencer and a follower reach
-// the same state through a scripted sequence (made selections with their arrays, a combination, a refusal, a store, one undo step a gesture, a local camera),
+// the same state through a scripted sequence (made selections with their arrays, a combination, a refusal, a store, one undo step a gesture),
 // the follower drops off and rejoins mid-session (its proposal made meanwhile applied once), a new copy joins late (hello, state, the arrays by request), and
 // a field's values read by grid cell are the bytes a direct read gives (a field on a surface; a time-resolved one).
 #include <unistd.h>
@@ -164,11 +164,6 @@ int main() {
   kernel.run("undo");
   link->pump();
   CHECK(kernel.undo_depth() == depth - 1 && stage.state().display_layers.back().opacity == 1 && kernel.state().display_layers.back().opacity == 1);
-  // the camera is local: applied by the stage only, never sent
-  const auto numbered = kernel.sequence();
-  CHECK(stage.run("set_camera", {{"right", {1, 0, 0}}, {"up", {0, 0, 1}}, {"view", {0, 1, 0}}}).applied());
-  link->pump();
-  CHECK(stage.camera() && !kernel.camera() && kernel.sequence() == numbered);
   CHECK(shared(stage) == shared(kernel) && logged(stage) == logged(kernel));
 
   // ── the stage drops off; the kernel goes on; the stage's proposal waits; it rejoins: hello, the operations it missed, its proposal applied once ──
