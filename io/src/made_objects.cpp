@@ -123,7 +123,7 @@ void keep_surface(const std::string& id, std::int64_t nv, std::int64_t ne, std::
     for (auto it = grid_record.begin(); it != grid_record.end(); ++it) parameters[it.key()] = it.value();
     depth = grid_record.value("depth", std::int64_t(0));
   }
-  keep_manifold(id, Json{{"n0", nv}, {"n1", ne}, {"n2", nf}}, std::move(arrays), Json{{"kind", "dyadic"}, {"depth", depth}, {"parameters", parameters.dump()}});
+  keep_manifold(id, Json{{"n0", nv}, {"n1", ne >= 0 ? Json(ne) : Json()}, {"n2", nf}}, std::move(arrays), Json{{"kind", "dyadic"}, {"depth", depth}, {"parameters", parameters.dump()}});
   keep_positions(id, nv, positions, coordinate_system, Json());
 }
 
@@ -214,8 +214,11 @@ void keep_operator(const std::string& id, const std::string& form, const std::st
   o.cls = "operator";
   o.source = made_source(id);
   if (parameters.is_object() && !parameters.empty()) o.source->made_as = Json{{"parameters", parameters}};
-  o.type = Json{{"form", form}, {"linearity", linearity.empty() ? "general" : linearity}, {"in_manifold_id", in_manifold}, {"in_degree", in_degree},
-                {"in_dual", in_dual ? 1 : 0}, {"out_manifold_id", out_manifold}, {"out_degree", out_degree}, {"out_dual", out_dual ? 1 : 0}};
+  const auto end = [](std::int64_t degree, bool dual) { return degree < 0 ? std::pair<Json, Json>{} : std::pair<Json, Json>{degree, dual ? 1 : 0}; };
+  const auto [in_d, in_s] = end(in_degree, in_dual);
+  const auto [out_d, out_s] = end(out_degree, out_dual);
+  o.type = Json{{"form", form}, {"linearity", linearity.empty() ? "general" : linearity}, {"in_manifold_id", in_manifold}, {"in_degree", in_d},
+                {"in_dual", in_s}, {"out_manifold_id", out_manifold}, {"out_degree", out_d}, {"out_dual", out_s}};
   if (!library_id.empty()) o.type["library_id"] = library_id;
   if (!in_value_structure.empty()) o.type["in_value_structure"] = in_value_structure;
   if (!out_value_structure.empty()) o.type["out_value_structure"] = out_value_structure;

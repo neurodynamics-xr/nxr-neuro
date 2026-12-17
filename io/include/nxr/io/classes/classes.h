@@ -153,6 +153,9 @@ class Instance {
   Instance(Class c, Json row) : class_(c), row_(std::move(row)) {}
   // the class's own properties, by name (the base: none)
   virtual std::optional<Json> own_property(const std::string&) const { return std::nullopt; }
+  // ITS ATTRIBUTES FROM ITS ROWS in the object store (properties_of: a stored object's in its package's store, a made one's in the memory store); null
+  // when it has none there (a one-database dataset's, a remote copy's). Read first: the store's rows are the one route to an object's attributes.
+  virtual const Json* attributes() const { return nullptr; }
   std::optional<std::string> column_text(const std::string& relation_name) const;   // the id a relation's column holds
 
  private:
@@ -267,6 +270,8 @@ class Node : public Instance {
   virtual std::string array_key(const std::string& name) const { (void)name; return {}; }
   virtual std::vector<std::string> stored_array_names() const { return {}; }
   mutable std::map<std::string, std::shared_ptr<const ArraySource>> sources_;
+  const Json* attributes() const override;
+  mutable std::optional<Json> attributes_;          // read once (an object never changes); cleared when it is adopted
   Node(Class c, Json row, std::shared_ptr<Subject> subject) : Instance(c, std::move(row)), subject_(std::move(subject)) {}
   std::shared_ptr<Subject> subject_;
 };
