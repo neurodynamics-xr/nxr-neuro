@@ -71,7 +71,7 @@ int main() {
     const std::string made = s.keep(lk);
     CHECK_EQ(made, made_id(lk.derivation->id(), "y"));
     CHECK_EQ(s.keep(lk), made);
-    CHECK_EQ(integer(*s.database().one("SELECT count(*) AS n FROM object"), "n"), 4);
+    CHECK_EQ(integer(*s.database().one("SELECT count(*) AS n FROM object"), "n"), 4);   // before the other package's
     CHECK(s.find(lk.derivation->id(), "y") == made);
     ObjectRecord other = lk;
     other.derivation->parameters = Json{{"scale", 2.0}};
@@ -101,6 +101,13 @@ int main() {
     CHECK(opb && opb->slots.size() == 2 && opb->realisations.size() == 1 && opb->type["linearity"] == "linear");
     const auto mb = s.object(made);
     CHECK(mb && mb->derivation_id == lk.derivation->id() && mb->output == "y");
+
+    // an object of another package: its row and type rows here, its arrays at home
+    ObjectRecord theirs = triangle();
+    theirs.source->path = "template/pial.obj";
+    theirs.home = "template-subject";
+    const std::string t = s.keep(theirs);
+    CHECK(s.object(t)->home == "template-subject" && s.object(t)->type["n2"] == 1 && s.object(m)->home.empty());
 
     // a record that breaks a rule leaves nothing behind
     ObjectRecord bad = curvature(m);

@@ -5,6 +5,7 @@
 -- for the domain of fields and selections, slots for operators): every check is answered from rows, never by reading an array. Arrays are files
 -- of the Zarr tree, described here (array); no array bytes are stored in this database. There is no status column and no trigger: an object
 -- written is complete (one transaction writes the object, its derivation, its types and its arrays' rows, then moves the ref).
+-- One store a package (a subject's or the template's `store.sqlite`); ids are global (hashes), so a derivation may name an object of another package.
 -- Vocabularies are tables seeded here and read-only: every host reads them from one place.
 PRAGMA user_version = 100;
 
@@ -126,6 +127,9 @@ CREATE TABLE object (
   derivation_id TEXT REFERENCES derivation (id) DEFERRABLE INITIALLY DEFERRED,
   output        TEXT,                         -- the derivation's output slot this object is
   import_source TEXT,                         -- JSON: path, size, mtime_ns, importer and its version
+  home          TEXT,                         -- NULL: this package holds its arrays; else the package (its subject id) that does. An object of another
+                                              -- package (a template's surface, a subject's result the template averages) is a row here with its type
+                                              -- rows copied: objects never change, so the copies never go stale
   created_utc   TEXT NOT NULL,
   CHECK ((derivation_id IS NULL) = (output IS NULL)),
   CHECK ((derivation_id IS NULL) <> (import_source IS NULL))

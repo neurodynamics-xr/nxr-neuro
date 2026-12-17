@@ -43,6 +43,7 @@ struct ObjectRecord {
   std::optional<Derivation> derivation;
   std::string output;                      // the derivation's output slot (made objects)
   std::optional<ImportSource> source;
+  std::string home;                        // empty: this package holds its arrays; else the package (subject id) that does
   Json type = Json::object();              // the class's type row: manifold_type, field_type, selection_type or operator_type
   std::vector<Json> factors;               // fields and selections: position, manifold_id, degree, dual
   std::vector<Json> slots;                 // operators: direction, position, name, class, manifold_id, degree, dual, ...
@@ -62,6 +63,7 @@ struct KeptObject {
   std::string id, cls;
   std::optional<std::string> derivation_id, output;
   Json import_source;                      // null for a made object
+  std::string home;                        // empty: this package
   Json type;                               // the class's type row
   std::vector<Json> factors, slots, realisations, arrays;
 };

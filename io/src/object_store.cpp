@@ -113,11 +113,13 @@ std::string ObjectStore::keep(const ObjectRecord& r) {
             db_.execute("INSERT INTO derivation_input (derivation_id, slot, position, object_id) VALUES (?, ?, ?, ?)",
                         {did, slot, static_cast<std::int64_t>(k), objects[k]});
       }
-      db_.execute("INSERT INTO object (id, class, derivation_id, output, created_utc) VALUES (?, ?, ?, ?, ?)", {id, r.cls, did, r.output, now_utc()});
+      db_.execute("INSERT INTO object (id, class, derivation_id, output, home, created_utc) VALUES (?, ?, ?, ?, ?, ?)",
+                  {id, r.cls, did, r.output, r.home.empty() ? Value(std::monostate{}) : Value(r.home), now_utc()});
     } else {
       const Json source{{"path", r.source->path}, {"size", r.source->size}, {"mtime_ns", r.source->mtime_ns}, {"importer", r.source->importer},
                         {"version", r.source->importer_version}};
-      db_.execute("INSERT INTO object (id, class, import_source, created_utc) VALUES (?, ?, ?, ?)", {id, r.cls, canonical_json(source), now_utc()});
+      db_.execute("INSERT INTO object (id, class, import_source, home, created_utc) VALUES (?, ?, ?, ?, ?)",
+                  {id, r.cls, canonical_json(source), r.home.empty() ? Value(std::monostate{}) : Value(r.home), now_utc()});
     }
     insert(db_, table, "object_id", id, r.type);
     if (!r.factors.empty() && r.cls != "field" && r.cls != "selection") throw Error(code::invalid_argument, "only fields and selections have factors");
@@ -147,6 +149,7 @@ std::optional<KeptObject> ObjectStore::object(const std::string& id) const {
   k.cls = text(*o, "class");
   k.derivation_id = opt_text(*o, "derivation_id");
   k.output = opt_text(*o, "output");
+  k.home = opt_text(*o, "home").value_or("");
   const auto src = opt_text(*o, "import_source");
   k.import_source = src ? Json::parse(*src) : Json(nullptr);
   const std::string table = type_table(k.cls);
