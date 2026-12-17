@@ -13,6 +13,7 @@
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/io/classes/classes.h"
 #include "nxr/pipelines/eigen.h"
+#include "nxr/session/describe.h"
 #include "nxr/session/grid_of.h"
 #include "nxr/session/replica.h"
 
@@ -155,6 +156,33 @@ int main() {
       CHECK((built - L).norm() < 1e-12 * L.norm());
       std::printf("exterior_calculus: d0 [%lld x %lld], d1 [%lld x %lld], d1 d0 = 0, d0^T hodge1 d0 = the cotan Laplacian\n", static_cast<long long>(d0.rows()),
                   static_cast<long long>(d0.cols()), static_cast<long long>(d1.rows()), static_cast<long long>(d1.cols()));
+      // ── the gradient through the one way to compute: d0 applied to a field on the vertices, then d1 (a composition checked, described, run by the C++ engine) ──
+      {
+        const auto d0_op = std::dynamic_pointer_cast<cl::Operator>(s.object(ids["d0"])), d1_op = std::dynamic_pointer_cast<cl::Operator>(s.object(ids["d1"]));
+        const auto positions = values_of<double>(*mesh->array("positions"));
+        std::vector<double> x(static_cast<std::size_t>(V));
+        for (std::int64_t v = 0; v < V; ++v) x[static_cast<std::size_t>(v)] = positions[static_cast<std::size_t>(3 * v)];
+        const auto f = cl::Field::made(mesh, cl::memory_source(x, {V}), "f");
+        const Composition c{{f}, {{d0_op, {{"x", f->id()}}, "gradient", ""}, {d1_op, {{"x", "gradient"}}, "curl", ""}}, {"gradient", "curl"}};
+        const Json fits = check_fits(c);
+        CHECK(fits.size() == 3 && fits[1]["rank"] == 1 && fits[2]["rank"] == 2);   // the field on vertices, its gradient on edges, its curl on faces
+        CHECK(describe(c).document["fields"][1]["manifold"]["cells"] == Json::array({V, nE, nF, nullptr}));
+        const auto held = execute(c);
+        const auto gradient = std::dynamic_pointer_cast<cl::Field>(held.at("gradient")), curl = std::dynamic_pointer_cast<cl::Field>(held.at("curl"));
+        CHECK(gradient && gradient->property("cells")["parts"][0]["rank"] == 1 && curl && curl->property("cells")["parts"][0]["rank"] == 2);
+        const auto g = values_of<float>(*gradient->array("values")), k = values_of<float>(*curl->array("values"));
+        double worst = 0, worst_curl = 0;
+        for (std::int64_t e = 0; e < nE; ++e)   // each edge: the field at its tip minus at its tail
+          worst = std::max(worst, std::abs(g[static_cast<std::size_t>(e)] - (x[static_cast<std::size_t>(ends[static_cast<std::size_t>(2 * e + 1)])] - x[static_cast<std::size_t>(ends[static_cast<std::size_t>(2 * e)])])));
+        for (const float v : k) worst_curl = std::max(worst_curl, static_cast<double>(std::abs(v)));
+        CHECK(g.size() == static_cast<std::size_t>(nE) && worst < 1e-6 && k.size() == static_cast<std::size_t>(nF) && worst_curl < 1e-6);
+        // a field on the vertices is not what d1 reads (it reads edges): refused on attributes, before anything runs
+        bool refused = false;
+        try { check_fits(Composition{{f}, {{d1_op, {{"x", f->id()}}, "wrong", ""}}, {"wrong"}}); } catch (const std::invalid_argument& e) { refused = std::string(e.what()).find("rank 1") != std::string::npos; }
+        CHECK(refused);
+        std::printf("gradient: d0 of a vertex field through check_fits, describe, execute: tip minus tail within %.2g on %lld edges; d1 d0 within %.2g\n", worst,
+                    static_cast<long long>(nE), worst_curl);
+      }
     }
 
     // ── filterbank_design: a time line's bank on a frequency line; then the product surface x time on the eigenvalues x the frequency line ──

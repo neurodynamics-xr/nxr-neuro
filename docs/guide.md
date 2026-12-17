@@ -112,11 +112,38 @@ r.cache, r.stored                         # "computed" or "hit"; what was stored
 psd = r.read()                            # psd.values [channels, frequencies], psd.meta
 psd = nn.read("study", "sub-01", "task-rest_psd_welch")
 
-# pure functions on arrays, no dataset
-res = nn.compute.spectral.psd(x, sfreq=250.0)          # x: [channels, samples]; res.frequencies, res.psd
-y = nn.compute.spectral.bandpass(x, 8, 12, sfreq=250.0)
 rec = nn.io.open_edf("rest.edf"); block = rec.read(start=0, stop=10_000)
 ```
+
+Beyond the pipelines, every computation is a composition of operators applied to fields, the same one in every face and engine. The gradient of a field
+on a cortical surface:
+
+```python
+import numpy as np
+import nxr_neuro as nn
+
+# the objects: built from their rows, no array read to learn what they are
+cortex = nn.open_dataset("study").subject("sub-01").manifold("cortex")
+cortex.kind, cortex.n_vertices                                  # "surface", its count of vertices
+
+# a session; geometry and sparse operators are made in it on the CPU (procured before anything is compiled)
+session = nn.Session()
+session.open_subject("study", "sub-01")
+made = session.exterior_calculus(cortex, mesh="embedded")["arguments"]["made"]
+d0 = session.object(made["d0"])                                 # the exterior derivative: values on vertices -> values on edges
+mesh = d0.from_manifold                                         # the cortex's own vertices, edges and faces
+
+# a field made at runtime (not stored): one value a vertex
+f = nn.Field.made(mesh, np.asarray(mesh.array("positions"))[:, 0], name="f")
+
+# a composition: Operators applied to Fields by id; `held` names the results kept
+composition = {"fields": [f], "steps": [{"operator": d0, "inputs": {"x": f.id}, "output": "gradient"}], "held": ["gradient"]}
+nn.operations.check_fits(composition)                           # checked on attributes, nothing read: the gradient lies on the edges
+description, arrays = nn.operations.describe(composition)       # the document every engine runs (C++, PyTorch, TSL, WGSL)
+gradient = nn.operations.execute(composition)["gradient"]       # run by the C++ engine: a Field, one value an edge (tip minus tail)
+```
+
+The bare functions on arrays (`nn.compute.*`) and `Operator @ Field` compute outside the description and are deprecated.
 
 ## 6. MATLAB
 

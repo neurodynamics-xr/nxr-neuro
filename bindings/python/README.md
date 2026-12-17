@@ -1,8 +1,38 @@
 # nxr-neuro (Python)
 
-The Python face of nxr-neuro: pure functions over NumPy arrays (`nxr_neuro.compute`), the readers of the field's file formats (`nxr_neuro.io`), and **every command of
-the `nxr-neuro` command line as a function** (the dataset API: reading and writing datasets, `run`), as one compiled module over the same C++ library as the command line.
-Install a wheel and `import nxr_neuro as nn`. See `docs/reference.md`, section "The Python face", in the repository.
+The Python face of nxr-neuro: **the four classes** (manifolds, fields, selections, operators) and **compositions** of operators applied to fields
+(`nxr_neuro.operations`: checked on attributes, described as the one document every engine runs, run by the C++ engine), **every command of the
+`nxr-neuro` command line as a function** (the dataset API: reading and writing datasets, `run`), and the readers of the field's file formats
+(`nxr_neuro.io`), as one compiled module over the same C++ library as the command line. Install a wheel and `import nxr_neuro as nn`. See
+`docs/reference.md`, section "The Python face", in the repository.
+
+```python
+import numpy as np
+import nxr_neuro as nn
+
+# the objects: built from their rows, no array read to learn what they are
+cortex = nn.open_dataset("study").subject("sub-01").manifold("cortex")
+cortex.kind, cortex.n_vertices                                  # "surface", its count of vertices
+
+# a session; geometry and sparse operators are made in it on the CPU (procured before anything is compiled)
+session = nn.Session()
+session.open_subject("study", "sub-01")
+made = session.exterior_calculus(cortex, mesh="embedded")["arguments"]["made"]
+d0 = session.object(made["d0"])                                 # the exterior derivative: values on vertices -> values on edges
+mesh = d0.from_manifold                                         # the cortex's own vertices, edges and faces
+
+# a field made at runtime (not stored): one value a vertex
+f = nn.Field.made(mesh, np.asarray(mesh.array("positions"))[:, 0], name="f")
+
+# a composition: Operators applied to Fields by id; `held` names the results kept
+composition = {"fields": [f], "steps": [{"operator": d0, "inputs": {"x": f.id}, "output": "gradient"}], "held": ["gradient"]}
+nn.operations.check_fits(composition)                           # checked on attributes, nothing read: the gradient lies on the edges
+description, arrays = nn.operations.describe(composition)       # the document every engine runs (C++, PyTorch, TSL, WGSL)
+gradient = nn.operations.execute(composition)["gradient"]       # run by the C++ engine: a Field, one value an edge (tip minus tail)
+```
+
+The bare functions over NumPy arrays (`nxr_neuro.compute`) and `Operator @ Field` compute outside the description: they are deprecated, kept until the
+faces call the session for everything, and listed below only for reading older code.
 
 ## The dataset API: the command line as functions
 
@@ -49,7 +79,7 @@ manifold(dataset=, subject=, name=, ...)` (a recording's range as `from_`/`to` i
 `nn.list.results(dataset, subject, kind)` is `nn.list.results | recordings | kernels(dataset=, subject=)`; `nn.list.subjects(names=)` is `subjects=`; the lists return the
 command's result dict (`nn.list.datasets(datastore=d)["datasets"]`). `nn.Stored` and `nn.RunResult` are gone (results are `nn.Result` dicts).
 
-## The surface and its operators
+## The surface and its operators (deprecated: bare functions; the session's `exterior_calculus` and `eigensolve` make these as objects)
 
 ```python
 s = nn.compute.geometry.surfaceArrays(V, F)          # made once: the intrinsic Delaunay triangulation and its record, a dict of arrays

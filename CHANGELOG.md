@@ -13,6 +13,10 @@
   too, its exterior calculus made on the CPU as sparse operators, so `eigensolve` runs end to end there, making its triangulation first.
   `Node::derivation()` gives how an object was made (operation, parameters, inputs), and the eigensolve reads its triangulation's construction
   options from it. `Field::made` takes the rank of the cells a field lies on.
+  A description's fields carry the rank of the cells they lie on (`rank`: vertices, edges, faces, volumes) and its manifolds their count of cells
+  of each rank (`cells`), so an operator between cells of different ranks composes: d0 then d1 on a field, checked, described and run by the C++
+  engine. The README, the user's guide and the Python binding's README open with the four classes and a composition; the bare functions on arrays
+  and `Operator @ Field` are marked deprecated there.
 - SEARCHING THE OPERATIONS LIBRARY (`nxr/core/operation.h`: `searchOperations` by words, ends, linearity, engine, layer and toolbox;
   `operationCoverage`, `operationEngines`): `nxr-neuro list operations`, Python `operations.search` / `coverage` / `engines`, WebAssembly
   `operators.searchOperations` / `operationCoverage`. `tools/what_exists.py` finds the declared operations (kind `operation`) and the pipelines in the

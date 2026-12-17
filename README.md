@@ -76,21 +76,45 @@ Privacy & Security.
 
 ## Python (the wheel)
 
-A Python face over the same C++ library as the command: pure functions on NumPy arrays, the readers of the field's file formats, every command of the command line as a function, the classes of the object store (manifolds, fields, selections, operators) and `nxr_neuro.operations` (see `bindings/python/README.md`). Wheels for Linux x86_64 (manylinux_2_28) and macOS arm64 (13.3 or newer)
-are built by the `wheels` workflow (Actions, "wheels", on a version tag or by hand) and attached to the run as artefacts; nothing is published to PyPI yet.
-One wheel per platform serves every Python 3.12 or newer. Only NumPy is required.
+A Python face over the same C++ library as the command: the four classes of the object store (manifolds, fields, selections, operators), compositions of
+operators run through `nxr_neuro.operations`, every command of the command line as a function, and the readers of the field's file formats (see
+`bindings/python/README.md`). Wheels for Linux x86_64 (manylinux_2_28) and macOS arm64 (13.3 or newer) are built by the `wheels` workflow (Actions,
+"wheels", on a version tag or by hand) and attached to the run as artefacts; nothing is published to PyPI yet. One wheel per platform serves every
+Python 3.12 or newer. Only NumPy is required.
 
     pip install wheel-linux-x86_64/nxr_neuro-<version>-cp312-abi3-manylinux_2_28_x86_64.whl      # or the macOS wheel
 
-    import nxr_neuro as nn
-    r = nn.compute.spectral.psd(x, sfreq=1000.0)                 # x: [channels, samples]; r.frequencies, r.psd (scipy.signal.welch's values)
-    y = nn.compute.spectral.bandpass(x, 8, 13, sfreq=1000.0)
-    c = nn.compute.statistics.pca(table)                             # observations x features
-    rec = nn.io.open_edf("rest.edf")                      # header now, samples by block; the span is always yours
-    block = rec.read(start=0, stop=10_000)                # [channels, samples], SI units
-    volume, header = nn.io.read_nifti("t1.nii.gz")
+Every computation is a composition of operators applied to fields, checked on attributes before anything is read, described as one document, and run by
+an engine. The gradient of a field on a cortical surface:
 
-The functions, their options and the readers are listed in [docs/reference.md](docs/reference.md), section "The Python face".
+```python
+import numpy as np
+import nxr_neuro as nn
+
+# the objects: built from their rows, no array read to learn what they are
+cortex = nn.open_dataset("study").subject("sub-01").manifold("cortex")
+cortex.kind, cortex.n_vertices                                  # "surface", its count of vertices
+
+# a session; geometry and sparse operators are made in it on the CPU (procured before anything is compiled)
+session = nn.Session()
+session.open_subject("study", "sub-01")
+made = session.exterior_calculus(cortex, mesh="embedded")["arguments"]["made"]
+d0 = session.object(made["d0"])                                 # the exterior derivative: values on vertices -> values on edges
+mesh = d0.from_manifold                                         # the cortex's own vertices, edges and faces
+
+# a field made at runtime (not stored): one value a vertex
+f = nn.Field.made(mesh, np.asarray(mesh.array("positions"))[:, 0], name="f")
+
+# a composition: Operators applied to Fields by id; `held` names the results kept
+composition = {"fields": [f], "steps": [{"operator": d0, "inputs": {"x": f.id}, "output": "gradient"}], "held": ["gradient"]}
+nn.operations.check_fits(composition)                           # checked on attributes, nothing read: the gradient lies on the edges
+description, arrays = nn.operations.describe(composition)       # the document every engine runs (C++, PyTorch, TSL, WGSL)
+gradient = nn.operations.execute(composition)["gradient"]       # run by the C++ engine: a Field, one value an edge (tip minus tail)
+```
+
+Pipelines run on a subject: `nn.run("eigensolve", "study", "sub-01", surface="cortex", modes=300)`. The readers: `nn.io.open_edf("rest.edf")` (the header
+now, samples by block, the span always yours), `nn.io.read_nifti("t1.nii.gz")`. The bare functions on arrays (`nn.compute.*`) and `Operator @ Field`
+compute outside the description and are deprecated. Everything is listed in [docs/reference.md](docs/reference.md), section "The Python face".
 
 ## JavaScript (WebAssembly, Node)
 

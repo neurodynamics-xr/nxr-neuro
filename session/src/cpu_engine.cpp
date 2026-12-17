@@ -50,14 +50,17 @@ std::vector<double> doubles(const cl::ArraySource& a) {
   return out;
 }
 
-std::int64_t cells_of(const Json& manifold) {
+std::int64_t cells_of(const Json& manifold, int rank = 0) {
   if (manifold.at("kind") == "lattice") {
     std::int64_t n = 1;
     for (const auto& d : manifold.at("shape")) n *= d.get<std::int64_t>();
     return n;
   }
-  return manifold.at("count").get<std::int64_t>();
+  if (rank == 0) return manifold.at("count").get<std::int64_t>();
+  return manifold.at("cells").at(static_cast<std::size_t>(rank)).get<std::int64_t>();   // checked by check_fits: recorded
 }
+// a field's count of cells: its manifold's cells of the field's rank
+std::int64_t cells_of_field(const Json& field) { return cells_of(field.at("manifold"), field.value("rank", 0)); }
 
 // the coordinates an expression reads, as columns [cells] by name (description.cpp coordinates_of says what each manifold offers)
 std::map<std::string, std::vector<double>> coordinate_columns(const Json& c, std::int64_t cells, const std::vector<double>* positions) {
@@ -174,7 +177,7 @@ std::map<std::string, std::shared_ptr<cl::Instance>> execute(const Composition& 
     const Json& in = op.at("inputs");
     const Json& p = op.at("params");
     const Json& out_doc = field_doc.at(out_id);
-    const std::int64_t cells = cells_of(out_doc.at("manifold")), channels = out_doc.at("channels");
+    const std::int64_t cells = cells_of_field(out_doc), channels = out_doc.at("channels");
     std::vector<double> y(static_cast<std::size_t>(cells * channels), 0.0);
 
     if (form == "expression") {
@@ -233,7 +236,7 @@ std::map<std::string, std::shared_ptr<cl::Instance>> execute(const Composition& 
             y[c * channels + o] = s;
           }
       } else {   // dense or sparse over the cells: one row an output cell (y = M x per channel)
-        const std::int64_t x_cells = cells_of(field_doc.at(x_id).at("manifold"));
+        const std::int64_t x_cells = cells_of_field(field_doc.at(x_id));
         if (channels != x_channels) throw std::invalid_argument("operator '" + op.at("id").get<std::string>() + "': the C++ engine applies a matrix over the cells with one row an output cell");
         if (form == "dense") {
           const auto& m = array_values(in.at("values").get<std::string>());
@@ -259,7 +262,7 @@ std::map<std::string, std::shared_ptr<cl::Instance>> execute(const Composition& 
     const Json& f = field_doc.at(id);
     const auto on = manifolds.at(f.at("manifold").at("id").get<std::string>());
     const auto& v = values.at(id);
-    const std::int64_t cells = cells_of(f.at("manifold")), channels = f.at("channels");
+    const std::int64_t cells = cells_of_field(f), channels = f.at("channels");
     const std::string name = f.value("name", id);
     if (binary.count(id)) {   // a threshold's output: the selection of the cells it keeps (any channel's 1)
       std::vector<std::int64_t> kept;
@@ -267,13 +270,13 @@ std::map<std::string, std::shared_ptr<cl::Instance>> execute(const Composition& 
         for (std::int64_t ch = 0; ch < channels; ++ch)
           if (v[c * channels + ch] != 0) { kept.push_back(c); break; }
       const std::int64_t k = static_cast<std::int64_t>(kept.size());
-      held[id] = cl::Selection::cells(on, cl::memory_source(std::move(kept), {k}), 0, name, id);
+      held[id] = cl::Selection::cells(on, cl::memory_source(std::move(kept), {k}), f.value("rank", 0), name, id);
       continue;
     }
     std::vector<float> f32(v.begin(), v.end());
     std::vector<std::int64_t> shape{cells};
     if (channels > 1) shape.push_back(channels);
-    held[id] = cl::Field::made(on, cl::memory_source(std::move(f32), shape), name, f.value("value_type", std::string("scalar")), "", id);
+    held[id] = cl::Field::made(on, cl::memory_source(std::move(f32), shape), name, f.value("value_type", std::string("scalar")), "", id, f.value("rank", 0));
   }
   return held;
 }

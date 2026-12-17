@@ -37,9 +37,29 @@ std::int64_t product(const Json& shape) {
   return n;
 }
 
-std::int64_t cells_of(const Json& field) {
-  const Json& m = field.at("manifold");
-  return m.at("kind") == "lattice" ? product(m.at("shape")) : m.at("count").get<std::int64_t>();
+// a manifold's count of cells of a rank (0 vertices, 1 edges, 2 faces, 3 volumes): a lattice's voxels are its only cells
+std::int64_t cells_on(const Json& m, int rank) {
+  if (m.at("kind") == "lattice") {
+    if (rank != 0) throw std::invalid_argument("a lattice's cells are its voxels (rank 0), not cells of rank " + std::to_string(rank));
+    return product(m.at("shape"));
+  }
+  if (rank == 0) return m.at("count").get<std::int64_t>();
+  const Json n = m.contains("cells") && m["cells"].is_array() && static_cast<int>(m["cells"].size()) > rank ? m["cells"][static_cast<std::size_t>(rank)] : Json();
+  if (!n.is_number_integer()) throw std::invalid_argument("the manifold '" + m.value("id", std::string()) + "' does not record its count of cells of rank " + std::to_string(rank));
+  return n.get<std::int64_t>();
+}
+
+int rank_of(const Json& field) { return field.value("rank", 0); }
+
+std::int64_t cells_of(const Json& field) { return cells_on(field.at("manifold"), rank_of(field)); }
+
+// the rank of the cells a cell key names ({key, parts: [{rank, dual}], stacked}, as an object's `cells`, `from_cells`, `to_cells` give it): one part of primal cells
+int rank_in(const Json& cells, const std::string& whose) {
+  if (!cells.is_object()) return 0;
+  const Json& parts = cells.value("parts", Json::array());
+  if (cells.value("stacked", false) || parts.size() != 1 || parts[0].value("dual", false))
+    throw std::invalid_argument(whose + " lies on the cells '" + cells.value("key", std::string()) + "': a description holds values on one rank of primal cells");
+  return parts[0].value("rank", 0);
 }
 
 std::int64_t size_of(const Json& field) { return field.at("channels").get<std::int64_t>() * cells_of(field); }
@@ -57,7 +77,12 @@ Json manifold_doc(const cl::Manifold& m) {
   if (kind == "volume") return Json{{"id", m.id()}, {"kind", "lattice"}, {"shape", m.property("shape")}};
   const auto n = m.cells(0);
   if (!n) throw std::invalid_argument("the manifold '" + m.name() + "' does not record its count of vertices");
-  return Json{{"id", m.id()}, {"kind", kind}, {"count", *n}};
+  Json cells = Json::array();   // its count of cells of each rank (vertices, edges, faces, volumes), null when not recorded
+  for (int r = 0; r <= 3; ++r) {
+    const auto c = m.cells(r);
+    cells.push_back(c ? Json(*c) : Json());
+  }
+  return Json{{"id", m.id()}, {"kind", kind}, {"count", *n}, {"cells", cells}};
 }
 
 // an input field's attributes: [cells x channels] from its values' shape (nothing read)
@@ -66,7 +91,8 @@ Json field_doc(const cl::Field& f) {
   const auto shape = f.array("values")->shape();
   std::int64_t channels = 1;
   for (std::size_t k = 1; k < shape.size(); ++k) channels *= shape[k];
-  Json doc{{"id", f.id()}, {"name", f.name()}, {"manifold", manifold_doc(*m)}, {"channels", channels}, {"value_type", f.property("value_type")}};
+  Json doc{{"id", f.id()}, {"name", f.name()}, {"manifold", manifold_doc(*m)}, {"rank", rank_in(f.property("cells"), "the field '" + f.name() + "'")},
+           {"channels", channels}, {"value_type", f.property("value_type")}};
   if (shape.empty() || shape[0] != cells_of(doc))
     throw std::invalid_argument("the field '" + f.name() + "' (" + f.id() + ") does not hold one row of values a cell of its manifold");
   return doc;
@@ -97,8 +123,8 @@ bool kind_fits(const std::string& document_kind, const std::string& declared) {
   return document_kind == declared;
 }
 
-Json made_field(const std::string& id, const std::string& name, Json manifold, std::int64_t channels, const Json& value_type) {
-  return Json{{"id", id}, {"name", name.empty() ? id : name}, {"manifold", std::move(manifold)}, {"channels", channels}, {"value_type", value_type}};
+Json made_field(const std::string& id, const std::string& name, Json manifold, std::int64_t channels, const Json& value_type, int rank = 0) {
+  return Json{{"id", id}, {"name", name.empty() ? id : name}, {"manifold", std::move(manifold)}, {"rank", rank}, {"channels", channels}, {"value_type", value_type}};
 }
 
 // THE COORDINATES a manifold offers an expression (L-P11), from its attributes: a line its dimension's name (time, frequency, ...), origin + k spacing;
@@ -275,12 +301,12 @@ Json check(const Written& w) {
       const Json& t = array("table");
       if (t.at("dtype") != "int32" || t.at("shape").size() != 2 || t["shape"][0] != cells_of(main))
         fail("the table " + shape_text(t.at("shape")) + " " + t.at("dtype").get<std::string>() + " is not int32 [" + std::to_string(cells_of(main)) + ", K]");
-      result = made_field(output, n.at("output_name"), main["manifold"], main["channels"], main["value_type"]);
+      result = made_field(output, n.at("output_name"), main["manifold"], main["channels"], main["value_type"], rank_of(main));
     } else if (form == "threshold") {   // s(c) = 1[f(c) in A]: an interval [low, high) (either end may be open) or a set of codes
       const bool interval = p.contains("low") || p.contains("high"), codes = p.contains("codes");
       if (interval == codes) fail("states either an interval (low, high) or codes, not both nor neither");
       if (codes && !p["codes"].is_array()) fail("its codes are not a list");
-      result = made_field(output, n.at("output_name"), main["manifold"], main["channels"], "binary");
+      result = made_field(output, n.at("output_name"), main["manifold"], main["channels"], "binary", rank_of(main));
     } else if (form == "laplacian") {   // L = D - A of a line's or a lattice's grid graph, from its shape
       const std::string k = main["manifold"]["kind"];
       if (k != "line" && k != "lattice") fail("is the grid Laplacian of a line or a lattice, not of a " + k);
@@ -288,14 +314,18 @@ Json check(const Written& w) {
     } else if (form == "dense" && p.at("over") == "channels") {
       const Json& as = array("values").at("shape");
       if (as.size() != 2 || as[1] != main["channels"]) fail(shape_text(as) + " times the field's " + main["channels"].dump() + " channels is not a product");
-      result = made_field(output, n.at("output_name"), main["manifold"], as[0], main["value_type"]);
+      result = made_field(output, n.at("output_name"), main["manifold"], as[0], main["value_type"], rank_of(main));
     } else if (form == "dense" || form == "sparse") {   // over the cells, from one manifold to another (rows and columns from the operator's row)
       const cl::Operator& op = *w.ops[i];
       const std::int64_t rows = op.row().value("n_rows", std::int64_t{0}), cols = op.row().value("n_cols", std::int64_t{0});
+      // its two ends' cells (d0: vertices to edges; d1: edges to faces): the field must lie on its from cells; the result lies on its to cells
+      const int from_rank = rank_in(op.property("from_cells"), "operator '" + op.name() + "'"), to_rank = rank_in(op.property("to_cells"), "operator '" + op.name() + "'");
+      if (from_rank != rank_of(main))
+        fail("it reads values on cells of rank " + std::to_string(from_rank) + "; the field lies on cells of rank " + std::to_string(rank_of(main)));
       if (cols != cells_of(main)) fail("its " + std::to_string(cols) + " columns are not the field's " + std::to_string(cells_of(main)) + " cells");
-      const std::int64_t to_cells = to.at("kind") == "lattice" ? product(to.at("shape")) : to.at("count").get<std::int64_t>();
-      if (to_cells == 0 || rows % to_cells != 0) fail("its " + std::to_string(rows) + " rows are not a whole count a cell of its to manifold");
-      result = made_field(output, n.at("output_name"), to, main["channels"].get<std::int64_t>() * (rows / to_cells), op.row().value("to_value_type", std::string("scalar")));
+      const std::int64_t to_cells = cells_on(to, to_rank);
+      if (to_cells == 0 || rows % to_cells != 0) fail("its " + std::to_string(rows) + " rows are not a whole count a cell of its to manifold (" + std::to_string(to_cells) + " cells of rank " + std::to_string(to_rank) + ")");
+      result = made_field(output, n.at("output_name"), to, main["channels"].get<std::int64_t>() * (rows / to_cells), op.row().value("to_value_type", std::string("scalar")), to_rank);
     } else {   // add, multiply, maximum: with a field of x's shape, an array broadcast over channels, cells or every value, or a constant
       const Json& x = main;
       if (inputs.contains("y")) {
@@ -319,7 +349,7 @@ Json check(const Written& w) {
       } else if (!p.contains("c") || !p["c"].is_number()) {
         fail("neither y nor a constant c");
       }
-      result = made_field(output, n.at("output_name"), x["manifold"], x["channels"], x["value_type"]);
+      result = made_field(output, n.at("output_name"), x["manifold"], x["channels"], x["value_type"], rank_of(x));
     }
     if (result["manifold"] != to) fail("makes a field on " + result["manifold"].dump() + ", its to manifold is " + to.dump());
     fields[output] = result;

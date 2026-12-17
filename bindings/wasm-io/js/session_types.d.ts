@@ -17,8 +17,10 @@ export interface Description {
   fields: Array<{
     id: string;
     name: string;
-    /** {id, kind: lattice, shape: [D, H, W]} (a voxel grid, W fastest) or {id, kind: points | line | surface, count} */
+    /** {id, kind: lattice, shape: [D, H, W]} (a voxel grid, W fastest) or {id, kind: points | line | surface, count, cells: [vertices, edges, faces, volumes] (null when not recorded)} */
     manifold: { [key: string]: unknown };
+    /** the cells its values lie on: 0 vertices (a lattice's voxels), 1 edges, 2 faces, 3 volumes */
+    rank: number;
     channels: number;
     value_type: string | null;
   }>;
