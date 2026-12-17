@@ -9,7 +9,10 @@
   `made_by` another pipeline is made first), looks each step's outputs up by their derivation in the subject's store before computing, and keeps
   the declared outputs there with their derivations and names. A second run with the same inputs and parameters computes nothing. In this step it
   runs pipelines whose steps it realises (the Hodge-Dirac eigensolve) and that have no chunk loop; the others still run on the runner.
-  `Subject::made_by(derivation, output)` finds what a derivation made.
+  `Subject::made_by(derivation, output)` finds what a derivation made. The intrinsic Delaunay triangulation (`intrinsic`) runs on the session
+  too, its exterior calculus made on the CPU as sparse operators, so `eigensolve` runs end to end there, making its triangulation first.
+  `Node::derivation()` gives how an object was made (operation, parameters, inputs), and the eigensolve reads its triangulation's construction
+  options from it. `Field::made` takes the rank of the cells a field lies on.
 - SEARCHING THE OPERATIONS LIBRARY (`nxr/core/operation.h`: `searchOperations` by words, ends, linearity, engine, layer and toolbox;
   `operationCoverage`, `operationEngines`): `nxr-neuro list operations`, Python `operations.search` / `coverage` / `engines`, WebAssembly
   `operators.searchOperations` / `operationCoverage`. `tools/what_exists.py` finds the declared operations (kind `operation`) and the pipelines in the

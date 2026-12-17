@@ -281,6 +281,10 @@ class Node : public Instance {
   mutable std::map<std::string, std::shared_ptr<const ArraySource>> sources_;
  public:
   const Json* attributes() const override;
+  // HOW IT WAS MADE, as its store keeps it: {operation (the library row, L-...; else the operator object's id), operator (that object's id),
+  // parameters, inputs {slot: [object ids]}, code_version, output}; null for an imported object, or one in no store. What a step reads of the
+  // objects it is handed (a triangulation's construction options), instead of a record beside them.
+  Json derivation() const;
 
  protected:
   mutable std::optional<Json> attributes_;          // read once (an object never changes); cleared when it is adopted
@@ -351,8 +355,9 @@ class Field : public Node, public std::enable_shared_from_this<Field> {
   // A RUNTIME FIELD on any manifold (made or stored) from its values (a memory source, in its own dtype): shape [n] or [n x components ...], n the manifold's
   // vertices (a product's: its points, the first factor fastest). Its subject is the manifold's. Error(invalid_argument) when the values do not fit the manifold.
   // Complex values (complex64, complex128) are kept as given; the field's value type is "complex".
+  // `rank`: the cells it lies on (0 vertices, 1 edges, 2 faces, 3 volumes): n is then the manifold's count of those cells.
   static std::shared_ptr<Field> made(std::shared_ptr<Manifold> on, std::shared_ptr<const ArraySource> values, const std::string& name = "field",
-                                     const std::string& value_type = "scalar", const std::string& unit = "", const std::string& id = "");
+                                     const std::string& value_type = "scalar", const std::string& unit = "", const std::string& id = "", int rank = 0);
   // A LABELLING, a partition of a manifold's cells into parts: a CODE a cell, [n] integers (int32 or int64), one each of the n cells of rank `rank`,
   // -1 for none; `names` name the codes 0, 1, ... (empty: the codes' numbers). An integer field whose values are points of its lookup table
   // (`values_in`, shared by content); selecting some parts is the threshold of it on their codes. Error(invalid_argument) for codes that do not fit.

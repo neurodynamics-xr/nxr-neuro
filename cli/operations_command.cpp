@@ -51,6 +51,10 @@ int list_operations_main(const std::vector<std::string>& rest) {
   const Args a = parse(prog, rest, {"--id", "--words", "--from", "--to", "--engine", "--lacks-engine", "--layer", "--toolbox"},
                        {"--linear", "--nonlinear", "--coverage", "--table"}, {});
   if (a.flag.count("--table")) {
+    for (const char* o : {"--id", "--words", "--from", "--to", "--engine", "--lacks-engine", "--layer", "--toolbox"})
+      if (a.maybe(o)) throw Usage(prog + ": error: --table is the whole library's table; " + o + " searches it (leave out --table)");
+    if (a.flag.count("--linear") || a.flag.count("--nonlinear") || a.flag.count("--coverage"))
+      throw Usage(prog + ": error: --table is the whole library's table; leave out --table to search or list coverage");
     emit_result(Json{{"stage", "result"}, {"table", op::libraryTable()}});
     return 0;
   }

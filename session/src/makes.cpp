@@ -1,6 +1,7 @@
 // nxr::session — the session's operations that make operators (makes.h).
 #include "makes.h"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <cstring>
@@ -117,7 +118,17 @@ Made eigensolve(const std::shared_ptr<cl::Manifold>& surface, const std::shared_
   const std::string precision = a.value("precision", std::string("float32"));
   if (precision != "float32" && precision != "float64") throw std::invalid_argument("eigensolve: precision is float32 or float64, not " + precision);
   pipelines::SolveMethod method = method_of(a);
-  if (intrinsic) {   // the triangulation's own construction options: the solve is on it
+  const Json made_as = intrinsic ? intrinsic->derivation() : Json();
+  if (intrinsic && made_as.is_object() && made_as.value("operation", std::string()) == "L-M05") {
+    // the triangulation's own construction options, as its store says it was made (the intrinsic Delaunay triangulation, L-M05, of this surface)
+    const Json of = made_as["inputs"].value("surface", Json::array());
+    if (!of.is_array() || std::find(of.begin(), of.end(), Json(surface->id())) == of.end())
+      throw std::invalid_argument("eigensolve: " + intrinsic->name() + " is not the intrinsic triangulation of " + surface->name());
+    const Json& p = made_as["parameters"];
+    if (!p.contains("mollify") || !p.contains("flip_eps")) throw std::invalid_argument("eigensolve: " + intrinsic->name() + " was made with no stated mollify and flip_eps");
+    method.mollify = p["mollify"].get<double>();
+    method.flip_eps = p["flip_eps"].get<double>();
+  } else if (intrinsic) {   // made by the runner: its construction options in its record
     const Json pj = parsed(intrinsic->row().value("producer_json", Json()));
     if (!pj.is_object() || !pj.contains("delaunay") || !pj["delaunay"].contains("mollify") || !pj["delaunay"].contains("flip_eps"))
       throw std::invalid_argument("eigensolve: " + intrinsic->name() + " records no construction options (made by `run intrinsic`)");

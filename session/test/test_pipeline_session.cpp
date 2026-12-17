@@ -1,5 +1,5 @@
 // A PIPELINE RUN BY THE SESSION (nxr/session/pipeline.h). Synthetic: an ellipsoid (an icosphere of three axes) stored as a subject's surface, its intrinsic triangulation made by the
-// runner (the session does not run `intrinsic` yet), then:
+// runner on a second subject to compare with, then:
 //   1. `eigensolve` run by the session: its outputs kept in the subject's store under the definition's names, made by their derivations; the same
 //      eigenvalues and eigenvectors (each up to its sign) as the runner's solve of the same surface on another subject;
 //   2. run again: every step found by its derivation, nothing computed, the same objects;
@@ -34,6 +34,15 @@ std::vector<double> doubles(const cl::ArraySource& a) {
   }
   return out;
 }
+std::vector<std::int32_t> ints_of(const cl::ArraySource& a) {
+  const auto bytes = a.read();
+  std::vector<std::int32_t> out(static_cast<std::size_t>(a.size()));
+  for (std::size_t k = 0; k < out.size(); ++k) {
+    if (a.dtype() == "int64") { std::int64_t v; std::memcpy(&v, bytes.data() + 8 * k, 8); out[k] = static_cast<std::int32_t>(v); }
+    else std::memcpy(&out[k], bytes.data() + 4 * k, 4);
+  }
+  return out;
+}
 template <class F>
 bool refused(F f) {
   try { f(); } catch (const std::exception& e) { std::printf("  refused: %s\n", e.what()); return true; }
@@ -61,9 +70,11 @@ int main() {
       nxr::io::SubjectWriter s = nxr::io::SubjectWriter::open(ds, name);
       s.compose([&] { nxr::io::add_surface(s, nxr::io::SurfaceOptions{.name = "sphere"}, V, F); });
     }
-    nxr::io::SubjectWriter s = nxr::io::SubjectWriter::open(ds, name);
-    nxrtest::run_definition(ds, s, "intrinsic", Json{{"surface", "sphere"}});
-    if (std::string(name) == "S2") nxrtest::run_definition(ds, s, "eigensolve", Json{{"surface", "sphere"}, {"modes", 10}});
+    if (std::string(name) == "S2") {   // the runner's triangulation and solve, to compare with; S1's are the session's (eigensolve makes its intrinsic input first)
+      nxr::io::SubjectWriter s = nxr::io::SubjectWriter::open(ds, name);
+      nxrtest::run_definition(ds, s, "intrinsic", Json{{"surface", "sphere"}});
+      nxrtest::run_definition(ds, s, "eigensolve", Json{{"surface", "sphere"}, {"modes", 10}});
+    }
   }
 
   const auto dataset = cl::Dataset::open(folder);
@@ -72,6 +83,21 @@ int main() {
   // 1. run by the session
   const nxr::session::PipelineRun first = nxr::session::run_pipeline(s1, "eigensolve", Json{{"surface", "sphere"}, {"modes", 10}});
   CHECK(first.computed == std::vector<std::string>{"geometry.hodge_dirac_eigensolve"} && first.found.empty());
+  {   // its intrinsic input was made first by the session (`made_by`): the same cells and edge lengths as the runner's, made by L-M05 with its options
+    const auto s2 = cl::Dataset::open(folder)->subject("S2");
+    const auto again = cl::Dataset::open(folder)->subject("S1");
+    const auto mine = again->manifold("sphere_intrinsic"), theirs = s2->manifold("sphere_intrinsic");
+    CHECK(ints_of(*mine->array("faces")) == ints_of(*theirs->array("faces")));
+    const auto ml = doubles(*again->field("sphere_intrinsic_length")->array("values")), tl = doubles(*s2->field("sphere_intrinsic_length")->array("values"));
+    double worst = 0;
+    for (std::size_t k = 0; k < std::min(ml.size(), tl.size()); ++k) worst = std::max(worst, std::abs(ml[k] - tl[k]));
+    // the runner rounds a surface's positions to float32 before triangulating; the session reads them as stored (precision follows the input)
+    CHECK(ml.size() == tl.size() && worst < 1e-6);
+    const Json made = mine->derivation();
+    CHECK(made.value("operation", std::string()) == "L-M05" && made["parameters"].value("mollify", 0.0) == 1e-6);
+    CHECK(again->operator_("sphere_intrinsic_d0")->property("layout") == "csr" || again->operator_("sphere_intrinsic_d0")->form() == "sparse");
+    std::printf("  the session's intrinsic triangulation: the runner's faces, edge lengths within %.3g\n", worst);
+  }
   CHECK(first.outputs.size() == 4);
   for (const auto& [output, name] : first.names) std::printf("  kept %s as %s\n", output.c_str(), name.c_str());
   {
@@ -114,7 +140,7 @@ int main() {
   CHECK(refused([&] { nxr::session::run_pipeline(s1, "eigensolve", Json{{"surface", "sphere"}, {"colour", 1}}); }));
   CHECK(refused([&] { nxr::session::run_pipeline(s1, "eigensolve", Json{{"surface", "no such surface"}}); }));
   CHECK(refused([&] { nxr::session::run_pipeline(s1, "psd", Json::object()); }));
-  CHECK(refused([&] { nxr::session::run_pipeline(s1, "intrinsic", Json{{"surface", "sphere"}}); }));
+  CHECK(refused([&] { nxr::session::run_pipeline(s1, "glue", Json::object()); }));
   CHECK(nxr::session::realised_nodes().count("geometry.hodge_dirac_eigensolve") == 1);
 
   return nxrtest::finish("test_pipeline_session");

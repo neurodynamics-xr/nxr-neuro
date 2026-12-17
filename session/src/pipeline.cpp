@@ -6,7 +6,13 @@
 #include <functional>
 #include <stdexcept>
 
+#include <cmath>
+#include <cstring>
+
 #include "makes.h"
+#include "nxr/geometry/surface_arrays.h"
+#include "nxr/pipelines/input.h"
+#include "nxr/spectral_geometry/dirac.h"
 #include "nxr/io/classes/made_objects.h"
 #include "nxr/io/identity.h"
 #include "nxr/io/object_store.h"
@@ -42,8 +48,99 @@ std::shared_ptr<T> as(const Objects& in, const std::string& port, bool required 
   return p;
 }
 
+// a diagonal [n x n] as a CSR operator on the cells of rank `cell` of `on`
+std::shared_ptr<cl::Operator> diagonal(const std::shared_ptr<cl::Manifold>& on, const Eigen::VectorXd& d, const std::string& name, const char* cell, const std::string& id) {
+  const auto n = static_cast<std::int64_t>(d.size());
+  std::vector<double> data(d.data(), d.data() + n);
+  std::vector<std::int64_t> indices(static_cast<std::size_t>(n)), pointer(static_cast<std::size_t>(n + 1));
+  for (std::int64_t k = 0; k < n; ++k) indices[static_cast<std::size_t>(k)] = pointer[static_cast<std::size_t>(k)] = k;
+  pointer[static_cast<std::size_t>(n)] = n;
+  return cl::Operator::csr(on, on, cl::memory_source(std::move(data), {n}), cl::memory_source(std::move(indices), {n}), cl::memory_source(std::move(pointer), {n + 1}), name,
+                           cell, cell, "scalar", id);
+}
+std::shared_ptr<cl::Operator> sparse(const std::shared_ptr<cl::Manifold>& on, const Eigen::SparseMatrix<double>& m, const std::string& name, const char* from_cell,
+                                     const char* to_cell, const std::string& id) {
+  Eigen::SparseMatrix<double, Eigen::RowMajor> r = m;   // [to cells x from cells], CSR
+  r.makeCompressed();
+  const auto nnz = static_cast<std::int64_t>(r.nonZeros());
+  std::vector<double> data(r.valuePtr(), r.valuePtr() + nnz);
+  std::vector<std::int64_t> indices(r.innerIndexPtr(), r.innerIndexPtr() + nnz), pointer(r.outerIndexPtr(), r.outerIndexPtr() + r.rows() + 1);
+  return cl::Operator::csr(on, on, cl::memory_source(std::move(data), {nnz}), cl::memory_source(std::move(indices), {nnz}),
+                           cl::memory_source(std::move(pointer), {static_cast<std::int64_t>(r.rows()) + 1}), name, from_cell, to_cell, "scalar", id);
+}
+
+std::vector<double> doubles_of(const cl::ArraySource& a) {
+  const auto bytes = a.read();
+  std::vector<double> out(static_cast<std::size_t>(a.size()));
+  for (std::size_t k = 0; k < out.size(); ++k) {
+    if (a.dtype() == "float64") std::memcpy(&out[k], bytes.data() + 8 * k, 8);
+    else { float f; std::memcpy(&f, bytes.data() + 4 * k, 4); out[k] = f; }
+  }
+  return out;
+}
+std::vector<std::int32_t> ints_of(const cl::ArraySource& a) {
+  const auto bytes = a.read();
+  std::vector<std::int32_t> out(static_cast<std::size_t>(a.size()));
+  for (std::size_t k = 0; k < out.size(); ++k) {
+    if (a.dtype() == "int64") { std::int64_t v; std::memcpy(&v, bytes.data() + 8 * k, 8); out[k] = static_cast<std::int32_t>(v); }
+    else std::memcpy(&out[k], bytes.data() + 4 * k, 4);
+  }
+  return out;
+}
+
+// THE INTRINSIC DELAUNAY TRIANGULATION of a surface of one closed piece (L-M05), with its exterior calculus on the CPU: the one construction the
+// Hodge-Dirac solve is built on (hodgedirac::assemble, as pipelines::intrinsic_triangulation and solve_hodge_dirac call it), so its cells are the solve's
+Objects intrinsic(const Objects& in, const Json& with, const std::map<std::string, std::string>& ids) {
+  const auto surface = as<cl::Manifold>(in, "surface");
+  if (surface->kind() != std::optional<std::string>("surface")) throw std::invalid_argument("geometry.intrinsic: `surface` is a surface manifold");
+  const double mollify = with.value("mollify", 1e-6), flip_eps = with.value("flip_eps", 1e-6);
+  if (mollify < 0 || flip_eps < 0) throw std::invalid_argument("geometry.intrinsic: mollify and flip_eps are >= 0");
+  const auto positions = surface->array("positions");
+  const std::vector<double> P = doubles_of(*positions);
+  const std::vector<std::int32_t> F = ints_of(*surface->array("faces"));
+  const auto V = static_cast<std::int64_t>(P.size() / 3);
+  const int pieces = pipelines::connected_pieces(F, V);
+  if (pieces != 1)
+    throw std::invalid_argument("geometry.intrinsic: " + surface->name() + " is " + std::to_string(pieces) + " pieces: the intrinsic triangulation is made on a surface of one closed piece (glue a cortex's two hemispheres first)");
+  geometry::DelaunayOptions options;
+  options.mollify = mollify;
+  options.flipEps = flip_eps;
+  const geometry::SurfaceArrays arrays = geometry::surfaceArrays(P.data(), static_cast<int>(V), F.data(), static_cast<int>(F.size() / 3), geometry::intrinsicOptions(true, options));
+  const geometry::hodgedirac::HodgeDirac hd = geometry::hodgedirac::assemble(arrays, 0.0, mollify, flip_eps);
+  const auto& cx = hd.complex;
+  const auto nE = static_cast<std::int64_t>(cx.length.size()), nF = static_cast<std::int64_t>(cx.faces.size() / 3);
+  const Json cs = surface->property("coordinate_system");
+  const std::string unit = cs.is_object() && cs.contains("unit") && cs["unit"].is_string() ? cs["unit"].get<std::string>() : std::string();
+  const std::string name = surface->name() + "_intrinsic";
+
+  Objects out;
+  const auto triangulation = cl::Manifold::surface(positions, cl::memory_source(cx.faces, {nF, 3}), name, nullptr, Json(),
+                                                   cs.is_object() && cs.contains("name") ? cs : Json(), ids.at("triangulation"), cl::memory_source(cx.edges, {nE, 2}));
+  out["triangulation"] = triangulation;
+  out["d0"] = sparse(triangulation, hd.d0, name + "_d0", "0", "1", ids.at("d0"));
+  out["d1"] = sparse(triangulation, hd.d1, name + "_d1", "1", "2", ids.at("d1"));
+  out["star0"] = diagonal(triangulation, hd.star0, name + "_star0", "0", ids.at("star0"));
+  out["star1"] = diagonal(triangulation, hd.star1, name + "_star1", "1", ids.at("star1"));
+  out["star2"] = diagonal(triangulation, hd.star2, name + "_star2", "2", ids.at("star2"));
+  // the signposts per edge: each edge's angle at its tail and at its tip, from each face's signed edges
+  std::vector<double> tail(static_cast<std::size_t>(nE), NAN), tip(static_cast<std::size_t>(nE), NAN);
+  for (std::int64_t k = 0; k < 3 * nF && !cx.angle.empty(); ++k) {
+    const std::int32_t se = cx.faceEdges[static_cast<std::size_t>(k)];
+    (se > 0 ? tail : tip)[static_cast<std::size_t>(std::abs(se) - 1)] = cx.angle[static_cast<std::size_t>(k)];
+  }
+  out["length"] = cl::Field::made(triangulation, cl::memory_source(cx.length, {nE}), name + "_length", "scalar", unit, ids.at("length"), 1);
+  out["angle_tail"] = cl::Field::made(triangulation, cl::memory_source(std::move(tail), {nE}), name + "_angle_tail", "scalar", "rad", ids.at("angle_tail"), 1);
+  out["angle_tip"] = cl::Field::made(triangulation, cl::memory_source(std::move(tip), {nE}), name + "_angle_tip", "scalar", "rad", ids.at("angle_tip"), 1);
+  out["angle_sum"] = cl::Field::made(triangulation, cl::memory_source(cx.angleSum.empty() ? std::vector<double>(static_cast<std::size_t>(V), NAN) : cx.angleSum, {V}),
+                                     name + "_angle_sum", "scalar", "rad", ids.at("angle_sum"));
+  std::vector<std::int32_t> reference = cx.reference.empty() ? std::vector<std::int32_t>(static_cast<std::size_t>(V), -1) : cx.reference;
+  out["reference"] = cl::Field::made(triangulation, cl::memory_source(std::move(reference), {V}), name + "_reference", "integer", "", ids.at("reference"));
+  return out;
+}
+
 const std::map<std::string, Realisation>& realisations() {
   static const std::map<std::string, Realisation> r = {
+      {"geometry.intrinsic", {"L-M05", intrinsic}},
       // the Hodge-Dirac eigensolve of a surface on its intrinsic triangulation: the session's make (L-M01)
       {"geometry.hodge_dirac_eigensolve",
        {"L-M01",

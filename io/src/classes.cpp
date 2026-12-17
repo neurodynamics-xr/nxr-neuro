@@ -218,6 +218,36 @@ const Json* Node::attributes() const {
   return attributes_->is_null() ? nullptr : &*attributes_;
 }
 
+namespace {
+Json derivation_in(const Database& db, const std::string& id) {
+  const auto o = db.one("SELECT operator_id, parameters, code_version, output FROM object WHERE id = ?", {Value(id)});
+  if (!o || std::holds_alternative<std::monostate>(o->at("operator_id"))) return nullptr;
+  const std::string op = std::get<std::string>(o->at("operator_id"));
+  Json d{{"operator", op}, {"operation", op}, {"parameters", Json::object()}, {"inputs", Json::object()}, {"code_version", nullptr}, {"output", nullptr}};
+  if (const auto* p = std::get_if<std::string>(&o->at("parameters"))) d["parameters"] = Json::parse(*p, nullptr, false);
+  if (const auto* c = std::get_if<std::string>(&o->at("code_version"))) d["code_version"] = *c;
+  if (const auto* c = std::get_if<std::string>(&o->at("output"))) d["output"] = *c;
+  if (const auto lib = db.one("SELECT library_id FROM operator WHERE object_id = ?", {Value(op)}))
+    if (const auto* l = std::get_if<std::string>(&lib->at("library_id"))) d["operation"] = *l;
+  for (const auto& r : db.all("SELECT slot, input_id FROM input WHERE object_id = ? ORDER BY slot, position", {Value(id)}))
+    d["inputs"][std::get<std::string>(r.at("slot"))].push_back(std::get<std::string>(r.at("input_id")));
+  return d;
+}
+}  // namespace
+
+Json Node::derivation() const {
+  {
+    std::lock_guard<std::mutex> l(memory_lock());
+    if (orm::object_key(memory_store().database(), id())) {
+      Json d = derivation_in(memory_store().database(), id());
+      if (!d.is_null()) return d;
+    }
+  }
+  const ObjectStore* o = subject_ ? objects_of(subject_->impl()) : nullptr;
+  if (o && orm::object_key(o->database(), id())) return derivation_in(o->database(), id());
+  return nullptr;
+}
+
 Dataset::Dataset(Json row) : Instance(Class::dataset, std::move(row)), impl_(std::make_unique<Impl>()) {}
 Dataset::~Dataset() = default;
 
@@ -1016,7 +1046,11 @@ Related Field::relation(const std::string& name) const {
 
 std::optional<std::string> Manifold::kind() const {
   const Json& k = own_["kind"];
-  return k.is_string() ? std::optional<std::string>(k.get<std::string>()) : std::nullopt;
+  if (k.is_string()) return k.get<std::string>();
+  // an object only the store holds (a made one kept since): its kind from its rows; a product has none
+  if (!made_by())
+    if (const Json* a = attributes(); a && a->contains("kind") && (*a)["kind"].is_string()) return (*a)["kind"].get<std::string>();
+  return std::nullopt;
 }
 
 std::optional<Json> Manifold::own_property(const std::string& name) const {
@@ -1206,26 +1240,38 @@ std::shared_ptr<Manifold> Manifold::surface(std::shared_ptr<const ArraySource> p
 }
 
 std::shared_ptr<Field> Field::made(std::shared_ptr<Manifold> on, std::shared_ptr<const ArraySource> values, const std::string& name, const std::string& value_type,
-                                   const std::string& unit, const std::string& id) {
+                                   const std::string& unit, const std::string& id, int rank) {
   if (!on) throw Error(code::invalid_argument, "a field lies on a manifold");
+  if (rank < 0 || rank > 3) throw Error(code::invalid_argument, "a field lies on cells of rank 0 to 3, not " + std::to_string(rank));
   if (!values) throw Error(code::invalid_argument, "a field is made from its values");
   const auto shape = values->shape();
   if (shape.empty()) throw Error(code::invalid_argument, "a field's values are [n] or [n x components ...]");
   std::int64_t components = 1;
   for (std::size_t k = 1; k < shape.size(); ++k) components *= shape[k];
-  const Json n = on->property("n_vertices");
-  if (n.is_number_integer() && shape[0] != n.get<std::int64_t>())
-    throw Error(code::invalid_argument, "'" + on->name() + "' has " + std::to_string(n.get<std::int64_t>()) + " points; the values have " + std::to_string(shape[0]));
+  if (rank == 0) {
+    const Json n = on->property("n_vertices");
+    if (n.is_number_integer() && shape[0] != n.get<std::int64_t>())
+      throw Error(code::invalid_argument, "'" + on->name() + "' has " + std::to_string(n.get<std::int64_t>()) + " points; the values have " + std::to_string(shape[0]));
+  } else {
+    const auto n = on->cells(rank);
+    if (!n) throw Error(code::invalid_argument, "'" + on->name() + "' has no cells of rank " + std::to_string(rank));
+    if (shape[0] != *n)
+      throw Error(code::invalid_argument, "'" + on->name() + "' has " + std::to_string(*n) + " cells of rank " + std::to_string(rank) + "; the values have " + std::to_string(shape[0]));
+  }
   const std::string dt = values->dtype();
   const bool complex_values = dt == "complex64" || dt == "complex128";
   if (complex_values && value_type != "scalar" && value_type != "complex") throw Error(code::invalid_argument, "complex values are a scalar (complex) field, not " + value_type);
   value_element_shape(value_type);   // the store's value types only: a made field never carries a name its store would refuse
-  Json row{{"id", id.empty() ? uuid7() : id}, {"name", name}, {"kind", "made"}, {"cell", "0"}, {"value_type", complex_values ? std::string("complex") : value_type}, {"n_components", components}, {"unit", unit.empty() ? Json() : Json(unit)},
+  Json row{{"id", id.empty() ? uuid7() : id}, {"name", name}, {"kind", "made"}, {"cell", std::to_string(rank)}, {"value_type", complex_values ? std::string("complex") : value_type}, {"n_components", components}, {"unit", unit.empty() ? Json() : Json(unit)},
            {"data_type", values->dtype()}, {"layout", "dense"}, {"manifold_id", on->id()}, {"subject_id", on->holder() ? Json(on->holder()->id()) : Json()}};
   auto f = std::make_shared<Field>(std::move(row), on->holder());
   if (const auto factors = factors_in_memory(on)) {
     std::vector<Json> rows;
     for (const auto& id : *factors) rows.push_back(Json{{"manifold_id", id}});
+    if (rank != 0) {
+      if (rows.size() != 1) throw Error(code::invalid_argument, "a field on cells of rank " + std::to_string(rank) + " lies on one manifold, not a product");
+      rows.front()["degree"] = rank;
+    }
     keep_field(f->id(), rows, complex_values ? std::string("complex") : value_type, unit, made_array("values", *values));
   }
   f->on_ = std::move(on);
