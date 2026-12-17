@@ -4,7 +4,6 @@
 # Outputs (under build/):
 #   nxr_compute.lib / .a      — pure compute static library
 #   bindings/node/Release/nxr_compute_addon.node   — N-API addon (if cmake-js available)
-#   bindings/cli/Release/nxr_compute.exe           — CLI smoke
 #   bindings/mex/Release/nxr_compute.mexw64        — MATLAB MEX (if MATLAB found)
 #   test_*.exe                — 7 native test executables
 #

@@ -296,7 +296,6 @@ nxr_compute.lib / .a              # static library
 nxr_compute_addon.node            # N-API addon (also copied to repo root)
 nxr_compute.mexw64 / .mexa64 /    # MATLAB MEX
   .mexmaci64 / .mexmaca64
-nxr_compute.exe / nxr_compute     # CLI smoke
 test_*.exe                        # 13 native test executables
 ```
 

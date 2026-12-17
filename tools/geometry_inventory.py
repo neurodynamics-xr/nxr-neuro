@@ -154,7 +154,7 @@ def goldens(repo, hits):
 def stored(repo):
     rows = collections.defaultdict(set)
     for p in tracked(repo):
-        if not p.startswith(("pipelines/src", "pipelines/include", "io/src", "io/schema", "cli/", "bindings/cli")): continue
+        if not p.startswith(("pipelines/src", "pipelines/include", "io/src", "io/schema", "cli/")): continue
         src = open(os.path.join(repo, p), encoding="utf-8", errors="replace").read()
         lits = " ".join(re.findall(r'"(?:[^"\\\n]|\\.)*"', src))
         for rx, what in STORED:

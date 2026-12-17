@@ -31,9 +31,8 @@ binding shells live under `bindings/`:
 | `bindings/node/src/addon.cpp` | `nxr_compute_addon.node` (N-API) |
 | `bindings/wasm/src/nxr_compute_wasm.cpp` | `nxr_compute.wasm` (Embind) |
 | `bindings/mex/src/nxr_compute_mex.cpp` | `nxr_compute.mexw64` (MATLAB MEX) |
-| `bindings/cli/src/main.cpp` | `nxr_compute.exe` (CLI smoke harness) |
 
-All four are **array-based**: every command takes arrays and returns arrays,
+All three are **array-based**: every command takes arrays and returns arrays,
 and nothing is kept between calls (no context, no handle, no cache). A
 surface is data: the struct made once by `geometry.surfaceArrays`
 (positions, faces and the intrinsic Delaunay triangulation, the expensive
@@ -570,7 +569,6 @@ the May-2026 bench round. Quick callouts that bit us already:
 bash scripts/build.sh Release
 # Outputs (build/ at repo root):
 #   build/Release/nxr_compute_addon.node          (N-API; also copied to repo root)
-#   build/Release/nxr_compute.exe                 (CLI smoke harness)
 #   build/Release/nxr_compute.mexw64              (MATLAB MEX)
 #   build/Release/test_eigen.exe                  (end-to-end smoke, 14 tests)
 #   build/Release/test_cholesky_cache.exe         (cache contract canary)
