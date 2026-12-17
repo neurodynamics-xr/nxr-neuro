@@ -6,6 +6,7 @@
 
 #include <cstring>
 #include <filesystem>
+#include <map>
 
 #include "check.h"
 #include "nxr/io/database.h"
@@ -22,6 +23,11 @@ task::ArrayInput f64(const std::string& name, std::vector<std::int64_t> shape, c
   std::vector<std::uint8_t> bytes(v.size() * sizeof(double));
   std::memcpy(bytes.data(), v.data(), bytes.size());
   return task::ArrayInput::memory(name, "float64", std::move(shape), std::move(bytes));
+}
+task::ArrayInput i32(const std::string& name, const std::vector<std::int32_t>& v) {
+  std::vector<std::uint8_t> bytes(v.size() * sizeof(std::int32_t));
+  std::memcpy(bytes.data(), v.data(), bytes.size());
+  return task::ArrayInput::memory(name, "int32", {static_cast<std::int64_t>(v.size())}, std::move(bytes));
 }
 }  // namespace
 
@@ -83,6 +89,43 @@ int main() {
     db.execute("UPDATE statistic SET axes_json = json_set(axes_json, '$[0].size', 2) WHERE name = 'power c'");
   }
 
+  // EVERY AXIS A SPACE: statistics written on stand-in manifolds, then their axes rewritten as schema 56 stated them
+  { task::AddLineRequest r; r.dataset = ds; r.subject = "S1"; r.name = "freq"; r.n = 8; r.spacing = 0.5; r.unit = "Hz"; r.dimension = "frequency"; r.created_by = by;
+    task::add_line(r); }
+  { task::AddSelectionRequest r; r.dataset = ds; r.subject = "S1"; r.name = "picked"; r.manifold = "sensors"; r.type = "indices"; r.created_by = by;
+    r.indices = i32("picked.npy", {0, 1}); task::add_selection(r); }
+  points("three", {0, 0, 1, 0, 0, 2, 0, 0, 3});
+  points("four", {0, 1, 1, 0, 1, 2, 0, 1, 3, 0, 1, 4});
+  points("five", {0, 2, 1, 0, 2, 2, 0, 2, 3, 0, 2, 4, 0, 2, 5});
+  const auto stat = [&](const std::string& name, std::vector<std::int64_t> shape, std::vector<std::string> axes) {
+    std::int64_t n = 1;
+    for (const auto x : shape) n *= x;
+    task::AddStatisticRequest r; r.dataset = ds; r.subject = "S1"; r.name = name; r.measure = "power"; r.method = "mean"; r.created_by = by;
+    r.axes = std::move(axes); r.values = f64(name + ".npy", shape, std::vector<double>(static_cast<std::size_t>(n), 1.0)); task::add_statistic(r);
+  };
+  stat("on pick", {2}, {"channel:sensors"});
+  stat("range a", {3}, {"frequency:three"});
+  stat("range b", {3}, {"frequency:three"});
+  stat("listed a", {4}, {"frequency:four"});
+  stat("listed b", {4}, {"frequency:four"});
+  stat("channels", {2, 3}, {"channel:sensors", "measure:three"});
+  stat("draws", {5}, {"draw:five"});
+  stat("lost", {2}, {"atom:sensors"});
+  {
+    Database db = Database::open_plain(pkg / kPackageDatabaseFile, false);
+    const auto id56 = [&](const std::string& table, const std::string& name) { return text(*db.one("SELECT id FROM " + table + " WHERE name = ?", {V(name)}), "id"); };
+    const std::map<std::string, Json> axes{
+        {"on pick", Json::array({{{"name", "channel"}, {"size", 2}, {"selection_id", id56("selection", "picked")}}})},
+        {"range a", Json::array({{{"name", "frequency"}, {"size", 3}, {"unit", "Hz"}, {"manifold_id", id56("manifold", "freq")}, {"members", {2, 3, 4}}}})},
+        {"range b", Json::array({{{"name", "frequency"}, {"size", 3}, {"unit", "Hz"}, {"manifold_id", id56("manifold", "freq")}, {"members", {2, 3, 4}}}})},
+        {"listed a", Json::array({{{"name", "frequency"}, {"size", 4}, {"unit", "Hz"}, {"values", {1.0, 1.5, 2.0, 2.5}}}})},
+        {"listed b", Json::array({{{"name", "frequency"}, {"size", 4}, {"unit", "Hz"}, {"values", {1.0, 1.5, 2.0, 2.5}}}})},
+        {"channels", Json::array({{{"name", "channel"}, {"size", 2}, {"manifold_id", id56("manifold", "sensors")}}, {{"name", "measure"}, {"size", 3}, {"values", {"a", "b", "c"}}}})},
+        {"draws", Json::array({{{"name", "draw"}, {"size", 5}}})},
+        {"lost", Json::array({{{"name", "atom"}, {"size", 2}, {"manifold_id", "00000000-0000-7000-8000-000000000000"}}})}};
+    for (const auto& [name, a] : axes) db.execute("UPDATE statistic SET axes_json = ? WHERE name = ?", {V(a.dump()), V(name)});
+  }
+
   // a full conversion
   Database db = Database::open_plain(pkg / kPackageDatabaseFile, false, true);
   const Mapped56 m = map_package_56(db, pkg);
@@ -99,7 +142,7 @@ int main() {
   CHECK(!named("chunks a positions").empty() && named("chunks a positions") == named("chunks b positions"));
   std::size_t manifolds = 0;
   for (const auto& r : m.records) manifolds += r.cls == "manifold" && r.source && r.source->path.rfind("coordinate system", 0) != 0;
-  CHECK_EQ(manifolds, std::size_t(2));   // one time axis, the sensors
+  CHECK_EQ(manifolds, std::size_t(8));   // one time axis, the sensors, freq and the stand-ins three, four, five; the listed line and the index line
   const ObjectRecord* a = record(named("power a"));
   CHECK(a && a->cls == "field" && a->factors.size() == 2 && a->factors[0]["manifold_id"] == time && a->factors[1]["manifold_id"] == sensors &&
         a->arrays[0]["shape"] == Json::array({3, 2}) && a->type["unit"] == "T^2");
@@ -111,6 +154,36 @@ int main() {
   bool noted = false;
   for (const auto& n : m.notes) noted = noted || (n.rfind("power c:", 0) == 0 && n.find("left out") != std::string::npos);
   CHECK(noted);
+
+  const auto field_on = [&](const std::string& name, std::size_t k = 0) -> const ObjectRecord* {   // the space a statistic's k-th factor is
+    const ObjectRecord* f = record(named(name));
+    return f && f->factors.size() > k ? record(f->factors[k]["manifold_id"].get<std::string>()) : nullptr;
+  };
+  // a selection axis: a stored pick's members (restriction to the selection)
+  const ObjectRecord* members = field_on("on pick");
+  CHECK(members && members->derivation && members->output == "members" && members->derivation->inputs.at("selection") == std::vector<std::string>{named("picked")} &&
+        members->type["n0"] == 2);
+  // a stated range: one Selection of the line's points 2..4, the field on its members; two statistics with that range share both
+  const ObjectRecord* range = field_on("range a");
+  CHECK(range && range == field_on("range b") && range->type["n0"] == 3 && range->type["n1"] == 2);
+  const ObjectRecord* chosen = range && range->derivation ? record(range->derivation->inputs.at("selection").at(0)) : nullptr;
+  CHECK(chosen && chosen->cls == "selection" && chosen->derivation->inputs.at("on") == std::vector<std::string>{named("freq")} &&
+        chosen->derivation->parameters["first"] == 2 && chosen->derivation->parameters["count"] == 3);
+  // listed regular values: one line, shared, named by the axis
+  const ObjectRecord* listed = field_on("listed a");
+  CHECK(listed && listed == field_on("listed b") && listed->type["n0"] == 4 && listed->source && listed->source->path.rfind("line ", 0) == 0 &&
+        named("listed a/frequency") == listed->id());
+  // the last axis of named values: the channels
+  const ObjectRecord* channels = record(named("channels"));
+  CHECK(channels && channels->factors.size() == 1 && channels->factors[0]["manifold_id"] == sensors && channels->type["n_components"] == 3 &&
+        channels->source->made_as["components"] == Json::array({"a", "b", "c"}));
+  // an index: a line of as many points, origin 0, spacing 1
+  const ObjectRecord* draws = field_on("draws");
+  CHECK(draws && draws->type["n0"] == 5 && draws->type["n1"] == 4 && named("draws/draw") == draws->id());
+  // a manifold the package does not hold: left out, with its note
+  bool lost = false;
+  for (const auto& n : m.notes) lost = lost || (n.rfind("lost:", 0) == 0 && n.find("not in the package") != std::string::npos);
+  CHECK(named("lost").empty() && lost);
   db.close();
   fs::remove_all(root);
   return nxrtest::finish("test_store_statistics");
