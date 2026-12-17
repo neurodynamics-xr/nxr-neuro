@@ -73,6 +73,22 @@ int main() {
   CHECK(domain(thickness) == "surface" && domain(slice) == "image" && domain(mri) == "volume" && domain(recording) == "product");
   CHECK(orm::field_attributes_of(db, mri)->n_factors == 3);
 
+  // the operations library is in every store: an operator per row, found by its library id, with its toolbox's layer
+  const auto laplacian = orm::operator_library(db, std::string("L-E01"));
+  CHECK(laplacian.size() == 1 && laplacian[0].linearity == "linear" && laplacian[0].toolbox == std::optional<std::string>("exterior calculus"));
+  const auto placed = orm::operator_attributes_of(db, laplacian[0].object_id);
+  CHECK(placed && placed->layer == 1 && placed->family == std::optional<std::string>("endomorphism"));
+  CHECK(s.resolve(RefScope{"", ""}, "L-B01").has_value());
+  CHECK_EQ(integer(*db.one("SELECT count(*) AS n FROM operator_type WHERE library_id IS NOT NULL"), "n"),
+           static_cast<std::int64_t>(operations_library().operators.size()));
+  CHECK(operations_library().operators.size() > 100);
+  // the same library gives the same operator ids in every store
+  {
+    ObjectStore other = ObjectStore::create(dir / "other.sqlite");
+    CHECK(orm::operator_library(other.database(), std::string("L-E01"))[0].object_id == laplacian[0].object_id);
+    other.close();
+  }
+
   // typed rows and lookups: what lives on a manifold, the object's row, a ref
   CHECK(orm::factor_on(db, cortex).size() == 1 && orm::factor_on(db, cortex)[0].object_id == thickness);
   CHECK(orm::object_key(db, mri)->class_ == "field");

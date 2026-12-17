@@ -223,6 +223,10 @@ target_include_directories(nlohmann_json INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/e
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/schema/store.sql NXR_STORE_SQL)
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/gen/store_sql.inc "R\"NXRSTORE(${NXR_STORE_SQL})NXRSTORE\"")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/schema/store.sql)
+# the operations library shipped in every store (operations.csv), embedded as a raw string
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/schema/operations.csv NXR_OPERATIONS_CSV)
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/gen/operations_csv.inc "R\"NXROPS(${NXR_OPERATIONS_CSV})NXROPS\"")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/schema/operations.csv)
 # --- the schema (model.sql, a byte copy of the Studio's) embedded as a raw string ---
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/schema/model.sql NXR_MODEL_SQL)
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/gen/model_sql.inc "R\"NXRMODEL(${NXR_MODEL_SQL})NXRMODEL\"")

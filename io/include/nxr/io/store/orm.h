@@ -549,6 +549,8 @@ struct OperatorType {
   static constexpr const char* table = "operator_type";
   std::string object_id{};
   std::optional<std::string> library_id;
+  std::optional<std::string> name;
+  std::optional<std::string> signature;
   std::string form{};
   std::optional<std::string> family;
   std::optional<std::string> toolbox;
@@ -556,10 +558,13 @@ struct OperatorType {
   std::optional<std::string> maths;
   std::optional<std::string> cell_form;
   std::optional<std::string> spectral_form;
+  std::optional<std::string> tags;
   static OperatorType from_row(const Row& r) {
     OperatorType x;
     x.object_id = text(r, "object_id");
     x.library_id = opt_text(r, "library_id");
+    x.name = opt_text(r, "name");
+    x.signature = opt_text(r, "signature");
     x.form = text(r, "form");
     x.family = opt_text(r, "family");
     x.toolbox = opt_text(r, "toolbox");
@@ -567,12 +572,15 @@ struct OperatorType {
     x.maths = opt_text(r, "maths");
     x.cell_form = opt_text(r, "cell_form");
     x.spectral_form = opt_text(r, "spectral_form");
+    x.tags = opt_text(r, "tags");
     return x;
   }
   Json to_json() const {
     Json j = Json::object();
     j["object_id"] = object_id;
     j["library_id"] = library_id ? Json(*library_id) : Json();
+    j["name"] = name ? Json(*name) : Json();
+    j["signature"] = signature ? Json(*signature) : Json();
     j["form"] = form;
     j["family"] = family ? Json(*family) : Json();
     j["toolbox"] = toolbox ? Json(*toolbox) : Json();
@@ -580,6 +588,7 @@ struct OperatorType {
     j["maths"] = maths ? Json(*maths) : Json();
     j["cell_form"] = cell_form ? Json(*cell_form) : Json();
     j["spectral_form"] = spectral_form ? Json(*spectral_form) : Json();
+    j["tags"] = tags ? Json(*tags) : Json();
     return j;
   }
 };
@@ -772,6 +781,43 @@ struct FieldAttributes {
   }
 };
 
+// the view `operator_attributes`
+struct OperatorAttributes {
+  static constexpr const char* table = "operator_attributes";
+  std::string object_id{};
+  std::optional<std::string> library_id;
+  std::optional<std::string> name;
+  std::optional<std::string> form;
+  std::optional<std::string> family;
+  std::optional<std::string> toolbox;
+  std::optional<std::int64_t> layer;
+  std::optional<std::string> linearity;
+  static OperatorAttributes from_row(const Row& r) {
+    OperatorAttributes x;
+    x.object_id = text(r, "object_id");
+    x.library_id = opt_text(r, "library_id");
+    x.name = opt_text(r, "name");
+    x.form = opt_text(r, "form");
+    x.family = opt_text(r, "family");
+    x.toolbox = opt_text(r, "toolbox");
+    x.layer = is_null(r, "layer") ? std::nullopt : std::optional<std::int64_t>(integer(r, "layer"));
+    x.linearity = opt_text(r, "linearity");
+    return x;
+  }
+  Json to_json() const {
+    Json j = Json::object();
+    j["object_id"] = object_id;
+    j["library_id"] = library_id ? Json(*library_id) : Json();
+    j["name"] = name ? Json(*name) : Json();
+    j["form"] = form ? Json(*form) : Json();
+    j["family"] = family ? Json(*family) : Json();
+    j["toolbox"] = toolbox ? Json(*toolbox) : Json();
+    j["layer"] = layer ? Json(*layer) : Json();
+    j["linearity"] = linearity ? Json(*linearity) : Json();
+    return j;
+  }
+};
+
 // ── the lookups: one per index ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 inline std::optional<Meta> meta_key(const Database& db, const std::string& key) {
   const auto r = db.one("SELECT * FROM meta WHERE key = ?", {V(key)});
@@ -930,6 +976,10 @@ inline std::optional<FieldAttributes> field_attributes_of(const Database& db, co
   const auto r = db.one("SELECT * FROM field_attributes WHERE object_id = ?", {V(object_id)});
   return r ? std::optional<FieldAttributes>(FieldAttributes::from_row(*r)) : std::nullopt;
 }
+inline std::optional<OperatorAttributes> operator_attributes_of(const Database& db, const std::string& object_id) {
+  const auto r = db.one("SELECT * FROM operator_attributes WHERE object_id = ?", {V(object_id)});
+  return r ? std::optional<OperatorAttributes>(OperatorAttributes::from_row(*r)) : std::nullopt;
+}
 inline std::vector<DerivationInput> derivation_input_object(const Database& db, const std::string& object_id) {
   std::vector<DerivationInput> out;
   for (const auto& r : db.all("SELECT * FROM derivation_input WHERE object_id = ?", {V(object_id)})) out.push_back(DerivationInput::from_row(r));
@@ -1026,6 +1076,7 @@ inline const std::vector<Lookup>& lookups() {
       {"array_key/1", "SELECT * FROM array WHERE object_id = ?", 1},
       {"manifold_attributes_of/1", "SELECT * FROM manifold_attributes WHERE object_id = ?", 1},
       {"field_attributes_of/1", "SELECT * FROM field_attributes WHERE object_id = ?", 1},
+      {"operator_attributes_of/1", "SELECT * FROM operator_attributes WHERE object_id = ?", 1},
       {"derivation_input_object/1", "SELECT * FROM derivation_input WHERE object_id = ?", 1},
       {"object_made/2", "SELECT * FROM object WHERE derivation_id IS ? AND output IS ? AND (derivation_id IS NOT NULL)", 2},
       {"object_made/1", "SELECT * FROM object WHERE derivation_id IS ? AND (derivation_id IS NOT NULL)", 1},

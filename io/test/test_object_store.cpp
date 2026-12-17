@@ -71,7 +71,7 @@ int main() {
     const std::string made = s.keep(lk);
     CHECK_EQ(made, made_id(lk.derivation->id(), "y"));
     CHECK_EQ(s.keep(lk), made);
-    CHECK_EQ(integer(*s.database().one("SELECT count(*) AS n FROM object"), "n"), 4);   // before the other package's
+    CHECK_EQ(integer(*s.database().one("SELECT count(*) AS n FROM object WHERE class <> 'operator' OR import_source NOT LIKE '%operations library%'"), "n"), 4);   // the shipped library aside, before the other package's
     CHECK(s.find(lk.derivation->id(), "y") == made);
     ObjectRecord other = lk;
     other.derivation->parameters = Json{{"scale", 2.0}};

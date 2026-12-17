@@ -68,6 +68,13 @@ struct KeptObject {
   std::vector<Json> factors, slots, realisations, arrays;
 };
 
+// the operations library shipped with nxr-neuro (io/schema/operations.csv): every operation as a general operator object, and its version
+struct OperationsLibrary {
+  std::string version;
+  std::vector<ObjectRecord> operators;
+};
+OperationsLibrary operations_library();
+
 class ObjectStore {
  public:
   static ObjectStore create(const std::filesystem::path& file);   // a new store (refuses an existing file)
@@ -98,6 +105,7 @@ class ObjectStore {
 
  private:
   explicit ObjectStore(Database db) : db_(std::move(db)) {}
+  void write(const ObjectRecord& r, const std::string& id);   // an object's rows, inside the caller's transaction
   Database db_;
 };
 

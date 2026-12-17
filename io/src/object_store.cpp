@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "nxr/io/object_store.h"
 
 #include "nxr/io/errors.h"
@@ -81,7 +82,85 @@ ObjectStore ObjectStore::create(const fs::path& file) {
   db.value("PRAGMA journal_mode = WAL");   // readers never wait on a writer
   db.exec_script(store_sql());
   db.execute("INSERT INTO meta (key, value) VALUES ('format', ?), ('created_utc', ?)", {std::to_string(kStoreFormat), now_utc()});
-  return ObjectStore(std::move(db));
+  ObjectStore store(std::move(db));
+  // every store holds the operations library: one operator object per row, named by its id in the store's own scope
+  const auto library = operations_library();
+  store.db_.execute("BEGIN IMMEDIATE");
+  try {
+    store.db_.execute("INSERT INTO meta (key, value) VALUES ('operations_version', ?)", {library.version});
+    for (const auto& op : library.operators) {
+      const std::string id = op.id();
+      store.write(op, id);
+      store.db_.execute("INSERT INTO ref (subject_id, acquisition_id, name, object_id, set_utc) VALUES ('', '', ?, ?, ?)",
+                        {op.type.at("library_id").get<std::string>(), id, now_utc()});
+    }
+    store.db_.execute("COMMIT");
+  } catch (...) {
+    store.db_.execute("ROLLBACK");
+    throw;
+  }
+  return store;
+}
+
+OperationsLibrary operations_library() {
+  static const std::string csv =
+#include "gen/operations_csv.inc"
+      ;
+  OperationsLibrary out;
+  std::vector<std::vector<std::string>> rows;
+  {   // CSV with quoted fields ("" an escaped quote); a first line `# ... version N: ...` gives the version
+    std::vector<std::string> row;
+    std::string cell;
+    bool quoted = false, comment = false, line_start = true;
+    for (std::size_t i = 0; i < csv.size(); ++i) {
+      const char c = csv[i];
+      if (line_start && c == '#') comment = true;
+      line_start = false;
+      if (comment) {
+        if (c == '\n') {
+          comment = false;
+          line_start = true;
+        } else {
+          cell += c;
+        }
+        if (!comment) {
+          const auto at = cell.find("version ");
+          if (at != std::string::npos) out.version = cell.substr(at + 8, cell.find_first_of(":, ", at + 8) - at - 8);
+          cell.clear();
+        }
+        continue;
+      }
+      if (quoted) {
+        if (c == '"' && i + 1 < csv.size() && csv[i + 1] == '"') { cell += '"'; ++i; }
+        else if (c == '"') quoted = false;
+        else cell += c;
+      } else if (c == '"') quoted = true;
+      else if (c == ',') { row.push_back(cell); cell.clear(); }
+      else if (c == '\n') { row.push_back(cell); cell.clear(); rows.push_back(row); row.clear(); line_start = true; }
+      else cell += c;
+    }
+    if (!cell.empty() || !row.empty()) { row.push_back(cell); rows.push_back(row); }
+  }
+  if (rows.empty() || out.version.empty()) throw Error(code::invalid_argument, "the operations library has no header or no version");
+  const auto& head = rows.front();
+  const auto col = [&](const std::vector<std::string>& r, const char* name) {
+    const auto it = std::find(head.begin(), head.end(), name);
+    if (it == head.end()) throw Error(code::invalid_argument, std::string("the operations library has no column ") + name);
+    const std::string& v = r.at(static_cast<std::size_t>(it - head.begin()));
+    return v.empty() ? Json() : Json(v);
+  };
+  for (std::size_t k = 1; k < rows.size(); ++k) {
+    const auto& r = rows[k];
+    if (r.size() != head.size()) throw Error(code::invalid_argument, "the operations library's row " + std::to_string(k) + " has " + std::to_string(r.size()) + " fields");
+    ObjectRecord op;
+    op.cls = "operator";
+    op.source = ImportSource{col(r, "id").get<std::string>(), 0, 0, "operations library", out.version};
+    op.type = Json{{"library_id", col(r, "id")}, {"name", col(r, "name")}, {"signature", col(r, "signature")}, {"form", "operation"},
+                   {"family", col(r, "family")}, {"toolbox", col(r, "toolbox")}, {"linearity", col(r, "linearity")}, {"maths", col(r, "maths")},
+                   {"cell_form", col(r, "cell_form")}, {"spectral_form", col(r, "spectral_form")}, {"tags", col(r, "tags")}};
+    out.operators.push_back(std::move(op));
+  }
+  return out;
 }
 
 ObjectStore ObjectStore::open(const fs::path& file, bool read_only) {
@@ -95,14 +174,23 @@ ObjectStore ObjectStore::open(const fs::path& file, bool read_only) {
 
 std::string ObjectStore::keep(const ObjectRecord& r) {
   const std::string id = r.id();
-  const char* table = type_table(r.cls);
+  type_table(r.cls);   // refuses an unknown class before the transaction
   if (db_.one("SELECT 1 AS k FROM object WHERE id = ?", {id})) return id;
   db_.execute("BEGIN IMMEDIATE");   // one writer at a time; the check again under the lock
   try {
-    if (db_.one("SELECT 1 AS k FROM object WHERE id = ?", {id})) {
-      db_.execute("COMMIT");
-      return id;
-    }
+    if (!db_.one("SELECT 1 AS k FROM object WHERE id = ?", {id})) write(r, id);
+    db_.execute("COMMIT");
+  } catch (...) {
+    db_.execute("ROLLBACK");
+    throw;
+  }
+  return id;
+}
+
+// an object's rows, inside the caller's transaction
+void ObjectStore::write(const ObjectRecord& r, const std::string& id) {
+  const char* table = type_table(r.cls);
+  {
     if (r.derivation) {
       const std::string did = r.derivation->id();
       if (!db_.one("SELECT 1 AS k FROM derivation WHERE id = ?", {did})) {
@@ -128,12 +216,7 @@ std::string ObjectStore::keep(const ObjectRecord& r) {
     for (const auto& s : r.slots) insert(db_, "slot", "operator_id", id, s);
     for (const auto& e : r.realisations) insert(db_, "realisation", "operator_id", id, e);
     for (const auto& a : r.arrays) insert(db_, "array", "object_id", id, a);
-    db_.execute("COMMIT");
-  } catch (...) {
-    db_.execute("ROLLBACK");
-    throw;
   }
-  return id;
 }
 
 std::optional<std::string> ObjectStore::find(const std::string& derivation_id, const std::string& output) const {

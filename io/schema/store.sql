@@ -207,13 +207,16 @@ CREATE TABLE selection_type (
 CREATE TABLE operator_type (
   object_id     TEXT PRIMARY KEY REFERENCES object (id),
   library_id    TEXT,                                   -- the operations library's row (L-...)
+  name          TEXT,                                   -- the library row's name (what the operation is)
+  signature     TEXT,                                   -- what it takes and gives, in words
   form          TEXT NOT NULL,                          -- the declared form an engine realises
   family        TEXT REFERENCES family (name),
   toolbox       TEXT REFERENCES toolbox (name),
   linearity     TEXT NOT NULL REFERENCES linearity (name),
   maths         TEXT,
   cell_form     TEXT,
-  spectral_form TEXT
+  spectral_form TEXT,
+  tags          TEXT
 ) STRICT;
 CREATE INDEX operator_library ON operator_type (library_id) WHERE library_id IS NOT NULL;
 
@@ -289,3 +292,9 @@ SELECT f.object_id AS object_id, f.value_structure AS value_structure, f.number_
                 ELSE 'product' END
              FROM factor x JOIN manifold_attributes k ON k.object_id = x.manifold_id WHERE x.object_id = f.object_id) AS TEXT) AS domain
 FROM field_type f;
+
+-- an operator's place in the library: its toolbox's layer (0 mathematics, 1 spaces, 2 domain compositions, 3 analyses)
+CREATE VIEW operator_attributes AS
+SELECT o.object_id AS object_id, o.library_id AS library_id, o.name AS name, o.form AS form, o.family AS family, o.toolbox AS toolbox,
+       t.layer AS layer, o.linearity AS linearity
+FROM operator_type o LEFT JOIN toolbox t ON t.name = o.toolbox;
