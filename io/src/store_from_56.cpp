@@ -256,6 +256,7 @@ void map_selections(const Database& db, const fs::path& folder, const std::map<s
   const auto push = [&](ObjectRecord rec) { return known.push(std::move(rec)); };
   const auto keep = [&](const Row& r, const std::string& name, ObjectRecord rec) {
     if (rec.type.is_null()) rec.type = Json::object();
+    if (rec.source) rec.source->row_id = text(r, "id");   // an import keeps its row's id
     const std::string id = push(std::move(rec));
     out.ids[text(r, "id")] = id;
     Row named = r;
@@ -772,6 +773,7 @@ void map_statistics(const Database& db, const fs::path& folder, const std::map<s
     rec.type = t;
     rec.factors = on;
     rec.arrays = {Json{{"part", "values"}, {"layout", "dense"}, {"dtype", dtype}, {"shape", shape}, {"path", path}}};
+    rec.source->row_id = text(r, "id");
     const std::string id = out.ids[text(r, "id")] = known.push(std::move(rec));
     // schema 56 keeps names per class: a statistic named as another object of its scope (a manifold) leaves that name where it is
     const std::string acquisition = opt_text(r, "acquisition_id").value_or("");
@@ -858,6 +860,7 @@ void map_operators(const Database& db, const fs::path& folder, const std::map<st
       }
       dropped = dropped || opt_text(r, "method") || opt_text(r, "params_json");
     }
+    if (rec.source) rec.source->row_id = text(r, "id");
     out.ids[text(r, "id")] = known.push(rec);
     ref(r, rec.id());
   }
@@ -921,6 +924,7 @@ void map_56(const Database& db, const fs::path& folder, Known& known) {
     rec.cls = "manifold";
     rec.source = imported("coordinate system " + text(c, "name"));
     rec.type = Json{{"n0", opt_text(c, "axes") ? 3 : 1}};
+    rec.source->row_id = text(c, "id");
     out.ids[text(c, "id")] = known.push(rec);
   }
   // the library's operators' objects, by their row id (a store keeps one when an object made by it is kept)
@@ -1014,6 +1018,7 @@ void map_56(const Database& db, const fs::path& folder, Known& known) {
       }
       continue;
     }
+    if (rec.source) rec.source->row_id = id56;
     const std::string id = out.ids[id56] = known.push(rec);
     if (content) out.ids[*content] = id;
     ref(m, id);
@@ -1108,6 +1113,7 @@ void map_56(const Database& db, const fs::path& folder, Known& known) {
     if (const auto c = parsed(r, "fill_value_json"); !c.is_null()) a["fill_value"] = c;
     if (const auto n = number(r, "nnz")) a["nnz"] = *n;
     rec.arrays = {a};
+    if (rec.source) rec.source->row_id = text(r, "id");
     const std::string id = out.ids[text(r, "id")] = known.push(rec);
     ref(r, id);
   }

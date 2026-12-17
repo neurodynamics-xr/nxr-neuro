@@ -34,7 +34,10 @@ struct ImportSource {
   std::string importer;
   std::string importer_version;
   Json made_as;   // what the importer was told of how it was made (a schema-56 statistic's row), kept in import_source; not part of the id
-  std::string id() const { return import_id(path, size, mtime_ns, importer, importer_version); }
+  // AN OBJECT CONVERTED FROM A SCHEMA-56 ROW KEEPS THAT ROW'S ID (kept in import_source as `row_id`), so every id held outside the store (a session's
+  // made object stored under its id, a client's cache, a record elsewhere) still names it; every other import is identified by the hash of its source
+  std::string row_id;
+  std::string id() const { return row_id.empty() ? import_id(path, size, mtime_ns, importer, importer_version) : row_id; }
 };
 
 // an object to keep: made (derivation + output) or imported (source), its class, and its type rows by the store's column names (each row

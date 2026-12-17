@@ -218,6 +218,7 @@ void ObjectStore::write(const ObjectRecord& r, const std::string& id) {
       Json source{{"path", r.source->path}, {"size", r.source->size}, {"mtime_ns", r.source->mtime_ns}, {"importer", r.source->importer},
                         {"version", r.source->importer_version}};
       if (!r.source->made_as.is_null()) source["made_as"] = r.source->made_as;
+      if (!r.source->row_id.empty()) source["row_id"] = r.source->row_id;
       db_.execute("INSERT INTO object (id, class, import_source, home, created_utc) VALUES (?, ?, ?, ?, ?)",
                   {id, r.cls, canonical_json(source), home, now_utc()});
     }
