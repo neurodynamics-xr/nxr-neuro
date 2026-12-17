@@ -18,7 +18,7 @@
 #include "store_at.h"
 #include "mesh_helpers.h"
 #include "brain_helpers.h"
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/io.h"
 #include "nxr/io/yaml.h"
 #include "nxr/pipelines/eigen.h"

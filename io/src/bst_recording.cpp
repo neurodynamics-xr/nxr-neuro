@@ -13,8 +13,8 @@
 #include <set>
 
 #include "np.h"
-#include "nxr/bst/entities.h"
-#include "nxr/bst/pyrepr.h"
+#include "nxr/io/entities.h"
+#include "nxr/io/pyrepr.h"
 #include "nxr/bst/projectors.h"
 #include "nxr/bst/session.h"
 #include "nxr/convert/recording.h"
@@ -25,6 +25,15 @@
 #include "nxr/io/selection_store.h"
 
 namespace nxr::bst {
+using nxr::io::labelling;
+using nxr::io::flag_levels;
+using nxr::io::time_spans;
+using nxr::io::LabellingOptions;
+using nxr::io::FlagLevels;
+using nxr::io::TimeSpan;
+using nxr::io::TimeSpansOptions;
+using nxr::io::float_repr;
+using nxr::io::str_repr;
 
 namespace fs = std::filesystem;
 namespace code = nxr::io::code;

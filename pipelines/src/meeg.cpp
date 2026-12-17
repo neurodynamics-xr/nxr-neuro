@@ -16,7 +16,7 @@
 #include <memory>
 #include <set>
 
-#include "nxr/bst/frequency.h"
+#include "nxr/io/frequency.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/signal/graphfilterbank.h"
 #include "nxr/spectral_geometry/intrinsic_forms.h"
@@ -419,7 +419,7 @@ std::optional<CrossSpectrumNode> band_slice(SubjectWriter& sub, const std::strin
     if (!axes.is_array() || axes.empty() || axes[0].value("name", std::string()) != "band" || !axes[0].contains("values")) continue;
     const Json& bands = axes[0]["values"];
     for (std::size_t b = 0; b < bands.size(); ++b) {
-      if (nxr::bst::band_field_name(text(r, "name"), bands[b].value("name", std::string())) + suffix != name) continue;
+      if (nxr::io::band_field_name(text(r, "name"), bands[b].value("name", std::string())) + suffix != name) continue;
       const auto sel = sub.db().read("selection", axes[channel_axis].value("selection_id", std::string()));
       if (!sel || is_null(*sel, "array_path")) invalid(name + ": its channels (the channel axis's Selection) are not stored");
       CrossSpectrumNode n{r, read_all<std::int32_t>(sub.store(), text(*sel, "array_path")), text(*sel, "manifold_id"), text(r, "path"),
@@ -450,7 +450,7 @@ std::optional<CrossSpectrumNode> find_cross_spectrum(SubjectWriter& sub, const s
     if (axes.is_array() && !axes.empty() && axes[0].value("name", std::string()) == "band" && axes[0].contains("values")) {   // the definitions' form: band x channel x channel under ONE name
       const Json& bands = axes[0]["values"];
       if (bands.size() != 1) invalid(name + ": it holds " + std::to_string(bands.size()) + " bands; read one by its band's name (`" + name + "_<band>`), or compute the one band wanted");
-      if (auto n = band_slice(sub, nxr::bst::band_field_name(name, bands[0].value("name", std::string())), "welch", "cross_spectr", "", 1)) return n;   // a statistic of one band IS that band's cross-spectrum
+      if (auto n = band_slice(sub, nxr::io::band_field_name(name, bands[0].value("name", std::string())), "welch", "cross_spectr", "", 1)) return n;   // a statistic of one band IS that band's cross-spectrum
     }
     const auto sel = sub.db().read("selection", axes[0].value("selection_id", std::string()));
     if (!sel || is_null(*sel, "array_path")) invalid(name + ": its channels (the channel axis's Selection) are not stored");
@@ -528,7 +528,7 @@ std::optional<nxr::io::StoredStatistic> bins_slice(SubjectWriter& sub, const std
     if (!axes.is_array() || axes.size() != 3 || axes[0].value("name", std::string()) != "frequency" || !axes[0].contains("bands")) continue;
     const std::string stem = sn.substr(0, sn.size() - 5);
     for (const auto& band : axes[0]["bands"]) {
-      if (nxr::bst::band_field_name(stem, band.value("name", std::string()) + "_bins") != name) continue;
+      if (nxr::io::band_field_name(stem, band.value("name", std::string()) + "_bins") != name) continue;
       nxr::io::StoredStatistic st = nxr::io::read_statistic(sub, sn);
       const std::int64_t F = st.shape[0], M = st.shape[1], first = band["first"].get<std::int64_t>(), n = band["count"].get<std::int64_t>();
       std::vector<double> v(static_cast<std::size_t>(M * M * n * 2));

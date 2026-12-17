@@ -11,7 +11,7 @@
 
 #include "brain_helpers.h"
 #include "check.h"
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/io/yaml.h"
 #include "nxr/pipelines/frames.h"
 #include "nxr/pipelines/runner.h"
@@ -102,8 +102,8 @@ int main() {
         const std::string id = sub.field(std::move(rec));
         if (std::string(name) == "rest") rid = id;
       }
-      nxr::bst::TimeSpansOptions bo; bo.line_id = tid; bo.of_field_id = rid; bo.description = "bad segments";
-      nxr::bst::time_spans(sub, "time/rest_bad_segments", {{1.0, 1.5, 0}}, {"BAD"}, bo);
+      nxr::io::TimeSpansOptions bo; bo.line_id = tid; bo.of_field_id = rid; bo.description = "bad segments";
+      nxr::io::time_spans(sub, "time/rest_bad_segments", {{1.0, 1.5, 0}}, {"BAD"}, bo);
       auto kernel = [&](const std::string& name, const std::vector<float>& k, int rows, const char* to, const char* method) {
         OperatorSpec op;
         op.name = name; op.path = name; op.kind = "inverse kernel"; op.from_manifold_id = cid; op.layout = "dense"; op.n_rows = rows; op.n_cols = M;

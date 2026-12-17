@@ -21,7 +21,7 @@
 
 #include "brain_helpers.h"
 #include "check.h"
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/geometry/point_set_mesh.h"
 #include "nxr/io/array_reader.h"
 #include "nxr/io/measurement_query.h"
@@ -120,7 +120,7 @@ int main() {
       for (int i = 0; i < M; ++i) tcode.push_back(i < G ? 0 : 1);
       qcode[17] = 1;                                         // one gradiometer bad (sensor_mesh leaves it out; sensor_surface takes its pick as named)
       qcode[G + 3] = qcode[G + 4] = qcode[G + 5] = 1;        // three electrodes bad: three good EEG channels, fewer than sensor_mesh's four
-      nxr::bst::label_set(sub, "sensor/sensors_labels", {{"type", tcode, {"MEG GRAD", "EEG"}, {}}, {"quality", qcode, {"good", "bad"}, {}}}, cid, "the montage families", std::nullopt,
+      nxr::io::label_set(sub, "sensor/sensors_labels", {{"type", tcode, {"MEG GRAD", "EEG"}, {}}, {"quality", qcode, {"good", "bad"}, {}}}, cid, "the montage families", std::nullopt,
                           [](const std::string& fam) { return std::make_pair(fam, std::string("app")); });
       const std::int64_t P = static_cast<std::int64_t>(cw.size());
       points(coil_id, "sensors_coils", cp, P);

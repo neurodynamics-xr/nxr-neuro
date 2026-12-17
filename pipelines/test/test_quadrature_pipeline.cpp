@@ -13,7 +13,7 @@
 #include "nxr/io/testing/probe.h"
 #include "nxr/io/measures.h"
 #include "mesh_helpers.h"
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/pipelines/meeg.h"
 #include "nxr/linear_algebra/algebra.h"
 #include "nxr/grids/congruence_norms.h"
@@ -64,7 +64,7 @@ static void run() {
         GeometrySpec g; g.form = "stored"; g.cs_key = "scs"; g.positions_path = "sensor/sensors"; m.geometry = g;
         m.populate = [&](nxr::io::Store&, const std::string&) { sub.write_array("sensor/sensors", view(pos, {M, 3}), {}, std::nullopt, "manifold", cid); };
         sub.manifold(std::move(m));
-        nxr::bst::label_set(sub, "sensor/sensors_labels", {{"type", {0, 0, 0, 0}, {"MEG MAG"}, {}}, {"quality", {0, 0, 0, 0}, {"good"}, {}}}, cid, "the montage families", std::nullopt,
+        nxr::io::label_set(sub, "sensor/sensors_labels", {{"type", {0, 0, 0, 0}, {"MEG MAG"}, {}}, {"quality", {0, 0, 0, 0}, {"good"}, {}}}, cid, "the montage families", std::nullopt,
                             [](const std::string& fam) { return std::make_pair(fam, std::string("app")); });
         ManifoldSpec tm;
         tm.name = "rest_time"; tm.path = "time/rest_time"; tm.type = "line"; tm.n_vertices = T;

@@ -221,17 +221,17 @@ struct MinNormPrepared {
   Json channels_matched;                     // the covariance's channel set matched to the head model's by name (the preparation's record), null: on the head model's own set
   // kept for the factored kernel (meeg.minimum_norm_factors), which makes the inputs again on a subset of the pick
   Eigen::MatrixXd F, C_given;
-  std::vector<nxr::bst::StoredProjector> stored_projectors;
+  std::vector<nxr::io::StoredProjector> stored_projectors;
   std::vector<std::string> covariance_projectors;
   bool average_reference = true;
 };
 
 // the projectors handed with the covariance (the runner reads its channels' projector Operators, those the caller chose with the run's projectors option: `meta.projectors`)
-std::vector<nxr::bst::StoredProjector> projectors_of(const Json& meta) {
-  std::vector<nxr::bst::StoredProjector> out;
+std::vector<nxr::io::StoredProjector> projectors_of(const Json& meta) {
+  std::vector<nxr::io::StoredProjector> out;
   if (!meta.contains("projectors") || !meta["projectors"].is_array()) return out;
   for (const auto& j : meta["projectors"]) {
-    nxr::bst::StoredProjector p;
+    nxr::io::StoredProjector p;
     p.name = j.value("name", std::string());
     p.kind = j.value("kind", std::string("ssp"));
     p.method = j.value("method", std::string());
@@ -261,7 +261,7 @@ Eigen::MatrixXd dense(const std::vector<double>& m, std::size_t n) {
 }  // namespace
 
 MinNormInputs minimum_norm_inputs(const Eigen::MatrixXd& F, const Eigen::MatrixXd& C, const std::vector<std::int32_t>& pick, const std::vector<std::string>& types,
-                                  const std::vector<nxr::bst::StoredProjector>& projectors, const std::vector<std::string>& covariance_projectors, const std::string& conventions,
+                                  const std::vector<nxr::io::StoredProjector>& projectors, const std::vector<std::string>& covariance_projectors, const std::string& conventions,
                                   bool average_reference) {
   const Eigen::Index M = static_cast<Eigen::Index>(pick.size()), m = F.rows();
   if (C.rows() != M || C.cols() != M || static_cast<Eigen::Index>(types.size()) != M) ng::refuse("meeg.minimum_norm: the covariance, its channels and their types do not agree");
@@ -282,11 +282,11 @@ MinNormInputs minimum_norm_inputs(const Eigen::MatrixXd& F, const Eigen::MatrixX
     // EVERY projector of the info (active or not) with each vector cut to the pick and renormalised (_make_projector); the average reference is one of them (an EEG
     // average-reference projector). The covariance is P C P^T with P from the info's projectors and the covariance's own; the gain is used as it is (the whitener's rows lie in
     // the projected space, and the depth prior is computed on the gain as it is); the kernel ends with the info's projector (inv['proj']).
-    std::vector<nxr::bst::StoredProjector> info = projectors;
+    std::vector<nxr::io::StoredProjector> info = projectors;
     int order = 0;
     for (const auto& q : info) order = std::max(order, q.order);
     for (const auto& idx : families) {
-      nxr::bst::StoredProjector a;
+      nxr::io::StoredProjector a;
       a.name = "average reference (" + types[static_cast<std::size_t>(idx.front())] + ")";
       a.kind = "ssp"; a.status = 1; a.order = ++order; a.m = static_cast<std::size_t>(m);
       std::vector<double> v(static_cast<std::size_t>(m), 0.0);
@@ -294,17 +294,17 @@ MinNormInputs minimum_norm_inputs(const Eigen::MatrixXd& F, const Eigen::MatrixX
       a.vectors.push_back(v);
       info.push_back(std::move(a));
     }
-    std::vector<nxr::bst::StoredProjector> with_cov = info;
+    std::vector<nxr::io::StoredProjector> with_cov = info;
     for (const auto& name : covariance_projectors)
-      for (const auto& q : projectors) if (q.name == name) { nxr::bst::StoredProjector c = q; c.order = ++order; with_cov.push_back(std::move(c)); }
-    nxr::bst::ProjectorRule rule;
+      for (const auto& q : projectors) if (q.name == name) { nxr::io::StoredProjector c = q; c.order = ++order; with_cov.push_back(std::move(c)); }
+    nxr::io::ProjectorRule rule;
     rule.statuses = {0, 1, 2};
     for (const auto c : pick) rule.channels.push_back(static_cast<std::size_t>(c));
     rule.renormalise = true;
     rule.zero_tiny = false;
     std::vector<std::string> used_info, used_cov;
-    const Eigen::MatrixXd Pk = dense(nxr::bst::joint_projector(info, rule, &used_info), static_cast<std::size_t>(M));
-    const Eigen::MatrixXd Pc = dense(nxr::bst::joint_projector(with_cov, rule, &used_cov), static_cast<std::size_t>(M));
+    const Eigen::MatrixXd Pk = dense(nxr::io::joint_projector(info, rule, &used_info), static_cast<std::size_t>(M));
+    const Eigen::MatrixXd Pc = dense(nxr::io::joint_projector(with_cov, rule, &used_cov), static_cast<std::size_t>(M));
     out.G.resize(M, F.cols());
     for (Eigen::Index i = 0; i < M; ++i) out.G.row(i) = F.row(pick[static_cast<std::size_t>(i)]);
     out.C = Pc * C * Pc.transpose();
@@ -315,10 +315,10 @@ MinNormInputs minimum_norm_inputs(const Eigen::MatrixXd& F, const Eigen::MatrixX
   } else {
     // Brainstorm (process_inverse_2018): the channel file's projectors of status 1 and 2 (BuildProjector(Projector, [1 2])) on ALL channels, applied to the gain's rows that
     // hold no NaN and to both sides of the noise covariance; then the good channels; then the average reference per family, on the gain and both sides of the covariance.
-    nxr::bst::ProjectorRule rule;
+    nxr::io::ProjectorRule rule;
     rule.statuses = {1, 2};
     std::vector<std::string> used;
-    const std::vector<double> pv = nxr::bst::joint_projector(projectors, rule, &used);
+    const std::vector<double> pv = nxr::io::joint_projector(projectors, rule, &used);
     std::vector<Eigen::Index> ok;
     for (Eigen::Index r = 0; r < m; ++r) if (!F.row(r).hasNaN()) ok.push_back(r);
     out.G.resize(M, F.cols());
@@ -1352,7 +1352,7 @@ ng::NodeSpec projector() {
                   {"zero_tiny", Json(true), "entries of the orthonormal basis below 1e-15 set to zero (Brainstorm BuildProjector); MNE-Python keeps them", "-", {}, false}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64, "composed in double, once a run");
   n.linear_map = true;
-  n.matches = "Brainstorm in_fread's projection (process_ssp's BuildProjector); MNE-Python apply_proj; io nxr::bst::joint_projector";
+  n.matches = "Brainstorm in_fread's projection (process_ssp's BuildProjector); MNE-Python apply_proj; io nxr::io::joint_projector";
   n.description = "the projectors the run chose, composed into one operator [channels x channels] (a step of the pipeline: the runner reads the samples as recorded)";
   n.plan = [](const ng::Types& in, const Json&) {
     if (!in.count("channels")) ng::refuse("operators.projector: channels is not given");
@@ -1369,11 +1369,11 @@ ng::NodeSpec projector() {
     ProjectorMade m;
     m.n = it->second.rows;
     m.choice = it->second.meta.value("projectors_choice", Json());
-    nxr::bst::ProjectorRule rule;
+    nxr::io::ProjectorRule rule;
     rule.statuses = p.value("statuses", std::vector<int>{1});
     rule.renormalise = p.value("renormalise", false);
     rule.zero_tiny = p.value("zero_tiny", true);
-    const std::vector<double> P = nxr::bst::joint_projector(projectors_of(it->second.meta), rule, &m.applied);
+    const std::vector<double> P = nxr::io::joint_projector(projectors_of(it->second.meta), rule, &m.applied);
     if (!P.empty()) m.P = dense(P, static_cast<std::size_t>(m.n));          // nothing applies: no matrix (the identity is said, never allocated)
     return std::any(std::move(m));
   };
@@ -2139,12 +2139,12 @@ ng::NodeSpec lcmv() {
       for (const auto& idx : blocks) {
         const int n = static_cast<int>(idx.size());
         if (given) { ranks.push_back(static_cast<int>(p["rank"].get<std::int64_t>())); continue; }
-        nxr::bst::ProjectorRule rule;
+        nxr::io::ProjectorRule rule;
         rule.statuses = {0, 1, 2};
         for (const auto i : idx) rule.channels.push_back(static_cast<std::size_t>(pr.channels[static_cast<std::size_t>(i)]));
         rule.renormalise = true;
         rule.zero_tiny = false;
-        const std::vector<double> pv = nxr::bst::joint_projector(z.info_projectors, rule);
+        const std::vector<double> pv = nxr::io::joint_projector(z.info_projectors, rule);
         ranks.push_back(pv.empty() ? n : static_cast<int>(std::lround(dense(pv, idx.size()).trace())));
       }
       nxr::meeg::RankWhitening w;

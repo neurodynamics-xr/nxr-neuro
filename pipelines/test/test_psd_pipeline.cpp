@@ -13,7 +13,7 @@
 #include "check.h"
 #include "nxr/io/task/task.h"
 #include "store_at.h"
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/io/statistic.h"
 #include "psd_run.h"
 #include "nxr/linear_algebra/linear_map.h"
@@ -80,7 +80,7 @@ int main() {
       m.geometry = g;
       m.populate = [&](nxr::io::Store&, const std::string&) { sub.write_array("sensor/sensors", view(pos, {M, 3}), {}, std::nullopt, "manifold", cid); };
       sub.manifold(std::move(m));
-      nxr::bst::label_set(sub, "sensor/sensors_labels", {{"type", {0, 0, 1}, {"MEG MAG", "EEG"}, {}}, {"unit", {0, 0, 1}, {"T", "V"}, {}}, {"quality", {0, 0, 1}, {"good", "bad"}, {}}}, cid, "the montage families", std::nullopt,
+      nxr::io::label_set(sub, "sensor/sensors_labels", {{"type", {0, 0, 1}, {"MEG MAG", "EEG"}, {}}, {"unit", {0, 0, 1}, {"T", "V"}, {}}, {"quality", {0, 0, 1}, {"good", "bad"}, {}}}, cid, "the montage families", std::nullopt,
                           [](const std::string& fam) { return std::make_pair(fam, std::string("app")); });
       ManifoldSpec tm;
       tm.name = "rest_time";
@@ -118,11 +118,11 @@ int main() {
         rec.cols.json("producer_json", Json{{"kind", "recording"}, {"projectors", Json::array({Json{{"order", 1}, {"comment", "SSP"}, {"method", "SSP"}, {"status", 1}, {"applied", "applied by the import"}, {"operator", "ch_projector_1"}},
                                                                                              Json{{"order", 2}, {"comment", "off"}, {"method", "SSP"}, {"status", 0}, {"applied", "not applied"}, {"operator", "ch_projector_2"}}})}});
         const std::string rid = sub.field(std::move(rec));
-        nxr::bst::TimeSpansOptions so;
+        nxr::io::TimeSpansOptions so;
         so.line_id = tid;
         so.of_field_id = rid;
         so.description = "bad segments";
-        nxr::bst::time_spans(sub, "time/" + name + "_bad_segments", {{bad_start, bad_stop, 0}}, {"BAD"}, so);
+        nxr::io::time_spans(sub, "time/" + name + "_bad_segments", {{bad_start, bad_stop, 0}}, {"BAD"}, so);
       }
       // two stored Operators over the three channels: a rotation plane [2 x 3] (rows fx, fy) and a [3 x 3] that is no pair
       std::vector<std::int32_t> chans = {0, 1, 2};

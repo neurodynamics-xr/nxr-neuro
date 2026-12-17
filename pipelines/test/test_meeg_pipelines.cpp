@@ -16,7 +16,7 @@
 #include "meeg_runs.h"
 #include "nxr/io/task/task.h"
 #include "store_at.h"
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/bst/projectors.h"
 #include "nxr/pipelines/meeg.h"
 
@@ -131,7 +131,7 @@ int main() {
       std::vector<std::string> tl = {"MEG MAG", "MEG GRAD", "EEG"};
       for (const auto& t : types) tcode.push_back(t == "MEG MAG" ? 0 : t == "MEG GRAD" ? 1 : 2);
       for (int i = 0; i < M; ++i) qcode.push_back(i == bad ? 1 : 0);
-      nxr::bst::label_set(sub, "sensor/sensors_labels", {{"type", tcode, tl, {}}, {"quality", qcode, {"good", "bad"}, {}}}, cid, "the montage families", std::nullopt,
+      nxr::io::label_set(sub, "sensor/sensors_labels", {{"type", tcode, tl, {}}, {"quality", qcode, {"good", "bad"}, {}}}, cid, "the montage families", std::nullopt,
                           [](const std::string& fam) { return std::make_pair(fam, std::string("app")); });
       // the head model: the gain, channels <- cortex (vector3), and its grid
       std::vector<float> gf(static_cast<std::size_t>(M * 3 * nv));

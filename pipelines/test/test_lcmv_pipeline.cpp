@@ -13,7 +13,7 @@
 
 #include "check.h"
 #include "meeg_runs.h"
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/geometry/frames.h"
 #include "nxr/io/task/task.h"
 #include "nxr/meeg/kernels/beamformer.h"
@@ -123,7 +123,7 @@ int main() {
       sub.manifold(std::move(m));
       std::vector<std::int64_t> tcode, qcode(static_cast<std::size_t>(M), 0);
       for (const auto& t : types) tcode.push_back(t == "MEG MAG" ? 0 : 1);
-      nxr::bst::label_set(sub, "sensor/sensors_labels", {{"type", tcode, {"MEG MAG", "MEG GRAD"}, {}}, {"quality", qcode, {"good", "bad"}, {}}}, cid, "the montage families", std::nullopt,
+      nxr::io::label_set(sub, "sensor/sensors_labels", {{"type", tcode, {"MEG MAG", "MEG GRAD"}, {}}, {"quality", qcode, {"good", "bad"}, {}}}, cid, "the montage families", std::nullopt,
                           [](const std::string& fam) { return std::make_pair(fam, std::string("app")); });
       std::vector<float> gf(static_cast<std::size_t>(M * 3 * nv));
       for (int i = 0; i < M; ++i) for (int j = 0; j < 3 * nv; ++j) gf[static_cast<std::size_t>(i * 3 * nv + j)] = static_cast<float>(gain(i, j));
@@ -132,9 +132,9 @@ int main() {
       op.n_rows = M; op.n_cols = 3 * nv; op.data = view(gf, {M, 3 * nv}); op.array.compress = true;
       op.cols.set("to_manifold_id", cid).set("from_value_type", "vector3").set("to_value_type", "scalar").set("description", "the leadfield");
       sub.operator_(std::move(op));
-      nxr::bst::LabellingOptions lo;
+      nxr::io::LabellingOptions lo;
       lo.manifold_id = surface_id; lo.dictionary = "regions"; lo.scope = "subject";
-      nxr::bst::labelling(sub, "selection/regions", region, {"back-bottom", "front-bottom", "back-top", "front-top"}, lo);
+      nxr::io::labelling(sub, "selection/regions", region, {"back-bottom", "front-bottom", "back-top", "front-top"}, lo);
       // the recordings on channels x time: the run twice, stored in chunks of 700 and of 1100 samples, and the empty room
       auto add_recording = [&](const std::string& name, const MatrixXd& Y, std::int64_t chunk) {
         ManifoldSpec tm;

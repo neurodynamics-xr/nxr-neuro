@@ -11,7 +11,7 @@
 #include "nxr/pipelines/input.h"
 #include "nxr/bst/session.h"
 
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/io/measures.h"
 #include "nxr/statistics/histogram.h"
 
@@ -613,7 +613,7 @@ Json store_crossings(nxr::io::SubjectWriter& sub, nxr::pipelines::task::Unit& un
   unit.write_measurements(rows);
   return Json{{"output", o}, {"measurement", "tile_crossings"}, {"over", v.facts["over"]["selection"]}, {"array", path}, {"rows", a.rows}, {"members", a.cols}, {"bridge_member", a.meta.value("bridge_member", Json())}, {"stages", a.meta["stages_used"]}};
 }
-// A SPAN SET OUTPUT, stored as the importer stores events (nxr::bst::time_spans, D143): a spans Selection on the recording's time line, a row per event
+// A SPAN SET OUTPUT, stored as the importer stores events (nxr::io::time_spans, D143): a spans Selection on the recording's time line, a row per event
 // [start, stop) s, code = its type through a dictionary named after it, the channel that found it in params_json.channels; how it was made in params_json
 // (the Studio's searchAtlas records its query there): the pipeline, its parameters, the detection's thresholds, the cache key.
 Json store_spans(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan& P, const std::string& o, const Json& spec, const Value& v, const Array& a, const Json& producer,
@@ -626,7 +626,7 @@ Json store_spans(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const 
     throw nxr::io::Error(nxr::io::code::invalid_argument, "outputs." + o + ": the events record no tile width or origin of the tiles they were found on (meta " + (a.meta.is_object() ? a.meta.value("tiles_of", Json()).dump().substr(0, 300) : std::string("null")) + ")");
   const Json& tiles = a.meta["tiles_of"];
   const double w = tiles["width_s"].get<double>(), t0 = tiles["origin"].get<double>();
-  std::vector<nxr::bst::TimeSpan> spans;
+  std::vector<nxr::io::TimeSpan> spans;
   Json channels = Json::object();
   for (std::int64_t k = 0; k < a.rows; ++k) {
     const double* r = a.data.data() + k * 4;
@@ -634,7 +634,7 @@ Json store_spans(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const 
     if (r[2] >= 0) channels[std::to_string(k)] = Json::array({static_cast<std::int64_t>(r[2])});
   }
   const std::vector<std::string> types = {spec.contains("types") ? spec["types"][0].get<std::string>() : std::string("event")};
-  nxr::bst::TimeSpansOptions so;
+  nxr::io::TimeSpansOptions so;
   so.line_id = v.manifolds[0];
   so.of_field_id = text(rec, "id");
   if (const auto aid = nxr::io::opt_text(rec, "acquisition_id")) so.acquisition_id = *aid;
@@ -644,7 +644,7 @@ Json store_spans(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const 
                      {"detection", a.meta}, {"cache", key.json()}};
   if (!channels.empty()) params["channels"] = channels;
   so.params = params;
-  const std::string id = nxr::bst::time_spans(sub, path, spans, types, so);
+  const std::string id = nxr::io::time_spans(sub, path, spans, types, so);
   return Json{{"output", o}, {"selection", name}, {"path", path}, {"id", id}, {"spans", static_cast<std::int64_t>(spans.size())}};
 }
 // A LABELLING OUTPUT (spec docs/specs/2026-11-13-cortical-events.md, phase 2b): a `set` Selection on a product of the run (here the joint partition of space x time), array-backed: an int32 array in the layout the
@@ -892,14 +892,14 @@ bool read_by_projector_node(const Plan& P, const std::string& name) {
 // THE PROJECTORS HANDED WITH A STATISTIC OVER CHANNELS (`meta.projectors`, for a node that applies them as its reference does: the inverse kernel), as the CALLER chose them (RunOptions.projectors):
 // active: every projector Operator of the channels, with its stored status (the node's reference rule picks by status); none: none; named: exactly those, their status set to active (the caller chose
 // them, whatever their stored status). The choice of data is made here, in the preparation; the node applies what it is handed. An unknown name is refused, naming the valid ones.
-std::vector<nxr::bst::StoredProjector> handed_projectors(nxr::io::SubjectWriter& sub, const std::string& channels_manifold_id, const nxr::io::Projectors& choice) {
-  std::vector<nxr::bst::StoredProjector> all = nxr::bst::stored_projectors(sub.db(), sub.store(), channels_manifold_id);
+std::vector<nxr::io::StoredProjector> handed_projectors(nxr::io::SubjectWriter& sub, const std::string& channels_manifold_id, const nxr::io::Projectors& choice) {
+  std::vector<nxr::io::StoredProjector> all = nxr::io::stored_projectors(sub.db(), sub.store(), channels_manifold_id);
   std::vector<std::string> names;
   for (const auto& q : all) names.push_back(q.name);
   if (choice.choice == nxr::io::Projectors::Choice::named && all.empty()) return all;   // a statistic over channels with no projector: nothing to choose among (a recording's reading refuses)
   nxr::io::check_projector_names(choice, names);
   if (choice.choice == nxr::io::Projectors::Choice::active) return all;
-  std::vector<nxr::bst::StoredProjector> out;
+  std::vector<nxr::io::StoredProjector> out;
   if (choice.choice == nxr::io::Projectors::Choice::none) return out;
   for (auto& q : all)
     if (std::find(choice.names.begin(), choice.names.end(), q.name) != choice.names.end()) { q.status = 1; out.push_back(std::move(q)); }
@@ -1074,7 +1074,7 @@ void match_operator_channels_by_name(nxr::io::SubjectWriter& sub, nxr::expressio
 }
 
 // what was handed, for the cache key and the provenance: the choice and each projector's name and status as handed
-Json handed_record(const std::vector<nxr::bst::StoredProjector>& handed, const nxr::io::Projectors& choice) {
+Json handed_record(const std::vector<nxr::io::StoredProjector>& handed, const nxr::io::Projectors& choice) {
   Json list = Json::array();
   for (const auto& q : handed) list.push_back(Json{{"name", q.name}, {"status", q.status}});
   return Json{{"option", nxr::io::to_string(choice)}, {"handed", list}};
@@ -1232,14 +1232,14 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
       auto mid = channel_manifold_of(sub, *v.row);
       if (!mid || mid->empty()) continue;
       if (const auto to = channels_matched_to(sub, P, k)) { matched[k] = Json{{"channels", *mid}, {"matched_to", *to}, {"by", "name"}}; mid = to; }
-      if (nxr::bst::stored_projectors(sub.db(), sub.store(), *mid).empty()) continue;
+      if (nxr::io::stored_projectors(sub.db(), sub.store(), *mid).empty()) continue;
       handed[k] = handed_record(handed_projectors(sub, *mid, opt.projectors), opt.projectors);
     }
     // an operator matched by name to the recording's channel set (operator_matched_to, `match: by_name`): both sets in the key (the mapping is a function of the two)
     for (const auto& [k, v] : P.found)
       if (const auto to = operator_matched_to(P, k)) matched[k] = Json{{"channels", text(*v.row, "from_manifold_id")}, {"matched_to", *to}, {"by", "name"}};
     for (const auto& [k, v] : P.found)                                    // a channels manifold read by the projector step: the projectors the run chose from it
-      if (v.cls == "manifold" && v.row && read_by_projector_node(P, k) && !nxr::bst::stored_projectors(sub.db(), sub.store(), text(*v.row, "id")).empty())
+      if (v.cls == "manifold" && v.row && read_by_projector_node(P, k) && !nxr::io::stored_projectors(sub.db(), sub.store(), text(*v.row, "id")).empty())
         handed[k] = handed_record(handed_projectors(sub, text(*v.row, "id"), opt.projectors), opt.projectors);
     if (!handed.empty()) key.input["channel_projectors"] = handed;
     if (!matched.empty()) key.input["channels_by_name"] = matched;
@@ -1249,10 +1249,10 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
   for (const Planned& p : P.steps)
     if (p.step && p.step->name == "operators.projector" && p.ins.count("channels") && P.found.count(p.ins.at("channels")) && P.found.at(p.ins.at("channels")).row) {
       const std::string mid = text(*P.found.at(p.ins.at("channels")).row, "id");
-      const std::vector<nxr::bst::StoredProjector> handed = handed_projectors(sub, mid, opt.projectors);
-      if (handed.empty() && nxr::bst::stored_projectors(sub.db(), sub.store(), mid).empty()) break;
+      const std::vector<nxr::io::StoredProjector> handed = handed_projectors(sub, mid, opt.projectors);
+      if (handed.empty() && nxr::io::stored_projectors(sub.db(), sub.store(), mid).empty()) break;
       std::vector<std::string> used;
-      (void)nxr::bst::joint_projector(handed, nxr::bst::ProjectorRule{}, &used);
+      (void)nxr::io::joint_projector(handed, nxr::io::ProjectorRule{}, &used);
       projection_json = Json{{"option", nxr::io::to_string(opt.projectors)}, {"applied", used}, {"by", "operators.projector"}};
       break;
     }
@@ -1577,8 +1577,8 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
             if (const auto to = channels_matched_to(sub, P, name)) { match_channels_by_name(sub, a, mid, *to); mid = *to; }
             // the channels' projector Operators (SSP, ICA), for a node that applies them as its reference does (the inverse kernel): those the caller chose (handed_projectors)
             Json projs = Json::array();
-            const std::vector<nxr::bst::StoredProjector> handed = handed_projectors(sub, mid, opt.projectors);
-            if (!nxr::bst::stored_projectors(sub.db(), sub.store(), mid).empty()) a.meta["projectors_choice"] = handed_record(handed, opt.projectors);
+            const std::vector<nxr::io::StoredProjector> handed = handed_projectors(sub, mid, opt.projectors);
+            if (!nxr::io::stored_projectors(sub.db(), sub.store(), mid).empty()) a.meta["projectors_choice"] = handed_record(handed, opt.projectors);
             for (const auto& q : handed) {
               Json j{{"name", q.name}, {"kind", q.kind}, {"method", q.method}, {"order", q.order}, {"status", q.status}, {"m", q.m}};
               if (!q.vectors.empty()) j["vectors"] = q.vectors;
@@ -1637,7 +1637,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
         nxr::expression::Array a;
         a.rows = nxr::io::is_null(row, "n_vertices") ? 0 : nxr::io::integer(row, "n_vertices"); a.cols = 0;
         a.meta["name"] = text(row, "name"); a.meta["id"] = text(row, "id");
-        const std::vector<nxr::bst::StoredProjector> handed = handed_projectors(sub, text(row, "id"), opt.projectors);
+        const std::vector<nxr::io::StoredProjector> handed = handed_projectors(sub, text(row, "id"), opt.projectors);
         a.meta["projectors_choice"] = handed_record(handed, opt.projectors);
         Json projs = Json::array();
         for (const auto& q : handed) {

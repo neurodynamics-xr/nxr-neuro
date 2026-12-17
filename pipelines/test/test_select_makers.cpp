@@ -16,7 +16,7 @@
 #include "check.h"
 #include "hemispheres.h"
 #include "make_grids.h"
-#include "nxr/bst/frequency.h"
+#include "nxr/io/frequency.h"
 #include "nxr/io/spatial_bands.h"
 #include "nxr/io/task/task.h"
 #include "run_definition.h"
@@ -40,7 +40,7 @@ int main() {
   DatasetWriter ds = create_dataset(root, "demo");
   {
     SubjectWriter def = SubjectWriter::create(ds, "default_template", [] { SubjectOptions o; o.kind = "template"; return o; }());
-    def.compose([&] { nxr::bst::ensure_frequency(def); ensure_eigenvalue(def); });
+    def.compose([&] { nxr::io::ensure_frequency(def); ensure_eigenvalue(def); });
   }
   {
     SubjectWriter sub = SubjectWriter::create(ds, "S1");

@@ -19,7 +19,7 @@
 #include "check.h"
 #include "hemispheres.h"
 #include "store_at.h"
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/signal/graphfilterbank.h"
 #include "nxr/io.h"
 #include "nxr/io/task/task.h"
@@ -99,12 +99,12 @@ int main() {
         rec.data = view(xf, {M, T}); rec.array.chunks = Shape{M, width}; rec.array.compress = false; rec.cols.set("unit", "A");
         const std::string rid = sub.field(std::move(rec));
         if (first_rid.empty()) first_rid = rid;
-        nxr::bst::TimeSpansOptions bo; bo.line_id = tid; bo.of_field_id = rid; bo.description = "bad segments";
-        nxr::bst::time_spans(sub, "time/" + name + "_bad_segments", {{bad0, bad1, 0}, {bad2, bad3, 0}}, {"BAD"}, bo);
+        nxr::io::TimeSpansOptions bo; bo.line_id = tid; bo.of_field_id = rid; bo.description = "bad segments";
+        nxr::io::time_spans(sub, "time/" + name + "_bad_segments", {{bad0, bad1, 0}, {bad2, bad3, 0}}, {"BAD"}, bo);
       }
-      nxr::bst::TimeSpansOptions wo; wo.line_id = tid; wo.of_field_id = first_rid; wo.description = "the bursts";
-      nxr::bst::time_spans(sub, "time/window", {{w0, w1, 0}}, {"burst"}, wo);
-      nxr::bst::time_spans(sub, "time/whole_run", {{0.0, 100.0, 0}}, {"burst"}, wo);
+      nxr::io::TimeSpansOptions wo; wo.line_id = tid; wo.of_field_id = first_rid; wo.description = "the bursts";
+      nxr::io::time_spans(sub, "time/window", {{w0, w1, 0}}, {"burst"}, wo);
+      nxr::io::time_spans(sub, "time/whole_run", {{0.0, 100.0, 0}}, {"burst"}, wo);
       std::vector<std::int32_t> chans(static_cast<std::size_t>(M));
       for (int i = 0; i < M; ++i) chans[static_cast<std::size_t>(i)] = i;
       SelectionSpec ss; ss.name = "kern_channels"; ss.path = ss.name; ss.type = "indices"; ss.manifold_id = cid; ss.data = view(chans, {M}); ss.picked = true;

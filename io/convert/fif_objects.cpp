@@ -9,7 +9,7 @@
 #include <map>
 #include <set>
 
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/convert/sensor_frames.h"
 #include "nxr/formats/byte_source.h"
 #include "nxr/formats/fif_objects.h"

@@ -17,7 +17,7 @@
 #include "check.h"
 #include "mesh_helpers.h"
 #include "store_at.h"
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/io.h"
 #include "nxr/io/task/task.h"
 #include "nxr/io/constant_q.h"

@@ -17,11 +17,12 @@
 #include <string>
 #include <vector>
 
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/bst/mat.h"
 #include "nxr/io/writer.h"
 
 namespace nxr::bst {
+using nxr::io::Rgb;
 
 using nxr::io::Json;
 

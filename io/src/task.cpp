@@ -20,7 +20,7 @@
 #include "nxr/io/subject_reads.h"
 #include "nxr/io/subject_package.h"
 #include "nxr/io/writer.h"
-#include "nxr/bst/frequency.h"
+#include "nxr/io/frequency.h"
 #include "nxr/io/store.h"
 
 #include <cmath>
@@ -934,7 +934,7 @@ std::int64_t Unit::measurements(const MeasurementOut& m) {
     rows_part = "/" + safe_name(text(*r, "name"));
   }
   std::optional<Json> band;
-  if (m.band.is_object()) band = nxr::bst::band_ref(*impl_->db, m.band.value("name", std::string()), m.band.value("lo_hz", 0.0), m.band.value("hi_hz", 0.0));
+  if (m.band.is_object()) band = nxr::io::band_ref(*impl_->db, m.band.value("name", std::string()), m.band.value("lo_hz", 0.0), m.band.value("hi_hz", 0.0));
   std::int64_t n = 0;
   if (m.of_statistic_id) ensure_statistics(*impl_->db);       // the measurement of a statistic's slice: its columns added in place first
   Json attrs = m.attributes.is_object() ? m.attributes : Json::object();
@@ -1251,7 +1251,7 @@ std::string Unit::line(const LineOut& l) {
   if (lc.n_faces) ms.cols.set("n_faces", *lc.n_faces); else ms.cols.null("n_faces");
   if (lc.n_volumes) ms.cols.set("n_volumes", *lc.n_volumes); else ms.cols.null("n_volumes");
   if (l.derived_from_id) ms.cols.set("derived_from_id", *l.derived_from_id);
-  else if (l.dimension == "frequency") if (const auto fr = nxr::bst::find_frequency(db)) ms.cols.set("derived_from_id", text(fr->manifold, "id"));
+  else if (l.dimension == "frequency") if (const auto fr = nxr::io::find_frequency(db)) ms.cols.set("derived_from_id", text(fr->manifold, "id"));
   GeometrySpec g;
   g.form = "closed_form";
   g.cs_key = l.cs_key;

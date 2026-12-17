@@ -31,7 +31,7 @@
 #include "hemispheres.h"
 #include "portable_random.h"
 #include "store_at.h"
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/geometry/cores.h"
 #include "nxr/signal/timefilterbank.h"
 #include "nxr/exterior_calculus/forms.h"
@@ -172,7 +172,7 @@ int main() {
       m.populate = [&](nxr::io::Store&, const std::string&) { sub.write_array("sensor/sensors", view(pos, {M, 3}), {}, std::nullopt, "manifold", cid); };
       sub.manifold(std::move(m));
       { const std::vector<std::int64_t> zeros(static_cast<std::size_t>(M), 0);            // the channels' families (the PSD and the cross-spectrum need them): every channel a good MEG MAG
-        nxr::bst::label_set(sub, "sensor/sensors_labels", {{"type", zeros, {"MEG MAG"}, {}}, {"quality", zeros, {"good"}, {}}}, cid, "the montage families", std::nullopt,
+        nxr::io::label_set(sub, "sensor/sensors_labels", {{"type", zeros, {"MEG MAG"}, {}}, {"quality", zeros, {"good"}, {}}}, cid, "the montage families", std::nullopt,
                             [](const std::string& fam) { return std::make_pair(fam, std::string("app")); }); }
       ManifoldSpec tm;
       tm.name = "rest_time"; tm.path = "time/rest_time"; tm.type = "line"; tm.n_vertices = T;
@@ -189,11 +189,11 @@ int main() {
         rec.data = view(xf, {M, T}); rec.array.chunks = Shape{M, width}; rec.array.compress = false; rec.cols.set("unit", "A");
         const std::string rid = sub.field(std::move(rec));
         if (first_rid.empty()) first_rid = rid;
-        nxr::bst::TimeSpansOptions bo; bo.line_id = tid; bo.of_field_id = rid; bo.description = "bad segments";
-        nxr::bst::time_spans(sub, "time/" + name + "_bad_segments", {{bad0, bad1, 0}}, {"BAD"}, bo);
+        nxr::io::TimeSpansOptions bo; bo.line_id = tid; bo.of_field_id = rid; bo.description = "bad segments";
+        nxr::io::time_spans(sub, "time/" + name + "_bad_segments", {{bad0, bad1, 0}}, {"BAD"}, bo);
       }
-      nxr::bst::TimeSpansOptions wo; wo.line_id = tid; wo.of_field_id = first_rid; wo.description = "the bursts";
-      nxr::bst::time_spans(sub, "time/window", {{w0, w1, 0}}, {"burst"}, wo);
+      nxr::io::TimeSpansOptions wo; wo.line_id = tid; wo.of_field_id = first_rid; wo.description = "the bursts";
+      nxr::io::time_spans(sub, "time/window", {{w0, w1, 0}}, {"burst"}, wo);
       std::vector<std::int32_t> chans(static_cast<std::size_t>(M));
       for (int i = 0; i < M; ++i) chans[static_cast<std::size_t>(i)] = i;
       SelectionSpec ss; ss.name = "kern_channels"; ss.path = ss.name; ss.type = "indices"; ss.manifold_id = cid; ss.data = view(chans, {M}); ss.picked = true;
@@ -518,7 +518,7 @@ int main() {
     std::printf("  R = |S|/n and the unbiased rho2 derived at read for %d tile-senses with 2+ crossings: %s\n", checked, derived ? "as the formulas" : "DIFFER");
     CHECK(derived && checked > 5);
     // a STAGE: the steps whose frame starts inside a named spans Selection (here the window's first part, 2-8 s): its rows are the direct run with that mask, and the burst rows are unchanged
-    { sub.compose([&] { nxr::bst::TimeSpansOptions eo; eo.line_id = tid; eo.of_field_id = first_rid; eo.description = "an early stage"; nxr::bst::time_spans(sub, "time/early", {{2.0, 8.0, 0}}, {"early"}, eo); });
+    { sub.compose([&] { nxr::io::TimeSpansOptions eo; eo.line_id = tid; eo.of_field_id = first_rid; eo.description = "an early stage"; nxr::io::time_spans(sub, "time/early", {{2.0, 8.0, 0}}, {"early"}, eo); });
       Json s3 = base; s3["stages"] = Json::array({"burst", "within"}); s3["within"] = "early";
       g::run(ds, sub, dcor, s3, all);
       const MeasurementValues n3 = measurement_values(sub, sel, fid, std::nullopt, std::nullopt, "crossings");

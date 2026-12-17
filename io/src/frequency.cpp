@@ -1,13 +1,12 @@
 // nxr::bst — nxr.convert.frequency: the Frequency manifold and the dataset's bands.
-#include "nxr/bst/frequency.h"
+#include "nxr/io/frequency.h"
 
 #include "nxr/io/layout.h"
 #include "nxr/io/selection_store.h"
 #include "nxr/io/surface.h"
 
-namespace nxr::bst {
+namespace nxr::io {
 
-namespace code = nxr::io::code;
 using nxr::io::Cols;
 using nxr::io::Json;
 using nxr::io::Row;
@@ -108,4 +107,4 @@ Json band_ref(nxr::io::Database& db, const std::string& name, double lo_hz, doub
 
 std::string band_field_name(const std::string& stem, const std::string& band) { return nxr::io::sanitize_node_name(stem + "_" + band); }
 
-}  // namespace nxr::bst
+}  // namespace nxr::io

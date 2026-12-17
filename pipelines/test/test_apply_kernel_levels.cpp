@@ -18,7 +18,7 @@
 #include "check.h"
 #include "hemispheres.h"
 #include "store_at.h"
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/exterior_calculus/forms.h"
 #include "nxr/io.h"
 #include "nxr/io/task/task.h"

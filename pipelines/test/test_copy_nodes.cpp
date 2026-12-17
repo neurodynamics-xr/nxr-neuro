@@ -13,7 +13,7 @@
 
 #include "check.h"
 #include "mesh_helpers.h"
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/io/copy_nodes.h"
 #include "nxr/io/task/task.h"
 #include "nxr/io/testing/probe.h"
@@ -61,7 +61,7 @@ void make_subject(const fs::path& package, const std::string& home, double scale
     m.populate = [&](nxr::io::Store&, const std::string&) { sub.write_array("sensor/sensors", view(pos, {kChannels, 3}), {}, std::nullopt, "manifold", cid); };
     sub.manifold(std::move(m));
     std::vector<std::int64_t> type(kChannels, 0), quality(kChannels, 0);
-    nxr::bst::label_set(sub, "sensor/sensors_labels", {{"type", type, {"MEG GRAD"}, {}}, {"quality", quality, {"good"}, {}}}, cid, "the montage families", std::nullopt,
+    nxr::io::label_set(sub, "sensor/sensors_labels", {{"type", type, {"MEG GRAD"}, {}}, {"quality", quality, {"good"}, {}}}, cid, "the montage families", std::nullopt,
                         [](const std::string& fam) { return std::make_pair(fam, std::string("app")); });
   });
   w.close();

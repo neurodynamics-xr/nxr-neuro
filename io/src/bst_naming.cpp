@@ -6,11 +6,12 @@
 #include <fstream>
 
 #include "nxr/bst/protocol.h"
-#include "nxr/bst/pyrepr.h"
+#include "nxr/io/pyrepr.h"
 #include "nxr/io/layout.h"
 #include "nxr/io/surface.h"
 
 namespace nxr::bst {
+using nxr::io::str_repr;
 
 namespace fs = std::filesystem;
 namespace code = nxr::io::code;

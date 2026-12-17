@@ -14,6 +14,7 @@
 #include "nxr/io/surface.h"
 
 namespace nxr::bst {
+using nxr::io::Rgb;
 
 namespace fs = std::filesystem;
 namespace code = nxr::io::code;

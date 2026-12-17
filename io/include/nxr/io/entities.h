@@ -13,7 +13,7 @@
 
 #include "nxr/io/writer.h"
 
-namespace nxr::bst {
+namespace nxr::io {
 
 using Rgb = std::array<int, 3>;
 
@@ -68,4 +68,4 @@ struct TimeSpansOptions {
 };
 std::string time_spans(nxr::io::SubjectWriter& sub, const std::string& path, const std::vector<TimeSpan>& spans, const std::vector<std::string>& types, const TimeSpansOptions& opt);
 
-}  // namespace nxr::bst
+}  // namespace nxr::io

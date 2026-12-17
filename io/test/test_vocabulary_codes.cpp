@@ -9,7 +9,7 @@
 #include <map>
 
 #include "check.h"
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/io/array_writer.h"
 #include "nxr/io/catalogue.h"
 #include "nxr/io/dataset_index.h"
@@ -25,7 +25,7 @@ bool has(const std::string& s, const std::string& part) { return s.find(part) !=
 // A package whose four points are labelled with channel types (the app-scope `type` vocabulary), its levels in the order given: what an import makes.
 // `legacy`: the package an import made before the codes were canonical (0.5.1 and earlier): its `type` codes in the order the import met the names.
 fs::path make_package(const Catalogue& cat, const std::string& name, const std::vector<std::string>& levels, const std::vector<std::int64_t>& codes,
-                      const std::vector<std::optional<nxr::bst::Rgb>>& colors = {}, bool legacy = true) {
+                      const std::vector<std::optional<nxr::io::Rgb>>& colors = {}, bool legacy = true) {
   const fs::path at = cat.folder() / (name + kPackageSuffix);
   DatasetWriter w = create_package(at, name, cat.package_options());
   SubjectWriter sub = SubjectWriter::open(w, name);
@@ -52,12 +52,12 @@ fs::path make_package(const Catalogue& cat, const std::string& name, const std::
     d.entries = es;
     sub.dictionary(d);
   }
-  nxr::bst::LabellingOptions lo;
+  nxr::io::LabellingOptions lo;
   lo.manifold_id = sub.manifold(m);
   lo.dictionary = "type";
   lo.scope = "app";
   lo.colors = colors;
-  nxr::bst::labelling(sub, "sensors/channels_type", codes, levels, lo);
+  nxr::io::labelling(sub, "sensors/channels_type", codes, levels, lo);
   sub.complete();
   return at;
 }
@@ -160,7 +160,7 @@ int main() {
   }
 
   // a name with other attributes (here a colour) cannot be renumbered by name: refused, the package left as it was
-  const fs::path Q = make_package(cat, "Q", {"EEG", "MEG"}, {0, 1, 0, 1}, {nxr::bst::Rgb{1, 2, 3}, std::nullopt});
+  const fs::path Q = make_package(cat, "Q", {"EEG", "MEG"}, {0, 1, 0, 1}, {nxr::io::Rgb{1, 2, 3}, std::nullopt});
   const std::string q_before = hash_of(Q);
   res = register_packages(cat.folder(), {Q}, renumber);
   CHECK_EQ(res[0].outcome, std::string("refused"));

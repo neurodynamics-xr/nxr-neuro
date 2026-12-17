@@ -1,19 +1,18 @@
 // nxr::bst — nxr.convert.entities: labelling, label_set, flag_levels.
 #include "nxr/io/selection_store.h"
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 
 #include <algorithm>
 #include <cmath>
 #include <set>
 
-namespace nxr::bst {
+namespace nxr::io {
 
 using nxr::io::Cols;
 using nxr::io::DictionaryResult;
 using nxr::io::DictionarySpec;
 using nxr::io::SelectionSpec;
 using nxr::io::SubjectWriter;
-namespace code = nxr::io::code;
 
 std::string labelling(SubjectWriter& sub, const std::string& path, const std::vector<std::int64_t>& codes, const std::vector<std::string>& levels,
                       const LabellingOptions& opt) {
@@ -124,4 +123,4 @@ std::string time_spans(SubjectWriter& sub, const std::string& path, const std::v
   return sub.selection(std::move(s));
 }
 
-}  // namespace nxr::bst
+}  // namespace nxr::io

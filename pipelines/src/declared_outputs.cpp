@@ -3,7 +3,7 @@
 
 #include <cmath>
 
-#include "nxr/bst/frequency.h"
+#include "nxr/io/frequency.h"
 #include "nxr/io/errors.h"
 #include "nxr/io/spatial_bands.h"
 #include "nxr/grids/selection.h"
@@ -159,14 +159,14 @@ std::string default_manifold_id(nxr::io::SubjectWriter& sub, const std::string& 
   throw nxr::io::Error(nxr::io::code::no_such_row, sub.name() + ": no manifold '" + ref.substr(8) + "' in the dataset's template or in the subject (the shared line a band set lies on)");
 }
 // the shared line found, or, when neither the template nor the subject holds it (a dataset made before any band set, a package whose template has none), MADE in the subject
-// (format 56: the line is the subject's own, a closed-form line the same in every subject): the Frequency line (bst::ensure_frequency's grid) and the Eigenvalue line (io::ensure_eigenvalue's)
+// (format 56: the line is the subject's own, a closed-form line the same in every subject): the Frequency line (nxr::io::ensure_frequency's grid) and the Eigenvalue line (io::ensure_eigenvalue's)
 std::string default_manifold_made(task::Unit& unit, nxr::io::SubjectWriter& sub, const std::string& ref) {
   if (const auto id = find_default_manifold(sub, ref)) return *id;
   const std::string name = ref.substr(8);
   task::LineOut l;
   l.name = name;
-  if (name == nxr::bst::kFrequencyName) {
-    l.n = nxr::bst::kFrequencySamples; l.spacing = nxr::bst::kFrequencySpacingHz; l.unit = "Hz"; l.dimension = "frequency"; l.folder = "spectral"; l.cs_key = "frequency:line";
+  if (name == nxr::io::kFrequencyName) {
+    l.n = nxr::io::kFrequencySamples; l.spacing = nxr::io::kFrequencySpacingHz; l.unit = "Hz"; l.dimension = "frequency"; l.folder = "spectral"; l.cs_key = "frequency:line";
   } else if (name == nxr::io::kEigenvalueName) {
     l.n = nxr::io::kEigenvalueSamples; l.spacing = nxr::io::kEigenvalueSpacing; l.unit = "1/m\xc2\xb2"; l.dimension = "eigenvalue"; l.folder = "eigen"; l.cs_key = "eigenvalue:Laplace-Beltrami";
   } else {

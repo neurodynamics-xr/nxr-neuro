@@ -6,10 +6,16 @@
 #include <limits>
 #include <set>
 
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/io/layout.h"
 
 namespace nxr::bst {
+using nxr::io::labelling;
+using nxr::io::label_set;
+using nxr::io::flag_levels;
+using nxr::io::LabellingOptions;
+using nxr::io::LabelMember;
+using nxr::io::FlagLevels;
 
 namespace code = nxr::io::code;
 using nxr::io::Cols;

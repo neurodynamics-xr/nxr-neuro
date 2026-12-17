@@ -16,7 +16,7 @@
 #include "check.h"
 #include "nxr/io/task/task.h"
 #include "store_at.h"
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/pipelines/input.h"
 #include "nxr/pipelines/meeg.h"
 #include "meeg_runs.h"
@@ -134,7 +134,7 @@ int main() {
       points(cid, "sensors", p32, M);
       std::vector<std::int64_t> tcode, qcode(M, 0);
       for (const auto& t : types) tcode.push_back(t == "MEG MAG" ? 0 : t == "MEG GRAD" ? 1 : 2);
-      nxr::bst::label_set(sub, "sensor/sensors_labels", {{"type", tcode, {"MEG MAG", "MEG GRAD", "EEG"}, {}}, {"quality", qcode, {"good", "bad"}, {}}}, cid, "the montage families", std::nullopt,
+      nxr::io::label_set(sub, "sensor/sensors_labels", {{"type", tcode, {"MEG MAG", "MEG GRAD", "EEG"}, {}}, {"quality", qcode, {"good", "bad"}, {}}}, cid, "the montage families", std::nullopt,
                           [](const std::string& fam) { return std::make_pair(fam, std::string("app")); });
       auto vec3 = [&](const std::string& name, const std::string& manifold, const std::vector<float>& a, std::int64_t n) {
         FieldSpec f;

@@ -8,7 +8,7 @@
 #include <filesystem>
 
 #include "check.h"
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/io/array_reader.h"
 #include "nxr/io/subject_package.h"
 #include "nxr/io/surface.h"
@@ -37,9 +37,9 @@ void add_landmarks(SubjectWriter& sub, const std::string& cs_key, const std::vec
   m.geometry = g;
   m.populate = [&sub, path, pos, mid](Store&, const std::string&) { sub.write_array(path, view(pos, {3, 3}), {}, std::nullopt, "manifold", mid); };
   sub.manifold(std::move(m));
-  nxr::bst::LabellingOptions lo;
+  nxr::io::LabellingOptions lo;
   lo.manifold_id = mid; lo.dictionary = name + "_names"; lo.scope = "subject";
-  nxr::bst::labelling(sub, path + "_names", {0, 1, 2}, {"NAS", "LPA", "RPA"}, lo);
+  nxr::io::labelling(sub, path + "_names", {0, 1, 2}, {"NAS", "LPA", "RPA"}, lo);
 }
 void make(const fs::path& pkg, const std::string& lm_cs) {
   ::Mesh m = ::icosphere(4);

@@ -7,11 +7,11 @@
 #include <set>
 
 #include "np.h"
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/bst/inverse.h"
 #include "nxr/bst/timefreq.h"
 #include "nxr/bst/naming.h"
-#include "nxr/bst/pyrepr.h"
+#include "nxr/io/pyrepr.h"
 #include "nxr/bst/sensors.h"
 #include "nxr/bst/projectors.h"
 #include "nxr/bst/session.h"

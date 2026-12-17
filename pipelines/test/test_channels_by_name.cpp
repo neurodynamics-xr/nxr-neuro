@@ -19,7 +19,7 @@
 #include "run_definition.h"
 #include "nxr/meeg/kernels/inverse.h"
 #include "nxr/pipelines/meeg_steps.h"
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/bst/projectors.h"
 #include "nxr/io/task/commands.h"
 #include "nxr/io/task/task.h"
@@ -93,10 +93,10 @@ int main() {
         sub.manifold(std::move(m));
         std::vector<std::int64_t> number(static_cast<std::size_t>(n));
         for (std::int64_t i = 0; i < n; ++i) number[static_cast<std::size_t>(i)] = i;
-        nxr::bst::LabellingOptions lo;
+        nxr::io::LabellingOptions lo;
         lo.manifold_id = cid; lo.dictionary = name + "_names"; lo.description = "the channel names";
-        nxr::bst::labelling(sub, "sensor/" + name + "_names", number, names, lo);
-        nxr::bst::label_set(sub, "sensor/" + name + "_labels", {{"type", std::vector<std::int64_t>(n, 0), {"MEG MAG"}, {}}, {"quality", std::vector<std::int64_t>(n, 0), {"good", "bad"}, {}}}, cid,
+        nxr::io::labelling(sub, "sensor/" + name + "_names", number, names, lo);
+        nxr::io::label_set(sub, "sensor/" + name + "_labels", {{"type", std::vector<std::int64_t>(n, 0), {"MEG MAG"}, {}}, {"quality", std::vector<std::int64_t>(n, 0), {"good", "bad"}, {}}}, cid,
                             "the montage families", std::nullopt, [](const std::string& fam) { return std::make_pair(fam, std::string("app")); });
         ManifoldSpec tm;
         tm.name = recording + "_time"; tm.path = "time/" + recording + "_time"; tm.type = "line"; tm.n_vertices = T;
@@ -249,9 +249,9 @@ int main() {
     auto er_at = [&](int run) { return static_cast<std::size_t>(std::find(er_names.begin(), er_names.end(), run_names[static_cast<std::size_t>(run)]) - er_names.begin()); };
     MatrixXd Cg(8, 8);
     for (int i = 0; i < 8; ++i) for (int j = 0; j < 8; ++j) Cg(i, j) = er.values[er_at(good[static_cast<std::size_t>(i)]) * er_names.size() + er_at(good[static_cast<std::size_t>(j)])];
-    std::vector<nxr::bst::StoredProjector> sp;
+    std::vector<nxr::io::StoredProjector> sp;
     for (int k = 0; k < 3; ++k) {
-      nxr::bst::StoredProjector p;
+      nxr::io::StoredProjector p;
       p.name = projs[static_cast<std::size_t>(k)]; p.kind = "ssp"; p.method = "SSP"; p.order = k + 1; p.status = 1; p.m = static_cast<std::size_t>(M);
       p.vectors.push_back(std::vector<double>(u[static_cast<std::size_t>(k)].data(), u[static_cast<std::size_t>(k)].data() + M));
       sp.push_back(p);

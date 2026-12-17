@@ -16,7 +16,7 @@
 #include "check.h"
 #include "mesh_helpers.h"
 #include "store_at.h"
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/io.h"
 #include "nxr/io/task/task.h"
 #include "nxr/io/testing/probe.h"
@@ -79,7 +79,7 @@ int main() {
       m.populate = [&](nxr::io::Store&, const std::string&) { sub.write_array("sensor/sensors", view(pos, {M, 3}), {}, std::nullopt, "manifold", cid); };
       sub.manifold(std::move(m));
       const std::vector<std::int64_t> zeros(static_cast<std::size_t>(M), 0);
-      nxr::bst::label_set(sub, "sensor/sensors_labels", {{"type", zeros, {"MEG MAG"}, {}}, {"quality", zeros, {"good"}, {}}}, cid, "the montage families", std::nullopt,
+      nxr::io::label_set(sub, "sensor/sensors_labels", {{"type", zeros, {"MEG MAG"}, {}}, {"quality", zeros, {"good"}, {}}}, cid, "the montage families", std::nullopt,
                           [](const std::string& fam) { return std::make_pair(fam, std::string("app")); });
       ManifoldSpec tm;
       tm.name = "rest_time"; tm.path = "time/rest_time"; tm.type = "line"; tm.n_vertices = T;
@@ -95,10 +95,10 @@ int main() {
       rec.data = view(x, {M, T}); rec.array.chunks = Shape{M, 4096}; rec.array.compress = false; rec.cols.set("unit", "T");
       const std::string rid = sub.field(std::move(rec));
       std::vector<std::pair<double, double>> sp;
-      nxr::bst::TimeSpansOptions bo; bo.line_id = tid; bo.of_field_id = rid; bo.description = "the bursts";
-      std::vector<nxr::bst::TimeSpan> spans;
+      nxr::io::TimeSpansOptions bo; bo.line_id = tid; bo.of_field_id = rid; bo.description = "the bursts";
+      std::vector<nxr::io::TimeSpan> spans;
       for (const auto& [k, l] : bursts) { (void)l; spans.push_back({k * tile_s, (k + 4) * tile_s, 0}); }
-      nxr::bst::time_spans(sub, "time/bursts", spans, {"burst"}, bo);
+      nxr::io::time_spans(sub, "time/bursts", spans, {"burst"}, bo);
     });
     /* the constant-Q time grid is made by `select_time_grid` (rule constant_q) after the subject is reopened */
   }

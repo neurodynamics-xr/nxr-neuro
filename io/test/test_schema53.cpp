@@ -11,7 +11,7 @@
 #include "nxr/io/measurement_query.h"
 #include "nxr/io/selection_store.h"
 #include "nxr/io/task/task.h"
-#include "nxr/bst/frequency.h"
+#include "nxr/io/frequency.h"
 
 using namespace nxr::io;
 namespace fs = std::filesystem;

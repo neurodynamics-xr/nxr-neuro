@@ -12,7 +12,7 @@
 #include <iostream>
 
 #include "check.h"
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/expression/node.h"
 #include "nxr/io/array_reader.h"
 #include "nxr/io/yaml.h"

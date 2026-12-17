@@ -18,7 +18,7 @@
 #include "nxr/io/selection_store.h"
 #include "check.h"
 #include "store_at.h"
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/signal/timefilterbank.h"
 #include "nxr/io.h"
 #include "nxr/io/measures.h"
@@ -98,8 +98,8 @@ int main() {
         rec.data = view(xf, {M, T}); rec.array.chunks = Shape{M, width}; rec.array.compress = false; rec.cols.set("unit", "T");
         const std::string rid = sub.field(std::move(rec));
         if (name == "rest_c") {
-          nxr::bst::TimeSpansOptions bo; bo.line_id = tid; bo.of_field_id = rid; bo.description = "bad segments";
-          nxr::bst::time_spans(sub, "time/rest_c_bad_segments", {{bad0, bad1, 0}}, {"BAD"}, bo);
+          nxr::io::TimeSpansOptions bo; bo.line_id = tid; bo.of_field_id = rid; bo.description = "bad segments";
+          nxr::io::time_spans(sub, "time/rest_c_bad_segments", {{bad0, bad1, 0}}, {"BAD"}, bo);
         }
       }
     });

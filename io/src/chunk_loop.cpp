@@ -278,7 +278,7 @@ ProjectionOf load_projection(const Database& db, const Store& store, const Row& 
   const auto mid = opt_text(recording, "manifold_id");
   const auto f = mid ? db.one("SELECT d.manifold_id AS manifold_id FROM manifold p JOIN geometry_dimension d ON d.geometry_id = p.geometry_id WHERE p.id = ? ORDER BY d.ordinal LIMIT 1", {V(*mid)})
                      : std::optional<Row>();
-  const std::vector<nxr::bst::StoredProjector> ps = f ? nxr::bst::stored_projectors(db, store, text(*f, "manifold_id")) : std::vector<nxr::bst::StoredProjector>();
+  const std::vector<nxr::io::StoredProjector> ps = f ? nxr::io::stored_projectors(db, store, text(*f, "manifold_id")) : std::vector<nxr::io::StoredProjector>();
   std::vector<std::string> stored;
   for (const auto& p : ps) stored.push_back(p.name);
   check_projector_names(option, stored);
@@ -291,15 +291,15 @@ ProjectionOf load_projection(const Database& db, const Store& store, const Row& 
                                    : "Brainstorm in_fread: the status-1 projectors, SSP vectors stacked and re-orthogonalised (singular values below 1% of the largest dropped), the others in the file's order"}};
   if (named) out.record["chosen"] = option.names;
   if (option.choice == Projectors::Choice::none) return out;
-  std::vector<nxr::bst::StoredProjector> sel;                         // named: those projectors, as if active (the caller chose them); active: all, the rule picks status 1
+  std::vector<nxr::io::StoredProjector> sel;                         // named: those projectors, as if active (the caller chose them); active: all, the rule picks status 1
   if (named) {
     for (const auto& p : ps)
-      if (std::find(option.names.begin(), option.names.end(), p.name) != option.names.end()) { nxr::bst::StoredProjector q = p; q.status = 1; sel.push_back(std::move(q)); }
+      if (std::find(option.names.begin(), option.names.end(), p.name) != option.names.end()) { nxr::io::StoredProjector q = p; q.status = 1; sel.push_back(std::move(q)); }
   }
-  const std::vector<nxr::bst::StoredProjector>& use = named ? sel : ps;
+  const std::vector<nxr::io::StoredProjector>& use = named ? sel : ps;
   std::vector<std::string> used;
-  nxr::bst::ProjectorRule rule;                                       // status 1, every channel, the vectors as stored (Brainstorm's BuildProjector(Projector, 1))
-  std::vector<double> m = nxr::bst::joint_projector(use, rule, &used);
+  nxr::io::ProjectorRule rule;                                       // status 1, every channel, the vectors as stored (Brainstorm's BuildProjector(Projector, 1))
+  std::vector<double> m = nxr::io::joint_projector(use, rule, &used);
   out.record["applied"] = used;
   if (m.empty()) return out;
   auto lp = std::make_shared<LoadProjection>();

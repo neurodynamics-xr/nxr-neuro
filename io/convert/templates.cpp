@@ -9,7 +9,7 @@
 #include <limits>
 #include <set>
 
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/bst/mat.h"
 #include "nxr/bst/subject.h"
 #include "nxr/io/default_subject.h"
@@ -341,12 +341,12 @@ void write_head_landmarks(SubjectWriter& sub, const std::string& cs_key, const H
   m.populate = [&sub, path, pos, mid](nxr::io::Store&, const std::string&) { sub.write_array(path, view(pos, {3, 3}), {}, std::nullopt, "manifold", mid); };
   m.cols.json("producer_json", producer);
   sub.manifold(std::move(m));
-  nxr::bst::LabellingOptions lo;
+  nxr::io::LabellingOptions lo;
   lo.manifold_id = mid;
   lo.dictionary = name + "_names";
   lo.scope = "subject";
   lo.description = "the landmarks' names: the nasion, the left and the right preauricular points";
-  nxr::bst::labelling(sub, path + "_names", {0, 1, 2}, {"NAS", "LPA", "RPA"}, lo);
+  nxr::io::labelling(sub, path + "_names", {0, 1, 2}, {"NAS", "LPA", "RPA"}, lo);
 }
 
 // ── HCP-1065 ──────────────────────────────────────────────────────────────────────────────────────────────────

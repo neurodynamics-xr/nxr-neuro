@@ -18,7 +18,7 @@
 
 #include "check.h"
 #include "mesh_helpers.h"
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/io/array_reader.h"
 #include "nxr/io/statistic.h"
 #include "nxr/io/subject_api.h"
@@ -75,14 +75,14 @@ int main() {
     GeometrySpec g; g.form = "stored"; g.cs_key = "scs"; g.positions_path = "sensor/sensors"; m.geometry = g;
     m.populate = [&](nxr::io::Store&, const std::string&) { sub.write_array("sensor/sensors", view(cpos, {M, 3}), {}, std::nullopt, "manifold", cid); };
     sub.manifold(std::move(m));
-    nxr::bst::label_set(sub, "sensor/sensors_labels", {{"type", std::vector<std::int64_t>(M, 0), {"MEG MAG"}, {}}, {"quality", std::vector<std::int64_t>(M, 0), {"good"}, {}}}, cid, "the montage families", std::nullopt,
+    nxr::io::label_set(sub, "sensor/sensors_labels", {{"type", std::vector<std::int64_t>(M, 0), {"MEG MAG"}, {}}, {"quality", std::vector<std::int64_t>(M, 0), {"good"}, {}}}, cid, "the montage families", std::nullopt,
                         [](const std::string& fam) { return std::make_pair(fam, std::string("app")); });
     {
       std::vector<std::int64_t> number(static_cast<std::size_t>(M));
       for (std::int64_t i = 0; i < M; ++i) number[static_cast<std::size_t>(i)] = i;
-      nxr::bst::LabellingOptions lo;
+      nxr::io::LabellingOptions lo;
       lo.manifold_id = cid; lo.dictionary = "sensors_names"; lo.description = "the channel names";
-      nxr::bst::labelling(sub, "sensor/sensors_names", number, names, lo);
+      nxr::io::labelling(sub, "sensor/sensors_names", number, names, lo);
     }
     ManifoldSpec tm;
     tm.name = "rest_time"; tm.path = "time/rest_time"; tm.type = "line"; tm.n_vertices = T;
@@ -235,13 +235,13 @@ int main() {
     GeometrySpec g; g.form = "stored"; g.cs_key = "scs"; g.positions_path = "sensor/" + set; m.geometry = g;
     m.populate = [&](nxr::io::Store&, const std::string&) { sub.write_array("sensor/" + set, view(cpos, {n, 3}), {}, std::nullopt, "manifold", cid); };
     sub.manifold(std::move(m));
-    nxr::bst::label_set(sub, "sensor/" + set + "_labels", {{"type", std::vector<std::int64_t>(n, 0), {"MEG MAG"}, {}}, {"quality", std::vector<std::int64_t>(n, 0), {"good"}, {}}}, cid, "the montage families",
+    nxr::io::label_set(sub, "sensor/" + set + "_labels", {{"type", std::vector<std::int64_t>(n, 0), {"MEG MAG"}, {}}, {"quality", std::vector<std::int64_t>(n, 0), {"good"}, {}}}, cid, "the montage families",
                         std::nullopt, [](const std::string& fam) { return std::make_pair(fam, std::string("app")); });
     std::vector<std::int64_t> number(static_cast<std::size_t>(n));
     for (std::int64_t i = 0; i < n; ++i) number[static_cast<std::size_t>(i)] = i;
-    nxr::bst::LabellingOptions lo;
+    nxr::io::LabellingOptions lo;
     lo.manifold_id = cid; lo.dictionary = set + "_names"; lo.description = "the channel names";
-    nxr::bst::labelling(sub, "sensor/" + set + "_names", number, set_names, lo);
+    nxr::io::labelling(sub, "sensor/" + set + "_names", number, set_names, lo);
     ManifoldSpec tm;
     tm.name = recording + "_time"; tm.path = "time/" + recording + "_time"; tm.type = "line"; tm.n_vertices = T;
     tm.topology = {"lattice", 1, 1, std::nullopt, {}};

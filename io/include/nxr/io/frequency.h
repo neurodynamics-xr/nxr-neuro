@@ -14,7 +14,7 @@
 
 #include "nxr/io/writer.h"
 
-namespace nxr::bst {
+namespace nxr::io {
 
 constexpr const char* kFrequencyName = "Frequency";
 constexpr const char* kBandsName = "bands";
@@ -41,4 +41,4 @@ nxr::io::Json band_ref(nxr::io::Database& db, const std::string& name, double lo
 // `<stem>_<band>` as a node name
 std::string band_field_name(const std::string& stem, const std::string& band);
 
-}  // namespace nxr::bst
+}  // namespace nxr::io

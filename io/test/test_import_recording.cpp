@@ -10,7 +10,7 @@
 #include <fstream>
 
 #include "check.h"
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/io/layout.h"
 #include "nxr/convert/recording.h"
 #include "nxr/convert/sensor_frames.h"
@@ -117,9 +117,9 @@ int main() {
     m.populate = [&sub, mpath, pos, mid](Store&, const std::string&) { sub.write_array(mpath, view(pos, {3, 3}), {}, std::nullopt, "manifold", mid); };
     m.cols.json("producer_json", Json{{"aliases", Json{{"MAG000", "T7"}}}});
     sub.manifold(std::move(m));
-    nxr::bst::LabellingOptions lo;
+    nxr::io::LabellingOptions lo;
     lo.manifold_id = mid; lo.dictionary = mname + "_names"; lo.scope = "subject";
-    nxr::bst::labelling(sub, mpath + "_names", {0, 1, 2}, {"EEG004", "eeg005", "T7"}, lo);   // "eeg005" differs in case from the file's EEG005: not a match
+    nxr::io::labelling(sub, mpath + "_names", {0, 1, 2}, {"EEG004", "eeg005", "T7"}, lo);   // "eeg005" differs in case from the file's EEG005: not a match
     sub.complete();
     }
     DatasetWriter w = open_package_writer(pkg);

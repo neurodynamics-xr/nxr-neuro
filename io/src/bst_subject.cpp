@@ -11,12 +11,13 @@
 #include "nxr/bst/fibers.h"
 #include "nxr/bst/mri.h"
 #include "nxr/bst/maps.h"
-#include "nxr/bst/pyrepr.h"
+#include "nxr/io/pyrepr.h"
 #include "nxr/bst/session.h"
 #include "nxr/bst/timefreq.h"
 #include "nxr/io/layout.h"
 
 namespace nxr::bst {
+using nxr::io::str_repr;
 
 namespace fs = std::filesystem;
 namespace code = nxr::io::code;

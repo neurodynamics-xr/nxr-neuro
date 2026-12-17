@@ -6,11 +6,13 @@
 #include <set>
 
 #include "bst_pyvalue.h"
-#include "nxr/bst/frequency.h"
+#include "nxr/io/frequency.h"
 #include "nxr/bst/subject.h"
 #include "nxr/io/layout.h"
 
 namespace nxr::bst {
+using nxr::io::band_ref;
+using nxr::io::band_field_name;
 
 namespace code = nxr::io::code;
 namespace fs = std::filesystem;

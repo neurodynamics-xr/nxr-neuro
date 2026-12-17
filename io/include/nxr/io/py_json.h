@@ -5,14 +5,14 @@
 #include <cstdlib>
 #include <string>
 
-#include "nxr/bst/pyrepr.h"
+#include "nxr/io/pyrepr.h"
 #include "nxr/io/json_text.h"
 
 namespace pyjson {
 
 using nxr::io::Json;
 
-using nxr::bst::float_repr;
+using nxr::io::float_repr;
 
 inline void string_out(const std::string& s, std::string& out) {
   out += '"';

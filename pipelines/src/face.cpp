@@ -15,7 +15,7 @@
 #include <set>
 #include <sstream>
 
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/io.h"
 #include "nxr/io/catalogue.h"
 #include "nxr/grids/grid.h"
@@ -1471,14 +1471,14 @@ fs::path synthetic_dataset(const fs::path& datastore, const std::string& name, c
         number[static_cast<std::size_t>(i)] = i;
         channel_names.push_back("C" + std::to_string(i));
       }
-      nxr::bst::LabellingOptions names;   // the channel names, one level a channel (as an importer stores a montage's)
+      nxr::io::LabellingOptions names;   // the channel names, one level a channel (as an importer stores a montage's)
       names.manifold_id = cid;
       names.dictionary = "sensors_names";
       names.description = "the channel names";
-      nxr::bst::labelling(sub, "sensor/sensors_names", number, channel_names, names);
+      nxr::io::labelling(sub, "sensor/sensors_names", number, channel_names, names);
       std::vector<std::int64_t> family(static_cast<std::size_t>(M), 0), quality(static_cast<std::size_t>(M), 0);
       quality.back() = 1;
-      nxr::bst::label_set(sub, "sensor/sensors_labels", {{"type", family, {"MEG MAG"}, {}}, {"unit", family, {"T"}, {}}, {"quality", quality, {"good", "bad"}, {}}}, cid, "the montage families", std::nullopt,
+      nxr::io::label_set(sub, "sensor/sensors_labels", {{"type", family, {"MEG MAG"}, {}}, {"unit", family, {"T"}, {}}, {"quality", quality, {"good", "bad"}, {}}}, cid, "the montage families", std::nullopt,
                           [](const std::string& fam) { return std::make_pair(fam, std::string("app")); });
       ManifoldSpec tm;
       tm.name = recording + "_time";
@@ -1512,11 +1512,11 @@ fs::path synthetic_dataset(const fs::path& datastore, const std::string& name, c
       rec.cols.set("unit", "T");
       rec.cols.json("producer_json", Json{{"kind", "recording"}});
       const std::string rid = sub.field(std::move(rec));
-      nxr::bst::TimeSpansOptions so;
+      nxr::io::TimeSpansOptions so;
       so.line_id = tid;
       so.of_field_id = rid;
       so.description = "bad segments";
-      nxr::bst::time_spans(sub, "time/" + recording + "_bad_segments", {{bad_start, bad_stop, 0}}, {"BAD"}, so);
+      nxr::io::time_spans(sub, "time/" + recording + "_bad_segments", {{bad_start, bad_stop, 0}}, {"BAD"}, so);
     });
   }
   const fs::path folder = ds.folder();

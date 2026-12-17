@@ -5,7 +5,7 @@
 #include <cstdlib>
 #include <string>
 
-namespace nxr::bst {
+namespace nxr::io {
 
 // repr(float): the shortest digits that read back the same, in Python's layout (1.0, 0.0001, 1e-05, 1.5e+16)
 inline std::string float_repr(double x) {
@@ -61,4 +61,4 @@ inline std::string str_repr(const std::string& s) {
   return out;
 }
 
-}  // namespace nxr::bst
+}  // namespace nxr::io
