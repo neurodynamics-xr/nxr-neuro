@@ -6,7 +6,7 @@
 namespace nxr::io::classes {
 namespace {
 // the view columns that hold JSON text (lists and parameters), given back parsed
-const char* const kJsonColumns[] = {"factors", "centres", "extents", "values"};
+const char* const kJsonColumns[] = {"factors", "centres", "extents", "values", "names", "shape", "grid_parameters", "linear"};
 template <class Row> Json attributes(const std::optional<Row>& row) {
   Json j = row->to_json();
   j.erase("object_id");

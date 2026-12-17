@@ -16,6 +16,18 @@ const char* store_sql() {
 }
 
 namespace {
+// THE VIEWS are the code's, never a file's: every connection makes the classes' attribute views (store.sql from its attributes heading on) as
+// temporary views when it opens a store, so a store made by an older build reads with today's rules, and a read-only connection can read them
+const char* const kViewsHeading = "-- THE CLASSES' ATTRIBUTES";
+std::string store_tables_sql() {
+  const std::string sql = store_sql();
+  return sql.substr(0, sql.find(kViewsHeading));
+}
+void make_views(const Database& db) {
+  std::string views = std::string(store_sql()).substr(std::string(store_sql()).find(kViewsHeading));
+  for (std::size_t at = 0; (at = views.find("CREATE VIEW ", at)) != std::string::npos; at += 17) views.replace(at, 12, "CREATE TEMP VIEW ");
+  db.exec_script(views);
+}
 const char* type_table(const std::string& cls) {
   if (cls == "manifold") return "manifold_type";
   if (cls == "field") return "field_type";
@@ -65,7 +77,8 @@ ObjectStore ObjectStore::create(const fs::path& file) {
   if (fs::exists(file)) throw Error(code::already_exists, file.string() + ": a store is made on a new file");
   Database db = Database::open_plain(file, true);
   db.value("PRAGMA journal_mode = WAL");   // readers never wait on a writer
-  db.exec_script(store_sql());
+  db.exec_script(store_tables_sql());
+  make_views(db);
   db.execute("INSERT INTO meta (key, value) VALUES ('format', ?), ('created_utc', ?)", {std::to_string(kStoreFormat), now_utc()});
   ObjectStore store(std::move(db), true);
   // every store holds the operations library: one operator object per row, named by its id in the store's own scope
@@ -155,6 +168,7 @@ ObjectStore ObjectStore::open(const fs::path& file, bool read_only) {
     throw Error(code::schema_version, file.string() + ": format " + std::to_string(version) + ", not the object store's " + std::to_string(kStoreFormat) +
                                           (version > 0 && version < kStoreFormat ? " (convert it first: nxr-neuro migrate store)" : ""));
   if (!read_only) db.value("PRAGMA journal_mode = WAL");
+  make_views(db);
   return ObjectStore(std::move(db), !read_only);
 }
 

@@ -74,7 +74,7 @@ int main() {
   for (const char* name : {"sensors", "clock"}) {
     const auto m = subject->manifold(name);
     const Json now = properties_of(store.database(), mapped.ids.at(m->id()));
-    for (const char* key : {"kind", "n_vertices", "n_edges", "n_faces", "n_volumes"}) {
+    for (const char* key : {"kind", "n_vertices", "n_edges", "n_faces", "n_volumes", "origin", "spacing", "rate", "names"}) {
       const bool same = now[key] == m->property(key);
       if (!same) std::fprintf(stderr, "%s.%s: store %s, schema 56 %s\n", name, key, now[key].dump().c_str(), m->property(key).dump().c_str());
       CHECK(same);
@@ -83,7 +83,7 @@ int main() {
   for (const char* name : {"gain", "recording"}) {
     const auto f = subject->field(name);
     const Json now = properties_of(store.database(), mapped.ids.at(f->id()));
-    for (const char* key : {"value_type", "n_components", "unit", "data_type", "cell"}) {
+    for (const char* key : {"value_type", "n_components", "unit", "data_type", "cell", "rate", "n_samples", "n_channels"}) {
       const bool same = now[key] == f->property(key);
       if (!same) std::fprintf(stderr, "%s.%s: store %s, schema 56 %s\n", name, key, now[key].dump().c_str(), f->property(key).dump().c_str());
       CHECK(same);
@@ -98,6 +98,7 @@ int main() {
     CHECK(now["manifold"] == mapped.ids.at(subject->manifold("sensors")->id()));
     const Json sides = properties_of(store.database(), mapped.ids.at(subject->selection("sides")->id()));
     CHECK(sides["class"] == "field" && sides["value_structure"].is_null() && !sides["values_in"].is_null());
+    CHECK(sides["names"] == Json::array({"left", "right"}));   // a labelling's code names: its lookup table's point labels
     const auto regions = properties_of(store.database(), sides["values_in"].get<std::string>());
     CHECK(regions["kind"] == "points" && regions["n_vertices"] == 2);
     CHECK(store.object(sides["values_in"].get<std::string>())->labels.size() == 2);
@@ -125,6 +126,8 @@ int main() {
     CHECK(now["linearity"] == "linear" && now["from_manifold"] == mapped.ids.at(subject->manifold("sensors")->id()));
   }
   CHECK(properties_of(store.database(), mapped.ids.at(subject->operator_("mix")->id()))["n_rows"] == 4);
+  CHECK(properties_of(store.database(), mapped.ids.at(subject->operator_("mix")->id()))["linear"] == true);
+  CHECK(properties_of(store.database(), mapped.ids.at(subject->field("recording")->id()))["shape"] == Json::array({40}));
   CHECK(properties_of(store.database(), mapped.ids.at(subject->operator_("mix")->id()))["library_id"] == "L-E11");
   CHECK(properties_of(store.database(), mapped.ids.at(subject->operator_("pick")->id()))["toolbox"] ==
         properties_of(store.database(), store.resolve(RefScope{"", ""}, "L-M19").value())["toolbox"]);
@@ -168,6 +171,17 @@ int main() {
         CHECK_EQ(incremental.records.size(), std::size_t(1));
         CHECK(kept.object(incremental.records[0].id()).has_value());   // the same object the conversion kept
         std::fprintf(stderr, "fixture: one row mapped against the kept store in %.1f ms\n", 1000 * std::chrono::duration<double>(t4 - t3).count());
+        // every object's attributes, read through the views (rows only)
+        std::size_t read = 0, timed = 0;
+        const auto t5 = std::chrono::steady_clock::now();
+        for (const auto& r : kept.database().all("SELECT id FROM object WHERE class IN ('manifold', 'field', 'selection', 'operator')")) {
+          const Json p = properties_of(kept.database(), text(r, "id"));
+          ++read;
+          if (!p["rate"].is_null()) ++timed;
+        }
+        const auto t6 = std::chrono::steady_clock::now();
+        CHECK(timed > 0);   // the recordings and their time lines
+        std::fprintf(stderr, "fixture: attributes of %zu objects in %.0f ms (%zu with a rate)\n", read, 1000 * std::chrono::duration<double>(t6 - t5).count(), timed);
       }
       int read = 0;
       for (const auto& r : m.records) read += properties_of(s.database(), r.id()).contains("class");

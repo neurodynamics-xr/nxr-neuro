@@ -311,7 +311,17 @@ CREATE TABLE array (
 -- THE CLASSES' ATTRIBUTES (design §8c, one layer): each view's row is its class's attributes, every column named as the class names it; the generator
 -- writes the classes' accessors from these columns, and nothing renames or computes an attribute elsewhere.
 
--- a manifold: its cell counts, rank and convenience kind (points, line, curve, graph, surface, tetrahedral), its grid, its positions' frame and unit
+-- a manifold's POSITIONS: its degree-0 torsor field, with the frame, the unit and (a regular grid's) origin and spacing it was made with
+CREATE VIEW manifold_positions AS
+SELECT x.manifold_id AS manifold_id, x.object_id AS field_id, p.coordinate_system AS coordinate_system, p.unit AS unit,
+       CAST(CASE WHEN json_extract(d.parameters, '$.type') = 'regular grid' THEN json_extract(d.parameters, '$.origin') END AS REAL) AS origin,
+       CAST(CASE WHEN json_extract(d.parameters, '$.type') = 'regular grid' THEN json_extract(d.parameters, '$.spacing') END AS REAL) AS spacing
+FROM factor x JOIN field_type p ON p.object_id = x.object_id AND p.value_structure = 'torsor'
+JOIN object o ON o.id = x.object_id LEFT JOIN derivation d ON d.id = o.derivation_id
+WHERE x.degree = 0;
+
+-- a manifold: its cell counts, rank and convenience kind (points, line, curve, graph, surface, tetrahedral), its grid, its positions' frame and unit;
+-- a regular line's origin and spacing (and a time line's rate); its points' names (point labels)
 CREATE VIEW manifold_attributes AS
 SELECT m.object_id AS object_id,
        CAST(CASE m.rank WHEN 3 THEN 'tetrahedral' WHEN 2 THEN 'surface'
@@ -322,11 +332,15 @@ SELECT m.object_id AS object_id,
               ELSE 'line' END)
             ELSE 'points' END AS TEXT) AS kind,
        m.rank AS rank, m.n0 AS n_vertices, m.n1 AS n_edges, m.n2 AS n_faces, m.n3 AS n_volumes,
-       g.kind AS grid, g.depth AS grid_depth,
-       (SELECT p.coordinate_system FROM factor x JOIN field_type p ON p.object_id = x.object_id
-        WHERE x.manifold_id = m.object_id AND x.degree = 0 AND p.value_structure = 'torsor' LIMIT 1) AS coordinate_system,
-       (SELECT p.unit FROM factor x JOIN field_type p ON p.object_id = x.object_id
-        WHERE x.manifold_id = m.object_id AND x.degree = 0 AND p.value_structure = 'torsor' LIMIT 1) AS unit
+       g.kind AS grid, g.depth AS grid_depth, g.parameters AS grid_parameters,
+       CAST(json_extract(g.parameters, '$.measure') AS REAL) AS measure,
+       (SELECT q.coordinate_system FROM manifold_positions q WHERE q.manifold_id = m.object_id LIMIT 1) AS coordinate_system,
+       (SELECT q.unit FROM manifold_positions q WHERE q.manifold_id = m.object_id LIMIT 1) AS unit,
+       (SELECT q.origin FROM manifold_positions q WHERE q.manifold_id = m.object_id AND q.spacing IS NOT NULL LIMIT 1) AS origin,
+       (SELECT q.spacing FROM manifold_positions q WHERE q.manifold_id = m.object_id AND q.spacing IS NOT NULL LIMIT 1) AS spacing,
+       CAST((SELECT 1.0 / q.spacing FROM manifold_positions q WHERE q.manifold_id = m.object_id AND q.unit = 's' AND q.spacing > 0 LIMIT 1) AS REAL) AS rate,
+       CASE WHEN EXISTS (SELECT 1 FROM point_label l WHERE l.manifold_id = m.object_id)
+            THEN (SELECT json_group_array(l.name ORDER BY l.point) FROM point_label l WHERE l.manifold_id = m.object_id) END AS names
 FROM manifold_type m LEFT JOIN grid g ON g.manifold_id = m.object_id;
 
 -- a field: its values' structure and its reading as a value type; its domain (the factor's kind for one factor; image or volume for two or three
@@ -357,13 +371,23 @@ SELECT f.object_id AS object_id, f.value_structure AS value_structure, f.number_
        (SELECT json_group_array(x.manifold_id ORDER BY x.position) FROM factor x WHERE x.object_id = f.object_id) AS factors,
        CAST(coalesce((SELECT x.degree || CASE WHEN x.dual THEN '*' ELSE '' END FROM factor x JOIN manifold_attributes k ON k.object_id = x.manifold_id
                       WHERE x.object_id = f.object_id AND k.kind <> 'line' ORDER BY x.position DESC LIMIT 1), '0') AS TEXT) AS cell,
-       a.dtype AS data_type, a.layout AS layout, a.nnz AS nnz
+       a.dtype AS data_type, a.layout AS layout, a.nnz AS nnz, a.shape AS shape,
+       -- a TIME-RESOLVED field's: the time line among its factors (its rate and samples), the points of the others (its channels)
+       CAST((SELECT k.rate FROM factor x JOIN manifold_attributes k ON k.object_id = x.manifold_id
+        WHERE x.object_id = f.object_id AND k.rate IS NOT NULL ORDER BY x.position LIMIT 1) AS REAL) AS rate,
+       CAST((SELECT k.n_vertices FROM factor x JOIN manifold_attributes k ON k.object_id = x.manifold_id
+        WHERE x.object_id = f.object_id AND k.rate IS NOT NULL ORDER BY x.position LIMIT 1) AS INTEGER) AS n_samples,
+       CAST(CASE WHEN EXISTS (SELECT 1 FROM factor x JOIN manifold_attributes k ON k.object_id = x.manifold_id WHERE x.object_id = f.object_id AND k.rate IS NOT NULL)
+            THEN (SELECT round(exp(sum(ln(k.n_vertices)))) FROM factor x JOIN manifold_attributes k ON k.object_id = x.manifold_id
+                  WHERE x.object_id = f.object_id AND k.rate IS NULL AND k.n_vertices > 0) END AS INTEGER) AS n_channels,
+       -- a labelling's: the names of its codes (its lookup table's point labels)
+       (SELECT k.names FROM manifold_attributes k WHERE k.object_id = f.values_in) AS names
 FROM field_type f LEFT JOIN array a ON a.object_id = f.object_id AND a.part = 'values';
 
 -- an operator: its place in the library (its toolbox's layer: 0 mathematics, 1 spaces, 2 domain compositions, 3 analyses), its two ends, its matrix
 CREATE VIEW operator_attributes AS
 SELECT o.object_id AS object_id, o.library_id AS library_id, o.name AS name, o.form AS form, o.form AS kind, o.family AS family,
-       o.toolbox AS toolbox, t.layer AS layer, o.linearity AS linearity,
+       o.toolbox AS toolbox, t.layer AS layer, o.linearity AS linearity, CASE WHEN o.linearity = 'linear' THEN 'true' ELSE 'false' END AS linear,
        i.manifold_id AS from_manifold, CAST(i.degree || CASE WHEN i.dual THEN '*' ELSE '' END AS TEXT) AS from_cell, i.value_structure AS from_value_structure,
        u.manifold_id AS to_manifold, CAST(u.degree || CASE WHEN u.dual THEN '*' ELSE '' END AS TEXT) AS to_cell, u.value_structure AS to_value_structure,
        a.layout AS layout, a.dtype AS data_type, a.nnz AS nnz,

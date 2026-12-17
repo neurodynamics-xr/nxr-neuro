@@ -810,6 +810,37 @@ struct Array {
   }
 };
 
+// the view `manifold_positions`
+struct ManifoldPositions {
+  static constexpr const char* table = "manifold_positions";
+  std::optional<std::string> manifold_id;
+  std::optional<std::string> field_id;
+  std::optional<std::string> coordinate_system;
+  std::optional<std::string> unit;
+  std::optional<double> origin;
+  std::optional<double> spacing;
+  static ManifoldPositions from_row(const Row& r) {
+    ManifoldPositions x;
+    x.manifold_id = opt_text(r, "manifold_id");
+    x.field_id = opt_text(r, "field_id");
+    x.coordinate_system = opt_text(r, "coordinate_system");
+    x.unit = opt_text(r, "unit");
+    x.origin = is_null(r, "origin") ? std::nullopt : std::optional<double>(std::get<double>(r.at("origin")));
+    x.spacing = is_null(r, "spacing") ? std::nullopt : std::optional<double>(std::get<double>(r.at("spacing")));
+    return x;
+  }
+  Json to_json() const {
+    Json j = Json::object();
+    j["manifold_id"] = manifold_id ? Json(*manifold_id) : Json();
+    j["field_id"] = field_id ? Json(*field_id) : Json();
+    j["coordinate_system"] = coordinate_system ? Json(*coordinate_system) : Json();
+    j["unit"] = unit ? Json(*unit) : Json();
+    j["origin"] = origin ? Json(*origin) : Json();
+    j["spacing"] = spacing ? Json(*spacing) : Json();
+    return j;
+  }
+};
+
 // the view `manifold_attributes`
 struct ManifoldAttributes {
   static constexpr const char* table = "manifold_attributes";
@@ -822,8 +853,14 @@ struct ManifoldAttributes {
   std::optional<std::int64_t> n_volumes;
   std::optional<std::string> grid;
   std::optional<std::int64_t> grid_depth;
+  std::optional<std::string> grid_parameters;
+  std::optional<double> measure;
   std::optional<std::string> coordinate_system;
   std::optional<std::string> unit;
+  std::optional<double> origin;
+  std::optional<double> spacing;
+  std::optional<double> rate;
+  std::optional<std::string> names;
   static ManifoldAttributes from_row(const Row& r) {
     ManifoldAttributes x;
     x.object_id = text(r, "object_id");
@@ -835,8 +872,14 @@ struct ManifoldAttributes {
     x.n_volumes = is_null(r, "n_volumes") ? std::nullopt : std::optional<std::int64_t>(integer(r, "n_volumes"));
     x.grid = opt_text(r, "grid");
     x.grid_depth = is_null(r, "grid_depth") ? std::nullopt : std::optional<std::int64_t>(integer(r, "grid_depth"));
+    x.grid_parameters = opt_text(r, "grid_parameters");
+    x.measure = is_null(r, "measure") ? std::nullopt : std::optional<double>(std::get<double>(r.at("measure")));
     x.coordinate_system = opt_text(r, "coordinate_system");
     x.unit = opt_text(r, "unit");
+    x.origin = is_null(r, "origin") ? std::nullopt : std::optional<double>(std::get<double>(r.at("origin")));
+    x.spacing = is_null(r, "spacing") ? std::nullopt : std::optional<double>(std::get<double>(r.at("spacing")));
+    x.rate = is_null(r, "rate") ? std::nullopt : std::optional<double>(std::get<double>(r.at("rate")));
+    x.names = opt_text(r, "names");
     return x;
   }
   Json to_json() const {
@@ -850,8 +893,14 @@ struct ManifoldAttributes {
     j["n_volumes"] = n_volumes ? Json(*n_volumes) : Json();
     j["grid"] = grid ? Json(*grid) : Json();
     j["grid_depth"] = grid_depth ? Json(*grid_depth) : Json();
+    j["grid_parameters"] = grid_parameters ? Json(*grid_parameters) : Json();
+    j["measure"] = measure ? Json(*measure) : Json();
     j["coordinate_system"] = coordinate_system ? Json(*coordinate_system) : Json();
     j["unit"] = unit ? Json(*unit) : Json();
+    j["origin"] = origin ? Json(*origin) : Json();
+    j["spacing"] = spacing ? Json(*spacing) : Json();
+    j["rate"] = rate ? Json(*rate) : Json();
+    j["names"] = names ? Json(*names) : Json();
     return j;
   }
 };
@@ -875,6 +924,11 @@ struct FieldAttributes {
   std::optional<std::string> data_type;
   std::optional<std::string> layout;
   std::optional<std::int64_t> nnz;
+  std::optional<std::string> shape;
+  std::optional<double> rate;
+  std::optional<std::int64_t> n_samples;
+  std::optional<std::int64_t> n_channels;
+  std::optional<std::string> names;
   static FieldAttributes from_row(const Row& r) {
     FieldAttributes x;
     x.object_id = text(r, "object_id");
@@ -893,6 +947,11 @@ struct FieldAttributes {
     x.data_type = opt_text(r, "data_type");
     x.layout = opt_text(r, "layout");
     x.nnz = is_null(r, "nnz") ? std::nullopt : std::optional<std::int64_t>(integer(r, "nnz"));
+    x.shape = opt_text(r, "shape");
+    x.rate = is_null(r, "rate") ? std::nullopt : std::optional<double>(std::get<double>(r.at("rate")));
+    x.n_samples = is_null(r, "n_samples") ? std::nullopt : std::optional<std::int64_t>(integer(r, "n_samples"));
+    x.n_channels = is_null(r, "n_channels") ? std::nullopt : std::optional<std::int64_t>(integer(r, "n_channels"));
+    x.names = opt_text(r, "names");
     return x;
   }
   Json to_json() const {
@@ -913,6 +972,11 @@ struct FieldAttributes {
     j["data_type"] = data_type ? Json(*data_type) : Json();
     j["layout"] = layout ? Json(*layout) : Json();
     j["nnz"] = nnz ? Json(*nnz) : Json();
+    j["shape"] = shape ? Json(*shape) : Json();
+    j["rate"] = rate ? Json(*rate) : Json();
+    j["n_samples"] = n_samples ? Json(*n_samples) : Json();
+    j["n_channels"] = n_channels ? Json(*n_channels) : Json();
+    j["names"] = names ? Json(*names) : Json();
     return j;
   }
 };
@@ -929,6 +993,7 @@ struct OperatorAttributes {
   std::optional<std::string> toolbox;
   std::optional<std::int64_t> layer;
   std::optional<std::string> linearity;
+  std::optional<std::string> linear;
   std::optional<std::string> from_manifold;
   std::optional<std::string> from_cell;
   std::optional<std::string> from_value_structure;
@@ -951,6 +1016,7 @@ struct OperatorAttributes {
     x.toolbox = opt_text(r, "toolbox");
     x.layer = is_null(r, "layer") ? std::nullopt : std::optional<std::int64_t>(integer(r, "layer"));
     x.linearity = opt_text(r, "linearity");
+    x.linear = opt_text(r, "linear");
     x.from_manifold = opt_text(r, "from_manifold");
     x.from_cell = opt_text(r, "from_cell");
     x.from_value_structure = opt_text(r, "from_value_structure");
@@ -975,6 +1041,7 @@ struct OperatorAttributes {
     j["toolbox"] = toolbox ? Json(*toolbox) : Json();
     j["layer"] = layer ? Json(*layer) : Json();
     j["linearity"] = linearity ? Json(*linearity) : Json();
+    j["linear"] = linear ? Json(*linear) : Json();
     j["from_manifold"] = from_manifold ? Json(*from_manifold) : Json();
     j["from_cell"] = from_cell ? Json(*from_cell) : Json();
     j["from_value_structure"] = from_value_structure ? Json(*from_value_structure) : Json();
