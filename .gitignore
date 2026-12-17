@@ -68,3 +68,7 @@ bindings/dist/
 
 # superpowers designs and plans: working notes, never published
 /docs/superpowers/
+
+# charts (TypeScript package)
+charts/node_modules/
+charts/dist/

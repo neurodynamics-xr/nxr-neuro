@@ -40,6 +40,7 @@ more than it measures.
 | `pipelines/` | `nxr_pipelines` | the glue: read with `io`, compute with `compute` and `meeg`, write with `io`, cached |
 | `session/` | `nxr_session` | the objects in play (manifolds, fields, selections, operators, made or stored), `check_fits`, `describe`, the engines that run a description, and the copies of a session kept identical |
 | `cli/` | `nxr-neuro` | the command |
+| `charts/` | `@nxr/charts` | the rendering and GPU face (TypeScript, three.js WebGPU): figures, axes, drawables; being refactored onto the four classes |
 | `bindings/` | | the faces of every library: Python, MATLAB, Node and WebAssembly; no maths or logic of their own |
 
 The architecture is strict and documented in [ARCHITECTURE.md](ARCHITECTURE.md): data loading, preparation and type checks, a graph of pure functions, and
