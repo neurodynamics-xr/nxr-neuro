@@ -559,7 +559,7 @@ void map_measurements(const Database& db, const fs::path& folder, const Imported
 }
 
 // OPERATORS (§8a): a stored matrix is an import of a linear operator; one stated by its method (analytic) is made by the library's operator for its
-// kind from the manifold it acts on. Its two ends are slots x (from) and y (to). The kind names its library row where one exists.
+// kind from the manifold it acts on. Its two ends, x (from) and y (to), are its from_ and to_ columns. The kind names its library row where one exists.
 void map_operators(const Database& db, const fs::path& folder, const std::map<std::string, std::string>& library, const Imported& imported,
                    const Named& ref, Known& known) {
   Mapped56& out = known.out;
@@ -583,18 +583,19 @@ void map_operators(const Database& db, const fs::path& folder, const std::map<st
     } else {
       out.notes.push_back(text(r, "name") + ": kind '" + kind + "' has no library row");
     }
-    rec.type = t;
-    const auto end = [&](const char* direction, const char* name, const char* prefix, const std::vector<std::pair<std::int64_t, std::int64_t>>& cells) {
-      Json slot{{"direction", direction}, {"position", 0}, {"name", name}, {"class", "field"}, {"degree", cells[0].first}, {"dual", cells[0].second}};
-      if (const auto m = opt_text(r, std::string(prefix) + "_manifold_id")) if (const auto id = known.id(*m)) slot["manifold_id"] = *id;
-      if (const auto vt = opt_text(r, std::string(prefix) + "_value_type")) {
+    const auto end = [&](const std::string& prefix, const std::vector<std::pair<std::int64_t, std::int64_t>>& cells) {
+      t[prefix + "_degree"] = cells[0].first;
+      t[prefix + "_dual"] = cells[0].second;
+      if (const auto m = opt_text(r, prefix + "_manifold_id")) if (const auto id = known.id(*m)) t[prefix + "_manifold_id"] = *id;
+      if (const auto vt = opt_text(r, prefix + "_value_type")) {
         Json coefficients;
         value_type_into(coefficients, *vt, 1);
-        slot["value_structure"] = coefficients["value_structure"];
+        t[prefix + "_value_structure"] = coefficients["value_structure"];
       }
-      return slot;
     };
-    rec.slots = {end("in", "x", "from", from_cells), end("out", "y", "to", to_cells)};
+    end("from", from_cells);
+    end("to", to_cells);
+    rec.type = t;
     const std::vector<std::int64_t> shape{number(r, "n_rows").value_or(0), number(r, "n_cols").value_or(0)};
     const auto path = opt_text(r, "path");
     if (layout == "analytic" || !path) {

@@ -281,30 +281,6 @@ struct Dtype {
   }
 };
 
-// the table `engine`
-struct Engine {
-  static constexpr const char* table = "engine";
-  std::string name{};
-  std::string meaning{};
-  // its columns, for conditions (query.h): `Engine::col::name`
-  struct col {
-    static constexpr Column<std::string> name{"engine", "name"};
-    static constexpr Column<std::string> meaning{"engine", "meaning"};
-  };
-  static Engine from_row(const Row& r) {
-    Engine x;
-    x.name = text(r, "name");
-    x.meaning = text(r, "meaning");
-    return x;
-  }
-  Json to_json() const {
-    Json j = Json::object();
-    j["name"] = name;
-    j["meaning"] = meaning;
-    return j;
-  }
-};
-
 // the table `subject`
 struct Subject {
   static constexpr const char* table = "subject";
@@ -832,12 +808,28 @@ struct Operator {
   std::optional<std::string> library_id;
   std::string form{};
   std::string linearity{};
+  std::optional<std::string> from_manifold_id;
+  std::optional<std::int64_t> from_degree;
+  std::optional<std::int64_t> from_dual;
+  std::optional<std::string> from_value_structure;
+  std::optional<std::string> to_manifold_id;
+  std::optional<std::int64_t> to_degree;
+  std::optional<std::int64_t> to_dual;
+  std::optional<std::string> to_value_structure;
   // its columns, for conditions (query.h): `Operator::col::object_id`
   struct col {
     static constexpr Column<std::string> object_id{"operator", "object_id"};
     static constexpr Column<std::string> library_id{"operator", "library_id"};
     static constexpr Column<std::string> form{"operator", "form"};
     static constexpr Column<std::string> linearity{"operator", "linearity"};
+    static constexpr Column<std::string> from_manifold_id{"operator", "from_manifold_id"};
+    static constexpr Column<std::int64_t> from_degree{"operator", "from_degree"};
+    static constexpr Column<std::int64_t> from_dual{"operator", "from_dual"};
+    static constexpr Column<std::string> from_value_structure{"operator", "from_value_structure"};
+    static constexpr Column<std::string> to_manifold_id{"operator", "to_manifold_id"};
+    static constexpr Column<std::int64_t> to_degree{"operator", "to_degree"};
+    static constexpr Column<std::int64_t> to_dual{"operator", "to_dual"};
+    static constexpr Column<std::string> to_value_structure{"operator", "to_value_structure"};
   };
   static Operator from_row(const Row& r) {
     Operator x;
@@ -845,6 +837,14 @@ struct Operator {
     x.library_id = opt_text(r, "library_id");
     x.form = text(r, "form");
     x.linearity = text(r, "linearity");
+    x.from_manifold_id = opt_text(r, "from_manifold_id");
+    x.from_degree = is_null(r, "from_degree") ? std::nullopt : std::optional<std::int64_t>(integer(r, "from_degree"));
+    x.from_dual = is_null(r, "from_dual") ? std::nullopt : std::optional<std::int64_t>(integer(r, "from_dual"));
+    x.from_value_structure = opt_text(r, "from_value_structure");
+    x.to_manifold_id = opt_text(r, "to_manifold_id");
+    x.to_degree = is_null(r, "to_degree") ? std::nullopt : std::optional<std::int64_t>(integer(r, "to_degree"));
+    x.to_dual = is_null(r, "to_dual") ? std::nullopt : std::optional<std::int64_t>(integer(r, "to_dual"));
+    x.to_value_structure = opt_text(r, "to_value_structure");
     return x;
   }
   Json to_json() const {
@@ -853,98 +853,14 @@ struct Operator {
     j["library_id"] = library_id ? Json(*library_id) : Json();
     j["form"] = form;
     j["linearity"] = linearity;
-    return j;
-  }
-};
-
-// the table `slot`
-struct Slot {
-  static constexpr const char* table = "slot";
-  std::string operator_id{};
-  std::string direction{};
-  std::int64_t position{};
-  std::string name{};
-  std::string class_{};
-  std::optional<std::string> manifold_id;
-  std::optional<std::int64_t> degree;
-  std::optional<std::int64_t> dual;
-  std::optional<std::string> value_structure;
-  std::optional<std::string> unit_rule;
-  std::optional<std::int64_t> acts_on_factor;
-  // its columns, for conditions (query.h): `Slot::col::operator_id`
-  struct col {
-    static constexpr Column<std::string> operator_id{"slot", "operator_id"};
-    static constexpr Column<std::string> direction{"slot", "direction"};
-    static constexpr Column<std::int64_t> position{"slot", "position"};
-    static constexpr Column<std::string> name{"slot", "name"};
-    static constexpr Column<std::string> class_{"slot", "class"};
-    static constexpr Column<std::string> manifold_id{"slot", "manifold_id"};
-    static constexpr Column<std::int64_t> degree{"slot", "degree"};
-    static constexpr Column<std::int64_t> dual{"slot", "dual"};
-    static constexpr Column<std::string> value_structure{"slot", "value_structure"};
-    static constexpr Column<std::string> unit_rule{"slot", "unit_rule"};
-    static constexpr Column<std::int64_t> acts_on_factor{"slot", "acts_on_factor"};
-  };
-  static Slot from_row(const Row& r) {
-    Slot x;
-    x.operator_id = text(r, "operator_id");
-    x.direction = text(r, "direction");
-    x.position = integer(r, "position");
-    x.name = text(r, "name");
-    x.class_ = text(r, "class");
-    x.manifold_id = opt_text(r, "manifold_id");
-    x.degree = is_null(r, "degree") ? std::nullopt : std::optional<std::int64_t>(integer(r, "degree"));
-    x.dual = is_null(r, "dual") ? std::nullopt : std::optional<std::int64_t>(integer(r, "dual"));
-    x.value_structure = opt_text(r, "value_structure");
-    x.unit_rule = opt_text(r, "unit_rule");
-    x.acts_on_factor = is_null(r, "acts_on_factor") ? std::nullopt : std::optional<std::int64_t>(integer(r, "acts_on_factor"));
-    return x;
-  }
-  Json to_json() const {
-    Json j = Json::object();
-    j["operator_id"] = operator_id;
-    j["direction"] = direction;
-    j["position"] = position;
-    j["name"] = name;
-    j["class"] = class_;
-    j["manifold_id"] = manifold_id ? Json(*manifold_id) : Json();
-    j["degree"] = degree ? Json(*degree) : Json();
-    j["dual"] = dual ? Json(*dual) : Json();
-    j["value_structure"] = value_structure ? Json(*value_structure) : Json();
-    j["unit_rule"] = unit_rule ? Json(*unit_rule) : Json();
-    j["acts_on_factor"] = acts_on_factor ? Json(*acts_on_factor) : Json();
-    return j;
-  }
-};
-
-// the table `realisation`
-struct Realisation {
-  static constexpr const char* table = "realisation";
-  std::string operator_id{};
-  std::string engine{};
-  std::string code{};
-  std::string code_version{};
-  // its columns, for conditions (query.h): `Realisation::col::operator_id`
-  struct col {
-    static constexpr Column<std::string> operator_id{"realisation", "operator_id"};
-    static constexpr Column<std::string> engine{"realisation", "engine"};
-    static constexpr Column<std::string> code{"realisation", "code"};
-    static constexpr Column<std::string> code_version{"realisation", "code_version"};
-  };
-  static Realisation from_row(const Row& r) {
-    Realisation x;
-    x.operator_id = text(r, "operator_id");
-    x.engine = text(r, "engine");
-    x.code = text(r, "code");
-    x.code_version = text(r, "code_version");
-    return x;
-  }
-  Json to_json() const {
-    Json j = Json::object();
-    j["operator_id"] = operator_id;
-    j["engine"] = engine;
-    j["code"] = code;
-    j["code_version"] = code_version;
+    j["from_manifold_id"] = from_manifold_id ? Json(*from_manifold_id) : Json();
+    j["from_degree"] = from_degree ? Json(*from_degree) : Json();
+    j["from_dual"] = from_dual ? Json(*from_dual) : Json();
+    j["from_value_structure"] = from_value_structure ? Json(*from_value_structure) : Json();
+    j["to_manifold_id"] = to_manifold_id ? Json(*to_manifold_id) : Json();
+    j["to_degree"] = to_degree ? Json(*to_degree) : Json();
+    j["to_dual"] = to_dual ? Json(*to_dual) : Json();
+    j["to_value_structure"] = to_value_structure ? Json(*to_value_structure) : Json();
     return j;
   }
 };
@@ -1050,10 +966,6 @@ inline std::optional<Dtype> dtype_key(const Database& db, const std::string& nam
   const auto r = db.one("SELECT * FROM dtype WHERE name = ?", {V(name)});
   return r ? std::optional<Dtype>(Dtype::from_row(*r)) : std::nullopt;
 }
-inline std::optional<Engine> engine_key(const Database& db, const std::string& name) {
-  const auto r = db.one("SELECT * FROM engine WHERE name = ?", {V(name)});
-  return r ? std::optional<Engine>(Engine::from_row(*r)) : std::nullopt;
-}
 inline std::optional<Subject> subject_key(const Database& db, const std::string& id) {
   const auto r = db.one("SELECT * FROM subject WHERE id = ?", {V(id)});
   return r ? std::optional<Subject>(Subject::from_row(*r)) : std::nullopt;
@@ -1154,29 +1066,6 @@ inline std::optional<Operator> operator_key(const Database& db, const std::strin
   const auto r = db.one("SELECT * FROM operator WHERE object_id = ?", {V(object_id)});
   return r ? std::optional<Operator>(Operator::from_row(*r)) : std::nullopt;
 }
-inline std::optional<Slot> slot_key(const Database& db, const std::string& operator_id, const std::string& direction, const std::int64_t& position) {
-  const auto r = db.one("SELECT * FROM slot WHERE operator_id = ? AND direction = ? AND position = ?", {V(operator_id), V(direction), V(position)});
-  return r ? std::optional<Slot>(Slot::from_row(*r)) : std::nullopt;
-}
-inline std::vector<Slot> slot_key(const Database& db, const std::string& operator_id, const std::string& direction) {
-  std::vector<Slot> out;
-  for (const auto& r : db.all("SELECT * FROM slot WHERE operator_id = ? AND direction = ?", {V(operator_id), V(direction)})) out.push_back(Slot::from_row(r));
-  return out;
-}
-inline std::vector<Slot> slot_key(const Database& db, const std::string& operator_id) {
-  std::vector<Slot> out;
-  for (const auto& r : db.all("SELECT * FROM slot WHERE operator_id = ?", {V(operator_id)})) out.push_back(Slot::from_row(r));
-  return out;
-}
-inline std::optional<Realisation> realisation_key(const Database& db, const std::string& operator_id, const std::string& engine) {
-  const auto r = db.one("SELECT * FROM realisation WHERE operator_id = ? AND engine = ?", {V(operator_id), V(engine)});
-  return r ? std::optional<Realisation>(Realisation::from_row(*r)) : std::nullopt;
-}
-inline std::vector<Realisation> realisation_key(const Database& db, const std::string& operator_id) {
-  std::vector<Realisation> out;
-  for (const auto& r : db.all("SELECT * FROM realisation WHERE operator_id = ?", {V(operator_id)})) out.push_back(Realisation::from_row(r));
-  return out;
-}
 inline std::optional<Array> array_key(const Database& db, const std::string& object_id, const std::string& part) {
   const auto r = db.one("SELECT * FROM array WHERE object_id = ? AND part = ?", {V(object_id), V(part)});
   return r ? std::optional<Array>(Array::from_row(*r)) : std::nullopt;
@@ -1255,14 +1144,9 @@ inline std::vector<Operator> operator_library(const Database& db, const std::opt
   for (const auto& r : db.all("SELECT * FROM operator WHERE library_id IS ? AND (library_id IS NOT NULL)", {V(library_id)})) out.push_back(Operator::from_row(r));
   return out;
 }
-inline std::vector<Slot> slot_on(const Database& db, const std::string& direction, const std::optional<std::string>& manifold_id) {
-  std::vector<Slot> out;
-  for (const auto& r : db.all("SELECT * FROM slot WHERE direction = ? AND manifold_id IS ?", {V(direction), V(manifold_id)})) out.push_back(Slot::from_row(r));
-  return out;
-}
-inline std::vector<Slot> slot_on(const Database& db, const std::string& direction) {
-  std::vector<Slot> out;
-  for (const auto& r : db.all("SELECT * FROM slot WHERE direction = ?", {V(direction)})) out.push_back(Slot::from_row(r));
+inline std::vector<Operator> operator_from(const Database& db, const std::optional<std::string>& from_manifold_id) {
+  std::vector<Operator> out;
+  for (const auto& r : db.all("SELECT * FROM operator WHERE from_manifold_id IS ?", {V(from_manifold_id)})) out.push_back(Operator::from_row(r));
   return out;
 }
 
@@ -1281,7 +1165,6 @@ inline const std::vector<Lookup>& lookups() {
       {"linearity_key/1", "SELECT * FROM linearity WHERE name = ?", 1},
       {"layout_key/1", "SELECT * FROM layout WHERE name = ?", 1},
       {"dtype_key/1", "SELECT * FROM dtype WHERE name = ?", 1},
-      {"engine_key/1", "SELECT * FROM engine WHERE name = ?", 1},
       {"subject_key/1", "SELECT * FROM subject WHERE id = ?", 1},
       {"acquisition_key/1", "SELECT * FROM acquisition WHERE id = ?", 1},
       {"derivation_key/1", "SELECT * FROM derivation WHERE id = ?", 1},
@@ -1305,11 +1188,6 @@ inline const std::vector<Lookup>& lookups() {
       {"factor_key/1", "SELECT * FROM factor WHERE object_id = ?", 1},
       {"selection_key/1", "SELECT * FROM selection WHERE object_id = ?", 1},
       {"operator_key/1", "SELECT * FROM operator WHERE object_id = ?", 1},
-      {"slot_key/3", "SELECT * FROM slot WHERE operator_id = ? AND direction = ? AND position = ?", 3},
-      {"slot_key/2", "SELECT * FROM slot WHERE operator_id = ? AND direction = ?", 2},
-      {"slot_key/1", "SELECT * FROM slot WHERE operator_id = ?", 1},
-      {"realisation_key/2", "SELECT * FROM realisation WHERE operator_id = ? AND engine = ?", 2},
-      {"realisation_key/1", "SELECT * FROM realisation WHERE operator_id = ?", 1},
       {"array_key/2", "SELECT * FROM array WHERE object_id = ? AND part = ?", 2},
       {"array_key/1", "SELECT * FROM array WHERE object_id = ?", 1},
       {"derivation_input_object/1", "SELECT * FROM derivation_input WHERE object_id = ?", 1},
@@ -1326,8 +1204,7 @@ inline const std::vector<Lookup>& lookups() {
       {"selection_code/2", "SELECT * FROM selection WHERE lookup IS ? AND code IS ?", 2},
       {"selection_code/1", "SELECT * FROM selection WHERE lookup IS ?", 1},
       {"operator_library/1", "SELECT * FROM operator WHERE library_id IS ? AND (library_id IS NOT NULL)", 1},
-      {"slot_on/2", "SELECT * FROM slot WHERE direction = ? AND manifold_id IS ?", 2},
-      {"slot_on/1", "SELECT * FROM slot WHERE direction = ?", 1},
+      {"operator_from/1", "SELECT * FROM operator WHERE from_manifold_id IS ?", 1},
   };
   return all;
 }

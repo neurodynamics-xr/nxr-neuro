@@ -1,13 +1,13 @@
--- THE OBJECT STORE (format 101). Four classes of object (manifold, field, selection, operator), each IMMUTABLE and identified by how it was made:
+-- THE OBJECT STORE (format 102). Four classes of object (manifold, field, selection, operator), each IMMUTABLE and identified by how it was made:
 -- a made object's id is the hash of its derivation (the operator, the input objects by slot, the parameters, the code version) and its output
 -- slot; an imported object's id is the hash of its source (path, size, modification time, importer version). Names are refs, apart from identity:
 -- recomputing or re-importing moves a ref and never changes an object. The types of an object are rows (one type table a class, a factor table
--- for the domain of fields and selections, slots for operators): every check is answered from rows, never by reading an array. Arrays are files
+-- for the domain of fields and selections, the two ends of an operator): every check is answered from rows, never by reading an array. Arrays are files
 -- of the Zarr tree, described here (array); no array bytes are stored in this database. There is no status column and no trigger: an object
 -- written is complete (one transaction writes the object, its derivation, its types and its arrays' rows, then moves the ref).
 -- One store a package (a subject's or the template's `store.sqlite`); ids are global (hashes), so a derivation may name an object of another package.
 -- Vocabularies are tables seeded here and read-only: every host reads them from one place.
-PRAGMA user_version = 101;
+PRAGMA user_version = 102;
 
 CREATE TABLE meta (
   key   TEXT PRIMARY KEY,
@@ -80,13 +80,6 @@ INSERT INTO layout VALUES
 CREATE TABLE dtype (name TEXT PRIMARY KEY, bytes INTEGER NOT NULL) STRICT;
 INSERT INTO dtype VALUES ('bool', 1), ('uint8', 1), ('int8', 1), ('uint16', 2), ('int16', 2), ('uint32', 4), ('int32', 4), ('uint64', 8), ('int64', 8),
   ('float16', 2), ('float32', 4), ('float64', 8), ('complex64', 8), ('complex128', 16);
-
-CREATE TABLE engine (name TEXT PRIMARY KEY, meaning TEXT NOT NULL) STRICT;
-INSERT INTO engine VALUES
-  ('cpp',     'C++ on the CPU'),
-  ('pytorch', 'PyTorch: cpu, cuda, mps'),
-  ('tsl',     'three.js TSL on WebGPU, the device the charts draw with'),
-  ('wgsl',    'raw WebGPU on its own device');
 
 -- ── scope: the dataset's subjects and acquisitions (the names refs are given in) ───────────────────────────────────────────────────────────────
 CREATE TABLE subject (
@@ -248,39 +241,25 @@ CREATE TABLE selection (
 ) STRICT;
 CREATE INDEX selection_code ON selection (lookup, code);   -- the selections of a category
 
--- an operator: a function with typed slots; a general operator (a library row) carries what it is, a bound one is a derivation of it
+-- an operator: a stored one is a matrix, mapping one space to one other: its input x (from) and output y (to) are fields, by convention in code;
+-- their manifold (NULL: any manifold), cell (degree, dual) and value structure are its columns. A general operator (a library row) carries what it
+-- is; a bound one is a derivation of it. Which code runs it on each engine belongs to the code, not the store.
 CREATE TABLE operator (
-  object_id  TEXT PRIMARY KEY REFERENCES object (id),
-  library_id TEXT,                                      -- the declaration it is an instance of (the operations library's row, L-...; NULL: none)
-  form       TEXT NOT NULL,                             -- the form an engine realises this one by
-  linearity  TEXT NOT NULL REFERENCES linearity (name)
+  object_id            TEXT PRIMARY KEY REFERENCES object (id),
+  library_id           TEXT,                            -- the declaration it is an instance of (the operations library's row, L-...; NULL: none)
+  form                 TEXT NOT NULL,                   -- the form an engine realises this one by
+  linearity            TEXT NOT NULL REFERENCES linearity (name),
+  from_manifold_id     TEXT REFERENCES object (id),     -- NULL: any manifold
+  from_degree          INTEGER CHECK (from_degree IS NULL OR from_degree BETWEEN 0 AND 3),
+  from_dual            INTEGER CHECK (from_dual IS NULL OR from_dual IN (0, 1)),
+  from_value_structure TEXT REFERENCES value_structure (name),
+  to_manifold_id       TEXT REFERENCES object (id),     -- NULL: any manifold
+  to_degree            INTEGER CHECK (to_degree IS NULL OR to_degree BETWEEN 0 AND 3),
+  to_dual              INTEGER CHECK (to_dual IS NULL OR to_dual IN (0, 1)),
+  to_value_structure   TEXT REFERENCES value_structure (name)
 ) STRICT;
 CREATE INDEX operator_library ON operator (library_id) WHERE library_id IS NOT NULL;
-
-CREATE TABLE slot (
-  operator_id     TEXT NOT NULL REFERENCES object (id),
-  direction       TEXT NOT NULL CHECK (direction IN ('in', 'out')),
-  position        INTEGER NOT NULL CHECK (position >= 0),
-  name            TEXT NOT NULL,
-  class           TEXT NOT NULL REFERENCES object_class (name),
-  manifold_id     TEXT REFERENCES object (id),          -- NULL: any manifold
-  degree          INTEGER CHECK (degree IS NULL OR degree BETWEEN 0 AND 3),
-  dual            INTEGER CHECK (dual IS NULL OR dual IN (0, 1)),
-  value_structure TEXT REFERENCES value_structure (name),
-  unit_rule       TEXT,                                 -- how the output's unit follows from the inputs'
-  acts_on_factor  INTEGER,                              -- the input factor an operator on one factor acts on
-  PRIMARY KEY (operator_id, direction, position),
-  UNIQUE (operator_id, direction, name)
-) STRICT, WITHOUT ROWID;
-CREATE INDEX slot_on ON slot (direction, manifold_id);   -- the operators that take a field on a manifold
-
-CREATE TABLE realisation (
-  operator_id  TEXT NOT NULL REFERENCES object (id),
-  engine       TEXT NOT NULL REFERENCES engine (name),
-  code         TEXT NOT NULL,                           -- where the code is (a symbol, a module path)
-  code_version TEXT NOT NULL,
-  PRIMARY KEY (operator_id, engine)
-) STRICT, WITHOUT ROWID;
+CREATE INDEX operator_from ON operator (from_manifold_id);   -- the operators that take a field on a manifold (NULL: any)
 
 -- ── arrays: descriptions of the Zarr arrays an object holds (bytes are files) ───────────────────────────────────────────────────────────────────
 CREATE TABLE array (

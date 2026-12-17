@@ -40,7 +40,7 @@ int main() {
   Database d = Database::open_plain(dir / "store.sqlite", true);
   d.exec_script(store_sql());
 
-  CHECK_EQ(integer(*d.one("PRAGMA user_version"), "user_version"), 101);
+  CHECK_EQ(integer(*d.one("PRAGMA user_version"), "user_version"), 102);
   CHECK_EQ(integer(*d.one("SELECT count(*) AS n FROM value_structure"), "n"), 5);
   CHECK_EQ(integer(*d.one("SELECT count(*) AS n FROM family"), "n"), 14);
   CHECK_EQ(integer(*d.one("SELECT layer FROM toolbox WHERE name = 'spectral geometry'"), "layer"), 1);
@@ -56,9 +56,8 @@ int main() {
   d.execute("INSERT INTO array (object_id, part, layout, dtype, shape, path) VALUES ('f', 'values', 'dense', 'float32', '[3]', 'source/f')");
   // an operator and a field made by it: the derivation names both
   d.execute("INSERT INTO object (id, class, import_source, created_utc) VALUES ('op', 'operator', '{\"library\":\"L-E01\"}', ?)", {V(now)});
-  d.execute("INSERT INTO operator (object_id, library_id, form, linearity) VALUES ('op', 'L-E01', 'sparse', 'linear')");
-  d.execute("INSERT INTO slot (operator_id, direction, position, name, class, manifold_id, degree) VALUES ('op', 'in', 0, 'x', 'field', 'm', 0)");
-  d.execute("INSERT INTO slot (operator_id, direction, position, name, class, manifold_id, degree) VALUES ('op', 'out', 0, 'y', 'field', 'm', 0)");
+  d.execute("INSERT INTO operator (object_id, library_id, form, linearity, from_manifold_id, from_degree, to_manifold_id, to_degree) "
+            "VALUES ('op', 'L-E01', 'sparse', 'linear', 'm', 0, 'm', 0)");
   d.tx_begin();
   d.execute("INSERT INTO object (id, class, derivation_id, output, created_utc) VALUES ('g', 'field', 'dg', 'y', ?)", {V(now)});
   d.execute("INSERT INTO derivation (id, operator_id, parameters, code_version) VALUES ('dg', 'op', '{}', '0.5.38')");
@@ -85,7 +84,7 @@ int main() {
   CHECK(indexed(d, "SELECT derivation_id FROM derivation_input WHERE object_id = ?", {V("f")}));
   CHECK(indexed(d, "SELECT object_id FROM ref WHERE subject_id = ? AND acquisition_id = ? AND name = ?", {V(""), V(""), V("laplacian of f")}));
   CHECK(indexed(d, "SELECT name FROM ref WHERE object_id = ?", {V("g")}));
-  CHECK(indexed(d, "SELECT operator_id FROM slot WHERE direction = 'in' AND manifold_id = ?", {V("m")}));
+  CHECK(indexed(d, "SELECT object_id FROM operator WHERE from_manifold_id = ?", {V("m")}));
   CHECK(indexed(d, "SELECT object_id FROM factor WHERE manifold_id = ? AND degree = ? AND dual = 0", {V("m"), V(0)}));
   CHECK(indexed(d, "SELECT object_id FROM operator WHERE library_id = ?", {V("L-E01")}));
   CHECK_EQ(text(*d.one("SELECT o.id FROM object o JOIN derivation_input i ON i.derivation_id = o.derivation_id WHERE i.object_id = 'f'"), "id"), std::string("g"));

@@ -227,10 +227,7 @@ void ObjectStore::write(const ObjectRecord& r, const std::string& id) {
     }
     insert(db_, table, "object_id", id, r.type);
     if (!r.factors.empty() && r.cls != "field" && r.cls != "selection") throw Error(code::invalid_argument, "only fields and selections have factors");
-    if ((!r.slots.empty() || !r.realisations.empty()) && r.cls != "operator") throw Error(code::invalid_argument, "only operators have slots and realisations");
     for (const auto& f : r.factors) insert(db_, "factor", "object_id", id, f);
-    for (const auto& s : r.slots) insert(db_, "slot", "operator_id", id, s);
-    for (const auto& e : r.realisations) insert(db_, "realisation", "operator_id", id, e);
     for (const auto& a : r.arrays) insert(db_, "array", "object_id", id, a);
     if (!r.labels.empty() && r.cls != "manifold") throw Error(code::invalid_argument, "only manifolds have named points");
     for (const auto& l : r.labels) insert(db_, "point_label", "manifold_id", id, l);
@@ -277,8 +274,6 @@ std::optional<KeptObject> ObjectStore::object(const std::string& id) const {
   else if (k.cls == "selection") k.type = type_json(orm::selection_key(db_, id));
   else if (k.cls == "operator") k.type = type_json(orm::operator_key(db_, id));
   for (const auto& f : orm::factor_key(db_, id)) k.factors.push_back(type_json(std::optional<orm::Factor>(f)));
-  for (const auto& x : orm::slot_key(db_, id)) { Json j = x.to_json(); j.erase("operator_id"); k.slots.push_back(j); }
-  for (const auto& x : orm::realisation_key(db_, id)) { Json j = x.to_json(); j.erase("operator_id"); k.realisations.push_back(j); }
   for (const auto& a : orm::array_key(db_, id)) k.arrays.push_back(parsed_array(a));
   for (const auto& l : orm::point_label_key(db_, id)) {
     Json j = l.to_json();
@@ -305,8 +300,9 @@ std::vector<std::string> ObjectStore::made_from(const std::string& object_id) co
 
 std::vector<std::string> ObjectStore::operators_taking(const std::string& manifold_id) const {
   std::vector<std::string> out;
-  for (const auto& x : orm::slot_on(db_, std::string("in"), std::optional<std::string>(manifold_id))) out.push_back(x.operator_id);
-  for (const auto& x : orm::slot_on(db_, std::string("in"), std::optional<std::string>())) out.push_back(x.operator_id);   // any manifold
+  for (const auto& x : orm::operator_from(db_, std::optional<std::string>(manifold_id))) out.push_back(x.object_id);
+  for (const auto& x : orm::operator_from(db_, std::optional<std::string>()))   // any manifold: an input stated with no manifold (a library
+    if (x.from_degree || x.from_value_structure) out.push_back(x.object_id);     // declaration with nothing bound states none)
   std::sort(out.begin(), out.end());
   out.erase(std::unique(out.begin(), out.end()), out.end());
   return out;

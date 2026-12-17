@@ -47,11 +47,11 @@ for m in re.finditer(r"CREATE TABLE (\w+) \(", src):
 
 groups = [
     ("The four classes", "#1240e0", ["object", "manifold", "field", "selection", "operator"]),
-    ("Parts", "#0a7a4a", ["grid", "point_label", "factor", "slot", "realisation", "array"]),
+    ("Parts", "#0a7a4a", ["grid", "point_label", "factor", "array"]),
     ("How made", "#8a1a6a", ["derivation", "derivation_input"]),
     ("Names", "#b05a00", ["subject", "acquisition", "ref"]),
     ("Code's, per connection", "#2a6a8a", ["operation"]),
-    ("Allowed words", "#555555", ["object_class", "value_structure", "number_system", "bundle", "tensor_symmetry", "family", "toolbox", "linearity", "layout", "dtype", "engine"]),
+    ("Allowed words", "#555555", ["object_class", "value_structure", "number_system", "bundle", "tensor_symmetry", "family", "toolbox", "linearity", "layout", "dtype"]),
     ("Transitional", "#999999", ["from_56", "from_56_name", "meta"]),
 ]
 seen = {t for _, _, ts in groups for t in ts}

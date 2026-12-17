@@ -206,7 +206,7 @@ Json field_properties(const Database& db, const std::string& id) {
 }
 
 // AN OPERATOR: its declaration in the operations library (its toolbox's layer: 0 mathematics, 1 spaces, 2 domain compositions, 3 analyses), its
-// two ends (its first input and output slots), its matrix
+// two ends (its from_ and to_ columns), its matrix
 Json operator_properties(const Database& db, const std::string& id) {
   const auto o = orm::operator_key(db, id);
   if (!o) throw Error(code::not_found, "no operator row for object " + id);
@@ -219,8 +219,9 @@ Json operator_properties(const Database& db, const std::string& id) {
       }
   const Json toolbox = member(declaration, "toolbox");
   const auto t = toolbox.is_string() ? orm::toolbox_key(db, toolbox.get<std::string>()) : std::nullopt;
-  const auto in = orm::slot_key(db, id, "in", 0), out = orm::slot_key(db, id, "out", 0);
-  const auto end_cell = [](const std::optional<orm::Slot>& s) { return s && s->degree ? Json(cell_of(*s->degree, s->dual.value_or(0) != 0)) : Json(); };
+  const auto end_cell = [](const std::optional<std::int64_t>& degree, const std::optional<std::int64_t>& dual) {
+    return degree ? Json(cell_of(*degree, dual.value_or(0) != 0)) : Json();
+  };
   auto a = orm::array_key(db, id, "data");   // a sparse matrix's entries, else its dense values
   if (!a) a = orm::array_key(db, id, "values");
   Json n_rows, n_cols;
@@ -242,12 +243,12 @@ Json operator_properties(const Database& db, const std::string& id) {
   p["maths"] = member(declaration, "maths");
   p["linearity"] = o->linearity;
   p["linear"] = o->linearity == "linear";
-  p["from_manifold"] = in ? or_null(in->manifold_id) : Json();
-  p["from_cell"] = end_cell(in);
-  p["from_value_structure"] = in ? or_null(in->value_structure) : Json();
-  p["to_manifold"] = out ? or_null(out->manifold_id) : Json();
-  p["to_cell"] = end_cell(out);
-  p["to_value_structure"] = out ? or_null(out->value_structure) : Json();
+  p["from_manifold"] = or_null(o->from_manifold_id);
+  p["from_cell"] = end_cell(o->from_degree, o->from_dual);
+  p["from_value_structure"] = or_null(o->from_value_structure);
+  p["to_manifold"] = or_null(o->to_manifold_id);
+  p["to_cell"] = end_cell(o->to_degree, o->to_dual);
+  p["to_value_structure"] = or_null(o->to_value_structure);
   p["layout"] = a ? Json(a->layout) : Json();
   p["data_type"] = a ? or_null(a->dtype) : Json();
   p["nnz"] = a ? or_null(a->nnz) : Json();
