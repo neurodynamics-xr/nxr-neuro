@@ -118,12 +118,14 @@ int main() {
   for (const char* name : {"mix", "pick"}) {
     const auto op = subject->operator_(name);
     const Json now = properties_of(store.database(), mapped.ids.at(op->id()));
-    for (const char* key : {"kind", "layout", "data_type", "from_cell", "to_cell", "nnz"}) {
-      const bool same = now[key] == op->property(key);
-      if (!same) std::fprintf(stderr, "%s.%s: store %s, schema 56 %s\n", name, key, now[key].dump().c_str(), op->property(key).dump().c_str());
+    // the store's key, schema 56's (an operator's in and out ends were its from and to)
+    for (const auto& [key, key56] : std::vector<std::pair<const char*, const char*>>{
+             {"kind", "kind"}, {"layout", "layout"}, {"data_type", "data_type"}, {"in_cell", "from_cell"}, {"out_cell", "to_cell"}, {"nnz", "nnz"}}) {
+      const bool same = now[key] == op->property(key56);
+      if (!same) std::fprintf(stderr, "%s.%s: store %s, schema 56 %s\n", name, key, now[key].dump().c_str(), op->property(key56).dump().c_str());
       CHECK(same);
     }
-    CHECK(now["linearity"] == "linear" && now["from_manifold"] == mapped.ids.at(subject->manifold("sensors")->id()));
+    CHECK(now["linearity"] == "linear" && now["in_manifold"] == mapped.ids.at(subject->manifold("sensors")->id()));
   }
   CHECK(properties_of(store.database(), mapped.ids.at(subject->operator_("mix")->id()))["n_rows"] == 4);
   CHECK(properties_of(store.database(), mapped.ids.at(subject->operator_("mix")->id()))["linear"] == true);

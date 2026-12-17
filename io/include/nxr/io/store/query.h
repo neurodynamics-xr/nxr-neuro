@@ -1,7 +1,7 @@
 // THE QUERY LAYER of the object store: conditions written on the mapped classes' columns become SQL, run on the store, and come back as typed rows.
 //   query<orm::Manifold>(db).filter(orm::Manifold::col::rank < 1).all()
 // gives every manifold of rank 0 as {object, own}: its base row (orm::Object) and its class row (orm::Manifold). A class table (manifold, field,
-// selection, operator) is always read with its base row, so a condition may name either (`orm::Object::col::derivation_id.is_null()`: imported).
+// selection, operator) is always read with its base row, so a condition may name either (`orm::Object::col::operator_id.is_null()`: imported).
 // The columns (`orm::<Table>::col::<column>`) are generated with the rows (tools/gen_store_orm.py); values are always bound, never spliced into the SQL.
 #pragma once
 #include <cstdint>

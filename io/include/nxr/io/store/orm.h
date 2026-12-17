@@ -341,76 +341,14 @@ struct Acquisition {
   }
 };
 
-// the table `derivation`
-struct Derivation {
-  static constexpr const char* table = "derivation";
-  std::string id{};
-  std::string operator_id{};
-  std::string parameters{};
-  std::string code_version{};
-  // its columns, for conditions (query.h): `Derivation::col::id`
-  struct col {
-    static constexpr Column<std::string> id{"derivation", "id"};
-    static constexpr Column<std::string> operator_id{"derivation", "operator_id"};
-    static constexpr Column<std::string> parameters{"derivation", "parameters"};
-    static constexpr Column<std::string> code_version{"derivation", "code_version"};
-  };
-  static Derivation from_row(const Row& r) {
-    Derivation x;
-    x.id = text(r, "id");
-    x.operator_id = text(r, "operator_id");
-    x.parameters = text(r, "parameters");
-    x.code_version = text(r, "code_version");
-    return x;
-  }
-  Json to_json() const {
-    Json j = Json::object();
-    j["id"] = id;
-    j["operator_id"] = operator_id;
-    j["parameters"] = parameters;
-    j["code_version"] = code_version;
-    return j;
-  }
-};
-
-// the table `derivation_input`
-struct DerivationInput {
-  static constexpr const char* table = "derivation_input";
-  std::string derivation_id{};
-  std::string slot{};
-  std::int64_t position{};
-  std::string object_id{};
-  // its columns, for conditions (query.h): `DerivationInput::col::derivation_id`
-  struct col {
-    static constexpr Column<std::string> derivation_id{"derivation_input", "derivation_id"};
-    static constexpr Column<std::string> slot{"derivation_input", "slot"};
-    static constexpr Column<std::int64_t> position{"derivation_input", "position"};
-    static constexpr Column<std::string> object_id{"derivation_input", "object_id"};
-  };
-  static DerivationInput from_row(const Row& r) {
-    DerivationInput x;
-    x.derivation_id = text(r, "derivation_id");
-    x.slot = text(r, "slot");
-    x.position = integer(r, "position");
-    x.object_id = text(r, "object_id");
-    return x;
-  }
-  Json to_json() const {
-    Json j = Json::object();
-    j["derivation_id"] = derivation_id;
-    j["slot"] = slot;
-    j["position"] = position;
-    j["object_id"] = object_id;
-    return j;
-  }
-};
-
 // the table `object`
 struct Object {
   static constexpr const char* table = "object";
   std::string id{};
   std::string class_{};
-  std::optional<std::string> derivation_id;
+  std::optional<std::string> operator_id;
+  std::optional<std::string> parameters;
+  std::optional<std::string> code_version;
   std::optional<std::string> output;
   std::optional<std::string> import_source;
   std::optional<std::string> home;
@@ -419,7 +357,9 @@ struct Object {
   struct col {
     static constexpr Column<std::string> id{"object", "id"};
     static constexpr Column<std::string> class_{"object", "class"};
-    static constexpr Column<std::string> derivation_id{"object", "derivation_id"};
+    static constexpr Column<std::string> operator_id{"object", "operator_id"};
+    static constexpr Column<std::string> parameters{"object", "parameters"};
+    static constexpr Column<std::string> code_version{"object", "code_version"};
     static constexpr Column<std::string> output{"object", "output"};
     static constexpr Column<std::string> import_source{"object", "import_source"};
     static constexpr Column<std::string> home{"object", "home"};
@@ -429,7 +369,9 @@ struct Object {
     Object x;
     x.id = text(r, "id");
     x.class_ = text(r, "class");
-    x.derivation_id = opt_text(r, "derivation_id");
+    x.operator_id = opt_text(r, "operator_id");
+    x.parameters = opt_text(r, "parameters");
+    x.code_version = opt_text(r, "code_version");
     x.output = opt_text(r, "output");
     x.import_source = opt_text(r, "import_source");
     x.home = opt_text(r, "home");
@@ -440,11 +382,45 @@ struct Object {
     Json j = Json::object();
     j["id"] = id;
     j["class"] = class_;
-    j["derivation_id"] = derivation_id ? Json(*derivation_id) : Json();
+    j["operator_id"] = operator_id ? Json(*operator_id) : Json();
+    j["parameters"] = parameters ? Json(*parameters) : Json();
+    j["code_version"] = code_version ? Json(*code_version) : Json();
     j["output"] = output ? Json(*output) : Json();
     j["import_source"] = import_source ? Json(*import_source) : Json();
     j["home"] = home ? Json(*home) : Json();
     j["created_utc"] = created_utc;
+    return j;
+  }
+};
+
+// the table `input`
+struct Input {
+  static constexpr const char* table = "input";
+  std::string object_id{};
+  std::string slot{};
+  std::int64_t position{};
+  std::string input_id{};
+  // its columns, for conditions (query.h): `Input::col::object_id`
+  struct col {
+    static constexpr Column<std::string> object_id{"input", "object_id"};
+    static constexpr Column<std::string> slot{"input", "slot"};
+    static constexpr Column<std::int64_t> position{"input", "position"};
+    static constexpr Column<std::string> input_id{"input", "input_id"};
+  };
+  static Input from_row(const Row& r) {
+    Input x;
+    x.object_id = text(r, "object_id");
+    x.slot = text(r, "slot");
+    x.position = integer(r, "position");
+    x.input_id = text(r, "input_id");
+    return x;
+  }
+  Json to_json() const {
+    Json j = Json::object();
+    j["object_id"] = object_id;
+    j["slot"] = slot;
+    j["position"] = position;
+    j["input_id"] = input_id;
     return j;
   }
 };
@@ -545,42 +521,58 @@ struct From56Name {
   }
 };
 
-// the table `manifold` (generated columns: rank)
+// the table `manifold`
 struct Manifold {
   static constexpr const char* table = "manifold";
   std::string object_id{};
-  std::int64_t n0{};
-  std::optional<std::int64_t> n1;
-  std::optional<std::int64_t> n2;
-  std::optional<std::int64_t> n3;
-  std::optional<std::int64_t> rank;
+  std::int64_t rank{};
   // its columns, for conditions (query.h): `Manifold::col::object_id`
   struct col {
     static constexpr Column<std::string> object_id{"manifold", "object_id"};
-    static constexpr Column<std::int64_t> n0{"manifold", "n0"};
-    static constexpr Column<std::int64_t> n1{"manifold", "n1"};
-    static constexpr Column<std::int64_t> n2{"manifold", "n2"};
-    static constexpr Column<std::int64_t> n3{"manifold", "n3"};
     static constexpr Column<std::int64_t> rank{"manifold", "rank"};
   };
   static Manifold from_row(const Row& r) {
     Manifold x;
     x.object_id = text(r, "object_id");
-    x.n0 = integer(r, "n0");
-    x.n1 = is_null(r, "n1") ? std::nullopt : std::optional<std::int64_t>(integer(r, "n1"));
-    x.n2 = is_null(r, "n2") ? std::nullopt : std::optional<std::int64_t>(integer(r, "n2"));
-    x.n3 = is_null(r, "n3") ? std::nullopt : std::optional<std::int64_t>(integer(r, "n3"));
-    x.rank = is_null(r, "rank") ? std::nullopt : std::optional<std::int64_t>(integer(r, "rank"));
+    x.rank = integer(r, "rank");
     return x;
   }
   Json to_json() const {
     Json j = Json::object();
     j["object_id"] = object_id;
-    j["n0"] = n0;
-    j["n1"] = n1 ? Json(*n1) : Json();
-    j["n2"] = n2 ? Json(*n2) : Json();
-    j["n3"] = n3 ? Json(*n3) : Json();
-    j["rank"] = rank ? Json(*rank) : Json();
+    j["rank"] = rank;
+    return j;
+  }
+};
+
+// the table `cells`
+struct Cells {
+  static constexpr const char* table = "cells";
+  std::string manifold_id{};
+  std::int64_t degree{};
+  std::int64_t dual{};
+  std::int64_t n{};
+  // its columns, for conditions (query.h): `Cells::col::manifold_id`
+  struct col {
+    static constexpr Column<std::string> manifold_id{"cells", "manifold_id"};
+    static constexpr Column<std::int64_t> degree{"cells", "degree"};
+    static constexpr Column<std::int64_t> dual{"cells", "dual"};
+    static constexpr Column<std::int64_t> n{"cells", "n"};
+  };
+  static Cells from_row(const Row& r) {
+    Cells x;
+    x.manifold_id = text(r, "manifold_id");
+    x.degree = integer(r, "degree");
+    x.dual = integer(r, "dual");
+    x.n = integer(r, "n");
+    return x;
+  }
+  Json to_json() const {
+    Json j = Json::object();
+    j["manifold_id"] = manifold_id;
+    j["degree"] = degree;
+    j["dual"] = dual;
+    j["n"] = n;
     return j;
   }
 };
@@ -808,28 +800,28 @@ struct Operator {
   std::optional<std::string> library_id;
   std::string form{};
   std::string linearity{};
-  std::optional<std::string> from_manifold_id;
-  std::optional<std::int64_t> from_degree;
-  std::optional<std::int64_t> from_dual;
-  std::optional<std::string> from_value_structure;
-  std::optional<std::string> to_manifold_id;
-  std::optional<std::int64_t> to_degree;
-  std::optional<std::int64_t> to_dual;
-  std::optional<std::string> to_value_structure;
+  std::optional<std::string> in_manifold_id;
+  std::optional<std::int64_t> in_degree;
+  std::optional<std::int64_t> in_dual;
+  std::optional<std::string> in_value_structure;
+  std::optional<std::string> out_manifold_id;
+  std::optional<std::int64_t> out_degree;
+  std::optional<std::int64_t> out_dual;
+  std::optional<std::string> out_value_structure;
   // its columns, for conditions (query.h): `Operator::col::object_id`
   struct col {
     static constexpr Column<std::string> object_id{"operator", "object_id"};
     static constexpr Column<std::string> library_id{"operator", "library_id"};
     static constexpr Column<std::string> form{"operator", "form"};
     static constexpr Column<std::string> linearity{"operator", "linearity"};
-    static constexpr Column<std::string> from_manifold_id{"operator", "from_manifold_id"};
-    static constexpr Column<std::int64_t> from_degree{"operator", "from_degree"};
-    static constexpr Column<std::int64_t> from_dual{"operator", "from_dual"};
-    static constexpr Column<std::string> from_value_structure{"operator", "from_value_structure"};
-    static constexpr Column<std::string> to_manifold_id{"operator", "to_manifold_id"};
-    static constexpr Column<std::int64_t> to_degree{"operator", "to_degree"};
-    static constexpr Column<std::int64_t> to_dual{"operator", "to_dual"};
-    static constexpr Column<std::string> to_value_structure{"operator", "to_value_structure"};
+    static constexpr Column<std::string> in_manifold_id{"operator", "in_manifold_id"};
+    static constexpr Column<std::int64_t> in_degree{"operator", "in_degree"};
+    static constexpr Column<std::int64_t> in_dual{"operator", "in_dual"};
+    static constexpr Column<std::string> in_value_structure{"operator", "in_value_structure"};
+    static constexpr Column<std::string> out_manifold_id{"operator", "out_manifold_id"};
+    static constexpr Column<std::int64_t> out_degree{"operator", "out_degree"};
+    static constexpr Column<std::int64_t> out_dual{"operator", "out_dual"};
+    static constexpr Column<std::string> out_value_structure{"operator", "out_value_structure"};
   };
   static Operator from_row(const Row& r) {
     Operator x;
@@ -837,14 +829,14 @@ struct Operator {
     x.library_id = opt_text(r, "library_id");
     x.form = text(r, "form");
     x.linearity = text(r, "linearity");
-    x.from_manifold_id = opt_text(r, "from_manifold_id");
-    x.from_degree = is_null(r, "from_degree") ? std::nullopt : std::optional<std::int64_t>(integer(r, "from_degree"));
-    x.from_dual = is_null(r, "from_dual") ? std::nullopt : std::optional<std::int64_t>(integer(r, "from_dual"));
-    x.from_value_structure = opt_text(r, "from_value_structure");
-    x.to_manifold_id = opt_text(r, "to_manifold_id");
-    x.to_degree = is_null(r, "to_degree") ? std::nullopt : std::optional<std::int64_t>(integer(r, "to_degree"));
-    x.to_dual = is_null(r, "to_dual") ? std::nullopt : std::optional<std::int64_t>(integer(r, "to_dual"));
-    x.to_value_structure = opt_text(r, "to_value_structure");
+    x.in_manifold_id = opt_text(r, "in_manifold_id");
+    x.in_degree = is_null(r, "in_degree") ? std::nullopt : std::optional<std::int64_t>(integer(r, "in_degree"));
+    x.in_dual = is_null(r, "in_dual") ? std::nullopt : std::optional<std::int64_t>(integer(r, "in_dual"));
+    x.in_value_structure = opt_text(r, "in_value_structure");
+    x.out_manifold_id = opt_text(r, "out_manifold_id");
+    x.out_degree = is_null(r, "out_degree") ? std::nullopt : std::optional<std::int64_t>(integer(r, "out_degree"));
+    x.out_dual = is_null(r, "out_dual") ? std::nullopt : std::optional<std::int64_t>(integer(r, "out_dual"));
+    x.out_value_structure = opt_text(r, "out_value_structure");
     return x;
   }
   Json to_json() const {
@@ -853,14 +845,14 @@ struct Operator {
     j["library_id"] = library_id ? Json(*library_id) : Json();
     j["form"] = form;
     j["linearity"] = linearity;
-    j["from_manifold_id"] = from_manifold_id ? Json(*from_manifold_id) : Json();
-    j["from_degree"] = from_degree ? Json(*from_degree) : Json();
-    j["from_dual"] = from_dual ? Json(*from_dual) : Json();
-    j["from_value_structure"] = from_value_structure ? Json(*from_value_structure) : Json();
-    j["to_manifold_id"] = to_manifold_id ? Json(*to_manifold_id) : Json();
-    j["to_degree"] = to_degree ? Json(*to_degree) : Json();
-    j["to_dual"] = to_dual ? Json(*to_dual) : Json();
-    j["to_value_structure"] = to_value_structure ? Json(*to_value_structure) : Json();
+    j["in_manifold_id"] = in_manifold_id ? Json(*in_manifold_id) : Json();
+    j["in_degree"] = in_degree ? Json(*in_degree) : Json();
+    j["in_dual"] = in_dual ? Json(*in_dual) : Json();
+    j["in_value_structure"] = in_value_structure ? Json(*in_value_structure) : Json();
+    j["out_manifold_id"] = out_manifold_id ? Json(*out_manifold_id) : Json();
+    j["out_degree"] = out_degree ? Json(*out_degree) : Json();
+    j["out_dual"] = out_dual ? Json(*out_dual) : Json();
+    j["out_value_structure"] = out_value_structure ? Json(*out_value_structure) : Json();
     return j;
   }
 };
@@ -974,27 +966,23 @@ inline std::optional<Acquisition> acquisition_key(const Database& db, const std:
   const auto r = db.one("SELECT * FROM acquisition WHERE id = ?", {V(id)});
   return r ? std::optional<Acquisition>(Acquisition::from_row(*r)) : std::nullopt;
 }
-inline std::optional<Derivation> derivation_key(const Database& db, const std::string& id) {
-  const auto r = db.one("SELECT * FROM derivation WHERE id = ?", {V(id)});
-  return r ? std::optional<Derivation>(Derivation::from_row(*r)) : std::nullopt;
-}
-inline std::optional<DerivationInput> derivation_input_key(const Database& db, const std::string& derivation_id, const std::string& slot, const std::int64_t& position) {
-  const auto r = db.one("SELECT * FROM derivation_input WHERE derivation_id = ? AND slot = ? AND position = ?", {V(derivation_id), V(slot), V(position)});
-  return r ? std::optional<DerivationInput>(DerivationInput::from_row(*r)) : std::nullopt;
-}
-inline std::vector<DerivationInput> derivation_input_key(const Database& db, const std::string& derivation_id, const std::string& slot) {
-  std::vector<DerivationInput> out;
-  for (const auto& r : db.all("SELECT * FROM derivation_input WHERE derivation_id = ? AND slot = ?", {V(derivation_id), V(slot)})) out.push_back(DerivationInput::from_row(r));
-  return out;
-}
-inline std::vector<DerivationInput> derivation_input_key(const Database& db, const std::string& derivation_id) {
-  std::vector<DerivationInput> out;
-  for (const auto& r : db.all("SELECT * FROM derivation_input WHERE derivation_id = ?", {V(derivation_id)})) out.push_back(DerivationInput::from_row(r));
-  return out;
-}
 inline std::optional<Object> object_key(const Database& db, const std::string& id) {
   const auto r = db.one("SELECT * FROM object WHERE id = ?", {V(id)});
   return r ? std::optional<Object>(Object::from_row(*r)) : std::nullopt;
+}
+inline std::optional<Input> input_key(const Database& db, const std::string& object_id, const std::string& slot, const std::int64_t& position) {
+  const auto r = db.one("SELECT * FROM input WHERE object_id = ? AND slot = ? AND position = ?", {V(object_id), V(slot), V(position)});
+  return r ? std::optional<Input>(Input::from_row(*r)) : std::nullopt;
+}
+inline std::vector<Input> input_key(const Database& db, const std::string& object_id, const std::string& slot) {
+  std::vector<Input> out;
+  for (const auto& r : db.all("SELECT * FROM input WHERE object_id = ? AND slot = ?", {V(object_id), V(slot)})) out.push_back(Input::from_row(r));
+  return out;
+}
+inline std::vector<Input> input_key(const Database& db, const std::string& object_id) {
+  std::vector<Input> out;
+  for (const auto& r : db.all("SELECT * FROM input WHERE object_id = ?", {V(object_id)})) out.push_back(Input::from_row(r));
+  return out;
 }
 inline std::optional<Ref> ref_key(const Database& db, const std::string& subject_id, const std::string& acquisition_id, const std::string& name) {
   const auto r = db.one("SELECT * FROM ref WHERE subject_id = ? AND acquisition_id = ? AND name = ?", {V(subject_id), V(acquisition_id), V(name)});
@@ -1031,6 +1019,20 @@ inline std::vector<From56Name> from_56_name_key(const Database& db, const std::s
 inline std::optional<Manifold> manifold_key(const Database& db, const std::string& object_id) {
   const auto r = db.one("SELECT * FROM manifold WHERE object_id = ?", {V(object_id)});
   return r ? std::optional<Manifold>(Manifold::from_row(*r)) : std::nullopt;
+}
+inline std::optional<Cells> cells_key(const Database& db, const std::string& manifold_id, const std::int64_t& degree, const std::int64_t& dual) {
+  const auto r = db.one("SELECT * FROM cells WHERE manifold_id = ? AND degree = ? AND dual = ?", {V(manifold_id), V(degree), V(dual)});
+  return r ? std::optional<Cells>(Cells::from_row(*r)) : std::nullopt;
+}
+inline std::vector<Cells> cells_key(const Database& db, const std::string& manifold_id, const std::int64_t& degree) {
+  std::vector<Cells> out;
+  for (const auto& r : db.all("SELECT * FROM cells WHERE manifold_id = ? AND degree = ?", {V(manifold_id), V(degree)})) out.push_back(Cells::from_row(r));
+  return out;
+}
+inline std::vector<Cells> cells_key(const Database& db, const std::string& manifold_id) {
+  std::vector<Cells> out;
+  for (const auto& r : db.all("SELECT * FROM cells WHERE manifold_id = ?", {V(manifold_id)})) out.push_back(Cells::from_row(r));
+  return out;
 }
 inline std::optional<Field> field_key(const Database& db, const std::string& object_id) {
   const auto r = db.one("SELECT * FROM field WHERE object_id = ?", {V(object_id)});
@@ -1075,18 +1077,9 @@ inline std::vector<Array> array_key(const Database& db, const std::string& objec
   for (const auto& r : db.all("SELECT * FROM array WHERE object_id = ?", {V(object_id)})) out.push_back(Array::from_row(r));
   return out;
 }
-inline std::vector<DerivationInput> derivation_input_object(const Database& db, const std::string& object_id) {
-  std::vector<DerivationInput> out;
-  for (const auto& r : db.all("SELECT * FROM derivation_input WHERE object_id = ?", {V(object_id)})) out.push_back(DerivationInput::from_row(r));
-  return out;
-}
-inline std::optional<Object> object_made(const Database& db, const std::optional<std::string>& derivation_id, const std::optional<std::string>& output) {
-  const auto r = db.one("SELECT * FROM object WHERE derivation_id IS ? AND output IS ? AND (derivation_id IS NOT NULL)", {V(derivation_id), V(output)});
-  return r ? std::optional<Object>(Object::from_row(*r)) : std::nullopt;
-}
-inline std::vector<Object> object_made(const Database& db, const std::optional<std::string>& derivation_id) {
-  std::vector<Object> out;
-  for (const auto& r : db.all("SELECT * FROM object WHERE derivation_id IS ? AND (derivation_id IS NOT NULL)", {V(derivation_id)})) out.push_back(Object::from_row(r));
+inline std::vector<Input> input_of(const Database& db, const std::string& input_id) {
+  std::vector<Input> out;
+  for (const auto& r : db.all("SELECT * FROM input WHERE input_id = ?", {V(input_id)})) out.push_back(Input::from_row(r));
   return out;
 }
 inline std::vector<Ref> ref_object(const Database& db, const std::string& object_id) {
@@ -1097,6 +1090,11 @@ inline std::vector<Ref> ref_object(const Database& db, const std::string& object
 inline std::vector<From56Name> from_56_name_row(const Database& db, const std::string& row_id) {
   std::vector<From56Name> out;
   for (const auto& r : db.all("SELECT * FROM from_56_name WHERE row_id = ?", {V(row_id)})) out.push_back(From56Name::from_row(r));
+  return out;
+}
+inline std::vector<Manifold> manifold_rank(const Database& db, const std::int64_t& rank) {
+  std::vector<Manifold> out;
+  for (const auto& r : db.all("SELECT * FROM manifold WHERE rank = ?", {V(rank)})) out.push_back(Manifold::from_row(r));
   return out;
 }
 inline std::vector<Field> field_values_in(const Database& db, const std::optional<std::string>& values_in) {
@@ -1144,9 +1142,9 @@ inline std::vector<Operator> operator_library(const Database& db, const std::opt
   for (const auto& r : db.all("SELECT * FROM operator WHERE library_id IS ? AND (library_id IS NOT NULL)", {V(library_id)})) out.push_back(Operator::from_row(r));
   return out;
 }
-inline std::vector<Operator> operator_from(const Database& db, const std::optional<std::string>& from_manifold_id) {
+inline std::vector<Operator> operator_in(const Database& db, const std::optional<std::string>& in_manifold_id) {
   std::vector<Operator> out;
-  for (const auto& r : db.all("SELECT * FROM operator WHERE from_manifold_id IS ?", {V(from_manifold_id)})) out.push_back(Operator::from_row(r));
+  for (const auto& r : db.all("SELECT * FROM operator WHERE in_manifold_id IS ?", {V(in_manifold_id)})) out.push_back(Operator::from_row(r));
   return out;
 }
 
@@ -1167,11 +1165,10 @@ inline const std::vector<Lookup>& lookups() {
       {"dtype_key/1", "SELECT * FROM dtype WHERE name = ?", 1},
       {"subject_key/1", "SELECT * FROM subject WHERE id = ?", 1},
       {"acquisition_key/1", "SELECT * FROM acquisition WHERE id = ?", 1},
-      {"derivation_key/1", "SELECT * FROM derivation WHERE id = ?", 1},
-      {"derivation_input_key/3", "SELECT * FROM derivation_input WHERE derivation_id = ? AND slot = ? AND position = ?", 3},
-      {"derivation_input_key/2", "SELECT * FROM derivation_input WHERE derivation_id = ? AND slot = ?", 2},
-      {"derivation_input_key/1", "SELECT * FROM derivation_input WHERE derivation_id = ?", 1},
       {"object_key/1", "SELECT * FROM object WHERE id = ?", 1},
+      {"input_key/3", "SELECT * FROM input WHERE object_id = ? AND slot = ? AND position = ?", 3},
+      {"input_key/2", "SELECT * FROM input WHERE object_id = ? AND slot = ?", 2},
+      {"input_key/1", "SELECT * FROM input WHERE object_id = ?", 1},
       {"ref_key/3", "SELECT * FROM ref WHERE subject_id = ? AND acquisition_id = ? AND name = ?", 3},
       {"ref_key/2", "SELECT * FROM ref WHERE subject_id = ? AND acquisition_id = ?", 2},
       {"ref_key/1", "SELECT * FROM ref WHERE subject_id = ?", 1},
@@ -1180,6 +1177,9 @@ inline const std::vector<Lookup>& lookups() {
       {"from_56_name_key/2", "SELECT * FROM from_56_name WHERE subject_id = ? AND acquisition_id = ?", 2},
       {"from_56_name_key/1", "SELECT * FROM from_56_name WHERE subject_id = ?", 1},
       {"manifold_key/1", "SELECT * FROM manifold WHERE object_id = ?", 1},
+      {"cells_key/3", "SELECT * FROM cells WHERE manifold_id = ? AND degree = ? AND dual = ?", 3},
+      {"cells_key/2", "SELECT * FROM cells WHERE manifold_id = ? AND degree = ?", 2},
+      {"cells_key/1", "SELECT * FROM cells WHERE manifold_id = ?", 1},
       {"field_key/1", "SELECT * FROM field WHERE object_id = ?", 1},
       {"grid_key/1", "SELECT * FROM grid WHERE manifold_id = ?", 1},
       {"point_label_key/2", "SELECT * FROM point_label WHERE manifold_id = ? AND point = ?", 2},
@@ -1190,11 +1190,10 @@ inline const std::vector<Lookup>& lookups() {
       {"operator_key/1", "SELECT * FROM operator WHERE object_id = ?", 1},
       {"array_key/2", "SELECT * FROM array WHERE object_id = ? AND part = ?", 2},
       {"array_key/1", "SELECT * FROM array WHERE object_id = ?", 1},
-      {"derivation_input_object/1", "SELECT * FROM derivation_input WHERE object_id = ?", 1},
-      {"object_made/2", "SELECT * FROM object WHERE derivation_id IS ? AND output IS ? AND (derivation_id IS NOT NULL)", 2},
-      {"object_made/1", "SELECT * FROM object WHERE derivation_id IS ? AND (derivation_id IS NOT NULL)", 1},
+      {"input_of/1", "SELECT * FROM input WHERE input_id = ?", 1},
       {"ref_object/1", "SELECT * FROM ref WHERE object_id = ?", 1},
       {"from_56_name_row/1", "SELECT * FROM from_56_name WHERE row_id = ?", 1},
+      {"manifold_rank/1", "SELECT * FROM manifold WHERE rank = ?", 1},
       {"field_values_in/1", "SELECT * FROM field WHERE values_in IS ? AND (values_in IS NOT NULL)", 1},
       {"point_label_name/2", "SELECT * FROM point_label WHERE name = ? AND manifold_id = ?", 2},
       {"point_label_name/1", "SELECT * FROM point_label WHERE name = ?", 1},
@@ -1204,7 +1203,7 @@ inline const std::vector<Lookup>& lookups() {
       {"selection_code/2", "SELECT * FROM selection WHERE lookup IS ? AND code IS ?", 2},
       {"selection_code/1", "SELECT * FROM selection WHERE lookup IS ?", 1},
       {"operator_library/1", "SELECT * FROM operator WHERE library_id IS ? AND (library_id IS NOT NULL)", 1},
-      {"operator_from/1", "SELECT * FROM operator WHERE from_manifold_id IS ?", 1},
+      {"operator_in/1", "SELECT * FROM operator WHERE in_manifold_id IS ?", 1},
   };
   return all;
 }

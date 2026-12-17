@@ -30,7 +30,6 @@ Json text_of(const Json& v) {
   return v.dump();
 }
 Json member(const Json& object, const char* key) { return object.is_object() && object.contains(key) ? object.at(key) : Json(); }
-Json parameters_of(const std::optional<orm::Derivation>& d) { return d ? Json::parse(d->parameters) : Json(); }
 std::string cell_of(std::int64_t degree, bool dual) { return std::to_string(degree) + (dual ? "*" : ""); }
 Json first_extent(const std::optional<orm::Array>& a) {   // an array's shape[0]
   if (!a) return Json();
@@ -59,8 +58,8 @@ std::optional<Json> manifold_properties(const Database& db, const std::string& i
   bool positions = false, located = false, timed = false, curve = false;
   // one statement through the factor_on index: a manifold carries many fields on its vertices, of which the positions are one or two
   static const std::string kPositions =
-      "SELECT p.n_components, p.unit, p.coordinate_system, d.parameters FROM factor x JOIN field p ON p.object_id = x.object_id "
-      "JOIN object o ON o.id = x.object_id LEFT JOIN derivation d ON d.id = o.derivation_id "
+      "SELECT p.n_components, p.unit, p.coordinate_system, o.parameters FROM factor x JOIN field p ON p.object_id = x.object_id "
+      "JOIN object o ON o.id = x.object_id "
       "WHERE x.manifold_id = ? AND x.degree = 0 AND p.value_structure = 'torsor'";
   for (const auto& r : db.all(kPositions, {Value(id)})) {
     const std::string field_unit = text(r, "unit");
@@ -99,13 +98,16 @@ std::optional<Json> manifold_properties(const Database& db, const std::string& i
     names = Json::array();
     for (const auto& l : labels) names.push_back(l.name);
   }
+  Json n[4];   // its primal cells by degree
+  for (const auto& c : orm::cells_key(db, id))
+    if (!c.dual) n[c.degree] = c.n;
   Json p;
   p["kind"] = kind;
-  p["rank"] = or_null(m->rank);
-  p["n_vertices"] = m->n0;
-  p["n_edges"] = or_null(m->n1);
-  p["n_faces"] = or_null(m->n2);
-  p["n_volumes"] = or_null(m->n3);
+  p["rank"] = m->rank;
+  p["n_vertices"] = n[0];
+  p["n_edges"] = n[1];
+  p["n_faces"] = n[2];
+  p["n_volumes"] = n[3];
   p["grid"] = g ? Json(g->kind) : Json();
   p["grid_depth"] = g ? Json(g->depth) : Json();
   p["grid_parameters"] = grid_parameters;
@@ -206,7 +208,7 @@ Json field_properties(const Database& db, const std::string& id) {
 }
 
 // AN OPERATOR: its declaration in the operations library (its toolbox's layer: 0 mathematics, 1 spaces, 2 domain compositions, 3 analyses), its
-// two ends (its from_ and to_ columns), its matrix
+// two ends (its in_ and out_ columns), its matrix
 Json operator_properties(const Database& db, const std::string& id) {
   const auto o = orm::operator_key(db, id);
   if (!o) throw Error(code::not_found, "no operator row for object " + id);
@@ -243,12 +245,12 @@ Json operator_properties(const Database& db, const std::string& id) {
   p["maths"] = member(declaration, "maths");
   p["linearity"] = o->linearity;
   p["linear"] = o->linearity == "linear";
-  p["from_manifold"] = or_null(o->from_manifold_id);
-  p["from_cell"] = end_cell(o->from_degree, o->from_dual);
-  p["from_value_structure"] = or_null(o->from_value_structure);
-  p["to_manifold"] = or_null(o->to_manifold_id);
-  p["to_cell"] = end_cell(o->to_degree, o->to_dual);
-  p["to_value_structure"] = or_null(o->to_value_structure);
+  p["in_manifold"] = or_null(o->in_manifold_id);
+  p["in_cell"] = end_cell(o->in_degree, o->in_dual);
+  p["in_value_structure"] = or_null(o->in_value_structure);
+  p["out_manifold"] = or_null(o->out_manifold_id);
+  p["out_cell"] = end_cell(o->out_degree, o->out_dual);
+  p["out_value_structure"] = or_null(o->out_value_structure);
   p["layout"] = a ? Json(a->layout) : Json();
   p["data_type"] = a ? or_null(a->dtype) : Json();
   p["nnz"] = a ? or_null(a->nnz) : Json();
@@ -265,18 +267,18 @@ Json selection_properties(const Database& db, const orm::Object& object) {
   auto members = orm::array_key(db, object.id, "members");
   if (members && members->layout == "analytic") members.reset();
   const auto spans = orm::array_key(db, object.id, "spans");
-  const auto d = object.derivation_id ? orm::derivation_key(db, *object.derivation_id) : std::nullopt;
-  const Json parameters = parameters_of(d);
+  const bool made = object.operator_id.has_value();
+  const Json parameters = made ? Json::parse(*object.parameters) : Json();
   const Json centres = member(parameters, "centres");
   const auto factors = factors_in_order(db, object.id);
   const orm::Factor* first = !factors.empty() && factors[0].position == 0 ? &factors[0] : nullptr;
   Json n_centres = first_extent(spans);
   if (n_centres.is_null() && !centres.is_null()) n_centres = centres.is_array() ? static_cast<std::int64_t>(centres.size()) : std::int64_t(0);
   Json field;
-  if (d)
-    if (const auto i = orm::derivation_input_key(db, d->id, "field", 0)) field = i->object_id;
+  if (made)
+    if (const auto i = orm::input_key(db, object.id, "field", 0)) field = i->input_id;
   Json p;
-  p["kind"] = members ? "cells" : (spans || !centres.is_null()) ? "centres" : d ? "values" : "selection";
+  p["kind"] = members ? "cells" : (spans || !centres.is_null()) ? "centres" : made ? "values" : "selection";
   p["code"] = or_null(s->code);
   p["lookup"] = or_null(s->lookup);
   p["manifold"] = first ? Json(first->manifold_id) : Json();
@@ -317,7 +319,7 @@ Json properties_of(const Database& db, const std::string& id) {
   }
   p["id"] = o->id;
   p["class"] = o->class_;
-  p["derivation"] = o->derivation_id ? Json(*o->derivation_id) : Json();
+  p["derivation"] = or_null(derivation_id_of(db, id));
   return p;
 }
 

@@ -43,12 +43,15 @@ for m in re.finditer(r"CREATE TABLE (\w+) \(", src):
     if pkm:
         keys = [x.strip() for x in pkm.group(1).split(",")]
         cols = [(c, t, p or c in keys, r) for c, t, p, r in cols]
+    for fk in re.finditer(r"FOREIGN KEY \(([^)]*)\) REFERENCES (\w+)", body):   # a composite key: its columns without a reference of their own
+        names = [x.strip() for x in fk.group(1).split(",")]
+        cols = [(c, t, p, r or (fk.group(2) if c in names else None)) for c, t, p, r in cols]
     tables[name] = cols
 
 groups = [
     ("The four classes", "#1240e0", ["object", "manifold", "field", "selection", "operator"]),
-    ("Parts", "#0a7a4a", ["grid", "point_label", "factor", "array"]),
-    ("How made", "#8a1a6a", ["derivation", "derivation_input"]),
+    ("Parts", "#0a7a4a", ["cells", "grid", "point_label", "factor", "array"]),
+    ("How made", "#8a1a6a", ["input"]),
     ("Names", "#b05a00", ["subject", "acquisition", "ref"]),
     ("Code's, per connection", "#2a6a8a", ["operation"]),
     ("Allowed words", "#555555", ["object_class", "value_structure", "number_system", "bundle", "tensor_symmetry", "family", "toolbox", "linearity", "layout", "dtype"]),

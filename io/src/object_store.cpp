@@ -202,30 +202,55 @@ std::string ObjectStore::keep(const ObjectRecord& r) {
 void ObjectStore::write(const ObjectRecord& r, const std::string& id) {
   const char* table = type_table(r.cls);
   {
+    const Value home = r.home.empty() ? Value(std::monostate{}) : Value(r.home);
     if (r.derivation) {
       // the operator it was made by is kept with it: a library operation's object, written here the first time an object made by it is kept
       if (!orm::object_key(db_, r.derivation->operator_id)) {
         const auto& library = library_operators_by_id();
         if (const auto op = library.find(r.derivation->operator_id); op != library.end()) write(op->second, op->first);
       }
-      const std::string did = r.derivation->id();
-      if (!orm::derivation_key(db_, did)) {
-        db_.execute("INSERT INTO derivation (id, operator_id, parameters, code_version) VALUES (?, ?, ?, ?)",
-                    {did, r.derivation->operator_id, canonical_json(r.derivation->parameters), r.derivation->code_version});
-        for (const auto& [slot, objects] : r.derivation->inputs)
-          for (std::size_t k = 0; k < objects.size(); ++k)
-            db_.execute("INSERT INTO derivation_input (derivation_id, slot, position, object_id) VALUES (?, ?, ?, ?)",
-                        {did, slot, static_cast<std::int64_t>(k), objects[k]});
-      }
-      db_.execute("INSERT INTO object (id, class, derivation_id, output, home, created_utc) VALUES (?, ?, ?, ?, ?, ?)",
-                  {id, r.cls, did, r.output, r.home.empty() ? Value(std::monostate{}) : Value(r.home), now_utc()});
+      db_.execute("INSERT INTO object (id, class, operator_id, parameters, code_version, output, home, created_utc) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                  {id, r.cls, r.derivation->operator_id, canonical_json(r.derivation->parameters), r.derivation->code_version, r.output, home, now_utc()});
+      for (const auto& [slot, objects] : r.derivation->inputs)
+        for (std::size_t k = 0; k < objects.size(); ++k)
+          db_.execute("INSERT INTO input (object_id, slot, position, input_id) VALUES (?, ?, ?, ?)", {id, slot, static_cast<std::int64_t>(k), objects[k]});
     } else {
       const Json source{{"path", r.source->path}, {"size", r.source->size}, {"mtime_ns", r.source->mtime_ns}, {"importer", r.source->importer},
                         {"version", r.source->importer_version}};
       db_.execute("INSERT INTO object (id, class, import_source, home, created_utc) VALUES (?, ?, ?, ?, ?)",
-                  {id, r.cls, canonical_json(source), r.home.empty() ? Value(std::monostate{}) : Value(r.home), now_utc()});
+                  {id, r.cls, canonical_json(source), home, now_utc()});
     }
-    insert(db_, table, "object_id", id, r.type);
+    if (r.cls == "manifold") {
+      // the record gives its cell counts n0..n3; the store keeps its rank (the highest degree given) and its cells, primal and dual (a k-cell's
+      // dual is a (rank - k)-cell), before anything that names them
+      std::optional<std::int64_t> n[4];
+      std::int64_t rank = 0;
+      Json type = Json::object();
+      for (auto it = r.type.begin(); it != r.type.end(); ++it) {
+        const std::string& key = it.key();
+        if (key.size() == 2 && key[0] == 'n' && key[1] >= '0' && key[1] <= '3') {
+          if (it.value().is_null()) continue;
+          n[key[1] - '0'] = it.value().get<std::int64_t>();
+          rank = std::max<std::int64_t>(rank, key[1] - '0');
+        } else {
+          type[key] = it.value();
+        }
+      }
+      type["rank"] = rank;
+      insert(db_, table, "object_id", id, type);
+      for (std::int64_t k = 0; k <= rank; ++k) {
+        if (n[k]) db_.execute("INSERT INTO cells (manifold_id, degree, dual, n) VALUES (?, ?, 0, ?)", {id, k, *n[k]});
+        if (n[rank - k]) db_.execute("INSERT INTO cells (manifold_id, degree, dual, n) VALUES (?, ?, 1, ?)", {id, k, *n[rank - k]});
+      }
+    } else if (r.cls == "operator") {
+      Json type = r.type;   // a bound end's cell is primal unless it says dual
+      for (const char* end : {"in", "out"})
+        if (type.contains(std::string(end) + "_degree") && !type[std::string(end) + "_degree"].is_null() && !type.contains(std::string(end) + "_dual"))
+          type[std::string(end) + "_dual"] = 0;
+      insert(db_, table, "object_id", id, type);
+    } else {
+      insert(db_, table, "object_id", id, r.type);
+    }
     if (!r.factors.empty() && r.cls != "field" && r.cls != "selection") throw Error(code::invalid_argument, "only fields and selections have factors");
     for (const auto& f : r.factors) insert(db_, "factor", "object_id", id, f);
     for (const auto& a : r.arrays) insert(db_, "array", "object_id", id, a);
@@ -239,8 +264,20 @@ void ObjectStore::write(const ObjectRecord& r, const std::string& id) {
 }
 
 std::optional<std::string> ObjectStore::find(const std::string& derivation_id, const std::string& output) const {
-  const auto o = orm::object_made(db_, std::optional<std::string>(derivation_id), std::optional<std::string>(output));
-  return o ? std::optional<std::string>(o->id) : std::nullopt;
+  const std::string id = made_id(derivation_id, output);
+  return orm::object_key(db_, id) ? std::optional<std::string>(id) : std::nullopt;
+}
+
+std::optional<std::string> derivation_id_of(const Database& db, const std::string& object_id) {
+  const auto o = orm::object_key(db, object_id);
+  if (!o || !o->operator_id) return std::nullopt;
+  Inputs inputs;
+  for (const auto& i : orm::input_key(db, object_id)) {   // by slot, in position order
+    auto& slot = inputs[i.slot];
+    if (slot.size() <= static_cast<std::size_t>(i.position)) slot.resize(static_cast<std::size_t>(i.position) + 1);
+    slot[static_cast<std::size_t>(i.position)] = i.input_id;
+  }
+  return derivation_id(*o->operator_id, inputs, Json::parse(*o->parameters), *o->code_version);
 }
 
 namespace {
@@ -265,11 +302,15 @@ std::optional<KeptObject> ObjectStore::object(const std::string& id) const {
   KeptObject k;
   k.id = id;
   k.cls = o->class_;
-  k.derivation_id = o->derivation_id;
+  k.derivation_id = derivation_id_of(db_, id);
   k.output = o->output;
   k.home = o->home.value_or("");
   k.import_source = o->import_source ? Json::parse(*o->import_source) : Json(nullptr);
-  if (k.cls == "manifold") k.type = type_json(orm::manifold_key(db_, id));
+  if (k.cls == "manifold") {
+    k.type = type_json(orm::manifold_key(db_, id));
+    for (const auto& c : orm::cells_key(db_, id))   // the counts as the record gives them: n0..n3, the primal cells
+      if (!c.dual) k.type["n" + std::to_string(c.degree)] = c.n;
+  }
   else if (k.cls == "field") k.type = type_json(orm::field_key(db_, id));
   else if (k.cls == "selection") k.type = type_json(orm::selection_key(db_, id));
   else if (k.cls == "operator") k.type = type_json(orm::operator_key(db_, id));
@@ -291,8 +332,7 @@ std::optional<KeptObject> ObjectStore::object(const std::string& id) const {
 
 std::vector<std::string> ObjectStore::made_from(const std::string& object_id) const {
   std::vector<std::string> out;
-  for (const auto& in : orm::derivation_input_object(db_, object_id))
-    for (const auto& o : orm::object_made(db_, std::optional<std::string>(in.derivation_id))) out.push_back(o.id);
+  for (const auto& in : orm::input_of(db_, object_id)) out.push_back(in.object_id);
   std::sort(out.begin(), out.end());
   out.erase(std::unique(out.begin(), out.end()), out.end());
   return out;
@@ -300,9 +340,9 @@ std::vector<std::string> ObjectStore::made_from(const std::string& object_id) co
 
 std::vector<std::string> ObjectStore::operators_taking(const std::string& manifold_id) const {
   std::vector<std::string> out;
-  for (const auto& x : orm::operator_from(db_, std::optional<std::string>(manifold_id))) out.push_back(x.object_id);
-  for (const auto& x : orm::operator_from(db_, std::optional<std::string>()))   // any manifold: an input stated with no manifold (a library
-    if (x.from_degree || x.from_value_structure) out.push_back(x.object_id);     // declaration with nothing bound states none)
+  for (const auto& x : orm::operator_in(db_, std::optional<std::string>(manifold_id))) out.push_back(x.object_id);
+  for (const auto& x : orm::operator_in(db_, std::optional<std::string>()))   // any manifold: an input stated with no manifold (a library
+    if (x.in_degree || x.in_value_structure) out.push_back(x.object_id);       // declaration with nothing bound states none)
   std::sort(out.begin(), out.end());
   out.erase(std::unique(out.begin(), out.end()), out.end());
   return out;

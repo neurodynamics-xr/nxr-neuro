@@ -1,7 +1,7 @@
 #pragma once
-// THE OBJECT STORE (io/schema/store.sql, format 102): immutable objects of four classes, identified by how they were made (nxr/io/identity.h),
-// named by refs, typed by rows, their arrays described by rows and held as files. `keep` writes an object whole in one transaction (its
-// derivation or its source, its type rows, its arrays' rows) and is idempotent: an object already kept is found, not written again, so two
+// THE OBJECT STORE (io/schema/store.sql, format 103): immutable objects of four classes, identified by how they were made (nxr/io/identity.h),
+// named by refs, typed by rows, their arrays described by rows and held as files. `keep` writes an object whole in one transaction (how
+// it was made or its source, its type rows, its arrays' rows) and is idempotent: an object already kept is found, not written again, so two
 // writers keeping one recipe make one object. A lookup reads only the rows it needs, through an index.
 #include <filesystem>
 #include <optional>
@@ -15,7 +15,7 @@
 namespace nxr::io {
 
 const char* store_sql();   // the embedded schema
-constexpr int kStoreFormat = 102;
+constexpr int kStoreFormat = 103;
 
 // how an object was made: an operator applied to inputs by slot, with parameters, by a version of its code
 struct Derivation {
@@ -45,7 +45,8 @@ struct ObjectRecord {
   std::optional<ImportSource> source;
   std::string home;                        // empty: this package holds its arrays; else the package (subject id) that does
   Json type = Json::object();              // the class's type row: manifold, field, selection or operator (an operator's: its two ends too,
-                                           // from_/to_ manifold_id, degree, dual, value_structure)
+                                           // in_/out_ manifold_id, degree, dual, value_structure; a manifold's: its cell counts n0..n3, which
+                                           // the store keeps as its rank and its cells rows)
   std::vector<Json> factors;               // fields and selections: position, manifold_id, degree, dual
   std::vector<Json> arrays;                // part, layout, dtype, shape, chunks, codecs, fill_value, nnz, path
   std::vector<Json> labels;                // manifolds: point, code, name, colour (a lookup table's or a bank's named points)
@@ -62,10 +63,10 @@ struct RefScope {
 // an object's own row and its rows of types, read back
 struct KeptObject {
   std::string id, cls;
-  std::optional<std::string> derivation_id, output;
+  std::optional<std::string> derivation_id, output;   // derivation_id: the hash of how it was made (operator, inputs, parameters, code)
   Json import_source;                      // null for a made object
   std::string home;                        // empty: this package
-  Json type;                               // the class's type row
+  Json type;                               // the class's type row (a manifold's: its rank and its primal cell counts n0..n3)
   std::vector<Json> factors, arrays, labels;
   Json grid;   // a manifold's grid row, or null
 };
@@ -81,6 +82,9 @@ const OperationsLibrary& operations_library();
 // THE OPERATOR OBJECT of a declaration with nothing bound (what a derivation by that operation names); a store keeps it only when an object it keeps
 // was made by it. Error(not_found) for an id the library lacks.
 ObjectRecord library_operator(const std::string& library_id);
+
+// the hash of how a made object was made, from its row and its inputs (nullopt: imported, or no such object)
+std::optional<std::string> derivation_id_of(const Database& db, const std::string& object_id);
 
 class ObjectStore {
  public:

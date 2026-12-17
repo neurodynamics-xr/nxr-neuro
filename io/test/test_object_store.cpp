@@ -36,7 +36,7 @@ ObjectRecord laplacian(const std::string& on) {
   r.cls = "operator";
   r.source = ImportSource{"library", 0, 0, "operations", "L-E01"};
   r.type = Json{{"library_id", "L-E01"}, {"form", "sparse"}, {"linearity", "linear"},
-                {"from_manifold_id", on}, {"from_degree", 0}, {"to_manifold_id", on}, {"to_degree", 0}};   // its two ends: one space to one other
+                {"in_manifold_id", on}, {"in_degree", 0}, {"out_manifold_id", on}, {"out_degree", 0}};   // its two ends: one space to one other
   return r;
 }
 ObjectRecord applied(const std::string& op, const std::string& x, double scale) {
@@ -96,7 +96,7 @@ int main() {
     CHECK(back->type["unit"] == "mm-1" && back->factors.size() == 1 && back->factors[0]["manifold_id"] == m);
     CHECK(back->arrays.size() == 1 && back->arrays[0]["shape"] == Json::array({3}));
     const auto opb = s.object(op);
-    CHECK(opb && opb->type["from_manifold_id"] == m && opb->type["to_degree"] == 0 && opb->type["linearity"] == "linear");
+    CHECK(opb && opb->type["in_manifold_id"] == m && opb->type["out_degree"] == 0 && opb->type["out_dual"] == 0 && opb->type["linearity"] == "linear");
     const auto mb = s.object(made);
     CHECK(mb && mb->derivation_id == lk.derivation->id() && mb->output == "y");
 

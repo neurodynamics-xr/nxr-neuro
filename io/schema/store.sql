@@ -1,13 +1,13 @@
--- THE OBJECT STORE (format 102). Four classes of object (manifold, field, selection, operator), each IMMUTABLE and identified by how it was made:
--- a made object's id is the hash of its derivation (the operator, the input objects by slot, the parameters, the code version) and its output
+-- THE OBJECT STORE (format 103). Four classes of object (manifold, field, selection, operator), each IMMUTABLE and identified by how it was made:
+-- a made object's id is the hash of how it was made (the operator, the input objects by slot, the parameters, the code version) and its output
 -- slot; an imported object's id is the hash of its source (path, size, modification time, importer version). Names are refs, apart from identity:
 -- recomputing or re-importing moves a ref and never changes an object. The types of an object are rows (one type table a class, a factor table
 -- for the domain of fields and selections, the two ends of an operator): every check is answered from rows, never by reading an array. Arrays are files
 -- of the Zarr tree, described here (array); no array bytes are stored in this database. There is no status column and no trigger: an object
--- written is complete (one transaction writes the object, its derivation, its types and its arrays' rows, then moves the ref).
--- One store a package (a subject's or the template's `store.sqlite`); ids are global (hashes), so a derivation may name an object of another package.
+-- written is complete (one transaction writes the object, its inputs, its types and its arrays' rows, then moves the ref).
+-- One store a package (a subject's or the template's `store.sqlite`); ids are global (hashes), so an object's inputs may be objects of another package.
 -- Vocabularies are tables seeded here and read-only: every host reads them from one place.
-PRAGMA user_version = 102;
+PRAGMA user_version = 103;
 
 CREATE TABLE meta (
   key   TEXT PRIMARY KEY,
@@ -97,37 +97,36 @@ CREATE TABLE acquisition (
 ) STRICT;
 
 -- ── identity ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
--- the recipe: an operator applied to input objects by slot, with parameters, by a version of its code; its id the hash of these
-CREATE TABLE derivation (
-  id           TEXT PRIMARY KEY,
-  operator_id  TEXT NOT NULL REFERENCES object (id) DEFERRABLE INITIALLY DEFERRED,
-  parameters   TEXT NOT NULL DEFAULT '{}',   -- JSON, canonical
-  code_version TEXT NOT NULL
-) STRICT;
-
-CREATE TABLE derivation_input (
-  derivation_id TEXT NOT NULL REFERENCES derivation (id),
-  slot          TEXT NOT NULL,
-  position      INTEGER NOT NULL DEFAULT 0,   -- a slot that takes several objects
-  object_id     TEXT NOT NULL REFERENCES object (id) DEFERRABLE INITIALLY DEFERRED,
-  PRIMARY KEY (derivation_id, slot, position)
-) STRICT, WITHOUT ROWID;
-CREATE INDEX derivation_input_object ON derivation_input (object_id);   -- what was made from an object
-
+-- An object is imported (its source) or made: an operator applied to input objects by slot, with parameters, by a version of its code, and the
+-- output of that operation it is. An operation that makes several outputs makes several objects, each carrying the same operator, parameters and
+-- inputs and its own output. A library operator (an operations library row) is an import of the library.
 CREATE TABLE object (
   id            TEXT PRIMARY KEY,
   class         TEXT NOT NULL REFERENCES object_class (name),
-  derivation_id TEXT REFERENCES derivation (id) DEFERRABLE INITIALLY DEFERRED,
-  output        TEXT,                         -- the derivation's output slot this object is
-  import_source TEXT,                         -- JSON: path, size, mtime_ns, importer and its version
+  operator_id   TEXT REFERENCES object (id) DEFERRABLE INITIALLY DEFERRED,   -- made: the operator it was made by
+  parameters    TEXT,                         -- made: JSON, canonical
+  code_version  TEXT,                         -- made: the version of the operator's code
+  output        TEXT,                         -- made: the operation's output this object is
+  import_source TEXT,                         -- imported: JSON: path, size, mtime_ns, importer and its version
   home          TEXT,                         -- NULL: this package holds its arrays; else the package (its subject id) that does. An object of another
                                               -- package (a template's surface, a subject's result the template averages) is a row here with its type
                                               -- rows copied: objects never change, so the copies never go stale
   created_utc   TEXT NOT NULL,
-  CHECK ((derivation_id IS NULL) = (output IS NULL)),
-  CHECK ((derivation_id IS NULL) <> (import_source IS NULL))
+  CHECK ((operator_id IS NULL) <> (import_source IS NULL)),   -- made or imported, never both, never neither
+  CHECK ((operator_id IS NULL) = (output IS NULL)),
+  CHECK ((operator_id IS NULL) = (parameters IS NULL)),
+  CHECK ((operator_id IS NULL) = (code_version IS NULL))
 ) STRICT;
-CREATE UNIQUE INDEX object_made ON object (derivation_id, output) WHERE derivation_id IS NOT NULL;   -- reuse: one lookup
+
+-- a made object's inputs: the objects in each of its operator's slots, in order
+CREATE TABLE input (
+  object_id TEXT NOT NULL REFERENCES object (id),
+  slot      TEXT NOT NULL,
+  position  INTEGER NOT NULL DEFAULT 0,   -- a slot that takes several objects
+  input_id  TEXT NOT NULL REFERENCES object (id) DEFERRABLE INITIALLY DEFERRED,
+  PRIMARY KEY (object_id, slot, position)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX input_of ON input (input_id);   -- what was made from an object
 
 -- names: a ref in a scope (the dataset: subject_id ''; a subject; an acquisition of it) points at an object; moving a ref changes no object
 CREATE TABLE ref (
@@ -160,15 +159,23 @@ CREATE TABLE from_56_name (
 CREATE INDEX from_56_name_row ON from_56_name (row_id);
 
 -- ── types ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
--- a manifold is a cell complex: its cells by rank (the boundaries are arrays: part 'boundary_<k>'); geometry is fields on it
+-- a manifold is a cell complex: its rank (its highest degree) and its cells (the boundaries are arrays: part 'boundary_<k>'); geometry is fields on it
 CREATE TABLE manifold (
   object_id TEXT PRIMARY KEY REFERENCES object (id),
-  n0        INTEGER NOT NULL CHECK (n0 >= 0),
-  n1        INTEGER CHECK (n1 IS NULL OR n1 >= 0),
-  n2        INTEGER CHECK (n2 IS NULL OR (n1 IS NOT NULL AND n2 >= 0)),
-  n3        INTEGER CHECK (n3 IS NULL OR (n2 IS NOT NULL AND n3 >= 0)),
-  rank      INTEGER GENERATED ALWAYS AS (CASE WHEN n3 IS NOT NULL THEN 3 WHEN n2 IS NOT NULL THEN 2 WHEN n1 IS NOT NULL THEN 1 ELSE 0 END) VIRTUAL   -- derived
+  rank      INTEGER NOT NULL CHECK (rank BETWEEN 0 AND 3)
 ) STRICT;
+CREATE INDEX manifold_rank ON manifold (rank);
+
+-- A MANIFOLD'S CELLS: how many it has of each degree k, primal (dual 0) and dual (dual 1: the dual of a k-cell is a (rank - k)-cell, so there are
+-- n_(rank - k) of them). Every (manifold, degree, dual) a field, a selection or an operator names is a row here (a composite foreign key), so a
+-- degree a manifold does not have is refused by the database.
+CREATE TABLE cells (
+  manifold_id TEXT NOT NULL REFERENCES object (id),
+  degree      INTEGER NOT NULL CHECK (degree BETWEEN 0 AND 3),
+  dual        INTEGER NOT NULL CHECK (dual IN (0, 1)),
+  n           INTEGER NOT NULL CHECK (n >= 0),
+  PRIMARY KEY (manifold_id, degree, dual)
+) STRICT, WITHOUT ROWID;
 
 -- a field: a cochain with values in a coefficient structure, or a map into a manifold (values_in)
 CREATE TABLE field (
@@ -223,13 +230,14 @@ CREATE TABLE factor (
   degree      INTEGER NOT NULL CHECK (degree BETWEEN 0 AND 3),
   dual        INTEGER NOT NULL DEFAULT 0 CHECK (dual IN (0, 1)),
   level       INTEGER CHECK (level IS NULL OR level >= 0),   -- a level of the manifold's grid (its tiles); NULL: the cells themselves
-  PRIMARY KEY (object_id, position)
+  PRIMARY KEY (object_id, position),
+  FOREIGN KEY (manifold_id, degree, dual) REFERENCES cells (manifold_id, degree, dual)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX factor_on ON factor (manifold_id, degree, dual);   -- what lives on a manifold
 
 -- a selection: a chain (members with coefficients, the array 'members'), or the preimage of one point under a map field
 -- A SELECTION is a threshold on a field: a binary labelling of a grid level's cells (design §8b). What it stores is the value side: the field it
--- thresholds or the function made at its centres, and its centres and extents or value set, as its derivation's parameters (or output arrays when a
+-- thresholds or the function made at its centres, and its centres and extents or value set, as the parameters it was made with (or output arrays when a
 -- detector found them); its binary field is recomputed when read. A hand pick is the one stored binary field (a `members` array). A CODE makes it a
 -- category, read in a lookup table (a points manifold whose points are the codes, named through point_label).
 CREATE TABLE selection (
@@ -241,25 +249,29 @@ CREATE TABLE selection (
 ) STRICT;
 CREATE INDEX selection_code ON selection (lookup, code);   -- the selections of a category
 
--- an operator: a stored one is a matrix, mapping one space to one other: its input x (from) and output y (to) are fields, by convention in code;
--- their manifold (NULL: any manifold), cell (degree, dual) and value structure are its columns. A general operator (a library row) carries what it
--- is; a bound one is a derivation of it. Which code runs it on each engine belongs to the code, not the store.
+-- an operator: a stored one is a matrix, mapping one space to one other: its input x (in) and output y (out) are fields, by convention in code;
+-- their manifold (NULL: any manifold), cell (degree, dual: one of the manifold's cells) and value structure are its columns. A general operator (a
+-- library row) carries what it is; a bound one is made by it. Which code runs it on each engine belongs to the code, not the store.
 CREATE TABLE operator (
-  object_id            TEXT PRIMARY KEY REFERENCES object (id),
-  library_id           TEXT,                            -- the declaration it is an instance of (the operations library's row, L-...; NULL: none)
-  form                 TEXT NOT NULL,                   -- the form an engine realises this one by
-  linearity            TEXT NOT NULL REFERENCES linearity (name),
-  from_manifold_id     TEXT REFERENCES object (id),     -- NULL: any manifold
-  from_degree          INTEGER CHECK (from_degree IS NULL OR from_degree BETWEEN 0 AND 3),
-  from_dual            INTEGER CHECK (from_dual IS NULL OR from_dual IN (0, 1)),
-  from_value_structure TEXT REFERENCES value_structure (name),
-  to_manifold_id       TEXT REFERENCES object (id),     -- NULL: any manifold
-  to_degree            INTEGER CHECK (to_degree IS NULL OR to_degree BETWEEN 0 AND 3),
-  to_dual              INTEGER CHECK (to_dual IS NULL OR to_dual IN (0, 1)),
-  to_value_structure   TEXT REFERENCES value_structure (name)
+  object_id           TEXT PRIMARY KEY REFERENCES object (id),
+  library_id          TEXT,                            -- the declaration it is an instance of (the operations library's row, L-...; NULL: none)
+  form                TEXT NOT NULL,                   -- the form an engine realises this one by
+  linearity           TEXT NOT NULL REFERENCES linearity (name),
+  in_manifold_id      TEXT REFERENCES object (id),     -- NULL: any manifold
+  in_degree           INTEGER CHECK (in_degree IS NULL OR in_degree BETWEEN 0 AND 3),
+  in_dual             INTEGER CHECK (in_dual IS NULL OR in_dual IN (0, 1)),
+  in_value_structure  TEXT REFERENCES value_structure (name),
+  out_manifold_id     TEXT REFERENCES object (id),     -- NULL: any manifold
+  out_degree          INTEGER CHECK (out_degree IS NULL OR out_degree BETWEEN 0 AND 3),
+  out_dual            INTEGER CHECK (out_dual IS NULL OR out_dual IN (0, 1)),
+  out_value_structure TEXT REFERENCES value_structure (name),
+  CHECK ((in_degree IS NULL) = (in_dual IS NULL)),     -- a cell is a degree and a side, so the foreign key below always applies to a bound end
+  CHECK ((out_degree IS NULL) = (out_dual IS NULL)),
+  FOREIGN KEY (in_manifold_id, in_degree, in_dual) REFERENCES cells (manifold_id, degree, dual),
+  FOREIGN KEY (out_manifold_id, out_degree, out_dual) REFERENCES cells (manifold_id, degree, dual)
 ) STRICT;
 CREATE INDEX operator_library ON operator (library_id) WHERE library_id IS NOT NULL;
-CREATE INDEX operator_from ON operator (from_manifold_id);   -- the operators that take a field on a manifold (NULL: any)
+CREATE INDEX operator_in ON operator (in_manifold_id);   -- the operators that take a field on a manifold (NULL: any)
 
 -- ── arrays: descriptions of the Zarr arrays an object holds (bytes are files) ───────────────────────────────────────────────────────────────────
 CREATE TABLE array (

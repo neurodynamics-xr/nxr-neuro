@@ -138,7 +138,7 @@ int main() {
   // typed rows and lookups: what lives on a manifold, the object's row, a ref
   CHECK(orm::factor_on(db, cortex).size() == 1 && orm::factor_on(db, cortex)[0].object_id == thickness);
   CHECK(orm::object_key(db, mri)->class_ == "field");
-  CHECK(orm::manifold_key(db, t)->n1 == 9);
+  CHECK(orm::cells_key(db, t, 1, 0)->n == 9 && orm::cells_key(db, t, 0, 1)->n == 9 && orm::manifold_key(db, t)->rank == 1);
   s.close();
   fs::remove_all(dir);
   return nxrtest::finish("test_store_orm");
