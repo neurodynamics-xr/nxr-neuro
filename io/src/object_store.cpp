@@ -67,7 +67,7 @@ ObjectStore ObjectStore::create(const fs::path& file) {
   db.value("PRAGMA journal_mode = WAL");   // readers never wait on a writer
   db.exec_script(store_sql());
   db.execute("INSERT INTO meta (key, value) VALUES ('format', ?), ('created_utc', ?)", {std::to_string(kStoreFormat), now_utc()});
-  ObjectStore store(std::move(db));
+  ObjectStore store(std::move(db), true);
   // every store holds the operations library: one operator object per row, named by its id in the store's own scope
   const auto library = operations_library();
   store.db_.execute("BEGIN IMMEDIATE");
@@ -153,8 +153,27 @@ ObjectStore ObjectStore::open(const fs::path& file, bool read_only) {
   const auto version = integer(*db.one("PRAGMA user_version"), "user_version");
   if (version != kStoreFormat)
     throw Error(code::schema_version, file.string() + ": format " + std::to_string(version) + ", not the object store's " + std::to_string(kStoreFormat) +
-                                          (version > 0 && version < kStoreFormat ? " (convert it first: nxr-neuro dataset convert)" : ""));
-  return ObjectStore(std::move(db));
+                                          (version > 0 && version < kStoreFormat ? " (convert it first: nxr-neuro migrate store)" : ""));
+  if (!read_only) db.value("PRAGMA journal_mode = WAL");
+  return ObjectStore(std::move(db), !read_only);
+}
+
+void ObjectStore::close() {
+  if (writable_) {
+    try {
+      db_.value("PRAGMA journal_mode = DELETE");   // checkpoints and removes the -wal and -shm files
+    } catch (const Error&) {   // another connection holds it: the last one to close switches
+    }
+  }
+  writable_ = false;
+  db_.close();
+}
+
+ObjectStore::~ObjectStore() {
+  try {
+    if (writable_) close();
+  } catch (...) {   // a destructor never throws: the store stays in WAL, still readable by a writer
+  }
 }
 
 std::string ObjectStore::keep(const ObjectRecord& r) {

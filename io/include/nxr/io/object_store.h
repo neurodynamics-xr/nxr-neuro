@@ -102,12 +102,16 @@ class ObjectStore {
   void add_acquisition(const std::string& id, const std::string& subject_id, const std::string& label, const Json& entities = Json::object());
 
   Database& database() { return db_; }
-  void close() { db_.close(); }
+  // a writer holds the store in WAL (readers never wait on it) and leaves it in a plain journal, so a read-only reader can open it with no -shm file
+  void close();
+  ~ObjectStore();
+  ObjectStore(ObjectStore&& other) noexcept : db_(std::move(other.db_)), writable_(other.writable_) { other.writable_ = false; }
 
  private:
-  explicit ObjectStore(Database db) : db_(std::move(db)) {}
+  ObjectStore(Database db, bool writable) : db_(std::move(db)), writable_(writable) {}
   void write(const ObjectRecord& r, const std::string& id);   // an object's rows, inside the caller's transaction
   Database db_;
+  bool writable_ = false;
 };
 
 }  // namespace nxr::io

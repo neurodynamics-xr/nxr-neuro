@@ -135,7 +135,8 @@ int main() {
     b.close();
   }
   {
-    // read-only opens; another format refused with the reason
+    // read-only opens a closed store, whose writer left no -wal or -shm file; another format refused with the reason
+    CHECK(!fs::exists(file.string() + "-wal") && !fs::exists(file.string() + "-shm"));
     ObjectStore r = ObjectStore::open(file, true);
     CHECK(r.object(triangle().id()).has_value());
     r.close();
