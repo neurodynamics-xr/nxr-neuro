@@ -113,7 +113,7 @@ if(NXR_IO_WASM)
   add_library(nxr_io
     src/codec_zstd.cpp src/codec_pipeline.cpp src/dtype.cpp src/metadata.cpp src/chunking.cpp src/zarr_store.cpp src/sparse.cpp src/schema.cpp
     src/dataset.cpp src/array_reader.cpp src/json_text.cpp src/database.cpp src/records.cpp src/selection.cpp src/selection_store.cpp src/selection_measurement.cpp src/task.cpp src/replaced.cpp src/task_dataset.cpp src/named_paths.cpp src/layout.cpp src/writer_lock.cpp src/array_writer.cpp src/compact.cpp
-    src/writer.cpp src/subject_writer.cpp src/mesh.cpp src/surface.cpp src/npy.cpp src/default_subject.cpp src/bundle.cpp src/cells.cpp src/measures.cpp src/selection_measurement_rows.cpp src/selection_reads.cpp src/subject_reads.cpp src/subject_api.cpp src/spatial_bands.cpp src/rollup.cpp src/measurement_query.cpp src/statistic.cpp src/coordinate_axes.cpp src/yaml.cpp src/finder.cpp src/hash.cpp src/identity.cpp
+    src/writer.cpp src/subject_writer.cpp src/mesh.cpp src/surface.cpp src/npy.cpp src/default_subject.cpp src/bundle.cpp src/cells.cpp src/measures.cpp src/selection_measurement_rows.cpp src/selection_reads.cpp src/subject_reads.cpp src/subject_api.cpp src/spatial_bands.cpp src/rollup.cpp src/measurement_query.cpp src/statistic.cpp src/coordinate_axes.cpp src/yaml.cpp src/finder.cpp src/hash.cpp src/identity.cpp src/object_store.cpp
     src/bst_mat.cpp src/bst_protocol.cpp src/bst_subject.cpp src/bst_entities.cpp src/bst_sensors.cpp src/bst_projectors.cpp src/bst_mri.cpp src/bst_naming.cpp
     src/bst_session.cpp src/bst_recording.cpp src/bst_events.cpp src/bst_resample.cpp src/bst_frequency.cpp src/bst_inverse.cpp src/bst_covariance.cpp src/bst_maps.cpp src/bst_timefreq.cpp
     src/bst_fibers.cpp src/fibers.cpp src/bst_templates.cpp src/chunk_loop.cpp src/constant_q.cpp src/store.cpp src/small_file_store.cpp
@@ -219,6 +219,10 @@ endfunction()
 add_library(nlohmann_json INTERFACE)
 target_include_directories(nlohmann_json INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/extern)
 
+# --- the object store's schema (store.sql) embedded as a raw string ---
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/schema/store.sql NXR_STORE_SQL)
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/gen/store_sql.inc "R\"NXRSTORE(${NXR_STORE_SQL})NXRSTORE\"")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/schema/store.sql)
 # --- the schema (model.sql, a byte copy of the Studio's) embedded as a raw string ---
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/schema/model.sql NXR_MODEL_SQL)
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/gen/model_sql.inc "R\"NXRMODEL(${NXR_MODEL_SQL})NXRMODEL\"")
@@ -312,6 +316,7 @@ add_library(nxr_io
   src/finder.cpp
   src/hash.cpp
   src/identity.cpp
+  src/object_store.cpp
   src/bst_mat.cpp
   src/bst_protocol.cpp
   src/bst_subject.cpp
@@ -390,7 +395,7 @@ target_link_libraries(nxr-neuro-bst-compare PRIVATE nxr_io)
 
 # --- tests (hand-written + ctest) ---
 if(NXR_IO_BUILD_TESTS)
-  set(NXR_IO_TESTS import_covariance export_gifti export_tsv export_fif export_bids import_recording import_fif_objects import_nifti import_surfaces import_cifti import_numpy import_regional_table import_subject_table import_megqc import_bids synthetic records task codec codec_pipeline dtype array_io groups read_existing crud sparse schema writer bst default_subject value_types chunk_loop constant_q measures statistic store small_file_store rollup measurement_query measure_declarations schema53 schema54 schema55 schema56 migrate_measurement chunk_separator compact format52 subject_package subject_filter catalogue vocabulary_codes migrate templates template_import import_skip_v73 import_catalogue fibers schema51 split_groups template_links task_dataset bst_binary import_replace_recording migrate_frame replaced cells volume_conventions store_schema identity)
+  set(NXR_IO_TESTS import_covariance export_gifti export_tsv export_fif export_bids import_recording import_fif_objects import_nifti import_surfaces import_cifti import_numpy import_regional_table import_subject_table import_megqc import_bids synthetic records task codec codec_pipeline dtype array_io groups read_existing crud sparse schema writer bst default_subject value_types chunk_loop constant_q measures statistic store small_file_store rollup measurement_query measure_declarations schema53 schema54 schema55 schema56 migrate_measurement chunk_separator compact format52 subject_package subject_filter catalogue vocabulary_codes migrate templates template_import import_skip_v73 import_catalogue fibers schema51 split_groups template_links task_dataset bst_binary import_replace_recording migrate_frame replaced cells volume_conventions store_schema identity object_store)
   foreach(t ${NXR_IO_TESTS})
     add_executable(test_${t} test/test_${t}.cpp)
     target_link_libraries(test_${t} PRIVATE nxr_io nxr_io_testing)

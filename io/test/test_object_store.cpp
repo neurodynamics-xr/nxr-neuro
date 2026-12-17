@@ -1,0 +1,150 @@
+// The object store (nxr/io/object_store.h): objects kept whole and read back with their types; a recipe kept twice is one object (reuse by one
+// lookup); two writers keeping one recipe at once make one object; refs name objects and move without changing them; what was made from an object;
+// the operators that take a field on a manifold; a kept object that breaks a rule leaves nothing behind; another format is refused. Synthetic only.
+#include <unistd.h>
+
+#include <filesystem>
+#include <thread>
+
+#include "check.h"
+#include "nxr/io/errors.h"
+#include "nxr/io/object_store.h"
+
+using namespace nxr::io;
+namespace fs = std::filesystem;
+
+namespace {
+ObjectRecord triangle() {
+  ObjectRecord r;
+  r.cls = "manifold";
+  r.source = ImportSource{"t.obj", 120, 1700000000000000000, "obj", "1"};
+  r.type = Json{{"n0", 3}, {"n1", 3}, {"n2", 1}};
+  r.arrays = {Json{{"part", "boundary_1"}, {"layout", "csr"}, {"dtype", "int8"}, {"shape", {3, 3}}, {"nnz", 6}, {"path", "source/t/b1"}}};
+  return r;
+}
+ObjectRecord curvature(const std::string& on) {
+  ObjectRecord r;
+  r.cls = "field";
+  r.source = ImportSource{"k.npy", 12, 1700000000000000001, "numpy", "1"};
+  r.type = Json{{"value_structure", "ordered_vector_space"}, {"number_system", "real"}, {"unit", "mm-1"}};
+  r.factors = {Json{{"position", 0}, {"manifold_id", on}, {"degree", 0}}};
+  r.arrays = {Json{{"part", "values"}, {"layout", "dense"}, {"dtype", "float32"}, {"shape", {3}}, {"path", "source/k"}}};
+  return r;
+}
+ObjectRecord laplacian(const std::string& on) {
+  ObjectRecord r;
+  r.cls = "operator";
+  r.source = ImportSource{"library", 0, 0, "operations", "L-E01"};
+  r.type = Json{{"library_id", "L-E01"}, {"form", "sparse"}, {"family", "endomorphism"}, {"toolbox", "exterior calculus"}, {"linearity", "linear"}};
+  r.slots = {Json{{"direction", "in"}, {"position", 0}, {"name", "x"}, {"class", "field"}, {"manifold_id", on}, {"degree", 0}},
+             Json{{"direction", "out"}, {"position", 0}, {"name", "y"}, {"class", "field"}, {"manifold_id", on}, {"degree", 0}}};
+  r.realisations = {Json{{"engine", "cpp"}, {"code", "nxr::dec::laplacian"}, {"code_version", "0.5.38"}}};
+  return r;
+}
+ObjectRecord applied(const std::string& op, const std::string& x, double scale) {
+  ObjectRecord r;
+  r.cls = "field";
+  r.derivation = Derivation{op, {{"x", {x}}}, Json{{"scale", scale}}, "0.5.38"};
+  r.output = "y";
+  r.type = Json{{"value_structure", "ordered_vector_space"}, {"number_system", "real"}, {"unit", "mm-3"}};
+  r.factors = {Json{{"position", 0}, {"manifold_id", "unused"}, {"degree", 0}}};
+  return r;
+}
+}  // namespace
+
+int main() {
+  const fs::path dir = fs::temp_directory_path() / ("nxr_object_store_" + std::to_string(::getpid()));
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  const fs::path file = dir / "store.sqlite";
+  {
+    ObjectStore s = ObjectStore::create(file);
+    const std::string m = s.keep(triangle());
+    const std::string k = s.keep(curvature(m));
+    const std::string op = s.keep(laplacian(m));
+    CHECK_EQ(m, triangle().id());
+    CHECK_EQ(s.keep(triangle()), m);   // kept again: the same object, nothing written
+
+    // a made field: its id is its recipe's; kept twice it is one object, found by its derivation
+    ObjectRecord lk = applied(op, k, 1.0);
+    lk.factors[0]["manifold_id"] = m;
+    const std::string made = s.keep(lk);
+    CHECK_EQ(made, made_id(lk.derivation->id(), "y"));
+    CHECK_EQ(s.keep(lk), made);
+    CHECK_EQ(integer(*s.database().one("SELECT count(*) AS n FROM object"), "n"), 4);
+    CHECK(s.find(lk.derivation->id(), "y") == made);
+    ObjectRecord other = lk;
+    other.derivation->parameters = Json{{"scale", 2.0}};
+    CHECK(!s.find(other.derivation->id(), "y"));
+
+    // what was made from the curvature; the operators that take a field on the triangle
+    CHECK(s.made_from(k) == std::vector<std::string>{made});
+    CHECK(s.operators_taking(m) == std::vector<std::string>{op});
+
+    // refs: names apart from identity
+    s.add_subject("s1", "S1");
+    s.set_ref(RefScope{"s1", ""}, "laplacian of curvature", made);
+    CHECK(s.resolve(RefScope{"s1", ""}, "laplacian of curvature") == made);
+    CHECK(!s.resolve(RefScope{"", ""}, "laplacian of curvature"));
+    const std::string made2 = s.keep([&] { ObjectRecord r = other; r.factors[0]["manifold_id"] = m; return r; }());
+    s.set_ref(RefScope{"s1", ""}, "laplacian of curvature", made2);   // a recompute moves the ref
+    CHECK(s.resolve(RefScope{"s1", ""}, "laplacian of curvature") == made2);
+    CHECK(s.object(made).has_value());                                // the old object stays
+    CHECK(s.names_of(made2) == std::vector<std::string>{"laplacian of curvature"});
+
+    // read back: the class, the derivation, the types, the arrays with their lists parsed
+    const auto back = s.object(k);
+    CHECK(back && back->cls == "field" && !back->derivation_id && back->import_source["importer"] == "numpy");
+    CHECK(back->type["unit"] == "mm-1" && back->factors.size() == 1 && back->factors[0]["manifold_id"] == m);
+    CHECK(back->arrays.size() == 1 && back->arrays[0]["shape"] == Json::array({3}));
+    const auto opb = s.object(op);
+    CHECK(opb && opb->slots.size() == 2 && opb->realisations.size() == 1 && opb->type["linearity"] == "linear");
+    const auto mb = s.object(made);
+    CHECK(mb && mb->derivation_id == lk.derivation->id() && mb->output == "y");
+
+    // a record that breaks a rule leaves nothing behind
+    ObjectRecord bad = curvature(m);
+    bad.source->path = "bad.npy";
+    bad.type["values_in"] = m;   // a group AND a map: refused by the schema
+    bool refused = false;
+    try { s.keep(bad); } catch (const Error&) { refused = true; }
+    CHECK(refused);
+    CHECK(!s.object(bad.id()));
+    s.close();
+  }
+  {
+    // two writers keep the same recipe at once: one object, no error
+    ObjectStore a = ObjectStore::open(file), b = ObjectStore::open(file);
+    ObjectRecord r = curvature("x");
+    r.source->path = "shared.npy";
+    r.factors[0]["manifold_id"] = triangle().id();
+    std::string ia, ib;
+    std::thread ta([&] { ia = a.keep(r); }), tb([&] { ib = b.keep(r); });
+    ta.join();
+    tb.join();
+    CHECK(!ia.empty() && ia == ib);
+    CHECK_EQ(integer(*a.database().one("SELECT count(*) AS n FROM object WHERE id = ?", {ia}), "n"), 1);
+    a.close();
+    b.close();
+  }
+  {
+    // read-only opens; another format refused with the reason
+    ObjectStore r = ObjectStore::open(file, true);
+    CHECK(r.object(triangle().id()).has_value());
+    r.close();
+    const fs::path old = dir / "old.sqlite";
+    Database d = Database::open_plain(old, true);
+    d.execute("PRAGMA user_version = 56");
+    d.close();
+    std::string why;
+    try { ObjectStore::open(old); } catch (const Error& e) { why = e.what(); }
+    CHECK(why.find("convert it first") != std::string::npos);
+    {
+      bool again = false;
+      try { ObjectStore::create(file); } catch (const Error&) { again = true; }
+      CHECK(again);
+    }
+  }
+  fs::remove_all(dir);
+  return nxrtest::finish("test_object_store");
+}
