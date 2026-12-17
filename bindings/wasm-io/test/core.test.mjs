@@ -175,10 +175,11 @@ test('made objects: arrays without a copy, the algebra, operators, measurements,
     assert.deepEqual(values(front.intersection(back)), [2]);
     assert.deepEqual(values(front.difference(back)), [1, 3]);
     assert.deepEqual(values(front.toggle(back)), [1, 3, 5]);
-    const lobes = nxr.Selection.labelling(sphere, Int32Array.from({ length: nv }, (_, i) => i % 3), ['a', 'b', 'c'], 0, 'lobes');
+    const lobes = nxr.Field.labelling(sphere, Int32Array.from({ length: nv }, (_, i) => i % 3), ['a', 'b', 'c'], 0, 'lobes');
     assert.deepEqual(lobes.names, ['a', 'b', 'c']);
-    assert.equal(lobes.n_members, 3);
-    assert.throws(() => lobes.union(front), (e) => e instanceof NxrError && e.code === 'invalid_argument');
+    assert.equal(lobes.value_type, 'integer');
+    assert.deepEqual(lobes.parts.names, ['a', 'b', 'c']);
+    assert.equal(lobes.union, undefined);   // a labelling is a field: no selection algebra
     const clock = nxr.Manifold.line(1000, 0.004, 's', 0, 'clock');
     const early = nxr.Selection.spans(clock, nxr.array(new Float64Array([0, 1, 2, 3]), [2, 2]), [], 'early');
     const late = nxr.Selection.spans(clock, nxr.array(new Float64Array([0.5, 2.5]), [1, 2]), [], 'late');
@@ -194,8 +195,8 @@ test('made objects: arrays without a copy, the algebra, operators, measurements,
     const pick = nxr.Operator.csr(sphere, sensors, new Float64Array([2, 3]), new BigInt64Array([5n, 7n]), new BigInt64Array([0n, 1n, 1n, 2n, 2n]), 'pick');
     assert.deepEqual(Array.from(pick.apply(source).values), [2 * owned[5], 0, 3 * owned[7], 0]);
 
-    const area = nxr.Measurements.made(lobes, 'test_area', new Int32Array([2, 0, 1]), new Float64Array([30, 10, 20]), 'm2', null, 'sum');
-    assert.deepEqual(Array.from(area.members, Number), [2, 0, 1]);
+    const area = nxr.Field.made(lobes.parts, new Float64Array([10, 20, 30]), 'lobes/test_area', 'scalar', 'm2');   // a measurement: one value a part
+    assert.deepEqual(area.factors, [lobes.parts.id]);
     for (const made of [phase, front, lobes, early, forward, area]) assert.equal(s.store(made).result, 'applied', made.name);
     const again = nxr.open_dataset(ds).subject('S1');
     assert.equal(again.manifold(sensors.id).kind, 'points');
@@ -204,8 +205,8 @@ test('made objects: arrays without a copy, the algebra, operators, measurements,
     assert.equal(stored.values.copied, true);   // read from the store
     assert.deepEqual(Array.from(stored.values), Array.from(z));
     assert.deepEqual(Array.from(stored.array('values', 1, 3)), Array.from(z.subarray(2, 6)));   // a region, read lazily
-    const measures = again.measurements(again.selection(lobes.id), 'test_area');
-    assert.equal(measures.id, area.id);
+    const measures = again.field(area.id);
+    assert.deepEqual(measures.factors, [again.field(lobes.id).parts.id]);
     assert.deepEqual(Array.from(measures.values), [10, 20, 30]);
 
     // a recording made on sensors x a line, its rate from rows

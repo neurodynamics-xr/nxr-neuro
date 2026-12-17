@@ -1,0 +1,55 @@
+// `keep object`: the store as the writer (task/commands.h, KeepObjectRequest).
+#include <filesystem>
+
+#include "nxr/io/errors.h"
+#include "nxr/io/object_store.h"
+#include "nxr/io/task/commands.h"
+#include "nxr/io/task/handle.h"
+#include "nxr/io/task/task.h"
+#include "nxr/io/types.h"
+#include "nxr/io/writer.h"
+
+namespace nxr::io::task {
+
+namespace fs = std::filesystem;
+
+CommandResult keep_object(const KeepObjectRequest& rq, const Progress& progress) {
+  if (rq.records.empty() || rq.id.empty() || rq.name.empty()) throw Refused("keep object: an object is kept with its id, its name and its record");
+  if (rq.records.back().id() != rq.id) throw Refused("keep object: the last record is the object's own (" + rq.id + "), not " + rq.records.back().id());
+  Lease lease = open_writing(rq.dataset, rq.subject, progress);
+  DatasetWriter& ds = *lease;
+  OpenSubjectOptions oo;
+  oo.created_by = rq.created_by;
+  SubjectWriter sub = SubjectWriter::open(ds, rq.subject, oo);
+  const fs::path file = ds.root() / "store.sqlite";
+  if (!fs::exists(file)) throw Refused(ds.root().string() + ": no object store (convert it first: nxr-neuro migrate store --package " + ds.root().string() + ")");
+  std::vector<ObjectRecord> records = rq.records;
+  ObjectRecord& own = records.back();
+  Json written = Json::array();
+  for (auto& a : own.arrays) {   // its arrays first: a record never names bytes that are not there
+    if (a.value("layout", std::string()) == "analytic") continue;
+    const std::string part = a.value("part", std::string());
+    const auto in = rq.arrays.find(part);
+    if (in == rq.arrays.end()) throw Refused("keep object '" + rq.name + "': no values for its array '" + part + "'");
+    if (!in->second.in_memory) throw Refused("keep object '" + rq.name + "': its array '" + part + "' is handed over in memory");
+    const std::string path = "objects/" + rq.id + "/" + part;
+    sub.write_array(path, ArrayView{in->second.bytes.data(), dtype_from_string(in->second.dtype), in->second.shape});
+    a["path"] = path;
+    a["dtype"] = in->second.dtype;
+    a["shape"] = in->second.shape;
+    written.push_back(path);
+  }
+  for (std::size_t k = 0; k + 1 < records.size(); ++k)
+    for (const auto& a : records[k].arrays)
+      if (a.value("path", std::string()).rfind("memory:", 0) == 0)
+        throw Refused("keep object '" + rq.name + "': it names an object with arrays the store does not hold (" + records[k].id() + "): store that one first");
+  ObjectStore store = ObjectStore::open(file);
+  for (const auto& r : records) store.keep(r);
+  store.set_ref(RefScope{sub.id(), ""}, rq.name, rq.id);
+  store.close();
+  CommandResult out;
+  out.result = Json{{"stored", "object"}, {"name", rq.name}, {"id", rq.id}, {"arrays", written}};
+  return out;
+}
+
+}  // namespace nxr::io::task

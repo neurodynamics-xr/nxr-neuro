@@ -2,7 +2,7 @@
 // [verb, noun, positional ("" none, a trailing ? optional), options], each option `name`, `*` required, `+` repeatable (a list), `!` a flag.
 // `run` is nxr.run (its own function); every other command is nxr.<verb>.<noun>(options).
 export const COMMANDS = [
-  ["create", "dataset", "", "atlas_finest dataset datastore default lc_scales modes name source_path source_protocol source_tool store_format templates"],
+  ["create", "dataset", "", "atlas_finest dataset datastore default lc_scales modes name source_path source_protocol source_tool store_format template template_hash template_path+ templates"],
   ["list", "datasets", "", "datastore*"],
   ["show", "dataset", "", "dataset*"],
   ["delete", "dataset", "", "datastore* name*"],
@@ -22,12 +22,15 @@ export const COMMANDS = [
   ["migrate", "eigensolve", "", "dataset* name subject*"],
   ["migrate", "frame", "", "dataset description dry_run! manifold+ package rotation* subject system+ to"],
   ["migrate", "transitions", "", "dataset dry_run! package subject"],
+  ["migrate", "store", "", "dataset dry_run! package replace! subject"],
+  ["migrate", "template", "", "dataset* dry_run! template_hash template_path+ to*"],
   ["migrate", "glue", "", "dataset* hemispheres left name right subject*"],
   ["join", "dataset", "", "dataset*"],
   ["copy", "nodes", "", "dataset* dry_run! from* manifold*+ subject*"],
   ["verify", "package", "", "package* rehash!"],
   ["show", "package", "", "package*"],
   ["release", "template", "", "into* name* package* released_by* template_version*"],
+  ["complete", "origins", "", "dry_run! package* roots"],
   ["release", "redistributable", "", "into* package* released_by*"],
   ["create", "template", "", "accept_unlisted_sources! cortex_mask! hcp_end_surface hcp_points hcp_trk home_dataset max_end_distance name package* parcellation+ recipe* scalp! sources* surface+"],
   ["create", "registration", "", "attribution from* from_sphere* home_dataset licence method name* neighbours one_direction! package* redistributable source templates+ to* to_sphere*"],
@@ -37,7 +40,7 @@ export const COMMANDS = [
   ["show", "subject", "", "dataset* subject*"],
   ["delete", "subject", "", "by dataset* node of_field of_statistic rows_on subject*"],
   ["delete", "replaced", "", "dataset* subject* yes!"],
-  ["add", "surface", "file?", "by coordinate_system dataset* faces left_vertices name no_primary! primary! scale subject* vertices"],
+  ["add", "surface", "file?", "atlas_codes atlases by coordinate_system dataset* faces left_vertices name no_primary! primary! scale sphere subject* vertices"],
   ["list", "recordings", "", "dataset* subject*"],
   ["list", "kernels", "", "dataset* subject*"],
   ["list", "results", "", "dataset* subject*"],

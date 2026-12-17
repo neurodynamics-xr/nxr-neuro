@@ -36,10 +36,10 @@ def test_made_objects_algebra_operators_and_store(demo):
     back = nn.StoredSelection.cells(sphere, np.array([2, 5]), name="back")
     assert (front | back).array("values").tolist() == [1, 2, 3, 5] and (front & back).array("values").tolist() == [2]
     assert (front - back).array("values").tolist() == [1, 3] and (front ^ back).array("values").tolist() == [1, 3, 5]
-    lobes = nn.StoredSelection.labelling(sphere, (np.arange(nv) % 3).astype(np.int32), ["a", "b", "c"], name="lobes")
-    assert lobes.names == ["a", "b", "c"] and lobes.n_members == 3
-    with pytest.raises(nn.InvalidArgumentError):
-        lobes | front
+    lobes = nn.Field.labelling(sphere, (np.arange(nv) % 3).astype(np.int32), ["a", "b", "c"], name="lobes")
+    assert lobes.names == ["a", "b", "c"] and lobes.value_type == "integer" and lobes.parts.names == ["a", "b", "c"]
+    with pytest.raises((nn.InvalidArgumentError, TypeError)):
+        lobes | front                                          # a labelling is a field: no selection algebra
     clock = nn.Manifold.line(1000, 0.004, "s", name="clock")
     early = nn.StoredSelection.spans(clock, np.array([[0.0, 1.0], [2.0, 3.0]]), name="early")
     late = nn.StoredSelection.spans(clock, np.array([[0.5, 2.5]]), name="late")
@@ -57,10 +57,10 @@ def test_made_objects_algebra_operators_and_store(demo):
     pick = nn.Operator.csr(sphere, sensors, m.data, m.indices.astype(np.int64), m.indptr.astype(np.int64), name="pick")
     assert np.allclose(pick.apply(source).values, m @ x)
 
-    area = nn.Measurements.made(lobes, "test_area", np.array([2, 0, 1]), np.array([30.0, 10.0, 20.0]), unit="m2", merge="sum")
-    assert area.members.tolist() == [2, 0, 1] and area.n_members == 3
+    area = nn.Field.made(lobes.parts, np.array([10.0, 20.0, 30.0]), name="lobes/test_area", unit="m2")   # a measurement: one value a part
+    assert area.factors == [lobes.parts.id]
 
-    channel_names = nn.Selection.labelling(sensors, np.array([3, 2, 1, 0]), ["C0", "C1", "C2", "C3"], name="sensors_names")   # a channels manifold's names
+    channel_names = nn.Field.labelling(sensors, np.array([3, 2, 1, 0]), ["C0", "C1", "C2", "C3"], name="sensors_names")   # a channels manifold's names
     assert sensors.names is None                                                  # a made manifold: none until its labelling is stored
     for made in (phase, front, lobes, early, forward, area, channel_names):
         assert s.store(made)["result"] == "applied", made.name
@@ -70,10 +70,10 @@ def test_made_objects_algebra_operators_and_store(demo):
     assert back_phase.values.dtype == np.complex64 and np.array_equal(back_phase.values, z)
     assert np.array_equal(back_phase.array("values", 1, 3), z[1:3])   # a region, read lazily
     assert again.selection(early.id).array("values")[:, :2].tolist() == [[0.0, 1.0], [2.0, 3.0]]
-    assert again.selection(lobes.id).names == ["a", "b", "c"]
+    assert again.field(lobes.id).names == ["a", "b", "c"]
     assert again.manifold(sensors.id).names == ["C3", "C2", "C1", "C0"]           # a stored points manifold's element names: its `<name>_names` labelling                     # a stored one's names: its dictionary's entries, name at code
-    measures = again.measurements(again.selection(lobes.id), "test_area")
-    assert measures.id == area.id and measures.values.tolist() == [10.0, 20.0, 30.0] and measures.members.tolist() == [0, 1, 2]
+    measures = again.field(area.id)
+    assert measures.values.tolist() == [10.0, 20.0, 30.0] and measures.factors == [again.field(lobes.id).parts.id]
     assert np.allclose((again.operator(forward.id) @ source).values, lead @ x)
 
     rec = nn.Field.made(nn.product(sensors, nn.Manifold.line(64, 1 / 128, "s", name="rec clock")), np.ones(4 * 64, np.float32), name="rec")

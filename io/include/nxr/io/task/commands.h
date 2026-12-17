@@ -11,6 +11,7 @@
 // a data problem is an `nxr::io::Error` with its code. Progress goes to the optional `Progress` callback: the command line's JSON lines, and `{"stage": "note", "note": TEXT}`
 // for a note the command line prints on stderr as `note: TEXT`.
 #pragma once
+#include "nxr/io/object_store.h"
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -294,6 +295,18 @@ struct AddFieldRequest {
   std::string created_by;
 };
 CommandResult add_field(const AddFieldRequest& request, const Progress& progress = {});
+
+/** `keep object`: THE STORE AS THE WRITER. An object kept straight in the subject package's object store (store.sqlite): its record and the records of
+ *  the objects it names that the store lacks (`records`, those first, the object last: what a made object's rows are in the memory store), its arrays
+ *  (in memory, by part) written into the package's Zarr tree at `objects/<id>/<part>`, and its name in the subject's scope. For what schema 56 has no
+ *  table for (a field on a labelling's lookup table: a measurement of its parts; a statistic). Refused: a package with no store, an array not given. */
+struct KeepObjectRequest {
+  std::string dataset, subject, name, id;
+  std::vector<ObjectRecord> records;
+  std::map<std::string, ArrayInput> arrays;   // by part
+  std::string created_by;
+};
+CommandResult keep_object(const KeepObjectRequest& request, const Progress& progress = {});
 
 /** `add selection`: a partition or set (a label per element, -1: none; `members`), a pick of elements in order (`indices`), or spans on a time line (`spans`: [k x 2] start,
  *  stop or [k x 3] start, stop, code; in the line's unit); `entries` name the labels (codes) 0, 1, ... */

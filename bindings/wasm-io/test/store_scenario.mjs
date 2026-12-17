@@ -4,9 +4,9 @@
 export const P = Float64Array.from([1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1]);
 export const F = Int32Array.from([0, 2, 4, 2, 1, 4, 1, 3, 4, 3, 0, 4, 2, 0, 5, 1, 2, 5, 3, 1, 5, 0, 3, 5]);
 export const VALUES = Float64Array.from({ length: 6 }, (_, i) => Math.cos(0.7 * i));
-export const MEASURED = [10, 20, 30];   // the measurements read back, by member
+export const MEASURED = [10, 20, 30];   // the measurements read back, one a part
 
-/** store a made manifold, a field on it, a labelling and measurements of it; undo and redo across the stores. Returns their ids. */
+/** store a made manifold, a field on it, a labelling and a measurement of its parts (a field on them); undo and redo across the stores. Returns their ids. */
 export async function store(nxr, root, check) {
   await nxr.create_dataset(root);
   await nxr.create_subject(root, 'S1');
@@ -19,9 +19,9 @@ export async function store(nxr, root, check) {
   const front = s.make_selection(surface, [0, 1, 2], 'front');
   check(front.result === 'applied', 'a selection is made on the stored manifold');
   const field = nxr.Field.made(surface, VALUES, 'cosine');
-  const lobes = nxr.Selection.labelling(surface, Int32Array.from([0, 0, 1, 1, 2, 2]), ['a', 'b', 'c'], 0, 'lobes');
-  const area = nxr.Measurements.made(lobes, 'test_area', new Int32Array([2, 0, 1]), new Float64Array([30, 10, 20]), 'm2', null, 'sum');
-  for (const made of [field, lobes, area]) { const r = await s.store_io(made); check(r.result === 'applied', `${made.name ?? made.measure} is stored (${r.result})`); }
+  const lobes = nxr.Field.labelling(surface, Int32Array.from([0, 0, 1, 1, 2, 2]), ['a', 'b', 'c'], 0, 'lobes');
+  const area = nxr.Field.made(lobes.parts, Float64Array.from(MEASURED), 'lobes/test_area', 'scalar', 'm2');   // a measurement of the labelling's parts
+  for (const made of [field, lobes, area]) { const r = await s.store_io(made); check(r.result === 'applied', `${made.name} is stored (${r.result})`); }
   // undo across the stores: the selection made before them leaves play and comes back; what was stored stays stored
   const made = s.state.selections.length;
   s.undo();
@@ -39,8 +39,7 @@ export async function read(nxr, root, ids, check) {
   const field = await subject.field_io(ids.field);
   const values = Array.from(await field.array_io('values'));
   check(values.length === 6 && values.every((v, i) => v === VALUES[i]), `the field's values read back (${values})`);
-  const lobes = await subject.selection_io(ids.lobes);
-  const area = await subject.measurements_io(lobes, 'test_area');
+  const area = await subject.field_io(ids.area);
   const measured = Array.from(await area.array_io('values'));
   check(area.id === ids.area && measured.join() === MEASURED.join(), `the measurements read back (${measured})`);
   return { values, measured };

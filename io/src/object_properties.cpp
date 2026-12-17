@@ -55,15 +55,16 @@ std::optional<Json> manifold_properties(const Database& db, const std::string& i
   // its positions in the index's order: the first gives the frame and unit, the first made as a regular grid its origin and spacing, the first
   // such in seconds with a positive spacing its rate
   Json coordinate_system, unit, origin, spacing, rate;
-  bool positions = false, located = false, timed = false, curve = false;
+  bool positions = false, located = false, timed = false, curve = false, placed = false;
   // one statement through the factor_on index: a manifold carries many fields on its vertices, of which the positions are one or two
   static const std::string kPositions =
-      "SELECT p.n_components, p.unit, p.coordinate_system, o.parameters FROM factor x JOIN field p ON p.object_id = x.object_id "
+      "SELECT p.n_components, p.unit, p.coordinate_system, o.parameters, o.output FROM factor x JOIN field p ON p.object_id = x.object_id "
       "JOIN object o ON o.id = x.object_id "
       "WHERE x.manifold_id = ? AND x.degree = 0 AND p.value_structure = 'torsor'";
   for (const auto& r : db.all(kPositions, {Value(id)})) {
     const std::string field_unit = text(r, "unit");
     curve = curve || integer(r, "n_components") >= 2;
+    placed = placed || opt_text(r, "output") == std::optional<std::string>("placement");   // a volume: its lines placed by a voxel-to-mm transform
     if (!positions) {
       positions = true;
       coordinate_system = or_null(opt_text(r, "coordinate_system"));
@@ -95,7 +96,8 @@ std::optional<Json> manifold_properties(const Database& db, const std::string& i
       coordinate_system = Json{{"name", path.substr(prefix.size())}, {"unit", unit.is_string() && !unit.get<std::string>().empty() ? unit : Json()}};
   }
   std::string kind = "points";
-  if (m->rank == 3) kind = "tetrahedral";
+  if (placed) kind = "volume";   // a lattice of voxels (its cells those of the lattice), not a tetrahedral mesh
+  else if (m->rank == 3) kind = "tetrahedral";
   else if (m->rank == 2) kind = "surface";
   else if (m->rank == 1) kind = orm::array_key(db, id, "cells_1") ? "graph" : curve ? "curve" : "line";
   const auto g = orm::grid_key(db, id);
@@ -134,6 +136,7 @@ std::optional<Json> manifold_properties(const Database& db, const std::string& i
   p["spacing"] = spacing;
   p["rate"] = rate;
   p["names"] = names;
+  p["lookup"] = !labels.empty() && !positions;   // a LOOKUP TABLE: named points with no positions (a labelling's parts)
   return p;
 }
 

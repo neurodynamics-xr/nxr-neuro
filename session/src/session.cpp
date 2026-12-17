@@ -10,6 +10,7 @@
 #include <stdexcept>
 
 #include "nxr/io/errors.h"
+#include "nxr/io/classes/made_objects.h"
 #include "nxr/io/task/commands.h"
 #include "nxr/io/task/handle.h"
 #include "nxr/io/uuid.h"
@@ -1180,7 +1181,21 @@ std::optional<bool> Session::display(const Operation& op, State& s) {
     if (kind != "grid" && !w["level"].is_null()) throw Refused("only a grid display layer takes a level");
     // a field, selection or measurements display layer may show its object PENDING (null): the copy that computes it adds the layer first and sets
     // the object (update_display_layer `shows`) once it is made
-    if (takes_object && !w["object"].is_null()) of_class(w["object"], kind == "field" ? "field" : kind == "measurement" ? "selection_measurement" : "selection", "`shows.object`");
+    // a field, a labelling (an integer field into its lookup table) and a measurement (a field on a labelling's parts) show a field
+    // (a labelling stored in the older form is a partition selection: either is shown)
+    const bool shows_field = kind == "field" || kind == "measurement";
+    if (takes_object && !w["object"].is_null()) {
+      if (kind != "labelling") of_class(w["object"], shows_field ? "field" : "selection", "`shows.object`");
+      else if (const auto o = w["object"].is_string() ? object(w["object"].get<std::string>()) : nullptr; !o || (o->class_of() != cl::Class::field && o->class_of() != cl::Class::selection))
+        throw Refused(w["object"].dump() + " is no labelling in play or in the subjects open");
+    }
+    if (kind == "measurement" && w["object"].is_string()) {
+      const auto f = std::dynamic_pointer_cast<cl::Field>(object(w["object"].get<std::string>()));
+      bool on_parts = false;
+      if (const Json factors = f ? f->property("factors") : Json(); factors.is_array())
+        for (const auto& m : factors) on_parts = on_parts || (m.is_string() && (cl::is_lookup(m.get<std::string>()) || manifold(m.get<std::string>(), s)->property("lookup") == true));
+      if (!on_parts) throw Refused("a measurement display layer shows a field on a labelling's parts; '" + (f ? f->name() : w["object"].get<std::string>()) + "' is not one");
+    }
     if (takes_manifold) {
       if (!w["manifold"].is_string()) throw Refused("`shows.manifold` (an id) is required");
       manifold(w["manifold"].get<std::string>(), s);
@@ -1514,10 +1529,6 @@ std::vector<std::string> Session::keep_made(const std::shared_ptr<cl::Instance>&
   } else if (std::dynamic_pointer_cast<cl::Operator>(made)) {
     first(made->relation("from_manifold"));
     first(made->relation("to_manifold"));
-  } else if (std::dynamic_pointer_cast<cl::Measurements>(made)) {
-    first(made->relation("selection"));
-    first(made->relation("of_field"));
-    if (const auto& on = std::dynamic_pointer_cast<cl::Measurements>(made)->storing().rows_on) first(on);
   }
   const auto node = std::dynamic_pointer_cast<cl::Node>(made);
   for (const auto& name : node->array_names())   // its device sources kept until the session releases it (a display layer may draw them)
@@ -1661,79 +1672,39 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
     subject->adopt(op);
     return;
   }
-  if (const auto ms = std::dynamic_pointer_cast<cl::Measurements>(made)) {   // made measurements: their selection (and field, rows' manifold) first; one row of values a member, in member order
-    const auto of = std::get<std::shared_ptr<cl::Selection>>(ms->relation("selection"));
-    store_made(of, subject, "");
-    const cl::Related fr = ms->relation("of_field");
-    const auto* field = std::get_if<std::shared_ptr<cl::Field>>(&fr);
-    if (field && *field) store_made(*field, subject, "");
-    const cl::MeasurementsStoring& w = ms->storing();
-    if (w.rows_on) store_made(w.rows_on, subject, "");
-    const auto members = integers_of(*ms->array("members"));
-    const auto values = ms->array("values");
-    const Json count = of->property("n_members");
-    if (!count.is_number_integer() || static_cast<std::int64_t>(members.size()) != count.get<std::int64_t>())
-      throw Refused("measurements '" + ms->property("measure").get<std::string>() + "' of '" + of->name() + "': a stored measure has a value for every one of its members");
-    const auto shape = values->shape();
-    const std::size_t each = static_cast<std::size_t>(values->size() / std::max<std::int64_t>(shape[0], 1)) * (values->dtype() == "float32" ? 4 : 8);   // a member's row
-    const auto bytes = values->read();
-    std::vector<std::uint8_t> ordered(bytes.size());
-    for (std::size_t k = 0; k < members.size(); ++k) std::memcpy(ordered.data() + static_cast<std::size_t>(members[k]) * each, bytes.data() + k * each, each);
-    io::task::AddMeasurementsRequest rq;   // what `add measurements` records: the declaration, producer, author, program, rows' manifold and replace are the made object's
-    rq.dataset = folder; rq.subject = subject->name(); rq.created_by = w.program.empty() ? "nxr-neuro session" : w.program;
-    if (!w.by.empty()) rq.by = w.by;
-    if (!w.producer.is_null()) rq.producer = w.producer.dump();
-    if (w.rows_on) rq.rows_on = w.rows_on->id();
-    rq.replace = w.replace;
-    rq.selection = of->id();
-    if (field && *field) rq.field = (*field)->id();
-    if (ms->property("unit").is_string()) rq.unit = ms->property("unit").get<std::string>();
-    const std::string measure = ms->property("measure").get<std::string>();
-    if (ms->property("merge").is_string()) {
-      Json d{{"name", measure}, {"merge", ms->property("merge")}};
-      if (!w.form.empty()) d["form"] = w.form;
-      if (ms->property("unit").is_string()) d["unit"] = ms->property("unit");
-      if (!w.description.empty()) d["description"] = w.description;
-      rq.declare.push_back(d.dump());
-    }
-    const bool in_pieces = w.piece_bytes > 0 && static_cast<std::int64_t>(ordered.size()) > w.piece_bytes && shape[0] >= 2;
-    if (!following() && !in_pieces) {
-      rq.measure_arrays.emplace_back(measure, io::task::ArrayInput::memory(measure + ".npy", values->dtype(), shape, std::move(ordered)));
-      io::task::add_measurements(rq);
-    } else if (!following()) {   // in pieces along the members, as `add measurements` begin, append, commit write them
-      io::task::AddMeasurementsRequest begin = rq;
-      begin.measure = {measure};
-      begin.piece.begin = true;
-      begin.piece.shape = shape;
-      begin.piece.dtype = values->dtype();
-      const std::string write = io::task::add_measurements(begin).result["write"].get<std::string>();
-      const std::int64_t rows = std::max<std::int64_t>(1, w.piece_bytes / static_cast<std::int64_t>(std::max<std::size_t>(each, 1)));
-      for (std::int64_t r0 = 0; r0 < shape[0]; r0 += rows) {
-        const std::int64_t r1 = std::min(shape[0], r0 + rows);
-        io::task::AddMeasurementsRequest append;
-        append.dataset = folder; append.subject = subject->name(); append.created_by = rq.created_by;
-        append.piece.append = true;
-        append.piece.write = write;
-        std::vector<std::array<std::int64_t, 2>> region{{r0, r1}};
-        std::vector<std::int64_t> part{r1 - r0};
-        for (std::size_t a = 1; a < shape.size(); ++a) { region.push_back({0, shape[a]}); part.push_back(shape[a]); }
-        append.piece.region = region;
-        std::vector<std::uint8_t> slice(ordered.begin() + static_cast<std::ptrdiff_t>(r0 * each), ordered.begin() + static_cast<std::ptrdiff_t>(r1 * each));
-        append.measure_arrays.emplace_back("", io::task::ArrayInput::memory("values.npy", values->dtype(), part, std::move(slice)));
-        io::task::add_measurements(append);
-      }
-      io::task::AddMeasurementsRequest commit;
-      commit.dataset = folder; commit.subject = subject->name(); commit.created_by = rq.created_by;
-      commit.piece.commit = true;
-      commit.piece.write = write;
-      io::task::add_measurements(commit);
-    }
-    subject->adopt(ms);
-    return;
-  }
   const auto f = std::dynamic_pointer_cast<cl::Field>(made);
   const auto on = std::get<std::shared_ptr<cl::Manifold>>(f->relation("manifold"));
+  {   // a field on a labelling's parts (a measurement of its parts) lies on a lookup table, which schema 56 has no table for: kept straight in the store
+    bool on_parts = false;
+    if (const Json factors = f->property("factors"); factors.is_array())
+      for (const auto& m : factors) {   // a lookup table made in memory, or stored (its rows in the package's store)
+        if (!m.is_string() || on_parts) continue;
+        on_parts = cl::is_lookup(m.get<std::string>());
+        if (!on_parts) try { on_parts = subject->manifold(m.get<std::string>())->property("lookup") == true; } catch (const io::Error&) {}
+      }
+    if (on_parts) {
+      io::task::KeepObjectRequest rq;
+      rq.dataset = folder; rq.subject = subject->name(); rq.name = stored_as; rq.id = f->id(); rq.created_by = "nxr-neuro session";
+      rq.records = cl::records_for(f->id());
+      rq.arrays["values"] = memory_input(*f->array("values"), "values");
+      if (!following()) io::task::keep_object(rq);
+      subject->adopt(f);
+      return;
+    }
+  }
   store_made(on, subject, "");
+  if (!f->property("values_in").is_null() || (f->property("value_type") == Json("integer") && f->property("names").is_array())) {
+    // a labelling: written as schema 56's partition under the field's id, which the store keeps as this integer field into its lookup table
+    io::task::AddSelectionRequest rq;
+    rq.dataset = folder; rq.subject = subject->name(); rq.name = stored_as; rq.id = f->id(); rq.created_by = "nxr-neuro session";
+    rq.manifold = on->id();
+    rq.type = "partition";
+    rq.members = memory_input(*f->array("values"), "members");
+    if (const Json names = f->property("names"); names.is_array()) rq.entries = names.get<std::vector<std::string>>();
+    if (!following()) io::task::add_selection(rq);
+    subject->adopt(f);
+    return;
+  }
   io::task::AddFieldRequest rq;
   rq.dataset = folder; rq.subject = subject->name(); rq.name = stored_as; rq.id = f->id(); rq.created_by = "nxr-neuro session";
   rq.manifold = on->id();

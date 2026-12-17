@@ -62,13 +62,13 @@ export declare class Subject extends Instance {
   fields(): Field[];
   selections(): Selection[];
   operators(): Operator[];
-  measurements(selection: Selection, measure: string, field?: Field | null): Measurements;
+  measurements(selection: Selection, measure: string, field?: Field | null): Field;
   // the browser module, a granted folder: the same reads, each a Promise
   manifold_io?(name_or_id: string): Promise<Manifold>;
   field_io?(name_or_id: string): Promise<Field>;
   selection_io?(name_or_id: string): Promise<Selection>;
   operator_io?(name_or_id: string): Promise<Operator>;
-  measurements_io?(selection: Selection, measure: string): Promise<Measurements>;
+  measurements_io?(selection: Selection, measure: string): Promise<Field>;
   manifolds_io?(): Promise<Manifold[]>;
   fields_io?(): Promise<Field[]>;
   selections_io?(): Promise<Selection[]>;
@@ -91,16 +91,17 @@ export declare class Manifold extends Node {
 }
 export declare class Field extends Node {
   static made(manifold: Manifold, values: ArrayIn, name?: string, value_type?: string, unit?: string): Field;
+  static labelling(manifold: Manifold, codes: ArrayIn, names?: string[], rank?: number, name?: string): Field;
+  readonly parts: Manifold;
   readonly values: NxrArray;
   time_line(): Manifold | null;
   channels(): Manifold | null;
 }
 export declare class Selection extends Node {
   static cells(manifold: Manifold, cells: ArrayIn, rank?: number, name?: string): Selection;
-  static labelling(manifold: Manifold, codes: ArrayIn, names?: string[], rank?: number, name?: string): Selection;
   static spans(line: Manifold, spans: ArrayIn, names?: string[], name?: string): Selection;
   readonly made_by: MadeBy<Selection> | null;
-  measurements(measure: string, field?: Field | null): Measurements;
+  measurements(measure: string, field?: Field | null): Field;
   union(other: Selection, name?: string): Selection;
   intersection(other: Selection, name?: string): Selection;
   difference(other: Selection, name?: string): Selection;
@@ -115,11 +116,6 @@ export declare class Operator extends Node {
 }
 /** a composition of Operators applied to Fields by id (nxr/session/describe.h) */
 export type Composition = { fields?: Field[]; steps: { operator: Operator; inputs?: Record<string, string>; output?: string; name?: string }[]; held?: string[] };
-export declare class Measurements extends Node {
-  static made(selection: Selection, measure: string, members: ArrayIn, values: ArrayIn, unit?: string, field?: Field | null, merge?: string): Measurements;
-  readonly members: NxrArray;
-  readonly values: NxrArray;
-}
 export declare class Eigenmodes {
   readonly stem: string;
   readonly of: Manifold;
@@ -340,7 +336,7 @@ export interface Core {
   loopback(): { a: Transport; b: Transport; pump(): number; close(): void };
   /** a MessagePort (worker, window through a channel) as a transport; buffers are transferred */
   message_port(port: PortLike): Transport; Dataset: typeof Dataset; Subject: typeof Subject; Manifold: typeof Manifold; Field: typeof Field; Selection: typeof Selection;
-  Operator: typeof Operator; Measurements: typeof Measurements; Eigenmodes: typeof Eigenmodes; FactorGrid: typeof FactorGrid; ProductGrid: typeof ProductGrid; Filterbank: typeof Filterbank;
+  Operator: typeof Operator; Eigenmodes: typeof Eigenmodes; FactorGrid: typeof FactorGrid; ProductGrid: typeof ProductGrid; Filterbank: typeof Filterbank;
   open_dataset(folder: string): Dataset;
   /** the browser module: a dataset in a granted folder, opened read only */
   open_dataset_io?(folder: string): Promise<Dataset>;

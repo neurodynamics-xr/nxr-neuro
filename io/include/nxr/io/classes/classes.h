@@ -32,8 +32,9 @@
 //
 // THE OTHER CLASSES MADE THE SAME WAY (2026-12-12): a made SELECTION (`Selection::cells`, `labelling`, `spans`: its manifold and its one array, the cells, the
 // codes a cell or the spans, with the codes' names), a made OPERATOR between two manifolds (`Operator::made`: a dense matrix or a CSR one, its two ends' cells
-// and value types), MEASUREMENTS (`Measurements::made`: a measure of a selection's members, one row of values a member; stored as the `selection_measurement`
-// row that names its array, its id the row's key) and a made POINTS manifold (`Manifold::points`). The session stores each under its id and the subject
+// and value types), a made LABELLING (`Field::labelling`: an integer field into its lookup table) and a made POINTS manifold (`Manifold::points`).
+// MEASUREMENTS of a selection's parts are FIELDS on those parts (a labelling's lookup table, a tiling's tiles), read by `Subject::measurements`; they are
+// written by `add measurements`. The session stores each under its id and the subject
 // adopts it. Maths on them (the selection algebra, an operator's `linear()` and its application) lives where io and compute meet: nxr/session/selections.h,
 // nxr/pipelines/face.h.
 // THE STORED EIGENMODES AS ONE OBJECT (`Manifold::eigenmodes()` → `Eigenmodes`): the eigenvectors operator, the eigenvalues field, the kinds labelling, the
@@ -66,13 +67,12 @@ class Manifold;
 class Field;
 class Selection;
 class Operator;
-class Measurements;
 class Eigenmodes;
 
 // What a relation holds: nothing (the column is null), an instance of one of the classes, or the row of a table with no class (JSON, keys the column names).
 // A row the package does not hold is `{"table", "id", "missing": true}`.
 using Related = std::variant<std::monostate, std::shared_ptr<Dataset>, std::shared_ptr<Subject>, std::shared_ptr<Manifold>, std::shared_ptr<Field>,
-                             std::shared_ptr<Selection>, std::shared_ptr<Operator>, std::shared_ptr<Measurements>, Json>;
+                             std::shared_ptr<Selection>, std::shared_ptr<Operator>, Json>;
 
 // How a manifold or a selection was made: `operation` ("product") and the instances it was made of, in order. A selection's factor may be a LEVEL of a stored grid:
 // `levels` has one entry a factor (the level's identity), null for a factor taken as it is.
@@ -149,13 +149,17 @@ class Instance {
 
  protected:
   friend class Subject;
+  friend class Field;   // a made labelling's parts (Field::parts): a made manifold over its lookup table's rows
   bool stored_ = true;
   Instance(Class c, Json row) : class_(c), row_(std::move(row)) {}
   // the class's own properties, by name (the base: none)
   virtual std::optional<Json> own_property(const std::string&) const { return std::nullopt; }
+ public:
   // ITS ATTRIBUTES FROM ITS ROWS in the object store (properties_of: a stored object's in its package's store, a made one's in the memory store); null
   // when it has none there (a one-database dataset's, a remote copy's). Read first: the store's rows are the one route to an object's attributes.
   virtual const Json* attributes() const { return nullptr; }
+
+ protected:
   std::optional<std::string> column_text(const std::string& relation_name) const;   // the id a relation's column holds
 
  private:
@@ -208,13 +212,13 @@ class Subject : public Instance, public std::enable_shared_from_this<Subject> {
   // The same for a made manifold (a made product's factors adopted first: they are stored first) and a made field (its manifold stored first).
   void adopt(const std::shared_ptr<Manifold>& made) const;
   void adopt(const std::shared_ptr<Field>& made) const;
-  // A made operator (its manifolds stored first) and made measurements (their selection and field stored first), the same way.
+  // A made operator (its manifolds stored first), the same way.
   void adopt(const std::shared_ptr<Operator>& made) const;
-  void adopt(const std::shared_ptr<Measurements>& made) const;
 
-  // The stored measurements of `measure` of a selection's members (of `field` when one is named; else of no field): one instance per key. Error(not_found)
-  // when the selection holds none.
-  std::shared_ptr<Measurements> measurements(const std::shared_ptr<Selection>& selection, const std::string& measure, const std::shared_ptr<Field>& field = nullptr,
+  // THE STORED MEASUREMENTS of `measure` of a selection's parts (of `field` when one is named; else of no field; their rows on `rows_on`, else the one
+  // there is): a FIELD on the parts (and the rows' manifold), its id the measurement's key (measurement_key). Error(not_found) when the selection holds
+  // none; Error(ambiguous) when several manifolds' rows hold one and `rows_on` is not named.
+  std::shared_ptr<Field> measurements(const std::shared_ptr<Selection>& selection, const std::string& measure, const std::shared_ptr<Field>& field = nullptr,
                                             const std::shared_ptr<Manifold>& rows_on = nullptr) const;
 
   // The row of `table` with this id in the subject's database, as a relation holds it (an instance for the six classes); used by the instances' relations.
@@ -270,7 +274,10 @@ class Node : public Instance {
   virtual std::string array_key(const std::string& name) const { (void)name; return {}; }
   virtual std::vector<std::string> stored_array_names() const { return {}; }
   mutable std::map<std::string, std::shared_ptr<const ArraySource>> sources_;
+ public:
   const Json* attributes() const override;
+
+ protected:
   mutable std::optional<Json> attributes_;          // read once (an object never changes); cleared when it is adopted
   Node(Class c, Json row, std::shared_ptr<Subject> subject) : Instance(c, std::move(row)), subject_(std::move(subject)) {}
   std::shared_ptr<Subject> subject_;
@@ -341,6 +348,14 @@ class Field : public Node, public std::enable_shared_from_this<Field> {
   // Complex values (complex64, complex128) are kept as given; the field's value type is "complex".
   static std::shared_ptr<Field> made(std::shared_ptr<Manifold> on, std::shared_ptr<const ArraySource> values, const std::string& name = "field",
                                      const std::string& value_type = "scalar", const std::string& unit = "", const std::string& id = "");
+  // A LABELLING, a partition of a manifold's cells into parts: a CODE a cell, [n] integers (int32 or int64), one each of the n cells of rank `rank`,
+  // -1 for none; `names` name the codes 0, 1, ... (empty: the codes' numbers). An integer field whose values are points of its lookup table
+  // (`values_in`, shared by content); selecting some parts is the threshold of it on their codes. Error(invalid_argument) for codes that do not fit.
+  static std::shared_ptr<Field> labelling(std::shared_ptr<Manifold> on, std::shared_ptr<const ArraySource> codes, std::vector<std::string> names = {}, int rank = 0,
+                                          const std::string& name = "labelling", const std::string& id = "");
+  // A LABELLING'S PARTS: its lookup table, a points manifold whose point k is code k, named by the codes' names; what its parts' measurements lie on.
+  // Error(invalid_argument) for a field that is no labelling.
+  std::shared_ptr<Manifold> parts() const;
   // The manifold it lies on: a made field's own, else the stored row's.
   Related relation(const std::string& name) const override;
   // A TIME-RESOLVED field (a recording): the time line among its manifold's factors (or its manifold, a line along time), and the rest (the channels: one
@@ -358,6 +373,7 @@ class Field : public Node, public std::enable_shared_from_this<Field> {
  private:
   friend class Subject;
   std::shared_ptr<Manifold> on_;                    // a made field's manifold
+  Json names_;                                       // a made labelling's names of its codes
   std::string array_key(const std::string& name) const override;
   std::vector<std::string> stored_array_names() const override;
 };
@@ -373,18 +389,15 @@ class Selection : public Node {
   // A MADE SELECTION of a manifold (made or stored), its one array "values" a memory source (no copy, its dtype kept); `rank` the cells' (0 vertices, 1 edges,
   // 2 faces); `id` empty: a new UUIDv7. Error(invalid_argument) with the reason for values that do not fit the manifold.
   //   cells      CELLS picked: [k] distinct integers (int32 or int64) below the count of cells of that rank; its type `indices`
-  //   labelling  a CODE a cell: [n] integers (int32 or int64), one each of the n cells, -1 for none; `names` name the codes 0, 1, ... (empty: none); type `partition`
   //   spans      SPANS on a line: [k x 2] (start, stop) or [k x 3] (start, stop, code; -1 none), float32 or float64, in the line's unit; `names` the codes'; type `spans`
   static std::shared_ptr<Selection> cells(std::shared_ptr<Manifold> on, std::shared_ptr<const ArraySource> cells, int rank = 0, const std::string& name = "selection",
                                           const std::string& id = "");
-  static std::shared_ptr<Selection> labelling(std::shared_ptr<Manifold> on, std::shared_ptr<const ArraySource> codes, std::vector<std::string> names = {}, int rank = 0,
-                                              const std::string& name = "labelling", const std::string& id = "");
   static std::shared_ptr<Selection> spans(std::shared_ptr<Manifold> on, std::shared_ptr<const ArraySource> spans, std::vector<std::string> names = {},
                                           const std::string& name = "spans", const std::string& id = "");
   // The manifold it selects on: a made selection's own, else the stored row's.
   Related relation(const std::string& name) const override;
-  // The stored measurements of `measure` of its members (Subject::measurements).
-  std::shared_ptr<Measurements> measurements(const std::string& measure, const std::shared_ptr<Field>& field = nullptr) const;
+  // The stored measurements of `measure` of its parts (Subject::measurements).
+  std::shared_ptr<Field> measurements(const std::string& measure, const std::shared_ptr<Field>& field = nullptr) const;
 
  protected:
   // "values": its stored per-element array (codes of a partition, indices of a set), from its row's array_path
@@ -458,50 +471,8 @@ class Operator : public Node, public std::enable_shared_from_this<Operator> {
   std::shared_ptr<const Eigenmodes> modes_;
 };
 
-// MEASUREMENTS: what was measured of a selection's members (the `selection_measurement` row that names their array): the measure, the members (their numbers,
-// 0 .. count - 1) and one row of values a member, of a field or of none. Its id is its KEY (selection, measure, field), so a made one and its stored row agree.
-// Arrays: "members" [k] int64 and "values" [k] or [k x n] or [k x n x c] (a stored one's array, [rows x members x components], read member-major).
-// HOW MADE MEASUREMENTS ARE DECLARED AND STORED: what `add measurements` records with them, written by the session's store. The declaration's form and
-// description (with the measure's merge and unit); the maker's producer record; the author (`by`, the row's created_by) and the program (empty: the
-// session's); the manifold an array's rows lie on; whether a stored measure of the same key is replaced; and the size in bytes above which the values are
-// written in pieces along the members (0: whole).
-struct MeasurementsStoring {
-  std::string form, description, by, program;
-  Json producer;
-  std::shared_ptr<Manifold> rows_on;
-  bool replace = false;
-  std::int64_t piece_bytes = 0;
-};
-
-class Measurements : public Node, public std::enable_shared_from_this<Measurements> {
- public:
-  Measurements(Json row, std::shared_ptr<Subject> subject) : Node(Class::measurement, std::move(row), std::move(subject)) {}
-  // MADE: `members` [k] (int32 or int64, distinct, each a member of `of`) and `values` [k ...] (real); `merge` (sum, max, min, mean, none) and `unit` declare a
-  // measure the registry does not know, so it can be stored. Error(invalid_argument) for values that do not fit.
-  static std::shared_ptr<Measurements> made(std::shared_ptr<Selection> of, const std::string& measure, std::shared_ptr<const ArraySource> members,
-                                            std::shared_ptr<const ArraySource> values, const std::string& unit = "", std::shared_ptr<Field> field = nullptr,
-                                            const std::string& merge = "", MeasurementsStoring storing = {});
-  // the key a measurement has as its id: "<selection id>/<measure>[/<field id>[/<rows' manifold id>]]"
-  static std::string key(const std::string& selection_id, const std::string& measure, const std::string& field_id = "", const std::string& rows_on_id = "");
-  // the selection (and field) it measures: a made one's own, else the stored row's; `rows_on`, a made one's manifold its rows lie on
-  Related relation(const std::string& name) const override;
-  // how a made one is declared and stored (empty for a stored one)
-  const MeasurementsStoring& storing() const { return storing_; }
-  // a stored one's "values" read member-major from its [rows x members x components] array, its "members" 0 .. count - 1 (Node::array)
-  std::shared_ptr<const ArraySource> array(const std::string& name) const override;
-
- protected:
-  std::optional<Json> own_property(const std::string& name) const override;   // id (its key), merge, n_members
-  std::string array_key(const std::string& name) const override;
-  std::vector<std::string> stored_array_names() const override;
-
- private:
-  friend class Subject;
-  std::shared_ptr<Selection> of_;
-  std::shared_ptr<Field> field_;
-  std::string merge_;
-  MeasurementsStoring storing_;
-};
+// THE KEY a measurement has as its id: "<selection id>/<measure>[/<field id>[/<rows' manifold id>]]"
+std::string measurement_key(const std::string& selection_id, const std::string& measure, const std::string& field_id = "", const std::string& rows_on_id = "");
 
 // THE STORED EIGENMODES of a surface (Manifold::eigenmodes), one object over the solve's stored nodes, nothing read beyond rows until an array is asked for.
 class Eigenmodes : public std::enable_shared_from_this<Eigenmodes> {
@@ -514,7 +485,7 @@ class Eigenmodes : public std::enable_shared_from_this<Eigenmodes> {
   std::shared_ptr<Manifold> triangulation() const;                         // the intrinsic triangulation the solve is on
   std::shared_ptr<Manifold> surface() const;                               // the surface it was made from (a cortex's glued surface)
   std::shared_ptr<Field> eigenvalues() const;                              // `<stem>_eigenvalues` on the line (lambda = mu^2)
-  std::shared_ptr<Selection> kinds() const;
+  std::shared_ptr<Field> kinds() const;
   std::shared_ptr<Manifold> chosen_modes(const std::string& kinds) const;   // the line of the modes of `kinds` (not "all"), kept: the mode end of a synthesis or analysis of those kinds
   std::vector<std::int64_t> kinds_codes() const;                           // the kinds labelling's code of each mode                                // `<stem>_kinds`: 0 exact, 2 coexact, a code a mode
   // {stem, modes (K), n_vertices, n_edges, n_faces, parameters (the solve's), options (its complex's: mollify, flip_eps, star1_floor), eigenvectors (id)}:

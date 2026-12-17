@@ -310,7 +310,7 @@ void map_selections(const Database& db, const fs::path& folder, const std::map<s
       }
       ObjectRecord lookup;   // shared by content: one table for every partition with the same codes and names
       lookup.cls = "manifold";
-      lookup.source = imported("lookup table " + sha256_hex(canonical_json(Json(labels))));
+      lookup.source = classes::lookup_source(labels);
       lookup.type = Json{{"n0", n}};
       lookup.labels = labels;
       const std::string lookup_id = lookup.id();
@@ -394,7 +394,7 @@ void map_selections(const Database& db, const fs::path& folder, const std::map<s
         }
         ObjectRecord lookup;
         lookup.cls = "manifold";
-        lookup.source = imported("lookup table " + sha256_hex(canonical_json(Json(labels))));
+        lookup.source = classes::lookup_source(labels);
         lookup.type = Json{{"n0", static_cast<std::int64_t>(labels.size())}};
         lookup.labels = labels;
         const std::string lookup_id = lookup.id();
@@ -500,7 +500,19 @@ void map_measurements(const Database& db, const fs::path& folder, const Imported
     for (const auto& id56 : *known.only)
       for (auto& r : db.all(measured + " AND sm.selection_id = ? ORDER BY sm.computed_utc, sm.measure", {V(id56)})) rows.push_back(std::move(r));
   for (const auto& m : rows) {
-    const std::string path = text(m, "array_path"), name = text(m, "selection_name") + "/" + text(m, "measure");
+    // its name says what it measures: <selection>/<measure>, of the field measured, on the rows' manifold (a selection may hold one measure of several
+    // fields, or over several manifolds' rows); its id is the measurement's key (selection, measure, field, rows), as the classes address it
+    const auto named_row = [&](const char* column, const char* table) -> std::string {
+      const auto id = opt_text(m, column);
+      if (!id) return {};
+      const auto r = db.one(std::string("SELECT name FROM ") + table + " WHERE id = ?", {V(*id)});
+      return r ? text(*r, "name") : *id;
+    };
+    const std::string of_name = named_row("of_field_id", "field"), rows_name = named_row("rows_manifold_id", "manifold");
+    const std::string path = text(m, "array_path"),
+                      name = text(m, "selection_name") + "/" + text(m, "measure") + (of_name.empty() ? "" : " of " + of_name) + (rows_name.empty() ? "" : " on " + rows_name);
+    const std::string key = text(m, "selection_id") + "/" + text(m, "measure") + (opt_text(m, "of_field_id") ? "/" + *opt_text(m, "of_field_id") : std::string()) +
+                            (opt_text(m, "rows_manifold_id") ? "/" + *opt_text(m, "rows_manifold_id") : std::string());
     std::vector<std::string> parts;
     if (!parts_of(text(m, "selection_id"), parts)) { ++left; out.notes.push_back(name + ": its selection has no parts object; left out"); continue; }
     const auto shape = ArrayReader::open(store, path).shape();
@@ -536,6 +548,7 @@ void map_measurements(const Database& db, const fs::path& folder, const Imported
     ObjectRecord rec;
     rec.cls = "field";
     rec.source = imported(path);
+    rec.source->row_id = key;
     rec.type = Json{{"value_structure", "ordered_vector_space"}, {"number_system", dtype.rfind("complex", 0) == 0 ? "complex" : "real"},
                     {"n_components", shape.empty() ? 1 : static_cast<std::int64_t>(shape.back())}, {"unit", opt_text(m, "unit").value_or("")}};
     if (rec.type["number_system"] == "complex") rec.type["value_structure"] = "vector_space";

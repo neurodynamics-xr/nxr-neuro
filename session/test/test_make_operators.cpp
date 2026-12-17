@@ -73,7 +73,7 @@ int main() {
     CHECK(made.size() == 5);
     const auto line = std::dynamic_pointer_cast<cl::Manifold>(s.object(made["line"]));
     const auto lambda = std::dynamic_pointer_cast<cl::Field>(s.object(made["eigenvalues"]));
-    const auto kinds = std::dynamic_pointer_cast<cl::Selection>(s.object(made["kinds"]));
+    const auto kinds = std::dynamic_pointer_cast<cl::Field>(s.object(made["kinds"]));
     const auto tri = std::dynamic_pointer_cast<cl::Manifold>(s.object(made["triangulation"]));
     const auto vectors = std::dynamic_pointer_cast<cl::Operator>(s.object(made["eigenvectors"]));
     CHECK(line && lambda && kinds && tri && vectors);

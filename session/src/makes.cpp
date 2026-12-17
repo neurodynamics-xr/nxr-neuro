@@ -152,7 +152,7 @@ Made eigensolve(const std::shared_ptr<cl::Manifold>& surface, const std::shared_
   made.push_back(cl::Field::made(line, cl::memory_source(std::move(lambda), {K}), stem + "_eigenvalues", "scalar", unit.empty() ? std::string() : "1/" + unit + "^2",
                                  id_of(a, "eigenvalues")));
   std::vector<std::int32_t> kinds(h.kind.begin(), h.kind.end());
-  made.push_back(cl::Selection::labelling(line, cl::memory_source(std::move(kinds), {K}), {"exact", "harmonic", "coexact"}, 0, stem + "_kinds", id_of(a, "kinds")));
+  made.push_back(cl::Field::labelling(line, cl::memory_source(std::move(kinds), {K}), {"exact", "harmonic", "coexact"}, 0, stem + "_kinds", id_of(a, "kinds")));
   std::shared_ptr<cl::Manifold> to = intrinsic;
   if (!to) {   // the triangulation: the surface's positions (the same array), the solve's own faces
     to = cl::Manifold::surface(positions, cl::memory_source(h.faces, {nF, 3}), surface->name() + "_intrinsic", nullptr, Json(),
