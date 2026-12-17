@@ -29,6 +29,7 @@
 #include "nxr/io/catalogue.h"
 #include "nxr/io/migrate.h"
 #include "nxr/io/migrate_frame.h"
+#include "nxr/io/store_from_56.h"
 #include "nxr/io/subject_package.h"
 #include "nxr/io/templates.h"
 #ifdef NXR_NEURO_WITH_PIPELINES
@@ -132,6 +133,13 @@ int package_main(const std::vector<std::string>& argv) {
     t.by = stamp();
     t.dry_run = a.flag.count("--dry-run") > 0;
     emit_result(call(prog, [&] { return migrate_frame_at(a.maybe("--package"), a.maybe("--dataset"), a.maybe("--subject"), t, [](const Json& j) { emit(j); }); }));
+  } else if (action == "migrate-store") {
+    // THE OBJECT STORE (io/store_from_56.h): each package's objects written to its own store.sqlite from its schema-56 rows, which are only read
+    const Args a = parse(prog, rest, {"--dataset", "--subject", "--package"}, {"--dry-run", "--replace"}, {});
+    StoreMigration o;
+    o.dry_run = a.flag.count("--dry-run") > 0;
+    o.replace = a.flag.count("--replace") > 0;
+    emit_result(call(prog, [&] { return migrate_store_at(a.maybe("--package"), a.maybe("--dataset"), a.maybe("--subject"), o, [](const Json& j) { emit(j); }); }));
   } else if (action == "migrate-transitions") {
     // TRANSITIONS made what the importers write now (io/migrate_frame.h): the target system's unit, indices from 0 (Brainstorm's T1 frames gain the voxel they missed)
     const Args a = parse(prog, rest, {"--dataset", "--subject", "--package"}, {"--dry-run"}, {});

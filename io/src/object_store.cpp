@@ -201,6 +201,8 @@ void ObjectStore::write(const ObjectRecord& r, const std::string& id) {
     for (const auto& s : r.slots) insert(db_, "slot", "operator_id", id, s);
     for (const auto& e : r.realisations) insert(db_, "realisation", "operator_id", id, e);
     for (const auto& a : r.arrays) insert(db_, "array", "object_id", id, a);
+    if (!r.labels.empty() && r.cls != "manifold") throw Error(code::invalid_argument, "only manifolds have named points");
+    for (const auto& l : r.labels) insert(db_, "point_label", "manifold_id", id, l);
   }
 }
 
@@ -243,6 +245,12 @@ std::optional<KeptObject> ObjectStore::object(const std::string& id) const {
   for (const auto& x : orm::slot_key(db_, id)) { Json j = x.to_json(); j.erase("operator_id"); k.slots.push_back(j); }
   for (const auto& x : orm::realisation_key(db_, id)) { Json j = x.to_json(); j.erase("operator_id"); k.realisations.push_back(j); }
   for (const auto& a : orm::array_key(db_, id)) k.arrays.push_back(parsed_array(a));
+  for (const auto& l : orm::point_label_key(db_, id)) {
+    Json j = l.to_json();
+    j.erase("manifold_id");
+    if (j.contains("colour") && j["colour"].is_string()) j["colour"] = Json::parse(j["colour"].get<std::string>());
+    k.labels.push_back(j);
+  }
   return k;
 }
 

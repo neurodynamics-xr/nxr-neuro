@@ -8,6 +8,8 @@
 
 #include "nxr/io/array_reader.h"
 #include "nxr/io/errors.h"
+#include "nxr/io/subject_package.h"
+#include "nxr/io/catalogue.h"
 #include "nxr/io/store.h"
 
 namespace fs = std::filesystem;
@@ -56,6 +58,28 @@ void value_type_into(Json& type, const std::string& vt, std::int64_t n_component
 std::int64_t cell_rows(const fs::path& folder, const std::string& path) {
   const FolderStore store(folder);
   return ArrayReader::open(store, path).shape().at(0);
+}
+// a small integer array's values (a labelling's codes), whatever integer width it is stored in
+std::vector<std::int64_t> integers(const fs::path& folder, const std::string& path) {
+  const FolderStore store(folder);
+  const ArrayReader a = ArrayReader::open(store, path);
+  const auto& shape = a.shape();
+  const std::vector<std::int64_t> start(shape.size(), 0);
+  const std::vector<std::uint8_t> bytes = a.read(start, shape);
+  const std::string dtype = zarr_dtype(folder, path);
+  std::vector<std::int64_t> out;
+  const auto take = [&](auto tag) {
+    using T = decltype(tag);
+    for (std::size_t k = 0; k < bytes.size() / sizeof(T); ++k) out.push_back(static_cast<std::int64_t>(reinterpret_cast<const T*>(bytes.data())[k]));
+  };
+  if (dtype == "int32") take(std::int32_t{});
+  else if (dtype == "int64") take(std::int64_t{});
+  else if (dtype == "int16") take(std::int16_t{});
+  else if (dtype == "uint8") take(std::uint8_t{});
+  else if (dtype == "uint16") take(std::uint16_t{});
+  else if (dtype == "uint32") take(std::uint32_t{});
+  else throw Error(code::invalid_argument, path + ": codes stored as " + dtype + ", not an integer");
+  return out;
 }
 std::int64_t edges_of_faces(const fs::path& folder, const std::string& path) {
   const FolderStore store(folder);
@@ -156,6 +180,22 @@ void map_selections(const Database& db, const fs::path& folder, const std::map<s
         regions.cls = "manifold";
         regions.source = imported(*path + "#regions");
         regions.type = Json{{"n0", number(r, "n_members").value_or(0)}};
+        // its regions' names: member i's code (`P.labels`, or i), named by the dictionary's entry for it
+        if (const auto dictionary = opt_text(r, "dictionary_id")) {
+          const std::int64_t n = number(r, "n_members").value_or(0);
+          std::vector<std::int64_t> codes(static_cast<std::size_t>(n));
+          for (std::int64_t k = 0; k < n; ++k) codes[static_cast<std::size_t>(k)] = k;
+          if (fs::exists(folder / (*path + ".labels") / "zarr.json")) codes = integers(folder, *path + ".labels");
+          std::map<std::int64_t, Row> entries;
+          for (const auto& e : db.all("SELECT code, name, color_json FROM dictionary_entry WHERE dictionary_id = ?", {*dictionary})) entries[*number(e, "code")] = e;
+          for (std::size_t k = 0; k < codes.size(); ++k) {
+            Json label{{"point", static_cast<std::int64_t>(k)}, {"code", codes[k]}};
+            const auto e = entries.find(codes[k]);
+            label["name"] = e == entries.end() ? std::to_string(codes[k]) : text(e->second, "name");
+            if (e != entries.end()) if (const auto c = parsed(e->second, "color_json"); !c.is_null()) label["colour"] = c;
+            regions.labels.push_back(label);
+          }
+        }
         out.records.push_back(regions);
         const FolderStore store(folder);
         ObjectRecord map;
@@ -167,7 +207,6 @@ void map_selections(const Database& db, const fs::path& folder, const std::map<s
         out.records.push_back(map);
         out.ids[id56] = map.id();
         ref(named, map.id());
-        if (opt_text(r, "dictionary_id")) out.notes.push_back(*path + ": its labels (a dictionary's rows) become fields on its regions when converted");
         continue;
       }
       ObjectRecord rec;
@@ -452,6 +491,72 @@ Mapped56 map_package_56(const Database& db, const fs::path& folder, const std::s
   map_selections(db, folder, library, imported, ref, out);
   map_operators(db, folder, library, imported, ref, out);
   return out;
+}
+
+namespace {
+Json migrate_one(const fs::path& package, const StoreMigration& options) {
+  const fs::path file = package / "store.sqlite", building = package / "store.sqlite.building";
+  if (fs::exists(file) && !options.replace && !options.dry_run) return Json{{"package", package.string()}, {"status", "has a store"}};
+  Database db = Database::open_plain(package / kPackageDatabaseFile, false, true);
+  const auto meta = db.one("SELECT value FROM meta WHERE key = 'package_json'");
+  const std::string version = meta ? PackageRecord::from_json(Json::parse(text(*meta, "value"))).state() : std::string("unrecorded");
+  const Mapped56 m = map_package_56(db, package, version);
+  Json report{{"package", package.string()}, {"objects", m.records.size()}, {"names", m.refs.size()}, {"rows", m.ids.size()}, {"notes", m.notes}};
+  if (options.dry_run) {
+    report["status"] = "would write";
+    return report;
+  }
+  fs::remove(building);
+  {
+    ObjectStore store = ObjectStore::create(building);
+    const auto subject = db.one("SELECT id, name, kind FROM subject LIMIT 1");
+    store.add_subject(m.subject_id, text(*subject, "name"), opt_text(*subject, "kind").value_or("subject"));
+    for (const auto& a : db.all("SELECT * FROM acquisition ORDER BY id")) {
+      Json entities = Json::object();
+      for (const char* e : {"ses", "task", "run", "acq", "proc", "split"}) if (const auto v = opt_text(a, e)) entities[e] = *v;
+      store.add_acquisition(text(a, "id"), text(a, "subject_id"), text(a, "label"), entities);
+    }
+    std::set<std::string> ids;
+    for (const auto& r : m.records) ids.insert(store.keep(r));
+    for (const auto& [scope, name, id] : m.refs) store.set_ref(scope, name, id);
+    // checked: every object kept is read back, every name resolves to the object it was last given
+    for (const auto& id : ids)
+      if (!store.object(id)) throw Error(code::hash_mismatch, building.string() + ": object " + id + " was not kept");
+    std::map<std::tuple<std::string, std::string, std::string>, std::string> last;
+    for (const auto& [scope, name, id] : m.refs) last[{scope.subject_id, scope.acquisition_id, name}] = id;
+    for (const auto& [key, id] : last)
+      if (store.resolve(RefScope{std::get<0>(key), std::get<1>(key)}, std::get<2>(key)) != std::optional<std::string>(id))
+        throw Error(code::hash_mismatch, building.string() + ": the name '" + std::get<2>(key) + "' does not resolve to its object");
+    report["objects_kept"] = ids.size();
+    store.close();
+  }
+  if (fs::exists(file)) fs::rename(file, package / "store.sqlite.replaced");
+  fs::rename(building, file);
+  report["status"] = "written";
+  return report;
+}
+}  // namespace
+
+Json migrate_store_at(const std::optional<std::string>& package, const std::optional<std::string>& dataset, const std::optional<std::string>& subject,
+                      const StoreMigration& options, const std::function<void(const Json&)>& say) {
+  if (package && dataset) throw Error(code::invalid_argument, "name a package or a dataset, not both");
+  std::vector<fs::path> packages;
+  if (package) packages.push_back(*package);
+  else if (dataset) {
+    const Catalogue c = Catalogue::open(*dataset);
+    for (const auto& e : c.entries())
+      if (e.status != "replaced" && (!subject || e.name == *subject || e.subject_id == *subject)) packages.push_back(c.package_path(e));
+    if (subject && packages.empty()) throw Error(code::not_found, *dataset + ": no subject " + *subject);
+  } else {
+    throw Error(code::invalid_argument, "name a package, or a dataset (and a subject)");
+  }
+  Json results = Json::array();
+  for (const auto& p : packages) {
+    Json r = migrate_one(p, options);
+    if (say) say(r);
+    results.push_back(r);
+  }
+  return Json{{"packages", results.size()}, {"results", results}};
 }
 
 }  // namespace nxr::io

@@ -184,6 +184,17 @@ CREATE INDEX field_values_in ON field_type (values_in) WHERE values_in IS NOT NU
 
 -- the domain of a field or a selection: one factor a manifold, its degree in it and whether on the dual cells (the factors are the operands of the
 -- product; the product complex is never stored)
+-- a manifold's named points: a regions manifold's labels (a labelling's code, name and colour a region), the vocabulary a dictionary held; searched by name
+CREATE TABLE point_label (
+  manifold_id TEXT NOT NULL REFERENCES object (id),
+  point       INTEGER NOT NULL CHECK (point >= 0),
+  code        INTEGER,                                  -- the code the source gave it (an atlas's label number)
+  name        TEXT NOT NULL,
+  colour      TEXT,                                     -- JSON [r, g, b] or [r, g, b, a], as the source gave it
+  PRIMARY KEY (manifold_id, point)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX point_label_name ON point_label (name, manifold_id);   -- a region by its name
+
 CREATE TABLE factor (
   object_id   TEXT NOT NULL REFERENCES object (id),
   position    INTEGER NOT NULL CHECK (position >= 0),
@@ -304,11 +315,11 @@ FROM operator_type o LEFT JOIN toolbox t ON t.name = o.toolbox;
 CREATE VIEW selection_attributes AS
 SELECT s.object_id AS object_id,
        CAST(CASE WHEN s.map_field IS NOT NULL THEN 'member'
-                 WHEN a.object_id IS NOT NULL THEN 'indices'
+                 WHEN a.layout <> 'analytic' THEN 'indices'
                  WHEN d.id IS NOT NULL THEN coalesce(json_extract(d.parameters, '$.type'), 'made')
                  ELSE 'selection' END AS TEXT) AS kind,
        f.manifold_id AS manifold_id, f.degree AS degree, f.dual AS dual, s.map_field AS map_field, s.point AS point,
-       CAST(coalesce(json_extract(a.shape, '$[0]'), json_extract(d.parameters, '$.n_elements')) AS INTEGER) AS n_elements,
+       CAST(CASE WHEN a.layout <> 'analytic' THEN json_extract(a.shape, '$[0]') ELSE json_extract(d.parameters, '$.n_elements') END AS INTEGER) AS n_elements,
        CAST(json_extract(d.parameters, '$.n_members') AS INTEGER) AS n_members
 FROM selection_type s
 JOIN object o ON o.id = s.object_id

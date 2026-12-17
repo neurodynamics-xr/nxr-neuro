@@ -491,6 +491,34 @@ struct FieldType {
   }
 };
 
+// the table `point_label`
+struct PointLabel {
+  static constexpr const char* table = "point_label";
+  std::string manifold_id{};
+  std::int64_t point{};
+  std::optional<std::int64_t> code;
+  std::string name{};
+  std::optional<std::string> colour;
+  static PointLabel from_row(const Row& r) {
+    PointLabel x;
+    x.manifold_id = text(r, "manifold_id");
+    x.point = integer(r, "point");
+    x.code = is_null(r, "code") ? std::nullopt : std::optional<std::int64_t>(integer(r, "code"));
+    x.name = text(r, "name");
+    x.colour = opt_text(r, "colour");
+    return x;
+  }
+  Json to_json() const {
+    Json j = Json::object();
+    j["manifold_id"] = manifold_id;
+    j["point"] = point;
+    j["code"] = code ? Json(*code) : Json();
+    j["name"] = name;
+    j["colour"] = colour ? Json(*colour) : Json();
+    return j;
+  }
+};
+
 // the table `factor`
 struct Factor {
   static constexpr const char* table = "factor";
@@ -959,6 +987,15 @@ inline std::optional<FieldType> field_type_key(const Database& db, const std::st
   const auto r = db.one("SELECT * FROM field_type WHERE object_id = ?", {V(object_id)});
   return r ? std::optional<FieldType>(FieldType::from_row(*r)) : std::nullopt;
 }
+inline std::optional<PointLabel> point_label_key(const Database& db, const std::string& manifold_id, const std::int64_t& point) {
+  const auto r = db.one("SELECT * FROM point_label WHERE manifold_id = ? AND point = ?", {V(manifold_id), V(point)});
+  return r ? std::optional<PointLabel>(PointLabel::from_row(*r)) : std::nullopt;
+}
+inline std::vector<PointLabel> point_label_key(const Database& db, const std::string& manifold_id) {
+  std::vector<PointLabel> out;
+  for (const auto& r : db.all("SELECT * FROM point_label WHERE manifold_id = ?", {V(manifold_id)})) out.push_back(PointLabel::from_row(r));
+  return out;
+}
 inline std::optional<Factor> factor_key(const Database& db, const std::string& object_id, const std::int64_t& position) {
   const auto r = db.one("SELECT * FROM factor WHERE object_id = ? AND position = ?", {V(object_id), V(position)});
   return r ? std::optional<Factor>(Factor::from_row(*r)) : std::nullopt;
@@ -1048,6 +1085,16 @@ inline std::vector<FieldType> field_values_in(const Database& db, const std::opt
   for (const auto& r : db.all("SELECT * FROM field_type WHERE values_in IS ? AND (values_in IS NOT NULL)", {V(values_in)})) out.push_back(FieldType::from_row(r));
   return out;
 }
+inline std::vector<PointLabel> point_label_name(const Database& db, const std::string& name, const std::string& manifold_id) {
+  std::vector<PointLabel> out;
+  for (const auto& r : db.all("SELECT * FROM point_label WHERE name = ? AND manifold_id = ?", {V(name), V(manifold_id)})) out.push_back(PointLabel::from_row(r));
+  return out;
+}
+inline std::vector<PointLabel> point_label_name(const Database& db, const std::string& name) {
+  std::vector<PointLabel> out;
+  for (const auto& r : db.all("SELECT * FROM point_label WHERE name = ?", {V(name)})) out.push_back(PointLabel::from_row(r));
+  return out;
+}
 inline std::vector<Factor> factor_on(const Database& db, const std::string& manifold_id, const std::int64_t& degree, const std::int64_t& dual) {
   std::vector<Factor> out;
   for (const auto& r : db.all("SELECT * FROM factor WHERE manifold_id = ? AND degree = ? AND dual = ?", {V(manifold_id), V(degree), V(dual)})) out.push_back(Factor::from_row(r));
@@ -1107,6 +1154,8 @@ inline const std::vector<Lookup>& lookups() {
       {"ref_key/1", "SELECT * FROM ref WHERE subject_id = ?", 1},
       {"manifold_type_key/1", "SELECT * FROM manifold_type WHERE object_id = ?", 1},
       {"field_type_key/1", "SELECT * FROM field_type WHERE object_id = ?", 1},
+      {"point_label_key/2", "SELECT * FROM point_label WHERE manifold_id = ? AND point = ?", 2},
+      {"point_label_key/1", "SELECT * FROM point_label WHERE manifold_id = ?", 1},
       {"factor_key/2", "SELECT * FROM factor WHERE object_id = ? AND position = ?", 2},
       {"factor_key/1", "SELECT * FROM factor WHERE object_id = ?", 1},
       {"selection_type_key/1", "SELECT * FROM selection_type WHERE object_id = ?", 1},
@@ -1127,6 +1176,8 @@ inline const std::vector<Lookup>& lookups() {
       {"object_made/1", "SELECT * FROM object WHERE derivation_id IS ? AND (derivation_id IS NOT NULL)", 1},
       {"ref_object/1", "SELECT * FROM ref WHERE object_id = ?", 1},
       {"field_values_in/1", "SELECT * FROM field_type WHERE values_in IS ? AND (values_in IS NOT NULL)", 1},
+      {"point_label_name/2", "SELECT * FROM point_label WHERE name = ? AND manifold_id = ?", 2},
+      {"point_label_name/1", "SELECT * FROM point_label WHERE name = ?", 1},
       {"factor_on/3", "SELECT * FROM factor WHERE manifold_id = ? AND degree = ? AND dual = ?", 3},
       {"factor_on/2", "SELECT * FROM factor WHERE manifold_id = ? AND degree = ?", 2},
       {"factor_on/1", "SELECT * FROM factor WHERE manifold_id = ?", 1},

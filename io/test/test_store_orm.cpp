@@ -73,6 +73,41 @@ int main() {
   CHECK(domain(thickness) == "surface" && domain(slice) == "image" && domain(mri) == "volume" && domain(recording) == "product");
   CHECK(orm::field_attributes_of(db, mri)->n_factors == 3);
 
+  // selections by their convenience kind: a stored members array (indices), a made one (its maker's type, though it has an analytic members row), a member of a map field
+  {
+    ObjectRecord picked;
+    picked.cls = "selection";
+    picked.source = ImportSource{"picked", 1, 1, "test", "1"};
+    picked.factors = {Json{{"position", 0}, {"manifold_id", pts}, {"degree", 0}}};
+    picked.arrays = {Json{{"part", "members"}, {"layout", "dense"}, {"dtype", "int64"}, {"shape", {2}}, {"path", "picked"}}};
+    ObjectRecord tiles;
+    tiles.cls = "selection";
+    tiles.derivation = Derivation{*s.resolve(RefScope{"", ""}, "L-S04"), {{"on", {t}}}, Json{{"type", "spans"}, {"n_members", 3}}, "test"};
+    tiles.output = "selection";
+    tiles.factors = {Json{{"position", 0}, {"manifold_id", t}, {"degree", 1}}};
+    tiles.arrays = {Json{{"part", "members"}, {"layout", "analytic"}, {"shape", {3}}}};
+    ObjectRecord regions;
+    regions.cls = "manifold";
+    regions.source = ImportSource{"regions", 1, 1, "test", "1"};
+    regions.type = Json{{"n0", 2}};
+    regions.labels = {Json{{"point", 0}, {"code", 7}, {"name", "left"}}, Json{{"point", 1}, {"code", 9}, {"name", "right"}, {"colour", {1, 0, 0}}}};
+    const std::string regions_id = s.keep(regions);
+    const std::string sides = s.keep(field("sides", {pts}, Json{{"values_in", regions_id}}));
+    ObjectRecord right;
+    right.cls = "selection";
+    right.source = ImportSource{"sides#right", 1, 1, "test", "1"};
+    right.factors = {Json{{"position", 0}, {"manifold_id", pts}, {"degree", 0}}};
+    right.type = Json{{"map_field", sides}, {"point", 1}};
+    const auto sel = [&](const std::string& id) { return *orm::selection_attributes_of(db, id); };
+    CHECK(sel(s.keep(picked)).kind == std::optional<std::string>("indices") && sel(picked.id()).n_elements == 2);
+    CHECK(sel(s.keep(tiles)).kind == std::optional<std::string>("spans") && sel(tiles.id()).n_members == 3 && sel(tiles.id()).degree == 1);
+    CHECK(sel(s.keep(right)).kind == std::optional<std::string>("member") && sel(right.id()).map_field == std::optional<std::string>(sides));
+    // a region by its name; the labels come back with the manifold
+    const auto found = orm::point_label_name(db, std::string("right"));
+    CHECK(found.size() == 1 && found[0].manifold_id == regions_id && found[0].point == 1 && found[0].code == 9);
+    CHECK(s.object(regions_id)->labels.size() == 2 && s.object(regions_id)->labels[1]["colour"] == Json::array({1, 0, 0}));
+  }
+
   // the operations library is in every store: an operator per row, found by its library id, with its toolbox's layer
   const auto laplacian = orm::operator_library(db, std::string("L-E01"));
   CHECK(laplacian.size() == 1 && laplacian[0].linearity == "linear" && laplacian[0].toolbox == std::optional<std::string>("exterior calculus"));

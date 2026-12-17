@@ -49,6 +49,7 @@ struct ObjectRecord {
   std::vector<Json> slots;                 // operators: direction, position, name, class, manifold_id, degree, dual, ...
   std::vector<Json> realisations;          // operators: engine, code, code_version
   std::vector<Json> arrays;                // part, layout, dtype, shape, chunks, codecs, fill_value, nnz, path
+  std::vector<Json> labels;                // manifolds: point, code, name, colour (a regions manifold's names)
   std::string id() const;                  // made_id(derivation, output) or the source's id
 };
 
@@ -65,7 +66,7 @@ struct KeptObject {
   Json import_source;                      // null for a made object
   std::string home;                        // empty: this package
   Json type;                               // the class's type row
-  std::vector<Json> factors, slots, realisations, arrays;
+  std::vector<Json> factors, slots, realisations, arrays, labels;
 };
 
 // the operations library shipped with nxr-neuro (io/schema/operations.csv): every operation as a general operator object, and its version

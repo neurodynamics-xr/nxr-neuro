@@ -3,6 +3,8 @@
 // an old package during the switch and by the converter. Reads rows only (and an array's zarr.json for its dtype where no row states it); no array
 // value is read. Every object of this first mapping is an import (its source the row's node); derivations are rebuilt where provenance is complete.
 #include <filesystem>
+#include <functional>
+#include <optional>
 #include <map>
 #include <string>
 #include <tuple>
@@ -24,5 +26,15 @@ struct Mapped56 {
 
 // the package at `folder` (its subject.sqlite opened by the caller as `db`); `version` names the package's state (its content hash)
 Mapped56 map_package_56(const Database& db, const std::filesystem::path& folder, const std::string& version);
+
+// THE CONVERSION (`migrate store`): each package's objects written to its own store, `<package>/store.sqlite`, from its schema-56 rows (read only, never
+// changed). Written as `store.sqlite.building`, checked (every mapped object kept, every name resolves to its object), then renamed. A package whose store
+// exists is left as it is unless `replace`. The package's state (its content hash and change count) versions its imports.
+struct StoreMigration {
+  bool dry_run = false;    // map and report; write nothing
+  bool replace = false;    // write a package's store again when it has one (the old one renamed store.sqlite.replaced)
+};
+Json migrate_store_at(const std::optional<std::string>& package, const std::optional<std::string>& dataset, const std::optional<std::string>& subject,
+                      const StoreMigration& options, const std::function<void(const Json&)>& say);
 
 }  // namespace nxr::io
