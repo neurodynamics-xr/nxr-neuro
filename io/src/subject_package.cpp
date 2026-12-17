@@ -699,34 +699,41 @@ bool counts_as_content(const char* table) {
   return t == "key_digest" || (is_content_table(t) && t != "job" && t != "datastore");
 }
 // THE OBJECT STORE IS KEPT BY THE WRITERS (transitional, until schema 56 is retired): the rows of the tables the store's objects come from, written by
-// this writer, are mapped (only they, the rows they name resolved in the store) and kept in the package's store.sqlite when the writer closes. A node
-// row stands for itself; a measurement, span or extent row for its selection. A package with no store yet is left to `migrate store`.
-bool kept_in_store(const std::string& t) {
-  return t == "manifold" || t == "field" || t == "selection" || t == "operator" || t == "coordinate_system" || t == "selection_measurement" ||
-         t == "selection_span" || t == "selection_extent";
-}
+// this writer, are mapped (only they, the rows they name resolved in the store) and kept in the package's store.sqlite when the writer closes; the
+// rows it deleted lose their names there. A package with no store yet is left to `migrate store`.
+// a node row stands for itself (its id); a measurement, span or extent row for its selection (its selection_id), read before the row changes, so a
+// deleted row is seen too
+bool is_node_table(const std::string& t) { return t == "manifold" || t == "field" || t == "selection" || t == "operator" || t == "coordinate_system"; }
 struct Written {
   bool changed = false;
-  std::set<std::pair<std::string, sqlite3_int64>> rows;   // (table, rowid) of the store's tables
+  std::set<std::pair<std::string, std::string>> rows;   // (table, the id the row stands for)
+  std::map<std::string, int> id_column;                // table -> the column of that id
 };
-void on_row_change(void* written, int, const char*, const char* table, sqlite3_int64 rowid) {
+void on_row_change(void* written, sqlite3* db, int op, const char*, const char* table, sqlite3_int64, sqlite3_int64) {
   auto& w = *static_cast<Written*>(written);
+  if (!table) return;
   if (counts_as_content(table)) w.changed = true;
-  if (table && kept_in_store(table)) w.rows.emplace(table, rowid);
+  const auto column = w.id_column.find(table);
+  if (column == w.id_column.end()) return;
+  sqlite3_value* v = nullptr;
+  for (const bool old : {true, false}) {   // an update can move a row to another selection: both
+    if ((old && op == SQLITE_INSERT) || (!old && op == SQLITE_DELETE)) continue;
+    if ((old ? sqlite3_preupdate_old(db, column->second, &v) : sqlite3_preupdate_new(db, column->second, &v)) == SQLITE_OK && v && sqlite3_value_type(v) == SQLITE_TEXT)
+      w.rows.emplace(table, reinterpret_cast<const char*>(sqlite3_value_text(v)));
+  }
 }
-void keep_written_objects(DatasetWriter& w, const std::set<std::pair<std::string, sqlite3_int64>>& rows) {
+void keep_written_objects(DatasetWriter& w, const std::set<std::pair<std::string, std::string>>& rows) {
   const fs::path file = w.root() / "store.sqlite";
   if (rows.empty() || !fs::exists(file)) return;
-  std::set<std::string> ids;
-  for (const auto& [table, rowid] : rows) {
-    const bool node = table == "manifold" || table == "field" || table == "selection" || table == "operator" || table == "coordinate_system";
-    if (const auto r = w.db().one("SELECT " + std::string(node ? "id" : "selection_id") + " AS id FROM " + table + " WHERE rowid = ?", {V(std::int64_t(rowid))}))
-      ids.insert(text(*r, "id"));   // a row rolled back since is gone: nothing to keep
+  std::set<std::string> live, gone;
+  for (const auto& [table, id] : rows) {
+    const std::string home = is_node_table(table) ? table : "selection";
+    (w.db().one("SELECT 1 FROM " + home + " WHERE id = ?", {V(id)}) ? live : gone).insert(id);
   }
-  if (ids.empty()) return;
   try {
     ObjectStore store = ObjectStore::open(file);
-    keep_mapped(store, map_rows_56(w.db(), w.root(), ids, store), w.db());
+    if (!gone.empty()) forget_rows_56(store, gone);
+    if (!live.empty()) keep_mapped(store, map_rows_56(w.db(), w.root(), live, store), w.db());
     store.close();
   } catch (const std::exception& e) {   // the package's write stands; a store that could not follow is set aside, never left stale
     std::error_code ec;
@@ -739,10 +746,15 @@ void keep_written_objects(DatasetWriter& w, const std::set<std::pair<std::string
 std::function<void(DatasetWriter&)> close_hook(const Database& opened) {
   if (opened.read_only()) return [](DatasetWriter&) {};
   auto written = std::make_shared<Written>();
-  sqlite3_update_hook(static_cast<sqlite3*>(opened.handle()), &on_row_change, written.get());
+  for (const char* t : {"manifold", "field", "selection", "operator", "coordinate_system", "selection_measurement", "selection_span", "selection_extent"}) {
+    const std::string want = is_node_table(t) ? "id" : "selection_id";
+    for (const auto& c : opened.all(std::string("PRAGMA table_info(") + t + ")"))
+      if (text(c, "name") == want) written->id_column[t] = static_cast<int>(integer(c, "cid"));
+  }
+  sqlite3_preupdate_hook(static_cast<sqlite3*>(opened.handle()), &on_row_change, written.get());
   return [written](DatasetWriter& w) {
     Database& db = w.db();
-    sqlite3_update_hook(static_cast<sqlite3*>(db.handle()), nullptr, nullptr);
+    sqlite3_preupdate_hook(static_cast<sqlite3*>(db.handle()), nullptr, nullptr);
     keep_written_objects(w, written->rows);
     auto changed = std::make_shared<bool>(written->changed);
     const std::string cookie = std::to_string(schema_cookie(db));

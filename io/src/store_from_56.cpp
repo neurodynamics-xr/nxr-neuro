@@ -551,6 +551,7 @@ void map_measurements(const Database& db, const fs::path& folder, const Imported
     const std::string id = known.push(std::move(rec));
     Row named;
     named["name"] = name;
+    named["id"] = text(m, "selection_id");   // the row the name comes from: its selection's
     if (const auto a = opt_text(m, "acquisition_id")) named["acquisition_id"] = *a;
     ref(named, id);
   }
@@ -668,8 +669,10 @@ void map_56(const Database& db, const fs::path& folder, Known& known) {
     }
   };
   const auto ref = [&](const Row& r, const std::string& id) {
-    if (const auto name = opt_text(r, "name"); name && !name->empty())
+    if (const auto name = opt_text(r, "name"); name && !name->empty()) {
       out.refs.emplace_back(RefScope{out.subject_id, opt_text(r, "acquisition_id").value_or("")}, *name, id);
+      out.ref_rows.push_back(opt_text(r, "id").value_or(""));
+    }
   };
 
   // coordinate systems: a FRAME (axes, stored or known by its name, or a transition to another) is a rank-0 manifold of its axes; any other is only a
@@ -757,7 +760,7 @@ void map_56(const Database& db, const fs::path& folder, Known& known) {
       else if (const auto unit = cs ? unit_of(*cs) : std::nullopt; unit && !unit->empty()) pos.type["unit"] = *unit;
       pos.factors = {Json{{"position", 0}, {"manifold_id", id}, {"degree", 0}}};
       pos.arrays = {Json{{"part", "values"}, {"layout", "dense"}, {"dtype", zarr_dtype(folder, path)}, {"shape", {n0, 3}}, {"path", path}}};
-      out.refs.emplace_back(RefScope{out.subject_id, ""}, text(m, "name") + " positions", known.push(pos));
+      { out.refs.emplace_back(RefScope{out.subject_id, ""}, text(m, "name") + " positions", known.push(pos)); out.ref_rows.push_back(id56); }
     } else if (opt_text(m, "geometry_form") == std::optional<std::string>("closed_form")) {
       const auto d = db.one("SELECT * FROM geometry_dimension WHERE geometry_id = ? ORDER BY ordinal LIMIT 1", {text(m, "geometry_id")});
       if (d) {
@@ -771,7 +774,7 @@ void map_56(const Database& db, const fs::path& folder, Known& known) {
         pos.type = Json{{"value_structure", "torsor"}, {"number_system", "real"}, {"unit", unit}};
         pos.factors = {Json{{"position", 0}, {"manifold_id", id}, {"degree", 0}}};
         pos.arrays = {Json{{"part", "values"}, {"layout", "analytic"}, {"shape", {n0}}}};
-        out.refs.emplace_back(RefScope{out.subject_id, ""}, text(m, "name") + " positions", known.push(pos));
+        { out.refs.emplace_back(RefScope{out.subject_id, ""}, text(m, "name") + " positions", known.push(pos)); out.ref_rows.push_back(id56); }
       }
     }
   }
@@ -883,8 +886,24 @@ std::set<std::string> keep_mapped(ObjectStore& store, const Mapped56& m, const D
   }
   std::set<std::string> ids;
   for (const auto& r : m.records) ids.insert(store.keep(r));
+  // a row mapped again takes away the names it gave before and gives no more (a measurement deleted from a selection that stays)
+  using Key = std::tuple<std::string, std::string, std::string>;
+  std::set<Key> given;
+  for (const auto& [scope, name, id] : m.refs) given.emplace(scope.subject_id, scope.acquisition_id, name);
+  std::set<std::string> mapped(m.ref_rows.begin(), m.ref_rows.end());
+  for (const auto& [row, id] : m.ids) mapped.insert(row);
+  for (const auto& row : mapped)
+    for (const auto& n : s.all("SELECT subject_id, acquisition_id, name FROM from_56_name WHERE row_id = ?", {V(row)}))
+      if (!given.count({text(n, "subject_id"), text(n, "acquisition_id"), text(n, "name")})) {
+        store.remove_ref(RefScope{text(n, "subject_id"), text(n, "acquisition_id")}, text(n, "name"));
+        s.execute("DELETE FROM from_56_name WHERE subject_id = ? AND acquisition_id = ? AND name = ?", {V(text(n, "subject_id")), V(text(n, "acquisition_id")), V(text(n, "name"))});
+      }
   for (const auto& [scope, name, id] : m.refs) store.set_ref(scope, name, id);
   s.tx([&] {
+    for (std::size_t i = 0; i < m.refs.size() && i < m.ref_rows.size(); ++i) {
+      const auto& [scope, name, id] = m.refs[i];
+      s.execute("INSERT OR REPLACE INTO from_56_name (subject_id, acquisition_id, name, row_id) VALUES (?, ?, ?, ?)", {V(scope.subject_id), V(scope.acquisition_id), V(name), V(m.ref_rows[i])});
+    }
     for (const auto& [manifold, grid] : m.grids)
       s.execute("INSERT OR REPLACE INTO grid (manifold_id, kind, depth, parameters) VALUES (?, ?, ?, ?)",
                 {V(manifold), V(grid.value("kind", std::string("dyadic"))), V(grid.value("depth", std::int64_t(0))), V(canonical_json(grid.value("parameters", Json::object())))});
@@ -900,6 +919,18 @@ std::set<std::string> keep_mapped(ObjectStore& store, const Mapped56& m, const D
     if (store.resolve(RefScope{std::get<0>(key), std::get<1>(key)}, std::get<2>(key)) != std::optional<std::string>(id))
       throw Error(code::hash_mismatch, "the name '" + std::get<2>(key) + "' does not resolve to its object");
   return ids;
+}
+
+void forget_rows_56(ObjectStore& store, const std::set<std::string>& rows) {
+  Database& s = store.database();
+  for (const auto& row : rows) {
+    for (const auto& n : s.all("SELECT subject_id, acquisition_id, name FROM from_56_name WHERE row_id = ?", {V(row)}))
+      store.remove_ref(RefScope{text(n, "subject_id"), text(n, "acquisition_id")}, text(n, "name"));
+    s.tx([&] {
+      s.execute("DELETE FROM from_56_name WHERE row_id = ?", {V(row)});
+      s.execute("DELETE FROM from_56 WHERE row_id = ? OR row_id = ?", {V(row), V(row + "#parts")});
+    });
+  }
 }
 
 namespace {

@@ -1,7 +1,7 @@
 // The writers keep the object store current: every write through the commands keeps its objects in the package's store (store.sqlite) as it goes,
 // mapping only the rows it wrote, and the store then holds exactly what a fresh full conversion of the package gives: the same objects, the same names
-// and the same grids. Written in several steps (a field on a manifold kept earlier, a partition and then its measurement, a selection added to a
-// partition kept earlier). Synthetic only.
+// and the same grids. Written in several steps (a field on a manifold kept earlier, a partition and then its measurement), then deleted from (a
+// field, a measurement): a deleted node loses its names in the store (its object stays: the store is immutable). Synthetic only.
 #include <unistd.h>
 
 #include <cstring>
@@ -67,6 +67,8 @@ int main() {
     r.spans = f64("events.npy", {2, 3}, {0.01, 0.03, 1, 0.05, 0.08, 2}); task::add_selection(r); }
   { task::AddOperatorRequest r; r.dataset = ds; r.subject = "S1"; r.name = "mix"; r.kind = "projector"; r.from_manifold = "sensors"; r.to_manifold = "sensors";
     r.created_by = by; r.values = f64("mix.npy", {4, 4}, std::vector<double>(16, 0.25)); task::add_operator(r); }
+  task::delete_subject({.dataset = ds, .subject = "S1", .node = std::string("field:gain"), .created_by = by});
+  task::delete_subject({.dataset = ds, .subject = "S1", .node = std::string("measurement:sides:power"), .created_by = by});
 
   // a fresh full conversion of the same package, into another store
   {
@@ -87,12 +89,14 @@ int main() {
       for (const auto& x : b) if (!a.count(x)) std::fprintf(stderr, "  only fresh: %s\n", x.c_str());
     }
   };
-  same("SELECT id, class FROM object");
+  const std::string live = "(SELECT object_id FROM ref UNION SELECT object_id FROM from_56 WHERE object_id IS NOT NULL)";
+  same("SELECT id, class FROM object WHERE id IN " + live);
   same("SELECT subject_id, acquisition_id, name, object_id FROM ref");
   same("SELECT row_id, object_id FROM from_56");
   same("SELECT manifold_id, kind, depth FROM grid UNION ALL SELECT 'none', '', 0");
-  same("SELECT object_id, position, manifold_id, degree FROM factor");
-  same("SELECT object_id, part, path FROM array");
+  same("SELECT object_id, position, manifold_id, degree FROM factor WHERE object_id IN " + live);
+  same("SELECT object_id, part, path FROM array WHERE object_id IN " + live);
+  CHECK(!kept.one("SELECT 1 FROM ref WHERE name = 'gain'").has_value());   // the deleted field's name is gone
   fs::remove_all(root);
   return nxrtest::finish("test_store_kept_by_writers");
 }

@@ -19,6 +19,7 @@ namespace nxr::io {
 struct Mapped56 {
   std::vector<ObjectRecord> records;                          // in an order the store accepts (what a record names comes before it)
   std::vector<std::tuple<RefScope, std::string, std::string>> refs;   // scope, name, object id
+  std::vector<std::string> ref_rows;                          // the schema-56 row each name came from (refs[i]'s; a measurement's is its selection's)
   std::map<std::string, std::string> ids;                     // a schema-56 row id -> its object id
   std::map<std::string, std::vector<std::string>> factors;    // a schema-56 product or volume manifold -> its factors' object ids
   std::vector<std::string> notes;                             // what was dropped or left open, one line each
@@ -36,6 +37,8 @@ Mapped56 map_rows_56(const Database& db, const std::filesystem::path& folder, co
 // names (a name moves to its new object), the grids laid on kept manifolds and the rows the objects came from; checked (every object is read back and
 // every name resolves to it). Returns the objects' ids.
 std::set<std::string> keep_mapped(ObjectStore& store, const Mapped56& m, const Database& db);
+// FORGET deleted schema-56 rows: the names they gave and the record of the objects they were (the objects stay: the store is immutable)
+void forget_rows_56(ObjectStore& store, const std::set<std::string>& rows);
 
 // THE CONVERSION (`migrate store`): each package's objects written to its own store, `<package>/store.sqlite`, from its schema-56 rows (read only, never
 // changed). Written as `store.sqlite.building`, checked (every mapped object kept, every name resolves to its object), then renamed. A package whose store

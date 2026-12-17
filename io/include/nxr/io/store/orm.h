@@ -424,6 +424,31 @@ struct From56 {
   }
 };
 
+// the table `from_56_name`
+struct From56Name {
+  static constexpr const char* table = "from_56_name";
+  std::string subject_id{};
+  std::string acquisition_id{};
+  std::string name{};
+  std::string row_id{};
+  static From56Name from_row(const Row& r) {
+    From56Name x;
+    x.subject_id = text(r, "subject_id");
+    x.acquisition_id = text(r, "acquisition_id");
+    x.name = text(r, "name");
+    x.row_id = text(r, "row_id");
+    return x;
+  }
+  Json to_json() const {
+    Json j = Json::object();
+    j["subject_id"] = subject_id;
+    j["acquisition_id"] = acquisition_id;
+    j["name"] = name;
+    j["row_id"] = row_id;
+    return j;
+  }
+};
+
 // the table `manifold_type` (generated columns: rank)
 struct ManifoldType {
   static constexpr const char* table = "manifold_type";
@@ -1129,6 +1154,20 @@ inline std::optional<From56> from_56_key(const Database& db, const std::string& 
   const auto r = db.one("SELECT * FROM from_56 WHERE row_id = ?", {V(row_id)});
   return r ? std::optional<From56>(From56::from_row(*r)) : std::nullopt;
 }
+inline std::optional<From56Name> from_56_name_key(const Database& db, const std::string& subject_id, const std::string& acquisition_id, const std::string& name) {
+  const auto r = db.one("SELECT * FROM from_56_name WHERE subject_id = ? AND acquisition_id = ? AND name = ?", {V(subject_id), V(acquisition_id), V(name)});
+  return r ? std::optional<From56Name>(From56Name::from_row(*r)) : std::nullopt;
+}
+inline std::vector<From56Name> from_56_name_key(const Database& db, const std::string& subject_id, const std::string& acquisition_id) {
+  std::vector<From56Name> out;
+  for (const auto& r : db.all("SELECT * FROM from_56_name WHERE subject_id = ? AND acquisition_id = ?", {V(subject_id), V(acquisition_id)})) out.push_back(From56Name::from_row(r));
+  return out;
+}
+inline std::vector<From56Name> from_56_name_key(const Database& db, const std::string& subject_id) {
+  std::vector<From56Name> out;
+  for (const auto& r : db.all("SELECT * FROM from_56_name WHERE subject_id = ?", {V(subject_id)})) out.push_back(From56Name::from_row(r));
+  return out;
+}
 inline std::optional<ManifoldType> manifold_type_key(const Database& db, const std::string& object_id) {
   const auto r = db.one("SELECT * FROM manifold_type WHERE object_id = ?", {V(object_id)});
   return r ? std::optional<ManifoldType>(ManifoldType::from_row(*r)) : std::nullopt;
@@ -1234,6 +1273,11 @@ inline std::vector<Ref> ref_object(const Database& db, const std::string& object
   for (const auto& r : db.all("SELECT * FROM ref WHERE object_id = ?", {V(object_id)})) out.push_back(Ref::from_row(r));
   return out;
 }
+inline std::vector<From56Name> from_56_name_row(const Database& db, const std::string& row_id) {
+  std::vector<From56Name> out;
+  for (const auto& r : db.all("SELECT * FROM from_56_name WHERE row_id = ?", {V(row_id)})) out.push_back(From56Name::from_row(r));
+  return out;
+}
 inline std::vector<FieldType> field_values_in(const Database& db, const std::optional<std::string>& values_in) {
   std::vector<FieldType> out;
   for (const auto& r : db.all("SELECT * FROM field_type WHERE values_in IS ? AND (values_in IS NOT NULL)", {V(values_in)})) out.push_back(FieldType::from_row(r));
@@ -1317,6 +1361,9 @@ inline const std::vector<Lookup>& lookups() {
       {"ref_key/2", "SELECT * FROM ref WHERE subject_id = ? AND acquisition_id = ?", 2},
       {"ref_key/1", "SELECT * FROM ref WHERE subject_id = ?", 1},
       {"from_56_key/1", "SELECT * FROM from_56 WHERE row_id = ?", 1},
+      {"from_56_name_key/3", "SELECT * FROM from_56_name WHERE subject_id = ? AND acquisition_id = ? AND name = ?", 3},
+      {"from_56_name_key/2", "SELECT * FROM from_56_name WHERE subject_id = ? AND acquisition_id = ?", 2},
+      {"from_56_name_key/1", "SELECT * FROM from_56_name WHERE subject_id = ?", 1},
       {"manifold_type_key/1", "SELECT * FROM manifold_type WHERE object_id = ?", 1},
       {"field_type_key/1", "SELECT * FROM field_type WHERE object_id = ?", 1},
       {"grid_key/1", "SELECT * FROM grid WHERE manifold_id = ?", 1},
@@ -1341,6 +1388,7 @@ inline const std::vector<Lookup>& lookups() {
       {"object_made/2", "SELECT * FROM object WHERE derivation_id IS ? AND output IS ? AND (derivation_id IS NOT NULL)", 2},
       {"object_made/1", "SELECT * FROM object WHERE derivation_id IS ? AND (derivation_id IS NOT NULL)", 1},
       {"ref_object/1", "SELECT * FROM ref WHERE object_id = ?", 1},
+      {"from_56_name_row/1", "SELECT * FROM from_56_name WHERE row_id = ?", 1},
       {"field_values_in/1", "SELECT * FROM field_type WHERE values_in IS ? AND (values_in IS NOT NULL)", 1},
       {"point_label_name/2", "SELECT * FROM point_label WHERE name = ? AND manifold_id = ?", 2},
       {"point_label_name/1", "SELECT * FROM point_label WHERE name = ?", 1},

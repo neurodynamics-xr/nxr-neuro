@@ -155,6 +155,16 @@ CREATE TABLE from_56 (
   factors   TEXT,                        -- JSON: the factors' object ids, for a product or an image
   CHECK ((object_id IS NULL) <> (factors IS NULL))
 ) WITHOUT ROWID;
+-- TRANSITIONAL, removed with schema 56: the schema-56 row each name came from, so a deleted row, or a row mapped again that no longer gives a name,
+-- takes its names away
+CREATE TABLE from_56_name (
+  subject_id     TEXT NOT NULL,
+  acquisition_id TEXT NOT NULL,
+  name           TEXT NOT NULL,
+  row_id         TEXT NOT NULL,
+  PRIMARY KEY (subject_id, acquisition_id, name)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX from_56_name_row ON from_56_name (row_id);
 
 -- ── types ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 -- a manifold is a cell complex: its cells by rank (the boundaries are arrays: part 'boundary_<k>'); geometry is fields on it
