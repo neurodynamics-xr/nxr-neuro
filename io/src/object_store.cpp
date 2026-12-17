@@ -1,5 +1,6 @@
 #include <algorithm>
 #include "nxr/io/object_store.h"
+#include "nxr/io/store/orm.h"
 
 #include "nxr/io/errors.h"
 
@@ -36,17 +37,6 @@ Json json_of(const Value& v) {
   if (const auto* d = std::get_if<double>(&v)) return *d;
   return std::get<std::string>(v);
 }
-Json row_json(const Row& r, std::initializer_list<const char*> parsed = {}) {
-  Json out = Json::object();
-  for (const auto& [k, v] : r) {
-    if (k == "object_id" || k == "operator_id") continue;
-    Json j = json_of(v);
-    for (const char* p : parsed)
-      if (k == p && j.is_string()) j = Json::parse(j.get<std::string>());
-    out[k] = j;
-  }
-  return out;
-}
 // one row into `table`, its columns the JSON's keys, `key` and `id` added first
 void insert(const Database& db, const std::string& table, const std::string& key, const std::string& id, const Json& row) {
   std::string cols = key, marks = "?";
@@ -58,11 +48,6 @@ void insert(const Database& db, const std::string& table, const std::string& key
     values.push_back(value_of(it.value()));
   }
   db.execute("INSERT INTO \"" + table + "\" (" + cols + ") VALUES (" + marks + ")", values);
-}
-std::vector<std::string> column(const std::vector<Row>& rows, const std::string& name) {
-  std::vector<std::string> out;
-  for (const auto& r : rows) out.push_back(text(r, name));
-  return out;
 }
 }  // namespace
 
@@ -175,10 +160,10 @@ ObjectStore ObjectStore::open(const fs::path& file, bool read_only) {
 std::string ObjectStore::keep(const ObjectRecord& r) {
   const std::string id = r.id();
   type_table(r.cls);   // refuses an unknown class before the transaction
-  if (db_.one("SELECT 1 AS k FROM object WHERE id = ?", {id})) return id;
+  if (orm::object_key(db_, id)) return id;
   db_.execute("BEGIN IMMEDIATE");   // one writer at a time; the check again under the lock
   try {
-    if (!db_.one("SELECT 1 AS k FROM object WHERE id = ?", {id})) write(r, id);
+    if (!orm::object_key(db_, id)) write(r, id);
     db_.execute("COMMIT");
   } catch (...) {
     db_.execute("ROLLBACK");
@@ -193,7 +178,7 @@ void ObjectStore::write(const ObjectRecord& r, const std::string& id) {
   {
     if (r.derivation) {
       const std::string did = r.derivation->id();
-      if (!db_.one("SELECT 1 AS k FROM derivation WHERE id = ?", {did})) {
+      if (!orm::derivation_key(db_, did)) {
         db_.execute("INSERT INTO derivation (id, operator_id, parameters, code_version) VALUES (?, ?, ?, ?)",
                     {did, r.derivation->operator_id, canonical_json(r.derivation->parameters), r.derivation->code_version});
         for (const auto& [slot, objects] : r.derivation->inputs)
@@ -220,39 +205,63 @@ void ObjectStore::write(const ObjectRecord& r, const std::string& id) {
 }
 
 std::optional<std::string> ObjectStore::find(const std::string& derivation_id, const std::string& output) const {
-  const auto r = db_.one("SELECT id FROM object WHERE derivation_id = ? AND output = ?", {derivation_id, output});
-  return r ? std::optional<std::string>(text(*r, "id")) : std::nullopt;
+  const auto o = orm::object_made(db_, std::optional<std::string>(derivation_id), std::optional<std::string>(output));
+  return o ? std::optional<std::string>(o->id) : std::nullopt;
 }
 
+namespace {
+template <class Row> Json type_json(const std::optional<Row>& r) {
+  if (!r) return Json();
+  Json j = r->to_json();
+  j.erase("object_id");
+  return j;
+}
+Json parsed_array(const orm::Array& a) {
+  Json j = a.to_json();
+  j.erase("object_id");
+  for (const char* k : {"shape", "chunks", "codecs", "fill_value"})
+    if (j.contains(k) && j[k].is_string()) j[k] = Json::parse(j[k].get<std::string>());
+  return j;
+}
+}  // namespace
+
 std::optional<KeptObject> ObjectStore::object(const std::string& id) const {
-  const auto o = db_.one("SELECT * FROM object WHERE id = ?", {id});
+  const auto o = orm::object_key(db_, id);
   if (!o) return std::nullopt;
   KeptObject k;
   k.id = id;
-  k.cls = text(*o, "class");
-  k.derivation_id = opt_text(*o, "derivation_id");
-  k.output = opt_text(*o, "output");
-  k.home = opt_text(*o, "home").value_or("");
-  const auto src = opt_text(*o, "import_source");
-  k.import_source = src ? Json::parse(*src) : Json(nullptr);
-  const std::string table = type_table(k.cls);
-  if (const auto t = db_.one("SELECT * FROM \"" + table + "\" WHERE object_id = ?", {id})) k.type = row_json(*t);
-  for (const auto& r : db_.all("SELECT * FROM factor WHERE object_id = ? ORDER BY position", {id})) k.factors.push_back(row_json(r));
-  for (const auto& r : db_.all("SELECT * FROM slot WHERE operator_id = ? ORDER BY direction, position", {id})) k.slots.push_back(row_json(r));
-  for (const auto& r : db_.all("SELECT * FROM realisation WHERE operator_id = ?", {id})) k.realisations.push_back(row_json(r));
-  for (const auto& r : db_.all("SELECT * FROM array WHERE object_id = ?", {id})) k.arrays.push_back(row_json(r, {"shape", "chunks", "codecs", "fill_value"}));
+  k.cls = o->class_;
+  k.derivation_id = o->derivation_id;
+  k.output = o->output;
+  k.home = o->home.value_or("");
+  k.import_source = o->import_source ? Json::parse(*o->import_source) : Json(nullptr);
+  if (k.cls == "manifold") k.type = type_json(orm::manifold_type_key(db_, id));
+  else if (k.cls == "field") k.type = type_json(orm::field_type_key(db_, id));
+  else if (k.cls == "selection") k.type = type_json(orm::selection_type_key(db_, id));
+  else if (k.cls == "operator") k.type = type_json(orm::operator_type_key(db_, id));
+  for (const auto& f : orm::factor_key(db_, id)) k.factors.push_back(type_json(std::optional<orm::Factor>(f)));
+  for (const auto& x : orm::slot_key(db_, id)) { Json j = x.to_json(); j.erase("operator_id"); k.slots.push_back(j); }
+  for (const auto& x : orm::realisation_key(db_, id)) { Json j = x.to_json(); j.erase("operator_id"); k.realisations.push_back(j); }
+  for (const auto& a : orm::array_key(db_, id)) k.arrays.push_back(parsed_array(a));
   return k;
 }
 
 std::vector<std::string> ObjectStore::made_from(const std::string& object_id) const {
-  return column(db_.all("SELECT o.id FROM derivation_input i JOIN object o ON o.derivation_id = i.derivation_id WHERE i.object_id = ? ORDER BY o.id",
-                        {object_id}), "id");
+  std::vector<std::string> out;
+  for (const auto& in : orm::derivation_input_object(db_, object_id))
+    for (const auto& o : orm::object_made(db_, std::optional<std::string>(in.derivation_id))) out.push_back(o.id);
+  std::sort(out.begin(), out.end());
+  out.erase(std::unique(out.begin(), out.end()), out.end());
+  return out;
 }
 
 std::vector<std::string> ObjectStore::operators_taking(const std::string& manifold_id) const {
-  return column(db_.all("SELECT DISTINCT operator_id FROM slot WHERE direction = 'in' AND manifold_id = ? "
-                        "UNION SELECT DISTINCT operator_id FROM slot WHERE direction = 'in' AND manifold_id IS NULL ORDER BY operator_id",
-                        {manifold_id}), "operator_id");
+  std::vector<std::string> out;
+  for (const auto& x : orm::slot_on(db_, std::string("in"), std::optional<std::string>(manifold_id))) out.push_back(x.operator_id);
+  for (const auto& x : orm::slot_on(db_, std::string("in"), std::optional<std::string>())) out.push_back(x.operator_id);   // any manifold
+  std::sort(out.begin(), out.end());
+  out.erase(std::unique(out.begin(), out.end()), out.end());
+  return out;
 }
 
 void ObjectStore::set_ref(const RefScope& s, const std::string& name, const std::string& object_id) {
@@ -267,12 +276,15 @@ void ObjectStore::remove_ref(const RefScope& s, const std::string& name) {
 }
 
 std::optional<std::string> ObjectStore::resolve(const RefScope& s, const std::string& name) const {
-  const auto r = db_.one("SELECT object_id FROM ref WHERE subject_id = ? AND acquisition_id = ? AND name = ?", {s.subject_id, s.acquisition_id, name});
-  return r ? std::optional<std::string>(text(*r, "object_id")) : std::nullopt;
+  const auto r = orm::ref_key(db_, s.subject_id, s.acquisition_id, name);
+  return r ? std::optional<std::string>(r->object_id) : std::nullopt;
 }
 
 std::vector<std::string> ObjectStore::names_of(const std::string& object_id) const {
-  return column(db_.all("SELECT name FROM ref WHERE object_id = ? ORDER BY name", {object_id}), "name");
+  std::vector<std::string> out;
+  for (const auto& r : orm::ref_object(db_, object_id)) out.push_back(r.name);
+  std::sort(out.begin(), out.end());
+  return out;
 }
 
 void ObjectStore::add_subject(const std::string& id, const std::string& name, const std::string& kind) {
