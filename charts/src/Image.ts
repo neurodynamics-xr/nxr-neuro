@@ -168,7 +168,7 @@ export class Image extends Drawable {
    * sitting on the cells they sample.
    *
    * Shape alone is unambiguous for a raster, so `rows`/`cols` INFERS a placement
-   * rather than requiring one — the rule FOUNDATIONS records for the rectilinear
+   * rather than requiring one — the rule for the rectilinear
    * case. Note the axis order: a `GridPlacement` is first-axis-fastest and an image is
    * row-major, so its shape is `[cols, rows]`.
    */

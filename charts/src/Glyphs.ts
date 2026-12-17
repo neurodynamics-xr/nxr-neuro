@@ -79,7 +79,7 @@ export interface GlyphsOptions {
  * and the colour node from scratch to do it. With this, a bar chart is a unit quad,
  * a box plot is a rectangle, a scatter is a disc, and none of them is new code.
  *
- * This is `place` + `paint` in the sense of FOUNDATIONS §1.4: the placement says
+ * This is `place` + `paint`: the placement says
  * WHERE each glyph goes, a field says HOW BIG, another says WHAT COLOUR, and the
  * geometry itself is fixed. Nothing is rebuilt when the data changes — advancing
  * `timepoint` moves every glyph, which is why a time-varying bar chart costs one

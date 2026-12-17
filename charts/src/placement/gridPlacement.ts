@@ -21,7 +21,7 @@ export interface GridPlacement extends ParametricPlacement {
  *
  * Nothing is stored. Where an unstructured placement reads a position out of a
  * buffer, this one COMPUTES it from strides, which is the single difference
- * FOUNDATIONS R2 says separates the categories. That it needs no allocation at all
+ * the design separates the categories. That it needs no allocation at all
  * is the practical proof: a grid of ten million cells costs three uniforms.
  *
  * Addresses are laid out first-axis-fastest, matching the `i mod nx`,

@@ -20,7 +20,7 @@ import type { Bounds } from '../limits'
  * belongs to the drawable instead: colormap, opacity, glyph scale and line width
  * will all try to migrate in here, and none of them is a property of the space.
  *
- * See `docs/FOUNDATIONS.md` §1.1 and R1–R3. Positions are NOT part of a placement
+ * Positions are NOT part of a placement
  * in that model — they are an embedding of it, and `positionAt` is the one
  * embedding this interface currently exposes. When a second embedding of the same
  * addressing is needed (a cortex and its inflated twin), that is where this type
