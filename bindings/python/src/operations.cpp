@@ -133,6 +133,14 @@ void bind_operations(nb::module_& m) {
           }
           return nb::make_tuple(d.document.dump(), arrays);
         }, "composition"_a, "the composition, composed first, as the document an engine runs ($defs.description, version 1; JSON text) and its host arrays by id");
+  m.def("session_execute", [](nb::dict composition) {
+          nb::dict out;
+          for (const auto& [id, made] : nxr::session::execute(composition_of(composition))) {
+            if (auto f = std::dynamic_pointer_cast<cl::Field>(made)) out[id.c_str()] = nb::cast(f);
+            else out[id.c_str()] = nb::cast(std::dynamic_pointer_cast<cl::Selection>(made));
+          }
+          return out;
+        }, "composition"_a, "the composition run by the C++ engine: its held outputs by id, a Field each (a threshold: the Selection of the cells it keeps)");
   m.def("session_compose", &nxr::session::compose, "outer"_a, "inner"_a, "name"_a = "", "id"_a = "",
         "outer after inner as ONE Operator; only linear Operators compose (ValueError otherwise)");
 }

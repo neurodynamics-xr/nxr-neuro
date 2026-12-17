@@ -24,7 +24,7 @@ from functools import cache
 
 from . import _core
 
-__all__ = ["all", "get", "of_family", "of_toolbox", "tagged", "lists", "table", "check_fits", "describe", "compose"]
+__all__ = ["all", "get", "of_family", "of_toolbox", "tagged", "lists", "table", "check_fits", "describe", "execute", "compose"]
 
 
 @cache
@@ -79,6 +79,12 @@ def describe(composition: dict) -> tuple[dict, dict]:
     """the composition, composed first, as the document an engine runs ($defs.description, version 1) and its host arrays by id"""
     text, arrays = _core.session_describe(composition)
     return json.loads(text), arrays
+
+
+def execute(composition: dict) -> dict:
+    """The composition run by the C++ engine (planned by check_fits and describe first): its held outputs by id, each a made Field (float32
+    [cells x channels]), or for a threshold the Selection of the cells it keeps. A form the C++ engine does not run is refused (ValueError)."""
+    return dict(_core.session_execute(composition))
 
 
 def compose(outer, inner, name: str = "", id: str = ""):
