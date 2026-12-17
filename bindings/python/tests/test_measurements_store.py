@@ -1,15 +1,10 @@
-"""Made measurements stored by the session write what `add measurements` writes: the same rows (declaration, producer, author, program, rows' manifold,
-replace) and the same arrays, whole and in pieces."""
-
-import sqlite3
+"""Measurements of a selection's parts are FIELDS on those parts: what `add measurements` writes is read back as a field on the partition's lookup
+table (and the rows' manifold), addressed by its key; a field made on the parts is stored by the session as any field is."""
 
 import numpy as np
 import pytest
 
 import nxr_neuro as nn
-
-VOLATILE = {"id", "created_utc", "modified_utc", "computed_utc", "selection_id", "of_field_id", "rows_manifold_id", "subject_id", "manifold_id",
-            "dataset_id", "datastore_id", "acquisition_id", "field_id", "package_id", "declared_utc"}
 
 
 def made_dataset(folder):
@@ -24,55 +19,36 @@ def made_dataset(folder):
     return folder
 
 
-def rows(folder):
-    """every row of the subject's measurement and declaration tables, ids and times left out; and the stored arrays by path"""
-    db = next(folder.rglob("subject.sqlite"))
-    c = sqlite3.connect(db)
-    c.row_factory = sqlite3.Row
-    out = {}
-    for table in ("selection_measurement", "measure_declaration"):
-        out[table] = sorted(str({k: r[k] for k in r.keys() if k not in VOLATILE}) for r in c.execute(f"select * from {table}"))
-    s = nn.open_dataset(folder).subject("S1")
-    sel = s.selection("halves")
-    for m in ("whole", "array", "big"):
-        x = s.measurements(sel, m, *((s.field("gain"), s.manifold("modes")) if m != "whole" else ()))
-        out[m] = (x.values.dtype.str, x.values.tolist())
-    return out
-
-
-def test_the_store_writes_what_add_measurements_writes(tmp_path):
+def test_measurements_are_fields_on_the_parts(tmp_path):
     whole = np.array([1.5, 2.5])
     array = np.arange(10.0).reshape(2, 5)
-    big = np.arange(2 * 5, dtype=np.float32).reshape(2, 5)
-    producer = {"nxr": "1", "module": "m", "n": np.int64(3)}
-
-    face = made_dataset(tmp_path / "face")
-    common = dict(dataset=face, subject="S1", selection="halves", by="author x", producer={"nxr": "1", "module": "m", "n": 3})
+    folder = made_dataset(tmp_path / "d")
+    common = dict(dataset=folder, subject="S1", selection="halves", by="author x")
     nn.add.measurements(measure={"whole": whole}, declare=[dict(name="whole", merge="sum", form="member", unit="u")], unit="u", **common)
     nn.add.measurements(measure={"array": array}, declare=[dict(name="array", merge="none", unit="u")], unit="u", field="gain", rows_on="modes", **common)
     nn.add.measurements(measure={"array": -array}, declare=[dict(name="array", merge="none", unit="u")], unit="u", field="gain", rows_on="others", **common)
-    w = nn.add.measurements(begin=True, measure=["big"], shape=[2, 5], dtype="float32", declare=[dict(name="big", merge="max")], field="gain",
-                            rows_on="modes", **common)["write"]
-    nn.add.measurements(dataset=face, subject="S1", append=True, write=w, values=big[:1], region=[[0, 1], [0, 5]])
-    nn.add.measurements(dataset=face, subject="S1", append=True, write=w, values=big[1:], region=[[1, 2], [0, 5]])
-    nn.add.measurements(dataset=face, subject="S1", commit=True, write=w)
 
-    made = made_dataset(tmp_path / "made")
-    s = nn.open_dataset(made).subject("S1")
-    sel, gain, modes, others = s.selection("halves"), s.field("gain"), s.manifold("modes"), s.manifold("others")
+    s = nn.open_dataset(folder).subject("S1")
+    sel, gain, modes = s.selection("halves"), s.field("gain"), s.manifold("modes")
+    halves = s.field(sel.id)                                  # the partition: an integer field into its lookup table
+    parts = halves.parts
+    assert halves.value_type == "integer" and parts.names == ["front", "back"]
+
+    w = s.measurements(sel, "whole")
+    assert isinstance(w, nn.Field) and w.id == f"{sel.id}/whole" and w.unit == "u" and w.factors == [parts.id]
+    assert np.asarray(w.values).reshape(-1).tolist() == whole.tolist()
+    a = s.measurements(sel, "array", gain, modes)
+    assert a.id == f"{sel.id}/array/{gain.id}/{modes.id}" and a.factors == [modes.id, parts.id]
+    assert np.array_equal(np.asarray(a.values).reshape(5, 2).T, array)   # [rows x parts]: the first factor slowest
+    with pytest.raises(nn.Error):
+        s.measurements(sel, "array", gain)                    # stored on two manifolds' rows: name the rows
+    with pytest.raises(nn.Error):
+        s.measurements(sel, "absent")
+
+    # a field made on the parts (one value a part), stored by the session under its id and read back
     session = nn.Session()
-    session.open_subject(made, "S1")
-    each = dict(by="author x", producer=producer)
-    for m in (nn.Measurements.made(sel, "whole", np.arange(2), whole, unit="u", merge="sum", form="member", **each),
-              nn.Measurements.made(sel, "array", np.arange(2), array, unit="u", field=gain, merge="none", rows_on=modes, **each),
-              nn.Measurements.made(sel, "array", np.arange(2), -array, unit="u", field=gain, merge="none", rows_on=others, **each),   # one measure on two manifolds' rows
-              nn.Measurements.made(sel, "big", np.arange(2), big, field=gain, merge="max", rows_on=modes, piece_bytes=20, **each)):
-        assert session.store(m)["result"] == "applied", m.property("measure")
-    want = rows(face)
-    assert len(want["selection_measurement"]) == 4 and len(want["measure_declaration"]) == 3 and rows(made) == want
-
-    again = nn.Measurements.made(sel, "whole", np.arange(2), 2 * whole, unit="u", merge="sum", form="member", replace=True, **each)
-    assert session.store(again)["result"] == "applied"
-    assert nn.open_dataset(made).subject("S1").measurements(sel, "whole").values.tolist() == (2 * whole).tolist()
-    with pytest.raises(nn.InvalidArgumentError):
-        nn.Measurements.made(sel, "whole", np.arange(2), whole, merge="sum", rows_on=modes)   # rows_on is for an array a member
+    session.open_subject(folder, "S1")
+    made = nn.Field.made(parts, np.array([3.0, 4.0]), name="halves/made", unit="u")
+    assert session.store(made)["result"] == "applied"
+    back = nn.open_dataset(folder).subject("S1").field(made.id)
+    assert back.factors == [parts.id] and np.asarray(back.values).reshape(-1).tolist() == [3.0, 4.0]

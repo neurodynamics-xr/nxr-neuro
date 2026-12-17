@@ -1,6 +1,6 @@
 // nxr-neuro in WebAssembly, THE CORE'S OBJECTS AND SESSION (js/core.mjs gives them their JavaScript names): the session (session/include/nxr/session/session.h:
 // its operations as JSON text, state, log, subscribers, undo, display layers, navigation, grid modes), the classes (io/include/nxr/io/classes/classes.h: Dataset,
-// Subject, Manifold, Field, Selection, Operator, Measurements made or stored; Eigenmodes), a manifold's grid and filterbank (nxr/session/grid_of.h). A face, as
+// Subject, Manifold, Field, Selection, Operator made or stored; Eigenmodes), a manifold's grid and filterbank (nxr/session/grid_of.h). A face, as
 // bindings/python/src/{session,classes,grid}.cpp are: arguments converted, the library called, nothing decided here.
 //
 // ONE OBJECT CLASS: every instance crosses as an `Instance` (its shared pointer); js/core.mjs wraps it in the class its `class_name` names, with the generated
@@ -238,7 +238,7 @@ val made_by(const T& m) {
 
 val class_names(const std::string& cls, bool relations) {
   const std::map<std::string, cl::Class> by = {{"dataset", cl::Class::dataset}, {"subject", cl::Class::subject}, {"manifold", cl::Class::manifold}, {"field", cl::Class::field},
-                                                {"selection", cl::Class::selection}, {"operator", cl::Class::operator_}, {"selection_measurement", cl::Class::measurement}};
+                                                {"selection", cl::Class::selection}, {"operator", cl::Class::operator_}};
   const auto it = by.find(cls);
   if (it == by.end()) throw std::invalid_argument("no class " + cls);
   val a = val::array();
@@ -507,6 +507,7 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
       // a field
       .function("time_line", +[](const Instance& i) { return guard([&] { return js_instance(i.as<cl::Field>("field")->time_line()); }); })
       .function("channels", +[](const Instance& i) { return guard([&] { return js_instance(i.as<cl::Field>("field")->channels()); }); })
+      .function("parts", +[](const Instance& i) { return guard([&] { return js_instance(i.as<cl::Field>("field")->parts()); }); })
       // a selection: the algebra
       .function("combine", +[](const Instance& i, const std::string& how, const Instance& other, const std::string& name) {
         return guard([&] {
@@ -552,8 +553,8 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
   function("selection_cells", +[](const Instance& on, val cells, int rank, const std::string& name) {
     return guard([&] { return js_instance(cl::Selection::cells(on.as<cl::Manifold>("manifold"), source_of(cells), rank, name)); });
   });
-  function("selection_labelling", +[](const Instance& on, val codes, val names, int rank, const std::string& name) {
-    return guard([&] { return js_instance(cl::Selection::labelling(on.as<cl::Manifold>("manifold"), source_of(codes), emscripten::vecFromJSArray<std::string>(names), rank, name)); });
+  function("field_labelling", +[](const Instance& on, val codes, val names, int rank, const std::string& name) {
+    return guard([&] { return js_instance(cl::Field::labelling(on.as<cl::Manifold>("manifold"), source_of(codes), emscripten::vecFromJSArray<std::string>(names), rank, name)); });
   });
   function("selection_spans", +[](const Instance& on, val spans, val names, const std::string& name) {
     return guard([&] { return js_instance(cl::Selection::spans(on.as<cl::Manifold>("manifold"), source_of(spans), emscripten::vecFromJSArray<std::string>(names), name)); });
@@ -576,11 +577,6 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
     return guard([&] {
       return js_instance(cl::Operator::csr(from.as<cl::Manifold>("manifold"), to.as<cl::Manifold>("manifold"), source_of(data), source_of(indices), source_of(indptr), name, "0", "0",
                                            to_value_type));
-    });
-  });
-  function("measurements_made", +[](const Instance& of, const std::string& measure, val members, val values, const std::string& unit, val field, const std::string& merge) {
-    return guard([&] {
-      return js_instance(cl::Measurements::made(of.as<cl::Selection>("selection"), measure, source_of(members), source_of(values), unit, opt<cl::Field>(field, "field"), merge));
     });
   });
   function("product", +[](const Instance& a, const Instance& b) {

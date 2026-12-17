@@ -80,10 +80,10 @@ int main() {
   CHECK(flipped->name() == "flipped" && values_of<std::int64_t>(*flipped->array("values")) == (std::vector<std::int64_t>{1, 3, 5}));
   std::vector<std::int32_t> codes(static_cast<std::size_t>(nv), -1);
   for (std::int64_t v = 0; v < nv; ++v) codes[static_cast<std::size_t>(v)] = static_cast<std::int32_t>(v % 3);
-  auto lobes = cl::Selection::labelling(sphere, cl::memory_source(codes, {nv}), {"a", "b", "c"}, 0, "lobes");
-  CHECK(lobes->property("n_members") == 3 && lobes->property("names") == Json({"a", "b", "c"}));
-  CHECK(refused([&] { ss::union_of(lobes, front); }));
-  CHECK(refused([&] { cl::Selection::labelling(sphere, cl::memory_source(codes, {nv}), {"a", "b"}); }));
+  auto lobes = cl::Field::labelling(sphere, cl::memory_source(codes, {nv}), {"a", "b", "c"}, 0, "lobes");
+  CHECK(lobes->property("value_type") == "integer" && lobes->property("names") == Json({"a", "b", "c"}));
+  CHECK(lobes->parts()->property("n_vertices") == 3 && lobes->parts()->property("names") == Json({"a", "b", "c"}));
+  CHECK(refused([&] { cl::Field::labelling(sphere, cl::memory_source(codes, {nv}), {"a", "b"}); }));
   auto clock = cl::Manifold::line(1000, 0.004, "s", 0.0, "clock");
   auto early = cl::Selection::spans(clock, cl::memory_source(std::vector<double>{0, 1, 2, 3}, {2, 2}), {}, "early");
   auto late = cl::Selection::spans(clock, cl::memory_source(std::vector<double>{0.5, 2.5}, {1, 2}), {}, "late");
@@ -122,11 +122,10 @@ int main() {
   const auto picked = values_of<double>(*ss::apply(*pick, *source)->array("values"));
   CHECK(picked.size() == 4 && picked[3] == 4 * x[3] && ss::linear(*pick).codomain().size == 4);
 
-  // 3. made measurements of the labelling's members, out of order
-  auto area = cl::Measurements::made(lobes, "test_area", cl::memory_source(std::vector<std::int64_t>{2, 0, 1}, {3}), cl::memory_source(std::vector<double>{30, 10, 20}, {3}), "m2",
-                                     nullptr, "sum");
-  CHECK(!area->stored() && area->id() == cl::Measurements::key(lobes->id(), "test_area") && area->property("n_members") == 3);
-  CHECK(refused([&] { cl::Measurements::made(lobes, "x", cl::memory_source(std::vector<std::int64_t>{3}, {1}), cl::memory_source(std::vector<double>{1}, {1})); }));
+  // 3. a measurement of the labelling's parts: a field on its lookup table, one value a part
+  auto area = cl::Field::made(lobes->parts(), cl::memory_source(std::vector<double>{10, 20, 30}, {3}), "lobes/test_area", "scalar", "m2");
+  CHECK(!area->stored() && area->property("factors") == Json::array({lobes->parts()->id()}));
+  CHECK(refused([&] { cl::Field::made(lobes->parts(), cl::memory_source(std::vector<double>{1}, {1})); }));
 
   // 4. stored under their ids and read back
   ss::Session session;
@@ -171,16 +170,19 @@ int main() {
     CHECK(values_of<std::complex<float>>(*zback).size() == 4 && zback->read({1}, {3}).size() == 16);   // a region of complex values
   }
   CHECK(again->selection(front->id())->array("values")->shape() == (std::vector<std::int64_t>{3}));
-  CHECK(again->selection(lobes->id())->property("type") == "set" && values_of<double>(*again->selection(early->id())->array("values")) == (std::vector<double>{0, 1, -1, 2, 3, -1}));
+  CHECK(again->field(lobes->id())->property("value_type") == "integer" && again->field(lobes->id())->property("names") == Json({"a", "b", "c"}));
+  CHECK(values_of<double>(*again->selection(early->id())->array("values")) == (std::vector<double>{0, 1, -1, 2, 3, -1}));
   {   // the stored operator: the same LinearOperator as the made one
     const auto stored_forward = again->operator_(forward->id());
     const Eigen::MatrixXcd probe = Eigen::MatrixXcd::Random(nv, 2);
     CHECK((ss::linear(*stored_forward).apply(probe) - ss::linear(*forward).apply(probe)).cwiseAbs().maxCoeff() < 1e-12);
   }
   {
-    const auto measures = again->measurements(again->selection(lobes->id()), "test_area");
+    const auto measures = again->field("lobes/test_area");
     CHECK(measures->id() == area->id() && values_of<double>(*measures->array("values")) == (std::vector<double>{10, 20, 30}));
-    CHECK(values_of<std::int64_t>(*measures->array("members")) == (std::vector<std::int64_t>{0, 1, 2}) && measures->property("unit") == "m2");
+    CHECK(measures->property("unit") == "m2" && measures->property("factors") == Json::array({again->field(lobes->id())->parts()->id()}));
+    if (measures->property("factors") != Json::array({again->field(lobes->id())->parts()->id()}))
+      std::printf("  unit %s factors %s parts %s\n", measures->property("unit").dump().c_str(), measures->property("factors").dump().c_str(), again->field(lobes->id())->parts()->id().c_str());
   }
 
   // 5. a recording's rate, samples and channels from rows only

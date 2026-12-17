@@ -93,6 +93,13 @@ if(NXR_IO_WASM)
   file(READ ${CMAKE_CURRENT_SOURCE_DIR}/schema/statistics.json NXR_STATISTICS_JSON)
   file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/gen/statistics_json.inc "R\"NXRSTAT(${NXR_STATISTICS_JSON})NXRSTAT\"")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/schema/statistics.json)
+  # the object store's schema and the operations library, as the native build embeds them
+  file(READ ${CMAKE_CURRENT_SOURCE_DIR}/schema/store.sql NXR_STORE_SQL)
+  file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/gen/store_sql.inc "R\"NXRSTORE(${NXR_STORE_SQL})NXRSTORE\"")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/schema/store.sql)
+  file(READ ${CMAKE_CURRENT_SOURCE_DIR}/schema/operations.csv NXR_OPERATIONS_CSV)
+  file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/gen/operations_csv.inc "R\"NXROPS(${NXR_OPERATIONS_CSV})NXROPS\"")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/schema/operations.csv)
   # --- matio without HDF5 (the same release as the native build); its zlib is Emscripten's port ---
   execute_process(COMMAND em-config CACHE OUTPUT_VARIABLE NXR_EM_CACHE OUTPUT_STRIP_TRAILING_WHITESPACE)
   set(ZLIB_INCLUDE_DIR ${NXR_EM_CACHE}/sysroot/include CACHE PATH "" FORCE)
@@ -114,7 +121,7 @@ if(NXR_IO_WASM)
   add_library(nxr_io
     src/codec_zstd.cpp src/codec_pipeline.cpp src/dtype.cpp src/metadata.cpp src/chunking.cpp src/zarr_store.cpp src/sparse.cpp src/schema.cpp
     src/dataset.cpp src/array_reader.cpp src/json_text.cpp src/database.cpp src/records.cpp src/selection.cpp src/selection_store.cpp src/selection_measurement.cpp src/task.cpp src/replaced.cpp src/task_dataset.cpp src/named_paths.cpp src/layout.cpp src/writer_lock.cpp src/array_writer.cpp src/compact.cpp
-    src/writer.cpp src/subject_writer.cpp src/mesh.cpp src/surface.cpp src/npy.cpp src/default_subject.cpp src/bundle.cpp src/cells.cpp src/measures.cpp src/selection_measurement_rows.cpp src/selection_reads.cpp src/subject_reads.cpp src/subject_api.cpp src/spatial_bands.cpp src/rollup.cpp src/measurement_query.cpp src/statistic.cpp src/coordinate_axes.cpp src/yaml.cpp src/finder.cpp src/hash.cpp src/identity.cpp src/object_store.cpp src/store_from_56.cpp src/object_properties.cpp src/made_objects.cpp
+    src/writer.cpp src/subject_writer.cpp src/mesh.cpp src/surface.cpp src/npy.cpp src/default_subject.cpp src/bundle.cpp src/cells.cpp src/measures.cpp src/selection_measurement_rows.cpp src/selection_reads.cpp src/subject_reads.cpp src/subject_api.cpp src/spatial_bands.cpp src/rollup.cpp src/measurement_query.cpp src/statistic.cpp src/coordinate_axes.cpp src/yaml.cpp src/finder.cpp src/hash.cpp src/identity.cpp src/object_store.cpp src/store_from_56.cpp src/object_properties.cpp src/made_objects.cpp src/commands_keep.cpp
     src/bst_mat.cpp src/bst_protocol.cpp src/bst_subject.cpp src/bst_entities.cpp src/bst_sensors.cpp src/bst_projectors.cpp src/bst_mri.cpp src/bst_naming.cpp
     src/bst_session.cpp src/bst_recording.cpp src/bst_events.cpp src/bst_resample.cpp src/bst_frequency.cpp src/bst_inverse.cpp src/bst_covariance.cpp src/bst_maps.cpp src/bst_timefreq.cpp
     src/bst_fibers.cpp src/fibers.cpp src/bst_templates.cpp src/chunk_loop.cpp src/constant_q.cpp src/store.cpp src/small_file_store.cpp
@@ -325,6 +332,7 @@ add_library(nxr_io
   src/object_store.cpp
   src/store_from_56.cpp
   src/made_objects.cpp
+  src/commands_keep.cpp
   src/bst_mat.cpp
   src/bst_protocol.cpp
   src/bst_subject.cpp

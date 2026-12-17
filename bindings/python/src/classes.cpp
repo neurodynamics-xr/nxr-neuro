@@ -248,7 +248,7 @@ void bind_classes(nb::module_& m) {
       .def("selections", &cl::Subject::selections)
       .def("operators", &cl::Subject::operators)
       .def("measurements", &cl::Subject::measurements, "selection"_a, "measure"_a, "field"_a = nullptr, "rows_on"_a = nullptr,
-           "The stored measurements of `measure` of a selection's members (of `field`, else of no field; on `rows_on`'s rows when one measure is stored on several manifolds' rows): one instance per key.");
+           "The stored measurements of `measure` of a selection's parts, a FIELD on them (of `field`, else of no field; on `rows_on`'s rows when one measure is stored on several manifolds' rows): one instance per key.");
 
   // a made manifold's frame from Python: None, a dict {name, unit, ...}, or a Manifold whose coordinate system it inherits (refused when that one has none)
   using Json = nxr::io::Json;
@@ -300,7 +300,12 @@ void bind_classes(nb::module_& m) {
 
   auto field = nb::class_<cl::Field, cl::Node>(m, "Field", "A field: its properties and relations (the manifold it lies on, its lineage).");
   generated<cl::Field>(field, cl::Class::field);
-  field.def_static("made", [](const std::shared_ptr<cl::Manifold>& on, nb::handle values, const std::string& name, const std::string& value_type, const std::string& unit) {
+  field.def_static("labelling", [](const std::shared_ptr<cl::Manifold>& on, const AnyArray& codes, std::vector<std::string> names, int rank, const std::string& name) {
+                     return cl::Field::labelling(on, source_of(codes), std::move(names), rank, name);
+                   }, "manifold"_a, "codes"_a, "names"_a = std::vector<std::string>{}, "rank"_a = 0, "name"_a = "labelling",
+                   "A MADE labelling: a code a cell [n] (int32 or int64, -1 none) and the codes' names; an integer field into its lookup table (`parts`).")
+      .def_prop_ro("parts", &cl::Field::parts, "a labelling's parts: its lookup table, a points manifold whose point k is code k (what its parts' measurements lie on)")
+      .def_static("made", [](const std::shared_ptr<cl::Manifold>& on, nb::handle values, const std::string& name, const std::string& value_type, const std::string& unit) {
                      return cl::Field::made(on, on_a_device(values) ? device_source_of(values) : source_of(nb::cast<AnyArray>(values)), name, value_type, unit);
                    }, "manifold"_a, "values"_a, "name"_a = "field", "value_type"_a = "scalar", "unit"_a = "",
                    "A MADE field on any manifold from its values [n] or [n x components ...] (n its points; a product's, the first factor fastest), held without a copy in "
@@ -324,10 +329,6 @@ void bind_classes(nb::module_& m) {
   selection.def_prop_ro("made_by", &made_by<cl::Selection>, "{operation: 'product', of: [factors], levels: [...]} for a selection made by a product, else None")
       .def_static("cells", [](const std::shared_ptr<cl::Manifold>& on, const AnyArray& cells, int rank, const std::string& name) { return cl::Selection::cells(on, source_of(cells), rank, name); },
                   "manifold"_a, "cells"_a, "rank"_a = 0, "name"_a = "selection", "A MADE selection of cells [k] (int32 or int64) of a rank of a manifold.")
-      .def_static("labelling", [](const std::shared_ptr<cl::Manifold>& on, const AnyArray& codes, std::vector<std::string> names, int rank, const std::string& name) {
-                    return cl::Selection::labelling(on, source_of(codes), std::move(names), rank, name);
-                  }, "manifold"_a, "codes"_a, "names"_a = std::vector<std::string>{}, "rank"_a = 0, "name"_a = "labelling",
-                  "A MADE labelling: a code a cell [n] (int32 or int64, -1 none) and the codes' names.")
       .def_static("spans", [](const std::shared_ptr<cl::Manifold>& on, const AnyArray& spans, std::vector<std::string> names, const std::string& name) {
                     return cl::Selection::spans(on, source_of(spans), std::move(names), name);
                   }, "line"_a, "spans"_a, "names"_a = std::vector<std::string>{}, "name"_a = "spans",
@@ -391,29 +392,6 @@ void bind_classes(nb::module_& m) {
       .def("walk", [chunk_of](const Over& o, std::int64_t first, std::int64_t stop, nb::callable each) {
              o.walk(first, stop, [&](const Over::Chunk& c) { each(chunk_of(c)); });
            }, "first"_a, "stop"_a, "each"_a, "every chunk of [first, stop) in batches; `each(chunk)` gets each");
-
-  auto measurements = nb::class_<cl::Measurements, cl::Node>(m, "Measurements", "Measurements: a measure of a selection's members (arrays `members`, `values`), made or stored.");
-  generated<cl::Measurements>(measurements, cl::Class::measurement);
-  measurements.def_static("made", [](const std::shared_ptr<cl::Selection>& of, const std::string& measure, const AnyArray& members, const AnyArray& values, const std::string& unit,
-                                     const std::shared_ptr<cl::Field>& field, const std::string& merge, const std::string& form, const std::string& description,
-                                     nb::handle producer, const std::shared_ptr<cl::Manifold>& rows_on, const std::string& by, const std::optional<std::string>& program,
-                                     bool replace, std::int64_t piece_bytes) {
-                            cl::MeasurementsStoring w;
-                            w.form = form; w.description = description; w.by = by; w.rows_on = rows_on; w.replace = replace; w.piece_bytes = piece_bytes;
-                            w.program = program ? *program : nxr::pipelines::face::stamp();   // made through this face: its program, as its commands record
-                            if (!producer.is_none()) {
-                              const nb::object plain = nb::module_::import_("nxr_neuro._commands").attr("_plain");
-                              w.producer = nxr::io::Json::parse(nb::cast<std::string>(nb::module_::import_("json").attr("dumps")(producer, "default"_a = plain)));
-                            }
-                            return cl::Measurements::made(of, measure, source_of(members), source_of(values), unit, field, merge, std::move(w));
-                          }, "selection"_a, "measure"_a, "members"_a, "values"_a, "unit"_a = "", "field"_a = nullptr, "merge"_a = "", "form"_a = "", "description"_a = "",
-                          "producer"_a = nb::none(), "rows_on"_a = nullptr, "by"_a = "", "program"_a = nb::none(), "replace"_a = false, "piece_bytes"_a = 0,
-                          "MADE measurements: `members` [k] and one row of `values` a member; `merge` (sum, max, min, mean, none), `form` and `description` declare a "
-                          "measure the registry does not know. How the store writes them, as `add measurements` does: `producer` (a dict, the maker's record), `rows_on` "
-                          "(the manifold an array's rows lie on), `by` (the author), `program` (default: this face's), `replace`, `piece_bytes` (above it, written in "
-                          "pieces along the members; 0: whole).")
-      .def_prop_ro("members", [](nb::handle self) { return numpy_of(nb::cast<const cl::Measurements&>(self).array("members"), self); }, "the members measured")
-      .def_prop_ro("values", [](nb::handle self) { return numpy_of(nb::cast<const cl::Measurements&>(self).array("values"), self); }, "one row of values a member");
 
   nb::class_<cl::Eigenmodes>(m, "Eigenmodes", "The stored Hodge-Dirac eigenmodes of a surface (Manifold.eigenmodes()): one object over the solve's stored nodes.")
       .def_prop_ro("stem", &cl::Eigenmodes::stem)

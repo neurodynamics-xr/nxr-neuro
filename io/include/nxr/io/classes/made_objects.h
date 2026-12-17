@@ -23,6 +23,8 @@ std::mutex& memory_lock();
 struct MadeArray {
   std::string part, dtype;
   std::vector<std::int64_t> shape;
+  std::string layout = "dense";   // a sparse matrix's parts: "csr" or "csc", with its count of entries
+  std::int64_t nnz = -1;
 };
 
 // A frame given by name (a coordinate system {name, unit, ...}): the frame object of that name in the memory store (one a name); null: none
@@ -40,6 +42,11 @@ void keep_volume(const std::string& id, const std::vector<std::int64_t>& shape, 
 std::string keep_product(const std::vector<std::string>& factor_ids);
 // a field from values on a manifold's cells: `factors` [{manifold_id, degree, dual}] (a product's factors, in order)
 void keep_field(const std::string& id, const std::vector<Json>& factors, const std::string& value_type, const std::string& unit, const MadeArray& values);
+// A LOOKUP TABLE: a points manifold whose point k is code k, named `names[k]` (its point labels); shared by content (the same names, the same table,
+// the converter's identity too). Returns its id.
+std::string keep_lookup(const std::vector<std::string>& names);
+// A LABELLING: an integer field on a manifold's cells whose values are codes into a lookup table (`values_in`), no value structure of its own
+void keep_labelling(const std::string& id, const std::vector<Json>& factors, const std::string& lookup_id, const MadeArray& codes);
 // a selection: `kind` cells (a pick of `cells` on its manifold), spans (on a line); its array's description
 void keep_selection(const std::string& id, const std::string& kind, const std::string& manifold_id, std::int64_t degree, const MadeArray& array);
 // an operator between two manifolds: `form` (dense, sparse, or a declared form), linearity and library id from its declaration (empty: none);
@@ -47,6 +54,20 @@ void keep_selection(const std::string& id, const std::string& kind, const std::s
 void keep_operator(const std::string& id, const std::string& form, const std::string& library_id, const std::string& linearity, const std::string& in_manifold,
                    std::int64_t in_degree, bool in_dual, const std::string& in_value_structure, const std::string& out_manifold, std::int64_t out_degree,
                    bool out_dual, const std::string& out_value_structure, const std::vector<MadeArray>& arrays, const Json& parameters);
+
+// AN OBJECT'S RECORD read back from a store, as it was kept (its source or its derivation, so it keeps its id in another store; its type, factors,
+// arrays, labels, grid); and the objects it names (its factors' manifolds, a labelling's lookup table, an operator's ends, a frame, a derivation's
+// inputs), whose rows another store needs first
+ObjectRecord record_in(const ObjectStore& from, const std::string& id);
+std::vector<std::string> named_by(const ObjectRecord& record);
+
+// A LOOKUP TABLE'S SOURCE: by its content alone (its labels), so the same codes and names are one table wherever it is made (converted or made in
+// memory) and its id agrees in every store
+ImportSource lookup_source(const std::vector<Json>& labels);
+// THE RECORDS a store needs to keep a made object: the records of what it names, from the memory store, those first, its own last
+std::vector<ObjectRecord> records_for(const std::string& id);
+// whether a manifold of the memory store is a lookup table (named points, no positions): what schema 56 has no table for
+bool is_lookup(const std::string& manifold_id);
 
 // AN OBJECT OF ANOTHER STORE named by a made one (a stored manifold a made field lies on): its object, type and cells rows copied in, its home `home`
 // (the package that holds its arrays), so the memory store's references resolve. Nothing when it is there already.

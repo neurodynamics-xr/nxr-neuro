@@ -12,6 +12,9 @@ export interface CreateDatasetOptions {
   source_protocol?: string | number;
   source_tool?: string | number;
   store_format?: string | number;
+  template?: string | number;
+  template_hash?: string | number;
+  template_path?: string[] | string;
   templates?: string | number;
   /** receives each progress line the command prints, as an object */
   progress?: (line: Record<string, unknown>) => void;
@@ -151,6 +154,32 @@ export interface MigrateFrameOptions {
   /** receives each progress line the command prints, as an object */
   progress?: (line: Record<string, unknown>) => void;
 }
+export interface MigrateTransitionsOptions {
+  dataset?: string | number;
+  dry_run?: boolean;
+  package?: string | number;
+  subject?: string | number;
+  /** receives each progress line the command prints, as an object */
+  progress?: (line: Record<string, unknown>) => void;
+}
+export interface MigrateStoreOptions {
+  dataset?: string | number;
+  dry_run?: boolean;
+  package?: string | number;
+  replace?: boolean;
+  subject?: string | number;
+  /** receives each progress line the command prints, as an object */
+  progress?: (line: Record<string, unknown>) => void;
+}
+export interface MigrateTemplateOptions {
+  dataset: string | number;
+  dry_run?: boolean;
+  template_hash?: string | number;
+  template_path?: string[] | string;
+  to: string | number;
+  /** receives each progress line the command prints, as an object */
+  progress?: (line: Record<string, unknown>) => void;
+}
 export interface MigrateGlueOptions {
   dataset: string | number;
   hemispheres?: string | number;
@@ -192,6 +221,13 @@ export interface ReleaseTemplateOptions {
   package: string | number;
   released_by: string | number;
   template_version: string | number;
+  /** receives each progress line the command prints, as an object */
+  progress?: (line: Record<string, unknown>) => void;
+}
+export interface CompleteOriginsOptions {
+  dry_run?: boolean;
+  package: string | number;
+  roots?: string | number;
   /** receives each progress line the command prints, as an object */
   progress?: (line: Record<string, unknown>) => void;
 }
@@ -285,6 +321,8 @@ export interface DeleteReplacedOptions {
 export interface AddSurfaceOptions {
   /** the positional argument (`nxr-neuro add surface FILE`) */
   file?: string;
+  atlas_codes?: string | number;
+  atlases?: string | number;
   by?: string | number;
   coordinate_system?: string | number;
   dataset: string | number;
@@ -294,6 +332,7 @@ export interface AddSurfaceOptions {
   no_primary?: boolean;
   primary?: boolean;
   scale?: string | number;
+  sphere?: string | number;
   subject: string | number;
   vertices?: ArrayInput | string;
   /** receives each progress line the command prints, as an object */
@@ -1270,6 +1309,9 @@ export interface Verbs {
     measurements: (options: MigrateMeasurementsOptions) => Promise<Result>;
     eigensolve: (options: MigrateEigensolveOptions) => Promise<Result>;
     frame: (options: MigrateFrameOptions) => Promise<Result>;
+    transitions: (options?: MigrateTransitionsOptions) => Promise<Result>;
+    store: (options?: MigrateStoreOptions) => Promise<Result>;
+    template: (options: MigrateTemplateOptions) => Promise<Result>;
     glue: (options: MigrateGlueOptions) => Promise<Result>;
   };
   join: {
@@ -1284,6 +1326,9 @@ export interface Verbs {
   release: {
     template: (options: ReleaseTemplateOptions) => Promise<Result>;
     redistributable: (options: ReleaseRedistributableOptions) => Promise<Result>;
+  };
+  complete: {
+    origins: (options: CompleteOriginsOptions) => Promise<Result>;
   };
   add: {
     surface: { (file: string, options: Omit<AddSurfaceOptions, 'file'>): Promise<Result>; (options: AddSurfaceOptions): Promise<Result> };

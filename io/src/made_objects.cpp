@@ -2,11 +2,16 @@
 #include "nxr/io/classes/made_objects.h"
 
 #include <cmath>
+#include <functional>
+#include <set>
 #include <map>
 #include <tuple>
 
 #include "nxr/io/errors.h"
+#include "nxr/io/hash.h"
+#include "nxr/io/identity.h"
 #include "nxr/io/store/orm.h"
+#include "nxr/io/database.h"
 
 namespace nxr::io::classes {
 
@@ -22,7 +27,9 @@ ImportSource made_source(const std::string& id, const std::string& path = "") {
 ImportSource part_source(const std::string& path) { return ImportSource{path, 0, 0, kMade, ""}; }
 
 Json array_row(const std::string& id, const MadeArray& a) {
-  return Json{{"part", a.part}, {"layout", "dense"}, {"dtype", a.dtype}, {"shape", a.shape}, {"path", "memory:" + id + "/" + a.part}};
+  Json row{{"part", a.part}, {"layout", a.layout}, {"dtype", a.dtype}, {"shape", a.shape}, {"path", "memory:" + id + "/" + a.part}};
+  if (a.nnz >= 0) row["nnz"] = a.nnz;
+  return row;
 }
 // keep under the lock; an object kept before is left as it is
 void keep(const ObjectRecord& r) {
@@ -145,7 +152,9 @@ void keep_volume(const std::string& id, const std::vector<std::int64_t>& shape, 
   ObjectRecord m;
   m.cls = "manifold";
   m.source = made_source(id);
-  m.type = Json{{"n0", shape[0] * shape[1] * shape[2]}};
+  const std::int64_t a = shape[0], b = shape[1], c = shape[2];   // the lattice's cells: voxels, their edges, faces and cubes
+  m.type = Json{{"n0", a * b * c}, {"n1", (a - 1) * b * c + a * (b - 1) * c + a * b * (c - 1)},
+                {"n2", (a - 1) * (b - 1) * c + (a - 1) * b * (c - 1) + a * (b - 1) * (c - 1)}, {"n3", (a - 1) * (b - 1) * (c - 1)}};
   keep(m);
   ObjectRecord placed;   // its placement: the axes and the transform, a derivation of the product (L-S04) of its lines
   placed.cls = "field";
@@ -197,6 +206,36 @@ void keep_field(const std::string& id, const std::vector<Json>& factors, const s
   keep(f);
 }
 
+ImportSource lookup_source(const std::vector<Json>& labels) { return ImportSource{"lookup table " + sha256_hex(canonical_json(Json(labels))), 0, 0, "lookup table", ""}; }
+
+std::string keep_lookup(const std::vector<std::string>& names) {
+  std::vector<Json> labels;
+  for (std::size_t k = 0; k < names.size(); ++k)
+    labels.push_back(Json{{"point", static_cast<std::int64_t>(k)}, {"code", static_cast<std::int64_t>(k)}, {"name", names[k]}});
+  ObjectRecord lookup;
+  lookup.cls = "manifold";
+  lookup.source = lookup_source(labels);
+  lookup.type = Json{{"n0", static_cast<std::int64_t>(names.size())}};
+  lookup.labels = labels;
+  keep(lookup);
+  return lookup.id();
+}
+
+void keep_labelling(const std::string& id, const std::vector<Json>& factors, const std::string& lookup_id, const MadeArray& codes) {
+  ObjectRecord f;
+  f.cls = "field";
+  f.source = made_source(id);
+  f.type = Json{{"n_components", 1}, {"unit", ""}, {"values_in", lookup_id}};
+  for (std::size_t k = 0; k < factors.size(); ++k) {
+    Json x = factors[k];
+    x["position"] = static_cast<std::int64_t>(k);
+    if (!x.contains("degree")) x["degree"] = 0;
+    f.factors.push_back(x);
+  }
+  f.arrays = {array_row(id, codes)};
+  keep(f);
+}
+
 void keep_selection(const std::string& id, const std::string& kind, const std::string& manifold_id, std::int64_t degree, const MadeArray& array) {
   ObjectRecord s;
   s.cls = "selection";
@@ -226,29 +265,97 @@ void keep_operator(const std::string& id, const std::string& form, const std::st
   keep(o);
 }
 
-void copy_in(const ObjectStore& from, const std::string& id, const std::string& home) {
-  {
-    std::lock_guard<std::mutex> l(memory_lock());
-    if (orm::object_key(memory_store().database(), id)) return;
-  }
+ObjectRecord record_in(const ObjectStore& from, const std::string& id) {
   const auto o = from.object(id);
   if (!o) throw Error(code::not_found, "no object " + id + " in its store");
+  const auto row = from.database().one("SELECT operator_id, parameters, code_version, output, import_source, home FROM object WHERE id = ?", {Value(id)});
   ObjectRecord r;
   r.cls = o->cls;
-  r.source = ImportSource{"copy of " + id, 0, 0, kMade, ""};
-  r.source->row_id = id;
-  r.home = home.empty() ? std::string("elsewhere") : home;
+  if (const auto op = opt_text(*row, "operator_id")) {
+    Derivation d;
+    d.operator_id = *op;
+    d.parameters = Json::parse(opt_text(*row, "parameters").value_or("{}"));
+    d.code_version = opt_text(*row, "code_version").value_or("");
+    for (const auto& in : orm::input_key(from.database(), id)) {
+      auto& slot = d.inputs[in.slot];
+      if (slot.size() <= static_cast<std::size_t>(in.position)) slot.resize(static_cast<std::size_t>(in.position) + 1);
+      slot[static_cast<std::size_t>(in.position)] = in.input_id;
+    }
+    r.derivation = std::move(d);
+    r.output = opt_text(*row, "output").value_or("");
+  } else {
+    const Json src = Json::parse(opt_text(*row, "import_source").value_or("{}"));
+    ImportSource s{src.value("path", std::string()), src.value("size", std::uint64_t(0)), src.value("mtime_ns", std::int64_t(0)), src.value("importer", std::string()),
+                   src.value("version", std::string())};
+    s.made_as = src.value("made_as", Json());
+    s.row_id = src.value("row_id", std::string());
+    r.source = std::move(s);
+  }
+  r.home = opt_text(*row, "home").value_or("");
   r.type = o->type;
-  if (o->cls == "manifold") {   // its cells as the store reads them back (n0..n3)
+  if (o->cls == "manifold") {   // its cells as a record gives them (n0..n3)
     Json t = Json::object();
+    for (auto it = o->type.begin(); it != o->type.end(); ++it)
+      if (it.key() != "rank") t[it.key()] = it.value();
     for (const auto& c : orm::cells_key(from.database(), id))
       if (!c.dual) t["n" + std::to_string(c.degree)] = c.n;
     r.type = t;
   }
   r.factors = o->factors;
-  for (const auto& f : r.factors) copy_in(from, f.at("manifold_id").get<std::string>(), home);
-  for (const char* end : {"in_manifold_id", "out_manifold_id", "values_in", "coordinate_system"})   // what its type rows name
-    if (r.type.contains(end) && r.type[end].is_string()) copy_in(from, r.type[end].get<std::string>(), home);
+  r.arrays = o->arrays;
+  r.labels = o->labels;
+  r.grid = o->grid;
+  for (auto* rows : {&r.factors, &r.arrays, &r.labels})   // the store's keys, which keep sets itself
+    for (auto& x : *rows) { x.erase("object_id"); x.erase("manifold_id_of"); }
+  for (auto& l : r.labels) l.erase("manifold_id");
+  if (r.grid.is_object()) r.grid.erase("manifold_id");
+  return r;
+}
+
+std::vector<std::string> named_by(const ObjectRecord& r) {
+  std::vector<std::string> out;
+  for (const auto& f : r.factors)
+    if (f.value("manifold_id", Json()).is_string()) out.push_back(f["manifold_id"].get<std::string>());
+  for (const char* key : {"in_manifold_id", "out_manifold_id", "values_in", "coordinate_system"})
+    if (r.type.contains(key) && r.type[key].is_string()) out.push_back(r.type[key].get<std::string>());
+  if (r.derivation)
+    for (const auto& [slot, ids] : r.derivation->inputs) out.insert(out.end(), ids.begin(), ids.end());
+  return out;
+}
+
+std::vector<ObjectRecord> records_for(const std::string& id) {
+  std::vector<ObjectRecord> out;
+  std::set<std::string> seen;
+  std::lock_guard<std::mutex> l(memory_lock());
+  const ObjectStore& store = memory_store();
+  std::function<void(const std::string&)> visit = [&](const std::string& x) {
+    if (!seen.insert(x).second || !store.object(x)) return;
+    ObjectRecord r = record_in(store, x);
+    for (const auto& named : named_by(r)) visit(named);
+    if (r.home == "elsewhere" || (!r.home.empty() && x != id)) r.home.clear();   // a copy of the package's own object: it is home there
+    out.push_back(std::move(r));
+  };
+  visit(id);
+  return out;
+}
+
+bool is_lookup(const std::string& manifold_id) {
+  std::lock_guard<std::mutex> l(memory_lock());
+  const Database& db = memory_store().database();
+  if (!orm::manifold_key(db, manifold_id) || orm::point_label_key(db, manifold_id).empty()) return false;
+  return !db.one("SELECT 1 FROM factor x JOIN field p ON p.object_id = x.object_id WHERE x.manifold_id = ? AND p.value_structure = 'torsor' LIMIT 1", {Value(manifold_id)});
+}
+
+void copy_in(const ObjectStore& from, const std::string& id, const std::string& home) {
+  {
+    std::lock_guard<std::mutex> l(memory_lock());
+    if (orm::object_key(memory_store().database(), id)) return;
+  }
+  ObjectRecord r = record_in(from, id);
+  for (const auto& named : named_by(r))
+    if (from.object(named)) copy_in(from, named, home);
+  r.home = home.empty() ? std::string("elsewhere") : home;
+  if (r.id() != id) throw Error(code::invalid_argument, "object " + id + " read back as " + r.id() + ": its record does not give its id");
   keep(r);
 }
 

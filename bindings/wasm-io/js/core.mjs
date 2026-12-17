@@ -1,5 +1,5 @@
 // nxr-neuro in WebAssembly, THE CORE'S OBJECTS AND SESSION: the same classes, operations and names as the Python face (nxr_neuro: Session, Manifold, Field,
-// Selection (Python's StoredSelection), Operator, Measurements, Dataset, Subject, Eigenmodes, product, factor, open_dataset), over src/core.cpp.
+// Selection (Python's StoredSelection), Operator, Dataset, Subject, Eigenmodes, product, factor, open_dataset), over src/core.cpp.
 //
 //   const nxr = await nxrNeuro()
 //   const sphere = nxr.Manifold.surface(nxr.array(positions, [n, 3]), nxr.array(faces, [m, 3]), 'sphere')   // a MADE surface (no row, a new UUIDv7 id)
@@ -184,6 +184,8 @@ export function coreApi(M, NxrError) {
     /** one of its arrays through its source: a made object's memory as a view (no copy), a stored one's read; `start`/`stop` (a number along the first axis,
      *  or one per axis): only that region (a stored array's touched chunks only) */
     array(name, start, stop) { return call(() => typedOf(this._h.array(name, start ?? null, stop ?? null))); }
+    /** one property by name (its attributes from the store's rows, else the class's own) */
+    property(name) { return call(() => this._h.property(name)); }
     /** where array `name` comes from, without reading it: {shape, dtype, in_memory} */
     array_source(name) { return call(() => this._h.array_source(name)); }
   }
@@ -232,6 +234,10 @@ export function coreApi(M, NxrError) {
   class Field extends Node {
     /** A MADE field on any manifold from its values [n] or [n x components ...]; complex values (complex64, complex128) are kept as given */
     static made(manifold, values, name = 'field', value_type = 'scalar', unit = '') { return call(() => wrap(M.field_made(unwrap(manifold, 'manifold'), spec(values, 'values'), name, value_type, unit))); }
+    /** A MADE labelling: a code a cell [n] (int32 or int64, -1 none) and the codes' names; an integer field into its lookup table (`parts`) */
+    static labelling(manifold, codes, names = [], rank = 0, name = 'labelling') { return call(() => wrap(M.field_labelling(unwrap(manifold, 'manifold'), spec(codes, 'codes'), names, rank, name))); }
+    /** a labelling's parts: its lookup table, a points manifold whose point k is code k (what its parts' measurements lie on) */
+    get parts() { return call(() => wrap(this._h.parts())); }
     get values() { return this.array('values'); }
     time_line() { return call(() => wrap(this._h.time_line())); }
     channels() { return call(() => wrap(this._h.channels())); }
@@ -239,8 +245,6 @@ export function coreApi(M, NxrError) {
   class Selection extends Node {
     /** A MADE selection of cells [k] (int32 or int64) of a rank of a manifold */
     static cells(manifold, cells, rank = 0, name = 'selection') { return call(() => wrap(M.selection_cells(unwrap(manifold, 'manifold'), spec(cells, 'cells'), rank, name))); }
-    /** A MADE labelling: a code a cell [n] (int32 or int64, -1 none) and the codes' names */
-    static labelling(manifold, codes, names = [], rank = 0, name = 'labelling') { return call(() => wrap(M.selection_labelling(unwrap(manifold, 'manifold'), spec(codes, 'codes'), names, rank, name))); }
     /** MADE spans on a line: [k x 2] (start, stop) or [k x 3] (with a code), float32 or float64, in the line's unit */
     static spans(line, spans, names = [], name = 'spans') { return call(() => wrap(M.selection_spans(unwrap(line, 'line'), spec(spans, 'spans'), names, name))); }
     get made_by() { return call(() => { const m = this._h.made_by(); return m && { ...m, of: wrapAll(m.of) }; }); }
@@ -273,16 +277,7 @@ export function coreApi(M, NxrError) {
     steps: c.steps.map((s) => ({ operator: unwrap(s.operator, 'operator'), inputs: s.inputs ?? {}, output: s.output ?? '', name: s.name ?? '' })),
     held: c.held ?? [],
   });
-  class Measurements extends Node {
-    /** MADE measurements: `members` [k] and one row of `values` a member; `merge` (sum, max, min, mean, none) declares a measure the registry does not know */
-    static made(selection, measure, members, values, unit = '', field = null, merge = '') {
-      return call(() => wrap(M.measurements_made(unwrap(selection, 'selection'), measure, spec(members, 'members'), spec(values, 'values'), unit, unwrap(field, 'field'), merge)));
-    }
-    get members() { return this.array('members'); }
-    get values() { return this.array('values'); }
-  }
-
-  Object.assign(CLASSES, { dataset: Dataset, subject: Subject, manifold: Manifold, field: Field, selection: Selection, operator: Operator, selection_measurement: Measurements });
+  Object.assign(CLASSES, { dataset: Dataset, subject: Subject, manifold: Manifold, field: Field, selection: Selection, operator: Operator });
   // the generated properties and relations (the schema's columns and foreign keys, class_schema.h) as getters, as the Python face makes them
   for (const [table, C] of Object.entries(CLASSES)) {
     for (const name of M.class_property_names(table))
@@ -657,7 +652,7 @@ export function coreApi(M, NxrError) {
   }
 
   return {
-    Session, Replica, transport, loopback, message_port, Dataset, Subject, Manifold, Field, Selection, Operator, Measurements, Eigenmodes, FactorGrid, ProductGrid, Filterbank,
+    Session, Replica, transport, loopback, message_port, Dataset, Subject, Manifold, Field, Selection, Operator, Eigenmodes, FactorGrid, ProductGrid, Filterbank,
     /** open a dataset read only (no lock, nothing written): a Dataset */
     open_dataset: (folder) => call(() => wrap(M.open_dataset(String(folder)))),
     /** the browser module: open a dataset in a granted folder read only (a Promise) */
