@@ -64,7 +64,8 @@ int main() {
     return nullptr;
   };
   const ObjectRecord* cortex = find("cortex");
-  CHECK(cortex && cortex->cls == "manifold" && cortex->type["n0"] == 4 && cortex->type["n2"] == 2);
+  CHECK(cortex && cortex->cls == "manifold" && cortex->type["n0"] == 4 && cortex->type["n1"] == 5 && cortex->type["n2"] == 2);
+  CHECK(cortex && cortex->arrays.size() == 1 && cortex->arrays[0]["part"] == "cells_2" && cortex->arrays[0]["shape"] == Json::array({2, 3}));
   const ObjectRecord* pos = find("cortex positions");
   CHECK(pos && pos->type["value_structure"] == "torsor" && pos->factors[0]["manifold_id"] == cortex->id() &&
         pos->arrays[0]["dtype"] == "float64" && pos->arrays[0]["shape"] == Json::array({4, 3}));

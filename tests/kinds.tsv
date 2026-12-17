@@ -391,3 +391,4 @@ test_store_schema	unit
 test_identity	unit
 test_object_store	unit
 test_store_from_56	unit
+test_object_properties	unit

@@ -131,6 +131,13 @@ Mapped56 map_package_56(const Database& db, const fs::path& folder, const std::s
     }
     if (type == "tetrahedral") t["n3"] = number(m, "n_volumes").value_or(0);
     rec.type = t;
+    // its cells as vertex lists (`cells_1` edges, `cells_2` faces, `cells_3` volumes), from which the boundary maps are made; a path or a cycle stores none
+    for (const auto& c : db.all("SELECT c.rank, c.path FROM topology_cell c JOIN manifold m ON m.topology_id = c.topology_id WHERE m.id = ? ORDER BY c.rank", {id56})) {
+      const FolderStore store(folder);
+      const ArrayReader cells = ArrayReader::open(store, text(c, "path"));
+      rec.arrays.push_back(Json{{"part", "cells_" + std::to_string(number(c, "rank").value_or(0))}, {"layout", "dense"}, {"dtype", zarr_dtype(folder, text(c, "path"))},
+                                {"shape", cells.shape()}, {"path", text(c, "path")}});
+    }
     const std::string id = out.ids[id56] = rec.id();
     out.records.push_back(rec);
     ref(m, id);
@@ -208,6 +215,13 @@ Mapped56 map_package_56(const Database& db, const fs::path& folder, const std::s
     if (!placed && degree != 0) rec.factors[0]["degree"] = degree;
     if (t["n_components"].get<std::int64_t>() > 1) shape.push_back(t["n_components"].get<std::int64_t>());
     const std::string layout = opt_text(r, "layout").value_or("dense");
+    // the array row states what the file holds (its zarr.json); a field on a product written flat keeps its flat shape, noted for the converter
+    if (layout == "dense") {
+      const FolderStore store(folder);
+      const auto held = ArrayReader::open(store, text(r, "path")).shape();
+      if (held != shape) out.notes.push_back(text(r, "path") + ": stored as " + Json(held).dump() + ", its factors give " + Json(shape).dump());
+      shape = held;
+    }
     Json a{{"part", "values"}, {"layout", layout}, {"dtype", text(r, "data_type")}, {"shape", shape}, {"path", text(r, "path")}};
     if (const auto c = parsed(r, "chunk_shape_json"); !c.is_null()) a["chunks"] = c;
     if (const auto c = parsed(r, "codecs_json"); !c.is_null()) a["codecs"] = c;

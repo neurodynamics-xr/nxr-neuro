@@ -113,7 +113,7 @@ if(NXR_IO_WASM)
   add_library(nxr_io
     src/codec_zstd.cpp src/codec_pipeline.cpp src/dtype.cpp src/metadata.cpp src/chunking.cpp src/zarr_store.cpp src/sparse.cpp src/schema.cpp
     src/dataset.cpp src/array_reader.cpp src/json_text.cpp src/database.cpp src/records.cpp src/selection.cpp src/selection_store.cpp src/selection_measurement.cpp src/task.cpp src/replaced.cpp src/task_dataset.cpp src/named_paths.cpp src/layout.cpp src/writer_lock.cpp src/array_writer.cpp src/compact.cpp
-    src/writer.cpp src/subject_writer.cpp src/mesh.cpp src/surface.cpp src/npy.cpp src/default_subject.cpp src/bundle.cpp src/cells.cpp src/measures.cpp src/selection_measurement_rows.cpp src/selection_reads.cpp src/subject_reads.cpp src/subject_api.cpp src/spatial_bands.cpp src/rollup.cpp src/measurement_query.cpp src/statistic.cpp src/coordinate_axes.cpp src/yaml.cpp src/finder.cpp src/hash.cpp src/identity.cpp src/object_store.cpp src/store_from_56.cpp
+    src/writer.cpp src/subject_writer.cpp src/mesh.cpp src/surface.cpp src/npy.cpp src/default_subject.cpp src/bundle.cpp src/cells.cpp src/measures.cpp src/selection_measurement_rows.cpp src/selection_reads.cpp src/subject_reads.cpp src/subject_api.cpp src/spatial_bands.cpp src/rollup.cpp src/measurement_query.cpp src/statistic.cpp src/coordinate_axes.cpp src/yaml.cpp src/finder.cpp src/hash.cpp src/identity.cpp src/object_store.cpp src/store_from_56.cpp src/object_properties.cpp
     src/bst_mat.cpp src/bst_protocol.cpp src/bst_subject.cpp src/bst_entities.cpp src/bst_sensors.cpp src/bst_projectors.cpp src/bst_mri.cpp src/bst_naming.cpp
     src/bst_session.cpp src/bst_recording.cpp src/bst_events.cpp src/bst_resample.cpp src/bst_frequency.cpp src/bst_inverse.cpp src/bst_covariance.cpp src/bst_maps.cpp src/bst_timefreq.cpp
     src/bst_fibers.cpp src/fibers.cpp src/bst_templates.cpp src/chunk_loop.cpp src/constant_q.cpp src/store.cpp src/small_file_store.cpp
@@ -144,7 +144,7 @@ if(NXR_IO_WASM)
   target_compile_options(nxr_sqlite3 PRIVATE -w -fwasm-exceptions)
   target_link_libraries(nxr_io PUBLIC nxr_io_formats nlohmann_json nxr_sqlite3 PRIVATE blosc_static matio)
   include(${CMAKE_CURRENT_SOURCE_DIR}/../compute/cmake/nxr_operations.cmake)   # the declarations an Operator copies its attributes from
-  add_library(nxr_io_classes STATIC src/classes.cpp)   # the classes, for the session in the module (bindings/wasm-io/src/core.cpp)
+  add_library(nxr_io_classes STATIC src/classes.cpp src/object_properties.cpp)   # the classes, for the session in the module (bindings/wasm-io/src/core.cpp)
   target_link_libraries(nxr_io_classes PUBLIC nxr_io nxr_operations)
   return()
 endif()
@@ -379,7 +379,7 @@ target_link_libraries(nxr_io_testing PUBLIC nxr_io)
 # The classes (io/include/nxr/io/classes/classes.h): Dataset, Subject, Manifold, Field, Selection, Operator over the stored rows, read only; their property lists are
 # generated from schema/model.sql (tools/gen_class_schema.py)
 include(${CMAKE_CURRENT_SOURCE_DIR}/../compute/cmake/nxr_operations.cmake)   # the declarations an Operator copies its attributes from
-add_library(nxr_io_classes STATIC src/classes.cpp)
+add_library(nxr_io_classes STATIC src/classes.cpp src/object_properties.cpp)
 target_link_libraries(nxr_io_classes PUBLIC nxr_io nxr_operations)
 
 # The conformance scenario written through the API (test/parity compares it with nxr's Python).
@@ -411,6 +411,10 @@ if(NXR_IO_BUILD_TESTS)
   target_link_libraries(test_classes PRIVATE nxr_io_classes nxr_io_testing)
   target_include_directories(test_classes PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/test)
   add_test(NAME test_classes COMMAND test_classes)
+  add_executable(test_object_properties test/test_object_properties.cpp)
+  target_link_libraries(test_object_properties PRIVATE nxr_io_classes nxr_io_testing)
+  target_include_directories(test_object_properties PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/test)
+  add_test(NAME test_object_properties COMMAND test_object_properties)
   # the generated row structs are current with schema/model.sql (tools/gen_record_rows.py)
   find_package(Python3 COMPONENTS Interpreter)
   if(Python3_Interpreter_FOUND)
