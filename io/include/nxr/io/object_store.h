@@ -1,5 +1,5 @@
 #pragma once
-// THE OBJECT STORE (io/schema/store.sql, format 100): immutable objects of four classes, identified by how they were made (nxr/io/identity.h),
+// THE OBJECT STORE (io/schema/store.sql, format 101): immutable objects of four classes, identified by how they were made (nxr/io/identity.h),
 // named by refs, typed by rows, their arrays described by rows and held as files. `keep` writes an object whole in one transaction (its
 // derivation or its source, its type rows, its arrays' rows) and is idempotent: an object already kept is found, not written again, so two
 // writers keeping one recipe make one object. A lookup reads only the rows it needs, through an index.
@@ -15,7 +15,7 @@
 namespace nxr::io {
 
 const char* store_sql();   // the embedded schema
-constexpr int kStoreFormat = 100;
+constexpr int kStoreFormat = 101;
 
 // how an object was made: an operator applied to inputs by slot, with parameters, by a version of its code
 struct Derivation {
@@ -44,7 +44,7 @@ struct ObjectRecord {
   std::string output;                      // the derivation's output slot (made objects)
   std::optional<ImportSource> source;
   std::string home;                        // empty: this package holds its arrays; else the package (subject id) that does
-  Json type = Json::object();              // the class's type row: manifold_type, field_type, selection_type or operator_type
+  Json type = Json::object();              // the class's type row: manifold, field, selection or operator
   std::vector<Json> factors;               // fields and selections: position, manifold_id, degree, dual
   std::vector<Json> slots;                 // operators: direction, position, name, class, manifold_id, degree, dual, ...
   std::vector<Json> realisations;          // operators: engine, code, code_version

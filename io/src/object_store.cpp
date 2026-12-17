@@ -49,10 +49,10 @@ const std::map<std::string, ObjectRecord>& library_operators_by_id() {
   return by_id;
 }
 const char* type_table(const std::string& cls) {
-  if (cls == "manifold") return "manifold_type";
-  if (cls == "field") return "field_type";
-  if (cls == "selection") return "selection_type";
-  if (cls == "operator") return "operator_type";
+  if (cls == "manifold") return "manifold";
+  if (cls == "field") return "field";
+  if (cls == "selection") return "selection";
+  if (cls == "operator") return "operator";
   throw Error(code::invalid_argument, "an object's class is manifold, field, selection or operator, not '" + cls + "'");
 }
 Value value_of(const Json& v) {
@@ -294,10 +294,10 @@ std::optional<KeptObject> ObjectStore::object(const std::string& id) const {
   k.output = o->output;
   k.home = o->home.value_or("");
   k.import_source = o->import_source ? Json::parse(*o->import_source) : Json(nullptr);
-  if (k.cls == "manifold") k.type = type_json(orm::manifold_type_key(db_, id));
-  else if (k.cls == "field") k.type = type_json(orm::field_type_key(db_, id));
-  else if (k.cls == "selection") k.type = type_json(orm::selection_type_key(db_, id));
-  else if (k.cls == "operator") k.type = type_json(orm::operator_type_key(db_, id));
+  if (k.cls == "manifold") k.type = type_json(orm::manifold_key(db_, id));
+  else if (k.cls == "field") k.type = type_json(orm::field_key(db_, id));
+  else if (k.cls == "selection") k.type = type_json(orm::selection_key(db_, id));
+  else if (k.cls == "operator") k.type = type_json(orm::operator_key(db_, id));
   for (const auto& f : orm::factor_key(db_, id)) k.factors.push_back(type_json(std::optional<orm::Factor>(f)));
   for (const auto& x : orm::slot_key(db_, id)) { Json j = x.to_json(); j.erase("operator_id"); k.slots.push_back(j); }
   for (const auto& x : orm::realisation_key(db_, id)) { Json j = x.to_json(); j.erase("operator_id"); k.realisations.push_back(j); }

@@ -449,17 +449,17 @@ struct From56Name {
   }
 };
 
-// the table `manifold_type` (generated columns: rank)
-struct ManifoldType {
-  static constexpr const char* table = "manifold_type";
+// the table `manifold` (generated columns: rank)
+struct Manifold {
+  static constexpr const char* table = "manifold";
   std::string object_id{};
   std::int64_t n0{};
   std::optional<std::int64_t> n1;
   std::optional<std::int64_t> n2;
   std::optional<std::int64_t> n3;
   std::optional<std::int64_t> rank;
-  static ManifoldType from_row(const Row& r) {
-    ManifoldType x;
+  static Manifold from_row(const Row& r) {
+    Manifold x;
     x.object_id = text(r, "object_id");
     x.n0 = integer(r, "n0");
     x.n1 = is_null(r, "n1") ? std::nullopt : std::optional<std::int64_t>(integer(r, "n1"));
@@ -480,9 +480,9 @@ struct ManifoldType {
   }
 };
 
-// the table `field_type`
-struct FieldType {
-  static constexpr const char* table = "field_type";
+// the table `field`
+struct Field {
+  static constexpr const char* table = "field";
   std::string object_id{};
   std::optional<std::string> value_structure;
   std::optional<std::string> number_system;
@@ -498,8 +498,8 @@ struct FieldType {
   std::string unit{};
   std::optional<double> lower_bound;
   std::optional<double> upper_bound;
-  static FieldType from_row(const Row& r) {
-    FieldType x;
+  static Field from_row(const Row& r) {
+    Field x;
     x.object_id = text(r, "object_id");
     x.value_structure = opt_text(r, "value_structure");
     x.number_system = opt_text(r, "number_system");
@@ -622,15 +622,15 @@ struct Factor {
   }
 };
 
-// the table `selection_type`
-struct SelectionType {
-  static constexpr const char* table = "selection_type";
+// the table `selection`
+struct Selection {
+  static constexpr const char* table = "selection";
   std::string object_id{};
   std::int64_t oriented{};
   std::optional<std::int64_t> code;
   std::optional<std::string> lookup;
-  static SelectionType from_row(const Row& r) {
-    SelectionType x;
+  static Selection from_row(const Row& r) {
+    Selection x;
     x.object_id = text(r, "object_id");
     x.oriented = integer(r, "oriented");
     x.code = is_null(r, "code") ? std::nullopt : std::optional<std::int64_t>(integer(r, "code"));
@@ -647,15 +647,15 @@ struct SelectionType {
   }
 };
 
-// the table `operator_type`
-struct OperatorType {
-  static constexpr const char* table = "operator_type";
+// the table `operator`
+struct Operator {
+  static constexpr const char* table = "operator";
   std::string object_id{};
   std::optional<std::string> library_id;
   std::string form{};
   std::string linearity{};
-  static OperatorType from_row(const Row& r) {
-    OperatorType x;
+  static Operator from_row(const Row& r) {
+    Operator x;
     x.object_id = text(r, "object_id");
     x.library_id = opt_text(r, "library_id");
     x.form = text(r, "form");
@@ -1260,13 +1260,13 @@ inline std::vector<From56Name> from_56_name_key(const Database& db, const std::s
   for (const auto& r : db.all("SELECT * FROM from_56_name WHERE subject_id = ?", {V(subject_id)})) out.push_back(From56Name::from_row(r));
   return out;
 }
-inline std::optional<ManifoldType> manifold_type_key(const Database& db, const std::string& object_id) {
-  const auto r = db.one("SELECT * FROM manifold_type WHERE object_id = ?", {V(object_id)});
-  return r ? std::optional<ManifoldType>(ManifoldType::from_row(*r)) : std::nullopt;
+inline std::optional<Manifold> manifold_key(const Database& db, const std::string& object_id) {
+  const auto r = db.one("SELECT * FROM manifold WHERE object_id = ?", {V(object_id)});
+  return r ? std::optional<Manifold>(Manifold::from_row(*r)) : std::nullopt;
 }
-inline std::optional<FieldType> field_type_key(const Database& db, const std::string& object_id) {
-  const auto r = db.one("SELECT * FROM field_type WHERE object_id = ?", {V(object_id)});
-  return r ? std::optional<FieldType>(FieldType::from_row(*r)) : std::nullopt;
+inline std::optional<Field> field_key(const Database& db, const std::string& object_id) {
+  const auto r = db.one("SELECT * FROM field WHERE object_id = ?", {V(object_id)});
+  return r ? std::optional<Field>(Field::from_row(*r)) : std::nullopt;
 }
 inline std::optional<Grid> grid_key(const Database& db, const std::string& manifold_id) {
   const auto r = db.one("SELECT * FROM grid WHERE manifold_id = ?", {V(manifold_id)});
@@ -1290,13 +1290,13 @@ inline std::vector<Factor> factor_key(const Database& db, const std::string& obj
   for (const auto& r : db.all("SELECT * FROM factor WHERE object_id = ?", {V(object_id)})) out.push_back(Factor::from_row(r));
   return out;
 }
-inline std::optional<SelectionType> selection_type_key(const Database& db, const std::string& object_id) {
-  const auto r = db.one("SELECT * FROM selection_type WHERE object_id = ?", {V(object_id)});
-  return r ? std::optional<SelectionType>(SelectionType::from_row(*r)) : std::nullopt;
+inline std::optional<Selection> selection_key(const Database& db, const std::string& object_id) {
+  const auto r = db.one("SELECT * FROM selection WHERE object_id = ?", {V(object_id)});
+  return r ? std::optional<Selection>(Selection::from_row(*r)) : std::nullopt;
 }
-inline std::optional<OperatorType> operator_type_key(const Database& db, const std::string& object_id) {
-  const auto r = db.one("SELECT * FROM operator_type WHERE object_id = ?", {V(object_id)});
-  return r ? std::optional<OperatorType>(OperatorType::from_row(*r)) : std::nullopt;
+inline std::optional<Operator> operator_key(const Database& db, const std::string& object_id) {
+  const auto r = db.one("SELECT * FROM operator WHERE object_id = ?", {V(object_id)});
+  return r ? std::optional<Operator>(Operator::from_row(*r)) : std::nullopt;
 }
 inline std::optional<Slot> slot_key(const Database& db, const std::string& operator_id, const std::string& direction, const std::int64_t& position) {
   const auto r = db.one("SELECT * FROM slot WHERE operator_id = ? AND direction = ? AND position = ?", {V(operator_id), V(direction), V(position)});
@@ -1374,9 +1374,9 @@ inline std::vector<From56Name> from_56_name_row(const Database& db, const std::s
   for (const auto& r : db.all("SELECT * FROM from_56_name WHERE row_id = ?", {V(row_id)})) out.push_back(From56Name::from_row(r));
   return out;
 }
-inline std::vector<FieldType> field_values_in(const Database& db, const std::optional<std::string>& values_in) {
-  std::vector<FieldType> out;
-  for (const auto& r : db.all("SELECT * FROM field_type WHERE values_in IS ? AND (values_in IS NOT NULL)", {V(values_in)})) out.push_back(FieldType::from_row(r));
+inline std::vector<Field> field_values_in(const Database& db, const std::optional<std::string>& values_in) {
+  std::vector<Field> out;
+  for (const auto& r : db.all("SELECT * FROM field WHERE values_in IS ? AND (values_in IS NOT NULL)", {V(values_in)})) out.push_back(Field::from_row(r));
   return out;
 }
 inline std::vector<PointLabel> point_label_name(const Database& db, const std::string& name, const std::string& manifold_id) {
@@ -1404,19 +1404,19 @@ inline std::vector<Factor> factor_on(const Database& db, const std::string& mani
   for (const auto& r : db.all("SELECT * FROM factor WHERE manifold_id = ?", {V(manifold_id)})) out.push_back(Factor::from_row(r));
   return out;
 }
-inline std::vector<SelectionType> selection_code(const Database& db, const std::optional<std::string>& lookup, const std::optional<std::int64_t>& code) {
-  std::vector<SelectionType> out;
-  for (const auto& r : db.all("SELECT * FROM selection_type WHERE lookup IS ? AND code IS ?", {V(lookup), V(code)})) out.push_back(SelectionType::from_row(r));
+inline std::vector<Selection> selection_code(const Database& db, const std::optional<std::string>& lookup, const std::optional<std::int64_t>& code) {
+  std::vector<Selection> out;
+  for (const auto& r : db.all("SELECT * FROM selection WHERE lookup IS ? AND code IS ?", {V(lookup), V(code)})) out.push_back(Selection::from_row(r));
   return out;
 }
-inline std::vector<SelectionType> selection_code(const Database& db, const std::optional<std::string>& lookup) {
-  std::vector<SelectionType> out;
-  for (const auto& r : db.all("SELECT * FROM selection_type WHERE lookup IS ?", {V(lookup)})) out.push_back(SelectionType::from_row(r));
+inline std::vector<Selection> selection_code(const Database& db, const std::optional<std::string>& lookup) {
+  std::vector<Selection> out;
+  for (const auto& r : db.all("SELECT * FROM selection WHERE lookup IS ?", {V(lookup)})) out.push_back(Selection::from_row(r));
   return out;
 }
-inline std::vector<OperatorType> operator_library(const Database& db, const std::optional<std::string>& library_id) {
-  std::vector<OperatorType> out;
-  for (const auto& r : db.all("SELECT * FROM operator_type WHERE library_id IS ? AND (library_id IS NOT NULL)", {V(library_id)})) out.push_back(OperatorType::from_row(r));
+inline std::vector<Operator> operator_library(const Database& db, const std::optional<std::string>& library_id) {
+  std::vector<Operator> out;
+  for (const auto& r : db.all("SELECT * FROM operator WHERE library_id IS ? AND (library_id IS NOT NULL)", {V(library_id)})) out.push_back(Operator::from_row(r));
   return out;
 }
 inline std::vector<Slot> slot_on(const Database& db, const std::string& direction, const std::optional<std::string>& manifold_id) {
@@ -1460,15 +1460,15 @@ inline const std::vector<Lookup>& lookups() {
       {"from_56_name_key/3", "SELECT * FROM from_56_name WHERE subject_id = ? AND acquisition_id = ? AND name = ?", 3},
       {"from_56_name_key/2", "SELECT * FROM from_56_name WHERE subject_id = ? AND acquisition_id = ?", 2},
       {"from_56_name_key/1", "SELECT * FROM from_56_name WHERE subject_id = ?", 1},
-      {"manifold_type_key/1", "SELECT * FROM manifold_type WHERE object_id = ?", 1},
-      {"field_type_key/1", "SELECT * FROM field_type WHERE object_id = ?", 1},
+      {"manifold_key/1", "SELECT * FROM manifold WHERE object_id = ?", 1},
+      {"field_key/1", "SELECT * FROM field WHERE object_id = ?", 1},
       {"grid_key/1", "SELECT * FROM grid WHERE manifold_id = ?", 1},
       {"point_label_key/2", "SELECT * FROM point_label WHERE manifold_id = ? AND point = ?", 2},
       {"point_label_key/1", "SELECT * FROM point_label WHERE manifold_id = ?", 1},
       {"factor_key/2", "SELECT * FROM factor WHERE object_id = ? AND position = ?", 2},
       {"factor_key/1", "SELECT * FROM factor WHERE object_id = ?", 1},
-      {"selection_type_key/1", "SELECT * FROM selection_type WHERE object_id = ?", 1},
-      {"operator_type_key/1", "SELECT * FROM operator_type WHERE object_id = ?", 1},
+      {"selection_key/1", "SELECT * FROM selection WHERE object_id = ?", 1},
+      {"operator_key/1", "SELECT * FROM operator WHERE object_id = ?", 1},
       {"slot_key/3", "SELECT * FROM slot WHERE operator_id = ? AND direction = ? AND position = ?", 3},
       {"slot_key/2", "SELECT * FROM slot WHERE operator_id = ? AND direction = ?", 2},
       {"slot_key/1", "SELECT * FROM slot WHERE operator_id = ?", 1},
@@ -1486,15 +1486,15 @@ inline const std::vector<Lookup>& lookups() {
       {"object_made/1", "SELECT * FROM object WHERE derivation_id IS ? AND (derivation_id IS NOT NULL)", 1},
       {"ref_object/1", "SELECT * FROM ref WHERE object_id = ?", 1},
       {"from_56_name_row/1", "SELECT * FROM from_56_name WHERE row_id = ?", 1},
-      {"field_values_in/1", "SELECT * FROM field_type WHERE values_in IS ? AND (values_in IS NOT NULL)", 1},
+      {"field_values_in/1", "SELECT * FROM field WHERE values_in IS ? AND (values_in IS NOT NULL)", 1},
       {"point_label_name/2", "SELECT * FROM point_label WHERE name = ? AND manifold_id = ?", 2},
       {"point_label_name/1", "SELECT * FROM point_label WHERE name = ?", 1},
       {"factor_on/3", "SELECT * FROM factor WHERE manifold_id = ? AND degree = ? AND dual = ?", 3},
       {"factor_on/2", "SELECT * FROM factor WHERE manifold_id = ? AND degree = ?", 2},
       {"factor_on/1", "SELECT * FROM factor WHERE manifold_id = ?", 1},
-      {"selection_code/2", "SELECT * FROM selection_type WHERE lookup IS ? AND code IS ?", 2},
-      {"selection_code/1", "SELECT * FROM selection_type WHERE lookup IS ?", 1},
-      {"operator_library/1", "SELECT * FROM operator_type WHERE library_id IS ? AND (library_id IS NOT NULL)", 1},
+      {"selection_code/2", "SELECT * FROM selection WHERE lookup IS ? AND code IS ?", 2},
+      {"selection_code/1", "SELECT * FROM selection WHERE lookup IS ?", 1},
+      {"operator_library/1", "SELECT * FROM operator WHERE library_id IS ? AND (library_id IS NOT NULL)", 1},
       {"slot_on/2", "SELECT * FROM slot WHERE direction = ? AND manifold_id IS ?", 2},
       {"slot_on/1", "SELECT * FROM slot WHERE direction = ?", 1},
   };

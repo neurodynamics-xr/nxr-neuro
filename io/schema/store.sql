@@ -1,4 +1,4 @@
--- THE OBJECT STORE (format 100). Four classes of object (manifold, field, selection, operator), each IMMUTABLE and identified by how it was made:
+-- THE OBJECT STORE (format 101). Four classes of object (manifold, field, selection, operator), each IMMUTABLE and identified by how it was made:
 -- a made object's id is the hash of its derivation (the operator, the input objects by slot, the parameters, the code version) and its output
 -- slot; an imported object's id is the hash of its source (path, size, modification time, importer version). Names are refs, apart from identity:
 -- recomputing or re-importing moves a ref and never changes an object. The types of an object are rows (one type table a class, a factor table
@@ -7,7 +7,7 @@
 -- written is complete (one transaction writes the object, its derivation, its types and its arrays' rows, then moves the ref).
 -- One store a package (a subject's or the template's `store.sqlite`); ids are global (hashes), so a derivation may name an object of another package.
 -- Vocabularies are tables seeded here and read-only: every host reads them from one place.
-PRAGMA user_version = 100;
+PRAGMA user_version = 101;
 
 CREATE TABLE meta (
   key   TEXT PRIMARY KEY,
@@ -168,7 +168,7 @@ CREATE INDEX from_56_name_row ON from_56_name (row_id);
 
 -- ── types ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 -- a manifold is a cell complex: its cells by rank (the boundaries are arrays: part 'boundary_<k>'); geometry is fields on it
-CREATE TABLE manifold_type (
+CREATE TABLE manifold (
   object_id TEXT PRIMARY KEY REFERENCES object (id),
   n0        INTEGER NOT NULL CHECK (n0 >= 0),
   n1        INTEGER CHECK (n1 IS NULL OR n1 >= 0),
@@ -178,7 +178,7 @@ CREATE TABLE manifold_type (
 ) STRICT;
 
 -- a field: a cochain with values in a coefficient structure, or a map into a manifold (values_in)
-CREATE TABLE field_type (
+CREATE TABLE field (
   object_id       TEXT PRIMARY KEY REFERENCES object (id),
   value_structure TEXT REFERENCES value_structure (name),
   number_system   TEXT REFERENCES number_system (name),
@@ -199,7 +199,7 @@ CREATE TABLE field_type (
   CHECK (bundle <> 'tangent' OR connection_from IS NOT NULL),
   CHECK (lower_bound IS NULL OR upper_bound IS NULL OR lower_bound <= upper_bound)
 ) STRICT;
-CREATE INDEX field_values_in ON field_type (values_in) WHERE values_in IS NOT NULL;
+CREATE INDEX field_values_in ON field (values_in) WHERE values_in IS NOT NULL;
 
 -- the domain of a field or a selection: one factor a manifold, its degree in it and whether on the dual cells (the factors are the operands of the
 -- product; the product complex is never stored)
@@ -239,23 +239,23 @@ CREATE INDEX factor_on ON factor (manifold_id, degree, dual);   -- what lives on
 -- thresholds or the function made at its centres, and its centres and extents or value set, as its derivation's parameters (or output arrays when a
 -- detector found them); its binary field is recomputed when read. A hand pick is the one stored binary field (a `members` array). A CODE makes it a
 -- category, read in a lookup table (a points manifold whose points are the codes, named through point_label).
-CREATE TABLE selection_type (
+CREATE TABLE selection (
   object_id TEXT PRIMARY KEY REFERENCES object (id),
   oriented  INTEGER NOT NULL DEFAULT 0 CHECK (oriented IN (0, 1)),
   code      INTEGER,                                    -- its category
   lookup    TEXT REFERENCES object (id),                -- the lookup table its code is read in
   CHECK (lookup IS NULL OR code IS NOT NULL)
 ) STRICT;
-CREATE INDEX selection_code ON selection_type (lookup, code);   -- the selections of a category
+CREATE INDEX selection_code ON selection (lookup, code);   -- the selections of a category
 
 -- an operator: a function with typed slots; a general operator (a library row) carries what it is, a bound one is a derivation of it
-CREATE TABLE operator_type (
+CREATE TABLE operator (
   object_id  TEXT PRIMARY KEY REFERENCES object (id),
   library_id TEXT,                                      -- the declaration it is an instance of (the operations library's row, L-...; NULL: none)
   form       TEXT NOT NULL,                             -- the form an engine realises this one by
   linearity  TEXT NOT NULL REFERENCES linearity (name)
 ) STRICT;
-CREATE INDEX operator_library ON operator_type (library_id) WHERE library_id IS NOT NULL;
+CREATE INDEX operator_library ON operator (library_id) WHERE library_id IS NOT NULL;
 
 CREATE TABLE slot (
   operator_id     TEXT NOT NULL REFERENCES object (id),
@@ -325,7 +325,7 @@ CREATE VIEW manifold_positions AS
 SELECT x.manifold_id AS manifold_id, x.object_id AS field_id, p.coordinate_system AS coordinate_system, p.unit AS unit,
        CAST(CASE WHEN json_extract(d.parameters, '$.type') = 'regular grid' THEN json_extract(d.parameters, '$.origin') END AS REAL) AS origin,
        CAST(CASE WHEN json_extract(d.parameters, '$.type') = 'regular grid' THEN json_extract(d.parameters, '$.spacing') END AS REAL) AS spacing
-FROM factor x JOIN field_type p ON p.object_id = x.object_id AND p.value_structure = 'torsor'
+FROM factor x JOIN field p ON p.object_id = x.object_id AND p.value_structure = 'torsor'
 JOIN object o ON o.id = x.object_id LEFT JOIN derivation d ON d.id = o.derivation_id
 WHERE x.degree = 0;
 
@@ -336,7 +336,7 @@ SELECT m.object_id AS object_id,
        CAST(CASE m.rank WHEN 3 THEN 'tetrahedral' WHEN 2 THEN 'surface'
             WHEN 1 THEN (CASE
               WHEN EXISTS (SELECT 1 FROM array a WHERE a.object_id = m.object_id AND a.part = 'cells_1') THEN 'graph'
-              WHEN EXISTS (SELECT 1 FROM factor x JOIN field_type p ON p.object_id = x.object_id
+              WHEN EXISTS (SELECT 1 FROM factor x JOIN field p ON p.object_id = x.object_id
                            WHERE x.manifold_id = m.object_id AND x.degree = 0 AND p.value_structure = 'torsor' AND p.n_components >= 2) THEN 'curve'
               ELSE 'line' END)
             ELSE 'points' END AS TEXT) AS kind,
@@ -350,7 +350,7 @@ SELECT m.object_id AS object_id,
        CAST((SELECT 1.0 / q.spacing FROM manifold_positions q WHERE q.manifold_id = m.object_id AND q.unit = 's' AND q.spacing > 0 LIMIT 1) AS REAL) AS rate,
        CASE WHEN EXISTS (SELECT 1 FROM point_label l WHERE l.manifold_id = m.object_id)
             THEN (SELECT json_group_array(l.name ORDER BY l.point) FROM point_label l WHERE l.manifold_id = m.object_id) END AS names
-FROM manifold_type m LEFT JOIN grid g ON g.manifold_id = m.object_id;
+FROM manifold m LEFT JOIN grid g ON g.manifold_id = m.object_id;
 
 -- a field: its values' structure and its reading as a value type; its domain (the factor's kind for one factor; image or volume for two or three
 -- lines, a grid that is no object of its own; product otherwise), its factors in order, the cell its values sit on; its values array
@@ -391,7 +391,7 @@ SELECT f.object_id AS object_id, f.value_structure AS value_structure, f.number_
                   WHERE x.object_id = f.object_id AND k.rate IS NULL AND k.n_vertices > 0) END AS INTEGER) AS n_channels,
        -- a labelling's: the names of its codes (its lookup table's point labels)
        (SELECT k.names FROM manifold_attributes k WHERE k.object_id = f.values_in) AS names
-FROM field_type f LEFT JOIN array a ON a.object_id = f.object_id AND a.part = 'values';
+FROM field f LEFT JOIN array a ON a.object_id = f.object_id AND a.part = 'values';
 
 -- an operator: its place in the library (its toolbox's layer: 0 mathematics, 1 spaces, 2 domain compositions, 3 analyses), its two ends, its matrix
 CREATE VIEW operator_attributes AS
@@ -402,7 +402,7 @@ SELECT o.object_id AS object_id, o.library_id AS library_id, d.name AS name, o.f
        a.layout AS layout, a.dtype AS data_type, a.nnz AS nnz,
        CAST(CASE WHEN a.part = 'values' AND json_array_length(a.shape) = 2 THEN json_extract(a.shape, '$[0]') END AS INTEGER) AS n_rows,
        CAST(CASE WHEN a.part = 'values' AND json_array_length(a.shape) = 2 THEN json_extract(a.shape, '$[1]') END AS INTEGER) AS n_cols
-FROM operator_type o LEFT JOIN operation d ON d.library_id = o.library_id LEFT JOIN toolbox t ON t.name = d.toolbox
+FROM operator o LEFT JOIN operation d ON d.library_id = o.library_id LEFT JOIN toolbox t ON t.name = d.toolbox
 LEFT JOIN slot i ON i.operator_id = o.object_id AND i.direction = 'in' AND i.position = 0
 LEFT JOIN slot u ON u.operator_id = o.object_id AND u.direction = 'out' AND u.position = 0
 LEFT JOIN array a ON a.object_id = o.object_id AND a.part IN ('values', 'data');
@@ -425,7 +425,7 @@ SELECT s.object_id AS object_id,
        json_extract(d.parameters, '$.centres') AS centres, json_extract(d.parameters, '$.extents') AS extents,
        json_extract(d.parameters, '$.values') AS "values", CAST(json_extract(d.parameters, '$.unit') AS TEXT) AS unit,
        (SELECT i.object_id FROM derivation_input i WHERE i.derivation_id = d.id AND i.slot = 'field' AND i.position = 0) AS field
-FROM selection_type s
+FROM selection s
 JOIN object o ON o.id = s.object_id
 LEFT JOIN array a ON a.object_id = s.object_id AND a.part = 'members' AND a.layout <> 'analytic'
 LEFT JOIN array e ON e.object_id = s.object_id AND e.part = 'spans'
