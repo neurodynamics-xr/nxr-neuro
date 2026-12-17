@@ -1,4 +1,4 @@
-// Made objects are rows too: each maker keeps a made object's rows in the memory store, and its attributes read from those rows (properties_of) are the
+// Made objects are rows too: each maker (Manifold::line, Field::made, ...) keeps a made object's rows in the memory store, and its attributes read from those rows (properties_of) are the
 // ones the classes give the made object today (the oracle of the class switch). Synthetic objects only.
 #include <cstring>
 
@@ -26,7 +26,6 @@ bool same(const Json& made, const Json& rows, const std::string& name) {
 int main() {
   // a time line
   const auto line = Manifold::line(5, 0.25, "s", 1.0, "clock", "time");
-  keep_line(line->id(), 5, 0.25, "s", 1.0, "time");
   const Json lp = line->properties(), lr = attributes(line->id());
   for (const char* p : {"kind", "n_vertices", "n_edges", "rank", "unit", "origin", "spacing", "rate", "measure"}) CHECK(same(lp, lr, p));
 
@@ -34,21 +33,16 @@ int main() {
   const auto positions = memory_source(std::vector<double>{0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0}, {4, 3});
   const auto faces = memory_source(std::vector<std::int32_t>{0, 1, 2, 1, 3, 2}, {2, 3});
   const auto surface = Manifold::surface(positions, faces, "cortex");
-  keep_surface(surface->id(), 4, 5, 2, MadeArray{"positions", "float64", {4, 3}}, MadeArray{"cells_2", "int32", {2, 3}}, std::nullopt, Json(),
-               Json{{"measure", surface->property("measure")}, {"bounding_box", surface->property("bounding_box")}}, std::nullopt, Json());
   const Json sp = surface->properties(), sr = attributes(surface->id());
-  for (const char* p : {"kind", "n_vertices", "n_faces", "rank", "measure"}) CHECK(same(sp, sr, p));
-  CHECK_EQ(sr.value("n_edges", Json()), Json(5));
+  for (const char* p : {"kind", "n_vertices", "n_faces", "rank", "measure", "n_edges"}) CHECK(same(sp, sr, p));
 
   // points
   const auto pts = Manifold::points(memory_source(std::vector<double>{0, 0, 0, 1, 0, 0, 0, 1, 0}, {3, 3}), "sensors");
-  keep_points(pts->id(), MadeArray{"positions", "float64", {3, 3}}, Json());
   const Json pp = pts->properties(), pr = attributes(pts->id());
   for (const char* p : {"kind", "n_vertices", "rank"}) CHECK(same(pp, pr, p));
 
   // a field on the points, and a complex one
   const auto gain = Field::made(pts, memory_source(std::vector<double>{1, 2, 3}, {3}), "gain", "scalar", "V");
-  keep_field(gain->id(), {Json{{"manifold_id", pts->id()}}}, "scalar", "V", MadeArray{"values", "float64", {3}});
   const Json gp = gain->properties(), gr = attributes(gain->id());
   for (const char* p : {"value_type", "n_components", "unit", "data_type", "layout"}) CHECK(same(gp, gr, p));
   CHECK_EQ(gr.value("factors", Json()), Json::array({pts->id()}));
@@ -62,17 +56,16 @@ int main() {
   CHECK_EQ(rr.value("n_samples", Json()), Json(5));
   CHECK_EQ(rr.value("n_channels", Json()), Json(3));
   CHECK_EQ(keep_product({pts->id(), line->id()}), on);   // the same factors give the same product
+  CHECK_EQ(product({pts, line})->id(), on);              // and a made product is that one
   CHECK_EQ(attributes(on).value("n_vertices", Json()), Json(15));
 
   // a pick of cells, and an operator
   const auto pick = Selection::cells(pts, memory_source(std::vector<std::int32_t>{0, 2}, {2}), 0, "two");
-  keep_selection(pick->id(), "cells", pts->id(), 0, MadeArray{"values", "int32", {2}});
   const Json kr = attributes(pick->id());
   CHECK_EQ(kr.value("kind", Json()), Json("cells"));
   CHECK_EQ(kr.value("n_elements", Json()), Json(2));
   CHECK_EQ(kr.value("manifold", Json()), Json(pts->id()));
   const auto mix = Operator::made(pts, pts, memory_source(std::vector<double>(9, 0.0), {3, 3}), "mix");
-  keep_operator(mix->id(), "dense", "", "linear", pts->id(), 0, false, "", pts->id(), 0, false, "", {MadeArray{"values", "float64", {3, 3}}}, Json());
   const Json mr = attributes(mix->id());
   CHECK_EQ(mr.value("n_rows", Json()), Json(3));
   CHECK_EQ(mr.value("n_cols", Json()), Json(3));

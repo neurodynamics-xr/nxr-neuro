@@ -28,7 +28,7 @@ struct MadeArray {
 // A frame given by name (a coordinate system {name, unit, ...}): the frame object of that name in the memory store (one a name); null: none
 std::optional<std::string> keep_frame(const Json& coordinate_system);
 
-// THE MAKERS: each keeps the object's rows (and its positions field, for a manifold with positions) and returns nothing; the object's id is `id`
+// THE MAKERS (a count or a degree of -1: not known, kept as none): each keeps the object's rows (and its positions field, for a manifold with positions) and returns nothing; the object's id is `id`
 void keep_line(const std::string& id, std::int64_t count, double spacing, const std::string& unit, double origin, const std::string& dimension);
 void keep_surface(const std::string& id, std::int64_t n_vertices, std::int64_t n_edges, std::int64_t n_faces, const MadeArray& positions, const MadeArray& faces,
                   const std::optional<MadeArray>& edges, const Json& coordinate_system, const Json& extent, const std::optional<MadeArray>& grid_codes,

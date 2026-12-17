@@ -1,6 +1,10 @@
 // nxr-io — the classes, step 1 (nxr/io/classes/classes.h): instances over the rows the record API reads, read-only.
 #include "nxr/io/coordinate_axes.h"
 #include "nxr/io/classes/classes.h"
+#include "nxr/io/classes/made_objects.h"
+#include "nxr/io/classes/object_properties.h"
+#include "nxr/io/object_store.h"
+#include "nxr/io/store/orm.h"
 #include "nxr/core/operation.h"
 
 #include <cmath>
@@ -103,6 +107,7 @@ const std::vector<std::string>& Instance::own_property_names(Class c) {
 }
 
 Json Instance::property(const std::string& name) const {
+  if (const Json* a = attributes(); a && a->contains(name) && !(*a)[name].is_null()) return (*a)[name];
   if (auto own = own_property(name)) return *own;
   if (const auto* p = find_property(class_, name)) return row_.contains(p->column) ? row_[p->column] : Json();
   throw Error(code::not_found, std::string("a ") + schema::table_of(class_) + " has no property `" + name + "`");
@@ -138,6 +143,9 @@ struct Subject::Impl {
   std::string prefix;                           // a one-database dataset's: `<dataset.path>/<subject.path>/` before a row's path
   mutable std::once_flag opened;
   mutable std::shared_ptr<const Store> datastore;   // a one-database dataset's store, opened read-only on the first array read
+  std::filesystem::path package;                // a package's folder (empty: a one-database dataset's subject)
+  mutable std::once_flag objects_opened;
+  mutable std::unique_ptr<ObjectStore> objects; // the package's object store (store.sqlite), read-only, opened on first use; null when it has none
   std::shared_ptr<Dataset> dataset;
   mutable std::map<std::string, std::weak_ptr<Manifold>> manifolds;
   mutable std::map<std::string, std::weak_ptr<Field>> fields;
@@ -154,6 +162,59 @@ struct Subject::Impl {
     return Records::of(*db);
   }
 };
+
+namespace {
+// a subject's package's object store, opened read-only once; null for a one-database dataset's subject, a remote one, or a package with no store
+const ObjectStore* objects_of(const Subject::Impl& i) {
+  if (i.remote || i.package.empty()) return nullptr;
+  std::call_once(i.objects_opened, [&] {
+    const auto file = i.package / "store.sqlite";
+    if (std::filesystem::is_regular_file(file)) i.objects = std::make_unique<ObjectStore>(ObjectStore::open(file, true));
+  });
+  return i.objects.get();
+}
+
+// a manifold a made object names, as rows of the memory store (a made one's are there; a stored one's are copied in from its package's store);
+// nothing when its rows are in no store (a one-database dataset's, a remote copy's): the made object then keeps no rows either
+std::optional<std::string> in_memory(const std::shared_ptr<Manifold>& m) {
+  if (!m) return std::nullopt;
+  if (!m->stored()) {
+    std::lock_guard<std::mutex> l(memory_lock());
+    return orm::object_key(memory_store().database(), m->id()) ? std::optional<std::string>(m->id()) : std::nullopt;
+  }
+  const ObjectStore* o = m->holder() ? objects_of(m->holder()->impl()) : nullptr;
+  if (!o || !orm::object_key(o->database(), m->id())) return std::nullopt;
+  copy_in(*o, m->id(), m->holder()->impl().package.string());
+  return m->id();
+}
+// the factors a field or selection on `m` lies on, as rows of the memory store: a product's factors, else `m` itself; nothing when one has no rows
+std::optional<std::vector<std::string>> factors_in_memory(const std::shared_ptr<Manifold>& m) {
+  const auto by = m->made_by();
+  std::vector<std::string> out;
+  for (const auto& f : by ? by->of : std::vector<std::shared_ptr<Manifold>>{m}) {
+    const auto id = in_memory(f);
+    if (!id) return std::nullopt;
+    out.push_back(*id);
+  }
+  return out;
+}
+MadeArray made_array(const std::string& part, const ArraySource& a) { return MadeArray{part, a.dtype(), a.shape()}; }
+}  // namespace
+
+const Json* Node::attributes() const {
+  if (!attributes_) {
+    Json a;
+    if (stored()) {
+      const ObjectStore* o = subject_ ? objects_of(subject_->impl()) : nullptr;
+      if (o && orm::object_key(o->database(), id())) a = properties_of(o->database(), id());
+    } else {
+      std::lock_guard<std::mutex> l(memory_lock());
+      if (orm::object_key(memory_store().database(), id())) a = properties_of(memory_store().database(), id());
+    }
+    attributes_ = std::move(a);
+  }
+  return attributes_->is_null() ? nullptr : &*attributes_;
+}
 
 Dataset::Dataset(Json row) : Instance(Class::dataset, std::move(row)), impl_(std::make_unique<Impl>()) {}
 Dataset::~Dataset() = default;
@@ -195,6 +256,7 @@ std::shared_ptr<Subject> Dataset::subject(const std::string& name_or_id) const {
     row = row_json(package->subject_row());
     made->db = &package->db();
     made->store = &package->store();
+    made->package = package->folder();
     made->keep = std::move(package);
   } else {
     auto r = i.one->one("SELECT * FROM subject WHERE (id = ? OR name = ?) AND status = 'complete' ORDER BY name LIMIT 2", {V(name_or_id), V(name_or_id)});
@@ -849,6 +911,7 @@ void Subject::adopt(const std::shared_ptr<Selection>& made) const {
   made->factors_ = stored->factors_;
   made->subject_ = self;
   made->stored_ = true;
+  made->attributes_.reset();
   if (!impl_->remote) made->sources_.clear();   // a remote subject's copy keeps the values it holds: the same bytes as stored
   impl_->selections[made->id()] = made;
 }
@@ -865,6 +928,7 @@ void Subject::adopt(const std::shared_ptr<Manifold>& made) const {
   made->own_ = stored->own_;
   made->subject_ = self;
   made->stored_ = true;
+  made->attributes_.reset();
   if (!impl_->remote) made->sources_.clear();   // its arrays are read from the store from now on (a remote copy keeps the bytes it holds)
   impl_->manifolds[made->id()] = made;
 }
@@ -886,6 +950,7 @@ void Subject::adopt(const std::shared_ptr<Field>& made) const {
   }
   made->subject_ = std::const_pointer_cast<Subject>(shared_from_this());
   made->stored_ = true;
+  made->attributes_.reset();
   impl_->fields[made->id()] = made;
 }
 
@@ -1057,6 +1122,7 @@ std::shared_ptr<Manifold> Manifold::line(std::int64_t count, double spacing, con
            {"dimensions", Json::array({Json{{"name", dimension}, {"n", count}, {"spacing", spacing}, {"origin", origin}, {"unit", unit}}})}, {"factors_", Json::array()}};
   auto m = std::make_shared<Manifold>(std::move(row), std::move(own), nullptr);
   m->stored_ = false;
+  keep_line(m->id(), count, spacing, unit, origin, dimension);
   return m;
 }
 
@@ -1122,6 +1188,14 @@ std::shared_ptr<Manifold> Manifold::surface(std::shared_ptr<const ArraySource> p
     m->grid_tree_record_ = std::move(grid_tree_record);
   }
   m->stored_ = false;
+  {
+    const auto& src = m->sources_;
+    const auto e = src.find("edges");
+    keep_surface(m->id(), nv, e != src.end() ? e->second->shape()[0] : -1, nf, made_array("positions", *src.at("positions")), made_array("cells_2", *src.at("faces")),
+                 e != src.end() ? std::optional<MadeArray>(made_array("cells_1", *e->second)) : std::nullopt, made_coordinate_system(coordinate_system),
+                 Json{{"measure", extent.value("measure", Json())}, {"bounding_box", extent.value("bounding_box", Json())}},
+                 m->grid_tree_ ? std::optional<MadeArray>(made_array("grid_codes", *m->grid_tree_)) : std::nullopt, m->grid_tree_record_);
+  }
   return m;
 }
 
@@ -1143,6 +1217,11 @@ std::shared_ptr<Field> Field::made(std::shared_ptr<Manifold> on, std::shared_ptr
   Json row{{"id", id.empty() ? uuid7() : id}, {"name", name}, {"kind", "made"}, {"cell", "0"}, {"value_type", complex_values ? std::string("complex") : value_type}, {"n_components", components}, {"unit", unit.empty() ? Json() : Json(unit)},
            {"data_type", values->dtype()}, {"layout", "dense"}, {"manifold_id", on->id()}, {"subject_id", on->holder() ? Json(on->holder()->id()) : Json()}};
   auto f = std::make_shared<Field>(std::move(row), on->holder());
+  if (const auto factors = factors_in_memory(on)) {
+    std::vector<Json> rows;
+    for (const auto& id : *factors) rows.push_back(Json{{"manifold_id", id}});
+    keep_field(f->id(), rows, complex_values ? std::string("complex") : value_type, unit, made_array("values", *values));
+  }
   f->on_ = std::move(on);
   f->sources_["values"] = std::move(values);
   f->stored_ = false;
@@ -1235,7 +1314,12 @@ std::shared_ptr<Manifold> product(const std::vector<std::shared_ptr<Manifold>>& 
     rank += r.is_number_integer() ? r.get<int>() : 0;
     ids.push_back(f->id());
   }
-  Json row{{"id", uuid7()}, {"name", names(factors)}, {"type", "product"}, {"n_vertices", n >= 0 ? Json(n) : Json()}, {"is_primary", 0}};
+  // its id: the derivation's (L-S04 over its factors' rows), so the same factors make the same product; a factor with no rows: a fresh one
+  std::vector<std::string> in_rows;
+  for (const auto& f : factors)
+    if (const auto id = in_memory(f)) in_rows.push_back(*id);
+  const std::string product_id = in_rows.size() == factors.size() ? keep_product(in_rows) : uuid7();
+  Json row{{"id", product_id}, {"name", names(factors)}, {"type", "product"}, {"n_vertices", n >= 0 ? Json(n) : Json()}, {"is_primary", 0}};
   Json own{{"kind", Json()}, {"topology_kind", "product"}, {"rank", rank}, {"n_components", Json()}, {"closed", Json()}, {"orientable", Json()}, {"winding", Json()},
            {"form", "product"}, {"coordinate_system", Json()}, {"origin", Json()}, {"spacing", Json()}, {"unit", Json()}, {"measure", Json()}, {"bounding_box", Json()},
            {"dimensions", Json()}, {"factors_", ids}};
@@ -1358,6 +1442,7 @@ std::shared_ptr<Manifold> Manifold::volume(std::vector<std::int64_t> shape, std:
            {"shape", Json(shape)}, {"axes", Json(axes)}, {"voxel_to_mm", transform}};
   auto m = std::make_shared<Manifold>(std::move(row), std::move(own), nullptr);
   m->stored_ = false;
+  keep_volume(m->id(), shape, voxel_to_mm, axes, made_coordinate_system(coordinate_system));
   return m;
 }
 
@@ -1376,6 +1461,7 @@ std::shared_ptr<Manifold> Manifold::points(std::shared_ptr<const ArraySource> po
   auto m = std::make_shared<Manifold>(std::move(row), std::move(own), nullptr);
   m->sources_["positions"] = std::move(positions);
   m->stored_ = false;
+  keep_points(m->id(), made_array("positions", *m->sources_.at("positions")), made_coordinate_system(coordinate_system));
   return m;
 }
 
@@ -1428,6 +1514,7 @@ std::shared_ptr<Selection> Selection::cells(std::shared_ptr<Manifold> on, std::s
   Json row{{"id", id.empty() ? uuid7() : id}, {"name", name}, {"type", "indices"}, {"manifold_id", on->id()}, {"subject_id", subject_id(on->holder())},
            {"cell", std::to_string(rank)}, {"n_elements", k}, {"n_members", k}};
   auto s = std::make_shared<Selection>(std::move(row), Json::array(), on->holder());
+  if (const auto m = in_memory(on)) keep_selection(s->id(), "cells", *m, rank, made_array("values", *cells));
   s->on_ = std::move(on);
   s->sources_["values"] = std::move(cells);
   s->stored_ = false;
@@ -1474,6 +1561,7 @@ std::shared_ptr<Selection> Selection::spans(std::shared_ptr<Manifold> on, std::s
   Json row{{"id", id.empty() ? uuid7() : id}, {"name", name}, {"type", "spans"}, {"manifold_id", on->id()}, {"subject_id", subject_id(on->holder())}, {"cell", "0"},
            {"n_members", sh[0]}, {"unit", on->property("unit")}};
   auto s = std::make_shared<Selection>(std::move(row), Json::array(), on->holder());
+  if (const auto m = in_memory(on)) keep_selection(s->id(), "spans", *m, 0, made_array("spans", *spans));
   s->on_ = std::move(on);
   s->names_ = names.empty() ? Json() : Json(names);
   s->sources_["values"] = std::move(spans);
@@ -1612,6 +1700,23 @@ std::string Operator::form() const {
 std::shared_ptr<Operator> Operator::assemble(Json row, std::shared_ptr<Manifold> from, std::shared_ptr<Manifold> to,
                                              std::map<std::string, std::shared_ptr<const ArraySource>> sources) {
   auto op = std::make_shared<Operator>(std::move(row), holder_of(from, to));
+  const std::string layout = op->row().value("layout", std::string());
+  const auto in = in_memory(from), out = in_memory(to);
+  if (in && out && layout != "analytic") {
+    const std::string form = op->form();
+    const auto* declared = layout == "function" ? nxr::operators::findOperationOfForm(form) : nullptr;
+    const auto end = [](const std::string& key) -> std::pair<std::int64_t, bool> {
+      const auto parts = io::parse_cell(key);
+      if (parts.size() != 1) return {-1, false};
+      return {parts[0].rank, parts[0].dual};
+    };
+    const auto [in_degree, in_dual] = end(op->row().value("from_cell", std::string("0")));
+    const auto [out_degree, out_dual] = end(op->row().value("to_cell", std::string("0")));
+    std::vector<MadeArray> arrays;
+    for (const auto& [part, src] : sources) if (src) arrays.push_back(made_array(part, *src));
+    keep_operator(op->id(), form, declared ? declared->id : std::string(), declared ? (declared->linear ? "linear" : "general") : "linear", *in, in_degree, in_dual,
+                  "", *out, out_degree, out_dual, "", arrays, op->row().value("params_json", Json()));
+  }
   op->from_ = std::move(from);
   op->to_ = std::move(to);
   op->sources_ = std::move(sources);
@@ -1741,6 +1846,7 @@ void Subject::adopt(const std::shared_ptr<Operator>& made) const {
   }
   made->subject_ = std::const_pointer_cast<Subject>(shared_from_this());
   made->stored_ = true;
+  made->attributes_.reset();
   impl_->operators[made->id()] = made;
 }
 
@@ -1761,6 +1867,7 @@ void Subject::adopt(const std::shared_ptr<Measurements>& made) const {
   made->row_ = stored->row();
   made->subject_ = std::const_pointer_cast<Subject>(shared_from_this());
   made->stored_ = true;
+  made->attributes_.reset();
   made->sources_.clear();
   impl_->measurements[made->id()] = made;
 }

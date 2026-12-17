@@ -85,6 +85,15 @@ std::optional<Json> manifold_properties(const Database& db, const std::string& i
       rate = 1.0 / *step;
     }
   }
+  // the frame its positions are in, as callers name it: {name, unit} (the frame object is imported as "coordinate system <name>")
+  if (coordinate_system.is_string()) {
+    const auto f = db.one("SELECT import_source FROM object WHERE id = ?", {Value(coordinate_system.get<std::string>())});
+    const auto source = f ? opt_text(*f, "import_source") : std::nullopt;
+    const std::string path = source ? Json::parse(*source).value("path", std::string()) : std::string();
+    const std::string prefix = "coordinate system ";
+    if (path.rfind(prefix, 0) == 0)
+      coordinate_system = Json{{"name", path.substr(prefix.size())}, {"unit", unit.is_string() && !unit.get<std::string>().empty() ? unit : Json()}};
+  }
   std::string kind = "points";
   if (m->rank == 3) kind = "tetrahedral";
   else if (m->rank == 2) kind = "surface";
