@@ -298,3 +298,21 @@ CREATE VIEW operator_attributes AS
 SELECT o.object_id AS object_id, o.library_id AS library_id, o.name AS name, o.form AS form, o.family AS family, o.toolbox AS toolbox,
        t.layer AS layer, o.linearity AS linearity
 FROM operator_type o LEFT JOIN toolbox t ON t.name = o.toolbox;
+
+-- a selection's attributes: its kind by the convenience name (indices: a members array; member: one value of a map field; a made selection: the
+-- `type` its maker was given: spans, ladder, kernel, point, span, distance, extent, product), its cells' degree on its first factor, its size
+CREATE VIEW selection_attributes AS
+SELECT s.object_id AS object_id,
+       CAST(CASE WHEN s.map_field IS NOT NULL THEN 'member'
+                 WHEN a.object_id IS NOT NULL THEN 'indices'
+                 WHEN d.id IS NOT NULL THEN coalesce(json_extract(d.parameters, '$.type'), 'made')
+                 ELSE 'selection' END AS TEXT) AS kind,
+       f.manifold_id AS manifold_id, f.degree AS degree, f.dual AS dual, s.map_field AS map_field, s.point AS point,
+       CAST(coalesce(json_extract(a.shape, '$[0]'), json_extract(d.parameters, '$.n_elements')) AS INTEGER) AS n_elements,
+       CAST(json_extract(d.parameters, '$.n_members') AS INTEGER) AS n_members
+FROM selection_type s
+JOIN object o ON o.id = s.object_id
+LEFT JOIN array a ON a.object_id = s.object_id AND a.part = 'members'
+LEFT JOIN derivation d ON d.id = o.derivation_id
+LEFT JOIN factor f ON f.object_id = s.object_id AND f.position = 0;
+

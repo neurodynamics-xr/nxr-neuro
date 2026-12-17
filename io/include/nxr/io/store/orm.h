@@ -818,6 +818,46 @@ struct OperatorAttributes {
   }
 };
 
+// the view `selection_attributes`
+struct SelectionAttributes {
+  static constexpr const char* table = "selection_attributes";
+  std::string object_id{};
+  std::optional<std::string> kind;
+  std::optional<std::string> manifold_id;
+  std::optional<std::int64_t> degree;
+  std::optional<std::int64_t> dual;
+  std::optional<std::string> map_field;
+  std::optional<std::int64_t> point;
+  std::optional<std::int64_t> n_elements;
+  std::optional<std::int64_t> n_members;
+  static SelectionAttributes from_row(const Row& r) {
+    SelectionAttributes x;
+    x.object_id = text(r, "object_id");
+    x.kind = opt_text(r, "kind");
+    x.manifold_id = opt_text(r, "manifold_id");
+    x.degree = is_null(r, "degree") ? std::nullopt : std::optional<std::int64_t>(integer(r, "degree"));
+    x.dual = is_null(r, "dual") ? std::nullopt : std::optional<std::int64_t>(integer(r, "dual"));
+    x.map_field = opt_text(r, "map_field");
+    x.point = is_null(r, "point") ? std::nullopt : std::optional<std::int64_t>(integer(r, "point"));
+    x.n_elements = is_null(r, "n_elements") ? std::nullopt : std::optional<std::int64_t>(integer(r, "n_elements"));
+    x.n_members = is_null(r, "n_members") ? std::nullopt : std::optional<std::int64_t>(integer(r, "n_members"));
+    return x;
+  }
+  Json to_json() const {
+    Json j = Json::object();
+    j["object_id"] = object_id;
+    j["kind"] = kind ? Json(*kind) : Json();
+    j["manifold_id"] = manifold_id ? Json(*manifold_id) : Json();
+    j["degree"] = degree ? Json(*degree) : Json();
+    j["dual"] = dual ? Json(*dual) : Json();
+    j["map_field"] = map_field ? Json(*map_field) : Json();
+    j["point"] = point ? Json(*point) : Json();
+    j["n_elements"] = n_elements ? Json(*n_elements) : Json();
+    j["n_members"] = n_members ? Json(*n_members) : Json();
+    return j;
+  }
+};
+
 // ── the lookups: one per index ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 inline std::optional<Meta> meta_key(const Database& db, const std::string& key) {
   const auto r = db.one("SELECT * FROM meta WHERE key = ?", {V(key)});
@@ -980,6 +1020,10 @@ inline std::optional<OperatorAttributes> operator_attributes_of(const Database& 
   const auto r = db.one("SELECT * FROM operator_attributes WHERE object_id = ?", {V(object_id)});
   return r ? std::optional<OperatorAttributes>(OperatorAttributes::from_row(*r)) : std::nullopt;
 }
+inline std::optional<SelectionAttributes> selection_attributes_of(const Database& db, const std::string& object_id) {
+  const auto r = db.one("SELECT * FROM selection_attributes WHERE object_id = ?", {V(object_id)});
+  return r ? std::optional<SelectionAttributes>(SelectionAttributes::from_row(*r)) : std::nullopt;
+}
 inline std::vector<DerivationInput> derivation_input_object(const Database& db, const std::string& object_id) {
   std::vector<DerivationInput> out;
   for (const auto& r : db.all("SELECT * FROM derivation_input WHERE object_id = ?", {V(object_id)})) out.push_back(DerivationInput::from_row(r));
@@ -1077,6 +1121,7 @@ inline const std::vector<Lookup>& lookups() {
       {"manifold_attributes_of/1", "SELECT * FROM manifold_attributes WHERE object_id = ?", 1},
       {"field_attributes_of/1", "SELECT * FROM field_attributes WHERE object_id = ?", 1},
       {"operator_attributes_of/1", "SELECT * FROM operator_attributes WHERE object_id = ?", 1},
+      {"selection_attributes_of/1", "SELECT * FROM selection_attributes WHERE object_id = ?", 1},
       {"derivation_input_object/1", "SELECT * FROM derivation_input WHERE object_id = ?", 1},
       {"object_made/2", "SELECT * FROM object WHERE derivation_id IS ? AND output IS ? AND (derivation_id IS NOT NULL)", 2},
       {"object_made/1", "SELECT * FROM object WHERE derivation_id IS ? AND (derivation_id IS NOT NULL)", 1},

@@ -2,7 +2,9 @@
 // points, a line, a field on points, a field on a product of points and a line. Synthetic only.
 #include <unistd.h>
 
+#include <cstdlib>
 #include <cstring>
+#include <map>
 #include <filesystem>
 
 #include "check.h"
@@ -17,6 +19,11 @@ using namespace nxr::io::classes;
 namespace fs = std::filesystem;
 
 namespace {
+task::ArrayInput i64(const std::string& name, std::vector<std::int64_t> shape, const std::vector<std::int64_t>& v) {
+  std::vector<std::uint8_t> bytes(v.size() * sizeof(std::int64_t));
+  std::memcpy(bytes.data(), v.data(), bytes.size());
+  return task::ArrayInput::memory(name, "int64", std::move(shape), std::move(bytes));
+}
 task::ArrayInput f64(const std::string& name, std::vector<std::int64_t> shape, const std::vector<double>& v) {
   std::vector<std::uint8_t> bytes(v.size() * sizeof(double));
   std::memcpy(bytes.data(), v.data(), bytes.size());
@@ -39,6 +46,15 @@ int main() {
     r.values = f64("gain.npy", {4}, {1, 2, 3, 4}); task::add_field(r); }
   { task::AddFieldRequest r; r.dataset = ds; r.subject = "S1"; r.name = "recording"; r.manifold = "sensors x clock"; r.unit = "T"; r.created_by = by;
     r.values = f64("recording.npy", {40}, std::vector<double>(40, 1.0)); task::add_field(r); }
+  { task::AddSelectionRequest r; r.dataset = ds; r.subject = "S1"; r.name = "front"; r.manifold = "sensors"; r.type = "indices"; r.created_by = by;
+    r.indices = i64("front.npy", {2}, {0, 1}); task::add_selection(r); }
+  { task::AddSelectionRequest r; r.dataset = ds; r.subject = "S1"; r.name = "sides"; r.manifold = "sensors"; r.type = "partition"; r.created_by = by;
+    r.members = i64("sides.npy", {4}, {0, 0, 1, 1}); r.entries = {"left", "right"}; task::add_selection(r); }
+  { task::AddOperatorRequest r; r.dataset = ds; r.subject = "S1"; r.name = "mix"; r.kind = "projector"; r.from_manifold = "sensors"; r.to_manifold = "sensors";
+    r.created_by = by; r.values = f64("mix.npy", {4, 4}, std::vector<double>(16, 0.25)); task::add_operator(r); }
+  { task::AddOperatorRequest r; r.dataset = ds; r.subject = "S1"; r.name = "pick"; r.kind = "registration"; r.from_manifold = "sensors"; r.to_manifold = "sensors";
+    r.created_by = by; r.data = f64("data.npy", {2}, {1, 1}); r.indices = i64("indices.npy", {2}, {0, 3});
+    r.indptr = i64("indptr.npy", {5}, {0, 1, 1, 1, 2}); task::add_operator(r); }
 
   auto subject = Dataset::open(ds)->subject("S1");
   fs::path pkg;
@@ -68,6 +84,35 @@ int main() {
       CHECK(same);
     }
   }
+  // a selection: an indices chain; a partition is an integer field whose values lie in its regions, and its members are preimages of their codes
+  {
+    const auto sel = subject->selection("front");
+    const Json now = properties_of(store.database(), mapped.ids.at(sel->id()));
+    CHECK(now["kind"] == "indices" && now["cell"] == "0" && now["n_elements"] == 2);
+    CHECK(now["n_elements"] == sel->property("n_elements") && now["cell"] == sel->property("cell"));
+    CHECK(now["manifold"] == mapped.ids.at(subject->manifold("sensors")->id()));
+    const Json sides = properties_of(store.database(), mapped.ids.at(subject->selection("sides")->id()));
+    CHECK(sides["class"] == "field" && sides["value_structure"].is_null() && !sides["values_in"].is_null());
+    const auto regions = properties_of(store.database(), sides["values_in"].get<std::string>());
+    CHECK(regions["kind"] == "points" && regions["n_vertices"] == 2);
+    // its members are the regions' points (a member as a selection is the preimage of one, made when asked for)
+  }
+  // operators: the matrix's layout and size and the two ends, as schema 56 reads them; the kind names the library row
+  for (const char* name : {"mix", "pick"}) {
+    const auto op = subject->operator_(name);
+    const Json now = properties_of(store.database(), mapped.ids.at(op->id()));
+    for (const char* key : {"kind", "layout", "data_type", "from_cell", "to_cell", "nnz"}) {
+      const bool same = now[key] == op->property(key);
+      if (!same) std::fprintf(stderr, "%s.%s: store %s, schema 56 %s\n", name, key, now[key].dump().c_str(), op->property(key).dump().c_str());
+      CHECK(same);
+    }
+    CHECK(now["linearity"] == "linear" && now["from_manifold"] == mapped.ids.at(subject->manifold("sensors")->id()));
+  }
+  CHECK(properties_of(store.database(), mapped.ids.at(subject->operator_("mix")->id()))["n_rows"] == 4);
+  CHECK(properties_of(store.database(), mapped.ids.at(subject->operator_("mix")->id()))["library_id"] == "L-E11");
+  CHECK(properties_of(store.database(), mapped.ids.at(subject->operator_("pick")->id()))["toolbox"] ==
+        properties_of(store.database(), store.resolve(RefScope{"", ""}, "L-M19").value())["toolbox"]);
+
   // the recording's factors: the sensors, then the clock (the product is not an object)
   const Json rec = properties_of(store.database(), mapped.ids.at(subject->field("recording")->id()));
   CHECK(rec["factors"] == Json::array({mapped.ids.at(subject->manifold("sensors")->id()), mapped.ids.at(subject->manifold("clock")->id())}));
@@ -78,6 +123,33 @@ int main() {
   CHECK(told);
   store.close();
   db.close();
+
+  // on the real-data fixture, when one is named (NXR_FIXTURE_DATASET): one subject's package mapped read-only, every object kept and its attributes read
+  if (const char* fixture = std::getenv("NXR_FIXTURE_DATASET")) {
+    fs::path first;
+    for (const auto& e : fs::directory_iterator(fixture))
+      if (e.path().extension() == ".zarr" && e.path().filename().string()[0] != '@' && (first.empty() || e.path() < first)) first = e.path();
+    if (!first.empty()) {
+      Database real = Database::open_plain(first / kPackageDatabaseFile, false, true);
+      const Mapped56 m = map_package_56(real, first, "fixture");
+      ObjectStore s = ObjectStore::create(root / "fixture.sqlite");
+      s.add_subject(m.subject_id, "fixture");
+      std::map<std::string, int> by_class;
+      for (const auto& r : m.records) {
+        s.keep(r);
+        ++by_class[r.cls];
+      }
+      int read = 0;
+      for (const auto& r : m.records) read += properties_of(s.database(), r.id()).contains("class");
+      CHECK_EQ(read, static_cast<int>(m.records.size()));
+      std::fprintf(stderr, "fixture: %zu records (", m.records.size());
+      for (const auto& [c, n] : by_class) std::fprintf(stderr, "%s %d ", c.c_str(), n);
+      std::fprintf(stderr, "), %zu schema-56 rows mapped, %zu notes\n", m.ids.size(), m.notes.size());
+      for (const auto& n : m.notes) std::fprintf(stderr, "  note: %s\n", n.c_str());
+      s.close();
+      real.close();
+    }
+  }
   fs::remove_all(root);
   return nxrtest::finish("test_object_properties");
 }

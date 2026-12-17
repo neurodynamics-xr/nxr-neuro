@@ -1,6 +1,8 @@
 #include "nxr/io/store_from_56.h"
 
+#include <algorithm>
 #include <fstream>
+#include <functional>
 #include <set>
 #include <sstream>
 
@@ -73,6 +75,226 @@ std::int64_t edges_of_faces(const fs::path& folder, const std::string& path) {
     }
   return static_cast<std::int64_t>(edges.size());
 }
+
+// the cells a schema-56 `cell` names on each factor ("1,0" on a product; "0*" a dual cell)
+std::vector<std::pair<std::int64_t, std::int64_t>> cells_of(const std::string& cell) {
+  std::vector<std::pair<std::int64_t, std::int64_t>> out;
+  std::stringstream in(cell);
+  for (std::string part; std::getline(in, part, ',');) {
+    const bool dual = !part.empty() && part.back() == '*';
+    out.emplace_back(std::stoll(dual ? part.substr(0, part.size() - 1) : part), dual ? 1 : 0);
+  }
+  if (out.empty()) out.emplace_back(0, 0);
+  return out;
+}
+// the factors of a schema-56 manifold id as an object's factor rows, with the degrees `cell` gives
+std::optional<std::vector<Json>> factor_rows(const Mapped56& out, const std::string& manifold56, const std::string& cell) {
+  std::vector<std::string> on;
+  if (out.factors.count(manifold56)) on = out.factors.at(manifold56);
+  else if (out.ids.count(manifold56)) on = {out.ids.at(manifold56)};
+  else return std::nullopt;
+  const auto cells = cells_of(cell);
+  std::vector<Json> rows;
+  for (std::size_t k = 0; k < on.size(); ++k) {
+    const auto& c = cells[std::min(k, cells.size() - 1)];
+    rows.push_back(Json{{"position", static_cast<std::int64_t>(k)}, {"manifold_id", on[k]}, {"degree", k < cells.size() ? c.first : 0},
+                        {"dual", k < cells.size() ? c.second : 0}});
+  }
+  return rows;
+}
+using Imported = std::function<ImportSource(const std::string&)>;
+using Named = std::function<void(const Row&, const std::string&)>;
+
+// SELECTIONS (§8a): a members array is a chain (indices); a partition is an integer field whose values lie in a regions manifold, and a member of one is
+// the preimage of its code; every rule (spans, a ladder, a kernel, a point, a span, a distance, an extent) and every product is made by the library's
+// selection operators from its parameters (L-S04 grids, L-S05 makers). A set that is only a group of rows is no object: its members' names carry it.
+void map_selections(const Database& db, const fs::path& folder, const std::map<std::string, std::string>& library, const Imported& imported,
+                    const Named& ref, Mapped56& out) {
+  const auto rows = db.all("SELECT * FROM selection WHERE status = 'complete' ORDER BY created_utc, id");
+  std::map<std::string, std::vector<std::string>> factors;   // a product selection -> its factor selections
+  std::map<std::string, Json> levels;   // a product -> each factor's grid level (null: the whole factor)
+  for (const auto& f : db.all("SELECT selection_id, factor_selection_id, level FROM selection_factor ORDER BY selection_id, ordinal")) {
+    factors[text(f, "selection_id")].push_back(text(f, "factor_selection_id"));
+    const auto level = number(f, "level");
+    levels[text(f, "selection_id")].push_back(level ? Json(*level) : Json());
+  }
+  // a set that is a group of member rows (no array, no factors) is made from its members, after them; a member of a partition comes after it
+  std::map<std::string, const Row*> by_id;
+  std::map<std::string, std::vector<std::string>> members;   // a group -> its members, in member order
+  for (const auto& r : rows) by_id[text(r, "id")] = &r;
+  const auto is_group = [&](const std::string& id) {
+    const Row& g = *by_id.at(id);
+    return text(g, "type") == "set" && !opt_text(g, "array_path") && !factors.count(id);
+  };
+  for (const auto& r : db.all("SELECT id, member_of_id FROM selection WHERE status = 'complete' AND member_of_id IS NOT NULL "
+                              "ORDER BY member_of_id, member_ordinal, created_utc, id"))
+    if (by_id.count(text(r, "member_of_id")) && is_group(text(r, "member_of_id"))) members[text(r, "member_of_id")].push_back(text(r, "id"));
+  std::set<std::string> done;
+  bool progress = true;
+  while (progress) {   // what a selection names (its set, its factors) is mapped before it
+    progress = false;
+    for (const auto& r : rows) {
+      const std::string id56 = text(r, "id"), type = text(r, "type");
+      if (done.count(id56)) continue;
+      const auto member_of = opt_text(r, "member_of_id");
+      const bool in_group = member_of && by_id.count(*member_of) && is_group(*member_of);
+      if (member_of && !in_group && !done.count(*member_of)) continue;
+      if (members.count(id56) && std::any_of(members[id56].begin(), members[id56].end(), [&](const std::string& m) { return !done.count(m); })) continue;
+      if (factors.count(id56) && std::any_of(factors[id56].begin(), factors[id56].end(), [&](const std::string& f) { return !done.count(f); })) continue;
+      done.insert(id56);
+      progress = true;
+      const auto manifold56 = opt_text(r, "manifold_id");
+      if (!manifold56) { out.notes.push_back(text(r, "name") + ": a selection on a space (a position) is not mapped yet"); continue; }
+      const auto on = factor_rows(out, *manifold56, opt_text(r, "cell").value_or("0"));
+      if (!on) { out.notes.push_back(text(r, "name") + ": its manifold is not mapped; the selection is left out"); continue; }
+      const auto path = opt_text(r, "array_path");
+      // a named member of a group carries the group's name
+      Row named = r;
+      if (in_group) named["name"] = text(*by_id.at(*member_of), "name") + "/" + text(r, "name");
+      if (type == "set" && path) {   // a partition: an integer field into its regions
+        ObjectRecord regions;
+        regions.cls = "manifold";
+        regions.source = imported(*path + "#regions");
+        regions.type = Json{{"n0", number(r, "n_members").value_or(0)}};
+        out.records.push_back(regions);
+        const FolderStore store(folder);
+        ObjectRecord map;
+        map.cls = "field";
+        map.source = imported(*path);
+        map.type = Json{{"n_components", 1}, {"unit", ""}, {"values_in", regions.id()}};   // values are points of the regions, not coefficients
+        map.factors = *on;
+        map.arrays = {Json{{"part", "values"}, {"layout", "dense"}, {"dtype", zarr_dtype(folder, *path)}, {"shape", ArrayReader::open(store, *path).shape()}, {"path", *path}}};
+        out.records.push_back(map);
+        out.ids[id56] = map.id();
+        ref(named, map.id());
+        if (opt_text(r, "dictionary_id")) out.notes.push_back(*path + ": its labels (a dictionary's rows) become fields on its regions when converted");
+        continue;
+      }
+      ObjectRecord rec;
+      rec.cls = "selection";
+      rec.factors = *on;
+      if (member_of && out.ids.count(*member_of) && number(r, "code") && !factors.count(id56) && type != "kernel" && !path) {
+        // a member of a partition: the preimage of its code
+        rec.source = imported(text(r, "path").empty() ? text(r, "name") : text(r, "path"));
+        rec.type = Json{{"map_field", out.ids[*member_of]}, {"point", *number(r, "code")}};
+      } else if (type == "indices" && path) {
+        const FolderStore store(folder);
+        rec.source = imported(*path);
+        rec.arrays = {Json{{"part", "members"}, {"layout", "dense"}, {"dtype", zarr_dtype(folder, *path)}, {"shape", ArrayReader::open(store, *path).shape()}, {"path", *path}}};
+      } else {
+        // a rule or a product: made by the library's selection operators from its parameters
+        Json params{{"type", factors.count(id56) ? std::string("product") : type}};
+        if (factors.count(id56)) params["levels"] = levels[id56];
+        for (const char* c : {"center", "member_ordinal", "code", "n_elements", "n_members"}) if (const auto v = number(r, c)) params[c] = *v;
+        for (const char* c : {"position", "radius"}) if (const auto v = real(r, c)) params[c] = *v;
+        for (const char* c : {"unit", "weight_fn"}) if (const auto v = opt_text(r, c)) params[c] = *v;
+        if (const auto p = parsed(r, "params_json"); !p.is_null()) params["params"] = p;
+        std::map<std::string, std::vector<std::string>> inputs{{"on", {}}};
+        for (const auto& f : *on) inputs["on"].push_back(f["manifold_id"].get<std::string>());
+        for (const auto& m : members[id56]) {   // a group: its members, in order
+          if (out.ids.count(m)) inputs["members"].push_back(out.ids[m]);
+          else out.notes.push_back(text(r, "name") + ": a member is not an object");
+        }
+        if (factors.count(id56)) {
+          for (const auto& f : factors[id56]) {
+            if (!out.ids.count(f)) { out.notes.push_back(text(r, "name") + ": a factor selection is not an object"); continue; }
+            inputs["factors"].push_back(out.ids[f]);
+          }
+        }
+        if (member_of && !in_group && out.ids.count(*member_of)) inputs["member_of"] = {out.ids[*member_of]};
+        const bool grid = type == "spans" || type == "ladder" || factors.count(id56);
+        rec.derivation = Derivation{library.at(grid ? "L-S04" : "L-S05"), inputs, params, "schema 56"};
+        rec.output = "selection";
+        if (const auto n = number(r, "n_members")) rec.arrays = {Json{{"part", "members"}, {"layout", "analytic"}, {"shape", {*n}}}};
+        rec.type = Json::object();
+      }
+      if (rec.type.is_null()) rec.type = Json::object();
+      out.records.push_back(rec);
+      out.ids[id56] = rec.id();
+      ref(named, rec.id());
+    }
+  }
+  for (const auto& r : rows)
+    if (!done.count(text(r, "id"))) out.notes.push_back(text(r, "name") + ": a selection whose set or factors are not mapped; left out");
+}
+
+// OPERATORS (§8a): a stored matrix is an import of a linear operator; one stated by its method (analytic) is made by the library's operator for its
+// kind from the manifold it acts on. Its two ends are slots x (from) and y (to). The kind names its library row where one exists.
+void map_operators(const Database& db, const fs::path& folder, const std::map<std::string, std::string>& library, const Imported& imported,
+                   const Named& ref, Mapped56& out) {
+  static const std::map<std::string, std::string> kinds{
+      {"hodge star", "L-H01"}, {"eigenvectors", "L-B05"}, {"analysis", "L-B05"}, {"inverse kernel", "L-M16"}, {"inverse remainder", "L-M16"},
+      {"inverse source factor", "L-M16"}, {"whitener", "L-E11"}, {"forward", "L-M17"}, {"projector", "L-E11"}, {"ctf compensation", "L-E11"},
+      {"registration", "L-M19"}, {"gradient", "L-D07"}, {"transform", "L-M23"}, {"transition", "L-M23"}, {"coil weights", "L-M23"},
+      {"fibre ends", "L-M23"}, {"flow mode factors", "L-M18"}, {"source_pair_current", "L-M18"}, {"source_pair_power", "L-M18"},
+      {"source_pair_standing", "L-M18"}};
+  const auto rows_of = [&](const std::string& library_id) {
+    for (const auto& op : operations_library().operators)
+      if (op.type.at("library_id") == library_id) return op.type;
+    return Json();
+  };
+  bool dropped = false;
+  for (const auto& r : db.all("SELECT * FROM operator WHERE status = 'complete' ORDER BY created_utc, id")) {
+    const std::string kind = text(r, "kind"), layout = opt_text(r, "layout").value_or("dense");
+    std::string library_id = kinds.count(kind) ? kinds.at(kind) : "";
+    const auto from_cells = cells_of(opt_text(r, "from_cell").value_or("0")), to_cells = cells_of(opt_text(r, "to_cell").value_or("0"));
+    if (kind == "exterior derivative") library_id = from_cells[0].first == 0 ? "L-D01" : "L-D02";
+    ObjectRecord rec;
+    rec.cls = "operator";
+    Json t{{"form", kind}, {"linearity", "linear"}};   // every schema-56 operator is a matrix: linear
+    if (!library_id.empty()) {
+      const Json row = rows_of(library_id);
+      t["library_id"] = library_id;
+      for (const char* c : {"family", "toolbox", "maths"}) if (row.contains(c) && !row[c].is_null()) t[c] = row[c];
+    } else {
+      out.notes.push_back(text(r, "name") + ": kind '" + kind + "' has no library row");
+    }
+    rec.type = t;
+    const auto end = [&](const char* direction, const char* name, const char* prefix, const std::vector<std::pair<std::int64_t, std::int64_t>>& cells) {
+      Json slot{{"direction", direction}, {"position", 0}, {"name", name}, {"class", "field"}, {"degree", cells[0].first}, {"dual", cells[0].second}};
+      if (const auto m = opt_text(r, std::string(prefix) + "_manifold_id"); m && out.ids.count(*m)) slot["manifold_id"] = out.ids[*m];
+      if (const auto vt = opt_text(r, std::string(prefix) + "_value_type")) {
+        Json coefficients;
+        value_type_into(coefficients, *vt, 1);
+        slot["value_structure"] = coefficients["value_structure"];
+      }
+      return slot;
+    };
+    rec.slots = {end("in", "x", "from", from_cells), end("out", "y", "to", to_cells)};
+    const std::vector<std::int64_t> shape{number(r, "n_rows").value_or(0), number(r, "n_cols").value_or(0)};
+    const auto path = opt_text(r, "path");
+    if (layout == "analytic" || !path) {
+      if (library_id.empty() || !library.count(library_id)) { out.notes.push_back(text(r, "name") + ": an analytic operator with no library row; left out"); continue; }
+      Json params{{"type", kind}, {"from_cell", opt_text(r, "from_cell").value_or("0")}, {"to_cell", opt_text(r, "to_cell").value_or("0")}};
+      if (const auto m = opt_text(r, "method")) params["method"] = *m;
+      if (const auto p = parsed(r, "params_json"); !p.is_null()) params["params"] = p;
+      std::map<std::string, std::vector<std::string>> inputs;
+      for (const char* end56 : {"from_manifold_id", "to_manifold_id"})
+        if (const auto m = opt_text(r, end56); m && out.ids.count(*m)) inputs[end56 == std::string("from_manifold_id") ? "from" : "to"] = {out.ids[*m]};
+      rec.derivation = Derivation{library.at(library_id), inputs, params, "schema 56"};
+      rec.output = "operator";
+      rec.arrays = {Json{{"part", "values"}, {"layout", "analytic"}, {"shape", shape}}};
+    } else {
+      rec.source = imported(*path);
+      if (layout == "csr" || layout == "csc") {
+        for (const char* part : {"data", "indices", "indptr"}) {
+          const std::string p = *path + "/" + part;
+          const FolderStore store(folder);
+          rec.arrays.push_back(Json{{"part", part}, {"layout", layout}, {"dtype", zarr_dtype(folder, p)}, {"shape", ArrayReader::open(store, p).shape()},
+                                    {"path", p}, {"nnz", number(r, "nnz").value_or(0)}});
+        }
+      } else {
+        const FolderStore store(folder);
+        rec.arrays = {Json{{"part", "values"}, {"layout", "dense"}, {"dtype", zarr_dtype(folder, *path)}, {"shape", ArrayReader::open(store, *path).shape()}, {"path", *path}}};
+      }
+      dropped = dropped || opt_text(r, "method") || opt_text(r, "params_json");
+    }
+    out.records.push_back(rec);
+    out.ids[text(r, "id")] = rec.id();
+    ref(r, rec.id());
+  }
+  if (dropped) out.notes.push_back("stored operators: method and parameters are not kept (the matrix is the operator; a derivation records how one is made)");
+}
 }  // namespace
 
 Mapped56 map_package_56(const Database& db, const fs::path& folder, const std::string& version) {
@@ -95,14 +317,10 @@ Mapped56 map_package_56(const Database& db, const fs::path& folder, const std::s
     out.ids[text(c, "id")] = rec.id();
     out.records.push_back(rec);
   }
-  // the operator a regular grid's positions are made by
-  ObjectRecord grid;
-  grid.cls = "operator";
-  grid.source = ImportSource{"library", 0, 0, "operations", "regular grid"};
-  grid.type = Json{{"form", "regular_grid"}, {"family", "map"}, {"toolbox", "grids and selections"}, {"linearity", "general"}};
-  grid.slots = {Json{{"direction", "out"}, {"position", 0}, {"name", "positions"}, {"class", "field"}}};
-  const std::string grid_id = grid.id();
-  bool grid_used = false;
+  // the library's operators, by their row id (every store holds them: ObjectStore::create)
+  std::map<std::string, std::string> library;
+  for (const auto& op : operations_library().operators) library[op.type.at("library_id").get<std::string>()] = op.id();
+  const std::string grid_id = library.at("L-M23");   // a regular grid's positions: point sampling and positions
 
   // manifolds; products and lattices are not objects: their factors are kept for the fields on them
   const auto manifolds = db.all("SELECT m.*, t.closed AS closed, g.form AS geometry_form, g.positions_path AS positions_path, "
@@ -160,13 +378,12 @@ Mapped56 map_package_56(const Database& db, const fs::path& folder, const std::s
       if (d) {
         ObjectRecord pos;
         pos.cls = "field";
-        pos.derivation = Derivation{grid_id, {{"on", {id}}}, Json{{"origin", real(*d, "origin").value_or(0)}, {"spacing", real(*d, "spacing").value_or(1)},
-                                                                    {"unit", opt_text(*d, "unit").value_or("")}}, "schema 56"};
+        pos.derivation = Derivation{grid_id, {{"on", {id}}}, Json{{"type", "regular grid"}, {"origin", real(*d, "origin").value_or(0)},
+                                                                    {"spacing", real(*d, "spacing").value_or(1)}, {"unit", opt_text(*d, "unit").value_or("")}}, "schema 56"};
         pos.output = "positions";
         pos.type = Json{{"value_structure", "torsor"}, {"number_system", "real"}, {"unit", opt_text(*d, "unit").value_or("")}};
         pos.factors = {Json{{"position", 0}, {"manifold_id", id}, {"degree", 0}}};
         pos.arrays = {Json{{"part", "values"}, {"layout", "analytic"}, {"shape", {n0}}}};
-        if (!grid_used) { out.records.insert(out.records.begin(), grid); grid_used = true; }
         out.records.push_back(pos);
         out.refs.emplace_back(RefScope{out.subject_id, ""}, text(m, "name") + " positions", pos.id());
       }
@@ -232,6 +449,8 @@ Mapped56 map_package_56(const Database& db, const fs::path& folder, const std::s
     out.records.push_back(rec);
     ref(r, id);
   }
+  map_selections(db, folder, library, imported, ref, out);
+  map_operators(db, folder, library, imported, ref, out);
   return out;
 }
 

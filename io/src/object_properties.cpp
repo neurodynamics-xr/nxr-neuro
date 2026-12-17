@@ -18,6 +18,8 @@ Json value_type_of(const orm::FieldAttributes& f) {
   const auto it = names.find({f.value_structure.value_or(""), f.number_system.value_or(""), f.n_components.value_or(1)});
   return it == names.end() ? Json() : Json(it->second);
 }
+// schema 56's cell word: a degree, a star when the cell is dual
+std::string cell_text(std::int64_t degree, std::int64_t dual) { return std::to_string(degree) + (dual ? "*" : ""); }
 }  // namespace
 
 Json properties_of(const Database& db, const std::string& id) {
@@ -60,7 +62,51 @@ Json properties_of(const Database& db, const std::string& id) {
     }
     return p;
   }
-  throw Error(code::invalid_argument, "properties_of: selections and operators come next");
+  Json factors = Json::array();
+  for (const auto& x : orm::factor_key(db, id)) factors.push_back(x.manifold_id);
+  if (o->class_ == "selection") {
+    const auto s = *orm::selection_attributes_of(db, id);
+    p["kind"] = js(s.kind);
+    p["type"] = js(s.kind);   // schema 56's word for it
+    p["manifold"] = js(s.manifold_id);
+    p["factors"] = factors;
+    p["cell"] = cell_text(s.degree.value_or(0), s.dual.value_or(0));
+    p["map_field"] = js(s.map_field);
+    p["code"] = js(s.point);
+    p["n_elements"] = js(s.n_elements);
+    p["n_members"] = js(s.n_members);
+    return p;
+  }
+  if (o->class_ == "operator") {
+    const auto t = *orm::operator_attributes_of(db, id);
+    p["kind"] = js(t.form);   // schema 56's word for it
+    p["form"] = js(t.form);
+    p["library_id"] = js(t.library_id);
+    p["family"] = js(t.family);
+    p["toolbox"] = js(t.toolbox);
+    p["layer"] = js(t.layer);
+    p["linearity"] = js(t.linearity);
+    for (const auto& slot : orm::slot_key(db, id)) {
+      const std::string end = slot.direction == "in" ? "from" : "to";
+      p[end + "_manifold"] = js(slot.manifold_id);
+      p[end + "_cell"] = cell_text(slot.degree.value_or(0), slot.dual.value_or(0));
+      p[end + "_value_structure"] = js(slot.value_structure);
+    }
+    // its matrix: one dense array, or a sparse one's three parts
+    for (const auto& a : orm::array_key(db, id)) {
+      if (a.part != "values" && a.part != "data") continue;
+      p["layout"] = a.layout;
+      p["data_type"] = js(a.dtype);
+      p["nnz"] = js(a.nnz);
+      const Json shape = Json::parse(a.shape);
+      if (a.part == "values" && shape.size() == 2) {
+        p["n_rows"] = shape[0];
+        p["n_cols"] = shape[1];
+      }
+    }
+    return p;
+  }
+  throw Error(code::invalid_argument, "properties_of: no attributes for class " + o->class_);
 }
 
 }  // namespace nxr::io::classes
