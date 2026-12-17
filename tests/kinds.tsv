@@ -397,3 +397,4 @@ test_store_orm	unit
 store_orm_current	guard
 test_store_kept_by_writers	integration
 test_store_query	unit
+test_store_statistics	integration

@@ -215,8 +215,9 @@ void ObjectStore::write(const ObjectRecord& r, const std::string& id) {
         for (std::size_t k = 0; k < objects.size(); ++k)
           db_.execute("INSERT INTO input (object_id, slot, position, input_id) VALUES (?, ?, ?, ?)", {id, slot, static_cast<std::int64_t>(k), objects[k]});
     } else {
-      const Json source{{"path", r.source->path}, {"size", r.source->size}, {"mtime_ns", r.source->mtime_ns}, {"importer", r.source->importer},
+      Json source{{"path", r.source->path}, {"size", r.source->size}, {"mtime_ns", r.source->mtime_ns}, {"importer", r.source->importer},
                         {"version", r.source->importer_version}};
+      if (!r.source->made_as.is_null()) source["made_as"] = r.source->made_as;
       db_.execute("INSERT INTO object (id, class, import_source, home, created_utc) VALUES (?, ?, ?, ?, ?)",
                   {id, r.cls, canonical_json(source), home, now_utc()});
     }
