@@ -156,8 +156,8 @@ void welch_args(const std::string& prog, const cli::Args& a, Options& o) {
 }
 
 // --bands name:lo-hi,name:lo-hi (Hz) into a list of bands
-std::vector<nxr::meeg::Band> bands_arg(const std::string& prog, const std::string& v) {
-  std::vector<nxr::meeg::Band> out;
+std::vector<nxr::grid::BandSpec> bands_arg(const std::string& prog, const std::string& v) {
+  std::vector<nxr::grid::BandSpec> out;
   for (const std::string& item : split(v, ',')) {
     const auto colon = item.find(':'), dash = item.find('-', colon == std::string::npos ? 0 : colon);
     if (colon == std::string::npos || dash == std::string::npos) usage(prog, "--bands is name:lo-hi,name:lo-hi (Hz), e.g. alpha:8-12");

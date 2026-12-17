@@ -1,10 +1,10 @@
-// nxr::meeg sources: J = K X (real, complex), the orientation handling (components, norm, amplitude), fixed kernels.
+// nxr::operators kernel application: J = K X (real, complex), the orientation handling (components, norm, amplitude), fixed kernels.
 #include <random>
 
 #include "check.h"
-#include "nxr/meeg/mapping/sources.h"
+#include "nxr/linear_algebra/kernel_application.h"
 
-using namespace nxr::meeg;
+using namespace nxr::operators;
 using Eigen::MatrixXcd;
 using Eigen::MatrixXd;
 
@@ -35,5 +35,5 @@ int main() {
   bool threw = false;
   try { applyKernel(K, rnd(M + 1, T)); } catch (const std::invalid_argument&) { threw = true; }
   CHECK(threw);
-  return nxrtest::finish("test_sources");
+  return nxrtest::finish("test_kernel_application");
 }

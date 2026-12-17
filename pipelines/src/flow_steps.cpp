@@ -33,7 +33,7 @@
 #include "nxr/signal/fourier.h"
 #include "nxr/expression/node.h"
 #include "nxr/spectral_geometry/hodge_synthesis_weights.h"
-#include "nxr/meeg/mapping/sources.h"
+#include "nxr/linear_algebra/kernel_application.h"
 #include "nxr/spectral_geometry/opticalflow.h"
 #include "nxr/spectral_geometry/opticalflow_methods.h"
 #include "nxr/signal/timefilterbank.h"
@@ -453,7 +453,7 @@ ng::NodeSpec activation() {
   n.outputs = {{"a", "the activation map of each frame: one non-negative number a source (amplitude |J|), or the signed value for a fixed kernel with input signed", false}};
   n.parameters = {{"input", Json("amplitude"), "amplitude = |J| of the kernel applied to the complex coefficients | signed = the real part (fixed-orientation kernels only)", "-", {"amplitude", "signed"}, false}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::follows_input, "the kernel is applied in double to each frame on its own, then the amplitude; handed on in float32");
-  n.matches = "Rheome flow.apparent (the amplitude |J| of the kernel applied to the wavelet coefficients); meeg nxr::meeg::applyKernel, amplitude";
+  n.matches = "Rheome flow.apparent (the amplitude |J| of the kernel applied to the wavelet coefficients); nxr::operators::applyKernel, amplitude";
   n.description = "J = K z (the linear map before the non-linear step) then the amplitude per source: the map the flow is computed on";
   n.plan = [](const ng::Types& in, const Json& p) {
     const ng::PortType& z = need_port(in, "z", "optimisation.optical_flow_activation");
@@ -480,8 +480,8 @@ ng::NodeSpec activation() {
     const ActivationPrepared& a = std::any_cast<const ActivationPrepared&>(prepared);
     const Eigen::MatrixXcd Z = own_complex(in.at("z"));
     if (Z.rows() != a.K.cols()) ng::refuse("optimisation.optical_flow_activation: z has " + std::to_string(Z.rows()) + " channels, the kernel " + std::to_string(a.K.cols()));
-    const Eigen::MatrixXcd J = nxr::meeg::applyKernel(a.K, Z);
-    const Eigen::MatrixXd A = a.signed_input ? Eigen::MatrixXd(J.real()) : nxr::meeg::amplitude(J, a.orientations);
+    const Eigen::MatrixXcd J = nxr::operators::applyKernel(a.K, Z);
+    const Eigen::MatrixXd A = a.signed_input ? Eigen::MatrixXd(J.real()) : nxr::operators::amplitude(J, a.orientations);
     return ng::Blocks{{"a", block_of(A)}};
   };
   return n;

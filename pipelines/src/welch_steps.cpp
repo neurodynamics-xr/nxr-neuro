@@ -26,7 +26,7 @@
 #include <array>
 #include <cstdio>
 #include <limits>
-#include "nxr/meeg/mapping/sources.h"
+#include "nxr/linear_algebra/kernel_application.h"
 #include "nxr/linear_algebra/linear_map.h"
 #include "nxr/pipelines/meeg.h"
 #include "nxr/linear_algebra/congruence.h"

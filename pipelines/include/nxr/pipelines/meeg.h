@@ -35,7 +35,7 @@
 #include "nxr/statistics/covariance.h"
 #include "nxr/meeg/kernels/forward.h"
 #include "nxr/meeg/kernels/inverse.h"
-#include "nxr/meeg/mapping/sources.h"
+#include "nxr/linear_algebra/kernel_application.h"
 #include "nxr/grids/bands.h"
 #include "nxr/grids/measures.h"
 #include "nxr/signal/filters.h"
@@ -66,11 +66,9 @@ inline Eigen::MatrixXd relativeToTotal(const Eigen::MatrixXd& P, const Eigen::Ve
   return out;
 }
 
-/** a band preset (`nxr::grid::band_preset`) as meeg's bands: the mean of the spectrum's bins from lo to hi inclusive */
-inline std::vector<nxr::meeg::Band> bandsOfPreset(const std::string& name) {
-  std::vector<nxr::meeg::Band> out;
-  for (const nxr::grid::BandSpec& b : nxr::grid::band_preset(name)) out.push_back({b.name, b.lo, b.hi});
-  return out;
+/** a band preset (`nxr::grid::band_preset`): a band's value is the mean of the spectrum's bins from lo to hi inclusive */
+inline std::vector<nxr::grid::BandSpec> bandsOfPreset(const std::string& name) {
+  return nxr::grid::band_preset(name);
 }
 
 
@@ -87,7 +85,7 @@ struct SourcePsdOptions {
   std::optional<std::int64_t> segment_samples;            // wins when given
   nxr::spectral::welch::WelchOptions welch = nxr::spectral::welch::brainstormPsdOptions(1.0);
   std::string option_set = "tiles";
-  std::vector<nxr::meeg::Band> bands = nxr::pipelines::bandsOfPreset("brainstorm");   // Brainstorm's default bands; the mean of the bins from lo to hi inclusive
+  std::vector<nxr::grid::BandSpec> bands = nxr::pipelines::bandsOfPreset("brainstorm");   // Brainstorm's default bands; the mean of the bins from lo to hi inclusive
   std::string normalisation = "none";                     // none · relative (each map divided by the source's total PSD: the sum over all bins, 0 to Nyquist)
   bool exclude_bad_segments = true;
   bool replace = false;
@@ -133,7 +131,7 @@ struct CrossSpectrumOptions {
   std::optional<std::int64_t> segment_samples;            // wins when given
   nxr::spectral::welch::WelchOptions welch = nxr::spectral::welch::brainstormPsdOptions(1.0);
   std::string option_set = "tiles";
-  std::vector<nxr::meeg::Band> bands = nxr::pipelines::bandsOfPreset("brainstorm");   // the mean of the bins from lo to hi inclusive, as sourcepsd
+  std::vector<nxr::grid::BandSpec> bands = nxr::pipelines::bandsOfPreset("brainstorm");   // the mean of the bins from lo to hi inclusive, as sourcepsd
   bool exclude_bad_segments = true;
   bool replace = false;
   // THE ESTIMATOR (spec docs/specs/2026-11-13-cycle-pattern.md, stage 1, and its time-tile amendment of 2026-11-13): "welch" (the default above: the mean
@@ -220,7 +218,7 @@ struct HodgePowerOptions {
   std::optional<std::int64_t> segment_samples;
   nxr::spectral::welch::WelchOptions welch = nxr::spectral::welch::brainstormPsdOptions(1.0);
   std::string option_set = "tiles";
-  std::vector<nxr::meeg::Band> bands = nxr::pipelines::bandsOfPreset("brainstorm");
+  std::vector<nxr::grid::BandSpec> bands = nxr::pipelines::bandsOfPreset("brainstorm");
   bool exclude_bad_segments = true;
   bool replace = false;
 };

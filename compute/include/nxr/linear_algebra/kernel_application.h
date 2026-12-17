@@ -1,4 +1,5 @@
-// nxr::meeg — source time series from a kernel (the maths of applying an imaging kernel). Pure: arrays in, arrays out; Eigen only.
+// nxr::operators — APPLYING A MATRIX WHOSE OUTPUT ROWS COME IN GROUPS, and each group's norm (an imaging kernel's three rows a source is the
+// common case). Pure: arrays in, arrays out; Eigen only. Moved from the MEG and EEG library: nothing here is specific to it.
 //
 //   J = K X       K [(o N) x M], o = 1 (fixed orientation) or 3 (free: rows x, y, z interleaved per source, as `unconstrainedKernel`), X [M x T] real, or complex
 //                 coefficients (FFT bins, wt coefficients) of the same channels.
@@ -14,14 +15,10 @@
 #include <string>
 #include <vector>
 
-namespace nxr::meeg {
+namespace nxr::operators {
 
 enum class Orientation { Components, Norm };
 
-struct Band {
-  std::string name;
-  double lo = 0, hi = 0;   // Hz, both inclusive
-};
 
 /** J = K X. Orientation::Components: [(oN) x T]; Norm: [N x T] with the norm over each source's `orientations` rows. */
 Eigen::MatrixXd applyKernel(const Eigen::MatrixXd& K, const Eigen::MatrixXd& X, int orientations = 3, Orientation orientation = Orientation::Components);
@@ -32,4 +29,4 @@ Eigen::MatrixXd amplitude(const Eigen::MatrixXcd& J, int orientations = 3);
 /** applyKernel then amplitude, in one go: [N x T] (Orientation::Norm) or |J| of every row (Components). */
 Eigen::MatrixXd applyKernelAmplitude(const Eigen::MatrixXd& K, const Eigen::MatrixXcd& X, int orientations = 3, Orientation orientation = Orientation::Norm);
 
-}  // namespace nxr::meeg
+}  // namespace nxr::operators

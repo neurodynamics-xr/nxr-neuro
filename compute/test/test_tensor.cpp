@@ -7,12 +7,12 @@
 #include <random>
 
 #include "check.h"
-#include "nxr/meeg/mapping/sources.h"
+#include "nxr/linear_algebra/kernel_application.h"
 #include "nxr/signal/spectral.h"
 #include "nxr/linear_algebra/congruence.h"
 #include "nxr/signal/polarisation.h"
 
-using namespace nxr::meeg;
+using namespace nxr::operators;
 using namespace nxr::spectral;
 using namespace nxr::core;
 using Eigen::MatrixXd;

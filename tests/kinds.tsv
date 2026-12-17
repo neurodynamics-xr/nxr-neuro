@@ -35,7 +35,7 @@ meeg_test_forward	unit
 meeg_test_forward_parity	golden
 meeg_test_inverse	unit
 meeg_test_inverse_parity	golden
-meeg_test_sources	unit
+test_kernel_application	unit
 records_rows_current	guard
 store_identity	golden
 store_identity_v50_compacts	golden

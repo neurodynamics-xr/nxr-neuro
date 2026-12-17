@@ -15,7 +15,7 @@
 #include "golden_io.h"
 #include "chunked_feed.h"
 #include "nxr/io/entities.h"
-#include "nxr/meeg/mapping/sources.h"
+#include "nxr/linear_algebra/kernel_application.h"
 #include "nxr/pipelines/meeg.h"
 #include "nxr/pipelines/measure.h"
 #include "nxr/io/measures.h"
@@ -26,7 +26,7 @@ using namespace nxr::pipelines;
 namespace fs = std::filesystem;
 using Eigen::MatrixXd;
 
-static std::vector<nxr::spectral::welch::BinGroup> groups_of(const std::vector<nxr::meeg::Band>& bands, double df, std::size_t bins, bool total) {
+static std::vector<nxr::spectral::welch::BinGroup> groups_of(const std::vector<nxr::grid::BandSpec>& bands, double df, std::size_t bins, bool total) {
   std::vector<nxr::spectral::welch::BinGroup> g;
   for (const auto& b : bands) g.push_back({static_cast<std::size_t>(std::ceil(b.lo / df - 1e-9)), static_cast<std::size_t>(std::min<double>(std::floor(b.hi / df + 1e-9), bins - 1)), true});
   if (total) g.push_back({0, bins - 1, false});
@@ -164,7 +164,7 @@ int main() {
     SubjectWriter sub = SubjectWriter::open(ds, "S1");
     // the definition `sourcepsd` through the runner (what `nxr-neuro run sourcepsd` does): every chunk (stored 700 wide), against the whole-record reference; Brainstorm's exact 4 s segments
     const Json bands = Json::array({Json{{"name", "alpha"}, {"lo", 8}, {"hi", 12}}, Json{{"name", "beta"}, {"lo", 15}, {"hi", 29}}});
-    const std::vector<nxr::meeg::Band> bl = {{"alpha", 8, 12}, {"beta", 15, 29}};
+    const std::vector<nxr::grid::BandSpec> bl = {{"alpha", 8, 12}, {"beta", 15, 29}};
     const Json set = Json{{"recording", "rest"}, {"kernel", "kern"}, {"bands", bands}, {"segment_seconds", 4.0}};
     auto run = [&](const Json& st, bool replace) { return nxrtest::run_definition(ds, sub, "sourcepsd", st, replace); };
     auto stat_maps = [&](const std::string& name) {   // the statistic's values [N x bands]

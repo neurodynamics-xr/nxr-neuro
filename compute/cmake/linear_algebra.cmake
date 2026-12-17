@@ -8,6 +8,7 @@ target_sources(nxr_compute PRIVATE
   src/linear_algebra/crossspectral_decomposition.cpp
   src/linear_algebra/pca.cpp
   src/linear_algebra/resolution.cpp
+  src/linear_algebra/kernel_application.cpp
 )
 
 if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
@@ -21,6 +22,9 @@ if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
   target_link_libraries(test_pca PRIVATE nxr_compute)
   target_compile_definitions(test_pca PRIVATE NXR_TEST_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden")
   add_test(NAME test_pca COMMAND test_pca)
+  add_executable(test_kernel_application test/test_kernel_application.cpp)
+  target_link_libraries(test_kernel_application PRIVATE nxr_compute)
+  add_test(NAME test_kernel_application COMMAND test_kernel_application)
   add_executable(test_patterns test/test_patterns.cpp)
   target_link_libraries(test_patterns PRIVATE nxr_compute)
   add_test(NAME test_patterns COMMAND test_patterns)

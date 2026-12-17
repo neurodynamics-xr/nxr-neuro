@@ -1,9 +1,9 @@
-// nxr::meeg sources — see include/nxr/meeg/mapping/sources.h.
-#include "nxr/meeg/mapping/sources.h"
+// nxr::operators — applying a matrix with grouped output rows: see nxr/linear_algebra/kernel_application.h.
+#include "nxr/linear_algebra/kernel_application.h"
 #include <cmath>
 #include <stdexcept>
 
-namespace nxr::meeg {
+namespace nxr::operators {
 
 using Eigen::MatrixXcd;
 using Eigen::MatrixXd;
@@ -47,4 +47,4 @@ MatrixXd applyKernelAmplitude(const MatrixXd& K, const MatrixXcd& X, int o, Orie
   return orientation == Orientation::Norm ? amplitude(J, o) : MatrixXd(J.cwiseAbs());
 }
 
-}  // namespace nxr::meeg
+}  // namespace nxr::operators
