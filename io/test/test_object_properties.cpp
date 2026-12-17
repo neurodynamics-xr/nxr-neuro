@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <chrono>
 #include <filesystem>
 
 #include "check.h"
@@ -146,13 +147,27 @@ int main() {
       if (e.path().extension() == ".zarr" && e.path().filename().string()[0] != '@' && (first.empty() || e.path() < first)) first = e.path();
     if (!first.empty()) {
       Database real = Database::open_plain(first / kPackageDatabaseFile, false, true);
+      const auto t0 = std::chrono::steady_clock::now();
       const Mapped56 m = map_package_56(real, first);
+      const auto t1 = std::chrono::steady_clock::now();
       ObjectStore s = ObjectStore::create(root / "fixture.sqlite");
       s.add_subject(m.subject_id, "fixture");
       std::map<std::string, int> by_class;
       for (const auto& r : m.records) {
         s.keep(r);
         ++by_class[r.cls];
+      }
+      const auto t2 = std::chrono::steady_clock::now();
+      std::fprintf(stderr, "fixture: mapped in %.2f s, kept in %.2f s\n", std::chrono::duration<double>(t1 - t0).count(), std::chrono::duration<double>(t2 - t1).count());
+      if (fs::exists(first / "store.sqlite")) {   // what a writer pays: one field's row mapped against the package's kept store
+        const ObjectStore kept = ObjectStore::open(first / "store.sqlite", true);
+        const auto one = real.one("SELECT id FROM field WHERE status = 'complete' ORDER BY created_utc DESC LIMIT 1");
+        const auto t3 = std::chrono::steady_clock::now();
+        const Mapped56 incremental = map_rows_56(real, first, {text(*one, "id")}, kept);
+        const auto t4 = std::chrono::steady_clock::now();
+        CHECK_EQ(incremental.records.size(), std::size_t(1));
+        CHECK(kept.object(incremental.records[0].id()).has_value());   // the same object the conversion kept
+        std::fprintf(stderr, "fixture: one row mapped against the kept store in %.1f ms\n", 1000 * std::chrono::duration<double>(t4 - t3).count());
       }
       int read = 0;
       for (const auto& r : m.records) read += properties_of(s.database(), r.id()).contains("class");

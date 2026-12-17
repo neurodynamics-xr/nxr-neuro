@@ -104,6 +104,7 @@ class ObjectStore {
   void add_acquisition(const std::string& id, const std::string& subject_id, const std::string& label, const Json& entities = Json::object());
 
   Database& database() { return db_; }
+  const Database& database() const { return db_; }
   // a writer holds the store in WAL (readers never wait on it) and leaves it in a plain journal, so a read-only reader can open it with no -shm file
   void close();
   ~ObjectStore();

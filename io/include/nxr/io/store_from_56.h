@@ -6,6 +6,7 @@
 #include <functional>
 #include <optional>
 #include <map>
+#include <set>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -22,10 +23,19 @@ struct Mapped56 {
   std::map<std::string, std::vector<std::string>> factors;    // a schema-56 product or volume manifold -> its factors' object ids
   std::vector<std::string> notes;                             // what was dropped or left open, one line each
   std::string subject_id;                                     // the package's subject
+  std::map<std::string, Json> grids;                          // a ladder's grid laid on a manifold kept earlier: its object id -> kind, depth, parameters
 };
 
 // the package at `folder` (its subject.sqlite opened by the caller as `db`); an import's id is its node's path and the time its row was written
 Mapped56 map_package_56(const Database& db, const std::filesystem::path& folder);
+// AN INCREMENTAL MAPPING (a writer's transaction): only the schema-56 rows `rows` (nodes and coordinate systems it wrote, and each selection whose
+// measurements it wrote), a selection with its family (the set at its root and every member below it); every other row they name is resolved through
+// `kept`, the package's store (its from_56). Mapping a row again gives the same objects, so naming more rows than were written costs time only.
+Mapped56 map_rows_56(const Database& db, const std::filesystem::path& folder, const std::set<std::string>& rows, const ObjectStore& kept);
+// KEEP what was mapped, in one transaction: the subject and its acquisitions (when new), every record (an object already kept is left as it is), the
+// names (a name moves to its new object), the grids laid on kept manifolds and the rows the objects came from; checked (every object is read back and
+// every name resolves to it). Returns the objects' ids.
+std::set<std::string> keep_mapped(ObjectStore& store, const Mapped56& m, const Database& db);
 
 // THE CONVERSION (`migrate store`): each package's objects written to its own store, `<package>/store.sqlite`, from its schema-56 rows (read only, never
 // changed). Written as `store.sqlite.building`, checked (every mapped object kept, every name resolves to its object), then renamed. A package whose store

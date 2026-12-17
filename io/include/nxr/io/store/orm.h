@@ -402,6 +402,28 @@ struct Ref {
   }
 };
 
+// the table `from_56`
+struct From56 {
+  static constexpr const char* table = "from_56";
+  std::string row_id{};
+  std::optional<std::string> object_id;
+  std::optional<std::string> factors;
+  static From56 from_row(const Row& r) {
+    From56 x;
+    x.row_id = text(r, "row_id");
+    x.object_id = opt_text(r, "object_id");
+    x.factors = opt_text(r, "factors");
+    return x;
+  }
+  Json to_json() const {
+    Json j = Json::object();
+    j["row_id"] = row_id;
+    j["object_id"] = object_id ? Json(*object_id) : Json();
+    j["factors"] = factors ? Json(*factors) : Json();
+    return j;
+  }
+};
+
 // the table `manifold_type` (generated columns: rank)
 struct ManifoldType {
   static constexpr const char* table = "manifold_type";
@@ -1103,6 +1125,10 @@ inline std::vector<Ref> ref_key(const Database& db, const std::string& subject_i
   for (const auto& r : db.all("SELECT * FROM ref WHERE subject_id = ?", {V(subject_id)})) out.push_back(Ref::from_row(r));
   return out;
 }
+inline std::optional<From56> from_56_key(const Database& db, const std::string& row_id) {
+  const auto r = db.one("SELECT * FROM from_56 WHERE row_id = ?", {V(row_id)});
+  return r ? std::optional<From56>(From56::from_row(*r)) : std::nullopt;
+}
 inline std::optional<ManifoldType> manifold_type_key(const Database& db, const std::string& object_id) {
   const auto r = db.one("SELECT * FROM manifold_type WHERE object_id = ?", {V(object_id)});
   return r ? std::optional<ManifoldType>(ManifoldType::from_row(*r)) : std::nullopt;
@@ -1290,6 +1316,7 @@ inline const std::vector<Lookup>& lookups() {
       {"ref_key/3", "SELECT * FROM ref WHERE subject_id = ? AND acquisition_id = ? AND name = ?", 3},
       {"ref_key/2", "SELECT * FROM ref WHERE subject_id = ? AND acquisition_id = ?", 2},
       {"ref_key/1", "SELECT * FROM ref WHERE subject_id = ?", 1},
+      {"from_56_key/1", "SELECT * FROM from_56 WHERE row_id = ?", 1},
       {"manifold_type_key/1", "SELECT * FROM manifold_type WHERE object_id = ?", 1},
       {"field_type_key/1", "SELECT * FROM field_type WHERE object_id = ?", 1},
       {"grid_key/1", "SELECT * FROM grid WHERE manifold_id = ?", 1},

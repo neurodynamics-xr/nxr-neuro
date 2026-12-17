@@ -15,6 +15,8 @@
 #include "nxr/io/catalogue.h"
 #include "nxr/io/store.h"
 
+#include <sqlite3.h>
+
 namespace fs = std::filesystem;
 
 namespace nxr::io {
@@ -103,6 +105,63 @@ std::int64_t edges_of_faces(const fs::path& folder, const std::string& path) {
   return static_cast<std::int64_t>(edges.size());
 }
 
+// WHAT A MAPPING KNOWS: the records it has made (by id) and, in an incremental mapping (`only`: the rows it maps), the objects kept before, read from
+// the store on first use: a row's object, a product's factors, an object's type and factors
+struct Known {
+  Mapped56& out;
+  const std::set<std::string>* only = nullptr;
+  const ObjectStore* kept = nullptr;
+  std::map<std::string, std::size_t> at;                          // a record's place by its id
+  std::map<std::string, ObjectRecord> fetched;                    // kept objects read back
+  std::map<std::string, std::vector<std::string>> kept_factors;   // kept products' factors
+  bool made_here(const std::string& object_id) const { return at.count(object_id) > 0; }
+  std::string push(ObjectRecord rec) {   // a record made twice is kept once
+    const std::string id = rec.id();
+    if (at.emplace(id, out.records.size()).second) out.records.push_back(std::move(rec));
+    return id;
+  }
+  std::optional<std::string> id(const std::string& id56) {
+    if (const auto i = out.ids.find(id56); i != out.ids.end()) return i->second;
+    if (kept)
+      if (const auto r = kept->database().one("SELECT object_id FROM from_56 WHERE row_id = ? AND object_id IS NOT NULL", {V(id56)})) return text(*r, "object_id");
+    return std::nullopt;
+  }
+  const std::vector<std::string>* factors(const std::string& manifold56) {
+    if (const auto f = out.factors.find(manifold56); f != out.factors.end()) return &f->second;
+    if (!kept) return nullptr;
+    if (const auto f = kept_factors.find(manifold56); f != kept_factors.end()) return &f->second;
+    const auto r = kept->database().one("SELECT factors FROM from_56 WHERE row_id = ? AND factors IS NOT NULL", {V(manifold56)});
+    if (!r) return nullptr;
+    return &(kept_factors[manifold56] = Json::parse(text(*r, "factors")).get<std::vector<std::string>>());
+  }
+  // a record made here (valid until the next push) or kept before
+  ObjectRecord* record(const std::string& object_id) {
+    if (const auto a = at.find(object_id); a != at.end()) return &out.records[a->second];
+    if (!kept) return nullptr;
+    if (const auto f = fetched.find(object_id); f != fetched.end()) return &f->second;
+    const auto o = kept->object(object_id);
+    if (!o) return nullptr;
+    ObjectRecord r;
+    r.cls = o->cls;
+    r.type = o->type;
+    r.factors = o->factors;
+    r.labels = o->labels;
+    r.grid = o->grid;
+    return &(fetched[object_id] = std::move(r));
+  }
+};
+// the rows to map from `select` (a query ending in its WHERE clause): every one, in the order given, or the incremental mapping's (by `id_column`)
+std::vector<Row> rows_to_map(const Database& db, const Known& known, const std::string& select, const std::string& id_column, const std::string& order) {
+  if (!known.only) return db.all(select + " ORDER BY " + order);
+  std::vector<Row> out;
+  for (const auto& id : *known.only)
+    for (auto& r : db.all(select + " AND " + id_column + " = ?", {V(id)})) out.push_back(std::move(r));
+  std::stable_sort(out.begin(), out.end(), [](const Row& a, const Row& b) {
+    return std::make_pair(opt_text(a, "created_utc").value_or(""), text(a, "id")) < std::make_pair(opt_text(b, "created_utc").value_or(""), text(b, "id"));
+  });
+  return out;
+}
+
 // the cells a schema-56 `cell` names on each factor ("1,0" on a product; "0*" a dual cell)
 std::vector<std::pair<std::int64_t, std::int64_t>> cells_of(const std::string& cell) {
   std::vector<std::pair<std::int64_t, std::int64_t>> out;
@@ -115,10 +174,10 @@ std::vector<std::pair<std::int64_t, std::int64_t>> cells_of(const std::string& c
   return out;
 }
 // the factors of a schema-56 manifold id as an object's factor rows, with the degrees `cell` gives
-std::optional<std::vector<Json>> factor_rows(const Mapped56& out, const std::string& manifold56, const std::string& cell) {
+std::optional<std::vector<Json>> factor_rows(Known& known, const std::string& manifold56, const std::string& cell) {
   std::vector<std::string> on;
-  if (out.factors.count(manifold56)) on = out.factors.at(manifold56);
-  else if (out.ids.count(manifold56)) on = {out.ids.at(manifold56)};
+  if (const auto f = known.factors(manifold56)) on = *f;
+  else if (const auto i = known.id(manifold56)) on = {*i};
   else return std::nullopt;
   const auto cells = cells_of(cell);
   std::vector<Json> rows;
@@ -144,15 +203,45 @@ using Named = std::function<void(const Row&, const std::string&)>;
 // A member of a partition is the threshold of its field at its code (L-S05, the selection makers); a point, span, distance or extent is the threshold
 // of the distance from its centre at its extent; listed spans are their centres and extents; a members array is a stored pick.
 void map_selections(const Database& db, const fs::path& folder, const std::map<std::string, std::string>& library, const Imported& imported,
-                    const Named& ref, Mapped56& out) {
-  const auto rows = db.all("SELECT * FROM selection WHERE status = 'complete' ORDER BY created_utc, id");
+                    const Named& ref, Known& known) {
+  Mapped56& out = known.out;
+  std::vector<Row> rows;
+  if (!known.only) {
+    rows = db.all("SELECT * FROM selection WHERE status = 'complete' ORDER BY created_utc, id");
+  } else {   // each selection named, with its family: the set at its root and every member below it
+    std::set<std::string> roots;
+    for (const auto& id56 : *known.only) {
+      std::optional<std::string> at = id56;
+      std::string root;
+      for (int depth = 0; at && depth < 16; ++depth) {
+        const auto r = db.one("SELECT id, member_of_id FROM selection WHERE id = ?", {V(*at)});
+        if (!r) break;
+        root = text(*r, "id");
+        at = opt_text(*r, "member_of_id");
+      }
+      if (!root.empty()) roots.insert(root);
+    }
+    for (const auto& root : roots)
+      for (auto& r : db.all("WITH RECURSIVE family(id) AS (SELECT ? UNION SELECT s.id FROM selection s JOIN family f ON s.member_of_id = f.id) "
+                            "SELECT s.* FROM selection s JOIN family USING (id) WHERE s.status = 'complete'", {V(root)}))
+        rows.push_back(std::move(r));
+    std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) {
+      return std::make_pair(opt_text(a, "created_utc").value_or(""), text(a, "id")) < std::make_pair(opt_text(b, "created_utc").value_or(""), text(b, "id"));
+    });
+  }
   std::map<std::string, const Row*> by_id;
   std::map<std::string, std::vector<const Row*>> children;   // a set -> its member rows, in member order
   std::set<std::string> products;
   for (const auto& r : rows) by_id[text(r, "id")] = &r;
-  for (const auto& r : db.all("SELECT id FROM selection WHERE status = 'complete' AND member_of_id IS NOT NULL ORDER BY member_of_id, member_ordinal, created_utc, id"))
-    if (const auto* c = by_id.at(text(r, "id")); by_id.count(text(*c, "member_of_id"))) children[text(*c, "member_of_id")].push_back(c);
-  for (const auto& f : db.all("SELECT DISTINCT selection_id FROM selection_factor")) products.insert(text(f, "selection_id"));
+  std::vector<const Row*> members;
+  for (const auto& r : rows) if (const auto m = opt_text(r, "member_of_id"); m && by_id.count(*m)) members.push_back(&r);
+  std::stable_sort(members.begin(), members.end(), [](const Row* a, const Row* b) {   // as stored: unnumbered first, then by number, then as written
+    return std::make_tuple(number(*a, "member_ordinal").has_value(), number(*a, "member_ordinal").value_or(0), opt_text(*a, "created_utc").value_or(""), text(*a, "id")) <
+           std::make_tuple(number(*b, "member_ordinal").has_value(), number(*b, "member_ordinal").value_or(0), opt_text(*b, "created_utc").value_or(""), text(*b, "id"));
+  });
+  for (const Row* c : members) children[text(*c, "member_of_id")].push_back(c);
+  for (const auto& r : rows)
+    if (db.one("SELECT 1 FROM selection_factor WHERE selection_id = ? LIMIT 1", {V(text(r, "id"))})) products.insert(text(r, "id"));
   const auto type_of = [&](const std::string& id) { return text(*by_id.at(id), "type"); };
   const auto is_bank = [&](const std::string& id) {
     const auto c = children.find(id);
@@ -162,18 +251,8 @@ void map_selections(const Database& db, const fs::path& folder, const std::map<s
   const auto is_group = [&](const std::string& id) {
     return type_of(id) == "set" && !opt_text(*by_id.at(id), "array_path") && !products.count(id) && !is_bank(id);
   };
-  std::map<std::string, std::size_t> at;   // each record's place by its id (places stay valid as the vector grows)
-  for (std::size_t k = 0; k < out.records.size(); ++k) at.emplace(out.records[k].id(), k);
-  const auto record_of = [&](const std::string& object_id) -> ObjectRecord* {
-    const auto k = at.find(object_id);
-    return k == at.end() ? nullptr : &out.records[k->second];
-  };
-  const auto push = [&](ObjectRecord rec) {
-    const std::string id = rec.id();
-    at.emplace(id, out.records.size());
-    out.records.push_back(std::move(rec));
-    return id;
-  };
+  const auto record_of = [&](const std::string& object_id) { return known.record(object_id); };
+  const auto push = [&](ObjectRecord rec) { return known.push(std::move(rec)); };
   const auto keep = [&](const Row& r, const std::string& name, ObjectRecord rec) {
     if (rec.type.is_null()) rec.type = Json::object();
     const std::string id = push(std::move(rec));
@@ -203,7 +282,7 @@ void map_selections(const Database& db, const fs::path& folder, const std::map<s
       name = text(*by_id.at(*member_of), "name") + "/" + name;
     const auto manifold56 = opt_text(r, "manifold_id");
     if (!manifold56) { out.notes.push_back(name + ": a position on a space is session state, not stored"); continue; }
-    const auto on = factor_rows(out, *manifold56, opt_text(r, "cell").value_or("0"));
+    const auto on = factor_rows(known, *manifold56, opt_text(r, "cell").value_or("0"));
     if (!on) { out.notes.push_back(name + ": its manifold is not mapped; left out"); continue; }
     const auto path = opt_text(r, "array_path");
     const Json params56 = parsed(r, "params_json");
@@ -212,9 +291,12 @@ void map_selections(const Database& db, const fs::path& folder, const std::map<s
 
     if (type == "ladder") {   // the grid of its manifold; its levels follow as partitions
       const Json grid = params56.value("grid", Json::object());
-      ObjectRecord* m = on->size() == 1 ? record_of((*on)[0]["manifold_id"].get<std::string>()) : nullptr;
+      const std::string on_id = on->size() == 1 ? (*on)[0]["manifold_id"].get<std::string>() : std::string();
+      ObjectRecord* m = on->size() == 1 ? record_of(on_id) : nullptr;
       if (!m || m->cls != "manifold") { out.notes.push_back(name + ": a ladder off a stored manifold; left out"); continue; }
-      m->grid = Json{{"kind", grid.value("kind", std::string("dyadic"))}, {"depth", grid.value("depth", params56.value("depth", 0))}, {"parameters", grid}};
+      const Json laid{{"kind", grid.value("kind", std::string("dyadic"))}, {"depth", grid.value("depth", params56.value("depth", 0))}, {"parameters", grid}};
+      if (known.made_here(on_id)) m->grid = laid;
+      else out.grids[on_id] = laid;   // on a manifold kept before
       continue;
     }
     if (type == "set" && path) {   // a partition: an integer field into its lookup table
@@ -332,8 +414,8 @@ void map_selections(const Database& db, const fs::path& folder, const std::map<s
       const FolderStore store(folder);
       rec.source = imported(*path);
       rec.arrays = {Json{{"part", "members"}, {"layout", "dense"}, {"dtype", zarr_dtype(folder, *path)}, {"shape", ArrayReader::open(store, *path).shape()}, {"path", *path}}};
-    } else if (member_of && out.ids.count(*member_of) && number(r, "code")) {   // a coded member of a partition: the threshold of its field at its code
-      const std::string field = out.ids[*member_of];
+    } else if (const auto partition = member_of ? known.id(*member_of) : std::nullopt; partition && number(r, "code")) {   // a coded member of a partition: the threshold of its field at its code
+      const std::string field = *partition;
       const std::int64_t code = *number(r, "code");
       rec.derivation = Derivation{library.at("L-S05"), {{"field", {field}}}, Json{{"values", Json::array({code})}}, "schema 56"};
       rec.output = "selection";
@@ -382,39 +464,49 @@ void map_selections(const Database& db, const fs::path& folder, const std::map<s
 // RESULTS PER PART (§8b): a schema-56 measurement is an array [rows, parts, components] on a selection's members; it becomes a field on the parts it
 // was measured over: a tiling's tiles, a bank's members, a partition's lookup table, and for a product each factor's parts, the last factor first (the
 // flat product code takes the first factor fastest, so this order is the stored one). Its rows are the rows manifold, or the measured field's sensors.
-void map_measurements(const Database& db, const fs::path& folder, const Imported& imported, const Named& ref, Mapped56& out) {
-  std::map<std::string, std::vector<std::string>> factors;
-  for (const auto& f : db.all("SELECT selection_id, factor_selection_id FROM selection_factor ORDER BY selection_id, ordinal"))
-    factors[text(f, "selection_id")].push_back(text(f, "factor_selection_id"));
-  std::map<std::string, const ObjectRecord*> record;   // each record by its id, computed once
-  for (const auto& rec : out.records) record.emplace(rec.id(), &rec);
+void map_measurements(const Database& db, const fs::path& folder, const Imported& imported, const Named& ref, Known& known) {
+  Mapped56& out = known.out;
   const auto value_in = [&](const std::string& object_id) -> std::optional<std::string> {   // a partition's lookup table
-    const auto r = record.find(object_id);
-    if (r != record.end() && r->second->cls == "field" && r->second->type.contains("values_in")) return r->second->type["values_in"].get<std::string>();
+    const ObjectRecord* r = known.record(object_id);
+    if (r && r->cls == "field" && r->type.contains("values_in") && r->type["values_in"].is_string()) return r->type["values_in"].get<std::string>();
     return std::nullopt;
   };
   std::function<bool(const std::string&, std::vector<std::string>&)> parts_of = [&](const std::string& id56, std::vector<std::string>& parts) {
-    if (factors.count(id56)) {
-      for (const auto& f : factors[id56]) if (!parts_of(f, parts)) return false;
+    const auto factors = db.all("SELECT factor_selection_id FROM selection_factor WHERE selection_id = ? ORDER BY ordinal", {V(id56)});
+    if (!factors.empty()) {
+      for (const auto& f : factors) if (!parts_of(text(f, "factor_selection_id"), parts)) return false;
       return true;
     }
-    if (out.ids.count(id56 + "#parts")) { parts.push_back(out.ids[id56 + "#parts"]); return true; }
-    if (out.ids.count(id56)) if (const auto lookup = value_in(out.ids[id56])) { parts.push_back(*lookup); return true; }
+    if (const auto p = known.id(id56 + "#parts")) { parts.push_back(*p); return true; }
+    if (const auto i = known.id(id56)) if (const auto lookup = value_in(*i)) { parts.push_back(*lookup); return true; }
     return false;
   };
   const FolderStore store(folder);
-  std::map<std::string, std::vector<std::string>> products;   // a product manifold that is no object, by its node name -> its factors
-  for (const auto& [product56, ids] : out.factors)
-    if (const auto prod = db.one("SELECT name FROM manifold WHERE id = ?", {product56})) {
-      std::string n = text(*prod, "name");
-      for (std::size_t k = 0; (k = n.find(" x ", k)) != std::string::npos;) n.replace(k, 3, "_x_");
-      std::replace(n.begin(), n.end(), ' ', '_');
-      products[n] = ids;
+  std::optional<std::map<std::string, std::vector<std::string>>> products;   // a product manifold that is no object, by its node name -> its factors
+  const auto product_named = [&](const std::string& folder_name) -> const std::vector<std::string>* {
+    if (!products) {   // shortcut: reads every product's name once (a few rows); a stored folder name per product would make it one lookup
+      products.emplace();
+      for (const auto& prod : db.all("SELECT id, name FROM manifold WHERE type IN ('product', 'image', 'volume') AND status = 'complete'")) {
+        const auto f = known.factors(text(prod, "id"));
+        if (!f) continue;
+        std::string n = text(prod, "name");
+        for (std::size_t k = 0; (k = n.find(" x ", k)) != std::string::npos;) n.replace(k, 3, "_x_");
+        std::replace(n.begin(), n.end(), ' ', '_');
+        (*products)[n] = *f;
+      }
     }
-  std::vector<ObjectRecord> results;   // appended after the loop: `record` points into out.records
+    const auto p = products->find(folder_name);
+    return p == products->end() ? nullptr : &p->second;
+  };
   std::size_t flat = 0, left = 0;
-  for (const auto& m : db.all("SELECT sm.*, s.name AS selection_name, s.acquisition_id AS acquisition_id FROM selection_measurement sm "
-                              "JOIN selection s ON s.id = sm.selection_id WHERE sm.array_path IS NOT NULL ORDER BY sm.computed_utc, sm.selection_id, sm.measure")) {
+  const std::string measured = "SELECT sm.*, s.name AS selection_name, s.acquisition_id AS acquisition_id FROM selection_measurement sm "
+                               "JOIN selection s ON s.id = sm.selection_id WHERE sm.array_path IS NOT NULL";
+  std::vector<Row> rows;
+  if (!known.only) rows = db.all(measured + " ORDER BY sm.computed_utc, sm.selection_id, sm.measure");
+  else
+    for (const auto& id56 : *known.only)
+      for (auto& r : db.all(measured + " AND sm.selection_id = ? ORDER BY sm.computed_utc, sm.measure", {V(id56)})) rows.push_back(std::move(r));
+  for (const auto& m : rows) {
     const std::string path = text(m, "array_path"), name = text(m, "selection_name") + "/" + text(m, "measure");
     std::vector<std::string> parts;
     if (!parts_of(text(m, "selection_id"), parts)) { ++left; out.notes.push_back(name + ": its selection has no parts object; left out"); continue; }
@@ -422,19 +514,23 @@ void map_measurements(const Database& db, const fs::path& folder, const Imported
     std::vector<Json> on;
     if (shape.size() == 3 && shape[0] != 1) {   // rows: the rows manifold, else the measured field's first factor of that size
       std::optional<std::string> rows;
-      if (const auto r = opt_text(m, "rows_manifold_id"); r && out.ids.count(*r)) rows = out.ids[*r];
-      else if (const auto f = opt_text(m, "of_field_id"); f && out.ids.count(*f) && record.count(out.ids[*f]))
-        for (const auto& x : record.at(out.ids[*f])->factors) {
-          const auto man = record.find(x["manifold_id"].get<std::string>());
-          if (!rows && man != record.end() && man->second->type.value("n0", std::int64_t(-1)) == static_cast<std::int64_t>(shape[0])) rows = man->first;
+      const auto of_field = opt_text(m, "of_field_id") ? known.id(*opt_text(m, "of_field_id")) : std::nullopt;
+      if (const auto r = opt_text(m, "rows_manifold_id") ? known.id(*opt_text(m, "rows_manifold_id")) : std::nullopt) rows = *r;
+      else if (const ObjectRecord* f = of_field ? known.record(*of_field) : nullptr) {
+        const std::vector<Json> field_factors = f->factors;
+        for (const auto& x : field_factors) {
+          const std::string on = x["manifold_id"].get<std::string>();
+          const ObjectRecord* man = known.record(on);
+          if (!rows && man && man->type.value("n0", std::int64_t(-1)) == static_cast<std::int64_t>(shape[0])) rows = on;
         }
+      }
       std::vector<std::string> row_factors;
       if (rows) row_factors = {*rows};
       else {
         // rows on a product that is no object (every pair of sensors): the product its folder names, by its factors
-        if (const auto p = products.find(fs::path(path).parent_path().filename().string()); p != products.end()) row_factors = p->second;
+        if (const auto p = product_named(fs::path(path).parent_path().filename().string())) row_factors = *p;
         std::int64_t parts_size = 1;   // rows over the parts themselves (region by region)
-        for (const auto& p : parts) parts_size *= record.count(p) ? record.at(p)->type.value("n0", std::int64_t(0)) : 0;
+        for (const auto& p : parts) parts_size *= known.record(p) ? known.record(p)->type.value("n0", std::int64_t(0)) : 0;
         if (row_factors.empty() && static_cast<std::int64_t>(shape[0]) == parts_size) row_factors.assign(parts.rbegin(), parts.rend());
       }
       if (row_factors.empty()) { ++left; out.notes.push_back(name + ": its rows are not a mapped manifold; left out"); continue; }
@@ -452,21 +548,20 @@ void map_measurements(const Database& db, const fs::path& folder, const Imported
     if (rec.type["number_system"] == "complex") rec.type["value_structure"] = "vector_space";
     rec.factors = on;
     rec.arrays = {Json{{"part", "values"}, {"layout", "dense"}, {"dtype", dtype}, {"shape", shape}, {"path", path}}};
-    const std::string id = rec.id();
-    results.push_back(std::move(rec));
+    const std::string id = known.push(std::move(rec));
     Row named;
     named["name"] = name;
     if (const auto a = opt_text(m, "acquisition_id")) named["acquisition_id"] = *a;
     ref(named, id);
   }
-  for (auto& r : results) out.records.push_back(std::move(r));
   if (flat) out.notes.push_back(std::to_string(flat) + " results on products: stored flat over the parts (first factor fastest), the field's factors last first");
 }
 
 // OPERATORS (§8a): a stored matrix is an import of a linear operator; one stated by its method (analytic) is made by the library's operator for its
 // kind from the manifold it acts on. Its two ends are slots x (from) and y (to). The kind names its library row where one exists.
 void map_operators(const Database& db, const fs::path& folder, const std::map<std::string, std::string>& library, const Imported& imported,
-                   const Named& ref, Mapped56& out) {
+                   const Named& ref, Known& known) {
+  Mapped56& out = known.out;
   static const std::map<std::string, std::string> kinds{
       {"hodge star", "L-H01"}, {"eigenvectors", "L-B05"}, {"analysis", "L-B05"}, {"inverse kernel", "L-M16"}, {"inverse remainder", "L-M16"},
       {"inverse source factor", "L-M16"}, {"whitener", "L-E11"}, {"forward", "L-M17"}, {"projector", "L-E11"}, {"ctf compensation", "L-E11"},
@@ -479,7 +574,7 @@ void map_operators(const Database& db, const fs::path& folder, const std::map<st
     return Json();
   };
   bool dropped = false;
-  for (const auto& r : db.all("SELECT * FROM operator WHERE status = 'complete' ORDER BY created_utc, id")) {
+  for (const auto& r : rows_to_map(db, known, "SELECT * FROM operator WHERE status = 'complete'", "id", "created_utc, id")) {
     const std::string kind = text(r, "kind"), layout = opt_text(r, "layout").value_or("dense");
     std::string library_id = kinds.count(kind) ? kinds.at(kind) : "";
     const auto from_cells = cells_of(opt_text(r, "from_cell").value_or("0")), to_cells = cells_of(opt_text(r, "to_cell").value_or("0"));
@@ -497,7 +592,7 @@ void map_operators(const Database& db, const fs::path& folder, const std::map<st
     rec.type = t;
     const auto end = [&](const char* direction, const char* name, const char* prefix, const std::vector<std::pair<std::int64_t, std::int64_t>>& cells) {
       Json slot{{"direction", direction}, {"position", 0}, {"name", name}, {"class", "field"}, {"degree", cells[0].first}, {"dual", cells[0].second}};
-      if (const auto m = opt_text(r, std::string(prefix) + "_manifold_id"); m && out.ids.count(*m)) slot["manifold_id"] = out.ids[*m];
+      if (const auto m = opt_text(r, std::string(prefix) + "_manifold_id")) if (const auto id = known.id(*m)) slot["manifold_id"] = *id;
       if (const auto vt = opt_text(r, std::string(prefix) + "_value_type")) {
         Json coefficients;
         value_type_into(coefficients, *vt, 1);
@@ -515,7 +610,7 @@ void map_operators(const Database& db, const fs::path& folder, const std::map<st
       if (const auto p = parsed(r, "params_json"); !p.is_null()) params["params"] = p;
       std::map<std::string, std::vector<std::string>> inputs;
       for (const char* end56 : {"from_manifold_id", "to_manifold_id"})
-        if (const auto m = opt_text(r, end56); m && out.ids.count(*m)) inputs[end56 == std::string("from_manifold_id") ? "from" : "to"] = {out.ids[*m]};
+        if (const auto m = opt_text(r, end56)) if (const auto id = known.id(*m)) inputs[end56 == std::string("from_manifold_id") ? "from" : "to"] = {*id};
       rec.derivation = Derivation{library.at(library_id), inputs, params, "schema 56"};
       rec.output = "operator";
       rec.arrays = {Json{{"part", "values"}, {"layout", "analytic"}, {"shape", shape}}};
@@ -534,30 +629,39 @@ void map_operators(const Database& db, const fs::path& folder, const std::map<st
       }
       dropped = dropped || opt_text(r, "method") || opt_text(r, "params_json");
     }
-    out.records.push_back(rec);
-    out.ids[text(r, "id")] = rec.id();
+    out.ids[text(r, "id")] = known.push(rec);
     ref(r, rec.id());
   }
   if (dropped) out.notes.push_back("stored operators: method and parameters are not kept (the matrix is the operator; a derivation records how one is made)");
 }
-}  // namespace
-
-Mapped56 map_package_56(const Database& db, const fs::path& folder) {
-  Mapped56 out;
-  const auto subject = db.one("SELECT id FROM subject LIMIT 1");
-  if (!subject) throw Error(code::not_found, folder.string() + ": no subject row");
-  out.subject_id = text(*subject, "id");
+void map_56(const Database& db, const fs::path& folder, Known& known) {
+  Mapped56& out = known.out;
+  // the package's own subject (its record names it; a registration also holds its templates' subjects, anchored)
+  if (const auto meta = db.one("SELECT value FROM meta WHERE key = 'package_json'")) out.subject_id = PackageRecord::from_json(Json::parse(text(*meta, "value"))).subject_id;
+  if (out.subject_id.empty()) {
+    const auto subject = db.one("SELECT id FROM subject LIMIT 1");
+    if (!subject) throw Error(code::not_found, folder.string() + ": no subject row");
+    out.subject_id = text(*subject, "id");
+  }
   // AN IMPORT IS ITS NODE: its path and the time its row was written (the row that owns the path: the path itself, else its nearest folder), never the
   // package's state, so a later write to the package leaves every other object's id as it was. A content-named source (a lookup table) has no row.
-  std::map<std::string, std::string> written;
-  for (const char* table : {"manifold", "field", "selection", "operator", "statistic"})
-    for (const auto& r : db.all(std::string("SELECT path, ") + (std::string(table) == "manifold" ? "coalesce(modified_utc, created_utc)" : "created_utc") +
-                                " AS t FROM " + table + " WHERE path IS NOT NULL"))
-      written[text(r, "path")] = opt_text(r, "t").value_or("");
+  std::map<std::string, std::optional<std::string>> written;   // a path -> when the row owning it was written, looked up once (one indexed read a table)
+  const auto written_at = [&](const std::string& path) -> std::optional<std::string> {
+    if (const auto w = written.find(path); w != written.end()) return w->second;
+    std::optional<std::string> t;
+    for (const char* table : {"manifold", "field", "selection", "operator"}) {
+      const std::string when = std::string(table) == "manifold" ? "coalesce(modified_utc, created_utc)" : "created_utc";
+      if (const auto r = db.one("SELECT " + when + " AS t FROM " + table + " WHERE subject_id = ? AND path = ?", {V(out.subject_id), V(path)})) {
+        t = opt_text(*r, "t").value_or("");
+        break;
+      }
+    }
+    return written[path] = t;
+  };
   const auto imported = [&](const std::string& path) {
     std::string key = path.substr(0, path.find('#'));
     for (;;) {
-      if (const auto it = written.find(key); it != written.end()) return ImportSource{path, 0, 0, "schema 56", "store 1 " + it->second};
+      if (const auto t = written_at(key)) return ImportSource{path, 0, 0, "schema 56", "store 1 " + *t};
       const auto slash = key.rfind('/');
       if (slash == std::string::npos) return ImportSource{path, 0, 0, "schema 56", "store 1"};
       key.resize(slash);
@@ -570,21 +674,23 @@ Mapped56 map_package_56(const Database& db, const fs::path& folder) {
 
   // coordinate systems: a FRAME (axes, stored or known by its name, or a transition to another) is a rank-0 manifold of its axes; any other is only a
   // line's coordinate, whose unit its positions field carries
-  std::map<std::string, std::string> units;   // a schema-56 coordinate system that is not a frame -> its unit
-  for (const auto& c : db.all("SELECT * FROM coordinate_system")) {
+  const auto is_frame = [](const Row& c) {
     const std::string name = text(c, "name");
-    const bool frame = opt_text(c, "axes") || known_axes(name) || name == "freesurfer" || name.rfind("voxel:", 0) == 0 ||
-                       opt_text(c, "transition") == std::optional<std::string>("operator");   // identity and power transitions are a line's coordinates
-    if (!frame) {
-      units[text(c, "id")] = opt_text(c, "unit").value_or("");
-      continue;
-    }
+    return opt_text(c, "axes") || known_axes(name) || name == "freesurfer" || name.rfind("voxel:", 0) == 0 ||
+           opt_text(c, "transition") == std::optional<std::string>("operator");   // identity and power transitions are a line's coordinates
+  };
+  const auto unit_of = [&](const std::string& cs56) -> std::optional<std::string> {   // a coordinate system that is not a frame: its unit
+    const auto c = db.one("SELECT * FROM coordinate_system WHERE id = ?", {V(cs56)});
+    if (!c || is_frame(*c)) return std::nullopt;
+    return opt_text(*c, "unit").value_or("");
+  };
+  for (const auto& c : rows_to_map(db, known, "SELECT * FROM coordinate_system WHERE 1", "id", "id")) {
+    if (!is_frame(c)) continue;
     ObjectRecord rec;
     rec.cls = "manifold";
     rec.source = imported("coordinate system " + text(c, "name"));
     rec.type = Json{{"n0", opt_text(c, "axes") ? 3 : 1}};
-    out.ids[text(c, "id")] = rec.id();
-    out.records.push_back(rec);
+    out.ids[text(c, "id")] = known.push(rec);
   }
   // the library's operators, by their row id (every store holds them: ObjectStore::create)
   std::map<std::string, std::string> library;
@@ -592,16 +698,25 @@ Mapped56 map_package_56(const Database& db, const fs::path& folder) {
   const std::string grid_id = library.at("L-M23");   // a regular grid's positions: point sampling and positions
 
   // manifolds; products and images are not objects: their factors are kept for the fields on them
-  const auto manifolds = db.all("SELECT m.*, t.closed AS closed, g.form AS geometry_form, g.positions_path AS positions_path, "
-                                "g.coordinate_system_id AS coordinate_system_id FROM manifold m LEFT JOIN topology t ON t.id = m.topology_id "
-                                "LEFT JOIN geometry g ON g.id = m.geometry_id WHERE m.status = 'complete' ORDER BY m.created_utc, m.id");
+  const auto manifolds = rows_to_map(db, known, "SELECT m.*, t.closed AS closed, g.form AS geometry_form, g.positions_path AS positions_path, "
+                                     "g.coordinate_system_id AS coordinate_system_id FROM manifold m LEFT JOIN topology t ON t.id = m.topology_id "
+                                     "LEFT JOIN geometry g ON g.id = m.geometry_id WHERE m.status = 'complete'", "m.id", "m.created_utc, m.id");
   std::vector<const Row*> later;   // products and images, after their factors
+  // ANCHORED rows: another package's own rows copied in to be named here (a registration's templates); their arrays stay in that package, their home
+  const bool anchors = db.one("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'anchor_row'").has_value();
+  const auto home_of = [&](const std::string& table, const std::string& id56) -> std::optional<std::string> {
+    if (!anchors) return std::nullopt;
+    const auto a = db.one("SELECT from_subject_id FROM anchor_row WHERE table_name = ? AND row_id = ?", {V(table), V(id56)});
+    return a ? std::optional<std::string>(text(*a, "from_subject_id")) : std::nullopt;
+  };
   for (const auto& m : manifolds) {
     const std::string type = text(m, "type"), id56 = text(m, "id");
     if (type == "product" || type == "image" || type == "volume") { later.push_back(&m); continue; }
+    const auto home = home_of("manifold", id56);   // kept here as its home's object: its counts from the row, its arrays and positions its home's
     ObjectRecord rec;
     rec.cls = "manifold";
     rec.source = imported(text(m, "path"));
+    if (home) rec.home = *home;
     const std::int64_t n0 = number(m, "n_vertices").value_or(0);
     Json t{{"n0", n0}};
     const bool closed = number(m, "closed").value_or(0) == 1;
@@ -610,8 +725,9 @@ Mapped56 map_package_56(const Database& db, const fs::path& folder) {
     if (type == "surface" || type == "tetrahedral") {
       const auto faces = db.one("SELECT c.path FROM topology_cell c JOIN manifold m ON m.topology_id = c.topology_id WHERE m.id = ? AND c.rank = 2", {id56});
       std::int64_t nf = number(m, "n_faces").value_or(-1), ne = number(m, "n_edges").value_or(-1);
-      if (nf < 0 && faces) nf = cell_rows(folder, text(*faces, "path"));
-      if (ne < 0 && faces) ne = edges_of_faces(folder, text(*faces, "path"));
+      if (nf < 0 && faces && !home) nf = cell_rows(folder, text(*faces, "path"));
+      if (ne < 0 && faces && !home) ne = edges_of_faces(folder, text(*faces, "path"));
+      if ((nf < 0 || ne < 0) && home) { out.notes.push_back(text(m, "path") + ": anchored from another package with no counts in its row; kept by its home"); continue; }
       if (nf < 0 || ne < 0) throw Error(code::invalid_argument, text(m, "path") + ": a surface with no face array and no stated counts");
       t["n1"] = ne;
       t["n2"] = nf;
@@ -619,15 +735,15 @@ Mapped56 map_package_56(const Database& db, const fs::path& folder) {
     if (type == "tetrahedral") t["n3"] = number(m, "n_volumes").value_or(0);
     rec.type = t;
     // its cells as vertex lists (`cells_1` edges, `cells_2` faces, `cells_3` volumes), from which the boundary maps are made; a path or a cycle stores none
-    for (const auto& c : db.all("SELECT c.rank, c.path FROM topology_cell c JOIN manifold m ON m.topology_id = c.topology_id WHERE m.id = ? ORDER BY c.rank", {id56})) {
+    for (const auto& c : home ? std::vector<Row>{} : db.all("SELECT c.rank, c.path FROM topology_cell c JOIN manifold m ON m.topology_id = c.topology_id WHERE m.id = ? ORDER BY c.rank", {id56})) {
       const FolderStore store(folder);
       const ArrayReader cells = ArrayReader::open(store, text(c, "path"));
       rec.arrays.push_back(Json{{"part", "cells_" + std::to_string(number(c, "rank").value_or(0))}, {"layout", "dense"}, {"dtype", zarr_dtype(folder, text(c, "path"))},
                                 {"shape", cells.shape()}, {"path", text(c, "path")}});
     }
-    const std::string id = out.ids[id56] = rec.id();
-    out.records.push_back(rec);
+    const std::string id = out.ids[id56] = known.push(rec);
     ref(m, id);
+    if (home) continue;
 
     // its geometry: stored positions, or a regular grid made from origin and spacing
     const auto cs = opt_text(m, "coordinate_system_id");
@@ -637,17 +753,16 @@ Mapped56 map_package_56(const Database& db, const fs::path& folder) {
       pos.cls = "field";
       pos.source = imported(path);
       pos.type = Json{{"value_structure", "torsor"}, {"number_system", "real"}, {"n_components", 3}};
-      if (cs && out.ids.count(*cs)) pos.type["coordinate_system"] = out.ids[*cs];
-      else if (cs && units.count(*cs) && !units[*cs].empty()) pos.type["unit"] = units[*cs];
+      if (const auto frame = cs ? known.id(*cs) : std::nullopt) pos.type["coordinate_system"] = *frame;
+      else if (const auto unit = cs ? unit_of(*cs) : std::nullopt; unit && !unit->empty()) pos.type["unit"] = *unit;
       pos.factors = {Json{{"position", 0}, {"manifold_id", id}, {"degree", 0}}};
       pos.arrays = {Json{{"part", "values"}, {"layout", "dense"}, {"dtype", zarr_dtype(folder, path)}, {"shape", {n0, 3}}, {"path", path}}};
-      out.records.push_back(pos);
-      out.refs.emplace_back(RefScope{out.subject_id, ""}, text(m, "name") + " positions", pos.id());
+      out.refs.emplace_back(RefScope{out.subject_id, ""}, text(m, "name") + " positions", known.push(pos));
     } else if (opt_text(m, "geometry_form") == std::optional<std::string>("closed_form")) {
       const auto d = db.one("SELECT * FROM geometry_dimension WHERE geometry_id = ? ORDER BY ordinal LIMIT 1", {text(m, "geometry_id")});
       if (d) {
         std::string unit = opt_text(*d, "unit").value_or("");
-        if (unit.empty() && cs && units.count(*cs)) unit = units[*cs];
+        if (unit.empty() && cs) unit = unit_of(*cs).value_or("");
         ObjectRecord pos;
         pos.cls = "field";
         pos.derivation = Derivation{grid_id, {{"on", {id}}}, Json{{"type", "regular grid"}, {"origin", real(*d, "origin").value_or(0)},
@@ -656,33 +771,31 @@ Mapped56 map_package_56(const Database& db, const fs::path& folder) {
         pos.type = Json{{"value_structure", "torsor"}, {"number_system", "real"}, {"unit", unit}};
         pos.factors = {Json{{"position", 0}, {"manifold_id", id}, {"degree", 0}}};
         pos.arrays = {Json{{"part", "values"}, {"layout", "analytic"}, {"shape", {n0}}}};
-        out.records.push_back(pos);
-        out.refs.emplace_back(RefScope{out.subject_id, ""}, text(m, "name") + " positions", pos.id());
+        out.refs.emplace_back(RefScope{out.subject_id, ""}, text(m, "name") + " positions", known.push(pos));
       }
     }
   }
   for (const Row* m : later) {
     std::vector<std::string> f;
     for (const auto& d : db.all("SELECT * FROM geometry_dimension WHERE geometry_id = ? ORDER BY ordinal", {text(*m, "geometry_id")})) {
-      if (const auto mid = opt_text(d, "manifold_id"); mid && out.ids.count(*mid)) { f.push_back(out.ids[*mid]); continue; }
+      if (const auto mid = opt_text(d, "manifold_id") ? known.id(*opt_text(d, "manifold_id")) : std::nullopt) { f.push_back(*mid); continue; }
       // an image's axis with no manifold of its own: a line made for it
       ObjectRecord axis;
       axis.cls = "manifold";
       axis.source = imported(text(*m, "path") + "#axis" + std::to_string(number(d, "ordinal").value_or(0)));
       const std::int64_t n = number(d, "n_vertices").value_or(0);
       axis.type = Json{{"n0", n}, {"n1", std::max<std::int64_t>(n - 1, 0)}};
-      out.records.push_back(axis);
-      f.push_back(axis.id());
+      f.push_back(known.push(axis));
     }
     out.factors[text(*m, "id")] = f;
   }
 
   // fields: factors from their manifold, coefficients from their value type, one array row
-  for (const auto& r : db.all("SELECT * FROM field WHERE status = 'complete' ORDER BY created_utc, id")) {
+  for (const auto& r : rows_to_map(db, known, "SELECT * FROM field WHERE status = 'complete'", "id", "created_utc, id")) {
     const std::string mid = text(r, "manifold_id");
     std::vector<std::string> on;
-    if (out.factors.count(mid)) on = out.factors[mid];
-    else if (out.ids.count(mid)) on = {out.ids[mid]};
+    if (const auto f = known.factors(mid)) on = *f;
+    else if (const auto i = known.id(mid)) on = {*i};
     else { out.notes.push_back(text(r, "path") + ": its manifold is not mapped; the field is left out"); continue; }
     ObjectRecord rec;
     rec.cls = "field";
@@ -694,12 +807,13 @@ Mapped56 map_package_56(const Database& db, const fs::path& folder) {
     std::vector<std::int64_t> shape;
     bool placed = false;
     for (std::size_t k = 0; k < on.size(); ++k) {
-      const auto mt = std::find_if(out.records.begin(), out.records.end(), [&](const ObjectRecord& x) { return x.id() == on[k]; });
-      const bool line = mt != out.records.end() && mt->type.contains("n1") && !mt->type.contains("n2") && mt->type["n0"].get<std::int64_t>() > 0;
+      const ObjectRecord* mt = known.record(on[k]);
+      const auto has = [&](const std::string& c) { return mt && mt->type.contains(c) && !mt->type[c].is_null(); };
+      const bool line = has("n1") && !has("n2") && mt->type["n0"].get<std::int64_t>() > 0;
       const std::int64_t deg = (!placed && !line) ? degree : 0;
       placed = placed || !line;
       rec.factors.push_back(Json{{"position", static_cast<std::int64_t>(k)}, {"manifold_id", on[k]}, {"degree", deg}});
-      if (mt != out.records.end()) shape.push_back(mt->type[std::string("n") + std::to_string(deg)].get<std::int64_t>());
+      if (has("n" + std::to_string(deg))) shape.push_back(mt->type["n" + std::to_string(deg)].get<std::int64_t>());
     }
     if (!placed && degree != 0) rec.factors[0]["degree"] = degree;
     if (t["n_components"].get<std::int64_t>() > 1) shape.push_back(t["n_components"].get<std::int64_t>());
@@ -717,14 +831,75 @@ Mapped56 map_package_56(const Database& db, const fs::path& folder) {
     if (const auto c = parsed(r, "fill_value_json"); !c.is_null()) a["fill_value"] = c;
     if (const auto n = number(r, "nnz")) a["nnz"] = *n;
     rec.arrays = {a};
-    const std::string id = out.ids[text(r, "id")] = rec.id();
-    out.records.push_back(rec);
+    const std::string id = out.ids[text(r, "id")] = known.push(rec);
     ref(r, id);
   }
-  map_selections(db, folder, library, imported, ref, out);
-  map_measurements(db, folder, imported, ref, out);
-  map_operators(db, folder, library, imported, ref, out);
+  map_selections(db, folder, library, imported, ref, known);
+  map_measurements(db, folder, imported, ref, known);
+  map_operators(db, folder, library, imported, ref, known);
+}
+}  // namespace
+
+namespace {
+// ONE READ TRANSACTION for a whole mapping: a statement outside one takes and drops the database's shared lock, which cost most of a mapping's time
+struct ReadTransaction {
+  const Database& db;
+  bool began;
+  explicit ReadTransaction(const Database& d) : db(d), began(sqlite3_get_autocommit(static_cast<sqlite3*>(d.handle())) != 0) { if (began) db.execute("BEGIN"); }
+  ~ReadTransaction() {
+    if (began) try { db.execute("COMMIT"); } catch (...) {}
+  }
+};
+}  // namespace
+
+Mapped56 map_package_56(const Database& db, const fs::path& folder) {
+  Mapped56 out;
+  Known known{out};
+  const ReadTransaction reading(db);
+  map_56(db, folder, known);
   return out;
+}
+
+Mapped56 map_rows_56(const Database& db, const fs::path& folder, const std::set<std::string>& rows, const ObjectStore& kept) {
+  Mapped56 out;
+  Known known{out, &rows, &kept};
+  const ReadTransaction reading(db), reading_kept(kept.database());
+  map_56(db, folder, known);
+  return out;
+}
+
+std::set<std::string> keep_mapped(ObjectStore& store, const Mapped56& m, const Database& db) {
+  Database& s = store.database();
+  if (!s.one("SELECT 1 FROM subject WHERE id = ?", {V(m.subject_id)})) {
+    const auto subject = db.one("SELECT id, name, kind FROM subject WHERE id = ?", {V(m.subject_id)});
+    if (!subject) throw Error(code::not_found, "no subject row " + m.subject_id);
+    store.add_subject(m.subject_id, text(*subject, "name"), opt_text(*subject, "kind") == std::optional<std::string>("template") ? "template" : "subject");
+  }
+  for (const auto& a : db.all("SELECT * FROM acquisition ORDER BY id")) {
+    if (s.one("SELECT 1 FROM acquisition WHERE id = ?", {V(text(a, "id"))})) continue;
+    Json entities = Json::object();
+    for (const char* e : {"ses", "task", "run", "acq", "proc", "split"}) if (const auto v = opt_text(a, e)) entities[e] = *v;
+    store.add_acquisition(text(a, "id"), text(a, "subject_id"), text(a, "label"), entities);
+  }
+  std::set<std::string> ids;
+  for (const auto& r : m.records) ids.insert(store.keep(r));
+  for (const auto& [scope, name, id] : m.refs) store.set_ref(scope, name, id);
+  s.tx([&] {
+    for (const auto& [manifold, grid] : m.grids)
+      s.execute("INSERT OR REPLACE INTO grid (manifold_id, kind, depth, parameters) VALUES (?, ?, ?, ?)",
+                {V(manifold), V(grid.value("kind", std::string("dyadic"))), V(grid.value("depth", std::int64_t(0))), V(canonical_json(grid.value("parameters", Json::object())))});
+    for (const auto& [row, id] : m.ids) s.execute("INSERT OR REPLACE INTO from_56 (row_id, object_id, factors) VALUES (?, ?, NULL)", {V(row), V(id)});
+    for (const auto& [row, f] : m.factors) s.execute("INSERT OR REPLACE INTO from_56 (row_id, object_id, factors) VALUES (?, NULL, ?)", {V(row), V(Json(f).dump())});
+  });
+  // checked: every object kept is read back, every name resolves to the object it was last given
+  for (const auto& id : ids)
+    if (!store.object(id)) throw Error(code::hash_mismatch, "object " + id + " was not kept");
+  std::map<std::tuple<std::string, std::string, std::string>, std::string> last;
+  for (const auto& [scope, name, id] : m.refs) last[{scope.subject_id, scope.acquisition_id, name}] = id;
+  for (const auto& [key, id] : last)
+    if (store.resolve(RefScope{std::get<0>(key), std::get<1>(key)}, std::get<2>(key)) != std::optional<std::string>(id))
+      throw Error(code::hash_mismatch, "the name '" + std::get<2>(key) + "' does not resolve to its object");
+  return ids;
 }
 
 namespace {
@@ -744,25 +919,7 @@ Json migrate_one(const fs::path& package, const StoreMigration& options) {
   } discard{target, options.dry_run};
   {
     ObjectStore store = ObjectStore::create(target);
-    const auto subject = db.one("SELECT id, name, kind FROM subject LIMIT 1");
-    store.add_subject(m.subject_id, text(*subject, "name"), opt_text(*subject, "kind").value_or("subject"));
-    for (const auto& a : db.all("SELECT * FROM acquisition ORDER BY id")) {
-      Json entities = Json::object();
-      for (const char* e : {"ses", "task", "run", "acq", "proc", "split"}) if (const auto v = opt_text(a, e)) entities[e] = *v;
-      store.add_acquisition(text(a, "id"), text(a, "subject_id"), text(a, "label"), entities);
-    }
-    std::set<std::string> ids;
-    for (const auto& r : m.records) ids.insert(store.keep(r));
-    for (const auto& [scope, name, id] : m.refs) store.set_ref(scope, name, id);
-    // checked: every object kept is read back, every name resolves to the object it was last given
-    for (const auto& id : ids)
-      if (!store.object(id)) throw Error(code::hash_mismatch, target.string() + ": object " + id + " was not kept");
-    std::map<std::tuple<std::string, std::string, std::string>, std::string> last;
-    for (const auto& [scope, name, id] : m.refs) last[{scope.subject_id, scope.acquisition_id, name}] = id;
-    for (const auto& [key, id] : last)
-      if (store.resolve(RefScope{std::get<0>(key), std::get<1>(key)}, std::get<2>(key)) != std::optional<std::string>(id))
-        throw Error(code::hash_mismatch, target.string() + ": the name '" + std::get<2>(key) + "' does not resolve to its object");
-    report["objects_kept"] = ids.size();
+    report["objects_kept"] = keep_mapped(store, m, db).size();
     store.close();
   }
   if (options.dry_run) {

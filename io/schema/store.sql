@@ -147,6 +147,15 @@ CREATE TABLE ref (
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX ref_object ON ref (object_id);   -- the names an object has
 
+-- TRANSITIONAL, removed with schema 56: the schema-56 row each kept object was mapped from (a product or an image manifold, which is no object, keeps
+-- its factors), so that a writer keeps only the objects of the rows it wrote and resolves the rows they name here
+CREATE TABLE from_56 (
+  row_id    TEXT PRIMARY KEY,
+  object_id TEXT REFERENCES object (id),
+  factors   TEXT,                        -- JSON: the factors' object ids, for a product or an image
+  CHECK ((object_id IS NULL) <> (factors IS NULL))
+) WITHOUT ROWID;
+
 -- ── types ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 -- a manifold is a cell complex: its cells by rank (the boundaries are arrays: part 'boundary_<k>'); geometry is fields on it
 CREATE TABLE manifold_type (
