@@ -91,6 +91,7 @@ def generate() -> str:
          "",
          '#include "nxr/io/database.h"',
          '#include "nxr/io/json_text.h"',
+         '#include "nxr/io/store/column.h"',
          "",
          "namespace nxr::io::orm {",
          ""]
@@ -101,6 +102,11 @@ def generate() -> str:
         L.append(f'  static constexpr const char* table = "{name}";')
         for col, ty, opt, _ in cols:
             L.append(f"  {'std::optional<' + ty + '>' if opt else ty} {member(col)}{'' if opt else '{}'};")
+        L.append("  // its columns, for conditions (query.h): `" + s + "::col::" + member(cols[0][0]) + "`")
+        L.append("  struct col {")
+        for col, ty, opt, _ in cols:
+            L.append(f'    static constexpr Column<{ty}> {member(col)}{{"{name}", "{col}"}};')
+        L.append("  };")
         L.append(f"  static {s} from_row(const Row& r) {{")
         L.append(f"    {s} x;")
         for col, ty, opt, _ in cols:
