@@ -767,32 +767,44 @@ struct Array {
 struct ManifoldAttributes {
   static constexpr const char* table = "manifold_attributes";
   std::string object_id{};
-  std::optional<std::int64_t> n0;
-  std::optional<std::int64_t> n1;
-  std::optional<std::int64_t> n2;
-  std::optional<std::int64_t> n3;
-  std::optional<std::int64_t> rank;
   std::optional<std::string> kind;
+  std::optional<std::int64_t> rank;
+  std::optional<std::int64_t> n_vertices;
+  std::optional<std::int64_t> n_edges;
+  std::optional<std::int64_t> n_faces;
+  std::optional<std::int64_t> n_volumes;
+  std::optional<std::string> grid;
+  std::optional<std::int64_t> grid_depth;
+  std::optional<std::string> coordinate_system;
+  std::optional<std::string> unit;
   static ManifoldAttributes from_row(const Row& r) {
     ManifoldAttributes x;
     x.object_id = text(r, "object_id");
-    x.n0 = is_null(r, "n0") ? std::nullopt : std::optional<std::int64_t>(integer(r, "n0"));
-    x.n1 = is_null(r, "n1") ? std::nullopt : std::optional<std::int64_t>(integer(r, "n1"));
-    x.n2 = is_null(r, "n2") ? std::nullopt : std::optional<std::int64_t>(integer(r, "n2"));
-    x.n3 = is_null(r, "n3") ? std::nullopt : std::optional<std::int64_t>(integer(r, "n3"));
-    x.rank = is_null(r, "rank") ? std::nullopt : std::optional<std::int64_t>(integer(r, "rank"));
     x.kind = opt_text(r, "kind");
+    x.rank = is_null(r, "rank") ? std::nullopt : std::optional<std::int64_t>(integer(r, "rank"));
+    x.n_vertices = is_null(r, "n_vertices") ? std::nullopt : std::optional<std::int64_t>(integer(r, "n_vertices"));
+    x.n_edges = is_null(r, "n_edges") ? std::nullopt : std::optional<std::int64_t>(integer(r, "n_edges"));
+    x.n_faces = is_null(r, "n_faces") ? std::nullopt : std::optional<std::int64_t>(integer(r, "n_faces"));
+    x.n_volumes = is_null(r, "n_volumes") ? std::nullopt : std::optional<std::int64_t>(integer(r, "n_volumes"));
+    x.grid = opt_text(r, "grid");
+    x.grid_depth = is_null(r, "grid_depth") ? std::nullopt : std::optional<std::int64_t>(integer(r, "grid_depth"));
+    x.coordinate_system = opt_text(r, "coordinate_system");
+    x.unit = opt_text(r, "unit");
     return x;
   }
   Json to_json() const {
     Json j = Json::object();
     j["object_id"] = object_id;
-    j["n0"] = n0 ? Json(*n0) : Json();
-    j["n1"] = n1 ? Json(*n1) : Json();
-    j["n2"] = n2 ? Json(*n2) : Json();
-    j["n3"] = n3 ? Json(*n3) : Json();
-    j["rank"] = rank ? Json(*rank) : Json();
     j["kind"] = kind ? Json(*kind) : Json();
+    j["rank"] = rank ? Json(*rank) : Json();
+    j["n_vertices"] = n_vertices ? Json(*n_vertices) : Json();
+    j["n_edges"] = n_edges ? Json(*n_edges) : Json();
+    j["n_faces"] = n_faces ? Json(*n_faces) : Json();
+    j["n_volumes"] = n_volumes ? Json(*n_volumes) : Json();
+    j["grid"] = grid ? Json(*grid) : Json();
+    j["grid_depth"] = grid_depth ? Json(*grid_depth) : Json();
+    j["coordinate_system"] = coordinate_system ? Json(*coordinate_system) : Json();
+    j["unit"] = unit ? Json(*unit) : Json();
     return j;
   }
 };
@@ -806,9 +818,16 @@ struct FieldAttributes {
   std::optional<std::int64_t> n_components;
   std::optional<std::string> unit;
   std::optional<std::string> values_in;
+  std::optional<std::string> coordinate_system;
+  std::optional<std::string> value_type;
   std::optional<std::int64_t> n_factors;
   std::optional<std::int64_t> degree;
   std::optional<std::string> domain;
+  std::optional<std::string> factors;
+  std::optional<std::string> cell;
+  std::optional<std::string> data_type;
+  std::optional<std::string> layout;
+  std::optional<std::int64_t> nnz;
   static FieldAttributes from_row(const Row& r) {
     FieldAttributes x;
     x.object_id = text(r, "object_id");
@@ -817,9 +836,16 @@ struct FieldAttributes {
     x.n_components = is_null(r, "n_components") ? std::nullopt : std::optional<std::int64_t>(integer(r, "n_components"));
     x.unit = opt_text(r, "unit");
     x.values_in = opt_text(r, "values_in");
+    x.coordinate_system = opt_text(r, "coordinate_system");
+    x.value_type = opt_text(r, "value_type");
     x.n_factors = is_null(r, "n_factors") ? std::nullopt : std::optional<std::int64_t>(integer(r, "n_factors"));
     x.degree = is_null(r, "degree") ? std::nullopt : std::optional<std::int64_t>(integer(r, "degree"));
     x.domain = opt_text(r, "domain");
+    x.factors = opt_text(r, "factors");
+    x.cell = opt_text(r, "cell");
+    x.data_type = opt_text(r, "data_type");
+    x.layout = opt_text(r, "layout");
+    x.nnz = is_null(r, "nnz") ? std::nullopt : std::optional<std::int64_t>(integer(r, "nnz"));
     return x;
   }
   Json to_json() const {
@@ -830,9 +856,16 @@ struct FieldAttributes {
     j["n_components"] = n_components ? Json(*n_components) : Json();
     j["unit"] = unit ? Json(*unit) : Json();
     j["values_in"] = values_in ? Json(*values_in) : Json();
+    j["coordinate_system"] = coordinate_system ? Json(*coordinate_system) : Json();
+    j["value_type"] = value_type ? Json(*value_type) : Json();
     j["n_factors"] = n_factors ? Json(*n_factors) : Json();
     j["degree"] = degree ? Json(*degree) : Json();
     j["domain"] = domain ? Json(*domain) : Json();
+    j["factors"] = factors ? Json(*factors) : Json();
+    j["cell"] = cell ? Json(*cell) : Json();
+    j["data_type"] = data_type ? Json(*data_type) : Json();
+    j["layout"] = layout ? Json(*layout) : Json();
+    j["nnz"] = nnz ? Json(*nnz) : Json();
     return j;
   }
 };
@@ -844,20 +877,44 @@ struct OperatorAttributes {
   std::optional<std::string> library_id;
   std::optional<std::string> name;
   std::optional<std::string> form;
+  std::optional<std::string> kind;
   std::optional<std::string> family;
   std::optional<std::string> toolbox;
   std::optional<std::int64_t> layer;
   std::optional<std::string> linearity;
+  std::optional<std::string> from_manifold;
+  std::optional<std::string> from_cell;
+  std::optional<std::string> from_value_structure;
+  std::optional<std::string> to_manifold;
+  std::optional<std::string> to_cell;
+  std::optional<std::string> to_value_structure;
+  std::optional<std::string> layout;
+  std::optional<std::string> data_type;
+  std::optional<std::int64_t> nnz;
+  std::optional<std::int64_t> n_rows;
+  std::optional<std::int64_t> n_cols;
   static OperatorAttributes from_row(const Row& r) {
     OperatorAttributes x;
     x.object_id = text(r, "object_id");
     x.library_id = opt_text(r, "library_id");
     x.name = opt_text(r, "name");
     x.form = opt_text(r, "form");
+    x.kind = opt_text(r, "kind");
     x.family = opt_text(r, "family");
     x.toolbox = opt_text(r, "toolbox");
     x.layer = is_null(r, "layer") ? std::nullopt : std::optional<std::int64_t>(integer(r, "layer"));
     x.linearity = opt_text(r, "linearity");
+    x.from_manifold = opt_text(r, "from_manifold");
+    x.from_cell = opt_text(r, "from_cell");
+    x.from_value_structure = opt_text(r, "from_value_structure");
+    x.to_manifold = opt_text(r, "to_manifold");
+    x.to_cell = opt_text(r, "to_cell");
+    x.to_value_structure = opt_text(r, "to_value_structure");
+    x.layout = opt_text(r, "layout");
+    x.data_type = opt_text(r, "data_type");
+    x.nnz = is_null(r, "nnz") ? std::nullopt : std::optional<std::int64_t>(integer(r, "nnz"));
+    x.n_rows = is_null(r, "n_rows") ? std::nullopt : std::optional<std::int64_t>(integer(r, "n_rows"));
+    x.n_cols = is_null(r, "n_cols") ? std::nullopt : std::optional<std::int64_t>(integer(r, "n_cols"));
     return x;
   }
   Json to_json() const {
@@ -866,10 +923,22 @@ struct OperatorAttributes {
     j["library_id"] = library_id ? Json(*library_id) : Json();
     j["name"] = name ? Json(*name) : Json();
     j["form"] = form ? Json(*form) : Json();
+    j["kind"] = kind ? Json(*kind) : Json();
     j["family"] = family ? Json(*family) : Json();
     j["toolbox"] = toolbox ? Json(*toolbox) : Json();
     j["layer"] = layer ? Json(*layer) : Json();
     j["linearity"] = linearity ? Json(*linearity) : Json();
+    j["from_manifold"] = from_manifold ? Json(*from_manifold) : Json();
+    j["from_cell"] = from_cell ? Json(*from_cell) : Json();
+    j["from_value_structure"] = from_value_structure ? Json(*from_value_structure) : Json();
+    j["to_manifold"] = to_manifold ? Json(*to_manifold) : Json();
+    j["to_cell"] = to_cell ? Json(*to_cell) : Json();
+    j["to_value_structure"] = to_value_structure ? Json(*to_value_structure) : Json();
+    j["layout"] = layout ? Json(*layout) : Json();
+    j["data_type"] = data_type ? Json(*data_type) : Json();
+    j["nnz"] = nnz ? Json(*nnz) : Json();
+    j["n_rows"] = n_rows ? Json(*n_rows) : Json();
+    j["n_cols"] = n_cols ? Json(*n_cols) : Json();
     return j;
   }
 };
@@ -881,24 +950,40 @@ struct SelectionAttributes {
   std::optional<std::string> kind;
   std::optional<std::int64_t> code;
   std::optional<std::string> lookup;
-  std::optional<std::string> manifold_id;
+  std::optional<std::string> manifold;
   std::optional<std::int64_t> degree;
   std::optional<std::int64_t> dual;
   std::optional<std::int64_t> level;
+  std::optional<std::string> cell;
+  std::optional<std::string> factors;
   std::optional<std::int64_t> n_elements;
   std::optional<std::int64_t> n_centres;
+  std::optional<std::string> function;
+  std::optional<std::string> centres;
+  std::optional<std::string> extents;
+  std::optional<std::string> values;
+  std::optional<std::string> unit;
+  std::optional<std::string> field;
   static SelectionAttributes from_row(const Row& r) {
     SelectionAttributes x;
     x.object_id = text(r, "object_id");
     x.kind = opt_text(r, "kind");
     x.code = is_null(r, "code") ? std::nullopt : std::optional<std::int64_t>(integer(r, "code"));
     x.lookup = opt_text(r, "lookup");
-    x.manifold_id = opt_text(r, "manifold_id");
+    x.manifold = opt_text(r, "manifold");
     x.degree = is_null(r, "degree") ? std::nullopt : std::optional<std::int64_t>(integer(r, "degree"));
     x.dual = is_null(r, "dual") ? std::nullopt : std::optional<std::int64_t>(integer(r, "dual"));
     x.level = is_null(r, "level") ? std::nullopt : std::optional<std::int64_t>(integer(r, "level"));
+    x.cell = opt_text(r, "cell");
+    x.factors = opt_text(r, "factors");
     x.n_elements = is_null(r, "n_elements") ? std::nullopt : std::optional<std::int64_t>(integer(r, "n_elements"));
     x.n_centres = is_null(r, "n_centres") ? std::nullopt : std::optional<std::int64_t>(integer(r, "n_centres"));
+    x.function = opt_text(r, "function");
+    x.centres = opt_text(r, "centres");
+    x.extents = opt_text(r, "extents");
+    x.values = opt_text(r, "values");
+    x.unit = opt_text(r, "unit");
+    x.field = opt_text(r, "field");
     return x;
   }
   Json to_json() const {
@@ -907,12 +992,20 @@ struct SelectionAttributes {
     j["kind"] = kind ? Json(*kind) : Json();
     j["code"] = code ? Json(*code) : Json();
     j["lookup"] = lookup ? Json(*lookup) : Json();
-    j["manifold_id"] = manifold_id ? Json(*manifold_id) : Json();
+    j["manifold"] = manifold ? Json(*manifold) : Json();
     j["degree"] = degree ? Json(*degree) : Json();
     j["dual"] = dual ? Json(*dual) : Json();
     j["level"] = level ? Json(*level) : Json();
+    j["cell"] = cell ? Json(*cell) : Json();
+    j["factors"] = factors ? Json(*factors) : Json();
     j["n_elements"] = n_elements ? Json(*n_elements) : Json();
     j["n_centres"] = n_centres ? Json(*n_centres) : Json();
+    j["function"] = function ? Json(*function) : Json();
+    j["centres"] = centres ? Json(*centres) : Json();
+    j["extents"] = extents ? Json(*extents) : Json();
+    j["values"] = values ? Json(*values) : Json();
+    j["unit"] = unit ? Json(*unit) : Json();
+    j["field"] = field ? Json(*field) : Json();
     return j;
   }
 };

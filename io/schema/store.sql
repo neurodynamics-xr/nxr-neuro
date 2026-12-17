@@ -289,26 +289,44 @@ CREATE TABLE array (
   CHECK ((layout IN ('csr', 'csc')) = (nnz IS NOT NULL))
 ) STRICT, WITHOUT ROWID;
 
--- ── DERIVED ATTRIBUTES: computed from the stored ones, never stored (one definition, read by every host) ─────────────────────────────────────────
--- a manifold's KIND, the convenience name every caller uses, from its rank and what is stored with it:
---   points (rank 0) · line (rank 1 in consecutive order: time, frequency, an axis) · curve (a line with positions in space: a fibre)
---   · graph (rank 1 with its edges stored) · surface (rank 2) · tetrahedral (rank 3)
+-- THE CLASSES' ATTRIBUTES (design §8c, one layer): each view's row is its class's attributes, every column named as the class names it; the generator
+-- writes the classes' accessors from these columns, and nothing renames or computes an attribute elsewhere.
+
+-- a manifold: its cell counts, rank and convenience kind (points, line, curve, graph, surface, tetrahedral), its grid, its positions' frame and unit
 CREATE VIEW manifold_attributes AS
-SELECT m.object_id AS object_id, m.n0 AS n0, m.n1 AS n1, m.n2 AS n2, m.n3 AS n3, m.rank AS rank,
+SELECT m.object_id AS object_id,
        CAST(CASE m.rank WHEN 3 THEN 'tetrahedral' WHEN 2 THEN 'surface'
             WHEN 1 THEN (CASE
               WHEN EXISTS (SELECT 1 FROM array a WHERE a.object_id = m.object_id AND a.part = 'cells_1') THEN 'graph'
               WHEN EXISTS (SELECT 1 FROM factor x JOIN field_type p ON p.object_id = x.object_id
                            WHERE x.manifold_id = m.object_id AND x.degree = 0 AND p.value_structure = 'torsor' AND p.n_components >= 2) THEN 'curve'
               ELSE 'line' END)
-            ELSE 'points' END AS TEXT) AS kind
-FROM manifold_type m;
+            ELSE 'points' END AS TEXT) AS kind,
+       m.rank AS rank, m.n0 AS n_vertices, m.n1 AS n_edges, m.n2 AS n_faces, m.n3 AS n_volumes,
+       g.kind AS grid, g.depth AS grid_depth,
+       (SELECT p.coordinate_system FROM factor x JOIN field_type p ON p.object_id = x.object_id
+        WHERE x.manifold_id = m.object_id AND x.degree = 0 AND p.value_structure = 'torsor' LIMIT 1) AS coordinate_system,
+       (SELECT p.unit FROM factor x JOIN field_type p ON p.object_id = x.object_id
+        WHERE x.manifold_id = m.object_id AND x.degree = 0 AND p.value_structure = 'torsor' LIMIT 1) AS unit
+FROM manifold_type m LEFT JOIN grid g ON g.manifold_id = m.object_id;
 
--- a field's DOMAIN: its factors' count and total degree, and its convenience name: the factor's kind for one factor; image (two lines) and
--- volume (three lines) for a grid, which is a product of lines and not an object of its own; product otherwise
+-- a field: its values' structure and its reading as a value type; its domain (the factor's kind for one factor; image or volume for two or three
+-- lines, a grid that is no object of its own; product otherwise), its factors in order, the cell its values sit on; its values array
 CREATE VIEW field_attributes AS
 SELECT f.object_id AS object_id, f.value_structure AS value_structure, f.number_system AS number_system, f.n_components AS n_components,
-       f.unit AS unit, f.values_in AS values_in,
+       f.unit AS unit, f.values_in AS values_in, f.coordinate_system AS coordinate_system,
+       CAST(CASE
+         WHEN f.values_in IS NOT NULL THEN 'integer'
+         WHEN f.value_structure = 'ordered_vector_space' AND f.number_system = 'real' AND f.n_components = 1 THEN 'scalar'
+         WHEN f.value_structure = 'ordered_group' AND f.number_system = 'integer' AND f.n_components = 1 THEN 'integer'
+         WHEN f.value_structure = 'vector_space' AND f.number_system = 'complex' AND f.n_components = 1 THEN 'complex'
+         WHEN f.value_structure = 'vector_space' AND f.number_system = 'real' AND f.n_components = 2 THEN 'vector2'
+         WHEN f.value_structure = 'vector_space' AND f.number_system = 'real' AND f.n_components = 3 THEN 'vector3'
+         WHEN f.value_structure = 'group' AND f.number_system = 'real' AND f.n_components = 4 THEN 'quaternion'
+         WHEN f.value_structure = 'vector_space' AND f.number_system = 'real' AND f.n_components = 9 THEN 'matrix3'
+         WHEN f.value_structure = 'vector_space' AND f.number_system = 'complex' AND f.n_components = 9 THEN 'hermitian3'
+         WHEN f.value_structure = 'torsor' THEN 'position'
+         END AS TEXT) AS value_type,
        CAST((SELECT count(*) FROM factor x WHERE x.object_id = f.object_id) AS INTEGER) AS n_factors,
        CAST((SELECT coalesce(sum(x.degree), 0) FROM factor x WHERE x.object_id = f.object_id) AS INTEGER) AS degree,
        CAST((SELECT CASE
@@ -316,17 +334,29 @@ SELECT f.object_id AS object_id, f.value_structure AS value_structure, f.number_
                 WHEN count(*) = sum(k.kind = 'line') AND count(*) = 2 THEN 'image'
                 WHEN count(*) = sum(k.kind = 'line') AND count(*) = 3 THEN 'volume'
                 ELSE 'product' END
-             FROM factor x JOIN manifold_attributes k ON k.object_id = x.manifold_id WHERE x.object_id = f.object_id) AS TEXT) AS domain
-FROM field_type f;
+             FROM factor x JOIN manifold_attributes k ON k.object_id = x.manifold_id WHERE x.object_id = f.object_id) AS TEXT) AS domain,
+       (SELECT json_group_array(x.manifold_id ORDER BY x.position) FROM factor x WHERE x.object_id = f.object_id) AS factors,
+       CAST(coalesce((SELECT x.degree || CASE WHEN x.dual THEN '*' ELSE '' END FROM factor x JOIN manifold_attributes k ON k.object_id = x.manifold_id
+                      WHERE x.object_id = f.object_id AND k.kind <> 'line' ORDER BY x.position DESC LIMIT 1), '0') AS TEXT) AS cell,
+       a.dtype AS data_type, a.layout AS layout, a.nnz AS nnz
+FROM field_type f LEFT JOIN array a ON a.object_id = f.object_id AND a.part = 'values';
 
--- an operator's place in the library: its toolbox's layer (0 mathematics, 1 spaces, 2 domain compositions, 3 analyses)
+-- an operator: its place in the library (its toolbox's layer: 0 mathematics, 1 spaces, 2 domain compositions, 3 analyses), its two ends, its matrix
 CREATE VIEW operator_attributes AS
-SELECT o.object_id AS object_id, o.library_id AS library_id, o.name AS name, o.form AS form, o.family AS family, o.toolbox AS toolbox,
-       t.layer AS layer, o.linearity AS linearity
-FROM operator_type o LEFT JOIN toolbox t ON t.name = o.toolbox;
+SELECT o.object_id AS object_id, o.library_id AS library_id, o.name AS name, o.form AS form, o.form AS kind, o.family AS family,
+       o.toolbox AS toolbox, t.layer AS layer, o.linearity AS linearity,
+       i.manifold_id AS from_manifold, CAST(i.degree || CASE WHEN i.dual THEN '*' ELSE '' END AS TEXT) AS from_cell, i.value_structure AS from_value_structure,
+       u.manifold_id AS to_manifold, CAST(u.degree || CASE WHEN u.dual THEN '*' ELSE '' END AS TEXT) AS to_cell, u.value_structure AS to_value_structure,
+       a.layout AS layout, a.dtype AS data_type, a.nnz AS nnz,
+       CAST(CASE WHEN a.part = 'values' AND json_array_length(a.shape) = 2 THEN json_extract(a.shape, '$[0]') END AS INTEGER) AS n_rows,
+       CAST(CASE WHEN a.part = 'values' AND json_array_length(a.shape) = 2 THEN json_extract(a.shape, '$[1]') END AS INTEGER) AS n_cols
+FROM operator_type o LEFT JOIN toolbox t ON t.name = o.toolbox
+LEFT JOIN slot i ON i.operator_id = o.object_id AND i.direction = 'in' AND i.position = 0
+LEFT JOIN slot u ON u.operator_id = o.object_id AND u.direction = 'out' AND u.position = 0
+LEFT JOIN array a ON a.object_id = o.object_id AND a.part IN ('values', 'data');
 
--- a selection's attributes: how it is cut (cells: a stored pick; centres: cut at extents around centres, given or found as [start, stop, code] spans;
--- values: a stored field's value set), its category, the grid level of its first factor, its size
+-- a selection: how it is cut (cells: a stored pick; centres: cut at extents around centres, given or found as [start, stop, code] spans; values: a
+-- stored field's value set), its category, its manifold and factors, the cell and grid level it is read on, its size
 CREATE VIEW selection_attributes AS
 SELECT s.object_id AS object_id,
        CAST(CASE WHEN a.object_id IS NOT NULL THEN 'cells'
@@ -334,9 +364,15 @@ SELECT s.object_id AS object_id,
                  WHEN d.id IS NOT NULL THEN 'values'
                  ELSE 'selection' END AS TEXT) AS kind,
        s.code AS code, s.lookup AS lookup,
-       f.manifold_id AS manifold_id, f.degree AS degree, f.dual AS dual, f.level AS level,
+       f.manifold_id AS manifold, f.degree AS degree, f.dual AS dual, f.level AS level,
+       CAST(coalesce(f.degree, 0) || CASE WHEN f.dual THEN '*' ELSE '' END AS TEXT) AS cell,
+       (SELECT json_group_array(x.manifold_id ORDER BY x.position) FROM factor x WHERE x.object_id = s.object_id) AS factors,
        CAST(json_extract(a.shape, '$[0]') AS INTEGER) AS n_elements,
-       CAST(coalesce(json_extract(e.shape, '$[0]'), json_array_length(json_extract(d.parameters, '$.centres'))) AS INTEGER) AS n_centres
+       CAST(coalesce(json_extract(e.shape, '$[0]'), json_array_length(json_extract(d.parameters, '$.centres'))) AS INTEGER) AS n_centres,
+       CAST(json_extract(d.parameters, '$.function') AS TEXT) AS function,
+       json_extract(d.parameters, '$.centres') AS centres, json_extract(d.parameters, '$.extents') AS extents,
+       json_extract(d.parameters, '$.values') AS "values", CAST(json_extract(d.parameters, '$.unit') AS TEXT) AS unit,
+       (SELECT i.object_id FROM derivation_input i WHERE i.derivation_id = d.id AND i.slot = 'field' AND i.position = 0) AS field
 FROM selection_type s
 JOIN object o ON o.id = s.object_id
 LEFT JOIN array a ON a.object_id = s.object_id AND a.part = 'members' AND a.layout <> 'analytic'
