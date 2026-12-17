@@ -41,8 +41,8 @@ composable.
 - **Names say what a function computes** (`phaseCurrent`, `power`, `phaseGradient`), never how the code is organised (`sums`, `readout`).
 - **One measurement system, no competing definitions** (`docs/specs/2026-11-17-consolidation.md`). Every selection is made by one of five maker nodes
   (`grid.dyadic_surface`, `grid.time_grid`, `grid.bands`, `grid.product`, `selection.events.*`); every reduction is one of four operations, each with ONE
-  implementation (`nxr::selection`: `reduce`, `roll_up`; `nxr::statistics`: `summarize`, `estimate`); values over members live in one table (`selection_measurement`; a statistic is a
-  Field on the spaces its axes are, in the object store below; schema 56's `statistic` table, never a member axis, is read by the conversion until the class switch); every measuring pipeline is the one `measure` definition fed by a field chain, its presets only named parameter sets.
+  implementation (`nxr::selection`: `reduce`, `roll_up`; `nxr::statistics`: `summarize`, `estimate`); values over a selection's members are a Field on its parts (a labelling's lookup table, a tiling's tiles), found by the measurement's key (a statistic is a
+  Field on the spaces its axes are, in the object store below; schema 56's `selection_measurement` and `statistic` tables are still written and read, and are retired in the last step of the class switch); every measuring pipeline is the one `measure` definition fed by a field chain, its presets only named parameter sets.
   A retired name is refused with the name of what replaces it, never kept as an alias. Every selection parameter is a quantity with a unit in a named chart (a band
   in Hz, a tile in mm, a duration in s), never a bare level index; levels are resolved from quantities in closed form and recorded with the snapped quantity.
   **Roll-ups exist in io's query AND in compute**: each measure's merge rule (sum, max, min, mean via sum and count, ratios derived at read) is DATA in the measures
@@ -85,11 +85,11 @@ blocks**, the chunk service, and the PR checklist. Design a new pipeline as its 
   measurements` or by the session (`keep_object`), read by `Subject::measurements` under the measurement's key (selection / measure / field / rows'
   manifold). Made points (`Manifold::points`) and complex fields (`Field::made` keeps
   complex64 / complex128; stored as their parts, read back as complex). Their maths lives where io and compute meet (`nxr/session/objects.h`): the
-  selection algebra (union, intersection, difference, toggle) returning made selections, an operator's `linear()` (made from its sources, read from its
-  row, or a mode form) and its application to a field (a made field on its target).
+  selection algebra (union, intersection, difference, toggle) returning made selections, and the composition of linear Operators (`compose`), which an engine applies to a
+  field from its description ("Decided structure (2026-12-16): one way to compute", below).
 - **The stored eigenmodes are one object** (`Manifold::eigenmodes()` → `Eigenmodes`): the eigenvectors operator, the eigenvalue line, the eigenvalues field,
   the kinds labelling (an integer field: exact, harmonic, coexact), the triangulation and the surface solved on, and the solve's parameters, from rows only; its synthesis and analysis are operators
-  whose `linear()` is compute's mode form (the constant, then the exact 0-form parts at unit vertex mass by default), built from the stored solve and its
+  whose engine form is compute's mode form (the constant, then the exact 0-form parts at unit vertex mass by default), built from the stored solve and its
   vertex mass, never re-solved.
 - **A recording's rate, samples and channels are properties of its Field** (`rate`, `n_samples`, `n_channels`; `time_line()`, `channels()`), from the rows
   of the manifold it lies on; no sample is read.
@@ -277,7 +277,7 @@ library's table is written from the declarations (`libraryTable`), and the bindi
 ## Decided structure (2026-12-17): the object store; four classes and nothing else
 
 Each subject package holds an OBJECT STORE beside its schema-56 database (`store.sqlite`, `io/schema/store.sql`, format 103;
-`io/include/nxr/io/object_store.h`). Schema 56 stays the primary record until the class switch; the writers keep the store when they close
+`io/include/nxr/io/object_store.h`). Schema 56 is still written beside it and the classes read the store; its tables `statistic` and `selection_measurement` are retired in the last step of the class switch. The writers keep the store when they close
 (`subject_package.cpp`), and `nxr-neuro migrate store` makes or remakes it for a package written before. A store that cannot follow a write
 is set aside (`store.sqlite.stale`), never deleted.
 - **Four classes, one base.** Every row of `object` is a Manifold, Field, Selection or Operator, and is either MADE (the Operator that made it, its
@@ -287,7 +287,7 @@ is set aside (`store.sqlite.stale`), never deleted.
 - **Cells are rows.** `cells(manifold_id, degree, dual, n)` lists a manifold's cells; the `factor` rows (a product's factors, and the cells a Field lives on), an Operator's ends (`in_` and
   `out_` manifold, degree, dual, value structure) reference them by a composite key, so a degree or a dual a manifold does not
   have cannot be named. Every other table is a controlled list (value structures, number systems, bundles, families, toolboxes, layouts, dtypes).
-- **A statistic is a Field** on the product of the spaces its axes are, made by the Operator that estimated it; there is no statistic class.
+- **A statistic is a Field** on the product of the spaces its axes are, made by the Operator that estimated it; there is no statistic class. (New statistics are still written to the table until the last step of the class switch.)
   The conversion places each schema-56 axis: a manifold of the axis's size; a selection's parts (a pick's members, made by restriction); a stated
   consecutive range of another manifold (a Selection, the Field on its members); listed chunk windows (the tiles of the line's tiling); a last axis
   of named components (the Field's channels); listed values (a line when evenly spaced, else points); an index axis (an index line). What
@@ -392,7 +392,7 @@ before it in its own layer, and the layers below.
 | layer | folder | holds |
 |---|---|---|
 | - | `core` | types, errors, cancellation, progress, parallel, quantities with units, the operations library's declarations (`operation.h`) |
-| 0 | `linear_algebra` | THE OPERATOR TYPE `LinearOperator` (`linear_operator.h`: spaces with their metrics, forms, combinators, fusion, the dot test; an adjoint is computed in the metrics, never stored), general matrix algebra (the Hermitian and antisymmetric factors, congruence, row scaling), the complex linear map of channels, the conjugate-gradient solve, PCA and the SVD, the cross-spectrum's eigen-factors, the resolution of a linear estimate |
+| 0 | `linear_algebra` | THE ENGINE'S LINEAR FORMS `LinearOperator` (internal; the class with attributes is io's `Operator`; `linear_operator.h`: spaces with their metrics, forms, combinators, fusion, the dot test; an adjoint is computed in the metrics, never stored), general matrix algebra (the Hermitian and antisymmetric factors, congruence, row scaling), the complex linear map of channels, the conjugate-gradient solve, PCA and the SVD, the cross-spectrum's eigen-factors, the resolution of a linear estimate |
 | 0 | `statistics` | summaries, histograms, estimates over a partition of the stream, covariance, circular statistics, lags, nulls and the lag-free surrogates, spans of a series, bandwidths |
 | 0 | `signal` | signal processing: the gain library (`shapes.h`), Fourier, time filterbanks and wavelets, the filters, Welch and the cross-spectra, decimation, the aperiodic fit, polarisation, bispectra; filterbank design on any line (the graph and joint banks' gains, the space-time kernels, Chebyshev on a sparse operator) |
 | 0 | `optimisation` | the general solvers (`fminsearch`; library `nxr_core`), the Gabor fit |

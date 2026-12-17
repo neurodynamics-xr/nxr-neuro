@@ -20,11 +20,12 @@ what limits the measurement; it does not claim more than it measures.
 | Folder | Library | What it does |
 |---|---|---|
 | `compute/` | `nxr_compute` | the maths on a cortical surface: operators, eigenmodes, filterbanks, flow, events (Eigen, Spectra, geometry-central, pocketfft; no file I/O) |
-| `io/` | `nxr_io` | the nxr dataset format (SQLite rows plus Zarr v3 arrays; a subject is a self-contained package, store format 53, a dataset a catalogue of packages, and a template a released, versioned package found on a search path), a chunked recording reader, and a Brainstorm protocol importer |
+| `io/` | `nxr_io` | the nxr dataset format (SQLite rows plus Zarr v3 arrays; a subject is a self-contained package (rows in `subject.sqlite` and in the object store `store.sqlite`, format 103; arrays in Zarr v3), a dataset a catalogue of packages, and a template a released, versioned package found on a search path), a chunked recording reader, and a Brainstorm protocol importer |
 | `meeg/` | `nxr_meeg` | MEG/EEG source imaging: head models, noise covariance, minimum-norm kernels |
 | `pipelines/` | `nxr_pipelines` | the glue: read with `io`, compute with `compute` and `meeg`, write with `io`, cached |
+| `session/` | `nxr_session` | the objects in play (manifolds, fields, selections, operators, made or stored), `check_fits`, `describe`, the engines that run a description, and the copies of a session kept identical |
 | `cli/` | `nxr-neuro` | the command |
-| `bindings/` | | MATLAB MEX, Node and WebAssembly bindings of `compute` |
+| `bindings/` | | the faces of every library: Python, MATLAB, Node and WebAssembly; no maths or logic of their own |
 
 The architecture is strict and documented in [ARCHITECTURE.md](ARCHITECTURE.md): data loading, preparation and type checks, a graph of pure functions, and
 read-back, with reductions done only through partition measurements. Every verb and method is described in [the documentation](#documentation); the
@@ -58,10 +59,9 @@ The macOS binary is **not signed or notarised yet**, so Gatekeeper may refuse a 
 verified"). After checking the SHA-256 sum, remove the quarantine mark once with `xattr -d com.apple.quarantine nxr-neuro`, or allow it in System Settings,
 Privacy & Security.
 
-## Python (a first slice: the wheel)
+## Python (the wheel)
 
-A Python face over the same C++ library as the command: pure functions on NumPy arrays and the readers of the field's file formats. It is a first
-slice (the dataset, `compute` verbs and exporters come with the dataset format). Wheels for Linux x86_64 (manylinux_2_28) and macOS arm64 (13.3 or newer)
+A Python face over the same C++ library as the command: pure functions on NumPy arrays, the readers of the field's file formats, every command of the command line as a function, the classes of the object store (manifolds, fields, selections, operators) and `nxr_neuro.operations` (see `bindings/python/README.md`). Wheels for Linux x86_64 (manylinux_2_28) and macOS arm64 (13.3 or newer)
 are built by the `wheels` workflow (Actions, "wheels", on a version tag or by hand) and attached to the run as artefacts; nothing is published to PyPI yet.
 One wheel per platform serves every Python 3.12 or newer. Only NumPy is required.
 
@@ -108,6 +108,8 @@ One command, verb first: `nxr-neuro <verb> <what> [options]`.
 | `show dataset\|subject`, `read`, `query`, `export` | one thing in detail (`show dataset` counts each class of node; `read subject` describes every node of a subject, no arrays), stored arrays, measurements, a table for statistics |
 | `import <what>` | from a Brainstorm protocol |
 | `migrate measurements` | bring a dataset made before schema 53 to one measurement table (in place, resumable, `--dry-run`; the old statistics are kept) |
+| `migrate store` | make or remake the object store (`store.sqlite`, format 103) of a package written before it (`--dry-run`, `--replace`) |
+| `migrate transitions` | repair a subject's transitions in place: numbers in the target coordinate system's unit over voxel indices counted from 0 (`--dry-run`) |
 | `create`, `delete`, `compact`, `recover`, `add` | a dataset's and a subject's housekeeping (`delete subject --node CLASS:NAME` removes one node with what it owns and refuses one others depend on; `add field\|statistic --begin\|--append\|--commit` writes large values in pieces as one unit; `run` and `import` leave a job row, read by `list jobs`) (a group's reduce is `run roll_up`); `add` stores what was computed elsewhere (a field, selection, operator, line, product, dictionary, ...) |
 | `edit manifold\|dictionary` | change a manifold's label, description and primary flag, or a dictionary's entries, without touching any array |
 

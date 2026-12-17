@@ -208,7 +208,7 @@ M   = nxr.manifold.operator.mass(mctx);
 ### Mesh and mass
 
 Every operator (cotan Laplacian, masses, DEC, vertex connection Laplacian, Hodge–Dirac) is built on **one** mesh, made by **one** construction
-(`include/nxr/intrinsic_surface.h`: geometry-central's signpost intrinsic triangulation): the intrinsic **mollified
+(`include/nxr/geometry/intrinsic_surface.h`: geometry-central's signpost intrinsic triangulation): the intrinsic **mollified
 Delaunay** mesh, with the **mixed-Voronoi** mass (Meyer et al. 2003) of the mollified input, recorded before the first flip. That is the DEFAULT
 (`geometry::surfaceArrays(V, nV, F, nF)`, whose `SurfaceArrays` every function takes). The others are named options, never silent defaults:
 

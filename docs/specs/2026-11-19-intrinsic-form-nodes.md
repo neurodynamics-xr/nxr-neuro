@@ -64,7 +64,7 @@ This needs no type change: the edges live inside the node.
 
 ### 3.2 `signal.phase_split`
 
-Decided 2026-11-19 (PI, on #140): the outputs are named by the mathematics (exact: curl-free; coexact: divergence-free), the physical reading lives in the reference. The parameter `one_form: phase_gradient | phase_current`
+Decided 2026-11-19 (the maintainers, on #140): the outputs are named by the mathematics (exact: curl-free; coexact: divergence-free), the physical reading lives in the reference. The parameter `one_form: phase_gradient | phase_current`
 (default `phase_gradient`, the reference) chooses the 1-form that is split; it is a step parameter (provenance, cache key), other values are refused. The provenance record holds `boundary`
 (`none` | `neumann_potential_dirichlet_stream`: Neumann potential and Dirichlet stream function on an open surface), a fact of the method, not an option. The phase-wrap limit is stated in the reference only.
 
@@ -85,9 +85,9 @@ Three ways to get X2 to the node:
 | C | rebuild X2 in `prepare` from the complex and a fresh eigensolve | none | a solve per run: breaks "eigenmodes first" (stored modes are used, never re-solved) and wastes time. Rejected |
 
 **Chosen: B** (the package's full forms are part of the package constant: `meta.forms2` the stored float32 bytes, `meta.forms2_shape`, `meta.complex` the options; the
-complex rebuilt by `intrinsicComplex(surface, star1Floor)`, its ⋆1 raised as the pencil's). **Recommendation was B.** It keeps edges and faces out of the type system (the PI's direction), and the package is already bound as one constant; it only adds its 2-form parts.
+complex rebuilt by `intrinsicComplex(surface, star1Floor)`, its ⋆1 raised as the pencil's). **Recommendation was B.** It keeps edges and faces out of the type system (the maintainers' direction), and the package is already bound as one constant; it only adds its 2-form parts.
 A is the right long-term answer if 1-forms and 2-forms are ever to be stored as Fields or passed between nodes (a `cells` manifold kind with the cell dimension), and is a
-type-system change the PI must decide.
+type-system change the maintainers must decide.
 
 Tests: `test_phase_split` (the node through dispatch on a sphere with its modes; equal to the compute functions; independent of the blocks; shares from partition sums;
 refusals), `test_hodge_power` (the node through the runner on a solved package), `test_runner_execute` and `test_runner_plan` (the discretisation option).

@@ -25,7 +25,7 @@ nxr-neuro/
   pipelines/   nxr_pipelines the glue: read with io, compute with compute, write with io, cached; every verb of the command below (the surface: eigen, frames, tiles; the sensors:
                filters, psd, noisecov; the sources: headmodel, inverse, sourcepsd, quadrature, hodgepower; the patterns: optical_flow_modes, speedspectrum)
   meeg/        nxr_meeg      MEG/EEG source imaging: whitener, depth weights, unconstrained minimum-norm kernel, chunk-wise noise covariance; Eigen only; no file I/O
-  bindings/    MEX, Node (N-API), wasm and a CLI smoke around nxr_compute (Python and WebAssembly carry every command of the command line, MATLAB the pipeline level `run`, `list`, `read`, through `pipelines/face.h` and io's task commands); python/: the wheel (nxr_compute, io/formats and the dataset API)
+  bindings/    MEX, Node (N-API), wasm and a CLI smoke around nxr_compute (Python and WebAssembly carry every command of the command line, MATLAB the pipeline level `run`, `list`, `read`, through `pipelines/include/nxr/pipelines/face.h` and io's task commands); python/: the wheel (nxr_compute, io/formats and the dataset API)
   cli/         the one command `nxr-neuro`
   cmake/       shared CMake (Eigen 3.4)
   CMakeLists.txt   the one top-level build
@@ -75,7 +75,7 @@ A cluster file system pays a metadata round trip per file and per folder, and a 
 - **`DatastoreStore`** is the dataset-level store (`DatasetWriter::store()`, keys `<dataset>/<subject>/…`): the first two segments name a subject, whose keys go to its SmallFileStore (a dataset at format 52, or a subject that already has its `small_files.sqlite`: a dataset half way through `compact`) or its plain folder; keys of fewer than three segments are the folder tree's. A subject erased or renamed whole takes its database with its folder; a node moved aside into `_replaced-<date>/<subject>/…` becomes plain files there (an aside is a plain zarr folder). `DatasetWriter::close()` closes every subject's database.
 - **`meta.store_format`** is the version: 52 for a dataset made now (`CreateOptions::store_format`, default 52; `dataset create --store-format 51` makes the folder tree). A format 51 or 50 dataset opens as before, readable and writable through plain files; **a build refuses a store format above the newest it knows** (`schema_version` error). `store_format_number(db)` reads it.
 - **Atomicity:** none is needed beyond the node procedure (`pending` → keys → `complete`); recovery and node removal erase a node's keys by prefix, in the table and in the folder.
-- **Reading outside a writer:** `nxr-neuro read` opens the dataset's keys through a read-only `DatastoreStore`. **nxr (Python: `nxr.io.small_files`) and the Studio (`backend/src/small-files.ts`) read and write format 52** (phase C, `docs/open-items.md`) and create it by default; `--store-format 51` (nxr: `NXR_STORE_FORMAT=51`) makes the folder tree, and `--no-small-files` keeps `dataset compact` at 51.
+- **Reading outside a writer:** `nxr-neuro read` opens the dataset's keys through a read-only `DatastoreStore`. **nxr (Python: `nxr.io.small_files`) and the Studio (`backend/src/small-files.ts`) read and write format 52** and create it by default; `--store-format 51` (nxr: `NXR_STORE_FORMAT=51`) makes the folder tree, and `--no-small-files` keeps `dataset compact` at 51.
 - **Counts** (`test_format52`, one synthetic subject: a surface, 24 small fields, a 2.4 MB chunk and a 13 MB shard): **59 files in 30 folders at format 51, 3 files in 3 folders at format 52** (the database, the medium chunk, the large shard); every key and byte identical to the same data at 51 (the `zarr.json` of two datasets differ only in their ids). `store_identity` (50 and 51) still passes: its scenario writes format 51 (`NXR_SCENARIO_STORE_FORMAT=52` writes 52).
 - **What the files at 52 are not:** the dataset's own files (`dataset.sqlite`, the writer lock, the catalog, `zarr.json`) stay beside the subjects; a subject's large shards are still one file each (a sharded array keeps the 64 MiB shard target of format 51).
 
@@ -112,7 +112,7 @@ A subject is one folder, `<subject>.nxr.zarr/`, that can be copied, archived, sh
 
 ## The object store, format 103 (`io/schema/store.sql`, `io/include/nxr/io/object_store.h`, `store_from_56.h`, `store/`; ARCHITECTURE.md, "the object store")
 
-- **Where:** `<subject>.nxr.zarr/store.sqlite`, beside the schema-56 `subject.sqlite`, which stays the primary record until the class switch. Arrays stay files of the Zarr tree; the store holds rows only.
+- **Where:** `<subject>.nxr.zarr/store.sqlite`, beside the schema-56 `subject.sqlite`, which is still written; the tables `statistic` and `selection_measurement` of schema 56 are retired in the last step of the class switch, and measurements are read as fields on the parts of their selection. Arrays stay files of the Zarr tree; the store holds rows only.
 - **Made by** `nxr-neuro migrate store (--dataset D [--subject S] | --package P) [--dry-run] [--replace]`: converts every row of schema 56 into objects (`--replace` writes it again, the old one kept as `store.sqlite.replaced`). After that, each writer keeps the store on close; a store that cannot follow is renamed `store.sqlite.stale` and is made again by `migrate store`.
 - **Tables:** `object` (class; made: `operator_id`, `parameters`, `code_version`, `output`, with `input` rows by slot and position; or imported: `import_source`; `home` for an object held by another package), `ref` (names by subject and acquisition), `manifold` (rank), `cells` (degree, dual, count), `factor` (a product's factors and the cells a field lives on), `field`, `selection`, `operator` (`in_`/`out_` manifold, degree, dual, value structure), the controlled lists, and `from_56` / `from_56_name` (each schema-56 row and name and the object it became).
 - **Statistics become Fields** on the product of their axes' spaces. Each axis is placed, in this order: a manifold of the axis's size; a selection's parts (a pick's members by restriction, L-M14); a stated consecutive range of another manifold (a Selection, L-S05, and the field on its members); listed chunk windows (the tiles of the line's tiling, reused when an equal tiling exists, else made, L-S04); a last axis of named components, or of size `n_components` (the field's channels); listed values (a line with an analytic positions field when evenly spaced, L-M23, else points); an index axis (an index line). A size-1 axis drops out. What is left out carries its reason: the axis names a manifold not in the package, or its stated members are not consecutive points of its manifold. The schema-56 description is kept in `import_source.made_as` (measure, method, components).
@@ -167,13 +167,13 @@ The anatomy every subject is measured against is a subject package of kind `temp
 - **icbm152** (Brainstorm's default-anatomy folder): the `tess_cortex_*.mat` surfaces named by `--surface` (default `tess_cortex_pial_high.mat`) with their registered spheres (`<surface>_sphere`); `--parcellation` names atlases of the surface file (none is written unless named). `Structures` (the hemispheres) is always the surface's own.
 - **HCP-1065** (`--hcp-trk`, icbm152 only): the streamlines as the curve manifold `hcp1065` (SCS metres, `--hcp-points` per streamline at equal arc length, both ends exact), each end's distance to `--hcp-end-surface` (`end_distance_mm`, stored for every end), and the operator `hcp1065_ends` (csr) holding the ends within `--max-end-distance` (default 5 mm). The MNI-to-anatomy transform is read from the anatomy's `subjectimage_T1.mat` (its NCS and SCS frames). Origin: CC BY-SA 4.0 together with the WU-Minn HCP Open Access Data Use Terms; cite Yeh 2022, Nat Commun 13:4933.
 - **The scalp and the landmarks** (`--scalp`, `BuildRequest::scalp`; for the standard electrode montages, audit `docs/audits/2026-11-17-sleep-events-and-montages.md` section 4.3): the head surface as the surface `head` (a scalp for PLACEMENT, not a boundary-element model: no skull layers are imported) and the landmarks nasion, LPA and RPA as the points manifold `head_landmarks` (names as a labelling), in the template's own coordinate system, metres. icbm152: `tess_head.mat` (SCS metres) and `subjectimage_T1.mat` (`SCS.NAS/LPA/RPA` through its SCS frame, `scs_mm = R (voxel * Voxsize) + T`). fsaverage: MNE-Python's `bem/outer_skin.surf` (the scalp MNE derives from fsaverage's MRI; FreeSurfer's terms) and `bem/fsaverage-fiducials.fif` (`nxr::formats::fif::read_fiducials`: one isotrak block, refused unless in FIF frame 5, the MRI's surface RAS, metres). **No template carries an inion**: it is added with the montage (`nxr::meeg::inionFromLandmarks` is the default). The manifest lists `tess_head.mat` of the icbm152 recipe with its checksum; the fsaverage files and the ICBM152_2023b `tess_head.mat` are not yet listed (their checksums are to be added from the downloaded files), so they need `--accept-unlisted-sources` and the checksum read goes into the origin.
-- **Coordinate system of fsaverage (G13, first part)**: the fsaverage surfaces, its scalp and its landmarks are written in `scs` (metres), the frame of every surface in nxr, subjects and templates alike (the PI, 2026-12-01): FreeSurfer's surface RAS turned, `x = y_ras, y = -x_ras, z = z_ras` (a rotation, nothing resampled; the producer records it as `frame`). The registered sphere stays FreeSurfer's spherical space. Earlier builds wrote the unit-less `fsaverage` key, then `freesurfer-tkr`: a template in either is refused by nxr's carry. The default subject (`io/src/default_subject.cpp`) and the `mni` to `scs` transition of the streamlines are G13's later parts and are not changed here.
-- **A package made before (`migrate frame`, `io/migrate_frame.h`)**: `migrate frame (--package P | --dataset D --subject S) --rotation ras-to-scs --system fsaverage [--manifold NAME ...] [--to scs] [--dry-run]` turns a stored package in place: the positions of every geometry of the named systems and of the named manifolds (each array once, whatever shares it: a surface's components and intrinsic triangulations), and every `vector3` (v' = R v), `matrix3` (three vectors as rows, as the canonical frames: M' = M Rᵀ) and `hermitian3` (R T Rᵀ) field or statistic on them or on a product with one of them. Unchanged: scalars, integers, complex scalars, vector2 and quaternions (tangent-frame components), every operator (the eigensolves, d0, d1, the stars: intrinsic), every selection, the registered sphere. The geometries are moved to `--to`; each turned item records `frame_turn` (from, to, the rotation, the date, who) in its producer; the digests follow the writes. Idempotent. Refused, nothing changed: a matrix that is not a rotation (det +1), a positions array shared with a geometry of a system not turned, a direction-only geometry, measurements over a turned vector field, a unit change. Back the package up first. Test: `test_migrate_frame`.
+- **Coordinate system of fsaverage (G13, first part)**: the fsaverage surfaces, its scalp and its landmarks are written in `scs` (metres), the frame of every surface in nxr, subjects and templates alike (decided by the maintainers, 2026-12-01): FreeSurfer's surface RAS turned, `x = y_ras, y = -x_ras, z = z_ras` (a rotation, nothing resampled; the producer records it as `frame`). The registered sphere stays FreeSurfer's spherical space. Earlier builds wrote the unit-less `fsaverage` key, then `freesurfer-tkr`: a template in either is refused by nxr's carry. The default subject (`io/src/default_subject.cpp`) and the `mni` to `scs` transition of the streamlines are G13's later parts and are not changed here.
+- **A package made before (`migrate frame`, `io/include/nxr/io/migrate_frame.h`)**: `migrate frame (--package P | --dataset D --subject S) --rotation ras-to-scs --system fsaverage [--manifold NAME ...] [--to scs] [--dry-run]` turns a stored package in place: the positions of every geometry of the named systems and of the named manifolds (each array once, whatever shares it: a surface's components and intrinsic triangulations), and every `vector3` (v' = R v), `matrix3` (three vectors as rows, as the canonical frames: M' = M Rᵀ) and `hermitian3` (R T Rᵀ) field or statistic on them or on a product with one of them. Unchanged: scalars, integers, complex scalars, vector2 and quaternions (tangent-frame components), every operator (the eigensolves, d0, d1, the stars: intrinsic), every selection, the registered sphere. The geometries are moved to `--to`; each turned item records `frame_turn` (from, to, the rotation, the date, who) in its producer; the digests follow the writes. Idempotent. Refused, nothing changed: a matrix that is not a rotation (det +1), a positions array shared with a geometry of a system not turned, a direction-only geometry, measurements over a turned vector field, a unit change. Back the package up first. Test: `test_migrate_frame`.
 - **Origin of every item**, the source manifest and the refusals: see `io/convert/README.md`. An atlas's terms come from a table the importer carries (`atlas_terms`); an unknown atlas is `not confirmed` and not redistributable.
 - **What it cannot resolve**: an end's vertex is a location on the chosen surface, not the depth at which a fibre ends; the streamlines are one random realisation of the tracking.
 - **Tests**: `test_template_import` (synthetic octahedra as a FreeSurfer subject and as a Brainstorm default anatomy; a tiny `.trk`): each importer, the origin on every item, parcellations only when named, the manifest refusals, the redistributable edition leaving out Hammers, LPBA40 and unconfirmed atlases, the `.trk` reader against numbers made by nibabel from the same bytes (four header orders), the MNI frame, and the distance gate.
 
-## Registration between templates (`compute/include/nxr/sphere_registration.h`, `pipelines/include/nxr/pipelines/registration.h`; spec `docs/specs/2026-11-16-subject-centred-datasets.md` section 4.4)
+## Registration between templates (`compute/include/nxr/anatomy/resample.h`, `pipelines/include/nxr/pipelines/registration.h`; spec `docs/specs/2026-11-16-subject-centred-datasets.md` section 4.4)
 
 `create registration` carries a field from one template's surface to another's through their **registered spheres** (FreeSurfer's `sphere.reg`, or any sphere on which two surfaces are put in correspondence), and stores the result as a package of kind `registration`.
 It is a graph of one pure node: `nxr::geometry::registration::resample_operator` (matrices in, a sparse matrix out, no file and no subject), prepared by `registration_create` (finds both released templates by name, edition, version and hash on the template search path, reads their spheres, checks them) and stored by io through `create_registration_package`.
@@ -185,7 +185,7 @@ It is a graph of one pure node: `nxr::geometry::registration::resample_operator`
 - **What it cannot resolve**: the correspondence is the spheres', not anatomy's; every method smooths (a value carried is a mixture of source values), so a field carried there and back is not the field; where the destination is the finer surface, a source vertex may take part in no row.
 - **Tests**: `test_sphere_registration` (compute; synthetic icospheres: the rows sum to 1, a linear field is carried within a stated error by each method, the identity on one sphere, two pieces kept apart, float32, the refusals) and `test_registration` (pipelines; two released synthetic templates, the stored operators equal the compute node's, the derived origin, the refusals, a frozen release).
 
-## The structural connectome's pure functions and nodes (`compute/include/nxr/connectome.h`, `nearest.h`, `congruence.h`, `pipelines/src/connectome_steps.cpp`; spec `docs/specs/2026-11-16-structural-connectome.md` section 4)
+## The structural connectome's pure functions and nodes (`compute/include/nxr/anatomy/connectome.h`, `nearest.h`, `congruence.h`, `pipelines/src/connectome_steps.cpp`; spec `docs/specs/2026-11-16-structural-connectome.md` section 4)
 
 The pure part of `compute connectome`. The pipeline definition and the command come with the runner's declared ports; until then the nodes are called alone (`dispatch`) or from a test.
 
@@ -196,7 +196,7 @@ The pure part of `compute connectome`. The pipeline definition and the command c
 - **Definitions** (`connectome` and `connectome_vertices` run; `connectome_template` is drafted in `pipelines/definitions/pending/`, waiting for the runner's `registration` input): `connectome` (own fibers, counts over a partition: `--fibers`, `--end-surface`, `--over` required, `--smooth-hops` default 0, `--max-end-distance` default 5 mm or `none`; the counts a `measurement` output with two codes a row, within-region pairs stored), `connectome_template` (a template's fibers through the registration; the bundle's `origin` and licence, HCP-1065 CC BY-SA 4.0 with the WU-Minn HCP Data Use Terms, are carried into the result: ShareAlike, with attribution) and `connectome_vertices` (the materialised vertex matrix, smoothing default 3, pruning and the largest component, only here). They are separate because a definition has no conditional steps. The runner now has the input classes `curve` and `surface`, a required-parameter default, an output of kind `measurement` with `codes: 2` (a sparse matrix over a selection's members, a row a pair), a sparse `field` on a product manifold (`on: surface x surface`) and `carry_origin`; the fibers and surface keep their stored precision (a mix is refused). `connectome_template` still waits for the `registration` input. The 11 nodes have signatures (`make` over constant arrays). `test_connectome_definition` checks each draft against the registered nodes' ports and parameters and the signatures.
 - **Tests**: `test_connectome` (one test a function; the vertex-level fiber counts, connection weights, pruning and components against an independent dense implementation of the reference's behaviour on synthetic fibers and a synthetic sphere, gate none), `test_connectome_partition` (region results against a direct sum over the partition at 0, 1 and 3 hops, a roll-up, the order of the fibers), `test_connectome_gate`, `test_connectome_registration` (the quirk fix against a brute-force search), `test_connectome_nodes` (pipelines; each node through the dispatch point). `test_connectome_golden` (against the maintainers' MATLAB `tess_connectome` on the same synthetic sphere and fibers: `compute/test/golden/connectome_golden.txt`, made once by `gen_connectome_golden.m`, which only calls the reference; fiber counts identical, smoothed weights, pruning and the largest component at 0, 1 and 3 hops and EdgeThr 0, 1e-4, 0.05).
 
-## Standard electrode montages: the 10-05 rule (`compute/include/nxr/montage.h`, node `meeg.eeg_montage_1005` in `pipelines/src/montage_steps.cpp`; audit `docs/audits/2026-11-17-sleep-events-and-montages.md` section 4)
+## Standard electrode montages: the 10-05 rule (`compute/include/nxr/meeg/sensors/montage.h`, node `meeg.eeg_montage_1005` in `pipelines/src/montage_steps.cpp`; audit `docs/audits/2026-11-17-sleep-events-and-montages.md` section 4)
 
 - **Why**: a recording without digitised positions can only be placed on a head by the standard system's names. The systems are RULES, not data: positions at fixed fractions of arcs between the nasion, the inion and the preauricular points. nxr-neuro computes them on a template's own scalp, so no third-party position table is shipped.
 - **Method and reference (default, 2026-11-17)**: Oostenveld R, Praamstra P (2001) The five percent electrode system for high-resolution EEG and ERP measurements, *Clin Neurophysiol* 112:713-719 (after Jasper 1958 and Chatrian et al. 1985; the names and the 10-10 subset follow Jurcak V, Tsuzuki D, Dan I 2007, *NeuroImage* 34:1600-1611). The code is written from the papers. The reference the default is held equal to is MNE-Python's `spherical_1005` (BSD-3; the `eeg_positions` package computes it): on a sphere both give the same positions. The golden is MNE's output (`compute/test/golden/montage_golden.txt`, made by `gen_montage_golden.py`, which only calls MNE).
@@ -300,15 +300,14 @@ the GIL while it runs. Errors are `nxr_neuro.Error` (with `.code`) and its subcl
   and so is another write in the same process that does not go through the handle (in JavaScript also from another instance of the WebAssembly module, on the same thread or in a worker thread: each instance has its own memory and each thread its own `globalThis`, so the lock file itself says who holds it: the pid and the module instance's token, `instance`; a lock naming this process that another instance wrote is live while the process is, unless it was written before the process started, a reused pid's).
   The library keeps the subject's database open between the handle's reading calls (`task::Handle`, `open_reader`: read-only, no lock, no migration); a write command opens
   its own database for the length of its unit, since a package's record and content hash are finished when its writer closes.
-- **The classes, read only (step 1; `io/include/nxr/io/classes/classes.h`, library `nxr_io_classes`):** `nn.open_dataset(folder)` gives a `nn.Dataset` (a catalogue of
+- **The classes, stored or made (`io/include/nxr/io/classes/classes.h`, `made_objects.h`, library `nxr_io_classes`):** `nn.open_dataset(folder)` gives a `nn.Dataset` (a catalogue of
   subject packages or a one-database dataset, opened read only: no lock, nothing written); `d.subjects()`, `d.subject(name_or_id)` give `nn.Subject` instances, and a subject's
   `manifold(...)`, `field(...)`, `selection(...)`, `operator(...)` (by name or id) and `manifolds()` ... `operators()` give `nn.Manifold`, `nn.Field`, `nn.Selection` and
-  `nn.Operator` instances. Their properties are their table's columns and their relations its foreign keys, generated from `io/schema/model.sql` (`tools/gen_class_schema.py`
-  writes `io/include/nxr/io/classes/class_schema.h`; the test `class_schema_current` fails when it is not current): a relation holds the instance it names (`field.manifold`,
+  `nn.Operator` instances. Their properties come from the object's rows in the package's object store (`properties_of`), never from its arrays; a made object (`Manifold.line`, `Field.made`, `Field.labelling`, `Operator.function`) answers the same properties from its rows in the process's memory store. An older route, the columns of schema 56 generated from `io/schema/model.sql` (`tools/gen_class_schema.py` writes `io/include/nxr/io/classes/class_schema.h`; the test `class_schema_current` fails when it is not current), still gives the relations: a relation holds the instance it names (`field.manifold`,
   `field.derived_from`, `operator.from_manifold`), or the row of a table with no class as a dict (`selection.dictionary`). One instance per id: the same thing asked for twice
   is the same object (`s.manifold("cortex") is s.manifold(cortex_id)`). The product is an operation, not a kind: a manifold made by a product has `kind` None and
   `made_by` {operation "product", of [its factors]} and the property `factors` (their ids in axis order, in `properties()`; None for any other manifold); a channels manifold's properties `names` (its `<name>_names` labelling) and `units` (each channel's unit, the `unit` family of its `<name>_labels` set; "" when unknown; None when no labels are stored), so a recording's lanes and colour keys read their unit from rows; `nn.product(a, b)` gives the stored manifold (or selection) made by a × b and `nn.factor(m)` its factors (a product not
-  stored is refused: making one is a later step). No arrays yet. The handle of `nn.open` is the class `nn.Handle` (named `Dataset` until the classes took that name).
+  stored is refused). An array is fetched by region only when its values are needed (`array_source`). A labelling is an integer field into its lookup table (`Field.labelling`, its table `Field.parts`), and the measurements of a selection's parts are fields on those parts, read by `Subject.measurements(selection, measure, ...)`. The handle of `nn.open` is the class `nn.Handle` (named `Dataset` until the classes took that name).
 - **`with d.batch():`** (a write handle): MANY WRITES, ONE COMMIT. Closing a package's writer refreshes its record (the content hash over every row the package holds) and the
   catalogue's entry, a cost that grows with the package; a write command alone pays it every call. In a batch every write through the handle, and every module-level call on
   the same dataset in this process (`nn.add.*(dataset=D, ...)`, `nn.read.*`, `nn.run`), works in its subject's one writer, kept open, in one transaction (each command a
@@ -381,7 +380,7 @@ refusing another process.
 The same first slice as the Python wheel, **with the same names and options**, under the `+nxr` package: `nxr.compute.spectral.psd`, `cross_spectrum`;
 `nxr.compute.spectral.lowpass`, `highpass`, `bandpass`, `bandstop`, `notch`; `nxr.compute.statistics.pca`, `reconstruct`; `nxr.compute.geometry.eigensolve`; `nxr.compute.selection.{median, mad, crossings, mergeSpans, keepSpans, detectBursts, risefall, stagesOf}` and `nxr.compute.spectral.{bandAnalytic, bandEnvelope, timeBank, wt, iwt, graphBank, gwt, igwt, jwt, ijwt}` (the C++ word verbatim, camelCase, in every face; the options keep their snake_case names; a bank is a struct of the design fields; spans are structs of columns with 1-based `start` and `peak` and `stop` the last sample, inclusive: the wheel's 0-based, stop-exclusive arrays converted at the boundary; the member index of `jwt` is 1-based); `nxr.io.open_edf` / `open_bdf` /
 `open_brainvision` / `open_eeglab` / `open_fif` (a `nxr.io.Recording`: `header` as a struct, `read(first, last)`, `read_all`), `read_<format>` (header and block in one call, the span
-stated), `read_nifti`, `read_gifti`, `read_tsv`. FIF raw (`io/formats/fif.h`: MNE's raw reader, split files, skips, annotations, the whole `info`) is in both faces (`nn.io.open_fif` / `read_fif`).
+stated), `read_nifti`, `read_gifti`, `read_tsv`. FIF raw (`io/formats/include/nxr/formats/fif.h`: MNE's raw reader, split files, skips, annotations, the whole `info`) is in both faces (`nn.io.open_fif` / `read_fif`).
 A binding only binds: each function is one command of the one `nxr_compute` mexFunction (`compute.*` and `io.*` commands, `bindings/mex/src/first_slice*.cpp`) into the library; the
 options are name=value with the library's names and defaults, and each function's help text is the options struct's comments (meaning, default, unit). The earlier
 commands (`nxr_compute('create', ...)`, `nxr.manifold.*`) are unchanged.
@@ -918,7 +917,7 @@ selections that read it. The old `--node NAME` form (a store path, or a name) is
 if that author saved it: its `created_by`, as `add <class> --by` records it (a node added without `--by` has the program as its author). A node another author saved is refused (`invalid_argument`),
 naming its author, and nothing is deleted, so a client deletes only what it saved. Without `--by` any node is deleted, as before; `--by` without `--node` is refused.
 
-**`delete subject --node measurement:SELECTION:MEASURE`** (2026-12-01) removes one measure of a selection: its `selection_measurement` rows (every row of that measure on the
+**`delete subject --node measurement:SELECTION:MEASURE`** (2026-12-01) removes one measure of a selection: its `selection_measurement` rows (schema-56 data only; the Field form of a measurement is not yet removed by this verb) (every row of that measure on the
 selection, narrowed by `--of-field F` or `--of-statistic S` and `--rows-on M`) and the arrays only they name (`deleting_rows`, D164: a path a remaining row names stays). The
 selection, its members and its other measures stay. It is refused when another measurement row, not deleted, names one of their arrays (it reads it), and with `--by`
 when a row was computed by another author. The result names the rows deleted and the arrays removed (`rows`, `arrays_removed`). Python: `nn.delete.subject(node=
@@ -989,7 +988,7 @@ codes equal the Studio's `surfaceLadder` and nxr's at every level. The group tre
 stores it: the centres (`cortex_pial_lc_centres_L<l>`) and Ω[a, b], the angle at centre b of centre a's north carried there, as `levi-civita connection` measurements on level l's Selection.
 Its antisymmetrisation is not nxr's: nxr's halves an angle on the circle, which turns every |Ω| > 90° by 180° (a quarter of the pairs on fsaverage5; shown on exact spheres, where Ω is known).
 The transport between distant tiles depends on the path and on the mesh (its warnings say so). The canonical frames follow the format's definition (north = the closed-form meridian of the subject's registered sphere, pushed to the cortex by 1-ring Jacobians). They equalled nxr's to 0.003° (median; max 1.3°) only on fsaverage5's regular sphere: nxr's sphere solve departed from the meridian on warped registered spheres (median ~1°, max 25-52°); fixed in nxr #87 (default `field=meridian`, the solve kept as `field=solved`).
-Subjects created later point at the default subject (`template_id`). Not yet: other resolutions, HCP-1065, the Frequency manifold.
+Not yet: the Frequency manifold.
 
 ## Reading recordings: the chunk service (`io/include/nxr/io/chunk_loop.h`)
 
@@ -1196,7 +1195,7 @@ reading where the release departs from it is a named option. Every stored result
   (accepted by the maintainers, 2026-11-20). Measured on the synthetic goldens, the envelope correlation differs from the release's by |dr| 6.6e-3 (delta), 4.1e-4 (alpha), 1.6e-5 (gamma); every
   `<name>_aec` records this limit in `producer_json.warnings`.
 
-## Temporal filters (`compute/include/nxr/filter.h`, `lowpass|highpass|bandpass|bandstop|notch`)
+## Temporal filters (`compute/include/nxr/signal/filters.h`, `lowpass|highpass|bandpass|bandstop|notch`)
 
 MATLAB's verb names, zero phase and no delay, applied chunk by chunk (a state fed chunk after chunk; the output equals the whole-record filter to ~1e-14 for any chunk size). The default option
 set reproduces Brainstorm's output: lowpass/highpass/bandpass a Kaiser FIR (kaiserord + fir1 'noscale', ripple 1e-3, 0.5 or 1 Hz transition bands, record mean removed and restored only without a
@@ -1250,7 +1249,7 @@ and ONE operator `<stem>_eigenvectors` from the line (cell 0) to the intrinsic t
 stacked 0-forms [0, V) (ψ/√2; 0 for a coexact mode) · 1-forms [V, V+E) (dψ/(μ√2), or ⋆1⁻¹ d1ᵀ ⋆2 χ/(μ√2)) · 2-forms [V+E, V+E+F) (χ/√2; 0 for an exact mode), the Studio's Hodge-Dirac order,
 orthonormal under the stars ⋆0, ⋆1, ⋆2 (the identity Gram matrix). One mode a chunk of V rows. A coexact mode's STREAM FUNCTION at the vertices (how it is drawn on the vertices) is not a part of the mode and
 is not stored: a vertex reader derives it from the 2-form part with the reference solve's face-to-vertex operator, each vertex the mean over its faces of ⋆2 χ/√2 (`streamFunctionAtVertices`;
-`stored_vertex_potentials` in `pipelines/input.h`, what the bases and bands read). It is the synthesis (line to triangulation); the analysis is its D106 pair, never stored twice. The library's `eigen_solve` (`pipelines/eigen.h`) is a thin caller
+`stored_vertex_potentials` in `pipelines/include/nxr/pipelines/input.h`, what the bases and bands read). It is the synthesis (line to triangulation); the analysis is its D106 pair, never stored twice. The library's `eigen_solve` (`pipelines/include/nxr/pipelines/eigen.h`) is a thin caller
 of the two definitions. A solve stored in the earlier form (three operators `_eigenvectors` to the surface, `_forms1`, `_forms2`; a kind field; stored d0, d1 and stars) is refused by the readers, naming
 `nxr-neuro migrate eigensolve --dataset D --subject S [--name STEM]`: it converts it in place with no solve (absent 1-form parts are made from the stored parts and operators by `spectral::oneFormFromParts`),
 moves the replaced items aside, records `migrated_from` in the new items, is idempotent and refuses a form it does not know. A solve stored in the four classes by an earlier version holds a coexact
@@ -1511,7 +1510,7 @@ synthetic subject: the chunk spectra stored with their axes, the coordinates on 
 the same from the stored spectra; an empty room on its own channel set (the names reversed, one extra) through the rest's kernel by name: its measurements equal the rest's on
 the same samples exactly, the mapping in the provenance, a rerun a hit, a set missing a kernel channel refused).
 
-## The Welch PSD (`compute/include/nxr/welch.h`, the definition `run psd`)
+## The Welch PSD (`compute/include/nxr/statistics/estimate.h`, the definition `run psd`)
 
 `nxr::spectral::welch::Welch` is a streaming estimator with no carried segment state: a block owns its first `own` columns and carries the right halo (n - 1 samples, fewer where the span ends); it forms every segment that STARTS in its own columns
 (`stft`), so segments cross chunk edges and **the result is identical to the last bit whatever the chunk size** (`test_welch`, `test_welch_halo`: 1 sample to the whole record). Memory: one block with its halo + one segment; the estimator holds only the sum over the segments. A sample mask leaves out every segment that touches a bad sample (the segment grid does not move).
@@ -1576,7 +1575,7 @@ from lo to hi inclusive).
   partition's members are the bins, nothing reduced over frequency. `--kernel`, `--band-name`, `--lo` and `--hi` are required (each a choice of data); one run a band (a band is a selection that selects; resolving
   frequency within it is this transform). Stored: the statistic `<recording>_<kernel>_psd_<band>_bins` (measure `power_density`, `power` for the other scalings; method `welch`; OF the recording, from its segment
   partition), axes vertex (the kernel's target) x frequency (the band's bins, a line on the Frequency manifold), in the precision of the recording; the band statistic of `run sourcepsd` is the mean of these bins. No
-  normalisation (a total over all bins is not kept bin by bin: divide at read). **Accumulation is on the source side** (`nxr::spectral::welch::LinearWelch`, `compute/include/nxr/welch.h`: the kernel applied to each
+  normalisation (a total over all bins is not kept bin by bin: divide at read). **Accumulation is on the source side** (`nxr::spectral::welch::LinearWelch`, `compute/include/nxr/signal/spectral.h`: the kernel applied to each
   segment's Fourier coefficients, |K X|^2 summed per source per bin, a free kernel's three orientations summed in power): sources x bins x 8 bytes (15 000 sources, 299 bins: ~36 MB) and a block of at most 4096 mapped
   rows, where the sensor side would hold channels^2 x bins (270 channels, 299 bins: ~350 MB). `LinearWelch` is tested in `compute/test/test_welch.cpp`: equal to Welch on K x over the bins kept, with a bad span and odd
   segment lengths, independent of the chunk size. **What it cannot resolve:** neighbouring bins are correlated (the window's width), so the bins are not independent estimates; each source's spectrum is the kernel's
@@ -1637,13 +1636,13 @@ from lo to hi inclusive).
   `--resolve band` is the default, its output and cache key are those of before. With `bins` the run ALSO stores, per band, the STATISTIC `<stem>_<band>_bins` (measure `cross_spectral_density`, method `welch`, OF the
   recording, from `<stem>_segments`), axes channel × channel × frequency (the bins' centres in Hz and `bins: [first, last]`, the PSD's frequency line), complex float64 [M × M × F × 2], Hermitian in the
   first two axes at every bin; `resolve: bins` and every Welch option are in its options, its producer and the cache key. The band statistic is the mean of its bins (tested to 1e-13, and equal to a
-  `--resolve band` run's). Size: M² · F · 16 bytes a band (alpha at 4 s, 268 channels: ~20 MB). Read: `crossspectrum_bins_read` (io only), then the pure functions of `meeg/include/nxr/signal/crossspectral.h`:
+  `--resolve band` run's). Size: M² · F · 16 bytes a band (alpha at 4 s, 268 channels: ~20 MB). Read: `crossspectrum_bins_read` (io only), then the pure functions of `compute/include/nxr/signal/crossspectral.h`:
   `coherency` (C_ab / √(C_aa C_bb) per bin), `phaseSlope` (weighted least squares of the phase, unwrapped by adjacent bins, on f: a delay τ = (1/2π) dφ/df in ms and the fit's rms residual; `weights`
   `coherence` (|coherency|²) or `none`) and `phase_slope_index` (Nolte et al. 2008, PRL 100, 234101: Ψ = Im Σ conj(𝒞(f)) 𝒞(f + δf), written from the paper; not normalised by its jackknife standard
   deviation, which needs the segments' C). Sign: arg C_ab > 0 when a LEADS b, so τ > 0 and Ψ > 0 when the row channel leads the column channel (if a leads b by d, C_ab = |X_a|² e^{+i2πfd}, so τ = +d). `nxr-neuro crossspectrum read --name <stem>_<band>_bins
   (--pair A,B | --seed A) --reading coherency|imag|phase|delay|psi` prints them as JSON (A, B recording channel indices). Tested (`test_crossspectrum`): the bins' mean equals the band statistic; independent of
   the chunk size; a 12 ms delay between a source and its noisy copy is recovered from 5-30 Hz (11.6 ms; the 8-12 Hz band alone gives only the sign: a few independent bins of 6 segments); `meeg/test_crossspectrum_bins`:
-  a known delay through many phase wraps, and the PSI against MNE-Connectivity 0.9.0's `_compute_psi` (`meeg/test/golden/gen_psi_golden.py`, 1.7e-16). **What it cannot resolve:** the delay is the slope of
+  a known delay through many phase wraps, and the PSI against MNE-Connectivity 0.9.0's `_compute_psi` (`compute/test/golden/gen_psi_golden.py`, 1.7e-16). **What it cannot resolve:** the delay is the slope of
   the phase over the band's bins, ONE delay per pair for the whole band, from a band only a few Hz wide; within that range a constant delay and a phase that is not linear in frequency are not told
   apart beyond the fit's residual. Neighbouring bins are correlated (the window's width), so the bins are not independent estimates; on sensors a pair's phase is mixed by the field spread, so a
   sensor delay is not a transmission delay between the sources.
@@ -1679,10 +1678,10 @@ from lo to hi inclusive).
     power-weighted mean over the whole window and the band (waves that change direction cancel, nothing is resolved in time); ω is the band's centre;
     the P1 gradient resolves a wavelength of a few edges at best.
 - **Retired: `phasegradient --spatial-band` (the per-spatial-band route, the timing map and its consistency).** The spatial band is now a band SET selection (`run select_bands --rule levels|eigenvalue|wavelength`) read by `run measure`;
-  the intrinsic-form maths (`compute/include/nxr/intrinsic_forms.h`, the phase 1-form split, `nxr::intrinsic::vertexOutflow` / `vertexCirculation`: a tile's flux and circulation are the SUM of the pointwise values by `reduce`) stays in compute.
+  the intrinsic-form maths (`compute/include/nxr/spectral_geometry/intrinsic_forms.h`, the phase 1-form split, `nxr::intrinsic::vertexOutflow` / `vertexCirculation`: a tile's flux and circulation are the SUM of the pointwise values by `reduce`) stays in compute.
   Whether the timing map and its fits return as a node of the measurement system is an open design question.
 
-## The scaling of a spectral quantity, chosen at read (`compute/include/nxr/spectral_scaling.h`, `pipelines/include/nxr/pipelines/spectral_record.h`; spec `docs/specs/2026-11-13-spectral-scaling.md`)
+## The scaling of a spectral quantity, chosen at read (`compute/include/nxr/signal/spectral_scaling.h`, `pipelines/include/nxr/pipelines/spectral_record.h`; spec `docs/specs/2026-11-13-spectral-scaling.md`)
 
 Each spectral estimator stores ONE quantity and, in `producer_json.spectral_scaling`, what a conversion needs: what is stored (density · spectrum ·
 band-power), the bandwidth one value spans, the Welch window's noise bandwidth per bin, the degree (2 for quadrature's (Im C)²), the power unit. The
@@ -1900,7 +1899,7 @@ cycles, amplitude A = 2|W| / (π^(1/4) √σ) and phase, in physical units, and 
   outside the widths (narrower than σ_min, wider than σ_max) fails the width test. The levels are each atom's own over the run's span, so a recording full of bursts raises them. Per channel only:
   a burst on a sensor says nothing about where in the cortex it is; the spatial adjustment of the reference detector (its heat-kernel blobs on the sensor graph) is not built.
 
-## Patches on a static cortical map (`run patches`; `compute/include/nxr/regions.h`; spec `docs/specs/2026-11-13-cortical-events.md`, phase 1)
+## Patches on a static cortical map (`run patches`; `compute/include/nxr/geometry/regions.h`; spec `docs/specs/2026-11-13-cortical-events.md`, phase 1)
 
 **Why.** The spatial equivalent of the bursts of a band, on a map with no time axis (a PET map; any scalar Field on a surface): where the map stands out from its
 surroundings at the size of a level of the surface's tile ladder, as where, how big, how strong. The same idea as `band_bursts` with the selection system: a level IS
@@ -2028,7 +2027,7 @@ Hodge–Dirac package holds that spectrum (its exact modes); the series only app
   stored modes → the series with the warning (level, both λ, the degree), forced `eigen` refused; too few modes asked, over the cap, or a two-piece surface with no atlas → the announced fallback, forced `eigen` refused, forced `chebyshev` silent and writing nothing; a two-hemisphere cortex glued by anatomy → the stored
   modes on the glued surface equal the dense glued band, the wall carries 0; the plan's key differs by transform; `test_cortical_cells` and `test_patches_pipeline` check the announced fallback of the default run.
 
-## Global bursts from the cortex, and Rheome's rise and fall (`run global_bursts`; `compute/include/nxr/risefall.h`; spec `docs/specs/2026-11-13-cortical-events.md`, "Global bursts: WHEN, from the cortex")
+## Global bursts from the cortex, and Rheome's rise and fall (`run global_bursts`; `compute/include/nxr/grids/risefall.h`; spec `docs/specs/2026-11-13-cortical-events.md`, "Global bursts: WHEN, from the cortex")
 
 **Why.** WHEN the cortex, as a whole, is in a band's burst (the whole-brain or each hemisphere's), found on the source estimate's cells and refined on samples; WHERE it is, and how big, is the next section (the same run).
 
@@ -2061,7 +2060,7 @@ Hodge–Dirac package holds that spectrum (its exact modes); the series only app
     recorded, a minimum longer than any burst gives empty sets). The dev check of the spec (both detectors on the fixture and on a stationary lag-free surrogate) is not done here: it needs the surrogate of piece 10.
 - **Not built**: the trace stored as a Field, the decimated trace, the `posterior` model.
 
-## Vortex cores: the threshold's distribution and the patches (`run vortex_core_threshold`, `run vortex_cores`; `compute/include/nxr/histogram.h`, `cores.h`; spec `docs/specs/2026-11-14-vortex-cores-port.md`, piece 5)
+## Vortex cores: the threshold's distribution and the patches (`run vortex_core_threshold`, `run vortex_cores`; `compute/include/nxr/statistics/histogram.h`, `cores.h`; spec `docs/specs/2026-11-14-vortex-cores-port.md`, piece 5)
 
 **Why.** The project's vortex cores are the connected patches where the hatted curl of the current is strong, one sense each, in each frame of the bursts (nxr `vortex._core_threshold`, `_core_patches`). Their directions of travel are the
 robust population result; their speed and lifetime are not (they equal the lag-free null). **State: the pure functions, the two runs and the storage are built and tested** (the maintainers' decisions of 2026-11-14: two definitions, the
@@ -2098,7 +2097,7 @@ histogram's range from the first 3000 burst frames, the cores stored as point ev
   on the direct field (frame, sense, vertex identical; centre and area to 1e-7), 3120 distinct frames hold the 7642 members, the spans are their frames, chunks of 4096 and of 1000 give the same distribution and the same cores, the 90th percentile gives a
   lower threshold and more cores from the same stored counts, a rerun is a hit, a threshold of another spatial shape, a field not on the frames and a percentile out of range are refused).
 
-### Tracks of the cores (`run vortex_cores`, step `tracks`, `compute/include/nxr/tracks.h`; spec piece 6)
+### Tracks of the cores (`run vortex_cores`, step `tracks`, `compute/include/nxr/grids/tracks.h`; spec piece 6)
 
 **Why.** A track is a core followed from frame to frame: where it went. The project's population work found track speed and lifetime EQUAL THE NULL's, so tracks are **descriptions**, never evidence that anything travels; they are stored because the
 crossings per tile (piece 7) are made of their steps, and so a reader can look.
@@ -2119,7 +2118,7 @@ crossings per tile (piece 7) are made of their steps, and so a reader can look.
   track; refusals. `test_vortex_cores_pipeline`: on the synthetic source space the stored tracks (2 060 of 2+ frames from 8 228 cores) equal `nxr::selection::link` on the stored cores (frames, senses, spans identical; path and displacement to 1e-7), the labelling
   `track` is as linked directly, chunks of 1000 and 4096 give the same tracks, a longer `link_mm` joins more, `min_frames 1` stores the lone cores too).
 
-### Crossings of the tiles by the tracks (`run vortex_cores`, step `selection.tile_crossings`, `compute/include/nxr/crossings.h`; spec piece 7)
+### Crossings of the tiles by the tracks (`run vortex_cores`, step `selection.tile_crossings`, `compute/include/nxr/geometry/track_crossings.h`; spec piece 7)
 
 **Why.** Does the direction cores move in agree, tile by tile, more than chance? The project's population work (2026-10-29/30) found this, the path consistency of the cores' crossings and its repeat across two runs, one of the few robust results; speeds and lifetimes were null. A
 tile's crossings are counted so that places with many tracks do not outvote places with few.
@@ -2159,7 +2158,7 @@ tile's crossings are counted so that places with many tracks do not outvote plac
   too few crossings NaN; refusals. `test_vortex_cores_pipeline`: `rest` and `rest_b` (the same samples in other chunks: the same motion twice) give cosine 1.000 over 3 of 16 tiles, equal to the direct computation on the stored arrays; with one run's vectors negated -1.000 and every dot
   <= 0; a rerun is a hit; the same recording twice, a missing run and a stage out of range are refused).
 
-### The lag-free surrogates: the draw, the Wishart draw, the sequential p (`compute/include/nxr/statistics/lagfree.h`, `nxr::synthesis`; `compute/include/nxr/nulltest.h`, `nxr::stats`; spec `docs/specs/2026-11-17-surrogates.md`)
+### The lag-free surrogates: the draw, the Wishart draw, the sequential p (`compute/include/nxr/statistics/lagfree.h`, `nxr::synthesis`; `compute/include/nxr/statistics/nulltest.h`, `nxr::stats`; spec `docs/specs/2026-11-17-surrogates.md`)
 
 **Why.** A core rate, a direction consistency in a tile or a repeat between two runs is evidence of travelling only against what mixing and amplitude modulation alone produce. The lag-free surrogate (Rheome `lagfreenull`, `envelopenull`, `pairnull`, `pairdof`) keeps the data's
 spectrum (never flat), its zero-lag covariance and its amplitude envelope, and removes every lag.
@@ -2212,7 +2211,7 @@ an area and a characteristic size. This section grows with the spec's pieces (th
 - **`relative` (piece 2; step, chunk, pointwise).** x (a band's power per vertex and level) divided row by row by a stored baseline read BY NAME (`baseline`: a statistic of method mean, measure power): a diagonal scaling,
   `nxr::scaling::divideRows` (compute/, general algebra: a matrix and a vector of divisors in, a matrix out; refuses a divisor that is not finite and above 0). It is bound once in preparation, refuses a baseline of another chain (band,
   spatial band and levels, form, glue, frame tiling) and one that is not above 0 at a row. The result is unitless: 1 is the vertex's own baseline.
-- **`scale` (piece 4; step, chunk, pointwise; `compute/include/nxr/scalespace.h`).** The CHARACTERISTIC LEVEL of each vertex and frame: x is the band power of a multi-level field (`operators.apply_kernel` with `levels`, `glued`, then `power`); at each
+- **`scale` (piece 4; step, chunk, pointwise; `compute/include/nxr/grids/scale_selection.h`).** The CHARACTERISTIC LEVEL of each vertex and frame: x is the band power of a multi-level field (`operators.apply_kernel` with `levels`, `glued`, then `power`); at each
   vertex the level whose power over the squared L2 norm of its atom is the largest (Lindeberg 1998; decision 4). The atom of a vertex at a level is the operator's column there (the level's hat on the native sources, read at that glued vertex);
   its norm is the Euclidean norm of that column over the native vertices, computed exactly in preparation (the band applied to the identity, 256 columns a block: memory glued vertices × 256 doubles; time one band application to as many columns as
   there are native vertices, per level, repeated by every run: on a 20 000-vertex cortex a few minutes with the stored eigenmodes). So a blob of a level's own size gives its largest normalised power at that level, and white noise the same at every
@@ -2286,7 +2285,7 @@ an area and a characteristic size. This section grows with the spec's pieces (th
   direction consistency, the tile quadrature of `selection.cellquadrature`) are the same linear forms of Q applied through the kernel, the level's spatial band and the gradient to every draw: that operator is not bound here (a bank of one Hermitian form per tile, 1000 draws a burst), so the Wishart null of the phase-current consistency is OPEN, and so is the direction-consistency statistic across bursts itself
   (the burst-phase-current spec leaves it, with its null, to the maintainers).
 
-## Where per global burst: the space × time extent on the joint cells (`run global_bursts`, steps `cell_extent` and `extent_measure`; `compute/include/nxr/extent.h`; spec `docs/specs/2026-11-13-cortical-events.md`, "Phase 2b: where per global burst")
+## Where per global burst: the space × time extent on the joint cells (`run global_bursts`, steps `cell_extent` and `extent_measure`; `compute/include/nxr/grids/extent.h`; spec `docs/specs/2026-11-13-cortical-events.md`, "Phase 2b: where per global burst")
 
 **Why.** A global burst says WHEN (a span of time tiles). Its WHERE is the cells it covers at the run's pair (spatial level, time level): which spatial tiles are above their own baseline, in which time tiles, how big that is, where its centre is and how it moves.
 The same rule as in time and on a static map (hysteresis on a graph, `detectRegions`, unchanged); only the graph is the joint one. Descriptive: statistics across events are distributions, with no nulls.
@@ -2311,7 +2310,7 @@ The same rule as in time and on a static map (hysteresis on a graph, `detectRegi
   (0 mismatching cells), the event's strongest tile moves from the first tile to the second, every measure equals its direct computation from the labelling (cells, tiles, union area, amplitude, peak, first and last time tile, duration, burst, the area and centre per time tile, the path
   length), the moving event's path is longer than the static one's, the statistics are stored, a rerun a hit, another threshold refused, no event with a high cell minimum (stored all −1, a hit), per hemisphere the events lie in their hemisphere, the refusals.
 
-## The spatial analytic signal: a phase-free spatial envelope (`compute/include/nxr/monogenic.h`, `envelope: spatiotemporal`; spec `docs/specs/2026-11-13-cortical-events.md`, "Spatial analytic signal (monogenic)")
+## The spatial analytic signal: a phase-free spatial envelope (`compute/include/nxr/geometry/riesz.h`, `envelope: spatiotemporal`; spec `docs/specs/2026-11-13-cortical-events.md`, "Spatial analytic signal (monogenic)")
 
 **Why.** A spatial band leaves a SIGNED field (lobes of both signs). `|z|` of it is the spatial analogue of measuring a band-passed x(t) instead of its envelope: where lobes of opposite sign meet, the field passes through zero and `|z|` dips, so two overlapping
 patterns cancel in the cells and one event can split in two (the phase 2b hand-over). The spatial analogue of the analytic signal is the MONOGENIC signal (Felsberg and Sommer 2001): with the Riesz transform `R f = ∇ Δ^{-1/2} f` (a tangent vector field),
@@ -2339,7 +2338,7 @@ Studio have no Riesz transform, so this is new, and the maths is written from th
   the other envelope refused without `--replace`; chunk widths 4096 and 1000 identical; a rerun a hit; a free kernel (1, 2, 2) gives 3 times the fixed cells; `cortical_band_cells` (lists) the same cells; the hand-over is TWO events under `temporal` and ONE under `spatiotemporal` at one
   exit level (extent z 5909 vs 6988 at the trough).
 
-## Quadrature per cell and per burst: travelling or standing (`run cellquadrature`; `compute/include/nxr/quadrature.h`; spec `docs/specs/2026-11-13-cortical-events.md`, phase 2d)
+## Quadrature per cell and per burst: travelling or standing (`run cellquadrature`; `compute/include/nxr/grids/phase_gradient.h`; spec `docs/specs/2026-11-13-cortical-events.md`, phase 2d)
 
 **Why.** Is the activity at a joint cell, or in a global burst, travelling or standing? A travelling or rotating pattern has a source cross-spectrum with a quadrature (imaginary) part, which no zero-delay mixing makes; a standing pattern (one real
 pattern times one phase) has none. Read per spatial tile of a level and per time band at its constant-Q level, so each cell and each burst carries its own answer, from stored products only: no recording pass.
@@ -2372,7 +2371,7 @@ pattern times one phase) has none. Read per spatial tile of a level and per time
   (3-component) kernel; the planted travelling tiles read 0.50 and the standing 0.0005 (cells and bursts); a burst's ingredients equal the dense form on the summed C (1e-14) and are 4 times the cells' sum on a 4-tile wave; a burst with a dropped tile is NaN; the derived fraction equals √(‖Im T‖²/‖T‖²); a rerun is a hit; other rows refused unless `--replace`;
   the refusals (tile level of the cross-spectrum not the pair's, no joint at the level, not a cross-spectrum, not events).
 
-## Scale selection: each event's own size and rhythm across level pairs (`run global_bursts` (lists of bands and spatial scales), `run scaleselection`; `compute/include/nxr/scale.h`; spec `docs/specs/2026-11-13-cortical-events.md`, "Phase 2e")
+## Scale selection: each event's own size and rhythm across level pairs (`run global_bursts` (lists of bands and spatial scales), `run scaleselection`; `compute/include/nxr/grids/scale_selection.h`; spec `docs/specs/2026-11-13-cortical-events.md`, "Phase 2e")
 
 **Why.** An event has its OWN size and rhythm; we do not impose them. Detected over a declared set of (spatial level, time level) pairs, the same episode is seen at several pairs. The pair of its strongest response is its characteristic size (the level's tile,
 its Weyl band) and rhythm (the time level's band): scale selection as in blob detection (Rheome's `detect.blobscale`: the scale of the largest normalised response, read AT the blob; a selection on the ladder's edge is unresolved). Its response across the pairs
@@ -2406,6 +2405,8 @@ its Weyl band) and rhythm (the time level's band): scale selection as in blob de
 
 ## Statistics (`io/include/nxr/io/statistic.h`; spec `docs/specs/2026-11-13-statistics.md`)
 
+*Status: this section describes the schema-56 `statistic` table, which is still written and read, and its commands still work. In the object store a statistic is a Field on the product of the spaces its axes are ("The object store", above); the table is retired in the last step of the class switch and this section is then rewritten.*
+
 **Why.** A result over a whole recording that does not fit the selection/measurement system — a Welch PSD, a cross-spectrum, a distribution, a percentile —
 is a STATISTIC: "field -> selection/measurements -> statistic. the statistic is computed from the partitions". Brainstorm's `timefreq` file
 (the values with their axes, Measure, Method, Options, nAvg, the parent DataFile) is the model.
@@ -2417,7 +2418,7 @@ is a STATISTIC: "field -> selection/measurements -> statistic. the statistic is 
   the span (`span_json`), the axes of its values in order (`axes_json`: each a manifold, a Selection's members, closed-form edges or its own values), the
   components of the last axis, the unit and spectral scaling, every option of the method, the provenance and cache key. Written by
   `SubjectWriter::statistic`, read by `read_statistic`, listed by `statistics_of`; `find_cached` takes the table.
-- **Proposed for the shared model, started in nxr-neuro.** New datasets have the table; a dataset made before it gets it IN PLACE with its
+- **Shared model.** New datasets have the table; a dataset made before it gets it IN PLACE with its
   first statistic (`ensure_statistics`: the statistic block of `model.sql`, sync_job's table list widened; `user_version` unchanged, recorded in `meta`), and
   until then reads as one with no statistics: no migration. The parity test against nxr's `model.sql` compares everything but that block.
 - **Tested** (`test_statistic`): written and read back with its axes and record, its zarr.json, listed by its field, refusals (an unknown measure or method,
@@ -2427,7 +2428,7 @@ is a STATISTIC: "field -> selection/measurements -> statistic. the statistic is 
   mean · sd (n − 1) · median · mad (1.4826 MAD) · percentile:p (numpy linear) · peak · kurtosis · skewness · min · max (`nxr::stats`, golden from
   numpy/scipy). It reads either stored form (array-backed or scalar rows), never the recording; a rerun is a hit. `band_bursts` stores its thresholds'
   ingredients this way (its baseline) and detects from them.
-- **The `pca` statistic** (`run pca`, the node `statistics.pca`, `compute/include/nxr/pca.h`; spec `docs/specs/2026-11-16-meg-fingerprinting.md`, 4.4): the principal components ACROSS the members of a table (members x
+- **The `pca` statistic** (`run pca`, the node `statistics.pca`, `compute/include/nxr/linear_algebra/pca.h`; spec `docs/specs/2026-11-16-meg-fingerprinting.md`, 4.4): the principal components ACROSS the members of a table (members x
   features), method `pca`, generalising `eigendecomposition` (which decomposes one second-moment statistic; unchanged). The table is a stored real statistic of two axes (`--of NAME --members AXIS`, by name or position; the
   other axis is the features; a statistic of more axes is reduced to a table first). The maths is `nxr::statistics::pca`, a pure function of a matrix: the thin SVD of the table with each column's mean removed (scikit-learn's PCA,
   `svd_solver="full"`), never the features x features covariance; `--scale none` (default) or `unit-variance` (ddof 1; a constant feature is refused). Every component up to the table's rank is kept (numpy's
@@ -2490,6 +2491,8 @@ calls the filterbanks' own shapes. Every parameter is the caller's (no default).
 Atoms are the cells of a frequency kernel set times a scale kernel set: the two are evaluated apart and applied as two gains in turn, never as a product matrix.
 
 ## One selection and measurement system (spec `docs/specs/2026-11-17-consolidation.md`; definitions in `pipelines/definitions/`)
+
+*Status: the storage paragraphs below describe the schema-56 `selection_measurement` table, which is still written and read, and its commands still work. A measurement of a selection's parts is read as a Field on those parts (`Subject::measurements`, under `measurement_key`: selection, measure, field, rows' manifold); the table is retired in the last step of the class switch.*
 
 **Why.** Selections and reductions had grown several competing definitions (tiles, joint cells, frame tilings, pyramids, per-verb sums). There is now ONE of each: five
 selection makers, four measurement operations, one table for values over members, and ONE measuring definition fed by field chains. Old names are not kept as aliases: a
@@ -2678,7 +2681,7 @@ frame on the cortex, and each velocity is read at once in the Hodge–Dirac mode
   record's bad segments are **not** left out (choose a window free of them).
 - Findings behind the defaults: `docs/audits/2026-11-11-opticalflow-smoothness.md`. Side-by-side runs of the methods: `cli/scripts/opticalflow-compare.sh`.
 
-## Field forms (`compute/include/nxr/forms.h`; the `form` step of a pipeline)
+## Field forms (`compute/include/nxr/exterior_calculus/forms.h`; the `form` step of a pipeline)
 
 **Why.** Between a source estimate and any measure (a phase gradient, a power map, a tensor) a scalar or vector is drawn from the field: the normal
 current, the tangential flow, the divergence, the rotation. The Studio names these **forms** (your spec "Types and forms", 2026-10-01), and nxr-neuro
@@ -2701,7 +2704,7 @@ ports them.
 - **What it cannot show:** a form is computed on the mesh as given. The divergence and curl are the face-gradient (P1) operators averaged to vertices,
   so they resolve nothing finer than a few edges, and `curl_curv` is mesh error only.
 
-## Zero-phase taps and the analytic signal (`compute/include/nxr/taps.h`; the `spectral.band_filter` step and its analytic signal)
+## Zero-phase taps and the analytic signal (`compute/include/nxr/statistics/lagfree.h`; the `spectral.band_filter` step and its analytic signal)
 
 **Why.** A pipeline filters a recording to a band one chunk at a time, and reads the band's phase. A filter that can be computed chunk by chunk with a
 known halo is what makes that exact.
@@ -2724,7 +2727,7 @@ known halo is what makes that exact.
 - **What it cannot show:** a band narrower than the record allows is truncated at 1,024 taps a side (its response then deviates from G). At a recording's
   end the block is reflected, so the first and last K samples are the reflection's, not the signal's.
 
-## Spatial band power: of a field, and of a second-moment statistic (`compute/include/nxr/filterbank.h`)
+## Spatial band power: of a field, and of a second-moment statistic (`compute/include/nxr/signal/graphfilterbank.h`)
 
 **Why.** Before choosing a spatial scale, look at the spatial spectrum, as an FFT comes before choosing a frequency band. A graph filterbank (MexHat,
 Heat, Itersine, the Meyer octave frame `weyl`/`dyadic`) gives each band; these measure how much of a quantity lives in each.
@@ -2737,7 +2740,7 @@ Heat, Itersine, the Meyer octave frame `weyl`/`dyadic`) gives each band; these m
 - **Tested** (`test_band_moments`, an ellipsoid with its full eigenbasis): the band power of c cᴴ equals the area-weighted energy of the filtered field to
   1e-14 (Meyer and MexHat); the Meyer frame's bands add up to tr C; a pattern with no lags gives real band matrices, a travelling one does not.
 
-## Comparing vector currents: the data-block magnetic Laplacian, and the geometry transport as an option (`magnetic::blockMagneticLaplacian`, `compute/include/nxr/transport.h`, `algebra::blockCongruence`)
+## Comparing vector currents: the data-block magnetic Laplacian, and the geometry transport as an option (`magnetic::blockMagneticLaplacian`, `compute/include/nxr/geometry/transport.h`, `algebra::blockCongruence`)
 
 **Why.** A free estimate's current is a 3-vector a vertex; comparing two vertices' currents means relating two vectors. The GEOMETRY TRANSPORT carries
 a vector as a current normal to the cortex would be carried along the surface: it ENCODES the prior that currents are normal. It is a named option for anyone who wants that model, not the default and not the direction route; direction analysis makes no
@@ -2767,7 +2770,7 @@ commit. A region-level signal is a LINEAR spatial map applied to the field (a me
 `integrals.h` (`flux`, `circulation`, `vertexAreas`) is replaced by `operators/weak_forms.h` (`weakDivergence`, `weakCurl`: the pointwise, per-vertex weak forms of nxr's `measure.integrals`),
 summed over a tile by `nxr::selection::reduce` (measure sum), the tile's area being the sum of `massMatrix(Barycentric)`; the golden of `test_integrals` is nxr's.
 
-## Diagnosing lags: their noise, where they fail to close, the distance they are read at, a surrogate (`compute/include/nxr/lag.h`; `timebank::equivalentBandwidth`)
+## Diagnosing lags: their noise, where they fail to close, the distance they are read at, a surrogate (`compute/include/nxr/statistics/lag.h`; `timebank::equivalentBandwidth`)
 
 **Why.** A lag is only worth mapping where it stands above its own noise, and at the scale where it lives. These tools say both, for any pairs (mesh edges,
 pairs at a distance, a filterbank band's matrix).
@@ -2794,7 +2797,7 @@ chunk edges). Tested (`test_cross_spectrum`): chunks of 4096 with that halo equa
 taps route (the same gain's even and odd taps) to 5e-4; a Morlet member returns a tone's amplitude. Where a recording ENDS the block has no context and
 the transform zero-pads (the taps route reflects there).
 
-## The phase of a complex field (`compute/include/nxr/phase.h`; pointwise)
+## The phase of a complex field (`compute/include/nxr/grids/phase_gradient.h`; pointwise)
 
 **Why.** How the timing of an oscillation moves across the cortex: the phase gradient, the phase velocity, and whether a pattern travels or stands.
 - **The reference:** nxr's phase reader (`nxr/detect/core_phase.py`): ∇φ = Im(z̄∇z)/|z|², with no unwrapping; u = −ω∇φ/|∇φ|². The mesh gradient is
@@ -2821,7 +2824,7 @@ the transform zero-pads (the taps route reflects there).
   - the phase is singular where |z| = 0 (spiral cores, the poles of a wave round an axis): NaN there;
   - for a vector field the discrete product rule lets a turning orientation leak about 1 % into the phase gradient on a 642-vertex sphere.
 
-## The magnetic Laplacian and its eigenmodes (`compute/include/nxr/magnetic.h`, `congruence.h`; spec `docs/specs/2026-11-12-magnetic-laplacian.md`)
+## The magnetic Laplacian and its eigenmodes (`compute/include/nxr/exterior_calculus/laplacians.h`, `congruence.h`; spec `docs/specs/2026-11-12-magnetic-laplacian.md`)
 
 **Why.** Instantaneous phase maps cannot be averaged (every vertex's phase goes round the circle); the lags between neighbours can. Averaged lags need
 not fit together, so one map is SOLVED from them: x_u ≈ e^{iθ_uv} x_v on every edge, relaxed to Σ|x_u|² = 1, is the lowest eigenvector of the magnetic
@@ -2845,7 +2848,7 @@ and λ₁ the frustration: the misfit no single map removes. The pointwise phase
   neighbours alias; where |x| is small the phase is undetermined; λ₁ compares only on the same graph and options.
 - **Not built yet:** how W is made from data, the steps, storage, the time route.
 
-## The cortical coordinate system: frames and tiles (`compute/include/nxr/frames.h`, `ladder.h`; audit `docs/audits/2026-11-11-cortical-coordinates.md`)
+## The cortical coordinate system: frames and tiles (`compute/include/nxr/geometry/frames.h`, `ladder.h`; audit `docs/audits/2026-11-11-cortical-coordinates.md`)
 
 Directions and areas on the cortex need a coordinate system shared across people. Two of its steps are here:
 
@@ -2861,9 +2864,9 @@ Directions and areas on the cortex need a coordinate system shared across people
   mean_square and variance are **derived at read** (`measure query ... --measure mean`, which also rolls the rows up the ladder); `mean` is no longer stored (`test_tiles_pipeline`: the mean at read
   equals the direct area-weighted mean to 0 at level 2 and rolled up to level 1). A map of a **statistic's slice** (the `quadrature` energy maps) gets a **byte-less Field** `<slice> tile map` (kind `tile map`, no array, `producer_json` naming the statistic and the slice; the pattern of the source estimate and `phasegradient`), so its rows satisfy the schema's array-backed rule and are the same rows as any map's; no `mean` is stored (decided 2026-11-14, `test_quadrature_pipeline`). The flow's divergence, curl and speed are not summarised per tile here (they are leaf sums, rolled up at read).
 
-The charts the frames are built on (heat distance, vector heat transport, log map, gauge heading, geodesic disc) are in `compute/include/nxr/chart.h`: `ChartKit` is a thin wrapper of geometry-central's `HeatMethodDistanceSolver` and `VectorHeatMethodSolver`, one `IntrinsicSurface` per connected piece, in geometry-central's vertex gauge (the one gauge of nxr-neuro). The canonical frame (north / west) is stored as the angle of north in that gauge (`frames::gaugeAngle`); the anatomical axes are a reporting projection of a 3D vector (`frames::anatomicalProjection`, frame-free for the SCS definition).
+The charts the frames are built on (heat distance, vector heat transport, log map, gauge heading, geodesic disc) are in `compute/include/nxr/geometry/charts.h`: `ChartKit` is a thin wrapper of geometry-central's `HeatMethodDistanceSolver` and `VectorHeatMethodSolver`, one `IntrinsicSurface` per connected piece, in geometry-central's vertex gauge (the one gauge of nxr-neuro). The canonical frame (north / west) is stored as the angle of north in that gauge (`frames::gaugeAngle`); the anatomical axes are a reporting projection of a 3D vector (`frames::anatomicalProjection`, frame-free for the SCS definition).
 
-## The speed spectrum (`compute/include/nxr/speedspectrum.h`, `jointbank.h`; `run speedspectrum`)
+## The speed spectrum (`compute/include/nxr/signal/speedspectrum.h`, `jointbank.h`; `run speedspectrum`)
 
 **Stored (2026-11-13) as STATISTICS** by `welch`, one per mode kind and part: `<stem>_<kind>_<part>` (energy and histogram `power`, tile_speed `speed`,
 quadrature `quadrature_fraction`) on the axes graph member × time member (the histogram: × speed bin), from the Welch segment partition.
@@ -2920,7 +2923,7 @@ The methods used before are **named options, never defaults**, the same names in
 | `--mollify D` (`mollify`) | 1e-6 (default) | the mollification margin δ = D × the mean edge length of the intrinsic Delaunay construction (Sharp & Crane 2020; ε = max over corners of l_C − l_A − l_B + δ, added to every edge if positive). The shared name of the Studio, nxr and Rheome |
 | `--flip-eps E` (`flipEps`) | 1e-6 (default) | an edge is flipped while its cotan weight is below −E. Shared name (nxr: `--flip-eps`) |
 
-**One Delaunay construction.** The triangulation the solve works on is made by THE construction every operator in `compute/` uses (`compute/include/nxr/delaunay.h`), a line port of
+**One Delaunay construction.** The triangulation the solve works on is made by THE construction every operator in `compute/` uses (`compute/include/nxr/geometry/surface_arrays.h`), a line port of
 the Studio's `intrinsicDelaunay.ts` (the reference; nxr's `intrinsic_delaunay.py` and Rheome's are ports of the same file): mollify; the mixed-Voronoi mass of the mollified input recorded before the first
 flip; FIFO flips; signposts carried through the flips. The pipeline therefore mollifies exactly as nxr does (it did not before), and `mollify`, `flipEps`, the ε added and the flip count are recorded in the
 provenance (`producer_json.solve.delaunay`) and in the cache key. In `compute/` the intrinsic mesh with the mixed-Voronoi mass is the DEFAULT of every operator (cotan Laplacian, DEC, connection Laplacian,
@@ -2948,23 +2951,11 @@ The Delaunay parity test (needs the Studio's checkout for its `tsx`, and nxr wit
 
 ## Design documents
 
-| | |
-|---|---|
-| `docs/specs/2026-11-10-neuro-forward-inverse.md` | head model, noise covariance, minimum-norm kernel (`meeg/`) |
-| `docs/specs/2026-11-11-default-subject.md` | the default subject, step 1: FreeSurfer surfaces and the imported Hodge–Dirac modes |
-| `docs/specs/2026-11-10-filterbanks.md` | FFT, graph and time filterbanks; the Rheome / nxr / Studio comparison |
-| `docs/audits/2026-11-10-operators-eigenmodes.md` | the operators and the eigenmode solve against nxr and Rheome |
-| `docs/audits/2026-11-10-rheome-survey.md` | what Rheome has and what was brought here |
-| `docs/audits/2026-11-11-cortical-coordinates.md` | frames, charts and the tile ladder |
-| `docs/audits/2026-11-11-opticalflow-smoothness.md` | the optical-flow smoothness term (frame, ambient, connection) and a bug in Brainstorm's right-hand side |
+The designs behind the verbs and methods are the files of `docs/specs/`, one per piece of work and named by its date; the audits of other code bases are in `docs/audits/`. Where this page and a design differ, this page and the code are current. Per library: `compute/README.md` and `compute/docs/`, `io/README.md` and `io/docs/`, `meeg/README.md`.
 
-Per library: `compute/README.md` and `compute/docs/`, `io/README.md` and `io/docs/`, `meeg/README.md`.
+## The earlier repositories
 
-## The old repositories
-
-`nxr-io` and `nxr-compute` are unchanged for now; the maintainers decide when to archive them. nxr-compute's open branch (`feat/wasm-geodesic-paths`) is to be brought in later with
-`git subtree pull --prefix=compute git@github.com:neurodynamics-xr/nxr-compute.git <branch>`; until then a change made there is not here (its bindings now live in `bindings/`, so
-a pulled change under `bindings/` needs moving by hand).
+`nxr-io` and `nxr-compute` are the earlier repositories of `io/` and `compute/`. Their code lives here and a change is made here, not there; their bindings live in `bindings/`.
 
 ## Node traits: the settled classifications (2026-11-17)
 

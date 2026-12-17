@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (0.5.26)
+## Unreleased (0.5.26 to 0.5.39)
 
 ### Added
 - THE ONE OPERATOR CLASS (`Operator`, `io/include/nxr/io/classes/classes.h`): stored, made or a function of a declared form (`Operator::function`;

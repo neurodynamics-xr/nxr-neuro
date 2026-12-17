@@ -106,6 +106,7 @@ cheap and suited to a GPU, so the same expression runs on a CPU or a GPU, in nxr
   the named tests and never reruns a green one; edit, build once, test once; the full build and suite only with `--suite`, at the end of a round.
 - io, orchestration and compute are separate. Only io writes SQL or touches the database; pipelines and the command line use io's task API.
 - Every pipeline is a YAML definition of registered nodes. Never write or extend a hand-wired C++ pipeline.
+- The one way to compute is the session's description: Operators applied to Fields, `check_fits`, `describe`, an engine runs the description (`ARCHITECTURE.md`, "Decided structure (2026-12-16): one way to compute"). The expression checker and executor (`pipelines/expression`) are deprecated for new work.
 - `compute` = a node or an expression on data handed to it; `run` = a pipeline on a subject (find, stream, store). The same verbs in the command line,
   Python and MATLAB. Bindings are faces: no maths, SQL or logic.
 - Reductions are measurements over partitions. Recordings are streamed one chunk at a time; the time range is always the caller's.

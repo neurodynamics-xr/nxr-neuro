@@ -1,6 +1,6 @@
 # The band's cross-spectrum, bin by bin (frequency-resolved within a band)
 
-Status: **asked for by the maintainers (2026-11-15: "We don't have to materialize it for the full spectrum necessarily but let's do it for a band")**.
+Status: **asked for by the maintainers (2026-11-15): materialise the cross-spectrum for a band, not necessarily for the full spectrum**.
 
 ## Why
 

@@ -292,7 +292,7 @@ chunks and codecs exact), with the cache timed (642 vertices: 36 ms to solve and
 
 ## Schema 53 and the measurement query (2026-11-17)
 
-- **One table for values over members.** `selection_measurement` holds every value over a selection's members (a scalar row, or an array-backed row `[rows x members x components]` for a value that is not a
+- **One table for values over members (schema 56; measurements are now read as fields on the parts of their selection, and the table is being retired).** `selection_measurement` holds every value over a selection's members (a scalar row, or an array-backed row `[rows x members x components]` for a value that is not a
   scalar). The `statistic` table holds only values on axes that are not a selection's members; the task-level writer refuses a statistic with a member axis. `migrate_measurement_storage` (`migrate.h`) moves
   an older dataset's per-member statistics into measurements; it copies, verifies, and removes nothing unless asked.
 - **Schema 53.** `selection_factor.level` (a product's factor may be a level of a stored grid), two query views (`member_value`, `product_factor_level`), `user_version` 53; a database at 50 to 52 is migrated in

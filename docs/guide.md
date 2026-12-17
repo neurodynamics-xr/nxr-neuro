@@ -21,7 +21,7 @@ Take a release tarball for your platform, check it, and put the command on your 
     nxr-neuro --version
 
 Python needs the wheel (`pip install nxr_neuro-<version>-...whl`, NumPy only); MATLAB needs the MEX built from the sources (R2021a or newer; see the
-[README](../README.md#python-a-first-slice-the-wheel) and `bindings/mex/matlab/README.md`). To build the command from source, follow the README's Build section.
+[README](../README.md#python-the-wheel) and `bindings/mex/matlab/README.md`). To build the command from source, follow the README's Build section.
 
 ## 2. The dataset
 
@@ -31,6 +31,7 @@ A **dataset** is a folder, named by its path (`--dataset study`). It is a catalo
       catalogue.sqlite          which subjects are registered, their participant variables, a content hash of each package
       sub-01.nxr.zarr/          one subject: a self-contained folder you can copy, archive or share on its own
         subject.sqlite            the subject's rows: recordings, surfaces, operators, selections, statistics, measurements, provenance
+        store.sqlite              the subject's objects (manifolds, fields, selections, operators) as rows: what each object is and how it was made
         ...                       the arrays (Zarr v3 shards) and small files the rows point at
 
 A package is complete by itself: opening it needs no catalogue and no other subject. What it holds, by kind:
@@ -43,6 +44,8 @@ A package is complete by itself: opening it needs no catalogue and no other subj
 | selection | a labelled part of a manifold: spans of time, tiles of the cortex, events | a recording's bursts, a time grid |
 | statistic | a summary computed from a partition: a spectrum, a covariance | `task-rest_psd_welch` |
 | measurement | a value per member of a selection, with the ingredients to combine members | a burst's amplitude and duration |
+
+In the object store a statistic and a measurement are being turned into fields (a measurement is read as a field on the parts of its selection); the commands that add and read them still work, and the tables stay until that step is done.
 
 Every stored result records its **provenance** (the pipeline, its version and every option, the inputs by name and id, the time range actually used) and a **cache key**. A second
 run with the same pipeline, options, inputs and range finds the stored result and computes nothing.

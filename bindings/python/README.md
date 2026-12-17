@@ -69,6 +69,34 @@ Psi = nn.compute.spectral.coexactStream(ic, md, c)      # the stream function of
 
 Every surface function takes the dict `surfaceArrays` made; none triangulates again. See `docs/reference.md` for the full list.
 
+## The objects: manifolds, fields, selections and operators
+
+`nn.open_dataset(folder)` gives a `nn.Dataset`; its subjects give the four classes as instances built from the object store's rows (no array is read to learn a kind, a size or a shape):
+`nn.Manifold`, `nn.Field`, `nn.Selection` (the class of a stored selection, also `nn.StoredSelection`) and `nn.Operator`. Arrays are fetched by region only when their values are needed.
+A made object is built in memory with the same properties (`Manifold.line`, `Field.made`, `Operator.function`, ...).
+
+- **A labelling is an integer field** into its lookup table: `Field.labelling(manifold, codes, names=...)` makes one, `field.parts` is its lookup table (a points manifold whose point k is code k).
+  A selection no longer has a `labelling` property.
+- **Measurements of a selection's parts are fields on those parts**: `subject.measurements(selection, measure, field=None, rows_on=None)`, and `selection.measurements(measure)`. (The `statistic` and
+  `selection_measurement` tables of schema 56 still exist and their commands, `nn.add.statistic`, `nn.read.statistic`, `nn.query.measurements`, still work; they are being retired.)
+- `nxr_neuro.Session` and `nxr_neuro.Replica` hold the objects in play and keep copies of a session identical.
+
+## Computing: `nxr_neuro.operations`
+
+One way to compute: Operators applied to Fields, checked on attributes, described, and run by an engine (`ARCHITECTURE.md`, "Decided structure (2026-12-16): one way to compute").
+
+```python
+ops = nn.operations
+ops.get("L-P11")                      # the declaration of one operation of the library (`ops.all()`, `ops.of_toolbox(...)`, `ops.table()`)
+fields = ops.check_fits(composition)  # the fields of a composition, checked on attributes; nothing is read
+description, arrays = ops.describe(composition)   # composed first: the document an engine runs, and its host arrays by id
+held = ops.execute(composition)       # run by the C++ engine: the held outputs as Fields (or a Selection for a threshold)
+one = ops.compose(outer, inner)       # two linear Operators as one Operator
+```
+
+A `composition` is `{"fields": [...], "steps": [{"operator": op, "inputs": {...}, "output": name}, ...], "held": [...]}`. `Operator.apply` is deprecated (it warns); the classes `LinearOperator`
+and `Space` and `Operator.linear()` are not exposed.
+
 ## A local build
 
 `pip install ./bindings/python` (from the repository root) builds the module with CMake and installs it; `-C build-dir=<folder>` keeps the build tree,

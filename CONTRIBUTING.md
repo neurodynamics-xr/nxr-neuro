@@ -63,7 +63,8 @@ accepted. `docs/reference.md` describes every verb and method, `docs/specs/` the
 Every pipeline is a YAML definition of registered nodes (`ARCHITECTURE.md`, "Decided structure"). Do not write a new hand-wired `<x>_compute` C++
 pipeline, and do not extend an existing one: it is being converted into a definition.
 
-0. **First, the expression:** write the pipeline as its expression (nodes, typed ports, the inputs it is handed, the outputs it gives back) and place every
+0. **First, the one way to compute:** a new computation is Operators applied to Fields, checked by `check_fits` and run from `describe`'s description by an engine (`ARCHITECTURE.md`, "Decided structure (2026-12-16): one way to compute"); the expression checker and executor (`pipelines/expression`) are deprecated for new work. A pipeline definition (YAML) remains how a pipeline is written down today.
+0. **Then, the expression:** write the pipeline as its expression (nodes, typed ports, the inputs it is handed, the outputs it gives back) and place every
    piece in its part (loading · preparation · expression · readback). If any piece does not fit, stop and ask the maintainers.
 1. **The maths** goes in `compute/` (or `meeg/`) as pure functions (matrices in, matrices out), with a unit test in `compute/test/test_<topic>.cpp`.
 2. **The node:** register each function as a node with its typed ports, its parameters (one comment each: meaning, default, unit) and its traits
@@ -143,7 +144,7 @@ Every ctest test has exactly one kind, listed in `tests/kinds.tsv` (`name<TAB>ki
 
 | kind | what it is for |
 |---|---|
-| `unit` | one function or class on data made in the test (`compute/`, `meeg/`, `io/`, `io/formats/`, the expression checker in `pipelines/expression/`) |
+| `unit` | one function or class on data made in the test (`compute/`, `meeg/`, `io/`, `io/formats/`, the expression checker in `pipelines/expression/`, deprecated) |
 | `golden` | a result against a stored reference: tests that read `*/test/golden`, and the `*golden*` and `*parity*` tests |
 | `integration` | a pipeline or the command run end to end (`pipelines/` definition and runner tests, `cli_*`) |
 | `guard` | a rule of the repository checked on its sources (`layering_*`, `test_names_across_layers`, the `check_*.cmake` scripts) |
