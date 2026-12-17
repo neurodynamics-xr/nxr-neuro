@@ -254,6 +254,12 @@ compose (`nxr::session::compose`), and their composition is an Operator. The C++
 `nxr::operators::LinearOperator`, reached through `nxr::session::linear`) is internal: compute never sees io's classes, so the class with attributes
 lives in io and the engine's forms stay behind it; no binding exposes the engine's type.
 
+TWO PHASES: PROCURE, THEN COMPILE AND RUN. Geometry and sparse operations (triangulations, exterior calculus, eigensolves, sparse operators, the
+selections and fields a pipeline reads) are made on the CPU by the session's makes and kept in the store, where later runs find them by how they were
+made. A pipeline whose input is missing procures it first, on the CPU (an eigensolve before anything that reads eigenmodes). Only then is the
+composition checked and described, from the procured objects' attributes. The GPU engines (PyTorch, TSL, WebGPU) run dense and spectral forms only: a
+sparse operator is marked `cpu_only` in the description, and a run of it on any device but `cpu` is refused before anything is uploaded.
+
 A COMPOSITION is Operators applied to Fields by id (`session/include/nxr/session/describe.h`). There is ONE `check_fits` and ONE `describe`, both over
 the session's objects: `check_fits` checks every Operator on attributes (its form declared, its inputs present and on its from manifold, its manifold
 kind the declaration's, its shapes, its result on its to manifold; nothing is read, wherever the values are) and returns the fields; `describe`

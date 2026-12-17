@@ -178,7 +178,7 @@ Written write(const Composition& c) {
     }
     w.operators.push_back(Json{{"id", op.id()}, {"name", op.name()}, {"form", form}, {"library", op.property("library")}, {"linear", op.property("linear")},
                                {"stored", op.stored()}, {"from", from->id()}, {"to", to->id()}, {"inputs", inputs}, {"params", params},
-                               {"output", output}, {"output_name", s.name}});
+                               {"output", output}, {"output_name", s.name}, {"cpu_only", form == "sparse"}});   // sparse: run by the CPU engine only
     w.ops.push_back(s.op);
     w.to_docs.push_back(manifold_doc(*to));
     w.from_ids.push_back(from->id());

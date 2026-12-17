@@ -177,7 +177,8 @@ class Session {
   /** {device: {resident (bytes held on it), budget (bytes, null: none), objects {id: bytes}}} for every device with a budget or a made object on it */
   Json device_plan() const;
   /** A RUN ADMITTED before anything is uploaded: a compute graph's description (describe(composition): its `bytes.peak`, arrays, inputs, held fields and
-   *  workspace) on `device` with what the device holds already. {device, resident, budget, peak}; std::invalid_argument (the bytes said) over budget. */
+   *  workspace) on `device` with what the device holds already. {device, resident, budget, peak}; std::invalid_argument (the bytes said) over budget,
+   *  and on any device but "cpu" for a description with a sparse operator (sparse and geometry operations run on the CPU). */
   Json admit_run(const std::string& device, const Json& description) const;
   /** AN ENGINE of this copy for `device` (the TSL page, PyTorch, the C++ CPU): it runs a description (nxr/session/describe.h, $defs.description) whose
    *  arrays and input fields it holds, and returns the held output fields, made under the description's held ids, their values device sources with their

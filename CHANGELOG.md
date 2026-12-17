@@ -3,6 +3,8 @@
 ## Unreleased (0.5.26 to 0.5.39)
 
 ### Added
+- Sparse operators run on the CPU only: the description marks them `cpu_only` and `admit_run` refuses them on any other device. Geometry and
+  sparse operations are procured on the CPU and stored before a run is compiled (ARCHITECTURE.md, "Two phases").
 - The session runs pipelines (`nxr::session::run_pipeline`): it reads the definition, finds the inputs through the subject's objects (an input
   `made_by` another pipeline is made first), looks each step's outputs up by their derivation in the subject's store before computing, and keeps
   the declared outputs there with their derivations and names. A second run with the same inputs and parameters computes nothing. In this step it

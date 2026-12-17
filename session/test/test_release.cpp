@@ -4,7 +4,8 @@
 //   2. a made field whose values are on a device (a device source with its engine's free step) is put in the session and counted by the device plan;
 //      while a display layer draws it, `release` is refused and nothing is freed; once the layer is removed, `release` runs the free step once, the
 //      plan no longer counts it, a read is refused; its manifold is released after it (refused before);
-//   3. a description states its bytes, and admit_run refuses a run over the device's budget before anything is uploaded.
+//   3. a description states its bytes, and admit_run refuses a run over the device's budget before anything is uploaded;
+//   4. and a sparse operator on any device but the CPU.
 #include <stdexcept>
 #include <string>
 
@@ -88,5 +89,14 @@ int main() {
   CHECK(over);
   s.set_device_budget("webgpu", 200);
   CHECK(s.admit_run("webgpu", d)["peak"] == 136);
+
+  // 4. a sparse operator runs on the CPU only: refused on a GPU device before anything is uploaded, admitted on the CPU
+  std::vector<std::int32_t> indptr{0, 1, 2, 3, 4}, indices{1, 0, 3, 2};
+  const auto swap = cl::Operator::csr(points, points, cl::memory_source(std::vector<float>(4, 1.0f), {4}), cl::memory_source(indices, {4}), cl::memory_source(indptr, {5}), "swap");
+  const Json sparse = nxr::session::describe(nxr::session::Composition{{x}, {{swap, {{"x", x->id()}}, "w", ""}}, {"w"}}).document;
+  bool on_gpu = false;
+  try { s.admit_run("webgpu", sparse); } catch (const std::invalid_argument& e) { on_gpu = std::string(e.what()).find("runs on the CPU") != std::string::npos; }
+  CHECK(on_gpu);
+  CHECK(s.admit_run("cpu", sparse).contains("peak"));
   return nxrtest::finish("test_release");
 }

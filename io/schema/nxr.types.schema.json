@@ -2371,6 +2371,10 @@
               },
               "output": {
                 "type": "string"
+              },
+              "cpu_only": {
+                "type": "boolean",
+                "description": "run by the CPU engine only (a sparse operator): refused on a GPU device"
               }
             },
             "required": [

@@ -1467,6 +1467,13 @@ void Session::set_engine(const std::string& device, Engine engine) {
 
 Json Session::admit_run(const std::string& device, const Json& description) const {
   if (!description.contains("bytes") || !description["bytes"].contains("peak")) throw std::invalid_argument("admit_run: a description (its bytes)");
+  // SPARSE AND GEOMETRY OPERATIONS RUN ON THE CPU: they are procured (made and stored) by nxr-neuro before a run is compiled; a GPU engine gets only
+  // dense and spectral forms
+  if (device != "cpu")
+    for (const auto& op : description.value("operators", Json::array()))
+      if (op.value("cpu_only", false) || op.value("form", std::string()) == "sparse")
+        throw std::invalid_argument("admit_run: '" + op.value("name", op.value("id", std::string())) + "' is a sparse operator: it runs on the CPU (device cpu), not on " + device +
+                                    "; a GPU run reads what the CPU made from it (its eigenmodes, a dense or spectral form)");
   const std::int64_t peak = description["bytes"]["peak"].get<std::int64_t>();
   const Json plan = device_plan();
   const std::int64_t resident = plan.contains(device) ? plan[device]["resident"].get<std::int64_t>() : 0;
