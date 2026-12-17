@@ -26,3 +26,15 @@ def test_the_table_is_written_from_the_declarations():
     lists = operations.lists()
     assert {r["family"] for r in rows} <= set(lists["families"])
     assert {r["home_toolbox"] for r in rows} <= {name for name, _ in lists["toolboxes"]}
+
+
+def test_execute_runs_a_formula_and_a_threshold_on_a_made_line():
+    import numpy as np
+    import nxr_neuro as nn
+    from nxr_neuro import operations as ops
+    clock = nn.Manifold.line(5, 0.5, unit="s", name="clock", dimension="time")
+    square = nn.Operator.function("expression", clock, clock, {"expression": "time^2"})
+    above = nn.Operator.function("threshold", clock, clock, {"low": 1.0})
+    made = ops.execute({"steps": [{"operator": square, "output": "y"}, {"operator": above, "inputs": {"x": "y"}, "output": "s"}], "held": ["y", "s"]})
+    assert np.allclose(np.asarray(made["y"].array("values")).ravel(), [0, 0.25, 1, 2.25, 4])
+    assert list(np.asarray(made["s"].array("values"))) == [2, 3, 4]
