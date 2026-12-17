@@ -411,9 +411,10 @@ the Node and WebAssembly entries and the node prefixes keep the earlier grouping
 `nxr::statistics`, `nxr::operators`, `nxr::optimisation`, `nxr::core`; `spectral.`, `geometry.`, ...): they name stored records and the bindings' faces, and
 are renamed apart, with the old names still read.
 
-THE METHODS are not compute groupings: a method is a composite written as DEFINITIONS over the mathematics, shipped by family in
+THE PIPELINES are not compute groupings: a pipeline is a named composition of operations on the four classes, written in YAML and shipped by family in
 `pipelines/definitions/<family>/` (`flow`, `opticalflow`, `bursts`, `meeg`; `nxr::pipelines::expression::methods()`). The sleep detectors and the
-slow oscillations are presets of `bursts`, not a family. A method is prototyped in Python on synthetic data (CONTRIBUTING, *Python first*) and written here.
+slow oscillations are presets of `bursts`, not a family. A pipeline reproduces a published method through its preset; it is prototyped in Python on
+synthetic data (CONTRIBUTING, *Python first*) and written here.
 Old node names (before 2026-12-11: `signal.*`, `select.*`, `measurement.*`, `meeg.*`, `stats.*`, `synthesis.*`) are found through the registry's map of old
 names (the document `pipelines/renamed_nodes.tsv`, read only for stored records and definitions written before a rename), so those keep working; new code and definitions use the new names.
 
