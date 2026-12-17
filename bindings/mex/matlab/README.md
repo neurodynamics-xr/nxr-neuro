@@ -1,5 +1,11 @@
 # The MATLAB face of nxr-neuro (`+nxr`)
 
+**Not in MATLAB yet: the four classes and compositions.** In nxr-neuro every computation is a composition of operators applied to fields
+(manifolds, fields, selections, operators; checked on attributes, described as one document, run by an engine), as the Python and JavaScript
+faces offer it (`README.md`, "Python"). The MATLAB face does not have them yet: it has the pipeline level (`nxr.run`, `nxr.list`, `nxr.read`,
+below), the file readers (`nxr.io`), and bare functions on arrays (`nxr.compute`, `nxr_compute('<toolbox>.<function>', ...)`), which compute
+outside the description and are deprecated, kept until the classes come to MATLAB.
+
 Two layers over one MEX, `nxr_compute`:
 
 - **The first slice (`nxr.compute`, `nxr.io`)**: the same functions, with the same names and options, as the Python wheel's first slice (`nxr_neuro.compute`,
@@ -29,7 +35,7 @@ symbols; it exports only `mexFunction` and `mexfilerequiredapiversion`. SQLite (
 `bindings/mex/test/check_symbols.sh <mex file>` checks it with `nm` and `otool`/`ldd` (CI runs it). With a static zlib archive found (`-DZLIB_USE_STATIC_LIBS=ON`, and
 `-DZLIB_ROOT=<keg>` for Homebrew's) zlib is hidden like the others; otherwise the system's shared zlib is used (macOS: two-level namespaces, so it cannot clash).
 
-## The first API
+## The first API (deprecated: bare functions on arrays)
 
 Conventions, once: signals are `[channels x samples]`; options are name=value (`segment_samples=512`, or `'segment_samples', 512`) with the wheel's names and defaults;
 **precision follows the input** (single in, single out; integers and logicals are computed as double); **indices are 1-based**, as everywhere in MATLAB (the wheel's are
