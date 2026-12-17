@@ -3,6 +3,7 @@
 # Paths are relative to compute/.
 
 target_sources(nxr_compute PRIVATE
+  src/linear_algebra/expression.cpp
   src/linear_algebra/linear_operator.cpp
   src/linear_algebra/crossspectral_decomposition.cpp
   src/linear_algebra/pca.cpp

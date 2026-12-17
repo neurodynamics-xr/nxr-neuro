@@ -41,6 +41,7 @@ inline Value V(double x) { return x; }
 inline Value V(const char* s) { return std::string(s); }
 inline Value V(const std::string& s) { return s; }
 inline Value V(const std::optional<std::string>& s) { return s ? Value(*s) : Value(std::monostate{}); }
+inline Value V(const std::optional<std::int64_t>& x) { return x ? Value(*x) : Value(std::monostate{}); }
 inline Value V(unsigned int x) { return static_cast<std::int64_t>(x); }
 inline Value V(unsigned long long x) { return static_cast<std::int64_t>(x); }
 inline Value V(bool x) { return static_cast<std::int64_t>(x ? 1 : 0); }

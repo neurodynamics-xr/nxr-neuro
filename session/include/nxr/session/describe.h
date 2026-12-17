@@ -53,6 +53,12 @@ io::Json check_fits(const Composition& composition);
 /** the composition, composed first, as the document an engine runs, with its arrays' sources by id */
 Description describe(const Composition& composition);
 
+/** THE C++ ENGINE (CPU): the composition described (composed first), then run here, step by step, each step one pass over all its cells and channels.
+ *  Returns the held outputs by id: a Field (float32 [cells x channels], in memory), or for a threshold a Selection of the cells it keeps (its binary field's
+ *  1s). Forms run here: expression, threshold, laplacian, add, multiply, maximum, dense (over channels, or over the cells into as many cells), sparse,
+ *  neighbour_sum; any other is refused naming it (std::invalid_argument) before anything runs. */
+std::map<std::string, std::shared_ptr<io::classes::Instance>> execute(const Composition& composition);
+
 /** outer ∘ inner as one Operator (made: not stored, `id` or a new UUIDv7); refused unless both are linear */
 std::shared_ptr<io::classes::Operator> compose(const std::shared_ptr<io::classes::Operator>& outer, const std::shared_ptr<io::classes::Operator>& inner,
                                                const std::string& name = "", const std::string& id = "");

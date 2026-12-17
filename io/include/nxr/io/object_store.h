@@ -1,0 +1,128 @@
+#pragma once
+// THE OBJECT STORE (io/schema/store.sql, format 103): immutable objects of four classes, identified by how they were made (nxr/io/identity.h),
+// named by refs, typed by rows, their arrays described by rows and held as files. `keep` writes an object whole in one transaction (how
+// it was made or its source, its type rows, its arrays' rows) and is idempotent: an object already kept is found, not written again, so two
+// writers keeping one recipe make one object. A lookup reads only the rows it needs, through an index.
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "nxr/io/database.h"
+#include "nxr/io/identity.h"
+#include "nxr/io/json_text.h"
+
+namespace nxr::io {
+
+const char* store_sql();   // the embedded schema
+constexpr int kStoreFormat = 103;
+
+// how an object was made: an operator applied to inputs by slot, with parameters, by a version of its code
+struct Derivation {
+  std::string operator_id;
+  Inputs inputs;
+  Json parameters = Json::object();
+  std::string code_version;
+  std::string id() const { return derivation_id(operator_id, inputs, parameters, code_version); }
+};
+
+// an imported object's source; its id is import_id of these
+struct ImportSource {
+  std::string path;
+  std::uint64_t size = 0;
+  std::int64_t mtime_ns = 0;
+  std::string importer;
+  std::string importer_version;
+  std::string id() const { return import_id(path, size, mtime_ns, importer, importer_version); }
+};
+
+// an object to keep: made (derivation + output) or imported (source), its class, and its type rows by the store's column names (each row
+// without object_id; the arrays' rows with part, layout, dtype, shape, ...)
+struct ObjectRecord {
+  std::string cls;                         // manifold, field, selection, operator
+  std::optional<Derivation> derivation;
+  std::string output;                      // the derivation's output slot (made objects)
+  std::optional<ImportSource> source;
+  std::string home;                        // empty: this package holds its arrays; else the package (subject id) that does
+  Json type = Json::object();              // the class's type row: manifold, field, selection or operator (an operator's: its two ends too,
+                                           // in_/out_ manifold_id, degree, dual, value_structure; a manifold's: its cell counts n0..n3, which
+                                           // the store keeps as its rank and its cells rows)
+  std::vector<Json> factors;               // fields and selections: position, manifold_id, degree, dual
+  std::vector<Json> arrays;                // part, layout, dtype, shape, chunks, codecs, fill_value, nnz, path
+  std::vector<Json> labels;                // manifolds: point, code, name, colour (a lookup table's or a bank's named points)
+  Json grid;                               // manifolds: kind, depth, parameters (its grid's rule), or null
+  std::string id() const;                  // made_id(derivation, output) or the source's id
+};
+
+// a ref's scope: the dataset (both empty), a subject, or an acquisition of one
+struct RefScope {
+  std::string subject_id;
+  std::string acquisition_id;
+};
+
+// an object's own row and its rows of types, read back
+struct KeptObject {
+  std::string id, cls;
+  std::optional<std::string> derivation_id, output;   // derivation_id: the hash of how it was made (operator, inputs, parameters, code)
+  Json import_source;                      // null for a made object
+  std::string home;                        // empty: this package
+  Json type;                               // the class's type row (a manifold's: its rank and its primal cell counts n0..n3)
+  std::vector<Json> factors, arrays, labels;
+  Json grid;   // a manifold's grid row, or null
+};
+
+// the operations library shipped with nxr-neuro (io/schema/operations.csv): every operation as a general operator object, and its version
+// THE OPERATIONS LIBRARY: the code's declarations (abstract: no object id), one JSON a row {library_id, name, signature, form, family, toolbox,
+// linearity, maths, cell_form, spectral_form, tags}
+struct OperationsLibrary {
+  std::string version;
+  std::vector<Json> operations;
+};
+const OperationsLibrary& operations_library();
+// THE OPERATOR OBJECT of a declaration with nothing bound (what a derivation by that operation names); a store keeps it only when an object it keeps
+// was made by it. Error(not_found) for an id the library lacks.
+ObjectRecord library_operator(const std::string& library_id);
+
+// the hash of how a made object was made, from its row and its inputs (nullopt: imported, or no such object)
+std::optional<std::string> derivation_id_of(const Database& db, const std::string& object_id);
+
+class ObjectStore {
+ public:
+  static ObjectStore create(const std::filesystem::path& file);   // a new store (refuses an existing file)
+  static ObjectStore open(const std::filesystem::path& file, bool read_only = false);   // refuses another format with the reason
+
+  // keep an object whole; returns its id; an object already kept is returned as it is (nothing written)
+  std::string keep(const ObjectRecord& record);
+  // the object a derivation made at `output`, if kept (reuse)
+  std::optional<std::string> find(const std::string& derivation_id, const std::string& output) const;
+  std::optional<KeptObject> object(const std::string& id) const;
+  // the objects made from `object_id` (one of their derivation's inputs)
+  std::vector<std::string> made_from(const std::string& object_id) const;
+  // the operators whose input is on `manifold_id` (or on any manifold)
+  std::vector<std::string> operators_taking(const std::string& manifold_id) const;
+
+  // names
+  void set_ref(const RefScope& scope, const std::string& name, const std::string& object_id);
+  void remove_ref(const RefScope& scope, const std::string& name);
+  std::optional<std::string> resolve(const RefScope& scope, const std::string& name) const;
+  std::vector<std::string> names_of(const std::string& object_id) const;
+
+  // the scope's rows
+  void add_subject(const std::string& id, const std::string& name, const std::string& kind = "subject");
+  void add_acquisition(const std::string& id, const std::string& subject_id, const std::string& label, const Json& entities = Json::object());
+
+  Database& database() { return db_; }
+  const Database& database() const { return db_; }
+  // a writer holds the store in WAL (readers never wait on it) and leaves it in a plain journal, so a read-only reader can open it with no -shm file
+  void close();
+  ~ObjectStore();
+  ObjectStore(ObjectStore&& other) noexcept : db_(std::move(other.db_)), writable_(other.writable_) { other.writable_ = false; }
+
+ private:
+  ObjectStore(Database db, bool writable) : db_(std::move(db)), writable_(writable) {}
+  void write(const ObjectRecord& r, const std::string& id);   // an object's rows, inside the caller's transaction
+  Database db_;
+  bool writable_ = false;
+};
+
+}  // namespace nxr::io

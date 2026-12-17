@@ -22,6 +22,7 @@ FetchContent_MakeAvailable(sqlite_amalgamation)
 add_library(nxr_sqlite3 STATIC ${sqlite_amalgamation_SOURCE_DIR}/sqlite3.c)
 target_include_directories(nxr_sqlite3 PUBLIC ${sqlite_amalgamation_SOURCE_DIR})
 target_compile_definitions(nxr_sqlite3 PRIVATE SQLITE_THREADSAFE=1 SQLITE_OMIT_LOAD_EXTENSION=1 SQLITE_ENABLE_MATH_FUNCTIONS=1 SQLITE_DEFAULT_FOREIGN_KEYS=0)
+target_compile_definitions(nxr_sqlite3 PUBLIC SQLITE_ENABLE_PREUPDATE_HOOK=1)   # the package writer reads a deleted row's id (subject_package.cpp)
 target_compile_options(nxr_sqlite3 PRIVATE -w)
 set_target_properties(nxr_sqlite3 PROPERTIES POSITION_INDEPENDENT_CODE ON)
 find_package(Threads REQUIRED)
@@ -113,7 +114,7 @@ if(NXR_IO_WASM)
   add_library(nxr_io
     src/codec_zstd.cpp src/codec_pipeline.cpp src/dtype.cpp src/metadata.cpp src/chunking.cpp src/zarr_store.cpp src/sparse.cpp src/schema.cpp
     src/dataset.cpp src/array_reader.cpp src/json_text.cpp src/database.cpp src/records.cpp src/selection.cpp src/selection_store.cpp src/selection_measurement.cpp src/task.cpp src/replaced.cpp src/task_dataset.cpp src/named_paths.cpp src/layout.cpp src/writer_lock.cpp src/array_writer.cpp src/compact.cpp
-    src/writer.cpp src/subject_writer.cpp src/mesh.cpp src/surface.cpp src/npy.cpp src/default_subject.cpp src/bundle.cpp src/cells.cpp src/measures.cpp src/selection_measurement_rows.cpp src/selection_reads.cpp src/subject_reads.cpp src/subject_api.cpp src/spatial_bands.cpp src/rollup.cpp src/measurement_query.cpp src/statistic.cpp src/coordinate_axes.cpp src/yaml.cpp src/finder.cpp src/hash.cpp
+    src/writer.cpp src/subject_writer.cpp src/mesh.cpp src/surface.cpp src/npy.cpp src/default_subject.cpp src/bundle.cpp src/cells.cpp src/measures.cpp src/selection_measurement_rows.cpp src/selection_reads.cpp src/subject_reads.cpp src/subject_api.cpp src/spatial_bands.cpp src/rollup.cpp src/measurement_query.cpp src/statistic.cpp src/coordinate_axes.cpp src/yaml.cpp src/finder.cpp src/hash.cpp src/identity.cpp src/object_store.cpp src/store_from_56.cpp src/object_properties.cpp
     src/bst_mat.cpp src/bst_protocol.cpp src/bst_subject.cpp src/bst_entities.cpp src/bst_sensors.cpp src/bst_projectors.cpp src/bst_mri.cpp src/bst_naming.cpp
     src/bst_session.cpp src/bst_recording.cpp src/bst_events.cpp src/bst_resample.cpp src/bst_frequency.cpp src/bst_inverse.cpp src/bst_covariance.cpp src/bst_maps.cpp src/bst_timefreq.cpp
     src/bst_fibers.cpp src/fibers.cpp src/bst_templates.cpp src/chunk_loop.cpp src/constant_q.cpp src/store.cpp src/small_file_store.cpp
@@ -141,10 +142,11 @@ if(NXR_IO_WASM)
   add_library(nxr_sqlite3 STATIC ${sqlite_amalgamation_SOURCE_DIR}/sqlite3.c)
   target_include_directories(nxr_sqlite3 PUBLIC ${sqlite_amalgamation_SOURCE_DIR})
   target_compile_definitions(nxr_sqlite3 PRIVATE SQLITE_THREADSAFE=0 SQLITE_OMIT_LOAD_EXTENSION=1 SQLITE_ENABLE_MATH_FUNCTIONS=1 SQLITE_DEFAULT_FOREIGN_KEYS=0)
+  target_compile_definitions(nxr_sqlite3 PUBLIC SQLITE_ENABLE_PREUPDATE_HOOK=1)
   target_compile_options(nxr_sqlite3 PRIVATE -w -fwasm-exceptions)
   target_link_libraries(nxr_io PUBLIC nxr_io_formats nlohmann_json nxr_sqlite3 PRIVATE blosc_static matio)
   include(${CMAKE_CURRENT_SOURCE_DIR}/../compute/cmake/nxr_operations.cmake)   # the declarations an Operator copies its attributes from
-  add_library(nxr_io_classes STATIC src/classes.cpp)   # the classes, for the session in the module (bindings/wasm-io/src/core.cpp)
+  add_library(nxr_io_classes STATIC src/classes.cpp src/object_properties.cpp)   # the classes, for the session in the module (bindings/wasm-io/src/core.cpp)
   target_link_libraries(nxr_io_classes PUBLIC nxr_io nxr_operations)
   return()
 endif()
@@ -219,6 +221,14 @@ endfunction()
 add_library(nlohmann_json INTERFACE)
 target_include_directories(nlohmann_json INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/extern)
 
+# --- the object store's schema (store.sql) embedded as a raw string ---
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/schema/store.sql NXR_STORE_SQL)
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/gen/store_sql.inc "R\"NXRSTORE(${NXR_STORE_SQL})NXRSTORE\"")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/schema/store.sql)
+# the operations library shipped in every store (operations.csv), embedded as a raw string
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/schema/operations.csv NXR_OPERATIONS_CSV)
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/gen/operations_csv.inc "R\"NXROPS(${NXR_OPERATIONS_CSV})NXROPS\"")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/schema/operations.csv)
 # --- the schema (model.sql, a byte copy of the Studio's) embedded as a raw string ---
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/schema/model.sql NXR_MODEL_SQL)
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/gen/model_sql.inc "R\"NXRMODEL(${NXR_MODEL_SQL})NXRMODEL\"")
@@ -311,6 +321,9 @@ add_library(nxr_io
   src/yaml.cpp
   src/finder.cpp
   src/hash.cpp
+  src/identity.cpp
+  src/object_store.cpp
+  src/store_from_56.cpp
   src/bst_mat.cpp
   src/bst_protocol.cpp
   src/bst_subject.cpp
@@ -372,7 +385,7 @@ target_link_libraries(nxr_io_testing PUBLIC nxr_io)
 # The classes (io/include/nxr/io/classes/classes.h): Dataset, Subject, Manifold, Field, Selection, Operator over the stored rows, read only; their property lists are
 # generated from schema/model.sql (tools/gen_class_schema.py)
 include(${CMAKE_CURRENT_SOURCE_DIR}/../compute/cmake/nxr_operations.cmake)   # the declarations an Operator copies its attributes from
-add_library(nxr_io_classes STATIC src/classes.cpp)
+add_library(nxr_io_classes STATIC src/classes.cpp src/object_properties.cpp)
 target_link_libraries(nxr_io_classes PUBLIC nxr_io nxr_operations)
 
 # The conformance scenario written through the API (test/parity compares it with nxr's Python).
@@ -389,7 +402,7 @@ target_link_libraries(nxr-neuro-bst-compare PRIVATE nxr_io)
 
 # --- tests (hand-written + ctest) ---
 if(NXR_IO_BUILD_TESTS)
-  set(NXR_IO_TESTS import_covariance export_gifti export_tsv export_fif export_bids import_recording import_fif_objects import_nifti import_surfaces import_cifti import_numpy import_regional_table import_subject_table import_megqc import_bids synthetic records task codec codec_pipeline dtype array_io groups read_existing crud sparse schema writer bst default_subject value_types chunk_loop constant_q measures statistic store small_file_store rollup measurement_query measure_declarations schema53 schema54 schema55 schema56 migrate_measurement chunk_separator compact format52 subject_package subject_filter catalogue vocabulary_codes migrate templates template_import import_skip_v73 import_catalogue fibers schema51 split_groups template_links task_dataset bst_binary import_replace_recording migrate_frame replaced cells volume_conventions)
+  set(NXR_IO_TESTS import_covariance export_gifti export_tsv export_fif export_bids import_recording import_fif_objects import_nifti import_surfaces import_cifti import_numpy import_regional_table import_subject_table import_megqc import_bids synthetic records task codec codec_pipeline dtype array_io groups read_existing crud sparse schema writer bst default_subject value_types chunk_loop constant_q measures statistic store small_file_store rollup measurement_query measure_declarations schema53 schema54 schema55 schema56 migrate_measurement chunk_separator compact format52 subject_package subject_filter catalogue vocabulary_codes migrate templates template_import import_skip_v73 import_catalogue fibers schema51 split_groups template_links task_dataset bst_binary import_replace_recording migrate_frame replaced cells volume_conventions store_schema identity object_store store_from_56 store_orm store_kept_by_writers store_query)
   foreach(t ${NXR_IO_TESTS})
     add_executable(test_${t} test/test_${t}.cpp)
     target_link_libraries(test_${t} PRIVATE nxr_io nxr_io_testing)
@@ -399,16 +412,23 @@ if(NXR_IO_BUILD_TESTS)
       NXR_IO_SCHEMA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/schema")
     add_test(NAME test_${t} COMMAND test_${t})
   endforeach()
+  target_link_libraries(test_store_orm PRIVATE nxr_io_classes)   # reads the classes' computed properties (properties_of)
+  target_link_libraries(test_store_query PRIVATE nxr_io_classes)   # prints the classes' computed properties (properties_of)
   # the classes (their own library)
   add_executable(test_classes test/test_classes.cpp)
   target_link_libraries(test_classes PRIVATE nxr_io_classes nxr_io_testing)
   target_include_directories(test_classes PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/test)
   add_test(NAME test_classes COMMAND test_classes)
+  add_executable(test_object_properties test/test_object_properties.cpp)
+  target_link_libraries(test_object_properties PRIVATE nxr_io_classes nxr_io_testing)
+  target_include_directories(test_object_properties PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/test)
+  add_test(NAME test_object_properties COMMAND test_object_properties)
   # the generated row structs are current with schema/model.sql (tools/gen_record_rows.py)
   find_package(Python3 COMPONENTS Interpreter)
   if(Python3_Interpreter_FOUND)
     add_test(NAME records_rows_current COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../tools/gen_record_rows.py --check)
     add_test(NAME class_schema_current COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../tools/gen_class_schema.py --check)
+    add_test(NAME store_orm_current COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../tools/gen_store_orm.py --check)
   endif()
   # v7.3 smoke: files MATLAB wrote with -v7.3 read as their -v7 twins (synthetic, test/data/mat-v73; regenerate with make_v73_smoke.m)
   set(NXR_V73_DIR ${CMAKE_CURRENT_SOURCE_DIR}/test/data/mat-v73)

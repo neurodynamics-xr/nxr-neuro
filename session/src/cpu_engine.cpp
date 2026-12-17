@@ -1,0 +1,281 @@
+// THE C++ ENGINE (nxr/session/describe.h `execute`): a description run on the CPU. The session planned it (check_fits, describe); this only executes, one
+// pass over all cells and channels a step. Values are [cells x channels], channels fastest, computed in double and handed back as float32 (the
+// description's 4 bytes a value).
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+#include <map>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "nxr/io/classes/classes.h"
+#include "nxr/linear_algebra/expression.h"
+#include "nxr/session/describe.h"
+
+namespace nxr::session {
+
+namespace cl = nxr::io::classes;
+using io::Json;
+
+namespace {
+
+const std::set<std::string>& realised() {
+  static const std::set<std::string> forms = {"expression", "threshold", "laplacian", "add", "multiply", "maximum", "dense", "sparse", "neighbour_sum"};
+  return forms;
+}
+
+std::vector<double> doubles(const cl::ArraySource& a) {
+  const auto bytes = a.read();
+  const std::string dt = a.dtype();
+  const std::size_t n = static_cast<std::size_t>(a.size());
+  std::vector<double> out(n);
+  auto from = [&](auto zero) {
+    using S = decltype(zero);
+    for (std::size_t k = 0; k < n; ++k) {
+      S v;
+      std::memcpy(&v, bytes.data() + k * sizeof(S), sizeof(S));
+      out[k] = static_cast<double>(v);
+    }
+  };
+  if (dt == "float64") from(double{});
+  else if (dt == "float32") from(float{});
+  else if (dt == "int32") from(std::int32_t{});
+  else if (dt == "int64") from(std::int64_t{});
+  else if (dt == "uint8") from(std::uint8_t{});
+  else throw std::invalid_argument("the C++ engine reads float64, float32, int32, int64 or uint8 arrays, not " + dt);
+  return out;
+}
+
+std::int64_t cells_of(const Json& manifold) {
+  if (manifold.at("kind") == "lattice") {
+    std::int64_t n = 1;
+    for (const auto& d : manifold.at("shape")) n *= d.get<std::int64_t>();
+    return n;
+  }
+  return manifold.at("count").get<std::int64_t>();
+}
+
+// the coordinates an expression reads, as columns [cells] by name (description.cpp coordinates_of says what each manifold offers)
+std::map<std::string, std::vector<double>> coordinate_columns(const Json& c, std::int64_t cells, const std::vector<double>* positions) {
+  std::map<std::string, std::vector<double>> cols;
+  const std::size_t n = static_cast<std::size_t>(cells);
+  if (c.at("kind") == "line") {
+    auto& t = cols[c["names"][0].get<std::string>()];
+    t.resize(n);
+    const double o = c["origin"].get<double>(), h = c["spacing"].get<double>();
+    for (std::size_t k = 0; k < n; ++k) t[k] = o + h * static_cast<double>(k);
+  } else if (c.at("kind") == "lattice") {
+    const std::int64_t D = c["shape"][0], H = c["shape"][1], W = c["shape"][2];
+    const Json& m = c["voxel_to_mm"];
+    std::vector<std::vector<double>*> idx;
+    for (int a = 0; a < 3; ++a) idx.push_back(&cols[c["names"][a].get<std::string>()]);
+    auto &x = cols["x"], &y = cols["y"], &z = cols["z"];
+    for (auto* v : idx) v->resize(n);
+    x.resize(n), y.resize(n), z.resize(n);
+    std::size_t l = 0;
+    for (std::int64_t i = 0; i < D; ++i)
+      for (std::int64_t j = 0; j < H; ++j)
+        for (std::int64_t k = 0; k < W; ++k, ++l) {
+          const double v[3] = {double(i), double(j), double(k)};
+          for (int a = 0; a < 3; ++a) (*idx[a])[l] = v[a];
+          x[l] = m[0][0].get<double>() * v[0] + m[0][1].get<double>() * v[1] + m[0][2].get<double>() * v[2] + m[0][3].get<double>();
+          y[l] = m[1][0].get<double>() * v[0] + m[1][1].get<double>() * v[1] + m[1][2].get<double>() * v[2] + m[1][3].get<double>();
+          z[l] = m[2][0].get<double>() * v[0] + m[2][1].get<double>() * v[1] + m[2][2].get<double>() * v[2] + m[2][3].get<double>();
+        }
+  } else {   // positions [n x 3]
+    auto &x = cols["x"], &y = cols["y"], &z = cols["z"];
+    x.resize(n), y.resize(n), z.resize(n);
+    for (std::size_t k = 0; k < n; ++k) x[k] = (*positions)[3 * k], y[k] = (*positions)[3 * k + 1], z[k] = (*positions)[3 * k + 2];
+  }
+  return cols;
+}
+
+// the grid graph's Laplacian L = D - A on a line [n] or a lattice [D, H, W] (C order), per channel
+std::vector<double> grid_laplacian(const Json& manifold, const std::vector<double>& x, std::int64_t channels) {
+  std::vector<std::int64_t> shape;
+  if (manifold.at("kind") == "lattice")
+    for (const auto& d : manifold.at("shape")) shape.push_back(d.get<std::int64_t>());
+  else
+    shape.push_back(manifold.at("count").get<std::int64_t>());
+  std::vector<std::int64_t> stride(shape.size(), 1);
+  for (std::size_t a = shape.size() - 1; a > 0; --a) stride[a - 1] = stride[a] * shape[a];
+  const std::int64_t cells = stride[0] * shape[0];
+  std::vector<double> out(x.size(), 0.0);
+  for (std::int64_t l = 0; l < cells; ++l) {
+    std::int64_t rest = l;
+    for (std::size_t a = 0; a < shape.size(); ++a) {
+      const std::int64_t at = rest / stride[a];
+      rest %= stride[a];
+      for (const int step : {-1, 1}) {
+        if (at + step < 0 || at + step >= shape[a]) continue;
+        const std::int64_t nb = l + step * stride[a];
+        for (std::int64_t ch = 0; ch < channels; ++ch) out[l * channels + ch] += x[l * channels + ch] - x[nb * channels + ch];
+      }
+    }
+  }
+  return out;
+}
+
+// s(c) = 1[f(c) in A]: A an interval [low, high) (a missing end is open) or a set of codes
+std::vector<double> threshold_values(const std::vector<double>& x, const Json& p) {
+  const double lo = p.contains("low") ? p["low"].get<double>() : -std::numeric_limits<double>::infinity();
+  const double hi = p.contains("high") ? p["high"].get<double>() : std::numeric_limits<double>::infinity();
+  std::set<double> codes;
+  if (p.contains("codes"))
+    for (const auto& c : p["codes"]) codes.insert(c.get<double>());
+  std::vector<double> y(x.size());
+  for (std::size_t k = 0; k < y.size(); ++k) y[k] = p.contains("codes") ? double(codes.count(x[k]) > 0) : double(x[k] >= lo && x[k] < hi);
+  return y;
+}
+
+}  // namespace
+
+std::map<std::string, std::shared_ptr<cl::Instance>> execute(const Composition& composition) {
+  // the manifolds by id, for the outputs' objects
+  std::map<std::string, std::shared_ptr<cl::Manifold>> manifolds;
+  for (const auto& f : composition.fields)
+    if (f) manifolds[std::get<std::shared_ptr<cl::Manifold>>(f->relation("manifold"))->id()] = std::get<std::shared_ptr<cl::Manifold>>(f->relation("manifold"));
+  for (const auto& s : composition.steps)
+    for (const char* end : {"from_manifold", "to_manifold"}) {
+      const cl::Related r = s.op->relation(end);
+      if (const auto* m = std::get_if<std::shared_ptr<cl::Manifold>>(&r); m && *m) manifolds[(*m)->id()] = *m;
+    }
+
+  const Description d = describe(composition);
+  const Json& doc = d.document;
+  for (const auto& op : doc.at("operators"))
+    if (!realised().count(op.at("form").get<std::string>()))
+      throw std::invalid_argument("operator '" + op.at("id").get<std::string>() + "' (" + op.at("form").get<std::string>() + "): not realised on the C++ engine yet");
+
+  std::map<std::string, Json> field_doc;
+  std::map<std::string, std::vector<double>> values;   // by field id, [cells x channels]
+  auto field_values = [&](const std::string& id) -> const std::vector<double>& {
+    auto it = values.find(id);
+    if (it == values.end()) it = values.emplace(id, doubles(*d.arrays.at(id))).first;
+    return it->second;
+  };
+  std::map<std::string, std::vector<double>> array_cache;
+  auto array_values = [&](const std::string& id) -> const std::vector<double>& {
+    auto it = array_cache.find(id);
+    if (it == array_cache.end()) it = array_cache.emplace(id, doubles(*d.arrays.at(id))).first;
+    return it->second;
+  };
+  for (const auto& f : doc.at("fields")) field_doc[f.at("id").get<std::string>()] = f;
+  const Json checked = check_fits(composition);   // every made field's attributes (cells, channels), by id
+  for (const auto& f : checked) field_doc[f.at("id").get<std::string>()] = f;
+  std::set<std::string> binary;
+
+  for (const auto& op : doc.at("operators")) {
+    const std::string form = op.at("form"), out_id = op.at("output");
+    const Json& in = op.at("inputs");
+    const Json& p = op.at("params");
+    const Json& out_doc = field_doc.at(out_id);
+    const std::int64_t cells = cells_of(out_doc.at("manifold")), channels = out_doc.at("channels");
+    std::vector<double> y(static_cast<std::size_t>(cells * channels), 0.0);
+
+    if (form == "expression") {
+      const auto e = nxr::operators::Expression::parse(p.at("expression").get<std::string>());
+      const std::vector<double>* positions = in.contains("positions") ? &array_values(in["positions"].get<std::string>()) : nullptr;
+      const auto cols = coordinate_columns(p.at("coordinates"), cells, positions);
+      std::vector<const double*> columns;
+      for (const auto& v : e.variables()) columns.push_back(cols.at(v).data());
+      e.evaluate(columns, static_cast<std::size_t>(cells), y.data());
+    } else {
+      const std::string x_id = in.at("x");
+      const std::vector<double>& x = field_values(x_id);
+      const std::int64_t x_channels = field_doc.at(x_id).at("channels");
+      if (form == "threshold") {
+        y = threshold_values(x, p);
+        binary.insert(out_id);
+      } else if (form == "laplacian") {
+        y = grid_laplacian(out_doc.at("manifold"), x, channels);
+      } else if (form == "add" || form == "multiply" || form == "maximum") {
+        std::vector<double> other(y.size());
+        if (in.contains("y")) {
+          const std::string y_id = in["y"];
+          if (field_doc.count(y_id)) other = field_values(y_id);
+          else {
+            const auto& a = array_values(y_id);
+            const std::size_t len = a.size();
+            const std::string over = p.contains("over") ? p["over"].get<std::string>()
+                                     : len == static_cast<std::size_t>(channels) ? "channels"
+                                     : len == static_cast<std::size_t>(cells)    ? "cells"
+                                                                                 : "elements";
+            for (std::int64_t c = 0; c < cells; ++c)
+              for (std::int64_t ch = 0; ch < channels; ++ch)
+                other[c * channels + ch] = over == "channels" ? a[ch] : over == "cells" ? a[c] : a[c * channels + ch];
+          }
+        } else {
+          std::fill(other.begin(), other.end(), p.at("c").get<double>());
+        }
+        for (std::size_t k = 0; k < y.size(); ++k)
+          y[k] = form == "add" ? x[k] + other[k] : form == "multiply" ? x[k] * other[k] : std::max(x[k], other[k]);
+      } else if (form == "neighbour_sum") {
+        const std::string t_id = in.at("table");
+        const auto& table = array_values(t_id);
+        const std::int64_t K = static_cast<std::int64_t>(table.size()) / cells;
+        for (std::int64_t c = 0; c < cells; ++c)
+          for (std::int64_t k = 0; k < K; ++k) {
+            const auto nb = static_cast<std::int64_t>(table[c * K + k]);
+            if (nb < 0) continue;
+            for (std::int64_t ch = 0; ch < channels; ++ch) y[c * channels + ch] += x[nb * channels + ch];
+          }
+      } else if (form == "dense" && p.at("over") == "channels") {   // y[c, o] = sum_i W[o, i] x[c, i]
+        const auto& w = array_values(in.at("values").get<std::string>());
+        for (std::int64_t c = 0; c < cells; ++c)
+          for (std::int64_t o = 0; o < channels; ++o) {
+            double s = 0;
+            for (std::int64_t i = 0; i < x_channels; ++i) s += w[o * x_channels + i] * x[c * x_channels + i];
+            y[c * channels + o] = s;
+          }
+      } else {   // dense or sparse over the cells: one row an output cell (y = M x per channel)
+        const std::int64_t x_cells = cells_of(field_doc.at(x_id).at("manifold"));
+        if (channels != x_channels) throw std::invalid_argument("operator '" + op.at("id").get<std::string>() + "': the C++ engine applies a matrix over the cells with one row an output cell");
+        if (form == "dense") {
+          const auto& m = array_values(in.at("values").get<std::string>());
+          for (std::int64_t r = 0; r < cells; ++r)
+            for (std::int64_t c = 0; c < x_cells; ++c)
+              for (std::int64_t ch = 0; ch < channels; ++ch) y[r * channels + ch] += m[r * x_cells + c] * x[c * channels + ch];
+        } else {
+          const auto& data = array_values(in.at("data").get<std::string>());
+          const auto& indices = array_values(in.at("indices").get<std::string>());
+          const auto& indptr = array_values(in.at("indptr").get<std::string>());
+          for (std::int64_t r = 0; r < cells; ++r)
+            for (auto e = static_cast<std::int64_t>(indptr[r]); e < static_cast<std::int64_t>(indptr[r + 1]); ++e)
+              for (std::int64_t ch = 0; ch < channels; ++ch) y[r * channels + ch] += data[e] * x[static_cast<std::int64_t>(indices[e]) * channels + ch];
+        }
+      }
+    }
+    values[out_id] = std::move(y);
+  }
+
+  std::map<std::string, std::shared_ptr<cl::Instance>> held;
+  for (const auto& h : doc.at("held")) {
+    const std::string id = h;
+    const Json& f = field_doc.at(id);
+    const auto on = manifolds.at(f.at("manifold").at("id").get<std::string>());
+    const auto& v = values.at(id);
+    const std::int64_t cells = cells_of(f.at("manifold")), channels = f.at("channels");
+    const std::string name = f.value("name", id);
+    if (binary.count(id)) {   // a threshold's output: the selection of the cells it keeps (any channel's 1)
+      std::vector<std::int64_t> kept;
+      for (std::int64_t c = 0; c < cells; ++c)
+        for (std::int64_t ch = 0; ch < channels; ++ch)
+          if (v[c * channels + ch] != 0) { kept.push_back(c); break; }
+      const std::int64_t k = static_cast<std::int64_t>(kept.size());
+      held[id] = cl::Selection::cells(on, cl::memory_source(std::move(kept), {k}), 0, name, id);
+      continue;
+    }
+    std::vector<float> f32(v.begin(), v.end());
+    std::vector<std::int64_t> shape{cells};
+    if (channels > 1) shape.push_back(channels);
+    held[id] = cl::Field::made(on, cl::memory_source(std::move(f32), shape), name, f.value("value_type", std::string("scalar")), "", id);
+  }
+  return held;
+}
+
+}  // namespace nxr::session

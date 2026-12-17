@@ -182,6 +182,7 @@ test_linear_operator	unit
 test_resolution	unit
 test_operation_library	guard
 test_filterbank_of	unit
+test_analytic_route	unit
 test_description	unit
 test_release	unit
 test_device_source	unit
@@ -387,3 +388,12 @@ test_surface_repair	unit
 test_volume_conventions	unit
 layering_expression_users	guard
 test_make_operators	unit
+test_store_schema	unit
+test_identity	unit
+test_object_store	unit
+test_store_from_56	unit
+test_object_properties	unit
+test_store_orm	unit
+store_orm_current	guard
+test_store_kept_by_writers	integration
+test_store_query	unit
