@@ -1580,7 +1580,7 @@ bool kind_fits(const Manifold& m, const std::string& declared) {
   const auto k = m.kind();
   if (!k) return declared == "product" && m.made_by().has_value();
   if (*k == declared) return true;
-  return declared == "graph" && (*k == "points" || *k == "surface");
+  return declared == "graph" && (*k == "points" || *k == "surface" || *k == "line" || *k == "volume");   // a line and a lattice are grid graphs
 }
 }  // namespace
 

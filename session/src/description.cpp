@@ -12,6 +12,7 @@
 #include <Eigen/Sparse>
 
 #include "nxr/core/operation.h"
+#include "nxr/linear_algebra/expression.h"
 #include "nxr/io/uuid.h"
 #include "nxr/linear_algebra/linear_operator.h"
 #include "nxr/session/describe.h"
@@ -90,13 +91,32 @@ Json params_of(const cl::Operator& op) {
 
 bool kind_fits(const std::string& document_kind, const std::string& declared) {
   if (declared == "any") return true;
-  if (document_kind == "lattice") return declared == "volume";
+  if (document_kind == "lattice") return declared == "volume" || declared == "graph";   // a lattice and a line are grid graphs
+  if (document_kind == "line" && declared == "graph") return true;
   if (document_kind == "points" || document_kind == "surface") return declared == document_kind || declared == "graph";
   return document_kind == declared;
 }
 
 Json made_field(const std::string& id, const std::string& name, Json manifold, std::int64_t channels, const Json& value_type) {
   return Json{{"id", id}, {"name", name.empty() ? id : name}, {"manifold", std::move(manifold)}, {"channels", channels}, {"value_type", value_type}};
+}
+
+// THE COORDINATES a manifold offers an expression (L-P11), from its attributes: a line its dimension's name (time, frequency, ...), origin + k spacing;
+// a volume its axes' names (voxel indices, C order over its shape) and x y z (its voxel-to-mm transform); points and a surface x y z (their positions).
+Json coordinates_of(const cl::Manifold& m) {
+  const std::string kind = m.kind().value_or("product");
+  if (kind == "line") {
+    const Json d = m.property("dimensions");
+    const std::string name = d.is_array() && !d.empty() ? d[0].value("name", std::string("x")) : std::string("x");
+    return Json{{"kind", "line"}, {"names", Json::array({name})}, {"origin", m.property("origin")}, {"spacing", m.property("spacing")}};
+  }
+  if (kind == "volume") {
+    Json names = m.property("axes");
+    for (const char* c : {"x", "y", "z"}) names.push_back(c);
+    return Json{{"kind", "lattice"}, {"names", names}, {"shape", m.property("shape")}, {"voxel_to_mm", m.property("voxel_to_mm")}};
+  }
+  if (kind == "points" || kind == "surface") return Json{{"kind", "positions"}, {"names", Json::array({"x", "y", "z"})}};
+  throw std::invalid_argument("the manifold '" + m.name() + "' (" + kind + ") offers no coordinates to an expression yet");
 }
 
 // the composition written out from its objects: arrays, input fields, operators (with their two manifolds for the check), held
@@ -141,8 +161,23 @@ Written write(const Composition& c) {
     const std::string output = s.output.empty() ? io::uuid7() : s.output;
     last = output;
     const auto from = end_of(op, "from"), to = end_of(op, "to");
+    Json params = params_of(op);
+    if (form == "expression") {   // what the formula reads is the from manifold's coordinates, from its attributes (points' positions as an array)
+      params["coordinates"] = coordinates_of(*from);
+      if (params["coordinates"]["kind"] == "positions") {
+        const auto src = from->array("positions");
+        const std::string id = from->id() + "/positions";
+        if (!w.sources.count(id)) {
+          Json shape = Json::array();
+          for (const auto d : src->shape()) shape.push_back(d);
+          w.arrays.push_back(Json{{"id", id}, {"dtype", src->dtype()}, {"shape", shape}});
+          w.sources[id] = src;
+        }
+        inputs["positions"] = id;
+      }
+    }
     w.operators.push_back(Json{{"id", op.id()}, {"name", op.name()}, {"form", form}, {"library", op.property("library")}, {"linear", op.property("linear")},
-                               {"stored", op.stored()}, {"from", from->id()}, {"to", to->id()}, {"inputs", inputs}, {"params", params_of(op)},
+                               {"stored", op.stored()}, {"from", from->id()}, {"to", to->id()}, {"inputs", inputs}, {"params", params},
                                {"output", output}, {"output_name", s.name}});
     w.ops.push_back(s.op);
     w.to_docs.push_back(manifold_doc(*to));
@@ -182,6 +217,23 @@ Json check(const Written& w) {
     };
     const std::string output = n.at("output");
     if (fields.count(output)) fail("its output '" + output + "' is already a field of the composition");
+    if (form == "expression") {   // reads no field: the formula's variables must be coordinates its manifold offers
+      if (n.at("from") != n.at("to")) fail("an expression makes a field on the manifold whose coordinates it reads");
+      if (!p.contains("expression") || !p["expression"].is_string()) fail("it has no formula (params.expression)");
+      std::vector<std::string> variables;
+      try {
+        variables = nxr::operators::Expression::parse(p["expression"].get<std::string>()).variables();
+      } catch (const std::invalid_argument& e) {
+        fail(e.what());
+      }
+      const Json& names = p.at("coordinates").at("names");
+      for (const auto& v : variables)
+        if (std::find(names.begin(), names.end(), Json(v)) == names.end()) fail("reads '" + v + "', which its manifold does not offer (it offers " + names.dump() + ")");
+      const Json result = made_field(output, n.at("output_name"), w.to_docs[i], 1, "scalar");
+      fields[output] = result;
+      out.push_back(result);
+      continue;
+    }
     const Json& main = field("x");
     const Json& to = w.to_docs[i];
     if (main.at("manifold").at("id") != w.from_ids[i])
@@ -223,6 +275,15 @@ Json check(const Written& w) {
       const Json& t = array("table");
       if (t.at("dtype") != "int32" || t.at("shape").size() != 2 || t["shape"][0] != cells_of(main))
         fail("the table " + shape_text(t.at("shape")) + " " + t.at("dtype").get<std::string>() + " is not int32 [" + std::to_string(cells_of(main)) + ", K]");
+      result = made_field(output, n.at("output_name"), main["manifold"], main["channels"], main["value_type"]);
+    } else if (form == "threshold") {   // s(c) = 1[f(c) in A]: an interval [low, high) (either end may be open) or a set of codes
+      const bool interval = p.contains("low") || p.contains("high"), codes = p.contains("codes");
+      if (interval == codes) fail("states either an interval (low, high) or codes, not both nor neither");
+      if (codes && !p["codes"].is_array()) fail("its codes are not a list");
+      result = made_field(output, n.at("output_name"), main["manifold"], main["channels"], "binary");
+    } else if (form == "laplacian") {   // L = D - A of a line's or a lattice's grid graph, from its shape
+      const std::string k = main["manifold"]["kind"];
+      if (k != "line" && k != "lattice") fail("is the grid Laplacian of a line or a lattice, not of a " + k);
       result = made_field(output, n.at("output_name"), main["manifold"], main["channels"], main["value_type"]);
     } else if (form == "dense" && p.at("over") == "channels") {
       const Json& as = array("values").at("shape");
