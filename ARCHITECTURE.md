@@ -1,7 +1,10 @@
 # Architecture of nxr-neuro
 
-nxr-neuro is a C++ toolkit for measuring the spatiotemporal patterns of cortical activity from MEG/EEG: the nxr dataset format, the maths on the cortex,
-MEG/EEG source imaging, the pipelines that join them, and one command, `nxr-neuro`. This document is the architecture every change must follow. It is
+nxr-neuro is a set of libraries for spatiotemporal dynamics and flow: a general scientific analysis toolbox first (the four classes kept from storage to
+rendering, Zarr storage, compute chains compiled from the objects' attributes before any data is read, several bindings and several compute engines, and
+interactive charts that compute and draw on the GPU), with an attached neuro toolbox for neuroimaging, primarily MEG/EEG (file formats and importers,
+anatomy, source imaging and the neuro pipelines). The general libraries never depend on the neuro toolbox. Today's folders do not yet follow that split
+everywhere: neuroimaging formats and importers sit in `io/`, and the `anatomy` and `meeg` toolboxes in `compute/`; they move into the neuro toolbox. This document is the architecture every change must follow. It is
 the first thing to read before contributing; the practical workflow (building, testing, adding a verb, style) is in `CONTRIBUTING.md`, and every verb and
 method is described in `docs/reference.md`.
 
@@ -310,8 +313,7 @@ These rules complete the three layers above. Some of the code is still being mig
 follows them from the start, and no change may move existing code further from them.
 
 **1. Data access: io in two levels** (spec `docs/specs/2026-11-17-io-record-api.md`).
-- **Inside io: the repositories** (`nxr::io::records`: row structs, `Where` filters, read/list/find/create/update/remove), the shape of the Cortical
-  Flow Studio's repositories. Only io, the binding that serves the Studio (`bindings/wasm-io`) and io's own tests and record tools use them.
+- **Inside io: the repositories** (`nxr::io::records`: row structs, `Where` filters, read/list/find/create/update/remove). Only io, the WebAssembly binding of io (`bindings/wasm-io`) and io's own tests and record tools use them.
 - **For everyone else: io's task API** (`nxr/io/task/`), named by task, never as rows: **find** inputs (by kind, relation, parameters; one match or a
   clear error), **open** arrays for streaming, **commit** a result as one atomic unit (rows, arrays, provenance, cache key and measurements together, or
   nothing), **look up the cache**, **query measurements** (selections, members, levels in physical units, subjects and groups; roll-ups through a grid's hierarchy and across subjects, in SQL, with each measure's merge rule read from the registry: the same rule compute applies in memory, checked by a parity test).
@@ -411,7 +413,7 @@ are renamed apart, with the old names still read.
 
 THE METHODS are not compute groupings: a method is a composite written as DEFINITIONS over the mathematics, shipped by family in
 `pipelines/definitions/<family>/` (`flow`, `opticalflow`, `bursts`, `meeg`; `nxr::pipelines::expression::methods()`). The sleep detectors and the
-slow oscillations are presets of `bursts`, not a family. A method develops in nxr and moves here when it is settled and needed by more than one client.
+slow oscillations are presets of `bursts`, not a family. A method is prototyped in Python on synthetic data (CONTRIBUTING, *Python first*) and written here.
 Old node names (before 2026-12-11: `signal.*`, `select.*`, `measurement.*`, `meeg.*`, `stats.*`, `synthesis.*`) are found through the registry's map of old
 names (the document `pipelines/renamed_nodes.tsv`, read only for stored records and definitions written before a rename), so those keep working; new code and definitions use the new names.
 

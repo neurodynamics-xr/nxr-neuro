@@ -8,7 +8,8 @@ accepted. `docs/reference.md` describes every verb and method, `docs/specs/` the
 
 1. **Each method has a named reference, and the default reproduces it.** The references are the published methods and established external
    implementations (Brainstorm, MNE-Python, scipy). The project's earlier implementations (nxr in Python, Rheome in MATLAB, the Cortical Flow Studio in
-   TypeScript) are not references: their existing goldens stay as regression checks until replaced, and no new method takes one of them as its reference. `docs/reference.md` says which one each method follows. The choice of the default reference is the maintainers';
+   TypeScript) are deprecated and are not references: their existing goldens stay as regression checks until replaced, and no new method takes one of
+   them as its reference or is ported to them. `docs/reference.md` says which one each method follows. The choice of the default reference is the maintainers';
    record it with its date in the method's section of `docs/reference.md`.
 2. **Alternatives are named options, never defaults.**
    - An option has the same name in the library's options struct and on the command line.

@@ -1,7 +1,22 @@
 # nxr-neuro
 
-A C++ toolkit and command line, `nxr-neuro`, for **measuring the spatiotemporal patterns of cortical activity from MEG and EEG**: travelling, rotating and
-standing patterns, in physical units, at declared scales, on each person's own cortex.
+A set of libraries for **spatiotemporal dynamics and flow**: a general scientific analysis toolbox first, with an attached domain module for
+neuroimaging, primarily MEG and EEG. It measures how values organised in space, time and scale move, rotate and stand, in physical units, at declared
+scales, and stores every result with its full provenance.
+
+## What makes it distinct
+
+1. **Four classes, from storage to rendering.** Everything is a manifold (a space and its cells), a field (values on a manifold's cells), an operator (a
+   map between cells) or a selection (a set of cells). The same four classes, with the same attributes, are stored, computed on and drawn.
+2. **Zarr storage.** Arrays are files of a Zarr v3 tree; the databases hold rows only, for search and discovery.
+3. **The compute chain is compiled without loading data.** An object's attributes come from its rows and its relationships to other objects in the object
+   store, so a chain of operators is checked, composed and described before any array is read.
+4. **Several bindings.** Python, MATLAB, Node and WebAssembly are faces of the same libraries, with no maths of their own.
+5. **Several compute engines.** A description runs on the CPU (C++) or on a GPU through PyTorch, TSL or WebGPU.
+6. **Interactive charts as the flagship.** nxr charts draws dynamic, animated and interactive scientific charts that are at once a GPU compute engine and
+   a renderer: a chart reads the result where the engine wrote it. It is developed beside these libraries and will be published with them.
+7. **A neuro toolbox.** The domain module for neuroimaging, primarily MEG and EEG: file formats and importers, anatomy, head models and source imaging,
+   and the pipelines that measure travelling, rotating and standing patterns of cortical activity on each subject's own cortex.
 
 ## Why
 
@@ -10,10 +25,10 @@ proposed to underlie perception, memory, action and cognition, and to change wit
 reliably. Patterns often lack physical units and are hard to detect in single events; the measurement (sensors, source estimation) can manufacture
 apparent waves; ground truth is rare; scales do not link; and results are hard to compare across people.
 
-nxr-neuro is a measurement toolkit for that problem. It measures size, direction, speed, path, divergence and rotation in physical units at declared scales,
-places every measurement on a shared space-time atlas, and stores each result with its full provenance. Every method has a named reference implementation it
-reproduces (nxr in Python, the Cortical Flow Studio, Brainstorm, MNE-Python, SciPy) and a test that proves the match on synthetic data. The toolkit says what
-what limits the measurement; it does not claim more than it measures.
+The general toolbox measures size, direction, speed, path, divergence and rotation of any field on any manifold; the neuro toolbox applies it to the cortex,
+places every measurement on a shared space-time atlas and says what limits the measurement. Every method reproduces a named reference (the published
+method, or an external implementation such as Brainstorm, MNE-Python or SciPy), and a test on synthetic data proves the match. The toolbox does not claim
+more than it measures.
 
 ## What is in it
 
