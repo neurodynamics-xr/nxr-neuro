@@ -92,6 +92,13 @@ int main() {
         thick->arrays[0]["path"] == "source/thickness");
   const ObjectRecord* arr = find("arrows");
   CHECK(arr && arr->type["value_structure"] == "vector_space" && arr->type["n_components"] == 3 && arr->arrays[0]["shape"] == Json::array({4, 3}));
+  // a converted object keeps its row's id: what a caller held before the conversion names the same object after it
+  for (const char* table : {"manifold", "field"})
+    for (const auto& r : db.all(std::string("SELECT id FROM ") + table + " WHERE name IN ('cortex', 'thickness', 'arrows')")) {
+      const std::string id56 = text(r, "id");
+      CHECK(one.ids.count(id56) && one.ids.at(id56) == id56);
+    }
+  CHECK(cortex && thick && arr);
 
   // every record is accepted by the store, and kept again it is the same object
   ObjectStore s = ObjectStore::create(root / "store.sqlite");

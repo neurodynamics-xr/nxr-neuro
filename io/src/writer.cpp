@@ -4,6 +4,7 @@
 #include "nxr/io/catalogue.h"
 
 #include <algorithm>
+#include <optional>
 #include <set>
 #include <cmath>
 #include <fstream>
@@ -424,9 +425,32 @@ void delete_row(const Database& db, const std::string& table, const std::string&
   db.execute("DELETE FROM topology WHERE subject_id = ? AND NOT EXISTS (SELECT 1 FROM manifold x WHERE x.topology_id = topology.id)", {sid});
 }
 
+namespace {
+// A PRODUCT MADE FOR WHAT LIES ON IT: a manifold of type product exists only as the space of the fields, selections and operators on it, so when the last
+// of them goes it goes too (its factors stay: they are spaces of their own). Asked by indexed lookups only.
+bool product_in_use(const Database& db, const std::string& id) {
+  static const char* kUses[] = {
+      "SELECT 1 FROM field WHERE manifold_id = ? LIMIT 1",
+      "SELECT 1 FROM selection WHERE manifold_id = ? LIMIT 1",
+      "SELECT 1 FROM operator WHERE from_manifold_id = ? LIMIT 1",
+      "SELECT 1 FROM operator WHERE to_manifold_id = ? LIMIT 1",
+      "SELECT 1 FROM geometry_dimension WHERE manifold_id = ? LIMIT 1",   // a factor of another product
+  };
+  for (const char* q : kUses)
+    if (db.one(q, {V(id)})) return true;
+  return false;
+}
+std::optional<std::string> product_under(const Database& db, const std::string& table, const std::string& id) {
+  if (table != "field" && table != "selection") return std::nullopt;
+  const auto r = db.one("SELECT m.id AS id FROM " + table + " x JOIN manifold m ON m.id = x.manifold_id WHERE x.id = ? AND m.type = 'product'", {V(id)});
+  return r ? std::optional<std::string>(text(*r, "id")) : std::nullopt;
+}
+}  // namespace
+
 void remove_node(Database& db, Store& datastore, const std::string& table, const std::string& id) {
   const auto row = db.read(table, id);
   if (!row) return;
+  const auto product = product_under(db, table, id);
   const auto at = location_of(db, table, id);
   db.tx([&] { set_status(db, table, id, "deleting"); });
   if (table == "subject") {
@@ -479,6 +503,7 @@ void remove_node(Database& db, Store& datastore, const std::string& table, const
     delete_row(db, table, id);
   });
   drain(db, datastore);
+  if (product && !product_in_use(db, *product)) remove_node(db, datastore, "manifold", *product);   // the space made for it goes with it
 }
 
 Recovered recover(Database& db, Store& store) {
