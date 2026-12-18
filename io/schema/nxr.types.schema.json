@@ -2360,7 +2360,7 @@
                 "additionalProperties": {
                   "type": "string"
                 },
-                "description": "role -> field or array id"
+                "description": "role -> field or array id (an expression's roles are the names of the variables of its formulas that read a field: read at each cell when the field lies on the expression's manifold, broadcast to every cell when its manifold has one cell)"
               },
               "params": {
                 "type": "object",

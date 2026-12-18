@@ -67,6 +67,9 @@ std::int64_t cells_of(const Json& manifold, int rank = 0) {
 // a field's count of cells: its manifold's cells of the field's rank
 std::int64_t cells_of_field(const Json& field) { return cells_of(field.at("manifold"), field.value("rank", 0)); }
 
+// a variable of an expression that names a field its step reads (an input that is no array of the document's positions), not a coordinate
+bool is_field_variable(const Json& inputs, const std::string& variable) { return variable != "positions" && inputs.contains(variable); }
+
 // the coordinates an expression reads, as columns [cells] by name (description.cpp coordinates_of says what each manifold offers); `needed` the names it
 // reads. A product's cell is a cell of each factor, the first factor fastest: a factor's column is repeated by it, only for the names read.
 std::map<std::string, std::vector<double>> coordinate_columns(const Json& c, std::int64_t cells, const std::vector<double>* positions, const std::set<std::string>& needed) {
@@ -361,14 +364,29 @@ std::map<std::string, std::shared_ptr<cl::Instance>> execute(const Composition& 
       std::set<std::string> needed;
       for (const auto& t : texts) {
         formulas.push_back(nxr::operators::Expression::parse(t));
-        for (const auto& v : formulas.back().variables()) needed.insert(v);
+        for (const auto& v : formulas.back().variables())
+          if (!is_field_variable(in, v)) needed.insert(v);
       }
       const std::vector<double>* positions = in.contains("positions") ? &array_values(in["positions"].get<std::string>()) : nullptr;
       const auto cols = coordinate_columns(p.at("coordinates"), cells, positions, needed);
+      std::map<std::string, std::vector<double>> broadcast;   // a one-cell field's value, repeated at every cell
       std::vector<double> component(channels == 1 ? 0 : static_cast<std::size_t>(cells));
       for (std::size_t k = 0; k < formulas.size(); ++k) {
         std::vector<const double*> columns;
-        for (const auto& v : formulas[k].variables()) columns.push_back(cols.at(v).data());
+        for (const auto& v : formulas[k].variables()) {
+          if (!is_field_variable(in, v)) {
+            columns.push_back(cols.at(v).data());
+            continue;
+          }
+          const std::vector<double>& values = field_values(in[v].get<std::string>());   // one channel (check_fits)
+          if (static_cast<std::int64_t>(values.size()) == cells) {
+            columns.push_back(values.data());
+          } else {   // the field has one cell: its value at every cell
+            auto& repeated = broadcast[v];
+            if (repeated.empty()) repeated.assign(static_cast<std::size_t>(cells), values.at(0));
+            columns.push_back(repeated.data());
+          }
+        }
         if (channels == 1) {
           formulas[k].evaluate(columns, static_cast<std::size_t>(cells), y.data());
         } else {

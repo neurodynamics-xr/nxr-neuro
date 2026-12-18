@@ -7,6 +7,7 @@
 #include <cstring>
 #include <functional>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -278,6 +279,9 @@ Written write(const Composition& c) {
     }
     if (form == "channel_map" && !params.contains("relu")) params["relu"] = false;
     if (form == "expression") {   // what the formula reads is the from manifold's coordinates, from its attributes (points' positions as an array)
+      if (inputs.contains("positions"))
+        throw std::invalid_argument("operator '" + op.id() + "' (expression, " + op.property("library").get<std::string>() + "): 'positions' names the manifold's positions array: give the field '" +
+                                    inputs["positions"].get<std::string>() + "' another role");
       params["coordinates"] = coordinates_of(*from, [&](const cl::Manifold& m) {
         const auto src = m.array("positions");
         const std::string id = m.id() + "/positions";
@@ -354,6 +358,23 @@ Json check(const Written& w) {
         fail("params.expression is a formula or a list of formulas (text), not " + p["expression"].dump());
       }
       const Json& names = p.at("coordinates").at("names");
+      // THE FIELDS A FORMULA READS (#372): every input of the step but the positions array is a field, bound to the variable of its role's name. It is read at each cell
+      // when it lies on the expression's manifold, and broadcast to every cell when its manifold has one cell (a reduction's output: one value). One channel each: a
+      // formula's variable is a number. A name both a coordinate and an input is refused (neither shadows the other).
+      std::vector<std::string> bound;
+      for (const auto& [role, ref] : inputs.items()) {
+        if (role == "positions" && arrays.count(ref.get<std::string>())) continue;   // the manifold's positions the document adds, not a field
+        if (role == "positions") fail("'positions' names the manifold's positions array: another name for the field '" + ref.get<std::string>() + "'");
+        if (std::find(names.begin(), names.end(), Json(role)) != names.end())
+          fail("'" + role + "' is both a coordinate its manifold offers (" + names.dump() + ") and an input field: name the input otherwise");
+        const Json& read = field(role);
+        if (read.at("channels") != Json(1)) fail("the field '" + role + "' (" + read.at("id").get<std::string>() + ") has " + read.at("channels").dump() + " channels: a formula reads one number a cell");
+        if (rank_of(read) != 0) fail("the field '" + role + "' lies on cells of rank " + std::to_string(rank_of(read)) + ": a formula is evaluated at rank 0");
+        if (read.at("manifold").at("id") != n.at("from") && cells_of(read) != 1)
+          fail("the field '" + role + "' lies on " + read.at("manifold").at("id").get<std::string>() + ", neither the manifold the expression is on nor one of one cell (a value broadcast to every cell)");
+        bound.push_back(role);
+      }
+      std::set<std::string> read_by_a_formula;
       for (std::size_t k = 0; k < formulas.size(); ++k) {
         const std::string which = formulas.size() > 1 ? "formula " + std::to_string(k) + " " : std::string();
         std::vector<std::string> variables;
@@ -362,9 +383,14 @@ Json check(const Written& w) {
         } catch (const std::invalid_argument& e) {
           fail(which + e.what());
         }
-        for (const auto& v : variables)
-          if (std::find(names.begin(), names.end(), Json(v)) == names.end()) fail(which + "reads '" + v + "', which its manifold does not offer (it offers " + names.dump() + ")");
+        for (const auto& v : variables) {
+          read_by_a_formula.insert(v);
+          if (std::find(names.begin(), names.end(), Json(v)) == names.end() && std::find(bound.begin(), bound.end(), v) == bound.end())
+            fail(which + "reads '" + v + "', which its manifold does not offer (it offers " + names.dump() + ") and no input field is named (its input fields: " + Json(bound).dump() + ")");
+        }
       }
+      for (const auto& role : bound)
+        if (!read_by_a_formula.count(role)) fail("its input field '" + role + "' is read by no formula");
       // THE DECLARED RESULT: components, value type, frame, unit and rank, each a stated value (none guessed), checked against the manifold's attributes
       const Json& on = p.at("coordinates").at("manifold");
       const std::string kind = on.at("kind");

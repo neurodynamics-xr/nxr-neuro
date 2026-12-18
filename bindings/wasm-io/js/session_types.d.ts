@@ -46,7 +46,7 @@ export interface Description {
     from: string;
     /** the manifold its output lies on (id) */
     to: string;
-    /** role -> field or array id */
+    /** role -> field or array id (an expression's roles are the names of the variables of its formulas that read a field: read at each cell when the field lies on the expression's manifold, broadcast to every cell when its manifold has one cell) */
     inputs: { [key: string]: string };
     /** its numbers, every one stated (a dense one's over: channels or cells; a convolution's kernel, stride, pad, transpose, relu; a channel map's relu; a reduction's rule; a sample's outside and coordinates or affine) */
     params: { [key: string]: unknown };

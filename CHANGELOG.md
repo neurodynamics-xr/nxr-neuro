@@ -3,6 +3,12 @@
 ## Unreleased (0.5.26 to 0.5.39)
 
 ### Added
+- A POINTWISE FORMULA READS FIELDS (closes #372): the variables of the form `expression` may name input fields of its step (the step's `inputs` roles, a role being
+  the variable's name) besides the manifold's coordinates. A field on the expression's manifold is read at each cell; a field of one cell (a `reduce` step's
+  output, one value a channel) is broadcast to every cell; one channel each. Min-max rescaling is `reduce` (minimum), `reduce` (maximum), then
+  `(value - low) / (high - low)`. A role that is also a coordinate (`x`, `y`, `z`, an axis name) is refused, not shadowed; so are a field of several channels, a
+  field on another manifold of more than one cell, an input no formula reads and the role `positions`. The C++ engine evaluates it; the description's operator
+  states each input in `inputs`.
 - THE MAKE `thickness` (L-ME18's composite, `nxr::geometry::surface_measures::thickness`): the cortex's thickness from a white and a pial surface of one topology
   and a `cap` (no default), a scalar field on the pial's vertices in the positions' unit (the mean of the two closest distances, capped); the id derives from the
   inputs and the cap. On every face (Python `Session.thickness`, web `session.thickness`, the types).
