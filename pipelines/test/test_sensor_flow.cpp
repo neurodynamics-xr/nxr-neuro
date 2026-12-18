@@ -179,6 +179,25 @@ int main() {
   const ng::Arrays inputs{{"spectra", spectra}, {"package", H}, {"frequency", kernel_set(atoms)}, {"scale", kernel_set(bands)}};
   const ng::Arrays flow = run_array(ng::registry().at("spectral.spectral_flow"), inputs, fp);
   const ng::Array& wm = flow.at("whole_modes"), &we = flow.at("whole_edges"), &pe = flow.at("pair_edges");
+  // PARITY WITH THE FLOW READOUT BEFORE ITS CROSS-SPECTRUM WAS A FIELD ON THE PRODUCT (nxr/spectral_geometry/flow_readout.h's pairFlow read it): the six outputs' digests, taken from that
+  // run on this synthetic subject (the sum, the sum of squares, and the sum weighted by 1 + index mod 7 of every value), equal to 1e-10 relative
+  struct Digest { const char* name; std::int64_t rows, cols; double total, squares, weighted; };
+  const Digest before[] = {
+      {"whole_vertices", 486, 6, 4843599.1922756061, 15723801890523.98, 21912399.97255639},
+      {"whole_edges", 1440, 1, -540210.02396440937, 885739024751.91626, -2308608.5089551741},
+      {"whole_modes", 120, 1, 478065.056451176, 1012110995377.7891, 3783470.0020781676},
+      {"pair_vertices", 1944, 6, 4843599.1922755893, 6430825477566.4414, 21447015.877615314},
+      {"pair_edges", 5760, 1, -540210.02396441007, 1130778724485.2087, -2518575.3089183019},
+      {"pair_modes", 480, 1, 478065.05645117629, 347858392220.86383, 2355386.0015160758}};
+  for (const Digest& d : before) {
+    const ng::Array& a = flow.at(d.name);
+    double total = 0, squares = 0, weighted = 0;
+    for (std::size_t k = 0; k < a.data.size(); ++k) { total += a.data[k]; squares += a.data[k] * a.data[k]; weighted += a.data[k] * static_cast<double>(k % 7 + 1); }
+    const bool same = a.rows == d.rows && a.cols == d.cols && std::abs(total - d.total) <= 1e-10 * std::sqrt(d.squares * static_cast<double>(a.data.size())) &&
+                      std::abs(squares - d.squares) <= 1e-10 * d.squares && std::abs(weighted - d.weighted) <= 1e-10 * std::sqrt(d.squares * static_cast<double>(a.data.size())) * 7;
+    if (!same) std::printf("  %s: %lld x %lld, total %.17g squares %.17g weighted %.17g\n", d.name, static_cast<long long>(a.rows), static_cast<long long>(a.cols), total, squares, weighted);
+    CHECK(same);
+  }
   // the 10 Hz atom (member 1): its flow mostly exact
   double exact = 0, all = 0;
   for (int k = 0; k < K; ++k) { const double c2 = wm.data[static_cast<std::size_t>(k * 3 + 1)] * wm.data[static_cast<std::size_t>(k * 3 + 1)]; all += c2; if (md.kind[static_cast<std::size_t>(k)] == 0) exact += c2; }
