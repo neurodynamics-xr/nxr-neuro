@@ -1,22 +1,54 @@
-# Reconstruct: open a volume, reconstruct surfaces through the session, view them on the slices, save them back
+# The nxr-neuro app: open objects by their attributes
 
-A small app built from reusable components of the charts (`src/views`):
+A small app built from reusable components of the charts (`src/views`, `src/spacetime`). It lists the objects of an opened container (a package of a
+dataset: manifolds by kind, fields, operators, selections), each from its row only, with an icon chosen from its attributes. Clicking an object opens
+the view the association table chooses for it; "open with" offers the other views that accept it. Every view is a window that closes; all views share
+one chart session (its clock and renderer), so views with time move together.
 
-| Component | What it is |
-|---|---|
-| `volumeSlices.ts` | a volume as three slices and a 3-D view, a crosshair; each slice is the session's restriction (L-M14) run by the TSL engine on the volume held on the device once |
-| `levelCurves.ts`, `surfaceOverlay.ts` | surfaces in 3-D and their level curves on the slices (L-DR03), following the crosshair; visibility and opacity |
-| `pipelineRunner.ts` | named steps, each with where it ran (device, session, worker) and its time |
-| `sessionWorker.ts` | the core's browser module in a Web Worker: a long geometry step does not block the page (the module has no threads, so it is not faster) |
-| `saveResults.ts` | store through the session with the run's producer; `replace` only after the page has listed the conflicts and the user confirmed |
+## Launch
 
-`standinPipeline.ts` is the pipeline the page runs until the released network's reader is in the core: from the volume's attributes a parametric white sphere, a pial by a formula
-(TSL engine), then the repair of the pair and the thickness in the worker. `stepsFor(name)` is the one place a pipeline is chosen.
+One command starts the core's native session (a small local server over the core's Python binding) and the page's server, then prints the address
+to open in a Chromium with WebGPU:
 
-The page (a Chromium with WebGPU and File System Access; the folder is a dataset with a subject holding a volume and a field on it):
+    python apps/reconstruct/launch.py --data <dataset folder> --wasm <built WebAssembly face: the folder holding web.mjs> \
+        [--templates <folder of released packages> ...] [--package name@version#content_hash] [--container <package name> ...] \
+        [--port 8765] [--page-port 5173]
 
-    NXR_NEURO_PACKAGE=<the built WebAssembly face, the folder holding web.mjs> npx vite apps/reconstruct
+The Python is one with the core's binding installed (`bindings/python`). `--package` names the released model package the reconstruction opens by
+reference; `--templates` the folder it is found in. `--container` limits the packages offered (default: every one of the dataset). Then open
+`http://localhost:5173/`.
 
-The check (headless Chrome; makes its own synthetic subject in the page's private file system; `NXR_SCREENSHOT` a folder for the images):
+## The association table (`viewTable.ts`)
 
-    NXR_NEURO_PACKAGE=... NXR_SCREENSHOT=<folder> npx vitest run -c apps/reconstruct/vitest.config.ts
+| Object, by attributes | View | Tool |
+|---|---|---|
+| manifold, surface (positions and faces stored) | 3-D surface with its attribute card; the scalar fields on it are layers that colour it | geometry |
+| field, scalars on a surface's vertices | its surface, coloured by it | geometry |
+| field on a lattice volume | three slices and 3-D, with the reconstruction as its action | anatomy |
+| manifold, lattice volume | slices of the first stored field on it | anatomy |
+| operator | its card (from, to, kind, family, layout, sizes); its eigenvalue spectrum when it holds one | operators |
+| manifold, surface (open with) | a synthetic space-time segment on it: the field at the clock's instant, the prism patch (a patch in its local chart, time upward, level surfaces of the phase), a kymograph along a path, a seed map (coherence, lag), traces with a stated paper speed | space-time |
+
+A row is added only when its view exists. The icons (`icons.ts`) are placeholders drawn as inline SVG from one table (`GLYPHS`): points, line, surface,
+lattice, volume mesh, line x line (an image grid), surface x line (a prism), other products; a field carries its manifold's icon with a badge for its
+value (scalar, vector, complex, a form's degree); operators a function mark.
+
+## Where each step runs
+
+The reconstruction is a list of named steps (`nativePipelines.ts`), each shown with where it ran:
+- **native** (the core on the machine, through `serve.py`): opening the released model package by reference, the affine registration and the network
+  (pipeline `reconstruct_cortex`), the surfaces made from the network's vertices on the template meshes, the white and pial repair, storing the start
+  surfaces, the surface fit (pipeline `surface_fit`), the thickness;
+- **page** (the core's WebAssembly face and the charts on WebGPU): the slices (the session's restriction on the volume held on the device once), the
+  surfaces and their level curves on the slices, the space-time views' makes (selection by heat distance, the local chart, restriction to a path, the
+  seed map).
+
+`serve.py` is a face: it forwards session operations, runs named pipelines and serves objects' attributes and arrays by region; it computes nothing of
+its own. `standinPipeline.ts` keeps a pipeline that runs entirely in the page (no native session) for the check.
+
+## The check
+
+Headless Chrome; makes its own synthetic package in the page's private file system, and, when `NXR_PYTHON` names a Python with the core's binding, a
+synthetic dataset (`synthetic_subject.py`) served by `serve.py`, on which the fit runs in the native core:
+
+    NXR_NEURO_PACKAGE=... NXR_PYTHON=... [NXR_SCREENSHOT=<folder>] npx vitest run -c apps/reconstruct/vitest.config.ts

@@ -3,10 +3,14 @@ import { page } from '@vitest/browser/context'
 import { ChartSession, loadColormapLibrary } from '../../src/index'
 import { assertWebGPU, hasWebGPU } from '../../src/testing/gpu'
 import { ReconstructApp } from './app'
+import { NativeSession } from './nativeSession'
+import { viewsFor, type AppContext } from './viewTable'
+import { WindowArea } from './windows'
 
 declare const __NXR_NEURO__: string
 declare const __NXR_SCREENSHOT__: string
 declare const __NXR_COLORMAPS__: string
+declare const __NXR_NATIVE__: boolean
 
 /** a synthetic subject, made in the page's private file system: a volume of 48 cubed 4 mm voxels holding a bright shell (a stand-in for cortex) */
 async function syntheticSubject(nxr: any): Promise<string> {
@@ -86,6 +90,46 @@ describe('the reconstruction app', () => {
     const manifolds = (await subject.manifolds_io()).map((m: any) => m.name).sort()
     expect(manifolds).toEqual(['lattice', 'pial', 'white'])
     expect((await subject.fields_io()).map((f: any) => f.name).sort()).toEqual(['intensity', 'lattice placement', 'thickness'])   // the volume's placement is kept with it
+    app.close()
+  }, 100000)
+
+  // THE NATIVE HALF: a synthetic subject served by the app's server (native.setup.ts); the fit runs in the native core, the page shows its surfaces
+  it.runIf(__NXR_NATIVE__)('lists the subject by attributes, opens its views and runs the fit in the native core', async () => {
+    const native = new NativeSession()
+    const state = await native.state()
+    expect(state.containers).toEqual(['S1'])
+    const objects = await native.objects('S1')
+    // the association table: every object's views from its attributes alone
+    const area = new WindowArea(grid)
+    const context: AppContext = { nxr, chart, native, container: 'S1', objects, area, moduleUrl: __NXR_NEURO__ + '/web.mjs', statedUnit: () => '', say: () => {} }
+    const named = (n: string) => [...objects.manifolds, ...objects.fields].find((o) => o.name === n)!
+    expect(viewsFor(named('lattice'), context).map((r) => r.view)).toEqual(['slices of a field on it'])
+    expect(viewsFor(named('intensity'), context).map((r) => r.view)).toEqual(['slices and 3-D, with the reconstruction'])
+    expect(viewsFor(named('start_lh_white'), context).map((r) => r.tool)).toEqual(['geometry', 'space-time'])
+    // a surface opens in a window that closes; its attribute card and its layers come with it
+    await viewsFor(named('start_lh_white'), context)[0]!.open(named('start_lh_white'), context)
+    expect(area.windows.size).toBe(1)
+    area.closeAll()
+    expect(area.windows.size).toBe(0)
+
+    const els = [...grid.children].slice(0, 4) as HTMLElement[]
+    const app = await ReconstructApp.create(nxr, chart, { slices: [els[0]!, els[1]!, els[2]!], view3d: els[3]! }, __NXR_NEURO__ + '/web.mjs',
+      new Worker(new URL('../../src/views/sessionWorker.ts', import.meta.url), { type: 'module' }), 'fit')
+    app.options = { image: 'intensity', iterationsWhite: 5, iterationsPial: 5 }
+    await app.openFromNative(native, 'S1', 'intensity')
+    expect(app.viewer!.shape).toEqual([48, 48, 48])
+    const progress = await app.run()
+    console.log('native steps', progress.map((p) => `${p.name} [${p.engine}] ${p.ms?.toFixed(0)} ms`).join('; '))
+    expect(progress.map((p) => p.state).every((s) => s === 'done')).toBe(true)
+    expect(new Set(progress.map((p) => p.engine))).toEqual(new Set(['native', 'page']))
+    for (let frame = 0; frame < 10; frame++) await new Promise((r) => requestAnimationFrame(() => r(null)))
+    const curves = app.overlay!.lastSegments
+    console.log('native level curve segments', JSON.stringify(curves))
+    for (const name of ['white left', 'pial left', 'white right', 'pial right']) expect(Math.max(...curves[name]!)).toBeGreaterThan(10)
+    // the fit stored its outputs in the subject
+    const after = await native.objects('S1')
+    for (const n of ['start_lh_white_fit', 'start_lh_pial_fit', 'start_rh_white_fit', 'start_rh_pial_fit']) expect(after.manifolds.map((m) => m.name)).toContain(n)
+    if (__NXR_SCREENSHOT__) await page.screenshot({ path: `${__NXR_SCREENSHOT__}/reconstruct-native.png`, element: grid })
     app.close()
   }, 100000)
 })

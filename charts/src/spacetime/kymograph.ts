@@ -74,7 +74,7 @@ export function drawKymograph(axes: Axes, input: KymographInput, options: Kymogr
   for (const v of values) if (Number.isFinite(v)) peak = Math.max(peak, Math.abs(v))
   const clim: Limits = options.clim ?? [-(peak || 1), peak || 1]
   const placement = planePlacement({ columns: points, rows: samples, origin: [s[0]!, t0, 0], columnStep: [step, 0, 0], rowStep: [0, dt, 0] })
-  const image = axes.image(values, placement, { clim })
+  const image = axes.image(values, placement, { clim, timepoint: 0 })   // one frame: a playing clock must not move it
   if (options.colormap) image.colormap = options.colormap
   const drawables: Drawable[] = [image]
 

@@ -1,0 +1,80 @@
+/**
+ * THE PAGE'S HANDLE ON THE NATIVE SESSION (`serve.py`): the core's session on the machine, for the steps the browser cannot run yet. A face: each call names a
+ * session operation, a pipeline or an object, and returns what the core answered. Nothing here computes; arrays come back in their own dtype and shape.
+ */
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+export interface Described {
+  id: string
+  name: string
+  class: string
+  role?: string
+  properties: Record<string, any>
+  arrays: { name: string; shape: number[]; dtype: string }[]
+  manifold?: string
+  from_manifold?: string
+  to_manifold?: string
+}
+
+/** a container's objects, listed from their rows (no array read) */
+export interface ContainerObjects { manifolds: Described[]; fields: Described[]; operators: Described[]; selections: Described[] }
+
+export interface NativeArray { values: Float32Array | Float64Array | Int32Array | Int16Array | Uint8Array | BigInt64Array; shape: number[]; dtype: string }
+
+const TYPED: Record<string, any> = { float32: Float32Array, float64: Float64Array, int32: Int32Array, int16: Int16Array, uint8: Uint8Array, int64: BigInt64Array }
+
+export class NativeSession {
+  constructor(readonly base = '') {}
+
+  async #call(path: string, body?: unknown): Promise<any> {
+    const response = await fetch(this.base + path, body === undefined ? undefined : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    const answer = await response.json()
+    if (!response.ok) throw new Error(answer.error ?? `${path}: ${response.status}`)
+    return answer
+  }
+
+  state(): Promise<{ data: string; containers: string[]; templates: string[]; package: { name: string; version: string; content_hash: string } | null }> { return this.#call('/api/state') }
+
+  /** the objects of a container (a package of the dataset), listed from their rows */
+  objects(container: string): Promise<ContainerObjects> {
+    return this.#call(`/api/objects?container=${encodeURIComponent(container)}`)
+  }
+
+  object(id: string): Promise<Described> { return this.#call(`/api/object?id=${encodeURIComponent(id)}`) }
+
+  /** a session operation (propose, resolve, apply); refused with the core's reason */
+  async do(operation: string, args: Record<string, unknown>): Promise<{ applied: any; made: Described[]; seconds: number }> {
+    const out = await this.#call('/api/do', { operation, arguments: args })
+    if (out.applied?.result !== 'applied') throw new Error(`${operation}: ${out.applied?.reason ?? out.applied?.result ?? 'refused'}`)
+    return out
+  }
+
+  /** a container opened in the native session (one already open is kept as it is) */
+  async open(container: string): Promise<void> {
+    const state = await this.state()
+    try { await this.do('open_subject', { dataset: state.data, subject: container }) } catch (e) { if (!/open already/.test(String(e))) throw e }
+  }
+
+  /** a named pipeline run by the session on an open subject */
+  pipeline(subject: string, pipeline: string, parameters: Record<string, unknown>, references: string[] = []):
+    Promise<{ outputs: Record<string, Described>; computed: string[]; found: string[]; seconds: number }> {
+    return this.#call('/api/pipeline', { subject, pipeline, parameters, references })
+  }
+
+  /** a made surface: the rows [start, stop) of the field `positions` on the faces of the surface `faces` */
+  surface(name: string, positions: string, start: number, stop: number, faces: string, coordinateSystem?: { name: string; unit: string }): Promise<{ made: Described[] }> {
+    return this.#call('/api/surface', { name, positions, start, stop, faces, coordinate_system: coordinateSystem })
+  }
+
+  store(id: string, name: string, subject: string): Promise<{ applied: any }> { return this.#call('/api/store', { id, name, subject }) }
+
+  async array(id: string, name: string, region?: [number, number]): Promise<NativeArray> {
+    const q = `/api/array?id=${encodeURIComponent(id)}&name=${encodeURIComponent(name)}${region ? `&start=${region[0]}&stop=${region[1]}` : ''}`
+    const response = await fetch(this.base + q)
+    if (!response.ok) throw new Error((await response.json()).error)
+    const dtype = response.headers.get('X-Dtype')!, shape = JSON.parse(response.headers.get('X-Shape')!) as number[]
+    const Typed = TYPED[dtype]
+    if (!Typed) throw new Error(`array ${name} of ${id}: dtype ${dtype} is not read by the page`)
+    return { values: new Typed(await response.arrayBuffer()), shape, dtype }
+  }
+}

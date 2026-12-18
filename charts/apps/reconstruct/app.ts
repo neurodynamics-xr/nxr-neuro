@@ -13,6 +13,8 @@ import { PipelineRunner, type StepProgress } from '../../src/views/pipelineRunne
 import { SessionWorker } from '../../src/views/sessionWorker'
 import { SaveResults, type SaveItem } from '../../src/views/saveResults'
 import { stepsFor, type ReconstructionContext } from './standinPipeline'
+import type { NativeSession } from './nativeSession'
+import type { NativeOptions } from './nativePipelines'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Nxr = any
@@ -29,11 +31,14 @@ export class ReconstructApp {
   progress: readonly StepProgress[] = []
   #root = ''
   #subject = ''
+  native: NativeSession | null = null
+  options: Partial<NativeOptions> = {}
   #listeners: ((progress: readonly StepProgress[]) => void)[] = []
 
-  private constructor(readonly nxr: Nxr, readonly chart: ChartSession, readonly panels: Panels, readonly worker: SessionWorker, readonly pipeline: string) {}
+  private constructor(readonly nxr: Nxr, readonly chart: ChartSession, readonly panels: Panels, readonly worker: SessionWorker, public pipeline: string) {}
 
   static async create(nxr: Nxr, chart: ChartSession, panels: Panels, moduleUrl: string, worker: Worker, pipeline = 'standin'): Promise<ReconstructApp> {
+    // `pipeline`: a name stepsFor knows (standin, network, fit)
     return new ReconstructApp(nxr, chart, panels, await SessionWorker.start(worker, moduleUrl), pipeline)
   }
 
@@ -59,24 +64,48 @@ export class ReconstructApp {
     const dataset = await this.nxr.open_dataset_io(root)
     const subject = await dataset.subject_io(choice.subject)
     const volume = await subject.manifold_io(choice.volume), field = await subject.field_io(choice.field)
+    await this.#show(volume, field)
+  }
+
+  /** open the chosen volume from the core's native session (serve.py): its attributes and values read back, made in the page's session; nothing picked */
+  async openFromNative(native: NativeSession, subject: string, fieldName: string): Promise<void> {
+    this.native = native; this.#subject = subject
+    const objects = await native.objects(subject)
+    const field = objects.fields.find((f) => f.name === fieldName)
+    if (!field) throw new Error(`no field '${fieldName}' in ${subject}`)
+    const lattice = objects.manifolds.find((m) => m.id === field.manifold)
+    if (!lattice || lattice.properties.kind !== 'volume') throw new Error(`'${fieldName}' does not lie on a volume`)
+    await native.open(subject)
+    const values = await native.array(field.id, 'values')
+    const { shape, voxel_to_mm } = lattice.properties as { shape: number[]; voxel_to_mm: number[][] }
+    const volume = this.nxr.Manifold.volume(shape, { voxel_to_mm: voxel_to_mm.flat(), name: lattice.name }) as Manifold
+    const made = this.nxr.Field.made(volume, Float32Array.from(values.values as Float32Array), field.name) as Field
+    await this.#show(volume, made)
+  }
+
+  async #show(volume: Manifold, field: Field): Promise<void> {
     this.close()
     this.figures = await Promise.all([...this.panels.slices, this.panels.view3d].map((container) => createFigure({ container, session: this.chart, backgroundColor: 0x000000 })))
     const axes = this.figures.map((f) => f.axes({ projection: '3d', upAxis: 'z' })) as Axes[]
     const session = new this.nxr.Session()
     this.viewer = await VolumeSlices.open(this.nxr, this.chart.renderer, session, volume, field, [axes[0]!, axes[1]!, axes[2]!], axes[3]!)
     this.overlay = new SurfaceOverlay(this.viewer)
-    this.context = { nxr: this.nxr, renderer: this.chart.renderer, session, volume: this.viewer.lattice, worker: this.worker }
+    this.context = { nxr: this.nxr, renderer: this.chart.renderer, session, volume: this.viewer.lattice, worker: this.worker,
+      native: this.native ?? undefined, subject: this.#subject }
     this.chart.start()
   }
 
   /** run the pipeline; the surfaces appear on the slices when it ends */
   async run(): Promise<readonly StepProgress[]> {
     if (!this.context || !this.overlay) throw new Error('open a volume first')
-    const runner = new PipelineRunner<ReconstructionContext>(stepsFor(this.pipeline))
+    const runner = new PipelineRunner<ReconstructionContext>(stepsFor(this.pipeline, this.options))
     runner.onProgress((p) => { this.progress = p; for (const l of this.#listeners) l(p) })
     await runner.run(this.context)
-    this.overlay.set('white', this.context.white!, '#ff5a36')
-    this.overlay.set('pial', this.context.pial!, '#3fa7ff')
+    if (this.context.surfaces) for (const s of this.context.surfaces) this.overlay.set(s.name, s.manifold, s.colour)
+    else {
+      this.overlay.set('white', this.context.white!, '#ff5a36')
+      this.overlay.set('pial', this.context.pial!, '#3fa7ff')
+    }
     return runner.progress
   }
 

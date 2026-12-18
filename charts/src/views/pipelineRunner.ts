@@ -1,11 +1,11 @@
 /**
  * A PIPELINE RUNNER: named steps run in order, each reporting where it ran and how long it took, so a page shows per-step progress and a long step does not
  * look like a hang. A step is a function of the context the earlier steps filled; it says where it runs (`engine`: the TSL engine on the device, the core's
- * session on the page, or a worker's session). Swapping a pipeline for another is handing the runner other steps, by name.
+ * session on the page, a worker's session, the core's native session on the machine (a local server), or the page's own code moving results). Swapping a pipeline for another is handing the runner other steps, by name.
  *   Steps run one after another (each needs the last one's result); the page is not blocked by a step run in a worker, and between steps the runner yields to
  *   the page so the progress paints.
  */
-export type StepEngine = 'device' | 'session' | 'worker'
+export type StepEngine = 'device' | 'session' | 'worker' | 'native' | 'page'
 
 export interface Step<Context> {
   name: string
