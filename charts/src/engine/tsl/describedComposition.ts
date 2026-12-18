@@ -45,6 +45,22 @@ function upload(values: CompositionValues, type: 'float' | 'int'): any {
   return node
 }
 
+/** a storage buffer of `elements` floats made on the device only, zeroed (WebGPU zeroes a new buffer): no copy of it is kept on the host. three's `attributeArray(n)`
+ *  holds an n-element array on the host for the life of the buffer and copies it in when the device buffer is made; for the pool (gigabytes on a large
+ *  composition) that doubled the run's memory on a machine whose host and GPU share it. The attribute holds a one-element array; its device buffer is made here
+ *  at its full size and registered with the renderer, which then never makes one from the array. Without an initialised device, `attributeArray`. */
+function deviceBuffer(renderer: any, elements: number): any {
+  const device: GPUDevice | undefined = renderer.backend?.device
+  const count = Math.max(1, elements)
+  if (!device) return attributeArray(count, 'float')
+  const node = attributeArray(1, 'float')
+  renderer.backend.get(node.value).buffer = device.createBuffer({
+    label: `composition buffer of ${count} floats`, size: 4 * count,
+    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
+  })
+  return node
+}
+
 const shapeOf = (m: PlannedField['manifold']) => ({ kind: m.kind, shape: m.shape ?? null, count: m.count ?? null })
 
 export class DescribedComposition {
@@ -93,9 +109,9 @@ export class DescribedComposition {
       if (!v || v.length !== f.size) throw new Error(`the input field '${id}' needs ${f.size} values, given ${v?.length ?? 'none'}`)
       this.#buffers.set(id, upload(v, 'float')); this.uploads++
     }
-    const pool = plan.slots.map((n) => attributeArray(Math.max(1, n), 'float'))
+    const pool = plan.slots.map((n) => deviceBuffer(renderer, n))
     for (const [id, s] of plan.slotOf) this.#buffers.set(id, pool[s])
-    for (const id of plan.held) if (!this.#buffers.has(id)) this.#buffers.set(id, attributeArray(Math.max(1, plan.fields.get(id)!.size), 'float'))
+    for (const id of plan.held) if (!this.#buffers.has(id)) this.#buffers.set(id, deviceBuffer(renderer, plan.fields.get(id)!.size))
     this.#made = [...plan.inputs, ...plan.held].map((id) => this.#buffers.get(id)).concat(pool)
     for (const st of plan.steps) this.#emit(st)
     for (const id of plan.held) {
@@ -209,7 +225,7 @@ export class DescribedComposition {
       })().compute(threads))
     }
     /** a buffer of `elements` floats the program's passes share, freed with the run's buffers */
-    const scratch = (elements: number) => { const node = attributeArray(Math.max(1, elements), 'float'); this.#made.push(node); return node }
+    const scratch = (elements: number) => { const node = deviceBuffer(this.renderer, elements); this.#made.push(node); return node }
     const kernel = KERNELS[op.form]
     if (!kernel) throw new Error(`operator '${op.id}': the form '${op.form}' has no kernel`)
     kernel({ step: st, operator: op, params: p, field, arrayShape: (id) => plan.arrays.get(id)!.shape, buffer, write, pointwise: (m, running, i) => pointwise(m, running, i), pass, scratch })
