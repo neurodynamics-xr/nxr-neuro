@@ -12,6 +12,7 @@
 #include <nanobind/stl/vector.h>
 
 #include "nxr/geometry/frames.h"
+#include "nxr/geometry/homology.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/mesh.h"
 #include "nxr/geometry/transport.h"
@@ -27,19 +28,27 @@ namespace nxrpy {
 namespace {
 
 nb::dict surface_arrays(const Array2<double>& vertices, const Array2<int32_t>& faces, bool intrinsic_delaunay, double mollify, double flip_eps,
-                        const std::string& surface) {
+                        const std::string& surface, const std::string& isolated_vertices) {
   if (vertices.shape(1) != 3 || faces.shape(1) != 3) throw std::invalid_argument("vertices and faces are [n, 3]");
   geom::DelaunayOptions delaunay;
   delaunay.mollify = mollify;
   delaunay.flipEps = flip_eps;
   geom::IntrinsicOptions options = geom::intrinsicOptions(intrinsic_delaunay, delaunay);
   options.surface = surface;
+  options.isolatedVertices = isolated_vertices;   // compute refuses or drops them, and states which (vertexMap, isolatedVertices)
   geom::SurfaceArrays s;
   {
     nb::gil_scoped_release release;
     s = geom::surfaceArrays(vertices.data(), static_cast<int>(vertices.shape(0)), faces.data(), static_cast<int>(faces.shape(0)), options);
   }
-  return surface_out(std::move(s));
+  std::vector<int32_t> vertex_map = std::move(s.vertexMap), isolated = std::move(s.isolatedVertices);
+  nb::dict out = surface_out(std::move(s));
+  if (!isolated.empty()) {
+    const std::size_t kept = vertex_map.size(), left_out = isolated.size();
+    out["vertexMap"] = own_array(std::move(vertex_map), {kept});
+    out["isolatedVertices"] = own_array(std::move(isolated), {left_out});
+  }
+  return out;
 }
 
 // the outward unit vertex normals [V, 3] of a mesh (nxr::geometry::vertexNormals: geometry-central's, corner-angle weighted; the intrinsic complex's `normals`,
@@ -254,9 +263,69 @@ nb::dict register_affine(const Array1<double>& moving, const std::vector<std::in
   return out;
 }
 
+nb::object sample_millimetres(const Array1<double>& values, const std::vector<std::int64_t>& counts, const Array2<double>& voxel_to_mm, const Array2<double>& points,
+                              const std::string& interpolation, const std::string& outside, double fill) {
+  if (points.shape(1) != 3) throw std::invalid_argument("points are [m, 3]");
+  std::vector<double> out;
+  {
+    nb::gil_scoped_release release;
+    out = la::sampleMillimetres(flat(values), counts3(counts), affine16(voxel_to_mm), flat(points), interpolation_of(interpolation), outside_of(outside), fill);
+  }
+  return own_array(std::move(out), {out.size()});
+}
+
+nb::dict sample_with_gradient(const Array1<double>& values, const std::vector<std::int64_t>& counts, const Array2<double>& voxel_to_mm, const Array2<double>& points,
+                              const std::string& outside, double fill) {
+  if (points.shape(1) != 3) throw std::invalid_argument("points are [m, 3]");
+  la::ValuesAndGradient r;
+  { nb::gil_scoped_release release; r = la::sampleWithGradient(flat(values), counts3(counts), affine16(voxel_to_mm), flat(points), outside_of(outside), fill); }
+  nb::dict out;
+  const size_t m = r.values.size();
+  out["values"] = own_array(std::move(r.values), {m});
+  out["gradient"] = own_array(std::move(r.gradient), {m, 3});
+  return out;
+}
+
+namespace hom = nxr::geometry::homology;
+nb::dict homology_out(const hom::Betti& betti, const std::string& method) {
+  nb::dict out;
+  out["betti"] = own_array(std::vector<std::int64_t>(betti.begin(), betti.end()), {betti.size()});
+  out["euler_characteristic"] = hom::eulerCharacteristicOf(betti);
+  out["method"] = method;
+  return out;
+}
+
+// the Betti numbers of a triangle mesh given by its faces over `n_vertices` (a vertex in no face is a point of its own and counts in b0), by the library's route
+nb::dict homology_of_triangles(const Array2<int32_t>& faces, std::int64_t n_vertices) {
+  if (faces.shape(1) != 3) throw std::invalid_argument("faces are [n, 3]");
+  hom::Homology h;
+  { nb::gil_scoped_release release; h = hom::bettiOfTriangleMesh(flat(faces), n_vertices); }
+  return homology_out(h.betti, h.method);
+}
+
+// a binary mask of a lattice as the closed cubes of its voxels
+nb::dict homology_of_mask(const Array1<std::uint8_t>& mask, const std::vector<std::int64_t>& counts) {
+  const auto c = counts3(counts);
+  hom::Betti betti;
+  {
+    nb::gil_scoped_release release;
+    betti = hom::bettiOfVoxelMask(std::vector<std::uint8_t>(mask.data(), mask.data() + mask.shape(0)), c);
+  }
+  return homology_out(betti, "voxel set");
+}
+
 namespace sm = nxr::geometry::surface_measures;
 void check3(const Array2<double>& a, const Array2<int32_t>& f) {
   if (a.shape(1) != 3 || f.shape(1) != 3) throw std::invalid_argument("positions and faces are [n, 3]");
+}
+
+nb::object signed_distance_grid(const Array2<double>& positions, const Array2<int32_t>& faces, const std::vector<std::int64_t>& counts, const Array2<double>& voxel_to_mm,
+                                std::int64_t batch) {
+  check3(positions, faces);
+  const auto c = counts3(counts);
+  std::vector<double> out;
+  { nb::gil_scoped_release release; out = sm::signedDistanceGrid(flat(positions), flat(faces), c, affine16(voxel_to_mm), batch); }
+  return own_array(std::move(out), {static_cast<size_t>(c[0]), static_cast<size_t>(c[1]), static_cast<size_t>(c[2])});
 }
 
 nb::dict closest_points(const Array2<double>& positions, const Array2<int32_t>& faces, const Array2<double>& query) {
@@ -322,11 +391,14 @@ nb::dict remove_self_intersections(const Array2<double>& positions, const Array2
 }
 
 nb::dict repair_white_pial(const Array2<double>& white, const Array2<double>& pial, const Array2<int32_t>& faces, double gap, std::int64_t max_rounds,
-                           std::int64_t max_passes) {
+                           std::int64_t max_passes, const std::vector<double>& smoothing_times, std::int64_t smoothing_rings) {
   check3(white, faces);
   check3(pial, faces);
+  sr::Smoothing smoothing;
+  smoothing.times = smoothing_times;
+  smoothing.rings = smoothing_rings;
   sr::RepairedPair r;
-  { nb::gil_scoped_release release; r = sr::repairWhitePial(flat(white), flat(pial), flat(faces), gap, max_rounds, max_passes); }
+  { nb::gil_scoped_release release; r = sr::repairWhitePial(flat(white), flat(pial), flat(faces), gap, max_rounds, max_passes, smoothing); }
   const size_t n = r.white.size() / 3;
   nb::list passes;
   for (const auto& p : r.passes) {
@@ -345,6 +417,10 @@ nb::dict repair_white_pial(const Array2<double>& white, const Array2<double>& pi
   out["pial_crossing_after"] = r.pialCrossingAfter;
   out["white_outside_after"] = r.whiteOutsideAfter;
   out["pial_inside_after"] = r.pialInsideAfter;
+  out["white_pial_crossing_before"] = r.betweenCrossingBefore;
+  out["white_pial_crossing_after"] = r.betweenCrossingAfter;
+  out["smoothing_time"] = r.smoothingTime;
+  out["smoothed_vertices"] = r.smoothedVertices;
   return out;
 }
 
@@ -358,7 +434,7 @@ nb::object scs_from_landmarks(const std::vector<double>& nas, const std::vector<
 
 void bind_geometry(nb::module_& m) {
   using nb::arg;
-  m.def("geometry_surfaceArrays", &surface_arrays, arg("vertices"), arg("faces"), arg("intrinsic_delaunay"), arg("mollify"), arg("flip_eps"), arg("surface"));
+  m.def("geometry_surfaceArrays", &surface_arrays, arg("vertices"), arg("faces"), arg("intrinsic_delaunay"), arg("mollify"), arg("flip_eps"), arg("surface"), arg("isolated_vertices"));
   m.def("geometry_complex", &complex_of, arg("surface"));
   m.def("geometry_meshTopology", &mesh_topology, arg("surface"));
   m.def("geometry_eulerCharacteristic", &euler_characteristic, arg("surface"));
@@ -379,7 +455,13 @@ void bind_geometry(nb::module_& m) {
   m.def("geometry_selfIntersections", &self_intersections, arg("positions"), arg("faces"));
   m.def("geometry_surfaceDistance", &surface_distance, arg("a_positions"), arg("a_faces"), arg("b_positions"), arg("b_faces"), arg("points"), arg("seed"));
   m.def("geometry_removeSelfIntersections", &remove_self_intersections, arg("positions"), arg("faces"), arg("max_rounds"));
-  m.def("geometry_repairWhitePial", &repair_white_pial, arg("white"), arg("pial"), arg("faces"), arg("gap"), arg("max_rounds"), arg("max_passes"));
+  m.def("geometry_repairWhitePial", &repair_white_pial, arg("white"), arg("pial"), arg("faces"), arg("gap"), arg("max_rounds"), arg("max_passes"), arg("smoothing_times"),
+        arg("smoothing_rings"));
+  m.def("geometry_sampleMillimetres", &sample_millimetres, arg("values"), arg("counts"), arg("voxel_to_mm"), arg("points"), arg("interpolation"), arg("outside"), arg("fill"));
+  m.def("geometry_sampleWithGradient", &sample_with_gradient, arg("values"), arg("counts"), arg("voxel_to_mm"), arg("points"), arg("outside"), arg("fill"));
+  m.def("geometry_bettiOfTriangleMesh", &homology_of_triangles, arg("faces"), arg("n_vertices"));
+  m.def("geometry_bettiOfVoxelMask", &homology_of_mask, arg("mask"), arg("counts"));
+  m.def("geometry_signedDistanceGrid", &signed_distance_grid, arg("positions"), arg("faces"), arg("counts"), arg("voxel_to_mm"), arg("batch"));
   m.def("geometry_scsFromLandmarks", &scs_from_landmarks, arg("nas"), arg("lpa"), arg("rpa"));
 }
 

@@ -337,6 +337,12 @@ class Manifold : public Node, public std::enable_shared_from_this<Manifold> {
   // derived from the volume's id, the axis and the index (the same slice, the same id; another index, another manifold). Error(invalid_argument) with the reason:
   // not a volume, an axis the volume lacks, an index outside it.
   static std::shared_ptr<Manifold> slice(const std::shared_ptr<Manifold>& volume, const std::string& axis, std::int64_t index);
+  // ITS ARRAYS are its own: a COMPONENT of a surface (a hemisphere of a cortex: `component_of`, `from_index`, `n_vertices`) is stored over its parent's arrays, and
+  // reads them as its own, so that its arrays agree with its properties (an object is its attributes): `positions` the rows [from_index, from_index + n_vertices) of
+  // the parent's, `faces` the parent's faces that lie wholly inside those vertices, numbered from 0. A manifold made ON a component (its intrinsic triangulation:
+  // `derived_from` a component, its own `n_vertices` the component's, the parent's longer positions stored) reads the component's rows of `positions` likewise; its
+  // faces are its own. Every other array, and every other manifold, as `Node::array`.
+  std::shared_ptr<const ArraySource> array(const std::string& name) const override;
   // The kind the store gives (surface, points, line, ...); nothing for a manifold made by a product (the product is how it was made, not a kind).
   std::optional<std::string> kind() const;
   // How it was made: a product of its factors (read from the geometry's factor dimensions), else nothing.

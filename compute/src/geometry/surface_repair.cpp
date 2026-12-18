@@ -3,7 +3,10 @@
 
 #include "nxr/geometry/surface_measures.h"
 
+#include <Eigen/Sparse>
+
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 namespace nxr::geometry::surface_repair {
@@ -138,18 +141,19 @@ Untangled removeSelfIntersections(const std::vector<double>& positions, const st
   return untangle(positions, faces, neighbours(static_cast<std::int64_t>(positions.size() / 3), faces), maxRounds);
 }
 
-RepairedPair repairWhitePial(const std::vector<double>& white, const std::vector<double>& pial, const std::vector<std::int32_t>& faces, double gap,
-                             std::int64_t maxRounds, std::int64_t maxPasses) {
-  check(white, faces);
-  check(pial, faces);
-  if (white.size() != pial.size()) throw std::invalid_argument("repairWhitePial: the white and the pial have different vertex counts");
-  // > 0: a vertex moved to signed distance 0 counts as on the wrong side (outside is s > 0), so a gap of 0 never settles
-  if (!(gap > 0)) throw std::invalid_argument("repairWhitePial: `gap` is a positive distance");
-  if (maxPasses < 1) throw std::invalid_argument("repairWhitePial: at least one pass");
-  const Neighbours nb = neighbours(static_cast<std::int64_t>(white.size() / 3), faces);
-  RepairedPair out;
-  out.white = white;
-  out.pial = pial;
+namespace {
+
+// the passes: each surface's self-intersections removed, then the white vertices outside the pial and the pial vertices inside the white moved by their signed
+// distance, until one pass finds nothing (`settled`) or `maxPasses` have run
+struct Run {
+  std::vector<double> white, pial;
+  std::vector<Pass> passes;
+};
+Run runPasses(std::vector<double> white, std::vector<double> pial, const std::vector<std::int32_t>& faces, const Neighbours& nb, double gap, std::int64_t maxRounds,
+              std::int64_t maxPasses) {
+  Run out;
+  out.white = std::move(white);
+  out.pial = std::move(pial);
   bool settled = false;
   for (std::int64_t p = 0; p < maxPasses && !settled; ++p) {
     Pass pass;
@@ -164,12 +168,129 @@ RepairedPair repairWhitePial(const std::vector<double>& white, const std::vector
     out.passes.push_back(pass);
     settled = pass.whiteCrossing == 0 && pass.pialCrossing == 0 && pass.whiteOutside == 0 && pass.pialInside == 0;
   }
-  if (!settled) {   // the last pass moved something: measure what is left
-    out.whiteCrossingAfter = ones(sm::selfIntersections(out.white, faces));
-    out.pialCrossingAfter = ones(sm::selfIntersections(out.pial, faces));
-    out.whiteOutsideAfter = ones(sm::outside(out.white, out.pial, faces));
-    out.pialInsideAfter = ones(inside(out.pial, out.white, faces));
+  return out;
+}
+
+// what is left: the faces crossing their own surface, the faces crossing the other surface, the vertices on the wrong side; and the vertices they touch
+struct Left {
+  std::int64_t whiteCrossing = 0, pialCrossing = 0, between = 0, whiteOutside = 0, pialInside = 0;
+  std::vector<std::uint8_t> vertices;   // the vertices of every crossing face and every vertex on the wrong side
+  std::int64_t total() const { return whiteCrossing + pialCrossing + between + whiteOutside + pialInside; }
+};
+Left measure(const std::vector<double>& white, const std::vector<double>& pial, const std::vector<std::int32_t>& faces) {
+  Left left;
+  const std::size_t nf = faces.size() / 3, nv = white.size() / 3;
+  const std::vector<std::uint8_t> sw = sm::selfIntersections(white, faces), sp = sm::selfIntersections(pial, faces);
+  std::vector<double> both = white;
+  both.insert(both.end(), pial.begin(), pial.end());
+  std::vector<std::int32_t> bothFaces = faces;
+  for (const std::int32_t v : faces) bothFaces.push_back(v + static_cast<std::int32_t>(nv));
+  const std::vector<std::uint8_t> su = sm::selfIntersections(both, bothFaces);
+  left.vertices.assign(nv, 0);
+  for (std::size_t f = 0; f < nf; ++f) {
+    const bool between = (su[f] && !sw[f]) || (su[nf + f] && !sp[f]);
+    left.whiteCrossing += sw[f];
+    left.pialCrossing += sp[f];
+    left.between += (su[f] && !sw[f]) + (su[nf + f] && !sp[f]);
+    if (sw[f] || sp[f] || between)
+      for (int k = 0; k < 3; ++k) left.vertices[static_cast<std::size_t>(faces[3 * f + static_cast<std::size_t>(k)])] = 1;
   }
+  const std::vector<std::uint8_t> out = sm::outside(white, pial, faces), in = inside(pial, white, faces);
+  for (std::size_t v = 0; v < nv; ++v) {
+    left.whiteOutside += out[v];
+    left.pialInside += in[v];
+    if (out[v] || in[v]) left.vertices[v] = 1;
+  }
+  return left;
+}
+
+// the patch's vertices replaced by the solution of (I + t L) x = x0, L = I - D^-1 A, the other vertices held: ((1 + t) D - t A_PP) x_P = D x0_P + t A_PQ x_Q (symmetric, positive definite)
+std::vector<double> smoothPatch(const std::vector<double>& x, const Neighbours& nb, const std::vector<std::uint8_t>& patch, double t) {
+  const std::size_t n = x.size() / 3;
+  std::vector<std::int64_t> index(n, -1);
+  std::int64_t m = 0;
+  for (std::size_t v = 0; v < n; ++v)
+    if (patch[v] && nb.start[v + 1] > nb.start[v]) index[v] = m++;
+  std::vector<double> out = x;
+  if (m == 0) return out;
+  std::vector<Eigen::Triplet<double>> triplets;
+  Eigen::MatrixXd rhs(m, 3);
+  for (std::size_t v = 0; v < n; ++v) {
+    if (index[v] < 0) continue;
+    const double degree = static_cast<double>(nb.start[v + 1] - nb.start[v]);
+    triplets.emplace_back(index[v], index[v], (1 + t) * degree);
+    for (int a = 0; a < 3; ++a) rhs(index[v], a) = degree * x[3 * v + static_cast<std::size_t>(a)];
+    for (std::int64_t j = nb.start[v]; j < nb.start[v + 1]; ++j) {
+      const auto u = static_cast<std::size_t>(nb.of[static_cast<std::size_t>(j)]);
+      if (index[u] >= 0) triplets.emplace_back(index[v], index[u], -t);
+      else for (int a = 0; a < 3; ++a) rhs(index[v], a) += t * x[3 * u + static_cast<std::size_t>(a)];
+    }
+  }
+  Eigen::SparseMatrix<double> matrix(m, m);
+  matrix.setFromTriplets(triplets.begin(), triplets.end());
+  Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>> solver(matrix);
+  if (solver.info() != Eigen::Success) throw std::runtime_error("repairWhitePial: the smoothing of a patch could not be factored");
+  const Eigen::MatrixXd solved = solver.solve(rhs);
+  for (std::size_t v = 0; v < n; ++v)
+    if (index[v] >= 0)
+      for (int a = 0; a < 3; ++a) out[3 * v + static_cast<std::size_t>(a)] = solved(index[v], a);
+  return out;
+}
+
+}  // namespace
+
+RepairedPair repairWhitePial(const std::vector<double>& white, const std::vector<double>& pial, const std::vector<std::int32_t>& faces, double gap,
+                             std::int64_t maxRounds, std::int64_t maxPasses, const Smoothing& smoothing) {
+  check(white, faces);
+  check(pial, faces);
+  if (white.size() != pial.size()) throw std::invalid_argument("repairWhitePial: the white and the pial have different vertex counts");
+  // > 0: a vertex moved to signed distance 0 counts as on the wrong side (outside is s > 0), so a gap of 0 never settles
+  if (!(gap > 0)) throw std::invalid_argument("repairWhitePial: `gap` is a positive distance");
+  if (maxPasses < 1) throw std::invalid_argument("repairWhitePial: at least one pass");
+  if (smoothing.rings < 0) throw std::invalid_argument("repairWhitePial: the smoothing's rings are 0 or more");
+  for (std::size_t k = 0; k < smoothing.times.size(); ++k)
+    if (!(smoothing.times[k] > 0) || !std::isfinite(smoothing.times[k]) || (k > 0 && !(smoothing.times[k] > smoothing.times[k - 1])))
+      throw std::invalid_argument("repairWhitePial: the smoothing's times are above 0 and increasing");
+  const Neighbours nb = neighbours(static_cast<std::int64_t>(white.size() / 3), faces);
+  RepairedPair out;
+  out.betweenCrossingBefore = measure(white, pial, faces).between;
+  const Run first = runPasses(white, pial, faces, nb, gap, maxRounds, maxPasses);
+  Run kept = first;
+  Left left = measure(first.white, first.pial, faces);
+  // the fallback: smooth the crossing patches, then the passes again, each time from what the first passes left
+  if (left.total() > 0 && !smoothing.times.empty()) {
+    std::vector<std::uint8_t> patch = left.vertices;
+    for (std::int64_t r = 0; r < smoothing.rings; ++r) {
+      std::vector<std::uint8_t> grown = patch;
+      for (std::size_t v = 0; v < patch.size(); ++v)
+        if (patch[v])
+          for (std::int64_t j = nb.start[v]; j < nb.start[v + 1]; ++j) grown[static_cast<std::size_t>(nb.of[static_cast<std::size_t>(j)])] = 1;
+      patch.swap(grown);
+    }
+    const std::int64_t patchSize = ones(patch);
+    for (const double t : smoothing.times) {
+      Run again = runPasses(smoothPatch(first.white, nb, patch, t), smoothPatch(first.pial, nb, patch, t), faces, nb, gap, maxRounds, maxPasses);
+      Left now = measure(again.white, again.pial, faces);
+      if (now.total() < left.total()) {   // fewer left than what is kept: kept (a tie keeps the earlier)
+        out.smoothingTime = t;
+        out.smoothedVertices = patchSize;
+        kept = first;
+        kept.white = std::move(again.white);
+        kept.pial = std::move(again.pial);
+        kept.passes.insert(kept.passes.end(), again.passes.begin(), again.passes.end());
+        left = std::move(now);
+        if (left.total() == 0) break;
+      }
+    }
+  }
+  out.white = std::move(kept.white);
+  out.pial = std::move(kept.pial);
+  out.passes = std::move(kept.passes);
+  out.whiteCrossingAfter = left.whiteCrossing;
+  out.pialCrossingAfter = left.pialCrossing;
+  out.betweenCrossingAfter = left.between;
+  out.whiteOutsideAfter = left.whiteOutside;
+  out.pialInsideAfter = left.pialInside;
   return out;
 }
 

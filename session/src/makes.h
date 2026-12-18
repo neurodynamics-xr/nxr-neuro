@@ -53,7 +53,8 @@ Made filterbank_design(const std::shared_ptr<io::classes::Manifold>& manifold, c
 /** THE EXTERIOR CALCULUS of a surface (nxr::geometry::assembleDECOperators on its operator mesh: the intrinsic Delaunay triangulation by default, the
  *  input itself with `mesh` "embedded"; `mollify`, `flip_eps` as the construction takes them). Made: the triangulation (the surface's positions, the operator
  *  mesh's faces and edges) and on it, as sparse operators, d0 (cells 0 -> 1), d1 (1 -> 2), the Hodge stars hodge0, hodge1, hodge2 (diagonal, on their
- *  cells; hodge1 the raw cotan weight, not floored) and hodge1Inverse. std::invalid_argument with the reason. */
+ *  cells; hodge1 the raw cotan weight, not floored), hodge1Inverse, `laplacian` (the cotangent stiffness d0^T hodge1 d0, cells 0 -> 0) and `bending` (the bending
+ *  operator laplacian hodge0^-1 laplacian, cells 0 -> 0; refused when a vertex's dual area is not above 0). std::invalid_argument with the reason. */
 Made exterior_calculus(const std::shared_ptr<io::classes::Manifold>& surface, const Json& arguments);
 
 /** A PARAMETRIC MANIFOLD: the cells of a domain, with positions given by formulas of the domain's coordinates, evaluated once on the CPU (geometry before
@@ -93,12 +94,35 @@ Json register_affine_parameters(const Json& arguments);
 Json register_affine_ids(const Json& arguments);
 
 /** REPAIR_WHITE_PIAL (L-M29, nxr::geometry::surface_repair::repairWhitePial): `white` and `pial`, surface manifolds of one topology (the same faces); `gap` (> 0,
- *  in the positions' unit: it has no default), `max_rounds` (100) and `max_passes` (4). Made: the two surfaces ("white", "pial", the inputs' names and frames) and the
- *  record (role "record", a manifold of one point) with the scalar fields "passes" and, before (the first pass) and after, the count of "white_crossing",
- *  "pial_crossing", "white_outside" and "pial_inside" (roles `<count>_before`, `<count>_after`). std::invalid_argument with the reason. */
+ *  in the positions' unit: it has no default), `max_rounds` (100) and `max_passes` (4); and the SMOOTHING FALLBACK that runs when the passes leave crossings (a
+ *  face crossing its own surface or the other, a vertex on the wrong side): `smoothing_times` (above 0, increasing; default 1 2 4 8 16 32 64; the empty list: no
+ *  fallback) and `smoothing_rings` (0 or more; default 2), all stated back in the derivation. Made: the two surfaces ("white", "pial", the inputs' names and frames)
+ *  and the record (role "record", a manifold of one point) with the scalar fields "passes" and, before (the first pass) and after, the count of "white_crossing",
+ *  "pial_crossing", "white_outside" and "pial_inside" (roles `<count>_before`, `<count>_after`); "white_pial_crossing_before" and "_after" (faces crossing the
+ *  OTHER surface); "smoothing_time" (the time kept; 0: none) and "smoothed_vertices" (the patch it acted on). std::invalid_argument with the reason. */
 Made repair_white_pial(const std::shared_ptr<io::classes::Manifold>& white, const std::shared_ptr<io::classes::Manifold>& pial, const Json& arguments);
 Json repair_white_pial_parameters(const Json& arguments);
 Json repair_white_pial_ids(const Json& arguments);
+
+/** REPAIR_SHELLS (L-M29, nxr::geometry::nested_shells::repairShells): `shells`, the ids of at least two closed surface manifolds, innermost first, each with its own faces
+ *  (they need not share a topology); `gap` (> 0, in the positions' unit, no default: one number for every neighbouring pair, or a list with one for each); `max_rounds` (100)
+ *  and `max_passes` (8). The repair keeps every vertex of the inner shell at least `gap` inside the next shell and every vertex of the outer at least `gap` outside the inner
+ *  (vertex to surface; the gap between two EDGES is not guaranteed: check_shells measures it exactly); holes and handles are not repaired. Made: the shells ("shell_0", ...,
+ *  the inputs' names with " repaired", their faces and frames) and the record (role "record") with the scalar fields "passes", "settled" (1 when the last pass moved nothing)
+ *  and, before and after, the totals "self_crossing", "crossing" (between shells), "nesting_violations", "within_gap" and the "least_gap" over the pairs (exact, edge to
+ *  edge included; roles `<count>_before`, `<count>_after`). std::invalid_argument with the reason. */
+Made repair_shells(const std::vector<std::shared_ptr<io::classes::Manifold>>& shells, const Json& arguments);
+Json repair_shells_parameters(const Json& arguments);
+Json repair_shells_ids(const Json& arguments);
+
+/** CHECK_SHELLS (L-M29, nxr::geometry::nested_shells::checkShells): the same `shells` and `gap` measured, nothing moved. Made: the record (role "record") with, for each shell i,
+ *  the scalar fields "shell_i_closed" (1 when no edge is in one face or in more than two), "shell_i_b0", "_b1", "_b2" (the Betti numbers: pieces, independent cycles, closed
+ *  sheets; a vertex in no face counts in b0), "shell_i_self_crossing" (faces crossing a face of the shell), "shell_i_boundary_edges" and "shell_i_nonmanifold_edges"; and for
+ *  each neighbouring pair k the fields "pair_k_crossing" (faces crossing the other shell's), "_inner_not_inside", "_outer_not_outside", "_within_gap", "_vertex_gap" (the least
+ *  signed distance of a vertex to the other shell, negative on the wrong side) and "_least_gap" (exact, edge to edge included). std::invalid_argument with the reason. */
+Made check_shells(const std::vector<std::shared_ptr<io::classes::Manifold>>& shells, const Json& arguments);
+Json check_shells_parameters(const Json& arguments);
+Json check_shells_ids(const Json& arguments);
 
 /** THICKNESS (L-ME18 composite, nxr::geometry::surface_measures::thickness): `white` and `pial`, surface manifolds of one topology, and `cap` (> 0, in the positions' unit: it has no
  *  default). Made: a scalar field (role "thickness") on the pial's vertices, the mean of the distance from each white vertex to the pial and from the pial vertex to the white,

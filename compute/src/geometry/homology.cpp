@@ -194,6 +194,19 @@ Betti bettiOfGraph(std::int64_t nVertices, const std::vector<std::int32_t>& edge
   return {components, static_cast<std::int64_t>(edges.size() / 2) - nVertices + components};
 }
 
+std::vector<std::int32_t> verticesInNoFace(const std::vector<std::int32_t>& faces, std::int64_t nVertices) {
+  if (nVertices < 0) throw std::invalid_argument("homology: the vertex count is not negative");
+  std::vector<std::uint8_t> used(static_cast<std::size_t>(nVertices), 0);
+  for (const std::int32_t v : faces) {
+    if (v < 0 || v >= nVertices) throw std::invalid_argument("homology: a face has a vertex out of range");
+    used[static_cast<std::size_t>(v)] = 1;
+  }
+  std::vector<std::int32_t> none;
+  for (std::int64_t v = 0; v < nVertices; ++v)
+    if (!used[static_cast<std::size_t>(v)]) none.push_back(static_cast<std::int32_t>(v));
+  return none;
+}
+
 Homology bettiOfTriangleMesh(const std::vector<std::int32_t>& faces, std::int64_t nVertices) {
   if (faces.size() % 3 != 0 || nVertices < 0) throw std::invalid_argument("homology: faces are rows of three vertices");
   const std::int64_t nFaces = static_cast<std::int64_t>(faces.size() / 3);

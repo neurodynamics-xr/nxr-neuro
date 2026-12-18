@@ -121,7 +121,7 @@ int main() {
     // ── exterior_calculus: the DEC of the operator mesh, as sparse operators on the made triangulation ──
     {
       const Operation dec_op = s.run("exterior_calculus", {{"surface", surface->id()}});
-      CHECK(dec_op.applied() && dec_op.arguments["made"].size() == 7);
+      CHECK(dec_op.applied() && dec_op.arguments["made"].size() == 9);
       if (!dec_op.applied()) std::printf("  %s\n", dec_op.result.c_str());
       const auto& ids = dec_op.arguments["made"];
       const auto mesh = std::dynamic_pointer_cast<cl::Manifold>(s.object(ids["triangulation"]));
@@ -154,6 +154,19 @@ int main() {
       const Eigen::SparseMatrix<double> L = nxr::geometry::cotanLaplacian(nxr::geometry::surfaceArrays(P.data(), static_cast<int>(V), F.data(), static_cast<int>(nF)));
       const Eigen::SparseMatrix<double> built = Eigen::SparseMatrix<double>(d0.transpose()) * Eigen::SparseMatrix<double>(h1) * Eigen::SparseMatrix<double>(d0);
       CHECK((built - L).norm() < 1e-12 * L.norm());
+      // the made Laplacian is that stiffness, and the bending operator is L hodge0^-1 L (symmetric, positive semidefinite, constants in its null space)
+      const Eigen::SparseMatrix<double> made_laplacian = matrix("laplacian"), made_bending = matrix("bending"), h0 = matrix("hodge0");
+      CHECK(made_laplacian.rows() == V && made_laplacian.cols() == V && (made_laplacian - L).norm() < 1e-12 * L.norm());
+      Eigen::VectorXd inverse_mass(V);
+      for (Eigen::Index v = 0; v < V; ++v) inverse_mass[v] = 1.0 / h0.coeff(v, v);
+      const Eigen::SparseMatrix<double> expected_bending = L * inverse_mass.asDiagonal() * L;
+      CHECK((made_bending - expected_bending).norm() < 1e-12 * expected_bending.norm());
+      CHECK((made_bending - Eigen::SparseMatrix<double>(made_bending.transpose())).norm() < 1e-12 * made_bending.norm());
+      const Eigen::VectorXd ones = Eigen::VectorXd::Ones(V);
+      CHECK((made_bending * ones).norm() < 1e-9 * made_bending.norm());
+      Eigen::VectorXd probe(V);
+      for (Eigen::Index v = 0; v < V; ++v) probe[v] = std::sin(0.7 * static_cast<double>(v));
+      CHECK(probe.dot(made_bending * probe) >= -1e-12 * made_bending.norm());
       std::printf("exterior_calculus: d0 [%lld x %lld], d1 [%lld x %lld], d1 d0 = 0, d0^T hodge1 d0 = the cotan Laplacian\n", static_cast<long long>(d0.rows()),
                   static_cast<long long>(d0.cols()), static_cast<long long>(d1.rows()), static_cast<long long>(d1.cols()));
       // ── the gradient through the one way to compute: d0 applied to a field on the vertices, then d1 (a composition checked, described, run by the C++ engine) ──

@@ -258,9 +258,11 @@ export declare class Session {
   register_affine(moving: Field | string, template: Field | string, brain: Field | string,
                   options?: { levels?: number[]; iterations?: number[]; learning_rate?: number; foreground?: number; start_pitches?: number[]; start_rises?: number[]; head_level?: number; max_cut?: number }): Applied;
   /** a white and pial pair repaired (L-M29), made in the session: `white` and `pial` surfaces of one topology (the same faces), `gap` (above 0, in the positions' unit; no default),
-   *  `options`: max_rounds (100), max_passes (4). `arguments.made`: `white` and `pial` (the repaired surfaces) and `record` (a manifold of one point) with the scalar fields `passes`
-   *  and `white_crossing_before`, `pial_crossing_before`, `white_outside_before`, `pial_inside_before` and the same four `_after`; the ids derive from the inputs and the options */
-  repair_white_pial(white: Manifold | string, pial: Manifold | string, gap: number, options?: { max_rounds?: number; max_passes?: number }): Applied;
+   *  `options`: max_rounds (100), max_passes (4) and the smoothing fallback that runs when the passes leave crossings: smoothing_times (above 0, increasing; default 1, 2, 4, 8, 16, 32, 64;
+   *  the empty list: none) and smoothing_rings (2: the rings the crossing patch is grown by). `arguments.made`: `white` and `pial` (the repaired surfaces) and `record` (a manifold of one point)
+   *  with the scalar fields `passes` and `white_crossing_before`, `pial_crossing_before`, `white_outside_before`, `pial_inside_before` and the same four `_after`, `white_pial_crossing_before`
+   *  and `_after` (faces crossing the other surface), `smoothing_time` (the time kept; 0: none) and `smoothed_vertices`; the ids derive from the inputs and the options */
+  repair_white_pial(white: Manifold | string, pial: Manifold | string, gap: number, options?: { max_rounds?: number; max_passes?: number; smoothing_times?: number[]; smoothing_rings?: number }): Applied;
   /** the Fourier transform of a field on a lattice (L-B01 on its three axes), made in the session. forward (`field`: one real channel on a volume): `arguments.made` frequencies (a points
    *  manifold, one a bin of the half spectrum, positions the signed frequencies in cycles per mm), spectrum (a complex field on them) and radius (|k|, a real field). inverse (`spectrum`
    *  and the `volume` it was made from): values, a real field on the volume, or on the finer lattice made as `lattice` when `read_shape` (three counts, each at least the volume's) is
@@ -289,6 +291,16 @@ export declare class Session {
    *  `arguments.made.thickness`: a scalar field on the pial's vertices, the mean of the distance from each white vertex to the pial and from the pial vertex to the white, capped
    *  at `cap`; its id derives from the inputs and the cap */
   thickness(white: Manifold | string, pial: Manifold | string, cap: number): Applied;
+  /** nested closed surfaces repaired (L-M29), made in the session: `shells`, at least two surface manifolds (innermost first, each with its own faces), `gap` (above 0, in the positions' unit; no default:
+   *  one number for every neighbouring pair, or a list with one for each), `options`: max_rounds (100), max_passes (8). Every vertex of an inner shell ends at least `gap` inside the next shell and every
+   *  vertex of an outer at least `gap` outside the inner (vertex to surface; the gap between two edges is not guaranteed: check_shells measures it exactly); holes and handles are not repaired.
+   *  `arguments.made`: `shell_0`, `shell_1`, ... (the repaired surfaces) and `record` (a manifold of one point) with the scalar fields `passes`, `settled` and `self_crossing`, `crossing`,
+   *  `nesting_violations`, `within_gap`, `least_gap` before (`_before`) and after (`_after`) */
+  repair_shells(shells: (Manifold | string)[], gap: number | number[], options?: { max_rounds?: number; max_passes?: number }): Applied;
+  /** nested closed surfaces checked (L-M29), made in the session: the same `shells` and `gap`, nothing moved. `arguments.made.record` (a manifold of one point) has, for each shell i, the scalar fields
+   *  `shell_i_closed`, `shell_i_b0`, `shell_i_b1`, `shell_i_b2` (the Betti numbers), `shell_i_self_crossing`, `shell_i_boundary_edges`, `shell_i_nonmanifold_edges`; and for each neighbouring pair k
+   *  `pair_k_crossing`, `pair_k_inner_not_inside`, `pair_k_outer_not_outside`, `pair_k_within_gap`, `pair_k_vertex_gap` and `pair_k_least_gap` (exact, edge to edge included) */
+  check_shells(shells: (Manifold | string)[], gap: number | number[]): Applied;
   /** the exterior calculus of a surface, made in the session: its operator mesh and d0, d1, the Hodge stars; ids in `arguments.made` */
   exterior_calculus(surface: Manifold | string, options?: { mesh?: "intrinsic" | "embedded"; mollify?: number; flip_eps?: number }): Applied;
   /** a manifold's filterbank design, made in the session: each member's gains a diagonal operator on the spectral points; ids in `arguments.made` */

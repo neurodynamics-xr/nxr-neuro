@@ -198,7 +198,7 @@ class Session:
 
     def exterior_calculus(self, surface, **options) -> dict:
         """THE EXTERIOR CALCULUS of a surface made in the session: its operator mesh (the intrinsic Delaunay triangulation; `mesh="embedded"` the input
-        itself) and on it d0, d1, hodge0, hodge1, hodge2, hodge1Inverse as sparse operators; their ids in `result["arguments"]["made"]`. Options: mesh,
+        itself) and on it d0, d1, hodge0, hodge1, hodge2, hodge1Inverse, `laplacian` (the cotangent stiffness d0^T hodge1 d0) and `bending` (the bending operator, laplacian hodge0^-1 laplacian) as sparse operators; their ids in `result["arguments"]["made"]`. Options: mesh,
         mollify, flip_eps (1e-6)"""
         return self.do("exterior_calculus", surface=_id(surface), **options)
 
@@ -241,9 +241,13 @@ class Session:
     def repair_white_pial(self, white, pial, gap: float, **options) -> dict:
         """A WHITE AND PIAL PAIR REPAIRED (L-M29) made in the session: `white` and `pial`, surface manifolds of one topology (the same faces), `gap` (above 0, in the
         positions' unit: it has no default), `max_rounds` (100, rounds of averaging that remove a surface's self-intersections) and `max_passes` (4, passes until one
-        moves nothing). Its made objects' ids are `result["arguments"]["made"]` and derive from the inputs and the options: `white` and `pial` (the repaired surfaces,
-        manifolds named as the inputs with " repaired") and `record` (a manifold of one point) with the scalar fields `passes` and the counts `white_crossing`,
-        `pial_crossing`, `white_outside`, `pial_inside` before (`<count>_before`, the first pass) and after (`<count>_after`)"""
+        moves nothing). When the passes leave crossings (a face crossing its own surface or the other, a vertex on the wrong side) the SMOOTHING FALLBACK runs:
+        `smoothing_times` (default 1, 2, 4, 8, 16, 32, 64: above 0 and increasing; the empty list: no fallback) and `smoothing_rings` (2: rings of neighbours the
+        crossing patch is grown by): the patch of both surfaces is replaced by its implicit umbrella smoothing for each time in turn, the passes run again after
+        each, and the first time that leaves nothing is kept. Its made objects' ids are `result["arguments"]["made"]` and derive from the inputs and the options:
+        `white` and `pial` (the repaired surfaces, manifolds named as the inputs with " repaired") and `record` (a manifold of one point) with the scalar fields
+        `passes` and the counts `white_crossing`, `pial_crossing`, `white_outside`, `pial_inside` before (`<count>_before`, the first pass) and after (`<count>_after`),
+        `white_pial_crossing_before` and `_after` (faces crossing the OTHER surface), `smoothing_time` (the time kept; 0: none) and `smoothed_vertices`"""
         return self.do("repair_white_pial", white=_id(white), pial=_id(pial), gap=gap, **options)
 
     def thickness(self, white, pial, cap: float) -> dict:
@@ -332,6 +336,25 @@ class Session:
         if op.get("result") == "applied" and op.get("note"):
             op.update(json.loads(op["note"]))
         return op
+
+    def repair_shells(self, shells, gap, **options) -> dict:
+        """NESTED CLOSED SURFACES REPAIRED (L-M29) made in the session: `shells`, at least two surface manifolds (ids or manifolds), innermost first, each with its own faces
+        (they need not share a topology); `gap` (above 0, in the positions' unit: it has no default), one number for every neighbouring pair or a list with one for each;
+        `max_rounds` (100, rounds of averaging that remove a shell's self-intersections) and `max_passes` (8, passes until one moves nothing). Every vertex of an inner shell
+        ends at least `gap` inside the next shell and every vertex of an outer at least `gap` outside the inner (vertex to surface; the gap between two EDGES is not
+        guaranteed: `check_shells` measures it exactly). Holes and handles are not repaired: `check_shells` reports them. Its made objects' ids are
+        `result["arguments"]["made"]`: `shell_0`, `shell_1`, ... (the repaired surfaces, named as the inputs with " repaired") and `record` (a manifold of one point) with the
+        scalar fields `passes`, `settled` (1 when the last pass moved nothing) and, before (`<count>_before`) and after (`<count>_after`), `self_crossing`, `crossing`
+        (between shells), `nesting_violations`, `within_gap` and `least_gap` (exact, edge to edge included)"""
+        return self.do("repair_shells", shells=[_id(s) for s in shells], gap=gap, **options)
+
+    def check_shells(self, shells, gap) -> dict:
+        """NESTED CLOSED SURFACES CHECKED (L-M29) made in the session: the same `shells` and `gap` as `repair_shells`, nothing moved. The made `record` (a manifold of one
+        point; ids in `result["arguments"]["made"]`) has, for each shell i, the scalar fields `shell_i_closed` (1 when no edge is in one face or in more than two),
+        `shell_i_b0`, `shell_i_b1`, `shell_i_b2` (the Betti numbers: pieces, independent cycles, closed sheets; a vertex in no face counts in b0), `shell_i_self_crossing`,
+        `shell_i_boundary_edges` and `shell_i_nonmanifold_edges`; and for each neighbouring pair k `pair_k_crossing`, `pair_k_inner_not_inside`, `pair_k_outer_not_outside`,
+        `pair_k_within_gap`, `pair_k_vertex_gap` (the least signed distance of a vertex to the other shell, negative on the wrong side) and `pair_k_least_gap` (exact)"""
+        return self.do("check_shells", shells=[_id(s) for s in shells], gap=gap)
 
     def filterbank_design(self, manifold, lines, members=None, **options) -> dict:
         """THE FILTERBANK DESIGN of a manifold (its graph, time or joint filterbank, Manifold.filterbank()) made in the session: each member's gains a

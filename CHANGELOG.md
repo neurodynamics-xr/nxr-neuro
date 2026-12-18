@@ -3,6 +3,23 @@
 ## Unreleased (0.5.26 to 0.5.39)
 
 ### Added
+- SMALL GEOMETRY FUNCTIONS ON ARRAYS: `homology(faces, n_vertices)` and `homologyOfMask(mask)` (L-ME19, with `verticesInNoFace`); `eulerCharacteristic(faces, n_vertices)` on arrays; `surfaceArrays(..., isolated_vertices)`
+  (`"refuse"` by default, naming the vertices in no face; `"drop"` builds on the others and returns `vertexMap` and `isolatedVertices`, which count in b0 and in chi); `sampleMillimetres` and
+  `sampleWithGradient` (L-M25: a volume read at millimetre points, with the trilinear interpolant's gradient in millimetres); `signedDistanceGrid` (L-ME18: the signed distance of a closed surface
+  at a lattice's voxels, in batches of planes); and the make `exterior_calculus` gains `laplacian` (the cotangent stiffness) and `bending` (the bending operator, L hodge0^-1 L) as operators
+  (L-E01). The Python `repairWhitePial` takes the smoothing fallback's `smoothing_times` and `smoothing_rings` and returns its record (the Python face is not built in this change).
+- THE SMOOTHING FALLBACK of `repair_white_pial` (L-M29, `repairWhitePial`): when the passes leave crossings, the crossing patches of both surfaces (the vertices of the crossing faces
+  and of the wrong-side vertices, grown by `smoothing_rings` rings, default 2) are smoothed implicitly, `(I + t L) x = x0` with the others held, for each of `smoothing_times` in turn
+  (default 1, 2, 4, 8, 16, 32, 64; the empty list: none; all stated in the derivation), the passes run again after each, and the first time that leaves nothing is kept. The record gains
+  `white_pial_crossing_before` and `_after` (a face crossing the other surface, which the passes did not count), `smoothing_time` and `smoothed_vertices`. The golden is the prototype
+  (`gen_repair_smoothing.py`: noisy synthetic pairs the passes leave crossing each other with every vertex on its right side). On every face.
+- THE MAKES `repair_shells` and `check_shells` (L-M29, `nxr::geometry::nested_shells`): an ordered list of closed surfaces, each with its own faces (an inner skull, an outer skull, a scalp),
+  repaired to a gap (one number, or one for each neighbouring pair; no default) or only measured. The repair is `repairWhitePial`'s passes for N shells: every vertex of an inner shell at
+  least `gap` inside the next and every vertex of an outer at least `gap` outside the inner, vertex to surface (the gap between two edges is not guaranteed: the check measures it
+  exactly, edge to edge, with `leastDistance`); holes and handles are reported, not repaired; the barrier fit is not ported. The check's record has, per shell, closed, the Betti
+  numbers, the self-crossing faces and the boundary and non-manifold edges, and per pair the crossings, the nesting violations, the vertices within the gap and the least gap.
+  The golden is the prototype's orchestration on synthetic shells with planted defects (`gen_nested_shells.py`). On every face (Python `Session.repair_shells` and
+  `Session.check_shells`, web the same, the types).
 - THE MAKE `homology` (L-ME19): a manifold's Betti numbers on request, kept as its rows, for a manifold already stored (the io task `keep homology` writes its subject's
   package) or made. Rows present answer without reading an array; a product's numbers are its factors' multiplied; a surface whose edges an operator names (an intrinsic
   triangulation) takes `boundary`, its operator of cells 1 to 2 (`bettiOfNamedEdgeSurface`). With `field` and `threshold` a voxel mask's numbers are made as a record
@@ -118,6 +135,12 @@
   (L-T02 on a lattice: amplitude, phase in [0, pi] with pi at the centre of a dark sheet, and the orientation, through riesz.h's `amplitude`, `phase` and `orientation`, the functions the cortex uses).
   THE MAKES `lattice_symmetric_eigen`, `lattice_argmax_levels` and `lattice_monogenic`. On every face (Python and web methods of the same names, the types). L-P12 and L-P13 are proposals for the library.
 - THE SHEET DETECTOR: where thin dark sheets lie in a volume (a sulcus gap) and how wide they are. `clip`, `sheetPosition` (phase congruency of a bank's monogenic reads, a ridge across the sheet along the normal of the smoothed structure tensor) and `sheetWidth` (the mass of a blurred box at one fixed scale from the Hessian's largest eigenvalue) in `nxr/geometry/lattice_sheets.h`; THE MAKES `lattice_clip` (L-P02), `sheet_position` (L-S13) and `sheet_width` (L-ME20), on every face; THE DEFINITION `sheet_detection` (a pipeline of nodes the session runs, every value stated), tested on a stored synthetic volume against a numpy golden. A pipeline now keeps what its outputs were derived through, and a step is kept whole. L-S13 and L-ME20 are proposals for the library.
+
+### Fixed
+- A COMPONENT'S ARRAYS ARE ITS OWN: a hemisphere of a stored cortex (a manifold with `component_of`, `from_index` and its own `n_vertices`) read the whole cortex's arrays through
+  `array("positions")` and `array("faces")` (the property said a hemisphere, the array the union: Python `m.array`, and every make that reads a surface's arrays). `positions` is now
+  its rows `[from_index, from_index + n_vertices)` of the parent's and `faces` the faces wholly inside them, numbered from 0; a manifold made on a component reads the component's
+  rows of `positions`. A region read of a component's rows is the parent's rows. The union reads back whole, and the stored layout is unchanged. Test: `test_component_arrays`.
 
 ### Changed
 - A LABELLING IS AN INTEGER FIELD into its lookup table (`Field::labelling`, its parts `Field::parts`; Python `Field.labelling`, `.parts`; wasm

@@ -21,6 +21,7 @@ target_sources(nxr_compute PRIVATE
   src/geometry/lattice_pointwise.cpp
   src/geometry/lattice_sheets.cpp
   src/geometry/nearest.cpp
+  src/geometry/nested_shells.cpp
   src/geometry/normalize_delaunay.cpp
   src/geometry/normals.cpp
   src/geometry/parametrization.cpp
@@ -184,7 +185,12 @@ if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
   add_test(NAME test_surface_measures COMMAND test_surface_measures)
   add_executable(test_surface_repair test/test_surface_repair.cpp)
   target_link_libraries(test_surface_repair PRIVATE nxr_compute)
+  target_compile_definitions(test_surface_repair PRIVATE NXR_TEST_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden")
   add_test(NAME test_surface_repair COMMAND test_surface_repair)
+  add_executable(test_nested_shells test/test_nested_shells.cpp)
+  target_link_libraries(test_nested_shells PRIVATE nxr_compute)
+  target_compile_definitions(test_nested_shells PRIVATE NXR_TEST_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden")
+  add_test(NAME test_nested_shells COMMAND test_nested_shells)
   add_executable(test_regions test/test_regions.cpp)
   target_link_libraries(test_regions PRIVATE nxr_compute)
   add_test(NAME test_regions COMMAND test_regions)

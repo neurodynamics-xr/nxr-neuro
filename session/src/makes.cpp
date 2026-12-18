@@ -17,6 +17,7 @@
 #include "nxr/io/classes/made_objects.h"
 #include "nxr/linear_algebra/expression.h"
 #include "nxr/io/identity.h"
+#include "nxr/geometry/nested_shells.h"
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/geometry/surface_measures.h"
 #include "nxr/geometry/surface_repair.h"
@@ -121,11 +122,30 @@ std::vector<std::string> roles(const std::string& operation, const Json& argumen
   if (operation == "parametric") return {"surface"};
   if (operation == "slice") return {"first_line", "second_line", "manifold", "operator"};
   if (operation == "repair_white_pial") return {"white", "pial", "record", "passes", "white_crossing_before", "pial_crossing_before", "white_outside_before", "pial_inside_before",
-                                                "white_crossing_after", "pial_crossing_after", "white_outside_after", "pial_inside_after"};
+                                                "white_crossing_after", "pial_crossing_after", "white_outside_after", "pial_inside_after",
+                                                "white_pial_crossing_before", "white_pial_crossing_after", "smoothing_time", "smoothed_vertices"};
+  if (operation == "repair_shells" || operation == "check_shells") {   // one a shell (the shells' count from the argument), then the record and its fields
+    const std::size_t n = arguments.contains("shells") && arguments["shells"].is_array() ? arguments["shells"].size() : 0;
+    if (n < 2) return {};   // refused when applied, with the reason
+    std::vector<std::string> r;
+    if (operation == "repair_shells") {
+      for (std::size_t i = 0; i < n; ++i) r.push_back("shell_" + std::to_string(i));
+      for (const char* f : {"record", "passes", "settled"}) r.push_back(f);
+      for (const char* when : {"before", "after"})
+        for (const char* f : {"self_crossing", "crossing", "nesting_violations", "within_gap", "least_gap"}) r.push_back(std::string(f) + "_" + when);
+      return r;
+    }
+    r.push_back("record");
+    for (std::size_t i = 0; i < n; ++i)
+      for (const char* f : {"closed", "b0", "b1", "b2", "self_crossing", "boundary_edges", "nonmanifold_edges"}) r.push_back("shell_" + std::to_string(i) + "_" + f);
+    for (std::size_t k = 0; k + 1 < n; ++k)
+      for (const char* f : {"crossing", "inner_not_inside", "outer_not_outside", "within_gap", "vertex_gap", "least_gap"}) r.push_back("pair_" + std::to_string(k) + "_" + f);
+    return r;
+  }
   if (operation == "thickness") return {"thickness"};
   if (operation == "homology") return arguments.contains("field") ? std::vector<std::string>{"record", "b0", "b1", "b2"} : std::vector<std::string>{};   // a manifold's numbers are its rows: nothing is made
   if (operation == "register_affine") return {"transition", "record", "loss", "start_pitch", "start_rise", "cut_fraction"};
-  if (operation == "exterior_calculus") return {"triangulation", "d0", "d1", "hodge0", "hodge1", "hodge2", "hodge1Inverse"};
+  if (operation == "exterior_calculus") return {"triangulation", "d0", "d1", "hodge0", "hodge1", "hodge2", "hodge1Inverse", "laplacian", "bending"};
   if (operation == "eigensolve") {
     std::vector<std::string> r{"line", "eigenvalues", "kinds"};
     if (!arguments.contains("intrinsic") || arguments["intrinsic"].is_null()) r.push_back("triangulation");
@@ -322,6 +342,18 @@ Made exterior_calculus(const std::shared_ptr<cl::Manifold>& surface, const Json&
   sparse(dec.hodge1, "hodge1", "1", "1");
   sparse(dec.hodge2, "hodge2", "2", "2");
   sparse(dec.hodge1Inverse, "hodge1Inverse", "1", "1");
+  // the cotangent Laplacian (the stiffness L = d0^T hodge1 d0, positive semidefinite) and the bending operator B = L hodge0^-1 L (the thin-plate / biharmonic form: x^T B x is
+  // the squared norm of the mass-normalised Laplacian of x), both of vertices to vertices, composed from the operators above (the same operator mesh, the same options)
+  const Eigen::SparseMatrix<double> stiffness = dec.d0.transpose() * dec.hodge1 * dec.d0;
+  Eigen::VectorXd mass_inverse(dec.hodge0.rows());
+  for (Eigen::Index v = 0; v < dec.hodge0.rows(); ++v) {
+    const double m = dec.hodge0.coeff(v, v);
+    if (!(m > 0)) throw std::invalid_argument("exterior_calculus: the bending operator needs every vertex's dual area above 0; vertex " + std::to_string(v) + " has " + std::to_string(m));
+    mass_inverse[v] = 1.0 / m;
+  }
+  const Eigen::SparseMatrix<double> bending = stiffness * mass_inverse.asDiagonal() * stiffness;
+  sparse(stiffness, "laplacian", "0", "0");
+  sparse(bending, "bending", "0", "0");
   return made;
 }
 
@@ -694,7 +726,24 @@ Json repair_white_pial_parameters(const Json& a) {
   const std::string op = "repair_white_pial: ";
   const double gap = number_argument(a, "gap", op, std::nullopt);
   if (gap <= 0) throw std::invalid_argument(op + "`gap` is above 0, in the positions' unit");
-  return Json{{"gap", gap}, {"max_rounds", whole_argument(a, "max_rounds", op, 100)}, {"max_passes", whole_argument(a, "max_passes", op, 4)}};
+  // the smoothing fallback's times (above 0, increasing; the empty list: no fallback) and rings (0 or more), stated with the function's values when not given
+  const geometry::surface_repair::Smoothing defaults;
+  std::vector<double> times = defaults.times;
+  if (a.contains("smoothing_times") && !a["smoothing_times"].is_null()) {
+    if (!a["smoothing_times"].is_array()) throw std::invalid_argument(op + "`smoothing_times` is a list of times (above 0, increasing; the empty list: no fallback), not " + a["smoothing_times"].dump());
+    times.clear();
+    for (const auto& v : a["smoothing_times"]) {
+      if (!v.is_number() || !std::isfinite(v.get<double>()) || v.get<double>() <= 0 || (!times.empty() && v.get<double>() <= times.back()))
+        throw std::invalid_argument(op + "`smoothing_times` are finite numbers above 0 and increasing, not " + a["smoothing_times"].dump());
+      times.push_back(v.get<double>());
+    }
+  }
+  std::int64_t rings = defaults.rings;
+  if (a.contains("smoothing_rings") && !a["smoothing_rings"].is_null()) {
+    if (!a["smoothing_rings"].is_number_integer() || a["smoothing_rings"].get<std::int64_t>() < 0) throw std::invalid_argument(op + "`smoothing_rings` is a whole number of 0 or more, not " + a["smoothing_rings"].dump());
+    rings = a["smoothing_rings"].get<std::int64_t>();
+  }
+  return Json{{"gap", gap}, {"max_rounds", whole_argument(a, "max_rounds", op, 100)}, {"max_passes", whole_argument(a, "max_passes", op, 4)}, {"smoothing_times", times}, {"smoothing_rings", rings}};
 }
 
 Json repair_white_pial_ids(const Json& a) {
@@ -709,8 +758,11 @@ Made repair_white_pial(const std::shared_ptr<cl::Manifold>& white, const std::sh
   const SurfacePair pair = surface_pair(white, pial, "repair_white_pial");
   geometry::surface_repair::RepairedPair repaired;
   try {
+    geometry::surface_repair::Smoothing smoothing;
+    smoothing.times = parameters["smoothing_times"].get<std::vector<double>>();
+    smoothing.rings = parameters["smoothing_rings"].get<std::int64_t>();
     repaired = geometry::surface_repair::repairWhitePial(pair.white, pair.pial, pair.faces, parameters["gap"].get<double>(), parameters["max_rounds"].get<std::int64_t>(),
-                                                         parameters["max_passes"].get<std::int64_t>());
+                                                         parameters["max_passes"].get<std::int64_t>(), smoothing);
   } catch (const std::invalid_argument& e) {
     throw std::invalid_argument(op + e.what());
   }
@@ -730,7 +782,158 @@ Made repair_white_pial(const std::shared_ptr<cl::Manifold>& white, const std::sh
               {"white_crossing_before", count(first.whiteCrossing), "1"}, {"pial_crossing_before", count(first.pialCrossing), "1"},
               {"white_outside_before", count(first.whiteOutside), "1"}, {"pial_inside_before", count(first.pialInside), "1"},
               {"white_crossing_after", count(repaired.whiteCrossingAfter), "1"}, {"pial_crossing_after", count(repaired.pialCrossingAfter), "1"},
-              {"white_outside_after", count(repaired.whiteOutsideAfter), "1"}, {"pial_inside_after", count(repaired.pialInsideAfter), "1"}});
+              {"white_outside_after", count(repaired.whiteOutsideAfter), "1"}, {"pial_inside_after", count(repaired.pialInsideAfter), "1"},
+              {"white_pial_crossing_before", count(repaired.betweenCrossingBefore), "1"}, {"white_pial_crossing_after", count(repaired.betweenCrossingAfter), "1"},
+              {"smoothing_time", repaired.smoothingTime, "1"}, {"smoothed_vertices", count(repaired.smoothedVertices), "1"}});
+  return made;
+}
+
+// NESTED SHELLS (L-M29): an ordered list of closed surfaces, inner to outer, each with its own faces
+namespace {
+struct Shells {
+  std::vector<geometry::nested_shells::Shell> shells;
+  std::vector<std::shared_ptr<cl::Manifold>> manifolds;
+};
+Shells shells_of(const std::vector<std::shared_ptr<cl::Manifold>>& manifolds, const std::string& operation) {
+  if (manifolds.size() < 2) throw std::invalid_argument(operation + ": `shells` lists at least two surface manifolds, innermost first");
+  Shells out;
+  for (std::size_t i = 0; i < manifolds.size(); ++i) {
+    const auto& m = manifolds[i];
+    if (!m || m->kind() != std::optional<std::string>("surface")) throw std::invalid_argument(operation + ": shell " + std::to_string(i) + " is not a surface manifold");
+    out.shells.push_back({doubles_of(*m->array("positions")), ints_of(*m->array("faces"))});
+    out.manifolds.push_back(m);
+  }
+  return out;
+}
+std::vector<std::string> shell_ids_of(const Json& a, const std::string& operation) {
+  if (!a.contains("shells") || !a["shells"].is_array() || a["shells"].size() < 2) throw std::invalid_argument(operation + ": `shells` lists at least two surface manifolds' ids, innermost first");
+  std::vector<std::string> ids;
+  for (const auto& v : a["shells"]) {
+    if (!v.is_string()) throw std::invalid_argument(operation + ": `shells` lists the ids of surface manifolds, not " + v.dump());
+    ids.push_back(v.get<std::string>());
+  }
+  return ids;
+}
+// the gap of each neighbouring pair: one number for every pair, or a list with one for each (no default: not stated is refused)
+std::vector<double> gaps_argument(const Json& a, std::size_t shells, const std::string& op) {
+  if (!a.contains("gap") || a["gap"].is_null()) throw std::invalid_argument(op + "`gap` is a number, or a list with one for each neighbouring pair, to state (it has no default)");
+  std::vector<double> gaps;
+  if (a["gap"].is_array()) {
+    for (const auto& v : a["gap"]) {
+      if (!v.is_number() || !std::isfinite(v.get<double>())) throw std::invalid_argument(op + "`gap` holds finite numbers, not " + v.dump());
+      gaps.push_back(v.get<double>());
+    }
+    if (gaps.size() != shells - 1) throw std::invalid_argument(op + "`gap` lists one gap for each neighbouring pair (" + std::to_string(shells - 1) + " for " + std::to_string(shells) + " shells), not " + std::to_string(gaps.size()));
+  } else {
+    gaps.assign(shells - 1, number_argument(a, "gap", op, std::nullopt));
+  }
+  for (const double g : gaps)
+    if (g <= 0) throw std::invalid_argument(op + "`gap` is above 0, in the positions' unit");
+  return gaps;
+}
+}  // namespace
+
+Json repair_shells_parameters(const Json& a) {
+  const std::string op = "repair_shells: ";
+  const std::size_t n = shell_ids_of(a, "repair_shells").size();
+  return Json{{"gaps", gaps_argument(a, n, op)}, {"max_rounds", whole_argument(a, "max_rounds", op, 100)}, {"max_passes", whole_argument(a, "max_passes", op, 8)}};
+}
+
+Json repair_shells_ids(const Json& a) {
+  const std::string op = "repair_shells";
+  const io::Inputs inputs{{"shells", shell_ids_of(a, op)}};
+  return derived_ids("L-M29", inputs, repair_shells_parameters(a), "repair_shells 1", op, a);
+}
+
+Made repair_shells(const std::vector<std::shared_ptr<cl::Manifold>>& manifolds, const Json& a) {
+  const std::string op = "repair_shells: ";
+  const Json parameters = repair_shells_parameters(a);
+  const Shells in = shells_of(manifolds, "repair_shells");
+  geometry::nested_shells::Repaired repaired;
+  try {
+    repaired = geometry::nested_shells::repairShells(in.shells, parameters["gaps"].get<std::vector<double>>(), parameters["max_rounds"].get<std::int64_t>(),
+                                                     parameters["max_passes"].get<std::int64_t>());
+  } catch (const std::invalid_argument& e) {
+    throw std::invalid_argument(op + e.what());
+  }
+  const Json ids = repair_shells_ids(a);
+  Made made;
+  for (std::size_t i = 0; i < in.manifolds.size(); ++i) {
+    const std::int64_t V = static_cast<std::int64_t>(repaired.shells[i].positions.size() / 3), F = static_cast<std::int64_t>(repaired.shells[i].faces.size() / 3);
+    auto surface = cl::Manifold::surface(cl::memory_source(std::move(repaired.shells[i].positions), {V, 3}), cl::memory_source(std::vector<std::int32_t>(in.shells[i].faces), {F, 3}),
+                                         in.manifolds[i]->name() + " repaired", nullptr, Json(), frame_of(in.manifolds[i]), ids["shell_" + std::to_string(i)].get<std::string>());
+    if (const auto betti = betti_of(surface)) surface->keep_homology(*betti);
+    made.push_back(surface);
+  }
+  const auto count = [](std::int64_t n) { return static_cast<double>(n); };
+  const std::string unit = unit_of(in.manifolds.front());
+  const auto totals = [&](const geometry::nested_shells::Check& c) {
+    std::int64_t self = 0, cross = 0, nesting = 0, within = 0;
+    double least = std::numeric_limits<double>::infinity();
+    for (const auto& s : c.shells) self += s.selfCrossing;
+    for (const auto& p : c.pairs) { cross += p.crossing; nesting += p.innerNotInside + p.outerNotOutside; within += p.withinGap; least = std::min(least, p.leastGap); }
+    return std::array<double, 5>{count(self), count(cross), count(nesting), count(within), least};
+  };
+  std::vector<std::tuple<std::string, double, std::string>> numbers{{"passes", count(static_cast<std::int64_t>(repaired.passes.size())), "1"}, {"settled", repaired.settled ? 1.0 : 0.0, "1"}};
+  const std::array<const char*, 5> names{"self_crossing", "crossing", "nesting_violations", "within_gap", "least_gap"};
+  for (const auto& [when, check] : {std::pair{"before", &repaired.before}, std::pair{"after", &repaired.after}}) {
+    const auto t = totals(*check);
+    for (std::size_t k = 0; k < t.size(); ++k) numbers.emplace_back(std::string(names[k]) + "_" + when, t[k], k == 4 ? unit : "1");
+  }
+  put_record(made, ids, "shell repair", numbers);
+  return made;
+}
+
+// CHECK_SHELLS (L-M29): the same shells measured, nothing moved
+Json check_shells_parameters(const Json& a) {
+  const std::string op = "check_shells: ";
+  return Json{{"gaps", gaps_argument(a, shell_ids_of(a, "check_shells").size(), op)}};
+}
+
+Json check_shells_ids(const Json& a) {
+  const std::string op = "check_shells";
+  const io::Inputs inputs{{"shells", shell_ids_of(a, op)}};
+  return derived_ids("L-M29", inputs, check_shells_parameters(a), "check_shells 1", op, a);
+}
+
+Made check_shells(const std::vector<std::shared_ptr<cl::Manifold>>& manifolds, const Json& a) {
+  const std::string op = "check_shells: ";
+  const Json parameters = check_shells_parameters(a);
+  const Shells in = shells_of(manifolds, "check_shells");
+  geometry::nested_shells::Check check;
+  try {
+    check = geometry::nested_shells::checkShells(in.shells, parameters["gaps"].get<std::vector<double>>());
+  } catch (const std::invalid_argument& e) {
+    throw std::invalid_argument(op + e.what());
+  }
+  const Json ids = check_shells_ids(a);
+  const auto count = [](std::int64_t n) { return static_cast<double>(n); };
+  const std::string unit = unit_of(in.manifolds.front());
+  std::vector<std::tuple<std::string, double, std::string>> numbers;
+  for (std::size_t i = 0; i < check.shells.size(); ++i) {
+    const auto& s = check.shells[i];
+    const std::string at = "shell_" + std::to_string(i) + "_";
+    const auto betti = [&](std::size_t rank) { return rank < s.betti.size() ? count(s.betti[rank]) : 0.0; };
+    numbers.emplace_back(at + "closed", s.closed ? 1.0 : 0.0, "1");
+    numbers.emplace_back(at + "b0", betti(0), "1");
+    numbers.emplace_back(at + "b1", betti(1), "1");
+    numbers.emplace_back(at + "b2", betti(2), "1");
+    numbers.emplace_back(at + "self_crossing", count(s.selfCrossing), "1");
+    numbers.emplace_back(at + "boundary_edges", count(s.boundaryEdges), "1");
+    numbers.emplace_back(at + "nonmanifold_edges", count(s.nonManifoldEdges), "1");
+  }
+  for (std::size_t k = 0; k < check.pairs.size(); ++k) {
+    const auto& p = check.pairs[k];
+    const std::string at = "pair_" + std::to_string(k) + "_";
+    numbers.emplace_back(at + "crossing", count(p.crossing), "1");
+    numbers.emplace_back(at + "inner_not_inside", count(p.innerNotInside), "1");
+    numbers.emplace_back(at + "outer_not_outside", count(p.outerNotOutside), "1");
+    numbers.emplace_back(at + "within_gap", count(p.withinGap), "1");
+    numbers.emplace_back(at + "vertex_gap", p.vertexGap, unit);
+    numbers.emplace_back(at + "least_gap", p.leastGap, unit);
+  }
+  Made made;
+  put_record(made, ids, "shell check", numbers);
   return made;
 }
 

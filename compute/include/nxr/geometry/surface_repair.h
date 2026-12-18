@@ -30,16 +30,32 @@ struct Pass {
 };
 struct RepairedPair {
   std::vector<double> white, pial;
-  std::vector<Pass> passes;
+  std::vector<Pass> passes;   // the passes of the first run, then (when the smoothing fallback ran and its time was kept) the passes of the run after it
   std::int64_t whiteCrossingAfter = 0, pialCrossingAfter = 0, whiteOutsideAfter = 0, pialInsideAfter = 0;
+  /** faces that cross a face of the OTHER surface (a face already crossing its own surface is not counted): given, and left. The passes move vertices to the right
+   *  side of the other surface by their signed distance; a face can still cross the other surface with every vertex on its right side. */
+  std::int64_t betweenCrossingBefore = 0, betweenCrossingAfter = 0;
+  double smoothingTime = 0;            // the time of the smoothing kept (0: none was needed or none kept)
+  std::int64_t smoothedVertices = 0;   // the vertices of the patch it acted on
+};
+
+/** THE SMOOTHING FALLBACK. When the passes leave crossings (a face crossing its own surface or the other, a vertex on the wrong side), the crossing patches are
+ *  smoothed and the passes run again: the patch is the vertices of the crossing faces and of the vertices on the wrong side, grown by `rings` rings of neighbours
+ *  (the same vertices of both surfaces, which share their faces); each is replaced by the solution of the implicit umbrella smoothing (I + t L) x = x0 over the
+ *  patch, L = I - D^-1 A (D the degrees, A the adjacency), the vertices outside the patch held where they are; this for each time t of `times` in turn (from the
+ *  surfaces the first passes left, every time), the passes again after each, and the first time that leaves nothing is kept. When none does, the result with
+ *  the fewest crossings and wrong sides is kept (the first passes' on a tie: the earlier, the smaller time). `times` are above 0 and increasing; empty: no fallback. */
+struct Smoothing {
+  std::vector<double> times{1, 2, 4, 8, 16, 32, 64};
+  std::int64_t rings = 2;
 };
 
 /** a white and pial pair of one topology (`faces`) repaired in passes (at most `maxPasses`, until one moves nothing): each surface's
  *  self-intersections removed; then each white vertex outside the pial moved along the pial's normal at its closest point until it lies `gap`
  *  inside, and each pial vertex inside the white along the white's normal until it lies `gap` outside (by its signed distance, the side exact
  *  once the surface does not cross itself; a vertex keeps its offset across the normal, so neighbours sharing a closest point stay apart).
- *  `gap` (> 0) is in the positions' unit. */
+ *  `gap` (> 0) is in the positions' unit. When crossings remain after the passes, the smoothing fallback `smoothing` runs (above). */
 RepairedPair repairWhitePial(const std::vector<double>& white, const std::vector<double>& pial, const std::vector<std::int32_t>& faces, double gap,
-                             std::int64_t maxRounds = 100, std::int64_t maxPasses = 4);
+                             std::int64_t maxRounds = 100, std::int64_t maxPasses = 4, const Smoothing& smoothing = {});
 
 }  // namespace nxr::geometry::surface_repair

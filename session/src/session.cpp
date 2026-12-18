@@ -159,6 +159,12 @@ Operation Session::propose(std::string name, Json arguments) const {
     if (op.name == "repair_white_pial") {
       try { op.arguments["made"] = makes::repair_white_pial_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
     }
+    if (op.name == "repair_shells") {
+      try { op.arguments["made"] = makes::repair_shells_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
+    }
+    if (op.name == "check_shells") {
+      try { op.arguments["made"] = makes::check_shells_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
+    }
     if (op.name == "thickness") {
       try { op.arguments["made"] = makes::thickness_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
     }
@@ -644,6 +650,17 @@ bool Session::dispatch(const Operation& op, State& s) {
     for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
     if (held) return false;
     for (auto& m : makes::repair_white_pial(manifold(text_of(a, "white"), s), manifold(text_of(a, "pial"), s), a)) put_made(std::move(m));
+    return false;
+  }
+  if (n == "repair_shells" || n == "check_shells") {
+    const Json ids = a.value("made", Json::object());
+    if (ids.empty()) throw Refused(n + ": its made objects have no ids (propose it, naming at least two shells and a gap)");
+    bool held = true;   // the same shells and options made them before, or the sequencer's echo brought them
+    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
+    if (held) return false;
+    std::vector<std::shared_ptr<cl::Manifold>> shells;
+    for (const auto& id : a.at("shells")) shells.push_back(manifold(id.get<std::string>(), s));
+    for (auto& m : n == "repair_shells" ? makes::repair_shells(shells, a) : makes::check_shells(shells, a)) put_made(std::move(m));
     return false;
   }
   if (n == "thickness") {

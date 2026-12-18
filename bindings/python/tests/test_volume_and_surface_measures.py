@@ -121,3 +121,53 @@ def test_big_endian_and_float32_inputs():
 def test_scs_from_landmarks():
     A = G.scsFromLandmarks([0, 90, 0], [-70, 0, 0], [70, 0, 0])
     assert np.allclose(A @ [0, 90, 0, 1], [90, 0, 0, 1]) and np.allclose(A @ [-70, 0, 0, 1], [0, 70, 0, 1])
+
+
+def test_homology_and_euler_on_arrays():
+    v, f = sphere(10.0)
+    h = G.homology(f, len(v))
+    assert list(h["betti"]) == [1, 0, 1] and h["euler_characteristic"] == 2
+    assert G.eulerCharacteristic(f, len(v)) == 2
+    assert G.eulerCharacteristic(f, len(v) + 3) == 5            # three vertices in no face are three points
+    assert list(G.homology(f, len(v) + 3)["betti"]) == [4, 0, 1]
+    mask = np.ones((5, 5, 5), dtype=bool)
+    mask[2, 2, 2] = False                                       # a cavity
+    assert list(G.homologyOfMask(mask)["betti"]) == [1, 0, 1]
+
+
+def test_surface_arrays_with_isolated_vertices():
+    v, f = sphere(10.0)
+    extra = np.vstack([v, [[0.0, 0.0, 0.0], [50.0, 0.0, 0.0]]])   # two vertices in no face, at the end
+    try:
+        G.surfaceArrays(extra, f)
+    except Exception as error:
+        assert "belong to no face" in str(error)
+    else:
+        raise AssertionError("isolated vertices are refused by default")
+    s = G.surfaceArrays(extra, f, isolated_vertices="drop")
+    assert list(s["isolatedVertices"]) == [len(v), len(v) + 1] and len(s["vertexMap"]) == len(v)
+    assert G.eulerCharacteristic(s) == 4                        # a sphere and two points
+
+
+def test_sample_millimetres_and_gradient():
+    shape = (9, 10, 11)
+    to_mm = np.array([[2.0, 0.3, 0.0, -10.0], [0.0, 1.5, 0.4, 5.0], [0.2, 0.0, 3.0, 7.0], [0.0, 0.0, 0.0, 1.0]])
+    i, j, k = np.meshgrid(*[np.arange(n, dtype=float) for n in shape], indexing="ij")
+    mm = np.stack([i, j, k], -1) @ to_mm[:3, :3].T + to_mm[:3, 3]
+    values = 2 * mm[..., 0] - 3 * mm[..., 1] + 0.5 * mm[..., 2] + 1       # linear in millimetres
+    voxel = np.random.default_rng(1).uniform([0, 0, 0], [8, 9, 10], size=(40, 3))
+    points = voxel @ to_mm[:3, :3].T + to_mm[:3, 3]
+    r = G.sampleWithGradient(values, to_mm, points, outside="fill", fill=-99.0)
+    assert np.allclose(r["values"], 2 * points[:, 0] - 3 * points[:, 1] + 0.5 * points[:, 2] + 1, atol=1e-9)
+    assert np.allclose(r["gradient"], [2.0, -3.0, 0.5], atol=1e-9)
+    assert np.allclose(G.sampleMillimetres(values, to_mm, points), r["values"], atol=1e-12)
+
+
+def test_signed_distance_grid_of_a_sphere():
+    v, f = sphere(10.0)
+    to_mm = np.diag([3.0, 3.0, 3.0, 1.0])
+    to_mm[:3, 3] = -15.0
+    grid = G.signedDistanceGrid(v, f, (11, 11, 11), to_mm)
+    centre = grid[5, 5, 5]
+    assert -10.1 < centre < -9.9 and grid[0, 0, 0] > 0
+    assert np.array_equal(grid, G.signedDistanceGrid(v, f, (11, 11, 11), to_mm, batch=50))

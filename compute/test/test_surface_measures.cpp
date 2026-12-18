@@ -3,8 +3,10 @@
 #include "synthetic_meshes.h"
 #include "nxr/geometry/surface_measures.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <stdexcept>
 
 namespace sm = nxr::geometry::surface_measures;
 
@@ -122,9 +124,43 @@ void outside_at_a_vertex_weighs_angles() {
   CHECK(sm::outside(point, V, F)[0] == 1);
 }
 
+// the signed distance on a lattice of an oblique, anisotropic map: negative inside, positive outside, the distance to a sphere of 10, equal for any batch
+void signed_distance_grid_of_a_sphere() {
+  const Mesh sphere = scaled(icosphere(4), 10);
+  const std::array<std::int64_t, 3> counts{11, 12, 13};
+  const std::array<double, 16> map = {3.0, 0.0, 0.5, -15.0, 0.0, 2.5, 0.0, -14.0, 0.0, 0.5, 2.0, -12.0, 0.0, 0.0, 0.0, 1.0};
+  const auto grid = sm::signedDistanceGrid(sphere.V, sphere.F, counts, map);
+  CHECK_EQ(grid.size(), std::size_t(11 * 12 * 13));
+  double worst = 0;
+  int inside = 0, outside = 0;
+  for (std::int64_t i = 0; i < counts[0]; ++i)
+    for (std::int64_t j = 0; j < counts[1]; ++j)
+      for (std::int64_t k = 0; k < counts[2]; ++k) {
+        double mm[3];
+        for (int r = 0; r < 3; ++r) mm[r] = map[4 * r] * double(i) + map[4 * r + 1] * double(j) + map[4 * r + 2] * double(k) + map[4 * r + 3];
+        const double expected = std::sqrt(mm[0] * mm[0] + mm[1] * mm[1] + mm[2] * mm[2]) - 10.0;
+        const double got = grid[static_cast<std::size_t>((i * counts[1] + j) * counts[2] + k)];
+        worst = std::max(worst, std::abs(got - expected));
+        (expected < 0 ? inside : outside) += 1;
+        if (std::abs(expected) > 0.1) CHECK((got < 0) == (expected < 0));
+      }
+  std::printf("  signed distance grid: %d inside, %d outside, worst error %.4f\n", inside, outside, worst);
+  CHECK(inside > 50 && outside > 50 && worst < 0.06);
+  CHECK(sm::signedDistanceGrid(sphere.V, sphere.F, counts, map, 1) == grid);   // a batch of one voxel: the planes in other batches, the same values
+  CHECK(sm::signedDistanceGrid(sphere.V, sphere.F, counts, map, 300) == grid);
+  // refused: an open surface, a map that is not affine
+  auto open = sphere.F;
+  open.resize(open.size() - 3);
+  bool refused_open = false, refused_map = false;
+  try { sm::signedDistanceGrid(sphere.V, open, counts, map); } catch (const std::invalid_argument&) { refused_open = true; }
+  try { sm::signedDistanceGrid(sphere.V, sphere.F, counts, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1}); } catch (const std::invalid_argument&) { refused_map = true; }
+  CHECK(refused_open && refused_map);
+}
+
 }  // namespace
 
 int main() {
+  signed_distance_grid_of_a_sphere();
   closest_point_on_a_sphere();
   concentric_spheres_thickness();
   thickness_capped();

@@ -489,8 +489,9 @@ export function coreApi(M, NxrError) {
      *  (levels, iterations, learning_rate, foreground, start_pitches, start_rises, head_level, max_cut); the made ids in the result's arguments.made: transition (an operator from the
      *  template volume's millimetres to the moving volume's: one affine [3 x 4]), record (a manifold of one point) and the scalar fields loss, start_pitch, start_rise, cut_fraction */
     register_affine(moving, template, brain, options = {}) { return this.run('register_affine', given({ moving: idOf(moving), template: idOf(template), brain: idOf(brain), ...options })); }
-    /** a white and pial pair repaired (L-M29) made in the session: `white` and `pial` surfaces of one topology, `gap` (above 0, no default) and the options (max_rounds, max_passes);
-     *  the made ids in the result's arguments.made: white and pial (the repaired surfaces), record (a manifold of one point) and its scalar fields (passes, and the counts before and after) */
+    /** a white and pial pair repaired (L-M29) made in the session: `white` and `pial` surfaces of one topology, `gap` (above 0, no default) and the options (max_rounds, max_passes, and the smoothing
+     *  fallback that runs when the passes leave crossings: smoothing_times, smoothing_rings); the made ids in the result's arguments.made: white and pial (the repaired surfaces), record (a manifold of one
+     *  point) and its scalar fields (passes, the counts before and after, white_pial_crossing_before and _after, smoothing_time, smoothed_vertices) */
     repair_white_pial(white, pial, gap, options = {}) { return this.run('repair_white_pial', given({ white: idOf(white), pial: idOf(pial), gap, ...options })); }
     /** the cortex's thickness (L-ME18) made in the session: `white` and `pial` surfaces of one topology and `cap` (above 0, no default); the field's id in the result's arguments.made.thickness:
      *  on the pial's vertices, the mean of the distance from each white vertex to the pial and from the pial vertex to the white, capped at `cap` */
@@ -522,6 +523,13 @@ export function coreApi(M, NxrError) {
     /** the Betti numbers of a mask (L-ME19): `field` one channel on a volume and `threshold` (no default), the voxels above it as closed cubes; made as a record (arguments.made.record,
      *  a manifold of one point, with the scalar fields b0, b1, b2); the `note` of the applied operation is the JSON {betti, euler_characteristic} */
     homology_of_mask(field, threshold) { return this.run('homology', { field: idOf(field), threshold }); }
+    /** nested closed surfaces repaired (L-M29) made in the session: `shells` (at least two surface manifolds, innermost first, each with its own faces), `gap` (above 0, no default: a number for every pair or a
+     *  list with one for each) and the options (max_rounds, max_passes); the made ids in the result's arguments.made: shell_0, shell_1, ... (the repaired surfaces) and record (a manifold of one point) with
+     *  its scalar fields (passes, settled, and self_crossing, crossing, nesting_violations, within_gap, least_gap before and after) */
+    repair_shells(shells, gap, options = {}) { return this.run('repair_shells', given({ shells: shells.map(idOf), gap, ...options })); }
+    /** nested closed surfaces checked (L-M29) made in the session: the same `shells` and `gap`, nothing moved; the made record's scalar fields (shell_i_closed, _b0, _b1, _b2, _self_crossing, _boundary_edges,
+     *  _nonmanifold_edges; pair_k_crossing, _inner_not_inside, _outer_not_outside, _within_gap, _vertex_gap, _least_gap) */
+    check_shells(shells, gap) { return this.run('check_shells', given({ shells: shells.map(idOf), gap })); }
     /** the exterior calculus of a surface made in the session: its operator mesh and d0, d1, the Hodge stars as sparse operators (ids in arguments.made) */
     exterior_calculus(surface, options = {}) { return this.run('exterior_calculus', given({ surface: idOf(surface), ...options })); }
     /** a manifold's filterbank design made in the session: each member's gains a diagonal operator on the spectral points (`lines`: an eigenvalues field
