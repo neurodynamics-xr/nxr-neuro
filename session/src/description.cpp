@@ -88,7 +88,7 @@ Json cells_doc(const cl::Manifold& m) {
 // a manifold as the document names it, from its attributes: a volume is a lattice [D, H, W]; points, a line or a surface their count of vertices
 Json manifold_doc(const cl::Manifold& m) {
   const std::string kind = m.kind().value_or("product");
-  if (kind == "volume") return Json{{"id", m.id()}, {"kind", "lattice"}, {"shape", m.property("shape")}};
+  if (cl::is_lattice_volume(m)) return Json{{"id", m.id()}, {"kind", "lattice"}, {"shape", m.property("shape")}};
   const auto n = m.cells(0);
   if (!n) throw std::invalid_argument("the manifold '" + m.name() + "' does not record its count of vertices");
   return Json{{"id", m.id()}, {"kind", kind}, {"count", *n}, {"cells", cells_doc(m)}};
@@ -139,7 +139,7 @@ Json made_field(const std::string& id, const std::string& name, Json manifold, s
 
 // the count of a manifold's cells of rank 0, which a formula is evaluated at (a volume's voxels)
 std::int64_t points_of(const cl::Manifold& m) {
-  if (m.kind() == std::optional<std::string>("volume")) return product(m.property("shape"));
+  if (cl::is_lattice_volume(m)) return product(m.property("shape"));
   const auto n = m.cells(0);
   if (!n) throw std::invalid_argument("the manifold '" + m.name() + "' does not record its count of vertices");
   return *n;
@@ -157,11 +157,11 @@ Json coordinates_of(const cl::Manifold& m, const std::function<void(const cl::Ma
     const Json d = m.property("dimensions");
     const std::string name = d.is_array() && !d.empty() ? d[0].value("name", std::string("x")) : std::string("x");
     doc = Json{{"kind", "line"}, {"names", Json::array({name})}, {"origin", m.property("origin")}, {"spacing", m.property("spacing")}};
-  } else if (kind == "volume") {
+  } else if (cl::is_lattice_volume(m)) {
     Json names = m.property("axes");
     for (const char* c : {"x", "y", "z"}) names.push_back(c);
     doc = Json{{"kind", "lattice"}, {"names", names}, {"shape", m.property("shape")}, {"voxel_to_mm", m.property("voxel_to_mm")}};
-  } else if (kind == "points" || kind == "surface") {
+  } else if (kind == "points" || kind == "surface" || kind == "volume") {   // a volume here is a cell complex (a lattice is above): x y z of its positions
     offer_positions(m);
     doc = Json{{"kind", "positions"}, {"names", Json::array({"x", "y", "z"})}};
   } else if (const auto made = m.made_by(); kind == "product" && made) {
@@ -705,7 +705,7 @@ Json check_fits(const Composition& composition) { return check(write(composition
 
 std::shared_ptr<cl::Manifold> convolution_grid(const std::shared_ptr<cl::Manifold>& input, std::int64_t kernel, std::int64_t stride, std::int64_t pad, bool transpose,
                                                const std::string& name, const std::string& id) {
-  if (!input || input->kind() != std::optional<std::string>("volume")) throw std::invalid_argument("convolution_grid: the input is a volume");
+  if (!input || !cl::is_lattice_volume(*input)) throw std::invalid_argument("convolution_grid: the input is a volume");
   if (kernel < 1 || stride < 1 || pad < 0) throw std::invalid_argument("convolution_grid: the kernel and stride are at least 1 and the padding at least 0");
   const Json shape = input->property("shape"), transform = input->property("voxel_to_mm"), axes = input->property("axes");
   if (!shape.is_array() || !transform.is_array() || !axes.is_array()) throw std::invalid_argument("convolution_grid: '" + input->name() + "' states no shape, axes and voxel-to-mm transform");

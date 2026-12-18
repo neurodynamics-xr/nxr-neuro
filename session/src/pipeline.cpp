@@ -414,7 +414,7 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
       der.inputs[port] = {it->second->id()};
       // a stored volume is a product of its three axis lines, which is no object of the store: a derivation cannot name it as an input, so it names it in its parameters (the id is part of
       // the derivation's identity all the same: the same volume gives the same ids)
-      if (const auto manifold = std::dynamic_pointer_cast<cl::Manifold>(it->second); manifold && manifold->kind() == std::optional<std::string>("volume") && !made_here.count(it->second->id()) && !is_object_of_store(it->second->id())) {
+      if (const auto manifold = std::dynamic_pointer_cast<cl::Manifold>(it->second); manifold && cl::is_lattice_volume(*manifold) && !made_here.count(it->second->id()) && !is_object_of_store(it->second->id())) {
         der.inputs.erase(port);
         stored_volumes[port + " (a stored volume)"] = it->second->id();
       }
@@ -544,7 +544,7 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
       rq.arrays[part] = bytes_of(*array_of(*node, part), part);
     }
     io::task::keep_object(rq);
-    if (const auto manifold = std::dynamic_pointer_cast<cl::Manifold>(object); manifold && manifold->kind() == std::optional<std::string>("volume")) {
+    if (const auto manifold = std::dynamic_pointer_cast<cl::Manifold>(object); manifold && cl::is_lattice_volume(*manifold)) {
       // a made volume is kept with its placement (its axes and voxel-to-mm transform), which its properties are read from
       std::vector<io::ObjectRecord> placed = cl::placement_records(object->id());
       if (!placed.empty()) {

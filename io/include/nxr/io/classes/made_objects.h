@@ -4,6 +4,7 @@
 // and the same function as a stored one (properties_of). Its id is the one it was made with (a UUIDv7 unless given); what it is made of in another
 // store (a stored manifold a made field lies on) is copied in as that object's rows, its home named, so every reference is a row of the same store.
 // Its arrays stay where they are (memory sources); the rows describe them (part, dtype, shape, a path "memory:<id>/<part>").
+#include <array>
 #include <cstdint>
 #include <mutex>
 #include <optional>
@@ -36,6 +37,8 @@ void keep_surface(const std::string& id, std::int64_t n_vertices, std::int64_t n
                   const std::optional<MadeArray>& edges, const Json& coordinate_system, const Json& extent, const std::optional<MadeArray>& grid_codes,
                   const Json& grid_record);
 void keep_points(const std::string& id, const MadeArray& positions, const Json& coordinate_system);
+// a tetrahedral mesh: its counts by rank (n_0 .. n_3), its positions and its tetrahedra (`cells_3`)
+void keep_tetrahedral(const std::string& id, const std::array<std::int64_t, 4>& counts, const MadeArray& positions, const MadeArray& tetrahedra, const Json& coordinate_system);
 void keep_volume(const std::string& id, const std::vector<std::int64_t>& shape, const std::vector<double>& voxel_to_mm, const std::vector<std::string>& axes,
                  const Json& coordinate_system);
 // a manifold's Betti numbers by rank (0 .. its rank), found by the maker from the boundary maps it holds (compute's homology); rows in the memory store.

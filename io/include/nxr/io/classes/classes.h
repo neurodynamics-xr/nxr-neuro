@@ -318,6 +318,12 @@ class Manifold : public Node, public std::enable_shared_from_this<Manifold> {
   // Its coordinate system as a surface's (above).
   static std::shared_ptr<Manifold> points(std::shared_ptr<const ArraySource> positions, const std::string& name = "points", Json coordinate_system = Json(),
                                           const std::string& id = "");
+  // A TETRAHEDRAL MESH (a simplicial complex of rank 3, L-M43): positions [n x 3] (float32 or float64) and tetrahedra [m x 4] (int32 or int64, 0-based), held as
+  // memory sources; its counts of edges and faces (each found once from the tetrahedra), its measure (volume) and bounding box are computed here. Its kind is
+  // `volume`, its topology_kind `simplicial` (not a lattice: is_lattice_volume is false); its tetrahedra are its array `volumes` (stored `cells_3`). Coordinate system as a surface's. Error(invalid_argument) for a vertex out of range,
+  // a repeated vertex or a tetrahedron listed twice.
+  static std::shared_ptr<Manifold> tetrahedral(std::shared_ptr<const ArraySource> positions, std::shared_ptr<const ArraySource> tetrahedra, const std::string& name = "tetrahedral",
+                                               Json coordinate_system = Json(), const std::string& id = "");
   // A VOLUME: a lattice of voxels, shape (i, j, k), the last axis fastest (a voxel is a point of the lattice: `n_vertices` = i j k, so a field on it is
   // [i j k] or [i j k x channels]), with its voxel-to-mm transform (4 x 4 row-major, world_mm = M [i, j, k, 1]; empty: the identity) and its axes' names.
   // Its properties are a stored volume's (the NIfTI importer's): kind volume, lattice topology, rank 3, the lattice's edges, faces and volumes, one
@@ -376,6 +382,10 @@ class Manifold : public Node, public std::enable_shared_from_this<Manifold> {
   std::string array_key(const std::string& name) const override;
   std::vector<std::string> stored_array_names() const override;
 };
+
+/** whether a manifold is a LATTICE of voxels: kind volume with topology_kind lattice (or none stated). A volume cell complex (tetrahedra, prism layers) is
+ *  kind volume too, with topology_kind simplicial (or cellular), and is not a lattice: it has no shape, spacing or voxel-to-mm transform. From the rows only. */
+bool is_lattice_volume(const Manifold& m);
 
 class Field : public Node, public std::enable_shared_from_this<Field> {
  public:

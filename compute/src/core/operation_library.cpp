@@ -1932,7 +1932,7 @@ const std::vector<OperationDeclaration> kLibrary = {
     {"C++", "reduceRest", "compute/include/nxr/exterior_calculus/product_fields.h"}}},
   {"L-M43", "volume cell complex: tetrahedra and triangular prisms placed in space, their edges, faces (triangles, quadrilaterals) and signed incidences d_0, d_1, d_2; the union of two complexes on shared vertices; the faces on its boundary (proposal 2026-12-18)", "manifold-op", 1, "exterior calculus",
    {"geometry"},
-   {"points", "0", "real"}, {"tetrahedral", "any", "manifold"}, false, "L-M06",
+   {"points", "0", "real"}, {"volume", "any", "manifold"}, false, "L-M06",
    {{"cells", "exact: cells found once from the 3-cells' vertices (d d = 0); a union identifies the cells on the same vertices and carries the second's orientation by its sign",
      {{"tetrahedralComplex", "compute/include/nxr/exterior_calculus/volume_complex.h"}, {"unionOf", "compute/include/nxr/exterior_calculus/volume_complex.h"}}}},
    {{"C++", "tetrahedralComplex", "compute/include/nxr/exterior_calculus/volume_complex.h"},
@@ -1942,19 +1942,19 @@ const std::vector<OperationDeclaration> kLibrary = {
     {"C++", "cellMeasures", "compute/include/nxr/exterior_calculus/volume_complex.h"}}},
   {"L-M44", "prism layer: the layer between two surfaces of one triangulation (vertex i of the inner joined to vertex i of the outer), k prisms through it; the product of the surface and a path (L-M40) placed by its own positions, not a product metric (proposal 2026-12-18)", "manifold-op", 1, "exterior calculus",
    {"geometry", "anatomy"},
-   {"surface", "0", "vector3"}, {"tetrahedral", "any", "manifold"}, false, "L-M40",
+   {"surface", "0", "vector3"}, {"volume", "any", "manifold"}, false, "L-M40",
    {{"cells", "exact: the product's cells, order and Leibniz boundary; level l of vertex i at inner_i + (l / k)(outer_i - inner_i)",
      {{"prismLayer", "compute/include/nxr/exterior_calculus/volume_complex.h"}}}},
    {{"C++", "prismLayer", "compute/include/nxr/exterior_calculus/volume_complex.h"}}},
   {"L-D13", "exterior derivative d_2 (face 2-form to volume 3-form; discrete divergence of a flux) (proposal 2026-12-18)", "differential", 1, "exterior calculus",
    {"flow"},
-   {"tetrahedral", "2", "real"}, {"tetrahedral", "3", "real"}, true, "",
+   {"volume", "2", "real"}, {"volume", "3", "real"}, true, "",
    {{"cells", "exact on the whole complex: the signed incidence of faces in 3-cells", {{"tetrahedralComplex", "compute/include/nxr/exterior_calculus/volume_complex.h"}}}},
    {{"C++", "tetrahedralComplex", "compute/include/nxr/exterior_calculus/volume_complex.h"},
     {"C++", "prismLayer", "compute/include/nxr/exterior_calculus/volume_complex.h"}}},
   {"L-H04", "Whitney mass matrices (the Galerkin Hodge star of the lowest-order finite elements) M_0 .. M_3 of a volume complex, M_1 weighted by a conductivity on the 3-cells (scalar or symmetric tensor); and the diagonal stars of a volume complex with its dual a named choice (circumcentric, barycentric), star_1 weighted by the conductivity (proposal 2026-12-18)", "duality", 1, "exterior calculus",
    {"source imaging"},
-   {"tetrahedral", "any", "real"}, {"tetrahedral", "any", "real"}, true, "L-H01",
+   {"volume", "any", "real"}, {"volume", "any", "real"}, true, "L-H01",
    {{"cells", "Whitney: exact on tetrahedra and on prisms whose triangles are translates, else to the quadrature (degree 4 x three Gauss points); diagonal stars: exact for the chosen dual",
      {{"whitneyMass", "compute/include/nxr/exterior_calculus/volume_complex.h"}, {"diagonalStars", "compute/include/nxr/exterior_calculus/volume_complex.h"}}}},
    {{"C++", "whitneyMass", "compute/include/nxr/exterior_calculus/volume_complex.h"},
@@ -1962,7 +1962,7 @@ const std::vector<OperationDeclaration> kLibrary = {
     {"C++", "withStars", "compute/include/nxr/exterior_calculus/volume_complex.h"}}},
   {"L-E16", "Laplacian on k-forms of a cell complex with a metric (Hodge Laplacian d delta + delta d) as a pencil: stiffness d^T M d + M d M^-1 d^T M, mass M (proposal 2026-12-18)", "endomorphism", 1, "exterior calculus",
    {"eigensolve"},
-   {"tetrahedral", "any", "real"}, {"tetrahedral", "any", "real"}, true, "L-E01",
+   {"volume", "any", "real"}, {"volume", "any", "real"}, true, "L-E01",
    {{"cells", "exact on the whole complex for the given masses; the codifferential's inverse needs a diagonal mass below (a Whitney Laplacian on k >= 1 forms is a mixed problem)",
      {{"laplacianPencil", "compute/include/nxr/exterior_calculus/volume_complex.h"}}}},
    {{"C++", "laplacianPencil", "compute/include/nxr/exterior_calculus/volume_complex.h"},
@@ -2000,7 +2000,7 @@ const std::vector<std::string>& operationTags() {
 }
 
 const std::vector<std::string>& operationManifoldKinds() {
-  static const std::vector<std::string> v = {"surface", "line", "points", "graph", "volume", "tetrahedral", "product", "any"};
+  static const std::vector<std::string> v = {"surface", "line", "points", "graph", "volume", "product", "any"};
   return v;
 }
 

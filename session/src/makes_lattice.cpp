@@ -55,7 +55,7 @@ struct Lattice {
 };
 Lattice lattice_of(const std::shared_ptr<cl::Instance>& object, const std::string& operation, const char* role) {
   const auto m = std::dynamic_pointer_cast<cl::Manifold>(object);
-  if (!m || m->kind() != std::optional<std::string>("volume")) refuse(operation, std::string("`") + role + "` is a volume manifold");
+  if (!m || !cl::is_lattice_volume(*m)) refuse(operation, std::string("`") + role + "` is a volume manifold");
   Lattice out;
   out.manifold = m;
   const Json shape = m->property("shape");

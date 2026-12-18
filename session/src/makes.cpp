@@ -2,6 +2,7 @@
 #include "makes.h"
 #include "makes_lattice.h"
 #include "makes_product.h"
+#include "makes_volume.h"
 
 #include <algorithm>
 #include <array>
@@ -107,6 +108,7 @@ std::vector<std::int64_t> members_of(const Json& a, std::int64_t size) {
 std::vector<std::string> roles(const std::string& operation, const Json& arguments, const Find& find) {
   if (is_lattice_make(operation)) return lattice_roles(operation, arguments);
   if (is_product_make(operation)) return product_roles(operation, arguments);
+  if (is_volume_make(operation)) return volume_roles(operation, arguments);
   if (operation == "filterbank_design") {
     std::vector<std::int64_t> members;
     if (arguments.contains("members") && arguments["members"].is_array()) members = members_of(arguments, std::numeric_limits<std::int64_t>::max());
@@ -511,7 +513,7 @@ std::string slice_operator_id(const std::shared_ptr<cl::Manifold>& volume, const
   return io::made_id(io::derivation_id("L-M14", {}, slice_parameters(volume, axis, index), "slice 1"), "operator");
 }
 std::shared_ptr<cl::Manifold> volume_of(const std::shared_ptr<cl::Manifold>& volume) {
-  if (!volume || volume->kind() != std::optional<std::string>("volume")) throw std::invalid_argument(std::string(kSlice) + "`volume` is a volume manifold");
+  if (!volume || !cl::is_lattice_volume(*volume)) throw std::invalid_argument(std::string(kSlice) + "`volume` is a volume manifold");
   return volume;
 }
 }  // namespace
@@ -604,7 +606,7 @@ struct VolumeField {
 VolumeField volume_of_field(const std::shared_ptr<cl::Field>& field, const std::string& operation, const char* role) {
   if (!field) throw std::invalid_argument(operation + ": `" + role + "` is a field on a volume");
   const auto on = std::get<std::shared_ptr<cl::Manifold>>(field->relation("manifold"));
-  if (!on || on->kind() != std::optional<std::string>("volume")) throw std::invalid_argument(operation + ": `" + role + "` (" + field->name() + ") lies on " + (on ? "'" + on->name() + "', which is no volume" : std::string("no volume")));
+  if (!on || !cl::is_lattice_volume(*on)) throw std::invalid_argument(operation + ": `" + role + "` (" + field->name() + ") lies on " + (on ? "'" + on->name() + "', which is no volume" : std::string("no volume")));
   const Json shape = on->property("shape");
   if (!shape.is_array() || shape.size() != 3) throw std::invalid_argument(operation + ": the volume '" + on->name() + "' states no shape");
   VolumeField out;
@@ -1009,7 +1011,7 @@ Betti homology_of(const std::shared_ptr<cl::Manifold>& manifold, const std::shar
   try {
     if (*kind == "points") return geometry::homology::bettiOfPoints(n);
     if (*kind == "line") return n >= 1 ? geometry::homology::bettiOfPath() : Betti{0, 0};
-    if (*kind == "volume") {
+    if (*kind == "volume" && cl::is_lattice_volume(*manifold)) {
       const Json shape = manifold->property("shape");
       if (!shape.is_array() || shape.size() != 3) throw std::invalid_argument(who + " (a volume) states no shape");
       return {n > 0 ? 1 : 0, 0, 0, 0};   // a lattice of paths: one piece, no cycle, no cavity
@@ -1036,7 +1038,7 @@ Betti homology_of(const std::shared_ptr<cl::Manifold>& manifold, const std::shar
       return geometry::homology::bettiOfTriangleMesh(ints_of(*faces), n).betti;
     }
     if (boundary) throw std::invalid_argument(who + " (" + *kind + ") takes no boundary operator");
-    if (*kind == "tetrahedral") {
+    if (*kind == "volume") {   // a volume cell complex of tetrahedra (topology simplicial; the lattice is above)
       const auto volumes = array_if(manifold, "volumes");
       if (!volumes) throw std::invalid_argument(who + " (a tetrahedral mesh) has no volumes");
       std::vector<std::int64_t> counts;
@@ -1092,7 +1094,7 @@ Made homology_mask(const std::shared_ptr<cl::Field>& field, const Json& a) {
   if (!field) throw std::invalid_argument(op + "`field` is a field on a volume");
   const cl::Related related = field->relation("manifold");
   const auto on = std::get_if<std::shared_ptr<cl::Manifold>>(&related);
-  if (!on || !*on || (*on)->kind() != std::optional<std::string>("volume"))
+  if (!on || !*on || !cl::is_lattice_volume(**on))
     throw std::invalid_argument(op + "`field` (" + field->name() + ") lies on " + (on && *on ? "'" + (*on)->name() + "', which is no volume" : std::string("no volume")));
   const Json shape = (*on)->property("shape");
   if (!shape.is_array() || shape.size() != 3) throw std::invalid_argument(op + "the volume '" + (*on)->name() + "' states no shape");

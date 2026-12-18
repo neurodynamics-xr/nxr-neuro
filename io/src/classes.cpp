@@ -761,7 +761,8 @@ std::shared_ptr<Manifold> make_manifold(const Records& rec, const std::string& i
   const auto m = rec.manifolds().read(id);
   if (!m) return nullptr;
   Json own = Json::object();
-  own["kind"] = m->row.type == "product" ? Json() : Json(m->row.type);
+  // a tetrahedral mesh is stored in the table of type tetrahedral; its kind is volume, its topology simplicial (a lattice is a volume of topology lattice)
+  own["kind"] = m->row.type == "product" ? Json() : m->row.type == "tetrahedral" ? Json("volume") : Json(m->row.type);
   if (m->topology) {
     own["topology_kind"] = m->topology->kind;
     own["rank"] = m->topology->rank;
@@ -1191,6 +1192,12 @@ std::vector<std::string> volume_axis_names(const Json& own) {
 std::string volume_line_id(const std::string& volume_id, const std::string& axis) { return volume_id + "#" + axis; }
 }  // namespace
 
+bool is_lattice_volume(const Manifold& m) {
+  if (m.kind() != std::optional<std::string>("volume")) return false;
+  const Json topology = m.property("topology_kind");
+  return !topology.is_string() || topology.get<std::string>() == "lattice";
+}
+
 std::optional<std::string> Manifold::kind() const {
   // find, never operator[]: on a const Json a missing key is undefined behaviour (it reads past the map), and a store-only manifold has no own "kind"
   if (const auto k = own_.find("kind"); k != own_.end() && k->is_string()) return k->get<std::string>();
@@ -1410,6 +1417,60 @@ std::shared_ptr<Manifold> Manifold::surface(std::shared_ptr<const ArraySource> p
                  Json{{"measure", extent.value("measure", Json())}, {"bounding_box", extent.value("bounding_box", Json())}},
                  m->grid_tree_ ? std::optional<MadeArray>(made_array("grid_codes", *m->grid_tree_)) : std::nullopt, m->grid_tree_record_);
   }
+  return m;
+}
+
+std::shared_ptr<Manifold> Manifold::tetrahedral(std::shared_ptr<const ArraySource> positions, std::shared_ptr<const ArraySource> tetrahedra, const std::string& name,
+                                                Json coordinate_system, const std::string& id) {
+  if (!positions || !tetrahedra) throw Error(code::invalid_argument, "a tetrahedral mesh is made from its positions and tetrahedra");
+  const auto ps = positions->shape(), ts = tetrahedra->shape();
+  if (ps.size() != 2 || ps[1] != 3 || ps[0] < 1) throw Error(code::invalid_argument, "a tetrahedral mesh's positions are [n x 3]");
+  if (ts.size() != 2 || ts[1] != 4 || ts[0] < 1) throw Error(code::invalid_argument, "a tetrahedral mesh's tetrahedra are [m x 4], four vertex indices each (0-based)");
+  if (positions->dtype() != "float32" && positions->dtype() != "float64") throw Error(code::invalid_argument, "a tetrahedral mesh's positions are float32 or float64");
+  if (tetrahedra->dtype() != "int32" && tetrahedra->dtype() != "int64") throw Error(code::invalid_argument, "a tetrahedral mesh's tetrahedra are int32 or int64");
+  const std::int64_t nv = ps[0], nt = ts[0];
+  const auto P = as_vector<double>(*positions, "positions");
+  const auto T = as_vector<std::int64_t>(*tetrahedra, "tetrahedra");
+  for (const double x : P)
+    if (!std::isfinite(x)) throw Error(code::invalid_argument, "a tetrahedral mesh's positions are finite");
+  // its edges and faces, each counted once (sorted vertex keys), its volume and bounding box
+  std::set<std::array<std::int64_t, 2>> edges;
+  std::set<std::array<std::int64_t, 3>> faces;
+  std::set<std::array<std::int64_t, 4>> cells;
+  double measure = 0;
+  std::array<double, 3> lo{P[0], P[1], P[2]}, hi = lo;
+  for (std::int64_t k = 0; k < nv; ++k)
+    for (int a = 0; a < 3; ++a) { lo[a] = std::min(lo[a], P[3 * k + a]); hi[a] = std::max(hi[a], P[3 * k + a]); }
+  for (std::int64_t t = 0; t < nt; ++t) {
+    std::array<std::int64_t, 4> v{T[4 * t], T[4 * t + 1], T[4 * t + 2], T[4 * t + 3]};
+    for (const auto i : v)
+      if (i < 0 || i >= nv) throw Error(code::invalid_argument, "a tetrahedron names vertex " + std::to_string(i) + ", not one of the " + std::to_string(nv));
+    std::array<std::int64_t, 4> s = v;
+    std::sort(s.begin(), s.end());
+    if (s[0] == s[1] || s[1] == s[2] || s[2] == s[3]) throw Error(code::invalid_argument, "tetrahedron " + std::to_string(t) + " repeats a vertex");
+    if (!cells.insert(s).second) throw Error(code::invalid_argument, "tetrahedron " + std::to_string(t) + " is listed twice");
+    for (int i = 0; i < 4; ++i)
+      for (int j = i + 1; j < 4; ++j) edges.insert({s[i], s[j]});
+    for (int i = 0; i < 4; ++i) {
+      std::array<std::int64_t, 3> f{};
+      for (int j = 0, q = 0; j < 4; ++j)
+        if (j != i) f[q++] = s[j];
+      faces.insert(f);
+    }
+    const auto x = [&](int i, int a) { return P[3 * v[i] + a] - P[3 * v[0] + a]; };
+    measure += std::abs(x(1, 0) * (x(2, 1) * x(3, 2) - x(2, 2) * x(3, 1)) - x(1, 1) * (x(2, 0) * x(3, 2) - x(2, 2) * x(3, 0)) + x(1, 2) * (x(2, 0) * x(3, 1) - x(2, 1) * x(3, 0))) / 6;
+  }
+  const std::int64_t ne = static_cast<std::int64_t>(edges.size()), nf = static_cast<std::int64_t>(faces.size());
+  Json row{{"id", id.empty() ? uuid7() : id}, {"name", name}, {"type", "tetrahedral"}, {"n_vertices", nv}, {"n_edges", ne}, {"n_faces", nf}, {"n_volumes", nt}, {"is_primary", 0}};
+  Json own{{"kind", "volume"}, {"topology_kind", "simplicial"}, {"rank", 3}, {"n_components", no_value()}, {"closed", no_value()}, {"orientable", no_value()},
+           {"winding", no_value()}, {"form", "stored"}, {"coordinate_system", made_coordinate_system(coordinate_system)}, {"origin", no_value()}, {"spacing", no_value()}, {"unit", no_value()},
+           {"measure", measure}, {"bounding_box", Json{{"min", lo}, {"max", hi}}}, {"dimensions", no_value()}, {"factors_", Json::array()}};
+  auto m = std::make_shared<Manifold>(std::move(row), std::move(own), nullptr);
+  m->sources_["positions"] = std::move(positions);
+  m->sources_["volumes"] = std::move(tetrahedra);
+  m->stored_ = false;
+  keep_tetrahedral(m->id(), {nv, ne, nf, nt}, made_array("positions", *m->sources_.at("positions")), made_array("cells_3", *m->sources_.at("volumes")),
+                   made_coordinate_system(coordinate_system));
   return m;
 }
 
@@ -1988,7 +2049,7 @@ std::shared_ptr<Operator> Operator::transition(std::shared_ptr<Manifold> from, s
                                                const std::string& name, const std::string& id) {
   if (!from || !to || !values) throw Error(code::invalid_argument, "a transition is made from its two volumes and its affine");
   for (const auto& end : {from, to})
-    if (end->kind() != std::optional<std::string>("volume")) throw Error(code::invalid_argument, "a transition between volumes' millimetres: '" + end->name() + "' is no volume");
+    if (!is_lattice_volume(*end)) throw Error(code::invalid_argument, "a transition between volumes' millimetres: '" + end->name() + "' is no volume");
   const auto sh = values->shape();
   const std::string dt = values->dtype();
   if (sh.size() != 2 || sh[0] != 3 || sh[1] != 4 || !is_real(dt)) throw Error(code::invalid_argument, "a transition's values are one real affine [3 x 4], not " + dt + " of " + std::to_string(sh.size()) + " axes");
