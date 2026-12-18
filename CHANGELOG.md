@@ -3,6 +3,10 @@
 ## Unreleased (0.5.26 to 0.5.39)
 
 ### Added
+- THE FORM `convolution` RUNS ON THE C++ ENGINE (L-F02 on a lattice): `Cin` to `Cout` channels, a cubic kernel, a stride, zero padding, or transposed (torch's
+  `conv3d` and `conv_transpose3d`), with the bias, an added field and the rectifier fused in the same pass. The document states every parameter (`kernel`,
+  `stride`, `pad`, `transpose`, `relu`); `convolution_grid` makes the output volume, placed where its windows are centred, and `check_fits` refuses a to volume
+  placed or sized otherwise, a flag that is no flag, weights, bias or added field of another shape. Goldens from torch (`session/test/golden/gen_convolution.py`).
 - TYPED EXPRESSIONS AND PARAMETRIC MANIFOLDS: an analytic field is an expression on a manifold and an analytic manifold is cells plus an expression, never a library
   row a shape. An `expression` operator takes one formula or a list of formulas (one a component) and DECLARES its result: `components`, `value_type`
   (scalar, vector, labelling; complex refused for now), `frame` (ambient, or tangent for 2 or 3 components on a surface), `unit` (default dimensionless, recorded,

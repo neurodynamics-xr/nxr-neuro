@@ -25,7 +25,7 @@ using io::Json;
 namespace {
 
 const std::set<std::string>& realised() {
-  static const std::set<std::string> forms = {"expression", "threshold", "laplacian", "add", "multiply", "maximum", "dense", "sparse", "neighbour_sum", "restriction"};
+  static const std::set<std::string> forms = {"expression", "threshold", "laplacian", "add", "multiply", "maximum", "dense", "sparse", "neighbour_sum", "restriction", "convolution"};
   return forms;
 }
 
@@ -156,6 +156,74 @@ std::vector<double> threshold_values(const std::vector<double>& x, const Json& p
   return y;
 }
 
+// A CONVOLUTION (L-F02 on a lattice), cross-correlation as torch's conv3d (weights [out, in, k, k, k]) and conv_transpose3d (weights [in, out, k, k, k]): one
+// pass over the output (forward) or the input (transposed), the taps of a voxel read once and reused for every output channel, then the epilogue (bias, the
+// added field, the rectifier) in the same pass. Values are [voxels x channels], channels fastest; the lattice's last axis is fastest.
+void convolve(const std::vector<double>& x, const std::array<std::int64_t, 3>& in_shape, std::int64_t in_channels, const std::vector<double>& weights,
+              std::int64_t out_channels, const std::array<std::int64_t, 3>& out_shape, std::int64_t kernel, std::int64_t stride, std::int64_t pad, bool transpose,
+              const std::vector<double>* bias, const std::vector<double>* added, bool relu, std::vector<double>& y) {
+  const std::int64_t taps = kernel * kernel * kernel;
+  std::vector<double> by_tap(static_cast<std::size_t>(taps * in_channels * out_channels));   // [tap][in][out]: the output channels contiguous
+  for (std::int64_t a = 0; a < out_channels; ++a)
+    for (std::int64_t b = 0; b < in_channels; ++b)
+      for (std::int64_t t = 0; t < taps; ++t)
+        by_tap[static_cast<std::size_t>((t * in_channels + b) * out_channels + a)] = weights[static_cast<std::size_t>(transpose ? (b * out_channels + a) * taps + t : (a * in_channels + b) * taps + t)];
+  const auto voxel = [](const std::array<std::int64_t, 3>& n, std::int64_t i, std::int64_t j, std::int64_t k) { return (i * n[1] + j) * n[2] + k; };
+  if (!transpose) {
+    for (std::int64_t i = 0; i < out_shape[0]; ++i)
+      for (std::int64_t j = 0; j < out_shape[1]; ++j)
+        for (std::int64_t k = 0; k < out_shape[2]; ++k) {
+          double* out = &y[static_cast<std::size_t>(voxel(out_shape, i, j, k) * out_channels)];
+          for (std::int64_t a = 0; a < kernel; ++a) {
+            const std::int64_t ii = i * stride - pad + a;
+            if (ii < 0 || ii >= in_shape[0]) continue;
+            for (std::int64_t b = 0; b < kernel; ++b) {
+              const std::int64_t jj = j * stride - pad + b;
+              if (jj < 0 || jj >= in_shape[1]) continue;
+              for (std::int64_t c = 0; c < kernel; ++c) {
+                const std::int64_t kk = k * stride - pad + c;
+                if (kk < 0 || kk >= in_shape[2]) continue;
+                const double* from = &x[static_cast<std::size_t>(voxel(in_shape, ii, jj, kk) * in_channels)];
+                const double* tap = &by_tap[static_cast<std::size_t>(((a * kernel + b) * kernel + c) * in_channels * out_channels)];
+                for (std::int64_t m = 0; m < in_channels; ++m)
+                  for (std::int64_t o = 0; o < out_channels; ++o) out[o] += from[m] * tap[m * out_channels + o];
+              }
+            }
+          }
+        }
+  } else {   // each input voxel adds its taps to the output voxels i stride - pad + tap
+    for (std::int64_t i = 0; i < in_shape[0]; ++i)
+      for (std::int64_t j = 0; j < in_shape[1]; ++j)
+        for (std::int64_t k = 0; k < in_shape[2]; ++k) {
+          const double* from = &x[static_cast<std::size_t>(voxel(in_shape, i, j, k) * in_channels)];
+          for (std::int64_t a = 0; a < kernel; ++a) {
+            const std::int64_t ii = i * stride - pad + a;
+            if (ii < 0 || ii >= out_shape[0]) continue;
+            for (std::int64_t b = 0; b < kernel; ++b) {
+              const std::int64_t jj = j * stride - pad + b;
+              if (jj < 0 || jj >= out_shape[1]) continue;
+              for (std::int64_t c = 0; c < kernel; ++c) {
+                const std::int64_t kk = k * stride - pad + c;
+                if (kk < 0 || kk >= out_shape[2]) continue;
+                double* out = &y[static_cast<std::size_t>(voxel(out_shape, ii, jj, kk) * out_channels)];
+                const double* tap = &by_tap[static_cast<std::size_t>(((a * kernel + b) * kernel + c) * in_channels * out_channels)];
+                for (std::int64_t m = 0; m < in_channels; ++m)
+                  for (std::int64_t o = 0; o < out_channels; ++o) out[o] += from[m] * tap[m * out_channels + o];
+              }
+            }
+          }
+        }
+  }
+  const std::int64_t voxels = out_shape[0] * out_shape[1] * out_shape[2];   // the epilogue: + bias, + the added field, the rectifier
+  for (std::int64_t v = 0; v < voxels; ++v)
+    for (std::int64_t o = 0; o < out_channels; ++o) {
+      double& value = y[static_cast<std::size_t>(v * out_channels + o)];
+      if (bias) value += (*bias)[static_cast<std::size_t>(o)];
+      if (added) value += (*added)[static_cast<std::size_t>(v * out_channels + o)];
+      if (relu && value < 0) value = 0;
+    }
+}
+
 }  // namespace
 
 std::map<std::string, std::shared_ptr<cl::Instance>> execute(const Composition& composition) {
@@ -234,6 +302,15 @@ std::map<std::string, std::shared_ptr<cl::Instance>> execute(const Composition& 
       if (form == "threshold") {
         y = threshold_values(x, p);
         binary.insert(out_id);
+      } else if (form == "convolution") {
+        const Json& in_shape_doc = field_doc.at(x_id).at("manifold").at("shape");
+        const Json& out_shape_doc = out_doc.at("manifold").at("shape");
+        const std::array<std::int64_t, 3> in_shape{in_shape_doc[0].get<std::int64_t>(), in_shape_doc[1].get<std::int64_t>(), in_shape_doc[2].get<std::int64_t>()};
+        const std::array<std::int64_t, 3> out_shape{out_shape_doc[0].get<std::int64_t>(), out_shape_doc[1].get<std::int64_t>(), out_shape_doc[2].get<std::int64_t>()};
+        const std::vector<double>* bias = in.contains("bias") ? &array_values(in["bias"].get<std::string>()) : nullptr;
+        const std::vector<double>* added = in.contains("add") ? &field_values(in["add"].get<std::string>()) : nullptr;
+        convolve(x, in_shape, x_channels, array_values(in.at("weights").get<std::string>()), channels, out_shape, p.at("kernel").get<std::int64_t>(),
+                 p.at("stride").get<std::int64_t>(), p.at("pad").get<std::int64_t>(), p.at("transpose").get<bool>(), bias, added, p.at("relu").get<bool>(), y);
       } else if (form == "laplacian") {
         y = grid_laplacian(out_doc.at("manifold"), x, channels);
       } else if (form == "add" || form == "multiply" || form == "maximum") {

@@ -1,6 +1,7 @@
 // THE DESCRIPTION (nxr/session/describe.h): a composition of Operators applied to Fields, checked on attributes, composed first and written as the document
 // an engine runs; and the composition of two linear Operators into one.
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
 #include <cstring>
@@ -188,6 +189,30 @@ Json coordinates_of(const cl::Manifold& m, const std::function<void(const cl::Ma
   return doc;
 }
 
+// THE PLACEMENT OF A CONVOLUTION'S OUTPUT (describe.h `convolution_grid`): the output voxel's index in the input's lattice is, per axis, `a o + b` (forward: a =
+// stride, b = (kernel - 1) / 2 - pad; transposed: a = 1 / stride, b = (pad - (kernel - 1) / 2) / stride), and the output's voxel-to-mm is the input's times it
+std::array<double, 16> convolution_transform(const Json& input_voxel_to_mm, std::int64_t kernel, std::int64_t stride, std::int64_t pad, bool transpose) {
+  std::array<double, 16> in{}, map{}, out{};
+  for (int r = 0; r < 4; ++r)
+    for (int c = 0; c < 4; ++c) in[static_cast<std::size_t>(4 * r + c)] = input_voxel_to_mm.at(static_cast<std::size_t>(r)).at(static_cast<std::size_t>(c)).get<double>();
+  const double centre = (static_cast<double>(kernel) - 1.0) / 2.0 - static_cast<double>(pad), step = static_cast<double>(stride);
+  for (int a = 0; a < 3; ++a) {
+    map[static_cast<std::size_t>(5 * a)] = transpose ? 1.0 / step : step;
+    map[static_cast<std::size_t>(4 * a + 3)] = transpose ? -centre / step : centre;
+  }
+  map[15] = 1.0;
+  for (int r = 0; r < 4; ++r)
+    for (int c = 0; c < 4; ++c)
+      for (int k = 0; k < 4; ++k) out[static_cast<std::size_t>(4 * r + c)] += in[static_cast<std::size_t>(4 * r + k)] * map[static_cast<std::size_t>(4 * k + c)];
+  return out;
+}
+
+// a convolution's output lattice from its input lattice [D, H, W] (torch's conv3d and conv_transpose3d; 0 when it would be empty)
+std::int64_t convolution_extent(std::int64_t n, std::int64_t kernel, std::int64_t stride, std::int64_t pad, bool transpose) {
+  if (transpose) return (n - 1) * stride - 2 * pad + kernel;
+  return n + 2 * pad < kernel ? 0 : (n + 2 * pad - kernel) / stride + 1;
+}
+
 // the composition written out from its objects: arrays, input fields, operators (with their two manifolds for the check), held
 struct Written {
   Json arrays = Json::array(), fields = Json::array(), operators = Json::array(), held = Json::array();
@@ -231,6 +256,9 @@ Written write(const Composition& c) {
     last = output;
     const auto from = end_of(op, "from"), to = end_of(op, "to");
     Json params = params_of(op);
+    if (form == "convolution")   // every parameter is stated in the document (an engine defaults none): the kernel alone has no default
+      for (const auto& [key, value] : std::vector<std::pair<const char*, Json>>{{"stride", 1}, {"pad", 0}, {"transpose", false}, {"relu", false}})
+        if (!params.contains(key)) params[key] = value;
     if (form == "expression") {   // what the formula reads is the from manifold's coordinates, from its attributes (points' positions as an array)
       params["coordinates"] = coordinates_of(*from, [&](const cl::Manifold& m) {
         const auto src = m.array("positions");
@@ -374,12 +402,24 @@ Json check(const Written& w) {
       fail("reads a " + main.at("manifold").at("kind").get<std::string>() + ", the operation is declared from a " + d->from.manifold);
 
     Json result;
-    if (form == "convolution") {
+    if (form == "convolution") {   // the cell form of L-F02 on a lattice: Cin -> Cout channels, a cubic kernel, cross-correlation as torch's conv3d / conv_transpose3d
       const Json& x = main;
+      if (x["manifold"]["kind"] != "lattice" || to.at("kind") != "lattice") fail("reads and writes lattices (a volume's voxels)");
+      if (rank_of(x) != 0) fail("reads values on the voxels (rank 0), not on cells of rank " + std::to_string(rank_of(x)));
+      auto whole = [&](const char* key, std::int64_t least) {
+        if (!p.contains(key) || !p[key].is_number_integer() || p[key].get<std::int64_t>() < least)
+          fail(std::string("params.") + key + " is a whole number of at least " + std::to_string(least) + ", not " + p.value(key, Json()).dump());
+        return p[key].get<std::int64_t>();
+      };
+      auto flag = [&](const char* key) {
+        if (!p.contains(key) || !p[key].is_boolean()) fail(std::string("params.") + key + " is true or false, not " + p.value(key, Json()).dump());
+        return p[key].get<bool>();
+      };
+      const std::int64_t k = whole("kernel", 1), s = whole("stride", 1), pad = whole("pad", 0);
+      const bool t = flag("transpose");
+      flag("relu");
       const Json& wt = array("weights");
-      if (x["manifold"]["kind"] != "lattice" || to.at("kind") != "lattice") fail("reads and writes lattices");
-      const std::int64_t k = p.at("kernel"), s = p.value("stride", 1), pad = p.value("pad", 0);
-      const bool t = p.value("transpose", false);
+      if (wt.at("dtype") != "float32" && wt.at("dtype") != "float64") fail("its weights are float32 or float64, not " + wt.at("dtype").get<std::string>());
       const Json& ws = wt.at("shape");
       const std::int64_t in = x["channels"], out_c = ws.size() == 5 ? ws[t ? 1 : 0].get<std::int64_t>() : -1;
       if (ws.size() != 5 || ws[t ? 0 : 1] != in || ws[2] != k || ws[3] != k || ws[4] != k)
@@ -387,15 +427,32 @@ Json check(const Written& w) {
              std::to_string(k) + ", " + std::to_string(k) + "]");
       Json grid = Json::array();
       for (const auto& dj : x["manifold"]["shape"]) {
-        const std::int64_t dd = dj;
-        const std::int64_t o = t ? (dd - 1) * s - 2 * pad + k : (dd + 2 * pad - k) / s + 1;
+        const std::int64_t o = convolution_extent(dj.get<std::int64_t>(), k, s, pad, t);
         if (o < 1) fail("the input lattice " + shape_text(x["manifold"]["shape"]) + " is smaller than its kernel");
         grid.push_back(o);
       }
       if (grid != to.at("shape")) fail("makes the lattice " + shape_text(grid) + ", its to manifold is " + shape_text(to.at("shape")));
+      const Json from_transform = end_of(*w.ops[i], "from")->property("voxel_to_mm");
+      const Json to_transform = end_of(*w.ops[i], "to")->property("voxel_to_mm");
+      if (!from_transform.is_array() || !to_transform.is_array()) fail("its two volumes state no voxel-to-mm transform to place the output by");
+      const auto placed = convolution_transform(from_transform, k, s, pad, t);
+      for (std::size_t e = 0; e < 16; ++e) {
+        const double stated = to_transform.at(e / 4).at(e % 4).get<double>();
+        if (std::abs(stated - placed[e]) > 1e-9 * (1.0 + std::abs(placed[e])))
+          fail("its to volume is not placed where the output of this kernel, stride and padding lies (voxel-to-mm [" + std::to_string(e / 4) + "][" + std::to_string(e % 4) +
+               "] is " + std::to_string(stated) + ", expected " + std::to_string(placed[e]) + "): make it with convolution_grid");
+      }
       result = made_field(output, n.at("output_name"), to, out_c, x["value_type"]);
-      if (inputs.contains("bias") && product(array("bias").at("shape")) != out_c) fail("the bias is not one a channel (" + std::to_string(out_c) + ")");
-      if (inputs.contains("add") && size_of(field("add")) != size_of(result)) fail("the added field is not the output's shape");
+      if (inputs.contains("bias")) {
+        const Json& b = array("bias");
+        if (b.at("dtype") != "float32" && b.at("dtype") != "float64") fail("its bias is float32 or float64, not " + b.at("dtype").get<std::string>());
+        if (b.at("shape").size() != 1 || product(b.at("shape")) != out_c) fail("the bias " + shape_text(b.at("shape")) + " is not one a channel (" + std::to_string(out_c) + ")");
+      }
+      if (inputs.contains("add")) {   // the epilogue's added field: the output's own cells and channels
+        const Json& a = field("add");
+        if (a.at("manifold").at("id") != to.at("id") || rank_of(a) != 0 || a.at("channels") != out_c)
+          fail("the added field '" + a.at("id").get<std::string>() + "' is not the output's shape (the voxels of its to volume, " + std::to_string(out_c) + " channels)");
+      }
     } else if (form == "sample_at_points") {
       const Json& q = field("points");
       if (main["manifold"]["kind"] != "lattice") fail("reads a lattice");
@@ -548,6 +605,22 @@ std::shared_ptr<const cl::ArraySource> source_of(const Eigen::MatrixXcd& m, bool
 }  // namespace
 
 Json check_fits(const Composition& composition) { return check(write(composition)); }
+
+std::shared_ptr<cl::Manifold> convolution_grid(const std::shared_ptr<cl::Manifold>& input, std::int64_t kernel, std::int64_t stride, std::int64_t pad, bool transpose,
+                                               const std::string& name, const std::string& id) {
+  if (!input || input->kind() != std::optional<std::string>("volume")) throw std::invalid_argument("convolution_grid: the input is a volume");
+  if (kernel < 1 || stride < 1 || pad < 0) throw std::invalid_argument("convolution_grid: the kernel and stride are at least 1 and the padding at least 0");
+  const Json shape = input->property("shape"), transform = input->property("voxel_to_mm"), axes = input->property("axes");
+  if (!shape.is_array() || !transform.is_array() || !axes.is_array()) throw std::invalid_argument("convolution_grid: '" + input->name() + "' states no shape, axes and voxel-to-mm transform");
+  std::vector<std::int64_t> counts;
+  for (const auto& n : shape) {
+    counts.push_back(convolution_extent(n.get<std::int64_t>(), kernel, stride, pad, transpose));
+    if (counts.back() < 1) throw std::invalid_argument("convolution_grid: the lattice " + shape_text(shape) + " is smaller than a kernel of " + std::to_string(kernel));
+  }
+  const auto placed = convolution_transform(transform, kernel, stride, pad, transpose);
+  return cl::Manifold::volume(counts, std::vector<double>(placed.begin(), placed.end()), axes.get<std::vector<std::string>>(),
+                              name.empty() ? input->name() + (transpose ? " upsampled" : " convolved") : name, input->property("coordinate_system"), id);
+}
 
 std::shared_ptr<cl::Operator> compose(const std::shared_ptr<cl::Operator>& outer, const std::shared_ptr<cl::Operator>& inner, const std::string& name, const std::string& id) {
   if (!outer || !inner) throw std::invalid_argument("compose: two operators");

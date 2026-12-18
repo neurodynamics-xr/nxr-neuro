@@ -59,6 +59,16 @@ Description describe(const Composition& composition);
  *  neighbour_sum; any other is refused naming it (std::invalid_argument) before anything runs. */
 std::map<std::string, std::shared_ptr<io::classes::Instance>> execute(const Composition& composition);
 
+/** THE OUTPUT VOLUME OF A CONVOLUTION (form `convolution`, L-F02): the lattice a kernel of `kernel` voxels a side, stepping `stride` voxels, with `pad` zero voxels
+ *  on every side, makes from `input` (a volume), or, `transpose`d, from the lattice it is the adjoint of. Its shape follows torch's conv3d / conv_transpose3d
+ *  (forward (n + 2 pad - kernel) / stride + 1 with the division floored; transposed (n - 1) stride - 2 pad + kernel). It is PLACED so that each output voxel
+ *  sits where the window it reads is centred: forward, output voxel o is at the input's voxel index `stride o + (kernel - 1) / 2 - pad` along each axis; transposed,
+ *  the input's index is `(o + pad - (kernel - 1) / 2) / stride`; the output's voxel-to-mm is the input's composed with that map, its axes and frame the input's.
+ *  check_fits refuses a convolution whose to volume is placed otherwise. Error(std::invalid_argument) for a manifold that is no volume or a lattice smaller than
+ *  the kernel. */
+std::shared_ptr<io::classes::Manifold> convolution_grid(const std::shared_ptr<io::classes::Manifold>& input, std::int64_t kernel, std::int64_t stride, std::int64_t pad,
+                                                        bool transpose, const std::string& name = "", const std::string& id = "");
+
 /** outer ∘ inner as one Operator (made: not stored, `id` or a new UUIDv7); refused unless both are linear */
 std::shared_ptr<io::classes::Operator> compose(const std::shared_ptr<io::classes::Operator>& outer, const std::shared_ptr<io::classes::Operator>& inner,
                                                const std::string& name = "", const std::string& id = "");
