@@ -339,8 +339,8 @@ export class Figure extends GraphicsObject {
   }
 
   /** MATLAB `subplot(rows, cols, index)` — create + add an Axes at a grid cell, or
-   *  SPAN cells by passing an index array (`subplot(2,2,[0,1])` = the whole top row).
-   *  **0-based**, row-major, cell 0 = top-left; `gutter` (fraction of a cell, default
+   *  SPAN cells by passing an index array (`subplot(2,2,[1,2])` = the whole top row).
+   *  **1-based** (as MATLAB), row-major, cell 1 = top-left; `gutter` (fraction of a cell, default
    *  0 → cells touch, chrome margins separate them) adds extra air. Any other
    *  AxesOptions (xlim/ylim/colormap/grid) pass through. For irregular layouts, set
    *  `Axes.position` (the `axes('Position',…)` escape hatch). */

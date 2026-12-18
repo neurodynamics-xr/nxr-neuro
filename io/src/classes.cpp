@@ -1069,6 +1069,20 @@ std::optional<Json> Manifold::own_property(const std::string& name) const {
   if (name == "names" || name == "units") {   // its elements' names (its `<name>_names` labelling, as `read manifold` gives them) or their units (the `unit`
     // family of its `<name>_labels` set: a channels manifold's channels each in its own unit, "" when unknown); null when none is stored
     if (!stored() || !subject_) return Json();
+    if (const auto known = labels_read_.find(name); known != labels_read_.end()) return known->second;   // read once: a stored object's rows do not change under it
+    const Json read = labelling_text(name);
+    labels_read_[name] = read;
+    return read;
+  }
+  if (name == "grid_record") return own_.value("grid_record", Json());   // a made manifold's: none (its grid is made from its properties)
+  if (name == "lookup") return Json(false);   // without rows in the store (Instance::property reads them first)
+  if (name == "shape" || name == "axes" || name == "voxel_to_mm") return own_.value(name, Json());   // a made volume's lattice; null for any other manifold
+  if (name == "factors_" || name == "arrays_" || !own_.contains(name)) return std::nullopt;
+  return own_[name];
+}
+
+Json Manifold::labelling_text(const std::string& name) const {   // `names` or `units` as the store holds them (null when none is stored)
+  {
     if (subject_->remote()) {   // as described (a copy with no database)
       const auto d = subject_->impl().described.find(id());
       return d == subject_->impl().described.end() ? Json() : d->second.value(name, Json());
@@ -1089,11 +1103,6 @@ std::optional<Json> Manifold::own_property(const std::string& name) const {
     for (const auto label : members.element_labels()) out.push_back(label < 0 ? std::string() : members.name_of(label));
     return out;
   }
-  if (name == "grid_record") return own_.value("grid_record", Json());   // a made manifold's: none (its grid is made from its properties)
-  if (name == "lookup") return Json(false);   // without rows in the store (Instance::property reads them first)
-  if (name == "shape" || name == "axes" || name == "voxel_to_mm") return own_.value(name, Json());   // a made volume's lattice; null for any other manifold
-  if (name == "factors_" || name == "arrays_" || !own_.contains(name)) return std::nullopt;
-  return own_[name];
 }
 
 std::optional<MadeBy<Manifold>> Manifold::made_by() const {

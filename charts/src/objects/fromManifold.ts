@@ -84,13 +84,32 @@ function transformRows(v: unknown, name: string): number[][] {
 
 const shapeIs = (shape: number[], columns: number) => shape.length === 2 && shape[1] === columns
 
+/** arrays read before a drawing (`readArrays`): a face that reads a folder asynchronously (the browser module over a granted folder) refuses the
+ *  synchronous `array`, so drawAsync reads with `array_io` first and every reader here finds the array it read */
+const readBefore = new WeakMap<object, Map<string, unknown>>()
+/** an object's array: the one read before the drawing, else the object's synchronous `array` */
+export function arrayOf(object: { array(name: string): unknown }, name: string): unknown {
+  return readBefore.get(object)?.get(name) ?? object.array(name)
+}
+/** an array read before the drawing, or undefined */
+export function arrayReadBefore(object: object, name: string): unknown { return readBefore.get(object)?.get(name) }
+/** read the named arrays of an object through its `array_io` when it has one (a no-op otherwise), for arrayOf to find */
+export async function readArrays(object: unknown, names: string[]): Promise<void> {
+  const o = object as { array_io?: (name: string) => Promise<unknown>; array_names(): string[] } | null
+  if (!o || typeof o.array_io !== 'function') return
+  const held = readBefore.get(o) ?? new Map<string, unknown>()
+  const present = o.array_names()
+  for (const name of names) if (present.includes(name) && !held.has(name)) held.set(name, await o.array_io(name))
+  readBefore.set(o, held)
+}
+
 /** a surface's or points' `positions` [n x 3] as float32, its count checked against the manifold's vertices */
 export function positionsOf(m: Manifold): Float32Array {
   const n = cellsOf(m, 0)
   const { shape } = m.array_source('positions')
   if (!shapeIs(shape, 3)) throw new Error(`manifold ${m.name}: its positions are [n x 3], the array states [${shape.join(', ')}]`)
   if (n != null && shape[0] !== n) throw new Error(`manifold ${m.name}: it has ${n} vertices, its positions hold ${shape[0]}`)
-  return toFloat32(m.array('positions') as AnyTyped)
+  return toFloat32(arrayOf(m, 'positions') as AnyTyped)
 }
 /** a surface's `faces` [m x 3] as uint32, its count checked against the manifold's faces */
 export function facesOf(m: Manifold): Uint32Array {
@@ -98,7 +117,7 @@ export function facesOf(m: Manifold): Uint32Array {
   const { shape } = m.array_source('faces')
   if (!shapeIs(shape, 3)) throw new Error(`manifold ${m.name}: its faces are [m x 3], the array states [${shape.join(', ')}]`)
   if (n != null && shape[0] !== n) throw new Error(`manifold ${m.name}: it has ${n} faces, its faces array holds ${shape[0]}`)
-  return toIndex(m.array('faces') as AnyTyped)
+  return toIndex(arrayOf(m, 'faces') as AnyTyped)
 }
 /** a surface's `edges` [e x 2] when it holds them (an edge field needs them), else null */
 export function edgesOf(m: Manifold): Uint32Array | null {
@@ -106,7 +125,7 @@ export function edgesOf(m: Manifold): Uint32Array | null {
   const n = cellsOf(m, 1)
   const { shape } = m.array_source('edges')
   if (!shapeIs(shape, 2) || (n != null && shape[0] !== n)) throw new Error(`manifold ${m.name}: its edges array [${shape.join(', ')}] does not match its ${n} edges`)
-  return toIndex(m.array('edges') as AnyTyped)
+  return toIndex(arrayOf(m, 'edges') as AnyTyped)
 }
 
 /** THE ONE PLACE a Manifold becomes a placement. */

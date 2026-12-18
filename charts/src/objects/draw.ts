@@ -31,7 +31,7 @@ import type { LinePlacement } from '../placement/linePlacement'
 import type { MeshPlacement } from '../placement/meshPlacement'
 import type { PointsPlacement } from '../placement/pointsPlacement'
 import type { DeviceArray, Field, Manifold, NxrArray, Selection } from './core'
-import { attribute, cellsOf, edgesOf, elementOf, facesOf, kindOf, manifoldIdOf, placementOf, positionsOf, toFloat32, type ProductPlacement } from './fromManifold'
+import { arrayOf, arrayReadBefore, readArrays, attribute, cellsOf, edgesOf, elementOf, facesOf, kindOf, manifoldIdOf, placementOf, positionsOf, toFloat32, type ProductPlacement } from './fromManifold'
 
 /** How a drawing looks: the chart's own options. */
 export interface DrawOptions {
@@ -77,7 +77,7 @@ function manifoldOf(object: Field | Selection, options: DrawOptions): Manifold {
 
 /** the values of a field as the chart can use them: a CPU float32 array, or a storage node read where it is */
 function valuesOf(field: Field): { source: FieldSource; array: Float32Array | null; length: number } {
-  const held: Held = field.values
+  const held: Held = (arrayReadBefore(field, 'values') ?? field.values) as Held
   if (isDevice(held)) {
     const length = held.shape.reduce((a, b) => a * b, 1)
     if (isStorageNode(held.owner)) return { source: held.owner as FieldSource, array: null, length }
@@ -225,7 +225,7 @@ function drawSelection(axes: Axes, selection: Selection, options: DrawOptions): 
   const names = selection.array_names()
   const array = ['cells', 'indices', 'members'].find((n) => names.includes(n)) ?? names[0]
   if (!array) throw new Error(`axes.draw: selection ${selection.name} holds no array of cells`)
-  const members = selection.array(array) as unknown as ArrayLike<number | bigint>
+  const members = arrayOf(selection, array) as unknown as ArrayLike<number | bigint>
   const count = cellsOf(manifold, 0)
   if (count == null) throw new Error(`axes.draw: ${manifold.name} states no count of vertices`)
   const mask = new Float32Array(count)
@@ -276,10 +276,18 @@ export function draw(axes: Axes, object: Manifold | Field | Selection, options: 
   }
 }
 
-/** `draw`, after the values of a field held in a device buffer the chart does not share are read back (the slow path) */
+/** `draw`, after the arrays it needs are read: through the face's `array_io` where the face reads a folder asynchronously (a stored object in the
+ *  browser module), and a field held in a device buffer the chart does not share read back (the slow path) */
 export async function drawAsync(axes: Axes, object: Manifold | Field | Selection, options: DrawOptions = {}): Promise<Drawable> {
-  if (classOf(object) === 'field') {
-    const held: Held = (object as Field).values
+  const geometry = ['positions', 'faces', 'edges']
+  const kind = classOf(object)
+  if (kind === 'manifold') await readArrays(object, geometry)
+  else if (kind === 'field' || kind === 'selection') {
+    await readArrays(object, (object as Manifold).array_names())
+    if (options.on) await readArrays(options.on, geometry)
+  }
+  if (kind === 'field') {
+    const held: Held = (arrayReadBefore(object as Field, 'values') ?? (object as Field).values) as Held
     if (isDevice(held) && !isStorageNode(held.owner)) await held.prepare()
   }
   return draw(axes, object, options)

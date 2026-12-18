@@ -1,0 +1,66 @@
+import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { page } from '@vitest/browser/context'
+import { ChartSession, loadColormapLibrary } from '../../src/index'
+import { assertWebGPU, hasWebGPU } from '../../src/testing/gpu'
+import { Surface } from '../../src/Surface'
+import { Volume } from '../../src/Volume'
+import { drawAnalytic, drawFromDataset, layout } from './milestone'
+
+declare const __NXR_NEURO__: string
+declare const __NXR_DATASET__: { root: string; files: string[] }
+declare const __NXR_SCREENSHOT__: string
+declare const __NXR_COLORMAPS__: string
+
+/** a dataset folder served by the test's server, copied into the origin-private file system, which the core is then granted (a picker cannot be
+ *  clicked by a headless check) */
+async function seeded(): Promise<FileSystemDirectoryHandle> {
+  const root = await navigator.storage.getDirectory()
+  await root.removeEntry('dataset', { recursive: true }).catch(() => {})
+  const folder = await root.getDirectoryHandle('dataset', { create: true })
+  for (const file of __NXR_DATASET__.files) {
+    let at = folder
+    const parts = file.split('/')
+    for (const part of parts.slice(0, -1)) at = await at.getDirectoryHandle(part, { create: true })
+    const out = await (await at.getFileHandle(parts.at(-1)!, { create: true })).createWritable()
+    await out.write(await (await fetch(`${__NXR_DATASET__.root}/${file}`)).arrayBuffer())
+    await out.close()
+  }
+  return folder
+}
+
+describe('the charts draw the core\'s objects', () => {
+  let chart: ChartSession, container: HTMLElement, nxr: any
+  const gpuErrors: string[] = []
+  beforeAll(async () => {
+    expect(await hasWebGPU()).toBe(true)
+    await page.viewport(1280, 480)   // the three panels on screen: a canvas outside the page's viewport is not composited into the screenshot
+    nxr = await (await import(/* @vite-ignore */ __NXR_NEURO__ + '/web.mjs')).nxrSession()
+    chart = new ChartSession({ backgroundColor: 0xffffff }); await chart.init()
+    assertWebGPU(chart.renderer)
+    await loadColormapLibrary('default', __NXR_COLORMAPS__)
+    ;(chart.renderer as any).backend.device.addEventListener('uncapturederror', (e: any) => gpuErrors.push(String(e.error?.message ?? e)))
+    container = document.createElement('div')
+    Object.assign(container.style, { display: 'flex', width: '1200px', height: '400px' })
+    for (let k = 0; k < 3; k++) { const panel = document.createElement('div'); Object.assign(panel.style, { width: '400px', height: '400px' }); container.appendChild(panel) }
+    document.body.appendChild(container)
+  })
+  afterAll(() => { chart?.dispose(); container?.remove() })
+
+  it('A: analytic objects with fields by formula, and B: a dataset read from a folder', async () => {
+    const { figures, axes } = await layout(chart, [...container.children] as HTMLElement[])
+    const [sphereAxes, volumeAxes, datasetAxes] = axes
+    const a = drawAnalytic(nxr, sphereAxes!, volumeAxes!)
+    expect(a.map((d) => d.values)).toEqual([2562, 24 * 24 * 24])
+    expect(sphereAxes!.drawables.some((c) => c instanceof Surface)).toBe(true)
+    expect(volumeAxes!.drawables.some((c) => c instanceof Volume)).toBe(true)
+    const b = await drawFromDataset(nxr, await seeded(), datasetAxes!)
+    expect(b.values).toBe(2562)
+    expect(datasetAxes!.drawables.some((c) => c instanceof Surface)).toBe(true)
+    chart.start()   // the session's loop, as the page runs it: every figure painted each frame
+    for (let frame = 0; frame < 10; frame++) await new Promise((r) => requestAnimationFrame(() => r(null)))
+    await (chart.renderer as any).backend.device.queue.onSubmittedWorkDone()
+    expect(gpuErrors).toEqual([])
+    if (__NXR_SCREENSHOT__) await page.screenshot({ path: __NXR_SCREENSHOT__, element: container })
+    for (const figure of figures) figure.dispose()
+  })
+})

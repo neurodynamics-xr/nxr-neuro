@@ -342,6 +342,8 @@ class Manifold : public Node, public std::enable_shared_from_this<Manifold> {
   friend class Subject;
   friend std::shared_ptr<Manifold> product(const std::vector<std::shared_ptr<Manifold>>& factors);
   Json own_;   // the topology's and geometry's properties, read when the instance is made
+  Json labelling_text(const std::string& name) const;
+  mutable std::map<std::string, Json> labels_read_;   // `names`, `units` of a stored manifold: its labelling's rows read once, then answered from here
   std::vector<std::shared_ptr<Manifold>> factors_;  // a made product's factors, in order
   std::shared_ptr<const ArraySource> grid_tree_;  // a made surface's given grid tree (codes), and its record
   Json grid_tree_record_;

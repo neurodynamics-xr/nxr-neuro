@@ -1,0 +1,48 @@
+/**
+ * The two checks of the charts on nxr-neuro's classes, drawn into one figure:
+ *   A. objects made from attributes and formulas, with no file: an analytic sphere (a session operation, L-M26) and a volume (Manifold.volume), each
+ *      with a field whose values are a formula in the manifold's own coordinates (an `expression` operator, run by operations.execute);
+ *   B. objects read from a dataset: a subject's surface and a field on it, opened from a folder (the browser's file system) through the core.
+ * Every object is the core's own class from its WebAssembly face; the charts choose each drawing from the object's attributes (`axes.draw`).
+ */
+import { createFigure, type Figure } from '../../src/Figure'
+import type { ChartSession } from '../../src/ChartSession'
+import type { Axes } from '../../src/Axes'
+
+type Nxr = any   // the browser face (bindings/wasm-io/js/web.d.ts): the core's session and classes
+
+export interface Drawn { axes: Axes; what: string; values: number }
+
+/** A: an analytic sphere and a volume, each with a field by formula */
+export function drawAnalytic(nxr: Nxr, sphereAxes: Axes, volumeAxes: Axes): Drawn[] {
+  const session = new nxr.Session()
+  const made = session.analytic_surface('sphere', { subdivisions: 4, radius: 50, name: 'sphere' })
+  const sphere = session.object(made.arguments.made.surface)
+  const wave = nxr.Operator.function('expression', sphere, sphere, { expression: 'z / 50 * cos(3 * atan2(y, x))' }, {}, 'wave')
+  const volume = nxr.Manifold.volume([24, 24, 24], { voxel_to_mm: [4, 0, 0, -46, 0, 4, 0, -46, 0, 0, 4, -46, 0, 0, 0, 1], name: 'lattice' })
+  const blob = nxr.Operator.function('expression', volume, volume, { expression: 'exp(-((x - 10)^2 + y^2 + (z + 5)^2) / 450)' }, {}, 'blob')
+  const out = nxr.operations.execute({ steps: [{ operator: wave, output: 'wave' }, { operator: blob, output: 'blob' }], held: ['wave', 'blob'] })
+  sphereAxes.draw(out.wave, { on: sphere, colormap: 'viridis' })
+  volumeAxes.draw(out.blob, { on: volume, colormap: 'inferno' })
+  return [
+    { axes: sphereAxes, what: `a field by formula on an analytic sphere (${sphere.properties().n_vertices} vertices)`, values: out.wave.values.length },
+    { axes: volumeAxes, what: 'a field by formula on a volume (24 x 24 x 24 voxels)', values: out.blob.values.length },
+  ]
+}
+
+/** B: a subject's surface and a field on it, read from a dataset in a folder the page was granted */
+export async function drawFromDataset(nxr: Nxr, folder: FileSystemDirectoryHandle, axes: Axes, names = { subject: 'S1', surface: 'sphere', field: 'pattern' }): Promise<Drawn> {
+  const grant = await nxr.grant(folder, { mode: 'read' })
+  const dataset = await nxr.open_dataset_io(grant.root)
+  const subject = await dataset.subject_io(names.subject)
+  const surface = await subject.manifold_io(names.surface)
+  const field = await subject.field_io(names.field)
+  await axes.drawAsync(field, { on: surface, colormap: 'cividis' })
+  return { axes, what: `a field read from a dataset, on its subject's surface (${surface.properties().n_vertices} vertices)`, values: Number(field.properties().n_values) }
+}
+
+/** three figures side by side, one 3-D axes each, on one chart session (its multiple-canvas mode): `containers` are their three elements */
+export async function layout(chart: ChartSession, containers: HTMLElement[]): Promise<{ figures: Figure[]; axes: Axes[] }> {
+  const figures = await Promise.all(containers.map((container) => createFigure({ container, session: chart, backgroundColor: 0xffffff })))
+  return { figures, axes: figures.map((f) => f.axes({ projection: '3d', upAxis: 'z' })) }
+}

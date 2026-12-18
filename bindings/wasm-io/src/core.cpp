@@ -206,6 +206,21 @@ val js_list(const std::vector<std::shared_ptr<T>>& v) {
   for (const auto& x : v) a.call<void>("push", js_instance(x));
   return a;
 }
+
+#ifdef NXR_WEB_STORE
+// an object opened from a granted folder comes back with its attributes read (inside the call that may wait), so its properties are answered from the
+// rows it holds, synchronously, as an object anywhere else answers them; its arrays are still read only when asked (array_io)
+val opened(std::shared_ptr<cl::Instance> p) {
+  if (p) p->properties();
+  return js_instance(std::move(p));
+}
+template <class T>
+val opened_list(const std::vector<std::shared_ptr<T>>& v) {
+  for (const auto& x : v)
+    if (x) x->properties();
+  return js_list(v);
+}
+#endif
 template <class T>
 std::shared_ptr<T> opt(const val& v, const char* what) {   // an Instance or null
   if (v.isUndefined() || v.isNull()) return nullptr;
@@ -871,26 +886,26 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
   // module suspends while the browser's file calls settle). Only these may read or write /granted; a synchronous call that reaches it is refused by the browser.
   function("session_apply_io", +[](Session& s, const std::string& op) { return guard([&] { return s.s->apply(operation_of(op)).to_json().dump(); }); }, emscripten::async());
   function("open_dataset_io", +[](const std::string& folder) { return guard([&] { return js_instance(cl::Dataset::open(folder)); }); }, emscripten::async());
-  function("subject_io", +[](const Instance& i, const std::string& n) { return guard([&] { return js_instance(i.as<cl::Dataset>("dataset")->subject(n)); }); }, emscripten::async());
+  function("subject_io", +[](const Instance& i, const std::string& n) { return guard([&] { return opened(i.as<cl::Dataset>("dataset")->subject(n)); }); }, emscripten::async());
   function("node_io", +[](const Instance& i, const std::string& cls, const std::string& n) {   // a subject's manifold, field, selection or operator, by name or id
     return guard([&] {
       const auto s = i.as<cl::Subject>("subject");
-      if (cls == "manifold") return js_instance(s->manifold(n));
-      if (cls == "field") return js_instance(s->field(n));
-      if (cls == "selection") return js_instance(s->selection(n));
-      if (cls == "operator") return js_instance(s->operator_(n));
+      if (cls == "manifold") return opened(s->manifold(n));
+      if (cls == "field") return opened(s->field(n));
+      if (cls == "selection") return opened(s->selection(n));
+      if (cls == "operator") return opened(s->operator_(n));
       throw std::invalid_argument("a node is a manifold, field, selection or operator (got '" + cls + "')");
     });
   }, emscripten::async());
   function("relation_io", +[](const Instance& i, const std::string& n) { return guard([&] { return related(i.p->relation(n)); }); }, emscripten::async());
   function("list_io", +[](const Instance& i, const std::string& what) {   // a dataset's subjects, or a subject's manifolds, fields, selections or operators
     return guard([&] {
-      if (what == "subjects") return js_list(i.as<cl::Dataset>("dataset")->subjects());
+      if (what == "subjects") return opened_list(i.as<cl::Dataset>("dataset")->subjects());
       const auto s = i.as<cl::Subject>("subject");
-      if (what == "manifolds") return js_list(s->manifolds());
-      if (what == "fields") return js_list(s->fields());
-      if (what == "selections") return js_list(s->selections());
-      if (what == "operators") return js_list(s->operators());
+      if (what == "manifolds") return opened_list(s->manifolds());
+      if (what == "fields") return opened_list(s->fields());
+      if (what == "selections") return opened_list(s->selections());
+      if (what == "operators") return opened_list(s->operators());
       throw std::invalid_argument("a list is of subjects, manifolds, fields, selections or operators (got '" + what + "')");
     });
   }, emscripten::async());
