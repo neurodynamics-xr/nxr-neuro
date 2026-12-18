@@ -8,7 +8,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <fstream>
+#include <map>
 #include <stdexcept>
+#include <string>
 
 namespace sm = nxr::geometry::surface_measures;
 namespace sr = nxr::geometry::surface_repair;
@@ -135,6 +138,85 @@ void sizes_refused() {
   CHECK(zeroGap);
 }
 
+// ---- the smoothing fallback: the golden (test/golden/repair_smoothing_golden.txt, gen_repair_smoothing.py) is the prototype's, on synthetic pairs ----
+struct Table {
+  std::map<std::string, std::vector<std::vector<double>>> rows;
+  bool read(const std::string& path) {
+    std::ifstream in(path);
+    if (!in) return false;
+    std::string name;
+    std::size_t r, c;
+    while (in >> name >> r >> c) {
+      auto& t = rows[name];
+      t.assign(r, std::vector<double>(c));
+      for (auto& row : t) for (double& v : row) in >> v;
+    }
+    return true;
+  }
+  double one(const std::string& name, std::size_t col = 0) const { return rows.at(name).at(0).at(col); }
+  std::vector<double> flat(const std::string& name) const {
+    std::vector<double> out;
+    for (const auto& row : rows.at(name)) out.insert(out.end(), row.begin(), row.end());
+    return out;
+  }
+};
+
+// a noisy pair the passes leave crossing each other with every vertex on its right side: the crossing patches smoothed, the first time that works kept
+void smoothing_fallback_golden() {
+  Table g;
+  CHECK(g.read(std::string(NXR_TEST_GOLDEN_DIR) + "/repair_smoothing_golden.txt"));
+  if (g.rows.empty()) return;
+  std::vector<std::int32_t> faces;
+  for (double v : g.flat("faces")) faces.push_back(static_cast<std::int32_t>(v));
+  sr::Smoothing smoothing;
+  smoothing.times = g.rows.at("times").at(0);
+  smoothing.rings = static_cast<std::int64_t>(g.one("rings"));
+  for (int k = 0; k < static_cast<int>(g.one("case_count")); ++k) {
+    const std::string at = "_" + std::to_string(k);
+    const auto white = g.flat("white" + at), pial = g.flat("pial" + at);
+    // without the fallback: the prototype's leftover (between-surface crossings only)
+    const auto bare = sr::repairWhitePial(white, pial, faces, g.one("gap"), 100, 4, sr::Smoothing{{}, 2});
+    CHECK_EQ(bare.betweenCrossingBefore, static_cast<std::int64_t>(g.one("before" + at, 2)));
+    CHECK_EQ(bare.betweenCrossingAfter, static_cast<std::int64_t>(g.one("after_passes" + at, 2)));
+    CHECK(bare.betweenCrossingAfter > 0 && bare.whiteCrossingAfter == 0 && bare.pialCrossingAfter == 0 && bare.whiteOutsideAfter == 0 && bare.pialInsideAfter == 0);
+    CHECK(bare.smoothingTime == 0 && bare.smoothedVertices == 0);
+    // with it
+    const auto r = sr::repairWhitePial(white, pial, faces, g.one("gap"), 100, 4, smoothing);
+    CHECK(r.smoothingTime == g.one("time" + at));   // the first time (0.001) leaves crossings and is passed over
+    CHECK_EQ(r.smoothedVertices, static_cast<std::int64_t>(g.one("patch" + at)));
+    CHECK(r.betweenCrossingAfter == 0 && r.whiteCrossingAfter == 0 && r.pialCrossingAfter == 0 && r.whiteOutsideAfter == 0 && r.pialInsideAfter == 0);
+    CHECK_EQ(count(sm::selfIntersections(r.white, faces)), std::int64_t(0));
+    double sums[2][3] = {{0, 0, 0}, {0, 0, 0}};
+    for (std::size_t v = 0; v < r.white.size() / 3; ++v)
+      for (std::size_t a = 0; a < 3; ++a) { sums[0][a] += r.white[3 * v + a]; sums[1][a] += r.pial[3 * v + a]; }
+    for (std::size_t a = 0; a < 3; ++a) {
+      CHECK(std::abs(sums[0][a] - g.one("white_sum" + at, a)) < 1e-6);
+      CHECK(std::abs(sums[1][a] - g.one("pial_sum" + at, a)) < 1e-6);
+    }
+    // only the patch moved: a vertex far from every crossing keeps its place
+    std::int64_t moved = 0, same = 0;
+    for (std::size_t v = 0; v < white.size() / 3; ++v) {
+      bool equal = true;
+      for (std::size_t a = 0; a < 3; ++a) equal = equal && r.white[3 * v + a] == white[3 * v + a] && r.pial[3 * v + a] == pial[3 * v + a];
+      (equal ? same : moved) += 1;
+    }
+    CHECK(same > 0 && moved > 0);
+  }
+}
+
+void smoothing_refused() {
+  const Mesh white = scaled(icosphere(3), 10), pial = scaled(icosphere(3), 12);
+  const auto refused = [&](const sr::Smoothing& s) {
+    try { sr::repairWhitePial(white.V, pial.V, white.F, 0.1, 100, 4, s); } catch (const std::invalid_argument&) { return true; }
+    return false;
+  };
+  CHECK(refused(sr::Smoothing{{1.0, 1.0}, 2}));   // increasing times
+  CHECK(refused(sr::Smoothing{{0.0}, 2}));        // above 0
+  CHECK(refused(sr::Smoothing{{1.0}, -1}));       // rings 0 or more
+  const auto clean = sr::repairWhitePial(white.V, pial.V, white.F, 0.1);   // a clean pair needs no fallback: none runs
+  CHECK(clean.smoothingTime == 0 && clean.betweenCrossingBefore == 0 && clean.betweenCrossingAfter == 0);
+}
+
 }  // namespace
 
 int main() {
@@ -145,5 +227,7 @@ int main() {
   white_patch_kept_apart();
   clean_pair_unchanged();
   sizes_refused();
+  smoothing_fallback_golden();
+  smoothing_refused();
   return nxrtest::finish("test_surface_repair");
 }

@@ -3,6 +3,11 @@
 ## Unreleased (0.5.26 to 0.5.39)
 
 ### Added
+- THE SMOOTHING FALLBACK of `repair_white_pial` (L-M29, `repairWhitePial`): when the passes leave crossings, the crossing patches of both surfaces (the vertices of the crossing faces
+  and of the wrong-side vertices, grown by `smoothing_rings` rings, default 2) are smoothed implicitly, `(I + t L) x = x0` with the others held, for each of `smoothing_times` in turn
+  (default 1, 2, 4, 8, 16, 32, 64; the empty list: none; all stated in the derivation), the passes run again after each, and the first time that leaves nothing is kept. The record gains
+  `white_pial_crossing_before` and `_after` (a face crossing the other surface, which the passes did not count), `smoothing_time` and `smoothed_vertices`. The golden is the prototype
+  (`gen_repair_smoothing.py`: noisy synthetic pairs the passes leave crossing each other with every vertex on its right side). On every face.
 - THE MAKES `repair_shells` and `check_shells` (L-M29, `nxr::geometry::nested_shells`): an ordered list of closed surfaces, each with its own faces (an inner skull, an outer skull, a scalp),
   repaired to a gap (one number, or one for each neighbouring pair; no default) or only measured. The repair is `repairWhitePial`'s passes for N shells: every vertex of an inner shell at
   least `gap` inside the next and every vertex of an outer at least `gap` outside the inner, vertex to surface (the gap between two edges is not guaranteed: the check measures it

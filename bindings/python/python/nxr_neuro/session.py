@@ -241,9 +241,13 @@ class Session:
     def repair_white_pial(self, white, pial, gap: float, **options) -> dict:
         """A WHITE AND PIAL PAIR REPAIRED (L-M29) made in the session: `white` and `pial`, surface manifolds of one topology (the same faces), `gap` (above 0, in the
         positions' unit: it has no default), `max_rounds` (100, rounds of averaging that remove a surface's self-intersections) and `max_passes` (4, passes until one
-        moves nothing). Its made objects' ids are `result["arguments"]["made"]` and derive from the inputs and the options: `white` and `pial` (the repaired surfaces,
-        manifolds named as the inputs with " repaired") and `record` (a manifold of one point) with the scalar fields `passes` and the counts `white_crossing`,
-        `pial_crossing`, `white_outside`, `pial_inside` before (`<count>_before`, the first pass) and after (`<count>_after`)"""
+        moves nothing). When the passes leave crossings (a face crossing its own surface or the other, a vertex on the wrong side) the SMOOTHING FALLBACK runs:
+        `smoothing_times` (default 1, 2, 4, 8, 16, 32, 64: above 0 and increasing; the empty list: no fallback) and `smoothing_rings` (2: rings of neighbours the
+        crossing patch is grown by): the patch of both surfaces is replaced by its implicit umbrella smoothing for each time in turn, the passes run again after
+        each, and the first time that leaves nothing is kept. Its made objects' ids are `result["arguments"]["made"]` and derive from the inputs and the options:
+        `white` and `pial` (the repaired surfaces, manifolds named as the inputs with " repaired") and `record` (a manifold of one point) with the scalar fields
+        `passes` and the counts `white_crossing`, `pial_crossing`, `white_outside`, `pial_inside` before (`<count>_before`, the first pass) and after (`<count>_after`),
+        `white_pial_crossing_before` and `_after` (faces crossing the OTHER surface), `smoothing_time` (the time kept; 0: none) and `smoothed_vertices`"""
         return self.do("repair_white_pial", white=_id(white), pial=_id(pial), gap=gap, **options)
 
     def thickness(self, white, pial, cap: float) -> dict:

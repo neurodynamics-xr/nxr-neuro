@@ -120,7 +120,8 @@ std::vector<std::string> roles(const std::string& operation, const Json& argumen
   if (operation == "parametric") return {"surface"};
   if (operation == "slice") return {"first_line", "second_line", "manifold", "operator"};
   if (operation == "repair_white_pial") return {"white", "pial", "record", "passes", "white_crossing_before", "pial_crossing_before", "white_outside_before", "pial_inside_before",
-                                                "white_crossing_after", "pial_crossing_after", "white_outside_after", "pial_inside_after"};
+                                                "white_crossing_after", "pial_crossing_after", "white_outside_after", "pial_inside_after",
+                                                "white_pial_crossing_before", "white_pial_crossing_after", "smoothing_time", "smoothed_vertices"};
   if (operation == "repair_shells" || operation == "check_shells") {   // one a shell (the shells' count from the argument), then the record and its fields
     const std::size_t n = arguments.contains("shells") && arguments["shells"].is_array() ? arguments["shells"].size() : 0;
     if (n < 2) return {};   // refused when applied, with the reason
@@ -711,7 +712,24 @@ Json repair_white_pial_parameters(const Json& a) {
   const std::string op = "repair_white_pial: ";
   const double gap = number_argument(a, "gap", op, std::nullopt);
   if (gap <= 0) throw std::invalid_argument(op + "`gap` is above 0, in the positions' unit");
-  return Json{{"gap", gap}, {"max_rounds", whole_argument(a, "max_rounds", op, 100)}, {"max_passes", whole_argument(a, "max_passes", op, 4)}};
+  // the smoothing fallback's times (above 0, increasing; the empty list: no fallback) and rings (0 or more), stated with the function's values when not given
+  const geometry::surface_repair::Smoothing defaults;
+  std::vector<double> times = defaults.times;
+  if (a.contains("smoothing_times") && !a["smoothing_times"].is_null()) {
+    if (!a["smoothing_times"].is_array()) throw std::invalid_argument(op + "`smoothing_times` is a list of times (above 0, increasing; the empty list: no fallback), not " + a["smoothing_times"].dump());
+    times.clear();
+    for (const auto& v : a["smoothing_times"]) {
+      if (!v.is_number() || !std::isfinite(v.get<double>()) || v.get<double>() <= 0 || (!times.empty() && v.get<double>() <= times.back()))
+        throw std::invalid_argument(op + "`smoothing_times` are finite numbers above 0 and increasing, not " + a["smoothing_times"].dump());
+      times.push_back(v.get<double>());
+    }
+  }
+  std::int64_t rings = defaults.rings;
+  if (a.contains("smoothing_rings") && !a["smoothing_rings"].is_null()) {
+    if (!a["smoothing_rings"].is_number_integer() || a["smoothing_rings"].get<std::int64_t>() < 0) throw std::invalid_argument(op + "`smoothing_rings` is a whole number of 0 or more, not " + a["smoothing_rings"].dump());
+    rings = a["smoothing_rings"].get<std::int64_t>();
+  }
+  return Json{{"gap", gap}, {"max_rounds", whole_argument(a, "max_rounds", op, 100)}, {"max_passes", whole_argument(a, "max_passes", op, 4)}, {"smoothing_times", times}, {"smoothing_rings", rings}};
 }
 
 Json repair_white_pial_ids(const Json& a) {
@@ -726,8 +744,11 @@ Made repair_white_pial(const std::shared_ptr<cl::Manifold>& white, const std::sh
   const SurfacePair pair = surface_pair(white, pial, "repair_white_pial");
   geometry::surface_repair::RepairedPair repaired;
   try {
+    geometry::surface_repair::Smoothing smoothing;
+    smoothing.times = parameters["smoothing_times"].get<std::vector<double>>();
+    smoothing.rings = parameters["smoothing_rings"].get<std::int64_t>();
     repaired = geometry::surface_repair::repairWhitePial(pair.white, pair.pial, pair.faces, parameters["gap"].get<double>(), parameters["max_rounds"].get<std::int64_t>(),
-                                                         parameters["max_passes"].get<std::int64_t>());
+                                                         parameters["max_passes"].get<std::int64_t>(), smoothing);
   } catch (const std::invalid_argument& e) {
     throw std::invalid_argument(op + e.what());
   }
@@ -747,7 +768,9 @@ Made repair_white_pial(const std::shared_ptr<cl::Manifold>& white, const std::sh
               {"white_crossing_before", count(first.whiteCrossing), "1"}, {"pial_crossing_before", count(first.pialCrossing), "1"},
               {"white_outside_before", count(first.whiteOutside), "1"}, {"pial_inside_before", count(first.pialInside), "1"},
               {"white_crossing_after", count(repaired.whiteCrossingAfter), "1"}, {"pial_crossing_after", count(repaired.pialCrossingAfter), "1"},
-              {"white_outside_after", count(repaired.whiteOutsideAfter), "1"}, {"pial_inside_after", count(repaired.pialInsideAfter), "1"}});
+              {"white_outside_after", count(repaired.whiteOutsideAfter), "1"}, {"pial_inside_after", count(repaired.pialInsideAfter), "1"},
+              {"white_pial_crossing_before", count(repaired.betweenCrossingBefore), "1"}, {"white_pial_crossing_after", count(repaired.betweenCrossingAfter), "1"},
+              {"smoothing_time", repaired.smoothingTime, "1"}, {"smoothed_vertices", count(repaired.smoothedVertices), "1"}});
   return made;
 }
 
