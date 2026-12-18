@@ -1,6 +1,7 @@
 // nxr::session — the session's operations that make operators (makes.h).
 #include "makes.h"
 #include "makes_lattice.h"
+#include "makes_product.h"
 
 #include <algorithm>
 #include <array>
@@ -105,6 +106,7 @@ std::vector<std::int64_t> members_of(const Json& a, std::int64_t size) {
 
 std::vector<std::string> roles(const std::string& operation, const Json& arguments, const Find& find) {
   if (is_lattice_make(operation)) return lattice_roles(operation, arguments);
+  if (is_product_make(operation)) return product_roles(operation, arguments);
   if (operation == "filterbank_design") {
     std::vector<std::int64_t> members;
     if (arguments.contains("members") && arguments["members"].is_array()) members = members_of(arguments, std::numeric_limits<std::int64_t>::max());
