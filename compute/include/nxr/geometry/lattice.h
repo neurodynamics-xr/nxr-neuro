@@ -18,6 +18,14 @@ enum class Outside { border, fill };
 std::vector<double> sample(const std::vector<double>& values, std::array<std::int64_t, 3> counts, const std::vector<double>& points,
                            Interpolation interpolation, Outside outside, double fill);
 
+/** a lattice of `channels` values a voxel ([voxels x channels], the channels fastest) read at `count` points (voxel indices, [count x 3]) into out [count x
+ *  channels]: the read `sample` makes, each point's corners and weights found once and applied to all its channels (each corner's channels are contiguous, so a
+ *  point reads 8 runs of `channels` values). T is float or double: the values are read and written in their own precision, the weights in double. With T double
+ *  and one channel the values equal `sample`'s exactly. */
+template <typename T>
+void sampleChannels(const T* values, std::array<std::int64_t, 3> counts, std::int64_t channels, const double* points, std::int64_t count,
+                    Interpolation interpolation, Outside outside, double fill, T* out);
+
 /** the lattice's values read at points in MILLIMETRES [m x 3]: each point is brought to voxel indices by the inverse of `voxel_to_mm`, a row-major [4 x 4] affine from a
  *  voxel index to millimetres (its last row 0 0 0 1, its linear part invertible), then read as `sample` does. Throws std::invalid_argument for a singular map. */
 std::vector<double> sampleMillimetres(const std::vector<double>& values, std::array<std::int64_t, 3> counts, const std::array<double, 16>& voxel_to_mm,
