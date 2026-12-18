@@ -13,6 +13,7 @@
 
 #include "makes.h"
 #include "makes_lattice.h"
+#include "makes_surface_fit.h"
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/pipelines/input.h"
 #include "nxr/spectral_geometry/dirac.h"
@@ -170,6 +171,41 @@ Realisation lattice_node(const std::string& library_id, const std::string& make,
   return r;
 }
 
+// A NODE THAT IS A SURFACE FIT MAKE (makes_surface_fit.h), as a lattice make's node: its ports are the make's arguments, except the ports `white_<i>` and `pial_<i>`, which are
+// gathered into the lists `whites` and `pials` in the order of i (one pair a hemisphere)
+Realisation surface_fit_node(const std::string& library_id, const std::string& make) {
+  Realisation r;
+  r.library_id = library_id;
+  r.run_ordered = [make](const Objects& in, const Json& with, const std::vector<std::pair<std::string, std::string>>& outs) {
+    Json a = with.is_object() ? with : Json::object();
+    std::map<std::string, std::shared_ptr<cl::Instance>> by_id;
+    std::map<int, std::string> whites, pials;
+    for (const auto& [port, object] : in) {
+      if (!object) continue;
+      by_id[object->id()] = object;
+      if (port.rfind("white_", 0) == 0) whites[std::stoi(port.substr(6))] = object->id();
+      else if (port.rfind("pial_", 0) == 0) pials[std::stoi(port.substr(5))] = object->id();
+      else a[port] = object->id();
+    }
+    if (!whites.empty() || !pials.empty()) {
+      a["whites"] = Json::array();
+      a["pials"] = Json::array();
+      for (const auto& [i, id] : whites) a["whites"].push_back(id);
+      for (const auto& [i, id] : pials) a["pials"].push_back(id);
+    }
+    const std::vector<std::string> roles = makes::surface_fit_roles(make, a);
+    if (roles.empty()) makes::surface_fit_ids(make, a);   // arguments that do not fit: refused with the reason
+    Json made = Json::object();
+    for (std::size_t k = 0; k < roles.size(); ++k) made[roles[k]] = k < outs.size() ? outs[k].second : io::uuid7();
+    a["made"] = made;
+    const makes::Made objects = makes::surface_fit_make(make, [&](const std::string& id) { return by_id.at(id); }, a);
+    Objects out;
+    for (std::size_t k = 0; k < roles.size() && k < objects.size(); ++k) out[k < outs.size() ? outs[k].first : roles[k]] = objects[k];
+    return out;
+  };
+  return r;
+}
+
 const std::map<std::string, Realisation>& realisations() {
   static const std::map<std::string, Realisation> r = {
       {"geometry.intrinsic", {"L-M05", intrinsic}},
@@ -207,6 +243,11 @@ const std::map<std::string, Realisation>& realisations() {
       {"geometry.lattice_monogenic", lattice_node("L-T02", "lattice_monogenic", Json::object())},
       {"geometry.lattice_sheet_position", lattice_node("L-S13", "sheet_position", Json::object())},
       {"geometry.lattice_sheet_width", lattice_node("L-ME20", "sheet_width", Json::object())},
+      {"geometry.surface_fit", surface_fit_node("L-C07", "surface_fit")},
+      {"geometry.surface_regrow", surface_fit_node("L-M36", "surface_regrow")},
+      {"geometry.surface_noncrossing", surface_fit_node("L-M29", "surface_noncrossing")},
+      {"geometry.surface_facing_gaps", surface_fit_node("L-ME21", "surface_facing_gaps")},
+      {"geometry.surface_crossings", surface_fit_node("L-M29", "surface_crossings")},
   };
   return r;
 }
@@ -544,8 +585,10 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
       rq.arrays[part] = bytes_of(*array_of(*node, part), part);
     }
     io::task::keep_object(rq);
-    if (const auto manifold = std::dynamic_pointer_cast<cl::Manifold>(object); manifold && manifold->kind() == std::optional<std::string>("volume")) {
-      // a made volume is kept with its placement (its axes and voxel-to-mm transform), which its properties are read from
+    if (const auto manifold = std::dynamic_pointer_cast<cl::Manifold>(object); manifold && (manifold->kind() == std::optional<std::string>("volume") || manifold->kind() == std::optional<std::string>("surface") ||
+                                                                                          manifold->kind() == std::optional<std::string>("points"))) {
+      // a made volume is kept with its placement (its axes and voxel-to-mm transform), which its properties are read from; a made surface or points with
+      // theirs, the torsor field of their positions (its values are the manifold's positions, written with it)
       std::vector<io::ObjectRecord> placed = cl::placement_records(object->id());
       if (!placed.empty()) {
         for (auto& rec : placed)
@@ -562,6 +605,8 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
         pq.id = placed.back().id();
         pq.records = std::move(placed);
         pq.created_by = rq.created_by;
+        for (const auto& a : pq.records.back().arrays)   // the positions' values held in memory: the manifold's positions
+          if (a.value("layout", std::string()) != "analytic") pq.arrays[a.value("part", std::string())] = bytes_of(*manifold->array("positions"), "positions");
         io::task::keep_object(pq);
       }
     }

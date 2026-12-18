@@ -528,3 +528,8 @@ node	geometry.lattice_argmax_levels	-	composite
 node	geometry.lattice_monogenic	-	composite
 node	geometry.lattice_sheet_position	-	composite
 node	geometry.lattice_sheet_width	-	composite
+node	geometry.surface_fit	-	composite
+node	geometry.surface_regrow	-	composite
+node	geometry.surface_noncrossing	-	composite
+node	geometry.surface_facing_gaps	-	composite
+node	geometry.surface_crossings	-	composite

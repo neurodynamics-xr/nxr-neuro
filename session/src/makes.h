@@ -6,8 +6,10 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <vector>
 
+#include "nxr/geometry/volume_registration.h"
 #include "nxr/io/classes/classes.h"
 #include "nxr/io/json_text.h"
 
@@ -29,6 +31,24 @@ std::optional<std::vector<std::int64_t>> betti_of(const std::shared_ptr<io::clas
 std::vector<std::int64_t> betti_of(const std::shared_ptr<io::classes::Manifold>& manifold, const std::shared_ptr<io::classes::Operator>& boundary);
 /** keep them as the made manifold's homology rows (io's keep_homology) when it has none; a manifold nothing is found for is left without (its properties null) */
 void keep_homology(const std::shared_ptr<io::classes::Manifold>& manifold);
+
+/** ONE RECORD of a make's numbers: a manifold of one point (role "record", named `title`) and on it a scalar field a number (role, value, unit) */
+void put_record(Made& made, const Json& ids, const std::string& title, const std::vector<std::tuple<std::string, double, std::string>>& numbers);
+/** a field on a volume: the volume's lattice (counts, voxel-to-mm, row-major values the last axis fastest), one channel; std::invalid_argument naming `role` otherwise */
+struct VolumeField {
+  geometry::Volume volume;
+  std::shared_ptr<io::classes::Manifold> lattice;
+};
+VolumeField volume_of_field(const std::shared_ptr<io::classes::Field>& field, const std::string& operation, const char* role);
+/** a white and a pial surface of one topology: their positions and the faces they share (std::invalid_argument when they are not surfaces of one topology) */
+struct SurfacePair {
+  std::vector<double> white, pial;
+  std::vector<std::int32_t> faces;
+};
+SurfacePair surface_pair(const std::shared_ptr<io::classes::Manifold>& white, const std::shared_ptr<io::classes::Manifold>& pial, const std::string& operation);
+/** a manifold's coordinate system's length unit ("" when it states none), and the coordinate system itself when it is named (null otherwise) */
+std::string unit_of(const std::shared_ptr<io::classes::Manifold>& surface);
+Json frame_of(const std::shared_ptr<io::classes::Manifold>& surface);
 
 /** the made objects' roles of an operation that makes operators, in the order they are made (empty: not such an operation). `arguments` decides the optional
  *  ones (eigensolve: the triangulation when no stored one is named; filterbank_design: one filter a member, every member of the manifold's bank when none

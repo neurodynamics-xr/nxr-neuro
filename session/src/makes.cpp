@@ -1,6 +1,7 @@
 // nxr::session — the session's operations that make operators (makes.h).
 #include "makes.h"
 #include "makes_lattice.h"
+#include "makes_surface_fit.h"
 
 #include <algorithm>
 #include <array>
@@ -105,6 +106,7 @@ std::vector<std::int64_t> members_of(const Json& a, std::int64_t size) {
 
 std::vector<std::string> roles(const std::string& operation, const Json& arguments, const Find& find) {
   if (is_lattice_make(operation)) return lattice_roles(operation, arguments);
+  if (is_surface_fit_make(operation)) return surface_fit_roles(operation, arguments);
   if (operation == "filterbank_design") {
     std::vector<std::int64_t> members;
     if (arguments.contains("members") && arguments["members"].is_array()) members = members_of(arguments, std::numeric_limits<std::int64_t>::max());
@@ -586,6 +588,8 @@ Json derived_ids(const std::string& library, const io::Inputs& inputs, const Jso
   return made;
 }
 
+}  // namespace
+
 // ONE RECORD: a manifold of one point holds the numbers a make reports, each a scalar field named by what it is (the four classes, no array of its own kind)
 void put_record(Made& made, const Json& ids, const std::string& title, const std::vector<std::tuple<std::string, double, std::string>>& numbers) {
   auto record = cl::Manifold::points(cl::memory_source(std::vector<double>{0, 0, 0}, {1, 3}), title, Json(), ids.at("record").get<std::string>());
@@ -594,11 +598,6 @@ void put_record(Made& made, const Json& ids, const std::string& title, const std
     made.push_back(cl::Field::made(record, cl::memory_source(std::vector<double>{value}, {1}), title + " " + role, "scalar", unit, ids.at(role).get<std::string>()));
 }
 
-// a field on a volume: the volume's lattice (counts, voxel-to-mm, row-major values the last axis fastest); one channel
-struct VolumeField {
-  geometry::Volume volume;
-  std::shared_ptr<cl::Manifold> lattice;
-};
 VolumeField volume_of_field(const std::shared_ptr<cl::Field>& field, const std::string& operation, const char* role) {
   if (!field) throw std::invalid_argument(operation + ": `" + role + "` is a field on a volume");
   const auto on = std::get<std::shared_ptr<cl::Manifold>>(field->relation("manifold"));
@@ -627,11 +626,6 @@ VolumeField volume_of_field(const std::shared_ptr<cl::Field>& field, const std::
   return out;
 }
 
-// a white and a pial surface of one topology: positions and the faces they share
-struct SurfacePair {
-  std::vector<double> white, pial;
-  std::vector<std::int32_t> faces;
-};
 SurfacePair surface_pair(const std::shared_ptr<cl::Manifold>& white, const std::shared_ptr<cl::Manifold>& pial, const std::string& operation) {
   for (const auto& [m, role] : {std::pair{white, "white"}, std::pair{pial, "pial"}})
     if (!m || m->kind() != std::optional<std::string>("surface")) throw std::invalid_argument(operation + ": `" + role + "` is a surface manifold");
@@ -651,7 +645,6 @@ Json frame_of(const std::shared_ptr<cl::Manifold>& surface) {
   const Json cs = surface->property("coordinate_system");
   return cs.is_object() && cs.contains("name") ? cs : Json();
 }
-}  // namespace
 
 // REGISTER_AFFINE (L-M28): every option of AffineOptions, stated back in the parameters with the function's value when not given
 Json register_affine_parameters(const Json& a) {

@@ -1,0 +1,169 @@
+# THE GENERATIVE SURFACE FIT: a cortex's white and pial surfaces placed in a T1-weighted volume by the forward model of their interiors and its shape derivative (the composite L-C07),
+# in nodes of the session. The model: the volume is B (c0 + c1 X_pial + c2 X_white), X a surface's interior's indicator through the acquisition's band and point spread, read from its
+# transform by the divergence theorem (a nonuniform transform of the surface measure n dA, L-B10); the levels c and the bias B by least squares. The step: the derivative of the misfit
+# read at every vertex (the adjoint transform), a Gauss-Newton scale, smoothed on the surface coarse to fine. The golden is compute/test/golden/gen_surface_fit.py.
+#
+# THE GRAPH (white first, then the pial re-grown from it; each fit written twice, with the voxel weights when they are named and without them
+# otherwise, since a step's port cannot be absent):
+#   image, the start surfaces --[fit, stage 1]--> fitted whites and pials --[the pial re-grown from each fitted white]--> --[fit, stage 2]--> --[kept from crossing]-->
+#   the final surfaces --[facing gaps of each pial; the faces crossing their own surface and the white]
+# Every value used is stated here (nothing is defaulted in a node). The start surfaces' unit is their coordinate system's (m, cm or mm), or `surface_unit` when it states none;
+# the volume's voxel-to-mm is in millimetres.
+# What it cannot resolve: the fit is a local optimum from its start (a start within about 1 mm); the position of a tight sheet of fluid whose width is kept is weakly fixed by the image
+# (sliding both banks barely changes it); the point spread is fixed here, not fitted.
+#
+# Stored: {white_left}_fit, {pial_left}_fit, {white_right}_fit, {pial_right}_fit (surfaces), {pial_left}_fit_gap, {pial_right}_fit_gap (mm, on the fitted pials),
+# {pial_*}_fit_crossing and {pial_*}_fit_white_crossing (1 on a pial face crossing its own surface, or the white); each step's record and numbers kept with it.
+#
+#   nxr-neuro run surface_fit --dataset <folder> --subject sub-01 --image T1 --white-left lh_white --pial-left lh_pial --white-right rh_white --pial-right rh_pial [--weights mask]
+pipeline: surface_fit
+version: 1
+description: "white and pial surfaces placed in a T1 volume by a generative model of its intensities: the white first, the pial re-grown from it, the pair kept from crossing; facing gaps and crossings measured"
+scope: subject
+
+inputs:
+  image:       {field: any, where: {name: $image}, hint: "name the T1 field on its volume (--image)"}
+  white_left:  {manifold: surface, where: {name: $white_left}, hint: "the left white surface to start from (--white-left)"}
+  pial_left:   {manifold: surface, where: {name: $pial_left}, hint: "the left pial surface to start from, of the white's topology (--pial-left)"}
+  white_right: {manifold: surface, where: {name: $white_right}, hint: "the right white surface to start from (--white-right)"}
+  pial_right:  {manifold: surface, where: {name: $pial_right}, hint: "the right pial surface to start from (--pial-right)"}
+  weights:     {field: any, where: {name: $weights}, when: $weights, hint: "voxel weights on the image's volume (a mask), by name; absent: every voxel of the volume"}
+
+parameters:
+  image:       {default: null, meaning: "the T1 field, one channel on a volume, by name", unit: "-"}
+  white_left:  {default: null, meaning: "the left white surface, by name", unit: "-"}
+  pial_left:   {default: null, meaning: "the left pial surface, by name", unit: "-"}
+  white_right: {default: null, meaning: "the right white surface, by name", unit: "-"}
+  pial_right:  {default: null, meaning: "the right pial surface, by name", unit: "-"}
+  weights:     {default: null, meaning: "voxel weights on the image's volume, by name (optional)", unit: "-"}
+  surface_unit: {default: "", meaning: "the length unit of the start surfaces' positions when their coordinate system states none (m, cm, mm or um); empty: the coordinate system's, refused when it states none", unit: "-"}
+  oversampling: {default: 1.5, meaning: "the nonuniform transform's finer lattice, points a side over the volume's", unit: "-"}
+  width:       {default: 0.7, meaning: "the gridding Gaussian's width, in steps of the finer lattice", unit: "-"}
+  support:     {default: 7, meaning: "the gridding Gaussian's points a side (odd)", unit: points}
+  quadrature:  {default: 3, meaning: "the triangle rule of the surface measure: 1 (the centroid) or 3 (degree 2)", unit: points}
+  point_spread: {default: 0.5, meaning: "the standard deviation of the acquisition's Gaussian point spread", unit: mm}
+  voxel_box:   {default: false, meaning: "whether the voxel's box gain multiplies the acquisition's", unit: "-"}
+  crop_margin: {default: 10.0, meaning: "the margin around the surfaces' bounds the volume is cropped to", unit: mm}
+  crop_multiple: {default: 8, meaning: "the crop's counts are rounded up to multiples of this", unit: points}
+  intensity_quantile: {default: 0.98, meaning: "the volume is divided by this quantile of its positive values in the crop", unit: "-"}
+  band_mask:   {default: false, meaning: "keep the weights only in a band around the start surfaces, away from the medial wall", unit: "-"}
+  band_blur:   {default: 2.0, meaning: "the width of the Gaussian that blurs the start surfaces' indicators for the band", unit: mm}
+  band_low:    {default: 0.03, meaning: "the band's lower edge on a blurred indicator", unit: "-"}
+  band_high:   {default: 0.97, meaning: "the band's upper edge on a blurred indicator", unit: "-"}
+  medial_thickness: {default: 0.3, meaning: "start vertices whose white and pial are closer than this mark the medial wall", unit: mm}
+  medial_blur: {default: 3.0, meaning: "the width of the Gaussian that blurs the medial wall's vertices", unit: mm}
+  medial_level: {default: 0.001, meaning: "voxels where the blurred medial wall is above this share of its peak are left out", unit: "-"}
+  bias_degree: {default: 2, meaning: "the bias' Legendre polynomials' highest total degree", unit: "-"}
+  alternations: {default: 2, meaning: "the alternations of the levels' and the bias' least squares an iteration", unit: "-"}
+  ridge:       {default: 1.0e-9, meaning: "added to the least squares' normal equations' diagonal", unit: "-"}
+  huber:       {default: 0.1, meaning: "Huber's threshold on the residual, in the normalised volume's unit (0: least squares)", unit: "-"}
+  iterations_white: {default: 80, meaning: "the iterations of the first fit (from the start surfaces)", unit: "-"}
+  iterations_pial: {default: 40, meaning: "the iterations of the second fit (from the pial re-grown from the fitted white)", unit: "-"}
+  smoothing_times: {default: [16.0, 8.0, 4.0, 2.0, 1.0], meaning: "the step's smoothing time tau, in turn over the iterations: the gain 1 / (1 + tau lambda) on the surface's spectrum", unit: mm^2}
+  smoothing_iterations: {default: 30, meaning: "the conjugate-gradient iterations of the smoothing", unit: "-"}
+  cotangent_cap: {default: 10.0, meaning: "each corner's cotangent weight (cot / 2) is clamped to [0, this]", unit: "-"}
+  step_cap:    {default: 0.5, meaning: "the largest step along the normal an iteration (the raw step is clamped to twice this before the smoothing)", unit: mm}
+  damping:     {default: 0.7, meaning: "the share of the smoothed step taken (halved when an iteration's energy rises)", unit: "-"}
+  rejection:   {default: 1.0005, meaning: "an iteration whose energy exceeds this times the last accepted one is undone", unit: "-"}
+  contrast_floor: {default: 0.05, meaning: "the smallest contrast and bias the step is divided by", unit: "-"}
+  tangential:  {default: 0.1, meaning: "the share of the umbrella relaxation's tangential part added each iteration", unit: "-"}
+  bend_white:  {default: 0.1, meaning: "the share of the umbrella relaxation's normal part in the first fit", unit: "-"}
+  bend_pial:   {default: 0.0, meaning: "the share of the umbrella relaxation's normal part in the second fit", unit: "-"}
+  white_inside_pial: {default: true, meaning: "each white vertex is kept inside its pial along the white's normal", unit: "-"}
+  minimum_thickness: {default: 0.0, meaning: "the least distance a white vertex is kept inside its pial", unit: mm}
+  regrow_strategy: {default: white_first_regrow, meaning: "white_first_regrow: the pial restarts as the fitted white offset along its normals | joint: the pial kept", unit: "-"}
+  regrow_offset: {default: 2.0, meaning: "how far out along the white's normals the pial restarts", unit: mm}
+  noncrossing: {default: repair, meaning: "how the final pair is kept from crossing: repair (the white and pial repair) | none", unit: "-"}
+  repair_gap:  {default: 0.01, meaning: "the repair's gap between the white and the pial", unit: mm}
+  repair_rounds: {default: 100, meaning: "the repair's rounds of averaging a pass", unit: "-"}
+  repair_passes: {default: 4, meaning: "the repair's passes", unit: "-"}
+  repair_smoothing_times: {default: [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0], meaning: "the repair's smoothing fallback's times, in turn", unit: "-"}
+  repair_smoothing_rings: {default: 2, meaning: "the rings of neighbours the repair's smoothing fallback grows a crossing patch by", unit: "-"}
+  gap_reach:   {default: 3.5, meaning: "how far a facing bank is looked for", unit: mm}
+  gap_facing_cosine: {default: -0.25, meaning: "two normals face each other when their cosine is below this", unit: "-"}
+  gap_clearance: {default: 0.05, meaning: "each vertex lies more than this in front of the other along its normal", unit: mm}
+  gap_geodesic_minimum: {default: 3.0, meaning: "a facing vertex is farther along the surface than this", unit: mm}
+  gap_geodesic_factor: {default: 3.0, meaning: "and farther along the surface than this many times its distance", unit: "-"}
+
+steps:
+  before:
+    - step: geometry.surface_fit
+      when: $weights
+      in: {image: image, white_0: white_left, pial_0: pial_left, white_1: white_right, pial_1: pial_right, weights: weights}
+      with: {oversampling: $oversampling, width: $width, support: $support, quadrature: $quadrature, point_spread: $point_spread, voxel_box: $voxel_box, crop_margin: $crop_margin,
+             crop_multiple: $crop_multiple, intensity_quantile: $intensity_quantile, band_mask: $band_mask, band_blur: $band_blur, band_low: $band_low, band_high: $band_high,
+             medial_thickness: $medial_thickness, medial_blur: $medial_blur, medial_level: $medial_level, bias_degree: $bias_degree, alternations: $alternations, ridge: $ridge,
+             huber: $huber, iterations: $iterations_white, smoothing_times: $smoothing_times, smoothing_iterations: $smoothing_iterations, cotangent_cap: $cotangent_cap,
+             step_cap: $step_cap, damping: $damping, rejection: $rejection, contrast_floor: $contrast_floor, tangential: $tangential, bend: $bend_white,
+             white_inside_pial: $white_inside_pial, minimum_thickness: $minimum_thickness, fit_white: true, fit_pial: true,
+             surface_unit: $surface_unit}
+      out: [white_left_1, white_right_1, pial_left_1, pial_right_1, fit_record_1, level_outside_1, level_grey_step_1, level_white_step_1, normalisation_1, iterations_run_1,
+            iterations_rejected_1, energy_first_1, energy_last_1, seconds_1, weighted_voxels_1, kappa_1]
+    - step: geometry.surface_fit
+      when: "!$weights"
+      in: {image: image, white_0: white_left, pial_0: pial_left, white_1: white_right, pial_1: pial_right}
+      with: {oversampling: $oversampling, width: $width, support: $support, quadrature: $quadrature, point_spread: $point_spread, voxel_box: $voxel_box, crop_margin: $crop_margin,
+             crop_multiple: $crop_multiple, intensity_quantile: $intensity_quantile, band_mask: $band_mask, band_blur: $band_blur, band_low: $band_low, band_high: $band_high,
+             medial_thickness: $medial_thickness, medial_blur: $medial_blur, medial_level: $medial_level, bias_degree: $bias_degree, alternations: $alternations, ridge: $ridge,
+             huber: $huber, iterations: $iterations_white, smoothing_times: $smoothing_times, smoothing_iterations: $smoothing_iterations, cotangent_cap: $cotangent_cap,
+             step_cap: $step_cap, damping: $damping, rejection: $rejection, contrast_floor: $contrast_floor, tangential: $tangential, bend: $bend_white,
+             white_inside_pial: $white_inside_pial, minimum_thickness: $minimum_thickness, fit_white: true, fit_pial: true,
+             surface_unit: $surface_unit}
+      out: [white_left_1, white_right_1, pial_left_1, pial_right_1, fit_record_1, level_outside_1, level_grey_step_1, level_white_step_1, normalisation_1, iterations_run_1,
+            iterations_rejected_1, energy_first_1, energy_last_1, seconds_1, weighted_voxels_1, kappa_1]
+    - {step: geometry.surface_regrow, in: {white: white_left_1, pial: pial_left_1}, with: {strategy: $regrow_strategy, offset: $regrow_offset, surface_unit: $surface_unit}, out: pial_left_regrown}
+    - {step: geometry.surface_regrow, in: {white: white_right_1, pial: pial_right_1}, with: {strategy: $regrow_strategy, offset: $regrow_offset, surface_unit: $surface_unit}, out: pial_right_regrown}
+    - step: geometry.surface_fit
+      when: $weights
+      in: {image: image, white_0: white_left_1, pial_0: pial_left_regrown, white_1: white_right_1, pial_1: pial_right_regrown, weights: weights}
+      with: {oversampling: $oversampling, width: $width, support: $support, quadrature: $quadrature, point_spread: $point_spread, voxel_box: $voxel_box, crop_margin: $crop_margin,
+             crop_multiple: $crop_multiple, intensity_quantile: $intensity_quantile, band_mask: $band_mask, band_blur: $band_blur, band_low: $band_low, band_high: $band_high,
+             medial_thickness: $medial_thickness, medial_blur: $medial_blur, medial_level: $medial_level, bias_degree: $bias_degree, alternations: $alternations, ridge: $ridge,
+             huber: $huber, iterations: $iterations_pial, smoothing_times: $smoothing_times, smoothing_iterations: $smoothing_iterations, cotangent_cap: $cotangent_cap,
+             step_cap: $step_cap, damping: $damping, rejection: $rejection, contrast_floor: $contrast_floor, tangential: $tangential, bend: $bend_pial,
+             white_inside_pial: $white_inside_pial, minimum_thickness: $minimum_thickness, fit_white: true, fit_pial: true,
+             surface_unit: $surface_unit}
+      out: [white_left_2, white_right_2, pial_left_2, pial_right_2, fit_record_2, level_outside_2, level_grey_step_2, level_white_step_2, normalisation_2, iterations_run_2,
+            iterations_rejected_2, energy_first_2, energy_last_2, seconds_2, weighted_voxels_2, kappa_2]
+    - step: geometry.surface_fit
+      when: "!$weights"
+      in: {image: image, white_0: white_left_1, pial_0: pial_left_regrown, white_1: white_right_1, pial_1: pial_right_regrown}
+      with: {oversampling: $oversampling, width: $width, support: $support, quadrature: $quadrature, point_spread: $point_spread, voxel_box: $voxel_box, crop_margin: $crop_margin,
+             crop_multiple: $crop_multiple, intensity_quantile: $intensity_quantile, band_mask: $band_mask, band_blur: $band_blur, band_low: $band_low, band_high: $band_high,
+             medial_thickness: $medial_thickness, medial_blur: $medial_blur, medial_level: $medial_level, bias_degree: $bias_degree, alternations: $alternations, ridge: $ridge,
+             huber: $huber, iterations: $iterations_pial, smoothing_times: $smoothing_times, smoothing_iterations: $smoothing_iterations, cotangent_cap: $cotangent_cap,
+             step_cap: $step_cap, damping: $damping, rejection: $rejection, contrast_floor: $contrast_floor, tangential: $tangential, bend: $bend_pial,
+             white_inside_pial: $white_inside_pial, minimum_thickness: $minimum_thickness, fit_white: true, fit_pial: true,
+             surface_unit: $surface_unit}
+      out: [white_left_2, white_right_2, pial_left_2, pial_right_2, fit_record_2, level_outside_2, level_grey_step_2, level_white_step_2, normalisation_2, iterations_run_2,
+            iterations_rejected_2, energy_first_2, energy_last_2, seconds_2, weighted_voxels_2, kappa_2]
+    - step: geometry.surface_noncrossing
+      in: {white: white_left_2, pial: pial_left_2}
+      with: {method: $noncrossing, gap: $repair_gap, max_rounds: $repair_rounds, max_passes: $repair_passes, smoothing_times: $repair_smoothing_times, smoothing_rings: $repair_smoothing_rings, surface_unit: $surface_unit}
+      out: [white_left_fit, pial_left_fit, noncrossing_record_left, white_crossing_left, pial_crossing_left, white_pial_crossing_left]
+    - step: geometry.surface_noncrossing
+      in: {white: white_right_2, pial: pial_right_2}
+      with: {method: $noncrossing, gap: $repair_gap, max_rounds: $repair_rounds, max_passes: $repair_passes, smoothing_times: $repair_smoothing_times, smoothing_rings: $repair_smoothing_rings, surface_unit: $surface_unit}
+      out: [white_right_fit, pial_right_fit, noncrossing_record_right, white_crossing_right, pial_crossing_right, white_pial_crossing_right]
+    - step: geometry.surface_facing_gaps
+      in: {surface: pial_left_fit}
+      with: {reach: $gap_reach, facing_cosine: $gap_facing_cosine, clearance: $gap_clearance, geodesic_minimum: $gap_geodesic_minimum, geodesic_factor: $gap_geodesic_factor, surface_unit: $surface_unit}
+      out: gap_left
+    - step: geometry.surface_facing_gaps
+      in: {surface: pial_right_fit}
+      with: {reach: $gap_reach, facing_cosine: $gap_facing_cosine, clearance: $gap_clearance, geodesic_minimum: $gap_geodesic_minimum, geodesic_factor: $gap_geodesic_factor, surface_unit: $surface_unit}
+      out: gap_right
+    - {step: geometry.surface_crossings, in: {surface: pial_left_fit, partner: white_left_fit}, with: {surface_unit: $surface_unit}, out: [crossing_left, partner_crossing_left, crossings_record_left, self_count_left, partner_count_left]}
+    - {step: geometry.surface_crossings, in: {surface: pial_right_fit, partner: white_right_fit}, with: {surface_unit: $surface_unit}, out: [crossing_right, partner_crossing_right, crossings_record_right, self_count_right, partner_count_right]}
+
+outputs:
+  white_left_fit:  {kind: manifold, type: surface, name: "{white_left}_fit", derived_from: white_left.manifold.0}
+  pial_left_fit:   {kind: manifold, type: surface, name: "{pial_left}_fit", derived_from: pial_left.manifold.0}
+  white_right_fit: {kind: manifold, type: surface, name: "{white_right}_fit", derived_from: white_right.manifold.0}
+  pial_right_fit:  {kind: manifold, type: surface, name: "{pial_right}_fit", derived_from: pial_right.manifold.0}
+  gap_left:        {kind: field, kind_name: facing gap, name: "{pial_left}_fit_gap", on: pial_left_fit}
+  gap_right:       {kind: field, kind_name: facing gap, name: "{pial_right}_fit_gap", on: pial_right_fit}
+  crossing_left:          {kind: field, kind_name: self crossing, name: "{pial_left}_fit_crossing", on: pial_left_fit}
+  partner_crossing_left:  {kind: field, kind_name: partner crossing, name: "{pial_left}_fit_white_crossing", on: pial_left_fit}
+  crossing_right:         {kind: field, kind_name: self crossing, name: "{pial_right}_fit_crossing", on: pial_right_fit}
+  partner_crossing_right: {kind: field, kind_name: partner crossing, name: "{pial_right}_fit_white_crossing", on: pial_right_fit}

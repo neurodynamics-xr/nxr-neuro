@@ -1,6 +1,6 @@
 # session/: the session (nxr_session: the grid of a stored manifold, io's classes and task API, the pipelines' face). The grid itself is compute's (the grid grouping).
 # Above compute and io, as the command line and the bindings are (ARCHITECTURE.md, the dependency table, amended 2026-12-11).
-add_library(nxr_session STATIC src/grid_of.cpp src/filterbank_of.cpp src/session.cpp src/navigation.cpp src/objects.cpp src/replica.cpp src/description.cpp src/cpu_engine.cpp src/makes.cpp src/makes_lattice.cpp src/pipeline.cpp)
+add_library(nxr_session STATIC src/grid_of.cpp src/filterbank_of.cpp src/session.cpp src/navigation.cpp src/objects.cpp src/replica.cpp src/description.cpp src/cpu_engine.cpp src/makes.cpp src/makes_lattice.cpp src/makes_surface_fit.cpp src/pipeline.cpp)
 target_include_directories(nxr_session PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(nxr_session PUBLIC nxr_compute nxr_io_classes PRIVATE nxr_pipelines)
 
@@ -37,6 +37,10 @@ if(NXR_NEURO_BUILD_TESTS)
   target_link_libraries(test_pipeline_sheet PRIVATE nxr_session nxr_pipelines)
   target_compile_definitions(test_pipeline_sheet PRIVATE NXR_TEST_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/compute/test/golden")
   add_test(NAME test_pipeline_sheet COMMAND test_pipeline_sheet)
+  add_executable(test_pipeline_surface_fit test/test_pipeline_surface_fit.cpp)   # the generative surface fit's definition run by the session on a synthetic two-hemisphere phantom
+  target_include_directories(test_pipeline_surface_fit PRIVATE ${CMAKE_SOURCE_DIR}/compute/test)
+  target_link_libraries(test_pipeline_surface_fit PRIVATE nxr_session nxr_pipelines)
+  add_test(NAME test_pipeline_surface_fit COMMAND test_pipeline_surface_fit)
   add_executable(test_pipeline_session test/test_pipeline_session.cpp)
   target_include_directories(test_pipeline_session PRIVATE ${CMAKE_SOURCE_DIR}/compute/test ${CMAKE_SOURCE_DIR}/pipelines/test)
   target_link_libraries(test_pipeline_session PRIVATE nxr_session nxr_pipelines)
