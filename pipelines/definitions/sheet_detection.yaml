@@ -1,0 +1,82 @@
+# THE SHEET DETECTOR: where thin dark sheets lie in a volume and how wide they are (a sulcus' gap of cerebrospinal fluid between folds of grey matter in a T1-weighted image), in nodes of the
+# session, every one reading a bank of the shared gain library on the volume's spectrum (no filter of its own). The prototype is the gap-width study's; its formulas are the golden
+# (compute/test/golden/gen_sheet_detector.py).
+#
+# THE GRAPH: the volume's spectrum --[read at a finer lattice]--> the field at `read_shape` points --[clip at the grey-matter level]--> its spectrum
+#   --[bank of log-Gabor levels, the band and its Riesz parts]--> the monogenic reads --[phase congruency; the ridge across the sheet along the normal of the smoothed structure tensor]--> the position
+#   --[bank of one scale, the Riesz transform twice: the Hessian]--> its largest eigenvalue; --[a Gaussian low-pass]--> the volume around the sheet;
+#   the largest eigenvalue over the contrast, through the table of the mass of a blurred box --> the width at each position.
+# Every value used is stated here (nothing is defaulted in a node). What it cannot resolve: a sheet narrower than the blur's width is a contrast of mass, not a width seen; the noise term is the
+# stated standard deviation times its multiple; a ridge needs a congruency above its threshold; the width is read where the position is.
+#
+# Stored: <field>_sheet_congruency, <field>_sheet_position (1 on the ridge, 0 elsewhere), <field>_sheet_width (mm; not a number off the position) on the read lattice <volume>_read.
+#
+#   nxr-neuro run sheet_detection --dataset <folder> --subject sub-01 --volume <volume> --field <field> --read-shape 80 80 80 [--replace]
+pipeline: sheet_detection
+version: 1
+description: "thin dark sheets of a volume (a sulcus gap): their position by phase congruency of the monogenic reads of a log-Gabor bank, their width from the Hessian mass at one scale"
+scope: subject
+
+inputs:
+  volume: {manifold: volume, where: {name: $volume}, hint: "name the volume (--volume)"}
+  field:  {field: any, where: {name: $field}, hint: "name the field on the volume (--field)"}
+
+parameters:
+  volume:  {default: null, meaning: "the subject's stored volume (the lattice), by name", unit: "-"}
+  field:   {default: null, meaning: "the subject's stored field, one channel on the volume, by name", unit: "-"}
+  read_shape: {default: null, meaning: "the points of the lattice the banks are read at, three counts (at least the volume's): the volume's spectrum is zero padded", unit: counts}
+  tissue_level: {default: 0.62, meaning: "the level the field is cut at before the banks read: the grey matter's intensity, so that the bright tissue's contrast does not read as a sheet", unit: field}
+  bands:
+    default:
+      - {shape: log_gabor, parameters: {centre: 0.5, kappa: 0.55}, multiplier: 1.0}
+      - {shape: log_gabor, parameters: {centre: 0.4, kappa: 0.55}, multiplier: 1.0}
+      - {shape: log_gabor, parameters: {centre: 0.3125, kappa: 0.55}, multiplier: 1.0}
+      - {shape: log_gabor, parameters: {centre: 0.25, kappa: 0.55}, multiplier: 1.0}
+      - {shape: log_gabor, parameters: {centre: 0.2, kappa: 0.55}, multiplier: 1.0}
+      - {shape: log_gabor, parameters: {centre: 0.15873015873015872, kappa: 0.55}, multiplier: 1.0}
+    meaning: "the bank's levels: log-Gabor bands (centre the wavenumber 1 / wavelength in cycles per mm for wavelengths 2, 2.5, 3.2, 4, 5 and 6.3 mm; kappa the shape factor)"
+    unit: bank
+  noise_sigma: {default: 0.003, meaning: "the standard deviation of the volume's noise, in the field's units", unit: field}
+  noise_multiple: {default: 3.0, meaning: "how many noise levels a dark-even energy must exceed to count", unit: "-"}
+  regularisation: {default: 0.001, meaning: "added to the total monogenic amplitude so that quiet places read zero congruency", unit: field}
+  energy_tie_break: {default: 0.001, meaning: "the share of the dark-even energy (over its largest) added to the score to order equal congruencies", unit: "-"}
+  structure_sigma: {default: 1.0, meaning: "the width of the Gaussian that smooths the structure tensor of the Riesz parts, whose largest eigenvector is the sheet's normal", unit: mm}
+  suppression_step: {default: 0.5, meaning: "the distance either side along the normal at which the score is compared: the ridge is where it is not below either", unit: mm}
+  congruency_threshold: {default: 0.02, meaning: "the phase congruency a position must exceed", unit: "-"}
+  reference_t: {default: 0.43152262179246625, meaning: "the heat time t = sigma^2 / 2 of the Gaussian whose second derivative is read (sigma 0.929 mm, the reference scale of the width)", unit: mm^2}
+  reference_multiplier: {default: 2.317375612537258, meaning: "1 / t: the band lambda exp(-lambda sigma^2 / 2) from the shape t lambda exp(-t lambda), so that the Hessian is not scale-normalised", unit: 1/mm^2}
+  reference_sigma: {default: 0.9290022839503316, meaning: "the width of the Gaussian the Hessian is read at", unit: mm}
+  blur_sigma: {default: 0.45368858629387332, meaning: "the width of the volume's own blur: its point spread 0.35 mm and its 1 mm voxel box, sqrt(0.35^2 + 1/12)", unit: mm}
+  outside_ratio: {default: 0.3225806451612903, meaning: "the intensity of the sheet's own tissue (cerebrospinal fluid, 0.20) over that around it (grey matter, 0.62)", unit: "-"}
+  probe_distance: {default: 1.6, meaning: "how far either side along the normal the low-passed volume is read for the contrast", unit: mm}
+  minimum_contrast: {default: 0.001, meaning: "the smallest contrast the mass is divided by", unit: field}
+  lookup_points: {default: 400, meaning: "the points of the table from mass to width on [0, 2 s]", unit: points}
+  lowpass_t: {default: 0.18, meaning: "the heat time t = sigma^2 / 2 of the Gaussian low-pass of the volume (sigma 0.6 mm)", unit: mm^2}
+
+steps:
+  before:
+    - {step: geometry.lattice_fourier_forward, in: {field: field}, out: [source_frequencies, source_spectrum, source_radius]}
+    - {step: geometry.lattice_fourier_read, in: {spectrum: source_spectrum, volume: volume}, with: {read_shape: $read_shape}, out: [read_lattice, read_field]}
+    - {step: geometry.lattice_clip, in: {field: read_field}, with: {level: $tissue_level}, out: clipped}
+    - {step: geometry.lattice_fourier_forward, in: {field: clipped}, out: [read_frequencies, read_spectrum, read_radius]}
+    - {step: geometry.lattice_bank_monogenic, in: {spectrum: read_spectrum, volume: read_lattice}, with: {members: $bands}, out: [even, odd_0, odd_1, odd_2, mono_levels, mono_noise_gain]}
+    - step: geometry.lattice_sheet_position
+      in: {even: even, odd_0: odd_0, odd_1: odd_1, odd_2: odd_2, noise_volume: volume}
+      with: {members: $bands, noise_sigma: $noise_sigma, noise_multiple: $noise_multiple, regularisation: $regularisation, energy_tie_break: $energy_tie_break, structure_sigma: $structure_sigma, suppression_step: $suppression_step, congruency_threshold: $congruency_threshold}
+      out: [congruency, score, position, normal_0, normal_1, normal_2]
+    - step: geometry.lattice_bank_hessian
+      in: {spectrum: read_spectrum, volume: read_lattice}
+      with: {members: [{shape: mexhat_scale, parameters: {t: $reference_t}, multiplier: $reference_multiplier}]}
+      out: [h_00, h_11, h_22, h_01, h_02, h_12, hessian_levels, hessian_noise_gain]
+    - {step: geometry.lattice_symmetric_eigen, in: {h_00: h_00, h_11: h_11, h_22: h_22, h_01: h_01, h_02: h_02, h_12: h_12}, out: [largest, middle, smallest, direction_0, direction_1, direction_2]}
+    - {step: geometry.lattice_bank_band, in: {spectrum: read_spectrum, volume: read_lattice}, with: {members: [{shape: heat, parameters: {t: $lowpass_t}, multiplier: 1.0}]}, out: [lowpass, lowpass_levels, lowpass_noise_gain]}
+    - step: geometry.lattice_sheet_width
+      in: {position: position, normal_0: normal_0, normal_1: normal_1, normal_2: normal_2, largest: largest, lowpass: lowpass}
+      with: {reference_sigma: $reference_sigma, blur_sigma: $blur_sigma, outside_ratio: $outside_ratio, probe_distance: $probe_distance, minimum_contrast: $minimum_contrast, lookup_points: $lookup_points}
+      out: width
+
+outputs:
+  read_lattice: {kind: manifold, type: volume, name: "{volume}_read", derived_from: volume}
+  congruency: {kind: field, kind_name: phase congruency, name: "{field}_sheet_congruency", on: read_lattice}
+  position:   {kind: field, kind_name: sheet position, name: "{field}_sheet_position", on: read_lattice}
+  width:      {kind: field, kind_name: sheet width, name: "{field}_sheet_width", on: read_lattice}

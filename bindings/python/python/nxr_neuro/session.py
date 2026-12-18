@@ -293,6 +293,30 @@ class Session:
         atan2(|R|, f) in [0, pi] (pi at the centre of a dark sheet) and `orientation_0..2` (R / |R|; not a number where |R| = 0), each [voxels x levels]"""
         return self.do("lattice_monogenic", even=_id(even), odd_0=_id(odd_0), odd_1=_id(odd_1), odd_2=_id(odd_2))
 
+    def lattice_clip(self, field, level: float) -> dict:
+        """A FIELD CUT AT A LEVEL (L-P02 on a lattice: the minimum with a constant), made in the session: `field` on a volume and `level` (no default; the value above which it is cut, for
+        example the grey-matter level, so that bright tissue's contrast is not read as a sheet). `made`: `clipped`"""
+        return self.do("lattice_clip", field=_id(field), level=float(level))
+
+    def sheet_position(self, even, odd_0, odd_1, odd_2, noise_volume, members, *, noise_sigma: float, noise_multiple: float, regularisation: float, energy_tie_break: float,
+                       structure_sigma: float, suppression_step: float, congruency_threshold: float) -> dict:
+        """WHERE A THIN DARK SHEET LIES (L-S13, a proposal for the library), made in the session from a bank's order-1 read (`even`, `odd_0..2`) of the `members` (the bank's, one level each;
+        the noise of each from `noise_volume`, the volume the bank's spectrum was made from): the phase congruency, its ridge across the sheet along the normal of the structure tensor
+        smoothed at `structure_sigma`, compared `suppression_step` either side, above `congruency_threshold`. Every number is stated (no defaults). `made`: `congruency`, `score`, `position`
+        (1 on the ridge, 0 elsewhere) and `normal_0..2`"""
+        return self.do("sheet_position", even=_id(even), odd_0=_id(odd_0), odd_1=_id(odd_1), odd_2=_id(odd_2), noise_volume=_id(noise_volume), members=members, noise_sigma=float(noise_sigma),
+                       noise_multiple=float(noise_multiple), regularisation=float(regularisation), energy_tie_break=float(energy_tie_break), structure_sigma=float(structure_sigma),
+                       suppression_step=float(suppression_step), congruency_threshold=float(congruency_threshold))
+
+    def sheet_width(self, position, normal_0, normal_1, normal_2, largest, lowpass, *, reference_sigma: float, blur_sigma: float, outside_ratio: float, probe_distance: float,
+                    minimum_contrast: float, lookup_points: int) -> dict:
+        """THE WIDTH OF A SHEET AT ITS POSITION (L-ME20, a proposal for the library), made in the session: the mass of a blurred box at one fixed scale `reference_sigma` (the Hessian's largest
+        eigenvalue `largest` over the contrast read from `lowpass` at `probe_distance` either side along the normal, with `blur_sigma`, `outside_ratio` and `minimum_contrast`), through a table of
+        `lookup_points`. Every number is stated. `made`: `width` (mm; not a number off the position)"""
+        return self.do("sheet_width", position=_id(position), normal_0=_id(normal_0), normal_1=_id(normal_1), normal_2=_id(normal_2), largest=_id(largest), lowpass=_id(lowpass),
+                       reference_sigma=float(reference_sigma), blur_sigma=float(blur_sigma), outside_ratio=float(outside_ratio), probe_distance=float(probe_distance),
+                       minimum_contrast=float(minimum_contrast), lookup_points=int(lookup_points))
+
     def homology(self, manifold=None, *, boundary=None, field=None, threshold: float | None = None) -> dict:
         """A MANIFOLD'S BETTI NUMBERS (L-ME19: b0 pieces, b1 independent loops, b2 cavities, over the field with two elements), found on request and kept as its rows
         (in the open subject's package when it is stored, on the made object otherwise). `manifold` alone: a surface, tetrahedral mesh, graph, points, line, volume or

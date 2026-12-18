@@ -9,6 +9,7 @@
 #include <stdexcept>
 
 #include "nxr/geometry/lattice_pointwise.h"
+#include "nxr/geometry/lattice_sheets.h"
 #include "nxr/geometry/lattice_spectrum.h"
 #include "nxr/signal/shapes.h"
 #include "nxr/io/classes/made_objects.h"
@@ -19,6 +20,7 @@ namespace nxr::session::makes {
 namespace cl = io::classes;
 namespace ls = geometry::lattice_spectrum;
 namespace lp = geometry::lattice_pointwise;
+namespace lsh = geometry::lattice_sheets;
 using Object = std::function<std::shared_ptr<cl::Instance>(const std::string&)>;
 
 namespace {
@@ -425,9 +427,113 @@ Made monogenic_make(const Object& object, const Json& a) {
   return made;
 }
 
+// ── the sheet detector's stages ────────────────────────────────────────────────────────────────────────────────────────────────
+const char* kClip = "lattice_clip";
+const char* kPosition = "sheet_position";
+const char* kWidth = "sheet_width";
+
+double number_of(const Json& a, const char* key, const char* operation, const char* meaning) {
+  if (!a.contains(key) || !a[key].is_number()) refuse(operation, std::string("`") + key + "` is a number (it has no default): " + meaning);
+  return a[key].get<double>();
+}
+
+Json clip_parameters(const Json& a) { return Json{{"level", number_of(a, "level", kClip, "the value above which the field is cut (the grey-matter level)")}}; }
+
+Made clip_make(const Object& object, const Json& a) {
+  const Json parameters = clip_parameters(a);
+  const Json ids = lattice_ids(kClip, a);
+  Levels shape;
+  const std::vector<double> values = read_levels(object, a, "field", kClip, shape);
+  return {level_field(shape.on, lsh::clip(values, parameters["level"].get<double>()), shape.voxels, shape.levels, "clipped", shape.unit, ids["clipped"].get<std::string>())};
+}
+
+Json position_parameters(const Json& a) {
+  Json p{{"members", members_of(a, kPosition)}};
+  const std::vector<std::pair<const char*, const char*>> numbers = {
+      {"noise_sigma", "the standard deviation of the volume's noise, in its own units"}, {"noise_multiple", "how many noise levels an energy must exceed to count"},
+      {"regularisation", "added to the total amplitude so that quiet places read zero, above 0"}, {"energy_tie_break", "the share of the dark-even energy added to the score to order equal congruencies"},
+      {"structure_sigma", "the width of the Gaussian that smooths the structure tensor, in the lattice's length unit"}, {"suppression_step", "the distance along the normal at which a ridge is compared, in the lattice's length unit"},
+      {"congruency_threshold", "the congruency a ridge must exceed"}};
+  for (const auto& [key, meaning] : numbers) p[key] = number_of(a, key, kPosition, meaning);
+  return p;
+}
+
+Made position_make(const Object& object, const Json& a) {
+  const Json parameters = position_parameters(a);
+  const Json ids = lattice_ids(kPosition, a);
+  Levels shape;
+  const std::vector<double> even = read_levels(object, a, "even", kPosition, shape);
+  std::array<std::vector<double>, 3> odd;
+  for (std::size_t d = 0; d < 3; ++d) odd[d] = read_levels(object, a, ("odd_" + std::to_string(d)).c_str(), kPosition, shape);
+  const Lattice read = lattice_of(shape.on, kPosition, "even");
+  const Lattice source = lattice_of(object(text_of(a, "noise_volume", kPosition)), kPosition, "noise_volume");
+  const std::vector<ls::BankMember> members = bank_members(parameters["members"], kPosition);
+  if (static_cast<std::int64_t>(members.size()) != shape.levels) refuse(kPosition, "`members` has " + std::to_string(members.size()) + " members, the reads have " + std::to_string(shape.levels) + " levels");
+  std::vector<double> gains;
+  for (const auto& m : members) gains.push_back(ls::bandGain(m, source.counts, source.spacing));   // the white noise of the SOURCE lattice, whatever lattice the bank was read on
+  lsh::SheetPositionOptions options;
+  options.noise_sigma = parameters["noise_sigma"];
+  options.noise_multiple = parameters["noise_multiple"];
+  options.regularisation = parameters["regularisation"];
+  options.energy_tie_break = parameters["energy_tie_break"];
+  options.structure_sigma = parameters["structure_sigma"];
+  options.suppression_step = parameters["suppression_step"];
+  options.congruency_threshold = parameters["congruency_threshold"];
+  lsh::SheetPosition r;
+  try {
+    r = lsh::sheetPosition(even, odd, gains, shape.levels, read.counts, read.spacing, options);
+  } catch (const std::invalid_argument& e) {
+    refuse(kPosition, e.what());
+  }
+  Made made;
+  made.push_back(level_field(shape.on, std::move(r.congruency), shape.voxels, 1, "congruency", "", ids["congruency"].get<std::string>()));
+  made.push_back(level_field(shape.on, std::move(r.score), shape.voxels, 1, "score", "", ids["score"].get<std::string>()));
+  made.push_back(cl::Field::made(shape.on, cl::memory_source(std::move(r.position), {shape.voxels}), "position", "scalar", "", ids["position"].get<std::string>()));
+  for (std::size_t d = 0; d < 3; ++d) made.push_back(level_field(shape.on, std::move(r.normal[d]), shape.voxels, 1, "normal " + std::to_string(d), "", ids["normal_" + std::to_string(d)].get<std::string>()));
+  return made;
+}
+
+Json width_parameters(const Json& a) {
+  Json p;
+  const std::vector<std::pair<const char*, const char*>> numbers = {
+      {"reference_sigma", "the width of the Gaussian the Hessian was read at, in the lattice's length unit"}, {"blur_sigma", "the width of the volume's own blur (its voxel and point spread), in the same unit"},
+      {"outside_ratio", "the intensity of the sheet's tissue over that around it (what the contrast is taken of), below 1"}, {"probe_distance", "how far either side along the normal the low-passed volume is read"},
+      {"minimum_contrast", "the smallest contrast divided by, above 0"}, {"lookup_points", "the points of the mass-to-width table, at least 2"}};
+  for (const auto& [key, meaning] : numbers) p[key] = number_of(a, key, kWidth, meaning);
+  return p;
+}
+
+Made width_make(const Object& object, const Json& a) {
+  const Json parameters = width_parameters(a);
+  const Json ids = lattice_ids(kWidth, a);
+  Levels shape;
+  const std::vector<double> position = read_levels(object, a, "position", kWidth, shape);
+  std::array<std::vector<double>, 3> normal;
+  for (std::size_t d = 0; d < 3; ++d) normal[d] = read_levels(object, a, ("normal_" + std::to_string(d)).c_str(), kWidth, shape);
+  const std::vector<double> largest = read_levels(object, a, "largest", kWidth, shape), lowpass = read_levels(object, a, "lowpass", kWidth, shape);
+  if (shape.levels != 1) refuse(kWidth, "every input is one value a voxel");
+  const Lattice lattice = lattice_of(shape.on, kWidth, "position");
+  lsh::SheetWidthOptions options;
+  options.reference_sigma = parameters["reference_sigma"];
+  options.blur_sigma = parameters["blur_sigma"];
+  options.outside_ratio = parameters["outside_ratio"];
+  options.probe_distance = parameters["probe_distance"];
+  options.minimum_contrast = parameters["minimum_contrast"];
+  options.lookup_points = parameters["lookup_points"].get<double>() == std::floor(parameters["lookup_points"].get<double>()) ? static_cast<std::int64_t>(parameters["lookup_points"].get<double>()) : 0;
+  std::vector<std::int32_t> flags(position.size());
+  for (std::size_t v = 0; v < position.size(); ++v) flags[v] = position[v] > 0.5 ? 1 : 0;
+  std::vector<double> width;
+  try {
+    width = lsh::sheetWidth(flags, normal, largest, lowpass, lattice.counts, lattice.spacing, options);
+  } catch (const std::invalid_argument& e) {
+    refuse(kWidth, e.what());
+  }
+  return {level_field(shape.on, std::move(width), shape.voxels, 1, "width", "mm", ids["width"].get<std::string>())};
+}
+
 }  // namespace
 
-bool is_lattice_make(const std::string& name) { return name == kFourier || name == kBank || name == kEigen || name == kArgmax || name == kMonogenic; }
+bool is_lattice_make(const std::string& name) { return name == kFourier || name == kBank || name == kEigen || name == kArgmax || name == kMonogenic || name == kClip || name == kPosition || name == kWidth; }
 
 std::string lattice_library_row(const std::string& name) {
   if (name == kFourier) return "L-B01";
@@ -435,6 +541,9 @@ std::string lattice_library_row(const std::string& name) {
   if (name == kEigen) return "L-P12";
   if (name == kArgmax) return "L-P13";
   if (name == kMonogenic) return "L-T02";
+  if (name == kClip) return "L-P02";
+  if (name == kPosition) return "L-S13";
+  if (name == kWidth) return "L-ME20";
   throw std::invalid_argument(name + " is no lattice make");
 }
 
@@ -467,11 +576,15 @@ std::vector<std::string> lattice_roles_of(const std::string& name, const Json& a
   if (name == kEigen) return {"largest", "middle", "smallest", "direction_0", "direction_1", "direction_2"};
   if (name == kArgmax) return {"best", "level", "index"};
   if (name == kMonogenic) return {"amplitude", "phase", "orientation_0", "orientation_1", "orientation_2"};
+  if (name == kClip) return {"clipped"};
+  if (name == kPosition) return {"congruency", "score", "position", "normal_0", "normal_1", "normal_2"};
+  if (name == kWidth) return {"width"};
   return {};
 }
 }  // namespace
 
-Json lattice_ids(const std::string& name, const Json& a) {
+namespace {
+Json derived_ids(const std::string& name, const Json& a) {
   if (name == kFourier) {
     const Json p = fourier_parameters(a);
     return p["direction"] == "forward" ? derived(name, a, {"field"}, p) : derived(name, a, {"spectrum", "volume"}, p);
@@ -480,7 +593,22 @@ Json lattice_ids(const std::string& name, const Json& a) {
   if (name == kEigen) return derived(name, a, {"h_00", "h_11", "h_22", "h_01", "h_02", "h_12"}, Json::object());
   if (name == kArgmax) return derived(name, a, {"score"}, argmax_parameters(a));
   if (name == kMonogenic) return derived(name, a, {"even", "odd_0", "odd_1", "odd_2"}, Json::object());
+  if (name == kClip) return derived(name, a, {"field"}, clip_parameters(a));
+  if (name == kPosition) return derived(name, a, {"even", "odd_0", "odd_1", "odd_2", "noise_volume"}, position_parameters(a));
+  if (name == kWidth) return derived(name, a, {"position", "normal_0", "normal_1", "normal_2", "largest", "lowpass"}, width_parameters(a));
   throw std::invalid_argument(name + " is no lattice make");
+}
+}  // namespace
+
+Json lattice_ids(const std::string& name, const Json& a) {
+  const Json derived_from_inputs = derived_ids(name, a);
+  // a pipeline names the made objects' ids itself (its node's outputs, derived from the node's inputs and parameters): they are used as given when `made` holds every role
+  if (a.contains("made") && a["made"].is_object()) {
+    bool every = true;
+    for (const auto& [role, id] : derived_from_inputs.items()) every = every && a["made"].contains(role) && a["made"][role].is_string();
+    if (every) return a["made"];
+  }
+  return derived_from_inputs;
 }
 
 Made lattice_make(const std::string& name, const Object& object, const Json& a) {
@@ -489,6 +617,9 @@ Made lattice_make(const std::string& name, const Object& object, const Json& a) 
   if (name == kEigen) return eigen_make(object, a);
   if (name == kArgmax) return argmax_make(object, a);
   if (name == kMonogenic) return monogenic_make(object, a);
+  if (name == kClip) return clip_make(object, a);
+  if (name == kPosition) return position_make(object, a);
+  if (name == kWidth) return width_make(object, a);
   throw std::invalid_argument(name + " is no lattice make");
 }
 

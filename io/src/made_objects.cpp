@@ -374,6 +374,18 @@ std::vector<ObjectRecord> records_for(const std::string& id) {
   return out;
 }
 
+std::vector<ObjectRecord> placement_records(const std::string& manifold_id) {
+  std::string placement;
+  {
+    std::lock_guard<std::mutex> l(memory_lock());
+    const auto row = memory_store().database().one(
+        "SELECT p.object_id AS id FROM factor x JOIN field p ON p.object_id = x.object_id WHERE x.manifold_id = ? AND p.value_structure = 'torsor' LIMIT 1", {Value(manifold_id)});
+    if (!row) return {};
+    placement = std::get<std::string>(row->at("id"));
+  }
+  return records_for(placement);
+}
+
 bool is_lookup(const std::string& manifold_id) {
   std::lock_guard<std::mutex> l(memory_lock());
   const Database& db = memory_store().database();

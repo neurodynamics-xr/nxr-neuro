@@ -70,6 +70,7 @@ void add_surrogate_steps(std::vector<StepSpec>& r);   // surrogate_steps.cpp: po
 void add_connectome_steps(std::vector<StepSpec>& r);   // connectome_steps.cpp: fiber_ends, nearest_vertex, end_gate, registration_match, carry_ends, smooth_memberships, partition_counts, end_connectome, connection_weights, prune_below, largest_component
 void add_tile_steps(std::vector<StepSpec>& r);          // tiles_steps.cpp: tile_grid, group_tile_grid
 void add_eigen_steps(std::vector<StepSpec>& r);         // eigen_steps.cpp: hodge_dirac
+void add_lattice_steps(std::vector<StepSpec>& r);        // lattice_steps.cpp: the spectral reads of a volume and the sheet detector
 void add_montage_steps(std::vector<StepSpec>& r);       // montage_steps.cpp: eeg_montage_1005
 void add_sensor_surface_steps(std::vector<StepSpec>& r);   // sensor_surface_steps.cpp: channel_positions, point_set_mesh, surface_from_parts
 void add_spatial_events_steps(std::vector<StepSpec>& r);   // spatial_events_steps.cpp: at_level, relative, …
@@ -714,6 +715,7 @@ std::vector<StepSpec> build() {
   add_sensor_surface_steps(r);
   add_tile_steps(r);
   add_eigen_steps(r);
+  add_lattice_steps(r);
   bind_execution(r);                                                    // each step's state and its kind's methods, then its declared traits (a combined step takes its parts' afterwards)
   bind_traits(r);
   return r;

@@ -117,6 +117,7 @@
   largest, at every voxel and level), `argmaxLevels` (L-P13: the best level of a bank and a parabolic refinement between levels, on the logarithm of the values when asked) and `monogenic`
   (L-T02 on a lattice: amplitude, phase in [0, pi] with pi at the centre of a dark sheet, and the orientation, through riesz.h's `amplitude`, `phase` and `orientation`, the functions the cortex uses).
   THE MAKES `lattice_symmetric_eigen`, `lattice_argmax_levels` and `lattice_monogenic`. On every face (Python and web methods of the same names, the types). L-P12 and L-P13 are proposals for the library.
+- THE SHEET DETECTOR: where thin dark sheets lie in a volume (a sulcus gap) and how wide they are. `clip`, `sheetPosition` (phase congruency of a bank's monogenic reads, a ridge across the sheet along the normal of the smoothed structure tensor) and `sheetWidth` (the mass of a blurred box at one fixed scale from the Hessian's largest eigenvalue) in `nxr/geometry/lattice_sheets.h`; THE MAKES `lattice_clip` (L-P02), `sheet_position` (L-S13) and `sheet_width` (L-ME20), on every face; THE DEFINITION `sheet_detection` (a pipeline of nodes the session runs, every value stated), tested on a stored synthetic volume against a numpy golden. A pipeline now keeps what its outputs were derived through, and a step is kept whole. L-S13 and L-ME20 are proposals for the library.
 
 ### Changed
 - A LABELLING IS AN INTEGER FIELD into its lookup table (`Field::labelling`, its parts `Field::parts`; Python `Field.labelling`, `.parts`; wasm

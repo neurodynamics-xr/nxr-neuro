@@ -163,7 +163,7 @@ Operation Session::propose(std::string name, Json arguments) const {
       try { op.arguments["made"] = makes::thickness_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
     }
     if (makes::is_lattice_make(op.name)) {   // a volume's spectrum (makes_lattice.h): the same inputs and options make the same objects
-      try { op.arguments["made"] = makes::lattice_ids(op.name, op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
+      try { Json given = op.arguments; given.erase("made"); op.arguments["made"] = makes::lattice_ids(op.name, given); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
     }
     if (op.name == "homology") {   // the same field and threshold make the same record
       try { op.arguments["made"] = makes::homology_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason

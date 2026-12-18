@@ -512,6 +512,9 @@ export function coreApi(M, NxrError) {
     lattice_argmax_levels(score, level_values, logarithmic) { return this.run('lattice_argmax_levels', { score: idOf(score), level_values, logarithmic }); }
     /** the monogenic signal (L-T02 on a lattice) of a bank's order-1 read; arguments.made: amplitude, phase, orientation_0..2 */
     lattice_monogenic(even, odd_0, odd_1, odd_2) { return this.run('lattice_monogenic', { even: idOf(even), odd_0: idOf(odd_0), odd_1: idOf(odd_1), odd_2: idOf(odd_2) }); }
+    lattice_clip(field, level) { return this.run('lattice_clip', { field: idOf(field), level }); }
+    sheet_position(even, odd_0, odd_1, odd_2, noise_volume, members, numbers) { return this.run('sheet_position', { even: idOf(even), odd_0: idOf(odd_0), odd_1: idOf(odd_1), odd_2: idOf(odd_2), noise_volume: idOf(noise_volume), members, ...numbers }); }
+    sheet_width(position, normal_0, normal_1, normal_2, largest, lowpass, numbers) { return this.run('sheet_width', { position: idOf(position), normal_0: idOf(normal_0), normal_1: idOf(normal_1), normal_2: idOf(normal_2), largest: idOf(largest), lowpass: idOf(lowpass), ...numbers }); }
     /** a manifold's Betti numbers (L-ME19: pieces, independent loops, cavities, over the field with two elements) found on request and kept as its rows; `options.boundary` the operator
      *  of cells 1 to 2 of a surface whose edges are named by an operator (an intrinsic triangulation). A manifold with rows is answered from them, reading no array. The applied
      *  operation's `note` is the JSON {betti, euler_characteristic} */

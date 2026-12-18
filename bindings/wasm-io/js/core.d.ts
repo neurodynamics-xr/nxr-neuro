@@ -276,6 +276,11 @@ export declare class Session {
   lattice_argmax_levels(score: Field | string, level_values: number[], logarithmic: boolean): Applied;
   /** the monogenic signal (L-T02 on a lattice) of a bank's order-1 read; `arguments.made`: amplitude, phase, orientation_0..2 */
   lattice_monogenic(even: Field | string, odd_0: Field | string, odd_1: Field | string, odd_2: Field | string): Applied;
+  lattice_clip(field: Field | string, level: number): Applied;
+  sheet_position(even: Field | string, odd_0: Field | string, odd_1: Field | string, odd_2: Field | string, noise_volume: Manifold | string, members: Array<{ shape: string; parameters?: Record<string, number>; multiplier: number }>,
+                 numbers: { noise_sigma: number; noise_multiple: number; regularisation: number; energy_tie_break: number; structure_sigma: number; suppression_step: number; congruency_threshold: number }): Applied;
+  sheet_width(position: Field | string, normal_0: Field | string, normal_1: Field | string, normal_2: Field | string, largest: Field | string, lowpass: Field | string,
+              numbers: { reference_sigma: number; blur_sigma: number; outside_ratio: number; probe_distance: number; minimum_contrast: number; lookup_points: number }): Applied;
   /** a manifold's Betti numbers (L-ME19) found on request and kept as its rows (`boundary`: the operator of cells 1 to 2 of a surface whose edges an operator names); the applied operation's `note` is the JSON {betti, euler_characteristic} */
   homology(manifold: Manifold | string, options?: { boundary?: Operator | string }): Applied;
   /** the Betti numbers of a mask (L-ME19): `field` one channel on a volume, `threshold` (no default); made as a record (arguments.made.record, fields b0, b1, b2) */

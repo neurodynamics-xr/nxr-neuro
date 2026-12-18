@@ -73,6 +73,9 @@ std::vector<std::string> named_by(const ObjectRecord& record);
 ImportSource lookup_source(const std::vector<Json>& labels);
 // THE RECORDS a store needs to keep a made object: the records of what it names, from the memory store, those first, its own last
 std::vector<ObjectRecord> records_for(const std::string& id);
+// A MADE MANIFOLD'S PLACEMENT: the torsor field of its positions (a volume's: the axes and the voxel-to-mm transform) as the records to keep it with (what it names first, its own
+// last), and its id; nothing when the manifold has none in the memory store
+std::vector<ObjectRecord> placement_records(const std::string& manifold_id);
 // whether a manifold of the memory store is a lookup table (named points, no positions): what schema 56 has no table for
 bool is_lookup(const std::string& manifold_id);
 

@@ -512,3 +512,14 @@ python	spectral_currentDipoles	nxr::spectral::currentDipoles	ok
 python	spectral_hodgeAtoms	nxr::spectral::hodgeAtoms	ok
 retired	compute.geometry.eigen	mex	compute.geometry.eigensolve
 retired	geometry.eigen	mex	geometry.eigensolve
+node	geometry.lattice_fourier_forward	-	composite
+node	geometry.lattice_fourier_read	-	composite
+node	geometry.lattice_clip	-	composite
+node	geometry.lattice_bank_monogenic	-	composite
+node	geometry.lattice_bank_hessian	-	composite
+node	geometry.lattice_bank_band	-	composite
+node	geometry.lattice_symmetric_eigen	-	composite
+node	geometry.lattice_argmax_levels	-	composite
+node	geometry.lattice_monogenic	-	composite
+node	geometry.lattice_sheet_position	-	composite
+node	geometry.lattice_sheet_width	-	composite

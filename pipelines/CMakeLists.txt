@@ -106,6 +106,7 @@ add_library(nxr_pipelines
   src/eigen.cpp
   src/eigen_migrate.cpp
   src/eigen_steps.cpp
+  src/lattice_steps.cpp
   src/frames.cpp
   src/registration.cpp
   src/dataset.cpp

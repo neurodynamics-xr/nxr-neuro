@@ -2,14 +2,17 @@
 #include "nxr/session/pipeline.h"
 
 #include <algorithm>
+#include <filesystem>
 #include <cctype>
 #include <functional>
+#include <set>
 #include <stdexcept>
 
 #include <cmath>
 #include <cstring>
 
 #include "makes.h"
+#include "makes_lattice.h"
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/pipelines/input.h"
 #include "nxr/spectral_geometry/dirac.h"
@@ -34,6 +37,8 @@ namespace {
 struct Realisation {
   std::string library_id;
   std::function<Objects(const Objects& in, const Json& with, const std::map<std::string, std::string>& ids)> run;
+  // a node whose outputs are its make's roles in order, named by the use's `out` list (positional): (inputs, parameters, [out name, id] in order) -> objects by out name
+  std::function<Objects(const Objects& in, const Json& with, const std::vector<std::pair<std::string, std::string>>& outs)> run_ordered;
 };
 
 template <class T>
@@ -138,6 +143,33 @@ Objects intrinsic(const Objects& in, const Json& with, const std::map<std::strin
   return out;
 }
 
+// A NODE THAT IS A LATTICE MAKE (makes_lattice.h): the node's inputs and parameters are the make's arguments (`fixed` adds the ones the node's name states); its outputs are the make's roles in
+// order, named by the use's `out` list and made under the ids the derivation gave those names (a role the use does not name is made under a fresh id, kept beside)
+Realisation lattice_node(const std::string& library_id, const std::string& make, const Json& fixed) {
+  Realisation r;
+  r.library_id = library_id;
+  r.run_ordered = [make, fixed](const Objects& in, const Json& with, const std::vector<std::pair<std::string, std::string>>& outs) {
+    Json a = with.is_object() ? with : Json::object();
+    for (const auto& [key, value] : fixed.items()) a[key] = value;
+    std::map<std::string, std::shared_ptr<cl::Instance>> by_id;
+    for (const auto& [port, object] : in) {
+      if (!object) continue;
+      a[port] = object->id();
+      by_id[object->id()] = object;
+    }
+    const std::vector<std::string> roles = makes::lattice_roles(make, a);
+    if (roles.empty()) makes::lattice_ids(make, a);   // arguments that do not fit: refused with the reason
+    Json made = Json::object();
+    for (std::size_t k = 0; k < roles.size(); ++k) made[roles[k]] = k < outs.size() ? outs[k].second : io::uuid7();
+    a["made"] = made;
+    const makes::Made objects = makes::lattice_make(make, [&](const std::string& id) { return by_id.at(id); }, a);
+    Objects out;
+    for (std::size_t k = 0; k < roles.size() && k < objects.size(); ++k) out[k < outs.size() ? outs[k].first : roles[k]] = objects[k];
+    return out;
+  };
+  return r;
+}
+
 const std::map<std::string, Realisation>& realisations() {
   static const std::map<std::string, Realisation> r = {
       {"geometry.intrinsic", {"L-M05", intrinsic}},
@@ -164,6 +196,17 @@ const std::map<std::string, Realisation>& realisations() {
           for (std::size_t k = 0; k < roles.size() && k < objects.size(); ++k) out[port_of_role.at(roles[k])] = objects[k];
           return out;
         }}},
+      {"geometry.lattice_fourier_forward", lattice_node("L-B01", "lattice_fourier", Json{{"direction", "forward"}})},
+      {"geometry.lattice_fourier_read", lattice_node("L-B01", "lattice_fourier", Json{{"direction", "inverse"}})},
+      {"geometry.lattice_clip", lattice_node("L-P02", "lattice_clip", Json::object())},
+      {"geometry.lattice_bank_monogenic", lattice_node("L-F02", "lattice_bank", Json{{"riesz_order", 1}})},
+      {"geometry.lattice_bank_hessian", lattice_node("L-F02", "lattice_bank", Json{{"riesz_order", 2}})},
+      {"geometry.lattice_bank_band", lattice_node("L-F02", "lattice_bank", Json{{"riesz_order", 0}})},
+      {"geometry.lattice_symmetric_eigen", lattice_node("L-P12", "lattice_symmetric_eigen", Json::object())},
+      {"geometry.lattice_argmax_levels", lattice_node("L-P13", "lattice_argmax_levels", Json::object())},
+      {"geometry.lattice_monogenic", lattice_node("L-T02", "lattice_monogenic", Json::object())},
+      {"geometry.lattice_sheet_position", lattice_node("L-S13", "sheet_position", Json::object())},
+      {"geometry.lattice_sheet_width", lattice_node("L-ME20", "sheet_width", Json::object())},
   };
   return r;
 }
@@ -345,10 +388,21 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
   // the steps: each looked up by its derivation, else computed under the ids its derivation gives
   std::map<std::string, io::Derivation> derivation_of;   // made object id -> its derivation (to keep it with)
   std::map<std::string, std::string> output_of;          // made object id -> its derivation's output port
+  std::map<std::string, std::shared_ptr<cl::Instance>> made_here;   // made object id -> the object, those this run made (not found)
+  std::map<std::string, std::string> thing_of;           // made object id -> the name the definition gives it (its `out`)
+  std::map<std::string, std::size_t> step_of;            // made object id -> the index of the step that made it
+  std::size_t step_index = 0;
+  const auto is_object_of_store = [&](const std::string& id) {   // whether the subject's store holds the object (a stored volume, a product of lines, is no object)
+    auto store = io::ObjectStore::open(std::filesystem::path(subject->dataset_instance()->folder()) / (subject->name() + ".nxr.zarr") / "store.sqlite");
+    const bool held = store.object(id).has_value();
+    store.close();
+    return held;
+  };
   for (const auto& u : d.uses()) {
     const Realisation& r = realisations().at(u.step);
     Objects in;
     io::Derivation der;
+    Json stored_volumes = Json::object();
     der.operator_id = io::library_operator(r.library_id).id();
     der.code_version = code_version;
     der.parameters = substitute(u.with, params);
@@ -358,7 +412,15 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
       if (it == things.end()) continue;   // an input this run has none of (left out by its `when`)
       in[port] = it->second;
       der.inputs[port] = {it->second->id()};
+      // a stored volume is a product of its three axis lines, which is no object of the store: a derivation cannot name it as an input, so it names it in its parameters (the id is part of
+      // the derivation's identity all the same: the same volume gives the same ids)
+      if (const auto manifold = std::dynamic_pointer_cast<cl::Manifold>(it->second); manifold && manifold->kind() == std::optional<std::string>("volume") && !made_here.count(it->second->id()) && !is_object_of_store(it->second->id())) {
+        der.inputs.erase(port);
+        stored_volumes[port + " (a stored volume)"] = it->second->id();
+      }
     }
+    const Json run_with = der.parameters;
+    for (const auto& [key, id] : stored_volumes.items()) der.parameters[key] = id;
     const std::string did = der.id();
     Objects outs;
     bool all_found = true;
@@ -372,11 +434,20 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
     } else {
       std::map<std::string, std::string> ids;
       for (const auto& port : u.outs) ids[port] = io::made_id(did, port);
-      outs = r.run(in, der.parameters, ids);
+      if (r.run_ordered) {
+        std::vector<std::pair<std::string, std::string>> named;
+        for (const auto& port : u.outs) named.emplace_back(port, ids.at(port));
+        outs = r.run_ordered(in, run_with, named);
+      } else {
+        outs = r.run(in, run_with, ids);
+      }
       for (const auto& [port, o] : outs) {
         if (!o || o->id() != io::made_id(did, port)) continue;   // an object the step makes beside its outputs keeps the id it was made with
         derivation_of[o->id()] = der;
         output_of[o->id()] = port;
+        made_here[o->id()] = o;
+        thing_of[o->id()] = port;
+        step_of[o->id()] = step_index;
       }
       run.computed.push_back(u.step);
     }
@@ -385,6 +456,7 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
       if (it == outs.end() || !it->second) throw std::invalid_argument(d.name + ": " + u.step + " made no '" + port + "'");
       things[port] = it->second;
     }
+    ++step_index;
   }
 
   // the outputs, kept in the subject's store with their derivations, what each names kept before it
@@ -395,11 +467,46 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
     if (it == things.end()) throw std::invalid_argument(d.name + ": the output '" + name + "' is made by no step");
     outputs.emplace_back(name, it->second);
   }
-  std::stable_sort(outputs.begin(), outputs.end(), [](const auto& a, const auto& b) { return class_rank(a.second) < class_rank(b.second); });
+  // WHAT AN OUTPUT WAS DERIVED THROUGH is kept with it: a derivation names the objects it was made from, and the store holds no derivation whose inputs it lacks. A step's result that no
+  // output is, but that an output's derivation names (through any number of steps), is kept under "<pipeline>: <its name in the definition>" before what depends on it.
+  std::set<std::string> kept_ids;
+  for (const auto& [name, object] : outputs) kept_ids.insert(object->id());
+  std::map<std::string, std::string> implicit_name;   // made object id -> the name it is kept under
+  // A STEP IS FOUND WHEN EVERY OUTPUT IT NAMES IS: so what a step names is kept whole once anything of it is (a later run then computes none of it)
+  auto keep_with_step = [&](const std::string& id) {
+    std::vector<std::string> more;
+    for (const auto& [other, index] : step_of)
+      if (index == step_of.at(id) && other != id && kept_ids.insert(other).second) {
+        implicit_name[other] = d.name + ": " + thing_of.at(other);
+        outputs.emplace_back(thing_of.at(other), made_here.at(other));
+        more.push_back(other);
+      }
+    return more;
+  };
+  for (std::vector<std::string> pending(kept_ids.begin(), kept_ids.end()); !pending.empty();) {
+    const std::string id = pending.back();
+    pending.pop_back();
+    if (made_here.count(id)) for (const auto& other : keep_with_step(id)) pending.push_back(other);
+    const auto dv = derivation_of.find(id);
+    if (dv == derivation_of.end()) continue;
+    for (const auto& [port, ids] : dv->second.inputs)
+      for (const auto& input : ids)
+        if (made_here.count(input) && kept_ids.insert(input).second) {
+          implicit_name[input] = d.name + ": " + thing_of.at(input);
+          outputs.emplace_back(thing_of.at(input), made_here.at(input));
+          pending.push_back(input);
+        }
+  }
+  std::stable_sort(outputs.begin(), outputs.end(), [&](const auto& a, const auto& b) {   // what a step made before what a later step made from it; within a step, its manifolds first
+    const auto sa = step_of.find(a.second->id()), sb = step_of.find(b.second->id());
+    const std::size_t ia = sa == step_of.end() ? 0 : sa->second, ib = sb == step_of.end() ? 0 : sb->second;
+    return ia != ib ? ia < ib : class_rank(a.second) < class_rank(b.second);
+  });
   const std::string folder = subject->dataset_instance()->folder().string();
   for (const auto& [name, object] : outputs) {
     // its name: `$parameter`, `{parameter}` or `{input}` filled; a `{…}` nothing fills takes the made object's own name
-    std::string kept_as = substitute(Json(d.outputs[name].value("name", name)), params).get<std::string>();
+    const auto kept_implicitly = implicit_name.find(object->id());
+    std::string kept_as = kept_implicitly != implicit_name.end() ? kept_implicitly->second : substitute(Json(d.outputs[name].value("name", name)), params).get<std::string>();
     for (std::size_t a; (a = kept_as.find('{')) != std::string::npos;) {
       const auto e = kept_as.find('}', a);
       if (e == std::string::npos) break;
@@ -410,8 +517,10 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
       else { kept_as = object->name(); break; }
       kept_as.replace(a, e - a + 1, with);
     }
-    run.outputs[name] = object;
-    run.names[name] = kept_as;
+    if (kept_implicitly == implicit_name.end()) {
+      run.outputs[name] = object;
+      run.names[name] = kept_as;
+    }
     if (!derivation_of.count(object->id())) continue;   // found by its derivation: kept already
     std::vector<io::ObjectRecord> records = cl::records_for(object->id());
     for (auto& rec : records)
@@ -435,6 +544,27 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
       rq.arrays[part] = bytes_of(*array_of(*node, part), part);
     }
     io::task::keep_object(rq);
+    if (const auto manifold = std::dynamic_pointer_cast<cl::Manifold>(object); manifold && manifold->kind() == std::optional<std::string>("volume")) {
+      // a made volume is kept with its placement (its axes and voxel-to-mm transform), which its properties are read from
+      std::vector<io::ObjectRecord> placed = cl::placement_records(object->id());
+      if (!placed.empty()) {
+        for (auto& rec : placed)
+          if (rec.id() == object->id()) {
+            const auto dv = derivation_of.find(object->id());
+            rec.source.reset();
+            rec.derivation = dv->second;
+            rec.output = output_of.at(object->id());
+          }
+        io::task::KeepObjectRequest pq;
+        pq.dataset = folder;
+        pq.subject = subject->name();
+        pq.name = kept_as + " placement";
+        pq.id = placed.back().id();
+        pq.records = std::move(placed);
+        pq.created_by = rq.created_by;
+        io::task::keep_object(pq);
+      }
+    }
   }
   return run;
 }

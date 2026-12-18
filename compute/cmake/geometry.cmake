@@ -19,6 +19,7 @@ target_sources(nxr_compute PRIVATE
   src/geometry/lattice.cpp
   src/geometry/lattice_spectrum.cpp
   src/geometry/lattice_pointwise.cpp
+  src/geometry/lattice_sheets.cpp
   src/geometry/nearest.cpp
   src/geometry/normalize_delaunay.cpp
   src/geometry/normals.cpp
@@ -162,6 +163,10 @@ if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
   add_executable(test_lattice test/test_lattice.cpp)
   target_link_libraries(test_lattice PRIVATE nxr_compute)
   add_test(NAME test_lattice COMMAND test_lattice)
+  add_executable(test_lattice_sheets test/test_lattice_sheets.cpp)   # against the gap-width prototype's formulas (golden/sheet_detector_golden.txt, golden/gen_sheet_detector.py)
+  target_link_libraries(test_lattice_sheets PRIVATE nxr_compute)
+  target_compile_definitions(test_lattice_sheets PRIVATE NXR_TEST_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden")
+  add_test(NAME test_lattice_sheets COMMAND test_lattice_sheets)
   add_executable(test_lattice_pointwise test/test_lattice_pointwise.cpp)
   target_link_libraries(test_lattice_pointwise PRIVATE nxr_compute)
   add_test(NAME test_lattice_pointwise COMMAND test_lattice_pointwise)
