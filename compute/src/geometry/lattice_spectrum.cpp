@@ -200,4 +200,50 @@ BankReading readBank(const std::vector<cd>& spectrum, const Counts& counts, cons
   return out;
 }
 
+std::vector<cd> applyGain(const std::vector<cd>& spectrum, const Counts& counts, const Spacing& spacing, const std::vector<GainFactor>& factors) {
+  check(counts, "lattice gain");
+  const std::size_t n = static_cast<std::size_t>(bins(counts));
+  if (spectrum.size() != n) throw std::invalid_argument("lattice gain: the spectrum has " + std::to_string(spectrum.size()) + " bins, the lattice's half spectrum " + std::to_string(n));
+  if (factors.empty()) throw std::invalid_argument("lattice gain: a gain has at least one factor");
+  for (int a = 0; a < 3; ++a)
+    if (!(spacing[static_cast<std::size_t>(a)] > 0)) throw std::invalid_argument("lattice gain: the spacing of axis " + std::to_string(a) + " is above 0");
+  const auto kx = frequencyAxes(counts, spacing, 0), ky = frequencyAxes(counts, spacing, 1), kz = frequencyAxes(counts, spacing, 2);
+  std::vector<std::array<double, 3>> k(n);
+  std::vector<double> radius(n);
+  {
+    std::size_t at = 0;
+    for (const double x : kx)
+      for (const double y : ky)
+        for (const double z : kz) { k[at] = {x, y, z}; radius[at++] = std::sqrt(x * x + y * y + z * z); }
+  }
+  std::vector<cd> out(spectrum);
+  const auto sinc = [](double x) { return x == 0 ? 1.0 : std::sin(M_PI * x) / (M_PI * x); };
+  for (const auto& f : factors) {
+    if ((f.kind == "riesz" || f.kind == "derivative") && (f.axis < 0 || f.axis > 2)) throw std::invalid_argument("lattice gain: the axis of a " + f.kind + " factor is 0, 1 or 2");
+    if (f.kind == "shape") {
+      const std::vector<double> g = gainAt(f.member, radius);
+      for (std::size_t i = 0; i < n; ++i) out[i] *= g[i];
+    } else if (f.kind == "riesz") {
+      for (std::size_t i = 0; i < n; ++i) out[i] *= radius[i] > 0 ? cd(0, k[i][static_cast<std::size_t>(f.axis)] / radius[i]) : cd(0, 0);
+    } else if (f.kind == "derivative") {
+      for (std::size_t i = 0; i < n; ++i) out[i] *= cd(0, 2 * M_PI * k[i][static_cast<std::size_t>(f.axis)]);
+    } else if (f.kind == "inverse_laplacian") {
+      for (std::size_t i = 0; i < n; ++i) out[i] *= radius[i] > 0 ? 1 / ((2 * M_PI * radius[i]) * (2 * M_PI * radius[i])) : 0.0;
+    } else if (f.kind == "box") {
+      for (int a = 0; a < 3; ++a)
+        if (!(f.width[static_cast<std::size_t>(a)] >= 0)) throw std::invalid_argument("lattice gain: a box's widths are at least 0");
+      for (std::size_t i = 0; i < n; ++i) out[i] *= sinc(k[i][0] * f.width[0]) * sinc(k[i][1] * f.width[1]) * sinc(k[i][2] * f.width[2]);
+    } else if (f.kind == "power") {
+      if (!std::isfinite(f.exponent)) throw std::invalid_argument("lattice gain: a power's exponent is finite");
+      for (std::size_t i = 0; i < n; ++i) out[i] *= radius[i] > 0 ? std::pow(radius[i], f.exponent) : (f.exponent > 0 ? 0.0 : f.exponent == 0 ? 1.0 : 0.0);
+    } else if (f.kind == "stored") {
+      if (f.gain.size() != n) throw std::invalid_argument("lattice gain: a stored gain has " + std::to_string(f.gain.size()) + " values, the half spectrum " + std::to_string(n) + " bins");
+      for (std::size_t i = 0; i < n; ++i) out[i] *= f.gain[i];
+    } else {
+      throw std::invalid_argument("lattice gain: no factor '" + f.kind + "' (shape, riesz, derivative, inverse_laplacian, box, power, stored)");
+    }
+  }
+  return out;
+}
+
 }  // namespace nxr::geometry::lattice_spectrum

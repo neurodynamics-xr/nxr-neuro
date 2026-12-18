@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <string>
 
 namespace nxr::meeg {
 
@@ -47,6 +48,62 @@ MatrixXd sarvasPointGain(const MatrixXd& sources, const Vector3d& position, cons
     const Vector3d gradF = (an * an / rn + ar / an + 2 * an + 2 * rn) * r - (an + 2 * rn + ar / an) * r0;
     // n . B = scale / F^2 [ F n.(Q x r0) - (Q x r0 . r)(grad F . n) ] and n.(Q x r0) = Q.(r0 x n),  (Q x r0).r = Q.(r0 x r)
     out.row(k) = (scale / (F * F) * (F * r0.cross(orientation) - gradF.dot(orientation) * r0.cross(r))).transpose();
+  }
+  return out;
+}
+
+namespace {
+Vector3d separation(const MatrixXd& sources, Eigen::Index k, const MatrixXd& points, Eigen::Index p, const char* who) {
+  const Vector3d d = points.row(p).transpose() - sources.row(k).transpose();
+  if (!(d.norm() > 0)) throw std::invalid_argument(std::string(who) + ": a point coincides with a source");
+  return d;
+}
+void checkPoints(const MatrixXd& points, const char* who) {
+  if (points.cols() != 3 || !points.allFinite()) throw std::invalid_argument(std::string(who) + ": the points are [P x 3], finite");
+}
+}  // namespace
+
+MatrixXd unboundedPotentialGain(const MatrixXd& sources, const MatrixXd& points, double conductivity) {
+  checkSources(sources);
+  checkPoints(points, "unboundedPotentialGain");
+  if (!(conductivity > 0)) throw std::invalid_argument("unboundedPotentialGain: the conductivity is above 0");
+  MatrixXd out(points.rows(), 3 * sources.rows());
+  for (Eigen::Index p = 0; p < points.rows(); ++p)
+    for (Eigen::Index k = 0; k < sources.rows(); ++k) {
+      const Vector3d d = separation(sources, k, points, p, "unboundedPotentialGain");
+      out.block<1, 3>(p, 3 * k) = (d / (4 * kPi * conductivity * std::pow(d.norm(), 3))).transpose();
+    }
+  return out;
+}
+
+MatrixXd unboundedFieldGain(const MatrixXd& sources, const MatrixXd& points, double conductivity) {
+  checkSources(sources);
+  checkPoints(points, "unboundedFieldGain");
+  if (!(conductivity > 0)) throw std::invalid_argument("unboundedFieldGain: the conductivity is above 0");
+  MatrixXd out(3 * points.rows(), 3 * sources.rows());
+  for (Eigen::Index p = 0; p < points.rows(); ++p)
+    for (Eigen::Index k = 0; k < sources.rows(); ++k) {
+      const Vector3d d = separation(sources, k, points, p, "unboundedFieldGain");
+      const double dn = d.norm();
+      // E = (3 d d^T / |d|^2 - I) Q / (4 pi sigma |d|^3)
+      out.block<3, 3>(3 * p, 3 * k) = (3 * d * d.transpose() / (dn * dn) - Eigen::Matrix3d::Identity()) / (4 * kPi * conductivity * dn * dn * dn);
+    }
+  return out;
+}
+
+MatrixXd primaryMagneticGain(const MatrixXd& sources, const MatrixXd& points, const MatrixXd& orientations, const SarvasOptions& opt) {
+  checkSources(sources);
+  checkPoints(points, "primaryMagneticGain");
+  if (orientations.rows() != points.rows() || orientations.cols() != 3) throw std::invalid_argument("primaryMagneticGain: one orientation a point");
+  MatrixXd out(points.rows(), 3 * sources.rows());
+  const double scale = opt.permeability / (4 * kPi);
+  for (Eigen::Index p = 0; p < points.rows(); ++p) {
+    const Vector3d n = orientations.row(p).transpose();
+    for (Eigen::Index k = 0; k < sources.rows(); ++k) {
+      const Vector3d d = separation(sources, k, points, p, "primaryMagneticGain");
+      // n . (Q x d) = Q . (d x n)
+      out.block<1, 3>(p, 3 * k) = (scale * d.cross(n) / std::pow(d.norm(), 3)).transpose();
+    }
   }
   return out;
 }

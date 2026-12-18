@@ -13,6 +13,7 @@
 //         graph + its conductance + its STORED Hodge-Dirac modes + the mean edge flow --[spectral.network_flow]--> per atom divergence, graph potential, the flow's coefficient on every
 //         mode, the gradient and cycle parts' sums (no Laplacian is solved here: the modes are the stored solve's).
 // Every node is a function of arrays: no file, no subject, no loop over a recording.
+#include "nxr/exterior_calculus/product_fields.h"
 #include "nxr/pipelines/connectome_flow_steps.h"
 
 #include <algorithm>
@@ -589,9 +590,11 @@ ng::NodeSpec tile_flow() {
     out.rows = A; out.cols = 2 * P + T;
     for (std::int64_t a = 0; a < A; ++a) {
       // the atom's weighting of the cross-spectrum, factored (C = Y Yᴴ, a SUM over chunks and the atom's bins), read through the tiles: Σ conj(z_i) z_j = conj(S_ij)
-      const nxr::spectral::PairFlow flow = nxr::spectral::pairFlow(spectra_readers::weighted_columns(s, atoms.gains.row(a), 0.0), tileReadout, 3, tilePairs, nullptr);
+      // the atom's cross-spectrum is a field on the product of the cortex's cells with itself held as its draws; the tiles' reads of it (a tile's three components summed) are the product's operators
+      const nxr::geometry::product::BandPairReads flow = nxr::geometry::product::readPairs(
+          nxr::geometry::product::factoredField(spectra_readers::weighted_columns(s, atoms.gains.row(a), 0.0), Eigen::MatrixXcd(), Eigen::VectorXd(), {}, 1), tileReadout, 3, tilePairs, false);
       for (std::int64_t q = 0; q < P; ++q) out.data.push_back(flow.pairReal(q, 0));
-      for (std::int64_t q = 0; q < P; ++q) out.data.push_back(-flow.pairImaginary(q, 0));          // S_ij = Σ z_i conj(z_j)
+      for (std::int64_t q = 0; q < P; ++q) out.data.push_back(-flow.current(q, 0));          // S_ij = Σ z_i conj(z_j)
       for (std::int64_t i = 0; i < T; ++i) out.data.push_back(flow.power(i, 0));
     }
     Json centres = Json::array();
