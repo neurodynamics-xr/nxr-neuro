@@ -108,6 +108,21 @@ int main() {
     CHECK(pairs_frequency->property("cell_type") == "simplex_product" && pairs_frequency->property("bidegree") == Json::array({2, 2, 1}));
     CHECK(cl::product({sensors, sensors})->property("cell_type") == "points");
     CHECK(cl::product({sensors, patch})->property("cell_type") == "simplicial" && cl::product({sensors, patch})->property("n_components") == 4);
+    // the signature: the simplex dimensions of the top cell (a simplotope), and the cell type derived from it
+    CHECK(time->property("signature") == Json::array({1}));
+    CHECK(patch->property("signature") == Json::array({2}));
+    CHECK(volume->property("signature") == Json::array({1, 1, 1}));
+    CHECK(sensors->property("signature") == Json::array({0}));
+    CHECK(surface_time->property("signature") == Json::array({2, 1}));
+    CHECK(volume_time->property("signature") == Json::array({1, 1, 1, 1}));
+    CHECK(pairs->property("signature") == Json::array({2, 2}));
+    CHECK(sensors_time->property("signature") == Json::array({1}));
+    CHECK(cl::product({sensors, sensors})->property("signature") == Json::array({0}));
+    const auto mixed_mesh = std::make_shared<cl::Manifold>(
+        Json{{"id", "mixed-1"}, {"name", "mixed"}, {"type", "tetrahedral"}, {"n_vertices", 6}},
+        Json{{"kind", "tetrahedral"}, {"topology_kind", "volume_mesh"}, {"rank", 3}, {"n_components", 1}, {"factors_", Json::array()}}, nullptr);
+    CHECK(mixed_mesh->property("signature").is_null() && mixed_mesh->property("cell_type") == "mixed");
+    CHECK(cl::product({mixed_mesh, time})->property("signature").is_null() && cl::product({mixed_mesh, time})->property("cell_type") == "mixed");
   }
 
   // ── the factors' units: a product keeps no conversion between its factors; a speed's unit is checked against these ──
@@ -146,6 +161,7 @@ int main() {
         Json{{"id", "tetrahedron-1"}, {"name", "tetrahedron"}, {"type", "tetrahedral"}, {"n_vertices", 4}, {"n_edges", 6}, {"n_faces", 4}, {"n_volumes", 1}},
         Json{{"kind", "tetrahedral"}, {"topology_kind", "simplicial"}, {"rank", 3}, {"n_components", 1}, {"form", "stored"}, {"factors_", Json::array()}}, nullptr);
     const auto prisms = cl::product({tetrahedron, clock});
+    CHECK(tetrahedron->property("signature") == Json::array({3}) && prisms->property("signature") == Json::array({3, 1}));
     CHECK(prisms->property("cell_type") == "prismatic" && prisms->cells(4) == 5 && prisms->property("euler_characteristic") == 1);
     CHECK(prisms->property("f_vector")["by_rank"] == Json::array({24, 6 * 6 + 4 * 5, 4 * 6 + 6 * 5, 1 * 6 + 4 * 5, 5}));
   }
@@ -183,7 +199,7 @@ int main() {
     const int made = reads;
     for (const auto& m : {counted, points, cl::product({counted, time}), cl::product({points, time}), cl::product({counted, counted, frequency})}) {
       const Json all = m->properties();
-      CHECK(all.contains("cell_type") && all.contains("bidegree") && all.contains("basis") && all.contains("sphere") && all.contains("factor_units"));
+      CHECK(all.contains("cell_type") && all.contains("signature") && all.contains("bidegree") && all.contains("basis") && all.contains("sphere") && all.contains("factor_units"));
     }
     CHECK(counted->property("basis")["modes"] == "spherical_harmonics");   // the sphere it was given
     CHECK(reads == made);
