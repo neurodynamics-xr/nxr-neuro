@@ -148,6 +148,10 @@ Operation Session::propose(std::string name, Json arguments) const {
   if (const auto roles = makes::roles(op.name, op.arguments, [this](const std::string& id) { return object(id); }); !roles.empty() && !op.arguments.contains("made")) {
     op.arguments["made"] = Json::object();
     for (const auto& r : roles) op.arguments["made"][r] = io::uuid7();
+    if (op.name == "slice") {   // the same volume, axis and index make the same slice: its ids are derived from them (the volume's attributes only)
+      try { op.arguments["made"] = makes::slice_ids(std::dynamic_pointer_cast<cl::Manifold>(object(op.arguments.value("volume", std::string()))), op.arguments); }
+      catch (const std::invalid_argument&) {}   // refused when applied, with the reason
+    }
     if (op.name == "parametric") {   // no inputs: the same domain and formulas make the same surface, with the same id in every copy and run
       try { op.arguments["made"]["surface"] = makes::parametric_id(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
     }
@@ -592,6 +596,15 @@ bool Session::dispatch(const Operation& op, State& s) {
     for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
     if (held) return false;
     for (auto& m : makes::parametric(a)) put_made(std::move(m));
+    return false;
+  }
+  if (n == "slice") {
+    const Json ids = a.value("made", Json::object());
+    if (ids.empty()) throw Refused("slice: its made objects have no ids (propose it)");
+    bool held = true;   // the same slice was made before, or the sequencer's echo brought it
+    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
+    if (held) return false;
+    for (auto& m : makes::slice(manifold(text_of(a, "volume"), s), a)) put_made(std::move(m));
     return false;
   }
   if (n == "exterior_calculus") {

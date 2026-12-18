@@ -329,6 +329,14 @@ class Manifold : public Node, public std::enable_shared_from_this<Manifold> {
   // so the same volume always gives the same lines. A volume's cell order is its stored layout: the last axis fastest (a product's first factor is fastest,
   // so the volume is the product of these lines taken last axis first). Error(invalid_argument) for a manifold that is no volume of closed form.
   std::vector<std::shared_ptr<Manifold>> factor_manifolds() const;
+  // A SLICE of a volume: the lattice's cells with `axis` (one of its axes' names) fixed at voxel `index`, as a MADE product of the two remaining factor lines,
+  // listed fastest first (the later remaining axis, then the earlier: the order a gather of the stored values leaves them in, the later axis fastest). It
+  // carries what it is the slice of (`slice_of`: {volume, axis, axis_position, index}) and its placement in millimetres (`placement`: {unit, coordinate_system,
+  // first_axis, second_axis, origin, first, second, normal}: the voxel (a along the first factor, b along the second) is at origin + a first + b second, and
+  // `normal` is the fixed axis's step), from the volume's voxel-to-mm transform, or, for a volume that states none, its axes' spacing and origin. Its id is
+  // derived from the volume's id, the axis and the index (the same slice, the same id; another index, another manifold). Error(invalid_argument) with the reason:
+  // not a volume, an axis the volume lacks, an index outside it.
+  static std::shared_ptr<Manifold> slice(const std::shared_ptr<Manifold>& volume, const std::string& axis, std::int64_t index);
   // The kind the store gives (surface, points, line, ...); nothing for a manifold made by a product (the product is how it was made, not a kind).
   std::optional<std::string> kind() const;
   // How it was made: a product of its factors (read from the geometry's factor dimensions), else nothing.

@@ -244,6 +244,14 @@ Written write(const Composition& c) {
         inputs["positions"] = id;
       });
     }
+    if (form == "restriction") {   // a slice of a volume: its to manifold says what it is the slice of, and it must be the slice of this volume at these parameters
+      const std::string where = "operator '" + op.id() + "' (restriction, " + op.property("library").get<std::string>() + "): ";
+      const Json of = to->property("slice_of");
+      if (!of.is_object()) throw std::invalid_argument(where + "its to manifold '" + to->name() + "' is no slice of a volume (make one with the session's slice)");
+      if (of.at("volume") != Json(from->id())) throw std::invalid_argument(where + "its to manifold '" + to->name() + "' is a slice of another volume (" + of.at("volume").get<std::string>() + "), not '" + from->name() + "'");
+      if (!params.contains("axis_position") || params["axis_position"] != of.at("axis_position") || !params.contains("index") || params["index"] != of.at("index"))
+        throw std::invalid_argument(where + "its parameters " + params.dump() + " are not its to manifold's slice (axis " + of.at("axis").get<std::string>() + " at " + of.at("index").dump() + ")");
+    }
     w.operators.push_back(Json{{"id", op.id()}, {"name", op.name()}, {"form", form}, {"library", op.property("library")}, {"linear", op.property("linear")},
                                {"stored", op.stored()}, {"from", from->id()}, {"to", to->id()}, {"inputs", inputs}, {"params", params},
                                {"output", output}, {"output_name", s.name}, {"cpu_only", form == "sparse"}});   // sparse: run by the CPU engine only
@@ -399,6 +407,21 @@ Json check(const Written& w) {
       if (t.at("dtype") != "int32" || t.at("shape").size() != 2 || t["shape"][0] != cells_of(main))
         fail("the table " + shape_text(t.at("shape")) + " " + t.at("dtype").get<std::string>() + " is not int32 [" + std::to_string(cells_of(main)) + ", K]");
       result = made_field(output, n.at("output_name"), main["manifold"], main["channels"], main["value_type"], rank_of(main));
+    } else if (form == "restriction") {   // the cells of a volume's lattice with one axis at one voxel: [D, H, W] -> the two remaining axes, the later fastest
+      if (main["manifold"]["kind"] != "lattice") fail("reads a lattice (a volume's voxels)");
+      if (rank_of(main) != 0) fail("reads values on the voxels (rank 0), not on cells of rank " + std::to_string(rank_of(main)));
+      if (!p.contains("axis_position") || !p["axis_position"].is_number_integer() || p["axis_position"].get<int>() < 0 || p["axis_position"].get<int>() > 2)
+        fail("params.axis_position is 0, 1 or 2 (the lattice's axis held fixed), not " + p.value("axis_position", Json()).dump());
+      const Json& lattice = main["manifold"]["shape"];
+      const auto fixed = static_cast<std::size_t>(p["axis_position"].get<int>());
+      if (!p.contains("index") || !p["index"].is_number_integer() || p["index"].get<std::int64_t>() < 0 || p["index"].get<std::int64_t>() >= lattice[fixed].get<std::int64_t>())
+        fail("params.index " + p.value("index", Json()).dump() + " is not a voxel of axis " + std::to_string(fixed) + " of " + shape_text(lattice) + " (0 to " + std::to_string(lattice[fixed].get<std::int64_t>() - 1) + ")");
+      std::int64_t remaining = 1;
+      for (std::size_t k = 0; k < 3; ++k)
+        if (k != fixed) remaining *= lattice[k].get<std::int64_t>();
+      if (to.at("kind") != "product" || to.at("count").get<std::int64_t>() != remaining)
+        fail("makes " + std::to_string(remaining) + " cells (the two remaining axes of " + shape_text(lattice) + "); its to manifold is a " + to.at("kind").get<std::string>() + " of " + to.value("count", Json()).dump() + " cells");
+      result = made_field(output, n.at("output_name"), to, main["channels"], main["value_type"]);
     } else if (form == "threshold") {   // s(c) = 1[f(c) in A]: an interval [low, high) (either end may be open) or a set of codes
       const bool interval = p.contains("low") || p.contains("high"), codes = p.contains("codes");
       if (interval == codes) fail("states either an interval (low, high) or codes, not both nor neither");

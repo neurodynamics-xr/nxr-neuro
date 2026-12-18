@@ -35,7 +35,7 @@ export interface Description {
     id: string;
     name: string;
     /** the declared form an engine runs */
-    form: "dense" | "sparse" | "convolution" | "sample_at_points" | "neighbour_sum" | "add" | "multiply" | "maximum";
+    form: "dense" | "sparse" | "convolution" | "sample_at_points" | "neighbour_sum" | "restriction" | "add" | "multiply" | "maximum";
     /** the operation's library id (L-...) */
     library: string;
     /** its declaration's: only linear Operators compose */
@@ -184,7 +184,7 @@ export interface SessionOperation {
   /** the copy that proposed it (a UUIDv7 a copy) */
   origin: string;
   /** the operation */
-  name: "open_subject" | "close_subject" | "make_selection" | "combine_selections" | "select" | "store" | "set_address" | "address_coarser" | "address_finer" | "address_move" | "address_level" | "set_grid_mode" | "store_grid_tree" | "seek" | "set_rate" | "play" | "pause" | "set_loop" | "set_span" | "set_clip_span" | "set_cell_span" | "undo" | "redo" | "set_navigation_preset" | "set_heading" | "turn_left" | "turn_right" | "step_forward" | "step_backward" | "add_display_layer" | "remove_display_layer" | "update_display_layer" | "set_visible" | "move_display_layer" | "set_look" | "set_slot" | "set_active_display_layer" | "release" | "eigensolve" | "filterbank_design" | "exterior_calculus" | "parametric" | "run";
+  name: "open_subject" | "close_subject" | "make_selection" | "combine_selections" | "select" | "store" | "set_address" | "address_coarser" | "address_finer" | "address_move" | "address_level" | "set_grid_mode" | "store_grid_tree" | "seek" | "set_rate" | "play" | "pause" | "set_loop" | "set_span" | "set_clip_span" | "set_cell_span" | "undo" | "redo" | "set_navigation_preset" | "set_heading" | "turn_left" | "turn_right" | "step_forward" | "step_backward" | "add_display_layer" | "remove_display_layer" | "update_display_layer" | "set_visible" | "move_display_layer" | "set_look" | "set_slot" | "set_active_display_layer" | "release" | "eigensolve" | "filterbank_design" | "exterior_calculus" | "parametric" | "slice" | "run";
   /** its arguments by name: ids as text, numbers, names; never an array of values (arrays travel once, under their object's id) */
   arguments: { [key: string]: unknown };
   /** the made objects whose arrays it needs (make_selection) */

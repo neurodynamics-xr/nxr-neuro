@@ -17,6 +17,12 @@
 - A VOLUME'S FACTORS: `Manifold.factor_manifolds()` (C++, Python, web) gives the three lines whose product is a volume's lattice, made from its attributes alone (no
   array is read): each has the axis' count, spacing, origin and unit, a name from the volume and its axis, and the id `<volume id>#<axis>` (the same volume, the
   same lines); the volume's `factors` attribute lists their ids. A made and a stored volume answer alike.
+- A VOLUME'S SLICE: `Session.slice(volume, axis, index)` (Python, web) makes the cells of a volume's lattice with one axis at one voxel: the two remaining factor lines,
+  the slice manifold (their product, the later axis first, placed in millimetres from the volume's voxel-to-mm transform and carrying `slice_of`: the volume, the
+  axis and the index) and a `restriction` operator (L-M14, a new named form) from the volume to it. `check_fits` and `describe` handle the form and the C++ engine
+  runs it as a gather (no matrix), keeping the two remaining axes in the stored order (the last axis fastest). Every id is derived from the volume, axis and index.
+  Refused: an axis the volume lacks, an index outside it, a manifold that is no volume, a field on another manifold, a to manifold that is the slice of another
+  volume or index. Not on the TSL engine yet.
 - A volume is storable: `add volume` (`io::task::add_volume`, `nn.add.volume`, `nxr.add.volume`, MATLAB) stores a lattice of voxels with its voxel-to-mm
   transform in the form the MRI importer stores a volume (now one shared function, `lattice_volume_spec`); a stored volume reads back its `shape`, `axes` and
   `voxel_to_mm`. The session stores a made volume (and a made field on it) under its own id, as it stores a made line, surface, points or product.

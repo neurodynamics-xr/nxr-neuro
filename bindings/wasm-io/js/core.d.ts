@@ -245,6 +245,11 @@ export declare class Session {
    *  id, `arguments.made.surface` */
   parametric(domain: { lattice: { vertices: [number, number]; origin?: [number, number]; spacing?: [number, number] } } | { icosahedral: { subdivisions: number } },
              positions: [string, string, string], coordinate_system?: string | { name: string; unit?: 'm' | 'mm' } | null, name?: string | null): Applied;
+  /** a slice of a volume, made in the session: the cells with `axis` (one of the volume's axes' names) at voxel `index`. `arguments.made`: `first_line` and `second_line`
+   *  (the remaining factor lines, the later axis first), `manifold` (their product placed in millimetres: its `slice_of` and `placement`) and `operator` (a `restriction`,
+   *  L-M14, from the volume to it; run it with `operations.execute` to gather a field's values, the later remaining axis fastest). The same volume, axis and index
+   *  make the same ids */
+  slice(volume: Manifold | string, axis: string, index: number): Applied;
   /** the exterior calculus of a surface, made in the session: its operator mesh and d0, d1, the Hodge stars; ids in `arguments.made` */
   exterior_calculus(surface: Manifold | string, options?: { mesh?: "intrinsic" | "embedded"; mollify?: number; flip_eps?: number }): Applied;
   /** a manifold's filterbank design, made in the session: each member's gains a diagonal operator on the spectral points; ids in `arguments.made` */

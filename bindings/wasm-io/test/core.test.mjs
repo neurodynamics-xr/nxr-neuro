@@ -303,6 +303,26 @@ test('the session types are what the schema gives', { skip: false }, () => {
   for (const key of Object.keys(schema.session_state.properties)) assert.match(state, new RegExp(`\\n  ${key}\\??:`), `SessionState.${key}`);
 });
 
+test('a volume\'s slice: a restriction run as a gather, the same ids for the same parameters, the refusals', { skip }, async () => {
+  const { nxr } = await load();
+  const vol = nxr.Manifold.volume([4, 3, 5], { voxel_to_mm: [2, 0, 0, -10, 0, 3, 0, -20, 0, 0, 4, 5, 0, 0, 0, 1], name: 'grid' });
+  const cube = Float32Array.from({ length: 60 }, (_, n) => 100 * Math.floor(n / 15) + 10 * (Math.floor(n / 5) % 3) + (n % 5));   // (i, j, k): the last fastest
+  const field = nxr.Field.made(vol, cube, 'intensity');
+  const s = new nxr.Session();
+  s.put_made(vol);
+  s.put_made(field);
+  const made = s.slice(vol, 'k', 2).arguments.made;
+  const plane = s.object(made.manifold);
+  assert.deepEqual(plane.slice_of, { volume: vol.id, axis: 'k', axis_position: 2, index: 2 });
+  assert.deepEqual([plane.placement.first, plane.placement.second], [[0, 3, 0], [2, 0, 0]]);   // the later remaining axis (j) is the first factor, the earlier (i) the second
+  const out = nxr.operations.execute({ fields: [field], steps: [{ operator: s.object(made.operator), inputs: { x: field.id }, output: 'slice' }], held: ['slice'] });
+  const expected = Float32Array.from({ length: 12 }, (_, n) => cube[n * 5 + 2]);   // i, then j (the later fastest), at k = 2
+  assert.deepEqual(Array.from(out.slice.values), Array.from(expected));
+  assert.deepEqual(s.slice(vol, 'k', 2).arguments.made, made);
+  assert.match(s.slice(vol, 'w', 0).result, /not an axis/);
+  assert.match(s.slice(vol, 'k', 5).result, /not a voxel of axis k/);
+});
+
 test('a made volume, a device field on it released through the session, a description admitted on its bytes', { skip }, async () => {
   const { nxr } = await load();
   const vol = nxr.Manifold.volume([4, 3, 2], { voxel_to_mm: [2, 0, 0, -10, 0, 2, 0, -20, 0, 0, 3, 5, 0, 0, 0, 1], name: 'grid' });

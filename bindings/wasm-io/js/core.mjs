@@ -481,6 +481,10 @@ export function coreApi(M, NxrError) {
     /** a parametric surface made on the CPU: the cells of `domain` ({lattice: {vertices, origin, spacing}} in coordinates u v, L-M26, or {icosahedral: {subdivisions}} on the
      *  unit sphere in coordinates x y z, L-M27) with positions given by three formulas of the domain's coordinates, evaluated once; its id in the result's arguments.made.surface */
     parametric(domain, positions, coordinate_system = null, name = null) { return this.run('parametric', given({ domain, positions, coordinate_system, name })); }
+    /** a SLICE of a volume made in the session: the cells with `axis` (the name of one of the volume's axes) at voxel `index`; the made ids in the result's arguments.made:
+     *  first_line and second_line (the remaining factor lines, the later axis first), manifold (their product placed in millimetres: slice_of, placement) and operator
+     *  (a `restriction`, L-M14, from the volume to it; run it with operations.execute to gather a field's values). The same volume, axis and index make the same ids */
+    slice(volume, axis, index) { return this.run('slice', { volume: idOf(volume), axis, index }); }
     /** the exterior calculus of a surface made in the session: its operator mesh and d0, d1, the Hodge stars as sparse operators (ids in arguments.made) */
     exterior_calculus(surface, options = {}) { return this.run('exterior_calculus', given({ surface: idOf(surface), ...options })); }
     /** a manifold's filterbank design made in the session: each member's gains a diagonal operator on the spectral points (`lines`: an eigenvalues field

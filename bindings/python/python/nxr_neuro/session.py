@@ -216,6 +216,16 @@ class Session:
             given["name"] = name
         return self.do("parametric", **given)
 
+    def slice(self, volume, axis: str, index: int) -> dict:
+        """A SLICE OF A VOLUME made in the session: the cells of the volume's lattice with `axis` (the name of one of its axes) at voxel `index`. Its made objects'
+        ids are `result["arguments"]["made"]`: `first_line` and `second_line` (the two remaining factor lines, the later axis first: a product's first factor is
+        fastest), `manifold` (their product, placed in millimetres: its `slice_of` says what it is the slice of and its `placement` where it is: `origin`, `first`,
+        `second`, `normal`) and `operator` (a `restriction`, L-M14, from the volume to it). The values of a field on the volume are gathered by running it:
+        `operations.execute({"fields": [field], "steps": [{"operator": op, "inputs": {"x": field.id}, "output": "slice"}], "held": ["slice"]})`; the slice keeps the
+        other two axes in the volume's stored order (the later fastest). The same volume, axis and index make the same ids. Refused: an axis the volume lacks, an
+        index outside it, a manifold that is no volume"""
+        return self.do("slice", volume=_id(volume), axis=axis, index=int(index))
+
     def filterbank_design(self, manifold, lines, members=None, **options) -> dict:
         """THE FILTERBANK DESIGN of a manifold (its graph, time or joint filterbank, Manifold.filterbank()) made in the session: each member's gains a
         diagonal operator on the spectral points. `lines`: one a factor, an eigenvalue factor's eigenvalues Field (lambda), a frequency factor's frequency

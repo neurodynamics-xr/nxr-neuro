@@ -40,6 +40,31 @@ def test_execute_runs_a_formula_and_a_threshold_on_a_made_line():
     assert list(np.asarray(made["s"].array("values"))) == [2, 3, 4]
 
 
+def test_a_volumes_slice_is_a_restriction_run_as_a_gather():
+    """Session.slice makes the slice's lines, its manifold (a product placed in mm) and a `restriction` operator; run, it gives direct indexing on every axis
+    (the volume's last axis fastest, a slice's later axis fastest); the same parameters make the same ids; an axis the volume lacks is refused"""
+    import numpy as np
+    import nxr_neuro as nn
+    from nxr_neuro import operations as ops
+    volume = nn.Manifold.volume([4, 3, 5], np.array([[2, 0, 0, -10], [0, 3, 0, -20], [0, 0, 4, 5], [0, 0, 0, 1.0]]).ravel(), name="grid")
+    cube = (100 * np.arange(4)[:, None, None] + 10 * np.arange(3)[None, :, None] + np.arange(5)[None, None, :]).astype(np.float32)
+    field = nn.Field.made(volume, cube.ravel(), name="intensity")
+    session = nn.Session()
+    session.put_made(volume)
+    session.put_made(field)
+    for axis, name in enumerate("ijk"):
+        index = cube.shape[axis] // 2
+        made = session.slice(volume, name, index)["arguments"]["made"]
+        plane = session.object(made["manifold"])
+        assert plane.slice_of == {"volume": volume.id, "axis": name, "axis_position": axis, "index": index}
+        assert plane.placement["unit"] == "mm" and plane.placement["normal"][axis] == [2, 3, 4][axis]
+        out = ops.execute({"fields": [field], "steps": [{"operator": session.object(made["operator"]), "inputs": {"x": field.id}, "output": "slice"}], "held": ["slice"]})
+        assert np.array_equal(np.asarray(out["slice"].array("values")).ravel(), np.take(cube, index, axis=axis).ravel())
+        assert session.slice(volume, name, index)["arguments"]["made"] == made
+    assert session.slice(volume, "w", 0)["result"].startswith("refused") and "not an axis" in session.slice(volume, "w", 0)["result"]
+    assert "not a voxel of axis k" in session.slice(volume, "k", 5)["result"]
+
+
 def test_search_and_coverage():
     found = operations.search("laplacian")
     assert found and found[0]["id"] == "L-E02"

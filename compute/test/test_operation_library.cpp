@@ -126,7 +126,7 @@ void checkLookupsAndTable() {
   // the forms an engine runs by name (a compute graph's node forms), each under its declared operation
   for (const auto& [form, id] : std::vector<std::pair<std::string, std::string>>{{"convolution", "L-F02"}, {"dense", "L-O01"}, {"add", "L-P02"},
                                                                                    {"multiply", "L-P02"}, {"maximum", "L-P02"}, {"neighbour_sum", "L-E12"},
-                                                                                   {"sample_at_points", "L-M25"}}) {
+                                                                                   {"sample_at_points", "L-M25"}, {"restriction", "L-M14"}}) {
     const auto* d = ops::findOperationOfForm(form);
     CHECK(d && d->id == id);
   }

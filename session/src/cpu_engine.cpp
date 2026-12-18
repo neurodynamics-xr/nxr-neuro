@@ -2,6 +2,7 @@
 // pass over all cells and channels a step. Values are [cells x channels], channels fastest, computed in double and handed back as float32 (the
 // description's 4 bytes a value).
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -24,7 +25,7 @@ using io::Json;
 namespace {
 
 const std::set<std::string>& realised() {
-  static const std::set<std::string> forms = {"expression", "threshold", "laplacian", "add", "multiply", "maximum", "dense", "sparse", "neighbour_sum"};
+  static const std::set<std::string> forms = {"expression", "threshold", "laplacian", "add", "multiply", "maximum", "dense", "sparse", "neighbour_sum", "restriction"};
   return forms;
 }
 
@@ -256,6 +257,18 @@ std::map<std::string, std::shared_ptr<cl::Instance>> execute(const Composition& 
         }
         for (std::size_t k = 0; k < y.size(); ++k)
           y[k] = form == "add" ? x[k] + other[k] : form == "multiply" ? x[k] * other[k] : std::max(x[k], other[k]);
+      } else if (form == "restriction") {   // a gather, no matrix: the voxels whose index along the fixed axis is `index`, the other two axes in the stored order (the later fastest)
+        const Json& lattice = field_doc.at(x_id).at("manifold").at("shape");
+        const std::array<std::int64_t, 3> count{lattice[0].get<std::int64_t>(), lattice[1].get<std::int64_t>(), lattice[2].get<std::int64_t>()};
+        const std::array<std::int64_t, 3> stride{count[1] * count[2], count[2], 1};
+        const auto fixed = static_cast<std::size_t>(p.at("axis_position").get<int>());
+        const std::size_t earlier = fixed == 0 ? 1 : 0, later = fixed == 2 ? 1 : 2;
+        const std::int64_t base = p.at("index").get<std::int64_t>() * stride[fixed];
+        for (std::int64_t a = 0; a < count[earlier]; ++a)
+          for (std::int64_t b = 0; b < count[later]; ++b) {
+            const std::int64_t from = base + a * stride[earlier] + b * stride[later], to = a * count[later] + b;
+            for (std::int64_t ch = 0; ch < channels; ++ch) y[to * channels + ch] = x[from * channels + ch];
+          }
       } else if (form == "neighbour_sum") {
         const std::string t_id = in.at("table");
         const auto& table = array_values(t_id);

@@ -8,6 +8,7 @@
 #include "nxr/core/operation.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <map>
@@ -92,6 +93,7 @@ const std::vector<std::string>& Instance::own_property_names(Class c) {
                                                     "form", "coordinate_system", "origin", "spacing", "unit", "measure", "bounding_box",
                                                     "dimensions", "grid_record", "rate", "names", "units", "factors",
                                                     "shape", "axes", "voxel_to_mm",   // a made volume's (Manifold::volume); null otherwise
+                                                    "slice_of", "placement",         // a volume's slice's (Manifold::slice); null otherwise
                                                     "lookup"};   // a lookup table (from its rows in the store; false without)
   static const std::vector<std::string> field = {"rate", "n_samples", "n_channels", "cells", "n_values", "names", "values_in", "factors"};
   static const std::vector<std::string> selection = {"names", "cell_parts"};   // (`cells` is Selection's maker)
@@ -1111,7 +1113,7 @@ std::optional<Json> Manifold::own_property(const std::string& name) const {
   }
   if (name == "grid_record") return own_.value("grid_record", Json());   // a made manifold's: none (its grid is made from its properties)
   if (name == "lookup") return Json(false);   // without rows in the store (Instance::property reads them first)
-  if (name == "shape" || name == "axes" || name == "voxel_to_mm") return own_.value(name, Json());   // a made volume's lattice; null for any other manifold
+  if (name == "shape" || name == "axes" || name == "voxel_to_mm" || name == "slice_of" || name == "placement") return own_.value(name, Json());   // a made volume's lattice; null for any other manifold
   if (name == "factors_" || name == "arrays_" || !own_.contains(name)) return std::nullopt;
   return own_[name];
 }
@@ -1548,7 +1550,7 @@ std::shared_ptr<Manifold> Manifold::volume(std::vector<std::int64_t> shape, std:
   return m;
 }
 
-// ── a volume's factors ──
+// ── a volume's factors and its slices ──
 std::vector<std::shared_ptr<Manifold>> Manifold::factor_manifolds() const {
   const auto names = volume_axis_names(own_);
   if (names.empty()) throw Error(code::invalid_argument, "'" + name() + "' is no volume of closed form: only a volume has its three lines as factor manifolds (a product's factors are read with `factor`)");
@@ -1562,6 +1564,65 @@ std::vector<std::shared_ptr<Manifold>> Manifold::factor_manifolds() const {
                                  name() + " " + names[k], names[k], volume_line_id(id(), names[k])));
   }
   return lines;
+}
+
+std::shared_ptr<Manifold> Manifold::slice(const std::shared_ptr<Manifold>& volume, const std::string& axis, std::int64_t index) {
+  if (!volume) throw Error(code::invalid_argument, "a slice is of a volume");
+  const auto names = volume_axis_names(volume->own_);
+  if (names.empty()) throw Error(code::invalid_argument, "a slice is of a volume of closed form; '" + volume->name() + "' is " + volume->kind().value_or("a product"));
+  const auto at = std::find(names.begin(), names.end(), axis);
+  if (at == names.end()) {
+    std::string have;
+    for (const auto& n : names) have += (have.empty() ? "" : ", ") + n;
+    throw Error(code::invalid_argument, "'" + axis + "' is not an axis of '" + volume->name() + "' (its axes: " + have + ")");
+  }
+  const std::size_t fixed = static_cast<std::size_t>(at - names.begin());
+  const Json& dims = volume->own_["dimensions"];
+  const std::int64_t along = dims[fixed]["n"].get<std::int64_t>();
+  if (index < 0 || index >= along)
+    throw Error(code::invalid_argument, "the index " + std::to_string(index) + " is not a voxel of axis " + axis + " of '" + volume->name() + "' (0 to " + std::to_string(along - 1) + ")");
+  // the remaining axes in the stored order (the earlier, then the later: the later varies fastest in the stored values); the product lists them fastest first
+  std::vector<std::size_t> remaining;
+  for (std::size_t k = 0; k < 3; ++k)
+    if (k != fixed) remaining.push_back(k);
+  const auto lines = volume->factor_manifolds();
+  const std::vector<std::shared_ptr<Manifold>> factors{lines[remaining[1]], lines[remaining[0]]};
+  const std::int64_t count = dims[remaining[0]]["n"].get<std::int64_t>() * dims[remaining[1]]["n"].get<std::int64_t>();
+  // its placement: the transform's columns (mm a voxel step along each axis) and the voxel (0, 0, 0)'s place; without a transform, the axes' spacing along x, y, z
+  std::array<std::array<double, 3>, 3> step{};   // [axis][x y z]
+  std::array<double, 3> origin{};
+  const Json& transform = volume->own_.value("voxel_to_mm", Json());
+  Json unit = "mm";
+  if (transform.is_array() && transform.size() == 4) {
+    for (std::size_t a = 0; a < 3; ++a)
+      for (std::size_t c = 0; c < 3; ++c) step[a][c] = transform[c][a].get<double>();
+    for (std::size_t c = 0; c < 3; ++c) origin[c] = transform[c][3].get<double>();
+  } else {
+    for (std::size_t a = 0; a < 3; ++a) {
+      step[a][a] = dims[a]["spacing"].get<double>();
+      origin[a] = dims[a].value("origin", Json(0.0)).get<double>();
+    }
+    unit = dims[0].value("unit", Json("mm"));
+  }
+  for (std::size_t c = 0; c < 3; ++c) origin[c] += static_cast<double>(index) * step[fixed][c];
+  const Json frame = volume->property("coordinate_system");   // the volume's own frame, as it reads (name and unit)
+  auto vec = [](const std::array<double, 3>& v) { return Json::array({v[0], v[1], v[2]}); };
+  Json placement{{"unit", unit}, {"coordinate_system", frame}, {"first_axis", names[remaining[1]]}, {"second_axis", names[remaining[0]]},
+                 {"origin", vec(origin)}, {"first", vec(step[remaining[1]])}, {"second", vec(step[remaining[0]])}, {"normal", vec(step[fixed])}};
+  std::vector<std::string> line_ids;
+  for (const auto& f : factors) line_ids.push_back(f->id());
+  const std::string slice_id = keep_slice(line_ids, volume->id(), axis, index, count);
+  Json ids = Json::array();
+  for (const auto& id : line_ids) ids.push_back(id);
+  Json row{{"id", slice_id}, {"name", volume->name() + " slice " + axis + "=" + std::to_string(index)}, {"type", "product"}, {"n_vertices", count}, {"is_primary", 0}};
+  Json own{{"kind", Json()}, {"topology_kind", "product"}, {"rank", 2}, {"n_components", Json()}, {"closed", Json()}, {"orientable", Json()}, {"winding", Json()},
+           {"form", "product"}, {"coordinate_system", frame}, {"origin", Json()}, {"spacing", Json()}, {"unit", Json()},
+           {"measure", Json()}, {"bounding_box", Json()}, {"dimensions", Json()}, {"factors_", ids},
+           {"slice_of", Json{{"volume", volume->id()}, {"axis", axis}, {"axis_position", fixed}, {"index", index}}}, {"placement", placement}};
+  auto m = std::make_shared<Manifold>(std::move(row), std::move(own), nullptr);
+  m->factors_ = factors;
+  m->stored_ = false;
+  return m;
 }
 
 // ── Manifold::points ──

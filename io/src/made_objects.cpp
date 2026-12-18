@@ -186,6 +186,16 @@ std::string keep_product(const std::vector<std::string>& factor_ids) {
   return m.id();
 }
 
+std::string keep_slice(const std::vector<std::string>& line_ids, const std::string& volume_id, const std::string& axis, std::int64_t index, std::int64_t count) {
+  ObjectRecord m;
+  m.cls = "manifold";
+  m.derivation = Derivation{library_object("L-S04"), {{"factors", line_ids}}, Json{{"made", "slice"}, {"volume", volume_id}, {"axis", axis}, {"index", index}}, kMade};
+  m.output = "slice";
+  m.type = Json{{"n0", count}};
+  keep(m);
+  return m.id();
+}
+
 void keep_field(const std::string& id, const std::vector<Json>& factors, const std::string& value_type, const std::string& unit, const MadeArray& values) {
   ObjectRecord f;
   f.cls = "field";

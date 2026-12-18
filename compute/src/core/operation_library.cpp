@@ -1010,7 +1010,7 @@ const std::vector<OperationDeclaration> kLibrary = {
   {"L-M14", "restriction to a selection's members / embedding (zero extension), incl. masks", "map", 1, "grids and selections",
    {},
    {"any", "any", "any"}, {"any", "any", "any"}, true, "",
-   {{"cells", "exact", {{"restriction", "compute/include/nxr/linear_algebra/linear_operator.h"}}},
+   {{"cells", "exact: a slice of a volume (the cells with one axis at one voxel) is the identity on the other two axes' lines Kronecker the restriction to one cell of the fixed axis' line, run as a gather", {{"restriction", "compute/include/nxr/linear_algebra/linear_operator.h"}}, "restriction"},
     {"spectral", "exact", {{"restriction", "compute/include/nxr/linear_algebra/linear_operator.h"}}}},
    {{"C++", "restriction", "compute/include/nxr/linear_algebra/linear_operator.h"},
     {"C++", "embedding", "compute/include/nxr/linear_algebra/linear_operator.h"},
