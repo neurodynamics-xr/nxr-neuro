@@ -109,7 +109,7 @@ struct ComponentSolvers {   // what a call builds for the components its anchors
     // component has no boundary; an open one keeps the heat method's zero-flux condition)
     heat_distance::Solver& heatSolver(int c) {
         auto& p = heat[c];
-        if (!p) p = std::make_unique<heat_distance::Solver>(heat_distance::fromSurface(kit.componentSurface(c), false), 1.0, heat_distance::Boundary::neumann);
+        if (!p) p = std::make_unique<heat_distance::Solver>(heat_distance::fromSurface(kit.componentSurface(c), false), 1.0, heat_distance::Boundary::neumann, heat_distance::Mass::lumped);
         return *p;
     }
     gcs::VectorHeatMethodSolver& vectorHeatSolver(int c) {

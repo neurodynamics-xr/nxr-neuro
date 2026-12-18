@@ -8,7 +8,7 @@
 //                                scale into metres, from its own length unit or from a PLACEMENT (io Operator::placement) of a factor that is no length (a time
 //                                line placed by a speed). A factor neither in a length nor placed refuses the distance: the box (a span or a distance a factor)
 //                                is then the selection to make.
-// The options a heat solve needs are stated in the distance (time_coefficient, boundary; metric on a tetrahedral mesh); none is defaulted.
+// The options a heat solve needs are stated in the distance (time_coefficient, boundary, mass; metric on a tetrahedral mesh); none is defaulted.
 #pragma once
 
 #include <cstdint>
@@ -21,7 +21,7 @@
 
 namespace nxr::session {
 
-/** the elements (ascending) within `distance` = {centre, radius, unit, time_coefficient, boundary, metric, placements} of `manifold`: `object` finds the
+/** the elements (ascending) within `distance` = {centre, radius, unit, time_coefficient, boundary, mass, metric, placements} of `manifold`: `object` finds the
  *  placements by id. std::invalid_argument with the reason. */
 std::vector<std::int64_t> distance_elements(const io::classes::Manifold& manifold, const io::Json& distance,
                                             const std::function<std::shared_ptr<io::classes::Instance>(const std::string& id)>& object);

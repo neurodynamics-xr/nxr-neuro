@@ -114,6 +114,13 @@ Boundary boundaryOf(const std::string& name) {
   throw std::invalid_argument("heat distance: the boundary condition is neumann, dirichlet or average, not '" + name + "'");
 }
 
+const char* massName(Mass mass) { return mass == Mass::lumped ? "lumped" : "consistent"; }
+Mass massOf(const std::string& name) {
+  if (name == "lumped") return Mass::lumped;
+  if (name == "consistent") return Mass::consistent;
+  throw std::invalid_argument("heat distance: the mass is lumped or consistent, not '" + name + "'");
+}
+
 HeatComplex assemble(const Sparse& d0, const Sparse& star0, const Sparse& star1, CellGradient gradient, double meanEdgeLength,
                      std::vector<std::int32_t> boundary) {
   const auto n0 = d0.cols(), n1 = d0.rows();
@@ -404,12 +411,16 @@ struct Solver::Impl {
   Eigen::VectorXd pointWeights;                // [components Q] each component's row weighted by its point's measure
 };
 
-Solver::Solver(HeatComplex complex, double timeCoefficient, Boundary boundary) : impl_(std::make_unique<Impl>()) {
+Solver::Solver(HeatComplex complex, double timeCoefficient, Boundary boundary, Mass mass) : impl_(std::make_unique<Impl>()) {
   if (!(timeCoefficient > 0) || !std::isfinite(timeCoefficient)) throw std::invalid_argument("heat distance: the time coefficient is not above 0");
   Impl& I = *impl_;
   I.complex = std::move(complex);
   I.boundary = boundary;
   I.time = timeCoefficient * I.complex.meanEdgeLength * I.complex.meanEdgeLength;
+  if (mass == Mass::lumped) {   // the row sums on the diagonal
+    const Eigen::VectorXd rows = I.complex.mass * Eigen::VectorXd::Ones(I.complex.mass.cols());
+    I.complex.mass = Sparse(rows.asDiagonal());
+  }
   const Sparse A = I.complex.mass + I.time * I.complex.stiffness;
   const auto n = I.complex.vertices();
   const bool dirichlet = boundary != Boundary::neumann && !I.complex.boundary.empty();

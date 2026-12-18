@@ -20,7 +20,7 @@ using namespace geometrycentral::surface;
 
 Eigen::MatrixXd heat(const SurfaceArrays& surface, const std::vector<std::vector<int>>& sourceSets, double tCoef, HeatMesh mesh) {
     // Neumann: the heat method's zero-flux condition (a closed surface has no boundary; on an open one, the condition this function has always used)
-    heat_distance::Solver solver(heat_distance::fromSurface(surface, mesh == HeatMesh::Input), tCoef, heat_distance::Boundary::neumann);
+    heat_distance::Solver solver(heat_distance::fromSurface(surface, mesh == HeatMesh::Input), tCoef, heat_distance::Boundary::neumann, heat_distance::Mass::lumped);
     std::vector<std::vector<std::int32_t>> sets;
     sets.reserve(sourceSets.size());
     for (const auto& set : sourceSets) {

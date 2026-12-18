@@ -47,11 +47,17 @@ using Sparse = Eigen::SparseMatrix<double>;
 enum class Metric { circumcentric, whitney };
 /** the heat step's boundary condition */
 enum class Boundary { neumann, dirichlet, average };
+/** the 0-form mass in the heat step (M + tL)u = delta: the complex's own (consistent: Whitney's Galerkin mass, or the diagonal star) or lumped (diagonal, its
+ *  row sums). For a diagonal metric (circumcentric stars, a surface's lumped area) the two are the same matrix. */
+enum class Mass { lumped, consistent };
 /** names and their values ("circumcentric", "whitney"; "neumann", "dirichlet", "average"): std::invalid_argument for another name */
 const char* metricName(Metric metric);
 Metric metricOf(const std::string& name);
 const char* boundaryName(Boundary boundary);
 Boundary boundaryOf(const std::string& name);
+/** "lumped", "consistent": std::invalid_argument for another name */
+const char* massName(Mass mass);
+Mass massOf(const std::string& name);
 
 /** the gradient of a 0-form at the quadrature points of the top cells */
 struct CellGradient {
@@ -107,8 +113,8 @@ class Solver {
  public:
   /** `timeCoefficient` c in t = c h^2, `boundary` the heat step's condition (dirichlet: u = 0 on the boundary's 0-cells, so a source there is refused; average: the
    *  mean of the Neumann and Dirichlet solutions, a source on the boundary adding only its Neumann half). std::invalid_argument for a time coefficient not above 0 or not finite; std::runtime_error when a system does not factor (a metric whose mass is not
-   *  positive definite) */
-  Solver(HeatComplex complex, double timeCoefficient, Boundary boundary);
+   *  positive definite). `mass` the heat step's 0-form mass (Mass); the Poisson step reads only the stiffness. */
+  Solver(HeatComplex complex, double timeCoefficient, Boundary boundary, Mass mass);
   ~Solver();
   Solver(Solver&&) noexcept;
   Solver& operator=(Solver&&) noexcept;

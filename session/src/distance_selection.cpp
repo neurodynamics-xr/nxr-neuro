@@ -56,7 +56,9 @@ hd::Solver heat_solver(hd::HeatComplex complex, const Json& distance) {
   if (!distance.contains("time_coefficient") || !distance["time_coefficient"].is_number())
     refuse("the heat method's `time_coefficient` (t = c h^2, h the mean edge length) is stated");
   if (!distance.contains("boundary") || !distance["boundary"].is_string()) refuse("the heat method's `boundary` (neumann, dirichlet or average) is stated");
-  return hd::Solver(std::move(complex), distance["time_coefficient"].get<double>(), hd::boundaryOf(distance["boundary"].get<std::string>()));
+  if (!distance.contains("mass") || !distance["mass"].is_string()) refuse("the heat method's `mass` (lumped or consistent) is stated");
+  return hd::Solver(std::move(complex), distance["time_coefficient"].get<double>(), hd::boundaryOf(distance["boundary"].get<std::string>()),
+                    hd::massOf(distance["mass"].get<std::string>()));
 }
 
 // one manifold's (not a product's) distance from its element `centre`, in its own coordinates' unit

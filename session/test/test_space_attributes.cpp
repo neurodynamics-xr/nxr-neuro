@@ -205,7 +205,7 @@ int main() {
       s.put_made(spacetime);
       s.put_made(speed);
       const std::int64_t nV = ball->property("n_vertices").get<std::int64_t>();
-      const Json heat{{"time_coefficient", 1.0}, {"boundary", "neumann"}};
+      const Json heat{{"time_coefficient", 1.0}, {"boundary", "neumann"}, {"mass", "lumped"}};
       // the expected members: the heat distance on the sphere (its operator mesh) and |k - k0| dt on the line, composed
       const std::vector<double> P = [&] { const auto b = ball->array("positions")->read(); std::vector<double> v(b.size() / 8); std::memcpy(v.data(), b.data(), b.size()); return v; }();
       const auto fb = ball->array("faces");
@@ -213,7 +213,7 @@ int main() {
       { const auto b = fb->read(); for (std::size_t k = 0; k < F.size(); ++k) { if (fb->dtype() == "int64") { std::int64_t v; std::memcpy(&v, b.data() + 8 * k, 8); F[k] = static_cast<std::int32_t>(v); } else std::memcpy(&F[k], b.data() + 4 * k, 4); } }
       namespace hd = nxr::geometry::heat_distance;
       const Eigen::VectorXd onBall = hd::Solver(hd::fromSurface(nxr::geometry::surfaceArrays(P.data(), static_cast<int>(nV), F.data(), static_cast<int>(F.size() / 3)), false),
-                                                1.0, hd::Boundary::neumann).distances({{7}}).col(0);
+                                                1.0, hd::Boundary::neumann, hd::Mass::lumped).distances({{7}}).col(0);
       Eigen::VectorXd onClock(40);
       for (int k = 0; k < 40; ++k) onClock[k] = std::abs(k - 20) * 0.005;
       const auto expected = nxr::selection::within_product_distance({onBall, onClock}, {1e-3, 0.2}, 4e-3);   // mm and a speed of 0.2 m/s, a radius of 4 mm

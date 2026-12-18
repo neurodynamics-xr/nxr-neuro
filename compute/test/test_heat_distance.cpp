@@ -107,7 +107,7 @@ int main() {
     const Eigen::Vector3d p0 = surface.positions.row(seed).transpose();
     auto exact = [&](std::int64_t v) { return std::acos(std::clamp(Eigen::Vector3d(surface.positions.row(v).transpose()).dot(p0), -1.0, 1.0)); };
     auto t0 = Clock::now();
-    hd::Solver solver(hd::fromSurface(surface, false), 1.0, hd::Boundary::neumann);
+    hd::Solver solver(hd::fromSurface(surface, false), 1.0, hd::Boundary::neumann, hd::Mass::lumped);
     const double made = seconds(t0);
     t0 = Clock::now();
     const Eigen::VectorXd d = solver.distances({{seed}}).col(0);
@@ -164,7 +164,7 @@ int main() {
     const hd::HeatComplex complex = hd::fromSurface(surface, false);
     CHECK(complex.boundary.size() == static_cast<std::size_t>(4 * g));
     for (const hd::Boundary b : {hd::Boundary::neumann, hd::Boundary::dirichlet, hd::Boundary::average}) {
-      const Eigen::VectorXd d = hd::Solver(complex, 1.0, b).distances({{seed}}).col(0);
+      const Eigen::VectorXd d = hd::Solver(complex, 1.0, b, hd::Mass::lumped).distances({{seed}}).col(0);
       // the exact distance along y on the line x = 1/2 (the fold is a function of x only; along x = 1/2 the surface is straight in y)
       double e = 0;
       for (int j = 0; j <= g; ++j)
@@ -181,33 +181,40 @@ int main() {
 
   // ── 3. tetrahedra: the unit cube against the Euclidean distance, both metrics, refinement ──
   {
-    double previous[2] = {0, 0}, first = 0;
+    // the three: circumcentric stars (diagonal: lumped and consistent are one matrix), Whitney with its consistent mass, Whitney lumped
+    struct Variant { hd::Metric metric; hd::Mass mass; };
+    const Variant variants[] = {{hd::Metric::circumcentric, hd::Mass::lumped}, {hd::Metric::whitney, hd::Mass::consistent}, {hd::Metric::whitney, hd::Mass::lumped}};
+    double previous[3] = {0, 0, 0}, first[3] = {0, 0, 0};
     for (const int N : {6, 12, 24}) {
       const vc::VolumeComplex cube = kuhnCube(N);
       const int M = N + 1, centre = ((N / 2) * M + N / 2) * M + N / 2;
       auto exact = [&](std::int64_t v) { return (cube.positions.row(v) - cube.positions.row(centre)).norm(); };
-      int m = 0;
-      for (const hd::Metric metric : {hd::Metric::circumcentric, hd::Metric::whitney}) {
+      for (int m = 0; m < 3; ++m) {
+        const Variant& variant = variants[m];
         auto t0 = Clock::now();
-        hd::Solver solver(hd::fromVolume(cube, metric), 1.0, hd::Boundary::average);
+        hd::Solver solver(hd::fromVolume(cube, variant.metric), 1.0, hd::Boundary::average, variant.mass);
         const double made = seconds(t0);
         t0 = Clock::now();
         const Eigen::VectorXd d = solver.distances({{centre}}).col(0);
         const double solved = seconds(t0);
         const double e = meanRelativeError(d, cube.count(0), exact, 0.15, 0.45), emax = relativeError(d, cube.count(0), exact, 0.15, 0.45);
-        std::printf("Kuhn cube N = %d (%lld vertices), %s: relative error to the Euclidean distance mean %.3e, max %.3e%s; factor %.3f s, solve %.4f s, "
+        std::printf("Kuhn cube N = %d (%lld vertices), %s, %s mass: relative error to the Euclidean distance mean %.3e, max %.3e%s; factor %.3f s, solve %.4f s, "
                     "%.1f MB\n",
-                    N, static_cast<long long>(cube.count(0)), hd::metricName(metric), e, emax,
+                    N, static_cast<long long>(cube.count(0)), hd::metricName(variant.metric), hd::massName(variant.mass), e, emax,
                     previous[m] > 0 ? (" (order " + std::to_string(std::log2(previous[m] / e)) + ")").c_str() : "", made, solved,
                     solver.factorNonZeros() * 12e-6);
-        if (metric == hd::Metric::circumcentric) {
-          if (N == 24) CHECK(e < 0.02);
-          if (N == 24) CHECK(std::log2(first / e) / 2 > 0.75);   // converging, about first order over the two refinements
-          if (N == 6) first = e;
-        } else {
-          CHECK(e < 0.06);   // the consistent Whitney mass: no better than 4% at c = 1 (it needs a larger t: 1.1% at c = 4, N = 24)
+        if (N == 6) first[m] = e;
+        if (m == 0 && N == 24) {
+          CHECK(e < 0.02);
+          CHECK(std::log2(first[m] / e) / 2 > 0.75);   // converging, about first order over the two refinements
         }
-        previous[m++] = e;
+        if (m == 1) CHECK(e < 0.06);   // the consistent Whitney mass: stalls near 4% at c = 1 (it needs a larger t)
+        if (m == 2 && N == 24) {
+          CHECK(e < previous[2]);   // the lumped Whitney mass: the error falls under refinement at c = 1
+          CHECK(std::log2(first[m] / e) / 2 > 0.5);
+          CHECK(e < 0.03);
+        }
+        previous[m] = e;
       }
     }
   }
@@ -226,7 +233,7 @@ int main() {
       const std::int64_t centre = (N * counts[1] + N) * counts[2] + 2;
       const auto it = std::lower_bound(lattice.points.begin(), lattice.points.end(), centre);
       const auto source = static_cast<std::int32_t>(it - lattice.points.begin());
-      const Eigen::VectorXd d = hd::Solver(lattice.complex, 1.0, hd::Boundary::average).distances({{source}}).col(0);
+      const Eigen::VectorXd d = hd::Solver(lattice.complex, 1.0, hd::Boundary::average, hd::Mass::lumped).distances({{source}}).col(0);
       auto exact = [&](std::int64_t v) { return (at(lattice.points[static_cast<std::size_t>(v)]) - at(centre)).norm(); };
       const double e = meanRelativeError(d, lattice.complex.vertices(), exact, 0.2, 0.9);
       std::printf("lattice box (%lld points): mean relative error to the Euclidean distance %.3e (max %.3e)\n",
@@ -241,7 +248,7 @@ int main() {
           for (int k = 0; k < 4; ++k) inside[static_cast<std::size_t>((i * 2 * N + j) * 4 + k)] = (i < N || j < N) ? 1 : 0;
       auto t0 = Clock::now();
       const auto lattice = hd::fromLattice(counts, origin, h, inside, metric);
-      hd::Solver solver(lattice.complex, 1.0, hd::Boundary::average);
+      hd::Solver solver(lattice.complex, 1.0, hd::Boundary::average, hd::Mass::consistent);
       const double made = seconds(t0);
       const std::int64_t sourcePoint = ((7 * N / 4) * counts[1] + N / 4) * counts[2] + 2;   // (1.75, 0.25, z mid) in the arm x > 1
       const auto source = static_cast<std::int32_t>(std::lower_bound(lattice.points.begin(), lattice.points.end(), sourcePoint) - lattice.points.begin());
@@ -296,7 +303,7 @@ int main() {
     };
     for (const hd::Metric metric : {hd::Metric::circumcentric, hd::Metric::whitney}) {
       auto t0 = Clock::now();
-      hd::Solver solver(hd::fromVolume(shell, metric), 1.0, hd::Boundary::neumann);   // the source is on the inner sphere (the boundary)
+      hd::Solver solver(hd::fromVolume(shell, metric), 1.0, hd::Boundary::neumann, hd::Mass::consistent);   // the source is on the inner sphere (the boundary)
       const double made = seconds(t0);
       t0 = Clock::now();
       const Eigen::VectorXd d = solver.distances({{seed}}).col(0);
@@ -315,7 +322,7 @@ int main() {
     const auto surface = nxr::geometry::surfaceArrays(s.V.data(), s.nV(), s.F.data(), s.nF());
     const int nT = 50, centreVertex = 5, centreSample = 20;
     const double dt = 0.004, speed = 25.0;   // s and mm/s: a sample is 0.1 mm at this speed (the sphere in mm)
-    const Eigen::VectorXd onSphere = hd::Solver(hd::fromSurface(surface, false), 1.0, hd::Boundary::neumann).distances({{centreVertex}}).col(0);
+    const Eigen::VectorXd onSphere = hd::Solver(hd::fromSurface(surface, false), 1.0, hd::Boundary::neumann, hd::Mass::lumped).distances({{centreVertex}}).col(0);
     Eigen::VectorXd onLine(nT);
     for (int k = 0; k < nT; ++k) onLine[k] = std::abs(k - centreSample) * dt;
     const double radius = 0.6;
@@ -344,22 +351,25 @@ int main() {
       for (std::int64_t c = 0; c < one.count(3); ++c)
         for (auto v : one.cell(3, c)) tets.push_back(v + static_cast<std::int32_t>(pass * one.count(0)));
     const vc::VolumeComplex two = vc::tetrahedralComplex(P, tets);
-    const Eigen::VectorXd d = hd::Solver(hd::fromVolume(two, hd::Metric::circumcentric), 1.0, hd::Boundary::neumann).distances({{0}}).col(0);
+    const Eigen::VectorXd d = hd::Solver(hd::fromVolume(two, hd::Metric::circumcentric), 1.0, hd::Boundary::neumann, hd::Mass::lumped).distances({{0}}).col(0);
     bool finite = true, infinite = true;
     for (std::int64_t v = 0; v < one.count(0); ++v) finite = finite && std::isfinite(d[v]);
     for (std::int64_t v = one.count(0); v < two.count(0); ++v) infinite = infinite && std::isinf(d[v]);
     CHECK(finite && infinite);
     bool refused = false;
-    try { hd::Solver(hd::fromVolume(one, hd::Metric::circumcentric), 0.0, hd::Boundary::neumann); } catch (const std::invalid_argument&) { refused = true; }
+    try { hd::Solver(hd::fromVolume(one, hd::Metric::circumcentric), 0.0, hd::Boundary::neumann, hd::Mass::lumped); } catch (const std::invalid_argument&) { refused = true; }
     CHECK(refused);
     refused = false;
-    try { hd::Solver(hd::fromVolume(one, hd::Metric::circumcentric), 1.0, hd::Boundary::dirichlet).distances({{0}}); } catch (const std::invalid_argument&) { refused = true; }
+    try { hd::Solver(hd::fromVolume(one, hd::Metric::circumcentric), 1.0, hd::Boundary::dirichlet, hd::Mass::lumped).distances({{0}}); } catch (const std::invalid_argument&) { refused = true; }
     CHECK(refused);   // a corner is on the boundary: its Dirichlet heat solution is 0
     refused = false;
     try { hd::metricOf("barycentric"); } catch (const std::invalid_argument&) { refused = true; }
     CHECK(refused);
     refused = false;
-    try { hd::Solver(hd::fromVolume(one, hd::Metric::whitney), 1.0, hd::Boundary::neumann).distances({{}}); } catch (const std::invalid_argument&) { refused = true; }
+    try { hd::massOf("row-sum"); } catch (const std::invalid_argument&) { refused = true; }
+    CHECK(refused);
+    refused = false;
+    try { hd::Solver(hd::fromVolume(one, hd::Metric::whitney), 1.0, hd::Boundary::neumann, hd::Mass::consistent).distances({{}}); } catch (const std::invalid_argument&) { refused = true; }
     CHECK(refused);
   }
   return nxrtest::finish("test_heat_distance");
