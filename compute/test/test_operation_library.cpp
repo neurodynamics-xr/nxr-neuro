@@ -1,6 +1,6 @@
 // THE OPERATIONS LIBRARY IN CODE (nxr/core/operation.h):
 //   1. the declarations are complete and consistent: ids unique; family, toolbox, layer, tags, manifold kinds and value types from the controlled lists;
-//      every form realised by at least one function, which is also a C++ realisation; every named C++ function present in its file;
+//      every form realised by at least one function, which is also a C++ realisation (or, a named form only declared, its `exact` "not yet realised"); every named C++ function present in its file;
 //   2. the lookups (by id, family, toolbox, tag, a form's name) and the table written from the declarations;
 //   3. with NXR_OPERATIONS_LIBRARY set to a table of the library (CSV with the columns op_id, family, layer, home_toolbox, canonical_cell,
 //      canonical_spectral), every disagreement is REPORTED (a row realised here with no declaration; a declaration the table lacks; a different family,
@@ -97,7 +97,9 @@ void checkDeclarations() {
       // a form is realised by functions here, or (a named form an engine runs from a description) by another engine under its name
       bool namedElsewhere = false;
       for (const auto& r : d.realisations) namedElsewhere = namedElsewhere || (!f.name.empty() && r.engine != "C++" && r.function == f.name);
-      if (f.functions.empty() && !namedElsewhere) fail("  %sa form with no function here and no engine realising it by name\n", at.c_str());
+      // a DECLARED form not realised yet says so in its `exact` ("not yet realised"): a named form of the library with no engine running it
+      const bool declaredOnly = f.functions.empty() && f.exact == "not yet realised" && !f.name.empty();
+      if (f.functions.empty() && !namedElsewhere && !declaredOnly) fail("  %sa form with no function here and no engine realising it by name\n", at.c_str());
       if (!f.name.empty() && ops::findOperationOfForm(f.name) != &d) fail("  %sthe form name %s is declared twice\n", at.c_str(), f.name.c_str());
       for (const auto& fn : f.functions) {
         bool realised = false;
