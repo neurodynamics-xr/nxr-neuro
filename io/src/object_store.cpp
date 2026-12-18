@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <set>
 #include "nxr/io/object_store.h"
 #include "nxr/io/store/orm.h"
 
@@ -429,6 +430,17 @@ std::vector<std::string> ObjectStore::names_of(const std::string& object_id) con
   std::vector<std::string> out;
   for (const auto& r : orm::ref_object(db_, object_id)) out.push_back(r.name);
   std::sort(out.begin(), out.end());
+  return out;
+}
+
+std::vector<std::pair<std::string, std::string>> ObjectStore::named_only_here(const std::string& subject_id, const std::string& cls) const {
+  std::vector<std::pair<std::string, std::string>> out;
+  std::set<std::string> seen;
+  for (const auto& r : db_.all("SELECT r.name, r.object_id FROM ref r JOIN object o ON o.id = r.object_id "
+                               "LEFT JOIN from_56_name n ON n.subject_id = r.subject_id AND n.acquisition_id = r.acquisition_id AND n.name = r.name "
+                               "WHERE r.subject_id = ? AND o.class = ? AND n.name IS NULL ORDER BY r.name",
+                               {Value(subject_id), Value(cls)}))
+    if (seen.insert(text(r, "object_id")).second) out.emplace_back(text(r, "name"), text(r, "object_id"));
   return out;
 }
 

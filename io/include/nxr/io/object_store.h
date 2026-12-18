@@ -125,6 +125,9 @@ class ObjectStore {
   void remove_ref(const RefScope& scope, const std::string& name);
   std::optional<std::string> resolve(const RefScope& scope, const std::string& name) const;
   std::vector<std::string> names_of(const std::string& object_id) const;
+  // the objects of a class named in a subject's scope (any acquisition) that the store alone holds: the refs no schema-56 row gave (from_56_name), each
+  // object once, as (its first name, its id). One read through the ref's (subject, ...) key.
+  std::vector<std::pair<std::string, std::string>> named_only_here(const std::string& subject_id, const std::string& cls) const;
 
   // the scope's rows
   void add_subject(const std::string& id, const std::string& name, const std::string& kind = "subject");

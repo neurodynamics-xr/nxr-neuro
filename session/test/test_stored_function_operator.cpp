@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <set>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -93,6 +94,12 @@ int main() {
   const auto mix_back = again->operator_("channel map");
   const auto neighbours_back = again->operator_("neighbours");
   CHECK(conv_back->id() == convolution->id() && conv_back->form() == "convolution" && mix_back->form() == "channel_map" && neighbours_back->form() == "neighbour_sum");
+  {   // the subject's listing holds the operators only the object store holds, each once
+    std::set<std::string> listed;
+    std::size_t entries = 0;
+    for (const auto& o : again->operators()) listed.insert(o->id()), ++entries;
+    CHECK(listed.count(convolution->id()) && listed.count(mix->id()) && listed.count(neighbours->id()) && entries == listed.size());
+  }
   CHECK(conv_back->row().value("params_json", Json()) == (Json{{"kernel", 3}, {"pad", 1}, {"relu", true}}));
   {
     auto roles = conv_back->array_names();
