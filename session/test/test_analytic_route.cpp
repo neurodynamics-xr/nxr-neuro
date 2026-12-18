@@ -3,6 +3,8 @@
 //   1. a time line: sin(2 pi 10 time) evaluated at its samples; a formula in a coordinate the line does not offer is refused, naming what it offers;
 //   2. a lattice: f = x^2 + y^2 + z^2; its grid Laplacian is -6 inside; the threshold f < 9 keeps exactly the voxels inside the ball of radius 3;
 //      one composition (formula -> Laplacian -> add 6, and the threshold) run at once, every object made, none stored.
+//   3. the declared result of an expression (components, value type, frame, unit, rank): the accepted cases with their attributes, and every refusal,
+//      each naming the attribute and checked against the manifold's own attributes before anything runs;
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -92,5 +94,83 @@ int main() {
   }
   CHECK(kept == expected && kept.size() == 93);
   std::printf("  %zu of 729 voxels inside radius 3; the Laplacian of x^2+y^2+z^2 is -6 at every interior voxel\n", kept.size());
+
+  // 3. the declared result
+  {
+    auto fits = [&](const std::shared_ptr<cl::Manifold>& on, const Json& params) {
+      return ss::check_fits(ss::Composition{{}, {{cl::Operator::function("expression", on, on, params, {}, "declared"), {}, "d", "d"}}, {"d"}});
+    };
+    auto why = [&](const std::shared_ptr<cl::Manifold>& on, const Json& params) { return refusal([&] { fits(on, params); }); };
+    auto has = [](const std::string& text, const char* part) { return text.find(part) != std::string::npos; };
+
+    // accepted, with their attributes: two formulas are the two components of a vector, the components fastest; the unit is recorded, never inferred
+    {
+      const Json params{{"expression", Json::array({"sin(time)", "cos(time)"})}, {"unit", "nA*m"}};
+      const Json made = fits(clock, params)[0];
+      CHECK(made["components"] == 2 && made["channels"] == 2 && made["value_type"] == "vector2" && made["unit"] == "nA*m" && made["rank"] == 0 && made["frame"] == "ambient");
+      const auto c = ss::Composition{{}, {{cl::Operator::function("expression", clock, clock, params, {}, "pair"), {}, "p", "pair"}}, {"p"}};
+      const Json document = ss::describe(c).document["fields"][0];
+      CHECK(document["components"] == 2 && document["value_type"] == "vector2" && document["unit"] == "nA*m" && document["rank"] == 0);
+      const auto f = std::dynamic_pointer_cast<cl::Field>(ss::execute(c).at("p"));
+      CHECK(f && f->property("value_type") == "vector2" && f->property("unit") == "nA*m" && f->property("n_components") == 2);
+      const auto v = floats_of(*f->array("values"));
+      CHECK_EQ(v.size(), std::size_t(2000));
+      double worst = 0;
+      for (std::size_t k = 0; k < 1000; ++k)
+        worst = std::max({worst, std::fabs(v[2 * k] - std::sin(0.001 * double(k))), std::fabs(v[2 * k + 1] - std::cos(0.001 * double(k)))});
+      CHECK(worst < 1e-6);
+    }
+    {   // one formula, no unit: a scalar, dimensionless (stated: the empty unit)
+      const Json made = fits(clock, {{"expression", "time"}})[0];
+      CHECK(made["components"] == 1 && made["value_type"] == "scalar" && made["unit"] == "" && !made.contains("frame"));
+      const Json three = fits(clock, {{"expression", Json::array({"time", "2*time", "3*time"})}, {"components", 3}})[0];
+      CHECK(three["value_type"] == "vector3" && three["components"] == 3);
+    }
+    {   // a labelling: one formula's integer codes
+      const auto c = ss::Composition{{}, {{cl::Operator::function("expression", clock, clock, {{"expression", "floor(time * 10)"}, {"value_type", "labelling"}}, {}, "tenths"), {}, "l", "tenths"}}, {"l"}};
+      CHECK(ss::check_fits(c)[0]["value_type"] == "integer");
+      const auto f = std::dynamic_pointer_cast<cl::Field>(ss::execute(c).at("l"));
+      CHECK(f && f->property("value_type") == "integer" && f->array("values")->dtype() == "int32");
+      const auto bytes = f->array("values")->read();
+      std::int32_t at_half = -1, at_end = -1;
+      std::memcpy(&at_half, bytes.data() + 4 * 500, 4);
+      std::memcpy(&at_end, bytes.data() + 4 * 999, 4);
+      CHECK(at_half == 5 && at_end == 9);
+    }
+    // the components, the value type, the frame, the unit and the rank are each checked, naming the attribute
+    CHECK(has(why(clock, {{"expression", "time"}, {"components", 2}}), "components is 2 but 1 formula is given"));
+    CHECK(has(why(clock, {{"expression", Json::array({"time", "time"})}, {"components", 3}}), "components is 3 but 2 formulas are given"));
+    CHECK(has(why(clock, {{"expression", Json::array({"time", "time"})}, {"value_type", "scalar"}}), "value_type 'scalar' takes one formula"));
+    CHECK(has(why(clock, {{"expression", "time"}, {"value_type", "vector"}}), "value_type 'vector' takes 2 or 3 formulas"));
+    CHECK(has(why(clock, {{"expression", Json::array({"time", "time", "time", "time"})}}), "value_type 'vector' takes 2 or 3 formulas"));
+    CHECK(has(why(clock, {{"expression", "time"}, {"value_type", "complex"}}), "'complex' is not supported"));
+    CHECK(has(why(clock, {{"expression", "time"}, {"value_type", "tensor"}}), "value_type is scalar, vector or labelling"));
+    CHECK(has(why(clock, {{"expression", "time"}, {"unit", 5}}), "unit is text"));
+    CHECK(has(why(clock, {{"expression", "time"}, {"value_type", "labelling"}, {"unit", "mm"}}), "codes have no unit"));
+    CHECK(has(why(clock, {{"expression", Json::array({"time", "time"})}, {"frame", "tangent"}}), "needs a surface"));
+    CHECK(has(why(clock, {{"expression", "time"}, {"frame", "tangent"}}), "'tangent' is for 2 or 3 components"));
+    CHECK(has(why(clock, {{"expression", "time"}, {"frame", "body"}}), "frame is ambient or tangent"));
+    CHECK(has(why(ball, {{"expression", Json::array({"x", "y", "z"})}, {"frame", "tangent"}}), "needs a surface"));   // a volume has no tangent frame
+    // a surface offers a tangent frame (the field then states it); the C++ engine does not realise one yet, and says so
+    {
+      const auto sheet = cl::Manifold::surface(cl::memory_source(std::vector<double>{0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0}, {4, 3}), cl::memory_source(std::vector<std::int32_t>{0, 1, 2, 0, 2, 3}, {2, 3}), "sheet",
+                                               nullptr, Json(), Json(), "", cl::memory_source(std::vector<std::int32_t>{0, 1, 1, 2, 2, 0, 2, 3, 3, 0}, {5, 2}));   // its five edges are given
+      const Json params{{"expression", Json::array({"x", "y"})}, {"frame", "tangent"}};
+      const Json made = fits(sheet, params)[0];
+      CHECK(made["frame"] == "tangent" && made["value_type"] == "vector2");
+      CHECK(has(refusal([&] { ss::execute(ss::Composition{{}, {{cl::Operator::function("expression", sheet, sheet, params, {}, "t"), {}, "t", ""}}, {"t"}}); }), "tangent frame"));
+      // values on edges are integrals over the cells: composition with the exterior derivative, never a point value
+      CHECK(has(why(sheet, {{"expression", "x"}, {"rank", 1}}), "apply d0"));
+      CHECK(has(why(sheet, {{"expression", "x"}, {"rank", 2}}), "apply d1"));
+      CHECK(has(why(sheet, {{"expression", "x"}, {"rank", 7}}), "rank is 0, 1, 2 or 3"));
+    }
+    // a rank the manifold has no cells of: points have no edges, a surface no volumes
+    {
+      const auto sensors = cl::Manifold::points(cl::memory_source(std::vector<double>{0, 0, 0, 1, 0, 0, 2, 0, 0}, {3, 3}), "sensors");
+      CHECK(has(why(sensors, {{"expression", "x"}, {"rank", 1}}), "has no cells of rank 1"));
+      CHECK(fits(sensors, {{"expression", "x"}})[0]["rank"] == 0);
+    }
+  }
+
   return nxrtest::finish("test_analytic_route");
 }

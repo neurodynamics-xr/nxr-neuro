@@ -1,8 +1,10 @@
 // THE DESCRIPTION (nxr/session/describe.h): a composition of Operators applied to Fields, checked on attributes, composed first and written as the document
 // an engine runs; and the composition of two linear Operators into one.
 #include <algorithm>
+#include <cmath>
 #include <complex>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -71,18 +73,23 @@ std::shared_ptr<cl::Manifold> end_of(const cl::Operator& op, const std::string& 
   return *m;
 }
 
+// a manifold's count of cells of each rank (vertices, edges, faces, volumes), null when not recorded
+Json cells_doc(const cl::Manifold& m) {
+  Json cells = Json::array();
+  for (int r = 0; r <= 3; ++r) {
+    const auto c = m.cells(r);
+    cells.push_back(c ? Json(*c) : Json());
+  }
+  return cells;
+}
+
 // a manifold as the document names it, from its attributes: a volume is a lattice [D, H, W]; points, a line or a surface their count of vertices
 Json manifold_doc(const cl::Manifold& m) {
   const std::string kind = m.kind().value_or("product");
   if (kind == "volume") return Json{{"id", m.id()}, {"kind", "lattice"}, {"shape", m.property("shape")}};
   const auto n = m.cells(0);
   if (!n) throw std::invalid_argument("the manifold '" + m.name() + "' does not record its count of vertices");
-  Json cells = Json::array();   // its count of cells of each rank (vertices, edges, faces, volumes), null when not recorded
-  for (int r = 0; r <= 3; ++r) {
-    const auto c = m.cells(r);
-    cells.push_back(c ? Json(*c) : Json());
-  }
-  return Json{{"id", m.id()}, {"kind", kind}, {"count", *n}, {"cells", cells}};
+  return Json{{"id", m.id()}, {"kind", kind}, {"count", *n}, {"cells", cells_doc(m)}};
 }
 
 // an input field's attributes: [cells x channels] from its values' shape (nothing read)
@@ -92,7 +99,7 @@ Json field_doc(const cl::Field& f) {
   std::int64_t channels = 1;
   for (std::size_t k = 1; k < shape.size(); ++k) channels *= shape[k];
   Json doc{{"id", f.id()}, {"name", f.name()}, {"manifold", manifold_doc(*m)}, {"rank", rank_in(f.property("cells"), "the field '" + f.name() + "'")},
-           {"channels", channels}, {"value_type", f.property("value_type")}};
+           {"channels", channels}, {"components", channels}, {"value_type", f.property("value_type")}};
   if (shape.empty() || shape[0] != cells_of(doc))
     throw std::invalid_argument("the field '" + f.name() + "' (" + f.id() + ") does not hold one row of values a cell of its manifold");
   return doc;
@@ -124,25 +131,42 @@ bool kind_fits(const std::string& document_kind, const std::string& declared) {
 }
 
 Json made_field(const std::string& id, const std::string& name, Json manifold, std::int64_t channels, const Json& value_type, int rank = 0) {
-  return Json{{"id", id}, {"name", name.empty() ? id : name}, {"manifold", std::move(manifold)}, {"rank", rank}, {"channels", channels}, {"value_type", value_type}};
+  return Json{{"id", id}, {"name", name.empty() ? id : name}, {"manifold", std::move(manifold)}, {"rank", rank}, {"channels", channels}, {"components", channels},
+              {"value_type", value_type}};
+}
+
+// the count of a manifold's cells of rank 0, which a formula is evaluated at (a volume's voxels)
+std::int64_t points_of(const cl::Manifold& m) {
+  if (m.kind() == std::optional<std::string>("volume")) return product(m.property("shape"));
+  const auto n = m.cells(0);
+  if (!n) throw std::invalid_argument("the manifold '" + m.name() + "' does not record its count of vertices");
+  return *n;
 }
 
 // THE COORDINATES a manifold offers an expression (L-P11), from its attributes: a line its dimension's name (time, frequency, ...), origin + k spacing;
 // a volume its axes' names (voxel indices, C order over its shape) and x y z (its voxel-to-mm transform); points and a surface x y z (their positions).
-Json coordinates_of(const cl::Manifold& m) {
+// `offer_positions` is told which manifold's positions array the formula reads. Each document also states the manifold's kind and its cells
+// (what the declared result is checked against), and its count of points.
+Json coordinates_of(const cl::Manifold& m, const std::function<void(const cl::Manifold&)>& offer_positions) {
   const std::string kind = m.kind().value_or("product");
+  Json doc;
   if (kind == "line") {
     const Json d = m.property("dimensions");
     const std::string name = d.is_array() && !d.empty() ? d[0].value("name", std::string("x")) : std::string("x");
-    return Json{{"kind", "line"}, {"names", Json::array({name})}, {"origin", m.property("origin")}, {"spacing", m.property("spacing")}};
-  }
-  if (kind == "volume") {
+    doc = Json{{"kind", "line"}, {"names", Json::array({name})}, {"origin", m.property("origin")}, {"spacing", m.property("spacing")}};
+  } else if (kind == "volume") {
     Json names = m.property("axes");
     for (const char* c : {"x", "y", "z"}) names.push_back(c);
-    return Json{{"kind", "lattice"}, {"names", names}, {"shape", m.property("shape")}, {"voxel_to_mm", m.property("voxel_to_mm")}};
+    doc = Json{{"kind", "lattice"}, {"names", names}, {"shape", m.property("shape")}, {"voxel_to_mm", m.property("voxel_to_mm")}};
+  } else if (kind == "points" || kind == "surface") {
+    offer_positions(m);
+    doc = Json{{"kind", "positions"}, {"names", Json::array({"x", "y", "z"})}};
+  } else {
+    throw std::invalid_argument("the manifold '" + m.name() + "' (" + kind + ") offers no coordinates to an expression yet");
   }
-  if (kind == "points" || kind == "surface") return Json{{"kind", "positions"}, {"names", Json::array({"x", "y", "z"})}};
-  throw std::invalid_argument("the manifold '" + m.name() + "' (" + kind + ") offers no coordinates to an expression yet");
+  doc["count"] = points_of(m);
+  doc["manifold"] = Json{{"kind", kind}, {"cells", cells_doc(m)}};
+  return doc;
 }
 
 // the composition written out from its objects: arrays, input fields, operators (with their two manifolds for the check), held
@@ -189,10 +213,9 @@ Written write(const Composition& c) {
     const auto from = end_of(op, "from"), to = end_of(op, "to");
     Json params = params_of(op);
     if (form == "expression") {   // what the formula reads is the from manifold's coordinates, from its attributes (points' positions as an array)
-      params["coordinates"] = coordinates_of(*from);
-      if (params["coordinates"]["kind"] == "positions") {
-        const auto src = from->array("positions");
-        const std::string id = from->id() + "/positions";
+      params["coordinates"] = coordinates_of(*from, [&](const cl::Manifold& m) {
+        const auto src = m.array("positions");
+        const std::string id = m.id() + "/positions";
         if (!w.sources.count(id)) {
           Json shape = Json::array();
           for (const auto d : src->shape()) shape.push_back(d);
@@ -200,7 +223,7 @@ Written write(const Composition& c) {
           w.sources[id] = src;
         }
         inputs["positions"] = id;
-      }
+      });
     }
     w.operators.push_back(Json{{"id", op.id()}, {"name", op.name()}, {"form", form}, {"library", op.property("library")}, {"linear", op.property("linear")},
                                {"stored", op.stored()}, {"from", from->id()}, {"to", to->id()}, {"inputs", inputs}, {"params", params},
@@ -243,19 +266,74 @@ Json check(const Written& w) {
     };
     const std::string output = n.at("output");
     if (fields.count(output)) fail("its output '" + output + "' is already a field of the composition");
-    if (form == "expression") {   // reads no field: the formula's variables must be coordinates its manifold offers
+    if (form == "expression") {   // reads no field: the formulas' variables must be coordinates its manifold offers; the declared result is checked against it
       if (n.at("from") != n.at("to")) fail("an expression makes a field on the manifold whose coordinates it reads");
-      if (!p.contains("expression") || !p["expression"].is_string()) fail("it has no formula (params.expression)");
-      std::vector<std::string> variables;
-      try {
-        variables = nxr::operators::Expression::parse(p["expression"].get<std::string>()).variables();
-      } catch (const std::invalid_argument& e) {
-        fail(e.what());
+      if (!p.contains("expression")) fail("it has no formula (params.expression)");
+      std::vector<std::string> formulas;
+      if (p["expression"].is_string()) {
+        formulas.push_back(p["expression"].get<std::string>());
+      } else if (p["expression"].is_array() && !p["expression"].empty()) {
+        for (const auto& f : p["expression"]) {
+          if (!f.is_string()) fail("params.expression is a formula or a list of formulas (text), not " + p["expression"].dump());
+          formulas.push_back(f.get<std::string>());
+        }
+      } else {
+        fail("params.expression is a formula or a list of formulas (text), not " + p["expression"].dump());
       }
       const Json& names = p.at("coordinates").at("names");
-      for (const auto& v : variables)
-        if (std::find(names.begin(), names.end(), Json(v)) == names.end()) fail("reads '" + v + "', which its manifold does not offer (it offers " + names.dump() + ")");
-      const Json result = made_field(output, n.at("output_name"), w.to_docs[i], 1, "scalar");
+      for (std::size_t k = 0; k < formulas.size(); ++k) {
+        const std::string which = formulas.size() > 1 ? "formula " + std::to_string(k) + " " : std::string();
+        std::vector<std::string> variables;
+        try {
+          variables = nxr::operators::Expression::parse(formulas[k]).variables();
+        } catch (const std::invalid_argument& e) {
+          fail(which + e.what());
+        }
+        for (const auto& v : variables)
+          if (std::find(names.begin(), names.end(), Json(v)) == names.end()) fail(which + "reads '" + v + "', which its manifold does not offer (it offers " + names.dump() + ")");
+      }
+      // THE DECLARED RESULT: components, value type, frame, unit and rank, each a stated value (none guessed), checked against the manifold's attributes
+      const Json& on = p.at("coordinates").at("manifold");
+      const std::string kind = on.at("kind");
+      const std::int64_t components = static_cast<std::int64_t>(formulas.size());
+      auto text_of = [&](const char* key, const std::string& fallback) {
+        if (!p.contains(key)) return fallback;
+        if (!p[key].is_string()) fail(std::string(key) + " is text, not " + p[key].dump());
+        return p[key].get<std::string>();
+      };
+      if (p.contains("components") && p["components"] != Json(components))
+        fail("components is " + p["components"].dump() + " but " + std::to_string(components) + " formula" + (components == 1 ? " is" : "s are") +
+             " given (one formula a component)");
+      const std::string value_type = text_of("value_type", components == 1 ? "scalar" : "vector");
+      std::string stored_type;   // the name the store gives the value type
+      if (value_type == "complex") fail("value_type 'complex' is not supported for an expression yet (a complex field would be two formulas, real and imaginary)");
+      else if (value_type == "scalar" && components == 1) stored_type = "scalar";
+      else if (value_type == "labelling" && components == 1) stored_type = "integer";
+      else if (value_type == "vector" && (components == 2 || components == 3)) stored_type = "vector" + std::to_string(components);
+      else if (value_type == "scalar" || value_type == "labelling") fail("value_type '" + value_type + "' takes one formula, not " + std::to_string(components));
+      else if (value_type == "vector") fail("value_type 'vector' takes 2 or 3 formulas (components), not " + std::to_string(components));
+      else fail("value_type is scalar, vector or labelling (complex is not supported yet), not '" + value_type + "'");
+      const std::string frame = text_of("frame", "ambient");
+      if (frame != "ambient" && frame != "tangent") fail("frame is ambient or tangent, not '" + frame + "'");
+      if (frame == "tangent") {
+        if (components != 2 && components != 3) fail("frame 'tangent' is for 2 or 3 components, not " + std::to_string(components));
+        if (kind != "surface") fail("frame 'tangent' needs a surface (a tangent frame is a surface's); this manifold is a " + kind);
+      }
+      const std::string unit = text_of("unit", "");
+      if (stored_type == "integer" && !unit.empty()) fail("unit '" + unit + "' on a labelling: codes have no unit");
+      if (p.contains("rank") && !(p["rank"].is_number_integer() && p["rank"].get<int>() >= 0 && p["rank"].get<int>() <= 3)) fail("rank is 0, 1, 2 or 3, not " + p["rank"].dump());
+      const int rank = p.value("rank", 0);
+      if (rank > 0) {
+        const Json& cells = on.at("cells");
+        if (!cells[static_cast<std::size_t>(rank)].is_number_integer() || cells[static_cast<std::size_t>(rank)].get<std::int64_t>() == 0)
+          fail("rank " + std::to_string(rank) + ": this " + kind + " has no cells of rank " + std::to_string(rank) + " (its cells: " + cells.dump() + "; null: not recorded)");
+        fail("rank " + std::to_string(rank) + ": a formula is evaluated at points, so it gives values on vertices (rank 0); values on cells of rank " + std::to_string(rank) +
+             " are integrals over them, made by composition: apply " + (rank == 1 ? "d0" : rank == 2 ? "d1" : "d2") +
+             " (the exterior derivative) to the expression of rank " + std::to_string(rank - 1) + " (quadrature over cells is not built yet)");
+      }
+      Json result = made_field(output, n.at("output_name"), w.to_docs[i], components, stored_type);
+      result["unit"] = unit;
+      if (components > 1) result["frame"] = frame;
       fields[output] = result;
       out.push_back(result);
       continue;

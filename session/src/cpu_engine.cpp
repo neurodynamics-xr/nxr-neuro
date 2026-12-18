@@ -62,8 +62,8 @@ std::int64_t cells_of(const Json& manifold, int rank = 0) {
 // a field's count of cells: its manifold's cells of the field's rank
 std::int64_t cells_of_field(const Json& field) { return cells_of(field.at("manifold"), field.value("rank", 0)); }
 
-// the coordinates an expression reads, as columns [cells] by name (description.cpp coordinates_of says what each manifold offers)
-std::map<std::string, std::vector<double>> coordinate_columns(const Json& c, std::int64_t cells, const std::vector<double>* positions) {
+// the coordinates an expression reads, as columns [cells] by name (description.cpp coordinates_of says what each manifold offers); `needed` the names it reads.
+std::map<std::string, std::vector<double>> coordinate_columns(const Json& c, std::int64_t cells, const std::vector<double>* positions, const std::set<std::string>& needed) {
   std::map<std::string, std::vector<double>> cols;
   const std::size_t n = static_cast<std::size_t>(cells);
   if (c.at("kind") == "line") {
@@ -170,7 +170,7 @@ std::map<std::string, std::shared_ptr<cl::Instance>> execute(const Composition& 
   for (const auto& f : doc.at("fields")) field_doc[f.at("id").get<std::string>()] = f;
   const Json checked = check_fits(composition);   // every made field's attributes (cells, channels), by id
   for (const auto& f : checked) field_doc[f.at("id").get<std::string>()] = f;
-  std::set<std::string> binary;
+  std::set<std::string> binary, labelled;
 
   for (const auto& op : doc.at("operators")) {
     const std::string form = op.at("form"), out_id = op.at("output");
@@ -180,13 +180,32 @@ std::map<std::string, std::shared_ptr<cl::Instance>> execute(const Composition& 
     const std::int64_t cells = cells_of_field(out_doc), channels = out_doc.at("channels");
     std::vector<double> y(static_cast<std::size_t>(cells * channels), 0.0);
 
-    if (form == "expression") {
-      const auto e = nxr::operators::Expression::parse(p.at("expression").get<std::string>());
+    if (form == "expression") {   // each formula into its component (the components fastest, as every field of channels is laid out)
+      if (p.value("frame", std::string("ambient")) == "tangent")
+        throw std::invalid_argument("operator '" + op.at("id").get<std::string>() + "': a field in a surface's tangent frame is not realised on the C++ engine yet (it needs the surface's tangent frame)");
+      std::vector<std::string> texts;
+      if (p.at("expression").is_string()) texts.push_back(p["expression"].get<std::string>());
+      else for (const auto& t : p.at("expression")) texts.push_back(t.get<std::string>());
+      std::vector<nxr::operators::Expression> formulas;
+      std::set<std::string> needed;
+      for (const auto& t : texts) {
+        formulas.push_back(nxr::operators::Expression::parse(t));
+        for (const auto& v : formulas.back().variables()) needed.insert(v);
+      }
       const std::vector<double>* positions = in.contains("positions") ? &array_values(in["positions"].get<std::string>()) : nullptr;
-      const auto cols = coordinate_columns(p.at("coordinates"), cells, positions);
-      std::vector<const double*> columns;
-      for (const auto& v : e.variables()) columns.push_back(cols.at(v).data());
-      e.evaluate(columns, static_cast<std::size_t>(cells), y.data());
+      const auto cols = coordinate_columns(p.at("coordinates"), cells, positions, needed);
+      std::vector<double> component(channels == 1 ? 0 : static_cast<std::size_t>(cells));
+      for (std::size_t k = 0; k < formulas.size(); ++k) {
+        std::vector<const double*> columns;
+        for (const auto& v : formulas[k].variables()) columns.push_back(cols.at(v).data());
+        if (channels == 1) {
+          formulas[k].evaluate(columns, static_cast<std::size_t>(cells), y.data());
+        } else {
+          formulas[k].evaluate(columns, static_cast<std::size_t>(cells), component.data());
+          for (std::int64_t c = 0; c < cells; ++c) y[static_cast<std::size_t>(c * channels) + k] = component[static_cast<std::size_t>(c)];
+        }
+      }
+      if (out_doc.at("value_type") == "integer") labelled.insert(out_id);
     } else {
       const std::string x_id = in.at("x");
       const std::vector<double>& x = field_values(x_id);
@@ -273,10 +292,19 @@ std::map<std::string, std::shared_ptr<cl::Instance>> execute(const Composition& 
       held[id] = cl::Selection::cells(on, cl::memory_source(std::move(kept), {k}), f.value("rank", 0), name, id);
       continue;
     }
+    if (labelled.count(id)) {   // an expression declared a labelling: its values are the integer codes (-1: none)
+      std::vector<std::int32_t> codes(v.size());
+      for (std::size_t k = 0; k < codes.size(); ++k) {
+        if (!std::isfinite(v[k])) throw std::invalid_argument("the labelling '" + name + "': its formula gave a value that is no code (" + std::to_string(v[k]) + " at cell " + std::to_string(k) + ")");
+        codes[k] = static_cast<std::int32_t>(std::lround(v[k]));
+      }
+      held[id] = cl::Field::labelling(on, cl::memory_source(std::move(codes), {cells}), {}, f.value("rank", 0), name, id);
+      continue;
+    }
     std::vector<float> f32(v.begin(), v.end());
     std::vector<std::int64_t> shape{cells};
     if (channels > 1) shape.push_back(channels);
-    held[id] = cl::Field::made(on, cl::memory_source(std::move(f32), shape), name, f.value("value_type", std::string("scalar")), "", id, f.value("rank", 0));
+    held[id] = cl::Field::made(on, cl::memory_source(std::move(f32), shape), name, f.value("value_type", std::string("scalar")), f.value("unit", std::string()), id, f.value("rank", 0));
   }
   return held;
 }
