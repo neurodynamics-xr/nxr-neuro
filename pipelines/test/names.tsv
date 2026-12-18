@@ -531,3 +531,10 @@ node	geometry.lattice_sheet_width	-	composite
 node	geometry.register_affine	-	composite
 node	geometry.sample_at_points	-	composite
 node	operators.run_stored_composition	-	composite
+node	geometry.product_cross_spectrum	-	composite
+node	geometry.product_swap	-	composite
+node	geometry.product_diagonal	-	composite
+node	geometry.product_phase_current	-	composite
+node	geometry.product_near_diagonal	-	composite
+node	geometry.product_gain	-	composite
+node	geometry.product_laplacian	-	composite

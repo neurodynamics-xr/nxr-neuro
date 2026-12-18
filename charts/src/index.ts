@@ -130,6 +130,12 @@ export type { Orbit, UpAxis } from './camera3d'
 
 /* ── Selection: pick vertices on a Surface ───────────────────────────────────── */
 export { createVertexPicker } from './selection/vertexPicker'
+
+/* the space-time views: a field on M x T along a path (kymograph), a field on M x M read at a seed (seed map); the session's makes restrict_to_path, seed_row and edge_vectors make what they draw */
+export { drawKymograph } from './spacetime/kymograph'
+export type { Kymograph, KymographInput, KymographOptions } from './spacetime/kymograph'
+export { drawSeedMap } from './spacetime/seedMap'
+export type { SeedMap, SeedMapInput, SeedMapAxes, SeedMapOptions } from './spacetime/seedMap'
 export type { VertexPicker, VertexPickResult } from './selection/vertexPicker'
 export { markerBaseHex, markerGlowHex } from './selection/markerStates'
 export type { MarkerRole, MarkerState } from './selection/markerStates'

@@ -97,5 +97,37 @@ int main() {
     try { ss::registered_bindings(package, definition, moving_lattice, {1, 2, 3}); } catch (const std::invalid_argument& e) { why = e.what(); }
     CHECK(!why.empty());
   }
+
+  {   // THE SESSION OPERATION: a second composition with a constant floor, run by name with a made registration; its held output is made under a derived id
+    Json constant = definition;
+    constant["operators"]["relu"]["params"] = Json{{"c", 0.0}};
+    const std::string text2 = constant.dump();
+    std::vector<std::int32_t> codes2(text2.begin(), text2.end());
+    auto where2 = cl::Manifold::volume({static_cast<std::int64_t>(codes2.size()), 1, 1}, {}, {"i", "j", "k"}, "constant text");
+    store(where2, "constant text");
+    store(cl::Field::made(where2, cl::memory_source(codes2, {static_cast<std::int64_t>(codes2.size())}), "constant composition", "integer", ""), "constant composition");
+    const auto image = cl::Field::made(moving_lattice, cl::memory_source(std::vector<float>(8, 1.0f), {8}), "image", "scalar", "");
+    session.put_made(image);
+    const auto template_lattice = cl::Manifold::volume({2, 2, 2}, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}, {"i", "j", "k"}, "template");
+    const auto registration = cl::Operator::transition(template_lattice, moving_lattice, cl::memory_source(std::vector<double>(transition), {3, 4}), Json::object(), Json::object(), "registration");
+    session.put_made(registration);
+    const auto ran = session.run("run_stored_composition", {{"subject", "tiny"}, {"composition", "constant composition"}, {"inputs", {{"image", image->id()}}}, {"moving", "image"},
+                                                          {"transition", registration->id()}, {"outputs", Json::array({"y"})}});
+    CHECK(ran.applied());
+    if (!ran.applied()) std::printf("  run_stored_composition: %s\n", ran.result.c_str());
+    if (ran.applied()) {
+      const auto y = std::dynamic_pointer_cast<cl::Field>(session.object(ran.arguments.at("made").at("y").get<std::string>()));
+      CHECK(y != nullptr);
+      if (y) {
+        const auto bytes = y->array("values")->read();
+        std::vector<float> v(4);
+        std::memcpy(v.data(), bytes.data(), 16);
+        CHECK(v[0] == 0 && v[1] == 2 && v[2] == 0 && v[3] == 4);
+      }
+    }
+    const auto again = session.run("run_stored_composition", {{"subject", "tiny"}, {"composition", "nothing"}, {"inputs", {{"image", image->id()}}}, {"moving", "image"},
+                                                            {"transition", registration->id()}, {"outputs", Json::array({"y2"})}});
+    CHECK(!again.applied());   // no such composition: refused with its reason
+  }
   return 0;
 }

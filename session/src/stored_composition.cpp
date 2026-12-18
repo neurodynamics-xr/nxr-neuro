@@ -80,7 +80,7 @@ Json bound(const Json& value, const std::map<std::string, Json>& bindings) {
 
 std::shared_ptr<cl::Field> detached_field(const std::shared_ptr<cl::Field>& field) {
   const auto volume = std::get<std::shared_ptr<cl::Manifold>>(field->relation("manifold"));
-  if (!volume->holder() || volume->kind() != std::optional<std::string>("volume")) return field;
+  if (!volume->holder() || !cl::is_lattice_volume(*volume)) return field;
   std::vector<std::int64_t> shape;
   for (const auto& n : volume->property("shape")) shape.push_back(n.get<std::int64_t>());
   std::vector<double> to_mm;

@@ -39,6 +39,16 @@ using records::Records;
 
 namespace {
 
+// A ROUND SPHERE's record, {radius > 0, centre: [x, y, z]}, checked (null stays null): what its maker found (Manifold::surface's `sphere`)
+Json sphere_record(const Json& sphere) {
+  if (sphere.is_null()) return Json();
+  const bool ok = sphere.is_object() && sphere.contains("radius") && sphere["radius"].is_number() && sphere["radius"].get<double>() > 0 && sphere.contains("centre") &&
+                  sphere["centre"].is_array() && sphere["centre"].size() == 3 &&
+                  std::all_of(sphere["centre"].begin(), sphere["centre"].end(), [](const Json& x) { return x.is_number(); });
+  if (!ok) throw Error(code::invalid_argument, "a surface's sphere is {radius: a number above 0, centre: [x, y, z]}, not " + sphere.dump());
+  return Json{{"radius", sphere["radius"]}, {"centre", sphere["centre"]}};
+}
+
 const schema::Property* find_property(Class c, const std::string& name) {
   for (const auto& p : schema::properties(c))
     if (name == p.name) return &p;
@@ -95,10 +105,14 @@ const std::vector<std::string>& Instance::own_property_names(Class c) {
                                                     "shape", "axes", "voxel_to_mm",   // a made volume's (Manifold::volume); null otherwise
                                                     "slice_of", "placement",         // a volume's slice's (Manifold::slice); null otherwise
                                                     "lookup",   // a lookup table (from its rows in the store; false without)
-                                                    "betti", "euler_characteristic"};   // its Betti numbers by rank and their alternating sum (from its homology rows in the store; null when not computed)
+                                                    "betti", "euler_characteristic",
+                                                    "sphere",   // a round sphere's {radius, centre}, as its maker recorded it; null otherwise
+                                                    "cell_type", "signature", "bidegree", "basis",
+                                                    "factor_units", "f_vector"};   // derived: the unit of each factor's coordinates (a product keeps no conversion between them)   // derived: what it is, how it is meshed, its spectral basis (Manifold::kind's note)   // its Betti numbers by rank and their alternating sum (from its homology rows in the store; null when not computed)
   static const std::vector<std::string> field = {"rate", "n_samples", "n_channels", "cells", "n_values", "names", "values_in", "factors"};
   static const std::vector<std::string> selection = {"names", "cell_parts"};   // (`cells` is Selection's maker)
-  static const std::vector<std::string> operator_ = {"from_cells", "to_cells", "n_from_values", "n_to_values", "form", "library", "linear"};
+  static const std::vector<std::string> operator_ = {"from_cells", "to_cells", "n_from_values", "n_to_values", "form", "library", "linear",
+                                                     "placement"};   // a placement's axes and units (Operator::placement); null otherwise
   static const std::vector<std::string> measurement = {"id", "merge", "n_members"};
   static const std::vector<std::string> none;
   switch (c) {
@@ -112,6 +126,7 @@ const std::vector<std::string>& Instance::own_property_names(Class c) {
 }
 
 Json Instance::property(const std::string& name) const {
+  if (auto derived = derived_property(name)) return *derived;
   if (const Json* a = attributes(); a && a->contains(name) && !(*a)[name].is_null()) return (*a)[name];
   if (auto own = own_property(name)) return *own;
   if (const auto* p = find_property(class_, name)) return row_.contains(p->column) ? row_[p->column] : Json();
@@ -779,7 +794,8 @@ std::shared_ptr<Manifold> make_manifold(const Records& rec, const std::string& i
   const auto m = rec.manifolds().read(id);
   if (!m) return nullptr;
   Json own = Json::object();
-  own["kind"] = m->row.type == "product" ? Json() : Json(m->row.type);
+  // a tetrahedral mesh is stored in the table of type tetrahedral; its kind is volume, its topology simplicial (a lattice is a volume of topology lattice)
+  own["kind"] = m->row.type == "product" ? Json() : m->row.type == "tetrahedral" ? Json("volume") : Json(m->row.type);
   if (m->topology) {
     own["topology_kind"] = m->topology->kind;
     own["rank"] = m->topology->rank;
@@ -808,6 +824,8 @@ std::shared_ptr<Manifold> make_manifold(const Records& rec, const std::string& i
   const Json producer = m->row.producer_json.is_string() ? Json::parse(m->row.producer_json.get<std::string>(), nullptr, false) : m->row.producer_json;
   const Json extent = producer.is_object() ? producer.value("extent", Json()) : Json();
   own["measure"] = extent.is_object() ? extent.value("measure", Json()) : Json();
+  // a round SPHERE, as its maker recorded it in the producer (Manifold::surface's `sphere`); null otherwise (a malformed record: none)
+  try { own["sphere"] = sphere_record(producer.is_object() ? producer.value("sphere", Json()) : Json()); } catch (const Error&) { own["sphere"] = Json(); }
   own["bounding_box"] = extent.is_object() ? extent.value("bounding_box", Json()) : Json();
   // ITS GRID (a surface's, a graph manifold's): the record from its row, the two arrays in its node (writer.h, ManifoldGrid); a manifold stored before grids
   // were stored with it has none (Unit::grid adds it), and its measure from the grid's record when the row has no extent
@@ -1207,7 +1225,141 @@ std::vector<std::string> volume_axis_names(const Json& own) {
 }
 // a volume's line along an axis: the volume's id and the axis (the same volume, the same line)
 std::string volume_line_id(const std::string& volume_id, const std::string& axis) { return volume_id + "#" + axis; }
+
+// ── WHAT A SPACE IS, HOW IT IS MESHED, ITS SPECTRAL BASIS: derived from attributes (classes.h, Manifold::kind's note); no array is read ──
+
+std::string text_or(const Json& j, const std::string& otherwise = "") { return j.is_string() ? j.get<std::string>() : otherwise; }
+
+// THE SIGNATURE of a manifold's top cell: the dimensions of the simplices it is a product of (a simplotope: a cube is (1,1,1), a triangular prism (2,1),
+// a tetrahedron (3), a tesseract (1,1,1,1)). From attributes only. Null when not known, or when the mesh mixes shapes (`mixed` is then set).
+// A manifold of its own topology (not a product): a path or circle (1), a graph (1), a lattice one 1 per axis, a simplicial complex its rank, points (0).
+Json own_signature(const Manifold& m, bool& mixed) {
+  const std::string topology = text_or(m.property("topology_kind"));
+  const Json rank = m.property("rank");
+  const auto ones = [](std::size_t n) { return Json(std::vector<int>(n, 1)); };
+  if (topology == "path" || topology == "circle" || topology == "graph") return Json::array({1});
+  if (topology == "none") return Json::array({0});
+  if (topology == "lattice") {
+    const Json dims = m.property("dimensions");
+    if (dims.is_array() && !dims.empty()) return ones(dims.size());
+    return rank.is_number_integer() && rank.get<int>() > 0 ? ones(static_cast<std::size_t>(rank.get<int>())) : Json();
+  }
+  if (topology == "simplicial") return rank.is_number_integer() ? Json::array({rank.get<int>()}) : Json();
+  if (!topology.empty() && topology != "product") { mixed = true; return Json(); }   // a mesh of several shapes (prisms with tetrahedra)
+  const std::string kind = m.kind().value_or("");   // no topology recorded: from its kind
+  if (kind == "line") return Json::array({1});
+  if (kind == "volume") return ones(3);
+  if (kind == "surface") return Json::array({2});
+  if (kind == "tetrahedral") return Json::array({3});
+  if (kind == "points") return Json::array({0});
+  return Json();
+}
+
+// a product's signature: its factors' put side by side (a point adds nothing; all points: (0)); null when a factor's is not known
+Json product_signature(const std::vector<std::shared_ptr<Manifold>>& factors, bool& mixed) {
+  Json out = Json::array();
+  for (const auto& f : factors) {
+    if (f->property("cell_type") == Json("mixed")) mixed = true;
+    const Json sig = f->property("signature");
+    if (!sig.is_array()) return Json();
+    for (const auto& d : sig)
+      if (d.get<int>() > 0) out.push_back(d);
+  }
+  if (mixed) return Json();
+  if (out.empty()) out.push_back(0);
+  return out;
+}
+
+// the shape of the top cells, from the signature (the one derivation): no simplex above rank 0: points; only edges (1-cubes): cubical; one simplex of rank 2
+// or more alone: simplicial, with edges prismatic; two simplices or more: simplex_product
+Json cell_type_of(const Json& signature, bool mixed) {
+  if (mixed) return "mixed";
+  if (!signature.is_array()) return Json();
+  int simplices = 0, cubes = 0;
+  for (const auto& d : signature) {
+    if (d.get<int>() == 1) ++cubes;
+    else if (d.get<int>() >= 2) ++simplices;
+  }
+  if (simplices == 0) return cubes == 0 ? "points" : "cubical";
+  if (simplices == 1) return cubes == 0 ? "simplicial" : "prismatic";
+  return "simplex_product";
+}
+
+// every bidegree of a product's factors' ranks (the first factor's rank varying slowest), and those of one total rank
+std::vector<std::vector<int>> bidegrees_of(const std::vector<int>& tops, int total = -1) {
+  std::vector<std::vector<int>> out{{}};
+  for (const int top : tops) {
+    std::vector<std::vector<int>> next;
+    for (const auto& b : out)
+      for (int r = 0; r <= top; ++r) { auto c = b; c.push_back(r); next.push_back(std::move(c)); }
+    out = std::move(next);
+  }
+  if (total < 0) return out;
+  std::vector<std::vector<int>> kept;
+  for (auto& b : out) {
+    int sum = 0;
+    for (const int r : b) sum += r;
+    if (sum == total) kept.push_back(std::move(b));
+  }
+  return kept;
+}
+std::vector<int> factor_ranks(const MadeBy<Manifold>& by) {
+  std::vector<int> tops;
+  for (const auto& f : by.of) {
+    const Json r = f->property("rank");
+    tops.push_back(r.is_number_integer() ? r.get<int>() : 0);
+  }
+  return tops;
+}
+// THE UNIT OF A MANIFOLD'S COORDINATES (not a product), from its attributes: a line's (its dimension's unit); a lattice's axes' unit (one for all), else its
+// coordinate system's, else millimetres for a volume placed by a voxel-to-mm transform; points' and a surface's their coordinate system's; null when none is recorded
+Json coordinate_unit(const Manifold& m) {
+  if (const Json u = m.property("unit"); u.is_string() && !u.get<std::string>().empty()) return u;
+  if (const Json dims = m.property("dimensions"); dims.is_array() && !dims.empty()) {
+    const Json first = dims[0].value("unit", Json());
+    bool same = first.is_string() && !first.get<std::string>().empty();
+    for (const auto& d : dims) same = same && d.value("unit", Json()) == first;
+    if (same) return first;
+  }
+  if (const Json cs = m.property("coordinate_system"); cs.is_object())
+    if (const Json u = cs.value("unit", Json()); u.is_string() && !u.get<std::string>().empty()) return u;
+  if (m.kind() == std::optional<std::string>("volume") && m.property("voxel_to_mm").is_array()) return "mm";
+  return Json();
+}
+
+// a manifold's spectral basis (not a product): closed form (Fourier on a lattice of uniform axes; spherical harmonics on a round sphere), stored (its stored
+// Hodge-Dirac eigenmodes, from the rows), or none
+Json own_basis(const Manifold& m) {
+  const std::string topology = text_or(m.property("topology_kind"));
+  const std::string type = text_or(m.property("cell_type"));
+  if (type == "cubical" && topology != "graph") {   // (a graph's edges are 1-simplices: its basis is a simplicial complex's)
+    const Json dims = m.property("dimensions");   // uniform axes (count, spacing, origin, unit) only for a closed-form geometry
+    if (!dims.is_array() || dims.empty()) return Json{{"form", "none"}};
+    const bool cycle = topology == "circle" || m.property("closed") == Json(true);
+    return Json{{"form", "closed_form"}, {"modes", "fourier"}, {"boundary", cycle ? "periodic" : "open"}, {"axes", dims.size()}, {"transform", "L-B01"}};
+  }
+  if (type == "simplicial" || topology == "graph") {
+    if (const Json sphere = m.property("sphere"); sphere.is_object())
+      return Json{{"form", "closed_form"}, {"modes", "spherical_harmonics"}, {"radius", sphere["radius"]}, {"centre", sphere["centre"]}, {"transform", "L-M02"}};
+    if (m.stored() && m.holder()) {
+      try {
+        const auto modes = m.eigenmodes();
+        return Json{{"form", "stored"}, {"modes", "hodge_dirac"}, {"eigenvectors", modes->eigenvectors()->id()}, {"eigenvalue_line", modes->line()->id()},
+                    {"count", modes->eigenvectors()->property("n_cols")}, {"transform", "L-B05"}};
+      } catch (const Error& e) {
+        if (e.code() != code::not_found) throw;
+      }
+    }
+  }
+  return Json{{"form", "none"}};
+}
 }  // namespace
+
+bool is_lattice_volume(const Manifold& m) {
+  if (m.kind() != std::optional<std::string>("volume")) return false;
+  const Json topology = m.property("topology_kind");
+  return !topology.is_string() || topology.get<std::string>() == "lattice";
+}
 
 std::optional<std::string> Manifold::kind() const {
   // find, never operator[]: on a const Json a missing key is undefined behaviour (it reads past the map), and a store-only manifold has no own "kind"
@@ -1216,6 +1368,26 @@ std::optional<std::string> Manifold::kind() const {
   if (!made_by())
     if (const Json* a = attributes(); a && a->contains("kind") && (*a)["kind"].is_string()) return (*a)["kind"].get<std::string>();
   return std::nullopt;
+}
+
+std::optional<Json> Manifold::derived_property(const std::string& name) const {
+  if (name != "rank" && name != "euler_characteristic") return std::nullopt;
+  const auto by = made_by();
+  if (!by) return std::nullopt;
+  if (name == "rank") {   // its factors' ranks added (above 3 for a volume x a line)
+    int rank = 0;
+    for (const int r : factor_ranks(*by)) rank += r;
+    return Json(rank);
+  }
+  const Json f = property("f_vector");   // the alternating sum of its f-vector, from its factors' counts (a topological invariant), when known
+  if (!f.is_object()) return std::nullopt;   // not known: its homology rows, when kept, answer
+  std::int64_t chi = 0, sign = 1;
+  for (const auto& n : f["by_rank"]) {
+    if (!n.is_number_integer()) return std::nullopt;
+    chi += sign * n.get<std::int64_t>();
+    sign = -sign;
+  }
+  return Json(chi);
 }
 
 std::optional<Json> Manifold::own_property(const std::string& name) const {
@@ -1245,6 +1417,67 @@ std::optional<Json> Manifold::own_property(const std::string& name) const {
     labels_read_[name] = read;
     return read;
   }
+  if (name == "cell_type" || name == "signature" || name == "bidegree" || name == "basis" || name == "n_components") {   // derived (classes.h, Manifold::kind's note)
+    const auto by = made_by();
+    if (name == "signature" || name == "cell_type") {   // one derivation: the signature, and the cell type from it
+      bool mixed = false;
+      const Json sig = by ? product_signature(by->of, mixed) : own_signature(*this, mixed);
+      return name == "signature" ? sig : cell_type_of(sig, mixed);
+    }
+    if (name == "bidegree") {
+      Json ranks = Json::array();
+      if (!by) {
+        const Json r = property("rank");
+        if (!r.is_number_integer()) return Json();
+        ranks.push_back(r);
+        return ranks;
+      }
+      for (const auto& f : by->of) {
+        const Json r = f->property("rank");
+        if (!r.is_number_integer()) return Json();
+        ranks.push_back(r);
+      }
+      return ranks;
+    }
+    if (name == "basis") {
+      if (!by) return own_basis(*this);
+      Json factors = Json::array();
+      for (const auto& f : by->of) factors.push_back(f->property("basis"));
+      return Json{{"form", "product"}, {"factors", factors}};
+    }
+    if (!by) return own_.value("n_components", Json());   // its own (a product's: its factors' multiplied)
+    std::int64_t n = 1;
+    for (const auto& f : by->of) {
+      Json c = f->property("n_components");
+      if (f->property("cell_type") == Json("points")) c = f->row().value("n_vertices", Json());   // each point its own piece
+      if (!c.is_number_integer()) return Json();
+      n *= c.get<std::int64_t>();
+    }
+    return Json(n);
+  }
+  if (name == "f_vector") {   // its cells' counts by rank, and a product's by bidegree (from its factors' counts; nothing read)
+    const Json r = property("rank");
+    if (!r.is_number_integer()) return Json();
+    const auto count = [](const std::optional<std::int64_t>& c) { return c ? Json(*c) : Json(); };
+    Json by_rank = Json::array();
+    for (int k = 0; k <= r.get<int>(); ++k) by_rank.push_back(count(cells(k)));
+    Json out{{"by_rank", by_rank}};
+    if (const auto by = made_by()) {
+      Json by_bidegree = Json::array();
+      for (const auto& b : bidegrees_of(factor_ranks(*by))) by_bidegree.push_back(Json{{"bidegree", b}, {"count", count(cells(b))}});
+      out["by_bidegree"] = by_bidegree;
+    }
+    return out;
+  }
+  if (name == "factor_units") {   // the unit of each factor's coordinates ([its own] for a manifold not made by a product); a product keeps no conversion between them
+    Json units = Json::array();
+    if (const auto by = made_by())
+      for (const auto& f : by->of) units.push_back(coordinate_unit(*f));
+    else
+      units.push_back(coordinate_unit(*this));
+    return units;
+  }
+  if (name == "sphere") return own_.value("sphere", Json());
   if (name == "grid_record") return own_.value("grid_record", Json());   // a made manifold's: none (its grid is made from its properties)
   if (name == "lookup") return Json(false);   // without rows in the store (Instance::property reads them first)
   if (name == "betti" || name == "euler_characteristic") return Json();   // without homology rows in the store: not computed
@@ -1301,8 +1534,40 @@ void Manifold::keep_homology(const std::vector<std::int64_t>& betti) {
   attributes_.reset();   // read again, with the rows
 }
 
+
+std::optional<std::int64_t> Manifold::cells(const std::vector<int>& bidegree) const {
+  const auto by = made_by();
+  if (!by) throw Error(code::invalid_argument, "'" + name() + "' is not made by a product: its cells are of one rank, not a bidegree");
+  if (bidegree.size() != by->of.size())
+    throw Error(code::invalid_argument, "a bidegree of '" + name() + "' has one rank for each of its " + std::to_string(by->of.size()) + " factors, not " + std::to_string(bidegree.size()));
+  const auto tops = factor_ranks(*by);
+  std::int64_t n = 1;
+  for (std::size_t k = 0; k < bidegree.size(); ++k) {
+    if (bidegree[k] < 0 || bidegree[k] > tops[k])
+      throw Error(code::invalid_argument, "'" + by->of[k]->name() + "' has cells of rank 0 to " + std::to_string(tops[k]) + ", not " + std::to_string(bidegree[k]));
+    const auto c = by->of[k]->cells(bidegree[k]);
+    if (!c) return std::nullopt;
+    n *= *c;
+  }
+  return n;
+}
+
 std::optional<std::int64_t> Manifold::cells(int rank) const {
   static const char* columns[] = {"n_vertices", "n_edges", "n_faces", "n_volumes"};
+  if (const auto by = made_by(); by && rank != 0) {   // a product: the sum over the bidegrees of that rank (its vertices: its own row, as before)
+    const auto tops = factor_ranks(*by);
+    int top = 0;
+    for (const int t : tops) top += t;
+    if (rank < 0) throw Error(code::invalid_argument, "a cell's rank is 0 or more (got " + std::to_string(rank) + ")");
+    if (rank > top) return std::int64_t{0};   // none above its factors' ranks added
+    std::int64_t n = 0;
+    for (const auto& b : bidegrees_of(tops, rank)) {
+      const auto c = cells(b);
+      if (!c) return std::nullopt;
+      n += *c;
+    }
+    return n;
+  }
   if (rank < 0 || rank > 3) throw Error(code::invalid_argument, "a cell's rank is 0, 1, 2 or 3 (got " + std::to_string(rank) + ")");
   const Json& v = row()[columns[rank]];
   return v.is_number_integer() ? std::optional<std::int64_t>(v.get<std::int64_t>()) : std::nullopt;
@@ -1379,8 +1644,10 @@ std::vector<T> as_vector(const ArraySource& a, const char* what) {   // a small 
 }  // namespace
 
 std::shared_ptr<Manifold> Manifold::surface(std::shared_ptr<const ArraySource> positions, std::shared_ptr<const ArraySource> faces, const std::string& name,
-                                            std::shared_ptr<const ArraySource> grid_tree, Json grid_tree_record, Json coordinate_system, const std::string& id, std::shared_ptr<const ArraySource> edges) {
+                                            std::shared_ptr<const ArraySource> grid_tree, Json grid_tree_record, Json coordinate_system, const std::string& id, std::shared_ptr<const ArraySource> edges,
+                                            Json sphere) {
   if (!positions || !faces) throw Error(code::invalid_argument, "a surface is made from its positions and faces");
+  sphere = sphere_record(sphere);
   const auto ps = positions->shape(), fs_ = faces->shape();
   if (ps.size() != 2 || ps[1] != 3 || ps[0] < 1) throw Error(code::invalid_argument, "a surface's positions are [n x 3]");
   if (fs_.size() != 2 || fs_[1] != 3 || fs_[0] < 1) throw Error(code::invalid_argument, "a surface's faces are [m x 3], three vertex indices each (0-based)");
@@ -1397,7 +1664,8 @@ std::shared_ptr<Manifold> Manifold::surface(std::shared_ptr<const ArraySource> p
   Json row{{"id", id.empty() ? uuid7() : id}, {"name", name}, {"type", "surface"}, {"n_vertices", nv}, {"n_faces", nf}, {"is_primary", 0}};
   Json own{{"kind", "surface"}, {"topology_kind", "simplicial"}, {"rank", 2}, {"n_components", 1}, {"closed", no_value()}, {"orientable", no_value()},
            {"winding", no_value()}, {"form", "stored"}, {"coordinate_system", made_coordinate_system(coordinate_system)}, {"origin", no_value()}, {"spacing", no_value()}, {"unit", no_value()},
-           {"measure", extent.value("measure", Json())}, {"bounding_box", extent.value("bounding_box", Json())}, {"dimensions", no_value()}, {"factors_", Json::array()}};
+           {"measure", extent.value("measure", Json())}, {"bounding_box", extent.value("bounding_box", Json())}, {"dimensions", no_value()}, {"factors_", Json::array()},
+           {"sphere", sphere}};
   if (edges) {
     const auto es = edges->shape();
     if (es.size() != 2 || es[1] != 2 || (edges->dtype() != "int32" && edges->dtype() != "int64")) throw Error(code::invalid_argument, "a surface's edges are [n x 2] (tail, tip), int32 or int64");
@@ -1431,16 +1699,84 @@ std::shared_ptr<Manifold> Manifold::surface(std::shared_ptr<const ArraySource> p
   return m;
 }
 
+std::shared_ptr<Manifold> Manifold::tetrahedral(std::shared_ptr<const ArraySource> positions, std::shared_ptr<const ArraySource> tetrahedra, const std::string& name,
+                                                Json coordinate_system, const std::string& id) {
+  if (!positions || !tetrahedra) throw Error(code::invalid_argument, "a tetrahedral mesh is made from its positions and tetrahedra");
+  const auto ps = positions->shape(), ts = tetrahedra->shape();
+  if (ps.size() != 2 || ps[1] != 3 || ps[0] < 1) throw Error(code::invalid_argument, "a tetrahedral mesh's positions are [n x 3]");
+  if (ts.size() != 2 || ts[1] != 4 || ts[0] < 1) throw Error(code::invalid_argument, "a tetrahedral mesh's tetrahedra are [m x 4], four vertex indices each (0-based)");
+  if (positions->dtype() != "float32" && positions->dtype() != "float64") throw Error(code::invalid_argument, "a tetrahedral mesh's positions are float32 or float64");
+  if (tetrahedra->dtype() != "int32" && tetrahedra->dtype() != "int64") throw Error(code::invalid_argument, "a tetrahedral mesh's tetrahedra are int32 or int64");
+  const std::int64_t nv = ps[0], nt = ts[0];
+  const auto P = as_vector<double>(*positions, "positions");
+  const auto T = as_vector<std::int64_t>(*tetrahedra, "tetrahedra");
+  for (const double x : P)
+    if (!std::isfinite(x)) throw Error(code::invalid_argument, "a tetrahedral mesh's positions are finite");
+  // its edges and faces, each counted once (sorted vertex keys), its volume and bounding box
+  std::set<std::array<std::int64_t, 2>> edges;
+  std::set<std::array<std::int64_t, 3>> faces;
+  std::set<std::array<std::int64_t, 4>> cells;
+  double measure = 0;
+  std::array<double, 3> lo{P[0], P[1], P[2]}, hi = lo;
+  for (std::int64_t k = 0; k < nv; ++k)
+    for (int a = 0; a < 3; ++a) { lo[a] = std::min(lo[a], P[3 * k + a]); hi[a] = std::max(hi[a], P[3 * k + a]); }
+  for (std::int64_t t = 0; t < nt; ++t) {
+    std::array<std::int64_t, 4> v{T[4 * t], T[4 * t + 1], T[4 * t + 2], T[4 * t + 3]};
+    for (const auto i : v)
+      if (i < 0 || i >= nv) throw Error(code::invalid_argument, "a tetrahedron names vertex " + std::to_string(i) + ", not one of the " + std::to_string(nv));
+    std::array<std::int64_t, 4> s = v;
+    std::sort(s.begin(), s.end());
+    if (s[0] == s[1] || s[1] == s[2] || s[2] == s[3]) throw Error(code::invalid_argument, "tetrahedron " + std::to_string(t) + " repeats a vertex");
+    if (!cells.insert(s).second) throw Error(code::invalid_argument, "tetrahedron " + std::to_string(t) + " is listed twice");
+    for (int i = 0; i < 4; ++i)
+      for (int j = i + 1; j < 4; ++j) edges.insert({s[i], s[j]});
+    for (int i = 0; i < 4; ++i) {
+      std::array<std::int64_t, 3> f{};
+      for (int j = 0, q = 0; j < 4; ++j)
+        if (j != i) f[q++] = s[j];
+      faces.insert(f);
+    }
+    const auto x = [&](int i, int a) { return P[3 * v[i] + a] - P[3 * v[0] + a]; };
+    measure += std::abs(x(1, 0) * (x(2, 1) * x(3, 2) - x(2, 2) * x(3, 1)) - x(1, 1) * (x(2, 0) * x(3, 2) - x(2, 2) * x(3, 0)) + x(1, 2) * (x(2, 0) * x(3, 1) - x(2, 1) * x(3, 0))) / 6;
+  }
+  const std::int64_t ne = static_cast<std::int64_t>(edges.size()), nf = static_cast<std::int64_t>(faces.size());
+  Json row{{"id", id.empty() ? uuid7() : id}, {"name", name}, {"type", "tetrahedral"}, {"n_vertices", nv}, {"n_edges", ne}, {"n_faces", nf}, {"n_volumes", nt}, {"is_primary", 0}};
+  Json own{{"kind", "volume"}, {"topology_kind", "simplicial"}, {"rank", 3}, {"n_components", no_value()}, {"closed", no_value()}, {"orientable", no_value()},
+           {"winding", no_value()}, {"form", "stored"}, {"coordinate_system", made_coordinate_system(coordinate_system)}, {"origin", no_value()}, {"spacing", no_value()}, {"unit", no_value()},
+           {"measure", measure}, {"bounding_box", Json{{"min", lo}, {"max", hi}}}, {"dimensions", no_value()}, {"factors_", Json::array()}};
+  auto m = std::make_shared<Manifold>(std::move(row), std::move(own), nullptr);
+  m->sources_["positions"] = std::move(positions);
+  m->sources_["volumes"] = std::move(tetrahedra);
+  m->stored_ = false;
+  keep_tetrahedral(m->id(), {nv, ne, nf, nt}, made_array("positions", *m->sources_.at("positions")), made_array("cells_3", *m->sources_.at("volumes")),
+                   made_coordinate_system(coordinate_system));
+  return m;
+}
+
 std::shared_ptr<Field> Field::made(std::shared_ptr<Manifold> on, std::shared_ptr<const ArraySource> values, const std::string& name, const std::string& value_type,
-                                   const std::string& unit, const std::string& id, int rank) {
+                                   const std::string& unit, const std::string& id, int rank, std::vector<int> bidegree) {
   if (!on) throw Error(code::invalid_argument, "a field lies on a manifold");
-  if (rank < 0 || rank > 3) throw Error(code::invalid_argument, "a field lies on cells of rank 0 to 3, not " + std::to_string(rank));
+  if (!bidegree.empty()) {   // a product's cells of one bidegree: their count from the factors' (Manifold::cells checks the bidegree)
+    int sum = 0;
+    for (const int r : bidegree) sum += r;
+    if (rank != 0 && rank != sum) throw Error(code::invalid_argument, "a field's rank is its bidegree's sum (" + std::to_string(sum) + "), not " + std::to_string(rank));
+    if (!values) throw Error(code::invalid_argument, "a field is made from its values");
+    const auto n = on->cells(bidegree);
+    if (!n) throw Error(code::invalid_argument, "'" + on->name() + "' does not record its factors' counts of those cells");
+    if (values->shape().empty() || values->shape()[0] != *n)
+      throw Error(code::invalid_argument, "'" + on->name() + "' has " + std::to_string(*n) + " cells of that bidegree; the values have " +
+                                              (values->shape().empty() ? std::string("none") : std::to_string(values->shape()[0])));
+  } else if (rank < 0 || rank > 3) {
+    throw Error(code::invalid_argument, "a field lies on cells of rank 0 to 3, not " + std::to_string(rank) + " (a product's cells above: name their bidegree)");
+  }
   if (!values) throw Error(code::invalid_argument, "a field is made from its values");
   const auto shape = values->shape();
   if (shape.empty()) throw Error(code::invalid_argument, "a field's values are [n] or [n x components ...]");
   std::int64_t components = 1;
   for (std::size_t k = 1; k < shape.size(); ++k) components *= shape[k];
-  if (rank == 0) {
+  if (!bidegree.empty()) {
+    // counted above
+  } else if (rank == 0) {
     const Json n = on->property("n_vertices");
     if (n.is_number_integer() && shape[0] != n.get<std::int64_t>())
       throw Error(code::invalid_argument, "'" + on->name() + "' has " + std::to_string(n.get<std::int64_t>()) + " points; the values have " + std::to_string(shape[0]));
@@ -1454,13 +1790,22 @@ std::shared_ptr<Field> Field::made(std::shared_ptr<Manifold> on, std::shared_ptr
   const bool complex_values = dt == "complex64" || dt == "complex128";
   if (complex_values && value_type != "scalar" && value_type != "complex") throw Error(code::invalid_argument, "complex values are a scalar (complex) field, not " + value_type);
   value_element_shape(value_type);   // the store's value types only: a made field never carries a name its store would refuse
-  Json row{{"id", id.empty() ? uuid7() : id}, {"name", name}, {"kind", "made"}, {"cell", std::to_string(rank)}, {"value_type", complex_values ? std::string("complex") : value_type}, {"n_components", components}, {"unit", unit.empty() ? Json() : Json(unit)},
+  std::string key = std::to_string(rank);   // the cell key: a rank, or a bidegree's ranks joined by ',' (cells.h)
+  if (!bidegree.empty()) {
+    key.clear();
+    for (std::size_t k = 0; k < bidegree.size(); ++k) key += (k ? "," : "") + std::to_string(bidegree[k]);
+  }
+  Json row{{"id", id.empty() ? uuid7() : id}, {"name", name}, {"kind", "made"}, {"cell", key}, {"value_type", complex_values ? std::string("complex") : value_type}, {"n_components", components}, {"unit", unit.empty() ? Json() : Json(unit)},
            {"data_type", values->dtype()}, {"layout", "dense"}, {"manifold_id", on->id()}, {"subject_id", on->holder() ? Json(on->holder()->id()) : Json()}};
   auto f = std::make_shared<Field>(std::move(row), on->holder());
   if (const auto factors = factors_in_memory(on)) {
     std::vector<Json> rows;
     for (const auto& id : *factors) rows.push_back(Json{{"manifold_id", id}});
-    if (rank != 0) {
+    if (!bidegree.empty() && rows.size() == bidegree.size()) {   // one degree a factor (each at most 3, as the store keeps them)
+      for (std::size_t k = 0; k < rows.size(); ++k) rows[k]["degree"] = bidegree[k];
+    } else if (!bidegree.empty()) {
+      throw Error(code::invalid_argument, "a field of a bidegree lies on a product of as many factors");
+    } else if (rank != 0) {
       if (rows.size() != 1) throw Error(code::invalid_argument, "a field on cells of rank " + std::to_string(rank) + " lies on one manifold, not a product");
       rows.front()["degree"] = rank;
     }
@@ -1615,8 +1960,18 @@ bool is_complex(const std::string& dt) { return dt == "complex64" || dt == "comp
 std::optional<std::int64_t> cells_of(const Manifold& m, const std::string& key) {
   const auto parts = io::parse_cell(key);
   if (!m.kind()) {   // a product (it has no kind of its own)
-    for (const auto& p : parts) if (p.rank != 0 || p.dual) return std::nullopt;
-    return m.cells(0);
+    bool vertices = true;
+    for (const auto& p : parts) vertices = vertices && p.rank == 0 && !p.dual;
+    if (vertices) return m.cells(0);
+    const auto by = m.made_by();   // a bidegree's key ("3,1"): its factors' counts multiplied (a dual part: the factor's complementary rank)
+    if (!by || io::cell_stacked(key) || parts.size() != by->of.size()) return std::nullopt;
+    std::vector<int> bidegree;
+    for (std::size_t k = 0; k < parts.size(); ++k) {
+      const Json top = by->of[k]->property("rank");
+      if (parts[k].dual && !top.is_number_integer()) return std::nullopt;
+      bidegree.push_back(parts[k].dual ? top.get<int>() - parts[k].rank : parts[k].rank);
+    }
+    try { return m.cells(bidegree); } catch (const Error&) { return std::nullopt; }
   }
   if (parts.size() > 1 && !io::cell_stacked(key)) return std::nullopt;
   const Json top = m.property("rank");
@@ -2006,7 +2361,7 @@ std::shared_ptr<Operator> Operator::transition(std::shared_ptr<Manifold> from, s
                                                const std::string& name, const std::string& id) {
   if (!from || !to || !values) throw Error(code::invalid_argument, "a transition is made from its two volumes and its affine");
   for (const auto& end : {from, to})
-    if (end->kind() != std::optional<std::string>("volume")) throw Error(code::invalid_argument, "a transition between volumes' millimetres: '" + end->name() + "' is no volume");
+    if (!is_lattice_volume(*end)) throw Error(code::invalid_argument, "a transition between volumes' millimetres: '" + end->name() + "' is no volume");
   const auto sh = values->shape();
   const std::string dt = values->dtype();
   if (sh.size() != 2 || sh[0] != 3 || sh[1] != 4 || !is_real(dt)) throw Error(code::invalid_argument, "a transition's values are one real affine [3 x 4], not " + dt + " of " + std::to_string(sh.size()) + " axes");
@@ -2015,6 +2370,106 @@ std::shared_ptr<Operator> Operator::transition(std::shared_ptr<Manifold> from, s
            {"from_cell", "0"}, {"to_cell", "0"}, {"from_value_type", "any"}, {"to_value_type", "any"}, {"from_manifold_id", from->id()}, {"to_manifold_id", to->id()},
            {"subject_id", subject_id(holder_of(from, to))}};
   return assemble(std::move(row), std::move(from), std::move(to), {{"values", std::move(values)}});
+}
+
+namespace {
+// a length unit's metres (nothing for a unit that is no length)
+std::optional<double> metres_of(const std::string& unit) {
+  static const std::map<std::string, double> lengths{{"m", 1.0}, {"cm", 1e-2}, {"mm", 1e-3}, {"um", 1e-6}, {"\xc2\xb5m", 1e-6}, {"km", 1e3}};
+  const auto it = lengths.find(unit);
+  return it == lengths.end() ? std::nullopt : std::optional<double>(it->second);
+}
+// a manifold's count of coordinates: its uniform axes (a line, a lattice), else three (positions in space)
+std::optional<std::size_t> coordinate_count(const Manifold& m) {
+  if (const Json d = m.property("dimensions"); d.is_array() && !d.empty()) return d.size();
+  const std::string kind = m.kind().value_or("");
+  if (kind == "points" || kind == "surface" || kind == "tetrahedral") return 3;
+  return std::nullopt;
+}
+}  // namespace
+
+std::shared_ptr<Operator> Operator::placement(std::shared_ptr<Manifold> from, std::shared_ptr<Manifold> to, Json axes, const std::string& name, const std::string& id) {
+  if (!from || !to) throw Error(code::invalid_argument, "a placement is made from the space it places and the length space it places it in");
+  if (from->made_by() || to->made_by()) throw Error(code::invalid_argument, "a placement places one factor's space, not a product: place each factor");
+  const Json from_unit = coordinate_unit(*from), to_unit = coordinate_unit(*to);
+  if (!from_unit.is_string()) throw Error(code::invalid_argument, "'" + from->name() + "' records no unit of its coordinates: a placement's scale relates two units");
+  if (!to_unit.is_string()) throw Error(code::invalid_argument, "'" + to->name() + "' records no unit of its coordinates: a placement's scale relates two units");
+  const auto count = coordinate_count(*from);
+  if (!count) throw Error(code::invalid_argument, "'" + from->name() + "' has no coordinates to place");
+  if (!axes.is_array() || axes.size() != *count)
+    throw Error(code::invalid_argument, "a placement of '" + from->name() + "' has one axis for each of its " + std::to_string(*count) + " coordinates, not " + (axes.is_array() ? std::to_string(axes.size()) : axes.dump()));
+  Json stated = Json::array();
+  for (const auto& a : axes) {
+    if (!a.is_object() || !a.contains("scale") || !a["scale"].is_number() || !(a["scale"].get<double>() > 0))
+      throw Error(code::invalid_argument, "a placement's axis is {scale: a number above 0, unit, offset}, not " + a.dump());
+    const std::string unit = a.value("unit", std::string());
+    const auto slash = unit.find('/');
+    const std::string over = slash == std::string::npos ? std::string() : unit.substr(slash + 1), target = slash == std::string::npos ? std::string() : unit.substr(0, slash);
+    const bool target_fits = target == to_unit.get<std::string>() || (metres_of(target) && metres_of(to_unit.get<std::string>()));
+    if (over != from_unit.get<std::string>() || target.empty() || !target_fits)
+      throw Error(code::invalid_argument, "a placement's scale unit relates '" + to->name() + "' (" + to_unit.get<std::string>() + ") to '" + from->name() + "' (" +
+                                              from_unit.get<std::string>() + "): " + to_unit.get<std::string>() + "/" + from_unit.get<std::string>() + " or another length over " +
+                                              from_unit.get<std::string>() + ", not '" + unit + "'");
+    const Json offset = a.value("offset", Json(0.0));
+    if (!offset.is_number()) throw Error(code::invalid_argument, "a placement's offset is a number in '" + to->name() + "''s unit, not " + offset.dump());
+    stated.push_back(Json{{"scale", a["scale"]}, {"unit", unit}, {"offset", offset}});
+  }
+  Json params{{"axes", stated}, {"from_unit", from_unit}, {"to_unit", to_unit}};
+  Json row{{"id", id.empty() ? uuid7() : id}, {"name", name}, {"kind", "placement"}, {"layout", "analytic"}, {"method", "placement"}, {"params", params},
+           {"params_json", params}, {"from_cell", "0"}, {"to_cell", "0"}, {"from_value_type", "any"}, {"to_value_type", "any"}, {"from_manifold_id", from->id()},
+           {"to_manifold_id", to->id()}, {"subject_id", subject_id(holder_of(from, to))}};
+  return assemble(std::move(row), std::move(from), std::move(to), {});
+}
+
+Json regular_cells(const Manifold& product, const std::vector<std::shared_ptr<Operator>>& placements) {
+  const auto by = product.made_by();
+  if (!by) throw Error(code::invalid_argument, "'" + product.name() + "' is not made by a product: its cells' edges are its own");
+  std::map<std::string, std::shared_ptr<Operator>> placed;   // by the factor it places
+  for (const auto& p : placements) {
+    if (!p || p->row().value("kind", std::string()) != "placement") throw Error(code::invalid_argument, "regular cells read placements only");
+    const std::string of = p->row().value("from_manifold_id", std::string());
+    if (std::none_of(by->of.begin(), by->of.end(), [&](const auto& f) { return f->id() == of; }))
+      throw Error(code::invalid_argument, "the placement '" + p->name() + "' places no factor of '" + product.name() + "'");
+    placed[of] = p;
+  }
+  Json edges = Json::array();
+  std::string shared;   // the unit the lengths share: "m" when every one is a length
+  bool regular = true;
+  std::optional<double> first;
+  for (const auto& f : by->of) {
+    const Json rank = f->property("rank");
+    if (rank.is_number_integer() && rank.get<int>() == 0) continue;   // points: no edges
+    const Json dims = f->property("dimensions");
+    const auto p = placed.find(f->id());
+    const Json own_unit = coordinate_unit(*f);
+    const std::size_t n = dims.is_array() && !dims.empty() ? dims.size() : 1;
+    for (std::size_t a = 0; a < n; ++a) {
+      Json length = Json(), unit = Json();
+      const Json spacing = dims.is_array() && a < dims.size() ? dims[a].value("spacing", Json()) : Json();
+      if (spacing.is_number()) {
+        double value = spacing.get<double>();
+        std::string in = own_unit.is_string() ? own_unit.get<std::string>() : std::string();
+        if (p != placed.end()) {
+          const Json axis = p->second->row()["params"]["axes"][a];
+          value *= axis["scale"].get<double>();
+          const std::string u = axis["unit"].get<std::string>();
+          in = u.substr(0, u.find('/'));
+        }
+        if (const auto m = metres_of(in)) { value *= *m; in = "m"; }
+        if (!in.empty()) { length = value; unit = in; }
+      }
+      if (length.is_null() || (!shared.empty() && unit.get<std::string>() != shared)) {
+        regular = false;
+      } else {
+        shared = unit.get<std::string>();
+        const double v = length.get<double>();
+        if (!first) first = v;
+        else if (std::abs(v - *first) > 1e-9 * std::abs(*first)) regular = false;
+      }
+      edges.push_back(Json{{"factor", f->id()}, {"axis", a}, {"length", length}, {"unit", unit}});
+    }
+  }
+  return Json{{"edges", edges}, {"regular", regular && first.has_value()}};
 }
 
 namespace {
@@ -2090,6 +2545,11 @@ std::shared_ptr<Operator> Operator::assemble(Json row, std::shared_ptr<Manifold>
 }
 
 std::optional<Json> Operator::own_property(const std::string& name) const {
+  if (name == "placement") {   // a placement's {axes: [{scale, unit, offset}], from_unit, to_unit}; null for any other operator
+    if (row().value("kind", std::string()) != "placement") return Json();
+    const Json p = row().value("params", Json());
+    return p.is_object() ? p : row().value("params_json", Json());
+  }
   if (name == "form" || name == "library" || name == "linear") {   // its form's declaration's, never typed on the row
     const std::string f = form();
     const auto* d = f.empty() ? nullptr : nxr::operators::findOperationOfForm(f);

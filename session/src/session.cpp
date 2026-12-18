@@ -4,6 +4,9 @@
 #include "makes.h"
 #include "makes_lattice.h"
 #include "nxr/session/stored_composition.h"
+#include "makes_views.h"
+#include "makes_product.h"
+#include "makes_volume.h"
 
 #include <set>
 #include <algorithm>
@@ -56,11 +59,6 @@ std::optional<std::int64_t> whole_of(const Json& args, const char* key) {
 constexpr const char* kNoTimeCell = "no time cell: the clock's time is outside the address's line";
 /** the sample of a line that holds time t (absolute s): the line's origin honoured; outside [0, count) when t is outside the line */
 std::int64_t sample_at(const g::LineGrid& line, double t) { return static_cast<std::int64_t>(std::floor((t - line.origin()) / line.spacing() + 1e-9)); }
-/** the time the address reads: the playhead, unless a cell is selected that does not hold it (then the cell's centre) */
-double addressed_time(const Clock& c) {
-  if (c.cell_span && !(c.time >= c.cell_span->first && c.time < c.cell_span->second)) return (c.cell_span->first + c.cell_span->second) / 2;
-  return c.time;
-}
 /** the time cell holding a sample at a level; -1 (none) for a sample outside the line */
 std::int64_t time_cell_of(const g::FactorGrid& time, int level, std::int64_t sample) { return sample >= 0 && sample < time.elements() ? time.cellOf(level, sample) : -1; }
 /** a time line's [start, stop) (s) from its properties, no grid built (a product: its time factor's); none for anything else */
@@ -175,6 +173,15 @@ Operation Session::propose(std::string name, Json arguments) const {
     }
     if (makes::is_lattice_make(op.name)) {   // a volume's spectrum (makes_lattice.h): the same inputs and options make the same objects
       try { Json given = op.arguments; given.erase("made"); op.arguments["made"] = makes::lattice_ids(op.name, given); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
+    }
+    if (makes::is_view_make(op.name)) {   // the space-time views (makes_views.h): the same inputs and options make the same objects
+      try { Json given = op.arguments; given.erase("made"); op.arguments["made"] = makes::view_ids(op.name, given); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
+    }
+    if (makes::is_product_make(op.name)) {   // a field on a product M x M (makes_product.h): the same inputs make the same objects
+      try { Json given = op.arguments; given.erase("made"); op.arguments["made"] = makes::product_ids(op.name, given); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
+    }
+    if (makes::is_volume_make(op.name)) {   // a volume complex's calculus (makes_volume.h): the same mesh, conductivity and metric make the same objects
+      try { Json given = op.arguments; given.erase("made"); op.arguments["made"] = makes::volume_ids(op.name, given); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
     }
     if (op.name == "homology") {   // the same field and threshold make the same record
       try { op.arguments["made"] = makes::homology_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
@@ -422,11 +429,11 @@ Json Session::cell_record(const std::string& manifold_id) {
   }
   return Json{{"grid_tree", tree}, {"grid_mode", Json{{"kind", grid_mode_.kind}, {"ratio", grid_mode_.ratio}, {"grid_cell_vertices", grid_mode_.grid_cell_vertices}, {"grid_cell_samples", grid_mode_.grid_cell_samples}}}};
 }
-void Session::follow_clock(State& s) {
+void Session::follow_clock(State& s, std::optional<double> at) {
   if (!s.address) return;
   const auto line = std::dynamic_pointer_cast<const g::LineGrid>(joint(s.address->manifold, s)->timePtr());
   if (!line) return;   // a manifold with no time line: no time cell to follow
-  const double t = addressed_time(s.clock);   // the time cell follows the playhead (or the selected cell), read from the address's line by its origin and spacing
+  const double t = at.value_or(s.clock.time);   // read from the address's line by its origin and spacing
   s.address->sample = sample_at(*line, t);
   s.address->time_cell = time_cell_of(*line, s.address->time_level, s.address->sample);
   if (s.address->time_cell < 0)
@@ -741,6 +748,42 @@ bool Session::dispatch(const Operation& op, State& s) {
     for (auto& m : makes::lattice_make(n, [this](const std::string& id) { return object(id); }, a)) put_made(std::move(m));
     return false;
   }
+  if (makes::is_view_make(n)) {   // the space-time views: the objects they read are found by id in this copy
+    const Json ids = a.value("made", Json::object());
+    if (ids.empty()) {
+      (void)makes::view_ids(n, a);   // arguments that do not fit are refused here with their reason (std::invalid_argument)
+      throw Refused(n + ": its made objects have no ids (propose it)");
+    }
+    bool held = true;   // the same inputs made them before, or the sequencer's echo brought them
+    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
+    if (held) return false;
+    for (auto& m : makes::view_make(n, [this](const std::string& id) { return object(id); }, a)) put_made(std::move(m));
+    return false;
+  }
+  if (makes::is_product_make(n)) {   // a field on a product M x M: the objects it reads are found by id in this copy
+    const Json ids = a.value("made", Json::object());
+    if (ids.empty()) {
+      (void)makes::product_ids(n, a);   // arguments that do not fit are refused here with their reason (std::invalid_argument)
+      throw Refused(n + ": its made objects have no ids (propose it)");
+    }
+    bool held = true;   // the same inputs made them before, or the sequencer's echo brought them
+    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
+    if (held) return false;
+    for (auto& m : makes::product_make(n, [this](const std::string& id) { return object(id); }, a)) put_made(std::move(m));
+    return false;
+  }
+  if (makes::is_volume_make(n)) {   // a volume complex's calculus: the objects it reads are found by id in this copy
+    const Json ids = a.value("made", Json::object());
+    if (ids.empty()) {
+      (void)makes::volume_ids(n, a);   // arguments that do not fit are refused here with their reason (std::invalid_argument)
+      throw Refused(n + ": its made objects have no ids (propose it)");
+    }
+    bool held = true;
+    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
+    if (held) return false;
+    for (auto& m : makes::volume_make(n, [this](const std::string& id) { return object(id); }, a)) put_made(std::move(m));
+    return false;
+  }
   if (n == "homology") {   // L-ME19: a manifold's Betti numbers, kept as its rows (nothing is made); a mask field's, made as a record (makes.h)
     const auto say = [&](const std::vector<std::int64_t>& betti) {   // the numbers, beside the result: {"betti": [...], "euler_characteristic": n}
       std::int64_t chi = 0;
@@ -989,7 +1032,7 @@ bool Session::dispatch(const Operation& op, State& s) {
     if (cell < 0) throw Refused("vertex " + std::to_string(vertex) + " is in no tile at level " + std::to_string(sl));
     const auto line = std::dynamic_pointer_cast<const g::LineGrid>(j->timePtr());
     const auto tc = whole_of(a, "time_cell");
-    const std::int64_t sample = tc ? (*tc << tl) : prev && prev->manifold == mid ? prev->sample : line ? sample_at(*line, addressed_time(s.clock)) : 0;
+    const std::int64_t sample = tc ? (*tc << tl) : prev && prev->manifold == mid ? prev->sample : line ? sample_at(*line, s.clock.time) : 0;
     const auto holder = manifold(mid, s)->holder();   // none for a manifold made in this copy
     Address next{mid, holder ? holder->id() : std::string(), sl, cell, prev ? prev->vertex : vertex, tl, time_cell_of(time, tl, sample), sample};
     const auto sf = surface_of(*j);
@@ -1230,7 +1273,11 @@ bool Session::dispatch(const Operation& op, State& s) {
   }
   if (n == "set_span") { s.clock.span = span_of(a); return false; }
   if (n == "set_clip_span") { s.clock.clip_span = span_of(a); return false; }
-  if (n == "set_cell_span") { s.clock.cell_span = span_of(a); follow_clock(s); return false; }
+  if (n == "set_cell_span") {   // a cell picked on a time ruler IS the address's time cell: the address moves to the cell holding its centre, the cursor stays; none: back to the cursor's
+    const auto cell = span_of(a);
+    follow_clock(s, cell ? std::optional<double>((cell->first + cell->second) / 2) : std::nullopt);
+    return false;
+  }
 
   // ── undo, redo: whole states of the undoable rows ──
   if (n == "undo" || n == "redo") {
@@ -1616,7 +1663,7 @@ Json Session::state_json() const {
               {"selections", s.selections},
               {"active_selection", s.active_selection ? Json(*s.active_selection) : Json()},
               {"address", address},
-              {"clock", Json{{"time", s.clock.time}, {"playing", s.clock.playing}, {"rate", s.clock.rate}, {"loop", s.clock.loop}, {"span", span(s.clock.span)}, {"clip_span", span(s.clock.clip_span)}, {"cell_span", span(s.clock.cell_span)}}},
+              {"clock", Json{{"time", s.clock.time}, {"playing", s.clock.playing}, {"rate", s.clock.rate}, {"loop", s.clock.loop}, {"span", span(s.clock.span)}, {"clip_span", span(s.clock.clip_span)}}},
               {"undo", static_cast<std::int64_t>(past_.size())},
               {"redo", static_cast<std::int64_t>(future_.size())},
               {"steps", steps_},
@@ -1786,6 +1833,18 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
   const std::string folder = subject->dataset_instance()->folder().string();
   const std::string stored_as = name.empty() ? stored_name(made->name()) : name;
   io::task::HandleScope use(writer_);
+  // REPLACE (the store's `replace`, true): the subject's node of this class and name is deleted first (io's `delete subject --node CLASS:NAME`), so the made object takes
+  // its name; refused when other stored nodes use that node (io names them), and nothing is deleted then. Without it a taken name is refused by the writer.
+  const bool replace = options.is_object() && options.value("replace", false);
+  if (replace && !following()) {
+    const char* cls = std::dynamic_pointer_cast<cl::Manifold>(made) ? "manifold" : std::dynamic_pointer_cast<cl::Field>(made) ? "field"
+                    : std::dynamic_pointer_cast<cl::Selection>(made) ? "selection" : "operator";
+    io::task::DeleteSubjectRequest rq;
+    rq.dataset = folder; rq.subject = subject->name(); rq.node = std::string(cls) + ":" + stored_as; rq.created_by = "nxr-neuro session";
+    try { io::task::delete_subject(rq); }
+    catch (const io::Error& e) { if (e.code() != io::code::no_such_row) throw; }   // nothing of that name: nothing to replace
+  }
+  const Json carried = replace ? Json{{"replace", true}} : Json::object();   // what a field's manifold, stored first, is stored with
   if (const auto m = std::dynamic_pointer_cast<cl::Manifold>(made)) {
     if (const auto by = m->made_by()) {   // a product: its factors first
       for (const auto& f : by->of)   // every stored factor checked before anything is written
@@ -1838,6 +1897,14 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
         rq.atlases = options["atlases"].is_string() ? options["atlases"].get<std::string>() : options["atlases"].dump();
       }
       if (const Json cs = m->property("coordinate_system"); cs.is_object()) rq.coordinate_system = cs.value("name", std::string());   // its frame, by name
+      // `producer`: what the maker says of how it was made (a JSON object, as text), added to the surface's producer record, as a field's is
+      if (options.contains("producer") && options["producer"].is_string()) rq.producer = options["producer"].get<std::string>();
+      if (const Json sphere = m->property("sphere"); sphere.is_object()) {   // a round sphere, as its maker found it, kept in the producer (read back as `sphere`)
+        Json producer = rq.producer ? Json::parse(*rq.producer, nullptr, false) : Json::object();
+        if (!producer.is_object()) throw Refused("the producer of '" + m->name() + "' is a JSON object ({...})");
+        producer["sphere"] = sphere;
+        rq.producer = producer.dump();
+      }
       if (!following()) io::task::add_surface(rq);
     } else if (m->kind() == std::optional<std::string>("points")) {
       io::task::AddPointsRequest rq;
@@ -1845,7 +1912,7 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
       rq.positions = memory_input(*m->array("positions"), "positions");
       if (const Json cs = m->property("coordinate_system"); cs.is_object()) rq.coordinate_system = cs.value("name", std::string());
       if (!following()) io::task::add_points(rq);
-    } else if (m->kind() == std::optional<std::string>("volume")) {
+    } else if (cl::is_lattice_volume(*m)) {
       io::task::AddVolumeRequest rq;
       rq.dataset = folder; rq.subject = subject->name(); rq.name = stored_as; rq.id = m->id(); rq.created_by = "nxr-neuro session";
       rq.shape = m->property("shape").get<std::vector<std::int64_t>>();
@@ -1947,7 +2014,7 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
       return;
     }
   }
-  store_made(on, subject, "");
+  store_made(on, subject, "", carried);
   if (!f->property("values_in").is_null() || (f->property("value_type") == Json("integer") && f->property("names").is_array())) {
     // a labelling: written as schema 56's partition under the field's id, which the store keeps as this integer field into its lookup table
     io::task::AddSelectionRequest rq;

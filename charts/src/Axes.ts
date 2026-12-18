@@ -10,6 +10,7 @@ import { Image, type ImageOptions } from './Image'
 import { Glyphs, type GlyphsOptions } from './Glyphs'
 import { Fill, type FillOptions } from './Fill'
 import type { Placement, ParametricPlacement } from './placement/Placement'
+import { pixelsPerDataUnit, placedLimits, type AxesPlacement } from './axisPlacement'
 import type { FieldSource } from './field/source'
 import { Surface, geometryFrom, type SurfaceOptions } from './Surface'
 import { Quiver, type QuiverOptions } from './Quiver'
@@ -98,6 +99,8 @@ export interface AxesOptions {
   scaleBarUnitMode?: ScaleUnitMode
   /** Lock the data-to-pixel scale between the axes — see {@link Axes.dataAspect}. */
   dataAspect?: number | null
+  /** Place an axis in screen length with a scale (e.g. 30 mm/s) — see {@link Axes.placement}. */
+  placement?: AxesPlacement | null
 }
 
 /**
@@ -205,6 +208,13 @@ export class Axes extends GraphicsObject implements AxesLike {
    */
   dataAspect: number | null = null
 
+  /**
+   * The axes PLACED in screen length (2D only), from an object's placement attributes (`placement.ts`): a placed axis
+   * keeps its lower limit and shows as many data units as the plot box holds at its scale (30 mm/s: a 300-mm box shows
+   * 10 s). Applied before `dataAspect`, which then fixes only the ratio. Like the lock, it changes only what the camera sees.
+   */
+  placement: AxesPlacement | null = null
+
   /** Data-space clipping planes = the axis box (unpadded limits). Carried by the
    *  Axes' node (a `ClippingGroup`), so every drawable under it clips to the box
    *  (the WebGPU renderer honors ClippingGroup planes, NOT `material.clippingPlanes`).
@@ -256,6 +266,7 @@ export class Axes extends GraphicsObject implements AxesLike {
       this.margins = { top: 12, right: 12, bottom: 12, left: 12 }   // …so reclaim the ruler margins
     }
     if (opts.dataAspect !== undefined) this.dataAspect = opts.dataAspect
+    if (opts.placement !== undefined) this.placement = opts.placement
     if (opts.upAxis) this.upAxis = opts.upAxis
     if (opts.scaleBarUnit !== undefined) this.scaleBarUnit = opts.scaleBarUnit
     if (opts.scaleBarUnitMode !== undefined) this.scaleBarUnitMode = opts.scaleBarUnitMode
@@ -596,11 +607,19 @@ export class Axes extends GraphicsObject implements AxesLike {
    * downstream of this.
    */
   private aspectFitted(pw: number, ph: number): [Limits, Limits] {
+    let xdata = this._xdata, ydata = this._ydata
+    const placed = this.projection === '3d' ? null : this.placement
+    if (placed?.x) xdata = placedLimits(xdata, pw, pixelsPerDataUnit(placed.x))
+    if (placed?.y) ydata = placedLimits(ydata, ph, pixelsPerDataUnit(placed.y))
     const a = this.dataAspect
-    if (a === null || !(a > 0) || this.projection === '3d') return [this._xdata, this._ydata]
-    const xs = this._xdata[1] - this._xdata[0]
-    const ys = this._ydata[1] - this._ydata[0]
-    if (!(pw > 0) || !(ph > 0) || !(xs > 0) || !(ys > 0)) return [this._xdata, this._ydata]
+    if (a === null || !(a > 0) || this.projection === '3d' || (placed?.x && placed?.y)) return [xdata, ydata]
+    const xs = xdata[1] - xdata[0]
+    const ys = ydata[1] - ydata[0]
+    if (!(pw > 0) || !(ph > 0) || !(xs > 0) || !(ys > 0)) return [xdata, ydata]
+    // one axis placed: the lock gives the other its pixels per unit (dataAspect = y's pixels per unit over x's), around its midpoint
+    const around = ([lo, hi]: Limits, span: number): Limits => [(lo + hi) / 2 - span / 2, (lo + hi) / 2 + span / 2]
+    if (placed?.x) return [xdata, around(ydata, ph / (a * pixelsPerDataUnit(placed.x)))]
+    if (placed?.y) return [around(xdata, pw * a / pixelsPerDataUnit(placed.y)), ydata]
     // Units per pixel on each axis; the LARGER wins, which is what makes this a
     // fit rather than a crop — the axis that needs more room sets the scale.
     const sy = Math.max(ys / ph, (xs / pw) / a)
@@ -608,7 +627,7 @@ export class Axes extends GraphicsObject implements AxesLike {
       const mid = (lo + hi) / 2
       return [mid - span / 2, mid + span / 2]
     }
-    return [grow(this._xdata, sy * a * pw), grow(this._ydata, sy * ph)]
+    return [grow(xdata, sy * a * pw), grow(ydata, sy * ph)]
   }
 
   /** Data coords → viewport px (through the framed camera frustum, matching the GPU render). */

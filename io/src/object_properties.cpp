@@ -101,7 +101,7 @@ std::optional<Json> manifold_properties(const Database& db, const std::string& i
   const bool product = output == std::optional<std::string>("product") || output == std::optional<std::string>("slice");
   std::string kind = "points";
   if (placed) kind = "volume";   // a lattice of voxels (its cells those of the lattice), not a tetrahedral mesh
-  else if (m->rank == 3) kind = "tetrahedral";
+  else if (m->rank == 3) kind = "volume";   // a volume cell complex (its topology_kind simplicial): a volume, not a lattice
   else if (m->rank == 2) kind = "surface";
   else if (m->rank == 1) kind = orm::array_key(db, id, "cells_1") ? "graph" : curve ? "curve" : "line";
   const auto g = orm::grid_key(db, id);
@@ -118,6 +118,8 @@ std::optional<Json> manifold_properties(const Database& db, const std::string& i
     if (!c.dual) n[c.degree] = c.n;
   Json p;
   p["kind"] = product ? Json() : Json(kind);
+  // how it is meshed: a lattice (a placed volume), simplicial (a surface, a tetrahedral mesh), a product, none (points); a line or graph states none here
+  p["topology_kind"] = product ? Json("product") : placed ? Json("lattice") : (kind == "volume" || kind == "surface") ? Json("simplicial") : kind == "points" ? Json("none") : Json();
   p["rank"] = m->rank;
   p["n_vertices"] = n[0];
   p["n_edges"] = n[1];

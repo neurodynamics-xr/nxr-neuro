@@ -14,6 +14,7 @@
 #include "makes.h"
 #include "makes_lattice.h"
 #include "nxr/session/stored_composition.h"
+#include "makes_product.h"
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/pipelines/input.h"
 #include "nxr/spectral_geometry/dirac.h"
@@ -171,6 +172,31 @@ Realisation lattice_node(const std::string& library_id, const std::string& make,
   return r;
 }
 
+// A NODE THAT IS A PRODUCT MAKE (makes_product.h): as a lattice node, through the product makes
+Realisation product_node(const std::string& library_id, const std::string& make) {
+  Realisation r;
+  r.library_id = library_id;
+  r.run_ordered = [make](const Objects& in, const Json& with, const std::vector<std::pair<std::string, std::string>>& outs) {
+    Json a = with.is_object() ? with : Json::object();
+    std::map<std::string, std::shared_ptr<cl::Instance>> by_id;
+    for (const auto& [port, object] : in) {
+      if (!object) continue;
+      a[port] = object->id();
+      by_id[object->id()] = object;
+    }
+    const std::vector<std::string> roles = makes::product_roles(make, a);
+    Json made = Json::object();
+    for (std::size_t k = 0; k < roles.size(); ++k) made[roles[k]] = k < outs.size() ? outs[k].second : io::uuid7();
+    a["made"] = made;
+    const makes::Made objects = makes::product_make(make, [&](const std::string& id) { return by_id.at(id); }, a);
+    Objects out;
+    for (std::size_t k = 0; k < roles.size() && k < objects.size(); ++k) out[k < outs.size() ? outs[k].first : roles[k]] = objects[k];
+    return out;
+  };
+  return r;
+}
+
+
 // REGISTER_AFFINE (L-M28): the session's make; the node's inputs and options are its arguments, its outputs the make's roles in order
 Realisation register_affine_node() {
   Realisation r;
@@ -292,6 +318,13 @@ const std::map<std::string, Realisation>& realisations() {
       {"geometry.lattice_monogenic", lattice_node("L-T02", "lattice_monogenic", Json::object())},
       {"geometry.lattice_sheet_position", lattice_node("L-S13", "sheet_position", Json::object())},
       {"geometry.lattice_sheet_width", lattice_node("L-ME20", "sheet_width", Json::object())},
+      {"geometry.product_cross_spectrum", product_node("L-M40", "cross_spectrum")},
+      {"geometry.product_swap", product_node("L-E14", "product_swap")},
+      {"geometry.product_diagonal", product_node("L-M41", "diagonal_pullback")},
+      {"geometry.product_phase_current", product_node("L-D12", "phase_current")},
+      {"geometry.product_near_diagonal", product_node("L-M42", "near_diagonal")},
+      {"geometry.product_gain", product_node("L-E15", "product_gain")},
+      {"geometry.product_laplacian", product_node("L-E13", "product_laplacian")},
   };
   return r;
 }
@@ -520,7 +553,7 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
       if (const std::string package = other_subject(it->second); !package.empty()) {   // read there, never copied: a derivation names it by its id in its parameters (the store holds no object of another subject)
         der.inputs.erase(port);
         stored_volumes[port + " (of the package " + package + ")"] = it->second->id();
-      } else if (const auto manifold = std::dynamic_pointer_cast<cl::Manifold>(it->second); manifold && manifold->kind() == std::optional<std::string>("volume") && !made_here.count(it->second->id()) && !is_object_of_store(it->second->id())) {
+      } else if (const auto manifold = std::dynamic_pointer_cast<cl::Manifold>(it->second); manifold && cl::is_lattice_volume(*manifold) && !made_here.count(it->second->id()) && !is_object_of_store(it->second->id())) {
         der.inputs.erase(port);
         stored_volumes[port + " (a stored volume)"] = it->second->id();
       }
@@ -650,7 +683,7 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
       rq.arrays[part] = bytes_of(*array_of(*node, part), part);
     }
     io::task::keep_object(rq);
-    if (const auto manifold = std::dynamic_pointer_cast<cl::Manifold>(object); manifold && manifold->kind() == std::optional<std::string>("volume")) {
+    if (const auto manifold = std::dynamic_pointer_cast<cl::Manifold>(object); manifold && cl::is_lattice_volume(*manifold)) {
       // a made volume is kept with its placement (its axes and voxel-to-mm transform), which its properties are read from
       std::vector<io::ObjectRecord> placed = cl::placement_records(object->id());
       if (!placed.empty()) {
