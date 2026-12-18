@@ -511,6 +511,7 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
       .function("cells", +[](const Instance& i, int rank) {
         return guard([&] { const auto c = i.as<cl::Manifold>("manifold")->cells(rank); return c ? val(static_cast<double>(*c)) : val::null(); });
       })
+      .function("factor_manifolds", +[](const Instance& i) { return guard([&] { return js_list(i.as<cl::Manifold>("manifold")->factor_manifolds()); }); })
       .function("eigenmodes", +[](const Instance& i) { return guard([&] { return Eigenmodes{i.as<cl::Manifold>("manifold")->eigenmodes()}; }); })
       .function("grid", +[](const Instance& i, val through, val vertex_channel) {
         return guard([&] {

@@ -223,6 +223,8 @@ export function coreApi(M, NxrError) {
     /** {operation: 'product', of: [factors]} for a manifold made by a product, else null */
     get made_by() { return call(() => { const m = this._h.made_by(); return m && { ...m, of: wrapAll(m.of) }; }); }
     cells(rank) { return call(() => this._h.cells(rank)); }
+    /** a VOLUME's factors: the three lines whose product is its lattice (its axes in order), made from its attributes alone, each with the volume's id and the axis as its id */
+    factor_manifolds() { return call(() => wrapAll(this._h.factor_manifolds())); }
     eigenmodes() { return call(() => new Eigenmodes(this._h.eigenmodes())); }
     /** the manifold's grid (a LineGrid, SurfaceGrid, PointGrid, ... as a FactorGrid; a product's a ProductGrid); points go `through` [surface, vertex_channel] */
     grid(through = null) { return call(() => gridOf(this._h.grid(through ? unwrap(through[0], 'through') : null, through ? Array.from(through[1], Number) : []))); }

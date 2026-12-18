@@ -72,3 +72,13 @@ def test_mesh_errors_are_values_not_crashes():
     with pytest.raises(nn.Error) as e:
         nn.compute.geometry.eigensolve(v, f, 0)
     assert e.value.code
+
+
+def test_a_volumes_factor_manifolds_are_three_lines_from_its_attributes():
+    """a volume's three lines (Manifold.factor_manifolds): counts, spacing and unit from its attributes, the volume's id and the axis as their ids, the same each call"""
+    volume = nn.Manifold.volume([4, 3, 2], np.array([[2, 0, 0, -10], [0, 3, 0, -20], [0, 0, 4, 5], [0, 0, 0, 1.0]]).ravel(), name="grid")
+    lines = volume.factor_manifolds()
+    assert [(l.id, l.kind, l.n_vertices, l.spacing, l.unit) for l in lines] == [(f"{volume.id}#{a}", "line", n, s, "mm") for a, n, s in (("i", 4, 2.0), ("j", 3, 3.0), ("k", 2, 4.0))]
+    assert volume.factors == [l.id for l in lines] and [l.id for l in volume.factor_manifolds()] == [l.id for l in lines]
+    with pytest.raises(nn.Error, match="no volume"):
+        lines[0].factor_manifolds()

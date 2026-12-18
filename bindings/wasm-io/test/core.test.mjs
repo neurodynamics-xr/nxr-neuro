@@ -307,6 +307,10 @@ test('a made volume, a device field on it released through the session, a descri
   const { nxr } = await load();
   const vol = nxr.Manifold.volume([4, 3, 2], { voxel_to_mm: [2, 0, 0, -10, 0, 2, 0, -20, 0, 0, 3, 5, 0, 0, 0, 1], name: 'grid' });
   assert.deepEqual([vol.kind, vol.shape, vol.axes, vol.voxel_to_mm[0][3]], ['volume', [4, 3, 2], ['i', 'j', 'k'], -10]);
+  const lines = vol.factor_manifolds();   // a volume's factors: three lines from its attributes, the volume's id and the axis as their ids
+  assert.deepEqual(lines.map((l) => [l.id, l.kind, l.n_vertices, l.spacing]), [[`${vol.id}#i`, 'line', 4, 2], [`${vol.id}#j`, 'line', 3, 2], [`${vol.id}#k`, 'line', 2, 3]]);
+  assert.deepEqual(vol.factors, lines.map((l) => l.id));
+  assert.throws(() => lines[0].factor_manifolds(), /no volume/);
   let freed = 0;
   const data = new Float32Array(24 * 3);
   const f = nxr.Field.made(vol, nxr.device('webgpu', 'float32', [24, 3], { owner: {}, read: (a, b) => new Uint8Array(data.buffer).slice(0, (b[0] - a[0]) * 12), free: () => { freed += 1; } }), 'tissue');

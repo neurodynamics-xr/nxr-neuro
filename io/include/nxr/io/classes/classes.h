@@ -324,6 +324,11 @@ class Manifold : public Node, public std::enable_shared_from_this<Manifold> {
   // dimension an axis (its spacing the length of the transform's column, mm), and `shape`, `axes`, `voxel_to_mm`. It holds no array.
   static std::shared_ptr<Manifold> volume(std::vector<std::int64_t> shape, std::vector<double> voxel_to_mm = {}, std::vector<std::string> axes = {"i", "j", "k"},
                                           const std::string& name = "volume", Json coordinate_system = Json(), const std::string& id = "");
+  // A VOLUME'S FACTORS: the three lines whose product is the lattice (axes i, j, k in the volume's order), each made from the volume's attributes alone
+  // (`dimensions`: its count, spacing, origin and unit; no array is read), named for its axis. A line's id is the volume's id and the axis (`<volume id>#<axis>`),
+  // so the same volume always gives the same lines. A volume's cell order is its stored layout: the last axis fastest (a product's first factor is fastest,
+  // so the volume is the product of these lines taken last axis first). Error(invalid_argument) for a manifold that is no volume of closed form.
+  std::vector<std::shared_ptr<Manifold>> factor_manifolds() const;
   // The kind the store gives (surface, points, line, ...); nothing for a manifold made by a product (the product is how it was made, not a kind).
   std::optional<std::string> kind() const;
   // How it was made: a product of its factors (read from the geometry's factor dimensions), else nothing.
@@ -341,6 +346,8 @@ class Manifold : public Node, public std::enable_shared_from_this<Manifold> {
  private:
   friend class Subject;
   friend std::shared_ptr<Manifold> product(const std::vector<std::shared_ptr<Manifold>>& factors);
+  static std::shared_ptr<Manifold> line_with_id(std::int64_t count, double spacing, const std::string& unit, double origin, const std::string& name, const std::string& dimension,
+                                                const std::string& id);
   Json own_;   // the topology's and geometry's properties, read when the instance is made
   Json labelling_text(const std::string& name) const;
   mutable std::map<std::string, Json> labels_read_;   // `names`, `units` of a stored manifold: its labelling's rows read once, then answered from here

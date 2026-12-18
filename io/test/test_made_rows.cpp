@@ -71,5 +71,32 @@ int main() {
   CHECK_EQ(mr.value("n_cols", Json()), Json(3));
   CHECK_EQ(mr.value("in_manifold", Json()), Json(pts->id()));
   CHECK_EQ(mr.value("linear", Json()), Json(true));
+  // a volume's factors: three lines from its attributes, with the volume's id and the axis as their ids; no array is read
+  const auto volume = Manifold::volume({4, 3, 2}, {2, 0, 0, -10, 0, 3, 0, -20, 0, 0, 4, 5, 0, 0, 0, 1}, {"i", "j", "k"}, "grid");
+  const auto lines = volume->factor_manifolds();
+  CHECK_EQ(lines.size(), std::size_t(3));
+  const std::int64_t counts[3] = {4, 3, 2};
+  const double steps[3] = {2, 3, 4};
+  const char* axes[3] = {"i", "j", "k"};
+  for (std::size_t a = 0; a < 3 && lines.size() == 3; ++a) {
+    CHECK_EQ(lines[a]->id(), volume->id() + "#" + axes[a]);
+    CHECK_EQ(lines[a]->kind().value_or(""), std::string("line"));
+    CHECK_EQ(lines[a]->property("n_vertices"), Json(counts[a]));
+    CHECK_EQ(lines[a]->property("spacing"), Json(steps[a]));
+    CHECK_EQ(lines[a]->property("unit"), Json("mm"));
+    CHECK_EQ(lines[a]->property("dimensions")[0].value("name", Json()), Json(axes[a]));
+    const Json lr2 = attributes(lines[a]->id());   // the rows the line keeps say the same
+    CHECK_EQ(lr2.value("n_vertices", Json()), Json(counts[a]));
+    CHECK_EQ(lr2.value("spacing", Json()), Json(steps[a]));
+  }
+  CHECK_EQ(volume->property("factors"), Json::array({volume->id() + "#i", volume->id() + "#j", volume->id() + "#k"}));
+  const auto again = volume->factor_manifolds();   // the same volume, the same lines
+  for (std::size_t a = 0; a < 3 && again.size() == 3 && lines.size() == 3; ++a) CHECK_EQ(again[a]->id(), lines[a]->id());
+  const auto other = Manifold::volume({4, 3, 2}, {}, {"x", "y", "z"}, "other");   // another volume, other lines, named for its axes
+  CHECK(other->factor_manifolds()[0]->id() != lines[0]->id() && other->factor_manifolds()[2]->property("dimensions")[0].value("name", Json()) == Json("z"));
+  bool refused = false;
+  try { line->factor_manifolds(); } catch (const Error& e) { refused = std::string(e.what()).find("no volume") != std::string::npos; }
+  CHECK(refused);   // a line is no volume: a product's factors are read with `factor`
+  CHECK_EQ(line->property("factors"), Json());
   return nxrtest::finish("test_made_rows");
 }

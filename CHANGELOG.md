@@ -14,6 +14,9 @@
   (`{"icosahedral": {"subdivisions"}}`, coordinates x y z, L-M27), with positions given by three formulas of the domain's coordinates, evaluated once on the CPU;
   the same domain and formulas make the same id. It replaces the session's `analytic_surface` (a sphere and a plane), which had one library row for two shapes:
   a sphere of radius 50 is `parametric({"icosahedral": {"subdivisions": 4}}, ["50*x", "50*y", "50*z"])`.
+- A VOLUME'S FACTORS: `Manifold.factor_manifolds()` (C++, Python, web) gives the three lines whose product is a volume's lattice, made from its attributes alone (no
+  array is read): each has the axis' count, spacing, origin and unit, a name from the volume and its axis, and the id `<volume id>#<axis>` (the same volume, the
+  same lines); the volume's `factors` attribute lists their ids. A made and a stored volume answer alike.
 - A volume is storable: `add volume` (`io::task::add_volume`, `nn.add.volume`, `nxr.add.volume`, MATLAB) stores a lattice of voxels with its voxel-to-mm
   transform in the form the MRI importer stores a volume (now one shared function, `lattice_volume_spec`); a stored volume reads back its `shape`, `axes` and
   `voxel_to_mm`. The session stores a made volume (and a made field on it) under its own id, as it stores a made line, surface, points or product.

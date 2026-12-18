@@ -44,6 +44,14 @@ int main() {
   CHECK(volume_back && volume_back->kind() == std::optional<std::string>("volume") && volume_back->property("n_vertices") == 24);
   CHECK(volume_back->property("shape") == volume->property("shape") && volume_back->property("axes") == volume->property("axes"));
   CHECK(volume_back->property("voxel_to_mm") == volume->property("voxel_to_mm"));
+  {   // a stored volume's factors are the made volume's: from its attributes alone, with the same ids
+    const auto stored_lines = volume_back->factor_manifolds(), made_lines = volume->factor_manifolds();
+    CHECK(stored_lines.size() == 3 && made_lines.size() == 3);
+    for (std::size_t a = 0; a < 3 && stored_lines.size() == 3; ++a)
+      CHECK(stored_lines[a]->id() == made_lines[a]->id() && stored_lines[a]->property("n_vertices") == made_lines[a]->property("n_vertices") &&
+            stored_lines[a]->property("spacing") == made_lines[a]->property("spacing"));
+    CHECK(volume_back->property("factors") == volume->property("factors"));
+  }
   CHECK(volume_back->property("n_edges") == volume->property("n_edges") && volume_back->property("n_volumes") == volume->property("n_volumes"));
   auto field_back = again->field(intensity->id());
   CHECK(field_back && field_back->name() == "intensity" && field_back->array("values")->shape() == (std::vector<std::int64_t>{24}));

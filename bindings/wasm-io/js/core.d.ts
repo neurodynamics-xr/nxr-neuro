@@ -84,6 +84,8 @@ export declare class Manifold extends Node {
   static volume(shape: [number, number, number], options?: { voxel_to_mm?: ArrayLike<number> | null; axes?: [string, string, string]; name?: string }): Manifold;
   readonly made_by: MadeBy<Manifold> | null;
   cells(rank: number): number | null;
+  /** a VOLUME's factors: the three lines whose product is its lattice (its axes in order), made from its attributes alone; the line along an axis has the id `<volume id>#<axis>` */
+  factor_manifolds(): Manifold[];
   eigenmodes(): Eigenmodes;
   grid(through?: [Manifold, ArrayLike<number>] | null): FactorGrid | ProductGrid;
   grid_structure(mode?: Partial<GridMode> | null): Record<string, unknown>;

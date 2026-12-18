@@ -296,6 +296,9 @@ void bind_classes(nb::module_& m) {
            }, "shape"_a, "voxel_to_mm"_a = nb::none(), "axes"_a = std::vector<std::string>{"i", "j", "k"}, "name"_a = "volume", "coordinate_system"_a = nb::none(),
                   "A MADE VOLUME: a lattice of voxels (i, j, k), the last axis fastest, with its voxel-to-mm transform (4 x 4, world_mm = M [i, j, k, 1]; none: the "
                   "identity) and its axes' names; a field on it is [i j k] or [i j k x channels] (Field.made). Its properties are a stored volume's.")
+      .def("factor_manifolds", &cl::Manifold::factor_manifolds,
+           "A VOLUME'S FACTORS: the three lines whose product is its lattice (its axes in order), made from its attributes alone (no array is read), each named for its axis, "
+           "with the volume's id and the axis as its id (the same volume, the same lines). `factors` lists their ids. Refused for a manifold that is no volume.")
       .def("eigenmodes", &cl::Manifold::eigenmodes, "The stored Hodge-Dirac eigenmodes of this surface, one object (rows only; never solved here).");
 
   auto field = nb::class_<cl::Field, cl::Node>(m, "Field", "A field: its properties and relations (the manifold it lies on, its lineage).");

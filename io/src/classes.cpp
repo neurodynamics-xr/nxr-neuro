@@ -7,6 +7,7 @@
 #include "nxr/io/store/orm.h"
 #include "nxr/core/operation.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <map>
@@ -1055,6 +1056,23 @@ Related Field::relation(const std::string& name) const {
 
 // ── Manifold, Selection ─────────────────────────────────────────────────────────────────────────────────────────────
 
+namespace {
+// a volume's axes' names, from its own properties (its `dimensions`; a nameless axis is i, j or k by its place); none for a manifold that is no volume of closed form
+std::vector<std::string> volume_axis_names(const Json& own) {
+  const auto kind = own.find("kind");
+  const auto dims = own.find("dimensions");
+  if (kind == own.end() || *kind != "volume" || dims == own.end() || !dims->is_array() || dims->size() != 3) return {};
+  std::vector<std::string> names;
+  for (std::size_t k = 0; k < 3; ++k) {
+    const Json n = (*dims)[k].value("name", Json());
+    names.push_back(n.is_string() && !n.get<std::string>().empty() ? n.get<std::string>() : std::string(1, "ijk"[k]));
+  }
+  return names;
+}
+// a volume's line along an axis: the volume's id and the axis (the same volume, the same line)
+std::string volume_line_id(const std::string& volume_id, const std::string& axis) { return volume_id + "#" + axis; }
+}  // namespace
+
 std::optional<std::string> Manifold::kind() const {
   // find, never operator[]: on a const Json a missing key is undefined behaviour (it reads past the map), and a store-only manifold has no own "kind"
   if (const auto k = own_.find("kind"); k != own_.end() && k->is_string()) return k->get<std::string>();
@@ -1065,9 +1083,15 @@ std::optional<std::string> Manifold::kind() const {
 }
 
 std::optional<Json> Manifold::own_property(const std::string& name) const {
-  if (name == "factors") {   // a product's factors by id, in axis order (made_by's, so an attribute reader sees them); null for any other manifold
+  if (name == "factors") {   // a product's factors by id, in axis order (made_by's, so an attribute reader sees them); a volume's its three lines'; null for any other
     const auto m = made_by();
-    if (!m) return Json();
+    if (!m) {
+      const auto names = volume_axis_names(own_);
+      if (names.empty()) return Json();
+      Json ids = Json::array();
+      for (const auto& axis : names) ids.push_back(volume_line_id(id(), axis));
+      return ids;
+    }
     Json ids = Json::array();
     for (const auto& f : m->of) ids.push_back(f->id());
     return ids;
@@ -1171,11 +1195,16 @@ Json made_coordinate_system(const Json& cs) {
 }  // namespace
 
 std::shared_ptr<Manifold> Manifold::line(std::int64_t count, double spacing, const std::string& unit, double origin, const std::string& name, const std::string& dimension) {
+  return line_with_id(count, spacing, unit, origin, name, dimension, uuid7());
+}
+
+std::shared_ptr<Manifold> Manifold::line_with_id(std::int64_t count, double spacing, const std::string& unit, double origin, const std::string& name, const std::string& dimension,
+                                                 const std::string& id) {
   if (count < 1) throw Error(code::invalid_argument, "a line has at least one point (count " + std::to_string(count) + ")");
   if (!(spacing > 0) || !std::isfinite(spacing)) throw Error(code::invalid_argument, "a line's spacing is a positive number");
   if (!std::isfinite(origin)) throw Error(code::invalid_argument, "a line's origin is a finite number");
   const double n = static_cast<double>(count);
-  Json row{{"id", uuid7()}, {"name", name}, {"type", "line"}, {"n_vertices", count}, {"n_edges", count - 1}, {"is_primary", 0}};
+  Json row{{"id", id}, {"name", name}, {"type", "line"}, {"n_vertices", count}, {"n_edges", count - 1}, {"is_primary", 0}};
   Json own{{"kind", "line"}, {"topology_kind", "lattice"}, {"rank", 1}, {"n_components", 1}, {"closed", false}, {"orientable", no_value()}, {"winding", no_value()},
            {"form", "closed_form"}, {"coordinate_system", no_value()}, {"origin", origin}, {"spacing", spacing}, {"unit", unit}, {"measure", n * spacing},
            {"bounding_box", Json{{"min", Json::array({origin})}, {"max", Json::array({origin + (n - 1) * spacing})}}},
@@ -1517,6 +1546,22 @@ std::shared_ptr<Manifold> Manifold::volume(std::vector<std::int64_t> shape, std:
   m->stored_ = false;
   keep_volume(m->id(), shape, voxel_to_mm, axes, made_coordinate_system(coordinate_system));
   return m;
+}
+
+// ── a volume's factors ──
+std::vector<std::shared_ptr<Manifold>> Manifold::factor_manifolds() const {
+  const auto names = volume_axis_names(own_);
+  if (names.empty()) throw Error(code::invalid_argument, "'" + name() + "' is no volume of closed form: only a volume has its three lines as factor manifolds (a product's factors are read with `factor`)");
+  std::vector<std::shared_ptr<Manifold>> lines;
+  for (std::size_t k = 0; k < 3; ++k) {
+    const Json& d = own_["dimensions"][k];
+    if (!d.value("spacing", Json()).is_number() || !d.value("n", Json()).is_number_integer())
+      throw Error(code::invalid_argument, "'" + name() + "' does not record the count and spacing of its axis " + names[k]);
+    const Json unit = d.value("unit", Json());
+    lines.push_back(line_with_id(d["n"].get<std::int64_t>(), d["spacing"].get<double>(), unit.is_string() ? unit.get<std::string>() : std::string(), d.value("origin", Json(0.0)).get<double>(),
+                                 name() + " " + names[k], names[k], volume_line_id(id(), names[k])));
+  }
+  return lines;
 }
 
 // ── Manifold::points ──
