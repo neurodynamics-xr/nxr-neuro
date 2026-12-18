@@ -9,6 +9,7 @@
 #include "nxr/core/operation.h"
 #include "nxr/io/classes/classes.h"
 #include "nxr/session/describe.h"
+#include "nxr/session/stored_composition.h"
 
 namespace nb = nanobind;
 using namespace nb::literals;
@@ -110,6 +111,30 @@ nxr::session::Composition composition_of(const nb::dict& c) {
   return out;
 }
 
+nb::dict dict_of(const nxr::session::Composition& c) {
+  nb::dict out;
+  nb::list fields, steps;
+  for (const auto& f : c.fields) fields.append(f);
+  for (const auto& s : c.steps) {
+    nb::dict d;
+    d["operator"] = s.op;
+    d["inputs"] = s.inputs;
+    d["output"] = s.output;
+    d["name"] = s.name;
+    steps.append(d);
+  }
+  out["fields"] = fields;
+  out["steps"] = steps;
+  out["held"] = c.held;
+  return out;
+}
+
+std::map<std::string, std::shared_ptr<cl::Field>> fields_of(const nb::dict& inputs) {
+  std::map<std::string, std::shared_ptr<cl::Field>> out;
+  for (auto [k, v] : inputs) out[nb::cast<std::string>(k)] = nb::cast<std::shared_ptr<cl::Field>>(v);
+  return out;
+}
+
 }  // namespace
 
 op::OperationEnd end_of(const nb::object& o) {
@@ -194,6 +219,35 @@ void bind_operations(nb::module_& m) {
         }, "composition"_a, "record"_a = false,
         "the composition run by the C++ engine: (its held outputs by id, a Field each (a threshold: the Selection of the cells it keeps); with `record`, what the run "
         "measured as JSON text: each step's form and seconds, the total, the engine's peak bytes)");
+  // A STORED COMPOSITION READ BY THE CORE (nxr/session/stored_composition.h): the definition, the composition it describes, the placement arithmetic and the run by name
+  m.def("session_read_definition", [](const std::shared_ptr<cl::Subject>& subject, const std::string& name) { return nxr::session::read_definition(subject, name).dump(); },
+        "subject"_a, "name"_a = "composition", "the definition stored as the field `name` of a subject; JSON text");
+  m.def("session_stored_composition", [](const std::shared_ptr<cl::Subject>& subject, const std::string& definition, const nb::dict& inputs, const std::string& bindings) {
+          std::map<std::string, nxr::io::Json> given;
+          for (const auto& [k, v] : nxr::io::Json::parse(bindings).items()) given[k] = v;
+          return dict_of(nxr::session::stored_composition(subject, nxr::io::Json::parse(definition), fields_of(inputs), given));
+        }, "subject"_a, "definition"_a, "inputs"_a, "bindings"_a,
+        "the composition ({fields, steps, held}) a definition (JSON text) describes, from a subject's objects, the fields a run gives and its bindings (JSON text: name -> number or list)");
+  m.def("session_registered_bindings", [](const std::shared_ptr<cl::Subject>& subject, const std::string& definition, const std::shared_ptr<cl::Manifold>& moving,
+                                          const std::vector<double>& transition) {
+          nxr::io::Json out = nxr::io::Json::object();
+          for (const auto& [k, v] : nxr::session::registered_bindings(subject, nxr::io::Json::parse(definition), moving, transition)) out[k] = v;
+          return out.dump();
+        }, "subject"_a, "definition"_a, "moving"_a, "transition"_a,
+        "the bindings `affine`, `placement_weights`, `placement_bias` of a run from a registration's 12 numbers (JSON text)");
+  m.def("session_run_stored_composition", [](const std::shared_ptr<cl::Subject>& subject, const std::string& name, const nb::dict& inputs, const std::string& moving,
+                                             const std::vector<double>& transition) {
+          const auto given = fields_of(inputs);
+          nxr::session::StoredRun run;
+          {
+            nb::gil_scoped_release free;
+            run = nxr::session::run_stored_composition(subject, name, given, moving, transition);
+          }
+          nb::dict out;
+          for (const auto& [label, id] : run.held) out[label.c_str()] = nb::cast(std::dynamic_pointer_cast<cl::Field>(run.outputs.at(id)));
+          return nb::make_tuple(out, run.record.dump());
+        }, "subject"_a, "name"_a, "inputs"_a, "moving"_a, "transition"_a,
+        "a stored composition run by name: (its held outputs by label, what the run measured as JSON text)");
   m.def("session_convolution_grid", [](const std::shared_ptr<cl::Manifold>& input, std::int64_t kernel, std::int64_t stride, std::int64_t pad, bool transpose,
                                        const std::string& name, const std::string& id) { return nxr::session::convolution_grid(input, kernel, stride, pad, transpose, name, id); },
         "input"_a, "kernel"_a, "stride"_a = 1, "pad"_a = 0, "transpose"_a = false, "name"_a = "", "id"_a = "",

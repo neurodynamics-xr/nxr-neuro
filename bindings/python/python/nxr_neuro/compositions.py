@@ -27,7 +27,9 @@ import json
 
 import numpy as np
 
-__all__ = ["definition_of", "store_definition", "read_definition", "stored_composition"]
+from . import _core
+
+__all__ = ["definition_of", "store_definition", "read_definition", "registered_bindings", "stored_composition", "run"]
 
 VERSION = 1
 
@@ -102,64 +104,27 @@ def store_definition(session, subject: str, definition: dict, name: str = "compo
 
 
 def read_definition(subject, name: str = "composition") -> dict:
-    """the definition stored as the field `name` of an open subject"""
-    codes = np.asarray(subject.field(name).array("values")).reshape(-1).astype(np.uint8)
-    definition = json.loads(codes.tobytes().decode("utf-8"))
-    if definition.get("kind") != "composition" or definition.get("version") != VERSION:
-        raise ValueError(f"field {name!r} is not a composition definition of version {VERSION}")
-    return definition
+    """the definition stored as the field `name` of an open subject (read by the core)"""
+    return json.loads(_core.session_read_definition(subject, name))
 
 
-def _bound(value, bindings: dict):
-    if isinstance(value, dict) and "$bind" in value:
-        if value["$bind"] not in bindings:
-            raise ValueError(f"the run gives no binding {value['$bind']!r}")
-        return bindings[value["$bind"]]
-    return value
+def registered_bindings(subject, definition: dict, moving, transition) -> dict:
+    """THE PLACEMENT ARITHMETIC, by the core: from a registration's transition (its 12 numbers, or the transition operator) and the volume it moved, the bindings
+    `affine`, `placement_weights` and `placement_bias` of a run"""
+    numbers = np.asarray(transition.array("values") if hasattr(transition, "array") else transition, np.float64).reshape(-1)[:12]
+    return json.loads(_core.session_registered_bindings(subject, json.dumps(definition), moving, numbers.tolist()))
 
 
 def stored_composition(subject, definition: dict, inputs: dict, bindings: dict | None = None) -> dict:
-    """the composition ({fields, steps, held}) a definition describes, made from the objects of the open `subject`, the fields a run gives (`inputs`: name -> Field)
-    and its bindings (name -> number, list or array); check_fits, describe and execute take it as it is"""
-    from . import Manifold, Operator
+    """the composition ({fields, steps, held}) a definition describes, made by the core from the objects of the open `subject`, the fields a run gives (`inputs`: name ->
+    Field) and its bindings (name -> number, list or array); check_fits, describe and execute take it as it is"""
+    plain = {k: np.asarray(v).tolist() for k, v in (bindings or {}).items()}
+    return _core.session_stored_composition(subject, json.dumps(definition), inputs, json.dumps(plain))
 
-    bindings = bindings or {}
-    missing = [n for n in definition["inputs"] if n not in inputs]
-    if missing:
-        raise ValueError(f"the definition needs the input fields {missing}")
-    made_points: dict[str, object] = {}
 
-    def manifold(spec: dict):
-        if "stored" in spec:
-            return subject.manifold(spec["stored"])
-        if "input" in spec:
-            return inputs[spec["input"]].manifold
-        key = json.dumps(spec["points"])
-        if key not in made_points:
-            made_points[key] = Manifold.points(np.asarray(spec["points"], np.float64), "points")
-        return made_points[key]
-
-    operators = {}
-    for key, spec in definition["operators"].items():
-        if "stored" in spec:
-            operators[key] = subject.operator(spec["stored"])
-        else:
-            params = {k: _bound(v, bindings) for k, v in spec["params"].items()}
-            arrays = {r: np.asarray(_bound(v, bindings), np.float32) for r, v in spec["arrays"].items()}
-            operators[key] = Operator.function(spec["form"], manifold(spec["from"]), manifold(spec["to"]), params, arrays, spec["name"])
-    fields: dict[str, object] = {}
-
-    def ref(text: str) -> str:
-        kind, _, name = text.partition(":")
-        if kind == "step":
-            return name
-        if kind == "input":
-            fields[inputs[name].id] = inputs[name]
-            return inputs[name].id
-        field = subject.field(name)
-        fields[field.id] = field
-        return field.id
-
-    steps = [{"operator": operators[s["operator"]], "inputs": {role: ref(r) for role, r in s["inputs"].items()}, "output": s["output"], "name": s["output"]}
-             for s in definition["steps"]]
-    return {"fields": list(fields.values()), "steps": steps, "held": list(definition["held"])}
+def run(subject, name: str, inputs: dict, moving: str, transition) -> tuple[dict, dict]:
+    """a stored composition RUN BY NAME in the core: (its held outputs by label, what the run measured) for the fields a run gives and the registration (its
+    transition operator or its 12 numbers) of the input named `moving`"""
+    numbers = np.asarray(transition.array("values") if hasattr(transition, "array") else transition, np.float64).reshape(-1)[:12]
+    held, record = _core.session_run_stored_composition(subject, name, inputs, moving, numbers.tolist())
+    return dict(held), json.loads(record)

@@ -3,6 +3,7 @@
 #include "nxr/io/templates.h"
 #include "makes.h"
 #include "makes_lattice.h"
+#include "nxr/session/stored_composition.h"
 
 #include <set>
 #include <algorithm>
@@ -156,6 +157,9 @@ Operation Session::propose(std::string name, Json arguments) const {
     }
     if (op.name == "register_affine") {   // the same inputs and options make the same objects: ids from the derivation (the inputs' ids and the options with their defaults stated)
       try { op.arguments["made"] = makes::register_affine_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
+    }
+    if (op.name == "run_stored_composition") {
+      try { op.arguments["made"] = makes::run_stored_composition_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
     }
     if (op.name == "repair_white_pial") {
       try { op.arguments["made"] = makes::repair_white_pial_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
@@ -660,6 +664,40 @@ bool Session::dispatch(const Operation& op, State& s) {
       return f;
     };
     for (auto& m : makes::register_affine(field("moving"), field("template"), field("brain"), a)) put_made(std::move(m));
+    return false;
+  }
+  if (n == "run_stored_composition") {
+    // A STORED COMPOSITION RUN BY NAME (nxr/session/stored_composition.h): `subject` (an open subject: a released model package), `composition` (the definition's name,
+    // default "composition"), `inputs` {name: field id} (the fields the run gives), `moving` (the input a registration moved), `transition` (the id of the made or stored
+    // transition of the registration: the template's mm to the moving volume's, 3 x 4); `outputs` names the roles of the definition's held outputs in order. Made: each held output
+    const Json ids = a.value("made", Json::object());
+    if (ids.empty()) throw Refused(n + ": its made objects have no ids (propose it, with `outputs` naming the definition's held outputs in order)");
+    bool held = true;   // the same run was made before, or the sequencer's echo brought it
+    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
+    if (held) return false;
+    const auto package = subject(text_of(a, "subject"));
+    if (!package) throw Refused(n + ": no subject " + text_of(a, "subject") + " is open in this copy");
+    std::map<std::string, std::shared_ptr<cl::Field>> given;
+    for (const auto& [name, id] : a.at("inputs").items()) {
+      const auto f = std::dynamic_pointer_cast<cl::Field>(object(id.get<std::string>()));
+      if (!f) throw Refused(n + ": no field " + id.get<std::string>() + " (input '" + name + "') in this copy");
+      given[name] = f;
+    }
+    const auto transition = std::dynamic_pointer_cast<cl::Operator>(object(text_of(a, "transition")));
+    if (!transition) throw Refused(n + ": no transition " + text_of(a, "transition") + " in this copy");
+    const auto bytes = transition->array("values")->read();
+    std::vector<double> affine(12);
+    if (transition->array("values")->dtype() == "float64") std::memcpy(affine.data(), bytes.data(), 12 * sizeof(double));
+    else { std::vector<float> f32(12); std::memcpy(f32.data(), bytes.data(), 12 * sizeof(float)); std::copy(f32.begin(), f32.end(), affine.begin()); }
+    StoredRun run = run_stored_composition(package, a.value("composition", std::string("composition")), given, text_of(a, "moving"), affine);
+    const auto& labels = run.composition.held;
+    if (labels.size() != ids.size()) throw Refused(n + ": the definition holds " + std::to_string(labels.size()) + " outputs, `outputs` names " + std::to_string(ids.size()));
+    std::size_t k = 0;
+    for (const auto& [role, id] : [&] { std::vector<std::pair<std::string, std::string>> v; for (const auto& o : a.at("outputs")) v.emplace_back(o.get<std::string>(), ids.at(o.get<std::string>()).get<std::string>()); return v; }()) {
+      const auto out = std::dynamic_pointer_cast<cl::Field>(run.outputs.at(labels.at(k++)));
+      if (!out) throw Refused(n + ": the held output '" + role + "' is not a field");
+      put_made(cl::Field::made(std::get<std::shared_ptr<cl::Manifold>>(out->relation("manifold")), out->array("values"), role, out->property("value_type").is_string() ? out->property("value_type").get<std::string>() : std::string("scalar"), "", id));
+    }
     return false;
   }
   if (n == "repair_white_pial") {
