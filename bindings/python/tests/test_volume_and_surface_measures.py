@@ -108,7 +108,14 @@ def test_repairs():
     p, _ = sphere(12.0)
     w[[0, 9]] *= 1.3                                # white through the pial
     r = G.repairWhitePial(w, p, f, gap=0.1)
-    assert not G.outside(r["white"], r["pial"], f).any() and r["passes"][0]["white_outside"] == 2 and r["white_outside_after"] == 0
+    assert not G.outside(r["white"], r["pial"], f).any() and r["white_outside_before"] == 2 and r["white_outside_after"] == 0
+    assert r["white_pial_crossing_after"] == 0 and np.array_equal(r["white"], w)   # the white is kept, the pial regrown outside it
+    clean, _ = sphere(10.0)
+    both, both_faces = np.vstack([clean, p]), np.vstack([f, f + len(clean)])
+    step = np.zeros_like(both)
+    step[: len(clean)] = 0.4 * clean                # the white pushed out through the pial: the barrier stops it short
+    b = G.limitStep(both, both_faces, step, separation=0.5)
+    assert b["held"] == 0 and 0 < b["scale"][: len(clean)].max() < 1 and not G.selfIntersections(both + b["step"], both_faces).any()
 
 
 def test_big_endian_and_float32_inputs():

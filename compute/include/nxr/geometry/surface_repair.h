@@ -23,39 +23,55 @@ struct Untangled {
 /** the surface with its self-intersections removed, after at most `maxRounds` rounds (`crossingAfter` says what is left) */
 Untangled removeSelfIntersections(const std::vector<double>& positions, const std::vector<std::int32_t>& faces, std::int64_t maxRounds = 100);
 
-/** one pass of repairWhitePial: the crossing faces of each surface before its averaging, then the white vertices found outside the pial and
- *  the pial vertices found inside the white (each moved) */
-struct Pass {
-  std::int64_t whiteCrossing = 0, pialCrossing = 0, whiteOutside = 0, pialInside = 0;
-};
+/** a white and pial pair repaired, and what it was given and left */
 struct RepairedPair {
   std::vector<double> white, pial;
-  std::vector<Pass> passes;   // the passes of the first run, then (when the smoothing fallback ran and its time was kept) the passes of the run after it
-  std::int64_t whiteCrossingAfter = 0, pialCrossingAfter = 0, whiteOutsideAfter = 0, pialInsideAfter = 0;
-  /** faces that cross a face of the OTHER surface (a face already crossing its own surface is not counted): given, and left. The passes move vertices to the right
-   *  side of the other surface by their signed distance; a face can still cross the other surface with every vertex on its right side. */
-  std::int64_t betweenCrossingBefore = 0, betweenCrossingAfter = 0;
-  double smoothingTime = 0;            // the time of the smoothing kept (0: none was needed or none kept)
-  std::int64_t smoothedVertices = 0;   // the vertices of the patch it acted on
+  /** faces crossing their own surface, faces crossing a face of the OTHER surface (a face already crossing its own surface is not counted), white vertices
+   *  outside the pial and pial vertices inside the white: given, and left */
+  std::int64_t whiteCrossingBefore = 0, pialCrossingBefore = 0, betweenCrossingBefore = 0, whiteOutsideBefore = 0, pialInsideBefore = 0;
+  std::int64_t whiteCrossingAfter = 0, pialCrossingAfter = 0, betweenCrossingAfter = 0, whiteOutsideAfter = 0, pialInsideAfter = 0;
+  std::int64_t untangleRounds = 0;      // rounds of averaging that removed the white's self-intersections
+  double smoothingTime = 0;             // the time of the white's smoothing kept (0: none was needed or none kept)
+  std::int64_t smoothedVertices = 0;    // the vertices of the patch it acted on
+  double foldTime = 0;                  // the time of the white's start smoothing (crossings or folded creases left by the untangling; 0: none needed or none found)
+  std::int64_t foldVertices = 0;        // the vertices of the patch it acted on (all of them: the whole surface)
+  double offset = 0;                    // the smallest offset of a pial vertex at its start off the white (0: the pair was given repaired and returned as it was)
+  std::int64_t steps = 0, held = 0;     // the flow's steps, and the vertices held still in its last one
+  std::int64_t reached = 0;             // vertices of both surfaces back on their input positions (within the flow's tolerance)
+  double meanMoved = 0, largestMoved = 0;   // the distance of the vertices of both surfaces from their input positions
 };
 
-/** THE SMOOTHING FALLBACK. When the passes leave crossings (a face crossing its own surface or the other, a vertex on the wrong side), the crossing patches are
- *  smoothed and the passes run again: the patch is the vertices of the crossing faces and of the vertices on the wrong side, grown by `rings` rings of neighbours
- *  (the same vertices of both surfaces, which share their faces); each is replaced by the solution of the implicit umbrella smoothing (I + t L) x = x0 over the
- *  patch, L = I - D^-1 A (D the degrees, A the adjacency), the vertices outside the patch held where they are; this for each time t of `times` in turn (from the
- *  surfaces the first passes left, every time), the passes again after each, and the first time that leaves nothing is kept. When none does, the result with
- *  the fewest crossings and wrong sides is kept (the first passes' on a tie: the earlier, the smaller time). `times` are above 0 and increasing; empty: no fallback. */
+/** THE WHITE'S SMOOTHING FALLBACK. When the averaging leaves the white crossing itself, its crossing patch (the vertices of the crossing faces grown by `rings` rings
+ *  of neighbours) is replaced by the solution of the implicit umbrella smoothing (I + t L) x = x0 over the patch, L = I - D^-1 A (D the degrees, A the adjacency),
+ *  the vertices outside the patch held, and averaged again; for each time t of `times` in turn (each from the white the first averaging left), the first that leaves
+ *  no crossing kept (none: the one leaving the fewest; a tie, the earlier). `times` are above 0 and increasing; empty: no fallback. */
 struct Smoothing {
   std::vector<double> times{1, 2, 4, 8, 16, 32, 64};
   std::int64_t rings = 2;
 };
 
-/** a white and pial pair of one topology (`faces`) repaired in passes (at most `maxPasses`, until one moves nothing): each surface's
- *  self-intersections removed; then each white vertex outside the pial moved along the pial's normal at its closest point until it lies `gap`
- *  inside, and each pial vertex inside the white along the white's normal until it lies `gap` outside (by its signed distance, the side exact
- *  once the surface does not cross itself; a vertex keeps its offset across the normal, so neighbours sharing a closest point stay apart).
- *  `gap` (> 0) is in the positions' unit. When crossings remain after the passes, the smoothing fallback `smoothing` runs (above). */
+/** the flow that brings the pair back toward its input under the non-crossing barrier (surface_barrier.h: its separation is the repair's `gap`) */
+struct RepairFlow {
+  double share = 0.9;              // the share of the room above the gap one step may close
+  double least = 0;                // the least distance (in the positions' unit) the barrier lets a pair come to; 0: a thousandth of the mean edge
+  double stepShare = 0.5;          // the longest move of a vertex in one step, as a share of the white's mean edge
+  double tolerance = 1e-3;         // a share of the mean edge: a vertex this near its input is on it; a step moving no vertex further ends the flow
+  std::int64_t maxSteps = 500;
+};
+
+/** a white and pial pair of one topology (`faces`) put in order with no crossing: a pair with nothing to repair (no face crossing its own surface or the other, no
+ *  vertex on the wrong side) is returned as it was. Otherwise the pial is regrown from the white:
+ *  1. the white's self-intersections are removed (removeSelfIntersections, at most `maxRounds` rounds; the smoothing fallback `smoothing` when it leaves any);
+ *  2. THE WHITE'S START is made crossing-free with every fan open: where the untangling left crossings, or a crease is folded past a half turn (no direction
+ *     leaves its fan on the outer side of every face), the white is smoothed over those vertices (the patch grown by `smoothing.rings` rings, then twice, four
+ *     and eight times as many, then the whole surface, where the last time is doubled while none is enough, at most 16 times), the first time that opens
+ *     every fan and crosses nothing kept, so the flow starts from a white that
+ *     crosses nothing and the barrier keeps it so; then the pial starts at the white, each vertex moved by 2 `gap` along a direction on the outer side of every face around it (the area-weighted normal turned
+ *     toward the faces it is least outside of), the offset halved at the vertices of every pial face that crosses the pial or the white (at most 20 times);
+ *  3. both surfaces flow toward their input positions (surface_barrier::flowToward on the two as one mesh, separation `gap`), so no crossing appears and the white
+ *     stays inside the pial: a vertex stops where its input lies across the other surface, or closer than `gap` to it.
+ *  `gap` (> 0) is in the positions' unit. */
 RepairedPair repairWhitePial(const std::vector<double>& white, const std::vector<double>& pial, const std::vector<std::int32_t>& faces, double gap,
-                             std::int64_t maxRounds = 100, std::int64_t maxPasses = 4, const Smoothing& smoothing = {});
+                             std::int64_t maxRounds = 100, const Smoothing& smoothing = {}, const RepairFlow& flow = {});
 
 }  // namespace nxr::geometry::surface_repair

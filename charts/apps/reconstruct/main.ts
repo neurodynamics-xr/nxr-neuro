@@ -1,6 +1,13 @@
-/** The page: choose a subject folder, show its volume on three slices, run the pipeline, see the surfaces, save them back */
-import { ChartSession, attachOrbit, loadColormapLibrary } from '../../src/index'
-import { ReconstructApp } from './app'
+/**
+ * THE APP: the objects of an opened container (a package of the dataset) as a tree, by class and kind with an icon from their attributes (from their rows; no array is read to list them); clicking one opens its view, chosen by the association table
+ * from its attributes (`viewTable.ts`); "open with" offers the other views that accept it. Every view is a window that closes; all share one chart session
+ * (its clock and renderer) and the native session (`serve.py`, started by the launcher), which runs the heavy steps.
+ */
+import { ChartSession, loadColormapLibrary } from '../../src/index'
+import { NativeSession, type Described, type ContainerObjects } from './nativeSession'
+import { iconOf, glyphOf } from './icons'
+import { WindowArea } from './windows'
+import { viewsFor, type AppContext } from './viewTable'
 
 declare const __NXR_NEURO__: string
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
@@ -8,63 +15,72 @@ const say = (text: string) => { $('say').textContent = text }
 
 const moduleUrl = new URL(__NXR_NEURO__ + '/web.mjs', location.origin).href
 const nxr = await (await import(/* @vite-ignore */ moduleUrl)).nxrSession()
-const chart = new ChartSession({ backgroundColor: 0x000000 }); await chart.init()
+const chart = new ChartSession({ backgroundColor: 0xffffff }); await chart.init()
 await loadColormapLibrary('default', '/colormaps/default')
-const app = await ReconstructApp.create(nxr, chart, { slices: [$('k'), $('j'), $('i')], view3d: $('v3') }, moduleUrl,
-  new Worker(new URL('../../src/views/sessionWorker.ts', import.meta.url), { type: 'module' }))
-say('ready')
 
-let root = '', inventory: Awaited<ReturnType<typeof app.inventory>> = []
-const fill = (select: HTMLSelectElement, names: string[]) => { select.innerHTML = names.map((n) => `<option>${n}</option>`).join('') }
-const refreshChoices = () => {
-  const s = inventory.find((x) => x.subject === $<HTMLSelectElement>('subject').value)
-  fill($('volume'), s?.volumes.map((v) => v.name) ?? [])
-  fill($('field'), s?.volumes.find((v) => v.name === $<HTMLSelectElement>('volume').value)?.fields ?? [])
+const native = new NativeSession()
+const state = await native.state().catch(() => null)
+if (!state) { say('no native session answers: start the app with its launcher (README)'); throw new Error('no native session') }
+$('native-state').textContent = `data: ${state.data}${state.package ? `; model package ${state.package.name}@${state.package.version}` : ''}`
+$('container').innerHTML = state.containers.map((s) => `<option>${s}</option>`).join('')
+
+const area = new WindowArea($('area'))
+let context: AppContext
+
+async function open(object: Described, row = viewsFor(object, context)[0]) {
+  if (!row) return
+  say(`opening ${object.name}: ${row.view}`)
+  try { await row.open(object, context); say(`${object.name}: ${row.view}`) } catch (e) { console.error(e); say(String(e)) }
 }
-$('open').onclick = async () => {
-  const folder = await (window as any).showDirectoryPicker({ mode: 'readwrite' })
-  const grant = await nxr.grant(folder, { mode: 'write' })
-  root = grant.root
-  inventory = await app.inventory(root)
-  fill($('subject'), inventory.map((s) => s.subject))
-  refreshChoices()
-  ;($('load') as HTMLButtonElement).disabled = false
-  say(grant.mode === 'write' ? 'folder opened for writing' : `folder opened read only: ${grant.reason ?? ''}`)
-}
-$('subject').onchange = refreshChoices
-$('volume').onchange = refreshChoices
-$('load').onclick = async () => {
-  await app.open(root, { subject: $<HTMLSelectElement>('subject').value, volume: $<HTMLSelectElement>('volume').value, field: $<HTMLSelectElement>('field').value })
-  attachOrbit(app.figures[3]!.axesList[0] as any, $('v3'))   // the slice views look across their slice: a click moves the crosshair there
-  ;($('run') as HTMLButtonElement).disabled = false
-  say('volume shown: click a slice to move the others')
-  const views = [$('k'), $('j'), $('i')]
-  views.forEach((el, a) => el.addEventListener('click', (e) => {
-    const p = app.viewer!.pointAt(a, el, e.clientX, e.clientY)
-    if (p) app.viewer!.moveTo(app.viewer!.toVoxel(p))
-  }))
-}
-app.onProgress((progress) => {
-  $('steps').innerHTML = progress.map((p) => `<div class="${p.state}">${p.name} (${p.engine}) ${p.state}${p.ms != null ? ` ${(p.ms / 1000).toFixed(2)} s` : ''}${p.error ? ': ' + p.error : ''}</div>`).join('')
-})
-$('run').onclick = async () => {
-  ($('run') as HTMLButtonElement).disabled = true
-  try {
-    await app.run()
-    $('surfaces').innerHTML = app.overlay!.names.map((n) => `<label><input type="checkbox" checked data-n="${n}"> ${n}</label><br>`).join('')
-    $('surfaces').querySelectorAll('input').forEach((i) => i.addEventListener('change', () => app.overlay!.setVisible(i.dataset.n!, i.checked)))
-    ;($('save') as HTMLButtonElement).disabled = false
-  } catch (e) { say(String(e)) }
-  ($('run') as HTMLButtonElement).disabled = false
-}
-$('save').onclick = async () => {
-  const items = app.items(), saver = app.saver()
-  const clash = await saver.conflicts(items)
-  let replace = false
-  if (clash.length) {
-    if (!confirm(`These are already in the subject and will be replaced:\n${clash.join('\n')}`)) return
-    replace = true
+
+function tree(objects: ContainerObjects) {
+  // manifolds by kind (their icon's glyph, from attributes), then fields, operators (functions applied, not data) and selections
+  const kinds = new Map<string, Described[]>()
+  for (const m of objects.manifolds) { const g = glyphOf(m, objects.manifolds); kinds.set(g, [...(kinds.get(g) ?? []), m]) }
+  const groups: [string, Described[]][] = [...[...kinds].sort(([a], [b]) => a.localeCompare(b)).map(([g, list]) => [`manifolds: ${g}`, list] as [string, Described[]]),
+    ['fields', objects.fields], ['operators', objects.operators], ['selections', objects.selections ?? []]]
+  const root = $('tree'); root.innerHTML = ''
+  for (const [name, list] of groups) {
+    const group = document.createElement('details'); group.open = false
+    group.innerHTML = `<summary>${list[0] ? iconOf(list[0], objects.manifolds) : ''} ${name} (${list.length})</summary>`
+    for (const object of [...list].sort((a, b) => a.name.localeCompare(b.name))) {
+      const views = viewsFor(object, context)
+      const item = document.createElement('div'); item.className = 'item'
+      item.insertAdjacentHTML('beforeend', iconOf(object, objects.manifolds))
+      const link = document.createElement('a'); link.textContent = object.name
+      const kind = object.properties.kind ?? object.properties.value_type ?? ''
+      link.title = `${object.class}${kind ? ', ' + kind : ''}${views.length ? `; opens in: ${views[0]!.view}` : '; no view accepts it yet'}`
+      if (views.length) link.onclick = () => open(object, views[0])
+      else link.className = 'none'
+      item.appendChild(link)
+      if (views.length > 1) {   // open with: the other views that accept it
+        const other = document.createElement('select'); other.title = 'open with'
+        other.innerHTML = '<option value="">open with</option>' + views.map((v, k) => `<option value="${k}">${v.view} (${v.tool})</option>`).join('')
+        other.onchange = () => { const k = other.value; other.value = ''; if (k) open(object, views[Number(k)]) }
+        item.appendChild(other)
+      }
+      group.appendChild(item)
+    }
+    root.appendChild(group)
   }
-  const r = await saver.save(items, { replace })
-  say(`saved: ${r.stored.join(', ')}${r.replaced.length ? `; replaced: ${r.replaced.join(', ')}` : ''}`)
 }
+
+async function load(container: string) {
+  say(`listing ${container}`)
+  area.closeAll()
+  const objects = await native.objects(container)
+  context = { nxr, chart, native, container, objects, area, moduleUrl, statedUnit: () => $<HTMLSelectElement>('unit').value, say }
+  tree(objects)
+  say(`${container}: click an object to open it`)
+}
+$('container').onchange = () => load($<HTMLSelectElement>('container').value)
+await load($<HTMLSelectElement>('container').value)
+
+// THE SHARED CLOCK: one cursor and rate for every view that has time
+$('play').onclick = () => { if (chart.clock.playing) chart.clock.pause(); else chart.clock.play() }
+$('rate').onchange = () => { const s = (globalThis as any).spacetime; if (s) s.setRate(Number($<HTMLInputElement>('rate').value)) }
+setInterval(() => {
+  const s = (globalThis as any).spacetime
+  if (s) { const c = s.cursor(); $('cursor').textContent = `t = ${(c.seconds * 1000).toFixed(1)} ms (sample ${c.sample}); rate ${s.options.rate} s/s` }
+}, 100)
+;(window as any).nxrApp = { get context() { return context }, open, area, viewsFor: (o: Described) => viewsFor(o, context).map((r) => r.view) }   // a check drives the app through it

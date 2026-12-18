@@ -72,7 +72,7 @@ void add_surface_fit_steps(std::vector<StepSpec>& r) {
       {"geometry.surface_regrow", {"white", "pial"}, {}, {"pial"}, {"pial"}, nulls({"strategy", "offset", "surface_unit"}),
        "the pial re-grown as the white offset along its normals (white_first_regrow), or kept (joint)"},
       {"geometry.surface_noncrossing", {"white", "pial"}, {}, {"white", "pial", "record", "white_crossing_after", "pial_crossing_after", "white_pial_crossing_after"}, {"white", "pial", "record"},
-       nulls({"method", "gap", "max_rounds", "max_passes", "smoothing_times", "smoothing_rings", "surface_unit"}), "a white and pial pair kept from crossing: repaired (L-M29's repair) or left as they are (none)"},
+       nulls({"method", "gap", "max_rounds", "smoothing_times", "smoothing_rings", "surface_unit"}), "a white and pial pair kept from crossing: repaired (L-M29's repair) or left as they are (none)"},
       {"geometry.surface_facing_gaps", {"surface"}, {}, {"gap"}, {}, nulls({"reach", "facing_cosine", "clearance", "geodesic_minimum", "geodesic_factor", "surface_unit"}),
        "the distance from each vertex to the facing bank across a narrow gap"},
       {"geometry.surface_crossings", {"surface", "partner"}, {"partner"}, {"self", "partner", "record", "self_count", "partner_count"}, {"record"}, nulls({"surface_unit"}),

@@ -13,6 +13,8 @@ import { positionsOf, facesOf } from '../../src/objects/fromManifold'
 import { runOnDevice } from '../../src/engine/tsl/compositionObjects'
 import type { Step } from '../../src/views/pipelineRunner'
 import { madeSurface, type SessionWorker, type SurfaceArrays } from '../../src/views/sessionWorker'
+import type { Described, NativeSession } from './nativeSession'
+import { fitOnlySteps, networkSteps, type NativeOptions } from './nativePipelines'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export interface ReconstructionContext {
@@ -21,10 +23,22 @@ export interface ReconstructionContext {
   session: any
   volume: Manifold
   worker: SessionWorker
+  /** the core's native session (serve.py) and the subject it reads, for the native pipelines */
+  native?: NativeSession
+  subject?: string
   /** what the steps fill */
   white?: Manifold
   pial?: Manifold
   thickness?: Float32Array
+  /** every surface to draw (a pipeline with more than one pair): name, the page's made surface, colour */
+  surfaces?: { name: string; manifold: Manifold; colour: string }[]
+  /** the native session's objects the steps pass on (described, by id) */
+  packageName?: string
+  vertices?: Described
+  nativeSurfaces?: Described[]
+  nativeThickness?: Described[]
+  /** each native step's record (the steps computed and found, seconds) */
+  record?: Record<string, unknown>
 }
 
 export interface StandinOptions { gap: number; cap: number; subdivisions: number }
@@ -72,8 +86,11 @@ export function standinSteps(options: Partial<StandinOptions> = {}): Step<Recons
   ]
 }
 
-/** the pipeline by name: the page asks for one; the released network's steps join here when the core reads it */
-export function stepsFor(name: string, options: Partial<StandinOptions> = {}): Step<ReconstructionContext>[] {
+/** the pipeline by name, the one place a pipeline is chosen: `standin` (in the page), `network` (the released model package, then the fit, in the native
+ *  session), `fit` (the fit from start surfaces in the subject, in the native session) */
+export function stepsFor(name: string, options: Partial<StandinOptions> & Partial<NativeOptions> = {}): Step<ReconstructionContext>[] {
   if (name === 'standin') return standinSteps(options)
+  if (name === 'network') return networkSteps(options)
+  if (name === 'fit') return fitOnlySteps(options)
   throw new Error(`no pipeline named '${name}'`)
 }

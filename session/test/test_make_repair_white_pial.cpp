@@ -1,11 +1,10 @@
 // THE MAKE `repair_white_pial` (L-M29, nxr::geometry::surface_repair::repairWhitePial; session/src/makes.h): a white and a pial surface of one topology made two
 // repaired surfaces and a record of the counts. Synthetic only: a pair of concentric spheres.
-//   clean pair   nothing moves: the made surfaces hold the inputs' positions and faces, the counts are zero, one pass; the inputs are untouched; the frame is carried
-//   a white      five vertices of the white pushed out through the pial: five found outside before, none after, each put back inside the pial by the gap (a radius
-//                between the pial's less the gap's reach and the pial's), every other vertex unmoved
+//   clean pair   nothing moves: the made surfaces hold the inputs' positions and faces, the counts are zero, no flow; the inputs are untouched; the frame is carried
+//   a white      five vertices of the white pushed out through the pial: five found outside before, none after; the white is kept and the pial regrown outside it
 //   ids          derived from the inputs and the options: the same make again is held and has the same ids; another gap, other ids
-//   smoothing    a noisy pair the passes leave crossing: left without the fallback, repaired with it, the time and the patch recorded, the options stated in the derivation
-//   refusals     two surfaces of another topology, a gap not stated or not above 0, options below 1, smoothing times not increasing, a manifold that is no surface
+//   noisy pair   a pair crossing itself and each other everywhere: nothing crosses after, the options stated in the derivation (other options, other ids)
+//   refusals     two surfaces of another topology, a gap not stated or not above 0, options out of range, smoothing times not increasing, a manifold that is no surface
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -77,7 +76,7 @@ int main() {
   for (const char* count : {"white_crossing_before", "pial_crossing_before", "white_outside_before", "pial_inside_before", "white_crossing_after", "pial_crossing_after",
                             "white_outside_after", "pial_inside_after"})
     CHECK(scalar_of(session, made[count].get<std::string>()) == 0);
-  CHECK(scalar_of(session, made["passes"].get<std::string>()) == 1);
+  CHECK(scalar_of(session, made["steps"].get<std::string>()) == 0 && scalar_of(session, made["offset"].get<std::string>()) == 0);
   const auto record = std::dynamic_pointer_cast<cl::Manifold>(session.object(made["record"].get<std::string>()));
   CHECK(record && record->property("n_vertices") == 1);
 
@@ -107,18 +106,14 @@ int main() {
     const Json m = repaired.arguments["made"];
     CHECK(scalar_of(session, m["white_outside_before"].get<std::string>()) == 5 && scalar_of(session, m["white_outside_after"].get<std::string>()) == 0);
     CHECK(scalar_of(session, m["pial_inside_after"].get<std::string>()) == 0 && scalar_of(session, m["white_crossing_after"].get<std::string>()) == 0);
-    CHECK(scalar_of(session, m["passes"].get<std::string>()) >= 1);
-    const auto fixed = values_of<double>(*std::dynamic_pointer_cast<cl::Manifold>(session.object(m["white"].get<std::string>()))->array("positions"));
-    for (std::size_t v = 0; v < white_sphere.positions.size() / 3; ++v) {
-      const bool moved = std::find(std::begin(pushed), std::end(pushed), v) != std::end(pushed);
-      if (moved) CHECK(radius_at(fixed, v) < 12 && radius_at(fixed, v) > 11);   // back inside the pial, a gap's reach below it
-      else CHECK(std::equal(fixed.begin() + 3 * v, fixed.begin() + 3 * v + 3, through.positions.begin() + 3 * v));
-    }
-    CHECK(values_of<double>(*std::dynamic_pointer_cast<cl::Manifold>(session.object(m["pial"].get<std::string>()))->array("positions")) == pial_sphere.positions);
+    CHECK(scalar_of(session, m["steps"].get<std::string>()) >= 1 && scalar_of(session, m["white_pial_crossing_after"].get<std::string>()) == 0);
+    const auto kept = values_of<double>(*std::dynamic_pointer_cast<cl::Manifold>(session.object(m["white"].get<std::string>()))->array("positions"));
+    CHECK(kept == through.positions);   // the white crosses nothing of its own: it is kept, and the pial regrown outside it
+    const auto regrown = values_of<double>(*std::dynamic_pointer_cast<cl::Manifold>(session.object(m["pial"].get<std::string>()))->array("positions"));
+    for (const auto v : pushed) CHECK(radius_at(regrown, v) > radius_at(kept, v));
   }
 
-  // the smoothing fallback: a noisy pair the passes leave crossing each other with every vertex on its right side: without the fallback (no times) the crossings stay;
-  // with it, the crossing patch is smoothed (the time and the patch recorded) and nothing crosses; the options, with their defaults, are in the derivation
+  // a noisy pair crossing itself and each other: nothing crosses after; the options, with their defaults, are in the derivation
   {
     std::mt19937 gen(5);
     Sphere noisy_white = white_sphere, noisy_pial = pial_sphere;
@@ -132,14 +127,13 @@ int main() {
     const Operation smooth = session.run("repair_white_pial", {{"white", nw->id()}, {"pial", np->id()}, {"gap", 0.1}});
     CHECK(bare.applied() && smooth.applied() && bare.arguments["made"]["white"] != smooth.arguments["made"]["white"]);   // other options, other ids
     if (bare.applied() && smooth.applied()) {
-      const Json b = bare.arguments["made"], m = smooth.arguments["made"];
-      CHECK(scalar_of(session, b["white_pial_crossing_before"].get<std::string>()) > 400 && scalar_of(session, b["white_pial_crossing_after"].get<std::string>()) > 0);
-      CHECK(scalar_of(session, b["white_crossing_after"].get<std::string>()) == 0 && scalar_of(session, b["white_outside_after"].get<std::string>()) == 0 && scalar_of(session, b["smoothing_time"].get<std::string>()) == 0);
-      CHECK(scalar_of(session, m["white_pial_crossing_before"].get<std::string>()) == scalar_of(session, b["white_pial_crossing_before"].get<std::string>()));
-      CHECK(scalar_of(session, m["white_pial_crossing_after"].get<std::string>()) == 0 && scalar_of(session, m["white_crossing_after"].get<std::string>()) == 0 && scalar_of(session, m["pial_crossing_after"].get<std::string>()) == 0);
-      CHECK(scalar_of(session, m["smoothing_time"].get<std::string>()) == 1 && scalar_of(session, m["smoothed_vertices"].get<std::string>()) > 0);
-      CHECK(smooth.arguments["made"]["white"] != bare.arguments["made"]["white"]);   // the options are in the derivation: other options, other ids
-      const Operation again = session.run("repair_white_pial", {{"white", nw->id()}, {"pial", np->id()}, {"gap", 0.1}, {"smoothing_times", Json::array({1, 2, 4, 8, 16, 32, 64})}, {"smoothing_rings", 2}});
+      const Json m = smooth.arguments["made"];
+      CHECK(scalar_of(session, m["white_pial_crossing_before"].get<std::string>()) > 400 && scalar_of(session, m["white_crossing_before"].get<std::string>()) > 0);
+      for (const char* count : {"white_pial_crossing_after", "white_crossing_after", "pial_crossing_after", "white_outside_after", "pial_inside_after"})
+        CHECK(scalar_of(session, m[count].get<std::string>()) == 0);
+      CHECK(scalar_of(session, m["steps"].get<std::string>()) >= 1 && scalar_of(session, m["mean_moved"].get<std::string>()) > 0);
+      const Operation again = session.run("repair_white_pial", {{"white", nw->id()}, {"pial", np->id()}, {"gap", 0.1}, {"smoothing_times", Json::array({1, 2, 4, 8, 16, 32, 64})}, {"smoothing_rings", 2},
+                                                                 {"share", 0.9}, {"least", 0.0}, {"step_share", 0.5}, {"tolerance", 1e-3}, {"max_steps", 500}});
       CHECK(again.applied() && again.arguments["made"] == m);   // the defaults stated are the defaults: the same ids
     }
   }
@@ -156,7 +150,10 @@ int main() {
   CHECK(refusal({{"white", coarse->id()}, {"pial", pial->id()}, {"gap", 0.1}}, "not of one topology"));
   CHECK(refusal({{"white", white->id()}, {"pial", pial->id()}}, "`gap` is a number to state"));
   CHECK(refusal({{"white", white->id()}, {"pial", pial->id()}, {"gap", 0.0}}, "above 0"));
-  CHECK(refusal({{"white", white->id()}, {"pial", pial->id()}, {"gap", 0.1}, {"max_passes", 0}}, "at least 1"));
+  CHECK(refusal({{"white", white->id()}, {"pial", pial->id()}, {"gap", 0.1}, {"max_steps", 0}}, "at least 1"));
+  CHECK(refusal({{"white", white->id()}, {"pial", pial->id()}, {"gap", 0.1}, {"share", 1.0}}, "between 0 and 1"));
+  CHECK(refusal({{"white", white->id()}, {"pial", pial->id()}, {"gap", 0.1}, {"step_share", 0.0}}, "above 0"));
+  CHECK(refusal({{"white", white->id()}, {"pial", pial->id()}, {"gap", 0.1}, {"least", -1.0}}, "0 or more"));
   CHECK(refusal({{"white", white->id()}, {"pial", pial->id()}, {"gap", "wide"}}, "finite number"));
   CHECK(refusal({{"white", white->id()}, {"pial", pial->id()}, {"gap", 0.1}, {"smoothing_times", Json::array({2.0, 1.0})}}, "above 0 and increasing"));
   CHECK(refusal({{"white", white->id()}, {"pial", pial->id()}, {"gap", 0.1}, {"smoothing_times", 4.0}}, "list of times"));

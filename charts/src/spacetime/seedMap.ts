@@ -89,7 +89,7 @@ export function drawSeedMap(axes: SeedMapAxes, input: SeedMapInput, options: See
   }
   const surfaceOn = (ax: Axes, field: Field, colormap: string, clim: Limits, name: string): Surface => {
     // unlit and double-sided: the colour IS the datum (no shading), whichever way the faces are wound
-    const s = ax.surface(placementOf(surface) as MeshPlacement, { scalar: valuesOf(field), clim, doubleSided: true, shading: 'unlit' })
+    const s = ax.surface(placementOf(surface) as MeshPlacement, { scalar: valuesOf(field), clim, doubleSided: true, shading: 'unlit', timepoint: 0 })   // one frame: a playing clock must not move it
     s.colormap = colormap
     ax.title = name
     drawables.push(s)
