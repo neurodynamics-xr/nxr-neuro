@@ -17,6 +17,8 @@
 #include "nxr/io/classes/classes.h"
 #include "nxr/io/task/commands.h"
 #include "nxr/session/describe.h"
+#include "nxr/io/classes/object_properties.h"
+#include "nxr/io/object_store.h"
 #include "nxr/session/session.h"
 
 namespace cl = nxr::io::classes;
@@ -88,6 +90,15 @@ int main() {
   CHECK(!convolution->array("weights")->in_memory() && bytes_of(convolution->array("weights")) == bytes_of(floats(54, 0.3, {2, 1, 3, 3, 3})));
   CHECK(convolution->form() == "convolution" && convolution->property("library") == "L-F02");
 
+  {   // the volumes the convolution reads and writes, as the package's own store holds them (what another process reads, with no memory store): volumes,
+      // kept with their placement (a store's manifold of rank 3 with no placement reads as a tetrahedral mesh)
+    const auto store = nxr::io::ObjectStore::open(fs::path(ds) / "S1.nxr.zarr" / "store.sqlite", true);
+    for (const auto& v : {volume, out_volume}) {
+      const Json kind = nxr::io::classes::properties_of(store.database(), v->id()).value("kind", Json());
+      if (kind != "volume") std::printf("  %s kept as %s\n", v->name().c_str(), kind.dump().c_str());
+      CHECK(kind == "volume");
+    }
+  }
   // read back from a fresh open, by name: the form, the numbers and the arrays by role
   auto again = cl::Dataset::open(ds)->subject("S1");
   const auto conv_back = again->operator_("convolution");
