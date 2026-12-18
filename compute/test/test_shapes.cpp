@@ -45,6 +45,10 @@ int main() {
   EXPECT(std::abs(g::morletBand(10.0, 8.0, 12.0) - 1) < 1e-15 && std::abs(g::morletBand(12.0, 8.0, 12.0) - 0.5) < 1e-12, "Morlet band: unit peak, half maximum at the band's edge");
   EXPECT(std::abs(g::mexicanHat(7.0, 7.0) - 1) < 1e-15 && g::mexicanHat(0.0, 7.0) == 0 && std::abs(g::mexicanHat(g::mexicanHatReach(7.0, 1e-3), 7.0) - 1e-3) < 1e-12
          && std::abs(g::mexhatScale(lam, t) - lam * t * std::exp(-lam * t)) < 1e-16, "Mexican hat: unit peak at the centre, its reach; the scale form t lambda e^(-t lambda)");
+  EXPECT(g::logGabor(0.4, 0.4, 0.55) == 1 && g::logGabor(0.0, 0.4, 0.55) == 0 && g::logGabor(-1.0, 0.4, 0.55) == 0
+         && std::abs(g::logGabor(0.4 * 0.55, 0.4, 0.55) - std::exp(-0.5)) < 1e-15 && std::abs(g::logGabor(0.4 / 0.55, 0.4, 0.55) - std::exp(-0.5)) < 1e-15
+         && g::gain("log_gabor", Eigen::VectorXd::Constant(1, 0.3), {{"centre", 0.4}, {"kappa", 0.55}})(0) == cd(g::logGabor(0.3, 0.4, 0.55)),
+         "log-Gabor: unit peak at the centre, exp(-1/2) one shape factor away on the log axis, 0 at x <= 0, by name");
   EXPECT(g::itersine(0.0) == 1 && g::itersine(1.5) == 0 && std::abs(g::amor(6.0) - 2) < 1e-15 && std::abs(g::bump(5.0) - 2) < 1e-15
          && std::abs(g::morse(std::pow(20.0 / 3.0, 1.0 / 3.0), 20.0, 3.0) - 2) < 1e-12, "itersine, Amor, bump and Morse peaks");
   {   // the unit-energy Gabor atom: its Fourier transform's squared norm over nu > 0 integrates to 1/2 of 2 pi ... checked as the closed form at its centre

@@ -106,6 +106,17 @@
   makes the frequencies (a points manifold, one a bin, its positions the signed frequencies along the lattice's axes), the complex spectrum and the radius; inverse
   makes the real field on the volume or, with `read_shape`, on a finer lattice made with the same first point and the step divided by the count ratio. On every face
   (Python `Session.lattice_fourier`, web `session.lattice_fourier`, the types). Cost O(N log N) for N voxels, the whole field on the host in one pass; no device engine yet.
+- BANKS ON A LATTICE'S FREQUENCY RADIUS (L-F02 on a volume; `nxr::geometry::lattice_spectrum::readBank`, `bandGain`; the shape `log_gabor` of the shared gain library): a member is a real
+  shape of one coordinate of `nxr/signal/shapes.h` with its parameters and a stated multiplier, read at the half spectrum's wavenumber |k| (a shape of a wavenumber or of any
+  coordinate) or at the Laplacian's eigenvalue (2 pi |k|)^2 (a shape of lambda), never a filter of its own. `riesz_order` 0 reads the band, 1 the band and its three Riesz parts
+  i k_a / |k| (the monogenic signal's even and odd parts), 2 the Riesz transform twice, -k_a k_b / |k|^2 (six components; the Hessian of a Gaussian when the band is lambda e^(-lambda s^2 / 2)).
+  One inverse transform a member and component, read at the volume's points or, `read_shape`, at a finer lattice (the spectrum zero padded). `bandGain` is the factor white noise of
+  unit variance is scaled by (the root mean square of the gain over the source lattice's frequencies). THE MAKE `lattice_bank` (made.band | even, odd_0..2 | h_00 ... h_12: fields of
+  [voxels x levels]; made.levels and made.noise_gain). The new shape `log_gabor` (`logGabor`): exp(-ln^2(x / centre) / (2 ln^2 kappa)), unit peak at the centre.
+- THE POINTWISE STEPS OF A BANK'S READS (`nxr::geometry::lattice_pointwise`): `symmetricEigen` (L-P12: the eigenvalues of a symmetric 3 x 3 field, descending, and the unit eigenvector of the
+  largest, at every voxel and level), `argmaxLevels` (L-P13: the best level of a bank and a parabolic refinement between levels, on the logarithm of the values when asked) and `monogenic`
+  (L-T02 on a lattice: amplitude, phase in [0, pi] with pi at the centre of a dark sheet, and the orientation, through riesz.h's `amplitude`, `phase` and `orientation`, the functions the cortex uses).
+  THE MAKES `lattice_symmetric_eigen`, `lattice_argmax_levels` and `lattice_monogenic`. On every face (Python and web methods of the same names, the types). L-P12 and L-P13 are proposals for the library.
 
 ### Changed
 - A LABELLING IS AN INTEGER FIELD into its lookup table (`Field::labelling`, its parts `Field::parts`; Python `Field.labelling`, `.parts`; wasm

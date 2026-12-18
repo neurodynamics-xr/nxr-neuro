@@ -266,6 +266,16 @@ export declare class Session {
    *  and the `volume` it was made from): values, a real field on the volume, or on the finer lattice made as `lattice` when `read_shape` (three counts, each at least the volume's) is
    *  given (zero-padded spectrum, band-limited interpolation); the ids derive from the inputs and the options */
   lattice_fourier(direction: 'forward' | 'inverse', options?: { field?: Field | string; spectrum?: Field | string; volume?: Manifold | string; read_shape?: [number, number, number] }): Applied;
+  /** a bank read on a lattice (L-F02 on the frequency radius), made in the session: `spectrum` (made by lattice_fourier), the `volume` it was made from, `members` (a level each: a shape of the
+   *  shared gain library with its parameters and a multiplier, no default), `riesz_order` (no default: 0 the band, 1 the band and its three Riesz parts, 2 the Riesz transform twice) and
+   *  optionally `read_shape` (a finer lattice). `arguments.made`: band | even, odd_0..2 | h_00, h_11, h_22, h_01, h_02, h_12 (fields of [voxels x levels]), levels, noise_gain */
+  lattice_bank(spectrum: Field | string, volume: Manifold | string, members: Array<{ shape: string; parameters?: Record<string, number>; multiplier: number }>, riesz_order: 0 | 1 | 2, read_shape?: [number, number, number] | null): Applied;
+  /** the eigen-decomposition of a symmetric 3 x 3 field (L-P12) at every voxel and level; `arguments.made`: largest, middle, smallest, direction_0..2 (the largest's unit eigenvector) */
+  lattice_symmetric_eigen(h_00: Field | string, h_11: Field | string, h_22: Field | string, h_01: Field | string, h_02: Field | string, h_12: Field | string): Applied;
+  /** the best level of a bank (L-P13) at every voxel; `arguments.made`: best, level (refined by a parabola, on the logarithm when `logarithmic`), index */
+  lattice_argmax_levels(score: Field | string, level_values: number[], logarithmic: boolean): Applied;
+  /** the monogenic signal (L-T02 on a lattice) of a bank's order-1 read; `arguments.made`: amplitude, phase, orientation_0..2 */
+  lattice_monogenic(even: Field | string, odd_0: Field | string, odd_1: Field | string, odd_2: Field | string): Applied;
   /** a manifold's Betti numbers (L-ME19) found on request and kept as its rows (`boundary`: the operator of cells 1 to 2 of a surface whose edges an operator names); the applied operation's `note` is the JSON {betti, euler_characteristic} */
   homology(manifold: Manifold | string, options?: { boundary?: Operator | string }): Applied;
   /** the Betti numbers of a mask (L-ME19): `field` one channel on a volume, `threshold` (no default); made as a record (arguments.made.record, fields b0, b1, b2) */

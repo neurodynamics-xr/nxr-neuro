@@ -502,6 +502,16 @@ export function coreApi(M, NxrError) {
       const { field, spectrum, volume, read_shape } = options;
       return this.run('lattice_fourier', given({ direction, field: field ? idOf(field) : null, spectrum: spectrum ? idOf(spectrum) : null, volume: volume ? idOf(volume) : null, read_shape }));
     }
+    /** a bank read on a lattice (L-F02 on the frequency radius) made in the session: `spectrum` (made by lattice_fourier), the `volume` it was made from, `members` ([{shape, parameters, multiplier}]:
+     *  a level each, shapes of the shared gain library), `riesz_order` (0 the band, 1 the band and its Riesz parts, 2 the Riesz transform twice) and optionally `read_shape` (a finer lattice);
+     *  the made ids in the result's arguments.made: band | even, odd_0..2 | h_00, h_11, h_22, h_01, h_02, h_12 (fields [voxels x levels]), levels and noise_gain */
+    lattice_bank(spectrum, volume, members, riesz_order, read_shape = null) { return this.run('lattice_bank', given({ spectrum: idOf(spectrum), volume: idOf(volume), members, riesz_order, read_shape })); }
+    /** the eigen-decomposition of a symmetric 3 x 3 field (L-P12) at every voxel and level: the six components as fields; arguments.made: largest, middle, smallest, direction_0..2 */
+    lattice_symmetric_eigen(h_00, h_11, h_22, h_01, h_02, h_12) { return this.run('lattice_symmetric_eigen', { h_00: idOf(h_00), h_11: idOf(h_11), h_22: idOf(h_22), h_01: idOf(h_01), h_02: idOf(h_02), h_12: idOf(h_12) }); }
+    /** the best level of a bank (L-P13) at every voxel: `score` [voxels x levels], `level_values`, `logarithmic` (no default); arguments.made: best, level (refined), index */
+    lattice_argmax_levels(score, level_values, logarithmic) { return this.run('lattice_argmax_levels', { score: idOf(score), level_values, logarithmic }); }
+    /** the monogenic signal (L-T02 on a lattice) of a bank's order-1 read; arguments.made: amplitude, phase, orientation_0..2 */
+    lattice_monogenic(even, odd_0, odd_1, odd_2) { return this.run('lattice_monogenic', { even: idOf(even), odd_0: idOf(odd_0), odd_1: idOf(odd_1), odd_2: idOf(odd_2) }); }
     /** a manifold's Betti numbers (L-ME19: pieces, independent loops, cavities, over the field with two elements) found on request and kept as its rows; `options.boundary` the operator
      *  of cells 1 to 2 of a surface whose edges are named by an operator (an intrinsic triangulation). A manifold with rows is answered from them, reading no array. The applied
      *  operation's `note` is the JSON {betti, euler_characteristic} */

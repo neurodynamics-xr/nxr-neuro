@@ -264,6 +264,35 @@ class Session:
                  **({} if volume is None else {"volume": _id(volume)}), **({} if read_shape is None else {"read_shape": [int(n) for n in read_shape]})}
         return self.do("lattice_fourier", **given)
 
+    def lattice_bank(self, spectrum, volume, members, riesz_order: int, read_shape=None) -> dict:
+        """A BANK READ ON A LATTICE (L-F02 on the lattice's frequency radius) made in the session: `spectrum` (made by `lattice_fourier`), the `volume` it was made from, `members` (a list of
+        {"shape": a real shape of one coordinate of the shared gain library, "parameters": {name: number}, "multiplier": number (no default)}: each one a level) and `riesz_order` (no default): 0 the
+        band alone, 1 the band and its three Riesz parts i k_a / |k| times it (even and odd parts of the monogenic signal), 2 the Riesz transform twice (-k_a k_b / |k|^2 times the band:
+        the six components of a Hessian when the band is lambda exp(-lambda s^2 / 2)). A shape of a wavenumber (log_gabor, gaussian, ...) is evaluated at |k| in cycles per mm; a shape of lambda
+        (heat, mexhat_scale, mexican_hat, ...) at (2 pi |k|)^2. `read_shape` (three counts, each at least the volume's) reads at a finer lattice (the spectrum zero padded; `made["lattice"]`).
+        `result["arguments"]["made"]`: `band`, or `even`, `odd_0`, `odd_1`, `odd_2`, or `h_00`, `h_11`, `h_22`, `h_01`, `h_02`, `h_12`: fields on the volume of [voxels x levels] values; `levels`
+        (a points manifold, one a level) and `noise_gain` (on it: sqrt(mean over the source lattice's frequencies of the gain squared), what white noise of unit variance is scaled by)"""
+        given = {"spectrum": _id(spectrum), "volume": _id(volume), "members": members, "riesz_order": int(riesz_order),
+                 **({} if read_shape is None else {"read_shape": [int(n) for n in read_shape]})}
+        return self.do("lattice_bank", **given)
+
+    def lattice_symmetric_eigen(self, h_00, h_11, h_22, h_01, h_02, h_12) -> dict:
+        """THE EIGEN-DECOMPOSITION OF A SYMMETRIC 3 x 3 FIELD (L-P12) at every voxel and level, made in the session: the six components (fields on one volume, [voxels x levels], e.g. a bank's
+        order-2 read). `made`: `largest`, `middle`, `smallest` (eigenvalues, descending) and `direction_0`, `direction_1`, `direction_2` (the unit eigenvector of the largest; its first non-zero
+        component positive: an axis, not an arrow)"""
+        return self.do("lattice_symmetric_eigen", h_00=_id(h_00), h_11=_id(h_11), h_22=_id(h_22), h_01=_id(h_01), h_02=_id(h_02), h_12=_id(h_12))
+
+    def lattice_argmax_levels(self, score, level_values, logarithmic: bool) -> dict:
+        """THE BEST LEVEL OF A BANK (L-P13) at every voxel, made in the session: `score` (a field [voxels x levels]), `level_values` (the value of each level) and `logarithmic` (no default: the
+        refinement between levels is on the logarithm of the values). `made`: `best` (the best score), `level` (the level value refined by a parabola through the best and its neighbours, limited to
+        half a step; the first and last levels are not refined) and `index`"""
+        return self.do("lattice_argmax_levels", score=_id(score), level_values=[float(v) for v in level_values], logarithmic=bool(logarithmic))
+
+    def lattice_monogenic(self, even, odd_0, odd_1, odd_2) -> dict:
+        """THE MONOGENIC SIGNAL (L-T02 on a lattice) of a bank's order-1 read, made in the session: `even` and the three `odd_*` parts. `made`: `amplitude` sqrt(f^2 + |R|^2), `phase`
+        atan2(|R|, f) in [0, pi] (pi at the centre of a dark sheet) and `orientation_0..2` (R / |R|; not a number where |R| = 0), each [voxels x levels]"""
+        return self.do("lattice_monogenic", even=_id(even), odd_0=_id(odd_0), odd_1=_id(odd_1), odd_2=_id(odd_2))
+
     def homology(self, manifold=None, *, boundary=None, field=None, threshold: float | None = None) -> dict:
         """A MANIFOLD'S BETTI NUMBERS (L-ME19: b0 pieces, b1 independent loops, b2 cavities, over the field with two elements), found on request and kept as its rows
         (in the open subject's package when it is stored, on the made object otherwise). `manifold` alone: a surface, tetrahedral mesh, graph, points, line, volume or

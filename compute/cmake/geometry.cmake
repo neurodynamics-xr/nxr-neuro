@@ -18,6 +18,7 @@ target_sources(nxr_compute PRIVATE
   src/geometry/intrinsic_surface.cpp
   src/geometry/lattice.cpp
   src/geometry/lattice_spectrum.cpp
+  src/geometry/lattice_pointwise.cpp
   src/geometry/nearest.cpp
   src/geometry/normalize_delaunay.cpp
   src/geometry/normals.cpp
@@ -161,6 +162,9 @@ if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
   add_executable(test_lattice test/test_lattice.cpp)
   target_link_libraries(test_lattice PRIVATE nxr_compute)
   add_test(NAME test_lattice COMMAND test_lattice)
+  add_executable(test_lattice_pointwise test/test_lattice_pointwise.cpp)
+  target_link_libraries(test_lattice_pointwise PRIVATE nxr_compute)
+  add_test(NAME test_lattice_pointwise COMMAND test_lattice_pointwise)
   add_executable(test_lattice_spectrum test/test_lattice_spectrum.cpp)
   target_link_libraries(test_lattice_spectrum PRIVATE nxr_compute)
   add_test(NAME test_lattice_spectrum COMMAND test_lattice_spectrum)

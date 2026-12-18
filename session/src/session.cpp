@@ -657,7 +657,10 @@ bool Session::dispatch(const Operation& op, State& s) {
   }
   if (makes::is_lattice_make(n)) {   // a volume's spectrum: the objects it reads are found by id in this copy
     const Json ids = a.value("made", Json::object());
-    if (ids.empty()) throw Refused(n + ": its made objects have no ids (propose it)");
+    if (ids.empty()) {
+      (void)makes::lattice_ids(n, a);   // arguments that do not fit are refused here with their reason (std::invalid_argument)
+      throw Refused(n + ": its made objects have no ids (propose it)");
+    }
     bool held = true;   // the same inputs and options made them before, or the sequencer's echo brought them
     for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
     if (held) return false;

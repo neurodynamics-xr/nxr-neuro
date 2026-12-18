@@ -11,7 +11,7 @@
 //   green         green 1/λ; screened 1/(λ + κ²); fractional λ^s; dirac_inverse 1/μ (the potential of a Hodge–Dirac coefficient)
 //   derivatives   derivative iω; integral 1/(iω); delay e^(−iωτ); quadrature −i sign ω (the analytic signal's imaginary part); leaky_integrator
 //                 1/(1 + iωτ); dirac μ
-//   windows       gaussian; box; meyer_nu; meyer_band; morlet_band; mexican_hat (unit peak at a centre); mexhat_scale tλe^(−tλ); gsp_scaling;
+//   windows       gaussian; box; meyer_nu; meyer_band; morlet_band; mexican_hat (unit peak at a centre); mexhat_scale tλe^(−tλ); log_gabor (Gaussian in the log of a wavenumber); gsp_scaling;
 //                 itersine; morse; amor; bump; gabor_unit_energy; raised_cosine_band; temporal_bandpass; kind_indicator (a Hodge–Dirac mode's kind)
 //   joint         gabor_packet (λ, f); travelling_wave (λ, f); resonator (f); matern (λ, f)
 //
@@ -82,6 +82,9 @@ double morletBand(double x, double lo, double hi);
 double mexicanHat(double lambda, double centre);
 /** The λ above the hat's peak where its gain falls to `floor`: how far modes must reach for the hat within `floor`. */
 double mexicanHatReach(double centre, double floor = 1e-3);
+/** The log-Gabor band: exp(−ln²(x/centre) / (2 ln²κ)), UNIT peak at x = centre (> 0), a Gaussian in ln x of width ln κ (the band's shape factor κ in (0, 1)); 0 at x ≤ 0. The coordinate
+ *  is a wavenumber (cycles per length, a lattice's frequency radius). Throws unless centre > 0 and 0 < κ < 1. */
+double logGabor(double x, double centre, double kappa);
 /** t λ e^(−t λ) (GSPBox's Mexican hat at scale t; peak e^(−1) at λ = 1/t). */
 double mexhatScale(double lambda, double t);
 /** GSPBox's scaling function: 1.2 e^(−1) · e^(−(λ / (0.4 λmin))⁴). */

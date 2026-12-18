@@ -8,7 +8,9 @@
 #include <map>
 #include <stdexcept>
 
+#include "nxr/geometry/lattice_pointwise.h"
 #include "nxr/geometry/lattice_spectrum.h"
+#include "nxr/signal/shapes.h"
 #include "nxr/io/classes/made_objects.h"
 #include "nxr/io/identity.h"
 
@@ -16,6 +18,7 @@ namespace nxr::session::makes {
 
 namespace cl = io::classes;
 namespace ls = geometry::lattice_spectrum;
+namespace lp = geometry::lattice_pointwise;
 using Object = std::function<std::shared_ptr<cl::Instance>(const std::string&)>;
 
 namespace {
@@ -209,33 +212,283 @@ Made fourier_make(const Object& object, const Json& a) {
   return made;
 }
 
+// ── the reads of a bank and their pointwise steps ──────────────────────────────────────────────────────────────────────────────
+// A reading is a field on the volume of [voxels x levels] values (the level fastest): a bank's member is a level.
+const char* kBank = "lattice_bank";
+const char* kEigen = "lattice_symmetric_eigen";
+const char* kArgmax = "lattice_argmax_levels";
+const char* kMonogenic = "lattice_monogenic";
+
+const std::array<const char*, 6> kHessianRoles{"h_00", "h_11", "h_22", "h_01", "h_02", "h_12"};
+
+int order_of(const Json& a, const char* operation) {
+  if (!a.contains("riesz_order") || !a["riesz_order"].is_number_integer()) refuse(operation, "`riesz_order` is 0 (the band), 1 (the band and its three Riesz parts) or 2 (the Riesz transform twice: six components); it has no default");
+  const std::int64_t order = a["riesz_order"].get<std::int64_t>();
+  if (order < 0 || order > 2) refuse(operation, "`riesz_order` is 0, 1 or 2, not " + std::to_string(order));
+  return static_cast<int>(order);
+}
+
+// the members as stated: {shape, parameters, multiplier}, each stated back
+Json members_of(const Json& a, const char* operation) {
+  if (!a.contains("members") || !a["members"].is_array() || a["members"].empty()) refuse(operation, "`members` is a list of at least one {shape, parameters, multiplier}");
+  Json out = Json::array();
+  for (const auto& m : a["members"]) {
+    if (!m.is_object() || !m.contains("shape") || !m["shape"].is_string()) refuse(operation, "a member names its `shape` (a shape of the gain library)");
+    Json parameters = Json::object();
+    if (m.contains("parameters")) {
+      if (!m["parameters"].is_object()) refuse(operation, "a member's `parameters` are named numbers");
+      for (const auto& [key, value] : m["parameters"].items()) {
+        if (!value.is_number()) refuse(operation, "the parameter '" + key + "' of the shape '" + m["shape"].get<std::string>() + "' is a number");
+        parameters[key] = value.get<double>();
+      }
+    }
+    if (!m.contains("multiplier") || !m["multiplier"].is_number()) refuse(operation, "a member states its `multiplier` (it has no default; 1 for none)");
+    out.push_back(Json{{"shape", m["shape"].get<std::string>()}, {"parameters", parameters}, {"multiplier", m["multiplier"].get<double>()}});
+  }
+  return out;
+}
+
+std::vector<ls::BankMember> bank_members(const Json& members, const char* operation) {
+  std::vector<ls::BankMember> out;
+  for (const auto& m : members) {
+    ls::BankMember member;
+    member.shape = m["shape"].get<std::string>();
+    for (const auto& [key, value] : m["parameters"].items()) member.parameters[key] = value.get<double>();
+    member.multiplier = m["multiplier"].get<double>();
+    try {
+      (void)nxr::spectral::shapes::shape(member.shape);
+    } catch (const std::invalid_argument& e) {
+      refuse(operation, e.what());
+    }
+    out.push_back(member);
+  }
+  return out;
+}
+
+Json bank_parameters(const Json& a) {
+  Json p{{"riesz_order", order_of(a, kBank)}, {"members", members_of(a, kBank)}};
+  if (a.contains("read_shape") && !a["read_shape"].is_null()) {
+    if (!a["read_shape"].is_array() || a["read_shape"].size() != 3) refuse(kBank, "`read_shape` is the three counts of the lattice read");
+    Json shape = Json::array();
+    for (const auto& n : a["read_shape"]) {
+      if (!n.is_number_integer() || n.get<std::int64_t>() < 1) refuse(kBank, "`read_shape` holds whole numbers of at least 1");
+      shape.push_back(n.get<std::int64_t>());
+    }
+    p["read_shape"] = shape;
+  }
+  return p;
+}
+
+std::vector<std::string> component_roles(int order) {
+  if (order == 0) return {"band"};
+  if (order == 1) return {"even", "odd_0", "odd_1", "odd_2"};
+  return std::vector<std::string>(kHessianRoles.begin(), kHessianRoles.end());
+}
+
+// the same first point and the step divided by the count ratio: the lattice a finer read is on
+std::shared_ptr<cl::Manifold> finer_lattice(const Lattice& source, const ls::Counts& read, const std::string& id) {
+  std::vector<double> m(source.voxel_to_mm.begin(), source.voxel_to_mm.end());
+  for (std::size_t c = 0; c < 3; ++c)
+    for (std::size_t r = 0; r < 3; ++r) m[4 * r + c] *= static_cast<double>(source.counts[c]) / static_cast<double>(read[c]);
+  return cl::Manifold::volume({read[0], read[1], read[2]}, m, source.manifold->property("axes").get<std::vector<std::string>>(), source.manifold->name() + " read", Json(), id);
+}
+
+std::shared_ptr<cl::Field> level_field(const std::shared_ptr<cl::Manifold>& on, std::vector<double> values, std::int64_t voxels, std::int64_t levels, const std::string& name, const std::string& unit, const std::string& id) {
+  if (levels == 1) return cl::Field::made(on, cl::memory_source(std::move(values), {voxels}), name, "scalar", unit, id);
+  return cl::Field::made(on, cl::memory_source(std::move(values), {voxels, levels}), name, "scalar", unit, id);
+}
+
+Made bank_make(const Object& object, const Json& a) {
+  const Json parameters = bank_parameters(a);
+  const Json ids = lattice_ids(kBank, a);
+  const auto spectrum = field_of(object(text_of(a, "spectrum", kBank)), kBank, "spectrum");
+  const Lattice source = lattice_of(object(text_of(a, "volume", kBank)), kBank, "volume");
+  const auto values = spectrum->array("values");
+  if (!values || values->size() != ls::bins(source.counts)) refuse(kBank, "`spectrum` (" + spectrum->name() + ") is not the half spectrum of the volume's lattice");
+  ls::Counts read = source.counts;
+  if (parameters.contains("read_shape"))
+    for (std::size_t k = 0; k < 3; ++k) read[k] = parameters["read_shape"][k].get<std::int64_t>();
+  const int order = parameters["riesz_order"].get<int>();
+  ls::BankReading reading;
+  try {
+    reading = ls::readBank(complexes_of(*values), source.counts, source.spacing, read, bank_members(parameters["members"], kBank), order);
+  } catch (const std::invalid_argument& e) {
+    refuse(kBank, e.what());
+  }
+  Made made;
+  std::shared_ptr<cl::Manifold> on = source.manifold;
+  if (read != source.counts) {
+    on = finer_lattice(source, read, ids["lattice"].get<std::string>());
+    made.push_back(on);
+  }
+  const std::int64_t n = ls::voxels(read), L = reading.levels;
+  const std::string unit = spectrum->property("unit").is_string() ? spectrum->property("unit").get<std::string>() : std::string();
+  const auto roles = component_roles(order);
+  for (std::size_t c = 0; c < roles.size(); ++c) made.push_back(level_field(on, std::move(reading.values[c]), n, L, spectrum->name() + " " + roles[c], unit, ids[roles[c]].get<std::string>()));
+  std::vector<double> positions(static_cast<std::size_t>(3 * L), 0.0);
+  for (std::int64_t l = 0; l < L; ++l) positions[static_cast<std::size_t>(3 * l)] = static_cast<double>(l);
+  const auto levels = cl::Manifold::points(cl::memory_source(std::move(positions), {L, 3}), spectrum->name() + " levels", Json{{"name", "level"}}, ids["levels"].get<std::string>());
+  made.push_back(levels);
+  made.push_back(cl::Field::made(levels, cl::memory_source(std::move(reading.band_gain), {L}), spectrum->name() + " noise gain", "scalar", "", ids["noise_gain"].get<std::string>()));
+  return made;
+}
+
+// the fields on one volume that a pointwise make reads, [voxels x levels] each
+struct Levels {
+  std::shared_ptr<cl::Manifold> on;
+  std::int64_t voxels = 0, levels = 0;
+  std::string unit;
+};
+std::vector<double> read_levels(const Object& object, const Json& a, const char* key, const char* operation, Levels& shape) {
+  const auto field = field_of(object(text_of(a, key, operation)), operation, key);
+  const auto on = manifold_under(field);
+  const Lattice lattice = lattice_of(on, operation, key);
+  const auto values = field->array("values");
+  const std::int64_t n = ls::voxels(lattice.counts);
+  if (!values || values->size() < n || values->size() % n != 0) refuse(operation, std::string("`") + key + "` (" + field->name() + ") holds a whole number of levels over the volume's " + std::to_string(n) + " voxels");
+  const std::int64_t levels = values->size() / n;
+  if (shape.on) {
+    if (shape.on->id() != on->id()) refuse(operation, std::string("`") + key + "` is on another volume than the first input");
+    if (shape.levels != levels) refuse(operation, std::string("`") + key + "` has " + std::to_string(levels) + " levels, the first input " + std::to_string(shape.levels));
+  } else {
+    shape.on = on;
+    shape.voxels = n;
+    shape.levels = levels;
+    shape.unit = field->property("unit").is_string() ? field->property("unit").get<std::string>() : std::string();
+  }
+  return reals_of(*values);
+}
+
+Made eigen_make(const Object& object, const Json& a) {
+  const Json ids = lattice_ids(kEigen, a);
+  Levels shape;
+  std::array<std::vector<double>, 6> h;
+  for (std::size_t c = 0; c < 6; ++c) h[c] = read_levels(object, a, kHessianRoles[c], kEigen, shape);
+  const auto e = lp::symmetricEigen(h, shape.voxels * shape.levels);
+  Made made;
+  const auto push = [&](const char* role, std::vector<double> v) { made.push_back(level_field(shape.on, std::move(v), shape.voxels, shape.levels, std::string(role), shape.unit, ids[role].get<std::string>())); };
+  push("largest", e.largest);
+  push("middle", e.middle);
+  push("smallest", e.smallest);
+  std::array<std::vector<double>, 3> direction;
+  for (auto& d : direction) d.resize(e.largest.size());
+  for (std::size_t i = 0; i < e.largest.size(); ++i)
+    for (std::size_t k = 0; k < 3; ++k) direction[k][i] = e.direction[3 * i + k];
+  push("direction_0", direction[0]);
+  push("direction_1", direction[1]);
+  push("direction_2", direction[2]);
+  return made;
+}
+
+Json argmax_parameters(const Json& a) {
+  if (!a.contains("level_values") || !a["level_values"].is_array() || a["level_values"].empty()) refuse(kArgmax, "`level_values` is the value of each level, one number a level");
+  Json values = Json::array();
+  for (const auto& v : a["level_values"]) {
+    if (!v.is_number()) refuse(kArgmax, "`level_values` holds numbers");
+    values.push_back(v.get<double>());
+  }
+  if (!a.contains("logarithmic") || !a["logarithmic"].is_boolean()) refuse(kArgmax, "`logarithmic` is true or false (it has no default): whether the refinement between levels is on the logarithm of their values");
+  return Json{{"level_values", values}, {"logarithmic", a["logarithmic"].get<bool>()}};
+}
+
+Made argmax_make(const Object& object, const Json& a) {
+  const Json parameters = argmax_parameters(a);
+  const Json ids = lattice_ids(kArgmax, a);
+  Levels shape;
+  const std::vector<double> score = read_levels(object, a, "score", kArgmax, shape);
+  const std::vector<double> values = parameters["level_values"].get<std::vector<double>>();
+  if (static_cast<std::int64_t>(values.size()) != shape.levels) refuse(kArgmax, "`level_values` has " + std::to_string(values.size()) + " values, the score has " + std::to_string(shape.levels) + " levels");
+  lp::LevelArgmax r;
+  try {
+    r = lp::argmaxLevels(score, shape.voxels, values, parameters["logarithmic"].get<bool>());
+  } catch (const std::invalid_argument& e) {
+    refuse(kArgmax, e.what());
+  }
+  Made made;
+  made.push_back(level_field(shape.on, std::move(r.best), shape.voxels, 1, "best", shape.unit, ids["best"].get<std::string>()));
+  made.push_back(level_field(shape.on, std::move(r.level), shape.voxels, 1, "level", "", ids["level"].get<std::string>()));
+  made.push_back(cl::Field::made(shape.on, cl::memory_source(std::move(r.index), {shape.voxels}), "level index", "scalar", "", ids["index"].get<std::string>()));
+  return made;
+}
+
+Made monogenic_make(const Object& object, const Json& a) {
+  const Json ids = lattice_ids(kMonogenic, a);
+  Levels shape;
+  const std::vector<double> even = read_levels(object, a, "even", kMonogenic, shape);
+  std::array<std::vector<double>, 3> odd;
+  for (std::size_t d = 0; d < 3; ++d) odd[d] = read_levels(object, a, ("odd_" + std::to_string(d)).c_str(), kMonogenic, shape);
+  const auto m = lp::monogenic(even, odd, shape.voxels, shape.levels);
+  Made made;
+  made.push_back(level_field(shape.on, m.amplitude, shape.voxels, shape.levels, "amplitude", shape.unit, ids["amplitude"].get<std::string>()));
+  made.push_back(level_field(shape.on, m.phase, shape.voxels, shape.levels, "phase", "rad", ids["phase"].get<std::string>()));
+  for (std::size_t d = 0; d < 3; ++d) made.push_back(level_field(shape.on, m.orientation[d], shape.voxels, shape.levels, "orientation " + std::to_string(d), "", ids["orientation_" + std::to_string(d)].get<std::string>()));
+  return made;
+}
+
 }  // namespace
 
-bool is_lattice_make(const std::string& name) { return name == kFourier; }
+bool is_lattice_make(const std::string& name) { return name == kFourier || name == kBank || name == kEigen || name == kArgmax || name == kMonogenic; }
 
 std::string lattice_library_row(const std::string& name) {
   if (name == kFourier) return "L-B01";
+  if (name == kBank) return "L-F02";
+  if (name == kEigen) return "L-P12";
+  if (name == kArgmax) return "L-P13";
+  if (name == kMonogenic) return "L-T02";
   throw std::invalid_argument(name + " is no lattice make");
 }
 
+namespace {
+std::vector<std::string> lattice_roles_of(const std::string& name, const Json& a);
+}
+
 std::vector<std::string> lattice_roles(const std::string& name, const Json& a) {
+  try {
+    return lattice_roles_of(name, a);
+  } catch (const std::invalid_argument&) {
+    return {};   // arguments that do not fit: the make refuses them when it is applied, with the reason
+  }
+}
+
+namespace {
+std::vector<std::string> lattice_roles_of(const std::string& name, const Json& a) {
   if (name == kFourier) {
     if (a.value("direction", std::string()) == "inverse") return fourier_reads_finer(a) ? std::vector<std::string>{"lattice", "values"} : std::vector<std::string>{"values"};
     return {"frequencies", "spectrum", "radius"};
   }
+  if (name == kBank) {
+    std::vector<std::string> roles;
+    if (a.contains("read_shape") && a["read_shape"].is_array()) roles.push_back("lattice");
+    for (const auto& r : component_roles(order_of(a, kBank))) roles.push_back(r);
+    roles.push_back("levels");
+    roles.push_back("noise_gain");
+    return roles;
+  }
+  if (name == kEigen) return {"largest", "middle", "smallest", "direction_0", "direction_1", "direction_2"};
+  if (name == kArgmax) return {"best", "level", "index"};
+  if (name == kMonogenic) return {"amplitude", "phase", "orientation_0", "orientation_1", "orientation_2"};
   return {};
 }
+}  // namespace
 
 Json lattice_ids(const std::string& name, const Json& a) {
   if (name == kFourier) {
     const Json p = fourier_parameters(a);
     return p["direction"] == "forward" ? derived(name, a, {"field"}, p) : derived(name, a, {"spectrum", "volume"}, p);
   }
+  if (name == kBank) return derived(name, a, {"spectrum", "volume"}, bank_parameters(a));
+  if (name == kEigen) return derived(name, a, {"h_00", "h_11", "h_22", "h_01", "h_02", "h_12"}, Json::object());
+  if (name == kArgmax) return derived(name, a, {"score"}, argmax_parameters(a));
+  if (name == kMonogenic) return derived(name, a, {"even", "odd_0", "odd_1", "odd_2"}, Json::object());
   throw std::invalid_argument(name + " is no lattice make");
 }
 
 Made lattice_make(const std::string& name, const Object& object, const Json& a) {
   if (name == kFourier) return fourier_make(object, a);
+  if (name == kBank) return bank_make(object, a);
+  if (name == kEigen) return eigen_make(object, a);
+  if (name == kArgmax) return argmax_make(object, a);
+  if (name == kMonogenic) return monogenic_make(object, a);
   throw std::invalid_argument(name + " is no lattice make");
 }
 

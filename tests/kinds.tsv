@@ -418,3 +418,5 @@ test_add_volume	integration
 test_store_volume	integration
 test_lattice_spectrum	unit
 test_make_lattice_fourier	unit
+test_lattice_pointwise	unit
+test_make_lattice_bank	unit

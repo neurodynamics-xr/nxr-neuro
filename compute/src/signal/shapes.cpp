@@ -67,6 +67,12 @@ double mexicanHat(double lambda, double centre) {
   const double x = lambda / centre;
   return x <= 0 ? 0.0 : x * std::exp(1.0 - x);
 }
+double logGabor(double x, double centre, double kappa) {
+  if (!(centre > 0) || !(kappa > 0 && kappa < 1)) throw std::invalid_argument("shapes::logGabor: a centre above 0 and a shape factor in (0, 1)");
+  if (!(x > 0)) return 0.0;
+  const double u = std::log(x / centre), w = std::log(kappa);
+  return std::exp(-u * u / (2 * w * w));
+}
 double mexicanHatReach(double centre, double floor) {
   if (!(centre > 0) || !(floor > 0 && floor < 1)) throw std::invalid_argument("shapes::mexicanHatReach: a centre above 0 and a floor in (0, 1)");
   double lo = 1.0, hi = 2.0;                                  // x e^(1-x) falls from 1 at x = 1: bracket then bisect
@@ -157,6 +163,8 @@ const std::vector<Entry>& table() {
      [](double x, double, const Parameters& q) { return cd(meyerBand(x, p(q, "lo"), p(q, "hi"), p(q, "half_width"))); }},
     {{"morlet_band", "windows", "any", {"lo", "hi"}, "exp(-z^2 / 2), z = (|x| - (lo + hi)/2) / sigma, FWHM hi - lo"}, [](double x, double, const Parameters& q) { return cd(morletBand(x, p(q, "lo"), p(q, "hi"))); }},
     {{"mexican_hat", "windows", "lambda", {"centre"}, "(lambda / c) exp(1 - lambda / c), unit peak at c"}, [](double x, double, const Parameters& q) { return cd(mexicanHat(x, p(q, "centre"))); }},
+    {{"log_gabor", "windows", "wavenumber", {"centre", "kappa"}, "exp(-ln(x / centre)^2 / (2 ln(kappa)^2)), unit peak at centre; 0 at x <= 0"},
+     [](double x, double, const Parameters& q) { return cd(logGabor(x, p(q, "centre"), p(q, "kappa"))); }},
     {{"mexhat_scale", "windows", "lambda", {"t"}, "t lambda exp(-t lambda)"}, [](double x, double, const Parameters& q) { return cd(mexhatScale(x, p(q, "t"))); }},
     {{"gsp_scaling", "windows", "lambda", {"lmin"}, "1.2 exp(-1) exp(-(lambda / (0.4 lmin))^4)"}, [](double x, double, const Parameters& q) { return cd(gspScaling(x, p(q, "lmin"))); }},
     {{"itersine", "windows", "any", {}, "sin(pi/2 cos^2(pi u / 2)) on |u| <= 1"}, [](double x, double, const Parameters&) { return cd(itersine(x)); }},

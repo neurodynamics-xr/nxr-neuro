@@ -88,6 +88,79 @@ void refusals() {
   CHECK(refused([] { ls::forward({}, {0, 2, 2}); }));
   CHECK(refused([] { ls::frequencyAxes({2, 2, 2}, {1, 0, 1}, 1); }));
 }
+// A BANK ON THE LATTICE: a plane wave of known frequency read through members of the shared gain library
+void a_bank_reads_a_plane_wave() {
+  const ls::Counts n{16, 12, 10};
+  const ls::Spacing h{0.5, 0.5, 0.5};
+  const int mx = 3, my = 2, mz = 1;   // the wave's bin
+  const double kx = mx / (n[0] * h[0]), ky = my / (n[1] * h[1]), kz = mz / (n[2] * h[2]), k = std::sqrt(kx * kx + ky * ky + kz * kz);
+  auto phase = [&](double i, double j, double l) { return 2 * kPi * (kx * i * h[0] + ky * j * h[1] + kz * l * h[2]); };
+  std::vector<double> x(static_cast<std::size_t>(ls::voxels(n)));
+  for (int i = 0; i < n[0]; ++i)
+    for (int j = 0; j < n[1]; ++j)
+      for (int l = 0; l < n[2]; ++l) x[static_cast<std::size_t>((i * n[1] + j) * n[2] + l)] = std::cos(phase(i, j, l));
+  const auto spectrum = ls::forward(x, n);
+  // order 1: a log-Gabor centred at the wave's wavenumber has gain 1 there; even part the wave, the odd parts -(k_a / |k|) sin
+  const ls::BankMember band{"log_gabor", {{"centre", k}, {"kappa", 0.55}}, 1.0};
+  const auto one = ls::readBank(spectrum, n, h, n, {band}, 1);
+  CHECK_EQ(one.components, 4);
+  CHECK_EQ(one.levels, 1);
+  double worst = 0;
+  const double dir[3] = {kx / k, ky / k, kz / k};
+  for (int i = 0; i < n[0]; ++i)
+    for (int j = 0; j < n[1]; ++j)
+      for (int l = 0; l < n[2]; ++l) {
+        const std::size_t v = static_cast<std::size_t>((i * n[1] + j) * n[2] + l);
+        worst = std::max(worst, std::abs(one.values[0][v] - std::cos(phase(i, j, l))));
+        for (int a = 0; a < 3; ++a) worst = std::max(worst, std::abs(one.values[static_cast<std::size_t>(1 + a)][v] + dir[a] * std::sin(phase(i, j, l))));
+      }
+  CHECK(worst < 1e-12);
+  // order 2: the Riesz transform twice of a band: -(k_a k_b / k^2) G cos
+  const ls::BankMember hat{"mexhat_scale", {{"t", 0.5 / (4 * kPi * kPi * k * k)}}, 2.0};   // G = 2 t lambda e^(-t lambda); t lambda = 1/2 at the wave: G = e^(-1/2)
+  const auto two = ls::readBank(spectrum, n, h, n, {hat}, 2);
+  CHECK_EQ(two.components, 6);
+  const double G = 2.0 * 0.5 * std::exp(-0.5);
+  const int pa[6] = {0, 1, 2, 0, 0, 1}, pb[6] = {0, 1, 2, 1, 2, 2};
+  worst = 0;
+  for (int i = 0; i < n[0]; ++i)
+    for (int j = 0; j < n[1]; ++j)
+      for (int l = 0; l < n[2]; ++l) {
+        const std::size_t v = static_cast<std::size_t>((i * n[1] + j) * n[2] + l);
+        for (int c = 0; c < 6; ++c) worst = std::max(worst, std::abs(two.values[static_cast<std::size_t>(c)][v] + dir[pa[c]] * dir[pb[c]] * G * std::cos(phase(i, j, l))));
+      }
+  CHECK(worst < 1e-12);
+  // two levels at once, read at a lattice twice as fine: the level is the fastest index
+  const ls::Counts fine{32, 24, 20};
+  const ls::BankMember off{"log_gabor", {{"centre", 2 * k}, {"kappa", 0.55}}, 1.0};
+  const auto both = ls::readBank(spectrum, n, h, fine, {band, off}, 0);
+  CHECK_EQ(static_cast<std::int64_t>(both.values[0].size()), 2 * ls::voxels(fine));
+  worst = 0;
+  const double g_off = std::exp(-std::pow(std::log(0.5), 2) / (2 * std::pow(std::log(0.55), 2)));
+  for (int i = 0; i < fine[0]; ++i)
+    for (int j = 0; j < fine[1]; ++j)
+      for (int l = 0; l < fine[2]; ++l) {
+        const std::size_t v = static_cast<std::size_t>((i * fine[1] + j) * fine[2] + l);
+        const double w = std::cos(phase(0.5 * i, 0.5 * j, 0.5 * l));
+        worst = std::max({worst, std::abs(both.values[0][v * 2] - w), std::abs(both.values[0][v * 2 + 1] - g_off * w)});
+      }
+  CHECK(worst < 1e-12);
+  // the noise factor of a constant gain is that gain; a band's is below its peak
+  CHECK(std::abs(ls::bandGain({"gaussian", {{"centre", 0.0}, {"sd", 1e9}}, 3.0}, n, h) - 3.0) < 1e-9);
+  CHECK(both.band_gain[0] > 0 && both.band_gain[0] < 1);
+}
+
+void bank_refusals() {
+  auto refused = [](auto&& fn) { try { fn(); } catch (const std::invalid_argument&) { return true; } return false; };
+  const ls::Counts n{4, 4, 4};
+  const std::vector<ls::cd> spectrum(static_cast<std::size_t>(ls::bins(n)));
+  const ls::Spacing h{1, 1, 1};
+  CHECK(refused([&] { ls::readBank(spectrum, n, h, n, {}, 0); }));
+  CHECK(refused([&] { ls::readBank(spectrum, n, h, n, {{"log_gabor", {{"centre", 0.2}, {"kappa", 0.55}}, 1.0}}, 3); }));
+  CHECK(refused([&] { ls::readBank(spectrum, n, h, n, {{"quadrature", {}, 1.0}}, 0); }));
+  CHECK(refused([&] { ls::readBank(spectrum, n, h, n, {{"gabor_packet", {}, 1.0}}, 0); }));
+  CHECK(refused([&] { ls::readBank(spectrum, n, h, n, {{"log_gabor", {{"centre", 0.2}, {"kappa", 1.5}}, 1.0}}, 0); }));
+  CHECK(refused([&] { ls::readBank(spectrum, n, h, n, {{"log_gabor", {{"centre", 0.2}}, 1.0}}, 0); }));
+}
 }  // namespace
 
 int main() {
@@ -96,5 +169,7 @@ int main() {
   the_radius_is_the_length_of_the_signed_frequency();
   a_band_limited_field_is_read_at_finer_points();
   refusals();
+  a_bank_reads_a_plane_wave();
+  bank_refusals();
   return nxrtest::finish("test_lattice_spectrum");
 }

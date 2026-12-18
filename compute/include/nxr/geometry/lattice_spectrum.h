@@ -13,9 +13,22 @@
 //   inverse(spectrum, counts)               the half spectrum of a lattice of `counts` -> real values (numpy irfftn)
 //   frequencyRadius(counts, spacing)        |k| of every bin of the half spectrum, cycles per length unit
 //   frequencyAxes(counts, spacing, axis)    the signed frequency of each index along one axis
+//
+// A BANK ON A LATTICE (L-F01 / L-M13 shapes of the shared gain library, read as L-F02 on the lattice's frequency radius; never a filter of its own): each member is a shape of
+// nxr/signal/shapes.h with its parameters stated, times a stated `multiplier`, evaluated at the frequency radius: at the wavenumber |k| (cycles per length) for a shape whose
+// coordinate is a wavenumber or any (log_gabor, gaussian, box, meyer_band, ...), at the Laplacian's eigenvalue lambda = (2 pi |k|)^2 for a shape whose coordinate is lambda
+// (heat, mexhat_scale, mexican_hat, ...). A member is read with `riesz_order` 0 (the band alone), 1 (the band, then the three Riesz components i k_a / |k| times it, the
+// monogenic signal's even and odd parts) or 2 (the Riesz transform twice times the band: -k_a k_b / |k|^2 times it, the six components of a Hessian when the band is
+// lambda e^(-lambda s^2 / 2), the second derivatives of the Gaussian of width s). The Riesz gain is 0 at |k| = 0.
+//
+//   readBank(spectrum, counts, spacing, read, members, order)    every member's components read at a lattice of `read` points (the spectrum embedded first when finer)
+//   bandGain(member, counts, spacing)                              sqrt(mean over the source lattice's frequencies of the member's gain squared): the factor white noise of unit variance is scaled by
+
 #include <array>
 #include <complex>
 #include <cstdint>
+#include <map>
+#include <string>
 #include <vector>
 
 namespace nxr::geometry::lattice_spectrum {
@@ -35,5 +48,19 @@ std::vector<cd> embed(const std::vector<cd>& spectrum, const Counts& counts, con
 
 std::vector<double> frequencyAxes(const Counts& counts, const Spacing& spacing, int axis);
 std::vector<double> frequencyRadius(const Counts& counts, const Spacing& spacing);
+
+struct BankMember {
+  std::string shape;                       // a shape of the gain library, real, one coordinate
+  std::map<std::string, double> parameters;
+  double multiplier = 1.0;
+};
+struct BankReading {
+  Counts read{};
+  int levels = 0, components = 0;
+  std::vector<std::vector<double>> values;   // a component each, [voxels x levels] row-major (the level fastest); order 1: even, odd along axis 0, 1, 2; order 2: xx, yy, zz, xy, xz, yz
+  std::vector<double> band_gain;             // a level each: bandGain of the member
+};
+BankReading readBank(const std::vector<cd>& spectrum, const Counts& counts, const Spacing& spacing, const Counts& read, const std::vector<BankMember>& members, int riesz_order);
+double bandGain(const BankMember& member, const Counts& counts, const Spacing& spacing);
 
 }  // namespace nxr::geometry::lattice_spectrum

@@ -5,6 +5,7 @@
 #include <string>
 
 #include "nxr/signal/fourier.h"
+#include "nxr/signal/shapes.h"
 
 namespace nxr::geometry::lattice_spectrum {
 
@@ -113,6 +114,89 @@ std::vector<double> frequencyRadius(const Counts& counts, const Spacing& spacing
   for (const double x : kx)
     for (const double y : ky)
       for (const double z : kz) out[at++] = std::sqrt(x * x + y * y + z * z);
+  return out;
+}
+
+namespace {
+namespace sh = nxr::spectral::shapes;
+
+// the member's gain at the radii (cycles per length): the shape's own coordinate decides whether it is read at |k| or at lambda = (2 pi |k|)^2
+std::vector<double> gainAt(const BankMember& m, const std::vector<double>& radius) {
+  const sh::Shape& shape = sh::shape(m.shape);
+  if (shape.complex || shape.joint) throw std::invalid_argument("lattice bank: the shape '" + m.shape + "' is " + (shape.joint ? "a function of two coordinates" : "complex") + ": a real shape of one coordinate is read on a lattice");
+  const bool lambda = shape.coordinate == "lambda";
+  if (!lambda && shape.coordinate != "wavenumber" && shape.coordinate != "any")
+    throw std::invalid_argument("lattice bank: the shape '" + m.shape + "' is a function of " + shape.coordinate + ", not of a wavenumber or an eigenvalue of the Laplacian");
+  if (!(m.multiplier == m.multiplier) || std::isinf(m.multiplier)) throw std::invalid_argument("lattice bank: the multiplier is finite");
+  Eigen::VectorXd x(static_cast<Eigen::Index>(radius.size()));
+  for (std::size_t i = 0; i < radius.size(); ++i) x(static_cast<Eigen::Index>(i)) = lambda ? (2 * M_PI * radius[i]) * (2 * M_PI * radius[i]) : radius[i];
+  const Eigen::VectorXcd g = sh::gain(m.shape, x, m.parameters);
+  std::vector<double> out(radius.size());
+  for (std::size_t i = 0; i < radius.size(); ++i) out[i] = m.multiplier * g(static_cast<Eigen::Index>(i)).real();
+  return out;
+}
+}  // namespace
+
+double bandGain(const BankMember& member, const Counts& counts, const Spacing& spacing) {
+  check(counts, "lattice bank");
+  const auto kx = frequencyAxes(counts, spacing, 0), ky = frequencyAxes(counts, spacing, 1);
+  std::vector<double> kz(static_cast<std::size_t>(counts[2]));   // every frequency of the third axis, not the half: the mean is over the whole lattice
+  for (std::int64_t i = 0; i < counts[2]; ++i) {
+    const std::int64_t s = i < (counts[2] + 1) / 2 ? i : i - counts[2];
+    kz[static_cast<std::size_t>(i)] = static_cast<double>(s) / (static_cast<double>(counts[2]) * spacing[2]);
+  }
+  std::vector<double> radius;
+  radius.reserve(static_cast<std::size_t>(voxels(counts)));
+  for (const double x : kx)
+    for (const double y : ky)
+      for (const double z : kz) radius.push_back(std::sqrt(x * x + y * y + z * z));
+  const std::vector<double> g = gainAt(member, radius);
+  double sum = 0;
+  for (const double v : g) sum += v * v;
+  return std::sqrt(sum / static_cast<double>(g.size()));
+}
+
+BankReading readBank(const std::vector<cd>& spectrum, const Counts& counts, const Spacing& spacing, const Counts& read, const std::vector<BankMember>& members, int riesz_order) {
+  check(counts, "lattice bank");
+  if (members.empty()) throw std::invalid_argument("lattice bank: a bank has at least one member");
+  if (riesz_order < 0 || riesz_order > 2) throw std::invalid_argument("lattice bank: the Riesz order is 0, 1 or 2, not " + std::to_string(riesz_order));
+  for (int a = 0; a < 3; ++a)
+    if (!(spacing[static_cast<std::size_t>(a)] > 0)) throw std::invalid_argument("lattice bank: the spacing of axis " + std::to_string(a) + " is above 0");
+  const std::vector<cd> embedded = embed(spectrum, counts, read);
+  Spacing fine{};
+  for (std::size_t a = 0; a < 3; ++a) fine[a] = spacing[a] * static_cast<double>(counts[a]) / static_cast<double>(read[a]);   // the finer lattice's step
+  const auto kx = frequencyAxes(read, fine, 0), ky = frequencyAxes(read, fine, 1), kz = frequencyAxes(read, fine, 2);
+  const std::size_t n = embedded.size(), nv = static_cast<std::size_t>(voxels(read)), L = members.size();
+  std::vector<double> radius(n);
+  std::vector<std::array<double, 3>> axes(n);
+  {
+    std::size_t at = 0;
+    for (const double x : kx)
+      for (const double y : ky)
+        for (const double z : kz) { axes[at] = {x, y, z}; radius[at++] = std::sqrt(x * x + y * y + z * z); }
+  }
+  BankReading out;
+  out.read = read;
+  out.levels = static_cast<int>(L);
+  out.components = riesz_order == 0 ? 1 : riesz_order == 1 ? 4 : 6;
+  out.values.assign(static_cast<std::size_t>(out.components), std::vector<double>(nv * L, 0.0));
+  const std::array<std::array<int, 2>, 6> pairs{{{0, 0}, {1, 1}, {2, 2}, {0, 1}, {0, 2}, {1, 2}}};
+  std::vector<cd> work(n);
+  for (std::size_t l = 0; l < L; ++l) {
+    const std::vector<double> g = gainAt(members[l], radius);
+    out.band_gain.push_back(bandGain(members[l], counts, spacing));
+    for (int c = 0; c < out.components; ++c) {
+      for (std::size_t i = 0; i < n; ++i) {
+        cd gain(g[i], 0);
+        if (riesz_order == 1 && c > 0) gain = radius[i] > 0 ? cd(0, axes[i][static_cast<std::size_t>(c - 1)] / radius[i]) * g[i] : cd(0, 0);
+        if (riesz_order == 2) gain = radius[i] > 0 ? cd(-axes[i][static_cast<std::size_t>(pairs[static_cast<std::size_t>(c)][0])] * axes[i][static_cast<std::size_t>(pairs[static_cast<std::size_t>(c)][1])] / (radius[i] * radius[i]) * g[i], 0) : cd(0, 0);
+        work[i] = embedded[i] * gain;
+      }
+      const std::vector<double> y = inverse(work, read);
+      auto& dest = out.values[static_cast<std::size_t>(c)];
+      for (std::size_t v = 0; v < nv; ++v) dest[v * L + l] = y[v];
+    }
+  }
   return out;
 }
 
