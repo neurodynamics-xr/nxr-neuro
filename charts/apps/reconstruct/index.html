@@ -1,0 +1,31 @@
+<!doctype html>
+<html>
+  <head><meta charset="utf-8" /><title>nxr-neuro: reconstruct surfaces from a volume</title>
+    <style>
+      body { margin: 0; font: 13px system-ui, sans-serif; display: flex; height: 100vh; background: #111; color: #ddd }
+      #side { width: 300px; padding: 10px; overflow: auto; background: #1b1b1b }
+      #grid { flex: 1; display: grid; grid-template: 1fr 1fr / 1fr 1fr; gap: 2px }
+      #grid > div { position: relative; min-height: 0 }
+      select, button { width: 100%; margin: 2px 0; font: inherit }
+      #steps div { padding: 2px 0 } .running { color: #f2c200 } .done { color: #7ddc7d } .failed { color: #ff6b6b }
+      h4 { margin: 12px 0 4px }
+    </style></head>
+  <body>
+    <div id="side">
+      <h4>Volume</h4>
+      <button id="open">Open a subject folder (read and write)</button>
+      <select id="subject"></select><select id="volume"></select><select id="field"></select>
+      <button id="load" disabled>Show the volume</button>
+      <h4>Reconstruct</h4>
+      <button id="run" disabled>Run the pipeline</button>
+      <div id="steps"></div>
+      <h4>Surfaces</h4>
+      <div id="surfaces"></div>
+      <h4>Save</h4>
+      <button id="save" disabled>Save to the subject</button>
+      <div id="say">loading the core</div>
+    </div>
+    <div id="grid"><div id="k"></div><div id="j"></div><div id="i"></div><div id="v3"></div></div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
