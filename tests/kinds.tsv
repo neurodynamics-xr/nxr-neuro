@@ -440,3 +440,7 @@ test_make_volume	unit
 test_pipeline_surface_fit	unit
 test_nonuniform_fourier	golden
 test_surface_fit	unit
+test_object_files	unit
+test_object_files_write	unit
+test_object_files_read	unit
+test_open_object_files	unit

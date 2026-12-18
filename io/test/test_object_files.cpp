@@ -1,0 +1,204 @@
+// Object files (nxr/io/classes/object_file.h): each class saved to a file of its own and opened from it alone, its properties from its rows (no array
+// read to learn a kind or a shape), its arrays read back equal; a folder's index filters by class and grouping labels; references resolved through
+// the folder, or the embedded copy. Synthetic objects only.
+//   test_object_files               write and read in this process
+//   test_object_files write <dir>   write the files and what to expect of them (a second process reads them: the files, not this process's rows, supply them)
+//   test_object_files read <dir>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+
+#include "check.h"
+#include "nxr/io/array_reader.h"
+#include "nxr/io/classes/classes.h"
+#include "nxr/io/classes/object_file.h"
+#include "nxr/io/errors.h"
+#include "nxr/io/object_store.h"
+
+using namespace nxr::io;
+using namespace nxr::io::classes;
+namespace fs = std::filesystem;
+
+namespace {
+
+const char* kProperties[] = {"kind", "rank", "n_vertices", "n_edges", "n_faces", "shape", "voxel_to_mm", "unit", "spacing", "origin", "value_type", "n_values",
+                             "cells", "factors", "form", "linear", "from_cells", "to_cells"};
+
+Json some_properties(const Instance& o) {
+  Json out = Json::object();
+  for (const char* p : kProperties) {
+    try {
+      out[p] = o.property(p);
+    } catch (const Error&) {   // a property its class lacks
+    }
+  }
+  return out;
+}
+
+std::vector<double> as_doubles(const ArraySource& a) {
+  const auto bytes = a.read();
+  const std::string dt = a.dtype();
+  std::vector<double> out;
+  auto take = [&](auto zero) {
+    using T = decltype(zero);
+    for (std::size_t k = 0; k + sizeof(T) <= bytes.size(); k += sizeof(T)) { T v; std::memcpy(&v, bytes.data() + k, sizeof(T)); out.push_back(static_cast<double>(v)); }
+  };
+  if (dt == "float64") take(double{});
+  else if (dt == "float32") take(float{});
+  else if (dt == "int32") take(std::int32_t{});
+  else if (dt == "int64") take(std::int64_t{});
+  return out;
+}
+
+Json arrays_of(const Node& o) {
+  Json out = Json::object();
+  for (const auto& name : o.array_names()) out[name] = as_doubles(*o.array(name));
+  return out;
+}
+
+// every object, written under `dir`; returns what a reader should find: {file: {id, class, properties, arrays}}
+Json write_all(const fs::path& dir) {
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  Json expect = Json::object();
+  auto keep = [&](const Node& o, const std::string& file, const SaveOptions& opt = {}) {
+    save_object(o, dir / file, opt);
+    expect[file] = Json{{"id", o.id()}, {"class", schema::table_of(o.class_of())}, {"properties", some_properties(o)}, {"arrays", arrays_of(o)}};
+  };
+  // three manifolds: a line, a lattice volume, a triangle surface (a tetrahedron's boundary)
+  const auto line = Manifold::line(8, 0.5, "s", 1.0, "clock", "time");
+  const auto volume = Manifold::volume({4, 3, 2}, {2, 0, 0, -4, 0, 2, 0, -3, 0, 0, 2, -2, 0, 0, 0, 1}, {"i", "j", "k"}, "head");
+  const auto surface = Manifold::surface(memory_source(std::vector<double>{0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1}, {4, 3}),
+                                         memory_source(std::vector<std::int32_t>{0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3}, {4, 3}), "shell");
+  const auto modes = Manifold::line(3, 1.0, "", 0, "modes", "mode");
+  keep(*line, "clock" + object_file_extension("manifold"));
+  keep(*volume, "head" + object_file_extension("manifold"), SaveOptions{true, Json{{"dataset", "phantoms"}}});
+  keep(*surface, "shell" + object_file_extension("manifold"), SaveOptions{true, Json{{"dataset", "phantoms"}, {"container", "shells"}}});
+  keep(*modes, "modes" + object_file_extension("manifold"));
+  // a field on each: the line's and the surface's embed their manifold, the volume's only names it
+  std::vector<double> ramp(8);
+  for (int k = 0; k < 8; ++k) ramp[k] = 0.5 * k;
+  keep(*Field::made(line, memory_source(std::move(ramp), {8}), "ramp", "scalar", "V"), "ramp.field.zarr");
+  std::vector<float> density(24);
+  for (int k = 0; k < 24; ++k) density[k] = static_cast<float>(k) / 4;
+  keep(*Field::made(volume, memory_source(std::move(density), {24}), "density", "scalar", "kg/m^3"), "density.field.zarr",
+       SaveOptions{false, Json{{"dataset", "phantoms"}}});
+  keep(*Field::made(surface, memory_source(std::vector<double>{1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1}, {4, 3}), "normal", "vector3"), "normal.field.zarr",
+       SaveOptions{true, Json{{"dataset", "phantoms"}, {"container", "shells"}}});
+  // a selection: two vertices of the surface, only named
+  keep(*Selection::cells(surface, memory_source(std::vector<std::int32_t>{0, 2}, {2}), 0, "apex"), "apex.selection.zarr", SaveOptions{false});
+  // a sparse operator on the surface (its graph Laplacian), both ends the same manifold: embedded once
+  std::vector<double> data{3, -1, -1, -1, -1, 3, -1, -1, -1, -1, 3, -1, -1, -1, -1, 3};
+  std::vector<std::int32_t> indices{0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3}, indptr{0, 4, 8, 12, 16};
+  keep(*Operator::csr(surface, surface, memory_source(std::move(data), {16}), memory_source(std::move(indices), {16}), memory_source(std::move(indptr), {5}), "laplacian"),
+       "laplacian.operator.zarr");
+  // an eigenvector operator: from the modes line to the surface's vertices, [vertices x modes]; both ends only named
+  keep(*Operator::made(modes, surface, memory_source(std::vector<double>{0.5, 0.1, 0.2, 0.5, -0.1, 0.3, 0.5, 0.2, -0.4, 0.5, -0.2, -0.1}, {4, 3}), "eigenvectors"),
+       "eigenvectors.operator.zarr", SaveOptions{false});
+  // the same content under another id and name has the same content hash
+  const auto twin = Manifold::line(8, 0.5, "s", 1.0, "another clock", "time");
+  CHECK(twin->id() != line->id());
+  CHECK_EQ(save_object(*twin, dir.parent_path() / (dir.filename().string() + "-twin.manifold.zarr"), SaveOptions{true, Json::object(), true})["content_hash"],
+           read_object_attributes(dir / "clock.manifold.zarr")["content_hash"]);
+  std::ofstream(dir / "expect.json") << expect.dump();
+  return expect;
+}
+
+void read_all(const fs::path& dir) {
+  Json expect;
+  std::ifstream(dir / "expect.json") >> expect;
+
+  // ALONE, no folder (first, before anything of the folder is opened): a file that embeds its manifold opens; one that only names it is refused, naming it
+  const fs::path alone = dir.parent_path() / (dir.filename().string() + "-alone");
+  fs::remove_all(alone);
+  fs::create_directories(alone);
+  fs::copy(dir / "ramp.field.zarr", alone / "ramp.field.zarr", fs::copy_options::recursive);
+  fs::copy(dir / "density.field.zarr", alone / "density.field.zarr", fs::copy_options::recursive);
+  const auto ramp = open_object(alone / "ramp.field.zarr");
+  CHECK_EQ(ramp->property("value_type"), Json("scalar"));
+  CHECK_EQ(std::get<std::shared_ptr<Manifold>>(ramp->relation("manifold"))->property("kind"), Json("line"));
+  bool refused = false;
+  try {
+    ObjectFolder::open(alone)->open_object("density");
+  } catch (const Error& err) {
+    refused = err.code() == code::not_found && std::string(err.what()).find(expect["head.manifold.zarr"]["id"].get<std::string>()) != std::string::npos;
+  }
+  CHECK(refused);
+
+  // THE INDEX: rows from each file's zarr.json, no array opened
+  const auto before = arrays_opened();
+  const auto folder = ObjectFolder::open(dir);
+  CHECK_EQ(folder->rows().size(), expect.size());
+  CHECK_EQ(folder->list("manifold").size(), std::size_t(4));
+  CHECK_EQ(folder->list("field").size(), std::size_t(3));
+  CHECK_EQ(folder->list("", Json{{"dataset", "phantoms"}}).size(), std::size_t(4));
+  CHECK_EQ(folder->list("field", Json{{"container", "shells"}}).size(), std::size_t(1));
+  CHECK_EQ(folder->find("shell").value_or(Json())["kind"], Json("surface"));
+  CHECK_EQ(folder->find("head").value_or(Json())["kind"], Json("volume"));
+
+  // EVERY OBJECT opened through the folder: the same properties, from its rows; no array read to learn them
+  std::map<std::string, std::shared_ptr<Node>> opened;
+  for (const auto& [file, e] : expect.items()) {
+    const auto o = folder->open_object(e["id"].get<std::string>());
+    opened[file] = o;
+    CHECK_EQ(o->id(), e["id"].get<std::string>());
+    CHECK(!o->stored());
+    const Json p = some_properties(*o);
+    for (const auto& [name, value] : e["properties"].items())
+      if (p.value(name, Json()) != value) {
+        std::printf("  %s: property %s is %s, was %s\n", file.c_str(), name.c_str(), p.value(name, Json()).dump().c_str(), value.dump().c_str());
+        ++nxrtest::failures();
+      }
+  }
+  CHECK_EQ(arrays_opened(), before);   // the index, the objects and their properties: rows only
+
+  // the arrays, read lazily, equal to what was written
+  for (const auto& [file, e] : expect.items()) {
+    const Json got = arrays_of(*opened[file]);
+    if (got != e["arrays"]) {
+      std::printf("  %s: its arrays read back differ\n", file.c_str());
+      ++nxrtest::failures();
+    }
+  }
+  CHECK(arrays_opened() > before);
+
+  // references: through the folder, one instance a manifold (the field that only names the volume, and the one that embeds the surface)
+  const auto rel = [](const std::shared_ptr<Node>& n, const char* r) { return std::get<std::shared_ptr<Manifold>>(n->relation(r)); };
+  CHECK(rel(opened["density.field.zarr"], "manifold") == opened["head.manifold.zarr"]);
+  CHECK(rel(opened["normal.field.zarr"], "manifold") == opened["shell.manifold.zarr"]);
+  CHECK(rel(opened["apex.selection.zarr"], "manifold") == opened["shell.manifold.zarr"]);
+  CHECK(rel(opened["eigenvectors.operator.zarr"], "from_manifold") == opened["modes.manifold.zarr"]);
+  CHECK(rel(opened["laplacian.operator.zarr"], "to_manifold") == opened["shell.manifold.zarr"]);
+  CHECK_EQ(opened["head.manifold.zarr"]->property("kind"), Json("volume"));
+  CHECK_EQ(std::dynamic_pointer_cast<Manifold>(opened["head.manifold.zarr"])->factor_manifolds().size(), std::size_t(3));
+
+  // the content hash recomputed from the bytes on request
+  CHECK_EQ(verify_object(dir / "normal.field.zarr")["same"], Json(true));
+  CHECK_EQ(verify_object(dir / "laplacian.operator.zarr")["same"], Json(true));
+  // a record read back from its JSON keeps its id
+  const Json a = read_object_attributes(dir / "normal.field.zarr");
+  CHECK_EQ(object_record_from_json(a["records"].back()).id(), a["records"].back()["id"].get<std::string>());
+  CHECK(!a["description"]["arrays"].empty());
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  try {
+    if (argc == 3 && std::strcmp(argv[1], "write") == 0) {
+      write_all(argv[2]);
+      return nxrtest::finish("test_object_files write");
+    }
+    if (argc == 3 && std::strcmp(argv[1], "read") == 0) {
+      read_all(argv[2]);
+      return nxrtest::finish("test_object_files read");
+    }
+    const fs::path dir = fs::temp_directory_path() / "nxr-test-object-files";
+    write_all(dir);
+    read_all(dir);
+  } catch (const std::exception& e) {
+    std::printf("  threw: %s\n", e.what());
+    ++nxrtest::failures();
+  }
+  return nxrtest::finish("test_object_files");
+}
