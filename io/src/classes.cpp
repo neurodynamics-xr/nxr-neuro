@@ -591,6 +591,87 @@ int Node::copy_down() const {
   return copied;
 }
 
+namespace {
+// the rows [first, first + count) of an array: a region of its first axis, shaped [count, ...] (nothing is read until a read asks)
+class RowsSource : public ArraySource {
+ public:
+  RowsSource(std::shared_ptr<const ArraySource> whole, std::int64_t first, std::int64_t count) : whole_(std::move(whole)), first_(first), count_(count) {}
+  std::vector<std::int64_t> shape() const override {
+    auto s = whole_->shape();
+    s[0] = count_;
+    return s;
+  }
+  std::string dtype() const override { return whole_->dtype(); }
+  std::vector<std::uint8_t> read(const std::vector<std::int64_t>& start, const std::vector<std::int64_t>& stop) const override {
+    auto a = start, b = stop;
+    if (a.empty() || a.size() != b.size()) throw Error(code::invalid_argument, "a rows region has a start and a stop on every axis");
+    if (a[0] < 0 || b[0] > count_ || a[0] > b[0]) throw Error(code::invalid_argument, "the region lies outside the component's rows");
+    a[0] += first_;
+    b[0] += first_;
+    return whole_->read(a, b);
+  }
+  bool in_memory() const override { return whole_->in_memory(); }
+
+ private:
+  std::shared_ptr<const ArraySource> whole_;
+  std::int64_t first_, count_;
+};
+
+// the faces of `whole` [m x 3] whose three vertices lie in [first, first + count), numbered from 0
+template <class T>
+std::shared_ptr<const ArraySource> faces_inside(const ArraySource& whole, std::int64_t first, std::int64_t count) {
+  const auto bytes = whole.read();
+  std::vector<T> all(bytes.size() / sizeof(T));
+  std::memcpy(all.data(), bytes.data(), bytes.size());
+  std::vector<T> inside;
+  for (std::size_t i = 0; i + 2 < all.size(); i += 3) {
+    bool in = true;
+    for (int c = 0; c < 3; ++c) in = in && all[i + static_cast<std::size_t>(c)] >= first && all[i + static_cast<std::size_t>(c)] < first + count;
+    if (in)
+      for (int c = 0; c < 3; ++c) inside.push_back(static_cast<T>(all[i + static_cast<std::size_t>(c)] - first));
+  }
+  const auto rows = static_cast<std::int64_t>(inside.size() / 3);
+  return memory_source(std::move(inside), {rows, 3});
+}
+}  // namespace
+
+std::shared_ptr<const ArraySource> Manifold::array(const std::string& name) const {
+  const std::string view = name + "#component";
+  if (const auto it = sources_.find(view); it != sources_.end()) return it->second;
+  const auto whole = Node::array(name);
+  if (!stored() || (name != "positions" && name != "faces")) return whole;
+  const Json count = property("n_vertices");
+  if (!count.is_number_integer()) return whole;
+  const std::int64_t n = count.get<std::int64_t>();
+  // a component of a surface: its own first vertex; a manifold made on a component: the component's, the parent's arrays being the longer
+  std::optional<std::int64_t> first;
+  bool is_component = false;
+  if (const Json from = property("from_index"); from.is_number_integer() && std::holds_alternative<std::shared_ptr<Manifold>>(relation("component_of"))) {
+    first = from.get<std::int64_t>();
+    is_component = true;
+  } else if (name == "positions") {
+    const Related derived = relation("derived_from");
+    if (const auto* base = std::get_if<std::shared_ptr<Manifold>>(&derived); base && *base) {
+      const Json from_base = (*base)->property("from_index");
+      if (from_base.is_number_integer() && (*base)->property("n_vertices") == count && std::holds_alternative<std::shared_ptr<Manifold>>((*base)->relation("component_of")))
+        first = from_base.get<std::int64_t>();
+    }
+  }
+  if (!first) return whole;
+  const auto total = whole->shape().empty() ? std::int64_t{0} : whole->shape()[0];
+  if (name == "positions") {
+    if (total == n) return whole;   // already its own rows
+    if (*first < 0 || *first + n > total)
+      throw Error(code::invalid_argument, "'" + this->name() + "': its vertices [" + std::to_string(*first) + ", " + std::to_string(*first + n) + ") lie outside the " +
+                                              std::to_string(total) + " of the arrays it is stored over");
+    return sources_[view] = std::make_shared<RowsSource>(whole, *first, n);
+  }
+  if (!is_component) return whole;   // a made-on manifold's faces are its own
+  if (whole->dtype() == "int32") return sources_[view] = faces_inside<std::int32_t>(*whole, *first, n);
+  if (whole->dtype() == "int64") return sources_[view] = faces_inside<std::int64_t>(*whole, *first, n);
+  throw Error(code::unsupported, "'" + this->name() + "': faces of type " + whole->dtype() + " are not read as a component's");
+}
+
 std::string Manifold::array_key(const std::string& name) const {
   const Json& keys = own_.value("arrays_", Json::object());
   return keys.is_object() && keys.contains(name) && keys[name].is_string() ? keys[name].get<std::string>() : std::string();

@@ -117,6 +117,12 @@
   (`Session::set_engine`): admitted on its bytes, its held outputs put back as made objects. The operations library's declarations are their own
   library (`nxr_operations`), linked by io's classes. Version 0.5.38.
 
+### Fixed
+- A COMPONENT'S ARRAYS ARE ITS OWN: a hemisphere of a stored cortex (a manifold with `component_of`, `from_index` and its own `n_vertices`) read the whole cortex's arrays through
+  `array("positions")` and `array("faces")` (the property said a hemisphere, the array the union: Python `m.array`, and every make that reads a surface's arrays). `positions` is now
+  its rows `[from_index, from_index + n_vertices)` of the parent's and `faces` the faces wholly inside them, numbered from 0; a manifold made on a component reads the component's
+  rows of `positions`. A region read of a component's rows is the parent's rows. The union reads back whole, and the stored layout is unchanged. Test: `test_component_arrays`.
+
 ### Changed
 - A LABELLING IS AN INTEGER FIELD into its lookup table (`Field::labelling`, its parts `Field::parts`; Python `Field.labelling`, `.parts`; wasm
   `Field.labelling`, `.parts`), and the MEASUREMENTS of a selection's parts are FIELDS on those parts: `Subject::measurements` returns the field kept

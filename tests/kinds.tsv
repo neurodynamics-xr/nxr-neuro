@@ -191,6 +191,7 @@ test_form_sample_at_points	golden
 test_release	unit
 test_device_source	unit
 test_made_objects	unit
+test_component_arrays	unit
 test_bispectrum	unit
 test_tile_flow	unit
 test_tile_network	unit
