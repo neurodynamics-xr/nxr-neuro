@@ -385,114 +385,78 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
     things[name] = found;
   }
 
-  // THE PLAN, before anything is read or computed: every step's derivation and the ids of what it makes follow from the definition and the inputs' ids alone (a made object's id is
-  // made_id(its derivation, its port)), so a run looks up only what it must keep, and computes only the steps that what is missing needs. Nothing between steps is stored.
-  const auto is_object_of_store = [&](const std::string& id) {   // whether the subject's store holds the object (a stored volume, a product of lines, is no object): one indexed lookup
+  // the steps: each looked up by its derivation, else computed under the ids its derivation gives
+  std::map<std::string, io::Derivation> derivation_of;   // made object id -> its derivation (to keep it with)
+  std::map<std::string, std::string> output_of;          // made object id -> its derivation's output port
+  std::map<std::string, std::shared_ptr<cl::Instance>> made_here;   // made object id -> the object, those this run made (not found)
+  std::map<std::string, std::string> thing_of;           // made object id -> the name the definition gives it (its `out`)
+  std::map<std::string, std::size_t> step_of;            // made object id -> the index of the step that made it
+  std::size_t step_index = 0;
+  const auto is_object_of_store = [&](const std::string& id) {   // whether the subject's store holds the object (a stored volume, a product of lines, is no object)
     auto store = io::ObjectStore::open(std::filesystem::path(subject->dataset_instance()->folder()) / (subject->name() + ".nxr.zarr") / "store.sqlite");
     const bool held = store.object(id).has_value();
     store.close();
     return held;
   };
-  struct Planned {
-    io::Derivation der;                                  // as kept: a stored volume named in its parameters
-    Json run_with;                                       // the parameters the step runs with
-    std::string did;
-    std::map<std::string, std::string> in_things;        // port -> the thing it reads
-    bool needed = false;                                 // it makes a needed thing the store does not hold: computed (whole: a step makes all its outputs at once)
-  };
-  const std::vector<ex::StepUse> uses = d.uses();
-  std::vector<Planned> plan(uses.size());
-  std::map<std::string, std::string> id_of;            // thing -> its id (inputs: their own; made: made_id(derivation, port))
-  std::map<std::string, std::size_t> maker;            // thing -> the step that makes it
-  for (const auto& [name, object] : things) id_of[name] = object->id();
-  for (std::size_t s = 0; s < uses.size(); ++s) {
-    const auto& u = uses[s];
-    Planned& pl = plan[s];
+  for (const auto& u : d.uses()) {
     const Realisation& r = realisations().at(u.step);
-    pl.der.operator_id = io::library_operator(r.library_id).id();
-    pl.der.code_version = code_version;
-    pl.der.parameters = substitute(u.with, params);
-    pl.run_with = pl.der.parameters;
+    Objects in;
+    io::Derivation der;
+    Json stored_volumes = Json::object();
+    der.operator_id = io::library_operator(r.library_id).id();
+    der.code_version = code_version;
+    der.parameters = substitute(u.with, params);
     for (const auto& [port, thing] : u.ins.items()) {
       if (!thing.is_string()) throw std::invalid_argument(d.name + ": " + u.step + ": the port '" + port + "' names a thing by its name");
-      const std::string name = thing.get<std::string>();
-      const auto it = id_of.find(name);
-      if (it == id_of.end()) continue;   // an input this run has none of (left out by its `when`)
-      pl.in_things[port] = name;
-      pl.der.inputs[port] = {it->second};
+      const auto it = things.find(thing.get<std::string>());
+      if (it == things.end()) continue;   // an input this run has none of (left out by its `when`)
+      in[port] = it->second;
+      der.inputs[port] = {it->second->id()};
       // a stored volume is a product of its three axis lines, which is no object of the store: a derivation cannot name it as an input, so it names it in its parameters (the id is part of
       // the derivation's identity all the same: the same volume gives the same ids)
-      const auto given = things.find(name);
-      if (!maker.count(name) && given != things.end()) {
-        const auto manifold = std::dynamic_pointer_cast<cl::Manifold>(given->second);
-        if (manifold && manifold->kind() == std::optional<std::string>("volume") && !is_object_of_store(it->second)) {
-          pl.der.inputs.erase(port);
-          pl.der.parameters[port + " (a stored volume)"] = it->second;
-        }
+      if (const auto manifold = std::dynamic_pointer_cast<cl::Manifold>(it->second); manifold && manifold->kind() == std::optional<std::string>("volume") && !made_here.count(it->second->id()) && !is_object_of_store(it->second->id())) {
+        der.inputs.erase(port);
+        stored_volumes[port + " (a stored volume)"] = it->second->id();
       }
     }
-    pl.did = pl.der.id();
-    for (const auto& port : u.outs) {
-      id_of[port] = io::made_id(pl.did, port);
-      maker[port] = s;
-    }
-  }
-  // what is needed, from the end: the outputs; a step is computed when it makes a needed thing the store does not hold (one indexed lookup a thing), and then what it reads is needed
-  std::set<std::string> needed;
-  std::map<std::string, std::shared_ptr<cl::Instance>> stored;   // needed made thing -> the object the store holds under its derivation
-  for (const auto& [name, spec] : d.outputs.items())
-    if (!spec.contains("when") || ex::when_holds(spec["when"], params)) needed.insert(name);
-  for (std::size_t s = uses.size(); s-- > 0;) {
-    for (const auto& port : uses[s].outs) {
-      if (!needed.count(port)) continue;
-      if (auto o = subject->made_by(plan[s].did, port)) stored[port] = o;
-      else plan[s].needed = true;
-    }
-    if (plan[s].needed)
-      for (const auto& [port, name] : plan[s].in_things) needed.insert(name);
-  }
-
-  // THE STEPS, in order: a needed one is computed under the ids its derivation gives; another hands on what of it the store holds and is needed; any other is not run
-  std::map<std::string, io::Derivation> derivation_of;   // made object id -> its derivation (to keep it with)
-  std::map<std::string, std::string> output_of;          // made object id -> its derivation's output port
-  for (std::size_t s = 0; s < uses.size(); ++s) {
-    const auto& u = uses[s];
-    const Planned& pl = plan[s];
-    const Realisation& r = realisations().at(u.step);
+    const Json run_with = der.parameters;
+    for (const auto& [key, id] : stored_volumes.items()) der.parameters[key] = id;
+    const std::string did = der.id();
     Objects outs;
-    if (pl.needed) {
-      Objects in;
-      for (const auto& [port, name] : pl.in_things) {
-        const auto it = things.find(name);
-        if (it == things.end()) throw std::invalid_argument(d.name + ": " + u.step + ": '" + name + "' was not made (the plan's order)");
-        in[port] = it->second;
-      }
+    bool all_found = true;
+    for (const auto& port : u.outs) {
+      auto o = subject->made_by(did, port);
+      if (!o) { all_found = false; break; }
+      outs[port] = o;
+    }
+    if (all_found && !u.outs.empty()) {
+      run.found.push_back(u.step);
+    } else {
       std::map<std::string, std::string> ids;
-      for (const auto& port : u.outs) ids[port] = io::made_id(pl.did, port);
+      for (const auto& port : u.outs) ids[port] = io::made_id(did, port);
       if (r.run_ordered) {
         std::vector<std::pair<std::string, std::string>> named;
         for (const auto& port : u.outs) named.emplace_back(port, ids.at(port));
-        outs = r.run_ordered(in, pl.run_with, named);
+        outs = r.run_ordered(in, run_with, named);
       } else {
-        outs = r.run(in, pl.run_with, ids);
+        outs = r.run(in, run_with, ids);
       }
       for (const auto& [port, o] : outs) {
-        if (!o || o->id() != io::made_id(pl.did, port)) continue;   // an object the step makes beside its outputs keeps the id it was made with
-        derivation_of[o->id()] = pl.der;
+        if (!o || o->id() != io::made_id(did, port)) continue;   // an object the step makes beside its outputs keeps the id it was made with
+        derivation_of[o->id()] = der;
         output_of[o->id()] = port;
+        made_here[o->id()] = o;
+        thing_of[o->id()] = port;
+        step_of[o->id()] = step_index;
       }
       run.computed.push_back(u.step);
-      for (const auto& port : u.outs) {
-        const auto it = outs.find(port);
-        if (it == outs.end() || !it->second) throw std::invalid_argument(d.name + ": " + u.step + " made no '" + port + "'");
-        things[port] = it->second;
-      }
-    } else {
-      bool any = false;   // what of it is needed is in the store: handed on; nothing of it needed: not run
-      for (const auto& port : u.outs)
-        if (const auto o = stored.find(port); o != stored.end()) { things[port] = o->second; any = true; }
-      if (any) run.found.push_back(u.step);
     }
+    for (const auto& port : u.outs) {
+      const auto it = outs.find(port);
+      if (it == outs.end() || !it->second) throw std::invalid_argument(d.name + ": " + u.step + " made no '" + port + "'");
+      things[port] = it->second;
+    }
+    ++step_index;
   }
 
   // the outputs, kept in the subject's store with their derivations, what each names kept before it
@@ -503,11 +467,46 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
     if (it == things.end()) throw std::invalid_argument(d.name + ": the output '" + name + "' is made by no step");
     outputs.emplace_back(name, it->second);
   }
-  std::stable_sort(outputs.begin(), outputs.end(), [](const auto& a, const auto& b) { return class_rank(a.second) < class_rank(b.second); });
+  // WHAT AN OUTPUT WAS DERIVED THROUGH is kept with it: a derivation names the objects it was made from, and the store holds no derivation whose inputs it lacks. A step's result that no
+  // output is, but that an output's derivation names (through any number of steps), is kept under "<pipeline>: <its name in the definition>" before what depends on it.
+  std::set<std::string> kept_ids;
+  for (const auto& [name, object] : outputs) kept_ids.insert(object->id());
+  std::map<std::string, std::string> implicit_name;   // made object id -> the name it is kept under
+  // A STEP IS FOUND WHEN EVERY OUTPUT IT NAMES IS: so what a step names is kept whole once anything of it is (a later run then computes none of it)
+  auto keep_with_step = [&](const std::string& id) {
+    std::vector<std::string> more;
+    for (const auto& [other, index] : step_of)
+      if (index == step_of.at(id) && other != id && kept_ids.insert(other).second) {
+        implicit_name[other] = d.name + ": " + thing_of.at(other);
+        outputs.emplace_back(thing_of.at(other), made_here.at(other));
+        more.push_back(other);
+      }
+    return more;
+  };
+  for (std::vector<std::string> pending(kept_ids.begin(), kept_ids.end()); !pending.empty();) {
+    const std::string id = pending.back();
+    pending.pop_back();
+    if (made_here.count(id)) for (const auto& other : keep_with_step(id)) pending.push_back(other);
+    const auto dv = derivation_of.find(id);
+    if (dv == derivation_of.end()) continue;
+    for (const auto& [port, ids] : dv->second.inputs)
+      for (const auto& input : ids)
+        if (made_here.count(input) && kept_ids.insert(input).second) {
+          implicit_name[input] = d.name + ": " + thing_of.at(input);
+          outputs.emplace_back(thing_of.at(input), made_here.at(input));
+          pending.push_back(input);
+        }
+  }
+  std::stable_sort(outputs.begin(), outputs.end(), [&](const auto& a, const auto& b) {   // what a step made before what a later step made from it; within a step, its manifolds first
+    const auto sa = step_of.find(a.second->id()), sb = step_of.find(b.second->id());
+    const std::size_t ia = sa == step_of.end() ? 0 : sa->second, ib = sb == step_of.end() ? 0 : sb->second;
+    return ia != ib ? ia < ib : class_rank(a.second) < class_rank(b.second);
+  });
   const std::string folder = subject->dataset_instance()->folder().string();
   for (const auto& [name, object] : outputs) {
     // its name: `$parameter`, `{parameter}` or `{input}` filled; a `{…}` nothing fills takes the made object's own name
-    std::string kept_as = substitute(Json(d.outputs[name].value("name", name)), params).get<std::string>();
+    const auto kept_implicitly = implicit_name.find(object->id());
+    std::string kept_as = kept_implicitly != implicit_name.end() ? kept_implicitly->second : substitute(Json(d.outputs[name].value("name", name)), params).get<std::string>();
     for (std::size_t a; (a = kept_as.find('{')) != std::string::npos;) {
       const auto e = kept_as.find('}', a);
       if (e == std::string::npos) break;
@@ -518,8 +517,10 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
       else { kept_as = object->name(); break; }
       kept_as.replace(a, e - a + 1, with);
     }
-    run.outputs[name] = object;
-    run.names[name] = kept_as;
+    if (kept_implicitly == implicit_name.end()) {
+      run.outputs[name] = object;
+      run.names[name] = kept_as;
+    }
     if (!derivation_of.count(object->id())) continue;   // found by its derivation: kept already
     std::vector<io::ObjectRecord> records = cl::records_for(object->id());
     for (auto& rec : records)
