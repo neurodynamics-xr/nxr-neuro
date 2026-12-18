@@ -88,7 +88,7 @@ int main() {
   const auto residual = cl::Operator::function("add", grid, grid, {}, {}, "residual");
   const auto rectify = cl::Operator::function("maximum", grid, grid, {{"c", 0.0}}, {}, "rectify");
   const auto where = cl::Field::made(points, cl::memory_source(std::vector<float>{1, 1, 1, 2, 2, 2, 3, 3, 3, 1, 2, 3}, {4, 3}), "where");
-  const auto sample = cl::Operator::function("sample_at_points", grid, points, {}, {}, "sample");
+  const auto sample = cl::Operator::function("sample_at_points", grid, points, {{"coordinates", "voxel"}, {"outside", "clamp"}}, {}, "sample");
   std::vector<std::int32_t> table{1, 2, 0, 3, 3, 1, 2, 0};
   const auto neighbours = cl::Operator::function("neighbour_sum", points, points, {}, {{"table", cl::memory_source(table, {4, 2})}}, "neighbours");
   CHECK(conv->property("library") == "L-F02" && sample->property("library") == "L-M25" && neighbours->property("library") == "L-E12");

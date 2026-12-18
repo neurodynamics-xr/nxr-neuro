@@ -13,6 +13,9 @@
 #include <string>
 #include <vector>
 
+#include <Eigen/Dense>
+
+#include "nxr/geometry/lattice.h"
 #include "nxr/io/classes/classes.h"
 #include "nxr/linear_algebra/expression.h"
 #include "nxr/session/describe.h"
@@ -25,7 +28,7 @@ using io::Json;
 namespace {
 
 const std::set<std::string>& realised() {
-  static const std::set<std::string> forms = {"expression", "threshold", "laplacian", "add", "multiply", "maximum", "dense", "sparse", "neighbour_sum", "restriction", "convolution"};
+  static const std::set<std::string> forms = {"expression", "threshold", "laplacian", "add", "multiply", "maximum", "dense", "sparse", "neighbour_sum", "restriction", "convolution", "sample_at_points"};
   return forms;
 }
 
@@ -224,6 +227,53 @@ void convolve(const std::vector<double>& x, const std::array<std::int64_t, 3>& i
     }
 }
 
+// THE READ OF A VOLUME'S VALUES AT POINTS (L-M25), trilinear with corners aligned: nxr::geometry::lattice::sample at voxel indices, which the positions are
+// brought to by the stated coordinates (millimetres through the inverse of the volume's voxel-to-mm transform; voxel indices; torch's normalised grid, x along
+// the last axis, index (c + 1) / 2 (n - 1)), or lattice::resample at every voxel of another lattice through the affine map. One pass a channel over the points;
+// the volume's values of a channel are read once.
+std::vector<double> sample_volume(const std::vector<double>& x, const std::array<std::int64_t, 3>& shape, std::int64_t channels, const std::vector<double>* positions,
+                                  const Json& p, const std::array<std::int64_t, 3>& target_shape, std::int64_t count) {
+  namespace lattice = nxr::geometry::lattice;
+  const bool clamp = p.at("outside") == "clamp";
+  const lattice::Outside outside = clamp ? lattice::Outside::border : lattice::Outside::fill;
+  const std::int64_t voxels = shape[0] * shape[1] * shape[2];
+  std::vector<double> out(static_cast<std::size_t>(count * channels));
+  std::vector<double> plane(static_cast<std::size_t>(voxels)), voxel;
+  if (positions) {   // the positions as voxel indices [count x 3]
+    voxel.resize(positions->size());
+    const std::string coordinates = p.at("coordinates");
+    if (coordinates == "voxel") {
+      voxel = *positions;
+    } else if (coordinates == "normalised") {
+      for (std::int64_t q = 0; q < count; ++q)
+        for (int a = 0; a < 3; ++a) {   // the grid's x is the last axis, y the middle, z the first
+          const double c = (*positions)[static_cast<std::size_t>(3 * q + (2 - a))];
+          voxel[static_cast<std::size_t>(3 * q + a)] = (c + 1.0) / 2.0 * static_cast<double>(shape[static_cast<std::size_t>(a)] - 1);
+        }
+    } else {
+      Eigen::Matrix4d to_mm;
+      for (int r = 0; r < 4; ++r)
+        for (int c = 0; c < 4; ++c) to_mm(r, c) = p.at("voxel_to_mm").at(static_cast<std::size_t>(r)).at(static_cast<std::size_t>(c)).get<double>();
+      const Eigen::Matrix4d to_voxel = to_mm.inverse();
+      for (std::int64_t q = 0; q < count; ++q) {
+        const Eigen::Vector4d v = to_voxel * Eigen::Vector4d((*positions)[static_cast<std::size_t>(3 * q)], (*positions)[static_cast<std::size_t>(3 * q + 1)],
+                                                              (*positions)[static_cast<std::size_t>(3 * q + 2)], 1.0);
+        for (int a = 0; a < 3; ++a) voxel[static_cast<std::size_t>(3 * q + a)] = v[a];
+      }
+    }
+  }
+  std::array<double, 16> affine{};
+  if (!positions)
+    for (std::size_t e = 0; e < 16; ++e) affine[e] = p.at("affine").at(e).get<double>();
+  for (std::int64_t c = 0; c < channels; ++c) {
+    for (std::int64_t v = 0; v < voxels; ++v) plane[static_cast<std::size_t>(v)] = x[static_cast<std::size_t>(v * channels + c)];
+    const std::vector<double> read = positions ? lattice::sample(plane, shape, voxel, lattice::Interpolation::trilinear, outside, 0.0)
+                                               : lattice::resample(plane, shape, target_shape, affine, lattice::Interpolation::trilinear, outside, 0.0);
+    for (std::int64_t q = 0; q < count; ++q) out[static_cast<std::size_t>(q * channels + c)] = read[static_cast<std::size_t>(q)];
+  }
+  return out;
+}
+
 }  // namespace
 
 std::map<std::string, std::shared_ptr<cl::Instance>> execute(const Composition& composition) {
@@ -311,6 +361,17 @@ std::map<std::string, std::shared_ptr<cl::Instance>> execute(const Composition& 
         const std::vector<double>* added = in.contains("add") ? &field_values(in["add"].get<std::string>()) : nullptr;
         convolve(x, in_shape, x_channels, array_values(in.at("weights").get<std::string>()), channels, out_shape, p.at("kernel").get<std::int64_t>(),
                  p.at("stride").get<std::int64_t>(), p.at("pad").get<std::int64_t>(), p.at("transpose").get<bool>(), bias, added, p.at("relu").get<bool>(), y);
+      } else if (form == "sample_at_points") {
+        const Json& in_doc = field_doc.at(x_id).at("manifold").at("shape");
+        const std::array<std::int64_t, 3> shape{in_doc[0].get<std::int64_t>(), in_doc[1].get<std::int64_t>(), in_doc[2].get<std::int64_t>()};
+        std::array<std::int64_t, 3> target{1, 1, 1};
+        const std::vector<double>* positions = nullptr;
+        if (out_doc.at("manifold").at("kind") == "lattice") {
+          for (std::size_t a = 0; a < 3; ++a) target[a] = out_doc.at("manifold").at("shape")[a].get<std::int64_t>();
+        } else {
+          positions = in.contains("points") ? &field_values(in["points"].get<std::string>()) : &array_values(in.at("positions").get<std::string>());
+        }
+        y = sample_volume(x, shape, x_channels, positions, p, target, cells);
       } else if (form == "laplacian") {
         y = grid_laplacian(out_doc.at("manifold"), x, channels);
       } else if (form == "add" || form == "multiply" || form == "maximum") {

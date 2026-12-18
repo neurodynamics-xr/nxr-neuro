@@ -3,6 +3,10 @@
 ## Unreleased (0.5.26 to 0.5.39)
 
 ### Added
+- THE FORM `sample_at_points` RUNS ON THE C++ ENGINE (L-M25): a volume's field read trilinear, corners aligned, at the positions of a points manifold or a surface (in
+  the volume's millimetres, through the inverse of its voxel-to-mm), at a field of positions (millimetres, voxel indices or torch's normalised grid) or at the voxels
+  of another volume through a stated affine map (the patch read). The document states `outside` (`clamp` or `zero`), `coordinates` and `affine`; the realisation
+  reuses `geometry::lattice::sample` and `resample`. The row L-M25 now reads onto any manifold (its to end is `any`). Goldens from torch's `grid_sample`.
 - THE FORM `convolution` RUNS ON THE C++ ENGINE (L-F02 on a lattice): `Cin` to `Cout` channels, a cubic kernel, a stride, zero padding, or transposed (torch's
   `conv3d` and `conv_transpose3d`), with the bias, an added field and the rectifier fused in the same pass. The document states every parameter (`kernel`,
   `stride`, `pad`, `transpose`, `relu`); `convolution_grid` makes the output volume, placed where its windows are centred, and `check_fits` refuses a to volume

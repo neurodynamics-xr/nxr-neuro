@@ -259,6 +259,23 @@ Written write(const Composition& c) {
     if (form == "convolution")   // every parameter is stated in the document (an engine defaults none): the kernel alone has no default
       for (const auto& [key, value] : std::vector<std::pair<const char*, Json>>{{"stride", 1}, {"pad", 0}, {"transpose", false}, {"relu", false}})
         if (!params.contains(key)) params[key] = value;
+    if (form == "sample_at_points") {   // read at the positions of the to manifold (points or a surface) unless a field gives them, or at a lattice through `affine`
+      const std::string to_kind = to->kind().value_or("product");
+      const bool own_positions = !inputs.contains("points") && (to_kind == "points" || to_kind == "surface");
+      if (own_positions) {   // the positions array, in the frame of the volume, in millimetres
+        if (!params.contains("coordinates")) params["coordinates"] = "mm";
+        const auto src = to->array("positions");
+        const std::string id = to->id() + "/positions";
+        if (!w.sources.count(id)) {
+          Json shape = Json::array();
+          for (const auto d : src->shape()) shape.push_back(d);
+          w.arrays.push_back(Json{{"id", id}, {"dtype", src->dtype()}, {"shape", shape}});
+          w.sources[id] = src;
+        }
+        inputs["positions"] = id;
+      }
+      if (params.value("coordinates", Json()) == Json("mm") && from->property("voxel_to_mm").is_array()) params["voxel_to_mm"] = from->property("voxel_to_mm");
+    }
     if (form == "expression") {   // what the formula reads is the from manifold's coordinates, from its attributes (points' positions as an array)
       params["coordinates"] = coordinates_of(*from, [&](const cl::Manifold& m) {
         const auto src = m.array("positions");
@@ -453,11 +470,36 @@ Json check(const Written& w) {
         if (a.at("manifold").at("id") != to.at("id") || rank_of(a) != 0 || a.at("channels") != out_c)
           fail("the added field '" + a.at("id").get<std::string>() + "' is not the output's shape (the voxels of its to volume, " + std::to_string(out_c) + " channels)");
       }
-    } else if (form == "sample_at_points") {
-      const Json& q = field("points");
-      if (main["manifold"]["kind"] != "lattice") fail("reads a lattice");
-      if (q["channels"] != 3) fail("the points field is not [V, 3]");
-      if (q["manifold"] != to) fail("its points do not lie on its to manifold");
+    } else if (form == "sample_at_points") {   // L-M25: the volume's values read trilinear, corners aligned, at points or at another lattice's voxels
+      if (main["manifold"]["kind"] != "lattice") fail("reads a lattice (a volume's voxels)");
+      if (rank_of(main) != 0) fail("reads values on the voxels (rank 0), not on cells of rank " + std::to_string(rank_of(main)));
+      if (!p.contains("outside") || (p["outside"] != "clamp" && p["outside"] != "zero"))
+        fail("params.outside is 'clamp' (a position beyond the lattice reads the nearest voxel) or 'zero' (a position outside [0, n - 1] on any axis reads 0), not " + p.value("outside", Json()).dump());
+      if (to.at("kind") == "lattice") {   // the patch read: every voxel of the to lattice at the voxel the affine map gives
+        if (inputs.contains("points")) fail("a read onto a lattice's voxels takes params.affine, not a points field");
+        if (p.contains("coordinates")) fail("a read onto a lattice's voxels states no params.coordinates: params.affine maps its voxels to the source's");
+        if (!p.contains("affine") || !p["affine"].is_array() || p["affine"].size() != 16)
+          fail("params.affine is the 16 numbers of a 4 x 4 map (row-major) from a voxel of the to lattice to a voxel of the source, not " + p.value("affine", Json()).dump());
+        for (const auto& v : p["affine"])
+          if (!v.is_number() || !std::isfinite(v.get<double>())) fail("params.affine is finite numbers");
+        const auto& last = p["affine"];
+        if (last[12] != 0 || last[13] != 0 || last[14] != 0 || last[15] != 1) fail("params.affine's last row is 0 0 0 1 (an affine map)");
+      } else {
+        if (to.at("kind") != "points" && to.at("kind") != "surface") fail("reads at the points of a points manifold or a surface, or at the voxels of a lattice, not at a " + to.at("kind").get<std::string>());
+        if (p.contains("affine")) fail("params.affine is for a read onto a lattice's voxels");
+        if (!p.contains("coordinates") || (p["coordinates"] != "mm" && p["coordinates"] != "voxel" && p["coordinates"] != "normalised"))
+          fail("params.coordinates is 'mm' (through the volume's voxel-to-mm transform), 'voxel' (indices i j k) or 'normalised' ([-1, 1], x along the last axis, as torch's grid_sample with corners aligned), not " + p.value("coordinates", Json()).dump());
+        if (p["coordinates"] == "mm" && !p.contains("voxel_to_mm")) fail("it reads in millimetres and its from volume states no voxel-to-mm transform");
+        if (inputs.contains("points")) {
+          const Json& q = field("points");
+          if (q["channels"] != 3 || rank_of(q) != 0) fail("the points field holds three coordinates a point (x y z), not " + q["channels"].dump() + " channels");
+          if (q["manifold"] != to) fail("its points field does not lie on its to manifold");
+        } else {
+          if (p["coordinates"] != "mm") fail("the positions of its to manifold are in millimetres: params.coordinates is 'mm', not " + p["coordinates"].dump());
+          const Json& positions = array("positions");
+          if (positions.at("shape").size() != 2 || positions["shape"][1] != 3) fail("the positions of its to manifold are not [V, 3]");
+        }
+      }
       result = made_field(output, n.at("output_name"), to, main["channels"], main["value_type"]);
     } else if (form == "neighbour_sum") {
       const Json& t = array("table");
