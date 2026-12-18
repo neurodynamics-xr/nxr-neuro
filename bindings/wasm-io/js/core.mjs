@@ -495,6 +495,13 @@ export function coreApi(M, NxrError) {
     /** the cortex's thickness (L-ME18) made in the session: `white` and `pial` surfaces of one topology and `cap` (above 0, no default); the field's id in the result's arguments.made.thickness:
      *  on the pial's vertices, the mean of the distance from each white vertex to the pial and from the pial vertex to the white, capped at `cap` */
     thickness(white, pial, cap) { return this.run('thickness', { white: idOf(white), pial: idOf(pial), cap }); }
+    /** a manifold's Betti numbers (L-ME19: pieces, independent loops, cavities, over the field with two elements) found on request and kept as its rows; `options.boundary` the operator
+     *  of cells 1 to 2 of a surface whose edges are named by an operator (an intrinsic triangulation). A manifold with rows is answered from them, reading no array. The applied
+     *  operation's `note` is the JSON {betti, euler_characteristic} */
+    homology(manifold, options = {}) { return this.run('homology', given({ manifold: idOf(manifold), boundary: options.boundary ? idOf(options.boundary) : null })); }
+    /** the Betti numbers of a mask (L-ME19): `field` one channel on a volume and `threshold` (no default), the voxels above it as closed cubes; made as a record (arguments.made.record,
+     *  a manifold of one point, with the scalar fields b0, b1, b2); the `note` of the applied operation is the JSON {betti, euler_characteristic} */
+    homology_of_mask(field, threshold) { return this.run('homology', { field: idOf(field), threshold }); }
     /** the exterior calculus of a surface made in the session: its operator mesh and d0, d1, the Hodge stars as sparse operators (ids in arguments.made) */
     exterior_calculus(surface, options = {}) { return this.run('exterior_calculus', given({ surface: idOf(surface), ...options })); }
     /** a manifold's filterbank design made in the session: each member's gains a diagonal operator on the spectral points (`lines`: an eigenvalues field

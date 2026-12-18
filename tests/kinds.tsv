@@ -398,6 +398,7 @@ test_volume_slices	unit
 test_make_register_affine	unit
 test_make_repair_white_pial	unit
 test_make_thickness	unit
+test_make_homology	unit
 test_expression_reads_fields	unit
 test_store_schema	unit
 test_identity	unit

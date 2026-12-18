@@ -53,4 +53,20 @@ CommandResult keep_object(const KeepObjectRequest& rq, const Progress& progress)
   return out;
 }
 
+CommandResult keep_homology(const KeepHomologyRequest& rq, const Progress& progress) {
+  if (rq.manifold.empty() || rq.betti.empty()) throw Refused("keep homology: a manifold's Betti numbers are kept with its id and one number a rank");
+  Lease lease = open_writing(rq.dataset, rq.subject, progress);
+  DatasetWriter& ds = *lease;
+  const fs::path file = ds.root() / "store.sqlite";
+  if (!fs::exists(file)) throw Refused(ds.root().string() + ": no object store (convert it first: nxr-neuro migrate store --package " + ds.root().string() + ")");
+  ObjectStore store = ObjectStore::open(file);
+  const auto kept = store.object(rq.manifold);
+  if (!kept || kept->cls != "manifold") throw Refused("keep homology: " + rq.manifold + " is no manifold of the store");
+  store.keep_homology(rq.manifold, rq.betti);
+  store.close();
+  CommandResult out;
+  out.result = Json{{"kept", "homology"}, {"manifold", rq.manifold}, {"betti", rq.betti}};
+  return out;
+}
+
 }  // namespace nxr::io::task

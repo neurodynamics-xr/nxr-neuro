@@ -121,6 +121,7 @@ std::vector<std::string> roles(const std::string& operation, const Json& argumen
   if (operation == "repair_white_pial") return {"white", "pial", "record", "passes", "white_crossing_before", "pial_crossing_before", "white_outside_before", "pial_inside_before",
                                                 "white_crossing_after", "pial_crossing_after", "white_outside_after", "pial_inside_after"};
   if (operation == "thickness") return {"thickness"};
+  if (operation == "homology") return arguments.contains("field") ? std::vector<std::string>{"record", "b0", "b1", "b2"} : std::vector<std::string>{};   // a manifold's numbers are its rows: nothing is made
   if (operation == "register_affine") return {"transition", "record", "loss", "start_pitch", "start_rise", "cut_fraction"};
   if (operation == "exterior_calculus") return {"triangulation", "d0", "d1", "hodge0", "hodge1", "hodge2", "hodge1Inverse"};
   if (operation == "eigensolve") {
@@ -543,10 +544,11 @@ std::vector<double> numbers_argument(const Json& a, const char* key, const std::
   return out;
 }
 // the ids a derivation gives its roles: made_id(derivation_id(the library row, the inputs, the parameters, the version), role)
-Json derived_ids(const std::string& library, const io::Inputs& inputs, const Json& parameters, const std::string& version, const std::string& operation) {
+Json derived_ids(const std::string& library, const io::Inputs& inputs, const Json& parameters, const std::string& version, const std::string& operation,
+                 const Json& arguments = Json::object()) {
   const std::string derivation = io::derivation_id(library, inputs, parameters, version);
   Json made = Json::object();
-  for (const auto& role : roles(operation, Json::object())) made[role] = io::made_id(derivation, role);
+  for (const auto& role : roles(operation, arguments)) made[role] = io::made_id(derivation, role);
   return made;
 }
 
@@ -755,48 +757,173 @@ Made thickness(const std::shared_ptr<cl::Manifold>& white, const std::shared_ptr
 }
 
 
-std::optional<std::vector<std::int64_t>> betti_of(const std::shared_ptr<cl::Manifold>& manifold) {
+namespace {
+
+using Betti = geometry::homology::Betti;
+
+// the 64-bit values of an array source (a CSR pointer): int32 or int64 read whole
+std::vector<std::int64_t> int64s_of(const cl::ArraySource& src) {
+  const auto bytes = src.read();
+  std::vector<std::int64_t> out(static_cast<std::size_t>(src.size()));
+  const std::string dt = src.dtype();
+  for (std::size_t k = 0; k < out.size(); ++k) {
+    if (dt == "int64") std::memcpy(&out[k], bytes.data() + 8 * k, 8);
+    else if (dt == "int32") { std::int32_t v; std::memcpy(&v, bytes.data() + 4 * k, 4); out[k] = v; }
+    else throw std::invalid_argument("indices of dtype " + dt + " where int32 or int64 are read");
+  }
+  return out;
+}
+
+std::shared_ptr<const cl::ArraySource> array_if(const std::shared_ptr<cl::Manifold>& manifold, const char* name) {
+  try {
+    return manifold->array(name);
+  } catch (const io::Error&) {
+    return nullptr;   // no such array
+  }
+}
+
+// THE BETTI NUMBERS of a manifold, or std::invalid_argument saying why not: its kept rows when it has them (no array is read), else found from the arrays its kind
+// needs, each read whole once (a surface's faces [F x 3], a tetrahedral mesh's volumes, a graph's edges, a named-edge surface's edges and its operator's pointer and
+// indices; positions are never read); a product from its factors' (their rows, else found the same way)
+Betti homology_of(const std::shared_ptr<cl::Manifold>& manifold, const std::shared_ptr<cl::Operator>& boundary) {
+  const std::string who = "homology: '" + manifold->name() + "'";
+  if (const Json rows = manifold->property("betti"); rows.is_array()) return rows.get<Betti>();
+  if (const auto by = manifold->made_by()) {
+    if (boundary) throw std::invalid_argument(who + " is a product: its factors' numbers are multiplied, no boundary operator is read");
+    std::vector<Betti> factors;
+    for (const auto& f : by->of) factors.push_back(homology_of(f, nullptr));
+    return geometry::homology::bettiOfProduct(factors);
+  }
   const auto kind = manifold->kind();
-  if (!kind) return std::nullopt;
+  if (!kind) throw std::invalid_argument(who + " states no kind");
   const auto n_vertices = manifold->property("n_vertices");
-  if (!n_vertices.is_number_integer()) return std::nullopt;
+  if (!n_vertices.is_number_integer()) throw std::invalid_argument(who + " does not record its count of vertices");
   const std::int64_t n = n_vertices.get<std::int64_t>();
-  const auto has = [&](const char* name) -> std::shared_ptr<const cl::ArraySource> {
-    try {
-      return manifold->array(name);
-    } catch (const io::Error&) {
-      return nullptr;   // no such array
-    }
-  };
   try {
     if (*kind == "points") return geometry::homology::bettiOfPoints(n);
+    if (*kind == "line") return n >= 1 ? geometry::homology::bettiOfPath() : Betti{0, 0};
+    if (*kind == "volume") {
+      const Json shape = manifold->property("shape");
+      if (!shape.is_array() || shape.size() != 3) throw std::invalid_argument(who + " (a volume) states no shape");
+      return {n > 0 ? 1 : 0, 0, 0, 0};   // a lattice of paths: one piece, no cycle, no cavity
+    }
     if (*kind == "surface") {
-      if (has("edges")) return std::nullopt;   // its edges are named by an operator, not by its faces
-      const auto faces = has("faces");
-      if (!faces) return std::nullopt;
+      const auto edges = array_if(manifold, "edges");
+      if (boundary && !edges) throw std::invalid_argument(who + " has no named edges: its edges are those of its faces, so no boundary operator is given");
+      if (edges && !boundary)
+        throw std::invalid_argument(who + " names its edges (an intrinsic triangulation: two may join one pair of vertices, so its faces cannot say which): give `boundary`, its operator of cells 1 to 2");
+      if (edges) {
+        const cl::Related from_related = boundary->relation("from_manifold"), to_related = boundary->relation("to_manifold");
+        const auto from = std::get_if<std::shared_ptr<cl::Manifold>>(&from_related);
+        const auto to = std::get_if<std::shared_ptr<cl::Manifold>>(&to_related);
+        if (!from || !to || !*from || !*to || (*from)->id() != manifold->id() || (*to)->id() != manifold->id())
+          throw std::invalid_argument(who + ": `boundary` (" + boundary->name() + ") is not an operator on it");
+        const auto indptr = boundary->array("indptr"), indices = boundary->array("indices");
+        const std::int64_t nE = edges->shape().front(), nF = manifold->cells(2).value_or(-1);
+        if (!indptr || !indices || boundary->property("n_cols") != nE || boundary->property("n_rows") != nF || indptr->size() != nF + 1)
+          throw std::invalid_argument(who + ": `boundary` (" + boundary->name() + ") is not a sparse operator of cells 1 (" + std::to_string(nE) + ") to cells 2 (" + std::to_string(nF) + ")");
+        return geometry::homology::bettiOfNamedEdgeSurface(n, ints_of(*edges), int64s_of(*indptr), ints_of(*indices));
+      }
+      const auto faces = array_if(manifold, "faces");
+      if (!faces) throw std::invalid_argument(who + " (a surface) has no faces");
       return geometry::homology::bettiOfTriangleMesh(ints_of(*faces), n).betti;
     }
+    if (boundary) throw std::invalid_argument(who + " (" + *kind + ") takes no boundary operator");
     if (*kind == "tetrahedral") {
-      const auto volumes = has("volumes");
-      if (!volumes) return std::nullopt;
+      const auto volumes = array_if(manifold, "volumes");
+      if (!volumes) throw std::invalid_argument(who + " (a tetrahedral mesh) has no volumes");
       std::vector<std::int64_t> counts;
       const auto boundaries = geometry::homology::simplicialBoundaries(ints_of(*volumes), 3, n, counts);
       return geometry::homology::bettiFromBoundaries(counts, boundaries);
     }
     if (*kind == "graph") {
-      const auto edges = has("edges");
-      if (!edges) return std::nullopt;
+      const auto edges = array_if(manifold, "edges");
+      if (!edges) throw std::invalid_argument(who + " (a graph) has no edges");
       return geometry::homology::bettiOfGraph(n, ints_of(*edges));
     }
-  } catch (const std::invalid_argument&) {
-    return std::nullopt;   // arrays that are no simplicial complex (a repeated vertex in a face): no homology claimed
+  } catch (const std::invalid_argument& e) {
+    const std::string why = e.what();
+    throw std::invalid_argument(why.rfind("homology:", 0) == 0 && why.find(who) == std::string::npos ? who + ": " + why.substr(10) : why);   // arrays that are no simplicial complex
   }
-  return std::nullopt;
+  throw std::invalid_argument(who + " is of kind " + *kind + ", whose homology is not found here (surfaces, tetrahedral meshes, graphs, points, lines, volumes and their products are)");
 }
+
+}  // namespace
+
+std::optional<std::vector<std::int64_t>> betti_of(const std::shared_ptr<cl::Manifold>& manifold) {
+  try {
+    return homology_of(manifold, nullptr);
+  } catch (const std::invalid_argument&) {
+    return std::nullopt;   // no homology claimed: a surface whose edges are named by an operator, faces that repeat a vertex, a kind not covered
+  }
+}
+
+std::vector<std::int64_t> betti_of(const std::shared_ptr<cl::Manifold>& manifold, const std::shared_ptr<cl::Operator>& boundary) { return homology_of(manifold, boundary); }
 
 void keep_homology(const std::shared_ptr<cl::Manifold>& manifold) {
   if (!manifold->property("betti").is_null()) return;
   if (const auto betti = betti_of(manifold)) manifold->keep_homology(*betti);
+}
+
+// THE HOMOLOGY OF A MASK (L-ME19): a one-channel field on a volume, the voxels above `threshold` taken as the closed cubes of a set of the lattice
+Json homology_parameters(const Json& a) {
+  const std::string op = "homology: ";
+  if (!a.contains("threshold")) throw std::invalid_argument(op + "`threshold` is a number: a voxel is in the mask when its value is above it (it has no default)");
+  return Json{{"threshold", number_argument(a, "threshold", op, std::nullopt)}, {"in_mask", "value above threshold"}};
+}
+
+Json homology_ids(const Json& a) {
+  const std::string op = "homology";
+  const io::Inputs inputs{{"field", {text_argument(a, "field", op)}}};
+  return derived_ids("L-ME19", inputs, homology_parameters(a), "homology 1", op, a);
+}
+
+Made homology_mask(const std::shared_ptr<cl::Field>& field, const Json& a) {
+  const std::string op = "homology: ";
+  const Json parameters = homology_parameters(a);
+  const double threshold = parameters["threshold"].get<double>();
+  if (!field) throw std::invalid_argument(op + "`field` is a field on a volume");
+  const cl::Related related = field->relation("manifold");
+  const auto on = std::get_if<std::shared_ptr<cl::Manifold>>(&related);
+  if (!on || !*on || (*on)->kind() != std::optional<std::string>("volume"))
+    throw std::invalid_argument(op + "`field` (" + field->name() + ") lies on " + (on && *on ? "'" + (*on)->name() + "', which is no volume" : std::string("no volume")));
+  const Json shape = (*on)->property("shape");
+  if (!shape.is_array() || shape.size() != 3) throw std::invalid_argument(op + "the volume '" + (*on)->name() + "' states no shape");
+  const std::array<std::int64_t, 3> counts{shape[0].get<std::int64_t>(), shape[1].get<std::int64_t>(), shape[2].get<std::int64_t>()};
+  const std::int64_t cells = counts[0] * counts[1] * counts[2];
+  const auto values = field->array("values");
+  if (!values || values->size() != cells)
+    throw std::invalid_argument(op + "`field` (" + field->name() + ") has " + std::to_string(values ? values->size() : 0) + " values, one channel on the " + std::to_string(cells) + " voxels is read");
+  const auto extent = values->shape();
+  // the values are read in slabs of the first axis (about four million values at a time) and kept as one byte a voxel: the mask is the only array held
+  std::vector<std::uint8_t> mask(static_cast<std::size_t>(cells));
+  const std::int64_t per_row = extent.empty() ? 1 : std::max<std::int64_t>(1, cells / std::max<std::int64_t>(1, extent.front()));
+  const std::int64_t rows_per_slab = std::max<std::int64_t>(1, (std::int64_t{1} << 22) / per_row);
+  const std::string dtype = values->dtype();
+  std::int64_t at = 0;
+  for (std::int64_t row = 0; row < extent.front(); row += rows_per_slab) {
+    std::vector<std::int64_t> start(extent.size(), 0), stop = extent;
+    start[0] = row;
+    stop[0] = std::min(extent.front(), row + rows_per_slab);
+    const auto bytes = values->read(start, stop);
+    const std::int64_t n = (stop[0] - start[0]) * per_row;
+    for (std::int64_t k = 0; k < n; ++k, ++at) {
+      double v;
+      if (dtype == "float64") std::memcpy(&v, bytes.data() + 8 * k, 8);
+      else if (dtype == "float32") { float f; std::memcpy(&f, bytes.data() + 4 * k, 4); v = f; }
+      else if (dtype == "int32") { std::int32_t i; std::memcpy(&i, bytes.data() + 4 * k, 4); v = i; }
+      else if (dtype == "int64") { std::int64_t i; std::memcpy(&i, bytes.data() + 8 * k, 8); v = static_cast<double>(i); }
+      else if (dtype == "uint8") v = bytes[static_cast<std::size_t>(k)];
+      else throw std::invalid_argument(op + "values of dtype " + dtype + " where float32, float64, int32, int64 or uint8 are read");
+      mask[static_cast<std::size_t>(at)] = v > threshold;   // a value that is not a number is never above it
+    }
+  }
+  const Betti betti = geometry::homology::bettiOfVoxelMask(mask, counts);
+  const Json ids = homology_ids(a);
+  Made made;
+  const auto count = [](std::int64_t n) { return static_cast<double>(n); };
+  put_record(made, ids, "homology", {{"b0", count(betti[0]), "1"}, {"b1", count(betti[1]), "1"}, {"b2", count(betti[2]), "1"}});
+  return made;
 }
 
 }  // namespace nxr::session::makes

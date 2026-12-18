@@ -21,6 +21,12 @@ using Made = std::vector<std::shared_ptr<io::classes::Instance>>;
  *  a product, or a surface whose edges are named by an operator (an intrinsic triangulation is no simplicial complex of its faces: two edges may join one
  *  pair of vertices). */
 std::optional<std::vector<std::int64_t>> betti_of(const std::shared_ptr<io::classes::Manifold>& manifold);
+/** THE SAME, ASKED FOR (the make `homology`): the numbers, or std::invalid_argument saying why not. The manifold's kept rows when it has them (no array is read);
+ *  else found from the arrays its kind needs, each read whole once: a surface's faces, a tetrahedral mesh's volumes, a graph's edges, a surface of NAMED edges (an
+ *  intrinsic triangulation, whose faces cannot say which of two edges joining the same vertices a face holds) its edges and `boundary`, the operator of cells 1 to 2
+ *  on it (a sparse operator: its pointer and indices); positions are never read. A product's are its factors' multiplied (their rows, else found the same way);
+ *  a line is a path and a volume a lattice of paths (their attributes only). */
+std::vector<std::int64_t> betti_of(const std::shared_ptr<io::classes::Manifold>& manifold, const std::shared_ptr<io::classes::Operator>& boundary);
 /** keep them as the made manifold's homology rows (io's keep_homology) when it has none; a manifold nothing is found for is left without (its properties null) */
 void keep_homology(const std::shared_ptr<io::classes::Manifold>& manifold);
 
@@ -100,5 +106,13 @@ Json repair_white_pial_ids(const Json& arguments);
 Made thickness(const std::shared_ptr<io::classes::Manifold>& white, const std::shared_ptr<io::classes::Manifold>& pial, const Json& arguments);
 Json thickness_parameters(const Json& arguments);
 Json thickness_ids(const Json& arguments);
+
+/** THE HOMOLOGY OF A MASK (L-ME19): `field`, one channel on a volume, and `threshold` (no default): a voxel is in the mask when its value is above it. The mask is the
+ *  closed cubes of its voxels (26-connected set, 6-connected complement; nxr::geometry::homology::bettiOfVoxelMask). It is a property of a selection of the volume's cells,
+ *  not of the manifold, so it is Made: a record, a manifold of one point (role "record"), with the scalar fields "b0" (pieces), "b1" (independent loops) and "b2" (cavities),
+ *  with ids derived from the field and the threshold. Reads the field's values in slabs of its first axis and holds one byte a voxel. std::invalid_argument with the reason. */
+Made homology_mask(const std::shared_ptr<io::classes::Field>& field, const Json& arguments);
+Json homology_parameters(const Json& arguments);
+Json homology_ids(const Json& arguments);
 
 }  // namespace nxr::session::makes

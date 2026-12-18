@@ -250,6 +250,53 @@ Homology bettiOfTriangleMesh(const std::vector<std::int32_t>& faces, std::int64_
   return {{b0, b0 + b2 - chi, b2}, "triangle mesh"};
 }
 
+Betti bettiOfNamedEdgeSurface(std::int64_t nVertices, const std::vector<std::int32_t>& edges, const std::vector<std::int64_t>& facePointer,
+                              const std::vector<std::int32_t>& faceEdges) {
+  if (nVertices < 0 || edges.size() % 2 != 0) throw std::invalid_argument("homology: a surface's edges are pairs of vertices");
+  const std::int64_t nEdges = static_cast<std::int64_t>(edges.size() / 2);
+  if (facePointer.empty() || facePointer.front() != 0 || facePointer.back() != static_cast<std::int64_t>(faceEdges.size()))
+    throw std::invalid_argument("homology: the faces' edge pointer does not fit their edges");
+  const std::int64_t nFaces = static_cast<std::int64_t>(facePointer.size()) - 1;
+  BoundaryMap d1, d2;
+  d1.rows = nVertices;
+  d1.indptr.assign(1, 0);
+  for (std::int64_t e = 0; e < nEdges; ++e) {
+    const std::int32_t a = edges[static_cast<std::size_t>(2 * e)], b = edges[static_cast<std::size_t>(2 * e + 1)];
+    if (a < 0 || a >= nVertices || b < 0 || b >= nVertices) throw std::invalid_argument("homology: an edge has a vertex out of range");
+    if (a != b) {   // a loop's boundary is twice its vertex: zero over GF(2)
+      d1.indices.push_back(std::min(a, b));
+      d1.indices.push_back(std::max(a, b));
+    }
+    d1.indptr.push_back(static_cast<std::int64_t>(d1.indices.size()));
+  }
+  d2.rows = nEdges;
+  d2.indptr.assign(1, 0);
+  std::vector<std::int32_t> meets(static_cast<std::size_t>(nVertices), 0);   // how many times a face's edges meet each vertex (parity), reset by the face's own vertices
+  for (std::int64_t f = 0; f < nFaces; ++f) {
+    if (facePointer[static_cast<std::size_t>(f + 1)] < facePointer[static_cast<std::size_t>(f)]) throw std::invalid_argument("homology: the faces' edge pointer is not ascending");
+    std::vector<std::int32_t> column(faceEdges.begin() + facePointer[static_cast<std::size_t>(f)], faceEdges.begin() + facePointer[static_cast<std::size_t>(f + 1)]);
+    std::sort(column.begin(), column.end());
+    std::vector<std::int32_t> once;   // GF(2): an edge named twice cancels
+    for (std::size_t k = 0; k < column.size();) {
+      std::size_t j = k;
+      while (j < column.size() && column[j] == column[k]) ++j;
+      if (column[k] < 0 || column[k] >= nEdges) throw std::invalid_argument("homology: a face names an edge out of range");
+      if ((j - k) % 2 == 1) once.push_back(column[k]);
+      k = j;
+    }
+    for (const std::int32_t e : once)
+      for (int end = 0; end < 2; ++end) meets[static_cast<std::size_t>(edges[static_cast<std::size_t>(2 * e + end)])] ^= 1;
+    for (const std::int32_t e : once)
+      for (int end = 0; end < 2; ++end) {
+        auto& m = meets[static_cast<std::size_t>(edges[static_cast<std::size_t>(2 * e + end)])];
+        if (m) throw std::invalid_argument("homology: the edges of face " + std::to_string(f) + " are not a cycle, so they are no boundary");
+      }
+    d2.indices.insert(d2.indices.end(), once.begin(), once.end());
+    d2.indptr.push_back(static_cast<std::int64_t>(d2.indices.size()));
+  }
+  return bettiFromBoundaries({nVertices, nEdges, nFaces}, {d1, d2});
+}
+
 Betti bettiOfVoxelMask(const std::vector<std::uint8_t>& mask, std::array<std::int64_t, 3> counts) {
   const std::int64_t nx = counts[0], ny = counts[1], nz = counts[2];
   if (nx < 0 || ny < 0 || nz < 0 || static_cast<std::int64_t>(mask.size()) != nx * ny * nz) throw std::invalid_argument("homology: the mask is not counts[0] x counts[1] x counts[2]");

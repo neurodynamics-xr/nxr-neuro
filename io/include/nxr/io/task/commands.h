@@ -308,6 +308,14 @@ struct KeepObjectRequest {
 };
 CommandResult keep_object(const KeepObjectRequest& request, const Progress& progress = {});
 
+/** `keep homology`: a stored manifold's Betti numbers by rank (0 .. its rank) as its rows of the `homology` table, when it was stored without; on request, never at open.
+ *  The same numbers again are nothing; different numbers are refused (a manifold's homology does not change). Refused: a package with no store, a manifold the store lacks. */
+struct KeepHomologyRequest {
+  std::string dataset, subject, manifold;
+  std::vector<std::int64_t> betti;
+};
+CommandResult keep_homology(const KeepHomologyRequest& request, const Progress& progress = {});
+
 /** `add selection`: a partition or set (a label per element, -1: none; `members`), a pick of elements in order (`indices`), or spans on a time line (`spans`: [k x 2] start,
  *  stop or [k x 3] start, stop, code; in the line's unit); `entries` name the labels (codes) 0, 1, ... */
 struct AddSelectionRequest {

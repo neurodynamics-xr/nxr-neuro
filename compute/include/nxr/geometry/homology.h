@@ -70,6 +70,13 @@ Betti bettiOfGraph(std::int64_t nVertices, const std::vector<std::int32_t>& edge
  *  Otherwise the general route. Throws std::invalid_argument for a vertex out of range or a face that repeats a vertex. */
 Homology bettiOfTriangleMesh(const std::vector<std::int32_t>& faces, std::int64_t nVertices);
 
+/** a surface whose 1-cells are NAMED (not read from its faces): `edges` [nEdges x 2] the two vertices of each edge (a loop, both ends equal, has no boundary over GF(2)),
+ *  and each face's edges as a CSR (`facePointer` [nFaces + 1], `faceEdges` the edges of each face). Two edges may join one pair of vertices and two faces share
+ *  all their edges (an intrinsic triangulation, a pillow): the faces alone cannot say, so the complex is built from the maps and its Betti numbers by the general route.
+ *  Throws std::invalid_argument for an edge or vertex out of range, a pointer that does not fit, or a face whose edges are not a cycle (each vertex met an even
+ *  number of times), which is no boundary. */
+Betti bettiOfNamedEdgeSurface(std::int64_t nVertices, const std::vector<std::int32_t>& edges, const std::vector<std::int64_t>& facePointer, const std::vector<std::int32_t>& faceEdges);
+
 /** a voxel set of a lattice of counts (nx, ny, nz): `mask` (row-major, the last axis fastest) non-zero where a voxel is in. The complex is the closed cubes of the voxels
  *  and every face of them, so voxels sharing a corner, an edge or a face are joined (26-connectivity of the set) and the complement's pieces are joined across faces
  *  (6-connectivity; the space outside the lattice is empty). b0 = 26-pieces of the set, b2 = the 6-pieces of the complement that do not reach the outside (the cavities),

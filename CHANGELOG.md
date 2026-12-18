@@ -3,6 +3,11 @@
 ## Unreleased (0.5.26 to 0.5.39)
 
 ### Added
+- THE MAKE `homology` (L-ME19): a manifold's Betti numbers on request, kept as its rows, for a manifold already stored (the io task `keep homology` writes its subject's
+  package) or made. Rows present answer without reading an array; a product's numbers are its factors' multiplied; a surface whose edges an operator names (an intrinsic
+  triangulation) takes `boundary`, its operator of cells 1 to 2 (`bettiOfNamedEdgeSurface`). With `field` and `threshold` a voxel mask's numbers are made as a record
+  (a manifold of one point with the fields `b0`, `b1`, `b2`). A made product now records its cells' counts by rank. On every face (Python `Session.homology`, web
+  `session.homology` and `homology_of_mask`, the types).
 - A MANIFOLD'S HOMOLOGY (L-ME19): its Betti numbers by rank, from the boundary maps over the field with two elements (exact, no orientation; equal to the rational
   numbers when the homology has no 2-torsion: a projective plane is (1, 1, 1) here and (1, 0, 0) over the rationals). `nxr::geometry::homology` finds them by sparse
   column elimination from the top rank (clearing), with exact fast paths: points, a product of paths and circles (Kunneth), a graph (components and E - V + b0), a

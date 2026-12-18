@@ -122,6 +122,22 @@ void bad_input_is_refused() {
   CHECK(refused);
 }
 
+void named_edges() {
+  // a pillow: two triangles glued along their three edges (a sphere); only the named edges tell its two faces from one
+  const std::vector<std::int32_t> edges{0, 1, 1, 2, 2, 0};
+  CHECK(hom::bettiOfNamedEdgeSurface(3, edges, {0, 3, 6}, {0, 1, 2, 0, 1, 2}) == (Betti{1, 0, 1}));
+  // the tetrahedron's boundary, its edges and faces named: a sphere
+  CHECK(hom::bettiOfNamedEdgeSurface(4, {0, 1, 0, 2, 0, 3, 1, 2, 1, 3, 2, 3}, {0, 3, 6, 9, 12}, {0, 1, 3, 0, 2, 4, 1, 2, 5, 3, 4, 5}) == (Betti{1, 0, 1}));
+  // a torus of one vertex: three loops (every edge joins the one pair of vertices), two faces on the same three edges
+  CHECK(hom::bettiOfNamedEdgeSurface(1, {0, 0, 0, 0, 0, 0}, {0, 3, 6}, {0, 1, 2, 0, 1, 2}) == (Betti{1, 2, 1}));
+  bool refused = false;   // a face whose edges are no cycle
+  try { hom::bettiOfNamedEdgeSurface(4, {0, 1, 1, 2, 2, 3}, {0, 3}, {0, 1, 2}); } catch (const std::invalid_argument&) { refused = true; }
+  CHECK(refused);
+  refused = false;
+  try { hom::bettiOfNamedEdgeSurface(3, edges, {0, 3}, {0, 1, 7}); } catch (const std::invalid_argument&) { refused = true; }
+  CHECK(refused);
+}
+
 // the voxel at (i, j, k) of a mask of counts n
 struct Mask {
   std::array<std::int64_t, 3> n;
@@ -189,6 +205,7 @@ int main() {
   graphs_points_and_products();
   tetrahedra();
   bad_input_is_refused();
+  named_edges();
   voxel_sets();
   return nxrtest::finish("test_homology");
 }

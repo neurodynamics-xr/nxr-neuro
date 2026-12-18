@@ -253,6 +253,22 @@ class Session:
         capped at `cap`, in the positions' unit (the pial's coordinate system unit)"""
         return self.do("thickness", white=_id(white), pial=_id(pial), cap=cap)
 
+    def homology(self, manifold=None, *, boundary=None, field=None, threshold: float | None = None) -> dict:
+        """A MANIFOLD'S BETTI NUMBERS (L-ME19: b0 pieces, b1 independent loops, b2 cavities, over the field with two elements), found on request and kept as its rows
+        (in the open subject's package when it is stored, on the made object otherwise). `manifold` alone: a surface, tetrahedral mesh, graph, points, line, volume or
+        a product (its factors' numbers multiplied); one that has rows already is answered from them, reading no array. `boundary`: the operator of cells 1 to 2 of a
+        surface whose edges are named by an operator (an intrinsic triangulation); refused without it, with the reason. Or `field` (one channel on a volume) with
+        `threshold` (no default): the voxels above it are the mask, as closed cubes, and the numbers are made as a record (`result["arguments"]["made"]`: `record`, a
+        manifold of one point, with the scalar fields `b0`, `b1` and `b2`). The result's `betti` is the list by rank and `euler_characteristic` its alternating sum"""
+        import json
+        if field is not None:
+            op = self.do("homology", field=_id(field), threshold=threshold)
+        else:
+            op = self.do("homology", manifold=_id(manifold), **({} if boundary is None else {"boundary": _id(boundary)}))
+        if op.get("result") == "applied" and op.get("note"):
+            op.update(json.loads(op["note"]))
+        return op
+
     def filterbank_design(self, manifold, lines, members=None, **options) -> dict:
         """THE FILTERBANK DESIGN of a manifold (its graph, time or joint filterbank, Manifold.filterbank()) made in the session: each member's gains a
         diagonal operator on the spectral points. `lines`: one a factor, an eigenvalue factor's eigenvalues Field (lambda), a frequency factor's frequency

@@ -161,6 +161,9 @@ Operation Session::propose(std::string name, Json arguments) const {
     if (op.name == "thickness") {
       try { op.arguments["made"] = makes::thickness_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
     }
+    if (op.name == "homology") {   // the same field and threshold make the same record
+      try { op.arguments["made"] = makes::homology_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
+    }
     if (op.name == "parametric") {   // no inputs: the same domain and formulas make the same surface, with the same id in every copy and run
       try { op.arguments["made"]["surface"] = makes::parametric_id(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
     }
@@ -646,6 +649,64 @@ bool Session::dispatch(const Operation& op, State& s) {
     for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
     if (held) return false;
     for (auto& m : makes::thickness(manifold(text_of(a, "white"), s), manifold(text_of(a, "pial"), s), a)) put_made(std::move(m));
+    return false;
+  }
+  if (n == "homology") {   // L-ME19: a manifold's Betti numbers, kept as its rows (nothing is made); a mask field's, made as a record (makes.h)
+    const auto say = [&](const std::vector<std::int64_t>& betti) {   // the numbers, beside the result: {"betti": [...], "euler_characteristic": n}
+      std::int64_t chi = 0;
+      for (std::size_t k = 0; k < betti.size(); ++k) chi += k % 2 == 0 ? betti[k] : -betti[k];
+      note_ = Json{{"betti", betti}, {"euler_characteristic", chi}}.dump();
+    };
+    try {
+      if (a.contains("field")) {   // the mask of a field on a volume: held when the same make was made before, or the sequencer's echo brought it
+        const Json ids = a.value("made", Json::object());
+        if (ids.empty()) throw Refused("homology: its made objects have no ids (propose it)");
+        bool held = true;
+        for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
+        if (!held) {
+          const auto field = std::dynamic_pointer_cast<cl::Field>(object(text_of(a, "field")));
+          if (!field) throw Refused("homology: no field " + text_of(a, "field") + " (`field`) in this copy");
+          for (auto& m : makes::homology_mask(field, a)) put_made(std::move(m));
+        }
+        std::vector<std::int64_t> betti;
+        for (const char* role : {"b0", "b1", "b2"}) {
+          const auto f = std::dynamic_pointer_cast<cl::Field>(made_objects_.at(ids.at(role).get<std::string>()));
+          const auto bytes = f->array("values")->read();
+          double v;
+          std::memcpy(&v, bytes.data(), sizeof v);
+          betti.push_back(static_cast<std::int64_t>(v));
+        }
+        say(betti);
+        return false;
+      }
+      const auto manifold_in = manifold(text_of(a, "manifold"), s);
+      std::shared_ptr<cl::Operator> boundary;
+      if (a.contains("boundary") && a["boundary"].is_string()) {
+        boundary = std::dynamic_pointer_cast<cl::Operator>(object(a["boundary"].get<std::string>()));
+        if (!boundary) throw Refused("homology: no operator " + a["boundary"].get<std::string>() + " (`boundary`) in this copy");
+      }
+      if (const Json kept = manifold_in->property("betti"); kept.is_array()) {   // held: its rows answer, no array is read
+        say(kept.get<std::vector<std::int64_t>>());
+        return false;
+      }
+      const std::vector<std::int64_t> betti = makes::betti_of(manifold_in, boundary);
+      if (manifold_in->stored()) {   // kept with its package: by the copy that orders the operations (a follower reads them from the dataset)
+        if (!following()) {
+          const std::string held = manifold_in->holder()->id();
+          const auto subject = std::find_if(s.subjects.begin(), s.subjects.end(), [&](const State::Open& o) { return o.subject->id() == held; });
+          if (subject == s.subjects.end()) throw Refused("homology: " + manifold_in->name() + " lies in " + manifold_in->holder()->name() + ", which is not open in this session (its numbers are kept in its package)");
+          io::task::HandleScope use(writer_);
+          io::task::keep_homology({.dataset = subject->subject->dataset_instance()->folder().string(), .subject = subject->subject->name(), .manifold = manifold_in->id(), .betti = betti});
+        }
+        try { io::classes::keep_homology(manifold_in->id(), betti); } catch (const io::Error&) {}   // made here and stored since: its rows in the memory store answer first
+        manifold_in->read_attributes_again();
+      } else {
+        manifold_in->keep_homology(betti);
+      }
+      say(betti);
+    } catch (const std::invalid_argument& e) {
+      throw Refused(e.what());
+    }
     return false;
   }
   if (n == "exterior_calculus") {

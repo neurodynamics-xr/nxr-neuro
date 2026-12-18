@@ -344,6 +344,8 @@ class Manifold : public Node, public std::enable_shared_from_this<Manifold> {
   // KEEP ITS BETTI NUMBERS by rank (0 .. its rank; compute's homology finds them from its boundary maps) as its homology rows in the memory store, and read its
   // attributes again (the properties `betti` and `euler_characteristic`). A made manifold only; numbers that differ from those kept are an error.
   void keep_homology(const std::vector<std::int64_t>& betti);
+  // READ ITS ATTRIBUTES AGAIN, after its rows changed in the package's store (the Betti numbers kept for it on request): the properties answer from the rows now.
+  void read_attributes_again() { attributes_.reset(); }
   // The count of its cells of a rank (0 vertices, 1 edges, 2 faces, 3 volumes) as stored; nothing when the store does not record it.
   std::optional<std::int64_t> cells(int rank) const;
   // THE STORED HODGE-DIRAC EIGENMODES of this surface (`hodgeDirac__<name>`, or `hodgeDirac` when solved on it): one object, read from the rows only.

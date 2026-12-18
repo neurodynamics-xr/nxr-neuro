@@ -182,14 +182,31 @@ std::string keep_product(const std::vector<std::string>& factor_ids) {
   m.derivation = Derivation{library_object("L-S04"), {{"factors", factor_ids}}, Json{{"made", "product"}}, kMade};
   m.output = "product";
   std::int64_t n = 1;
+  // the product's cells of rank k are the products of the factors' cells of ranks i and j, i + j = k (as many as the factors' counts say, up to rank 3), so a
+  // product has the rank of its factors' sum and its Betti numbers a rank each
+  std::int64_t counts[4] = {1, 0, 0, 0};
+  int rank = 0;
+  bool known = true;
   {
     std::lock_guard<std::mutex> l(memory_lock());
     for (const auto& f : factor_ids) {
       const auto c = orm::cells_key(memory_store().database(), f, 0, 0);
       n *= c ? c->n : 0;
+      std::int64_t own[4] = {0, 0, 0, 0};
+      int own_rank = -1;
+      for (int d = 0; d <= 3; ++d)
+        if (const auto k = orm::cells_key(memory_store().database(), f, d, 0)) { own[d] = k->n; own_rank = d; }
+      if (own_rank < 0) { known = false; continue; }
+      std::int64_t next[4] = {0, 0, 0, 0};
+      for (int i = 0; i <= 3; ++i)
+        for (int j = 0; j <= own_rank && i + j <= 3; ++j) next[i + j] += counts[i] * own[j];
+      for (int d = 0; d <= 3; ++d) counts[d] = next[d];
+      rank += own_rank;
     }
   }
   m.type = Json{{"n0", n}};
+  if (known)
+    for (int d = 1; d <= std::min(rank, 3); ++d) m.type["n" + std::to_string(d)] = counts[d];
   keep(m);
   return m.id();
 }
