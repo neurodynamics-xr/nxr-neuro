@@ -1814,7 +1814,18 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
       rq.axes = m->property("axes").get<std::vector<std::string>>();
       for (const auto& row : m->property("voxel_to_mm")) for (const auto& x : row) rq.voxel_to_mm_values.push_back(x.get<double>());   // 4 x 4, row by row
       if (const Json cs = m->property("coordinate_system"); cs.is_object() && cs.value("name", Json()).is_string()) rq.coordinate_system = cs["name"].get<std::string>();
-      if (!following()) io::task::add_volume(rq);
+      if (!following()) {
+        io::task::add_volume(rq);
+        // and its placement (the torsor field of its positions: its axes and voxel-to-mm transform) kept in the object store with it, so the store
+        // answers what it is (a volume, its shape and transform) to any process, as a pipeline's kept volume does; without it a store that names the
+        // volume (an operator kept there) holds only its cell counts, which read as a tetrahedral mesh
+        if (std::vector<io::ObjectRecord> placed = cl::placement_records(m->id()); !placed.empty()) {
+          io::task::KeepObjectRequest pq;
+          pq.dataset = folder; pq.subject = subject->name(); pq.name = stored_as + " placement"; pq.id = placed.back().id(); pq.created_by = "nxr-neuro session";
+          pq.records = std::move(placed);
+          io::task::keep_object(pq);
+        }
+      }
     } else {
       throw Refused("'" + m->name() + "': a made line, surface, points, volume or product is stored, not a " + m->kind().value_or("manifold of no kind"));
     }

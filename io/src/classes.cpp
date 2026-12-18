@@ -1010,7 +1010,16 @@ std::vector<std::shared_ptr<T>> all_of(const Subject& s, Subject::Impl& i, std::
   Where w;
   w.subject_id = s.id();
   std::vector<std::shared_ptr<T>> out;
-  for (const auto& r : repo.list(w)) out.push_back(instance<T>(s, i, map, r.id));
+  std::set<std::string> listed;
+  for (const auto& r : repo.list(w)) {
+    out.push_back(instance<T>(s, i, map, r.id));
+    listed.insert(r.id);
+  }
+  // and the objects of this class only the store holds (kept through the session's object store, named in this subject): each once
+  if (const ObjectStore* o = objects_of(i))
+    for (const auto& [name, id] : o->named_only_here(s.id(), Kind<T>::table))
+      if (listed.insert(id).second)
+        if (auto p = instance<T>(s, i, map, id)) out.push_back(std::move(p));
   return out;
 }
 

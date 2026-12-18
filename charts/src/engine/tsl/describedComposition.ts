@@ -6,6 +6,8 @@
  *   PLAN      `planComposition` (compositionPlan.ts, no GPU): every step's shapes checked against its fields; each pointwise step whose input only it reads fused
  *             into the step that makes that input (applied in the same thread before the write); each intermediate field given a buffer from a pool that
  *             takes it back after its last read; the device bytes stated, and a plan over `budgetBytes` refused. A form this engine lacks is refused by name.
+ *             A fused step stops before it binds more storage buffers than the device allows (`maxStorageBuffersPerShaderStage`, read from the renderer's
+ *             device), and a step over it on its own is refused: the device never meets a program it cannot run (it would be dropped with no error).
  *   LOAD      the arrays are uploaded once by id and kept on the renderer while a run uses them; the input fields once, rewritten by `setInput`.
  *   PROGRAMS  one compiled program for each structure (form, parameters, shapes, epilogue): a step's buffers are slots the run points at its own buffers,
  *             so every step of one structure shares one program (`programs` counts them).
@@ -20,7 +22,7 @@
 import { Fn, If, attributeArray, instanceIndex, int, float, round, storage } from 'three/tsl'
 import type { WebGPURenderer } from 'three/webgpu'
 import { KERNELS, broadcastIndex, thresholdValue } from './compositionKernels'
-import { broadcastOf, planComposition, type CompositionDocument, type CompositionPlan, type DocumentOperator, type PlannedField, type PlannedStep } from './compositionPlan'
+import { broadcastOf, planComposition, stepOperands, type CompositionDocument, type CompositionPlan, type DocumentOperator, type PlannedField, type PlannedStep } from './compositionPlan'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -40,6 +42,22 @@ function upload(values: CompositionValues, type: 'float' | 'int'): any {
   const target = node.value.array as Float32Array | Int32Array
   if (ArrayBuffer.isView(values) && values instanceof BigInt64Array) target.set(Array.from(values, Number))
   else target.set(values as ArrayLike<number>)
+  return node
+}
+
+/** a storage buffer of `elements` floats made on the device only, zeroed (WebGPU zeroes a new buffer): no copy of it is kept on the host. three's `attributeArray(n)`
+ *  holds an n-element array on the host for the life of the buffer and copies it in when the device buffer is made; for the pool (gigabytes on a large
+ *  composition) that doubled the run's memory on a machine whose host and GPU share it. The attribute holds a one-element array; its device buffer is made here
+ *  at its full size and registered with the renderer, which then never makes one from the array. Without an initialised device, `attributeArray`. */
+function deviceBuffer(renderer: any, elements: number): any {
+  const device: GPUDevice | undefined = renderer.backend?.device
+  const count = Math.max(1, elements)
+  if (!device) return attributeArray(count, 'float')
+  const node = attributeArray(1, 'float')
+  renderer.backend.get(node.value).buffer = device.createBuffer({
+    label: `composition buffer of ${count} floats`, size: 4 * count,
+    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
+  })
   return node
 }
 
@@ -70,7 +88,9 @@ export class DescribedComposition {
   constructor(renderer: WebGPURenderer, document: CompositionDocument, given: { arrays?: Record<string, CompositionValues>; inputs?: Record<string, CompositionValues>; budgetBytes?: number }) {
     const started = performance.now()
     this.renderer = renderer; this.document = document
-    const plan = (this.plan = planComposition(document, { budgetBytes: given.budgetBytes }))
+    // the device's limit on storage buffers a program binds: a program over it would fail validation and never run, so the plan stops fusing before it
+    const storageBuffers = (renderer as any).backend?.device?.limits?.maxStorageBuffersPerShaderStage as number | undefined
+    const plan = (this.plan = planComposition(document, { budgetBytes: given.budgetBytes, storageBuffers }))
     let mine = kept.get(renderer); if (!mine) kept.set(renderer, (mine = new Map()))
     for (const [id, kind] of plan.arrayKinds) {
       const key = `${id}|${kind}`, have = mine.get(key), meta = plan.arrays.get(id)!, count = meta.shape.reduce((a, b) => a * b, 1)
@@ -89,9 +109,9 @@ export class DescribedComposition {
       if (!v || v.length !== f.size) throw new Error(`the input field '${id}' needs ${f.size} values, given ${v?.length ?? 'none'}`)
       this.#buffers.set(id, upload(v, 'float')); this.uploads++
     }
-    const pool = plan.slots.map((n) => attributeArray(Math.max(1, n), 'float'))
+    const pool = plan.slots.map((n) => deviceBuffer(renderer, n))
     for (const [id, s] of plan.slotOf) this.#buffers.set(id, pool[s])
-    for (const id of plan.held) if (!this.#buffers.has(id)) this.#buffers.set(id, attributeArray(Math.max(1, plan.fields.get(id)!.size), 'float'))
+    for (const id of plan.held) if (!this.#buffers.has(id)) this.#buffers.set(id, deviceBuffer(renderer, plan.fields.get(id)!.size))
     this.#made = [...plan.inputs, ...plan.held].map((id) => this.#buffers.get(id)).concat(pool)
     for (const st of plan.steps) this.#emit(st)
     for (const id of plan.held) {
@@ -105,7 +125,9 @@ export class DescribedComposition {
   get programs(): number { return this.#programs.size }
 
   /** what each step is, in order: its form, the forms fused after it, its output field: for timing a kind of step */
-  get stepList(): { form: string; fused: string[]; output: string }[] { return this.plan.steps.map((s) => ({ form: s.operator.form, fused: s.epilogue.map((e) => e.operator.form), output: s.output })) }
+  get stepList(): { form: string; fused: string[]; output: string }[] {
+    return this.plan.steps.map((s) => ({ form: s.operator.form, fused: [...(s.gather ? ['neighbour_sum'] : []), ...s.stacked.map((m) => m.form), ...s.epilogue.map((e) => e.operator.form)], output: s.output }))
+  }
 
   /** one run: every step one dispatch, in as few compute calls as the shared programs allow (a program's buffers are set for its step before its call, so a
    *  call holds each program once); held fields stay on the device. `only` runs the steps it keeps (to time a kind of step) */
@@ -159,11 +181,12 @@ export class DescribedComposition {
   #emit(st: PlannedStep): void {
     const plan = this.plan, op = st.operator, p = op.params ?? {}, field = (id: string) => plan.fields.get(id)!
     // the buffers a step touches, in an order that depends on its structure only: its output, its operands by role, the other operand of each fused step
-    const otherOf = (e: { operator: DocumentOperator; role: 'x' | 'y' }): string | undefined => (e.role === 'x' ? e.operator.inputs.y : e.operator.inputs.x)
-    const ids = [st.output, ...Object.keys(op.inputs).sort().map((role) => op.inputs[role]!), ...st.epilogue.flatMap((e) => { const o = otherOf(e); return o === undefined ? [] : [o] })]
+    const ids = stepOperands(st)
     const shared = [...new Set(ids.map((id) => this.#buffers.get(id)))]
     const describe = (id: string) => (plan.fields.has(id) ? [field(id).channels, shapeOf(field(id).manifold)] : [plan.arrays.get(id)!.dtype, plan.arrays.get(id)!.shape])
-    const key = JSON.stringify([op.form, p, ids.map(describe), ids.map((id) => shared.indexOf(this.#buffers.get(id))),
+    const roles = (m: DocumentOperator) => Object.keys(m.inputs).sort()
+    const key = JSON.stringify([op.form, p, roles(op), ids.map(describe), ids.map((id) => shared.indexOf(this.#buffers.get(id))),
+      st.gather ? [roles(st.gather), describe(st.gather.output)] : null, st.stacked.map((m) => [roles(m), m.params ?? null]),
       st.epilogue.map((e) => [e.operator.form, e.role, e.operator.params ?? null, describe(e.operator.output)])])
     const buffers = shared.map((b) => b.value), known = this.#programs.get(key)
     if (known) { this.#steps.push({ program: known, buffers }); return }
@@ -205,7 +228,7 @@ export class DescribedComposition {
       })().compute(threads))
     }
     /** a buffer of `elements` floats the program's passes share, freed with the run's buffers */
-    const scratch = (elements: number) => { const node = attributeArray(Math.max(1, elements), 'float'); this.#made.push(node); return node }
+    const scratch = (elements: number) => { const node = deviceBuffer(this.renderer, elements); this.#made.push(node); return node }
     const kernel = KERNELS[op.form]
     if (!kernel) throw new Error(`operator '${op.id}': the form '${op.form}' has no kernel`)
     kernel({ step: st, operator: op, params: p, field, arrayShape: (id) => plan.arrays.get(id)!.shape, buffer, write, pointwise: (m, running, i) => pointwise(m, running, i), pass, scratch })

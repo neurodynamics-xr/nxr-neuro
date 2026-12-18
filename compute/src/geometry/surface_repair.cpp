@@ -2,6 +2,7 @@
 #include "nxr/geometry/surface_repair.h"
 
 #include "nxr/geometry/surface_measures.h"
+#include "nxr/core/parallel.h"
 
 #include <Eigen/Sparse>
 
@@ -104,28 +105,20 @@ Untangled untangle(std::vector<double> P, const std::vector<std::int32_t>& F, co
   return out;
 }
 
-// the flagged points moved along the surface's normal at their closest point until their signed distance is `offset` (q + (offset - s) n, s the
-// signed distance): a point keeps its offset across the normal, so points sharing a closest point (a vertex's or an edge's) are not collapsed
-// onto it; returns how many moved
-std::int64_t project(std::vector<double>& points, const std::vector<std::uint8_t>& flagged, const std::vector<double>& surface, const std::vector<std::int32_t>& F,
-                     double offset) {
-  std::vector<double> query;
-  std::vector<std::size_t> which;
-  for (std::size_t v = 0; v < flagged.size(); ++v)
-    if (flagged[v]) {
-      which.push_back(v);
-      for (int a = 0; a < 3; ++a) query.push_back(points[3 * v + static_cast<std::size_t>(a)]);
-    }
-  if (which.empty()) return 0;
-  const sm::Closest c = sm::closestPoints(surface, F, query);
-  for (std::size_t q = 0; q < which.size(); ++q) {
+// the points on the wrong side of the surface (`side` +1: outside, signed distance s > 0; -1: inside, s <= 0, the complement of sm::outside) moved along the
+// surface's normal at their closest point until their signed distance is `offset` (q + (offset - s) n): a point keeps its offset across the normal, so points
+// sharing a closest point (a vertex's or an edge's) are not collapsed onto it. One closest-point query finds the side and the move. Returns how many moved.
+std::int64_t pushToSide(std::vector<double>& points, int wrongSide, const std::vector<double>& surface, const std::vector<std::int32_t>& F, double offset) {
+  const sm::Closest c = sm::closestPoints(surface, F, points);
+  std::int64_t moved = 0;
+  for (std::size_t q = 0; q < c.distance.size(); ++q) {
     double signedDistance = 0;
-    for (int a = 0; a < 3; ++a)
-      signedDistance += (query[3 * q + static_cast<std::size_t>(a)] - c.point[3 * q + static_cast<std::size_t>(a)]) * c.normal[3 * q + static_cast<std::size_t>(a)];
-    for (int a = 0; a < 3; ++a)
-      points[3 * which[q] + static_cast<std::size_t>(a)] = query[3 * q + static_cast<std::size_t>(a)] + (offset - signedDistance) * c.normal[3 * q + static_cast<std::size_t>(a)];
+    for (int a = 0; a < 3; ++a) signedDistance += (points[3 * q + static_cast<std::size_t>(a)] - c.point[3 * q + static_cast<std::size_t>(a)]) * c.normal[3 * q + static_cast<std::size_t>(a)];
+    if ((signedDistance > 0) != (wrongSide > 0)) continue;
+    for (int a = 0; a < 3; ++a) points[3 * q + static_cast<std::size_t>(a)] += (offset - signedDistance) * c.normal[3 * q + static_cast<std::size_t>(a)];
+    ++moved;
   }
-  return static_cast<std::int64_t>(which.size());
+  return moved;
 }
 
 std::vector<std::uint8_t> inside(const std::vector<double>& points, const std::vector<double>& surface, const std::vector<std::int32_t>& F) {
@@ -163,8 +156,8 @@ Run runPasses(std::vector<double> white, std::vector<double> pial, const std::ve
     pass.pialCrossing = q.crossingBefore;
     out.white = std::move(w.positions);
     out.pial = std::move(q.positions);
-    pass.whiteOutside = project(out.white, sm::outside(out.white, out.pial, faces), out.pial, faces, -gap);
-    pass.pialInside = project(out.pial, inside(out.pial, out.white, faces), out.white, faces, gap);
+    pass.whiteOutside = pushToSide(out.white, +1, out.pial, faces, -gap);
+    pass.pialInside = pushToSide(out.pial, -1, out.white, faces, gap);
     out.passes.push_back(pass);
     settled = pass.whiteCrossing == 0 && pass.pialCrossing == 0 && pass.whiteOutside == 0 && pass.pialInside == 0;
   }
@@ -268,19 +261,27 @@ RepairedPair repairWhitePial(const std::vector<double>& white, const std::vector
       patch.swap(grown);
     }
     const std::int64_t patchSize = ones(patch);
-    for (const double t : smoothing.times) {
-      Run again = runPasses(smoothPatch(first.white, nb, patch, t), smoothPatch(first.pial, nb, patch, t), faces, nb, gap, maxRounds, maxPasses);
-      Left now = measure(again.white, again.pial, faces);
-      if (now.total() < left.total()) {   // fewer left than what is kept: kept (a tie keeps the earlier)
-        out.smoothingTime = t;
-        out.smoothedVertices = patchSize;
-        kept = first;
-        kept.white = std::move(again.white);
-        kept.pial = std::move(again.pial);
-        kept.passes.insert(kept.passes.end(), again.passes.begin(), again.passes.end());
-        left = std::move(now);
-        if (left.total() == 0) break;
+    // each time's run is independent (from what the first passes left): all run at once, then taken in the order of the times, as one after another would
+    const std::size_t times = smoothing.times.size();
+    std::vector<Run> runs(times);
+    std::vector<Left> lefts(times);
+    nxr::core::forRanges(static_cast<std::int64_t>(times), static_cast<int>(times), [&](std::int64_t begin, std::int64_t end) {
+      for (std::int64_t k = begin; k < end; ++k) {
+        const double t = smoothing.times[static_cast<std::size_t>(k)];
+        runs[static_cast<std::size_t>(k)] = runPasses(smoothPatch(first.white, nb, patch, t), smoothPatch(first.pial, nb, patch, t), faces, nb, gap, maxRounds, maxPasses);
+        lefts[static_cast<std::size_t>(k)] = measure(runs[static_cast<std::size_t>(k)].white, runs[static_cast<std::size_t>(k)].pial, faces);
       }
+    });
+    for (std::size_t k = 0; k < times; ++k) {
+      if (!(lefts[k].total() < left.total())) continue;   // fewer left than what is kept: kept (a tie keeps the earlier)
+      out.smoothingTime = smoothing.times[k];
+      out.smoothedVertices = patchSize;
+      kept = first;
+      kept.white = std::move(runs[k].white);
+      kept.pial = std::move(runs[k].pial);
+      kept.passes.insert(kept.passes.end(), runs[k].passes.begin(), runs[k].passes.end());
+      left = std::move(lefts[k]);
+      if (left.total() == 0) break;
     }
   }
   out.white = std::move(kept.white);

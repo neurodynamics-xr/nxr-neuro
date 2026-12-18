@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { convolutionExtent, planComposition, reduceWorkgroups, type CompositionDocument, type DocumentField, type DocumentOperator } from './compositionPlan'
+import { graphLayer } from '../../testing/compositionFixtures'
+import { DEFAULT_STORAGE_BUFFERS, convolutionExtent, planComposition, reduceWorkgroups, type CompositionDocument, type DocumentField, type DocumentOperator } from './compositionPlan'
 
 /** documents as the core writes them (synthetic): points of 10 cells, 2 channels, steps chained so that fusion and the pool can be told apart */
 const points = (count: number) => ({ id: `m${count}`, kind: 'points', count, cells: [count, null, null, null] })
@@ -85,7 +86,7 @@ describe('the plan of a described composition', () => {
   it('refuses a tangent frame and a formula that reads a coordinate its manifold does not offer', () => {
     const coordinates = { kind: 'positions', names: ['x', 'y', 'z'], count: 10, manifold: { kind: 'surface', cells: [10, null, null, null] } }
     const expr = (params: Record<string, any>) => planComposition(doc({ arrays: [array('m10/positions', [10, 3])], fields: [field('f', 10, 1)], operators: [op('e', 'expression', { positions: 'm10/positions' }, 'f', { coordinates, ...params })], held: ['f'] }))
-    expect(() => expr({ expression: 'x + w' })).toThrow(/reads 'w', which its manifold does not offer \(it offers x, y, z\)/)
+    expect(() => expr({ expression: 'x + w' })).toThrow(/reads 'w', which is neither a coordinate its manifold offers \(x, y, z\) nor an input field \(none\)/)
     expect(() => expr({ expression: 'x', frame: 'tangent' })).toThrow(/tangent frame is not realised/)
     expect(expr({ expression: 'x * y' }).steps).toHaveLength(1)
   })
@@ -185,4 +186,71 @@ describe('the plan of a described composition', () => {
     expect(() => planComposition(d({ fields: [field('x', 1000, 3), field('y', 1, 2)] }))).toThrow(/its result is one value a channel/)
     expect(() => planComposition(d({ fields: [field('x', 1000, 3, { value_type: 'complex' }), field('y', 1, 3)] }))).toThrow(/a complex field has no order/)
   })
+  it('stops fusing before a step binds more storage buffers than the device allows, and refuses a step over the limit on its own', () => {
+    // a channel_map (x, weights, output: 3 buffers) followed by seven adds, each with a field of its own: fused whole it would bind 10
+    const ys = Array.from({ length: 7 }, (_, k) => `y${k}`), chain = ['m', ...ys.map((_, k) => `s${k}`)]
+    const d = doc({
+      arrays: [array('w/weights', [4, 2])],
+      fields: [field('x', 10, 2), ...ys.map((y) => field(y, 10, 4)), ...chain.map((c) => field(c, 10, 4))],
+      operators: [op('w', 'channel_map', { x: 'x', weights: 'w/weights' }, 'm', { relu: false }), ...ys.map((y, k) => op(`a${k}`, 'add', { x: chain[k]!, y }, chain[k + 1]!))],
+      held: [chain[7]!],
+    })
+    expect(DEFAULT_STORAGE_BUFFERS).toBe(8)
+    const capped = planComposition(d)   // the default: WebGPU's default limit, 8
+    expect(capped.steps.map((s) => [s.operator.id, s.epilogue.length, s.storageBuffers])).toEqual([['w', 5, 8], ['a5', 1, 4]])
+    const wide = planComposition(d, { storageBuffers: 10 })
+    expect(wide.steps.map((s) => [s.operator.id, s.epilogue.length, s.storageBuffers])).toEqual([['w', 7, 10]])
+    expect(capped.slotOf.has('s4')).toBe(true)   // the value between the two steps is a pooled field
+    // a step that binds more than the limit by itself is refused before anything is made, with its count and the limit
+    const alone = doc({
+      arrays: [array('w/weights', [3, 2]), array('w/bias', [3])],
+      fields: [field('x', 10, 2), field('y', 10, 3), field('a', 10, 3)],
+      operators: [op('w', 'channel_map', { x: 'x', weights: 'w/weights', bias: 'w/bias', add: 'a' }, 'y', { relu: false })],
+      held: ['y'],
+    })
+    expect(() => planComposition(alone, { storageBuffers: 4 })).toThrow(/operator 'w' \(channel_map, w\): its program binds 5 storage buffers .*the device allows 4 a program/)
+    expect(planComposition(alone, { storageBuffers: 5 }).steps[0]!.storageBuffers).toBe(5)
+    const reduce = doc({ fields: [field('x', 100, 1), field('r', 1, 1)], operators: [op('r', 'reduce', { x: 'x' }, 'r', { rule: 'minimum' })], held: ['r'] })
+    expect(planComposition(reduce).steps[0]!.storageBuffers).toBe(3)   // a reduction's scratch buffer counts
+    expect(() => planComposition(reduce, { storageBuffers: 2 })).toThrow(/binds 3 storage buffers .*a scratch buffer/)
+  })
+
+  it('an expression reads input fields by role: one on its manifold at each cell, one of one cell at every cell; the C++ engine\'s refusals', () => {
+    const cloud = { id: 'cloud', kind: 'points', count: 5, cells: [5, null, null, null] as (number | null)[] }, one = { id: 'one', kind: 'points', count: 1, cells: [1, null, null, null] as (number | null)[] }
+    const on = (id: string, m: typeof cloud, channels = 1): DocumentField => ({ id, name: id, manifold: m, rank: 0, channels, value_type: 'scalar' })
+    const coordinates = { kind: 'positions', names: ['x', 'y', 'z'], count: 5, manifold: { kind: 'points', cells: [5, null, null, null] } }
+    const expr = (expression: string | string[], inputs: Record<string, string>) => planComposition(doc({
+      arrays: [array('cloud/positions', [5, 3])],
+      fields: [on('v', cloud), on('low', one), on('high', one), on('pairs', cloud, 2), on('stranger', { id: 'two', kind: 'points', count: 2, cells: [2, null, null, null] }), on('r', cloud, Array.isArray(expression) ? expression.length : 1)],
+      operators: [op('e', 'expression', { positions: 'cloud/positions', ...inputs }, 'r', { coordinates, expression })],
+      held: ['r'],
+    }))
+    const plan = expr('(value - low) / (high - low)', { value: 'v', low: 'low', high: 'high' })
+    expect(plan.inputs.sort()).toEqual(['high', 'low', 'v'])
+    expect(plan.steps[0]!.storageBuffers).toBe(5)   // positions, value, low, high, output
+    expect(expr('x * scale + value', { value: 'v', scale: 'low' }).steps).toHaveLength(1)
+    expect(expr(['value * 2', 'value * 3'], { value: 'v' }).steps).toHaveLength(1)
+    expect(() => expr('x + value', { x: 'v', value: 'v' })).toThrow(/'x' is both a coordinate its manifold offers/)
+    expect(() => expr('value', { value: 'pairs' })).toThrow(/has 2 channels: a formula reads one number a cell/)
+    expect(() => expr('value', { value: 'stranger' })).toThrow(/neither the manifold the expression is on nor one of one cell/)
+    expect(() => expr('x', { value: 'v' })).toThrow(/the input field 'value' is read by no formula/)
+    expect(() => expr('value + other', { value: 'v' })).toThrow(/reads 'other', which is neither a coordinate .* nor an input field \(value\)/)
+  })
+  it('a graph convolution layer becomes two steps: the stacked rel maps, then the root maps with the neighbour sum gathered in their thread and the epilogue', () => {
+    const d = graphLayer()
+    const wide = planComposition(d, { storageBuffers: 10 })
+    expect(wide.steps.map((s) => [s.operator.id, s.gather?.id ?? null, s.stacked.map((m) => m.id), s.epilogue.map((e) => e.operator.id), s.output, s.storageBuffers]))
+      .toEqual([['rel1', null, ['rel2'], [], 'r2', 5], ['root1', 'ns', ['root2'], ['deg', 'shift', 'relu'], 'out', 10]])
+    expect(wide.slotOf.has('r2')).toBe(true)
+    expect([...wide.slotOf.keys()]).toEqual(['r2'])   // nothing else is written between the two steps
+    const capped = planComposition(d)   // 8 buffers: the epilogue becomes a step of its own
+    expect(capped.steps.map((s) => [s.operator.id, s.gather?.id ?? null, s.stacked.length, s.epilogue.length, s.storageBuffers])).toEqual([['rel1', null, 1, 0, 5], ['root1', 'ns', 1, 0, 8], ['deg', null, 0, 2, 4]])
+    // a held intermediate is not fused: every operator its own step but the pointwise ones on unheld values
+    const unfused = planComposition({ ...d, held: d.fields.map((f) => f.id).filter((id) => !['x1', 'x2'].includes(id)) }, { storageBuffers: 10 })
+    expect(unfused.steps).toHaveLength(d.operators.length)
+    // a rectifier between two maps stops the stack
+    const relu = planComposition({ ...d, operators: d.operators.map((o) => (o.id === 'rel1' ? { ...o, params: { relu: true } } : o)) }, { storageBuffers: 10 })
+    expect(relu.steps.map((s) => s.operator.id)).toEqual(['rel1', 'rel2', 'root1'])
+  })
 })
+

@@ -5,7 +5,8 @@
  * program shared by every step of the same structure.
  *
  * Values are [cells x channels], channels fastest. Forms, their cost, and the values a thread reads for the outputs it makes:
- *   expression      O(cells x components): nothing read but the coordinates (a lattice's from the cell's index, points' positions once a cell)
+ *   expression      O(cells x components): the coordinates (a lattice's from the cell's index, points' positions once a cell) and the input fields it reads by role,
+ *                  each once a cell (a one-cell field's value at every cell)
  *   threshold, add, multiply, maximum   O(size): one read an output; an array operand is read by index (channel, cell or element)
  *   restriction     O(output): a gather, one read an output
  *   neighbour_sum   O(cells x K x channels): a thread makes up to 8 adjacent channels of a cell, so a cell's row of the table is read once for them all
@@ -16,7 +17,8 @@
  *   reduce          O(cells x C): a thread reads G = up to 8 contiguous channels of cells a whole grid of threads apart (one read an input value, no reuse to be had), the
  *                   workgroup combines its threads' extremes in workgroup memory, a second pass combines the workgroups' (at most 256 a channel)
  *   dense, over the channels  O(cells x Cout x Cin): a thread makes up to 16 output channels of a cell: each input value is read once for 16 products
- *   channel_map     O(cells x Cout x Cin): as dense over the channels, with the bias, the added field and the rectifier in the same thread
+ *   channel_map     O(cells x Cout x (sum of Cin) [+ cells x K x Cout]): as dense over the channels, over the stacked inputs of the channel_maps fused into it, with
+ *                  the biases, the added field (or the neighbour sum that makes it, summed in the thread) and the rectifier in the same thread
  *   dense, over the cells     O(rows x cells x channels): a thread makes 4 rows of up to 4 adjacent channels: each input value is read once for 4 products,
  *                             each matrix value once for the channels' products
  * A form to come is one more entry of `KERNELS` and of `REALISED_FORMS` (compositionPlan.ts).
@@ -54,8 +56,9 @@ export interface KernelContext {
 export const group = (count: number, most: number): number => { for (let g = Math.min(count, most); ; g--) if (count % g === 0) return g }
 const accumulators = (g: number, start: () => any): any[] => Array.from({ length: g }, () => start().toVar())
 
-/** the number of programs and what they were chosen by, for a plan's report */
-export const GROUPS = { denseChannels: 16, convolutionChannels: 16, convolutionVoxels: 2, denseRows: 4, denseChannelsOfCells: 4, gather: 8, reduceChannels: 8 }
+/** the outputs a thread makes, by kind of step. Measured for channel_map on 655,368 cells x 64 channels (Apple GPU, 2026-12-18): 16 channels x 1 cell (2.8 s for the
+ *  network's 254 map steps) beat 8 x 1 (4.1 s), 32 x 1 (3.0 s), 16 x 4 cells (3.4 s) and 16 x 4 cells with a workgroup on one group of channels (6.0 s) */
+export const GROUPS = { denseChannels: 16, denseCells: 1, convolutionChannels: 16, convolutionVoxels: 2, denseRows: 4, denseChannelsOfCells: 4, gather: 8, reduceChannels: 8 }
 
 /** a 4 x 4 transform (16 numbers row-major, or four rows) as 16 numbers */
 const flatten = (m: number[] | number[][]): number[] => (m as any[]).flat()
@@ -211,9 +214,18 @@ export const KERNELS: Record<string, (c: KernelContext) => void> = {
     const p = c.params, out = c.field(c.operator.output), channels = out.channels, cells = out.cells
     const texts: string[] = typeof p.expression === 'string' ? [p.expression] : p.expression
     const trees = texts.map((t) => parseFormula(t).root)
-    const positions = c.operator.inputs.positions ? c.buffer(c.operator.inputs.positions) : null
+    // the input fields a formula reads by role (every input but the positions array, as the plan checked): read at the cell, or at cell 0 for a field of one cell
+    const inputs = c.operator.inputs, fieldRoles = new Map<string, any>()
+    for (const [role, id] of Object.entries(inputs)) if (role !== 'positions') fieldRoles.set(role, { buffer: c.buffer(id), one: c.field(id).cells === 1 })
+    const positions = inputs.positions ? c.buffer(inputs.positions) : null
     c.pass(cells, (t) => {
-      const read = coordinateReader(p.coordinates, t, positions)
+      const coordinate = coordinateReader(p.coordinates, t, positions), values = new Map<string, any>()
+      const read = (name: string): any => {
+        const bound = fieldRoles.get(name)
+        if (!bound) return coordinate(name)
+        if (!values.has(name)) values.set(name, bound.buffer.element(bound.one ? int(0) : t).toVar())   // read once for every formula and use
+        return values.get(name)
+      }
       trees.forEach((tree, k) => c.write(t.mul(channels).add(k), compileFormula(tree, read)))
     })
   },
@@ -261,13 +273,22 @@ export const KERNELS: Record<string, (c: KernelContext) => void> = {
       })
       return
     }
-    mapChannels(c, { x, out, source, weights: matrix, bias: null, added: null, relu: false })
+    mapChannels(c, { out, parts: [{ source, channels: x.channels, weights: matrix }], biases: [], added: null, relu: false })
   },
 
   channel_map(c) {
-    // y(cell) = W x(cell) + bias [+ add(cell)] [then max(., 0)]: the dense map on the channels with its epilogue in the same thread
-    const inputs = c.operator.inputs, x = c.field(inputs.x!), out = c.field(c.operator.output)
-    mapChannels(c, { x, out, source: c.buffer(x.id), weights: c.buffer(inputs.weights!), bias: inputs.bias ? c.buffer(inputs.bias) : null, added: inputs.add ? c.buffer(inputs.add) : null, relu: !!c.params.relu })
+    // y(cell) = sum over parts W_p x_p(cell) + sum of biases [+ add(cell), or the sum of add over the cell's neighbours] [then max(., 0)]: the dense map over the stacked
+    // inputs of the step's channel_maps, with the gathered neighbour sum and the epilogue in the same thread
+    const st = c.step, maps = [c.operator, ...st.stacked], last = maps[maps.length - 1]!, out = c.field(last.output)
+    const parts = maps.map((m) => ({ source: c.buffer(m.inputs.x!), channels: c.field(m.inputs.x!).channels, weights: c.buffer(m.inputs.weights!) }))
+    const biases = maps.flatMap((m) => (m.inputs.bias ? [c.buffer(m.inputs.bias)] : []))
+    const head = c.operator.inputs.add
+    let added: Added = null
+    if (st.gather) {
+      const table = st.gather.inputs.table!
+      added = { gather: c.buffer(st.gather.inputs.x!), table: c.buffer(table), neighbours: c.arrayShape(table)[1]! }
+    } else if (head !== undefined) added = { field: c.buffer(head) }
+    mapChannels(c, { out, parts, biases, added, relu: !!last.params.relu })
   },
 
   convolution(c) {
@@ -412,23 +433,44 @@ export const KERNELS: Record<string, (c: KernelContext) => void> = {
   maximum: pointwiseKernel,
 }
 
-/** y[cell, o] = sum_i W[o, i] x[cell, i] (+ bias[o]) (+ added[cell, o]) (then max(., 0)): a thread makes `G` output channels of one cell, so a cell's input channels are
- *  read once for G products; the weights of a thread are the same for every thread of a group (one read for the whole group, from cache) */
-function mapChannels(c: KernelContext, o: { x: PlannedField; out: PlannedField; source: any; weights: any; bias: any; added: any; relu: boolean }): void {
-  const Ci = o.x.channels, Co = o.out.channels, G = group(Co, GROUPS.denseChannels), groups = Co / G
-  c.pass(o.out.cells * groups, (t) => {
-    const cell = t.div(int(groups)), o0 = groups === 1 ? int(0) : t.mod(int(groups)).mul(G), acc = accumulators(G, () => float(0))
-    Loop({ start: int(0), end: int(Ci), type: 'int', name: 'cin' }, ({ cin }: any) => {
-      const value = o.source.element(cell.mul(Ci).add(cin)).toVar()
-      for (let g = 0; g < G; g++) acc[g].addAssign(o.weights.element(o0.add(g).mul(Ci).add(cin)).mul(value))
-    })
-    acc.forEach((a, g) => {
+/** what is added to a map's value before the rectifier: a field at the cell, or a field summed over the cell's neighbours (a table row, -1 for none) */
+type Added = null | { field: any } | { gather: any; table: any; neighbours: number }
+
+/** y[cell, o] = sum over parts p, inputs i of W_p[o, i] x_p[cell, i] (+ each bias[o]) (+ added[cell, o]) (then max(., 0)): a thread makes `G` output channels of `V`
+ *  adjacent cells, so each input value is read once for G products and each weight once for V products (G + V reads for G x V products a input channel). A gathered
+ *  add reads each cell's table row once for its G channels. */
+function mapChannels(c: KernelContext, o: { out: PlannedField; parts: { source: any; channels: number; weights: any }[]; biases: any[]; added: Added; relu: boolean }): void {
+  const Co = o.out.channels, G = group(Co, GROUPS.denseChannels), groups = Co / G, V = group(o.out.cells, GROUPS.denseCells), tiles = o.out.cells / V
+  c.pass(tiles * groups, (t) => {
+    const cell0 = t.div(int(groups)).mul(V), o0 = groups === 1 ? int(0) : t.mod(int(groups)).mul(G)
+    const cells = Array.from({ length: V }, (_, v) => (v === 0 ? cell0 : cell0.add(v)).toVar()), acc = cells.map(() => accumulators(G, () => float(0)))
+    for (const part of o.parts) {
+      const Ci = part.channels
+      Loop({ start: int(0), end: int(Ci), type: 'int', name: 'cin' }, ({ cin }: any) => {
+        const values = cells.map((cell) => part.source.element(cell.mul(Ci).add(cin)).toVar())
+        for (let g = 0; g < G; g++) {
+          const weight = part.weights.element(o0.add(g).mul(Ci).add(cin)).toVar()   // read once for the V cells
+          for (let v = 0; v < V; v++) acc[v]![g].addAssign(weight.mul(values[v]))
+        }
+      })
+    }
+    const added = o.added
+    if (added && 'gather' in added) {
+      cells.forEach((cell, v) => {
+        Loop({ start: int(0), end: int(added.neighbours), type: 'int', name: 'slot' }, ({ slot }: any) => {
+          const j = added.table.element(cell.mul(added.neighbours).add(slot)).toVar()
+          If(j.greaterThanEqual(0), () => { acc[v]!.forEach((a, g) => a.addAssign(added.gather.element(j.mul(Co).add(o0).add(g)))) })
+        })
+      })
+    }
+    const biases = Array.from({ length: G }, (_, g) => o.biases.reduce((sum: any, bias: any) => (sum === null ? bias.element(o0.add(g)) : sum.add(bias.element(o0.add(g)))), null))
+    cells.forEach((cell, v) => acc[v]!.forEach((a, g) => {
       const i = cell.mul(Co).add(o0).add(g)
-      let v: any = a
-      if (o.bias) v = v.add(o.bias.element(o0.add(g)))
-      if (o.added) v = v.add(o.added.element(i))
-      c.write(i, o.relu ? max(v, float(0)) : v)
-    })
+      let value: any = a
+      if (biases[g] !== null) value = value.add(biases[g])
+      if (added && 'field' in added) value = value.add(added.field.element(i))
+      c.write(i, o.relu ? max(value, float(0)) : value)
+    }))
   })
 }
 
