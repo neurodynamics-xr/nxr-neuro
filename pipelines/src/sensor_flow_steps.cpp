@@ -720,14 +720,17 @@ ng::NodeSpec spectral_flow() {
         for (Eigen::Index k = 0; k < M; ++k) modes.data[static_cast<std::size_t>(k * cells + cell)] = split.coefficients(k, j);
       }
     };
-    // the member's cross-spectrum C = Y Yᴴ is a FIELD ON THE PRODUCT of the sensor surface with itself, held factored (its draws, read through the readout Psi); its readings are the
-    // product's operators: the pullback to the diagonal (the power, L-M41) and the transverse derivative on the edges (the phase current, L-D12), a band the separable gain on the
-    // eigenvalue axis (L-E15), every band's readout made once (nxr::geometry::product::bandPairs); the vertex phase current is the sharp operator of the edge currents
-    auto asFlow = [&](const Eigen::MatrixXd& power, const Eigen::MatrixXd& current, const Eigen::MatrixXd& vertexCurrent) {
+    // the member's cross-spectrum C = Y Yᴴ is a FIELD ON THE PRODUCT of the sensor surface with itself, held factored (its draws on the field coordinates); it is read through the whole
+    // field's readout Psi and through each band's Psi diag(h_q) (the separable gain L-E15 on the eigenvalue axis) on the diagonal (the power, L-M41) and at the edges (the phase
+    // current, L-D12): nxr::geometry::product::readPairs, every readout applied once, the cheaper order chosen as the flow readout chose it
+    std::vector<Eigen::MatrixXd> wholeReadout{Psi}, bandReadouts;
+    for (Eigen::Index q = 0; q < Q; ++q) bandReadouts.push_back(Psi * pr.scale.row(q).transpose().asDiagonal());
+    auto asFlow = [&](const nxr::geometry::product::BandPairReads& reads) {
       nxr::spectral::PairFlow flow;
-      flow.power = power;
-      flow.pairImaginary = current;
-      flow.vertexCurrent = vertexCurrent;
+      flow.power = reads.power;
+      flow.pairReal = reads.pairReal;
+      flow.pairImaginary = reads.current;
+      flow.vertexCurrent = nxr::geometry::product::vertexPhaseCurrent(reads, cx.edges, sharpWeights);   // two bands: the diagonal's imaginary part is not zero
       return flow;
     };
     Json members = Json::array();
@@ -735,16 +738,10 @@ ng::NodeSpec spectral_flow() {
       const Eigen::MatrixXcd Y = weighted_columns(s, pr.frequency.row(a));                    // the member's weighting of the cross-spectrum, factored: C = Y Yᴴ, a SUM over chunks and bins
       members.push_back(Json{{"member", a}, {"columns", Y.cols()}});
       if (Y.cols() == 0) continue;
-      const nxr::geometry::product::ProductField crossSpectrum = nxr::geometry::product::withBases(nxr::geometry::product::factoredField(Y, Eigen::MatrixXcd(), Eigen::VectorXd(), {}, 1), Psi, Psi);
-      store(wv, we, wm, A, [&](Eigen::Index) { return a; },
-            [&] {   // one band's pair: the diagonal is real, so the vertex current is the sharp operator of the edge currents
-              const Eigen::MatrixXd current = nxr::geometry::product::transverseDerivative(crossSpectrum, cx.edges);
-              return asFlow(nxr::geometry::product::diagonal(crossSpectrum).real(), current, sharpWeights * current);
-            }());
+      const nxr::geometry::product::ProductField crossSpectrum = nxr::geometry::product::factoredField(Y, Eigen::MatrixXcd(), Eigen::VectorXd(), {}, 1);
+      store(wv, we, wm, A, [&](Eigen::Index) { return a; }, asFlow(nxr::geometry::product::readPairs(crossSpectrum, wholeReadout, 1, cx.edges, true)));
       if (Q == 0) continue;
-      const nxr::geometry::product::BandPairReads reads = nxr::geometry::product::bandPairs(crossSpectrum, pr.scale, cx.edges);
-      store(pv, pe, pm, A * pairs, [&](Eigen::Index pq) { return a + A * pq; },
-            asFlow(reads.power, reads.current, nxr::geometry::product::vertexPhaseCurrent(reads, cx.edges, sharpWeights)));   // two bands: the diagonal's imaginary part is not zero
+      store(pv, pe, pm, A * pairs, [&](Eigen::Index pq) { return a + A * pq; }, asFlow(nxr::geometry::product::readPairs(crossSpectrum, bandReadouts, 1, cx.edges, true)));
     }
     Json vertexMeasures = Json::array();
     for (const char* name : kVertexMeasures) vertexMeasures.push_back(Json{{"measure", name}});

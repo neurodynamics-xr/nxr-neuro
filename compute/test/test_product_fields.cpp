@@ -264,6 +264,30 @@ int main() {
     CHECK(w < 1e-10 * top);
   }
 
+  // the reads of a vector-valued readout (three components a vertex, summed), both orders (few draws: the draws read through the readouts; many: the coefficients' dense cross-spectrum):
+  // power, the real and imaginary pair sums and the vertex phase current equal the flow readout's
+  for (const Eigen::Index Dd : {4, 14}) {
+    const Mesh m = icosphere(1);
+    const std::vector<std::int32_t> edges = edgesOf(m);
+    const Eigen::Index S = m.nV(), Kc = 10;
+    const std::vector<MatrixXd> readouts{randomReal(3 * S, Kc), randomReal(3 * S, Kc), randomReal(3 * S, Kc)};
+    const MatrixXcd Y = randomComplex(Kc, Dd);
+    std::vector<Eigen::Triplet<double>> t;
+    for (std::size_t e = 0; e < edges.size() / 2; ++e)
+      for (int end = 0; end < 2; ++end)
+        for (int c = 0; c < 3; ++c) t.emplace_back(3 * edges[2 * e + end] + c, static_cast<int>(e), 0.2 + 0.1 * c + 0.07 * end + 0.01 * static_cast<double>(e % 3));
+    Eigen::SparseMatrix<double> sharp(3 * S, static_cast<Eigen::Index>(edges.size() / 2));
+    sharp.setFromTriplets(t.begin(), t.end());
+    const nxr::spectral::PairFlow expected = nxr::spectral::pairFlow(Y, readouts, 3, edges, &sharp);
+    const pr::ProductField draws = pr::factoredField(Y, MatrixXcd(), VectorXd(), {}, 1);
+    const pr::BandPairReads reads = pr::readPairs(draws, readouts, 3, edges, true);
+    const double top = expected.power.cwiseAbs().maxCoeff();
+    const double worst = std::max({(reads.power - expected.power).cwiseAbs().maxCoeff(), (reads.pairReal - expected.pairReal).cwiseAbs().maxCoeff(),
+                                   (reads.current - expected.pairImaginary).cwiseAbs().maxCoeff(), (pr::vertexPhaseCurrent(reads, edges, sharp) - expected.vertexCurrent).cwiseAbs().maxCoeff()});
+    std::printf("three-component readouts, %lld draws: largest difference from pairFlow %.2e (largest power %.3f)\n", static_cast<long long>(Dd), worst, top);
+    CHECK(worst < 1e-10 * top);
+  }
+
   // refusals
   bool refused = false;
   try { pr::diagonal(pr::withBases(pr::factoredField(randomComplex(3, 2), randomComplex(4, 2), VectorXd(), {}, 1), MatrixXd(), MatrixXd())); } catch (const std::invalid_argument&) { refused = true; }
