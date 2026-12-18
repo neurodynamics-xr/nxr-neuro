@@ -234,6 +234,7 @@ UntangledWhite untangleWhite(const std::vector<double>& white, const std::vector
 // surface without crossing its own fan): from the area-weighted normal, turned toward the face it is least on the outside of, for at most 64 turns, until its
 // least dot product with a face's unit normal is at least `kVisible` (or no turn improves it)
 constexpr double kVisible = 0.25;
+constexpr int kDoublings = 16;   // the white's start: doublings of the last smoothing time over the whole surface before giving up
 struct Directions {
   std::vector<double> direction;    // [n x 3]
   std::vector<double> least;        // [n] the least dot product of the direction with a face's unit normal around the vertex (above 0: on the outer side of all)
@@ -347,8 +348,9 @@ RepairedPair repairWhitePial(const std::vector<double>& white, const std::vector
   Directions directions = offsetDirections(w.positions, faces);
   // THE WHITE'S START, crossing-free with every fan open: a white the untangling left crossed, or with a crease folded past a half turn (no direction leaves its fan
   // on the outer side of every face, so the pial cannot start off it), is smoothed over those vertices grown by `smoothing.rings` rings, then twice, four and eight
-  // times as many, then over the whole surface, each time of `smoothing.times` tried (all at once), the first leaving no crossing and every fan open kept. From a
-  // start that crosses nothing the barrier keeps the white uncrossed all the way back toward its input, so the result is not bounded by what the untangling left.
+  // times as many, then over the whole surface, each time of `smoothing.times` tried (all at once), the first leaving no crossing and every fan open kept; over the
+  // whole surface, while none does, the last time is doubled (at most `kDoublings` times). From a start that crosses nothing the barrier keeps the white
+  // uncrossed all the way back toward its input, so the result is not bounded by what the untangling left.
   {
     std::vector<std::uint8_t> bad(n, 0);
     for (std::size_t v = 0; v < n; ++v) bad[v] = directions.least[v] <= 0;
@@ -370,27 +372,33 @@ RepairedPair repairWhitePial(const std::vector<double>& white, const std::vector
               for (std::int64_t j = nb.start[v]; j < nb.start[v + 1]; ++j) grown[static_cast<std::size_t>(nb.of[static_cast<std::size_t>(j)])] = 1;
           patch.swap(grown);
         }
-      std::vector<std::vector<double>> smoothed(times);
-      std::vector<Directions> opened(times);
-      std::vector<std::uint8_t> fits(times, 0);
-      nxr::core::forRanges(static_cast<std::int64_t>(times), static_cast<int>(times), [&](std::int64_t begin, std::int64_t end) {
-        for (std::int64_t k = begin; k < end; ++k) {
-          const auto i = static_cast<std::size_t>(k);
-          smoothed[i] = smoothPatch(w.positions, nb, patch, smoothing.times[i]);
-          opened[i] = offsetDirections(smoothed[i], faces);
-          fits[i] = std::none_of(opened[i].least.begin(), opened[i].least.end(), [](double x) { return x <= 0; }) && ones(sm::selfIntersections(smoothed[i], faces)) == 0;
+      const auto attempt = [&](const std::vector<double>& tried) {
+        const std::size_t count = tried.size();
+        std::vector<std::vector<double>> smoothed(count);
+        std::vector<Directions> opened(count);
+        std::vector<std::uint8_t> fits(count, 0);
+        nxr::core::forRanges(static_cast<std::int64_t>(count), static_cast<int>(count), [&](std::int64_t begin, std::int64_t end) {
+          for (std::int64_t k = begin; k < end; ++k) {
+            const auto i = static_cast<std::size_t>(k);
+            smoothed[i] = smoothPatch(w.positions, nb, patch, tried[i]);
+            opened[i] = offsetDirections(smoothed[i], faces);
+            fits[i] = std::none_of(opened[i].least.begin(), opened[i].least.end(), [](double x) { return x <= 0; }) && ones(sm::selfIntersections(smoothed[i], faces)) == 0;
+          }
+        });
+        for (std::size_t i = 0; i < count; ++i) {
+          if (!fits[i]) continue;
+          w.positions = std::move(smoothed[i]);
+          w.crossing = 0;
+          directions = std::move(opened[i]);
+          out.foldTime = tried[i];
+          out.foldVertices = ones(patch);
+          return true;
         }
-      });
-      for (std::size_t i = 0; i < times; ++i) {
-        if (!fits[i]) continue;
-        w.positions = std::move(smoothed[i]);
-        w.crossing = 0;
-        directions = std::move(opened[i]);
-        out.foldTime = smoothing.times[i];
-        out.foldVertices = ones(patch);
-        clean = true;
-        break;
-      }
+        return false;
+      };
+      clean = attempt(smoothing.times);
+      double longest = *std::max_element(smoothing.times.begin(), smoothing.times.end());
+      for (int doubling = 0; widen == 4 && !clean && doubling < kDoublings; ++doubling) clean = attempt({longest *= 2});
     }
   }
   const std::vector<std::int32_t> both = bothFaces(faces, n);

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <mutex>
 #include <stdexcept>
@@ -263,34 +264,40 @@ struct Consider {
   }
 };
 
+// f(i) for i in [0, n) on the process's threads, interleaved (worker w takes w, w + T, w + 2T, ...): a surface's pairs crowd into a few cells and a few
+// stretches of the pair list, and contiguous ranges left one worker with most of the work
+template <class Item>
+std::vector<Item> interleaved(std::int64_t n, const std::function<void(std::int64_t i, std::vector<Item>& into)>& f) {
+  const std::int64_t workers = std::max(1, nxr::core::processThreads());
+  std::vector<std::vector<Item>> found(static_cast<std::size_t>(workers));
+  nxr::core::forRanges(workers, static_cast<int>(workers), [&](std::int64_t begin, std::int64_t end) {
+    for (std::int64_t w = begin; w < end; ++w)
+      for (std::int64_t i = w; i < n; i += workers) f(i, found[static_cast<std::size_t>(w)]);
+  });
+  std::vector<Item> out;
+  for (auto& part : found) out.insert(out.end(), part.begin(), part.end());
+  return out;
+}
+
 // every pair of the grid, each in the first cell both boxes share
 std::vector<Pair> allPairs(const Grid& g, const std::vector<std::int32_t>& F, const Topology& top, const Consider& consider) {
-  std::vector<Pair> out;
-  std::mutex joined;
-  const auto total = static_cast<std::int64_t>(g.start.size()) - 1;
-  nxr::core::forRanges(total, nxr::core::processThreads(), [&](std::int64_t begin, std::int64_t end) {
-    std::vector<Pair> mine;
-    for (std::int64_t c = begin; c < end; ++c) {
-      const std::int64_t s0 = g.start[static_cast<std::size_t>(c)], e0 = g.start[static_cast<std::size_t>(c) + 1];
-      // the members of a cell are in increasing item order: its points, then its edges, then its faces
-      const auto first = g.member.begin();
-      const std::int64_t edgesFrom = std::lower_bound(first + s0, first + e0, g.n) - first;
-      const std::int64_t facesFrom = std::lower_bound(first + edgesFrom, first + e0, g.n + g.ne) - first;
-      const auto test = [&](std::int32_t a, std::int32_t b) {
-        if (!formPair(g, F, top, a, b) || !g.overlap(a, b) || g.firstShared(a, b) != c) return;
-        std::uint8_t kind = 0;
-        const std::array<std::int32_t, 4> q = pairOf(g, F, top, a, b, kind);
-        consider(kind, q, mine);
-      };
-      for (std::int64_t i = s0; i < edgesFrom; ++i)          // a point against the faces
-        for (std::int64_t j = facesFrom; j < e0; ++j) test(g.member[static_cast<std::size_t>(i)], g.member[static_cast<std::size_t>(j)]);
-      for (std::int64_t i = edgesFrom; i < facesFrom; ++i)   // an edge against the later edges
-        for (std::int64_t j = i + 1; j < facesFrom; ++j) test(g.member[static_cast<std::size_t>(i)], g.member[static_cast<std::size_t>(j)]);
-    }
-    const std::lock_guard<std::mutex> lock(joined);
-    out.insert(out.end(), mine.begin(), mine.end());
+  return interleaved<Pair>(static_cast<std::int64_t>(g.start.size()) - 1, [&](std::int64_t c, std::vector<Pair>& mine) {
+    const std::int64_t s0 = g.start[static_cast<std::size_t>(c)], e0 = g.start[static_cast<std::size_t>(c) + 1];
+    // the members of a cell are in increasing item order: its points, then its edges, then its faces
+    const auto first = g.member.begin();
+    const std::int64_t edgesFrom = std::lower_bound(first + s0, first + e0, g.n) - first;
+    const std::int64_t facesFrom = std::lower_bound(first + edgesFrom, first + e0, g.n + g.ne) - first;
+    const auto test = [&](std::int32_t a, std::int32_t b) {
+      if (!formPair(g, F, top, a, b) || !g.overlap(a, b) || g.firstShared(a, b) != c) return;
+      std::uint8_t kind = 0;
+      const std::array<std::int32_t, 4> q = pairOf(g, F, top, a, b, kind);
+      consider(kind, q, mine);
+    };
+    for (std::int64_t i = s0; i < edgesFrom; ++i)          // a point against the faces
+      for (std::int64_t j = facesFrom; j < e0; ++j) test(g.member[static_cast<std::size_t>(i)], g.member[static_cast<std::size_t>(j)]);
+    for (std::int64_t i = edgesFrom; i < facesFrom; ++i)   // an edge against the later edges
+      for (std::int64_t j = i + 1; j < facesFrom; ++j) test(g.member[static_cast<std::size_t>(i)], g.member[static_cast<std::size_t>(j)]);
   });
-  return out;
 }
 
 // the rounds: each active pair's time on the shares' path; the shares lowered (each vertex the least its pairs allow); the pairs touching a lowered vertex tested
@@ -302,29 +309,24 @@ std::int64_t rounds(const std::vector<double>& P, const std::vector<double>& ste
   std::vector<std::uint8_t> changed(n, 0);
   for (std::int64_t round = 0;; ++round) {
     const bool hold = round >= o.maxRounds;
-    std::mutex joined;
-    std::vector<std::pair<std::int32_t, double>> lower;   // (vertex, share) proposed by the unresolved pairs
-    nxr::core::forRanges(static_cast<std::int64_t>(pairs.size()), threads, [&](std::int64_t begin, std::int64_t end) {
-      std::vector<std::pair<std::int32_t, double>> mine;
-      for (std::int64_t p = begin; p < end; ++p) {
-        if (!active[static_cast<std::size_t>(p)]) continue;
-        const Pair& pr = pairs[static_cast<std::size_t>(p)];
-        std::array<V3, 4> x, u;
-        for (std::size_t k = 0; k < 4; ++k) {
-          x[k] = at(P, pr.q[k]);
-          const double share = s[static_cast<std::size_t>(pr.q[k])];
-          for (std::size_t a = 0; a < 3; ++a) u[k][a] = share * step[3 * static_cast<std::size_t>(pr.q[k]) + a];
-        }
-        const double d0 = distance(pr.kind, x);
-        const double bound = relativeMotion(pr.kind, u);
-        const double accepted = advance(pr.kind, x, u, bound, d0, pr.floorAccept, o.maxIterations);
-        const double t = accepted >= 1 ? 1.0 : advance(pr.kind, x, u, bound, d0, pr.floorStop, o.maxIterations);
-        if (t < 1)
-          for (const std::int32_t v : pr.q) mine.emplace_back(v, hold ? 0.0 : s[static_cast<std::size_t>(v)] * t);
-      }
-      const std::lock_guard<std::mutex> lock(joined);
-      lower.insert(lower.end(), mine.begin(), mine.end());
-    });
+    // (vertex, share) proposed by the unresolved pairs
+    const std::vector<std::pair<std::int32_t, double>> lower = interleaved<std::pair<std::int32_t, double>>(
+        static_cast<std::int64_t>(pairs.size()), [&](std::int64_t p, std::vector<std::pair<std::int32_t, double>>& mine) {
+          if (!active[static_cast<std::size_t>(p)]) return;
+          const Pair& pr = pairs[static_cast<std::size_t>(p)];
+          std::array<V3, 4> x, u;
+          for (std::size_t k = 0; k < 4; ++k) {
+            x[k] = at(P, pr.q[k]);
+            const double share = s[static_cast<std::size_t>(pr.q[k])];
+            for (std::size_t a = 0; a < 3; ++a) u[k][a] = share * step[3 * static_cast<std::size_t>(pr.q[k]) + a];
+          }
+          const double d0 = distance(pr.kind, x);
+          const double bound = relativeMotion(pr.kind, u);
+          const double accepted = advance(pr.kind, x, u, bound, d0, pr.floorAccept, o.maxIterations);
+          const double t = accepted >= 1 ? 1.0 : advance(pr.kind, x, u, bound, d0, pr.floorStop, o.maxIterations);
+          if (t < 1)
+            for (const std::int32_t v : pr.q) mine.emplace_back(v, hold ? 0.0 : s[static_cast<std::size_t>(v)] * t);
+        });
     if (lower.empty()) return round + 1;
     std::fill(changed.begin(), changed.end(), 0);
     for (const auto& [v, value] : lower) {

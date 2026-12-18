@@ -64,7 +64,8 @@ struct RepairFlow {
  *  1. the white's self-intersections are removed (removeSelfIntersections, at most `maxRounds` rounds; the smoothing fallback `smoothing` when it leaves any);
  *  2. THE WHITE'S START is made crossing-free with every fan open: where the untangling left crossings, or a crease is folded past a half turn (no direction
  *     leaves its fan on the outer side of every face), the white is smoothed over those vertices (the patch grown by `smoothing.rings` rings, then twice, four
- *     and eight times as many, then the whole surface), the first time that opens every fan and crosses nothing kept, so the flow starts from a white that
+ *     and eight times as many, then the whole surface, where the last time is doubled while none is enough, at most 16 times), the first time that opens
+ *     every fan and crosses nothing kept, so the flow starts from a white that
  *     crosses nothing and the barrier keeps it so; then the pial starts at the white, each vertex moved by 2 `gap` along a direction on the outer side of every face around it (the area-weighted normal turned
  *     toward the faces it is least outside of), the offset halved at the vertices of every pial face that crosses the pial or the white (at most 20 times);
  *  3. both surfaces flow toward their input positions (surface_barrier::flowToward on the two as one mesh, separation `gap`), so no crossing appears and the white
