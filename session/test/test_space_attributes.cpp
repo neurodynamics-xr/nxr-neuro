@@ -8,14 +8,20 @@
 //   no array read       every property of a surface, points and their products with a line read through counting sources: no read
 //   above rank 3        volume x line: cells by bidegree (3, 1), f-vector, Euler characteristic 1; a field on the tesseract cells; a tetrahedron x line
 //   placement           a time line placed in millimetres by a speed: c dt = h makes the box x time regular; units checked
+//   distance selection  make_selection's distance on a sphere (the heat method) and on sphere x time placed by a speed (the factors' distances composed,
+//                       no solve on the product); refused without a placement or without the heat method's options
 //   stored              a stored round sphere keeps its sphere (in its producer record): a fresh open reads the same basis
 #include <unistd.h>
 
 #include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 
+#include "nxr/geometry/heat_distance.h"
+#include "nxr/geometry/surface_arrays.h"
+#include "nxr/grids/product_distance.h"
 #include "nxr/io/classes/classes.h"
 #include "nxr/io/task/commands.h"
 #include "nxr/session/session.h"
@@ -186,6 +192,60 @@ int main() {
     CHECK(refused);   // a line has one coordinate
     const auto paper = cl::Manifold::line(1000, 1.0, "px", 0, "screen", "screen");   // a chart's time axis: a speed in pixels a second
     CHECK(cl::Operator::placement(clock, paper, Json::array({{{"scale", 120.0}, {"unit", "px/s"}}}))->property("placement")["to_unit"] == "px");
+  }
+
+  // ── a distance selection: the heat method on a surface; on a product, the factors' distances composed by the placement's scale ──
+  {
+    const auto ball = made_surface(s, {{"domain", {{"icosahedral", {{"subdivisions", 3}}}}}, {"positions", {"10*x", "10*y", "10*z"}}, {"name", "ball"},
+                                       {"coordinate_system", {{"name", "head frame"}, {"unit", "mm"}}}});
+    if (ball) {
+      const auto clock = cl::Manifold::line(40, 0.005, "s", 0, "clock", "time");
+      const auto spacetime = cl::product({ball, clock});
+      const auto speed = cl::Operator::placement(clock, ball, Json::array({{{"scale", 200.0}, {"unit", "mm/s"}}}), "a speed");   // a sample is 1 mm
+      s.put_made(spacetime);
+      s.put_made(speed);
+      const std::int64_t nV = ball->property("n_vertices").get<std::int64_t>();
+      const Json heat{{"time_coefficient", 1.0}, {"boundary", "neumann"}};
+      // the expected members: the heat distance on the sphere (its operator mesh) and |k - k0| dt on the line, composed
+      const std::vector<double> P = [&] { const auto b = ball->array("positions")->read(); std::vector<double> v(b.size() / 8); std::memcpy(v.data(), b.data(), b.size()); return v; }();
+      const auto fb = ball->array("faces");
+      std::vector<std::int32_t> F(static_cast<std::size_t>(fb->size()));
+      { const auto b = fb->read(); for (std::size_t k = 0; k < F.size(); ++k) { if (fb->dtype() == "int64") { std::int64_t v; std::memcpy(&v, b.data() + 8 * k, 8); F[k] = static_cast<std::int32_t>(v); } else std::memcpy(&F[k], b.data() + 4 * k, 4); } }
+      namespace hd = nxr::geometry::heat_distance;
+      const Eigen::VectorXd onBall = hd::Solver(hd::fromSurface(nxr::geometry::surfaceArrays(P.data(), static_cast<int>(nV), F.data(), static_cast<int>(F.size() / 3)), false),
+                                                1.0, hd::Boundary::neumann).distances({{7}}).col(0);
+      Eigen::VectorXd onClock(40);
+      for (int k = 0; k < 40; ++k) onClock[k] = std::abs(k - 20) * 0.005;
+      const auto expected = nxr::selection::within_product_distance({onBall, onClock}, {1e-3, 0.2}, 4e-3);   // mm and a speed of 0.2 m/s, a radius of 4 mm
+      Json distance = heat;
+      distance.update(Json{{"centre", 7 + nV * 20}, {"radius", 4.0}, {"unit", "mm"}, {"placements", {speed->id()}}});
+      const Operation made = s.run("make_selection", {{"manifold", spacetime->id()}, {"name", "a ball in space and time"}, {"distance", distance}});
+      CHECK(made.applied());
+      if (!made.applied()) std::printf("  %s\n", made.result.c_str());
+      if (made.applied()) {
+        const auto selected = std::dynamic_pointer_cast<cl::Selection>(s.object(made.arguments["id"].get<std::string>()));
+        const auto values = selected->array("values");
+        std::vector<std::int64_t> members(static_cast<std::size_t>(values->size()));
+        const auto b = values->read();
+        std::memcpy(members.data(), b.data(), b.size());
+        CHECK(members == expected && !members.empty());
+        std::printf("  distance selection on sphere x time: %zu members (the composed formula %zu)\n", members.size(), expected.size());
+      }
+      Json unplaced = distance;
+      unplaced.erase("placements");
+      const Operation refused = s.run("make_selection", {{"manifold", spacetime->id()}, {"distance", unplaced}});
+      CHECK(!refused.applied() && refused.result.find("place it") != std::string::npos);   // a time step is no length without a speed: the box is the answer
+      Json bare{{"centre", 7}, {"radius", 4.0}, {"unit", "mm"}};
+      CHECK(!s.run("make_selection", {{"manifold", ball->id()}, {"distance", bare}}).applied());   // the heat method's options are stated
+      bare.update(heat);
+      const Operation onSurface = s.run("make_selection", {{"manifold", ball->id()}, {"distance", bare}});
+      CHECK(onSurface.applied());
+      if (onSurface.applied()) {
+        std::int64_t within = 0;
+        for (Eigen::Index v = 0; v < onBall.size(); ++v) within += onBall[v] <= 4.0;
+        CHECK(std::dynamic_pointer_cast<cl::Selection>(s.object(onSurface.arguments["id"].get<std::string>()))->array("values")->size() == within);
+      }
+    }
   }
 
   // ── nothing read: every property of a surface, points and their products with a line, through counting sources ──

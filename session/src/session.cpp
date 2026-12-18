@@ -18,6 +18,7 @@
 #include "nxr/io/task/commands.h"
 #include "nxr/io/task/handle.h"
 #include "nxr/io/uuid.h"
+#include "distance_selection.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/expression/type_json.h"
@@ -142,7 +143,7 @@ Operation Session::propose(std::string name, Json arguments) const {
   op.name = std::move(name);
   op.arguments = arguments.is_object() ? std::move(arguments) : Json::object();
   if ((op.name == "make_selection" || op.name == "combine_selections" || op.name == "add_display_layer") && !op.arguments.contains("id")) op.arguments["id"] = io::uuid7();
-  if (op.name == "make_selection") op.arrays = {op.arguments["id"].is_string() ? op.arguments["id"].get<std::string>() : std::string()};
+  if (op.name == "make_selection" && !op.arguments.contains("distance")) op.arrays = {op.arguments["id"].is_string() ? op.arguments["id"].get<std::string>() : std::string()};
   // an operation that makes operators (makes.h): its made objects' ids, made here so every copy uses the same ones
   if (const auto roles = makes::roles(op.name, op.arguments, [this](const std::string& id) { return object(id); }); !roles.empty() && !op.arguments.contains("made")) {
     op.arguments["made"] = Json::object();
@@ -815,8 +816,12 @@ bool Session::dispatch(const Operation& op, State& s) {
     const std::string id = text_of(a, "id");
     if (s.objects.count(id) || values_.count(id)) throw Refused("id " + id + " is in use");
     const auto m = manifold(text_of(a, "manifold"), s);
+    if (a.contains("distance") && !arrays_.count(id)) {   // a distance ball: its elements by the manifold's own metric (distance_selection.h), in every copy alike
+      try { arrays_[id] = distance_elements(*m, a["distance"], [this](const std::string& o) { return object(o); }); }
+      catch (const std::invalid_argument& e) { throw Refused(e.what()); }
+    }
     const auto cells = arrays_.find(id);
-    if (cells == arrays_.end()) throw Refused("the selection's elements were not given (put_array under its id first)");
+    if (cells == arrays_.end()) throw Refused("the selection's elements were not given (put_array under its id first, or a `distance`)");
     const std::int64_t count = m->property("n_vertices").is_number_integer() ? m->property("n_vertices").get<std::int64_t>() : -1;
     selection::Selection v;
     v.type = selection::Type::indices;
