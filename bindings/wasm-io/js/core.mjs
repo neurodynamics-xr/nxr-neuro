@@ -476,6 +476,8 @@ export function coreApi(M, NxrError) {
     /** the Hodge-Dirac eigensolve of a surface of one closed piece, made in the session: the made objects' ids in the result's arguments.made
      *  (line, eigenvalues, kinds, triangulation when no stored intrinsic is named, eigenvectors); options as the eigensolve definition states them */
     eigensolve(surface, options = {}) { return this.run('eigensolve', given({ surface: idOf(surface), ...options, intrinsic: options.intrinsic ? idOf(options.intrinsic) : null })); }
+    /** an analytic surface made from parameters on the CPU (L-M26): `shape` 'sphere' (subdivisions, radius) or 'plane' (vertices_x, vertices_y, width_x, width_y); its id in the result's arguments.made.surface */
+    analytic_surface(shape, parameters = {}) { return this.run('analytic_surface', { shape, ...parameters }); }
     /** the exterior calculus of a surface made in the session: its operator mesh and d0, d1, the Hodge stars as sparse operators (ids in arguments.made) */
     exterior_calculus(surface, options = {}) { return this.run('exterior_calculus', given({ surface: idOf(surface), ...options })); }
     /** a manifold's filterbank design made in the session: each member's gains a diagonal operator on the spectral points (`lines`: an eigenvalues field

@@ -4,10 +4,13 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <cstring>
 #include <stdexcept>
 
 #include "nxr/exterior_calculus/dec.h"
+#include "nxr/geometry/analytic_surfaces.h"
+#include "nxr/io/identity.h"
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/pipelines/eigen.h"
 #include "nxr/session/grid_of.h"
@@ -101,6 +104,7 @@ std::vector<std::string> roles(const std::string& operation, const Json& argumen
     for (const auto k : members) r.push_back("filter_" + std::to_string(k));
     return r;
   }
+  if (operation == "analytic_surface") return {"surface"};
   if (operation == "exterior_calculus") return {"triangulation", "d0", "d1", "hodge0", "hodge1", "hodge2", "hodge1Inverse"};
   if (operation == "eigensolve") {
     std::vector<std::string> r{"line", "eigenvalues", "kinds"};
@@ -298,6 +302,57 @@ Made exterior_calculus(const std::shared_ptr<cl::Manifold>& surface, const Json&
   sparse(dec.hodge1, "hodge1", "1", "1");
   sparse(dec.hodge2, "hodge2", "2", "2");
   sparse(dec.hodge1Inverse, "hodge1Inverse", "1", "1");
+  return made;
+}
+
+namespace {
+double number_named(const Json& a, const char* key, std::optional<double> fallback) {
+  if (!a.contains(key) || a[key].is_null()) {
+    if (fallback) return *fallback;
+    throw std::invalid_argument(std::string("analytic_surface: `") + key + "` is required");
+  }
+  if (!a[key].is_number()) throw std::invalid_argument(std::string("analytic_surface: `") + key + "` is a number");
+  return a[key].get<double>();
+}
+std::int64_t whole_named(const Json& a, const char* key) {
+  const double x = number_named(a, key, std::nullopt);
+  if (!std::isfinite(x) || x != std::floor(x) || std::abs(x) > 1e9) throw std::invalid_argument(std::string("analytic_surface: `") + key + "` is a whole number");
+  return static_cast<std::int64_t>(x);
+}
+}  // namespace
+
+Json analytic_surface_parameters(const Json& a) {
+  const std::string shape = a.contains("shape") && a["shape"].is_string() ? a["shape"].get<std::string>() : std::string();
+  if (shape == "sphere") return Json{{"shape", "sphere"}, {"subdivisions", whole_named(a, "subdivisions")}, {"radius", number_named(a, "radius", 1.0)}};
+  if (shape == "plane")
+    return Json{{"shape", "plane"}, {"vertices_x", whole_named(a, "vertices_x")}, {"vertices_y", whole_named(a, "vertices_y")},
+                {"width_x", number_named(a, "width_x", std::nullopt)}, {"width_y", number_named(a, "width_y", std::nullopt)}};
+  throw std::invalid_argument("analytic_surface: `shape` is sphere or plane, not '" + shape + "'");
+}
+
+std::string analytic_surface_id(const Json& a) {
+  const Json parameters = analytic_surface_parameters(a);
+  return io::made_id(io::derivation_id("L-M26", {}, parameters, "analytic_surface 1"), "surface");
+}
+
+Made analytic_surface(const Json& a) {
+  const Json p = analytic_surface_parameters(a);
+  const std::string shape = p["shape"].get<std::string>();
+  geometry::analytic::AnalyticSurface mesh;
+  if (shape == "sphere") {
+    const auto k = p["subdivisions"].get<std::int64_t>();
+    if (k < 0 || k > geometry::analytic::kMaxSphereSubdivisions) throw std::invalid_argument("sphere: subdivisions is a whole number from 0 to " + std::to_string(geometry::analytic::kMaxSphereSubdivisions));
+    mesh = geometry::analytic::sphere(static_cast<int>(k), p["radius"].get<double>());
+  } else {
+    const auto nx = p["vertices_x"].get<std::int64_t>(), ny = p["vertices_y"].get<std::int64_t>();
+    if (nx < 2 || ny < 2 || nx > 1000000 || ny > 1000000) throw std::invalid_argument("plane: at least two vertices along x and along y, at most 1,000,000");
+    mesh = geometry::analytic::plane(static_cast<int>(nx), static_cast<int>(ny), p["width_x"].get<double>(), p["width_y"].get<double>());
+  }
+  const std::string name = a.contains("name") && a["name"].is_string() && !a["name"].get<std::string>().empty() ? a["name"].get<std::string>() : shape;
+  const std::int64_t V = mesh.n_vertices(), F = mesh.n_faces();
+  Made made;
+  made.push_back(cl::Manifold::surface(cl::memory_source(std::move(mesh.positions), {V, 3}), cl::memory_source(std::move(mesh.faces), {F, 3}), name, nullptr, Json(), Json(),
+                                       id_of(a, "surface")));
   return made;
 }
 

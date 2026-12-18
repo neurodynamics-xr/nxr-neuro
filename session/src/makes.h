@@ -41,4 +41,13 @@ Made filterbank_design(const std::shared_ptr<io::classes::Manifold>& manifold, c
  *  cells; hodge1 the raw cotan weight, not floored) and hodge1Inverse. std::invalid_argument with the reason. */
 Made exterior_calculus(const std::shared_ptr<io::classes::Manifold>& surface, const Json& arguments);
 
+/** THE ANALYTIC SURFACES (L-M26; nxr/geometry/analytic_surfaces.h) made from parameters on the CPU: `shape` "sphere" (`subdivisions`, `radius`, default 1) or
+ *  "plane" (`vertices_x`, `vertices_y`, `width_x`, `width_y`); an optional `name` (default the shape's). Made: the one surface manifold (role "surface"), with no
+ *  inputs, so the same parameters always make the same surface and the same id (`analytic_surface_id`). std::invalid_argument with the reason. */
+Made analytic_surface(const Json& arguments);
+/** the parameters that make the surface, with their defaults stated (the shape's own; the name is not one): std::invalid_argument with the reason */
+Json analytic_surface_parameters(const Json& arguments);
+/** the id of the surface those parameters make: made_id(derivation_id(L-M26, no inputs, the parameters)), the same in every copy and run */
+std::string analytic_surface_id(const Json& arguments);
+
 }  // namespace nxr::session::makes

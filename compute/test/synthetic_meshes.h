@@ -8,34 +8,16 @@
 #include <random>
 #include <vector>
 
+#include "nxr/geometry/analytic_surfaces.h"
+
 struct Mesh { std::vector<double> V; std::vector<int32_t> F; int nV() const { return (int)V.size() / 3; } int nF() const { return (int)F.size() / 3; } };
 
 // ── meshes ── (random numbers come from mt19937's raw output only: the standard's distributions differ between libraries, the meshes must not)
 inline double u01(std::mt19937& g) { return (g() + 0.5) / 4294967296.0; }
 inline double gauss(std::mt19937& g) { return std::sqrt(-2 * std::log(u01(g))) * std::cos(2 * M_PI * u01(g)); }
-inline Mesh icosphere(int lev) {
-    const double t = (1 + std::sqrt(5.0)) / 2;
-    Mesh m;
-    const double p[12][3] = {{-1,t,0},{1,t,0},{-1,-t,0},{1,-t,0},{0,-1,t},{0,1,t},{0,-1,-t},{0,1,-t},{t,0,-1},{t,0,1},{-t,0,-1},{-t,0,1}};
-    for (auto& q : p) { const double n = std::sqrt(q[0]*q[0] + q[1]*q[1] + q[2]*q[2]); for (int c = 0; c < 3; ++c) m.V.push_back(q[c] / n); }
-    m.F = {0,11,5, 0,5,1, 0,1,7, 0,7,10, 0,10,11, 1,5,9, 5,11,4, 11,10,2, 10,7,6, 7,1,8, 3,9,4, 3,4,2, 3,2,6, 3,6,8, 3,8,9, 4,9,5, 2,4,11, 6,2,10, 8,6,7, 9,8,1};
-    for (int l = 0; l < lev; ++l) {
-        std::map<std::pair<int,int>, int> cache;
-        auto mid = [&](int a, int b) {
-            if (a > b) std::swap(a, b);
-            auto it = cache.find({a, b}); if (it != cache.end()) return it->second;
-            const int id = m.nV(); double x[3], n = 0;
-            for (int c = 0; c < 3; ++c) { x[c] = (m.V[3*a+c] + m.V[3*b+c]) / 2; n += x[c]*x[c]; }
-            for (int c = 0; c < 3; ++c) m.V.push_back(x[c] / std::sqrt(n));
-            cache[{a, b}] = id; return id;
-        };
-        std::vector<int32_t> G;
-        for (size_t f = 0; f < m.F.size(); f += 3) {
-            const int a = m.F[f], b = m.F[f+1], c = m.F[f+2], ab = mid(a, b), bc = mid(b, c), ca = mid(c, a);
-            for (int v : {a, ab, ca,  b, bc, ab,  c, ca, bc,  ab, bc, ca}) G.push_back(v);
-        }
-        m.F = G;
-    }
+inline Mesh icosphere(int lev) {   // the unit icosphere: made by compute (nxr/geometry/analytic_surfaces.h), here as this header's mesh
+    auto made = nxr::geometry::analytic::sphere(lev);
+    Mesh m; m.V = std::move(made.positions); m.F = std::move(made.faces);
     return m;
 }
 inline double meanEdge(const Mesh& m) {

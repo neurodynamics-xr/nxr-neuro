@@ -11,6 +11,7 @@
 #include <set>
 #include <stdexcept>
 
+#include "nxr/geometry/analytic_surfaces.h"
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/grids/grid.h"
 #include "nxr/exterior_calculus/dec.h"
@@ -25,30 +26,9 @@ template <class F> bool refused(F f, const std::string& part) {
 }
 
 struct Mesh { std::vector<double> p; std::vector<std::int32_t> f; };
-Mesh icosphere(int subdivisions) {
-  const double t = (1.0 + std::sqrt(5.0)) / 2.0;
-  Mesh m;
-  const double raw[] = {-1, t, 0, 1, t, 0, -1, -t, 0, 1, -t, 0, 0, -1, t, 0, 1, t, 0, -1, -t, 0, 1, -t, t, 0, -1, t, 0, 1, -t, 0, -1, -t, 0, 1};
-  for (int i = 0; i < 36; i += 3) { const double l = std::sqrt(raw[i] * raw[i] + raw[i + 1] * raw[i + 1] + raw[i + 2] * raw[i + 2]); for (int k = 0; k < 3; ++k) m.p.push_back(raw[i + k] / l); }
-  m.f = {0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11, 1, 5, 9, 5, 11, 4, 11, 10, 2, 10, 7, 6, 7, 1, 8, 3, 9, 4, 3, 4, 2, 3, 2, 6, 3, 6, 8, 3, 8, 9, 4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1};
-  for (int s = 0; s < subdivisions; ++s) {
-    std::map<std::pair<int, int>, int> mid;
-    auto midpoint = [&](int a, int b) {
-      const auto key = std::make_pair(std::min(a, b), std::max(a, b));
-      if (auto it = mid.find(key); it != mid.end()) return it->second;
-      double x[3], l = 0;
-      for (int k = 0; k < 3; ++k) { x[k] = m.p[3 * a + k] + m.p[3 * b + k]; l += x[k] * x[k]; }
-      for (int k = 0; k < 3; ++k) m.p.push_back(x[k] / std::sqrt(l));
-      return mid[key] = static_cast<int>(m.p.size() / 3) - 1;
-    };
-    std::vector<std::int32_t> f;
-    for (std::size_t i = 0; i < m.f.size(); i += 3) {
-      const int a = m.f[i], b = m.f[i + 1], c = m.f[i + 2], ab = midpoint(a, b), bc = midpoint(b, c), ca = midpoint(c, a);
-      f.insert(f.end(), {a, ab, ca, b, bc, ab, c, ca, bc, ab, bc, ca});
-    }
-    m.f = f;
-  }
-  return m;
+Mesh icosphere(int subdivisions) {   // the unit icosphere: made by compute (nxr/geometry/analytic_surfaces.h)
+  auto made = nxr::geometry::analytic::sphere(subdivisions);
+  return Mesh{std::move(made.positions), std::move(made.faces)};
 }
 
 int main() {
