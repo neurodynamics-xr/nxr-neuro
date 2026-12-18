@@ -1449,6 +1449,7 @@ std::optional<std::int64_t> cells_of(const Manifold& m, const std::string& key) 
 }
 // a cell key as a property: {key, parts: [{rank, dual}], stacked}; a stacked key's parts are its ranks
 Json cell_json(const std::string& key) {
+  if (key.empty()) return Json();   // no cell key stored (a measurement on a labelling's parts): its cells are not stated
   Json parts = Json::array();
   for (const auto& p : io::parse_cell(key)) parts.push_back(Json{{"rank", p.rank}, {"dual", p.dual}});
   return Json{{"key", key}, {"parts", parts}, {"stacked", io::cell_stacked(key)}};

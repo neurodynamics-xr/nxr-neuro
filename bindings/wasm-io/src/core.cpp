@@ -210,14 +210,18 @@ val js_list(const std::vector<std::shared_ptr<T>>& v) {
 #ifdef NXR_WEB_STORE
 // an object opened from a granted folder comes back with its attributes read (inside the call that may wait), so its properties are answered from the
 // rows it holds, synchronously, as an object anywhere else answers them; its arrays are still read only when asked (array_io)
+// best effort: a property that cannot be read refuses when it is asked for, with its own reason, not the open
+void read_attributes(const cl::Instance& p) {
+  try { p.properties(); } catch (const std::exception&) {}
+}
 val opened(std::shared_ptr<cl::Instance> p) {
-  if (p) p->properties();
+  if (p) read_attributes(*p);
   return js_instance(std::move(p));
 }
 template <class T>
 val opened_list(const std::vector<std::shared_ptr<T>>& v) {
   for (const auto& x : v)
-    if (x) x->properties();
+    if (x) read_attributes(*x);
   return js_list(v);
 }
 #endif
