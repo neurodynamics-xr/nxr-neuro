@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { planComposition, type CompositionDocument, type DocumentField, type DocumentOperator } from './compositionPlan'
+import { convolutionExtent, planComposition, type CompositionDocument, type DocumentField, type DocumentOperator } from './compositionPlan'
 
 /** documents as the core writes them (synthetic): points of 10 cells, 2 channels, steps chained so that fusion and the pool can be told apart */
 const points = (count: number) => ({ id: `m${count}`, kind: 'points', count, cells: [count, null, null, null] })
@@ -58,7 +58,7 @@ describe('the plan of a described composition', () => {
 
   it('refuses the forms it lacks by name, and a CPU-only sparse operator', () => {
     const base = { fields: [field('x', 10, 1), field('y', 10, 1)], held: ['y'] }
-    for (const form of ['convolution', 'sample_at_points', 'reduce', 'minimum', 'laplacian']) {
+    for (const form of ['sample_at_points', 'reduce', 'minimum', 'laplacian']) {
       expect(() => planComposition(doc({ ...base, operators: [op('o', form, { x: 'x' }, 'y')] }))).toThrow(new RegExp(`operator 'o' \\(${form}[^)]*\\): the form '${form}' is not realised on the TSL engine yet`))
     }
     expect(() => planComposition(doc({ ...base, operators: [op('o', 'sparse', { x: 'x' }, 'y', {}, { cpu_only: true })] }))).toThrow(/run by the CPU engine only.*sparse/)
@@ -112,5 +112,31 @@ describe('the plan of a described composition', () => {
     expect(() => planComposition(d({ arrays: [array('w/weights', [3, 2]), array('w/bias', [2])] }))).toThrow(/the bias \[2\] is not one a channel \(3\)/)
     expect(() => planComposition(d({ fields: [field('x', 10, 2), field('y', 10, 3), field('a', 10, 2)] }))).toThrow(/the added field is not the output's shape/)
     expect(() => planComposition(d({ fields: [field('x', 10, 2), field('y', 11, 3), field('a', 10, 3)] }))).toThrow(/is not the output \[11 cells, 3 channels\]/)
+  })
+
+  it('checks a convolution against its lattices, kernel, weights, bias and added field', () => {
+    const lattice = (id: string, shape: number[]) => ({ id, kind: 'lattice', shape })
+    const volume = (id: string, shape: number[], channels: number): DocumentField => ({ id, name: id, manifold: lattice(`m${id}`, shape), rank: 0, channels, value_type: 'scalar' })
+    const stated = { kernel: 3, stride: 2, pad: 1, transpose: false, relu: true }
+    const d = (over: Partial<CompositionDocument> = {}, params: Record<string, any> = stated) => doc({
+      arrays: [array('c/weights', [4, 2, 3, 3, 3]), array('c/bias', [4])],
+      fields: [volume('x', [6, 5, 4], 2), volume('y', [3, 3, 2], 4), volume('a', [3, 3, 2], 4)],
+      operators: [op('c', 'convolution', { x: 'x', weights: 'c/weights', bias: 'c/bias', add: 'a' }, 'y', params)],
+      held: ['y'], ...over,
+    })
+    expect(planComposition(d()).steps.map((s) => s.operator.form)).toEqual(['convolution'])
+    expect(convolutionExtent(6, 3, 2, 1, false)).toBe(3)
+    expect(convolutionExtent(4, 4, 2, 1, true)).toBe(8)
+    expect(convolutionExtent(2, 3, 1, 0, false)).toBe(0)
+    expect(() => planComposition(d({}, { ...stated, kernel: 0 }))).toThrow(/params\.kernel is a whole number of at least 1/)
+    expect(() => planComposition(d({}, { ...stated, stride: undefined }))).toThrow(/params\.stride is a whole number of at least 1/)
+    expect(() => planComposition(d({}, { ...stated, relu: 1 }))).toThrow(/params\.relu is true or false/)
+    expect(() => planComposition(d({ arrays: [array('c/weights', [4, 3, 3, 3, 3]), array('c/bias', [4])] }))).toThrow(/weights \[4,3,3,3,3\] are not \[out, 2, 3, 3, 3\]/)
+    expect(() => planComposition(d({}, { ...stated, transpose: true }))).toThrow(/weights \[4,2,3,3,3\] are not \[2, out, 3, 3, 3\]/)
+    expect(() => planComposition(d({ fields: [volume('x', [6, 5, 4], 2), volume('y', [3, 3, 3], 4), volume('a', [3, 3, 3], 4)] }))).toThrow(/makes the lattice \[3,3,2\], its output lies on \[3,3,3\]/)
+    expect(() => planComposition(d({ fields: [volume('x', [6, 5, 1], 2), volume('y', [3, 3, 2], 4), volume('a', [3, 3, 2], 4)] }))).toThrow(/smaller than its kernel|makes the lattice/)
+    expect(() => planComposition(d({ arrays: [array('c/weights', [4, 2, 3, 3, 3]), array('c/bias', [3])] }))).toThrow(/the bias \[3\] is not one a channel \(4\)/)
+    expect(() => planComposition(d({ fields: [volume('x', [6, 5, 4], 2), volume('y', [3, 3, 2], 4), volume('a', [3, 3, 2], 2)] }))).toThrow(/the added field is not the output's shape/)
+    expect(() => planComposition(d({ fields: [{ ...volume('x', [6, 5, 4], 2), manifold: points(120) }, volume('y', [3, 3, 2], 4), volume('a', [3, 3, 2], 4)] }))).toThrow(/reads and writes lattices/)
   })
 })

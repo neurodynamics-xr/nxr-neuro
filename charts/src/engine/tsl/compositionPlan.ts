@@ -24,7 +24,7 @@ export interface CompositionDocument {
 
 /** the forms this engine realises, by name. A form not here is refused at plan with its name; a coming form is added to this set with its kernel
  *  (`compositionKernels.ts`) and its shape check (`CHECKS` below) together. */
-export const REALISED_FORMS = ['expression', 'threshold', 'add', 'multiply', 'maximum', 'dense', 'neighbour_sum', 'restriction', 'channel_map'] as const
+export const REALISED_FORMS = ['expression', 'threshold', 'add', 'multiply', 'maximum', 'dense', 'neighbour_sum', 'restriction', 'channel_map', 'convolution'] as const
 /** the pointwise forms: a step of one of these whose input only it reads is applied in the epilogue of the step that makes the input */
 export const POINTWISE_FORMS = new Set(['add', 'multiply', 'maximum', 'threshold'])
 /** an array read as indices (int32); every other array is read as float32 */
@@ -71,6 +71,12 @@ export function broadcastOf(length: number, channels: number, cells: number, ove
   const hits = (Object.keys(ways) as (keyof typeof ways)[]).filter((k) => ways[k] === length)
   if (hits.length > 1) throw new Error(`an array of ${length} values broadcasts over [${cells} cells, ${channels} channels] more than one way: say params.over`)
   return hits[0]
+}
+
+/** a convolution's output extent along one axis of `n` voxels (torch's conv3d, and conv_transpose3d when `transpose`); 0 when the lattice is smaller than the kernel */
+export function convolutionExtent(n: number, kernel: number, stride: number, pad: number, transpose: boolean): number {
+  if (transpose) return (n - 1) * stride - 2 * pad + kernel
+  return n + 2 * pad < kernel ? 0 : Math.floor((n + 2 * pad - kernel) / stride) + 1
 }
 
 /** check the document and plan its buffers; nothing is made on a device. Throws on a form the engine lacks or a shape that does not fit, naming the operator. */
@@ -149,6 +155,27 @@ export function planComposition(doc: CompositionDocument, options: PlanOptions =
           if (out.channels !== x.channels) fail('the TSL engine applies a matrix over the cells with one row an output cell (the channels are kept)')
           if (values.shape[0] !== out.cells || values.shape[1] !== x.cells) fail(`[${values.shape}] is not [${out.cells}, ${x.cells}] (output cells, input cells)`)
         }
+        break
+      }
+      case 'convolution': {
+        const x = field('x'), weights = array('weights')
+        if (x.manifold.kind !== 'lattice' || out.manifold.kind !== 'lattice') fail('reads and writes lattices (a volume\'s voxels)')
+        const whole = (key: string, least: number): number => {
+          if (!Number.isInteger(p[key]) || p[key] < least) fail(`params.${key} is a whole number of at least ${least}, not ${JSON.stringify(p[key])}`)
+          return p[key]
+        }
+        const k = whole('kernel', 1), stride = whole('stride', 1), pad = whole('pad', 0)
+        for (const flag of ['transpose', 'relu']) if (typeof p[flag] !== 'boolean') fail(`params.${flag} is true or false, not ${JSON.stringify(p[flag])}`)
+        const ws = weights.shape, inFirst = p.transpose as boolean
+        if (ws.length !== 5 || ws[inFirst ? 0 : 1] !== x.channels || ws[2] !== k || ws[3] !== k || ws[4] !== k) {
+          fail(`weights [${ws}] are not [${inFirst ? `${x.channels}, out` : `out, ${x.channels}`}, ${k}, ${k}, ${k}]`)
+        }
+        if (out.channels !== ws[inFirst ? 1 : 0]) fail(`its weights make ${ws[inFirst ? 1 : 0]} channels, its output has ${out.channels}`)
+        const grid = x.manifold.shape!.map((n) => convolutionExtent(n, k, stride, pad, inFirst))
+        if (grid.some((n) => n < 1)) fail(`the input lattice [${x.manifold.shape}] is smaller than its kernel`)
+        if (grid.join() !== out.manifold.shape!.join()) fail(`makes the lattice [${grid}], its output lies on [${out.manifold.shape}]`)
+        if (op.inputs.bias !== undefined && product(array('bias').shape) !== out.channels) fail(`the bias [${array('bias').shape}] is not one a channel (${out.channels})`)
+        if (op.inputs.add !== undefined && field('add').size !== out.size) fail('the added field is not the output\'s shape (the voxels of its output volume, its channels)')
         break
       }
       case 'channel_map': {

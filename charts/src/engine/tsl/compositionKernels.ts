@@ -9,6 +9,8 @@
  *   threshold, add, multiply, maximum   O(size): one read an output; an array operand is read by index (channel, cell or element)
  *   restriction     O(output): a gather, one read an output
  *   neighbour_sum   O(cells x K x channels): a thread makes up to 8 adjacent channels of a cell, so a cell's row of the table is read once for them all
+ *   convolution     O(voxels x Cout x Cin x k^3): a thread makes up to 16 output channels of 2 adjacent voxels: each input value (a tap's Cin channels, contiguous) is read once
+ *                   for the 16 channels, each weight once for the 2 voxels; the bias, the added field and the rectifier in the same thread
  *   dense, over the channels  O(cells x Cout x Cin): a thread makes up to 16 output channels of a cell: each input value is read once for 16 products
  *   channel_map     O(cells x Cout x Cin): as dense over the channels, with the bias, the added field and the rectifier in the same thread
  *   dense, over the cells     O(rows x cells x channels): a thread makes 4 rows of up to 4 adjacent channels: each input value is read once for 4 products,
@@ -46,7 +48,7 @@ export const group = (count: number, most: number): number => { for (let g = Mat
 const accumulators = (g: number, start: () => any): any[] => Array.from({ length: g }, () => start().toVar())
 
 /** the number of programs and what they were chosen by, for a plan's report */
-export const GROUPS = { denseChannels: 16, denseRows: 4, denseChannelsOfCells: 4, gather: 8 }
+export const GROUPS = { denseChannels: 16, convolutionChannels: 16, convolutionVoxels: 2, denseRows: 4, denseChannelsOfCells: 4, gather: 8 }
 
 // ── the formula language to one shader expression ──
 
@@ -241,6 +243,66 @@ export const KERNELS: Record<string, (c: KernelContext) => void> = {
     // y(cell) = W x(cell) + bias [+ add(cell)] [then max(., 0)]: the dense map on the channels with its epilogue in the same thread
     const inputs = c.operator.inputs, x = c.field(inputs.x!), out = c.field(c.operator.output)
     mapChannels(c, { x, out, source: c.buffer(x.id), weights: c.buffer(inputs.weights!), bias: inputs.bias ? c.buffer(inputs.bias) : null, added: inputs.add ? c.buffer(inputs.add) : null, relu: !!c.params.relu })
+  },
+
+  convolution(c) {
+    // cross-correlation as torch's conv3d (weights [out, in, k, k, k]) and conv_transpose3d (weights [in, out, k, k, k]), one thread an output voxel and G output channels.
+    // The taps are a runtime loop (a program for any kernel size), the input channels of a tap an inner loop: a voxel's Cin values are contiguous and each is read once for
+    // G products; the weights are the same for every thread of a group of channels. The bias, the added field and the rectifier are applied before the write.
+    const p = c.params, inputs = c.operator.inputs, x = c.field(inputs.x!), out = c.field(c.operator.output)
+    const [D, H, W] = x.manifold.shape as number[], [Do, Ho, Wo] = out.manifold.shape as number[]
+    const Ci = x.channels, Co = out.channels, k = p.kernel as number, stride = p.stride as number, pad = p.pad as number, transpose = p.transpose as boolean, taps = k * k * k
+    const G = group(Co, GROUPS.convolutionChannels), groups = Co / G, voxels = out.cells
+    const source = c.buffer(x.id), weights = c.buffer(inputs.weights!), bias = inputs.bias ? c.buffer(inputs.bias) : null, added = inputs.add ? c.buffer(inputs.add) : null
+    /** the input's index on one axis for a tap, and whether it lies inside the lattice: a forward step reads o stride + tap - pad; a transposed one (o + pad - tap) / stride where it divides */
+    const along = (o: any, tap: any, size: number) => {
+      if (!transpose) { const at = o.mul(stride).add(tap).sub(pad).toVar(); return { at, inside: at.greaterThanEqual(0).and(at.lessThan(int(size))) } }
+      const r = o.add(pad).sub(tap).toVar(), at = stride === 1 ? r : r.div(int(stride)), whole = stride === 1 ? r.greaterThanEqual(0) : r.greaterThanEqual(0).and(r.mod(int(stride)).equal(0))
+      return { at, inside: whole.and(at.lessThan(int(size))) }
+    }
+    // a thread also makes V adjacent voxels along the last axis (V divides it; 2): each weight read serves V products and a row's taps are shared, so a thread
+    // makes G x V outputs from G weight reads and V input reads a tap and input channel
+    const V = group(Wo!, GROUPS.convolutionVoxels), tiles = voxels / V
+    c.pass(tiles * groups, (t) => {
+      const tile = t.mod(int(tiles)), o0 = groups === 1 ? int(0) : t.div(int(tiles)).mul(G), voxel0 = tile.mul(V)
+      const acc = Array.from({ length: V }, () => accumulators(G, () => float(0)))
+      const zo = voxel0.div(int(Ho! * Wo!)), yo = voxel0.div(int(Wo!)).mod(int(Ho!)), xo0 = voxel0.mod(int(Wo!))
+      Loop({ start: int(0), end: int(k), type: 'int', name: 'tz' }, ({ tz }: any) => {
+        const z = along(zo, tz, D!)
+        If(z.inside, () => {
+          Loop({ start: int(0), end: int(k), type: 'int', name: 'ty' }, ({ ty }: any) => {
+            const y = along(yo, ty, H!)
+            If(y.inside, () => {
+              Loop({ start: int(0), end: int(k), type: 'int', name: 'tx' }, ({ tx }: any) => {
+                const tap = tz.mul(k).add(ty).mul(k).add(tx), row = z.at.mul(H! * W!).add(y.at.mul(W!))
+                const places = Array.from({ length: V }, (_, v) => {
+                  const xx = along(xo0.add(v), tx, W!)
+                  return { inside: xx.inside, from: select(xx.inside, row.add(xx.at).mul(Ci), int(0)).toVar() }
+                })
+                Loop({ start: int(0), end: int(Ci), type: 'int', name: 'cin' }, ({ cin }: any) => {
+                  const values = places.map((q) => select(q.inside, source.element(q.from.add(cin)), float(0)).toVar())
+                  // weights [out, in, taps]: the next output channel is Ci taps on; transposed [in, out, taps]: taps on
+                  const first = transpose ? cin.mul(Co).add(o0).mul(taps).add(tap) : o0.mul(Ci).add(cin).mul(taps).add(tap)
+                  for (let g = 0; g < G; g++) {
+                    const weight = weights.element(first.add(g * (transpose ? taps : Ci * taps))).toVar()
+                    for (let v = 0; v < V; v++) acc[v]![g].addAssign(weight.mul(values[v]))
+                  }
+                })
+              })
+            })
+          })
+        })
+      })
+      for (let v = 0; v < V; v++) {
+        acc[v]!.forEach((a, g) => {
+          const i = voxel0.add(v).mul(Co).add(o0).add(g)
+          let r: any = a
+          if (bias) r = r.add(bias.element(o0.add(g)))
+          if (added) r = r.add(added.element(i))
+          c.write(i, p.relu ? max(r, float(0)) : r)
+        })
+      }
+    })
   },
 
   threshold: pointwiseKernel,
