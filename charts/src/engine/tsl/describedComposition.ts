@@ -9,7 +9,7 @@
  *   LOAD      the arrays are uploaded once by id and kept on the renderer while a run uses them; the input fields once, rewritten by `setInput`.
  *   PROGRAMS  one compiled program for each structure (form, parameters, shapes, epilogue): a step's buffers are slots the run points at its own buffers,
  *             so every step of one structure shares one program (`programs` counts them).
- *   RUN       one dispatch a step, in as few compute calls as the shared programs allow; nothing is read back.
+ *   RUN       one dispatch a step (a reduction's two), in as few compute calls as the shared programs allow; nothing is read back.
  *   HELD      the description's `held` fields keep their own storage buffers: `held[id].node` is the node a chart reads, with no copy;
  *             `read(id)` copies one back to the host only when asked, counted (`reads`).
  *   DISPOSE   `dispose()` destroys every buffer the run made and lets go of its arrays.
@@ -61,8 +61,8 @@ export class DescribedComposition {
   /** device buffers destroyed by `dispose` */
   freed = 0
   disposed = false
-  #steps: { program: { node: any; slots: any[] }; buffers: any[] }[] = []
-  #programs = new Map<string, { node: any; slots: any[] }>()
+  #steps: { program: { nodes: any[]; slots: any[] }; buffers: any[] }[] = []
+  #programs = new Map<string, { nodes: any[]; slots: any[] }>()
   #buffers = new Map<string, any>()
   #made: any[] = []
   #usedArrays: string[] = []
@@ -117,7 +117,7 @@ export class DescribedComposition {
       if (only && !only(this.plan.steps[k]!)) return
       if (inCall.has(st.program)) flush()
       st.program.slots.forEach((slot, j) => { slot.value = st.buffers[j] })
-      call.push(st.program.node); inCall.add(st.program)
+      call.push(...st.program.nodes); inCall.add(st.program)
     })
     flush()
     return this
@@ -129,7 +129,7 @@ export class DescribedComposition {
     if (this.disposed) return
     this.disposed = true
     const r = this.renderer as any, mine = kept.get(r)!
-    for (const p of this.#programs.values()) p.node?.dispose()
+    for (const p of this.#programs.values()) for (const node of p.nodes) node?.dispose()
     for (const node of new Set(this.#made)) { destroy(r, node); this.freed++ }
     for (const key of this.#usedArrays) {
       const k = mine.get(key)
@@ -172,7 +172,7 @@ export class DescribedComposition {
       node.name = `buffer${j}`
       return j === 0 ? node : node.toReadOnly()
     })
-    const program = { node: null as any, slots }
+    const program = { nodes: [] as any[], slots }
     this.#programs.set(key, program); this.#steps.push({ program, buffers })
     const buffer = (id: string) => slots[shared.indexOf(this.#buffers.get(id))]
     const out = slots[0], last = field(st.output), integer = last.valueType === 'integer'
@@ -195,15 +195,20 @@ export class DescribedComposition {
       for (const e of st.epilogue) v = pointwise(e.operator, v, i, e.role)
       out.element(i).assign(integer ? round(v) : v)
     }
-    const pass = (threads: number, body: (t: any) => void) => {
-      program.node = Fn(() => {
+    // a program is one or more passes run in order (a reduction's partial results, then their combination); `guarded: false` for a pass that uses workgroup barriers, whose
+    // thread count is a whole number of workgroups: a barrier may not sit under a condition that differs between threads
+    const pass = (threads: number, body: (t: any) => void, guarded = true) => {
+      program.nodes.push(Fn(() => {
         const t = int(instanceIndex)
-        If(t.lessThan(int(threads)), () => body(t))
-      })().compute(threads)
+        if (guarded) If(t.lessThan(int(threads)), () => body(t))
+        else body(t)
+      })().compute(threads))
     }
+    /** a buffer of `elements` floats the program's passes share, freed with the run's buffers */
+    const scratch = (elements: number) => { const node = attributeArray(Math.max(1, elements), 'float'); this.#made.push(node); return node }
     const kernel = KERNELS[op.form]
     if (!kernel) throw new Error(`operator '${op.id}': the form '${op.form}' has no kernel`)
-    kernel({ step: st, operator: op, params: p, field, arrayShape: (id) => plan.arrays.get(id)!.shape, buffer, write, pointwise: (m, running, i) => pointwise(m, running, i), pass })
+    kernel({ step: st, operator: op, params: p, field, arrayShape: (id) => plan.arrays.get(id)!.shape, buffer, write, pointwise: (m, running, i) => pointwise(m, running, i), pass, scratch })
   }
 }
 

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { convolutionExtent, planComposition, type CompositionDocument, type DocumentField, type DocumentOperator } from './compositionPlan'
+import { convolutionExtent, planComposition, reduceWorkgroups, type CompositionDocument, type DocumentField, type DocumentOperator } from './compositionPlan'
 
 /** documents as the core writes them (synthetic): points of 10 cells, 2 channels, steps chained so that fusion and the pool can be told apart */
 const points = (count: number) => ({ id: `m${count}`, kind: 'points', count, cells: [count, null, null, null] })
@@ -58,7 +58,7 @@ describe('the plan of a described composition', () => {
 
   it('refuses the forms it lacks by name, and a CPU-only sparse operator', () => {
     const base = { fields: [field('x', 10, 1), field('y', 10, 1)], held: ['y'] }
-    for (const form of ['reduce', 'minimum', 'laplacian']) {
+    for (const form of ['minimum', 'laplacian']) {
       expect(() => planComposition(doc({ ...base, operators: [op('o', form, { x: 'x' }, 'y')] }))).toThrow(new RegExp(`operator 'o' \\(${form}[^)]*\\): the form '${form}' is not realised on the TSL engine yet`))
     }
     expect(() => planComposition(doc({ ...base, operators: [op('o', 'sparse', { x: 'x' }, 'y', {}, { cpu_only: true })] }))).toThrow(/run by the CPU engine only.*sparse/)
@@ -166,5 +166,23 @@ describe('the plan of a described composition', () => {
     expect(() => patch({ outside: 'zero', affine: affine.slice(0, 12) })).toThrow(/params\.affine is the 16 numbers/)
     expect(() => patch({ outside: 'zero', affine: [...affine.slice(0, 12), 1, 0, 0, 1] })).toThrow(/last row is 0 0 0 1/)
     expect(() => planComposition(doc({ fields: [{ ...volume('x', [4, 4, 4], 2), manifold: points(64) }, field('y', 7, 2)], operators: [op('s', 'sample_at_points', { x: 'x' }, 'y', { outside: 'clamp', coordinates: 'voxel' })], held: ['y'] }))).toThrow(/reads a lattice/)
+  })
+
+  it('checks a reduce against its rule, its channels and its one-cell output, and states the partial results it holds', () => {
+    const d = (over: Partial<CompositionDocument> = {}, params: Record<string, any> = { rule: 'maximum' }) => doc({
+      fields: [field('x', 1000, 3), field('y', 1, 3)], operators: [op('r', 'reduce', { x: 'x' }, 'y', params)], held: ['y'], ...over,
+    })
+    const plan = planComposition(d())
+    expect(plan.steps.map((s) => s.operator.form)).toEqual(['reduce'])
+    expect(plan.bytes.scratch).toBe(4 * 16 * 3)   // 1000 cells: 16 workgroups of 64 threads, 3 channels
+    expect(reduceWorkgroups(1)).toBe(1)
+    expect(reduceWorkgroups(64)).toBe(1)
+    expect(reduceWorkgroups(65)).toBe(2)
+    expect(reduceWorkgroups(10_000_000)).toBe(256)
+    expect(() => planComposition(d({}, { rule: 'median' }))).toThrow(/params\.rule is 'minimum' or 'maximum'/)
+    expect(() => planComposition(d({}, {}))).toThrow(/params\.rule is 'minimum' or 'maximum'/)
+    expect(() => planComposition(d({ fields: [field('x', 1000, 3), field('y', 2, 3)] }))).toThrow(/its result is one value a channel/)
+    expect(() => planComposition(d({ fields: [field('x', 1000, 3), field('y', 1, 2)] }))).toThrow(/its result is one value a channel/)
+    expect(() => planComposition(d({ fields: [field('x', 1000, 3, { value_type: 'complex' }), field('y', 1, 3)] }))).toThrow(/a complex field has no order/)
   })
 })

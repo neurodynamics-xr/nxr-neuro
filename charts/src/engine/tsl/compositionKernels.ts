@@ -13,6 +13,8 @@
  *                   for the 16 channels, each weight once for the 2 voxels; the bias, the added field and the rectifier in the same thread
  *   sample_at_points  O(points x C x 8): a thread makes up to 8 adjacent channels of a point: the point, its eight corners and their weights made once for them, each
  *                   corner's channels read contiguous (8 reads an output, the least a trilinear read has without a cache)
+ *   reduce          O(cells x C): a thread reads G = up to 8 contiguous channels of cells a whole grid of threads apart (one read an input value, no reuse to be had), the
+ *                   workgroup combines its threads' extremes in workgroup memory, a second pass combines the workgroups' (at most 256 a channel)
  *   dense, over the channels  O(cells x Cout x Cin): a thread makes up to 16 output channels of a cell: each input value is read once for 16 products
  *   channel_map     O(cells x Cout x Cin): as dense over the channels, with the bias, the added field and the rectifier in the same thread
  *   dense, over the cells     O(rows x cells x channels): a thread makes 4 rows of up to 4 adjacent channels: each input value is read once for 4 products,
@@ -20,8 +22,8 @@
  * A form to come is one more entry of `KERNELS` and of `REALISED_FORMS` (compositionPlan.ts).
  */
 // @ts-ignore — three/tsl runtime types are looser than the build-time export
-import { If, Loop, abs, acos, asin, atan, ceil, clamp, cos, exp, float, floor, int, log, max, min, pow, select, sign, sin, sqrt, tan } from 'three/tsl'
-import { type DocumentOperator, type PlannedField, type PlannedStep } from './compositionPlan'
+import { If, Loop, abs, acos, asin, atan, ceil, clamp, cos, exp, float, floor, int, log, max, min, pow, select, sign, sin, sqrt, tan, workgroupArray, workgroupBarrier } from 'three/tsl'
+import { WORKGROUP_THREADS, reduceWorkgroups, type DocumentOperator, type PlannedField, type PlannedStep } from './compositionPlan'
 import { parseFormula, type Formula } from './formula'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -41,8 +43,11 @@ export interface KernelContext {
   write(i: any, value: any): void
   /** the value of a pointwise operator (add, multiply, maximum, threshold) applied to a running value at flat index `i` (its other operand read there) */
   pointwise(operator: DocumentOperator, running: any, i: any): any
-  /** the program: `body` runs once a thread, `threads` threads */
-  pass(threads: number, body: (t: any) => void): void
+  /** the program's next pass: `body` runs once a thread, `threads` threads, in order after the passes made before it. `guarded: false` runs it for every thread of whole
+   *  workgroups (the thread count a multiple of the workgroup's 64 threads), so that the body may use workgroup barriers */
+  pass(threads: number, body: (t: any) => void, guarded?: boolean): void
+  /** a buffer of `elements` floats shared by the program's passes (a reduction's partial results) */
+  scratch(elements: number): any
 }
 
 /** the most channels of a count that divide it evenly and do not exceed `most`: how many outputs a thread makes */
@@ -50,7 +55,7 @@ export const group = (count: number, most: number): number => { for (let g = Mat
 const accumulators = (g: number, start: () => any): any[] => Array.from({ length: g }, () => start().toVar())
 
 /** the number of programs and what they were chosen by, for a plan's report */
-export const GROUPS = { denseChannels: 16, convolutionChannels: 16, convolutionVoxels: 2, denseRows: 4, denseChannelsOfCells: 4, gather: 8 }
+export const GROUPS = { denseChannels: 16, convolutionChannels: 16, convolutionVoxels: 2, denseRows: 4, denseChannelsOfCells: 4, gather: 8, reduceChannels: 8 }
 
 /** a 4 x 4 transform (16 numbers row-major, or four rows) as 16 numbers */
 const flatten = (m: number[] | number[][]): number[] => (m as any[]).flat()
@@ -366,6 +371,38 @@ export const KERNELS: Record<string, (c: KernelContext) => void> = {
         for (let g = 0; g < G; g++) acc[g].addAssign(w.mul(source.element(from.add(g))))
       }
       acc.forEach((a, g) => c.write(point.mul(C).add(c0).add(g), inside === null ? a : select(inside, a, float(0))))
+    })
+  },
+
+  reduce(c) {
+    // the minimum or maximum over ALL cells, one value a channel, in two passes. Pass one: a thread takes the cells a whole grid of threads apart (adjacent threads read adjacent
+    // cells; each reads G contiguous channels of a cell), keeps the running extreme of G channels in registers, and the workgroup's 64 threads combine theirs in workgroup memory
+    // by halving (6 steps): one partial result a workgroup and channel. Pass two: a thread a channel combines the partial results (at most 256). Nothing is a serial loop over cells.
+    // A cell with a NaN gives no promised value here (the C++ engine gives NaN); an empty thread contributes the largest finite float.
+    const x = c.field(c.operator.inputs.x!), C = x.channels, cells = x.cells, minimum = c.params.rule === 'minimum', source = c.buffer(x.id)
+    const G = group(C, GROUPS.reduceChannels), groups = C / G, workgroups = reduceWorkgroups(cells), T = workgroups * WORKGROUP_THREADS, rounds = Math.ceil(cells / T)
+    const identity = minimum ? 3.4028234e38 : -3.4028234e38, combine = (a: any, b: any) => (minimum ? min(a, b) : max(a, b))
+    const partials = c.scratch(workgroups * C), shared = workgroupArray('float', G * WORKGROUP_THREADS)
+    c.pass(groups * T, (t) => {
+      const lane = t.mod(int(T)), c0 = groups === 1 ? int(0) : t.div(int(T)).mul(G), local = t.mod(int(WORKGROUP_THREADS)), acc = accumulators(G, () => float(identity))
+      Loop({ start: int(0), end: int(rounds), type: 'int', name: 'round' }, ({ round }: any) => {
+        const cell = lane.add(round.mul(T))
+        If(cell.lessThan(int(cells)), () => { for (let g = 0; g < G; g++) acc[g].assign(combine(acc[g], source.element(cell.mul(C).add(c0).add(g)))) })
+      })
+      for (let g = 0; g < G; g++) shared.element(local.add(g * WORKGROUP_THREADS)).assign(acc[g])
+      workgroupBarrier()
+      for (let half = WORKGROUP_THREADS / 2; half >= 1; half /= 2) {
+        If(local.lessThan(int(half)), () => {
+          for (let g = 0; g < G; g++) { const i = local.add(g * WORKGROUP_THREADS); shared.element(i).assign(combine(shared.element(i), shared.element(i.add(half)))) }
+        })
+        workgroupBarrier()
+      }
+      If(local.equal(0), () => { for (let g = 0; g < G; g++) partials.element(lane.div(int(WORKGROUP_THREADS)).mul(C).add(c0).add(g)).assign(shared.element(int(g * WORKGROUP_THREADS))) })
+    }, false)
+    c.pass(C, (channel) => {
+      const best = float(identity).toVar()
+      Loop({ start: int(0), end: int(workgroups), type: 'int', name: 'part' }, ({ part }: any) => { best.assign(combine(best, partials.element(part.mul(C).add(channel)))) })
+      c.write(channel, best)
     })
   },
 

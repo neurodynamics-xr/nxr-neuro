@@ -234,6 +234,29 @@ describe('the TSL engine runs the description the core writes, as the C++ engine
     }
   })
 
+  it('reduce: the minimum and the maximum over all cells, one value a channel, on odd sizes (one cell, fewer than a workgroup, a whole number of workgroups plus a few, several rounds a thread), points and a lattice', async () => {
+    const result = (name: string) => nxr.Manifold.points({ data: Float64Array.from([0, 0, 0]), shape: [1, 3] }, name)
+    // [cells, channels]; 70000 cells make 256 workgroups of 64 threads, each thread taking several cells; 20 channels make groups of 5
+    for (const [cells, channels] of [[1, 1], [7, 3], [64, 1], [1001, 2], [64 * 7 + 3, 8], [70001, 8], [5000, 20]] as const) {
+      const on = nxr.Manifold.points({ data: Float32Array.from({ length: 3 * cells }, (_, k) => k % 11), shape: [cells, 3] }, `cloud ${cells}`)
+      // values all below zero in some channels and all above in others, so the identity of the rule is never the answer
+      const field = nxr.Field.made(on, { data: Float32Array.from({ length: cells * channels }, (_, k) => (k % channels) % 2 === 0 ? -50 - Math.abs(Math.sin(0.37 * k)) * 7 : 50 + Math.sin(0.91 * k) * 9), shape: [cells, channels] }, 'x')
+      for (const rule of ['minimum', 'maximum']) {
+        const to = result(`one point ${cells} ${rule}`), op = nxr.Operator.function('reduce', on, to, { rule }, {}, rule)
+        const r = await parity(`reduce ${rule} of ${cells} cells x ${channels} channels`, { fields: [field], steps: [{ operator: op, inputs: { x: field.id }, output: 'r' }], held: ['r'] }, [on, to], [field])
+        expect(r.engine.plan.steps).toHaveLength(1)
+        expect(r.engine.programs).toBe(1)
+      }
+    }
+    // on a lattice, with a pointwise step fused into the second pass
+    const volume = nxr.Manifold.volume([9, 8, 7], { voxel_to_mm: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], name: 'reduced volume' })
+    const field = nxr.Field.made(volume, { data: Float32Array.from({ length: 9 * 8 * 7 * 3 }, (_, k) => Math.sin(0.13 * k) * 4 + (k % 3)), shape: [9 * 8 * 7, 3] }, 'v')
+    const to = result('one point of a volume'), most = nxr.Operator.function('reduce', volume, to, { rule: 'maximum' }, {}, 'most'), scale = nxr.Operator.function('multiply', to, to, { c: -2 }, {}, 'scale')
+    const r = await parity('reduce a volume, then multiply fused', { fields: [field], steps: [{ operator: most, inputs: { x: field.id }, output: 'm' }, { operator: scale, inputs: { x: 'm' }, output: 's' }], held: ['s'] }, [volume, to], [field])
+    expect(r.engine.plan.steps.map((s) => [s.operator.form, s.epilogue.map((e) => e.operator.form)])).toEqual([['reduce', ['multiply']]])
+    expect(r.engine.plan.bytes.scratch).toBe(4 * 3 * 8)   // 8 workgroups of 64 threads (504 cells), 3 channels
+  })
+
   it('neighbour sum on a surface, and the three slices of a volume (restriction, a gather)', async () => {
     const made = session.parametric({ icosahedral: { subdivisions: 3 } }, ['50*x', '50*y', '50*z'], null, 'sphere3')
     const sphere = session.object(made.arguments.made.surface)
@@ -294,6 +317,14 @@ describe('the TSL engine runs the description the core writes, as the C++ engine
       const where = nxr.Manifold.points({ data: Float32Array.from({ length: 3 * points }, (_, k) => -90 + 180 * ((k * 0.6180339887 + 0.37 * (k % 3)) % 1)), shape: [points, 3] }, 'scattered')
       const read = nxr.Operator.function('sample_at_points', volume, where, { outside: 'clamp' }, {}, 'read')
       await time('sample_at_points, 8 channels at 160,000 points of a 96^3 volume (bytes: the cache-less 8 corners an output)', { fields: [x], steps: [{ operator: read, inputs: { x: x.id }, output: 'v' }], held: ['v'] }, [volume, where], [x], points * (12 + 4 * 8 + 8 * 4 * 8))
+    }
+    {   // the extremes of 96^3 voxels x 8 channels (one pass over the field: its bytes are the least that can be moved)
+      const lattice = [96, 96, 96], voxels = 96 ** 3, volume = nxr.Manifold.volume(lattice, { voxel_to_mm: [2, 0, 0, -96, 0, 2, 0, -96, 0, 0, 2, -96, 0, 0, 0, 1], name: 'reduced big' })
+      const field = nxr.Field.made(volume, { data: Float32Array.from({ length: voxels * 8 }, (_, k) => Math.sin(k * 1e-3) * 3), shape: [voxels, 8] }, 'features to reduce')
+      for (const rule of ['minimum', 'maximum']) {
+        const to = nxr.Manifold.points({ data: Float64Array.from([0, 0, 0]), shape: [1, 3] }, `one point ${rule}`), op = nxr.Operator.function('reduce', volume, to, { rule }, {}, rule)
+        await time(`reduce ${rule} over 96^3 voxels x 8 channels`, { fields: [field], steps: [{ operator: op, inputs: { x: field.id }, output: 'r' }], held: ['r'] }, [volume, to], [field], 4 * voxels * 8)
+      }
     }
     const made = session.parametric({ icosahedral: { subdivisions: 6 } }, ['50*x', '50*y', '50*z'], null, 'sphere6')
     const sphere = session.object(made.arguments.made.surface), v = sphere.cells(0), K = 7

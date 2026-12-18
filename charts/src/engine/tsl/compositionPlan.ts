@@ -24,7 +24,7 @@ export interface CompositionDocument {
 
 /** the forms this engine realises, by name. A form not here is refused at plan with its name; a coming form is added to this set with its kernel
  *  (`compositionKernels.ts`) and its shape check (`CHECKS` below) together. */
-export const REALISED_FORMS = ['expression', 'threshold', 'add', 'multiply', 'maximum', 'dense', 'neighbour_sum', 'restriction', 'channel_map', 'convolution', 'sample_at_points'] as const
+export const REALISED_FORMS = ['expression', 'threshold', 'add', 'multiply', 'maximum', 'dense', 'neighbour_sum', 'restriction', 'channel_map', 'convolution', 'sample_at_points', 'reduce'] as const
 /** the pointwise forms: a step of one of these whose input only it reads is applied in the epilogue of the step that makes the input */
 export const POINTWISE_FORMS = new Set(['add', 'multiply', 'maximum', 'threshold'])
 /** an array read as indices (int32); every other array is read as float32 */
@@ -33,7 +33,7 @@ const INTEGER_ROLES = new Set(['table'])
 export interface PlannedField { id: string; name: string; manifold: DocumentManifold; rank: number; channels: number; cells: number; size: number; valueType: string | null }
 /** a step: a form's operator and the pointwise operators applied to its value in the same thread (`role`: which of x, y the running value is) */
 export interface PlannedStep { operator: DocumentOperator; epilogue: { operator: DocumentOperator; role: 'x' | 'y' }[]; output: string }
-export interface PlanBytes { arrays: number; inputs: number; held: number; pool: number; peak: number; /** every made field a buffer of its own */ unpooled: number }
+export interface PlanBytes { arrays: number; inputs: number; held: number; pool: number; /** the partial results of the reductions (small, a program's own, outside the peak) */ scratch: number; peak: number; /** every made field a buffer of its own */ unpooled: number }
 export interface CompositionPlan {
   fields: Map<string, PlannedField>
   steps: PlannedStep[]
@@ -73,6 +73,10 @@ export function broadcastOf(length: number, channels: number, cells: number, ove
   return hits[0]
 }
 
+/** the threads of a workgroup, and the workgroups a reduction over `cells` cells uses (each thread takes cells a whole grid apart; at most 256 workgroups, so 16,384 threads) */
+export const WORKGROUP_THREADS = 64
+export const reduceWorkgroups = (cells: number): number => Math.min(256, Math.max(1, Math.ceil(cells / WORKGROUP_THREADS)))
+
 /** a convolution's output extent along one axis of `n` voxels (torch's conv3d, and conv_transpose3d when `transpose`); 0 when the lattice is smaller than the kernel */
 export function convolutionExtent(n: number, kernel: number, stride: number, pad: number, transpose: boolean): number {
   if (transpose) return (n - 1) * stride - 2 * pad + kernel
@@ -92,6 +96,7 @@ export function planComposition(doc: CompositionDocument, options: PlanOptions =
   const arrayKinds = new Map<string, 'float' | 'int'>()
   const made = new Set<string>()
   const lastRead = new Map<string, number>()
+  let scratchElements = 0
 
   doc.operators.forEach((op, i) => {
     const where = `operator '${op.id}' (${op.form}${op.name ? `, ${op.name}` : ''}): `
@@ -205,6 +210,15 @@ export function planComposition(doc: CompositionDocument, options: PlanOptions =
         }
         break
       }
+      case 'reduce': {
+        const x = field('x')
+        if (p.rule !== 'minimum' && p.rule !== 'maximum') fail(`params.rule is 'minimum' or 'maximum', not ${JSON.stringify(p.rule)}`)
+        if (x.valueType === 'complex') fail('a complex field has no order: reduce its modulus or a part of it')
+        if (out.cells !== 1 || out.channels !== x.channels) fail(`its result is one value a channel: its output has ${out.cells} cells and ${out.channels} channels, the field ${x.channels} channels`)
+        if (x.cells < 1) fail('the field has no cell to reduce over')
+        scratchElements += reduceWorkgroups(x.cells) * x.channels
+        break
+      }
       case 'channel_map': {
         const x = field('x'), weights = array('weights')
         if (typeof p.relu !== 'boolean') fail(`params.relu is true or false, not ${JSON.stringify(p.relu)}`)
@@ -283,6 +297,7 @@ export function planComposition(doc: CompositionDocument, options: PlanOptions =
     inputs: bytesOf(inputs.filter((id) => !held.has(id))),
     held: bytesOf(doc.held),
     pool: 4 * slots.reduce((a, b) => a + b, 0),
+    scratch: 4 * scratchElements,
     peak: 0,
     unpooled: 0,
   }
