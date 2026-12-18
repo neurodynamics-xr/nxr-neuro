@@ -1,0 +1,44 @@
+// nxr::session — THE MAKES OF A FIELD ON A PRODUCT M x M (private to the session's sources): a cross-spectrum as a field on the product of its two factors, held FACTORED
+// (its draws; the dense values are formed only for the region a read asks for), and the operators that read it without forming it: the swap of the factors, the pullback to the
+// diagonal (the power) and the phase current on the factor's named edges (compute's nxr/exterior_calculus/product_fields.h; library rows L-M40, L-E14, L-M41, L-D12).
+// Each takes the objects it is given (by id) and the options, and returns the MADE objects with the ids the operation's proposal gave them (`arguments.made`, {role: id}),
+// as makes.h's do.
+#pragma once
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "makes.h"
+#include "nxr/exterior_calculus/product_fields.h"
+
+namespace nxr::session::makes {
+
+/** THE FACTORED SOURCE of a field on M x M: values [n n] complex128, the product's cells in the first factor's fastest order (C(x, y) at x + n y), each read of a region summing the draws for that
+ *  region alone. Nothing holds the dense field. */
+class FactoredSource : public io::classes::ArraySource {
+ public:
+  explicit FactoredSource(geometry::product::ProductField field);
+  std::vector<std::int64_t> shape() const override { return {n_ * m_}; }
+  std::string dtype() const override { return "complex128"; }
+  std::vector<std::uint8_t> read(const std::vector<std::int64_t>& start, const std::vector<std::int64_t>& stop) const override;
+  bool in_memory() const override { return false; }
+  const geometry::product::ProductField& field() const { return field_; }
+
+ private:
+  geometry::product::ProductField field_;
+  std::int64_t n_, m_;
+};
+
+/** whether `name` is a product make: cross_spectrum, product_swap, diagonal_pullback, phase_current */
+bool is_product_make(const std::string& name);
+/** the made objects' roles, in the order they are made; empty for an operation that is not a product make */
+std::vector<std::string> product_roles(const std::string& name, const Json& arguments);
+/** the ids the derivation gives the roles; std::invalid_argument with the reason */
+Json product_ids(const std::string& name, const Json& arguments);
+/** the make: `object` finds an object by id (the session's); std::invalid_argument with the reason */
+Made product_make(const std::string& name, const std::function<std::shared_ptr<io::classes::Instance>(const std::string& id)>& object, const Json& arguments);
+/** the library row a product make is */
+std::string product_library_row(const std::string& name);
+
+}  // namespace nxr::session::makes

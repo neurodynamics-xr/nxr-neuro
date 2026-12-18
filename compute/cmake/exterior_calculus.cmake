@@ -12,6 +12,8 @@ target_sources(nxr_compute PRIVATE
   src/exterior_calculus/isolines.cpp
   src/exterior_calculus/lattice_conduction.cpp
   src/exterior_calculus/mesh_operators.cpp
+  src/exterior_calculus/product_complex.cpp
+  src/exterior_calculus/product_fields.cpp
   src/exterior_calculus/streamlines.cpp
   src/exterior_calculus/trivial_connection.cpp
   src/exterior_calculus/trivial_gauge.cpp
@@ -42,4 +44,10 @@ if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
   add_executable(test_isoline_methods test/test_isoline_methods.cpp)
   target_link_libraries(test_isoline_methods PRIVATE nxr_compute)
   add_test(NAME test_isoline_methods COMMAND test_isoline_methods)
+  add_executable(test_product_complex test/test_product_complex.cpp)
+  target_link_libraries(test_product_complex PRIVATE nxr_compute)
+  add_test(NAME test_product_complex COMMAND test_product_complex)
+  add_executable(test_product_fields test/test_product_fields.cpp)
+  target_link_libraries(test_product_fields PRIVATE nxr_compute)
+  add_test(NAME test_product_fields COMMAND test_product_fields)
 endif()
