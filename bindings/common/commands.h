@@ -9,6 +9,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <optional>
@@ -21,6 +22,7 @@
 #include "nxr/io/migrate_frame.h"
 #include "nxr/io/task/commands.h"
 #include "nxr/io/task/handle.h"
+#include "nxr/io/templates.h"
 #include "nxr/io/yaml.h"
 #include "nxr/pipelines/face.h"
 
@@ -665,6 +667,24 @@ inline task::CommandResult command(const std::string& verb, const std::string& n
   } else if (c == "release template") {
     task::ReleaseTemplateRequest q{o.str("package"), o.str("name"), o.str("template_version"), o.str("released_by"), o.str("into")};
     call([&] { return task::release_template(q); });
+  } else if (c == "complete origins") {   // as the command line's: `roots` is the file of the stated origins {item name: {source, licence, attribution, redistributable}}
+    const std::string package = o.str("package");
+    const auto roots_file = o.maybe("roots");
+    const bool dry_run = o.flag("dry_run");
+    call([&] {
+      std::map<std::string, io::OriginRecord> roots;
+      if (roots_file) {
+        std::ifstream in(*roots_file);
+        if (!in) throw io::Error(io::code::not_found, *roots_file + ": cannot read the stated origins");
+        const Json stated = Json::parse(in);   // kept: a range over a temporary's items() would dangle
+        for (const auto& [name, rec] : stated.items())
+          roots[name] = io::OriginRecord{rec.at("source").get<std::string>(), rec.at("licence").get<std::string>(), rec.at("attribution").get<std::string>(), rec.at("redistributable").get<bool>()};
+      }
+      const io::OriginCompletion done = io::complete_origins(package, roots, dry_run);
+      task::CommandResult out;
+      out.result = Json{{"set", done.set}, {"unresolved", done.unresolved}, {"written", done.written}};
+      return out;
+    });
   } else if (c == "release redistributable") {
     task::ReleaseRedistributableRequest q{o.str("package"), o.str("into"), o.str("released_by")};
     call([&] { return task::release_redistributable(q); });

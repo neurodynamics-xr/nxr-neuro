@@ -58,7 +58,7 @@ struct Lattice {
 };
 Lattice lattice_of(const std::shared_ptr<cl::Instance>& object, const std::string& operation, const char* role) {
   const auto m = std::dynamic_pointer_cast<cl::Manifold>(object);
-  if (!m || m->kind() != std::optional<std::string>("volume")) refuse(operation, std::string("`") + role + "` is a volume manifold");
+  if (!m || !cl::is_lattice_volume(*m)) refuse(operation, std::string("`") + role + "` is a volume manifold");
   Lattice out;
   out.manifold = m;
   const Json shape = m->property("shape");
@@ -537,7 +537,9 @@ Made width_make(const Object& object, const Json& a) {
 
 // ── the volume conductor on a lattice (nxr/exterior_calculus/lattice_conduction.h, nxr/geometry/lattice_fill.h) ─────────────────────────────────────────────────
 // lattice_fill        volume, surfaces [ids, innermost first], supersampling -> inside_0 .. inside_{S-1}: each surface's inside fraction per cube (3-cells)
-// lattice_conduction  volume, inside [ids], conductivity [S + 1, S/m], mixing (arithmetic | harmonic: how a cube of several regions mixes them), dipole_position [mm],
+// lattice_conduction  volume, inside [ids], conductivity [S + 1, S/m], mixing (arithmetic | harmonic: how a cube of several regions mixes them; cut_cell: each edge's
+//                     conductance from the sub-points of its dual face, tissue lengths in series, columns in parallel: also `surfaces` [ids, the fill's] and an even
+//                     `supersampling`), dipole_position [mm],
 //                     dipole_moment [A.m], tolerance, max_iterations -> conductivity (3-cells),
 //                     primary (J_p, 1-cells: the flux through the dual faces, A), source_density (d0^T J_p, 0-cells, A), potential (phi, 0-cells, V), electric
 //                     (E = -d0 phi, 1-cells, V), volume_current (J_v, 1-cells, A), current (J = J_p + J_v, 1-cells, A)
@@ -681,12 +683,22 @@ Json fill_parameters(const Json& a) {
 }
 Json conduction_parameters(const Json& a) {
   const auto inside = ids_of(a, "inside", kConduction);
-  return Json{{"conductivity", numbers_of(a, "conductivity", kConduction, inside.size() + 1, "S/m of each region, inside the first surface first, the outside last")},
+  const std::string mixing = choice_of(a, "mixing", kConduction, {"arithmetic", "harmonic", "cut_cell"});
+  Json cut = Json::object();   // cut_cell reads the surfaces themselves (the sub-points' regions, not the cubes' fractions): their sampling is stated with it
+  if (mixing == "cut_cell") {
+    const double s = number_of(a, "supersampling", kConduction, "mixing cut_cell: the sub-points along each axis of a cube, an even whole number of at least 2");
+    if (s < 2 || s != std::floor(s) || std::fmod(s, 2.0) != 0) refuse(kConduction, "`supersampling` is an even whole number of at least 2");
+    cut["supersampling"] = static_cast<std::int64_t>(s);
+    if (ids_of(a, "surfaces", kConduction).size() != inside.size()) refuse(kConduction, "mixing cut_cell: `surfaces` are the same surfaces as `inside`, one each");
+  }
+  Json out{{"conductivity", numbers_of(a, "conductivity", kConduction, inside.size() + 1, "S/m of each region, inside the first surface first, the outside last")},
               {"dipole_position", numbers_of(a, "dipole_position", kConduction, 3, "the dipole's position, mm")},
               {"dipole_moment", numbers_of(a, "dipole_moment", kConduction, 3, "the dipole's moment, A.m")},
               {"tolerance", number_of(a, "tolerance", kConduction, "the relative residual the conjugate gradients stop at")},
               {"max_iterations", number_of(a, "max_iterations", kConduction, "the most conjugate-gradient iterations")},
-              {"mixing", choice_of(a, "mixing", kConduction, {"arithmetic", "harmonic"})}};
+              {"mixing", mixing}};
+  for (const auto& [k, v] : cut.items()) out[k] = v;
+  return out;
 }
 Json biot_savart_parameters(const Json& a) { return Json{{"permeability", number_of(a, "permeability", kBiotSavart, "mu_0, T.m/A")}}; }
 Json read_points_parameters(const Json& a) { return Json{{"measure", choice_of(a, "measure", kReadPoints, {"point", "edge", "dual_face", "face"})}}; }
@@ -750,8 +762,23 @@ Made conduction_make(const Object& object, const Json& a) {
   std::vector<double> sigma, star, primary, rhs;
   lcd::ConductionSolution solved;
   try {
-    sigma = lcd::insideToConductivity(inside, S, conductivity, parameters["mixing"] == "harmonic" ? lcd::Mixing::Harmonic : lcd::Mixing::Arithmetic);
-    star = lcd::edgeStar(g, sigma);
+    const bool cut_cell = parameters["mixing"] == "cut_cell";
+    sigma = lcd::insideToConductivity(inside, S, conductivity, parameters["mixing"] == "harmonic" ? lcd::Mixing::Harmonic : lcd::Mixing::Arithmetic);   // cut_cell: shown as the cubes' arithmetic mean
+    if (cut_cell) {
+      std::vector<geometry::lattice_fill::Mesh> meshes;
+      for (const auto& id : ids_of(a, "surfaces", kConduction)) {
+        const auto surface = std::dynamic_pointer_cast<cl::Manifold>(object(id));
+        if (!surface || !surface->array("positions") || !surface->array("faces")) refuse(kConduction, "`surfaces` are surfaces of triangles (positions and faces)");
+        geometry::lattice_fill::Mesh mesh;
+        mesh.positions = reals_of(*surface->array("positions"));
+        const std::vector<double> face_values = reals_of(*surface->array("faces"));
+        mesh.faces.assign(face_values.begin(), face_values.end());
+        meshes.push_back(std::move(mesh));
+      }
+      star = geometry::lattice_fill::cutCellEdgeStar(g.counts, g.origin, g.spacing, meshes, conductivity, parameters["supersampling"].get<int>());
+    } else {
+      star = lcd::edgeStar(g, sigma);
+    }
     primary = lcd::dipoleCurrent(g, {position[0], position[1], position[2]}, {moment[0], moment[1], moment[2]});
     rhs = lcd::coboundary0(g, primary);
     solved = lcd::solveConduction(g, star, rhs, parameters["tolerance"].get<double>(), parameters["max_iterations"].get<int>());
@@ -929,7 +956,10 @@ Json derived_ids(const std::string& name, const Json& a) {
   if (name == kWidth) return derived(name, a, {"position", "normal_0", "normal_1", "normal_2", "largest", "lowpass"}, width_parameters(a));
   if (name == kGain) return derived(name, a, {"spectrum", "volume"}, gain_parameters(a));
   if (name == kFill) return derived_lists(name, a, {"volume"}, {"surfaces"}, fill_parameters(a));
-  if (name == kConduction) return derived_lists(name, a, {"volume"}, {"inside"}, conduction_parameters(a));
+  if (name == kConduction) {
+    const Json p = conduction_parameters(a);
+    return p["mixing"] == "cut_cell" ? derived_lists(name, a, {"volume"}, {"inside", "surfaces"}, p) : derived_lists(name, a, {"volume"}, {"inside"}, p);
+  }
   if (name == kBiotSavart) return derived(name, a, {"current"}, biot_savart_parameters(a));
   if (name == kReadPoints) return derived(name, a, {"field", "points"}, read_points_parameters(a));
   if (name == kStreamlines) return derived(name, a, {"field", "seeds"}, streamlines_parameters(a));

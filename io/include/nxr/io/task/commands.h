@@ -218,6 +218,7 @@ struct AddSurfaceRequest {
   // `atlases`, a JSON list of {family, levels: [names, level 0 first], colours: [[r, g, b] a level]} (the set `<name>_atlases`)
   std::optional<ArrayInput> sphere, atlas_codes;
   std::optional<std::string> atlases;
+  std::optional<std::string> producer;     // JSON text: what the maker says of how it was made, added to the surface's producer record (as a field's `producer`)
   std::optional<std::string> id;           // the row's id when the maker already gave it one (no option: a face that makes an object before storing it, the session, passes it; it is kept); default: a new UUIDv7. An id the subject holds is refused
  
   std::optional<std::string> by;         // the author recorded as the node's created_by (`--by`); default: the program (`created_by`), which the producer record always names

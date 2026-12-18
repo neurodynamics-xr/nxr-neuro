@@ -118,7 +118,7 @@ OriginCompletion complete_origins(const fs::path& package, const std::map<std::s
   std::map<std::string, std::string> label;                          // "table:id" -> "table name"
   {
     SubjectPackage p = SubjectPackage::open(package);
-    if (p.record().kind != "template") throw refuse(package.string() + ": origins are completed for a template package, not a package of kind '" + p.record().kind + "'");
+    if (p.record().kind != "template" && p.record().kind != "model") throw refuse(package.string() + ": origins are completed for a template or a model package, not a package of kind '" + p.record().kind + "'");
     const Database& db = p.db();
     for (const auto& it : package_items(db)) label[it.table + ":" + it.id] = it.table + " " + it.name;
     std::set<std::string> used;
@@ -126,7 +126,9 @@ OriginCompletion complete_origins(const fs::path& package, const std::map<std::s
       if (const auto r = roots.find(it.name); r != roots.end()) { given[it.table + ":" + it.id] = r->second; used.insert(it.name); out.set.push_back({{"item", item_label(it)}, {"from", "stated"}}); }
       else todo.push_back(it);
     }
-    for (const auto& [name, o] : roots) if (!used.count(name)) throw refuse("the stated origin of '" + name + "' names no item of the package without an origin record");
+    for (const auto& [name, o] : roots)
+      if (!used.count(name) && !(name == kObjectsOrigin && p.record().kind == "model"))
+        throw refuse("the stated origin of '" + name + "' names no item of the package without an origin record");
     auto origin = [&](const Source& s) -> std::optional<OriginRecord> {
       if (const auto g = given.find(s.table + ":" + s.id); g != given.end()) return g->second;
       return origin_of(db, s.table, s.id);
@@ -171,6 +173,12 @@ OriginCompletion complete_origins(const fs::path& package, const std::map<std::s
   }
   DatasetWriter w = open_package_writer(package);
   for (const auto& [key, o] : given) { const auto c = key.find(':'); set_origin(w.db(), key.substr(0, c), key.substr(c + 1), o); }
+  if (const auto r = roots.find(kObjectsOrigin); r != roots.end() && read_package_record(w.db()).kind == "model") {   // the operators a model keeps in the object store have no row to carry one
+    PackageRecord rec = read_package_record(w.db());
+    if (!rec.description.is_object()) rec.description = Json::object();
+    rec.description["origin_of_objects"] = Json{{"source", r->second.source}, {"licence", r->second.licence}, {"attribution", r->second.attribution}, {"redistributable", r->second.redistributable}};
+    write_package_record(w.db(), rec);
+  }
   w.close();
   out.written = true;
   return out;
@@ -309,13 +317,16 @@ ReleaseReport release_package(const fs::path& package_in, const ReleaseOptions& 
   {
     SubjectPackage p = SubjectPackage::open(package);
     rec = p.record();
-    if (rec.kind != "template" && rec.kind != "registration") throw refuse(package.string() + ": a package of kind '" + rec.kind + "' is not released; only a template or a registration is");
+    if (rec.kind != "template" && rec.kind != "registration" && rec.kind != "model")
+      throw refuse(package.string() + ": a package of kind '" + rec.kind + "' is not released; only a template, a registration or a model is");
     if (rec.release.is_object()) throw refuse(package.string() + ": already released as " + rec.release.value("name", "") + "@" + rec.release.value("version", ""));
     std::error_code ec;
     if (fs::exists(package / kWriterLockFile, ec)) throw refuse(package.string() + ": a writer holds it");
     const std::string now_hash = p.content_hash();   // a release names its content: hashed now
     if (rec.hash_current() && now_hash != rec.content_hash) throw refuse(package.string() + ": its rows and digests do not hash to its record: nxr-neuro package verify --package <it> --rehash; or open and close it with a writer first");
     rec.content_hash = now_hash; rec.hashed_generation = rec.generation;
+    if (rec.kind == "model" && !(rec.description.is_object() && rec.description.contains("origin_of_objects")))
+      throw refuse(package.string() + ": a model states the origin of the operators its object store keeps (they have no row to carry one): complete origins with the reserved name '" + kObjectsOrigin + "'");
     const auto missing = items_without_origin(p.db());
     if (!missing.empty()) {
       std::string list;

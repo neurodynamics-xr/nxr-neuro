@@ -141,6 +141,12 @@ void keep_points(const std::string& id, const MadeArray& positions, const Json& 
   keep_positions(id, positions.shape.at(0), positions, coordinate_system, Json());
 }
 
+void keep_tetrahedral(const std::string& id, const std::array<std::int64_t, 4>& counts, const MadeArray& positions, const MadeArray& tetrahedra, const Json& coordinate_system) {
+  // its cells: the tetrahedra (cells_3) stored, the edges and faces found from them (their counts here); no grid (a volume mesh has no dyadic tree yet)
+  keep_manifold(id, Json{{"n0", counts[0]}, {"n1", counts[1]}, {"n2", counts[2]}, {"n3", counts[3]}}, {array_row(id, MadeArray{"cells_3", tetrahedra.dtype, tetrahedra.shape})});
+  keep_positions(id, counts[0], positions, coordinate_system, Json());
+}
+
 void keep_volume(const std::string& id, const std::vector<std::int64_t>& shape, const std::vector<double>& voxel_to_mm, const std::vector<std::string>& axes,
                  const Json& coordinate_system) {
   // a volume is the product of its three axis lines (each in mm along its axis), placed in space by its voxel-to-mm transform

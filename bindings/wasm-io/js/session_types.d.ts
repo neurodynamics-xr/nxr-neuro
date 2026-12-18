@@ -17,7 +17,7 @@ export interface Description {
   fields: Array<{
     id: string;
     name: string;
-    /** {id, kind: lattice, shape: [D, H, W]} (a voxel grid, W fastest) or {id, kind: points | line | surface | product, count, cells: [vertices, edges, faces, volumes] (null when not recorded)} */
+    /** {id, kind: lattice, shape: [D, H, W]} (a voxel grid, W fastest) or {id, kind: points | line | surface | product, count, cells: [vertices, edges, faces, volumes] (null when not recorded)}; each with cell_type (cubical | simplicial | prismatic | simplex_product | points | mixed) and basis (its spectral basis: {form: closed_form | stored | product | none, ...}), derived from its attributes */
     manifold: { [key: string]: unknown };
     /** the cells its values lie on: 0 vertices (a lattice's voxels), 1 edges, 2 faces, 3 volumes */
     rank: number;
@@ -184,7 +184,7 @@ export interface SessionOperation {
   /** the copy that proposed it (a UUIDv7 a copy) */
   origin: string;
   /** the operation */
-  name: "open_subject" | "close_subject" | "make_selection" | "combine_selections" | "select" | "store" | "set_address" | "address_coarser" | "address_finer" | "address_move" | "address_level" | "set_grid_mode" | "store_grid_tree" | "seek" | "set_rate" | "play" | "pause" | "set_loop" | "set_span" | "set_clip_span" | "set_cell_span" | "undo" | "redo" | "set_navigation_preset" | "set_heading" | "turn_left" | "turn_right" | "step_forward" | "step_backward" | "add_display_layer" | "remove_display_layer" | "update_display_layer" | "set_visible" | "move_display_layer" | "set_look" | "set_slot" | "set_active_display_layer" | "release" | "eigensolve" | "filterbank_design" | "exterior_calculus" | "parametric" | "slice" | "register_affine" | "repair_white_pial" | "repair_shells" | "check_shells" | "thickness" | "homology" | "lattice_fourier" | "lattice_bank" | "lattice_symmetric_eigen" | "lattice_argmax_levels" | "lattice_monogenic" | "lattice_clip" | "sheet_position" | "sheet_width" | "lattice_gain" | "lattice_fill" | "lattice_conduction" | "lattice_biot_savart" | "lattice_read_points" | "lattice_streamlines" | "run";
+  name: "open_subject" | "close_subject" | "make_selection" | "combine_selections" | "select" | "store" | "set_address" | "address_coarser" | "address_finer" | "address_move" | "address_level" | "set_grid_mode" | "store_grid_tree" | "seek" | "set_rate" | "play" | "pause" | "set_loop" | "set_span" | "set_clip_span" | "set_cell_span" | "undo" | "redo" | "set_navigation_preset" | "set_heading" | "turn_left" | "turn_right" | "step_forward" | "step_backward" | "add_display_layer" | "remove_display_layer" | "update_display_layer" | "set_visible" | "move_display_layer" | "set_look" | "set_slot" | "set_active_display_layer" | "release" | "eigensolve" | "filterbank_design" | "exterior_calculus" | "parametric" | "slice" | "register_affine" | "repair_white_pial" | "repair_shells" | "check_shells" | "thickness" | "homology" | "lattice_fourier" | "lattice_bank" | "lattice_symmetric_eigen" | "lattice_argmax_levels" | "lattice_monogenic" | "lattice_clip" | "sheet_position" | "sheet_width" | "cross_spectrum" | "product_swap" | "diagonal_pullback" | "phase_current" | "near_diagonal" | "product_gain" | "product_laplacian" | "product_complex" | "run" | "lattice_gain" | "lattice_fill" | "lattice_conduction" | "lattice_biot_savart" | "lattice_read_points" | "lattice_streamlines";
   /** its arguments by name: ids as text, numbers, names; never an array of values (arrays travel once, under their object's id) */
   arguments: { [key: string]: unknown };
   /** the made objects whose arrays it needs (make_selection) */
@@ -267,7 +267,6 @@ export interface SessionState {
     loop: boolean;
     span: null | number[];
     clip_span: null | number[];
-    cell_span: null | number[];
   };
   /** the states undo can restore */
   undo: number;

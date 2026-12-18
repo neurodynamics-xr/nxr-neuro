@@ -107,6 +107,8 @@ add_library(nxr_pipelines
   src/eigen_migrate.cpp
   src/eigen_steps.cpp
   src/lattice_steps.cpp
+  src/stored_steps.cpp
+  src/product_steps.cpp
   src/surface_fit_steps.cpp
   src/frames.cpp
   src/registration.cpp

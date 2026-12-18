@@ -3,7 +3,7 @@
 # transform by the divergence theorem (a nonuniform transform of the surface measure n dA, L-B10); the levels c and the bias B by least squares. The step: the derivative of the misfit
 # read at every vertex (the adjoint transform), a Gauss-Newton scale, smoothed on the surface coarse to fine. The golden is compute/test/golden/gen_surface_fit.py.
 #
-# THE GRAPH (white first, then the pial re-grown from it; each fit written four times, with or without the voxel weights and the placement as they
+# THE GRAPH (white first, then the pial re-grown from it; each fit written four times, with or without the voxel weights and the transition as they
 # are named, since a step's port cannot be absent; their parameters written once):
 #   image, the start surfaces --[fit, stage 1]--> fitted whites and pials --[the pial re-grown from each fitted white]--> --[fit, stage 2]--> --[kept from crossing]-->
 #   the final surfaces --[facing gaps of each pial; the faces crossing their own surface and the white]
@@ -27,7 +27,7 @@ inputs:
   pial_left:   {manifold: surface, where: {name: $pial_left}, hint: "the left pial surface to start from, of the white's topology (--pial-left)"}
   white_right: {manifold: surface, where: {name: $white_right}, hint: "the right white surface to start from (--white-right)"}
   pial_right:  {manifold: surface, where: {name: $pial_right}, hint: "the right pial surface to start from (--pial-right)"}
-  placement:   {operator: transition, where: {name: $placement}, when: $placement, hint: "the image volume's voxels to the surfaces' coordinate system (a transition operator, by name); absent: the volume's own voxel-to-mm is in the surfaces' system"}
+  transition:   {operator: transition, where: {name: $transition}, when: $transition, hint: "the image volume's voxels to the surfaces' coordinate system (a transition operator, by name); absent: the volume's own voxel-to-mm is in the surfaces' system"}
   weights:     {field: any, where: {name: $weights}, when: $weights, hint: "voxel weights on the image's volume (a mask), by name; absent: every voxel of the volume"}
 
 parameters:
@@ -37,7 +37,7 @@ parameters:
   white_right: {default: null, meaning: "the right white surface, by name", unit: "-"}
   pial_right:  {default: null, meaning: "the right pial surface, by name", unit: "-"}
   weights:     {default: null, meaning: "voxel weights on the image's volume, by name (optional)", unit: "-"}
-  placement:   {default: null, meaning: "the transition operator from the image volume's voxel indices to the surfaces' coordinate system, by name (optional)", unit: "-"}
+  transition:   {default: null, meaning: "the transition operator from the image volume's voxel indices to the surfaces' coordinate system, by name (optional)", unit: "-"}
   surface_unit: {default: "", meaning: "the length unit of the start surfaces' positions when their coordinate system states none (m, cm, mm or um); empty: the coordinate system's, refused when it states none", unit: "-"}
   oversampling: {default: 1.5, meaning: "the nonuniform transform's finer lattice, points a side over the volume's", unit: "-"}
   width:       {default: 0.7, meaning: "the gridding Gaussian's width, in steps of the finer lattice", unit: "-"}
@@ -90,8 +90,8 @@ parameters:
 steps:
   before:
     - step: geometry.surface_fit
-      when: [$weights, $placement]
-      in: {image: image, white_0: white_left, pial_0: pial_left, white_1: white_right, pial_1: pial_right, weights: weights, placement: placement}
+      when: [$weights, $transition]
+      in: {image: image, white_0: white_left, pial_0: pial_left, white_1: white_right, pial_1: pial_right, weights: weights, transition: transition}
       with: &fit_1 {oversampling: $oversampling, width: $width, support: $support, quadrature: $quadrature, point_spread: $point_spread, voxel_box: $voxel_box,
                              crop_margin: $crop_margin, crop_multiple: $crop_multiple, intensity_quantile: $intensity_quantile, band_mask: $band_mask, band_blur: $band_blur,
                              band_low: $band_low, band_high: $band_high, medial_thickness: $medial_thickness, medial_blur: $medial_blur, medial_level: $medial_level,
@@ -103,19 +103,19 @@ steps:
       out: [white_left_1, white_right_1, pial_left_1, pial_right_1, fit_record_1, level_outside_1, level_grey_step_1, level_white_step_1, normalisation_1,
              iterations_run_1, iterations_rejected_1, energy_first_1, energy_last_1, seconds_1, weighted_voxels_1, kappa_1]
     - step: geometry.surface_fit
-      when: [$weights, "!$placement"]
+      when: [$weights, "!$transition"]
       in: {image: image, white_0: white_left, pial_0: pial_left, white_1: white_right, pial_1: pial_right, weights: weights}
       with: *fit_1
       out: [white_left_1, white_right_1, pial_left_1, pial_right_1, fit_record_1, level_outside_1, level_grey_step_1, level_white_step_1, normalisation_1,
              iterations_run_1, iterations_rejected_1, energy_first_1, energy_last_1, seconds_1, weighted_voxels_1, kappa_1]
     - step: geometry.surface_fit
-      when: ["!$weights", $placement]
-      in: {image: image, white_0: white_left, pial_0: pial_left, white_1: white_right, pial_1: pial_right, placement: placement}
+      when: ["!$weights", $transition]
+      in: {image: image, white_0: white_left, pial_0: pial_left, white_1: white_right, pial_1: pial_right, transition: transition}
       with: *fit_1
       out: [white_left_1, white_right_1, pial_left_1, pial_right_1, fit_record_1, level_outside_1, level_grey_step_1, level_white_step_1, normalisation_1,
              iterations_run_1, iterations_rejected_1, energy_first_1, energy_last_1, seconds_1, weighted_voxels_1, kappa_1]
     - step: geometry.surface_fit
-      when: ["!$weights", "!$placement"]
+      when: ["!$weights", "!$transition"]
       in: {image: image, white_0: white_left, pial_0: pial_left, white_1: white_right, pial_1: pial_right}
       with: *fit_1
       out: [white_left_1, white_right_1, pial_left_1, pial_right_1, fit_record_1, level_outside_1, level_grey_step_1, level_white_step_1, normalisation_1,
@@ -123,8 +123,8 @@ steps:
     - {step: geometry.surface_regrow, in: {white: white_left_1, pial: pial_left_1}, with: {strategy: $regrow_strategy, offset: $regrow_offset, surface_unit: $surface_unit}, out: pial_left_regrown}
     - {step: geometry.surface_regrow, in: {white: white_right_1, pial: pial_right_1}, with: {strategy: $regrow_strategy, offset: $regrow_offset, surface_unit: $surface_unit}, out: pial_right_regrown}
     - step: geometry.surface_fit
-      when: [$weights, $placement]
-      in: {image: image, white_0: white_left_1, pial_0: pial_left_regrown, white_1: white_right_1, pial_1: pial_right_regrown, weights: weights, placement: placement}
+      when: [$weights, $transition]
+      in: {image: image, white_0: white_left_1, pial_0: pial_left_regrown, white_1: white_right_1, pial_1: pial_right_regrown, weights: weights, transition: transition}
       with: &fit_2 {oversampling: $oversampling, width: $width, support: $support, quadrature: $quadrature, point_spread: $point_spread, voxel_box: $voxel_box,
                              crop_margin: $crop_margin, crop_multiple: $crop_multiple, intensity_quantile: $intensity_quantile, band_mask: $band_mask, band_blur: $band_blur,
                              band_low: $band_low, band_high: $band_high, medial_thickness: $medial_thickness, medial_blur: $medial_blur, medial_level: $medial_level,
@@ -136,19 +136,19 @@ steps:
       out: [white_left_2, white_right_2, pial_left_2, pial_right_2, fit_record_2, level_outside_2, level_grey_step_2, level_white_step_2, normalisation_2,
              iterations_run_2, iterations_rejected_2, energy_first_2, energy_last_2, seconds_2, weighted_voxels_2, kappa_2]
     - step: geometry.surface_fit
-      when: [$weights, "!$placement"]
+      when: [$weights, "!$transition"]
       in: {image: image, white_0: white_left_1, pial_0: pial_left_regrown, white_1: white_right_1, pial_1: pial_right_regrown, weights: weights}
       with: *fit_2
       out: [white_left_2, white_right_2, pial_left_2, pial_right_2, fit_record_2, level_outside_2, level_grey_step_2, level_white_step_2, normalisation_2,
              iterations_run_2, iterations_rejected_2, energy_first_2, energy_last_2, seconds_2, weighted_voxels_2, kappa_2]
     - step: geometry.surface_fit
-      when: ["!$weights", $placement]
-      in: {image: image, white_0: white_left_1, pial_0: pial_left_regrown, white_1: white_right_1, pial_1: pial_right_regrown, placement: placement}
+      when: ["!$weights", $transition]
+      in: {image: image, white_0: white_left_1, pial_0: pial_left_regrown, white_1: white_right_1, pial_1: pial_right_regrown, transition: transition}
       with: *fit_2
       out: [white_left_2, white_right_2, pial_left_2, pial_right_2, fit_record_2, level_outside_2, level_grey_step_2, level_white_step_2, normalisation_2,
              iterations_run_2, iterations_rejected_2, energy_first_2, energy_last_2, seconds_2, weighted_voxels_2, kappa_2]
     - step: geometry.surface_fit
-      when: ["!$weights", "!$placement"]
+      when: ["!$weights", "!$transition"]
       in: {image: image, white_0: white_left_1, pial_0: pial_left_regrown, white_1: white_right_1, pial_1: pial_right_regrown}
       with: *fit_2
       out: [white_left_2, white_right_2, pial_left_2, pial_right_2, fit_record_2, level_outside_2, level_grey_step_2, level_white_step_2, normalisation_2,

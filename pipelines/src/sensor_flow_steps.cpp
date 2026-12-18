@@ -37,6 +37,7 @@
 #include "nxr/spectral_geometry/flow_readout.h"
 #include "nxr/signal/fourier.h"
 #include "nxr/spectral_geometry/intrinsic_forms.h"
+#include "nxr/exterior_calculus/product_fields.h"
 #include "nxr/signal/spectral_flow.h"
 #include "nxr/statistics/sign_flip.h"
 
@@ -719,17 +720,28 @@ ng::NodeSpec spectral_flow() {
         for (Eigen::Index k = 0; k < M; ++k) modes.data[static_cast<std::size_t>(k * cells + cell)] = split.coefficients(k, j);
       }
     };
-    std::vector<Eigen::MatrixXd> bandReadouts;                                                 // Psi diag(h_q): each band's readout
+    // the member's cross-spectrum C = Y Yᴴ is a FIELD ON THE PRODUCT of the sensor surface with itself, held factored (its draws on the field coordinates); it is read through the whole
+    // field's readout Psi and through each band's Psi diag(h_q) (the separable gain L-E15 on the eigenvalue axis) on the diagonal (the power, L-M41) and at the edges (the phase
+    // current, L-D12): nxr::geometry::product::readPairs, every readout applied once, the cheaper order chosen as the flow readout chose it
+    std::vector<Eigen::MatrixXd> wholeReadout{Psi}, bandReadouts;
     for (Eigen::Index q = 0; q < Q; ++q) bandReadouts.push_back(Psi * pr.scale.row(q).transpose().asDiagonal());
-    const std::vector<Eigen::MatrixXd> wholeReadout{Psi};
+    auto asFlow = [&](const nxr::geometry::product::BandPairReads& reads) {
+      nxr::spectral::PairFlow flow;
+      flow.power = reads.power;
+      flow.pairReal = reads.pairReal;
+      flow.pairImaginary = reads.current;
+      flow.vertexCurrent = nxr::geometry::product::vertexPhaseCurrent(reads, cx.edges, sharpWeights);   // two bands: the diagonal's imaginary part is not zero
+      return flow;
+    };
     Json members = Json::array();
     for (Eigen::Index a = 0; a < A; ++a) {
       const Eigen::MatrixXcd Y = weighted_columns(s, pr.frequency.row(a));                    // the member's weighting of the cross-spectrum, factored: C = Y Yᴴ, a SUM over chunks and bins
       members.push_back(Json{{"member", a}, {"columns", Y.cols()}});
       if (Y.cols() == 0) continue;
-      store(wv, we, wm, A, [&](Eigen::Index) { return a; }, nxr::spectral::pairFlow(Y, wholeReadout, 1, cx.edges, &sharpWeights));
+      const nxr::geometry::product::ProductField crossSpectrum = nxr::geometry::product::factoredField(Y, Eigen::MatrixXcd(), Eigen::VectorXd(), {}, 1);
+      store(wv, we, wm, A, [&](Eigen::Index) { return a; }, asFlow(nxr::geometry::product::readPairs(crossSpectrum, wholeReadout, 1, cx.edges, true)));
       if (Q == 0) continue;
-      store(pv, pe, pm, A * pairs, [&](Eigen::Index pq) { return a + A * pq; }, nxr::spectral::pairFlow(Y, bandReadouts, 1, cx.edges, &sharpWeights));
+      store(pv, pe, pm, A * pairs, [&](Eigen::Index pq) { return a + A * pq; }, asFlow(nxr::geometry::product::readPairs(crossSpectrum, bandReadouts, 1, cx.edges, true)));
     }
     Json vertexMeasures = Json::array();
     for (const char* name : kVertexMeasures) vertexMeasures.push_back(Json{{"measure", name}});

@@ -224,9 +224,10 @@ int main() {
       CHECK(applied(ss.run("set_address", {{"manifold", late->id()}, {"vertex", 0}, {"time_level", 2}})) && at().sample == 400 && at().time_cell == -1);   // 9 s: past its end
       CHECK(applied(ss.run("seek", {{"time", 5.5}})) && at().sample == 50 && at().time_cell == 50 >> 2);
       CHECK(applied(ss.run("seek", {{"time", 0.5}})) && at().time_cell == -1 && at().sample == -450);          // before its origin
-      // the selected cell: the address reads its centre while the playhead is outside it, the playhead inside it
-      CHECK(applied(ss.run("set_cell_span", {{"span", {5.2, 5.6}}})) && at().sample == 40 && ss.state().clock.cell_span == std::make_pair(5.2, 5.6));
-      CHECK(applied(ss.run("seek", {{"time", 5.3}})) && at().sample == 30 && applied(ss.run("set_cell_span", {{"span", nullptr}})) && at().sample == 30);
+      // a cell picked on a time ruler is the address's time cell: the address moves to the cell holding its centre, the cursor stays; null: back to the cursor's
+      CHECK(applied(ss.run("set_cell_span", {{"span", {5.2, 5.6}}})) && at().sample == 40 && ss.state().clock.time == 0.5 && !ss.state_json()["clock"].contains("cell_span"));
+      CHECK(applied(ss.run("set_cell_span", {{"span", nullptr}})) && at().time_cell == -1 && at().sample == -450);
+      CHECK(applied(ss.run("set_cell_span", {{"span", {5.2, 5.6}}})) && applied(ss.run("seek", {{"time", 5.3}})) && at().sample == 30);   // the next seek moves it with the cursor
       CHECK(applied(ss.run("seek", {{"time", 2.5}})) && at().time_cell == -1);
       CHECK(applied(ss.run("set_address", {{"manifold", hc->id()}, {"vertex", 10}, {"space_level", 3}, {"time_level", 9}})) && at().sample == 500 && at().time_cell == j->time().cellOf(9, 500));
     }

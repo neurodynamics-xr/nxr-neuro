@@ -180,6 +180,12 @@ class Session:
     def open_subject(self, dataset, subject: str) -> dict:
         return self.do("open_subject", dataset=str(dataset), subject=subject)
 
+    def open_release(self, name: str, version: str, content_hash: str, templates=(), edition: str = "full") -> dict:
+        """OPEN A RELEASED PACKAGE BY REFERENCE (a template, a model): its name, version and content hash, found through `templates` (folders), NXR_TEMPLATE_PATH and the user
+        setting, in this order. The package is opened where it stands, read only, its one subject the subject opened: nothing is copied or imported. Refused when none has the hash."""
+        release = {"name": name, "version": version, "content_hash": content_hash, "edition": edition, "templates": [str(t) for t in templates]}
+        return self.do("open_subject", release=release)
+
     def close_subject(self, subject: str) -> dict:
         return self.do("close_subject", subject=subject)
 
@@ -301,6 +307,42 @@ class Session:
         """A FIELD CUT AT A LEVEL (L-P02 on a lattice: the minimum with a constant), made in the session: `field` on a volume and `level` (no default; the value above which it is cut, for
         example the grey-matter level, so that bright tissue's contrast is not read as a sheet). `made`: `clipped`"""
         return self.do("lattice_clip", field=_id(field), level=float(level))
+
+    def cross_spectrum(self, draws, right_draws=None) -> dict:
+        """A CROSS-SPECTRUM AS A FIELD ON M x M (L-M40), made in the session and held as its DRAWS: `draws` a complex field on a manifold M, [cells x draws]; C(x, y) = sum over the draws of
+        z(x) conj(z(y)), Hermitian by construction. With `right_draws` (a second field of the same shape on M) C(x, y) = sum l(x) conj(r(y)), not Hermitian. The dense values are never formed: a
+        read of a region sums the draws for it. `made`: `spectrum`, a field on the product of M with itself, its values [cells x cells] flat with the first factor fastest"""
+        return self.do("cross_spectrum", draws=_id(draws), **({} if right_draws is None else {"right_draws": _id(right_draws)}))
+
+    def product_swap(self, spectrum) -> dict:
+        """THE SWAP OF THE TWO FACTORS (L-E14) of a cross-spectrum, (swap C)(x, y) = C(y, x); for a Hermitian one its conjugate. `made`: `swapped`"""
+        return self.do("product_swap", spectrum=_id(spectrum))
+
+    def diagonal_pullback(self, spectrum) -> dict:
+        """THE PULLBACK TO THE DIAGONAL (L-M41), C(x, x): the power of a cross-spectrum, a field on M (real when Hermitian, else complex). `made`: `power`"""
+        return self.do("diagonal_pullback", spectrum=_id(spectrum))
+
+    def phase_current(self, spectrum) -> dict:
+        """THE PHASE CURRENT (L-D12) Im C(tip, tail) on the oriented edges M names (a manifold that names none is refused), a real field on its edges: A^2 sin of the phase step of a wave. `made`: `current`"""
+        return self.do("phase_current", spectrum=_id(spectrum))
+
+    def near_diagonal(self, spectrum, rings: int) -> dict:
+        """THE CROSS-SPECTRUM NEAR THE DIAGONAL (L-M42): the pairs of cells within `rings` edges of each other (no default; both orders, the diagonal included; M's named edges). `made`: `pairs`
+        (a points manifold, positions (first cell, second cell, 0)) and `values` (a complex field on it)"""
+        return self.do("near_diagonal", spectrum=_id(spectrum), rings=int(rings))
+
+    def product_gain(self, spectrum, left_gain, right_gain) -> dict:
+        """A SEPARABLE GAIN (L-E15) h_left(x) h_right(y) on the cells (the modes, for a spectrum on a line of modes): `left_gain`, `right_gain` float64 fields on M. `made`: `gained`, still held as draws"""
+        return self.do("product_gain", spectrum=_id(spectrum), left_gain=_id(left_gain), right_gain=_id(right_gain))
+
+    def product_laplacian(self, spectrum, eigenvalues) -> dict:
+        """THE PRODUCT LAPLACIAN (L-E13) of a spectrum on a line of eigenmodes: the gain lambda_a + lambda_b from the factor's `eigenvalues` (a float64 field on M), exact, twice the draws. `made`: `laplacian`"""
+        return self.do("product_laplacian", spectrum=_id(spectrum), eigenvalues=_id(eigenvalues))
+
+    def product_complex(self, factors) -> dict:
+        """THE PRODUCT COMPLEX (L-M40) of `factors` (ids of points, line or surface manifolds), assembled: small products only. `made`: `degrees` (a points manifold, one a degree) and on it `cells`
+        and `betti` (integers) and `residual` (the largest entry of d d)"""
+        return self.do("product_complex", factors=[_id(f) for f in factors])
 
     def sheet_position(self, even, odd_0, odd_1, odd_2, noise_volume, members, *, noise_sigma: float, noise_multiple: float, regularisation: float, energy_tie_break: float,
                        structure_sigma: float, suppression_step: float, congruency_threshold: float) -> dict:
@@ -435,7 +477,7 @@ class Session:
         return self.do("set_clip_span", span=None if span is None else [float(span[0]), float(span[1])])
 
     def set_cell_span(self, span=None) -> dict:
-        """the selected cell (a window picked on a time ruler): the address reads its centre when the playhead is outside it; None: none"""
+        """the address's time cell moved to the cell holding the span's centre (a cell picked on a time ruler); the cursor stays; None: back to the cursor's cell"""
         return self.do("set_cell_span", span=None if span is None else [float(span[0]), float(span[1])])
 
     def set_navigation_preset(self, preset: str, field=None, threshold: float | None = None, screen=None) -> dict:

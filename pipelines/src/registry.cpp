@@ -70,6 +70,8 @@ void add_surrogate_steps(std::vector<StepSpec>& r);   // surrogate_steps.cpp: po
 void add_connectome_steps(std::vector<StepSpec>& r);   // connectome_steps.cpp: fiber_ends, nearest_vertex, end_gate, registration_match, carry_ends, smooth_memberships, partition_counts, end_connectome, connection_weights, prune_below, largest_component
 void add_tile_steps(std::vector<StepSpec>& r);          // tiles_steps.cpp: tile_grid, group_tile_grid
 void add_eigen_steps(std::vector<StepSpec>& r);         // eigen_steps.cpp: hodge_dirac
+void add_stored_steps(std::vector<StepSpec>& r);         // stored_steps.cpp: registration, the read of a volume at points, a stored composition run
+void add_product_steps(std::vector<StepSpec>& r);        // product_steps.cpp: a field on M x M held as its draws and what is read from it
 void add_lattice_steps(std::vector<StepSpec>& r);        // lattice_steps.cpp: the spectral reads of a volume and the sheet detector
 void add_surface_fit_steps(std::vector<StepSpec>& r);    // surface_fit_steps.cpp: the generative surface fit and its steps
 void add_montage_steps(std::vector<StepSpec>& r);       // montage_steps.cpp: eeg_montage_1005
@@ -717,6 +719,8 @@ std::vector<StepSpec> build() {
   add_tile_steps(r);
   add_eigen_steps(r);
   add_lattice_steps(r);
+  add_stored_steps(r);
+  add_product_steps(r);
   add_surface_fit_steps(r);
   bind_execution(r);                                                    // each step's state and its kind's methods, then its declared traits (a combined step takes its parts' afterwards)
   bind_traits(r);

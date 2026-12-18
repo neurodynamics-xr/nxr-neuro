@@ -2,7 +2,7 @@
 // realises it through the make of the same operation, session/src/makes_surface_fit.cpp); the runner of a recording has no use for them, so `run` says so. A node's outputs are its make's
 // roles, in order.
 //
-//   geometry.surface_fit            image, white_0, pial_0[, white_1, pial_1][, weights][, placement] -> white_0, white_1, pial_0, pial_1, record and its numbers    L-C07
+//   geometry.surface_fit            image, white_0, pial_0[, white_1, pial_1][, weights][, transition] -> white_0, white_1, pial_0, pial_1, record and its numbers    L-C07
 //   geometry.surface_regrow         white, pial -> pial                                                                                                L-M36
 //   geometry.surface_noncrossing    white, pial -> white, pial, record, white_crossing_after, pial_crossing_after, white_pial_crossing_after             L-M29
 //   geometry.surface_facing_gaps   surface -> gap                                                                                                     L-ME22
@@ -64,7 +64,7 @@ void add_surface_fit_steps(std::vector<StepSpec>& r) {
   const std::vector<std::string> fit_outputs = {"white_0", "white_1", "pial_0", "pial_1", "record", "level_outside", "level_grey_step", "level_white_step", "normalisation", "iterations_run",
                                                 "iterations_rejected", "energy_first", "energy_last", "seconds", "weighted_voxels", "kappa"};
   const std::vector<Node> nodes = {
-      {"geometry.surface_fit", {"image", "white_0", "pial_0", "white_1", "pial_1", "weights", "placement"}, {"white_1", "pial_1", "weights", "placement"}, fit_outputs, {"white_0", "white_1", "pial_0", "pial_1", "record"},
+      {"geometry.surface_fit", {"image", "white_0", "pial_0", "white_1", "pial_1", "weights", "transition"}, {"white_1", "pial_1", "weights", "transition"}, fit_outputs, {"white_0", "white_1", "pial_0", "pial_1", "record"},
        nulls({"oversampling", "width", "support", "quadrature", "point_spread", "voxel_box", "crop_margin", "crop_multiple", "intensity_quantile", "band_mask", "band_blur", "band_low",
               "band_high", "medial_thickness", "medial_blur", "medial_level", "bias_degree", "alternations", "ridge", "huber", "iterations", "smoothing_times", "smoothing_iterations",
               "cotangent_cap", "step_cap", "damping", "rejection", "contrast_floor", "tangential", "bend", "white_inside_pial", "minimum_thickness", "fit_white", "fit_pial", "surface_unit"}),

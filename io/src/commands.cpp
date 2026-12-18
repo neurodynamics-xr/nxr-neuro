@@ -261,7 +261,8 @@ CommandResult migrate_template_links(const MigrateTemplateLinksRequest& rq, cons
 // ---- subjects ----
 
 CommandResult create_subject(const CreateSubjectRequest& rq, const Progress& progress) {
-  if (rq.kind != "subject" && rq.kind != "template") throw Refused("argument --kind: invalid choice: '" + rq.kind + "' (choose from 'subject', 'template'; a cohort's results go into the dataset's template)");
+  if (rq.kind != "subject" && rq.kind != "template" && rq.kind != "model")
+    throw Refused("argument --kind: invalid choice: '" + rq.kind + "' (choose from 'subject', 'template', 'model'; a cohort's results go into the dataset's template)");
   CommandResult r;
   if (is_catalogue_dataset(rq.dataset)) {   // a catalogue: a new package in the dataset's folder, registered
     const Catalogue cat = Catalogue::open(rq.dataset);
@@ -410,6 +411,13 @@ CommandResult add_surface(const AddSurfaceRequest& rq, const Progress& progress)
   }
   so.source = arrays ? rq.vertices->label() + ", " + rq.faces->label() : fs::path(rq.file).filename().string();
   so.primary = !rq.no_primary;
+  if (rq.producer) {   // the maker's facts, under keys of its own (the record's own keys are refused)
+    const Json made = Json::parse(*rq.producer, nullptr, false);
+    if (made.is_discarded() || !made.is_object()) throw Refused("--producer: a JSON object ({...})");
+    for (const char* k : {"mesh_health", "flipped", "grid"})
+      if (made.contains(k)) throw Refused(std::string("--producer: the key '") + k + "' is the record's own; name the maker's facts under other keys");
+    so.producer = made;
+  }
   if (rq.coordinate_system) so.cs_key = *rq.coordinate_system;
   if (rq.left_vertices) {
     const std::int64_t n = static_cast<std::int64_t>(mesh.vertices.size() / 3), nl = *rq.left_vertices;

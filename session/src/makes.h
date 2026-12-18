@@ -113,6 +113,10 @@ Made register_affine(const std::shared_ptr<io::classes::Field>& moving, const st
 Json register_affine_parameters(const Json& arguments);
 Json register_affine_ids(const Json& arguments);
 
+/** the ids `run_stored_composition` makes its held outputs under (by role: `outputs`, else held_0 ... of `count`): derived from the subject, the composition, the
+ *  registration's transition and the fields the run gives, so the same run has the same ids in every copy */
+Json run_stored_composition_ids(const Json& arguments);
+
 /** REPAIR_WHITE_PIAL (L-M29, nxr::geometry::surface_repair::repairWhitePial): `white` and `pial`, surface manifolds of one topology (the same faces); `gap` (> 0,
  *  in the positions' unit: it has no default), `max_rounds` (100) and `max_passes` (4); and the SMOOTHING FALLBACK that runs when the passes leave crossings (a
  *  face crossing its own surface or the other, a vertex on the wrong side): `smoothing_times` (above 0, increasing; default 1 2 4 8 16 32 64; the empty list: no
