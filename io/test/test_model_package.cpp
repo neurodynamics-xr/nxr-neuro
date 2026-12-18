@@ -64,7 +64,13 @@ int main() {
   // the kind is allowed in the package's schema, and the package is a model
   const fs::path work = make_model(root / "work" / "tiny.nxr.zarr", "tiny");
   CHECK_EQ(SubjectPackage::open(work).record().kind, std::string("model"));
+
+  // a model states the origin of its operators too (they live in the object store, with no row to carry one): the release is refused without it
+  CHECK(has(what_of([&] { release_package(work, ReleaseOptions{"tiny", "1", "test", shelf}); }), "object store"));
+  CHECK(has(what_of([&] { complete_origins(work, {{"stray", OriginRecord{"s", "l", "a", false}}}, false); }), "names no item"));
+  CHECK(complete_origins(work, {{kObjectsOrigin, OriginRecord{"a synthetic model's weights", "a restricted licence", "the test authors", false}}}, false).written);
   const std::string hash = SubjectPackage::open(work).content_hash();
+  CHECK(SubjectPackage::open(work).record().description["origin_of_objects"].value("licence", "") == "a restricted licence");
 
   // RELEASE: a frozen copy, the same content hash, kind model
   const ReleaseReport rel = release_package(work, ReleaseOptions{"tiny", "1", "test", shelf});

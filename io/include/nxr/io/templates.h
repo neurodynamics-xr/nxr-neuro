@@ -29,6 +29,9 @@
 namespace nxr::io {
 
 constexpr const char* kTemplatePathEnv = "NXR_TEMPLATE_PATH";
+// The reserved name of the stated origin (complete_origins' roots) of a MODEL's operators of a declared form: they live in the package's object store, with no row of their
+// own to carry an origin record, so the package states one origin for them all (its record's `description.origin_of_objects`); a model is not released without it.
+constexpr const char* kObjectsOrigin = "objects";
 
 struct TemplateRef {
   std::string name, version;

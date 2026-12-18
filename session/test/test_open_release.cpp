@@ -8,6 +8,7 @@
 #include "check.h"
 #include "nxr/io/classes/classes.h"
 #include "nxr/io/task/commands.h"
+#include "nxr/io/templates.h"
 #include "nxr/session/session.h"
 
 namespace cl = nxr::io::classes;
@@ -26,8 +27,10 @@ int main() {
   CHECK(made.result.value("kind", "") == "model");
 
   // released as a template is: the same command, the same folder name, the content hash a reference names
+  const fs::path package = fs::path(work) / made.result.value("path", "");
+  nxr::io::complete_origins(package, {{nxr::io::kObjectsOrigin, nxr::io::OriginRecord{"a synthetic model", "a restricted licence", "the test authors", false}}}, false);
   const fs::path shelf = root / "shelf";
-  const auto released = nxr::io::task::release_template({work + "/" + made.result.value("path", ""), "tiny", "1", "test_open_release", shelf.string()});
+  const auto released = nxr::io::task::release_template({package.string(), "tiny", "1", "test_open_release", shelf.string()});
   const std::string hash = released.result.value("content_hash", "");
   CHECK(!hash.empty() && fs::is_directory(shelf / "tiny@1.nxr.zarr"));
 
