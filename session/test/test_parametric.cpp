@@ -6,6 +6,7 @@
 //   plane       the triangulated lattice, positions u, v, 0: nu * nv vertices, 2 (nu - 1)(nv - 1) triangles, Euler characteristic 1, flat, the extent the
 //               origin and spacing give, triangles facing +z
 //   the same domain and formulas make the same id (in this copy, in another, however the formulas are spaced); others another; bad ones are refused
+//   a 1-form is d0 of a formula on the vertices of a parametric surface, composed through the one way to compute; d1 of it is zero (d d = 0)
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -165,6 +166,43 @@ int main() {
   CHECK(refused({{"domain", {{"lattice", {{"vertices", {3, 4}}, {"origin", {1.0}}}}}}, {"positions", {"u", "v", "0"}}}, "two numbers"));
   CHECK(refused({{"domain", {{"lattice", {{"vertices", {3}}}}}}, {"positions", {"u", "v", "0"}}}, "`vertices`"));
   CHECK(refused({{"domain", lattice33}, {"positions", {"u", "v", "0"}}, {"coordinate_system", {{"unit", "mm"}}}}, "coordinate system"));
+
+  // ── a 1-form as d0 of a formula on the vertices of a parametric surface; d1 of it is zero ──
+  {
+    const Operation made = s.run("parametric", sphere_arguments(3, "50"));
+    const auto ball = surface_of(s, made);
+    const Operation dec = s.run("exterior_calculus", {{"surface", ball->id()}});
+    CHECK(made.applied() && dec.applied());
+    if (!dec.applied()) std::printf("  %s\n", dec.result.c_str());
+    if (made.applied() && dec.applied()) {
+      const auto& ids = dec.arguments["made"];
+      const auto mesh = std::dynamic_pointer_cast<cl::Manifold>(s.object(ids["triangulation"]));
+      const auto d0 = std::dynamic_pointer_cast<cl::Operator>(s.object(ids["d0"])), d1 = std::dynamic_pointer_cast<cl::Operator>(s.object(ids["d1"]));
+      const std::int64_t V = *mesh->cells(0), E = *mesh->cells(1), F = *mesh->cells(2);
+      CHECK(V == 642 && E == 1920 && F == 1280);
+      const auto potential = cl::Operator::function("expression", mesh, mesh, {{"expression", "x*y + sin(z/10)"}, {"unit", "nA*m"}}, {}, "potential");
+      const Composition c{{}, {{potential, {}, "potential", "potential"}, {d0, {{"x", "potential"}}, "gradient", "gradient"}, {d1, {{"x", "gradient"}}, "curl", "curl"}}, {"gradient", "curl"}};
+      const Json fits = check_fits(c);
+      CHECK(fits.size() == 3 && fits[0]["rank"] == 0 && fits[0]["unit"] == "nA*m" && fits[1]["rank"] == 1 && fits[2]["rank"] == 2);   // a 0-form, its 1-form, its 2-form
+      const auto held = execute(c);
+      const auto gradient = std::dynamic_pointer_cast<cl::Field>(held.at("gradient")), curl = std::dynamic_pointer_cast<cl::Field>(held.at("curl"));
+      CHECK(gradient && curl && gradient->property("cells")["parts"][0]["rank"] == 1 && curl->property("cells")["parts"][0]["rank"] == 2);
+      const auto g = values_of<float>(*gradient->array("values")), k = values_of<float>(*curl->array("values"));
+      const auto positions = values_of<double>(*mesh->array("positions"));
+      const auto ends = values_of<std::int32_t>(*mesh->array("edges"));
+      auto potential_at = [&](std::int32_t v) { return positions[3 * v] * positions[3 * v + 1] + std::sin(positions[3 * v + 2] / 10); };
+      double worst = 0, scale = 0, worst_curl = 0;
+      for (std::int64_t e = 0; e < E; ++e) {   // each edge: the potential at its tip minus at its tail
+        const double expected = potential_at(ends[2 * e + 1]) - potential_at(ends[2 * e]);
+        worst = std::max(worst, std::abs(g[e] - expected));
+        scale = std::max(scale, std::abs(expected));
+      }
+      for (const float v : k) worst_curl = std::max(worst_curl, static_cast<double>(std::abs(v)));
+      CHECK(g.size() == static_cast<std::size_t>(E) && k.size() == static_cast<std::size_t>(F) && worst < 1e-5 * scale && worst_curl < 1e-5 * scale);
+      std::printf("a 1-form as d0 of a formula on a parametric sphere (%lld edges): the difference of the formula's values within %.2g of %.3g; its d1 within %.2g\n",
+                  static_cast<long long>(E), worst, scale, worst_curl);
+    }
+  }
 
   std::printf(failures ? "FAILED: %d\n" : "parametric manifolds: all passed\n", failures);
   return failures ? 1 : 0;
