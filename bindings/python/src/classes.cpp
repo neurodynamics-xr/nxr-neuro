@@ -266,7 +266,7 @@ void bind_classes(nb::module_& m) {
   auto manifold = nb::class_<cl::Manifold, cl::Node>(m, "Manifold", "A manifold: its properties, its relations, how it was made (`made_by`).");
   generated<cl::Manifold>(manifold, cl::Class::manifold);
   manifold.def_prop_ro("made_by", &made_by<cl::Manifold>, "{operation: 'product', of: [factors]} for a manifold made by a product, else None")
-      .def("cells", &cl::Manifold::cells, nb::arg("rank"), "the count of its cells of a rank as stored (None: not recorded)")
+      .def("cells", nb::overload_cast<int>(&cl::Manifold::cells, nb::const_), nb::arg("rank"), "the count of its cells of a rank as stored (None: not recorded)")
       .def_static("line", &cl::Manifold::line, "count"_a, "spacing"_a, "unit"_a = "", "origin"_a = 0.0, "name"_a = "line", "dimension"_a = "time",
                   "A MADE line (runtime, no row, a new id): `count` points `spacing` apart from `origin`, in `unit`, along `dimension`.")
       .def_static("surface", [](const AnyArray& positions, const AnyArray& faces, const std::string& name, std::optional<nb::dict> tree, nb::handle coordinate_system) {
