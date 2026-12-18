@@ -4,6 +4,7 @@
 #include "makes_views.h"
 #include "makes_product.h"
 #include "makes_volume.h"
+#include "makes_surface_fit.h"
 
 #include <algorithm>
 #include <array>
@@ -111,6 +112,7 @@ std::vector<std::string> roles(const std::string& operation, const Json& argumen
   if (is_view_make(operation)) return view_roles(operation, arguments);
   if (is_product_make(operation)) return product_roles(operation, arguments);
   if (is_volume_make(operation)) return volume_roles(operation, arguments);
+  if (is_surface_fit_make(operation)) return surface_fit_roles(operation, arguments);
   if (operation == "filterbank_design") {
     std::vector<std::int64_t> members;
     if (arguments.contains("members") && arguments["members"].is_array()) members = members_of(arguments, std::numeric_limits<std::int64_t>::max());
@@ -150,6 +152,12 @@ std::vector<std::string> roles(const std::string& operation, const Json& argumen
   }
   if (operation == "thickness") return {"thickness"};
   if (operation == "homology") return arguments.contains("field") ? std::vector<std::string>{"record", "b0", "b1", "b2"} : std::vector<std::string>{};   // a manifold's numbers are its rows: nothing is made
+  if (operation == "run_stored_composition") {   // one role a held output of the definition, named by `outputs` (default held_0, held_1: as many as `count`)
+    std::vector<std::string> r;
+    if (arguments.contains("outputs") && arguments["outputs"].is_array()) for (const auto& o : arguments["outputs"]) r.push_back(o.get<std::string>());
+    else for (int k = 0; k < arguments.value("count", 0); ++k) r.push_back("held_" + std::to_string(k));
+    return r;
+  }
   if (operation == "register_affine") return {"transition", "record", "loss", "start_pitch", "start_rise", "cut_fraction"};
   if (operation == "exterior_calculus") return {"triangulation", "d0", "d1", "hodge0", "hodge1", "hodge2", "hodge1Inverse", "laplacian", "bending"};
   if (operation == "eigensolve") {
@@ -625,6 +633,8 @@ Json derived_ids(const std::string& library, const io::Inputs& inputs, const Jso
   return made;
 }
 
+}  // namespace
+
 // ONE RECORD: a manifold of one point holds the numbers a make reports, each a scalar field named by what it is (the four classes, no array of its own kind)
 void put_record(Made& made, const Json& ids, const std::string& title, const std::vector<std::tuple<std::string, double, std::string>>& numbers) {
   auto record = cl::Manifold::points(cl::memory_source(std::vector<double>{0, 0, 0}, {1, 3}), title, Json(), ids.at("record").get<std::string>());
@@ -633,11 +643,6 @@ void put_record(Made& made, const Json& ids, const std::string& title, const std
     made.push_back(cl::Field::made(record, cl::memory_source(std::vector<double>{value}, {1}), title + " " + role, "scalar", unit, ids.at(role).get<std::string>()));
 }
 
-// a field on a volume: the volume's lattice (counts, voxel-to-mm, row-major values the last axis fastest); one channel
-struct VolumeField {
-  geometry::Volume volume;
-  std::shared_ptr<cl::Manifold> lattice;
-};
 VolumeField volume_of_field(const std::shared_ptr<cl::Field>& field, const std::string& operation, const char* role) {
   if (!field) throw std::invalid_argument(operation + ": `" + role + "` is a field on a volume");
   const auto on = std::get<std::shared_ptr<cl::Manifold>>(field->relation("manifold"));
@@ -666,11 +671,6 @@ VolumeField volume_of_field(const std::shared_ptr<cl::Field>& field, const std::
   return out;
 }
 
-// a white and a pial surface of one topology: positions and the faces they share
-struct SurfacePair {
-  std::vector<double> white, pial;
-  std::vector<std::int32_t> faces;
-};
 SurfacePair surface_pair(const std::shared_ptr<cl::Manifold>& white, const std::shared_ptr<cl::Manifold>& pial, const std::string& operation) {
   for (const auto& [m, role] : {std::pair{white, "white"}, std::pair{pial, "pial"}})
     if (!m || m->kind() != std::optional<std::string>("surface")) throw std::invalid_argument(operation + ": `" + role + "` is a surface manifold");
@@ -690,7 +690,6 @@ Json frame_of(const std::shared_ptr<cl::Manifold>& surface) {
   const Json cs = surface->property("coordinate_system");
   return cs.is_object() && cs.contains("name") ? cs : Json();
 }
-}  // namespace
 
 // REGISTER_AFFINE (L-M28): every option of AffineOptions, stated back in the parameters with the function's value when not given
 Json register_affine_parameters(const Json& a) {
@@ -717,6 +716,15 @@ Json register_affine_ids(const Json& a) {
   const std::string op = "register_affine";
   const io::Inputs inputs{{"moving", {text_argument(a, "moving", op)}}, {"template", {text_argument(a, "template", op)}}, {"brain", {text_argument(a, "brain", op)}}};
   return derived_ids("L-M28", inputs, register_affine_parameters(a), "register_affine 1", op);
+}
+
+Json run_stored_composition_ids(const Json& a) {
+  const std::string op = "run_stored_composition";
+  io::Inputs inputs{{"transition", {text_argument(a, "transition", op)}}};
+  if (!a.contains("inputs") || !a["inputs"].is_object()) throw std::invalid_argument(op + ": `inputs` names the fields a run gives (name: field id)");
+  for (const auto& [name, id] : a["inputs"].items()) inputs["input " + name] = {id.get<std::string>()};
+  const Json parameters{{"subject", text_argument(a, "subject", op)}, {"composition", a.value("composition", std::string("composition"))}, {"moving", text_argument(a, "moving", op)}};
+  return derived_ids("run_stored_composition", inputs, parameters, "run_stored_composition 1", op, a);
 }
 
 Made register_affine(const std::shared_ptr<cl::Field>& moving, const std::shared_ptr<cl::Field>& templ, const std::shared_ptr<cl::Field>& brain, const Json& a) {

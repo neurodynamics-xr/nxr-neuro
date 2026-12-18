@@ -13,7 +13,9 @@
 
 #include "makes.h"
 #include "makes_lattice.h"
+#include "nxr/session/stored_composition.h"
 #include "makes_product.h"
+#include "makes_surface_fit.h"
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/pipelines/input.h"
 #include "nxr/spectral_geometry/dirac.h"
@@ -171,6 +173,41 @@ Realisation lattice_node(const std::string& library_id, const std::string& make,
   return r;
 }
 
+// A NODE THAT IS A SURFACE FIT MAKE (makes_surface_fit.h), as a lattice make's node: its ports are the make's arguments, except the ports `white_<i>` and `pial_<i>`, which are
+// gathered into the lists `whites` and `pials` in the order of i (one pair a hemisphere)
+Realisation surface_fit_node(const std::string& library_id, const std::string& make) {
+  Realisation r;
+  r.library_id = library_id;
+  r.run_ordered = [make](const Objects& in, const Json& with, const std::vector<std::pair<std::string, std::string>>& outs) {
+    Json a = with.is_object() ? with : Json::object();
+    std::map<std::string, std::shared_ptr<cl::Instance>> by_id;
+    std::map<int, std::string> whites, pials;
+    for (const auto& [port, object] : in) {
+      if (!object) continue;
+      by_id[object->id()] = object;
+      if (port.rfind("white_", 0) == 0) whites[std::stoi(port.substr(6))] = object->id();
+      else if (port.rfind("pial_", 0) == 0) pials[std::stoi(port.substr(5))] = object->id();
+      else a[port] = object->id();
+    }
+    if (!whites.empty() || !pials.empty()) {
+      a["whites"] = Json::array();
+      a["pials"] = Json::array();
+      for (const auto& [i, id] : whites) a["whites"].push_back(id);
+      for (const auto& [i, id] : pials) a["pials"].push_back(id);
+    }
+    const std::vector<std::string> roles = makes::surface_fit_roles(make, a);
+    if (roles.empty()) makes::surface_fit_ids(make, a);   // arguments that do not fit: refused with the reason
+    Json made = Json::object();
+    for (std::size_t k = 0; k < roles.size(); ++k) made[roles[k]] = k < outs.size() ? outs[k].second : io::uuid7();
+    a["made"] = made;
+    const makes::Made objects = makes::surface_fit_make(make, [&](const std::string& id) { return by_id.at(id); }, a);
+    Objects out;
+    for (std::size_t k = 0; k < roles.size() && k < objects.size(); ++k) out[k < outs.size() ? outs[k].first : roles[k]] = objects[k];
+    return out;
+  };
+  return r;
+}
+
 // A NODE THAT IS A PRODUCT MAKE (makes_product.h): as a lattice node, through the product makes
 Realisation product_node(const std::string& library_id, const std::string& make) {
   Realisation r;
@@ -190,6 +227,87 @@ Realisation product_node(const std::string& library_id, const std::string& make)
     const makes::Made objects = makes::product_make(make, [&](const std::string& id) { return by_id.at(id); }, a);
     Objects out;
     for (std::size_t k = 0; k < roles.size() && k < objects.size(); ++k) out[k < outs.size() ? outs[k].first : roles[k]] = objects[k];
+    return out;
+  };
+  return r;
+}
+
+// REGISTER_AFFINE (L-M28): the session's make; the node's inputs and options are its arguments, its outputs the make's roles in order
+Realisation register_affine_node() {
+  Realisation r;
+  r.library_id = "L-M28";
+  r.run_ordered = [](const Objects& in, const Json& with, const std::vector<std::pair<std::string, std::string>>& outs) {
+    Json a = with.is_object() ? with : Json::object();
+    const auto moving = detached_field(as<cl::Field>(in, "moving"));
+    a["moving"] = as<cl::Field>(in, "moving")->id();   // the ids the make derives are the stored image's
+    a["template"] = as<cl::Field>(in, "template")->id();
+    a["brain"] = as<cl::Field>(in, "brain")->id();
+    const std::vector<std::string> roles = makes::roles("register_affine", a);
+    Json made = Json::object();
+    for (std::size_t k = 0; k < roles.size(); ++k) made[roles[k]] = k < outs.size() ? outs[k].second : io::uuid7();
+    a["made"] = made;
+    const makes::Made objects = makes::register_affine(moving, as<cl::Field>(in, "template"), as<cl::Field>(in, "brain"), a);
+    Objects out;
+    for (std::size_t k = 0; k < roles.size() && k < objects.size(); ++k) out[k < outs.size() ? outs[k].first : roles[k]] = objects[k];
+    return out;
+  };
+  return r;
+}
+
+// SAMPLE_AT_POINTS (L-M25): the form of that name as an Operator from the field's volume to the target, run by the session's engine
+Realisation sample_at_points_node() {
+  Realisation r;
+  r.library_id = "L-M25";
+  r.run = [](const Objects& in, const Json& with, const std::map<std::string, std::string>& ids) {
+    const auto field = as<cl::Field>(in, "field");
+    const auto target = as<cl::Manifold>(in, "target");
+    const auto from = std::get<std::shared_ptr<cl::Manifold>>(field->relation("manifold"));
+    Json params = Json::object();
+    for (const char* key : {"outside", "coordinates", "affine"})
+      if (with.contains(key) && !with[key].is_null()) params[key] = with[key];
+    Composition c;
+    c.fields = {field};
+    Step step;
+    step.op = cl::Operator::function("sample_at_points", from, target, params);
+    step.inputs = {{"x", field->id()}};
+    step.output = ids.at("sampled");
+    step.name = field->name() + " sampled";
+    c.steps = {step};
+    c.held = {step.output};
+    check_fits(c);
+    const auto made = execute(c);
+    const auto out = std::dynamic_pointer_cast<cl::Field>(made.at(step.output));
+    Objects result;
+    result["sampled"] = cl::Field::made(target, out->array("values"), step.name, out->property("value_type").get<std::string>(), "", ids.at("sampled"));
+    return result;
+  };
+  return r;
+}
+
+// A STORED COMPOSITION RUN BY THE CORE (L-C05): the definition is the field `composition` of a model package (its subject is the field's), the registration's transition and the field the run
+// gives as input `moving_input`; the held outputs in order are output_0, output_1, ...
+Realisation run_stored_composition_node() {
+  Realisation r;
+  r.library_id = "L-C05";
+  r.run_ordered = [](const Objects& in, const Json& with, const std::vector<std::pair<std::string, std::string>>& outs) {
+    const auto definition = as<cl::Field>(in, "composition");
+    const auto moving = as<cl::Field>(in, "moving");
+    const auto transition = as<cl::Operator>(in, "transition");
+    if (!with.contains("moving_input") || !with["moving_input"].is_string()) throw std::invalid_argument("operators.run_stored_composition: `moving_input` names the run's input (state it in the definition)");
+    const auto package = definition->holder();
+    const auto bytes = transition->array("values")->read();
+    std::vector<double> affine(12);
+    if (transition->array("values")->dtype() == "float64") std::memcpy(affine.data(), bytes.data(), 12 * sizeof(double));
+    else { std::vector<float> f32(12); std::memcpy(f32.data(), bytes.data(), 12 * sizeof(float)); std::copy(f32.begin(), f32.end(), affine.begin()); }
+    const std::string input = with["moving_input"].get<std::string>();
+    const StoredRun run = run_stored_composition(package, definition->name(), {{input, moving}}, input, affine);
+    if (run.composition.held.size() != outs.size())
+      throw std::invalid_argument("operators.run_stored_composition: the composition holds " + std::to_string(run.composition.held.size()) + " outputs, the step names " + std::to_string(outs.size()));
+    Objects out;
+    for (std::size_t k = 0; k < outs.size(); ++k) {
+      const auto f = std::dynamic_pointer_cast<cl::Field>(run.outputs.at(run.composition.held[k]));
+      out[outs[k].first] = cl::Field::made(std::get<std::shared_ptr<cl::Manifold>>(f->relation("manifold")), f->array("values"), outs[k].first, f->property("value_type").get<std::string>(), "", outs[k].second);
+    }
     return out;
   };
   return r;
@@ -221,6 +339,9 @@ const std::map<std::string, Realisation>& realisations() {
           for (std::size_t k = 0; k < roles.size() && k < objects.size(); ++k) out[port_of_role.at(roles[k])] = objects[k];
           return out;
         }}},
+      {"geometry.register_affine", register_affine_node()},
+      {"geometry.sample_at_points", sample_at_points_node()},
+      {"operators.run_stored_composition", run_stored_composition_node()},
       {"geometry.lattice_fourier_forward", lattice_node("L-B01", "lattice_fourier", Json{{"direction", "forward"}})},
       {"geometry.lattice_fourier_read", lattice_node("L-B01", "lattice_fourier", Json{{"direction", "inverse"}})},
       {"geometry.lattice_clip", lattice_node("L-P02", "lattice_clip", Json::object())},
@@ -232,6 +353,11 @@ const std::map<std::string, Realisation>& realisations() {
       {"geometry.lattice_monogenic", lattice_node("L-T02", "lattice_monogenic", Json::object())},
       {"geometry.lattice_sheet_position", lattice_node("L-S13", "sheet_position", Json::object())},
       {"geometry.lattice_sheet_width", lattice_node("L-ME20", "sheet_width", Json::object())},
+      {"geometry.surface_fit", surface_fit_node("L-C07", "surface_fit")},
+      {"geometry.surface_regrow", surface_fit_node("L-M36", "surface_regrow")},
+      {"geometry.surface_noncrossing", surface_fit_node("L-M29", "surface_noncrossing")},
+      {"geometry.surface_facing_gaps", surface_fit_node("L-ME22", "surface_facing_gaps")},
+      {"geometry.surface_crossings", surface_fit_node("L-M29", "surface_crossings")},
       {"geometry.product_cross_spectrum", product_node("L-M40", "cross_spectrum")},
       {"geometry.product_swap", product_node("L-E14", "product_swap")},
       {"geometry.product_diagonal", product_node("L-M41", "diagonal_pullback")},
@@ -351,7 +477,8 @@ std::map<std::string, std::string> realised_nodes() {
   return out;
 }
 
-PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std::string& name_or_path, const Json& given, const std::string& preset) {
+PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std::string& name_or_path, const Json& given, const std::string& preset,
+                       const std::vector<std::shared_ptr<cl::Subject>>& references) {
   if (!subject) throw std::invalid_argument("run a pipeline on a subject: none is given");
   const ex::Definition declared = ex::load(name_or_path);
   if (declared.scope != "subject") throw std::invalid_argument(declared.name + ": a pipeline of scope '" + declared.scope + "': the session runs subject pipelines in this step");
@@ -402,6 +529,11 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
       return of_kind.empty() ? std::shared_ptr<cl::Instance>() : of_kind.front();
     };
     found = look();
+    if (!found && spec.value("reference", false) && wanted.is_string())   // an input of a model package opened by reference
+      for (const auto& other : references) {
+        found = named(*other, cls, wanted.get<std::string>());
+        if (found) break;
+      }
     if (!found && spec.contains("made_by")) {   // made first by its own pipeline, with the parameters it names
       const Json by = substitute(spec["made_by"], params);
       run_pipeline(subject, by.at("pipeline").get<std::string>(), by.value("with", Json::object()));
@@ -446,7 +578,22 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
       der.inputs[port] = {it->second->id()};
       // a stored volume is a product of its three axis lines, which is no object of the store: a derivation cannot name it as an input, so it names it in its parameters (the id is part of
       // the derivation's identity all the same: the same volume gives the same ids)
-      if (const auto manifold = std::dynamic_pointer_cast<cl::Manifold>(it->second); manifold && cl::is_lattice_volume(*manifold) && !made_here.count(it->second->id()) && !is_object_of_store(it->second->id())) {
+      const auto other_subject = [&](const std::shared_ptr<cl::Instance>& object) {   // an object of a package opened by reference, or a transition between a package's volume and the subject's
+        const auto node = std::dynamic_pointer_cast<cl::Node>(object);
+        if (node && node->holder() && node->holder() != subject) return node->holder()->name();
+        if (const auto op = std::dynamic_pointer_cast<cl::Operator>(object))
+          for (const char* end : {"from_manifold", "to_manifold"}) {
+            const auto related = op->relation(end);
+            const auto* held = std::get_if<std::shared_ptr<cl::Manifold>>(&related);
+            const auto m = held ? *held : nullptr;
+            if (m && m->holder() && m->holder() != subject) return m->holder()->name();
+          }
+        return std::string();
+      };
+      if (const std::string package = other_subject(it->second); !package.empty()) {   // read there, never copied: a derivation names it by its id in its parameters (the store holds no object of another subject)
+        der.inputs.erase(port);
+        stored_volumes[port + " (of the package " + package + ")"] = it->second->id();
+      } else if (const auto manifold = std::dynamic_pointer_cast<cl::Manifold>(it->second); manifold && cl::is_lattice_volume(*manifold) && !made_here.count(it->second->id()) && !is_object_of_store(it->second->id())) {
         der.inputs.erase(port);
         stored_volumes[port + " (a stored volume)"] = it->second->id();
       }
@@ -576,8 +723,10 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
       rq.arrays[part] = bytes_of(*array_of(*node, part), part);
     }
     io::task::keep_object(rq);
-    if (const auto manifold = std::dynamic_pointer_cast<cl::Manifold>(object); manifold && cl::is_lattice_volume(*manifold)) {
-      // a made volume is kept with its placement (its axes and voxel-to-mm transform), which its properties are read from
+    if (const auto manifold = std::dynamic_pointer_cast<cl::Manifold>(object); manifold && (cl::is_lattice_volume(*manifold) || manifold->kind() == std::optional<std::string>("surface") ||
+                                                                                          manifold->kind() == std::optional<std::string>("points"))) {
+      // a made volume is kept with its placement (its axes and voxel-to-mm transform), which its properties are read from; a made surface or points with
+      // theirs, the torsor field of their positions (its values are the manifold's positions, written with it)
       std::vector<io::ObjectRecord> placed = cl::placement_records(object->id());
       if (!placed.empty()) {
         for (auto& rec : placed)
@@ -594,6 +743,8 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
         pq.id = placed.back().id();
         pq.records = std::move(placed);
         pq.created_by = rq.created_by;
+        for (const auto& a : pq.records.back().arrays)   // the positions' values held in memory: the manifold's positions
+          if (a.value("layout", std::string()) != "analytic") pq.arrays[a.value("part", std::string())] = bytes_of(*manifold->array("positions"), "positions");
         io::task::keep_object(pq);
       }
     }

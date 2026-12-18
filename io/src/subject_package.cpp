@@ -795,7 +795,7 @@ DatasetWriter create_package(const fs::path& folder_in, const std::string& subje
     db.emplace(Database::open(folder / kPackageDatabaseFile, true, opt.built_by.value_or("nxr-io")));
     db->execute("UPDATE meta SET value = ? WHERE key = 'store_format'", {std::string(kStoreFormat53)});
     db->exec_script(std::string(kPackageTables) + path_ref_sql());
-    if (opt.subject.kind == "registration") allow_subject_kind(*db, "registration");
+    if (opt.subject.kind == "registration" || opt.subject.kind == "model") allow_subject_kind(*db, opt.subject.kind);
     const std::string now = now_utc();
     const std::string datastore_id = opt.datastore_id.value_or(uuid7());
     home = {{"id", opt.home_dataset_id.value_or(uuid7())}, {"datastore_id", datastore_id}, {"name", opt.home_dataset}, {"path", opt.home_dataset},
@@ -1096,12 +1096,17 @@ bool allow_subject_kind(Database& db, const std::string& kind) {
   const std::string quoted = "'" + kind + "'";
   const auto r = db.one("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'subject'");
   if (!r) throw Error(code::not_a_database, "no subject table");
-  if (text(*r, "sql").find(quoted) != std::string::npos) return false;
-  static const std::string before = "kind IN ('subject', 'template', 'group')";
-  if (text(*r, "sql").find(before) == std::string::npos) throw Error(code::schema_version, "the subject table's kind list is not the schema's; " + kind + " cannot be allowed in place");
+  const std::string sql = text(*r, "sql");
+  const std::string head = "kind IN ('subject', 'template'";   // the schema's list, whatever kinds were allowed after it: the new one goes before its closing bracket
+  if (sql.find(quoted) != std::string::npos) return false;
+  const auto open = sql.find(head);
+  const auto close = open == std::string::npos ? open : sql.find(')', open);
+  if (close == std::string::npos) throw Error(code::schema_version, "the subject table's kind list is not the schema's; " + kind + " cannot be allowed in place");
+  const std::string before = sql.substr(open, close - open + 1);
+  const std::string after = sql.substr(open, close - open) + ", " + quoted + ")";
   const std::int64_t v = integer(*db.one("PRAGMA schema_version"), "schema_version");
   db.with_writable_schema([&] {
-    db.execute("UPDATE sqlite_master SET sql = replace(sql, ?, ?) WHERE type = 'table' AND name = 'subject'", {V(before), V("kind IN ('subject', 'template', 'group', " + quoted + ")")});
+    db.execute("UPDATE sqlite_master SET sql = replace(sql, ?, ?) WHERE type = 'table' AND name = 'subject'", {V(before), V(after)});
     db.execute("PRAGMA schema_version = " + std::to_string(v + 1));
   });
   const auto ok = db.one("PRAGMA quick_check");

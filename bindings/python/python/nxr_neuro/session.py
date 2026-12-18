@@ -180,6 +180,12 @@ class Session:
     def open_subject(self, dataset, subject: str) -> dict:
         return self.do("open_subject", dataset=str(dataset), subject=subject)
 
+    def open_release(self, name: str, version: str, content_hash: str, templates=(), edition: str = "full") -> dict:
+        """OPEN A RELEASED PACKAGE BY REFERENCE (a template, a model): its name, version and content hash, found through `templates` (folders), NXR_TEMPLATE_PATH and the user
+        setting, in this order. The package is opened where it stands, read only, its one subject the subject opened: nothing is copied or imported. Refused when none has the hash."""
+        release = {"name": name, "version": version, "content_hash": content_hash, "edition": edition, "templates": [str(t) for t in templates]}
+        return self.do("open_subject", release=release)
+
     def close_subject(self, subject: str) -> dict:
         return self.do("close_subject", subject=subject)
 
