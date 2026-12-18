@@ -19,14 +19,20 @@
  * Values are [cells x channels], channels fastest (the description's layout), float32. The kernels and their cost are in compositionKernels.ts.
  */
 // @ts-ignore — three/tsl runtime types are looser than the build-time export
-import { Fn, If, attributeArray, instanceIndex, int, float, round, storage } from 'three/tsl'
+import { Fn, If, attributeArray, instanceIndex, int, float, round, storage, uniform } from 'three/tsl'
 import type { WebGPURenderer } from 'three/webgpu'
-import { KERNELS, broadcastIndex, thresholdValue } from './compositionKernels'
+import { KERNELS, UNIFORM_PARAMS, broadcastIndex, thresholdValue } from './compositionKernels'
 import { broadcastOf, planComposition, stepOperands, type CompositionDocument, type CompositionPlan, type DocumentOperator, type PlannedField, type PlannedStep } from './compositionPlan'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 export type CompositionValues = Float32Array | Float64Array | Int32Array | BigInt64Array | number[]
+/** an input field's values already in a storage buffer of the renderer's device (a three storage node: a held field of another run, a field put on the device
+ *  once): bound where they are, never uploaded, rewritten or freed by this run */
+export interface DeviceValues { isStorageBufferNode: true }
+/** the floats each device-only buffer holds (its attribute's own array is one element: the device buffer is the store) */
+const elementsOf = new WeakMap<object, number>()
+const onDevice = (v: unknown): v is DeviceValues => !!v && (v as { isStorageBufferNode?: boolean }).isStorageBufferNode === true
 
 export interface HeldField { field: PlannedField; node: any; attribute: any; size: number }
 
@@ -58,7 +64,21 @@ function deviceBuffer(renderer: any, elements: number): any {
     label: `composition buffer of ${count} floats`, size: 4 * count,
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
   })
+  elementsOf.set(node, count)
   return node
+}
+
+/** a compiled program: its passes, the storage slots a step points at its buffers, and the uniforms a step sets (UNIFORM_PARAMS) */
+interface Program { nodes: any[]; slots: any[]; uniforms: Map<string, any> }
+
+/** a field's values put on the renderer's device ONCE, as a storage buffer an input binds where it is (`DeviceValues`): written by the device's queue, no copy kept
+ *  on the host; `release` frees it. For a field many runs read (a volume sliced again and again). Without an initialised device: a storage node with its array */
+export function putOnDevice(renderer: WebGPURenderer, values: ArrayLike<number>): { values: DeviceValues; release: () => void } {
+  const r = renderer as any, device: GPUDevice | undefined = r.backend?.device
+  if (!device) { const node = upload(Float32Array.from(values), 'float'); return { values: node, release: () => destroy(r, node) } }
+  const node = deviceBuffer(r, values.length)
+  device.queue.writeBuffer(r.backend.get(node.value).buffer, 0, (values instanceof Float32Array ? values : Float32Array.from(values)) as Float32Array<ArrayBuffer>)
+  return { values: node, release: () => { const b = r.backend.get(node.value).buffer as GPUBuffer | undefined; b?.destroy(); destroy(r, node) } }
 }
 
 const shapeOf = (m: PlannedField['manifold']) => ({ kind: m.kind, shape: m.shape ?? null, count: m.count ?? null })
@@ -79,13 +99,14 @@ export class DescribedComposition {
   /** device buffers destroyed by `dispose` */
   freed = 0
   disposed = false
-  #steps: { program: { nodes: any[]; slots: any[] }; buffers: any[] }[] = []
-  #programs = new Map<string, { nodes: any[]; slots: any[] }>()
+  #steps: { program: Program; buffers: any[]; uniforms: Record<string, number> }[] = []
+  #programs = new Map<string, Program>()
+  #borrowed = new Set<string>()
   #buffers = new Map<string, any>()
   #made: any[] = []
   #usedArrays: string[] = []
 
-  constructor(renderer: WebGPURenderer, document: CompositionDocument, given: { arrays?: Record<string, CompositionValues>; inputs?: Record<string, CompositionValues>; budgetBytes?: number }) {
+  constructor(renderer: WebGPURenderer, document: CompositionDocument, given: { arrays?: Record<string, CompositionValues>; inputs?: Record<string, CompositionValues | DeviceValues>; budgetBytes?: number }) {
     const started = performance.now()
     this.renderer = renderer; this.document = document
     // the device's limit on storage buffers a program binds: a program over it would fail validation and never run, so the plan stops fusing before it
@@ -106,13 +127,18 @@ export class DescribedComposition {
     }
     for (const id of plan.inputs) {
       const f = plan.fields.get(id)!, v = given.inputs?.[id]
+      if (onDevice(v)) {   // on the device already: bound where it is
+        const holds = elementsOf.get(v) ?? (v as any).value?.count
+        if (holds !== undefined && holds < f.size) throw new Error(`the input field '${id}' needs ${f.size} values, its device buffer holds ${holds}`)
+        this.#buffers.set(id, v); this.#borrowed.add(id); continue
+      }
       if (!v || v.length !== f.size) throw new Error(`the input field '${id}' needs ${f.size} values, given ${v?.length ?? 'none'}`)
       this.#buffers.set(id, upload(v, 'float')); this.uploads++
     }
     const pool = plan.slots.map((n) => deviceBuffer(renderer, n))
     for (const [id, s] of plan.slotOf) this.#buffers.set(id, pool[s])
     for (const id of plan.held) if (!this.#buffers.has(id)) this.#buffers.set(id, deviceBuffer(renderer, plan.fields.get(id)!.size))
-    this.#made = [...plan.inputs, ...plan.held].map((id) => this.#buffers.get(id)).concat(pool)
+    this.#made = [...plan.inputs.filter((id) => !this.#borrowed.has(id)), ...plan.held].map((id) => this.#buffers.get(id)).concat(pool)
     for (const st of plan.steps) this.#emit(st)
     for (const id of plan.held) {
       const node = this.#buffers.get(id), f = plan.fields.get(id)!
@@ -139,6 +165,7 @@ export class DescribedComposition {
       if (only && !only(this.plan.steps[k]!)) return
       if (inCall.has(st.program)) flush()
       st.program.slots.forEach((slot, j) => { slot.value = st.buffers[j] })
+      for (const [name, node] of st.program.uniforms) node.value = st.uniforms[name]
       call.push(...st.program.nodes); inCall.add(st.program)
     })
     flush()
@@ -164,6 +191,7 @@ export class DescribedComposition {
   setInput(id: string, values: CompositionValues): void {
     const f = this.plan.fields.get(id)
     if (!this.plan.inputs.includes(id) || !f) throw new Error(`'${id}' is not an input field of the composition`)
+    if (this.#borrowed.has(id)) throw new Error(`the input field '${id}' is bound where it is on the device: write it where it is held`)
     if (values.length !== f.size) throw new Error(`the input field '${id}' needs ${f.size} values, given ${values.length}`)
     const attribute = this.#buffers.get(id).value
     attribute.array.set(values); attribute.needsUpdate = true
@@ -185,18 +213,22 @@ export class DescribedComposition {
     const shared = [...new Set(ids.map((id) => this.#buffers.get(id)))]
     const describe = (id: string) => (plan.fields.has(id) ? [field(id).channels, shapeOf(field(id).manifold)] : [plan.arrays.get(id)!.dtype, plan.arrays.get(id)!.shape])
     const roles = (m: DocumentOperator) => Object.keys(m.inputs).sort()
-    const key = JSON.stringify([op.form, p, roles(op), ids.map(describe), ids.map((id) => shared.indexOf(this.#buffers.get(id))),
+    // the numbers a form reads from a uniform (an offset: a slice's index) are no part of its program's structure: every step of the form and shapes shares one program
+    const lifted = UNIFORM_PARAMS[op.form] ?? [], uniforms = Object.fromEntries(lifted.map((k) => [k, Number(p[k])]))
+    const structural = lifted.length ? Object.fromEntries(Object.entries(p).filter(([k]) => !lifted.includes(k))) : p
+    const key = JSON.stringify([op.form, structural, roles(op), ids.map(describe), ids.map((id) => shared.indexOf(this.#buffers.get(id))),
       st.gather ? [roles(st.gather), describe(st.gather.output)] : null, st.stacked.map((m) => [roles(m), m.params ?? null]),
       st.epilogue.map((e) => [e.operator.form, e.role, e.operator.params ?? null, describe(e.operator.output)])])
     const buffers = shared.map((b) => b.value), known = this.#programs.get(key)
-    if (known) { this.#steps.push({ program: known, buffers }); return }
+    if (known) { this.#steps.push({ program: known, buffers, uniforms }); return }
     const slots = shared.map((b, j) => {
       const node = storage(b.value, b.value.array instanceof Int32Array ? 'int' : 'float', b.value.count)
       node.name = `buffer${j}`
       return j === 0 ? node : node.toReadOnly()
     })
-    const program = { nodes: [] as any[], slots }
-    this.#programs.set(key, program); this.#steps.push({ program, buffers })
+    const program: Program = { nodes: [], slots, uniforms: new Map() }
+    for (const name of lifted) program.uniforms.set(name, uniform(uniforms[name], 'int'))
+    this.#programs.set(key, program); this.#steps.push({ program, buffers, uniforms })
     const buffer = (id: string) => slots[shared.indexOf(this.#buffers.get(id))]
     const out = slots[0], last = field(st.output), integer = last.valueType === 'integer'
 
@@ -231,13 +263,14 @@ export class DescribedComposition {
     const scratch = (elements: number) => { const node = deviceBuffer(this.renderer, elements); this.#made.push(node); return node }
     const kernel = KERNELS[op.form]
     if (!kernel) throw new Error(`operator '${op.id}': the form '${op.form}' has no kernel`)
-    kernel({ step: st, operator: op, params: p, field, arrayShape: (id) => plan.arrays.get(id)!.shape, buffer, write, pointwise: (m, running, i) => pointwise(m, running, i), pass, scratch })
+    const uniformOf = (name: string) => { const u = program.uniforms.get(name); if (!u) throw new Error(`the form '${op.form}' declares no uniform '${name}'`); return u }
+    kernel({ step: st, operator: op, params: p, field, arrayShape: (id) => plan.arrays.get(id)!.shape, buffer, write, pointwise: (m, running, i) => pointwise(m, running, i), pass, scratch, uniform: uniformOf })
   }
 }
 
 /** run a described composition on the charts' renderer: planned, checked against the budget, made once and run once; keep the returned engine to run again,
  *  set inputs, read a held field and dispose */
 export function runComposition(renderer: WebGPURenderer, document: CompositionDocument,
-  given: { arrays?: Record<string, CompositionValues>; inputs?: Record<string, CompositionValues>; budgetBytes?: number }): DescribedComposition {
+  given: { arrays?: Record<string, CompositionValues>; inputs?: Record<string, CompositionValues | DeviceValues>; budgetBytes?: number }): DescribedComposition {
   return new DescribedComposition(renderer, document, given).run()
 }

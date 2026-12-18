@@ -1811,6 +1811,7 @@ const std::vector<OperationDeclaration> kLibrary = {
    {"surface", "0", "real"}, {"line", "0", "vector3"}, false, "",
    {{"cells", "exact (piecewise linear)", {{"spectral.isoline", "bindings/wasm/src/nxr_compute_wasm.cpp"}}}},
    {{"TS CPU", "levelCurve", ""},
+    {"TS CPU", "levelSegments (charts/src/views/levelCurves.ts: a surface's crossing of a volume's voxel plane)", ""},
     {"C++", "spectral.isoline", "bindings/wasm/src/nxr_compute_wasm.cpp"}}},
   {"L-DR04", "streamline / steepest path of a field", "draw", 1, "geometry",
    {"draw"},
