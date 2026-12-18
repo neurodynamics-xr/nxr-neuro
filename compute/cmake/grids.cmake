@@ -7,6 +7,7 @@ target_sources(nxr_compute PRIVATE
   src/grids/combine.cpp
   src/grids/congruence_norms.cpp
   src/grids/crossspectral_measures.cpp
+  src/grids/product_distance.cpp
   src/grids/distance_pairs.cpp
   src/grids/edges.cpp
   src/grids/extent.cpp

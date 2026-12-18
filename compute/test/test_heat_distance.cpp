@@ -22,6 +22,7 @@
 #include "nxr/geometry/heat_distance.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/surface_arrays.h"
+#include "nxr/grids/product_distance.h"
 
 #include "geometrycentral/surface/heat_method_distance.h"
 #include "geometrycentral/surface/manifold_surface_mesh.h"
@@ -308,7 +309,32 @@ int main() {
     }
   }
 
-  // ── 6. pieces and refusals ──
+  // ── 6. a product ball: a sphere x a time line placed by a speed, against the composed formula (no solve on the product) ──
+  {
+    const Mesh s = icosphere(3);
+    const auto surface = nxr::geometry::surfaceArrays(s.V.data(), s.nV(), s.F.data(), s.nF());
+    const int nT = 50, centreVertex = 5, centreSample = 20;
+    const double dt = 0.004, speed = 25.0;   // s and mm/s: a sample is 0.1 mm at this speed (the sphere in mm)
+    const Eigen::VectorXd onSphere = hd::Solver(hd::fromSurface(surface, false), 1.0, hd::Boundary::neumann).distances({{centreVertex}}).col(0);
+    Eigen::VectorXd onLine(nT);
+    for (int k = 0; k < nT; ++k) onLine[k] = std::abs(k - centreSample) * dt;
+    const double radius = 0.6;
+    auto t0 = Clock::now();
+    const std::vector<std::int64_t> ball = nxr::selection::within_product_distance({onSphere, onLine}, {1.0, speed}, radius);
+    const double took = seconds(t0);
+    std::vector<std::int64_t> brute;
+    for (int k = 0; k < nT; ++k)
+      for (int v = 0; v < s.nV(); ++v)
+        if (std::hypot(onSphere[v], speed * onLine[k]) <= radius) brute.push_back(v + static_cast<std::int64_t>(s.nV()) * k);
+    std::printf("product ball (sphere %d x line %d): %zu members (the composed formula: %zu), %.4f s\n", s.nV(), nT, ball.size(), brute.size(), took);
+    CHECK(ball == brute);
+    CHECK(!ball.empty() && std::binary_search(ball.begin(), ball.end(), centreVertex + static_cast<std::int64_t>(s.nV()) * centreSample));
+    bool refused = false;
+    try { nxr::selection::within_product_distance({onSphere, onLine}, {1.0, 0.0}, radius); } catch (const std::invalid_argument&) { refused = true; }
+    CHECK(refused);   // a factor not placed (no scale) has no distance in the product's length
+  }
+
+  // ── 7. pieces and refusals ──
   {
     const vc::VolumeComplex one = kuhnCube(3);
     vc::Positions P(2 * one.count(0), 3);
