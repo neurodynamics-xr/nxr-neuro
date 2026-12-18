@@ -1875,6 +1875,7 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
     rq.to_cell = op->row().value("to_cell", std::string("0"));
     rq.from_value_type = op->row().value("from_value_type", std::string("scalar"));
     rq.to_value_type = op->row().value("to_value_type", std::string("scalar"));
+    if (rq.to_cell != "0") rq.to_value_type.reset();   // rows on the cells of several ranks (eigenvectors: vertices | edges | faces) carry no value type of their own
     if (op->row().value("layout", std::string()) == "dense") {
       if (op->array("values")->dtype().rfind("complex", 0) == 0) throw Refused("'" + op->name() + "' is complex: a stored operator's values are real");
       rq.values = memory_input(*op->array("values"), "values");
