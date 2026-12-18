@@ -17,12 +17,18 @@ export interface Description {
   fields: Array<{
     id: string;
     name: string;
-    /** {id, kind: lattice, shape: [D, H, W]} (a voxel grid, W fastest) or {id, kind: points | line | surface, count, cells: [vertices, edges, faces, volumes] (null when not recorded)} */
+    /** {id, kind: lattice, shape: [D, H, W]} (a voxel grid, W fastest) or {id, kind: points | line | surface | product, count, cells: [vertices, edges, faces, volumes] (null when not recorded)} */
     manifold: { [key: string]: unknown };
     /** the cells its values lie on: 0 vertices (a lattice's voxels), 1 edges, 2 faces, 3 volumes */
     rank: number;
     channels: number;
+    /** the numbers a cell (the channels): a made expression's declared components, one formula each */
+    components?: number;
     value_type: string | null;
+    /** a made expression's declared unit (the empty text: dimensionless) */
+    unit?: string;
+    /** a made expression of 2 or more components: the frame its components are in (tangent only on a surface) */
+    frame?: "ambient" | "tangent";
   }>;
   operators: Array<{
     /** the Operator's id */
@@ -178,7 +184,7 @@ export interface SessionOperation {
   /** the copy that proposed it (a UUIDv7 a copy) */
   origin: string;
   /** the operation */
-  name: "open_subject" | "close_subject" | "make_selection" | "combine_selections" | "select" | "store" | "set_address" | "address_coarser" | "address_finer" | "address_move" | "address_level" | "set_grid_mode" | "store_grid_tree" | "seek" | "set_rate" | "play" | "pause" | "set_loop" | "set_span" | "set_clip_span" | "set_cell_span" | "undo" | "redo" | "set_navigation_preset" | "set_heading" | "turn_left" | "turn_right" | "step_forward" | "step_backward" | "add_display_layer" | "remove_display_layer" | "update_display_layer" | "set_visible" | "move_display_layer" | "set_look" | "set_slot" | "set_active_display_layer" | "release" | "eigensolve" | "filterbank_design" | "exterior_calculus" | "analytic_surface" | "run";
+  name: "open_subject" | "close_subject" | "make_selection" | "combine_selections" | "select" | "store" | "set_address" | "address_coarser" | "address_finer" | "address_move" | "address_level" | "set_grid_mode" | "store_grid_tree" | "seek" | "set_rate" | "play" | "pause" | "set_loop" | "set_span" | "set_clip_span" | "set_cell_span" | "undo" | "redo" | "set_navigation_preset" | "set_heading" | "turn_left" | "turn_right" | "step_forward" | "step_backward" | "add_display_layer" | "remove_display_layer" | "update_display_layer" | "set_visible" | "move_display_layer" | "set_look" | "set_slot" | "set_active_display_layer" | "release" | "eigensolve" | "filterbank_design" | "exterior_calculus" | "parametric" | "run";
   /** its arguments by name: ids as text, numbers, names; never an array of values (arrays travel once, under their object's id) */
   arguments: { [key: string]: unknown };
   /** the made objects whose arrays it needs (make_selection) */

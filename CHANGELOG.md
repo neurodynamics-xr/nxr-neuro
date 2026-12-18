@@ -3,6 +3,17 @@
 ## Unreleased (0.5.26 to 0.5.39)
 
 ### Added
+- TYPED EXPRESSIONS AND PARAMETRIC MANIFOLDS: an analytic field is an expression on a manifold and an analytic manifold is cells plus an expression, never a library
+  row a shape. An `expression` operator takes one formula or a list of formulas (one a component) and DECLARES its result: `components`, `value_type`
+  (scalar, vector, labelling; complex refused for now), `frame` (ambient, or tangent for 2 or 3 components on a surface), `unit` (default dimensionless, recorded,
+  never inferred) and `rank`. `check_fits` checks the declaration against the manifold's attributes before anything runs and refuses naming the attribute: a
+  count of components other than the formulas', a tangent frame off a surface, a rank the manifold has no cells of, and any rank above 0 (a formula gives point
+  values; a 1-form is d0 of a vertex expression, composed). A formula on a PRODUCT reads the coordinates of every factor (sensors x time offers x y z and time).
+  `Session.parametric(domain, positions, coordinate_system?)` (Python `Session.parametric`, web `session.parametric`) makes a surface from the cells of a
+  domain, the triangulated lattice (`{"lattice": {"vertices", "origin", "spacing"}}`, coordinates u v, L-M26) or the icosahedral subdivision of the unit sphere
+  (`{"icosahedral": {"subdivisions"}}`, coordinates x y z, L-M27), with positions given by three formulas of the domain's coordinates, evaluated once on the CPU;
+  the same domain and formulas make the same id. It replaces the session's `analytic_surface` (a sphere and a plane), which had one library row for two shapes:
+  a sphere of radius 50 is `parametric({"icosahedral": {"subdivisions": 4}}, ["50*x", "50*y", "50*z"])`.
 - A volume is storable: `add volume` (`io::task::add_volume`, `nn.add.volume`, `nxr.add.volume`, MATLAB) stores a lattice of voxels with its voxel-to-mm
   transform in the form the MRI importer stores a volume (now one shared function, `lattice_volume_spec`); a stored volume reads back its `shape`, `axes` and
   `voxel_to_mm`. The session stores a made volume (and a made field on it) under its own id, as it stores a made line, surface, points or product.

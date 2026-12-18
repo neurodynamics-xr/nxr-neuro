@@ -2,6 +2,7 @@
 #include "makes.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <optional>
@@ -9,7 +10,8 @@
 #include <stdexcept>
 
 #include "nxr/exterior_calculus/dec.h"
-#include "nxr/geometry/analytic_surfaces.h"
+#include "nxr/geometry/cell_domains.h"
+#include "nxr/linear_algebra/expression.h"
 #include "nxr/io/identity.h"
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/pipelines/eigen.h"
@@ -104,7 +106,7 @@ std::vector<std::string> roles(const std::string& operation, const Json& argumen
     for (const auto k : members) r.push_back("filter_" + std::to_string(k));
     return r;
   }
-  if (operation == "analytic_surface") return {"surface"};
+  if (operation == "parametric") return {"surface"};
   if (operation == "exterior_calculus") return {"triangulation", "d0", "d1", "hodge0", "hodge1", "hodge2", "hodge1Inverse"};
   if (operation == "eigensolve") {
     std::vector<std::string> r{"line", "eigenvalues", "kinds"};
@@ -306,52 +308,135 @@ Made exterior_calculus(const std::shared_ptr<cl::Manifold>& surface, const Json&
 }
 
 namespace {
-double number_named(const Json& a, const char* key, std::optional<double> fallback) {
-  if (!a.contains(key) || a[key].is_null()) {
-    if (fallback) return *fallback;
-    throw std::invalid_argument(std::string("analytic_surface: `") + key + "` is required");
-  }
-  if (!a[key].is_number()) throw std::invalid_argument(std::string("analytic_surface: `") + key + "` is a number");
-  return a[key].get<double>();
+const char* kParametric = "parametric: ";
+
+// a number of a domain's parameters, a whole number or a finite number, by name in an object
+double number_in(const Json& j, const std::string& what) {
+  if (!j.is_number()) throw std::invalid_argument(kParametric + what + " is a number, not " + j.dump());
+  const double x = j.get<double>();
+  if (!std::isfinite(x)) throw std::invalid_argument(kParametric + what + " is a finite number");
+  return x;
 }
-std::int64_t whole_named(const Json& a, const char* key) {
-  const double x = number_named(a, key, std::nullopt);
-  if (!std::isfinite(x) || x != std::floor(x) || std::abs(x) > 1e9) throw std::invalid_argument(std::string("analytic_surface: `") + key + "` is a whole number");
+std::int64_t whole_in(const Json& j, const std::string& what) {
+  const double x = number_in(j, what);
+  if (x != std::floor(x) || std::abs(x) > 1e9) throw std::invalid_argument(kParametric + what + " is a whole number, not " + j.dump());
   return static_cast<std::int64_t>(x);
+}
+// a pair [a, b] of numbers, or the default
+std::array<double, 2> pair_in(const Json& domain, const char* key, std::array<double, 2> fallback) {
+  if (!domain.contains(key)) return fallback;
+  const Json& j = domain[key];
+  if (!j.is_array() || j.size() != 2) throw std::invalid_argument(std::string(kParametric) + "the lattice's `" + key + "` is two numbers [u, v], not " + j.dump());
+  return {number_in(j[0], std::string("the lattice's ") + key), number_in(j[1], std::string("the lattice's ") + key)};
+}
+
+struct Domain {
+  std::string kind;          // "lattice" | "icosahedral"
+  std::string row;           // the operations library's row of its cells
+  Json stated;               // its parameters with their defaults stated
+};
+
+Domain domain_of(const Json& a) {
+  if (!a.contains("domain") || !a["domain"].is_object() || a["domain"].size() != 1)
+    throw std::invalid_argument(std::string(kParametric) + "`domain` is {\"lattice\": {...}} or {\"icosahedral\": {...}}: the cells the positions are given to");
+  const std::string kind = a["domain"].begin().key();
+  const Json& d = a["domain"].begin().value();
+  if (!d.is_object()) throw std::invalid_argument(std::string(kParametric) + "the domain '" + kind + "' takes its parameters as an object");
+  if (kind == "lattice") {
+    if (!d.contains("vertices") || !d["vertices"].is_array() || d["vertices"].size() != 2)
+      throw std::invalid_argument(std::string(kParametric) + "the lattice's `vertices` is [vertices along u, vertices along v]");
+    const std::int64_t nu = whole_in(d["vertices"][0], "the lattice's vertices along u"), nv = whole_in(d["vertices"][1], "the lattice's vertices along v");
+    const auto origin = pair_in(d, "origin", {0.0, 0.0}), spacing = pair_in(d, "spacing", {1.0, 1.0});
+    return {kind, "L-M26", Json{{"vertices", Json::array({nu, nv})}, {"origin", Json::array({origin[0], origin[1]})}, {"spacing", Json::array({spacing[0], spacing[1]})}}};
+  }
+  if (kind == "icosahedral") {
+    if (!d.contains("subdivisions")) throw std::invalid_argument(std::string(kParametric) + "the icosahedral domain's `subdivisions` is required");
+    return {kind, "L-M27", Json{{"subdivisions", whole_in(d["subdivisions"], "the icosahedral domain's subdivisions")}}};
+  }
+  throw std::invalid_argument(std::string(kParametric) + "`domain` is lattice or icosahedral, not '" + kind + "'");
+}
+
+std::vector<std::string> formulas_of(const Json& a) {
+  if (!a.contains("positions") || !a["positions"].is_array() || a["positions"].size() != 3)
+    throw std::invalid_argument(std::string(kParametric) + "`positions` is three formulas, one each of x, y and z of the coordinate system" +
+                                (a.contains("positions") && a["positions"].is_array() ? " (" + std::to_string(a["positions"].size()) + " given)" : std::string()));
+  std::vector<std::string> out;
+  for (const auto& f : a["positions"]) {
+    if (!f.is_string()) throw std::invalid_argument(std::string(kParametric) + "a position formula is text, not " + f.dump());
+    out.push_back(f.get<std::string>());
+  }
+  return out;
+}
+
+Json coordinate_system_of(const Json& a) {
+  if (!a.contains("coordinate_system") || a["coordinate_system"].is_null()) return Json();
+  if (a["coordinate_system"].is_string()) return Json{{"name", a["coordinate_system"]}};
+  return a["coordinate_system"];
 }
 }  // namespace
 
-Json analytic_surface_parameters(const Json& a) {
-  const std::string shape = a.contains("shape") && a["shape"].is_string() ? a["shape"].get<std::string>() : std::string();
-  if (shape == "sphere") return Json{{"shape", "sphere"}, {"subdivisions", whole_named(a, "subdivisions")}, {"radius", number_named(a, "radius", 1.0)}};
-  if (shape == "plane")
-    return Json{{"shape", "plane"}, {"vertices_x", whole_named(a, "vertices_x")}, {"vertices_y", whole_named(a, "vertices_y")},
-                {"width_x", number_named(a, "width_x", std::nullopt)}, {"width_y", number_named(a, "width_y", std::nullopt)}};
-  throw std::invalid_argument("analytic_surface: `shape` is sphere or plane, not '" + shape + "'");
-}
-
-std::string analytic_surface_id(const Json& a) {
-  const Json parameters = analytic_surface_parameters(a);
-  return io::made_id(io::derivation_id("L-M26", {}, parameters, "analytic_surface 1"), "surface");
-}
-
-Made analytic_surface(const Json& a) {
-  const Json p = analytic_surface_parameters(a);
-  const std::string shape = p["shape"].get<std::string>();
-  geometry::analytic::AnalyticSurface mesh;
-  if (shape == "sphere") {
-    const auto k = p["subdivisions"].get<std::int64_t>();
-    if (k < 0 || k > geometry::analytic::kMaxSphereSubdivisions) throw std::invalid_argument("sphere: subdivisions is a whole number from 0 to " + std::to_string(geometry::analytic::kMaxSphereSubdivisions));
-    mesh = geometry::analytic::sphere(static_cast<int>(k), p["radius"].get<double>());
-  } else {
-    const auto nx = p["vertices_x"].get<std::int64_t>(), ny = p["vertices_y"].get<std::int64_t>();
-    if (nx < 2 || ny < 2 || nx > 1000000 || ny > 1000000) throw std::invalid_argument("plane: at least two vertices along x and along y, at most 1,000,000");
-    mesh = geometry::analytic::plane(static_cast<int>(nx), static_cast<int>(ny), p["width_x"].get<double>(), p["width_y"].get<double>());
+Json parametric_parameters(const Json& a) {
+  const Domain d = domain_of(a);
+  Json formulas = Json::array();
+  for (const auto& text : formulas_of(a)) {
+    try {
+      formulas.push_back(nxr::operators::Expression::parse(text).canonical());   // equal formulas written differently (spaces) make the same manifold
+    } catch (const std::invalid_argument& e) {
+      throw std::invalid_argument(std::string(kParametric) + "the formula '" + text + "': " + e.what());
+    }
   }
-  const std::string name = a.contains("name") && a["name"].is_string() && !a["name"].get<std::string>().empty() ? a["name"].get<std::string>() : shape;
-  const std::int64_t V = mesh.n_vertices(), F = mesh.n_faces();
+  return Json{{"domain", Json{{d.kind, d.stated}}}, {"positions", formulas}, {"coordinate_system", coordinate_system_of(a)}};
+}
+
+std::string parametric_id(const Json& a) {
+  const Domain d = domain_of(a);
+  return io::made_id(io::derivation_id(d.row, {}, parametric_parameters(a), "parametric 1"), "surface");
+}
+
+Made parametric(const Json& a) {
+  const Domain d = domain_of(a);
+  const Json parameters = parametric_parameters(a);
+  geometry::domain::TriangulatedDomain cells;
+  if (d.kind == "lattice") {
+    const Json& s = d.stated;
+    cells = geometry::domain::triangulated_lattice(s["vertices"][0].get<std::int64_t>(), s["vertices"][1].get<std::int64_t>(), s["origin"][0].get<double>(), s["origin"][1].get<double>(),
+                                                   s["spacing"][0].get<double>(), s["spacing"][1].get<double>());
+  } else {
+    const auto k = d.stated["subdivisions"].get<std::int64_t>();
+    if (k < 0 || k > geometry::domain::kMaxIcosahedralSubdivisions)
+      throw std::invalid_argument(std::string(kParametric) + "the icosahedral domain's subdivisions is a whole number from 0 to " + std::to_string(geometry::domain::kMaxIcosahedralSubdivisions));
+    cells = geometry::domain::icosahedral_subdivision(static_cast<int>(k));
+  }
+  // the positions: each formula over the domain's coordinates, evaluated once, here, over every vertex (columns of the domain's points)
+  const std::size_t n = static_cast<std::size_t>(cells.n_points()), dims = cells.coordinates.size();
+  std::vector<std::vector<double>> columns(dims, std::vector<double>(n));
+  for (std::size_t v = 0; v < n; ++v)
+    for (std::size_t c = 0; c < dims; ++c) columns[c][v] = cells.points[v * dims + c];
+  Json offered = Json::array();
+  for (const auto& name : cells.coordinates) offered.push_back(name);
+  std::vector<double> positions(3 * n);
+  std::vector<double> values(n);
+  const auto texts = formulas_of(a);
+  for (std::size_t axis = 0; axis < 3; ++axis) {
+    const auto e = nxr::operators::Expression::parse(texts[axis]);
+    std::vector<const double*> read;
+    for (const auto& variable : e.variables()) {
+      const auto at = std::find(cells.coordinates.begin(), cells.coordinates.end(), variable);
+      if (at == cells.coordinates.end())
+        throw std::invalid_argument(std::string(kParametric) + "the formula '" + texts[axis] + "' reads '" + variable + "', which the " + d.kind + " domain does not offer (it offers " + offered.dump() + ")");
+      read.push_back(columns[static_cast<std::size_t>(at - cells.coordinates.begin())].data());
+    }
+    e.evaluate(read, n, values.data());
+    for (std::size_t v = 0; v < n; ++v) {
+      if (!std::isfinite(values[v]))
+        throw std::invalid_argument(std::string(kParametric) + "the formula '" + texts[axis] + "' is not finite at vertex " + std::to_string(v) + " (" + std::to_string(values[v]) + ")");
+      positions[3 * v + axis] = values[v];
+    }
+  }
+  const std::string name = a.contains("name") && a["name"].is_string() && !a["name"].get<std::string>().empty() ? a["name"].get<std::string>() : d.kind;
+  const std::int64_t V = cells.n_points(), F = cells.n_faces();
   Made made;
-  made.push_back(cl::Manifold::surface(cl::memory_source(std::move(mesh.positions), {V, 3}), cl::memory_source(std::move(mesh.faces), {F, 3}), name, nullptr, Json(), Json(),
+  made.push_back(cl::Manifold::surface(cl::memory_source(std::move(positions), {V, 3}), cl::memory_source(std::move(cells.faces), {F, 3}), name, nullptr, Json(), parameters["coordinate_system"],
                                        id_of(a, "surface")));
   return made;
 }

@@ -1,6 +1,6 @@
 # The charts on nxr-neuro's classes: two checks in one page
 
-- **A. Objects made from attributes and formulas, with no file.** An analytic sphere (the session's `analytic_surface`) and a volume
+- **A. Objects made from attributes and formulas, with no file.** A sphere (the session's `parametric`: the icosahedral subdivision, subdivisions 4, positions `50*x`, `50*y`, `50*z`) and a volume
   (`Manifold.volume`), each with a field whose values are a formula in the manifold's own coordinates (an `expression` operator run by
   `operations.execute`).
 - **B. Objects read from a dataset.** A subject's surface and volume, each with a field on it, opened from a folder through the core's browser face.
@@ -22,7 +22,7 @@ A dataset for B, written by the Python face:
 import numpy as np, nxr_neuro as nn
 nn.create.dataset(dataset="dataset"); nn.create.subject(dataset="dataset", name="S1")
 session = nn.Session(); session.open_subject("dataset", "S1")
-sphere = session.object(session.analytic_surface("sphere", subdivisions=4, radius=50.0, name="sphere")["arguments"]["made"]["surface"])
+sphere = session.object(session.parametric({"icosahedral": {"subdivisions": 4}}, ["50*x", "50*y", "50*z"], name="sphere")["arguments"]["made"]["surface"])
 p = np.asarray(sphere.array("positions"), dtype=np.float64)
 session.store(nn.Field.made(sphere, ((p[:, 2] / 50) * np.cos(3 * np.arctan2(p[:, 1], p[:, 0]))).astype(np.float32), name="pattern"), name="pattern")
 lattice = nn.Manifold.volume([24, 24, 24], voxel_to_mm=np.array([[4, 0, 0, -46], [0, 4, 0, -46], [0, 0, 4, -46], [0, 0, 0, 1]], float).ravel(), name="lattice")

@@ -388,7 +388,7 @@ test_surface_repair	unit
 test_volume_conventions	unit
 layering_expression_users	guard
 test_make_operators	unit
-test_analytic_surface	unit
+test_parametric	unit
 test_store_schema	unit
 test_identity	unit
 test_object_store	unit

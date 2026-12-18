@@ -1831,10 +1831,10 @@
             "eigensolve",
             "filterbank_design",
             "exterior_calculus",
-            "analytic_surface",
+            "parametric",
             "run"
           ],
-          "$comment": "eigensolve, filterbank_design and exterior_calculus MAKE OPERATORS (manifold operations, family manifold-op): its proposal names its made objects' ids in arguments.made ({role: id}); the copy that orders the operations computes them and lists them in `arrays`, so every other copy receives them whole and computes nothing. analytic_surface (L-M26) makes one surface manifold from parameters, `shape` sphere (`subdivisions`, `radius`) or plane (`vertices_x`, `vertices_y`, `width_x`, `width_y`): its id is the derivation's (the same parameters, the same id; made.surface). run ({description, device}: a description, $defs.description) is applied by the copy with an engine for the device, which puts the held outputs as made fields; the others record it. A move under the screen preset (set_address, address_coarser, address_finer, address_move, address_level, set_navigation_preset, step_forward, step_backward) may be given the screen's directions in its arguments (right, up, view: three 3-vectors, the host's camera, which the session does not hold); it is sent to the other copies resolved (a set_address and a set_heading), without them; a change TO the screen preset keeps the directions it was given"
+          "$comment": "eigensolve, filterbank_design and exterior_calculus MAKE OPERATORS (manifold operations, family manifold-op): its proposal names its made objects' ids in arguments.made ({role: id}); the copy that orders the operations computes them and lists them in `arrays`, so every other copy receives them whole and computes nothing. parametric (L-M26 triangulated lattice, L-M27 icosahedral subdivision) makes one surface manifold: the cells of `domain` ({lattice: {vertices: [nu, nv], origin, spacing}} in coordinates u v, or {icosahedral: {subdivisions}} on the unit sphere in coordinates x y z) with `positions`, three formulas of the domain's coordinates, evaluated once on the CPU; optional `coordinate_system` and `name`: its id is the derivation's (the same domain and formulas, the same id; made.surface). run ({description, device}: a description, $defs.description) is applied by the copy with an engine for the device, which puts the held outputs as made fields; the others record it. A move under the screen preset (set_address, address_coarser, address_finer, address_move, address_level, set_navigation_preset, step_forward, step_backward) may be given the screen's directions in its arguments (right, up, view: three 3-vectors, the host's camera, which the session does not hold); it is sent to the other copies resolved (a set_address and a set_heading), without them; a change TO the screen preset keeps the directions it was given"
         },
         "arguments": {
           "type": "object",
@@ -2256,7 +2256,7 @@
               },
               "manifold": {
                 "type": "object",
-                "description": "{id, kind: lattice, shape: [D, H, W]} (a voxel grid, W fastest) or {id, kind: points | line | surface, count, cells: [vertices, edges, faces, volumes] (null when not recorded)}"
+                "description": "{id, kind: lattice, shape: [D, H, W]} (a voxel grid, W fastest) or {id, kind: points | line | surface | product, count, cells: [vertices, edges, faces, volumes] (null when not recorded)}"
               },
               "rank": {
                 "type": "integer",
@@ -2267,11 +2267,27 @@
               "channels": {
                 "type": "integer"
               },
+              "components": {
+                "type": "integer",
+                "description": "the numbers a cell (the channels): a made expression's declared components, one formula each"
+              },
               "value_type": {
                 "type": [
                   "string",
                   "null"
                 ]
+              },
+              "unit": {
+                "type": "string",
+                "description": "a made expression's declared unit (the empty text: dimensionless)"
+              },
+              "frame": {
+                "type": "string",
+                "enum": [
+                  "ambient",
+                  "tangent"
+                ],
+                "description": "a made expression of 2 or more components: the frame its components are in (tangent only on a surface)"
               }
             },
             "required": [

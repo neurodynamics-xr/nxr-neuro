@@ -148,8 +148,8 @@ Operation Session::propose(std::string name, Json arguments) const {
   if (const auto roles = makes::roles(op.name, op.arguments, [this](const std::string& id) { return object(id); }); !roles.empty() && !op.arguments.contains("made")) {
     op.arguments["made"] = Json::object();
     for (const auto& r : roles) op.arguments["made"][r] = io::uuid7();
-    if (op.name == "analytic_surface") {   // no inputs: the same parameters make the same surface, with the same id in every copy and run
-      try { op.arguments["made"]["surface"] = makes::analytic_surface_id(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
+    if (op.name == "parametric") {   // no inputs: the same domain and formulas make the same surface, with the same id in every copy and run
+      try { op.arguments["made"]["surface"] = makes::parametric_id(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
     }
   }
   return op;
@@ -585,13 +585,13 @@ bool Session::dispatch(const Operation& op, State& s) {
     return false;
   }
 
-  if (n == "analytic_surface") {
+  if (n == "parametric") {
     const Json ids = a.value("made", Json::object());
-    if (ids.empty()) throw Refused("analytic_surface: its made objects have no ids (propose it)");
-    bool held = true;   // the same parameters made it before, or the sequencer's echo brought it
+    if (ids.empty()) throw Refused("parametric: its made objects have no ids (propose it)");
+    bool held = true;   // the same domain and formulas made it before, or the sequencer's echo brought it
     for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
     if (held) return false;
-    for (auto& m : makes::analytic_surface(a)) put_made(std::move(m));
+    for (auto& m : makes::parametric(a)) put_made(std::move(m));
     return false;
   }
   if (n == "exterior_calculus") {

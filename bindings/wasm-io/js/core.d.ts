@@ -237,9 +237,12 @@ export declare class Session {
   close_subject(subject: string): Applied;
   /** `gesture`: the gesture it belongs to (with a host's display-layer change, one undo step) */
   make_selection(manifold: Manifold | string, cells: ArrayLike<number>, name?: string | null, gesture?: string): Applied;
-  /** an analytic surface made from parameters on the CPU (L-M26): a sphere (`subdivisions`, `radius`; 10 * 4^subdivisions + 2 vertices) or a plane (`vertices_x`,
-   *  `vertices_y`, `width_x`, `width_y`; a flat rectangle centred on the origin in z = 0); the same parameters make the same id, `arguments.made.surface` */
-  analytic_surface(shape: 'sphere' | 'plane', parameters?: { subdivisions?: number; radius?: number; vertices_x?: number; vertices_y?: number; width_x?: number; width_y?: number; name?: string }): Applied;
+  /** a parametric surface made on the CPU: the cells of `domain` with positions given by three formulas of the domain's coordinates, evaluated once. `domain`: a
+   *  triangulated lattice (L-M26, coordinates u v; origin [0, 0] and spacing [1, 1] by default) or an icosahedral subdivision of the unit sphere (L-M27, coordinates x y z);
+   *  `positions`: the formulas of x, y and z of the coordinate system (a sphere of radius 50: `['50*x', '50*y', '50*z']`). The same domain and formulas make the same
+   *  id, `arguments.made.surface` */
+  parametric(domain: { lattice: { vertices: [number, number]; origin?: [number, number]; spacing?: [number, number] } } | { icosahedral: { subdivisions: number } },
+             positions: [string, string, string], coordinate_system?: string | { name: string; unit?: 'm' | 'mm' } | null, name?: string | null): Applied;
   /** the exterior calculus of a surface, made in the session: its operator mesh and d0, d1, the Hodge stars; ids in `arguments.made` */
   exterior_calculus(surface: Manifold | string, options?: { mesh?: "intrinsic" | "embedded"; mollify?: number; flip_eps?: number }): Applied;
   /** a manifold's filterbank design, made in the session: each member's gains a diagonal operator on the spectral points; ids in `arguments.made` */

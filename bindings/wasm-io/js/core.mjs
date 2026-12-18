@@ -476,8 +476,9 @@ export function coreApi(M, NxrError) {
     /** the Hodge-Dirac eigensolve of a surface of one closed piece, made in the session: the made objects' ids in the result's arguments.made
      *  (line, eigenvalues, kinds, triangulation when no stored intrinsic is named, eigenvectors); options as the eigensolve definition states them */
     eigensolve(surface, options = {}) { return this.run('eigensolve', given({ surface: idOf(surface), ...options, intrinsic: options.intrinsic ? idOf(options.intrinsic) : null })); }
-    /** an analytic surface made from parameters on the CPU (L-M26): `shape` 'sphere' (subdivisions, radius) or 'plane' (vertices_x, vertices_y, width_x, width_y); its id in the result's arguments.made.surface */
-    analytic_surface(shape, parameters = {}) { return this.run('analytic_surface', { shape, ...parameters }); }
+    /** a parametric surface made on the CPU: the cells of `domain` ({lattice: {vertices, origin, spacing}} in coordinates u v, L-M26, or {icosahedral: {subdivisions}} on the
+     *  unit sphere in coordinates x y z, L-M27) with positions given by three formulas of the domain's coordinates, evaluated once; its id in the result's arguments.made.surface */
+    parametric(domain, positions, coordinate_system = null, name = null) { return this.run('parametric', given({ domain, positions, coordinate_system, name })); }
     /** the exterior calculus of a surface made in the session: its operator mesh and d0, d1, the Hodge stars as sparse operators (ids in arguments.made) */
     exterior_calculus(surface, options = {}) { return this.run('exterior_calculus', given({ surface: idOf(surface), ...options })); }
     /** a manifold's filterbank design made in the session: each member's gains a diagonal operator on the spectral points (`lines`: an eigenvalues field

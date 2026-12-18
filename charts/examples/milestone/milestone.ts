@@ -1,6 +1,7 @@
 /**
  * The two checks of the charts on nxr-neuro's classes, drawn into one figure:
- *   A. objects made from attributes and formulas, with no file: an analytic sphere (a session operation, L-M26) and a volume (Manifold.volume), each
+ *   A. objects made from attributes and formulas, with no file: a sphere (the session's parametric manifold: the icosahedral cells, L-M27, with positions
+ *      given by formulas) and a volume (Manifold.volume), each
  *      with a field whose values are a formula in the manifold's own coordinates (an `expression` operator, run by operations.execute);
  *   B. objects read from a dataset: a subject's surface and a field on it, opened from a folder (the browser's file system) through the core.
  * Every object is the core's own class from its WebAssembly face; the charts choose each drawing from the object's attributes (`axes.draw`).
@@ -13,10 +14,10 @@ type Nxr = any   // the browser face (bindings/wasm-io/js/web.d.ts): the core's 
 
 export interface Drawn { axes: Axes; what: string; values: number }
 
-/** A: an analytic sphere and a volume, each with a field by formula */
+/** A: a sphere made by parametric (icosahedral cells, positions 50 x, 50 y, 50 z) and a volume, each with a field by formula */
 export function drawAnalytic(nxr: Nxr, sphereAxes: Axes, volumeAxes: Axes): Drawn[] {
   const session = new nxr.Session()
-  const made = session.analytic_surface('sphere', { subdivisions: 4, radius: 50, name: 'sphere' })
+  const made = session.parametric({ icosahedral: { subdivisions: 4 } }, ['50*x', '50*y', '50*z'], null, 'sphere')
   const sphere = session.object(made.arguments.made.surface)
   const wave = nxr.Operator.function('expression', sphere, sphere, { expression: 'z / 50 * cos(3 * atan2(y, x))' }, {}, 'wave')
   const volume = nxr.Manifold.volume([24, 24, 24], { voxel_to_mm: [4, 0, 0, -46, 0, 4, 0, -46, 0, 0, 4, -46, 0, 0, 0, 1], name: 'lattice' })
@@ -25,7 +26,7 @@ export function drawAnalytic(nxr: Nxr, sphereAxes: Axes, volumeAxes: Axes): Draw
   sphereAxes.draw(out.wave, { on: sphere, colormap: 'viridis' })
   volumeAxes.draw(out.blob, { on: volume, colormap: 'inferno' })
   return [
-    { axes: sphereAxes, what: `a field by formula on an analytic sphere (${sphere.properties().n_vertices} vertices)`, values: out.wave.values.length },
+    { axes: sphereAxes, what: `a field by formula on a parametric sphere (${sphere.properties().n_vertices} vertices)`, values: out.wave.values.length },
     { axes: volumeAxes, what: 'a field by formula on a volume (24 x 24 x 24 voxels)', values: out.blob.values.length },
   ]
 }

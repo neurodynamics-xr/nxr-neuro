@@ -202,11 +202,19 @@ class Session:
         mollify, flip_eps (1e-6)"""
         return self.do("exterior_calculus", surface=_id(surface), **options)
 
-    def analytic_surface(self, shape: str, **parameters) -> dict:
-        """AN ANALYTIC SURFACE made from parameters on the CPU (L-M26): `shape="sphere"` (`subdivisions`, `radius`=1; 10 * 4^subdivisions + 2 vertices) or
-        `shape="plane"` (`vertices_x`, `vertices_y`, `width_x`, `width_y`; a flat rectangle centred on the origin in z = 0), and an optional `name`. The
-        same parameters make the same surface with the same id: `result["arguments"]["made"]["surface"]`; `session.object(id)` is the Manifold"""
-        return self.do("analytic_surface", shape=shape, **parameters)
+    def parametric(self, domain: dict, positions: list, coordinate_system=None, name=None) -> dict:
+        """A PARAMETRIC SURFACE made on the CPU: the cells of `domain` with positions given by three formulas of the domain's coordinates, evaluated once.
+        `domain` is `{"lattice": {"vertices": [nu, nv], "origin": [u0, v0], "spacing": [du, dv]}}` (L-M26: a triangulated lattice, two triangles a square,
+        coordinates u v; origin [0, 0] and spacing [1, 1] by default) or `{"icosahedral": {"subdivisions": k}}` (L-M27: the unit sphere, 10 * 4^k + 2
+        vertices, coordinates x y z); `positions` the formulas of x, y and z of the coordinate system, e.g. `["50*x", "50*y", "50*z"]` for a sphere of
+        radius 50 or `["u", "v", "0"]` for a plane; `coordinate_system` its name or `{"name": ..., "unit": "mm"}`. The same domain and formulas make the
+        same surface with the same id: `result["arguments"]["made"]["surface"]`; `session.object(id)` is the Manifold"""
+        given = {"domain": domain, "positions": list(positions)}
+        if coordinate_system is not None:
+            given["coordinate_system"] = coordinate_system
+        if name is not None:
+            given["name"] = name
+        return self.do("parametric", **given)
 
     def filterbank_design(self, manifold, lines, members=None, **options) -> dict:
         """THE FILTERBANK DESIGN of a manifold (its graph, time or joint filterbank, Manifold.filterbank()) made in the session: each member's gains a

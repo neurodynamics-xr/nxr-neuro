@@ -20,7 +20,7 @@ target_sources(nxr_compute PRIVATE
   src/geometry/normalize_delaunay.cpp
   src/geometry/normals.cpp
   src/geometry/parametrization.cpp
-  src/geometry/analytic_surfaces.cpp
+  src/geometry/cell_domains.cpp
   src/geometry/point_set_mesh.cpp
   src/geometry/query_measure.cpp
   src/geometry/regions.cpp

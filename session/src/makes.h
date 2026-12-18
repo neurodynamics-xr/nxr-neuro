@@ -41,13 +41,17 @@ Made filterbank_design(const std::shared_ptr<io::classes::Manifold>& manifold, c
  *  cells; hodge1 the raw cotan weight, not floored) and hodge1Inverse. std::invalid_argument with the reason. */
 Made exterior_calculus(const std::shared_ptr<io::classes::Manifold>& surface, const Json& arguments);
 
-/** THE ANALYTIC SURFACES (L-M26; nxr/geometry/analytic_surfaces.h) made from parameters on the CPU: `shape` "sphere" (`subdivisions`, `radius`, default 1) or
- *  "plane" (`vertices_x`, `vertices_y`, `width_x`, `width_y`); an optional `name` (default the shape's). Made: the one surface manifold (role "surface"), with no
- *  inputs, so the same parameters always make the same surface and the same id (`analytic_surface_id`). std::invalid_argument with the reason. */
-Made analytic_surface(const Json& arguments);
-/** the parameters that make the surface, with their defaults stated (the shape's own; the name is not one): std::invalid_argument with the reason */
-Json analytic_surface_parameters(const Json& arguments);
-/** the id of the surface those parameters make: made_id(derivation_id(L-M26, no inputs, the parameters)), the same in every copy and run */
-std::string analytic_surface_id(const Json& arguments);
+/** A PARAMETRIC MANIFOLD: the cells of a domain, with positions given by formulas of the domain's coordinates, evaluated once on the CPU (geometry before
+ *  a compile). `domain` is one of {"lattice": {"vertices": [nu, nv], "origin": [u0, v0] (default [0, 0]), "spacing": [du, dv] (default [1, 1])}}, a triangulated
+ *  lattice in coordinates u v (L-M26), or {"icosahedral": {"subdivisions": k}}, an icosahedral subdivision of the unit sphere in coordinates x y z (L-M27);
+ *  `positions` three formulas, one each of x, y and z of the coordinate system; `coordinate_system` (optional: its name, or {name, unit}); an optional `name`
+ *  (default the domain's). Made: the one surface manifold (role "surface"), with no inputs: the same domain and formulas always make the same surface and the
+ *  same id (`parametric_id`). std::invalid_argument with the reason: a formula that reads a coordinate the domain lacks, not three formulas, a domain's
+ *  parameter that makes no cells, a position that is not finite. */
+Made parametric(const Json& arguments);
+/** the parameters that make the surface, with the domain's defaults stated and the formulas in their canonical text (the name is not one): std::invalid_argument with the reason */
+Json parametric_parameters(const Json& arguments);
+/** the id of the surface those parameters make: made_id(derivation_id(the domain's library row, no inputs, the parameters)), the same in every copy and run */
+std::string parametric_id(const Json& arguments);
 
 }  // namespace nxr::session::makes

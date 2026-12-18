@@ -8,16 +8,16 @@
 #include <random>
 #include <vector>
 
-#include "nxr/geometry/analytic_surfaces.h"
+#include "nxr/geometry/cell_domains.h"
 
 struct Mesh { std::vector<double> V; std::vector<int32_t> F; int nV() const { return (int)V.size() / 3; } int nF() const { return (int)F.size() / 3; } };
 
 // ── meshes ── (random numbers come from mt19937's raw output only: the standard's distributions differ between libraries, the meshes must not)
 inline double u01(std::mt19937& g) { return (g() + 0.5) / 4294967296.0; }
 inline double gauss(std::mt19937& g) { return std::sqrt(-2 * std::log(u01(g))) * std::cos(2 * M_PI * u01(g)); }
-inline Mesh icosphere(int lev) {   // the unit icosphere: made by compute (nxr/geometry/analytic_surfaces.h), here as this header's mesh
-    auto made = nxr::geometry::analytic::sphere(lev);
-    Mesh m; m.V = std::move(made.positions); m.F = std::move(made.faces);
+inline Mesh icosphere(int lev) {   // the unit icosphere: made by compute (nxr/geometry/cell_domains.h), here as this header's mesh
+    auto made = nxr::geometry::domain::icosahedral_subdivision(lev);
+    Mesh m; m.V = std::move(made.points); m.F = std::move(made.faces);
     return m;
 }
 inline double meanEdge(const Mesh& m) {

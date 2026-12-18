@@ -11,7 +11,7 @@
 #include <set>
 #include <stdexcept>
 
-#include "nxr/geometry/analytic_surfaces.h"
+#include "nxr/geometry/cell_domains.h"
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/grids/grid.h"
 #include "nxr/exterior_calculus/dec.h"
@@ -26,9 +26,9 @@ template <class F> bool refused(F f, const std::string& part) {
 }
 
 struct Mesh { std::vector<double> p; std::vector<std::int32_t> f; };
-Mesh icosphere(int subdivisions) {   // the unit icosphere: made by compute (nxr/geometry/analytic_surfaces.h)
-  auto made = nxr::geometry::analytic::sphere(subdivisions);
-  return Mesh{std::move(made.positions), std::move(made.faces)};
+Mesh icosphere(int subdivisions) {   // the unit icosphere: made by compute (nxr/geometry/cell_domains.h)
+  auto made = nxr::geometry::domain::icosahedral_subdivision(subdivisions);
+  return Mesh{std::move(made.points), std::move(made.faces)};
 }
 
 int main() {
