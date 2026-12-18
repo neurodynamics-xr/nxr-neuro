@@ -3,6 +3,16 @@
 ## Unreleased (0.5.26 to 0.5.39)
 
 ### Added
+- A MANIFOLD'S HOMOLOGY (L-ME19): its Betti numbers by rank, from the boundary maps over the field with two elements (exact, no orientation; equal to the rational
+  numbers when the homology has no 2-torsion: a projective plane is (1, 1, 1) here and (1, 0, 0) over the rationals). `nxr::geometry::homology` finds them by sparse
+  column elimination from the top rank (clearing), with exact fast paths: points, a product of paths and circles (Kunneth), a graph (components and E - V + b0), a
+  triangle mesh (vertex components, closed sheets, b1 = b0 + b2 - chi, O(F log F); an edge in three faces takes the general route) and a voxel set of a lattice taken
+  as the closed cubes of its voxels (components of the set under 26-connectivity and of its complement under 6, the Euler characteristic counted once a cell; O(N)).
+  The object store gains the table `homology (manifold_id, rank, betti)`, rows only, deleted with the manifold; a record's `betti` writes them with the manifold,
+  `ObjectStore::keep_homology` keeps them for a manifold already stored without (on request, never at open); a store made before the table gains it when opened for
+  writing and reads null when opened read-only. A manifold's properties `betti` (an array by rank) and `euler_characteristic` read the rows and are null when none were
+  kept, on every face that lists properties (Python, web). A made line, points and a volume carry theirs; a surface made by `parametric` or `repair_white_pial` finds
+  them from its faces. io never links compute, so a writer that holds the boundary maps hands the numbers in.
 - A POINTWISE FORMULA READS FIELDS (closes #372): the variables of the form `expression` may name input fields of its step (the step's `inputs` roles, a role being
   the variable's name) besides the manifold's coordinates. A field on the expression's manifold is read at each cell; a field of one cell (a `reduce` step's
   output, one value a channel) is broadcast to every cell; one channel each. Min-max rescaling is `reduce` (minimum), `reduce` (maximum), then

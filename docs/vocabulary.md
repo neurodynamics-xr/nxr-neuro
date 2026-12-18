@@ -13,6 +13,7 @@ during the consolidation; until a part is converted it may still use a retired w
 | **phase line** | A line of phase in radians over one cycle [0, 2π): a cycle (its last point joins the first). |
 | **parameter line** | A line whose coordinate is a parameter's value in its unit (histogram bins, deciles, planted values): the axis of a statistic over that parameter. |
 | **vertex, edge, face** | The cells of rank 0, 1 and 2. On a line, a vertex is a sample (a time sample, a frequency bin, an eigenmode) and an edge the interval between two consecutive ones. |
+| **homology, Betti number** | The homology of a manifold counts its holes by rank, from its boundary maps: its **Betti number** $b_k$ is how many independent $k$-dimensional cycles bound nothing ($b_0$ pieces, $b_1$ independent loops or tunnels, $b_2$ cavities), found over the field with two elements, so no orientation is needed. The **Euler characteristic** is $b_0 - b_1 + b_2 - \dots$. A manifold's Betti numbers are its `betti` property, null when not computed. |
 | **index** | A cell's address: its number among the cells of its rank, at its level. |
 | **level** | A resolution of a manifold, itself a manifold. **Level 0** is the manifold as sampled or meshed, its finest discretization. A coarser level comes with its **reduction** operator from the finer level and its **expansion** operator back. |
 | **width** | How much of the finer level each cell of a coarser level takes in (a kernel's width). Width divided by spacing is how much neighbouring cells overlap. |
