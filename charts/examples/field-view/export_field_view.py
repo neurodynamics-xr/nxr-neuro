@@ -164,7 +164,7 @@ def main(argv=None):
 
     store = Arrays()
     scene = {
-        "units": {"position": "mm", "potential": "uV", "electric": "V/m", "current": "uA/mm^2", "magnetic": "fT", "flux": "fT (coil-weighted)"},
+        "units": {"position": "mm", "potential": "uV", "electric": "V/m", "current": "A/m^2", "magnetic": "fT", "flux": "fT (coil-weighted)"},
         "lattice": {"counts": counts.tolist(), "origin": lo.tolist(), "spacing": a.spacing},
         "choices": {"conductivity_S_per_m": {"brain": a.conductivity[0], "skull": a.conductivity[1], "scalp": a.conductivity[2], "air": 0.0},
                     "skull_thickness_mm": a.skull_thickness, "mixing": a.mixing, "moment_A_m": a.moment, "tolerance": a.tolerance,
@@ -174,6 +174,8 @@ def main(argv=None):
     for name, p, f in (("cortex", pial, pial_f), ("inner skull", inner, inner_f), ("outer skull", outer, inner_f), ("scalp", scalp, scalp_f), ("helmet", helmet, helmet_f)):
         scene["shells"][name] = {"positions": store.add(p), "faces": store.add(f, "int32")}
     scene["electrodes"] = store.add(electrodes)
+    scene["channel_positions"] = store.add(np.array([(abs(w)[:, None] * coils[i]).sum(0) / abs(w).sum() for i, w in
+                                                     ((indices[indptr[c]:indptr[c + 1]], data[indptr[c]:indptr[c + 1]]) for c in range(len(indptr) - 1))]))
     sensor_points = {k: points(v, k) for k, v in (("electrodes", electrodes), ("coils", coils))}
     shell_points = {k: points(v, k) for k, v in (("cortex", pial), ("inner skull", inner), ("outer skull", outer), ("scalp", scalp))}
 
@@ -190,10 +192,13 @@ def main(argv=None):
         entry = {"name": label, "position": preset["position"].tolist(), "moment": moment.tolist(), "solve": s.object(solved["potential"]).name}
         phi_e = read(solved["potential"], "point", sensor_points["electrodes"]) * 1e6
         entry["eeg"] = store.add(phi_e - phi_e.mean())   # average reference
-        b_coils = read(field["magnetic"], "face", sensor_points["coils"]) * 1e6   # Wb / mm^2 -> T
+        b_coils = read(field["magnetic"], "face", sensor_points["coils"])   # T (the reads are in SI)
         per_point = np.einsum("ij,ij->i", b_coils, coil_normals)
         channels = np.array([np.dot(data[indptr[c]:indptr[c + 1]], per_point[indices[indptr[c]:indptr[c + 1]]]) for c in range(len(indptr) - 1)]) * 1e15
         entry["meg"] = store.add(channels)
+        # each channel's reading point and field: the |weight|-weighted mean of its coil points (gradiometer weights cancel), and their weighted sum of B (fT)
+        rows = [(indices[indptr[c]:indptr[c + 1]], data[indptr[c]:indptr[c + 1]]) for c in range(len(indptr) - 1)]
+        entry["meg_vectors"] = store.add(np.array([(w[:, None] * b_coils[i]).sum(0) for i, w in rows]) * 1e15)
         entry["shells"] = {}
         for k, at in shell_points.items():
             v = read(solved["potential"], "point", at) * 1e6
@@ -208,27 +213,34 @@ def main(argv=None):
             v = np.array([0.0, 0.0, 1.0]) - u[2] * u
         v /= np.linalg.norm(v)
         u = u / np.linalg.norm(u)
-        conductor = lambda p: np.ones(len(p), bool)
-        grid, grid_f, _, n_side = plane_grid(preset["position"], u, v, 110.0, 1.0, conductor)
+        # a point is in the head when it lies behind the tangent plane of the nearest scalp vertex (presentation only: which of the slice's points to draw)
+        scalp_tree = cKDTree(scalp)
+        scalp_normals = vertex_normals(scalp, scalp_f)
+        def conductor(p):
+            d, k = scalp_tree.query(p)
+            return np.einsum("ij,ij->i", p - scalp[k], scalp_normals[k]) < 0
+        grid, grid_f, keep, n_side = plane_grid(preset["position"], u, v, 140.0, 1.0, conductor)
         g = points(grid, "slice")
-        entry["slice"] = {"positions": store.add(grid), "faces": store.add(grid_f, "int32"), "u": u.tolist(), "v": v.tolist(),
+        keep_faces = grid_f[keep[grid_f].all(axis=1)]
+        entry["slice"] = {"positions": store.add(grid), "faces": store.add(keep_faces, "int32"), "u": u.tolist(), "v": v.tolist(),
                           "potential": store.add(read(solved["potential"], "point", g) * 1e6 - phi_e.mean())}
-        coarse, _, _, _ = plane_grid(preset["position"], u, v, 100.0, 5.0, conductor)
+        coarse, _, coarse_keep, _ = plane_grid(preset["position"], u, v, 140.0, 5.0, conductor)
+        coarse = coarse[coarse_keep]
         c = points(coarse, "slice arrows")
-        entry["slice"]["arrows"] = {"positions": store.add(coarse), "electric": store.add(read(solved["electric"], "edge", c) * 1e3),
-                                    "current": store.add(read(solved["current"], "dual_face", c) * 1e6)}
+        entry["slice"]["arrows"] = {"positions": store.add(coarse), "electric": store.add(read(solved["electric"], "edge", c)),
+                                    "current": store.add(read(solved["current"], "dual_face", c))}
         # current lines from a ring of seeds round the source in the slice's plane and across it; B lines from seeds beside the source
         angles = np.linspace(0, 2 * np.pi, 24, endpoint=False)
         w = np.cross(u, v)
         ring = preset["position"] + 3.0 * (np.cos(angles)[:, None] * v + np.sin(angles)[:, None] * w)
         lines = made(s.do("lattice_streamlines", field=solved["current"], measure="dual_face", seeds=points(ring, "current seeds").id, step=0.5, max_steps=600, stop_fraction=1e-4))
         entry["current_lines"] = {"positions": store.add(np.asarray(s.object(lines["paths"]).array("positions"))), "line": store.add(values(lines["line"]), "int32"),
-                                  "magnitude": store.add(values(lines["magnitude"]) * 1e6)}
+                                  "magnitude": store.add(values(lines["magnitude"]))}
         offsets = np.array([4, 8, 14, 22, 32, 45, 60, 80], dtype=float)
         seeds_b = np.concatenate([preset["position"] + o * w for o in offsets] + [preset["position"] - o * w for o in offsets[:3]])
         blines = made(s.do("lattice_streamlines", field=field["magnetic"], measure="face", seeds=points(seeds_b, "field seeds").id, step=1.0, max_steps=1500, stop_fraction=1e-6))
         entry["field_lines"] = {"positions": store.add(np.asarray(s.object(blines["paths"]).array("positions"))), "line": store.add(values(blines["line"]), "int32"),
-                                "magnitude": store.add(values(blines["magnitude"]) * 1e6 * 1e15)}
+                                "magnitude": store.add(values(blines["magnitude"]) * 1e15)}
         t3 = time.perf_counter()
         entry["seconds"] = {"conduction": round(t1 - t0, 2), "biot_savart": round(t2 - t1, 2), "reads_and_lines": round(t3 - t2, 2)}
         print(f"{label}: {entry['solve']}; {entry['seconds']}; EEG range {phi_e.min():.3f}..{phi_e.max():.3f} uV, MEG {channels.min():.1f}..{channels.max():.1f} fT", flush=True)
