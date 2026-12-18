@@ -366,5 +366,8 @@ export interface Core {
   device(device: string, dtype: Dtype, shape: number[], options: { read?: (start: number[], stop: number[]) => Uint8Array;
     readback?: (start: number[], stop: number[]) => Promise<Uint8Array>; owner?: unknown; layout?: 'C' | 'F'; executor?: string; free?: (() => void) | null }): DeviceArray;
   /** THE ONE DESCRIPTION ($defs.description): a composition checked from attributes, or described; two linear Operators as one */
-  operations: { check_fits(composition: Composition): Description['fields']; describe(composition: Composition): Description; compose(outer: Operator, inner: Operator, name?: string): Operator };
+  operations: { check_fits(composition: Composition): Description['fields']; describe(composition: Composition): Description;
+    /** the composition run by the C++ engine: its held outputs by id, each a made Field (a threshold: the Selection of the cells it keeps) */
+    execute(composition: Composition): Record<string, Field | Selection>;
+    compose(outer: Operator, inner: Operator, name?: string): Operator };
 }

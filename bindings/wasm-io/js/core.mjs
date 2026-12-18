@@ -668,6 +668,9 @@ export function coreApi(M, NxrError) {
     operations: {
       check_fits: (c) => call(() => M.session_check_fits(compositionOf(c))),
       describe: (c) => call(() => M.session_describe(compositionOf(c))),
+      /** the composition run by the C++ engine (planned by check_fits and describe first): its held outputs by id, each a made Field, or for a threshold the
+       *  Selection of the cells it keeps; a form the C++ engine does not run is refused */
+      execute: (c) => call(() => Object.fromEntries(Object.entries(M.session_execute(compositionOf(c))).map(([id, h]) => [id, wrap(h)]))),
       compose: (outer, inner, name = '') => call(() => wrap(M.operations_compose(unwrap(outer, 'outer'), unwrap(inner, 'inner'), name))),
     },
     cannotWrite,

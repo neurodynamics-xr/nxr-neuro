@@ -275,6 +275,26 @@ test('the one Operator class: a declared form made with its attributes, an undec
   assert.throws(() => nxr.operations.compose(relu, a), /not linear/);
 });
 
+test('the analytic route: a formula field on a line, run by the C++ engine (operations.execute), made and not stored', { skip }, async () => {
+  const { nxr } = await load();
+  const clock = nxr.Manifold.line(1000, 0.001, 's', 0, 'clock', 'time');
+  const wave = nxr.Operator.function('expression', clock, clock, { expression: 'sin(2*pi*10*time)' }, {}, 'wave');
+  assert.deepEqual([wave.property('library'), wave.property('linear')], ['L-P11', false]);
+  const composition = { steps: [{ operator: wave, output: 'w', name: 'wave' }], held: ['w'] };
+  assert.equal(nxr.operations.describe(composition).kind, 'description');
+  const out = nxr.operations.execute(composition);
+  assert.deepEqual(Object.keys(out), ['w']);
+  assert.ok(out.w instanceof nxr.Field && out.w.stored === false);
+  const values = out.w.array('values');
+  assert.equal(values.length, 1000);
+  let worst = 0;
+  for (let k = 0; k < values.length; ++k) worst = Math.max(worst, Math.abs(values[k] - Math.sin(2 * Math.PI * 10 * 0.001 * k)));
+  assert.ok(worst < 1e-6, `the formula's values differ by ${worst}`);
+  // a formula in a coordinate the line does not offer is refused, naming what it offers
+  const wrong = nxr.Operator.function('expression', clock, clock, { expression: 'sin(x)' }, {}, 'wrong');
+  assert.throws(() => nxr.operations.execute({ steps: [{ operator: wrong, output: 'w' }], held: ['w'] }), /reads 'x'.*"time"/s);
+});
+
 test('the session types are what the schema gives', { skip: false }, () => {
   assert.equal(readFileSync(TYPES_FILE, 'utf8'), generate());
   const schema = JSON.parse(readFileSync(SCHEMA, 'utf8')).$defs;

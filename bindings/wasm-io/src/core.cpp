@@ -593,6 +593,13 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
 
   // THE ONE DESCRIPTION (nxr/session/describe.h): a composition of Operators applied to Fields, checked on attributes and described as the document an engine runs
   function("session_check_fits", +[](val composition) { return guard([&] { return js_json(nxr::session::check_fits(composition_js(composition))); }); });
+  function("session_execute", +[](val composition) {   // the composition run by the C++ engine: its held outputs by id, each a made Field (a threshold: a Selection)
+    return guard([&] {
+      val out = val::object();
+      for (const auto& [id, made] : nxr::session::execute(composition_js(composition))) out.set(id, js_instance(made));
+      return out;
+    });
+  });
   function("session_describe", +[](val composition) { return guard([&] { return js_json(nxr::session::describe(composition_js(composition)).document); }); });
   function("operations_compose", +[](const Instance& outer, const Instance& inner, const std::string& name) {
     return guard([&] { return js_instance(nxr::session::compose(outer.as<cl::Operator>("operator"), inner.as<cl::Operator>("operator"), name)); });
