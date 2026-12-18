@@ -4,3 +4,4 @@
  * package instead.
  */
 export type { Manifold, Field, Selection, Operator, Instance, Node, DeviceArray, NxrArray, Dtype } from '../../../bindings/wasm-io/js/core'
+export type { Core, Composition } from '../../../bindings/wasm-io/js/core'

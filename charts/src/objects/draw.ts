@@ -83,6 +83,9 @@ function manifoldOf(object: Field | Selection, options: DrawOptions): Manifold {
 
 /** the values of a field as the chart can use them: a CPU float32 array, or a storage node read where it is */
 function valuesOf(field: Field): { source: FieldSource; array: Float32Array | null; length: number } {
+  // values held in a storage node of the chart's device: read where they are, from the source's description (`values` itself would read them back)
+  const where = typeof field.array_source === 'function' && !arrayReadBefore(field, 'values') ? (field.array_source('values') as { in_memory?: boolean; owner?: unknown; shape: number[] }) : null
+  if (where && where.in_memory === false && isStorageNode(where.owner)) return { source: where.owner as FieldSource, array: null, length: where.shape.reduce((a, b) => a * b, 1) }
   const held: Held = (arrayReadBefore(field, 'values') ?? field.values) as Held
   if (isDevice(held)) {
     const length = held.shape.reduce((a, b) => a * b, 1)
