@@ -246,6 +246,13 @@ class Session:
         `pial_crossing`, `white_outside`, `pial_inside` before (`<count>_before`, the first pass) and after (`<count>_after`)"""
         return self.do("repair_white_pial", white=_id(white), pial=_id(pial), gap=gap, **options)
 
+    def thickness(self, white, pial, cap: float) -> dict:
+        """THE CORTEX'S THICKNESS (L-ME18, the composite of the closest points) made in the session: `white` and `pial`, surface manifolds of one topology (the same
+        faces), and `cap` (above 0, in the positions' unit: it has no default). Its id is `result["arguments"]["made"]["thickness"]` and derives from the inputs and
+        the cap: a scalar field on the pial's vertices, the mean of the distance from each white vertex to the pial and from the pial vertex to the white,
+        capped at `cap`, in the positions' unit (the pial's coordinate system unit)"""
+        return self.do("thickness", white=_id(white), pial=_id(pial), cap=cap)
+
     def filterbank_design(self, manifold, lines, members=None, **options) -> dict:
         """THE FILTERBANK DESIGN of a manifold (its graph, time or joint filterbank, Manifold.filterbank()) made in the session: each member's gains a
         diagonal operator on the spectral points. `lines`: one a factor, an eigenvalue factor's eigenvalues Field (lambda), a frequency factor's frequency

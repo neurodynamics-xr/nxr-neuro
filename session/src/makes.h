@@ -85,4 +85,11 @@ Made repair_white_pial(const std::shared_ptr<io::classes::Manifold>& white, cons
 Json repair_white_pial_parameters(const Json& arguments);
 Json repair_white_pial_ids(const Json& arguments);
 
+/** THICKNESS (L-ME18 composite, nxr::geometry::surface_measures::thickness): `white` and `pial`, surface manifolds of one topology, and `cap` (> 0, in the positions' unit: it has no
+ *  default). Made: a scalar field (role "thickness") on the pial's vertices, the mean of the distance from each white vertex to the pial and from the pial vertex to the white,
+ *  capped at `cap` (the mean is capped, as the function does), in the positions' unit (the pial's coordinate system unit). std::invalid_argument with the reason. */
+Made thickness(const std::shared_ptr<io::classes::Manifold>& white, const std::shared_ptr<io::classes::Manifold>& pial, const Json& arguments);
+Json thickness_parameters(const Json& arguments);
+Json thickness_ids(const Json& arguments);
+
 }  // namespace nxr::session::makes

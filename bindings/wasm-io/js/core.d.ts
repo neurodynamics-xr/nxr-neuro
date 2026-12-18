@@ -261,6 +261,10 @@ export declare class Session {
    *  `options`: max_rounds (100), max_passes (4). `arguments.made`: `white` and `pial` (the repaired surfaces) and `record` (a manifold of one point) with the scalar fields `passes`
    *  and `white_crossing_before`, `pial_crossing_before`, `white_outside_before`, `pial_inside_before` and the same four `_after`; the ids derive from the inputs and the options */
   repair_white_pial(white: Manifold | string, pial: Manifold | string, gap: number, options?: { max_rounds?: number; max_passes?: number }): Applied;
+  /** the cortex's thickness (L-ME18), made in the session: `white` and `pial` surfaces of one topology (the same faces) and `cap` (above 0, in the positions' unit; no default).
+   *  `arguments.made.thickness`: a scalar field on the pial's vertices, the mean of the distance from each white vertex to the pial and from the pial vertex to the white, capped
+   *  at `cap`; its id derives from the inputs and the cap */
+  thickness(white: Manifold | string, pial: Manifold | string, cap: number): Applied;
   /** the exterior calculus of a surface, made in the session: its operator mesh and d0, d1, the Hodge stars; ids in `arguments.made` */
   exterior_calculus(surface: Manifold | string, options?: { mesh?: "intrinsic" | "embedded"; mollify?: number; flip_eps?: number }): Applied;
   /** a manifold's filterbank design, made in the session: each member's gains a diagonal operator on the spectral points; ids in `arguments.made` */

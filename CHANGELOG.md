@@ -3,6 +3,9 @@
 ## Unreleased (0.5.26 to 0.5.39)
 
 ### Added
+- THE MAKE `thickness` (L-ME18's composite, `nxr::geometry::surface_measures::thickness`): the cortex's thickness from a white and a pial surface of one topology
+  and a `cap` (no default), a scalar field on the pial's vertices in the positions' unit (the mean of the two closest distances, capped); the id derives from the
+  inputs and the cap. On every face (Python `Session.thickness`, web `session.thickness`, the types).
 - THE MAKE `repair_white_pial` (L-M29, `nxr::geometry::surface_repair::repairWhitePial`): a white and a pial surface of one topology made two repaired surfaces (the
   self-intersections removed, the white put inside the pial by `gap`, which has no default) and a record, a manifold of one point with the passes and the counts of
   crossing faces and of vertices on the wrong side, before and after; `max_rounds` and `max_passes` stated in the derivation. The ids derive from the inputs and the

@@ -118,6 +118,7 @@ std::vector<std::string> roles(const std::string& operation, const Json& argumen
   if (operation == "slice") return {"first_line", "second_line", "manifold", "operator"};
   if (operation == "repair_white_pial") return {"white", "pial", "record", "passes", "white_crossing_before", "pial_crossing_before", "white_outside_before", "pial_inside_before",
                                                 "white_crossing_after", "pial_crossing_after", "white_outside_after", "pial_inside_after"};
+  if (operation == "thickness") return {"thickness"};
   if (operation == "register_affine") return {"transition", "record", "loss", "start_pitch", "start_rise", "cut_fraction"};
   if (operation == "exterior_calculus") return {"triangulation", "d0", "d1", "hodge0", "hodge1", "hodge2", "hodge1Inverse"};
   if (operation == "eigensolve") {
@@ -603,6 +604,10 @@ SurfacePair surface_pair(const std::shared_ptr<cl::Manifold>& white, const std::
     throw std::invalid_argument(operation + ": '" + white->name() + "' and '" + pial->name() + "' are not of one topology (they share their faces and their count of vertices)");
   return out;
 }
+std::string unit_of(const std::shared_ptr<cl::Manifold>& surface) {
+  const Json cs = surface->property("coordinate_system");
+  return cs.is_object() && cs.contains("unit") && cs["unit"].is_string() ? cs["unit"].get<std::string>() : std::string();
+}
 Json frame_of(const std::shared_ptr<cl::Manifold>& surface) {
   const Json cs = surface->property("coordinate_system");
   return cs.is_object() && cs.contains("name") ? cs : Json();
@@ -717,6 +722,30 @@ Made repair_white_pial(const std::shared_ptr<cl::Manifold>& white, const std::sh
               {"white_outside_before", count(first.whiteOutside), "1"}, {"pial_inside_before", count(first.pialInside), "1"},
               {"white_crossing_after", count(repaired.whiteCrossingAfter), "1"}, {"pial_crossing_after", count(repaired.pialCrossingAfter), "1"},
               {"white_outside_after", count(repaired.whiteOutsideAfter), "1"}, {"pial_inside_after", count(repaired.pialInsideAfter), "1"}});
+  return made;
+}
+
+// THICKNESS (L-ME18)
+Json thickness_parameters(const Json& a) {
+  const std::string op = "thickness: ";
+  const double cap = number_argument(a, "cap", op, std::nullopt);
+  if (cap <= 0) throw std::invalid_argument(op + "`cap` is above 0, in the positions' unit");
+  return Json{{"cap", cap}};
+}
+
+Json thickness_ids(const Json& a) {
+  const std::string op = "thickness";
+  const io::Inputs inputs{{"white", {text_argument(a, "white", op)}}, {"pial", {text_argument(a, "pial", op)}}};
+  return derived_ids("L-ME18", inputs, thickness_parameters(a), "thickness 1", op);
+}
+
+Made thickness(const std::shared_ptr<cl::Manifold>& white, const std::shared_ptr<cl::Manifold>& pial, const Json& a) {
+  const Json parameters = thickness_parameters(a);
+  const SurfacePair pair = surface_pair(white, pial, "thickness");
+  std::vector<double> values = geometry::surface_measures::thickness(pair.white, pair.pial, pair.faces, parameters["cap"].get<double>());
+  const std::int64_t V = static_cast<std::int64_t>(values.size());
+  Made made;
+  made.push_back(cl::Field::made(pial, cl::memory_source(std::move(values), {V}), pial->name() + " thickness", "scalar", unit_of(pial), thickness_ids(a)["thickness"].get<std::string>()));
   return made;
 }
 
