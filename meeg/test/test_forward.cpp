@@ -1,6 +1,8 @@
 // nxr::meeg forward models: the simplex, the sphere fit, Sarvas's field and the multi-shell EEG sphere, against what the maths requires (no reference program):
 // a radial dipole makes no field; the radial field of a dipole in a sphere is the Biot-Savart field of the primary current alone; invariance under a rotation and a
-// translation; the EEG series against the closed form of one shell, and the Berg-Scherg equivalent against the series.
+// translation; the EEG series against the closed form of one shell, and the Berg-Scherg equivalent against the series; in an unbounded medium, the dipole
+// potential against two monopoles, its field against the potential's gradient, and the primary current's B against Sarvas's radial component.
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <random>
@@ -187,6 +189,52 @@ int main() {
     badl.conductivity = VectorXd::Constant(2, 0.3);
     CHECK(throws([&] { eegSphereGain(src, el, c, badl); }));
     CHECK(throws([&] { multiShellCoefficients((VectorXd(2) << 1.0, 0.5).finished(), VectorXd::Ones(2), 5); }));
+  }
+
+  // ---- an unbounded homogeneous medium: the dipole is the limit of two monopoles; E is minus the gradient of phi; the primary B is Sarvas's radial component
+  {
+    MatrixXd src(2, 3);
+    src << 0.01, -0.02, 0.03, -0.015, 0.005, 0.02;
+    MatrixXd pts(4, 3);
+    pts << 0.08, 0.01, 0.05, -0.03, 0.09, 0.02, 0.02, -0.04, 0.11, -0.07, -0.06, 0.01;
+    const double sigma = 0.33;
+    const MatrixXd g = unboundedPotentialGain(src, pts, sigma);
+    // two monopoles +I and -I, a separation s along Q, I s = |Q|: phi = I / (4 pi sigma) (1/|r - r+| - 1/|r - r-|)
+    const Vector3d Q(0.3, -0.5, 0.8);
+    const double s = 1e-6, I = Q.norm() / s;
+    double worst = 0, peak = 0;
+    for (int p = 0; p < 4; ++p)
+      for (int k = 0; k < 2; ++k) {
+        const Vector3d r = pts.row(p).transpose(), r0 = src.row(k).transpose(), u = Q.normalized();
+        const double pair = I / (4 * M_PI * sigma) * (1 / (r - (r0 + 0.5 * s * u)).norm() - 1 / (r - (r0 - 0.5 * s * u)).norm());
+        const double ours = g.block<1, 3>(p, 3 * k).dot(Q);
+        worst = std::max(worst, std::abs(pair - ours));
+        peak = std::max(peak, std::abs(ours));
+      }
+    CHECK(worst / peak < 1e-6);
+    // E = -grad phi, by central differences of the potential gain
+    const MatrixXd e = unboundedFieldGain(src, pts, sigma);
+    double worstE = 0;
+    for (int a = 0; a < 3; ++a) {
+      MatrixXd up = pts, down = pts;
+      up.col(a).array() += 1e-6;
+      down.col(a).array() -= 1e-6;
+      const MatrixXd grad = (unboundedPotentialGain(src, up, sigma) - unboundedPotentialGain(src, down, sigma)) / 2e-6;
+      for (int p = 0; p < 4; ++p) worstE = std::max(worstE, (e.row(3 * p + a) + grad.row(p)).cwiseAbs().maxCoeff() / e.cwiseAbs().maxCoeff());
+    }
+    CHECK(worstE < 1e-6);
+    // the primary current's B along the radial direction is Sarvas's (the volume currents of a sphere add no radial field)
+    MatrixXd radial(4, 3);
+    for (int p = 0; p < 4; ++p) radial.row(p) = (pts.row(p) - c.transpose()).normalized();
+    const MatrixXd b0 = primaryMagneticGain(src, pts, radial);
+    MatrixXd sarvasRows(4, 6);
+    for (int p = 0; p < 4; ++p) {
+      const MatrixXd one = sarvasPointGain(src, pts.row(p).transpose(), radial.row(p).transpose(), c);
+      for (int k = 0; k < 2; ++k) sarvasRows.block<1, 3>(p, 3 * k) = one.row(k);
+    }
+    CHECK(relmax(b0, sarvasRows) < 1e-12);
+    CHECK(throws([&] { unboundedPotentialGain(src, src, sigma); }));
+    CHECK(throws([&] { unboundedFieldGain(src, pts, 0); }));
   }
   return nxrtest::finish("test_forward");
 }

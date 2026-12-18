@@ -161,6 +161,49 @@ void bank_refusals() {
   CHECK(refused([&] { ls::readBank(spectrum, n, h, n, {{"log_gabor", {{"centre", 0.2}, {"kappa", 1.5}}, 1.0}}, 0); }));
   CHECK(refused([&] { ls::readBank(spectrum, n, h, n, {{"log_gabor", {{"centre", 0.2}}, 1.0}}, 0); }));
 }
+
+// the gain on the spectrum: on a plane wave f = cos(2 pi k.x) each named factor has its closed form
+void a_gain_acts_on_a_plane_wave() {
+  const ls::Counts n{16, 12, 10};
+  const ls::Spacing h{0.5, 1.0, 2.0};
+  const std::array<double, 3> k{3.0 / (16 * 0.5), -2.0 / (12 * 1.0), 1.0 / (10 * 2.0)};   // a bin's frequency, cycles per length
+  const double kk = std::sqrt(k[0] * k[0] + k[1] * k[1] + k[2] * k[2]);
+  std::vector<double> f(static_cast<std::size_t>(ls::voxels(n))), s(f.size());
+  for (std::int64_t i = 0; i < n[0]; ++i)
+    for (std::int64_t j = 0; j < n[1]; ++j)
+      for (std::int64_t l = 0; l < n[2]; ++l) {
+        const double phase = 2 * M_PI * (k[0] * i * h[0] + k[1] * j * h[1] + k[2] * l * h[2]);
+        f[static_cast<std::size_t>((i * n[1] + j) * n[2] + l)] = std::cos(phase);
+        s[static_cast<std::size_t>((i * n[1] + j) * n[2] + l)] = std::sin(phase);
+      }
+  const auto spectrum = ls::forward(f, n);
+  auto through = [&](const std::vector<ls::GainFactor>& factors) { return ls::inverse(ls::applyGain(spectrum, n, h, factors), n); };
+  auto worst = [&](const std::vector<double>& got, const std::vector<double>& want, double scale) {
+    double w = 0;
+    for (std::size_t v = 0; v < got.size(); ++v) w = std::max(w, std::abs(got[v] - scale * want[v]));
+    return w;
+  };
+  ls::GainFactor derivative{"derivative"}, riesz{"riesz"}, laplacian{"inverse_laplacian"}, box{"box"}, power{"power"}, stored{"stored"}, shape{"shape"};
+  derivative.axis = 0;
+  riesz.axis = 1;
+  box.width = h;
+  power.exponent = -2;
+  stored.gain.assign(spectrum.size(), ls::cd(2, 0));
+  shape.member = {"gaussian", {{"centre", 0.0}, {"sd", 1e9}}, 3.0};
+  CHECK(worst(through({derivative}), s, -2 * M_PI * k[0]) < 1e-10);   // d/dx cos = -2 pi k_x sin
+  CHECK(worst(through({riesz}), s, -k[1] / kk) < 1e-10);              // i k_y / |k| on cos: -(k_y / |k|) sin
+  CHECK(worst(through({laplacian}), f, 1 / ((2 * M_PI * kk) * (2 * M_PI * kk))) < 1e-12);
+  CHECK(worst(through({power}), f, 1 / (kk * kk)) < 1e-10);
+  const auto sinc = [](double x) { return std::sin(M_PI * x) / (M_PI * x); };
+  CHECK(worst(through({box}), f, sinc(k[0] * h[0]) * sinc(k[1] * h[1]) * sinc(k[2] * h[2])) < 1e-12);
+  CHECK(worst(through({stored, shape}), f, 6) < 1e-9);                // factors multiply
+  auto refused = [](auto&& fn) { try { fn(); } catch (const std::invalid_argument&) { return true; } return false; };
+  CHECK(refused([&] { ls::applyGain(spectrum, n, h, {}); }));
+  CHECK(refused([&] { ls::applyGain(spectrum, n, h, {ls::GainFactor{"twist"}}); }));
+  ls::GainFactor short_gain{"stored"};
+  short_gain.gain.assign(3, ls::cd(1, 0));
+  CHECK(refused([&] { ls::applyGain(spectrum, n, h, {short_gain}); }));
+}
 }  // namespace
 
 int main() {
@@ -171,5 +214,6 @@ int main() {
   refusals();
   a_bank_reads_a_plane_wave();
   bank_refusals();
+  a_gain_acts_on_a_plane_wave();
   return nxrtest::finish("test_lattice_spectrum");
 }
