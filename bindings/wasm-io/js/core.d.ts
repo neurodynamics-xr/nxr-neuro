@@ -354,7 +354,7 @@ export declare class Session {
   set_loop(on: boolean): Applied;
   set_span(span?: [number, number] | null): Applied;
   set_clip_span(span?: [number, number] | null): Applied;
-  /** the selected cell (a window picked on a time ruler): the address reads its centre when the playhead is outside it; null: none */
+  /** the address's time cell moved to the cell holding the span's centre (a cell picked on a time ruler); the cursor stays; null: back to the cursor's cell */
   set_cell_span(span?: readonly [number, number] | null): Applied;
   /** `screen`: the directions the screen preset reads (the chart's camera: the session holds none) */
   set_navigation_preset(preset: 'screen' | 'anatomical' | 'geodesic' | 'field', field?: Field | string | null, threshold?: number | null, screen?: ScreenDirections | null): Applied;

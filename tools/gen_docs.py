@@ -209,7 +209,7 @@ def nodes_page(nodes):
     return "\n".join(o)
 
 
-FAMILIES = ["flow", "opticalflow", "bursts", "meeg"]   # THE METHODS, one folder a family (pipelines/definitions/<family>/)
+FAMILIES = ["flow", "opticalflow", "bursts", "meeg", "anatomy"]   # THE METHODS, one folder a family (pipelines/definitions/<family>/)
 
 
 def index_page(rows):

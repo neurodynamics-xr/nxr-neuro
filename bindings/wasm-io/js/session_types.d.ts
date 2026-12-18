@@ -17,7 +17,7 @@ export interface Description {
   fields: Array<{
     id: string;
     name: string;
-    /** {id, kind: lattice, shape: [D, H, W]} (a voxel grid, W fastest) or {id, kind: points | line | surface | product, count, cells: [vertices, edges, faces, volumes] (null when not recorded)} */
+    /** {id, kind: lattice, shape: [D, H, W]} (a voxel grid, W fastest) or {id, kind: points | line | surface | product, count, cells: [vertices, edges, faces, volumes] (null when not recorded)}; each with cell_type (cubical | simplicial | prismatic | simplex_product | points | mixed) and basis (its spectral basis: {form: closed_form | stored | product | none, ...}), derived from its attributes */
     manifold: { [key: string]: unknown };
     /** the cells its values lie on: 0 vertices (a lattice's voxels), 1 edges, 2 faces, 3 volumes */
     rank: number;
@@ -267,7 +267,6 @@ export interface SessionState {
     loop: boolean;
     span: null | number[];
     clip_span: null | number[];
-    cell_span: null | number[];
   };
   /** the states undo can restore */
   undo: number;

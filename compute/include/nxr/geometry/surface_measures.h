@@ -57,4 +57,22 @@ struct SurfaceDistance {
 SurfaceDistance surfaceDistance(const std::vector<double>& a_positions, const std::vector<std::int32_t>& a_faces, const std::vector<double>& b_positions,
                                 const std::vector<std::int32_t>& b_faces, std::int64_t points = 100000, std::uint64_t seed = 0);
 
+/** THE FACING-BANK GAP of each vertex of a surface (L-ME22, proposed): the least distance from the vertex to a face of a FACING BANK, the sheet of the same surface across
+ *  a narrow gap (the two banks of a sulcus). A vertex u faces v when it lies within `reach` of v, their unit normals oppose (n_v . n_u < `facing_cosine`), each lies more
+ *  than `clearance` in front of the other along its normal ((x_u - x_v) . n_v and (x_v - x_u) . n_u above it), and the path along the surface between them is longer
+ *  than max(`geodesic_minimum`, `geodesic_factor` |x_u - x_v|) (a bounded Dijkstra on the edges up to max(`geodesic_minimum`, `geodesic_factor` `reach`): the facing
+ *  sheet is not the vertex's own neighbourhood). The gap is the exact distance to the nearest face incident to a facing vertex, and that face's closest point; a vertex
+ *  with no facing vertex has the distance +infinity and the point NaN. `normals` [n x 3] are the unit vertex normals (outward). Lengths in the positions' unit.
+ *  Cost: the pairs within `reach` (a uniform grid of cells of `reach`), and one bounded Dijkstra for each vertex with a candidate; threaded over vertices. */
+struct FacingGapOptions {
+  double reach = 3.5, facing_cosine = -0.25, clearance = 0.05, geodesic_minimum = 3.0, geodesic_factor = 3.0;
+  int threads = 0;
+};
+struct FacingGaps {
+  std::vector<double> distance;   // [n]
+  std::vector<double> point;      // [n x 3]
+  std::vector<std::int32_t> face; // [n], -1 where none
+};
+FacingGaps facingGaps(const std::vector<double>& positions, const std::vector<std::int32_t>& faces, const std::vector<double>& normals, const FacingGapOptions& options = {});
+
 }  // namespace nxr::geometry::surface_measures

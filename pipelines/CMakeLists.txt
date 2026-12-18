@@ -22,7 +22,7 @@ message(STATUS "nxr_pipelines: nxr_compute ${NXR_COMPUTE_VERSION}")
 # (definitions/*.yaml, family "") and THE METHODS, one folder a family (definitions/<family>/*.yaml: flow, opticalflow, bursts, meeg); pending/ is not shipped.
 # No CONFIGURE_DEPENDS: its glob check runs on every build and, in a dry run (`ninja -n`, tools/tests.py), always ends in "Re-running CMake", hiding
 # what is out of date. The folders themselves are configure dependencies instead: adding or removing a definition changes their modification time.
-set(NXR_METHOD_FAMILIES flow opticalflow bursts meeg)
+set(NXR_METHOD_FAMILIES flow opticalflow bursts meeg anatomy)
 set(_defs "")
 foreach(_family "" ${NXR_METHOD_FAMILIES})
   if(_family STREQUAL "")
@@ -107,7 +107,9 @@ add_library(nxr_pipelines
   src/eigen_migrate.cpp
   src/eigen_steps.cpp
   src/lattice_steps.cpp
+  src/stored_steps.cpp
   src/product_steps.cpp
+  src/surface_fit_steps.cpp
   src/frames.cpp
   src/registration.cpp
   src/dataset.cpp

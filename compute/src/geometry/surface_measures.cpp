@@ -8,6 +8,7 @@
 #include <cmath>
 #include <limits>
 #include <mutex>
+#include <queue>
 #include <random>
 #include <stdexcept>
 #include <unordered_map>
@@ -445,6 +446,123 @@ SurfaceDistance surfaceDistance(const std::vector<double>& aP, const std::vector
   SurfaceDistance out;
   out.assd = 0.5 * (ma / double(ab.size()) + mb / double(ba.size()));
   out.hd90 = std::max(quantile(ab, 0.9), quantile(ba, 0.9));
+  return out;
+}
+
+FacingGaps facingGaps(const std::vector<double>& positions, const std::vector<std::int32_t>& faces, const std::vector<double>& normals, const FacingGapOptions& options) {
+  check(positions, faces);
+  const std::size_t nv = positions.size() / 3, nf = faces.size() / 3;
+  if (normals.size() != positions.size()) throw std::invalid_argument("surface_measures: facing gaps need one unit normal a vertex, [n x 3]");
+  if (!(options.reach > 0)) throw std::invalid_argument("surface_measures: the facing gaps' reach is above 0");
+  // the edges (both ways, unique) and the faces around each vertex, as compressed rows
+  std::vector<std::vector<std::int32_t>> neighbours(nv);
+  std::vector<std::int64_t> face_start(nv + 1, 0);
+  for (std::size_t f = 0; f < nf; ++f)
+    for (int r = 0; r < 3; ++r) {
+      const auto a = faces[3 * f + static_cast<std::size_t>(r)], b = faces[3 * f + static_cast<std::size_t>((r + 1) % 3)];
+      neighbours[static_cast<std::size_t>(a)].push_back(b);
+      neighbours[static_cast<std::size_t>(b)].push_back(a);
+      ++face_start[static_cast<std::size_t>(a) + 1];
+    }
+  for (auto& n : neighbours) {
+    std::sort(n.begin(), n.end());
+    n.erase(std::unique(n.begin(), n.end()), n.end());
+  }
+  for (std::size_t v = 0; v < nv; ++v) face_start[v + 1] += face_start[v];
+  std::vector<std::int32_t> face_of(static_cast<std::size_t>(face_start[nv]));
+  {
+    std::vector<std::int64_t> fill(face_start.begin(), face_start.end() - 1);
+    for (std::size_t f = 0; f < nf; ++f)
+      for (int r = 0; r < 3; ++r) face_of[static_cast<std::size_t>(fill[static_cast<std::size_t>(faces[3 * f + static_cast<std::size_t>(r)])]++)] = static_cast<std::int32_t>(f);
+  }
+  // the vertices in cells of `reach`
+  const double cell = options.reach;
+  auto key_of = [&](std::int64_t x, std::int64_t y, std::int64_t z) { return (x * 73856093) ^ (y * 19349663) ^ (z * 83492791); };
+  std::unordered_map<std::int64_t, std::vector<std::int32_t>> grid;
+  std::vector<std::array<std::int64_t, 3>> cell_of(nv);
+  for (std::size_t v = 0; v < nv; ++v) {
+    for (int a = 0; a < 3; ++a) cell_of[v][static_cast<std::size_t>(a)] = static_cast<std::int64_t>(std::floor(positions[3 * v + static_cast<std::size_t>(a)] / cell));
+    grid[key_of(cell_of[v][0], cell_of[v][1], cell_of[v][2])].push_back(static_cast<std::int32_t>(v));
+  }
+  const double limit = std::max(options.geodesic_minimum, options.geodesic_factor * options.reach);
+  FacingGaps out;
+  out.distance.assign(nv, std::numeric_limits<double>::infinity());
+  out.point.assign(3 * nv, std::numeric_limits<double>::quiet_NaN());
+  out.face.assign(nv, -1);
+  const int threads = options.threads > 0 ? core::resolveThreads(options.threads) : core::processThreads();
+  core::forRanges(static_cast<std::int64_t>(nv), threads, [&](std::int64_t begin, std::int64_t end) {
+    std::vector<double> geodesic(nv, std::numeric_limits<double>::infinity());
+    std::vector<std::int32_t> touched;
+    std::vector<std::pair<std::int32_t, double>> candidates;
+    for (std::int64_t vi = begin; vi < end; ++vi) {
+      const auto v = static_cast<std::size_t>(vi);
+      const V3 xv = at(positions, vi), nvv = at(normals, vi);
+      candidates.clear();
+      for (std::int64_t dx = -1; dx <= 1; ++dx)
+        for (std::int64_t dy = -1; dy <= 1; ++dy)
+          for (std::int64_t dz = -1; dz <= 1; ++dz) {
+            const auto it = grid.find(key_of(cell_of[v][0] + dx, cell_of[v][1] + dy, cell_of[v][2] + dz));
+            if (it == grid.end()) continue;
+            for (const std::int32_t u : it->second) {
+              if (static_cast<std::size_t>(u) == v) continue;
+              const auto& cu = cell_of[static_cast<std::size_t>(u)];
+              if (cu[0] != cell_of[v][0] + dx || cu[1] != cell_of[v][1] + dy || cu[2] != cell_of[v][2] + dz) continue;   // a hash collision
+              const V3 d = sub(at(positions, u), xv);
+              const double length = norm(d);
+              if (length > options.reach) continue;
+              const V3 nu = at(normals, u);
+              if (dot(nvv, nu) >= options.facing_cosine) continue;
+              if (dot(d, nvv) <= options.clearance || -dot(d, nu) <= options.clearance) continue;
+              candidates.emplace_back(u, length);
+            }
+          }
+      if (candidates.empty()) continue;
+      // the bounded Dijkstra from v
+      using Item = std::pair<double, std::int32_t>;
+      std::priority_queue<Item, std::vector<Item>, std::greater<Item>> queue;
+      geodesic[v] = 0;
+      touched.push_back(static_cast<std::int32_t>(v));
+      queue.emplace(0.0, static_cast<std::int32_t>(v));
+      while (!queue.empty()) {
+        const auto [d, a] = queue.top();
+        queue.pop();
+        if (d > geodesic[static_cast<std::size_t>(a)] || d > limit) continue;
+        const V3 xa = at(positions, a);
+        for (const std::int32_t b : neighbours[static_cast<std::size_t>(a)]) {
+          const double nd = d + norm(sub(at(positions, b), xa));
+          if (nd < geodesic[static_cast<std::size_t>(b)] && nd <= limit) {
+            if (std::isinf(geodesic[static_cast<std::size_t>(b)])) touched.push_back(b);
+            geodesic[static_cast<std::size_t>(b)] = nd;
+            queue.emplace(nd, b);
+          }
+        }
+      }
+      double best = std::numeric_limits<double>::infinity();
+      V3 best_point{0, 0, 0};
+      std::int32_t best_face = -1;
+      for (const auto& [u, length] : candidates) {
+        if (geodesic[static_cast<std::size_t>(u)] <= std::max(options.geodesic_minimum, options.geodesic_factor * length)) continue;
+        for (std::int64_t k = face_start[static_cast<std::size_t>(u)]; k < face_start[static_cast<std::size_t>(u) + 1]; ++k) {
+          const std::int32_t f = face_of[static_cast<std::size_t>(k)];
+          const V3 q = closestOnTriangle(xv, at(positions, faces[3 * static_cast<std::size_t>(f)]), at(positions, faces[3 * static_cast<std::size_t>(f) + 1]),
+                                         at(positions, faces[3 * static_cast<std::size_t>(f) + 2]));
+          const double dd = norm(sub(q, xv));
+          if (dd < best) {
+            best = dd;
+            best_point = q;
+            best_face = f;
+          }
+        }
+      }
+      for (const std::int32_t t : touched) geodesic[static_cast<std::size_t>(t)] = std::numeric_limits<double>::infinity();
+      touched.clear();
+      if (best_face >= 0) {
+        out.distance[v] = best;
+        for (int a = 0; a < 3; ++a) out.point[3 * v + static_cast<std::size_t>(a)] = best_point[static_cast<std::size_t>(a)];
+        out.face[v] = best_face;
+      }
+    }
+  });
   return out;
 }
 

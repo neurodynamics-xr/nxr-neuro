@@ -10,6 +10,8 @@
 //               name and version) in the subject's store: found, the stored objects are the step's outputs and nothing is computed;
 //   compute     otherwise the step's operation, through its realisation (a session make or an engine form), each output made under the id its
 //               derivation gives (`made_id`), so a later run finds it;
+//   REFERENCES  an input that states `reference: true` is found in the `references` (the subjects opened by reference: a released model package) when the run's subject has
+//               none of that name; it is read there and never copied; a derivation names it by its id in its parameters (the store holds no object of another subject);
 //   keep        each declared output in the subject's store with its derivation, named as the definition names it (manifolds first, then fields and
 //               selections, then operators: what an object names is kept before it).
 //
@@ -36,7 +38,8 @@ struct PipelineRun {
 /** run the pipeline `name_or_path` on `subject` with `parameters` (and the preset `preset`, empty: none); its declared outputs kept in the subject's
  *  store. std::invalid_argument (or io::Error) with the reason for a definition, an input or a parameter that does not fit. */
 PipelineRun run_pipeline(const std::shared_ptr<io::classes::Subject>& subject, const std::string& name_or_path,
-                         const io::Json& parameters = io::Json::object(), const std::string& preset = "");
+                         const io::Json& parameters = io::Json::object(), const std::string& preset = "",
+                         const std::vector<std::shared_ptr<io::classes::Subject>>& references = {});
 
 /** the nodes the session realises (each: its operation's library row), so a caller can say which pipelines run on the session */
 std::map<std::string, std::string> realised_nodes();

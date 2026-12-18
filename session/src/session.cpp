@@ -1,10 +1,13 @@
 // nxr::session — the session, first cut (nxr/session/session.h): ported from the Python prototype's behaviour.
 #include "nxr/session/session.h"
+#include "nxr/io/templates.h"
 #include "makes.h"
 #include "makes_lattice.h"
+#include "nxr/session/stored_composition.h"
 #include "makes_views.h"
 #include "makes_product.h"
 #include "makes_volume.h"
+#include "makes_surface_fit.h"
 
 #include <set>
 #include <algorithm>
@@ -57,11 +60,6 @@ std::optional<std::int64_t> whole_of(const Json& args, const char* key) {
 constexpr const char* kNoTimeCell = "no time cell: the clock's time is outside the address's line";
 /** the sample of a line that holds time t (absolute s): the line's origin honoured; outside [0, count) when t is outside the line */
 std::int64_t sample_at(const g::LineGrid& line, double t) { return static_cast<std::int64_t>(std::floor((t - line.origin()) / line.spacing() + 1e-9)); }
-/** the time the address reads: the playhead, unless a cell is selected that does not hold it (then the cell's centre) */
-double addressed_time(const Clock& c) {
-  if (c.cell_span && !(c.time >= c.cell_span->first && c.time < c.cell_span->second)) return (c.cell_span->first + c.cell_span->second) / 2;
-  return c.time;
-}
 /** the time cell holding a sample at a level; -1 (none) for a sample outside the line */
 std::int64_t time_cell_of(const g::FactorGrid& time, int level, std::int64_t sample) { return sample >= 0 && sample < time.elements() ? time.cellOf(level, sample) : -1; }
 /** a time line's [start, stop) (s) from its properties, no grid built (a product: its time factor's); none for anything else */
@@ -162,6 +160,9 @@ Operation Session::propose(std::string name, Json arguments) const {
     if (op.name == "carry_by_transition") {
       try { op.arguments["made"] = makes::carry_by_transition_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
     }
+    if (op.name == "run_stored_composition") {
+      try { op.arguments["made"] = makes::run_stored_composition_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
+    }
     if (op.name == "repair_white_pial") {
       try { op.arguments["made"] = makes::repair_white_pial_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
     }
@@ -185,6 +186,9 @@ Operation Session::propose(std::string name, Json arguments) const {
     }
     if (makes::is_volume_make(op.name)) {   // a volume complex's calculus (makes_volume.h): the same mesh, conductivity and metric make the same objects
       try { Json given = op.arguments; given.erase("made"); op.arguments["made"] = makes::volume_ids(op.name, given); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
+    }
+    if (makes::is_surface_fit_make(op.name)) {   // the generative surface fit and its steps (makes_surface_fit.h): the same inputs and options make the same objects
+      try { Json given = op.arguments; given.erase("made"); op.arguments["made"] = makes::surface_fit_ids(op.name, given); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
     }
     if (op.name == "homology") {   // the same field and threshold make the same record
       try { op.arguments["made"] = makes::homology_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
@@ -432,11 +436,11 @@ Json Session::cell_record(const std::string& manifold_id) {
   }
   return Json{{"grid_tree", tree}, {"grid_mode", Json{{"kind", grid_mode_.kind}, {"ratio", grid_mode_.ratio}, {"grid_cell_vertices", grid_mode_.grid_cell_vertices}, {"grid_cell_samples", grid_mode_.grid_cell_samples}}}};
 }
-void Session::follow_clock(State& s) {
+void Session::follow_clock(State& s, std::optional<double> at) {
   if (!s.address) return;
   const auto line = std::dynamic_pointer_cast<const g::LineGrid>(joint(s.address->manifold, s)->timePtr());
   if (!line) return;   // a manifold with no time line: no time cell to follow
-  const double t = addressed_time(s.clock);   // the time cell follows the playhead (or the selected cell), read from the address's line by its origin and spacing
+  const double t = at.value_or(s.clock.time);   // read from the address's line by its origin and spacing
   s.address->sample = sample_at(*line, t);
   s.address->time_cell = time_cell_of(*line, s.address->time_level, s.address->sample);
   if (s.address->time_cell < 0)
@@ -575,9 +579,27 @@ bool Session::dispatch(const Operation& op, State& s) {
 
   // ── subjects ──
   if (n == "open_subject") {
-    const std::string dataset = text_of(a, "dataset");
-    const auto described = remote_subjects_.find(dataset + "\n" + text_of(a, "subject"));   // a copy with no dataset: the subject its sequencer described
-    auto subject = described != remote_subjects_.end() ? described->second : cl::Dataset::open(dataset)->subject(text_of(a, "subject"));
+    // BY REFERENCE: `release` {name, version, content_hash, edition?, templates?: [folders]} names a released package (a template, a model) through the search path;
+    // the package is opened where it is found, read only, and its one subject is the subject opened (no copy, nothing imported)
+    std::string dataset = a.contains("dataset") && a["dataset"].is_string() ? a["dataset"].get<std::string>() : std::string();
+    std::string subject_name = a.contains("subject") && a["subject"].is_string() ? a["subject"].get<std::string>() : std::string();
+    if (a.contains("release") && a["release"].is_object()) {
+      const Json& r = a["release"];
+      io::TemplateRef ref;
+      ref.name = r.value("name", std::string());
+      ref.version = r.value("version", std::string());
+      ref.edition = r.value("edition", std::string("full"));
+      ref.content_hash = r.value("content_hash", std::string());
+      io::TemplateSearch search;
+      for (const auto& p : r.value("templates", Json::array())) search.command_paths.push_back(p.get<std::string>());
+      const io::ResolvedTemplate found = io::resolve_template(ref, search);
+      dataset = found.folder.string();
+      if (subject_name.empty()) subject_name = found.record.name;
+    }
+    if (dataset.empty()) throw Refused("open_subject: name a dataset, or a release");
+    const std::string subject_key = subject_name;
+    const auto described = remote_subjects_.find(dataset + "\n" + subject_key);   // a copy with no dataset: the subject its sequencer described
+    auto subject = described != remote_subjects_.end() ? described->second : cl::Dataset::open(dataset)->subject(subject_key);
     for (const auto& o : s.subjects)
       if (o.subject->id() == subject->id()) throw Refused(subject->name() + " is open already");
     s.subjects.push_back(State::Open{subject, dataset});
@@ -680,6 +702,40 @@ bool Session::dispatch(const Operation& op, State& s) {
     for (auto& m : makes::carry_by_transition(transition, surfaces, field, a)) put_made(std::move(m));
     return false;
   }
+  if (n == "run_stored_composition") {
+    // A STORED COMPOSITION RUN BY NAME (nxr/session/stored_composition.h): `subject` (an open subject: a released model package), `composition` (the definition's name,
+    // default "composition"), `inputs` {name: field id} (the fields the run gives), `moving` (the input a registration moved), `transition` (the id of the made or stored
+    // transition of the registration: the template's mm to the moving volume's, 3 x 4); `outputs` names the roles of the definition's held outputs in order. Made: each held output
+    const Json ids = a.value("made", Json::object());
+    if (ids.empty()) throw Refused(n + ": its made objects have no ids (propose it, with `outputs` naming the definition's held outputs in order)");
+    bool held = true;   // the same run was made before, or the sequencer's echo brought it
+    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
+    if (held) return false;
+    const auto package = subject(text_of(a, "subject"));
+    if (!package) throw Refused(n + ": no subject " + text_of(a, "subject") + " is open in this copy");
+    std::map<std::string, std::shared_ptr<cl::Field>> given;
+    for (const auto& [name, id] : a.at("inputs").items()) {
+      const auto f = std::dynamic_pointer_cast<cl::Field>(object(id.get<std::string>()));
+      if (!f) throw Refused(n + ": no field " + id.get<std::string>() + " (input '" + name + "') in this copy");
+      given[name] = f;
+    }
+    const auto transition = std::dynamic_pointer_cast<cl::Operator>(object(text_of(a, "transition")));
+    if (!transition) throw Refused(n + ": no transition " + text_of(a, "transition") + " in this copy");
+    const auto bytes = transition->array("values")->read();
+    std::vector<double> affine(12);
+    if (transition->array("values")->dtype() == "float64") std::memcpy(affine.data(), bytes.data(), 12 * sizeof(double));
+    else { std::vector<float> f32(12); std::memcpy(f32.data(), bytes.data(), 12 * sizeof(float)); std::copy(f32.begin(), f32.end(), affine.begin()); }
+    StoredRun run = run_stored_composition(package, a.value("composition", std::string("composition")), given, text_of(a, "moving"), affine);
+    const auto& labels = run.composition.held;
+    if (labels.size() != ids.size()) throw Refused(n + ": the definition holds " + std::to_string(labels.size()) + " outputs, `outputs` names " + std::to_string(ids.size()));
+    std::size_t k = 0;
+    for (const auto& [role, id] : [&] { std::vector<std::pair<std::string, std::string>> v; for (const auto& o : a.at("outputs")) v.emplace_back(o.get<std::string>(), ids.at(o.get<std::string>()).get<std::string>()); return v; }()) {
+      const auto out = std::dynamic_pointer_cast<cl::Field>(run.outputs.at(labels.at(k++)));
+      if (!out) throw Refused(n + ": the held output '" + role + "' is not a field");
+      put_made(cl::Field::made(std::get<std::shared_ptr<cl::Manifold>>(out->relation("manifold")), out->array("values"), role, out->property("value_type").is_string() ? out->property("value_type").get<std::string>() : std::string("scalar"), "", id));
+    }
+    return false;
+  }
   if (n == "repair_white_pial") {
     const Json ids = a.value("made", Json::object());
     if (ids.empty()) throw Refused("repair_white_pial: its made objects have no ids (propose it)");
@@ -755,6 +811,18 @@ bool Session::dispatch(const Operation& op, State& s) {
     for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
     if (held) return false;
     for (auto& m : makes::volume_make(n, [this](const std::string& id) { return object(id); }, a)) put_made(std::move(m));
+    return false;
+  }
+  if (makes::is_surface_fit_make(n)) {   // the generative surface fit: the objects it reads are found by id in this copy
+    const Json ids = a.value("made", Json::object());
+    if (ids.empty()) {
+      (void)makes::surface_fit_ids(n, a);   // arguments that do not fit are refused here with their reason (std::invalid_argument)
+      throw Refused(n + ": its made objects have no ids (propose it)");
+    }
+    bool held = true;
+    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
+    if (held) return false;
+    for (auto& m : makes::surface_fit_make(n, [this](const std::string& id) { return object(id); }, a)) put_made(std::move(m));
     return false;
   }
   if (n == "homology") {   // L-ME19: a manifold's Betti numbers, kept as its rows (nothing is made); a mask field's, made as a record (makes.h)
@@ -1005,7 +1073,7 @@ bool Session::dispatch(const Operation& op, State& s) {
     if (cell < 0) throw Refused("vertex " + std::to_string(vertex) + " is in no tile at level " + std::to_string(sl));
     const auto line = std::dynamic_pointer_cast<const g::LineGrid>(j->timePtr());
     const auto tc = whole_of(a, "time_cell");
-    const std::int64_t sample = tc ? (*tc << tl) : prev && prev->manifold == mid ? prev->sample : line ? sample_at(*line, addressed_time(s.clock)) : 0;
+    const std::int64_t sample = tc ? (*tc << tl) : prev && prev->manifold == mid ? prev->sample : line ? sample_at(*line, s.clock.time) : 0;
     const auto holder = manifold(mid, s)->holder();   // none for a manifold made in this copy
     Address next{mid, holder ? holder->id() : std::string(), sl, cell, prev ? prev->vertex : vertex, tl, time_cell_of(time, tl, sample), sample};
     const auto sf = surface_of(*j);
@@ -1246,7 +1314,11 @@ bool Session::dispatch(const Operation& op, State& s) {
   }
   if (n == "set_span") { s.clock.span = span_of(a); return false; }
   if (n == "set_clip_span") { s.clock.clip_span = span_of(a); return false; }
-  if (n == "set_cell_span") { s.clock.cell_span = span_of(a); follow_clock(s); return false; }
+  if (n == "set_cell_span") {   // a cell picked on a time ruler IS the address's time cell: the address moves to the cell holding its centre, the cursor stays; none: back to the cursor's
+    const auto cell = span_of(a);
+    follow_clock(s, cell ? std::optional<double>((cell->first + cell->second) / 2) : std::nullopt);
+    return false;
+  }
 
   // ── undo, redo: whole states of the undoable rows ──
   if (n == "undo" || n == "redo") {
@@ -1632,7 +1704,7 @@ Json Session::state_json() const {
               {"selections", s.selections},
               {"active_selection", s.active_selection ? Json(*s.active_selection) : Json()},
               {"address", address},
-              {"clock", Json{{"time", s.clock.time}, {"playing", s.clock.playing}, {"rate", s.clock.rate}, {"loop", s.clock.loop}, {"span", span(s.clock.span)}, {"clip_span", span(s.clock.clip_span)}, {"cell_span", span(s.clock.cell_span)}}},
+              {"clock", Json{{"time", s.clock.time}, {"playing", s.clock.playing}, {"rate", s.clock.rate}, {"loop", s.clock.loop}, {"span", span(s.clock.span)}, {"clip_span", span(s.clock.clip_span)}}},
               {"undo", static_cast<std::int64_t>(past_.size())},
               {"redo", static_cast<std::int64_t>(future_.size())},
               {"steps", steps_},
@@ -1949,6 +2021,7 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
     rq.to_cell = op->row().value("to_cell", std::string("0"));
     rq.from_value_type = op->row().value("from_value_type", std::string("scalar"));
     rq.to_value_type = op->row().value("to_value_type", std::string("scalar"));
+    if (rq.to_cell != "0") rq.to_value_type.reset();   // rows on the cells of several ranks (eigenvectors: vertices | edges | faces) carry no value type of their own
     if (op->row().value("layout", std::string()) == "dense") {
       if (op->array("values")->dtype().rfind("complex", 0) == 0) throw Refused("'" + op->name() + "' is complex: a stored operator's values are real");
       rq.values = memory_input(*op->array("values"), "values");

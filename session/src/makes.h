@@ -6,8 +6,10 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <vector>
 
+#include "nxr/geometry/volume_registration.h"
 #include "nxr/io/classes/classes.h"
 #include "nxr/io/json_text.h"
 
@@ -29,6 +31,24 @@ std::optional<std::vector<std::int64_t>> betti_of(const std::shared_ptr<io::clas
 std::vector<std::int64_t> betti_of(const std::shared_ptr<io::classes::Manifold>& manifold, const std::shared_ptr<io::classes::Operator>& boundary);
 /** keep them as the made manifold's homology rows (io's keep_homology) when it has none; a manifold nothing is found for is left without (its properties null) */
 void keep_homology(const std::shared_ptr<io::classes::Manifold>& manifold);
+
+/** ONE RECORD of a make's numbers: a manifold of one point (role "record", named `title`) and on it a scalar field a number (role, value, unit) */
+void put_record(Made& made, const Json& ids, const std::string& title, const std::vector<std::tuple<std::string, double, std::string>>& numbers);
+/** a field on a volume: the volume's lattice (counts, voxel-to-mm, row-major values the last axis fastest), one channel; std::invalid_argument naming `role` otherwise */
+struct VolumeField {
+  geometry::Volume volume;
+  std::shared_ptr<io::classes::Manifold> lattice;
+};
+VolumeField volume_of_field(const std::shared_ptr<io::classes::Field>& field, const std::string& operation, const char* role);
+/** a white and a pial surface of one topology: their positions and the faces they share (std::invalid_argument when they are not surfaces of one topology) */
+struct SurfacePair {
+  std::vector<double> white, pial;
+  std::vector<std::int32_t> faces;
+};
+SurfacePair surface_pair(const std::shared_ptr<io::classes::Manifold>& white, const std::shared_ptr<io::classes::Manifold>& pial, const std::string& operation);
+/** a manifold's coordinate system's length unit ("" when it states none), and the coordinate system itself when it is named (null otherwise) */
+std::string unit_of(const std::shared_ptr<io::classes::Manifold>& surface);
+Json frame_of(const std::shared_ptr<io::classes::Manifold>& surface);
 
 /** the made objects' roles of an operation that makes operators, in the order they are made (empty: not such an operation). `arguments` decides the optional
  *  ones (eigensolve: the triangulation when no stored one is named; filterbank_design: one filter a member, every member of the manifold's bank when none
@@ -105,6 +125,9 @@ Made carry_by_transition(const std::shared_ptr<io::classes::Operator>& transitio
 Json carry_by_transition_parameters(const Json& arguments);
 Json carry_by_transition_ids(const Json& arguments);
 std::vector<std::string> carry_by_transition_roles(const Json& arguments);
+/** the ids `run_stored_composition` makes its held outputs under (by role: `outputs`, else held_0 ... of `count`): derived from the subject, the composition, the
+ *  registration's transition and the fields the run gives, so the same run has the same ids in every copy */
+Json run_stored_composition_ids(const Json& arguments);
 
 /** REPAIR_WHITE_PIAL (L-M29, nxr::geometry::surface_repair::repairWhitePial): `white` and `pial`, surface manifolds of one topology (the same faces); `gap` (> 0,
  *  in the positions' unit: it has no default). A pair with nothing to repair is made as it was; otherwise the white is untangled (`max_rounds`, 100, rounds of
