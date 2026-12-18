@@ -256,6 +256,25 @@ int main() {
                                                          {"frequency", kernel_set(atoms)}, {"scale", kernel_set(bands)}}, fp);
   };
   const ng::Arrays flowB = flow_of(optionB, spectraB), flowA = flow_of(optionA, spectraA);
+  // PARITY WITH THE FLOW READOUT BEFORE ITS CROSS-SPECTRUM WAS A FIELD ON THE PRODUCT (pairFlow read it): the six outputs' digests (the sum, the sum of squares, and the sum weighted by 1 + index
+  // mod 7 of every value) taken from that run on this synthetic subject; the outputs are stored in single precision, so equal to 1e-5 relative
+  struct Digest { const char* name; std::int64_t rows, cols; double total, squares, weighted; };
+  const Digest before[] = {
+      {"whole_vertices", 486, 8, 4806049.251718482, 15741812237180.971, 19623181.070668966},
+      {"whole_edges", 1440, 1, -544160.53992499434, 886600532038.01123, -2363818.5502285953},
+      {"whole_modes", 126, 1, 507191514180.08624, 2.5694764186653317e+23, 1522109959492.3193},
+      {"pair_vertices", 4374, 8, 4806049.1318785185, 9157789355089.166, 15261622.679930456},
+      {"pair_edges", 12960, 1, -544160.53621287481, 1523790177876.9236, -1412109.4834303583},
+      {"pair_modes", 1134, 1, 1588117261336.6667, 5.5017846561219176e+23, 9302802227465.457}};
+  for (const Digest& d : before) {
+    const ng::Array& a = flowB.at(d.name);
+    double total = 0, squares = 0, weighted = 0;
+    for (std::size_t k = 0; k < a.single.size(); ++k) { const double v = a.single[k]; total += v; squares += v * v; weighted += v * static_cast<double>(k % 7 + 1); }
+    const double scale = std::sqrt(d.squares * static_cast<double>(a.single.size()));
+    const bool same = a.rows == d.rows && a.cols == d.cols && std::abs(total - d.total) <= 1e-5 * scale && std::abs(squares - d.squares) <= 1e-5 * d.squares && std::abs(weighted - d.weighted) <= 1e-5 * scale * 7;
+    if (!same) std::printf("  %s: %lld x %lld, total %.17g squares %.17g weighted %.17g\n", d.name, static_cast<long long>(a.rows), static_cast<long long>(a.cols), total, squares, weighted);
+    CHECK(same);
+  }
   // the frequency members on 1 and on 2 threads (OMP_NUM_THREADS): bit-identical, the members' order and the energies' sums unchanged
   {
     setenv("OMP_NUM_THREADS", "1", 1);

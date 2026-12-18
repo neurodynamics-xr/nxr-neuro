@@ -174,6 +174,96 @@ int main() {
       CHECK(diagonal.applied() && field_in(session, diagonal.arguments["made"], "power")->property("value_type") == "complex");
     }
   }
+
+  // near the diagonal: the pairs within one ring of the patch's edges, the dense values there; zero rings: the diagonal alone
+  {
+    const auto whole = complexes(spectrum);
+    const Operation near = session.run("near_diagonal", {{"spectrum", spectrum->id()}, {"rings", 1}});
+    CHECK(near.applied());
+    if (near.applied()) {
+      const auto pairs = std::dynamic_pointer_cast<cl::Manifold>(session.object(near.arguments["made"]["pairs"].get<std::string>()));
+      const auto values = complexes(field_in(session, near.arguments["made"], "values"));
+      const auto positions = pairs->array("positions")->read();
+      double worst = 0;
+      std::int64_t expected = n;
+      for (std::int64_t e = 0; e < nE; ++e) expected += 2;
+      for (std::size_t k = 0; k < values.size(); ++k) {
+        double xy[3];
+        std::memcpy(xy, positions.data() + 24 * k, 24);
+        worst = std::max(worst, std::abs(values[k] - whole[static_cast<std::size_t>(std::int64_t(xy[1]) * n + std::int64_t(xy[0]))]));
+      }
+      std::printf("  near the diagonal: %zu pairs, worst difference from the dense values %.2e\n", values.size(), worst);
+      CHECK(static_cast<std::int64_t>(values.size()) == expected && worst < 1e-12);
+    }
+    const Operation zero = session.run("near_diagonal", {{"spectrum", spectrum->id()}, {"rings", 0}});
+    CHECK(zero.applied() && field_in(session, zero.arguments["made"], "values")->array("values")->shape()[0] == n);
+    CHECK(!session.run("near_diagonal", {{"spectrum", spectrum->id()}}).applied());   // rings has no default
+  }
+  // a spectrum on a line of modes: the separable gain and the product Laplacian equal the dense values times h(x) h(y) and lambda(x) + lambda(y)
+  {
+    const std::int64_t K = 6;
+    const auto modes = cl::Manifold::points(cl::memory_source(std::vector<double>({0, 1, 2, 3, 4, 5}), {K}), "modes");
+    std::vector<cd> w(static_cast<std::size_t>(K * 4));
+    for (std::size_t k = 0; k < w.size(); ++k) w[k] = cd(std::cos(0.7 * k), std::sin(0.3 * k + 1));
+    const auto mode_draws = cl::Field::made(modes, complex_source(w, {K, 4}), "mode draws", "complex", "a.u.");
+    std::vector<double> hl{1, 2, 3, 4, 5, 6}, hr{0.5, 1, 0, 2, 1, 3}, lam{0, 1, 4, 9, 16, 25};
+    const auto left = cl::Field::made(modes, cl::memory_source(std::vector<double>(hl), {K}), "left gain", "scalar", "");
+    const auto right = cl::Field::made(modes, cl::memory_source(std::vector<double>(hr), {K}), "right gain", "scalar", "");
+    const auto eigenvalues = cl::Field::made(modes, cl::memory_source(std::vector<double>(lam), {K}), "eigenvalues", "scalar", "");
+    for (const auto& o : std::vector<std::shared_ptr<cl::Instance>>{modes, mode_draws, left, right, eigenvalues}) session.put_made(o);
+    const Operation c = session.run("cross_spectrum", {{"draws", mode_draws->id()}});
+    CHECK(c.applied());
+    const auto base = complexes(field_in(session, c.arguments["made"], "spectrum"));
+    const Operation g = session.run("product_gain", {{"spectrum", field_in(session, c.arguments["made"], "spectrum")->id()}, {"left_gain", left->id()}, {"right_gain", right->id()}});
+    CHECK(g.applied());
+    if (g.applied()) {
+      const auto v = complexes(field_in(session, g.arguments["made"], "gained"));
+      double worst = 0;
+      for (std::int64_t x = 0; x < K; ++x)
+        for (std::int64_t y = 0; y < K; ++y) worst = std::max(worst, std::abs(v[static_cast<std::size_t>(y * K + x)] - hl[x] * hr[y] * base[static_cast<std::size_t>(y * K + x)]));
+      CHECK(worst < 1e-12);
+    }
+    const Operation l = session.run("product_laplacian", {{"spectrum", field_in(session, c.arguments["made"], "spectrum")->id()}, {"eigenvalues", eigenvalues->id()}});
+    CHECK(l.applied());
+    if (l.applied()) {
+      const auto v = complexes(field_in(session, l.arguments["made"], "laplacian"));
+      double worst = 0;
+      for (std::int64_t x = 0; x < K; ++x)
+        for (std::int64_t y = 0; y < K; ++y) worst = std::max(worst, std::abs(v[static_cast<std::size_t>(y * K + x)] - (lam[x] + lam[y]) * base[static_cast<std::size_t>(y * K + x)]));
+      std::printf("  product Laplacian: worst difference %.2e\n", worst);
+      CHECK(worst < 1e-10);
+    }
+    CHECK(!session.run("product_gain", {{"spectrum", cross.arguments["made"]["spectrum"]}, {"left_gain", left->id()}, {"right_gain", right->id()}}).applied());   // gains on another manifold
+  }
+  // the product complex of two paths and of a patch with a path: counts, Betti numbers (contractible), d d = 0
+  {
+    const auto a3 = cl::Manifold::line(3, 1.0, "", 0, "three"), a4 = cl::Manifold::line(4, 0.5, "", 0, "four");
+    session.put_made(a3);
+    session.put_made(a4);
+    const Operation pc = session.run("product_complex", {{"factors", Json::array({a3->id(), a4->id()})}});
+    CHECK(pc.applied());
+    if (pc.applied()) {
+      const auto ints = [&](const char* role) {
+        const auto b = field_in(session, pc.arguments["made"], role)->array("values")->read();
+        std::vector<std::int64_t> v(b.size() / 8);
+        std::memcpy(v.data(), b.data(), b.size());
+        return v;
+      };
+      CHECK(ints("cells") == std::vector<std::int64_t>({12, 17, 6}));
+      CHECK(ints("betti") == std::vector<std::int64_t>({1, 0, 0}));
+      for (const double r : reals(field_in(session, pc.arguments["made"], "residual"))) CHECK(r == 0);
+    }
+    const Operation with_surface = session.run("product_complex", {{"factors", Json::array({patch->id(), a3->id()})}});
+    CHECK(with_surface.applied());
+    if (with_surface.applied()) {
+      const auto b = field_in(session, with_surface.arguments["made"], "betti")->array("values")->read();
+      std::vector<std::int64_t> v(b.size() / 8);
+      std::memcpy(v.data(), b.data(), b.size());
+      CHECK(v.size() == 4 && v[0] == 1 && v[1] == 0 && v[2] == 0 && v[3] == 0);
+      for (const double r : reals(field_in(session, with_surface.arguments["made"], "residual"))) CHECK(r < 1e-12);
+    }
+    CHECK(!session.run("product_complex", {{"factors", Json::array({draws->id()})}}).applied());
+  }
   // refusals
   CHECK(!session.run("cross_spectrum", {{"draws", real_draws->id()}}).applied());
   CHECK(!session.run("cross_spectrum", {{"draws", draws->id()}, {"right_draws", real_draws->id()}}).applied());
