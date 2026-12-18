@@ -62,10 +62,30 @@ std::int64_t cells_of(const Json& manifold, int rank = 0) {
 // a field's count of cells: its manifold's cells of the field's rank
 std::int64_t cells_of_field(const Json& field) { return cells_of(field.at("manifold"), field.value("rank", 0)); }
 
-// the coordinates an expression reads, as columns [cells] by name (description.cpp coordinates_of says what each manifold offers); `needed` the names it reads.
+// the coordinates an expression reads, as columns [cells] by name (description.cpp coordinates_of says what each manifold offers); `needed` the names it
+// reads. A product's cell is a cell of each factor, the first factor fastest: a factor's column is repeated by it, only for the names read.
 std::map<std::string, std::vector<double>> coordinate_columns(const Json& c, std::int64_t cells, const std::vector<double>* positions, const std::set<std::string>& needed) {
   std::map<std::string, std::vector<double>> cols;
   const std::size_t n = static_cast<std::size_t>(cells);
+  if (c.at("kind") == "product") {
+    std::int64_t stride = 1;   // the cells of the factors before this one
+    for (const auto& factor : c.at("factors")) {
+      const std::int64_t count = factor.at("count").get<std::int64_t>();
+      std::set<std::string> read;
+      for (const auto& name : factor.at("names"))
+        if (needed.count(name.get<std::string>())) read.insert(name.get<std::string>());
+      if (!read.empty()) {
+        for (auto& [name, own] : coordinate_columns(factor, count, positions, read)) {
+          if (!read.count(name)) continue;
+          auto& column = cols[name];
+          column.resize(n);
+          for (std::size_t l = 0; l < n; ++l) column[l] = own[(static_cast<std::int64_t>(l) / stride) % count];
+        }
+      }
+      stride *= count;
+    }
+    return cols;
+  }
   if (c.at("kind") == "line") {
     auto& t = cols[c["names"][0].get<std::string>()];
     t.resize(n);

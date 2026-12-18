@@ -5,6 +5,7 @@
 //      one composition (formula -> Laplacian -> add 6, and the threshold) run at once, every object made, none stored.
 //   3. the declared result of an expression (components, value type, frame, unit, rank): the accepted cases with their attributes, and every refusal,
 //      each naming the attribute and checked against the manifold's own attributes before anything runs;
+//   4. a product offers its factors' coordinates together: sin(2 pi 10 time) exp(-x^2) on sensors x time, values checked (the first factor fastest).
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -170,6 +171,44 @@ int main() {
       CHECK(has(why(sensors, {{"expression", "x"}, {"rank", 1}}), "has no cells of rank 1"));
       CHECK(fits(sensors, {{"expression", "x"}})[0]["rank"] == 0);
     }
+  }
+
+  // 4. a product: sensors x time offers x y z and time together; a formula on it is one value a cell, the first factor (the sensors) fastest
+  {
+    const auto sensors = cl::Manifold::points(cl::memory_source(std::vector<double>{0, 0, 0, 1, 0, 0, 2, 0, 0}, {3, 3}), "sensors");
+    const auto time = cl::Manifold::line(5, 0.025, "s", 0.0, "short time", "time");
+    const auto both = cl::product({sensors, time});
+    const auto wave = cl::Operator::function("expression", both, both, {{"expression", "sin(2*pi*10*time) * exp(-x^2)"}}, {}, "wave on sensors x time");
+    const ss::Composition c{{}, {{wave, {}, "w", "wave"}}, {"w"}};
+    const Json made = ss::check_fits(c)[0];
+    CHECK(made["manifold"]["count"] == 15 && made["channels"] == 1);
+    const auto f = std::dynamic_pointer_cast<cl::Field>(ss::execute(c).at("w"));
+    CHECK(f);
+    const auto v = floats_of(*f->array("values"));
+    CHECK_EQ(v.size(), std::size_t(15));
+    double worst = 0;
+    for (int t = 0; t < 5; ++t)
+      for (int sensor = 0; sensor < 3; ++sensor)
+        worst = std::max(worst, std::fabs(v[sensor + 3 * t] - std::sin(2 * M_PI * 10 * 0.025 * t) * std::exp(-double(sensor) * sensor)));
+    CHECK(worst < 1e-6);
+    CHECK(std::fabs(v[1 + 3 * 1] - std::sin(2 * M_PI * 10 * 0.025) * std::exp(-1.0)) < 1e-6);   // sensor 1 at the second sample
+    // each factor's names are refused where they are not offered; a name two factors both offer is refused, naming both
+    const auto bad = cl::Operator::function("expression", both, both, {{"expression", "sin(frequency)"}}, {}, "bad");
+    const std::string why = refusal([&] { ss::check_fits(ss::Composition{{}, {{bad, {}, "w", ""}}, {"w"}}); });
+    CHECK(why.find("reads 'frequency'") != std::string::npos && why.find("\"time\"") != std::string::npos && why.find("\"x\"") != std::string::npos);
+    const auto other = cl::Manifold::points(cl::memory_source(std::vector<double>{0, 1, 0, 0, 2, 0}, {2, 3}), "landmarks");
+    const auto clash = cl::product({sensors, other});
+    const auto op = cl::Operator::function("expression", clash, clash, {{"expression", "x"}}, {}, "clash");
+    const std::string clashed = refusal([&] { ss::check_fits(ss::Composition{{}, {{op, {}, "w", ""}}, {"w"}}); });
+    CHECK(clashed.find("'sensors' and 'landmarks'") != std::string::npos && clashed.find("'x'") != std::string::npos);
+    // a lattice factor too: voxel axes and x y z with the time line; the lattice's voxels fastest
+    const auto cube = cl::Manifold::volume({2, 2, 2}, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}, {"i", "j", "k"}, "cube");
+    const auto movie = cl::product({cube, time});
+    const auto tick = cl::Operator::function("expression", movie, movie, {{"expression", "100 * time + 4 * i + 2 * j + k"}}, {}, "tick");
+    const auto g = std::dynamic_pointer_cast<cl::Field>(ss::execute(ss::Composition{{}, {{tick, {}, "g", ""}}, {"g"}}).at("g"));
+    const auto gv = floats_of(*g->array("values"));
+    CHECK_EQ(gv.size(), std::size_t(40));
+    CHECK(std::fabs(gv[7 + 8 * 2] - (100 * 0.05 + 7)) < 1e-4 && std::fabs(gv[0] - 0) < 1e-6);
   }
 
   return nxrtest::finish("test_analytic_route");

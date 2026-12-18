@@ -144,8 +144,9 @@ std::int64_t points_of(const cl::Manifold& m) {
 }
 
 // THE COORDINATES a manifold offers an expression (L-P11), from its attributes: a line its dimension's name (time, frequency, ...), origin + k spacing;
-// a volume its axes' names (voxel indices, C order over its shape) and x y z (its voxel-to-mm transform); points and a surface x y z (their positions).
-// `offer_positions` is told which manifold's positions array the formula reads. Each document also states the manifold's kind and its cells
+// a volume its axes' names (voxel indices, C order over its shape) and x y z (its voxel-to-mm transform); points and a surface x y z (their positions);
+// a PRODUCT its factors' coordinates together (a cell of a product is a cell of each factor, the first factor fastest), a name two factors both offer
+// refused. `offer_positions` is told which manifold's positions array the formula reads. Each document also states the manifold's kind and its cells
 // (what the declared result is checked against), and its count of points.
 Json coordinates_of(const cl::Manifold& m, const std::function<void(const cl::Manifold&)>& offer_positions) {
   const std::string kind = m.kind().value_or("product");
@@ -161,6 +162,24 @@ Json coordinates_of(const cl::Manifold& m, const std::function<void(const cl::Ma
   } else if (kind == "points" || kind == "surface") {
     offer_positions(m);
     doc = Json{{"kind", "positions"}, {"names", Json::array({"x", "y", "z"})}};
+  } else if (const auto made = m.made_by(); kind == "product" && made) {
+    Json factors = Json::array(), names = Json::array();
+    std::map<std::string, std::string> offered_by;   // a name -> the factor that offers it
+    for (const auto& factor : made->of) {
+      Json one = coordinates_of(*factor, [](const cl::Manifold&) {});   // the clash check comes before any positions are offered
+      for (const auto& n : one.at("names")) {
+        const std::string name = n.get<std::string>();
+        const auto [at, fresh] = offered_by.emplace(name, factor->name());
+        if (!fresh)
+          throw std::invalid_argument("the factors '" + at->second + "' and '" + factor->name() + "' of the product '" + m.name() + "' both offer the coordinate '" + name +
+                                      "': a formula on a product reads one coordinate by one name");
+        names.push_back(name);
+      }
+      factors.push_back(std::move(one));
+    }
+    factors = Json::array();   // again, now that no name clashes, offering the positions
+    for (const auto& factor : made->of) factors.push_back(coordinates_of(*factor, offer_positions));
+    doc = Json{{"kind", "product"}, {"names", names}, {"factors", factors}};
   } else {
     throw std::invalid_argument("the manifold '" + m.name() + "' (" + kind + ") offers no coordinates to an expression yet");
   }
