@@ -94,7 +94,8 @@ const std::vector<std::string>& Instance::own_property_names(Class c) {
                                                     "dimensions", "grid_record", "rate", "names", "units", "factors",
                                                     "shape", "axes", "voxel_to_mm",   // a made volume's (Manifold::volume); null otherwise
                                                     "slice_of", "placement",         // a volume's slice's (Manifold::slice); null otherwise
-                                                    "lookup"};   // a lookup table (from its rows in the store; false without)
+                                                    "lookup",   // a lookup table (from its rows in the store; false without)
+                                                    "betti", "euler_characteristic"};   // its Betti numbers by rank and their alternating sum (from its homology rows in the store; null when not computed)
   static const std::vector<std::string> field = {"rate", "n_samples", "n_channels", "cells", "n_values", "names", "values_in", "factors"};
   static const std::vector<std::string> selection = {"names", "cell_parts"};   // (`cells` is Selection's maker)
   static const std::vector<std::string> operator_ = {"from_cells", "to_cells", "n_from_values", "n_to_values", "form", "library", "linear"};
@@ -1113,6 +1114,7 @@ std::optional<Json> Manifold::own_property(const std::string& name) const {
   }
   if (name == "grid_record") return own_.value("grid_record", Json());   // a made manifold's: none (its grid is made from its properties)
   if (name == "lookup") return Json(false);   // without rows in the store (Instance::property reads them first)
+  if (name == "betti" || name == "euler_characteristic") return Json();   // without homology rows in the store: not computed
   if (name == "shape" || name == "axes" || name == "voxel_to_mm" || name == "slice_of" || name == "placement") return own_.value(name, Json());   // a made volume's lattice; null for any other manifold
   if (name == "factors_" || name == "arrays_" || !own_.contains(name)) return std::nullopt;
   return own_[name];

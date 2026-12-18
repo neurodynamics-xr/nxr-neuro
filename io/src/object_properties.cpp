@@ -123,6 +123,16 @@ std::optional<Json> manifold_properties(const Database& db, const std::string& i
   p["n_edges"] = n[1];
   p["n_faces"] = n[2];
   p["n_volumes"] = n[3];
+  // its Betti numbers by rank and the Euler characteristic they give, from the homology rows; null when they were not computed (never read from an array)
+  const auto betti = kept_homology(db, id);
+  p["betti"] = Json();
+  p["euler_characteristic"] = Json();
+  if (!betti.empty()) {
+    std::int64_t chi = 0;
+    for (std::size_t k = 0; k < betti.size(); ++k) chi += k % 2 == 0 ? betti[k] : -betti[k];
+    p["betti"] = betti;
+    p["euler_characteristic"] = chi;
+  }
   p["grid"] = g ? Json(g->kind) : Json();
   p["grid_depth"] = g ? Json(g->depth) : Json();
   p["grid_parameters"] = grid_parameters;

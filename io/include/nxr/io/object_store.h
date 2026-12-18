@@ -56,6 +56,8 @@ struct ObjectRecord {
   std::vector<Json> arrays;                // part, layout, dtype, shape, chunks, codecs, fill_value, nnz, path
   std::vector<Json> labels;                // manifolds: point, code, name, colour (a lookup table's or a bank's named points)
   Json grid;                               // manifolds: kind, depth, parameters (its grid's rule), or null
+  std::vector<std::int64_t> betti;         // manifolds: the Betti numbers by rank (one a rank, 0 .. its rank), found by the writer from the boundary maps it holds
+                                           // (compute's homology); empty: not computed, no rows. io never computes them (it never links compute).
   std::string id() const;                  // made_id(derivation, output) or the source's id
 };
 
@@ -74,6 +76,7 @@ struct KeptObject {
   Json type;                               // the class's type row (a manifold's: its rank and its primal cell counts n0..n3)
   std::vector<Json> factors, arrays, labels;
   Json grid;   // a manifold's grid row, or null
+  std::vector<std::int64_t> betti;   // a manifold's Betti numbers by rank; empty when not computed
 };
 
 // the operations library shipped with nxr-neuro (io/schema/operations.csv): every operation as a general operator object, and its version
@@ -87,6 +90,9 @@ const OperationsLibrary& operations_library();
 // THE OPERATOR OBJECT of a declaration with nothing bound (what a derivation by that operation names); a store keeps it only when an object it keeps
 // was made by it. Error(not_found) for an id the library lacks.
 ObjectRecord library_operator(const std::string& library_id);
+
+// a manifold's Betti numbers by rank from a store's rows (ObjectStore::homology without the store); empty when none were kept, or the store has no homology table yet
+std::vector<std::int64_t> kept_homology(const Database& db, const std::string& manifold_id);
 
 // the hash of how a made object was made, from its row and its inputs (nullopt: imported, or no such object)
 std::optional<std::string> derivation_id_of(const Database& db, const std::string& object_id);
@@ -106,6 +112,11 @@ class ObjectStore {
   std::optional<KeptObject> object(const std::string& id) const;
   // the objects made from `object_id` (one of their derivation's inputs)
   std::vector<std::string> made_from(const std::string& object_id) const;
+  // KEEP A MANIFOLD'S BETTI NUMBERS (one per rank 0 .. its rank) when it was kept without them: a manifold already stored, on request, never at open.
+  // Idempotent: rows already there that agree are left; rows that disagree are an error (a manifold's homology does not change).
+  void keep_homology(const std::string& manifold_id, const std::vector<std::int64_t>& betti);
+  // the Betti numbers kept for a manifold by rank; empty when none were (a store made before the table, a manifold not asked)
+  std::vector<std::int64_t> homology(const std::string& manifold_id) const;
   // the operators whose input is on `manifold_id` (or on any manifold)
   std::vector<std::string> operators_taking(const std::string& manifold_id) const;
 
@@ -129,6 +140,7 @@ class ObjectStore {
  private:
   ObjectStore(Database db, bool writable) : db_(std::move(db)), writable_(writable) {}
   void write(const ObjectRecord& r, const std::string& id);   // an object's rows, inside the caller's transaction
+  void write_homology(const std::string& id, const std::vector<std::int64_t>& betti);   // a manifold's Betti rows, inside the caller's transaction
   Database db_;
   bool writable_ = false;
 };

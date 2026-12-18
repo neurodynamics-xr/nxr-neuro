@@ -577,6 +577,34 @@ struct Cells {
   }
 };
 
+// the table `homology`
+struct Homology {
+  static constexpr const char* table = "homology";
+  std::string manifold_id{};
+  std::int64_t rank{};
+  std::int64_t betti{};
+  // its columns, for conditions (query.h): `Homology::col::manifold_id`
+  struct col {
+    static constexpr Column<std::string> manifold_id{"homology", "manifold_id"};
+    static constexpr Column<std::int64_t> rank{"homology", "rank"};
+    static constexpr Column<std::int64_t> betti{"homology", "betti"};
+  };
+  static Homology from_row(const Row& r) {
+    Homology x;
+    x.manifold_id = text(r, "manifold_id");
+    x.rank = integer(r, "rank");
+    x.betti = integer(r, "betti");
+    return x;
+  }
+  Json to_json() const {
+    Json j = Json::object();
+    j["manifold_id"] = manifold_id;
+    j["rank"] = rank;
+    j["betti"] = betti;
+    return j;
+  }
+};
+
 // the table `field`
 struct Field {
   static constexpr const char* table = "field";
@@ -1034,6 +1062,15 @@ inline std::vector<Cells> cells_key(const Database& db, const std::string& manif
   for (const auto& r : db.all("SELECT * FROM cells WHERE manifold_id = ?", {V(manifold_id)})) out.push_back(Cells::from_row(r));
   return out;
 }
+inline std::optional<Homology> homology_key(const Database& db, const std::string& manifold_id, const std::int64_t& rank) {
+  const auto r = db.one("SELECT * FROM homology WHERE manifold_id = ? AND rank = ?", {V(manifold_id), V(rank)});
+  return r ? std::optional<Homology>(Homology::from_row(*r)) : std::nullopt;
+}
+inline std::vector<Homology> homology_key(const Database& db, const std::string& manifold_id) {
+  std::vector<Homology> out;
+  for (const auto& r : db.all("SELECT * FROM homology WHERE manifold_id = ?", {V(manifold_id)})) out.push_back(Homology::from_row(r));
+  return out;
+}
 inline std::optional<Field> field_key(const Database& db, const std::string& object_id) {
   const auto r = db.one("SELECT * FROM field WHERE object_id = ?", {V(object_id)});
   return r ? std::optional<Field>(Field::from_row(*r)) : std::nullopt;
@@ -1085,6 +1122,16 @@ inline std::vector<Input> input_of(const Database& db, const std::string& input_
 inline std::vector<Ref> ref_object(const Database& db, const std::string& object_id) {
   std::vector<Ref> out;
   for (const auto& r : db.all("SELECT * FROM ref WHERE object_id = ?", {V(object_id)})) out.push_back(Ref::from_row(r));
+  return out;
+}
+inline std::vector<Ref> ref_name(const Database& db, const std::string& subject_id, const std::string& name) {
+  std::vector<Ref> out;
+  for (const auto& r : db.all("SELECT * FROM ref WHERE subject_id = ? AND name = ?", {V(subject_id), V(name)})) out.push_back(Ref::from_row(r));
+  return out;
+}
+inline std::vector<Ref> ref_name(const Database& db, const std::string& subject_id) {
+  std::vector<Ref> out;
+  for (const auto& r : db.all("SELECT * FROM ref WHERE subject_id = ?", {V(subject_id)})) out.push_back(Ref::from_row(r));
   return out;
 }
 inline std::vector<From56Name> from_56_name_row(const Database& db, const std::string& row_id) {
@@ -1180,6 +1227,8 @@ inline const std::vector<Lookup>& lookups() {
       {"cells_key/3", "SELECT * FROM cells WHERE manifold_id = ? AND degree = ? AND dual = ?", 3},
       {"cells_key/2", "SELECT * FROM cells WHERE manifold_id = ? AND degree = ?", 2},
       {"cells_key/1", "SELECT * FROM cells WHERE manifold_id = ?", 1},
+      {"homology_key/2", "SELECT * FROM homology WHERE manifold_id = ? AND rank = ?", 2},
+      {"homology_key/1", "SELECT * FROM homology WHERE manifold_id = ?", 1},
       {"field_key/1", "SELECT * FROM field WHERE object_id = ?", 1},
       {"grid_key/1", "SELECT * FROM grid WHERE manifold_id = ?", 1},
       {"point_label_key/2", "SELECT * FROM point_label WHERE manifold_id = ? AND point = ?", 2},
@@ -1192,6 +1241,8 @@ inline const std::vector<Lookup>& lookups() {
       {"array_key/1", "SELECT * FROM array WHERE object_id = ?", 1},
       {"input_of/1", "SELECT * FROM input WHERE input_id = ?", 1},
       {"ref_object/1", "SELECT * FROM ref WHERE object_id = ?", 1},
+      {"ref_name/2", "SELECT * FROM ref WHERE subject_id = ? AND name = ?", 2},
+      {"ref_name/1", "SELECT * FROM ref WHERE subject_id = ?", 1},
       {"from_56_name_row/1", "SELECT * FROM from_56_name WHERE row_id = ?", 1},
       {"manifold_rank/1", "SELECT * FROM manifold WHERE rank = ?", 1},
       {"field_values_in/1", "SELECT * FROM field WHERE values_in IS ? AND (values_in IS NOT NULL)", 1},

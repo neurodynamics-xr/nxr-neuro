@@ -50,7 +50,7 @@ for m in re.finditer(r"CREATE TABLE (\w+) \(", src):
 
 groups = [
     ("The four classes", "#1240e0", ["object", "manifold", "field", "selection", "operator"]),
-    ("Parts", "#0a7a4a", ["cells", "grid", "point_label", "factor", "array"]),
+    ("Parts", "#0a7a4a", ["cells", "homology", "grid", "point_label", "factor", "array"]),
     ("How made", "#8a1a6a", ["input"]),
     ("Names", "#b05a00", ["subject", "acquisition", "ref"]),
     ("Code's, per connection", "#2a6a8a", ["operation"]),

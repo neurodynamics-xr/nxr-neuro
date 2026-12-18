@@ -65,8 +65,9 @@ void keep_positions(const std::string& manifold_id, std::int64_t n, const std::o
   pos.factors = {Json{{"position", 0}, {"manifold_id", manifold_id}, {"degree", 0}}};
   keep(pos);
 }
-void keep_manifold(const std::string& id, const Json& counts, std::vector<Json> arrays = {}, const Json& grid = Json()) {
+void keep_manifold(const std::string& id, const Json& counts, std::vector<Json> arrays = {}, const Json& grid = Json(), std::vector<std::int64_t> betti = {}) {
   ObjectRecord m;
+  m.betti = std::move(betti);
   m.cls = "manifold";
   m.source = made_source(id);
   m.type = counts;
@@ -112,7 +113,8 @@ std::optional<std::string> keep_frame(const Json& cs) {
 }
 
 void keep_line(const std::string& id, std::int64_t count, double spacing, const std::string& unit, double origin, const std::string& dimension) {
-  keep_manifold(id, Json{{"n0", count}, {"n1", std::max<std::int64_t>(count - 1, 0)}});
+  // a line is a path: one piece and no cycle, nothing to compute (an empty one has no piece)
+  keep_manifold(id, Json{{"n0", count}, {"n1", std::max<std::int64_t>(count - 1, 0)}}, {}, Json(), {count > 0 ? 1 : 0, 0});
   keep_positions(id, count, std::nullopt, Json(),
                  Json{{"type", "regular grid"}, {"origin", origin}, {"spacing", spacing}, {"unit", unit}, {"dimension", dimension}});
 }
@@ -135,7 +137,7 @@ void keep_surface(const std::string& id, std::int64_t nv, std::int64_t ne, std::
 }
 
 void keep_points(const std::string& id, const MadeArray& positions, const Json& coordinate_system) {
-  keep_manifold(id, Json{{"n0", positions.shape.at(0)}});
+  keep_manifold(id, Json{{"n0", positions.shape.at(0)}}, {}, Json(), {positions.shape.at(0)});   // isolated points: a piece each
   keep_positions(id, positions.shape.at(0), positions, coordinate_system, Json());
 }
 
@@ -155,6 +157,7 @@ void keep_volume(const std::string& id, const std::vector<std::int64_t>& shape, 
   const std::int64_t a = shape[0], b = shape[1], c = shape[2];   // the lattice's cells: voxels, their edges, faces and cubes
   m.type = Json{{"n0", a * b * c}, {"n1", (a - 1) * b * c + a * (b - 1) * c + a * b * (c - 1)},
                 {"n2", (a - 1) * (b - 1) * c + (a - 1) * b * (c - 1) + a * (b - 1) * (c - 1)}, {"n3", (a - 1) * (b - 1) * (c - 1)}};
+  m.betti = {a * b * c > 0 ? 1 : 0, 0, 0, 0};   // a lattice of paths: one piece, no cycle, no cavity, nothing to compute
   keep(m);
   ObjectRecord placed;   // its placement: the axes and the transform, a derivation of the product (L-S04) of its lines
   placed.cls = "field";
@@ -166,6 +169,11 @@ void keep_volume(const std::string& id, const std::vector<std::int64_t>& shape, 
   placed.factors = {Json{{"position", 0}, {"manifold_id", id}, {"degree", 0}}};
   placed.arrays = {Json{{"part", "values"}, {"layout", "analytic"}, {"shape", {m.type["n0"]}}}};
   keep(placed);
+}
+
+void keep_homology(const std::string& manifold_id, const std::vector<std::int64_t>& betti) {
+  std::lock_guard<std::mutex> l(memory_lock());
+  memory_store().keep_homology(manifold_id, betti);
 }
 
 std::string keep_product(const std::vector<std::string>& factor_ids) {

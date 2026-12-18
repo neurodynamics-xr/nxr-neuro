@@ -168,7 +168,13 @@ ObjectStore ObjectStore::open(const fs::path& file, bool read_only) {
   if (version != kStoreFormat)
     throw Error(code::schema_version, file.string() + ": format " + std::to_string(version) + ", not the object store's " + std::to_string(kStoreFormat) +
                                           (version > 0 && version < kStoreFormat ? " (convert it first: nxr-neuro migrate store)" : ""));
-  if (!read_only) db.value("PRAGMA journal_mode = WAL");
+  if (!read_only) {
+    db.value("PRAGMA journal_mode = WAL");
+    // a store made before the homology table gains it: its statement is the schema's own (CREATE TABLE IF NOT EXISTS), found by its name
+    const std::string sql = store_sql();
+    const auto from = sql.find("CREATE TABLE IF NOT EXISTS homology");
+    if (from != std::string::npos) db.exec_script(sql.substr(from, sql.find(";\n", from) + 2 - from));
+  }
   return ObjectStore(std::move(db), !read_only);
 }
 
@@ -269,6 +275,51 @@ void ObjectStore::write(const ObjectRecord& r, const std::string& id) {
       if (r.cls != "manifold") throw Error(code::invalid_argument, "only manifolds have a grid");
       insert(db_, "grid", "manifold_id", id, r.grid);
     }
+    if (!r.betti.empty()) {
+      if (r.cls != "manifold") throw Error(code::invalid_argument, "only manifolds have Betti numbers");
+      write_homology(id, r.betti);
+    }
+  }
+}
+
+// a manifold's Betti numbers, inside the caller's transaction: a number a rank, ranks 0 .. the manifold's rank
+void ObjectStore::write_homology(const std::string& id, const std::vector<std::int64_t>& betti) {
+  const auto m = orm::manifold_key(db_, id);
+  if (!m) throw Error(code::not_found, "no manifold " + id + " to keep Betti numbers of");
+  if (static_cast<std::int64_t>(betti.size()) != m->rank + 1)
+    throw Error(code::invalid_argument, "a manifold of rank " + std::to_string(m->rank) + " has " + std::to_string(m->rank + 1) + " Betti numbers, not " + std::to_string(betti.size()));
+  for (std::size_t k = 0; k < betti.size(); ++k) {
+    if (betti[k] < 0) throw Error(code::invalid_argument, "a Betti number is not negative");
+    db_.execute("INSERT INTO homology (manifold_id, rank, betti) VALUES (?, ?, ?)", {id, static_cast<std::int64_t>(k), betti[k]});
+  }
+}
+
+std::vector<std::int64_t> kept_homology(const Database& db, const std::string& manifold_id) {
+  static const std::string kTable = "SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = 'homology'";   // a store made before the table has none
+  if (!db.one(kTable)) return {};
+  std::vector<std::int64_t> out;
+  for (const auto& h : orm::homology_key(db, manifold_id)) {   // by the primary key's order: rank 0 first
+    if (h.rank != static_cast<std::int64_t>(out.size())) return {};   // a missing rank: not a whole set
+    out.push_back(h.betti);
+  }
+  return out;
+}
+
+std::vector<std::int64_t> ObjectStore::homology(const std::string& manifold_id) const { return kept_homology(db_, manifold_id); }
+
+void ObjectStore::keep_homology(const std::string& manifold_id, const std::vector<std::int64_t>& betti) {
+  const auto have = homology(manifold_id);
+  if (!have.empty()) {
+    if (have != betti) throw Error(code::invalid_argument, "manifold " + manifold_id + " has different Betti numbers kept: a manifold's homology does not change");
+    return;
+  }
+  db_.execute("BEGIN IMMEDIATE");
+  try {
+    if (homology(manifold_id).empty()) write_homology(manifold_id, betti);
+    db_.execute("COMMIT");
+  } catch (...) {
+    db_.execute("ROLLBACK");
+    throw;
   }
 }
 
@@ -316,6 +367,7 @@ std::optional<KeptObject> ObjectStore::object(const std::string& id) const {
   k.home = o->home.value_or("");
   k.import_source = o->import_source ? Json::parse(*o->import_source) : Json(nullptr);
   if (k.cls == "manifold") {
+    k.betti = homology(id);
     k.type = type_json(orm::manifold_key(db_, id));
     for (const auto& c : orm::cells_key(db_, id))   // the counts as the record gives them: n0..n3, the primal cells
       if (!c.dual) k.type["n" + std::to_string(c.degree)] = c.n;

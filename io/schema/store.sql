@@ -178,6 +178,18 @@ CREATE TABLE cells (
   PRIMARY KEY (manifold_id, degree, dual)
 ) STRICT, WITHOUT ROWID;
 
+-- A MANIFOLD'S HOMOLOGY: its Betti numbers, one row a rank k (0 .. the manifold's rank): b_k = n_k - rank(d_k) - rank(d_(k+1)) over the field with two elements, from the
+-- boundary maps alone (exact; no orientation needed; it equals the rational Betti numbers when the homology has no 2-torsion). Derived from the cells, kept so that a
+-- reader asks for them and nothing recomputes: rows only, written when the manifold is kept or made (a record's `betti`) or on request (keep_homology). A manifold
+-- with no rows has not had them computed (the properties `betti` and `euler_characteristic` are then null). Rows go with the manifold (ON DELETE CASCADE).
+-- IF NOT EXISTS: a store made before this table opens for writing and gains it (ObjectStore::open).
+CREATE TABLE IF NOT EXISTS homology (
+  manifold_id TEXT NOT NULL REFERENCES object (id) ON DELETE CASCADE,
+  rank        INTEGER NOT NULL CHECK (rank BETWEEN 0 AND 3),
+  betti       INTEGER NOT NULL CHECK (betti >= 0),
+  PRIMARY KEY (manifold_id, rank)
+) STRICT, WITHOUT ROWID;
+
 -- a field: a cochain with values in a coefficient structure, or a map into a manifold (values_in)
 CREATE TABLE field (
   object_id       TEXT PRIMARY KEY REFERENCES object (id),

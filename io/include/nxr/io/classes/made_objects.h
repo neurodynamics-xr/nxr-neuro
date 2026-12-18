@@ -38,6 +38,10 @@ void keep_surface(const std::string& id, std::int64_t n_vertices, std::int64_t n
 void keep_points(const std::string& id, const MadeArray& positions, const Json& coordinate_system);
 void keep_volume(const std::string& id, const std::vector<std::int64_t>& shape, const std::vector<double>& voxel_to_mm, const std::vector<std::string>& axes,
                  const Json& coordinate_system);
+// a manifold's Betti numbers by rank (0 .. its rank), found by the maker from the boundary maps it holds (compute's homology); rows in the memory store.
+// A line, points and a volume are kept with theirs (a path, isolated points, a lattice of paths: nothing to compute); a surface's are found by its maker
+// (io never links compute) and kept here. Idempotent; numbers that differ from those kept are an error.
+void keep_homology(const std::string& manifold_id, const std::vector<std::int64_t>& betti);
 // a product of manifolds (L-S04): its id is the derivation's, so the same factors give the same product; returns it
 std::string keep_product(const std::vector<std::string>& factor_ids);
 // a slice of a volume (a product of two of its factor lines, fastest first, at one index of the third): its id is the derivation's (L-S04 over the lines,
