@@ -3,6 +3,11 @@
 ## Unreleased (0.5.26 to 0.5.39)
 
 ### Added
+- SMALL GEOMETRY FUNCTIONS ON ARRAYS: `homology(faces, n_vertices)` and `homologyOfMask(mask)` (L-ME19, with `verticesInNoFace`); `eulerCharacteristic(faces, n_vertices)` on arrays; `surfaceArrays(..., isolated_vertices)`
+  (`"refuse"` by default, naming the vertices in no face; `"drop"` builds on the others and returns `vertexMap` and `isolatedVertices`, which count in b0 and in chi); `sampleMillimetres` and
+  `sampleWithGradient` (L-M25: a volume read at millimetre points, with the trilinear interpolant's gradient in millimetres); `signedDistanceGrid` (L-ME18: the signed distance of a closed surface
+  at a lattice's voxels, in batches of planes); and the make `exterior_calculus` gains `laplacian` (the cotangent stiffness) and `bending` (the bending operator, L hodge0^-1 L) as operators
+  (L-E01). The Python `repairWhitePial` takes the smoothing fallback's `smoothing_times` and `smoothing_rings` and returns its record (the Python face is not built in this change).
 - THE SMOOTHING FALLBACK of `repair_white_pial` (L-M29, `repairWhitePial`): when the passes leave crossings, the crossing patches of both surfaces (the vertices of the crossing faces
   and of the wrong-side vertices, grown by `smoothing_rings` rings, default 2) are smoothed implicitly, `(I + t L) x = x0` with the others held, for each of `smoothing_times` in turn
   (default 1, 2, 4, 8, 16, 32, 64; the empty list: none; all stated in the derivation), the passes run again after each, and the first time that leaves nothing is kept. The record gains

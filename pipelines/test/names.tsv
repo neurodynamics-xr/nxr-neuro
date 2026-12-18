@@ -243,6 +243,11 @@ python	geometry_removeSelfIntersections	nxr::geometry::removeSelfIntersections	o
 python	geometry_repairWhitePial	nxr::geometry::repairWhitePial	ok
 python	geometry_resample	nxr::geometry::lattice::resample	ok
 python	geometry_sample	nxr::geometry::lattice::sample	ok
+python	geometry_sampleMillimetres	nxr::geometry::lattice::sampleMillimetres	ok
+python	geometry_sampleWithGradient	nxr::geometry::lattice::sampleWithGradient	ok
+python	geometry_signedDistanceGrid	nxr::geometry::surface_measures::signedDistanceGrid	ok
+python	geometry_bettiOfTriangleMesh	nxr::geometry::homology::bettiOfTriangleMesh	ok
+python	geometry_bettiOfVoxelMask	nxr::geometry::homology::bettiOfVoxelMask	ok
 python	geometry_scsFromLandmarks	nxr::formats::geom::scs_from_landmarks	pending names: the head frame from landmarks lives in formats (geom), not yet a geometry toolbox function
 python	geometry_selfIntersections	nxr::geometry::selfIntersections	ok
 python	geometry_surfaceDistance	nxr::geometry::surfaceDistance	ok

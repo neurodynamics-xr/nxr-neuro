@@ -18,6 +18,22 @@ enum class Outside { border, fill };
 std::vector<double> sample(const std::vector<double>& values, std::array<std::int64_t, 3> counts, const std::vector<double>& points,
                            Interpolation interpolation, Outside outside, double fill);
 
+/** the lattice's values read at points in MILLIMETRES [m x 3]: each point is brought to voxel indices by the inverse of `voxel_to_mm`, a row-major [4 x 4] affine from a
+ *  voxel index to millimetres (its last row 0 0 0 1, its linear part invertible), then read as `sample` does. Throws std::invalid_argument for a singular map. */
+std::vector<double> sampleMillimetres(const std::vector<double>& values, std::array<std::int64_t, 3> counts, const std::array<double, 16>& voxel_to_mm,
+                                      const std::vector<double>& points, Interpolation interpolation, Outside outside, double fill);
+
+/** the values read at points in millimetres together with their GRADIENT in millimetres, [m x 3] (per unit of the values, along the millimetre axes x y z). Trilinear only:
+ *  the gradient of the interpolant, the derivative on each axis taken in the cell the point lies in (at a voxel centre, the cell above it; on the last voxel, the cell below),
+ *  carried to millimetres by the inverse transpose of the map's linear part. A point outside [0, n - 1] on an axis: `fill` gives the fill value and a zero gradient;
+ *  `border` clamps that axis (the gradient along it is 0, the other axes' are the interpolant's). A lattice of one voxel on an axis has no change along it. */
+struct ValuesAndGradient {
+  std::vector<double> values;
+  std::vector<double> gradient;   // [m x 3]
+};
+ValuesAndGradient sampleWithGradient(const std::vector<double>& values, std::array<std::int64_t, 3> counts, const std::array<double, 16>& voxel_to_mm,
+                                     const std::vector<double>& points, Outside outside, double fill);
+
 /** the lattice's values read at every voxel of a target lattice: target voxel -> source voxel by `target_to_source`, a row-major [4 x 4] affine
  *  (the composed transitions); the target's values, row-major */
 std::vector<double> resample(const std::vector<double>& values, std::array<std::int64_t, 3> counts, std::array<std::int64_t, 3> target_counts,

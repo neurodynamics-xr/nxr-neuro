@@ -53,7 +53,8 @@ Made filterbank_design(const std::shared_ptr<io::classes::Manifold>& manifold, c
 /** THE EXTERIOR CALCULUS of a surface (nxr::geometry::assembleDECOperators on its operator mesh: the intrinsic Delaunay triangulation by default, the
  *  input itself with `mesh` "embedded"; `mollify`, `flip_eps` as the construction takes them). Made: the triangulation (the surface's positions, the operator
  *  mesh's faces and edges) and on it, as sparse operators, d0 (cells 0 -> 1), d1 (1 -> 2), the Hodge stars hodge0, hodge1, hodge2 (diagonal, on their
- *  cells; hodge1 the raw cotan weight, not floored) and hodge1Inverse. std::invalid_argument with the reason. */
+ *  cells; hodge1 the raw cotan weight, not floored), hodge1Inverse, `laplacian` (the cotangent stiffness d0^T hodge1 d0, cells 0 -> 0) and `bending` (the bending
+ *  operator laplacian hodge0^-1 laplacian, cells 0 -> 0; refused when a vertex's dual area is not above 0). std::invalid_argument with the reason. */
 Made exterior_calculus(const std::shared_ptr<io::classes::Manifold>& surface, const Json& arguments);
 
 /** A PARAMETRIC MANIFOLD: the cells of a domain, with positions given by formulas of the domain's coordinates, evaluated once on the CPU (geometry before

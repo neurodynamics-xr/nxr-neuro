@@ -1,10 +1,11 @@
 // nxr::geometry::surface_measures: measures of triangle surfaces in space: the closest point on a surface, the cortex's thickness, the points
-// outside a surface, self-intersections and the distance between two surfaces.
+// outside a surface, the signed distance on a lattice, self-intersections and the distance between two surfaces.
 //
 // Positions are [n x 3] (any unit: the results are in it), faces [f x 3] counter-clockwise seen from outside (the outward normal). Candidates come
 // from a uniform grid of the faces' bounding boxes (cells of twice the mean edge), searched in growing shells until no nearer face can remain.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -29,6 +30,14 @@ std::vector<double> thickness(const std::vector<double>& white, const std::vecto
 /** 1 where a point lies outside the surface: on the side of its outward normal at the closest point. Exact on a closed surface that does not
  *  cross itself; near a self-intersection the closest point can lie on a part folded through, and the side is then wrong (surface_repair first). */
 std::vector<std::uint8_t> outside(const std::vector<double>& points, const std::vector<double>& positions, const std::vector<std::int32_t>& faces);
+
+/** the SIGNED DISTANCE GRID of a closed surface: at the centre of every voxel of a lattice of `counts` (voxel (i, j, k) at the millimetre position `voxel_to_mm` gives it, a
+ *  row-major [4 x 4] affine), the distance to the surface, negative inside and positive outside (the side of the outward pseudo-normal at the closest point, as `outside`;
+ *  a voxel on the surface has the distance 0 and is positive). The values are row-major, the last axis fastest. The positions are in millimetres. Memory: the values
+ *  (8 bytes a voxel) and one batch of at most `batch` voxels (about 90 bytes a voxel of working arrays); the voxels are read a plane at a time, in batches of whole planes.
+ *  Throws std::invalid_argument for a surface with a boundary edge (the inside of an open surface is undefined), a face repeating a vertex or a singular map. */
+std::vector<double> signedDistanceGrid(const std::vector<double>& positions, const std::vector<std::int32_t>& faces, std::array<std::int64_t, 3> counts,
+                                       const std::array<double, 16>& voxel_to_mm, std::int64_t batch = 1 << 20);
 
 /** 1 for each face that crosses a face it shares no vertex with (an edge of one through the other, either way; coplanar overlaps are not counted) */
 std::vector<std::uint8_t> selfIntersections(const std::vector<double>& positions, const std::vector<std::int32_t>& faces);

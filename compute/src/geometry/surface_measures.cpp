@@ -307,6 +307,46 @@ std::vector<std::uint8_t> outside(const std::vector<double>& points, const std::
   return out;
 }
 
+std::vector<double> signedDistanceGrid(const std::vector<double>& P, const std::vector<std::int32_t>& F, std::array<std::int64_t, 3> n, const std::array<double, 16>& m,
+                                       std::int64_t batch) {
+  check(P, F);
+  if (n[0] < 1 || n[1] < 1 || n[2] < 1) throw std::invalid_argument("signedDistanceGrid: every count is at least 1");
+  if (batch < 1) throw std::invalid_argument("signedDistanceGrid: the batch is at least one voxel");
+  for (const double x : m) if (!std::isfinite(x)) throw std::invalid_argument("signedDistanceGrid: the voxel-to-mm map is finite numbers");
+  if (m[12] != 0 || m[13] != 0 || m[14] != 0 || m[15] != 1) throw std::invalid_argument("signedDistanceGrid: the voxel-to-mm map's last row is 0 0 0 1 (an affine map)");
+  // closed: every edge in two faces (a boundary edge leaves the inside undefined)
+  {
+    std::unordered_map<std::uint64_t, int> uses;
+    for (std::size_t f = 0; f < F.size() / 3; ++f)
+      for (int k = 0; k < 3; ++k) {
+        const auto a = static_cast<std::uint64_t>(std::min(F[3 * f + k], F[3 * f + (k + 1) % 3])), b = static_cast<std::uint64_t>(std::max(F[3 * f + k], F[3 * f + (k + 1) % 3]));
+        ++uses[(a << 32) | b];
+      }
+    for (const auto& [edge, count] : uses)
+      if (count == 1) throw std::invalid_argument("signedDistanceGrid: the surface has a boundary edge: the inside of an open surface is undefined");
+  }
+  const std::int64_t plane = n[1] * n[2];
+  const std::int64_t planes_per_batch = std::max<std::int64_t>(1, batch / plane);
+  std::vector<double> out(static_cast<std::size_t>(n[0] * plane));
+  std::vector<double> query;
+  for (std::int64_t first = 0; first < n[0]; first += planes_per_batch) {
+    const std::int64_t last = std::min(n[0], first + planes_per_batch);
+    query.assign(static_cast<std::size_t>(3 * (last - first) * plane), 0.0);
+    std::size_t q = 0;
+    for (std::int64_t i = first; i < last; ++i)
+      for (std::int64_t j = 0; j < n[1]; ++j)
+        for (std::int64_t k = 0; k < n[2]; ++k, q += 3)
+          for (int r = 0; r < 3; ++r) query[q + static_cast<std::size_t>(r)] = m[4 * r] * double(i) + m[4 * r + 1] * double(j) + m[4 * r + 2] * double(k) + m[4 * r + 3];
+    const Closest c = closestPoints(P, F, query);
+    for (std::size_t v = 0; v < c.distance.size(); ++v) {
+      double s = 0;
+      for (int x = 0; x < 3; ++x) s += (query[3 * v + x] - c.point[3 * v + x]) * c.normal[3 * v + x];
+      out[static_cast<std::size_t>(first * plane) + v] = s > 0 || c.distance[v] == 0 ? c.distance[v] : -c.distance[v];
+    }
+  }
+  return out;
+}
+
 namespace {
 std::vector<std::uint8_t> crossingFaces(const std::vector<double>& P, const std::vector<std::int32_t>& F, const std::vector<std::uint8_t>* active) {
   check(P, F);

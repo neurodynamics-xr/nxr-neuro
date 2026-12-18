@@ -13,7 +13,8 @@ import numpy as np
 from ... import _core
 
 
-def surfaceArrays(vertices, faces, intrinsic_delaunay: bool = True, mollify: float = 1e-6, flip_eps: float = 1e-6, surface: str = "") -> dict:
+def surfaceArrays(vertices, faces, intrinsic_delaunay: bool = True, mollify: float = 1e-6, flip_eps: float = 1e-6, surface: str = "",
+                  isolated_vertices: str = "refuse") -> dict:
     """The surface arrays of a mesh: its positions and faces, and the intrinsic triangulation every operator is built on.
 
     Parameters
@@ -32,6 +33,11 @@ def surfaceArrays(vertices, faces, intrinsic_delaunay: bool = True, mollify: flo
         An edge is flipped while its cotangent weight is below -flip_eps (default 1e-6).
     surface : str
         The surface's id, recorded in the gauge identity ("" when there is none).
+    isolated_vertices : str
+        What to do with a vertex that belongs to no face (a point of its own: it counts in b0, and no operator is defined on it). ``"refuse"`` (the
+        default): an error naming them. ``"drop"``: the arrays are built on the vertices that belong to a face, renumbered, and the dict adds
+        ``vertexMap`` (the input index of each vertex kept, int32 [nV]) and ``isolatedVertices`` (the input indices left out, int32); ``eulerCharacteristic`` and
+        ``homology`` count them.
 
     Returns
     -------
@@ -50,7 +56,7 @@ def surfaceArrays(vertices, faces, intrinsic_delaunay: bool = True, mollify: flo
     f = np.ascontiguousarray(faces, dtype=np.int32)
     if v.ndim != 2 or v.shape[1] != 3 or f.ndim != 2 or f.shape[1] != 3:
         raise ValueError("vertices and faces are [n, 3]")
-    return _core.geometry_surfaceArrays(v, f, bool(intrinsic_delaunay), float(mollify), float(flip_eps), str(surface))
+    return _core.geometry_surfaceArrays(v, f, bool(intrinsic_delaunay), float(mollify), float(flip_eps), str(surface), str(isolated_vertices))
 
 
 def complex(surface: dict) -> dict:  # noqa: A001 (the C++ word: IntrinsicSurface::complex)
@@ -101,9 +107,35 @@ def meshTopology(surface: dict) -> dict:
     return _core.geometry_meshTopology(_contiguous(surface))
 
 
-def eulerCharacteristic(surface: dict) -> int:
-    """chi = nV - nE + nF of the input mesh (2 - 2 genus - boundary loops)."""
-    return _core.geometry_eulerCharacteristic(_contiguous(surface))
+def eulerCharacteristic(surface, n_vertices: int | None = None) -> int:
+    """chi = nV - nE + nF of the input mesh (2 - 2 genus - boundary loops), counting every vertex (one in no face is a point of its own).
+
+    Two forms. ``eulerCharacteristic(surface)``: the dict made by ``surfaceArrays`` (a surface made with ``isolated_vertices="drop"`` adds the vertices it left out).
+    ``eulerCharacteristic(faces, n_vertices)``: the faces [nF, 3] alone and the vertex count, no surface object: chi of the triangle complex, from its Betti
+    numbers (``homology``), so a mesh with an edge in more than two faces has its chi too."""
+    if isinstance(surface, dict):
+        if n_vertices is not None:
+            raise TypeError("a surface dict carries its vertex count: give faces and n_vertices, or the dict alone")
+        return int(_core.geometry_eulerCharacteristic(_contiguous(surface))) + int(len(surface.get("isolatedVertices", ())))
+    if n_vertices is None:
+        raise TypeError("eulerCharacteristic(faces, n_vertices): the vertex count is needed (a vertex in no face counts)")
+    return int(homology(surface, n_vertices)["euler_characteristic"])
+
+
+def homology(faces, n_vertices: int) -> dict:
+    """The Betti numbers of a triangle mesh given by its faces [nF, 3] over ``n_vertices`` vertices, with no surface object: ``betti`` (int64 [3], b0 b1 b2), ``euler_characteristic``
+    and ``method`` (how they were found: ``triangle mesh``, or ``general`` when an edge is in more than two faces). Over the field with two elements (exact; equal to the
+    rational numbers when the homology has no 2-torsion). A vertex in no face is a point of its own and counts in b0."""
+    return _core.geometry_bettiOfTriangleMesh(_i32(faces), int(n_vertices))
+
+
+def homologyOfMask(mask) -> dict:
+    """The Betti numbers of a voxel set: a 3-D mask, non-zero where a voxel is in, as the closed cubes of its voxels (the set's pieces are 26-connected, the complement's 6-connected;
+    the space outside the lattice is empty). Returns ``betti`` (b0 pieces, b1 tunnels, b2 cavities), ``euler_characteristic`` and ``method``."""
+    m = np.asarray(mask)
+    if m.ndim != 3:
+        raise ValueError("a mask is [n0, n1, n2]")
+    return _core.geometry_bettiOfVoxelMask(np.ascontiguousarray(m != 0, dtype=np.uint8).ravel(), [int(n) for n in m.shape])
 
 
 def vertexFrames(surface: dict) -> dict:
@@ -219,6 +251,30 @@ def sample(values, points, interpolation: str = "trilinear", outside: str = "bor
     return _core.geometry_sample(flat, counts, _f64(np.reshape(points, (-1, 3))), str(interpolation), str(outside), float(fill))
 
 
+def sampleMillimetres(values, voxel_to_mm, points, interpolation: str = "trilinear", outside: str = "border", fill: float = 0.0) -> np.ndarray:
+    """The lattice's values [n0, n1, n2] read at points [m, 3] in MILLIMETRES: ``voxel_to_mm`` [4, 4] is the affine from a voxel index to millimetres (its last row 0 0 0 1; a
+    singular linear part is refused); each point goes to voxel indices through its inverse, then is read as ``sample`` does."""
+    flat, counts = _lattice(values)
+    return _core.geometry_sampleMillimetres(flat, counts, _f64(voxel_to_mm), _f64(np.reshape(points, (-1, 3))), str(interpolation), str(outside), float(fill))
+
+
+def sampleWithGradient(values, voxel_to_mm, points, outside: str = "border", fill: float = 0.0) -> dict:
+    """The lattice's values read trilinear at points [m, 3] in millimetres, with their gradient in millimetres: ``values`` [m] and ``gradient`` [m, 3] (per unit of the values, along the
+    millimetre axes x y z). The gradient is the interpolant's, the derivative on each axis taken in the cell the point lies in (a point on a voxel centre: the cell above it) and carried to
+    millimetres by the inverse transpose of the map's linear part. A point outside [0, n - 1] on an axis: ``outside="fill"`` gives ``fill`` and a zero gradient; ``"border"`` clamps that
+    axis (zero gradient along it)."""
+    flat, counts = _lattice(values)
+    return _core.geometry_sampleWithGradient(flat, counts, _f64(voxel_to_mm), _f64(np.reshape(points, (-1, 3))), str(outside), float(fill))
+
+
+def signedDistanceGrid(positions, faces, counts, voxel_to_mm, batch: int = 1 << 20) -> np.ndarray:
+    """The signed distance of a CLOSED surface at the centre of every voxel of a lattice of ``counts`` (3 numbers) whose voxel (i, j, k) sits at the millimetre position ``voxel_to_mm`` [4, 4]
+    gives it (the positions in millimetres): the distance to the surface, negative inside and positive outside (the side of the outward pseudo-normal at the closest point; a voxel on
+    the surface is 0). Returns [n0, n1, n2]. The voxels are read in batches of whole planes of at most ``batch`` voxels (about 90 bytes a voxel of working arrays). A surface with a boundary
+    edge is refused: the inside of an open surface is undefined."""
+    return _core.geometry_signedDistanceGrid(_f64(positions), _i32(faces), [int(n) for n in counts], _f64(voxel_to_mm), int(batch))
+
+
 def resample(values, target_counts, target_to_source, interpolation: str = "trilinear", outside: str = "fill", fill: float = 0.0) -> np.ndarray:
     """The lattice's values read at every voxel of a target lattice of ``target_counts``: target voxel -> source voxel by ``target_to_source`` [4, 4]
     (the transitions composed into one affine first). Returns [t0, t1, t2]."""
@@ -277,15 +333,23 @@ def removeSelfIntersections(positions, faces, max_rounds: int = 100) -> dict:
     return _core.geometry_removeSelfIntersections(_f64(positions), _i32(faces), int(max_rounds))
 
 
-def repairWhitePial(white, pial, faces, gap: float = 0.1, max_rounds: int = 100, max_passes: int = 4) -> dict:
+def repairWhitePial(white, pial, faces, gap: float = 0.1, max_rounds: int = 100, max_passes: int = 4, smoothing_times=(1, 2, 4, 8, 16, 32, 64),
+                    smoothing_rings: int = 2) -> dict:
     """A white and pial pair sharing ``faces`` repaired in passes (until one moves nothing, at most ``max_passes``): each surface's
     self-intersections removed (``removeSelfIntersections``), then each white vertex outside the pial moved along the pial's normal at its
     closest point until it lies ``gap`` inside, and each pial vertex inside the white until it lies ``gap`` outside (by the signed distance; a
     vertex keeps its offset across the normal, so neighbours sharing a closest point stay apart; ``gap`` in the positions' unit: 0.1 is 0.1 mm
     for surfaces in mm). Returns ``white``, ``pial`` [n, 3], ``passes`` (each: ``white_crossing``, ``pial_crossing`` faces
     before its averaging, ``white_outside``, ``pial_inside`` vertices moved) and what is left: ``white_crossing_after``, ``pial_crossing_after``,
-    ``white_outside_after``, ``pial_inside_after``."""
-    return _core.geometry_repairWhitePial(_f64(white), _f64(pial), _i32(faces), float(gap), int(max_rounds), int(max_passes))
+    ``white_outside_after``, ``pial_inside_after``.
+
+    When the passes leave crossings (a face crossing its own surface or the other, a vertex on the wrong side) the smoothing fallback runs: the patch is the
+    vertices of the crossing faces and the wrong-side vertices grown by ``smoothing_rings`` rings, the same on both surfaces; each is replaced by its implicit umbrella
+    smoothing ``(I + t L) x = x0`` (``L = I - D^-1 A``, the vertices outside the patch held) for each ``t`` of ``smoothing_times`` in turn (above 0, increasing; empty: no
+    fallback), each from what the first passes left, the passes run again after each; the first time that leaves nothing is kept. The result adds
+    ``white_pial_crossing_before`` and ``white_pial_crossing_after`` (faces crossing the other surface and not their own), ``smoothing_time`` (0: none kept) and ``smoothed_vertices``."""
+    return _core.geometry_repairWhitePial(_f64(white), _f64(pial), _i32(faces), float(gap), int(max_rounds), int(max_passes),
+                                          [float(t) for t in smoothing_times], int(smoothing_rings))
 
 
 def surfaceDistance(a_positions, a_faces, b_positions, b_faces, points: int = 100_000, seed: int = 0) -> dict:

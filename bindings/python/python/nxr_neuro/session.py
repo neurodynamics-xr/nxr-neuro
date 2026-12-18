@@ -198,7 +198,7 @@ class Session:
 
     def exterior_calculus(self, surface, **options) -> dict:
         """THE EXTERIOR CALCULUS of a surface made in the session: its operator mesh (the intrinsic Delaunay triangulation; `mesh="embedded"` the input
-        itself) and on it d0, d1, hodge0, hodge1, hodge2, hodge1Inverse as sparse operators; their ids in `result["arguments"]["made"]`. Options: mesh,
+        itself) and on it d0, d1, hodge0, hodge1, hodge2, hodge1Inverse, `laplacian` (the cotangent stiffness d0^T hodge1 d0) and `bending` (the bending operator, laplacian hodge0^-1 laplacian) as sparse operators; their ids in `result["arguments"]["made"]`. Options: mesh,
         mollify, flip_eps (1e-6)"""
         return self.do("exterior_calculus", surface=_id(surface), **options)
 

@@ -83,6 +83,9 @@ Betti bettiOfNamedEdgeSurface(std::int64_t nVertices, const std::vector<std::int
  *  b1 = b0 + b2 - chi, chi = (cubes - faces + edges - corners) counted once each. Memory: the mask and one byte a voxel. */
 Betti bettiOfVoxelMask(const std::vector<std::uint8_t>& mask, std::array<std::int64_t, 3> counts);
 
+/** the vertices of [0, nVertices) in no face (each one a point of its own: it counts in b0), ascending. Throws std::invalid_argument for a vertex out of range. */
+std::vector<std::int32_t> verticesInNoFace(const std::vector<std::int32_t>& faces, std::int64_t nVertices);
+
 /** chi = b0 - b1 + b2 - ... */
 std::int64_t eulerCharacteristicOf(const Betti& betti);
 

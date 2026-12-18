@@ -58,6 +58,15 @@ void two_pieces() {
   expect("two spheres", both, 2 * a.nV(), {2, 0, 2});
   // a vertex in no face is its own piece
   expect("a sphere and a lone vertex", a.F, a.nV() + 1, {2, 0, 1});
+  // the vertices in no face are found, ascending (two in the middle and one at the end), and each is a point of its own: b0 counts them
+  std::vector<std::int32_t> gapped = a.F;
+  for (auto& v : gapped) v += (v >= 3 ? 1 : 0) + (v >= 7 ? 1 : 0);   // vertices 3 and 8 left out
+  CHECK(hom::verticesInNoFace(gapped, a.nV() + 3) == (std::vector<std::int32_t>{3, 8, a.nV() + 2}));
+  expect("a sphere and three lone vertices", gapped, a.nV() + 3, {4, 0, 1});
+  CHECK(hom::eulerCharacteristicOf(hom::bettiOfTriangleMesh(gapped, a.nV() + 3).betti) == 5);
+  bool refused = false;
+  try { hom::verticesInNoFace(a.F, a.nV() - 1); } catch (const std::invalid_argument&) { refused = true; }
+  CHECK(refused);
   // two spheres sharing one vertex: one piece by vertices, two closed sheets (the pinch is no cycle)
   std::vector<std::int32_t> wedge = a.F;
   const auto glued = shifted(a.F, a.nV() - 1);   // its vertex 0 is the first sphere's last vertex

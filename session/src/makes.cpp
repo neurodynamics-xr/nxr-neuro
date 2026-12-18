@@ -143,7 +143,7 @@ std::vector<std::string> roles(const std::string& operation, const Json& argumen
   if (operation == "thickness") return {"thickness"};
   if (operation == "homology") return arguments.contains("field") ? std::vector<std::string>{"record", "b0", "b1", "b2"} : std::vector<std::string>{};   // a manifold's numbers are its rows: nothing is made
   if (operation == "register_affine") return {"transition", "record", "loss", "start_pitch", "start_rise", "cut_fraction"};
-  if (operation == "exterior_calculus") return {"triangulation", "d0", "d1", "hodge0", "hodge1", "hodge2", "hodge1Inverse"};
+  if (operation == "exterior_calculus") return {"triangulation", "d0", "d1", "hodge0", "hodge1", "hodge2", "hodge1Inverse", "laplacian", "bending"};
   if (operation == "eigensolve") {
     std::vector<std::string> r{"line", "eigenvalues", "kinds"};
     if (!arguments.contains("intrinsic") || arguments["intrinsic"].is_null()) r.push_back("triangulation");
@@ -340,6 +340,18 @@ Made exterior_calculus(const std::shared_ptr<cl::Manifold>& surface, const Json&
   sparse(dec.hodge1, "hodge1", "1", "1");
   sparse(dec.hodge2, "hodge2", "2", "2");
   sparse(dec.hodge1Inverse, "hodge1Inverse", "1", "1");
+  // the cotangent Laplacian (the stiffness L = d0^T hodge1 d0, positive semidefinite) and the bending operator B = L hodge0^-1 L (the thin-plate / biharmonic form: x^T B x is
+  // the squared norm of the mass-normalised Laplacian of x), both of vertices to vertices, composed from the operators above (the same operator mesh, the same options)
+  const Eigen::SparseMatrix<double> stiffness = dec.d0.transpose() * dec.hodge1 * dec.d0;
+  Eigen::VectorXd mass_inverse(dec.hodge0.rows());
+  for (Eigen::Index v = 0; v < dec.hodge0.rows(); ++v) {
+    const double m = dec.hodge0.coeff(v, v);
+    if (!(m > 0)) throw std::invalid_argument("exterior_calculus: the bending operator needs every vertex's dual area above 0; vertex " + std::to_string(v) + " has " + std::to_string(m));
+    mass_inverse[v] = 1.0 / m;
+  }
+  const Eigen::SparseMatrix<double> bending = stiffness * mass_inverse.asDiagonal() * stiffness;
+  sparse(stiffness, "laplacian", "0", "0");
+  sparse(bending, "bending", "0", "0");
   return made;
 }
 
