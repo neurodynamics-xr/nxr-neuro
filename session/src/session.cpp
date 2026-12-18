@@ -1827,6 +1827,15 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
     const auto from = std::get<std::shared_ptr<cl::Manifold>>(op->relation("from_manifold")), to = std::get<std::shared_ptr<cl::Manifold>>(op->relation("to_manifold"));
     store_made(from, subject, "");
     store_made(to, subject, "");
+    if (op->row().value("layout", std::string()) == "function") {   // AN OPERATOR OF A DECLARED FORM: kept straight in the object store, its numbers and its arrays by role
+      io::task::KeepObjectRequest rq;
+      rq.dataset = folder; rq.subject = subject->name(); rq.name = stored_as; rq.id = op->id(); rq.created_by = "nxr-neuro session";
+      rq.records = cl::records_for(op->id());
+      for (const auto& role : op->array_names()) rq.arrays[role] = memory_input(*op->array(role), role);
+      if (!following()) io::task::keep_object(rq);
+      subject->adopt(op);
+      return;
+    }
     io::task::AddOperatorRequest rq;
     rq.dataset = folder; rq.subject = subject->name(); rq.name = stored_as; rq.id = op->id(); rq.created_by = "nxr-neuro session";
     rq.from_manifold = from->id();

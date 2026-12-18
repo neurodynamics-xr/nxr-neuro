@@ -59,8 +59,11 @@ Description describe(const Composition& composition);
  *  broadcast when its manifold has one cell). Forms run here: expression, threshold, laplacian, add, multiply, maximum, dense (over channels, or over the cells into as many cells), sparse,
  *  neighbour_sum, restriction, convolution (with its epilogue), sample_at_points, channel_map, reduce (minimum, maximum); any other is refused naming it
  *  (std::invalid_argument) before anything runs. Every parameter of a form is stated in the document: check_fits refuses a missing one with no default (a
- *  convolution's kernel, a sample's outside, a reduction's rule) and the document writes the defaults the others take (stride, pad, transpose, relu). */
-std::map<std::string, std::shared_ptr<io::classes::Instance>> execute(const Composition& composition);
+ *  convolution's kernel, a sample's outside, a reduction's rule) and the document writes the defaults the others take (stride, pad, transpose, relu).
+ *  Each field's values are freed after the last step that reads them unless held, so the engine's memory follows the description's workspace.
+ *  `record` (optional): what the run measured, {steps [{id, form, output, cells, channels, seconds}], seconds, peak_bytes (the most bytes of values and
+ *  arrays the engine held at once, 8 a value), value_bytes}. */
+std::map<std::string, std::shared_ptr<io::classes::Instance>> execute(const Composition& composition, io::Json* record = nullptr);
 
 /** THE OUTPUT VOLUME OF A CONVOLUTION (form `convolution`, L-F02): the lattice a kernel of `kernel` voxels a side, stepping `stride` voxels, with `pad` zero voxels
  *  on every side, makes from `input` (a volume), or, `transpose`d, from the lattice it is the adjoint of. Its shape follows torch's conv3d / conv_transpose3d

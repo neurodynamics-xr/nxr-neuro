@@ -177,14 +177,28 @@ void bind_operations(nb::module_& m) {
           }
           return nb::make_tuple(d.document.dump(), arrays);
         }, "composition"_a, "the composition, composed first, as the document an engine runs ($defs.description, version 1; JSON text) and its host arrays by id");
-  m.def("session_execute", [](nb::dict composition) {
+  m.def("session_execute", [](nb::dict composition, bool record) {
           nb::dict out;
-          for (const auto& [id, made] : nxr::session::execute(composition_of(composition))) {
+          nxr::io::Json measured;
+          std::map<std::string, std::shared_ptr<cl::Instance>> made_by_id;
+          {
+            const auto c = composition_of(composition);
+            nb::gil_scoped_release free;   // the run holds no Python object: other threads go on
+            made_by_id = nxr::session::execute(c, record ? &measured : nullptr);
+          }
+          for (const auto& [id, made] : made_by_id) {
             if (auto f = std::dynamic_pointer_cast<cl::Field>(made)) out[id.c_str()] = nb::cast(f);
             else out[id.c_str()] = nb::cast(std::dynamic_pointer_cast<cl::Selection>(made));
           }
-          return out;
-        }, "composition"_a, "the composition run by the C++ engine: its held outputs by id, a Field each (a threshold: the Selection of the cells it keeps)");
+          return nb::make_tuple(out, record ? nb::cast(measured.dump()) : nb::none());
+        }, "composition"_a, "record"_a = false,
+        "the composition run by the C++ engine: (its held outputs by id, a Field each (a threshold: the Selection of the cells it keeps); with `record`, what the run "
+        "measured as JSON text: each step's form and seconds, the total, the engine's peak bytes)");
+  m.def("session_convolution_grid", [](const std::shared_ptr<cl::Manifold>& input, std::int64_t kernel, std::int64_t stride, std::int64_t pad, bool transpose,
+                                       const std::string& name, const std::string& id) { return nxr::session::convolution_grid(input, kernel, stride, pad, transpose, name, id); },
+        "input"_a, "kernel"_a, "stride"_a = 1, "pad"_a = 0, "transpose"_a = false, "name"_a = "", "id"_a = "",
+        "THE OUTPUT VOLUME OF A CONVOLUTION (L-F02): the lattice a kernel makes from `input` (a volume), shaped as torch's conv3d / conv_transpose3d and placed where "
+        "each output voxel's window is centred (nxr/session/describe.h, convolution_grid): the to manifold a convolution's check_fits accepts");
   m.def("session_compose", &nxr::session::compose, "outer"_a, "inner"_a, "name"_a = "", "id"_a = "",
         "outer after inner as ONE Operator; only linear Operators compose (ValueError otherwise)");
 }

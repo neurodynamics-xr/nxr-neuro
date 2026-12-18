@@ -688,6 +688,10 @@ std::string Field::array_key(const std::string& name) const {
 std::vector<std::string> Field::stored_array_names() const { return array_key("values").empty() ? std::vector<std::string>{} : std::vector<std::string>{"values"}; }
 std::string Operator::array_key(const std::string& name) const {
   const std::string layout = row().value("layout", std::string());
+  if (layout == "function") {   // a stored operator of a declared form: each array by its role at its own path
+    const Json paths = row().value("paths", Json::object());
+    return paths.is_object() && paths.contains(name) && paths[name].is_string() ? paths[name].get<std::string>() : std::string();
+  }
   if (!row().contains("path") || !row()["path"].is_string()) return {};
   const std::string path = row()["path"].get<std::string>();
   if (layout == "dense") return name == "values" ? path : std::string();
@@ -696,6 +700,12 @@ std::string Operator::array_key(const std::string& name) const {
 }
 std::vector<std::string> Operator::stored_array_names() const {
   const std::string layout = row().value("layout", std::string());
+  if (layout == "function") {
+    std::vector<std::string> out;
+    if (const Json paths = row().value("paths", Json::object()); paths.is_object())
+      for (auto it = paths.begin(); it != paths.end(); ++it) out.push_back(it.key());
+    return out;
+  }
   if (!row().contains("path") || !row()["path"].is_string()) return {};
   if (layout == "dense") return {"values"};
   if (layout == "csr" || layout == "csc") return {"data", "indices", "indptr"};
@@ -897,6 +907,21 @@ std::shared_ptr<T> from_store(const Subject::Impl& i, const std::string& id, con
   } else {
     row["from_manifold_id"] = kept->type.value("in_manifold_id", Json());
     row["to_manifold_id"] = kept->type.value("out_manifold_id", Json());
+    const std::string form = kept->type.value("form", std::string());
+    if (!form.empty() && form != "dense" && form != "sparse" && nxr::operators::findOperationOfForm(form)) {
+      // AN OPERATOR OF A DECLARED FORM (a convolution's weights, a channel map, a neighbour table): its form, its numbers (kept where it was made) and its
+      // arrays by role, each at its own path; read back as the same function it was stored from
+      Json params = Json::object();
+      if (kept->import_source.is_object() && kept->import_source.contains("made_as") && kept->import_source["made_as"].is_object())
+        params = kept->import_source["made_as"].value("parameters", Json::object());
+      row["layout"] = "function";
+      row["form"] = form;
+      row["params_json"] = params;
+      Json roles = Json::object();
+      for (const auto& [part, path] : paths) roles[part] = path;
+      row["paths"] = roles;
+      return std::make_shared<Operator>(std::move(row), s);
+    }
     if (const auto v = paths.find("values"); v != paths.end()) {
       row["layout"] = "dense";
       row["path"] = v->second;
@@ -2093,8 +2118,9 @@ void Subject::adopt(const std::shared_ptr<Operator>& made) const {
     made->row_ = stored->row();
   } else {
     const auto r = impl_->rec().operators().read(made->id());
-    if (!r) throw Error(code::not_found, "adopt: " + name() + " holds no operator " + made->id() + " (store it first)");
-    made->row_ = r->to_json();
+    const auto kept = r ? nullptr : from_store<Operator>(*impl_, made->id(), std::const_pointer_cast<Subject>(shared_from_this()));   // one only the store holds
+    if (!r && !kept) throw Error(code::not_found, "adopt: " + name() + " holds no operator " + made->id() + " (store it first)");
+    made->row_ = r ? r->to_json() : kept->row();
     made->sources_.clear();
   }
   made->subject_ = std::const_pointer_cast<Subject>(shared_from_this());

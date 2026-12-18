@@ -24,7 +24,7 @@ from functools import cache
 
 from . import _core
 
-__all__ = ["all", "get", "of_family", "of_toolbox", "tagged", "search", "coverage", "engines", "lists", "table", "check_fits", "describe", "execute", "compose"]
+__all__ = ["all", "get", "of_family", "of_toolbox", "tagged", "search", "coverage", "engines", "lists", "table", "check_fits", "describe", "execute", "compose", "convolution_grid"]
 
 
 @cache
@@ -109,10 +109,19 @@ def describe(composition: dict) -> tuple[dict, dict]:
     return json.loads(text), arrays
 
 
-def execute(composition: dict) -> dict:
+def execute(composition: dict, record: bool = False):
     """The composition run by the C++ engine (planned by check_fits and describe first): its held outputs by id, each a made Field (float32
-    [cells x channels]), or for a threshold the Selection of the cells it keeps. A form the C++ engine does not run is refused (ValueError)."""
-    return dict(_core.session_execute(composition))
+    [cells x channels]), or for a threshold the Selection of the cells it keeps. A form the C++ engine does not run is refused (ValueError).
+    With `record`: (the outputs, what the run measured: {steps [{id, form, output, cells, channels, seconds}], seconds, peak_bytes, value_bytes})."""
+    out, measured = _core.session_execute(composition, bool(record))
+    return (dict(out), json.loads(measured)) if record else dict(out)
+
+
+def convolution_grid(input, kernel: int, stride: int = 1, pad: int = 0, transpose: bool = False, name: str = "", id: str = ""):  # noqa: A002
+    """THE OUTPUT VOLUME OF A CONVOLUTION (L-F02): the made volume a kernel of `kernel` voxels a side, stepping `stride`, with `pad` zero voxels on every
+    side, makes from the volume `input` (or, `transpose`d, the lattice it is the adjoint of), shaped as torch's conv3d / conv_transpose3d and placed so each
+    output voxel sits where its window is centred: the to manifold of a convolution"""
+    return _core.session_convolution_grid(input, int(kernel), int(stride), int(pad), bool(transpose), name, id)
 
 
 def compose(outer, inner, name: str = "", id: str = ""):

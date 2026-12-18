@@ -3,6 +3,7 @@
 // description's 4 bytes a value).
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -311,7 +312,7 @@ std::vector<double> reduce_cells(const std::vector<double>& x, std::int64_t cell
 
 }  // namespace
 
-std::map<std::string, std::shared_ptr<cl::Instance>> execute(const Composition& composition) {
+std::map<std::string, std::shared_ptr<cl::Instance>> execute(const Composition& composition, Json* record) {
   // the manifolds by id, for the outputs' objects
   std::map<std::string, std::shared_ptr<cl::Manifold>> manifolds;
   for (const auto& f : composition.fields)
@@ -346,7 +347,32 @@ std::map<std::string, std::shared_ptr<cl::Instance>> execute(const Composition& 
   for (const auto& f : checked) field_doc[f.at("id").get<std::string>()] = f;
   std::set<std::string> binary, labelled;
 
+  // EACH FIELD'S VALUES LIVE FROM THE STEP THAT MAKES (or first reads) THEM TO THE LAST STEP THAT READS THEM, unless held: freed then, so the engine holds
+  // what the description's workspace says, not every intermediate of the run
+  std::set<std::string> held_ids;
+  for (const auto& h : doc.at("held")) held_ids.insert(h.get<std::string>());
+  std::map<std::string, std::size_t> last_read;
+  {
+    std::size_t i = 0;
+    for (const auto& op : doc.at("operators")) {
+      for (const auto& [role, ref] : op.at("inputs").items())
+        if (ref.is_string()) last_read[ref.get<std::string>()] = i;
+      ++i;
+    }
+  }
+  const auto live_bytes = [&]() {
+    std::size_t n = 0;
+    for (const auto& [id, v] : values) n += v.size();
+    for (const auto& [id, v] : array_cache) n += v.size();
+    return n * sizeof(double);
+  };
+  std::size_t peak = 0;
+  Json steps = Json::array();
+  const auto started = std::chrono::steady_clock::now();
+  std::size_t step_index = 0;
+
   for (const auto& op : doc.at("operators")) {
+    const auto step_started = std::chrono::steady_clock::now();
     const std::string form = op.at("form"), out_id = op.at("output");
     const Json& in = op.at("inputs");
     const Json& p = op.at("params");
@@ -500,7 +526,21 @@ std::map<std::string, std::shared_ptr<cl::Instance>> execute(const Composition& 
       }
     }
     values[out_id] = std::move(y);
+    peak = std::max(peak, live_bytes());
+    for (const auto& [role, ref] : in.items()) {   // the fields this step read for the last time
+      if (!ref.is_string()) continue;
+      const std::string id = ref.get<std::string>();
+      if (!held_ids.count(id) && last_read.at(id) == step_index && values.count(id)) values.erase(id);
+    }
+    if (!held_ids.count(out_id) && !last_read.count(out_id)) values.erase(out_id);   // made and read by no step: not kept
+    if (record)
+      steps.push_back(Json{{"id", op.at("id")}, {"form", form}, {"output", out_id}, {"cells", cells}, {"channels", channels},
+                           {"seconds", std::chrono::duration<double>(std::chrono::steady_clock::now() - step_started).count()}});
+    ++step_index;
   }
+  if (record)
+    *record = Json{{"steps", std::move(steps)}, {"peak_bytes", peak}, {"value_bytes", sizeof(double)},
+                   {"seconds", std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count()}};
 
   std::map<std::string, std::shared_ptr<cl::Instance>> held;
   for (const auto& h : doc.at("held")) {
