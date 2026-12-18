@@ -166,6 +166,34 @@ FVector lattice_counts(const std::vector<std::int64_t>& ns) {
   return f;
 }
 
+ManifoldSpec lattice_volume_spec(const std::string& name, const std::string& path, const std::vector<std::int64_t>& shape, const std::vector<std::string>& axes,
+                                 const std::vector<double>& spacing_mm, const std::string& cs_key) {
+  if (shape.size() != 3 || axes.size() != 3 || spacing_mm.size() != 3) throw Error(code::invalid_argument, "a volume has three axes: a shape, names and spacings of three each");
+  ManifoldSpec ms;
+  ms.name = name;
+  ms.path = path;
+  ms.type = "volume";
+  ms.n_vertices = shape[0] * shape[1] * shape[2];
+  ms.topology = {"lattice", 3, 1, std::nullopt, {}};
+  const auto lc = lattice_counts(shape);
+  if (lc.n_edges) ms.cols.set("n_edges", *lc.n_edges); else ms.cols.null("n_edges");
+  if (lc.n_faces) ms.cols.set("n_faces", *lc.n_faces); else ms.cols.null("n_faces");
+  if (lc.n_volumes) ms.cols.set("n_volumes", *lc.n_volumes); else ms.cols.null("n_volumes");
+  GeometrySpec g;
+  g.form = "closed_form";
+  g.cs_key = cs_key;
+  for (std::size_t d = 0; d < 3; ++d) {
+    DimensionSpec ds;
+    ds.name = axes[d];
+    ds.n_vertices = shape[d];
+    ds.spacing = spacing_mm[d];
+    ds.unit = "mm";
+    g.dimensions.push_back(ds);
+  }
+  ms.geometry = g;
+  return ms;
+}
+
 FVector product_counts(const std::vector<Factor>& factors) {
   using O = std::optional<std::int64_t>;
   std::vector<O> poly{1};

@@ -734,6 +734,7 @@ std::string Unit::path_of(const SelectionOut& s) const { return s.path ? *s.path
 std::string Unit::path_of(const PointsOut& p) const {
   return p.path ? *p.path : folder_for("points", "", std::nullopt, p.operator_name.empty() ? std::optional<std::string>() : std::optional<std::string>(p.operator_name)) + "/" + safe_name(p.name);
 }
+std::string Unit::path_of(const VolumeOut& v) const { return v.path ? *v.path : folder_for("volume") + "/" + safe_name(v.name); }
 std::string Unit::path_of(const ComplexOut& c) const { return c.path ? *c.path : "source/" + safe_name(c.name); }
 std::string Unit::path_of(const GraphOut& g) const { return g.path ? *g.path : "fibre/" + safe_name(g.name); }
 std::string Unit::path_of(const StatisticOut& s) const {
@@ -1390,6 +1391,34 @@ std::string Unit::points(const PointsOut& p) {
   ms.cols.json("producer_json", producer_of(by_, p.output, p.producer));
   const Values& v = p.positions;
   ms.populate = [&sub, &v, path, n, xyz](Store&, const std::string&) { sub.write_array(path, xyz ? view(v.f64, {n, 3}) : view(v.f64, {n})); };
+  return sub.manifold(std::move(ms));
+}
+
+std::string Unit::volume(const VolumeOut& v) {
+  need_open(open_);
+  SubjectWriter& sub = *impl_->writer;
+  if (v.shape.size() != 3 || std::any_of(v.shape.begin(), v.shape.end(), [](std::int64_t n) { return n < 1; }))
+    throw Error(code::invalid_argument, "volume " + v.name + ": a shape of three positive counts");
+  if (v.axes.size() != 3 || v.axes[0].empty() || v.axes[1].empty() || v.axes[2].empty() || v.axes[0] == v.axes[1] || v.axes[0] == v.axes[2] || v.axes[1] == v.axes[2])
+    throw Error(code::invalid_argument, "volume " + v.name + ": three different axis names");
+  std::vector<double> m = v.voxel_to_mm.empty() ? std::vector<double>{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1} : v.voxel_to_mm;
+  if (m.size() != 16) throw Error(code::invalid_argument, "volume " + v.name + ": the voxel-to-mm transform is 4 x 4 (16 numbers, row-major), " + std::to_string(m.size()) + " given");
+  for (const double x : m) if (!std::isfinite(x)) throw Error(code::invalid_argument, "volume " + v.name + ": the voxel-to-mm transform holds a number that is not finite");
+  if (m[12] != 0 || m[13] != 0 || m[14] != 0 || m[15] != 1) throw Error(code::invalid_argument, "volume " + v.name + ": the last row of the voxel-to-mm transform is 0 0 0 1");
+  std::vector<double> spacing;
+  for (std::size_t d = 0; d < 3; ++d) {
+    spacing.push_back(std::sqrt(m[d] * m[d] + m[4 + d] * m[4 + d] + m[8 + d] * m[8 + d]));
+    if (!(spacing.back() > 0)) throw Error(code::invalid_argument, "volume " + v.name + ": the voxel-to-mm transform has a zero column (axis " + v.axes[d] + ")");
+  }
+  const std::string path = path_of(v);
+  if (sub.find("manifold", path)) throw Error(code::already_exists, sub.name() + ": a volume at " + path + " exists; replace it first");
+  ManifoldSpec ms = lattice_volume_spec(v.name, path, v.shape, v.axes, spacing, "voxel:" + v.name);
+  ms.id = v.id;
+  if (v.description) ms.cols.set("comment", *v.description);
+  Json own{{"shape", v.shape}, {"axes", v.axes}, {"voxel_to_mm", m}};   // how a reader gets the placement back
+  if (v.coordinate_system) own["coordinate_system"] = *v.coordinate_system;
+  if (v.producer.is_object()) for (const auto& [k, x] : v.producer.items()) own[k] = x;
+  ms.cols.json("producer_json", producer_of(by_, v.output, own));
   return sub.manifold(std::move(ms));
 }
 

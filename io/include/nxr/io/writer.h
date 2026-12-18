@@ -192,6 +192,11 @@ struct ManifoldSpec {
   Cols cols;                                // any other column: n_edges · n_faces · n_volumes · is_primary · label · comment · source · producer_json · …
   Json extent;                              // the manifold's EXTENT (extent_of): recorded in its producer record as `extent`; null: none given
 };
+/** the manifold row of a VOLUME: a lattice of `shape` voxels, three closed-form dimensions named `axes` whose spacings (mm) are `spacing_mm`, in the voxel
+ *  coordinate system `cs_key`, its vertex, edge, face and cube counts those of the lattice. The one stored form of a volume: the MRI importer and `add volume`
+ *  both build it here and then add their own columns and producer record. */
+ManifoldSpec lattice_volume_spec(const std::string& name, const std::string& path, const std::vector<std::int64_t>& shape, const std::vector<std::string>& axes,
+                                 const std::vector<double>& spacing_mm, const std::string& cs_key);
 /** a manifold's EXTENT from its positions [n x dims] row-major: {measure: its total measure (with faces [nF x 3]: the area, the sum of the
  *  triangles'; without: null, a set of points has none), bounding_box: {min, max} per coordinate, in the positions' coordinate system and unit}.
  *  `from`: the first vertex the faces count from (a component of a larger array). */

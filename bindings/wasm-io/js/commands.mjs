@@ -95,6 +95,7 @@ export const COMMANDS = [
   ["add", "operator", "", "acquisition by data dataset* description from_coordinate_system from_manifold* from_selection from_value_type indices indptr inverts kind layout method name* params producer replace! subject* to_cell to_coordinate_system to_manifold to_selection to_value_type values"],
   ["add", "points", "", "by coordinate_system dataset* description name* positions* replace! subject*"],
   ["add", "fibres", "", "by comment dataset* name* origin points* points_per_fibre producer source subject*"],
+  ["add", "volume", "", "axes by coordinate_system dataset* description name* replace! shape* subject* voxel_to_mm"],
   ["add", "line", "", "by coordinates dataset* dimension kinds n name* origin replace! spacing subject* unit*"],
   ["list", "manifolds", "", "after columns dataset* kind limit name on subject"],
   ["list", "fields", "", "after columns dataset* kind limit name on subject"],

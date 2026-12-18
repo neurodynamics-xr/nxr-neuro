@@ -1640,8 +1640,16 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
       rq.positions = memory_input(*m->array("positions"), "positions");
       if (const Json cs = m->property("coordinate_system"); cs.is_object()) rq.coordinate_system = cs.value("name", std::string());
       if (!following()) io::task::add_points(rq);
+    } else if (m->kind() == std::optional<std::string>("volume")) {
+      io::task::AddVolumeRequest rq;
+      rq.dataset = folder; rq.subject = subject->name(); rq.name = stored_as; rq.id = m->id(); rq.created_by = "nxr-neuro session";
+      rq.shape = m->property("shape").get<std::vector<std::int64_t>>();
+      rq.axes = m->property("axes").get<std::vector<std::string>>();
+      for (const auto& row : m->property("voxel_to_mm")) for (const auto& x : row) rq.voxel_to_mm_values.push_back(x.get<double>());   // 4 x 4, row by row
+      if (const Json cs = m->property("coordinate_system"); cs.is_object() && cs.value("name", Json()).is_string()) rq.coordinate_system = cs["name"].get<std::string>();
+      if (!following()) io::task::add_volume(rq);
     } else {
-      throw Refused("'" + m->name() + "': a made line, surface, points or product is stored, not a " + m->kind().value_or("manifold of no kind"));
+      throw Refused("'" + m->name() + "': a made line, surface, points, volume or product is stored, not a " + m->kind().value_or("manifold of no kind"));
     }
     subject->adopt(m);
     return;

@@ -799,6 +799,46 @@ CommandResult add_points(const AddPointsRequest& rq, const Progress& progress) {
   });
 }
 
+CommandResult add_volume(const AddVolumeRequest& rq, const Progress& progress) {
+  if (rq.name.empty()) throw Refused("--name: the name the volume is stored under");
+  if (rq.shape.size() != 3 || std::any_of(rq.shape.begin(), rq.shape.end(), [](std::int64_t n) { return n < 1; })) throw Refused("--shape: the voxels along each of the three axes, three positive whole numbers (24,24,24)");
+  std::vector<double> transform = rq.voxel_to_mm_values;
+  Json inputs = Json::object();
+  if (rq.voxel_to_mm) {
+    if (!transform.empty()) throw Refused("--voxel-to-mm is given twice, as numbers and as an array");
+    const Values v = values_of(*rq.voxel_to_mm, "--voxel-to-mm");
+    need_real(v, "--voxel-to-mm", *rq.voxel_to_mm);
+    if (v.size() != 16 || (v.shape != std::vector<std::int64_t>{16} && v.shape != std::vector<std::int64_t>{4, 4}))
+      throw Refused("--voxel-to-mm " + file_name(*rq.voxel_to_mm) + " is " + shape_text(v.shape) + ": the 4 x 4 transform from voxel indices to millimetres, 16 numbers row by row");
+    transform = as_f64(v).f64;
+    inputs["voxel_to_mm"] = file_name(*rq.voxel_to_mm);
+  }
+  if (!transform.empty() && transform.size() != 16) throw Refused("--voxel-to-mm: 16 numbers, the 4 x 4 transform row by row (" + std::to_string(transform.size()) + " given)");
+  if (!transform.empty() && (transform[12] != 0 || transform[13] != 0 || transform[14] != 0 || transform[15] != 1)) throw Refused("--voxel-to-mm: the last row of the transform is 0 0 0 1");
+  std::vector<std::string> axes = rq.axes.empty() ? std::vector<std::string>{"i", "j", "k"} : rq.axes;
+  if (axes.size() != 3) throw Refused("--axes: three names (i,j,k)");
+  inputs["shape"] = rq.shape;
+  return in_unit(rq.dataset, rq.subject, author_of(rq), producer_of("add volume", rq.created_by, inputs, rq.description), progress, [&](const Subject& ts, Unit& u) {
+    VolumeOut o;
+    o.name = rq.name;
+    o.output = rq.name;
+    o.shape = rq.shape;
+    o.voxel_to_mm = transform;
+    o.axes = axes;
+    o.coordinate_system = rq.coordinate_system;
+    o.description = rq.description;
+    o.id = given_id(ts, Cls::manifold, rq.id);
+    const std::string path = u.path_of(o);
+    const std::string moved = clear_name(ts, u, Cls::manifold, rq.name, path, rq.replace);
+    const std::string id = u.volume(o);
+    Json out = stored("manifold", rq.name, id, path, moved);
+    out["type"] = "volume";
+    out["shape"] = rq.shape;
+    out["axes"] = axes;
+    return out;
+  });
+}
+
 CommandResult add_line(const AddLineRequest& rq, const Progress& progress) {
   if (rq.unit.empty()) throw Refused("--unit: the unit of the line's coordinates (s for a time line)");
   Values coordinates, kinds;

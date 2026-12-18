@@ -1520,6 +1520,20 @@ R"TBL(--name@add fibres	NAME	Name the bundle (a curve manifold at fibre/NAME) is
 --producer@add fibres	JSON	What the maker says of how the fibres were made (the tractography, its parameters), a JSON object kept in the producer record (not under the record's own keys: command, program, inputs, points_per_component, precision, origin, description).	none	-
 --by@add fibres	TEXT	Who made the node, recorded as its author (created_by); the producer record still names the program. Use it for the person or the application that computed the values.	the program (nxr-neuro and its version)	-
 )TBL",
+R"TBL(@ add volume
+old: __add volume
+summary: Store a volume: a lattice of voxels (its shape) placed in millimetres by a voxel-to-mm transform, as one unit. Its voxel values are fields on it.
+example: nxr-neuro add volume --dataset /data/study --subject sub-01 --name grid --shape 24,24,24 --voxel-to-mm 2,0,0,0,0,2,0,0,0,0,2,0,0,0,0,1
+opts: --axes --by --coordinate-system --dataset* --description --name* --replace --shape* --subject* --voxel-to-mm
+)TBL",
+R"TBL(--by@add volume	TEXT	Who made the node, recorded as its author (created_by); the producer record still names the program. Use it for the person or the application that computed the values.	the program (nxr-neuro and its version)	-
+--name@add volume	NAME	Name the volume is stored under in the subject; a name already used is refused unless --replace.	required	-
+--shape@add volume	NI,NJ,NK	The voxels along each of the three axes: three positive whole numbers.	required	voxels
+--voxel-to-mm@add volume	N,N,...|FILE.npy	The 4 x 4 transform from voxel indices to millimetres, 16 numbers row by row (its last row is 0 0 0 1): comma-separated, or a .npy of [16] or [4 x 4]. Each axis's voxel size is the length of its column.	the identity (1 mm voxels)	mm
+--axes@add volume	NAME,NAME,NAME	The names of the three axes, in the order of --shape.	i,j,k	-
+--coordinate-system@add volume	KEY	The coordinate system the transform leads to (scs, mni, ...), recorded with the volume.	none	-
+--description@add volume	TEXT	A sentence on what the volume is and how it was made, kept with the node and in its producer record.	none	-
+)TBL",
 R"TBL(@ add line
 old: __add line
 summary: Store a line: n points a spacing apart from an origin (a time line in seconds, a frequency line), or points at the coordinates given (an eigenvalue axis).

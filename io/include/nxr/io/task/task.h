@@ -319,6 +319,19 @@ struct PointsOut {
   Json producer;
   std::optional<std::string> id;                   // the row's id when the maker already gave it one (made points stored by the session); never reuses stored points
 };
+// a VOLUME: a lattice of `shape` voxels (three counts), each axis named, placed in millimetres by `voxel_to_mm` (4 x 4, 16 numbers row-major, last row 0 0 0 1); the one stored form of a
+// volume (the MRI importer's too). It holds no array: the voxels' values are fields on it. Never reused: a volume of its path exists or is the caller's to replace first
+struct VolumeOut {
+  std::string name, output;
+  std::optional<std::string> path;                 // default: `mri/<name>`
+  std::vector<std::int64_t> shape;                 // [3], each a positive count
+  std::vector<double> voxel_to_mm;                 // [16]; empty: the identity
+  std::vector<std::string> axes = {"i", "j", "k"};
+  std::optional<std::string> coordinate_system;    // the frame the transform leads to, by name (recorded); default none
+  std::optional<std::string> description;
+  Json producer;
+  std::optional<std::string> id;                   // the row's id when the maker already gave it one (a made volume stored by the session)
+};
 // a CELL COMPLEX on a set of vertices: a surface manifold whose vertices, edges (1-cells, [nE x 2] tail, tip) and faces (2-cells, [nF x 3]) are STORED (two edges may join one
 // pair of vertices, so the incidence is read from the operators d0 and d1 beside it, never from vertex pairs); the cells' fields and operators lie on it
 struct ComplexOut {
@@ -547,6 +560,7 @@ class Unit {
   std::string surface(const SurfaceOut&);
   std::string product(const ProductOut&);
   std::string points(const PointsOut&);            // found by path and kept when it holds the same coordinates; another one's is replaced by `replace` first
+  std::string volume(const VolumeOut&);            // refused when a volume is at its path (a stored volume is the caller's to replace first)
   std::string cell_complex(const ComplexOut&);     // found by path and kept when it holds the same cells; another one's is replaced by `replace` first
   std::string graph(const GraphOut&);              // found by path and kept when it holds the same vertices and edges; another one's is replaced by `replace` first
   // THE TEMPLATE'S SUBJECTS (format 56: the template names its subjects): one `points` manifold `subjects` at `subject/subjects`, one element a subject, no geometry and no
@@ -581,6 +595,7 @@ class Unit {
   std::string path_of(const OperatorOut&) const;
   std::string path_of(const SelectionOut&) const;
   std::string path_of(const PointsOut&) const;
+  std::string path_of(const VolumeOut&) const;
   std::string path_of(const ComplexOut&) const;
   std::string path_of(const GraphOut&) const;
   // a node of class `cls` already at `path`: refused (code already_exists, naming `what`) unless `replace`, then moved aside (its arrays to a dated

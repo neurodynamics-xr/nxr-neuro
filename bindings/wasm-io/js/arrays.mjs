@@ -9,6 +9,7 @@ export const ARRAY_OPTIONS = {
   'add points': ['positions'],
   'add fibres': ['points'],
   'add line': ['coordinates', 'kinds'],
+  'add volume': ['voxel_to_mm'],
   'add surface': ['vertices', 'faces'],
 };
 

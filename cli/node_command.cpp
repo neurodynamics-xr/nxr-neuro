@@ -13,6 +13,7 @@
 //   nxr-neuro add operator --dataset D --subject S --name N --from-manifold A --to-manifold B (--values FILE.npy | --data F --indices F --indptr F) [--kind K] [--description TEXT] [--replace]
 //   nxr-neuro add operator --dataset D --subject S --name N --from-manifold A --from-coordinate-system SPACE:NAME --to-coordinate-system SPACE:NAME --values AFFINE_3x4.npy   (a transition)
 //   nxr-neuro add points --dataset D --subject S --name N --positions FILE.npy [--coordinate-system KEY] [--description TEXT] [--replace]
+//   nxr-neuro add volume --dataset D --subject S --name N --shape NI,NJ,NK [--voxel-to-mm 16,numbers,row,by,row|FILE.npy] [--axes i,j,k] [--coordinate-system KEY] [--description TEXT] [--replace]
 //   nxr-neuro add line --dataset D --subject S --name N --n N --spacing X --unit U [--origin X] [--dimension time|frequency|...] [--replace]
 //   nxr-neuro add line --dataset D --subject S --name N --coordinates FILE.npy --dimension eigenvalue --unit U [--kinds FILE.npy] [--replace]
 //   nxr-neuro add product --dataset D --subject S --name N --factors A,B
@@ -336,6 +337,21 @@ int add_node_main(const std::vector<std::string>& argv) {
     rq.coordinate_system = a.maybe("--coordinate-system");
     rq.description = a.maybe("--description");
     r = call(prog, [&] { return task::add_points(rq, progress()); });
+  } else if (what == "volume") {
+    const Args a = parse(prog, rest, {"--by", "--dataset", "--subject", "--name", "--shape", "--voxel-to-mm", "--axes", "--coordinate-system", "--description"}, {"--replace"},
+                         {"--dataset", "--subject", "--name", "--shape"});
+    task::AddVolumeRequest rq;
+    common(a, rq);
+    rq.name = a.get("--name");
+    for (const auto& d : split_commas(a.get("--shape"))) rq.shape.push_back(integer_of(prog, "--shape", d));
+    if (const auto v = a.maybe("--voxel-to-mm")) {
+      if (v->size() > 4 && v->compare(v->size() - 4, 4, ".npy") == 0) rq.voxel_to_mm = *v;
+      else for (const auto& d : split_commas(*v)) rq.voxel_to_mm_values.push_back(number_of(prog, "--voxel-to-mm", d));
+    }
+    if (const auto v = a.maybe("--axes")) rq.axes = split_commas(*v);
+    rq.coordinate_system = a.maybe("--coordinate-system");
+    rq.description = a.maybe("--description");
+    r = call(prog, [&] { return task::add_volume(rq, progress()); });
   } else if (what == "line") {
     const Args a = parse(prog, rest, {"--by", "--dataset", "--subject", "--name", "--n", "--spacing", "--origin", "--unit", "--dimension", "--coordinates", "--kinds"}, {"--replace"},
                          {"--dataset", "--subject", "--name", "--unit"});

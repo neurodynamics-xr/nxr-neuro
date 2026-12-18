@@ -1047,6 +1047,20 @@ export interface AddFibresOptions {
   /** receives each progress line the command prints, as an object */
   progress?: (line: Record<string, unknown>) => void;
 }
+export interface AddVolumeOptions {
+  axes?: string | number;
+  by?: string | number;
+  coordinate_system?: string | number;
+  dataset: string | number;
+  description?: string | number;
+  name: string | number;
+  replace?: boolean;
+  shape: number[] | string;
+  subject: string | number;
+  voxel_to_mm?: ArrayInput | string;
+  /** receives each progress line the command prints, as an object */
+  progress?: (line: Record<string, unknown>) => void;
+}
 export interface AddLineOptions {
   by?: string | number;
   coordinates?: ArrayInput | string;
@@ -1356,6 +1370,7 @@ export interface Verbs {
     operator: (options: AddOperatorOptions) => Promise<Result>;
     points: (options: AddPointsOptions) => Promise<Result>;
     fibres: (options: AddFibresOptions) => Promise<Result>;
+    volume: (options: AddVolumeOptions) => Promise<Result>;
     line: (options: AddLineOptions) => Promise<Result>;
     product: (options: AddProductOptions) => Promise<Result>;
     dictionary: (options: AddDictionaryOptions) => Promise<Result>;

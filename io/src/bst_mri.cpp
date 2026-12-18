@@ -331,29 +331,8 @@ std::string write_mri(SubjectWriter& sub, const Mri& img) {
   if (img.kind == "anatomical") {
     const std::string vol = node + "_volume";
     const std::string vname = vol.substr(vol.rfind('/') + 1);
-    nxr::io::ManifoldSpec ms;
-    ms.name = vname;
-    ms.path = vol;
-    ms.type = "volume";
-    ms.n_vertices = total;
-    ms.topology = {"lattice", 3, 1, std::nullopt, {}};
-    const auto lc = nxr::io::lattice_counts({img.shape[0], img.shape[1], img.shape[2]});
-    if (lc.n_edges) ms.cols.set("n_edges", *lc.n_edges); else ms.cols.null("n_edges");
-    if (lc.n_faces) ms.cols.set("n_faces", *lc.n_faces); else ms.cols.null("n_faces");
-    if (lc.n_volumes) ms.cols.set("n_volumes", *lc.n_volumes); else ms.cols.null("n_volumes");
-    nxr::io::GeometrySpec g;
-    g.form = "closed_form";
-    g.cs_key = "voxel:" + vname;
-    const char* ax = "ijk";
-    for (int d = 0; d < 3; ++d) {
-      nxr::io::DimensionSpec ds;
-      ds.name = std::string(1, ax[d]);
-      ds.n_vertices = img.shape[d];
-      ds.spacing = img.voxsize[d];
-      ds.unit = "mm";
-      g.dimensions.push_back(ds);
-    }
-    ms.geometry = g;
+    nxr::io::ManifoldSpec ms = nxr::io::lattice_volume_spec(vname, vol, {img.shape[0], img.shape[1], img.shape[2]}, {"i", "j", "k"},
+                                                            {img.voxsize[0], img.voxsize[1], img.voxsize[2]}, "voxel:" + vname);
     ms.cols.set("source", img.source);
     ms.cols.json("producer_json", Json{{"scs", frame_key(img.scs)}, {"convention", "scs_mm = R @ (voxel * voxsize) + T"}, {"axes", axes}});
     const std::string vid = sub.manifold(std::move(ms));

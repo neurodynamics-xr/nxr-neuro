@@ -724,6 +724,17 @@ std::shared_ptr<Manifold> make_manifold(const Records& rec, const std::string& i
     hi.push_back(o + (n - 1) * h);
   }
   own["dimensions"] = closed ? dims : Json();
+  if (m->row.type == "volume" && closed && dims.size() == 3) {   // a stored volume's lattice: its counts and axes from its dimensions, its placement from its record (null when it has none: an imported one's is an operator)
+    own["shape"] = Json::array({dims[0]["n"], dims[1]["n"], dims[2]["n"]});
+    own["axes"] = Json::array({dims[0]["name"], dims[1]["name"], dims[2]["name"]});
+    Json transform = Json();
+    const Json flat = producer.is_object() ? producer.value("voxel_to_mm", Json()) : Json();
+    if (flat.is_array() && flat.size() == 16) {
+      transform = Json::array();
+      for (int r = 0; r < 4; ++r) transform.push_back(Json::array({flat[4 * r], flat[4 * r + 1], flat[4 * r + 2], flat[4 * r + 3]}));
+    }
+    own["voxel_to_mm"] = transform;
+  }
   if (closed) {
     own["measure"] = total;
     own["bounding_box"] = Json{{"min", lo}, {"max", hi}};

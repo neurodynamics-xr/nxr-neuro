@@ -3,6 +3,9 @@
 ## Unreleased (0.5.26 to 0.5.39)
 
 ### Added
+- A volume is storable: `add volume` (`io::task::add_volume`, `nn.add.volume`, `nxr.add.volume`, MATLAB) stores a lattice of voxels with its voxel-to-mm
+  transform in the form the MRI importer stores a volume (now one shared function, `lattice_volume_spec`); a stored volume reads back its `shape`, `axes` and
+  `voxel_to_mm`. The session stores a made volume (and a made field on it) under its own id, as it stores a made line, surface, points or product.
 - Sparse operators run on the CPU only: the description marks them `cpu_only` and `admit_run` refuses them on any other device. Geometry and
   sparse operations are procured on the CPU and stored before a run is compiled (ARCHITECTURE.md, "Two phases").
 - The session runs pipelines (`nxr::session::run_pipeline`): it reads the definition, finds the inputs through the subject's objects (an input

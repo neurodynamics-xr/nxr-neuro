@@ -135,6 +135,29 @@ class CommandOptions {
     if (!has(k)) return std::nullopt;
     return commas(k);
   }
+  /** whole numbers: a list, or the comma-separated text (`--shape 24,24,24`) */
+  std::vector<std::int64_t> integers(const std::string& k) {
+    std::vector<std::int64_t> out;
+    for (const auto& t : commas(k)) out.push_back(whole(k, t));
+    return out;
+  }
+  /** a transform given as an array (in memory, or the path of a .npy file), or as numbers (a list, or the comma-separated text), put in `numbers` */
+  std::optional<task::ArrayInput> numbers_or_array(const std::string& k, std::vector<double>& numbers) {
+    used_.insert(k);
+    if (arrays_.count(k)) return array(k);
+    if (!has(k)) return std::nullopt;
+    const bool file = j_[k].is_string() && j_[k].get<std::string>().size() > 4 && j_[k].get<std::string>().compare(j_[k].get<std::string>().size() - 4, 4, ".npy") == 0;
+    if (file) return array(k);
+    for (const auto& t : commas(k)) {
+      try {
+        std::size_t used = 0;
+        const double x = std::stod(t, &used);
+        if (used == t.size()) { numbers.push_back(x); continue; }
+      } catch (const std::exception&) {}
+      throw task::Refused(prog_ + ": " + k + " holds numbers (got '" + t + "')");
+    }
+    return std::nullopt;
+  }
   /** a JSON value as given (an object or a list) */
   Json value(const std::string& k) {
     used_.insert(k);
@@ -528,6 +551,20 @@ inline task::CommandResult command(const std::string& verb, const std::string& n
     q.by = o.maybe("by");
     q.created_by = created_by;
     call([&] { return task::add_fibres(q, progress); });
+  } else if (c == "add volume") {
+    task::AddVolumeRequest q;
+    q.dataset = o.str("dataset");
+    q.subject = o.str("subject");
+    q.name = o.str("name");
+    q.shape = o.integers("shape");
+    if (const auto m = o.numbers_or_array("voxel_to_mm", q.voxel_to_mm_values)) q.voxel_to_mm = *m;
+    q.axes = o.commas("axes");
+    q.coordinate_system = o.maybe("coordinate_system");
+    q.description = o.maybe("description");
+    q.replace = o.flag("replace");
+    q.by = o.maybe("by");
+    q.created_by = created_by;
+    call([&] { return task::add_volume(q, progress); });
   } else if (c == "add line") {
     task::AddLineRequest q;
     q.dataset = o.str("dataset");

@@ -404,6 +404,24 @@ struct AddPointsRequest {
 };
 CommandResult add_points(const AddPointsRequest& request, const Progress& progress = {});
 
+/** `add volume`: a lattice of `shape` voxels (three positive counts) placed in millimetres by `voxel_to_mm` (4 x 4, 16 numbers row-major, last row 0 0 0 1; from `voxel_to_mm_values`
+ *  or the array `voxel_to_mm` ([16] or [4 x 4]); neither: the identity). Its axes are named `axes` (default i, j, k). It stores the manifold alone, in the form the MRI importer stores
+ *  a volume's; the values of its voxels are fields on it ([i*j*k], first axis fastest as stored). */
+struct AddVolumeRequest {
+  std::string dataset, subject, name;
+  std::vector<std::int64_t> shape;
+  std::optional<ArrayInput> voxel_to_mm;
+  std::vector<double> voxel_to_mm_values;
+  std::vector<std::string> axes;           // three names; empty: i, j, k
+  std::optional<std::string> coordinate_system, description;   // the frame the transform leads to, by name (recorded)
+  std::optional<std::string> id;           // the row's id when the maker already gave it one (the session's made volume); an id the subject holds is refused
+  bool replace = false;
+
+  std::optional<std::string> by;         // the author recorded as the node's created_by (`--by`); default: the program (`created_by`), which the producer record always names
+  std::string created_by;
+};
+CommandResult add_volume(const AddVolumeRequest& request, const Progress& progress = {});
+
 /** `add line`: a closed-form line, `n` points `spacing` apart from `origin`, in `unit`; `dimension` time (a clock in s: a time line fields can be time-resolved on), frequency, ... */
 struct AddLineRequest {
   std::string dataset, subject, name;
