@@ -362,7 +362,7 @@ void bind_classes(nb::module_& m) {
                     const auto p = params.is_none() ? nxr::io::Json::object() : nxr::io::Json::parse(nb::cast<std::string>(nb::module_::import_("json").attr("dumps")(params)));
                     return cl::Operator::function(form, from, to, p, std::move(sources), name, "0", "0", id);
                   }, "form"_a, "source"_a, "target"_a, "params"_a = nb::none(), "arrays"_a = nb::dict(), "name"_a = "", "id"_a = "",
-                  "AN OPERATOR OF A DECLARED FORM (convolution, dense, add, multiply, maximum, neighbour_sum, sample_at_points, ...): its numbers `params` and its "
+                  "AN OPERATOR OF A DECLARED FORM (convolution, dense, add, multiply, maximum, neighbour_sum, sample_at_points, channel_map, reduce, ...): its numbers `params` and its "
                   "arrays by role, held without a copy; its library id and linearity are its declaration's (`library`, `linear`). ValueError: a form no operation "
                   "declares, a manifold whose kind does not fit.")
       .def("apply", [](const cl::Operator& o, const cl::Field& f, const std::string& name) { warn_apply(); return nxr::session::apply(o, f, name); }, "field"_a, "name"_a = "",

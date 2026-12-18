@@ -266,7 +266,7 @@ export function coreApi(M, NxrError) {
     }
     /** the operator applied to a field on its source: a made field on its target */
     apply(field, name = '') { return call(() => wrap(this._h.apply(unwrap(field, 'field'), name))); }
-    /** AN OPERATOR OF A DECLARED FORM (convolution, dense, add, multiply, maximum, neighbour_sum, sample_at_points, ...): its numbers `params` and its arrays
+    /** AN OPERATOR OF A DECLARED FORM (convolution, dense, add, multiply, maximum, neighbour_sum, sample_at_points, channel_map, reduce, ...): its numbers `params` and its arrays
      *  by role; its library id and linearity are its declaration's (property('library'), property('linear')). Refused: a form no operation declares */
     static function(form, source, target, params = {}, arrays = {}, name = '') {
       return call(() => wrap(M.operator_function(form, unwrap(source, 'source'), unwrap(target, 'target'), params,

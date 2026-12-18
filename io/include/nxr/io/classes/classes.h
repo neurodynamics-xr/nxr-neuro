@@ -447,7 +447,7 @@ class Selection : public Node {
 };
 
 // THE ONE OPERATOR CLASS (2026-12-16): every operation is an Operator, linear or not, stored, made or a function. An Operator is its FORM (the name an engine
-// runs it by: dense, sparse, convolution, add, multiply, maximum, neighbour_sum, sample_at_points; a named form of the operations library, nxr/core/operation.h),
+// runs it by: dense, sparse, convolution, add, multiply, maximum, neighbour_sum, sample_at_points, channel_map, reduce; a named form of the operations library, nxr/core/operation.h),
 // its BOUND ARGUMENTS (arrays by role: a dense one's `values`, a sparse one's `data` `indices` `indptr`, a convolution's `weights` and `bias`, a neighbour
 // sum's `table`, an elementwise `y`; numbers in `params`: the constant `c` of a rectifier, a convolution's `kernel` `stride` `pad` `transpose`, a dense one's
 // `over`) and its ATTRIBUTES, read as properties and COPIED from its form's declaration, never given: `form`, `library` (the declaration's id), `linear`,

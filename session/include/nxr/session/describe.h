@@ -56,7 +56,9 @@ Description describe(const Composition& composition);
 /** THE C++ ENGINE (CPU): the composition described (composed first), then run here, step by step, each step one pass over all its cells and channels.
  *  Returns the held outputs by id: a Field (float32 [cells x channels], in memory), or for a threshold a Selection of the cells it keeps (its binary field's
  *  1s). Forms run here: expression, threshold, laplacian, add, multiply, maximum, dense (over channels, or over the cells into as many cells), sparse,
- *  neighbour_sum; any other is refused naming it (std::invalid_argument) before anything runs. */
+ *  neighbour_sum, restriction, convolution (with its epilogue), sample_at_points, channel_map, reduce (minimum, maximum); any other is refused naming it
+ *  (std::invalid_argument) before anything runs. Every parameter of a form is stated in the document: check_fits refuses a missing one with no default (a
+ *  convolution's kernel, a sample's outside, a reduction's rule) and the document writes the defaults the others take (stride, pad, transpose, relu). */
 std::map<std::string, std::shared_ptr<io::classes::Instance>> execute(const Composition& composition);
 
 /** THE OUTPUT VOLUME OF A CONVOLUTION (form `convolution`, L-F02): the lattice a kernel of `kernel` voxels a side, stepping `stride` voxels, with `pad` zero voxels

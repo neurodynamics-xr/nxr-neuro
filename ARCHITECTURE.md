@@ -247,7 +247,7 @@ in a program that reads it, with no redesign.
 
 A computation is made of OPERATORS, all of ONE class (`io/include/nxr/io/classes/classes.h`, `Operator`), stored, made or a function alike. An
 Operator is its FORM (the program each engine runs by name: `dense`, `sparse`, `convolution`, `add`, `multiply`, `maximum`, `neighbour_sum`,
-`sample_at_points`, ...), its BOUND ARGUMENTS (arrays by role; numbers in its params) and its ATTRIBUTES (library id, linear or not, from and to
+`sample_at_points`, `channel_map`, `reduce`, ...), its BOUND ARGUMENTS (arrays by role; numbers in its params) and its ATTRIBUTES (library id, linear or not, from and to
 manifold and cells, value types), copied from the declaration of the operation that names the form (`findOperationOfForm`), never typed by hand.
 Making an Operator of a form no operation declares, or on manifolds whose kind does not fit the declaration, is refused. Only linear Operators
 compose (`nxr::session::compose`), and their composition is an Operator. The C++ engine's realisation of the linear forms (compute's
