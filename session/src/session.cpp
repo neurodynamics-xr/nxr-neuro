@@ -1827,6 +1827,12 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
       if (const Json cs = m->property("coordinate_system"); cs.is_object()) rq.coordinate_system = cs.value("name", std::string());   // its frame, by name
       // `producer`: what the maker says of how it was made (a JSON object, as text), added to the surface's producer record, as a field's is
       if (options.contains("producer") && options["producer"].is_string()) rq.producer = options["producer"].get<std::string>();
+      if (const Json sphere = m->property("sphere"); sphere.is_object()) {   // a round sphere, as its maker found it, kept in the producer (read back as `sphere`)
+        Json producer = rq.producer ? Json::parse(*rq.producer, nullptr, false) : Json::object();
+        if (!producer.is_object()) throw Refused("the producer of '" + m->name() + "' is a JSON object ({...})");
+        producer["sphere"] = sphere;
+        rq.producer = producer.dump();
+      }
       if (!following()) io::task::add_surface(rq);
     } else if (m->kind() == std::optional<std::string>("points")) {
       io::task::AddPointsRequest rq;

@@ -429,6 +429,38 @@ Json coordinate_system_of(const Json& a) {
 }
 }  // namespace
 
+namespace {
+// THE ROUND SPHERE the positions lie on, {radius, centre}, or null: every vertex at one distance from their mean (within 1e-9 of it) and every face wound
+// outward from it (no fold). Read once, here, from the positions the make has just computed.
+Json round_sphere(const std::vector<double>& positions, const std::vector<std::int32_t>& faces) {
+  const std::size_t n = positions.size() / 3;
+  if (n < 4) return Json();
+  std::array<double, 3> centre{0, 0, 0};
+  for (std::size_t v = 0; v < n; ++v)
+    for (int c = 0; c < 3; ++c) centre[c] += positions[3 * v + c] / static_cast<double>(n);
+  const auto distance = [&](std::size_t v) {
+    double s = 0;
+    for (int c = 0; c < 3; ++c) s += (positions[3 * v + c] - centre[c]) * (positions[3 * v + c] - centre[c]);
+    return std::sqrt(s);
+  };
+  const double radius = distance(0);
+  if (!(radius > 0)) return Json();
+  for (std::size_t v = 1; v < n; ++v)
+    if (std::abs(distance(v) - radius) > 1e-9 * radius) return Json();
+  for (std::size_t f = 0; f + 2 < faces.size(); f += 3) {
+    const double* a = &positions[3 * static_cast<std::size_t>(faces[f])];
+    const double* b = &positions[3 * static_cast<std::size_t>(faces[f + 1])];
+    const double* c = &positions[3 * static_cast<std::size_t>(faces[f + 2])];
+    const double u[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, w[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+    const double normal[3] = {u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]};
+    double outward = 0;
+    for (int k = 0; k < 3; ++k) outward += normal[k] * ((a[k] + b[k] + c[k]) / 3.0 - centre[k]);
+    if (!(outward > 0)) return Json();
+  }
+  return Json{{"radius", radius}, {"centre", Json::array({centre[0], centre[1], centre[2]})}};
+}
+}  // namespace
+
 Json parametric_parameters(const Json& a) {
   const Domain d = domain_of(a);
   Json formulas = Json::array();
@@ -489,9 +521,10 @@ Made parametric(const Json& a) {
   }
   const std::string name = a.contains("name") && a["name"].is_string() && !a["name"].get<std::string>().empty() ? a["name"].get<std::string>() : d.kind;
   const std::int64_t V = cells.n_points(), F = cells.n_faces();
+  const Json sphere = d.kind == "icosahedral" ? round_sphere(positions, cells.faces) : Json();   // what makes its basis spherical harmonics
   Made made;
   made.push_back(cl::Manifold::surface(cl::memory_source(std::move(positions), {V, 3}), cl::memory_source(std::move(cells.faces), {F, 3}), name, nullptr, Json(), parameters["coordinate_system"],
-                                       id_of(a, "surface")));
+                                       id_of(a, "surface"), nullptr, sphere));
   keep_homology(std::static_pointer_cast<cl::Manifold>(made.back()));
   return made;
 }

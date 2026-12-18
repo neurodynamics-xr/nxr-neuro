@@ -88,10 +88,11 @@ Json cells_doc(const cl::Manifold& m) {
 // a manifold as the document names it, from its attributes: a volume is a lattice [D, H, W]; points, a line or a surface their count of vertices
 Json manifold_doc(const cl::Manifold& m) {
   const std::string kind = m.kind().value_or("product");
-  if (kind == "volume") return Json{{"id", m.id()}, {"kind", "lattice"}, {"shape", m.property("shape")}};
+  // with what it is meshed of and its spectral basis (derived from its attributes: classes.h, Manifold::kind's note), so an engine picks a gain's realisation
+  if (kind == "volume") return Json{{"id", m.id()}, {"kind", "lattice"}, {"shape", m.property("shape")}, {"cell_type", m.property("cell_type")}, {"basis", m.property("basis")}};
   const auto n = m.cells(0);
   if (!n) throw std::invalid_argument("the manifold '" + m.name() + "' does not record its count of vertices");
-  return Json{{"id", m.id()}, {"kind", kind}, {"count", *n}, {"cells", cells_doc(m)}};
+  return Json{{"id", m.id()}, {"kind", kind}, {"count", *n}, {"cells", cells_doc(m)}, {"cell_type", m.property("cell_type")}, {"basis", m.property("basis")}};
 }
 
 // an input field's attributes: [cells x channels] from its values' shape (nothing read)

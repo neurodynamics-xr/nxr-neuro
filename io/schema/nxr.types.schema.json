@@ -2277,7 +2277,7 @@
               },
               "manifold": {
                 "type": "object",
-                "description": "{id, kind: lattice, shape: [D, H, W]} (a voxel grid, W fastest) or {id, kind: points | line | surface | product, count, cells: [vertices, edges, faces, volumes] (null when not recorded)}"
+                "description": "{id, kind: lattice, shape: [D, H, W]} (a voxel grid, W fastest) or {id, kind: points | line | surface | product, count, cells: [vertices, edges, faces, volumes] (null when not recorded)}; each with cell_type (cubical | simplicial | prismatic | simplex_product | points | mixed) and basis (its spectral basis: {form: closed_form | stored | product | none, ...}), derived from its attributes"
               },
               "rank": {
                 "type": "integer",
