@@ -57,11 +57,6 @@ std::optional<std::int64_t> whole_of(const Json& args, const char* key) {
 constexpr const char* kNoTimeCell = "no time cell: the clock's time is outside the address's line";
 /** the sample of a line that holds time t (absolute s): the line's origin honoured; outside [0, count) when t is outside the line */
 std::int64_t sample_at(const g::LineGrid& line, double t) { return static_cast<std::int64_t>(std::floor((t - line.origin()) / line.spacing() + 1e-9)); }
-/** the time the address reads: the playhead, unless a cell is selected that does not hold it (then the cell's centre) */
-double addressed_time(const Clock& c) {
-  if (c.cell_span && !(c.time >= c.cell_span->first && c.time < c.cell_span->second)) return (c.cell_span->first + c.cell_span->second) / 2;
-  return c.time;
-}
 /** the time cell holding a sample at a level; -1 (none) for a sample outside the line */
 std::int64_t time_cell_of(const g::FactorGrid& time, int level, std::int64_t sample) { return sample >= 0 && sample < time.elements() ? time.cellOf(level, sample) : -1; }
 /** a time line's [start, stop) (s) from its properties, no grid built (a product: its time factor's); none for anything else */
@@ -429,11 +424,11 @@ Json Session::cell_record(const std::string& manifold_id) {
   }
   return Json{{"grid_tree", tree}, {"grid_mode", Json{{"kind", grid_mode_.kind}, {"ratio", grid_mode_.ratio}, {"grid_cell_vertices", grid_mode_.grid_cell_vertices}, {"grid_cell_samples", grid_mode_.grid_cell_samples}}}};
 }
-void Session::follow_clock(State& s) {
+void Session::follow_clock(State& s, std::optional<double> at) {
   if (!s.address) return;
   const auto line = std::dynamic_pointer_cast<const g::LineGrid>(joint(s.address->manifold, s)->timePtr());
   if (!line) return;   // a manifold with no time line: no time cell to follow
-  const double t = addressed_time(s.clock);   // the time cell follows the playhead (or the selected cell), read from the address's line by its origin and spacing
+  const double t = at.value_or(s.clock.time);   // read from the address's line by its origin and spacing
   s.address->sample = sample_at(*line, t);
   s.address->time_cell = time_cell_of(*line, s.address->time_level, s.address->sample);
   if (s.address->time_cell < 0)
@@ -980,7 +975,7 @@ bool Session::dispatch(const Operation& op, State& s) {
     if (cell < 0) throw Refused("vertex " + std::to_string(vertex) + " is in no tile at level " + std::to_string(sl));
     const auto line = std::dynamic_pointer_cast<const g::LineGrid>(j->timePtr());
     const auto tc = whole_of(a, "time_cell");
-    const std::int64_t sample = tc ? (*tc << tl) : prev && prev->manifold == mid ? prev->sample : line ? sample_at(*line, addressed_time(s.clock)) : 0;
+    const std::int64_t sample = tc ? (*tc << tl) : prev && prev->manifold == mid ? prev->sample : line ? sample_at(*line, s.clock.time) : 0;
     const auto holder = manifold(mid, s)->holder();   // none for a manifold made in this copy
     Address next{mid, holder ? holder->id() : std::string(), sl, cell, prev ? prev->vertex : vertex, tl, time_cell_of(time, tl, sample), sample};
     const auto sf = surface_of(*j);
@@ -1221,7 +1216,11 @@ bool Session::dispatch(const Operation& op, State& s) {
   }
   if (n == "set_span") { s.clock.span = span_of(a); return false; }
   if (n == "set_clip_span") { s.clock.clip_span = span_of(a); return false; }
-  if (n == "set_cell_span") { s.clock.cell_span = span_of(a); follow_clock(s); return false; }
+  if (n == "set_cell_span") {   // a cell picked on a time ruler IS the address's time cell: the address moves to the cell holding its centre, the cursor stays; none: back to the cursor's
+    const auto cell = span_of(a);
+    follow_clock(s, cell ? std::optional<double>((cell->first + cell->second) / 2) : std::nullopt);
+    return false;
+  }
 
   // ── undo, redo: whole states of the undoable rows ──
   if (n == "undo" || n == "redo") {
@@ -1607,7 +1606,7 @@ Json Session::state_json() const {
               {"selections", s.selections},
               {"active_selection", s.active_selection ? Json(*s.active_selection) : Json()},
               {"address", address},
-              {"clock", Json{{"time", s.clock.time}, {"playing", s.clock.playing}, {"rate", s.clock.rate}, {"loop", s.clock.loop}, {"span", span(s.clock.span)}, {"clip_span", span(s.clock.clip_span)}, {"cell_span", span(s.clock.cell_span)}}},
+              {"clock", Json{{"time", s.clock.time}, {"playing", s.clock.playing}, {"rate", s.clock.rate}, {"loop", s.clock.loop}, {"span", span(s.clock.span)}, {"clip_span", span(s.clock.clip_span)}}},
               {"undo", static_cast<std::int64_t>(past_.size())},
               {"redo", static_cast<std::int64_t>(future_.size())},
               {"steps", steps_},

@@ -13,7 +13,7 @@
 // per-subject maps, which keep one instance per id; the session holds strong references to what is in play); the made objects not stored yet (a made
 // selection is a classes instance with `stored()` false and its value, nxr-neuro's selection value); the selections in play and the active one; THE
 // ADDRESS, one cell of a manifold's grid with its levels (space: a tile of a level and its anchor vertex; time: a cell of a level and its anchor sample;
-// nxr/grids/grid.h); the clock (time, playing, rate, loop, span, clip span); the undo and redo histories; the log.
+// nxr/grids/grid.h); the clock (the cursor's time, playing, rate, loop, span, clip span); the undo and redo histories; the log.
 //
 // THE OPERATIONS ($defs.session_operation): open_subject, close_subject, make_selection, combine_selections (union, intersection, difference: nxr-neuro's
 // selection algebra), select, store (written through `add selection` WITH its id, then adopted by its subject: the id never changes), set_address,
@@ -103,13 +103,15 @@ struct Address {
   double preset_threshold = 0;        // where the preset is undefined: the screen's projected up below it, the field's magnitude below it (0: none)
 };
 
+/** the clock: the cursor and the spans of the time line, and what moves the cursor (playing, rate, loop). In the selection system's terms (nxr/grids/selection.h):
+ *  `time` is the cursor, a point on the time line (absolute s); `span` and `clip_span` are spans [start, stop) (s); the selected cell of a time ruler is the
+ *  address's time cell (Address: a member of the line's grid), not a span of its own */
 struct Clock {
   double time = 0;
   bool playing = false;
   double rate = 1;
   bool loop = false;
   std::optional<std::pair<double, double>> span, clip_span;
-  std::optional<std::pair<double, double>> cell_span;   // the selected cell (a window on a time ruler): the address reads its centre when the playhead is outside it
 };
 
 /** a display layer ($defs.display_layer): what it shows, by id, and how */
@@ -261,8 +263,8 @@ class Session {
   /** steps that left the history (dropped by the limit, or a redo dropped by a new step): every made object (not a manifold) or selection value they
    *  named that no state, undo or redo step, display layer or the address reaches any more is RELEASED (its bytes freed with its last holder) */
   void release(const std::vector<Undoable>& leaving);
-  /** the address's time cell read again from the clock (the playhead, or the selected cell's centre) on its line */
-  void follow_clock(State& s);
+  /** the address's time cell read again on its line at time `at` (s; none: the cursor's) */
+  void follow_clock(State& s, std::optional<double> at = std::nullopt);
   void restore(const Undoable& u, State& s) const;
   bool dispatch(const Operation& op, State& next);   // true: undoable
   std::optional<bool> display(const Operation& op, State& s);   // the display layers' operations (nothing: not one of them; else undoable)

@@ -471,7 +471,7 @@ class Session:
         return self.do("set_clip_span", span=None if span is None else [float(span[0]), float(span[1])])
 
     def set_cell_span(self, span=None) -> dict:
-        """the selected cell (a window picked on a time ruler): the address reads its centre when the playhead is outside it; None: none"""
+        """the address's time cell moved to the cell holding the span's centre (a cell picked on a time ruler); the cursor stays; None: back to the cursor's cell"""
         return self.do("set_cell_span", span=None if span is None else [float(span[0]), float(span[1])])
 
     def set_navigation_preset(self, preset: str, field=None, threshold: float | None = None, screen=None) -> dict:
