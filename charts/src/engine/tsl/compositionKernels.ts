@@ -10,6 +10,7 @@
  *   restriction     O(output): a gather, one read an output
  *   neighbour_sum   O(cells x K x channels): a thread makes up to 8 adjacent channels of a cell, so a cell's row of the table is read once for them all
  *   dense, over the channels  O(cells x Cout x Cin): a thread makes up to 16 output channels of a cell: each input value is read once for 16 products
+ *   channel_map     O(cells x Cout x Cin): as dense over the channels, with the bias, the added field and the rectifier in the same thread
  *   dense, over the cells     O(rows x cells x channels): a thread makes 4 rows of up to 4 adjacent channels: each input value is read once for 4 products,
  *                             each matrix value once for the channels' products
  * A form to come is one more entry of `KERNELS` and of `REALISED_FORMS` (compositionPlan.ts).
@@ -233,22 +234,39 @@ export const KERNELS: Record<string, (c: KernelContext) => void> = {
       })
       return
     }
-    // y[c, o] = sum_i W[o, i] x[c, i], G output channels a thread: a cell's input channels are read once for all G
-    const Ci = x.channels, Co = out.channels, G = group(Co, GROUPS.denseChannels), groups = Co / G
-    c.pass(out.cells * groups, (t) => {
-      const cell = t.div(int(groups)), o0 = groups === 1 ? int(0) : t.mod(int(groups)).mul(G), acc = accumulators(G, () => float(0))
-      Loop({ start: int(0), end: int(Ci), type: 'int', name: 'cin' }, ({ cin }: any) => {
-        const value = source.element(cell.mul(Ci).add(cin)).toVar()
-        for (let g = 0; g < G; g++) acc[g].addAssign(matrix.element(o0.add(g).mul(Ci).add(cin)).mul(value))
-      })
-      acc.forEach((a, g) => c.write(cell.mul(Co).add(o0).add(g), a))
-    })
+    mapChannels(c, { x, out, source, weights: matrix, bias: null, added: null, relu: false })
+  },
+
+  channel_map(c) {
+    // y(cell) = W x(cell) + bias [+ add(cell)] [then max(., 0)]: the dense map on the channels with its epilogue in the same thread
+    const inputs = c.operator.inputs, x = c.field(inputs.x!), out = c.field(c.operator.output)
+    mapChannels(c, { x, out, source: c.buffer(x.id), weights: c.buffer(inputs.weights!), bias: inputs.bias ? c.buffer(inputs.bias) : null, added: inputs.add ? c.buffer(inputs.add) : null, relu: !!c.params.relu })
   },
 
   threshold: pointwiseKernel,
   add: pointwiseKernel,
   multiply: pointwiseKernel,
   maximum: pointwiseKernel,
+}
+
+/** y[cell, o] = sum_i W[o, i] x[cell, i] (+ bias[o]) (+ added[cell, o]) (then max(., 0)): a thread makes `G` output channels of one cell, so a cell's input channels are
+ *  read once for G products; the weights of a thread are the same for every thread of a group (one read for the whole group, from cache) */
+function mapChannels(c: KernelContext, o: { x: PlannedField; out: PlannedField; source: any; weights: any; bias: any; added: any; relu: boolean }): void {
+  const Ci = o.x.channels, Co = o.out.channels, G = group(Co, GROUPS.denseChannels), groups = Co / G
+  c.pass(o.out.cells * groups, (t) => {
+    const cell = t.div(int(groups)), o0 = groups === 1 ? int(0) : t.mod(int(groups)).mul(G), acc = accumulators(G, () => float(0))
+    Loop({ start: int(0), end: int(Ci), type: 'int', name: 'cin' }, ({ cin }: any) => {
+      const value = o.source.element(cell.mul(Ci).add(cin)).toVar()
+      for (let g = 0; g < G; g++) acc[g].addAssign(o.weights.element(o0.add(g).mul(Ci).add(cin)).mul(value))
+    })
+    acc.forEach((a, g) => {
+      const i = cell.mul(Co).add(o0).add(g)
+      let v: any = a
+      if (o.bias) v = v.add(o.bias.element(o0.add(g)))
+      if (o.added) v = v.add(o.added.element(i))
+      c.write(i, o.relu ? max(v, float(0)) : v)
+    })
+  })
 }
 
 function pointwiseKernel(c: KernelContext): void {

@@ -24,7 +24,7 @@ export interface CompositionDocument {
 
 /** the forms this engine realises, by name. A form not here is refused at plan with its name; a coming form is added to this set with its kernel
  *  (`compositionKernels.ts`) and its shape check (`CHECKS` below) together. */
-export const REALISED_FORMS = ['expression', 'threshold', 'add', 'multiply', 'maximum', 'dense', 'neighbour_sum', 'restriction'] as const
+export const REALISED_FORMS = ['expression', 'threshold', 'add', 'multiply', 'maximum', 'dense', 'neighbour_sum', 'restriction', 'channel_map'] as const
 /** the pointwise forms: a step of one of these whose input only it reads is applied in the epilogue of the step that makes the input */
 export const POINTWISE_FORMS = new Set(['add', 'multiply', 'maximum', 'threshold'])
 /** an array read as indices (int32); every other array is read as float32 */
@@ -149,6 +149,15 @@ export function planComposition(doc: CompositionDocument, options: PlanOptions =
           if (out.channels !== x.channels) fail('the TSL engine applies a matrix over the cells with one row an output cell (the channels are kept)')
           if (values.shape[0] !== out.cells || values.shape[1] !== x.cells) fail(`[${values.shape}] is not [${out.cells}, ${x.cells}] (output cells, input cells)`)
         }
+        break
+      }
+      case 'channel_map': {
+        const x = field('x'), weights = array('weights')
+        if (typeof p.relu !== 'boolean') fail(`params.relu is true or false, not ${JSON.stringify(p.relu)}`)
+        if (weights.shape.length !== 2 || weights.shape[1] !== x.channels) fail(`its weights [${weights.shape}] are not [out, ${x.channels}] (one column a channel of the field)`)
+        if (out.channels !== weights.shape[0] || out.cells !== x.cells) fail(`[${weights.shape}] on ${x.channels} channels is not the output [${out.cells} cells, ${out.channels} channels]`)
+        if (op.inputs.bias !== undefined && product(array('bias').shape) !== out.channels) fail(`the bias [${array('bias').shape}] is not one a channel (${out.channels})`)
+        if (op.inputs.add !== undefined && field('add').size !== out.size) fail('the added field is not the output\'s shape (the field\'s cells, the output\'s channels)')
         break
       }
       case 'neighbour_sum': {

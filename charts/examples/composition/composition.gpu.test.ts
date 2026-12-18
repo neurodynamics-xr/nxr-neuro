@@ -127,6 +127,29 @@ describe('the TSL engine runs the description the core writes, as the C++ engine
     await parity('dense over the cells (7 x 50 over 3 channels)', { fields: [field], steps: [{ operator: down, inputs: { x: field.id }, output: 'down' }], held: ['down'] }, [m], [field])
   })
 
+  it('channel_map: 2 to 3 channels with a bias; 3 to 5 with a bias, a residual and the rectifier; 4 to 1 without a bias; 1 to 8 with the rectifier (the C++ golden\'s cases)', async () => {
+    const cases: [number, number, boolean, boolean, boolean][] = [[2, 3, true, false, false], [3, 5, true, true, true], [4, 1, false, false, false], [1, 8, false, false, true]]
+    for (const [cin, cout, withBias, withAdd, relu] of cases) {
+      const cells = 37, m = nxr.Manifold.points({ data: Float32Array.from({ length: 3 * cells }, (_, k) => k % 7), shape: [cells, 3] }, `cloud${cin}${cout}`)
+      const field = nxr.Field.made(m, { data: Float32Array.from({ length: cells * cin }, (_, k) => Math.sin(0.9 * k) * 2), shape: [cells, cin] }, 'x')
+      const weights = Float32Array.from({ length: cout * cin }, (_, k) => Math.cos(1.7 * k + cin))
+      const arrays: Record<string, any> = { weights: { data: weights, shape: [cout, cin] } }
+      if (withBias) arrays.bias = Float32Array.from({ length: cout }, (_, k) => 0.3 * k - 0.5)
+      const op = nxr.Operator.function('channel_map', m, m, relu ? { relu: true } : {}, arrays, `map${cin}${cout}`)
+      const fields = [field], reads: Record<string, string> = { x: field.id }
+      if (withAdd) { const added = nxr.Field.made(m, { data: Float32Array.from({ length: cells * cout }, (_, k) => Math.cos(0.4 * k)), shape: [cells, cout] }, 'added'); fields.push(added); reads.add = added.id }
+      const r = await parity(`channel_map ${cin} to ${cout}${withBias ? ', bias' : ''}${withAdd ? ', add' : ''}${relu ? ', ReLU' : ''}`, { fields, steps: [{ operator: op, inputs: reads, output: 'y' }], held: ['y'] }, [m], fields)
+      expect(r.engine.plan.steps).toHaveLength(1)
+    }
+    // a pointwise step after it is fused: 3 to 40 channels (two groups of 20) then multiply by a constant
+    const m = nxr.Manifold.points({ data: Float32Array.from({ length: 3 * 20 }, (_, k) => k % 5), shape: [20, 3] }, 'cloud20')
+    const field = nxr.Field.made(m, { data: Float32Array.from({ length: 20 * 3 }, (_, k) => Math.sin(k)), shape: [20, 3] }, 'x3')
+    const wide = nxr.Operator.function('channel_map', m, m, { relu: true }, { weights: { data: Float32Array.from({ length: 40 * 3 }, (_, k) => Math.cos(k)), shape: [40, 3] } }, 'wide')
+    const scale = nxr.Operator.function('multiply', m, m, { c: 0.5 }, {}, 'scale')
+    const r = await parity('channel_map 3 to 40, ReLU, then multiply fused', { fields: [field], steps: [{ operator: wide, inputs: { x: field.id }, output: 'w' }, { operator: scale, inputs: { x: 'w' }, output: 's' }], held: ['s'] }, [m], [field])
+    expect(r.engine.plan.steps.map((s) => [s.operator.form, s.epilogue.map((e) => e.operator.form)])).toEqual([['channel_map', ['multiply']]])
+  })
+
   it('neighbour sum on a surface, and the three slices of a volume (restriction, a gather)', async () => {
     const made = session.parametric({ icosahedral: { subdivisions: 3 } }, ['50*x', '50*y', '50*z'], null, 'sphere3')
     const sphere = session.object(made.arguments.made.surface)

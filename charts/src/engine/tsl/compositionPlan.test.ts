@@ -58,7 +58,7 @@ describe('the plan of a described composition', () => {
 
   it('refuses the forms it lacks by name, and a CPU-only sparse operator', () => {
     const base = { fields: [field('x', 10, 1), field('y', 10, 1)], held: ['y'] }
-    for (const form of ['convolution', 'sample_at_points', 'channel_map', 'minimum', 'laplacian']) {
+    for (const form of ['convolution', 'sample_at_points', 'reduce', 'minimum', 'laplacian']) {
       expect(() => planComposition(doc({ ...base, operators: [op('o', form, { x: 'x' }, 'y')] }))).toThrow(new RegExp(`operator 'o' \\(${form}[^)]*\\): the form '${form}' is not realised on the TSL engine yet`))
     }
     expect(() => planComposition(doc({ ...base, operators: [op('o', 'sparse', { x: 'x' }, 'y', {}, { cpu_only: true })] }))).toThrow(/run by the CPU engine only.*sparse/)
@@ -95,5 +95,22 @@ describe('the plan of a described composition', () => {
     expect(plan.inputs).toEqual(['x'])
     expect(plan.bytes.held).toBe(4 * 10)
     expect(() => planComposition(doc({ arrays: [array('x', [5])], fields: [field('x', 5, 1)] }))).toThrow(/both a field and an array/)
+  })
+
+  it('checks a channel_map against its weights, bias and added field', () => {
+    const d = (over: Partial<CompositionDocument> = {}, params: Record<string, any> = { relu: false }) => doc({
+      arrays: [array('w/weights', [3, 2]), array('w/bias', [3])],
+      fields: [field('x', 10, 2), field('y', 10, 3), field('a', 10, 3)],
+      operators: [op('w', 'channel_map', { x: 'x', weights: 'w/weights', bias: 'w/bias', add: 'a' }, 'y', params)],
+      held: ['y'], ...over,
+    })
+    const ok = planComposition(d())
+    expect(ok.steps.map((s) => s.operator.form)).toEqual(['channel_map'])
+    expect(ok.inputs.sort()).toEqual(['a', 'x'])
+    expect(() => planComposition(d({}, { relu: 'yes' }))).toThrow(/params\.relu is true or false/)
+    expect(() => planComposition(d({ arrays: [array('w/weights', [3, 3]), array('w/bias', [3])] }))).toThrow(/weights \[3,3\] are not \[out, 2\]/)
+    expect(() => planComposition(d({ arrays: [array('w/weights', [3, 2]), array('w/bias', [2])] }))).toThrow(/the bias \[2\] is not one a channel \(3\)/)
+    expect(() => planComposition(d({ fields: [field('x', 10, 2), field('y', 10, 3), field('a', 10, 2)] }))).toThrow(/the added field is not the output's shape/)
+    expect(() => planComposition(d({ fields: [field('x', 10, 2), field('y', 11, 3), field('a', 10, 3)] }))).toThrow(/is not the output \[11 cells, 3 channels\]/)
   })
 })
