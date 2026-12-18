@@ -40,22 +40,23 @@ describe('the charts draw the core\'s objects', () => {
     await loadColormapLibrary('default', __NXR_COLORMAPS__)
     ;(chart.renderer as any).backend.device.addEventListener('uncapturederror', (e: any) => gpuErrors.push(String(e.error?.message ?? e)))
     container = document.createElement('div')
-    Object.assign(container.style, { display: 'flex', width: '1200px', height: '400px' })
-    for (let k = 0; k < 3; k++) { const panel = document.createElement('div'); Object.assign(panel.style, { width: '400px', height: '400px' }); container.appendChild(panel) }
+    Object.assign(container.style, { display: 'flex', width: '1200px', height: '300px' })
+    for (let k = 0; k < 4; k++) { const panel = document.createElement('div'); Object.assign(panel.style, { width: '300px', height: '300px' }); container.appendChild(panel) }
     document.body.appendChild(container)
   })
   afterAll(() => { chart?.dispose(); container?.remove() })
 
-  it('A: analytic objects with fields by formula, and B: a dataset read from a folder', async () => {
+  it('A: analytic objects with fields by formula, and B: a dataset\'s surface and volume read from a folder', async () => {
     const { figures, axes } = await layout(chart, [...container.children] as HTMLElement[])
-    const [sphereAxes, volumeAxes, datasetAxes] = axes
+    const [sphereAxes, volumeAxes, datasetAxes, datasetVolumeAxes] = axes
     const a = drawAnalytic(nxr, sphereAxes!, volumeAxes!)
     expect(a.map((d) => d.values)).toEqual([2562, 24 * 24 * 24])
     expect(sphereAxes!.drawables.some((c) => c instanceof Surface)).toBe(true)
     expect(volumeAxes!.drawables.some((c) => c instanceof Volume)).toBe(true)
-    const b = await drawFromDataset(nxr, await seeded(), datasetAxes!)
-    expect(b.values).toBe(2562)
+    const b = await drawFromDataset(nxr, await seeded(), datasetAxes!, datasetVolumeAxes!)
+    expect(b.map((d) => d.values)).toEqual([2562, 24 * 24 * 24])
     expect(datasetAxes!.drawables.some((c) => c instanceof Surface)).toBe(true)
+    expect(datasetVolumeAxes!.drawables.some((c) => c instanceof Volume)).toBe(true)
     chart.start()   // the session's loop, as the page runs it: every figure painted each frame
     for (let frame = 0; frame < 10; frame++) await new Promise((r) => requestAnimationFrame(() => r(null)))
     await (chart.renderer as any).backend.device.queue.onSubmittedWorkDone()

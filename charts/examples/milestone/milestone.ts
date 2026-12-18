@@ -30,18 +30,24 @@ export function drawAnalytic(nxr: Nxr, sphereAxes: Axes, volumeAxes: Axes): Draw
   ]
 }
 
-/** B: a subject's surface and a field on it, read from a dataset in a folder the page was granted */
-export async function drawFromDataset(nxr: Nxr, folder: FileSystemDirectoryHandle, axes: Axes, names = { subject: 'S1', surface: 'sphere', field: 'pattern' }): Promise<Drawn> {
+/** B: a subject's surface and volume, each with a field on it, read from a dataset in a folder the page was granted */
+export async function drawFromDataset(nxr: Nxr, folder: FileSystemDirectoryHandle, surfaceAxes: Axes, volumeAxes: Axes,
+  names = { subject: 'S1', surface: 'sphere', surfaceField: 'pattern', volume: 'lattice', volumeField: 'blob' }): Promise<Drawn[]> {
   const grant = await nxr.grant(folder, { mode: 'read' })
   const dataset = await nxr.open_dataset_io(grant.root)
   const subject = await dataset.subject_io(names.subject)
-  const surface = await subject.manifold_io(names.surface)
-  const field = await subject.field_io(names.field)
-  await axes.drawAsync(field, { on: surface, colormap: 'cividis' })
-  return { axes, what: `a field read from a dataset, on its subject's surface (${surface.properties().n_vertices} vertices)`, values: Number(field.properties().n_values) }
+  const surface = await subject.manifold_io(names.surface), pattern = await subject.field_io(names.surfaceField)
+  const volume = await subject.manifold_io(names.volume), blob = await subject.field_io(names.volumeField)
+  await surfaceAxes.drawAsync(pattern, { on: surface, colormap: 'cividis' })
+  await volumeAxes.drawAsync(blob, { on: volume, colormap: 'inferno' })
+  const shape = (volume.properties().shape as number[]).join(' x ')
+  return [
+    { axes: surfaceAxes, what: `a field read from a dataset, on its subject's surface (${surface.properties().n_vertices} vertices)`, values: Number(pattern.properties().n_values) },
+    { axes: volumeAxes, what: `a field read from a dataset, on its subject's volume (${shape} voxels)`, values: Number(blob.properties().n_values) },
+  ]
 }
 
-/** three figures side by side, one 3-D axes each, on one chart session (its multiple-canvas mode): `containers` are their three elements */
+/** figures side by side, one 3-D axes each, on one chart session (its multiple-canvas mode): `containers` are their three elements */
 export async function layout(chart: ChartSession, containers: HTMLElement[]): Promise<{ figures: Figure[]; axes: Axes[] }> {
   const figures = await Promise.all(containers.map((container) => createFigure({ container, session: chart, backgroundColor: 0xffffff })))
   return { figures, axes: figures.map((f) => f.axes({ projection: '3d', upAxis: 'z' })) }
