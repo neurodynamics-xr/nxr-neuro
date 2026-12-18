@@ -230,6 +230,58 @@ Eigen::MatrixXd transverseDerivative(const ProductField& f, const std::vector<st
   return pairs(f, tipTail).imag();
 }
 
+BandPairReads bandPairs(const ProductField& f, const Eigen::MatrixXd& gains, const std::vector<std::int32_t>& edges) {
+  checkPaired(f, "bandPairs");
+  if (!f.hermitian() || f.rest != 1) refuse("bandPairs: a Hermitian factored field of one rest cell (the draws of one cross-spectrum)");
+  if (gains.cols() != f.leftCoefficients()) refuse("bandPairs: one gain a coefficient, [bands x K]");
+  if (edges.size() % 2 != 0) refuse("bandPairs: edges are [E x 2] flat (tail, tip)");
+  const Eigen::Index Q = gains.rows(), n = f.leftCells(), E = static_cast<Eigen::Index>(edges.size() / 2);
+  for (const auto v : edges) if (v < 0 || v >= n) refuse("bandPairs: an edge names a vertex outside the manifold");
+  std::vector<MatrixXcd> readouts;   // [n x D] each: the band's readout of every draw
+  readouts.reserve(static_cast<std::size_t>(Q));
+  for (Eigen::Index q = 0; q < Q; ++q) {
+    MatrixXcd gained = gains.row(q).transpose().cast<cd>().asDiagonal() * f.left;
+    readouts.push_back(f.leftBasis.size() == 0 ? std::move(gained) : MatrixXcd(f.leftBasis.cast<cd>() * gained));
+  }
+  const Eigen::VectorXcd w = f.weights.cast<cd>();
+  BandPairReads out;
+  out.power.resize(n, Q * Q);
+  out.current.resize(E, Q * Q);
+  out.diagonalImaginary.resize(n, Q * Q);
+  out.reverseCurrent.resize(E, Q * Q);
+  for (Eigen::Index p = 0; p < Q; ++p)
+    for (Eigen::Index q = 0; q < Q; ++q) {
+      const Eigen::Index col = p * Q + q;
+      const MatrixXcd& zp = readouts[static_cast<std::size_t>(p)];   // the second factor's side: conj at the tail
+      const MatrixXcd& zq = readouts[static_cast<std::size_t>(q)];   // the first factor's side: at the tip
+      const MatrixXcd weighted = zq * w.asDiagonal();                // [n x D]
+      const Eigen::VectorXcd onDiagonal = weighted.cwiseProduct(zp.conjugate()).rowwise().sum();
+      out.power.col(col) = onDiagonal.real();
+      out.diagonalImaginary.col(col) = onDiagonal.imag();
+      for (Eigen::Index k = 0; k < E; ++k) {
+        const Eigen::Index tail = edges[static_cast<std::size_t>(2 * k)], tip = edges[static_cast<std::size_t>(2 * k + 1)];
+        out.current(k, col) = weighted.row(tip).cwiseProduct(zp.row(tail).conjugate()).sum().imag();
+        out.reverseCurrent(k, col) = weighted.row(tail).cwiseProduct(zp.row(tip).conjugate()).sum().imag();
+      }
+    }
+  return out;
+}
+
+Eigen::MatrixXd vertexPhaseCurrent(const BandPairReads& reads, const std::vector<std::int32_t>& edges, const Eigen::SparseMatrix<double>& sharpWeights) {
+  const Eigen::Index E = static_cast<Eigen::Index>(edges.size() / 2), n = reads.power.rows();
+  if (sharpWeights.rows() != 3 * n || sharpWeights.cols() != E) refuse("vertexPhaseCurrent: the sharp weights are [3n x E]");
+  Eigen::MatrixXd out = Eigen::MatrixXd::Zero(3 * n, reads.power.cols());
+  for (Eigen::Index e = 0; e < E; ++e) {
+    const Eigen::Index tail = edges[static_cast<std::size_t>(2 * e)];
+    for (Eigen::SparseMatrix<double>::InnerIterator it(sharpWeights, e); it; ++it) {
+      const Eigen::Index vertex = it.row() / 3;
+      if (vertex == tail) out.row(it.row()) += it.value() * (reads.current.row(e) - reads.diagonalImaginary.row(tail));
+      else out.row(it.row()) += it.value() * (reads.diagonalImaginary.row(edges[static_cast<std::size_t>(2 * e + 1)]) - reads.reverseCurrent.row(e));
+    }
+  }
+  return out;
+}
+
 ProductField separableGain(const ProductField& f, const Eigen::VectorXd& hl, const Eigen::VectorXd& hr) {
   if (hl.size() != f.leftCoefficients() || hr.size() != f.rightCoefficients()) refuse("separableGain: one gain a coefficient of each factor");
   ProductField out = f;

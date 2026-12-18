@@ -245,6 +245,21 @@ int main() {
         w = std::max(w, (pr::diagonal(band).real().col(0) - bands.power.col(p * Q + q)).cwiseAbs().maxCoeff());
         w = std::max(w, (pr::transverseDerivative(band, edges).col(0) - bands.pairImaginary.col(p * Q + q)).cwiseAbs().maxCoeff());
       }
+    const pr::BandPairReads shared = pr::bandPairs(C, [&] { MatrixXd g(Q, Kc); for (Eigen::Index q = 0; q < Q; ++q) g.row(q) = h[static_cast<std::size_t>(q)].transpose(); return g; }(), edges);
+    w = std::max(w, (shared.power - bands.power).cwiseAbs().maxCoeff());
+    w = std::max(w, (shared.current - bands.pairImaginary).cwiseAbs().maxCoeff());
+    {   // the vertex phase current of the band pairs, with a sharp operator whose columns (an edge's) weight only its own two vertices, as the flow readout gives it
+      std::vector<Eigen::Triplet<double>> t;
+      for (std::size_t e = 0; e < edges.size() / 2; ++e)
+        for (int end = 0; end < 2; ++end)
+          for (int c = 0; c < 3; ++c) t.emplace_back(3 * edges[2 * e + end] + c, static_cast<int>(e), 0.3 + 0.1 * c + 0.05 * end + 0.01 * static_cast<double>(e % 5));
+      Eigen::SparseMatrix<double> sharp(3 * S, static_cast<Eigen::Index>(edges.size() / 2));
+      sharp.setFromTriplets(t.begin(), t.end());
+      const nxr::spectral::PairFlow withSharp = nxr::spectral::pairFlow(Y, readouts, 1, edges, &sharp);
+      const double vertexWorst = (pr::vertexPhaseCurrent(shared, edges, sharp) - withSharp.vertexCurrent).cwiseAbs().maxCoeff();
+      std::printf("vertex phase current of the band pairs: largest difference %.2e (largest %.3f)\n", vertexWorst, withSharp.vertexCurrent.cwiseAbs().maxCoeff());
+      CHECK(vertexWorst < 1e-10 * withSharp.vertexCurrent.cwiseAbs().maxCoeff());
+    }
     std::printf("parity with pairFlow: largest difference %.2e (largest power %.3f)\n", w, top);
     CHECK(w < 1e-10 * top);
   }

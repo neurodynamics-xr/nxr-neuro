@@ -31,6 +31,7 @@
 #include <vector>
 
 #include <Eigen/Core>
+#include <Eigen/Sparse>
 
 namespace nxr::geometry::product {
 
@@ -78,6 +79,21 @@ MatrixXcd pairs(const ProductField& field, const std::vector<std::int32_t>& pair
 std::vector<std::int32_t> nearDiagonalPairs(std::int64_t nVertices, const std::vector<std::int32_t>& edges, int rings);
 /** [E x R]: the phase current on the oriented edges `edges` [E x 2] flat (tail, tip): Im C(tip, tail) */
 Eigen::MatrixXd transverseDerivative(const ProductField& field, const std::vector<std::int32_t>& edges);
+
+/** THE READS OF EVERY PAIR OF BANDS of a Hermitian factored field (rest 1, with a basis): the separable gain h_q on the first factor and h_p on the second (L-E15), read on the
+ *  diagonal (L-M41) and as the phase current (L-D12), for every pair (p, q) of the `gains` [Q x K]: power [n x Q^2] (real) and current [E x Q^2], pair (p, q) in column p Q + q.
+ *  Each band's readout z_q = Phi diag(h_q) l is made ONCE (Q of them, O(Q n K D)); a pair is then O((n + E) D). Equal to separableGain then diagonal / transverseDerivative, a pair at a time. */
+struct BandPairReads {
+  Eigen::MatrixXd power;              // [n x Q^2] Re C_pq(x, x)
+  Eigen::MatrixXd current;            // [E x Q^2] Im C_pq(tip, tail) on each oriented edge
+  Eigen::MatrixXd diagonalImaginary;  // [n x Q^2] Im C_pq(x, x): zero for a pair of one band, not for two
+  Eigen::MatrixXd reverseCurrent;     // [E x Q^2] Im C_pq(tail, tip)
+};
+BandPairReads bandPairs(const ProductField& field, const Eigen::MatrixXd& gains, const std::vector<std::int32_t>& edges);
+/** THE PHASE CURRENT AT THE VERTICES of every pair from its reads and the sharp operator `sharpWeights` [3n x E] (each edge's weights on a vertex's three components; a vertex reads
+ *  only its own edges): sum over edges of sharp(v, e) (Im C(v, tip_e) - Im C(v, tail_e)), which at a vertex that is the tail is Im C(tail, tip) - Im C(tail, tail) and at the tip
+ *  Im C(tip, tip) - Im C(tip, tail). [3n x Q^2]. For one band this is the sharp operator applied to `current` (the diagonal is real). */
+Eigen::MatrixXd vertexPhaseCurrent(const BandPairReads& reads, const std::vector<std::int32_t>& edges, const Eigen::SparseMatrix<double>& sharpWeights);
 
 ProductField separableGain(const ProductField& field, const Eigen::VectorXd& leftGain, const Eigen::VectorXd& rightGain);
 /** any gain [K_M x K_N] on the coefficients: the result is dense (in the coefficients) */
