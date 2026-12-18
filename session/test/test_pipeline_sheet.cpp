@@ -122,9 +122,17 @@ int main() {
     const Json made = again->field(first.names.at("width"))->derivation();
     CHECK(made.value("operation", std::string()) == "L-ME20");
   }
-  // run again: every node found
+  // run again: every output found under its derivation, nothing computed; nothing between steps was stored (the clipped volume, the spectra, the banks)
   const nxr::session::PipelineRun second = nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), "sheet_detection", given);
-  CHECK(second.computed.empty() && second.found.size() == 10);
+  CHECK(second.computed.empty() && !second.found.empty() && second.outputs.size() == first.outputs.size());
+  for (const auto& [name, object] : second.outputs) CHECK(object->id() == first.outputs.at(name)->id());
+  {
+    const auto reopened = cl::Dataset::open(folder)->subject("S1");
+    std::size_t kept_fields = 0;
+    for (const auto& f : reopened->fields()) kept_fields += f->name().find("sheet_") != std::string::npos;
+    std::printf("  fields kept with 'sheet_' in their name: %zu (the three outputs)\n", kept_fields);
+    CHECK(kept_fields == 3);
+  }
   auto refused = [](auto&& f) { try { f(); } catch (const std::exception& e) { std::printf("  refused: %s\n", e.what()); return true; } return false; };
   CHECK(refused([&] { nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), "sheet_detection", Json{{"volume", "t1 lattice"}, {"field", "t1"}, {"read_shape", Json::array({48, 48, 48})}, {"no_such", 1}}); }));
   CHECK(refused([&] { nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), "sheet_detection", Json{{"volume", "t1 lattice"}, {"field", "t1"}, {"read_shape", Json::array({20, 48, 48})}}); }));
