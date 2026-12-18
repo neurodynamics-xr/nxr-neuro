@@ -14,6 +14,7 @@ target_sources(nxr_compute PRIVATE
   src/geometry/geodesic_path.cpp
   src/geometry/geometry_bundle.cpp
   src/geometry/geometry_grid.cpp
+  src/geometry/homology.cpp
   src/geometry/intrinsic_surface.cpp
   src/geometry/lattice.cpp
   src/geometry/nearest.cpp
@@ -159,6 +160,9 @@ if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
   add_executable(test_lattice test/test_lattice.cpp)
   target_link_libraries(test_lattice PRIVATE nxr_compute)
   add_test(NAME test_lattice COMMAND test_lattice)
+  add_executable(test_homology test/test_homology.cpp)
+  target_link_libraries(test_homology PRIVATE nxr_compute)
+  add_test(NAME test_homology COMMAND test_homology)
   add_executable(test_volume_registration test/test_volume_registration.cpp)
   target_link_libraries(test_volume_registration PRIVATE nxr_compute)
   add_test(NAME test_volume_registration COMMAND test_volume_registration)
