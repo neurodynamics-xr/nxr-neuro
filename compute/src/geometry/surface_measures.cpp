@@ -36,6 +36,8 @@ void check(const std::vector<double>& positions, const std::vector<std::int32_t>
     if (f < 0 || f >= n) throw std::invalid_argument("surface_measures: a face names a vertex the positions do not have");
 }
 
+}  // namespace
+
 // the closest point to p on the triangle (a, b, c) (Ericson, Real-Time Collision Detection, 5.1.5)
 V3 closestOnTriangle(const V3& p, const V3& a, const V3& b, const V3& c) {
   const V3 ab = sub(b, a), ac = sub(c, a), ap = sub(p, a);
@@ -56,6 +58,34 @@ V3 closestOnTriangle(const V3& p, const V3& a, const V3& b, const V3& c) {
   const double denom = 1 / (va + vb + vc);
   return add(a, add(scale(ab, vb * denom), scale(ac, vc * denom)));
 }
+
+// the squared distance between the segments [p1, q1] and [p2, q2] (Ericson, Real-Time Collision Detection, 5.1.9)
+double segmentDistanceSquared(const V3& p1, const V3& q1, const V3& p2, const V3& q2) {
+  const V3 d1 = sub(q1, p1), d2 = sub(q2, p2), r = sub(p1, p2);
+  const double a = dot(d1, d1), e = dot(d2, d2), f = dot(d2, r);
+  double s = 0, t = 0;
+  constexpr double eps = 1e-300;
+  if (a <= eps && e <= eps) {
+    // both are points
+  } else if (a <= eps) {
+    t = std::clamp(f / e, 0.0, 1.0);
+  } else {
+    const double c = dot(d1, r);
+    if (e <= eps) {
+      s = std::clamp(-c / a, 0.0, 1.0);
+    } else {
+      const double b = dot(d1, d2), denom = a * e - b * b;
+      s = denom > 0 ? std::clamp((b * f - c * e) / denom, 0.0, 1.0) : 0.0;
+      t = (b * s + f) / e;
+      if (t < 0) { t = 0; s = std::clamp(-c / a, 0.0, 1.0); }
+      else if (t > 1) { t = 1; s = std::clamp((b - c) / a, 0.0, 1.0); }
+    }
+  }
+  const V3 d = sub(add(p1, scale(d1, s)), add(p2, scale(d2, t)));
+  return dot(d, d);
+}
+
+namespace {
 
 V3 faceNormal(const std::vector<double>& P, const std::vector<std::int32_t>& F, std::int64_t f) {
   const V3 a = at(P, F[static_cast<std::size_t>(3 * f)]), b = at(P, F[static_cast<std::size_t>(3 * f + 1)]), c = at(P, F[static_cast<std::size_t>(3 * f + 2)]);

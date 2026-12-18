@@ -113,17 +113,34 @@ Made register_affine(const std::shared_ptr<io::classes::Field>& moving, const st
 Json register_affine_parameters(const Json& arguments);
 Json register_affine_ids(const Json& arguments);
 
+/** CARRY_BY_TRANSITION (L-M23 for positions, L-M25 for a field on a lattice): what lies in a transition's FROM volume carried into its TO volume. `transition`: an
+ *  operator of layout `transition` (register_affine's: the template volume's millimetres to the moving volume's). `surfaces` (a list of surface manifolds' ids, in
+ *  the from volume's millimetres): each vertex through the affine, the faces kept, made in the to volume's coordinate system (roles "surface_0", "surface_1", ...).
+ *  `field` (a field on the from volume's lattice, such as a template's brain mask): read at every voxel of the to volume's lattice through one composed affine
+ *  (to voxel, to millimetres, the inverse of the transition, from voxel) with `interpolation` ("nearest" or "trilinear": no default) and `fill` (0) outside the
+ *  from lattice; with `level`, values at or above it are 1 and the others 0 (a mask). Made in the to volume (role "field"). At least one of `surfaces` and `field`.
+ *  The ids derive from the inputs and the options ("carry_by_transition 1"). std::invalid_argument with the reason. */
+Made carry_by_transition(const std::shared_ptr<io::classes::Operator>& transition, const std::vector<std::shared_ptr<io::classes::Manifold>>& surfaces,
+                         const std::shared_ptr<io::classes::Field>& field, const Json& arguments);
+Json carry_by_transition_parameters(const Json& arguments);
+Json carry_by_transition_ids(const Json& arguments);
+std::vector<std::string> carry_by_transition_roles(const Json& arguments);
 /** the ids `run_stored_composition` makes its held outputs under (by role: `outputs`, else held_0 ... of `count`): derived from the subject, the composition, the
  *  registration's transition and the fields the run gives, so the same run has the same ids in every copy */
 Json run_stored_composition_ids(const Json& arguments);
 
 /** REPAIR_WHITE_PIAL (L-M29, nxr::geometry::surface_repair::repairWhitePial): `white` and `pial`, surface manifolds of one topology (the same faces); `gap` (> 0,
- *  in the positions' unit: it has no default), `max_rounds` (100) and `max_passes` (4); and the SMOOTHING FALLBACK that runs when the passes leave crossings (a
- *  face crossing its own surface or the other, a vertex on the wrong side): `smoothing_times` (above 0, increasing; default 1 2 4 8 16 32 64; the empty list: no
- *  fallback) and `smoothing_rings` (0 or more; default 2), all stated back in the derivation. Made: the two surfaces ("white", "pial", the inputs' names and frames)
- *  and the record (role "record", a manifold of one point) with the scalar fields "passes" and, before (the first pass) and after, the count of "white_crossing",
- *  "pial_crossing", "white_outside" and "pial_inside" (roles `<count>_before`, `<count>_after`); "white_pial_crossing_before" and "_after" (faces crossing the
- *  OTHER surface); "smoothing_time" (the time kept; 0: none) and "smoothed_vertices" (the patch it acted on). std::invalid_argument with the reason. */
+ *  in the positions' unit: it has no default). A pair with nothing to repair is made as it was; otherwise the white is untangled (`max_rounds`, 100, rounds of
+ *  averaging; then, when crossings remain, the white's SMOOTHING FALLBACK: `smoothing_times`, above 0 and increasing, default 1 2 4 8 16 32 64, the empty list
+ *  none; `smoothing_rings`, 0 or more, default 2), the pial started just outside it, and both flowed back toward the inputs under the non-crossing barrier
+ *  (`share` 0.9 of the room above the gap a step may close; `least` the least distance a pair is let come to, 0 meaning a thousandth of the mean edge; `step_share` 0.5 of the mean edge a vertex moves at most a step; `tolerance` 0.001 of the mean
+ *  edge; `max_steps` 500), all stated back in the derivation ("repair_white_pial 2"). Made: the two surfaces ("white", "pial", the inputs' names and frames) and
+ *  the record (role "record", a manifold of one point) with the scalar fields, before and after, "white_crossing", "pial_crossing", "white_outside",
+ *  "pial_inside" and "white_pial_crossing" (faces crossing the OTHER surface) (roles `<count>_before`, `<count>_after`); "untangle_rounds", "smoothing_time"
+ *  (the white's smoothing kept; 0: none) and "smoothed_vertices"; "fold_time" and "fold_vertices" (the white's smoothing that opened
+ *  its folded creases before the pial's start; 0: none); "offset" (the pial's start off the white, in the positions' unit; 0: nothing was repaired),
+ *  "steps", "held" and "reached" (vertices back on their input) of the flow; "mean_moved" and "largest_moved" (from the inputs, in the positions' unit).
+ *  std::invalid_argument with the reason. */
 Made repair_white_pial(const std::shared_ptr<io::classes::Manifold>& white, const std::shared_ptr<io::classes::Manifold>& pial, const Json& arguments);
 Json repair_white_pial_parameters(const Json& arguments);
 Json repair_white_pial_ids(const Json& arguments);

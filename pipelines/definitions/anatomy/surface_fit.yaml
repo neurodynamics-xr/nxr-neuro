@@ -78,7 +78,6 @@ parameters:
   noncrossing: {default: repair, meaning: "how the final pair is kept from crossing: repair (the white and pial repair) | none", unit: "-"}
   repair_gap:  {default: 0.01, meaning: "the repair's gap between the white and the pial", unit: mm}
   repair_rounds: {default: 100, meaning: "the repair's rounds of averaging a pass", unit: "-"}
-  repair_passes: {default: 4, meaning: "the repair's passes", unit: "-"}
   repair_smoothing_times: {default: [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0], meaning: "the repair's smoothing fallback's times, in turn", unit: "-"}
   repair_smoothing_rings: {default: 2, meaning: "the rings of neighbours the repair's smoothing fallback grows a crossing patch by", unit: "-"}
   gap_reach:   {default: 3.5, meaning: "how far a facing bank is looked for", unit: mm}
@@ -155,11 +154,11 @@ steps:
              iterations_run_2, iterations_rejected_2, energy_first_2, energy_last_2, seconds_2, weighted_voxels_2, kappa_2]
     - step: geometry.surface_noncrossing
       in: {white: white_left_2, pial: pial_left_2}
-      with: {method: $noncrossing, gap: $repair_gap, max_rounds: $repair_rounds, max_passes: $repair_passes, smoothing_times: $repair_smoothing_times, smoothing_rings: $repair_smoothing_rings, surface_unit: $surface_unit}
+      with: {method: $noncrossing, gap: $repair_gap, max_rounds: $repair_rounds, smoothing_times: $repair_smoothing_times, smoothing_rings: $repair_smoothing_rings, surface_unit: $surface_unit}
       out: [white_left_fit, pial_left_fit, noncrossing_record_left, white_crossing_left, pial_crossing_left, white_pial_crossing_left]
     - step: geometry.surface_noncrossing
       in: {white: white_right_2, pial: pial_right_2}
-      with: {method: $noncrossing, gap: $repair_gap, max_rounds: $repair_rounds, max_passes: $repair_passes, smoothing_times: $repair_smoothing_times, smoothing_rings: $repair_smoothing_rings, surface_unit: $surface_unit}
+      with: {method: $noncrossing, gap: $repair_gap, max_rounds: $repair_rounds, smoothing_times: $repair_smoothing_times, smoothing_rings: $repair_smoothing_rings, surface_unit: $surface_unit}
       out: [white_right_fit, pial_right_fit, noncrossing_record_right, white_crossing_right, pial_crossing_right, white_pial_crossing_right]
     - step: geometry.surface_facing_gaps
       in: {surface: pial_left_fit}

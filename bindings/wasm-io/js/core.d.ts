@@ -257,12 +257,20 @@ export declare class Session {
    *  than max_cut of the template's brain lies outside the moving volume's head */
   register_affine(moving: Field | string, template: Field | string, brain: Field | string,
                   options?: { levels?: number[]; iterations?: number[]; learning_rate?: number; foreground?: number; start_pitches?: number[]; start_rises?: number[]; head_level?: number; max_cut?: number }): Applied;
-  /** a white and pial pair repaired (L-M29), made in the session: `white` and `pial` surfaces of one topology (the same faces), `gap` (above 0, in the positions' unit; no default),
-   *  `options`: max_rounds (100), max_passes (4) and the smoothing fallback that runs when the passes leave crossings: smoothing_times (above 0, increasing; default 1, 2, 4, 8, 16, 32, 64;
-   *  the empty list: none) and smoothing_rings (2: the rings the crossing patch is grown by). `arguments.made`: `white` and `pial` (the repaired surfaces) and `record` (a manifold of one point)
-   *  with the scalar fields `passes` and `white_crossing_before`, `pial_crossing_before`, `white_outside_before`, `pial_inside_before` and the same four `_after`, `white_pial_crossing_before`
-   *  and `_after` (faces crossing the other surface), `smoothing_time` (the time kept; 0: none) and `smoothed_vertices`; the ids derive from the inputs and the options */
-  repair_white_pial(white: Manifold | string, pial: Manifold | string, gap: number, options?: { max_rounds?: number; max_passes?: number; smoothing_times?: number[]; smoothing_rings?: number }): Applied;
+  /** what lies in a transition's from volume carried into its to volume (L-M23, L-M25), made in the session: `transition` (register_affine's: the template volume's millimetres
+   *  to the moving volume's), `surfaces` (surface manifolds in the from volume's millimetres: each vertex through the affine, the faces kept) and/or `field` (a field on the from
+   *  lattice, read at every voxel of the to volume with `interpolation`, no default, and `fill` outside; with `level`, a mask: at or above it 1, else 0). `arguments.made`:
+   *  `surface_0`, `surface_1`, ... and `field`, in the to volume; the ids derive from the inputs and the options */
+  carry_by_transition(transition: Operator | string, surfaces?: (Manifold | string)[] | null, field?: Field | string | null,
+                      options?: { interpolation?: "nearest" | "trilinear"; fill?: number; level?: number }): Applied;
+  /** a white and pial pair repaired (L-M29), made in the session: `white` and `pial` surfaces of one topology (the same faces), `gap` (above 0, in the positions' unit; no default).
+   *  A pair with nothing to repair is made as it was; otherwise the white is untangled and the pial regrown from it under the non-crossing barrier. `options`: max_rounds (100) and
+   *  the white's smoothing fallback, smoothing_times (above 0, increasing; default 1, 2, 4, 8, 16, 32, 64; the empty list: none) and smoothing_rings (2); the flow's share (0.9), least (0: a thousandth of
+   *  the mean edge), step_share (0.5), tolerance (0.001), max_steps (500). `arguments.made`: `white` and `pial` (the repaired surfaces) and `record` (a manifold of one point) with the scalar fields
+   *  `white_crossing`, `pial_crossing`, `white_outside`, `pial_inside` and `white_pial_crossing` (faces crossing the other surface), each `_before` and `_after`, `untangle_rounds`,
+   *  `smoothing_time` (0: none), `smoothed_vertices`, `fold_time`, `fold_vertices`, `offset` (0: nothing repaired), `steps`, `held`, `reached`, `mean_moved` and `largest_moved`; the ids derive from the inputs and the options */
+  repair_white_pial(white: Manifold | string, pial: Manifold | string, gap: number, options?: { max_rounds?: number; smoothing_times?: number[]; smoothing_rings?: number;
+    share?: number; least?: number; step_share?: number; tolerance?: number; max_steps?: number }): Applied;
   /** the Fourier transform of a field on a lattice (L-B01 on its three axes), made in the session. forward (`field`: one real channel on a volume): `arguments.made` frequencies (a points
    *  manifold, one a bin of the half spectrum, positions the signed frequencies in cycles per mm), spectrum (a complex field on them) and radius (|k|, a real field). inverse (`spectrum`
    *  and the `volume` it was made from): values, a real field on the volume, or on the finer lattice made as `lattice` when `read_shape` (three counts, each at least the volume's) is

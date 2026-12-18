@@ -1,0 +1,424 @@
+// nxr::geometry::surface_barrier — see nxr/geometry/surface_barrier.h.
+#include "nxr/geometry/surface_barrier.h"
+
+#include "nxr/core/parallel.h"
+#include "nxr/geometry/surface_measures.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <functional>
+#include <limits>
+#include <mutex>
+#include <stdexcept>
+#include <utility>
+
+namespace nxr::geometry::surface_barrier {
+
+namespace sm = nxr::geometry::surface_measures;
+
+namespace {
+
+using V3 = std::array<double, 3>;
+
+constexpr std::int64_t kMaxCells = std::int64_t(1) << 22;   // the grid's cells at most (a count and a start each)
+constexpr double kStopBack = 0.1;                           // a pair stopped short is stopped this share of its room above the floor before it
+
+V3 at(const std::vector<double>& p, std::int32_t i) { return {p[3 * static_cast<std::size_t>(i)], p[3 * static_cast<std::size_t>(i) + 1], p[3 * static_cast<std::size_t>(i) + 2]}; }
+double norm(const V3& a) { return std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]); }
+
+// the mesh's edges (each once, its two vertices in increasing order) and its mean edge
+struct Topology {
+  std::vector<std::array<std::int32_t, 2>> edges;
+  double meanEdge = 0;
+};
+Topology topology(const std::vector<double>& P, const std::vector<std::int32_t>& F) {
+  Topology t;
+  t.edges.reserve(F.size());
+  for (std::size_t f = 0; f < F.size(); f += 3)
+    for (std::size_t k = 0; k < 3; ++k) {
+      const std::int32_t a = F[f + k], b = F[f + (k + 1) % 3];
+      t.edges.push_back({std::min(a, b), std::max(a, b)});
+    }
+  std::sort(t.edges.begin(), t.edges.end());
+  t.edges.erase(std::unique(t.edges.begin(), t.edges.end()), t.edges.end());
+  double sum = 0;
+  for (const auto& e : t.edges) {
+    const V3 a = at(P, e[0]), b = at(P, e[1]);
+    sum += norm({a[0] - b[0], a[1] - b[1], a[2] - b[2]});
+  }
+  t.meanEdge = t.edges.empty() ? 0 : sum / double(t.edges.size());
+  return t;
+}
+
+void check(const std::vector<double>& P, const std::vector<std::int32_t>& F, const std::vector<double>& step, const Options& o) {
+  if (P.size() % 3 != 0 || F.size() % 3 != 0) throw std::invalid_argument("surface_barrier: positions and faces are [n x 3]");
+  if (step.size() != P.size()) throw std::invalid_argument("surface_barrier: the step (or the target) is [n x 3], as the positions");
+  const auto n = static_cast<std::int64_t>(P.size() / 3);
+  for (const std::int32_t v : F)
+    if (v < 0 || v >= n) throw std::invalid_argument("surface_barrier: a face names a vertex the positions do not have");
+  for (std::size_t f = 0; f < F.size(); f += 3)
+    if (F[f] == F[f + 1] || F[f + 1] == F[f + 2] || F[f] == F[f + 2]) throw std::invalid_argument("surface_barrier: a face repeats a vertex");
+  if (!(o.separation >= 0) || !std::isfinite(o.separation)) throw std::invalid_argument("surface_barrier: `separation` is a finite distance of 0 or more");
+  if (!(o.share > 0 && o.share < 1)) throw std::invalid_argument("surface_barrier: `share` is between 0 and 1");
+  if (!(o.least >= 0) || !std::isfinite(o.least)) throw std::invalid_argument("surface_barrier: `least` is a finite distance of 0 or more");
+  if (!(o.reach >= 0) || !std::isfinite(o.reach) || (o.reach > 0 && !(o.reach > 2 * o.separation)))
+    throw std::invalid_argument("surface_barrier: `reach` is 0 (its default) or above twice the separation");
+  if (o.maxRounds < 0 || o.maxIterations < 1) throw std::invalid_argument("surface_barrier: `maxRounds` is 0 or more and `maxIterations` 1 or more");
+}
+
+// one pair: kind 0 a point (q[0]) against a face (q[1..3]); kind 1 an edge (q[0], q[1]) against an edge (q[2], q[3])
+struct Pair {
+  std::array<std::int32_t, 4> q;
+  std::uint8_t kind;
+  double floorAccept, floorStop;   // the floor every share keeps; the floor a pair stopped short is stopped at (above it)
+};
+
+double distance(std::uint8_t kind, const std::array<V3, 4>& x) {
+  if (kind == 0) {
+    const V3 c = sm::closestOnTriangle(x[0], x[1], x[2], x[3]);
+    return norm({x[0][0] - c[0], x[0][1] - c[1], x[0][2] - c[2]});
+  }
+  return std::sqrt(sm::segmentDistanceSquared(x[0], x[1], x[2], x[3]));
+}
+
+// the earliest time in [0, 1] the pair is known to keep above `floor` up to (1: all the way), by conservative advancement from distance d0
+double advance(std::uint8_t kind, const std::array<V3, 4>& x, const std::array<V3, 4>& u, double bound, double d0, double floor, std::int64_t iterations) {
+  if (!(bound > 0)) return 1;
+  double t = 0, d = d0;
+  for (std::int64_t it = 0; it < iterations; ++it) {
+    if (!(d > floor)) return t;
+    t += (d - floor) / bound;
+    if (t >= 1) return 1;
+    std::array<V3, 4> y;
+    for (int k = 0; k < 4; ++k)
+      for (int a = 0; a < 3; ++a) y[static_cast<std::size_t>(k)][static_cast<std::size_t>(a)] = x[static_cast<std::size_t>(k)][static_cast<std::size_t>(a)] + t * u[static_cast<std::size_t>(k)][static_cast<std::size_t>(a)];
+    d = distance(kind, y);
+  }
+  return t;
+}
+
+// the pair's motion less its mean (distances do not change under a common translation) and the bound on how fast its distance can fall
+double relativeMotion(std::uint8_t kind, std::array<V3, 4>& u) {
+  V3 mean{0, 0, 0};
+  for (const V3& m : u)
+    for (int a = 0; a < 3; ++a) mean[static_cast<std::size_t>(a)] += 0.25 * m[static_cast<std::size_t>(a)];
+  std::array<double, 4> length{};
+  for (std::size_t k = 0; k < 4; ++k) {
+    for (int a = 0; a < 3; ++a) u[k][static_cast<std::size_t>(a)] -= mean[static_cast<std::size_t>(a)];
+    length[k] = norm(u[k]);
+  }
+  if (kind == 0) return length[0] + std::max({length[1], length[2], length[3]});
+  return std::max(length[0], length[1]) + std::max(length[2], length[3]);
+}
+
+// a pair further apart than `least` keeps at least `least`; a pair already closer keeps at least a millionth of `least` (so a pair started near contact and
+// pulled together does not close tenfold a step down to rounding); a pair closer still does not close at all
+constexpr double kTouching = 1e-6;
+double floorOf(double d0, const Options& o, double reach, double least) {
+  double f = d0 > o.separation ? o.separation + (1 - o.share) * (d0 - o.separation) : (1 - o.share) * d0;
+  if (d0 > least) f = std::max(f, least);
+  else if (d0 > kTouching * least) f = std::max(f, kTouching * least);
+  else f = d0;
+  return std::min(f, 0.5 * reach);
+}
+
+// THE PAIR SEARCH. Each step costs, for m points, edges and faces (about 6 a vertex) and the step's reach r:
+//   the grid      O(m) boxes and O(m c) memberships, c the cells a box covers (a box: the item swept by its whole step, inflated by r / 4 on each side, so two items
+//                 that can come within r / 2 of each other, the largest floor, share a cell); one counting sort, cells of side r
+//   the pairs     per cell, its points against its faces and its edges against its later edges, each pair tested once (in the first cell both boxes share):
+//                 the box overlap, then the start distance; kept when it can come within its floor under ANY shares of the steps in [0, 1] (its distance less
+//                 the largest fall of it, the most of max(|u_i|, |u_j|, |u_i - u_j|) over a vertex i of one side and j of the other); a pair whose four
+//                 vertices do not move falls by nothing and is never kept
+//   the rounds    each active pair's time on its path (conservative advancement), the shares lowered, only the pairs touching a lowered vertex tested again;
+//                 every loop over pairs and items on the process's threads, the grid's counting sort the one serial pass
+// Memory: the boxes and cell ranges (96 bytes an item), the memberships (4 bytes each) and the pairs (40 bytes each).
+struct Grid {
+  std::int32_t n = 0, ne = 0, nf = 0;
+  std::vector<std::array<double, 6>> box;
+  std::vector<std::array<std::int64_t, 6>> range;
+  std::array<std::int64_t, 3> cells{};
+  std::vector<std::int64_t> start;
+  std::vector<std::int32_t> member;
+  std::int64_t key(std::int64_t i, std::int64_t j, std::int64_t k) const { return (i * cells[1] + j) * cells[2] + k; }
+  bool overlap(std::int64_t a, std::int64_t b) const {
+    const auto &x = box[static_cast<std::size_t>(a)], &y = box[static_cast<std::size_t>(b)];
+    return x[0] <= y[3] && y[0] <= x[3] && x[1] <= y[4] && y[1] <= x[4] && x[2] <= y[5] && y[2] <= x[5];
+  }
+  std::int64_t firstShared(std::int64_t a, std::int64_t b) const {
+    const auto &x = range[static_cast<std::size_t>(a)], &y = range[static_cast<std::size_t>(b)];
+    return key(std::max(x[0], y[0]), std::max(x[1], y[1]), std::max(x[2], y[2]));
+  }
+};
+
+Grid buildGrid(const std::vector<double>& P, const std::vector<std::int32_t>& F, const Topology& top, const std::vector<double>& step, double reach) {
+  Grid g;
+  g.n = static_cast<std::int32_t>(P.size() / 3);
+  g.nf = static_cast<std::int32_t>(F.size() / 3);
+  g.ne = static_cast<std::int32_t>(top.edges.size());
+  const std::int64_t items = std::int64_t(g.n) + g.ne + g.nf;
+  g.box.resize(static_cast<std::size_t>(items));
+  const double half = 0.25 * reach;
+  const double inf = std::numeric_limits<double>::infinity();
+  const int threads = nxr::core::processThreads();
+  nxr::core::forRanges(items, threads, [&](std::int64_t begin, std::int64_t end) {
+    for (std::int64_t i = begin; i < end; ++i) {
+      auto& b = g.box[static_cast<std::size_t>(i)];
+      b = {inf, inf, inf, -inf, -inf, -inf};
+      const auto grow = [&](std::int32_t v) {
+        for (std::size_t a = 0; a < 3; ++a) {
+          const double x = P[3 * static_cast<std::size_t>(v) + a], y = x + step[3 * static_cast<std::size_t>(v) + a];
+          b[a] = std::min({b[a], x - half, y - half});
+          b[3 + a] = std::max({b[3 + a], x + half, y + half});
+        }
+      };
+      if (i < g.n) grow(static_cast<std::int32_t>(i));
+      else if (i < g.n + g.ne) for (const std::int32_t v : top.edges[static_cast<std::size_t>(i - g.n)]) grow(v);
+      else for (std::size_t k = 0; k < 3; ++k) grow(F[3 * static_cast<std::size_t>(i - g.n - g.ne) + k]);
+    }
+  });
+  V3 lo{inf, inf, inf}, hi{-inf, -inf, -inf};
+  for (const auto& b : g.box)
+    for (std::size_t a = 0; a < 3; ++a) { lo[a] = std::min(lo[a], b[a]); hi[a] = std::max(hi[a], b[3 + a]); }
+  double h = reach;
+  const double volume = (hi[0] - lo[0]) * (hi[1] - lo[1]) * (hi[2] - lo[2]);
+  h = std::max(h, std::cbrt(volume / double(kMaxCells)));
+  for (std::size_t a = 0; a < 3; ++a) g.cells[a] = std::max<std::int64_t>(1, static_cast<std::int64_t>(std::floor((hi[a] - lo[a]) / h)) + 1);
+  while (g.cells[0] * g.cells[1] * g.cells[2] > 2 * kMaxCells) {   // the rounding up of each axis can exceed the cap: coarser cells
+    h *= 1.25;
+    for (std::size_t a = 0; a < 3; ++a) g.cells[a] = std::max<std::int64_t>(1, static_cast<std::int64_t>(std::floor((hi[a] - lo[a]) / h)) + 1);
+  }
+  const std::int64_t total = g.cells[0] * g.cells[1] * g.cells[2];
+  const auto cellOf = [&](double v, std::size_t a) { return std::clamp<std::int64_t>(static_cast<std::int64_t>(std::floor((v - lo[a]) / h)), 0, g.cells[a] - 1); };
+  g.range.resize(static_cast<std::size_t>(items));
+  nxr::core::forRanges(items, threads, [&](std::int64_t begin, std::int64_t end) {
+    for (std::int64_t i = begin; i < end; ++i)
+      for (std::size_t a = 0; a < 3; ++a) {
+        g.range[static_cast<std::size_t>(i)][a] = cellOf(g.box[static_cast<std::size_t>(i)][a], a);
+        g.range[static_cast<std::size_t>(i)][3 + a] = cellOf(g.box[static_cast<std::size_t>(i)][3 + a], a);
+      }
+  });
+  // counting sort of the items into the cells, in increasing item order within each cell (points, then edges, then faces)
+  g.start.assign(static_cast<std::size_t>(total) + 1, 0);
+  for (const auto& r : g.range)
+    for (std::int64_t i = r[0]; i <= r[3]; ++i)
+      for (std::int64_t j = r[1]; j <= r[4]; ++j)
+        for (std::int64_t k = r[2]; k <= r[5]; ++k) ++g.start[static_cast<std::size_t>(g.key(i, j, k)) + 1];
+  for (std::int64_t c = 0; c < total; ++c) g.start[static_cast<std::size_t>(c) + 1] += g.start[static_cast<std::size_t>(c)];
+  g.member.resize(static_cast<std::size_t>(g.start.back()));
+  std::vector<std::int64_t> fill(g.start.begin(), g.start.end() - 1);
+  for (std::int64_t it = 0; it < items; ++it) {
+    const auto& r = g.range[static_cast<std::size_t>(it)];
+    for (std::int64_t i = r[0]; i <= r[3]; ++i)
+      for (std::int64_t j = r[1]; j <= r[4]; ++j)
+        for (std::int64_t k = r[2]; k <= r[5]; ++k) g.member[static_cast<std::size_t>(fill[static_cast<std::size_t>(g.key(i, j, k))]++)] = static_cast<std::int32_t>(it);
+  }
+  return g;
+}
+
+// the pair a point and a face, or two edges, as vertices
+std::array<std::int32_t, 4> pairOf(const Grid& g, const std::vector<std::int32_t>& F, const Topology& top, std::int32_t a, std::int32_t b, std::uint8_t& kind) {
+  if (a < g.n) { kind = 0; const std::size_t f = 3 * static_cast<std::size_t>(b - g.n - g.ne); return {a, F[f], F[f + 1], F[f + 2]}; }
+  if (b < g.n) { kind = 0; const std::size_t f = 3 * static_cast<std::size_t>(a - g.n - g.ne); return {b, F[f], F[f + 1], F[f + 2]}; }
+  kind = 1;
+  const auto& ea = top.edges[static_cast<std::size_t>(a - g.n)];
+  const auto& eb = top.edges[static_cast<std::size_t>(b - g.n)];
+  return {ea[0], ea[1], eb[0], eb[1]};
+}
+// two items that form a pair: a point and a face it is not a vertex of, or two edges sharing no vertex
+bool formPair(const Grid& g, const std::vector<std::int32_t>& F, const Topology& top, std::int32_t a, std::int32_t b) {
+  const bool pa = a < g.n, pb = b < g.n, fa = a >= g.n + g.ne, fb = b >= g.n + g.ne;
+  if (pa && fb) { const std::size_t f = 3 * static_cast<std::size_t>(b - g.n - g.ne); return F[f] != a && F[f + 1] != a && F[f + 2] != a; }
+  if (pb && fa) { const std::size_t f = 3 * static_cast<std::size_t>(a - g.n - g.ne); return F[f] != b && F[f + 1] != b && F[f + 2] != b; }
+  if (!pa && !pb && !fa && !fb) {
+    const auto& ea = top.edges[static_cast<std::size_t>(a - g.n)];
+    const auto& eb = top.edges[static_cast<std::size_t>(b - g.n)];
+    return ea[0] != eb[0] && ea[0] != eb[1] && ea[1] != eb[0] && ea[1] != eb[1];
+  }
+  return false;
+}
+
+// a pair kept when, under any shares of the steps, it can come within its floor
+struct Consider {
+  const std::vector<double>& P;
+  const std::vector<double>& step;
+  const Options& o;
+  double reach, least;
+  void operator()(std::uint8_t kind, const std::array<std::int32_t, 4>& q, std::vector<Pair>& into) const {
+    // the closest points' relative displacement is a convex sum of s_i u_i - s_j u_j over a vertex i of one side and j of the other, and for shares in [0, 1]
+    // each is at most max(|u_i|, |u_j|, |u_i - u_j|)
+    std::array<V3, 4> u;
+    for (std::size_t k = 0; k < 4; ++k) u[k] = at(step, q[k]);
+    const auto most = [&](std::size_t i, std::size_t j) {
+      return std::max({norm(u[i]), norm(u[j]), norm({u[i][0] - u[j][0], u[i][1] - u[j][1], u[i][2] - u[j][2]})});
+    };
+    const double fall = kind == 0 ? std::max({most(0, 1), most(0, 2), most(0, 3)}) : std::max({most(0, 2), most(0, 3), most(1, 2), most(1, 3)});
+    if (!(fall > 0)) return;   // none of its vertices moves
+    std::array<V3, 4> x;
+    for (std::size_t k = 0; k < 4; ++k) x[k] = at(P, q[k]);
+    const double d0 = distance(kind, x);
+    if (!(d0 > 0)) return;   // touching or crossing at the start: nothing a limit on the step can keep
+    const double floorAccept = floorOf(d0, o, reach, least);
+    if (!(d0 - fall < floorAccept)) return;
+    into.push_back({q, kind, floorAccept, floorAccept + kStopBack * (d0 - floorAccept)});
+  }
+};
+
+// f(i) for i in [0, n) on the process's threads, interleaved (worker w takes w, w + T, w + 2T, ...): a surface's pairs crowd into a few cells and a few
+// stretches of the pair list, and contiguous ranges left one worker with most of the work
+template <class Item>
+std::vector<Item> interleaved(std::int64_t n, const std::function<void(std::int64_t i, std::vector<Item>& into)>& f) {
+  const std::int64_t workers = std::max(1, nxr::core::processThreads());
+  std::vector<std::vector<Item>> found(static_cast<std::size_t>(workers));
+  nxr::core::forRanges(workers, static_cast<int>(workers), [&](std::int64_t begin, std::int64_t end) {
+    for (std::int64_t w = begin; w < end; ++w)
+      for (std::int64_t i = w; i < n; i += workers) f(i, found[static_cast<std::size_t>(w)]);
+  });
+  std::vector<Item> out;
+  for (auto& part : found) out.insert(out.end(), part.begin(), part.end());
+  return out;
+}
+
+// every pair of the grid, each in the first cell both boxes share
+std::vector<Pair> allPairs(const Grid& g, const std::vector<std::int32_t>& F, const Topology& top, const Consider& consider) {
+  return interleaved<Pair>(static_cast<std::int64_t>(g.start.size()) - 1, [&](std::int64_t c, std::vector<Pair>& mine) {
+    const std::int64_t s0 = g.start[static_cast<std::size_t>(c)], e0 = g.start[static_cast<std::size_t>(c) + 1];
+    // the members of a cell are in increasing item order: its points, then its edges, then its faces
+    const auto first = g.member.begin();
+    const std::int64_t edgesFrom = std::lower_bound(first + s0, first + e0, g.n) - first;
+    const std::int64_t facesFrom = std::lower_bound(first + edgesFrom, first + e0, g.n + g.ne) - first;
+    const auto test = [&](std::int32_t a, std::int32_t b) {
+      if (!formPair(g, F, top, a, b) || !g.overlap(a, b) || g.firstShared(a, b) != c) return;
+      std::uint8_t kind = 0;
+      const std::array<std::int32_t, 4> q = pairOf(g, F, top, a, b, kind);
+      consider(kind, q, mine);
+    };
+    for (std::int64_t i = s0; i < edgesFrom; ++i)          // a point against the faces
+      for (std::int64_t j = facesFrom; j < e0; ++j) test(g.member[static_cast<std::size_t>(i)], g.member[static_cast<std::size_t>(j)]);
+    for (std::int64_t i = edgesFrom; i < facesFrom; ++i)   // an edge against the later edges
+      for (std::int64_t j = i + 1; j < facesFrom; ++j) test(g.member[static_cast<std::size_t>(i)], g.member[static_cast<std::size_t>(j)]);
+  });
+}
+
+// the rounds: each active pair's time on the shares' path; the shares lowered (each vertex the least its pairs allow); the pairs touching a lowered vertex tested
+// again; after `maxRounds` the vertices of unresolved pairs held still. Returns the rounds run.
+std::int64_t rounds(const std::vector<double>& P, const std::vector<double>& step, const std::vector<Pair>& pairs, std::vector<double>& s, const Options& o) {
+  const std::size_t n = s.size();
+  const int threads = nxr::core::processThreads();
+  std::vector<std::uint8_t> active(pairs.size(), 1);
+  std::vector<std::uint8_t> changed(n, 0);
+  for (std::int64_t round = 0;; ++round) {
+    const bool hold = round >= o.maxRounds;
+    // (vertex, share) proposed by the unresolved pairs
+    const std::vector<std::pair<std::int32_t, double>> lower = interleaved<std::pair<std::int32_t, double>>(
+        static_cast<std::int64_t>(pairs.size()), [&](std::int64_t p, std::vector<std::pair<std::int32_t, double>>& mine) {
+          if (!active[static_cast<std::size_t>(p)]) return;
+          const Pair& pr = pairs[static_cast<std::size_t>(p)];
+          std::array<V3, 4> x, u;
+          for (std::size_t k = 0; k < 4; ++k) {
+            x[k] = at(P, pr.q[k]);
+            const double share = s[static_cast<std::size_t>(pr.q[k])];
+            for (std::size_t a = 0; a < 3; ++a) u[k][a] = share * step[3 * static_cast<std::size_t>(pr.q[k]) + a];
+          }
+          const double d0 = distance(pr.kind, x);
+          const double bound = relativeMotion(pr.kind, u);
+          const double accepted = advance(pr.kind, x, u, bound, d0, pr.floorAccept, o.maxIterations);
+          const double t = accepted >= 1 ? 1.0 : advance(pr.kind, x, u, bound, d0, pr.floorStop, o.maxIterations);
+          if (t < 1)
+            for (const std::int32_t v : pr.q) mine.emplace_back(v, hold ? 0.0 : s[static_cast<std::size_t>(v)] * t);
+        });
+    if (lower.empty()) return round + 1;
+    std::fill(changed.begin(), changed.end(), 0);
+    for (const auto& [v, value] : lower) {
+      const auto w = static_cast<std::size_t>(v);
+      if (value < s[w]) { s[w] = value; changed[w] = 1; }
+    }
+    // the pairs touching a changed vertex are tested again; the others keep their path
+    nxr::core::forRanges(static_cast<std::int64_t>(pairs.size()), threads, [&](std::int64_t begin, std::int64_t end) {
+      for (std::int64_t p = begin; p < end; ++p) {
+        const auto& q = pairs[static_cast<std::size_t>(p)].q;
+        active[static_cast<std::size_t>(p)] = changed[static_cast<std::size_t>(q[0])] || changed[static_cast<std::size_t>(q[1])] || changed[static_cast<std::size_t>(q[2])] ||
+                                              changed[static_cast<std::size_t>(q[3])];
+      }
+    });
+  }
+}
+
+Limited limit(const std::vector<double>& P, const std::vector<std::int32_t>& F, const Topology& top, const std::vector<double>& step, const Options& o) {
+  const std::size_t n = P.size() / 3;
+  const double reach = o.reach > 0 ? o.reach : 2 * o.separation + top.meanEdge;
+  const double least = o.least > 0 ? o.least : 1e-3 * top.meanEdge;
+  Limited out;
+  out.scale.assign(n, 1.0);
+  out.step = step;
+  if (n == 0 || F.empty() || !(reach > 0)) return out;
+  std::vector<double>& s = out.scale;
+  const Grid grid = buildGrid(P, F, top, step, reach);   // the whole step's boxes hold every share of it
+  const std::vector<Pair> pairs = allPairs(grid, F, top, Consider{P, step, o, reach, least});
+  out.rounds = rounds(P, step, pairs, s, o);
+  out.pairs = static_cast<std::int64_t>(pairs.size());
+  for (std::size_t v = 0; v < n; ++v) {
+    for (std::size_t a = 0; a < 3; ++a) out.step[3 * v + a] = s[v] * step[3 * v + a];
+    if (s[v] == 0 && (step[3 * v] != 0 || step[3 * v + 1] != 0 || step[3 * v + 2] != 0)) ++out.held;
+  }
+  return out;
+}
+
+}  // namespace
+
+Limited limitStep(const std::vector<double>& positions, const std::vector<std::int32_t>& faces, const std::vector<double>& step, const Options& options) {
+  check(positions, faces, step, options);
+  return limit(positions, faces, topology(positions, faces), step, options);
+}
+
+Flowed flowToward(const std::vector<double>& positions, const std::vector<std::int32_t>& faces, const std::vector<double>& target, const Flow& flow) {
+  check(positions, faces, target, flow.barrier);
+  if (!(flow.stepShare > 0) || !std::isfinite(flow.stepShare)) throw std::invalid_argument("flowToward: `stepShare` is above 0");
+  if (!(flow.tolerance > 0) || !std::isfinite(flow.tolerance)) throw std::invalid_argument("flowToward: `tolerance` is above 0");
+  if (flow.maxSteps < 0) throw std::invalid_argument("flowToward: `maxSteps` is 0 or more");
+  const Topology top = topology(positions, faces);
+  const std::size_t n = positions.size() / 3;
+  const double cap = flow.stepShare * top.meanEdge, near = flow.tolerance * top.meanEdge;
+  Flowed out;
+  out.positions = positions;
+  std::vector<double>& x = out.positions;
+  std::vector<double> step(x.size());
+  std::vector<std::uint8_t> whole(n);
+  const auto left = [&](std::size_t v) {
+    return norm({target[3 * v] - x[3 * v], target[3 * v + 1] - x[3 * v + 1], target[3 * v + 2] - x[3 * v + 2]});
+  };
+  for (; out.steps < flow.maxSteps; ++out.steps) {
+    double largest = 0;
+    for (std::size_t v = 0; v < n; ++v) {
+      const double l = left(v);
+      largest = std::max(largest, l);
+      const double factor = l > cap ? cap / l : 1.0;
+      whole[v] = l <= cap;
+      for (std::size_t a = 0; a < 3; ++a) step[3 * v + a] = factor * (target[3 * v + a] - x[3 * v + a]);
+    }
+    if (largest <= near) break;
+    const Limited allowed = limit(x, faces, top, step, flow.barrier);
+    out.held = allowed.held;
+    double moved = 0;
+    for (std::size_t v = 0; v < n; ++v) {
+      if (whole[v] && allowed.scale[v] == 1) {
+        for (std::size_t a = 0; a < 3; ++a) x[3 * v + a] = target[3 * v + a];
+        moved = std::max(moved, norm({step[3 * v], step[3 * v + 1], step[3 * v + 2]}));
+        continue;
+      }
+      for (std::size_t a = 0; a < 3; ++a) x[3 * v + a] += allowed.step[3 * v + a];
+      moved = std::max(moved, allowed.scale[v] * norm({step[3 * v], step[3 * v + 1], step[3 * v + 2]}));
+    }
+    if (moved <= near) { ++out.steps; break; }
+  }
+  out.reached = 0;
+  out.largestLeft = 0;
+  for (std::size_t v = 0; v < n; ++v) {
+    const double l = left(v);
+    out.largestLeft = std::max(out.largestLeft, l);
+    if (l <= near) ++out.reached;
+  }
+  return out;
+}
+
+}  // namespace nxr::geometry::surface_barrier

@@ -18,6 +18,7 @@
 #include "nxr/exterior_calculus/dec.h"
 #include "nxr/geometry/cell_domains.h"
 #include "nxr/geometry/homology.h"
+#include "nxr/geometry/lattice.h"
 #include "nxr/io/classes/made_objects.h"
 #include "nxr/linear_algebra/expression.h"
 #include "nxr/io/identity.h"
@@ -129,9 +130,10 @@ std::vector<std::string> roles(const std::string& operation, const Json& argumen
   }
   if (operation == "parametric") return {"surface"};
   if (operation == "slice") return {"first_line", "second_line", "manifold", "operator"};
-  if (operation == "repair_white_pial") return {"white", "pial", "record", "passes", "white_crossing_before", "pial_crossing_before", "white_outside_before", "pial_inside_before",
+  if (operation == "repair_white_pial") return {"white", "pial", "record", "white_crossing_before", "pial_crossing_before", "white_outside_before", "pial_inside_before",
                                                 "white_crossing_after", "pial_crossing_after", "white_outside_after", "pial_inside_after",
-                                                "white_pial_crossing_before", "white_pial_crossing_after", "smoothing_time", "smoothed_vertices"};
+                                                "white_pial_crossing_before", "white_pial_crossing_after", "untangle_rounds", "smoothing_time", "smoothed_vertices", "fold_time", "fold_vertices",
+                                                "offset", "steps", "held", "reached", "mean_moved", "largest_moved"};
   if (operation == "repair_shells" || operation == "check_shells") {   // one a shell (the shells' count from the argument), then the record and its fields
     const std::size_t n = arguments.contains("shells") && arguments["shells"].is_array() ? arguments["shells"].size() : 0;
     if (n < 2) return {};   // refused when applied, with the reason
@@ -159,6 +161,7 @@ std::vector<std::string> roles(const std::string& operation, const Json& argumen
     return r;
   }
   if (operation == "register_affine") return {"transition", "record", "loss", "start_pitch", "start_rise", "cut_fraction"};
+  if (operation == "carry_by_transition") return carry_by_transition_roles(arguments);
   if (operation == "exterior_calculus") return {"triangulation", "d0", "d1", "hodge0", "hodge1", "hodge2", "hodge1Inverse", "laplacian", "bending"};
   if (operation == "eigensolve") {
     std::vector<std::string> r{"line", "eigenvalues", "kinds"};
@@ -768,6 +771,139 @@ Made register_affine(const std::shared_ptr<cl::Field>& moving, const std::shared
   return made;
 }
 
+// CARRY_BY_TRANSITION (L-M23 for positions, L-M25 for a field on a lattice): what lies in a transition's FROM volume (its millimetres: surfaces, a field on
+// its lattice) carried into its TO volume. register_affine's transition maps the template's millimetres to the moving volume's, so a template's surfaces and
+// its brain mask are carried onto a subject's volume by it.
+namespace {
+std::vector<std::string> carried_surfaces(const Json& a, const std::string& op) {
+  std::vector<std::string> out;
+  if (!a.contains("surfaces") || a["surfaces"].is_null()) return out;
+  if (!a["surfaces"].is_array()) throw std::invalid_argument(op + ": `surfaces` is a list of surface manifolds' ids, not " + a["surfaces"].dump());
+  for (const auto& id : a["surfaces"]) {
+    if (!id.is_string()) throw std::invalid_argument(op + ": `surfaces` is a list of surface manifolds' ids, not " + a["surfaces"].dump());
+    out.push_back(id.get<std::string>());
+  }
+  return out;
+}
+bool carries_field(const Json& a) { return a.contains("field") && !a["field"].is_null(); }
+}  // namespace
+
+std::vector<std::string> carry_by_transition_roles(const Json& a) {
+  std::vector<std::string> r;
+  try {
+    const std::size_t k = carried_surfaces(a, "carry_by_transition").size();
+    for (std::size_t i = 0; i < k; ++i) r.push_back("surface_" + std::to_string(i));
+  } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
+  if (carries_field(a)) r.push_back("field");
+  return r;
+}
+
+Json carry_by_transition_parameters(const Json& a) {
+  const std::string op = "carry_by_transition: ";
+  Json p = Json::object();
+  if (!carries_field(a)) {
+    for (const char* key : {"interpolation", "level", "fill"})
+      if (a.contains(key) && !a[key].is_null()) throw std::invalid_argument(op + "`" + key + "` reads a field: give `field`, or leave `" + key + "` out");
+    return p;
+  }
+  const std::string interpolation = a.contains("interpolation") && a["interpolation"].is_string() ? a["interpolation"].get<std::string>() : std::string();
+  if (interpolation != "nearest" && interpolation != "trilinear")
+    throw std::invalid_argument(op + "`interpolation` is \"nearest\" or \"trilinear\" (it has no default), not " + (a.contains("interpolation") ? a["interpolation"].dump() : std::string("missing")));
+  p["interpolation"] = interpolation;
+  p["fill"] = number_argument(a, "fill", op, 0.0);
+  if (!std::isfinite(p["fill"].get<double>())) throw std::invalid_argument(op + "`fill` is a finite value");
+  if (a.contains("level") && !a["level"].is_null()) {
+    const double level = number_argument(a, "level", op, std::nullopt);
+    if (!std::isfinite(level)) throw std::invalid_argument(op + "`level` is a finite value");
+    p["level"] = level;
+  }
+  return p;
+}
+
+Json carry_by_transition_ids(const Json& a) {
+  const std::string op = "carry_by_transition";
+  io::Inputs inputs{{"transition", {text_argument(a, "transition", op)}}};
+  const auto surfaces = carried_surfaces(a, op);
+  if (!surfaces.empty()) inputs["surfaces"] = surfaces;
+  if (carries_field(a)) inputs["field"] = {text_argument(a, "field", op)};
+  if (surfaces.empty() && !carries_field(a)) throw std::invalid_argument(op + ": nothing to carry: give `surfaces`, `field` or both");
+  const Json parameters = carry_by_transition_parameters(a);
+  const std::string derivation = io::derivation_id("L-M23", inputs, parameters, "carry_by_transition 1");
+  Json made = Json::object();
+  for (const auto& role : carry_by_transition_roles(a)) made[role] = io::made_id(derivation, role);
+  return made;
+}
+
+Made carry_by_transition(const std::shared_ptr<cl::Operator>& transition, const std::vector<std::shared_ptr<cl::Manifold>>& surfaces, const std::shared_ptr<cl::Field>& field,
+                         const Json& a) {
+  const std::string op = "carry_by_transition: ";
+  if (!transition || transition->row().value("layout", std::string()) != "transition")
+    throw std::invalid_argument(op + "`transition` is an operator of layout transition (register_affine's: the template's millimetres to the moving volume's)");
+  const Json parameters = carry_by_transition_parameters(a);
+  const Json ids = carry_by_transition_ids(a);
+  const auto from = std::get<std::shared_ptr<cl::Manifold>>(transition->relation("from_manifold")), to = std::get<std::shared_ptr<cl::Manifold>>(transition->relation("to_manifold"));
+  const std::vector<double> m = doubles_of(*transition->array("values"));   // [3 x 4] row-major: to_mm = M from_mm + b
+  if (m.size() != 12) throw std::invalid_argument(op + "`transition` holds " + std::to_string(m.size()) + " values, not one affine [3 x 4]");
+  const Json fromFrame = frame_of(from), toFrame = frame_of(to);
+  Made made;
+  for (std::size_t s = 0; s < surfaces.size(); ++s) {   // L-M23: each vertex through the affine, the faces kept
+    const auto& surface = surfaces[s];
+    if (!surface || surface->kind() != std::optional<std::string>("surface")) throw std::invalid_argument(op + "`surfaces` are surface manifolds");
+    const Json own = frame_of(surface);
+    if (own.is_object() && fromFrame.is_object() && own.value("name", std::string()) != fromFrame.value("name", std::string()))
+      throw std::invalid_argument(op + "'" + surface->name() + "' lies in " + own.value("name", std::string()) + ", not in the transition's from system " + fromFrame.value("name", std::string()));
+    std::vector<double> positions = doubles_of(*surface->array("positions"));
+    for (std::size_t v = 0; v < positions.size() / 3; ++v) {
+      const double p[3] = {positions[3 * v], positions[3 * v + 1], positions[3 * v + 2]};
+      for (std::size_t r = 0; r < 3; ++r) positions[3 * v + r] = m[4 * r] * p[0] + m[4 * r + 1] * p[1] + m[4 * r + 2] * p[2] + m[4 * r + 3];
+    }
+    std::vector<std::int32_t> faces = ints_of(*surface->array("faces"));
+    const auto V = static_cast<std::int64_t>(positions.size() / 3), F = static_cast<std::int64_t>(faces.size() / 3);
+    made.push_back(cl::Manifold::surface(cl::memory_source(std::move(positions), {V, 3}), cl::memory_source(std::move(faces), {F, 3}), surface->name() + " carried", nullptr,
+                                         Json(), toFrame, ids["surface_" + std::to_string(s)].get<std::string>()));
+  }
+  if (field) {   // L-M25: the TO lattice's voxels read in the FROM lattice through one composed affine: to voxel -> to mm -> from mm (the inverse) -> from voxel
+    const VolumeField source = volume_of_field(field, "carry_by_transition", "field");
+    if (source.lattice->id() != from->id())
+      throw std::invalid_argument(op + "`field` (" + field->name() + ") lies on '" + source.lattice->name() + "', not on the transition's from volume '" + from->name() + "'");
+    VolumeField target;   // the TO lattice's counts and voxel-to-mm (its values are not read)
+    {
+      const Json shape = to->property("shape");
+      if (!shape.is_array() || shape.size() != 3) throw std::invalid_argument(op + "the volume '" + to->name() + "' states no shape");
+      for (std::size_t k = 0; k < 3; ++k) target.volume.counts[k] = shape[k].get<std::int64_t>();
+      const Json transform = to->property("voxel_to_mm");
+      if (!transform.is_array() || transform.size() != 4) throw std::invalid_argument(op + "the volume '" + to->name() + "' states no voxel_to_mm");
+      for (std::size_t r = 0; r < 4; ++r)
+        for (std::size_t c = 0; c < 4; ++c) target.volume.voxel_to_mm[4 * r + c] = transform[r][c].get<double>();
+    }
+    Eigen::Matrix4d A = Eigen::Matrix4d::Identity(), toVoxel, fromVoxel;
+    for (int r = 0; r < 3; ++r)
+      for (int c = 0; c < 4; ++c) A(r, c) = m[static_cast<std::size_t>(4 * r + c)];
+    for (int r = 0; r < 4; ++r)
+      for (int c = 0; c < 4; ++c) {
+        toVoxel(r, c) = target.volume.voxel_to_mm[static_cast<std::size_t>(4 * r + c)];
+        fromVoxel(r, c) = source.volume.voxel_to_mm[static_cast<std::size_t>(4 * r + c)];
+      }
+    const Eigen::Matrix4d composed = fromVoxel.inverse() * A.inverse() * toVoxel;
+    std::array<double, 16> targetToSource{};
+    for (int r = 0; r < 4; ++r)
+      for (int c = 0; c < 4; ++c) targetToSource[static_cast<std::size_t>(4 * r + c)] = composed(r, c);
+    const bool nearest = parameters["interpolation"].get<std::string>() == "nearest";
+    std::vector<double> values = geometry::lattice::resample(source.volume.values, source.volume.counts, target.volume.counts, targetToSource,
+                                                             nearest ? geometry::lattice::Interpolation::nearest : geometry::lattice::Interpolation::trilinear,
+                                                             geometry::lattice::Outside::fill, parameters["fill"].get<double>());
+    std::string unit = field->property("unit").is_string() ? field->property("unit").get<std::string>() : std::string();
+    if (parameters.contains("level")) {   // at or above the level: 1, else 0 (a mask)
+      const double level = parameters["level"].get<double>();
+      for (double& x : values) x = x >= level ? 1.0 : 0.0;
+      unit = "1";
+    }
+    const auto cells = static_cast<std::int64_t>(values.size());
+    made.push_back(cl::Field::made(to, cl::memory_source(std::move(values), {cells}), field->name() + " carried", "scalar", unit, ids["field"].get<std::string>()));
+  }
+  return made;
+}
+
 // REPAIR_WHITE_PIAL (L-M29)
 Json repair_white_pial_parameters(const Json& a) {
   const std::string op = "repair_white_pial: ";
@@ -790,13 +926,22 @@ Json repair_white_pial_parameters(const Json& a) {
     if (!a["smoothing_rings"].is_number_integer() || a["smoothing_rings"].get<std::int64_t>() < 0) throw std::invalid_argument(op + "`smoothing_rings` is a whole number of 0 or more, not " + a["smoothing_rings"].dump());
     rings = a["smoothing_rings"].get<std::int64_t>();
   }
-  return Json{{"gap", gap}, {"max_rounds", whole_argument(a, "max_rounds", op, 100)}, {"max_passes", whole_argument(a, "max_passes", op, 4)}, {"smoothing_times", times}, {"smoothing_rings", rings}};
+  // the flow back toward the input under the non-crossing barrier
+  const geometry::surface_repair::RepairFlow flow;
+  const double share = number_argument(a, "share", op, flow.share), step_share = number_argument(a, "step_share", op, flow.stepShare),
+               tolerance = number_argument(a, "tolerance", op, flow.tolerance), least = number_argument(a, "least", op, flow.least);
+  if (!(share > 0 && share < 1)) throw std::invalid_argument(op + "`share` is between 0 and 1");
+  if (!(step_share > 0)) throw std::invalid_argument(op + "`step_share` is above 0");
+  if (!(tolerance > 0)) throw std::invalid_argument(op + "`tolerance` is above 0");
+  if (!(least >= 0) || !std::isfinite(least)) throw std::invalid_argument(op + "`least` is a distance of 0 or more (0: a thousandth of the mean edge)");
+  return Json{{"gap", gap}, {"max_rounds", whole_argument(a, "max_rounds", op, 100)}, {"smoothing_times", times}, {"smoothing_rings", rings},
+              {"share", share}, {"least", least}, {"step_share", step_share}, {"tolerance", tolerance}, {"max_steps", whole_argument(a, "max_steps", op, flow.maxSteps)}};
 }
 
 Json repair_white_pial_ids(const Json& a) {
   const std::string op = "repair_white_pial";
   const io::Inputs inputs{{"white", {text_argument(a, "white", op)}}, {"pial", {text_argument(a, "pial", op)}}};
-  return derived_ids("L-M29", inputs, repair_white_pial_parameters(a), "repair_white_pial 1", op);
+  return derived_ids("L-M29", inputs, repair_white_pial_parameters(a), "repair_white_pial 2", op);
 }
 
 Made repair_white_pial(const std::shared_ptr<cl::Manifold>& white, const std::shared_ptr<cl::Manifold>& pial, const Json& a) {
@@ -808,8 +953,14 @@ Made repair_white_pial(const std::shared_ptr<cl::Manifold>& white, const std::sh
     geometry::surface_repair::Smoothing smoothing;
     smoothing.times = parameters["smoothing_times"].get<std::vector<double>>();
     smoothing.rings = parameters["smoothing_rings"].get<std::int64_t>();
+    geometry::surface_repair::RepairFlow flow;
+    flow.share = parameters["share"].get<double>();
+    flow.least = parameters["least"].get<double>();
+    flow.stepShare = parameters["step_share"].get<double>();
+    flow.tolerance = parameters["tolerance"].get<double>();
+    flow.maxSteps = parameters["max_steps"].get<std::int64_t>();
     repaired = geometry::surface_repair::repairWhitePial(pair.white, pair.pial, pair.faces, parameters["gap"].get<double>(), parameters["max_rounds"].get<std::int64_t>(),
-                                                         parameters["max_passes"].get<std::int64_t>(), smoothing);
+                                                         smoothing, flow);
   } catch (const std::invalid_argument& e) {
     throw std::invalid_argument(op + e.what());
   }
@@ -822,16 +973,18 @@ Made repair_white_pial(const std::shared_ptr<cl::Manifold>& white, const std::sh
                                        Json(), frame_of(pial), ids["pial"].get<std::string>()));
   if (const auto betti = betti_of(std::static_pointer_cast<cl::Manifold>(made.front())))   // the two surfaces share their faces: one set of numbers, kept for both
     for (const auto& surface : made) std::static_pointer_cast<cl::Manifold>(surface)->keep_homology(*betti);
-  const auto& first = repaired.passes.empty() ? geometry::surface_repair::Pass{} : repaired.passes.front();
   const auto count = [](std::int64_t n) { return static_cast<double>(n); };
+  const std::string unit = unit_of(white);
   put_record(made, ids, "repair",
-             {{"passes", count(static_cast<std::int64_t>(repaired.passes.size())), "1"},
-              {"white_crossing_before", count(first.whiteCrossing), "1"}, {"pial_crossing_before", count(first.pialCrossing), "1"},
-              {"white_outside_before", count(first.whiteOutside), "1"}, {"pial_inside_before", count(first.pialInside), "1"},
+             {{"white_crossing_before", count(repaired.whiteCrossingBefore), "1"}, {"pial_crossing_before", count(repaired.pialCrossingBefore), "1"},
+              {"white_outside_before", count(repaired.whiteOutsideBefore), "1"}, {"pial_inside_before", count(repaired.pialInsideBefore), "1"},
               {"white_crossing_after", count(repaired.whiteCrossingAfter), "1"}, {"pial_crossing_after", count(repaired.pialCrossingAfter), "1"},
               {"white_outside_after", count(repaired.whiteOutsideAfter), "1"}, {"pial_inside_after", count(repaired.pialInsideAfter), "1"},
               {"white_pial_crossing_before", count(repaired.betweenCrossingBefore), "1"}, {"white_pial_crossing_after", count(repaired.betweenCrossingAfter), "1"},
-              {"smoothing_time", repaired.smoothingTime, "1"}, {"smoothed_vertices", count(repaired.smoothedVertices), "1"}});
+              {"untangle_rounds", count(repaired.untangleRounds), "1"}, {"smoothing_time", repaired.smoothingTime, "1"}, {"smoothed_vertices", count(repaired.smoothedVertices), "1"},
+              {"fold_time", repaired.foldTime, "1"}, {"fold_vertices", count(repaired.foldVertices), "1"},
+              {"offset", repaired.offset, unit}, {"steps", count(repaired.steps), "1"}, {"held", count(repaired.held), "1"}, {"reached", count(repaired.reached), "1"},
+              {"mean_moved", repaired.meanMoved, unit}, {"largest_moved", repaired.largestMoved, unit}});
   return made;
 }
 

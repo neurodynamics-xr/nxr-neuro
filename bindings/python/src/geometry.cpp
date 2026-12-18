@@ -20,6 +20,7 @@
 #include "nxr/formats/geometry.h"
 #include "nxr/geometry/lattice.h"
 #include "nxr/geometry/surface_measures.h"
+#include "nxr/geometry/surface_barrier.h"
 #include "nxr/geometry/surface_repair.h"
 #include "nxr/geometry/volume_registration.h"
 
@@ -391,36 +392,67 @@ nb::dict remove_self_intersections(const Array2<double>& positions, const Array2
 }
 
 nb::dict repair_white_pial(const Array2<double>& white, const Array2<double>& pial, const Array2<int32_t>& faces, double gap, std::int64_t max_rounds,
-                           std::int64_t max_passes, const std::vector<double>& smoothing_times, std::int64_t smoothing_rings) {
+                           const std::vector<double>& smoothing_times, std::int64_t smoothing_rings, double share, double least, double step_share, double tolerance, std::int64_t max_steps) {
   check3(white, faces);
   check3(pial, faces);
   sr::Smoothing smoothing;
   smoothing.times = smoothing_times;
   smoothing.rings = smoothing_rings;
+  sr::RepairFlow flow;
+  flow.share = share;
+  flow.least = least;
+  flow.stepShare = step_share;
+  flow.tolerance = tolerance;
+  flow.maxSteps = max_steps;
   sr::RepairedPair r;
-  { nb::gil_scoped_release release; r = sr::repairWhitePial(flat(white), flat(pial), flat(faces), gap, max_rounds, max_passes, smoothing); }
+  { nb::gil_scoped_release release; r = sr::repairWhitePial(flat(white), flat(pial), flat(faces), gap, max_rounds, smoothing, flow); }
   const size_t n = r.white.size() / 3;
-  nb::list passes;
-  for (const auto& p : r.passes) {
-    nb::dict d;
-    d["white_crossing"] = p.whiteCrossing;
-    d["pial_crossing"] = p.pialCrossing;
-    d["white_outside"] = p.whiteOutside;
-    d["pial_inside"] = p.pialInside;
-    passes.append(d);
-  }
   nb::dict out;
   out["white"] = own_array(std::move(r.white), {n, 3});
   out["pial"] = own_array(std::move(r.pial), {n, 3});
-  out["passes"] = passes;
+  out["white_crossing_before"] = r.whiteCrossingBefore;
+  out["pial_crossing_before"] = r.pialCrossingBefore;
+  out["white_outside_before"] = r.whiteOutsideBefore;
+  out["pial_inside_before"] = r.pialInsideBefore;
+  out["white_pial_crossing_before"] = r.betweenCrossingBefore;
   out["white_crossing_after"] = r.whiteCrossingAfter;
   out["pial_crossing_after"] = r.pialCrossingAfter;
   out["white_outside_after"] = r.whiteOutsideAfter;
   out["pial_inside_after"] = r.pialInsideAfter;
-  out["white_pial_crossing_before"] = r.betweenCrossingBefore;
   out["white_pial_crossing_after"] = r.betweenCrossingAfter;
+  out["untangle_rounds"] = r.untangleRounds;
   out["smoothing_time"] = r.smoothingTime;
   out["smoothed_vertices"] = r.smoothedVertices;
+  out["fold_time"] = r.foldTime;
+  out["fold_vertices"] = r.foldVertices;
+  out["offset"] = r.offset;
+  out["steps"] = r.steps;
+  out["held"] = r.held;
+  out["reached"] = r.reached;
+  out["mean_moved"] = r.meanMoved;
+  out["largest_moved"] = r.largestMoved;
+  return out;
+}
+
+nb::dict limit_step(const Array2<double>& positions, const Array2<int32_t>& faces, const Array2<double>& step, double separation, double share, double least, double reach,
+                    std::int64_t max_rounds, std::int64_t max_iterations) {
+  check3(positions, faces);
+  nxr::geometry::surface_barrier::Options o;
+  o.separation = separation;
+  o.share = share;
+  o.least = least;
+  o.reach = reach;
+  o.maxRounds = max_rounds;
+  o.maxIterations = max_iterations;
+  nxr::geometry::surface_barrier::Limited r;
+  { nb::gil_scoped_release release; r = nxr::geometry::surface_barrier::limitStep(flat(positions), flat(faces), flat(step), o); }
+  const size_t n = r.scale.size();
+  nb::dict out;
+  out["step"] = own_array(std::move(r.step), {n, 3});
+  out["scale"] = own_array(std::move(r.scale), {n});
+  out["pairs"] = r.pairs;
+  out["rounds"] = r.rounds;
+  out["held"] = r.held;
   return out;
 }
 
@@ -455,8 +487,9 @@ void bind_geometry(nb::module_& m) {
   m.def("geometry_selfIntersections", &self_intersections, arg("positions"), arg("faces"));
   m.def("geometry_surfaceDistance", &surface_distance, arg("a_positions"), arg("a_faces"), arg("b_positions"), arg("b_faces"), arg("points"), arg("seed"));
   m.def("geometry_removeSelfIntersections", &remove_self_intersections, arg("positions"), arg("faces"), arg("max_rounds"));
-  m.def("geometry_repairWhitePial", &repair_white_pial, arg("white"), arg("pial"), arg("faces"), arg("gap"), arg("max_rounds"), arg("max_passes"), arg("smoothing_times"),
-        arg("smoothing_rings"));
+  m.def("geometry_repairWhitePial", &repair_white_pial, arg("white"), arg("pial"), arg("faces"), arg("gap"), arg("max_rounds"), arg("smoothing_times"),
+        arg("smoothing_rings"), arg("share"), arg("least"), arg("step_share"), arg("tolerance"), arg("max_steps"));
+  m.def("geometry_limitStep", &limit_step, arg("positions"), arg("faces"), arg("step"), arg("separation"), arg("share"), arg("least"), arg("reach"), arg("max_rounds"), arg("max_iterations"));
   m.def("geometry_sampleMillimetres", &sample_millimetres, arg("values"), arg("counts"), arg("voxel_to_mm"), arg("points"), arg("interpolation"), arg("outside"), arg("fill"));
   m.def("geometry_sampleWithGradient", &sample_with_gradient, arg("values"), arg("counts"), arg("voxel_to_mm"), arg("points"), arg("outside"), arg("fill"));
   m.def("geometry_bettiOfTriangleMesh", &homology_of_triangles, arg("faces"), arg("n_vertices"));

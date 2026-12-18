@@ -1,5 +1,5 @@
 // nxr::geometry::surface_repair: self-intersections removed by local averaging, then a white and pial pair put on the right sides of each other
-// (synthetic spheres).
+// (synthetic spheres, and the tight folds of #385).
 #include "check.h"
 #include "synthetic_meshes.h"
 #include "nxr/geometry/surface_measures.h"
@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <random>
 #include <fstream>
 #include <map>
 #include <stdexcept>
@@ -29,6 +30,39 @@ int highest(const Mesh& s) {
   int top = 0;
   for (int i = 1; i < s.nV(); ++i) if (s.V[3 * i + 2] > s.V[3 * top + 2]) top = i;
   return top;
+}
+
+// TIGHT FOLDS (issue #385): a sphere of radius 10 with `sulci` narrow slits along its meridians, each a flat-bottomed valley of depth 4 and half width 0.25 in the pial
+// (exp(-(d / w)^8), d the distance from the slit's line along the parallel, fading to the poles as sin^2 of the colatitude) and wider by the thickness 0.3 in the
+// white, whose crown is 0.3 inside; the gyri between the slits are thin, so each white gyrus has the pial's banks within one edge on both sides. Both surfaces
+// then get independent noise of `noise` mean edges (mt19937's raw output). A real cortex's tight sulci in miniature.
+struct Pair {
+  std::vector<double> white, pial;
+  std::vector<int32_t> faces;
+};
+Pair tightFolds(int level, int sulci, double noise, unsigned seed) {
+  const Mesh unit = icosphere(level);
+  const double R = 10, depth = 4, half = 0.25, thickness = 0.3;
+  Pair p;
+  p.faces = unit.F;
+  p.white.resize(unit.V.size());
+  p.pial.resize(unit.V.size());
+  const double period = 2 * M_PI / sulci;
+  for (int v = 0; v < unit.nV(); ++v) {
+    const double* u = &unit.V[3 * v];
+    const double colatitude = std::acos(std::clamp(u[2], -1.0, 1.0)), longitude = std::atan2(u[1], u[0]);
+    double offset = std::fmod(longitude + M_PI / sulci, period);
+    if (offset < 0) offset += period;
+    const double d = R * std::abs(offset - period / 2) * std::sin(colatitude), fade = std::pow(std::sin(colatitude), 2);
+    const double rp = R - depth * fade * std::exp(-std::pow(d / half, 8)), rw = R - thickness - depth * fade * std::exp(-std::pow(d / (half + thickness), 8));
+    for (int a = 0; a < 3; ++a) { p.pial[3 * v + a] = rp * u[a]; p.white[3 * v + a] = rw * u[a]; }
+  }
+  Mesh pial{p.pial, p.faces};
+  const double edge = meanEdge(pial);
+  std::mt19937 g(seed);
+  for (double& x : p.pial) x += noise * edge * gauss(g);
+  for (double& x : p.white) x += noise * edge * gauss(g);
+  return p;
 }
 
 void clean_sphere_unchanged() {
@@ -64,7 +98,7 @@ void pushed_through_vertex_repaired() {
       for (int a = 0; a < 3; ++a) CHECK(r.positions[3 * i + a] == s.V[3 * i + a]);
 }
 
-// white vertices pushed out through the pial: put back inside it by `gap`, nothing else moves
+// white vertices pushed out through the pial: the white is kept, and the pial regrown from it ends outside it everywhere; away from the bumps it is back on its input
 void white_through_pial_repaired() {
   const Mesh pial = scaled(icosphere(3), 12);
   Mesh white = scaled(icosphere(3), 10);
@@ -74,17 +108,29 @@ void white_through_pial_repaired() {
   CHECK_EQ(count(sm::outside(white.V, pial.V, pial.F)), 5);
   const double gap = 0.1;
   const auto r = sr::repairWhitePial(white.V, pial.V, white.F, gap);
-  CHECK_EQ(count(sm::outside(r.white, pial.V, pial.F)), 0);
-  CHECK_EQ(r.whiteOutsideAfter, 0);
-  CHECK_EQ(r.pialInsideAfter, 0);
-  CHECK(r.pial == pial.V);
-  CHECK(!r.passes.empty() && r.passes[0].whiteOutside == 5);
-  for (int i = 0; i < white.nV(); ++i) {
-    const bool moved = std::find(std::begin(pushed), std::end(pushed), i) != std::end(pushed);
-    const double radius = std::sqrt(r.white[3 * i] * r.white[3 * i] + r.white[3 * i + 1] * r.white[3 * i + 1] + r.white[3 * i + 2] * r.white[3 * i + 2]);
-    if (moved) CHECK(radius < 12 && radius > 11);
-    else for (int a = 0; a < 3; ++a) CHECK(r.white[3 * i + a] == white.V[3 * i + a]);
+  CHECK_EQ(r.whiteOutsideBefore, 5);
+  CHECK_EQ(count(sm::outside(r.white, r.pial, pial.F)), 0);
+  CHECK(r.whiteOutsideAfter == 0 && r.pialInsideAfter == 0 && r.betweenCrossingAfter == 0 && r.whiteCrossingAfter == 0 && r.pialCrossingAfter == 0);
+  CHECK(r.white == white.V);   // the white has no crossing of its own and flows back onto itself
+  CHECK(r.offset > 0 && r.offset <= 2 * gap && r.steps > 0);
+  // every pushed vertex lies inside the regrown pial, off it; a pial vertex far from every bump is back on its input
+  const auto c = sm::closestPoints(r.pial, pial.F, r.white);
+  for (int i : pushed) CHECK(c.distance[static_cast<std::size_t>(i)] > 0);
+  std::int64_t back = 0, far = 0;
+  for (int i = 0; i < pial.nV(); ++i) {
+    double nearest = 1e300;
+    for (int j : pushed) {
+      double d2 = 0;
+      for (int a = 0; a < 3; ++a) d2 += std::pow(pial.V[3 * i + a] - pial.V[3 * j + a], 2);
+      nearest = std::min(nearest, std::sqrt(d2));
+    }
+    if (nearest < 6) continue;
+    ++far;
+    bool same = true;
+    for (int a = 0; a < 3; ++a) same = same && std::abs(r.pial[3 * i + a] - pial.V[3 * i + a]) < 1e-9;
+    back += same;
   }
+  CHECK(far > 0 && back == far);
 }
 
 double smallest_area(const std::vector<double>& V, const std::vector<std::int32_t>& F) {
@@ -98,8 +144,7 @@ double smallest_area(const std::vector<double>& V, const std::vector<std::int32_
   return least;
 }
 
-// a white vertex and its ring pushed out, all within one pial vertex's normal cone: they share that closest point, and moving each along the
-// normal by its own signed distance keeps them apart (snapping them to the closest point would collapse their faces to zero area)
+// a white vertex and its ring pushed out, all within one pial vertex's normal cone: the pial regrown around them, no face collapsed
 void white_patch_kept_apart() {
   const Mesh pial = scaled(icosphere(3), 12);
   Mesh white = scaled(icosphere(3), 10);
@@ -115,15 +160,16 @@ void white_patch_kept_apart() {
   for (int i : patch)
     for (int a = 0; a < 3; ++a) white.V[3 * i + a] = c[a] * 16.0 / 12.0 + 0.05 * (white.V[3 * i + a] - white.V[3 * centre + a]);
   CHECK(count(sm::outside(white.V, pial.V, pial.F)) == static_cast<std::int64_t>(patch.size()));
-  const auto r = sr::repairWhitePial(white.V, pial.V, white.F, 0.1, 100, 1);   // one pass: the move itself, before any later pass
-  CHECK(smallest_area(r.white, white.F) > 1e-6);
+  const auto r = sr::repairWhitePial(white.V, pial.V, white.F, 0.1);
+  CHECK(smallest_area(r.white, white.F) > 1e-6 && smallest_area(r.pial, white.F) > 1e-6);
+  CHECK(r.whiteOutsideAfter == 0 && r.betweenCrossingAfter == 0 && r.whiteCrossingAfter == 0 && r.pialCrossingAfter == 0);
 }
 
 void clean_pair_unchanged() {
   const Mesh white = scaled(icosphere(3), 10), pial = scaled(icosphere(3), 12);
   const auto r = sr::repairWhitePial(white.V, pial.V, white.F, 0.1);
   CHECK(r.white == white.V && r.pial == pial.V);
-  CHECK_EQ(r.passes.size(), std::size_t(1));
+  CHECK(r.offset == 0 && r.steps == 0);
 }
 
 void sizes_refused() {
@@ -131,7 +177,7 @@ void sizes_refused() {
   bool refused = false;
   try { sr::repairWhitePial(white.V, pial.V, white.F, 0.1); } catch (const std::invalid_argument&) { refused = true; }
   CHECK(refused);
-  // a gap of 0 would leave a moved pial vertex ON the white, which counts as inside: the passes would never settle
+  // a gap of 0 is refused: the barrier would keep no room between the surfaces
   const Mesh same = scaled(icosphere(3), 12);
   bool zeroGap = false;
   try { sr::repairWhitePial(white.V, same.V, white.F, 0.0); } catch (const std::invalid_argument&) { zeroGap = true; }
@@ -161,53 +207,41 @@ struct Table {
   }
 };
 
-// a noisy pair the passes leave crossing each other with every vertex on its right side: the crossing patches smoothed, the first time that works kept
-void smoothing_fallback_golden() {
+// noisy pairs (test/golden/repair_smoothing_golden.txt, made by gen_repair_smoothing.py) that cross each other with every vertex on its right side: repaired fully
+void noisy_pairs_golden() {
   Table g;
   CHECK(g.read(std::string(NXR_TEST_GOLDEN_DIR) + "/repair_smoothing_golden.txt"));
   if (g.rows.empty()) return;
   std::vector<std::int32_t> faces;
   for (double v : g.flat("faces")) faces.push_back(static_cast<std::int32_t>(v));
-  sr::Smoothing smoothing;
-  smoothing.times = g.rows.at("times").at(0);
-  smoothing.rings = static_cast<std::int64_t>(g.one("rings"));
   for (int k = 0; k < static_cast<int>(g.one("case_count")); ++k) {
     const std::string at = "_" + std::to_string(k);
     const auto white = g.flat("white" + at), pial = g.flat("pial" + at);
-    // without the fallback: the prototype's leftover (between-surface crossings only)
-    const auto bare = sr::repairWhitePial(white, pial, faces, g.one("gap"), 100, 4, sr::Smoothing{{}, 2});
-    CHECK_EQ(bare.betweenCrossingBefore, static_cast<std::int64_t>(g.one("before" + at, 2)));
-    CHECK_EQ(bare.betweenCrossingAfter, static_cast<std::int64_t>(g.one("after_passes" + at, 2)));
-    CHECK(bare.betweenCrossingAfter > 0 && bare.whiteCrossingAfter == 0 && bare.pialCrossingAfter == 0 && bare.whiteOutsideAfter == 0 && bare.pialInsideAfter == 0);
-    CHECK(bare.smoothingTime == 0 && bare.smoothedVertices == 0);
-    // with it
-    const auto r = sr::repairWhitePial(white, pial, faces, g.one("gap"), 100, 4, smoothing);
-    CHECK(r.smoothingTime == g.one("time" + at));   // the first time (0.001) leaves crossings and is passed over
-    CHECK_EQ(r.smoothedVertices, static_cast<std::int64_t>(g.one("patch" + at)));
+    const auto r = sr::repairWhitePial(white, pial, faces, g.one("gap"));
+    CHECK_EQ(r.betweenCrossingBefore, static_cast<std::int64_t>(g.one("before" + at, 2)));
+    CHECK(r.betweenCrossingBefore > 0);
     CHECK(r.betweenCrossingAfter == 0 && r.whiteCrossingAfter == 0 && r.pialCrossingAfter == 0 && r.whiteOutsideAfter == 0 && r.pialInsideAfter == 0);
-    CHECK_EQ(count(sm::selfIntersections(r.white, faces)), std::int64_t(0));
-    double sums[2][3] = {{0, 0, 0}, {0, 0, 0}};
-    for (std::size_t v = 0; v < r.white.size() / 3; ++v)
-      for (std::size_t a = 0; a < 3; ++a) { sums[0][a] += r.white[3 * v + a]; sums[1][a] += r.pial[3 * v + a]; }
-    for (std::size_t a = 0; a < 3; ++a) {
-      CHECK(std::abs(sums[0][a] - g.one("white_sum" + at, a)) < 1e-6);
-      CHECK(std::abs(sums[1][a] - g.one("pial_sum" + at, a)) < 1e-6);
-    }
-    // only the patch moved: a vertex far from every crossing keeps its place
-    std::int64_t moved = 0, same = 0;
-    for (std::size_t v = 0; v < white.size() / 3; ++v) {
-      bool equal = true;
-      for (std::size_t a = 0; a < 3; ++a) equal = equal && r.white[3 * v + a] == white[3 * v + a] && r.pial[3 * v + a] == pial[3 * v + a];
-      (equal ? same : moved) += 1;
-    }
-    CHECK(same > 0 && moved > 0);
+    CHECK(r.meanMoved > 0 && r.largestMoved >= r.meanMoved);
   }
+}
+
+// TIGHT FOLDS (#385): the passes and their smoothing fallback left 4 faces of the white crossing the pial on this pair; the regrown pial leaves none
+void tight_folds_repaired() {
+  const Pair p = tightFolds(4, 24, 0.10, 2);
+  const auto r = sr::repairWhitePial(p.white, p.pial, p.faces, 0.1);
+  CHECK(r.betweenCrossingBefore > 0 && r.whiteCrossingBefore > 0);
+  CHECK_EQ(r.betweenCrossingAfter, 0);
+  CHECK(r.whiteCrossingAfter == 0 && r.pialCrossingAfter == 0 && r.whiteOutsideAfter == 0 && r.pialInsideAfter == 0);
+  CHECK_EQ(count(sm::selfIntersections(r.white, p.faces)), 0);
+  CHECK_EQ(count(sm::selfIntersections(r.pial, p.faces)), 0);
+  std::printf("tight folds: fold time %g on %lld vertices; between %lld -> %lld, offset %.4f, %lld steps, %lld held, moved mean %.4f largest %.4f\n", r.foldTime, (long long)r.foldVertices, (long long)r.betweenCrossingBefore,
+              (long long)r.betweenCrossingAfter, r.offset, (long long)r.steps, (long long)r.held, r.meanMoved, r.largestMoved);
 }
 
 void smoothing_refused() {
   const Mesh white = scaled(icosphere(3), 10), pial = scaled(icosphere(3), 12);
   const auto refused = [&](const sr::Smoothing& s) {
-    try { sr::repairWhitePial(white.V, pial.V, white.F, 0.1, 100, 4, s); } catch (const std::invalid_argument&) { return true; }
+    try { sr::repairWhitePial(white.V, pial.V, white.F, 0.1, 100, s); } catch (const std::invalid_argument&) { return true; }
     return false;
   };
   CHECK(refused(sr::Smoothing{{1.0, 1.0}, 2}));   // increasing times
@@ -216,6 +250,7 @@ void smoothing_refused() {
   const auto clean = sr::repairWhitePial(white.V, pial.V, white.F, 0.1);   // a clean pair needs no fallback: none runs
   CHECK(clean.smoothingTime == 0 && clean.betweenCrossingBefore == 0 && clean.betweenCrossingAfter == 0);
 }
+
 
 }  // namespace
 
@@ -227,7 +262,8 @@ int main() {
   white_patch_kept_apart();
   clean_pair_unchanged();
   sizes_refused();
-  smoothing_fallback_golden();
+  noisy_pairs_golden();
+  tight_folds_repaired();
   smoothing_refused();
   return nxrtest::finish("test_surface_repair");
 }

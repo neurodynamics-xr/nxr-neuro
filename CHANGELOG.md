@@ -3,6 +3,22 @@
 ## Unreleased (0.5.26 to 0.5.39)
 
 ### Added
+- THE MAKE `carry_by_transition` (L-M23, L-M25): what lies in a transition's from volume carried into its to volume: surfaces vertex by vertex through the
+  affine (faces kept, in the to volume's coordinate system) and a field on the from lattice read at every voxel of the to lattice through the composed inverse
+  (`interpolation` nearest or trilinear with no default, `fill`, and `level` for a mask). With register_affine's transition it carries a template's surfaces and
+  brain mask onto a subject's volume. Python `Session.carry_by_transition`, web `session.carry_by_transition`. Test: `test_make_carry_by_transition`.
+- THE NON-CROSSING BARRIER (L-M29, `nxr/geometry/surface_barrier.h`): `limitStep(positions, faces, step, options)` returns the part of a proposed step a triangle mesh may take
+  without any point coming closer to a face, or edge to an edge, than its floor (conservative advancement of point-face and edge-edge pairs, per-vertex shares of the step), and
+  `flowToward` moves a mesh toward targets under it; Python `limitStep`. Its candidate pairs are bounded for any shares of the step (two surfaces moving together, one
+  stopped, are still tested), and `least` (a thousandth of the mean edge by default) is the least distance a pair is let come to, so a pair pulled together step after
+  step does not close down to rounding. `closestOnTriangle` and `segmentDistanceSquared` are public in `surface_measures.h`.
+  Its pair search is indexed and batched: one grid of the step's swept boxes (inflated by a quarter of the reach, cells of the reach), each cell's points against
+  its faces and edges against its edges on the process's threads, each pair tested once, and a pair kept only when its distance less the most its distance can
+  fall under any shares of the step, max(|u_i|, |u_j|, |u_i - u_j|) over a vertex of each side, is below its floor (a pair whose vertices do not move is never
+  kept). A smooth step of two 163,842-vertex spheres takes about 0.6 s.
+  `repairWhitePial` starts the white from a crossing-free state: where the untangling leaves crossings (or a crease folded past a half turn), the white is
+  smoothed over those vertices, widening to the whole surface (and there doubling the last time while it is not enough, at most 16 times), until it crosses
+  nothing, then flows back toward its input under the barrier with the pial.
 - **Cross-spectra as fields on a product M x M** (#388; `nxr/exterior_calculus/product_complex.h`, `product_fields.h`; L-M40, L-D11, L-H03, L-E13, L-E14, L-M41, L-D12, L-M42, L-E15, proposals): the product of cell complexes with the Leibniz derivative, star and Laplacian; a field on a product held dense, factored (its draws) or in modes, with swap, pullback to the diagonal, phase current, near-diagonal pairs, separable gain and product Laplacian; the session makes `cross_spectrum`, `product_swap`, `diagonal_pullback`, `phase_current`, `near_diagonal`, `product_gain`, `product_laplacian` and `product_complex`, the nodes `geometry.product_*`, and the Python and web methods of the same names. The sensor, source and connectome flow nodes read their cross-spectra through the product's operators (`readPairs`); their outputs are unchanged.
 - SMALL GEOMETRY FUNCTIONS ON ARRAYS: `homology(faces, n_vertices)` and `homologyOfMask(mask)` (L-ME19, with `verticesInNoFace`); `eulerCharacteristic(faces, n_vertices)` on arrays; `surfaceArrays(..., isolated_vertices)`
   (`"refuse"` by default, naming the vertices in no face; `"drop"` builds on the others and returns `vertexMap` and `isolatedVertices`, which count in b0 and in chi); `sampleMillimetres` and
@@ -144,6 +160,11 @@
   rows of `positions`. A region read of a component's rows is the parent's rows. The union reads back whole, and the stored layout is unchanged. Test: `test_component_arrays`.
 
 ### Changed
+- `repair_white_pial` (L-M29, `repairWhitePial`) REGROWS THE PIAL FROM THE WHITE under the non-crossing barrier: the white untangled (its smoothing fallback when averaging leaves
+  crossings, and its creases folded past a half turn smoothed), the pial started just outside it (each vertex along a direction on the outer side of every face around it),
+  and both flowed back toward the inputs, so no crossing appears and the white stays inside the pial. This fixes the white faces left
+  crossing the pial on tight folds (#385). The passes and `max_passes` are gone; the options `share`, `least`, `step_share`, `tolerance` and `max_steps` are new; the record's `passes` is
+  replaced by `untangle_rounds`, `fold_time`, `fold_vertices`, `offset`, `steps`, `held`, `reached`, `mean_moved` and `largest_moved`. The derivation is `repair_white_pial 2`: ids made before differ.
 - A LABELLING IS AN INTEGER FIELD into its lookup table (`Field::labelling`, its parts `Field::parts`; Python `Field.labelling`, `.parts`; wasm
   `Field.labelling`, `.parts`), and the MEASUREMENTS of a selection's parts are FIELDS on those parts: `Subject::measurements` returns the field kept
   under the measurement's key (`measurement_key`); the session stores a field on a lookup table with `keep_object`. A lookup table's id is its
