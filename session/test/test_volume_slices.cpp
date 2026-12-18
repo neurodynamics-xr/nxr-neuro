@@ -85,6 +85,10 @@ int main() {
       CHECK(lines && lines->operation == "product" && lines->of.size() == 2 && lines->of[0]->id() == first->id() && lines->of[1]->id() == second->id());
       CHECK(first->id() == volume->id() + "#" + names[later] && second->id() == volume->id() + "#" + names[earlier]);
       CHECK(plane->property("n_vertices") == shape[earlier] * shape[later]);
+      // a product has no kind of its own, read as an object or as its properties (once kept, its rows must not call it points)
+      CHECK(!plane->kind());
+      CHECK(plane->properties()["kind"].is_null());
+      CHECK(plane->properties()["factors"].size() == 2);
       CHECK(plane->property("slice_of") == (Json{{"volume", volume->id()}, {"axis", names[axis]}, {"axis_position", axis}, {"index", index}}));
       CHECK(plane->property("coordinate_system") == volume->property("coordinate_system"));
       CHECK(restriction->form() == "restriction" && restriction->property("library") == "L-M14" && restriction->property("linear") == true);

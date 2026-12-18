@@ -95,6 +95,10 @@ std::optional<Json> manifold_properties(const Database& db, const std::string& i
     if (path.rfind(prefix, 0) == 0)
       coordinate_system = Json{{"name", path.substr(prefix.size())}, {"unit", unit.is_string() && !unit.get<std::string>().empty() ? unit : Json()}};
   }
+  // a product (a made product, or a volume's slice) has no kind of its own: what it is, is its factors (Manifold::kind says the same)
+  const auto made = db.one("SELECT output FROM object WHERE id = ?", {Value(id)});
+  const auto output = made ? opt_text(*made, "output") : std::nullopt;
+  const bool product = output == std::optional<std::string>("product") || output == std::optional<std::string>("slice");
   std::string kind = "points";
   if (placed) kind = "volume";   // a lattice of voxels (its cells those of the lattice), not a tetrahedral mesh
   else if (m->rank == 3) kind = "tetrahedral";
@@ -113,7 +117,7 @@ std::optional<Json> manifold_properties(const Database& db, const std::string& i
   for (const auto& c : orm::cells_key(db, id))
     if (!c.dual) n[c.degree] = c.n;
   Json p;
-  p["kind"] = kind;
+  p["kind"] = product ? Json() : Json(kind);
   p["rank"] = m->rank;
   p["n_vertices"] = n[0];
   p["n_edges"] = n[1];
