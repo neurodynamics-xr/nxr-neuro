@@ -26,6 +26,7 @@ import { primalRankOf } from '../cellField'
 import { PointSprites } from '../PointSprites'
 import { rampSample } from '../colormap-node'
 import type { Surface } from '../Surface'
+import type { VolumeStyle } from '../Volume'
 import type { GridPlacement } from '../placement/gridPlacement'
 import type { LinePlacement } from '../placement/linePlacement'
 import type { MeshPlacement } from '../placement/meshPlacement'
@@ -44,6 +45,9 @@ export interface DrawOptions {
   /** the range the colour map spans (default: the values' own range, from a CPU array) */
   clim?: Limits
   opacity?: number
+  /** a field on a volume: how it is drawn (density, mip, iso, slices; the Volume's default when absent) and, for slices, where the three planes cross */
+  style?: VolumeStyle
+  slices?: readonly [number, number, number]
   /** a solid colour: a Manifold alone, a Selection's mask */
   color?: string
   visible?: boolean
@@ -180,7 +184,7 @@ function drawField(axes: Axes, field: Field, options: DrawOptions): Drawable {
       const values = valuesOf(field)
       const shape = attribute(manifold, 'shape') as number[]
       expect(field, shape.reduce((a, b) => a * b, 1), 1, values, 'the volume')
-      const v = axes.volume(values.source, placement, { clim: options.clim ?? (values.array ? rangeOf(values.array) : undefined) })
+      const v = axes.volume(values.source, placement, { clim: options.clim ?? (values.array ? rangeOf(values.array) : undefined), ...(options.style ? { style: options.style } : {}), ...(options.slices ? { slices: options.slices } : {}) })
       return finish(v, options)
     }
     case 'points': {
