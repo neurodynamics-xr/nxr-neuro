@@ -1,6 +1,7 @@
 // nxr::geometry::surface_repair — see nxr/geometry/surface_repair.h.
 #include "nxr/geometry/surface_repair.h"
 
+#include "nxr/geometry/surface_barrier.h"
 #include "nxr/geometry/surface_measures.h"
 #include "nxr/core/parallel.h"
 
@@ -105,22 +106,6 @@ Untangled untangle(std::vector<double> P, const std::vector<std::int32_t>& F, co
   return out;
 }
 
-// the points on the wrong side of the surface (`side` +1: outside, signed distance s > 0; -1: inside, s <= 0, the complement of sm::outside) moved along the
-// surface's normal at their closest point until their signed distance is `offset` (q + (offset - s) n): a point keeps its offset across the normal, so points
-// sharing a closest point (a vertex's or an edge's) are not collapsed onto it. One closest-point query finds the side and the move. Returns how many moved.
-std::int64_t pushToSide(std::vector<double>& points, int wrongSide, const std::vector<double>& surface, const std::vector<std::int32_t>& F, double offset) {
-  const sm::Closest c = sm::closestPoints(surface, F, points);
-  std::int64_t moved = 0;
-  for (std::size_t q = 0; q < c.distance.size(); ++q) {
-    double signedDistance = 0;
-    for (int a = 0; a < 3; ++a) signedDistance += (points[3 * q + static_cast<std::size_t>(a)] - c.point[3 * q + static_cast<std::size_t>(a)]) * c.normal[3 * q + static_cast<std::size_t>(a)];
-    if ((signedDistance > 0) != (wrongSide > 0)) continue;
-    for (int a = 0; a < 3; ++a) points[3 * q + static_cast<std::size_t>(a)] += (offset - signedDistance) * c.normal[3 * q + static_cast<std::size_t>(a)];
-    ++moved;
-  }
-  return moved;
-}
-
 std::vector<std::uint8_t> inside(const std::vector<double>& points, const std::vector<double>& surface, const std::vector<std::int32_t>& F) {
   std::vector<std::uint8_t> in = sm::outside(points, surface, F);
   for (auto& x : in) x = x ? 0 : 1;
@@ -135,34 +120,6 @@ Untangled removeSelfIntersections(const std::vector<double>& positions, const st
 }
 
 namespace {
-
-// the passes: each surface's self-intersections removed, then the white vertices outside the pial and the pial vertices inside the white moved by their signed
-// distance, until one pass finds nothing (`settled`) or `maxPasses` have run
-struct Run {
-  std::vector<double> white, pial;
-  std::vector<Pass> passes;
-};
-Run runPasses(std::vector<double> white, std::vector<double> pial, const std::vector<std::int32_t>& faces, const Neighbours& nb, double gap, std::int64_t maxRounds,
-              std::int64_t maxPasses) {
-  Run out;
-  out.white = std::move(white);
-  out.pial = std::move(pial);
-  bool settled = false;
-  for (std::int64_t p = 0; p < maxPasses && !settled; ++p) {
-    Pass pass;
-    Untangled w = untangle(std::move(out.white), faces, nb, maxRounds);
-    Untangled q = untangle(std::move(out.pial), faces, nb, maxRounds);
-    pass.whiteCrossing = w.crossingBefore;
-    pass.pialCrossing = q.crossingBefore;
-    out.white = std::move(w.positions);
-    out.pial = std::move(q.positions);
-    pass.whiteOutside = pushToSide(out.white, +1, out.pial, faces, -gap);
-    pass.pialInside = pushToSide(out.pial, -1, out.white, faces, gap);
-    out.passes.push_back(pass);
-    settled = pass.whiteCrossing == 0 && pass.pialCrossing == 0 && pass.whiteOutside == 0 && pass.pialInside == 0;
-  }
-  return out;
-}
 
 // what is left: the faces crossing their own surface, the faces crossing the other surface, the vertices on the wrong side; and the vertices they touch
 struct Left {
@@ -230,63 +187,232 @@ std::vector<double> smoothPatch(const std::vector<double>& x, const Neighbours& 
   return out;
 }
 
+// the white's self-intersections removed: the averaging, then (when it leaves any) the smoothing fallback, each time from what the averaging left
+struct UntangledWhite {
+  std::vector<double> positions;
+  std::int64_t rounds = 0, crossing = 0, smoothedVertices = 0;
+  double smoothingTime = 0;
+};
+UntangledWhite untangleWhite(const std::vector<double>& white, const std::vector<std::int32_t>& faces, const Neighbours& nb, std::int64_t maxRounds, const Smoothing& smoothing) {
+  UntangledWhite out;
+  Untangled first = untangle(white, faces, nb, maxRounds);
+  out.rounds = first.rounds;
+  out.crossing = first.crossingAfter;
+  out.positions = std::move(first.positions);
+  if (out.crossing == 0 || smoothing.times.empty()) return out;
+  std::vector<std::uint8_t> patch(white.size() / 3, 0);
+  const std::vector<std::uint8_t> bad = sm::selfIntersections(out.positions, faces);
+  for (std::size_t f = 0; f < bad.size(); ++f)
+    if (bad[f]) for (std::size_t k = 0; k < 3; ++k) patch[static_cast<std::size_t>(faces[3 * f + k])] = 1;
+  for (std::int64_t r = 0; r < smoothing.rings; ++r) {
+    std::vector<std::uint8_t> grown = patch;
+    for (std::size_t v = 0; v < patch.size(); ++v)
+      if (patch[v])
+        for (std::int64_t j = nb.start[v]; j < nb.start[v + 1]; ++j) grown[static_cast<std::size_t>(nb.of[static_cast<std::size_t>(j)])] = 1;
+    patch.swap(grown);
+  }
+  // each time's run is independent: all at once, then taken in the order of the times
+  const std::size_t times = smoothing.times.size();
+  std::vector<Untangled> runs(times);
+  nxr::core::forRanges(static_cast<std::int64_t>(times), static_cast<int>(times), [&](std::int64_t begin, std::int64_t end) {
+    for (std::int64_t k = begin; k < end; ++k)
+      runs[static_cast<std::size_t>(k)] = untangle(smoothPatch(out.positions, nb, patch, smoothing.times[static_cast<std::size_t>(k)]), faces, nb, maxRounds);
+  });
+  for (std::size_t k = 0; k < times; ++k) {
+    if (!(runs[k].crossingAfter < out.crossing)) continue;
+    out.crossing = runs[k].crossingAfter;
+    out.positions = std::move(runs[k].positions);
+    out.rounds = first.rounds + runs[k].rounds;
+    out.smoothingTime = smoothing.times[k];
+    out.smoothedVertices = ones(patch);
+    if (out.crossing == 0) break;
+  }
+  return out;
+}
+
+// each vertex's OFFSET DIRECTION: a unit vector on the outer side of every face around it where one exists (so a small move along it takes the vertex off the
+// surface without crossing its own fan): from the area-weighted normal, turned toward the face it is least on the outside of, for at most 64 turns, until its
+// least dot product with a face's unit normal is at least `kVisible` (or no turn improves it)
+constexpr double kVisible = 0.25;
+struct Directions {
+  std::vector<double> direction;    // [n x 3]
+  std::vector<double> least;        // [n] the least dot product of the direction with a face's unit normal around the vertex (above 0: on the outer side of all)
+};
+Directions offsetDirections(const std::vector<double>& P, const std::vector<std::int32_t>& F) {
+  const std::size_t n = P.size() / 3, nf = F.size() / 3;
+  std::vector<double> faceNormal(3 * nf, 0.0), sum(P.size(), 0.0);
+  std::vector<std::vector<std::int32_t>> around(n);
+  for (std::size_t f = 0; f < nf; ++f) {
+    const auto a = static_cast<std::size_t>(F[3 * f]), b = static_cast<std::size_t>(F[3 * f + 1]), c = static_cast<std::size_t>(F[3 * f + 2]);
+    double e1[3], e2[3];
+    for (std::size_t x = 0; x < 3; ++x) { e1[x] = P[3 * b + x] - P[3 * a + x]; e2[x] = P[3 * c + x] - P[3 * a + x]; }
+    const double cr[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]};   // twice the area along the normal
+    const double l = std::sqrt(cr[0] * cr[0] + cr[1] * cr[1] + cr[2] * cr[2]);
+    for (std::size_t x = 0; x < 3; ++x) faceNormal[3 * f + x] = l > 0 ? cr[x] / l : 0.0;
+    for (const std::size_t v : {a, b, c}) {
+      for (std::size_t x = 0; x < 3; ++x) sum[3 * v + x] += cr[x];
+      around[v].push_back(static_cast<std::int32_t>(f));
+    }
+  }
+  Directions out;
+  out.direction.assign(P.size(), 0.0);
+  out.least.assign(n, -1.0);
+  nxr::core::forRanges(static_cast<std::int64_t>(n), nxr::core::processThreads(), [&](std::int64_t begin, std::int64_t end) {
+    for (auto v = static_cast<std::size_t>(begin); v < static_cast<std::size_t>(end); ++v) {
+      double d[3] = {sum[3 * v], sum[3 * v + 1], sum[3 * v + 2]};
+      const auto unit = [](double* x) {
+        const double l = std::sqrt(x[0] * x[0] + x[1] * x[1] + x[2] * x[2]);
+        if (l > 0) for (int k = 0; k < 3; ++k) x[k] /= l;
+        return l > 0;
+      };
+      if (!unit(d)) continue;
+      const auto least = [&](const double* x, std::size_t& which) {
+        double m = 2;
+        for (const std::int32_t f : around[v]) {
+          const double* m3 = &faceNormal[3 * static_cast<std::size_t>(f)];
+          const double dot = x[0] * m3[0] + x[1] * m3[1] + x[2] * m3[2];
+          if (dot < m) { m = dot; which = static_cast<std::size_t>(f); }
+        }
+        return m;
+      };
+      std::size_t worst = 0;
+      double best = least(d, worst);
+      for (int turn = 0; turn < 64 && best < kVisible; ++turn) {
+        double e[3];
+        for (std::size_t x = 0; x < 3; ++x) e[x] = d[x] + 0.5 * faceNormal[3 * worst + x];
+        if (!unit(e)) break;
+        std::size_t w = 0;
+        const double m = least(e, w);
+        if (!(m > best)) break;
+        for (int x = 0; x < 3; ++x) d[x] = e[x];
+        best = m;
+        worst = w;
+      }
+      for (std::size_t x = 0; x < 3; ++x) out.direction[3 * v + x] = d[x];
+      out.least[v] = best;
+    }
+  });
+  return out;
+}
+
+// the two surfaces as one mesh: the pial's faces after the white's vertices
+std::vector<std::int32_t> bothFaces(const std::vector<std::int32_t>& faces, std::size_t vertices) {
+  std::vector<std::int32_t> out = faces;
+  for (const std::int32_t v : faces) out.push_back(v + static_cast<std::int32_t>(vertices));
+  return out;
+}
+
 }  // namespace
 
 RepairedPair repairWhitePial(const std::vector<double>& white, const std::vector<double>& pial, const std::vector<std::int32_t>& faces, double gap,
-                             std::int64_t maxRounds, std::int64_t maxPasses, const Smoothing& smoothing) {
+                             std::int64_t maxRounds, const Smoothing& smoothing, const RepairFlow& flow) {
   check(white, faces);
   check(pial, faces);
   if (white.size() != pial.size()) throw std::invalid_argument("repairWhitePial: the white and the pial have different vertex counts");
-  // > 0: a vertex moved to signed distance 0 counts as on the wrong side (outside is s > 0), so a gap of 0 never settles
-  if (!(gap > 0)) throw std::invalid_argument("repairWhitePial: `gap` is a positive distance");
-  if (maxPasses < 1) throw std::invalid_argument("repairWhitePial: at least one pass");
+  if (!(gap > 0) || !std::isfinite(gap)) throw std::invalid_argument("repairWhitePial: `gap` is a positive distance");
   if (smoothing.rings < 0) throw std::invalid_argument("repairWhitePial: the smoothing's rings are 0 or more");
   for (std::size_t k = 0; k < smoothing.times.size(); ++k)
     if (!(smoothing.times[k] > 0) || !std::isfinite(smoothing.times[k]) || (k > 0 && !(smoothing.times[k] > smoothing.times[k - 1])))
       throw std::invalid_argument("repairWhitePial: the smoothing's times are above 0 and increasing");
-  const Neighbours nb = neighbours(static_cast<std::int64_t>(white.size() / 3), faces);
   RepairedPair out;
-  out.betweenCrossingBefore = measure(white, pial, faces).between;
-  const Run first = runPasses(white, pial, faces, nb, gap, maxRounds, maxPasses);
-  Run kept = first;
-  Left left = measure(first.white, first.pial, faces);
-  // the fallback: smooth the crossing patches, then the passes again, each time from what the first passes left
-  if (left.total() > 0 && !smoothing.times.empty()) {
-    std::vector<std::uint8_t> patch = left.vertices;
-    for (std::int64_t r = 0; r < smoothing.rings; ++r) {
-      std::vector<std::uint8_t> grown = patch;
-      for (std::size_t v = 0; v < patch.size(); ++v)
-        if (patch[v])
-          for (std::int64_t j = nb.start[v]; j < nb.start[v + 1]; ++j) grown[static_cast<std::size_t>(nb.of[static_cast<std::size_t>(j)])] = 1;
-      patch.swap(grown);
-    }
-    const std::int64_t patchSize = ones(patch);
-    // each time's run is independent (from what the first passes left): all run at once, then taken in the order of the times, as one after another would
-    const std::size_t times = smoothing.times.size();
-    std::vector<Run> runs(times);
-    std::vector<Left> lefts(times);
-    nxr::core::forRanges(static_cast<std::int64_t>(times), static_cast<int>(times), [&](std::int64_t begin, std::int64_t end) {
-      for (std::int64_t k = begin; k < end; ++k) {
-        const double t = smoothing.times[static_cast<std::size_t>(k)];
-        runs[static_cast<std::size_t>(k)] = runPasses(smoothPatch(first.white, nb, patch, t), smoothPatch(first.pial, nb, patch, t), faces, nb, gap, maxRounds, maxPasses);
-        lefts[static_cast<std::size_t>(k)] = measure(runs[static_cast<std::size_t>(k)].white, runs[static_cast<std::size_t>(k)].pial, faces);
+  const Left given = measure(white, pial, faces);
+  out.whiteCrossingBefore = given.whiteCrossing;
+  out.pialCrossingBefore = given.pialCrossing;
+  out.betweenCrossingBefore = given.between;
+  out.whiteOutsideBefore = given.whiteOutside;
+  out.pialInsideBefore = given.pialInside;
+  if (given.total() == 0) {   // nothing to repair
+    out.white = white;
+    out.pial = pial;
+    out.reached = static_cast<std::int64_t>(white.size() / 3) * 2;
+    return out;
+  }
+  namespace sb = nxr::geometry::surface_barrier;
+  sb::Flow barrierFlow;
+  barrierFlow.barrier.separation = gap;
+  barrierFlow.barrier.share = flow.share;
+  barrierFlow.barrier.least = flow.least;
+  barrierFlow.stepShare = flow.stepShare;
+  barrierFlow.tolerance = flow.tolerance;
+  barrierFlow.maxSteps = flow.maxSteps;
+  const std::size_t n = white.size() / 3;
+  const Neighbours nb = neighbours(static_cast<std::int64_t>(n), faces);
+  // 1. the white untangled
+  UntangledWhite w = untangleWhite(white, faces, nb, maxRounds, smoothing);
+  out.untangleRounds = w.rounds;
+  out.smoothingTime = w.smoothingTime;
+  out.smoothedVertices = w.smoothedVertices;
+  // 2. the pial started on the white's outside: each vertex moved along its offset direction by 2 gap, halved at the vertices of every face that crosses (a pial face
+  //    against the pial or the white), at most 20 times
+  Directions directions = offsetDirections(w.positions, faces);
+  // a vertex whose fan no direction leaves on the outer side of every face (a crease folded past a half turn) cannot start the pial off the white without
+  // crossing it: the white is smoothed over those vertices grown by `smoothing.rings` rings (then twice, four and eight times as many while that is not enough), for
+  // each time in turn, the first leaving every fan open and the white uncrossed kept
+  {
+    std::vector<std::uint8_t> folded(n, 0);
+    for (std::size_t v = 0; v < n; ++v) folded[v] = directions.least[v] <= 0;
+    bool open = ones(folded) == 0;
+    for (std::int64_t widen = 0; widen < 4 && !open && !smoothing.times.empty(); ++widen) {
+      std::vector<std::uint8_t> patch = folded;
+      for (std::int64_t r = 0; r < (std::max<std::int64_t>(smoothing.rings, 1) << widen); ++r) {
+        std::vector<std::uint8_t> grown = patch;
+        for (std::size_t v = 0; v < n; ++v)
+          if (patch[v])
+            for (std::int64_t j = nb.start[v]; j < nb.start[v + 1]; ++j) grown[static_cast<std::size_t>(nb.of[static_cast<std::size_t>(j)])] = 1;
+        patch.swap(grown);
       }
-    });
-    for (std::size_t k = 0; k < times; ++k) {
-      if (!(lefts[k].total() < left.total())) continue;   // fewer left than what is kept: kept (a tie keeps the earlier)
-      out.smoothingTime = smoothing.times[k];
-      out.smoothedVertices = patchSize;
-      kept = first;
-      kept.white = std::move(runs[k].white);
-      kept.pial = std::move(runs[k].pial);
-      kept.passes.insert(kept.passes.end(), runs[k].passes.begin(), runs[k].passes.end());
-      left = std::move(lefts[k]);
-      if (left.total() == 0) break;
+      for (const double t : smoothing.times) {
+        std::vector<double> smoothed = smoothPatch(w.positions, nb, patch, t);
+        Directions opened = offsetDirections(smoothed, faces);
+        if (std::any_of(opened.least.begin(), opened.least.end(), [](double x) { return x <= 0; }) || ones(sm::selfIntersections(smoothed, faces)) > 0) continue;
+        w.positions = std::move(smoothed);
+        directions = std::move(opened);
+        out.foldTime = t;
+        out.foldVertices = ones(patch);
+        open = true;
+        break;
+      }
     }
   }
-  out.white = std::move(kept.white);
-  out.pial = std::move(kept.pial);
-  out.passes = std::move(kept.passes);
+  const std::vector<std::int32_t> both = bothFaces(faces, n);
+  const std::size_t nf = faces.size() / 3;
+  std::vector<std::uint8_t> pialFaces(both.size() / 3, 0);
+  std::fill(pialFaces.begin() + static_cast<std::ptrdiff_t>(nf), pialFaces.end(), 1);
+  std::vector<double> start(2 * white.size()), offsets(n, 2 * gap);
+  std::copy(w.positions.begin(), w.positions.end(), start.begin());
+  for (int halving = 0;; ++halving) {
+    for (std::size_t v = 0; v < n; ++v)
+      for (std::size_t x = 0; x < 3; ++x) start[white.size() + 3 * v + x] = w.positions[3 * v + x] + offsets[v] * directions.direction[3 * v + x];
+    const std::vector<std::uint8_t> crossing = sm::selfIntersections(start, both, pialFaces);
+    if (ones(crossing) == 0 || halving == 20) break;
+    std::vector<std::uint8_t> halve(n, 0);
+    for (std::size_t f = 0; f < 2 * nf; ++f)
+      if (crossing[f])
+        for (std::size_t k = 0; k < 3; ++k) halve[static_cast<std::size_t>(faces[3 * (f % nf) + k])] = 1;
+    for (std::size_t v = 0; v < n; ++v)
+      if (halve[v]) offsets[v] *= 0.5;
+  }
+  out.offset = *std::min_element(offsets.begin(), offsets.end());
+  // 3. both flowed toward their input under the barrier
+  std::vector<double> target(2 * white.size());
+  std::copy(white.begin(), white.end(), target.begin());
+  std::copy(pial.begin(), pial.end(), target.begin() + static_cast<std::ptrdiff_t>(white.size()));
+  sb::Flowed flowed = sb::flowToward(start, both, target, barrierFlow);
+  out.steps = flowed.steps;
+  out.held = flowed.held;
+  out.reached = flowed.reached;
+  out.white.assign(flowed.positions.begin(), flowed.positions.begin() + static_cast<std::ptrdiff_t>(white.size()));
+  out.pial.assign(flowed.positions.begin() + static_cast<std::ptrdiff_t>(white.size()), flowed.positions.end());
+  double sum = 0;
+  for (std::size_t v = 0; v < 2 * n; ++v) {
+    double d2 = 0;
+    for (std::size_t x = 0; x < 3; ++x) d2 += (flowed.positions[3 * v + x] - target[3 * v + x]) * (flowed.positions[3 * v + x] - target[3 * v + x]);
+    const double d = std::sqrt(d2);
+    sum += d;
+    out.largestMoved = std::max(out.largestMoved, d);
+  }
+  out.meanMoved = sum / double(2 * n);
+  const Left left = measure(out.white, out.pial, faces);
   out.whiteCrossingAfter = left.whiteCrossing;
   out.pialCrossingAfter = left.pialCrossing;
   out.betweenCrossingAfter = left.between;

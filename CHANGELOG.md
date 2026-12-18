@@ -3,6 +3,11 @@
 ## Unreleased (0.5.26 to 0.5.39)
 
 ### Added
+- THE NON-CROSSING BARRIER (L-M29, `nxr/geometry/surface_barrier.h`): `limitStep(positions, faces, step, options)` returns the part of a proposed step a triangle mesh may take
+  without any point coming closer to a face, or edge to an edge, than its floor (conservative advancement of point-face and edge-edge pairs, per-vertex shares of the step), and
+  `flowToward` moves a mesh toward targets under it; Python `limitStep`. Its candidate pairs are bounded for any shares of the step (two surfaces moving together, one
+  stopped, are still tested), and `least` (a thousandth of the mean edge by default) is the least distance a pair is let come to, so a pair pulled together step after
+  step does not close down to rounding. `closestOnTriangle` and `segmentDistanceSquared` are public in `surface_measures.h`.
 - SMALL GEOMETRY FUNCTIONS ON ARRAYS: `homology(faces, n_vertices)` and `homologyOfMask(mask)` (L-ME19, with `verticesInNoFace`); `eulerCharacteristic(faces, n_vertices)` on arrays; `surfaceArrays(..., isolated_vertices)`
   (`"refuse"` by default, naming the vertices in no face; `"drop"` builds on the others and returns `vertexMap` and `isolatedVertices`, which count in b0 and in chi); `sampleMillimetres` and
   `sampleWithGradient` (L-M25: a volume read at millimetre points, with the trilinear interpolant's gradient in millimetres); `signedDistanceGrid` (L-ME18: the signed distance of a closed surface
@@ -143,6 +148,11 @@
   rows of `positions`. A region read of a component's rows is the parent's rows. The union reads back whole, and the stored layout is unchanged. Test: `test_component_arrays`.
 
 ### Changed
+- `repair_white_pial` (L-M29, `repairWhitePial`) REGROWS THE PIAL FROM THE WHITE under the non-crossing barrier: the white untangled (its smoothing fallback when averaging leaves
+  crossings, and its creases folded past a half turn smoothed), the pial started just outside it (each vertex along a direction on the outer side of every face around it),
+  and both flowed back toward the inputs, so no crossing appears and the white stays inside the pial. This fixes the white faces left
+  crossing the pial on tight folds (#385). The passes and `max_passes` are gone; the options `share`, `least`, `step_share`, `tolerance` and `max_steps` are new; the record's `passes` is
+  replaced by `untangle_rounds`, `fold_time`, `fold_vertices`, `offset`, `steps`, `held`, `reached`, `mean_moved` and `largest_moved`. The derivation is `repair_white_pial 2`: ids made before differ.
 - A LABELLING IS AN INTEGER FIELD into its lookup table (`Field::labelling`, its parts `Field::parts`; Python `Field.labelling`, `.parts`; wasm
   `Field.labelling`, `.parts`), and the MEASUREMENTS of a selection's parts are FIELDS on those parts: `Subject::measurements` returns the field kept
   under the measurement's key (`measurement_key`); the session stores a field on a lookup table with `keep_object`. A lookup table's id is its

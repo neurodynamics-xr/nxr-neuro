@@ -60,6 +60,7 @@ void check(const std::vector<double>& P, const std::vector<std::int32_t>& F, con
     if (F[f] == F[f + 1] || F[f + 1] == F[f + 2] || F[f] == F[f + 2]) throw std::invalid_argument("surface_barrier: a face repeats a vertex");
   if (!(o.separation >= 0) || !std::isfinite(o.separation)) throw std::invalid_argument("surface_barrier: `separation` is a finite distance of 0 or more");
   if (!(o.share > 0 && o.share < 1)) throw std::invalid_argument("surface_barrier: `share` is between 0 and 1");
+  if (!(o.least >= 0) || !std::isfinite(o.least)) throw std::invalid_argument("surface_barrier: `least` is a finite distance of 0 or more");
   if (!(o.reach >= 0) || !std::isfinite(o.reach) || (o.reach > 0 && !(o.reach > 2 * o.separation)))
     throw std::invalid_argument("surface_barrier: `reach` is 0 (its default) or above twice the separation");
   if (o.maxRounds < 0 || o.maxIterations < 1) throw std::invalid_argument("surface_barrier: `maxRounds` is 0 or more and `maxIterations` 1 or more");
@@ -110,15 +111,22 @@ double relativeMotion(std::uint8_t kind, std::array<V3, 4>& u) {
   return std::max(length[0], length[1]) + std::max(length[2], length[3]);
 }
 
-double floorOf(double d0, const Options& o, double reach) {
-  const double f = d0 > o.separation ? o.separation + (1 - o.share) * (d0 - o.separation) : (1 - o.share) * d0;
+// a pair further apart than `least` keeps at least `least`; a pair already closer keeps at least a millionth of `least` (so a pair started near contact and
+// pulled together does not close tenfold a step down to rounding); a pair closer still does not close at all
+constexpr double kTouching = 1e-6;
+double floorOf(double d0, const Options& o, double reach, double least) {
+  double f = d0 > o.separation ? o.separation + (1 - o.share) * (d0 - o.separation) : (1 - o.share) * d0;
+  if (d0 > least) f = std::max(f, least);
+  else if (d0 > kTouching * least) f = std::max(f, kTouching * least);
+  else f = d0;
   return std::min(f, 0.5 * reach);
 }
 
 // the candidate pairs: from a dense grid of the swept boxes (inflated by half the reach) of the points, edges and faces, each pair tested once, in the first
-// cell the two boxes share; kept when it could come within its floor (its start distance less the largest fall of its distance is below the floor)
+// cell the two boxes share; kept when it could come within its floor under any shares of the steps (its start distance less the largest fall of its distance
+// is below the floor)
 std::vector<Pair> candidates(const std::vector<double>& P, const std::vector<std::int32_t>& F, const Topology& top, const std::vector<double>& step, const Options& o,
-                             double reach) {
+                             double reach, double least) {
   const auto n = static_cast<std::int32_t>(P.size() / 3);
   const auto nf = static_cast<std::int32_t>(F.size() / 3);
   const auto ne = static_cast<std::int32_t>(top.edges.size());
@@ -197,8 +205,13 @@ std::vector<Pair> candidates(const std::vector<double>& P, const std::vector<std
       for (std::size_t k = 0; k < 4; ++k) { x[k] = at(P, q[k]); u[k] = vertexStep(q[k]); }
       const double d0 = distance(kind, x);
       if (!(d0 > 0)) return;   // touching or crossing at the start: nothing a limit on the step can keep
-      const double floorAccept = floorOf(d0, o, reach);
-      if (!(d0 - relativeMotion(kind, u) < floorAccept)) return;
+      const double floorAccept = floorOf(d0, o, reach, least);
+      // the largest fall of the distance for ANY shares of the steps in [0, 1] (the motion less its mean bounds it only for equal shares: two banks moving
+      // together may part when one is stopped)
+      std::array<double, 4> length{};
+      for (std::size_t k = 0; k < 4; ++k) length[k] = norm(u[k]);
+      const double fall = kind == 0 ? length[0] + std::max({length[1], length[2], length[3]}) : std::max(length[0], length[1]) + std::max(length[2], length[3]);
+      if (!(d0 - fall < floorAccept)) return;
       mine.push_back({q, kind, floorAccept, floorAccept + kStopBack * (d0 - floorAccept)});
     };
     for (std::int64_t c = begin; c < end; ++c) {
@@ -236,11 +249,12 @@ std::vector<Pair> candidates(const std::vector<double>& P, const std::vector<std
 Limited limit(const std::vector<double>& P, const std::vector<std::int32_t>& F, const Topology& top, const std::vector<double>& step, const Options& o) {
   const std::size_t n = P.size() / 3;
   const double reach = o.reach > 0 ? o.reach : 2 * o.separation + top.meanEdge;
+  const double least = o.least > 0 ? o.least : 1e-3 * top.meanEdge;
   Limited out;
   out.scale.assign(n, 1.0);
   out.step = step;
   if (n == 0 || F.empty() || !(reach > 0)) return out;
-  const std::vector<Pair> pairs = candidates(P, F, top, step, o, reach);
+  const std::vector<Pair> pairs = candidates(P, F, top, step, o, reach, least);
   out.pairs = static_cast<std::int64_t>(pairs.size());
   std::vector<double>& s = out.scale;
   std::vector<std::uint8_t> active(pairs.size(), 1), changed(n, 0);

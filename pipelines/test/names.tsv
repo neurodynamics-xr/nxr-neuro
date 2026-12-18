@@ -241,6 +241,7 @@ python	geometry_outside	nxr::geometry::outside	ok
 python	geometry_registerAffine	nxr::geometry::registerAffine	ok
 python	geometry_removeSelfIntersections	nxr::geometry::removeSelfIntersections	ok
 python	geometry_repairWhitePial	nxr::geometry::repairWhitePial	ok
+python	geometry_limitStep	nxr::geometry::limitStep	ok
 python	geometry_resample	nxr::geometry::lattice::resample	ok
 python	geometry_sample	nxr::geometry::lattice::sample	ok
 python	geometry_sampleMillimetres	nxr::geometry::lattice::sampleMillimetres	ok

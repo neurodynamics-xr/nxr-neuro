@@ -489,9 +489,10 @@ export function coreApi(M, NxrError) {
      *  (levels, iterations, learning_rate, foreground, start_pitches, start_rises, head_level, max_cut); the made ids in the result's arguments.made: transition (an operator from the
      *  template volume's millimetres to the moving volume's: one affine [3 x 4]), record (a manifold of one point) and the scalar fields loss, start_pitch, start_rise, cut_fraction */
     register_affine(moving, template, brain, options = {}) { return this.run('register_affine', given({ moving: idOf(moving), template: idOf(template), brain: idOf(brain), ...options })); }
-    /** a white and pial pair repaired (L-M29) made in the session: `white` and `pial` surfaces of one topology, `gap` (above 0, no default) and the options (max_rounds, max_passes, and the smoothing
-     *  fallback that runs when the passes leave crossings: smoothing_times, smoothing_rings); the made ids in the result's arguments.made: white and pial (the repaired surfaces), record (a manifold of one
-     *  point) and its scalar fields (passes, the counts before and after, white_pial_crossing_before and _after, smoothing_time, smoothed_vertices) */
+    /** a white and pial pair repaired (L-M29) made in the session: `white` and `pial` surfaces of one topology, `gap` (above 0, no default) and the options (max_rounds and
+     *  the white's smoothing fallback, smoothing_times and smoothing_rings; the flow back toward the inputs under the non-crossing barrier, share, least, step_share, tolerance,
+     *  max_steps); the made ids in the result's arguments.made: white and pial (the repaired surfaces), record (a manifold of one point) and its scalar fields (the counts
+     *  before and after, white_pial_crossing_before and _after, untangle_rounds, smoothing_time, smoothed_vertices, fold_time, fold_vertices, offset, steps, held, reached, mean_moved, largest_moved) */
     repair_white_pial(white, pial, gap, options = {}) { return this.run('repair_white_pial', given({ white: idOf(white), pial: idOf(pial), gap, ...options })); }
     /** the cortex's thickness (L-ME18) made in the session: `white` and `pial` surfaces of one topology and `cap` (above 0, no default); the field's id in the result's arguments.made.thickness:
      *  on the pial's vertices, the mean of the distance from each white vertex to the pial and from the pial vertex to the white, capped at `cap` */

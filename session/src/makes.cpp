@@ -121,9 +121,10 @@ std::vector<std::string> roles(const std::string& operation, const Json& argumen
   }
   if (operation == "parametric") return {"surface"};
   if (operation == "slice") return {"first_line", "second_line", "manifold", "operator"};
-  if (operation == "repair_white_pial") return {"white", "pial", "record", "passes", "white_crossing_before", "pial_crossing_before", "white_outside_before", "pial_inside_before",
+  if (operation == "repair_white_pial") return {"white", "pial", "record", "white_crossing_before", "pial_crossing_before", "white_outside_before", "pial_inside_before",
                                                 "white_crossing_after", "pial_crossing_after", "white_outside_after", "pial_inside_after",
-                                                "white_pial_crossing_before", "white_pial_crossing_after", "smoothing_time", "smoothed_vertices"};
+                                                "white_pial_crossing_before", "white_pial_crossing_after", "untangle_rounds", "smoothing_time", "smoothed_vertices", "fold_time", "fold_vertices",
+                                                "offset", "steps", "held", "reached", "mean_moved", "largest_moved"};
   if (operation == "repair_shells" || operation == "check_shells") {   // one a shell (the shells' count from the argument), then the record and its fields
     const std::size_t n = arguments.contains("shells") && arguments["shells"].is_array() ? arguments["shells"].size() : 0;
     if (n < 2) return {};   // refused when applied, with the reason
@@ -743,13 +744,22 @@ Json repair_white_pial_parameters(const Json& a) {
     if (!a["smoothing_rings"].is_number_integer() || a["smoothing_rings"].get<std::int64_t>() < 0) throw std::invalid_argument(op + "`smoothing_rings` is a whole number of 0 or more, not " + a["smoothing_rings"].dump());
     rings = a["smoothing_rings"].get<std::int64_t>();
   }
-  return Json{{"gap", gap}, {"max_rounds", whole_argument(a, "max_rounds", op, 100)}, {"max_passes", whole_argument(a, "max_passes", op, 4)}, {"smoothing_times", times}, {"smoothing_rings", rings}};
+  // the flow back toward the input under the non-crossing barrier
+  const geometry::surface_repair::RepairFlow flow;
+  const double share = number_argument(a, "share", op, flow.share), step_share = number_argument(a, "step_share", op, flow.stepShare),
+               tolerance = number_argument(a, "tolerance", op, flow.tolerance), least = number_argument(a, "least", op, flow.least);
+  if (!(share > 0 && share < 1)) throw std::invalid_argument(op + "`share` is between 0 and 1");
+  if (!(step_share > 0)) throw std::invalid_argument(op + "`step_share` is above 0");
+  if (!(tolerance > 0)) throw std::invalid_argument(op + "`tolerance` is above 0");
+  if (!(least >= 0) || !std::isfinite(least)) throw std::invalid_argument(op + "`least` is a distance of 0 or more (0: a thousandth of the mean edge)");
+  return Json{{"gap", gap}, {"max_rounds", whole_argument(a, "max_rounds", op, 100)}, {"smoothing_times", times}, {"smoothing_rings", rings},
+              {"share", share}, {"least", least}, {"step_share", step_share}, {"tolerance", tolerance}, {"max_steps", whole_argument(a, "max_steps", op, flow.maxSteps)}};
 }
 
 Json repair_white_pial_ids(const Json& a) {
   const std::string op = "repair_white_pial";
   const io::Inputs inputs{{"white", {text_argument(a, "white", op)}}, {"pial", {text_argument(a, "pial", op)}}};
-  return derived_ids("L-M29", inputs, repair_white_pial_parameters(a), "repair_white_pial 1", op);
+  return derived_ids("L-M29", inputs, repair_white_pial_parameters(a), "repair_white_pial 2", op);
 }
 
 Made repair_white_pial(const std::shared_ptr<cl::Manifold>& white, const std::shared_ptr<cl::Manifold>& pial, const Json& a) {
@@ -761,8 +771,14 @@ Made repair_white_pial(const std::shared_ptr<cl::Manifold>& white, const std::sh
     geometry::surface_repair::Smoothing smoothing;
     smoothing.times = parameters["smoothing_times"].get<std::vector<double>>();
     smoothing.rings = parameters["smoothing_rings"].get<std::int64_t>();
+    geometry::surface_repair::RepairFlow flow;
+    flow.share = parameters["share"].get<double>();
+    flow.least = parameters["least"].get<double>();
+    flow.stepShare = parameters["step_share"].get<double>();
+    flow.tolerance = parameters["tolerance"].get<double>();
+    flow.maxSteps = parameters["max_steps"].get<std::int64_t>();
     repaired = geometry::surface_repair::repairWhitePial(pair.white, pair.pial, pair.faces, parameters["gap"].get<double>(), parameters["max_rounds"].get<std::int64_t>(),
-                                                         parameters["max_passes"].get<std::int64_t>(), smoothing);
+                                                         smoothing, flow);
   } catch (const std::invalid_argument& e) {
     throw std::invalid_argument(op + e.what());
   }
@@ -775,16 +791,18 @@ Made repair_white_pial(const std::shared_ptr<cl::Manifold>& white, const std::sh
                                        Json(), frame_of(pial), ids["pial"].get<std::string>()));
   if (const auto betti = betti_of(std::static_pointer_cast<cl::Manifold>(made.front())))   // the two surfaces share their faces: one set of numbers, kept for both
     for (const auto& surface : made) std::static_pointer_cast<cl::Manifold>(surface)->keep_homology(*betti);
-  const auto& first = repaired.passes.empty() ? geometry::surface_repair::Pass{} : repaired.passes.front();
   const auto count = [](std::int64_t n) { return static_cast<double>(n); };
+  const std::string unit = unit_of(white);
   put_record(made, ids, "repair",
-             {{"passes", count(static_cast<std::int64_t>(repaired.passes.size())), "1"},
-              {"white_crossing_before", count(first.whiteCrossing), "1"}, {"pial_crossing_before", count(first.pialCrossing), "1"},
-              {"white_outside_before", count(first.whiteOutside), "1"}, {"pial_inside_before", count(first.pialInside), "1"},
+             {{"white_crossing_before", count(repaired.whiteCrossingBefore), "1"}, {"pial_crossing_before", count(repaired.pialCrossingBefore), "1"},
+              {"white_outside_before", count(repaired.whiteOutsideBefore), "1"}, {"pial_inside_before", count(repaired.pialInsideBefore), "1"},
               {"white_crossing_after", count(repaired.whiteCrossingAfter), "1"}, {"pial_crossing_after", count(repaired.pialCrossingAfter), "1"},
               {"white_outside_after", count(repaired.whiteOutsideAfter), "1"}, {"pial_inside_after", count(repaired.pialInsideAfter), "1"},
               {"white_pial_crossing_before", count(repaired.betweenCrossingBefore), "1"}, {"white_pial_crossing_after", count(repaired.betweenCrossingAfter), "1"},
-              {"smoothing_time", repaired.smoothingTime, "1"}, {"smoothed_vertices", count(repaired.smoothedVertices), "1"}});
+              {"untangle_rounds", count(repaired.untangleRounds), "1"}, {"smoothing_time", repaired.smoothingTime, "1"}, {"smoothed_vertices", count(repaired.smoothedVertices), "1"},
+              {"fold_time", repaired.foldTime, "1"}, {"fold_vertices", count(repaired.foldVertices), "1"},
+              {"offset", repaired.offset, unit}, {"steps", count(repaired.steps), "1"}, {"held", count(repaired.held), "1"}, {"reached", count(repaired.reached), "1"},
+              {"mean_moved", repaired.meanMoved, unit}, {"largest_moved", repaired.largestMoved, unit}});
   return made;
 }
 

@@ -164,6 +164,31 @@ void banks_pushed_together() {
   std::printf("banks: %lld pairs, %lld rounds, %lld held, least distance %.4f\n", (long long)r.pairs, (long long)r.rounds, (long long)r.held, least);
 }
 
+// three sheets: the lower two, close together, take the SAME random step at each vertex (no motion between them), the top one random steps of its own; the
+// middle sheet is stopped by the top one by shares the lower sheet does not share, so the pairs between the lower two must be tested under any shares (a bound
+// on their motion that holds only for equal shares would drop them): nothing crosses
+void sheets_moving_together() {
+  const Mesh lower = patch(8, 1.0, 0), middle = patch(8, 1.0, 0.05), top = patch(8, 1.0, 0.4);
+  const Mesh m = joined(joined(lower, middle), top);
+  const int k = lower.nV();
+  std::mt19937 g(5);
+  for (int trial = 0; trial < 4; ++trial) {
+    std::vector<double> step(m.V.size(), 0);
+    for (int v = 0; v < k; ++v)
+      for (int a = 0; a < 3; ++a) {
+        const double x = a == 2 ? 0.6 + 0.4 * gauss(g) : 0.3 * gauss(g);
+        step[3 * v + a] = x;
+        step[3 * (k + v) + a] = x;
+      }
+    for (int v = 2 * k; v < m.nV(); ++v)
+      for (int a = 0; a < 3; ++a) step[3 * v + a] = a == 2 ? -0.4 + 0.4 * gauss(g) : 0.3 * gauss(g);
+    const auto r = sb::limitStep(m.V, m.F, step);
+    const Mesh after = moved(m, r.step);
+    CHECK_EQ(count(sm::selfIntersections(after.V, after.F)), 0);
+    CHECK(leastVertexFace(after) > 0);
+  }
+}
+
 // a jittered sphere given large random steps: the limited step never makes it cross itself
 void random_steps_never_cross() {
   Mesh s = scaled(jitterSphere(icosphere(3), 0.2, 3), 10);
@@ -207,6 +232,26 @@ void flow_toward_targets() {
   }
 }
 
+// two sheets pulled through each other for 300 steps (no separation): each step a pair may close to a tenth of its distance, so without a least distance
+// the pair would reach rounding (1e-14 after 13 steps) and cross; they stop at the least distance (a thousandth of the mean edge by default, or the one stated)
+void pulled_together_keeps_least() {
+  const Mesh lower = patch(6, 1.0, 0), upper = patch(6, 1.0, 0.3);
+  const Mesh m = joined(lower, upper);
+  std::vector<double> target = m.V;
+  for (int v = 0; v < m.nV(); ++v) target[3 * v + 2] = v < lower.nV() ? 0.6 : -0.3;
+  for (const double least : {0.0, 0.01}) {
+    sb::Flow flow;
+    flow.barrier.least = least;
+    flow.maxSteps = 300;
+    const auto r = sb::flowToward(m.V, m.F, target, flow);
+    const Mesh after{r.positions, m.F};
+    CHECK_EQ(count(sm::selfIntersections(after.V, after.F)), 0);
+    const double kept = leastVertexFace(after), expected = least > 0 ? least : 1e-3 * meanEdge(m);
+    CHECK(kept >= 0.9 * expected);
+    CHECK(kept < 0.3);
+  }
+}
+
 void refused() {
   const Mesh s = icosphere(1);
   const auto refuses = [&](const std::vector<double>& step, const sb::Options& o) {
@@ -217,6 +262,9 @@ void refused() {
   CHECK(refuses(std::vector<double>(3, 0), sb::Options{}));
   sb::Options o;
   o.share = 1;
+  CHECK(refuses(zero, o));
+  o = {};
+  o.least = -1;
   CHECK(refuses(zero, o));
   o = {};
   o.separation = -1;
@@ -236,8 +284,10 @@ int main() {
   edge_falls_onto_edge();
   white_pushed_through_pial();
   banks_pushed_together();
+  sheets_moving_together();
   random_steps_never_cross();
   flow_toward_targets();
+  pulled_together_keeps_least();
   refused();
   return nxrtest::finish("test_surface_barrier");
 }

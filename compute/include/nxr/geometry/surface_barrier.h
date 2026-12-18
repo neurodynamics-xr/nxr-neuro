@@ -25,6 +25,9 @@ namespace nxr::geometry::surface_barrier {
 struct Options {
   double separation = 0;          // the distance (>= 0, in the positions' unit) no pair further apart is brought closer than
   double share = 0.9;             // the share (0 < share < 1) of the room above `separation` one step may close
+  double least = 0;               // the least distance (>= 0, in the positions' unit) no pair further apart is brought closer than, whatever its floor: without
+                                  // it a pair pulled together step after step closes to a tenth each step and reaches rounding; 0: a thousandth of the mean edge.
+                                  // A pair already closer is brought no closer than a millionth of it, and a pair closer still not at all
   double reach = 0;               // the broad phase's reach (> 2 separation): a pair further apart than this all along the step is not tested; 0: 2 separation + the mean edge
   std::int64_t maxRounds = 16;    // rounds of shares before the vertices of unresolved pairs are held still
   std::int64_t maxIterations = 64;   // advancement steps of one pair's time of impact (what it returns when they run out is still safe)
