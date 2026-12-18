@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { gpuHarness, hasWebGPU, type GpuHarness } from '../../testing/gpu'
 import { DescribedComposition } from './describedComposition'
 import type { CompositionDocument, DocumentField, DocumentOperator } from './compositionPlan'
+import { graphLayer } from '../../testing/compositionFixtures'
 
 /**
  * THE TSL ENGINE FOR A DESCRIBED COMPOSITION on this machine's GPU, against known answers computed on the host (synthetic). The charts' device offers
@@ -111,5 +112,29 @@ describe('the TSL engine runs a described composition as its plan states', () =>
     expect(Array.from(await engine.read('m'))).toEqual(Array.from(intensity, (v, k) => 10 * k + v))
     expect(Array.from(await engine.read('p'))).toEqual(Array.from(intensity).flatMap((v) => [2 * v, 3 * v]))
     engine.dispose()
+  })
+  it('a graph convolution layer fused into two steps (stacked maps, the neighbour sum gathered in the root maps\' thread, the epilogue) gives the unfused chain\'s values', async () => {
+    const n = 2000, K = 6, d = graphLayer(n, K)
+    const arrays: Record<string, Float32Array | Int32Array> = {}
+    for (const a of d.arrays) arrays[a.id] = a.dtype === 'int32' ? Int32Array.from({ length: n * K }, (_, i) => (i % K === K - 1 ? -1 : Math.floor((rnd() + 0.5) * n) % n)) : values(a.shape.reduce((x, y) => x * y, 1))
+    const inputs = { x1: values(n * 3), x2: values(n * 2) }
+    // the host's value, in double
+    const map = (w: string, x: Float32Array, ci: number) => { const W = arrays[w]!, y = new Float64Array(n * 4); for (let c = 0; c < n; c++) for (let o = 0; o < 4; o++) for (let i = 0; i < ci; i++) y[c * 4 + o] += W[o * ci + i]! * x[c * ci + i]!; return y }
+    const r = map('rel1/weights', inputs.x1, 3).map((v, k) => v + map('rel2/weights', inputs.x2, 2)[k]!)
+    const table = arrays['ns/table']!, want = new Float64Array(n * 4), root1 = map('root1/weights', inputs.x1, 3), root2 = map('root2/weights', inputs.x2, 2)
+    for (let c = 0; c < n; c++) for (let o = 0; o < 4; o++) {
+      let v = root1[c * 4 + o]! + root2[c * 4 + o]! + arrays['root1/bias']![o]!
+      for (let k = 0; k < K; k++) { const j = table[c * K + k]!; if (j >= 0) v += r[j * 4 + o]! }
+      want[c * 4 + o] = Math.max(0, v * arrays['deg/y']![c]! + arrays['shift/y']![o]!)
+    }
+    const fused = new DescribedComposition(h.renderer, d, { arrays, inputs })
+    expect(fused.plan.steps.map((st) => [st.operator.form, st.gather ? 1 : 0, st.stacked.length, st.epilogue.length])).toEqual([['channel_map', 0, 1, 0], ['channel_map', 1, 1, 0], ['multiply', 0, 0, 2]])
+    const unfused = new DescribedComposition(h.renderer, { ...d, held: d.fields.map((f) => f.id).filter((id) => !['x1', 'x2'].includes(id)) }, { arrays, inputs })
+    expect(unfused.plan.steps).toHaveLength(d.operators.length)
+    fused.run(); unfused.run()
+    const got = await fused.read('out'), chain = await unfused.read('out')
+    expect(relative(got, want)).toBeLessThan(1e-5)
+    expect(relative(got, chain)).toBeLessThan(1e-6)
+    fused.dispose(); unfused.dispose()
   })
 })

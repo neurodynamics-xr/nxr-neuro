@@ -33,9 +33,29 @@ const INTEGER_ROLES = new Set(['table'])
 export interface PlannedField { id: string; name: string; manifold: DocumentManifold; rank: number; channels: number; cells: number; size: number; valueType: string | null }
 /** a step: a form's operator and the pointwise operators applied to its value in the same thread (`role`: which of x, y the running value is) */
 export interface PlannedStep {
-  operator: DocumentOperator; epilogue: { operator: DocumentOperator; role: 'x' | 'y' }[]; output: string
+  /** the step's operator: what its program computes before the epilogue */
+  operator: DocumentOperator
+  /** a channel_map step: the neighbour sum whose value is its `add`, read in the same thread as the sum over the table's neighbours (never written) */
+  gather: DocumentOperator | null
+  /** a channel_map step: the channel_maps after it, each adding its map of another input to the running value (its `add`): one matrix product over the stacked inputs */
+  stacked: DocumentOperator[]
+  /** the pointwise operators applied to its value in the same thread (`role`: which of x, y the running value is) */
+  epilogue: { operator: DocumentOperator; role: 'x' | 'y' }[]
+  output: string
   /** the storage buffers its program binds: its output, its operands (fields and arrays), the other operand of each fused step, and its own scratch buffer */
   storageBuffers: number
+}
+
+/** the fields and arrays a step reads or writes through a buffer, in an order that depends on its structure only: its output; the operator's operands by role;
+ *  the gathered neighbour sum's (x, table); each stacked map's (by role); the other operand of each fused pointwise step. A value fused away (the neighbour sum's,
+ *  each running sum) has no buffer and is not listed. */
+export function stepOperands(step: Pick<PlannedStep, 'operator' | 'gather' | 'stacked' | 'epilogue' | 'output'>): string[] {
+  const fusedAway = new Set<string>([...(step.gather ? [step.gather.output] : []), step.operator.output, ...step.stacked.map((m) => m.output), ...step.epilogue.map((e) => e.operator.output)])
+  fusedAway.delete(step.output)
+  const byRole = (op: DocumentOperator) => Object.keys(op.inputs).sort().map((role) => op.inputs[role]!)
+  const ids = [step.output, ...byRole(step.operator), ...(step.gather ? byRole(step.gather) : []), ...step.stacked.flatMap(byRole),
+    ...step.epilogue.flatMap((e) => { const o = e.role === 'x' ? e.operator.inputs.y : e.operator.inputs.x; return o === undefined ? [] : [o] })]
+  return [...new Set(ids.filter((id) => !fusedAway.has(id)))]
 }
 export interface PlanBytes { arrays: number; inputs: number; held: number; pool: number; /** the partial results of the reductions (small, a program's own, outside the peak) */ scratch: number; peak: number; /** every made field a buffer of its own */ unpooled: number }
 export interface CompositionPlan {
@@ -285,7 +305,12 @@ export function planComposition(doc: CompositionDocument, options: PlanOptions =
   // the inputs: fields read before any operator makes them (a held input is read back from its own buffer)
   const inputs = doc.fields.filter((f) => !made.has(f.id) && (lastRead.has(f.id) || held.has(f.id))).map((f) => f.id)
 
-  // FUSE: a pointwise step whose running value only it reads (and not held) joins the step that makes that value, if its other operand is made earlier
+  // FUSE, so that no value is written and read again when one thread can carry it (each only when the value has one reader, is not held, and every other operand of
+  // the joined operator is made before the step's place):
+  //   GATHER    a neighbour sum read only by a channel_map, as its `add`: the map's thread sums the neighbours (the sparse product inside the dense one);
+  //   STACK     a channel_map whose `add` is this channel_map's value, with no rectifier between: W1 x1 + W2 x2 + ... is one product over the stacked inputs;
+  //   EPILOGUE  a pointwise step (add, multiply, maximum, threshold) on the value.
+  // A step stops growing before it would bind more storage buffers than the device allows.
   const readers = new Map<string, number[]>(), madeAt = new Map<string, number>()
   doc.operators.forEach((op, i) => {
     madeAt.set(op.output, i)
@@ -295,28 +320,44 @@ export function planComposition(doc: CompositionDocument, options: PlanOptions =
   // never share a buffer, and an output never shares one with its step's operands), plus its scratch buffer (a reduction's partial results)
   const limit = options.storageBuffers ?? DEFAULT_STORAGE_BUFFERS
   if (!Number.isInteger(limit) || limit < 1) throw new Error(`options.storageBuffers is a whole number of at least 1, not ${limit}`)
-  const bufferIds = (step: Omit<PlannedStep, 'storageBuffers'>): Set<string> => {
-    const ids = new Set<string>([step.output, ...Object.values(step.operator.inputs)])
-    for (const e of step.epilogue) { const o = e.role === 'x' ? e.operator.inputs.y : e.operator.inputs.x; if (o !== undefined) ids.add(o) }
-    return ids
-  }
   const scratchBuffers = (op: DocumentOperator) => (op.form === 'reduce' ? 1 : 0)
+  const buffersOf = (step: Omit<PlannedStep, 'storageBuffers'>) => stepOperands(step).length + scratchBuffers(step.operator)
+  /** a field made before the operator at `i` (or an input, or an array): a step placed at `i` may read it */
+  const madeBefore = (id: string | undefined, i: number) => id === undefined || !fields.has(id) || (madeAt.get(id) ?? -1) < i
   const steps: PlannedStep[] = [], absorbed = new Set<number>()
   doc.operators.forEach((op, i) => {
     if (absorbed.has(i)) return
-    const step: PlannedStep = { operator: op, epilogue: [], output: op.output, storageBuffers: 0 }
+    const step: PlannedStep = { operator: op, gather: null, stacked: [], epilogue: [], output: op.output, storageBuffers: 0 }
+    const onlyReader = (id: string): number | undefined => { const r = readers.get(id) ?? []; return r.length === 1 && !held.has(id) ? r[0] : undefined }
+    // GATHER: a neighbour sum whose value only a channel_map reads, as its `add`, is summed in that map's thread: the map is placed here, at the neighbour sum
+    if (op.form === 'neighbour_sum') {
+      const k = onlyReader(op.output), c = k === undefined ? undefined : doc.operators[k]!
+      if (c && c.form === 'channel_map' && c.inputs.add === op.output && c.inputs.x !== op.output && Object.values(c.inputs).every((id) => id === op.output || madeBefore(id, i))) {
+        const grown = { ...step, operator: c, gather: op, output: c.output }
+        if (buffersOf(grown) <= limit) { Object.assign(step, grown); absorbed.add(k!) }
+      }
+    }
     for (;;) {
-      const r = readers.get(step.output) ?? []
-      if (r.length !== 1 || held.has(step.output)) break
-      const m = doc.operators[r[0]!]!
+      const k = onlyReader(step.output)
+      if (k === undefined) break
+      const m = doc.operators[k]!
+      // STACK: a channel_map adding its map of another input to this channel_map's value (no rectifier between): one product over the stacked inputs
+      if (step.operator.form === 'channel_map' && step.epilogue.length === 0 && m.form === 'channel_map' && m.inputs.add === step.output && m.inputs.x !== step.output
+        && !(step.stacked.at(-1) ?? step.operator).params.relu && Object.values(m.inputs).every((id) => id === step.output || madeBefore(id, i))) {
+        const grown = { ...step, stacked: [...step.stacked, m], output: m.output }
+        if (buffersOf(grown) > limit) break
+        step.stacked = grown.stacked; step.output = grown.output; absorbed.add(k)
+        continue
+      }
+      // EPILOGUE: a pointwise step on the value, its other operand made earlier
       if (!POINTWISE_FORMS.has(m.form)) break
       const role = m.inputs.x === step.output ? 'x' : 'y', other = role === 'x' ? m.inputs.y : m.inputs.x
-      if (other !== undefined && fields.has(other) && (madeAt.get(other) ?? -1) >= i) break
+      if (!madeBefore(other, i)) break
       const grown = { ...step, epilogue: [...step.epilogue, { operator: m, role } as const], output: m.output }
-      if (bufferIds(grown).size + scratchBuffers(op) > limit) break   // the fused step would bind more buffers than the device allows: the pointwise step runs on its own
-      step.epilogue = grown.epilogue; step.output = grown.output; absorbed.add(r[0]!)
+      if (buffersOf(grown) > limit) break   // the fused step would bind more buffers than the device allows: the pointwise step runs on its own
+      step.epilogue = grown.epilogue; step.output = grown.output; absorbed.add(k)
     }
-    step.storageBuffers = bufferIds(step).size + scratchBuffers(op)
+    step.storageBuffers = buffersOf(step)
     if (step.storageBuffers > limit) {
       throw new Error(`operator '${op.id}' (${op.form}${op.name ? `, ${op.name}` : ''}): its program binds ${step.storageBuffers} storage buffers (its output, ${Object.keys(op.inputs).length} operand(s)${scratchBuffers(op) ? ', a scratch buffer' : ''}); the device allows ${limit} a program`)
     }
@@ -325,7 +366,7 @@ export function planComposition(doc: CompositionDocument, options: PlanOptions =
 
   // the pool: each made field takes the smallest free buffer that fits, else the largest free one grown, else a new one; a buffer goes back after the last step that reads it
   const stepLast = new Map<string, number>()
-  steps.forEach((st, k) => { for (const m of [st.operator, ...st.epilogue.map((e) => e.operator)]) for (const id of Object.values(m.inputs)) if (fields.has(id)) stepLast.set(id, k) })
+  steps.forEach((st, k) => { for (const m of [st.operator, ...(st.gather ? [st.gather] : []), ...st.stacked, ...st.epilogue.map((e) => e.operator)]) for (const id of Object.values(m.inputs)) if (fields.has(id)) stepLast.set(id, k) })
   const slots: number[] = [], occupant: (string | null)[] = [], slotOf = new Map<string, number>()
   steps.forEach((st, i) => {
     const size = fields.get(st.output)!.size

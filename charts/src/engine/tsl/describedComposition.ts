@@ -22,7 +22,7 @@
 import { Fn, If, attributeArray, instanceIndex, int, float, round, storage } from 'three/tsl'
 import type { WebGPURenderer } from 'three/webgpu'
 import { KERNELS, broadcastIndex, thresholdValue } from './compositionKernels'
-import { broadcastOf, planComposition, type CompositionDocument, type CompositionPlan, type DocumentOperator, type PlannedField, type PlannedStep } from './compositionPlan'
+import { broadcastOf, planComposition, stepOperands, type CompositionDocument, type CompositionPlan, type DocumentOperator, type PlannedField, type PlannedStep } from './compositionPlan'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -125,7 +125,9 @@ export class DescribedComposition {
   get programs(): number { return this.#programs.size }
 
   /** what each step is, in order: its form, the forms fused after it, its output field: for timing a kind of step */
-  get stepList(): { form: string; fused: string[]; output: string }[] { return this.plan.steps.map((s) => ({ form: s.operator.form, fused: s.epilogue.map((e) => e.operator.form), output: s.output })) }
+  get stepList(): { form: string; fused: string[]; output: string }[] {
+    return this.plan.steps.map((s) => ({ form: s.operator.form, fused: [...(s.gather ? ['neighbour_sum'] : []), ...s.stacked.map((m) => m.form), ...s.epilogue.map((e) => e.operator.form)], output: s.output }))
+  }
 
   /** one run: every step one dispatch, in as few compute calls as the shared programs allow (a program's buffers are set for its step before its call, so a
    *  call holds each program once); held fields stay on the device. `only` runs the steps it keeps (to time a kind of step) */
@@ -179,11 +181,12 @@ export class DescribedComposition {
   #emit(st: PlannedStep): void {
     const plan = this.plan, op = st.operator, p = op.params ?? {}, field = (id: string) => plan.fields.get(id)!
     // the buffers a step touches, in an order that depends on its structure only: its output, its operands by role, the other operand of each fused step
-    const otherOf = (e: { operator: DocumentOperator; role: 'x' | 'y' }): string | undefined => (e.role === 'x' ? e.operator.inputs.y : e.operator.inputs.x)
-    const ids = [st.output, ...Object.keys(op.inputs).sort().map((role) => op.inputs[role]!), ...st.epilogue.flatMap((e) => { const o = otherOf(e); return o === undefined ? [] : [o] })]
+    const ids = stepOperands(st)
     const shared = [...new Set(ids.map((id) => this.#buffers.get(id)))]
     const describe = (id: string) => (plan.fields.has(id) ? [field(id).channels, shapeOf(field(id).manifold)] : [plan.arrays.get(id)!.dtype, plan.arrays.get(id)!.shape])
-    const key = JSON.stringify([op.form, p, ids.map(describe), ids.map((id) => shared.indexOf(this.#buffers.get(id))),
+    const roles = (m: DocumentOperator) => Object.keys(m.inputs).sort()
+    const key = JSON.stringify([op.form, p, roles(op), ids.map(describe), ids.map((id) => shared.indexOf(this.#buffers.get(id))),
+      st.gather ? [roles(st.gather), describe(st.gather.output)] : null, st.stacked.map((m) => [roles(m), m.params ?? null]),
       st.epilogue.map((e) => [e.operator.form, e.role, e.operator.params ?? null, describe(e.operator.output)])])
     const buffers = shared.map((b) => b.value), known = this.#programs.get(key)
     if (known) { this.#steps.push({ program: known, buffers }); return }

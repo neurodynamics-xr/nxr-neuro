@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { graphLayer } from '../../testing/compositionFixtures'
 import { DEFAULT_STORAGE_BUFFERS, convolutionExtent, planComposition, reduceWorkgroups, type CompositionDocument, type DocumentField, type DocumentOperator } from './compositionPlan'
 
 /** documents as the core writes them (synthetic): points of 10 cells, 2 channels, steps chained so that fusion and the pool can be told apart */
@@ -235,4 +236,21 @@ describe('the plan of a described composition', () => {
     expect(() => expr('x', { value: 'v' })).toThrow(/the input field 'value' is read by no formula/)
     expect(() => expr('value + other', { value: 'v' })).toThrow(/reads 'other', which is neither a coordinate .* nor an input field \(value\)/)
   })
+  it('a graph convolution layer becomes two steps: the stacked rel maps, then the root maps with the neighbour sum gathered in their thread and the epilogue', () => {
+    const d = graphLayer()
+    const wide = planComposition(d, { storageBuffers: 10 })
+    expect(wide.steps.map((s) => [s.operator.id, s.gather?.id ?? null, s.stacked.map((m) => m.id), s.epilogue.map((e) => e.operator.id), s.output, s.storageBuffers]))
+      .toEqual([['rel1', null, ['rel2'], [], 'r2', 5], ['root1', 'ns', ['root2'], ['deg', 'shift', 'relu'], 'out', 10]])
+    expect(wide.slotOf.has('r2')).toBe(true)
+    expect([...wide.slotOf.keys()]).toEqual(['r2'])   // nothing else is written between the two steps
+    const capped = planComposition(d)   // 8 buffers: the epilogue becomes a step of its own
+    expect(capped.steps.map((s) => [s.operator.id, s.gather?.id ?? null, s.stacked.length, s.epilogue.length, s.storageBuffers])).toEqual([['rel1', null, 1, 0, 5], ['root1', 'ns', 1, 0, 8], ['deg', null, 0, 2, 4]])
+    // a held intermediate is not fused: every operator its own step but the pointwise ones on unheld values
+    const unfused = planComposition({ ...d, held: d.fields.map((f) => f.id).filter((id) => !['x1', 'x2'].includes(id)) }, { storageBuffers: 10 })
+    expect(unfused.steps).toHaveLength(d.operators.length)
+    // a rectifier between two maps stops the stack
+    const relu = planComposition({ ...d, operators: d.operators.map((o) => (o.id === 'rel1' ? { ...o, params: { relu: true } } : o)) }, { storageBuffers: 10 })
+    expect(relu.steps.map((s) => s.operator.id)).toEqual(['rel1', 'rel2', 'root1'])
+  })
 })
+
