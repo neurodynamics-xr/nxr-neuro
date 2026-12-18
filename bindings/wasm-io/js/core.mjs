@@ -572,7 +572,7 @@ export function coreApi(M, NxrError) {
     set_loop(on) { return this.run('set_loop', { on: !!on }); }
     set_span(span = null) { return this.run('set_span', { span }); }
     set_clip_span(span = null) { return this.run('set_clip_span', { span }); }
-    /** the selected cell (a window picked on a time ruler); the address reads its centre when the playhead is outside it; null: none */
+    /** the address's time cell moved to the cell holding the span's centre (a cell picked on a time ruler); the cursor stays; null: back to the cursor's cell */
     set_cell_span(span = null) { return this.run('set_cell_span', { span }); }
     set_navigation_preset(preset, field = null, threshold = null, screen = null) { return this.run('set_navigation_preset', given({ preset, field: idOf(field), threshold, ...screenDirections(screen) })); }
     set_heading(angle) { return this.run('set_heading', { angle }); }

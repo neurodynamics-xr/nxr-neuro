@@ -154,6 +154,9 @@ class Instance {
   Instance(Class c, Json row) : class_(c), row_(std::move(row)) {}
   // the class's own properties, by name (the base: none)
   virtual std::optional<Json> own_property(const std::string&) const { return std::nullopt; }
+  // a property DERIVED before any row is read (a product's rank and Euler characteristic from its factors: the store keeps a product's counts only up to
+  // rank 3); nothing for any other
+  virtual std::optional<Json> derived_property(const std::string&) const { return std::nullopt; }
  public:
   // ITS ATTRIBUTES FROM ITS ROWS in the object store (properties_of: a stored object's in its package's store, a made one's in the memory store); null
   // when it has none there (a one-database dataset's, a remote copy's). Read first: the store's rows are the one route to an object's attributes.
@@ -308,9 +311,11 @@ class Manifold : public Node, public std::enable_shared_from_this<Manifold> {
   // a copy of another manifold's (`coordinate_system` property) inherits that frame. Without one it has none, and is layered with nothing.
   // Its EDGES may be given, [nE x 2] (tail, tip; int32 or int64), when its 1-cells are named by an operator (a triangulation whose two edges may join one
   // pair of vertices, so the count is not read from the faces): `n_edges` is then their count and `edges` an array of it.
+  // Its SPHERE may be given, {radius, centre: [x, y, z]}, when its maker made it a round sphere (the parametric make's icosahedral subdivision, L-M27, whose
+  // positions it found on one sphere with every face outward): what makes its spectral basis closed form (`basis`). Without one it has none.
   static std::shared_ptr<Manifold> surface(std::shared_ptr<const ArraySource> positions, std::shared_ptr<const ArraySource> faces, const std::string& name = "surface",
                                            std::shared_ptr<const ArraySource> grid_tree = nullptr, Json grid_tree_record = Json(), Json coordinate_system = Json(),
-                                           const std::string& id = "", std::shared_ptr<const ArraySource> edges = nullptr);
+                                           const std::string& id = "", std::shared_ptr<const ArraySource> edges = nullptr, Json sphere = Json());
   // a made surface's given grid tree (its codes and record; null and an empty record when none was given)
   std::shared_ptr<const ArraySource> made_grid_tree() const { return grid_tree_; }
   const Json& made_grid_tree_record() const { return grid_tree_record_; }
@@ -351,6 +356,25 @@ class Manifold : public Node, public std::enable_shared_from_this<Manifold> {
   std::shared_ptr<const ArraySource> array(const std::string& name) const override;
   // The kind the store gives (surface, points, line, ...); nothing for a manifold made by a product (the product is how it was made, not a kind).
   std::optional<std::string> kind() const;
+  // WHAT THE SPACE IS, HOW IT IS MESHED AND ITS SPECTRAL BASIS: properties DERIVED from its other attributes (and a product's from its factors'), never stored
+  // and never read from an array (docs/vocabulary.md, Spaces):
+  //   cell_type   the shape of its top cells: cubical (a lattice: a line, an image, a volume), simplicial (triangles, tetrahedra), points (no cells above
+  //               rank 0), and for a product, from its factors (points factors add no shape): cubical x cubical cubical, simplicial x cubical prismatic,
+  //               simplicial x simplicial (and more) simplex_product; mixed for a mesh of several shapes; null when its topology is not known
+  //   bidegree    its top cells' rank in each factor ([rank] for a manifold not made by a product)
+  //   basis       its spectral basis (the eigenmodes of its Laplacian), how a gain on its spectrum (kind A, L-F02) is realised:
+  //               {form: closed_form, modes: fourier, boundary: periodic | open, axes, transform: L-B01}  a lattice with uniform axes (a cycle periodic; an open
+  //                   line's boundary condition is the operation's: periodic extension, cosine (Neumann) or sine (Dirichlet) modes);
+  //               {form: closed_form, modes: spherical_harmonics, radius, centre, transform: L-M02}  a round sphere (its `sphere`);
+  //               {form: stored, modes: hodge_dirac, eigenvectors, eigenvalue_line, count, transform: L-B05}  a surface with stored eigenmodes (rows only);
+  //               {form: product, factors: [each factor's basis]};  {form: none}  points, an irregular line, a mesh without stored eigenmodes
+  //   n_components  a product's: its factors' multiplied (a points factor counts its points: points x a line is that many separate lines)
+  //   f_vector    its cells' counts: {by_rank: [n_0 .. n_rank], by_bidegree (a product's): [{bidegree, count}]}, a count null when not recorded
+  //   euler_characteristic  (a product with no homology rows) the alternating sum of its f-vector, when every count is known
+  //   factor_units  the unit of each factor's coordinates ([its own] for a manifold not made by a product): a line's unit, a lattice's axes' unit (else its
+  //               coordinate system's, else mm for a volume placed by its voxel-to-mm transform), points' and a surface's coordinate system's; null when
+  //               none is recorded. A product keeps NO conversion between its factors (no speed, no coordinate system of its own): an operation with a
+  //               speed (a joint space-time gain, a wave operator) reads these to check that its speed's unit relates the factors' (c in m/s: mm and s)
   // How it was made: a product of its factors (read from the geometry's factor dimensions), else nothing.
   std::optional<MadeBy<Manifold>> made_by() const;
   // KEEP ITS BETTI NUMBERS by rank (0 .. its rank; compute's homology finds them from its boundary maps) as its homology rows in the memory store, and read its
@@ -358,8 +382,12 @@ class Manifold : public Node, public std::enable_shared_from_this<Manifold> {
   void keep_homology(const std::vector<std::int64_t>& betti);
   // READ ITS ATTRIBUTES AGAIN, after its rows changed in the package's store (the Betti numbers kept for it on request): the properties answer from the rows now.
   void read_attributes_again() { attributes_.reset(); }
-  // The count of its cells of a rank (0 vertices, 1 edges, 2 faces, 3 volumes) as stored; nothing when the store does not record it.
+  // The count of its cells of a rank (0 vertices, 1 edges, 2 faces, 3 volumes) as stored; nothing when the store does not record it. A PRODUCT's from its
+  // factors' (no row of its own): every bidegree of that total rank, the factors' counts multiplied, up to the sum of their ranks (volume x line: 4).
   std::optional<std::int64_t> cells(int rank) const;
+  // A PRODUCT's cells of one BIDEGREE (one rank per factor): the factors' counts multiplied; nothing when a count is not recorded. Error(invalid_argument) for
+  // a manifold not made by a product, a bidegree with another count of ranks than factors, or a rank outside its factor's.
+  std::optional<std::int64_t> cells(const std::vector<int>& bidegree) const;
   // THE STORED HODGE-DIRAC EIGENMODES of this surface (`hodgeDirac__<name>`, or `hodgeDirac` when solved on it): one object, read from the rows only.
   // Error(not_found) when none is stored (they are made by `run eigensolve`, never here).
   std::shared_ptr<Eigenmodes> eigenmodes() const;
@@ -367,6 +395,7 @@ class Manifold : public Node, public std::enable_shared_from_this<Manifold> {
  protected:
   // rate (a time line's), names (its elements' names from the dictionary its producer names: a channels manifold's channels; null when none), the rest from own_
   std::optional<Json> own_property(const std::string& name) const override;
+  std::optional<Json> derived_property(const std::string& name) const override;
 
  private:
   friend class Subject;
@@ -395,7 +424,11 @@ class Field : public Node, public std::enable_shared_from_this<Field> {
   // Complex values (complex64, complex128) are kept as given; the field's value type is "complex".
   // `rank`: the cells it lies on (0 vertices, 1 edges, 2 faces, 3 volumes): n is then the manifold's count of those cells.
   static std::shared_ptr<Field> made(std::shared_ptr<Manifold> on, std::shared_ptr<const ArraySource> values, const std::string& name = "field",
-                                     const std::string& value_type = "scalar", const std::string& unit = "", const std::string& id = "", int rank = 0);
+                                     const std::string& value_type = "scalar", const std::string& unit = "", const std::string& id = "", int rank = 0,
+                                     std::vector<int> bidegree = {});
+  // `bidegree` (a product only): the cells it lies on, one rank per factor (a volume x a line's (3, 1): cubes x edges, the tesseract cells), each within its
+  // factor's rank; n is then their count, the factors' counts multiplied, and the cell key "3,1". `rank` is then 0 or their sum. A product's total rank may
+  // exceed 3; each factor's stays at most 3 (as stored).
   // A LABELLING, a partition of a manifold's cells into parts: a CODE a cell, [n] integers (int32 or int64), one each of the n cells of rank `rank`,
   // -1 for none; `names` name the codes 0, 1, ... (empty: the codes' numbers). An integer field whose values are points of its lookup table
   // (`values_in`, shared by content); selecting some parts is the threshold of it on their codes. Error(invalid_argument) for codes that do not fit.
@@ -499,6 +532,15 @@ class Operator : public Node, public std::enable_shared_from_this<Operator> {
   // Error(invalid_argument): values that are not [3 x 4] real, a manifold that is no volume.
   static std::shared_ptr<Operator> transition(std::shared_ptr<Manifold> from, std::shared_ptr<Manifold> to, std::shared_ptr<const ArraySource> values, Json params = Json::object(),
                                               Json producer = Json::object(), const std::string& name = "transition", const std::string& id = "");
+  // A PLACEMENT: a map from one space to another, with a scale: it places `from` (a line, a lattice: one entry of `axes` a dimension of it) in the length
+  // space of `to`. Each axis is {scale, unit, offset}: coordinate x of `from` lands at offset + scale x in `to`'s coordinates; `unit` is the scale's,
+  // "<to's unit>/<from's unit>" (a SPEED for a time line: "m/s", "mm/s", "px/s"; "uV/mm" places a value axis), a length unit may be another than `to`'s
+  // (m, cm, mm, um: converted); `offset` is in `to`'s unit. Built from attributes, holding no array (kind and layout `placement`, its `axes` in params); it
+  // is not a product's attribute: a product keeps no conversion between its factors, a placement is chosen and stated beside it. Units are checked against
+  // the ends' `factor_units`. Error(invalid_argument) with the reason: no ends, a count of axes other than `from`'s dimensions, a scale that is not a
+  // number above 0, a unit that does not relate the two ends' units, an end whose unit is not recorded.
+  static std::shared_ptr<Operator> placement(std::shared_ptr<Manifold> from, std::shared_ptr<Manifold> to, Json axes, const std::string& name = "placement",
+                                             const std::string& id = "");
   static std::shared_ptr<Operator> csr(std::shared_ptr<Manifold> from, std::shared_ptr<Manifold> to, std::shared_ptr<const ArraySource> data,
                                        std::shared_ptr<const ArraySource> indices, std::shared_ptr<const ArraySource> indptr, const std::string& name = "operator",
                                        const std::string& from_cell = "0", const std::string& to_cell = "0", const std::string& to_value_type = "scalar",
@@ -570,6 +612,12 @@ class Eigenmodes : public std::enable_shared_from_this<Eigenmodes> {
 // subjects, a factor itself made by a product (invalid_argument), several stored products of them (ambiguous). For selections: the stored one only (not_found).
 std::shared_ptr<Manifold> product(const std::vector<std::shared_ptr<Manifold>>& factors);
 std::shared_ptr<Selection> product(const std::vector<std::shared_ptr<Selection>>& factors);
+// REGULAR CELLS: a product's top-cell edge lengths, each factor's axis spacing in a length unit, its own (a lattice in mm) or as a placement of it gives it
+// (a time line placed by a speed: spacing x speed). {edges: [{factor, axis, length, unit}] (lengths in metres when the unit is a length; else in the one
+// unit they share, null when they share none), regular: true when every edge has one length (relative 1e-9)}: with a placement whose speed makes c dt = h, a
+// lattice x a time line is a regular (hypercube) complex. A factor neither of uniform spacing in a length nor placed: its edges null and regular false.
+// Error(invalid_argument) for a manifold not made by a product, or a placement whose `from` is no factor of it. Nothing read.
+Json regular_cells(const Manifold& product, const std::vector<std::shared_ptr<Operator>>& placements);
 // Its inverse: the factors of a manifold (selection) made by a product, in order. Refused (invalid_argument) for one not made by a product.
 std::vector<std::shared_ptr<Manifold>> factor(const std::shared_ptr<Manifold>& made);
 std::vector<std::shared_ptr<Selection>> factor(const std::shared_ptr<Selection>& made);

@@ -3,7 +3,7 @@
   "$id": "https://nxr.dev/schema/nxr.types.schema.json",
   "title": "nxr-neuro's type system",
   "description": "The structured form of a type (what a port carries, and the `type` of every stored node `list` and `read subject` give: a manifold's is its term). Made from nxr-neuro's definitions (nxr/expression/types.h, type_json.h) by `nxr-neuro show types`; do not edit by hand. A change to the types changes `version`.",
-  "version": "1.5",
+  "version": "1.6",
   "oneOf": [
     {
       "$ref": "#/$defs/type"
@@ -2171,20 +2171,6 @@
                   "description": "the selected clip's span [start, stop] (s)"
                 }
               ]
-            },
-            "cell_span": {
-              "oneOf": [
-                {
-                  "type": "null"
-                },
-                {
-                  "type": "array",
-                  "items": {
-                    "type": "number"
-                  },
-                  "description": "the selected cell's span [start, stop] (s): a window picked on a time ruler; the address reads its centre when the playhead is outside it"
-                }
-              ]
             }
           },
           "required": [
@@ -2193,8 +2179,7 @@
             "rate",
             "loop",
             "span",
-            "clip_span",
-            "cell_span"
+            "clip_span"
           ],
           "additionalProperties": false
         },
@@ -2285,7 +2270,7 @@
               },
               "manifold": {
                 "type": "object",
-                "description": "{id, kind: lattice, shape: [D, H, W]} (a voxel grid, W fastest) or {id, kind: points | line | surface | product, count, cells: [vertices, edges, faces, volumes] (null when not recorded)}"
+                "description": "{id, kind: lattice, shape: [D, H, W]} (a voxel grid, W fastest) or {id, kind: points | line | surface | product, count, cells: [vertices, edges, faces, volumes] (null when not recorded)}; each with cell_type (cubical | simplicial | prismatic | simplex_product | points | mixed) and basis (its spectral basis: {form: closed_form | stored | product | none, ...}), derived from its attributes"
               },
               "rank": {
                 "type": "integer",

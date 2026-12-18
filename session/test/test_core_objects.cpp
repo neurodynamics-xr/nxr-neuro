@@ -211,6 +211,13 @@ int main() {
   const Json p = modes->properties();
   CHECK(p["modes"] == modes->line()->property("n_vertices") && p["n_vertices"] == nv && modes->surface()->id() == sphere->id() && modes->eigenvalues()->name() == modes->stem() + "_eigenvalues");
   CHECK(nxr::io::arrays_opened() == before);   // rows only
+  {   // its spectral basis, from the rows: the stored eigenmodes (no array opened)
+    const Json basis = fresh->manifold(sphere->id())->property("basis");
+    CHECK(basis["form"] == "stored" && basis["modes"] == "hodge_dirac" && basis["eigenvectors"] == modes->eigenvectors()->id() &&
+          basis["eigenvalue_line"] == modes->line()->id() && basis["count"] == p["modes"] && basis["transform"] == "L-B05");
+    CHECK(fresh->manifold(sensors->id())->property("basis") == (Json{{"form", "none"}}));
+    CHECK(nxr::io::arrays_opened() == before);
+  }
   CHECK(refused([&] { fresh->manifold(sensors->id())->eigenmodes(); }));
   CHECK(modes->largest_eigenvalue() > 1);
   const auto syn = ss::linear(*modes->synthesis()), ana = ss::linear(*modes->analysis());
