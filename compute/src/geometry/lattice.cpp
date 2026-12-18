@@ -92,6 +92,55 @@ std::vector<double> sample(const std::vector<double>& values, std::array<std::in
   return out;
 }
 
+template <typename T>
+void sampleChannels(const T* values, std::array<std::int64_t, 3> n, std::int64_t channels, const double* points, std::int64_t count,
+                    Interpolation interpolation, Outside outside, double fill, T* out) {
+  if (n[0] < 1 || n[1] < 1 || n[2] < 1) throw std::invalid_argument("lattice: every count is at least 1");
+  const auto row = [&](std::int64_t i, std::int64_t j, std::int64_t k) { return values + ((i * n[1] + j) * n[2] + k) * channels; };
+  for (std::int64_t q = 0; q < count; ++q) {
+    T* to = out + q * channels;
+    double x[3];
+    bool outside_fill = false;
+    for (int a = 0; a < 3; ++a) {   // as `read`: outside [0, n - 1] (NaN included) is filled or clamped
+      x[a] = points[3 * q + a];
+      const double top = static_cast<double>(n[a] - 1);
+      if (!(x[a] >= 0 && x[a] <= top)) {
+        if (outside == Outside::fill) { outside_fill = true; break; }
+        x[a] = std::isnan(x[a]) ? 0 : std::clamp(x[a], 0.0, top);
+      }
+    }
+    if (outside_fill) {
+      std::fill(to, to + channels, static_cast<T>(fill));
+      continue;
+    }
+    if (interpolation == Interpolation::nearest) {
+      std::int64_t r[3];
+      for (int a = 0; a < 3; ++a) r[a] = std::min<std::int64_t>(static_cast<std::int64_t>(std::floor(x[a] + 0.5)), n[a] - 1);
+      std::copy(row(r[0], r[1], r[2]), row(r[0], r[1], r[2]) + channels, to);
+      continue;
+    }
+    std::int64_t lo[3];
+    double t[3];
+    for (int a = 0; a < 3; ++a) {
+      lo[a] = n[a] == 1 ? 0 : std::min<std::int64_t>(static_cast<std::int64_t>(std::floor(x[a])), n[a] - 2);
+      t[a] = n[a] == 1 ? 0 : x[a] - static_cast<double>(lo[a]);
+    }
+    const std::int64_t hi[3] = {std::min(lo[0] + 1, n[0] - 1), std::min(lo[1] + 1, n[1] - 1), std::min(lo[2] + 1, n[2] - 1)};
+    const T *v000 = row(lo[0], lo[1], lo[2]), *v001 = row(lo[0], lo[1], hi[2]), *v010 = row(lo[0], hi[1], lo[2]), *v011 = row(lo[0], hi[1], hi[2]);
+    const T *v100 = row(hi[0], lo[1], lo[2]), *v101 = row(hi[0], lo[1], hi[2]), *v110 = row(hi[0], hi[1], lo[2]), *v111 = row(hi[0], hi[1], hi[2]);
+    const T t0 = static_cast<T>(t[0]), t1 = static_cast<T>(t[1]), t2 = static_cast<T>(t[2]);
+    const T s0 = static_cast<T>(1 - t[0]), s1 = static_cast<T>(1 - t[1]), s2 = static_cast<T>(1 - t[2]);
+    for (std::int64_t c = 0; c < channels; ++c) {   // the same products, in the same order, as `read`
+      const T c00 = v000[c] * s2 + v001[c] * t2, c01 = v010[c] * s2 + v011[c] * t2;
+      const T c10 = v100[c] * s2 + v101[c] * t2, c11 = v110[c] * s2 + v111[c] * t2;
+      const T a0 = c00 * s1 + c01 * t1, a1 = c10 * s1 + c11 * t1;
+      to[c] = a0 * s0 + a1 * t0;
+    }
+  }
+}
+template void sampleChannels<float>(const float*, std::array<std::int64_t, 3>, std::int64_t, const double*, std::int64_t, Interpolation, Outside, double, float*);
+template void sampleChannels<double>(const double*, std::array<std::int64_t, 3>, std::int64_t, const double*, std::int64_t, Interpolation, Outside, double, double*);
+
 std::vector<double> sampleMillimetres(const std::vector<double>& values, std::array<std::int64_t, 3> counts, const std::array<double, 16>& voxel_to_mm,
                                       const std::vector<double>& points, Interpolation interpolation, Outside outside, double fill) {
   check(values, counts);

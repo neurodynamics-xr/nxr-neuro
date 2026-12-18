@@ -53,7 +53,12 @@ io::Json check_fits(const Composition& composition);
 /** the composition, composed first, as the document an engine runs, with its arrays' sources by id */
 Description describe(const Composition& composition);
 
-/** THE C++ ENGINE (CPU): the composition described (composed first), then run here, step by step, each step one pass over all its cells and channels.
+/** THE C++ ENGINE (CPU): the composition described (composed first), then planned and run here on the process's threads. Values are held in the input
+ *  fields' precision (float32 inputs: float32; any float64 input: double). THE PLAN (the same rules as the TSL engine's plan; a value joins a step only when
+ *  it has one reader, is not held, and the step reads nothing made after its place): STACK, a channel_map whose added field is made by a channel_map without the
+ *  rectifier or by an add of two fields runs with it as ONE matrix product over the stacked inputs, the biases summed; GATHER, an added field made by a
+ *  neighbour_sum only that map reads is summed in the map's epilogue from the neighbour sum's input; EPILOGUE, an add, multiply, maximum or threshold whose
+ *  running value only it reads runs in the epilogue of the step that makes that value.
  *  Returns the held outputs by id: a Field (float32 [cells x channels], in memory), or for a threshold a Selection of the cells it keeps (its binary field's
  *  1s). An expression's formulas read the manifold's coordinates and the step's input fields, each bound to the variable of its role's name (read at each cell, or
  *  broadcast when its manifold has one cell). Forms run here: expression, threshold, laplacian, add, multiply, maximum, dense (over channels, or over the cells into as many cells), sparse,
@@ -61,8 +66,9 @@ Description describe(const Composition& composition);
  *  (std::invalid_argument) before anything runs. Every parameter of a form is stated in the document: check_fits refuses a missing one with no default (a
  *  convolution's kernel, a sample's outside, a reduction's rule) and the document writes the defaults the others take (stride, pad, transpose, relu).
  *  Each field's values are freed after the last step that reads them unless held, so the engine's memory follows the description's workspace.
- *  `record` (optional): what the run measured, {steps [{id, form, output, cells, channels, seconds}], seconds, peak_bytes (the most bytes of values and
- *  arrays the engine held at once, 8 a value), value_bytes}. */
+ *  `record` (optional): what the run measured, {steps [one a planned step: {id, form, output, cells, channels, parts (the stacked channel maps),
+ *  absorbed (the operators it took in), gathered (the neighbour sums), epilogue (the pointwise forms), seconds}], operators, seconds, peak_bytes (the most bytes
+ *  of values, arrays and freed buffers kept for reuse the engine held at once), value_bytes (4 or 8), threads}. */
 std::map<std::string, std::shared_ptr<io::classes::Instance>> execute(const Composition& composition, io::Json* record = nullptr);
 
 /** THE OUTPUT VOLUME OF A CONVOLUTION (form `convolution`, L-F02): the lattice a kernel of `kernel` voxels a side, stepping `stride` voxels, with `pad` zero voxels

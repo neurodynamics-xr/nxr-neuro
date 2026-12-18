@@ -3,11 +3,12 @@
 //   1. a convolution (weights and bias), a channel map and a neighbour sum (an int32 table) made as functions and run; then stored by the session
 //      under their ids: each adopted (stored, its arrays now the store's), and read back from a fresh open by name with its form, its numbers and
 //      its arrays by role; the same composition over the read-back operators gives the same values
-//   2. the engine's record: one entry a step with its form, the total seconds, and the peak bytes it held; a chain whose intermediates are read
+//   2. the engine's record: one entry a planned step with its form, the total seconds, and the peak bytes it held (values in the inputs' precision); a chain whose intermediates are read
 //      once holds at most two of them at a time (each freed after its last reader), not all of them
 #include <unistd.h>
 
 #include <algorithm>
+#include <set>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -16,6 +17,8 @@
 #include "nxr/io/classes/classes.h"
 #include "nxr/io/task/commands.h"
 #include "nxr/session/describe.h"
+#include "nxr/io/classes/object_properties.h"
+#include "nxr/io/object_store.h"
 #include "nxr/session/session.h"
 
 namespace cl = nxr::io::classes;
@@ -87,12 +90,27 @@ int main() {
   CHECK(!convolution->array("weights")->in_memory() && bytes_of(convolution->array("weights")) == bytes_of(floats(54, 0.3, {2, 1, 3, 3, 3})));
   CHECK(convolution->form() == "convolution" && convolution->property("library") == "L-F02");
 
+  {   // the volumes the convolution reads and writes, as the package's own store holds them (what another process reads, with no memory store): volumes,
+      // kept with their placement (a store's manifold of rank 3 with no placement reads as a tetrahedral mesh)
+    const auto store = nxr::io::ObjectStore::open(fs::path(ds) / "S1.nxr.zarr" / "store.sqlite", true);
+    for (const auto& v : {volume, out_volume}) {
+      const Json kind = nxr::io::classes::properties_of(store.database(), v->id()).value("kind", Json());
+      if (kind != "volume") std::printf("  %s kept as %s\n", v->name().c_str(), kind.dump().c_str());
+      CHECK(kind == "volume");
+    }
+  }
   // read back from a fresh open, by name: the form, the numbers and the arrays by role
   auto again = cl::Dataset::open(ds)->subject("S1");
   const auto conv_back = again->operator_("convolution");
   const auto mix_back = again->operator_("channel map");
   const auto neighbours_back = again->operator_("neighbours");
   CHECK(conv_back->id() == convolution->id() && conv_back->form() == "convolution" && mix_back->form() == "channel_map" && neighbours_back->form() == "neighbour_sum");
+  {   // the subject's listing holds the operators only the object store holds, each once
+    std::set<std::string> listed;
+    std::size_t entries = 0;
+    for (const auto& o : again->operators()) listed.insert(o->id()), ++entries;
+    CHECK(listed.count(convolution->id()) && listed.count(mix->id()) && listed.count(neighbours->id()) && entries == listed.size());
+  }
   CHECK(conv_back->row().value("params_json", Json()) == (Json{{"kernel", 3}, {"pad", 1}, {"relu", true}}));
   {
     auto roles = conv_back->array_names();
@@ -110,7 +128,7 @@ int main() {
 
   // 2. the record: one entry a step, in order, with its form; the peak bytes held
   CHECK(record["steps"].size() == 3 && record["steps"][0]["form"] == "convolution" && record["steps"][1]["form"] == "channel_map" && record["seconds"].get<double>() >= 0);
-  CHECK(record["peak_bytes"].get<std::int64_t>() > 0 && record["value_bytes"] == 8);
+  CHECK(record["peak_bytes"].get<std::int64_t>() > 0 && record["value_bytes"] == 4);   // precision follows the input: float32 fields, float32 values
   {   // a chain of eight additions of one field: each intermediate is read once and freed after its reader, so at most the input, one intermediate and the
       // step's output (with the array) are held at once, never all eight
     const auto line = cl::Manifold::line(100000, 1.0, "s", 0.0, "line");
@@ -132,7 +150,17 @@ int main() {
     float x0;
     std::memcpy(&x0, first.data(), sizeof x0);
     CHECK(std::abs(last[0] - (x0 + 8.0f)) < 1e-5f);
-    CHECK(measured["peak_bytes"].get<std::int64_t>() <= 3 * 100000 * 8);   // input, one intermediate, the output: never the nine fields of the run
+    CHECK(measured["peak_bytes"].get<std::int64_t>() <= 100000 * 4);   // the eight additions fused into one step, in place over the input: one field
+    CHECK(measured["steps"].size() == 1 && measured["steps"][0]["epilogue"].size() == 7);
+    // a float64 input: the values are held in double
+    const auto x64 = cl::Field::made(line, cl::memory_source(std::vector<double>(100000, 0.25), {100000}), "x64", "scalar", "1");
+    ss::Composition doubled;
+    doubled.fields = {x64};
+    doubled.steps.push_back({cl::Operator::function("add", line, line, Json{{"c", 1.0}}, {}, "plus one"), {{"x", x64->id()}}, "y64", ""});
+    doubled.held = {"y64"};
+    Json measured64;
+    const auto out64 = ss::execute(doubled, &measured64);
+    CHECK(measured64["value_bytes"] == 8 && std::abs(values_of(out64.at("y64"))[0] - 1.25f) < 1e-6f);
   }
   return nxrtest::finish("test_stored_function_operator");
 }
