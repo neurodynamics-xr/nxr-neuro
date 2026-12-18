@@ -9,6 +9,7 @@
 
 #include <Eigen/Dense>
 
+#include "nxr/geometry/charts.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/io/classes/made_objects.h"
@@ -25,6 +26,7 @@ namespace {
 const char* kPath = "restrict_to_path";
 const char* kSeed = "seed_row";
 const char* kSharp = "edge_vectors";
+const char* kChart = "log_map";
 
 [[noreturn]] void refuse(const std::string& operation, const std::string& why) { throw std::invalid_argument(operation + ": " + why); }
 
@@ -107,12 +109,13 @@ std::string unit_of(const std::shared_ptr<cl::Node>& n) { const Json u = n->prop
 
 }  // namespace
 
-bool is_view_make(const std::string& name) { return name == kPath || name == kSeed || name == kSharp; }
+bool is_view_make(const std::string& name) { return name == kPath || name == kSeed || name == kSharp || name == kChart; }
 
 std::string view_library_row(const std::string& name) {
   if (name == kPath) return "L-DR01";   // the path; the read at its points is L-M14's (a restriction), named in the derivation's parameters
   if (name == kSeed) return "L-P04";
   if (name == kSharp) return "L-R02";
+  if (name == kChart) return "L-M21";
   throw std::invalid_argument(name + " is no view make");
 }
 
@@ -120,6 +123,7 @@ std::vector<std::string> view_roles(const std::string& name, const Json&) {
   if (name == kPath) return {"path", "arclength", "restricted", "record", "speed"};
   if (name == kSeed) return {"coherence", "lag", "power"};
   if (name == kSharp) return {"vectors"};
+  if (name == kChart) return {"chart"};
   return {};
 }
 
@@ -133,6 +137,9 @@ Json view_ids(const std::string& name, const Json& a) {
     from_inputs = has_text(a, "spectrum") ? derived(name, a, {"spectrum"}, parameters) : derived(name, a, {"draws"}, parameters);
   } else if (name == kSharp) {
     from_inputs = derived(name, a, {"current"}, Json::object());
+  } else if (name == kChart) {
+    if (!a.contains("mesh") || !a["mesh"].is_string() || (a["mesh"] != "intrinsic" && a["mesh"] != "embedded")) refuse(name, "`mesh` is intrinsic or embedded (it has no default)");
+    from_inputs = derived(name, a, {"surface"}, Json{{"centre", whole_of(a, "centre", name)}, {"mesh", a["mesh"]}});
   } else {
     throw std::invalid_argument(name + " is no view make");
   }
@@ -401,12 +408,40 @@ Made sharp_make(const Object& object, const Json& a) {
   return made;
 }
 
+// ── log_map (L-M21): the LOCAL CHART of a surface about the vertex `centre`: each vertex's geodesic polar coordinates (r, theta) about it, by the vector heat
+// method (geometry-central's log map, nxr::geometry::logMap), written as the chart's Cartesian coordinates (r cos theta, r sin theta) [V x 2] in the positions'
+// unit; theta 0 along the centre's reference edge. NaN off the centre's connected piece. `mesh`: intrinsic (mollified, Delaunay flips) or embedded (stated).
+Made chart_make(const Object& object, const Json& a) {
+  const Json ids = view_ids(kChart, a);
+  const auto surface = std::dynamic_pointer_cast<cl::Manifold>(object(text_of(a, "surface", kChart)));
+  if (!surface || surface->kind() != std::optional<std::string>("surface")) refuse(kChart, "`surface` is a surface manifold");
+  const std::vector<double> P = doubles_whole(*surface->array("positions"));
+  const std::vector<std::int32_t> F = ints_whole(*surface->array("faces"));
+  const int n = static_cast<int>(P.size() / 3), nf = static_cast<int>(F.size() / 3);
+  const std::int64_t centre = whole_of(a, "centre", kChart);
+  if (centre < 0 || centre >= n) refuse(kChart, "`centre` is a vertex of '" + surface->name() + "' (0 to " + std::to_string(n - 1) + ")");
+  geometry::IntrinsicOptions options;
+  options.intrinsic = a["mesh"] == "intrinsic";
+  const geometry::ChartKit kit(P.data(), n, F.data(), nf, options);
+  const geometry::LogMap polar = geometry::logMap(kit, static_cast<int>(centre));
+  std::vector<double> out(static_cast<std::size_t>(2 * n));
+  for (int v = 0; v < n; ++v) {
+    out[static_cast<std::size_t>(2 * v)] = polar.r[v] * std::cos(polar.theta[v]);
+    out[static_cast<std::size_t>(2 * v + 1)] = polar.r[v] * std::sin(polar.theta[v]);
+  }
+  Made made;
+  made.push_back(cl::Field::made(surface, cl::memory_source(std::move(out), {static_cast<std::int64_t>(n), 2}), surface->name() + " chart about " + std::to_string(centre), "vector2",
+                                 unit_of(surface), ids["chart"].get<std::string>()));
+  return made;
+}
+
 }  // namespace
 
 Made view_make(const std::string& name, const Object& object, const Json& a) {
   if (name == kPath) return path_make(object, a);
   if (name == kSeed) return seed_make(object, a);
   if (name == kSharp) return sharp_make(object, a);
+  if (name == kChart) return chart_make(object, a);
   throw std::invalid_argument(name + " is no view make");
 }
 

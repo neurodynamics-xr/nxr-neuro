@@ -4,12 +4,15 @@
 //                     backwards gives the speed's negative; a standing wave is refused no speed (it has one of 0 by symmetry: not tested), a field that does not vary is refused
 //   seed_row          draws whose vertices lead by a known lag: coherence 1 everywhere and the lag the known one, from the draws (the adapter) and from a field on M x M
 //   edge_vectors      the sharp of the wave's phase advance along every edge is the wave vector (kx, ky) at every vertex
+//   log_map           the local chart about the patch's middle vertex: the make returns geometry::logMap's (r, theta) as (r cos theta, r sin theta), and on a flat patch
+//                     its radius is near the Euclidean distance (the vector heat method on this coarse, one-diagonal grid: within 25 percent two steps out)
 //   refusals          a part missing on a complex field, a path of one vertex, a field not on a surface x line, `draws` and `spectrum` both
 #include <cmath>
 #include <complex>
 #include <cstdio>
 #include <cstring>
 
+#include "nxr/geometry/charts.h"
 #include "nxr/io/classes/classes.h"
 #include "nxr/session/session.h"
 
@@ -226,6 +229,30 @@ int main() {
       std::printf("  sharp of a linear phase: the vectors differ from the wave vector by %.2e\n", worst);
       CHECK(worst < 1e-9);
     } else std::printf("  %s\n", sharp.result.c_str());
+  }
+  {   // log_map (L-M21): flat patch, so the chart is the plane itself up to a rotation about the centre (the vector heat method: a percent near the boundary)
+    const std::int64_t centre = at(NX / 2, NY / 2);
+    const Operation chart = session.run("log_map", {{"surface", patch->id()}, {"centre", centre}, {"mesh", "embedded"}});
+    CHECK(chart.applied());
+    if (chart.applied()) {
+      const auto uv = reals(field_in(session, chart.arguments["made"], "chart"));
+      nxr::geometry::IntrinsicOptions options;
+      options.intrinsic = false;
+      const nxr::geometry::ChartKit kit(positions.data(), static_cast<int>(n), faces.data(), static_cast<int>(nF), options);
+      const nxr::geometry::LogMap polar = nxr::geometry::logMap(kit, static_cast<int>(centre));
+      double worst_copy = 0, worst_radius = 0;
+      const double cx = positions[3 * centre], cy = positions[3 * centre + 1];
+      for (std::int64_t k = 0; k < n; ++k) {
+        worst_copy = std::max({worst_copy, std::abs(uv[2 * k] - polar.r[k] * std::cos(polar.theta[k])), std::abs(uv[2 * k + 1] - polar.r[k] * std::sin(polar.theta[k]))});
+        const double d = std::hypot(positions[3 * k] - cx, positions[3 * k + 1] - cy);
+        if (d < 1.9 || d > 3.5) continue;   // a ring two to three and a half steps out, inside the patch
+        worst_radius = std::max(worst_radius, std::abs(std::hypot(uv[2 * k], uv[2 * k + 1]) - d) / d);
+      }
+      std::printf("  log map: the made chart differs from geometry::logMap by %.2e; on a flat patch two steps out its radius is off by %.3f (relative)\n", worst_copy, worst_radius);
+      CHECK(worst_copy < 1e-12);
+      CHECK(worst_radius < 0.25);
+    } else std::printf("  %s\n", chart.result.c_str());
+    CHECK(!session.run("log_map", {{"surface", patch->id()}, {"centre", centre}}).applied());   // `mesh` stated
   }
   std::printf(failures ? "FAILED: %d\n" : "ok\n", failures);
   return failures ? 1 : 0;
