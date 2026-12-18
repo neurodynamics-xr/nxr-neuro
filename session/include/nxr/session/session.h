@@ -46,6 +46,7 @@
 // $defs.look; every other kind: one, under "", $defs.<kind>_look). The core stores and checks looks against the schema (keys, enums, ranges) and draws
 // nothing. The active display layer is independent of the active selection. A look's `cmap` names a built-in colormap of the atlas (a non-empty name; the host resolves it).
 #pragma once
+#include <filesystem>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -172,6 +173,10 @@ class Session {
    *  sequencer adopts it under its id: Replica) or when it is stored. Refused: an object stored already, or of
    *  another class (std::invalid_argument). */
   void put_made(std::shared_ptr<io::classes::Instance> made);
+  /** OPEN AN OBJECT FILE (nxr/io/classes/object_file.h), or every object file of a folder: each object made from its rows, its arrays read from the file
+   *  at the first read, put here as a made object (what it relates to first), so a composition names it by id and check_fits and describe take it.
+   *  Nothing is computed or read beyond each file's attributes. Returns the objects opened (what each relates to before it). */
+  std::vector<std::shared_ptr<io::classes::Instance>> open_file(const std::filesystem::path& path);
   /** THE DEVICE MEMORY PLAN: the bytes each device may hold for this copy's made objects whose arrays are on it (device sources: a WebGPU buffer, a CUDA or
    *  MPS tensor); none: no limit. `put_made` refuses an object that would take a device over its budget, and a budget below what the device holds already
    *  is refused (std::invalid_argument, the bytes said): nothing is moved or freed to make room. A stored object's arrays are on the host (a store copies

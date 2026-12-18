@@ -18,6 +18,7 @@
 
 #include "nxr/io/errors.h"
 #include "nxr/io/classes/made_objects.h"
+#include "nxr/io/classes/object_file.h"
 #include "nxr/io/task/commands.h"
 #include "nxr/io/task/handle.h"
 #include "nxr/io/uuid.h"
@@ -1760,6 +1761,38 @@ void Session::put_made(std::shared_ptr<cl::Instance> made) {
                                   " of its budget of " + std::to_string(budget->second) + ": over budget");
   }
   made_objects_[made->id()] = std::move(made);
+}
+
+std::vector<std::shared_ptr<cl::Instance>> Session::open_file(const std::filesystem::path& path) {
+  std::vector<std::shared_ptr<cl::Node>> opened;
+  bool one = false;
+  try {
+    cl::read_object_attributes(path);
+    one = true;
+  } catch (const io::Error&) {   // no object file: a folder of them
+  }
+  if (one) {
+    opened.push_back(cl::open_object(path));
+  } else {
+    const auto folder = cl::ObjectFolder::open(path);
+    for (const auto& row : folder->rows()) opened.push_back(folder->open_object(row["id"].get<std::string>()));
+  }
+  std::vector<std::shared_ptr<cl::Instance>> out;
+  std::set<std::string> seen;
+  std::function<void(const std::shared_ptr<cl::Instance>&)> put = [&](const std::shared_ptr<cl::Instance>& o) {
+    if (!o || !seen.insert(o->id()).second) return;
+    std::vector<std::string> relations;   // what it relates to, first
+    if (o->class_of() == cl::Class::field || o->class_of() == cl::Class::selection) relations = {"manifold"};
+    if (o->class_of() == cl::Class::operator_) relations = {"from_manifold", "to_manifold"};
+    for (const auto& rel : relations) {
+      const cl::Related r = o->relation(rel);
+      if (const auto* m = std::get_if<std::shared_ptr<cl::Manifold>>(&r)) put(*m);
+    }
+    put_made(o);
+    out.push_back(o);
+  };
+  for (const auto& o : opened) put(o);
+  return out;
 }
 
 void Session::set_device_budget(const std::string& device, std::optional<std::int64_t> bytes) {

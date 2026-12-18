@@ -14,6 +14,7 @@
 #include <string>
 
 #include "nxr/io/classes/classes.h"
+#include "nxr/io/classes/object_file.h"
 #include "nxr/session/objects.h"
 #include "nxr/pipelines/face.h"
 
@@ -236,6 +237,29 @@ void bind_classes(nb::module_& m) {
       .def("subject", &cl::Dataset::subject, nb::arg("name_or_id"), "one subject by name or id: the same instance every time");
   m.def("open_dataset", [](const std::filesystem::path& folder) { return cl::Dataset::open(folder); }, nb::arg("folder"),
         "Open a dataset read only (no lock, nothing written): a `Dataset` instance.");
+
+  // OBJECT FILES (nxr/io/classes/object_file.h): thin faces over io
+  const auto json_of = [](nb::handle value) {
+    return value.is_none() ? nxr::io::Json::object() : nxr::io::Json::parse(nb::cast<std::string>(nb::module_::import_("json").attr("dumps")(value)));
+  };
+  m.def("save_object", [json_of](const cl::Node& object, const std::filesystem::path& path, bool embed, nb::handle labels, bool replace) {
+          return py(cl::save_object(object, path, cl::SaveOptions{embed, json_of(labels), replace}));
+        }, "object"_a, "path"_a, "embed"_a = true, "labels"_a = nb::none(), "replace"_a = false,
+        "Save a manifold, field, selection or operator to an object file (a Zarr group: its rows in zarr.json, its arrays beside them); what it relates to "
+        "embedded unless `embed` is False. Returns the file's attributes.");
+  m.def("open_object", [](const std::filesystem::path& path) { return cl::open_object(path); }, "path"_a,
+        "Open an object file alone: the object made from its rows, its arrays read from the file when first read.");
+  nb::class_<cl::ObjectFolder>(m, "ObjectFolder", "A folder of object files and its index (each file's attributes, no array read).")
+      .def_prop_ro("folder", [](const cl::ObjectFolder& f) { return f.folder(); })
+      .def("rows", [](const cl::ObjectFolder& f) { nb::list out; for (const auto& r : f.rows()) out.append(py(r)); return out; }, "the index's rows")
+      .def("list", [json_of](const cl::ObjectFolder& f, const std::string& cls, nb::handle labels) {
+             nb::list out;
+             for (const auto& r : f.list(cls, json_of(labels))) out.append(py(r));
+             return out;
+           }, "cls"_a = "", "labels"_a = nb::none(), "rows of a class (empty: any) carrying every one of the grouping labels")
+      .def("open_object", &cl::ObjectFolder::open_object, "key"_a, "an object of the folder by id, content hash or name (what it names found in the folder)");
+  m.def("open_object_folder", [](const std::filesystem::path& folder) { return cl::ObjectFolder::open(folder); }, "folder"_a,
+        "Open a folder of object files: its index.");
 
   auto subject = nb::class_<cl::Subject, cl::Instance>(m, "Subject", "A subject: identity and the unit of storage. Its stored things by name or id, one instance each.");
   generated<cl::Subject>(subject, cl::Class::subject);
