@@ -107,7 +107,7 @@ const std::vector<std::string>& Instance::own_property_names(Class c) {
                                                     "lookup",   // a lookup table (from its rows in the store; false without)
                                                     "betti", "euler_characteristic",
                                                     "sphere",   // a round sphere's {radius, centre}, as its maker recorded it; null otherwise
-                                                    "cell_type", "bidegree", "basis",
+                                                    "cell_type", "signature", "bidegree", "basis",
                                                     "factor_units", "f_vector"};   // derived: the unit of each factor's coordinates (a product keeps no conversion between them)   // derived: what it is, how it is meshed, its spectral basis (Manifold::kind's note)   // its Betti numbers by rank and their alternating sum (from its homology rows in the store; null when not computed)
   static const std::vector<std::string> field = {"rate", "n_samples", "n_channels", "cells", "n_values", "names", "values_in", "factors"};
   static const std::vector<std::string> selection = {"names", "cell_parts"};   // (`cells` is Selection's maker)
@@ -1212,33 +1212,55 @@ std::string volume_line_id(const std::string& volume_id, const std::string& axis
 
 std::string text_or(const Json& j, const std::string& otherwise = "") { return j.is_string() ? j.get<std::string>() : otherwise; }
 
-// the shape of a manifold's top cells from its own topology (not a product): cubical, simplicial, points, mixed, or null when not known
-Json own_cell_type(const Manifold& m) {
+// THE SIGNATURE of a manifold's top cell: the dimensions of the simplices it is a product of (a simplotope: a cube is (1,1,1), a triangular prism (2,1),
+// a tetrahedron (3), a tesseract (1,1,1,1)). From attributes only. Null when not known, or when the mesh mixes shapes (`mixed` is then set).
+// A manifold of its own topology (not a product): a path or circle (1), a graph (1), a lattice one 1 per axis, a simplicial complex its rank, points (0).
+Json own_signature(const Manifold& m, bool& mixed) {
   const std::string topology = text_or(m.property("topology_kind"));
-  if (topology == "lattice" || topology == "path" || topology == "circle") return "cubical";   // a line's edges are 1-cubes; a lattice's cells are cubes
-  if (topology == "simplicial" || topology == "graph") return "simplicial";                   // triangles, tetrahedra; a graph's edges are 1-simplices
-  if (topology == "none") return "points";
-  if (!topology.empty() && topology != "product") return "mixed";   // a mesh of several shapes (prisms with tetrahedra)
+  const Json rank = m.property("rank");
+  const auto ones = [](std::size_t n) { return Json(std::vector<int>(n, 1)); };
+  if (topology == "path" || topology == "circle" || topology == "graph") return Json::array({1});
+  if (topology == "none") return Json::array({0});
+  if (topology == "lattice") {
+    const Json dims = m.property("dimensions");
+    if (dims.is_array() && !dims.empty()) return ones(dims.size());
+    return rank.is_number_integer() && rank.get<int>() > 0 ? ones(static_cast<std::size_t>(rank.get<int>())) : Json();
+  }
+  if (topology == "simplicial") return rank.is_number_integer() ? Json::array({rank.get<int>()}) : Json();
+  if (!topology.empty() && topology != "product") { mixed = true; return Json(); }   // a mesh of several shapes (prisms with tetrahedra)
   const std::string kind = m.kind().value_or("");   // no topology recorded: from its kind
-  if (kind == "line" || kind == "volume") return "cubical";
-  if (kind == "surface" || kind == "tetrahedral") return "simplicial";
-  if (kind == "points") return "points";
+  if (kind == "line") return Json::array({1});
+  if (kind == "volume") return ones(3);
+  if (kind == "surface") return Json::array({2});
+  if (kind == "tetrahedral") return Json::array({3});
+  if (kind == "points") return Json::array({0});
   return Json();
 }
 
-// the shape of a product's top cells from its factors': a factor of rank 0 adds no shape; a factor of rank 1 adds an edge (a 1-cube); a lattice a cube;
-// a simplicial factor of rank 2 or more a simplex. Cubes only: cubical; one simplex: simplicial, with cubes prismatic; two simplices or more: simplex_product
-Json product_cell_type(const std::vector<std::shared_ptr<Manifold>>& factors) {
-  int simplices = 0, cubes = 0;
+// a product's signature: its factors' put side by side (a point adds nothing; all points: (0)); null when a factor's is not known
+Json product_signature(const std::vector<std::shared_ptr<Manifold>>& factors, bool& mixed) {
+  Json out = Json::array();
   for (const auto& f : factors) {
-    const Json type = f->property("cell_type");
-    const Json rank = f->property("rank");
-    if (!type.is_string() || !rank.is_number_integer()) return Json();
-    const std::string t = type.get<std::string>();
-    if (t == "mixed") return "mixed";
-    if (t == "points" || rank.get<int>() == 0) continue;
-    if (t == "cubical" || rank.get<int>() == 1) ++cubes;
-    else ++simplices;
+    if (f->property("cell_type") == Json("mixed")) mixed = true;
+    const Json sig = f->property("signature");
+    if (!sig.is_array()) return Json();
+    for (const auto& d : sig)
+      if (d.get<int>() > 0) out.push_back(d);
+  }
+  if (mixed) return Json();
+  if (out.empty()) out.push_back(0);
+  return out;
+}
+
+// the shape of the top cells, from the signature (the one derivation): no simplex above rank 0: points; only edges (1-cubes): cubical; one simplex of rank 2
+// or more alone: simplicial, with edges prismatic; two simplices or more: simplex_product
+Json cell_type_of(const Json& signature, bool mixed) {
+  if (mixed) return "mixed";
+  if (!signature.is_array()) return Json();
+  int simplices = 0, cubes = 0;
+  for (const auto& d : signature) {
+    if (d.get<int>() == 1) ++cubes;
+    else if (d.get<int>() >= 2) ++simplices;
   }
   if (simplices == 0) return cubes == 0 ? "points" : "cubical";
   if (simplices == 1) return cubes == 0 ? "simplicial" : "prismatic";
@@ -1292,13 +1314,13 @@ Json coordinate_unit(const Manifold& m) {
 Json own_basis(const Manifold& m) {
   const std::string topology = text_or(m.property("topology_kind"));
   const std::string type = text_or(m.property("cell_type"));
-  if (type == "cubical") {
+  if (type == "cubical" && topology != "graph") {   // (a graph's edges are 1-simplices: its basis is a simplicial complex's)
     const Json dims = m.property("dimensions");   // uniform axes (count, spacing, origin, unit) only for a closed-form geometry
     if (!dims.is_array() || dims.empty()) return Json{{"form", "none"}};
     const bool cycle = topology == "circle" || m.property("closed") == Json(true);
     return Json{{"form", "closed_form"}, {"modes", "fourier"}, {"boundary", cycle ? "periodic" : "open"}, {"axes", dims.size()}, {"transform", "L-B01"}};
   }
-  if (type == "simplicial") {
+  if (type == "simplicial" || topology == "graph") {
     if (const Json sphere = m.property("sphere"); sphere.is_object())
       return Json{{"form", "closed_form"}, {"modes", "spherical_harmonics"}, {"radius", sphere["radius"]}, {"centre", sphere["centre"]}, {"transform", "L-M02"}};
     if (m.stored() && m.holder()) {
@@ -1377,9 +1399,13 @@ std::optional<Json> Manifold::own_property(const std::string& name) const {
     labels_read_[name] = read;
     return read;
   }
-  if (name == "cell_type" || name == "bidegree" || name == "basis" || name == "n_components") {   // derived (classes.h, Manifold::kind's note)
+  if (name == "cell_type" || name == "signature" || name == "bidegree" || name == "basis" || name == "n_components") {   // derived (classes.h, Manifold::kind's note)
     const auto by = made_by();
-    if (name == "cell_type") return by ? product_cell_type(by->of) : own_cell_type(*this);
+    if (name == "signature" || name == "cell_type") {   // one derivation: the signature, and the cell type from it
+      bool mixed = false;
+      const Json sig = by ? product_signature(by->of, mixed) : own_signature(*this, mixed);
+      return name == "signature" ? sig : cell_type_of(sig, mixed);
+    }
     if (name == "bidegree") {
       Json ranks = Json::array();
       if (!by) {
