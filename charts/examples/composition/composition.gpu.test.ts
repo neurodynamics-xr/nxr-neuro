@@ -65,6 +65,7 @@ describe('the TSL engine runs the description the core writes, as the C++ engine
       for (let k = 0; k < ref.length; k++) { peak = Math.max(peak, Math.abs(ref[k]!)); err = Math.max(err, Math.abs(got[k]! - ref[k]!)) }
       if (err / (peak || 1) > TOLERANCE) { let w = 0; for (let k = 0; k < ref.length; k++) if (Math.abs(got[k]! - ref[k]!) > Math.abs(got[w]! - ref[w]!)) w = k; console.log('DEBUG', name, id, w, got[w], ref[w], 'positions', Array.from(nodes[0].array('positions').slice(3 * w, 3 * w + 3))) }
       worst[id] = peak > 0 ? err / peak : err
+      if (name.includes('zero')) expect(Array.from(ref).filter((v) => v !== 0).length, `${name}: some points are inside and some outside`).toBeGreaterThan(0)
       expect(worst[id], `${name}: ${id} (peak ${peak})`).toBeLessThan(TOLERANCE)
     }
     measured.push({ name, steps: engine.plan.steps.length, programs: engine.programs, buildMs: +engine.buildMs.toFixed(1), firstRunMs: +firstRunMs.toFixed(1), runMs: +runMs.toFixed(3),
@@ -203,6 +204,36 @@ describe('the TSL engine runs the description the core writes, as the C++ engine
     expect(r.engine.plan.steps.map((s) => [s.operator.form, s.epilogue.map((e) => e.operator.form)])).toEqual([['convolution', ['maximum']]])
   })
 
+  it('sample_at_points: positions in millimetres, voxel indices and [-1, 1], the output manifold\'s own positions, a patch read through an affine map; clamp and zero outside', async () => {
+    const shape = [5, 6, 7], voxelToMm = [2, 0, 0, -5, 0, 3, 0, 3, 0, 0, 4, 1, 0, 0, 0, 1], voxels = 5 * 6 * 7, count = 61
+    // voxel positions spread evenly (a golden-ratio sequence) from 1.2 voxels below the lattice to 1.2 above it: about a third inside, the rest beyond one axis or another
+    const voxel = Float64Array.from({ length: 3 * count }, (_, k) => { const a = k % 3, u = (k * 0.6180339887 + 0.137 * a) % 1; return -1.2 + (shape[a]! + 1.4) * u })
+    const millimetres = Float64Array.from(voxel, (_, k) => { const q = Math.floor(k / 3), r = k % 3; return voxelToMm[4 * r]! * voxel[3 * q]! + voxelToMm[4 * r + 1]! * voxel[3 * q + 1]! + voxelToMm[4 * r + 2]! * voxel[3 * q + 2]! + voxelToMm[4 * r + 3]! })
+    const normalised = Float64Array.from(voxel, (_, k) => { const q = Math.floor(k / 3), r = k % 3, a = 2 - r; return 2 * voxel[3 * q + a]! / (shape[a]! - 1) - 1 })   // x (the last axis) first
+    for (const channels of [8, 3, 20]) {   // 8 (one group), 3 (one group of 3), 20 (two groups of 8... the largest divisor of 20 up to 8 is 5: four groups)
+      const volume = nxr.Manifold.volume(shape, { voxel_to_mm: voxelToMm, name: `sampled ${channels}` })
+      const x = nxr.Field.made(volume, { data: Float32Array.from({ length: voxels * channels }, (_, k) => Math.sin(0.31 * k) + 0.2 * Math.cos(0.07 * k)), shape: [voxels, channels] }, 'x')
+      for (const outside of ['clamp', 'zero']) {
+        for (const [coordinates, values] of [['mm', millimetres], ['voxel', voxel], ['normalised', normalised]] as const) {
+          const points = nxr.Manifold.points({ data: Float64Array.from({ length: 3 * count }, (_, k) => k), shape: [count, 3] }, `points ${channels} ${outside} ${coordinates}`)
+          const where = nxr.Field.made(points, { data: Float32Array.from(values), shape: [count, 3] }, 'where')
+          const op = nxr.Operator.function('sample_at_points', volume, points, { outside, coordinates }, {}, `sample ${coordinates}`)
+          const r = await parity(`sample ${channels} channels, ${coordinates}, ${outside}`, { fields: [x, where], steps: [{ operator: op, inputs: { x: x.id, points: where.id }, output: 'y' }], held: ['y'] }, [volume], [x, where])
+          expect(r.engine.plan.steps).toHaveLength(1)
+        }
+        // the output manifold's own positions, in millimetres: no field of positions
+        const own = nxr.Manifold.points({ data: millimetres, shape: [count, 3] }, `own ${channels} ${outside}`)
+        const readOwn = nxr.Operator.function('sample_at_points', volume, own, { outside }, {}, 'read at own')
+        await parity(`sample ${channels} channels, the output's own positions, ${outside}`, { fields: [x], steps: [{ operator: readOwn, inputs: { x: x.id }, output: 'y' }], held: ['y'] }, [volume, own], [x])
+        // the patch read: every voxel of a 4 x 5 x 3 lattice at the source voxel an affine map (a rotation about the middle axis, a scale and an offset) gives
+        const patch = nxr.Manifold.volume([4, 5, 3], { name: `patch ${channels} ${outside}` })
+        const affine = [0.9, 0.1, 0.8, 0.35, -0.2, 1.1, 0.15, 0.4, -0.7, 0.2, 1.6, 0.25, 0, 0, 0, 1]
+        const readPatch = nxr.Operator.function('sample_at_points', volume, patch, { outside, affine }, {}, 'read patch')
+        await parity(`sample ${channels} channels, a patch read through an affine map, ${outside}`, { fields: [x], steps: [{ operator: readPatch, inputs: { x: x.id }, output: 'y' }], held: ['y'] }, [volume, patch], [x])
+      }
+    }
+  })
+
   it('neighbour sum on a surface, and the three slices of a volume (restriction, a gather)', async () => {
     const made = session.parametric({ icosahedral: { subdivisions: 3 } }, ['50*x', '50*y', '50*z'], null, 'sphere3')
     const sphere = session.object(made.arguments.made.surface)
@@ -255,6 +286,14 @@ describe('the TSL engine runs the description the core writes, as the C++ engine
       const conv = nxr.Operator.function('convolution', from, to, { kernel: 3, pad: 1, relu: true }, {
         weights: { data: Float32Array.from({ length: channels * channels * 27 }, (_, k) => Math.cos(k) * 0.1), shape: [channels, channels, 3, 3, 3] }, bias: Float32Array.from({ length: channels }, (_, k) => 0.01 * k) }, 'conv')
       await time(`convolution ${channels} to ${channels} channels, k = 3, ${side}^3, bias and ReLU fused`, { fields: [input], steps: [{ operator: conv, inputs: { x: input.id }, output: 'c' }], held: ['c'] }, [from, to], [input], 4 * voxels * 2 * channels)
+    }
+    {   // 8 channels read at 160,000 points of a 96^3 volume (a cortical surface's vertices: scattered positions, in millimetres)
+      const lattice = [96, 96, 96], mm = [2, 0, 0, -96, 0, 2, 0, -96, 0, 0, 2, -96, 0, 0, 0, 1], voxels = 96 ** 3, points = 160000
+      const volume = nxr.Manifold.volume(lattice, { voxel_to_mm: mm, name: 'sampled big' })
+      const x = nxr.Field.made(volume, { data: Float32Array.from({ length: voxels * 8 }, (_, k) => Math.sin(k * 1e-3)), shape: [voxels, 8] }, 'volume values')
+      const where = nxr.Manifold.points({ data: Float32Array.from({ length: 3 * points }, (_, k) => -90 + 180 * ((k * 0.6180339887 + 0.37 * (k % 3)) % 1)), shape: [points, 3] }, 'scattered')
+      const read = nxr.Operator.function('sample_at_points', volume, where, { outside: 'clamp' }, {}, 'read')
+      await time('sample_at_points, 8 channels at 160,000 points of a 96^3 volume (bytes: the cache-less 8 corners an output)', { fields: [x], steps: [{ operator: read, inputs: { x: x.id }, output: 'v' }], held: ['v'] }, [volume, where], [x], points * (12 + 4 * 8 + 8 * 4 * 8))
     }
     const made = session.parametric({ icosahedral: { subdivisions: 6 } }, ['50*x', '50*y', '50*z'], null, 'sphere6')
     const sphere = session.object(made.arguments.made.surface), v = sphere.cells(0), K = 7

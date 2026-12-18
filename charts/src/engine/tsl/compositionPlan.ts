@@ -24,7 +24,7 @@ export interface CompositionDocument {
 
 /** the forms this engine realises, by name. A form not here is refused at plan with its name; a coming form is added to this set with its kernel
  *  (`compositionKernels.ts`) and its shape check (`CHECKS` below) together. */
-export const REALISED_FORMS = ['expression', 'threshold', 'add', 'multiply', 'maximum', 'dense', 'neighbour_sum', 'restriction', 'channel_map', 'convolution'] as const
+export const REALISED_FORMS = ['expression', 'threshold', 'add', 'multiply', 'maximum', 'dense', 'neighbour_sum', 'restriction', 'channel_map', 'convolution', 'sample_at_points'] as const
 /** the pointwise forms: a step of one of these whose input only it reads is applied in the epilogue of the step that makes the input */
 export const POINTWISE_FORMS = new Set(['add', 'multiply', 'maximum', 'threshold'])
 /** an array read as indices (int32); every other array is read as float32 */
@@ -176,6 +176,33 @@ export function planComposition(doc: CompositionDocument, options: PlanOptions =
         if (grid.join() !== out.manifold.shape!.join()) fail(`makes the lattice [${grid}], its output lies on [${out.manifold.shape}]`)
         if (op.inputs.bias !== undefined && product(array('bias').shape) !== out.channels) fail(`the bias [${array('bias').shape}] is not one a channel (${out.channels})`)
         if (op.inputs.add !== undefined && field('add').size !== out.size) fail('the added field is not the output\'s shape (the voxels of its output volume, its channels)')
+        break
+      }
+      case 'sample_at_points': {
+        const x = field('x')
+        if (x.manifold.kind !== 'lattice') fail('reads a lattice (a volume\'s voxels)')
+        if (p.outside !== 'clamp' && p.outside !== 'zero') fail(`params.outside is 'clamp' or 'zero', not ${JSON.stringify(p.outside)}`)
+        if (out.channels !== x.channels) fail(`its output has ${out.channels} channels, the volume ${x.channels}`)
+        if (out.manifold.kind === 'lattice') {   // the patch read: every voxel of the output lattice at the voxel the affine map gives
+          if (op.inputs.points !== undefined) fail('a read onto a lattice\'s voxels takes params.affine, not a points field')
+          if (!Array.isArray(p.affine) || p.affine.length !== 16 || p.affine.some((v: unknown) => typeof v !== 'number' || !Number.isFinite(v))) fail('params.affine is the 16 numbers of a 4 x 4 map (row-major) from a voxel of the output lattice to a voxel of the volume')
+          if (p.affine[12] !== 0 || p.affine[13] !== 0 || p.affine[14] !== 0 || p.affine[15] !== 1) fail('params.affine\'s last row is 0 0 0 1 (an affine map)')
+        } else {
+          if (out.manifold.kind !== 'points' && out.manifold.kind !== 'surface') fail(`reads at the points of a points manifold or a surface, or at the voxels of a lattice, not at a ${out.manifold.kind}`)
+          if (!['mm', 'voxel', 'normalised'].includes(p.coordinates)) fail(`params.coordinates is 'mm', 'voxel' or 'normalised', not ${JSON.stringify(p.coordinates)}`)
+          if (p.coordinates === 'mm') {
+            const m = p.voxel_to_mm as number[] | number[][] | undefined
+            if (!Array.isArray(m) || m.flat().length !== 16) fail('it reads in millimetres and states no 4 x 4 voxel-to-mm transform of its volume')
+          }
+          if (op.inputs.points !== undefined) {
+            const q = field('points')
+            if (q.channels !== 3 || q.cells !== out.cells) fail(`the points field holds three coordinates a point (${q.cells} points, ${q.channels} channels), the output has ${out.cells} points`)
+          } else {
+            if (p.coordinates !== 'mm') fail(`the positions of its output manifold are in millimetres: params.coordinates is 'mm', not ${JSON.stringify(p.coordinates)}`)
+            const positions = op.inputs.positions === undefined ? fail('it states neither a points field nor the positions of its output manifold') : array('positions')
+            if (positions.shape.length !== 2 || positions.shape[1] !== 3 || positions.shape[0] !== out.cells) fail(`the positions [${positions.shape}] are not [${out.cells}, 3]`)
+          }
+        }
         break
       }
       case 'channel_map': {

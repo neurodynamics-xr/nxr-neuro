@@ -11,6 +11,8 @@
  *   neighbour_sum   O(cells x K x channels): a thread makes up to 8 adjacent channels of a cell, so a cell's row of the table is read once for them all
  *   convolution     O(voxels x Cout x Cin x k^3): a thread makes up to 16 output channels of 2 adjacent voxels: each input value (a tap's Cin channels, contiguous) is read once
  *                   for the 16 channels, each weight once for the 2 voxels; the bias, the added field and the rectifier in the same thread
+ *   sample_at_points  O(points x C x 8): a thread makes up to 8 adjacent channels of a point: the point, its eight corners and their weights made once for them, each
+ *                   corner's channels read contiguous (8 reads an output, the least a trilinear read has without a cache)
  *   dense, over the channels  O(cells x Cout x Cin): a thread makes up to 16 output channels of a cell: each input value is read once for 16 products
  *   channel_map     O(cells x Cout x Cin): as dense over the channels, with the bias, the added field and the rectifier in the same thread
  *   dense, over the cells     O(rows x cells x channels): a thread makes 4 rows of up to 4 adjacent channels: each input value is read once for 4 products,
@@ -18,7 +20,7 @@
  * A form to come is one more entry of `KERNELS` and of `REALISED_FORMS` (compositionPlan.ts).
  */
 // @ts-ignore — three/tsl runtime types are looser than the build-time export
-import { If, Loop, abs, acos, asin, atan, ceil, cos, exp, float, floor, int, log, max, min, pow, select, sign, sin, sqrt, tan } from 'three/tsl'
+import { If, Loop, abs, acos, asin, atan, ceil, clamp, cos, exp, float, floor, int, log, max, min, pow, select, sign, sin, sqrt, tan } from 'three/tsl'
 import { type DocumentOperator, type PlannedField, type PlannedStep } from './compositionPlan'
 import { parseFormula, type Formula } from './formula'
 
@@ -49,6 +51,24 @@ const accumulators = (g: number, start: () => any): any[] => Array.from({ length
 
 /** the number of programs and what they were chosen by, for a plan's report */
 export const GROUPS = { denseChannels: 16, convolutionChannels: 16, convolutionVoxels: 2, denseRows: 4, denseChannelsOfCells: 4, gather: 8 }
+
+/** a 4 x 4 transform (16 numbers row-major, or four rows) as 16 numbers */
+const flatten = (m: number[] | number[][]): number[] => (m as any[]).flat()
+
+/** the inverse of a 4 x 4 affine transform (16 numbers row-major) by Gauss-Jordan elimination with partial pivoting, in double precision */
+export function invertAffine(m: number[]): number[] {
+  const a = Array.from({ length: 4 }, (_, r) => [...m.slice(4 * r, 4 * r + 4), ...[0, 1, 2, 3].map((c) => (c === r ? 1 : 0))])
+  for (let col = 0; col < 4; col++) {
+    let pivot = col
+    for (let r = col + 1; r < 4; r++) if (Math.abs(a[r]![col]!) > Math.abs(a[pivot]![col]!)) pivot = r
+    if (Math.abs(a[pivot]![col]!) < 1e-300) throw new Error('the voxel-to-mm transform is singular')
+    ;[a[col], a[pivot]] = [a[pivot]!, a[col]!]
+    const scale = a[col]![col]!
+    a[col] = a[col]!.map((v) => v / scale)
+    for (let r = 0; r < 4; r++) if (r !== col) { const f = a[r]![col]!; a[r] = a[r]!.map((v, k) => v - f * a[col]![k]!) }
+  }
+  return a.flatMap((row) => row.slice(4))
+}
 
 // ── the formula language to one shader expression ──
 
@@ -302,6 +322,50 @@ export const KERNELS: Record<string, (c: KernelContext) => void> = {
           c.write(i, p.relu ? max(r, float(0)) : r)
         })
       }
+    })
+  },
+
+  sample_at_points(c) {
+    // the volume's values read trilinear with corners aligned (torch's grid_sample, align_corners): at the positions of the output manifold or of a points field, in
+    // millimetres, voxel indices or [-1, 1]; or at every voxel of an output lattice through an affine map. A thread makes up to 8 adjacent channels of one point: the point
+    // is read (and its eight corners and weights made) once for them, and each corner's channels are contiguous.
+    const p = c.params, inputs = c.operator.inputs, x = c.field(inputs.x!), out = c.field(c.operator.output), shape = x.manifold.shape as number[]
+    const C = x.channels, G = group(C, GROUPS.gather), groups = C / G, count = out.cells, source = c.buffer(x.id)
+    const positions = out.manifold.kind === 'lattice' ? null : c.buffer((inputs.points ?? inputs.positions)!)
+    const toVoxel = p.coordinates === 'mm' ? invertAffine(flatten(p.voxel_to_mm)) : null
+    c.pass(count * groups, (t) => {
+      const point = t.mod(int(count)), c0 = groups === 1 ? int(0) : t.div(int(count)).mul(G)
+      // the point's voxel coordinates on the three axes (i, j, k)
+      let at: any[]
+      if (positions === null) {
+        const [, Ht, Wt] = out.manifold.shape as number[], affine = p.affine as number[]
+        const cell = [point.div(int(Ht! * Wt!)), point.div(int(Wt!)).mod(int(Ht!)), point.mod(int(Wt!))].map((q) => float(q))
+        at = [0, 1, 2].map((r) => cell[0]!.mul(affine[4 * r]!).add(cell[1]!.mul(affine[4 * r + 1]!)).add(cell[2]!.mul(affine[4 * r + 2]!)).add(affine[4 * r + 3]!))
+      } else {
+        const q = [0, 1, 2].map((a) => positions.element(point.mul(3).add(a)))
+        if (p.coordinates === 'voxel') at = q
+        else if (p.coordinates === 'normalised') at = [0, 1, 2].map((a) => q[2 - a]!.add(1).mul(0.5 * (shape[a]! - 1)))   // the grid's x is the last axis, z the first
+        else at = [0, 1, 2].map((r) => q[0]!.mul(toVoxel![4 * r]!).add(q[1]!.mul(toVoxel![4 * r + 1]!)).add(q[2]!.mul(toVoxel![4 * r + 2]!)).add(toVoxel![4 * r + 3]!))
+      }
+      // outside: `clamp` reads the nearest voxel; `zero` reads 0 where any axis lies outside [0, n - 1] (a NaN is outside)
+      let inside: any = null
+      const low: any[] = [], high: any[] = [], upper: any[] = []
+      at.forEach((u, a) => {
+        const top = shape[a]! - 1, v = u.toVar()
+        if (p.outside === 'zero') { const here = v.greaterThanEqual(0).and(v.lessThanEqual(top)); inside = inside === null ? here : inside.and(here) }
+        const w = clamp(v, 0, top).toVar()
+        const lo = top === 0 ? int(0) : min(int(floor(w)), int(top - 1)).toVar()
+        low.push(lo); high.push(min(lo.add(1), int(top))); upper.push(top === 0 ? float(0) : w.sub(float(lo)).toVar())
+      })
+      const acc = accumulators(G, () => float(0))
+      for (let corner = 0; corner < 8; corner++) {
+        const pick = [0, 1, 2].map((a) => ((corner >> (2 - a)) & 1 ? high[a] : low[a]))
+        const weight = [0, 1, 2].map((a) => ((corner >> (2 - a)) & 1 ? upper[a] : float(1).sub(upper[a]))).reduce((m, w) => m.mul(w))
+        const from = pick[0].mul(shape[1]! * shape[2]!).add(pick[1].mul(shape[2]!)).add(pick[2]).mul(C).add(c0).toVar()
+        const w = weight.toVar()
+        for (let g = 0; g < G; g++) acc[g].addAssign(w.mul(source.element(from.add(g))))
+      }
+      acc.forEach((a, g) => c.write(point.mul(C).add(c0).add(g), inside === null ? a : select(inside, a, float(0))))
     })
   },
 

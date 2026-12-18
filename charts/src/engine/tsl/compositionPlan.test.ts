@@ -58,7 +58,7 @@ describe('the plan of a described composition', () => {
 
   it('refuses the forms it lacks by name, and a CPU-only sparse operator', () => {
     const base = { fields: [field('x', 10, 1), field('y', 10, 1)], held: ['y'] }
-    for (const form of ['sample_at_points', 'reduce', 'minimum', 'laplacian']) {
+    for (const form of ['reduce', 'minimum', 'laplacian']) {
       expect(() => planComposition(doc({ ...base, operators: [op('o', form, { x: 'x' }, 'y')] }))).toThrow(new RegExp(`operator 'o' \\(${form}[^)]*\\): the form '${form}' is not realised on the TSL engine yet`))
     }
     expect(() => planComposition(doc({ ...base, operators: [op('o', 'sparse', { x: 'x' }, 'y', {}, { cpu_only: true })] }))).toThrow(/run by the CPU engine only.*sparse/)
@@ -138,5 +138,33 @@ describe('the plan of a described composition', () => {
     expect(() => planComposition(d({ arrays: [array('c/weights', [4, 2, 3, 3, 3]), array('c/bias', [3])] }))).toThrow(/the bias \[3\] is not one a channel \(4\)/)
     expect(() => planComposition(d({ fields: [volume('x', [6, 5, 4], 2), volume('y', [3, 3, 2], 4), volume('a', [3, 3, 2], 2)] }))).toThrow(/the added field is not the output's shape/)
     expect(() => planComposition(d({ fields: [{ ...volume('x', [6, 5, 4], 2), manifold: points(120) }, volume('y', [3, 3, 2], 4), volume('a', [3, 3, 2], 4)] }))).toThrow(/reads and writes lattices/)
+  })
+
+  it('checks a sample_at_points against its volume, coordinates, positions and affine map', () => {
+    const volume = (id: string, shape: number[], channels: number): DocumentField => ({ id, name: id, manifold: { id: `m${id}`, kind: 'lattice', shape }, rank: 0, channels, value_type: 'scalar' })
+    const mm = [[2, 0, 0, 0], [0, 2, 0, 0], [0, 0, 2, 0], [0, 0, 0, 1]]
+    const d = (over: Partial<CompositionDocument> = {}, params: Record<string, any> = { outside: 'clamp', coordinates: 'mm', voxel_to_mm: mm }) => doc({
+      arrays: [array('p/positions', [7, 3])],
+      fields: [volume('x', [4, 4, 4], 2), field('y', 7, 2)],
+      operators: [op('s', 'sample_at_points', { x: 'x', positions: 'p/positions' }, 'y', params)],
+      held: ['y'], ...over,
+    })
+    expect(planComposition(d()).steps.map((s) => s.operator.form)).toEqual(['sample_at_points'])
+    const given = (over: Partial<CompositionDocument>, params: Record<string, any>) => d({ arrays: [], fields: [volume('x', [4, 4, 4], 2), field('w', 7, 3), field('y', 7, 2)], operators: [op('s', 'sample_at_points', { x: 'x', points: 'w' }, 'y', params)], ...over })
+    expect(planComposition(given({}, { outside: 'zero', coordinates: 'normalised' })).inputs.sort()).toEqual(['w', 'x'])
+    expect(() => planComposition(d({}, { coordinates: 'voxel' }))).toThrow(/params\.outside is 'clamp' or 'zero'/)
+    expect(() => planComposition(d({}, { outside: 'wrap', coordinates: 'voxel' }))).toThrow(/params\.outside is 'clamp' or 'zero'/)
+    expect(() => planComposition(d({}, { outside: 'clamp', coordinates: 'pixels' }))).toThrow(/params\.coordinates is 'mm', 'voxel' or 'normalised'/)
+    expect(() => planComposition(d({}, { outside: 'clamp', coordinates: 'mm' }))).toThrow(/states no 4 x 4 voxel-to-mm transform/)
+    expect(() => planComposition(d({}, { outside: 'clamp', coordinates: 'voxel' }))).toThrow(/positions of its output manifold are in millimetres/)
+    expect(() => planComposition(d({ arrays: [array('p/positions', [6, 3])] }))).toThrow(/the positions \[6,3\] are not \[7, 3\]/)
+    expect(() => planComposition(given({ fields: [volume('x', [4, 4, 4], 2), field('w', 7, 2), field('y', 7, 2)] }, { outside: 'clamp', coordinates: 'voxel' }))).toThrow(/three coordinates a point/)
+    expect(() => planComposition(d({ fields: [volume('x', [4, 4, 4], 2), field('y', 7, 3)] }))).toThrow(/its output has 3 channels, the volume 2/)
+    const affine = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+    const patch = (params: Record<string, any>, extra: Record<string, string> = {}) => planComposition(doc({ fields: [volume('x', [4, 4, 4], 2), volume('y', [2, 3, 2], 2)], operators: [op('s', 'sample_at_points', { x: 'x', ...extra }, 'y', params)], held: ['y'] }))
+    expect(patch({ outside: 'zero', affine }).steps).toHaveLength(1)
+    expect(() => patch({ outside: 'zero', affine: affine.slice(0, 12) })).toThrow(/params\.affine is the 16 numbers/)
+    expect(() => patch({ outside: 'zero', affine: [...affine.slice(0, 12), 1, 0, 0, 1] })).toThrow(/last row is 0 0 0 1/)
+    expect(() => planComposition(doc({ fields: [{ ...volume('x', [4, 4, 4], 2), manifold: points(64) }, field('y', 7, 2)], operators: [op('s', 'sample_at_points', { x: 'x' }, 'y', { outside: 'clamp', coordinates: 'voxel' })], held: ['y'] }))).toThrow(/reads a lattice/)
   })
 })
