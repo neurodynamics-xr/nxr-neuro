@@ -12,6 +12,7 @@ target_sources(nxr_compute PRIVATE
   src/geometry/frames.cpp
   src/geometry/geodesic.cpp
   src/geometry/geodesic_path.cpp
+  src/geometry/heat_distance.cpp
   src/geometry/geometry_bundle.cpp
   src/geometry/geometry_grid.cpp
   src/geometry/homology.cpp
@@ -137,6 +138,9 @@ if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
   add_executable(test_cf_parity test/test_cf_parity.cpp)
   target_link_libraries(test_cf_parity PRIVATE nxr_compute)
   add_test(NAME test_cf_parity COMMAND test_cf_parity)
+  add_executable(test_heat_distance test/test_heat_distance.cpp)
+  target_link_libraries(test_heat_distance PRIVATE nxr_compute)
+  add_test(NAME test_heat_distance COMMAND test_heat_distance)
   add_executable(test_chart test/test_chart.cpp)
   target_link_libraries(test_chart PRIVATE nxr_compute)
   target_compile_definitions(test_chart PRIVATE NXR_TEST_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden")

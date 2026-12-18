@@ -6,8 +6,8 @@
 #include <numeric>
 
 #include "nxr/core/errors.h"
+#include "nxr/geometry/heat_distance.h"
 
-#include "geometrycentral/surface/heat_method_distance.h"
 #include "geometrycentral/surface/manifold_surface_mesh.h"
 #include "geometrycentral/surface/vector_heat_method.h"
 
@@ -93,7 +93,7 @@ namespace {
 struct ComponentSolvers {   // what a call builds for the components its anchors lie on; it lives for that call
     const ChartKit& kit;
     std::map<int, std::unique_ptr<geometry::IntrinsicSurface>> surf;
-    std::map<int, std::unique_ptr<gcs::HeatMethodDistanceSolver>> heat;
+    std::map<int, std::unique_ptr<heat_distance::Solver>> heat;
     std::map<int, std::unique_ptr<gcs::VectorHeatMethodSolver>> vheat;
     explicit ComponentSolvers(const ChartKit& k) : kit(k) {}
     int componentOf(int v) const {
@@ -105,9 +105,11 @@ struct ComponentSolvers {   // what a call builds for the components its anchors
         if (!p) p = std::make_unique<geometry::IntrinsicSurface>(kit.componentSurface(c));
         return *p;
     }
-    gcs::HeatMethodDistanceSolver& heatSolver(int c) {
+    // the heat method on the component's operator mesh (L-ME13: nxr::geometry::heat_distance), time coefficient 1 (the paper's), Neumann (a closed
+    // component has no boundary; an open one keeps the heat method's zero-flux condition)
+    heat_distance::Solver& heatSolver(int c) {
         auto& p = heat[c];
-        if (!p) p = std::make_unique<gcs::HeatMethodDistanceSolver>(surface(c).geometry());
+        if (!p) p = std::make_unique<heat_distance::Solver>(heat_distance::fromSurface(kit.componentSurface(c), false), 1.0, heat_distance::Boundary::neumann);
         return *p;
     }
     gcs::VectorHeatMethodSolver& vectorHeatSolver(int c) {
@@ -118,24 +120,42 @@ struct ComponentSolvers {   // what a call builds for the components its anchors
 };
 
 // the distance of `sources` (local indices) over a component, as a local vector
-VectorXd solveDistance(gcs::HeatMethodDistanceSolver& h, geometry::IntrinsicSurface& surf, const std::vector<int>& sources) {
-    std::vector<gcs::Vertex> src;
-    for (int u : sources) src.push_back(surf.mesh().vertex(static_cast<size_t>(u)));
-    const gcs::VertexData<double> d = h.computeDistance(src);
-    VectorXd out(surf.nV());
-    for (int i = 0; i < surf.nV(); ++i) out[i] = d[static_cast<size_t>(i)];
-    return out;
+VectorXd solveDistance(heat_distance::Solver& h, const std::vector<int>& sources) {
+    return h.distances({std::vector<std::int32_t>(sources.begin(), sources.end())}).col(0);
 }
 }  // namespace
 
 void heatDistanceEach(const ChartKit& kit, const std::vector<int>& anchors, const std::function<void(std::size_t, const VectorXd&)>& visit) {
+    // the anchors of each component solved together, kBatch at a time (one batched solve: its arrays are [vertices x kBatch] and [faces x kBatch], so the
+    // memory of a call stays bounded however many anchors it has), then visited in their order
+    constexpr std::size_t kBatch = 64;
     ComponentSolvers cs(kit);
+    std::map<int, std::vector<std::size_t>> byComponent;
+    for (std::size_t k = 0; k < anchors.size(); ++k) byComponent[cs.componentOf(anchors[k])].push_back(k);
+    std::vector<std::vector<std::size_t>> lists;
+    std::vector<int> listComponent;
+    for (const auto& [c, ks] : byComponent) {
+        lists.push_back(ks);
+        listComponent.push_back(c);
+    }
+    std::vector<Eigen::MatrixXd> solved(lists.size());
+    std::vector<std::size_t> solvedFrom(lists.size(), 0);
+    std::vector<std::pair<std::size_t, std::size_t>> where(anchors.size());   // (component's list, position in it) of each anchor
+    for (std::size_t l = 0; l < lists.size(); ++l)
+        for (std::size_t j = 0; j < lists[l].size(); ++j) where[lists[l][j]] = {l, j};
     for (std::size_t k = 0; k < anchors.size(); ++k) {
-        const int v = anchors[k], c = cs.componentOf(v);
-        const VectorXd d = solveDistance(cs.heatSolver(c), cs.surface(c), {kit.localIndex(v)});
-        VectorXd out = VectorXd::Constant(kit.n(), std::numeric_limits<double>::infinity());
+        const auto [l, j] = where[k];
+        const int c = listComponent[l];
+        if (solved[l].cols() == 0 || j < solvedFrom[l] || j >= solvedFrom[l] + static_cast<std::size_t>(solved[l].cols())) {   // solve this anchor's batch
+            const std::size_t from = j / kBatch * kBatch, to = std::min(lists[l].size(), from + kBatch);
+            std::vector<std::vector<std::int32_t>> sets;
+            for (std::size_t i = from; i < to; ++i) sets.push_back({static_cast<std::int32_t>(kit.localIndex(anchors[lists[l][i]]))});
+            solved[l] = cs.heatSolver(c).distances(sets);
+            solvedFrom[l] = from;
+        }
         const std::vector<int>& verts = kit.componentVertices(c);
-        for (size_t i = 0; i < verts.size(); ++i) out[verts[i]] = d[static_cast<Eigen::Index>(i)];
+        VectorXd out = VectorXd::Constant(kit.n(), std::numeric_limits<double>::infinity());
+        for (size_t i = 0; i < verts.size(); ++i) out[verts[i]] = solved[l](static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(j - solvedFrom[l]));
         visit(k, out);
     }
 }
@@ -147,7 +167,7 @@ VectorXd heatDistanceSet(const ChartKit& kit, const std::vector<int>& sources) {
     const int c = cs.componentOf(sources[0]);
     std::vector<int> loc;
     for (int u : sources) if (kit.componentOf(u) == c) loc.push_back(kit.localIndex(u));
-    const VectorXd d = solveDistance(cs.heatSolver(c), cs.surface(c), loc);
+    const VectorXd d = solveDistance(cs.heatSolver(c), loc);
     const std::vector<int>& verts = kit.componentVertices(c);
     for (size_t i = 0; i < verts.size(); ++i) out[verts[i]] = d[static_cast<Eigen::Index>(i)];
     return out;
@@ -174,7 +194,7 @@ void logMapEach(const ChartKit& kit, const std::vector<int>& anchors, const std:
         // theta is the angle of geometry-central's log map (VectorHeat strategy), in the source's gauge; r is the heat distance (the log map's own radius is a coarser estimate:
         // about 8% on a 642-vertex sphere against 1% for the heat distance, G4)
         const gcs::VertexData<gc::Vector2> z = cs.vectorHeatSolver(c).computeLogMap(cs.surface(c).mesh().vertex(static_cast<size_t>(i)), gcs::LogMapStrategy::VectorHeat);
-        const VectorXd d = solveDistance(cs.heatSolver(c), cs.surface(c), {i});
+        const VectorXd d = solveDistance(cs.heatSolver(c), {i});
         LogMap out{VectorXd::Constant(kit.n(), kNaN), VectorXd::Constant(kit.n(), kNaN)};
         const std::vector<int>& verts = kit.componentVertices(c);
         for (size_t j = 0; j < verts.size(); ++j) {

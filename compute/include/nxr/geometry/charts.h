@@ -9,7 +9,7 @@
 // THE GAUGE is geometry-central's vertex gauge of the (mollified) input: angle 0 along each vertex's reference halfedge, e1 = `IntrinsicSurface::tangentBasis()` (equal to
 // `vertexTangentBasis` when nothing was mollified), e2 = n x e1. Every complex tangent value of the kit (`transported`, `logMap`'s angle, `gaugeHeading`) is in it.
 //
-//   heatDistanceSet(sources)   r, the geodesic distance from a set of source vertices (HeatMethodDistanceSolver on the intrinsic surface)
+//   heatDistanceSet(sources)   r, the geodesic distance from a set of source vertices (nxr::geometry::heat_distance on the intrinsic surface, L-ME13)
 //   transported(v, heading)    the unit vector at v headed `heading` in v's gauge carried everywhere (VectorHeatMethodSolver::transportTangentVector)
 //   logMap(v)                  (r, theta): r the heat distance, theta = arg z of geometry-central's log map z (LogMapStrategy::VectorHeat), 0 along v's reference edge; NaN off v's component
 //   gaugeHeading(v, d)         a 3D direction at v as an angle in v's gauge (NaN when normal to the surface); headingVector is its inverse. A direction N in a shared frame is read as

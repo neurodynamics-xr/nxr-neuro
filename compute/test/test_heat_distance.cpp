@@ -1,0 +1,340 @@
+// Geodesic distance by the heat method on any cell complex (nxr/geometry/heat_distance.h; L-ME13), on synthetic complexes only:
+//   the unit sphere (surface): against the exact great-circle distance, and against geometry-central's heat method (the route this one replaces);
+//   a folded patch with a boundary, each boundary condition;
+//   the unit cube of Kuhn tetrahedra: against the Euclidean distance (open space), both metrics, with its convergence order under refinement;
+//   a voxel lattice: the whole box against the Euclidean distance; an L-shaped mask against the exact geodesic (round the reentrant edge);
+//   a prism layer between two spheres (a shell): against the exact geodesic of the shell (round the inner sphere);
+//   every source set solved at once equals each solved alone; a piece without a source is +inf; the refusals;
+//   the time and the factors' memory of each solve (printed).
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <limits>
+#include <random>
+
+#include <Eigen/Dense>
+
+#include "check.h"
+#include "synthetic_meshes.h"
+#include "nxr/exterior_calculus/volume_complex.h"
+#include "nxr/exterior_calculus/volume_heat_distance.h"
+#include "nxr/geometry/geodesics.h"
+#include "nxr/geometry/heat_distance.h"
+#include "nxr/geometry/intrinsic_surface.h"
+#include "nxr/geometry/surface_arrays.h"
+
+#include "geometrycentral/surface/heat_method_distance.h"
+#include "geometrycentral/surface/manifold_surface_mesh.h"
+#include "geometrycentral/surface/vertex_position_geometry.h"
+
+namespace hd = nxr::geometry::heat_distance;
+namespace vc = nxr::geometry::volume;
+using Clock = std::chrono::steady_clock;
+
+namespace {
+
+double seconds(Clock::time_point a) { return std::chrono::duration<double>(Clock::now() - a).count(); }
+
+// the reference: geometry-central's heat method (the route nxr::geometry::heat took before), on the surface's operator mesh or on the input mesh
+Eigen::VectorXd geometryCentral(const nxr::geometry::SurfaceArrays& surface, int source, bool inputMesh) {
+  namespace gcs = geometrycentral::surface;
+  nxr::geometry::IntrinsicSurface gs(surface);
+  gcs::HeatMethodDistanceSolver solver(inputMesh ? static_cast<gcs::IntrinsicGeometryInterface&>(gs.embedded()) : gs.geometry(), 1.0);
+  gcs::ManifoldSurfaceMesh& mesh = inputMesh ? gs.inputMesh() : gs.mesh();
+  const gcs::VertexData<double> d = solver.computeDistance(mesh.vertex(static_cast<size_t>(source)));
+  Eigen::VectorXd out(surface.nV());
+  for (int i = 0; i < surface.nV(); ++i) out[i] = d[static_cast<size_t>(i)];
+  return out;
+}
+
+// the unit cube's (N + 1)^3 lattice, each cube cut into its six Kuhn tetrahedra
+vc::VolumeComplex kuhnCube(int N) {
+  const int M = N + 1;
+  vc::Positions P(M * M * M, 3);
+  for (int i = 0; i < M; ++i)
+    for (int j = 0; j < M; ++j)
+      for (int k = 0; k < M; ++k) P.row((i * M + j) * M + k) << double(i) / N, double(j) / N, double(k) / N;
+  std::vector<std::int32_t> tets;
+  const int perms[6][3] = {{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}};
+  for (int i = 0; i < N; ++i)
+    for (int j = 0; j < N; ++j)
+      for (int k = 0; k < N; ++k)
+        for (const auto& pm : perms) {
+          int c[3] = {i, j, k};
+          tets.push_back((c[0] * M + c[1]) * M + c[2]);
+          for (int s = 0; s < 3; ++s) {
+            ++c[pm[s]];
+            tets.push_back((c[0] * M + c[1]) * M + c[2]);
+          }
+        }
+  return vc::tetrahedralComplex(P, tets);
+}
+
+// the relative error max |d - exact| / exact over the 0-cells with exact in [lo, hi]
+template <class Exact>
+double relativeError(const Eigen::VectorXd& d, std::int64_t n, Exact exact, double lo, double hi) {
+  double e = 0;
+  for (std::int64_t v = 0; v < n; ++v) {
+    const double x = exact(v);
+    if (x >= lo && x <= hi) e = std::max(e, std::abs(d[v] - x) / x);
+  }
+  return e;
+}
+// the mean relative error over the same 0-cells
+template <class Exact>
+double meanRelativeError(const Eigen::VectorXd& d, std::int64_t n, Exact exact, double lo, double hi) {
+  double e = 0;
+  int m = 0;
+  for (std::int64_t v = 0; v < n; ++v) {
+    const double x = exact(v);
+    if (x >= lo && x <= hi) {
+      e += std::abs(d[v] - x) / x;
+      ++m;
+    }
+  }
+  return m ? e / m : 0;
+}
+
+}  // namespace
+
+int main() {
+  // ── 1. the unit sphere: exact great-circle distance; geometry-central's heat method on the same surface ──
+  {
+    const Mesh s = icosphere(5);
+    const auto surface = nxr::geometry::surfaceArrays(s.V.data(), s.nV(), s.F.data(), s.nF());
+    const int seed = 0;
+    const Eigen::Vector3d p0 = surface.positions.row(seed).transpose();
+    auto exact = [&](std::int64_t v) { return std::acos(std::clamp(Eigen::Vector3d(surface.positions.row(v).transpose()).dot(p0), -1.0, 1.0)); };
+    auto t0 = Clock::now();
+    hd::Solver solver(hd::fromSurface(surface, false), 1.0, hd::Boundary::neumann);
+    const double made = seconds(t0);
+    t0 = Clock::now();
+    const Eigen::VectorXd d = solver.distances({{seed}}).col(0);
+    const double solved = seconds(t0);
+    t0 = Clock::now();
+    const Eigen::VectorXd g = geometryCentral(surface, seed, false);
+    const double gcTime = seconds(t0);
+    const double eNew = relativeError(d, s.nV(), exact, 0.2, 3.0), eGc = relativeError(g, s.nV(), exact, 0.2, 3.0);
+    const double diff = (d - g).cwiseAbs().maxCoeff();
+    std::printf("sphere (%d vertices): relative error to the great circle %.3e (geometry-central %.3e); max |new - geometry-central| %.3e\n", s.nV(), eNew,
+                eGc, diff);
+    std::printf("  time: factor %.3f s, one solve %.4f s; geometry-central (factor and solve) %.3f s; factors %lld nonzeros (%.1f MB)\n", made, solved,
+                gcTime, static_cast<long long>(solver.factorNonZeros()), solver.factorNonZeros() * 12e-6);
+    // the two differ by the Poisson step's regularisation (geometry-central: L + 1e-6 I; here L + 1e-8 I, factorization.h): 1e-6 against the sphere's
+    // lowest eigenvalue of L (2 x 4 pi / 10242 = 2.5e-3) is 4e-4 of the lowest modes, about 1e-3 of distances up to pi. The error to the great circle is the same.
+    CHECK(eNew < 0.035 && eNew <= eGc);
+    CHECK(diff < 2e-3);
+    // the input mesh as it is (the option HeatMesh::Input)
+    const Eigen::VectorXd gi = geometryCentral(surface, seed, true);
+    const Eigen::VectorXd di = nxr::geometry::heat(surface, std::vector<int>{seed}, 1.0, nxr::geometry::HeatMesh::Input);
+    std::printf("  input mesh (nxr::geometry::heat, HeatMesh::Input): max |new - geometry-central| %.3e\n", (di - gi).cwiseAbs().maxCoeff());
+    const Eigen::VectorXd dh = nxr::geometry::heat(surface, std::vector<int>{seed}, 1.0, nxr::geometry::HeatMesh::Intrinsic);
+    CHECK((dh - d).cwiseAbs().maxCoeff() == 0);   // nxr::geometry::heat is this solver
+    CHECK((di - gi).cwiseAbs().maxCoeff() < 2e-3);
+    // batched: four source sets in one call = each alone
+    const std::vector<std::vector<std::int32_t>> sets{{0}, {17}, {100, 2000}, {s.nV() - 1}};
+    t0 = Clock::now();
+    const Eigen::MatrixXd D = solver.distances(sets);
+    const double batched = seconds(t0);
+    double worst = 0;
+    for (std::size_t k = 0; k < sets.size(); ++k) worst = std::max(worst, (D.col(static_cast<Eigen::Index>(k)) - solver.distances({sets[k]}).col(0)).cwiseAbs().maxCoeff());
+    std::printf("  four source sets at once %.4f s; max |batched - alone| %.3e\n", batched, worst);
+    CHECK(worst < 1e-12);
+  }
+
+  // ── 2. a folded patch with a boundary: each boundary condition; Neumann against geometry-central ──
+  {
+    const int g = 40;
+    std::vector<double> V;
+    std::vector<int32_t> F;
+    for (int j = 0; j <= g; ++j)
+      for (int i = 0; i <= g; ++i) {
+        const double x = double(i) / g, y = double(j) / g;
+        V.insert(V.end(), {x, y, 0.15 * std::sin(2 * M_PI * x)});
+      }
+    for (int j = 0; j < g; ++j)
+      for (int i = 0; i < g; ++i) {
+        const int a = j * (g + 1) + i, b = a + 1, c = a + g + 1, e = c + 1;
+        F.insert(F.end(), {a, b, e, a, e, c});
+      }
+    const auto surface = nxr::geometry::surfaceArrays(V.data(), static_cast<int>(V.size() / 3), F.data(), static_cast<int>(F.size() / 3));
+    const int seed = (g / 2) * (g + 1) + g / 2;
+    const Eigen::VectorXd gc = geometryCentral(surface, seed, false);
+    const hd::HeatComplex complex = hd::fromSurface(surface, false);
+    CHECK(complex.boundary.size() == static_cast<std::size_t>(4 * g));
+    for (const hd::Boundary b : {hd::Boundary::neumann, hd::Boundary::dirichlet, hd::Boundary::average}) {
+      const Eigen::VectorXd d = hd::Solver(complex, 1.0, b).distances({{seed}}).col(0);
+      // the exact distance along y on the line x = 1/2 (the fold is a function of x only; along x = 1/2 the surface is straight in y)
+      double e = 0;
+      for (int j = 0; j <= g; ++j)
+        if (std::abs(j - g / 2) >= 4) {
+          const int v = j * (g + 1) + g / 2;
+          e = std::max(e, std::abs(d[v] - std::abs(double(j - g / 2) / g)) / std::abs(double(j - g / 2) / g));
+        }
+      std::printf("folded patch, %s: max relative error along the straight line %.3e; max |d - geometry-central (Neumann)| %.3e\n", hd::boundaryName(b), e,
+                  (d - gc).cwiseAbs().maxCoeff());
+      CHECK(e < 0.1);
+      if (b == hd::Boundary::neumann) CHECK((d - gc).cwiseAbs().maxCoeff() < 1e-4);
+    }
+  }
+
+  // ── 3. tetrahedra: the unit cube against the Euclidean distance, both metrics, refinement ──
+  {
+    double previous[2] = {0, 0}, first = 0;
+    for (const int N : {6, 12, 24}) {
+      const vc::VolumeComplex cube = kuhnCube(N);
+      const int M = N + 1, centre = ((N / 2) * M + N / 2) * M + N / 2;
+      auto exact = [&](std::int64_t v) { return (cube.positions.row(v) - cube.positions.row(centre)).norm(); };
+      int m = 0;
+      for (const hd::Metric metric : {hd::Metric::circumcentric, hd::Metric::whitney}) {
+        auto t0 = Clock::now();
+        hd::Solver solver(hd::fromVolume(cube, metric), 1.0, hd::Boundary::average);
+        const double made = seconds(t0);
+        t0 = Clock::now();
+        const Eigen::VectorXd d = solver.distances({{centre}}).col(0);
+        const double solved = seconds(t0);
+        const double e = meanRelativeError(d, cube.count(0), exact, 0.15, 0.45), emax = relativeError(d, cube.count(0), exact, 0.15, 0.45);
+        std::printf("Kuhn cube N = %d (%lld vertices), %s: relative error to the Euclidean distance mean %.3e, max %.3e%s; factor %.3f s, solve %.4f s, "
+                    "%.1f MB\n",
+                    N, static_cast<long long>(cube.count(0)), hd::metricName(metric), e, emax,
+                    previous[m] > 0 ? (" (order " + std::to_string(std::log2(previous[m] / e)) + ")").c_str() : "", made, solved,
+                    solver.factorNonZeros() * 12e-6);
+        if (metric == hd::Metric::circumcentric) {
+          if (N == 24) CHECK(e < 0.02);
+          if (N == 24) CHECK(std::log2(first / e) / 2 > 0.75);   // converging, about first order over the two refinements
+          if (N == 6) first = e;
+        } else {
+          CHECK(e < 0.06);   // the consistent Whitney mass: no better than 4% at c = 1 (it needs a larger t: 1.1% at c = 4, N = 24)
+        }
+        previous[m++] = e;
+      }
+    }
+  }
+
+  // ── 4. a voxel lattice: the whole box against the Euclidean distance; an L-shaped mask against its exact geodesic ──
+  {
+    const int N = 24;
+    const std::array<std::int64_t, 3> counts{2 * N + 1, 2 * N + 1, 5};
+    const std::array<double, 3> h{1.0 / N, 1.0 / N, 1.0 / N}, origin{0, 0, 0};
+    auto at = [&](std::int64_t p) {
+      return Eigen::Vector3d(double(p / (counts[1] * counts[2])) * h[0], double((p / counts[2]) % counts[1]) * h[1], double(p % counts[2]) * h[2]);
+    };
+    // the whole box
+    {
+      const auto lattice = hd::fromLattice(counts, origin, h, {}, hd::Metric::circumcentric);
+      const std::int64_t centre = (N * counts[1] + N) * counts[2] + 2;
+      const auto it = std::lower_bound(lattice.points.begin(), lattice.points.end(), centre);
+      const auto source = static_cast<std::int32_t>(it - lattice.points.begin());
+      const Eigen::VectorXd d = hd::Solver(lattice.complex, 1.0, hd::Boundary::average).distances({{source}}).col(0);
+      auto exact = [&](std::int64_t v) { return (at(lattice.points[static_cast<std::size_t>(v)]) - at(centre)).norm(); };
+      const double e = meanRelativeError(d, lattice.complex.vertices(), exact, 0.2, 0.9);
+      std::printf("lattice box (%lld points): mean relative error to the Euclidean distance %.3e (max %.3e)\n",
+                  static_cast<long long>(lattice.complex.vertices()), e, relativeError(d, lattice.complex.vertices(), exact, 0.2, 0.9));
+      CHECK(e < 0.04);
+    }
+    // the L: [0, 2] x [0, 2] without [1, 2] x [1, 2] (in units of N cubes), extruded in z
+    for (const hd::Metric metric : {hd::Metric::circumcentric, hd::Metric::whitney}) {
+      std::vector<std::uint8_t> inside(static_cast<std::size_t>(2 * N * 2 * N * 4));
+      for (int i = 0; i < 2 * N; ++i)
+        for (int j = 0; j < 2 * N; ++j)
+          for (int k = 0; k < 4; ++k) inside[static_cast<std::size_t>((i * 2 * N + j) * 4 + k)] = (i < N || j < N) ? 1 : 0;
+      auto t0 = Clock::now();
+      const auto lattice = hd::fromLattice(counts, origin, h, inside, metric);
+      hd::Solver solver(lattice.complex, 1.0, hd::Boundary::average);
+      const double made = seconds(t0);
+      const std::int64_t sourcePoint = ((7 * N / 4) * counts[1] + N / 4) * counts[2] + 2;   // (1.75, 0.25, z mid) in the arm x > 1
+      const auto source = static_cast<std::int32_t>(std::lower_bound(lattice.points.begin(), lattice.points.end(), sourcePoint) - lattice.points.begin());
+      CHECK(lattice.points[static_cast<std::size_t>(source)] == sourcePoint);
+      t0 = Clock::now();
+      const Eigen::VectorXd d = solver.distances({{source}}).col(0);
+      const double solved = seconds(t0);
+      const Eigen::Vector3d s = at(sourcePoint), corner(1, 1, s.z());
+      auto exact = [&](std::int64_t v) {
+        const Eigen::Vector3d p = at(lattice.points[static_cast<std::size_t>(v)]);
+        const bool hidden = p.x() < 1 && s.y() + (p.y() - s.y()) * (s.x() - 1) / (s.x() - p.x()) > 1;   // the segment crosses x = 1 above y = 1
+        if (!hidden) return (p - s).norm();
+        const double around = (Eigen::Vector2d(s.x(), s.y()) - Eigen::Vector2d(1, 1)).norm() + (Eigen::Vector2d(p.x(), p.y()) - Eigen::Vector2d(1, 1)).norm();
+        return std::hypot(around, p.z() - s.z());   // unfolded round the reentrant edge
+      };
+      const double e = meanRelativeError(d, lattice.complex.vertices(), exact, 0.3, 3.0);
+      // the arm round the corner alone
+      double eHidden = 0;
+      int nHidden = 0;
+      for (std::int64_t v = 0; v < lattice.complex.vertices(); ++v) {
+        const Eigen::Vector3d p = at(lattice.points[static_cast<std::size_t>(v)]);
+        if (p.x() < 0.9 && p.y() > 1.1) {
+          eHidden += std::abs(d[v] - exact(v)) / exact(v);
+          ++nHidden;
+        }
+      }
+      std::printf("lattice L (%lld points), %s: mean relative error to the exact geodesic %.3e; behind the corner %.3e (%d points); factor %.3f s, solve "
+                  "%.4f s, %.1f MB\n",
+                  static_cast<long long>(lattice.complex.vertices()), hd::metricName(metric), e, eHidden / nHidden, nHidden, made, solved,
+                  solver.factorNonZeros() * 12e-6);
+      CHECK(e < 0.04);
+      CHECK(eHidden / nHidden < 0.04);
+    }
+  }
+
+  // ── 5. a prism layer: a shell between spheres of radius 1 and 1.25, against the shell's exact geodesic ──
+  {
+    const Mesh s = icosphere(4);
+    vc::Positions inner(s.nV(), 3), outer(s.nV(), 3);
+    for (int v = 0; v < s.nV(); ++v) {
+      inner.row(v) << s.V[3 * v], s.V[3 * v + 1], s.V[3 * v + 2];
+      outer.row(v) = 1.25 * inner.row(v);
+    }
+    const vc::VolumeComplex shell = vc::prismLayer(inner, outer, s.F, 4);
+    const std::int32_t seed = 0;   // on the inner sphere
+    const Eigen::Vector3d p0 = shell.positions.row(seed).transpose();
+    auto exact = [&](std::int64_t v) {
+      const Eigen::Vector3d p = shell.positions.row(v).transpose();
+      const double rho = std::max(1.0, p.norm()), theta = std::acos(std::clamp(p.dot(p0) / p.norm(), -1.0, 1.0));
+      if (rho * std::cos(theta) >= 1) return (p - p0).norm();
+      return std::acos(std::min(1.0, 1 / rho)) < theta ? (theta - std::acos(std::min(1.0, 1 / rho))) + std::sqrt(rho * rho - 1) : (p - p0).norm();
+    };
+    for (const hd::Metric metric : {hd::Metric::circumcentric, hd::Metric::whitney}) {
+      auto t0 = Clock::now();
+      hd::Solver solver(hd::fromVolume(shell, metric), 1.0, hd::Boundary::neumann);   // the source is on the inner sphere (the boundary)
+      const double made = seconds(t0);
+      t0 = Clock::now();
+      const Eigen::VectorXd d = solver.distances({{seed}}).col(0);
+      const double solved = seconds(t0);
+      const double e = meanRelativeError(d, shell.count(0), exact, 0.4, 3.5);
+      std::printf("prism shell (%lld vertices), %s: mean relative error to the exact geodesic %.3e (max %.3e); factor %.3f s, solve %.4f s, %.1f MB\n",
+                  static_cast<long long>(shell.count(0)), hd::metricName(metric), e, relativeError(d, shell.count(0), exact, 0.4, 3.5), made, solved,
+                  solver.factorNonZeros() * 12e-6);
+      CHECK(e < 0.1);   // geodesics hugging the inner sphere converge slowly: 7.5% at 2562 x 5 vertices, 5.4% at 10242 x 9 (inner sphere 9.6%, 6.8%)
+    }
+  }
+
+  // ── 6. pieces and refusals ──
+  {
+    const vc::VolumeComplex one = kuhnCube(3);
+    vc::Positions P(2 * one.count(0), 3);
+    P << one.positions, one.positions.rowwise() + Eigen::RowVector3d(5, 0, 0);
+    std::vector<std::int32_t> tets;
+    for (int pass = 0; pass < 2; ++pass)
+      for (std::int64_t c = 0; c < one.count(3); ++c)
+        for (auto v : one.cell(3, c)) tets.push_back(v + static_cast<std::int32_t>(pass * one.count(0)));
+    const vc::VolumeComplex two = vc::tetrahedralComplex(P, tets);
+    const Eigen::VectorXd d = hd::Solver(hd::fromVolume(two, hd::Metric::circumcentric), 1.0, hd::Boundary::neumann).distances({{0}}).col(0);
+    bool finite = true, infinite = true;
+    for (std::int64_t v = 0; v < one.count(0); ++v) finite = finite && std::isfinite(d[v]);
+    for (std::int64_t v = one.count(0); v < two.count(0); ++v) infinite = infinite && std::isinf(d[v]);
+    CHECK(finite && infinite);
+    bool refused = false;
+    try { hd::Solver(hd::fromVolume(one, hd::Metric::circumcentric), 0.0, hd::Boundary::neumann); } catch (const std::invalid_argument&) { refused = true; }
+    CHECK(refused);
+    refused = false;
+    try { hd::Solver(hd::fromVolume(one, hd::Metric::circumcentric), 1.0, hd::Boundary::dirichlet).distances({{0}}); } catch (const std::invalid_argument&) { refused = true; }
+    CHECK(refused);   // a corner is on the boundary: its Dirichlet heat solution is 0
+    refused = false;
+    try { hd::metricOf("barycentric"); } catch (const std::invalid_argument&) { refused = true; }
+    CHECK(refused);
+    refused = false;
+    try { hd::Solver(hd::fromVolume(one, hd::Metric::whitney), 1.0, hd::Boundary::neumann).distances({{}}); } catch (const std::invalid_argument&) { refused = true; }
+    CHECK(refused);
+  }
+  return nxrtest::finish("test_heat_distance");
+}

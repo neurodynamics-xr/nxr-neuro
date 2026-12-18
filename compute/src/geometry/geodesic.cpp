@@ -7,7 +7,7 @@
 
 #include "geometrycentral/surface/manifold_surface_mesh.h"
 #include "geometrycentral/surface/vertex_position_geometry.h"
-#include "geometrycentral/surface/heat_method_distance.h"
+#include "nxr/geometry/heat_distance.h"
 
 #include <iostream>
 
@@ -16,35 +16,19 @@ namespace nxr::geometry {
 using namespace geometrycentral;
 using namespace geometrycentral::surface;
 
-// ── The heat method: geometry-central's solver, built inside the call ──
-
-namespace {
-Eigen::VectorXd distancesFrom(HeatMethodDistanceSolver& solver, ManifoldSurfaceMesh& solverMesh, const std::vector<int>& sourceVertices, int nV) {
-    // Source vertices on the mesh the solver lives on (the intrinsic triangulation's vertices carry the input's indices)
-    std::vector<Vertex> sources;
-    sources.reserve(sourceVertices.size());
-    for (int idx : sourceVertices) {
-        if (idx < 0 || idx >= nV) throw Error(ErrorCode::InvalidInput, "heat: a source vertex is out of range");
-        sources.push_back(solverMesh.vertex(static_cast<size_t>(idx)));
-    }
-    VertexData<double> distances = solver.computeDistance(sources);
-    Eigen::VectorXd result(nV);
-    for (size_t i = 0; i < static_cast<size_t>(nV); ++i) result(static_cast<int>(i)) = distances[i];
-    return result;
-}
-}  // namespace
+// ── The heat method: nxr::geometry::heat_distance (L-ME13) on the surface's operator mesh, or the input mesh as it is ──
 
 Eigen::MatrixXd heat(const SurfaceArrays& surface, const std::vector<std::vector<int>>& sourceSets, double tCoef, HeatMesh mesh) {
-    IntrinsicSurface gs(surface);
-    // geometry-central's heat method on the intrinsic Delaunay triangulation (default; it reads the surface's mass, the input's mixed Voronoi) or on
-    // the input mesh (HeatMesh::Input). Vertex indices are the input's in both.
-    const bool intrinsic = mesh == HeatMesh::Intrinsic;
-    HeatMethodDistanceSolver solver(intrinsic ? static_cast<IntrinsicGeometryInterface&>(gs.geometry()) : gs.embedded(), tCoef);
-    ManifoldSurfaceMesh& solverMesh = intrinsic ? gs.mesh() : gs.inputMesh();
-    const int nV = surface.nV();
-    Eigen::MatrixXd out(nV, static_cast<Eigen::Index>(sourceSets.size()));
-    for (size_t j = 0; j < sourceSets.size(); ++j) out.col(static_cast<Eigen::Index>(j)) = distancesFrom(solver, solverMesh, sourceSets[j], nV);
-    return out;
+    // Neumann: the heat method's zero-flux condition (a closed surface has no boundary; on an open one, the condition this function has always used)
+    heat_distance::Solver solver(heat_distance::fromSurface(surface, mesh == HeatMesh::Input), tCoef, heat_distance::Boundary::neumann);
+    std::vector<std::vector<std::int32_t>> sets;
+    sets.reserve(sourceSets.size());
+    for (const auto& set : sourceSets) {
+        for (int idx : set)
+            if (idx < 0 || idx >= surface.nV()) throw Error(ErrorCode::InvalidInput, "heat: a source vertex is out of range");
+        sets.emplace_back(set.begin(), set.end());
+    }
+    return solver.distances(sets);
 }
 
 Eigen::VectorXd heat(const SurfaceArrays& surface, const std::vector<int>& sourceVertices, double tCoef, HeatMesh mesh) {
