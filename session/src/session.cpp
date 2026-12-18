@@ -1729,6 +1729,18 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
   const std::string folder = subject->dataset_instance()->folder().string();
   const std::string stored_as = name.empty() ? stored_name(made->name()) : name;
   io::task::HandleScope use(writer_);
+  // REPLACE (the store's `replace`, true): the subject's node of this class and name is deleted first (io's `delete subject --node CLASS:NAME`), so the made object takes
+  // its name; refused when other stored nodes use that node (io names them), and nothing is deleted then. Without it a taken name is refused by the writer.
+  const bool replace = options.is_object() && options.value("replace", false);
+  if (replace && !following()) {
+    const char* cls = std::dynamic_pointer_cast<cl::Manifold>(made) ? "manifold" : std::dynamic_pointer_cast<cl::Field>(made) ? "field"
+                    : std::dynamic_pointer_cast<cl::Selection>(made) ? "selection" : "operator";
+    io::task::DeleteSubjectRequest rq;
+    rq.dataset = folder; rq.subject = subject->name(); rq.node = std::string(cls) + ":" + stored_as; rq.created_by = "nxr-neuro session";
+    try { io::task::delete_subject(rq); }
+    catch (const io::Error& e) { if (e.code() != io::code::no_such_row) throw; }   // nothing of that name: nothing to replace
+  }
+  const Json carried = replace ? Json{{"replace", true}} : Json::object();   // what a field's manifold, stored first, is stored with
   if (const auto m = std::dynamic_pointer_cast<cl::Manifold>(made)) {
     if (const auto by = m->made_by()) {   // a product: its factors first
       for (const auto& f : by->of)   // every stored factor checked before anything is written
@@ -1781,6 +1793,8 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
         rq.atlases = options["atlases"].is_string() ? options["atlases"].get<std::string>() : options["atlases"].dump();
       }
       if (const Json cs = m->property("coordinate_system"); cs.is_object()) rq.coordinate_system = cs.value("name", std::string());   // its frame, by name
+      // `producer`: what the maker says of how it was made (a JSON object, as text), added to the surface's producer record, as a field's is
+      if (options.contains("producer") && options["producer"].is_string()) rq.producer = options["producer"].get<std::string>();
       if (!following()) io::task::add_surface(rq);
     } else if (m->kind() == std::optional<std::string>("points")) {
       io::task::AddPointsRequest rq;
@@ -1889,7 +1903,7 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
       return;
     }
   }
-  store_made(on, subject, "");
+  store_made(on, subject, "", carried);
   if (!f->property("values_in").is_null() || (f->property("value_type") == Json("integer") && f->property("names").is_array())) {
     // a labelling: written as schema 56's partition under the field's id, which the store keeps as this integer field into its lookup table
     io::task::AddSelectionRequest rq;
