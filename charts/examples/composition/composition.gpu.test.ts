@@ -1,0 +1,196 @@
+import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { gpuHarness, hasWebGPU, type GpuHarness } from '../../src/testing/gpu'
+import { DescribedComposition } from '../../src/engine/tsl/describedComposition'
+
+declare const __NXR_NEURO__: string
+
+/**
+ * PARITY: the same composition through the core's C++ engine (`operations.execute`, in WebAssembly) and through the TSL engine (the description
+ * `operations.describe` writes, its arrays and input fields handed in from the objects). Every held field is compared. The C++ engine computes in double and
+ * hands back float32; the TSL engine computes in float32: the tolerance is 2e-5 of the held field's peak magnitude.
+ */
+const TOLERANCE = 2e-5
+
+type Nxr = any
+const measured: Record<string, unknown>[] = []
+
+/** the arrays a description names, by id (<operator id>/<role>), taken from the objects that hold them; the input fields' values by id */
+function gather(nodes: any[]): Record<string, any> {
+  const out: Record<string, any> = {}
+  for (const n of nodes) for (const role of n.array_names()) out[`${n.id}/${role}`] = n.array(role)
+  return out
+}
+
+describe('the TSL engine runs the description the core writes, as the C++ engine does', () => {
+  let h: GpuHarness, nxr: Nxr, session: any
+  beforeAll(async () => {
+    expect(await hasWebGPU(), 'no WebGPU adapter').toBe(true)
+    h = await gpuHarness()
+    nxr = await (await import(/* @vite-ignore */ __NXR_NEURO__ + '/web.mjs')).nxrSession()
+    session = new nxr.Session()
+  })
+  afterAll(() => { console.log('MEASURED ' + JSON.stringify(measured, null, 1)); h?.dispose() })
+
+  /** run one composition both ways and compare every held field; `nodes` the objects holding the arrays; returns the engine for further checks */
+  async function parity(name: string, composition: any, nodes: any[], inputs: any[] = []) {
+    const want = nxr.operations.execute(composition)
+    const doc = nxr.operations.describe(composition)
+    const arrays = gather([...composition.steps.map((s: any) => s.operator), ...nodes])
+    const given: Record<string, any> = {}
+    for (const f of inputs) given[f.id] = f.array('values')
+    const engine = new DescribedComposition(h.renderer, doc, { arrays, inputs: given })
+    const t0 = performance.now()
+    engine.run()
+    await h.device.queue.onSubmittedWorkDone()
+    const firstRunMs = performance.now() - t0   // includes compiling the programs
+    const runs = 20, t1 = performance.now()
+    for (let r = 0; r < runs; r++) engine.run()
+    await h.device.queue.onSubmittedWorkDone()
+    const runMs = (performance.now() - t1) / runs
+    const worst: Record<string, number> = {}
+    for (const id of doc.held) {
+      const got = await engine.read(id)
+      if (!want[id].values) {   // a threshold: the C++ engine holds the Selection of the cells it keeps; the TSL engine holds the 0 / 1 field, the same cells
+        const members = new Set(Array.from(want[id].array(want[id].array_names()[0]) as ArrayLike<number | bigint>, Number))
+        const channels = got.length / (doc.fields.find((f: any) => f.id === id).manifold.count ?? got.length)
+        const kept = new Set<number>()
+        for (let k = 0; k < got.length; k++) if (got[k] !== 0) kept.add(Math.floor(k / channels))
+        expect([...kept].sort((a, b) => a - b), `${name}: ${id}`).toEqual([...members].sort((a, b) => a - b))
+        worst[id] = 0
+        continue
+      }
+      const ref = want[id].values as ArrayLike<number>
+      expect(got.length, `${name}: ${id}`).toBe(ref.length)
+      let peak = 0, err = 0
+      for (let k = 0; k < ref.length; k++) { peak = Math.max(peak, Math.abs(ref[k]!)); err = Math.max(err, Math.abs(got[k]! - ref[k]!)) }
+      if (err / (peak || 1) > TOLERANCE) { let w = 0; for (let k = 0; k < ref.length; k++) if (Math.abs(got[k]! - ref[k]!) > Math.abs(got[w]! - ref[w]!)) w = k; console.log('DEBUG', name, id, w, got[w], ref[w], 'positions', Array.from(nodes[0].array('positions').slice(3 * w, 3 * w + 3))) }
+      worst[id] = peak > 0 ? err / peak : err
+      expect(worst[id], `${name}: ${id} (peak ${peak})`).toBeLessThan(TOLERANCE)
+    }
+    measured.push({ name, steps: engine.plan.steps.length, programs: engine.programs, buildMs: +engine.buildMs.toFixed(1), firstRunMs: +firstRunMs.toFixed(1), runMs: +runMs.toFixed(3),
+      peakBytes: engine.plan.bytes.peak, documentPeakBytes: doc.bytes.peak, pool: engine.plan.bytes.pool, worst: Math.max(...Object.values(worst)) })
+    expect(engine.plan.bytes.peak).toBeLessThanOrEqual(doc.bytes.peak as number)
+    return { engine, doc, want }
+  }
+
+  it('expression on a surface (formula of positions), then threshold; and on a volume (a Gaussian: a negative base to a power)', async () => {
+    const made = session.parametric({ icosahedral: { subdivisions: 4 } }, ['50*x', '50*y', '50*z'], null, 'sphere')
+    const sphere = session.object(made.arguments.made.surface)
+    const wave = nxr.Operator.function('expression', sphere, sphere, { expression: 'z / 50 * cos(3 * atan2(y, x))' }, {}, 'wave')
+    const keep = nxr.Operator.function('threshold', sphere, sphere, { low: 0.25 }, {}, 'keep')
+    const a = await parity('expression + threshold on a sphere', { steps: [{ operator: wave, output: 'wave' }, { operator: keep, inputs: { x: 'wave' }, output: 'keep' }], held: ['wave', 'keep'] }, [sphere])
+    expect(a.engine.plan.steps.map((s) => s.operator.form)).toEqual(['expression', 'threshold'])   // wave is held: the threshold is a step of its own
+    const volume = nxr.Manifold.volume([24, 24, 24], { voxel_to_mm: [4, 0, 0, -46, 0, 4, 0, -46, 0, 0, 4, -46, 0, 0, 0, 1], name: 'lattice' })
+    const blob = nxr.Operator.function('expression', volume, volume, { expression: 'exp(-((x - 10)^2 + y^2 + (z + 5)^2) / 450)' }, {}, 'blob')
+    await parity('expression on a volume', { steps: [{ operator: blob, output: 'blob' }], held: ['blob'] }, [volume])
+  })
+
+  it('a formula with every function, a vector of two components, and a product of two lines', async () => {
+    const volume = nxr.Manifold.volume([6, 5, 4], { voxel_to_mm: [1, 0, 0, -3, 0, 1, 0, -2, 0, 0, 1, -1, 0, 0, 0, 1], name: 'small' })
+    const every = nxr.Operator.function('expression', volume, volume, { expression: [
+      'sin(x) + cos(y) * tan(z / 4) + asin(x / 8) - acos(y / 8) + atan(z)', 'sinh(x / 4) + cosh(y / 4) - tanh(z) + exp(-x^2 / 9) + log(2 + x * x) + log10(3 + y * y)',
+      'sqrt(x * x + 1) + abs(y) + floor(x) + ceil(y) + sign(z) + pow(x, 3) + pow(2, -1) + min(x, y) - max(y, z) + hypot(x, y) + 2^y + (-x)^2 + -x^2'] }, {}, 'every')
+    await parity('every function, three components', { steps: [{ operator: every, output: 'every' }], held: ['every'] }, [volume])
+    const time = nxr.Manifold.line(16, 0.5, 's', 1, 'time', 'time'), freq = nxr.Manifold.line(8, 2, 'Hz', 0, 'freq', 'frequency')
+    const grid = nxr.product(time, freq)
+    const chirp = nxr.Operator.function('expression', grid, grid, { expression: 'sin(frequency * time) / (1 + frequency)' }, {}, 'chirp')
+    await parity('expression on a product of lines', { steps: [{ operator: chirp, output: 'chirp' }], held: ['chirp'] }, [grid, time, freq])
+  })
+
+  it('a chain with its pointwise steps fused: expression, add over cells, multiply by a constant, maximum', async () => {
+    const volume = nxr.Manifold.volume([10, 9, 8], { voxel_to_mm: [2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1], name: 'lat' })
+    const cells = 10 * 9 * 8
+    const base = nxr.Operator.function('expression', volume, volume, { expression: 'x - y + z' }, {}, 'base')
+    const offset = nxr.Operator.function('add', volume, volume, { over: 'cells' }, { y: Float32Array.from({ length: cells }, (_, k) => Math.sin(k)) }, 'offset')
+    const scale = nxr.Operator.function('multiply', volume, volume, { c: 0.25 }, {}, 'scale')
+    const floor = nxr.Operator.function('maximum', volume, volume, { c: -2 }, {}, 'floor')
+    const r = await parity('expression, add, multiply, maximum (fused)', { steps: [
+      { operator: base, output: 'a' }, { operator: offset, inputs: { x: 'a' }, output: 'b' }, { operator: scale, inputs: { x: 'b' }, output: 'c' }, { operator: floor, inputs: { x: 'c' }, output: 'd' }], held: ['d'] }, [volume])
+    expect(r.engine.plan.steps.map((s) => [s.operator.form, s.epilogue.map((e) => e.operator.form)])).toEqual([['expression', ['add', 'multiply', 'maximum']]])
+    expect(r.engine.programs).toBe(1)
+    expect(r.engine.plan.slots).toEqual([])
+  })
+
+  it('dense over the channels (a field of 3 channels to 5, bias and ReLU fused) and dense over the cells (a matrix between two point sets)', async () => {
+    const m = nxr.Manifold.points({ data: Float32Array.from({ length: 3 * 50 }, (_, k) => Math.cos(k)), shape: [50, 3] }, 'points50')
+    const field = nxr.Field.made(m, { data: Float32Array.from({ length: 50 * 3 }, (_, k) => Math.sin(0.37 * k) + 0.1), shape: [50, 3] }, 'three')
+    const weights = Float32Array.from({ length: 5 * 3 }, (_, k) => Math.cos(1.3 * k))
+    const mix = nxr.Operator.function('dense', m, m, { over: 'channels' }, { values: { data: weights, shape: [5, 3] } }, 'mix')
+    const bias = nxr.Operator.function('add', m, m, { over: 'channels' }, { y: Float32Array.from([0.1, -0.2, 0.3, -0.4, 0.5]) }, 'bias')
+    const relu = nxr.Operator.function('maximum', m, m, { c: 0 }, {}, 'relu')
+    const r = await parity('dense over channels, bias, ReLU', { fields: [field], steps: [
+      { operator: mix, inputs: { x: field.id }, output: 'mixed' }, { operator: bias, inputs: { x: 'mixed' }, output: 'biased' }, { operator: relu, inputs: { x: 'biased' }, output: 'activated' }], held: ['activated'] }, [m], [field])
+    expect(r.engine.plan.steps).toHaveLength(1)
+    const to = nxr.Manifold.points({ data: Float32Array.from({ length: 3 * 7 }, (_, k) => Math.sin(k)), shape: [7, 3] }, 'points7')
+    const matrix = Float64Array.from({ length: 7 * 50 }, (_, k) => Math.cos(0.11 * k))
+    const down = nxr.Operator.made(m, to, { data: matrix, shape: [7, 50] }, 'down')
+    await parity('dense over the cells (7 x 50 over 3 channels)', { fields: [field], steps: [{ operator: down, inputs: { x: field.id }, output: 'down' }], held: ['down'] }, [m], [field])
+  })
+
+  it('neighbour sum on a surface, and the three slices of a volume (restriction, a gather)', async () => {
+    const made = session.parametric({ icosahedral: { subdivisions: 3 } }, ['50*x', '50*y', '50*z'], null, 'sphere3')
+    const sphere = session.object(made.arguments.made.surface)
+    const n = sphere.cells(0), K = 6
+    const table = Int32Array.from({ length: n * K }, (_, k) => (k % K === 5 ? -1 : (Math.floor(k / K) * 7 + k * 13) % n))
+    const field = nxr.Field.made(sphere, { data: Float32Array.from({ length: n * 2 }, (_, k) => Math.sin(k * 0.01)), shape: [n, 2] }, 'two')
+    const sum = nxr.Operator.function('neighbour_sum', sphere, sphere, {}, { table: { data: table, shape: [n, K] } }, 'sum')
+    await parity('neighbour sum (2 channels, K = 6 with padding)', { fields: [field], steps: [{ operator: sum, inputs: { x: field.id }, output: 'sum' }], held: ['sum'] }, [sphere], [field])
+
+    const shape = [12, 10, 8] as [number, number, number]
+    const lattice = nxr.Manifold.volume(shape, { voxel_to_mm: [3, 0, 0, -18, 0, 3, 0, -15, 0, 0, 3, -12, 0, 0, 0, 1], name: 'sliced' })
+    const intensity = nxr.Field.made(lattice, Float32Array.from({ length: 12 * 10 * 8 }, (_, k) => Math.sin(k * 0.05)), 'intensity')
+    const s2 = new nxr.Session(); s2.put_made(lattice); s2.put_made(intensity)
+    const planes = [['k', 4], ['j', 5], ['i', 6]].map(([axis, index]) => s2.object(s2.slice(lattice, axis, index).arguments.made.operator))
+    await parity('three slices of a volume', { fields: [intensity], steps: planes.map((p, k) => ({ operator: p, inputs: { x: intensity.id }, output: `slice${k}` })), held: planes.map((_, k) => `slice${k}`) }, [lattice], [intensity])
+  })
+
+  /** the time of a step kind on realistic shapes: described by the core, built and run by the TSL engine (no C++ run: the C++ engine is the reference of the checks above) */
+  it('measures each kind of step on realistic shapes (first run with compile, then mean of 20 runs)', async () => {
+    const time = async (name: string, composition: any, nodes: any[], inputs: any[], bytesMoved: number) => {
+      const doc = nxr.operations.describe(composition)
+      const arrays = gather([...composition.steps.map((s: any) => s.operator), ...nodes])
+      const given: Record<string, any> = {}
+      for (const f of inputs) given[f.id] = f.array('values')
+      const engine = new DescribedComposition(h.renderer, doc, { arrays, inputs: given })
+      const t0 = performance.now(); engine.run(); await h.device.queue.onSubmittedWorkDone(); const first = performance.now() - t0
+      const t1 = performance.now(); for (let r = 0; r < 20; r++) engine.run(); await h.device.queue.onSubmittedWorkDone(); const run = (performance.now() - t1) / 20
+      const sample = await engine.read(doc.held[0]); expect(sample.every((v) => Number.isFinite(v))).toBe(true)
+      measured.push({ name: `REAL ${name}`, steps: engine.plan.steps.length, programs: engine.programs, buildMs: +engine.buildMs.toFixed(1), firstRunMs: +first.toFixed(1), runMs: +run.toFixed(3),
+        peakBytes: engine.plan.bytes.peak, megabytesMovedMin: +(bytesMoved / 1e6).toFixed(1), gigabytesPerSecond: +(bytesMoved / 1e9 / (run / 1e3)).toFixed(1) })
+      engine.dispose()
+    }
+    const n = 96, cells = n ** 3, shape = [n, n, n] as [number, number, number]
+    const volume = nxr.Manifold.volume(shape, { voxel_to_mm: [2, 0, 0, -96, 0, 2, 0, -96, 0, 0, 2, -96, 0, 0, 0, 1], name: 'big' })
+    const blob = nxr.Operator.function('expression', volume, volume, { expression: 'exp(-(x^2 + y^2 + z^2) / 900) * cos(x / 7)' }, {}, 'blob')
+    await time('expression, 96^3 voxels', { steps: [{ operator: blob, output: 'blob' }], held: ['blob'] }, [volume], [], 4 * cells)
+    const features = nxr.Field.made(volume, { data: Float32Array.from({ length: cells * 8 }, (_, k) => Math.sin(k * 1e-3)), shape: [cells, 8] }, 'features')
+    for (const [cin, cout] of [[8, 16], [16, 16]] as const) {
+      const input = cin === 8 ? features : nxr.Field.made(volume, { data: Float32Array.from({ length: cells * cin }, (_, k) => Math.sin(k * 1e-3)), shape: [cells, cin] }, 'wide')
+      const mix = nxr.Operator.function('dense', volume, volume, { over: 'channels' }, { values: { data: Float32Array.from({ length: cout * cin }, (_, k) => Math.cos(k)), shape: [cout, cin] } }, 'mix')
+      const bias = nxr.Operator.function('add', volume, volume, { over: 'channels' }, { y: Float32Array.from({ length: cout }, (_, k) => k * 0.01) }, 'bias')
+      const relu = nxr.Operator.function('maximum', volume, volume, { c: 0 }, {}, 'relu')
+      await time(`dense over channels ${cin} to ${cout} + bias + ReLU fused, 96^3`, { fields: [input], steps: [
+        { operator: mix, inputs: { x: input.id }, output: 'a' }, { operator: bias, inputs: { x: 'a' }, output: 'b' }, { operator: relu, inputs: { x: 'b' }, output: 'c' }], held: ['c'] }, [volume], [input], 4 * cells * (cin + cout))
+    }
+    const made = session.parametric({ icosahedral: { subdivisions: 6 } }, ['50*x', '50*y', '50*z'], null, 'sphere6')
+    const sphere = session.object(made.arguments.made.surface), v = sphere.cells(0), K = 7
+    const sphereField = nxr.Field.made(sphere, { data: Float32Array.from({ length: v * 16 }, (_, k) => Math.sin(k * 1e-3)), shape: [v, 16] }, 'sixteen')
+    const table = nxr.Operator.function('neighbour_sum', sphere, sphere, {}, { table: { data: Int32Array.from({ length: v * K }, (_, k) => (k % K === K - 1 ? -1 : (Math.floor(k / K) * 5 + k) % v)), shape: [v, K] } }, 'sum')
+    await time(`neighbour sum, ${v} vertices x 16 channels, K = 7`, { fields: [sphereField], steps: [{ operator: table, inputs: { x: sphereField.id }, output: 's' }], held: ['s'] }, [sphere], [sphereField], 4 * v * 16 * (1 + 6) + 4 * v * K)
+    const from = nxr.Manifold.points({ data: Float32Array.from({ length: 3 * 4096 }, (_, k) => Math.cos(k)), shape: [4096, 3] }, 'from4096')
+    const to = nxr.Manifold.points({ data: Float32Array.from({ length: 3 * 1024 }, (_, k) => Math.sin(k)), shape: [1024, 3] }, 'to1024')
+    const rows = nxr.Field.made(from, { data: Float32Array.from({ length: 4096 * 4 }, (_, k) => Math.sin(k)), shape: [4096, 4] }, 'four')
+    const matrix = nxr.Operator.made(from, to, { data: Float32Array.from({ length: 1024 * 4096 }, (_, k) => Math.cos(k * 1e-2)), shape: [1024, 4096] }, 'matrix')
+    await time('dense over the cells, 1024 x 4096 matrix on 4 channels', { fields: [rows], steps: [{ operator: matrix, inputs: { x: rows.id }, output: 'm' }], held: ['m'] }, [from, to], [rows], 4 * 1024 * 4096)
+    const planes = [['k', 48], ['j', 48], ['i', 48]].map(([axis, index]) => { const s2 = new nxr.Session(); s2.put_made(volume); s2.put_made(features); return s2.object(s2.slice(volume, axis, index).arguments.made.operator) })
+    await time('three slices of 96^3 x 8 channels (restriction)', { fields: [features], steps: planes.map((p: any, k: number) => ({ operator: p, inputs: { x: features.id }, output: `s${k}` })), held: planes.map((_: any, k: number) => `s${k}`) }, [volume], [features], 4 * 3 * n * n * 8 * 2)
+  })
+
+  it('refuses what the engine lacks, by name, before anything is made', async () => {
+    const m = nxr.Manifold.points({ data: Float32Array.from({ length: 3 * 10 }, (_, k) => k), shape: [10, 3] }, 'p10')
+    const field = nxr.Field.made(m, Float32Array.from({ length: 10 }, (_, k) => k), 'f')
+    const csr = nxr.Operator.csr(m, m, Float64Array.from([1, 1]), Int32Array.from([0, 1]), Int32Array.from([0, 1, ...new Array(9).fill(2)]), 'diagonal')
+    const doc = nxr.operations.describe({ fields: [field], steps: [{ operator: csr, inputs: { x: field.id }, output: 'y' }], held: ['y'] })
+    expect(() => new DescribedComposition(h.renderer, doc, { arrays: {}, inputs: {} })).toThrow(/sparse.*CPU engine only|not realised on the TSL engine/)
+  })
+})

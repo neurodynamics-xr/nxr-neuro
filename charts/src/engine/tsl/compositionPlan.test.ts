@@ -1,0 +1,99 @@
+import { describe, it, expect } from 'vitest'
+import { planComposition, type CompositionDocument, type DocumentField, type DocumentOperator } from './compositionPlan'
+
+/** documents as the core writes them (synthetic): points of 10 cells, 2 channels, steps chained so that fusion and the pool can be told apart */
+const points = (count: number) => ({ id: `m${count}`, kind: 'points', count, cells: [count, null, null, null] })
+const field = (id: string, cells: number, channels: number, extra: Partial<DocumentField> = {}): DocumentField => ({ id, name: id, manifold: points(cells), rank: 0, channels, value_type: 'scalar', ...extra })
+const op = (id: string, form: string, inputs: Record<string, string>, output: string, params: Record<string, any> = {}, extra: Partial<DocumentOperator> = {}): DocumentOperator =>
+  ({ id, name: id, form, library: 'L-test', from: 'a', to: 'a', inputs, params, output, ...extra })
+const array = (id: string, shape: number[], dtype = 'float64') => ({ id, dtype, shape })
+const doc = (parts: Partial<CompositionDocument>): CompositionDocument => ({ kind: 'description', version: 1, arrays: [], fields: [], operators: [], held: [], ...parts })
+
+describe('the plan of a described composition', () => {
+  it('fuses a pointwise step into the step that makes its input, and keeps a held value unfused', () => {
+    // x -> dense(2 -> 4 channels) -> add(bias over channels) -> maximum(0) : one step, the dense's, with two fused
+    const d = doc({
+      arrays: [array('w/values', [4, 2]), array('b/y', [4])],
+      fields: [field('x', 10, 2), field('d', 10, 4), field('s', 10, 4), field('r', 10, 4)],
+      operators: [op('w', 'dense', { x: 'x', values: 'w/values' }, 'd', { over: 'channels' }), op('b', 'add', { x: 'd', y: 'b/y' }, 's'), op('m', 'maximum', { x: 's' }, 'r', { c: 0 })],
+      held: ['r'],
+    })
+    const plan = planComposition(d)
+    expect(plan.steps.map((s) => [s.operator.form, s.epilogue.map((e) => e.operator.form), s.output])).toEqual([['dense', ['add', 'maximum'], 'r']])
+    expect(plan.slots).toEqual([])   // nothing intermediate is made: the dense's value goes to the held buffer after its two fused steps
+    expect(plan.inputs).toEqual(['x'])
+    expect(plan.bytes).toMatchObject({ arrays: 4 * (8 + 4), inputs: 4 * 20, held: 4 * 40, pool: 0, peak: 4 * (12 + 20 + 40) })
+    const held = planComposition({ ...d, held: ['s', 'r'] })   // s held: the maximum is a step of its own, reading the held value
+    expect(held.steps.map((s) => [s.operator.form, s.epilogue.length])).toEqual([['dense', 1], ['maximum', 0]])
+  })
+
+  it('does not fuse a step whose input another step also reads', () => {
+    const d = doc({
+      fields: [field('x', 10, 1), field('a', 10, 1), field('b', 10, 1), field('c', 10, 1)],
+      operators: [op('p', 'add', { x: 'x' }, 'a', { c: 1 }), op('q', 'multiply', { x: 'a' }, 'b', { c: 2 }), op('r', 'multiply', { x: 'a', y: 'b' }, 'c')],
+      held: ['c'],
+    })
+    const plan = planComposition(d)
+    // a is read twice (q and r): q is not fused into p. b is read only by r, whose other operand a was made earlier: r is fused into q, as the step on its y
+    expect(plan.steps.map((s) => [s.operator.id, s.epilogue.map((e) => `${e.operator.id}:${e.role}`), s.output])).toEqual([['p', [], 'a'], ['q', ['r:y'], 'c']])
+  })
+
+  it('reuses a pool buffer after the last read of its field, and states the peak against a budget', () => {
+    // a -> b -> c -> d, each a dense of the same size: two buffers serve the three intermediates
+    const arrays = ['w1', 'w2', 'w3', 'w4'].map((w) => array(`${w}/values`, [8, 8]))
+    const d = doc({
+      arrays,
+      fields: [field('x', 100, 8), field('a', 100, 8), field('b', 100, 8), field('c', 100, 8), field('d', 100, 8)],
+      operators: ['w1', 'w2', 'w3', 'w4'].map((w, k) => op(w, 'dense', { x: ['x', 'a', 'b', 'c'][k]!, values: `${w}/values` }, ['a', 'b', 'c', 'd'][k]!, { over: 'channels' })),
+      held: ['d'],
+    })
+    const plan = planComposition(d)
+    expect(plan.slots).toEqual([800, 800])
+    expect([...plan.slotOf]).toEqual([['a', 0], ['b', 1], ['c', 0]])
+    expect(plan.bytes.pool).toBe(4 * 1600)
+    expect(plan.bytes.unpooled).toBeGreaterThan(plan.bytes.pool + plan.bytes.arrays)   // unpooled = arrays + inputs + every made field (a, b, c, d)
+    expect(() => planComposition(d, { budgetBytes: plan.bytes.peak - 1 })).toThrow(/holds \d+ bytes at its peak.*the budget is/)
+    expect(() => planComposition(d, { budgetBytes: plan.bytes.peak })).not.toThrow()
+  })
+
+  it('refuses the forms it lacks by name, and a CPU-only sparse operator', () => {
+    const base = { fields: [field('x', 10, 1), field('y', 10, 1)], held: ['y'] }
+    for (const form of ['convolution', 'sample_at_points', 'channel_map', 'minimum', 'laplacian']) {
+      expect(() => planComposition(doc({ ...base, operators: [op('o', form, { x: 'x' }, 'y')] }))).toThrow(new RegExp(`operator 'o' \\(${form}[^)]*\\): the form '${form}' is not realised on the TSL engine yet`))
+    }
+    expect(() => planComposition(doc({ ...base, operators: [op('o', 'sparse', { x: 'x' }, 'y', {}, { cpu_only: true })] }))).toThrow(/run by the CPU engine only.*sparse/)
+  })
+
+  it('checks shapes against the fields: a matrix that is not the channels, an array that fits no way, a table of the wrong cells', () => {
+    const one = (o: DocumentOperator, arrays = [] as ReturnType<typeof array>[], more: DocumentField[] = []) =>
+      planComposition(doc({ arrays, fields: [field('x', 10, 2), field('y', 10, 3), ...more], operators: [o], held: ['y'] }))
+    expect(() => one(op('w', 'dense', { x: 'x', values: 'w/values' }, 'y', { over: 'channels' }), [array('w/values', [3, 5])])).toThrow(/\[3,5\] times the field's 2 channels/)
+    expect(() => one(op('b', 'add', { x: 'x', y: 'b/y' }, 'y'), [array('b/y', [7])])).toThrow(/size|shape/)   // the output is not the input's shape (3 channels vs 2)
+    expect(() => planComposition(doc({ arrays: [array('b/y', [7])], fields: [field('x', 10, 2), field('z', 10, 2)], operators: [op('b', 'add', { x: 'x', y: 'b/y' }, 'z')], held: ['z'] })))
+      .toThrow(/neither one a channel, one a cell nor one an element/)
+    expect(() => planComposition(doc({ arrays: [array('t/table', [9, 4], 'int32')], fields: [field('x', 10, 1), field('z', 10, 1)], operators: [op('t', 'neighbour_sum', { x: 'x', table: 't/table' }, 'z')], held: ['z'] })))
+      .toThrow(/not int32 \[10, K\]/)
+  })
+
+  it('an array broadcasts by channel, cell or element, and says so when it could be two', () => {
+    const run = (shape: number[], p = {}) => planComposition(doc({ arrays: [array('b/y', shape)], fields: [field('x', 4, 4), field('z', 4, 4)], operators: [op('b', 'add', { x: 'x', y: 'b/y' }, 'z', p)], held: ['z'] }))
+    expect(() => run([4])).toThrow(/more than one way: say params.over/)
+    expect(() => run([4], { over: 'cells' })).not.toThrow()
+    expect(() => run([16])).not.toThrow()
+  })
+
+  it('refuses a tangent frame and a formula that reads a coordinate its manifold does not offer', () => {
+    const coordinates = { kind: 'positions', names: ['x', 'y', 'z'], count: 10, manifold: { kind: 'surface', cells: [10, null, null, null] } }
+    const expr = (params: Record<string, any>) => planComposition(doc({ arrays: [array('m10/positions', [10, 3])], fields: [field('f', 10, 1)], operators: [op('e', 'expression', { positions: 'm10/positions' }, 'f', { coordinates, ...params })], held: ['f'] }))
+    expect(() => expr({ expression: 'x + w' })).toThrow(/reads 'w', which its manifold does not offer \(it offers x, y, z\)/)
+    expect(() => expr({ expression: 'x', frame: 'tangent' })).toThrow(/tangent frame is not realised/)
+    expect(expr({ expression: 'x * y' }).steps).toHaveLength(1)
+  })
+
+  it('a held input field is read back from its own buffer, and a field named both as a field and an array is refused', () => {
+    const plan = planComposition(doc({ fields: [field('x', 5, 1), field('y', 5, 1)], operators: [op('p', 'add', { x: 'x' }, 'y', { c: 1 })], held: ['y', 'x'] }))
+    expect(plan.inputs).toEqual(['x'])
+    expect(plan.bytes.held).toBe(4 * 10)
+    expect(() => planComposition(doc({ arrays: [array('x', [5])], fields: [field('x', 5, 1)] }))).toThrow(/both a field and an array/)
+  })
+})

@@ -1,0 +1,258 @@
+/**
+ * THE KERNELS of the TSL engine for a described composition: one function a form, each writing the shader of one step. A step is written for the GPU
+ * (compute rule 12): each input value is read once and reused from registers for every output that shares it (a thread makes several channels or rows),
+ * a pointwise step that follows is applied to the value before it is written (the epilogue, `context.write`), and the sizes are shape constants of a
+ * program shared by every step of the same structure.
+ *
+ * Values are [cells x channels], channels fastest. Forms, their cost, and the values a thread reads for the outputs it makes:
+ *   expression      O(cells x components): nothing read but the coordinates (a lattice's from the cell's index, points' positions once a cell)
+ *   threshold, add, multiply, maximum   O(size): one read an output; an array operand is read by index (channel, cell or element)
+ *   restriction     O(output): a gather, one read an output
+ *   neighbour_sum   O(cells x K x channels): a thread makes up to 8 adjacent channels of a cell, so a cell's row of the table is read once for them all
+ *   dense, over the channels  O(cells x Cout x Cin): a thread makes up to 16 output channels of a cell: each input value is read once for 16 products
+ *   dense, over the cells     O(rows x cells x channels): a thread makes 4 rows of up to 4 adjacent channels: each input value is read once for 4 products,
+ *                             each matrix value once for the channels' products
+ * A form to come is one more entry of `KERNELS` and of `REALISED_FORMS` (compositionPlan.ts).
+ */
+// @ts-ignore — three/tsl runtime types are looser than the build-time export
+import { If, Loop, abs, acos, asin, atan, ceil, cos, exp, float, floor, int, log, max, min, pow, select, sign, sin, sqrt, tan } from 'three/tsl'
+import { type DocumentOperator, type PlannedField, type PlannedStep } from './compositionPlan'
+import { parseFormula, type Formula } from './formula'
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+/** what a kernel is given: its step, the buffers its operands and output are, and the two ways to write a program */
+export interface KernelContext {
+  step: PlannedStep
+  operator: DocumentOperator
+  params: Record<string, any>
+  /** a field of the document */
+  field(id: string): PlannedField
+  /** an array's shape */
+  arrayShape(id: string): number[]
+  /** the storage node (a program's slot) of a field or an array */
+  buffer(id: string): any
+  /** write `value` at flat index `i` of the step's output, after the epilogue's pointwise steps */
+  write(i: any, value: any): void
+  /** the value of a pointwise operator (add, multiply, maximum, threshold) applied to a running value at flat index `i` (its other operand read there) */
+  pointwise(operator: DocumentOperator, running: any, i: any): any
+  /** the program: `body` runs once a thread, `threads` threads */
+  pass(threads: number, body: (t: any) => void): void
+}
+
+/** the most channels of a count that divide it evenly and do not exceed `most`: how many outputs a thread makes */
+export const group = (count: number, most: number): number => { for (let g = Math.min(count, most); ; g--) if (count % g === 0) return g }
+const accumulators = (g: number, start: () => any): any[] => Array.from({ length: g }, () => start().toVar())
+
+/** the number of programs and what they were chosen by, for a plan's report */
+export const GROUPS = { denseChannels: 16, denseRows: 4, denseChannelsOfCells: 4, gather: 8 }
+
+// ── the formula language to one shader expression ──
+
+/** a power: a whole exponent written out as products (a negative base is defined), any other as pow, with the sign a whole exponent gives a negative base */
+function power(base: any, exponent: Formula, compile: (f: Formula) => any): any {
+  const whole = exponent.kind === 'number' ? exponent.value : exponent.kind === 'negate' && exponent.argument.kind === 'number' ? -exponent.argument.value : null
+  if (whole !== null && Number.isInteger(whole) && Math.abs(whole) <= 32) {
+    if (whole === 0) return float(1)
+    const b = base.toVar(), n = Math.abs(whole)
+    let r: any = b
+    for (let k = 1; k < n; k++) r = r.mul(b)
+    return whole < 0 ? float(1).div(r) : r
+  }
+  const b = base.toVar(), y = compile(exponent).toVar()
+  const isWhole = y.equal(floor(y)), odd = floor(y).sub(floor(y.mul(0.5)).mul(2)).notEqual(0)
+  return select(b.lessThan(0).and(isWhole), pow(abs(b), y).mul(select(odd, float(-1), float(1))), pow(b, y))
+}
+
+/** a formula as one shader expression: `variable` gives a coordinate's value by name */
+export function compileFormula(f: Formula, variable: (name: string) => any): any {
+  const compile = (g: Formula): any => compileFormula(g, variable)
+  switch (f.kind) {
+    case 'number': return float(f.value)
+    case 'variable': return variable(f.name)
+    case 'negate': return compile(f.argument).negate()
+    case 'binary': {
+      if (f.operator === '^') return power(compile(f.left), f.right, compile)
+      const a = compile(f.left), b = compile(f.right)
+      return f.operator === '+' ? a.add(b) : f.operator === '-' ? a.sub(b) : f.operator === '*' ? a.mul(b) : a.div(b)
+    }
+    case 'call': {
+      const [a, b] = f.arguments.map(compile) as [any, any]
+      switch (f.name) {
+        case 'sin': return sin(a)
+        case 'cos': return cos(a)
+        case 'tan': return tan(a)
+        case 'asin': return asin(a)
+        case 'acos': return acos(a)
+        case 'atan': return atan(a)
+        case 'sinh': { const x = a.toVar(); return exp(x).sub(exp(x.negate())).mul(0.5) }
+        case 'cosh': { const x = a.toVar(); return exp(x).add(exp(x.negate())).mul(0.5) }
+        case 'tanh': { const x = a.toVar(), e = exp(abs(x).mul(-2)).toVar(); return select(x.greaterThan(0), float(1), float(-1)).mul(float(1).sub(e)).div(float(1).add(e)) }
+        case 'exp': return exp(a)
+        case 'log': return log(a)
+        case 'log10': return log(a).mul(Math.LOG10E)
+        case 'sqrt': return sqrt(a)
+        case 'abs': return abs(a)
+        case 'floor': return floor(a)
+        case 'ceil': return ceil(a)
+        case 'sign': return sign(a)
+        case 'atan2': { const y = a.toVar(), x = b.toVar(); return select(y.equal(0).and(x.equal(0)), float(0), atan(y, x)) }   // the origin's angle is 0, as in C (WGSL leaves it undefined)
+        case 'pow': return power(a, f.arguments[1]!, compile)
+        case 'min': return min(a, b)
+        case 'max': return max(a, b)
+        case 'hypot': { const x = a.toVar(), y = b.toVar(); return sqrt(x.mul(x).add(y.mul(y))) }
+      }
+      throw new Error(`the function '${f.name}' is not one of the formula language`)
+    }
+  }
+}
+
+// ── the coordinates a formula reads, from the manifold's attributes ──
+
+/** a coordinates document (`params.coordinates`) of an expression: the value of each name it offers at the cell `index`, made when asked */
+function coordinateReader(c: any, index: any, positions: any): (name: string) => any {
+  const made = new Map<string, any>()
+  const own = (make: (name: string) => any) => (name: string): any => {
+    if (!made.has(name)) made.set(name, make(name))
+    return made.get(name)
+  }
+  switch (c.kind) {
+    case 'line': return own((name) => {
+      if (name !== c.names[0]) throw new Error(`the line offers '${c.names[0]}', not '${name}'`)
+      return float(index).mul(c.spacing).add(c.origin)
+    })
+    case 'lattice': {
+      const [, H, W] = c.shape as number[]
+      const i = index.div(int(H! * W!)).toVar(), j = index.div(int(W!)).mod(int(H!)).toVar(), k = index.mod(int(W!)).toVar()
+      const m = c.voxel_to_mm, at = (r: number, q: number): number => (Array.isArray(m[0]) ? m[r][q] : m[4 * r + q])
+      const axes = [i, j, k]
+      return own((name) => {
+        const axis = (c.names as string[]).slice(0, 3).indexOf(name)
+        if (axis >= 0) return float(axes[axis])
+        const row = ['x', 'y', 'z'].indexOf(name)
+        if (row < 0) throw new Error(`the lattice offers ${c.names.join(', ')}, not '${name}'`)
+        return float(i).mul(at(row, 0)).add(float(j).mul(at(row, 1))).add(float(k).mul(at(row, 2))).add(at(row, 3))
+      })
+    }
+    case 'positions': return own((name) => {
+      const axis = ['x', 'y', 'z'].indexOf(name)
+      if (axis < 0 || !positions) throw new Error(`the points offer x, y, z, not '${name}'`)
+      return positions.element(index.mul(3).add(axis))
+    })
+    case 'product': {
+      // a cell of a product is a cell of each factor, the first factor fastest
+      let stride = 1
+      const readers = (c.factors as any[]).map((factor) => {
+        const local = index.div(int(stride)).mod(int(factor.count))
+        stride *= factor.count
+        return { names: factor.names as string[], read: coordinateReader(factor, local.toVar(), positions) }
+      })
+      return own((name) => {
+        const owner = readers.find((r) => r.names.includes(name))
+        if (!owner) throw new Error(`the product offers ${c.names.join(', ')}, not '${name}'`)
+        return owner.read(name)
+      })
+    }
+  }
+  throw new Error(`coordinates of kind '${c.kind}' are not read by the TSL engine`)
+}
+
+// ── a pointwise step's value ──
+
+/** an array's value for flat index `i` of a field of `channels` and `cells`: by channel, by cell or element for element */
+export function broadcastIndex(how: 'channels' | 'cells' | 'elements', i: any, channels: number): any {
+  return how === 'channels' ? i.mod(int(channels)) : how === 'cells' ? i.div(int(channels)) : i
+}
+
+export function thresholdValue(x: any, p: Record<string, any>): any {
+  if (p.codes !== undefined) {
+    let hit: any = null
+    for (const code of p.codes as number[]) hit = hit === null ? x.equal(float(code)) : hit.or(x.equal(float(code)))
+    return select(hit ?? x.notEqual(x), float(1), float(0))
+  }
+  let inside: any = null
+  if (p.low !== undefined) inside = x.greaterThanEqual(float(p.low))
+  if (p.high !== undefined) inside = inside === null ? x.lessThan(float(p.high)) : inside.and(x.lessThan(float(p.high)))
+  return select(inside ?? x.equal(x), float(1), float(0))
+}
+
+// ── the kernels ──
+
+export const KERNELS: Record<string, (c: KernelContext) => void> = {
+  expression(c) {
+    const p = c.params, out = c.field(c.operator.output), channels = out.channels, cells = out.cells
+    const texts: string[] = typeof p.expression === 'string' ? [p.expression] : p.expression
+    const trees = texts.map((t) => parseFormula(t).root)
+    const positions = c.operator.inputs.positions ? c.buffer(c.operator.inputs.positions) : null
+    c.pass(cells, (t) => {
+      const read = coordinateReader(p.coordinates, t, positions)
+      trees.forEach((tree, k) => c.write(t.mul(channels).add(k), compileFormula(tree, read)))
+    })
+  },
+
+  restriction(c) {
+    // a gather: the voxels whose index along the fixed axis is `index`, the other two axes in their stored order (the later fastest)
+    const p = c.params, x = c.field(c.operator.inputs.x!), out = c.field(c.operator.output), channels = x.channels, source = c.buffer(x.id)
+    const [D, H, W] = x.manifold.shape as number[], count = [D!, H!, W!], stride = [H! * W!, W!, 1], fixed = p.axis_position as number
+    const earlier = fixed === 0 ? 1 : 0, later = fixed === 2 ? 1 : 2, base = p.index * stride[fixed]!
+    c.pass(out.size, (i) => {
+      const cell = i.div(int(channels)), ch = i.mod(int(channels)), a = cell.div(int(count[later]!)), b = cell.mod(int(count[later]!))
+      c.write(i, source.element(a.mul(stride[earlier]!).add(b.mul(stride[later]!)).add(base).mul(channels).add(ch)))
+    })
+  },
+
+  neighbour_sum(c) {
+    const x = c.field(c.operator.inputs.x!), out = c.field(c.operator.output), channels = out.channels, cells = out.cells
+    const source = c.buffer(x.id), table = c.buffer(c.operator.inputs.table!), K = c.arrayShape(c.operator.inputs.table!)[1]!
+    const G = group(channels, GROUPS.gather), groups = channels / G
+    c.pass(cells * groups, (t) => {
+      const cell = t.div(int(groups)), c0 = groups === 1 ? int(0) : t.mod(int(groups)).mul(G), acc = accumulators(G, () => float(0))
+      Loop({ start: int(0), end: int(K), type: 'int', name: 'slot' }, ({ slot }: any) => {
+        const j = table.element(cell.mul(K).add(slot)).toVar()
+        If(j.greaterThanEqual(0), () => { acc.forEach((a, g) => a.addAssign(source.element(j.mul(channels).add(c0).add(g)))) })
+      })
+      acc.forEach((a, g) => c.write(cell.mul(channels).add(c0).add(g), a))
+    })
+  },
+
+  dense(c) {
+    const x = c.field(c.operator.inputs.x!), out = c.field(c.operator.output), source = c.buffer(x.id), matrix = c.buffer(c.operator.inputs.values!)
+    if (c.params.over === 'cells') {
+      // y[r, ch] = sum_c M[r, c] x[c, ch], R rows by Gc adjacent channels a thread
+      const channels = x.channels, rows = out.cells, inner = x.cells, R = group(rows, GROUPS.denseRows), Gc = group(channels, GROUPS.denseChannelsOfCells), cg = channels / Gc
+      c.pass((rows / R) * cg, (t) => {
+        const c0 = cg === 1 ? int(0) : t.mod(int(cg)).mul(Gc), r0 = t.div(int(cg)).mul(R), acc = accumulators(R * Gc, () => float(0))
+        Loop({ start: int(0), end: int(inner), type: 'int', name: 'cell' }, ({ cell }: any) => {
+          const values = Array.from({ length: Gc }, (_, g) => source.element(cell.mul(channels).add(c0).add(g)).toVar())
+          for (let r = 0; r < R; r++) {
+            const weight = matrix.element(r0.add(r).mul(inner).add(cell)).toVar()
+            for (let g = 0; g < Gc; g++) acc[r * Gc + g].addAssign(weight.mul(values[g]))
+          }
+        })
+        acc.forEach((a, k) => c.write(r0.add(Math.floor(k / Gc)).mul(channels).add(c0).add(k % Gc), a))
+      })
+      return
+    }
+    // y[c, o] = sum_i W[o, i] x[c, i], G output channels a thread: a cell's input channels are read once for all G
+    const Ci = x.channels, Co = out.channels, G = group(Co, GROUPS.denseChannels), groups = Co / G
+    c.pass(out.cells * groups, (t) => {
+      const cell = t.div(int(groups)), o0 = groups === 1 ? int(0) : t.mod(int(groups)).mul(G), acc = accumulators(G, () => float(0))
+      Loop({ start: int(0), end: int(Ci), type: 'int', name: 'cin' }, ({ cin }: any) => {
+        const value = source.element(cell.mul(Ci).add(cin)).toVar()
+        for (let g = 0; g < G; g++) acc[g].addAssign(matrix.element(o0.add(g).mul(Ci).add(cin)).mul(value))
+      })
+      acc.forEach((a, g) => c.write(cell.mul(Co).add(o0).add(g), a))
+    })
+  },
+
+  threshold: pointwiseKernel,
+  add: pointwiseKernel,
+  multiply: pointwiseKernel,
+  maximum: pointwiseKernel,
+}
+
+function pointwiseKernel(c: KernelContext): void {
+  const x = c.buffer(c.operator.inputs.x!), out = c.field(c.operator.output)
+  c.pass(out.size, (i) => c.write(i, c.pointwise(c.operator, x.element(i), i)))
+}
+

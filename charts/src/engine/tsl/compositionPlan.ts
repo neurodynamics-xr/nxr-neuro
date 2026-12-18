@@ -1,0 +1,232 @@
+/**
+ * THE PLAN of a described composition (nxr-neuro `session/describe.h`, the schema's `$defs.description`), made before anything is made on a device and with no
+ * GPU: every step's shapes checked against its fields, each elementwise step fused into the step that makes its input, each intermediate field given a buffer
+ * from a pool that takes it back after its last read, and the device bytes stated. A form this engine does not run is refused here, by name.
+ *
+ * Values are [cells x channels], channels fastest (the description's layout): the value of channel `ch` of cell `c` is at `c * channels + ch`.
+ */
+import { parseFormula } from './formula'
+
+/* the document, as the core writes it: only what the plan reads */
+export interface DocumentManifold { id?: string; kind: string; shape?: number[]; count?: number; cells?: (number | null)[] | null }
+export interface DocumentField {
+  id: string; name?: string; manifold: DocumentManifold; rank: number; channels: number; value_type?: string | null; unit?: string; frame?: string
+}
+export interface DocumentOperator {
+  id: string; name?: string; form: string; library?: string; from?: string; to?: string; inputs: Record<string, string>; params: Record<string, any>
+  output: string; cpu_only?: boolean
+}
+export interface DocumentArray { id: string; dtype: string; shape: number[] }
+export interface CompositionDocument {
+  kind: 'description'; version: number; arrays: DocumentArray[]; fields: DocumentField[]; operators: DocumentOperator[]; held: string[]; bytes?: Record<string, unknown>
+  composed?: unknown[]
+}
+
+/** the forms this engine realises, by name. A form not here is refused at plan with its name; a coming form is added to this set with its kernel
+ *  (`compositionKernels.ts`) and its shape check (`CHECKS` below) together. */
+export const REALISED_FORMS = ['expression', 'threshold', 'add', 'multiply', 'maximum', 'dense', 'neighbour_sum', 'restriction'] as const
+/** the pointwise forms: a step of one of these whose input only it reads is applied in the epilogue of the step that makes the input */
+export const POINTWISE_FORMS = new Set(['add', 'multiply', 'maximum', 'threshold'])
+/** an array read as indices (int32); every other array is read as float32 */
+const INTEGER_ROLES = new Set(['table'])
+
+export interface PlannedField { id: string; name: string; manifold: DocumentManifold; rank: number; channels: number; cells: number; size: number; valueType: string | null }
+/** a step: a form's operator and the pointwise operators applied to its value in the same thread (`role`: which of x, y the running value is) */
+export interface PlannedStep { operator: DocumentOperator; epilogue: { operator: DocumentOperator; role: 'x' | 'y' }[]; output: string }
+export interface PlanBytes { arrays: number; inputs: number; held: number; pool: number; peak: number; /** every made field a buffer of its own */ unpooled: number }
+export interface CompositionPlan {
+  fields: Map<string, PlannedField>
+  steps: PlannedStep[]
+  /** the pool's buffers, in float32 elements */
+  slots: number[]
+  /** field id -> pool slot; held and input fields are not in the pool, nor is a field fused away */
+  slotOf: Map<string, number>
+  inputs: string[]
+  held: string[]
+  /** array id -> how it is read */
+  arrayKinds: Map<string, 'float' | 'int'>
+  arrays: Map<string, DocumentArray>
+  bytes: PlanBytes
+}
+export interface PlanOptions { /** device bytes the run may hold; over it the plan is refused */ budgetBytes?: number }
+
+const product = (shape: number[]): number => shape.reduce((a, b) => a * b, 1)
+
+/** a manifold's count of cells of a rank (a lattice's voxels are its only cells) */
+export function cellsOf(m: DocumentManifold, rank: number): number {
+  if (m.kind === 'lattice') {
+    if (rank !== 0) throw new Error(`a lattice's cells are its voxels (rank 0), not cells of rank ${rank}`)
+    return product(m.shape ?? [])
+  }
+  if (rank === 0) return m.count as number
+  const n = m.cells?.[rank]
+  if (typeof n !== 'number') throw new Error(`the manifold '${m.id}' does not record its count of cells of rank ${rank}`)
+  return n
+}
+
+/** how an array of `length` values broadcasts over a field of `channels` and `cells`: one a channel, one a cell or one an element (`over` settles a tie) */
+export function broadcastOf(length: number, channels: number, cells: number, over?: string): 'channels' | 'cells' | 'elements' | undefined {
+  const ways = { channels, cells, elements: channels * cells } as const
+  if (over === 'channels' || over === 'cells' || over === 'elements') return ways[over] === length ? over : undefined
+  const hits = (Object.keys(ways) as (keyof typeof ways)[]).filter((k) => ways[k] === length)
+  if (hits.length > 1) throw new Error(`an array of ${length} values broadcasts over [${cells} cells, ${channels} channels] more than one way: say params.over`)
+  return hits[0]
+}
+
+/** check the document and plan its buffers; nothing is made on a device. Throws on a form the engine lacks or a shape that does not fit, naming the operator. */
+export function planComposition(doc: CompositionDocument, options: PlanOptions = {}): CompositionPlan {
+  if (doc?.kind !== 'description' || doc.version !== 1) throw new Error(`not a description of version 1 (${doc?.kind}, ${doc?.version})`)
+  const fields = new Map<string, PlannedField>()
+  for (const f of doc.fields) {
+    const cells = cellsOf(f.manifold, f.rank)
+    fields.set(f.id, { id: f.id, name: f.name ?? f.id, manifold: f.manifold, rank: f.rank, channels: f.channels, cells, size: cells * f.channels, valueType: f.value_type ?? null })
+  }
+  const arrays = new Map(doc.arrays.map((a) => [a.id, a]))
+  for (const id of fields.keys()) if (arrays.has(id)) throw new Error(`'${id}' names both a field and an array`)
+  const arrayKinds = new Map<string, 'float' | 'int'>()
+  const made = new Set<string>()
+  const lastRead = new Map<string, number>()
+
+  doc.operators.forEach((op, i) => {
+    const where = `operator '${op.id}' (${op.form}${op.name ? `, ${op.name}` : ''}): `
+    const fail = (why: string): never => { throw new Error(where + why) }
+    if (op.cpu_only) fail('is run by the CPU engine only (a sparse operator); it is not realised on the TSL engine')
+    if (!(REALISED_FORMS as readonly string[]).includes(op.form)) fail(`the form '${op.form}' is not realised on the TSL engine yet`)
+    const field = (role: string): PlannedField => fields.get(op.inputs[role]!) ?? fail(`its '${role}' (${op.inputs[role]}) is not a field of the document`)
+    const array = (role: string): DocumentArray => arrays.get(op.inputs[role]!) ?? fail(`its '${role}' (${op.inputs[role]}) is not an array of the document`)
+    const out = fields.get(op.output) ?? fail(`its output '${op.output}' is not a field of the document`)
+    if (made.has(op.output)) fail(`'${op.output}' is written twice`)
+    const p = op.params ?? {}
+    for (const [role, id] of Object.entries(op.inputs)) {
+      if (fields.has(id)) lastRead.set(id, i)
+      else if (arrays.has(id)) {
+        const kind = INTEGER_ROLES.has(role) ? 'int' : 'float'
+        if (arrayKinds.get(id) && arrayKinds.get(id) !== kind) fail(`the array '${id}' is read both as indices and as values`)
+        arrayKinds.set(id, kind)
+      } else fail(`its '${role}' (${id}) is neither a field nor an array of the document`)
+    }
+    switch (op.form) {
+      case 'expression': {
+        if ((p.frame ?? doc.fields.find((f) => f.id === op.output)?.frame) === 'tangent') fail('a field in a surface\'s tangent frame is not realised on the TSL engine yet (it needs the surface\'s tangent frame)')
+        const texts: string[] = typeof p.expression === 'string' ? [p.expression] : p.expression
+        if (!Array.isArray(texts) || texts.length === 0) fail('it has no formula (params.expression)')
+        if (texts.length !== out.channels) fail(`${texts.length} formula(s) make ${out.channels} component(s)`)
+        const offered = new Set<string>(p.coordinates?.names ?? [])
+        texts.forEach((t, k) => {
+          let parsed
+          try { parsed = parseFormula(t) } catch (e) { return fail(`formula ${k}: ${(e as Error).message}`) }
+          for (const v of parsed.variables) if (!offered.has(v)) fail(`formula ${k} reads '${v}', which its manifold does not offer (it offers ${[...offered].join(', ')})`)
+        })
+        if (!p.coordinates) fail('it carries no coordinates of its manifold')
+        if (out.rank !== 0) fail(`a formula is evaluated at points (rank 0), not at cells of rank ${out.rank}`)
+        if (p.coordinates.count !== out.cells) fail(`its coordinates are ${p.coordinates.count} points, its output has ${out.cells} cells`)
+        break
+      }
+      case 'threshold': {
+        const x = field('x')
+        if (x.size !== out.size) fail('the output is not the input\'s shape')
+        if ((p.low !== undefined || p.high !== undefined) === (p.codes !== undefined)) fail('states either an interval (low, high) or codes, not both nor neither')
+        break
+      }
+      case 'add': case 'multiply': case 'maximum': {
+        const x = field('x')
+        if (x.size !== out.size) fail('the output is not the input\'s shape')
+        const y = op.inputs.y
+        if (y === undefined) { if (typeof p.c !== 'number') fail('neither y nor a constant c') }
+        else if (fields.has(y)) { if (fields.get(y)!.size !== x.size) fail('y is not x\'s shape') }
+        else {
+          const length = product(array('y').shape)
+          try { if (!broadcastOf(length, x.channels, x.cells, p.over)) fail(`the array y (${length}) is neither one a channel, one a cell nor one an element`) } catch (e) { fail((e as Error).message) }
+        }
+        break
+      }
+      case 'dense': {
+        const x = field('x'), values = array('values')
+        if (values.shape.length !== 2) fail(`its matrix [${values.shape}] is not two-dimensional`)
+        if (p.over === 'channels' || p.over === undefined) {
+          if (values.shape[1] !== x.channels || values.shape[0] !== out.channels || out.cells !== x.cells) fail(`[${values.shape}] times the field's ${x.channels} channels is not the output [${out.cells} cells, ${out.channels} channels]`)
+        } else {
+          if (out.channels !== x.channels) fail('the TSL engine applies a matrix over the cells with one row an output cell (the channels are kept)')
+          if (values.shape[0] !== out.cells || values.shape[1] !== x.cells) fail(`[${values.shape}] is not [${out.cells}, ${x.cells}] (output cells, input cells)`)
+        }
+        break
+      }
+      case 'neighbour_sum': {
+        const x = field('x'), table = array('table')
+        if (table.dtype !== 'int32' || table.shape.length !== 2 || table.shape[0] !== x.cells) fail(`the table [${table.shape}] ${table.dtype} is not int32 [${x.cells}, K]`)
+        if (x.size !== out.size) fail('the output is not the input\'s shape')
+        break
+      }
+      case 'restriction': {
+        const x = field('x')
+        if (x.manifold.kind !== 'lattice') fail('reads a lattice (a volume\'s voxels)')
+        const lattice = x.manifold.shape!, fixed = p.axis_position
+        if (![0, 1, 2].includes(fixed)) fail(`params.axis_position is 0, 1 or 2, not ${fixed}`)
+        if (!Number.isInteger(p.index) || p.index < 0 || p.index >= lattice[fixed]!) fail(`params.index ${p.index} is not a voxel of axis ${fixed} of [${lattice}]`)
+        if (out.cells !== lattice.reduce((a, b, k) => (k === fixed ? a : a * b), 1) || out.channels !== x.channels) fail('its output is not the two remaining axes of the lattice')
+        break
+      }
+    }
+    made.add(op.output)
+  })
+
+  for (const id of doc.held) if (!fields.has(id)) throw new Error(`the held field '${id}' is not a field of the document`)
+  const held = new Set(doc.held)
+  // the inputs: fields read before any operator makes them (a held input is read back from its own buffer)
+  const inputs = doc.fields.filter((f) => !made.has(f.id) && (lastRead.has(f.id) || held.has(f.id))).map((f) => f.id)
+
+  // FUSE: a pointwise step whose running value only it reads (and not held) joins the step that makes that value, if its other operand is made earlier
+  const readers = new Map<string, number[]>(), madeAt = new Map<string, number>()
+  doc.operators.forEach((op, i) => {
+    madeAt.set(op.output, i)
+    for (const id of Object.values(op.inputs)) if (fields.has(id)) readers.set(id, [...(readers.get(id) ?? []), i])
+  })
+  const steps: PlannedStep[] = [], absorbed = new Set<number>()
+  doc.operators.forEach((op, i) => {
+    if (absorbed.has(i)) return
+    const step: PlannedStep = { operator: op, epilogue: [], output: op.output }
+    for (;;) {
+      const r = readers.get(step.output) ?? []
+      if (r.length !== 1 || held.has(step.output)) break
+      const m = doc.operators[r[0]!]!
+      if (!POINTWISE_FORMS.has(m.form)) break
+      const role = m.inputs.x === step.output ? 'x' : 'y', other = role === 'x' ? m.inputs.y : m.inputs.x
+      if (other !== undefined && fields.has(other) && (madeAt.get(other) ?? -1) >= i) break
+      step.epilogue.push({ operator: m, role }); step.output = m.output; absorbed.add(r[0]!)
+    }
+    steps.push(step)
+  })
+
+  // the pool: each made field takes the smallest free buffer that fits, else the largest free one grown, else a new one; a buffer goes back after the last step that reads it
+  const stepLast = new Map<string, number>()
+  steps.forEach((st, k) => { for (const m of [st.operator, ...st.epilogue.map((e) => e.operator)]) for (const id of Object.values(m.inputs)) if (fields.has(id)) stepLast.set(id, k) })
+  const slots: number[] = [], occupant: (string | null)[] = [], slotOf = new Map<string, number>()
+  steps.forEach((st, i) => {
+    const size = fields.get(st.output)!.size
+    if (!held.has(st.output)) {
+      const free = occupant.flatMap((f, s) => (f === null ? [s] : []))
+      const fits = free.filter((s) => slots[s]! >= size).sort((a, b) => slots[a]! - slots[b]!)
+      let s = fits[0] ?? free.sort((a, b) => slots[b]! - slots[a]!)[0]
+      if (s === undefined) { s = slots.length; slots.push(size) } else slots[s] = Math.max(slots[s]!, size)
+      occupant[s] = st.output; slotOf.set(st.output, s)
+    }
+    // the output was given its buffer first, so it never aliases an input of its own step
+    occupant.forEach((f, s) => { if (f !== null && (stepLast.get(f) ?? -1) <= i) occupant[s] = null })
+  })
+
+  const bytesOf = (ids: string[]) => 4 * ids.reduce((t, id) => t + fields.get(id)!.size, 0)
+  const bytes: PlanBytes = {
+    arrays: 4 * [...arrayKinds.keys()].reduce((t, id) => t + product(arrays.get(id)!.shape), 0),
+    inputs: bytesOf(inputs.filter((id) => !held.has(id))),
+    held: bytesOf(doc.held),
+    pool: 4 * slots.reduce((a, b) => a + b, 0),
+    peak: 0,
+    unpooled: 0,
+  }
+  bytes.peak = bytes.arrays + bytes.inputs + bytes.held + bytes.pool
+  bytes.unpooled = bytes.arrays + bytes.inputs + bytesOf(doc.fields.filter((f) => made.has(f.id)).map((f) => f.id))
+  if (options.budgetBytes !== undefined && bytes.peak > options.budgetBytes) {
+    throw new Error(`the composition holds ${bytes.peak} bytes at its peak on the device (arrays ${bytes.arrays}, inputs ${bytes.inputs}, held ${bytes.held}, pool ${bytes.pool}); the budget is ${options.budgetBytes}`)
+  }
+  return { fields, steps, slots, slotOf, inputs, held: [...doc.held], arrayKinds, arrays, bytes }
+}
