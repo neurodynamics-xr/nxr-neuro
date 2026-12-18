@@ -1045,8 +1045,8 @@ Related Field::relation(const std::string& name) const {
 // ── Manifold, Selection ─────────────────────────────────────────────────────────────────────────────────────────────
 
 std::optional<std::string> Manifold::kind() const {
-  const Json& k = own_["kind"];
-  if (k.is_string()) return k.get<std::string>();
+  // find, never operator[]: on a const Json a missing key is undefined behaviour (it reads past the map), and a store-only manifold has no own "kind"
+  if (const auto k = own_.find("kind"); k != own_.end() && k->is_string()) return k->get<std::string>();
   // an object only the store holds (a made one kept since): its kind from its rows; a product has none
   if (!made_by())
     if (const Json* a = attributes(); a && a->contains("kind") && (*a)["kind"].is_string()) return (*a)["kind"].get<std::string>();
@@ -1097,7 +1097,7 @@ std::optional<Json> Manifold::own_property(const std::string& name) const {
 }
 
 std::optional<MadeBy<Manifold>> Manifold::made_by() const {
-  if (own_["form"] != "product") return std::nullopt;
+  if (const auto f = own_.find("form"); f == own_.end() || *f != "product") return std::nullopt;   // find: a const Json has no operator[] for a missing key
   MadeBy<Manifold> m{"product", {}, {}};
   if (!factors_.empty()) {   // a made product (adopted or not): its factors, the same instances
     m.of = factors_;
