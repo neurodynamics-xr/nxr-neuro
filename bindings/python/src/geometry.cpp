@@ -30,58 +30,25 @@ namespace {
 nb::dict surface_arrays(const Array2<double>& vertices, const Array2<int32_t>& faces, bool intrinsic_delaunay, double mollify, double flip_eps,
                         const std::string& surface, const std::string& isolated_vertices) {
   if (vertices.shape(1) != 3 || faces.shape(1) != 3) throw std::invalid_argument("vertices and faces are [n, 3]");
-  if (isolated_vertices != "refuse" && isolated_vertices != "drop")
-    throw std::invalid_argument("isolated_vertices is 'refuse' or 'drop', not " + isolated_vertices);
-  // vertices in no face: each is a point of its own (it counts in b0) and no operator is defined on it. `refuse` (the default) says which; `drop` builds the arrays on the
-  // vertices that belong to a face, renumbered, and states what was set aside: `vertexMap` (the input index of each vertex kept) and `isolatedVertices` (the input indices left out)
-  const std::vector<std::int32_t> none = nxr::geometry::homology::verticesInNoFace(std::vector<std::int32_t>(faces.data(), faces.data() + faces.shape(0) * 3),
-                                                                                      static_cast<std::int64_t>(vertices.shape(0)));
-  if (!none.empty() && isolated_vertices == "refuse") {
-    std::string first;
-    for (std::size_t k = 0; k < none.size() && k < 5; ++k) first += (k ? ", " : "") + std::to_string(none[k]);
-    throw std::invalid_argument(std::to_string(none.size()) + " vertices belong to no face (" + first + (none.size() > 5 ? ", ..." : "") +
-                                "): pass isolated_vertices='drop' to build the arrays on the others and keep their indices");
-  }
-  if (!none.empty()) {
-    const std::size_t total = vertices.shape(0), kept = total - none.size();
-    std::vector<std::int32_t> renumber(total, -1), vertex_map;
-    vertex_map.reserve(kept);
-    std::vector<bool> isolated(total, false);
-    for (const std::int32_t v : none) isolated[static_cast<std::size_t>(v)] = true;
-    for (std::size_t v = 0; v < total; ++v)
-      if (!isolated[v]) { renumber[v] = static_cast<std::int32_t>(vertex_map.size()); vertex_map.push_back(static_cast<std::int32_t>(v)); }
-    std::vector<double> positions(3 * kept);
-    for (std::size_t k = 0; k < kept; ++k)
-      for (int a = 0; a < 3; ++a) positions[3 * k + static_cast<std::size_t>(a)] = vertices.data()[3 * static_cast<std::size_t>(vertex_map[k]) + static_cast<std::size_t>(a)];
-    std::vector<std::int32_t> renumbered(faces.data(), faces.data() + faces.shape(0) * 3);
-    for (auto& v : renumbered) v = renumber[static_cast<std::size_t>(v)];
-    geom::DelaunayOptions delaunay;
-    delaunay.mollify = mollify;
-    delaunay.flipEps = flip_eps;
-    geom::IntrinsicOptions options = geom::intrinsicOptions(intrinsic_delaunay, delaunay);
-    options.surface = surface;
-    geom::SurfaceArrays s;
-    {
-      nb::gil_scoped_release release;
-      s = geom::surfaceArrays(positions.data(), static_cast<int>(kept), renumbered.data(), static_cast<int>(faces.shape(0)), options);
-    }
-    nb::dict out = surface_out(std::move(s));
-    out["vertexMap"] = own_array(std::move(vertex_map), {kept});
-    std::vector<std::int32_t> left_out = none;
-    out["isolatedVertices"] = own_array(std::move(left_out), {none.size()});
-    return out;
-  }
   geom::DelaunayOptions delaunay;
   delaunay.mollify = mollify;
   delaunay.flipEps = flip_eps;
   geom::IntrinsicOptions options = geom::intrinsicOptions(intrinsic_delaunay, delaunay);
   options.surface = surface;
+  options.isolatedVertices = isolated_vertices;   // compute refuses or drops them, and states which (vertexMap, isolatedVertices)
   geom::SurfaceArrays s;
   {
     nb::gil_scoped_release release;
     s = geom::surfaceArrays(vertices.data(), static_cast<int>(vertices.shape(0)), faces.data(), static_cast<int>(faces.shape(0)), options);
   }
-  return surface_out(std::move(s));
+  std::vector<int32_t> vertex_map = std::move(s.vertexMap), isolated = std::move(s.isolatedVertices);
+  nb::dict out = surface_out(std::move(s));
+  if (!isolated.empty()) {
+    const std::size_t kept = vertex_map.size(), left_out = isolated.size();
+    out["vertexMap"] = own_array(std::move(vertex_map), {kept});
+    out["isolatedVertices"] = own_array(std::move(isolated), {left_out});
+  }
+  return out;
 }
 
 // the outward unit vertex normals [V, 3] of a mesh (nxr::geometry::vertexNormals: geometry-central's, corner-angle weighted; the intrinsic complex's `normals`,

@@ -249,6 +249,29 @@ int main() {
         const Eigen::MatrixXd back = nxr::spectral::sharp(g, w);
         EXPECT((back - J).cwiseAbs().maxCoeff() < 1e-6, "open grid: sharp recovers the constant field at every vertex, boundary included");
     }
+    {   // vertices in no face: refused by default (with which), dropped on request (the arrays made on the others, which ones stated); a face out of range refused
+        std::vector<double> V3; std::vector<int32_t> F3;
+        icosphere(1, V3, F3, 1.0);
+        const int n3 = static_cast<int>(V3.size() / 3), f3 = static_cast<int>(F3.size() / 3);
+        std::vector<double> extra = V3;
+        for (double x : {0.0, 0.0, 0.0, 5.0, 0.0, 0.0}) extra.push_back(x);   // two points at the end
+        bool refused = false;
+        try { (void)nxr::geometry::surfaceArrays(extra.data(), n3 + 2, F3.data(), f3); }
+        catch (const nxr::core::Error& e) { refused = std::string(e.what()).find("2 vertices belong to no face") != std::string::npos; }
+        EXPECT(refused, "vertices in no face: refused by default, and the refusal says how many");
+        nxr::geometry::IntrinsicOptions drop;
+        drop.isolatedVertices = "drop";
+        const nxr::geometry::SurfaceArrays s = nxr::geometry::surfaceArrays(extra.data(), n3 + 2, F3.data(), f3, drop);
+        EXPECT(s.nV() == n3 && static_cast<int>(s.vertexMap.size()) == n3 && s.isolatedVertices == (std::vector<int32_t>{n3, n3 + 1}),
+               "isolatedVertices = drop: the arrays on the " << n3 << " vertices in a face, the two left out stated");
+        const nxr::geometry::SurfaceArrays plain = nxr::geometry::surfaceArrays(V3.data(), n3, F3.data(), f3, drop);
+        EXPECT(plain.vertexMap.empty() && plain.isolatedVertices.empty(), "drop with nothing to drop: nothing stated");
+        std::vector<int32_t> bad = F3; bad.back() = n3 + 7;
+        bool outside = false;
+        try { (void)nxr::geometry::surfaceArrays(V3.data(), n3, bad.data(), f3, drop); }
+        catch (const nxr::core::Error&) { outside = true; }
+        EXPECT(outside, "a face index outside [0, nV): refused as an nxr error, whatever isolatedVertices says");
+    }
     std::cout << (failures ? "FAIL" : "PASS") << " test_intrinsic_forms (" << failures << " failures)\n";
     return failures ? 1 : 0;
 }

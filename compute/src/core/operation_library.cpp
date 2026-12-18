@@ -465,7 +465,7 @@ const std::vector<OperationDeclaration> kLibrary = {
    {"any", "0", "real"}, {"any", "0", "real"}, false, "",
    {{"cells", "exact at each cell's coordinates", {{"Expression", "compute/include/nxr/linear_algebra/expression.h"}}, "expression"}},
    {{"C++", "Expression", "compute/include/nxr/linear_algebra/expression.h"}}},
-  {"L-E01", "Laplace-Beltrami (cotan) operator on 0-forms; the stiffness L and the bending operator L star0^-1 L as made operators (exterior_calculus: laplacian and bending)", "endomorphism", 1, "exterior calculus",
+  {"L-E01", "Laplace-Beltrami (cotan) operator on 0-forms", "endomorphism", 1, "exterior calculus",
    {"geometry"},
    {"surface", "0", "any"}, {"surface", "0", "any"}, false, "",
    {{"cells", "exact on the whole complex", {{"cotanLaplacian", "compute/include/nxr/exterior_calculus/dec.h"}}},
