@@ -78,6 +78,20 @@ Json bound(const Json& value, const std::map<std::string, Json>& bindings) {
 
 }  // namespace
 
+std::shared_ptr<cl::Field> detached_field(const std::shared_ptr<cl::Field>& field) {
+  const auto volume = std::get<std::shared_ptr<cl::Manifold>>(field->relation("manifold"));
+  if (!volume->holder() || volume->kind() != std::optional<std::string>("volume")) return field;
+  std::vector<std::int64_t> shape;
+  for (const auto& n : volume->property("shape")) shape.push_back(n.get<std::int64_t>());
+  std::vector<double> to_mm;
+  for (const auto& row : volume->property("voxel_to_mm")) for (const auto& x : row) to_mm.push_back(x.get<double>());
+  std::vector<std::string> axes;
+  for (const auto& a : volume->property("axes")) axes.push_back(a.get<std::string>());
+  const Json frame = volume->property("coordinate_system");
+  const auto lattice = cl::Manifold::volume(shape, to_mm, axes, volume->name(), frame.is_object() && (frame.value("unit", std::string()) == "m" || frame.value("unit", std::string()) == "mm") ? frame : Json());
+  return cl::Field::made(lattice, field->array("values"), field->name(), field->property("value_type").get<std::string>(), "");
+}
+
 Json read_definition(const std::shared_ptr<cl::Subject>& subject, const std::string& name) {
   std::shared_ptr<cl::Field> field;
   try { field = subject->field(name); } catch (const io::Error&) {}
@@ -101,10 +115,15 @@ Composition stored_composition(const std::shared_ptr<cl::Subject>& subject, cons
                                const std::map<std::string, Json>& bindings) {
   for (const auto& n : definition.at("inputs"))
     if (!inputs.count(n.get<std::string>())) throw std::invalid_argument("the definition needs the input field '" + n.get<std::string>() + "'");
+  std::map<std::string, std::shared_ptr<cl::Field>> given;   // the image of another subject read as made
+  for (const auto& [name, f] : inputs) {
+    const auto lattice = std::get<std::shared_ptr<cl::Manifold>>(f->relation("manifold"));
+    given[name] = lattice->holder() && lattice->holder() != subject ? detached_field(f) : f;
+  }
   std::map<std::string, std::shared_ptr<cl::Manifold>> made_points;
   const auto manifold = [&](const Json& spec) -> std::shared_ptr<cl::Manifold> {
     if (spec.contains("stored")) return subject->manifold(spec["stored"].get<std::string>());
-    if (spec.contains("input")) return std::get<std::shared_ptr<cl::Manifold>>(inputs.at(spec["input"].get<std::string>())->relation("manifold"));
+    if (spec.contains("input")) return std::get<std::shared_ptr<cl::Manifold>>(given.at(spec["input"].get<std::string>())->relation("manifold"));
     const std::string key = spec.at("points").dump();
     auto& slot = made_points[key];
     if (!slot) slot = cl::Manifold::points(array_of(spec["points"]), "points");
@@ -127,7 +146,7 @@ Composition stored_composition(const std::shared_ptr<cl::Subject>& subject, cons
     const auto colon = text.find(':');
     const std::string kind = text.substr(0, colon), name = text.substr(colon + 1);
     if (kind == "step") return name;
-    std::shared_ptr<cl::Field> f = kind == "input" ? inputs.at(name) : subject->field(name);
+    std::shared_ptr<cl::Field> f = kind == "input" ? given.at(name) : subject->field(name);
     if (!f) throw std::invalid_argument("no field '" + name + "' in " + subject->name());
     if (!listed[f->id()]) { listed[f->id()] = true; out.fields.push_back(f); }
     return f->id();

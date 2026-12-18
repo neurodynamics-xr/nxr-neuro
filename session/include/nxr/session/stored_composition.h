@@ -29,6 +29,10 @@
 
 namespace nxr::session {
 
+/** the field on a volume stored in a subject, as a made field on a made volume of the same lattice (an operator's manifolds lie in one subject: a run reads the image of
+ *  another subject as made); any other field is returned as it is */
+std::shared_ptr<io::classes::Field> detached_field(const std::shared_ptr<io::classes::Field>& field);
+
 io::Json read_definition(const std::shared_ptr<io::classes::Subject>& subject, const std::string& name = "composition");
 
 Composition stored_composition(const std::shared_ptr<io::classes::Subject>& subject, const io::Json& definition,

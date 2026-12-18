@@ -177,12 +177,15 @@ Realisation register_affine_node() {
   r.library_id = "L-M28";
   r.run_ordered = [](const Objects& in, const Json& with, const std::vector<std::pair<std::string, std::string>>& outs) {
     Json a = with.is_object() ? with : Json::object();
-    for (const char* port : {"moving", "template", "brain"}) a[port] = as<cl::Field>(in, port)->id();
+    const auto moving = detached_field(as<cl::Field>(in, "moving"));
+    a["moving"] = as<cl::Field>(in, "moving")->id();   // the ids the make derives are the stored image's
+    a["template"] = as<cl::Field>(in, "template")->id();
+    a["brain"] = as<cl::Field>(in, "brain")->id();
     const std::vector<std::string> roles = makes::roles("register_affine", a);
     Json made = Json::object();
     for (std::size_t k = 0; k < roles.size(); ++k) made[roles[k]] = k < outs.size() ? outs[k].second : io::uuid7();
     a["made"] = made;
-    const makes::Made objects = makes::register_affine(as<cl::Field>(in, "moving"), as<cl::Field>(in, "template"), as<cl::Field>(in, "brain"), a);
+    const makes::Made objects = makes::register_affine(moving, as<cl::Field>(in, "template"), as<cl::Field>(in, "brain"), a);
     Objects out;
     for (std::size_t k = 0; k < roles.size() && k < objects.size(); ++k) out[k < outs.size() ? outs[k].first : roles[k]] = objects[k];
     return out;
@@ -502,9 +505,21 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
       der.inputs[port] = {it->second->id()};
       // a stored volume is a product of its three axis lines, which is no object of the store: a derivation cannot name it as an input, so it names it in its parameters (the id is part of
       // the derivation's identity all the same: the same volume gives the same ids)
-      if (const auto node = std::dynamic_pointer_cast<cl::Node>(it->second); node && node->holder() && node->holder() != subject) {   // an object of a package opened by reference
+      const auto other_subject = [&](const std::shared_ptr<cl::Instance>& object) {   // an object of a package opened by reference, or a transition between a package's volume and the subject's
+        const auto node = std::dynamic_pointer_cast<cl::Node>(object);
+        if (node && node->holder() && node->holder() != subject) return node->holder()->name();
+        if (const auto op = std::dynamic_pointer_cast<cl::Operator>(object))
+          for (const char* end : {"from_manifold", "to_manifold"}) {
+            const auto related = op->relation(end);
+            const auto* held = std::get_if<std::shared_ptr<cl::Manifold>>(&related);
+            const auto m = held ? *held : nullptr;
+            if (m && m->holder() && m->holder() != subject) return m->holder()->name();
+          }
+        return std::string();
+      };
+      if (const std::string package = other_subject(it->second); !package.empty()) {   // read there, never copied: a derivation names it by its id in its parameters (the store holds no object of another subject)
         der.inputs.erase(port);
-        stored_volumes[port + " (of the package " + node->holder()->name() + ")"] = it->second->id();
+        stored_volumes[port + " (of the package " + package + ")"] = it->second->id();
       } else if (const auto manifold = std::dynamic_pointer_cast<cl::Manifold>(it->second); manifold && manifold->kind() == std::optional<std::string>("volume") && !made_here.count(it->second->id()) && !is_object_of_store(it->second->id())) {
         der.inputs.erase(port);
         stored_volumes[port + " (a stored volume)"] = it->second->id();
