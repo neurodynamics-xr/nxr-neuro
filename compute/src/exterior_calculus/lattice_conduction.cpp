@@ -131,7 +131,7 @@ std::int64_t edges(const Lattice& g) { const Block b = edgeBlock(g, 2); return b
 std::int64_t faces(const Lattice& g) { const Block b = faceBlock(g, 0); return b.offset + b.size(); }
 std::int64_t cubes(const Lattice& g) { return (g.counts[0] - 1) * (g.counts[1] - 1) * (g.counts[2] - 1); }
 
-std::vector<double> insideToConductivity(const std::vector<double>& inside, std::int64_t surfaces, const std::vector<double>& conductivity) {
+std::vector<double> insideToConductivity(const std::vector<double>& inside, std::int64_t surfaces, const std::vector<double>& conductivity, Mixing mixing) {
   if (surfaces < 1 || inside.size() % static_cast<std::size_t>(surfaces) != 0)
     throw std::invalid_argument("insideToConductivity: the inside fractions are [cubes x surfaces], at least one surface");
   if (static_cast<std::int64_t>(conductivity.size()) != surfaces + 1)
@@ -141,13 +141,21 @@ std::vector<double> insideToConductivity(const std::vector<double>& inside, std:
   const std::size_t n = inside.size() / static_cast<std::size_t>(surfaces);
   std::vector<double> out(n);
   for (std::size_t c = 0; c < n; ++c) {
-    double previous = 0, sigma = 0;
+    double previous = 0, sum = 0, resistance = 0;
+    bool blocked = false;
+    const auto add = [&](double fraction, double sigma) {
+      if (!(fraction > 0)) return;
+      sum += fraction * sigma;
+      if (sigma == 0) blocked = true;
+      else resistance += fraction / sigma;
+    };
     for (std::int64_t s = 0; s < surfaces; ++s) {
-      const double now = std::max(previous, inside[c * static_cast<std::size_t>(surfaces) + static_cast<std::size_t>(s)]);
-      sigma += (now - previous) * conductivity[static_cast<std::size_t>(s)];
+      const double now = std::min(1.0, std::max(previous, inside[c * static_cast<std::size_t>(surfaces) + static_cast<std::size_t>(s)]));
+      add(now - previous, conductivity[static_cast<std::size_t>(s)]);
       previous = now;
     }
-    out[c] = sigma + (1 - previous) * conductivity.back();
+    add(1 - previous, conductivity.back());
+    out[c] = mixing == Mixing::Arithmetic ? sum : (blocked || resistance == 0 ? 0.0 : 1 / resistance);
   }
   return out;
 }

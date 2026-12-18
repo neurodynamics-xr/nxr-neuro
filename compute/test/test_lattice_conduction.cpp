@@ -103,7 +103,7 @@ int main() {
   CHECK(std::abs(left - right) < 1e-9 * std::abs(left));
 
   // 3. a dipole in a conducting ball (0.33 S/m inside, air outside): convergence and conservation
-  const std::vector<double> sigma = lc::insideToConductivity(inside, 1, {0.33, 0.0});
+  const std::vector<double> sigma = lc::insideToConductivity(inside, 1, {0.33, 0.0}, lc::Mixing::Arithmetic);
   const std::vector<double> star = lc::edgeStar(g, sigma);
   const lc::Triple at{centre[0] + 7, centre[1] - 3, centre[2] + 5}, moment{2e-9, -1e-9, 3e-9};
   const auto primary = lc::dipoleCurrent(g, at, moment);

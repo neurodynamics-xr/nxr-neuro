@@ -50,9 +50,12 @@ std::int64_t faces(const Lattice& g);
 std::int64_t cubes(const Lattice& g);
 
 /** sigma per cube from the INSIDE fractions of S nested closed surfaces ([cubes x S] row-major, innermost first: each surface inside the next) and S + 1
- *  conductivities (S/m; region 0 inside the first surface, region r between surfaces r - 1 and r, region S outside the last): sum_r fraction_r sigma_r, the
+ *  conductivities (S/m; region 0 inside the first surface, region r between surfaces r - 1 and r, region S outside the last), mixed by `mixing`; the
  *  fraction of region r the difference of consecutive insides (clamped at 0: surfaces that cross are read as nested) */
-std::vector<double> insideToConductivity(const std::vector<double>& inside, std::int64_t surfaces, const std::vector<double>& conductivity);
+/** how a cube holding several regions mixes their conductivities: Arithmetic, sum_r f_r sigma_r (the regions side by side, current along the interface);
+ *  Harmonic, 1 / sum_r (f_r / sigma_r) (the regions in series, current across the interface: a thin insulating layer stays insulating; 0 when any region in the cube has sigma 0) */
+enum class Mixing { Arithmetic, Harmonic };
+std::vector<double> insideToConductivity(const std::vector<double>& inside, std::int64_t surfaces, const std::vector<double>& conductivity, Mixing mixing);
 /** the Hodge star of 1-forms with the conductivity, per edge, S */
 std::vector<double> edgeStar(const Lattice& g, const std::vector<double>& cubeConductivity);
 /** d0: point values -> edge values (the difference along each edge, tip minus tail) */
