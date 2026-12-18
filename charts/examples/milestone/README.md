@@ -8,7 +8,9 @@
   (`session.slice`: a restriction of the volume to the product of its two remaining lines, placed in millimetres by the volume's voxel-to-mm) and drawn by `axes.draw`
   as an image plane, one flat colour a voxel, the three crossing in one 3-D axes.
 
-Every object is the core's own class from its WebAssembly face; `axes.draw` chooses each drawing from the object's attributes.
+Every object is the core's own class from its WebAssembly face; `axes.draw` chooses each drawing from the object's attributes. The two formulas (A) and the
+three slices (C) are run by the TSL engine (`src/engine/tsl/describedComposition.ts`) on the renderer the charts draw with, and drawn from the engine's held
+buffers: nothing is read back to draw them, which the check asserts.
 
 The page (choose a dataset folder with the button for B):
 
