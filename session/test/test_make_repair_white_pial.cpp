@@ -70,6 +70,7 @@ int main() {
   CHECK(values_of<double>(*out_white->array("positions")) == white_sphere.positions && values_of<double>(*out_pial->array("positions")) == pial_sphere.positions);
   CHECK(values_of<std::int32_t>(*out_white->array("faces")) == white_sphere.faces);
   CHECK(out_white->name() == "white repaired" && out_white->property("coordinate_system")["unit"] == "mm");
+  CHECK(out_white->property("betti") == Json::array({1, 0, 1}) && out_pial->property("betti") == Json::array({1, 0, 1}));   // two spheres' homology rows
   CHECK(out_white->id() != white->id() && values_of<double>(*white->array("positions")) == white_sphere.positions);   // the input is untouched
   for (const char* count : {"white_crossing_before", "pial_crossing_before", "white_outside_before", "pial_inside_before", "white_crossing_after", "pial_crossing_after",
                             "white_outside_after", "pial_inside_after"})

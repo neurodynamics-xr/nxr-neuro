@@ -4,6 +4,7 @@
 #pragma once
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -14,6 +15,14 @@ namespace nxr::session::makes {
 
 using Json = io::Json;
 using Made = std::vector<std::shared_ptr<io::classes::Instance>>;
+
+/** A MANIFOLD'S BETTI NUMBERS by rank (compute's homology, L-M30), from the arrays it holds: a surface of triangles (its faces; the fast path of a triangle
+ *  mesh), a tetrahedral mesh (its tetrahedra), a graph (its edges), points (their count). Nothing for a manifold that carries them already (a line, a volume),
+ *  a product, or a surface whose edges are named by an operator (an intrinsic triangulation is no simplicial complex of its faces: two edges may join one
+ *  pair of vertices). */
+std::optional<std::vector<std::int64_t>> betti_of(const std::shared_ptr<io::classes::Manifold>& manifold);
+/** keep them as the made manifold's homology rows (io's keep_homology) when it has none; a manifold nothing is found for is left without (its properties null) */
+void keep_homology(const std::shared_ptr<io::classes::Manifold>& manifold);
 
 /** the made objects' roles of an operation that makes operators, in the order they are made (empty: not such an operation). `arguments` decides the optional
  *  ones (eigensolve: the triangulation when no stored one is named; filterbank_design: one filter a member, every member of the manifold's bank when none

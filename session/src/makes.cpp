@@ -12,6 +12,8 @@
 
 #include "nxr/exterior_calculus/dec.h"
 #include "nxr/geometry/cell_domains.h"
+#include "nxr/geometry/homology.h"
+#include "nxr/io/classes/made_objects.h"
 #include "nxr/linear_algebra/expression.h"
 #include "nxr/io/identity.h"
 #include "nxr/geometry/surface_arrays.h"
@@ -451,6 +453,7 @@ Made parametric(const Json& a) {
   Made made;
   made.push_back(cl::Manifold::surface(cl::memory_source(std::move(positions), {V, 3}), cl::memory_source(std::move(cells.faces), {F, 3}), name, nullptr, Json(), parameters["coordinate_system"],
                                        id_of(a, "surface")));
+  keep_homology(std::static_pointer_cast<cl::Manifold>(made.back()));
   return made;
 }
 
@@ -714,6 +717,8 @@ Made repair_white_pial(const std::shared_ptr<cl::Manifold>& white, const std::sh
                                        Json(), frame_of(white), ids["white"].get<std::string>()));
   made.push_back(cl::Manifold::surface(cl::memory_source(std::move(repaired.pial), {V, 3}), cl::memory_source(std::vector<std::int32_t>(pair.faces), {F, 3}), pial->name() + " repaired", nullptr,
                                        Json(), frame_of(pial), ids["pial"].get<std::string>()));
+  if (const auto betti = betti_of(std::static_pointer_cast<cl::Manifold>(made.front())))   // the two surfaces share their faces: one set of numbers, kept for both
+    for (const auto& surface : made) std::static_pointer_cast<cl::Manifold>(surface)->keep_homology(*betti);
   const auto& first = repaired.passes.empty() ? geometry::surface_repair::Pass{} : repaired.passes.front();
   const auto count = [](std::int64_t n) { return static_cast<double>(n); };
   put_record(made, ids, "repair",
@@ -747,6 +752,51 @@ Made thickness(const std::shared_ptr<cl::Manifold>& white, const std::shared_ptr
   Made made;
   made.push_back(cl::Field::made(pial, cl::memory_source(std::move(values), {V}), pial->name() + " thickness", "scalar", unit_of(pial), thickness_ids(a)["thickness"].get<std::string>()));
   return made;
+}
+
+
+std::optional<std::vector<std::int64_t>> betti_of(const std::shared_ptr<cl::Manifold>& manifold) {
+  const auto kind = manifold->kind();
+  if (!kind) return std::nullopt;
+  const auto n_vertices = manifold->property("n_vertices");
+  if (!n_vertices.is_number_integer()) return std::nullopt;
+  const std::int64_t n = n_vertices.get<std::int64_t>();
+  const auto has = [&](const char* name) -> std::shared_ptr<const cl::ArraySource> {
+    try {
+      return manifold->array(name);
+    } catch (const io::Error&) {
+      return nullptr;   // no such array
+    }
+  };
+  try {
+    if (*kind == "points") return geometry::homology::bettiOfPoints(n);
+    if (*kind == "surface") {
+      if (has("edges")) return std::nullopt;   // its edges are named by an operator, not by its faces
+      const auto faces = has("faces");
+      if (!faces) return std::nullopt;
+      return geometry::homology::bettiOfTriangleMesh(ints_of(*faces), n).betti;
+    }
+    if (*kind == "tetrahedral") {
+      const auto volumes = has("volumes");
+      if (!volumes) return std::nullopt;
+      std::vector<std::int64_t> counts;
+      const auto boundaries = geometry::homology::simplicialBoundaries(ints_of(*volumes), 3, n, counts);
+      return geometry::homology::bettiFromBoundaries(counts, boundaries);
+    }
+    if (*kind == "graph") {
+      const auto edges = has("edges");
+      if (!edges) return std::nullopt;
+      return geometry::homology::bettiOfGraph(n, ints_of(*edges));
+    }
+  } catch (const std::invalid_argument&) {
+    return std::nullopt;   // arrays that are no simplicial complex (a repeated vertex in a face): no homology claimed
+  }
+  return std::nullopt;
+}
+
+void keep_homology(const std::shared_ptr<cl::Manifold>& manifold) {
+  if (!manifold->property("betti").is_null()) return;
+  if (const auto betti = betti_of(manifold)) manifold->keep_homology(*betti);
 }
 
 }  // namespace nxr::session::makes

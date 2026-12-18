@@ -68,6 +68,7 @@ int main() {
     const auto f = values_of<std::int32_t>(*m->array("faces"));
     const Counted c = counted(p, f);
     CHECK(c.vertices == V && c.faces == 20 * (std::int64_t{1} << (2 * k)) && c.euler() == 2);
+    CHECK(m->property("betti") == Json::array({1, 0, 1}) && m->property("euler_characteristic") == 2);   // its homology rows, found when it was made
     double worst = 0, inward = 0;
     for (std::size_t v = 0; v < p.size(); v += 3) worst = std::max(worst, std::abs(std::sqrt(p[v] * p[v] + p[v + 1] * p[v + 1] + p[v + 2] * p[v + 2]) - radius));
     for (std::size_t t = 0; t < f.size(); t += 3) {   // the triangle's normal against its centre: outward when positive
@@ -95,6 +96,7 @@ int main() {
       const auto f = values_of<std::int32_t>(*m->array("faces"));
       const Counted c = counted(p, f);
       CHECK(c.vertices == 20 && c.faces == 24 && c.euler() == 1);
+      CHECK(m->property("betti") == Json::array({1, 0, 0}) && m->property("euler_characteristic") == 1);   // a disc
       double lo[3] = {1e300, 1e300, 1e300}, hi[3] = {-1e300, -1e300, -1e300};
       for (std::size_t v = 0; v < p.size(); v += 3)
         for (int k = 0; k < 3; ++k) { lo[k] = std::min(lo[k], p[v + k]); hi[k] = std::max(hi[k], p[v + k]); }

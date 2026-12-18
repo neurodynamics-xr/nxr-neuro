@@ -1162,6 +1162,12 @@ std::optional<MadeBy<Manifold>> Manifold::made_by() const {
   return m;
 }
 
+void Manifold::keep_homology(const std::vector<std::int64_t>& betti) {
+  if (stored()) throw Error(code::invalid_argument, "'" + name() + "' is stored: its Betti numbers are kept with its package, not in the memory store");
+  classes::keep_homology(id(), betti);
+  attributes_.reset();   // read again, with the rows
+}
+
 std::optional<std::int64_t> Manifold::cells(int rank) const {
   static const char* columns[] = {"n_vertices", "n_edges", "n_faces", "n_volumes"};
   if (rank < 0 || rank > 3) throw Error(code::invalid_argument, "a cell's rank is 0, 1, 2 or 3 (got " + std::to_string(rank) + ")");
