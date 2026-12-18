@@ -238,6 +238,20 @@ class Session:
         Refused, naming cut_fraction, when more than `max_cut` of the template's brain falls outside the moving volume's head"""
         return self.do("register_affine", moving=_id(moving), template=_id(template), brain=_id(brain), **options)
 
+    def carry_by_transition(self, transition, surfaces=None, field=None, **options) -> dict:
+        """WHAT LIES IN A TRANSITION'S FROM VOLUME CARRIED INTO ITS TO VOLUME (L-M23, L-M25), made in the session: `transition`, an operator of layout transition
+        (register_affine's: the template volume's millimetres to the moving volume's); `surfaces`, surface manifolds in the from volume's millimetres (each vertex
+        through the affine, the faces kept); `field`, a field on the from volume's lattice (a template's brain mask), read at every voxel of the to volume through
+        the inverse affine with `interpolation` ("nearest" or "trilinear": it has no default) and `fill` (0) outside the from lattice; with `level`, values at or
+        above it are 1 and the others 0. At least one of `surfaces` and `field`. Its made objects' ids are `result["arguments"]["made"]` and derive from the
+        inputs and the options: `surface_0`, `surface_1`, ... and `field`, in the to volume."""
+        given = {"transition": _id(transition)}
+        if surfaces is not None:
+            given["surfaces"] = [_id(s) for s in surfaces]
+        if field is not None:
+            given["field"] = _id(field)
+        return self.do("carry_by_transition", **given, **options)
+
     def repair_white_pial(self, white, pial, gap: float, **options) -> dict:
         """A WHITE AND PIAL PAIR REPAIRED (L-M29) made in the session: `white` and `pial`, surface manifolds of one topology (the same faces), `gap` (above 0, in the
         positions' unit: it has no default). A pair with nothing to repair is made as it was; otherwise the white is untangled (`max_rounds`, 100; then, when crossings

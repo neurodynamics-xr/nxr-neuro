@@ -3,6 +3,10 @@
 ## Unreleased (0.5.26 to 0.5.39)
 
 ### Added
+- THE MAKE `carry_by_transition` (L-M23, L-M25): what lies in a transition's from volume carried into its to volume: surfaces vertex by vertex through the
+  affine (faces kept, in the to volume's coordinate system) and a field on the from lattice read at every voxel of the to lattice through the composed inverse
+  (`interpolation` nearest or trilinear with no default, `fill`, and `level` for a mask). With register_affine's transition it carries a template's surfaces and
+  brain mask onto a subject's volume. Python `Session.carry_by_transition`, web `session.carry_by_transition`. Test: `test_make_carry_by_transition`.
 - THE NON-CROSSING BARRIER (L-M29, `nxr/geometry/surface_barrier.h`): `limitStep(positions, faces, step, options)` returns the part of a proposed step a triangle mesh may take
   without any point coming closer to a face, or edge to an edge, than its floor (conservative advancement of point-face and edge-edge pairs, per-vertex shares of the step), and
   `flowToward` moves a mesh toward targets under it; Python `limitStep`. Its candidate pairs are bounded for any shares of the step (two surfaces moving together, one

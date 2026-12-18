@@ -489,6 +489,12 @@ export function coreApi(M, NxrError) {
      *  (levels, iterations, learning_rate, foreground, start_pitches, start_rises, head_level, max_cut); the made ids in the result's arguments.made: transition (an operator from the
      *  template volume's millimetres to the moving volume's: one affine [3 x 4]), record (a manifold of one point) and the scalar fields loss, start_pitch, start_rise, cut_fraction */
     register_affine(moving, template, brain, options = {}) { return this.run('register_affine', given({ moving: idOf(moving), template: idOf(template), brain: idOf(brain), ...options })); }
+    /** what lies in a transition's from volume carried into its to volume (L-M23, L-M25) made in the session: `transition` (register_affine's), `surfaces` (surface
+     *  manifolds in the from volume's millimetres) and/or `field` (a field on the from lattice) with the options interpolation (nearest or trilinear, no default), fill (0)
+     *  and level (a mask: at or above it 1); the made ids in the result's arguments.made: surface_0, surface_1, ... and field, in the to volume */
+    carry_by_transition(transition, surfaces = null, field = null, options = {}) {
+      return this.run('carry_by_transition', given({ transition: idOf(transition), ...(surfaces ? { surfaces: surfaces.map(idOf) } : {}), ...(field ? { field: idOf(field) } : {}), ...options }));
+    }
     /** a white and pial pair repaired (L-M29) made in the session: `white` and `pial` surfaces of one topology, `gap` (above 0, no default) and the options (max_rounds and
      *  the white's smoothing fallback, smoothing_times and smoothing_rings; the flow back toward the inputs under the non-crossing barrier, share, least, step_share, tolerance,
      *  max_steps); the made ids in the result's arguments.made: white and pial (the repaired surfaces), record (a manifold of one point) and its scalar fields (the counts

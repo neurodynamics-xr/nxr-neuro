@@ -257,6 +257,12 @@ export declare class Session {
    *  than max_cut of the template's brain lies outside the moving volume's head */
   register_affine(moving: Field | string, template: Field | string, brain: Field | string,
                   options?: { levels?: number[]; iterations?: number[]; learning_rate?: number; foreground?: number; start_pitches?: number[]; start_rises?: number[]; head_level?: number; max_cut?: number }): Applied;
+  /** what lies in a transition's from volume carried into its to volume (L-M23, L-M25), made in the session: `transition` (register_affine's: the template volume's millimetres
+   *  to the moving volume's), `surfaces` (surface manifolds in the from volume's millimetres: each vertex through the affine, the faces kept) and/or `field` (a field on the from
+   *  lattice, read at every voxel of the to volume with `interpolation`, no default, and `fill` outside; with `level`, a mask: at or above it 1, else 0). `arguments.made`:
+   *  `surface_0`, `surface_1`, ... and `field`, in the to volume; the ids derive from the inputs and the options */
+  carry_by_transition(transition: Operator | string, surfaces?: (Manifold | string)[] | null, field?: Field | string | null,
+                      options?: { interpolation?: "nearest" | "trilinear"; fill?: number; level?: number }): Applied;
   /** a white and pial pair repaired (L-M29), made in the session: `white` and `pial` surfaces of one topology (the same faces), `gap` (above 0, in the positions' unit; no default).
    *  A pair with nothing to repair is made as it was; otherwise the white is untangled and the pial regrown from it under the non-crossing barrier. `options`: max_rounds (100) and
    *  the white's smoothing fallback, smoothing_times (above 0, increasing; default 1, 2, 4, 8, 16, 32, 64; the empty list: none) and smoothing_rings (2); the flow's share (0.9), least (0: a thousandth of
