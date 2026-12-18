@@ -13,10 +13,11 @@ import { gridPlacement, type GridPlacement } from '../placement/gridPlacement'
 import { linePlacement, type LinePlacement } from '../placement/linePlacement'
 import { meshPlacement, vertexNormals, type MeshPlacement } from '../placement/meshPlacement'
 import { pointsPlacement, type PointsPlacement } from '../placement/pointsPlacement'
+import { planePlacement, type PlanePlacement } from '../placement/planePlacement'
 
 /** A product's factors in order (a series is points x line), each already a placement. */
 export interface ProductPlacement { readonly kind: 'product'; readonly factors: readonly AnyPlacement[] }
-export type AnyPlacement = PointsPlacement | LinePlacement | MeshPlacement | GridPlacement | ProductPlacement
+export type AnyPlacement = PointsPlacement | LinePlacement | MeshPlacement | GridPlacement | PlanePlacement | ProductPlacement
 
 /** What the page may hand beside a manifold: a product's factors as objects (the manifold itself holds only their ids). */
 export interface PlacementOptions { factors?: readonly Manifold[] }
@@ -128,6 +129,22 @@ export function edgesOf(m: Manifold): Uint32Array | null {
   return toIndex(arrayOf(m, 'edges') as AnyTyped)
 }
 
+/**
+ * A volume's slice as a plane in millimetres: the slice manifold states where it is (`placement`: the first cell's centre and the step of a column and of a
+ * row, from the volume's voxel_to_mm) and its two factor lines (the first, the columns, is the fastest) give the counts. Nothing is read from an array.
+ */
+function slicePlacement(m: Manifold, factors: readonly Manifold[] | undefined, ids: string[] | undefined): PlanePlacement {
+  const placement = attribute(m, 'placement') as { origin: [number, number, number]; first: [number, number, number]; second: [number, number, number] } | null | undefined
+  if (!placement) throw new Error(`slice ${m.name}: states no placement`)
+  if (!factors || factors.length !== 2 || (ids && factors.length !== ids.length)) throw new Error(`slice ${m.name}: its factors are ids (${ids?.length ?? 0}); pass its two lines beside it (the page holds them)`)
+  const [columns, rows] = factors.map((f) => cellsOf(f, 0)) as [number | null, number | null]
+  if (columns == null || rows == null) throw new Error(`slice ${m.name}: its lines state no counts`)
+  if (ids && (factors[0]!.id !== ids[0] || factors[1]!.id !== ids[1])) throw new Error(`slice ${m.name}: its lines are ${ids.join(', ')}, the page passed ${factors.map((f) => f.id).join(', ')}`)
+  const total = cellsOf(m, 0)
+  if (total != null && total !== columns * rows) throw new Error(`slice ${m.name}: it has ${total} cells, its lines make ${columns} x ${rows}`)
+  return planePlacement({ columns, rows, origin: placement.origin, columnStep: placement.first, rowStep: placement.second })
+}
+
 /** THE ONE PLACE a Manifold becomes a placement. */
 export function placementOf(m: Manifold, options: PlacementOptions = {}): AnyPlacement {
   const kind = kindOf(m)
@@ -157,6 +174,7 @@ export function placementOf(m: Manifold, options: PlacementOptions = {}): AnyPla
     case 'product': {
       const ids = attribute(m, 'factors') as string[] | undefined
       const factors = options.factors
+      if (attribute(m, 'slice_of')) return slicePlacement(m, factors, ids)
       if (!factors || (ids && factors.length !== ids.length)) throw new Error(`product ${m.name}: its factors are ids (${ids?.length ?? 0}); pass the factor manifolds beside it (the page holds them)`)
       return { kind: 'product', factors: factors.map((f) => placementOf(f)) }
     }

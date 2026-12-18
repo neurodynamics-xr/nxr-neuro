@@ -5,7 +5,7 @@
  * drawable from the attributes of a Field, Selection or Manifold (objects here are plain objects with the core's shape: `testing/fakeCore.ts`).
  */
 import { describe, it, expect, vi } from 'vitest'
-import { fakeField, fakeLine, fakePoints, fakeProduct, fakeSelection, fakeSurface, fakeVolume, octahedron } from '../testing/fakeCore'
+import { fakeField, fakeLine, fakePoints, fakeProduct, fakeSelection, fakeSlice, fakeSurface, fakeVolume, octahedron } from '../testing/fakeCore'
 
 vi.mock('../colormap-node', () => ({ colormapRowOrNull: () => null, createColormapSampler: () => ({ sample: () => ({ xyz: {} }) }), rampSample: () => [0, 0, 0] }))
 const { placementOf, latticeToWorld, elementOf, cellsOf } = await import('./fromManifold')
@@ -91,7 +91,7 @@ function recorder() {
   const calls: { method: string; args: unknown[] }[] = []
   const surface = { setSelection: vi.fn(), colormap: null as string | null, visible: true }
   const make = (method: string) => (...args: unknown[]) => { calls.push({ method, args }); return method === 'surface' ? surface : { colormap: null, visible: true } }
-  const ax = { surface: make('surface'), cellField: make('cellField'), volume: make('volume'), quiver: make('quiver'), traces: make('traces'), addDrawable: (d: unknown) => d, colormap: 'gray' }
+  const ax = { surface: make('surface'), cellField: make('cellField'), volume: make('volume'), image: make('image'), quiver: make('quiver'), traces: make('traces'), addDrawable: (d: unknown) => d, colormap: 'gray' }
   return { ax: ax as never, calls, surface }
 }
 
@@ -155,5 +155,35 @@ describe('axes.draw chooses the drawable from attributes', () => {
   it('values that disagree with the manifold\'s cells are refused, naming both', () => {
     const { manifold } = mesh()
     expect(() => draw(recorder().ax, fakeField(manifold, new Float32Array(5)), { on: manifold })).toThrow(/6 cells of 1 component\(s\), its values hold 5/)
+  })
+})
+
+describe('a field on a volume\'s slice is an image plane in millimetres', () => {
+  // the slice of k = 2 of a 4 x 3 x 5 volume stepping 2, 3, 4 mm: columns are j (3 cells, 3 mm), rows are i (4 cells, 2 mm); voxel (0, 0, 2) is at (-10, -20, 13)
+  const columns = fakeLine(3, 3, 'mm', 0, 'j', 'space'), rows = fakeLine(4, 2, 'mm', 0, 'i', 'space')
+  const slice = () => fakeSlice(columns, rows, 'm-volume', { origin: [-10, -20, 13], first: [0, 3, 0], second: [2, 0, 0] })
+
+  it('its placement: each cell centred where its voxel is, the plane covering whole voxels', () => {
+    const p = placementOf(slice(), { factors: [columns, rows] }) as unknown as { shape: number[]; corner: number[]; count: number; bounds(): unknown }
+    expect(p.shape).toEqual([3, 4])
+    expect(p.count).toBe(12)
+    expect(p.corner).toEqual([-11, -21.5, 13])   // half a voxel before the first centre along each step
+    expect(p.bounds()).toEqual({ xlim: [-11, -3], ylim: [-21.5, -12.5], zlim: [13, 13] })
+  })
+
+  it('draw makes one Image: nearest voxel, depth tested, the values\' own range', () => {
+    const r = recorder()
+    const s = slice()
+    draw(r.ax, fakeField(s, Float32Array.from({ length: 12 }, (_, k) => k)), { on: s, factors: [columns, rows] })
+    expect(r.calls.map((c) => c.method)).toEqual(['image'])
+    expect((r.calls[0]!.args[1] as { shape: number[] }).shape).toEqual([3, 4])
+    expect(r.calls[0]!.args[2]).toMatchObject({ clim: [0, 11], depthTest: true })
+  })
+
+  it('refused, naming it: no lines beside it, lines that are not its own, a field of the wrong size', () => {
+    const r = recorder(), s = slice()
+    expect(() => draw(r.ax, fakeField(s, new Float32Array(12)), { on: s })).toThrow(/its factors are ids \(2\); pass its two lines/)
+    expect(() => draw(r.ax, fakeField(s, new Float32Array(12)), { on: s, factors: [rows, columns] })).toThrow(/its lines are m-j, m-i, the page passed m-i, m-j/)
+    expect(() => draw(r.ax, fakeField(s, new Float32Array(10)), { on: s, factors: [columns, rows] })).toThrow(/12 cells of 1 component\(s\), its values hold 10/)
   })
 })

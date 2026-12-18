@@ -1,9 +1,12 @@
-# The charts on nxr-neuro's classes: two checks in one page
+# The charts on nxr-neuro's classes: three checks in one page
 
 - **A. Objects made from attributes and formulas, with no file.** A sphere (the session's `parametric`: the icosahedral subdivision, subdivisions 4, positions `50*x`, `50*y`, `50*z`) and a volume
   (`Manifold.volume`), each with a field whose values are a formula in the manifold's own coordinates (an `expression` operator run by
   `operations.execute`).
 - **B. Objects read from a dataset.** A subject's surface and volume, each with a field on it, opened from a folder through the core's browser face.
+- **C. A dataset volume's three slices.** The volume's field `blob` as its slices across k, j and i at the centre of each axis (fifth panel): each is made by the session
+  (`session.slice`: a restriction of the volume to the product of its two remaining lines, placed in millimetres by the volume's voxel-to-mm) and drawn by `axes.draw`
+  as an image plane, one flat colour a voxel, the three crossing in one 3-D axes.
 
 Every object is the core's own class from its WebAssembly face; `axes.draw` chooses each drawing from the object's attributes.
 

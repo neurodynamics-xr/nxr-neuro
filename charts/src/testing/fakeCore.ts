@@ -50,6 +50,12 @@ export function fakeProduct(a: Manifold, b: Manifold, name = 'product'): Manifol
   const n = (a.cells(0) ?? 0) * (b.cells(0) ?? 0)
   return node({ id: `m-${name}`, name, class_name: 'Manifold', row: { kind: 'product', n_vertices: n, factors: [a.id, b.id] }, extra: { kind: 'product', factors: [a.id, b.id], cells: (r: number) => (r === 0 ? n : null) } }) as unknown as Manifold
 }
+/** a volume's slice: the product of two lines (the first, the columns, fastest) that states its `slice_of` and its `placement` in mm */
+export function fakeSlice(columns: Manifold, rows: Manifold, volumeId: string, placement: { origin: number[]; first: number[]; second: number[] }, name = 'slice'): Manifold {
+  const n = (columns.cells(0) ?? 0) * (rows.cells(0) ?? 0)
+  const slice_of = { volume: volumeId, axis: 'k', axis_position: 2, index: 0 }
+  return node({ id: `m-${name}`, name, class_name: 'Manifold', row: { kind: 'product', n_vertices: n, factors: [columns.id, rows.id], slice_of, placement }, extra: { kind: 'product', factors: [columns.id, rows.id], cells: (r: number) => (r === 0 ? n : null) } }) as unknown as Manifold
+}
 /** a field on `manifold`: `cell` its rank key, `components` per cell, `value_type` */
 export function fakeField(manifold: Manifold, values: Float32Array | Float64Array, options: { cell?: string; components?: number; value_type?: string; name?: string; withManifoldId?: boolean } = {}): Field {
   const { cell = '0', components = 1, value_type = 'scalar', name = 'field', withManifoldId = true } = options

@@ -120,6 +120,8 @@ export interface ImageOptions {
   /** Dim the raster where a same-shaped mask is low — see `ImageMask`. Declare it
    *  (even empty) to keep `setMask` a buffer write rather than a shader rebuild. */
   mask?: ImageMask
+  /** Test and write depth (default false: a flat chart's layers are drawn in order). True for a plane drawn among others in a 3-D axes, so that planes crossing hide one another correctly. */
+  depthTest?: boolean
 }
 
 /**
@@ -201,7 +203,7 @@ export class Image extends Drawable {
       throw new Error('Image: needs a placement that can be addressed between its samples.')
     }
     const material = new MeshBasicNodeMaterial({ side: DoubleSide })
-    material.depthTest = false; material.depthWrite = false
+    material.depthTest = opts.depthTest === true; material.depthWrite = opts.depthTest === true
     /* An affine placement needs no subdivision — one quad is exact. Anything else
        does, and the default is safe rather than fast, because a placement that does
        not declare itself affine is treated as curved. */

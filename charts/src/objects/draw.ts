@@ -9,6 +9,7 @@
  *            on a volume                            Volume
  *            on points                              point sprites coloured by the values
  *            on a product of points and a line      Traces (one line a point, along the line)
+ *            on a volume's slice (a product of its two lines, `slice_of`)  an image plane in mm, one flat colour a voxel (nearest, no smoothing)
  *   Selection  on a surface or points, rank 0       a mask on the manifold's drawable (a Surface drawn from it, else a new one)
  *   Manifold   a surface (a flat colour), points (sprites)
  *
@@ -28,6 +29,7 @@ import { rampSample } from '../colormap-node'
 import type { Surface } from '../Surface'
 import type { VolumeStyle } from '../Volume'
 import type { GridPlacement } from '../placement/gridPlacement'
+import type { PlanePlacement } from '../placement/planePlacement'
 import type { LinePlacement } from '../placement/linePlacement'
 import type { MeshPlacement } from '../placement/meshPlacement'
 import type { PointsPlacement } from '../placement/pointsPlacement'
@@ -197,6 +199,14 @@ function drawField(axes: Axes, field: Field, options: DrawOptions): Drawable {
       return sprites(axes, placement, (i) => { const [r, g, b] = rampSample(POINT_RAMP, (a[i]! - lo) / (hi - lo || 1)); return [r / 255, g / 255, b / 255, options.opacity ?? 1] }, options)
     }
     case 'product': {
+      if (attribute(manifold, 'slice_of')) {
+        if (components !== 1 || primalRankOf(cell) !== 0) refuse()
+        const plane = placementOf(manifold, { factors: options.factors }) as PlanePlacement
+        const values = valuesOf(field)
+        expect(field, plane.count, 1, values, 'the slice')
+        // depth-tested, so that three slices of one volume cross as planes do; one quad, each voxel one flat colour
+        return finish(axes.image(values.source, plane, { clim: options.clim ?? (values.array ? rangeOf(values.array) : undefined), timepoint: 0, depthTest: true }), options)
+      }
       const placement = placementOf(manifold, { factors: options.factors }) as ProductPlacement
       const [first, second] = options.factors ?? []
       if (!first || !second || options.factors!.length !== 2 || kindOf(first) !== 'points' || kindOf(second) !== 'line' || components !== 1) {
