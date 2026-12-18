@@ -3,6 +3,7 @@
 ## Unreleased (0.5.26 to 0.5.39)
 
 ### Added
+- **Cross-spectra as fields on a product M x M** (#388; `nxr/exterior_calculus/product_complex.h`, `product_fields.h`; L-M40, L-D11, L-H03, L-E13, L-E14, L-M41, L-D12, L-M42, L-E15, proposals): the product of cell complexes with the Leibniz derivative, star and Laplacian; a field on a product held dense, factored (its draws) or in modes, with swap, pullback to the diagonal, phase current, near-diagonal pairs, separable gain and product Laplacian; the session makes `cross_spectrum`, `product_swap`, `diagonal_pullback`, `phase_current`, `near_diagonal`, `product_gain`, `product_laplacian` and `product_complex`, the nodes `geometry.product_*`, and the Python and web methods of the same names. The sensor, source and connectome flow nodes read their cross-spectra through the product's operators (`readPairs`); their outputs are unchanged.
 - SMALL GEOMETRY FUNCTIONS ON ARRAYS: `homology(faces, n_vertices)` and `homologyOfMask(mask)` (L-ME19, with `verticesInNoFace`); `eulerCharacteristic(faces, n_vertices)` on arrays; `surfaceArrays(..., isolated_vertices)`
   (`"refuse"` by default, naming the vertices in no face; `"drop"` builds on the others and returns `vertexMap` and `isolatedVertices`, which count in b0 and in chi); `sampleMillimetres` and
   `sampleWithGradient` (L-M25: a volume read at millimetre points, with the trilinear interpolant's gradient in millimetres); `signedDistanceGrid` (L-ME18: the signed distance of a closed surface

@@ -30,6 +30,7 @@
 #include "nxr/pipelines/form_steps.h"
 #include "nxr/spectral_geometry/intrinsic_forms.h"
 #include "nxr/spectral_geometry/flow_readout.h"
+#include "nxr/exterior_calculus/product_fields.h"
 #include "nxr/spectral_geometry/source_flow.h"
 #include "nxr/spectral_geometry/mode_spectrum.h"
 #include "nxr/geometry/surface_arrays.h"
@@ -401,6 +402,15 @@ ng::NodeSpec cortical_flow() {
     const std::vector<Eigen::MatrixXd> whole(pr.readouts.begin(), pr.readouts.begin() + 1), bands(pr.readouts.begin() + 1, pr.readouts.end());
     // THE FREQUENCY MEMBERS ARE INDEPENDENT: each member's readings (the heavy part: the readouts and the split's solves) are made on a worker (nxr::core: the process's threads),
     // and stored on this thread in the members' order, so the energies are summed in the serial order and the result is bit-identical for any thread count
+    // the readings of a cross-spectrum through the readouts (L-M41 on the diagonal, L-D12 at the edges, a vertex's three components summed): the product's operators, as readPairs applies them
+    auto asFlow = [&](const nxr::geometry::product::BandPairReads& reads) {
+      nxr::spectral::PairFlow flow;
+      flow.power = reads.power;
+      flow.pairReal = reads.pairReal;
+      flow.pairImaginary = reads.current;
+      flow.vertexCurrent = nxr::geometry::product::vertexPhaseCurrent(reads, cx.edges, sharpWeights);
+      return flow;
+    };
     struct Member { Eigen::Index columns = 0, rows = 0; bool made = false; nxr::spectral::PairFlow whole, pairs; nxr::spectral::FlowSplit wholeSplit, pairsSplit; };
     const int threads = nxr::core::processThreads();
     std::vector<Member> slot(static_cast<std::size_t>(nxr::core::slots(threads)));
@@ -412,10 +422,11 @@ ng::NodeSpec cortical_flow() {
       mb.columns = Y.cols(); mb.rows = Y.rows();
       if (Y.cols() == 0) return;
       mb.made = true;
-      mb.whole = nxr::spectral::pairFlow(Y, whole, 3, cx.edges, &sharpWeights);
+      const nxr::geometry::product::ProductField crossSpectrum = nxr::geometry::product::factoredField(Y, Eigen::MatrixXcd(), Eigen::VectorXd(), {}, 1);   // C = Y Yᴴ: a field on the product of the cortex's cells (a vertex's three components) with itself, held as its draws
+      mb.whole = asFlow(nxr::geometry::product::readPairs(crossSpectrum, whole, 3, cx.edges, true));
       mb.wholeSplit = nxr::spectral::flowSplit(cx, m, mb.whole.pairImaginary, &splitter);    // the stored edge rows, then the remainder beyond the kept modes
       if (Q == 0) return;
-      mb.pairs = nxr::spectral::pairFlow(Y, bands, 3, cx.edges, &sharpWeights);
+      mb.pairs = asFlow(nxr::geometry::product::readPairs(crossSpectrum, bands, 3, cx.edges, true));
       mb.pairsSplit = nxr::spectral::flowSplit(cx, m, mb.pairs.pairImaginary, &splitter);
     }, [&](std::int64_t a, int sl) {
       Member& mb = slot[static_cast<std::size_t>(sl)];

@@ -57,7 +57,7 @@ Eigen::MatrixXd cap(int n, double radius) {
 
 // one case: nested spheres of `radii` (mm, innermost first) with `sigma` (S/m, one a region and the air last); a dipole; electrodes on the outer sphere and
 // magnetometer points 15 mm outside it. Returns false when a make is refused
-bool run_case(const char* title, const std::vector<double>& radii, const std::vector<double>& sigma, const char* mixing, double spacing, double tolerance_eeg, double tolerance_meg) {
+bool run_case(const char* title, const std::vector<double>& radii, const std::vector<double>& sigma, const char* mixing, double spacing, double tolerance_eeg, double tolerance_meg, int cut_cell_supersampling = 2) {
   Session s;
   std::vector<std::string> surfaces;
   for (const double r : radii) {
@@ -81,9 +81,11 @@ bool run_case(const char* title, const std::vector<double>& radii, const std::ve
   const Eigen::Vector3d position(18, -9, 41);   // mm, 0.55 of the way out
   const Eigen::Vector3d moment(12e-9, 5e-9, 4e-9);   // A.m: mostly tangential
   const auto t0 = std::chrono::steady_clock::now();
-  const Operation solve = must(s, "lattice_conduction", {{"volume", volume->id()}, {"inside", inside}, {"conductivity", sigma},
-                                                          {"dipole_position", {position(0), position(1), position(2)}}, {"dipole_moment", {moment(0), moment(1), moment(2)}},
-                                                          {"tolerance", 1e-9}, {"max_iterations", 20000}, {"mixing", mixing}});
+  Json solve_arguments = {{"volume", volume->id()}, {"inside", inside}, {"conductivity", sigma},
+                          {"dipole_position", {position(0), position(1), position(2)}}, {"dipole_moment", {moment(0), moment(1), moment(2)}},
+                          {"tolerance", 1e-9}, {"max_iterations", 20000}, {"mixing", mixing}};
+  if (std::strcmp(mixing, "cut_cell") == 0) { solve_arguments["surfaces"] = surfaces; solve_arguments["supersampling"] = cut_cell_supersampling; }
+  const Operation solve = must(s, "lattice_conduction", solve_arguments);
   if (!solve.applied()) return false;
   const auto t1 = std::chrono::steady_clock::now();
   const Json made = solve.arguments["made"];
@@ -162,13 +164,17 @@ int main() {
   // NXR_LATTICE_SPACING (mm): a finer lattice for a convergence check, by hand (the test's own cases are at 2 mm)
   if (const char* given = std::getenv("NXR_LATTICE_SPACING")) {
     const double h = std::atof(given);
-    for (const char* mixing : {"arithmetic", "harmonic"}) run_case("three shells of 74.8, 79.05 and 85 mm", {74.8, 79.05, 85}, {0.33, 0.0042, 0.33, 0.0}, mixing, h, 1.0, 1.0);
+    for (const char* mixing : {"arithmetic", "harmonic", "cut_cell"}) run_case("three shells of 74.8, 79.05 and 85 mm", {74.8, 79.05, 85}, {0.33, 0.0042, 0.33, 0.0}, mixing, h, 1.0, 1.0);
+    if (const char* given_s = std::getenv("NXR_CUT_CELL_SUPERSAMPLING"))
+      run_case("three shells of 74.8, 79.05 and 85 mm", {74.8, 79.05, 85}, {0.33, 0.0042, 0.33, 0.0}, "cut_cell", h, 1.0, 1.0, std::atoi(given_s));
     return 0;
   }
   // the bounds are what a 2 mm lattice achieves: a skull of 4.25 mm is two cells, and the lattice's staircase lets current leak through it (the EEG
   // amplitude too large; 1 mm halves the error: NXR_LATTICE_SPACING=1); the MEG hardly depends on the skull, as the physics says
   CHECK(run_case("a homogeneous ball of 85 mm", {85}, {0.33, 0.0}, "arithmetic", 2.0, 0.01, 0.01));
   CHECK(run_case("three shells of 74.8, 79.05 and 85 mm", {74.8, 79.05, 85}, {0.33, 0.0042, 0.33, 0.0}, "harmonic", 2.0, 0.35, 0.01));
+  CHECK(run_case("a homogeneous ball of 85 mm", {85}, {0.33, 0.0}, "cut_cell", 2.0, 0.02, 0.01));
+  CHECK(run_case("three shells of 74.8, 79.05 and 85 mm", {74.8, 79.05, 85}, {0.33, 0.0042, 0.33, 0.0}, "cut_cell", 2.0, 0.35, 0.01));
   if (failures == 0) std::printf("PASS test_make_lattice_conduction\n");
   else std::printf("FAIL test_make_lattice_conduction (%d)\n", failures);
   return failures == 0 ? 0 : 1;

@@ -88,7 +88,15 @@ struct BandPairReads {
   Eigen::MatrixXd current;            // [E x Q^2] Im C_pq(tip, tail) on each oriented edge
   Eigen::MatrixXd diagonalImaginary;  // [n x Q^2] Im C_pq(x, x): zero for a pair of one band, not for two
   Eigen::MatrixXd reverseCurrent;     // [E x Q^2] Im C_pq(tail, tip)
+  Eigen::MatrixXd pairReal;           // [E x Q^2] Re C_pq(tip, tail)
 };
+/** THE READS OF EVERY PAIR OF READOUTS of a Hermitian factored field of one rest cell (`field` holds the draws on the COEFFICIENTS, no basis): for readouts U_p [components V x K],
+ *  component-major (rows c V + v: a vector-valued read-out is a basis on the cells (component, vertex), the product's cells), the pair (p, q) is the field read through U_q on the first
+ *  factor and U_p on the second, summed over the components, on the diagonal (power, diagonalImaginary) and at the listed `pairs` [P x 2] flat (tail, tip): current = Im and pairReal =
+ *  Re of C_pq(tip, tail), reverseCurrent = Im C_pq(tail, tip). Column p Q + q. `vertexReads` false leaves diagonalImaginary and reverseCurrent empty. ORDER (compose first): each readout
+ *  applied to the draws, O(R c V K D) then O((V + P) c D) a pair, when D < K / 2; else the coefficients' dense cross-spectrum formed once, O(K^2 D), and each pair read through the
+ *  readouts, O(R K^2 c V) then O((V + P) c K) a pair. */
+BandPairReads readPairs(const ProductField& field, const std::vector<Eigen::MatrixXd>& readouts, int components, const std::vector<std::int32_t>& pairs, bool vertexReads);
 BandPairReads bandPairs(const ProductField& field, const Eigen::MatrixXd& gains, const std::vector<std::int32_t>& edges);
 /** THE PHASE CURRENT AT THE VERTICES of every pair from its reads and the sharp operator `sharpWeights` [3n x E] (each edge's weights on a vertex's three components; a vertex reads
  *  only its own edges): sum over edges of sharp(v, e) (Im C(v, tip_e) - Im C(v, tail_e)), which at a vertex that is the tail is Im C(tail, tip) - Im C(tail, tail) and at the tip

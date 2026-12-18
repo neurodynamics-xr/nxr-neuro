@@ -28,4 +28,23 @@ using Triple = std::array<double, 3>;
 std::vector<double> insideFractions(const Counts& counts, const Triple& origin, const Triple& spacing, const std::vector<double>& positions,
                                     const std::vector<std::int64_t>& faces, int supersampling);
 
+/** a closed triangle surface: positions [V x 3] (the lattice's length unit), faces [F x 3] vertex indices */
+struct Mesh {
+  std::vector<double> positions;
+  std::vector<std::int64_t> faces;
+};
+
+/** CUT-CELL CONDUCTANCES of the lattice's edges (S, the Hodge star of 1-forms with the conductivity), from nested closed surfaces (innermost first; S surfaces,
+ *  S + 1 conductivities in S/m: region 0 inside the first surface, region r between surfaces r - 1 and r, region S outside the last), by the same supersampled
+ *  scanlines as the fill. An edge's dual face and the edge's length make a tube (the dual face's area by the edge's length: the four quarter-cubes beside the edge);
+ *  the tube holds s x s columns of s sub-points along the edge, each sub-point in the region the parity of the crossings gives it. A column conducts as its
+ *  sub-points in SERIES (the current runs along the edge: the tissue lengths it crosses add as resistances, a thin insulating layer stays insulating, a
+ *  sub-point of conductivity 0 blocks the column) and the columns conduct in PARALLEL (their conductances add over the area the dual face covers). For one
+ *  material it is sigma A / L exactly; for a layer across the edge the harmonic mean of the tissue lengths, for a layer along it the area-weighted mean. The edges
+ *  are in the order of the lattice's complex (lattice_conduction.h): the block of each axis in turn, row-major over its own counts. Cost: three scans (one an axis)
+ *  of the sub-points, no array over cubes or sub-points; the same output size as the cube-averaged star. `supersampling` is even (the dual face spans half a cube
+ *  each side of its edge). Edges at the lattice's border count only the columns inside it. */
+std::vector<double> cutCellEdgeStar(const Counts& counts, const Triple& origin, const Triple& spacing, const std::vector<Mesh>& surfaces,
+                                    const std::vector<double>& conductivity, int supersampling);
+
 }  // namespace nxr::geometry::lattice_fill
