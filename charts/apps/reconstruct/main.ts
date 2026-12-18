@@ -8,6 +8,7 @@ import { NativeSession, type Described, type ContainerObjects } from './nativeSe
 import { iconOf, glyphOf } from './icons'
 import { WindowArea } from './windows'
 import { viewsFor, type AppContext } from './viewTable'
+import { RuntimeSource, RUNTIME, MAKERS, type Maker } from './runtime'
 
 declare const __NXR_NEURO__: string
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
@@ -20,9 +21,10 @@ await loadColormapLibrary('default', '/colormaps/default')
 
 const native = new NativeSession()
 const state = await native.state().catch(() => null)
-if (!state) { say('no native session answers: start the app with its launcher (README)'); throw new Error('no native session') }
-$('native-state').textContent = `data: ${state.data}${state.package ? `; model package ${state.package.name}@${state.package.version}` : ''}`
-$('container').innerHTML = state.containers.map((s) => `<option>${s}</option>`).join('')
+$('native-state').textContent = state ? `data: ${state.data}${state.package ? `; model package ${state.package.name}@${state.package.version}` : ''}` : 'no native session: the runtime container only'
+const runtime = new RuntimeSource(nxr)
+$('container').innerHTML = [RUNTIME, ...(state?.containers ?? [])].map((s) => `<option>${s}</option>`).join('')
+if (state?.containers.length) $<HTMLSelectElement>('container').value = state.containers[0]!
 
 const area = new WindowArea($('area'))
 let context: AppContext
@@ -65,16 +67,55 @@ function tree(objects: ContainerObjects) {
   }
 }
 
-async function load(container: string) {
+async function load(container: string, keepWindows = false) {
   say(`listing ${container}`)
-  area.closeAll()
-  const objects = await native.objects(container)
-  context = { nxr, chart, native, container, objects, area, moduleUrl, statedUnit: () => $<HTMLSelectElement>('unit').value, say }
+  if (!keepWindows) area.closeAll()
+  $<HTMLSelectElement>('container').value = container
+  const source = container === RUNTIME ? runtime : native
+  const objects = await source.objects(container)
+  context = { nxr, chart, native: state ? native : null, source, runtime, container, objects, area, moduleUrl, statedUnit: () => $<HTMLSelectElement>('unit').value, say }
   tree(objects)
-  say(`${container}: click an object to open it`)
+  $('make').style.display = container === RUNTIME ? '' : 'none'
+  say(`${container}: ${container === RUNTIME ? 'make objects below, then ' : ''}click an object to open it`)
 }
-$('container').onchange = () => load($<HTMLSelectElement>('container').value)
+$('container').onchange = () => load($<HTMLSelectElement>('container').value).then(() => form(MAKERS[Number($<HTMLSelectElement>('maker').value)]!))
+
+// THE MAKERS (runtime container): a form a maker, every parameter shown with its value; the made objects join the tree
+function form(maker: Maker) {
+  $<HTMLSelectElement>('maker').value = String(MAKERS.indexOf(maker))
+  const box = $('make-form'); box.innerHTML = `<div class="note">${maker.operation}</div>`
+  const objects = context.objects
+  for (const p of maker.parameters) {
+    const label = document.createElement('label'); label.textContent = p.label
+    let input: HTMLInputElement | HTMLSelectElement
+    if (p.kind === 'manifold' || p.kind === 'field' || p.kind === 'operator' || p.kind === 'choice') {
+      input = document.createElement('select')
+      const list = p.kind === 'choice' ? p.choices!.map((c) => [c, c]) : (p.kind === 'manifold' ? objects.manifolds : p.kind === 'field' ? objects.fields : objects.operators).map((o) => [o.id, o.name])
+      input.innerHTML = list.map(([v, n]) => `<option value="${v}">${n}</option>`).join('')
+      if (p.kind === 'choice') input.value = p.value
+    } else { input = document.createElement('input'); input.value = p.value }
+    input.dataset.key = p.key
+    label.appendChild(input); box.appendChild(label)
+  }
+  const go = document.createElement('button'); go.textContent = `Make: ${maker.name}`
+  go.onclick = () => make(maker).catch((e) => { console.error(e); say(String(e)) })
+  box.appendChild(go)
+}
+async function make(maker: Maker, given?: Record<string, string>) {
+  const values: Record<string, string> = {}
+  for (const el of $('make-form').querySelectorAll<HTMLInputElement>('[data-key]')) values[el.dataset.key!] = el.value
+  Object.assign(values, given ?? {})
+  say(`making: ${maker.name}`)
+  const made = await maker.make(values, runtime, chart)
+  await load(RUNTIME, true)   // the open windows stay
+  form(maker)
+  say(`made ${made.map((o: any) => o.name).join(', ')}: click it in the tree`)
+  return made
+}
+$('maker').innerHTML = MAKERS.map((m, k) => `<option value="${k}">${m.group}: ${m.name}</option>`).join('')
+$('maker').onchange = () => form(MAKERS[Number($<HTMLSelectElement>('maker').value)]!)
 await load($<HTMLSelectElement>('container').value)
+form(MAKERS[0]!)
 
 // THE SHARED CLOCK: one cursor and rate for every view that has time
 $('play').onclick = () => { if (chart.clock.playing) chart.clock.pause(); else chart.clock.play() }
@@ -83,4 +124,4 @@ setInterval(() => {
   const s = (globalThis as any).spacetime
   if (s) { const c = s.cursor(); $('cursor').textContent = `t = ${(c.seconds * 1000).toFixed(1)} ms (sample ${c.sample}); rate ${s.options.rate} s/s` }
 }, 100)
-;(window as any).nxrApp = { get context() { return context }, open, area, viewsFor: (o: Described) => viewsFor(o, context).map((r) => r.view) }   // a check drives the app through it
+;(window as any).nxrApp = { get context() { return context }, open, area, runtime, load, makers: MAKERS, make: (name: string, values: Record<string, string>) => { const m = MAKERS.find((x) => x.name.startsWith(name))!; form(m); return make(m, values) }, viewsFor: (o: Described) => viewsFor(o, context).map((r) => r.view) }   // a check drives the app through it

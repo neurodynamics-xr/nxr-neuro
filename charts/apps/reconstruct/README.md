@@ -33,6 +33,27 @@ A row is added only when its view exists. The icons (`icons.ts`) are placeholder
 lattice, volume mesh, line x line (an image grid), surface x line (a prism), other products; a field carries its manifold's icon with a badge for its
 value (scalar, vector, complex, a form's degree); operators a function mark.
 
+## The runtime container (`runtime.ts`)
+
+The first entry of the container list, `runtime (made in the page)`, holds objects made in the page's own session from expressions, with no stored
+data: the runtime test of the views. Its form names the operation each maker is and shows every parameter filled in.
+
+| Maker | Operation |
+|---|---|
+| sphere | `parametric` on the icosahedral domain |
+| torus, plane | `parametric` on a lattice domain (the torus has a seam: the lattice domain is not periodic) |
+| volume | `Manifold.volume` |
+| line | `Manifold.line` |
+| product of two manifolds | `product` |
+| field by formula | an `expression` operator run by the TSL engine |
+| field spectrally on a lattice | noise (by its seed) or a delta at the centre voxel, `lattice_fourier`, then `lattice_bank` with one member of the gain library |
+| distance ball | `make_selection`, distance form (centre, radius, heat time coefficient, boundary, mass) |
+| span | `Selection.spans` |
+| exterior calculus | `exterior_calculus` (d0, d1, the Hodge stars, the Laplacian) |
+| an operator to a field | a composition run by the C++ engine in the page (`operations.execute`) |
+
+Every object opens in its view; an object no other view accepts opens as its card.
+
 ## Where each step runs
 
 The reconstruction is a list of named steps (`nativePipelines.ts`), each shown with where it ran:

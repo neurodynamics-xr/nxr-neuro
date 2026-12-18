@@ -6,6 +6,7 @@ import { ReconstructApp } from './app'
 import { NativeSession } from './nativeSession'
 import { viewsFor, type AppContext } from './viewTable'
 import { WindowArea } from './windows'
+import { RuntimeSource, MAKERS } from './runtime'
 
 declare const __NXR_NEURO__: string
 declare const __NXR_SCREENSHOT__: string
@@ -101,11 +102,11 @@ describe('the reconstruction app', () => {
     const objects = await native.objects('S1')
     // the association table: every object's views from its attributes alone
     const area = new WindowArea(grid)
-    const context: AppContext = { nxr, chart, native, container: 'S1', objects, area, moduleUrl: __NXR_NEURO__ + '/web.mjs', statedUnit: () => '', say: () => {} }
+    const context: AppContext = { nxr, chart, native, source: native, runtime: new RuntimeSource(nxr), container: 'S1', objects, area, moduleUrl: __NXR_NEURO__ + '/web.mjs', statedUnit: () => '', say: () => {} }
     const named = (n: string) => [...objects.manifolds, ...objects.fields].find((o) => o.name === n)!
-    expect(viewsFor(named('lattice'), context).map((r) => r.view)).toEqual(['slices of a field on it'])
-    expect(viewsFor(named('intensity'), context).map((r) => r.view)).toEqual(['slices and 3-D, with the reconstruction'])
-    expect(viewsFor(named('start_lh_white'), context).map((r) => r.tool)).toEqual(['geometry', 'space-time'])
+    expect(viewsFor(named('lattice'), context).map((r) => r.view)).toEqual(['slices of a field on it', 'card (its attributes and arrays)'])
+    expect(viewsFor(named('intensity'), context).map((r) => r.view)).toEqual(['slices and 3-D, with the reconstruction', 'card (its attributes and arrays)'])
+    expect(viewsFor(named('start_lh_white'), context).map((r) => r.tool)).toEqual(['geometry', 'space-time', 'any object'])
     // a surface opens in a window that closes; its attribute card and its layers come with it
     await viewsFor(named('start_lh_white'), context)[0]!.open(named('start_lh_white'), context)
     expect(area.windows.size).toBe(1)
@@ -131,5 +132,55 @@ describe('the reconstruction app', () => {
     for (const n of ['start_lh_white_fit', 'start_lh_pial_fit', 'start_rh_white_fit', 'start_rh_pial_fit']) expect(after.manifolds.map((m) => m.name)).toContain(n)
     if (__NXR_SCREENSHOT__) await page.screenshot({ path: `${__NXR_SCREENSHOT__}/reconstruct-native.png`, element: grid })
     app.close()
+  }, 100000)
+
+  // THE RUNTIME CONTAINER: one synthetic case a kind, made in the page's session by its maker; each is listed with its class and opens in its view
+  it('makes every kind in the runtime container and opens each in its view', async () => {
+    const runtime = new RuntimeSource(nxr), area = new WindowArea(grid)
+    const maker = (name: string) => MAKERS.find((m) => m.name.startsWith(name))!
+    const make = async (name: string, values: Record<string, string> = {}) => {
+      const m = maker(name), stated: Record<string, string> = {}
+      for (const p of m.parameters) stated[p.key] = p.value   // every parameter as its form states it, then the case's own
+      return m.make({ ...stated, ...values }, runtime, chart)
+    }
+    const [sphere] = await make('sphere'), [torus] = await make('torus'), [plane] = await make('plane'), [volume] = await make('volume')
+    const [time] = await make('line'), [frequency] = await make('line', { count: '64', spacing: '1', unit: 'Hz', dimension: 'frequency', name: 'frequency' })
+    const [grid2] = await make('product', { a: time.id, b: frequency.id })
+    expect([sphere, torus, plane].map((m: any) => m.properties().n_vertices)).toEqual([2562, 96 * 48, 64 * 64])
+    const [wave] = await make('by formula', { manifold: sphere.id, expression: 'z', name: 'height' })
+    const heights = wave.array('values'), positions = sphere.array('positions')
+    const h = (heights.data ?? heights) as ArrayLike<number>, p = (positions.data ?? positions) as ArrayLike<number>
+    for (const k of [0, 100, 2000]) expect(h[k]).toBeCloseTo(p[3 * k + 2]!, 3)   // the TSL engine's value is the formula at the vertex
+    await make('by formula', { manifold: time.id, expression: 'sin(2*pi*10*time)', name: 'ten hertz' })
+    await make('by formula', { manifold: grid2.id, expression: 'sin(2*pi*frequency*time/20)', name: 'chirp grid' })
+    const spectral = await make('spectrally', { volume: volume.id, source: 'delta', name: 'atom' })
+    expect(spectral.map((o: any) => o.name)).toContain('atom input (delta at the centre) spectrum band')
+    const [ball] = await make('distance ball', { manifold: sphere.id, centre: '0', radius: '20' })
+    await make('span', { line: time.id })
+    const calculus = await make('exterior calculus', { surface: sphere.id })
+    const d0 = calculus.find((o: any) => /_d0$/.test(o.name)), mesh = calculus.find((o: any) => /_mesh$/.test(o.name))
+    const [onMesh] = await make('by formula', { manifold: mesh.id, expression: 'z', name: 'height on the mesh' })
+    const [applied] = await make('an operator', { operator: d0.id, field: onMesh.id, name: 'd0 of the height' })
+    expect(applied.array_source('values').shape).toEqual([d0.properties().n_rows])
+    expect(ball.id).toBeTruthy()
+
+    const objects = await runtime.objects()
+    const context: AppContext = { nxr, chart, native: null, source: runtime, runtime, container: 'runtime', objects, area, moduleUrl: __NXR_NEURO__ + '/web.mjs', statedUnit: () => '', say: () => {} }
+    const named = (n: string) => [...objects.manifolds, ...objects.fields, ...objects.selections, ...objects.operators].find((o) => o.name === n)!
+    const first: Record<string, string> = {}
+    for (const n of ['sphere', 'torus', 'plane', 'height', 'ten hertz', 'chirp grid', 'atom input (delta at the centre) spectrum band', 'ball', 'span', 'sphere_d0', 'd0 of the height', 'time'])
+      first[n] = viewsFor(named(n), context)[0]!.view
+    expect(first).toEqual({
+      sphere: 'surface (3-D, its card, its fields as layers)', torus: 'surface (3-D, its card, its fields as layers)', plane: 'surface (3-D, its card, its fields as layers)',
+      height: 'surface coloured by it (a layer of its surface)', 'ten hertz': 'trace (a field on a line)',
+      'chirp grid': 'image (a field on a product of two lines, the first factor across)',
+      'atom input (delta at the centre) spectrum band': 'slices and 3-D, with the reconstruction',
+      ball: 'its members on its surface', span: 'its spans on its line', sphere_d0: 'card (from, to, kind, family; its spectrum)',
+      'd0 of the height': 'card (its attributes and arrays)', time: 'card (its attributes and arrays)',
+    })
+    for (const n of ['height', 'ten hertz', 'chirp grid', 'ball', 'span', 'sphere_d0']) await viewsFor(named(n), context)[0]!.open(named(n), context)
+    expect(area.windows.size).toBe(6)
+    for (let frame = 0; frame < 10; frame++) await new Promise((r) => requestAnimationFrame(() => r(null)))
+    area.closeAll()
   }, 100000)
 })

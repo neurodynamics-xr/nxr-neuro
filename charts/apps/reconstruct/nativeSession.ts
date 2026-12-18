@@ -19,11 +19,18 @@ export interface Described {
 /** a container's objects, listed from their rows (no array read) */
 export interface ContainerObjects { manifolds: Described[]; fields: Described[]; operators: Described[]; selections: Described[] }
 
+/** where a container's objects and arrays come from: the native session, or the page's own session (runtime.ts) */
+export interface ObjectSource {
+  open(container: string): Promise<void>
+  objects(container: string): Promise<ContainerObjects>
+  array(id: string, name: string): Promise<NativeArray>
+}
+
 export interface NativeArray { values: Float32Array | Float64Array | Int32Array | Int16Array | Uint8Array | BigInt64Array; shape: number[]; dtype: string }
 
 const TYPED: Record<string, any> = { float32: Float32Array, float64: Float64Array, int32: Int32Array, int16: Int16Array, uint8: Uint8Array, int64: BigInt64Array }
 
-export class NativeSession {
+export class NativeSession implements ObjectSource {
   constructor(readonly base = '') {}
 
   async #call(path: string, body?: unknown): Promise<any> {

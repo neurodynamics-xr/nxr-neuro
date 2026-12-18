@@ -12,8 +12,10 @@ import type { ChartSession } from '../../src/ChartSession'
 import { createFigure } from '../../src/Figure'
 import { attachOrbit } from '../../src/index'
 import type { Axes } from '../../src/Axes'
-import type { Described, NativeSession, ContainerObjects } from './nativeSession'
-import { iconOf } from './icons'
+import type { Described, NativeSession, ContainerObjects, ObjectSource } from './nativeSession'
+import type { RuntimeSource } from './runtime'
+import { planePlacement } from '../../src/placement/planePlacement'
+import { iconOf, glyphOf } from './icons'
 import type { AppWindow, WindowArea } from './windows'
 import { ReconstructApp } from './app'
 import { SpaceTimeView, optionsFor } from './spacetime'
@@ -23,7 +25,11 @@ import { syntheticWave } from './syntheticSegment'
 export interface AppContext {
   nxr: any
   chart: ChartSession
-  native: NativeSession
+  /** the native session (null when the app runs without one) */
+  native: NativeSession | null
+  /** where the opened container's objects and arrays come from (the native session or the runtime container) */
+  source: ObjectSource
+  runtime: RuntimeSource
   /** the opened container (a package of the dataset): its objects, from their rows */
   container: string
   objects: ContainerObjects
@@ -66,8 +72,8 @@ async function figureIn(window: AppWindow, c: AppContext, threeD: boolean, backg
 
 /** a stored surface made in the page's session from its arrays (read once, by the native session) */
 async function surfaceOf(m: Described, c: AppContext): Promise<{ surface: any; positions: Float64Array; faces: Int32Array; unit: string }> {
-  await c.native.open(c.container)
-  const [p, f] = await Promise.all([c.native.array(m.id, 'positions'), c.native.array(m.id, 'faces')])
+  await c.source.open(c.container)
+  const [p, f] = await Promise.all([c.source.array(m.id, 'positions'), c.source.array(m.id, 'faces')])
   const positions = Float64Array.from(p.values as Float64Array), faces = Int32Array.from(f.values as Int32Array)
   const unit = String(m.properties.coordinate_system?.unit ?? m.properties.unit ?? '') || c.statedUnit()
   const surface = c.nxr.Manifold.surface({ data: positions, shape: [positions.length / 3, 3] }, { data: faces, shape: [faces.length / 3, 3] }, m.name)
@@ -87,7 +93,8 @@ async function openSlices(field: Described, c: AppContext): Promise<void> {
     <button>Reconstruct</button> <span class="steps"></span>`
   const pipeline = window.controls.querySelector('select')!, run = window.controls.querySelector('button')!, steps = window.controls.querySelector('.steps')!
   app.options = { image: field.name }
-  await app.openFromNative(c.native, c.container, field.name)
+  if (c.source === c.runtime) await app.openMade(c.runtime.instance(field.manifold!), c.runtime.instance(field.id))
+  else await app.openFromNative(c.native!, c.container, field.name)
   attachOrbit(app.figures[3]!.axesList[0] as any, panels[3]!)
   panels.slice(0, 3).forEach((el, a) => el.addEventListener('click', (e) => {
     const p = app.viewer!.pointAt(a, el, e.clientX, e.clientY)
@@ -142,7 +149,7 @@ async function openSurface(m: Described, c: AppContext, layer?: Described): Prom
   const colour = async (f: Described | undefined) => {
     axes.removeDrawable(drawn as any)
     if (!f) { drawn = axes.surface(p32, faces, { color: '#c8c8c8', upAxis: 'z' } as any); range.textContent = ''; return }
-    const scalar = Float32Array.from((await c.native.array(f.id, 'values')).values as ArrayLike<number>)
+    const scalar = Float32Array.from((await c.source.array(f.id, 'values')).values as ArrayLike<number>)
     let lo = Infinity, hi = -Infinity
     for (const v of scalar) if (Number.isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v) }
     drawn = axes.surface(p32, faces, { scalar, clim: [lo, hi], upAxis: 'z' } as any)
@@ -156,7 +163,7 @@ async function openSurface(m: Described, c: AppContext, layer?: Described): Prom
 async function spectrumOf(o: Described, c: AppContext): Promise<string> {
   const a = o.arrays.find((x) => /eigenvalue/.test(x.name))
   if (!a) return '<div class="note">no summary drawn: it holds no eigenvalues</div>'
-  const values = Array.from((await c.native.array(o.id, a.name)).values as ArrayLike<number>, Number)
+  const values = Array.from((await c.source.array(o.id, a.name)).values as ArrayLike<number>, Number)
   const lo = Math.min(...values), hi = Math.max(...values), w = 260, h = 90
   const path = values.map((v, k) => `${k ? 'L' : 'M'}${(k / Math.max(1, values.length - 1)) * w},${h - ((v - lo) / (hi - lo || 1)) * h}`).join(' ')
   return `<div class="card-title">eigenvalue spectrum (${values.length}; ${lo.toPrecision(3)} to ${hi.toPrecision(3)})</div><svg width="${w}" height="${h + 4}"><path d="${path}" fill="none" stroke="#335"/></svg>`
@@ -186,6 +193,54 @@ export const VIEW_TABLE: ViewRow[] = [
       // a lattice holds no values of its own: the field drawn on it is the first stored one, named in the window's title (another is opened from the tree)
       const field = c.objects.fields.find((f) => f.manifold === o.id && hasArrays(f, 'values'))!
       await openSlices(field, c)
+    },
+  },
+  {
+    view: 'trace (a field on a line)', tool: 'time series',
+    accepts: (o, c) => { const m = manifoldOf(o, c); return o.class === 'field' && glyphOf(m, c.objects.manifolds) === 'line' && scalarsOn(o, Number(m!.properties.n_vertices)) },
+    async open(o, c) {
+      const m = manifoldOf(o, c)!, p = m.properties
+      const values = Float32Array.from((await c.source.array(o.id, 'values')).values as ArrayLike<number>)
+      const n = values.length, t0 = Number(p.origin ?? 0), dt = Number(p.spacing ?? 1)
+      let peak = 0
+      for (const x of values) peak = Math.max(peak, Math.abs(x))
+      const window = c.area.open(`${o.name} on ${m.name}`, { span: 2, height: 280 })
+      const axes = await figureIn(window, c, false)
+      axes.traces(values, 1, n, { xExtent: [t0, t0 + (n - 1) * dt], yExtent: [-(peak || 1), peak || 1], channelSpacing: 0, color: '#222222' } as any)
+      axes.title = `${o.name}: ${n} samples, ${dt} ${p.unit ?? ''} apart`
+    },
+  },
+  {
+    view: 'image (a field on a product of two lines, the first factor across)', tool: 'time series',
+    accepts: (o, c) => o.class === 'field' && glyphOf(manifoldOf(o, c), c.objects.manifolds) === 'image grid' && hasArrays(o, 'values'),
+    async open(o, c) {
+      const m = manifoldOf(o, c)!, factors = (m.properties.factors as string[]).map((id) => c.objects.manifolds.find((x) => x.id === id)!)
+      const [a, b] = factors.map((f) => ({ n: Number(f.properties.n_vertices), t0: Number(f.properties.origin ?? 0), dt: Number(f.properties.spacing ?? 1), name: f.name }))
+      const values = Float32Array.from((await c.source.array(o.id, 'values')).values as ArrayLike<number>)
+      let peak = 0
+      for (const x of values) peak = Math.max(peak, Math.abs(x))
+      const window = c.area.open(`${o.name} on ${m.name}`)
+      const axes = await figureIn(window, c, false)
+      axes.colormap = 'RdBu_r'
+      axes.image(values, planePlacement({ columns: a!.n, rows: b!.n, origin: [a!.t0, b!.t0, 0], columnStep: [a!.dt, 0, 0], rowStep: [0, b!.dt, 0] }), { clim: [-(peak || 1), peak || 1] } as any)
+      axes.xlim = [a!.t0, a!.t0 + (a!.n - 1) * a!.dt]; axes.ylim = [b!.t0, b!.t0 + (b!.n - 1) * b!.dt]
+      axes.xAxis.label = a!.name; axes.yAxis.label = b!.name
+      axes.title = `${o.name} (symmetric range ${peak.toPrecision(3)})`
+    },
+  },
+  {
+    view: 'its members on its surface', tool: 'geometry',
+    accepts: (o, c) => o.class === 'selection' && isSurface(manifoldOf(o, c)) && o.arrays.length > 0,
+    async open(o, c) {
+      const m = manifoldOf(o, c)!
+      const [{ positions, faces }, members] = await Promise.all([surfaceOf(m, c), c.source.array(o.id, o.arrays[0]!.name)])
+      const n = Number(m.properties.n_vertices), scalar = new Float32Array(n)
+      for (const k of Array.from(members.values as ArrayLike<number | bigint>, Number)) scalar[k] = 1
+      const window = c.area.open(`${o.name}: its members on ${m.name}`)
+      const axes = await figureIn(window, c, true)
+      axes.colormap = 'cividis'
+      axes.surface(Float32Array.from(positions), faces, { scalar, clim: [0, 1], upAxis: 'z' } as any)
+      axes.title = `${members.values.length} of ${n} vertices (yellow)`
     },
   },
   {
@@ -225,6 +280,30 @@ export const VIEW_TABLE: ViewRow[] = [
         'Phase-singularity worldlines are not drawn: no detector of them exists in the core.'
       c.chart.clock.play()
       ;(globalThis as any).spacetime = view
+    },
+  },
+  {
+    view: 'its spans on its line', tool: 'time series',
+    accepts: (o, c) => o.class === 'selection' && glyphOf(manifoldOf(o, c), c.objects.manifolds) === 'line' && o.arrays.length > 0,
+    async open(o, c) {
+      const m = manifoldOf(o, c)!, p = m.properties
+      const n = Number(p.n_vertices), t0 = Number(p.origin ?? 0), dt = Number(p.spacing ?? 1)
+      const spans = Array.from((await c.source.array(o.id, o.arrays[0]!.name)).values as ArrayLike<number>, Number)
+      const inside = new Float32Array(n)
+      for (let k = 0; k + 1 < spans.length; k += 2) for (let j = 0; j < n; j++) { const t = t0 + j * dt; if (t >= spans[k]! && t < spans[k + 1]!) inside[j] = 1 }
+      const window = c.area.open(`${o.name}: its spans on ${m.name}`, { span: 2, height: 220 })
+      const axes = await figureIn(window, c, false)
+      axes.traces(inside, 1, n, { xExtent: [t0, t0 + (n - 1) * dt], yExtent: [-0.1, 1.1], channelSpacing: 0, color: '#222222' } as any)
+      axes.title = `${o.name}: 1 inside its ${spans.length / 2} span(s) on ${m.name} (${p.unit ?? 'no unit'})`
+    },
+  },
+  {
+    view: 'card (its attributes and arrays)', tool: 'any object',
+    accepts: () => true,
+    async open(o, c) {
+      const window = c.area.open(`${o.name}: ${o.class}`, { height: 260 })
+      window.body.style.overflow = 'auto'
+      window.body.innerHTML = card(o, Object.keys(o.properties).filter((k) => !/_id$/.test(k)), c)
     },
   },
 ]

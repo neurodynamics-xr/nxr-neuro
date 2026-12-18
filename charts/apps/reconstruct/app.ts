@@ -83,9 +83,15 @@ export class ReconstructApp {
     await this.#show(volume, made)
   }
 
+  /** open a volume and a field made in the page (the runtime container): nothing to read */
+  async openMade(volume: Manifold, field: Field): Promise<void> {
+    if ((volume.properties() as any).kind !== 'volume') throw new Error(`'${volume.name}' is no lattice volume`)
+    await this.#show(volume, field)
+  }
+
   async #show(volume: Manifold, field: Field): Promise<void> {
     this.close()
-    this.figures = await Promise.all([...this.panels.slices, this.panels.view3d].map((container) => createFigure({ container, session: this.chart, backgroundColor: 0x000000 })))
+    this.figures = await Promise.all([...this.panels.slices, this.panels.view3d].map((container) => createFigure({ container, session: this.chart, backgroundColor: 0xffffff })))
     const axes = this.figures.map((f) => f.axes({ projection: '3d', upAxis: 'z' })) as Axes[]
     const session = new this.nxr.Session()
     this.viewer = await VolumeSlices.open(this.nxr, this.chart.renderer, session, volume, field, [axes[0]!, axes[1]!, axes[2]!], axes[3]!)
