@@ -3,6 +3,9 @@
 ## Unreleased (0.5.26 to 0.5.39)
 
 ### Added
+- THE FORM `channel_map` (L-O02) runs on the C++ engine: a dense map on the channel factor, the identity on the cells (`y = W x + bias`, an added field and the
+  rectifier fused in the same pass): a folded batch normalisation, a linear layer on vertex features. The description's `form` enum and `params` text gain it
+  (the schema, the web types). Goldens from torch's linear layer.
 - THE FORM `sample_at_points` RUNS ON THE C++ ENGINE (L-M25): a volume's field read trilinear, corners aligned, at the positions of a points manifold or a surface (in
   the volume's millimetres, through the inverse of its voxel-to-mm), at a field of positions (millimetres, voxel indices or torch's normalised grid) or at the voxels
   of another volume through a stated affine map (the patch read). The document states `outside` (`clamp` or `zero`), `coordinates` and `affine`; the realisation

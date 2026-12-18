@@ -276,6 +276,7 @@ Written write(const Composition& c) {
       }
       if (params.value("coordinates", Json()) == Json("mm") && from->property("voxel_to_mm").is_array()) params["voxel_to_mm"] = from->property("voxel_to_mm");
     }
+    if (form == "channel_map" && !params.contains("relu")) params["relu"] = false;
     if (form == "expression") {   // what the formula reads is the from manifold's coordinates, from its attributes (points' positions as an array)
       params["coordinates"] = coordinates_of(*from, [&](const cl::Manifold& m) {
         const auto src = m.array("positions");
@@ -501,6 +502,26 @@ Json check(const Written& w) {
         }
       }
       result = made_field(output, n.at("output_name"), to, main["channels"], main["value_type"]);
+    } else if (form == "channel_map") {   // L-O02: y(c) = W x(c) + bias [+ add(c)] [then max(., 0)] at every cell c: a dense map on the channels, the identity on the cells
+      if (!p.contains("relu") || !p["relu"].is_boolean()) fail("params.relu is true or false, not " + p.value("relu", Json()).dump());
+      const Json& wt = array("weights");
+      if (wt.at("dtype") != "float32" && wt.at("dtype") != "float64") fail("its weights are float32 or float64, not " + wt.at("dtype").get<std::string>());
+      const Json& ws = wt.at("shape");
+      if (ws.size() != 2 || ws[1] != main["channels"])
+        fail("weights " + shape_text(ws) + " are not [out, " + main["channels"].dump() + "] (one column a channel of the field)");
+      const std::int64_t out_c = ws[0].get<std::int64_t>();
+      if (out_c < 1) fail("its weights make no channel");
+      if (inputs.contains("bias")) {
+        const Json& b = array("bias");
+        if (b.at("dtype") != "float32" && b.at("dtype") != "float64") fail("its bias is float32 or float64, not " + b.at("dtype").get<std::string>());
+        if (b.at("shape").size() != 1 || product(b.at("shape")) != out_c) fail("the bias " + shape_text(b.at("shape")) + " is not one a channel (" + std::to_string(out_c) + ")");
+      }
+      if (inputs.contains("add")) {
+        const Json& a = field("add");
+        if (a.at("manifold") != main.at("manifold") || rank_of(a) != rank_of(main) || a.at("channels") != out_c)
+          fail("the added field '" + a.at("id").get<std::string>() + "' is not the output's shape (the field's cells, " + std::to_string(out_c) + " channels)");
+      }
+      result = made_field(output, n.at("output_name"), main["manifold"], out_c, main["value_type"], rank_of(main));
     } else if (form == "neighbour_sum") {
       const Json& t = array("table");
       if (t.at("dtype") != "int32" || t.at("shape").size() != 2 || t["shape"][0] != cells_of(main))

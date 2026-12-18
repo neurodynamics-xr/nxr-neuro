@@ -28,7 +28,7 @@ using io::Json;
 namespace {
 
 const std::set<std::string>& realised() {
-  static const std::set<std::string> forms = {"expression", "threshold", "laplacian", "add", "multiply", "maximum", "dense", "sparse", "neighbour_sum", "restriction", "convolution", "sample_at_points"};
+  static const std::set<std::string> forms = {"expression", "threshold", "laplacian", "add", "multiply", "maximum", "dense", "sparse", "neighbour_sum", "restriction", "convolution", "sample_at_points", "channel_map"};
   return forms;
 }
 
@@ -274,6 +274,22 @@ std::vector<double> sample_volume(const std::vector<double>& x, const std::array
   return out;
 }
 
+// A MAP ON THE CHANNELS (L-O02; the form channel_map): at every cell y = W x + bias (+ the added field), then the rectifier when stated, in one pass: each cell's
+// input channels are read once and every output channel is made from them. weights [out, in] (row-major).
+void map_channels(const std::vector<double>& x, std::int64_t cells, std::int64_t in_channels, const std::vector<double>& weights, std::int64_t out_channels,
+                  const std::vector<double>* bias, const std::vector<double>* added, bool relu, std::vector<double>& y) {
+  for (std::int64_t c = 0; c < cells; ++c) {
+    const double* from = &x[static_cast<std::size_t>(c * in_channels)];
+    for (std::int64_t o = 0; o < out_channels; ++o) {
+      const double* row = &weights[static_cast<std::size_t>(o * in_channels)];
+      double value = bias ? (*bias)[static_cast<std::size_t>(o)] : 0.0;
+      for (std::int64_t i = 0; i < in_channels; ++i) value += row[i] * from[i];
+      if (added) value += (*added)[static_cast<std::size_t>(c * out_channels + o)];
+      y[static_cast<std::size_t>(c * out_channels + o)] = relu && value < 0 ? 0.0 : value;
+    }
+  }
+}
+
 }  // namespace
 
 std::map<std::string, std::shared_ptr<cl::Instance>> execute(const Composition& composition) {
@@ -372,6 +388,10 @@ std::map<std::string, std::shared_ptr<cl::Instance>> execute(const Composition& 
           positions = in.contains("points") ? &field_values(in["points"].get<std::string>()) : &array_values(in.at("positions").get<std::string>());
         }
         y = sample_volume(x, shape, x_channels, positions, p, target, cells);
+      } else if (form == "channel_map") {
+        const std::vector<double>* bias = in.contains("bias") ? &array_values(in["bias"].get<std::string>()) : nullptr;
+        const std::vector<double>* added = in.contains("add") ? &field_values(in["add"].get<std::string>()) : nullptr;
+        map_channels(x, cells, x_channels, array_values(in.at("weights").get<std::string>()), channels, bias, added, p.at("relu").get<bool>(), y);
       } else if (form == "laplacian") {
         y = grid_laplacian(out_doc.at("manifold"), x, channels);
       } else if (form == "add" || form == "multiply" || form == "maximum") {

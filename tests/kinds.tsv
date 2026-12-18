@@ -184,6 +184,7 @@ test_operation_library	guard
 test_filterbank_of	unit
 test_analytic_route	unit
 test_description	unit
+test_form_channel_map	golden
 test_form_convolution	golden
 test_form_sample_at_points	golden
 test_release	unit

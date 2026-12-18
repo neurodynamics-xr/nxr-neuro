@@ -35,7 +35,7 @@ export interface Description {
     id: string;
     name: string;
     /** the declared form an engine runs */
-    form: "dense" | "sparse" | "convolution" | "sample_at_points" | "neighbour_sum" | "restriction" | "add" | "multiply" | "maximum";
+    form: "dense" | "sparse" | "convolution" | "sample_at_points" | "channel_map" | "neighbour_sum" | "restriction" | "add" | "multiply" | "maximum";
     /** the operation's library id (L-...) */
     library: string;
     /** its declaration's: only linear Operators compose */
@@ -48,7 +48,7 @@ export interface Description {
     to: string;
     /** role -> field or array id */
     inputs: { [key: string]: string };
-    /** its numbers (a dense one's over: channels or cells) */
+    /** its numbers, every one stated (a dense one's over: channels or cells; a convolution's kernel, stride, pad, transpose, relu; a channel map's relu; a sample's outside and coordinates or affine) */
     params: { [key: string]: unknown };
     output: string;
     /** run by the CPU engine only (a sparse operator): refused on a GPU device */
