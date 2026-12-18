@@ -529,3 +529,10 @@ node	geometry.lattice_argmax_levels	-	composite
 node	geometry.lattice_monogenic	-	composite
 node	geometry.lattice_sheet_position	-	composite
 node	geometry.lattice_sheet_width	-	composite
+node	geometry.product_cross_spectrum	-	composite
+node	geometry.product_swap	-	composite
+node	geometry.product_diagonal	-	composite
+node	geometry.product_phase_current	-	composite
+node	geometry.product_near_diagonal	-	composite
+node	geometry.product_gain	-	composite
+node	geometry.product_laplacian	-	composite

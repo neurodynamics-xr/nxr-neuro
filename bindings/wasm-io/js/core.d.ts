@@ -287,6 +287,22 @@ export declare class Session {
   /** the monogenic signal (L-T02 on a lattice) of a bank's order-1 read; `arguments.made`: amplitude, phase, orientation_0..2 */
   lattice_monogenic(even: Field | string, odd_0: Field | string, odd_1: Field | string, odd_2: Field | string): Applied;
   lattice_clip(field: Field | string, level: number): Applied;
+  /** a cross-spectrum as a field on M x M held as its draws (L-M40): `draws` a complex field on M [cells x draws]; Hermitian by construction, or with `right_draws` a general pair; `arguments.made`: spectrum */
+  cross_spectrum(draws: Field | string, right_draws?: Field | string | null): Applied;
+  /** the swap of the two factors (L-E14); `arguments.made`: swapped */
+  product_swap(spectrum: Field | string): Applied;
+  /** the pullback to the diagonal (L-M41), the power; `arguments.made`: power */
+  diagonal_pullback(spectrum: Field | string): Applied;
+  /** the phase current Im C(tip, tail) on the factor's named edges (L-D12); `arguments.made`: current */
+  phase_current(spectrum: Field | string): Applied;
+  /** the pairs of cells within `rings` edges of each other and the spectrum there (L-M42); `arguments.made`: pairs, values */
+  near_diagonal(spectrum: Field | string, rings: number): Applied;
+  /** a separable gain on the cells of a spectrum (L-E15); `arguments.made`: gained */
+  product_gain(spectrum: Field | string, left_gain: Field | string, right_gain: Field | string): Applied;
+  /** the product Laplacian of a spectrum on a line of eigenmodes (L-E13); `arguments.made`: laplacian */
+  product_laplacian(spectrum: Field | string, eigenvalues: Field | string): Applied;
+  /** the product complex of points, line and surface manifolds, assembled for small products (L-M40); `arguments.made`: degrees, cells, betti, residual */
+  product_complex(factors: Array<Manifold | string>): Applied;
   sheet_position(even: Field | string, odd_0: Field | string, odd_1: Field | string, odd_2: Field | string, noise_volume: Manifold | string, members: Array<{ shape: string; parameters?: Record<string, number>; multiplier: number }>,
                  numbers: { noise_sigma: number; noise_multiple: number; regularisation: number; energy_tie_break: number; structure_sigma: number; suppression_step: number; congruency_threshold: number }): Applied;
   sheet_width(position: Field | string, normal_0: Field | string, normal_1: Field | string, normal_2: Field | string, largest: Field | string, lowpass: Field | string,

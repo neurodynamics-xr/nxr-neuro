@@ -45,6 +45,8 @@ const PUBLIC_API = [
   // surface geometry: flat arrows lying in a surface, and a labelling's borders as flat ribbons (the one border drawable)
   'arrowMeshes', 'buildSurfaceArrows', 'buildTraceMesh', 'flatHead', 'ribbon', 'segmentColors', 'surfaceArrowPath', 'traceFromVertex', 'traceGeodesic',
   'trimPath', 'vertexNormals', 'labelBorderPaths', 'labelBorderRibbons', 'smoothPath',
+  // the space-time views: a field on M x T along a path, a field on M x M at a seed
+  'drawKymograph', 'drawSeedMap',
   // layout, coordinates, capture
   'captureFrames', 'dataToScreen', 'downloadBlob', 'nextFrames', 'padLimits',
   'screenToData', 'subplotRect', 'unionBounds',

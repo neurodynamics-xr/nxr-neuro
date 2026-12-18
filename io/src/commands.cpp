@@ -410,6 +410,13 @@ CommandResult add_surface(const AddSurfaceRequest& rq, const Progress& progress)
   }
   so.source = arrays ? rq.vertices->label() + ", " + rq.faces->label() : fs::path(rq.file).filename().string();
   so.primary = !rq.no_primary;
+  if (rq.producer) {   // the maker's facts, under keys of its own (the record's own keys are refused)
+    const Json made = Json::parse(*rq.producer, nullptr, false);
+    if (made.is_discarded() || !made.is_object()) throw Refused("--producer: a JSON object ({...})");
+    for (const char* k : {"mesh_health", "flipped", "grid"})
+      if (made.contains(k)) throw Refused(std::string("--producer: the key '") + k + "' is the record's own; name the maker's facts under other keys");
+    so.producer = made;
+  }
   if (rq.coordinate_system) so.cs_key = *rq.coordinate_system;
   if (rq.left_vertices) {
     const std::int64_t n = static_cast<std::int64_t>(mesh.vertices.size() / 3), nl = *rq.left_vertices;

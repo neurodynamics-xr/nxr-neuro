@@ -163,7 +163,7 @@ grid::Grid make(const std::shared_ptr<cl::Manifold>& m, const std::optional<Thro
                       nullptr};
   }
   if (kind == "surface" || kind == "graph") return grid::Grid{tree_grid(m, kind == "graph"), nullptr};
-  if (kind == "image" || kind == "volume") {   // a regular lattice: the product of its lines, read from its rows
+  if (kind == "image" || (kind == "volume" && cl::is_lattice_volume(*m))) {   // a regular lattice: the product of its lines, read from its rows
     const Json dims = m->property("dimensions");
     if (!dims.is_array() || dims.empty()) throw std::invalid_argument("'" + m->name() + "' (" + kind + ") is not a closed-form lattice: no grid by counts and spacings");
     std::vector<std::int64_t> counts;

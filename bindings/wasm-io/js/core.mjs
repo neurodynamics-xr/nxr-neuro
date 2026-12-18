@@ -521,6 +521,22 @@ export function coreApi(M, NxrError) {
     /** the monogenic signal (L-T02 on a lattice) of a bank's order-1 read; arguments.made: amplitude, phase, orientation_0..2 */
     lattice_monogenic(even, odd_0, odd_1, odd_2) { return this.run('lattice_monogenic', { even: idOf(even), odd_0: idOf(odd_0), odd_1: idOf(odd_1), odd_2: idOf(odd_2) }); }
     lattice_clip(field, level) { return this.run('lattice_clip', { field: idOf(field), level }); }
+    /** a cross-spectrum as a field on M x M held as its draws (L-M40); arguments.made: spectrum */
+    cross_spectrum(draws, right_draws = null) { return this.run('cross_spectrum', given({ draws: idOf(draws), right_draws: right_draws === null ? undefined : idOf(right_draws) })); }
+    /** the swap of the two factors (L-E14); arguments.made: swapped */
+    product_swap(spectrum) { return this.run('product_swap', { spectrum: idOf(spectrum) }); }
+    /** the pullback to the diagonal (L-M41); arguments.made: power */
+    diagonal_pullback(spectrum) { return this.run('diagonal_pullback', { spectrum: idOf(spectrum) }); }
+    /** the phase current on the factor's named edges (L-D12); arguments.made: current */
+    phase_current(spectrum) { return this.run('phase_current', { spectrum: idOf(spectrum) }); }
+    /** the spectrum at the pairs within `rings` edges of the diagonal (L-M42); arguments.made: pairs, values */
+    near_diagonal(spectrum, rings) { return this.run('near_diagonal', { spectrum: idOf(spectrum), rings }); }
+    /** a separable gain on the cells (L-E15); arguments.made: gained */
+    product_gain(spectrum, left_gain, right_gain) { return this.run('product_gain', { spectrum: idOf(spectrum), left_gain: idOf(left_gain), right_gain: idOf(right_gain) }); }
+    /** the product Laplacian of a spectrum on a line of eigenmodes (L-E13); arguments.made: laplacian */
+    product_laplacian(spectrum, eigenvalues) { return this.run('product_laplacian', { spectrum: idOf(spectrum), eigenvalues: idOf(eigenvalues) }); }
+    /** the product complex of points, line and surface manifolds (L-M40); arguments.made: degrees, cells, betti, residual */
+    product_complex(factors) { return this.run('product_complex', { factors: factors.map(idOf) }); }
     sheet_position(even, odd_0, odd_1, odd_2, noise_volume, members, numbers) { return this.run('sheet_position', { even: idOf(even), odd_0: idOf(odd_0), odd_1: idOf(odd_1), odd_2: idOf(odd_2), noise_volume: idOf(noise_volume), members, ...numbers }); }
     sheet_width(position, normal_0, normal_1, normal_2, largest, lowpass, numbers) { return this.run('sheet_width', { position: idOf(position), normal_0: idOf(normal_0), normal_1: idOf(normal_1), normal_2: idOf(normal_2), largest: idOf(largest), lowpass: idOf(lowpass), ...numbers }); }
     /** a manifold's Betti numbers (L-ME19: pieces, independent loops, cavities, over the field with two elements) found on request and kept as its rows; `options.boundary` the operator

@@ -1,6 +1,9 @@
 // nxr::session — the session's operations that make operators (makes.h).
 #include "makes.h"
 #include "makes_lattice.h"
+#include "makes_views.h"
+#include "makes_product.h"
+#include "makes_volume.h"
 
 #include <algorithm>
 #include <array>
@@ -106,6 +109,9 @@ std::vector<std::int64_t> members_of(const Json& a, std::int64_t size) {
 
 std::vector<std::string> roles(const std::string& operation, const Json& arguments, const Find& find) {
   if (is_lattice_make(operation)) return lattice_roles(operation, arguments);
+  if (is_view_make(operation)) return view_roles(operation, arguments);
+  if (is_product_make(operation)) return product_roles(operation, arguments);
+  if (is_volume_make(operation)) return volume_roles(operation, arguments);
   if (operation == "filterbank_design") {
     std::vector<std::int64_t> members;
     if (arguments.contains("members") && arguments["members"].is_array()) members = members_of(arguments, std::numeric_limits<std::int64_t>::max());
@@ -428,6 +434,38 @@ Json coordinate_system_of(const Json& a) {
 }
 }  // namespace
 
+namespace {
+// THE ROUND SPHERE the positions lie on, {radius, centre}, or null: every vertex at one distance from their mean (within 1e-9 of it) and every face wound
+// outward from it (no fold). Read once, here, from the positions the make has just computed.
+Json round_sphere(const std::vector<double>& positions, const std::vector<std::int32_t>& faces) {
+  const std::size_t n = positions.size() / 3;
+  if (n < 4) return Json();
+  std::array<double, 3> centre{0, 0, 0};
+  for (std::size_t v = 0; v < n; ++v)
+    for (int c = 0; c < 3; ++c) centre[c] += positions[3 * v + c] / static_cast<double>(n);
+  const auto distance = [&](std::size_t v) {
+    double s = 0;
+    for (int c = 0; c < 3; ++c) s += (positions[3 * v + c] - centre[c]) * (positions[3 * v + c] - centre[c]);
+    return std::sqrt(s);
+  };
+  const double radius = distance(0);
+  if (!(radius > 0)) return Json();
+  for (std::size_t v = 1; v < n; ++v)
+    if (std::abs(distance(v) - radius) > 1e-9 * radius) return Json();
+  for (std::size_t f = 0; f + 2 < faces.size(); f += 3) {
+    const double* a = &positions[3 * static_cast<std::size_t>(faces[f])];
+    const double* b = &positions[3 * static_cast<std::size_t>(faces[f + 1])];
+    const double* c = &positions[3 * static_cast<std::size_t>(faces[f + 2])];
+    const double u[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, w[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+    const double normal[3] = {u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]};
+    double outward = 0;
+    for (int k = 0; k < 3; ++k) outward += normal[k] * ((a[k] + b[k] + c[k]) / 3.0 - centre[k]);
+    if (!(outward > 0)) return Json();
+  }
+  return Json{{"radius", radius}, {"centre", Json::array({centre[0], centre[1], centre[2]})}};
+}
+}  // namespace
+
 Json parametric_parameters(const Json& a) {
   const Domain d = domain_of(a);
   Json formulas = Json::array();
@@ -488,9 +526,10 @@ Made parametric(const Json& a) {
   }
   const std::string name = a.contains("name") && a["name"].is_string() && !a["name"].get<std::string>().empty() ? a["name"].get<std::string>() : d.kind;
   const std::int64_t V = cells.n_points(), F = cells.n_faces();
+  const Json sphere = d.kind == "icosahedral" ? round_sphere(positions, cells.faces) : Json();   // what makes its basis spherical harmonics
   Made made;
   made.push_back(cl::Manifold::surface(cl::memory_source(std::move(positions), {V, 3}), cl::memory_source(std::move(cells.faces), {F, 3}), name, nullptr, Json(), parameters["coordinate_system"],
-                                       id_of(a, "surface")));
+                                       id_of(a, "surface"), nullptr, sphere));
   keep_homology(std::static_pointer_cast<cl::Manifold>(made.back()));
   return made;
 }
@@ -512,7 +551,7 @@ std::string slice_operator_id(const std::shared_ptr<cl::Manifold>& volume, const
   return io::made_id(io::derivation_id("L-M14", {}, slice_parameters(volume, axis, index), "slice 1"), "operator");
 }
 std::shared_ptr<cl::Manifold> volume_of(const std::shared_ptr<cl::Manifold>& volume) {
-  if (!volume || volume->kind() != std::optional<std::string>("volume")) throw std::invalid_argument(std::string(kSlice) + "`volume` is a volume manifold");
+  if (!volume || !cl::is_lattice_volume(*volume)) throw std::invalid_argument(std::string(kSlice) + "`volume` is a volume manifold");
   return volume;
 }
 }  // namespace
@@ -605,7 +644,7 @@ struct VolumeField {
 VolumeField volume_of_field(const std::shared_ptr<cl::Field>& field, const std::string& operation, const char* role) {
   if (!field) throw std::invalid_argument(operation + ": `" + role + "` is a field on a volume");
   const auto on = std::get<std::shared_ptr<cl::Manifold>>(field->relation("manifold"));
-  if (!on || on->kind() != std::optional<std::string>("volume")) throw std::invalid_argument(operation + ": `" + role + "` (" + field->name() + ") lies on " + (on ? "'" + on->name() + "', which is no volume" : std::string("no volume")));
+  if (!on || !cl::is_lattice_volume(*on)) throw std::invalid_argument(operation + ": `" + role + "` (" + field->name() + ") lies on " + (on ? "'" + on->name() + "', which is no volume" : std::string("no volume")));
   const Json shape = on->property("shape");
   if (!shape.is_array() || shape.size() != 3) throw std::invalid_argument(operation + ": the volume '" + on->name() + "' states no shape");
   VolumeField out;
@@ -1160,7 +1199,7 @@ Betti homology_of(const std::shared_ptr<cl::Manifold>& manifold, const std::shar
   try {
     if (*kind == "points") return geometry::homology::bettiOfPoints(n);
     if (*kind == "line") return n >= 1 ? geometry::homology::bettiOfPath() : Betti{0, 0};
-    if (*kind == "volume") {
+    if (*kind == "volume" && cl::is_lattice_volume(*manifold)) {
       const Json shape = manifold->property("shape");
       if (!shape.is_array() || shape.size() != 3) throw std::invalid_argument(who + " (a volume) states no shape");
       return {n > 0 ? 1 : 0, 0, 0, 0};   // a lattice of paths: one piece, no cycle, no cavity
@@ -1187,7 +1226,7 @@ Betti homology_of(const std::shared_ptr<cl::Manifold>& manifold, const std::shar
       return geometry::homology::bettiOfTriangleMesh(ints_of(*faces), n).betti;
     }
     if (boundary) throw std::invalid_argument(who + " (" + *kind + ") takes no boundary operator");
-    if (*kind == "tetrahedral") {
+    if (*kind == "volume") {   // a volume cell complex of tetrahedra (topology simplicial; the lattice is above)
       const auto volumes = array_if(manifold, "volumes");
       if (!volumes) throw std::invalid_argument(who + " (a tetrahedral mesh) has no volumes");
       std::vector<std::int64_t> counts;
@@ -1243,7 +1282,7 @@ Made homology_mask(const std::shared_ptr<cl::Field>& field, const Json& a) {
   if (!field) throw std::invalid_argument(op + "`field` is a field on a volume");
   const cl::Related related = field->relation("manifold");
   const auto on = std::get_if<std::shared_ptr<cl::Manifold>>(&related);
-  if (!on || !*on || (*on)->kind() != std::optional<std::string>("volume"))
+  if (!on || !*on || !cl::is_lattice_volume(**on))
     throw std::invalid_argument(op + "`field` (" + field->name() + ") lies on " + (on && *on ? "'" + (*on)->name() + "', which is no volume" : std::string("no volume")));
   const Json shape = (*on)->property("shape");
   if (!shape.is_array() || shape.size() != 3) throw std::invalid_argument(op + "the volume '" + (*on)->name() + "' states no shape");

@@ -29,6 +29,19 @@ struct Coils {
 struct SarvasOptions {
   double permeability = 1.2566370614359173e-6;   // mu_0, T.m/A (4 pi x 1e-7)
 };
+// ---- an unbounded homogeneous medium -----------------------------------------------------------------------------------------------------------------------
+// The free-space Green's function of the Laplacian, G(d) = 1 / (4 pi |d|), d = r - r0, applied to a current dipole Q at r0 in a medium of conductivity sigma (S/m)
+// (Plonsey & Barr, Bioelectricity, ch. 8; Hamalainen et al., Rev. Mod. Phys. 65:413-497, 1993, eqs. 9 and 15):
+//   phi(r) = Q . d / (4 pi sigma |d|^3)                       the potential (V)
+//   E(r)   = -grad phi = (3 (Q . d) d / |d|^2 - Q) / (4 pi sigma |d|^3)    the electric field (V/m)
+//   B0(r)  = mu_0 / (4 pi) Q x d / |d|^3                      the magnetic field of the primary current alone (T): the Biot-Savart law for a current element
+// Each gain's row is the coefficient of the sources' moments, columns 3k..3k+2 for source k (as the other gains here): `points` [P x 3] metres.
+//   unboundedPotentialGain [P x 3N];  unboundedFieldGain [3P x 3N] (rows 3p..3p+2 the x, y, z of E at point p);  primaryMagneticGain [P x 3N] (B0 along each point's
+//   `orientations` row). std::invalid_argument for a point on a source, a conductivity not above 0, or sizes that disagree.
+Eigen::MatrixXd unboundedPotentialGain(const Eigen::MatrixXd& sources, const Eigen::MatrixXd& points, double conductivity);
+Eigen::MatrixXd unboundedFieldGain(const Eigen::MatrixXd& sources, const Eigen::MatrixXd& points, double conductivity);
+Eigen::MatrixXd primaryMagneticGain(const Eigen::MatrixXd& sources, const Eigen::MatrixXd& points, const Eigen::MatrixXd& orientations, const SarvasOptions& opt = {});
+
 // B at `position` along `orientation` of unit dipoles at `sources` [N x 3] in a sphere about `centre`: [N x 3] (x, y, z moments), T/(A.m).
 //   B(r) = mu_0 / (4 pi F^2) [ F Q x r0 - (Q x r0 . r) grad F ],  a = r - r0,  F = a (r a + r^2 - r0.r),
 //   grad F = (a^2/r + a.r/a + 2a + 2r) r - (a + 2r + a.r/a) r0       (r, r0 from the centre); the gain row is the coefficient of Q.

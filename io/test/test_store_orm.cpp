@@ -62,7 +62,8 @@ int main() {
   const std::string cortex = s.keep(manifold("cortex", Json{{"n0", 4}, {"n1", 5}, {"n2", 2}}));
   const std::string tet = s.keep(manifold("tet", Json{{"n0", 4}, {"n1", 6}, {"n2", 4}, {"n3", 1}}));
   const auto kind = [&](const std::string& id) { return classes::properties_of(db, id)["kind"].get<std::string>(); };
-  CHECK(kind(pts) == "points" && kind(t) == "line" && kind(fibre) == "curve" && kind(net) == "graph" && kind(cortex) == "surface" && kind(tet) == "tetrahedral");
+  CHECK(kind(pts) == "points" && kind(t) == "line" && kind(fibre) == "curve" && kind(net) == "graph" && kind(cortex) == "surface" && kind(tet) == "volume");
+  CHECK(classes::properties_of(db, tet)["topology_kind"] == "simplicial");   // a volume meshed by tetrahedra, not a lattice
   CHECK(classes::properties_of(db, cortex)["rank"] == 2);
 
   // domains: one factor (its kind), image, volume, product

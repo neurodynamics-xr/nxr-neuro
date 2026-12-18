@@ -157,6 +157,14 @@ int main() {
   const ng::Array& F = flow.at("pair_flow");
   const ng::Array& Fp = flow.at("tile_power");
   CHECK(F.rows == 6 && F.cols == 2 && Fp.rows == 4 && Fp.cols == 1);
+  {   // PARITY WITH THE FLOW READOUT BEFORE ITS CROSS-SPECTRUM WAS A FIELD ON THE PRODUCT (pairFlow read it): every value of both outputs on this synthetic subject, to 1e-10 relative to the largest
+    const double beforeF[] = {12186537.875044411, 11489558.418831196, 12939.19997619959, -1125.1119549112575, 53376.922561560328, 28406.666397399014, 8343.4150188279054, -10236.886810722888, 58182.779955577331, -16432.847291961527, -67.724104443341645, 301.5020012843292};
+    const double beforeP[] = {16788673.03657401, 16715725.365393966, 4443.8715309559147, 4325.5672112365655};
+    double worstF = 0, worstP = 0;
+    for (std::size_t k = 0; k < 12; ++k) worstF = std::max(worstF, std::abs(F.data[k] - beforeF[k]));
+    for (std::size_t k = 0; k < 4; ++k) worstP = std::max(worstP, std::abs(Fp.data[k] - beforeP[k]));
+    CHECK(F.data.size() == 12 && Fp.data.size() == 4 && worstF < 1e-10 * beforeF[0] && worstP < 1e-10 * beforeP[0]);
+  }
   const std::int64_t q01 = nxr::spectral::pairIndex(0, 1, 4);
   const double lag = -std::atan2(at(F, q01, 1), at(F, q01, 0)) / (2 * M_PI * f);
   std::printf("  planted lag %.4f s, read %.4f s\n", tau, lag);

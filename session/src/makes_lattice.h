@@ -11,7 +11,8 @@
 
 namespace nxr::session::makes {
 
-/** whether `name` is one of the lattice makes: lattice_fourier, lattice_bank, lattice_symmetric_eigen, lattice_argmax_levels, lattice_monogenic , lattice_clip, sheet_position, sheet_width */
+/** whether `name` is one of the lattice makes: lattice_fourier, lattice_bank, lattice_symmetric_eigen, lattice_argmax_levels, lattice_monogenic , lattice_clip, sheet_position, sheet_width,
+ *  and the volume conductor: lattice_fill, lattice_conduction, lattice_biot_savart, lattice_read_points, lattice_streamlines */
 bool is_lattice_make(const std::string& name);
 /** the made objects' roles, in the order they are made (the arguments decide the optional ones); empty for an operation that is not a lattice make or whose arguments do not fit */
 std::vector<std::string> lattice_roles(const std::string& name, const Json& arguments);

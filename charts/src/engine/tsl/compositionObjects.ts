@@ -8,7 +8,7 @@
  */
 import type { WebGPURenderer } from 'three/webgpu'
 import type { Composition, Core, Field, Manifold, Node } from '../../objects/core'
-import { DescribedComposition, type CompositionValues } from './describedComposition'
+import { DescribedComposition, putOnDevice, type CompositionValues, type DeviceValues } from './describedComposition'
 
 /** the arrays of the objects that hold them, by the id a description names them with */
 export function arraysOf(nodes: readonly Node[]): Record<string, CompositionValues> {
@@ -32,6 +32,28 @@ export function heldField(core: Pick<Core, 'device' | 'Field'>, engine: Describe
 
 export interface OnDevice { engine: DescribedComposition; fields: Record<string, Field> }
 
+/** a field's values where a run reads them: the storage node that holds them when they are on the charts' device already (a held field of a run, a field put
+ *  there by `fieldOnDevice`), else the host array */
+function inputOf(field: Field): CompositionValues | DeviceValues {
+  const where = typeof field.array_source === 'function' ? (field.array_source('values') as { in_memory?: boolean; owner?: unknown }) : null
+  const owner = where && where.in_memory === false ? where.owner as { isStorageBufferNode?: boolean } | undefined : undefined
+  if (owner?.isStorageBufferNode) return owner as DeviceValues
+  return field.array('values') as unknown as CompositionValues
+}
+
+/** a host field put on the charts' device ONCE, as a field on the same manifold whose values are the device buffer: every later run that reads it binds the
+ *  buffer where it is (a volume sliced again and again is uploaded once). `release()` of the core (or `free`) destroys the buffer. */
+export function fieldOnDevice(core: Pick<Core, 'device' | 'Field'>, renderer: WebGPURenderer, field: Field, manifold: Manifold): Field {
+  const host = field.array('values') as unknown as ArrayLike<number> & { shape?: number[] }
+  const placed = putOnDevice(renderer, host)
+  const shape = host.shape ?? [host.length]
+  const values = core.device('webgpu', 'float32', shape, {
+    owner: placed.values, executor: 'tsl', layout: 'C', free: placed.release,
+    readback: async () => { const v = Float32Array.from(host); return new Uint8Array(v.buffer) },
+  })
+  return core.Field.made(manifold, values, field.name, String((field as unknown as { value_type?: string }).value_type ?? 'scalar'))
+}
+
 /**
  * run a composition of the core's objects on the charts' renderer and hand back its held fields as core Fields on the device.
  * `nodes`: the objects holding arrays the description names besides the steps' Operators (the Manifolds whose positions a formula reads);
@@ -40,8 +62,8 @@ export interface OnDevice { engine: DescribedComposition; fields: Record<string,
 export function runOnDevice(core: Core, renderer: WebGPURenderer, composition: Composition, options: { nodes?: readonly Node[]; manifolds: readonly Manifold[]; budgetBytes?: number }): OnDevice {
   const document = core.operations.describe(composition)
   const arrays = arraysOf([...composition.steps.map((s) => s.operator), ...(options.nodes ?? [])])
-  const inputs: Record<string, CompositionValues> = {}
-  for (const f of composition.fields ?? []) inputs[f.id] = f.array('values') as unknown as CompositionValues
+  const inputs: Record<string, CompositionValues | DeviceValues> = {}
+  for (const f of composition.fields ?? []) inputs[f.id] = inputOf(f)
   const engine = new DescribedComposition(renderer, document as never, { arrays, inputs, budgetBytes: options.budgetBytes }).run()
   const fields: Record<string, Field> = {}
   for (const id of document.held) {
