@@ -232,7 +232,7 @@ std::optional<std::string> examine(const fs::path& path, Candidate& c) {
   try {
     SubjectPackage p = SubjectPackage::open(path);
     c.rec = p.record();
-    if (c.rec.kind != "subject" && c.rec.kind != "template")
+    if (c.rec.kind != "subject" && c.rec.kind != "template" && c.rec.kind != "model")
       return path.string() + ": a package of kind '" + c.rec.kind + "' is not a member of a dataset";
     for (const char* t : kStatusTables) {
       if (!has_table(p.db(), t)) continue;
@@ -368,6 +368,7 @@ std::vector<RegisterResult> register_packages(const fs::path& folder_in, const s
             if (const auto still = vocabulary_disagreement(it->second, v)) throw value_error(c.path.string() + ": renumbered, its '" + v.name + "' vocabulary still differs: " + *still);
       }
       std::string outcome;
+      if (c.rec.kind == "model") allow_subject_kind(db, "model");   // the catalogue's own subject table takes the kind in place, as a package's does (additive, user_version unchanged)
       db.tx([&] {
         const std::string rel = stored_path(folder, c.path);
         const auto existing = db.one(std::string(kEntrySelect) + "WHERE s.id = ?", {c.rec.subject_id});

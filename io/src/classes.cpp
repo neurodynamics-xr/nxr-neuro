@@ -138,6 +138,7 @@ struct Dataset::Impl {
   fs::path folder;
   std::optional<Catalogue> catalogue;           // a catalogue of subject packages
   std::shared_ptr<const Database> one;          // or a one-database dataset's database, shared with its subjects
+  std::shared_ptr<SubjectPackage> alone;        // or ONE subject package opened by its own folder (a released template or model: opened where it stands, never copied)
   mutable std::map<std::string, std::weak_ptr<Subject>> subjects;   // by id
 };
 
@@ -261,6 +262,12 @@ std::shared_ptr<Dataset> Dataset::open(const fs::path& folder) {
     Catalogue cat = Catalogue::open(folder);
     d.reset(new Dataset(row_json(cat.dataset_row())));
     d->impl_->catalogue.emplace(std::move(cat));
+  } else if (fs::is_regular_file(folder / kPackageDatabaseFile)) {   // a subject package alone: its home dataset's row is the dataset, its subject the only one
+    auto package = std::make_shared<SubjectPackage>(SubjectPackage::open(folder));
+    const auto r = package->db().one("SELECT * FROM dataset LIMIT 1");
+    if (!r) throw Error(code::not_a_database, folder.string() + ": the package has no dataset row");
+    d.reset(new Dataset(row_json(*r)));
+    d->impl_->alone = std::move(package);
   } else if (fs::is_regular_file(folder / "dataset.sqlite")) {
     auto db = std::make_shared<const Database>(Database::open(folder / "dataset.sqlite", false, "", true));
     const auto r = db->one("SELECT * FROM dataset LIMIT 1");
@@ -279,12 +286,22 @@ const fs::path& Dataset::folder() const { return impl_->folder; }
 std::shared_ptr<Subject> Dataset::subject(const std::string& name_or_id) const {
   Impl& i = *impl_;
   if (auto s = live(i.subjects, name_or_id)) return s;
-  if (!i.catalogue && !i.one) throw Error(code::not_found, "a remote copy's dataset: no subject `" + name_or_id + "` was described to it");
+  if (!i.catalogue && !i.one && !i.alone) throw Error(code::not_found, "a remote copy's dataset: no subject `" + name_or_id + "` was described to it");
   auto self = std::const_pointer_cast<Dataset>(shared_from_this());
   auto made = std::make_unique<Subject::Impl>();
   made->dataset = self;
   Json row;
-  if (i.catalogue) {
+  if (i.alone) {   // the package itself: its one subject, by name or id
+    const Row own = i.alone->subject_row();
+    if (text(own, "name") != name_or_id && text(own, "id") != name_or_id) throw Error(code::not_found, folder().string() + ": no subject `" + name_or_id + "` (the package holds `" + text(own, "name") + "`)");
+    if (auto s = live(i.subjects, text(own, "id"))) return s;
+    row = row_json(own);
+    made->db = &i.alone->db();
+    made->store = &i.alone->store();
+    made->package = i.alone->folder();
+    made->keep = i.alone;
+    objects_of(*made);
+  } else if (i.catalogue) {
     const auto entry = i.catalogue->find(name_or_id);
     if (!entry || entry->status == "replaced") throw Error(code::not_found, folder().string() + ": no subject `" + name_or_id + "`");
     if (auto s = live(i.subjects, entry->subject_id)) return s;
@@ -312,6 +329,7 @@ std::shared_ptr<Subject> Dataset::subject(const std::string& name_or_id) const {
 
 std::vector<std::shared_ptr<Subject>> Dataset::subjects() const {
   std::vector<std::shared_ptr<Subject>> out;
+  if (impl_->alone) return {subject(text(impl_->alone->subject_row(), "name"))};
   if (!impl_->catalogue && !impl_->one) {   // a remote copy's: the subjects described to it
     for (auto& [id, w] : impl_->subjects) if (auto s = w.lock()) out.push_back(s);
     return out;
@@ -328,7 +346,7 @@ std::vector<std::shared_ptr<Subject>> Dataset::subjects() const {
 Related Dataset::relation(const std::string& name) const {
   const auto id = column_text(name);   // the datastore: a row with no class
   if (!id) return std::monostate{};
-  const Database& db = impl_->catalogue ? impl_->catalogue->db() : *impl_->one;
+  const Database& db = impl_->catalogue ? impl_->catalogue->db() : impl_->alone ? impl_->alone->db() : *impl_->one;
   const auto r = db.read(find_relation(Class::dataset, name)->table, *id);
   return r ? Json(row_json(*r)) : missing(find_relation(Class::dataset, name)->table, *id);
 }

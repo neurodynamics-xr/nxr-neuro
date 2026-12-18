@@ -13,7 +13,8 @@
 //   template is used is fixed by the reference, so no setting chooses data. A package with the right name and version but another hash is skipped and reported.
 //   A SUBJECT names no template (format 56): the dataset's own template subject holds the cohort (each subject's registration onto it, the carried results, the
 //   averages and statistics) and refers to its subjects. Released templates and registrations serve building and comparing templates only.
-//   A REGISTRATION between two templates is a package of kind `registration`, released and versioned the same way.
+//   A REGISTRATION between two templates is a package of kind `registration`, released and versioned the same way. So is a MODEL, a package of kind `model` that holds a learned or
+//   designed computation (docs/vocabulary.md): released, found by name, version and hash, frozen, and opened where it stands (Dataset::open of its folder; the session's `open_subject` with a `release`).
 //   The datastore and its `catalog.json` are RETIRED: nothing here reads or writes them (the old calls stay for reading a dataset before it is split).
 #pragma once
 #include <filesystem>

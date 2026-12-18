@@ -1,5 +1,6 @@
 // nxr::session — the session, first cut (nxr/session/session.h): ported from the Python prototype's behaviour.
 #include "nxr/session/session.h"
+#include "nxr/io/templates.h"
 #include "makes.h"
 #include "makes_lattice.h"
 
@@ -560,9 +561,27 @@ bool Session::dispatch(const Operation& op, State& s) {
 
   // ── subjects ──
   if (n == "open_subject") {
-    const std::string dataset = text_of(a, "dataset");
-    const auto described = remote_subjects_.find(dataset + "\n" + text_of(a, "subject"));   // a copy with no dataset: the subject its sequencer described
-    auto subject = described != remote_subjects_.end() ? described->second : cl::Dataset::open(dataset)->subject(text_of(a, "subject"));
+    // BY REFERENCE: `release` {name, version, content_hash, edition?, templates?: [folders]} names a released package (a template, a model) through the search path;
+    // the package is opened where it is found, read only, and its one subject is the subject opened (no copy, nothing imported)
+    std::string dataset = a.contains("dataset") && a["dataset"].is_string() ? a["dataset"].get<std::string>() : std::string();
+    std::string subject_name = a.contains("subject") && a["subject"].is_string() ? a["subject"].get<std::string>() : std::string();
+    if (a.contains("release") && a["release"].is_object()) {
+      const Json& r = a["release"];
+      io::TemplateRef ref;
+      ref.name = r.value("name", std::string());
+      ref.version = r.value("version", std::string());
+      ref.edition = r.value("edition", std::string("full"));
+      ref.content_hash = r.value("content_hash", std::string());
+      io::TemplateSearch search;
+      for (const auto& p : r.value("templates", Json::array())) search.command_paths.push_back(p.get<std::string>());
+      const io::ResolvedTemplate found = io::resolve_template(ref, search);
+      dataset = found.folder.string();
+      if (subject_name.empty()) subject_name = found.record.name;
+    }
+    if (dataset.empty()) throw Refused("open_subject: name a dataset, or a release");
+    const std::string subject_key = subject_name;
+    const auto described = remote_subjects_.find(dataset + "\n" + subject_key);   // a copy with no dataset: the subject its sequencer described
+    auto subject = described != remote_subjects_.end() ? described->second : cl::Dataset::open(dataset)->subject(subject_key);
     for (const auto& o : s.subjects)
       if (o.subject->id() == subject->id()) throw Refused(subject->name() + " is open already");
     s.subjects.push_back(State::Open{subject, dataset});

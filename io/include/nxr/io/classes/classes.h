@@ -169,7 +169,8 @@ class Instance {
 
 class Dataset : public Instance, public std::enable_shared_from_this<Dataset> {
  public:
-  // Open read-only: a catalogue of subject packages (catalogue.sqlite) or a one-database dataset (dataset.sqlite). No lock is taken, nothing is recovered or written.
+  // Open read-only: a catalogue of subject packages (catalogue.sqlite), a one-database dataset (dataset.sqlite), or ONE subject package by its own folder (a released
+  // template or model, opened where it stands). No lock is taken, nothing is recovered or written.
   static std::shared_ptr<Dataset> open(const std::filesystem::path& folder);
   ~Dataset() override;
   const std::filesystem::path& folder() const;

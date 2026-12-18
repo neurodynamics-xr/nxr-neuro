@@ -309,7 +309,8 @@ ReleaseReport release_package(const fs::path& package_in, const ReleaseOptions& 
   {
     SubjectPackage p = SubjectPackage::open(package);
     rec = p.record();
-    if (rec.kind != "template" && rec.kind != "registration") throw refuse(package.string() + ": a package of kind '" + rec.kind + "' is not released; only a template or a registration is");
+    if (rec.kind != "template" && rec.kind != "registration" && rec.kind != "model")
+      throw refuse(package.string() + ": a package of kind '" + rec.kind + "' is not released; only a template, a registration or a model is");
     if (rec.release.is_object()) throw refuse(package.string() + ": already released as " + rec.release.value("name", "") + "@" + rec.release.value("version", ""));
     std::error_code ec;
     if (fs::exists(package / kWriterLockFile, ec)) throw refuse(package.string() + ": a writer holds it");

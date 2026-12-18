@@ -425,3 +425,5 @@ test_lattice_pointwise	unit
 test_make_lattice_bank	unit
 test_lattice_sheets	unit
 test_pipeline_sheet	unit
+test_model_package	unit
+test_open_release	unit
