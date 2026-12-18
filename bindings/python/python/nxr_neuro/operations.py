@@ -24,7 +24,7 @@ from functools import cache
 
 from . import _core
 
-__all__ = ["all", "get", "of_family", "of_toolbox", "tagged", "search", "coverage", "engines", "lists", "table", "check_fits", "describe", "execute", "compose", "convolution_grid"]
+__all__ = ["all", "get", "of_family", "of_toolbox", "tagged", "search", "coverage", "engines", "lists", "table", "check_fits", "describe", "execute", "compose", "convolution_grid", "run_pipeline"]
 
 
 @cache
@@ -127,3 +127,10 @@ def convolution_grid(input, kernel: int, stride: int = 1, pad: int = 0, transpos
 def compose(outer, inner, name: str = "", id: str = ""):
     """outer after inner as ONE Operator; only linear Operators compose (ValueError otherwise)"""
     return _core.session_compose(outer, inner, name, id)
+
+
+def run_pipeline(subject, name: str, parameters: dict | None = None, references: list | None = None):
+    """A PIPELINE (a YAML definition of registered nodes) RUN BY THE SESSION on an open subject; `references` are the subjects opened by reference (a released model
+    package) the pipeline's `reference` inputs are found in. Returns (its outputs by name, the steps computed, the steps found by derivation)"""
+    out, computed, found = _core.session_run_pipeline(subject, name, json.dumps(parameters or {}), list(references or []))
+    return dict(out), list(computed), list(found)

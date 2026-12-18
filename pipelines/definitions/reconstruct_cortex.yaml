@@ -1,0 +1,50 @@
+# THE CORTEX FROM A T1-WEIGHTED IMAGE BY A RELEASED MODEL PACKAGE: the image is registered affinely to the package's template volume, and the package's stored composition (a network's
+# layers as operators applied to fields, kept as a definition in the package) is run on it by the core: the held outputs are the network's final field and the cortical surfaces'
+# vertices placed in the image's millimetres. The package is opened by reference (a released package by name, version and hash: nothing is copied into the subject's dataset); the
+# objects it holds are inputs marked `reference`. Every value used is stated here.
+#
+# THE GRAPH: the image and the package's template volume, brain mask --[affine registration]--> the transition (the template's millimetres to the image's)
+#   --[the stored composition: the image read on the network's patch through the registration, the network, the placement of the vertices in the image's millimetres]--> the held outputs.
+# What it cannot resolve: the registration is affine (12 parameters) and is refused when the image holds only a slab of the head (a cut share above `max_cut`); the surfaces' placement is as
+# accurate as the network and the registration; white and pial surfaces are not repaired and no thickness is made here.
+#
+#   (session) run_pipeline(subject, "reconstruct_cortex", {t1, composition, registration_target, registration_brain, moving_input, ...}, "", {the model package})
+pipeline: reconstruct_cortex
+version: 1
+description: "the cortical surfaces of a T1-weighted image from a released model package: the image registered to the package's template, the stored composition run by the core"
+scope: subject
+
+inputs:
+  t1:          {field: any, where: {name: $t1}, hint: "name the T1-weighted image's field in the subject (t1)"}
+  composition: {field: any, where: {name: $composition}, reference: true, hint: "name the composition's field in the model package (composition)"}
+  target:      {field: any, where: {name: $registration_target}, reference: true, hint: "name the package's template volume's field (registration_target)"}
+  brain:       {field: any, where: {name: $registration_brain}, reference: true, hint: "name the package's brain mask on the template's lattice (registration_brain)"}
+
+parameters:
+  t1:                  {default: null, meaning: "the subject's stored field of the image, one channel on a volume, by name", unit: "-"}
+  composition:         {default: null, meaning: "the model package's composition (the definition's field), by name", unit: "-"}
+  registration_target: {default: null, meaning: "the package's template volume's field, by name", unit: "-"}
+  registration_brain:  {default: null, meaning: "the package's brain mask on the template's lattice, by name", unit: "-"}
+  moving_input:        {default: null, meaning: "the name the composition's definition gives the field a run provides (its `inputs`)", unit: "-"}
+  levels:              {default: [4, 2, 1], meaning: "the registration's block sizes, coarse to fine", unit: voxels}
+  iterations:          {default: [200, 100, 50], meaning: "the registration's optimiser steps at each level", unit: counts}
+  learning_rate:       {default: 0.01, meaning: "the registration's optimiser step", unit: "-"}
+  foreground:          {default: 0.05, meaning: "the template's points the registration reads: values above this share of its maximum", unit: "-"}
+  start_pitches:       {default: [-30, -15, 0, 15, 30], meaning: "the registration's starts: rotations about the left-right axis", unit: degrees}
+  start_rises:         {default: [0, 20, 40], meaning: "the registration's starts: shifts along the third axis above the centroids' offset", unit: mm}
+  head_level:          {default: 0.05, meaning: "the image's dark voxels are outside its head: at most this share of its 99.9th percentile", unit: "-"}
+  max_cut:             {default: 0.01, meaning: "the registration is refused above this share of the template's brain outside the image's head", unit: "-"}
+
+steps:
+  before:
+    - step: geometry.register_affine
+      in: {moving: t1, template: target, brain: brain}
+      with: {levels: $levels, iterations: $iterations, learning_rate: $learning_rate, foreground: $foreground, start_pitches: $start_pitches, start_rises: $start_rises, head_level: $head_level, max_cut: $max_cut}
+      out: [transition, registration, registration_loss, registration_start_pitch, registration_start_rise, registration_cut_fraction]
+    - step: operators.run_stored_composition
+      in: {composition: composition, moving: t1, transition: transition}
+      with: {moving_input: $moving_input}
+      out: [network, vertices]
+
+outputs:
+  vertices: {kind: field, kind_name: cortical surface vertices in the image's millimetres, name: "{t1}_cortex_vertices"}

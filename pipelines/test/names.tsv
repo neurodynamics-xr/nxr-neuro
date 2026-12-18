@@ -528,3 +528,6 @@ node	geometry.lattice_argmax_levels	-	composite
 node	geometry.lattice_monogenic	-	composite
 node	geometry.lattice_sheet_position	-	composite
 node	geometry.lattice_sheet_width	-	composite
+node	geometry.register_affine	-	composite
+node	geometry.sample_at_points	-	composite
+node	operators.run_stored_composition	-	composite
