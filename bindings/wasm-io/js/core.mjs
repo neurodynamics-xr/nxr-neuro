@@ -502,6 +502,13 @@ export function coreApi(M, NxrError) {
     /** the Betti numbers of a mask (L-ME19): `field` one channel on a volume and `threshold` (no default), the voxels above it as closed cubes; made as a record (arguments.made.record,
      *  a manifold of one point, with the scalar fields b0, b1, b2); the `note` of the applied operation is the JSON {betti, euler_characteristic} */
     homology_of_mask(field, threshold) { return this.run('homology', { field: idOf(field), threshold }); }
+    /** nested closed surfaces repaired (L-M29) made in the session: `shells` (at least two surface manifolds, innermost first, each with its own faces), `gap` (above 0, no default: a number for every pair or a
+     *  list with one for each) and the options (max_rounds, max_passes); the made ids in the result's arguments.made: shell_0, shell_1, ... (the repaired surfaces) and record (a manifold of one point) with
+     *  its scalar fields (passes, settled, and self_crossing, crossing, nesting_violations, within_gap, least_gap before and after) */
+    repair_shells(shells, gap, options = {}) { return this.run('repair_shells', given({ shells: shells.map(idOf), gap, ...options })); }
+    /** nested closed surfaces checked (L-M29) made in the session: the same `shells` and `gap`, nothing moved; the made record's scalar fields (shell_i_closed, _b0, _b1, _b2, _self_crossing, _boundary_edges,
+     *  _nonmanifold_edges; pair_k_crossing, _inner_not_inside, _outer_not_outside, _within_gap, _vertex_gap, _least_gap) */
+    check_shells(shells, gap) { return this.run('check_shells', given({ shells: shells.map(idOf), gap })); }
     /** the exterior calculus of a surface made in the session: its operator mesh and d0, d1, the Hodge stars as sparse operators (ids in arguments.made) */
     exterior_calculus(surface, options = {}) { return this.run('exterior_calculus', given({ surface: idOf(surface), ...options })); }
     /** a manifold's filterbank design made in the session: each member's gains a diagonal operator on the spectral points (`lines`: an eigenvalues field

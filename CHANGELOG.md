@@ -3,6 +3,13 @@
 ## Unreleased (0.5.26 to 0.5.39)
 
 ### Added
+- THE MAKES `repair_shells` and `check_shells` (L-M29, `nxr::geometry::nested_shells`): an ordered list of closed surfaces, each with its own faces (an inner skull, an outer skull, a scalp),
+  repaired to a gap (one number, or one for each neighbouring pair; no default) or only measured. The repair is `repairWhitePial`'s passes for N shells: every vertex of an inner shell at
+  least `gap` inside the next and every vertex of an outer at least `gap` outside the inner, vertex to surface (the gap between two edges is not guaranteed: the check measures it
+  exactly, edge to edge, with `leastDistance`); holes and handles are reported, not repaired; the barrier fit is not ported. The check's record has, per shell, closed, the Betti
+  numbers, the self-crossing faces and the boundary and non-manifold edges, and per pair the crossings, the nesting violations, the vertices within the gap and the least gap.
+  The golden is the prototype's orchestration on synthetic shells with planted defects (`gen_nested_shells.py`). On every face (Python `Session.repair_shells` and
+  `Session.check_shells`, web the same, the types).
 - THE MAKE `homology` (L-ME19): a manifold's Betti numbers on request, kept as its rows, for a manifold already stored (the io task `keep homology` writes its subject's
   package) or made. Rows present answer without reading an array; a product's numbers are its factors' multiplied; a surface whose edges an operator names (an intrinsic
   triangulation) takes `boundary`, its operator of cells 1 to 2 (`bettiOfNamedEdgeSurface`). With `field` and `threshold` a voxel mask's numbers are made as a record

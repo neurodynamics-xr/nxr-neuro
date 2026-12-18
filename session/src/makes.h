@@ -100,6 +100,26 @@ Made repair_white_pial(const std::shared_ptr<io::classes::Manifold>& white, cons
 Json repair_white_pial_parameters(const Json& arguments);
 Json repair_white_pial_ids(const Json& arguments);
 
+/** REPAIR_SHELLS (L-M29, nxr::geometry::nested_shells::repairShells): `shells`, the ids of at least two closed surface manifolds, innermost first, each with its own faces
+ *  (they need not share a topology); `gap` (> 0, in the positions' unit, no default: one number for every neighbouring pair, or a list with one for each); `max_rounds` (100)
+ *  and `max_passes` (8). The repair keeps every vertex of the inner shell at least `gap` inside the next shell and every vertex of the outer at least `gap` outside the inner
+ *  (vertex to surface; the gap between two EDGES is not guaranteed: check_shells measures it exactly); holes and handles are not repaired. Made: the shells ("shell_0", ...,
+ *  the inputs' names with " repaired", their faces and frames) and the record (role "record") with the scalar fields "passes", "settled" (1 when the last pass moved nothing)
+ *  and, before and after, the totals "self_crossing", "crossing" (between shells), "nesting_violations", "within_gap" and the "least_gap" over the pairs (exact, edge to
+ *  edge included; roles `<count>_before`, `<count>_after`). std::invalid_argument with the reason. */
+Made repair_shells(const std::vector<std::shared_ptr<io::classes::Manifold>>& shells, const Json& arguments);
+Json repair_shells_parameters(const Json& arguments);
+Json repair_shells_ids(const Json& arguments);
+
+/** CHECK_SHELLS (L-M29, nxr::geometry::nested_shells::checkShells): the same `shells` and `gap` measured, nothing moved. Made: the record (role "record") with, for each shell i,
+ *  the scalar fields "shell_i_closed" (1 when no edge is in one face or in more than two), "shell_i_b0", "_b1", "_b2" (the Betti numbers: pieces, independent cycles, closed
+ *  sheets; a vertex in no face counts in b0), "shell_i_self_crossing" (faces crossing a face of the shell), "shell_i_boundary_edges" and "shell_i_nonmanifold_edges"; and for
+ *  each neighbouring pair k the fields "pair_k_crossing" (faces crossing the other shell's), "_inner_not_inside", "_outer_not_outside", "_within_gap", "_vertex_gap" (the least
+ *  signed distance of a vertex to the other shell, negative on the wrong side) and "_least_gap" (exact, edge to edge included). std::invalid_argument with the reason. */
+Made check_shells(const std::vector<std::shared_ptr<io::classes::Manifold>>& shells, const Json& arguments);
+Json check_shells_parameters(const Json& arguments);
+Json check_shells_ids(const Json& arguments);
+
 /** THICKNESS (L-ME18 composite, nxr::geometry::surface_measures::thickness): `white` and `pial`, surface manifolds of one topology, and `cap` (> 0, in the positions' unit: it has no
  *  default). Made: a scalar field (role "thickness") on the pial's vertices, the mean of the distance from each white vertex to the pial and from the pial vertex to the white,
  *  capped at `cap` (the mean is capped, as the function does), in the positions' unit (the pial's coordinate system unit). std::invalid_argument with the reason. */

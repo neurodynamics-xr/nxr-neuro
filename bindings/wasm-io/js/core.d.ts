@@ -269,6 +269,16 @@ export declare class Session {
    *  `arguments.made.thickness`: a scalar field on the pial's vertices, the mean of the distance from each white vertex to the pial and from the pial vertex to the white, capped
    *  at `cap`; its id derives from the inputs and the cap */
   thickness(white: Manifold | string, pial: Manifold | string, cap: number): Applied;
+  /** nested closed surfaces repaired (L-M29), made in the session: `shells`, at least two surface manifolds (innermost first, each with its own faces), `gap` (above 0, in the positions' unit; no default:
+   *  one number for every neighbouring pair, or a list with one for each), `options`: max_rounds (100), max_passes (8). Every vertex of an inner shell ends at least `gap` inside the next shell and every
+   *  vertex of an outer at least `gap` outside the inner (vertex to surface; the gap between two edges is not guaranteed: check_shells measures it exactly); holes and handles are not repaired.
+   *  `arguments.made`: `shell_0`, `shell_1`, ... (the repaired surfaces) and `record` (a manifold of one point) with the scalar fields `passes`, `settled` and `self_crossing`, `crossing`,
+   *  `nesting_violations`, `within_gap`, `least_gap` before (`_before`) and after (`_after`) */
+  repair_shells(shells: (Manifold | string)[], gap: number | number[], options?: { max_rounds?: number; max_passes?: number }): Applied;
+  /** nested closed surfaces checked (L-M29), made in the session: the same `shells` and `gap`, nothing moved. `arguments.made.record` (a manifold of one point) has, for each shell i, the scalar fields
+   *  `shell_i_closed`, `shell_i_b0`, `shell_i_b1`, `shell_i_b2` (the Betti numbers), `shell_i_self_crossing`, `shell_i_boundary_edges`, `shell_i_nonmanifold_edges`; and for each neighbouring pair k
+   *  `pair_k_crossing`, `pair_k_inner_not_inside`, `pair_k_outer_not_outside`, `pair_k_within_gap`, `pair_k_vertex_gap` and `pair_k_least_gap` (exact, edge to edge included) */
+  check_shells(shells: (Manifold | string)[], gap: number | number[]): Applied;
   /** the exterior calculus of a surface, made in the session: its operator mesh and d0, d1, the Hodge stars; ids in `arguments.made` */
   exterior_calculus(surface: Manifold | string, options?: { mesh?: "intrinsic" | "embedded"; mollify?: number; flip_eps?: number }): Applied;
   /** a manifold's filterbank design, made in the session: each member's gains a diagonal operator on the spectral points; ids in `arguments.made` */
