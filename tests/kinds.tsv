@@ -428,3 +428,5 @@ test_pipeline_sheet	unit
 test_stored_forward_forms	unit
 test_lattice_conduction	unit
 test_make_lattice_conduction	unit	slow
+test_nonuniform_fourier	golden
+test_surface_fit	unit

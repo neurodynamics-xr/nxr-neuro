@@ -23,6 +23,7 @@ target_sources(nxr_compute PRIVATE
   src/geometry/lattice_sheets.cpp
   src/geometry/nearest.cpp
   src/geometry/nested_shells.cpp
+  src/geometry/nonuniform_fourier.cpp
   src/geometry/normalize_delaunay.cpp
   src/geometry/normals.cpp
   src/geometry/parametrization.cpp
@@ -34,6 +35,7 @@ target_sources(nxr_compute PRIVATE
   src/geometry/signed_heat.cpp
   src/geometry/smooth_field.cpp
   src/geometry/surface_measures.cpp
+  src/geometry/surface_fit.cpp
   src/geometry/surface_repair.cpp
   src/geometry/topology.cpp
   src/geometry/transport.cpp
@@ -175,6 +177,13 @@ if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
   add_executable(test_lattice_spectrum test/test_lattice_spectrum.cpp)
   target_link_libraries(test_lattice_spectrum PRIVATE nxr_compute)
   add_test(NAME test_lattice_spectrum COMMAND test_lattice_spectrum)
+  add_executable(test_nonuniform_fourier test/test_nonuniform_fourier.cpp)   # against the generative surface fit's golden (golden/surface_fit_golden.txt, golden/gen_surface_fit.py)
+  target_link_libraries(test_nonuniform_fourier PRIVATE nxr_compute)
+  target_compile_definitions(test_nonuniform_fourier PRIVATE NXR_TEST_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden")
+  add_test(NAME test_nonuniform_fourier COMMAND test_nonuniform_fourier)
+  add_executable(test_surface_fit test/test_surface_fit.cpp)
+  target_link_libraries(test_surface_fit PRIVATE nxr_compute)
+  add_test(NAME test_surface_fit COMMAND test_surface_fit)
   add_executable(test_homology test/test_homology.cpp)
   target_link_libraries(test_homology PRIVATE nxr_compute)
   add_test(NAME test_homology COMMAND test_homology)
