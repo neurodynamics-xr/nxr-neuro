@@ -238,6 +238,14 @@ class Session:
         Refused, naming cut_fraction, when more than `max_cut` of the template's brain falls outside the moving volume's head"""
         return self.do("register_affine", moving=_id(moving), template=_id(template), brain=_id(brain), **options)
 
+    def repair_white_pial(self, white, pial, gap: float, **options) -> dict:
+        """A WHITE AND PIAL PAIR REPAIRED (L-M29) made in the session: `white` and `pial`, surface manifolds of one topology (the same faces), `gap` (above 0, in the
+        positions' unit: it has no default), `max_rounds` (100, rounds of averaging that remove a surface's self-intersections) and `max_passes` (4, passes until one
+        moves nothing). Its made objects' ids are `result["arguments"]["made"]` and derive from the inputs and the options: `white` and `pial` (the repaired surfaces,
+        manifolds named as the inputs with " repaired") and `record` (a manifold of one point) with the scalar fields `passes` and the counts `white_crossing`,
+        `pial_crossing`, `white_outside`, `pial_inside` before (`<count>_before`, the first pass) and after (`<count>_after`)"""
+        return self.do("repair_white_pial", white=_id(white), pial=_id(pial), gap=gap, **options)
+
     def filterbank_design(self, manifold, lines, members=None, **options) -> dict:
         """THE FILTERBANK DESIGN of a manifold (its graph, time or joint filterbank, Manifold.filterbank()) made in the session: each member's gains a
         diagonal operator on the spectral points. `lines`: one a factor, an eigenvalue factor's eigenvalues Field (lambda), a frequency factor's frequency

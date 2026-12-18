@@ -116,6 +116,8 @@ std::vector<std::string> roles(const std::string& operation, const Json& argumen
   }
   if (operation == "parametric") return {"surface"};
   if (operation == "slice") return {"first_line", "second_line", "manifold", "operator"};
+  if (operation == "repair_white_pial") return {"white", "pial", "record", "passes", "white_crossing_before", "pial_crossing_before", "white_outside_before", "pial_inside_before",
+                                                "white_crossing_after", "pial_crossing_after", "white_outside_after", "pial_inside_after"};
   if (operation == "register_affine") return {"transition", "record", "loss", "start_pitch", "start_rise", "cut_fraction"};
   if (operation == "exterior_calculus") return {"triangulation", "d0", "d1", "hodge0", "hodge1", "hodge2", "hodge1Inverse"};
   if (operation == "eigensolve") {
@@ -585,6 +587,26 @@ VolumeField volume_of_field(const std::shared_ptr<cl::Field>& field, const std::
   return out;
 }
 
+// a white and a pial surface of one topology: positions and the faces they share
+struct SurfacePair {
+  std::vector<double> white, pial;
+  std::vector<std::int32_t> faces;
+};
+SurfacePair surface_pair(const std::shared_ptr<cl::Manifold>& white, const std::shared_ptr<cl::Manifold>& pial, const std::string& operation) {
+  for (const auto& [m, role] : {std::pair{white, "white"}, std::pair{pial, "pial"}})
+    if (!m || m->kind() != std::optional<std::string>("surface")) throw std::invalid_argument(operation + ": `" + role + "` is a surface manifold");
+  SurfacePair out;
+  out.white = doubles_of(*white->array("positions"));
+  out.pial = doubles_of(*pial->array("positions"));
+  out.faces = ints_of(*white->array("faces"));
+  if (out.white.size() != out.pial.size() || ints_of(*pial->array("faces")) != out.faces)
+    throw std::invalid_argument(operation + ": '" + white->name() + "' and '" + pial->name() + "' are not of one topology (they share their faces and their count of vertices)");
+  return out;
+}
+Json frame_of(const std::shared_ptr<cl::Manifold>& surface) {
+  const Json cs = surface->property("coordinate_system");
+  return cs.is_object() && cs.contains("name") ? cs : Json();
+}
 }  // namespace
 
 // REGISTER_AFFINE (L-M28): every option of AffineOptions, stated back in the parameters with the function's value when not given
@@ -652,6 +674,49 @@ Made register_affine(const std::shared_ptr<cl::Field>& moving, const std::shared
            {"from_unit", "mm"}, {"output_unit", "mm"}, {"method", "registerAffine"}},
       moving->name() + " from " + templ->name() + " registered", ids["transition"].get<std::string>()));
   put_record(made, ids, "registration", {{"loss", result.loss, "1"}, {"start_pitch", result.start_pitch, "deg"}, {"start_rise", result.start_rise, "mm"}, {"cut_fraction", result.cut_fraction, "1"}});
+  return made;
+}
+
+// REPAIR_WHITE_PIAL (L-M29)
+Json repair_white_pial_parameters(const Json& a) {
+  const std::string op = "repair_white_pial: ";
+  const double gap = number_argument(a, "gap", op, std::nullopt);
+  if (gap <= 0) throw std::invalid_argument(op + "`gap` is above 0, in the positions' unit");
+  return Json{{"gap", gap}, {"max_rounds", whole_argument(a, "max_rounds", op, 100)}, {"max_passes", whole_argument(a, "max_passes", op, 4)}};
+}
+
+Json repair_white_pial_ids(const Json& a) {
+  const std::string op = "repair_white_pial";
+  const io::Inputs inputs{{"white", {text_argument(a, "white", op)}}, {"pial", {text_argument(a, "pial", op)}}};
+  return derived_ids("L-M29", inputs, repair_white_pial_parameters(a), "repair_white_pial 1", op);
+}
+
+Made repair_white_pial(const std::shared_ptr<cl::Manifold>& white, const std::shared_ptr<cl::Manifold>& pial, const Json& a) {
+  const std::string op = "repair_white_pial: ";
+  const Json parameters = repair_white_pial_parameters(a);
+  const SurfacePair pair = surface_pair(white, pial, "repair_white_pial");
+  geometry::surface_repair::RepairedPair repaired;
+  try {
+    repaired = geometry::surface_repair::repairWhitePial(pair.white, pair.pial, pair.faces, parameters["gap"].get<double>(), parameters["max_rounds"].get<std::int64_t>(),
+                                                         parameters["max_passes"].get<std::int64_t>());
+  } catch (const std::invalid_argument& e) {
+    throw std::invalid_argument(op + e.what());
+  }
+  const Json ids = repair_white_pial_ids(a);
+  const std::int64_t V = static_cast<std::int64_t>(pair.white.size() / 3), F = static_cast<std::int64_t>(pair.faces.size() / 3);
+  Made made;
+  made.push_back(cl::Manifold::surface(cl::memory_source(std::move(repaired.white), {V, 3}), cl::memory_source(std::vector<std::int32_t>(pair.faces), {F, 3}), white->name() + " repaired", nullptr,
+                                       Json(), frame_of(white), ids["white"].get<std::string>()));
+  made.push_back(cl::Manifold::surface(cl::memory_source(std::move(repaired.pial), {V, 3}), cl::memory_source(std::vector<std::int32_t>(pair.faces), {F, 3}), pial->name() + " repaired", nullptr,
+                                       Json(), frame_of(pial), ids["pial"].get<std::string>()));
+  const auto& first = repaired.passes.empty() ? geometry::surface_repair::Pass{} : repaired.passes.front();
+  const auto count = [](std::int64_t n) { return static_cast<double>(n); };
+  put_record(made, ids, "repair",
+             {{"passes", count(static_cast<std::int64_t>(repaired.passes.size())), "1"},
+              {"white_crossing_before", count(first.whiteCrossing), "1"}, {"pial_crossing_before", count(first.pialCrossing), "1"},
+              {"white_outside_before", count(first.whiteOutside), "1"}, {"pial_inside_before", count(first.pialInside), "1"},
+              {"white_crossing_after", count(repaired.whiteCrossingAfter), "1"}, {"pial_crossing_after", count(repaired.pialCrossingAfter), "1"},
+              {"white_outside_after", count(repaired.whiteOutsideAfter), "1"}, {"pial_inside_after", count(repaired.pialInsideAfter), "1"}});
   return made;
 }
 

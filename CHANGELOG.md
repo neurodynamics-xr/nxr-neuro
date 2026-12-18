@@ -3,6 +3,10 @@
 ## Unreleased (0.5.26 to 0.5.39)
 
 ### Added
+- THE MAKE `repair_white_pial` (L-M29, `nxr::geometry::surface_repair::repairWhitePial`): a white and a pial surface of one topology made two repaired surfaces (the
+  self-intersections removed, the white put inside the pial by `gap`, which has no default) and a record, a manifold of one point with the passes and the counts of
+  crossing faces and of vertices on the wrong side, before and after; `max_rounds` and `max_passes` stated in the derivation. The ids derive from the inputs and the
+  options. On every face (Python `Session.repair_white_pial`, web `session.repair_white_pial`, the types).
 - THE MAKE `register_affine` (L-M28, `nxr::geometry::registerAffine`): a moving volume's field registered affinely to a template volume's, with the template's brain
   field (the cut share, refused naming `cut_fraction` above `max_cut`), every option of `AffineOptions` stated in the derivation. It makes a transition operator
   from the template volume's millimetres to the moving volume's (new `Operator::transition`: one affine [3 x 4], a stored transition's kind, no form) and a record,

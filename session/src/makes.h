@@ -77,4 +77,12 @@ Made register_affine(const std::shared_ptr<io::classes::Field>& moving, const st
 Json register_affine_parameters(const Json& arguments);
 Json register_affine_ids(const Json& arguments);
 
+/** REPAIR_WHITE_PIAL (L-M29, nxr::geometry::surface_repair::repairWhitePial): `white` and `pial`, surface manifolds of one topology (the same faces); `gap` (> 0,
+ *  in the positions' unit: it has no default), `max_rounds` (100) and `max_passes` (4). Made: the two surfaces ("white", "pial", the inputs' names and frames) and the
+ *  record (role "record", a manifold of one point) with the scalar fields "passes" and, before (the first pass) and after, the count of "white_crossing",
+ *  "pial_crossing", "white_outside" and "pial_inside" (roles `<count>_before`, `<count>_after`). std::invalid_argument with the reason. */
+Made repair_white_pial(const std::shared_ptr<io::classes::Manifold>& white, const std::shared_ptr<io::classes::Manifold>& pial, const Json& arguments);
+Json repair_white_pial_parameters(const Json& arguments);
+Json repair_white_pial_ids(const Json& arguments);
+
 }  // namespace nxr::session::makes

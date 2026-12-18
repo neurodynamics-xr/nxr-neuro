@@ -155,6 +155,9 @@ Operation Session::propose(std::string name, Json arguments) const {
     if (op.name == "register_affine") {   // the same inputs and options make the same objects: ids from the derivation (the inputs' ids and the options with their defaults stated)
       try { op.arguments["made"] = makes::register_affine_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
     }
+    if (op.name == "repair_white_pial") {
+      try { op.arguments["made"] = makes::repair_white_pial_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
+    }
     if (op.name == "parametric") {   // no inputs: the same domain and formulas make the same surface, with the same id in every copy and run
       try { op.arguments["made"]["surface"] = makes::parametric_id(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
     }
@@ -622,6 +625,15 @@ bool Session::dispatch(const Operation& op, State& s) {
       return f;
     };
     for (auto& m : makes::register_affine(field("moving"), field("template"), field("brain"), a)) put_made(std::move(m));
+    return false;
+  }
+  if (n == "repair_white_pial") {
+    const Json ids = a.value("made", Json::object());
+    if (ids.empty()) throw Refused("repair_white_pial: its made objects have no ids (propose it)");
+    bool held = true;   // the same surfaces and options made them before, or the sequencer's echo brought them
+    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
+    if (held) return false;
+    for (auto& m : makes::repair_white_pial(manifold(text_of(a, "white"), s), manifold(text_of(a, "pial"), s), a)) put_made(std::move(m));
     return false;
   }
   if (n == "exterior_calculus") {

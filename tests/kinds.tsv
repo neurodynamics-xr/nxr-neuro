@@ -395,6 +395,7 @@ test_make_operators	unit
 test_parametric	unit
 test_volume_slices	unit
 test_make_register_affine	unit
+test_make_repair_white_pial	unit
 test_store_schema	unit
 test_identity	unit
 test_object_store	unit
