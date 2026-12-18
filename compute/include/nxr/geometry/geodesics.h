@@ -14,12 +14,13 @@
 namespace nxr::geometry {
 // ── Geodesic Distance (Heat Method) ──────────────────────────
 //
-// geometry-central's HeatMethodDistanceSolver, built inside the call on the surface rebuilt from its arrays: it factors both systems (mean-curvature
-// flow `M + tA` and Laplacian `A`) once per call. A caller with many queries uses the BATCH form (all source sets in one call): one factorization,
-// every set back-substituted. Nothing is held between calls.
+// nxr::geometry::heat_distance (L-ME13; nxr/geometry/heat_distance.h) on the surface's operator mesh, built inside the call: it factors both systems (the
+// heat step M + tL and the Laplacian L) once per call, with the Neumann condition, the time coefficient `tCoef` (t = tCoef h^2, h the mean edge length).
+// A caller with many queries uses the BATCH form (all source sets in one call): one factorization, every set solved in one batched pass. Nothing is held
+// between calls; a caller that solves again and again holds a heat_distance::Solver itself.
 
-// Which mesh the heat method runs on. Intrinsic (DEFAULT): the operator mesh, the intrinsic Delaunay triangulation — the
-// Studio's HeatMethod (nxr/geometry/charts.h). Input: geometry-central's heat method on the input mesh (the former default), kept as the named option.
+// Which mesh the heat method runs on. Intrinsic (DEFAULT): the operator mesh, the intrinsic Delaunay triangulation (as the chart kit's,
+// nxr/geometry/charts.h). Input: the input mesh as it is (its cotangents and barycentric mass), the named option.
 enum class HeatMesh { Intrinsic, Input };
 
 /** Geodesic distances [nV] from a set of source vertices via the heat method. */

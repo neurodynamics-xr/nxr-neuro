@@ -19,6 +19,7 @@ target_sources(nxr_compute PRIVATE
   src/exterior_calculus/trivial_gauge.cpp
   src/exterior_calculus/vector_field.cpp
   src/exterior_calculus/volume_complex.cpp
+  src/exterior_calculus/volume_heat_distance.cpp
   src/exterior_calculus/weak_forms.cpp
 )
 

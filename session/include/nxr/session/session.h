@@ -15,7 +15,8 @@
 // ADDRESS, one cell of a manifold's grid with its levels (space: a tile of a level and its anchor vertex; time: a cell of a level and its anchor sample;
 // nxr/grids/grid.h); the clock (the cursor's time, playing, rate, loop, span, clip span); the undo and redo histories; the log.
 //
-// THE OPERATIONS ($defs.session_operation): open_subject, close_subject, make_selection, combine_selections (union, intersection, difference: nxr-neuro's
+// THE OPERATIONS ($defs.session_operation): open_subject, close_subject, make_selection (its elements put under its id, or a `distance` {centre, radius,
+// unit, time_coefficient, boundary, mass, metric, placements} resolved by the manifold's own metric: src/distance_selection.h), combine_selections (union, intersection, difference: nxr-neuro's
 // selection algebra), select, store (written through `add selection` WITH its id, then adopted by its subject: the id never changes), set_address,
 // address_coarser, address_finer, address_move (to a neighbour), address_level, set_grid_mode, store_grid_tree, seek, set_rate, play, pause, set_loop, set_span,
 // set_clip_span, set_cell_span, undo, redo; THE DISPLAY LAYERS (below): add_display_layer, remove_display_layer, update_display_layer, set_visible, move_display_layer,
