@@ -10,6 +10,7 @@ target_sources(nxr_compute PRIVATE
   src/exterior_calculus/graph_laplacian.cpp
   src/exterior_calculus/hodge_split.cpp
   src/exterior_calculus/isolines.cpp
+  src/exterior_calculus/lattice_conduction.cpp
   src/exterior_calculus/mesh_operators.cpp
   src/exterior_calculus/streamlines.cpp
   src/exterior_calculus/trivial_connection.cpp
@@ -21,6 +22,9 @@ target_sources(nxr_compute PRIVATE
 set_source_files_properties(src/exterior_calculus/forms.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")   # a port of the Studio's fieldForms.ts / faceGradient.ts (no FMA in JavaScript)
 
 if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
+  add_executable(test_lattice_conduction test/test_lattice_conduction.cpp)
+  target_link_libraries(test_lattice_conduction PRIVATE nxr_compute)
+  add_test(NAME test_lattice_conduction COMMAND test_lattice_conduction)
   add_executable(test_operators_facet test/test_operators_facet.cpp)
   target_link_libraries(test_operators_facet PRIVATE nxr_compute)
   add_test(NAME test_operators_facet COMMAND test_operators_facet)
