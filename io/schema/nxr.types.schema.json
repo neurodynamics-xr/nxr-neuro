@@ -2323,6 +2323,7 @@
                   "convolution",
                   "sample_at_points",
                   "channel_map",
+                  "reduce",
                   "neighbour_sum",
                   "restriction",
                   "add",
@@ -2360,7 +2361,7 @@
               },
               "params": {
                 "type": "object",
-                "description": "its numbers, every one stated (a dense one's over: channels or cells; a convolution's kernel, stride, pad, transpose, relu; a channel map's relu; a sample's outside and coordinates or affine)"
+                "description": "its numbers, every one stated (a dense one's over: channels or cells; a convolution's kernel, stride, pad, transpose, relu; a channel map's relu; a reduction's rule; a sample's outside and coordinates or affine)"
               },
               "output": {
                 "type": "string"

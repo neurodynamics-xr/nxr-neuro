@@ -522,6 +522,14 @@ Json check(const Written& w) {
           fail("the added field '" + a.at("id").get<std::string>() + "' is not the output's shape (the field's cells, " + std::to_string(out_c) + " channels)");
       }
       result = made_field(output, n.at("output_name"), main["manifold"], out_c, main["value_type"], rank_of(main));
+    } else if (form == "reduce") {   // L-ME01: a field reduced over ALL the cells of its manifold by a rule, one value a channel, on a one-cell manifold
+      if (!p.contains("rule") || (p["rule"] != "minimum" && p["rule"] != "maximum"))
+        fail("params.rule is 'minimum' or 'maximum' (the rules built so far), not " + p.value("rule", Json()).dump());
+      if (main.at("value_type") == "complex") fail("a complex field has no order: reduce its modulus or a part of it");
+      if (to.at("kind") != "points" || to.at("count") != 1)
+        fail("its result is one value a channel: its to manifold is one point (a points manifold of one), not a " + to.at("kind").get<std::string>() + " of " + to.value("count", Json()).dump() + " cells");
+      if (cells_of(main) < 1) fail("the field has no cell to reduce over");
+      result = made_field(output, n.at("output_name"), to, main["channels"], main["value_type"]);
     } else if (form == "neighbour_sum") {
       const Json& t = array("table");
       if (t.at("dtype") != "int32" || t.at("shape").size() != 2 || t["shape"][0] != cells_of(main))

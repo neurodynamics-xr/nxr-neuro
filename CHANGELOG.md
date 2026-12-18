@@ -3,6 +3,9 @@
 ## Unreleased (0.5.26 to 0.5.39)
 
 ### Added
+- THE FORM `reduce` (L-ME01's rules `minimum` and `maximum`) runs on the C++ engine: a field reduced over all the cells of its manifold, one value a channel on a
+  one-cell manifold, by the measures registry's merge rules (`roll_values`); a NaN gives NaN. The description's `form` enum gains it (schema, web types).
+  Goldens from torch's `amin` and `amax`.
 - THE FORM `channel_map` (L-O02) runs on the C++ engine: a dense map on the channel factor, the identity on the cells (`y = W x + bias`, an added field and the
   rectifier fused in the same pass): a folded batch normalisation, a linear layer on vertex features. The description's `form` enum and `params` text gain it
   (the schema, the web types). Goldens from torch's linear layer.

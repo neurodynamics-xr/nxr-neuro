@@ -16,6 +16,7 @@
 #include <Eigen/Dense>
 
 #include "nxr/geometry/lattice.h"
+#include "nxr/grids/roll_up.h"
 #include "nxr/io/classes/classes.h"
 #include "nxr/linear_algebra/expression.h"
 #include "nxr/session/describe.h"
@@ -28,7 +29,7 @@ using io::Json;
 namespace {
 
 const std::set<std::string>& realised() {
-  static const std::set<std::string> forms = {"expression", "threshold", "laplacian", "add", "multiply", "maximum", "dense", "sparse", "neighbour_sum", "restriction", "convolution", "sample_at_points", "channel_map"};
+  static const std::set<std::string> forms = {"expression", "threshold", "laplacian", "add", "multiply", "maximum", "dense", "sparse", "neighbour_sum", "restriction", "convolution", "sample_at_points", "channel_map", "reduce"};
   return forms;
 }
 
@@ -290,6 +291,21 @@ void map_channels(const std::vector<double>& x, std::int64_t cells, std::int64_t
   }
 }
 
+// A REDUCTION OVER ALL THE CELLS (L-ME01; the form reduce): one value a channel, the minimum or the maximum, by the measures registry's merge rules through
+// nxr::selection::roll_values with one group holding every cell (a NaN among the cells gives NaN, as the roll-up says). values [cells x channels].
+std::vector<double> reduce_cells(const std::vector<double>& x, std::int64_t cells, std::int64_t channels, const std::string& rule) {
+  nxr::selection::Elements all;
+  all.size = cells;
+  all.offsets = {0, cells};
+  all.elements.resize(static_cast<std::size_t>(cells));
+  for (std::int64_t c = 0; c < cells; ++c) all.elements[static_cast<std::size_t>(c)] = c;
+  Eigen::MatrixXd rows(channels, cells);   // a row a channel, a column a cell
+  for (std::int64_t c = 0; c < cells; ++c)
+    for (std::int64_t ch = 0; ch < channels; ++ch) rows(ch, c) = x[static_cast<std::size_t>(c * channels + ch)];
+  const Eigen::MatrixXd out = nxr::selection::roll_values(nxr::selection::Registry::standard(), rule == "maximum" ? "max" : "min", rows, nullptr, all);
+  return std::vector<double>(out.data(), out.data() + out.size());
+}
+
 }  // namespace
 
 std::map<std::string, std::shared_ptr<cl::Instance>> execute(const Composition& composition) {
@@ -392,6 +408,8 @@ std::map<std::string, std::shared_ptr<cl::Instance>> execute(const Composition& 
         const std::vector<double>* bias = in.contains("bias") ? &array_values(in["bias"].get<std::string>()) : nullptr;
         const std::vector<double>* added = in.contains("add") ? &field_values(in["add"].get<std::string>()) : nullptr;
         map_channels(x, cells, x_channels, array_values(in.at("weights").get<std::string>()), channels, bias, added, p.at("relu").get<bool>(), y);
+      } else if (form == "reduce") {
+        y = reduce_cells(x, cells_of_field(field_doc.at(x_id)), x_channels, p.at("rule").get<std::string>());
       } else if (form == "laplacian") {
         y = grid_laplacian(out_doc.at("manifold"), x, channels);
       } else if (form == "add" || form == "multiply" || form == "maximum") {
