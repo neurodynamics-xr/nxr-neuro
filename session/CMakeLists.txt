@@ -1,6 +1,6 @@
 # session/: the session (nxr_session: the grid of a stored manifold, io's classes and task API, the pipelines' face). The grid itself is compute's (the grid grouping).
 # Above compute and io, as the command line and the bindings are (ARCHITECTURE.md, the dependency table, amended 2026-12-11).
-add_library(nxr_session STATIC src/grid_of.cpp src/filterbank_of.cpp src/session.cpp src/navigation.cpp src/objects.cpp src/replica.cpp src/description.cpp src/cpu_engine.cpp src/makes.cpp src/pipeline.cpp)
+add_library(nxr_session STATIC src/grid_of.cpp src/filterbank_of.cpp src/session.cpp src/navigation.cpp src/objects.cpp src/replica.cpp src/description.cpp src/cpu_engine.cpp src/makes.cpp src/makes_lattice.cpp src/pipeline.cpp)
 target_include_directories(nxr_session PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(nxr_session PUBLIC nxr_compute nxr_io_classes PRIVATE nxr_pipelines)
 
@@ -88,6 +88,9 @@ if(NXR_NEURO_BUILD_TESTS)
   add_executable(test_make_repair_white_pial test/test_make_repair_white_pial.cpp)
   target_link_libraries(test_make_repair_white_pial PRIVATE nxr_session nxr_pipelines)
   add_test(NAME test_make_repair_white_pial COMMAND test_make_repair_white_pial)
+  add_executable(test_make_lattice_fourier test/test_make_lattice_fourier.cpp)
+  target_link_libraries(test_make_lattice_fourier PRIVATE nxr_session nxr_pipelines)
+  add_test(NAME test_make_lattice_fourier COMMAND test_make_lattice_fourier)
   add_executable(test_make_thickness test/test_make_thickness.cpp)
   target_link_libraries(test_make_thickness PRIVATE nxr_session nxr_pipelines)
   add_test(NAME test_make_thickness COMMAND test_make_thickness)

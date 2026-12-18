@@ -253,6 +253,17 @@ class Session:
         capped at `cap`, in the positions' unit (the pial's coordinate system unit)"""
         return self.do("thickness", white=_id(white), pial=_id(pial), cap=cap)
 
+    def lattice_fourier(self, direction: str, *, field=None, spectrum=None, volume=None, read_shape=None) -> dict:
+        """THE FOURIER TRANSFORM OF A FIELD ON A LATTICE (L-B01 on a lattice's three axes) made in the session; `direction` is "forward" or "inverse" (it has no default).
+        forward (`field`: one real channel on a volume): the half spectrum of its lattice, made as `result["arguments"]["made"]`: `frequencies` (a points manifold, one a bin,
+        its positions the signed frequencies along the lattice's axes in cycles per mm), `spectrum` (a complex field on them: numpy rfftn's unscaled values) and `radius`
+        (the frequency radius |k|, a real field: the coordinate every gain on a lattice is a function of). inverse (`spectrum` and the `volume` it was made from): `values`,
+        a real field on the volume, or on a finer lattice (`lattice`, made) when `read_shape` states its three counts, each at least the volume's: the spectrum zero-padded
+        (band-limited interpolation), the same first point and the step divided by the count ratio. Its ids derive from the inputs and the options"""
+        given = {"direction": direction, **({} if field is None else {"field": _id(field)}), **({} if spectrum is None else {"spectrum": _id(spectrum)}),
+                 **({} if volume is None else {"volume": _id(volume)}), **({} if read_shape is None else {"read_shape": [int(n) for n in read_shape]})}
+        return self.do("lattice_fourier", **given)
+
     def homology(self, manifold=None, *, boundary=None, field=None, threshold: float | None = None) -> dict:
         """A MANIFOLD'S BETTI NUMBERS (L-ME19: b0 pieces, b1 independent loops, b2 cavities, over the field with two elements), found on request and kept as its rows
         (in the open subject's package when it is stored, on the made object otherwise). `manifold` alone: a surface, tetrahedral mesh, graph, points, line, volume or

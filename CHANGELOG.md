@@ -99,6 +99,13 @@
   recorded under `composed`). The session's `run` operation (a description and a device), applied by the copy that holds an engine for the device
   (`Session::set_engine`): admitted on its bytes, its held outputs put back as made objects. The operations library's declarations are their own
   library (`nxr_operations`), linked by io's classes. Version 0.5.38.
+- THE FOURIER TRANSFORM OF A FIELD ON A LATTICE (L-B01 extended from a recording to a lattice's three axes; `nxr::geometry::lattice_spectrum`): the real FFT over a volume's
+  axes (`forward`, numpy `rfftn`'s half spectrum, last axis half), `inverse`, and `embed`, the spectrum placed in that of a finer lattice by zero padding (an axis'
+  Nyquist bin shared between the two frequencies it stands for) so that a read of it is the band-limited interpolation of the field; `frequencyRadius` is |k| of every
+  bin in cycles per length, the coordinate every gain on a lattice is a function of. THE MAKE `lattice_fourier` (`direction` forward or inverse, no default): forward
+  makes the frequencies (a points manifold, one a bin, its positions the signed frequencies along the lattice's axes), the complex spectrum and the radius; inverse
+  makes the real field on the volume or, with `read_shape`, on a finer lattice made with the same first point and the step divided by the count ratio. On every face
+  (Python `Session.lattice_fourier`, web `session.lattice_fourier`, the types). Cost O(N log N) for N voxels, the whole field on the host in one pass; no device engine yet.
 
 ### Changed
 - A LABELLING IS AN INTEGER FIELD into its lookup table (`Field::labelling`, its parts `Field::parts`; Python `Field.labelling`, `.parts`; wasm

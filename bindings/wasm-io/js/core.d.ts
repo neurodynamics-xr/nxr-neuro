@@ -261,6 +261,11 @@ export declare class Session {
    *  `options`: max_rounds (100), max_passes (4). `arguments.made`: `white` and `pial` (the repaired surfaces) and `record` (a manifold of one point) with the scalar fields `passes`
    *  and `white_crossing_before`, `pial_crossing_before`, `white_outside_before`, `pial_inside_before` and the same four `_after`; the ids derive from the inputs and the options */
   repair_white_pial(white: Manifold | string, pial: Manifold | string, gap: number, options?: { max_rounds?: number; max_passes?: number }): Applied;
+  /** the Fourier transform of a field on a lattice (L-B01 on its three axes), made in the session. forward (`field`: one real channel on a volume): `arguments.made` frequencies (a points
+   *  manifold, one a bin of the half spectrum, positions the signed frequencies in cycles per mm), spectrum (a complex field on them) and radius (|k|, a real field). inverse (`spectrum`
+   *  and the `volume` it was made from): values, a real field on the volume, or on the finer lattice made as `lattice` when `read_shape` (three counts, each at least the volume's) is
+   *  given (zero-padded spectrum, band-limited interpolation); the ids derive from the inputs and the options */
+  lattice_fourier(direction: 'forward' | 'inverse', options?: { field?: Field | string; spectrum?: Field | string; volume?: Manifold | string; read_shape?: [number, number, number] }): Applied;
   /** a manifold's Betti numbers (L-ME19) found on request and kept as its rows (`boundary`: the operator of cells 1 to 2 of a surface whose edges an operator names); the applied operation's `note` is the JSON {betti, euler_characteristic} */
   homology(manifold: Manifold | string, options?: { boundary?: Operator | string }): Applied;
   /** the Betti numbers of a mask (L-ME19): `field` one channel on a volume, `threshold` (no default); made as a record (arguments.made.record, fields b0, b1, b2) */

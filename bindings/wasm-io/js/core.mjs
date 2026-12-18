@@ -495,6 +495,13 @@ export function coreApi(M, NxrError) {
     /** the cortex's thickness (L-ME18) made in the session: `white` and `pial` surfaces of one topology and `cap` (above 0, no default); the field's id in the result's arguments.made.thickness:
      *  on the pial's vertices, the mean of the distance from each white vertex to the pial and from the pial vertex to the white, capped at `cap` */
     thickness(white, pial, cap) { return this.run('thickness', { white: idOf(white), pial: idOf(pial), cap }); }
+    /** the Fourier transform of a field on a lattice (L-B01 on its three axes) made in the session: `direction` 'forward' ({field}) or 'inverse' ({spectrum, volume, read_shape}); the made
+     *  ids in the result's arguments.made: forward: frequencies (a points manifold of the half spectrum's bins), spectrum (complex) and radius (|k|); inverse: values (a real field on the
+     *  volume, or on the finer lattice made as `lattice` when read_shape, three counts each at least the volume's, is given) */
+    lattice_fourier(direction, options = {}) {
+      const { field, spectrum, volume, read_shape } = options;
+      return this.run('lattice_fourier', given({ direction, field: field ? idOf(field) : null, spectrum: spectrum ? idOf(spectrum) : null, volume: volume ? idOf(volume) : null, read_shape }));
+    }
     /** a manifold's Betti numbers (L-ME19: pieces, independent loops, cavities, over the field with two elements) found on request and kept as its rows; `options.boundary` the operator
      *  of cells 1 to 2 of a surface whose edges are named by an operator (an intrinsic triangulation). A manifold with rows is answered from them, reading no array. The applied
      *  operation's `note` is the JSON {betti, euler_characteristic} */
