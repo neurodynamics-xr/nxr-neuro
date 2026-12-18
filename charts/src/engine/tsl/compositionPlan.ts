@@ -32,7 +32,11 @@ const INTEGER_ROLES = new Set(['table'])
 
 export interface PlannedField { id: string; name: string; manifold: DocumentManifold; rank: number; channels: number; cells: number; size: number; valueType: string | null }
 /** a step: a form's operator and the pointwise operators applied to its value in the same thread (`role`: which of x, y the running value is) */
-export interface PlannedStep { operator: DocumentOperator; epilogue: { operator: DocumentOperator; role: 'x' | 'y' }[]; output: string }
+export interface PlannedStep {
+  operator: DocumentOperator; epilogue: { operator: DocumentOperator; role: 'x' | 'y' }[]; output: string
+  /** the storage buffers its program binds: its output, its operands (fields and arrays), the other operand of each fused step, and its own scratch buffer */
+  storageBuffers: number
+}
 export interface PlanBytes { arrays: number; inputs: number; held: number; pool: number; /** the partial results of the reductions (small, a program's own, outside the peak) */ scratch: number; peak: number; /** every made field a buffer of its own */ unpooled: number }
 export interface CompositionPlan {
   fields: Map<string, PlannedField>
@@ -48,7 +52,16 @@ export interface CompositionPlan {
   arrays: Map<string, DocumentArray>
   bytes: PlanBytes
 }
-export interface PlanOptions { /** device bytes the run may hold; over it the plan is refused */ budgetBytes?: number }
+export interface PlanOptions {
+  /** device bytes the run may hold; over it the plan is refused */
+  budgetBytes?: number
+  /** the storage buffers a program may bind on the device (its `maxStorageBuffersPerShaderStage`): a fused step stops before it would bind more, and a step that
+   *  binds more on its own is refused. The default is WebGPU's default limit, 8, which every device offers */
+  storageBuffers?: number
+}
+
+/** WebGPU's default `maxStorageBuffersPerShaderStage`: every device offers it */
+export const DEFAULT_STORAGE_BUFFERS = 8
 
 const product = (shape: number[]): number => shape.reduce((a, b) => a * b, 1)
 
@@ -122,12 +135,32 @@ export function planComposition(doc: CompositionDocument, options: PlanOptions =
         const texts: string[] = typeof p.expression === 'string' ? [p.expression] : p.expression
         if (!Array.isArray(texts) || texts.length === 0) fail('it has no formula (params.expression)')
         if (texts.length !== out.channels) fail(`${texts.length} formula(s) make ${out.channels} component(s)`)
-        const offered = new Set<string>(p.coordinates?.names ?? [])
+        // a formula reads its manifold's coordinates and, by role, its step's input fields (every input but the positions array): a field on the expression's manifold is
+        // read at each cell, a field of one cell (a reduction's output) at every cell; one channel each (the C++ engine's rule, session/src/description.cpp)
+        const coordinates = new Set<string>(p.coordinates?.names ?? [])
+        const bound = new Set<string>()
+        for (const [role, id] of Object.entries(op.inputs)) {
+          if (role === 'positions' && arrays.has(id)) continue
+          if (role === 'positions') fail(`'positions' names the manifold's positions array: another name for the field '${id}'`)
+          if (coordinates.has(role)) fail(`'${role}' is both a coordinate its manifold offers (${[...coordinates].join(', ')}) and an input field: name the input otherwise`)
+          const read = field(role)
+          if (read.channels !== 1) fail(`the field '${role}' (${id}) has ${read.channels} channels: a formula reads one number a cell`)
+          if (read.rank !== 0) fail(`the field '${role}' lies on cells of rank ${read.rank}: a formula is evaluated at rank 0`)
+          if (read.cells !== 1 && (read.cells !== out.cells || (read.manifold.id !== undefined && out.manifold.id !== undefined && read.manifold.id !== out.manifold.id))) {
+            fail(`the field '${role}' lies on ${read.manifold.id ?? read.manifold.kind}, neither the manifold the expression is on nor one of one cell (a value broadcast to every cell)`)
+          }
+          bound.add(role)
+        }
+        const readByAFormula = new Set<string>()
         texts.forEach((t, k) => {
           let parsed
           try { parsed = parseFormula(t) } catch (e) { return fail(`formula ${k}: ${(e as Error).message}`) }
-          for (const v of parsed.variables) if (!offered.has(v)) fail(`formula ${k} reads '${v}', which its manifold does not offer (it offers ${[...offered].join(', ')})`)
+          for (const v of parsed.variables) {
+            if (bound.has(v)) readByAFormula.add(v)
+            else if (!coordinates.has(v)) fail(`formula ${k} reads '${v}', which is neither a coordinate its manifold offers (${[...coordinates].join(', ')}) nor an input field (${[...bound].join(', ') || 'none'})`)
+          }
         })
+        for (const role of bound) if (!readByAFormula.has(role)) fail(`the input field '${role}' is read by no formula`)
         if (!p.coordinates) fail('it carries no coordinates of its manifold')
         if (out.rank !== 0) fail(`a formula is evaluated at points (rank 0), not at cells of rank ${out.rank}`)
         if (p.coordinates.count !== out.cells) fail(`its coordinates are ${p.coordinates.count} points, its output has ${out.cells} cells`)
@@ -258,10 +291,20 @@ export function planComposition(doc: CompositionDocument, options: PlanOptions =
     madeAt.set(op.output, i)
     for (const id of Object.values(op.inputs)) if (fields.has(id)) readers.set(id, [...(readers.get(id) ?? []), i])
   })
+  // a step binds one storage buffer for each distinct field or array it reads or writes (a fused-away running value has none; two distinct fields alive together
+  // never share a buffer, and an output never shares one with its step's operands), plus its scratch buffer (a reduction's partial results)
+  const limit = options.storageBuffers ?? DEFAULT_STORAGE_BUFFERS
+  if (!Number.isInteger(limit) || limit < 1) throw new Error(`options.storageBuffers is a whole number of at least 1, not ${limit}`)
+  const bufferIds = (step: Omit<PlannedStep, 'storageBuffers'>): Set<string> => {
+    const ids = new Set<string>([step.output, ...Object.values(step.operator.inputs)])
+    for (const e of step.epilogue) { const o = e.role === 'x' ? e.operator.inputs.y : e.operator.inputs.x; if (o !== undefined) ids.add(o) }
+    return ids
+  }
+  const scratchBuffers = (op: DocumentOperator) => (op.form === 'reduce' ? 1 : 0)
   const steps: PlannedStep[] = [], absorbed = new Set<number>()
   doc.operators.forEach((op, i) => {
     if (absorbed.has(i)) return
-    const step: PlannedStep = { operator: op, epilogue: [], output: op.output }
+    const step: PlannedStep = { operator: op, epilogue: [], output: op.output, storageBuffers: 0 }
     for (;;) {
       const r = readers.get(step.output) ?? []
       if (r.length !== 1 || held.has(step.output)) break
@@ -269,7 +312,13 @@ export function planComposition(doc: CompositionDocument, options: PlanOptions =
       if (!POINTWISE_FORMS.has(m.form)) break
       const role = m.inputs.x === step.output ? 'x' : 'y', other = role === 'x' ? m.inputs.y : m.inputs.x
       if (other !== undefined && fields.has(other) && (madeAt.get(other) ?? -1) >= i) break
-      step.epilogue.push({ operator: m, role }); step.output = m.output; absorbed.add(r[0]!)
+      const grown = { ...step, epilogue: [...step.epilogue, { operator: m, role } as const], output: m.output }
+      if (bufferIds(grown).size + scratchBuffers(op) > limit) break   // the fused step would bind more buffers than the device allows: the pointwise step runs on its own
+      step.epilogue = grown.epilogue; step.output = grown.output; absorbed.add(r[0]!)
+    }
+    step.storageBuffers = bufferIds(step).size + scratchBuffers(op)
+    if (step.storageBuffers > limit) {
+      throw new Error(`operator '${op.id}' (${op.form}${op.name ? `, ${op.name}` : ''}): its program binds ${step.storageBuffers} storage buffers (its output, ${Object.keys(op.inputs).length} operand(s)${scratchBuffers(op) ? ', a scratch buffer' : ''}); the device allows ${limit} a program`)
     }
     steps.push(step)
   })

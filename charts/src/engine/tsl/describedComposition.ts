@@ -6,6 +6,8 @@
  *   PLAN      `planComposition` (compositionPlan.ts, no GPU): every step's shapes checked against its fields; each pointwise step whose input only it reads fused
  *             into the step that makes that input (applied in the same thread before the write); each intermediate field given a buffer from a pool that
  *             takes it back after its last read; the device bytes stated, and a plan over `budgetBytes` refused. A form this engine lacks is refused by name.
+ *             A fused step stops before it binds more storage buffers than the device allows (`maxStorageBuffersPerShaderStage`, read from the renderer's
+ *             device), and a step over it on its own is refused: the device never meets a program it cannot run (it would be dropped with no error).
  *   LOAD      the arrays are uploaded once by id and kept on the renderer while a run uses them; the input fields once, rewritten by `setInput`.
  *   PROGRAMS  one compiled program for each structure (form, parameters, shapes, epilogue): a step's buffers are slots the run points at its own buffers,
  *             so every step of one structure shares one program (`programs` counts them).
@@ -70,7 +72,9 @@ export class DescribedComposition {
   constructor(renderer: WebGPURenderer, document: CompositionDocument, given: { arrays?: Record<string, CompositionValues>; inputs?: Record<string, CompositionValues>; budgetBytes?: number }) {
     const started = performance.now()
     this.renderer = renderer; this.document = document
-    const plan = (this.plan = planComposition(document, { budgetBytes: given.budgetBytes }))
+    // the device's limit on storage buffers a program binds: a program over it would fail validation and never run, so the plan stops fusing before it
+    const storageBuffers = (renderer as any).backend?.device?.limits?.maxStorageBuffersPerShaderStage as number | undefined
+    const plan = (this.plan = planComposition(document, { budgetBytes: given.budgetBytes, storageBuffers }))
     let mine = kept.get(renderer); if (!mine) kept.set(renderer, (mine = new Map()))
     for (const [id, kind] of plan.arrayKinds) {
       const key = `${id}|${kind}`, have = mine.get(key), meta = plan.arrays.get(id)!, count = meta.shape.reduce((a, b) => a * b, 1)

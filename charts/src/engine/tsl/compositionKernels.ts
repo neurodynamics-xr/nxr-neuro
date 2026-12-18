@@ -5,7 +5,8 @@
  * program shared by every step of the same structure.
  *
  * Values are [cells x channels], channels fastest. Forms, their cost, and the values a thread reads for the outputs it makes:
- *   expression      O(cells x components): nothing read but the coordinates (a lattice's from the cell's index, points' positions once a cell)
+ *   expression      O(cells x components): the coordinates (a lattice's from the cell's index, points' positions once a cell) and the input fields it reads by role,
+ *                  each once a cell (a one-cell field's value at every cell)
  *   threshold, add, multiply, maximum   O(size): one read an output; an array operand is read by index (channel, cell or element)
  *   restriction     O(output): a gather, one read an output
  *   neighbour_sum   O(cells x K x channels): a thread makes up to 8 adjacent channels of a cell, so a cell's row of the table is read once for them all
@@ -211,9 +212,18 @@ export const KERNELS: Record<string, (c: KernelContext) => void> = {
     const p = c.params, out = c.field(c.operator.output), channels = out.channels, cells = out.cells
     const texts: string[] = typeof p.expression === 'string' ? [p.expression] : p.expression
     const trees = texts.map((t) => parseFormula(t).root)
-    const positions = c.operator.inputs.positions ? c.buffer(c.operator.inputs.positions) : null
+    // the input fields a formula reads by role (every input but the positions array, as the plan checked): read at the cell, or at cell 0 for a field of one cell
+    const inputs = c.operator.inputs, fieldRoles = new Map<string, any>()
+    for (const [role, id] of Object.entries(inputs)) if (role !== 'positions') fieldRoles.set(role, { buffer: c.buffer(id), one: c.field(id).cells === 1 })
+    const positions = inputs.positions ? c.buffer(inputs.positions) : null
     c.pass(cells, (t) => {
-      const read = coordinateReader(p.coordinates, t, positions)
+      const coordinate = coordinateReader(p.coordinates, t, positions), values = new Map<string, any>()
+      const read = (name: string): any => {
+        const bound = fieldRoles.get(name)
+        if (!bound) return coordinate(name)
+        if (!values.has(name)) values.set(name, bound.buffer.element(bound.one ? int(0) : t).toVar())   // read once for every formula and use
+        return values.get(name)
+      }
       trees.forEach((tree, k) => c.write(t.mul(channels).add(k), compileFormula(tree, read)))
     })
   },
