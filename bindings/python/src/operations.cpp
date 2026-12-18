@@ -225,7 +225,8 @@ void bind_operations(nb::module_& m) {
         "subject"_a, "name"_a = "composition", "the definition stored as the field `name` of a subject; JSON text");
   m.def("session_stored_composition", [](const std::shared_ptr<cl::Subject>& subject, const std::string& definition, const nb::dict& inputs, const std::string& bindings) {
           std::map<std::string, nxr::io::Json> given;
-          for (const auto& [k, v] : nxr::io::Json::parse(bindings).items()) given[k] = v;
+          const nxr::io::Json parsed = nxr::io::Json::parse(bindings);   // named: items() of a temporary dangles
+          for (const auto& [k, v] : parsed.items()) given[k] = v;
           return dict_of(nxr::session::stored_composition(subject, nxr::io::Json::parse(definition), fields_of(inputs), given));
         }, "subject"_a, "definition"_a, "inputs"_a, "bindings"_a,
         "the composition ({fields, steps, held}) a definition (JSON text) describes, from a subject's objects, the fields a run gives and its bindings (JSON text: name -> number or list)");
