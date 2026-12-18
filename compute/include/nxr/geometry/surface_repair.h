@@ -33,8 +33,8 @@ struct RepairedPair {
   std::int64_t untangleRounds = 0;      // rounds of averaging that removed the white's self-intersections
   double smoothingTime = 0;             // the time of the white's smoothing kept (0: none was needed or none kept)
   std::int64_t smoothedVertices = 0;    // the vertices of the patch it acted on
-  double foldTime = 0;                  // the time of the white's smoothing that opened its folded creases (0: none needed or none kept)
-  std::int64_t foldVertices = 0;        // the vertices of the patch it acted on
+  double foldTime = 0;                  // the time of the white's start smoothing (crossings or folded creases left by the untangling; 0: none needed or none found)
+  std::int64_t foldVertices = 0;        // the vertices of the patch it acted on (all of them: the whole surface)
   double offset = 0;                    // the smallest offset of a pial vertex at its start off the white (0: the pair was given repaired and returned as it was)
   std::int64_t steps = 0, held = 0;     // the flow's steps, and the vertices held still in its last one
   std::int64_t reached = 0;             // vertices of both surfaces back on their input positions (within the flow's tolerance)
@@ -62,9 +62,10 @@ struct RepairFlow {
 /** a white and pial pair of one topology (`faces`) put in order with no crossing: a pair with nothing to repair (no face crossing its own surface or the other, no
  *  vertex on the wrong side) is returned as it was. Otherwise the pial is regrown from the white:
  *  1. the white's self-intersections are removed (removeSelfIntersections, at most `maxRounds` rounds; the smoothing fallback `smoothing` when it leaves any);
- *  2. where a crease of the white is folded past a half turn (no direction leaves its fan on the outer side of every face), the white is smoothed over it as
- *     in its smoothing fallback (the patch grown by `smoothing.rings` rings, then twice, four and eight times as many while no time is enough), the first
- *     time that opens every fan and crosses nothing kept; then the pial starts at the white, each vertex moved by 2 `gap` along a direction on the outer side of every face around it (the area-weighted normal turned
+ *  2. THE WHITE'S START is made crossing-free with every fan open: where the untangling left crossings, or a crease is folded past a half turn (no direction
+ *     leaves its fan on the outer side of every face), the white is smoothed over those vertices (the patch grown by `smoothing.rings` rings, then twice, four
+ *     and eight times as many, then the whole surface), the first time that opens every fan and crosses nothing kept, so the flow starts from a white that
+ *     crosses nothing and the barrier keeps it so; then the pial starts at the white, each vertex moved by 2 `gap` along a direction on the outer side of every face around it (the area-weighted normal turned
  *     toward the faces it is least outside of), the offset halved at the vertices of every pial face that crosses the pial or the white (at most 20 times);
  *  3. both surfaces flow toward their input positions (surface_barrier::flowToward on the two as one mesh, separation `gap`), so no crossing appears and the white
  *     stays inside the pial: a vertex stops where its input lies across the other surface, or closer than `gap` to it.

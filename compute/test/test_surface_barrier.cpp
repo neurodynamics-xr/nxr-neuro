@@ -5,6 +5,8 @@
 #include "nxr/geometry/surface_barrier.h"
 #include "nxr/geometry/surface_measures.h"
 
+#include <chrono>
+#include <cstdlib>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -252,6 +254,32 @@ void pulled_together_keeps_least() {
   }
 }
 
+// timing only (NXR_BARRIER_TIMING): two concentric level-7 icospheres, one step of each kind
+void timing() {
+  if (!std::getenv("NXR_BARRIER_TIMING")) return;
+  const Mesh inner = scaled(jitterSphere(icosphere(7), 0.2, 3), 100), outer = scaled(jitterSphere(icosphere(7), 0.2, 4), 102);
+  const Mesh m = joined(inner, outer);
+  std::mt19937 g(1);
+  std::vector<double> step(m.V.size());
+  const double edge = meanEdge(m);
+  for (double& x : step) x = 0.5 * edge * gauss(g);
+  std::printf("timing: %d vertices, mean edge %.3f\n", m.nV(), edge);
+  // a smooth step: the inner sphere outward toward the outer by half an edge, the outer still, plus a twentieth of an edge of noise
+  std::vector<double> smooth(m.V.size(), 0.0);
+  for (int v = 0; v < inner.nV(); ++v)
+    for (int a = 0; a < 3; ++a) smooth[3 * std::size_t(v) + std::size_t(a)] = 0.5 * edge * m.V[3 * std::size_t(v) + std::size_t(a)] / 100.0 + 0.05 * edge * gauss(g);
+  for (int k = 0; k < 2; ++k) {
+    const auto t0 = std::chrono::steady_clock::now();
+    const auto r = sb::limitStep(m.V, m.F, smooth);
+    std::printf("timing: smooth limitStep %.3f s, %lld pairs, %lld rounds, %lld held\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), (long long)r.pairs, (long long)r.rounds, (long long)r.held);
+  }
+  for (int k = 0; k < 2; ++k) {
+    const auto t0 = std::chrono::steady_clock::now();
+    const auto r = sb::limitStep(m.V, m.F, step);
+    std::printf("timing: limitStep %.3f s, %lld pairs, %lld rounds\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), (long long)r.pairs, (long long)r.rounds);
+  }
+}
+
 void refused() {
   const Mesh s = icosphere(1);
   const auto refuses = [&](const std::vector<double>& step, const sb::Options& o) {
@@ -289,5 +317,6 @@ int main() {
   flow_toward_targets();
   pulled_together_keeps_least();
   refused();
+  timing();
   return nxrtest::finish("test_surface_barrier");
 }

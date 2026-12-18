@@ -11,8 +11,10 @@
 // above `separation`. A surface that does not cross itself at the start therefore does not cross itself after any number of steps.
 //
 // The method is conservative advancement (additive continuous collision detection, Li et al. 2021, as in codimensional incremental potential
-// contact): the pairs come from a grid of the swept boxes of points, edges and faces (built once a step), each pair's time of impact from steps
-// bounded by its distance over the largest relative motion of its four points (the motion less its mean). The shares are per vertex: a pair whose
+// contact): the pairs come from one grid of the swept boxes of points, edges and faces (built once a step, cells of the reach, boxes inflated by a
+// quarter of it), each cell's points against its faces and edges against its edges, in parallel, a pair kept only when it can come within its floor
+// under any shares of the step; each pair's time of impact from steps bounded by its distance over the largest relative motion of its four points
+// (the motion less its mean). Cost a step: linear in the points, edges and faces, and in the pairs within reach that move. The shares are per vertex: a pair whose
 // time is below 1 scales its four vertices' shares by it (each vertex keeps the smallest), and the pairs touching a changed vertex are tested again,
 // for at most `maxRounds` rounds; the vertices of a pair still unresolved then are held still (share 0) until every pair is resolved.
 #pragma once

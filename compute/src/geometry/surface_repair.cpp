@@ -345,31 +345,50 @@ RepairedPair repairWhitePial(const std::vector<double>& white, const std::vector
   // 2. the pial started on the white's outside: each vertex moved along its offset direction by 2 gap, halved at the vertices of every face that crosses (a pial face
   //    against the pial or the white), at most 20 times
   Directions directions = offsetDirections(w.positions, faces);
-  // a vertex whose fan no direction leaves on the outer side of every face (a crease folded past a half turn) cannot start the pial off the white without
-  // crossing it: the white is smoothed over those vertices grown by `smoothing.rings` rings (then twice, four and eight times as many while that is not enough), for
-  // each time in turn, the first leaving every fan open and the white uncrossed kept
+  // THE WHITE'S START, crossing-free with every fan open: a white the untangling left crossed, or with a crease folded past a half turn (no direction leaves its fan
+  // on the outer side of every face, so the pial cannot start off it), is smoothed over those vertices grown by `smoothing.rings` rings, then twice, four and eight
+  // times as many, then over the whole surface, each time of `smoothing.times` tried (all at once), the first leaving no crossing and every fan open kept. From a
+  // start that crosses nothing the barrier keeps the white uncrossed all the way back toward its input, so the result is not bounded by what the untangling left.
   {
-    std::vector<std::uint8_t> folded(n, 0);
-    for (std::size_t v = 0; v < n; ++v) folded[v] = directions.least[v] <= 0;
-    bool open = ones(folded) == 0;
-    for (std::int64_t widen = 0; widen < 4 && !open && !smoothing.times.empty(); ++widen) {
-      std::vector<std::uint8_t> patch = folded;
-      for (std::int64_t r = 0; r < (std::max<std::int64_t>(smoothing.rings, 1) << widen); ++r) {
-        std::vector<std::uint8_t> grown = patch;
-        for (std::size_t v = 0; v < n; ++v)
-          if (patch[v])
-            for (std::int64_t j = nb.start[v]; j < nb.start[v + 1]; ++j) grown[static_cast<std::size_t>(nb.of[static_cast<std::size_t>(j)])] = 1;
-        patch.swap(grown);
-      }
-      for (const double t : smoothing.times) {
-        std::vector<double> smoothed = smoothPatch(w.positions, nb, patch, t);
-        Directions opened = offsetDirections(smoothed, faces);
-        if (std::any_of(opened.least.begin(), opened.least.end(), [](double x) { return x <= 0; }) || ones(sm::selfIntersections(smoothed, faces)) > 0) continue;
-        w.positions = std::move(smoothed);
-        directions = std::move(opened);
-        out.foldTime = t;
+    std::vector<std::uint8_t> bad(n, 0);
+    for (std::size_t v = 0; v < n; ++v) bad[v] = directions.least[v] <= 0;
+    if (w.crossing > 0) {
+      const std::vector<std::uint8_t> crossing = sm::selfIntersections(w.positions, faces);
+      for (std::size_t f = 0; f < crossing.size(); ++f)
+        if (crossing[f]) for (std::size_t k = 0; k < 3; ++k) bad[static_cast<std::size_t>(faces[3 * f + k])] = 1;
+    }
+    bool clean = ones(bad) == 0;
+    const std::size_t times = smoothing.times.size();
+    for (std::int64_t widen = 0; widen < 5 && !clean && times > 0; ++widen) {
+      std::vector<std::uint8_t> patch = bad;
+      if (widen == 4) std::fill(patch.begin(), patch.end(), 1);   // the whole surface
+      else
+        for (std::int64_t r = 0; r < (std::max<std::int64_t>(smoothing.rings, 1) << widen); ++r) {
+          std::vector<std::uint8_t> grown = patch;
+          for (std::size_t v = 0; v < n; ++v)
+            if (patch[v])
+              for (std::int64_t j = nb.start[v]; j < nb.start[v + 1]; ++j) grown[static_cast<std::size_t>(nb.of[static_cast<std::size_t>(j)])] = 1;
+          patch.swap(grown);
+        }
+      std::vector<std::vector<double>> smoothed(times);
+      std::vector<Directions> opened(times);
+      std::vector<std::uint8_t> fits(times, 0);
+      nxr::core::forRanges(static_cast<std::int64_t>(times), static_cast<int>(times), [&](std::int64_t begin, std::int64_t end) {
+        for (std::int64_t k = begin; k < end; ++k) {
+          const auto i = static_cast<std::size_t>(k);
+          smoothed[i] = smoothPatch(w.positions, nb, patch, smoothing.times[i]);
+          opened[i] = offsetDirections(smoothed[i], faces);
+          fits[i] = std::none_of(opened[i].least.begin(), opened[i].least.end(), [](double x) { return x <= 0; }) && ones(sm::selfIntersections(smoothed[i], faces)) == 0;
+        }
+      });
+      for (std::size_t i = 0; i < times; ++i) {
+        if (!fits[i]) continue;
+        w.positions = std::move(smoothed[i]);
+        w.crossing = 0;
+        directions = std::move(opened[i]);
+        out.foldTime = smoothing.times[i];
         out.foldVertices = ones(patch);
-        open = true;
+        clean = true;
         break;
       }
     }
