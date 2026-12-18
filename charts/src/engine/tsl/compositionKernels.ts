@@ -50,7 +50,13 @@ export interface KernelContext {
   pass(threads: number, body: (t: any) => void, guarded?: boolean): void
   /** a buffer of `elements` floats shared by the program's passes (a reduction's partial results) */
   scratch(elements: number): any
+  /** the program's integer uniform `name` (one of the form's UNIFORM_PARAMS), which each step sets to its own parameter's value before its dispatch */
+  uniform(name: string): any
 }
+
+/** the parameters a form reads from a uniform, not from its program's text: offsets, so that every step of one form and shapes shares one program (a slice at any
+ *  index along one axis is one program, not one a slice) */
+export const UNIFORM_PARAMS: Record<string, readonly string[]> = { restriction: ['index'] }
 
 /** the most channels of a count that divide it evenly and do not exceed `most`: how many outputs a thread makes */
 export const group = (count: number, most: number): number => { for (let g = Math.min(count, most); ; g--) if (count % g === 0) return g }
@@ -234,7 +240,7 @@ export const KERNELS: Record<string, (c: KernelContext) => void> = {
     // a gather: the voxels whose index along the fixed axis is `index`, the other two axes in their stored order (the later fastest)
     const p = c.params, x = c.field(c.operator.inputs.x!), out = c.field(c.operator.output), channels = x.channels, source = c.buffer(x.id)
     const [D, H, W] = x.manifold.shape as number[], count = [D!, H!, W!], stride = [H! * W!, W!, 1], fixed = p.axis_position as number
-    const earlier = fixed === 0 ? 1 : 0, later = fixed === 2 ? 1 : 2, base = p.index * stride[fixed]!
+    const earlier = fixed === 0 ? 1 : 0, later = fixed === 2 ? 1 : 2, base = c.uniform('index').mul(int(stride[fixed]!))   // the slice's index: a uniform, set a step
     c.pass(out.size, (i) => {
       const cell = i.div(int(channels)), ch = i.mod(int(channels)), a = cell.div(int(count[later]!)), b = cell.mod(int(count[later]!))
       c.write(i, source.element(a.mul(stride[earlier]!).add(b.mul(stride[later]!)).add(base).mul(channels).add(ch)))

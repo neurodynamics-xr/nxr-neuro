@@ -3,6 +3,7 @@
 #include "makes.h"
 #include "makes_lattice.h"
 #include "makes_views.h"
+#include "makes_product.h"
 
 #include <set>
 #include <algorithm>
@@ -174,6 +175,9 @@ Operation Session::propose(std::string name, Json arguments) const {
     }
     if (makes::is_view_make(op.name)) {   // the space-time views (makes_views.h): the same inputs and options make the same objects
       try { Json given = op.arguments; given.erase("made"); op.arguments["made"] = makes::view_ids(op.name, given); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
+    }
+    if (makes::is_product_make(op.name)) {   // a field on a product M x M (makes_product.h): the same inputs make the same objects
+      try { Json given = op.arguments; given.erase("made"); op.arguments["made"] = makes::product_ids(op.name, given); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
     }
     if (op.name == "homology") {   // the same field and threshold make the same record
       try { op.arguments["made"] = makes::homology_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
@@ -698,6 +702,18 @@ bool Session::dispatch(const Operation& op, State& s) {
     for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
     if (held) return false;
     for (auto& m : makes::view_make(n, [this](const std::string& id) { return object(id); }, a)) put_made(std::move(m));
+    return false;
+  }
+  if (makes::is_product_make(n)) {   // a field on a product M x M: the objects it reads are found by id in this copy
+    const Json ids = a.value("made", Json::object());
+    if (ids.empty()) {
+      (void)makes::product_ids(n, a);   // arguments that do not fit are refused here with their reason (std::invalid_argument)
+      throw Refused(n + ": its made objects have no ids (propose it)");
+    }
+    bool held = true;   // the same inputs made them before, or the sequencer's echo brought them
+    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
+    if (held) return false;
+    for (auto& m : makes::product_make(n, [this](const std::string& id) { return object(id); }, a)) put_made(std::move(m));
     return false;
   }
   if (n == "homology") {   // L-ME19: a manifold's Betti numbers, kept as its rows (nothing is made); a mask field's, made as a record (makes.h)
@@ -1745,6 +1761,18 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
   const std::string folder = subject->dataset_instance()->folder().string();
   const std::string stored_as = name.empty() ? stored_name(made->name()) : name;
   io::task::HandleScope use(writer_);
+  // REPLACE (the store's `replace`, true): the subject's node of this class and name is deleted first (io's `delete subject --node CLASS:NAME`), so the made object takes
+  // its name; refused when other stored nodes use that node (io names them), and nothing is deleted then. Without it a taken name is refused by the writer.
+  const bool replace = options.is_object() && options.value("replace", false);
+  if (replace && !following()) {
+    const char* cls = std::dynamic_pointer_cast<cl::Manifold>(made) ? "manifold" : std::dynamic_pointer_cast<cl::Field>(made) ? "field"
+                    : std::dynamic_pointer_cast<cl::Selection>(made) ? "selection" : "operator";
+    io::task::DeleteSubjectRequest rq;
+    rq.dataset = folder; rq.subject = subject->name(); rq.node = std::string(cls) + ":" + stored_as; rq.created_by = "nxr-neuro session";
+    try { io::task::delete_subject(rq); }
+    catch (const io::Error& e) { if (e.code() != io::code::no_such_row) throw; }   // nothing of that name: nothing to replace
+  }
+  const Json carried = replace ? Json{{"replace", true}} : Json::object();   // what a field's manifold, stored first, is stored with
   if (const auto m = std::dynamic_pointer_cast<cl::Manifold>(made)) {
     if (const auto by = m->made_by()) {   // a product: its factors first
       for (const auto& f : by->of)   // every stored factor checked before anything is written
@@ -1797,6 +1825,8 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
         rq.atlases = options["atlases"].is_string() ? options["atlases"].get<std::string>() : options["atlases"].dump();
       }
       if (const Json cs = m->property("coordinate_system"); cs.is_object()) rq.coordinate_system = cs.value("name", std::string());   // its frame, by name
+      // `producer`: what the maker says of how it was made (a JSON object, as text), added to the surface's producer record, as a field's is
+      if (options.contains("producer") && options["producer"].is_string()) rq.producer = options["producer"].get<std::string>();
       if (!following()) io::task::add_surface(rq);
     } else if (m->kind() == std::optional<std::string>("points")) {
       io::task::AddPointsRequest rq;
@@ -1905,7 +1935,7 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
       return;
     }
   }
-  store_made(on, subject, "");
+  store_made(on, subject, "", carried);
   if (!f->property("values_in").is_null() || (f->property("value_type") == Json("integer") && f->property("names").is_array())) {
     // a labelling: written as schema 56's partition under the field's id, which the store keeps as this integer field into its lookup table
     io::task::AddSelectionRequest rq;
