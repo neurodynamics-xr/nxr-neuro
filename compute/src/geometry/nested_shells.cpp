@@ -78,35 +78,6 @@ Signed signedTo(const std::vector<double>& points, const Shell& surface) {
   return out;
 }
 
-// the squared distance between the segments p1-q1 and p2-q2 (Ericson, Real-Time Collision Detection, 5.1.9)
-double segmentSegment(const V3& p1, const V3& q1, const V3& p2, const V3& q2) {
-  const auto sub = [](const V3& a, const V3& b) { return V3{a[0] - b[0], a[1] - b[1], a[2] - b[2]}; };
-  const auto dot = [](const V3& a, const V3& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
-  const V3 d1 = sub(q1, p1), d2 = sub(q2, p2), r = sub(p1, p2);
-  const double a = dot(d1, d1), e = dot(d2, d2), f = dot(d2, r);
-  double s = 0, t = 0;
-  constexpr double eps = 1e-300;
-  if (a <= eps && e <= eps) {
-    // both are points
-  } else if (a <= eps) {
-    t = std::clamp(f / e, 0.0, 1.0);
-  } else {
-    const double c = dot(d1, r);
-    if (e <= eps) {
-      s = std::clamp(-c / a, 0.0, 1.0);
-    } else {
-      const double b = dot(d1, d2), denom = a * e - b * b;
-      s = denom > 0 ? std::clamp((b * f - c * e) / denom, 0.0, 1.0) : 0.0;
-      t = (b * s + f) / e;
-      if (t < 0) { t = 0; s = std::clamp(-c / a, 0.0, 1.0); }
-      else if (t > 1) { t = 1; s = std::clamp((b - c) / a, 0.0, 1.0); }
-    }
-  }
-  const V3 c1{p1[0] + d1[0] * s, p1[1] + d1[1] * s, p1[2] + d1[2] * s}, c2{p2[0] + d2[0] * t, p2[1] + d2[1] * t, p2[2] + d2[2] * t};
-  const V3 d = sub(c1, c2);
-  return dot(d, d);
-}
-
 V3 at(const std::vector<double>& p, std::int32_t i) { return {p[3 * static_cast<std::size_t>(i)], p[3 * static_cast<std::size_t>(i) + 1], p[3 * static_cast<std::size_t>(i) + 2]}; }
 
 struct EdgeList {
@@ -171,7 +142,7 @@ double leastEdgeEdge(const std::vector<double>& PA, const std::vector<std::int32
             for (const std::int32_t f : it->second) {
               if (stamp[static_cast<std::size_t>(f)] == e) continue;
               stamp[static_cast<std::size_t>(f)] = e;
-              mine = std::min(mine, segmentSegment(p, q, at(PB, eb.from[static_cast<std::size_t>(f)]), at(PB, eb.to[static_cast<std::size_t>(f)])));
+              mine = std::min(mine, sm::segmentDistanceSquared(p, q, at(PB, eb.from[static_cast<std::size_t>(f)]), at(PB, eb.to[static_cast<std::size_t>(f)])));
             }
           }
     }

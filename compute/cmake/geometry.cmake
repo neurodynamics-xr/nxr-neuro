@@ -32,6 +32,7 @@ target_sources(nxr_compute PRIVATE
   src/geometry/riesz.cpp
   src/geometry/signed_heat.cpp
   src/geometry/smooth_field.cpp
+  src/geometry/surface_barrier.cpp
   src/geometry/surface_measures.cpp
   src/geometry/surface_repair.cpp
   src/geometry/topology.cpp
@@ -183,6 +184,9 @@ if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
   add_executable(test_surface_measures test/test_surface_measures.cpp)
   target_link_libraries(test_surface_measures PRIVATE nxr_compute)
   add_test(NAME test_surface_measures COMMAND test_surface_measures)
+  add_executable(test_surface_barrier test/test_surface_barrier.cpp)
+  target_link_libraries(test_surface_barrier PRIVATE nxr_compute)
+  add_test(NAME test_surface_barrier COMMAND test_surface_barrier)
   add_executable(test_surface_repair test/test_surface_repair.cpp)
   target_link_libraries(test_surface_repair PRIVATE nxr_compute)
   target_compile_definitions(test_surface_repair PRIVATE NXR_TEST_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden")

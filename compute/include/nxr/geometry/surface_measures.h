@@ -11,6 +11,11 @@
 
 namespace nxr::geometry::surface_measures {
 
+/** the closest point to `p` on the triangle (a, b, c) */
+std::array<double, 3> closestOnTriangle(const std::array<double, 3>& p, const std::array<double, 3>& a, const std::array<double, 3>& b, const std::array<double, 3>& c);
+/** the squared distance between the segments [p1, q1] and [p2, q2] */
+double segmentDistanceSquared(const std::array<double, 3>& p1, const std::array<double, 3>& q1, const std::array<double, 3>& p2, const std::array<double, 3>& q2);
+
 /** for each query point: the distance to the surface, the closest point [3], its face, and the surface's unit normal there (the angle-weighted
  *  pseudo-normal, whose side is exact on a closed surface: a face's own inside it, the two faces' mean on an edge, at a vertex its faces each
  *  weighted by its angle there) */
