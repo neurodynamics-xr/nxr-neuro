@@ -5,6 +5,7 @@
 //   inverse   the field back to rounding; read at a lattice twice as fine (`read_shape`) it equals the waves at the finer points, on a made volume whose steps are half
 //   ids       derived from the inputs and the options: the same make again is held and has the same ids, another read shape another id
 //   refusals  a direction not stated, a spectrum of another lattice, a read lattice with fewer points, a field on no volume
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <cstdio>
@@ -124,6 +125,30 @@ int main() {
   session.put_made(line);
   session.put_made(on_line);
   CHECK(refusal({{"direction", "forward"}, {"field", on_line->id()}}, "volume manifold"));
+
+  // lattice_gain (L-F02 on the spectrum): a stored gain of 2 and the box of nothing (width 0) leave twice the field; the derived id repeats
+  {
+    std::vector<double> twos(static_cast<std::size_t>(bins), 2.0);
+    const auto stored = cl::Field::made(frequencies, cl::memory_source(std::move(twos), {bins}), "two");
+    session.put_made(stored);
+    const Json factors = Json::array({Json{{"kind", "stored"}, {"gain", stored->id()}}, Json{{"kind", "box"}, {"width", {0, 0, 0}}}});
+    const Operation gained = session.run("lattice_gain", {{"spectrum", made["spectrum"]}, {"volume", volume->id()}, {"factors", factors}});
+    CHECK(gained.applied());
+    if (gained.applied()) {
+      const auto g = field_in(session, gained.arguments["made"], "spectrum");
+      CHECK(g->property("value_type") == "complex" && std::get<std::shared_ptr<cl::Manifold>>(g->relation("manifold"))->id() == frequencies->id());
+      const Operation twice = session.run("lattice_fourier", {{"direction", "inverse"}, {"spectrum", gained.arguments["made"]["spectrum"]}, {"volume", volume->id()}});
+      CHECK(twice.applied());
+      if (twice.applied()) {
+        const auto v = reals(field_in(session, twice.arguments["made"], "values"));
+        double worst = 0;
+        for (std::size_t k = 0; k < v.size(); ++k) worst = std::max(worst, std::abs(v[k] - 2 * values[k]));
+        CHECK(worst < 1e-12);
+      }
+      CHECK(session.run("lattice_gain", {{"spectrum", made["spectrum"]}, {"volume", volume->id()}, {"factors", factors}}).arguments["made"] == gained.arguments["made"]);
+    }
+    CHECK(!session.run("lattice_gain", {{"spectrum", made["spectrum"]}, {"volume", volume->id()}, {"factors", Json::array({Json{{"kind", "twist"}}})}}).applied());
+  }
 
   if (failures == 0) std::printf("PASS test_make_lattice_fourier\n");
   return failures == 0 ? 0 : 1;

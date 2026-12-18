@@ -23,6 +23,17 @@
 //
 //   readBank(spectrum, counts, spacing, read, members, order)    every member's components read at a lattice of `read` points (the spectrum embedded first when finer)
 //   bandGain(member, counts, spacing)                              sqrt(mean over the source lattice's frequencies of the member's gain squared): the factor white noise of unit variance is scaled by
+//
+// A GAIN ON THE SPECTRUM (L-F02 on a lattice: one member applied, a spectrum to a spectrum on the same bins): the product of named FACTORS, each a function of the bin's
+// frequency vector k (cycles per length), or a STORED gain (one value a bin):
+//   shape {member}           a shape of the gain library at |k| or at lambda = (2 pi |k|)^2, as a bank's member (a point spread: gaussian; a band)
+//   riesz {axis}             i k_a / |k|, 0 at k = 0
+//   derivative {axis}        2 pi i k_a: the derivative along the axis
+//   inverse_laplacian        1 / (2 pi |k|)^2, 0 at k = 0 (the mean removed): G * of the periodic lattice, -Laplacian^-1 (Poisson, the periodic Biot-Savart's 1 / |k|^2)
+//   box {width}              prod_a sinc(k_a w_a) = sin(pi k_a w_a) / (pi k_a w_a): the mean over a box of widths w (a voxel: w = the spacing)
+//   power {exponent}         |k|^exponent, 0 at k = 0 when the exponent is negative
+//   stored {gain}            a value a bin, complex
+//   applyGain(spectrum, counts, spacing, factors)    the spectrum times the factors' product
 
 #include <array>
 #include <complex>
@@ -62,5 +73,15 @@ struct BankReading {
 };
 BankReading readBank(const std::vector<cd>& spectrum, const Counts& counts, const Spacing& spacing, const Counts& read, const std::vector<BankMember>& members, int riesz_order);
 double bandGain(const BankMember& member, const Counts& counts, const Spacing& spacing);
+
+struct GainFactor {
+  std::string kind;                         // shape, riesz, derivative, inverse_laplacian, box, power, stored
+  BankMember member;                        // shape
+  int axis = 0;                             // riesz, derivative
+  Spacing width{};                          // box
+  double exponent = 0;                      // power
+  std::vector<cd> gain;                     // stored: one a bin of the half spectrum
+};
+std::vector<cd> applyGain(const std::vector<cd>& spectrum, const Counts& counts, const Spacing& spacing, const std::vector<GainFactor>& factors);
 
 }  // namespace nxr::geometry::lattice_spectrum

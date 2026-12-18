@@ -534,6 +534,7 @@ Made width_make(const Object& object, const Json& a) {
   return {level_field(shape.on, std::move(width), shape.voxels, 1, "width", "mm", ids["width"].get<std::string>())};
 }
 
+
 // ── the volume conductor on a lattice (nxr/exterior_calculus/lattice_conduction.h, nxr/geometry/lattice_fill.h) ─────────────────────────────────────────────────
 // lattice_fill        volume, surfaces [ids, innermost first], supersampling -> inside_0 .. inside_{S-1}: each surface's inside fraction per cube (3-cells)
 // lattice_conduction  volume, inside [ids], conductivity [S + 1, S/m], mixing (arithmetic | harmonic: how a cube of several regions mixes them), dipole_position [mm],
@@ -608,6 +609,69 @@ std::vector<double> positions_of(const std::shared_ptr<cl::Instance>& object, co
   const auto m = std::dynamic_pointer_cast<cl::Manifold>(object);
   if (!m || !m->array("positions")) refuse(operation, std::string("`") + role + "` is a manifold with positions");
   return reals_of(*m->array("positions"));
+}
+
+// ── lattice_gain ({spectrum, volume, factors}; L-F02 on a lattice's spectrum): the spectrum times the product of the factors (lattice_spectrum.h, applyGain), each
+// {kind: shape (with shape, parameters, multiplier as a bank's member) | riesz (axis) | derivative (axis) | inverse_laplacian | box (width: three lengths) |
+// power (exponent) | stored (gain: a field of one value a bin on the spectrum's frequencies)} -> made.spectrum, on the same frequencies
+const char* kGain = "lattice_gain";
+Json gain_parameters(const Json& a) {
+  if (!a.contains("factors") || !a["factors"].is_array() || a["factors"].empty()) refuse(kGain, "`factors` is a list of at least one {kind, ...}");
+  Json out = Json::array();
+  for (const auto& f : a["factors"]) {
+    if (!f.is_object() || !f.contains("kind") || !f["kind"].is_string()) refuse(kGain, "a factor names its `kind`: shape, riesz, derivative, inverse_laplacian, box, power or stored");
+    const std::string kind = f["kind"].get<std::string>();
+    Json g{{"kind", kind}};
+    if (kind == "shape") {
+      g["member"] = members_of(Json{{"members", Json::array({f})}}, kGain)[0];
+    } else if (kind == "riesz" || kind == "derivative") {
+      if (!f.contains("axis") || !f["axis"].is_number_integer()) refuse(kGain, "a " + kind + " factor states its `axis` (0, 1 or 2)");
+      g["axis"] = f["axis"];
+    } else if (kind == "box") {
+      g["width"] = numbers_of(f, "width", kGain, 3, "the box's widths along the three axes, in the lattice's length unit");
+    } else if (kind == "power") {
+      g["exponent"] = number_of(f, "exponent", kGain, "the power of |k|");
+    } else if (kind == "stored") {
+      g["gain"] = text_of(f, "gain", kGain);
+    } else if (kind != "inverse_laplacian") {
+      refuse(kGain, "no factor '" + kind + "' (shape, riesz, derivative, inverse_laplacian, box, power, stored)");
+    }
+    out.push_back(g);
+  }
+  return Json{{"factors", out}};
+}
+Made gain_make(const Object& object, const Json& a) {
+  const Json parameters = gain_parameters(a);
+  const Json ids = lattice_ids(kGain, a);
+  const auto spectrum = field_of(object(text_of(a, "spectrum", kGain)), kGain, "spectrum");
+  const Lattice source = lattice_of(object(text_of(a, "volume", kGain)), kGain, "volume");
+  const auto values = spectrum->array("values");
+  if (!values || values->size() != ls::bins(source.counts)) refuse(kGain, "`spectrum` (" + spectrum->name() + ") is not the half spectrum of the volume's lattice");
+  std::vector<ls::GainFactor> factors;
+  for (const auto& f : parameters["factors"]) {
+    ls::GainFactor g;
+    g.kind = f["kind"].get<std::string>();
+    if (g.kind == "shape") g.member = bank_members(Json::array({f["member"]}), kGain)[0];
+    if (f.contains("axis")) g.axis = f["axis"].get<int>();
+    if (f.contains("width")) for (int k = 0; k < 3; ++k) g.width[static_cast<std::size_t>(k)] = f["width"][static_cast<std::size_t>(k)].get<double>();
+    if (f.contains("exponent")) g.exponent = f["exponent"].get<double>();
+    if (g.kind == "stored") {
+      const auto stored = field_of(object(f["gain"].get<std::string>()), kGain, "gain");
+      const auto gv = stored->array("values");
+      if (!gv) refuse(kGain, "a stored gain holds no values");
+      g.gain = gv->dtype().rfind("complex", 0) == 0 ? complexes_of(*gv) : [&] { std::vector<ls::cd> c; for (const double r : reals_of(*gv)) c.emplace_back(r, 0); return c; }();
+    }
+    factors.push_back(std::move(g));
+  }
+  std::vector<ls::cd> out;
+  try {
+    out = ls::applyGain(complexes_of(*values), source.counts, source.spacing, factors);
+  } catch (const std::invalid_argument& e) {
+    refuse(kGain, e.what());
+  }
+  const std::int64_t n = static_cast<std::int64_t>(out.size());
+  const std::string unit = spectrum->property("unit").is_string() ? spectrum->property("unit").get<std::string>() : std::string();
+  return {cl::Field::made(manifold_under(spectrum), complex_source(std::move(out), {n}), spectrum->name() + " with a gain", "complex", unit, ids["spectrum"].get<std::string>())};
 }
 
 Json fill_parameters(const Json& a) {
@@ -784,7 +848,7 @@ Made streamlines_make(const Object& object, const Json& a) {
 }  // namespace
 
 bool is_lattice_make(const std::string& name) { return name == kFourier || name == kBank || name == kEigen || name == kArgmax || name == kMonogenic || name == kClip || name == kPosition || name == kWidth || name == kFill || name == kConduction ||
-                                                    name == kBiotSavart || name == kReadPoints || name == kStreamlines; }
+                                                    name == kBiotSavart || name == kReadPoints || name == kStreamlines || name == kGain; }
 
 std::string lattice_library_row(const std::string& name) {
   if (name == kFourier) return "L-B01";
@@ -795,6 +859,7 @@ std::string lattice_library_row(const std::string& name) {
   if (name == kClip) return "L-P02";
   if (name == kPosition) return "L-S13";
   if (name == kWidth) return "L-ME20";
+  if (name == kGain) return "L-F02";
   if (name == kFill) return "L-M35";
   if (name == kConduction) return "L-E09";
   if (name == kBiotSavart) return "L-M33";
@@ -835,6 +900,7 @@ std::vector<std::string> lattice_roles_of(const std::string& name, const Json& a
   if (name == kClip) return {"clipped"};
   if (name == kPosition) return {"congruency", "score", "position", "normal_0", "normal_1", "normal_2"};
   if (name == kWidth) return {"width"};
+  if (name == kGain) return {"spectrum"};
   if (name == kFill) {
     std::vector<std::string> roles;
     for (std::size_t s = 0; s < ids_of(a, "surfaces", kFill).size(); ++s) roles.push_back("inside_" + std::to_string(s));
@@ -861,6 +927,7 @@ Json derived_ids(const std::string& name, const Json& a) {
   if (name == kClip) return derived(name, a, {"field"}, clip_parameters(a));
   if (name == kPosition) return derived(name, a, {"even", "odd_0", "odd_1", "odd_2", "noise_volume"}, position_parameters(a));
   if (name == kWidth) return derived(name, a, {"position", "normal_0", "normal_1", "normal_2", "largest", "lowpass"}, width_parameters(a));
+  if (name == kGain) return derived(name, a, {"spectrum", "volume"}, gain_parameters(a));
   if (name == kFill) return derived_lists(name, a, {"volume"}, {"surfaces"}, fill_parameters(a));
   if (name == kConduction) return derived_lists(name, a, {"volume"}, {"inside"}, conduction_parameters(a));
   if (name == kBiotSavart) return derived(name, a, {"current"}, biot_savart_parameters(a));
@@ -890,6 +957,7 @@ Made lattice_make(const std::string& name, const Object& object, const Json& a) 
   if (name == kClip) return clip_make(object, a);
   if (name == kPosition) return position_make(object, a);
   if (name == kWidth) return width_make(object, a);
+  if (name == kGain) return gain_make(object, a);
   if (name == kFill) return fill_make(object, a);
   if (name == kConduction) return conduction_make(object, a);
   if (name == kBiotSavart) return biot_savart_make(object, a);
