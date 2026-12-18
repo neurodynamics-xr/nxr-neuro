@@ -3,6 +3,11 @@
 ## Unreleased (0.5.26 to 0.5.39)
 
 ### Added
+- THE MAKE `register_affine` (L-M28, `nxr::geometry::registerAffine`): a moving volume's field registered affinely to a template volume's, with the template's brain
+  field (the cut share, refused naming `cut_fraction` above `max_cut`), every option of `AffineOptions` stated in the derivation. It makes a transition operator
+  from the template volume's millimetres to the moving volume's (new `Operator::transition`: one affine [3 x 4], a stored transition's kind, no form) and a record,
+  a manifold of one point with the fields `loss`, `start_pitch`, `start_rise` and `cut_fraction`; ids derive from the inputs and the options. On every face
+  (Python `Session.register_affine`, web `session.register_affine`, the types).
 - THE FORM `reduce` (L-ME01's rules `minimum` and `maximum`) runs on the C++ engine: a field reduced over all the cells of its manifold, one value a channel on a
   one-cell manifold, by the measures registry's merge rules (`roll_values`); a NaN gives NaN. The description's `form` enum gains it (schema, web types).
   Goldens from torch's `amin` and `amax`.

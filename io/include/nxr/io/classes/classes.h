@@ -471,6 +471,13 @@ class Operator : public Node, public std::enable_shared_from_this<Operator> {
   static std::shared_ptr<Operator> made(std::shared_ptr<Manifold> from, std::shared_ptr<Manifold> to, std::shared_ptr<const ArraySource> values,
                                         const std::string& name = "operator", const std::string& from_cell = "0", const std::string& to_cell = "0",
                                         const std::string& to_value_type = "scalar", const std::string& id = "");
+  // A MADE TRANSITION between two volumes' millimetres, as the importers store one (kind `transition`, layout `transition`): `values` one affine [3 x 4] (float32 or
+  // float64: the rotation, scale and shear in the first three columns, the translation in the fourth), the TO volume's millimetres being `values` applied to
+  // `[x y z 1]` in the FROM volume's millimetres. It maps points, not cells: it has no form (a null form, library and linear, as the eigenmodes' synthesis),
+  // composes with no cells, and is read by its array; `params` states how it was made (its options), `producer` what its numbers mean (convention and unit).
+  // Error(invalid_argument): values that are not [3 x 4] real, a manifold that is no volume.
+  static std::shared_ptr<Operator> transition(std::shared_ptr<Manifold> from, std::shared_ptr<Manifold> to, std::shared_ptr<const ArraySource> values, Json params = Json::object(),
+                                              Json producer = Json::object(), const std::string& name = "transition", const std::string& id = "");
   static std::shared_ptr<Operator> csr(std::shared_ptr<Manifold> from, std::shared_ptr<Manifold> to, std::shared_ptr<const ArraySource> data,
                                        std::shared_ptr<const ArraySource> indices, std::shared_ptr<const ArraySource> indptr, const std::string& name = "operator",
                                        const std::string& from_cell = "0", const std::string& to_cell = "0", const std::string& to_value_type = "scalar",

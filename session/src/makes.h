@@ -64,4 +64,17 @@ Made slice(const std::shared_ptr<io::classes::Manifold>& volume, const Json& arg
 /** the ids slice makes, by role (the volume's attributes only: no array is read) */
 Json slice_ids(const std::shared_ptr<io::classes::Manifold>& volume, const Json& arguments);
 
+/** REGISTER_AFFINE (L-M28, nxr::geometry::registerAffine): `moving` and `template`, fields (one channel) on volumes, and `brain`, a field on the template's lattice
+ *  (non-zero where its brain is: the share of it outside the moving volume's head is refused above `max_cut`); the options of AffineOptions, each stated back in the
+ *  made objects' derivation with the function's value when not given: `levels`, `iterations` (one count a level), `learning_rate`, `foreground`, `start_pitches`
+ *  (degrees), `start_rises` (mm), `head_level`, `max_cut`. Made: the transition (role "transition"), an operator of layout `transition` from the template volume's
+ *  millimetres to the moving volume's (one affine [3 x 4]: the template's point p is the moving volume's point A p; Operator::transition), and the record, a
+ *  manifold of one point (role "record") with the scalar fields "loss" (1 - the normalised cross-correlation at the finest level), "start_pitch" (degrees),
+ *  "start_rise" (mm) and "cut_fraction". std::invalid_argument with the reason; a cut share above `max_cut` names `cut_fraction`. */
+Made register_affine(const std::shared_ptr<io::classes::Field>& moving, const std::shared_ptr<io::classes::Field>& templ, const std::shared_ptr<io::classes::Field>& brain,
+                     const Json& arguments);
+/** the options with every default stated (std::invalid_argument for one that does not fit) and the ids the derivation gives the roles (the arguments' ids and the options only) */
+Json register_affine_parameters(const Json& arguments);
+Json register_affine_ids(const Json& arguments);
+
 }  // namespace nxr::session::makes

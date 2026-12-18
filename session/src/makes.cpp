@@ -8,12 +8,17 @@
 #include <optional>
 #include <cstring>
 #include <stdexcept>
+#include <tuple>
 
 #include "nxr/exterior_calculus/dec.h"
 #include "nxr/geometry/cell_domains.h"
 #include "nxr/linear_algebra/expression.h"
 #include "nxr/io/identity.h"
 #include "nxr/geometry/surface_arrays.h"
+#include "nxr/geometry/surface_measures.h"
+#include "nxr/geometry/surface_repair.h"
+#include "nxr/geometry/volume_registration.h"
+#include "nxr/io/identity.h"
 #include "nxr/pipelines/eigen.h"
 #include "nxr/session/grid_of.h"
 
@@ -31,7 +36,10 @@ std::vector<double> doubles_of(const cl::ArraySource& src) {
   for (std::size_t k = 0; k < out.size(); ++k) {
     if (dt == "float64") std::memcpy(&out[k], bytes.data() + 8 * k, 8);
     else if (dt == "float32") { float f; std::memcpy(&f, bytes.data() + 4 * k, 4); out[k] = f; }
-    else throw std::invalid_argument("values of dtype " + dt + " where float32 or float64 are read");
+    else if (dt == "int32") { std::int32_t v; std::memcpy(&v, bytes.data() + 4 * k, 4); out[k] = v; }
+    else if (dt == "int64") { std::int64_t v; std::memcpy(&v, bytes.data() + 8 * k, 8); out[k] = static_cast<double>(v); }
+    else if (dt == "uint8") out[k] = bytes[k];
+    else throw std::invalid_argument("values of dtype " + dt + " where float32, float64, int32, int64 or uint8 are read");
   }
   return out;
 }
@@ -108,6 +116,7 @@ std::vector<std::string> roles(const std::string& operation, const Json& argumen
   }
   if (operation == "parametric") return {"surface"};
   if (operation == "slice") return {"first_line", "second_line", "manifold", "operator"};
+  if (operation == "register_affine") return {"transition", "record", "loss", "start_pitch", "start_rise", "cut_fraction"};
   if (operation == "exterior_calculus") return {"triangulation", "d0", "d1", "hodge0", "hodge1", "hodge2", "hodge1Inverse"};
   if (operation == "eigensolve") {
     std::vector<std::string> r{"line", "eigenvalues", "kinds"};
@@ -495,6 +504,154 @@ Made slice(const std::shared_ptr<cl::Manifold>& volume, const Json& a) {
   made.push_back(lines[1]);
   made.push_back(plane);
   made.push_back(restriction);
+  return made;
+}
+
+// ── the makes of the cortical surface reconstruction's general operations: registration (L-M28), repair (L-M29) and thickness (L-ME18) ──
+namespace {
+std::string text_argument(const Json& a, const char* key, const std::string& operation) {
+  if (!a.contains(key) || !a[key].is_string()) throw std::invalid_argument(operation + ": `" + key + "` is the id of an object");
+  return a[key].get<std::string>();
+}
+double number_argument(const Json& a, const char* key, const std::string& operation, const std::optional<double>& fallback) {
+  if (!a.contains(key) || a[key].is_null()) {
+    if (!fallback) throw std::invalid_argument(operation + ": `" + key + "` is a number to state (it has no default)");
+    return *fallback;
+  }
+  if (!a[key].is_number() || !std::isfinite(a[key].get<double>())) throw std::invalid_argument(operation + ": `" + key + "` is a finite number, not " + a[key].dump());
+  return a[key].get<double>();
+}
+std::int64_t whole_argument(const Json& a, const char* key, const std::string& operation, std::int64_t fallback) {
+  if (!a.contains(key) || a[key].is_null()) return fallback;
+  if (!a[key].is_number_integer() || a[key].get<std::int64_t>() < 1) throw std::invalid_argument(operation + ": `" + key + "` is a whole number of at least 1, not " + a[key].dump());
+  return a[key].get<std::int64_t>();
+}
+std::vector<double> numbers_argument(const Json& a, const char* key, const std::string& operation, const std::vector<double>& fallback) {
+  if (!a.contains(key) || a[key].is_null()) return fallback;
+  if (!a[key].is_array() || a[key].empty()) throw std::invalid_argument(operation + ": `" + key + "` is a list of numbers, not " + a[key].dump());
+  std::vector<double> out;
+  for (const auto& v : a[key]) {
+    if (!v.is_number() || !std::isfinite(v.get<double>())) throw std::invalid_argument(operation + ": `" + key + "` holds only finite numbers, not " + v.dump());
+    out.push_back(v.get<double>());
+  }
+  return out;
+}
+// the ids a derivation gives its roles: made_id(derivation_id(the library row, the inputs, the parameters, the version), role)
+Json derived_ids(const std::string& library, const io::Inputs& inputs, const Json& parameters, const std::string& version, const std::string& operation) {
+  const std::string derivation = io::derivation_id(library, inputs, parameters, version);
+  Json made = Json::object();
+  for (const auto& role : roles(operation, Json::object())) made[role] = io::made_id(derivation, role);
+  return made;
+}
+
+// ONE RECORD: a manifold of one point holds the numbers a make reports, each a scalar field named by what it is (the four classes, no array of its own kind)
+void put_record(Made& made, const Json& ids, const std::string& title, const std::vector<std::tuple<std::string, double, std::string>>& numbers) {
+  auto record = cl::Manifold::points(cl::memory_source(std::vector<double>{0, 0, 0}, {1, 3}), title, Json(), ids.at("record").get<std::string>());
+  made.push_back(record);
+  for (const auto& [role, value, unit] : numbers)
+    made.push_back(cl::Field::made(record, cl::memory_source(std::vector<double>{value}, {1}), title + " " + role, "scalar", unit, ids.at(role).get<std::string>()));
+}
+
+// a field on a volume: the volume's lattice (counts, voxel-to-mm, row-major values the last axis fastest); one channel
+struct VolumeField {
+  geometry::Volume volume;
+  std::shared_ptr<cl::Manifold> lattice;
+};
+VolumeField volume_of_field(const std::shared_ptr<cl::Field>& field, const std::string& operation, const char* role) {
+  if (!field) throw std::invalid_argument(operation + ": `" + role + "` is a field on a volume");
+  const auto on = std::get<std::shared_ptr<cl::Manifold>>(field->relation("manifold"));
+  if (!on || on->kind() != std::optional<std::string>("volume")) throw std::invalid_argument(operation + ": `" + role + "` (" + field->name() + ") lies on " + (on ? "'" + on->name() + "', which is no volume" : std::string("no volume")));
+  const Json shape = on->property("shape");
+  if (!shape.is_array() || shape.size() != 3) throw std::invalid_argument(operation + ": the volume '" + on->name() + "' states no shape");
+  VolumeField out;
+  out.lattice = on;
+  for (std::size_t a = 0; a < 3; ++a) out.volume.counts[a] = shape[a].get<std::int64_t>();
+  const Json transform = on->property("voxel_to_mm");
+  if (transform.is_array() && transform.size() == 4) {
+    for (std::size_t r = 0; r < 4; ++r)
+      for (std::size_t c = 0; c < 4; ++c) out.volume.voxel_to_mm[4 * r + c] = transform[r][c].get<double>();
+  } else {   // a volume that states no transform: its axes' spacing and origin
+    const Json dims = on->property("dimensions");
+    out.volume.voxel_to_mm = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    for (std::size_t a = 0; a < 3 && dims.is_array() && dims.size() == 3; ++a) {
+      out.volume.voxel_to_mm[5 * a] = dims[a].value("spacing", 1.0);
+      out.volume.voxel_to_mm[4 * a + 3] = dims[a].value("origin", 0.0);
+    }
+  }
+  const auto values = field->array("values");
+  const std::int64_t cells = out.volume.counts[0] * out.volume.counts[1] * out.volume.counts[2];
+  if (!values || values->size() != cells) throw std::invalid_argument(operation + ": `" + role + "` (" + field->name() + ") has " + std::to_string(values ? values->size() : 0) + " values, one channel on the " + std::to_string(cells) + " voxels is read");
+  out.volume.values = doubles_of(*values);
+  return out;
+}
+
+}  // namespace
+
+// REGISTER_AFFINE (L-M28): every option of AffineOptions, stated back in the parameters with the function's value when not given
+Json register_affine_parameters(const Json& a) {
+  const std::string op = "register_affine: ";
+  const geometry::AffineOptions defaults;
+  std::vector<double> levels = numbers_argument(a, "levels", op, std::vector<double>(defaults.levels.begin(), defaults.levels.end()));
+  std::vector<double> iterations = numbers_argument(a, "iterations", op, std::vector<double>(defaults.iterations.begin(), defaults.iterations.end()));
+  for (const auto& list : {&levels, &iterations})
+    for (const double v : *list)
+      if (v < 1 || v != std::floor(v)) throw std::invalid_argument(op + "`levels` and `iterations` are whole numbers of at least 1, not " + Json(v).dump());
+  if (levels.size() != iterations.size()) throw std::invalid_argument(op + "`levels` and `iterations` have one entry for each level (" + std::to_string(levels.size()) + " levels, " + std::to_string(iterations.size()) + " counts of steps)");
+  const double rate = number_argument(a, "learning_rate", op, defaults.learning_rate), foreground = number_argument(a, "foreground", op, defaults.foreground),
+               head = number_argument(a, "head_level", op, defaults.head_level), cut = number_argument(a, "max_cut", op, defaults.max_cut);
+  if (rate <= 0) throw std::invalid_argument(op + "`learning_rate` is above 0");
+  if (foreground < 0 || foreground >= 1) throw std::invalid_argument(op + "`foreground` is a share of the template's maximum, from 0 up to 1");
+  if (head < 0 || head >= 1) throw std::invalid_argument(op + "`head_level` is a share of the volume's 99.9th percentile, from 0 up to 1");
+  if (cut < 0 || cut > 1) throw std::invalid_argument(op + "`max_cut` is a share of the template's brain, from 0 to 1");
+  return Json{{"levels", levels}, {"iterations", iterations}, {"learning_rate", rate}, {"foreground", foreground},
+              {"start_pitches", numbers_argument(a, "start_pitches", op, defaults.start_pitches)}, {"start_rises", numbers_argument(a, "start_rises", op, defaults.start_rises)},
+              {"head_level", head}, {"max_cut", cut}};
+}
+
+Json register_affine_ids(const Json& a) {
+  const std::string op = "register_affine";
+  const io::Inputs inputs{{"moving", {text_argument(a, "moving", op)}}, {"template", {text_argument(a, "template", op)}}, {"brain", {text_argument(a, "brain", op)}}};
+  return derived_ids("L-M28", inputs, register_affine_parameters(a), "register_affine 1", op);
+}
+
+Made register_affine(const std::shared_ptr<cl::Field>& moving, const std::shared_ptr<cl::Field>& templ, const std::shared_ptr<cl::Field>& brain, const Json& a) {
+  const std::string op = "register_affine: ";
+  const Json parameters = register_affine_parameters(a);
+  geometry::AffineOptions options;
+  options.levels.clear();
+  options.iterations.clear();
+  for (const auto& v : parameters["levels"]) options.levels.push_back(v.get<int>());
+  for (const auto& v : parameters["iterations"]) options.iterations.push_back(v.get<int>());
+  options.learning_rate = parameters["learning_rate"].get<double>();
+  options.foreground = parameters["foreground"].get<double>();
+  options.start_pitches = parameters["start_pitches"].get<std::vector<double>>();
+  options.start_rises = parameters["start_rises"].get<std::vector<double>>();
+  options.head_level = parameters["head_level"].get<double>();
+  options.max_cut = parameters["max_cut"].get<double>();
+  const VolumeField moved = volume_of_field(moving, "register_affine", "moving"), fixed = volume_of_field(templ, "register_affine", "template");
+  if (!brain) throw std::invalid_argument(op + "`brain` is a field on the template's lattice");
+  if (std::get<std::shared_ptr<cl::Manifold>>(brain->relation("manifold"))->id() != fixed.lattice->id())
+    throw std::invalid_argument(op + "`brain` (" + brain->name() + ") lies on another lattice than the template's (" + fixed.lattice->name() + ")");
+  const auto mask = doubles_of(*brain->array("values"));
+  if (mask.size() != fixed.volume.values.size()) throw std::invalid_argument(op + "`brain` has " + std::to_string(mask.size()) + " values, one on each of the template's " + std::to_string(fixed.volume.values.size()) + " voxels");
+  std::vector<bool> inside(mask.size());
+  for (std::size_t k = 0; k < mask.size(); ++k) inside[k] = mask[k] != 0;
+  geometry::AffineResult result;
+  try {
+    result = geometry::registerAffine(moved.volume, fixed.volume, inside, options);
+  } catch (const std::invalid_argument& e) {
+    throw std::invalid_argument(op + e.what());   // a refusal (the cut share above `max_cut`) names its reason
+  }
+  const Json ids = register_affine_ids(a);
+  std::vector<double> affine(12);
+  for (std::size_t k = 0; k < 12; ++k) affine[k] = result.template_to_moving[k];   // the first three rows of the [4 x 4]
+  Made made;
+  made.push_back(cl::Operator::transition(
+      fixed.lattice, moved.lattice, cl::memory_source(std::move(affine), {3, 4}), parameters,
+      Json{{"library", "L-M28"}, {"convention", "moving_mm = values @ [x y z 1], with [x y z] in the template volume's millimetres: the template's point p is the moving volume's point A p"},
+           {"from_unit", "mm"}, {"output_unit", "mm"}, {"method", "registerAffine"}},
+      moving->name() + " from " + templ->name() + " registered", ids["transition"].get<std::string>()));
+  put_record(made, ids, "registration", {{"loss", result.loss, "1"}, {"start_pitch", result.start_pitch, "deg"}, {"start_rise", result.start_rise, "mm"}, {"cut_fraction", result.cut_fraction, "1"}});
   return made;
 }
 

@@ -485,6 +485,10 @@ export function coreApi(M, NxrError) {
      *  first_line and second_line (the remaining factor lines, the later axis first), manifold (their product placed in millimetres: slice_of, placement) and operator
      *  (a `restriction`, L-M14, from the volume to it; run it with operations.execute to gather a field's values). The same volume, axis and index make the same ids */
     slice(volume, axis, index) { return this.run('slice', { volume: idOf(volume), axis, index }); }
+    /** an affine registration of volumes (L-M28) made in the session: `moving` and `template` fields on volumes, `brain` a field on the template's lattice, and the options
+     *  (levels, iterations, learning_rate, foreground, start_pitches, start_rises, head_level, max_cut); the made ids in the result's arguments.made: transition (an operator from the
+     *  template volume's millimetres to the moving volume's: one affine [3 x 4]), record (a manifold of one point) and the scalar fields loss, start_pitch, start_rise, cut_fraction */
+    register_affine(moving, template, brain, options = {}) { return this.run('register_affine', given({ moving: idOf(moving), template: idOf(template), brain: idOf(brain), ...options })); }
     /** the exterior calculus of a surface made in the session: its operator mesh and d0, d1, the Hodge stars as sparse operators (ids in arguments.made) */
     exterior_calculus(surface, options = {}) { return this.run('exterior_calculus', given({ surface: idOf(surface), ...options })); }
     /** a manifold's filterbank design made in the session: each member's gains a diagonal operator on the spectral points (`lines`: an eigenvalues field

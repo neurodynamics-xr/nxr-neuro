@@ -226,6 +226,18 @@ class Session:
         index outside it, a manifold that is no volume"""
         return self.do("slice", volume=_id(volume), axis=axis, index=int(index))
 
+    def register_affine(self, moving, template, brain, **options) -> dict:
+        """AN AFFINE REGISTRATION OF VOLUMES (L-M28) made in the session: `moving` and `template`, fields (one channel) on volumes, and `brain`, a field on the template's
+        lattice, non-zero where its brain is. The options are those of the registration, each stated back with the function's value when not given: `levels`
+        ([4, 2, 1], block sizes in voxels, coarse to fine), `iterations` ([200, 100, 50], Adam steps a level), `learning_rate` (0.01), `foreground` (0.05, the
+        template's points read: values above this share of its maximum), `start_pitches` ([-30, -15, 0, 15, 30], degrees about the left-right axis), `start_rises`
+        ([0, 20, 40], mm along the third axis above the centroids' offset), `head_level` (0.05, the moving volume's dark voxels for its head: at most this share of its
+        99.9th percentile) and `max_cut` (0.01). Its made objects' ids are `result["arguments"]["made"]` and derive from the inputs and the options: `transition` (an
+        operator from the template volume's millimetres to the moving volume's: one affine [3 x 4], the template's point p is the moving volume's point A p), `record`
+        (a manifold of one point) and on it the scalar fields `loss` (1 - the normalised cross-correlation), `start_pitch`, `start_rise` and `cut_fraction`.
+        Refused, naming cut_fraction, when more than `max_cut` of the template's brain falls outside the moving volume's head"""
+        return self.do("register_affine", moving=_id(moving), template=_id(template), brain=_id(brain), **options)
+
     def filterbank_design(self, manifold, lines, members=None, **options) -> dict:
         """THE FILTERBANK DESIGN of a manifold (its graph, time or joint filterbank, Manifold.filterbank()) made in the session: each member's gains a
         diagonal operator on the spectral points. `lines`: one a factor, an eigenvalue factor's eigenvalues Field (lambda), a frequency factor's frequency

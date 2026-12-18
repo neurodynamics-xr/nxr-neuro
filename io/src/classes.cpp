@@ -1861,6 +1861,21 @@ std::shared_ptr<Operator> Operator::csr(std::shared_ptr<Manifold> from, std::sha
   return assemble(std::move(row), from, to, {{"data", std::move(data)}, {"indices", std::move(indices)}, {"indptr", std::move(indptr)}});
 }
 
+std::shared_ptr<Operator> Operator::transition(std::shared_ptr<Manifold> from, std::shared_ptr<Manifold> to, std::shared_ptr<const ArraySource> values, Json params, Json producer,
+                                               const std::string& name, const std::string& id) {
+  if (!from || !to || !values) throw Error(code::invalid_argument, "a transition is made from its two volumes and its affine");
+  for (const auto& end : {from, to})
+    if (end->kind() != std::optional<std::string>("volume")) throw Error(code::invalid_argument, "a transition between volumes' millimetres: '" + end->name() + "' is no volume");
+  const auto sh = values->shape();
+  const std::string dt = values->dtype();
+  if (sh.size() != 2 || sh[0] != 3 || sh[1] != 4 || !is_real(dt)) throw Error(code::invalid_argument, "a transition's values are one real affine [3 x 4], not " + dt + " of " + std::to_string(sh.size()) + " axes");
+  Json row{{"id", id.empty() ? uuid7() : id}, {"name", name}, {"kind", "transition"}, {"layout", "transition"}, {"n_rows", 3}, {"n_cols", 4}, {"data_type", dt},
+           {"params_json", params.is_object() ? std::move(params) : Json::object()}, {"producer_json", producer.is_object() ? std::move(producer) : Json::object()},
+           {"from_cell", "0"}, {"to_cell", "0"}, {"from_value_type", "any"}, {"to_value_type", "any"}, {"from_manifold_id", from->id()}, {"to_manifold_id", to->id()},
+           {"subject_id", subject_id(holder_of(from, to))}};
+  return assemble(std::move(row), std::move(from), std::move(to), {{"values", std::move(values)}});
+}
+
 namespace {
 // a manifold's kind as the declarations name their ends: a volume is the voxel grid; points are points or a graph's vertices; a surface a surface or a graph
 bool kind_fits(const Manifold& m, const std::string& declared) {

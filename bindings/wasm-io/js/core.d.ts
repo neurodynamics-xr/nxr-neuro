@@ -250,6 +250,13 @@ export declare class Session {
    *  L-M14, from the volume to it; run it with `operations.execute` to gather a field's values, the later remaining axis fastest). The same volume, axis and index
    *  make the same ids */
   slice(volume: Manifold | string, axis: string, index: number): Applied;
+  /** an affine registration of volumes (L-M28), made in the session: `moving` and `template` fields on volumes, `brain` a field on the template's lattice (non-zero where its
+   *  brain is); `options`: levels, iterations, learning_rate, foreground, start_pitches, start_rises, head_level, max_cut (each stated back with the function's value when not
+   *  given). `arguments.made`: `transition` (an operator from the template volume's millimetres to the moving volume's: one affine [3 x 4]), `record` (a manifold of one point)
+   *  with the scalar fields `loss`, `start_pitch`, `start_rise` and `cut_fraction`; the ids derive from the inputs and the options. Refused, naming cut_fraction, when more
+   *  than max_cut of the template's brain lies outside the moving volume's head */
+  register_affine(moving: Field | string, template: Field | string, brain: Field | string,
+                  options?: { levels?: number[]; iterations?: number[]; learning_rate?: number; foreground?: number; start_pitches?: number[]; start_rises?: number[]; head_level?: number; max_cut?: number }): Applied;
   /** the exterior calculus of a surface, made in the session: its operator mesh and d0, d1, the Hodge stars; ids in `arguments.made` */
   exterior_calculus(surface: Manifold | string, options?: { mesh?: "intrinsic" | "embedded"; mollify?: number; flip_eps?: number }): Applied;
   /** a manifold's filterbank design, made in the session: each member's gains a diagonal operator on the spectral points; ids in `arguments.made` */

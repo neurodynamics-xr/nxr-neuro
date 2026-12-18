@@ -152,6 +152,9 @@ Operation Session::propose(std::string name, Json arguments) const {
       try { op.arguments["made"] = makes::slice_ids(std::dynamic_pointer_cast<cl::Manifold>(object(op.arguments.value("volume", std::string()))), op.arguments); }
       catch (const std::invalid_argument&) {}   // refused when applied, with the reason
     }
+    if (op.name == "register_affine") {   // the same inputs and options make the same objects: ids from the derivation (the inputs' ids and the options with their defaults stated)
+      try { op.arguments["made"] = makes::register_affine_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
+    }
     if (op.name == "parametric") {   // no inputs: the same domain and formulas make the same surface, with the same id in every copy and run
       try { op.arguments["made"]["surface"] = makes::parametric_id(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
     }
@@ -605,6 +608,20 @@ bool Session::dispatch(const Operation& op, State& s) {
     for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
     if (held) return false;
     for (auto& m : makes::slice(manifold(text_of(a, "volume"), s), a)) put_made(std::move(m));
+    return false;
+  }
+  if (n == "register_affine") {
+    const Json ids = a.value("made", Json::object());
+    if (ids.empty()) throw Refused(n + ": its made objects have no ids (propose it)");
+    bool held = true;   // the same inputs and options made them before, or the sequencer's echo brought them
+    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
+    if (held) return false;
+    const auto field = [&](const char* key) {
+      const auto f = std::dynamic_pointer_cast<cl::Field>(object(text_of(a, key)));
+      if (!f) throw Refused(n + ": no field " + text_of(a, key) + " (`" + key + "`) in this copy");
+      return f;
+    };
+    for (auto& m : makes::register_affine(field("moving"), field("template"), field("brain"), a)) put_made(std::move(m));
     return false;
   }
   if (n == "exterior_calculus") {
@@ -1688,6 +1705,7 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
   }
   if (const auto op = std::dynamic_pointer_cast<cl::Operator>(made)) {   // a made operator: its two manifolds first
     if (op->modes()) throw Refused("'" + op->name() + "' is the synthesis or analysis of stored eigenmodes: it is read from them, never stored");
+    if (op->row().value("layout", std::string()) == "transition") throw Refused("'" + op->name() + "' is a transition between two volumes' millimetres: storing one is not built yet (a stored transition names two coordinate systems of the subject)");
     const auto from = std::get<std::shared_ptr<cl::Manifold>>(op->relation("from_manifold")), to = std::get<std::shared_ptr<cl::Manifold>>(op->relation("to_manifold"));
     store_made(from, subject, "");
     store_made(to, subject, "");
