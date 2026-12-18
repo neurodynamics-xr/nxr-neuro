@@ -3,7 +3,7 @@
 // indicators through the point spread, a linear bias, three levels); the surfaces stored in metres (the subject coordinate system's unit), the volume's transform in millimetres.
 //   1. run by the session from starts displaced along the normals: the white fit, the pial re-grown 2 mm out from it, both fitted again, kept from crossing; the final surfaces lie
 //      near the truth (mean distance to it), the facing gaps are stored on the pials, the time of the run is printed;
-//   2. run again: every node found by its derivation (L-C07, L-M36, L-M29, L-ME21), nothing computed;
+//   2. run again: every node found by its derivation (L-C07, L-M36, L-M29, L-ME22), nothing computed;
 //   3. refused before anything runs: a parameter the definition lacks; no length unit for surfaces whose frame states none; a strategy the regrowth does not know.
 #include <unistd.h>
 

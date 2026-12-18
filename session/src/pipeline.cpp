@@ -246,7 +246,7 @@ const std::map<std::string, Realisation>& realisations() {
       {"geometry.surface_fit", surface_fit_node("L-C07", "surface_fit")},
       {"geometry.surface_regrow", surface_fit_node("L-M36", "surface_regrow")},
       {"geometry.surface_noncrossing", surface_fit_node("L-M29", "surface_noncrossing")},
-      {"geometry.surface_facing_gaps", surface_fit_node("L-ME21", "surface_facing_gaps")},
+      {"geometry.surface_facing_gaps", surface_fit_node("L-ME22", "surface_facing_gaps")},
       {"geometry.surface_crossings", surface_fit_node("L-M29", "surface_crossings")},
   };
   return r;

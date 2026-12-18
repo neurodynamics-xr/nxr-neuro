@@ -2,6 +2,7 @@
 #include "makes_surface_fit.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -173,6 +174,7 @@ Json derived_ids(const std::string& name, const Json& a) {
     inputs["pials"] = ids_of(a, "pials", name);
     if (inputs["whites"].size() != inputs["pials"].size()) refuse(name, "`whites` and `pials` list one surface each a hemisphere, in the same order");
     if (a.contains("weights") && a["weights"].is_string()) inputs["weights"] = {a["weights"].get<std::string>()};
+    if (a.contains("placement") && a["placement"].is_string()) inputs["placement"] = {a["placement"].get<std::string>()};
     parameters = fit_parameters(a);
   } else if (name == kRegrow) {
     inputs["white"] = {id_of(a, "white", name)};
@@ -260,6 +262,35 @@ std::shared_ptr<cl::Manifold> made_surface(const Surface& like, std::vector<doub
   return m;
 }
 
+// THE VOLUME'S PLACEMENT in the surfaces' frame: a transition operator from the volume's voxel indices to a coordinate system ([3 x 4] or [4 x 4], its
+// target's unit), in millimetres; without one, the volume's own voxel-to-mm (which must then be the surfaces' frame)
+Json related_row(const cl::Related& r) { return std::holds_alternative<Json>(r) ? std::get<Json>(r) : Json(); }
+std::array<double, 16> placement_of(const std::shared_ptr<cl::Instance>& object, const VolumeField& volume, const std::vector<Surface>& surfaces) {
+  const auto op = std::dynamic_pointer_cast<cl::Operator>(object);
+  if (!op || op->row().value("kind", std::string()) != "transition") refuse(kFit, "`placement` is an operator of kind transition (a volume's voxel indices to a coordinate system)");
+  const Json from = related_row(op->relation("from_coordinate_system")), to = related_row(op->relation("to_coordinate_system"));
+  const auto from_manifold = op->relation("from_manifold");
+  const bool from_volume = (std::holds_alternative<std::shared_ptr<cl::Manifold>>(from_manifold) && std::get<std::shared_ptr<cl::Manifold>>(from_manifold) &&
+                            std::get<std::shared_ptr<cl::Manifold>>(from_manifold)->id() == volume.lattice->id()) ||
+                           (from.is_object() && from.value("name", std::string()) == "voxel:" + volume.lattice->name());
+  if (!from_volume) refuse(kFit, "the placement '" + op->name() + "' does not start from the voxels of the image's volume '" + volume.lattice->name() + "'");
+  const std::string to_name = to.is_object() ? to.value("name", std::string()) : std::string(), to_unit = to.is_object() && to["unit"].is_string() ? to["unit"].get<std::string>() : std::string();
+  const double mm = millimetres_per(to_unit);
+  if (mm == 0) refuse(kFit, "the placement '" + op->name() + "' ends in a system that states no length unit ('" + to_unit + "')");
+  for (const auto& s : surfaces) {
+    const Json frame = frame_of(s.manifold);
+    const std::string name = frame.is_object() ? frame.value("name", std::string()) : std::string();
+    if (!name.empty() && !to_name.empty() && name != to_name)
+      refuse(kFit, "the placement '" + op->name() + "' ends in '" + to_name + "', the surface '" + s.manifold->name() + "' is in '" + name + "'");
+  }
+  const auto values = doubles_of(*op->array("values"));
+  if (values.size() != 12 && values.size() != 16) refuse(kFit, "the placement '" + op->name() + "' is not an affine [3 x 4] or [4 x 4]");
+  std::array<double, 16> out{};
+  for (std::size_t k = 0; k < 12; ++k) out[k] = values[k] * mm;
+  out[15] = 1;
+  return out;
+}
+
 Made fit_make(const Object& object, const Json& a) {
   const Json p = fit_parameters(a);
   const Json ids = surface_fit_ids(kFit, a);
@@ -286,6 +317,12 @@ Made fit_make(const Object& object, const Json& a) {
   sf::Volume v;
   v.counts = volume.volume.counts;
   v.voxel_to_length = volume.volume.voxel_to_mm;
+  if (a.contains("placement") && a["placement"].is_string()) {
+    std::vector<Surface> all = white_surfaces;
+    all.insert(all.end(), pial_surfaces.begin(), pial_surfaces.end());
+    const auto placed = placement_of(object(a["placement"].get<std::string>()), volume, all);
+    std::copy(placed.begin(), placed.end(), v.voxel_to_length.begin());
+  }
   v.values = volume.volume.values;
   sf::Result r;
   try {
@@ -415,7 +452,7 @@ std::string surface_fit_library_row(const std::string& name) {
   if (name == kFit) return "L-C07";
   if (name == kRegrow) return "L-M36";
   if (name == kNoncrossing || name == kCrossings) return "L-M29";
-  if (name == kGaps) return "L-ME21";
+  if (name == kGaps) return "L-ME22";
   throw std::invalid_argument(name + " is no surface fit make");
 }
 

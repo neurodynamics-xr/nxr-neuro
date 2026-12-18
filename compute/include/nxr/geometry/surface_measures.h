@@ -52,7 +52,7 @@ struct SurfaceDistance {
 SurfaceDistance surfaceDistance(const std::vector<double>& a_positions, const std::vector<std::int32_t>& a_faces, const std::vector<double>& b_positions,
                                 const std::vector<std::int32_t>& b_faces, std::int64_t points = 100000, std::uint64_t seed = 0);
 
-/** THE FACING-BANK GAP of each vertex of a surface (L-ME21, proposed): the least distance from the vertex to a face of a FACING BANK, the sheet of the same surface across
+/** THE FACING-BANK GAP of each vertex of a surface (L-ME22, proposed): the least distance from the vertex to a face of a FACING BANK, the sheet of the same surface across
  *  a narrow gap (the two banks of a sulcus). A vertex u faces v when it lies within `reach` of v, their unit normals oppose (n_v . n_u < `facing_cosine`), each lies more
  *  than `clearance` in front of the other along its normal ((x_u - x_v) . n_v and (x_v - x_u) . n_u above it), and the path along the surface between them is longer
  *  than max(`geodesic_minimum`, `geodesic_factor` |x_u - x_v|) (a bounded Dijkstra on the edges up to max(`geodesic_minimum`, `geodesic_factor` `reach`): the facing
