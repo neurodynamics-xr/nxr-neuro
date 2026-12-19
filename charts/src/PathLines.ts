@@ -39,6 +39,9 @@ export interface PathLinesOptions {
   dashSize?: number
   gapSize?: number
   dashOffset?: number
+  /** how far the stroke is pulled toward the camera, in polygon-offset units (default -40: a path's outline shows on its own stroke, not inside
+   *  it); 0 draws it at its true depth, so a mark in front of the line (a ball, a glyph) hides it */
+  depthBias?: number
 }
 
 /* three wires `dashOffset` into the shader only when it is truthy at build time, so a dashed line is built with a tiny non-zero one and stays live */
@@ -48,7 +51,7 @@ const LIVE_OFFSET = 1e-6
  * PathLines — charts' ONE flat-line drawable: polylines drawn as three's fat lines (`LineSegments2`, each segment a screen-facing quad), in ONE geometry and ONE draw call
  * for every polyline given (a polyline is a strip of chained segments; `computeLineDistances` runs the distance on along each strip, so dashes follow a whole border).
  * Width in screen pixels (constant under zoom: for what is not part of the drawing: an outline, a preview) or in world units (`worldUnits`: a stroke with a size of its own).
- * One colour, or per-vertex colours (`set(paths, colors)`). Dashes: `dashed`, `dashSize`, `gapSize`, and a live `dashOffset`. Depth-tested, pulled toward the camera.
+ * One colour, or per-vertex colours (`set(paths, colors)`). Dashes: `dashed`, `dashSize`, `gapSize`, and a live `dashOffset`. Depth-tested, pulled toward the camera (`depthBias`).
  * Chrome: `dataBounds()` is null so it never re-frames the camera.
  */
 export class PathLines extends Drawable {
@@ -69,7 +72,8 @@ export class PathLines extends Drawable {
     m.dashOffset = opts.dashed ? opts.dashOffset || LIVE_OFFSET : 0
     material.depthTest = true; material.depthWrite = false
     /* pulled toward the camera, so the outline of a stroke's path shows on the stroke (a tube) and not inside it */
-    material.polygonOffset = true; material.polygonOffsetFactor = -40; material.polygonOffsetUnits = -40
+    const bias = opts.depthBias ?? -40
+    material.polygonOffset = bias !== 0; material.polygonOffsetFactor = bias; material.polygonOffsetUnits = bias
     const lines = new LineSegments2(new LineSegmentsGeometry(), material)
     lines.frustumCulled = false
     /* drawn AFTER everything else: `Axes` numbers the drawables by insertion and renumbers them on every removal, so a stroke rebuilt later would cover its own outline — pin the order */

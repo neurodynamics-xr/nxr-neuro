@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { page } from '@vitest/browser/context'
 import { ChartSession, createFigure, loadColormapLibrary, type Figure, type Axes } from '../../src/index'
 import { assertWebGPU, hasWebGPU } from '../../src/testing/gpu'
-import { CAPTION, DEFAULT_SHOWN, FieldView, KEY_CSS, LAYERS, TISSUES, keyBand, loadScene, type Layer } from './fieldView'
+import { CAPTION, DEFAULT_SHOWN, FieldView, KEY_CSS, LAYERS, TISSUES, VIEWS, keyBand, loadScene, type Layer } from './fieldView'
 
 declare const __FIELD_VIEW_EXPORT__: string
 declare const __FIELD_VIEW_SHOTS__: string
@@ -44,20 +44,21 @@ describe('the field of a cortical source, readable without the tissues', () => {
     chart.start()
     for (let k = 0; k < scene.presets.length; k++) {
       view.draw(k)
-      only(view, [...DEFAULT_SHOWN])
-      for (const t of TISSUES) expect(view.isShown(t), `${t} off by default`).toBe(false)
+      for (const l of LAYERS) expect(view.isShown(l), `${l} shown by default`).toBe(DEFAULT_SHOWN.includes(l))
+      for (const t of TISSUES.filter((t) => t !== 'scalp')) expect(view.isShown(t), `${t} off by default`).toBe(false)
       const counts = view.counts()
       for (const layer of LAYERS) expect(counts[layer], `${layer} drawn`).toBeGreaterThan(0)
-      expect(view.lineCounts.current, 'current lines').toBeGreaterThan(200)
-      expect(view.lineCounts.magnetic, 'field lines').toBeGreaterThanOrEqual(10)
+      expect(view.lineCounts.current, 'current lines').toBeGreaterThanOrEqual(150)
+      expect(view.lineCounts.magnetic, 'closed field lines').toBeGreaterThanOrEqual(5)
       view.lookAtSource(); await frames(); await shot(`preset${k}-default`)
-      view.lookAtSource(2.4); await frames(); await shot(`preset${k}-zoom`)
+      view.lookAtSource(2.2); await frames(); await shot(`preset${k}-zoom`)
+      for (const name of Object.keys(VIEWS).slice(1)) {
+        view.showView(name); await frames(); await shot(`preset${k}-${name.split(/[ :]/)[0]}`)
+      }
+      view.showView('current and potential')
     }
     view.draw(0); view.lookAtSource()
-    for (const [name, layers] of [['current', ['source', 'current']], ['potential', ['source', 'potential', 'eeg']], ['planes', ['source', 'potential planes']],
-      ['magnetic', ['source', 'magnetic', 'meg']], ['sensors', ['source', 'eeg', 'meg']], ['tissues-on', [...DEFAULT_SHOWN, ...TISSUES]]] as [string, Layer[]][]) {
-      only(view, layers); await frames(); await shot(`preset0-${name}`)
-    }
+    only(view, [...DEFAULT_SHOWN, ...TISSUES]); await frames(); await shot('preset0-tissues-on')
     expect(view.keys.potential!.high).toBeGreaterThan(0)
     expect(gpuErrors).toEqual([])
   })

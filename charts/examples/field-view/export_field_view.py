@@ -88,15 +88,17 @@ def main(argv=None):
     ap.add_argument("--moment", type=float, required=True, help="the dipole moment, A m")
     ap.add_argument("--tolerance", type=float, required=True)
     ap.add_argument("--supersampling", type=int, required=True)
-    ap.add_argument("--current-seeds", type=int, default=400,
+    ap.add_argument("--current-seeds", type=int, default=200,
                     help="the current lines' seeds on a sphere round the source, spaced so each carries the same share of the source's outflow")
     ap.add_argument("--current-seed-radius", type=float, default=6.0, help="mm: the radius of that sphere")
-    ap.add_argument("--current-seed-spacing", type=float, default=24.0,
-                    help="mm between more seeds of the current lines on a grid filling the brain (inside the inner skull), for the far field")
-    ap.add_argument("--field-seed-offsets", type=float, nargs="+", default=[8, 16, 28, 45, 70],
-                    help="mm from the source, across its moment: where the magnetic field's lines start")
-    ap.add_argument("--field-seed-heights", type=float, nargs="+", default=[-20, 0, 20],
-                    help="mm along the moment: the planes of seeds of the magnetic field's lines")
+    ap.add_argument("--current-seed-spacing", type=float, default=0.0,
+                    help="mm between more seeds of the current lines on a grid filling the brain (inside the inner skull); 0: none, so the lines' density "
+                         "follows |J| (the sphere's seeds alone)")
+    ap.add_argument("--field-seed-radii", type=float, nargs="+", default=[5, 10, 15, 20, 30, 40],
+                    help="mm: circles round the source's moment axis, in the plane through the source across the moment, where the magnetic field's lines start")
+    ap.add_argument("--field-seeds-per-circle", type=int, default=3, help="seeds evenly spaced on each circle")
+    ap.add_argument("--field-line-cap", type=float, default=1000.0, help="mm: the most a magnetic field line is followed each way; a line that has not "
+                    "closed by then is dropped (the count is recorded)")
     a = ap.parse_args(argv)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -178,8 +180,8 @@ def main(argv=None):
         "choices": {"conductivity_S_per_m": {"brain": a.conductivity[0], "skull": a.conductivity[1], "scalp": a.conductivity[2], "air": 0.0},
                     "skull_thickness_mm": a.skull_thickness, "mixing": a.mixing, "moment_A_m": a.moment, "tolerance": a.tolerance,
                     "supersampling": a.supersampling, "permeability": MU0, "current_seed_spacing_mm": a.current_seed_spacing, "current_seeds": a.current_seeds,
-                    "current_seed_radius_mm": a.current_seed_radius, "field_seed_offsets_mm": a.field_seed_offsets,
-                    "field_seed_heights_mm": a.field_seed_heights},
+                    "current_seed_radius_mm": a.current_seed_radius, "field_seed_radii_mm": a.field_seed_radii,
+                    "field_seeds_per_circle": a.field_seeds_per_circle, "field_line_cap_mm": a.field_line_cap},
         "shells": {}, "presets": [],
     }
     for name, p, f in (("cortex", pial, pial_f), ("inner skull", inner, inner_f), ("outer skull", outer, inner_f), ("scalp", scalp, scalp_f), ("helmet", helmet, helmet_f)):
@@ -205,7 +207,7 @@ def main(argv=None):
     brain_inside = values(inside_ids[0]).reshape(counts - 1)
     in_brain = brain_inside[np.ix_(clamp_index(counts[0]), clamp_index(counts[1]), clamp_index(counts[2]))] > 0.5
     stride = max(1, int(round(a.current_seed_spacing / a.spacing)))
-    grid_idx = np.argwhere(in_brain[::stride, ::stride, ::stride]) * stride
+    grid_idx = np.argwhere(in_brain[::stride, ::stride, ::stride]) * stride if a.current_seed_spacing > 0 else np.zeros((0, 3), dtype=int)
     head_seeds = lo + grid_idx * a.spacing
     # the sphere's seeds: on the hemisphere the moment points into, cos(theta) = sqrt(u) for u evenly spaced, so each seed carries an equal share of a
     # dipole's outflow (the outward flux through the sphere goes as cos(theta)); the angle round the moment by the golden angle
@@ -281,14 +283,29 @@ def main(argv=None):
         lines = made(s.do("lattice_streamlines", field=solved["current"], measure="dual_face", seeds=points(seeds_j, "current seeds").id, step=1.0, max_steps=400, stop_fraction=1e-4))
         entry["current_lines"] = {"positions": store.add(np.asarray(s.object(lines["paths"]).array("positions"))), "line": store.add(values(lines["line"]), "int32"),
                                   "magnitude": store.add(values(lines["magnitude"]))}
-        # magnetic field lines: seeds across the moment (along w, the slice's normal) at the stated offsets, in planes at the stated heights along the moment
+        # magnetic field lines: seeds on circles round the moment's axis through the source, in the plane across the moment; each followed both ways
+        # until it returns to its seed (closed) or reaches the length cap; a line that does not close is dropped and counted
         dm = preset["direction"] / np.linalg.norm(preset["direction"])
-        across = np.cross(dm, v if abs(np.dot(dm, v)) < 0.9 else u)
-        across /= np.linalg.norm(across)
-        seeds_b = np.array([preset["position"] + o * across + h * dm for h in a.field_seed_heights for o in a.field_seed_offsets])
-        blines = made(s.do("lattice_streamlines", field=field["magnetic"], measure="face", seeds=points(seeds_b, "field seeds").id, step=1.0, max_steps=1500, stop_fraction=1e-6))
-        entry["field_lines"] = {"positions": store.add(np.asarray(s.object(blines["paths"]).array("positions"))), "line": store.add(values(blines["line"]), "int32"),
-                                "magnitude": store.add(values(blines["magnitude"]) * 1e15)}
+        b1 = np.cross(dm, [1.0, 0, 0] if abs(dm[0]) < 0.9 else [0, 1.0, 0]); b1 /= np.linalg.norm(b1)
+        b2 = np.cross(dm, b1)
+        turn = 2 * np.pi * np.arange(a.field_seeds_per_circle) / a.field_seeds_per_circle
+        seeds_b = np.array([preset["position"] + r * (np.cos(t + r) * b1 + np.sin(t + r) * b2) for r in a.field_seed_radii for t in turn])
+        b_step = 0.5
+        blines = made(s.do("lattice_streamlines", field=field["magnetic"], measure="face", seeds=points(seeds_b, "field seeds").id, step=b_step,
+                           max_steps=int(a.field_line_cap / b_step), stop_fraction=1e-6))
+        b_pos = np.asarray(s.object(blines["paths"]).array("positions")).reshape(-1, 3)
+        b_line, b_mag = values(blines["line"]).astype(np.int64), values(blines["magnitude"])
+        keep = np.zeros(len(b_line), dtype=bool)
+        ids = np.unique(b_line)
+        for i in ids:
+            at = np.flatnonzero(b_line == i)
+            # the make stops a line within a step of its seed when it closes, and then does not follow it backward: the line runs seed .. back to it
+            if len(at) > 8 and np.linalg.norm(b_pos[at[-1]] - b_pos[at[0]]) < 2 * b_step and np.linalg.norm(b_pos[at[0]] - seeds_b[i]) < 1e-6:
+                keep[at] = True
+        closed = len(np.unique(b_line[keep]))
+        entry["field_lines"] = {"positions": store.add(b_pos[keep]), "line": store.add(b_line[keep], "int32"), "magnitude": store.add(b_mag[keep] * 1e15),
+                                "seeds": len(seeds_b), "closed": closed, "dropped": int(len(seeds_b) - closed)}
+        print(f"magnetic field lines: {closed} of {len(seeds_b)} closed, {len(seeds_b) - closed} dropped", flush=True)
         t3 = time.perf_counter()
         entry["seconds"] = {"conduction": round(t1 - t0, 2), "biot_savart": round(t2 - t1, 2), "reads_and_lines": round(t3 - t2, 2)}
         print(f"{label}: {entry['solve']}; {entry['seconds']}; EEG range {phi_e.min():.3f}..{phi_e.max():.3f} uV, MEG {channels.min():.1f}..{channels.max():.1f} fT", flush=True)
