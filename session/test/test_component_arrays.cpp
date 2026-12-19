@@ -2,7 +2,7 @@
 // as one surface with its two hemispheres as components (`store` with `left_vertices`). The component is a manifold whose properties say what it is
 // (`n_vertices`, `n_faces`, `from_index`, `component_of`), and its arrays are its own: `positions` its vertices (the rows [from_index, from_index + n_vertices) of
 // the union's), `faces` the faces lying wholly in them, numbered from 0. The union reads back whole. A manifold made ON a component (a made surface keeping the
-// component's arrays) stores and reads back the same way.
+// component's arrays) stores and reads back the same way. A component's faces are read only when their values are asked for (its shape is its rows').
 #include <unistd.h>
 
 #include <cmath>
@@ -71,6 +71,7 @@ int main() {
     const auto positions = part->array("positions"), faces = part->array("faces");
     CHECK(positions->shape() == (std::vector<std::int64_t>{nh, 3}));
     CHECK(faces->shape() == (std::vector<std::int64_t>{mh, 3}));
+    CHECK(!faces->in_memory());   // its shape from the component's rows: nothing read until its values are asked for (listing a subject reads no array)
     if (positions->shape() != std::vector<std::int64_t>{nh, 3} || faces->shape() != std::vector<std::int64_t>{mh, 3}) continue;
     const auto p = read_all<double>(positions);
     const auto f = read_all<std::int32_t>(faces);

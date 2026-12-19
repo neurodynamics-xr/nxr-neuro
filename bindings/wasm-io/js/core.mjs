@@ -168,6 +168,18 @@ export function coreApi(M, NxrError) {
   };
   const idOf = (x) => (x === null || x === undefined || typeof x === 'string' ? x : x.id);
 
+  /** the frame a made manifold's positions are in: null, {name, unit}, or a Manifold whose coordinate system it inherits (refused when that one has none).
+   *  A manifold stored to a subject must state one (the store is refused otherwise). */
+  const frameOf = (given) => {
+    if (given === null || given === undefined) return null;
+    if (given instanceof Instance) {
+      const cs = given.property('coordinate_system');
+      if (!cs || typeof cs !== 'object') throw invalid(`coordinate_system: '${given.name}' has no coordinate system to inherit`);
+      return cs;
+    }
+    if (typeof given !== 'object') throw invalid('coordinate_system: {name, unit} or a Manifold');
+    return given;
+  };
   class Instance {
     constructor(h) { Object.defineProperty(this, '_h', { value: h }); }
     get id() { return this._h.id(); }
@@ -210,16 +222,16 @@ export function coreApi(M, NxrError) {
     static line(count, spacing, unit = '', origin = 0, name = 'line', dimension = 'time') { return call(() => wrap(M.manifold_line(count, spacing, unit, origin, name, dimension))); }
     /** A MADE surface from its mesh: positions [n x 3] (float32 or float64), faces [m x 3] (int32 or int64); `tree` its grid tree made elsewhere
      *  (`grid().tree()`: {codes, record}), so its grid is read from it rather than made here */
-    static surface(positions, faces, name = 'surface', tree = null) {
-      return call(() => wrap(M.manifold_surface(spec(positions, 'positions'), spec(faces, 'faces'), name, tree ? { codes: spec(tree.codes, 'tree codes'), record: tree.record } : null)));
+    static surface(positions, faces, name = 'surface', tree = null, coordinate_system = null) {
+      return call(() => wrap(M.manifold_surface(spec(positions, 'positions'), spec(faces, 'faces'), name, tree ? { codes: spec(tree.codes, 'tree codes'), record: tree.record } : null, frameOf(coordinate_system))));
     }
     /** MADE points from their positions [n x 3] (or [n]) */
     /** a MADE VOLUME: a lattice of voxels [i, j, k] (the last fastest) with its voxel-to-mm transform (16 numbers, row major; default the identity) and its
      *  axes' names; a field on it is [i*j*k] or [i*j*k x channels]. Its properties (shape, axes, voxel_to_mm, dimensions) are a stored volume's. */
-    static volume(shape, { voxel_to_mm = null, axes = ['i', 'j', 'k'], name = 'volume' } = {}) {
-      return call(() => wrap(M.manifold_volume({ shape: Array.from(shape, Number), voxel_to_mm: voxel_to_mm ? Array.from(voxel_to_mm, Number) : null, axes, name })));
+    static volume(shape, { voxel_to_mm = null, axes = ['i', 'j', 'k'], name = 'volume', coordinate_system = null } = {}) {
+      return call(() => wrap(M.manifold_volume({ shape: Array.from(shape, Number), voxel_to_mm: voxel_to_mm ? Array.from(voxel_to_mm, Number) : null, axes, name, coordinate_system: frameOf(coordinate_system) })));
     }
-    static points(positions, name = 'points', coordinate_system = null) { return call(() => wrap(M.manifold_points(spec(positions, 'positions'), name, coordinate_system))); }
+    static points(positions, name = 'points', coordinate_system = null) { return call(() => wrap(M.manifold_points(spec(positions, 'positions'), name, frameOf(coordinate_system)))); }
     /** {operation: 'product', of: [factors]} for a manifold made by a product, else null */
     get made_by() { return call(() => { const m = this._h.made_by(); return m && { ...m, of: wrapAll(m.of) }; }); }
     cells(rank) { return call(() => this._h.cells(rank)); }
@@ -273,6 +285,25 @@ export function coreApi(M, NxrError) {
         Object.fromEntries(Object.entries(arrays).map(([role, a]) => [role, spec(a, role)])), name)));
     }
   }
+
+  // OBJECT FILES (io/include/nxr/io/classes/object_file.h; the Python face's save_object, open_object, open_object_folder, ObjectFolder): each of the four classes in
+  // a Zarr group of its own, with no subject and no database. Opening reads one zarr.json (the arrays are read when first asked for).
+  /** a folder of object files and its index: one row a file (path, class, id, name, content_hash, labels, kind, value_type, references); no array is read */
+  class ObjectFolder {
+    constructor(h) { Object.defineProperty(this, '_h', { value: h }); }
+    get folder() { return call(() => this._h.folder()); }
+    /** the index's rows */
+    rows() { return call(() => this._h.rows()); }
+    /** rows of a class ('': any) carrying every one of the grouping labels */
+    list(cls = '', labels = null) { return call(() => this._h.list(cls, labels ? JSON.stringify(labels) : '')); }
+    /** the index row of an object by id, else by content hash, else by name; null when the folder holds none */
+    find(key) { return call(() => this._h.find(String(key))); }
+    /** an object of the folder by id, content hash or name (what it names found in the folder): one instance an id while the folder is held */
+    open_object(key) { return call(() => wrap(this._h.open_object(String(key)))); }
+  }
+  if (io) ObjectFolder.prototype.open_object_io = function (key) { return later(async () => wrap(await M.folder_open_object_io(this._h, String(key)))); };
+  const saveArguments = (object, path, { embed = true, labels = null, replace = false } = {}) => [unwrap(object, 'object'), String(path), Boolean(embed), labels ? JSON.stringify(labels) : '', Boolean(replace)];
+  const wrapFolder = (h) => own(new ObjectFolder(h), h);
 
   const compositionOf = (c) => ({
     fields: (c.fields ?? []).map((f) => unwrap(f, 'field')),
@@ -498,7 +529,7 @@ export function coreApi(M, NxrError) {
     }
     /** a white and pial pair repaired (L-M29) made in the session: `white` and `pial` surfaces of one topology, `gap` (above 0, no default) and the options (max_rounds and
      *  the white's smoothing fallback, smoothing_times and smoothing_rings; the flow back toward the inputs under the non-crossing barrier, share, least, step_share, tolerance, move_tolerance,
-     *  max_steps); the made ids in the result's arguments.made: white and pial (the repaired surfaces), record (a manifold of one point) and its scalar fields (the counts
+     *  max_steps, stall_steps: 0 off, else the flow also ends when the count of vertices at their inputs has not improved over that many steps); the made ids in the result's arguments.made: white and pial (the repaired surfaces), record (a manifold of one point) and its scalar fields (the counts
      *  before and after, white_pial_crossing_before and _after, untangle_rounds, smoothing_time, smoothed_vertices, fold_time, fold_vertices, offset, steps, held, reached, mean_moved, largest_moved) */
     repair_white_pial(white, pial, gap, options = {}) { return this.run('repair_white_pial', given({ white: idOf(white), pial: idOf(pial), gap, ...options })); }
     /** the cortex's thickness (L-ME18) made in the session: `white` and `pial` surfaces of one topology and `cap` (above 0, no default); the field's id in the result's arguments.made.thickness:
@@ -744,6 +775,21 @@ export function coreApi(M, NxrError) {
     open_dataset: (folder) => call(() => wrap(M.open_dataset(String(folder)))),
     /** the browser module: open a dataset in a granted folder read only (a Promise) */
     open_dataset_io: (folder) => later(async () => wrap(await M.open_dataset_io(String(folder)))),
+    /** save a manifold, field, selection or operator to an object file at `path` (a Zarr group; its rows in zarr.json, its arrays beside them); what it relates to is
+     *  embedded unless `embed` is false; `labels` {name: text} group it in an index; an existing file is refused unless `replace`. The folder's `index.json` (the listing a
+     *  read-only store over HTTP reads) is rewritten. Returns the file's attributes (`nxr_object`) */
+    save_object: (object, path, options) => call(() => M.save_object(...saveArguments(object, path, options))),
+    /** open an object file alone: the object made from its rows, its arrays read from the file when first read */
+    open_object: (path) => call(() => wrap(M.open_object(String(path)))),
+    /** open a folder of object files: its index (each file's zarr.json only, no array read) */
+    open_object_folder: (folder) => call(() => wrapFolder(M.open_object_folder(String(folder)))),
+    ...(io ? {
+      /** the browser module, a granted folder or an HTTP store: the same calls, each a Promise */
+      save_object_io: (object, path, options) => later(async () => await M.save_object_io(...saveArguments(object, path, options))),
+      open_object_io: (path) => later(async () => wrap(await M.open_object_io(String(path)))),
+      open_object_folder_io: (folder) => later(async () => wrapFolder(await M.open_object_folder_io(String(folder)))),
+    } : {}),
+    ObjectFolder,
     /** the manifold (or stored selection) made by the product a x b: the stored one when the stored factors have one, else a MADE product */
     product: (a, b) => call(() => wrap(M.product(unwrap(a, 'a'), unwrap(b, 'b')))),
     /** the factors of a manifold (selection) made by a product */

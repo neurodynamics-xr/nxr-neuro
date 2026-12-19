@@ -181,6 +181,68 @@ void read_all(const fs::path& dir) {
   CHECK(!a["description"]["arrays"].empty());
 }
 
+// A PRODUCT MANIFOLD saved names its factors (each a manifold file of its own, embedded) and opens as the product of them; REPLACE rewrites the file from the
+// object as it is, made, or opened from that very file
+void product_and_replace(const fs::path& base) {
+  const fs::path dir = base.parent_path() / (base.filename().string() + "-product");
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  const auto first = Manifold::line(6, 0.5, "s", 0.0, "clock", "time");
+  const auto second = Manifold::line(4, 2.0, "mm", 1.0, "ruler", "x");
+  const auto grid = product({first, second});
+  CHECK(grid->made_by().has_value());
+  const fs::path file = dir / ("grid" + object_file_extension("manifold"));
+  const Json written = save_object(*grid, file);
+  CHECK_EQ(written["references"].size(), std::size_t(2));
+  CHECK_EQ(written["references"]["factor0"]["id"], Json(first->id()));
+  CHECK_EQ(written["references"]["factor1"]["id"], Json(second->id()));
+  CHECK_EQ(verify_object(file)["same"], Json(true));
+
+  // alone, with nothing known: the factors come from the file, in order, and the product keeps its id, its numbers and its content hash
+  const auto opened = std::dynamic_pointer_cast<Manifold>(open_object(file));
+  CHECK(opened != nullptr && opened != grid);
+  CHECK_EQ(opened->id(), grid->id());
+  CHECK(!opened->stored());
+  const auto by = opened->made_by();
+  CHECK(by.has_value() && by->of.size() == 2);
+  if (by && by->of.size() == 2) {
+    CHECK_EQ(by->of[0]->id(), first->id());
+    CHECK_EQ(by->of[1]->id(), second->id());
+    CHECK_EQ(by->of[1]->property("n_vertices"), Json(4));
+  }
+  CHECK_EQ(opened->property("n_vertices"), grid->property("n_vertices"));
+  CHECK_EQ(opened->property("rank"), grid->property("rank"));
+  CHECK_EQ(read_object_attributes(file)["content_hash"], written["content_hash"]);
+
+  // a field on the product embeds it (and its factors under it)
+  std::vector<double> values(24);
+  for (int k = 0; k < 24; ++k) values[k] = k;
+  const auto field = Field::made(grid, memory_source(values, {24}), "plane", "scalar", "V");
+  const fs::path field_file = dir / ("plane" + object_file_extension("field"));
+  save_object(*field, field_file);
+  const auto back = open_object(field_file);
+  const auto on = std::get<std::shared_ptr<Manifold>>(back->relation("manifold"));
+  CHECK(on && on->made_by() && on->made_by()->of.size() == 2);
+  CHECK_EQ(as_doubles(*back->array("values")), values);
+
+  // REPLACE: the made object again, an object opened from the very file, and a refusal that leaves the file as it was
+  CHECK_EQ(save_object(*grid, file, SaveOptions{true, Json::object(), true})["content_hash"], written["content_hash"]);
+  const auto before = read_object_attributes(field_file)["content_hash"];
+  save_object(*back, field_file, SaveOptions{true, Json::object(), true});   // its arrays are still to be read from the file it replaces
+  CHECK_EQ(read_object_attributes(field_file)["content_hash"], before);
+  CHECK_EQ(as_doubles(*back->array("values")), values);
+  CHECK_EQ(as_doubles(*open_object(field_file)->array("values")), values);
+  CHECK_EQ(verify_object(field_file)["same"], Json(true));
+  bool refused = false;
+  try {
+    save_object(*field, field_file);
+  } catch (const Error& err) {
+    refused = std::string(err.what()).find("replace") != std::string::npos;
+  }
+  CHECK(refused);
+  CHECK(!fs::exists(field_file.string() + ".replacing"));
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -196,6 +258,7 @@ int main(int argc, char** argv) {
     const fs::path dir = fs::temp_directory_path() / "nxr-test-object-files";
     write_all(dir);
     read_all(dir);
+    product_and_replace(dir);
   } catch (const std::exception& e) {
     std::printf("  threw: %s\n", e.what());
     ++nxrtest::failures();

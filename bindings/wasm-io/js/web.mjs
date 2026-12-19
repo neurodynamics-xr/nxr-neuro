@@ -18,12 +18,18 @@
 import createNxrSession from './nxr_session.mjs';
 import { coreApi } from './core.mjs';
 import { NxrError } from './errors.mjs';
+import { httpFolder } from './http.mjs';
+
+export { httpFolder };
 
 export { NxrError };
 
 /** the core's session and classes in one module instance (one heap): load it once. The granted folders (`grant`, the `_io` calls) are core.mjs's. */
 export async function nxrSession(options = {}) {
   const M = await createNxrSession(options);
-  return { ...coreApi(M, NxrError), module: M, version: M.nxrVersion() };
+  const api = coreApi(M, NxrError);
+  /** mount a Zarr v3 tree served over HTTP (static files with Range support) read only, as a granted folder is (js/http.mjs): { root, mode: 'read', reason, release } */
+  const grant_http = (url, httpOptions = {}) => api.grant(httpFolder(url, httpOptions), { mode: 'read' });
+  return { ...api, grant_http, module: M, version: M.nxrVersion() };
 }
 export { cannotWrite } from './core.mjs';

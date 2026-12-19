@@ -56,8 +56,17 @@ struct SaveOptions {
 };
 
 // SAVE an object to an object file at `path` (a folder). Returns its `nxr_object` attributes as written. Refused (Error): an object whose rows are in no
-// store of this process (a stored object of a one-database dataset), a manifold made by a product (not in this step), an existing path without `replace`.
+// store of this process (a stored object of a one-database dataset), an existing path without `replace` (with it, the file is rewritten from the object as it is, made or opened from that very file).
+// It then rewrites the folder's `index.json` (below).
 Json save_object(const Node& object, const std::filesystem::path& path, const SaveOptions& options = {});
+
+// THE FOLDER'S LISTING FOR A READ-ONLY STORE OVER HTTP: `index.json` beside the object files, {format "nxr-folder-index", format_version 1, entries [{name, kind
+// "directory"}]}: the object files (groups with a zarr.json) directly in the folder, sorted. A static server has no directory listing; a store over HTTP reads this
+// file instead (the WebAssembly face's `httpFolder`). `save_object` rewrites it in the folder it saves to; `write_folder_index` makes it for a folder of
+// object files that were saved without it.
+constexpr const char* kFolderIndexFile = "index.json";
+constexpr const char* kFolderIndexFormat = "nxr-folder-index";
+void write_folder_index(const std::filesystem::path& folder);
 
 // What finds an object a file only names: by id, else by content hash; null when it is not known.
 using Resolver = std::function<std::shared_ptr<Instance>(const std::string& id, const std::string& content_hash)>;

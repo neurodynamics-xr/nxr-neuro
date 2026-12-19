@@ -27,6 +27,7 @@
 
 #include "nxr/core/errors.h"
 #include "nxr/io/classes/classes.h"
+#include "nxr/io/classes/object_file.h"
 #include "nxr/io/errors.h"
 #include "nxr/io/task/handle.h"
 #include "nxr/session/describe.h"
@@ -199,6 +200,10 @@ struct Instance {
     return t;
   }
 };
+// a folder of object files (object_file.h): its index rows are read when it is opened
+struct ObjectFolder {
+  std::shared_ptr<cl::ObjectFolder> f;
+};
 val js_instance(std::shared_ptr<cl::Instance> p) { return p ? val(Instance{std::move(p)}) : val::null(); }
 template <class T>
 val js_list(const std::vector<std::shared_ptr<T>>& v) {
@@ -206,6 +211,18 @@ val js_list(const std::vector<std::shared_ptr<T>>& v) {
   for (const auto& x : v) a.call<void>("push", js_instance(x));
   return a;
 }
+
+val js_rows(const std::vector<Json>& rows) {
+  val a = val::array();
+  for (const auto& r : rows) a.call<void>("push", js_json(r));
+  return a;
+}
+Json labels_of(const val& text) { return text.isUndefined() || text.isNull() || text.as<std::string>().empty() ? Json::object() : Json::parse(text.as<std::string>()); }
+val saved_object(const Instance& object, const std::string& path, bool embed, const val& labels, bool replace) {
+  return guard([&] { return js_json(cl::save_object(*object.as<cl::Node>("node"), path, cl::SaveOptions{embed, labels_of(labels), replace})); });
+}
+val opened_object(const std::string& path) { return guard([&] { return js_instance(cl::open_object(path)); }); }
+val opened_folder(const std::string& folder) { return guard([&] { return val(ObjectFolder{cl::ObjectFolder::open(folder)}); }); }
 
 #ifdef NXR_WEB_STORE
 // an object opened from a granted folder comes back with its attributes read (inside the call that may wait), so its properties are answered from the
@@ -459,6 +476,18 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
 
   class_<HeapBuffer>("HeapBuffer").smart_ptr_constructor("HeapBuffer", &std::make_shared<HeapBuffer, double>).function("view", &HeapBuffer::view);
 
+  class_<ObjectFolder>("ObjectFolder")
+      .function("folder", +[](const ObjectFolder& o) { return o.f->folder().string(); })
+      .function("rows", +[](const ObjectFolder& o) { return js_rows(o.f->rows()); })
+      .function("list", +[](const ObjectFolder& o, const std::string& cls, val labels) { return guard([&] { return js_rows(o.f->list(cls, labels_of(labels))); }); })
+      .function("find", +[](const ObjectFolder& o, const std::string& key) {
+        return guard([&] { const auto row = o.f->find(key); return row ? js_json(*row) : val::null(); });
+      })
+      .function("open_object", +[](ObjectFolder& o, const std::string& key) { return guard([&] { return js_instance(o.f->open_object(key)); }); });
+  function("save_object", &saved_object);
+  function("open_object", &opened_object);
+  function("open_object_folder", &opened_folder);
+
   class_<Instance>("Instance")
       .function("id", +[](const Instance& i) { return i.p->id(); })
       .function("name", +[](const Instance& i) { return i.p->name(); })
@@ -551,11 +580,12 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
   function("manifold_line", +[](double count, double spacing, const std::string& unit, double origin, const std::string& name, const std::string& dimension) {
     return guard([&] { return js_instance(cl::Manifold::line(static_cast<std::int64_t>(count), spacing, unit, origin, name, dimension)); });
   });
-  function("manifold_surface", +[](val positions, val faces, const std::string& name, val tree) {
+  function("manifold_surface", +[](val positions, val faces, const std::string& name, val tree, val frame) {   // frame: {name, unit} of the positions' coordinate system, or null
     return guard([&] {
-      if (tree.isUndefined() || tree.isNull()) return js_instance(cl::Manifold::surface(source_of(positions), source_of(faces), name));
+      const Json cs = frame.isNull() || frame.isUndefined() ? Json() : json_of(frame);
+      if (tree.isUndefined() || tree.isNull()) return js_instance(cl::Manifold::surface(source_of(positions), source_of(faces), name, nullptr, Json(), cs));
       Json record = json_of(tree["record"]);
-      return js_instance(cl::Manifold::surface(source_of(positions), source_of(faces), name, source_of(tree["codes"]), std::move(record)));
+      return js_instance(cl::Manifold::surface(source_of(positions), source_of(faces), name, source_of(tree["codes"]), std::move(record), cs));
     });
   });
   function("manifold_volume", +[](val spec) {   // {shape: [i, j, k], voxel_to_mm?: 16 numbers row-major, axes?: [3 names], name?}
@@ -563,7 +593,7 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
       const Json j = json_of(spec);
       std::vector<double> m = j.contains("voxel_to_mm") && !j["voxel_to_mm"].is_null() ? j["voxel_to_mm"].get<std::vector<double>>() : std::vector<double>{};
       std::vector<std::string> axes = j.contains("axes") ? j["axes"].get<std::vector<std::string>>() : std::vector<std::string>{"i", "j", "k"};
-      return js_instance(cl::Manifold::volume(j.at("shape").get<std::vector<std::int64_t>>(), m, axes, j.value("name", std::string("volume"))));
+      return js_instance(cl::Manifold::volume(j.at("shape").get<std::vector<std::int64_t>>(), m, axes, j.value("name", std::string("volume")), j.contains("coordinate_system") && !j["coordinate_system"].is_null() ? j["coordinate_system"] : Json()));
     });
   });
   function("manifold_points", +[](val positions, const std::string& name, val frame) {   // frame: {name, unit} of the points' coordinate system, or null
@@ -911,6 +941,11 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
       throw std::invalid_argument("a node is a manifold, field, selection or operator (got '" + cls + "')");
     });
   }, emscripten::async());
+  // object files in a granted folder or over HTTP: opening reads each file's zarr.json (attributes), saving writes the file
+  function("save_object_io", &saved_object, emscripten::async());
+  function("open_object_io", +[](const std::string& path) { return guard([&] { return opened(cl::open_object(path)); }); }, emscripten::async());
+  function("open_object_folder_io", &opened_folder, emscripten::async());
+  function("folder_open_object_io", +[](ObjectFolder& o, const std::string& key) { return guard([&] { return opened(o.f->open_object(key)); }); }, emscripten::async());
   function("relation_io", +[](const Instance& i, const std::string& n) { return guard([&] { return related(i.p->relation(n)); }); }, emscripten::async());
   function("list_io", +[](const Instance& i, const std::string& what) {   // a dataset's subjects, or a subject's manifolds, fields, selections or operators
     return guard([&] {
