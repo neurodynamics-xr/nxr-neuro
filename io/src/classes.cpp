@@ -697,6 +697,34 @@ std::shared_ptr<const ArraySource> faces_inside(const ArraySource& whole, std::i
   const auto rows = static_cast<std::int64_t>(inside.size() / 3);
   return memory_source(std::move(inside), {rows, 3});
 }
+
+// A COMPONENT'S FACES, read when asked: its dtype the whole array's and its shape [faces x 3] from the component's own count of faces (its rows), so that
+// describing it (listing a subject's objects) reads no array; the whole faces array is read and the component's picked out on the first read only
+class ComponentFacesSource : public ArraySource {
+ public:
+  ComponentFacesSource(std::shared_ptr<const ArraySource> whole, std::int64_t first, std::int64_t count, std::int64_t faces)
+      : whole_(std::move(whole)), first_(first), count_(count), faces_(faces) {}
+  std::vector<std::int64_t> shape() const override { return {faces_, 3}; }
+  std::string dtype() const override { return whole_->dtype(); }
+  std::vector<std::uint8_t> read(const std::vector<std::int64_t>& start, const std::vector<std::int64_t>& stop) const override { return made()->read(start, stop); }
+  const void* data() const override { return made()->data(); }
+  bool in_memory() const override { return false; }
+
+ private:
+  std::shared_ptr<const ArraySource> made() const {
+    std::lock_guard<std::mutex> l(lock_);
+    if (!made_) {
+      made_ = whole_->dtype() == "int32" ? faces_inside<std::int32_t>(*whole_, first_, count_) : faces_inside<std::int64_t>(*whole_, first_, count_);
+      if (made_->shape() != shape())
+        throw Error(code::invalid_argument, "a component's faces: " + std::to_string(made_->shape()[0]) + " inside its vertices, its rows record " + std::to_string(faces_));
+    }
+    return made_;
+  }
+  std::shared_ptr<const ArraySource> whole_;
+  std::int64_t first_, count_, faces_;
+  mutable std::mutex lock_;
+  mutable std::shared_ptr<const ArraySource> made_;
+};
 }  // namespace
 
 std::shared_ptr<const ArraySource> Manifold::placed_positions() const {
@@ -750,6 +778,8 @@ std::shared_ptr<const ArraySource> Manifold::array(const std::string& name) cons
     return sources_[view] = std::make_shared<RowsSource>(whole, *first, n);
   }
   if (!is_component) return whole;   // a made-on manifold's faces are its own
+  if (whole->dtype() != "int32" && whole->dtype() != "int64") throw Error(code::unsupported, "'" + this->name() + "': faces of type " + whole->dtype() + " are not read as a component's");
+  if (const auto faces = cells(2)) return sources_[view] = std::make_shared<const ComponentFacesSource>(whole, *first, n, *faces);   // nothing read until asked
   if (whole->dtype() == "int32") return sources_[view] = faces_inside<std::int32_t>(*whole, *first, n);
   if (whole->dtype() == "int64") return sources_[view] = faces_inside<std::int64_t>(*whole, *first, n);
   throw Error(code::unsupported, "'" + this->name() + "': faces of type " + whole->dtype() + " are not read as a component's");
