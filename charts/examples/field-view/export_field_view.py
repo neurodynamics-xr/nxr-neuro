@@ -88,6 +88,15 @@ def main(argv=None):
     ap.add_argument("--moment", type=float, required=True, help="the dipole moment, A m")
     ap.add_argument("--tolerance", type=float, required=True)
     ap.add_argument("--supersampling", type=int, required=True)
+    ap.add_argument("--current-seeds", type=int, default=400,
+                    help="the current lines' seeds on a sphere round the source, spaced so each carries the same share of the source's outflow")
+    ap.add_argument("--current-seed-radius", type=float, default=6.0, help="mm: the radius of that sphere")
+    ap.add_argument("--current-seed-spacing", type=float, default=24.0,
+                    help="mm between more seeds of the current lines on a grid filling the brain (inside the inner skull), for the far field")
+    ap.add_argument("--field-seed-offsets", type=float, nargs="+", default=[8, 16, 28, 45, 70],
+                    help="mm from the source, across its moment: where the magnetic field's lines start")
+    ap.add_argument("--field-seed-heights", type=float, nargs="+", default=[-20, 0, 20],
+                    help="mm along the moment: the planes of seeds of the magnetic field's lines")
     a = ap.parse_args(argv)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -168,7 +177,9 @@ def main(argv=None):
         "lattice": {"counts": counts.tolist(), "origin": lo.tolist(), "spacing": a.spacing},
         "choices": {"conductivity_S_per_m": {"brain": a.conductivity[0], "skull": a.conductivity[1], "scalp": a.conductivity[2], "air": 0.0},
                     "skull_thickness_mm": a.skull_thickness, "mixing": a.mixing, "moment_A_m": a.moment, "tolerance": a.tolerance,
-                    "supersampling": a.supersampling, "permeability": MU0},
+                    "supersampling": a.supersampling, "permeability": MU0, "current_seed_spacing_mm": a.current_seed_spacing, "current_seeds": a.current_seeds,
+                    "current_seed_radius_mm": a.current_seed_radius, "field_seed_offsets_mm": a.field_seed_offsets,
+                    "field_seed_heights_mm": a.field_seed_heights},
         "shells": {}, "presets": [],
     }
     for name, p, f in (("cortex", pial, pial_f), ("inner skull", inner, inner_f), ("outer skull", outer, inner_f), ("scalp", scalp, scalp_f), ("helmet", helmet, helmet_f)):
@@ -177,6 +188,33 @@ def main(argv=None):
     scene["channel_positions"] = store.add(np.array([(abs(w)[:, None] * coils[i]).sum(0) / abs(w).sum() for i, w in
                                                      ((indices[indptr[c]:indptr[c + 1]], data[indptr[c]:indptr[c + 1]]) for c in range(len(indptr) - 1))]))
     sensor_points = {k: points(v, k) for k, v in (("electrodes", electrodes), ("coils", coils))}
+
+    # the head on the lattice: a point is in the head when the cube it starts (the last point of an axis: the cube before it) is mostly inside the scalp
+    scalp_inside = values(inside_ids[2]).reshape(counts - 1)
+    clamp_index = lambda n: np.minimum(np.arange(n), n - 2)
+    in_head = scalp_inside[np.ix_(clamp_index(counts[0]), clamp_index(counts[1]), clamp_index(counts[2]))] > 0.5
+    # the box the potential is stored in: the scalp's points and two steps round them (lattice indices, inclusive)
+    box_lo = np.maximum(np.floor((scalp.min(0) - lo) / a.spacing).astype(int) - 2, 0)
+    box_hi = np.minimum(np.ceil((scalp.max(0) - lo) / a.spacing).astype(int) + 2, counts - 1)
+    box = tuple(slice(l, h + 1) for l, h in zip(box_lo, box_hi))
+    box_head = in_head[box]
+    scene["potential_volume"] = {"counts": (box_hi - box_lo + 1).tolist(), "origin": (lo + box_lo * a.spacing).tolist(), "spacing": a.spacing,
+                                 "layout": "x fastest (index = (k n_y + j) n_x + i); NaN outside the scalp"}
+    # the current lines' far-field seeds: a grid filling the brain, `--current-seed-spacing` apart, on lattice points inside the inner skull (seeds in the
+    # scalp give lines that circle the head in the scalp and hide the rest)
+    brain_inside = values(inside_ids[0]).reshape(counts - 1)
+    in_brain = brain_inside[np.ix_(clamp_index(counts[0]), clamp_index(counts[1]), clamp_index(counts[2]))] > 0.5
+    stride = max(1, int(round(a.current_seed_spacing / a.spacing)))
+    grid_idx = np.argwhere(in_brain[::stride, ::stride, ::stride]) * stride
+    head_seeds = lo + grid_idx * a.spacing
+    # the sphere's seeds: on the hemisphere the moment points into, cos(theta) = sqrt(u) for u evenly spaced, so each seed carries an equal share of a
+    # dipole's outflow (the outward flux through the sphere goes as cos(theta)); the angle round the moment by the golden angle
+    n_seeds = a.current_seeds
+    k_seed = np.arange(n_seeds)
+    cos_theta = np.sqrt((k_seed + 0.5) / n_seeds)
+    phi_seed = k_seed * np.pi * (3 - np.sqrt(5))
+    sin_theta = np.sqrt(1 - cos_theta ** 2)
+    print(f"current seeds: {len(head_seeds)} on the grid, {n_seeds} round the source; potential box {scene['potential_volume']['counts']}", flush=True)
     shell_points = {k: points(v, k) for k, v in (("cortex", pial), ("inner skull", inner), ("outer skull", outer), ("scalp", scalp))}
 
     for preset in presets:
@@ -199,6 +237,10 @@ def main(argv=None):
         # each channel's reading point and field: the |weight|-weighted mean of its coil points (gradiometer weights cancel), and their weighted sum of B (fT)
         rows = [(indices[indptr[c]:indptr[c + 1]], data[indptr[c]:indptr[c + 1]]) for c in range(len(indptr) - 1)]
         entry["meg_vectors"] = store.add(np.array([(w[:, None] * b_coils[i]).sum(0) for i, w in rows]) * 1e15)
+        phi = values(solved["potential"]).reshape(counts) * 1e6 - phi_e.mean()   # uV, average reference as the electrodes
+        stored = np.where(box_head, phi[box], np.nan).astype(np.float32)
+        entry["potential_volume"] = store.add(np.ascontiguousarray(stored.transpose(2, 1, 0)))   # x fastest
+        entry["potential_volume_range"] = [float(np.nanmin(stored)), float(np.nanmax(stored))]
         entry["shells"] = {}
         for k, at in shell_points.items():
             v = read(solved["potential"], "point", at) * 1e6
@@ -229,15 +271,21 @@ def main(argv=None):
         c = points(coarse, "slice arrows")
         entry["slice"]["arrows"] = {"positions": store.add(coarse), "electric": store.add(read(solved["electric"], "edge", c)),
                                     "current": store.add(read(solved["current"], "dual_face", c))}
-        # current lines from a ring of seeds round the source in the slice's plane and across it; B lines from seeds beside the source
-        angles = np.linspace(0, 2 * np.pi, 24, endpoint=False)
+        # current lines: from the grid filling the head and a sphere round the source, both ways (every line of the total current closes through the source)
         w = np.cross(u, v)
-        ring = preset["position"] + 3.0 * (np.cos(angles)[:, None] * v + np.sin(angles)[:, None] * w)
-        lines = made(s.do("lattice_streamlines", field=solved["current"], measure="dual_face", seeds=points(ring, "current seeds").id, step=0.5, max_steps=600, stop_fraction=1e-4))
+        axis = preset["direction"] / np.linalg.norm(preset["direction"])
+        e1 = np.cross(axis, [1.0, 0, 0] if abs(axis[0]) < 0.9 else [0, 1.0, 0]); e1 /= np.linalg.norm(e1)
+        e2 = np.cross(axis, e1)
+        sphere = (cos_theta[:, None] * axis + sin_theta[:, None] * (np.cos(phi_seed)[:, None] * e1 + np.sin(phi_seed)[:, None] * e2))
+        seeds_j = np.concatenate([preset["position"] + a.current_seed_radius * sphere, head_seeds])
+        lines = made(s.do("lattice_streamlines", field=solved["current"], measure="dual_face", seeds=points(seeds_j, "current seeds").id, step=1.0, max_steps=400, stop_fraction=1e-4))
         entry["current_lines"] = {"positions": store.add(np.asarray(s.object(lines["paths"]).array("positions"))), "line": store.add(values(lines["line"]), "int32"),
                                   "magnitude": store.add(values(lines["magnitude"]))}
-        offsets = np.array([4, 8, 14, 22, 32, 45, 60, 80], dtype=float)
-        seeds_b = np.concatenate([preset["position"] + o * w for o in offsets] + [preset["position"] - o * w for o in offsets[:3]])
+        # magnetic field lines: seeds across the moment (along w, the slice's normal) at the stated offsets, in planes at the stated heights along the moment
+        dm = preset["direction"] / np.linalg.norm(preset["direction"])
+        across = np.cross(dm, v if abs(np.dot(dm, v)) < 0.9 else u)
+        across /= np.linalg.norm(across)
+        seeds_b = np.array([preset["position"] + o * across + h * dm for h in a.field_seed_heights for o in a.field_seed_offsets])
         blines = made(s.do("lattice_streamlines", field=field["magnetic"], measure="face", seeds=points(seeds_b, "field seeds").id, step=1.0, max_steps=1500, stop_fraction=1e-6))
         entry["field_lines"] = {"positions": store.add(np.asarray(s.object(blines["paths"]).array("positions"))), "line": store.add(values(blines["line"]), "int32"),
                                 "magnitude": store.add(values(blines["magnitude"]) * 1e15)}
