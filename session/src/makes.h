@@ -172,6 +172,16 @@ Made check_shells(const std::vector<std::shared_ptr<io::classes::Manifold>>& she
 Json check_shells_parameters(const Json& arguments);
 Json check_shells_ids(const Json& arguments);
 
+/** INTERPOLATE_SENSORS (L-M23, topography interpolation; nxr::meeg::sphericalSplineMatrix, the spherical spline of Perrin et al. 1989): `from`, a points manifold (the
+ *  sensors), and `to`, a surface or points manifold in the same coordinate system (a sensor surface from the sensors' points, a sphere or hull made of them, any
+ *  surface: where the values are read). Options, stated back in the made operator's producer: `stiffness` (4: the order of the spline), `legendre_terms` (50),
+ *  `regularization` (1e-5: added to the sensors' kernel diagonal), `centre` (three numbers in the points' frame; none: the centre of the sphere fitted to the
+ *  sensors). Made: an operator (role "interpolation"), dense [to cells x from cells], from the sensors to the target: a field on the sensors, applied, is a continuous
+ *  map on the target, and the operator composes with the rest of a chain. The same inputs and options make the same id. std::invalid_argument with the reason. */
+Made interpolate_sensors(const std::shared_ptr<io::classes::Manifold>& from, const std::shared_ptr<io::classes::Manifold>& to, const Json& arguments);
+Json interpolate_sensors_parameters(const Json& arguments);
+Json interpolate_sensors_ids(const Json& arguments);
+
 /** THICKNESS (L-ME18 composite, nxr::geometry::surface_measures::thickness): `white` and `pial`, surface manifolds of one topology, and `cap` (> 0, in the positions' unit: it has no
  *  default). Made: a scalar field (role "thickness") on the pial's vertices, the mean of the distance from each white vertex to the pial and from the pial vertex to the white,
  *  capped at `cap` (the mean is capped, as the function does), in the positions' unit (the pial's coordinate system unit). std::invalid_argument with the reason. */

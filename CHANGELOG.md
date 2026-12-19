@@ -3,6 +3,9 @@
 ## Unreleased (0.5.26 to 0.5.39)
 
 ### Added
+- THE MAKE `interpolate_sensors` (L-M23, topography interpolation) and `nxr::meeg::sphericalSplineMatrix`: the spherical spline of Perrin et al. (1989) of the values at a points manifold (the sensors) onto a surface or
+  points manifold in the same coordinate system, as one dense operator [target cells x sensors] that composes with a chain; options `stiffness` (4), `legendre_terms` (50), `regularization` (1e-5), `centre` (none: the sphere
+  fitted to the sensors). Equal to MNE-Python's interpolation matrix to 1e-11 (golden on synthetic sensors). Python `Session.interpolate_sensors`, web `session.interpolate_sensors`. Tests: `test_spherical_spline`, `test_make_interpolate_sensors`.
 - THE SURFACE FIT'S TWO-PASS MASK (L-C07): options `weights_margin` (the given weights' region grown by that distance, mm), `mask_from_pial` with `pial_mask_margin` (the weights rebuilt as the interior of the
   start pial surfaces grown by that distance, mm) and `statistics_in_weights` (the intensity quantile over the voxels inside the weights). The `surface_fit` definition grows the carried mask by
   `weights_margin` (5 mm) for the first two fits, then runs a third fit (`iterations_mask`) from the second's surfaces in the mask rebuilt from their pial (`pial_mask_margin`, 5 mm), the statistics inside the mask.
@@ -168,6 +171,9 @@
 - THE SHEET DETECTOR: where thin dark sheets lie in a volume (a sulcus gap) and how wide they are. `clip`, `sheetPosition` (phase congruency of a bank's monogenic reads, a ridge across the sheet along the normal of the smoothed structure tensor) and `sheetWidth` (the mass of a blurred box at one fixed scale from the Hessian's largest eigenvalue) in `nxr/geometry/lattice_sheets.h`; THE MAKES `lattice_clip` (L-P02), `sheet_position` (L-S13) and `sheet_width` (L-ME20), on every face; THE DEFINITION `sheet_detection` (a pipeline of nodes the session runs, every value stated), tested on a stored synthetic volume against a numpy golden. A pipeline now keeps what its outputs were derived through, and a step is kept whole. L-S13 and L-ME20 are proposals for the library.
 
 ### Fixed
+- A made points manifold keeps `coordinate_system.axes` when given (three letters of R L A P S I) and fills them from the known axes of a known frame name (scs is ALS); `properties()` returns them in the C++ core, the Python
+  face and the web face (#448). Charts: `axes.draw` of a field on a product of points and a line reads the product's layout, its first factor fastest (#449); axis labels are kept as given, and the colorbar takes its
+  range from any layer coloured by the colormap, not only an Image (#450).
 - A COMPONENT'S ARRAYS ARE ITS OWN: a hemisphere of a stored cortex (a manifold with `component_of`, `from_index` and its own `n_vertices`) read the whole cortex's arrays through
   `array("positions")` and `array("faces")` (the property said a hemisphere, the array the union: Python `m.array`, and every make that reads a surface's arrays). `positions` is now
   its rows `[from_index, from_index + n_vertices)` of the parent's and `faces` the faces wholly inside them, numbered from 0; a manifold made on a component reads the component's
