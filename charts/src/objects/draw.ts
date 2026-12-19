@@ -25,7 +25,7 @@ import type { Limits } from '../limits'
 import type { FieldSource } from '../field/source'
 import { primalRankOf } from '../cellField'
 import { PointSprites } from '../PointSprites'
-import { rampSample } from '../colormap-node'
+import { colormapRgb, rampSample } from '../colormap-node'
 import type { Surface } from '../Surface'
 import type { VolumeStyle } from '../Volume'
 import type { GridPlacement } from '../placement/gridPlacement'
@@ -199,7 +199,15 @@ function drawField(axes: Axes, field: Field, options: DrawOptions): Drawable {
       if (!values.array) throw new Error(`axes.draw: ${field.name}: point sprites are coloured from the CPU values; the field is held on the device`)
       expect(field, placement.count, 1, values, 'the points')
       const [lo, hi] = options.clim ?? rangeOf(values.array), a = values.array
-      return sprites(axes, placement, (i) => { const [r, g, b] = rampSample(POINT_RAMP, (a[i]! - lo) / (hi - lo || 1)); return [r / 255, g / 255, b / 255, options.opacity ?? 1] }, options)
+      // coloured through the colormap the colorbar shows (the chosen one, else the axes'), as it is when drawn; the built-in ramp before the atlas has loaded
+      const map = options.colormap ?? axes.colormap
+      const d = sprites(axes, placement, (i) => {
+        const t = (a[i]! - lo) / (hi - lo || 1)
+        const [r, g, b] = colormapRgb(map, t) ?? rampSample(POINT_RAMP, t)
+        return [r / 255, g / 255, b / 255, options.opacity ?? 1]
+      }, options)
+      d.setColorKey([lo, hi])
+      return d
     }
     case 'product': {
       if (attribute(manifold, 'slice_of')) {

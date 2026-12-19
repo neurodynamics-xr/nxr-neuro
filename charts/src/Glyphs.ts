@@ -92,6 +92,9 @@ export interface GlyphsOptions {
  * orientation subclasses `Drawable`, as `contrib/ring` shows.
  */
 export class Glyphs extends Drawable {
+  /** true when the glyphs are coloured by a per-address value through the axes colormap (so the colorbar keys to `clim()`) */
+  private _valued = false
+  override colorKey(): Limits | null { return this._valued ? this._clim : null }
   private readonly _material: MeshBasicNodeMaterial
   private readonly _placement: Placement
   /** Live constant scale — set `.value` to resize every glyph without a rebuild. */
@@ -177,6 +180,7 @@ export class Glyphs extends Drawable {
 
     const solid = opts.color != null ? new Color(opts.color as any) : null
     this._clim = opts.clim ?? [0, 1]
+    this._valued = !solid && !!valueF
     const [d0, d1] = this._clim
     const span = d1 - d0 || 1
 

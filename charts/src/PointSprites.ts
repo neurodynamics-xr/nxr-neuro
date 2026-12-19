@@ -5,7 +5,7 @@ import { Fn, uniform, vec4, float, instanceIndex, step, abs, max, mix, positionG
 
 import { Drawable } from './Drawable'
 import type { Axes } from './Axes'
-import type { Bounds } from './limits'
+import type { Bounds, Limits } from './limits'
 import type { Placement } from './placement/Placement'
 
 /** One sprite: a centre in the drawable's local frame, a radius in SCREEN PIXELS, a core colour and a casing colour (rgba, 0..1). */
@@ -59,6 +59,11 @@ export class PointSprites extends Drawable {
   private readonly _dimsBuf: any
   /** pixels per declared pixel — a k× capture's k (`setPixelScale`) */
   private readonly _px: any = (uniform as any)(1)
+
+  private _key: Limits | null = null
+  /** the value range the sprites' core colours were taken from through the axes colormap (the colorbar then states it); null: their colours are their own */
+  setColorKey(clim: Limits | null): void { this._key = clim }
+  override colorKey(): Limits | null { return this._key }
 
   /** the radii are in device pixels: a k× capture draws them k× */
   override setPixelScale(k: number): void { this._px.value = Math.max(0.01, k); this.invalidate() }

@@ -306,9 +306,12 @@ export class Axes extends GraphicsObject implements AxesLike {
   /** The 3-D orientation letters as drawn now (`AxesCube.letters`), or none (a 2-D axes, or no named view) — what a print paints from data. */
   orientationLetters(): ReturnType<AxesCube['letters']> { return this.chrome instanceof AxesCube ? this.chrome.letters(this) : [] }
 
-  /** The value range the colorbar maps — the first Image's value range, or [0,1]. */
+  /** The value range the colorbar maps — the first visible layer that colours by the colormap (an Image, glyphs or points coloured by value), or [0,1]. */
   colorbarClim(): Limits {
-    for (const d of this._drawables) if (d instanceof Image) return d.clim()
+    for (const d of this._drawables) {
+      const key = d.visible ? d.colorKey() : null
+      if (key) return key
+    }
     return [0, 1]
   }
 
