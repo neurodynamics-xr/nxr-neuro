@@ -843,6 +843,7 @@ condition's channel file, the surface its kernels index, a template's only corte
 |---|---|---|
 | `nxr-neuro delete dataset` | Delete a dataset: its folder, inside the folder given by `--datastore`. | `dataset delete` |
 | `nxr-neuro delete subject` | Delete a subject, or one of its nodes (`--node CLASS:NAME`), from a dataset. | `subject delete` |
+| `nxr-neuro delete object` | Delete one stored object of a subject by its name or id: its rows and array files together, what is made only from it with it; refused, naming them, while another object uses it. | `subject object` |
 
 ### `compact`: Compact a dataset
 
@@ -956,6 +957,8 @@ selections that read it. The old `--node NAME` form (a store path, or a name) is
 `CLASS:NAME` forms. A catalogue's node is deleted in its package; deleting a whole subject still needs a one-database dataset. **`--by TEXT`** (`by` in Python and JavaScript) deletes the node only
 if that author saved it: its `created_by`, as `add <class> --by` records it (a node added without `--by` has the program as its author). A node another author saved is refused (`invalid_argument`),
 naming its author, and nothing is deleted, so a client deletes only what it saved. Without `--by` any node is deleted, as before; `--by` without `--node` is refused.
+
+**`delete object --object NAME_OR_ID`** (2026-12-19; `nn.delete.object`) removes one stored object of a subject whatever its class and wherever it is held: a row of the subject's tables (then as `delete subject --node CLASS:NAME`), or an object the package's object store alone holds (a pipeline's outputs, which that verb cannot name): its rows, its names and its array files (`objects/<id>/...`) together. What is made only from it goes with it: its placement (the field of its positions) and the objects made from it and nothing else that nothing else uses. An object another object uses is refused, naming those objects, and nothing is deleted. A name several classes hold is refused, naming the `CLASS:NAME` forms. The operator object it was made by is a shared record of the operation and stays. `Dataset.absent_subjects()` names the catalogued subjects whose package is not on disk (`subjects()` lists the others). A made surface or points that state no coordinate system are refused by `store` with the reason: the subject's reference frame is never given to them silently (#413).
 
 **`delete subject --node measurement:SELECTION:MEASURE`** (2026-12-01) removes one measure of a selection: its `selection_measurement` rows (schema-56 data only; the Field form of a measurement is not yet removed by this verb) (every row of that measure on the
 selection, narrowed by `--of-field F` or `--of-statistic S` and `--rows-on M`) and the arrays only they name (`deleting_rows`, D164: a path a remaining row names stays). The

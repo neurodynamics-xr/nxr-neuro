@@ -171,6 +171,16 @@ int subject_main(const std::vector<std::string>& argv) {
     }).result);
     return 0;
   }
+  if (action == "object") {   // `delete object`: one stored object by name or id, its rows and array files together (task::delete_object)
+    const Args a = parse(prog, rest, {"--dataset", "--subject", "--object"}, {}, {"--dataset", "--subject", "--object"});
+    task::DeleteObjectRequest rq;
+    rq.dataset = a.get("--dataset");
+    rq.subject = a.get("--subject");
+    rq.object = a.get("--object");
+    rq.created_by = stamp();
+    emit_result(call(prog, [&] { return task::delete_object(rq, progress()); }).result);
+    return 0;
+  }
   if (action != "create" && action != "delete") throw Usage("nxr-neuro subject: error: argument action: invalid choice: '" + action + "' (choose from 'create', 'list', 'show', 'delete')");
   if (action == "create") {
     const Args a = parse(prog, rest, {"--dataset", "--name", "--kind"}, {}, {"--dataset", "--name"});

@@ -171,6 +171,15 @@ struct MeasurementWhich { std::optional<std::string> of_field, of_statistic, row
 CommandResult delete_node(DatasetWriter& ds, const std::string& subject, const std::string& node, const std::string& created_by, const std::optional<std::string>& by = std::nullopt,
                           const MeasurementWhich& which = {});
 
+/** `delete object`: ONE STORED OBJECT of a subject, by its name or id, whatever class it is and wherever it is held (a row of the subject's tables, or the object store
+ *  alone, as a pipeline's outputs are): its rows and its array files go together. What is made ONLY from it goes with it: its placement (the field of its positions), and the
+ *  objects made from it and nothing else, which nothing else uses. Refused, with the reason and nothing deleted, while another object uses it: those are named, and deleted
+ *  first by the caller. A name several classes hold is refused, naming the CLASS:NAME forms of `delete subject --node`. The result lists what was removed. */
+struct DeleteObjectRequest {
+  std::string dataset, subject, object, created_by;
+};
+CommandResult delete_object(const DeleteObjectRequest& request, const Progress& progress = {});
+
 /** `read subject` (docs/specs/2026-11-20-data-layer-queries.md, 3.1): every node's DESCRIPTION, no arrays, as nxr-neuro's typed model: {schema: "nxr-neuro-subject@1", subject: {id, name, kind, template},
  *  manifolds, fields, selections, operators, statistics, dictionaries, spaces, acquisitions: [description...]} (only the `classes` asked for), each node named and nested, never a table row (docs/reference.md,
  *  "Queries over a dataset"); with `related`, `related`: [{subject, kind, relation, description}] for the subjects this one refers to (its template, the owners of the manifolds its operators map between

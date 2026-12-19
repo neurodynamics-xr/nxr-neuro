@@ -395,6 +395,13 @@ inline task::CommandResult command(const std::string& verb, const std::string& n
     q.rows_on = o.maybe("rows_on");
     q.created_by = created_by;
     call([&] { return task::delete_subject(q); });
+  } else if (c == "delete object") {
+    task::DeleteObjectRequest q;
+    q.dataset = o.str("dataset");
+    q.subject = o.str("subject");
+    q.object = o.str("object");
+    q.created_by = created_by;
+    call([&] { return task::delete_object(q, progress); });
   } else if (c == "add surface") {
     task::AddSurfaceRequest q;
     q.dataset = o.str("dataset");

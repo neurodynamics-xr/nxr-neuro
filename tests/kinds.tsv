@@ -449,3 +449,4 @@ test_open_object_files	unit
 test_session_types_makes	unit
 test_store_without_frame	unit
 test_dataset_absent_subject	unit
+test_delete_object	unit

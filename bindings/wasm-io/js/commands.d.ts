@@ -311,6 +311,13 @@ export interface DeleteSubjectOptions {
   /** receives each progress line the command prints, as an object */
   progress?: (line: Record<string, unknown>) => void;
 }
+export interface DeleteObjectOptions {
+  dataset: string | number;
+  object: string | number;
+  subject: string | number;
+  /** receives each progress line the command prints, as an object */
+  progress?: (line: Record<string, unknown>) => void;
+}
 export interface DeleteReplacedOptions {
   dataset: string | number;
   subject: string | number;
@@ -1282,6 +1289,7 @@ export interface Verbs {
   delete: {
     dataset: (options: DeleteDatasetOptions) => Promise<Result>;
     subject: (options: DeleteSubjectOptions) => Promise<Result>;
+    object: (options: DeleteObjectOptions) => Promise<Result>;
     replaced: (options: DeleteReplacedOptions) => Promise<Result>;
   };
   recover: {

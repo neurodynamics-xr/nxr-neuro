@@ -244,6 +244,7 @@ R"TBL(--min-area	M2	Smallest patch kept.	none	m^2
 --name@create subject	NAME	Name of the new subject in the dataset.	required	-
 --name@delete dataset	NAME	Name of the dataset's folder to delete, inside the folder given by --datastore	required	-
 --subject@delete replaced	NAME	The subject whose kept copies are listed or dropped.	required	-
+--object@delete object	NAME	The object to delete: its name in the subject, or its id, whatever class it is (a manifold, field, selection or operator) and wherever it is held. What is made only from it, and its placement, are deleted with it; an object that other objects use is refused, naming them.	required	-
 --dataset@delete replaced	PATH	The dataset holding the subject.	required	-
 --yes@delete replaced		Drop the superseded copies; without it they are only listed (a dry run).	off	-
 --name@import covariance	NAME	Name of the stored statistic.	<condition>_noise_covariance or <condition>_data_covariance	-
@@ -1037,6 +1038,12 @@ old: subject delete
 alias: refused
 summary: Delete a subject, or one of its nodes (--node CLASS:NAME, or measurement:SELECTION:MEASURE), from a dataset.
 opts: --by --dataset* --node --of-field --of-statistic --rows-on --subject*
+)TBL",
+R"TBL(@ delete object
+old: subject object
+alias: refused
+summary: Delete one stored object of a subject by its name or id: its rows and array files together, what is made only from it with it; refused, naming them, while another object uses it.
+opts: --dataset* --object* --subject*
 )TBL",
 R"TBL(@ delete replaced
 old: subject replaced

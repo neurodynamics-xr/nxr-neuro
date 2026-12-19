@@ -410,6 +410,58 @@ std::vector<std::string> ObjectStore::operators_taking(const std::string& manifo
   return out;
 }
 
+std::vector<std::string> ObjectStore::users_of(const std::string& object_id) const {
+  std::set<std::string> out;
+  const auto add = [&](const char* sql, std::size_t binds) {
+    const std::vector<Value> params(binds, Value(object_id));
+    for (const auto& r : db_.all(sql, params)) out.insert(text(r, "id"));
+  };
+  add("SELECT object_id AS id FROM input WHERE input_id = ?", 1);
+  add("SELECT object_id AS id FROM factor WHERE manifold_id = ? AND object_id <> ?", 2);
+  add("SELECT object_id AS id FROM field WHERE values_in = ? OR coordinate_system = ? OR connection_from = ?", 3);
+  add("SELECT object_id AS id FROM selection WHERE lookup = ?", 1);
+  add("SELECT object_id AS id FROM operator WHERE (in_manifold_id = ? OR out_manifold_id = ?) AND object_id <> ?", 3);
+  add("SELECT id FROM object WHERE operator_id = ? AND id <> ?", 2);
+  out.erase(object_id);
+  return {out.begin(), out.end()};
+}
+
+std::vector<std::string> ObjectStore::remove(const std::string& id) {
+  if (!writable_) throw Error(code::invalid_argument, "the object store is open read only");
+  const auto kept = object(id);
+  if (!kept) throw Error(code::not_found, "no object " + id + " in the store");
+  if (const auto users = users_of(id); !users.empty()) {
+    std::string list;
+    for (const auto& u : users) list += (list.empty() ? "" : ", ") + u;
+    throw Error(code::invalid_argument, "object " + id + " is used by " + list + ": delete those first (nothing was deleted)");
+  }
+  std::vector<std::string> paths;
+  if (kept->home.empty())
+    for (const auto& a : kept->arrays)
+      if (a.contains("path") && a["path"].is_string() && a["path"].get<std::string>().rfind("memory:", 0) != 0) paths.push_back(a["path"].get<std::string>());
+  db_.execute("BEGIN IMMEDIATE");
+  try {
+    db_.execute("DELETE FROM from_56_name WHERE row_id IN (SELECT row_id FROM from_56 WHERE object_id = ?)", {id});
+    db_.execute("DELETE FROM from_56 WHERE object_id = ?", {id});
+    db_.execute("DELETE FROM ref WHERE object_id = ?", {id});
+    db_.execute("DELETE FROM input WHERE object_id = ?", {id});
+    db_.execute("DELETE FROM array WHERE object_id = ?", {id});
+    db_.execute("DELETE FROM factor WHERE object_id = ?", {id});
+    db_.execute("DELETE FROM point_label WHERE manifold_id = ?", {id});
+    db_.execute("DELETE FROM grid WHERE manifold_id = ?", {id});
+    db_.execute("DELETE FROM homology WHERE manifold_id = ?", {id});
+    for (const char* table : {"field", "selection", "operator"}) db_.execute(std::string("DELETE FROM ") + table + " WHERE object_id = ?", {id});
+    db_.execute("DELETE FROM cells WHERE manifold_id = ?", {id});
+    db_.execute("DELETE FROM manifold WHERE object_id = ?", {id});
+    db_.execute("DELETE FROM object WHERE id = ?", {id});
+    db_.execute("COMMIT");
+  } catch (...) {
+    db_.execute("ROLLBACK");
+    throw;
+  }
+  return paths;
+}
+
 void ObjectStore::set_ref(const RefScope& s, const std::string& name, const std::string& object_id) {
   if (name.empty()) throw Error(code::invalid_argument, "a ref has a name");
   db_.execute("INSERT INTO ref (subject_id, acquisition_id, name, object_id, set_utc) VALUES (?, ?, ?, ?, ?) "

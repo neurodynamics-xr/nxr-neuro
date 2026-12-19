@@ -39,6 +39,7 @@ export const COMMANDS = [
   ["list", "subjects", "", "dataset* subjects where"],
   ["show", "subject", "", "dataset* subject*"],
   ["delete", "subject", "", "by dataset* node of_field of_statistic rows_on subject*"],
+  ["delete", "object", "", "dataset* object* subject*"],
   ["delete", "replaced", "", "dataset* subject* yes!"],
   ["add", "surface", "file?", "atlas_codes atlases by coordinate_system dataset* faces left_vertices name no_primary! primary! scale sphere subject* vertices"],
   ["list", "recordings", "", "dataset* subject*"],

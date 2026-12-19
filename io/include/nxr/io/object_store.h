@@ -120,6 +120,16 @@ class ObjectStore {
   // the operators whose input is on `manifold_id` (or on any manifold)
   std::vector<std::string> operators_taking(const std::string& manifold_id) const;
 
+  // THE OBJECTS THAT USE `object_id` (each once): the ones made from it (an input of their derivation), the fields and selections lying on it, the fields reading
+  // its points or taking it as their coordinate system or connection, the selections reading it as their lookup, the operators between it and another manifold,
+  // and the objects it is the operator of. The rows are read through their indexes; no array is read.
+  std::vector<std::string> users_of(const std::string& object_id) const;
+  // DELETE ONE OBJECT's rows: its names, its derivation's inputs, its type, its cells, factors, arrays, labels, grid and Betti rows, and the object itself, in one
+  // transaction. Returns the store-relative paths of the arrays it held in this package (those of an object another package holds are not). Refused, with the
+  // reason and nothing deleted, while another object uses it (users_of): the caller deletes those first. The operator object it was made by is a shared record
+  // of the operation (a library operator, every object made by it) and stays.
+  std::vector<std::string> remove(const std::string& object_id);
+
   // names
   void set_ref(const RefScope& scope, const std::string& name, const std::string& object_id);
   void remove_ref(const RefScope& scope, const std::string& name);
