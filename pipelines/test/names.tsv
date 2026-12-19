@@ -47,7 +47,7 @@ node	meeg.lcmv	-	composite
 node	meeg.minimum_norm	-	composite
 node	meeg.noise_covariance	-	composite
 node	spectral.phase_gradient	-	composite
-node	meeg.positions_transition	-	composite
+node	geometry.positions_transition	-	composite
 node	statistics.region_pca	-	composite
 node	statistics.region_pca_basis	-	composite
 node	spectral.source_band_power	-	composite
@@ -409,7 +409,7 @@ retired	frame.project	graphnode	geometry.frame_project
 retired	frame.rotate	graphnode	geometry.frame_rotate
 retired	hodge.speed_spectrum	node	spectral.speed_spectrum
 retired	hodge.weights	node	spectral.hodge_weights
-retired	positions.transition	node	meeg.positions_transition
+retired	positions.transition	node	geometry.positions_transition
 retired	quadrature.source_pairs	node	spectral.source_planes
 retired	rotary.pair	node	operators.linear_map
 retired	signal.pair_series	node	operators.linear_map

@@ -1680,7 +1680,7 @@ const std::map<std::string, std::string>& retired_steps() {
       {"flow.velocity", "optimisation.optical_flow_velocity"},
       {"hodge.speed_spectrum", "spectral.speed_spectrum"},
       {"hodge.weights", "spectral.hodge_weights"},
-      {"positions.transition", "meeg.positions_transition"},
+      {"positions.transition", "geometry.positions_transition"},
       {"quadrature.source_pairs", "spectral.source_planes"},
       {"rotary.pair", "operators.linear_map"}, {"signal.pair_series", "operators.linear_map"},
       {"statistic.pca", "statistics.pca"},

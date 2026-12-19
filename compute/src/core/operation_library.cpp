@@ -1202,7 +1202,7 @@ const std::vector<OperationDeclaration> kLibrary = {
    {{"C++", "channelPositions", "compute/include/nxr/meeg/sensors/channels.h"},
     {"C++", "meeg.channel_positions", "pipelines/src/sensor_surface_steps.cpp"},
     {"C++", "geometry.fiber_ends", "pipelines/src/connectome_steps.cpp"},
-    {"C++", "meeg.positions_transition", "pipelines/src/partition_steps.cpp"},
+    {"C++", "geometry.positions_transition", "pipelines/src/partition_steps.cpp"},
     {"C++", "positions_transition", "pipelines/definitions/positions_transition.yaml"},
     {"C++", "carry_by_transition", "session/src/makes.cpp"},
     {"C++", "tenFive", "compute/include/nxr/meeg/sensors/montage.h"},
