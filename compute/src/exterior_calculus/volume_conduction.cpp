@@ -6,6 +6,8 @@
 #include <limits>
 #include <stdexcept>
 
+#include <Eigen/Dense>
+
 #include "nxr/core/parallel.h"
 #include "nxr/linear_algebra/pcg.h"
 
@@ -266,20 +268,301 @@ std::vector<double> readAtPoints(const Locator& locator, const std::vector<std::
 }
 
 std::vector<double> cellCurrents(const std::vector<double>& positions, const std::vector<std::int32_t>& tetrahedra, const std::vector<double>& conductivity,
-                                 const std::vector<double>& potential) {
+                                 const std::vector<double>& potential, const std::vector<double>& added) {
   const std::size_t M = tetrahedra.size() / 4;
+  if (!added.empty() && added.size() != 3 * M) throw std::invalid_argument("cellCurrents: the added gradient integrals are [m x 3], one a tetrahedron");
   std::vector<double> J(3 * M, 0.0);
   for (std::size_t t = 0; t < M; ++t) {
     if (!(conductivity[t] > 0)) continue;
     double g[4][3];
-    gradientsOf(positions, tetrahedra, t, g);
+    const double volume = gradientsOf(positions, tetrahedra, t, g);
     for (int a = 0; a < 3; ++a) {
       double d = 0;
       for (int r = 0; r < 4; ++r) d += potential[static_cast<std::size_t>(tetrahedra[4 * t + static_cast<std::size_t>(r)])] * g[r][a];
+      if (!added.empty()) d += added[3 * t + static_cast<std::size_t>(a)] / volume;
       J[3 * t + static_cast<std::size_t>(a)] = -conductivity[t] * d;
     }
   }
   return J;
+}
+
+// ── the source models
+const char* sourceName(Source source) {
+  switch (source) {
+    case Source::partial_integration: return "partial_integration";
+    case Source::saint_venant: return "saint_venant";
+    case Source::multipolar_venant: return "multipolar_venant";
+    case Source::subtraction: return "subtraction";
+  }
+  return "";
+}
+Source sourceOf(const std::string& name) {
+  for (const Source s : {Source::partial_integration, Source::saint_venant, Source::multipolar_venant, Source::subtraction})
+    if (name == sourceName(s)) return s;
+  throw std::invalid_argument("the source model '" + name + "' is none of partial_integration, saint_venant, multipolar_venant, subtraction");
+}
+
+VertexStar vertexStar(const std::vector<std::int32_t>& tetrahedra, std::int64_t vertices) {
+  VertexStar star;
+  star.start.assign(static_cast<std::size_t>(vertices) + 1, 0);
+  for (const std::int32_t v : tetrahedra) ++star.start[static_cast<std::size_t>(v) + 1];
+  for (std::size_t v = 0; v < static_cast<std::size_t>(vertices); ++v) star.start[v + 1] += star.start[v];
+  star.items.resize(tetrahedra.size());
+  std::vector<std::int64_t> fill(star.start.begin(), star.start.end() - 1);
+  for (std::size_t k = 0; k < tetrahedra.size(); ++k) star.items[static_cast<std::size_t>(fill[static_cast<std::size_t>(tetrahedra[k])]++)] = static_cast<std::int32_t>(k / 4);
+  return star;
+}
+
+namespace {
+const double* point(const std::vector<double>& positions, std::int32_t v) { return &positions[3 * static_cast<std::size_t>(v)]; }
+bool sameConductivity(double a, double b) { return std::abs(a - b) <= 1e-9 * std::max(std::abs(a), std::abs(b)); }
+}  // namespace
+
+std::vector<double> venantSource(const Locator& locator, const std::vector<double>& positions, const std::vector<std::int32_t>& tetrahedra,
+                                 const std::vector<double>& conductivity, const VertexStar& star, const Triple& position, const Triple& moment, bool multipolar,
+                                 const VenantOptions& o) {
+  if (!(o.referenceLength > 0)) throw std::invalid_argument("venantSource: the reference length is above 0 (mm)");
+  if (o.weightingExponent < 0) throw std::invalid_argument("venantSource: the weighting exponent is 0 or more");
+  if (!(o.relaxation >= 0)) throw std::invalid_argument("venantSource: the relaxation is 0 or more");
+  if (!multipolar && o.moments < 2) throw std::invalid_argument("venantSource: the moments reach at least order 1 (moments 2 or more)");
+  const Locator::Found f = locator.locate(position);
+  if (f.tetrahedron < 0 || f.least < -1e-9) throw std::invalid_argument("venantSource: no tetrahedron holds the dipole's position");
+  const auto T0 = static_cast<std::size_t>(f.tetrahedron);
+  const double sigma0 = conductivity[T0];
+  if (!(sigma0 > 0)) throw std::invalid_argument("venantSource: the dipole lies in a tetrahedron that does not conduct");
+  // the closest vertex of the dipole's tetrahedron, and the vertices of the tetrahedra around it (of the dipole's conductivity when restricted)
+  std::int32_t closest = tetrahedra[4 * T0];
+  double best = std::numeric_limits<double>::infinity();
+  for (int r = 0; r < 4; ++r) {
+    const std::int32_t v = tetrahedra[4 * T0 + static_cast<std::size_t>(r)];
+    const double* x = point(positions, v);
+    const double d = (x[0] - position[0]) * (x[0] - position[0]) + (x[1] - position[1]) * (x[1] - position[1]) + (x[2] - position[2]) * (x[2] - position[2]);
+    if (d < best) { best = d; closest = v; }
+  }
+  std::vector<std::int32_t> nodes;
+  for (std::int64_t q = star.start[static_cast<std::size_t>(closest)]; q < star.start[static_cast<std::size_t>(closest) + 1]; ++q) {
+    const auto t = static_cast<std::size_t>(star.items[static_cast<std::size_t>(q)]);
+    if (!(conductivity[t] > 0) || (o.restrict && !sameConductivity(conductivity[t], sigma0))) continue;
+    for (int r = 0; r < 4; ++r) nodes.push_back(tetrahedra[4 * t + static_cast<std::size_t>(r)]);
+  }
+  std::sort(nodes.begin(), nodes.end());
+  nodes.erase(std::unique(nodes.begin(), nodes.end()), nodes.end());
+  const auto V = static_cast<Eigen::Index>(nodes.size());
+  Eigen::MatrixXd offsets(3, V);   // (x_k - r0) / a
+  for (Eigen::Index k = 0; k < V; ++k) {
+    const double* x = point(positions, nodes[static_cast<std::size_t>(k)]);
+    for (int a = 0; a < 3; ++a) offsets(a, k) = (x[a] - position[static_cast<std::size_t>(a)]) / o.referenceLength;
+  }
+  const double a_metres = o.referenceLength * 1e-3;
+  Eigen::MatrixXd moments;
+  Eigen::VectorXd wanted;
+  if (multipolar) {   // the multipole expansion to second order: monopole, dipole, the traceless quadrupole
+    moments.resize(10, V);
+    wanted = Eigen::VectorXd::Zero(10);
+    moments.row(0).setOnes();
+    for (int a = 0; a < 3; ++a) {
+      moments.row(1 + a) = offsets.row(a);
+      wanted(1 + a) = moment[static_cast<std::size_t>(a)] / a_metres;
+    }
+    const Eigen::RowVectorXd squared = offsets.colwise().squaredNorm();
+    for (int a = 0; a < 3; ++a) {
+      moments.row(4 + a) = 3 * offsets.row(a).cwiseProduct(offsets.row(a)) - squared;
+      moments.row(7 + a) = 3 * offsets.row(a).cwiseProduct(offsets.row((a + 1) % 3));
+    }
+  } else {   // the moments of every exponent below `moments` on each axis (mixed or not)
+    std::vector<std::array<int, 3>> exponents;
+    for (int i = 0; i < o.moments; ++i)
+      for (int j = 0; j < o.moments; ++j)
+        for (int k = 0; k < o.moments; ++k)
+          if (o.mixedMoments || (i > 0) + (j > 0) + (k > 0) <= 1) exponents.push_back({i, j, k});
+    const auto E = static_cast<Eigen::Index>(exponents.size());
+    moments.resize(E, V);
+    wanted = Eigen::VectorXd::Zero(E);
+    for (Eigen::Index e = 0; e < E; ++e) {
+      const auto& x = exponents[static_cast<std::size_t>(e)];
+      for (Eigen::Index k = 0; k < V; ++k) moments(e, k) = std::pow(offsets(0, k), x[0]) * std::pow(offsets(1, k), x[1]) * std::pow(offsets(2, k), x[2]);
+      if (x[0] + x[1] + x[2] == 1) wanted(e) = moment[static_cast<std::size_t>(x[0] == 1 ? 0 : x[1] == 1 ? 1 : 2)] / a_metres;
+    }
+  }
+  Eigen::VectorXd weights(V);
+  for (Eigen::Index k = 0; k < V; ++k) weights(k) = std::pow(offsets.col(k).norm(), o.weightingExponent);
+  Eigen::MatrixXd system = moments.transpose() * moments;
+  system.diagonal() += o.relaxation * weights.cwiseProduct(weights);
+  const Eigen::VectorXd charges = system.colPivHouseholderQr().solve(moments.transpose() * wanted);
+  std::vector<double> rhs(star.start.size() - 1, 0.0);
+  for (Eigen::Index k = 0; k < V; ++k) rhs[static_cast<std::size_t>(nodes[static_cast<std::size_t>(k)])] += charges(k);
+  return rhs;
+}
+
+Triple triangleInverseSquareIntegral(const Triple& A, const Triple& B, const Triple& C, const Triple& r0) {
+  const Eigen::Vector3d x[3] = {{A[0], A[1], A[2]}, {B[0], B[1], B[2]}, {C[0], C[1], C[2]}};
+  const Eigen::Vector3d o(r0[0], r0[1], r0[2]);
+  Eigen::Vector3d n = (x[1] - x[0]).cross(x[2] - x[0]);
+  n.normalize();
+  const Eigen::Vector3d a = x[0] - o, b = x[1] - o, c = x[2] - o;
+  const double la = a.norm(), lb = b.norm(), lc = c.norm();
+  // the signed solid angle (Van Oosterom and Strackee 1983): the integral of n . (x - r0) / |x - r0|^3
+  const double angle = 2 * std::atan2(a.dot(b.cross(c)), la * lb * lc + a.dot(b) * lc + a.dot(c) * lb + b.dot(c) * la);
+  Eigen::Vector3d out = n * angle;
+  // the part in the plane: - the boundary integral of (1 / |x - r0|) times the edge's outward normal in the plane
+  const Eigen::Vector3d centre = (x[0] + x[1] + x[2]) / 3;
+  const double lengths[3] = {la, lb, lc};
+  for (int i = 0; i < 3; ++i) {
+    const Eigen::Vector3d& p = x[i];
+    const Eigen::Vector3d& q = x[(i + 1) % 3];
+    const Eigen::Vector3d e = q - p;
+    const double L = e.norm();
+    Eigen::Vector3d outward = e.cross(n).normalized();
+    if (outward.dot(centre - p) > 0) outward = -outward;
+    const double rp = lengths[i], rq = lengths[(i + 1) % 3];
+    // log((rp + rq + L) / (rp + rq - L)), with rp + rq - L written without cancellation
+    const double sum = rp + rq, gap = (sum * sum - L * L) / (sum + L);
+    out -= outward * std::log((sum + L) / gap);
+  }
+  return {out(0), out(1), out(2)};
+}
+
+std::vector<double> unboundedPotential(const std::vector<double>& points, const Triple& r0, const Triple& Q, double sigma) {
+  std::vector<double> out(points.size() / 3);
+  for (std::size_t p = 0; p < out.size(); ++p) {
+    const double d[3] = {(points[3 * p] - r0[0]) * 1e-3, (points[3 * p + 1] - r0[1]) * 1e-3, (points[3 * p + 2] - r0[2]) * 1e-3};
+    const double n2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+    out[p] = (Q[0] * d[0] + Q[1] * d[1] + Q[2] * d[2]) / (4 * kPi * sigma * n2 * std::sqrt(n2));
+  }
+  return out;
+}
+
+namespace {
+// Gauss-Legendre nodes and weights on [0, 1] (Newton on P_n from the Chebyshev guesses)
+void gaussLegendre(int n, std::vector<double>& nodes, std::vector<double>& weights) {
+  nodes.assign(static_cast<std::size_t>(n), 0);
+  weights.assign(static_cast<std::size_t>(n), 0);
+  for (int i = 0; i < n; ++i) {
+    double x = std::cos(kPi * (i + 0.75) / (n + 0.5)), derivative = 1;
+    for (int step = 0; step < 100; ++step) {
+      double p0 = 1, p1 = x;
+      for (int k = 2; k <= n; ++k) {
+        const double p2 = ((2 * k - 1) * x * p1 - (k - 1) * p0) / k;
+        p0 = p1;
+        p1 = p2;
+      }
+      if (n == 1) { p1 = x; p0 = 1; }
+      derivative = n * (x * p1 - p0) / (x * x - 1);
+      const double dx = p1 / derivative;
+      x -= dx;
+      if (std::abs(dx) < 1e-16) break;
+    }
+    nodes[static_cast<std::size_t>(i)] = (1 - x) / 2;
+    weights[static_cast<std::size_t>(i)] = 1 / ((1 - x * x) * derivative * derivative);   // 2 / ((1 - x^2) P'^2), halved for [0, 1]
+  }
+}
+}  // namespace
+
+namespace {
+constexpr int kFaceOf[4][3] = {{1, 2, 3}, {0, 3, 2}, {0, 1, 3}, {0, 2, 1}};   // the face opposite each vertex
+// the tetrahedron on the other side of face r (opposite vertex r) of tetrahedron t, or -1
+std::int64_t neighbourAcross(const std::vector<std::int32_t>& tetrahedra, const VertexStar& star, std::size_t t, int r) {
+  const std::int32_t va = tetrahedra[4 * t + static_cast<std::size_t>(kFaceOf[r][0])], vb = tetrahedra[4 * t + static_cast<std::size_t>(kFaceOf[r][1])],
+                     vc = tetrahedra[4 * t + static_cast<std::size_t>(kFaceOf[r][2])];
+  for (std::int64_t q = star.start[static_cast<std::size_t>(va)]; q < star.start[static_cast<std::size_t>(va) + 1]; ++q) {
+    const auto s = static_cast<std::size_t>(star.items[static_cast<std::size_t>(q)]);
+    if (s == t) continue;
+    int found = 0;
+    for (int k = 0; k < 4; ++k) {
+      const std::int32_t w = tetrahedra[4 * s + static_cast<std::size_t>(k)];
+      found += (w == vb) + (w == vc);
+    }
+    if (found == 2) return static_cast<std::int64_t>(s);
+  }
+  return -1;
+}
+}  // namespace
+
+SubtractionSource subtractionSource(const Locator& locator, const std::vector<double>& positions, const std::vector<std::int32_t>& tetrahedra,
+                                    const std::vector<double>& conductivity, const VertexStar& star, const Triple& position, const Triple& moment,
+                                    int boundaryQuadrature) {
+  if (boundaryQuadrature < 1) throw std::invalid_argument("subtractionSource: the boundary quadrature has at least 1 point an axis");
+  const Locator::Found f = locator.locate(position);
+  if (f.tetrahedron < 0 || f.least < -1e-9) throw std::invalid_argument("subtractionSource: no tetrahedron holds the dipole's position");
+  const std::size_t M = tetrahedra.size() / 4;
+  SubtractionSource out;
+  out.conductivity = conductivity[static_cast<std::size_t>(f.tetrahedron)];
+  if (!(out.conductivity > 0)) throw std::invalid_argument("subtractionSource: the dipole lies in a tetrahedron that does not conduct");
+  const double sigma = out.conductivity, scale = 1 / (4 * kPi * sigma);
+  const Triple r0{position[0] * 1e-3, position[1] * 1e-3, position[2] * 1e-3};
+  const auto& kFace = kFaceOf;
+  auto metres = [&](std::int32_t v) { const double* x = point(positions, v); return Triple{x[0] * 1e-3, x[1] * 1e-3, x[2] * 1e-3}; };
+  // int_T grad u_inf = sum over the faces of n_out int_F u_inf, int_F u_inf = Q . int_F (x - r0) / |x - r0|^3 / (4 pi sigma), exact
+  out.gradientIntegrals.assign(3 * M, 0.0);
+  // the conductor's boundary faces: (tetrahedron, opposite vertex) with no other conducting tetrahedron on the face
+  std::vector<std::uint8_t> boundary(4 * M, 0);
+  core::forRanges(static_cast<std::int64_t>(M), core::processThreads(), [&](std::int64_t begin, std::int64_t end) {
+    for (std::int64_t T = begin; T < end; ++T) {
+      const auto t = static_cast<std::size_t>(T);
+      if (!(conductivity[t] > 0)) continue;
+      Eigen::Vector3d x[4];
+      for (int r = 0; r < 4; ++r) { const Triple p = metres(tetrahedra[4 * t + static_cast<std::size_t>(r)]); x[r] = {p[0], p[1], p[2]}; }
+      Eigen::Vector3d total = Eigen::Vector3d::Zero();
+      for (int r = 0; r < 4; ++r) {
+        const Eigen::Vector3d& a = x[kFace[r][0]];
+        const Eigen::Vector3d& b = x[kFace[r][1]];
+        const Eigen::Vector3d& c = x[kFace[r][2]];
+        Eigen::Vector3d normal = (b - a).cross(c - a).normalized();
+        if (normal.dot(a - x[r]) < 0) normal = -normal;   // outward: away from the opposite vertex
+        const Triple v = triangleInverseSquareIntegral({a(0), a(1), a(2)}, {b(0), b(1), b(2)}, {c(0), c(1), c(2)}, r0);
+        total += normal * (scale * (moment[0] * v[0] + moment[1] * v[1] + moment[2] * v[2]));
+        // the face on the boundary? no other conducting tetrahedron holds its three vertices
+        const std::int64_t other = neighbourAcross(tetrahedra, star, t, r);
+        boundary[4 * t + static_cast<std::size_t>(r)] = (other < 0 || !(conductivity[static_cast<std::size_t>(other)] > 0)) ? 1 : 0;
+      }
+      for (int a = 0; a < 3; ++a) out.gradientIntegrals[3 * t + static_cast<std::size_t>(a)] = total(a);
+    }
+  });
+  // the volume part: sum_T (sigma_inf - sigma_T) (int_T grad u_inf) . grad lambda_i
+  out.rhs.assign(star.start.size() - 1, 0.0);
+  for (std::size_t t = 0; t < M; ++t) {
+    if (!(conductivity[t] > 0) || sameConductivity(conductivity[t], sigma)) continue;
+    double g[4][3];
+    gradientsOf(positions, tetrahedra, t, g);
+    const double* I = &out.gradientIntegrals[3 * t];
+    for (int r = 0; r < 4; ++r)
+      out.rhs[static_cast<std::size_t>(tetrahedra[4 * t + static_cast<std::size_t>(r)])] += (sigma - conductivity[t]) * (I[0] * g[r][0] + I[1] * g[r][1] + I[2] * g[r][2]);
+  }
+  // the boundary part: - sigma_inf int_F (n . grad u_inf) lambda_i, a collapsed Gauss rule on each boundary face
+  std::vector<double> nodes, weights;
+  gaussLegendre(boundaryQuadrature, nodes, weights);
+  for (std::size_t t = 0; t < M; ++t)
+    for (int r = 0; r < 4; ++r) {
+      if (!boundary[4 * t + static_cast<std::size_t>(r)]) continue;
+      std::int32_t v[3];
+      Eigen::Vector3d x[3];
+      for (int k = 0; k < 3; ++k) {
+        v[k] = tetrahedra[4 * t + static_cast<std::size_t>(kFace[r][k])];
+        const Triple p = metres(v[k]);
+        x[k] = {p[0], p[1], p[2]};
+      }
+      const Triple opposite = metres(tetrahedra[4 * t + static_cast<std::size_t>(r)]);
+      Eigen::Vector3d normal = (x[1] - x[0]).cross(x[2] - x[0]);
+      const double twice_area = normal.norm();
+      normal /= twice_area;
+      if (normal.dot(x[0] - Eigen::Vector3d(opposite[0], opposite[1], opposite[2])) < 0) normal = -normal;
+      double sums[3] = {0, 0, 0};
+      for (std::size_t i = 0; i < nodes.size(); ++i)
+        for (std::size_t j = 0; j < nodes.size(); ++j) {
+          const double u = nodes[i], w = nodes[j], weight = weights[i] * weights[j] * u * twice_area;
+          const Eigen::Vector3d at = x[0] + u * (x[1] - x[0]) + u * w * (x[2] - x[1]);
+          const Eigen::Vector3d d = at - Eigen::Vector3d(r0[0], r0[1], r0[2]);
+          const double n2 = d.squaredNorm(), n1 = std::sqrt(n2);
+          const Eigen::Vector3d Q(moment[0], moment[1], moment[2]);
+          const Eigen::Vector3d gradient = scale * (Q / (n2 * n1) - 3 * Q.dot(d) * d / (n2 * n2 * n1));
+          const double flux = normal.dot(gradient) * weight;
+          sums[0] += flux * (1 - u);
+          sums[1] += flux * u * (1 - w);
+          sums[2] += flux * u * w;
+        }
+      for (int k = 0; k < 3; ++k) out.rhs[static_cast<std::size_t>(v[k])] -= sigma * sums[k];
+    }
+  return out;
 }
 
 std::vector<double> cellCurrentField(const std::vector<double>& positions, const std::vector<std::int32_t>& tetrahedra, const std::vector<double>& current,
@@ -334,6 +617,70 @@ std::vector<double> cellCurrentField(const std::vector<double>& positions, const
         const auto& in = partial[static_cast<std::size_t>(slot)];
         for (std::size_t k = 0; k < 3 * P; ++k) B[k] += scale * in[k];
       });
+  return B;
+}
+
+std::vector<double> unboundedCurrentField(const std::vector<double>& positions, const std::vector<std::int32_t>& tetrahedra, const std::vector<double>& conductivity,
+                                          const VertexStar& star, const Triple& position, const Triple& moment, double sigma, const std::vector<double>& points,
+                                          double permeability, int quadrature) {
+  if (quadrature < 1) throw std::invalid_argument("unboundedCurrentField: the quadrature has at least 1 point an axis");
+  if (!(sigma > 0)) throw std::invalid_argument("unboundedCurrentField: the unbounded conductivity is above 0");
+  const std::size_t M = tetrahedra.size() / 4, P = points.size() / 3;
+  const Eigen::Vector3d r0(position[0] * 1e-3, position[1] * 1e-3, position[2] * 1e-3), Q(moment[0], moment[1], moment[2]);
+  // the faces where the conductivity jumps, each once (from the side of the greater conductivity, or the lower index when both conduct): its quadrature points
+  // (m), each point's weight times the jump and u_inf there, and the face's normal out of that side
+  struct Element { Eigen::Vector3d at, normal_weighted; };   // normal_weighted = -(sigma_t - sigma_s) w u_inf n_t
+  std::vector<double> nodes, weights, fine_nodes, fine_weights;
+  gaussLegendre(quadrature, nodes, weights);
+  gaussLegendre(4 * quadrature, fine_nodes, fine_weights);
+  std::vector<Element> elements;
+  for (std::size_t t = 0; t < M; ++t) {
+    if (!(conductivity[t] > 0)) continue;
+    for (int r = 0; r < 4; ++r) {
+      const std::int64_t other = neighbourAcross(tetrahedra, star, t, r);
+      const double sigma_other = other < 0 ? 0 : std::max(0.0, conductivity[static_cast<std::size_t>(other)]);
+      if (sameConductivity(sigma_other, conductivity[t])) continue;
+      if (sigma_other > 0 && static_cast<std::size_t>(other) < t) continue;   // counted from the other side
+      const double jump = conductivity[t] - sigma_other;
+      Eigen::Vector3d x[3];
+      for (int k = 0; k < 3; ++k) {
+        const double* p = point(positions, tetrahedra[4 * t + static_cast<std::size_t>(kFaceOf[r][k])]);
+        x[k] = Eigen::Vector3d(p[0], p[1], p[2]) * 1e-3;
+      }
+      const double* q = point(positions, tetrahedra[4 * t + static_cast<std::size_t>(r)]);
+      Eigen::Vector3d normal = (x[1] - x[0]).cross(x[2] - x[0]);
+      const double twice_area = normal.norm();
+      normal /= twice_area;
+      if (normal.dot(x[0] - Eigen::Vector3d(q[0], q[1], q[2]) * 1e-3) < 0) normal = -normal;
+      const double longest = std::max({(x[1] - x[0]).norm(), (x[2] - x[1]).norm(), (x[0] - x[2]).norm()});
+      const double distance = std::min({(x[0] - r0).norm(), (x[1] - r0).norm(), (x[2] - r0).norm(), ((x[0] + x[1] + x[2]) / 3 - r0).norm()});
+      const bool fine = distance < 3 * longest;
+      const auto& n = fine ? fine_nodes : nodes;
+      const auto& w = fine ? fine_weights : weights;
+      for (std::size_t i = 0; i < n.size(); ++i)
+        for (std::size_t j = 0; j < n.size(); ++j) {
+          const double u = n[i], v = n[j], weight = w[i] * w[j] * u * twice_area;
+          const Eigen::Vector3d at = x[0] + u * (x[1] - x[0]) + u * v * (x[2] - x[1]);
+          const Eigen::Vector3d d = at - r0;
+          const double unbounded = Q.dot(d) / (4 * kPi * sigma * std::pow(d.norm(), 3));
+          elements.push_back({at, normal * (-jump * weight * unbounded)});
+        }
+    }
+  }
+  // B(r) = mu_0 / (4 pi) sum over the elements of (n w (-jump) u_inf) x (r - r') / |r - r'|^3
+  std::vector<double> B(3 * P, 0.0);
+  const double scale = permeability / (4 * kPi);
+  core::forRanges(static_cast<std::int64_t>(P), core::processThreads(), [&](std::int64_t begin, std::int64_t end) {
+    for (std::int64_t p = begin; p < end; ++p) {
+      const Eigen::Vector3d r(points[3 * static_cast<std::size_t>(p)] * 1e-3, points[3 * static_cast<std::size_t>(p) + 1] * 1e-3, points[3 * static_cast<std::size_t>(p) + 2] * 1e-3);
+      Eigen::Vector3d sum = Eigen::Vector3d::Zero();
+      for (const Element& e : elements) {
+        const Eigen::Vector3d R = r - e.at;
+        sum += e.normal_weighted.cross(R) / std::pow(R.norm(), 3);
+      }
+      for (int a = 0; a < 3; ++a) B[3 * static_cast<std::size_t>(p) + static_cast<std::size_t>(a)] = scale * sum(a);
+    }
+  });
   return B;
 }
 

@@ -104,17 +104,17 @@ export class AxesOverlay {
 
     // ── axis titles ──
     if (axes.xAxis.labelVisible && axes.xAxis.label) {
-      add('text', { x: (bx0 + bx1) / 2, y: by1 + 8 + fs * 2.6, fill: LABEL, 'font-size': fs * 1.2, 'font-family': 'IBM Plex Sans, sans-serif', 'text-anchor': 'middle' }, capitalize(axes.xAxis.label))
+      add('text', { x: (bx0 + bx1) / 2, y: by1 + 8 + fs * 2.6, fill: LABEL, 'font-size': fs * 1.2, 'font-family': 'IBM Plex Sans, sans-serif', 'text-anchor': 'middle' }, axes.xAxis.label)
     }
     if (axes.yAxis.labelVisible && axes.yAxis.label) {
       const cx = bx0 - 8 - fs * 2.6, cy = (by0 + by1) / 2
-      add('text', { x: cx, y: cy, fill: LABEL, 'font-size': fs * 1.2, 'font-family': 'IBM Plex Sans, sans-serif', 'text-anchor': 'middle', transform: `rotate(-90 ${cx} ${cy})` }, capitalize(axes.yAxis.label))
+      add('text', { x: cx, y: cy, fill: LABEL, 'font-size': fs * 1.2, 'font-family': 'IBM Plex Sans, sans-serif', 'text-anchor': 'middle', transform: `rotate(-90 ${cx} ${cy})` }, axes.yAxis.label)
     }
     if (axes.yAxisRightVisible && axes.yAxisRight.labelVisible && axes.yAxisRight.label) {
       // ROTATED THE OTHER WAY (+90, not -90): the left title reads bottom-to-top beside
       // its own ruler, and a right-hand title turned the same way reads away from its.
       const cx = bx1 + 8 + fs * 2.6, cy = (by0 + by1) / 2
-      add('text', { x: cx, y: cy, fill: LABEL, 'font-size': fs * 1.2, 'font-family': 'IBM Plex Sans, sans-serif', 'text-anchor': 'middle', transform: `rotate(90 ${cx} ${cy})` }, capitalize(axes.yAxisRight.label))
+      add('text', { x: cx, y: cy, fill: LABEL, 'font-size': fs * 1.2, 'font-family': 'IBM Plex Sans, sans-serif', 'text-anchor': 'middle', transform: `rotate(90 ${cx} ${cy})` }, axes.yAxisRight.label)
     }
 
     // ── a shaded span (a data-x range, clipped to the view) under the cursor ──
@@ -153,9 +153,6 @@ export class AxesOverlay {
   dispose(): void { this.svg.remove() }
 }
 
-/** Axis titles render with a capitalized first letter (leaves the rest as-authored,
- *  so units/casing like "pH" or "mV" are preserved beyond the first character). */
-function capitalize(s: string): string { return s ? s.charAt(0).toUpperCase() + s.slice(1) : s }
 
 /** A tick label — the one number format for every chrome (rulers, colorbar, legend). On a LOG axis the tick position is
  *  an exponent, so it is labelled with the VALUE it stands for (10ᵏ), not with the exponent. */

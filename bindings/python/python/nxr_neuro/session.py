@@ -275,6 +275,15 @@ class Session:
             given["field"] = _id(field)
         return self.do("carry_by_transition", **given, **options)
 
+    def interpolate_sensors(self, from_points, to, **options) -> dict:
+        """A TOPOGRAPHY AS A CONTINUOUS MAP (L-M23), made in the session: the spherical spline of Perrin et al. (1989) of the values at `from_points`, a points manifold (the
+        sensors), onto `to`, a surface or points manifold in the same coordinate system (a sensor surface made from the sensors' points, a sphere or hull made of them, any
+        surface). Made: a dense operator [to cells x sensors] (`result["arguments"]["made"]["interpolation"]`) from the sensors to `to`: applied to a field on the sensors it gives
+        the field on `to`, and it composes with the rest of a chain. Options, each stated in the operator's producer: `stiffness` (4: the order of the spline), `legendre_terms` (50),
+        `regularization` (1e-5, added to the sensors' kernel diagonal) and `centre` (three numbers in the points' frame; omitted: the centre of the sphere fitted to the sensors).
+        Equal to MNE-Python's interpolation matrix. Refused: different coordinate systems, fewer than four sensors, an option out of range."""
+        return self.do("interpolate_sensors", **{"from": _id(from_points), "to": _id(to)}, **options)
+
     def repair_white_pial(self, white, pial, gap: float, **options) -> dict:
         """A WHITE AND PIAL PAIR REPAIRED (L-M29) made in the session: `white` and `pial`, surface manifolds of one topology (the same faces), `gap` (above 0, in the
         positions' unit: it has no default). A pair with nothing to repair is made as it was; otherwise the white is untangled (`max_rounds`, 100; then, when crossings

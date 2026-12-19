@@ -179,6 +179,9 @@ Operation Session::propose(std::string name, Json arguments) const {
     if (op.name == "thickness") {
       try { op.arguments["made"] = makes::thickness_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
     }
+    if (op.name == "interpolate_sensors") {   // the same sensors, target and options make the same operator
+      try { op.arguments["made"] = makes::interpolate_sensors_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
+    }
     if (makes::is_lattice_make(op.name)) {   // a volume's spectrum (makes_lattice.h): the same inputs and options make the same objects
       try { Json given = op.arguments; given.erase("made"); op.arguments["made"] = makes::lattice_ids(op.name, given); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
     }
@@ -771,6 +774,18 @@ bool Session::dispatch(const Operation& op, State& s) {
     for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
     if (held) return false;
     for (auto& m : makes::thickness(manifold(text_of(a, "white"), s), manifold(text_of(a, "pial"), s), a)) put_made(std::move(m));
+    return false;
+  }
+  if (n == "interpolate_sensors") {
+    const Json ids = a.value("made", Json::object());
+    if (ids.empty()) {
+      (void)makes::interpolate_sensors_ids(a);   // arguments that do not fit are refused here with their reason (std::invalid_argument)
+      throw Refused("interpolate_sensors: its made objects have no ids (propose it)");
+    }
+    bool held = true;   // the same sensors, target and options made it before, or the sequencer's echo brought it
+    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
+    if (held) return false;
+    for (auto& m : makes::interpolate_sensors(manifold(text_of(a, "from"), s), manifold(text_of(a, "to"), s), a)) put_made(std::move(m));
     return false;
   }
   if (makes::is_lattice_make(n)) {   // a volume's spectrum: the objects it reads are found by id in this copy

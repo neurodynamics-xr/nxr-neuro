@@ -5,7 +5,9 @@
 // (meeg/test/golden/gen_multishell_series_golden.py), and Sarvas (L-M31) for radial magnetometers 15 mm outside the scalp.
 // The heads: three shells (74.8, 79.05, 85 mm; 0.33, 0.0042, 0.33 S/m) and four (81, 82.8, 87.3, 90 mm; 0.33, 1.0, 0.004, 0.33 S/m: MNE-Python's default
 // sphere model), icospheres of 10,242 vertices; a deep dipole (18, -9, 41) mm and a superficial one; 60 electrodes on the scalp, the mean removed on both sides.
-// The test's own cases: the tetrahedra at 2 mm, both heads, the deep dipole; the ids derived; refusals. The comparison, by hand (one configuration a process, so
+// The test's own cases: the tetrahedra at 2 mm, both heads, both dipoles, the default source (saint_venant), and on three shells the other three sources
+// (partial_integration, multipolar_venant, subtraction); the ids derived; refusals. NXR_DIPOLE_SOURCE (by hand): the source models a comparison runs, a list of
+// names, each optionally name:key=value;key=value with its options. The comparison, by hand (one configuration a process, so
 // that the peak memory is its own): NXR_CONDUCTION_CASE=<tetrahedra|lattice>,<3|4>,<spacing mm> runs both dipoles of it and prints the errors, times and peak memory.
 #include <sys/resource.h>
 
@@ -105,10 +107,27 @@ struct Head {
   std::vector<double> radii, sigma;   // mm, S/m (the regions inside the surfaces; the air is 0)
   std::vector<std::pair<const char*, Eigen::Vector3d>> dipoles;
 };
-// NXR_DIPOLE_SHIFT (mm, by hand): both dipoles moved by it along (1, 1, 1) / sqrt 3, to see how the error depends on where a dipole sits in its cell
+// NXR_DIPOLE_SHIFT (mm, by hand): both dipoles moved by it along (1, 1, 1) / sqrt 3, to see how the error depends on where a dipole sits in its cell.
+// NXR_DIPOLE_DEPTHS (mm, by hand, a list "10,5,2,1"): the dipoles replaced by one at each depth below the innermost surface, along (0.3, 0.4, 0.866)
+// (the eccentricity sweep; the shift moves them too).
+std::vector<std::string> words_of(const char* list) {
+  std::vector<std::string> out;
+  std::stringstream in(list);
+  std::string w;
+  while (std::getline(in, w, ',')) if (!w.empty()) out.push_back(w);
+  return out;
+}
 Head head(int shells) {
   Head h = shells == 3 ? Head{"three_shells", {74.8, 79.05, 85}, {0.33, 0.0042, 0.33}, {{"deep", {18, -9, 41}}, {"superficial", {21, 30, 58}}}}
                        : Head{"four_shells", {81, 82.8, 87.3, 90}, {0.33, 1.0, 0.004, 0.33}, {{"deep", {18, -9, 41}}, {"superficial", {22, 31, 62}}}};
+  if (const char* depths = std::getenv("NXR_DIPOLE_DEPTHS")) {
+    static std::vector<std::string> names;   // the names outlive the head
+    names.clear();
+    for (const auto& w : words_of(depths)) names.push_back("depth_" + w + "_mm");
+    h.dipoles.clear();
+    const Eigen::Vector3d direction = Eigen::Vector3d(0.3, 0.4, 0.866).normalized();
+    for (const auto& n : names) h.dipoles.push_back({n.c_str(), direction * (h.radii.front() - std::atof(n.c_str() + 6))});
+  }
   if (const char* shift = std::getenv("NXR_DIPOLE_SHIFT"))
     for (auto& d : h.dipoles) d.second.array() += std::atof(shift) / std::sqrt(3.0);
   return h;
@@ -142,8 +161,9 @@ void references(const Head& h, const Eigen::Vector3d& dipole, const char* dipole
   static const auto g = golden();
   const std::string key = std::string(h.name) + "_" + dipole_name;
   const auto found = g.find(key);
-  CHECK(found != g.end());
-  if (found != g.end() && !std::getenv("NXR_DIPOLE_SHIFT")) {
+  const bool moved = std::getenv("NXR_DIPOLE_SHIFT") || std::getenv("NXR_DIPOLE_DEPTHS");
+  CHECK(moved || found != g.end());
+  if (found != g.end() && !moved) {
     const double parity = (want_v - found->second).norm() / found->second.norm();
     CHECK(parity < 1e-9);
     if (parity >= 1e-9) std::printf("  the series against its MNE golden (%s): %.2e\n", key.c_str(), parity);
@@ -172,8 +192,22 @@ std::shared_ptr<cl::Manifold> lattice(Session& s, double half, double spacing) {
   return volume;
 }
 
-// THE TETRAHEDRA: the mesh once, then each dipole
-std::vector<Result> run_tetrahedra(const Head& h, double spacing, double snap, bool print) {
+// THE TETRAHEDRA: the mesh once, then each source model and each dipole. `sources`: the source models' arguments (by hand: NXR_DIPOLE_SOURCE, a list of
+// names, each optionally with its options as name:key=value;key=value)
+Json source_arguments(const std::string& given) {
+  Json a{{"source", given.substr(0, given.find(':'))}};
+  if (given.find(':') == std::string::npos) return a;
+  std::stringstream in(given.substr(given.find(':') + 1));
+  std::string pair;
+  while (std::getline(in, pair, ';')) {
+    const auto eq = pair.find('=');
+    const std::string key = pair.substr(0, eq), value = pair.substr(eq + 1);
+    if (value == "true" || value == "false") a[key] = value == "true";
+    else a[key] = std::atof(value.c_str());
+  }
+  return a;
+}
+std::vector<Result> run_tetrahedra(const Head& h, double spacing, double snap, bool print, const std::vector<Json>& sources = {Json::object()}) {
   Session s;
   const auto surfaces = spheres(s, h);
   const double outer = h.radii.back();
@@ -201,18 +235,25 @@ std::vector<Result> run_tetrahedra(const Head& h, double spacing, double snap, b
   const Eigen::MatrixXd electrodes = cap(60, outer), coils = cap(60, outer + 15);
   const std::string e_points = points_of(s, electrodes, "electrodes"), c_points = points_of(s, coils, "magnetometers");
   std::vector<Result> out;
+  for (const Json& source : sources)
   for (const auto& [dipole_name, dipole] : h.dipoles) {
     const auto t1 = Clock::now();
-    const Operation solve = must(s, "volume_conduction", {{"manifold", made["mesh"]}, {"conductivity", sigma.arguments["made"]["values"]},
-                                                          {"dipole_position", {dipole(0), dipole(1), dipole(2)}}, {"dipole_moment", {kMoment(0), kMoment(1), kMoment(2)}},
-                                                          {"tolerance", 1e-10}, {"max_iterations", 20000}});
+    Json arguments = {{"manifold", made["mesh"]}, {"conductivity", sigma.arguments["made"]["values"]}, {"dipole_position", {dipole(0), dipole(1), dipole(2)}},
+                      {"dipole_moment", {kMoment(0), kMoment(1), kMoment(2)}}, {"tolerance", 1e-10}, {"max_iterations", 20000}};
+    arguments.update(source);
+    const Operation solve = must(s, "volume_conduction", arguments);
     if (!solve.applied()) return out;
     const double solve_seconds = since(t1);
     const Json m = solve.arguments["made"];
     const auto t2 = Clock::now();
     const Operation read = must(s, "volume_read_points", {{"field", m["potential"]}, {"points", e_points}});
-    const Operation field = must(s, "volume_biot_savart", {{"current", m["volume_current"]}, {"points", c_points}, {"permeability", 1.2566370614359173e-6},
-                                                           {"dipole_position", {dipole(0), dipole(1), dipole(2)}}, {"dipole_moment", {kMoment(0), kMoment(1), kMoment(2)}}});
+    Json bs = {{"current", m["volume_current"]}, {"points", c_points}, {"permeability", 1.2566370614359173e-6},
+               {"dipole_position", {dipole(0), dipole(1), dipole(2)}}, {"dipole_moment", {kMoment(0), kMoment(1), kMoment(2)}}};
+    if (m.contains("correction_current")) {   // the subtraction: the correction's currents and the unbounded dipole's through the interfaces
+      bs["current"] = m["correction_current"];
+      bs["conductivity"] = sigma.arguments["made"]["values"];
+    }
+    const Operation field = must(s, "volume_biot_savart", bs);
     if (!read.applied() || !field.applied()) return out;
     const double field_seconds = since(t2);
     const std::vector<double> v = reals(s.object(read.arguments["made"]["values"].get<std::string>()));
@@ -228,6 +269,7 @@ std::vector<Result> run_tetrahedra(const Head& h, double spacing, double snap, b
     if (print)
       std::printf("    %s dipole: EEG %.2f%% (correlation %.5f), MEG %.2f%%; assembly and solve %.1f s (%s); reads and Biot-Savart %.1f s; peak memory %.2f GB\n", dipole_name,
                   100 * r.eeg, r.eeg_correlation, 100 * r.meg, solve_seconds, s.object(m["potential"].get<std::string>())->name().c_str(), field_seconds, peak_gigabytes());
+    std::fflush(stdout);
   }
   return out;
 }
@@ -289,15 +331,28 @@ int main() {
     double spacing = 0, extra = 0;
     const int read = std::sscanf(given, "%31[^,],%d,%lf,%lf", method, &shells, &spacing, &extra);
     if (read < 3) { std::printf("NXR_CONDUCTION_CASE is method,shells,spacing[,snap|supersampling]\n"); return 1; }
-    if (std::strcmp(method, "tetrahedra") == 0) run_tetrahedra(head(shells), spacing, read == 4 ? extra : 0.2, true);
+    std::vector<Json> sources{Json::object()};
+    if (const char* given_sources = std::getenv("NXR_DIPOLE_SOURCE")) {
+      sources.clear();
+      for (const auto& w : words_of(given_sources)) sources.push_back(source_arguments(w));
+    }
+    if (std::strcmp(method, "tetrahedra") == 0) run_tetrahedra(head(shells), spacing, read == 4 ? extra : 0.2, true, sources);
     else run_lattice(head(shells), spacing, read == 4 ? static_cast<int>(extra) : 2);
     return failures == 0 ? 0 : 1;
   }
-  // the test's own cases: the tetrahedra at 2 mm, both heads, the deep dipole and the superficial
+  // the test's own cases: the tetrahedra at 2 mm, both heads, the deep dipole and the superficial, with the default source (saint_venant); on three shells
+  // also partial_integration, multipolar_venant and subtraction (#442: the comparison's numbers are each case's, these bounds a margin above them)
   for (const int shells : {3, 4}) {
-    const std::vector<Result> r = run_tetrahedra(head(shells), 2.0, 0.2, true);
-    CHECK(r.size() == 2);
-    for (const Result& x : r) CHECK(x.eeg < 0.05 && x.eeg_correlation > 0.998 && x.meg < 0.02);
+    std::vector<Json> sources{Json::object()};
+    if (shells == 3) for (const char* name : {"partial_integration", "multipolar_venant", "subtraction"}) sources.push_back(Json{{"source", name}});
+    const std::vector<Result> r = run_tetrahedra(head(shells), 2.0, 0.2, true, sources);
+    CHECK(r.size() == 2 * sources.size());
+    for (std::size_t k = 0; k < r.size(); ++k) {
+      const std::string source = sources[k / 2].value("source", "saint_venant");
+      const double eeg_bound = source == "partial_integration" ? 0.03 : source == "subtraction" ? 0.01 : 0.005;
+      CHECK(r[k].eeg < eeg_bound && r[k].eeg_correlation > 0.999 && r[k].meg < 0.001);
+      if (!(r[k].eeg < eeg_bound && r[k].meg < 0.001)) std::printf("  over the bounds: %s, case %zu\n", source.c_str(), k);
+    }
   }
   // ids derived; refusals
   {
@@ -323,6 +378,11 @@ int main() {
     CHECK(!s.run("volume_conduction", {{"manifold", made["mesh"]}, {"conductivity", sigma.arguments["made"]["values"]}, {"dipole_position", {500, 0, 0}},
                                        {"dipole_moment", {1e-8, 0, 0}}, {"tolerance", 1e-8}, {"max_iterations", 100}}).applied());   // the dipole outside the mesh
     CHECK(!s.run("volume_conduction", {{"manifold", made["mesh"]}, {"conductivity", sigma.arguments["made"]["values"]}}).applied());
+    CHECK(!s.run("volume_conduction", {{"manifold", made["mesh"]}, {"conductivity", sigma.arguments["made"]["values"]}, {"dipole_position", {18, -9, 41}},
+                                       {"dipole_moment", {1e-8, 0, 0}}, {"tolerance", 1e-8}, {"max_iterations", 100}, {"source", "monopole"}}).applied());   // no such source model
+    CHECK(!s.run("volume_conduction", {{"manifold", made["mesh"]}, {"conductivity", sigma.arguments["made"]["values"]}, {"dipole_position", {18, -9, 41}},
+                                       {"dipole_moment", {1e-8, 0, 0}}, {"tolerance", 1e-8}, {"max_iterations", 100}, {"source", "saint_venant"},
+                                       {"reference_length", -1}}).applied());   // a reference length not above 0
   }
   if (failures == 0) std::printf("PASS test_make_volume_conduction\n");
   else std::printf("FAIL test_make_volume_conduction (%d)\n", failures);

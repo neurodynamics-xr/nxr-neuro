@@ -262,6 +262,7 @@ export class Image extends Drawable {
   dataBounds(): Bounds { return this.placement.bounds() }
 
   /** A LIVE uniform, like `Surface.setClim` — a write, never a rebuild. A zero span reads as 1. */
+  override colorKey(): Limits | null { return this._clim }
   protected onClimChanged(): void { this._climU.value.set(this._clim[0], this._clim[1] - this._clim[0] || 1) }
 
   /**

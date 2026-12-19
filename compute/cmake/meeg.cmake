@@ -5,6 +5,7 @@
 target_sources(nxr_compute PRIVATE
   src/meeg/sensors/channels.cpp
   src/meeg/sensors/montage.cpp
+  src/meeg/sensors/spherical_spline.cpp
 )
 
 if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
@@ -12,6 +13,10 @@ if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
   target_link_libraries(test_montage PRIVATE nxr_compute)
   target_compile_definitions(test_montage PRIVATE NXR_TEST_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden")
   add_test(NAME test_montage COMMAND test_montage)
+  add_executable(test_spherical_spline test/test_spherical_spline.cpp)   # the spherical spline against MNE (golden/spherical_spline_golden.txt, golden/gen_spherical_spline_golden.py), the fitted centre, rows, refusals
+  target_link_libraries(test_spherical_spline PRIVATE nxr_compute)
+  target_compile_definitions(test_spherical_spline PRIVATE NXR_TEST_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden")
+  add_test(NAME test_spherical_spline COMMAND test_spherical_spline)
   add_executable(test_channel_positions test/test_channel_positions.cpp)   # Brainstorm's channel positions from the coils
   target_link_libraries(test_channel_positions PRIVATE nxr_compute)
   add_test(NAME test_channel_positions COMMAND test_channel_positions)

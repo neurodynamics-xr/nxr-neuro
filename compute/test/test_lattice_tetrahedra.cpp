@@ -176,6 +176,50 @@ int main() {
   std::printf("  the volume currents' field far away against their moment's: %.2e\n", field_error);
   CHECK(field_error < 2e-2);
 
+  // THE SOURCE MODELS (#442). The exact integral of (x - r0) / |x - r0|^3 over a triangle against a fine collapsed Gauss sum (r0 off the plane)
+  {
+    const cd::Triple A{0, 0, 0}, Bv{1, 0, 0}, C{0.3, 0.8, 0.1}, r0{0.4, 0.2, -0.05};
+    const cd::Triple exact = cd::triangleInverseSquareIntegral(A, Bv, C, r0);
+    Eigen::Vector3d sum = Eigen::Vector3d::Zero();
+    const Eigen::Vector3d a(A[0], A[1], A[2]), b(Bv[0], Bv[1], Bv[2]), c(C[0], C[1], C[2]), o(r0[0], r0[1], r0[2]);
+    const double twice_area = (b - a).cross(c - a).norm();
+    const int N = 400;   // midpoint sums of the collapsed square: slow to converge, enough for 1e-4
+    for (int i = 0; i < N; ++i)
+      for (int j = 0; j < N; ++j) {
+        const double u = (i + 0.5) / N, v = (j + 0.5) / N;
+        const Eigen::Vector3d dx = a + u * (b - a) + u * v * (c - b) - o;
+        sum += dx / std::pow(dx.norm(), 3) * (u * twice_area / (N * N));
+      }
+    const double triangle_error = (Eigen::Vector3d(exact[0], exact[1], exact[2]) - sum).norm() / sum.norm();
+    std::printf("  the triangle's exact integral against a midpoint sum: %.2e\n", triangle_error);
+    CHECK(triangle_error < 1e-3);
+  }
+  // the Venant monopoles carry the dipole's moments: no net charge, the first moment Q
+  const cd::VertexStar star = cd::vertexStar(mesh.tetrahedra, static_cast<std::int64_t>(V));
+  for (const bool multipolar : {false, true}) {
+    const std::vector<double> q = cd::venantSource(locator, mesh.positions, mesh.tetrahedra, sigma, star, at, moment, multipolar, cd::VenantOptions{});
+    double charge = 0;
+    Eigen::Vector3d first = Eigen::Vector3d::Zero();
+    for (std::size_t v = 0; v < V; ++v) {
+      charge += q[v];
+      for (int a = 0; a < 3; ++a) first(a) += q[v] * (mesh.positions[3 * v + static_cast<std::size_t>(a)] - at[static_cast<std::size_t>(a)]) * 1e-3;
+    }
+    std::printf("  %s: net charge %.2e of the largest, first moment against Q %.2e\n", multipolar ? "multipolar Venant" : "Saint Venant",
+                std::abs(charge) / Eigen::Map<const Eigen::VectorXd>(q.data(), static_cast<Eigen::Index>(V)).cwiseAbs().maxCoeff(), (first - Q).norm() / Q.norm());
+    CHECK((first - Q).norm() < 1e-3 * Q.norm());
+  }
+  // the subtraction: the volume current's moment is -Q (sigma_inf times the closed integral of u_inf n - x dn u_inf), to the boundary rule's error
+  {
+    const cd::SubtractionSource sub = cd::subtractionSource(locator, mesh.positions, mesh.tetrahedra, sigma, star, at, moment, 4);
+    const cd::ConductionSolution w = cd::solveStiffness(K, sub.rhs, 1e-12, 5000);
+    const std::vector<double> Js = cd::cellCurrents(mesh.positions, mesh.tetrahedra, sigma, w.potential, sub.gradientIntegrals);
+    Eigen::Vector3d moment_sub = Eigen::Vector3d::Zero();
+    for (std::size_t t = 0; t < M; ++t)
+      for (int a = 0; a < 3; ++a) moment_sub(a) += volumes(static_cast<Eigen::Index>(t)) * 1e-9 * Js[3 * t + static_cast<std::size_t>(a)];
+    std::printf("  subtraction: sigma_inf %.2f, the volume current's moment against -Q %.2e\n", sub.conductivity, (moment_sub + Q).norm() / Q.norm());
+    CHECK(sub.conductivity == 0.33 && (moment_sub + Q).norm() < 1e-5 * Q.norm());
+  }
+
   // a read is linear inside a tetrahedron: x + 2 y - z at a point
   std::vector<double> linear(V);
   for (std::size_t v = 0; v < V; ++v) linear[v] = mesh.positions[3 * v] + 2 * mesh.positions[3 * v + 1] - mesh.positions[3 * v + 2];

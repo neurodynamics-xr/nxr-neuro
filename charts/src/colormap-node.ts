@@ -387,6 +387,16 @@ export function colormapGradientCss(name: string, stops = 16, dir = 'to right'):
   return `linear-gradient(${dir}, ${out.join(', ')})`
 }
 
+/** The colour a colormap gives at `t` in [0, 1], 0-255 each, read from the loaded atlas's bytes (for drawables that colour on the CPU); null before the atlas
+ *  has loaded or for a name it does not hold. */
+export function colormapRgb(name: string, t: number): [number, number, number] | null {
+  const lib = getColormapLibrary('default')
+  const hit = lib?.manifest.colormaps.find((c) => c.name === name)
+  if (!lib || !hit) return null
+  const o = (hit.index * lib.imageData.width + Math.round(Math.min(1, Math.max(0, t)) * (lib.imageData.width - 1))) * 4
+  return [lib.imageData.data[o]!, lib.imageData.data[o + 1]!, lib.imageData.data[o + 2]!]
+}
+
 /** Every colormap the loaded atlas offers, in wire order. Empty before the atlas
  *  has loaded — a caller should fall back to its own list rather than render none. */
 export function listColormapNames(): string[] {

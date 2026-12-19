@@ -22,6 +22,7 @@
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/heat_distance.h"
 #include "nxr/geometry/intrinsic_surface.h"
+#include "nxr/geometry/lattice_tetrahedra.h"
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/grids/product_distance.h"
 
@@ -37,6 +38,7 @@
 #endif
 namespace hd = nxr::geometry::heat_distance;
 namespace vc = nxr::geometry::volume;
+namespace lt = nxr::geometry::lattice_tetrahedra;
 using Clock = std::chrono::steady_clock;
 
 namespace {
@@ -76,6 +78,25 @@ vc::VolumeComplex kuhnCube(int N) {
           }
         }
   return vc::tetrahedralComplex(P, tets);
+}
+
+// the share of tetrahedra whose circumcentre lies in the closed tetrahedron (barycentric coordinates at least -1e-9): the well-centred ones
+double wellCentredShare(const vc::VolumeComplex& complex) {
+  const std::vector<std::int32_t>& tv = complex.vertices.at(3);
+  const std::size_t M = tv.size() / 4;
+  std::size_t inside = 0;
+  for (std::size_t t = 0; t < M; ++t) {
+    Eigen::Vector3d x[4];
+    for (int r = 0; r < 4; ++r) x[r] = complex.positions.row(tv[4 * t + static_cast<std::size_t>(r)]).transpose();
+    Eigen::Matrix3d E;
+    for (int r = 0; r < 3; ++r) E.row(r) = (x[r + 1] - x[0]).transpose();
+    Eigen::Vector3d rhs;
+    for (int r = 0; r < 3; ++r) rhs(r) = 0.5 * E.row(r).squaredNorm();
+    const Eigen::Vector3d centre = E.fullPivLu().solve(rhs);   // the circumcentre from x0
+    const Eigen::Vector3d lambda = E.transpose().fullPivLu().solve(centre);   // its barycentric coordinates 1..3
+    inside += (lambda.minCoeff() >= -1e-9 && 1 - lambda.sum() >= -1e-9);
+  }
+  return M ? double(inside) / double(M) : 0;
 }
 
 // the relative error max |d - exact| / exact over the 0-cells with exact in [lo, hi]
@@ -223,6 +244,74 @@ int main() {
         }
         previous[m] = e;
       }
+    }
+  }
+
+  // ── 3b. (#441) tetrahedra that are not well centred: the Kuhn cube with its inner vertices moved at random by up to a quarter of a spacing, and a ball cut from a
+  //    lattice at a sphere (lattice_tetrahedra: Kuhn tetrahedra and the cut pieces), against the Euclidean distance, both metrics (each with its own mass:
+  //    circumcentric lumped, Whitney lumped as in 3). The circumcentric star's d0^T star1 d0 is not the P1 stiffness G^T W G the Poisson step's right-hand
+  //    side is made with, except where the two agree (the uniform Kuhn lattice's inside) ──
+  {
+    std::mt19937_64 random(441);
+    std::uniform_real_distribution<double> uniform(-0.25, 0.25);
+    const int N = 16, M = N + 1, centre = ((N / 2) * M + N / 2) * M + N / 2;
+    vc::VolumeComplex cube = kuhnCube(N);
+    vc::Positions moved = cube.positions;
+    for (int i = 1; i < N; ++i)
+      for (int j = 1; j < N; ++j)
+        for (int k = 1; k < N; ++k) {
+          const int v = (i * M + j) * M + k;
+          if (v == centre) continue;
+          for (int a = 0; a < 3; ++a) moved(v, a) += uniform(random) / N;
+        }
+    const vc::VolumeComplex jittered = vc::tetrahedralComplex(moved, cube.vertices.at(3));
+    const lt::CutMesh cut = lt::cutLattice({27, 27, 27}, {-1.13, -1.09, -1.11}, {1.0 / 12, 1.0 / 12, 1.0 / 12}, {[] {
+                                             const Mesh m = icosphere(4);
+                                             nxr::geometry::lattice_fill::Mesh out;
+                                             out.positions.assign(m.V.begin(), m.V.end());
+                                             out.faces.assign(m.F.begin(), m.F.end());
+                                             return out;
+                                           }()},
+                                           0.2, false);
+    vc::Positions ball_positions(static_cast<Eigen::Index>(cut.positions.size() / 3), 3);
+    for (Eigen::Index v = 0; v < ball_positions.rows(); ++v) ball_positions.row(v) << cut.positions[3 * v], cut.positions[3 * v + 1], cut.positions[3 * v + 2];
+    std::vector<std::int32_t> ball_tetrahedra;
+    for (std::size_t t = 0; t < cut.region.size(); ++t)
+      if (cut.region[t] == 0) ball_tetrahedra.insert(ball_tetrahedra.end(), cut.tetrahedra.begin() + 4 * static_cast<std::ptrdiff_t>(t), cut.tetrahedra.begin() + 4 * static_cast<std::ptrdiff_t>(t) + 4);
+    // the ball's vertices in its tetrahedra only, renumbered
+    std::vector<std::int32_t> renumber(static_cast<std::size_t>(ball_positions.rows()), -1);
+    std::vector<std::int32_t> kept;
+    for (auto& v : ball_tetrahedra) {
+      if (renumber[static_cast<std::size_t>(v)] < 0) { renumber[static_cast<std::size_t>(v)] = static_cast<std::int32_t>(kept.size()); kept.push_back(v); }
+      v = renumber[static_cast<std::size_t>(v)];
+    }
+    vc::Positions ball_kept(static_cast<Eigen::Index>(kept.size()), 3);
+    for (std::size_t k = 0; k < kept.size(); ++k) ball_kept.row(static_cast<Eigen::Index>(k)) = ball_positions.row(kept[k]);
+    const vc::VolumeComplex ball = vc::tetrahedralComplex(ball_kept, ball_tetrahedra);
+    std::int32_t ball_centre = 0;
+    for (Eigen::Index v = 0; v < ball_kept.rows(); ++v)
+      if (ball_kept.row(v).norm() < ball_kept.row(ball_centre).norm()) ball_centre = static_cast<std::int32_t>(v);
+    struct Case { const char* name; const vc::VolumeComplex* complex; std::int32_t source; double lo, hi; };
+    for (const Case& c : {Case{"Kuhn cube N = 16 moved by up to h/4", &jittered, centre, 0.15, 0.45}, Case{"ball cut from a lattice (h = 1/12)", &ball, ball_centre, 0.2, 0.8}}) {
+      const Eigen::Vector3d at = c.complex->positions.row(c.source).transpose();
+      auto exact = [&](std::int64_t v) { return (c.complex->positions.row(v).transpose() - at).norm(); };
+      double errors[2] = {0, 0};
+      for (const hd::Metric metric : {hd::Metric::circumcentric, hd::Metric::whitney}) {
+        std::string outcome;
+        try {
+          const Eigen::VectorXd d = hd::Solver(hd::fromVolume(*c.complex, metric), 1.0, hd::Boundary::average, hd::Mass::lumped).distances({{c.source}}).col(0);
+          const double e = meanRelativeError(d, c.complex->count(0), exact, c.lo, c.hi);
+          errors[metric == hd::Metric::whitney] = e;
+          char line[160];
+          std::snprintf(line, sizeof line, "mean relative error %.3e, max %.3e", e, relativeError(d, c.complex->count(0), exact, c.lo, c.hi));
+          outcome = line;
+        } catch (const std::exception& refused) {
+          outcome = std::string("refused: ") + refused.what();
+        }
+        std::printf("%s (%lld vertices, %.1f%% of the tetrahedra well centred), %s: %s\n", c.name, static_cast<long long>(c.complex->count(0)),
+                    100 * wellCentredShare(*c.complex), hd::metricName(metric), outcome.c_str());
+      }
+      CHECK(errors[1] > 0 && errors[1] < 0.05);
     }
   }
 

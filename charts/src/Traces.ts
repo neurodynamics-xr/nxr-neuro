@@ -21,6 +21,9 @@ export interface TracesOptions {
   placement?: LinePlacement
   /** X-axis range the `samples` map across (sample s → x). Default `[0, samples-1]`. */
   xExtent?: Limits
+  /** How a frame's `channels × samples` values lie in the buffer: `'channel-major'` (default; each channel's samples are contiguous) or `'sample-major'`
+   *  (the channels of one sample are contiguous: the core's layout of a field on a product, whose first factor runs fastest). Frame-indexed mode only. */
+  order?: 'channel-major' | 'sample-major'
   /** Y (value) range, for the axes' auto-limits. Default `[0, 1]`. */
   yExtent?: Limits
   /** z-extent for 3D curves (`dims: 3`), for the auto-cube. Default [-1, 1]. */
@@ -513,7 +516,8 @@ export class Traces extends Drawable {
     // `samples − 1` gaps as vertices, `samples` cells as edges.
     const gaps = this._cell === '1' ? Math.max(1, samps) : Math.max(1, samps - 1)
     const x = float(x0).add(xLocal.div(gaps).mul(x1 - x0))
-    return { chan, flat: int(tp).mul(chans * samps).add(int(row.mul(samps).add(samp))), x }
+    const inFrame = opts.order === 'sample-major' ? samp.mul(chans).add(row) : row.mul(samps).add(samp)
+    return { chan, flat: int(tp).mul(chans * samps).add(int(inFrame)), x }
   }
 
   /**

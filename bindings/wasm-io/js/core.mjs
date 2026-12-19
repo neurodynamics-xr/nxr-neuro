@@ -168,7 +168,7 @@ export function coreApi(M, NxrError) {
   };
   const idOf = (x) => (x === null || x === undefined || typeof x === 'string' ? x : x.id);
 
-  /** the frame a made manifold's positions are in: null, {name, unit}, or a Manifold whose coordinate system it inherits (refused when that one has none).
+  /** the frame a made manifold's positions are in: null, {name, unit, axes} (the axes: three letters of R L A P S I, kept when given, else filled for a known name such as scs), or a Manifold whose coordinate system it inherits (refused when that one has none).
    *  A manifold stored to a subject must state one (the store is refused otherwise). */
   const frameOf = (given) => {
     if (given === null || given === undefined) return null;
@@ -527,6 +527,10 @@ export function coreApi(M, NxrError) {
     carry_by_transition(transition, surfaces = null, field = null, options = {}) {
       return this.run('carry_by_transition', given({ transition: idOf(transition), ...(surfaces ? { surfaces: surfaces.map(idOf) } : {}), ...(field ? { field: idOf(field) } : {}), ...options }));
     }
+    /** a topography as a continuous map (L-M23) made in the session: the spherical spline of the values at `from` (a points manifold: the sensors) onto `to` (a surface or points
+     *  manifold in the same coordinate system), as one dense operator [to cells x sensors]; options stiffness (4), legendre_terms (50), regularization (1e-5) and centre (three numbers;
+     *  omitted: the sphere fitted to the sensors); the made id in the result's arguments.made: interpolation */
+    interpolate_sensors(from, to, options = {}) { return this.run('interpolate_sensors', given({ from: idOf(from), to: idOf(to), ...options })); }
     /** a white and pial pair repaired (L-M29) made in the session: `white` and `pial` surfaces of one topology, `gap` (above 0, no default) and the options (max_rounds and
      *  the white's smoothing fallback, smoothing_times and smoothing_rings; the flow back toward the inputs under the non-crossing barrier, share, least, step_share, tolerance, move_tolerance,
      *  max_steps, stall_steps: 0 off, else the flow also ends when the count of vertices at their inputs has not improved over that many steps; gap_within_surface: true, the gap

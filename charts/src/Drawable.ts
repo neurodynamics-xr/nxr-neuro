@@ -169,4 +169,8 @@ export abstract class Drawable extends GraphicsObject {
    * Default: nothing. A layer that encodes by colour overrides.
    */
   legendEntry(): LegendEntry | null { return null }
+
+  /** The value range this layer's colours key to, when it colours by the axes colormap (so the axes' colorbar can state it); null when it does not.
+   *  Image, Glyphs (coloured by value) and PointSprites (given a key) answer. */
+  colorKey(): Limits | null { return null }
 }

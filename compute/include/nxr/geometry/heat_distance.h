@@ -16,7 +16,12 @@
 //   prism        the product of the triangle's and the edge's (lambda_i (1 - z), lambda_i z), mapped by the prism's own vertices (isoparametric): six points
 //                (three on the triangle, degree 2, times two Gauss points along the edge)
 //   cube         trilinear (the product of three edges'), eight Gauss points (2 x 2 x 2)
-// On simplices G^T W G = d0^T star1 d0 with the circumcentric star exactly (the cotangent formula), so step 3 is the least-squares fit of grad phi to X.
+// On triangles G^T W G = d0^T star1 d0 with the circumcentric star exactly (the cotangent formula), so step 3 is the least-squares fit of grad phi to X. On
+// tetrahedra it is not: G^T W G is the P1 (Whitney) stiffness, and the circumcentric star's d0^T star1 d0 is another operator (on one Kuhn tetrahedron the
+// weights 1/8, 1/4, 1/8 on its path edges against P1's 1/6 each; the two sum to the same operator inside a uniform Kuhn lattice). Both are consistent: on a
+// Kuhn cube moved at random by up to a quarter of a spacing (17% of its tetrahedra well centred) the circumcentric metric's distances were within 1.4% (mean
+// relative error), Whitney's 1.9%; on a prism shell 7.5% against 9.0% (test_heat_distance). A complex whose circumcentric 0-form star is not positive (a
+// mesh cut from a lattice) is refused for the circumcentric metric.
 //
 // THE OPTIONS, each stated by the caller (nothing is defaulted):
 //   time coefficient  c > 0 in t = c h^2 (the paper's choice is 1)

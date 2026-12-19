@@ -9,6 +9,7 @@
 #include "nxr/core/operation.h"
 
 #include <algorithm>
+#include <cctype>
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -1724,7 +1725,22 @@ Json made_coordinate_system(const Json& cs) {
   const Json unit = cs.value("unit", Json());
   if (!unit.is_null() && !(unit.is_string() && (unit == "m" || unit == "mm" || unit.get<std::string>().empty())))
     throw Error(code::invalid_argument, "a made manifold's coordinate system's unit is 'm', 'mm' or none, not " + unit.dump());
-  return cs;
+  // its axes (the positive directions of x, y and z: three letters of R L A P S I, as text or a list of three) as given, else those of a frame nxr-neuro knows by name
+  // (SCS and the rest); none for any other
+  Json out = cs;
+  if (const Json axes = cs.value("axes", Json()); axes.is_null()) {
+    std::string name = cs["name"].get<std::string>();
+    std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });   // SCS and scs are one frame
+    if (const auto known = known_axes(name)) out["axes"] = *known;
+  } else {
+    std::string letters;
+    if (axes.is_string()) letters = axes.get<std::string>();
+    else if (axes.is_array()) for (const auto& a : axes) letters += a.is_string() ? a.get<std::string>() : std::string("?");
+    const bool fits = letters.size() == 3 && std::all_of(letters.begin(), letters.end(), [](char c) { return std::string("RLAPSI").find(c) != std::string::npos; });
+    if (!fits) throw Error(code::invalid_argument, "a made manifold's coordinate system's axes are three letters of R L A P S I (the positive directions of x, y and z, e.g. ALS), not " + axes.dump());
+    out["axes"] = letters;
+  }
+  return out;
 }
 }  // namespace
 

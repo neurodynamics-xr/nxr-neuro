@@ -32,6 +32,9 @@
 //                           A piece keeps the orientation it has in the barycentric subdivision, so a circumcentric piece whose dual point falls outside
 //                           its cell counts negatively (the signed circumcentric dual); on a well-centred complex every star is positive. The dual of
 //                           an edge is measured as its vector area along the edge, the dual of a face as its length along the face's normal.
+//                           On triangles d0^T star_1 d0 (circumcentric) is the P1 (cotangent) stiffness; on tetrahedra it is NOT, even on one
+//                           tetrahedron (Kuhn's: 1/8, 1/4, 1/8 on the path edges against P1's 1/6 each; 20 times off on an obtuse one): the P1
+//                           stiffness is d0^T M_1 d0 with the Whitney mass.
 //   Whitney mass matrices   (L-H04, the lowest-order finite elements) M_k(i, j) = integral of <W_i, W_j> over the complex, W the Whitney k-forms (on a prism the
 //                           products of the triangle's and the edge's), by quadrature on each cell: exact on tetrahedra and on prisms whose two triangles are
 //                           translates (a constant Jacobian); otherwise to the quadrature's order (a triangle rule of degree 4 x three Gauss points).

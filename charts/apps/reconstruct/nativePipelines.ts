@@ -50,6 +50,8 @@ export interface NativeOptions {
   movingInput: string
   /** the white and pial repair's gap, in the surfaces' unit (mm) */
   gap: number
+  /** whether the gap holds between the vertices of one surface too (true) or only between the white and the pial (false; a surface still never crosses itself) */
+  gapWithinSurface: boolean
   /** the thickness' cap, in the surfaces' unit (mm) */
   thicknessCap: number
   /** the fit's iterations: first fit and second fit (the definition states 80 and 40) */
@@ -73,6 +75,7 @@ export const NATIVE_DEFAULTS: NativeOptions = {
   registrationBrain: 'v2c MNI152 brain',
   movingInput: 't1',
   gap: 0.5,
+  gapWithinSurface: false,   // the 0.5 mm gap is near the meshes' edge length: held within a surface it pins every vertex to its neighbours (about 6x slower, far fewer vertices back on their inputs)
   thicknessCap: 8,
   iterationsWhite: 80,
   iterationsPial: 40,
@@ -173,7 +176,7 @@ export function networkSteps(options: Partial<NativeOptions> = {}): Step<Reconst
       const native = need(c.native, 'the native session'), [wl, pl, wr, pr] = need(c.nativeSurfaces, 'the surfaces')
       const out: Described[] = []
       for (const [white, pial] of [[wl!, pl!], [wr!, pr!]]) {
-        const r = await native.do('repair_white_pial', { white: white.id, pial: pial.id, gap: o.gap })
+        const r = await native.do('repair_white_pial', { white: white.id, pial: pial.id, gap: o.gap, gap_within_surface: o.gapWithinSurface })
         out.push(need(r.made.find((m) => m.role === 'white'), 'the repaired white'), need(r.made.find((m) => m.role === 'pial'), 'the repaired pial'))
       }
       c.nativeSurfaces = out

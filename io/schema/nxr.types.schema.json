@@ -1839,6 +1839,7 @@
             "repair_shells",
             "check_shells",
             "thickness",
+            "interpolate_sensors",
             "homology",
             "lattice_fourier",
             "lattice_bank",
