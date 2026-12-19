@@ -168,7 +168,7 @@ export function coreApi(M, NxrError) {
   };
   const idOf = (x) => (x === null || x === undefined || typeof x === 'string' ? x : x.id);
 
-  /** the frame a made manifold's positions are in: null, {name, unit}, or a Manifold whose coordinate system it inherits (refused when that one has none).
+  /** the frame a made manifold's positions are in: null, {name, unit, axes} (the axes: three letters of R L A P S I, kept when given, else filled for a known name such as scs), or a Manifold whose coordinate system it inherits (refused when that one has none).
    *  A manifold stored to a subject must state one (the store is refused otherwise). */
   const frameOf = (given) => {
     if (given === null || given === undefined) return null;

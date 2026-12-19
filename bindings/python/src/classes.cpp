@@ -313,7 +313,7 @@ void bind_classes(nb::module_& m) {
       .def_static("points", [](const AnyArray& positions, const std::string& name, nb::handle coordinate_system) {
              return cl::Manifold::points(source_of(positions), name, frame_of(coordinate_system));
            }, "positions"_a, "name"_a = "points", "coordinate_system"_a = nb::none(),
-                  "MADE points from their positions [n x 3] (or [n], one coordinate each), float32 or float64, held without a copy; `coordinate_system` as a surface's.")
+                  "MADE points from their positions [n x 3] (or [n], one coordinate each), float32 or float64, held without a copy; `coordinate_system` as a surface's: {name, unit, axes}, the axes (three letters of R L A P S I, the positive directions of x, y and z) kept when given, else filled for a known frame name (scs is ALS).")
       .def_static("volume", [](const std::vector<std::int64_t>& shape, nb::handle voxel_to_mm, const std::vector<std::string>& axes, const std::string& name,
                                nb::handle coordinate_system) {
              std::vector<double> m;

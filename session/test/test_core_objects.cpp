@@ -63,6 +63,12 @@ int main() {
   auto sensors = cl::Manifold::points(cl::memory_source(std::vector<double>{0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, -1}, {4, 3}), "sensors", Json{{"name", "scs"}, {"unit", "m"}});
   CHECK(!sensors->stored() && sensors->kind() == std::optional<std::string>("points") && sensors->property("n_vertices") == 4 && sensors->cells(0) == 4);
   CHECK(refused([] { cl::Manifold::points(cl::memory_source(std::vector<double>(8), {4, 2})); }));
+  // the frame's axes: filled for a known name (SCS is ALS), kept as given for any, none for an unknown name without them
+  CHECK(sensors->property("coordinate_system")["axes"] == "ALS");
+  const auto given_axes = cl::Manifold::points(cl::memory_source(std::vector<double>{0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, -1}, {4, 3}), "own axes", Json{{"name", "device"}, {"unit", "m"}, {"axes", "RAS"}});
+  CHECK(given_axes->property("coordinate_system")["axes"] == "RAS" && given_axes->properties()["coordinate_system"]["axes"] == "RAS");
+  const auto no_axes = cl::Manifold::points(cl::memory_source(std::vector<double>{0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, -1}, {4, 3}), "no axes", Json{{"name", "device"}, {"unit", "m"}});
+  CHECK(!no_axes->property("coordinate_system").contains("axes") || no_axes->property("coordinate_system")["axes"].is_null());
   std::vector<std::complex<float>> z(4);
   for (std::size_t k = 0; k < 4; ++k) z[k] = {static_cast<float>(k), -0.5f * static_cast<float>(k)};
   const void* zdata = z.data();

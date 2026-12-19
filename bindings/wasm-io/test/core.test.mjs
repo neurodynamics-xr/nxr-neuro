@@ -152,6 +152,8 @@ test('made objects: arrays without a copy, the algebra, operators, measurements,
 
     const sensors = nxr.Manifold.points(nxr.array(new Float64Array([0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, -1]), [4, 3]), 'sensors', { name: 'scs', unit: 'm' });
     assert.equal(sensors.kind, 'points');
+    assert.equal(sensors.property('coordinate_system').axes, 'ALS');   // filled from the known name
+    assert.equal(nxr.Manifold.points(nxr.array(new Float64Array([0, 0, 1, 0, 1, 0]), [2, 3]), 'own', { name: 'device', unit: 'm', axes: 'RAS' }).property('coordinate_system').axes, 'RAS');
     // a complex field in the module's heap: the field holds that memory, and its values are a view of it (no copy either way)
     const z = nxr.alloc('complex64', [4]);
     for (let i = 0; i < 4; ++i) { z[2 * i] = i; z[2 * i + 1] = -0.5 * i; }

@@ -1,9 +1,11 @@
 #include "nxr/io/classes/object_properties.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
 
 #include "nxr/core/kunneth.h"
+#include "nxr/io/coordinate_axes.h"
 #include "nxr/io/errors.h"
 #include "nxr/io/object_store.h"
 #include "nxr/io/store/orm.h"
@@ -95,8 +97,21 @@ std::optional<Json> manifold_properties(const Database& db, const std::string& i
     const auto source = f ? opt_text(*f, "import_source") : std::nullopt;
     const std::string path = source ? Json::parse(*source).value("path", std::string()) : std::string();
     const std::string prefix = "coordinate system ";
-    if (path.rfind(prefix, 0) == 0)
-      coordinate_system = Json{{"name", path.substr(prefix.size())}, {"unit", unit.is_string() && !unit.get<std::string>().empty() ? unit : Json()}};
+    if (path.rfind(prefix, 0) == 0) {
+      // the name, and the axes a made frame states beside it (` axes RAS`), else those known for the name (SCS is ALS)
+      std::string name = path.substr(prefix.size());
+      std::optional<std::string> axes;
+      if (const auto at = name.find(" axes "); at != std::string::npos) {
+        axes = name.substr(at + 6);
+        name.resize(at);
+      } else {
+        std::string lower = name;
+        std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        axes = known_axes(lower);
+      }
+      coordinate_system = Json{{"name", name}, {"unit", unit.is_string() && !unit.get<std::string>().empty() ? unit : Json()}};
+      if (axes) coordinate_system["axes"] = *axes;
+    }
   }
   // a product (a made product, or a volume's slice) has no kind of its own: what it is, is its factors (Manifold::kind says the same)
   const auto made = db.one("SELECT output FROM object WHERE id = ?", {Value(id)});

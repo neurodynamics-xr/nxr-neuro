@@ -1,12 +1,15 @@
 // Made objects are rows too (nxr/io/classes/made_objects.h): the makers write a made object's rows into the process's memory store.
 #include "nxr/io/classes/made_objects.h"
 
+#include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <functional>
 #include <set>
 #include <map>
 #include <tuple>
 
+#include "nxr/io/coordinate_axes.h"
 #include "nxr/io/errors.h"
 #include "nxr/io/hash.h"
 #include "nxr/io/identity.h"
@@ -107,7 +110,14 @@ std::optional<std::string> keep_frame(const Json& cs) {
   if (!cs.is_object() || !cs.value("name", Json()).is_string()) return std::nullopt;
   ObjectRecord f;
   f.cls = "manifold";
-  f.source = part_source("coordinate system " + cs["name"].get<std::string>());   // one frame a name, as the converter names a frame's source
+  // one frame a name, as the converter names a frame's source; axes that are not the known ones of that name are part of it (` axes RAS`), so two frames of one name differ
+  std::string path = "coordinate system " + cs["name"].get<std::string>();
+  if (cs.contains("axes") && cs["axes"].is_string()) {
+    std::string lower = cs["name"].get<std::string>();
+    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (known_axes(lower) != std::optional<std::string>(cs["axes"].get<std::string>())) path += " axes " + cs["axes"].get<std::string>();
+  }
+  f.source = part_source(path);
   f.type = Json{{"n0", cs.contains("axes") && cs["axes"].is_array() ? static_cast<std::int64_t>(cs["axes"].size()) : std::int64_t(3)}};
   keep(f);
   return f.id();

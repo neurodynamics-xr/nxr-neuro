@@ -28,6 +28,8 @@ def test_made_objects_algebra_operators_and_store(demo):
 
     sensors = nn.Manifold.points(np.array([[0, 0, 1], [0, 1, 0], [1, 0, 0], [0, 0, -1]], float), name="sensors", coordinate_system={"name": "scs", "unit": "m"})
     assert sensors.kind == "points" and not sensors.stored
+    assert sensors.coordinate_system["axes"] == "ALS"   # filled from the known name
+    assert nn.Manifold.points(np.eye(3), "own", coordinate_system={"name": "device", "unit": "m", "axes": "RAS"}).coordinate_system["axes"] == "RAS"
     z = (np.arange(4) - 0.5j * np.arange(4)).astype(np.complex64)
     phase = nn.Field.made(sensors, z, name="phase")
     assert phase.value_type == "complex" and phase.values.dtype == np.complex64 and np.shares_memory(phase.values, z)
