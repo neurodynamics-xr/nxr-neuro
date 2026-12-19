@@ -332,15 +332,17 @@ void bind_classes(nb::module_& m) {
 
   auto field = nb::class_<cl::Field, cl::Node>(m, "Field", "A field: its properties and relations (the manifold it lies on, its lineage).");
   generated<cl::Field>(field, cl::Class::field);
-  field.def_static("labelling", [](const std::shared_ptr<cl::Manifold>& on, const AnyArray& codes, std::vector<std::string> names, int rank, const std::string& name) {
-                     return cl::Field::labelling(on, source_of(codes), std::move(names), rank, name);
-                   }, "manifold"_a, "codes"_a, "names"_a = std::vector<std::string>{}, "rank"_a = 0, "name"_a = "labelling",
-                   "A MADE labelling: a code a cell [n] (int32 or int64, -1 none) and the codes' names; an integer field into its lookup table (`parts`).")
+  field.def_static("labelling", [](const std::shared_ptr<cl::Manifold>& on, const AnyArray& codes, std::vector<std::string> names, int rank, const std::string& name, std::vector<int> bidegree) {
+                     return cl::Field::labelling(on, source_of(codes), std::move(names), rank, name, "", std::move(bidegree));
+                   }, "manifold"_a, "codes"_a, "names"_a = std::vector<std::string>{}, "rank"_a = 0, "name"_a = "labelling", "bidegree"_a = std::vector<int>{},
+                   "A MADE labelling: a code a cell [n] (int32 or int64, -1 none) and the codes' names; an integer field into its lookup table (`parts`). `bidegree` (a "
+                   "product only): the codes are one each of the product's cells of that bidegree, one rank a factor (a volume x a line's [3, 1]: rank 4, above 3 named only so).")
       .def_prop_ro("parts", &cl::Field::parts, "a labelling's parts: its lookup table, a points manifold whose point k is code k (what its parts' measurements lie on)")
-      .def_static("made", [](const std::shared_ptr<cl::Manifold>& on, nb::handle values, const std::string& name, const std::string& value_type, const std::string& unit) {
-                     return cl::Field::made(on, on_a_device(values) ? device_source_of(values) : source_of(nb::cast<AnyArray>(values)), name, value_type, unit);
-                   }, "manifold"_a, "values"_a, "name"_a = "field", "value_type"_a = "scalar", "unit"_a = "",
-                   "A MADE field on any manifold from its values [n] or [n x components ...] (n its points; a product's, the first factor fastest), held without a copy in "
+      .def_static("made", [](const std::shared_ptr<cl::Manifold>& on, nb::handle values, const std::string& name, const std::string& value_type, const std::string& unit, int rank, std::vector<int> bidegree) {
+                     return cl::Field::made(on, on_a_device(values) ? device_source_of(values) : source_of(nb::cast<AnyArray>(values)), name, value_type, unit, "", rank, std::move(bidegree));
+                   }, "manifold"_a, "values"_a, "name"_a = "field", "value_type"_a = "scalar", "unit"_a = "", "rank"_a = 0, "bidegree"_a = std::vector<int>{},
+                   "A MADE field on any manifold from its values [n] or [n x components ...] (n its points, or the cells of `rank` (0 to 3), or of `bidegree` (a "
+                   "product only: one rank a factor, a volume x a line's [3, 1], above rank 3); a product's, the first factor fastest), held without a copy in "
                    "their own dtype. Values on a device (a torch tensor on cuda or mps) stay there: THE GPU SOURCE, read to RAM by region only when asked; "
                    "`values_on(device)` gives the same tensor back, and a store copies it down once.")
       .def("values_on", [](nb::handle self, const std::string& device) -> nb::object {
@@ -359,8 +361,10 @@ void bind_classes(nb::module_& m) {
   auto selection = nb::class_<cl::Selection, cl::Node>(m, "StoredSelection", "A stored selection (the class; `Selection` in this module is the selection VALUE): its properties, its relations, how it was made (`made_by`).");
   generated<cl::Selection>(selection, cl::Class::selection);
   selection.def_prop_ro("made_by", &made_by<cl::Selection>, "{operation: 'product', of: [factors], levels: [...]} for a selection made by a product, else None")
-      .def_static("cells", [](const std::shared_ptr<cl::Manifold>& on, const AnyArray& cells, int rank, const std::string& name) { return cl::Selection::cells(on, source_of(cells), rank, name); },
-                  "manifold"_a, "cells"_a, "rank"_a = 0, "name"_a = "selection", "A MADE selection of cells [k] (int32 or int64) of a rank of a manifold.")
+      .def_static("cells", [](const std::shared_ptr<cl::Manifold>& on, const AnyArray& cells, int rank, const std::string& name, std::vector<int> bidegree) {
+                    return cl::Selection::cells(on, source_of(cells), rank, name, "", std::move(bidegree));
+                  }, "manifold"_a, "cells"_a, "rank"_a = 0, "name"_a = "selection", "bidegree"_a = std::vector<int>{},
+                  "A MADE selection of cells [k] (int32 or int64) of a rank of a manifold; `bidegree` (a product only): cells of that bidegree, one rank a factor (a volume x a line's [3, 1]).")
       .def_static("spans", [](const std::shared_ptr<cl::Manifold>& on, const AnyArray& spans, std::vector<std::string> names, const std::string& name) {
                     return cl::Selection::spans(on, source_of(spans), std::move(names), name);
                   }, "line"_a, "spans"_a, "names"_a = std::vector<std::string>{}, "name"_a = "spans",

@@ -39,32 +39,14 @@ int main() {
     CHECK(!fminsearch(rosen, x0, o).converged);
     CHECK(throws([&] { nxr::optimisation::fminsearch(rosen, VectorXd()); }));
   }
-  // ---- the sphere fit
+  // ---- sensor spheres (the fit is the optimisation toolbox's: test_sphere_fit)
   {
     MatrixXd P(200, 3);
     for (int i = 0; i < 200; ++i) { Vector3d u(nd(rng), nd(rng), nd(rng)); P.row(i) = (Vector3d(0.01, -0.02, 0.03) + 0.08 * u.normalized()).transpose(); }
-    for (SphereCost cost : {SphereCost::Geometric, SphereCost::Algebraic}) {
-      SphereFitOptions o;
-      o.cost = cost;
-      const Sphere s = fitSphere(P, VectorXd(), o);
-      CHECK((s.centre - Vector3d(0.01, -0.02, 0.03)).norm() < 1e-10);
-      CHECK(std::abs(s.radius - 0.08) < 1e-10);
-    }
-    // a cap only (the points of a hemisphere), weights that single out the cap's centre; noisy points: the geometric centre is the least-squares one (zero gradient)
-    MatrixXd Q = P;
-    for (int i = 0; i < 200; ++i) Q.row(i) *= 1 + 0.02 * nd(rng);
-    const Sphere g = fitSphere(Q);
-    const auto cost = [&](const Vector3d& cc) { const VectorXd d = (Q.rowwise() - cc.transpose()).rowwise().norm(); return (d.array() - d.mean()).square().sum(); };
-    for (int k = 0; k < 3; ++k) { Vector3d e = Vector3d::Zero(); e(k) = 1e-5; CHECK(cost(g.centre) <= cost(g.centre + e) && cost(g.centre) <= cost(g.centre - e)); }
-    CHECK(throws([&] { fitSphere(P.topRows(3)); }));
-    CHECK(throws([&] { fitSphere(P, VectorXd::Zero(200)); }));
-    VectorXd bad = VectorXd::Ones(200);
-    bad(4) = -1;
-    CHECK(throws([&] { fitSphere(P, bad); }));
     // sensor spheres: the sphere under a sensor of a surface that IS a sphere is that sphere, whatever the weights
     MatrixXd sp(1, 3), sw(1, 1);
     sp << 0.01, -0.02, 0.2;
-    const std::vector<Sphere> ss = sensorSpheres(P, sp, VectorXd::Ones(1), {0}, 1);
+    const std::vector<nxr::optimisation::Sphere> ss = sensorSpheres(P, sp, VectorXd::Ones(1), {0}, 1);
     CHECK(ss.size() == 1 && (ss[0].centre - Vector3d(0.01, -0.02, 0.03)).norm() < 1e-9);
   }
   // ---- Sarvas

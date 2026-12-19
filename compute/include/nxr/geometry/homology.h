@@ -59,8 +59,8 @@ Betti bettiOfPoints(std::int64_t n);
 /** a path of n >= 1 vertices (n - 1 edges): (1, 0). A circle of n >= 1 vertices (n edges): (1, 1). */
 Betti bettiOfPath();
 Betti bettiOfCircle();
-/** the product of complexes: the Betti polynomial of the product is the product of the factors' (Kunneth over a field). Factors with no cell (an empty Betti) give an empty product (all zero). */
-Betti bettiOfProduct(const std::vector<Betti>& factors);
+// the product of complexes: the Betti polynomial of the product is the product of the factors' (Kunneth over a field): nxr::core::kunneth (nxr/core/kunneth.h),
+// written once for io and compute alike.
 
 /** a graph of nVertices and edges [nEdges x 2] (loops and repeated edges allowed): b0 components, b1 = E - V + b0. */
 Betti bettiOfGraph(std::int64_t nVertices, const std::vector<std::int32_t>& edges);

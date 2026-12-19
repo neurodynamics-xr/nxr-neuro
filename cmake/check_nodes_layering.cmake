@@ -1,4 +1,5 @@
-# THE NODES LAYERING GUARD (docs/specs/2026-11-17-compute-and-run.md, PR C4): a node takes arrays and parameters, never a database, a subject, a dataset or a file.
+# THE NODE PURITY GUARD (not a layering rule: io and the toolbox may call each other; a pipeline node is a pure function on what it is handed, and only the runner loads and reads back)
+# (the file keeps its former name, THE NODES LAYERING GUARD): (docs/specs/2026-11-17-compute-and-run.md, PR C4): a node takes arrays and parameters, never a database, a subject, a dataset or a file.
 # The node code is the registered steps' files: pipelines/src/registry.cpp, pipelines/src/*_steps.cpp and, from C5, pipelines/expression/nodes/. What a node needs beside its
 # inputs is found and read by the runner and handed over through nxr::pipelines::expression::Bound (include/nxr/pipelines/bound.h, which the runner implements in src/bound.cpp).
 # Run as a test:  cmake -DROOT=<repo> -P cmake/check_nodes_layering.cmake

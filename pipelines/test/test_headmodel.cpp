@@ -222,7 +222,7 @@ int main() {
   const SurfaceInput cortex = read_surface(sub, "cortex"), skull = read_surface(sub, "innerskull"), scalp = read_surface(sub, "scalp");
   auto mat = [](const SurfaceInput& s) { MatrixXd P(s.n_vertices(), 3); for (int i = 0; i < s.n_vertices(); ++i) for (int k = 0; k < 3; ++k) P(i, k) = s.vertices[static_cast<std::size_t>(3 * i + k)]; return P; };
   const MatrixXd src = mat(cortex);
-  auto coils_for = [&](const std::vector<int>& chans, bool project, const nxr::meeg::Sphere& eeg_sphere) {
+  auto coils_for = [&](const std::vector<int>& chans, bool project, const nxr::optimisation::Sphere& eeg_sphere) {
     nxr::meeg::Coils k;
     std::vector<Vector3d> p, o;
     std::vector<double> w;
@@ -242,7 +242,7 @@ int main() {
     return k;
   };
   const std::vector<int> megc = {0, 1, 2, 3, 4}, eegc = {5, 6, 7, 8, 9};
-  const nxr::meeg::Sphere es = nxr::meeg::fitSphere(mat(scalp));
+  const nxr::optimisation::Sphere es = nxr::optimisation::fitSphere(mat(scalp));
   const nxr::meeg::Coils mk = coils_for(megc, false, es), ek = coils_for(eegc, true, es);
   const auto os = nxr::meeg::sensorSpheres(mat(skull), mk.position, mk.weight, mk.channel, mk.channels);
   std::vector<Vector3d> centres;
@@ -301,7 +301,7 @@ int main() {
   const HeadModelResult b = headmodel_compute(ds, sub, ho);
   CHECK(!b.hit && b.info["replaced"].get<bool>());
   {
-    const nxr::meeg::Sphere s = nxr::meeg::fitSphere(mat(skull));
+    const nxr::optimisation::Sphere s = nxr::optimisation::fitSphere(mat(skull));
     CHECK(rel(b.gain.topRows(5), nxr::meeg::sarvasGain(src, mk, s.centre)) < 1e-6);
     CHECK(b.gain.bottomRows(5).cwiseAbs().maxCoeff() == 0);                // no EEG asked for: zero rows
   }
