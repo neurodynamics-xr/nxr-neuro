@@ -78,7 +78,8 @@ Json fit_parameters(const Json& a) {
   const sf::Options d;
   Json p = options_of(a, kFit,
                       {{"oversampling", d.oversampling}, {"width", d.width}, {"support", d.support}, {"quadrature", d.quadrature}, {"point_spread", d.point_spread},
-                       {"voxel_box", d.voxel_box}, {"crop_margin", d.crop_margin}, {"crop_multiple", d.crop_multiple}, {"intensity_quantile", d.intensity_quantile},
+                       {"voxel_box", d.voxel_box}, {"weights_margin", d.weights_margin}, {"mask_from_pial", d.mask_from_pial}, {"pial_mask_margin", d.pial_mask_margin}, {"statistics_in_weights", d.statistics_in_weights},
+                       {"crop_margin", d.crop_margin}, {"crop_multiple", d.crop_multiple}, {"intensity_quantile", d.intensity_quantile},
                        {"band_mask", d.band_mask}, {"band_blur", d.band_blur}, {"band_low", d.band_low}, {"band_high", d.band_high}, {"medial_thickness", d.medial_thickness},
                        {"medial_blur", d.medial_blur}, {"medial_level", d.medial_level}, {"bias_degree", d.bias_degree}, {"alternations", d.alternations}, {"ridge", d.ridge},
                        {"huber", d.huber}, {"iterations", d.iterations}, {"energy_tolerance", d.energy_tolerance}, {"smoothing_times", d.smoothing_times}, {"smoothing_iterations", d.smoothing_iterations},
@@ -98,6 +99,10 @@ sf::Options fit_options(const Json& p) {
   o.quadrature = p["quadrature"].get<int>();
   o.point_spread = p["point_spread"].get<double>();
   o.voxel_box = p["voxel_box"].get<bool>();
+  o.weights_margin = p["weights_margin"].get<double>();
+  o.mask_from_pial = p["mask_from_pial"].get<bool>();
+  o.pial_mask_margin = p["pial_mask_margin"].get<double>();
+  o.statistics_in_weights = p["statistics_in_weights"].get<bool>();
   o.crop_margin = p["crop_margin"].get<double>();
   o.crop_multiple = p["crop_multiple"].get<int>();
   o.intensity_quantile = p["intensity_quantile"].get<double>();

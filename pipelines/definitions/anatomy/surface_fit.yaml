@@ -3,9 +3,9 @@
 # transform by the divergence theorem (a nonuniform transform of the surface measure n dA, L-B10); the levels c and the bias B by least squares. The step: the derivative of the misfit
 # read at every vertex (the adjoint transform), a Gauss-Newton scale, smoothed on the surface coarse to fine. The golden is compute/test/golden/gen_surface_fit.py.
 #
-# THE GRAPH (white first, then the pial re-grown from it; each fit written four times, with or without the voxel weights and the transition as they
+# THE GRAPH (white first, then the pial re-grown from it, then the mask rebuilt from the fitted pial and the fit run once more inside it; each of the first two fits written four times, with or without the voxel weights and the transition as they
 # are named, since a step's port cannot be absent; their parameters written once):
-#   image, the start surfaces --[fit, stage 1]--> fitted whites and pials --[the pial re-grown from each fitted white]--> --[fit, stage 2]--> --[kept from crossing]-->
+#   image, the start surfaces --[fit, stage 1]--> fitted whites and pials --[the pial re-grown from each fitted white]--> --[fit, stage 2]--> --[the mask rebuilt from the fitted pial; fit, stage 3]--> --[kept from crossing]-->
 #   the final surfaces --[facing gaps of each pial; the faces crossing their own surface and the white]
 # Every value used is stated here (nothing is defaulted in a node). The start surfaces' unit is their coordinate system's (m, cm or mm), or `surface_unit` when it states none;
 # the volume's voxel-to-mm is in millimetres.
@@ -60,6 +60,10 @@ parameters:
   ridge:       {default: 1.0e-9, meaning: "added to the least squares' normal equations' diagonal", unit: "-"}
   huber:       {default: 0.1, meaning: "Huber's threshold on the residual, in the normalised volume's unit (0: least squares)", unit: "-"}
   iterations_white: {default: 80, meaning: "the most iterations of the first fit (from the start surfaces): the step cap", unit: "-"}
+  weights_margin: {default: 5.0, meaning: "THE MASK, first two fits: the given weights' region (the carried template mask) grown by this distance", unit: mm}
+  pial_mask_margin: {default: 5.0, meaning: "THE MASK, last fit: the weights are rebuilt as the interior of the fitted pial surfaces grown by this distance", unit: mm}
+  statistics_in_weights: {default: true, meaning: "the intensity statistics (the normalising quantile) are measured over the voxels inside the weights", unit: "-"}
+  iterations_mask: {default: 40, meaning: "the most iterations of the last fit (from the second fit's surfaces, in the mask rebuilt from its pial): the step cap", unit: "-"}
   iterations_pial: {default: 40, meaning: "the most iterations of the second fit (from the pial re-grown from the fitted white): the step cap", unit: "-"}
   energy_tolerance: {default: 1.0e-4, meaning: "THE STOPPING RULE of each fit: an iteration whose energy changed by less than this share of the last accepted one ends its smoothing stage (the next stage starts; the last stage ends the fit); 0: off, every stage runs its share of the iterations", unit: "-"}
   smoothing_times: {default: [16.0, 8.0, 4.0, 2.0, 1.0], meaning: "the step's smoothing time tau, in turn over the iterations: the gain 1 / (1 + tau lambda) on the surface's spectrum", unit: mm^2}
@@ -95,7 +99,7 @@ steps:
       with: &fit_1 {oversampling: $oversampling, width: $width, support: $support, quadrature: $quadrature, point_spread: $point_spread, voxel_box: $voxel_box,
                              crop_margin: $crop_margin, crop_multiple: $crop_multiple, intensity_quantile: $intensity_quantile, band_mask: $band_mask, band_blur: $band_blur,
                              band_low: $band_low, band_high: $band_high, medial_thickness: $medial_thickness, medial_blur: $medial_blur, medial_level: $medial_level,
-                             bias_degree: $bias_degree, alternations: $alternations, ridge: $ridge, huber: $huber, energy_tolerance: $energy_tolerance, smoothing_times: $smoothing_times,
+                             bias_degree: $bias_degree, alternations: $alternations, ridge: $ridge, weights_margin: $weights_margin, statistics_in_weights: $statistics_in_weights, huber: $huber, energy_tolerance: $energy_tolerance, smoothing_times: $smoothing_times,
                              smoothing_iterations: $smoothing_iterations, cotangent_cap: $cotangent_cap, step_cap: $step_cap, damping: $damping, rejection: $rejection,
                              contrast_floor: $contrast_floor, tangential: $tangential, white_inside_pial: $white_inside_pial, minimum_thickness: $minimum_thickness,
                              fit_white: true, fit_pial: true, surface_unit: $surface_unit,
@@ -128,7 +132,7 @@ steps:
       with: &fit_2 {oversampling: $oversampling, width: $width, support: $support, quadrature: $quadrature, point_spread: $point_spread, voxel_box: $voxel_box,
                              crop_margin: $crop_margin, crop_multiple: $crop_multiple, intensity_quantile: $intensity_quantile, band_mask: $band_mask, band_blur: $band_blur,
                              band_low: $band_low, band_high: $band_high, medial_thickness: $medial_thickness, medial_blur: $medial_blur, medial_level: $medial_level,
-                             bias_degree: $bias_degree, alternations: $alternations, ridge: $ridge, huber: $huber, energy_tolerance: $energy_tolerance, smoothing_times: $smoothing_times,
+                             bias_degree: $bias_degree, alternations: $alternations, ridge: $ridge, weights_margin: $weights_margin, statistics_in_weights: $statistics_in_weights, huber: $huber, energy_tolerance: $energy_tolerance, smoothing_times: $smoothing_times,
                              smoothing_iterations: $smoothing_iterations, cotangent_cap: $cotangent_cap, step_cap: $step_cap, damping: $damping, rejection: $rejection,
                              contrast_floor: $contrast_floor, tangential: $tangential, white_inside_pial: $white_inside_pial, minimum_thickness: $minimum_thickness,
                              fit_white: true, fit_pial: true, surface_unit: $surface_unit,
@@ -153,12 +157,32 @@ steps:
       with: *fit_2
       out: [white_left_2, white_right_2, pial_left_2, pial_right_2, fit_record_2, level_outside_2, level_grey_step_2, level_white_step_2, normalisation_2,
              iterations_run_2, iterations_rejected_2, energy_first_2, energy_last_2, seconds_2, weighted_voxels_2, kappa_2]
+    # the last fit: the mask is rebuilt from the second fit's pial surfaces (their interior grown by `pial_mask_margin`) and the intensity statistics are measured inside it
+    - step: geometry.surface_fit
+      when: [$transition]
+      in: {image: image, white_0: white_left_2, pial_0: pial_left_2, white_1: white_right_2, pial_1: pial_right_2, transition: transition}
+      with: &fit_3 {oversampling: $oversampling, width: $width, support: $support, quadrature: $quadrature, point_spread: $point_spread, voxel_box: $voxel_box,
+                             crop_margin: $crop_margin, crop_multiple: $crop_multiple, intensity_quantile: $intensity_quantile, band_mask: $band_mask, band_blur: $band_blur,
+                             band_low: $band_low, band_high: $band_high, medial_thickness: $medial_thickness, medial_blur: $medial_blur, medial_level: $medial_level,
+                             bias_degree: $bias_degree, alternations: $alternations, ridge: $ridge, mask_from_pial: true, pial_mask_margin: $pial_mask_margin, statistics_in_weights: $statistics_in_weights, huber: $huber, energy_tolerance: $energy_tolerance, smoothing_times: $smoothing_times,
+                             smoothing_iterations: $smoothing_iterations, cotangent_cap: $cotangent_cap, step_cap: $step_cap, damping: $damping, rejection: $rejection,
+                             contrast_floor: $contrast_floor, tangential: $tangential, white_inside_pial: $white_inside_pial, minimum_thickness: $minimum_thickness,
+                             fit_white: true, fit_pial: true, surface_unit: $surface_unit,
+                             iterations: $iterations_mask, bend: $bend_pial}
+      out: [white_left_3, white_right_3, pial_left_3, pial_right_3, fit_record_3, level_outside_3, level_grey_step_3, level_white_step_3, normalisation_3,
+             iterations_run_3, iterations_rejected_3, energy_first_3, energy_last_3, seconds_3, weighted_voxels_3, kappa_3]
+    - step: geometry.surface_fit
+      when: ["!$transition"]
+      in: {image: image, white_0: white_left_2, pial_0: pial_left_2, white_1: white_right_2, pial_1: pial_right_2}
+      with: *fit_3
+      out: [white_left_3, white_right_3, pial_left_3, pial_right_3, fit_record_3, level_outside_3, level_grey_step_3, level_white_step_3, normalisation_3,
+             iterations_run_3, iterations_rejected_3, energy_first_3, energy_last_3, seconds_3, weighted_voxels_3, kappa_3]
     - step: geometry.surface_noncrossing
-      in: {white: white_left_2, pial: pial_left_2}
+      in: {white: white_left_3, pial: pial_left_3}
       with: {method: $noncrossing, gap: $repair_gap, max_rounds: $repair_rounds, smoothing_times: $repair_smoothing_times, smoothing_rings: $repair_smoothing_rings, surface_unit: $surface_unit}
       out: [white_left_fit, pial_left_fit, noncrossing_record_left, white_crossing_left, pial_crossing_left, white_pial_crossing_left]
     - step: geometry.surface_noncrossing
-      in: {white: white_right_2, pial: pial_right_2}
+      in: {white: white_right_3, pial: pial_right_3}
       with: {method: $noncrossing, gap: $repair_gap, max_rounds: $repair_rounds, smoothing_times: $repair_smoothing_times, smoothing_rings: $repair_smoothing_rings, surface_unit: $surface_unit}
       out: [white_right_fit, pial_right_fit, noncrossing_record_right, white_crossing_right, pial_crossing_right, white_pial_crossing_right]
     - step: geometry.surface_facing_gaps

@@ -3,6 +3,9 @@
 ## Unreleased (0.5.26 to 0.5.39)
 
 ### Added
+- THE SURFACE FIT'S TWO-PASS MASK (L-C07): options `weights_margin` (the given weights' region grown by that distance, mm), `mask_from_pial` with `pial_mask_margin` (the weights rebuilt as the interior of the
+  start pial surfaces grown by that distance, mm) and `statistics_in_weights` (the intensity quantile over the voxels inside the weights). The `surface_fit` definition grows the carried mask by
+  `weights_margin` (5 mm) for the first two fits, then runs a third fit (`iterations_mask`) from the second's surfaces in the mask rebuilt from their pial (`pial_mask_margin`, 5 mm), the statistics inside the mask.
 - THE SURFACE FIT'S STOPPING RULE (L-C07): `energy_tolerance` (a share of the last accepted energy, default 0.0001; 0: off): an accepted iteration whose energy changed by less than it ends its smoothing
   stage (the next of `smoothing_times` starts at once) and the last stage ends the fit; `iterations` (`iterations_white`, `iterations_pial` in the pipeline) is the step cap. The point spread stays
   an option at 0.5 mm. The result says whether the rule ended the fit (`converged`).

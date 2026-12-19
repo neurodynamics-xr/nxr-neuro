@@ -72,6 +72,13 @@ struct Options {
   double point_spread = 0.5;   // sigma of the Gaussian point spread, length unit; 0: none
   bool voxel_box = false;      // the voxel's box gain
   // the crop and the weights
+  // the mask: which voxels the misfit counts and the intensity statistics are measured in (the weights). The given weights (one a voxel of the volume, above 0 inside) may be
+  // grown, or replaced by the interior of the start pial surfaces:
+  double weights_margin = 0;         // the given weights' region (above 0) grown by this distance (length unit; 0: as given): a voxel within it of the region gets weight 1
+  bool mask_from_pial = false;       // the weights are the interior of the start pial surfaces (the voxels whose centre lies inside; each pial of `pairs` alone, by the parity of crossings
+                                     // along a scanline, 2^3 sub-points a voxel, inside at half or more) grown by `pial_mask_margin`; the given weights are then not read
+  double pial_mask_margin = 0;       // length unit, 0 or more
+  bool statistics_in_weights = false;   // the intensity quantile is taken over the positive values of the voxels whose weight is above 0 (false: over every voxel of the crop)
   double crop_margin = 10;
   int crop_multiple = 8;
   double intensity_quantile = 0.98;

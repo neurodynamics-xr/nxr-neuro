@@ -65,7 +65,7 @@ void add_surface_fit_steps(std::vector<StepSpec>& r) {
                                                 "iterations_rejected", "energy_first", "energy_last", "seconds", "weighted_voxels", "kappa"};
   const std::vector<Node> nodes = {
       {"geometry.surface_fit", {"image", "white_0", "pial_0", "white_1", "pial_1", "weights", "transition"}, {"white_1", "pial_1", "weights", "transition"}, fit_outputs, {"white_0", "white_1", "pial_0", "pial_1", "record"},
-       nulls({"oversampling", "width", "support", "quadrature", "point_spread", "voxel_box", "crop_margin", "crop_multiple", "intensity_quantile", "band_mask", "band_blur", "band_low",
+       nulls({"oversampling", "width", "support", "quadrature", "point_spread", "voxel_box", "weights_margin", "mask_from_pial", "pial_mask_margin", "statistics_in_weights", "crop_margin", "crop_multiple", "intensity_quantile", "band_mask", "band_blur", "band_low",
               "band_high", "medial_thickness", "medial_blur", "medial_level", "bias_degree", "alternations", "ridge", "huber", "iterations", "energy_tolerance", "smoothing_times", "smoothing_iterations",
               "cotangent_cap", "step_cap", "damping", "rejection", "contrast_floor", "tangential", "bend", "white_inside_pial", "minimum_thickness", "fit_white", "fit_pial", "surface_unit"}),
        "white and pial surfaces placed in a volume by the forward model of their interiors and its shape derivative, alternated with tissue levels and a smooth bias"},

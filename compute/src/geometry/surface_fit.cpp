@@ -10,6 +10,7 @@
 
 #include "nxr/core/parallel.h"
 #include "nxr/geometry/frames.h"
+#include "nxr/geometry/lattice_fill.h"
 #include "nxr/geometry/lattice_spectrum.h"
 #include "nxr/geometry/nonuniform_fourier.h"
 
@@ -257,6 +258,68 @@ std::vector<double> offsetAlongNormals(const std::vector<double>& positions, con
   return out;
 }
 
+namespace {
+// the squared distance (length unit squared) from every voxel to the nearest voxel of `on`, over a grid of counts N with spacings h: Felzenszwalb's lower envelope of
+// parabolas, one axis at a time (exact for the Euclidean distance; the axes are orthogonal in the lattice's frame)
+void squared_distance(std::vector<double>& d, const ls::Counts& N, const std::array<double, 3>& h) {
+  for (std::size_t axis = 0; axis < 3; ++axis) {
+    const std::int64_t n = N[axis];
+    std::int64_t stride = 1;
+    for (std::size_t a = axis + 1; a < 3; ++a) stride *= N[a];
+    const std::int64_t outer = N[0] * N[1] * N[2] / n;
+    const double step2 = h[axis] * h[axis];
+    std::vector<double> f(static_cast<std::size_t>(n)), z(static_cast<std::size_t>(n) + 1);
+    std::vector<std::int64_t> v(static_cast<std::size_t>(n));
+    for (std::int64_t line = 0; line < outer; ++line) {
+      const std::int64_t base = (line / stride) * stride * n + line % stride;
+      for (std::int64_t q = 0; q < n; ++q) f[static_cast<std::size_t>(q)] = d[static_cast<std::size_t>(base + q * stride)];
+      // the parabolas' lower envelope: v the indices of its pieces, z the pieces' left ends
+      std::int64_t k = 0;
+      v[0] = 0;
+      z[0] = -1e300;
+      z[1] = 1e300;
+      for (std::int64_t q = 1; q < n; ++q) {
+        double crossing;
+        for (;;) {
+          const std::int64_t p = v[static_cast<std::size_t>(k)];
+          crossing = ((f[static_cast<std::size_t>(q)] + step2 * static_cast<double>(q * q)) - (f[static_cast<std::size_t>(p)] + step2 * static_cast<double>(p * p))) /
+                     (2 * step2 * static_cast<double>(q - p));
+          if (crossing <= z[static_cast<std::size_t>(k)] && k > 0) { --k; continue; }
+          break;
+        }
+        if (crossing <= z[static_cast<std::size_t>(k)]) {   // k == 0 and the new parabola is below the first everywhere: it replaces it
+          v[0] = q;
+          z[0] = -1e300;
+          z[1] = 1e300;
+          continue;
+        }
+        ++k;
+        v[static_cast<std::size_t>(k)] = q;
+        z[static_cast<std::size_t>(k)] = crossing;
+        z[static_cast<std::size_t>(k) + 1] = 1e300;
+      }
+      k = 0;
+      for (std::int64_t q = 0; q < n; ++q) {
+        while (z[static_cast<std::size_t>(k) + 1] < static_cast<double>(q)) ++k;
+        const std::int64_t p = v[static_cast<std::size_t>(k)];
+        d[static_cast<std::size_t>(base + q * stride)] = f[static_cast<std::size_t>(p)] + step2 * static_cast<double>((q - p) * (q - p));
+      }
+    }
+  }
+}
+
+// the voxels of `on` grown by `margin` (length unit): every voxel within it of one
+std::vector<std::uint8_t> grown(const std::vector<std::uint8_t>& on, const ls::Counts& N, const std::array<double, 3>& h, double margin) {
+  if (!(margin > 0)) return on;
+  std::vector<double> d(on.size());
+  for (std::size_t i = 0; i < on.size(); ++i) d[i] = on[i] ? 0.0 : 1e18;
+  squared_distance(d, N, h);
+  std::vector<std::uint8_t> out(on.size());
+  for (std::size_t i = 0; i < on.size(); ++i) out[i] = d[i] <= margin * margin * (1 + 1e-9) ? 1 : 0;
+  return out;
+}
+}  // namespace
+
 Result fit(const Volume& volume, const std::vector<Pair>& pairs, const std::vector<double>& given_weights, const Options& o) {
   const auto t_start = std::chrono::steady_clock::now();
   const auto seconds = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t_start).count(); };
@@ -270,6 +333,8 @@ Result fit(const Volume& volume, const std::vector<Pair>& pairs, const std::vect
   if (o.smoothing_times.empty()) refuse("the smoothing times are a schedule of at least one");
   if (o.bias_degree < 0 || o.bias_degree > 3) refuse("the bias' degree is 0 to 3");
   if (o.iterations < 0) refuse("the iterations are at least 0");
+  if (!(o.weights_margin >= 0) || !std::isfinite(o.weights_margin)) refuse("the weights' margin is 0 or more");
+  if (!(o.pial_mask_margin >= 0) || !std::isfinite(o.pial_mask_margin)) refuse("the pial mask's margin is 0 or more");
   if (!(o.energy_tolerance >= 0) || !std::isfinite(o.energy_tolerance)) refuse("the energy tolerance is 0 (off) or more");
   for (const auto& p : pairs) {
     if (p.white.size() != p.pial.size() || p.white.size() % 3 != 0) refuse("a pair's white and pial have one vertex each, [n x 3]");
@@ -314,6 +379,7 @@ Result fit(const Volume& volume, const std::vector<Pair>& pairs, const std::vect
   result.crop_start = start;
   const std::int64_t nvox = N[0] * N[1] * N[2];
   std::vector<double> Y(static_cast<std::size_t>(nvox), 0.0), W(static_cast<std::size_t>(nvox), 0.0);
+  std::vector<std::uint8_t> inside_volume(static_cast<std::size_t>(nvox), 0);
   for (std::int64_t i = 0; i < N[0]; ++i)
     for (std::int64_t j = 0; j < N[1]; ++j)
       for (std::int64_t k = 0; k < N[2]; ++k) {
@@ -322,12 +388,35 @@ Result fit(const Volume& volume, const std::vector<Pair>& pairs, const std::vect
         const auto src = static_cast<std::size_t>((x * volume.counts[1] + y) * volume.counts[2] + z);
         const auto dst = static_cast<std::size_t>((i * N[1] + j) * N[2] + k);
         Y[dst] = volume.values[src];
-        W[dst] = given_weights.empty() ? 1.0 : given_weights[src];
+        W[dst] = given_weights.empty() || o.mask_from_pial ? 1.0 : given_weights[src];
+        inside_volume[dst] = 1;
       }
+  if (o.mask_from_pial) {
+    // the interior of the start pials: voxel (i, j, k) is the cube about its centre, between lattice points at half steps (cubes = counts)
+    std::vector<std::uint8_t> on(static_cast<std::size_t>(nvox), 0);
+    const ls::Counts points{N[0] + 1, N[1] + 1, N[2] + 1};
+    const lattice_fill::Triple origin{(static_cast<double>(start[0]) - 0.5) * h[0], (static_cast<double>(start[1]) - 0.5) * h[1], (static_cast<double>(start[2]) - 0.5) * h[2]};
+    for (std::size_t p = 0; p < pairs.size(); ++p) {
+      const std::vector<std::int64_t> faces(pairs[p].faces.begin(), pairs[p].faces.end());
+      const auto fraction = lattice_fill::insideFractions(points, origin, {h[0], h[1], h[2]}, surfaces[2 * p + 1].V, faces, 2);
+      for (std::int64_t i = 0; i < N[0]; ++i)
+        for (std::int64_t j = 0; j < N[1]; ++j)
+          for (std::int64_t k = 0; k < N[2]; ++k)
+            if (fraction[static_cast<std::size_t>((i * (N[1] + 0) + j) * (N[2] + 0) + k)] >= 0.5) on[static_cast<std::size_t>((i * N[1] + j) * N[2] + k)] = 1;
+    }
+    const auto mask = grown(on, N, {h[0], h[1], h[2]}, o.pial_mask_margin);
+    for (std::size_t j = 0; j < W.size(); ++j) W[j] = mask[j] && inside_volume[j] ? 1.0 : 0.0;
+  } else if (o.weights_margin > 0 && !given_weights.empty()) {
+    std::vector<std::uint8_t> on(static_cast<std::size_t>(nvox), 0);
+    for (std::size_t j = 0; j < W.size(); ++j) on[j] = W[j] > 0 ? 1 : 0;
+    const auto mask = grown(on, N, {h[0], h[1], h[2]}, o.weights_margin);
+    for (std::size_t j = 0; j < W.size(); ++j)
+      if (mask[j] && inside_volume[j] && !(W[j] > 0)) W[j] = 1.0;
+  }
   {
     std::vector<double> positive;
-    for (const double y : Y)
-      if (y > 0) positive.push_back(y);
+    for (std::size_t j = 0; j < Y.size(); ++j)
+      if (Y[j] > 0 && (!o.statistics_in_weights || W[j] > 0)) positive.push_back(Y[j]);
     if (positive.empty()) refuse("the volume has no positive value inside the crop");
     const auto at = static_cast<std::size_t>(std::clamp(o.intensity_quantile, 0.0, 1.0) * static_cast<double>(positive.size() - 1));
     std::nth_element(positive.begin(), positive.begin() + static_cast<std::ptrdiff_t>(at), positive.end());
