@@ -354,7 +354,7 @@ def limitStep(positions, faces, step, separation: float = 0.0, share: float = 0.
     a vertex of, or an edge to an edge it shares no vertex with, than its floor (a pair at distance ``d0`` keeps ``separation + (1 - share)(d0 - separation)``,
     or ``(1 - share) d0`` when already closer, and never less than ``least`` (0: a thousandth of the mean edge) unless already closer), by conservative advancement, each vertex keeping its own share of its step. Several surfaces are one mesh
     (positions concatenated, faces offset). ``reach`` (0: twice the separation plus the mean edge) bounds the pairs tested. Returns ``step`` [n, 3] (allowed),
-    ``scale`` [n] (each vertex's share), ``pairs``, ``rounds`` and ``held`` (vertices held still)."""
+    ``scale`` [n] (each vertex's share), ``pairs``, ``rounds`` and ``held`` (vertices held still); ``candidates`` (pairs whose swept boxes overlap), ``exact_distances`` and the wall time of the phases ``grid_seconds``, ``pair_seconds``, ``round_seconds``."""
     return _core.geometry_limitStep(_f64(positions), _i32(faces), _f64(step), float(separation), float(share), float(least), float(reach), int(max_rounds), int(max_iterations))
 
 

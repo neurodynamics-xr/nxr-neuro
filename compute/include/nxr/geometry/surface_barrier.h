@@ -11,10 +11,10 @@
 // above `separation`. A surface that does not cross itself at the start therefore does not cross itself after any number of steps.
 //
 // The method is conservative advancement (additive continuous collision detection, Li et al. 2021, as in codimensional incremental potential
-// contact): the pairs come from one grid of the swept boxes of points, edges and faces (built once a step, cells of the reach, boxes inflated by a
-// quarter of it), each cell's points against its faces and edges against its edges, in parallel, a pair kept only when it can come within its floor
+// contact): the pairs come from one grid of the swept boxes of points, edges and faces (built once a step, cells of the reach, each item's box inflated by
+// half the floor a pair of it can have, at most a quarter of the reach), each cell's points against its faces and edges against its edges, in parallel, a pair kept only when it can come within its floor
 // under any shares of the step; each pair's time of impact from steps bounded by its distance over the largest relative motion of its four points
-// (the motion less its mean). Cost a step: linear in the points, edges and faces, and in the pairs within reach that move. The shares are per vertex: a pair whose
+// (the largest difference between the steps of a vertex of one side and a vertex of the other). Cost a step: linear in the points, edges and faces, and in the pairs within reach that move. The shares are per vertex: a pair whose
 // time is below 1 scales its four vertices' shares by it (each vertex keeps the smallest), and the pairs touching a changed vertex are tested again,
 // for at most `maxRounds` rounds; the vertices of a pair still unresolved then are held still (share 0) until every pair is resolved.
 #pragma once
@@ -42,6 +42,7 @@ struct Limited {
   std::int64_t rounds = 0;        // the rounds run
   std::int64_t held = 0;          // vertices with a proposed step held still
   double gridSeconds = 0, pairSeconds = 0, roundSeconds = 0;   // wall time of the three phases (the grid, the pair search, the rounds)
+  std::int64_t candidates = 0;       // pairs whose swept boxes overlap (the pair search's candidates)
   std::int64_t exactDistances = 0;   // exact point-face or edge-edge distances computed by the pair search
 };
 

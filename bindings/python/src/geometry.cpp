@@ -459,6 +459,11 @@ nb::dict limit_step(const Array2<double>& positions, const Array2<int32_t>& face
   out["pairs"] = r.pairs;
   out["rounds"] = r.rounds;
   out["held"] = r.held;
+  out["candidates"] = r.candidates;
+  out["exact_distances"] = r.exactDistances;
+  out["grid_seconds"] = r.gridSeconds;
+  out["pair_seconds"] = r.pairSeconds;
+  out["round_seconds"] = r.roundSeconds;
   return out;
 }
 
