@@ -190,6 +190,8 @@ export function networkSteps(options: Partial<NativeOptions> = {}): Step<Reconst
 export interface PageRun {
   /** each role's held field: its id in the description, its manifold's id, its channels and value type */
   held: Record<string, { id: string; manifold: string; channels: number; valueType: string }>
+  /** each role's derived id (the native run's for the same composition and inputs), when the description gave them: the values come back under it */
+  made: Record<string, string>
   values: Record<string, Float32Array>
   record: Record<string, unknown>
 }
@@ -198,7 +200,7 @@ export interface PageRun {
  *  `renderer`; the held fields of the roles `read` are read back to the host (counted), the engine disposed. `roles` names the held outputs in order. */
 export async function runStoredOnPage(renderer: WebGPURenderer, native: NativeSession, args: Parameters<NativeSession['describeStored']>[0], roles: string[], read: string[]): Promise<PageRun> {
   const clock = performance.now()
-  const d = await native.describeStored(args)
+  const d = await native.describeStored(args.bindings ? args : { ...args, outputs: roles })
   const record: Record<string, unknown> = { describeSeconds: d.seconds }
   try {
     const held: string[] = d.description.held
@@ -223,7 +225,7 @@ export async function runStoredOnPage(renderer: WebGPURenderer, native: NativeSe
       for (const r of read) values[r] = await engine.read(need(roleOf[r], `the held output '${r}'`).id)
       Object.assign(record, { steps: engine.plan.steps.length, programs: engine.programs, dispatches: engine.dispatches, reads: engine.reads, buildMs: +engine.buildMs.toFixed(1),
         peakBytes: engine.plan.bytes.peak, totalMs: +(performance.now() - clock).toFixed(1) })
-      return { held: roleOf, values, record }
+      return { held: roleOf, made: d.made ?? {}, values, record }
     } finally { engine.dispose() }
   } finally { await native.release(d.key) }
 }
@@ -247,7 +249,7 @@ function pageNetworkSteps(o: NativeOptions): Step<ReconstructionContext>[] {
     { name: 'the vertices to the native session', engine: 'native', async run(c) {
       const native = need(c.native, 'the native session'), run = need(c.pageRun, 'the run on the page'), vertices = need(run.held.vertices, 'the held vertices')
       c.vertices = (await native.fieldFromValues(vertices.manifold, `${o.image} cortex vertices (page engine)`, need(run.values.vertices, 'the vertices'),
-        vertices.channels, vertices.valueType)).made[0]!
+        vertices.channels, vertices.valueType, run.made.vertices)).made[0]!
       c.pageRun = undefined   // the host copy of the vertices is let go
     } },
   ]

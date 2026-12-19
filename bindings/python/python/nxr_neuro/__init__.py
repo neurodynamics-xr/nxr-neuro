@@ -20,6 +20,7 @@ from . import compute, io, operations
 from . import _commands
 from ._commands import Handle, Result, open, run  # noqa: A004  (nxr_neuro.open: a handle on a dataset, for the commands)
 from ._core import ApplyOverTime, Dataset, Eigenmodes, Field, Manifold, Operator, Subject, factor, open_dataset, product   # the classes
+from ._core import derivation_id, made_id   # identity by derivation: the ids a recipe gives its made objects
 from ._core import ChannelGrid, FactorGrid, GraphGrid, GridMode, GridOrder, JointCell, LatticeGrid, LineGrid, PointGrid, ProductGrid, SurfaceGrid, TreeGrid   # the grid of a manifold (Manifold.grid())
 from ._core import ObjectFolder, open_object, open_object_folder, save_object   # object files: each of the four classes saved to and opened from a file of its own
 from ._core import Filterbank   # a manifold's filterbank (Manifold.filterbank(), made or stored)
@@ -85,6 +86,8 @@ __all__ = [
     "ApplyOverTime",
     "product",
     "factor",
+    "derivation_id",
+    "made_id",
     "GraphGrid",
     "GridMode",
     "GridOrder",

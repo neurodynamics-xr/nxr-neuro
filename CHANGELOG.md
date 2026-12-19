@@ -3,6 +3,10 @@
 ## Unreleased (0.5.26 to 0.5.39)
 
 ### Added
+- DERIVED IDS FOR WHAT THE RECONSTRUCTION APP BRINGS BACK FROM THE PAGE (#447): the server's `/api/describe` takes the held outputs' roles (`outputs`) and returns `made`, the ids
+  `run_stored_composition` gives those outputs for the same subject, composition, transition and input fields; `/api/fieldvalues` takes that `id` and returns the field already in play
+  under it; `/api/surface` gives the surface made from a field's rows an id derived from its arguments. A second Reconstruct of the same image in one session finds the four surfaces,
+  and so the white and pial repair, instead of recomputing them. The Python face's `Field.made` and `Manifold.surface` take `id`; `derivation_id` and `made_id` (identity by derivation) are exposed.
 - THE SURFACE FIT'S TWO-PASS MASK (L-C07): options `weights_margin` (the given weights' region grown by that distance, mm), `mask_from_pial` with `pial_mask_margin` (the weights rebuilt as the interior of the
   start pial surfaces grown by that distance, mm) and `statistics_in_weights` (the intensity quantile over the voxels inside the weights). The `surface_fit` definition grows the carried mask by
   `weights_margin` (5 mm) for the first two fits, then runs a third fit (`iterations_mask`) from the second's surfaces in the mask rebuilt from their pial (`pial_mask_margin`, 5 mm), the statistics inside the mask.

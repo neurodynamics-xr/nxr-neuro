@@ -95,9 +95,11 @@ export class NativeSession implements ObjectSource {
   store(id: string, name: string, subject: string): Promise<{ applied: any }> { return this.#call('/api/store', { id, name, subject }) }
 
   /** A STORED COMPOSITION DESCRIBED BY THE CORE for an engine in the page: the definition read, the bindings made from the registration's transition (`moving`, `transition`)
-   *  and the run's own `bindings`, the composition made, checked and described. The arrays and input fields it names are read by id with `described`, then released */
-  describeStored(args: { subject: string; composition: string; inputs: Record<string, string>; moving?: string; transition?: string; bindings?: Record<string, unknown> }):
-    Promise<{ key: string; description: any; arrays: { id: string; dtype: string; shape: number[] }[]; inputs: { id: string; dtype: string; shape: number[] }[]; seconds: number }> {
+   *  and the run's own `bindings`, the composition made, checked and described. The arrays and input fields it names are read by id with `described`, then released.
+   *  With `outputs` (the held outputs' roles), a transition and no `bindings`: `made`, the ids the native run gives those outputs (derived), to bring the values back under */
+  describeStored(args: { subject: string; composition: string; inputs: Record<string, string>; moving?: string; transition?: string; bindings?: Record<string, unknown>; outputs?: string[] }):
+    Promise<{ key: string; description: any; arrays: { id: string; dtype: string; shape: number[] }[]; inputs: { id: string; dtype: string; shape: number[] }[]; seconds: number;
+      made?: Record<string, string> }> {
     return this.#call('/api/describe', args)
   }
 
@@ -107,9 +109,11 @@ export class NativeSession implements ObjectSource {
   /** a description's values let go in the native session */
   release(key: string): Promise<{ released: string }> { return this.#call('/api/release', { key }) }
 
-  /** a MADE field on the manifold `manifold` (in play in the native session) from values an engine in the page computed, [cells x channels] float32 */
-  async fieldFromValues(manifold: string, name: string, values: Float32Array, channels: number, valueType: string): Promise<{ made: Described[] }> {
+  /** a MADE field on the manifold `manifold` (in play in the native session) from values an engine in the page computed, [cells x channels] float32; `id` its derived id
+   *  (describeStored's `made`): the field already in play under it, when there is one, so what was made from it is found */
+  async fieldFromValues(manifold: string, name: string, values: Float32Array, channels: number, valueType: string, id?: string): Promise<{ made: Described[] }> {
     const q = `/api/fieldvalues?manifold=${encodeURIComponent(manifold)}&name=${encodeURIComponent(name)}&channels=${channels}&value_type=${encodeURIComponent(valueType)}`
+      + (id ? `&id=${encodeURIComponent(id)}` : '')
     const response = await fetch(this.base + q, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: values as Float32Array<ArrayBuffer> })
     const answer = await response.json()
     if (!response.ok) throw new Error(answer.error ?? `fieldvalues: ${response.status}`)

@@ -25,20 +25,26 @@ Routes (JSON unless stated):
                                                                          with the objects it made described
     POST /api/pipeline   {subject, pipeline, parameters, references}    a named pipeline run by the session on an open subject; its outputs described
     POST /api/surface    {name, positions, start, stop, faces, coordinate_system}   a MADE surface: the rows [start, stop) of the field `positions` (a region read) as the
-                                                                         positions of the faces of the surface `faces` (object construction, nothing computed)
+                                                                         positions of the faces of the surface `faces` (object construction, nothing computed);
+                                                                         its id derived from those arguments, so the same rows of the same field are the surface
+                                                                         already in play
     POST /api/store      {id, name, subject}                            a made object stored in an open subject
     POST /api/objectfolder {path}                                       a folder of object files opened as a container (its name returned)
     POST /api/saveobject {id, path, embed, labels, replace}             an object in play saved to an object file (nxr_neuro.save_object); refused with
                                                                          the core's reason (e.g. an object whose rows are in a package's store only)
-    POST /api/describe   {subject, composition, inputs, moving, transition, bindings}   A STORED COMPOSITION DESCRIBED BY THE CORE for an engine in the page: the
+    POST /api/describe   {subject, composition, inputs, moving, transition, bindings, outputs}   A STORED COMPOSITION DESCRIBED BY THE CORE for an engine in the page: the
                                                                          definition read, the bindings made from the registration's transition (when `moving`
                                                                          and `transition` are given) and the run's own `bindings`, the composition made, checked
                                                                          (check_fits) and described (describe). Returns the document, a `key`, the arrays and
-                                                                         input fields it names (id, dtype, shape); their values are kept here under the key
+                                                                         input fields it names (id, dtype, shape); their values are kept here under the key.
+                                                                         With `outputs` (the held outputs' roles), a transition and no `bindings`: `made`, the
+                                                                         ids run_stored_composition gives those outputs (derived from the subject, composition,
+                                                                         transition and input fields), for the page to bring its values back under
     GET  /api/described?key=K&id=I           the bytes of an array or input field of a description (float32 or int32, C order); headers X-Shape, X-Dtype
     POST /api/release    {key}                                          a description's values let go
-    POST /api/fieldvalues?manifold=M&name=N&channels=C&value_type=T   (body: float32 bytes, C order)  a MADE field on the manifold M (in play) from values
-                                                                         an engine in the page computed (object construction, nothing computed here)
+    POST /api/fieldvalues?manifold=M&name=N&channels=C&value_type=T[&id=I]   (body: float32 bytes, C order)  a MADE field on the manifold M (in play) from values
+                                                                         an engine in the page computed (object construction, nothing computed here); with `id`
+                                                                         (a derived id, /api/describe's `made`) the field already in play under it, when there is one
 """
 from __future__ import annotations
 
@@ -197,7 +203,11 @@ class App:
         self.described_count += 1
         key = f"description {self.described_count}"
         self.described[key] = values
-        return {"key": key, "timings": timings, "description": document, "arrays": [{"id": k, "dtype": str(v.dtype), "shape": list(v.shape)} for k, v in values.items() if k not in given],
+        made = {}
+        if body.get("outputs") and transition is not None and not body.get("bindings"):   # the ids the same run gives its held outputs natively (a derivation: no bindings of the page's own)
+            made = self.session.propose("run_stored_composition", subject=body["subject"], composition=body.get("composition") or "composition", inputs=body.get("inputs") or {},
+                                        moving=body["moving"], transition=body["transition"], outputs=list(body["outputs"]))["arguments"].get("made") or {}
+        return {"key": key, "timings": timings, "description": document, "made": made, "arrays": [{"id": k, "dtype": str(v.dtype), "shape": list(v.shape)} for k, v in values.items() if k not in given],
                 "inputs": [{"id": k, "dtype": str(values[k].dtype), "shape": list(values[k].shape)} for k in given]}
 
     def described_values(self, key: str, ident: str) -> np.ndarray:
@@ -207,15 +217,33 @@ class App:
             raise KeyError(f"the description {key} names no array or input field {ident}")
         return self.described[key][ident]
 
-    def field_from_values(self, manifold: str, name: str, channels: int, value_type: str, data: bytes):
-        """a MADE field on a manifold in play, from values an engine in the page computed; put in the session"""
+    def field_from_values(self, manifold: str, name: str, channels: int, value_type: str, data: bytes, ident: str = ""):
+        """a MADE field on a manifold in play, from values an engine in the page computed; put in the session. `ident`: its derived id (the run's, /api/describe's
+        `made`): the field already in play under it is returned (what was made from it is found, not made again)"""
+        if ident and self.session.object(ident) is not None:
+            return self.session.object(ident)
         where = self.session.object(manifold)
         if where is None:
             raise KeyError(f"no manifold {manifold} in play")
         values = np.frombuffer(data, np.float32)
         if channels < 1 or values.size % channels:
             raise ValueError(f"{values.size} values are not a whole number of rows of {channels} channels")
-        made = nn.Field.made(where, np.ascontiguousarray(values.reshape(-1, channels) if channels > 1 else values), name, value_type, "")
+        made = nn.Field.made(where, np.ascontiguousarray(values.reshape(-1, channels) if channels > 1 else values), name, value_type, "", id=ident)
+        self.session.put_made(made)
+        return made
+
+    def surface_from_rows(self, body: dict):
+        """a MADE surface: the rows [start, stop) of the field `positions` on the faces of the surface `faces`, in the frame the page states (none: none); its id derived
+        from those arguments, so the same rows of the same field give the surface already in play (and what was made from it is found)"""
+        recipe = {"start": int(body["start"]), "stop": int(body["stop"]), "name": body["name"], "coordinate_system": body.get("coordinate_system")}
+        ident = nn.made_id(nn.derivation_id("surface_from_rows", {"positions": [body["positions"]], "faces": [body["faces"]]}, json.dumps(recipe), "surface_from_rows 1"), "surface")
+        if self.session.object(ident) is not None:
+            return self.session.object(ident)
+        positions = self.session.object(body["positions"])
+        template = self.session.object(body["faces"])
+        rows = np.ascontiguousarray(positions.array("values", recipe["start"], recipe["stop"]), np.float64).reshape(-1, 3)
+        faces = np.ascontiguousarray(template.array("faces"), np.int32)
+        made = nn.Manifold.surface(rows, faces, body["name"], coordinate_system=body.get("coordinate_system"), id=ident)
         self.session.put_made(made)
         return made
 
@@ -300,7 +328,7 @@ class Handler(BaseHTTPRequestHandler):
                 q = {k: v[0] for k, v in parse_qs(url.query).items()}
                 data = self.rfile.read(int(self.headers.get("Content-Length") or 0))
                 with LOCK:
-                    made = self.app.field_from_values(q["manifold"], q["name"], int(q.get("channels", 1)), q.get("value_type", "scalar"), data)
+                    made = self.app.field_from_values(q["manifold"], q["name"], int(q.get("channels", 1)), q.get("value_type", "scalar"), data, q.get("id", ""))
                     return self._json(200, {"made": [self.app.describe(made)]})
             body = self._body()
             with LOCK:
@@ -316,12 +344,7 @@ class Handler(BaseHTTPRequestHandler):
                         self.app.session.put_made(obj) if self.app.session.object(obj.id) is None else None
                     out = {"outputs": {k: self.app.describe(v) for k, v in outputs.items()}, "computed": computed, "found": found}
                 elif url.path == "/api/surface":
-                    positions = self.app.session.object(body["positions"])
-                    template = self.app.session.object(body["faces"])
-                    rows = np.ascontiguousarray(positions.array("values", int(body["start"]), int(body["stop"])), np.float64).reshape(-1, 3)
-                    faces = np.ascontiguousarray(template.array("faces"), np.int32)
-                    made = nn.Manifold.surface(rows, faces, body["name"], coordinate_system=body.get("coordinate_system"))   # the frame the page states; none: none
-                    self.app.session.put_made(made)
+                    made = self.app.surface_from_rows(body)
                     out = {"made": [self.app.describe(made)]}
                 elif url.path == "/api/objectfolder":
                     path = Path(body["path"]).expanduser()
