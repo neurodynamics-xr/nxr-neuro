@@ -566,7 +566,9 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
       return js_instance(cl::Manifold::volume(j.at("shape").get<std::vector<std::int64_t>>(), m, axes, j.value("name", std::string("volume"))));
     });
   });
-  function("manifold_points", +[](val positions, const std::string& name) { return guard([&] { return js_instance(cl::Manifold::points(source_of(positions), name)); }); });
+  function("manifold_points", +[](val positions, const std::string& name, val frame) {   // frame: {name, unit} of the points' coordinate system, or null
+    return guard([&] { return js_instance(cl::Manifold::points(source_of(positions), name, frame.isNull() || frame.isUndefined() ? Json() : json_of(frame))); });
+  });
   function("field_made", +[](const Instance& on, val values, const std::string& name, const std::string& value_type, const std::string& unit, int rank, val bidegree) {
     return guard([&] { return js_instance(cl::Field::made(on.as<cl::Manifold>("manifold"), source_of(values), name, value_type, unit, "", rank, emscripten::vecFromJSArray<int>(bidegree))); });
   });

@@ -79,7 +79,7 @@ export declare class Manifold extends Node {
   static line(count: number, spacing: number, unit?: string, origin?: number, name?: string, dimension?: string): Manifold;
   /** `tree`: its grid tree made elsewhere (`grid().tree()`, e.g. in a worker by the same module), so its grid is read from it, not made here */
   static surface(positions: ArrayIn, faces: ArrayIn, name?: string, tree?: GridTree | null): Manifold;
-  static points(positions: ArrayIn, name?: string): Manifold;
+  static points(positions: ArrayIn, name?: string, coordinate_system?: { name: string; unit?: string } | null): Manifold;
   /** a MADE VOLUME: a lattice of voxels [i, j, k] with its voxel-to-mm transform (16 numbers, row major) and axes' names */
   static volume(shape: [number, number, number], options?: { voxel_to_mm?: ArrayLike<number> | null; axes?: [string, string, string]; name?: string }): Manifold;
   readonly made_by: MadeBy<Manifold> | null;

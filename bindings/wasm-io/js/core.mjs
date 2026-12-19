@@ -219,7 +219,7 @@ export function coreApi(M, NxrError) {
     static volume(shape, { voxel_to_mm = null, axes = ['i', 'j', 'k'], name = 'volume' } = {}) {
       return call(() => wrap(M.manifold_volume({ shape: Array.from(shape, Number), voxel_to_mm: voxel_to_mm ? Array.from(voxel_to_mm, Number) : null, axes, name })));
     }
-    static points(positions, name = 'points') { return call(() => wrap(M.manifold_points(spec(positions, 'positions'), name))); }
+    static points(positions, name = 'points', coordinate_system = null) { return call(() => wrap(M.manifold_points(spec(positions, 'positions'), name, coordinate_system))); }
     /** {operation: 'product', of: [factors]} for a manifold made by a product, else null */
     get made_by() { return call(() => { const m = this._h.made_by(); return m && { ...m, of: wrapAll(m.of) }; }); }
     cells(rank) { return call(() => this._h.cells(rank)); }
