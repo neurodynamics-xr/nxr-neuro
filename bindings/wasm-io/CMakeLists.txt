@@ -50,5 +50,5 @@ target_link_options(nxr_session_web PRIVATE -lembind -sMODULARIZE=1 -sEXPORT_ES6
   -sWASMFS -sJSPI --js-library=${CMAKE_CURRENT_SOURCE_DIR}/js/granted.lib.js
   "-sEXPORTED_RUNTIME_METHODS=['HEAPU8','UTF8ToString','getExceptionMessage']" ${_nxr_web_flags})
 add_custom_command(TARGET nxr_session_web POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/js/web.mjs ${CMAKE_CURRENT_SOURCE_DIR}/js/web.d.ts ${CMAKE_CURRENT_SOURCE_DIR}/js/core.mjs ${CMAKE_CURRENT_SOURCE_DIR}/js/core.d.ts
+  COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/js/web.mjs ${CMAKE_CURRENT_SOURCE_DIR}/js/http.mjs ${CMAKE_CURRENT_SOURCE_DIR}/js/web.d.ts ${CMAKE_CURRENT_SOURCE_DIR}/js/core.mjs ${CMAKE_CURRENT_SOURCE_DIR}/js/core.d.ts
     ${CMAKE_CURRENT_SOURCE_DIR}/js/errors.mjs ${CMAKE_CURRENT_SOURCE_DIR}/js/errors.d.ts ${CMAKE_CURRENT_SOURCE_DIR}/js/session_types.d.ts $<TARGET_FILE_DIR:nxr_session_web>)
