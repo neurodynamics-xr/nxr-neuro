@@ -4,7 +4,8 @@
 //   1. run by the session from starts displaced along the normals: the white fit, the pial re-grown 2 mm out from it, both fitted again, kept from crossing; the final surfaces lie
 //      near the truth (mean distance to it), the facing gaps are stored on the pials, the time of the run is printed;
 //   2. run again: every node found by its derivation (L-C07, L-M36, L-M29, L-ME22), nothing computed;
-//   3. refused before anything runs: a parameter the definition lacks; no length unit for surfaces whose frame states none; a strategy the regrowth does not know.
+//   3. refused before anything runs: a parameter the definition lacks; no length unit for surfaces whose frame states none; a strategy the regrowth does not know;
+//   4. a stored derived surface answers `positions` (the made one's, from where the store keeps them) and the session's `thickness` reads the stored fits of the white and the pial (#418).
 #include <unistd.h>
 
 #include <chrono>
@@ -21,6 +22,7 @@
 #include "nxr/io/classes/classes.h"
 #include "nxr/io/task/commands.h"
 #include "nxr/session/pipeline.h"
+#include "nxr/session/session.h"
 
 namespace fs = std::filesystem;
 namespace cl = nxr::io::classes;
@@ -224,6 +226,19 @@ int main() {
   }
   const nxr::session::PipelineRun second = nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), "surface_fit", given);
   CHECK(second.computed.empty() && second.found.size() == 10);
+  {   // 4. the stored derived surfaces answer `positions`, and the session's thickness reads them
+    const auto again = cl::Dataset::open(folder)->subject("S1");
+    for (const char* output : {"white_left_fit", "pial_left_fit"}) {
+      const auto stored = again->manifold(first.names.at(output));
+      CHECK(stored != nullptr);
+      CHECK(doubles(stored, "positions") == doubles(first.outputs.at(output), "positions"));
+    }
+    nxr::session::Session session;
+    CHECK(session.run("open_subject", {{"dataset", folder}, {"subject", "S1"}}).applied());
+    const auto op = session.run("thickness", {{"white", first.outputs.at("white_left_fit")->id()}, {"pial", first.outputs.at("pial_left_fit")->id()}, {"cap", 8.0}});
+    if (!op.applied()) std::printf("  refused: %s\n", op.result.c_str());
+    CHECK(op.applied());
+  }
   auto refused = [](auto&& f) { try { f(); } catch (const std::exception& e) { std::printf("  refused: %s\n", e.what()); return true; } return false; };
   Json bad = given;
   bad["no_such"] = 1;

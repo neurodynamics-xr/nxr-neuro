@@ -412,6 +412,8 @@ class Manifold : public Node, public std::enable_shared_from_this<Manifold> {
   std::vector<std::shared_ptr<Manifold>> factors_;  // a made product's factors, in order
   std::shared_ptr<const ArraySource> grid_tree_;  // a made surface's given grid tree (codes), and its record
   Json grid_tree_record_;
+  /** the positions a stored derived manifold keeps as the values of its placement (the torsor field on its vertices, kept with it); null when it has none (#418) */
+  std::shared_ptr<const ArraySource> placed_positions() const;
   std::string array_key(const std::string& name) const override;
   std::vector<std::string> stored_array_names() const override;
 };

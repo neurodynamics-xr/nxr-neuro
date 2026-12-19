@@ -682,10 +682,29 @@ std::shared_ptr<const ArraySource> faces_inside(const ArraySource& whole, std::i
 }
 }  // namespace
 
+std::shared_ptr<const ArraySource> Manifold::placed_positions() const {
+  const ObjectStore* objects = subject_ ? objects_of(subject_->impl()) : nullptr;
+  if (!objects) return nullptr;
+  const auto row = objects->database().one(
+      "SELECT p.object_id AS id FROM factor x JOIN field p ON p.object_id = x.object_id WHERE x.manifold_id = ? AND p.value_structure = 'torsor' LIMIT 1", {Value(id())});
+  if (!row) return nullptr;
+  const auto placement = subject_->field(std::get<std::string>(row->at("id")));
+  return placement ? placement->array("values") : nullptr;
+}
+
 std::shared_ptr<const ArraySource> Manifold::array(const std::string& name) const {
   const std::string view = name + "#component";
   if (const auto it = sources_.find(view); it != sources_.end()) return it->second;
-  const auto whole = Node::array(name);
+  std::shared_ptr<const ArraySource> whole;
+  try {
+    whole = Node::array(name);
+  } catch (const Error& e) {
+    // a stored derived surface (or points) holds no positions array of its own: its positions are the values of the placement, the torsor field on its vertices kept with
+    // it (the classes' own description of where a manifold's positions are); asked for from there, nothing copied (#418)
+    if (name != "positions" || !stored() || !subject_ || e.code() != std::string(code::not_found)) throw;
+    if (const auto placed = placed_positions()) return sources_[name] = placed;
+    throw;
+  }
   if (!stored() || (name != "positions" && name != "faces")) return whole;
   const Json count = property("n_vertices");
   if (!count.is_number_integer()) return whole;
